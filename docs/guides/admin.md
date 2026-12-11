@@ -1140,8 +1140,11 @@ have a level set. Open one to see it as the supervisor does.
 **Certifications**: from a member's row, **Certifications** shows their history (the read is recorded). **Add
 certification** records an exam result or a maintained level from a date; the end date comes from the cycle
 policy's validity for the level (fiscal years, October to September), unless continuing. A new or imported
-certification is *waiting for verification* and counts only once a directory admin presses **Verify**. Certification
-facts never change: a correction is a new certification.
+certification is *waiting for verification* and counts only once a directory admin presses **Verify**. Four eyes:
+nobody records or verifies a certification about themselves, and the admin who recorded or imported one does not
+verify it; another directory admin does. In a department with a single directory admin, that admin may verify their
+own entry with a reason, and the certification and the access history are marked. Certification facts never change:
+a correction is a new certification.
 
 **HR AI** (the IDP draft) follows the HR AI card of 1.74: off by default, self-hosted models only unless you chose
 the department's draft model. Only the track, levels, competency and skill texts are sent.
@@ -1156,7 +1159,10 @@ levels, IDPs, certifications and exam history in after the staff CSV, the catalo
    kept because Yoda already holds something else (never overwritten), and every error row. Nothing is written
    while any row has an error.
 3. **Import**. A retried import writes once; running the same file again adds nothing. Every imported item is
-   recorded in the access history (reason `cut-over import`). Then verify the imported certifications.
+   recorded in the access history (reason `cut-over import`). An imported *approved* plan must be complete, as when
+   approving in Yoda (every member has a level, enough skills per competency), and records you as its approver
+   (marked if it is your own team's). Then have another directory admin verify the imported certifications (you
+   imported them).
 
 Skill history, access requests and the former system's audit history are not imported: keep it archived, read-only.
 
@@ -1174,7 +1180,7 @@ Skill history, access requests and the former system's audit history are not imp
 ```
 
 `expiresOn` on a certification is optional (omitted: from the policy; `null`: continuing); `conditional` marks a
-conditional pass. Every section is optional, at most 20,000 rows each, 16 MB in all. Every `sourceRef` is unique in
+conditional pass. Every section is optional, at most 5,000 rows each, 16 MB in all. Every `sourceRef` is unique in
 its section.
 
 ## The built-in Keycloak

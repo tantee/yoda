@@ -347,7 +347,7 @@ export type CareerTrackOption = z.infer<typeof CareerTrackOption>
 export const CUTOVER_FORMAT = 'yoda-staff-bundle'
 export const CUTOVER_SECTIONS = ['plans', 'expectations', 'idps', 'certifications', 'legacyResults'] as const
 export type CutoverSection = (typeof CUTOVER_SECTIONS)[number]
-export const CUTOVER_MAX_ROWS = 20000
+export const CUTOVER_MAX_ROWS = 5000
 
 const SourceRef = z.string().trim().min(1).max(200)
 const EmployeeRef = z.string().trim().regex(/^[A-Za-z0-9._-]{1,32}$/)

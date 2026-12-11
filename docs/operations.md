@@ -2230,8 +2230,10 @@ Phase 3 of [the staff and competency proposal](design/staff-management-proposal.
 settings. Nothing is visible until the staff directory is on.
 
 - **Append-only tables.** Triggers refuse `UPDATE`, `DELETE` and `TRUNCATE` on `expectations` and `legacy_results`.
-  On `certifications` the only change allowed is verifying an unverified row (`verified` false → true); `DELETE` and
-  `TRUNCATE` are refused. As in section 8g, the triggers stop the application, not the database owner.
+  On `certifications` the only change allowed is verifying an unverified row (`verified`, `verified_by`,
+  `verified_at`, `self_verified`, once); the facts and `created_by` never change, and `DELETE` and `TRUNCATE` are
+  refused. Verifying is four-eyes: never about oneself, never by who recorded or imported the row (`created_by`),
+  except by a department's only HR admin with a reason (`self_verified`). As in section 8g, the triggers stop the application, not the database owner.
 - **Plans.** A supervisor writes only in the cycle's *supervisor planning* phase; directory admins act any time.
   The requirements come from the cycle's rubric version (choose an approved one for the cycle before the window
   opens: a cycle with none shows `no_rubric`). Submitting notifies the directory admins; approving, returning,
@@ -2243,7 +2245,10 @@ settings. Nothing is visible until the staff directory is on.
   version `hr-idp/1`, input hash), not the text.
 - **Cut-over import.** Run it once, at the end of phase 3 (D19), in this order: staff CSV (8g), catalogue JSON (8h),
   cycles with their timelines and rubric, then `yoda-staff-bundle` (admin guide). Keep the source file with your HR
-  records: the run stores its SHA-256 in `hr_import_runs`, not the file. Every imported item writes an hr_audit row
+  records: the run stores its SHA-256 in `hr_import_runs`, not the file. At most 5,000 rows a section; lookups are
+  batched and each statement of the import is limited to 60 seconds (`statement_timeout`). The dry run writes in a
+  savepoint and rolls back, so it reports everything the apply would refuse, including an approved plan that is not
+  complete. Every imported item writes an hr_audit row
   (reason `cut-over import`). Skill history, access requests and the former system's audit history are not
   imported: keep the former system archived, read-only.
 - **Backups.** Plans, IDPs and certifications are personal data in the database dumps (section 6); handle the dumps

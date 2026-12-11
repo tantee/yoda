@@ -10,6 +10,7 @@ CREATE TABLE "certifications" (
 	"verified" boolean DEFAULT false NOT NULL,
 	"verified_by" uuid,
 	"verified_at" timestamp with time zone,
+	"self_verified" boolean DEFAULT false NOT NULL,
 	"policy_id" uuid,
 	"publication_id" uuid,
 	"reason" text DEFAULT '' NOT NULL,
@@ -201,9 +202,10 @@ BEGIN
   IF TG_OP = 'DELETE' THEN
     RAISE EXCEPTION 'certifications are append-only';
   END IF;
-  IF (NEW.staff_id, NEW.track_id, NEW.level, NEW.effective_from, NEW.expires_on, NEW.basis, NEW.conditional, NEW.policy_id, NEW.source_ref, NEW.created_at)
-     IS DISTINCT FROM (OLD.staff_id, OLD.track_id, OLD.level, OLD.effective_from, OLD.expires_on, OLD.basis, OLD.conditional, OLD.policy_id, OLD.source_ref, OLD.created_at)
-     OR (OLD.verified AND NOT NEW.verified) THEN
+  IF (NEW.staff_id, NEW.track_id, NEW.level, NEW.effective_from, NEW.expires_on, NEW.basis, NEW.conditional, NEW.policy_id, NEW.source_ref, NEW.created_by, NEW.created_at)
+     IS DISTINCT FROM (OLD.staff_id, OLD.track_id, OLD.level, OLD.effective_from, OLD.expires_on, OLD.basis, OLD.conditional, OLD.policy_id, OLD.source_ref, OLD.created_by, OLD.created_at)
+     OR (OLD.verified AND (NEW.verified, NEW.verified_by, NEW.verified_at, NEW.self_verified) IS DISTINCT FROM (OLD.verified, OLD.verified_by, OLD.verified_at, OLD.self_verified))
+     OR (NOT NEW.verified AND (NEW.verified_by IS NOT NULL OR NEW.self_verified)) THEN
     RAISE EXCEPTION 'certifications are append-only: only verifying is allowed';
   END IF;
   RETURN NEW;

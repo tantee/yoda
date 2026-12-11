@@ -8888,7 +8888,9 @@
       "aboveTrackMax": "That level is above the track's highest.",
       "noSupervisor": "This person has no supervisor today.",
       "alreadyVerified": "Already verified.",
-      "badDates": "The end date comes before the start."
+      "badDates": "The end date comes before the start.",
+      "selfCertification": "Nobody records or verifies a certification about themselves: ask another HR admin.",
+      "fourEyes": "Another HR admin verifies what you recorded or imported."
     },
     "grant": {
       "hr_admin": "Directory admin",
@@ -9537,7 +9539,8 @@
         "conditional": "A conditional pass: HR confirms when the condition is met.",
         "pending_verification": "Recorded but not yet verified by HR, so it does not count yet.",
         "not_certified": "No certification is recorded for you."
-      }
+      },
+      "verifyReason": "Reason for verifying (needed when you recorded it yourself as the only HR admin)"
     },
     "cutover": {
       "title": "Import from the former system",
@@ -9558,7 +9561,7 @@
         "wrong_format": "Not a yoda-staff-bundle file.",
         "wrong_version": "Unsupported bundle version (expected 1).",
         "empty": "The bundle has no rows.",
-        "too_large": "A section has more than 20,000 rows."
+        "too_large": "A section has more than 5,000 rows."
       },
       "error": {
         "invalid": "the row is not valid",

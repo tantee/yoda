@@ -67,6 +67,8 @@ export class HttpError extends Error {
         | 'self_grant'
         | 'bootstrap_hr_admin_only'
         | 'command_mismatch'
+        | 'self_certification'
+        | 'four_eyes'
       /** The alias an `alias_taken` error is about. */
       alias?: string
       /** Machine-readable detail for some errors (runner claims: why `invalid_state`; a setting's lock reason). */

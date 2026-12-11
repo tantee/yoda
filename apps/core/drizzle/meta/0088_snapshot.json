@@ -1,5 +1,5 @@
 {
-  "id": "22d64865-2682-4bd8-8cf2-e35d2f0dc1fd",
+  "id": "9b284445-405d-439c-93a6-766365706675",
   "prevId": "318ce289-5997-42ac-a88a-fb1c81f6bebb",
   "version": "7",
   "dialect": "postgresql",
@@ -3462,6 +3462,13 @@
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
+        },
+        "self_verified": {
+          "name": "self_verified",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
         },
         "policy_id": {
           "name": "policy_id",

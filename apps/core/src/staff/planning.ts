@@ -204,14 +204,18 @@ async function expectationsOut(db: Db | Tx, rows: ExpRow[]): Promise<Map<string,
   )
 }
 
-function idpOut(r: IdpRow, names: Map<string, string>, forStaff = false): Idp {
+/**
+ * An IDP as it goes out. For the person (`forStaff`): never the AI draft, and the supervisor's text only once the
+ * team plan is approved (`approved`): before that it is the supervisor's draft (security review of 1.75.0, L2).
+ */
+function idpOut(r: IdpRow, names: Map<string, string>, forStaff = false, approved = false): Idp {
   return {
     id: r.id,
     expectationSeq: r.expectationSeq,
     // The person reads the supervisor's text only (§7.1: the AI drafts, the supervisor edits, the person reads).
     state: forStaff ? 'pending' : (r.state as Idp['state']),
     aiText: forStaff || r.aiSeq !== r.expectationSeq ? '' : r.aiText,
-    humanText: r.humanText,
+    humanText: forStaff && !approved ? '' : r.humanText,
     stale: !!r.humanText && r.humanSeq !== null && r.humanSeq < r.expectationSeq,
     editedBy: r.editedBy ? (names.get(r.editedBy) ?? null) : null,
     editedAt: r.editedAt?.toISOString() ?? null,
@@ -312,6 +316,13 @@ async function requirementsOf(
 }
 
 type Viewer = { hrAdmin: boolean; ownPlan: boolean }
+
+/** What an approval locks: the basket, the skills per track and competency, every member's expectation version. */
+export const planSnapshot = (view: TeamPlan): Record<string, unknown> => ({
+  basket: view.basket.map((s) => ({ skillId: s.skillId, code: s.code, seq: s.seq })),
+  requirements: view.requirements.map((r) => ({ track: r.trackCode, competency: r.competencyCode, requiredLevel: r.requiredLevel, skills: r.skills.map((s) => ({ skillId: s.skillId, code: s.code, seq: s.seq })) })),
+  expectations: view.members.map((m) => ({ staffId: m.staffId, seq: m.expectation?.seq ?? null, track: m.expectation?.trackCode ?? null, level: m.expectation?.expectedLevel ?? null })),
+})
 
 /** A plan as the supervisor or an HR reader sees it (members: the supervisor's direct reports today). */
 export async function planView(db: Db | Tx, cycle: CycleRow, supervisor: ProfileRow, viewer: Viewer): Promise<TeamPlan> {
@@ -417,7 +428,8 @@ export async function listPlans(db: Db, cycleId: string): Promise<PlanSummary[]>
 /** One plan by id (HR readers). */
 export async function planById(db: Db | Tx, a: HrAccess, id: string): Promise<TeamPlan> {
   const [plan] = await db.select().from(teamPlans).where(eq(teamPlans.id, id))
-  if (!plan) throw notFound()
+  // Only HR readers and the plan's own supervisor; anyone else gets the same 404 as for no plan (L3).
+  if (!plan || (!a.hrReader && a.profile?.id !== plan.supervisorId)) throw notFound()
   const [sup] = await db.select().from(staffProfiles).where(eq(staffProfiles.id, plan.supervisorId))
   const cycle = await cycleRow(db, plan.cycleId)
   return planView(db, cycle, sup!, { hrAdmin: a.hrAdmin, ownPlan: a.profile?.id === sup!.id })
@@ -562,11 +574,7 @@ export async function decidePlan(ctx: WorkCtx, a: HrAccess, id: string, body: Pl
       approvedBy: a.me.id,
       selfApproved,
       reopenedStaffIds: [],
-      snapshot: {
-        basket: view.basket.map((s) => ({ skillId: s.skillId, code: s.code, seq: s.seq })),
-        requirements: view.requirements.map((r) => ({ track: r.trackCode, competency: r.competencyCode, requiredLevel: r.requiredLevel, skills: r.skills.map((s) => ({ skillId: s.skillId, code: s.code, seq: s.seq })) })),
-        expectations: view.members.map((m) => ({ staffId: m.staffId, seq: m.expectation?.seq ?? null, track: m.expectation?.trackCode ?? null, level: m.expectation?.expectedLevel ?? null })),
-      },
+      snapshot: planSnapshot(view),
     })
     action = 'plan_approve'
   } else if (body.decision === 'return') {
@@ -654,13 +662,13 @@ export async function setExpectation(tx: Tx, a: HrAccess, body: ExpectationSet):
     return (await expectationsOut(tx, [row!])).get(row!.staffId)!
   }
   if (prior) return out(prior.id)
+  // Authorize before anything else is looked up, with one answer for "no such person" and "not yours" (L3).
+  const [staff] = await tx.select().from(staffProfiles).where(eq(staffProfiles.id, body.staffId))
+  const supervisorId = staff ? await supervisorOn(tx, staff.id, today()) : null
+  const leads = !!a.profile && !!supervisorId && supervisorId === a.profile.id
+  if (!staff || (!leads && !a.hrAdmin)) throw notFound()
   const cycle = await cycleRow(tx, body.cycleId)
   if (cycle.state === 'closed') throw invalidState('cycle_closed')
-  const [staff] = await tx.select().from(staffProfiles).where(eq(staffProfiles.id, body.staffId))
-  if (!staff) throw notFound()
-  const supervisorId = await supervisorOn(tx, staff.id, today())
-  const leads = !!a.profile && supervisorId === a.profile.id
-  if (!leads && !a.hrAdmin) throw forbidden()
   if (!supervisorId) throw invalidState('no_supervisor')
   const plan = await lockPlan(tx, cycle.id, supervisorId, a.me.id)
   const reopened = plan.state === 'approved' && plan.reopenedStaffIds.includes(staff.id)
@@ -761,9 +769,9 @@ async function idpFor(tx: Db | Tx, a: HrAccess, id: string, lock = false): Promi
   return { idp, staff: staff!, lead: leads || a.hrAdmin, own }
 }
 
-async function idpBack(tx: Db | Tx, id: string, forStaff = false): Promise<Idp> {
+async function idpBack(tx: Db | Tx, id: string, forStaff = false, approved = false): Promise<Idp> {
   const [row] = await tx.select().from(idps).where(eq(idps.id, id))
-  return idpOut(row!, await editorNames(tx, [row!]), forStaff)
+  return idpOut(row!, await editorNames(tx, [row!]), forStaff, approved)
 }
 
 /** The supervisor's text: what the person reads (any time in a live cycle). */
@@ -789,20 +797,25 @@ export async function saveIdp(tx: Tx, a: HrAccess, id: string, body: IdpSave): P
   return idpBack(tx, idp.id)
 }
 
-/** The person's comment on their IDP. */
+/**
+ * The person's comment on their IDP, once their supervisor's plan is approved (before that they do not see it: L2).
+ * It does not change the IDP's version, which is the supervisor's: a comment never makes the supervisor's save stale.
+ */
 export async function commentIdp(ctx: WorkCtx, a: HrAccess, id: string, body: IdpComment): Promise<Idp> {
   const tx = ctx.tx
   const { idp, staff, own } = await idpFor(tx, a, id, true)
   if (!own) throw forbidden()
-  if (idp.version !== body.version) throw versionConflict(idp.version)
-  await tx.update(idps).set({ staffComment: body.comment, staffCommentAt: new Date(), version: sql`${idps.version} + 1`, updatedAt: sql`now()` }).where(eq(idps.id, idp.id))
-  await audit(tx, { actorId: a.me.id, action: 'idp_comment', objectKind: 'idp', objectId: idp.id, subjectStaffId: staff.id, subjectPersonId: staff.personId, subjectName: staff.displayName, after: { length: body.comment.length } })
   const supervisorId = await supervisorOn(tx, staff.id, today())
+  const plan = supervisorId ? await planOf(tx, idp.cycleId, supervisorId) : null
+  if (plan?.state !== 'approved') throw invalidState('plan_not_approved')
+  if (idp.version !== body.version) throw versionConflict(idp.version)
+  await tx.update(idps).set({ staffComment: body.comment, staffCommentAt: new Date(), updatedAt: sql`now()` }).where(eq(idps.id, idp.id))
+  await audit(tx, { actorId: a.me.id, action: 'idp_comment', objectKind: 'idp', objectId: idp.id, subjectStaffId: staff.id, subjectPersonId: staff.personId, subjectName: staff.displayName, after: { length: body.comment.length } })
   const supPerson = supervisorId ? await personOfStaff(tx, supervisorId) : null
   if (supPerson && body.comment) {
     await notify(ctx, { personId: supPerson, kind: 'action', title: 'ความเห็นต่อแผนพัฒนารายบุคคล', body: `${staff.displayName} แสดงความเห็นต่อ IDP ของตน`, link: planLink, dedupeKey: `hr-idp-comment:${idp.id}:${Date.now()}` })
   }
-  return idpBack(tx, idp.id, true)
+  return idpBack(tx, idp.id, true, true)
 }
 
 const IdpOutput = z.object({
@@ -934,7 +947,7 @@ export async function myCompetency(db: Db, a: HrAccess, cycleId?: string): Promi
     cycle,
     // A plan not yet approved is still the supervisor's draft: the person sees it once approved (§7.1).
     expectation: planApproved ? exp : null,
-    idp: planApproved && idpRow ? idpOut(idpRow, await editorNames(db, [idpRow]), true) : null,
+    idp: planApproved && idpRow ? idpOut(idpRow, await editorNames(db, [idpRow]), true, true) : null,
     goal: goals.get(me.id) ?? null,
     certification: summaryOf(certs, exp?.trackId ?? null),
     certifications: certs,

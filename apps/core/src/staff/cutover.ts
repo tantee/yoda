@@ -11,7 +11,7 @@ import {
   type CutoverSection,
   type Me,
 } from '@yoda/shared'
-import { and, eq, inArray } from 'drizzle-orm'
+import { eq, inArray, sql } from 'drizzle-orm'
 import type { z } from 'zod'
 import type { Tx } from '../db/client.js'
 import {
@@ -31,6 +31,7 @@ import {
 } from '../db/schema.js'
 import { expiryFor, latestPolicy, certificationsOf, summaryOf } from './certification.js'
 import { auditCommand, hashOf, priorReceipt } from './competency.js'
+import { planSnapshot, planView } from './planning.js'
 import { audit, type AuditInput } from './service.js'
 
 const IMPORT_REASON = 'cut-over import'
@@ -46,8 +47,22 @@ const IMPORT_REASON = 'cut-over import'
  *   cycle: left alone, never overwritten) and refused rows with reasons.
  * - Apply writes all or nothing, and only when no row is refused; it is one transaction and one import run.
  * - Imported certifications start unverified (an HR admin verifies them); exam history is never a certification.
- * - Imported decisions keep no actor: plans and expectations are marked as imported.
+ * - Imported expectations keep no actor (marked as imported). The importer is recorded as who created the imported
+ *   certifications (so verifying them needs someone else: four eyes) and who approved an imported approved plan, which
+ *   must pass the same completeness check as an approval in Yoda (security review of 1.75.0, M1, L1).
+ * - The dry run writes everything in a savepoint and rolls it back, so the checks that need the written rows (plan
+ *   completeness) report in the dry run too. Lookups are batched; a statement timeout bounds each query (L4).
  */
+
+/** Postgres takes at most 65,535 parameters a statement: lookups and inserts go in chunks. */
+const CHUNK = 500
+const chunks = <T>(list: T[]): T[][] => Array.from({ length: Math.ceil(list.length / CHUNK) }, (_, i) => list.slice(i * CHUNK, (i + 1) * CHUNK))
+async function inChunks<T, R>(list: T[], fn: (part: T[]) => Promise<R[]>): Promise<R[]> {
+  const out: R[] = []
+  for (const part of chunks(list)) out.push(...(await fn(part)))
+  return out
+}
+const ROLLBACK = Symbol('dry run')
 
 type Counts = { create: number; unchanged: number; conflict: number; error: number }
 const zero = (): Counts => ({ create: 0, unchanged: 0, conflict: 0, error: 0 })
@@ -82,6 +97,7 @@ export async function importCutover(tx: Tx, me: Me, bundle: unknown, dryRun: boo
   if (!total) return result({ fileError: 'empty' })
   if (CUTOVER_SECTIONS.some((s) => Array.isArray(b[s]) && (b[s] as unknown[]).length > CUTOVER_MAX_ROWS)) return result({ fileError: 'too_large' })
   const bundleHash = hashOf(bundle)
+  await tx.execute(sql`set local statement_timeout = '60s'`)
 
   const inputHash = hashOf({ op: 'cutover', bundleHash })
   if (!dryRun && commandId) {
@@ -109,14 +125,14 @@ export async function importCutover(tx: Tx, me: Me, bundle: unknown, dryRun: boo
     })
   }
 
-  // ---- references ----
+  // ---- references (batched: one query per table, in chunks) ----
   const employeeIds = [
     ...new Set([
       ...plans.flatMap((p) => (p ? [p.supervisorEmployeeId] : [])),
       ...[...exps, ...certs, ...legacy].flatMap((r) => (r ? [r.employeeId] : [])),
     ]),
   ]
-  const staff = employeeIds.length ? await tx.select().from(staffProfiles).where(inArray(staffProfiles.employeeId, employeeIds)) : []
+  const staff = await inChunks(employeeIds, (part) => tx.select().from(staffProfiles).where(inArray(staffProfiles.employeeId, part)))
   const byEmp = new Map(staff.map((s) => [s.employeeId, s]))
   const tracks = new Map((await tx.select().from(careerTracks)).map((t) => [t.code, t]))
   const comps = new Map((await tx.select().from(competencies)).map((c) => [c.code, c]))
@@ -136,14 +152,28 @@ export async function importCutover(tx: Tx, me: Me, bundle: unknown, dryRun: boo
     conflicts.push({ section, index, code })
     counts[section].conflict++
   }
-  const refsTaken = async <T extends { sourceRef: string | null }>(rows: T[]) => new Set(rows.map((r) => r.sourceRef).filter((x): x is string => !!x))
+  const refsOf = (rows: ({ sourceRef: string } | null)[]) => [...new Set(rows.flatMap((r) => (r ? [r.sourceRef] : [])))]
+  const taken = (rows: { sourceRef: string | null }[]) => new Set(rows.map((r) => r.sourceRef).filter((x): x is string => !!x))
+  const existingExps = await inChunks(refsOf(exps), (part) => tx.select().from(expectations).where(inArray(expectations.sourceRef, part)))
   const existingRefs = {
-    plans: await refsTaken(await tx.select({ sourceRef: teamPlans.sourceRef }).from(teamPlans)),
-    expectations: await refsTaken(await tx.select({ sourceRef: expectations.sourceRef }).from(expectations)),
-    idps: await refsTaken(await tx.select({ sourceRef: idps.sourceRef }).from(idps)),
-    certifications: await refsTaken(await tx.select({ sourceRef: certifications.sourceRef }).from(certifications)),
-    legacyResults: await refsTaken(await tx.select({ sourceRef: legacyResults.sourceRef }).from(legacyResults)),
+    plans: taken(await inChunks(refsOf(plans), (part) => tx.select({ sourceRef: teamPlans.sourceRef }).from(teamPlans).where(inArray(teamPlans.sourceRef, part)))),
+    expectations: taken(existingExps),
+    idps: taken(await inChunks(refsOf(idpRows), (part) => tx.select({ sourceRef: idps.sourceRef }).from(idps).where(inArray(idps.sourceRef, part)))),
+    certifications: taken(await inChunks(refsOf(certs), (part) => tx.select({ sourceRef: certifications.sourceRef }).from(certifications).where(inArray(certifications.sourceRef, part)))),
+    legacyResults: taken(await inChunks(refsOf(legacy), (part) => tx.select({ sourceRef: legacyResults.sourceRef }).from(legacyResults).where(inArray(legacyResults.sourceRef, part)))),
   }
+  const expBySourceRef = new Map(existingExps.map((e) => [e.sourceRef!, e]))
+  // What Yoda holds for the people the file names, per cycle and person (expectations, IDPs) or supervisor (plans).
+  const staffIds = staff.map((s) => s.id)
+  const heldExps = new Set(
+    (await inChunks(staffIds, (part) => tx.select({ cycleId: expectations.cycleId, staffId: expectations.staffId }).from(expectations).where(inArray(expectations.staffId, part)))).map((e) => `${e.cycleId}:${e.staffId}`),
+  )
+  const heldIdps = new Map(
+    (await inChunks(staffIds, (part) => tx.select({ cycleId: idps.cycleId, staffId: idps.staffId, humanText: idps.humanText, sourceRef: idps.sourceRef }).from(idps).where(inArray(idps.staffId, part)))).map((d) => [`${d.cycleId}:${d.staffId}`, d]),
+  )
+  const heldPlans = new Set(
+    (await inChunks(staffIds, (part) => tx.select({ cycleId: teamPlans.cycleId, supervisorId: teamPlans.supervisorId }).from(teamPlans).where(inArray(teamPlans.supervisorId, part)))).map((p) => `${p.cycleId}:${p.supervisorId}`),
+  )
 
   // ---- certifications and exam history (first: expectations read the certified level) ----
   const certPlan: (z.infer<typeof CutoverCertification> & { staffId: string; trackId: string })[] = []
@@ -173,13 +203,13 @@ export async function importCutover(tx: Tx, me: Me, bundle: unknown, dryRun: boo
 
   // ---- expectations ----
   const expPlan: (z.infer<typeof CutoverExpectation> & { staffId: string; trackId: string; cycleId: string })[] = []
-  const expByRef = new Map<string, { cycleId: string; staffId: string; existingId?: string; seq: number }>()
+  const expByRef = new Map<string, { cycleId: string; staffId: string; existing: boolean }>()
   const pairsInFile = new Set<string>()
   for (const [i, r] of exps.entries()) {
     if (!r) continue
-    if (existingRefs.expectations.has(r.sourceRef)) {
-      const [e] = await tx.select().from(expectations).where(eq(expectations.sourceRef, r.sourceRef))
-      expByRef.set(r.sourceRef, { cycleId: e!.cycleId, staffId: e!.staffId, existingId: e!.id, seq: e!.seq })
+    const had = expBySourceRef.get(r.sourceRef)
+    if (had) {
+      expByRef.set(r.sourceRef, { cycleId: had.cycleId, staffId: had.staffId, existing: true })
       counts.expectations.unchanged++
       continue
     }
@@ -208,13 +238,12 @@ export async function importCutover(tx: Tx, me: Me, bundle: unknown, dryRun: boo
       continue
     }
     pairsInFile.add(key)
-    const [had] = await tx.select({ id: expectations.id }).from(expectations).where(and(eq(expectations.cycleId, cs[0]!.id), eq(expectations.staffId, s.id))).limit(1)
-    if (had) {
+    if (heldExps.has(key)) {
       conflict('expectations', i, 'expectation_exists')
       continue
     }
     expPlan.push({ ...r, staffId: s.id, trackId: t.id, cycleId: cs[0]!.id })
-    expByRef.set(r.sourceRef, { cycleId: cs[0]!.id, staffId: s.id, seq: 1 })
+    expByRef.set(r.sourceRef, { cycleId: cs[0]!.id, staffId: s.id, existing: false })
     counts.expectations.create++
   }
 
@@ -231,9 +260,9 @@ export async function importCutover(tx: Tx, me: Me, bundle: unknown, dryRun: boo
       refused('idps', i, 'unknown_expectation', r.expectationRef)
       continue
     }
-    if (e.existingId) {
+    if (e.existing) {
       // The expectation came earlier: its IDP exists already (empty or written in Yoda).
-      const [had] = await tx.select({ humanText: idps.humanText, sourceRef: idps.sourceRef }).from(idps).where(and(eq(idps.cycleId, e.cycleId), eq(idps.staffId, e.staffId)))
+      const had = heldIdps.get(`${e.cycleId}:${e.staffId}`)
       if (had && (had.humanText || had.sourceRef)) {
         conflict('idps', i, 'idp_exists')
         continue
@@ -244,7 +273,7 @@ export async function importCutover(tx: Tx, me: Me, bundle: unknown, dryRun: boo
   }
 
   // ---- team plans ----
-  type PlanPlan = z.infer<typeof CutoverPlan> & { cycleId: string; supervisorId: string; basketIds: { id: string; revisionId: string }[]; choices: { trackId: string; competencyId: string; id: string; revisionId: string }[] }
+  type PlanPlan = z.infer<typeof CutoverPlan> & { index: number; cycleId: string; supervisorId: string; basketIds: { id: string; revisionId: string }[]; choices: { trackId: string; competencyId: string; id: string; revisionId: string }[] }
   const planPlan: PlanPlan[] = []
   for (const [i, r] of plans.entries()) {
     if (!r) continue
@@ -294,105 +323,153 @@ export async function importCutover(tx: Tx, me: Me, bundle: unknown, dryRun: boo
       refused('plans', i, bad[0], bad[1])
       continue
     }
-    const [had] = await tx.select({ id: teamPlans.id }).from(teamPlans).where(and(eq(teamPlans.cycleId, cs[0]!.id), eq(teamPlans.supervisorId, s.id)))
-    if (had) {
+    if (heldPlans.has(`${cs[0]!.id}:${s.id}`)) {
       conflict('plans', i, 'plan_exists')
       continue
     }
-    planPlan.push({ ...r, cycleId: cs[0]!.id, supervisorId: s.id, basketIds: [...new Map(basketIds.map((x) => [x.id, x])).values()], choices })
+    planPlan.push({ ...r, index: i, cycleId: cs[0]!.id, supervisorId: s.id, basketIds: [...new Map(basketIds.map((x) => [x.id, x])).values()], choices })
     counts.plans.create++
   }
 
   const named = new Set(employeeIds.filter((e) => byEmp.has(e)))
   const people = { named: named.size, linked: [...named].filter((e) => !!byEmp.get(e)!.personId).length, notLinked: [...named].filter((e) => !byEmp.get(e)!.personId).length }
-  if (dryRun || errors.length) return result({ people, bundleHash })
+  if (errors.length) return result({ people, bundleHash })
 
-  // ---- apply: one run, everything or nothing ----
-  const [run] = await tx.insert(hrImportRuns).values({ kind: 'cutover', bundleHash, counts, createdBy: me.id, commandId: commandId ?? null }).returning()
-  const runId = run!.id
-  const policy = await latestPolicy(tx)
-  // One audit row per item written (as the catalogue import, security review L6), naming the person.
-  const staffById = new Map(staff.map((x) => [x.id, x]))
-  const items: AuditInput[] = []
-  const about = (staffId: string) => {
-    const x = staffById.get(staffId)!
-    return { subjectStaffId: x.id, subjectPersonId: x.personId, subjectName: x.displayName }
-  }
-  const item = (action: AuditInput['action'], objectKind: string, objectId: string, staffId: string, after: Record<string, unknown>) =>
-    items.push({ actorId: me.id, action, objectKind, objectId, ...about(staffId), reason: IMPORT_REASON, after: { ...after, runId } })
-  for (const c of certPlan) {
-    const [cert] = await tx.insert(certifications).values({
-      staffId: c.staffId,
-      trackId: c.trackId,
-      level: c.level,
-      effectiveFrom: c.effectiveFrom,
-      expiresOn: c.expiresOn === undefined ? expiryFor(c.effectiveFrom, c.level, policy?.rules ?? null) : c.expiresOn,
-      basis: 'import',
-      conditional: c.conditional,
-      verified: false,
-      policyId: policy?.id ?? null,
-      reason: IMPORT_REASON,
-      sourceRef: c.sourceRef,
-      importRunId: runId,
-    }).returning()
-    item('cert_create', 'certification', cert!.id, c.staffId, { track: c.trackCode, level: c.level, effectiveFrom: c.effectiveFrom, expiresOn: cert!.expiresOn, sourceRef: c.sourceRef })
-  }
-  for (const l of legacyPlan) {
-    const [res] = await tx.insert(legacyResults).values({
-      staffId: l.staffId,
-      trackId: l.trackId,
-      requestedLevel: l.requestedLevel,
-      resultLevel: l.resultLevel,
-      score: l.score === null ? null : String(l.score),
-      examDate: l.examDate,
-      documentStatus: l.documentStatus,
-      conditional: l.conditional,
-      sourceRef: l.sourceRef,
-      importRunId: runId,
-    }).returning()
-    item('cutover_import', 'legacy_result', res!.id, l.staffId, { track: l.trackCode, resultLevel: l.resultLevel, examDate: l.examDate, sourceRef: l.sourceRef })
-  }
-  const allCerts = await certificationsOf(tx, [...new Set(expPlan.map((e) => e.staffId))])
+  // ---- apply: one run, everything or nothing (a dry run writes it in a savepoint and rolls it back) ----
+  const [importer] = await tx.select({ id: staffProfiles.id }).from(staffProfiles).where(eq(staffProfiles.personId, me.id))
+  const write = async (w: Tx) => {
+    const [run] = await w.insert(hrImportRuns).values({ kind: 'cutover', bundleHash, counts, createdBy: me.id, commandId: commandId ?? null }).returning()
+    const runId = run!.id
+    const policy = await latestPolicy(w)
+    // One audit row per item written (as the catalogue import, security review L6), naming the person.
+    const staffById = new Map(staff.map((x) => [x.id, x]))
+    const items: AuditInput[] = []
+    const about = (staffId: string) => {
+      const x = staffById.get(staffId)!
+      return { subjectStaffId: x.id, subjectPersonId: x.personId, subjectName: x.displayName }
+    }
+    const item = (action: AuditInput['action'], objectKind: string, objectId: string, staffId: string, after: Record<string, unknown>) =>
+      items.push({ actorId: me.id, action, objectKind, objectId, ...about(staffId), reason: IMPORT_REASON, after: { ...after, runId } })
 
-  for (const e of expPlan) {
-    const summary = summaryOf(allCerts.get(e.staffId) ?? [], e.trackId)
-    const [row] = await tx
-      .insert(expectations)
-      .values({ cycleId: e.cycleId, staffId: e.staffId, seq: 1, trackId: e.trackId, expectedLevel: e.expectedLevel, currentLevel: summary.level, basis: summary.level === null ? 'unknown' : 'certified', reason: e.reason, setBy: null, setByRole: 'import', sourceRef: e.sourceRef, importRunId: runId })
-      .returning()
+    const certRows = await inChunks(certPlan, (part) =>
+      w
+        .insert(certifications)
+        .values(
+          part.map((c) => ({
+            staffId: c.staffId,
+            trackId: c.trackId,
+            level: c.level,
+            effectiveFrom: c.effectiveFrom,
+            expiresOn: c.expiresOn === undefined ? expiryFor(c.effectiveFrom, c.level, policy?.rules ?? null) : c.expiresOn,
+            basis: 'import',
+            conditional: c.conditional,
+            verified: false,
+            policyId: policy?.id ?? null,
+            reason: IMPORT_REASON,
+            sourceRef: c.sourceRef,
+            importRunId: runId,
+            // The importer recorded it: verifying it needs someone else (M1).
+            createdBy: me.id,
+          })),
+        )
+        .returning(),
+    )
+    const certByRef = new Map(certRows.map((c) => [c.sourceRef!, c]))
+    for (const c of certPlan) item('cert_create', 'certification', certByRef.get(c.sourceRef)!.id, c.staffId, { track: c.trackCode, level: c.level, effectiveFrom: c.effectiveFrom, expiresOn: certByRef.get(c.sourceRef)!.expiresOn, sourceRef: c.sourceRef })
 
-    item('expectation_set', 'expectation', row!.id, e.staffId, { seq: 1, track: e.trackCode, expectedLevel: e.expectedLevel, cycle: e.cycleLabel, sourceRef: e.sourceRef })
-    await tx.insert(idps).values({ cycleId: e.cycleId, staffId: e.staffId, expectationId: row!.id, expectationSeq: 1 }).onConflictDoNothing()
-  }
-  for (const d of idpPlan) {
-    const [idp] = await tx.select().from(idps).where(and(eq(idps.cycleId, d.cycleId), eq(idps.staffId, d.staffId))).for('update')
-    if (idp) {
-      await tx.update(idps).set({ humanText: d.text, humanSeq: idp.expectationSeq, sourceRef: d.sourceRef, importRunId: runId }).where(eq(idps.id, idp.id))
+    const legacyRows = await inChunks(legacyPlan, (part) =>
+      w
+        .insert(legacyResults)
+        .values(
+          part.map((l) => ({
+            staffId: l.staffId,
+            trackId: l.trackId,
+            requestedLevel: l.requestedLevel,
+            resultLevel: l.resultLevel,
+            score: l.score === null ? null : String(l.score),
+            examDate: l.examDate,
+            documentStatus: l.documentStatus,
+            conditional: l.conditional,
+            sourceRef: l.sourceRef,
+            importRunId: runId,
+          })),
+        )
+        .returning({ id: legacyResults.id, sourceRef: legacyResults.sourceRef }),
+    )
+    const legacyByRef = new Map(legacyRows.map((l) => [l.sourceRef!, l.id]))
+    for (const l of legacyPlan) item('cutover_import', 'legacy_result', legacyByRef.get(l.sourceRef)!, l.staffId, { track: l.trackCode, resultLevel: l.resultLevel, examDate: l.examDate, sourceRef: l.sourceRef })
+
+    const allCerts = await certificationsOf(w, [...new Set(expPlan.map((e) => e.staffId))])
+    const expRows = await inChunks(expPlan, (part) =>
+      w
+        .insert(expectations)
+        .values(
+          part.map((e) => {
+            const summary = summaryOf(allCerts.get(e.staffId) ?? [], e.trackId)
+            return { cycleId: e.cycleId, staffId: e.staffId, seq: 1, trackId: e.trackId, expectedLevel: e.expectedLevel, currentLevel: summary.level, basis: summary.level === null ? ('unknown' as const) : ('certified' as const), reason: e.reason, setBy: null, setByRole: 'import' as const, sourceRef: e.sourceRef, importRunId: runId }
+          }),
+        )
+        .returning(),
+    )
+    const expRowByRef = new Map(expRows.map((e) => [e.sourceRef!, e]))
+    for (const e of expPlan) item('expectation_set', 'expectation', expRowByRef.get(e.sourceRef)!.id, e.staffId, { seq: 1, track: e.trackCode, expectedLevel: e.expectedLevel, cycle: e.cycleLabel, sourceRef: e.sourceRef })
+    await inChunks(expRows, (part) =>
+      w
+        .insert(idps)
+        .values(part.map((e) => ({ cycleId: e.cycleId, staffId: e.staffId, expectationId: e.id, expectationSeq: 1 })))
+        .onConflictDoNothing()
+        .returning({ id: idps.id }),
+    )
+
+    const idpTargets = new Map(
+      (await inChunks([...new Set(idpPlan.map((d) => d.staffId))], (part) => w.select().from(idps).where(inArray(idps.staffId, part)).for('update'))).map((d) => [`${d.cycleId}:${d.staffId}`, d]),
+    )
+    for (const d of idpPlan) {
+      const idp = idpTargets.get(`${d.cycleId}:${d.staffId}`)
+      if (!idp) continue
+      await w.update(idps).set({ humanText: d.text, humanSeq: idp.expectationSeq, sourceRef: d.sourceRef, importRunId: runId }).where(eq(idps.id, idp.id))
       item('idp_update', 'idp', idp.id, d.staffId, { length: d.text.length, seq: idp.expectationSeq, sourceRef: d.sourceRef })
     }
+
+    for (const p of planPlan) {
+      // Written as a draft first: an imported approved plan is approved only when complete, as in Yoda (L1).
+      const [plan] = await w.insert(teamPlans).values({ cycleId: p.cycleId, supervisorId: p.supervisorId, state: 'draft', sourceRef: p.sourceRef, importRunId: runId, createdBy: me.id }).returning()
+      if (p.basketIds.length) await w.insert(teamPlanSkills).values(p.basketIds.map((s) => ({ planId: plan!.id, skillId: s.id, revisionId: s.revisionId })))
+      if (p.choices.length) await w.insert(teamPlanSkills).values(p.choices.map((c) => ({ planId: plan!.id, trackId: c.trackId, competencyId: c.competencyId, skillId: c.id, revisionId: c.revisionId })))
+      let selfApproved = false
+      if (p.state === 'approved') {
+        const cycle = cycleRows.find((c) => c.id === p.cycleId)!
+        const view = await planView(w, cycle, staffById.get(p.supervisorId)!, { hrAdmin: true, ownPlan: false })
+        if (view.problems.length) {
+          counts.plans.create--
+          refused('plans', p.index, 'plan_incomplete', view.problems.join(' '))
+          continue
+        }
+        selfApproved = importer?.id === p.supervisorId
+        await w
+          .update(teamPlans)
+          .set({ state: 'approved', approvedAt: new Date(), approvedBy: me.id, selfApproved, snapshot: { ...planSnapshot(view), imported: true, sourceRef: p.sourceRef } })
+          .where(eq(teamPlans.id, plan!.id))
+      }
+      item(p.state === 'approved' ? 'plan_approve' : 'plan_update', 'plan', plan!.id, p.supervisorId, { state: p.state, cycle: p.cycleLabel, basket: p.basketIds.length, skills: p.choices.length, sourceRef: p.sourceRef, ...(selfApproved ? { selfApproved: true } : {}) })
+    }
+    if (errors.length) return
+    await inChunks(items, async (part) => {
+      await audit(w, part)
+      return []
+    })
+    const out = result({ applied: true, people, bundleHash })
+    const row = { actorId: me.id, action: 'cutover_import' as const, objectKind: 'import', objectId: runId, reason: IMPORT_REASON, after: { bundleHash, counts, runId } }
+    if (commandId) await auditCommand(w, { ...row, commandId }, inputHash, out)
+    else await audit(w, row)
   }
-  for (const p of planPlan) {
-    const [plan] = await tx
-      .insert(teamPlans)
-      .values({
-        cycleId: p.cycleId,
-        supervisorId: p.supervisorId,
-        state: p.state,
-        approvedAt: p.state === 'approved' ? new Date() : null,
-        snapshot: p.state === 'approved' ? { imported: true, sourceRef: p.sourceRef } : null,
-        sourceRef: p.sourceRef,
-        importRunId: runId,
-        createdBy: me.id,
-      })
-      .returning()
-    if (p.basketIds.length) await tx.insert(teamPlanSkills).values(p.basketIds.map((s) => ({ planId: plan!.id, skillId: s.id, revisionId: s.revisionId })))
-    if (p.choices.length) await tx.insert(teamPlanSkills).values(p.choices.map((c) => ({ planId: plan!.id, trackId: c.trackId, competencyId: c.competencyId, skillId: c.id, revisionId: c.revisionId })))
-    item(p.state === 'approved' ? 'plan_approve' : 'plan_update', 'plan', plan!.id, p.supervisorId, { state: p.state, cycle: p.cycleLabel, basket: p.basketIds.length, skills: p.choices.length, sourceRef: p.sourceRef })
-  }
-  await audit(tx, items)
-  const out = result({ applied: true, people, bundleHash })
-  const row = { actorId: me.id, action: 'cutover_import' as const, objectKind: 'import', objectId: runId, reason: IMPORT_REASON, after: { bundleHash, counts, runId } }
-  if (commandId) await auditCommand(tx, { ...row, commandId }, inputHash, out)
-  else await audit(tx, row)
-  return out
+  await tx
+    .transaction(async (sp) => {
+      await write(sp)
+      if (dryRun || errors.length) throw ROLLBACK
+    })
+    .catch((e: unknown) => {
+      if (e !== ROLLBACK) throw e
+    })
+  return result({ applied: !dryRun && !errors.length, people, bundleHash })
 }

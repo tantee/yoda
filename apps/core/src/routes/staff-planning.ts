@@ -13,7 +13,9 @@ import {
   PlanSubmit,
 } from '@yoda/shared'
 import type { FastifyInstance, FastifyRequest } from 'fastify'
+import { inArray } from 'drizzle-orm'
 import { z } from 'zod'
+import { staffProfiles } from '../db/schema.js'
 import { forbidden, HttpError, notFound } from '../auth/plugin.js'
 import { RateLimiter } from '../settings/rate-limit.js'
 import { runWork } from '../work/context.js'
@@ -110,7 +112,12 @@ export function staffPlanningRoutes(app: FastifyInstance): void {
     const a = await gate(request)
     requireHrReader(a)
     const { cycleId } = CycleQuery.parse(request.query)
-    return listPlans(db(), cycleId)
+    const list = await listPlans(db(), cycleId)
+    // The list names every supervisor and how far their team got: a read of their data, recorded (L5).
+    const ids = list.map((p) => p.supervisor.staffId)
+    const sups = ids.length ? await db().select().from(staffProfiles).where(inArray(staffProfiles.id, ids)) : []
+    if (sups.length) await auditReads(db(), a, 'view_list', sups, 'plan', { cycleId })
+    return list
   })
 
   /** A plan by its supervisor (HR readers; a plan nobody saved yet has no id). Audited: it shows people's data. */
@@ -127,8 +134,8 @@ export function staffPlanningRoutes(app: FastifyInstance): void {
   app.get('/hr/plans/:id', async (request) => {
     const a = await gate(request)
     const { id } = IdParams.parse(request.params)
+    // planById authorizes before it builds anything (L3).
     const plan = await planById(db(), a, id)
-    if (!a.hrReader && a.profile?.id !== plan.supervisor.staffId) throw notFound()
     if (a.profile?.id !== plan.supervisor.staffId) await auditReads(db(), a, 'view_list', plan.members.map((m) => ({ id: m.staffId, personId: m.personId, displayName: m.name })), 'plan', { cycle: plan.cycle.label })
     return plan
   })

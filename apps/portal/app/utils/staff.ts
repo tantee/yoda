@@ -87,6 +87,8 @@ const HR_CODES: Record<string, string> = {
   bootstrap_hr_admin_only: 'staff.err.bootstrapOnly',
   command_mismatch: 'staff.err.commandMismatch',
   import_refused: 'staff.err.importRefused',
+  self_certification: 'staff.err.selfCertification',
+  four_eyes: 'staff.err.fourEyes',
 }
 
 export function hrErrorKey(e: unknown): string {

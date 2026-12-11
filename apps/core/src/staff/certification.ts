@@ -1,8 +1,8 @@
 import type { CertBasis, CertPolicyRules, CertStatus, CertSummary, Certification, CertificationInput, LegacyResult, Me } from '@yoda/shared'
-import { and, asc, desc, eq, inArray, isNotNull } from 'drizzle-orm'
-import { invalidState, notFound } from '../auth/plugin.js'
+import { and, asc, desc, eq, inArray, isNotNull, isNull } from 'drizzle-orm'
+import { HttpError, invalidState, notFound } from '../auth/plugin.js'
 import type { Db, Tx } from '../db/client.js'
-import { careerTracks, certPolicies, certifications, legacyResults, rubricVersions, staffProfiles } from '../db/schema.js'
+import { careerTracks, certPolicies, certifications, hrGrants, legacyResults, rubricVersions, staffProfiles } from '../db/schema.js'
 import { auditCommand, hashOf, priorReceipt } from './competency.js'
 import { audit, today } from './service.js'
 
@@ -153,6 +153,8 @@ export async function createCertification(tx: Tx, me: Me, input: CertificationIn
   const [staff] = await tx.select().from(staffProfiles).where(eq(staffProfiles.id, input.staffId))
   const [track] = await tx.select().from(careerTracks).where(eq(careerTracks.id, input.trackId))
   if (!staff || !track) throw notFound()
+  // Nobody records their own certification (security review of 1.75.0, M1).
+  if (staff.personId === me.id) throw selfCertification()
   if (input.level > track.maxLevel) throw invalidState('above_track_max')
   const policy = await latestPolicy(tx)
   const expiresOn = input.expiresOn === undefined ? expiryFor(input.effectiveFrom, input.level, policy?.rules ?? null) : input.expiresOn
@@ -182,14 +184,32 @@ export async function createCertification(tx: Tx, me: Me, input: CertificationIn
   return done(row!.id)
 }
 
-/** An HR admin verifies an imported or entered certification: from then on its level counts. Never undone. */
+/** A certification about oneself: never recorded or verified by the person it is about (M1). */
+export const selfCertification = () => new HttpError(403, { error: 'self_certification' })
+
+/**
+ * An HR admin verifies an imported or entered certification: from then on its level counts. Never undone. Four eyes
+ * (security review of 1.75.0, M1): never about oneself, and by someone other than who recorded or imported it, except
+ * in a department with a single HR admin, where it needs a reason and the row and the audit are marked selfVerified.
+ */
 export async function verifyCertification(tx: Tx, me: Me, id: string, reason: string): Promise<void> {
   const [row] = await tx.select().from(certifications).where(eq(certifications.id, id)).for('update')
   if (!row) throw notFound()
-  if (row.verified) throw invalidState('already_verified')
-  // As skill approvals (§7.1): an HR admin may verify what they entered themselves (a one-admin department), marked.
-  const selfVerified = row.createdBy === me.id
-  await tx.update(certifications).set({ verified: true, verifiedBy: me.id, verifiedAt: new Date() }).where(and(eq(certifications.id, id), eq(certifications.verified, false)))
   const [staff] = await tx.select().from(staffProfiles).where(eq(staffProfiles.id, row.staffId))
+  if (staff?.personId === me.id) throw selfCertification()
+  if (row.verified) throw invalidState('already_verified')
+  const selfVerified = row.createdBy === me.id
+  if (selfVerified) {
+    const admins = await tx
+      .select({ personId: hrGrants.personId })
+      .from(hrGrants)
+      .where(and(eq(hrGrants.grant, 'hr_admin'), isNull(hrGrants.revokedAt)))
+    if (new Set(admins.map((a) => a.personId)).size > 1) throw new HttpError(403, { error: 'four_eyes' })
+    if (!reason.trim()) throw invalidState('reason_required')
+  }
+  await tx
+    .update(certifications)
+    .set({ verified: true, verifiedBy: me.id, verifiedAt: new Date(), selfVerified })
+    .where(and(eq(certifications.id, id), eq(certifications.verified, false)))
   await audit(tx, { actorId: me.id, action: 'cert_verify', objectKind: 'certification', objectId: id, subjectStaffId: row.staffId, subjectPersonId: staff?.personId ?? null, subjectName: staff?.displayName ?? null, reason, before: { verified: false }, after: { verified: true, ...(selfVerified ? { selfVerified: true } : {}) } })
 }

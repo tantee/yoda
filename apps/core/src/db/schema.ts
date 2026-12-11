@@ -4580,6 +4580,8 @@ export const certifications = pgTable(
     verified: boolean('verified').notNull().default(false),
     verifiedBy: uuid('verified_by').references(() => people.id),
     verifiedAt: timestamp('verified_at', { withTimezone: true }),
+    /** Verified by the department's only HR admin about a certification they recorded or imported (with a reason). */
+    selfVerified: boolean('self_verified').notNull().default(false),
     policyId: uuid('policy_id').references(() => certPolicies.id),
     /** The result publication (phase 5) it came from. */
     publicationId: uuid('publication_id'),

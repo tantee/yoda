@@ -1613,8 +1613,8 @@ With the staff directory on, the บุคลากร group also has **สม�
     unverified or expired certification does not count, so your level counts as unknown;
   - the **level expected of you** this cycle, who set it and when, and the skills your supervisor chose for each
     competency that level needs. It shows once your supervisor's plan is approved;
-  - your **IDP** (แผนพัฒนารายบุคคล): the plan your supervisor wrote for you, once the plan is approved. You can send
-    a comment back; your supervisor is notified;
+  - your **IDP** (แผนพัฒนารายบุคคล): the plan your supervisor wrote for you, once the plan is approved (not before:
+    until then it is their draft). You can then send a comment back; your supervisor is notified;
   - **my own goal**: the track and level you aim for, with a note. It is yours alone: your supervisor reads it when
     planning and never changes it;
   - your certification and exam history.

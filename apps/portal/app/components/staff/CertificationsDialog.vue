@@ -39,11 +39,13 @@ watch(open, (v) => {
 }, { immediate: true })
 
 const verifying = ref<string | null>(null)
+// Four eyes (1.75.0 review, M1): another HR admin verifies; the only HR admin verifying their own entry gives a reason.
+const verifyReason = ref('')
 async function verify(c: Certification) {
   verifying.value = c.id
   error.value = ''
   try {
-    await api(`/hr/certifications/${c.id}/verify`, { method: 'POST', body: {} })
+    await api(`/hr/certifications/${c.id}/verify`, { method: 'POST', body: { reason: verifyReason.value } })
     await load()
     emit('changed')
   } catch (e) {
@@ -85,6 +87,7 @@ async function add() {
     <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mb-3" data-testid="action-error">{{ error }}</v-alert>
     <SkeletonList v-if="loading && !certs.length" :rows="2" quiet />
     <CertificationTable v-else :certifications="certs" :legacy-results="legacy" :can-verify="manage" :busy-id="verifying" @verify="verify" />
+    <v-text-field v-if="manage && certs.some((c) => !c.verified)" v-model="verifyReason" :label="t('staff.cert.verifyReason')" density="compact" class="mt-3" data-testid="cert-verify-reason" />
     <v-card v-if="adding" variant="outlined" class="mt-4 pa-4" data-testid="cert-add-form">
       <v-select v-model="form.trackId" :items="tracks" item-value="id" :item-title="(x: CareerTrackOption) => `${x.code} ${x.nameTh}`" :label="t('staff.plan.track')" />
       <v-select v-model="form.level" :items="levelsUpTo(maxLevel)" :label="t('staff.cert.level')" />

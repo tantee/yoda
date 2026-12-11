@@ -24,13 +24,16 @@ the phase 2 catalogue. Migration `0088_staff_planning`. Runners: no update neede
   goal, expectations, IDPs and certifications are in *Export my data*.
 - **Certification status** is derived, never typed in: from the certifications and the policy (validity in fiscal
   years per level, renewal after a major rubric update). Directory admins record exam results and maintained
-  levels; each starts unverified and counts once verified. Certification facts never change (database triggers).
+  levels; each starts unverified and counts once another directory admin verifies it (never about oneself; a
+  department's only directory admin may verify their own entry with a reason, marked). Certification facts never
+  change (database triggers).
 - **แผนทีม for HR readers** (บุคลากร → แผนทีม): every supervisor's plan for a cycle and how far it got. Opening one is
   recorded in each member's access history.
 - **Cut-over import** (D19, directory admins): a `yoda-staff-bundle` JSON file of plans, expectations, IDPs,
   certifications and exam history from the former system, after the staff CSV and the catalogue. Checked first,
   written all or nothing and only with no error; what Yoda already holds is never overwritten (reported as kept).
-  Imported certifications wait for verification. Every imported item is recorded in the access history.
+  Imported certifications wait for verification by someone other than the importer, and an imported approved plan
+  must be complete. Every imported item is recorded in the access history.
 
 ## 1.74.0 — 2026-12-11
 

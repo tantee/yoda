@@ -414,7 +414,9 @@ on every save, and goes into its own field, never over the supervisor's text; ea
 certification took effect counts as a major update for `renewOnMajorUpdate`; step-down and mandatory sitting stay
 with the rollover of phase 5; the cut-over import is a generic `yoda-staff-bundle` JSON file (operations §8i, admin
 guide), imported certifications start unverified, and skill history, access requests and audit history stay in the
-archived former system.
+archived former system. After the security review of 1.75.0: certifications are four-eyes (nobody records or verifies
+their own; the one who recorded or imported a certification does not verify it, except a department's only HR admin,
+with a reason and marked), and an imported approved plan passes the same completeness check as an approval.
 
 Each phase follows the release checklist (version bump, migration, CHANGELOG, operations notes) and lands as its own
 PR with mockups first. Phases 1 to 3 are what RAMA FC has built; 4 and 5 are what it has only designed, so their

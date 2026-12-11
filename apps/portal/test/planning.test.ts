@@ -49,6 +49,13 @@ describe('plan helpers', () => {
       }
     }
   })
+  it('maps the four-eyes refusals on certifications to their own messages (1.75.0 review, M1)', () => {
+    for (const error of ['self_certification', 'four_eyes']) {
+      const key = hrErrorKey({ data: { error } })
+      expect(key).toMatch(/^staff\.err\./)
+      expect(at(th, key), key).toBeTypeOf('string')
+    }
+  })
   it('maps the phase 3 refusals to their own messages', () => {
     for (const reason of ['plan_incomplete', 'plan_submitted', 'plan_approved', 'skill_not_linked', 'above_track_max', 'already_verified']) {
       const key = hrErrorKey({ data: { error: 'invalid_state', reason } })

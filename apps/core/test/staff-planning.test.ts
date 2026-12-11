@@ -220,10 +220,11 @@ describe('team plans, expectations, goals and IDPs (phase 3)', () => {
     expect(p).toMatchObject({ id: null, state: 'draft', editable: true, version: 0 })
     expect(p.members.map((m) => m.name).sort()).toEqual(['ปกรณ์ เครือข่าย', 'สมใจ ใจดี'])
     expect(p.problems).toEqual(expect.arrayContaining([`no_expectation:${ids.dev}`, `no_expectation:${ids.dev2}`]))
-    // Nobody else sets sup's people's expectations; a level above the track's maximum is refused.
-    await fails(sup2, 'POST', '/hr/expectations', { cycleId: c.id, staffId: ids.dev, trackId: ids['T-DEV'], expectedLevel: 2, seq: 0, commandId: randomUUID() }, 403)
-    await fails(dev, 'POST', '/hr/expectations', { cycleId: c.id, staffId: ids.dev, trackId: ids['T-DEV'], expectedLevel: 2, seq: 0, commandId: randomUUID() }, 403)
-    await fails(viewer, 'POST', '/hr/expectations', { cycleId: c.id, staffId: ids.dev, trackId: ids['T-DEV'], expectedLevel: 2, seq: 0, commandId: randomUUID() }, 403)
+    // Nobody else sets sup's people's expectations (the same 404 as for nobody: L3); a level above the track's maximum is refused.
+    await fails(sup2, 'POST', '/hr/expectations', { cycleId: randomUUID(), staffId: randomUUID(), trackId: ids['T-DEV'], expectedLevel: 2, seq: 0, commandId: randomUUID() }, 404)
+    await fails(sup2, 'POST', '/hr/expectations', { cycleId: c.id, staffId: ids.dev, trackId: ids['T-DEV'], expectedLevel: 2, seq: 0, commandId: randomUUID() }, 404)
+    await fails(dev, 'POST', '/hr/expectations', { cycleId: c.id, staffId: ids.dev, trackId: ids['T-DEV'], expectedLevel: 2, seq: 0, commandId: randomUUID() }, 404)
+    await fails(viewer, 'POST', '/hr/expectations', { cycleId: c.id, staffId: ids.dev, trackId: ids['T-DEV'], expectedLevel: 2, seq: 0, commandId: randomUUID() }, 404)
     await fails(sup, 'POST', '/hr/expectations', { cycleId: c.id, staffId: ids.dev, trackId: ids['T-OPS'], expectedLevel: 4, seq: 0, commandId: randomUUID() }, 409, 'above_track_max')
     const e1 = await expect_(sup, c.id, ids.dev!, 2)
     expect(e1).toMatchObject({ seq: 1, trackCode: 'T-DEV', expectedLevel: 2, currentLevel: null, basis: 'unknown', setBy: 'กมล วิชาการ' })
@@ -259,7 +260,12 @@ describe('team plans, expectations, goals and IDPs (phase 3)', () => {
     await fails(sup, 'GET', `/hr/plans?cycleId=${c.id}`, undefined, 403)
     await ok<TeamPlan>(viewer, 'GET', `/hr/plans/${submitted.id}`)
     const reads = await (await testDb()).select().from(hrAudit).where(and(eq(hrAudit.action, 'view_list'), eq(hrAudit.objectKind, 'plan')))
-    expect(reads[0]!.subjectStaffIds.sort()).toEqual([ids.dev, ids.dev2].sort())
+    // The list of plans names the supervisors (L5); opening one names its members.
+    expect(reads.map((r) => [...r.subjectStaffIds].sort().join()).sort()).toEqual([[ids.sup, ids.sup2].sort().join(), [ids.dev, ids.dev2].sort().join()].sort())
+    expect(reads.every((r) => r.actorId === viewer.id)).toBe(true)
+    // Someone who may not read it gets the same 404 as for a plan that does not exist (L3).
+    await fails(sup2, 'GET', `/hr/plans/${submitted.id}`, undefined, 404)
+    await fails(sup2, 'GET', `/hr/plans/${randomUUID()}`, undefined, 404)
     await fails(viewer, 'POST', `/hr/plans/${submitted.id}/decision`, { decision: 'approve', version: submitted.version, commandId: randomUUID() }, 403)
     await fails(hr, 'POST', `/hr/plans/${submitted.id}/decision`, { decision: 'return', version: submitted.version, commandId: randomUUID() }, 409, 'reason_required')
     const approved = await ok<TeamPlan>(hr, 'POST', `/hr/plans/${submitted.id}/decision`, { decision: 'approve', version: submitted.version, commandId: randomUUID() })
@@ -351,13 +357,20 @@ describe('team plans, expectations, goals and IDPs (phase 3)', () => {
     idp = await ok<Idp>(sup, 'PUT', `/hr/idps/${idp.id}`, { humanText: 'ไตรมาส 1: เขียนชุดทดสอบ', version: r.idp.version })
     await fails(sup, 'PUT', `/hr/idps/${idp.id}`, { humanText: 'x', version: r.idp.version }, 409, 'version_conflict')
     await fails(dev, 'PUT', `/hr/idps/${idp.id}`, { humanText: 'x', version: idp.version }, 403)
+    // Before the plan is approved the person neither reads the supervisor's draft nor comments on it (L2).
+    const early = await call(dev, 'POST', `/hr/idps/${idp.id}/comment`, { comment: 'ก่อนอนุมัติ', version: idp.version })
+    expect([early.statusCode, early.json().reason]).toEqual([409, 'plan_not_approved'])
+    expect(early.body).not.toContain('ไตรมาส 1')
     const p = await plan(sup, c.id)
     await ok(sup, 'POST', '/hr/plans/mine/submit', { cycleId: c.id, version: p.version, commandId: randomUUID() })
     await ok(hr, 'POST', `/hr/plans/${p.id}/decision`, { decision: 'approve', version: p.version + 1, commandId: randomUUID() })
     const mine = await ok<MyCompetency>(dev, 'GET', `/hr/me/competency?cycleId=${c.id}`)
     expect(mine.idp).toMatchObject({ humanText: 'ไตรมาส 1: เขียนชุดทดสอบ', aiText: '' })
     const commented = await ok<Idp>(dev, 'POST', `/hr/idps/${idp.id}/comment`, { comment: 'ขอเพิ่มเรื่องการออกแบบ', version: mine.idp!.version })
-    expect(commented.staffComment).toBe('ขอเพิ่มเรื่องการออกแบบ')
+    expect(commented).toMatchObject({ staffComment: 'ขอเพิ่มเรื่องการออกแบบ', humanText: 'ไตรมาส 1: เขียนชุดทดสอบ', aiText: '' })
+    // A comment does not change the supervisor's version: their next save is not refused as stale.
+    expect(commented.version).toBe(mine.idp!.version)
+    expect((await ok<MyCompetency>(dev, 'GET', `/hr/me/competency?cycleId=${c.id}`)).idp!.staffComment).toBe('ขอเพิ่มเรื่องการออกแบบ')
     await fails(sup, 'POST', `/hr/idps/${idp.id}/comment`, { comment: 'x', version: commented.version }, 403)
     expect((await (await testDb()).select().from(notifications).where(eq(notifications.personId, sup.id))).some((n) => n.title === 'ความเห็นต่อแผนพัฒนารายบุคคล')).toBe(true)
     // An answer for an older expectation version is dropped: the expectation changes while the model writes.
@@ -388,8 +401,13 @@ describe('team plans, expectations, goals and IDPs (phase 3)', () => {
     expect(cert).toMatchObject({ level: 3, expiresOn: '2028-09-30', verified: false, status: 'pending_verification' })
     expect(await ok<Certification>(hr, 'POST', '/hr/certifications', input, 201)).toEqual(cert)
     await fails(sup, 'POST', `/hr/certifications/${cert.id}/verify`, {}, 403)
-    await ok(hr, 'POST', `/hr/certifications/${cert.id}/verify`, {}, 204)
-    await fails(hr, 'POST', `/hr/certifications/${cert.id}/verify`, {}, 409, 'already_verified')
+    // Nobody records their own certification (M1).
+    await fails(hr, 'POST', '/hr/certifications', { ...input, staffId: ids.hr, commandId: randomUUID() }, 403, 'self_certification')
+    // The only HR admin may verify what they recorded, with a reason, marked on the row and in the audit.
+    await fails(hr, 'POST', `/hr/certifications/${cert.id}/verify`, {}, 409, 'reason_required')
+    await ok(hr, 'POST', `/hr/certifications/${cert.id}/verify`, { reason: 'ผู้ดูแลคนเดียว ตรวจกับเอกสารผลสอบแล้ว' }, 204)
+    await fails(hr, 'POST', `/hr/certifications/${cert.id}/verify`, { reason: 'x' }, 409, 'already_verified')
+    expect((await (await testDb()).select().from(certifications).where(eq(certifications.id, cert.id)))[0]).toMatchObject({ verified: true, verifiedBy: hr.id, createdBy: hr.id, selfVerified: true })
     const verified = (await ok<{ certifications: Certification[] }>(dev, 'GET', `/hr/staff/${ids.dev}/certifications`)).certifications[0]!
     expect(verified.status).toBe(verified.expiresOn! < today() ? 'expired' : 'current')
     const row = (await (await testDb()).select().from(hrAudit).where(eq(hrAudit.action, 'cert_verify')))[0]!
@@ -397,6 +415,17 @@ describe('team plans, expectations, goals and IDPs (phase 3)', () => {
     const db = await testDb()
     await refused(db.update(certifications).set({ level: 4 }).where(eq(certifications.id, cert.id)), /append-only/)
     await refused(db.update(certifications).set({ verified: false }).where(eq(certifications.id, cert.id)), /append-only/)
+    await refused(db.update(certifications).set({ selfVerified: false }).where(eq(certifications.id, cert.id)), /append-only/)
+    await refused(db.update(certifications).set({ createdBy: viewer.id }).where(eq(certifications.id, cert.id)), /append-only/)
+    // With a second HR admin, four eyes: the one who recorded it never verifies it; the other does, unmarked.
+    await ok(hr, 'POST', '/hr/grants', { personId: viewer.id, grant: 'hr_admin' }, 201)
+    const second = await ok<Certification>(hr, 'POST', '/hr/certifications', { ...input, staffId: ids.dev2, commandId: randomUUID() }, 201)
+    await fails(hr, 'POST', `/hr/certifications/${second.id}/verify`, { reason: 'ขอยืนยันเอง' }, 403, 'four_eyes')
+    await ok(viewer, 'POST', `/hr/certifications/${second.id}/verify`, {}, 204)
+    expect((await db.select().from(certifications).where(eq(certifications.id, second.id)))[0]).toMatchObject({ verifiedBy: viewer.id, selfVerified: false })
+    // Nor does anyone verify a certification about themselves, even one someone else recorded.
+    const about = await ok<Certification>(viewer, 'POST', '/hr/certifications', { ...input, staffId: ids.hr, commandId: randomUUID() }, 201)
+    await fails(hr, 'POST', `/hr/certifications/${about.id}/verify`, { reason: 'x' }, 403, 'self_certification')
     await refused(db.delete(certifications).where(eq(certifications.id, cert.id)), /append-only/)
     // The expectation set afterwards records the certified level.
     const c = await cycle()
@@ -427,13 +456,28 @@ describe('team plans, expectations, goals and IDPs (phase 3)', () => {
           supervisorEmployeeId: '200003',
           state: 'approved',
           basket: ['การออกแบบ API แบบ REST'],
-          skills: [{ trackCode: 'T-DEV', competencyCode: 'DEMO-C2', skillTitle: 'การเขียนชุดทดสอบอัตโนมัติ' }],
+          skills: [
+            { trackCode: 'T-DEV', competencyCode: 'DEMO-C2', skillTitle: 'การเขียนชุดทดสอบอัตโนมัติ' },
+            { trackCode: 'T-DEV', competencyCode: 'DEMO-C2', skillTitle: 'การออกแบบ API แบบ REST' },
+            { trackCode: 'T-DEV', competencyCode: 'DEMO-C1', skillTitle: 'การสื่อสารกับผู้ใช้งาน' },
+            { trackCode: 'T-DEV', competencyCode: 'DEMO-C1', skillTitle: 'การเก็บความต้องการ' },
+          ],
         },
       ],
     }
     await fails(sup, 'POST', '/hr/cutover/import', { bundle, dryRun: true }, 403)
     await fails(viewer, 'POST', '/hr/cutover/import', { bundle, dryRun: true }, 403)
     expect((await ok<CutoverResult>(hr, 'POST', '/hr/cutover/import', { bundle: { ...bundle, format: 'x' }, dryRun: true })).fileError).toBe('wrong_format')
+    // At most 5,000 rows a section (L4).
+    const many = Array.from({ length: 5001 }, (_, i) => ({ sourceRef: `L-${i}`, employeeId: '200005' }))
+    expect((await ok<CutoverResult>(hr, 'POST', '/hr/cutover/import', { bundle: { ...bundle, legacyResults: many }, dryRun: true })).fileError).toBe('too_large')
+    // An approved plan passes the same completeness check as an approval in Yoda, in the dry run too (L1).
+    const thin = { ...bundle, plans: [{ ...bundle.plans[0]!, skills: bundle.plans[0]!.skills.slice(0, 1) }] }
+    const incomplete = await ok<CutoverResult>(hr, 'POST', '/hr/cutover/import', { bundle: thin, dryRun: true })
+    expect(incomplete.errors).toEqual([{ section: 'plans', index: 0, code: 'plan_incomplete', value: 'skills:T-DEV:DEMO-C1 skills:T-DEV:DEMO-C2' }])
+    expect(incomplete.counts.plans).toMatchObject({ create: 0, error: 1 })
+    expect(await ok<CutoverResult>(hr, 'POST', '/hr/cutover/import', { bundle: thin, dryRun: false, commandId: randomUUID() })).toMatchObject({ applied: false })
+    expect(await (await testDb()).select().from(certifications)).toHaveLength(0)
     const dry = await ok<CutoverResult>(hr, 'POST', '/hr/cutover/import', { bundle, dryRun: true })
     expect(dry.counts).toMatchObject({
       certifications: { create: 2 },
@@ -461,7 +505,9 @@ describe('team plans, expectations, goals and IDPs (phase 3)', () => {
     expect(certs.certifications[0]).toMatchObject({ basis: 'import', verified: false, status: 'pending_verification', expiresOn: null })
     expect(certs.legacyResults[0]).toMatchObject({ resultLevel: 2, score: 71.5, documentStatus: 'ผ่าน' })
     const p = await plan(sup, c.id)
-    expect(p).toMatchObject({ state: 'approved' })
+    expect(p).toMatchObject({ state: 'approved', approvedBy: 'ปรียา บุคคล', selfApproved: false })
+    // The importer recorded the certifications: verifying them is someone else's (M1).
+    expect((await (await testDb()).select().from(certifications)).map((x) => x.createdBy)).toEqual([hr.id, hr.id])
     expect(p.basket.map((s) => s.title)).toEqual(['การออกแบบ API แบบ REST'])
     const devRow = p.members.find((m) => m.staffId === ids.dev)!
     expect(devRow.expectation).toMatchObject({ seq: 1, expectedLevel: 2, basis: 'unknown', setBy: null })
