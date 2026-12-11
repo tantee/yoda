@@ -4,6 +4,39 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.75.0 — 2026-12-11
+
+**Planning, IDPs and certification (บุคลากรและสมรรถนะ), phase 3 of staff and competency**, as approved in
+[the proposal](docs/design/staff-management-proposal.md) (§6.3, §11 phase 3, D19). Needs the staff directory on and
+the phase 2 catalogue. Migration `0088_staff_planning`. Runners: no update needed.
+
+- **Team plans** (บุคลากร → ทีมของฉัน → แผนทีม): in a cycle's *supervisor planning* window, a supervisor sets each
+  person's expected track and level, chooses approved skills for every competency the expected levels need under
+  the cycle's rubric (at least two each; directory admins set the minimum), and keeps a basket of further skills. A
+  complete plan is submitted; a directory admin approves it (it locks), returns it with a reason, resets an approved
+  plan to draft, or reopens one person. Every expectation is a new version; nothing is overwritten.
+- **IDPs**: one per person and cycle, bound to the expectation version. *Draft with AI* writes a proposal through HR
+  AI (self-hosted models only, as in 1.74.0; no names or IDs sent); it never replaces the supervisor's text, and an
+  answer for an older expectation version is dropped. People read the supervisor's text, never the AI draft, once
+  the plan is approved, and can comment on it.
+- **สมรรถนะของฉัน** (my competency): my certification status, the level expected of me with the chosen skills, my
+  IDP, my own goal (mine alone; my supervisor reads it when planning), and my certification and exam history. The
+  goal, expectations, IDPs and certifications are in *Export my data*.
+- **Certification status** is derived, never typed in: from the certifications and the policy (validity in fiscal
+  years per level, renewal after a major rubric update). Directory admins record exam results and maintained
+  levels; each starts unverified and counts once another directory admin verifies it (never about oneself; a
+  Yoda's only directory admin, with no other in the last 30 days, may verify their own entry with a reason, marked).
+  Nobody links their own staff record; a certification recorded or verified by the person its record is linked to
+  shows *needs re-verification* and counts once another directory admin verifies it again.
+  Certification facts never change (database triggers).
+- **แผนทีม for HR readers** (บุคลากร → แผนทีม): every supervisor's plan for a cycle and how far it got. Opening one is
+  recorded in each member's access history.
+- **Cut-over import** (D19, directory admins): a `yoda-staff-bundle` JSON file of plans, expectations, IDPs,
+  certifications and exam history from the former system, after the staff CSV and the catalogue. Checked first,
+  written all or nothing and only with no error; what Yoda already holds is never overwritten (reported as kept).
+  Imported certifications wait for verification by someone other than the importer, and an imported approved plan
+  must be complete. Every imported item is recorded in the access history.
+
 ## 1.74.0 — 2026-12-11
 
 **Competencies, skills and assessment cycles (บุคลากรและสมรรถนะ), phase 2 of staff and competency**, as approved in

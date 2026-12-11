@@ -26,7 +26,7 @@ import { meetingTools } from '../src/meetings/tools.js'
 import { hrDeadlineReminders } from '../src/staff/cycles.js'
 import { bangkokDate } from '../src/status/health.js'
 import { addDays } from '../src/timesheet/service.js'
-import { resetDb, testDb } from './helpers.js'
+import { resetDb, testDb, linkOwnRecord } from './helpers.js'
 import { auth, login, makeApp, type Who } from './support.js'
 
 /**
@@ -113,7 +113,8 @@ async function enrol(): Promise<Record<string, string>> {
     ['dev', dev, '100005'],
     ['other', other, '100006'],
   ] as const) {
-    ids[key] = (await ok<StaffDetail>(hr, 'POST', '/hr/staff', { employeeId: emp, name: key, personId: who.id }, 201)).id
+    ids[key] = (await ok<StaffDetail>(hr, 'POST', '/hr/staff', { employeeId: emp, name: key, ...(who !== hr && { personId: who.id }) }, 201)).id
+    if (who === hr) await linkOwnRecord(ids[key]!, hr.id)
   }
   await ok(hr, 'POST', `/hr/staff/${ids.dev}/supervisor`, { supervisorId: ids.sup, validFrom: addDays(today(), -30) })
   await ok(hr, 'POST', `/hr/staff/${ids.other}/supervisor`, { supervisorId: ids.sup2, validFrom: addDays(today(), -30) })

@@ -34,6 +34,9 @@ const DIRECTORY = item('staff.directory', '/admin/people', 'mdi-badge-account-ho
 const SKILLS = item('staff.skills', '/staff/skills', 'mdi-lightbulb-group-outline')
 const CATALOGUE = item('staff.catalogue', '/staff/catalogue', 'mdi-bookshelf')
 const CYCLES = item('staff.cycles', '/staff/cycles', 'mdi-timeline-clock-outline')
+/** Phase 3 (1.75.0): my expectation, IDP and certification; every team plan for HR readers (supervisors plan in ทีมของฉัน). */
+const MY_COMPETENCY = item('staff.competency', '/staff/competency', 'mdi-school-outline')
+const PLANS = item('staff.plans', '/staff/plans', 'mdi-clipboard-check-multiple-outline')
 
 /**
  * What the menu needs from `GET /hr/me`: null while unknown, for requesters, or with the module off (the default).
@@ -70,8 +73,10 @@ export function navGroupsFor(me: Me, hr: HrNav = null): NavGroup[] {
   ]
   if (hr) {
     const items = [MY_RECORD]
+    if (hr.enrolled) items.push(MY_COMPETENCY)
     if (hr.isSupervisor) items.push(MY_TEAM)
     if (hr.enrolled || hr.reader) items.push(SKILLS, CATALOGUE, CYCLES)
+    if (hr.reader) items.push(PLANS)
     // A Yoda administrator reaches the directory from ระบบ → บุคลากร.
     if (hr.reader && !me.isAdmin) items.push(DIRECTORY)
     groups.push({ key: 'nav.group.staff', items })

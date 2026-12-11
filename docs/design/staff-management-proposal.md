@@ -405,6 +405,19 @@ content ships with Yoda.
 | **4. Portfolio and evidence** | 1.73 | Portfolios, evidence upload and Yoda-work evidence, links to criteria and skills, page-aware extraction, AI evidence reading, coverage checklist and gap summary, stale evidence, countdown to the cut-off. |
 | **5. Assessment and certification** | 1.74 | Submission snapshot (and auto-submit at the cut-off), supervisor and committee review queues, manual scoring with reasons, exam groups / sessions / components / scores, publication citing the meeting, certifications and rollover (level carry-forward, step-down, mandatory sitting), compensation eligibility list and skill dashboard. |
 
+**Built so far:** phase 1 in 1.73.0, phase 2 in 1.74.0, phase 3 in 1.75.0. Phase 3 choices where this document
+left room: plan states are draft → submitted → approved, and "per-person reset" is an HR admin reopening one person
+of an approved plan (a whole-plan reset to draft is also offered, with a reason); the minimum of skills per
+competency is a department setting (`hr_plan_min_skills`, default 2); the requirements come from the cycle's rubric
+version (track requirements at the expected career level); the IDP AI draft is asked for with a button rather than
+on every save, and goes into its own field, never over the supervisor's text; each approved rubric version after a
+certification took effect counts as a major update for `renewOnMajorUpdate`; step-down and mandatory sitting stay
+with the rollover of phase 5; the cut-over import is a generic `yoda-staff-bundle` JSON file (operations §8i, admin
+guide), imported certifications start unverified, and skill history, access requests and audit history stay in the
+archived former system. After the security review of 1.75.0: certifications are four-eyes (nobody records or verifies
+their own; the one who recorded or imported a certification does not verify it, except a Yoda's only HR admin (no other in the last 30 days),
+with a reason and marked), and an imported approved plan passes the same completeness check as an approval.
+
 Each phase follows the release checklist (version bump, migration, CHANGELOG, operations notes) and lands as its own
 PR with mockups first. Phases 1 to 3 are what RAMA FC has built; 4 and 5 are what it has only designed, so their
 rules (rubric scoring bands, exam weights, policy dates) need the owner's confirmation before they are built.

@@ -56,7 +56,9 @@
       "directory": "Staff directory",
       "skills": "Skill registry",
       "catalogue": "Competencies and tracks",
-      "cycles": "Assessment cycles"
+      "cycles": "Assessment cycles",
+      "competency": "My competency",
+      "plans": "Team plans"
     }
   },
   "projects": {
@@ -8828,7 +8830,8 @@
       "emptyText": "If this is wrong, ask a directory admin",
       "since": "Supervisor since",
       "view": "View",
-      "viewNamed": "View {name}"
+      "viewNamed": "View {name}",
+      "members": "Members"
     },
     "err": {
       "employeeIdTaken": "This employee ID is already in use",
@@ -8851,7 +8854,7 @@
       "commandMismatch": "This import was already sent with another file or by someone else; check the file again",
       "noPendingLink": "There is no link waiting for approval any more",
       "recordLinked": "This record is already linked to an account",
-      "windowClosed": "The skill revision window is closed.",
+      "windowClosed": "The window for this step is not open.",
       "ownDraft": "Someone else approves your own draft.",
       "noDraft": "There is no draft waiting.",
       "skillClosed": "This skill is retired, merged or cancelled.",
@@ -8872,7 +8875,26 @@
       "alreadyFrozen": "This cycle's skill set is already frozen.",
       "importRefused": "The file has errors: nothing was imported.",
       "cancelNotOwn": "Only the person who wrote this draft or an HR admin can cancel it.",
-      "notCancelled": "Only a cancelled draft can be reopened."
+      "notCancelled": "Only a cancelled draft can be reopened.",
+      "planIncomplete": "The plan is not complete yet: see what is missing.",
+      "planSubmitted": "The plan is waiting for HR: it cannot change now.",
+      "planApproved": "The plan is approved and locked: ask an HR admin to reopen this person.",
+      "planNotSubmitted": "The plan is not waiting for approval.",
+      "planNotApproved": "The plan is not approved.",
+      "noTeam": "You lead nobody today.",
+      "notInTeam": "This person is not in the team.",
+      "skillNotApproved": "Only approved skills can be chosen.",
+      "skillNotLinked": "That skill is not linked to this competency.",
+      "aboveTrackMax": "That level is above the track's highest.",
+      "noSupervisor": "This person has no supervisor today.",
+      "alreadyVerified": "Already verified.",
+      "badDates": "The end date comes before the start.",
+      "selfCertification": "Nobody records or verifies a certification about themselves: ask another HR admin.",
+      "fourEyes": "Another HR admin verifies what you recorded or imported.",
+      "selfLink": "Another HR admin links or unlinks your own staff record.",
+      "reasonTooShort": "Give a reason of at least 10 characters.",
+      "recordedByPerson": "This account recorded or verified a certification on this record: give a reason to link it. That certification then needs another HR admin to verify it again before it counts.",
+      "reverifyNotNeeded": "This certification does not need another verification."
     },
     "grant": {
       "hr_admin": "Directory admin",
@@ -8952,7 +8974,9 @@
         "line_overlap": "A supervisor line starting after {value} exists; revoke it first",
         "line_cycle": "The reporting line would loop back (via {value})",
         "supervisor_left": "Supervisor {value} has left",
-        "last_hr_admin": "The last directory admin cannot leave; name another directory admin first"
+        "last_hr_admin": "The last directory admin cannot leave; name another directory admin first",
+        "self_link": "{value} is you: another HR admin links your own record",
+        "recorded_by_person": "{value} recorded or verified a certification on this record: link it on the record, with a reason"
       }
     },
     "search": "Search name, ID, username or position",
@@ -9364,6 +9388,207 @@
       },
       "hosts": "Hosts also counted as self-hosted",
       "hostsHint": "One host name per line. Local and private addresses (localhost, 10.x, 172.16–31.x, 192.168.x, fc00::/7) count already; add only hosts your department runs itself. Private means reachable only inside the network, not that the model runs inside it: a server on a private address may still pass requests to a cloud service (an Ollama model alias can hide a cloud model), so check what each listed server does."
+    },
+    "plan": {
+      "title": "Team plan",
+      "levelN": "level {n}",
+      "cycle": "Assessment cycle",
+      "noCycle": "No published cycle to plan yet",
+      "state": {
+        "draft": "Draft",
+        "submitted": "Waiting for HR",
+        "approved": "Approved"
+      },
+      "approvedBy": "Approved by {name}, {at}",
+      "selfApproved": "Approved own plan",
+      "submittedAt": "Submitted {at}",
+      "window": "Planning window {from} – {to}",
+      "submit": "Submit for approval",
+      "notEditable": "The planning window is not open: the plan is read-only.",
+      "problemsTitle": "Before submitting (at least {min} skills per competency):",
+      "problem": {
+        "noExpectation": "Set the expected level of {name}",
+        "skills": "Choose enough approved skills for {track} · {fc}",
+        "noRubric": "The cycle has no approved rubric version: ask an HR admin"
+      },
+      "members": "People",
+      "certified": "Certified",
+      "goal": "Own goal",
+      "expectation": "Expected",
+      "idp": "IDP",
+      "noExpectation": "Not set",
+      "reopened": "Reopened",
+      "setExpectation": "Set level",
+      "reopen": "Reopen",
+      "requirements": "Skills per competency",
+      "requirementsHint": "What the expected levels need under {rubric}: at least {min} approved skills each.",
+      "track": "Track",
+      "competency": "Competency",
+      "requiredLevel": "Level needed",
+      "chosen": "Chosen skills",
+      "noRequirements": "Set expected levels first: what they need shows here.",
+      "choose": "Choose",
+      "basket": "Basket of skills",
+      "basketHint": "Approved skills the team may use this cycle, beyond those chosen per competency.",
+      "chooseHint": "Approved skills linked to this competency; at least {min}.",
+      "skills": "Skills",
+      "expectationFor": "Expected level of {name}",
+      "expectedLevel": "Expected level",
+      "reason": "Reason (optional)",
+      "reasonRequired": "Reason",
+      "approve": "Approve",
+      "return": "Return",
+      "reset": "Reset to draft",
+      "decision": {
+        "approve": "Approve the plan",
+        "return": "Return the plan",
+        "reset": "Reset the plan to draft",
+        "reopen": "Reopen {name}"
+      },
+      "decisionHint": {
+        "approve": "The plan locks; the people see their expected level, skills and IDP.",
+        "return": "The plan goes back to the supervisor as a draft, with your reason.",
+        "reset": "The whole approved plan goes back to draft; the people no longer see it until it is approved again.",
+        "reopen": "Only this person: the supervisor may set their expected level again; approve again to lock."
+      }
+    },
+    "plans": {
+      "hint": "Every supervisor's plan for the cycle; opening one is recorded in each member's access history.",
+      "minSkills": "Minimum skills per competency",
+      "empty": "Nobody leads a team in this cycle",
+      "supervisor": "Supervisor",
+      "state": "State",
+      "withExpectation": "Levels set",
+      "updated": "Last step",
+      "complete": "Complete",
+      "reopenedCount": "{n} reopened",
+      "back": "All plans",
+      "planOf": "Plan of {name}"
+    },
+    "idp": {
+      "title": "My development plan (IDP)",
+      "titleFor": "IDP of {name}",
+      "written": "Written",
+      "aiOnly": "AI draft only",
+      "stale": "For an older level",
+      "forExpectation": "For {track} level {level} (version {seq})",
+      "useDraft": "Use this draft",
+      "text": "The plan the person reads",
+      "editedBy": "Last edited by {name}, {at}",
+      "staffComment": "Comment from {name}",
+      "aiDraft": "Draft with AI",
+      "outcome": {
+        "ready": "The draft is ready.",
+        "dropped": "The expected level changed while the AI wrote: the draft was dropped. Ask again.",
+        "failed": "The AI could not write a draft now; your text is unchanged."
+      },
+      "myComment": "My comment to my supervisor",
+      "sendComment": "Send comment",
+      "none": "Your supervisor's plan for you shows here once the team plan is approved."
+    },
+    "mine": {
+      "hint": "Your certified level, what is expected of you this cycle, your IDP and your own goal.",
+      "certification": "Certification",
+      "expectation": "Expected this cycle",
+      "setBy": "Set by {name}, {at}",
+      "imported": "the former system",
+      "portfolioCloses": "Portfolio due by {date}",
+      "noExpectation": "Not yet: it shows once your supervisor's plan is approved.",
+      "noCycle": "No assessment cycle yet.",
+      "goal": "My own goal",
+      "goalHint": "Yours alone: your supervisor reads it when planning, and never changes it.",
+      "targetLevel": "Level I aim for",
+      "goalNote": "Note (optional)",
+      "goalSaved": "Saved"
+    },
+    "cert": {
+      "title": "Certifications",
+      "titleFor": "Certifications of {name}",
+      "history": "Certification history",
+      "level": "Level",
+      "effectiveFrom": "From",
+      "expires": "Until",
+      "expiresOn": "Valid until {date}",
+      "noExpiry": "Continuing",
+      "expiryHint": "The end date comes from the policy's validity for the level (fiscal years).",
+      "basis": {
+        "title": "Basis",
+        "exam": "Exam",
+        "maintained": "Maintained",
+        "import": "Imported"
+      },
+      "conditional": "Conditional pass",
+      "statusTitle": "Status",
+      "none": "No certification yet",
+      "verify": "Verify",
+      "add": "Add certification",
+      "legacy": "Exam history (former system)",
+      "examDate": "Exam date",
+      "requested": "Applied for",
+      "result": "Result",
+      "score": "Score",
+      "document": "Document",
+      "status": {
+        "current": "Current",
+        "continuing": "Continuing",
+        "renewal_due": "Renewal due",
+        "expired": "Expired",
+        "conditional": "Conditional",
+        "pending_verification": "Waiting for verification",
+        "not_certified": "Not certified",
+        "needs_reverification": "Needs re-verification"
+      },
+      "explain": {
+        "current": "Valid until the date shown, under the certification policy.",
+        "continuing": "This level has no end date under the policy.",
+        "renewal_due": "The criteria changed after this took effect: the policy asks for renewal.",
+        "expired": "The certification ended; your level counts as unknown until certified again.",
+        "conditional": "A conditional pass: HR confirms when the condition is met.",
+        "pending_verification": "Recorded but not yet verified by HR, so it does not count yet.",
+        "not_certified": "No certification is recorded for you.",
+        "needs_reverification": "Recorded or verified by the person it is about: it counts once another HR admin verifies it again."
+      },
+      "verifyReason": "Reason for verifying (at least 10 characters when you, as the only HR admin, recorded it yourself)",
+      "selfVerified": "Verified by who recorded it",
+      "reverify": "Verify again"
+    },
+    "cutover": {
+      "title": "Import from the former system",
+      "hint": "A yoda-staff-bundle JSON file, after the staff CSV and the catalogue. Checked first; written all or nothing; nothing Yoda holds is overwritten.",
+      "applied": "Imported. Imported certifications wait for verification.",
+      "apply": "Import",
+      "conflict": "Kept",
+      "people": "{named} people named: {linked} with a Yoda account, {notLinked} not linked yet.",
+      "sections": {
+        "plans": "Team plans",
+        "expectations": "Expected levels",
+        "idps": "IDPs",
+        "certifications": "Certifications",
+        "legacyResults": "Exam history"
+      },
+      "fileError": {
+        "not_an_object": "The file is not a bundle object.",
+        "wrong_format": "Not a yoda-staff-bundle file.",
+        "wrong_version": "Unsupported bundle version (expected 1).",
+        "empty": "The bundle has no rows.",
+        "too_large": "A section has more than 5,000 rows."
+      },
+      "error": {
+        "invalid": "the row is not valid",
+        "not_a_list": "the section is not a list",
+        "duplicate_ref": "sourceRef {value} appears twice",
+        "unknown_employee": "no staff record with employee ID {value}",
+        "unknown_track": "no track {value}",
+        "unknown_competency": "no competency {value}",
+        "unknown_cycle": "no cycle labelled {value}",
+        "unknown_skill": "no approved skill titled {value}",
+        "unknown_expectation": "no expectation {value} in the bundle",
+        "skill_not_linked": "skill {value} is not linked to that competency",
+        "above_track_max": "the level is above the track's highest",
+        "expectation_exists": "Yoda already holds an expected level for this person and cycle",
+        "idp_exists": "Yoda already holds a written IDP for this person and cycle",
+        "plan_exists": "the supervisor already has a plan for this cycle in Yoda"
+      }
     }
   }
 }

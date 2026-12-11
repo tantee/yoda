@@ -12,7 +12,7 @@ import {
 import { and, asc, desc, eq, gte, inArray, isNull, lte, ne, or, sql, type SQL } from 'drizzle-orm'
 import { forbidden, HttpError, invalidState, notFound } from '../auth/plugin.js'
 import type { Db, Tx } from '../db/client.js'
-import { departmentSettings, hrAudit, hrGrants, orgUnits, people, reportingLines, staffProfiles } from '../db/schema.js'
+import { certifications, departmentSettings, hrAudit, hrGrants, orgUnits, people, reportingLines, staffProfiles } from '../db/schema.js'
 import { notify } from '../notifications/service.js'
 import { bangkokDate } from '../status/health.js'
 import { addDays } from '../timesheet/service.js'
@@ -234,7 +234,7 @@ export async function leadsToday(db: Db | Tx, supervisorStaffId: string, staffId
 
 type Names = Map<string, { name: string; username: string | null }>
 
-async function namesOf(db: Db | Tx, rows: ProfileRow[]): Promise<Names> {
+export async function namesOf(db: Db | Tx, rows: ProfileRow[]): Promise<Names> {
   const personIds = rows.map((r) => r.personId).filter((x): x is string => !!x)
   const linked = personIds.length
     ? await db.select({ id: people.id, name: people.displayName, username: people.username }).from(people).where(inArray(people.id, personIds))
@@ -415,13 +415,18 @@ export async function linkByClaim(deps: WorkDeps, me: Me, claim: string | null):
       .from(reportingLines)
       .where(and(eq(reportingLines.supervisorId, row.id), isNull(reportingLines.revokedAt), or(isNull(reportingLines.validTo), gte(reportingLines.validTo, today()))))
       .limit(1)
-    if (leads) {
+    // A record with a certification this person recorded or verified waits too (M1-ter, G1).
+    const certifier = !leads && (await certifiedBy(tx, me.id, row.id))
+    if (leads || certifier) {
       await tx.update(staffProfiles).set({ pendingPersonId: me.id, version: sql`${staffProfiles.version} + 1`, updatedAt: sql`now()` }).where(eq(staffProfiles.id, row.id))
-      await audit(tx, { actorId: null, action: 'link_hold', ...subject, reason: 'directory employee_id claim: the record leads people, held for an HR admin', after: { pendingPersonId: me.id } })
+      const why = leads ? 'the record leads people' : 'the person recorded or verified one of its certifications'
+      await audit(tx, { actorId: null, action: 'link_hold', ...subject, reason: `directory employee_id claim: ${why}, held for an HR admin`, after: { pendingPersonId: me.id } })
       await notifyHrAdmins(ctx, {
         kind: 'action',
         title: `รอยืนยันการผูกบัญชี: ${who} → ${row.employeeId}`,
-        body: `บัญชีนี้เข้าสู่ระบบด้วยรหัสพนักงาน ${row.employeeId} (${row.displayName}) ซึ่งมีผู้ใต้บังคับบัญชาอยู่ จึงยังไม่ผูกให้อัตโนมัติ ตรวจสอบแล้วอนุมัติหรือปฏิเสธในทะเบียนบุคลากร`,
+        body: leads
+          ? `บัญชีนี้เข้าสู่ระบบด้วยรหัสพนักงาน ${row.employeeId} (${row.displayName}) ซึ่งมีผู้ใต้บังคับบัญชาอยู่ จึงยังไม่ผูกให้อัตโนมัติ ตรวจสอบแล้วอนุมัติหรือปฏิเสธในทะเบียนบุคลากร`
+          : `บัญชีนี้เข้าสู่ระบบด้วยรหัสพนักงาน ${row.employeeId} (${row.displayName}) ซึ่งเจ้าของบัญชีเป็นผู้บันทึกหรือยืนยันการรับรองของระเบียนนี้เอง จึงยังไม่ผูกให้อัตโนมัติ ให้ผู้ดูแลฝ่ายบุคคลคนอื่นตรวจสอบแล้วอนุมัติพร้อมเหตุผล หรือปฏิเสธ`,
         link: '/admin/people?tab=directory',
         dedupeKey: `hr-claim-hold:${row.id}:${me.id}`,
       })
@@ -446,7 +451,7 @@ export const versionConflict = (version: number) => new HttpError(409, { error: 
 export const lockDirectory = (tx: Tx) => tx.execute(sql`select pg_advisory_xact_lock(hashtext('hr:directory'))`)
 
 /** A staff member's supervisor on `date` (a non-revoked line covering it), or null. */
-async function supervisorOn(tx: Db | Tx, staffId: string, date: string): Promise<string | null> {
+export async function supervisorOn(tx: Db | Tx, staffId: string, date: string): Promise<string | null> {
   const [row] = await tx
     .select({ supervisorId: reportingLines.supervisorId })
     .from(reportingLines)
@@ -613,6 +618,36 @@ export async function endLinesOnLeaving(tx: Tx, actorId: string, staff: ProfileR
       await audit(tx, { actorId, action: 'line_end', objectKind: 'line', objectId: l.id, subjectStaffId: subjectId, subjectPersonId: subject?.personId ?? null, subjectName: subject?.displayName ?? null, reason, before: { validTo: l.validTo }, after: { validTo: leftOn } })
     }
   }
+}
+
+/**
+ * Which of these (person, record) pairs has a certification on the record that the person recorded or verified
+ * (M1-ter, G1), as `personId:staffId` keys, in one query. Creating a record certifies nothing.
+ */
+export async function certifiedPairs(tx: Db | Tx, pairs: readonly { personId: string; staffId: string }[]): Promise<Set<string>> {
+  if (!pairs.length) return new Set()
+  const personIds = [...new Set(pairs.map((p) => p.personId))]
+  const rows = await tx
+    .select({ staffId: certifications.staffId, createdBy: certifications.createdBy, verifiedBy: certifications.verifiedBy })
+    .from(certifications)
+    .where(and(inArray(certifications.staffId, [...new Set(pairs.map((p) => p.staffId))]), or(inArray(certifications.createdBy, personIds), inArray(certifications.verifiedBy, personIds))))
+  const hit = new Set(rows.flatMap((r) => [`${r.createdBy}:${r.staffId}`, ...(r.verifiedBy ? [`${r.verifiedBy}:${r.staffId}`] : [])]))
+  return new Set(pairs.map((p) => `${p.personId}:${p.staffId}`).filter((k) => hit.has(k)))
+}
+
+/** Whether `personId` recorded or verified a certification on record `staffId`. */
+export async function certifiedBy(tx: Db | Tx, personId: string, staffId: string): Promise<boolean> {
+  return (await certifiedPairs(tx, [{ personId, staffId }])).size > 0
+}
+
+/**
+ * Linking a person to a record carrying a certification they recorded or verified (G1): another HR admin may (the
+ * person themselves never: self_link), with a reason (four eyes, 409 recorded_by_person without one). Such a
+ * certification stops counting while the record is theirs, until another HR admin re-verifies it (certification.ts),
+ * so the link never turns a self-recorded certification into a counted one.
+ */
+export async function checkNotCertifier(tx: Db | Tx, personId: string, staffId: string, reason: string): Promise<void> {
+  if (!reason.trim() && (await certifiedBy(tx, personId, staffId))) throw invalidState('recorded_by_person')
 }
 
 /** A person may be linked to one record; a record to one person. Refuses a requester (staff only, D3). */

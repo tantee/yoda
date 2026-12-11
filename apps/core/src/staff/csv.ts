@@ -17,7 +17,7 @@ import type { Tx } from '../db/client.js'
 import { hrAudit, hrGrants, orgUnits, people, reportingLines, staffProfiles } from '../db/schema.js'
 import { toCsv } from '../timesheet/export.js'
 import type { WorkCtx } from '../work/context.js'
-import { audit, auditFields, auditReads, linkSet, lockDirectory, onLeaving, profilesOut, setSupervisor, today } from './service.js'
+import { audit, auditFields, auditReads, certifiedPairs, linkSet, lockDirectory, onLeaving, profilesOut, setSupervisor, today } from './service.js'
 
 /**
  * The directory as CSV (§11 phase 1): one file format for export and import, so HR can export, edit in a
@@ -107,7 +107,7 @@ const emptyResult = (dryRun: boolean, fileError: string | null): StaffImportResu
 })
 
 /** Checks a file against the directory as it is now; writes nothing. */
-async function plan(tx: Tx, csv: string, dryRun: boolean): Promise<Plan> {
+async function plan(tx: Tx, csv: string, dryRun: boolean, actorId: string): Promise<Plan> {
   const table = parseCsv(csv)
   if (!table.length) return { result: emptyResult(dryRun, 'empty'), writes: [], units: [], shown: [] }
   const header = table[0]!.map((h) => h.trim().toLowerCase())
@@ -137,6 +137,15 @@ async function plan(tx: Tx, csv: string, dryRun: boolean): Promise<Plan> {
   const date = today()
   type Checked = { p: Parsed; emp: string; cur: (typeof existing)[number] | null; errors: StaffImportRow['errors']; changes: StaffImportRow['changes']; personId: string | null | undefined; supervisor: string | null | undefined }
   const checked: Checked[] = []
+  // Every (account, record) pair a row would link, checked for certifications in one query (G2).
+  const certified = await certifiedPairs(
+    tx,
+    parsed.flatMap((p) => {
+      const acc = p.v.username ? accountByName.get(p.v.username) : undefined
+      const cur = byEmp.get(p.v.employee_id ?? '')
+      return acc && cur && cur.personId !== acc.id ? [{ personId: acc.id, staffId: cur.id }] : []
+    }),
+  )
 
   for (const p of parsed) {
     const v = p.v
@@ -162,6 +171,9 @@ async function plan(tx: Tx, csv: string, dryRun: boolean): Promise<Plan> {
         const fileHolder = linkedInFile.get(acc.id)
         if ((holder && holder.employeeId !== emp) || (fileHolder && fileHolder !== emp)) errors.push({ code: 'username_taken', value: v.username })
         else if (cur?.personId && cur.personId !== acc.id) errors.push({ code: 'record_linked', value: v.username })
+        // Nobody links a record to themselves; a record with their certification is linked by hand, with a reason (G1).
+        else if (cur?.personId !== acc.id && acc.id === actorId) errors.push({ code: 'self_link', value: v.username })
+        else if (cur && cur.personId !== acc.id && certified.has(`${acc.id}:${cur.id}`)) errors.push({ code: 'recorded_by_person', value: v.username })
         else {
           linkedInFile.set(acc.id, emp)
           if (cur?.personId !== acc.id) {
@@ -302,7 +314,7 @@ export async function importCsv(ctx: WorkCtx, me: Me, csv: string, dryRun: boole
       }
     }
   }
-  const { result, writes, units, shown } = await plan(tx, csv, dryRun)
+  const { result, writes, units, shown } = await plan(tx, csv, dryRun, actorId)
   if (dryRun) {
     if (shown.length) await auditReads(tx, { me }, 'view_list', shown, 'import', { dryRun: true, csvSha256 })
     return result

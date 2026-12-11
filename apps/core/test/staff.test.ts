@@ -7,7 +7,7 @@ import { bangkokDate } from '../src/status/health.js'
 import { addDays } from '../src/timesheet/service.js'
 import { notifyIfBootstrapReopens } from '../src/staff/service.js'
 import { runWork } from '../src/work/context.js'
-import { resetDb, testDb } from './helpers.js'
+import { resetDb, testDb, linkOwnRecord } from './helpers.js'
 import { signToken } from './jwt.js'
 import { auth, login, makeApp, type Who } from './support.js'
 
@@ -49,7 +49,8 @@ async function setUp(): Promise<void> {
     ['dev', dev, '000587', 'นักวิชาการคอมพิวเตอร์'],
     ['other', other, '000611', 'นักวิเคราะห์ระบบ'],
   ] as const) {
-    const p = await ok<StaffDetail>(hr, 'POST', '/hr/staff', { employeeId: emp, name: key, position, unitId: unit.id, personId: who.id }, 201)
+    const p = await ok<StaffDetail>(hr, 'POST', '/hr/staff', { employeeId: emp, name: key, position, unitId: unit.id, ...(who !== hr && { personId: who.id }) }, 201)
+    if (who === hr) await linkOwnRecord(p.id, hr.id)
     ids[key] = p.id
   }
   await ok(hr, 'POST', `/hr/staff/${ids.dev}/supervisor`, { supervisorId: ids.sup, validFrom: addDays(today(), -30), reason: 'ตั้งต้น' })

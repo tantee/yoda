@@ -1,5 +1,8 @@
 <script setup lang="ts">
-import type { StaffDetail, TeamMember } from '@yoda/shared'
+import type { CareerTrackOption, PlanningContext, SkillSummary, StaffDetail, TeamMember, TeamPlan } from '@yoda/shared'
+import TeamPlanView from '~/components/staff/TeamPlanView.vue'
+import { beYear } from '~/utils/competency'
+import { hrErrorKey } from '~/utils/staff'
 import { datedFileName } from '~/utils/staff'
 import { bangkokToday } from '~/utils/status'
 import StaffLines from '~/components/staff/StaffLines.vue'
@@ -8,6 +11,7 @@ import StaffRecordFields from '~/components/staff/StaffRecordFields.vue'
 /**
  * ทีมของฉัน (staff directory, phase 1): my direct reports today, read-only (§7.1). A line that ended, starts later
  * or was revoked gives no access. The CSV export is recorded in each person's own access history.
+ * Phase 3 (1.75.0): แผนทีม, my team plan for a cycle (expectations, IDPs, skills per competency, the basket).
  */
 const { t } = useI18n()
 const api = useApi()
@@ -56,6 +60,47 @@ async function exportTeam() {
   }
 }
 
+// ---- แผนทีม (phase 3) ----
+const route = useRoute()
+const router = useRouter()
+const tab = ref<'members' | 'plan'>(route.query.tab === 'plan' ? 'plan' : 'members')
+const context = ref<PlanningContext | null>(null)
+const cycleId = ref<string | null>(null)
+const plan = ref<TeamPlan | null>(null)
+const skills = ref<SkillSummary[]>([])
+const tracks = ref<CareerTrackOption[]>([])
+const planError = ref('')
+async function loadPlanning() {
+  planError.value = ''
+  try {
+    const [c, s, tr] = await Promise.all([api<PlanningContext>('/hr/planning'), api<SkillSummary[]>('/hr/skills'), api<CareerTrackOption[]>('/hr/planning/tracks')])
+    context.value = c
+    skills.value = s
+    tracks.value = tr
+    cycleId.value = (route.query.cycle as string | undefined) ?? c.window?.cycleId ?? c.cycles[0]?.id ?? null
+    await loadPlan()
+  } catch (e) {
+    planError.value = t(hrErrorKey(e))
+  }
+}
+async function loadPlan() {
+  if (!cycleId.value) return
+  planError.value = ''
+  try {
+    plan.value = await api<TeamPlan>(`/hr/plans/mine?cycleId=${cycleId.value}`)
+  } catch (e) {
+    plan.value = null
+    planError.value = t(hrErrorKey(e))
+  }
+}
+watch(tab, (v) => {
+  void router.replace({ query: { ...route.query, tab: v === 'plan' ? 'plan' : undefined } })
+  if (v === 'plan' && !context.value) void loadPlanning()
+}, { immediate: true })
+watch(cycleId, (v, old) => {
+  if (old !== undefined && old !== null && v) void loadPlan()
+})
+
 onMounted(load)
 </script>
 
@@ -67,6 +112,20 @@ onMounted(load)
         <v-btn variant="outlined" prepend-icon="mdi-download-outline" :loading="exporting" :title="t('staff.team.exportHint')" data-testid="staff-team-export" @click="exportTeam">{{ t('staff.team.export') }}</v-btn>
       </template>
     </PageHeader>
+    <v-tabs v-model="tab" class="mb-3" data-testid="staff-team-tabs">
+      <v-tab value="members">{{ t('staff.team.members') }}</v-tab>
+      <v-tab value="plan" data-testid="staff-team-plan-tab">{{ t('staff.plan.title') }}</v-tab>
+    </v-tabs>
+    <template v-if="tab === 'plan'">
+      <v-alert v-if="planError" type="error" variant="tonal" density="compact" class="mb-3" data-testid="action-error">{{ planError }}</v-alert>
+      <template v-if="context">
+        <v-select v-if="context.cycles.length" v-model="cycleId" :items="context.cycles" item-value="id" :item-title="(c) => `${c.label} (${beYear(c.assessmentFy)})`" :label="t('staff.plan.cycle')" density="compact" style="max-width: 420px" data-testid="plan-cycle" />
+        <EmptyState v-if="!context.cycles.length" icon="mdi-clipboard-text-clock-outline" :title="t('staff.plan.noCycle')" data-testid="plan-no-cycle" />
+        <TeamPlanView v-else-if="plan" :plan="plan" mode="supervisor" :context="context" :skills="skills" :tracks="tracks" @changed="(p) => (plan = p)" @reload="loadPlan" />
+      </template>
+      <v-card v-else-if="!planError"><SkeletonList :rows="4" quiet /></v-card>
+    </template>
+    <template v-else>
     <v-alert v-if="exportError" type="error" variant="tonal" density="compact" class="mb-3" data-testid="action-error">{{ exportError }}</v-alert>
 
     <ErrorState v-if="loadFailure" :error="loadFailure" data-testid="staff-team-error" @retry="load" />
@@ -96,6 +155,7 @@ onMounted(load)
         </tbody>
       </v-table>
     </v-card>
+    </template>
 
     <AppDialog v-model="open" data-testid="staff-team-dialog">
       <template #title>{{ shown?.name ?? '' }}</template>
