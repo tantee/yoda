@@ -1557,6 +1557,47 @@ and the access history. Editing, CSV import with its check-first dry run, and en
 recorded and shown to that person.
 
 
+## Skills, competencies and assessment cycles (1.74)
+
+With the staff directory on, the บุคลากร group also has **ทะเบียนทักษะ** (skill registry), **สมรรถนะและสายงาน**
+(competencies and tracks) and **รอบประเมิน** (assessment cycles). They hold no personal data: they describe the
+department's skills and its yearly assessment, not people.
+
+![The skill registry as a supervisor sees it while the skill revision window is open](../images/hr-skills.webp)
+
+- **ทะเบียนทักษะ** (skill registry) is one list for the whole department. Each skill has a code (`SK-0001`), a kind
+  (hard or soft), the competencies it supports with a short reason, and what is expected at each of the four levels
+  (Basic, Intermediate, Advanced, Expert) with examples of evidence. Search finds a skill by its name, an earlier
+  name or its code. Staff see approved skills only.
+- **Supervisors** see drafts too, and while the **skill revision** phase of a published cycle is open (the banner
+  says until when) they can **add a skill**, **revise** one (a new draft revision; the approved text stays in use
+  until the draft is approved) and **approve** or **cancel** a draft. Someone else approves your own draft. Before
+  saving a new skill, Yoda lists similar skills already in the registry, so the same skill is not added twice.
+- **Every change is a revision.** Nothing is overwritten: a skill's history lists every revision and every
+  decision, with who and when. A change made by someone else meanwhile is refused; open the skill again.
+
+  ![A skill with a draft revision waiting for approval](../images/hr-skill.webp)
+- **Draft with AI** (when an administrator has switched HR AI on) fills in the description, the competency links
+  and the four levels from the skill's name and, optionally, a career track. Only the skill name, the track and the
+  catalogue's competency texts are sent; never names, employee IDs or anyone's data. The result is a draft you check
+  and edit; it still needs approving. **Ask the AI to compare** does the same for the similar-skills list.
+- **สมรรถนะและสายงาน** (competencies and tracks) shows the catalogue: competencies, career tracks, the approved rubric
+  version and the certification policies. HR keeps it; you read it.
+- **รอบประเมิน** (assessment cycles) shows each published cycle's timeline: when skill revision, supervisor planning,
+  the portfolio, submission, the reviews, exams and results open and close, and which phase is open today. The
+  dates also appear on your **calendar** (นัดหมายส่วนตัว), and you get a reminder when a phase that concerns you
+  opens, three days before it closes, and on its last day. Supervisor phases go to supervisors, committee review to
+  HR, the rest to everyone. Below the timeline is the cycle's **skill set**: the skills frozen for that cycle, and
+  what is new, updated or retired since the previous cycle.
+
+The portfolio, supervisor plans, committee review and exams come in later phases.
+
+### If you look after the catalogue
+
+Directory admins also manage the catalogue, the registry and the cycles; directory readers see every cycle and
+rubric version, drafts included, and export the catalogue. See the
+[admin guide](admin.md#competencies-skills-and-cycles-174).
+
 ## Overall status
 
 **Overall status** shows the health of every project you can see: work in progress, overdue items, open
