@@ -638,6 +638,7 @@ async function renderReply(deps: ChannelChatDeps, me: Me, channel: ChatChannel, 
         c.before ? `จาก ${entryWhenText(c.before)}` : '',
         `${c.before ? 'เป็น ' : ''}${entryWhenText(d)}`,
         d.location ? `ที่: ${d.location}` : '',
+        c.action === 'delete' && (c.removes?.length ?? 0) > 1 ? `ลบทั้งหมด ${c.removes!.length} รายการ (ทั้งชุด รวมช่วงที่แยกออกไปและวันที่แก้แยกไว้)` : '',
         ...(c.conflicts.length ? ['ชนกับ:', ...c.conflicts.map((x) => `• ${x}`)] : []),
         `${portal}/calendar?date=${bangkokParts(new Date(d.startsAt)).date}`,
       ]

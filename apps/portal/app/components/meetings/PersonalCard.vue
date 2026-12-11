@@ -69,6 +69,7 @@ function onSaved() {
       <li v-if="scopeText"><v-icon icon="mdi-repeat" size="14" aria-hidden="true" /> {{ scopeText }}</li>
       <li v-else-if="repeat"><v-icon icon="mdi-repeat" size="14" aria-hidden="true" /> {{ repeat }}</li>
       <li v-if="d.location || d.onlineUrl"><v-icon icon="mdi-map-marker-outline" size="14" aria-hidden="true" /> {{ [d.location, d.onlineUrl ? t('meetings.online') : ''].filter(Boolean).join(' · ') }}</li>
+      <li v-if="action === 'delete' && (card.removes?.length ?? 0) > 1" class="text-error" data-testid="personal-card-removes"><v-icon icon="mdi-delete-sweep-outline" size="14" aria-hidden="true" /> {{ t('personal.card.removes', { n: card.removes!.length }) }}</li>
       <li v-if="d.reminderMinutes.length"><v-icon icon="mdi-bell-outline" size="14" aria-hidden="true" /> {{ t('personal.card.reminders', { n: d.reminderMinutes.length }) }}</li>
     </ul>
     <v-alert v-if="card.conflicts.length && !done" type="warning" variant="tonal" density="compact" class="mt-2" data-testid="personal-card-conflicts">

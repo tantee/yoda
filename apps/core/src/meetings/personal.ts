@@ -1,4 +1,5 @@
 import {
+  CALENDAR_MAX_DAYS,
   PERSONAL_MAX_ALL_DAY_DAYS,
   PERSONAL_MAX_TIMED_MINUTES,
   PERSONAL_MINUTES_DEFAULT,
@@ -18,8 +19,8 @@ import {
 import { and, asc, desc, eq, gt, gte, inArray, isNull, lt, or, sql } from 'drizzle-orm'
 import { forbidden, HttpError, notFound } from '../auth/plugin.js'
 import type { Db, Tx } from '../db/client.js'
-import { personalEntries, personalEntryLog } from '../db/schema.js'
-import { repeatDates, repeatLastDate, repeatMatches, repeatWeekdays } from './personal-repeat.js'
+import { people, personalEntries, personalEntryLog } from '../db/schema.js'
+import { repeatCountBefore, repeatDates, repeatLastDate, repeatMatches, repeatWeekdays } from './personal-repeat.js'
 import { bangkokInstant, bangkokParts, plusDays } from './recurrence.js'
 
 /**
@@ -48,8 +49,12 @@ function checkStartBound(startsAt: Date, now = Date.now()): void {
   if (!Number.isFinite(t) || t < now - PERSONAL_PAST_DAYS * DAY_MS || t > now + PERSONAL_FUTURE_DAYS * DAY_MS) throw refuse('date_range')
 }
 
-/** Room for one more of `personId`'s entries. */
+/**
+ * Room for one more of `personId`'s entries. The person's row is locked first (writes run in a transaction), so two
+ * adds at once cannot both pass the count.
+ */
 async function ensureRoom(db: Conn, personId: string): Promise<void> {
+  await db.select({ id: people.id }).from(people).where(eq(people.id, personId)).for('update')
   const [c] = await db.select({ n: sql<number>`count(*)::int` }).from(personalEntries).where(eq(personalEntries.personId, personId))
   if ((c?.n ?? 0) >= PERSONAL_MAX_ENTRIES) throw refuse('too_many_entries')
 }
@@ -142,7 +147,7 @@ export type Occurrence = { date: string; start: Date; end: Date }
  * The entry's occurrences overlapping the Bangkok days `[from, to]`. A repeat keeps each occurrence's wall-clock time
  * (Bangkok has no daylight saving: whole days of milliseconds).
  */
-export function occurrencesOf(row: Pick<PersonalRow, 'startsAt' | 'endsAt' | 'repeat' | 'skipped'>, from: string, to: string): Occurrence[] {
+export function occurrencesOf(row: Pick<PersonalRow, 'startsAt' | 'endsAt' | 'repeat' | 'skipped'> & { repeatUntil?: string | null }, from: string, to: string): Occurrence[] {
   const lo = bangkokInstant(from, '00:00').getTime()
   const hi = bangkokInstant(plusDays(to, 1), '00:00').getTime()
   const first = startDateOf(row.startsAt)
@@ -153,7 +158,8 @@ export function occurrencesOf(row: Pick<PersonalRow, 'startsAt' | 'endsAt' | 're
   const skip = new Set(row.skipped)
   const out: Occurrence[] = []
   // From the day before: an occurrence may run past midnight into the range.
-  for (const d of repeatDates(row.repeat, first, plusDays(from, -1), to, skip)) {
+  // A stored row knows where its repeat ends (`repeat_until`): no working out on every read.
+  for (const d of repeatDates(row.repeat, first, plusDays(from, -1), to, skip, 'repeatUntil' in row ? row.repeatUntil : undefined)) {
     const offset = Math.round((Date.parse(d) - Date.parse(first)) / DAY_MS) * DAY_MS
     const start = new Date(row.startsAt.getTime() + offset)
     const end = new Date(start.getTime() + length)
@@ -164,6 +170,8 @@ export function occurrencesOf(row: Pick<PersonalRow, 'startsAt' | 'endsAt' | 're
 
 /** The occurrence on `date` of a repeating entry (not removed), or null. */
 export function occurrenceOn(row: PersonalRow, date: string): Occurrence | null {
+  // A day far off (year 9999, or before the calendar) is refused before anything is worked out from it.
+  checkStartBound(bangkokInstant(date, '12:00'))
   if (!row.repeat) return startDateOf(row.startsAt) === date ? { date, start: row.startsAt, end: row.endsAt } : null
   if (row.skipped.includes(date) || !repeatMatches(row.repeat, startDateOf(row.startsAt), date)) return null
   return occurrencesOf(row, date, date).find((o) => o.date === date) ?? null
@@ -225,7 +233,7 @@ export async function requireOwnEntry(db: Conn, me: Me, id: string, lock = false
 /** `GET /me/calendar-entries`: the caller's entries with an occurrence in the range. */
 export async function myEntries(db: Conn, me: Me, from: string, to: string): Promise<PersonalEntry[]> {
   if (!me.isStaff) throw forbidden()
-  if ((Date.parse(to) - Date.parse(from)) / DAY_MS > 400) throw new HttpError(422, { error: 'invalid_state', reason: 'range_too_long' })
+  if ((Date.parse(to) - Date.parse(from)) / DAY_MS + 1 > CALENDAR_MAX_DAYS) throw new HttpError(422, { error: 'invalid_state', reason: 'range_too_long' })
   return (await rowsBetween(db, [me.id], from, to)).filter((r) => occurrencesOf(r, from, to).length).map(toEntry)
 }
 
@@ -285,7 +293,12 @@ export async function myEntryLog(db: Conn, me: Me, q: { entryId?: string; limit:
 
 type Values = Omit<typeof personalEntries.$inferInsert, 'id' | 'personId' | 'createdAt' | 'updatedAt'>
 
-function values(input: Omit<PersonalEntryCreate, 'startsAt' | 'endsAt' | 'startDate' | 'endDate'>, t: { startsAt: Date; endsAt: Date; allDay: boolean }, source: PersonalSource): Values {
+/**
+ * A row's values, checked. The start is checked against the bound (a year back, five years on) unless it is `keep`, the
+ * entry's own first start unchanged (an old repeat edited as a whole stays where it began).
+ */
+function values(input: Omit<PersonalEntryCreate, 'startsAt' | 'endsAt' | 'startDate' | 'endDate'>, t: { startsAt: Date; endsAt: Date; allDay: boolean }, source: PersonalSource, keep?: Date): Values {
+  if (!keep || keep.getTime() !== t.startsAt.getTime()) checkStartBound(t.startsAt)
   checkRepeat(input.repeat, t)
   const repeat = input.repeat ?? null
   return {
@@ -420,7 +433,7 @@ export async function updateEntry(db: Conn, me: Me, id: string, patch: PersonalE
 
   if (scope === 'following' && row.repeat && occ.date > first) {
     // The repeat ends the day before; a new one starts at the occurrence with the rest of the count.
-    const before_ = repeatDates(row.repeat, first, first, plusDays(occ.date, -1)).length
+    const before_ = repeatCountBefore(row.repeat, first, occ.date)
     const oldRepeat: PersonalRepeat = { ...row.repeat, until: plusDays(occ.date, -1), count: null }
     let nextRepeat = fields.repeat
     if (nextRepeat && patch.repeat === undefined && row.repeat.count !== null) nextRepeat = { ...nextRepeat, count: Math.max(1, row.repeat.count - before_), until: null }
@@ -455,7 +468,7 @@ export async function updateEntry(db: Conn, me: Me, id: string, patch: PersonalE
   }
   const dayShift = Math.round((Date.parse(startDateOf(times.startsAt)) - Date.parse(first)) / DAY_MS)
   if (repeat && row.repeat && patch.repeat === undefined) repeat = shiftWeekdays(repeat, first, dayShift)
-  const v = values({ ...fields, repeat }, times, row.source as PersonalSource)
+  const v = values({ ...fields, repeat }, times, row.source as PersonalSource, row.startsAt)
   // Moving every occurrence by days moves the days taken out of it, and the days made entries of their own, as much.
   // Whole days only: a day made its own keeps its own time of day.
   const shiftSecs = (dayShift * DAY_MS) / 1000
@@ -480,7 +493,10 @@ export async function updateEntry(db: Conn, me: Me, id: string, patch: PersonalE
  * `DELETE /me/calendar-entries/:id`, and the chat's confirmed card: the entry, or on a repeating one this occurrence
  * (`this`), this and the ones after (`following`) or all of it.
  */
-export async function deleteEntry(db: Conn, me: Me, id: string, q: PersonalEntryDeleteQuery, via: PersonalSource = 'web'): Promise<void> {
+/**
+ * `only` (a chat card's): delete no entry but these, the ones the card showed (a part split off since is kept).
+ */
+export async function deleteEntry(db: Conn, me: Me, id: string, q: PersonalEntryDeleteQuery, via: PersonalSource = 'web', only?: readonly string[]): Promise<void> {
   const row = await requireOwnEntry(db, me, id, true)
   const first = startDateOf(row.startsAt)
   if (row.repeat && q.scope !== 'all') {
@@ -511,13 +527,14 @@ export async function deleteEntry(db: Conn, me: Me, id: string, q: PersonalEntry
     return
   }
   // Every time: the whole repeat as first made, with its later parts (split off) and days made entries of their own.
-  const family = await seriesFamily(db, me.id, row)
+  const all = await seriesFamily(db, me.id, row)
+  const family = only ? all.filter((f) => f.id === row.id || only.includes(f.id)) : all
   await db.delete(personalEntries).where(and(inArray(personalEntries.id, family.map((f) => f.id)), eq(personalEntries.personId, me.id)))
   for (const f of family) await log(db, me, { entryId: f.id, action: 'deleted', title: f.title, via, scope: 'all' })
 }
 
 /** A repeat's family: its first part (up the split chain) and every part and day split off it, the row included. */
-async function seriesFamily(db: Conn, personId: string, row: PersonalRow): Promise<{ id: string; title: string }[]> {
+export async function seriesFamily(db: Conn, personId: string, row: PersonalRow): Promise<{ id: string; title: string }[]> {
   let root: { id: string; title: string; parent: string | null } = { id: row.id, title: row.title, parent: row.seriesParentId }
   for (let i = 0; root.parent && i < PERSONAL_MAX_ENTRIES; i++) {
     const [p] = await db

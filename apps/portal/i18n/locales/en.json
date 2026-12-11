@@ -8552,7 +8552,8 @@
       "confirm": "Confirm",
       "edit": "Edit first",
       "open": "View in calendar",
-      "reminders": "{n} reminder(s)"
+      "reminders": "{n} reminder(s)",
+      "removes": "Removes {n} entries (the whole repeat, with parts split off and days changed on their own)"
     },
     "deleteAllHint": "Deletes every time of this entry, including parts split off and days changed on their own"
   }

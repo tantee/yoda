@@ -141,6 +141,11 @@ export const ActionCard = z.discriminatedUnion('type', [
     before: PersonalEntryDraft.nullable(),
     /** One line per clash found when the card was made. */
     conflicts: z.array(z.string()).max(20),
+    /**
+     * A delete of a repeat "every time" (1.71.0): the entries it removes, as they were when the card was made (the
+     * repeat, its parts split off and days made their own). Confirming deletes only these.
+     */
+    removes: z.array(uuid).max(1000).optional(),
     done: z.boolean(),
   }),
 ])

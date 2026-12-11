@@ -34,7 +34,7 @@ export async function confirmPersonalCard(tx: Tx, me: Me, messageId: string, n: 
     // An unchanged repeat is left out too, so a split keeps the rest of its count and a moved weekly repeat its days.
     entryId = (await updateEntry(tx, me, card.entryId!, { ...cardChanges(card, input), scope: card.scope, occurrence: card.occurrence ?? undefined }, 'chat')).id
   } else {
-    await deleteEntry(tx, me, card.entryId!, { scope: card.scope, occurrence: card.occurrence ?? undefined }, 'chat')
+    await deleteEntry(tx, me, card.entryId!, { scope: card.scope, occurrence: card.occurrence ?? undefined }, 'chat', card.removes)
   }
   const done: Card = { ...card, done: true, entryId }
   await tx

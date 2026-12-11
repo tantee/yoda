@@ -1,7 +1,7 @@
 import { PersonalRepeat } from '@yoda/shared'
 import { describe, expect, it } from 'vitest'
 import { entryTimes, occurrencesOf } from '../src/meetings/personal.js'
-import { countedLastDate, repeatDates, repeatLastDate, repeatMatches, repeatText } from '../src/meetings/personal-repeat.js'
+import { countedLastDate, repeatCountBefore, repeatDates, repeatLastDate, repeatMatches, repeatText } from '../src/meetings/personal-repeat.js'
 import { bangkokInstant, plusDays } from '../src/meetings/recurrence.js'
 import { findMinutes, findTime, resolveWhen } from '../src/meetings/when.js'
 
@@ -155,5 +155,48 @@ describe('personal repeats: bounded work (security review, 1.71.0)', () => {
     expect(() => entryTimes({ allDay: true, startDate: '2032-12-31' }, NOW)).toThrow()
     expect(() => entryTimes({ allDay: true, startDate: '2026-01-01' }, NOW)).not.toThrow()
     expect(() => entryTimes({ allDay: false, startsAt: '2031-12-01T10:00:00+07:00' }, NOW)).not.toThrow()
+  })
+})
+
+describe('personal repeats: stepping, not walking (re-review)', () => {
+  /** The plain way: every day of the range, each checked against the rule, within the end. */
+  function walkedDates(r: PersonalRepeat, start: string, from: string, to: string, skip: Set<string> = new Set()): string[] {
+    const last = repeatLastDate(r, start)
+    const out: string[] = []
+    for (let d = from > start ? from : start; d <= to && (last === null || d <= last); d = plusDays(d, 1)) if (repeatMatches(r, start, d) && !skip.has(d)) out.push(d)
+    return out
+  }
+  const rules: PersonalRepeat[] = []
+  for (const interval of [1, 2, 3, 12])
+    for (const end of [{}, { count: 9 }, { until: '2027-09-30' }]) {
+      rules.push(rep({ freq: 'daily', interval, ...end }))
+      rules.push(rep({ freq: 'monthly', interval, ...end }))
+      for (const weekdays of [[], [2], [1, 4], [6, 7], [1, 2, 3, 4, 5, 6, 7]]) rules.push(rep({ freq: 'weekly', interval, weekdays, ...end }))
+    }
+  const starts = ['2026-01-31', '2026-12-11', '2026-12-13', '2028-02-29']
+  const ranges: [string, string][] = [['2026-01-01', '2026-03-15'], ['2026-12-01', '2027-02-28'], ['2027-06-10', '2027-06-10'], ['2028-02-01', '2029-03-31']]
+
+  it('gives the same dates as checking every day', () => {
+    const skip = new Set(['2026-12-15', '2027-01-31', '2028-03-29'])
+    for (const start of starts) for (const r of rules) for (const [from, to] of ranges) expect(repeatDates(r, start, from, to, skip), `${start} ${from}..${to} ${JSON.stringify(r)}`).toEqual(walkedDates(r, start, from, to, skip))
+  })
+
+  it('counts the dates before a day the same as checking every day', () => {
+    const days = ['2026-02-01', '2026-12-14', '2027-01-01', '2027-03-31', '2028-03-01', '2029-12-31']
+    for (const start of starts)
+      for (const r of rules.filter((x) => x.count === null && x.until === null))
+        for (const d of days) expect(repeatCountBefore(r, start, d), `${start} ${d} ${JSON.stringify(r)}`).toBe(walkedDates(r, start, start, plusDays(d, -1)).length)
+  })
+
+  it('uses the stored end of a counted repeat: a long monthly one costs only its dates in the range', () => {
+    const r = rep({ freq: 'monthly', interval: 12, count: 366 })
+    const until = repeatLastDate(r, '2028-02-29')
+    expect(until).toBe(countedLastDate(r, '2028-02-29', 366))
+    const row = { startsAt: bangkokInstant('2028-02-29', '09:00'), endsAt: bangkokInstant('2028-02-29', '10:00'), repeat: r, skipped: [] as string[], repeatUntil: until }
+    const t0 = performance.now()
+    let n = 0
+    for (let i = 0; i < 1000; i++) n += occurrencesOf(row, '2028-01-01', '2028-03-02').length
+    expect(n).toBe(1000)
+    expect(performance.now() - t0).toBeLessThan(150)
   })
 })

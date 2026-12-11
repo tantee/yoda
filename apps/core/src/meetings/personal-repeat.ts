@@ -70,18 +70,68 @@ export function repeatLastDate(r: PersonalRepeat, startDate: string): string | n
 }
 
 /**
- * The repeat's dates in `[from, to]` (inclusive), within `until` and `count`, without `skip`. Only the range is walked
- * (a count ends on a date worked out in advance), so an old or long repeat costs no more than the range.
+ * The repeat's dates in `[from, to]` (inclusive), within `until` and `count`, without `skip`. It steps from one date of
+ * the rule to the next (never day by day), from the range's start, so the cost is the dates found, however old or long
+ * the repeat. `last`: the repeat's last date when already known (the row's stored `repeat_until`); worked out if not.
  */
-export function repeatDates(r: PersonalRepeat, startDate: string, from: string, to: string, skip: ReadonlySet<string> = new Set()): string[] {
-  const end = repeatLastDate(r, startDate)
-  const last = end !== null && end < to ? end : to
+export function repeatDates(r: PersonalRepeat, startDate: string, from: string, to: string, skip: ReadonlySet<string> = new Set(), last?: string | null): string[] {
+  const end = last !== undefined ? last : repeatLastDate(r, startDate)
+  const hi = end !== null && end < to ? end : to
+  const lo = from > startDate ? from : startDate
   const out: string[] = []
-  let d = from > startDate ? from : startDate
-  for (let i = 0; i < MAX_WALK && d <= last; i++, d = plusDays(d, 1)) {
-    if (repeatMatches(r, startDate, d) && !skip.has(d)) out.push(d)
+  if (lo > hi) return out
+  const keep = (d: string) => {
+    if (d >= lo && d <= hi && !skip.has(d)) out.push(d)
+  }
+  if (r.freq === 'daily') {
+    const k0 = Math.ceil(daysBetween(startDate, lo) / r.interval)
+    for (let d = plusDays(startDate, k0 * r.interval), i = 0; d <= hi && i < MAX_WALK; d = plusDays(d, r.interval), i++) keep(d)
+  } else if (r.freq === 'weekly') {
+    const days = [...new Set(repeatWeekdays(r, startDate))].sort((a, b) => a - b)
+    const monday = mondayOf(startDate)
+    const w0 = Math.ceil(Math.floor(daysBetween(monday, mondayOf(lo)) / 7) / r.interval) * r.interval
+    for (let w = w0, i = 0; plusDays(monday, w * 7) <= hi && i < MAX_WALK; w += r.interval, i++) {
+      for (const wd of days) keep(plusDays(monday, w * 7 + wd - 1))
+    }
+  } else {
+    const k0 = Math.max(0, Math.floor(monthsBetween(startDate, lo) / r.interval))
+    for (let k = k0, i = 0; i < MAX_WALK; k++, i++) {
+      const first = plusMonths(startDate.slice(0, 8) + '01', k * r.interval)!
+      if (first > hi) break
+      const d = plusMonths(startDate, k * r.interval)
+      if (d) keep(d)
+    }
   }
   return out
+}
+
+/** How many of the repeat's dates (removed ones too) fall before `date`: worked out, like where a count ends. */
+export function repeatCountBefore(r: Pick<PersonalRepeat, 'freq' | 'interval' | 'weekdays'>, startDate: string, date: string): number {
+  if (date <= startDate) return 0
+  const last = plusDays(date, -1)
+  if (r.freq === 'daily') return Math.floor(daysBetween(startDate, last) / r.interval) + 1
+  if (r.freq === 'weekly') {
+    const days = [...new Set(repeatWeekdays(r as PersonalRepeat, startDate))].sort((a, b) => a - b)
+    const monday = mondayOf(startDate)
+    const s = isoWeekday(startDate)
+    const weeks = Math.floor(daysBetween(monday, mondayOf(last)) / 7)
+    const lastWd = isoWeekday(last)
+    if (weeks === 0) return days.filter((w) => w >= s && w <= lastWd).length
+    const firstWeek = days.filter((w) => w >= s).length
+    // Whole repeat weeks after the first, before the last date's week.
+    const fullWeeks = Math.floor((weeks - 1) / r.interval)
+    const lastWeekCounts = weeks % r.interval === 0
+    return firstWeek + fullWeeks * days.length + (lastWeekCounts ? days.filter((w) => w <= lastWd).length : 0)
+  }
+  // Monthly: months stepped (cheap: one per interval), the dates that exist only.
+  let n = 0
+  for (let k = 0; k < MAX_WALK; k++) {
+    const first = plusMonths(startDate.slice(0, 8) + '01', k * r.interval)!
+    if (first > last) break
+    const d = plusMonths(startDate, k * r.interval)
+    if (d && d <= last) n++
+  }
+  return n
 }
 
 /** The repeat in words, Thai or English ("ทุกสัปดาห์ (จ., พ.)"). */

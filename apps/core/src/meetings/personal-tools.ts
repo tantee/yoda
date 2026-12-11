@@ -7,7 +7,7 @@ import { ToolRefusal, type PendingAction } from '../secretary/tools.js'
 import { noAiAgendas, today } from '../timesheet/service.js'
 import { busyTimes } from './availability.js'
 import { dayWindows, type Interval } from './freetime.js'
-import { draftInput, entryTimes, entryWhenText, occurrenceOn, personalOccurrences, previewUpdate, requireOwnEntry, toDraft } from './personal.js'
+import { draftInput, entryTimes, entryWhenText, occurrenceOn, personalOccurrences, previewUpdate, requireOwnEntry, seriesFamily, toDraft } from './personal.js'
 import { repeatText } from './personal-repeat.js'
 import { holidaysBetween, officeHours } from './planning.js'
 import { bangkokInstant, bangkokParts, isoWeekday, plusDays } from './recurrence.js'
@@ -335,8 +335,11 @@ export function personalTools(db: Db, me: Me, pending: PendingAction[], ctx: { t
           const occ = row.repeat && occurrence ? occurrenceOn(row, occurrence) : { date: bangkokParts(row.startsAt).date, start: row.startsAt, end: row.endsAt }
           if (!occ) throw new ToolRefusal("That date is not one of the entry's occurrences: check my_calendar.")
           const draft = { ...toDraft(row), startsAt: occ.start.toISOString(), endsAt: occ.end.toISOString() }
-          card({ action: 'delete', entryId: row.id, occurrence: row.repeat && occurrence ? occ.date : null, scope: s, draft, before: null, conflicts: [] })
-          return { status: 'prepared', note: 'A card is attached to your reply. Nothing is deleted until the person taps ยืนยัน; say so in one short sentence.', entry: summary(draft), scope: s }
+          // Every time: the whole repeat, with its parts split off and days made their own. The card names them all.
+          const family = row.repeat && s === 'all' ? await seriesFamily(db, me.id, row) : null
+          card({ action: 'delete', entryId: row.id, occurrence: row.repeat && occurrence ? occ.date : null, scope: s, draft, before: null, conflicts: [], ...(family ? { removes: family.map((f) => f.id) } : {}) })
+          const many = family && family.length > 1 ? ` It removes ${family.length} entries: the repeat, its parts split off and days changed on their own; say how many.` : ''
+          return { status: 'prepared', note: `A card is attached to your reply. Nothing is deleted until the person taps ยืนยัน; say so in one short sentence.${many}`, entry: summary(draft), scope: s, removes: family ? family.length : 1 }
         } catch (err) {
           release()
           explain(err)

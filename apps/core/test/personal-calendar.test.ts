@@ -1,5 +1,5 @@
 import type { CalendarEvent, CalendarFeedCreated, FreeSlot, MeetingConflict, PersonalEntry, PersonalLogEntry } from '@yoda/shared'
-import { and, eq } from 'drizzle-orm'
+import { and, eq, sql } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { notifications, personalEntries, personalEntryLog } from '../src/db/schema.js'
@@ -347,4 +347,46 @@ describe('limits and series families (security review)', () => {
     const sent = await (await testDb()).select().from(notifications).where(eq(notifications.kind, 'personal'))
     expect(sent.map((n) => n.personId)).toEqual([dev.id])
   })
+})
+
+describe('re-review: bounds on changes, the cap under load', () => {
+  it('a change cannot carry an entry outside the bound, and a far day is refused, never a server error', async () => {
+    const mon = monday()
+    const gym = await add(dev, { title: 'ฟิตเนส', startsAt: iso(mon, '18:00'), repeat: { freq: 'weekly' } })
+    // A far occurrence (year 9999, before the calendar): refused as out of range, not a 500.
+    for (const day of ['9999-12-27', '0001-01-01', plusDays(mon, 7 * 400)]) {
+      const p = await call(dev, 'PATCH', `/me/calendar-entries/${gym.id}`, { scope: 'this', occurrence: day, title: 'x' })
+      expect(p.statusCode, p.body).toBe(422)
+      expect(reason(p)).toBe('date_range')
+      expect(reason(await call(dev, 'PATCH', `/me/calendar-entries/${gym.id}`, { scope: 'all', occurrence: day, startsAt: iso(mon, '09:00') }))).toBe('date_range')
+      expect(reason(await call(dev, 'DELETE', `/me/calendar-entries/${gym.id}?scope=this&occurrence=${day}`))).toBe('date_range')
+    }
+    // Moving every occurrence so far that the first would start out of range.
+    const far = plusDays(mon, 7 * 300)
+    expect(reason(await call(dev, 'PATCH', `/me/calendar-entries/${gym.id}`, { scope: 'all', occurrence: mon, startsAt: iso(far, '18:00') }))).toBe('date_range')
+    // Opened four years on and moved to last year: every occurrence moves as much, so the first would start
+    // about five years back. Both times are in range; the result is not.
+    const later = plusDays(mon, 7 * 208)
+    const back = plusDays(bangkokDate(), -300)
+    expect(reason(await call(dev, 'PATCH', `/me/calendar-entries/${gym.id}`, { scope: 'all', occurrence: later, startsAt: iso(back, '18:00') }))).toBe('date_range')
+    // The entry is as it was.
+    expect(((await call(dev, 'GET', `/me/calendar-entries/${gym.id}`)).json() as PersonalEntry).startDate).toBe(mon)
+  })
+
+  it('the own-entries list reads at most a calendar range at a time', async () => {
+    const today = bangkokDate()
+    expect((await call(dev, 'GET', `/me/calendar-entries?from=${today}&to=${plusDays(today, 61)}`)).statusCode).toBe(200)
+    expect(reason(await call(dev, 'GET', `/me/calendar-entries?from=${today}&to=${plusDays(today, 62)}`))).toBe('range_too_long')
+  })
+
+  it('adds at the same moment cannot pass the cap together', async () => {
+    const mon = monday()
+    const db = await testDb()
+    const rows = Array.from({ length: PERSONAL_MAX_ENTRIES - 1 }, (_, i) => ({ personId: dev.id, title: `นัด ${i}`, startsAt: bangkokInstant(mon, '07:00'), endsAt: bangkokInstant(mon, '08:00') }))
+    for (let i = 0; i < rows.length; i += 500) await db.insert(personalEntries).values(rows.slice(i, i + 500))
+    const results = await Promise.all(Array.from({ length: 4 }, (_, i) => call(dev, 'POST', '/me/calendar-entries', { title: `พร้อมกัน ${i}`, startsAt: iso(mon, '09:00') })))
+    expect(results.map((r) => r.statusCode).sort()).toEqual([201, 422, 422, 422])
+    const [c] = await db.select({ n: sql<number>`count(*)::int` }).from(personalEntries).where(eq(personalEntries.personId, dev.id))
+    expect(c!.n).toBe(PERSONAL_MAX_ENTRIES)
+  }, 60_000)
 })

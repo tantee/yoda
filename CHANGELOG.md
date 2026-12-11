@@ -26,7 +26,9 @@ Runners: no update needed.
   Moving a whole repeat by days moves its removed days and its own days with it.
 - **Limits.** An entry starts within the past year and the next five years. A person keeps at most 1,000 entries (a
   repeat counts once), and a repeat at most 200 days changed or removed on their own. A counted repeat stores the date
-  it ends on, worked out rather than walked, and every read walks only the range it asks for.
+  it ends on, worked out rather than walked; every read uses that stored end and steps from one date of the rule
+  to the next within the range it asks for. A change that would move an entry, or a day it names, outside the range
+  is refused. `GET /me/calendar-entries` reads at most 62 days at a time.
 - **Privacy.** An entry belongs to its owner only: every endpoint is `/me/...`, and anyone else's entry is a 404,
   admins included. Others, in free/busy and in the meeting conflict warning, see only *Busy*, unless the owner marks
   the entry visible, which shows its title there. All-day entries are not busy unless marked so.
@@ -45,6 +47,7 @@ Runners: no update needed.
   - Each change is a confirm-first card, at most three per reply. Nothing changes until **Confirm**; *Edit first*
     opens the entry form, and a card applies once. A move card changes only what it proposed (or what was edited in
     its form): a change made on the web after the card was prepared is kept.
+    A cancel card for a whole repeat says how many entries it removes, and removes only those it showed.
   - On LINE and Telegram the card is a quick-reply confirm.
   - Entries go to the AI only in the owner's own conversation, and never into project knowledge or project chats.
 - **Audit and export.** Every create, change and delete is logged with what changed, the scope, and whether it came

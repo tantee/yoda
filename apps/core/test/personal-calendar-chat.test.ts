@@ -200,6 +200,29 @@ describe('personal calendar by chat', () => {
     expect((await call(dev, 'GET', `/me/calendar-entries/${doc.id}`)).json()).toMatchObject({ startsAt: new Date(iso(fri, '13:00')).toISOString(), notes: 'จดไว้ทีหลัง', reminderMinutes: [15], visibility: 'private' })
   })
 
+  it('cancelling every time says how many entries go, and a card deletes only the ones it showed', async () => {
+    const mon = ahead(1)
+    const gym = (await call(dev, 'POST', '/me/calendar-entries', { title: 'ฟิตเนส', startsAt: iso(mon, '18:00'), repeat: { freq: 'weekly' } })).json() as PersonalEntry
+    const own = (await call(dev, 'PATCH', `/me/calendar-entries/${gym.id}`, { scope: 'this', occurrence: addDays(mon, 7), title: 'ฟิตเนสพิเศษ' })).json() as PersonalEntry
+    play({ toolCalls: [{ name: 'propose_personal_cancel', input: { entryId: gym.id, scope: 'all' } }] }, () => {
+      expect(toolOutputs()).toContain('"removes":2')
+      expect(toolOutputs()).toContain('say how many')
+      return { text: 'จะลบทั้งชุด 2 รายการ กดยืนยันบนการ์ด' }
+    })
+    const c = await personal(dev)
+    await say(dev, c.id, 'ยกเลิกฟิตเนสทุกครั้ง')
+    const reply = await lastReply(dev, c.id)
+    const card = cardsOf(reply)[0]!
+    expect(card).toMatchObject({ action: 'delete', scope: 'all' })
+    expect([...card.removes!].sort()).toEqual([gym.id, own.id].sort())
+    // After the card: a part split off on the web. The card never showed it, so confirming keeps it.
+    const later = (await call(dev, 'PATCH', `/me/calendar-entries/${gym.id}`, { scope: 'following', occurrence: addDays(mon, 21), title: 'ว่ายน้ำ' })).json() as PersonalEntry
+    expect((await call(dev, 'POST', `/messages/${reply.id}/personal-entry`, { n: 0 })).statusCode).toBe(200)
+    expect((await call(dev, 'GET', `/me/calendar-entries/${gym.id}`)).statusCode).toBe(404)
+    expect((await call(dev, 'GET', `/me/calendar-entries/${own.id}`)).statusCode).toBe(404)
+    expect((await call(dev, 'GET', `/me/calendar-entries/${later.id}`)).statusCode).toBe(200)
+  })
+
   it('my_free_time answers for the person from meetings, away days and busy entries', async () => {
     const mon = ahead(1)
     await call(dev, 'POST', '/me/calendar-entries', { title: 'หมอฟัน', startsAt: iso(mon, '09:00'), endsAt: iso(mon, '12:00') })
