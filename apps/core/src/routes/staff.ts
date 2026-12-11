@@ -1,3 +1,4 @@
+import { myPlanningExport } from '../staff/planning.js'
 import {
   GrantInput,
   HrAuditEntry,
@@ -159,6 +160,8 @@ export function staffRoutes(app: FastifyInstance): void {
       directReportsToday: leads,
       hrGrants: grants.map((g) => ({ grant: g.grant, grantedAt: g.grantedAt.toISOString(), revokedAt: g.revokedAt?.toISOString() ?? null })),
       auditOfMyData: log.map((l) => ({ ...l, createdAt: l.createdAt.toISOString() })),
+      // Phase 3 (1.75.0): expectations, goals, IDPs, certifications and exam history.
+      competency: a.profile ? await myPlanningExport(db(), a.profile.id) : null,
     }
     reply.header('content-disposition', 'attachment; filename="my-staff-data.json"')
     reply.header('cache-control', 'no-store')

@@ -80,7 +80,7 @@ export class HttpError extends Error {
       issues?: { key: string; message: string }[]
       /** Seconds until a rate-limited call may be retried. */
       retryAfter?: number
-      /** The required setup steps still open (`invalid_state` reason `incomplete`, POST /setup/complete). */
+      /** What is still open: setup steps (`invalid_state` reason `incomplete`, POST /setup/complete); a team plan's problems (`plan_incomplete`). */
       missing?: string[]
       /** How many items cause the error (`invalid_state` reason `blocking_defects`: the blocking defects). */
       count?: number

@@ -234,7 +234,7 @@ export async function leadsToday(db: Db | Tx, supervisorStaffId: string, staffId
 
 type Names = Map<string, { name: string; username: string | null }>
 
-async function namesOf(db: Db | Tx, rows: ProfileRow[]): Promise<Names> {
+export async function namesOf(db: Db | Tx, rows: ProfileRow[]): Promise<Names> {
   const personIds = rows.map((r) => r.personId).filter((x): x is string => !!x)
   const linked = personIds.length
     ? await db.select({ id: people.id, name: people.displayName, username: people.username }).from(people).where(inArray(people.id, personIds))
@@ -446,7 +446,7 @@ export const versionConflict = (version: number) => new HttpError(409, { error: 
 export const lockDirectory = (tx: Tx) => tx.execute(sql`select pg_advisory_xact_lock(hashtext('hr:directory'))`)
 
 /** A staff member's supervisor on `date` (a non-revoked line covering it), or null. */
-async function supervisorOn(tx: Db | Tx, staffId: string, date: string): Promise<string | null> {
+export async function supervisorOn(tx: Db | Tx, staffId: string, date: string): Promise<string | null> {
   const [row] = await tx
     .select({ supervisorId: reportingLines.supervisorId })
     .from(reportingLines)

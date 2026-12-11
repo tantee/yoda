@@ -73,6 +73,21 @@ export const HrAuditAction = z.enum([
   'timeline_publish',
   'release_freeze',
   'ai_settings',
+  // phase 3: planning, expectations, goals, IDPs, certifications and the cut-over import (planning.ts)
+  'plan_update',
+  'plan_submit',
+  'plan_approve',
+  'plan_return',
+  'plan_reset',
+  'plan_reopen',
+  'expectation_set',
+  'goal_set',
+  'idp_update',
+  'idp_comment',
+  'idp_ai',
+  'cert_create',
+  'cert_verify',
+  'cutover_import',
 ])
 export type HrAuditAction = z.infer<typeof HrAuditAction>
 

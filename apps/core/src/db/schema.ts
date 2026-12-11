@@ -187,6 +187,10 @@ import {
   CycleState,
   CyclePhaseKind,
   HrAiModel,
+  PlanState,
+  LevelBasis,
+  IdpState,
+  CertBasis,
   type FcLink,
   type SkillLevel,
   type CertPolicyRules,
@@ -1444,6 +1448,8 @@ export const departmentSettings = pgTable(
      * audited and sent to the HR admins (D7).
      */
     hrAiDraft: text('hr_ai_draft'),
+    /** Phase 3 (1.75.0): the fewest approved skills a team plan chooses per competency a track needs (HR admins). */
+    hrPlanMinSkills: integer('hr_plan_min_skills').notNull().default(2),
     updatedBy: uuid('updated_by').references(() => people.id, { onDelete: 'set null' }),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
@@ -4377,3 +4383,238 @@ export const skillReleases = pgTable('skill_releases', {
   frozenAt: timestamp('frozen_at', { withTimezone: true }).notNull().defaultNow(),
   commandId: uuid('command_id').unique(),
 })
+
+/**
+ * บุคลากรและสมรรถนะ, phase 3 (docs/design/staff-management-proposal.md §6.3): the cut-over imports (D19). Each import
+ * that wrote something is a run; the rows it created name it, and a re-run of the same rows (by `source_ref`) adds
+ * nothing twice.
+ */
+export const hrImportRuns = pgTable('hr_import_runs', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  kind: text('kind').notNull(),
+  bundleHash: text('bundle_hash').notNull(),
+  counts: jsonb('counts').$type<Record<string, unknown>>().notNull(),
+  createdBy: uuid('created_by').references(() => people.id),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  commandId: uuid('command_id').unique(),
+})
+
+/**
+ * A supervisor's plan for a cycle (§6.3): one per supervisor (a staff record) per cycle. `approved` locks it with a
+ * snapshot; an HR admin may reopen one person (`reopened_staff_ids`) or reset the plan to draft.
+ */
+export const teamPlans = pgTable(
+  'team_plans',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    cycleId: uuid('cycle_id')
+      .notNull()
+      .references(() => hrCycles.id),
+    supervisorId: uuid('supervisor_id')
+      .notNull()
+      .references(() => staffProfiles.id),
+    state: text('state').notNull().default('draft'),
+    version: integer('version').notNull().default(1),
+    submittedAt: timestamp('submitted_at', { withTimezone: true }),
+    submittedBy: uuid('submitted_by').references(() => people.id),
+    approvedAt: timestamp('approved_at', { withTimezone: true }),
+    approvedBy: uuid('approved_by').references(() => people.id),
+    selfApproved: boolean('self_approved').notNull().default(false),
+    /** What was approved: basket, skills per track and competency, every member's expectation version. */
+    snapshot: jsonb('snapshot').$type<Record<string, unknown>>(),
+    reopenedStaffIds: uuid('reopened_staff_ids').array().notNull().default(sql`'{}'::uuid[]`),
+    sourceRef: text('source_ref').unique(),
+    importRunId: uuid('import_run_id').references(() => hrImportRuns.id),
+    createdBy: uuid('created_by').references(() => people.id),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('team_plans_cycle_supervisor_idx').on(t.cycleId, t.supervisorId),
+    check('team_plans_state_check', sql`${t.state} in (${list(PlanState.options)})`),
+  ],
+)
+
+/**
+ * A plan's skills: the basket (no track or competency: the skills the supervisor starred) and the skills chosen for
+ * a track's competency. Each names the skill's revision when it was chosen.
+ */
+export const teamPlanSkills = pgTable(
+  'team_plan_skills',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    planId: uuid('plan_id')
+      .notNull()
+      .references(() => teamPlans.id),
+    trackId: uuid('track_id').references(() => careerTracks.id),
+    competencyId: uuid('competency_id').references(() => competencies.id),
+    skillId: uuid('skill_id')
+      .notNull()
+      .references(() => skills.id),
+    revisionId: uuid('revision_id').references(() => skillRevisions.id),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('team_plan_skills_slot_check', sql`(${t.trackId} is null) = (${t.competencyId} is null)`),
+    uniqueIndex('team_plan_skills_basket_idx').on(t.planId, t.skillId).where(sql`${t.trackId} is null`),
+    uniqueIndex('team_plan_skills_choice_idx').on(t.planId, t.trackId, t.competencyId, t.skillId).where(sql`${t.trackId} is not null`),
+  ],
+)
+
+/**
+ * What a supervisor expects of a person in a cycle (§6.3): versions 1, 2, … per person per cycle (append-only: a
+ * trigger). The latest is current; an IDP answer for an older version is dropped.
+ */
+export const expectations = pgTable(
+  'expectations',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    cycleId: uuid('cycle_id')
+      .notNull()
+      .references(() => hrCycles.id),
+    staffId: uuid('staff_id')
+      .notNull()
+      .references(() => staffProfiles.id),
+    seq: integer('seq').notNull(),
+    trackId: uuid('track_id')
+      .notNull()
+      .references(() => careerTracks.id),
+    expectedLevel: integer('expected_level').notNull(),
+    currentLevel: integer('current_level'),
+    basis: text('basis').notNull().default('unknown'),
+    reason: text('reason').notNull().default(''),
+    setBy: uuid('set_by').references(() => people.id),
+    setByRole: text('set_by_role').notNull(),
+    sourceRef: text('source_ref').unique(),
+    importRunId: uuid('import_run_id').references(() => hrImportRuns.id),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('expectations_seq_idx').on(t.cycleId, t.staffId, t.seq),
+    check('expectations_level_check', sql`${t.expectedLevel} between 1 and 4 and (${t.currentLevel} is null or ${t.currentLevel} between 0 and 4)`),
+    check('expectations_basis_check', sql`${t.basis} in (${list(LevelBasis.options)})`),
+    check('expectations_role_check', sql`${t.setByRole} in ('supervisor', 'hr_admin', 'import')`),
+  ],
+)
+
+/** A person's own target for a cycle (§6.3): theirs alone, never overwritten by the supervisor's expectation. */
+export const personalGoals = pgTable(
+  'personal_goals',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    cycleId: uuid('cycle_id')
+      .notNull()
+      .references(() => hrCycles.id),
+    staffId: uuid('staff_id')
+      .notNull()
+      .references(() => staffProfiles.id),
+    trackId: uuid('track_id')
+      .notNull()
+      .references(() => careerTracks.id),
+    targetLevel: integer('target_level').notNull(),
+    note: text('note').notNull().default(''),
+    version: integer('version').notNull().default(1),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex('personal_goals_unique_idx').on(t.cycleId, t.staffId), check('personal_goals_level_check', sql`${t.targetLevel} between 1 and 4`)],
+)
+
+/**
+ * A person's IDP for a cycle (§6.3, §9): bound to the expectation version (`expectation_seq`). The AI's draft
+ * (`ai_text`, for `ai_seq`) never overwrites the supervisor's text (`human_text`, written for `human_seq`).
+ */
+export const idps = pgTable(
+  'idps',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    cycleId: uuid('cycle_id')
+      .notNull()
+      .references(() => hrCycles.id),
+    staffId: uuid('staff_id')
+      .notNull()
+      .references(() => staffProfiles.id),
+    expectationId: uuid('expectation_id')
+      .notNull()
+      .references(() => expectations.id),
+    expectationSeq: integer('expectation_seq').notNull(),
+    state: text('state').notNull().default('pending'),
+    aiText: text('ai_text').notNull().default(''),
+    aiSeq: integer('ai_seq'),
+    /** The AI draft's receipt (an hr_audit `idp_ai` row: model, prompt version, input hash). */
+    aiReceiptId: uuid('ai_receipt_id').references(() => hrAudit.id),
+    humanText: text('human_text').notNull().default(''),
+    humanSeq: integer('human_seq'),
+    editedBy: uuid('edited_by').references(() => people.id),
+    editedAt: timestamp('edited_at', { withTimezone: true }),
+    staffComment: text('staff_comment').notNull().default(''),
+    staffCommentAt: timestamp('staff_comment_at', { withTimezone: true }),
+    version: integer('version').notNull().default(1),
+    sourceRef: text('source_ref').unique(),
+    importRunId: uuid('import_run_id').references(() => hrImportRuns.id),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex('idps_unique_idx').on(t.cycleId, t.staffId), check('idps_state_check', sql`${t.state} in (${list(IdpState.options)})`)],
+)
+
+/**
+ * Certifications (§6.3): facts with a basis; the status (current, continuing, expired, …) is computed from them and
+ * the policy, never stored. An imported or entered one counts only once an HR admin verifies it.
+ */
+export const certifications = pgTable(
+  'certifications',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    staffId: uuid('staff_id')
+      .notNull()
+      .references(() => staffProfiles.id),
+    trackId: uuid('track_id')
+      .notNull()
+      .references(() => careerTracks.id),
+    level: integer('level').notNull(),
+    effectiveFrom: date('effective_from', { mode: 'string' }).notNull(),
+    expiresOn: date('expires_on', { mode: 'string' }),
+    basis: text('basis').notNull(),
+    conditional: boolean('conditional').notNull().default(false),
+    verified: boolean('verified').notNull().default(false),
+    verifiedBy: uuid('verified_by').references(() => people.id),
+    verifiedAt: timestamp('verified_at', { withTimezone: true }),
+    policyId: uuid('policy_id').references(() => certPolicies.id),
+    /** The result publication (phase 5) it came from. */
+    publicationId: uuid('publication_id'),
+    reason: text('reason').notNull().default(''),
+    sourceRef: text('source_ref').unique(),
+    importRunId: uuid('import_run_id').references(() => hrImportRuns.id),
+    createdBy: uuid('created_by').references(() => people.id),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('certifications_level_check', sql`${t.level} between 1 and 4`),
+    check('certifications_basis_check', sql`${t.basis} in (${list(CertBasis.options)})`),
+    check('certifications_dates_check', sql`${t.expiresOn} is null or ${t.expiresOn} >= ${t.effectiveFrom}`),
+    index('certifications_staff_idx').on(t.staffId, t.effectiveFrom),
+  ],
+)
+
+/** Imported exam history (§6.3): read-only (append-only), never a certification by itself. */
+export const legacyResults = pgTable(
+  'legacy_results',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    staffId: uuid('staff_id')
+      .notNull()
+      .references(() => staffProfiles.id),
+    trackId: uuid('track_id').references(() => careerTracks.id),
+    requestedLevel: integer('requested_level'),
+    resultLevel: integer('result_level'),
+    score: numeric('score', { precision: 7, scale: 2 }),
+    examDate: date('exam_date', { mode: 'string' }),
+    documentStatus: text('document_status').notNull().default(''),
+    conditional: boolean('conditional').notNull().default(false),
+    sourceRef: text('source_ref').notNull().unique(),
+    importRunId: uuid('import_run_id').references(() => hrImportRuns.id),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('legacy_results_staff_idx').on(t.staffId)],
+)
