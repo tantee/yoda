@@ -1645,6 +1645,44 @@ Directory readers see **แผนทีม** (team plans) in the บุคลา
 is recorded in each member's access history. Directory admins approve, return, reset and reopen plans, record and
 verify certifications, and run the cut-over import: see the [admin guide](admin.md#planning-idps-and-certification-175).
 
+## My portfolio and evidence (1.76)
+
+With the staff directory on, the บุคลากร group also has **แฟ้มผลงานของฉัน** (my portfolio). Supervisors and directory
+readers also get **แฟ้มผลงานของทีม** (team portfolios).
+
+- **Open your portfolio** for the cycle: the track and level come from the level your supervisor's approved plan
+  expects (or your own goal); you may choose another. Choosing another track or level later closes the current
+  portfolio (it is kept) and opens an empty one.
+- The **countdown** shows the days left until the cycle's *portfolio* phase closes. After that day nothing can be
+  added, changed or removed.
+- The **checklist** lists the criteria the cycle's rubric version sets for each competency at the level required,
+  how many pieces of evidence each has against how many it needs, and whether the competency reaches the rubric's
+  threshold. Criteria the committee checks itself are marked. The skills of your supervisor's plan are listed
+  too. **What is missing** sums it up in plain words. This is a checklist, not a score: the committee decides.
+- **Add a file**: PDF, Word (.docx), text, Markdown, PNG or JPEG, up to 25 MB, with a title, the date of the work,
+  your part and what it shows. Files are kept apart from project files: only you, your supervisor today and the
+  directory readers can open them. Tick **Do not send this file to AI** to keep one away from the AI.
+- **Add from Yoda** links your own work: work items you own that are done, merged merge requests of them, knowledge
+  and decisions you created that were confirmed. It is a link, not a copy. An item of a "do not send to AI" project
+  is linked but never sent to the AI.
+- **Link** each piece of evidence to the criteria and skills it supports. One document linked twice to a criterion
+  counts once.
+- **Stale** evidence is shown but not counted: older than the policy allows before the cut-off, or past the *counts
+  until* date you set.
+- **Ask AI to read it** (when HR AI is on, and neither the file, the portfolio nor its project is marked do not
+  send to AI): the self-hosted model reads the document page by page, with your name and employee ID taken out,
+  and suggests criteria or skills with the page and a quote. Nothing is linked until you press **Link** on a
+  suggestion. The AI gives no score. Pictures and scans have no text to read. If a document contains text written
+  like instructions to an AI, the AI treats it as data and the reading is flagged.
+- **Do not send this portfolio to AI** (top right) stops AI reading for the whole portfolio.
+- **Remove** takes a piece of evidence out of the checklist; the record is kept.
+
+*Export my data* on ข้อมูลของฉัน includes your portfolios and evidence (without the files).
+
+**If you supervise a team** or read the directory, **แฟ้มผลงานของทีม** lists each person's portfolio for the cycle
+(your team today, or everyone), with the evidence and criteria counts. Open one to read it; you change nothing.
+A directory reader's opening is recorded in the person's access history.
+
 ## Overall status
 
 **Overall status** shows the health of every project you can see: work in progress, overdue items, open

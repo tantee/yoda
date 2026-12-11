@@ -53,6 +53,7 @@ import { timesheetRoutes } from './routes/timesheet.js'
 import { staffRoutes } from './routes/staff.js'
 import { competencyRoutes } from './routes/competency.js'
 import { staffPlanningRoutes } from './routes/staff-planning.js'
+import { staffPortfolioRoutes } from './routes/staff-portfolio.js'
 import { adminSettingsRoutes } from './routes/admin-settings.js'
 import { gitlabRoutes } from './routes/gitlab.js'
 import { runnerRoutes } from './routes/runners.js'
@@ -284,6 +285,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   staffRoutes(app)
   competencyRoutes(app)
   staffPlanningRoutes(app)
+  staffPortfolioRoutes(app)
   meetingRoutes(app)
   planningRoutes(app)
   personalCalendarRoutes(app)

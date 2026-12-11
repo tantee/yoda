@@ -191,6 +191,12 @@ import {
   LevelBasis,
   IdpState,
   CertBasis,
+  PortfolioState,
+  EvidenceOwnerRole,
+  YodaRefKind,
+  AnalysisState,
+  type AnalysisFact,
+  type AnalysisSuggestion,
   type FcLink,
   type SkillLevel,
   type CertPolicyRules,
@@ -1450,6 +1456,8 @@ export const departmentSettings = pgTable(
     hrAiDraft: text('hr_ai_draft'),
     /** Phase 3 (1.75.0): the fewest approved skills a team plan chooses per competency a track needs (HR admins). */
     hrPlanMinSkills: integer('hr_plan_min_skills').notNull().default(2),
+    /** Phase 4 (1.76.0): fiscal years after leaving that evidence files and free text are kept (D17; HR admins). */
+    hrEvidenceRetentionYears: integer('hr_evidence_retention_years').notNull().default(2),
     updatedBy: uuid('updated_by').references(() => people.id, { onDelete: 'set null' }),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
@@ -1580,6 +1588,8 @@ export const mergeRequests = pgTable(
     headSha: text('head_sha'),
     /** The commit that landed on the target branch (merge or squash commit), once merged; null when the host did not say. */
     mergeCommitSha: text('merge_commit_sha'),
+    /** 1.76.0: the author's login on the host, when the host said (GitHub, GitLab's open hook, reconcile); null otherwise. */
+    authorLogin: text('author_login'),
     draft: boolean('draft').notNull().default(false),
     pipeline: text('pipeline').notNull().default('none'),
     /** Large projects §4.3: the branch it merges into, and its health as the host last reported it. */
@@ -4653,3 +4663,183 @@ export const legacyResults = pgTable(
   },
   (t) => [index('legacy_results_staff_idx').on(t.staffId)],
 )
+
+// ---- บุคลากรและสมรรถนะ, phase 4: portfolios and evidence (proposal §6.4) ----
+
+/**
+ * A person's portfolio for one cycle and track. At most one is open per person and cycle: opening another track
+ * closes the open one (kept, with its evidence). Phase 5 adds submitted and withdrawn.
+ */
+export const portfolios = pgTable(
+  'portfolios',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    staffId: uuid('staff_id')
+      .notNull()
+      .references(() => staffProfiles.id),
+    cycleId: uuid('cycle_id')
+      .notNull()
+      .references(() => hrCycles.id),
+    trackId: uuid('track_id')
+      .notNull()
+      .references(() => careerTracks.id),
+    targetLevel: integer('target_level').notNull(),
+    state: text('state').notNull().default('open'),
+    /** "Do not use AI on my portfolio" (§7.3): nothing of it goes to the AI. */
+    noAi: boolean('no_ai').notNull().default(false),
+    version: integer('version').notNull().default(1),
+    createdBy: uuid('created_by')
+      .notNull()
+      .references(() => people.id),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+    closedAt: timestamp('closed_at', { withTimezone: true }),
+  },
+  (t) => [
+    uniqueIndex('portfolios_open_idx').on(t.staffId, t.cycleId).where(sql`${t.state} = 'open'`),
+    index('portfolios_cycle_idx').on(t.cycleId),
+    check('portfolios_state_check', sql`${t.state} in (${list(PortfolioState.options)})`),
+    check('portfolios_level_check', sql`${t.targetLevel} between 1 and 4`),
+  ],
+)
+
+/**
+ * One uploaded evidence file version: its bytes (object storage, `hr/evidence/…`, never reachable through the project
+ * attachment routes), hash and the text of each page (page-aware extraction; an empty page is unreadable). Facts:
+ * append-only, except that retention (D17) removes the bytes and the text (`purged_at`).
+ */
+export const evidenceFiles = pgTable(
+  'evidence_files',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    staffId: uuid('staff_id')
+      .notNull()
+      .references(() => staffProfiles.id),
+    storageKey: text('storage_key').notNull().unique(),
+    fileName: text('file_name').notNull(),
+    contentType: text('content_type').notNull(),
+    sizeBytes: bigint('size_bytes', { mode: 'number' }).notNull(),
+    contentHash: text('content_hash').notNull(),
+    pageCount: integer('page_count').notNull(),
+    /** The text of each page; null after retention removed it. */
+    pageTexts: text('page_texts').array(),
+    uploadedBy: uuid('uploaded_by')
+      .notNull()
+      .references(() => people.id),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    purgedAt: timestamp('purged_at', { withTimezone: true }),
+  },
+  (t) => [index('evidence_files_staff_idx').on(t.staffId)],
+)
+
+/** A piece of evidence: an uploaded file, or a link to the person's own work in Yoda (never a copy of it). */
+export const evidenceItems = pgTable(
+  'evidence_items',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    portfolioId: uuid('portfolio_id')
+      .notNull()
+      .references(() => portfolios.id),
+    staffId: uuid('staff_id')
+      .notNull()
+      .references(() => staffProfiles.id),
+    title: text('title').notNull(),
+    workDate: date('work_date', { mode: 'string' }).notNull(),
+    ownerRole: text('owner_role').notNull().default('member'),
+    explanation: text('explanation').notNull().default(''),
+    fileId: uuid('file_id').references(() => evidenceFiles.id),
+    yodaKind: text('yoda_kind'),
+    yodaId: uuid('yoda_id'),
+    /** The file's hash, or the hash of the Yoda item's text when it was added. */
+    contentHash: text('content_hash').notNull(),
+    staleAfter: date('stale_after', { mode: 'string' }),
+    noAi: boolean('no_ai').notNull().default(false),
+    version: integer('version').notNull().default(1),
+    createdBy: uuid('created_by')
+      .notNull()
+      .references(() => people.id),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+    removedAt: timestamp('removed_at', { withTimezone: true }),
+    purgedAt: timestamp('purged_at', { withTimezone: true }),
+  },
+  (t) => [
+    index('evidence_items_portfolio_idx').on(t.portfolioId),
+    index('evidence_items_staff_idx').on(t.staffId),
+    check('evidence_items_source_check', sql`(${t.fileId} is not null) <> (${t.yodaKind} is not null and ${t.yodaId} is not null)`),
+    check('evidence_items_owner_role_check', sql`${t.ownerRole} in (${list(EvidenceOwnerRole.options)})`),
+    check('evidence_items_yoda_kind_check', sql`${t.yodaKind} is null or ${t.yodaKind} in (${list(YodaRefKind.options)})`),
+  ],
+)
+
+/** A confirmed link from evidence to one rubric criterion or one skill: counted once per criterion (§6.4). */
+export const evidenceLinks = pgTable(
+  'evidence_links',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    evidenceId: uuid('evidence_id')
+      .notNull()
+      .references(() => evidenceItems.id),
+    criterionId: uuid('criterion_id').references(() => rubricCriteria.id),
+    skillId: uuid('skill_id').references(() => skills.id),
+    competencyId: uuid('competency_id')
+      .notNull()
+      .references(() => competencies.id),
+    /** `person` (chosen by hand) or `ai` (a suggestion the person accepted). */
+    origin: text('origin').notNull(),
+    analysisId: uuid('analysis_id').references((): AnyPgColumn => evidenceAnalyses.id),
+    confirmedBy: uuid('confirmed_by')
+      .notNull()
+      .references(() => people.id),
+    confirmedAt: timestamp('confirmed_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('evidence_links_criterion_idx').on(t.evidenceId, t.criterionId).where(sql`${t.criterionId} is not null`),
+    uniqueIndex('evidence_links_skill_idx').on(t.evidenceId, t.skillId).where(sql`${t.skillId} is not null`),
+    check('evidence_links_target_check', sql`(${t.criterionId} is null) <> (${t.skillId} is null)`),
+    check('evidence_links_origin_check', sql`${t.origin} in ('person', 'ai')`),
+  ],
+)
+
+/**
+ * The AI's reading of one evidence version (§9): document type, facts with page and excerpt, suggested criteria and
+ * skills (only ids from the allow-list sent), missing information and flags. A proposal, never a score (D12). Once it
+ * leaves `running` it is a fact: append-only, except that retention (D17) clears the text it holds (`purged_at`).
+ */
+export const evidenceAnalyses = pgTable(
+  'evidence_analyses',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    evidenceId: uuid('evidence_id')
+      .notNull()
+      .references(() => evidenceItems.id),
+    contentHash: text('content_hash').notNull(),
+    rubricVersionId: uuid('rubric_version_id').references(() => rubricVersions.id),
+    /** Hash of exactly what was sent: the same input returns this proposal instead of asking again. */
+    inputHash: text('input_hash').notNull(),
+    state: text('state').notNull().default('running'),
+    documentType: text('document_type').notNull().default(''),
+    pageCount: integer('page_count').notNull().default(0),
+    unreadablePages: integer('unreadable_pages').array().notNull().default(sql`'{}'::integer[]`),
+    facts: jsonb('facts').$type<AnalysisFact[]>().notNull().default(sql`'[]'::jsonb`),
+    suggestions: jsonb('suggestions').$type<AnalysisSuggestion[]>().notNull().default(sql`'[]'::jsonb`),
+    missing: jsonb('missing').$type<string[]>().notNull().default(sql`'[]'::jsonb`),
+    flags: jsonb('flags')
+      .$type<{ personalData: boolean; injectionSuspected: boolean; dropped: number }>()
+      .notNull()
+      .default(sql`'{"personalData":false,"injectionSuspected":false,"dropped":0}'::jsonb`),
+    model: text('model'),
+    promptVersion: text('prompt_version').notNull(),
+    createdBy: uuid('created_by')
+      .notNull()
+      .references(() => people.id),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    finishedAt: timestamp('finished_at', { withTimezone: true }),
+    purgedAt: timestamp('purged_at', { withTimezone: true }),
+  },
+  (t) => [
+    index('evidence_analyses_evidence_idx').on(t.evidenceId, t.createdAt),
+    check('evidence_analyses_state_check', sql`${t.state} in (${list(AnalysisState.options)})`),
+  ],
+)
+

@@ -89,6 +89,18 @@ export const HrAuditAction = z.enum([
   'cert_verify',
   'cert_reverify',
   'cutover_import',
+  // phase 4: portfolios and evidence (portfolio.ts)
+  'portfolio_open',
+  'portfolio_update',
+  'evidence_add',
+  'evidence_update',
+  'evidence_remove',
+  'evidence_link',
+  'evidence_unlink',
+  'evidence_ai',
+  'evidence_purge',
+  'evidence_purge_notice',
+  'evidence_refused',
 ])
 export type HrAuditAction = z.infer<typeof HrAuditAction>
 

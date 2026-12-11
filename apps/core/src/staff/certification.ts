@@ -280,7 +280,8 @@ export async function verifyCertification(tx: Tx, me: Me, id: string, reason: st
 /**
  * Another HR admin looks again at a verified certification whose record is now linked to who recorded or verified it
  * (security re-check 3 of 1.75.0, G1): a new fact (`certification_reverifications`, append-only), after which it
- * counts again for that person. Never by the person it is about, nor by who recorded it; a reason is required.
+ * counts again for that person. Never by the person it is about, nor by who recorded it or first verified it; a reason
+ * is required.
  */
 export async function reverifyCertification(tx: Tx, me: Me, id: string, reason: string): Promise<void> {
   const [row] = await tx.select().from(certifications).where(eq(certifications.id, id)).for('update')
@@ -296,7 +297,8 @@ export async function reverifyCertification(tx: Tx, me: Me, id: string, reason: 
         .where(and(eq(certificationReverifications.certificationId, id), eq(certificationReverifications.personId, personId)))
     : []
   if (!personId || !needsReverification(row, personId, new Set(done ? [personId] : []))) throw invalidState(done ? 'already_verified' : 'not_needed')
-  if (row.createdBy === me.id) throw new HttpError(403, { error: 'four_eyes' })
+  // Nor by who recorded it or verified it the first time: a second look is someone else's (1.75.0 review).
+  if (row.createdBy === me.id || row.verifiedBy === me.id) throw new HttpError(403, { error: 'four_eyes' })
   if (!reason.trim()) throw invalidState('reason_required')
   await tx.insert(certificationReverifications).values({ certificationId: id, personId, verifiedBy: me.id, reason })
   await audit(tx, { actorId: me.id, action: 'cert_reverify', objectKind: 'certification', objectId: id, subjectStaffId: staff.id, subjectPersonId: personId, subjectName: staff.displayName, reason, after: { reverified: true } })

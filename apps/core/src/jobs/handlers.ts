@@ -1,4 +1,5 @@
 import { resumeStepRun } from '../ai/step-jobs.js'
+import { failStaleReadings, purgeLeaverEvidence } from '../staff/portfolio.js'
 import { staleWaits, trimStepLogs } from '../ai/steps.js'
 import type { AppDeps } from '../app.js'
 import { runPhasePlan, runPhaseSync, runRepoScope, sweepUndecidedRepos } from '../work/phases.js'
@@ -90,6 +91,11 @@ export async function registerJobHandlers(deps: Pick<AppDeps, 'db' | 'ai' | 'bus
   await deps.jobs.work('meeting-reminders', async () => {
     const n = (await meetingReminders(deps)) + (await personalReminders(deps))
     if (n) console.info(`meeting-reminders: ${n} notification(s)`)
+  })
+  await deps.jobs.work('hr-evidence-retention', async () => {
+    await failStaleReadings(deps.db)
+    const n = await purgeLeaverEvidence(deps)
+    if (n) console.info(`hr-evidence-retention: purged the evidence of ${n} person(s)`)
   })
   await deps.jobs.work('hr-deadline-reminders', async () => {
     const n = await hrDeadlineReminders(deps)

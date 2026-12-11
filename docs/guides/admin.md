@@ -1154,6 +1154,11 @@ and the access history are marked. Certification facts never change: a correctio
 go-live, have a second directory admin verify the cut-over certifications, or have someone outside the role check
 every *verified by who recorded it* badge afterwards (operations guide, section 8i).
 
+With only two directory admins, a third person with the directory admin role (for example the HR head) is needed
+for the directory admins' own certifications: neither records or verifies their own, and the one who records the
+other's cannot verify it. A **Verify again** is never by the person who recorded the certification or who first
+verified it.
+
 **HR AI** (the IDP draft) follows the HR AI card of 1.74: off by default, self-hosted models only unless you chose
 the department's draft model. Only the track, levels, competency and skill texts are sent.
 
@@ -1190,6 +1195,53 @@ Skill history, access requests and the former system's audit history are not imp
 `expiresOn` on a certification is optional (omitted: from the policy; `null`: continuing); `conditional` marks a
 conditional pass. Every section is optional, at most 5,000 rows each, 16 MB in all. Every `sourceRef` is unique in
 its section.
+
+## Portfolios and evidence (1.76)
+
+Phase 4 of the [proposal](../design/staff-management-proposal.md): portfolios, evidence files and Yoda work as
+evidence, links to the rubric's criteria and the plan's skills, the coverage checklist and its gaps, stale evidence,
+the countdown to the cut-off, and the AI reading of evidence. It needs a cycle with an approved rubric version and a
+*portfolio* phase in its timeline. Phase 5 (submission, review, scoring) comes later: nothing here scores anyone.
+
+**Who does what**
+
+| | Staff | Supervisor today | Directory reader | Directory admin |
+|---|---|---|---|---|
+| Own portfolio: open, add, link, remove, ask AI to read | until the cut-off | | | |
+| Team's portfolios and files | | read | | |
+| Every portfolio and file | | | read (recorded) | read (recorded) |
+| Evidence retention | | | | set |
+
+Nobody but the person writes their portfolio; a supervisor whose line ended loses access at once. Directory
+readers' reads (a portfolio, the list, a file download) are recorded in each person's access history.
+
+**The rules are data** (D10): the checklist comes from the cycle's rubric version.
+
+- A criterion's `rule` may hold `minEvidence` (1 to 20, default 1): how many distinct pieces of current evidence it
+  needs. One document linked twice counts once. For example, in the catalogue JSON:
+  `{ "competencyCode": "DEMO-C2", "level": 2, "code": "K2-1", "title": "...", "rule": { "minEvidence": 2 } }`.
+- Criteria at the required level of each competency count; with several variants, the default one (no variant)
+  is used. `manualReview` criteria stay in the checklist (and its denominator), marked as checked by the committee.
+- A competency *reaches the threshold* when its covered share is `>` or `>=` the rubric's `minPercent` for that
+  level. No rounding, no stars, no score.
+- The certification policy's `evidenceMaxAgeMonths` (1 to 120; leave it out for no limit) makes evidence older
+  than that many months before the cut-off **stale**: shown, not counted. The person may also set a *counts until*
+  date on an item.
+- The countdown is the last day of the cycle's *portfolio* phase (Asia/Bangkok), from the latest timeline revision.
+
+**AI reading of evidence** follows the HR AI card of 1.74: off by default, self-hosted models only unless you chose
+the department's draft model, limited to 10 a minute and 60 an hour per person. The person asks for it per
+document. The name and employee ID are taken out of the text; criteria and skills go as opaque keys. The answer is
+checked: a page that does not exist, a quote not found on its page or a key that was not sent is dropped. It
+suggests links with a page and a quote and flags personal data and text that reads like instructions to an AI; it
+gives no score and links nothing. A file, the whole portfolio or a "do not send to AI" project keeps evidence away
+from the AI. Pictures and scans are not read (no OCR).
+
+**Retention** (D17): on **แฟ้มผลงานของทีม**, *Keep evidence of leavers* (default 2 fiscal years). A daily job
+removes the evidence files and the extracted text, titles and AI readings of people who left once that many fiscal
+years have passed after the fiscal year they left. The links, the coverage counts and the access history stay.
+It only trusts a leaving date recorded in the directory at least 30 days earlier, and notifies the directory
+admins with the list at least 14 days before removing anything: correct a wrong leaving date before then.
 
 ## The built-in Keycloak
 

@@ -81,6 +81,19 @@ const HR_REASONS: Record<string, string> = {
   reason_too_short: 'staff.err.reasonTooShort',
   recorded_by_person: 'staff.err.recordedByPerson',
   not_needed: 'staff.err.reverifyNotNeeded',
+  // phase 4: portfolios and evidence
+  cutoff_passed: 'staff.err.cutoffPassed',
+  portfolio_closed: 'staff.err.portfolioClosed',
+  not_in_checklist: 'staff.err.notInChecklist',
+  not_suggested: 'staff.err.notSuggested',
+  already_added: 'staff.err.alreadyAdded',
+  file_no_ai: 'staff.portfolio.aiBlock.file_no_ai',
+  portfolio_no_ai: 'staff.portfolio.aiBlock.portfolio_no_ai',
+  project_no_ai: 'staff.portfolio.aiBlock.project_no_ai',
+  not_readable: 'staff.portfolio.aiBlock.not_readable',
+  removed: 'staff.portfolio.aiBlock.removed',
+  purged: 'staff.portfolio.purged',
+  not_visible: 'staff.portfolio.notVisible',
 }
 const HR_CODES: Record<string, string> = {
   version_conflict: 'staff.err.versionConflict',

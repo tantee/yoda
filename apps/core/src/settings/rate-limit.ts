@@ -4,6 +4,12 @@
  */
 export type Limit = { max: number; windowMs: number }
 
+/** Files one person may upload on one route (each upload may be parsed: security review of 1.76.0, L1). */
+export const UPLOAD_LIMITS: Limit[] = [
+  { max: 20, windowMs: 60_000 },
+  { max: 120, windowMs: 3_600_000 },
+]
+
 export class RateLimiter {
   private hits = new Map<string, number[]>()
   private readonly longest: number

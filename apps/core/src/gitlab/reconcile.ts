@@ -77,6 +77,7 @@ export async function reconcileMergeRequests(deps: SyncDeps, run: Pick<JobRun, '
         headSha: cr.headSha,
         mergeCommitSha: cr.state === 'merged' ? (cr.mergeCommitSha ?? null) : null,
         draft: cr.draft,
+        author: cr.author ?? null,
       })
     }
     // An MR opened before the code-change attempt existed: nothing changed, so nothing queued its effect. Only

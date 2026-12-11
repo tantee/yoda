@@ -4,6 +4,43 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.76.0 — 2026-12-12
+
+**Portfolios and evidence (บุคลากรและสมรรถนะ), phase 4 of staff and competency**, as approved in
+[the proposal](docs/design/staff-management-proposal.md) (§6.4, §11 phase 4, D10, D12, D17). Needs the staff
+directory on, a cycle with an approved rubric version and a *portfolio* phase. Migration `0089_staff_portfolio`.
+Runners: no update needed.
+
+- **แฟ้มผลงานของฉัน** (my portfolio): open one for the cycle with the level your supervisor's approved plan expects
+  (or your goal); a countdown to the cut-off; after it nothing changes. Choosing another track or level closes the
+  portfolio (kept) and opens a new one.
+- **Evidence**: files (PDF, Word, text, Markdown, PNG, JPEG; kept apart from project files) and your own Yoda work
+  (done work items, merged merge requests of them, confirmed knowledge and decisions), linked to the rubric's
+  criteria and the plan's skills. Text is extracted page by page. Removing keeps the record.
+- **Coverage checklist and gaps**: from the cycle's rubric version (criteria at the required level, `minEvidence`
+  per criterion, the threshold per competency), with a plain summary of what is missing. A checklist, not a score.
+  **Stale evidence** (older than the policy's new `evidenceMaxAgeMonths` before the cut-off, or past its own date) is
+  shown and not counted.
+- **AI evidence reading**, on request: HR AI's self-hosted model reads a document with the name and employee ID
+  taken out and suggests criteria or skills with a page and a quote; the person confirms each link. The answer is
+  checked against a schema and against the document (pages, quotes, keys sent); text written like instructions to
+  an AI is treated as data and flagged. No scores. A file, the portfolio or a "do not send to AI" project keeps
+  evidence away from the AI.
+- **แฟ้มผลงานของทีม** (team portfolios): supervisors read their team's today, directory readers everyone's
+  (recorded in each person's access history).
+- **Retention**: a daily job removes leavers' evidence files, texts and readings after a set number of fiscal years
+  (default 2; directory admins set it), only on a leaving date recorded in the directory 30 days before and after
+  telling the directory admins 14 days ahead; links and the access history stay.
+- **Safer file reading**: PDFs and Word files (evidence, project attachments and chat files) are parsed in a separate
+  process with an OS memory limit and a time limit, a few at a time, so a file built to unpack to gigabytes ends that
+  process, not the server; bytes that are not their type and Word zip bombs (checked by unpacking, not by the sizes
+  the file claims) are refused; evidence, attachment and template uploads are rate-limited per person. Yoda work
+  shows its project and the AI's reading only to readers who can see the project (others see the title and counts),
+  and a merged MR counts as the person's only when they wrote it (when the code host said who did).
+- **Certification re-verification** is now refused for the admin who first verified the certification too, not only
+  for who recorded it. The admin guide and operations §8i note that with only two directory admins a third (the HR
+  head, say) is needed for the admins' own certifications.
+
 ## 1.75.0 — 2026-12-11
 
 **Planning, IDPs and certification (บุคลากรและสมรรถนะ), phase 3 of staff and competency**, as approved in

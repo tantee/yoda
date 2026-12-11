@@ -27,5 +27,8 @@ await build({
   plugins: [preloadExternal],
 })
 
+// The extraction sandbox's self-check (no environment needed): CI runs it in the built image.
+await build({ ...common, entryPoints: { 'extract-check': 'src/extract/check.ts' } })
+
 // Workflow templates are read from disk at startup (see src/workflow/seed.ts).
 cpSync('src/workflow/templates', 'dist/workflow/templates', { recursive: true })
