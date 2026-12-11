@@ -8892,7 +8892,8 @@
       "selfCertification": "Nobody records or verifies a certification about themselves: ask another HR admin.",
       "fourEyes": "Another HR admin verifies what you recorded or imported.",
       "selfLink": "Another HR admin links or unlinks your own staff record.",
-      "reasonTooShort": "Give a reason of at least 10 characters."
+      "reasonTooShort": "Give a reason of at least 10 characters.",
+      "recordedByPerson": "This account recorded the record or one of its certifications, so it cannot be linked to it."
     },
     "grant": {
       "hr_admin": "Directory admin",
@@ -8972,7 +8973,9 @@
         "line_overlap": "A supervisor line starting after {value} exists; revoke it first",
         "line_cycle": "The reporting line would loop back (via {value})",
         "supervisor_left": "Supervisor {value} has left",
-        "last_hr_admin": "The last directory admin cannot leave; name another directory admin first"
+        "last_hr_admin": "The last directory admin cannot leave; name another directory admin first",
+        "self_link": "{value} is you: another HR admin links your own record",
+        "recorded_by_person": "{value} recorded this record or one of its certifications"
       }
     },
     "search": "Search name, ID, username or position",

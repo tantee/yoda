@@ -109,6 +109,7 @@ describe('hrErrorKey', () => {
     expect(hrErrorKey({ data: { error: 'last_admin', reason: 'hr_admin' } })).toBe('staff.err.lastHrAdmin')
     expect(hrErrorKey({ statusCode: 403 })).toBe('errors.forbidden')
     expect(hrErrorKey({ data: { error: 'self_link' } })).toBe('staff.err.selfLink')
+    expect(hrErrorKey({ data: { error: 'invalid_state', reason: 'recorded_by_person' } })).toBe('staff.err.recordedByPerson')
     expect(hrErrorKey({ data: { error: 'four_eyes' } })).toBe('staff.err.fourEyes')
     expect(hrErrorKey({ data: { error: 'invalid_state', reason: 'reason_too_short' } })).toBe('staff.err.reasonTooShort')
   })

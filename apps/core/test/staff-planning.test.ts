@@ -6,6 +6,7 @@ import type {
   CutoverResult,
   Expectation,
   HrAiState,
+  HrMe,
   Idp,
   IdpAiResult,
   LegacyResult,
@@ -16,6 +17,7 @@ import type {
   RubricVersion,
   SkillSummary,
   StaffDetail,
+  StaffImportResult,
   TeamPlan,
 } from '@yoda/shared'
 import { randomUUID } from 'node:crypto'
@@ -26,7 +28,8 @@ import { certifications, expectations, hrAudit, legacyResults, notifications } f
 import { certStatus, expiryFor, fiscalYearOf, summaryOf } from '../src/staff/certification.js'
 import { bangkokDate } from '../src/status/health.js'
 import { addDays } from '../src/timesheet/service.js'
-import { resetDb, testDb } from './helpers.js'
+import { resetDb, testDb, linkOwnRecord } from './helpers.js'
+import { signToken } from './jwt.js'
 import { auth, login, makeApp, type Who } from './support.js'
 
 /**
@@ -112,7 +115,8 @@ async function setup(): Promise<void> {
     ['dev2', dev2, '200006'],
     ['other', other, '200007'],
   ] as const) {
-    ids[key] = (await ok<StaffDetail>(hr, 'POST', '/hr/staff', { employeeId: emp, name: key, personId: who.id }, 201)).id
+    ids[key] = (await ok<StaffDetail>(hr, 'POST', '/hr/staff', { employeeId: emp, name: key, ...(who !== hr && { personId: who.id }) }, 201)).id
+    if (who === hr) await linkOwnRecord(ids[key]!, hr.id)
   }
   for (const [s, b] of [['dev', 'sup'], ['dev2', 'sup'], ['other', 'sup2']] as const) {
     await ok(hr, 'POST', `/hr/staff/${ids[s]}/supervisor`, { supervisorId: ids[b], validFrom: addDays(today(), -30) })
@@ -453,6 +457,39 @@ describe('team plans, expectations, goals and IDPs (phase 3)', () => {
     const aboutDev = await ok<Certification>(viewer, 'POST', '/hr/certifications', { ...input, staffId: ids.dev, commandId: randomUUID() }, 201)
     expect((await db.select().from(certifications).where(eq(certifications.id, aboutDev.id)))[0]!.subjectPersonId).toBe(dev.id)
     await refused(db.update(certifications).set({ subjectPersonId: null }).where(eq(certifications.id, aboutDev.id)), /append-only/)
+  })
+
+  it('never links a record to who recorded it or its certifications, by any path (M1-ter)', async () => {
+    const db = await testDb()
+    const errorsOf = async (who: Who, csv: string) =>
+      (await ok<StaffImportResult>(who, 'POST', '/hr/import', { csv, dryRun: true })).rows.flatMap((r) => r.errors.map((e) => e.code))
+    // POST /hr/staff: never to oneself, a new record included.
+    await fails(hr, 'POST', '/hr/staff', { employeeId: '200050', name: 'ใหม่', personId: hr.id }, 403, 'self_link')
+    await ok(hr, 'POST', '/hr/grants', { personId: viewer.id, grant: 'hr_admin' }, 201)
+    const mine = await ok<StaffDetail>(hr, 'GET', `/hr/staff/${ids.hr}`)
+    await ok(viewer, 'PATCH', `/hr/staff/${ids.hr}`, { version: mine.version, personId: null })
+    // CSV: a row whose username is the importer is refused.
+    expect(await errorsOf(hr, 'employee_id,username\n200001,hr')).toEqual(['self_link'])
+    // A record another admin recorded, certified by hr while it was nobody's.
+    const y = await ok<StaffDetail>(viewer, 'POST', '/hr/staff', { employeeId: '200070', name: 'ว่าง' }, 201)
+    await ok(hr, 'POST', '/hr/certifications', { staffId: y.id, trackId: ids['T-DEV'], level: 2, effectiveFrom: '2026-10-01', basis: 'exam', reason: 'ผลสอบรอบ 2569', commandId: randomUUID() }, 201)
+    // PATCH by another admin: refused, for that record and for the one hr recorded (created_by).
+    await fails(viewer, 'PATCH', `/hr/staff/${y.id}`, { version: y.version, personId: hr.id }, 409, 'recorded_by_person')
+    const unlinked = await ok<StaffDetail>(viewer, 'GET', `/hr/staff/${ids.hr}`)
+    await fails(viewer, 'PATCH', `/hr/staff/${ids.hr}`, { version: unlinked.version, personId: hr.id }, 409, 'recorded_by_person')
+    // CSV by another admin: refused the same way.
+    expect(await errorsOf(viewer, 'employee_id,username\n200070,hr')).toEqual(['recorded_by_person'])
+    // The directory claim does not link it: it waits for an HR admin, who cannot approve it either.
+    const token = await signToken({ sub: 'sub-hr', preferred_username: 'hr', name: 'ปรียา บุคคล', groups: ['/it-dev'], employee_id: '200070' })
+    expect((await ok<HrMe>({ token, id: hr.id }, 'GET', '/hr/me')).enrolled).toBe(false)
+    const held = await ok<StaffDetail>(viewer, 'GET', `/hr/staff/${y.id}`)
+    expect(held).toMatchObject({ personId: null, pendingLink: { personId: hr.id } })
+    expect((await db.select().from(hrAudit).where(and(eq(hrAudit.action, 'link_hold'), eq(hrAudit.subjectStaffId, y.id))))[0]!.reason).toContain('recorded')
+    await fails(viewer, 'POST', `/hr/staff/${y.id}/pending-link`, { approve: true, version: held.version }, 409, 'recorded_by_person')
+    // Someone who never touched it may still be linked.
+    const z = await ok<StaffDetail>(viewer, 'POST', '/hr/staff', { employeeId: '200071', name: 'ว่าง 2' }, 201)
+    const fresh = await login(app, 'staff9', { staff: true })
+    expect(await ok<StaffDetail>(hr, 'PATCH', `/hr/staff/${z.id}`, { version: z.version, personId: fresh.id })).toMatchObject({ personId: fresh.id })
   })
 
   it('counts an HR admin revoked within 30 days for four eyes, and tells the revoked person (L-a)', async () => {

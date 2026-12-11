@@ -2236,8 +2236,12 @@ settings. Nothing is visible until the staff directory is on.
   was recorded (`subject_person_id`), or at any time in hr_audit), never by who recorded or imported the row
   (`created_by`). The one exception is an installation with a single HR admin, counted across the whole Yoda: no
   other `hr_admin` grant active in the last 30 days, and a reason of at least 10 characters (`self_verified`). An HR
-  admin never links or unlinks their own staff record (403 `self_link`), and a revoked HR role is notified to its
-  holder too. As in section 8g, the triggers stop the application, not the database owner.
+  admin never links or unlinks their own staff record (403 `self_link`, a new record or a CSV row with their own
+  username included), and a revoked HR role is notified to its holder too. No path links a person to a record they
+  recorded (`staff_profiles.created_by`) or whose certification they recorded or verified: PATCH, CSV import and
+  pending-link approval answer `recorded_by_person`, and the directory claim waits as a `link_hold` instead. So an
+  HR admin's own record is recorded by someone else, or linked by another HR admin before they certify anyone. As
+  in section 8g, the triggers stop the application, not the database owner.
 - **Plans.** A supervisor writes only in the cycle's *supervisor planning* phase; directory admins act any time.
   The requirements come from the cycle's rubric version (choose an approved one for the cycle before the window
   opens: a cycle with none shows `no_rubric`). Submitting notifies the directory admins; approving, returning,
@@ -2255,6 +2259,11 @@ settings. Nothing is visible until the staff directory is on.
   complete. Every imported item writes an hr_audit row
   (reason `cut-over import`). Skill history, access requests and the former system's audit history are not
   imported: keep the former system archived, read-only.
+- **Verify the cut-over certifications at go-live.** Imported certifications arrive unverified, with the importer
+  as `created_by`. Have a second HR admin verify them (four eyes). If the installation has only one HR admin,
+  they verify with a reason and each row shows the *verified by who recorded it* badge: someone outside the HR
+  admin role (the HR head, say) should then go through every row with that badge against the former system's
+  records, and record that check with your HR records.
 - **Backups.** Plans, IDPs and certifications are personal data in the database dumps (section 6); handle the dumps
   as HR records.
 

@@ -179,3 +179,14 @@ export async function oneCallSteps(db: Db, kinds: readonly ('draft' | 'brief')[]
     .values({ id: 1, stepAgent: off })
     .onConflictDoUpdate({ target: departmentSettings.id, set: { stepAgent: off } })
 }
+
+/**
+ * Links an HR admin's own record in a test fixture. Yoda refuses that link to the admin (self_link, M1-ter): in
+ * production another HR admin, or the directory claim on a record someone else recorded, makes it.
+ */
+export async function linkOwnRecord(staffId: string, personId: string): Promise<void> {
+  const { staffProfiles } = await import('../src/db/schema.js')
+  const { linkSet } = await import('../src/staff/service.js')
+  const { eq } = await import('drizzle-orm')
+  await (await testDb()).update(staffProfiles).set(linkSet(personId, 'hr')).where(eq(staffProfiles.id, staffId))
+}

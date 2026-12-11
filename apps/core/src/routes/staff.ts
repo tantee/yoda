@@ -35,6 +35,7 @@ import {
   auditOfPerson,
   auditReads,
   checkLinkable,
+  checkNotCertifier,
   detailOf,
   GRANT_LABEL,
   hrAccess,
@@ -220,6 +221,8 @@ export function staffRoutes(app: FastifyInstance): void {
       await lockDirectory(tx)
       const [dup] = await tx.select({ id: staffProfiles.id }).from(staffProfiles).where(eq(staffProfiles.employeeId, input.employeeId))
       if (dup) throw invalidState('employee_id_taken')
+      // Nobody links a record to themselves, a new one included: another HR admin does it (M1-ter).
+      if (input.personId === request.me.id) throw selfLink()
       if (input.personId) {
         await checkLinkable(tx, input.personId, null)
         await tx.update(staffProfiles).set({ pendingPersonId: null }).where(eq(staffProfiles.pendingPersonId, input.personId))
@@ -254,6 +257,7 @@ export function staffRoutes(app: FastifyInstance): void {
       if (relink && (cur.personId === request.me.id || patch.personId === request.me.id)) throw selfLink()
       if (patch.personId && relink) {
         await checkLinkable(tx, patch.personId, cur.id)
+        await checkNotCertifier(tx, patch.personId, cur.id)
         // A claim this person waits on elsewhere is settled by this link.
         await tx.update(staffProfiles).set({ pendingPersonId: null }).where(eq(staffProfiles.pendingPersonId, patch.personId))
       }
@@ -302,6 +306,7 @@ export function staffRoutes(app: FastifyInstance): void {
       if (body.approve) {
         if (cur.personId) throw invalidState('record_linked')
         await checkLinkable(tx, personId, cur.id)
+        await checkNotCertifier(tx, personId, cur.id)
       }
       const [r] = await tx
         .update(staffProfiles)

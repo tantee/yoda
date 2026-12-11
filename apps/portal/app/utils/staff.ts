@@ -79,6 +79,7 @@ const HR_REASONS: Record<string, string> = {
   already_verified: 'staff.err.alreadyVerified',
   bad_dates: 'staff.err.badDates',
   reason_too_short: 'staff.err.reasonTooShort',
+  recorded_by_person: 'staff.err.recordedByPerson',
 }
 const HR_CODES: Record<string, string> = {
   version_conflict: 'staff.err.versionConflict',

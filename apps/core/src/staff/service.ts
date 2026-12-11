@@ -12,7 +12,7 @@ import {
 import { and, asc, desc, eq, gte, inArray, isNull, lte, ne, or, sql, type SQL } from 'drizzle-orm'
 import { forbidden, HttpError, invalidState, notFound } from '../auth/plugin.js'
 import type { Db, Tx } from '../db/client.js'
-import { departmentSettings, hrAudit, hrGrants, orgUnits, people, reportingLines, staffProfiles } from '../db/schema.js'
+import { certifications, departmentSettings, hrAudit, hrGrants, orgUnits, people, reportingLines, staffProfiles } from '../db/schema.js'
 import { notify } from '../notifications/service.js'
 import { bangkokDate } from '../status/health.js'
 import { addDays } from '../timesheet/service.js'
@@ -415,13 +415,18 @@ export async function linkByClaim(deps: WorkDeps, me: Me, claim: string | null):
       .from(reportingLines)
       .where(and(eq(reportingLines.supervisorId, row.id), isNull(reportingLines.revokedAt), or(isNull(reportingLines.validTo), gte(reportingLines.validTo, today()))))
       .limit(1)
-    if (leads) {
+    // A record this person recorded, or whose certification they recorded or verified, waits too (M1-ter).
+    const certifier = !leads && (await certifiedBy(tx, me.id, row.id))
+    if (leads || certifier) {
       await tx.update(staffProfiles).set({ pendingPersonId: me.id, version: sql`${staffProfiles.version} + 1`, updatedAt: sql`now()` }).where(eq(staffProfiles.id, row.id))
-      await audit(tx, { actorId: null, action: 'link_hold', ...subject, reason: 'directory employee_id claim: the record leads people, held for an HR admin', after: { pendingPersonId: me.id } })
+      const why = leads ? 'the record leads people' : 'the person recorded the record or one of its certifications'
+      await audit(tx, { actorId: null, action: 'link_hold', ...subject, reason: `directory employee_id claim: ${why}, held for an HR admin`, after: { pendingPersonId: me.id } })
       await notifyHrAdmins(ctx, {
         kind: 'action',
         title: `รอยืนยันการผูกบัญชี: ${who} → ${row.employeeId}`,
-        body: `บัญชีนี้เข้าสู่ระบบด้วยรหัสพนักงาน ${row.employeeId} (${row.displayName}) ซึ่งมีผู้ใต้บังคับบัญชาอยู่ จึงยังไม่ผูกให้อัตโนมัติ ตรวจสอบแล้วอนุมัติหรือปฏิเสธในทะเบียนบุคลากร`,
+        body: leads
+          ? `บัญชีนี้เข้าสู่ระบบด้วยรหัสพนักงาน ${row.employeeId} (${row.displayName}) ซึ่งมีผู้ใต้บังคับบัญชาอยู่ จึงยังไม่ผูกให้อัตโนมัติ ตรวจสอบแล้วอนุมัติหรือปฏิเสธในทะเบียนบุคลากร`
+          : `บัญชีนี้เข้าสู่ระบบด้วยรหัสพนักงาน ${row.employeeId} (${row.displayName}) ซึ่งเจ้าของบัญชีเป็นผู้บันทึกระเบียนหรือการรับรองของระเบียนนี้เอง จึงยังไม่ผูกให้อัตโนมัติ ให้ผู้ดูแลฝ่ายบุคคลคนอื่นตรวจสอบแล้วอนุมัติหรือปฏิเสธ`,
         link: '/admin/people?tab=directory',
         dedupeKey: `hr-claim-hold:${row.id}:${me.id}`,
       })
@@ -613,6 +618,27 @@ export async function endLinesOnLeaving(tx: Tx, actorId: string, staff: ProfileR
       await audit(tx, { actorId, action: 'line_end', objectKind: 'line', objectId: l.id, subjectStaffId: subjectId, subjectPersonId: subject?.personId ?? null, subjectName: subject?.displayName ?? null, reason, before: { validTo: l.validTo }, after: { validTo: leftOn } })
     }
   }
+}
+
+/**
+ * Whether linking `personId` to record `staffId` would make a record they recorded, or one carrying a certification
+ * they recorded or verified, their own (M1-ter): the self-certification ban checks the link at that moment, so a
+ * record certified while unlinked must not become the certifier's afterwards. Every link point calls this.
+ */
+export async function certifiedBy(tx: Db | Tx, personId: string, staffId: string): Promise<boolean> {
+  const [rec] = await tx.select({ id: staffProfiles.id }).from(staffProfiles).where(and(eq(staffProfiles.id, staffId), eq(staffProfiles.createdBy, personId)))
+  if (rec) return true
+  const [cert] = await tx
+    .select({ id: certifications.id })
+    .from(certifications)
+    .where(and(eq(certifications.staffId, staffId), or(eq(certifications.createdBy, personId), eq(certifications.verifiedBy, personId))))
+    .limit(1)
+  return !!cert
+}
+
+/** Refuses an HR admin's link of `personId` to `staffId` when it would make what they recorded their own (409). */
+export async function checkNotCertifier(tx: Db | Tx, personId: string, staffId: string): Promise<void> {
+  if (await certifiedBy(tx, personId, staffId)) throw invalidState('recorded_by_person')
 }
 
 /** A person may be linked to one record; a record to one person. Refuses a requester (staff only, D3). */
