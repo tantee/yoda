@@ -98,7 +98,7 @@ const defaultItems = computed(() => enabled.value.map(w => ({ value: w.key, titl
             <v-chip v-for="tag in w.policyTags" :key="tag" size="x-small" variant="tonal" class="ml-1">{{ t(`policyTag.${tag}`) }}</v-chip>
             <v-chip v-if="w.fastTrack" size="x-small" color="warning" variant="tonal" class="ml-1">{{ t('workflow.fastTrack') }}</v-chip>
           </span>
-          <span v-if="w.description" class="d-block text-caption text-medium-emphasis">{{ localized(w.description, locale) }}</span>
+          <template v-if="w.description" #description>{{ localized(w.description, locale) }}</template>
         </CheckRow>
       </div>
 

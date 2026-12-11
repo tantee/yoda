@@ -10,7 +10,7 @@ as a GitHub Release, and the version without the `v` is the image tag a host run
 
 - **Project settings → ขั้นตอนงานของโครงการ:** each workflow's name, badges and description sit right next to its
   checkbox, left-aligned, instead of at the card's far right edge. A click anywhere on the row switches the workflow on
-  or off.
+  or off. A screen reader reads the description with the checkbox.
 - **Agent result → Apply:** each action's icon and title sit next to its checkbox again.
 - A portal test checks that every checkbox in a row keeps its own width (Vuetify's checkbox grows to fill a row and
   pushed the text after it to the end).

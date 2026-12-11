@@ -2,6 +2,7 @@ import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
+import { defineComponent } from 'vue'
 import CheckRow from '../app/components/CheckRow.vue'
 import { render } from './support/render'
 
@@ -15,6 +16,17 @@ describe('CheckRow', () => {
     expect(html).toContain('aria-label="Bug fix"')
     const css = readFileSync(fileURLToPath(new URL('../app/components/CheckRow.vue', import.meta.url)), 'utf8')
     expect(css).toMatch(/\.check-row__box \{ flex: 0 0 auto; \}/)
+  })
+  it('points the box at its hint line by a per-row id', async () => {
+    const html = await render(defineComponent({
+      components: { CheckRow },
+      template: '<div><CheckRow :model-value="true">A<template #description>Hint A</template></CheckRow><CheckRow :model-value="false">B<template #description>Hint B</template></CheckRow><CheckRow :model-value="false">C</CheckRow></div>',
+    }))
+    const described = [...html.matchAll(/<input[^>]*aria-describedby="([^"]+)"/g)].map((m) => m[1]!)
+    expect(described).toHaveLength(2)
+    expect(new Set(described).size).toBe(2)
+    expect(html.match(/<input/g)).toHaveLength(3)
+    for (const [i, id] of described.entries()) expect(html).toMatch(new RegExp(`<span id="${id}"[^>]*>(<!--\\[-->)?Hint ${'AB'[i]}`))
   })
   it('marks a disabled row and disables its box', async () => {
     const html = await render(CheckRow, { modelValue: false, disabled: true })
