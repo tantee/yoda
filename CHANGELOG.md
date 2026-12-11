@@ -4,6 +4,48 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.70.0 — 2026-12-11
+
+**Work across repositories for work already under way.** The 1.67.0 planning only ran at design approval, so an item
+designed earlier (or one whose phase planning failed) went to its code step with no plan: the runner worked the first
+repository, the item finished it without the others, and coming back to the code step never planned it. Now the
+repositories are decided before every code run, the plan can be changed while the item is at its code step, and a code
+run's agent can always commit, and build and test where the admin allows code to run outside a sandbox. No migration:
+items already under way are picked up by the sweep. Runners: update to 1.70.0 for the git and build commands and for
+the task to show what the runner's tool policy refused.
+
+- **Decided before every code run.** When a code task attempt starts on an item linked to two or more repositories
+  nobody planned (an item designed before 1.67, a phase plan that failed, an item sent back to its code step, a bug fix),
+  the AI decides which repositories the change needs first, and runners wait for the answer (at most 5 minutes), as a
+  bug fix's code step already did. Items already at their code step are found by the 15-minute sweep and decided once
+  per attempt of their code task (the AI call happens in its own job, not in the sweep). A repository that already has
+  a merge request from this item is always in the plan.
+- **The code runs again for a repository it missed.** When the plan gains a repository (the AI's answer, or a person's
+  "add to the plan") while the item is at its code step but its code task of this round is already done, the code task
+  gets another attempt for the repositories without a merge request, and the code review after it is done again. The
+  next run works the missing repository first, on top of the other repository's merge request.
+- **Add to or take out of the plan at the code step.** Adding a repository is refused only when the item's current
+  step is after its code step (`code_step_passed`), no longer when the code task of the current round was accepted, so
+  an item sent back from testing to development can be re-planned. The work item page hides "add to the plan" past the
+  code step, the same rule as the API.
+- **The card says what really happens.** With nothing planned, the "Work per repository" card now says whether the AI
+  decides before the code starts, the code already ran without a plan (and what to do), the item is past its code
+  step, or the project sends nothing to the AI. An answer the AI gave too late now says it came after the code step.
+- **Runner: a code run can commit, and build and test where allowed** (runner 1.70.0). The agent of a code run always
+  gets the git commands it needs to commit on its branch (add, commit, status, diff, log, show, restore, rm, mv), even
+  when `allowedTools` was set by hand. The new `codeBuildTools` setting decides whether it may also run the
+  repository's own build and tests: its dev profile's commands and the build tools its default branch shows (`./mvnw`
+  and `mvn` for Maven, `./gradlew` and `gradle`, the package manager's install / test / run, `make`, `go`, `cargo`,
+  `pytest`, and the Java version checks). Before, the defaults allowed only git, so a Java project's agent could not
+  run `./mvnw`, `mvn` or `java` and its tests never ran. These commands run code the agent wrote on the runner's
+  machine, outside the checks' sandbox, so `auto` (the default) gives them only where an admin turned on **Allow
+  runners to check code without a sandbox**; a runner's owner can set `"on"` for their own machine, or `"off"`.
+- **Runner: the task shows what was refused and what the runner did.** A code run's result lists the commands the
+  runner's tool policy refused the agent, says when the agent left its changes uncommitted and the runner committed and
+  pushed them itself, and says when a run added no commit to a branch that already had a merge request ("No new
+  commits in this run: the merge request is unchanged"), instead of reading as if the merge request held the run's
+  work.
+
 ## 1.69.1 — 2026-12-11
 
 **Checkbox lists keep the label beside the box.** No migration. Runners: no update needed.
