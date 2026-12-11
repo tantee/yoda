@@ -211,6 +211,16 @@ jobs:
           NAME: ${{ matrix.image.name }}
           ARCH: ${{ matrix.arch.name }}
         run: mkdir -p "$RUNNER_TEMP/oci" && mv "$RUNNER_TEMP/image.tar" "$RUNNER_TEMP/oci/$NAME-$ARCH.tar"
+      # Core parses PDF and Word files in a child process under a data limit (operations §8j): check it in the image.
+      - name: check the extraction sandbox in the core image
+        if: matrix.image.name == 'core'
+        env:
+          ARCH: ${{ matrix.arch.name }}
+        run: |
+          set -eu
+          command -v skopeo > /dev/null || { sudo apt-get update && sudo apt-get install -y --no-install-recommends skopeo; }
+          skopeo copy "oci-archive:$RUNNER_TEMP/oci/core-$ARCH.tar" docker-daemon:yoda-dry/core:check
+          docker run --rm yoda-dry/core:check node dist/extract-check.js
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: arch-digest-${{ matrix.image.name }}-${{ matrix.arch.name }}
