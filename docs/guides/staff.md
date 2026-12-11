@@ -1529,6 +1529,34 @@ project's own LINE Official Account or Telegram bot.
 
 ![The project bot on a phone](../images/project-bot-chat-mobile.webp)
 
+## My record and my team (1.73)
+
+When an admin has switched on the staff directory, the menu has a **บุคลากร** (staff) group.
+
+![My record: the record, supervisor history and who accessed it](../images/hr-my-record.webp)
+
+- **ข้อมูลของฉัน** (my record) shows your record as HR keeps it: employee ID, name, position, unit, direct
+  supervisor and since when, your supervisor history, and **who accessed my data**: every time someone else
+  viewed, exported or changed it. Nothing here is editable; if something is wrong, ask the directory admins named
+  on the page. **ดาวน์โหลดข้อมูลของฉัน** (download my data) saves everything the directory holds about you as a file;
+  **พิมพ์ / PDF** prints the page.
+- **Not in the directory yet?** The page says so and names the directory admins to ask. If your organisation's sign-in
+  carries your employee ID, your record is linked the next time you sign in.
+- **ทีมของฉัน** (my team) appears when you are someone's direct supervisor today: their employee ID, position, unit and
+  since when, read-only. A line that has ended, starts later, or was revoked gives no access. **ส่งออก CSV**
+  (export) is recorded in each person's access history.
+
+Your timesheet is not part of the directory and is never read by it.
+
+### If you look after the directory
+
+A *directory admin* or *directory reader* (granted under HR roles) also sees **ทะเบียนบุคลากร** (staff directory) in
+the บุคลากร group: the directory, the staff awaiting enrolment, the units, and for directory admins the HR roles
+and the access history. Editing, CSV import with its check-first dry run, and enrolment are described in the
+[admin guide](admin.md#staff-directory-173). Use only what your work needs: every view of someone else's data is
+recorded and shown to that person.
+
+
 ## Overall status
 
 **Overall status** shows the health of every project you can see: work in progress, overdue items, open

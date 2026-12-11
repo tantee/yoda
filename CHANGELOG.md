@@ -4,6 +4,45 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.73.0 — 2026-12-11
+
+**Staff directory (บุคลากร), phase 1 of staff and competency**, as approved in
+[the proposal](docs/design/staff-management-proposal.md) (decisions D1–D20, §11 phase 1). **Off by default.**
+Migration `0086_staff_directory` (`org_units`, `staff_profiles`, `reporting_lines`, `hr_grants`, `hr_audit`, and the
+module switch on the department settings). Runners: no update needed.
+
+- **HR roles, apart from admin** (D4): *directory admin* (`hr_admin`) and *directory reader* (`hr_viewer`), granted
+  in **System → People → HR roles** with a reason. Directory admins grant and revoke roles, never to themselves.
+  A Yoda administrator can only name the first directory admin while none exists, themselves included. Apart from
+  that they keep the module switch and see no HR data, not even the role list. Every grant and revoke is sent as a
+  notification to the directory admins, and naming the first one to the other Yoda administrators. The last
+  directory admin can be neither revoked nor marked *left*. Marking someone *left* revokes their roles.
+- **The directory** in **Admin → บุคลากร**, now with tabs: employee ID, name, position, unit, direct supervisor and
+  HR roles per person; directory readers who are not Yoda administrators reach it from the บุคลากร menu. Directory
+  admins add and edit records (a stale edit is refused), set the supervisor *from a date* (the current line ends the
+  day before; a line entered by mistake is revoked with a reason, never deleted), mark people as left (their lines end
+  that day), keep units, and enrol signed-in staff who have no record yet (D18).
+- **CSV import and export.** Export writes the same columns the import reads, with spreadsheet formulas made
+  harmless. The import checks the whole file first (every row's changes and errors, reporting-line overlaps and
+  loops included), then writes all or nothing. A retried apply writes once, but only for the same person and the
+  same file. New units come from the file; `username` links a record to a person.
+- **Linking by employee ID** (D6): an `employee_id` claim in the sign-in token links the person to the record with that
+  ID, never by name or email. Such a link is marked in the directory and sent to the directory admins as a
+  notification. A record with direct reports waits for a directory admin to approve the link. The built-in Keycloak
+  gets the claim mapper and the user-profile attribute by itself, kept admin-edit only. It also warns when users can
+  edit undeclared attributes. The operations guide shows how to fill the attribute from AD with an LDAP attribute
+  mapper. With your own Keycloak, users must never be able to edit the attribute (install guide).
+- **ข้อมูลของฉัน** (my record), for every staff member: the record, read-only, the supervisor history, *who accessed my
+  data*, **download my data** (a JSON file) and print. Not enrolled: the page says so and names the directory admins.
+- **ทีมของฉัน** (my team), for supervisors: their direct reports today, read-only, with a CSV export. A line that
+  ended, starts later or was revoked gives no access.
+- **Access history** (PDPA): every change is recorded, and so is every list view, record view and export of
+  another person's data. That covers reading the history itself, the role list and an import check. A list view is
+  one entry naming every record shown. Directory admins read it all. Each person reads the entries about their
+  account, and the entries about their record from the time it was linked to them. A database trigger keeps it
+  append-only (the database owner can still disable it; see the operations guide). Requesters, and staff with neither a record
+  nor an HR role, get "not found" from the HR data. Timesheets are never read by the module.
+
 ## 1.72.0 — 2026-12-11
 
 **Project bots (บอทโครงการ): a dedicated assistant per project**, on the web, in LINE and Telegram groups, and
@@ -48,6 +87,7 @@ and chat batches keyed per route). Runners: no update needed.
   their link code to it. Notifications still go through the main Yoda Telegram bot (Yoda has had Telegram linking and
   notifications since 1.8).
 - Master key rotation re-wraps the project bots' sealed credentials; a key reset clears them (enter them again).
+
 
 ## 1.71.0 — 2026-12-11
 
@@ -175,6 +215,7 @@ the task to show what the runner's tool policy refused.
   pushed them itself, and says when a run added no commit to a branch that already had a merge request ("No new
   commits in this run: the merge request is unchanged"), instead of reading as if the merge request held the run's
   work.
+
 
 ## 1.69.1 — 2026-12-11
 

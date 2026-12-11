@@ -96,6 +96,13 @@ Owner checklist (realm `yoda` here; an existing organisation realm works the sam
 - [ ] **Claims in the access token:** `preferred_username` (default), and a **Group Membership** mapper named
       `groups` with **Full group path** on and **Add to access token** on. `azp` must equal the client id, which
       Keycloak does for tokens issued to `yoda-portal`.
+- [ ] **Employee ID (optional, staff directory 1.73):** a **User Attribute** mapper with user attribute
+      `employee_id`, token claim name `employee_id`, **Add to access token** on, and the attribute in the realm's
+      **User profile**. **Hard requirement:** users may only view it and never edit it (edit: `admin` only), and
+      **Unmanaged attributes** is *Disabled* or administrators only, never *Enabled*. A user who can edit the claim
+      can link themselves to someone else's staff record. Fill it from your directory (a read-only LDAP attribute
+      mapper, section 4c) or by hand. Yoda then links each person to their staff record on sign-in, by this ID only
+      (section 8g).
 - [ ] **Staff group**, e.g. `/it-dev`, with every IT staff member in it. `STAFF_GROUP` is its full path.
       Everyone else who signs in is a requester. An admin can override staff status per person in
       Admin → People.
@@ -188,7 +195,7 @@ Bootstrap only: release and host (compose reads them before any container exists
 | Variable | Purpose | Required | Example |
 | --- | --- | --- | --- |
 | `YODA_IMAGE_PREFIX` | Registry path of the images; compose uses `<prefix>/<name>:<version>`. `install.sh` pins it in `release.env` (from the bundle); `deploy.sh` uses `ghcr.io/tantee/yoda` when it is set nowhere (never Docker Hub) | optional (`ghcr.io/tantee/yoda`) | `registry.example.org/group/yoda` |
-| `YODA_VERSION` | Release tag to run; `deploy.sh` pins it in `release.env`, never in `.env` (compose refuses to start without it) | yes, in `release.env` | `1.72.0` |
+| `YODA_VERSION` | Release tag to run; `deploy.sh` pins it in `release.env`, never in `.env` (compose refuses to start without it) | yes, in `release.env` | `1.73.0` |
 | `YODA_CORE_DIGEST` | Manifest digest of the core image; compose then runs `<prefix>/core:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
 | `YODA_PORTAL_DIGEST` | Manifest digest of the portal image; compose then runs `<prefix>/portal:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
 | `YODA_RUNNER_DIGEST` | Manifest digest of the runner image; compose then runs `<prefix>/runner:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
@@ -416,26 +423,26 @@ in your shell overrides `release.env`, so leave it unset.
 
    ```bash
    curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh
-   curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh -s -- --version 1.72.0 --dir /srv/yoda
+   curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh -s -- --version 1.73.0 --dir /srv/yoda
    ```
 
    Piping trusts GitHub's TLS for `install.sh` itself; everything it downloads is signature-checked. To verify
    `install.sh` itself first, download it and its checksums for a pinned release (the latest on
-   https://github.com/tantee/yoda/releases; `1.72.0` here is an example) from its GitHub Release, check them, then
+   https://github.com/tantee/yoda/releases; `1.73.0` here is an example) from its GitHub Release, check them, then
    run it:
 
    ```bash
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.72.0/install.sh
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.72.0/SHA256SUMS
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.72.0/SHA256SUMS.minisig
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.73.0/install.sh
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.73.0/SHA256SUMS
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.73.0/SHA256SUMS.minisig
    out=$(minisign -Vm SHA256SUMS -P RWSErktAr/A+x5Gvgr0x29wiu41FmYEVlJYoXyB6oJk4kvwQLOZs9O9j) &&
-     printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.72.0' &&
+     printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.73.0' &&
      sha256sum --check --ignore-missing SHA256SUMS &&
-     sh install.sh --version 1.72.0 --dir /srv/yoda
+     sh install.sh --version 1.73.0 --dir /srv/yoda
    ```
 
    Each command runs only when the one before it passed: the signature, then that the signed trusted comment
-   names this release (`Trusted comment: yoda release 1.72.0`), then the checksum of `install.sh`. Run that way,
+   names this release (`Trusted comment: yoda release 1.73.0`), then the checksum of `install.sh`. Run that way,
    `install.sh` uses the `SHA256SUMS` next to it and checks its own checksum against it. From an
    internal mirror add `--base-url 'https://files.example.org/yoda/releases/{version}/'` and
    `--image-prefix registry.example.org/group/yoda` (`{version}` becomes the version; the mirror's `install.sh`
@@ -480,7 +487,7 @@ in your shell overrides `release.env`, so leave it unset.
    `deploy.sh`. **Without the script:** copy `docker-compose.yml`,
    `docker-compose.prod.yml` and `ops/deploy/deploy.sh` (keep the paths) from the bundle or the release tag
    into the deploy directory, for a mirror put its path in `.env` as `YODA_IMAGE_PREFIX` (without one `deploy.sh` uses
-   `ghcr.io/tantee/yoda`), log in to a mirror's registry (section 1), and run `cd /srv/yoda && YODA_VERSION=1.72.0 sh ops/deploy/deploy.sh`.
+   `ghcr.io/tantee/yoda`), log in to a mirror's registry (section 1), and run `cd /srv/yoda && YODA_VERSION=1.73.0 sh ops/deploy/deploy.sh`.
 2. **Deploy** (what `install.sh` runs; later releases: section 5): it creates an empty
    `.env` when there is none, pulls the images, writes `release.env`, fills the bootstrap volume (`init`),
    runs the migrations, starts everything and waits until `/api/ready` answers. While setup is not finished it
@@ -952,6 +959,17 @@ mounted into Keycloak: ask before changing the compose files, or use `ldap://` w
 network). Email (password reset, verification) is in **Realm settings → Email**; until it is set, reset passwords
 in the admin console.
 
+**Employee IDs from AD (staff directory, 1.73).** Yoda keeps the built-in realm's `employee_id` user-profile
+attribute and the `employee_id` token mapper in place by itself, and resets the attribute's permissions to
+admin-only edit on every sync. If the realm's **Unmanaged attributes** is *Enabled*, so users can edit attributes the
+profile does not declare, Yoda leaves the setting alone but shows a warning in **System settings → Sign-in** and on
+**People → HR roles**. To fill the attribute from AD, open the LDAP
+provider → **Mappers → Add mapper**: type **user-attribute-ldap-mapper**, user model attribute `employee_id`, LDAP
+attribute `employeeID` (or whichever attribute your directory keeps the ID in), **Read only** on, **Always read value
+from LDAP** on; save, then **Synchronize all users**. Everyone who signs in after that carries the ID, and a staff
+record with the same employee ID is linked to them (section 8g). Without AD, an admin types the attribute on each
+user's **Details** page, or HR enrols people from the portal instead.
+
 **Look and branding.** The built-in Keycloak uses Yoda's themes (section 2, "Yoda themes"): the sign-in pages,
 the account console (`https://<public name>/auth/realms/yoda/account`, where people change their password or
 authenticator app) and the emails, in Thai with English. Core sets them once on a new realm, and on a 1.6.0 realm
@@ -996,7 +1014,7 @@ assets, which `install.sh` downloads. How to cut a release, the signing key and 
 
 **Internal mirror (optional, GitLab CI).** For hosts that cannot reach GitHub, `.gitlab-ci.yml` keeps a mirror
 inside the network: it builds the four images for every pipeline on the default branch and on tags, and pushes
-them to `$CI_REGISTRY_IMAGE/<name>` tagged with the commit SHA, plus the version on tags (a mirrored tag `v1.72.0`
+them to `$CI_REGISTRY_IMAGE/<name>` tagged with the commit SHA, plus the version on tags (a mirrored tag `v1.73.0`
 is `1.4.0`) and `latest` on the default branch. On tags the `release-bundle` job also builds and signs the release
 bundle for the internal file server (below), and the manual `deploy` job deploys a tag over SSH. The rest of this
 part covers that pipeline; a host that installs from GitHub needs none of it.
@@ -1063,9 +1081,9 @@ Simpler, when the mirror only needs to copy what GitHub publishes: put the GitHu
    `deploy.sh` rewrites `release.env`, keeping a `YODA_IMAGE_PREFIX` pinned there.
 2. **Take a backup** on the host, every time: `cd /srv/yoda && dc run --rm backup --now`
    (wait for it to finish; it is the restore point if the upgrade or a later rollback goes wrong).
-3. The release is published (a maintainer pushed the tag `v1.72.0`, [releasing](releasing.md#cut-a-release)).
+3. The release is published (a maintainer pushed the tag `v1.73.0`, [releasing](releasing.md#cut-a-release)).
    **From GitHub:** on the host, as the deploy user, run the install one-liner with the install's directory
-   (`--version 1.72.0` pins the release; without it, the latest):
+   (`--version 1.73.0` pins the release; without it, the latest):
 
    ```bash
    curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh |
@@ -2115,6 +2133,48 @@ year's holidays under **System settings → Working hours and holidays** ([admin
 - A link carries meeting titles and times, due dates, release dates and away days for 30 days back and 180 ahead, with
   a link to each in the portal, never descriptions, places, online links or minutes; with *busy only* the titles are
   "ไม่ว่าง". Private meetings appear only in the links of the people in them.
+
+## 8g. Staff directory (1.73.0)
+
+The staff directory (บุคลากร, phase 1 of [the staff and competency proposal](design/staff-management-proposal.md)) is
+**off by default**. Migration `0086_staff_directory` adds `org_units`, `staff_profiles`, `reporting_lines`,
+`hr_grants`, `hr_audit` and `staff_module` on the department settings; nothing changes until an admin switches it on.
+
+- **Switch it on** in **System → People → HR roles** ([admin guide](guides/admin.md#staff-directory-173)): name
+  the first *directory admin* (`hr_admin`). A Yoda administrator may grant only while no directory admin is active,
+  and then only that role, themselves included. After that, only directory admins grant and revoke HR roles, never
+  to themselves. Yoda administrators keep the switch and see no HR data, not even the role list. Every grant and
+  revoke is audited and sent as a notification to the active directory admins. Marking someone *left* revokes their
+  roles. If the last directory admin leaves, a Yoda administrator can name the next one.
+- **Linking accounts.** A staff record is linked to a Yoda account by an HR admin (enrolment from **Awaiting
+  enrolment**, or the `username` column of the CSV), or by the `employee_id` claim when the person signs in. For a
+  claim link, the claim must equal the record's employee ID and the record must not be linked yet. Names and emails
+  never link. Every claim link is audited, marked in the directory and sent to the directory admins as a
+  notification. A record that leads anyone, now or from a later date, is held until a directory admin approves the
+  link. Only directory admins see who is waiting. The claim is
+  only as trustworthy as the realm: users must never be able to edit `employee_id` (section 2). The built-in
+  Keycloak has the claim mapper already (section 4c, "Employee IDs from AD"); with your own Keycloak add it as in
+  section 2.
+- **CSV.** **Export CSV** writes UTF-8 with a BOM, cells that start with `=`, `+`, `-` or `@` get a leading `'`
+  (the import removes it again). The import checks the whole file first (dry run), including the reporting-line
+  overlap and loop checks, and writes all or nothing. An apply repeated with the same command id writes once, but
+  only when the same person sends the same file (SHA-256); anything else under that id is refused. At most 5,000
+  rows, 4 MB.
+- **Access history.** `hr_audit` keeps every write and every read of another person's HR data: list views (one
+  row naming every record shown), record views, exports, the access history and role list themselves, and the
+  current values an import check shows. A person's own reads are not recorded. A supervisor's views of their direct
+  reports are not recorded one by one (their exports are). A person sees the rows about their account, and the rows
+  about their record from the time it was linked to them. A database trigger refuses every `UPDATE`, `DELETE` and
+  `TRUNCATE` on the table, and its foreign keys refuse deleting an account or staff record it names (Yoda deletes
+  neither). The trigger guards against the application and other database users; it does **not** stop someone who
+  owns the database (the `yoda` role, or a superuser), who can disable it: protect those credentials and the
+  backups accordingly.
+- **The last directory admin** cannot be revoked or marked *left* (an import row that would do it is an error):
+  name another directory admin first. If none is ever left, every Yoda administrator is notified that the bootstrap
+  is open again, and every Yoda administrator is notified when one of them names the first directory admin.
+- **Personal data.** HR data is in the database dumps (section 6): give the backups the same care as the
+  database, and when the directory is in use, keep the number of people who can read the backup volume small.
+  Timesheets are never read by this module.
 
 ## 9. Email, LINE and Telegram
 

@@ -6,7 +6,7 @@ import type { BuiltinKeycloakStatus } from '@yoda/shared'
  * section 4c): whether sign-in uses it, its issuer, the admin console, and the last time core brought its realm in
  * step with the public URL. Nothing shows without it.
  */
-const { t } = useI18n()
+const { t, te } = useI18n()
 const api = useApi()
 const { dateTime } = useDateFormat()
 const status = ref<BuiltinKeycloakStatus | null>(null)
@@ -29,6 +29,9 @@ onMounted(async () => {
     </div>
     <div v-if="status.active && status.lastSync" class="text-caption" data-testid="settings-builtin-keycloak-sync">
       {{ status.lastSync.ok ? t('settings.signin.builtin.synced', { at: dateTime(status.lastSync.at) }) : t('settings.signin.builtin.syncFailed', { at: dateTime(status.lastSync.at), code: status.lastSync.code ?? '' }) }}
+    </div>
+    <div v-for="w in status.active ? (status.lastSync?.warnings ?? []) : []" :key="w" class="text-warning text-body-2 mt-1" data-testid="settings-builtin-keycloak-warning">
+      {{ te(`settings.signin.builtin.warn.${w}`) ? t(`settings.signin.builtin.warn.${w}`) : w }}
     </div>
   </v-alert>
 </template>

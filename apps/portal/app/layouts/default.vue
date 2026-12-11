@@ -38,7 +38,9 @@ function toggleRail() {
   }
 }
 
-const groups = computed(() => (me.value ? navGroupsFor(me.value) : null))
+// บุคลากร (staff directory): its menu shows once the module is on and /hr/me answered.
+const { nav: hrNav, ensure: ensureHr, clear: clearHr } = useHr()
+const groups = computed(() => (me.value ? navGroupsFor(me.value, hrNav.value) : null))
 const bottom = computed(() => (me.value ? bottomNavFor(me.value) : []))
 const requester = computed(() => !!me.value && !me.value.isStaff)
 
@@ -63,7 +65,11 @@ const { enabled: funMode, set: setFunMode } = useFunMode()
 const api = useApi()
 watch(() => me.value?.id, (id) => {
   if (!id) return
-  api<UiConfig>('/ui-config').then(c => setFunMode(c.funMode), () => setFunMode(false))
+  api<UiConfig>('/ui-config').then((c) => {
+    setFunMode(c.funMode)
+    if (c.staffModule && me.value?.isStaff) void ensureHr(id)
+    else clearHr()
+  }, () => setFunMode(false))
 }, { immediate: true })
 const konamiToast = ref(false)
 useKonami(funMode, () => {

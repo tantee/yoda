@@ -425,7 +425,15 @@ export const BuiltinKeycloakStatus = z.object({
   /** Sign-in uses it (oidc.jwksUrl is its internal certs URL; the issuer follows the public URL). */
   active: z.boolean(),
   /** The last time core applied the realm settings, and its error code (null: it worked). */
-  lastSync: z.object({ at: z.string(), ok: z.boolean(), code: z.string().nullable() }).nullable(),
+  lastSync: z
+    .object({
+      at: z.string(),
+      ok: z.boolean(),
+      code: z.string().nullable(),
+      /** Realm settings core does not change but warns about (`unmanaged_attributes_editable`: users edit attributes). */
+      warnings: z.array(z.string()).default([]),
+    })
+    .nullable(),
   issuer: z.string().nullable(),
   /** `<public URL>/auth/admin/`, the admin console (the master realm's admin signs in there). */
   adminConsole: z.string().nullable(),

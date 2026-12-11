@@ -16,6 +16,12 @@ export const TokenClaims = z.object({
   exp: z.number(),
   /** Seconds since the epoch of the last interactive sign-in (OIDC `auth_time`); recent-auth checks (8.6). */
   auth_time: z.number().optional(),
+  /**
+   * The employee ID from the organisation's directory (staff directory, D6): Keycloak's `employee_id` user attribute
+   * (LDAP federation maps it), put in the access token by the portal client's mapper. Links the person to their staff
+   * record; names and emails never do.
+   */
+  employee_id: z.union([z.string(), z.number()]).optional().transform((v) => (v === undefined ? undefined : String(v).trim() || undefined)),
 })
 export type TokenClaims = z.infer<typeof TokenClaims>
 

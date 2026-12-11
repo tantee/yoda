@@ -1,20 +1,21 @@
 <script setup lang="ts">
 import type { Me } from '@yoda/shared'
 import { useDisplay } from 'vuetify'
-import { bottomNavFor, navGroupsFor } from '~/utils/nav'
+import { bottomNavFor, initials, navGroupsFor, type HrNav } from '~/utils/nav'
 import type { Crumb } from '~/utils/breadcrumbs'
 
 /**
  * The portal shell for the task view mockups (docs/design/task-views-proposal.md): the real rail and breadcrumbs
  * with a sample person, so the screenshots look like the portal without signing in or reading core.
  */
-const props = defineProps<{ crumbs: Crumb[]; requester?: boolean; activePath: string }>()
+/** `person` and `hr`: another sample person and their บุคลากร menu (the staff directory mockups). */
+const props = defineProps<{ crumbs: Crumb[]; requester?: boolean; activePath: string; person?: Me; hr?: HrNav }>()
 const { t } = useI18n()
 const { width } = useDisplay()
 const mobile = computed(() => width.value < 1024)
 
-const me = computed(() => ({ id: 'mock', name: 'สมหญิง ใจดี', isStaff: !props.requester, isAdmin: false }) as unknown as Me)
-const groups = computed(() => navGroupsFor(me.value))
+const me = computed(() => props.person ?? ({ id: 'mock', name: 'สมหญิง ใจดี', isStaff: !props.requester, isAdmin: false } as unknown as Me))
+const groups = computed(() => navGroupsFor(me.value, props.hr ?? null))
 const bottom = computed(() => bottomNavFor(me.value))
 const counts = { todo: 4, chat: 0, discussions: 1, answers: props.requester ? 1 : 0 } as never
 </script>
@@ -31,7 +32,7 @@ const counts = { todo: 4, chat: 0, discussions: 1, answers: props.requester ? 1 
       <v-btn icon variant="text" aria-label="การแจ้งเตือน">
         <v-badge content="2" color="error"><v-icon icon="mdi-bell-outline" /></v-badge>
       </v-btn>
-      <v-avatar color="primary" size="32" class="text-body-2">{{ requester ? 'วร' : 'สญ' }}</v-avatar>
+      <v-avatar color="primary" size="32" class="text-body-2">{{ requester ? 'วร' : person ? initials(person.displayName) : 'สญ' }}</v-avatar>
     </div>
   </v-app-bar>
   <v-main>

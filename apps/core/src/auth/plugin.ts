@@ -64,6 +64,9 @@ export class HttpError extends Error {
         | 'import_not_found'
         | 'view_mismatch'
         | 'result_too_long'
+        | 'self_grant'
+        | 'bootstrap_hr_admin_only'
+        | 'command_mismatch'
       /** The alias an `alias_taken` error is about. */
       alias?: string
       /** Machine-readable detail for some errors (runner claims: why `invalid_state`; a setting's lock reason). */
@@ -163,6 +166,7 @@ export function registerAuth(app: FastifyInstance): void {
   app.decorateRequest('tokenExp', 0)
   app.decorateRequest('authTime', null)
   app.decorateRequest('extension', null)
+  app.decorateRequest('employeeIdClaim', null)
 
   app.addHook('onRequest', async (request) => {
     const { deps } = app
@@ -182,6 +186,7 @@ export function registerAuth(app: FastifyInstance): void {
     const person = await personOf(deps, claims, config)
     request.tokenExp = claims.exp * 1000
     request.authTime = claims.auth_time ?? null
+    request.employeeIdClaim = claims.employee_id ?? null
     request.me = {
       id: person.id,
       username: person.username,
@@ -247,6 +252,8 @@ declare module 'fastify' {
      * when the token has none. Token refreshes keep it; only a fresh sign-in (`prompt=login` / `max_age`) moves it.
      */
     authTime: number | null
+    /** The token's `employee_id` claim (staff directory, D6), or null. */
+    employeeIdClaim: string | null
   }
   interface FastifyContextConfig {
     public?: boolean

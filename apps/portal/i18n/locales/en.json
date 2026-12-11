@@ -35,7 +35,8 @@
       "mine": "My work",
       "projects": "Projects",
       "meetings": "Meetings",
-      "system": "System"
+      "system": "System",
+      "staff": "Staff"
     },
     "short": {
       "status": "Status",
@@ -47,7 +48,12 @@
     "runnerQueue": "Runner queue",
     "shared": "Shared work",
     "timesheet": "Timesheet",
-    "calendar": "Calendar"
+    "calendar": "Calendar",
+    "staff": {
+      "me": "My record",
+      "team": "My team",
+      "directory": "Staff directory"
+    }
   },
   "projects": {
     "title": "Projects",
@@ -2779,7 +2785,10 @@
         "issuer": "Issuer: {issuer} (follows the public URL by itself)",
         "console": "Its admin console (users, AD/LDAP):",
         "synced": "Realm updated from the public URL {at}",
-        "syncFailed": "Could not update the realm {at} ({code}); Yoda tries again"
+        "syncFailed": "Could not update the realm {at} ({code}); Yoda tries again",
+        "warn": {
+          "unmanaged_attributes_editable": "Users can edit attributes the user profile does not declare (Unmanaged attributes: Enabled). Set it to Disabled or administrators only in Realm settings → User profile."
+        }
       }
     },
     "runners": {
@@ -8166,7 +8175,7 @@
     "title": "Work per repository",
     "pending": "{n} repositories still to do",
     "allDone": "Every repository has its change or a reason it needs none",
-    "hint": "The work is done when every repository in the plan has a merge request (repositories outside the plan need no change). A PM, SA or DEV adjusts the plan with add and remove until the work is past its code step.",
+    "hint": "The work is done when every repository in the plan has a merge request (repositories outside the plan need no change). A PM adjusts the plan with add and remove.",
     "order": "Step {n}",
     "status": {
       "undecided": "Not in the plan",
@@ -8190,12 +8199,7 @@
     "reasonLabel": "Reason",
     "save": "Save",
     "planned": "Plan: this change needs {n} repositories ({repos})",
-    "unplanned": {
-      "before_code": "Not planned yet which repositories this change needs: the AI decides before the code starts (or add them yourself)",
-      "code_ran": "Not planned: code ran without a plan, only in the repositories that have a merge request. The AI decides before the next code run; add a repository to the plan and the code task works it now",
-      "past_code": "Not planned, and the work is past its code step: to change another repository, send the work back to the code step first",
-      "no_ai": "Not planned: this project does not send work to the AI, so a person adds the repositories this change needs"
-    },
+    "unplanned": "Not planned yet which repositories this change needs (the AI decides before coding starts, or a PM adds them)",
     "pastCode": "The work is past its code step: a repository can be added only after it is sent back to the code step",
     "runnerUpgrade": "The runner that took this work is older than 1.67.0 and only works the first repository: upgrade the runner and send it to the AI again, or have a person do the rest",
     "decision": {
@@ -8205,7 +8209,7 @@
         "no_ai": "The AI was not asked which repositories this work needs: it goes on as before (the first repository). A PM can add repositories to the plan",
         "failed": "The AI could not decide which repositories this work needs: it goes on as before (the first repository). A PM can add repositories to the plan",
         "none": "The AI named no repository to change: the work goes on as before (the first repository). A PM can add repositories to the plan",
-        "late": "The AI answered after the work had left its code step, so its answer was not used. If another repository needs changes, send the work back to the code step and add it to the plan"
+        "late": "The AI answered after the code was done, so its answer was not used. If another repository needs changes, send the work back to the code step and add it to the plan"
       }
     }
   },
@@ -8704,6 +8708,292 @@
       "step3": "For the bot to see messages that mention it in groups, send /setprivacy to BotFather and choose Disable (without it, /ask still works).",
       "step4": "Share the bot link with members, or add the bot to the project's groups.",
       "adminOnly": "Only an administrator can enter or change this bot's token. You can check it again here."
+    }
+  },
+  "staff": {
+    "field": {
+      "employeeId": "Employee ID",
+      "name": "Name",
+      "position": "Position",
+      "unit": "Unit",
+      "supervisor": "Supervisor",
+      "employment": "Status",
+      "username": "Username",
+      "leftOn": "Left on",
+      "grants": "HR roles"
+    },
+    "since": "since {date}",
+    "employment": {
+      "active": "Active",
+      "left": "Left"
+    },
+    "lines": {
+      "title": "Supervisor history",
+      "empty": "No supervisor in the directory yet",
+      "current": "Current",
+      "revoked": "Revoked",
+      "open": "now",
+      "revoke": "Revoke",
+      "revokeNamed": "Revoke the line to {name}",
+      "revokeReason": "Why it is revoked",
+      "revokeHint": "For a line entered by mistake; it stays in the history"
+    },
+    "me": {
+      "hint": "Your record in the staff directory, read-only",
+      "print": "Print / PDF",
+      "export": "Download my data",
+      "correct": "Something wrong? Ask a directory admin: {names}",
+      "auditTitle": "Who accessed my data",
+      "auditHint": "Every time someone else views, exports or changes your data, it shows here",
+      "auditEmpty": "Nobody else has accessed your data yet"
+    },
+    "audit": {
+      "when": "When",
+      "who": "By",
+      "what": "Action",
+      "subject": "Whose data",
+      "details": "Details",
+      "system": "System (automatic link)",
+      "hint": "This history cannot be edited or deleted from the portal",
+      "empty": "No history yet",
+      "importCounts": "{create} added, {update} changed",
+      "action": {
+        "view": "Viewed",
+        "view_list": "Viewed the list",
+        "export": "Exported",
+        "create": "Created",
+        "update": "Changed",
+        "link": "Linked the account",
+        "unlink": "Unlinked the account",
+        "line_add": "Set a supervisor",
+        "line_end": "Ended a supervisor",
+        "line_revoke": "Revoked a supervisor line",
+        "grant": "Granted an HR role",
+        "revoke": "Revoked an HR role",
+        "unit_create": "Added a unit",
+        "unit_update": "Changed a unit",
+        "import": "CSV import",
+        "module": "Switched the module",
+        "link_hold": "Held a link for approval",
+        "link_reject": "Rejected a link"
+      },
+      "subjects": "{n} records"
+    },
+    "off": {
+      "title": "The staff directory is not switched on",
+      "text": "An administrator switches it on in System → Staff → HR roles"
+    },
+    "notEnrolled": {
+      "title": "You are not in the staff directory yet",
+      "text": "The account {username} is not linked to a directory record",
+      "ask": "Ask a directory admin to enrol you: {names}",
+      "noAdmin": "There is no directory admin yet; ask an administrator"
+    },
+    "team": {
+      "hint": "Your direct reports today, read-only",
+      "export": "Export CSV",
+      "exportHint": "The export is recorded in each person's access history",
+      "empty": "No direct reports in the directory",
+      "emptyText": "If this is wrong, ask a directory admin",
+      "since": "Supervisor since",
+      "view": "View",
+      "viewNamed": "View {name}"
+    },
+    "err": {
+      "employeeIdTaken": "This employee ID is already in use",
+      "personLinked": "This account is already linked to another record",
+      "lineOverlap": "A supervisor line starting later exists; revoke it first",
+      "lineCycle": "Not possible: the reporting line would loop back",
+      "lineSelf": "Nobody supervises themselves",
+      "supervisorLeft": "The chosen supervisor has left",
+      "staffLeft": "This person has left",
+      "leftOnRequired": "Give the leaving date",
+      "unitCycle": "The parent unit loops back to this unit",
+      "unitCodeTaken": "This unit code is already in use",
+      "unknownUnit": "Unit not found",
+      "revoked": "This line is already revoked",
+      "versionConflict": "Someone changed this record first; close and open it again for the latest",
+      "lastHrAdmin": "At least one directory admin must remain",
+      "notStaff": "Only for staff",
+      "selfGrant": "Nobody grants a role to themselves",
+      "bootstrapOnly": "While there is no directory admin, only the directory admin role can be granted",
+      "commandMismatch": "This import was already sent with another file or by someone else; check the file again",
+      "noPendingLink": "There is no link waiting for approval any more",
+      "recordLinked": "This record is already linked to an account"
+    },
+    "grant": {
+      "hr_admin": "Directory admin",
+      "hr_viewer": "Directory reader",
+      "committee": "Assessment committee"
+    },
+    "edit": {
+      "enrolTitle": "Enrol",
+      "createTitle": "Add a staff member",
+      "title": "Edit staff record",
+      "viewTitle": "Staff record",
+      "linked": "Linked to the account {username}",
+      "unlinked": "Not linked to an account (links on sign-in with this employee ID)",
+      "unlink": "Unlink",
+      "employeeIdHint": "As the organisation writes it: letters, digits, . _ -",
+      "nameHint": "The portal shows the linked account's name",
+      "leftHint": "Reporting lines end on this day",
+      "supervisor": "Direct supervisor",
+      "validFrom": "From",
+      "validFromHint": "The current line ends the day before",
+      "reason": "Reason",
+      "reasonHint": "Kept in the access history"
+    },
+    "import": {
+      "open": "Import CSV",
+      "title": "Import the staff directory from CSV",
+      "hint": "The file is checked before anything is written. An empty cell means no change. At most {max} rows.",
+      "file": "CSV file (UTF-8)",
+      "check": "Check the file",
+      "another": "Choose another file",
+      "apply": "Write {n} rows",
+      "applied": "Written",
+      "hasErrors": "Some rows have errors. Fix the file and check again; nothing is written in part.",
+      "newUnits": "New units: {codes}",
+      "line": "Row",
+      "outcome": "Result",
+      "details": "Details",
+      "count": {
+        "create": "new",
+        "update": "changed",
+        "unchanged": "unchanged",
+        "error": "errors"
+      },
+      "field": {
+        "username": "Username",
+        "unit": "Unit",
+        "name": "Name",
+        "position": "Position",
+        "employment": "Status",
+        "left_on": "Left on",
+        "supervisor": "Supervisor"
+      },
+      "fileError": {
+        "empty": "The file is empty",
+        "bad_header": "The header does not match; start from a file exported here",
+        "too_many_rows": "More than {max} rows; split the file"
+      },
+      "error": {
+        "bad_employee_id": "Invalid employee ID: {value}",
+        "duplicate": "Employee ID repeated in the file",
+        "name_required": "A new record needs a name",
+        "too_long": "Text too long",
+        "unknown_username": "No user {value} (they must have signed in to Yoda)",
+        "not_staff": "{value} is not staff",
+        "username_taken": "{value} is linked to another record",
+        "record_linked": "This record is linked to another account",
+        "bad_unit_code": "Invalid unit code: {value}",
+        "unknown_unit": "Unknown unit {value} (give a unit name to create it)",
+        "unit_name_differs": "Unit {value} has different names in the file",
+        "bad_employment": "Status must be active or left: {value}",
+        "bad_date": "Invalid date (YYYY-MM-DD): {value}",
+        "left_on_required": "Give the leaving date",
+        "left_on_not_left": "A leaving date with an active status",
+        "supervisor_required": "A date without a supervisor ID",
+        "self_supervisor": "Nobody supervises themselves",
+        "unknown_supervisor": "No supervisor with ID {value}",
+        "line_overlap": "A supervisor line starting after {value} exists; revoke it first",
+        "line_cycle": "The reporting line would loop back (via {value})",
+        "supervisor_left": "Supervisor {value} has left",
+        "last_hr_admin": "The last directory admin cannot leave; name another directory admin first"
+      }
+    },
+    "search": "Search name, ID, username or position",
+    "filter": {
+      "active": "Active",
+      "left": "Left",
+      "all": "All"
+    },
+    "export": "Export CSV",
+    "exportHint": "The export is recorded in the access history of everyone in the file",
+    "add": "Add a staff member",
+    "auditNote": "Opening this page is recorded in the access history of the people shown",
+    "notLinked": "Not linked",
+    "editNamed": "Edit {name}",
+    "viewNamed": "View {name}",
+    "view": "View",
+    "empty": "No staff in the directory yet",
+    "emptyFiltered": "No staff match the search",
+    "emptyText": "Add one by one, import a CSV, or enrol from Awaiting enrolment",
+    "unlinked": {
+      "empty": "Every signed-in staff member has a record",
+      "hint": "Staff who signed in to Yoda but have no directory record yet",
+      "lastSeen": "Last seen",
+      "enrol": "Enrol",
+      "enrolNamed": "Enrol {name}"
+    },
+    "units": {
+      "add": "Add a unit",
+      "empty": "No units yet",
+      "emptyText": "Add them here, or in the CSV (unit code and name)",
+      "code": "Code",
+      "nameTh": "Name (Thai)",
+      "nameEn": "Name (English)",
+      "state": "Status",
+      "closedOn": "Closed {date}",
+      "open": "In use",
+      "reopen": "Reopen",
+      "close": "Close",
+      "editTitle": "Edit unit",
+      "addTitle": "Add a unit",
+      "codeHint": "Letters, digits, . _ -; cannot change later",
+      "parent": "Part of (parent unit)"
+    },
+    "module": {
+      "title": "Staff directory",
+      "on": "On",
+      "off": "Off",
+      "hint": "Personal data: administrators see the roles, not the records",
+      "turnOn": "Switch the staff directory on",
+      "turnOff": "Switch the staff directory off",
+      "onText": "The Staff menu shows to every staff member. Grant at least one directory admin first.",
+      "offText": "The menu and pages hide from everyone. The data is kept; switch it on again any time."
+    },
+    "grants": {
+      "adminNote": "Administrators see no directory data. They may name the first directory admin while none exists; after that only directory admins grant and revoke HR roles.",
+      "person": "Staff member",
+      "grant": "Role",
+      "add": "Grant",
+      "hint": "Directory admin: add, edit, import and read the access history · Directory reader: view and export",
+      "empty": "Nobody holds an HR role yet",
+      "emptyText": "Grant at least one directory admin",
+      "by": "Granted by",
+      "revoke": "Revoke",
+      "revokeNamed": "Revoke {name}'s role",
+      "revokeTitle": "Revoke an HR role",
+      "revokeText": "Revoke {grant} from {name}",
+      "bootstrapTitle": "Name the first directory admin",
+      "bootstrapText": "No directory admin exists yet. As administrator you may name the first one, yourself included (in a small team the administrator may be the directory admin). After that, only directory admins grant roles, and nobody grants a role to themselves. Every grant is recorded and told to the directory admins.",
+      "managedByHr": "Directory admins manage HR roles. Ask one of them to grant or revoke a role.",
+      "notSelf": "You cannot grant yourself a role; another directory admin can.",
+      "keycloakWarn": "Keycloak lets users edit attributes its user profile does not declare (Unmanaged attributes: Enabled). Set it to Disabled or to administrators only in the realm's User profile settings, so nobody can change their own data."
+    },
+    "tab": {
+      "accounts": "Accounts",
+      "directory": "Staff directory",
+      "unlinked": "Awaiting enrolment",
+      "units": "Units",
+      "grants": "HR roles",
+      "audit": "Access history"
+    },
+    "tabHint": {
+      "directory": "Personal data: use only what your work needs",
+      "unlinked": "Enrol staff who have signed in",
+      "units": "The organisation's units",
+      "grants": "Who may read and manage the staff directory",
+      "audit": "Every change, and every view of someone else's data"
+    },
+    "link": {
+      "claim": "Linked by employee ID",
+      "claimHint": "Linked automatically when the person signed in with this employee ID from Keycloak. Unlink it if it is wrong.",
+      "pending": "Link awaiting approval",
+      "pendingText": "{name} ({username}) signed in with this employee ID. The record leads people, so the link waits for a directory admin.",
+      "approve": "Approve the link",
+      "reject": "Reject"
     }
   }
 }

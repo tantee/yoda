@@ -54,6 +54,13 @@ export default defineNuxtConfig({
           file: fileURLToPath(new URL('./app/mockups/coordinator/BuiltMockup.vue', import.meta.url)),
           meta: { layout: false },
         })
+        // docs/design/staff-management-proposal.md, phase 1: the real staff directory pages with sample data.
+        pages.push({
+          name: 'mockup-staff',
+          path: '/_mockups/staff/:view?',
+          file: fileURLToPath(new URL('./app/mockups/staff/StaffMockup.vue', import.meta.url)),
+          meta: { layout: false },
+        })
         pages.push({
           name: 'mockup-topic-agenda',
           path: '/_mockups/topic-agenda/:view/:id',

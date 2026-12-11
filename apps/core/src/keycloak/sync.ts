@@ -26,7 +26,7 @@ export type BuiltinStatus = {
   /** Sign-in uses it. */
   active: boolean
   /** The last reconcile: when, and its error code (null = ok). */
-  lastSync: { at: string; ok: boolean; code: string | null } | null
+  lastSync: { at: string; ok: boolean; code: string | null; warnings: string[] } | null
   /** The values the wizard and System settings show. */
   issuer: string | null
   adminConsole: string | null
@@ -191,13 +191,13 @@ export class KeycloakSync {
   }
 
   /** Reconciles for `publicUrl`, then points `oidc.issuer` at it (the setup wizard calls this directly). */
-  async reconcileNow(publicUrl: string, staffGroup: string): Promise<{ changed: string[] }> {
+  async reconcileNow(publicUrl: string, staffGroup: string): Promise<{ changed: string[]; warnings: string[] }> {
     const next = this.chain.then(() => this.reconcileOnce(publicUrl, staffGroup))
     this.chain = next.catch(() => {})
     return next
   }
 
-  private async reconcileOnce(publicUrl: string, staffGroup: string): Promise<{ changed: string[] }> {
+  private async reconcileOnce(publicUrl: string, staffGroup: string): Promise<{ changed: string[]; warnings: string[] }> {
     try {
       const funMode = this.opts.funMode ? await this.opts.funMode().catch(() => undefined) : undefined
       const r = await this.admin.reconcile({ publicUrl, staffGroup, ...(funMode !== undefined ? { funMode } : {}) })
@@ -208,12 +208,13 @@ export class KeycloakSync {
         r.changed.push('issuer')
       }
       if (r.changed.length) this.log.info(`keycloak: realm updated (${r.changed.join(', ')})`)
-      this.last = { at: this.now().toISOString(), ok: true, code: null }
+      if (r.warnings.length && JSON.stringify(this.last?.warnings ?? []) !== JSON.stringify(r.warnings)) this.log.warn(`keycloak: realm warnings (${r.warnings.join(', ')})`)
+      this.last = { at: this.now().toISOString(), ok: true, code: null, warnings: r.warnings }
       return r
     } catch (err) {
       const code = err instanceof KeycloakError ? err.code : 'failed'
       if (this.last?.code !== code) this.log.warn(`keycloak: the built-in Keycloak could not be updated (${code}); retrying`)
-      this.last = { at: this.now().toISOString(), ok: false, code }
+      this.last = { at: this.now().toISOString(), ok: false, code, warnings: this.last?.warnings ?? [] }
       throw err
     }
   }

@@ -40,7 +40,8 @@ export const DepartmentAiSettingsPatch = z
 export type DepartmentAiSettingsPatch = z.infer<typeof DepartmentAiSettingsPatch>
 
 /** Read-only look-and-feel settings for every signed-in user's portal shell (`GET /ui-config`). */
-export const UiConfig = z.object({ funMode: z.boolean() })
+/** `staffModule`: บุคลากรและสมรรถนะ is on (the staff directory, docs/design/staff-management-proposal.md). */
+export const UiConfig = z.object({ funMode: z.boolean(), staffModule: z.boolean().default(false) })
 export type UiConfig = z.infer<typeof UiConfig>
 
 /**
