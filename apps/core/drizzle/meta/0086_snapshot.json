@@ -1,5 +1,5 @@
 {
-  "id": "14ee8b0b-905a-4807-a9dd-9cc9f682b326",
+  "id": "64b9e22f-c57c-4534-99a9-8e5b18d1695a",
   "prevId": "86f131b6-d982-4f77-8fea-d4ecbecab0cb",
   "version": "7",
   "dialect": "postgresql",
@@ -7788,7 +7788,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "set null",
+          "onDelete": "no action",
           "onUpdate": "no action"
         },
         "hr_audit_subject_staff_id_staff_profiles_id_fk": {
@@ -7801,7 +7801,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "set null",
+          "onDelete": "no action",
           "onUpdate": "no action"
         },
         "hr_audit_subject_person_id_people_id_fk": {
@@ -7814,7 +7814,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "set null",
+          "onDelete": "no action",
           "onUpdate": "no action"
         }
       },

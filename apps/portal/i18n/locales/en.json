@@ -8898,7 +8898,8 @@
         "unknown_supervisor": "No supervisor with ID {value}",
         "line_overlap": "A supervisor line starting after {value} exists; revoke it first",
         "line_cycle": "The reporting line would loop back (via {value})",
-        "supervisor_left": "Supervisor {value} has left"
+        "supervisor_left": "Supervisor {value} has left",
+        "last_hr_admin": "The last directory admin cannot leave; name another directory admin first"
       }
     },
     "search": "Search name, ID, username or position",

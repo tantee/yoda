@@ -5,6 +5,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { hrAudit, hrGrants, notifications, people, reportingLines, staffProfiles } from '../src/db/schema.js'
 import { bangkokDate } from '../src/status/health.js'
 import { addDays } from '../src/timesheet/service.js'
+import { notifyIfBootstrapReopens } from '../src/staff/service.js'
+import { runWork } from '../src/work/context.js'
 import { resetDb, testDb } from './helpers.js'
 import { signToken } from './jwt.js'
 import { auth, login, makeApp, type Who } from './support.js'
@@ -331,6 +333,8 @@ describe('staff directory (phase 1)', () => {
     expect((await call(dev, 'GET', '/hr/units')).statusCode).toBe(403)
   })
   it('bootstrap: with no HR admin a Yoda admin names the first one, themselves included, and only an HR admin', async () => {
+    const boss2 = await login(app, 'boss2')
+    await (await testDb()).update(people).set({ isAdmin: true }).where(eq(people.id, boss2.id))
     await ok(boss, 'PUT', '/admin/staff-module', { enabled: true })
     expect((await call(boss, 'POST', '/hr/grants', { personId: dev.id, grant: 'hr_viewer' })).json()).toMatchObject({ error: 'bootstrap_hr_admin_only' })
     expect((await call(boss, 'GET', '/hr/grants')).statusCode).toBe(403)
@@ -340,9 +344,11 @@ describe('staff directory (phase 1)', () => {
     await ok(boss, 'POST', '/hr/grants', { personId: hr.id, grant: 'hr_admin' }, 201)
     const [first] = await (await testDb()).select().from(hrAudit).where(eq(hrAudit.action, 'grant'))
     expect(first!.after).toMatchObject({ grant: 'hr_admin', bootstrap: true })
+    // The other Yoda admins hear of the bootstrap grant (N6); the one who made it does not need to.
+    const told = async (who: Who) => (await (await testDb()).select().from(notifications).where(eq(notifications.personId, who.id))).map((n) => n.title)
+    expect(await told(boss2)).toContain('ตั้งผู้ดูแลข้อมูลบุคลากรคนแรก: boss')
+    expect((await told(boss)).some((t) => t.startsWith('ตั้งผู้ดูแลข้อมูลบุคลากรคนแรก'))).toBe(false)
     // Another Yoda admin cannot step in any more.
-    const boss2 = await login(app, 'boss2')
-    await (await testDb()).update(people).set({ isAdmin: true }).where(eq(people.id, boss2.id))
     expect((await call(boss2, 'POST', '/hr/grants', { personId: boss2.id, grant: 'hr_admin' })).statusCode).toBe(403)
   })
 
@@ -363,6 +369,16 @@ describe('staff directory (phase 1)', () => {
     const held = await ok<StaffDetail>(hr, 'GET', `/hr/staff/${lead.id}`)
     expect(held).toMatchObject({ personId: null, pendingLink: { personId: claimer.id, username: 'claimer' } })
     expect((await call(claimer, 'GET', `/hr/staff/${ids.other}`)).statusCode).toBe(404)
+    // Who waits is for HR admins only (N4): a viewer sees no claimant.
+    expect((await ok<StaffDetail>(viewer, 'GET', `/hr/staff/${lead.id}`)).pendingLink).toBeNull()
+    expect((await ok<StaffProfile[]>(viewer, 'GET', '/hr/staff')).every((p) => p.pendingLink === null)).toBe(true)
+    expect((await ok<StaffProfile[]>(hr, 'GET', '/hr/staff')).find((p) => p.id === lead.id)!.pendingLink).toMatchObject({ username: 'claimer' })
+    // A line that starts later holds the claim too (N2).
+    const later = await ok<StaffDetail>(hr, 'POST', '/hr/staff', { employeeId: '000802', name: 'หัวหน้าเดือนหน้า' }, 201)
+    await ok(hr, 'POST', `/hr/staff/${ids.hr}/supervisor`, { supervisorId: later.id, validFrom: addDays(today(), 30) })
+    const c3 = await signIn('c3', '000802')
+    expect((await ok<HrMe>(c3, 'GET', '/hr/me')).enrolled).toBe(false)
+    expect((await ok<StaffDetail>(hr, 'GET', `/hr/staff/${later.id}`)).pendingLink).toMatchObject({ username: 'c3' })
     const titles = (await (await testDb()).select().from(notifications).where(eq(notifications.personId, hr.id))).map((n) => n.title)
     expect(titles).toEqual(expect.arrayContaining([expect.stringContaining('ผูกบัญชีจากรหัสพนักงาน: pakorn'), expect.stringContaining('รอยืนยันการผูกบัญชี: claimer')]))
     // A viewer cannot decide; an HR admin approves (a stale version is refused).
@@ -382,20 +398,49 @@ describe('staff directory (phase 1)', () => {
     expect(actions).toEqual(expect.arrayContaining(['link_hold', 'link_reject']))
   })
 
-  it('hr_audit is append-only: UPDATE, DELETE and TRUNCATE are refused; an account that goes keeps its rows', async () => {
+  it('hr_audit is append-only: UPDATE, DELETE and TRUNCATE are refused, with no setting to escape; an account it names cannot be deleted', async () => {
     await setUp()
     const db = await testDb()
+    const n = (await db.select().from(hrAudit)).length
     await expect(db.update(hrAudit).set({ reason: 'x' })).rejects.toThrow()
+    await expect(db.update(hrAudit).set({ actorId: null })).rejects.toThrow()
     await expect(db.delete(hrAudit)).rejects.toThrow()
     await expect(db.execute(sql`truncate hr_audit`)).rejects.toThrow()
-    const n = (await db.select().from(hrAudit)).length
-    // The foreign keys' own set null still works.
+    // The old maintenance setting is no escape any more (N3).
+    await expect(
+      db.transaction(async (tx) => {
+        await tx.execute(sql`select set_config('yoda.hr_audit_maintenance', 'on', true)`)
+        await tx.execute(sql`truncate hr_audit`)
+      }),
+    ).rejects.toThrow()
+    // Deleting an account the history names is refused, not nulled out.
     await db.delete(hrGrants).where(eq(hrGrants.personId, viewer.id))
     await db.update(staffProfiles).set({ personId: null }).where(eq(staffProfiles.personId, viewer.id))
-    await db.delete(people).where(eq(people.id, viewer.id))
+    await expect(db.delete(people).where(eq(people.id, viewer.id))).rejects.toThrow()
     const rows = await db.select().from(hrAudit)
     expect(rows.length).toBe(n)
-    expect(rows.some((r) => r.subjectName === 'ธนา บริการ' && r.subjectPersonId === null)).toBe(true)
+    expect(rows.filter((r) => r.actorId === viewer.id || r.subjectPersonId === viewer.id).length).toBeGreaterThan(0)
+  })
+
+  it('the last HR admin can be neither revoked nor marked left (the import row errors); the bootstrap reopening is told to the Yoda admins', async () => {
+    await setUp()
+    const h = await ok<StaffDetail>(hr, 'GET', `/hr/staff/${ids.hr}`)
+    expect((await call(hr, 'PATCH', `/hr/staff/${ids.hr}`, { version: h.version, employment: 'left', leftOn: today() })).json()).toMatchObject({ error: 'last_admin', reason: 'hr_admin' })
+    expect((await ok<HrMe>(hr, 'GET', '/hr/me')).grants).toEqual(['hr_admin'])
+    const csv = ['employee_id,employment,left_on', `000233,left,${today()}`].join('\n')
+    const dry = await ok<StaffImportResult>(hr, 'POST', '/hr/import', { csv, dryRun: true })
+    expect(dry.rows[0]!.errors).toEqual([{ code: 'last_hr_admin' }])
+    expect((await ok<StaffImportResult>(hr, 'POST', '/hr/import', { csv, dryRun: false })).applied).toBe(false)
+    // With a second HR admin, the first one can leave (and loses the role).
+    await ok(hr, 'POST', '/hr/grants', { personId: sup.id, grant: 'hr_admin' }, 201)
+    expect((await ok<StaffImportResult>(hr, 'POST', '/hr/import', { csv, dryRun: false })).applied).toBe(true)
+    expect((await ok<HrMe>(hr, 'GET', '/hr/me')).grants).toEqual([])
+    // Should none be left by any path, every Yoda admin is told the bootstrap is open.
+    const db = await testDb()
+    await db.update(hrGrants).set({ revokedAt: new Date() }).where(eq(hrGrants.personId, sup.id))
+    await runWork(app.deps, { id: null, kind: 'system' }, (ctx) => notifyIfBootstrapReopens(ctx, null))
+    const titles = (await db.select().from(notifications).where(eq(notifications.personId, boss.id))).map((n) => n.title)
+    expect(titles).toContain('ไม่มีผู้ดูแลข้อมูลบุคลากรเหลืออยู่')
   })
 
   it('a person sees the audit of their record from their link on, not what happened to it before', async () => {

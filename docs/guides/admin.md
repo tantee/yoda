@@ -993,8 +993,9 @@ administrator (decision D4 of the [proposal](../design/staff-management-proposal
 3. As administrator you see no HR data, not even who holds an HR role. If you need to read the directory, ask a
    directory admin for *directory reader*. The grant is recorded and the other directory admins are told. Then the
    **Accounts** tab (บัญชีผู้ใช้, the list above) also shows an **HR roles** column.
-4. If a directory admin leaves, marking them *left* removes their HR roles. If no directory admin remains, you can name
-   the next one again (step 1).
+4. If a directory admin leaves, marking them *left* removes their HR roles. The last directory admin cannot be
+   marked *left* until there is another. When you name the first directory admin, the other administrators are
+   notified.
 
 **As a directory admin** (who need not be a Yoda administrator) you open **บุคลากร → ทะเบียนบุคลากร**, which is the
 same page with these tabs:
@@ -1031,7 +1032,8 @@ with the same employee ID is linked to the person when they next sign in, and th
 Such a link is marked **ผูกจากรหัสพนักงาน** (linked by employee ID) in the directory, and every directory admin
 gets a notification; unlink it if it is wrong. A record that has direct reports is **not** linked automatically:
 it shows **รอยืนยันการผูกบัญชี** (link awaiting approval), and a directory admin approves or rejects the link in the
-record. The link can only be trusted while people cannot edit their own `employee_id` in Keycloak. The built-in
+record (only directory admins see who is waiting). The same applies to a record with a supervisor line that starts
+later. The link can only be trusted while people cannot edit their own `employee_id` in Keycloak. The built-in
 Keycloak keeps that attribute admin-only. If it lets users edit attributes the user profile does not declare, a
 warning appears on this page and in sign-in settings. Filling the attribute from AD takes one LDAP mapper
 ([operations guide, section 4c](../operations.md#4c-built-in-keycloak)).

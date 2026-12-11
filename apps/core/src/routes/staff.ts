@@ -39,6 +39,11 @@ import {
   hrAdminExists,
   hrAdminNames,
   hrGate,
+  isLastHrAdmin,
+  lastHrAdmin,
+  lockGrants,
+  notifyIfBootstrapReopens,
+  notifyYodaAdmins,
   leadsToday,
   linesOf,
   linkByClaim,
@@ -62,7 +67,6 @@ import {
 
 const IdParams = z.object({ id: z.string().uuid() })
 const AuditQuery = z.object({ staffId: z.string().uuid().optional(), limit: z.coerce.number().int().min(1).max(500).default(200) })
-const lastHrAdmin = () => new HttpError(409, { error: 'last_admin', reason: 'hr_admin' })
 const selfGrant = () => new HttpError(403, { error: 'self_grant' })
 const bootstrapOnly = () => new HttpError(403, { error: 'bootstrap_hr_admin_only' })
 
@@ -184,7 +188,7 @@ export function staffRoutes(app: FastifyInstance): void {
     requireHrReader(a)
     const rows = await allProfiles(db())
     await auditReads(db(), a, 'view_list', rows)
-    return profilesOut(db(), rows)
+    return profilesOut(db(), rows, a.hrAdmin)
   })
 
   /** One record: HR readers (audited), the person, or their current supervisor. */
@@ -196,7 +200,7 @@ export function staffRoutes(app: FastifyInstance): void {
     const own = row.personId === request.me.id
     if (!own && !a.hrReader && !(a.profile && (await leadsToday(db(), a.profile.id, row.id)))) throw notFound()
     if (!own && a.hrReader) await auditReads(db(), a, 'view', [row])
-    return detailOf(db(), row)
+    return detailOf(db(), row, a.hrAdmin)
   })
 
   app.post('/hr/staff', async (request, reply) => {
@@ -219,7 +223,7 @@ export function staffRoutes(app: FastifyInstance): void {
       await audit(tx, { actorId: request.me.id, action: 'create', objectKind: 'staff', objectId: r!.id, subjectStaffId: r!.id, subjectPersonId: r!.personId, subjectName: r!.displayName, reason: input.reason, after: auditFields(r!) })
       return r!
     })
-    return reply.status(201).send(await detailOf(db(), row))
+    return reply.status(201).send(await detailOf(db(), row, true))
   })
 
   app.patch('/hr/staff/:id', async (request) => {
@@ -267,7 +271,7 @@ export function staffRoutes(app: FastifyInstance): void {
       if (r!.employment === 'left' && cur.employment !== 'left') await onLeaving(ctx, request.me.id, r!, r!.leftOn!, patch.reason)
       return r!
     })
-    return detailOf(db(), row)
+    return detailOf(db(), row, true)
   })
 
   /** An HR admin's answer to a claim link held because the record leads people (M2). */
@@ -307,7 +311,7 @@ export function staffRoutes(app: FastifyInstance): void {
       })
       return r!
     })
-    return detailOf(db(), row)
+    return detailOf(db(), row, true)
   })
 
   app.post('/hr/staff/:id/supervisor', async (request) => {
@@ -323,7 +327,7 @@ export function staffRoutes(app: FastifyInstance): void {
       await setSupervisor(tx, request.me.id, staff, body.supervisorId, body.validFrom, body.reason)
       return staff
     })
-    return detailOf(db(), row)
+    return detailOf(db(), row, true)
   })
 
   app.post('/hr/lines/:id/revoke', async (request) => {
@@ -443,7 +447,7 @@ export function staffRoutes(app: FastifyInstance): void {
     const me = request.me
     const row = await runWork(app.deps, { id: me.id, kind: 'person' }, async (ctx) => {
       const tx = ctx.tx
-      await tx.execute(sql`select pg_advisory_xact_lock(hashtext('hr:grants'))`)
+      await lockGrants(tx)
       const as = await grantManager(tx, me)
       if (as === 'bootstrap' && input.grant !== 'hr_admin') throw bootstrapOnly()
       if (as === 'hr_admin' && input.personId === me.id) throw selfGrant()
@@ -460,6 +464,14 @@ export function staffRoutes(app: FastifyInstance): void {
         link: '/admin/people?tab=grants',
         dedupeKey: `hr-grant:${r!.id}`,
       })
+      // The bootstrap is the one grant a Yoda admin makes: the other Yoda admins hear of it too (N6).
+      if (as === 'bootstrap') {
+        await notifyYodaAdmins(ctx, me.id, {
+          title: `ตั้งผู้ดูแลข้อมูลบุคลากรคนแรก: ${p.displayName}`,
+          body: `โดย ${me.displayName}${input.reason ? ` เหตุผล: ${input.reason}` : ''} หลังจากนี้มีเพียงผู้ดูแลข้อมูลบุคลากรที่ให้หรือถอนสิทธิ์ HR ได้`,
+          dedupeKey: `hr-bootstrap:${r!.id}`,
+        })
+      }
       return r!
     })
     return reply.status(201).send({ id: row.id, grant: row.grant as HrGrantKind, personId: row.personId })
@@ -471,14 +483,11 @@ export function staffRoutes(app: FastifyInstance): void {
     const me = request.me
     await runWork(app.deps, { id: me.id, kind: 'person' }, async (ctx) => {
       const tx = ctx.tx
-      await tx.execute(sql`select pg_advisory_xact_lock(hashtext('hr:grants'))`)
+      await lockGrants(tx)
       await grantManager(tx, me)
       const [g] = await tx.select().from(hrGrants).where(and(eq(hrGrants.id, id), isNull(hrGrants.revokedAt)))
       if (!g) throw notFound()
-      if (g.grant === 'hr_admin') {
-        const [other] = await tx.select({ id: hrGrants.id }).from(hrGrants).where(and(eq(hrGrants.grant, 'hr_admin'), isNull(hrGrants.revokedAt), ne(hrGrants.id, id))).limit(1)
-        if (!other) throw lastHrAdmin()
-      }
+      if (g.grant === 'hr_admin' && (await isLastHrAdmin(tx, g.personId))) throw lastHrAdmin()
       await tx.update(hrGrants).set({ revokedAt: sql`now()`, revokedBy: me.id }).where(eq(hrGrants.id, id))
       const [p] = await tx.select({ name: people.displayName }).from(people).where(eq(people.id, g.personId))
       await audit(tx, { actorId: me.id, action: 'revoke', objectKind: 'grant', objectId: id, subjectPersonId: g.personId, subjectName: p?.name ?? null, before: { grant: g.grant } })
@@ -488,6 +497,7 @@ export function staffRoutes(app: FastifyInstance): void {
         link: '/admin/people?tab=grants',
         dedupeKey: `hr-revoke:${id}`,
       })
+      await notifyIfBootstrapReopens(ctx, me.id)
     })
     return reply.status(204).send()
   })

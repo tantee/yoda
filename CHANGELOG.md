@@ -15,8 +15,8 @@ module switch on the department settings). Runners: no update needed.
   in **System → People → HR roles** with a reason. Directory admins grant and revoke roles, never to themselves.
   A Yoda administrator can only name the first directory admin while none exists, themselves included. Apart from
   that they keep the module switch and see no HR data, not even the role list. Every grant and revoke is sent as a
-  notification to the directory admins. The last directory admin cannot be removed. Marking someone *left* revokes
-  their roles.
+  notification to the directory admins, and naming the first one to the other Yoda administrators. The last
+  directory admin can be neither revoked nor marked *left*. Marking someone *left* revokes their roles.
 - **The directory** in **Admin → บุคลากร**, now with tabs: employee ID, name, position, unit, direct supervisor and
   HR roles per person; directory readers who are not Yoda administrators reach it from the บุคลากร menu. Directory
   admins add and edit records (a stale edit is refused), set the supervisor *from a date* (the current line ends the
@@ -40,7 +40,7 @@ module switch on the department settings). Runners: no update needed.
   another person's data. That covers reading the history itself, the role list and an import check. A list view is
   one entry naming every record shown. Directory admins read it all. Each person reads the entries about their
   account, and the entries about their record from the time it was linked to them. A database trigger keeps it
-  append-only. Requesters, and staff with neither a record
+  append-only (the database owner can still disable it; see the operations guide). Requesters, and staff with neither a record
   nor an HR role, get "not found" from the HR data. Timesheets are never read by the module.
 
 ## 1.72.0 — 2026-12-11

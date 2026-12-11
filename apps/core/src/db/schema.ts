@@ -4038,17 +4038,17 @@ export const hrGrants = pgTable(
 
 /**
  * HR audit (§6.1, §7.2): every write, and every read of another person's HR data by an HR admin or HR viewer (and
- * every export). The subject sees their own rows. Kept when the subject's record or account goes (`set null`, with
- * the subject's name kept in `subject_name`). Append-only: a trigger (the staff directory migration) refuses UPDATE, DELETE and
- * TRUNCATE, except the foreign keys' own `set null`.
+ * every export). The subject sees their own rows. Append-only: a trigger (the staff directory migration) refuses
+ * UPDATE, DELETE and TRUNCATE with no exception, and the foreign keys refuse deleting an account or record it names
+ * (nothing in Yoda deletes either). The trigger does not stop the database owner, who can disable it.
  */
 export const hrAudit = pgTable(
   'hr_audit',
   {
     id: uuid('id').primaryKey().defaultRandom(),
-    actorId: uuid('actor_id').references(() => people.id, { onDelete: 'set null' }),
-    subjectStaffId: uuid('subject_staff_id').references(() => staffProfiles.id, { onDelete: 'set null' }),
-    subjectPersonId: uuid('subject_person_id').references(() => people.id, { onDelete: 'set null' }),
+    actorId: uuid('actor_id').references(() => people.id),
+    subjectStaffId: uuid('subject_staff_id').references(() => staffProfiles.id),
+    subjectPersonId: uuid('subject_person_id').references(() => people.id),
     subjectName: text('subject_name'),
     /** A list read or export: every record it showed, in one row (L6). */
     subjectStaffIds: uuid('subject_staff_ids').array().notNull().default(sql`'{}'::uuid[]`),

@@ -85,9 +85,9 @@ CREATE TABLE "staff_profiles" (
 );
 --> statement-breakpoint
 ALTER TABLE "department_settings" ADD COLUMN "staff_module" boolean DEFAULT false NOT NULL;--> statement-breakpoint
-ALTER TABLE "hr_audit" ADD CONSTRAINT "hr_audit_actor_id_people_id_fk" FOREIGN KEY ("actor_id") REFERENCES "public"."people"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "hr_audit" ADD CONSTRAINT "hr_audit_subject_staff_id_staff_profiles_id_fk" FOREIGN KEY ("subject_staff_id") REFERENCES "public"."staff_profiles"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "hr_audit" ADD CONSTRAINT "hr_audit_subject_person_id_people_id_fk" FOREIGN KEY ("subject_person_id") REFERENCES "public"."people"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "hr_audit" ADD CONSTRAINT "hr_audit_actor_id_people_id_fk" FOREIGN KEY ("actor_id") REFERENCES "public"."people"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "hr_audit" ADD CONSTRAINT "hr_audit_subject_staff_id_staff_profiles_id_fk" FOREIGN KEY ("subject_staff_id") REFERENCES "public"."staff_profiles"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "hr_audit" ADD CONSTRAINT "hr_audit_subject_person_id_people_id_fk" FOREIGN KEY ("subject_person_id") REFERENCES "public"."people"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "hr_grants" ADD CONSTRAINT "hr_grants_person_id_people_id_fk" FOREIGN KEY ("person_id") REFERENCES "public"."people"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "hr_grants" ADD CONSTRAINT "hr_grants_granted_by_people_id_fk" FOREIGN KEY ("granted_by") REFERENCES "public"."people"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "hr_grants" ADD CONSTRAINT "hr_grants_revoked_by_people_id_fk" FOREIGN KEY ("revoked_by") REFERENCES "public"."people"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
@@ -108,24 +108,11 @@ CREATE INDEX "hr_audit_subject_person_ids_idx" ON "hr_audit" USING gin ("subject
 CREATE UNIQUE INDEX "hr_grants_one_active_idx" ON "hr_grants" USING btree ("person_id","grant") WHERE "hr_grants"."revoked_at" is null;--> statement-breakpoint
 CREATE INDEX "reporting_lines_staff_idx" ON "reporting_lines" USING btree ("staff_id","valid_from");--> statement-breakpoint
 CREATE INDEX "reporting_lines_supervisor_idx" ON "reporting_lines" USING btree ("supervisor_id");--> statement-breakpoint
--- hr_audit is append-only (L1): UPDATE, DELETE and TRUNCATE raise, except the foreign keys' own `on delete set null`
--- (an account or record that goes keeps its rows, with the name in subject_name). `yoda.hr_audit_maintenance = on`,
--- set in the same transaction, lets the test suite's reset truncate it; nothing in core sets it.
+-- hr_audit is append-only (L1, N3): UPDATE, DELETE and TRUNCATE raise, with no exception and no setting that turns
+-- it off. Its foreign keys refuse deleting an account or record it names (nothing in Yoda deletes either). This does
+-- not stop the database owner, who can disable the trigger (the test suite's reset does, inside its transaction).
 CREATE FUNCTION hr_audit_append_only() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-  IF current_setting('yoda.hr_audit_maintenance', true) = 'on' THEN
-    RETURN CASE WHEN TG_OP = 'DELETE' THEN OLD ELSE NEW END;
-  END IF;
-  IF TG_OP = 'UPDATE'
-    AND (NEW.actor_id IS NOT DISTINCT FROM OLD.actor_id OR NEW.actor_id IS NULL)
-    AND (NEW.subject_staff_id IS NOT DISTINCT FROM OLD.subject_staff_id OR NEW.subject_staff_id IS NULL)
-    AND (NEW.subject_person_id IS NOT DISTINCT FROM OLD.subject_person_id OR NEW.subject_person_id IS NULL)
-    AND (NEW.id, NEW.subject_name, NEW.subject_staff_ids, NEW.subject_person_ids, NEW.action, NEW.object_kind,
-      NEW.object_id, NEW.reason, NEW.before, NEW.after, NEW.command_id, NEW.created_at)
-    IS NOT DISTINCT FROM (OLD.id, OLD.subject_name, OLD.subject_staff_ids, OLD.subject_person_ids, OLD.action,
-      OLD.object_kind, OLD.object_id, OLD.reason, OLD.before, OLD.after, OLD.command_id, OLD.created_at) THEN
-    RETURN NEW;
-  END IF;
   RAISE EXCEPTION 'hr_audit is append-only';
 END
 $$;--> statement-breakpoint

@@ -250,8 +250,11 @@ async function namesOf(db: Db | Tx, rows: ProfileRow[]): Promise<Names> {
 
 export const toUnit = (u: UnitRow): OrgUnit => ({ id: u.id, parentId: u.parentId, code: u.code, nameTh: u.nameTh, nameEn: u.nameEn, activeTo: u.activeTo })
 
-/** Records as readers see them: the linked account's name, the unit, today's supervisor and the grants. */
-export async function profilesOut(db: Db | Tx, rows: ProfileRow[]): Promise<StaffProfile[]> {
+/**
+ * Records as readers see them: the linked account's name, the unit, today's supervisor and the grants. A held claim
+ * (who signed in with the record's employee ID) is for HR admins only, who decide it: `showPending` (N4).
+ */
+export async function profilesOut(db: Db | Tx, rows: ProfileRow[], showPending = false): Promise<StaffProfile[]> {
   if (!rows.length) return []
   const ids = rows.map((r) => r.id)
   const date = today()
@@ -268,7 +271,7 @@ export async function profilesOut(db: Db | Tx, rows: ProfileRow[]): Promise<Staf
     ? await db.select({ personId: hrGrants.personId, grant: hrGrants.grant }).from(hrGrants).where(and(inArray(hrGrants.personId, personIds), isNull(hrGrants.revokedAt)))
     : []
   const names = await namesOf(db, [...rows, ...sups])
-  const pendingIds = rows.map((r) => r.pendingPersonId).filter((x): x is string => !!x)
+  const pendingIds = rows.map((r) => (showPending ? r.pendingPersonId : null)).filter((x): x is string => !!x)
   const pending = pendingIds.length ? await db.select({ id: people.id, name: people.displayName, username: people.username }).from(people).where(inArray(people.id, pendingIds)) : []
   const supById = new Map(sups.map((s) => [s.id, s]))
   const unitById = new Map(units.map((u) => [u.id, u]))
@@ -289,7 +292,7 @@ export async function profilesOut(db: Db | Tx, rows: ProfileRow[]): Promise<Staf
       source: r.source as StaffProfile['source'],
       linkSource: r.personId ? ((r.linkSource ?? 'hr') as StaffProfile['linkSource']) : null,
       pendingLink: (() => {
-        const p = r.pendingPersonId ? pending.find((x) => x.id === r.pendingPersonId) : undefined
+        const p = showPending && r.pendingPersonId ? pending.find((x) => x.id === r.pendingPersonId) : undefined
         return p ? { personId: p.id, name: p.name, username: p.username } : null
       })(),
       supervisor: sup ? refOf(sup, names) : null,
@@ -332,8 +335,8 @@ async function linesOut(db: Db | Tx, rows: (typeof reportingLines.$inferSelect)[
   }))
 }
 
-export async function detailOf(db: Db | Tx, row: ProfileRow): Promise<StaffDetail> {
-  const [p] = await profilesOut(db, [row])
+export async function detailOf(db: Db | Tx, row: ProfileRow, showPending = false): Promise<StaffDetail> {
+  const [p] = await profilesOut(db, [row], showPending)
   return { ...p!, lines: await linesOf(db, row.id) }
 }
 
@@ -406,7 +409,13 @@ export async function linkByClaim(deps: WorkDeps, me: Me, claim: string | null):
     if (!row || row.employment !== 'active') return
     const who = `${me.displayName} (${me.username})`
     const subject = { objectKind: 'staff', objectId: row.id, subjectStaffId: row.id, subjectPersonId: me.id, subjectName: row.displayName }
-    if ((await teamOf(tx, row.id)).length) {
+    // Leads anyone now or later (a line not revoked that has not ended): the claim waits for an HR admin (N2).
+    const [leads] = await tx
+      .select({ id: reportingLines.id })
+      .from(reportingLines)
+      .where(and(eq(reportingLines.supervisorId, row.id), isNull(reportingLines.revokedAt), or(isNull(reportingLines.validTo), gte(reportingLines.validTo, today()))))
+      .limit(1)
+    if (leads) {
       await tx.update(staffProfiles).set({ pendingPersonId: me.id, version: sql`${staffProfiles.version} + 1`, updatedAt: sql`now()` }).where(eq(staffProfiles.id, row.id))
       await audit(tx, { actorId: null, action: 'link_hold', ...subject, reason: 'directory employee_id claim: the record leads people, held for an HR admin', after: { pendingPersonId: me.id } })
       await notifyHrAdmins(ctx, {
@@ -512,15 +521,51 @@ export async function setSupervisor(
   return true
 }
 
+/** The grants lock: every change to hr_grants takes it (the routes, and leaving). */
+export const lockGrants = (tx: Tx) => tx.execute(sql`select pg_advisory_xact_lock(hashtext('hr:grants'))`)
+
+export const lastHrAdmin = () => new HttpError(409, { error: 'last_admin', reason: 'hr_admin' })
+
+/** Whether `personId` holds the only active hr_admin grant. Call under `lockGrants`. */
+export async function isLastHrAdmin(tx: Db | Tx, personId: string): Promise<boolean> {
+  const admins = await tx.select({ personId: hrGrants.personId }).from(hrGrants).where(and(eq(hrGrants.grant, 'hr_admin'), isNull(hrGrants.revokedAt)))
+  return admins.length > 0 && admins.every((a) => a.personId === personId)
+}
+
+/** Tells every Yoda administrator but `exceptId` (feed, and email when they have it): the grants bootstrap. */
+export async function notifyYodaAdmins(ctx: WorkCtx, exceptId: string | null, n: { title: string; body: string; dedupeKey: string }): Promise<void> {
+  const admins = await ctx.tx.select({ id: people.id }).from(people).where(eq(people.isAdmin, true))
+  for (const { id } of admins) {
+    if (id === exceptId) continue
+    await notify(ctx, { personId: id, kind: 'security_alert', title: n.title, body: n.body, link: '/admin/people?tab=grants', dedupeKey: `${n.dedupeKey}:${id}` })
+  }
+}
+
+/**
+ * After a revoke: when no HR admin is left, the bootstrap is open again (a Yoda admin may name one), so the Yoda
+ * admins are told. The routes refuse to remove the last one; this is the guard for any path that still does.
+ */
+export async function notifyIfBootstrapReopens(ctx: WorkCtx, actorId: string | null): Promise<void> {
+  if (await hrAdminExists(ctx.tx)) return
+  await notifyYodaAdmins(ctx, null, {
+    title: 'ไม่มีผู้ดูแลข้อมูลบุคลากรเหลืออยู่',
+    body: 'สิทธิ์ผู้ดูแลข้อมูลบุคลากรคนสุดท้ายถูกถอน ผู้ดูแลระบบตั้งผู้ดูแลคนใหม่ได้ที่ บุคลากร → สิทธิ์ HR',
+    dedupeKey: `hr-bootstrap-reopen:${actorId ?? 'system'}:${Date.now()}`,
+  })
+}
+
 /**
  * Someone marked left: their lines end (below) and their HR grants go (L5), audited as revokes with the reason, and
- * the HR admins are told. The last HR admin leaving reopens the bootstrap (a Yoda admin names the next one).
+ * the HR admins are told. Under the grants lock; the last active HR admin cannot leave (409 last_admin, N1): name
+ * another first.
  */
 export async function onLeaving(ctx: WorkCtx, actorId: string, staff: ProfileRow, leftOn: string, reason: string): Promise<void> {
   await endLinesOnLeaving(ctx.tx, actorId, staff, leftOn, reason)
   if (!staff.personId) return
+  await lockGrants(ctx.tx)
   const grants = await ctx.tx.select().from(hrGrants).where(and(eq(hrGrants.personId, staff.personId), isNull(hrGrants.revokedAt)))
   if (!grants.length) return
+  if (grants.some((g) => g.grant === 'hr_admin') && (await isLastHrAdmin(ctx.tx, staff.personId))) throw lastHrAdmin()
   const name = (await namesOf(ctx.tx, [staff])).get(staff.id)!.name
   for (const g of grants) {
     await ctx.tx.update(hrGrants).set({ revokedAt: sql`now()`, revokedBy: actorId }).where(eq(hrGrants.id, g.id))
@@ -542,6 +587,7 @@ export async function onLeaving(ctx: WorkCtx, actorId: string, staff: ProfileRow
     link: '/admin/people?tab=grants',
     dedupeKey: `hr-left-revoke:${staff.id}:${leftOn}`,
   })
+  await notifyIfBootstrapReopens(ctx, actorId)
 }
 
 /** Ends every open line of a staff member who left (as staff and as supervisor) on `leftOn`. */

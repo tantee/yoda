@@ -2150,7 +2150,8 @@ The staff directory (บุคลากร, phase 1 of [the staff and competency
   enrolment**, or the `username` column of the CSV), or by the `employee_id` claim when the person signs in. For a
   claim link, the claim must equal the record's employee ID and the record must not be linked yet. Names and emails
   never link. Every claim link is audited, marked in the directory and sent to the directory admins as a
-  notification. A record that has direct reports is held until a directory admin approves the link. The claim is
+  notification. A record that leads anyone, now or from a later date, is held until a directory admin approves the
+  link. Only directory admins see who is waiting. The claim is
   only as trustworthy as the realm: users must never be able to edit `employee_id` (section 2). The built-in
   Keycloak has the claim mapper already (section 4c, "Employee IDs from AD"); with your own Keycloak add it as in
   section 2.
@@ -2163,8 +2164,14 @@ The staff directory (บุคลากร, phase 1 of [the staff and competency
   row naming every record shown), record views, exports, the access history and role list themselves, and the
   current values an import check shows. A person's own reads are not recorded. A supervisor's views of their direct
   reports are not recorded one by one (their exports are). A person sees the rows about their account, and the rows
-  about their record from the time it was linked to them. A database trigger refuses `UPDATE`, `DELETE` and
-  `TRUNCATE` on the table, except the foreign keys' own *set null* when an account or record is deleted.
+  about their record from the time it was linked to them. A database trigger refuses every `UPDATE`, `DELETE` and
+  `TRUNCATE` on the table, and its foreign keys refuse deleting an account or staff record it names (Yoda deletes
+  neither). The trigger guards against the application and other database users; it does **not** stop someone who
+  owns the database (the `yoda` role, or a superuser), who can disable it: protect those credentials and the
+  backups accordingly.
+- **The last directory admin** cannot be revoked or marked *left* (an import row that would do it is an error):
+  name another directory admin first. If none is ever left, every Yoda administrator is notified that the bootstrap
+  is open again, and every Yoda administrator is notified when one of them names the first directory admin.
 - **Personal data.** HR data is in the database dumps (section 6): give the backups the same care as the
   database, and when the directory is in use, keep the number of people who can read the backup volume small.
   Timesheets are never read by this module.

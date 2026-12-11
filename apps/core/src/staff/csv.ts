@@ -11,10 +11,10 @@ import {
   type StaffProfile,
 } from '@yoda/shared'
 import { createHash } from 'node:crypto'
-import { eq, inArray, isNull, sql } from 'drizzle-orm'
+import { and, eq, inArray, isNull, sql } from 'drizzle-orm'
 import { HttpError } from '../auth/plugin.js'
 import type { Tx } from '../db/client.js'
-import { hrAudit, orgUnits, people, reportingLines, staffProfiles } from '../db/schema.js'
+import { hrAudit, hrGrants, orgUnits, people, reportingLines, staffProfiles } from '../db/schema.js'
 import { toCsv } from '../timesheet/export.js'
 import type { WorkCtx } from '../work/context.js'
 import { audit, auditFields, auditReads, linkSet, lockDirectory, onLeaving, profilesOut, setSupervisor, today } from './service.js'
@@ -252,6 +252,16 @@ async function plan(tx: Tx, csv: string, dryRun: boolean): Promise<Plan> {
       }
       seen.add(at)
     }
+  }
+
+  // Leaving revokes HR roles; the last active HR admin cannot leave (N1): name another directory admin first.
+  const admins = new Set(
+    (await tx.select({ personId: hrGrants.personId }).from(hrGrants).where(and(eq(hrGrants.grant, 'hr_admin'), isNull(hrGrants.revokedAt)))).map((g) => g.personId),
+  )
+  for (const c of checked) {
+    if (c.errors.length || !c.cur?.personId || c.cur.employment === 'left' || c.p.v.employment !== 'left' || !admins.has(c.cur.personId)) continue
+    if (admins.size === 1) c.errors.push({ code: 'last_hr_admin' })
+    else admins.delete(c.cur.personId)
   }
 
   const writes: Plan['writes'] = []
