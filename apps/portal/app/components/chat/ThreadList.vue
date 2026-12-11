@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { Conversation } from '@yoda/shared'
+import type { Conversation, MyProjectBot } from '@yoda/shared'
 import { capCount } from '~/utils/nav'
 import { isOwnKind, threadIcon } from '~/utils/chat'
 
@@ -14,6 +14,10 @@ const props = defineProps<{
   archived?: boolean
   search?: string
   busy?: boolean
+  /** The project bots the person can chat with (1.72.0): their own section, above the person's conversations. */
+  bots?: MyProjectBot[]
+  /** The project whose bot the open conversation is with. */
+  activeBot?: string | null
 }>()
 const emit = defineEmits<{
   select: [id: string]
@@ -23,11 +27,14 @@ const emit = defineEmits<{
   archive: [c: Conversation, archived: boolean]
   'update:search': [q: string]
   'update:archived': [archived: boolean]
+  bot: [projectId: string]
 }>()
 const { t } = useI18n()
 const { relative, dateTime } = useDateFormat()
 
-const own = computed(() => props.conversations.filter(c => isOwnKind(c.kind)))
+// A project bot's conversations are listed under the bot (one entry per project), not among the person's own.
+const own = computed(() => props.conversations.filter(c => isOwnKind(c.kind) && !c.bot))
+const botList = computed(() => (props.archived || searching.value ? [] : (props.bots ?? [])))
 const team = computed(() => props.conversations.filter(c => !isOwnKind(c.kind)))
 const searching = computed(() => !!props.search?.trim())
 
@@ -68,6 +75,31 @@ function subtitle(c: Conversation): string {
         @update:model-value="v => emit('update:search', v ?? '')"
       />
     </div>
+    <template v-if="botList.length">
+      <div class="thread-list__section text-overline" data-testid="thread-section-bots">{{ t('chat.list.bots') }}</div>
+      <v-list density="compact" class="py-0" bg-color="transparent">
+        <v-list-item
+          v-for="b in botList"
+          :key="b.projectId"
+          :active="b.projectId === activeBot"
+          color="primary"
+          rounded="lg"
+          class="thread-item mx-2 mb-1"
+          lines="two"
+          data-testid="bot-item"
+          @click="emit('bot', b.projectId)"
+        >
+          <template #prepend>
+            <ProjectBotAvatar :name="b.name" :url="b.avatarUrl" :size="28" class="mr-3" />
+          </template>
+          <v-list-item-title class="thread-item__title" :class="{ 'font-weight-bold': b.unread > 0 }">{{ b.name }}</v-list-item-title>
+          <v-list-item-subtitle class="tabular-nums">{{ [b.name !== b.projectName ? b.projectName : t('chat.list.botOf'), b.lastMessageAt ? relative(b.lastMessageAt) : ''].filter(Boolean).join(' · ') }}</v-list-item-subtitle>
+          <template #append>
+            <span v-if="b.unread > 0" class="thread-unread tabular-nums" :aria-label="t('chat.unread', { n: b.unread })">{{ capCount(b.unread) }}</span>
+          </template>
+        </v-list-item>
+      </v-list>
+    </template>
     <p v-if="!conversations.length" class="px-4 py-2 text-body-2 text-medium-emphasis" data-testid="conversation-none">
       {{ searching ? t('chat.list.noMatch') : archived ? t('chat.list.noArchived') : t('chat.list.none') }}
     </p>

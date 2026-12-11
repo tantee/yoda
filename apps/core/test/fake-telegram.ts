@@ -18,6 +18,8 @@ export class FakeTelegram {
   webhookInfo: Record<string, unknown> = {}
   /** `setWebhook` answers 400 with this description (as Telegram refuses a reserved address). */
   rejectWebhook: string | null = null
+  /** Runs while a `setWebhook` is in flight (before it is answered): a test's concurrent change. */
+  onSetWebhook: (() => Promise<void>) | null = null
   /** Updates Telegram holds for `getUpdates` (an offset confirms and drops the ones before it). */
   pending: Record<string, unknown>[] = []
   private nextUpdateId = 100
@@ -72,7 +74,7 @@ export class FakeTelegram {
     this.server = createServer((req, res) => {
       const chunks: Buffer[] = []
       req.on('data', (c: Buffer) => chunks.push(c))
-      req.on('end', () => {
+      req.on('end', async () => {
         const raw = Buffer.concat(chunks).toString()
         let body: unknown
         try { body = raw ? JSON.parse(raw) : undefined } catch { body = raw }
@@ -97,10 +99,16 @@ export class FakeTelegram {
           return send(this.fails.status, { ok: false, error_code: this.fails.status, description: this.fails.description })
         }
         // The settings test (getMe, getWebhookInfo) and webhook registration (setWebhook).
-        if (m[2] === 'getMe') return send(200, { ok: true, result: { id: 1001, is_bot: true, first_name: 'Yoda', username: this.username } })
+        // The bot's id is the token's own (the part before the colon), as Telegram's.
+        if (m[2] === 'getMe') return send(200, { ok: true, result: { id: Number(m[1]!.split(':')[0]) || 1001, is_bot: true, first_name: 'Yoda', username: this.username } })
         if (m[2] === 'getWebhookInfo') return send(200, { ok: true, result: { url: this.webhook?.url ?? '', pending_update_count: 0, ...this.webhookInfo } })
         if (m[2] === 'setWebhook' && req.method === 'POST') {
           if (this.rejectWebhook) return send(400, { ok: false, error_code: 400, description: this.rejectWebhook })
+          if (this.onSetWebhook) {
+            const hook = this.onSetWebhook
+            this.onSetWebhook = null
+            await hook()
+          }
           this.webhook = body as NonNullable<FakeTelegram['webhook']>
           return send(200, { ok: true, result: true, description: 'Webhook was set' })
         }

@@ -4,6 +4,51 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.72.0 — 2026-12-11
+
+**Project bots (บอทโครงการ): a dedicated assistant per project**, on the web, in LINE and Telegram groups, and
+optionally on the project's own LINE Official Account or Telegram bot. Migration `0085_project_bots`
+(`project_bots`, `project_bot_groups`, `project_bot_bind_codes`, `project_bot_links`, a conversation's bot project,
+and chat batches keyed per route). Runners: no update needed.
+
+- **Project → บอทโครงการ** (the project's PM or an admin): switch the bot on, give it a display name (empty: the
+  project's name), an avatar (PNG, JPEG or WebP up to 256 KB, checked by its content) and a greeting, and choose its
+  channels: the web, LINE groups through the Yoda account, the project's own LINE OA, Telegram groups through the
+  Yoda bot, the project's own Telegram bot. Every change, binding and unbinding is on the project's timeline and in
+  the change log.
+- **The bot works only in its project.** It acts as the person who writes, with their own rights, never more; only
+  the project's members (and admins) get answers. The project's AI rules hold: *do not send to AI*, its AI budget,
+  web search policy and confidential items. It has no project detection or switching; asked about another project,
+  it points to that project's bot or the main Yoda assistant. Requests, tasks, meetings, the timesheet, the calendar,
+  knowledge and runners all work scoped to the project; its timesheet and meeting tools are held to the project in
+  code (other projects' rows, meetings and people are refused and never read).
+- **In a group the bot answers for everyone there:** no tools, no project details, staff names or confidential
+  items, nobody's timesheet, calendar or tasks, nothing proposed in anyone's name, and only the group's own question
+  as history: a person's group questions have their own conversation per group, never mixed with their private chat
+  with the bot (which the group never sees).
+- **Web:** **Chat with …** on the project page, and a **Project bots** section at the top of the chat list. One
+  conversation per person and bot; **Start over** (or `/new` in LINE / Telegram) archives it and starts afresh.
+- **LINE groups:** the PM types `/bind <project>` or a one-time `BIND-` code (15 minutes) in a group with the Yoda
+  account; `/unbind`, the tab, or the account leaving ends it. The bot answers only messages that mention it or
+  start with "yoda" / "โยดา", from members who linked LINE; others get the link prompt. A group bound to another
+  project moves only for someone who manages that project too. Used and expired codes are deleted.
+- **A project's own LINE OA:** channel secret and access token, set by an **admin** only, sealed and write-only (a
+  recent sign-in), checked with LINE; Yoda shows the webhook URL. People link on the OA itself with their usual link
+  code: a main-account link never counts there (whoever holds the OA's secret could sign events for any user); invalid
+  codes are capped per OA. Keep the OA's channel in LINE Developers with Yoda admins only.
+- **Telegram groups:** bound the same way through the main Yoda bot; people ask with `/ask <question>` or by
+  replying to the bot (mentions too, when the bot's privacy mode is off). A group upgraded to a supergroup stays
+  bound.
+- **A project's own Telegram bot:** the BotFather token, set by an **admin** only, sealed and write-only (a recent
+  sign-in); the main Yoda bot and a bot another project uses are refused (nor can the main bot's token be set to a
+  project's bot). Yoda checks it (`getMe`) and registers the
+  webhook itself with a secret token it checks on every update (Telegram is called outside the project lock; a
+  failed save takes the new webhook down again), and shows the status.
+  Its 1:1 chats and groups belong to the project. People linked to the main Yoda bot are recognised; others send
+  their link code to it. Notifications still go through the main Yoda Telegram bot (Yoda has had Telegram linking and
+  notifications since 1.8).
+- Master key rotation re-wraps the project bots' sealed credentials; a key reset clears them (enter them again).
+
 ## 1.71.0 — 2026-12-11
 
 **Personal calendar (นัดหมายส่วนตัว), with the AI chat as your assistant.** Migration `0084_personal_calendar` adds:

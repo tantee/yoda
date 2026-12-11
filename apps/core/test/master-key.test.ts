@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { eq, sql } from 'drizzle-orm'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { codeHostConnections, localAdmins, localRecoveryCodes, localSessions, settings, settingsAudit, setupState } from '../src/db/schema.js'
+import { codeHostConnections, localAdmins, localRecoveryCodes, localSessions, projectBots, projects, settings, settingsAudit, setupState } from '../src/db/schema.js'
+import { projectBotAad } from '../src/project-bots/service.js'
 import { codeHostAad } from '../src/code-hosts/connections.js'
 import { createAdmin, findAdmin, signIn, UnknownUserGuard } from '../src/local/break-glass.js'
 import { newTotpSecret, totpCodeAt } from '../src/local/totp.js'
@@ -423,6 +424,21 @@ describe('yoda-admin reset-master-key (the key is lost)', () => {
     expect(r.out).toContain('code_host:hospital:token')
     const [row] = await (await testDb()).select().from(codeHostConnections).where(eq(codeHostConnections.id, id))
     expect(row).toMatchObject({ tokenBlob: null, tokenKeyId: null, webhookSecretBlob: null, webhookSecretKeyId: null })
+  })
+
+  it('clears a project bot\'s Telegram credentials and frees its bot id (another project or the main bot may use it)', async () => {
+    const store = await install()
+    const db = await testDb()
+    const [p] = await db.insert(projects).values({ name: 'ระบบแล็บ' }).returning({ id: projects.id })
+    const t = store.seal(projectBotAad(p!.id, 'tg_token'), '2000000002:test-project-telegram-bot-token-xxxxxxx')!
+    const w = store.seal(projectBotAad(p!.id, 'tg_secret'), 'placeholder-telegram-webhook-secret')!
+    await db.insert(projectBots).values({ projectId: p!.id, tgTokenBlob: t.blob, tgTokenKeyId: t.keyId, tgSecretBlob: w.blob, tgSecretKeyId: w.keyId, tgBotId: '2000000002', tgUsername: 'lab_project_bot', tgCheckResult: 'ok' })
+    const running = await open(STRANGER)
+    const r = await cli(running, ['reset-master-key', '--yes'], { masterKey: ok(STRANGER) })
+    expect(r.code, r.err).toBe(0)
+    expect(r.out).toContain(`project_bot:${p!.id}:tg_token`)
+    const [row] = await db.select().from(projectBots).where(eq(projectBots.projectId, p!.id))
+    expect(row).toMatchObject({ tgTokenBlob: null, tgSecretBlob: null, tgBotId: null, tgUsername: null, tgCheckResult: null })
   })
 
   it('refuses with the right key', async () => {

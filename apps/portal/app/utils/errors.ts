@@ -36,6 +36,10 @@ const REASONS: Record<string, string> = {
   default_not_offered: 'errors.defaultNotOffered',
   unknown_workflow: 'errors.unknownWorkflow',
   owner_admin_only: 'errors.ownerAdminOnly',
+  // Project bots (PR #152 review).
+  admin_only: 'errors.adminOnly',
+  bot_conversation_open: 'errors.botConversationOpen',
+  changed_meanwhile: 'errors.changedMeanwhile',
   owner_role_required: 'errors.ownerRoleRequired',
   owner_not_independent: 'errors.ownerNotIndependent',
   no_infra_gate: 'errors.noInfraGate',

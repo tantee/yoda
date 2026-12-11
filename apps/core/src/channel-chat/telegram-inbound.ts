@@ -8,6 +8,7 @@ import { telegramSend } from '../notifications/channels/telegram.js'
 import { linkWithCode, normalizeCode, unlinkExternal } from '../notifications/linking.js'
 import { telegramAnswerCallback } from './platform.js'
 import { answerDecision, inOrder, receive, telegramDownload, type InboundFile } from './service.js'
+import { handleTelegramGroup, isTelegramGroupUpdate } from '../project-bots/telegram.js'
 
 /**
  * One Telegram update, however it arrived (the webhook or long polling): the same linking, secretary chat and
@@ -39,10 +40,17 @@ export function background(channel: string, send: () => Promise<void>): void {
 }
 
 type TelegramFileRef = { file_id?: unknown; file_name?: unknown; mime_type?: unknown; file_size?: unknown; file_unique_id?: unknown }
-type TelegramMessage = {
+export type TelegramMessage = {
   message_id?: unknown
-  chat?: { id?: unknown; type?: unknown }
+  chat?: { id?: unknown; type?: unknown; title?: unknown }
+  /** The sender (groups: who wrote; private chats: the same id as the chat). */
+  from?: { id?: unknown; is_bot?: unknown }
   text?: unknown
+  /** `mention` / `bot_command` spans of the text. */
+  entities?: { type?: unknown; offset?: unknown; length?: unknown }[]
+  reply_to_message?: { from?: { id?: unknown; is_bot?: unknown; username?: unknown } }
+  /** The group became a supergroup with this new chat id. */
+  migrate_to_chat_id?: unknown
   caption?: unknown
   photo?: (TelegramFileRef & { width?: unknown })[]
   document?: TelegramFileRef
@@ -53,8 +61,8 @@ type TelegramMessage = {
 export type TelegramUpdate = {
   update_id?: unknown
   message?: TelegramMessage
-  my_chat_member?: { chat?: { id?: unknown; type?: unknown }; new_chat_member?: { status?: unknown } }
-  callback_query?: { id?: unknown; data?: unknown; message?: { chat?: { id?: unknown; type?: unknown } } }
+  my_chat_member?: { chat?: { id?: unknown; type?: unknown; title?: unknown }; from?: { id?: unknown }; new_chat_member?: { status?: unknown } }
+  callback_query?: { id?: unknown; data?: unknown; from?: { id?: unknown }; message?: { chat?: { id?: unknown; type?: unknown } } }
 }
 
 /** The update kinds Yoda asks for, on the webhook (`setWebhook`) and when polling (`getUpdates`). */
@@ -72,7 +80,7 @@ export function telegramBotKey(token: string): string {
 }
 
 /** The files in a Telegram message: the largest photo size, a document, a voice note, an audio file or a video. */
-function telegramFiles(deps: Parameters<typeof telegramDownload>[0], msg: TelegramMessage, key: string): InboundFile[] {
+export function telegramFiles(deps: Parameters<typeof telegramDownload>[0], msg: TelegramMessage, key: string): InboundFile[] {
   const out: InboundFile[] = []
   const add = (f: TelegramFileRef | undefined, name: string, type?: string) => {
     const id = str(f?.file_id)
@@ -93,10 +101,11 @@ const PRUNE_EVERY_MS = 3600_000
 let lastPrune = 0
 
 /** Records the update as taken in; false when it was already (a redelivery). Also notes the time on the card. */
-async function takeIn(db: Db, botKey: string, updateId: number, now: Date): Promise<boolean> {
+async function takeIn(db: Db, botKey: string, updateId: number, now: Date, main: boolean): Promise<boolean> {
   const rows = await db.insert(telegramUpdatesSeen).values({ botKey, updateId, seenAt: now }).onConflictDoNothing().returning({ id: telegramUpdatesSeen.updateId })
   if (!rows.length) return false
-  await db
+  // The card's "last update" is the main bot's; a project's own bot keeps its own place only.
+  if (main) await db
     .insert(telegramPollState)
     .values({ id: 1, lastUpdateAt: now })
     .onConflictDoUpdate({ target: telegramPollState.id, set: { lastUpdateAt: sql`greatest(${telegramPollState.lastUpdateAt}, excluded.last_update_at)` } })
@@ -111,13 +120,18 @@ async function takeIn(db: Db, botKey: string, updateId: number, now: Date): Prom
  * Handles one update. Returns 'duplicate' when this bot's `update_id` was taken in before. A failure while handling
  * forgets the `update_id` again, so the redelivery (webhook) or the next poll tries it once more.
  */
-export async function handleTelegramUpdate(deps: AppDeps, update: TelegramUpdate): Promise<'handled' | 'duplicate'> {
-  const token = deps.config.telegramBotToken
+export async function handleTelegramUpdate(
+  deps: AppDeps,
+  update: TelegramUpdate,
+  // A project's own bot (1.72.0) takes its updates in the same way with its own token and handler.
+  own?: { token: string; handle: (update: TelegramUpdate) => Promise<void> },
+): Promise<'handled' | 'duplicate'> {
+  const token = own?.token ?? deps.config.telegramBotToken
   const updateId = num(update.update_id)
   const botKey = token ? telegramBotKey(token) : null
-  if (botKey && updateId !== undefined && !(await takeIn(deps.db, botKey, updateId, deps.now?.() ?? new Date()))) return 'duplicate'
+  if (botKey && updateId !== undefined && !(await takeIn(deps.db, botKey, updateId, deps.now?.() ?? new Date(), !own))) return 'duplicate'
   try {
-    await dispatch(deps, update)
+    await (own ? own.handle(update) : dispatch(deps, update))
   } catch (err) {
     if (botKey && updateId !== undefined) {
       await deps.db.delete(telegramUpdatesSeen).where(and(eq(telegramUpdatesSeen.botKey, botKey), eq(telegramUpdatesSeen.updateId, updateId))).catch(() => {})
@@ -129,8 +143,10 @@ export async function handleTelegramUpdate(deps: AppDeps, update: TelegramUpdate
 
 async function dispatch(deps: AppDeps, update: TelegramUpdate): Promise<void> {
   const text = linkReplies(deps.config.portalUrl)
+  // Groups (1.72.0): bound to a project, for its bot.
+  if (isTelegramGroupUpdate(update)) return handleTelegramGroup(deps, { kind: 'main' }, update)
   const member = update.my_chat_member
-  if (member?.new_chat_member?.status === 'kicked' && member.chat?.id !== undefined) {
+  if (member?.new_chat_member?.status === 'kicked' && member.chat?.type === 'private' && member.chat?.id !== undefined) {
     await unlinkExternal(deps.db, 'telegram', String(member.chat.id))
     return
   }

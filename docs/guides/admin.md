@@ -572,6 +572,18 @@ secretary there, not only receive notifications. It needs the channel switched o
   are recorded in the change log.
 - Telegram installs set up before this release: press **Register webhook** again so the confirm / dismiss buttons
   work.
+- **Project bots (1.72)**: with LINE or Telegram chat on, project managers can bind groups (where the Yoda account
+  or bot is a member) to their project from the project's **Project bot** tab. Connecting the project's own LINE
+  Official Account or Telegram bot is an **administrator's** job (the PM sees its status): whoever holds an OA's
+  channel secret can sign events for any LINE user, so people link to a project OA through that OA only, never
+  through their main Yoda link; keep the OA's channel in LINE Developers with Yoda admins only, since anyone who can
+  read its channel secret there holds the same power. A Telegram bot is one project's only, and never the main Yoda
+  bot (the main bot's token is refused if a project already uses that bot). In a group the
+  bot answers as for a shared audience (no tools, no personal or confidential data). Their secrets and tokens are sealed with the master key like the
+  other secrets (rotation rewraps them; a reset clears them, to be entered again). Turning LINE or Telegram chat off
+  here stops the project accounts of that channel too. A project's own Telegram bot always uses a webhook (Yoda
+  registers it), so the portal must be reachable over HTTPS even when the main bot long-polls. See the
+  [staff guide](staff.md#project-bots-172).
 
 Details and limits: [runbook, section 9.4](../operations.md#94-chatting-with-the-assistant-from-line-and-telegram).
 

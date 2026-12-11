@@ -1,3 +1,4 @@
+import { activeBot } from '../project-bots/service.js'
 import { ChatAttachmentPatch, ComposerInfo, ConversationCreate, ConversationPatch, ConversationQuery, ConversationSummary, INTAKE_EDIT, IntakeDecide, MessageCreate, OwnConversationCreate } from '@yoda/shared'
 import type { Me } from '@yoda/shared'
 import type { FastifyInstance } from 'fastify'
@@ -99,6 +100,10 @@ export function chatRoutes(app: FastifyInstance): void {
     const me = request.me
     const conversation = await requireConversation(db(), me, id)
     const body = MessageCreate.parse(request.body)
+    // A project bot that was turned off (or whose project was archived) takes no new messages (1.72.0).
+    // A bot's group conversation is written from its group only (PR #152 review).
+    if (conversation.botGroup) throw new HttpError(409, { error: 'invalid_state', reason: 'group_conversation' })
+    if (conversation.botProjectId && !(await activeBot(db(), conversation.botProjectId))?.web) throw new HttpError(409, { error: 'invalid_state', reason: 'bot_off' })
     await checkMessageAttachments(db(), me, conversation, body.attachmentIds)
     const messageId = await runWork(app.deps, { id: me.id, kind: 'person' }, (ctx) =>
       postMessage(ctx, { conversationId: id, authorKind: 'person', authorId: me.id, text: body.text, attachmentIds: body.attachmentIds }),

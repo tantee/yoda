@@ -188,7 +188,7 @@ Bootstrap only: release and host (compose reads them before any container exists
 | Variable | Purpose | Required | Example |
 | --- | --- | --- | --- |
 | `YODA_IMAGE_PREFIX` | Registry path of the images; compose uses `<prefix>/<name>:<version>`. `install.sh` pins it in `release.env` (from the bundle); `deploy.sh` uses `ghcr.io/tantee/yoda` when it is set nowhere (never Docker Hub) | optional (`ghcr.io/tantee/yoda`) | `registry.example.org/group/yoda` |
-| `YODA_VERSION` | Release tag to run; `deploy.sh` pins it in `release.env`, never in `.env` (compose refuses to start without it) | yes, in `release.env` | `1.71.0` |
+| `YODA_VERSION` | Release tag to run; `deploy.sh` pins it in `release.env`, never in `.env` (compose refuses to start without it) | yes, in `release.env` | `1.72.0` |
 | `YODA_CORE_DIGEST` | Manifest digest of the core image; compose then runs `<prefix>/core:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
 | `YODA_PORTAL_DIGEST` | Manifest digest of the portal image; compose then runs `<prefix>/portal:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
 | `YODA_RUNNER_DIGEST` | Manifest digest of the runner image; compose then runs `<prefix>/runner:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
@@ -416,26 +416,26 @@ in your shell overrides `release.env`, so leave it unset.
 
    ```bash
    curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh
-   curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh -s -- --version 1.71.0 --dir /srv/yoda
+   curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh -s -- --version 1.72.0 --dir /srv/yoda
    ```
 
    Piping trusts GitHub's TLS for `install.sh` itself; everything it downloads is signature-checked. To verify
    `install.sh` itself first, download it and its checksums for a pinned release (the latest on
-   https://github.com/tantee/yoda/releases; `1.71.0` here is an example) from its GitHub Release, check them, then
+   https://github.com/tantee/yoda/releases; `1.72.0` here is an example) from its GitHub Release, check them, then
    run it:
 
    ```bash
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.71.0/install.sh
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.71.0/SHA256SUMS
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.71.0/SHA256SUMS.minisig
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.72.0/install.sh
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.72.0/SHA256SUMS
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.72.0/SHA256SUMS.minisig
    out=$(minisign -Vm SHA256SUMS -P RWSErktAr/A+x5Gvgr0x29wiu41FmYEVlJYoXyB6oJk4kvwQLOZs9O9j) &&
-     printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.71.0' &&
+     printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.72.0' &&
      sha256sum --check --ignore-missing SHA256SUMS &&
-     sh install.sh --version 1.71.0 --dir /srv/yoda
+     sh install.sh --version 1.72.0 --dir /srv/yoda
    ```
 
    Each command runs only when the one before it passed: the signature, then that the signed trusted comment
-   names this release (`Trusted comment: yoda release 1.71.0`), then the checksum of `install.sh`. Run that way,
+   names this release (`Trusted comment: yoda release 1.72.0`), then the checksum of `install.sh`. Run that way,
    `install.sh` uses the `SHA256SUMS` next to it and checks its own checksum against it. From an
    internal mirror add `--base-url 'https://files.example.org/yoda/releases/{version}/'` and
    `--image-prefix registry.example.org/group/yoda` (`{version}` becomes the version; the mirror's `install.sh`
@@ -480,7 +480,7 @@ in your shell overrides `release.env`, so leave it unset.
    `deploy.sh`. **Without the script:** copy `docker-compose.yml`,
    `docker-compose.prod.yml` and `ops/deploy/deploy.sh` (keep the paths) from the bundle or the release tag
    into the deploy directory, for a mirror put its path in `.env` as `YODA_IMAGE_PREFIX` (without one `deploy.sh` uses
-   `ghcr.io/tantee/yoda`), log in to a mirror's registry (section 1), and run `cd /srv/yoda && YODA_VERSION=1.71.0 sh ops/deploy/deploy.sh`.
+   `ghcr.io/tantee/yoda`), log in to a mirror's registry (section 1), and run `cd /srv/yoda && YODA_VERSION=1.72.0 sh ops/deploy/deploy.sh`.
 2. **Deploy** (what `install.sh` runs; later releases: section 5): it creates an empty
    `.env` when there is none, pulls the images, writes `release.env`, fills the bootstrap volume (`init`),
    runs the migrations, starts everything and waits until `/api/ready` answers. While setup is not finished it
@@ -996,7 +996,7 @@ assets, which `install.sh` downloads. How to cut a release, the signing key and 
 
 **Internal mirror (optional, GitLab CI).** For hosts that cannot reach GitHub, `.gitlab-ci.yml` keeps a mirror
 inside the network: it builds the four images for every pipeline on the default branch and on tags, and pushes
-them to `$CI_REGISTRY_IMAGE/<name>` tagged with the commit SHA, plus the version on tags (a mirrored tag `v1.71.0`
+them to `$CI_REGISTRY_IMAGE/<name>` tagged with the commit SHA, plus the version on tags (a mirrored tag `v1.72.0`
 is `1.4.0`) and `latest` on the default branch. On tags the `release-bundle` job also builds and signs the release
 bundle for the internal file server (below), and the manual `deploy` job deploys a tag over SSH. The rest of this
 part covers that pipeline; a host that installs from GitHub needs none of it.
@@ -1063,9 +1063,9 @@ Simpler, when the mirror only needs to copy what GitHub publishes: put the GitHu
    `deploy.sh` rewrites `release.env`, keeping a `YODA_IMAGE_PREFIX` pinned there.
 2. **Take a backup** on the host, every time: `cd /srv/yoda && dc run --rm backup --now`
    (wait for it to finish; it is the restore point if the upgrade or a later rollback goes wrong).
-3. The release is published (a maintainer pushed the tag `v1.71.0`, [releasing](releasing.md#cut-a-release)).
+3. The release is published (a maintainer pushed the tag `v1.72.0`, [releasing](releasing.md#cut-a-release)).
    **From GitHub:** on the host, as the deploy user, run the install one-liner with the install's directory
-   (`--version 1.71.0` pins the release; without it, the latest):
+   (`--version 1.72.0` pins the release; without it, the latest):
 
    ```bash
    curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh |
@@ -2264,6 +2264,48 @@ How it behaves:
 - Each person may send 20 messages a minute and 300 a day across both channels; past that, messages are dropped
   with one notice, and the change log records `channel_chat.rate_limited`. Message text is never written to logs
   or the audit log.
+
+Project bots (1.72):
+
+- A project's PM or an admin switches the bot on in the project's **Project bot** tab. LINE groups bind to a
+  project when a linked PM (or admin) types `/bind <project name>` or a one-time `BIND-XXXXXXXX` code (15 minutes)
+  in a group where the main Yoda account is a member; `/unbind`, the tab, or the account leaving the group unbinds.
+  In groups the bot answers only messages that mention it or start with `yoda` / `โยดา`, from linked members;
+  files sent in groups are ignored. Group replies are push messages (quota as above) unless the reply token is fresh.
+- A project's own LINE OA posts to `/api/webhooks/line/projects/<key>` (the tab shows the full URL; the key is
+  random, the signature is checked with that OA's channel secret). An unknown key answers 404; an OA whose bot or
+  channel is off, or with LINE chat off above, answers 200 and does nothing. The secret and token are sealed with
+  the master key (AAD `project_bot:<project id>:secret|token`); key rotation rewraps them and a key reset clears
+  them (an admin enters them again). Only an admin sets or changes an OA's credentials (a recent sign-in).
+  **Trust model:** whoever holds an OA's channel secret can sign webhook events for any LINE user id, so on a
+  project OA only a link made through that OA counts: a follower sends the usual link code to the OA, recorded for
+  that OA only (`project_bot_links`); a link to the main Yoda account is never used there. Keep the OA's channel in
+  LINE Developers (its provider) with Yoda admins only: anyone who can read its channel secret there holds the same
+  power. Invalid link codes sent to one OA count against that OA (20 per 10 minutes over all its users) and not
+  against the main account's channel-wide limit, so a forged flood locks only that OA's linking.
+- Telegram: groups of the main Yoda bot bind the same way (`/bind`, a `BIND-` code, `/unbind`; the bot leaving
+  unbinds; a group upgraded to a supergroup keeps its binding). In groups the bot takes `/ask <text>`, replies to
+  its own messages, and (privacy mode off) mentions of it or `yoda` / `โยดา` first. A project's own Telegram bot:
+  an admin enters its BotFather token (the main Yoda bot's, or a bot another project uses, is refused: `tg_bot_id`
+  is unique); core checks it (`getMe`) outside the project lock and calls `setWebhook` for
+  `/api/webhooks/telegram/projects/<key>` with a random `secret_token` it checks on every update (both sealed, AAD
+  `project_bot:<project id>:tg_token|tg_secret`). It needs the portal over HTTPS from the internet (no long polling
+  for project bots); **Set the webhook again** re-registers after the address changes. Its updates are de-duplicated
+  per bot like the main one's. Telegram user ids are the same for every bot, and updates reach core only with the
+  `secret_token` it generated (never shown), so people linked to the main bot are known; others link with their
+  Telegram link code sent to the project's bot (`project_bot_links`). If storing fails after `setWebhook`, core
+  removes that webhook again; a replaced bot's webhook is removed. Re-registering is audited
+  (`project_bot.telegram_check`).
+- A person's questions in a group go to their own conversation for that group (`conversations.bot_group`, the
+  group's route key), never their private conversation with the bot: history, the already-answered check and delivery
+  stay apart. Group conversations are not listed or writable on the web. Group answers (LINE and Telegram, main
+  account or a project's own) are for a shared audience: no tools, no
+  personal data (timesheet, calendar, to-do), no staff names, nothing confidential, no proposals, no other projects'
+  bot names. In 1:1 chats the bot's timesheet and meeting tools are held to its project in code.
+  `/bind` does not move a group bound to another project unless the person manages that one too. Used and expired
+  bind codes are deleted.
+- Binding, unbinding, settings, avatar, OA and Telegram changes are in the project's timeline and the change log
+  (`project_bot.*`, key `project:<id>`). The credentials themselves are never logged.
 
 ## 10. Rotating secrets
 

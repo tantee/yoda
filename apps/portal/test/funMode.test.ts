@@ -251,6 +251,7 @@ describe('the gimmick stays on its own surfaces', () => {
       'app/pages/timesheet/index.vue timesheet-day-empty': 'none',
       'app/pages/timesheet/team.vue team-empty': 'none',
       'app/pages/timesheet/team.vue team-no-access': 'none',
+      'app/pages/chat.vue bot-empty': 'none',
     })
   })
   it('skeleton captions only on whole-page loads: tabs and in-page sections are quiet', () => {
@@ -272,6 +273,7 @@ describe('the gimmick stays on its own surfaces', () => {
       'app/pages/timesheet/index.vue SkeletonList': 'caption',
       'app/pages/timesheet/team.vue SkeletonList': 'caption',
       'app/components/timesheet/ProjectTab.vue SkeletonList': 'quiet',
+      'app/components/project/BotTab.vue SkeletonDetail': 'quiet',
       'app/pages/todo/[id].vue SkeletonDetail': 'caption',
       'app/pages/agenda-items/[id]/deck.vue SkeletonDetail': 'caption',
       'app/pages/progress.vue SkeletonList': 'caption',

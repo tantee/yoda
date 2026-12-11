@@ -975,6 +975,12 @@ export const EventType = z.enum([
   'agent_task.write_requested', 'agent_task.write_approved', 'agent_task.write_declined', 'agent_task.merge_request',
   'agent_task.write_refused', 'agent_task.pushed', 'project.agent_write_changed', 'project.infra_policy_changed',
   /**
+   * Project bots (1.72.0): a PM or admin changed the bot's settings (payload `{ before, after }`, never a credential),
+   * its LINE OA credentials (payload `{ secret, token }`: set / cleared / kept), or a LINE group was bound or unbound
+   * (payload `{ groupId, via }`: `command`, `code`, `portal`, `left`).
+   */
+  'project.bot_changed', 'project.bot_oa_changed', 'project.bot_group_bound', 'project.bot_group_unbound',
+  /**
    * 1.48.0, a runner's result applied to its work item ("ใช้ผลนี้กับงาน"): the AI drafted it, an `auto-assign` project
    * scheduled it (payload `applyAt`) and someone cancelled that (the undo), a person discarded the draft, it was applied
    * (payload `{ runId, auto, actions }`), or a scheduled apply could not land (reason).

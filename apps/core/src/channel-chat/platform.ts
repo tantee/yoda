@@ -13,7 +13,8 @@ import { TELEGRAM_MAX_TEXT, telegramConfigured } from '../notifications/channels
  * (never a token, URL or provider text).
  */
 
-export type PlatformDeps = { config: Config; fetch?: typeof fetch; db?: Db }
+/** `keepLinks`: a project's own account answering (its chat gone never unlinks the person's main account). */
+export type PlatformDeps = { config: Config; fetch?: typeof fetch; db?: Db; keepLinks?: boolean }
 export type ChatChannel = 'line' | 'telegram'
 
 /**
@@ -189,7 +190,7 @@ export async function telegramReply(deps: PlatformDeps, chatId: string, reply: O
       })
     }
   } catch (err) {
-    if (err instanceof ChannelError && GONE.has(err.code) && deps.db) {
+    if (err instanceof ChannelError && GONE.has(err.code) && deps.db && !deps.keepLinks) {
       await deps.db.delete(channelLinks).where(and(eq(channelLinks.channel, 'telegram'), eq(channelLinks.externalId, chatId)))
     }
     throw err

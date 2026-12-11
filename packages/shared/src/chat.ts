@@ -29,6 +29,11 @@ export const Conversation = z.object({
   focusProject: z.object({ id: uuid, name: z.string() }).nullable().default(null),
   /** Own conversations: older messages are kept as an AI summary ("สรุปก่อนหน้า"). */
   hasSummary: z.boolean().default(false),
+  /**
+   * A conversation with a project bot (บอทโครงการ, 1.72.0): bound to that project for good (no focus change, no
+   * project detection). Null for the main assistant.
+   */
+  bot: z.object({ projectId: uuid, name: z.string(), avatarUrl: z.string().nullable() }).nullable().default(null),
 })
 export type Conversation = z.infer<typeof Conversation>
 

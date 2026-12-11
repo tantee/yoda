@@ -44,6 +44,7 @@ import { projectTools, requestableProject } from './project-tools.js'
 import { webPolicy } from '../web/policy.js'
 import { webTools } from '../web/tools.js'
 import { viewerAwayMs } from '../live/viewers.js'
+import { activeBot, otherBots } from '../project-bots/service.js'
 import { agentRules, chatAgentLimits, fallbackAnswer, planTool, ProgressTracker, runSeconds, truncatedNote, wrapUpNote } from './agentic.js'
 
 export type SecretaryDeps = Pick<AppDeps, 'db' | 'ai' | 'bus' | 'jobs' | 'config' | 'storage'> & Pick<Partial<AppDeps>, 'outbound' | 'gitlab' | 'settings'> & { githubApiUrl?: string }
@@ -164,18 +165,29 @@ export async function secretaryChat(deps: SecretaryDeps, run: JobRun, hooks: { o
   let replyToId = trigger.id
   let tracker: ProgressTracker | null = null
   try {
-    const audience = await threadAudience(db, conversation)
-    const billing: BillingTarget = conversation.projectId ? { projectId: conversation.projectId } : { department: true }
-    if (conversation.projectId) {
-      const [p] = await db.select({ noAi: projects.noAi }).from(projects).where(eq(projects.id, conversation.projectId))
+    // A project bot's group conversation (PR #152 review): the reply goes to the whole group, so it is answered for a
+    // shared audience, never with the asker's personal view. Its own conversation: no private turn mixes in.
+    const group = !!conversation.botGroup
+    const ownAudience = await threadAudience(db, conversation)
+    // A group reads the reply: the requester-visible view (no staff names, no internals, no personal data).
+    const audience = group ? { ...ownAudience, requesterVisible: true, hideStaffNames: true } : ownAudience
+    // A project bot's conversation (1.72.0): everything is about its project, billed to it, under its AI rules.
+    const botProjectId = conversation.botProjectId ?? null
+    const bot = botProjectId ? await activeBot(db, botProjectId) : null
+    // A bot turned off (or its project archived) since the message was written: no reply.
+    if (botProjectId && !bot) return
+    const ruleProjectId = conversation.projectId ?? botProjectId
+    const billing: BillingTarget = ruleProjectId ? { projectId: ruleProjectId } : { department: true }
+    if (ruleProjectId) {
+      const [p] = await db.select({ noAi: projects.noAi }).from(projects).where(eq(projects.id, ruleProjectId))
       // A noAi project's thread is never sent to the AI (the gateway would refuse too; this avoids building it).
       if (p?.noAi) throw new AiRefused('no_ai')
     }
     // Team threads: everyone in the thread reads the reply, so the secretary works only on the thread's project,
     // and work_item threads (the requester may read them) get no staff names or internal notes.
-    const scopeProjectId = audience.projectId
+    const scopeProjectId = audience.projectId ?? botProjectId
     // The agentic limits: the department's, lowered by the thread's (or the own conversation's focus) project.
-    const limits = await chatAgentLimits(db, conversation.projectId ?? conversation.focusProjectId ?? null)
+    const limits = await chatAgentLimits(db, ruleProjectId ?? conversation.focusProjectId ?? null)
     // What a failed first attempt used (the retry without images): the retry gets only what is left.
     const spent = { ms: 0, steps: 0, tokens: 0 }
     const generic = audience.requesterVisible || audience.hideStaffNames
@@ -187,17 +199,17 @@ export async function secretaryChat(deps: SecretaryDeps, run: JobRun, hooks: { o
     // Images go to the model when its provider reads them; a provider error with images is retried once
     // without them (a model that cannot read images), the images then named instead.
     // Web lookup (D6): staff only, never in a thread a requester reads; the project's and department's switches.
-    const policy = await webPolicy(db, deps.config, { projectId: conversation.projectId, requester: !me.isStaff || audience.requesterVisible })
+    const policy = await webPolicy(db, deps.config, { projectId: ruleProjectId, requester: !me.isStaff || audience.requesterVisible || group })
     // One lookup for the whole answer (its limits hold across the retry without images).
     const web: WebLookup | null = policy.enabled
       ? createWebLookup(
           { db, ai: deps.ai, config: deps.config, outbound: deps.outbound },
-          { policy, billing, projectId: conversation.projectId, personId: me.id, via: 'secretary', signal },
+          { policy, billing, projectId: ruleProjectId, personId: me.id, via: 'secretary', signal },
         )
       : null
     // Projects whose data reaches the model (the focus project, what tools return): their web switch and site lists
     // apply from then on (D6), so a personal chat follows each project's rules too.
-    const touched = new Set<string>(conversation.projectId ? [conversation.projectId] : [])
+    const touched = new Set<string>(ruleProjectId ? [ruleProjectId] : [])
     const touchProjects = async (ids: string[]) => {
       if (!web) return
       for (const id of ids) {
@@ -230,12 +242,13 @@ export async function secretaryChat(deps: SecretaryDeps, run: JobRun, hooks: { o
 
     async function modelTurn(images: boolean) {
       // The person's own conversation: new requests go through the intake (its state carries across turns).
-      const turn = team ? null : await intakeTurn(db, me!, conversation!.id, trigger.seq, m!.text)
+      // A group's turn has none (a request is filed in a person's own chat, not in front of the group).
+      const turn = team || group ? null : await intakeTurn(db, me!, conversation!.id, trigger.seq, m!.text, botProjectId)
       const focus = await focusContext(db, me!, person.projects, audience, turn?.turn.draft ?? null, conversation!.focusProjectId)
       if (focus) await touchProjects([focus.projectId])
       const withWeb = !!web?.enabled
       const withRepos = me!.isStaff && !audience.requesterVisible && !audience.hideStaffNames
-      const focusProject = team ? null : await focusProjectOf(db, me!, conversation!.focusProjectId)
+      const focusProject = team || bot ? null : await focusProjectOf(db, me!, conversation!.focusProjectId)
       const system = secretarySystemPrompt({
         ...person,
         thread,
@@ -245,11 +258,13 @@ export async function secretaryChat(deps: SecretaryDeps, run: JobRun, hooks: { o
         intake: turn ? intakeContext(turn.status, turn.turn.draft, turn.turn.projects, turn.turn.catalog, turn.turn.workflows) : null,
         web: withWeb,
         repos: withRepos,
-        projectResolution: !team,
-        timesheet: !team && me!.isStaff,
+        projectResolution: !team && !bot,
+        bot: bot ? { name: bot.name, projectName: bot.projectName, others: group ? [] : await otherBots(db, me!, bot.projectId), group } : null,
+        timesheet: !team && !group && me!.isStaff,
         focusProject,
         // Own conversations keep their older messages as a rolling summary (team threads: the plain window).
-        summary: team ? null : summaryBlock(conversation!.summary),
+        // A group conversation: the plain window, as team threads.
+        summary: team || group ? null : summaryBlock(conversation!.summary),
       })
       const withRunner = me!.isStaff && !audience.requesterVisible && !audience.hideStaffNames
       const agentSystem = `${system}\n\n${agentRules(limits, { runner: withRunner }).join('\n')}`
@@ -259,23 +274,29 @@ export async function secretaryChat(deps: SecretaryDeps, run: JobRun, hooks: { o
       const repos = withRepos
         ? { db, config: deps.config, gitlab: deps.gitlab ?? null, settings: deps.settings, outbound: deps.outbound, githubApiUrl: deps.githubApiUrl }
         : undefined
-      const tools = secretaryTools({ db, ai: deps.ai, repos }, me!, pending, {
-        projectId: scopeProjectId,
-        workItemId: audience.workItemId,
-        hideStaffNames: audience.hideStaffNames,
-        requesterVisible: audience.requesterVisible,
-        webSources: () => web?.used() ?? [],
-        touchProjects,
-        conversationId: conversation!.id,
-      })
+      // A group gets no tools that act or read in a person's name (PR #152 review): a shared audience.
+      const tools = group
+        ? {}
+        : secretaryTools({ db, ai: deps.ai, repos }, me!, pending, {
+            projectId: scopeProjectId,
+            workItemId: audience.workItemId,
+            hideStaffNames: audience.hideStaffNames,
+            requesterVisible: audience.requesterVisible,
+            webSources: () => web?.used() ?? [],
+            touchProjects,
+            conversationId: conversation!.id,
+          })
       if (turn) Object.assign(tools, intakeTools(db, me!, pending, turn.turn))
-      if (turn) Object.assign(tools, projectTools(db, me!, pending, { conversationId: conversation!.id, thai: turn.turn.thai }))
+      // Project resolution (find a project, propose a new one) is the main assistant's: a project bot has its project.
+      if (turn && !bot) Object.assign(tools, projectTools(db, me!, pending, { conversationId: conversation!.id, thai: turn.turn.thai }))
       // บันทึกงาน (1.66.0): staff log their own time in their own conversation only (a team thread is read by others).
-      if (turn && me!.isStaff) Object.assign(tools, await timesheetTools(db, me!, pending, { thai: turn.turn.thai }))
+      // A project bot's conversation: hard-scoped to its project in code (PR #152 review), not only by the prompt.
+      if (turn && me!.isStaff) Object.assign(tools, await timesheetTools(db, me!, pending, { thai: turn.turn.thai, projectId: botProjectId }))
       // การประชุม (1.68.0): the same rule; a meeting is only prepared as a card the person confirms.
-      if (turn && me!.isStaff) Object.assign(tools, await meetingTools(db, me!, pending, { thai: turn.turn.thai }))
+      if (turn && me!.isStaff) Object.assign(tools, await meetingTools(db, me!, pending, { thai: turn.turn.thai, projectId: botProjectId }))
       // นัดหมายส่วนตัว (1.71.0): the person's own calendar, in their own conversation only; changes are confirm-first cards.
-      if (turn && me!.isStaff) Object.assign(tools, personalTools(db, me!, pending, { thai: turn.turn.thai }))
+      // Not in a project bot's chat: that one is about its project, not the person's private appointments.
+      if (turn && me!.isStaff && !bot) Object.assign(tools, personalTools(db, me!, pending, { thai: turn.turn.thai }))
       if (web && withWeb) Object.assign(tools, webTools(web))
       Object.assign(tools, planTool((items) => progress.setPlan(items)))
       attempt = { out: null as never, pending, sentImages, newTopic: historyStats.newTopic }
@@ -406,15 +427,19 @@ export function stopRunning(conversationId: string, personId: string): number {
  * The intake state for a turn in the person's own conversation: the open intake (with a pressed answer button
  * already recorded), the request types, and the projects a request may go to.
  */
-async function intakeTurn(db: Db, me: Me, conversationId: string, triggerSeq: number, text: string): Promise<{ turn: IntakeTurn; status: IntakeStatus | null }> {
+async function intakeTurn(db: Db, me: Me, conversationId: string, triggerSeq: number, text: string, botProjectId: string | null = null): Promise<{ turn: IntakeTurn; status: IntakeStatus | null }> {
   const catalog = await intakeCatalog(db)
   const open = await openSession(db, conversationId)
   const draft = open ? draftOf(open) : null
   const dirty = draft ? await applyButtonAnswer(db, draft, catalog) : false
   const seqs = await turnSeqs(db, conversationId, triggerSeq)
-  const projectsList = await intakeProjects(db, me)
-  // A request filed into a project the person is not a member of (project resolution) keeps that project.
-  if (draft?.projectId && !projectsList.some((p) => p.id === draft.projectId)) {
+  // A project bot files requests into its own project only.
+  const projectsList = botProjectId
+    ? await requestableProject(db, botProjectId).then((p) => (p ? [p] : []))
+    : await intakeProjects(db, me)
+  // A request filed into a project the person is not a member of (project resolution) keeps that project; never in a
+  // project bot's conversation, which files into its own project only.
+  if (!botProjectId && draft?.projectId && !projectsList.some((p) => p.id === draft.projectId)) {
     const p = await requestableProject(db, draft.projectId)
     if (p) projectsList.push(p)
   }
@@ -423,6 +448,7 @@ async function intakeTurn(db: Db, me: Me, conversationId: string, triggerSeq: nu
     catalog,
     workflows: await intakeWorkflows(db),
     projects: projectsList,
+    onlyProjectId: botProjectId,
     turnFromSeq: seqs.from,
     lastSeq: seqs.last,
     thai: writesThai(text),

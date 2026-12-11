@@ -32,7 +32,7 @@ import {
   type SettingsTestCheck,
   type SettingsTestResult,
 } from '@yoda/shared'
-import { and, isNotNull, isNull, sql } from 'drizzle-orm'
+import { and, eq, isNotNull, isNull, sql } from 'drizzle-orm'
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { ZodError } from 'zod'
 import { keycloakConsole } from '../keycloak/console.js'
@@ -42,7 +42,8 @@ import { parseModelId } from '../ai/models.js'
 import { ProviderSaveError, draftProviders, planProviderSave, providersView, storeProviders, takeKeyPatch, type ProviderPlan } from '../settings/ai-providers.js'
 import type { AppDeps } from '../app.js'
 import { HttpError, notFound, requireAdmin } from '../auth/plugin.js'
-import { knowledgeChunks, knowledgeEntries } from '../db/schema.js'
+import type { Db } from '../db/client.js'
+import { knowledgeChunks, knowledgeEntries, projectBots } from '../db/schema.js'
 import { RateLimiter } from '../settings/rate-limit.js'
 import { DEFAULT_STAFF_GROUP } from '../keycloak/admin.js'
 import { proxyApply, proxyTest, statusOf } from './proxy.js'
@@ -327,6 +328,18 @@ function parseCategory(params: unknown): SettingCategory {
   return parsed.data
 }
 
+/**
+ * The main Yoda bot is never a bot a project already uses as its own (PR #152 review): both would claim its single
+ * webhook. 422 `telegram_bot_in_use_by_project` (the project's admin removes it there first).
+ */
+async function refuseProjectTelegramBot(db: Db, values: Map<SettingKey, unknown>): Promise<void> {
+  const token = values.get('telegram.botToken')
+  const id = typeof token === 'string' ? /^(\d+):/.exec(token)?.[1] : undefined
+  if (!id) return
+  const [used] = await db.select({ projectId: projectBots.projectId }).from(projectBots).where(eq(projectBots.tgBotId, id)).limit(1)
+  if (used) throw invalidSettings([{ key: 'telegram.botToken', message: 'telegram_bot_in_use_by_project' }])
+}
+
 /** Draft or new values: known keys of this category, each valid; otherwise 422 with every issue. */
 export function parseValues(category: SettingCategory, input: Record<string, unknown>): Map<SettingKey, unknown> {
   const issues: { key: string; message: string }[] = []
@@ -490,6 +503,7 @@ export function adminSettingsRoutes(app: FastifyInstance): void {
     const unversioned = [...values.keys()].filter((k) => BOUND_SECRETS.has(k) && body.versions?.[k] === undefined)
     if (unversioned.length) throw invalidSettings(unversioned.map((key) => ({ key, message: 'version_required' })))
     refusePlainHttpUrl(values)
+    await refuseProjectTelegramBot(app.deps.db, values)
     // Recent sign-in: any secret (set, cleared, or cleared with its endpoint), any sign-in setting, and the public
     // URL (where webhooks and links point). AI: a provider key set or removed (also by a removed or moved provider).
     const sensitive = [...values.keys()].some((k) => settingDef(k).secret || BOUND_SECRETS.has(k) || k === 'org.publicUrl') || !!plan?.sensitive
