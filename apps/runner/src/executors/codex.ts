@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { RunUsage } from '@yoda/shared'
 import { AGENT_YODA_TOOLS, agentFileTools, agentInfraChangeTools, agentKnowledgeTools, agentWebTools, agentYodaTools, mcpUrl, type RunnerConfig } from '../config.js'
 import { codexStream } from '../session.js'
+import { installGitGuard } from '../git-guard.js'
 import { runProcess } from './process.js'
 import { agentEnv, childEnv, notStarted, readMarker, tail, type Executor, type ExecutorOptions } from './types.js'
 
@@ -94,19 +95,25 @@ export function codexExecutor(cfg: Pick<RunnerConfig, 'coreUrl' | 'token' | 'ext
           ...(!input.agent && (common || input.extraDirs?.some((d) => d.writable))
             ? ['-c', `sandbox_workspace_write.writable_roots=[${[...(common ? [common] : []), ...(input.extraDirs ?? []).filter((d) => d.writable).map((d) => d.path)].map(toml).join(', ')}]`]
             : []),
+          // The agent's shell commands get no runner token (codex keeps it for the MCP server only).
+          '-c',
+          `shell_environment_policy.exclude=[${toml(TOKEN_ENV)}]`,
           ...cfg.extraArgs,
           '-',
         ]
+        const env = input.agent || input.code ? agentEnv(opts.env ?? process.env, 'codex') : childEnv(opts.env ?? process.env)
+        const guard = input.agent || input.code ? await installGitGuard(env, [input.dir, ...(input.extraDirs ?? []).map((d) => d.path)]) : null
         const p = await runProcess('codex', args, {
           cwd: input.dir,
-          env: { ...(input.agent || input.code ? agentEnv(opts.env ?? process.env, 'codex') : childEnv(opts.env ?? process.env)), [TOKEN_ENV]: cfg.token },
+          // Codex reads the MCP token from this variable; the commands the agent runs never get it (security re-review N3).
+          env: { ...(guard?.env ?? env), [TOKEN_ENV]: cfg.token },
           stdin: input.prompt,
           timeoutMs: input.timeoutMs,
           signal: input.signal,
           killGraceMs: opts.killGraceMs,
           // `--json` events as they come: the session view's steps.
           onStdoutLine: codexStream(input.onSession).line,
-        })
+        }).finally(() => guard?.cleanup())
         if (p.spawnError) return notStarted('codex', p.spawnError)
         if (p.timedOut) return { ok: false, summary: `codex timed out after ${Math.round(input.timeoutMs / 60_000)} min`, needsHuman: false }
         if (p.aborted) return { ok: false, summary: 'codex was stopped', needsHuman: false }

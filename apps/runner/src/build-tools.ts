@@ -12,7 +12,8 @@ import type { DevProfile } from '@yoda/shared'
  * shows (`codeBuildRules`). Those run code the agent wrote as the runner's user, outside the checks' sandbox, so `auto`
  * gives them only on a runner whose checks already run on its host (`verifySandbox: "none"`) where an admin allows
  * that. Since 1.70.0 a code run's agent has the agent environment (no credentials or secrets, git pushing nowhere) and
- * may not change `.git` or reach outside the worktree with git (`CODE_GIT_DENIALS`).
+ * may not change `.git`; its git is the wrapper of `git-guard.ts`, which keeps it inside the worktree (`CODE_GIT_DENIALS`
+ * is only a first line: prefix rules cannot follow git's option parsing).
  */
 
 /** Git commands an agent needs to commit its work on the run's branch (denials in `disallowedTools` still win). */

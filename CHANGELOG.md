@@ -48,10 +48,18 @@ the task to show what the runner's tool policy refused.
 - **Runner: a code run's agent gets no credentials.** Like an agent task's, a code run's agent (and every build or
   test command it runs) now gets an environment without the owner's SSH agent, askpass, code-host and package tokens
   or other variables named like secrets (Claude Code keeps its own login), and git set to use no credential helper,
-  ssh, hooks, fsmonitor or signing program and to push nowhere: the runner pushes, with its own environment. It may
-  not edit `.git`, and its git commands may not read or write outside the worktree (`git diff --no-index`,
-  `--output=…`, `git commit -F`/`--template`). A refused command shown on the task has token-like values cut out.
-  A script the agent changed still runs as the runner's user, so keep the code host's protected branches on.
+  ssh, hooks, fsmonitor or signing program and to push nowhere: the runner pushes, with its own environment. Commit
+  identity (`GIT_AUTHOR_*`, `GIT_COMMITTER_*`) stays; a private registry's token in an environment variable
+  (`NPM_TOKEN`, a Maven password) does not, so a build that needs one fails on the agent's side (the runner's checks
+  pass their `verifyEnv` as before). The agent may not edit `.git`, and the `git` an agent runs (in a code run or an
+  agent task) is a wrapper that parses its arguments as git does: for add, commit, status, diff, log, show, restore,
+  rm and mv it refuses any path or option value that leads outside the run's folders (symbolic links followed, so
+  `git diff /dev/null <file>`, which implies `--no-index`, is refused too), `--no-index`, `--output`, `--file`,
+  `--template` in any abbreviation, `-F`/`-t` in a commit's short options (`-aF<file>`), and `-C`, `--git-dir`,
+  `-c` settings that would take git elsewhere or run a program. Other git commands (a build tool's `git clone`) pass
+  through. Codex's shell commands no longer get the runner token. A refused command shown on the task has token-like
+  values cut out. A script the agent changed still runs as the runner's user, so keep the code host's protected
+  branches on.
 - **Runner: the task shows what was refused and what the runner did.** A code run's result lists the commands the
   runner's tool policy refused the agent, says when the agent left its changes uncommitted and the runner committed and
   pushed them itself, and says when a run added no commit to a branch that already had a merge request ("No new

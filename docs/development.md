@@ -410,8 +410,15 @@ sandbox, so `"auto"` (the default) gives them only on a runner with `"verifySand
 admin turned on **Allow runners to check code without a sandbox**; `"on"` gives them on this machine whatever that
 says (the owner's choice), `"off"` never. A code run's agent has the agent environment (no SSH agent, askpass,
 code-host or package tokens, or variables named like secrets; git with no credential helper, ssh, hooks, fsmonitor
-or signing, pushing nowhere), may not edit `.git`, and may not use `git diff --no-index`, `--output=…` or
-`git commit -F`/`--template` to reach files outside the worktree. A script the agent changed still runs as the
+or signing, pushing nowhere; commit identity stays; a private registry's token in a variable does not) and may not
+edit `.git`. Its `git` (an agent task's too) is a wrapper the executor puts first on its PATH for the run
+(`src/git-guard.ts`): it parses the arguments as git does and, for add, commit, status, diff, log, show, restore, rm
+and mv, refuses a path or option value outside the run's folders (symbolic links followed; this catches
+`git diff /dev/null <file>`, which implies `--no-index`), `--no-index`, `--output`, `--file`, `--template` in any
+abbreviation, `-F`/`-t` among a commit's short options, and global options or `-c` settings that move git elsewhere
+or run a program. Prefix rules alone cannot: the `Bash(git … --no-index:*)` style denials stay as a first line.
+Other git commands pass through (the agent's rules never allow them directly; a build tool may clone). A script the
+agent changed still runs as the
 runner's user (it can read an unencrypted SSH key, for example), so protected branches on the code host stay the
 last line. The task result
 lists the commands the tool policy refused the agent, says when the runner committed and pushed what the agent left

@@ -111,7 +111,9 @@ const AGENT_CREDENTIAL_ENV = /^(SSH_AUTH_SOCK|SSH_AGENT_PID|SSH_ASKPASS|SSH_ASKP
  * Other secrets by name (1.70.0, security review B1): tokens, passwords, API and access keys. Claude Code's own
  * credentials stay (`ANTHROPIC_*`, `CLAUDE_*`, Codex's `OPENAI_*`, and the cloud provider's when Claude Code uses Bedrock or Vertex).
  */
-const SECRET_ENV = /(TOKEN|SECRET|PASSWORD|PASSWD|PASSPHRASE|API_?KEY|ACCESS_?KEY|PRIVATE_?KEY|CREDENTIAL|AUTH)/i
+const SECRET_ENV = /(TOKEN|SECRET|PASSWORD|PASSWD|PASSPHRASE|API_?KEY|ACCESS_?KEY|PRIVATE_?KEY|CREDENTIAL|(^|_)AUTH(_|$))/i
+/** Never secrets, though their names look so (security re-review N2): git's commit identity, X11's cookie file path. */
+const NOT_SECRET_ENV = /^(GIT_(AUTHOR|COMMITTER)_(NAME|EMAIL|DATE)|XAUTHORITY)$/
 const keepForExecutor = (k: string, env: NodeJS.ProcessEnv, executor: 'claude' | 'codex'): boolean =>
   (executor === 'codex' ? /^(OPENAI|CODEX)_/ : /^(ANTHROPIC|CLAUDE)_/).test(k) ||
   (!!env.CLAUDE_CODE_USE_BEDROCK && /^AWS_/.test(k)) ||
@@ -145,7 +147,7 @@ export const AGENT_GIT_CONFIG: readonly (readonly [string, string])[] = [
  */
 export function agentEnv(env: NodeJS.ProcessEnv, executor: 'claude' | 'codex' = 'claude'): NodeJS.ProcessEnv {
   const out = childEnv(env)
-  for (const k of Object.keys(out)) if (AGENT_CREDENTIAL_ENV.test(k) || (SECRET_ENV.test(k) && !keepForExecutor(k, env, executor))) delete out[k]
+  for (const k of Object.keys(out)) if (AGENT_CREDENTIAL_ENV.test(k) || (SECRET_ENV.test(k) && !NOT_SECRET_ENV.test(k) && !keepForExecutor(k, env, executor))) delete out[k]
   out.GIT_CONFIG_COUNT = String(AGENT_GIT_CONFIG.length)
   AGENT_GIT_CONFIG.forEach(([k, v], i) => {
     out[`GIT_CONFIG_KEY_${i}`] = k

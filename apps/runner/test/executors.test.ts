@@ -219,6 +219,10 @@ printf '%s\\n' '${JSON.stringify(claudeResult)}'`,
       AWS_SECRET_ACCESS_KEY: 'aws',
       ANTHROPIC_API_KEY: 'sk-ant-kept',
       CLAUDE_CODE_OAUTH_TOKEN: 'oauth-kept',
+      GIT_AUTHOR_NAME: 'Runner Bot',
+      GIT_COMMITTER_EMAIL: 'bot@example.invalid',
+      XAUTHORITY: '/tmp/xauth',
+      GH_AUTH: 'gone',
     }
     await claudeExecutor(cfg(), { env: withCreds }).run({ dir: clone, prompt: 'p', mcpConfigPath: '/x', timeoutMs: 10_000, code: { allow: ['Bash(git commit:*)', 'Bash(./mvnw:*)'] } })
     const seen = Object.fromEntries(
@@ -231,6 +235,11 @@ printf '%s\\n' '${JSON.stringify(claudeResult)}'`,
     for (const k of ['SSH_AUTH_SOCK', 'GITLAB_TOKEN', 'GIT_ASKPASS', 'SONAR_TOKEN', 'DB_PASSWORD', 'AWS_SECRET_ACCESS_KEY', 'YODA_RUNNER_TOKEN']) expect(seen[k], k).toBeUndefined()
     // Claude Code's own credentials stay.
     expect(seen).toMatchObject({ ANTHROPIC_API_KEY: 'sk-ant-kept', CLAUDE_CODE_OAUTH_TOKEN: 'oauth-kept', GIT_TERMINAL_PROMPT: '0' })
+    // Not secrets, though their names look so (security re-review N2).
+    expect(seen).toMatchObject({ GIT_AUTHOR_NAME: 'Runner Bot', GIT_COMMITTER_EMAIL: 'bot@example.invalid', XAUTHORITY: '/tmp/xauth' })
+    expect(seen.GH_AUTH).toBeUndefined()
+    // The agent's git is the guard (security re-review N1).
+    expect(seen.PATH!.split(':')[0]).toMatch(/yoda-runner-git-/)
     const gitConfig = Object.fromEntries(Array.from({ length: Number(seen.GIT_CONFIG_COUNT) }, (_, i) => [seen[`GIT_CONFIG_KEY_${i}`], seen[`GIT_CONFIG_VALUE_${i}`]]))
     expect(gitConfig).toMatchObject({ 'credential.helper': '', 'core.hooksPath': '/dev/null', 'core.fsmonitor': 'false', 'commit.gpgSign': 'false', 'core.sshCommand': 'false' })
     // A push from the agent's environment goes nowhere, even to an origin that needs no credentials.
@@ -508,12 +517,20 @@ describe('agent write tasks (phase 5)', () => {
     })
     // The MCP token is the one exception: codex reads it from its own variable.
     expect(seen.YODA_RUNNER_TOKEN).toBe(TOKEN)
+    // ...for its MCP server only: the agent's shell commands never get it (security re-review N3).
   })
   it('codex works a write task in workspace-write', async () => {
     stub('codex', `printf '%s\\n' "$@" > "$STUB_OUT/codex-args-w"`)
     await codexExecutor(cfg(), { env: env() }).run({ dir: clone, prompt: 'p', mcpConfigPath: '/unused', timeoutMs: 10_000, agent: { exec: true, write: 'lab-report' } })
     const args = readFileSync(join(out, 'codex-args-w'), 'utf8').trim().split('\n')
     expect(args[args.indexOf('--sandbox') + 1]).toBe('workspace-write')
+  })
+  it('a codex code run keeps the runner token from the agent\'s shell commands (security re-review N3)', async () => {
+    stub('codex', `printf '%s\\n' "$@" > "$STUB_OUT/codex-args-c"`)
+    await codexExecutor(cfg(), { env: env() }).run({ dir: clone, prompt: 'p', mcpConfigPath: '/unused', timeoutMs: 10_000, code: { allow: [] } })
+    const args = readFileSync(join(out, 'codex-args-c'), 'utf8').trim().split('\n')
+    expect(args).toContain('shell_environment_policy.exclude=["YODA_RUNNER_TOKEN"]')
+    expect(args).toContain('mcp_servers.yoda.bearer_token_env_var="YODA_RUNNER_TOKEN"')
   })
 })
 

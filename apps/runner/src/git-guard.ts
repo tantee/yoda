@@ -1,0 +1,179 @@
+import { accessSync, constants, realpathSync, statSync } from 'node:fs'
+import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { delimiter, join } from 'node:path'
+
+/**
+ * 1.70.0 (security re-review N1): the `git` a code run's agent runs. Claude Code's prefix rules allow `git diff:*`,
+ * `git commit:*` and the like, but cannot say "only inside the worktree": git implies `--no-index` for a path outside
+ * the repository (`git diff /dev/null ~/.ssh/id_ed25519`), accepts abbreviated long options (`--fil=<file>`) and
+ * clustered short ones (`-aF<file>`). So the agent's PATH starts with a folder holding this wrapper, which parses the
+ * arguments as git does and refuses, for the commands an agent may run (add, commit, status, diff, log, show, restore,
+ * rm, mv):
+ *
+ * - `--no-index`, `--output`, `--file`, `--template`, `--exec-path` in any unambiguous abbreviation, and `-F` / `-t`
+ *   in a short-option cluster of `commit`;
+ * - a path argument or option value that resolves (symbolic links followed) outside the worktree and the run's other
+ *   folders;
+ * - global options that move git elsewhere (`-C`, `--git-dir`, `--work-tree` outside those folders, `--exec-path`) or
+ *   set a config key that runs a program (`-c core.fsmonitor=…`, `alias.*`, `*.textconv`, …).
+ *
+ * Other git commands (a build tool's `git clone` of a dependency, say) pass through: the agent's rules never allow
+ * them directly. The wrapper holds the real git's path and the allowed folders itself (no environment variable a
+ * process could change), and is written per run in a temporary folder.
+ */
+export const GIT_GUARD_SOURCE = String.raw`
+import { existsSync, realpathSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import path from 'node:path'
+
+const REAL = __REAL__
+const ROOTS = __ROOTS__
+const GUARDED = new Set(['add', 'commit', 'status', 'diff', 'log', 'show', 'restore', 'rm', 'mv'])
+const FORBIDDEN_LONG = ['no-index', 'output', 'file', 'template', 'exec-path']
+const RISKY_CONFIG = /^(core\.(fsmonitor|hookspath|sshcommand|pager|editor|askpass|gitproxy|alternaterefscommand)|credential|diff\.external|.*\.(textconv|command|clean|smudge|process|cmd)$|gpg\.|alias\.|protocol\.|url\.|remote\.|include|sequence\.editor|uploadpack\.|receive\.|http\.|filter\.)/i
+
+const args = process.argv.slice(2)
+const refuse = (why) => {
+  process.stderr.write('yoda-runner: git ' + args.join(' ').slice(0, 200) + ' refused: ' + why + '. In a code run git works only inside the worktree.\n')
+  process.exit(128)
+}
+
+function canon(p) {
+  let cur = path.resolve(p)
+  const rest = []
+  while (!existsSync(cur)) {
+    const up = path.dirname(cur)
+    if (up === cur) break
+    rest.unshift(path.basename(cur))
+    cur = up
+  }
+  let base = cur
+  try { base = realpathSync(cur) } catch {}
+  return path.join(base, ...rest)
+}
+const inside = (p) => {
+  const c = canon(p)
+  return ROOTS.some((r) => c === r || c.startsWith(r + path.sep))
+}
+// A path worth checking: absolute, home-relative, climbing with .., or something that exists on disk.
+const pathLike = (v) => v.startsWith('/') || v.startsWith('~') || v.split(/[\\/]/).includes('..') || (v.length > 0 && existsSync(v))
+const checkPath = (v, what) => {
+  if (!v || v === '-') return
+  if (v.startsWith('~')) refuse(what + ' ' + v + ' is outside the worktree')
+  if (pathLike(v) && !inside(v)) refuse(what + ' ' + v + ' is outside the worktree')
+}
+const forbiddenLong = (name) => FORBIDDEN_LONG.find((f) => name.length > 0 && f.startsWith(name))
+
+// Global options, before the command.
+let i = 0
+while (i < args.length && args[i].startsWith('-')) {
+  const a = args[i]
+  const takeValue = () => (a.includes('=') ? a.slice(a.indexOf('=') + 1) : args[++i])
+  if (a === '-C') checkPath(args[++i] ?? '', 'folder')
+  else if (a === '-c') {
+    const kv = args[++i] ?? ''
+    if (RISKY_CONFIG.test(kv.split('=')[0])) refuse('config ' + kv.split('=')[0] + ' may run a program')
+  } else if (a.startsWith('--config-env')) {
+    const kv = takeValue() ?? ''
+    if (RISKY_CONFIG.test(kv.split('=')[0])) refuse('config ' + kv.split('=')[0] + ' may run a program')
+  } else if (a.startsWith('--exec-path')) {
+    if (a.includes('=')) refuse('--exec-path')
+  } else if (a.startsWith('--git-dir') || a.startsWith('--work-tree')) {
+    checkPath(takeValue() ?? '', a.split('=')[0])
+  } else if (a === '--namespace' || a === '--super-prefix' || a === '--list-cmds') i++
+  i++
+}
+const cmd = args[i]
+
+if (cmd && GUARDED.has(cmd)) {
+  if (!inside(process.cwd())) refuse('the current folder ' + process.cwd() + ' is outside the worktree')
+  const rest = args.slice(i + 1)
+  let paths = false
+  for (let j = 0; j < rest.length; j++) {
+    const a = rest[j]
+    if (paths) { checkPath(a, 'path'); continue }
+    if (a === '--') { paths = true; continue }
+    if (a.startsWith('--')) {
+      const eq = a.indexOf('=')
+      const name = (eq >= 0 ? a.slice(2, eq) : a.slice(2)).toLowerCase()
+      const bad = forbiddenLong(name)
+      if (bad) refuse('--' + bad)
+      if (cmd === 'commit' && (name === 'message' || 'message'.startsWith(name) && name.length > 1) && eq < 0) { j++; continue }
+      if (eq >= 0) checkPath(a.slice(eq + 1), '--' + name)
+      continue
+    }
+    if (a.startsWith('-') && a.length > 1) {
+      // A cluster of short options: for commit, -m / -c / -C take the rest (or the next argument) as their value.
+      if (cmd === 'commit') {
+        for (let k = 1; k < a.length; k++) {
+          const c = a[k]
+          if (c === 'F' || c === 't') refuse('-' + c + ' (reads a file)')
+          if (c === 'm' || c === 'c' || c === 'C') { if (k === a.length - 1) j++; break }
+          if (c === 'S' || c === 'u') break
+        }
+      } else {
+        const attached = a.slice(2)
+        if (attached && (attached.startsWith('/') || attached.startsWith('~') || attached.split(/[\\/]/).includes('..'))) checkPath(attached, a.slice(0, 2))
+      }
+      continue
+    }
+    checkPath(a, 'path')
+  }
+}
+
+const r = spawnSync(REAL, args, { stdio: 'inherit' })
+if (r.error) { process.stderr.write('yoda-runner: cannot run git: ' + r.error.message + '\n'); process.exit(127) }
+if (r.signal) process.kill(process.pid, r.signal)
+process.exit(r.status ?? 1)
+`
+
+const isExecutable = (p: string): boolean => {
+  try {
+    accessSync(p, constants.X_OK)
+    return statSync(p).isFile()
+  } catch {
+    return false
+  }
+}
+
+/** The git the PATH finds, skipping `skip` (the wrapper's own folder). */
+export function findGit(path: string | undefined, skip?: string): string | null {
+  for (const d of (path ?? '').split(delimiter)) {
+    if (!d || d === skip) continue
+    const p = join(d, 'git')
+    if (isExecutable(p)) return p
+  }
+  return null
+}
+
+const realOrSelf = (p: string): string => {
+  try {
+    return realpathSync(p)
+  } catch {
+    return p
+  }
+}
+
+/** A single-quoted shell word. */
+const sh = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`
+
+/**
+ * Writes the wrapper for one run: a temporary folder with `git` (a shell script starting the guard with the node that
+ * runs this runner) and the guard. `roots`: the worktree and the run's other folders. Returns the environment with the
+ * folder first on PATH, and a cleanup; null when the PATH has no git (nothing to guard).
+ */
+export async function installGitGuard(env: NodeJS.ProcessEnv, roots: string[]): Promise<{ env: NodeJS.ProcessEnv; cleanup: () => Promise<void> } | null> {
+  const real = findGit(env.PATH)
+  if (!real) return null
+  const bin = await mkdtemp(join(tmpdir(), 'yoda-runner-git-'))
+  const guard = join(bin, 'git-guard.mjs')
+  const src = GIT_GUARD_SOURCE.replace('__REAL__', JSON.stringify(real)).replace('__ROOTS__', JSON.stringify([...new Set(roots.map(realOrSelf))]))
+  await writeFile(guard, src, { mode: 0o500 })
+  await writeFile(join(bin, 'git'), `#!/bin/sh\nexec ${sh(process.execPath)} ${sh(guard)} "$@"\n`, { mode: 0o500 })
+  await chmod(join(bin, 'git'), 0o500)
+  return {
+    env: { ...env, PATH: `${bin}${delimiter}${env.PATH ?? ''}` },
+    cleanup: () => rm(bin, { recursive: true, force: true }),
+  }
+}

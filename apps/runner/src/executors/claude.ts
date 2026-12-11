@@ -2,6 +2,7 @@ import { RunUsage } from '@yoda/shared'
 import { AGENT_ALLOWED_TOOLS, AGENT_DISALLOWED_TOOLS, AGENT_MOCK_RULES, AGENT_OUT_RULES, RUNNER_ONLY_TOOL_RULES, agentFileTools, agentGitDenials, agentInfraChangeTools, agentKnowledgeTools, agentWebTools, agentWriteRules, type RunnerConfig } from '../config.js'
 import { claudeStream, type ClaudeResultEvent } from '../session.js'
 import { CODE_GIT_DENIALS, deniedCalls } from '../build-tools.js'
+import { installGitGuard } from '../git-guard.js'
 import { runProcess } from './process.js'
 import { agentEnv, childEnv, notStarted, readMarker, tail, type Executor, type ExecutorOptions } from './types.js'
 
@@ -169,16 +170,19 @@ export function claudeExecutor(
         ...cfg.extraArgs,
       ]
       const stream = claudeStream(input.onSession)
+      const env = input.agent || input.code ? agentEnv(opts.env ?? process.env) : childEnv(opts.env ?? process.env)
+      // The agent's git works only inside its folders (security re-review N1): prefix rules cannot say so.
+      const guard = input.agent || input.code ? await installGitGuard(env, [input.dir, ...(input.extraDirs ?? []).map((d) => d.path)]) : null
       const p = await runProcess('claude', args, {
         cwd: input.dir,
-        env: input.agent || input.code ? agentEnv(opts.env ?? process.env) : childEnv(opts.env ?? process.env),
+        env: guard?.env ?? env,
         stdin: input.prompt,
         timeoutMs: input.timeoutMs,
         signal: input.signal,
         killGraceMs: opts.killGraceMs,
         onStdoutLine: stream.line,
         keepStdoutTail: true,
-      })
+      }).finally(() => guard?.cleanup())
       if (p.spawnError) return notStarted('claude', p.spawnError)
       if (p.timedOut) return { ok: false, summary: `claude timed out after ${Math.round(input.timeoutMs / 60_000)} min`, needsHuman: false }
       if (p.aborted) return { ok: false, summary: 'claude was stopped', needsHuman: false }
