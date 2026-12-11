@@ -1,6 +1,7 @@
 import { RunUsage } from '@yoda/shared'
 import { AGENT_ALLOWED_TOOLS, AGENT_DISALLOWED_TOOLS, AGENT_MOCK_RULES, AGENT_OUT_RULES, RUNNER_ONLY_TOOL_RULES, agentFileTools, agentGitDenials, agentInfraChangeTools, agentKnowledgeTools, agentWebTools, agentWriteRules, type RunnerConfig } from '../config.js'
 import { claudeStream, type ClaudeResultEvent } from '../session.js'
+import { deniedCalls } from '../build-tools.js'
 import { runProcess } from './process.js'
 import { agentEnv, childEnv, notStarted, readMarker, tail, type Executor, type ExecutorOptions } from './types.js'
 
@@ -141,7 +142,7 @@ export function claudeExecutor(
     async run(input) {
       const tools = input.agent
         ? agentTools(cfg, input.agent.exec, input.agent.web, input.agent.knowledge, input.agent.files, input.agent.toolRules, input.agent.write ?? null, input.agent.infraChange ?? false, input.agent.mockup ?? false)
-        : { allowed: cfg.allowedTools, disallowed: cfg.disallowedTools, mode: cfg.permissionMode }
+        : { allowed: [...new Set([...cfg.allowedTools, ...(input.code?.allow ?? [])])], disallowed: cfg.disallowedTools, mode: cfg.permissionMode }
       // A folder added read-only (an upstream checkout, a step's in/) is read-only for Claude too, not by the prompt
       // alone (security review L4): file edits there are denied (an absolute path rule starts with //).
       const readOnly = (input.extraDirs ?? []).filter((d) => !d.writable).flatMap((d) => readOnlyRules(d.path))
@@ -196,8 +197,10 @@ export function claudeExecutor(
       const { needsHuman, summary } = readMarker(String(r.result ?? ''))
       const usage = usageOf(r)
       const ok = p.code === 0 && !r.is_error && r.subtype === 'success'
+      const denied = deniedCalls(r.permission_denials)
       return {
         ok,
+        ...(denied.length ? { denied } : {}),
         summary: ok ? summary : `claude failed (${r.subtype ?? 'error'}): ${summary || tail(p.stderr)}`,
         needsHuman: ok && needsHuman,
         ...(usage ? { usage } : {}),

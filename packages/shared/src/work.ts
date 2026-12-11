@@ -872,6 +872,12 @@ export const EventType = z.enum([
    */
   'work_item.repo_scope', 'work_item.phase_added_for_repo', 'code.repos_pending', 'work_item.repos_planned', 'work_item.repos_plan_failed', 'work_item.repos_replan',
   /**
+   * 1.70.0: the AI was asked which repositories the change needs before a code run (reason and payload `{ trigger }`:
+   * `step`, `code_task` or `sweep`); a code task already accepted got another attempt for repositories put in the plan
+   * afterwards (reason `person` | `plan`, payload `{ repos, previousTaskId }`).
+   */
+  'work_item.repos_deciding', 'work_item.code_reopened_for_repos',
+  /**
    * The phase coordinator (phase A, docs/design/phase-coordinator-proposal.md): a person paused it on the item (the
    * reason as the event reason) or resumed it; a PM or admin changed a project's coordinator settings (payload
    * `{ before, after }`).
@@ -1037,6 +1043,7 @@ export const KEY_EVENT_TYPES = [
   'work_item.moved',
   'work_item.phase_plan_confirmed', 'work_item.phases_changed', 'work_item.phase_plan_single', 'work_item.phase_done', 'work_item.phase_held', 'work_item.phase_cancelled', 'work_item.phase_mr_closed',
   'work_item.repo_scope', 'work_item.phase_added_for_repo', 'work_item.repos_planned', 'work_item.repos_plan_failed', 'work_item.repos_replan',
+  'work_item.code_reopened_for_repos',
   'work_item.coordinator_paused', 'work_item.coordinator_resumed',
   'proposal.accepted', 'proposal.rejected', 'discussion.decided',
   'code.mr_opened', 'code.mr_merged', 'code.branch_imported', 'code.branch_unlinked', 'work_item.approval_waived',

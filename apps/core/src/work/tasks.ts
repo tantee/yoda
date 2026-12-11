@@ -12,6 +12,7 @@ import { guardText, REPEATED_REWORK, reworkCount } from './guards.js'
 import { gateOpened, testUrlForTask } from '../test-env/service.js'
 import { queueWorkflowAgentTask } from '../agent-tasks/workflow.js'
 import { setHomeRunner } from '../runners/sessions.js'
+import { decideReposBeforeCode } from './phases.js'
 
 export async function createTaskAttempt(
   ctx: WorkCtx,
@@ -149,6 +150,9 @@ export async function createTaskAttempt(
   if (input.task.capability === 'code-change') {
     await queueIssueSync(ctx, input.workItemId, { withIssues: false })
     queueMrReconcile(ctx, input.workItemId)
+    // 1.70.0: a code run of an item linked to several repositories nobody planned (designed before 1.67, planning
+    // failed, back at its code step) waits for the AI to decide which ones the change needs.
+    await decideReposBeforeCode(ctx, input.workItemId, 'code_task')
   }
   return taskId
 }

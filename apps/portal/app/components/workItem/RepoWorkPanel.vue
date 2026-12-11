@@ -39,6 +39,8 @@ async function load() {
 
 const shown = computed(() => (view.value?.repos.length ?? 0) >= 2)
 const canEdit = computed(() => !!view.value?.canEdit && props.active)
+/* 1.70.0: adding follows the same rule as the API (`code_step_passed`): at or before the code step only. */
+const canAdd = computed(() => canEdit.value && !!view.value?.canAdd)
 
 /* Adding a repository to the plan saves straight away; taking one out asks for the reason (optional for a person). */
 const plannedPaths = computed(() => view.value?.repos.filter(r => r.scope === 'change').map(r => r.path) ?? [])
@@ -80,7 +82,8 @@ watch(() => props.workItemId, load)
     </div>
     <div class="rw-body">
       <p v-if="plannedPaths.length" class="text-body-2 mb-1" data-testid="repo-work-planned">{{ t('repoWork.planned', { n: plannedPaths.length, repos: plannedPaths.join(', ') }) }}</p>
-      <p v-else class="text-body-2 mb-1" data-testid="repo-work-unplanned">{{ t('repoWork.unplanned') }}</p>
+      <p v-else class="text-body-2 mb-1" data-testid="repo-work-unplanned" :data-state="view.unplanned ?? 'before_code'">{{ t(`repoWork.unplanned.${view.unplanned ?? 'before_code'}`) }}</p>
+      <p v-if="canEdit && !canAdd && view.unplanned !== 'past_code'" class="text-caption text-medium-emphasis mb-1" data-testid="repo-work-past-code">{{ t('repoWork.pastCode') }}</p>
       <p class="text-caption text-medium-emphasis mb-2">{{ t('repoWork.hint') }}</p>
       <v-alert v-if="view.decision" :type="view.decision.state === 'deciding' ? 'info' : 'warning'" variant="tonal" density="compact" class="mb-3" data-testid="repo-work-decision">{{ view.decision.state === 'failed' ? t(`repoWork.decision.failed.${view.decision.reason ?? 'failed'}`) : t(`repoWork.decision.${view.decision.state}`) }}</v-alert>
       <v-alert v-if="view.runnerUpgrade" type="warning" variant="tonal" density="compact" class="mb-3" data-testid="repo-work-runner-upgrade">{{ t('repoWork.runnerUpgrade') }}</v-alert>
@@ -116,8 +119,8 @@ watch(() => props.workItemId, load)
           </span>
         </div>
         <div v-if="canEdit && !r.mrs.length" class="d-flex justify-end flex-wrap ga-1 mt-1">
-          <v-btn v-if="r.scope !== 'change'" size="x-small" variant="text" color="primary" prepend-icon="mdi-plus" :loading="busy === r.repoId" data-testid="repo-work-change" @click="setScope(r, 'change')">{{ t('repoWork.markChange') }}</v-btn>
-          <v-btn v-else size="x-small" variant="text" prepend-icon="mdi-minus" :disabled="!!busy" data-testid="repo-work-no-change" @click="askNoChange(r)">{{ t('repoWork.markNoChange') }}</v-btn>
+          <v-btn v-if="r.scope !== 'change' && canAdd" size="x-small" variant="text" color="primary" prepend-icon="mdi-plus" :loading="busy === r.repoId" data-testid="repo-work-change" @click="setScope(r, 'change')">{{ t('repoWork.markChange') }}</v-btn>
+          <v-btn v-else-if="r.scope === 'change'" size="x-small" variant="text" prepend-icon="mdi-minus" :disabled="!!busy" data-testid="repo-work-no-change" @click="askNoChange(r)">{{ t('repoWork.markNoChange') }}</v-btn>
         </div>
       </div>
     </div>

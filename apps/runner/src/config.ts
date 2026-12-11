@@ -294,6 +294,15 @@ export const RunnerConfig = z.object({
    */
   keepWorktreesGb: z.number().min(0).max(1000).default(10),
   permissionMode: PermissionMode.default('acceptEdits'),
+  /**
+   * 1.70.0: may the agent of a code run run the repository's build and test commands (its dev profile's commands, and
+   * the build tools its default branch shows: `./mvnw`, `mvn`, `./gradlew`, the package manager's install / test / run,
+   * `make`, …) besides `allowedTools`? They run code the agent wrote on this machine as the runner's user, outside the
+   * checks' sandbox. `auto` (default): only where an admin allows runners to check code without a sandbox (Runners →
+   * settings), the same decision as `verifySandbox: "none"`; `on`: always (the owner's choice for this machine); `off`:
+   * never (only `allowedTools`, as before 1.70). A code run always gets the git commands it needs to commit on its branch.
+   */
+  codeBuildTools: z.enum(['auto', 'on', 'off']).default('auto'),
   /** Claude Code `--allowedTools`: headless runs deny anything not allowed (MCP tools, Bash). */
   allowedTools: z.array(z.string().min(1)).default(DEFAULT_ALLOWED_TOOLS),
   /** Claude Code `--disallowedTools`: denied even when another rule would allow them. */

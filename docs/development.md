@@ -400,9 +400,19 @@ the time held counts neither as runner minutes nor toward an agent task's time l
 `remote` plus the run lifecycle tools (`claim_task`, `heartbeat`, `open_merge_request`,
 `submit_result`, `release_task`, `list_available_tasks`, `my_runs`), which the runner calls itself. Whatever the
 agent does, the runner refuses to push anything but the run's branch, and core refuses MRs from the
-default branch. The default `allowedTools` permit only git, so an agent cannot build or run tests until
-you allow it. Add the commands your projects need to `allowedTools`, per runner and capability, e.g. a
-`run-tests` or `code-change` runner for a pnpm repo:
+default branch. The default `allowedTools` permit only git. Since 1.70 a **code run** also always gets the git
+commands it needs to commit on its branch (`add`, `commit`, `status`, `diff`, `log`, `show`, `restore`, `rm`, `mv`;
+a denial in `disallowedTools` still wins), and `"codeBuildTools"` decides whether its agent may run the repository's
+build and tests: the dev profile's commands and the build tools the default branch shows (`./mvnw`, `mvn`,
+`./gradlew`, `gradle`, the package manager's `install` / `test` / `run`, `make`, `go`, `cargo`, `pytest`, and the
+Java version checks). Those run code the agent wrote on the machine as the runner's user, outside the checks'
+sandbox, so `"auto"` (the default) gives them only where an admin turned on **Allow runners to check code without a
+sandbox**; `"on"` gives them on this machine whatever that says (the owner's choice), `"off"` never. The task result
+lists the commands the tool policy refused the agent, says when the runner committed and pushed what the agent left
+uncommitted, and says when a run added no commit to a branch that already had a merge request. Without the build
+commands, the runner's own checks (`verify`, in a container whose `verifyImage` has the project's toolchain, e.g. a
+Maven image for Java) are what runs the tests. For anything else, add the commands your projects need to
+`allowedTools`, per runner and capability, e.g. a `run-tests` or `code-change` runner for a pnpm repo:
 
 ```json
 "allowedTools": [

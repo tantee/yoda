@@ -636,7 +636,9 @@
       "phase_added_for_repo": "Phase added for an untouched repository",
       "repos_planned": "Repositories this change needs planned",
       "repos_plan_failed": "The AI did not decide which repositories this change needs",
-      "repos_replan": "Planned repositories changed: phases to re-plan"
+      "repos_replan": "Planned repositories changed: phases to re-plan",
+      "repos_deciding": "The AI was asked which repositories this change needs",
+      "code_reopened_for_repos": "Code reopened for repositories added to the plan"
     },
     "status": {
       "weekly_summary": "Weekly AI summary written",
@@ -8144,7 +8146,7 @@
     "title": "Work per repository",
     "pending": "{n} repositories still to do",
     "allDone": "Every repository has its change or a reason it needs none",
-    "hint": "The work is done when every repository in the plan has a merge request (repositories outside the plan need no change). A PM adjusts the plan with add and remove.",
+    "hint": "The work is done when every repository in the plan has a merge request (repositories outside the plan need no change). A PM, SA or DEV adjusts the plan with add and remove until the work is past its code step.",
     "order": "Step {n}",
     "status": {
       "undecided": "Not in the plan",
@@ -8168,7 +8170,13 @@
     "reasonLabel": "Reason",
     "save": "Save",
     "planned": "Plan: this change needs {n} repositories ({repos})",
-    "unplanned": "Not planned yet which repositories this change needs (the AI decides before coding starts, or a PM adds them)",
+    "unplanned": {
+      "before_code": "Not planned yet which repositories this change needs: the AI decides before the code starts (or add them yourself)",
+      "code_ran": "Not planned: code ran without a plan, only in the repositories that have a merge request. The AI decides before the next code run; add a repository to the plan and the code task works it now",
+      "past_code": "Not planned, and the work is past its code step: to change another repository, send the work back to the code step first",
+      "no_ai": "Not planned: this project does not send work to the AI, so a person adds the repositories this change needs"
+    },
+    "pastCode": "The work is past its code step: a repository can be added only after it is sent back to the code step",
     "runnerUpgrade": "The runner that took this work is older than 1.67.0 and only works the first repository: upgrade the runner and send it to the AI again, or have a person do the rest",
     "decision": {
       "deciding": "The AI is deciding which repositories this work needs: runners start on the code once it answers (at most 5 minutes)",
@@ -8177,7 +8185,7 @@
         "no_ai": "The AI was not asked which repositories this work needs: it goes on as before (the first repository). A PM can add repositories to the plan",
         "failed": "The AI could not decide which repositories this work needs: it goes on as before (the first repository). A PM can add repositories to the plan",
         "none": "The AI named no repository to change: the work goes on as before (the first repository). A PM can add repositories to the plan",
-        "late": "The AI answered after the code was done, so its answer was not used. If another repository needs changes, send the work back to the code step and add it to the plan"
+        "late": "The AI answered after the work had left its code step, so its answer was not used. If another repository needs changes, send the work back to the code step and add it to the plan"
       }
     }
   },

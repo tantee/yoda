@@ -193,6 +193,16 @@ printf '%s\\n' '${JSON.stringify(claudeResult)}'`,
     expect(args.slice(args.indexOf('--disallowedTools') + 1)).toEqual(expect.arrayContaining(['mcp__yoda__record_convention']))
   })
 
+  it('1.70: a code run adds its git and build rules to the allow list, and reports the calls the policy refused', async () => {
+    const withDenials = { ...claudeResult, permission_denials: [{ tool_name: 'Bash', tool_use_id: 't1', tool_input: { command: 'java -jar app.jar' } }] }
+    stub('claude', `printf '%s\\n' "$@" > "$STUB_OUT/claude-args"\ncat > /dev/null\nprintf '%s\\n' '${JSON.stringify(withDenials)}'`)
+    const ex = claudeExecutor(cfg({ allowedTools: ['mcp__yoda'], disallowedTools: [] }), { env: env() })
+    const r = await ex.run({ dir: clone, prompt: 'p', mcpConfigPath: '/x', timeoutMs: 10_000, code: { allow: ['Bash(git commit:*)', 'Bash(./mvnw:*)', 'mcp__yoda'] } })
+    expect(r.denied).toEqual(['java -jar app.jar'])
+    const args = readFileSync(join(out, 'claude-args'), 'utf8').trim().split('\n')
+    expect(args.slice(args.indexOf('--allowedTools') + 1, args.indexOf('--disallowedTools'))).toEqual(['mcp__yoda', 'Bash(git commit:*)', 'Bash(./mvnw:*)'])
+  })
+
   it("denies the runner's own tools to the agent of every code run, whatever the operator's denylist says", async () => {
     stub('claude', `printf '%s\\n' "$@" > "$STUB_OUT/claude-args"\ncat > /dev/null\nprintf '%s\\n' '${JSON.stringify(claudeResult)}'`)
     const own = ['mcp__yoda__record_convention', 'mcp__yoda__report_infra_snapshot', 'mcp__yoda__infra_claim_step', 'mcp__yoda__record_infra_verification']

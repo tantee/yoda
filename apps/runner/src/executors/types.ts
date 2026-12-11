@@ -37,6 +37,11 @@ export type ExecutorInput = {
    * Claude Code gets each with `--add-dir`; Codex may write the `writable` ones (it reads anywhere already).
    */
   extraDirs?: { path: string; writable: boolean }[]
+  /**
+   * 1.70.0: a code run: more Claude Code rules it may use besides `allowedTools` (the git commands to commit, and the
+   * repository's build and test commands unless `codeBuildTools` is off).
+   */
+  code?: { allow: string[] }
   /** The agent's steps as they happen (the task page's session view); executors without a stream ignore it. */
   onSession?: SessionListener
   /**
@@ -61,6 +66,8 @@ export type ExecutorResult = {
   retryable?: boolean
   /** A resume found no such session (the agent's transcript is gone): the run cannot be continued here. */
   sessionLost?: boolean
+  /** 1.70.0: tool calls the permission policy refused the agent (a Bash command, or a tool's name). */
+  denied?: string[]
 }
 
 export type Executor = { name: string; run(input: ExecutorInput): Promise<ExecutorResult> }

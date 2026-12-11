@@ -17,7 +17,7 @@ import {
   type WorkflowTemplateDef,
 } from '@yoda/shared'
 import { randomUUID } from 'node:crypto'
-import { and, asc, desc, eq, inArray, isNull, ne, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, gt, inArray, isNull, ne, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { AiRefused } from '../ai/gateway.js'
 import { jsonValues } from '../ai/json-output.js'
@@ -27,6 +27,7 @@ import type { Db, Tx } from '../db/client.js'
 import {
   agentRuns,
   defectReports,
+  events,
   mergeRequests,
   people,
   phasePlans,
@@ -48,7 +49,7 @@ import { supersedePending } from '../proposals/service.js'
 import { recordEvent, runWork, type WorkCtx, type WorkDeps } from './context.js'
 import { definitionOf, isPmOrLead, lockItem, memberRoles, progressWorkItem, type WorkItemRow } from './engine.js'
 import { canSeeProject } from './queries.js'
-import { codeStepPassed, itemRepoLinks, pendingRepos, plannedRepos, setScope, type ScopeChange } from './repo-plan.js'
+import { codeStepPassed, itemRepoLinks, pendingRepos, plannedRepos, planReposWithMr, reopenCodeForRepos, reposDeciding, reposWithMr, REPO_SCOPE_HOLD_MS, setScope, type ScopeChange } from './repo-plan.js'
 
 /**
  * Development phases (1.53.0, docs/design/dev-phases.md).
@@ -129,9 +130,105 @@ export async function maybeDecideRepos(ctx: WorkCtx, item: WorkItemRow, next: Te
   if (links.length < 2 || links.some((l) => l.scope !== null)) return
   const [p] = await tx.select({ noAi: projects.noAi }).from(projects).where(eq(projects.id, item.projectId))
   if (!p || p.noAi) return
+  await startRepoDecision(ctx, item, 'step')
+}
+
+/** Holds the item's code runs and asks the AI which repositories the change needs (job `repo-scope`). */
+async function startRepoDecision(ctx: WorkCtx, item: Pick<WorkItemRow, 'id' | 'projectId'>, trigger: 'step' | 'code_task' | 'sweep'): Promise<void> {
   // Runners wait for the answer (up to REPO_SCOPE_HOLD_MS), so none starts on the wrong repository.
-  await tx.update(workItems).set({ reposDecidingAt: new Date() }).where(eq(workItems.id, item.id))
+  await ctx.tx.update(workItems).set({ reposDecidingAt: new Date() }).where(eq(workItems.id, item.id))
+  await recordEvent(ctx, { type: 'work_item.repos_deciding', projectId: item.projectId, workItemId: item.id, taskId: null, reason: trigger, payload: { trigger } })
   ctx.jobs.push({ name: 'repo-scope', id: item.id })
+}
+
+const DECISION_EVENTS = ['work_item.repos_deciding', 'work_item.repos_planned', 'work_item.repos_plan_failed']
+
+/**
+ * 1.70.0: before a code run of an item linked to two or more repositories that nobody planned, whatever brought it
+ * there: its design was approved before 1.67 (never planned), its phase planning failed (a `single` plan without
+ * repositories), it came back to its code step (sent back from testing), or a step without phases. The same decision
+ * as `maybeDecideRepos` (job `repo-scope`, runners held), at most once per attempt of the code task: called when a code
+ * task attempt is created (`trigger` `code_task`) and by the sweep for items already at their code step
+ * (`sweepUndecidedRepos`, `sweep`). Never on a phase item, an item whose phases run the step, or a no-AI project.
+ * True when it started a decision. Reads the item without locking it (the caller holds its lock, or locked it).
+ */
+export async function decideReposBeforeCode(ctx: WorkCtx, itemId: string, trigger: 'code_task' | 'sweep'): Promise<boolean> {
+  const { tx } = ctx
+  const [item] = await tx.select().from(workItems).where(eq(workItems.id, itemId))
+  if (!item || item.state !== 'active' || item.parentId || reposDeciding(item.reposDecidingAt, new Date())) return false
+  const def = await definitionOf(tx, item)
+  const step = def.steps.find((s) => s.key === item.currentStepKey)
+  const codeKeys = step?.tasks.filter((t) => t.capability === 'code-change').map((t) => t.key) ?? []
+  if (!step || !codeKeys.length) return false
+  const plan = await planOf(tx, item.id)
+  if (plan && plan.state !== 'single') return false
+  const links = await itemRepoLinks(tx, item.id)
+  if (links.length < 2 || links.some((l) => l.scope !== null)) return false
+  const [p] = await tx.select({ noAi: projects.noAi }).from(projects).where(eq(projects.id, item.projectId))
+  if (!p || p.noAi) return false
+  // Once per attempt of the code task: none after the latest attempt was created.
+  const [code] = await tx
+    .select({ id: tasks.id })
+    .from(tasks)
+    .where(and(eq(tasks.workItemId, item.id), eq(tasks.stepKey, step.key), inArray(tasks.templateTaskKey, codeKeys), isNull(tasks.supersededAt)))
+    .orderBy(desc(tasks.attempt))
+    .limit(1)
+  if (!code) return false
+  const [created] = await tx.select({ seq: events.seq }).from(events).where(and(eq(events.taskId, code.id), eq(events.type, 'task.created'))).orderBy(desc(events.seq)).limit(1)
+  const [asked] = await tx
+    .select({ seq: events.seq })
+    .from(events)
+    .where(and(eq(events.workItemId, item.id), inArray(events.type, DECISION_EVENTS), ...(created ? [gt(events.seq, created.seq)] : [])))
+    .limit(1)
+  if (asked) return false
+  await startRepoDecision(ctx, item, trigger)
+  return true
+}
+
+/**
+ * 1.70.0: items already at their code step with two or more linked repositories and no plan (an item from before 1.67,
+ * or one whose code step began before its decision): the decision starts now (`decideReposBeforeCode`), once per
+ * attempt of the code task. The AI is called by the `repo-scope` job, never here. Runs with the 15-minute sweep.
+ */
+export async function sweepUndecidedRepos(deps: WorkDeps, limit = 25): Promise<number> {
+  const stale = new Date(Date.now() - REPO_SCOPE_HOLD_MS).toISOString()
+  const rows = await deps.db
+    .select({ id: workItems.id })
+    .from(workItems)
+    .innerJoin(projects, eq(projects.id, workItems.projectId))
+    .where(
+      and(
+        eq(workItems.state, 'active'),
+        isNull(workItems.parentId),
+        eq(projects.noAi, false),
+        sql`(${workItems.reposDecidingAt} is null or ${workItems.reposDecidingAt} <= ${stale}::timestamptz)`,
+        sql`(select count(*) from ${workItemRepos} r where r.work_item_id = ${workItems.id}) >= 2`,
+        sql`not exists (select 1 from ${workItemRepos} r where r.work_item_id = ${workItems.id} and r.scope is not null)`,
+        sql`exists (select 1 from ${tasks} t where t.work_item_id = ${workItems.id} and t.step_key = ${workItems.currentStepKey} and t.superseded_at is null)`,
+        sql`not exists (select 1 from ${phasePlans} pp where pp.work_item_id = ${workItems.id} and pp.state <> 'single')`,
+        // Not asked since the step's latest task was created (decideReposBeforeCode checks the code task exactly).
+        sql`not exists (
+          select 1 from ${events} e
+          where e.work_item_id = ${workItems.id} and e.type in ('work_item.repos_deciding', 'work_item.repos_planned', 'work_item.repos_plan_failed')
+            and e.seq > coalesce((
+              select max(c.seq) from ${events} c join ${tasks} t on t.id = c.task_id
+              where t.work_item_id = ${workItems.id} and t.step_key = ${workItems.currentStepKey} and t.superseded_at is null and c.type = 'task.created'
+            ), 0)
+        )`,
+      ),
+    )
+    .orderBy(asc(workItems.updatedAt))
+    .limit(limit * 8)
+  let n = 0
+  for (const r of rows) {
+    if (n >= limit) break
+    const started = await runWork(deps, { id: null, kind: 'system' }, async (ctx) => {
+      await lockItem(ctx.tx, r.id)
+      return decideReposBeforeCode(ctx, r.id, 'sweep')
+    })
+    if (started) n++
+  }
+  return n
 }
 
 /** The repository decision ended without a plan: runners go on as before, and the task page says why. */
@@ -212,7 +309,11 @@ export async function runRepoScope(deps: PhasePlanDeps, run: { id: string; signa
       return true
     }
     const known = new Map(now.map((l) => [l.path, l]))
-    const decided = out.repos.filter((r, i, all) => known.has(r.path) && all.findIndex((x) => x.path === r.path) === i)
+    // A repository this work item already has a merge request in is in the plan, whatever the answer says.
+    const worked = await reposWithMr(ctx.tx, item.id)
+    const decided = out.repos
+      .filter((r, i, all) => known.has(r.path) && all.findIndex((x) => x.path === r.path) === i)
+      .map((r) => (worked.has(known.get(r.path)!.repoId) && !r.change ? { ...r, change: true, reason: `${r.reason.trim() ? `${r.reason.trim()} ` : ''}(มี merge request แล้ว / has a merge request)` } : r))
     if (!decided.some((r) => r.change)) {
       await recordEvent(ctx, { type: 'work_item.repos_plan_failed', projectId: item.projectId, workItemId: item.id, taskId: null, reason: 'none', payload: { why: 'none' } })
       return true
@@ -223,6 +324,7 @@ export async function runRepoScope(deps: PhasePlanDeps, run: { id: string; signa
       if (r.change) await setScope(ctx, item, link.repoId, { scope: 'change', reason: r.reason.trim() || null, order: ++order, by: null, via: 'plan' })
       else await setScope(ctx, item, link.repoId, { scope: 'no_change', reason: r.reason.trim().length >= 3 ? r.reason : 'Not needed for this change', order: null, by: null, via: 'plan' })
     }
+    await planReposWithMr(ctx, item)
     await recordEvent(ctx, {
       type: 'work_item.repos_planned',
       projectId: item.projectId,
@@ -230,6 +332,9 @@ export async function runRepoScope(deps: PhasePlanDeps, run: { id: string; signa
       taskId: null,
       payload: { repos: decided.filter((r) => r.change).map((r) => r.path) },
     })
+    // 1.70.0: the code of this round already ran (an item from before the plan, or the wait timed out): the code task
+    // works the planned repositories it has not touched.
+    await reopenCodeForRepos(ctx, item, 'plan')
     return true
   })
 }

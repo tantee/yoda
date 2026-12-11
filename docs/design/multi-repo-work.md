@@ -53,11 +53,12 @@ regenerate the GraphQL types from the updated schema and build the UI change on 
    offered or may claim the code task (`repos_deciding`) for up to 5 minutes (`REPO_SCOPE_HOLD_MS`). The job clears
    it when it ends; a person's decision clears it too. Past 5 minutes runners go on as before (the first repository)
    and the work item page says the decision timed out; when the AI fails or names nothing it says so
-   (`work_item.repos_plan_failed`, reason `no_ai` | `failed` | `none`). An answer that arrives once the code task is
-   accepted is dropped (`late`): a repository added then would never be worked. A person's decision is never
-   overwritten by the AI. A PM, SA or DEV can add or remove a repository until the code step is done; adding one
-   after it is refused (`code_step_passed`: send the item back first), and a repository with a merge request cannot
-   be taken out (`repo_has_mr`).
+   (`work_item.repos_plan_failed`, reason `no_ai` | `failed` | `none`). An answer that arrives once the item is past
+   its code step is dropped (`late`): a repository added then would never be worked (1.70.0: at the code step it is
+   used, and an accepted code task works the new repository again). A person's decision is never overwritten by the
+   AI. A PM, SA or DEV can add or remove a repository while the item is at or before its code step; adding one after
+   it is refused (`code_step_passed`: send the item back first), and a repository with a merge request cannot be
+   taken out (`repo_has_mr`).
    **Re-planning the phases.** When a person adds a repository that no live phase works, or takes out one that a
    planned phase still works, on an item with a confirmed plan at or before its phased step (`replanForRepos`), the
    event `work_item.repos_replan` is recorded. Where the coordinator watches the project it re-plans
@@ -100,6 +101,35 @@ regenerate the GraphQL types from the updated schema and build the UI change on 
    pending, `coverMissingRepos` adds a phase for it after the done phases and tells the planners; the coordinator raises
    `repo_untouched` (per done phase whose repository is still pending without a merge request, and for the item). A
    phase's "no change" (from its run or a person) is the work item's too, so neither happens for it.
+
+## Work already under way (1.70.0)
+
+The live install had an item designed before 1.67: no plan, its code ran in the backend only, testing sent it back,
+and "add to the plan" for the UI was refused as `code_step_passed` while the item was at its code step (its code task
+of that round was accepted). Planning ran only at design approval (`maybeStartPlanning`) or right before a step
+without phases (`maybeDecideRepos`), so an item that reached its code step any other way was never planned.
+
+- **Decided before every code run.** `decideReposBeforeCode` runs when a code task attempt is created
+  (`createTaskAttempt`, trigger `code_task`) and from the 15-minute sweep for items already at their code step
+  (`sweepUndecidedRepos`, trigger `sweep`; the AI call is in the `repo-scope` job). It applies to a top-level item at
+  a step with a code task, with no phase plan or a `single` one (planning failed), two or more linked repositories and
+  none decided, in a project that sends work to the AI, once per attempt of the code task (no decision event since
+  that attempt's `task.created`). It holds runners like the step-entry decision (`work_item.repos_deciding`).
+- **A repository with the item's merge request is planned** (`planReposWithMr`), whatever the AI says: the work there
+  happened.
+- **`code_step_passed` means past the code step**: the current step comes after every step with a code task
+  (`stepAfterCode`). At the code step a repository may be added even when this round's code task is accepted;
+  `reopenCodeForRepos` then gives the code task another attempt for the planned repositories without a merge request
+  (open reviews of it are rejected, accepted ones superseded, so the review is done again), recorded as
+  `work_item.code_reopened_for_repos`. The AI's answer does the same; it is dropped as `late` only past the code step.
+  The view carries `canAdd` (the same rule, so the card hides "add" past the code step) and `unplanned`
+  (`before_code`, `code_ran`, `past_code`, `no_ai`) for the card's text.
+- **Runner (1.70.0).** A code run always gets the git commands to commit (`CODE_GIT_RULES`) and, with `codeBuildTools`
+  (`auto`: where the admin allows code outside a sandbox; `on`; `off`), the repository's build and test commands
+  (`codeBuildRules`: the dev profile and the default branch's build files). Claude Code's `permission_denials` are read
+  from the result and listed on the task, with a note when the runner committed for the agent; a run that added no
+  commit to a branch with earlier commits says its merge request is unchanged. The owner's runner had no way to run
+  `./mvnw`, `mvn` or `java` (the defaults allow only git), which is why the tests never ran.
 
 ## Where it shows
 
