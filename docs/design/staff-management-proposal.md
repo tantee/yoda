@@ -1,6 +1,6 @@
 # Staff and competency: บุคลากรและสมรรถนะ (proposal)
 
-Status: **proposal, waiting for the owner's decisions (§13)**. No product code until approved.
+Status: **approved by the owner on 2026-12-11**: all twenty decisions (§13) as recommended. Phase 1 (§11) is next.
 Based on main at 1.69.1. Source studied: the RAMA FC competency platform (a separate private system, ASP.NET + SQL
 Server + Dify). This document describes what that system does in Yoda's own words; it copies none of its code, SQL,
 prompts, data, names or deployment details, and none of its organisation's catalogue content goes into this
@@ -37,8 +37,7 @@ Mockup: [staff-competency.html](mockups/staff-competency.html) (สมรรถ�
    (3) แผนหัวหน้า ความคาดหวัง และ IDP + นำเข้าข้อมูลเดิม (4) แฟ้มผลงานและ AI อ่านเอกสาร (5) การประเมินรายปี
    การสอบ ประกาศผล การรับรอง และรายงาน
 
-**สิ่งที่ต้องให้เจ้าของตัดสินใจ:** 20 ข้อใน §13 แต่ละข้อมีคำแนะนำ ข้อสำคัญที่สุดคือ D1 (ขอบเขต), D4 (แยกสิทธิ์
-ผู้ดูแลบุคลากร), D7 (โมเดล AI สำหรับข้อมูลบุคลากร), D10 (กติกาการรับรองเป็นค่าตั้งได้) และ D17 (ระยะเก็บข้อมูล)
+**การตัดสินใจของเจ้าของ:** อนุมัติทั้ง 20 ข้อใน §13 ตามคำแนะนำ เมื่อ 11 ธ.ค. 2569 เริ่มทำระยะที่ 1 (ทะเบียนบุคลากร)
 
 ## 1. Summary
 
@@ -423,25 +422,27 @@ rules (rubric scoring bands, exam weights, policy dates) need the owner's confir
 
 ## 13. Decisions for the owner
 
-| # | Decision | Options | Recommendation |
-| --- | --- | --- | --- |
-| D1 | Scope | (a) everything in §5 over five phases; (b) stop after phase 3 (planning and IDP), keep assessment in RAMA FC; (c) staff directory only | **(a)**, phase by phase; review after phase 3 before committing to 4 and 5. |
-| D2 | Where it lives | (a) a module inside Yoda core, off by default, a department switch; (b) a separate app sharing Keycloak | **(a)**: reuses files, AI gateway, calendar, notifications and audit; one install to run. |
-| D3 | Who is in scope | (a) the staff group only; (b) every signed-in person | **(a)**: the FC process is for IT staff; requesters never see it. |
-| D4 | HR admin vs Yoda admin | (a) separate `hr_admin` grant, Yoda admin sees no HR data by default; (b) Yoda admins are HR admins | **(a)**: least privilege under PDPA; the first HR admin is granted by a Yoda admin, and that grant is audited. |
-| D5 | Source of reporting lines | (a) kept in Yoda by HR admin (dated, CSV import); (b) read from the directory's manager attribute | **(a)** now; a directory import as a suggestion later, since directory manager data is often stale. |
-| D6 | Linking accounts to staff records | (a) `employee_id` attribute from the directory (Keycloak LDAP federation) as a token claim, HR admin links by hand when missing; (b) match by username or email | **(a)**: names and emails are display data, not identity; never guess. |
-| D7 | Which model may read HR data | (a) a separate HR model setting, default "self-hosted only"; (b) the department's normal draft model | **(a)**: an on-premise or government-cloud model keeps personal documents in-house; choosing a cloud model is an explicit admin act. |
-| D8 | Personal identifiers to AI | (a) never: no names, employee IDs, units or other people; (b) allow names for nicer IDP text | **(a)**: the IDP reads fine without a name. |
-| D9 | Dify | (a) drop it, use Yoda's AI gateway; (b) keep Dify workflows behind an adapter | **(a)**: one cost log, one budget, one set of AI rules. |
-| D10 | Certification rules | (a) a versioned, configurable policy per cycle (RAMA FC's 5 Dec 2026 rules entered as data); (b) hard-coded | **(a)**: the rules have changed twice already. |
-| D11 | Catalogue content (FCs, tracks, rubric, skills) | (a) imported per organisation as data, nothing in the public repo; (b) ship RAMA FC's catalogue as a default | **(a)**: the repo is public and the catalogue belongs to the organisation. |
-| D12 | AI quality stars and AI scores | (a) none in v1: AI suggests links and flags; scores by rules and people; (b) add the trial star matrix | **(a)**: the star idea was never confirmed as policy. |
-| D13 | Exams | (a) groups, sessions, score entry and publication only; (b) also online exam taking | **(a)**: exam delivery is a product of its own. |
-| D14 | Compensation report | (a) eligible people, reason and level, no amounts; (b) include amounts | **(a)**: no rates exist in the source and money data raises the PDPA bar. |
-| D15 | Timesheet and HR | (a) the module never reads timesheets, line supervisors do not see them; (b) supervisors see their team's hours | **(a)**: keeps the timesheet's promise (never ranked, never compared). |
-| D16 | `people.skills` tags | (a) keep tags; later, an opt-in "suggest my approved skills as tags"; (b) replace tags with registry skills and levels | **(a)**: competency results must not leak into assignment by default. |
-| D17 | Retention | (a) evidence files and free text: while employed + 2 fiscal years; certifications, results and audit: 10 years; configurable; (b) keep forever | **(a)**, to be checked with the organisation's DPO. |
-| D18 | Enrolment of new staff | (a) HR admin enrols from a list of signed-in, unlinked staff (no self-service request form); (b) port RAMA FC's request-and-approve form | **(a)**: the Keycloak staff group already gates who arrives; a form adds little. |
-| D19 | Cut-over | (a) import at the end of phase 3, after a planning window closes; RAMA FC read-only for one cycle, then archived; (b) run both in parallel for a full cycle | **(a)**: double entry across two systems causes drift. |
-| D20 | Name in the menu | (a) บุคลากรและสมรรถนะ / Staff & competency; (b) FC; (c) HR | **(a)**: says what it is without an acronym. |
+The owner approved every decision as recommended on 2026-12-11.
+
+| # | Decision | Options | Recommendation | Owner |
+| --- | --- | --- | --- | --- |
+| D1 | Scope | (a) everything in §5 over five phases; (b) stop after phase 3 (planning and IDP), keep assessment in RAMA FC; (c) staff directory only | **(a)**, phase by phase; review after phase 3 before committing to 4 and 5. | Approved 2026-12-11 |
+| D2 | Where it lives | (a) a module inside Yoda core, off by default, a department switch; (b) a separate app sharing Keycloak | **(a)**: reuses files, AI gateway, calendar, notifications and audit; one install to run. | Approved 2026-12-11 |
+| D3 | Who is in scope | (a) the staff group only; (b) every signed-in person | **(a)**: the FC process is for IT staff; requesters never see it. | Approved 2026-12-11 |
+| D4 | HR admin vs Yoda admin | (a) separate `hr_admin` grant, Yoda admin sees no HR data by default; (b) Yoda admins are HR admins | **(a)**: least privilege under PDPA; the first HR admin is granted by a Yoda admin, and that grant is audited. | Approved 2026-12-11 |
+| D5 | Source of reporting lines | (a) kept in Yoda by HR admin (dated, CSV import); (b) read from the directory's manager attribute | **(a)** now; a directory import as a suggestion later, since directory manager data is often stale. | Approved 2026-12-11 |
+| D6 | Linking accounts to staff records | (a) `employee_id` attribute from the directory (Keycloak LDAP federation) as a token claim, HR admin links by hand when missing; (b) match by username or email | **(a)**: names and emails are display data, not identity; never guess. | Approved 2026-12-11 |
+| D7 | Which model may read HR data | (a) a separate HR model setting, default "self-hosted only"; (b) the department's normal draft model | **(a)**: an on-premise or government-cloud model keeps personal documents in-house; choosing a cloud model is an explicit admin act. | Approved 2026-12-11 |
+| D8 | Personal identifiers to AI | (a) never: no names, employee IDs, units or other people; (b) allow names for nicer IDP text | **(a)**: the IDP reads fine without a name. | Approved 2026-12-11 |
+| D9 | Dify | (a) drop it, use Yoda's AI gateway; (b) keep Dify workflows behind an adapter | **(a)**: one cost log, one budget, one set of AI rules. | Approved 2026-12-11 |
+| D10 | Certification rules | (a) a versioned, configurable policy per cycle (RAMA FC's 5 Dec 2026 rules entered as data); (b) hard-coded | **(a)**: the rules have changed twice already. | Approved 2026-12-11 |
+| D11 | Catalogue content (FCs, tracks, rubric, skills) | (a) imported per organisation as data, nothing in the public repo; (b) ship RAMA FC's catalogue as a default | **(a)**: the repo is public and the catalogue belongs to the organisation. | Approved 2026-12-11 |
+| D12 | AI quality stars and AI scores | (a) none in v1: AI suggests links and flags; scores by rules and people; (b) add the trial star matrix | **(a)**: the star idea was never confirmed as policy. | Approved 2026-12-11 |
+| D13 | Exams | (a) groups, sessions, score entry and publication only; (b) also online exam taking | **(a)**: exam delivery is a product of its own. | Approved 2026-12-11 |
+| D14 | Compensation report | (a) eligible people, reason and level, no amounts; (b) include amounts | **(a)**: no rates exist in the source and money data raises the PDPA bar. | Approved 2026-12-11 |
+| D15 | Timesheet and HR | (a) the module never reads timesheets, line supervisors do not see them; (b) supervisors see their team's hours | **(a)**: keeps the timesheet's promise (never ranked, never compared). | Approved 2026-12-11 |
+| D16 | `people.skills` tags | (a) keep tags; later, an opt-in "suggest my approved skills as tags"; (b) replace tags with registry skills and levels | **(a)**: competency results must not leak into assignment by default. | Approved 2026-12-11 |
+| D17 | Retention | (a) evidence files and free text: while employed + 2 fiscal years; certifications, results and audit: 10 years; configurable; (b) keep forever | **(a)**, to be checked with the organisation's DPO. | Approved 2026-12-11 |
+| D18 | Enrolment of new staff | (a) HR admin enrols from a list of signed-in, unlinked staff (no self-service request form); (b) port RAMA FC's request-and-approve form | **(a)**: the Keycloak staff group already gates who arrives; a form adds little. | Approved 2026-12-11 |
+| D19 | Cut-over | (a) import at the end of phase 3, after a planning window closes; RAMA FC read-only for one cycle, then archived; (b) run both in parallel for a full cycle | **(a)**: double entry across two systems causes drift. | Approved 2026-12-11 |
+| D20 | Name in the menu | (a) บุคลากรและสมรรถนะ / Staff & competency; (b) FC; (c) HR | **(a)**: says what it is without an acronym. | Approved 2026-12-11 |
