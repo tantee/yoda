@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { AwayKind, AwayPart, Recurrence, SeriesScope } from './calendar-planning.js'
+import { PersonalVisibility } from './personal-calendar.js'
 import { IsoDate } from './work.js'
 
 /**
@@ -134,6 +135,8 @@ export const MeetingConflictQuery = z.object({
   endsAt: z.string().datetime({ offset: true }),
   /** The meeting being edited (not a conflict with itself). */
   excludeId: uuid.optional(),
+  /** The personal entry being edited (1.71.0): not a conflict with itself. */
+  excludeEntryId: uuid.optional(),
 })
 export type MeetingConflictQuery = z.infer<typeof MeetingConflictQuery>
 
@@ -149,6 +152,12 @@ export const MeetingConflict = z.object({
   response: MeetingResponse.nullable(),
   /** Away then (1.69.0): no meeting, shown as "ไม่อยู่". */
   away: z.boolean().default(false),
+  /**
+   * A personal entry then (1.71.0): `title` only for the owner, or when the owner made it visible; otherwise "ไม่ว่าง".
+   * `entryId` only for the owner.
+   */
+  personal: z.boolean().default(false),
+  entryId: uuid.nullable().default(null),
 })
 export type MeetingConflict = z.infer<typeof MeetingConflict>
 
@@ -158,7 +167,7 @@ export type MeetingPrefs = z.infer<typeof MeetingPrefs>
 
 // --- Calendar ---------------------------------------------------------------------------------------------------
 
-export const CalendarEventKind = z.enum(['meeting', 'due', 'train_departure', 'train_cutoff', 'release', 'action', 'away', 'holiday'])
+export const CalendarEventKind = z.enum(['meeting', 'due', 'train_departure', 'train_cutoff', 'release', 'action', 'away', 'holiday', 'personal'])
 export type CalendarEventKind = z.infer<typeof CalendarEventKind>
 
 /** Longest range one calendar request covers (a month view with its edge weeks fits). */
@@ -207,6 +216,22 @@ export const CalendarEvent = z.object({
   away: z.object({ personId: uuid, part: AwayPart, kind: AwayKind.nullable() }).nullable().default(null),
   /** A public holiday's English name (`title` is the Thai one). */
   titleEn: z.string().nullable().default(null),
+  /**
+   * นัดหมายส่วนตัว (1.71.0): one occurrence of the caller's own entry (only ever on their own calendar). `occurrence`
+   * is its date when the entry repeats.
+   */
+  personal: z
+    .object({
+      entryId: uuid,
+      occurrence: IsoDate.nullable(),
+      repeating: z.boolean(),
+      location: z.string(),
+      onlineUrl: z.string().nullable(),
+      visibility: PersonalVisibility,
+      busy: z.boolean(),
+    })
+    .nullable()
+    .default(null),
 })
 export type CalendarEvent = z.infer<typeof CalendarEvent>
 

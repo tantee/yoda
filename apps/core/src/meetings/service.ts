@@ -22,6 +22,7 @@ import { isPmOrAdmin } from '../work/engine.js'
 import { canSeeProject } from '../work/queries.js'
 import { awayIntervals } from './freetime.js'
 import { buildIcs, type IcsMethod } from './ics.js'
+import { personalBusy } from './personal.js'
 import { awayBetween, officeHours } from './planning.js'
 import { bangkokParts } from './recurrence.js'
 import { cancelFollowing, createSeries, laterInSeries, plannedStart, updateFollowing } from './series.js'
@@ -525,6 +526,8 @@ export async function meetingConflicts(db: Conn, me: Me, q: MeetingConflictQuery
       // Someone's answer only on a meeting the caller sees.
       response: visible ? (r.response as MeetingResponse) : null,
       away: false,
+      personal: false,
+      entryId: null,
     })
   }
   // Away then (1.69.0): "ไม่อยู่" only, never the kind or the note.
@@ -535,7 +538,28 @@ export async function meetingConflicts(db: Conn, me: Me, q: MeetingConflictQuery
     for (const a of away) {
       const hit = awayIntervals(a, hours).find((i) => i.start < end.getTime() && i.end > start.getTime())
       if (!hit) continue
-      out.push({ personId: a.personId, name: names.get(a.personId) ?? '', agendaId: null, title: null, meetingAt: new Date(hit.start).toISOString(), endsAt: new Date(hit.end).toISOString(), response: null, away: true })
+      out.push({ personId: a.personId, name: names.get(a.personId) ?? '', agendaId: null, title: null, meetingAt: new Date(hit.start).toISOString(), endsAt: new Date(hit.end).toISOString(), response: null, away: true, personal: false, entryId: null })
+    }
+  }
+  // Personal entries (1.71.0): busy ones only. The owner sees their own title; others see "ไม่ว่าง", or the title when
+  // the owner made the entry visible. Admins get nothing more.
+  const entries = await personalBusy(db, ids, start, end, q.excludeEntryId)
+  if (entries.length) {
+    const names = new Map((await db.select({ id: people.id, name: people.displayName }).from(people).where(inArray(people.id, [...new Set(entries.map((e) => e.row.personId))]))).map((p) => [p.id, p.name]))
+    for (const e of entries) {
+      const own = e.row.personId === me.id
+      out.push({
+        personId: e.row.personId,
+        name: names.get(e.row.personId) ?? '',
+        agendaId: null,
+        title: own || e.row.visibility === 'visible' ? e.row.title : null,
+        meetingAt: e.start.toISOString(),
+        endsAt: e.end.toISOString(),
+        response: null,
+        away: false,
+        personal: true,
+        entryId: own ? e.row.id : null,
+      })
     }
   }
   return out

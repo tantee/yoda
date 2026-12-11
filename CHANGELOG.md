@@ -4,6 +4,54 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.71.0 — 2026-12-11
+
+**Personal calendar (นัดหมายส่วนตัว), with the AI chat as your assistant.** Migration `0084_personal_calendar` adds:
+
+- the `personal_entries` and `personal_entry_log` tables;
+- `calendar_feeds.include_personal`;
+- the `personal` notification kind.
+
+Runners: no update needed.
+
+- **Entries.** Each entry has a title, a start and end (or all day, over one or more days), and optionally:
+  - a place or an https link;
+  - notes;
+  - a repeat: daily, weekly on chosen days, or monthly on the same date, every 1–12, until a date or up to 366 times;
+  - up to three reminders, from 5 minutes to 1 day before.
+
+  A repeat expands when the calendar is read and is never stored ahead. Changing or deleting one occurrence asks
+  *this day only*, *this and later ones* or *every time*. A this-day change becomes its own entry, linked to the
+  series.
+- **Privacy.** An entry belongs to its owner only: every endpoint is `/me/...`, and anyone else's entry is a 404,
+  admins included. Others, in free/busy and in the meeting conflict warning, see only *Busy*, unless the owner marks
+  the entry visible, which shows its title there. All-day entries are not busy unless marked so.
+- **Calendar.** Personal entries appear beside meetings in their own colour (dark blue; away days move to grey). A
+  legend names each group (meetings, personal, work, releases, away) and filters what shows, remembered per browser.
+  **Personal entry** and a click on a day add an entry; clicking an entry opens it to edit, delete or read its history.
+- **Meetings.** *Find a time* and the meeting conflict check count busy personal entries.
+- **Reminders** go through the existing notifications: in-app always, plus LINE and Telegram by default, configurable
+  per person. All-day entries are reminded from 08:00. The meeting reminder job sends them.
+- **The AI assistant (own chat only).**
+  - New tools: `resolve_when` turns Thai or English dates and times into exact Bangkok times, in code. `my_free_time`
+    finds free stretches per day. `propose_personal_entry`, `propose_personal_change` and `propose_personal_cancel`
+    prepare a change.
+  - `my_calendar` now includes your entries.
+  - The assistant asks one question at a time: an ambiguous "สองโมง", or which of two entries.
+  - Each change is a confirm-first card, at most three per reply. Nothing changes until **Confirm**; *Edit first*
+    opens the entry form, and a card applies once.
+  - On LINE and Telegram the card is a quick-reply confirm.
+  - Entries go to the AI only in the owner's own conversation, and never into project knowledge or project chats.
+- **Audit and export.** Every create, change and delete is logged with what changed, the scope, and whether it came
+  from the web or the chat. Only the owner sees the log, under *History* in the entry dialog. A *My calendar* feed can
+  include personal entries (`includePersonal`, off by default; existing feeds unchanged). The feed stays per user,
+  secret and revocable.
+- **API:** `GET/POST /me/calendar-entries`, `GET/PATCH/DELETE /me/calendar-entries/:id` (`scope`, `occurrence`),
+  `GET /me/calendar-entries/log`, `POST /messages/:id/personal-entry`. `POST /meetings/conflicts` takes
+  `excludeEntryId`.
+- Guides: [staff](docs/guides/staff.md#personal-entries-and-the-assistant-171) and
+  [staff (ไทย)](docs/guides/staff.th.md).
+
 ## 1.70.0 — 2026-12-11
 
 **Work across repositories for work already under way.** The 1.67.0 planning only ran at design approval, so an item

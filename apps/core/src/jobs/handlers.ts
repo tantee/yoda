@@ -44,6 +44,7 @@ import { summarizeImport } from '../imports/service.js'
 import { captureKnowledge } from '../knowledge/capture.js'
 import { coordinatorDigest, coordinatorSweep, coordinatorTick } from '../coordinator/service.js'
 import { meetingReminders } from '../meetings/reminders.js'
+import { personalReminders } from '../meetings/personal-reminders.js'
 import { topUpSeries } from '../meetings/series.js'
 import { timesheetReminders } from '../timesheet/reminders.js'
 
@@ -86,7 +87,7 @@ export async function registerJobHandlers(deps: Pick<AppDeps, 'db' | 'ai' | 'bus
     if (n) console.info(`timesheet-reminders: ${n} reminder(s) due`)
   })
   await deps.jobs.work('meeting-reminders', async () => {
-    const n = await meetingReminders(deps)
+    const n = (await meetingReminders(deps)) + (await personalReminders(deps))
     if (n) console.info(`meeting-reminders: ${n} notification(s)`)
   })
   await deps.jobs.work('meeting-series', async () => {

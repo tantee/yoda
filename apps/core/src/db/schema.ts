@@ -164,6 +164,11 @@ import {
   AwayKind,
   AwayPart,
   CalendarFeedScope,
+  type PersonalRepeat,
+  PersonalVisibility,
+  PersonalSource,
+  PersonalLogAction,
+  PersonalScope,
 } from '@yoda/shared'
 
 const list = (values: readonly string[]) => sql.raw(values.map((v) => `'${v}'`).join(', '))
@@ -1756,6 +1761,8 @@ export const calendarFeeds = pgTable(
     projectId: uuid('project_id').references(() => projects.id, { onDelete: 'cascade' }),
     tokenHash: text('token_hash').notNull(),
     busyOnly: boolean('busy_only').notNull().default(false),
+    /** A `me` feed with the person's own personal entries (1.71.0). Off for feeds made before. */
+    includePersonal: boolean('include_personal').notNull().default(false),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     lastUsedAt: timestamp('last_used_at', { withTimezone: true }),
   },
@@ -1764,6 +1771,81 @@ export const calendarFeeds = pgTable(
     index('calendar_feeds_person_idx').on(t.personId),
     check('calendar_feeds_scope_check', sql`${t.scope} in (${list(CalendarFeedScope.options)})`),
     check('calendar_feeds_project_scope', sql`(${t.scope} = 'project') = (${t.projectId} is not null)`),
+  ],
+)
+
+/**
+ * นัดหมายส่วนตัว (1.71.0): a person's own calendar entries. Private to the owner (admins included): others meet them only
+ * as busy time, with the title when the owner made the entry visible. All-day entries run from Bangkok midnight to
+ * midnight after the last day. A repeat is expanded on read (nothing materialised); `skipped` holds the dates removed
+ * from it. `series_parent_id` links an occurrence changed on its own to the entry it came from.
+ */
+export const personalEntries = pgTable(
+  'personal_entries',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    personId: uuid('person_id')
+      .notNull()
+      .references(() => people.id, { onDelete: 'cascade' }),
+    title: text('title').notNull(),
+    allDay: boolean('all_day').notNull().default(false),
+    startsAt: timestamp('starts_at', { withTimezone: true }).notNull(),
+    endsAt: timestamp('ends_at', { withTimezone: true }).notNull(),
+    location: text('location').notNull().default(''),
+    onlineUrl: text('online_url'),
+    notes: text('notes').notNull().default(''),
+    visibility: text('visibility').notNull().default('private'),
+    busy: boolean('busy').notNull().default(true),
+    reminderMinutes: integer('reminder_minutes')
+      .array()
+      .notNull()
+      .default(sql`'{}'::int[]`),
+    repeat: jsonb('repeat').$type<PersonalRepeat>(),
+    /** The repeat's last date (its own `until`, or the date its `count` ends on); null: never ends or no repeat. */
+    repeatUntil: date('repeat_until', { mode: 'string' }),
+    skipped: date('skipped', { mode: 'string' })
+      .array()
+      .notNull()
+      .default(sql`'{}'::date[]`),
+    seriesParentId: uuid('series_parent_id').references((): AnyPgColumn => personalEntries.id, { onDelete: 'set null' }),
+    source: text('source').notNull().default('web'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('personal_entries_times', sql`${t.endsAt} > ${t.startsAt}`),
+    check('personal_entries_visibility_check', sql`${t.visibility} in (${list(PersonalVisibility.options)})`),
+    check('personal_entries_source_check', sql`${t.source} in (${list(PersonalSource.options)})`),
+    index('personal_entries_person_idx').on(t.personId, t.startsAt),
+  ],
+)
+
+/**
+ * The owner's history of their personal entries (1.71.0): what was created, changed or deleted, when and from where.
+ * Only the owner reads it; it goes with the person.
+ */
+export const personalEntryLog = pgTable(
+  'personal_entry_log',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    personId: uuid('person_id')
+      .notNull()
+      .references(() => people.id, { onDelete: 'cascade' }),
+    /** No foreign key: the history outlives a deleted entry. */
+    entryId: uuid('entry_id').notNull(),
+    action: text('action').notNull(),
+    scope: text('scope'),
+    occurrence: date('occurrence', { mode: 'string' }),
+    via: text('via').notNull(),
+    title: text('title').notNull(),
+    changes: jsonb('changes').$type<Record<string, { from: unknown; to: unknown }>>().notNull().default({}),
+    at: timestamp('at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('personal_entry_log_action_check', sql`${t.action} in (${list(PersonalLogAction.options)})`),
+    check('personal_entry_log_scope_check', sql`${t.scope} is null or ${t.scope} in (${list(PersonalScope.options)})`),
+    check('personal_entry_log_via_check', sql`${t.via} in (${list(PersonalSource.options)})`),
+    index('personal_entry_log_person_idx').on(t.personId, t.at),
   ],
 )
 

@@ -16,6 +16,8 @@ export type NotificationPrefs = z.infer<typeof NotificationPrefs>
 
 /** Role defaults: staff get email for assignments, pending proposals, discussions and security alerts (break-glass use); requesters for their requests. */
 export function defaultChannels(kind: NotificationKind, isStaff: boolean): ChannelName[] {
+  // นัดหมายส่วนตัว (1.71.0): a reminder of one's own appointment goes to the chat apps the person linked.
+  if (kind === 'personal') return isStaff ? ['line', 'telegram'] : []
   const kinds: readonly NotificationKind[] = isStaff ? ['task_assigned', 'proposal_pending', 'discussion', 'security_alert', 'infra_alert', 'coordinator', 'meeting'] : ['request_update']
   return kinds.includes(kind) ? ['email'] : []
 }

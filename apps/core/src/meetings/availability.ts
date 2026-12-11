@@ -4,6 +4,7 @@ import { forbidden, HttpError } from '../auth/plugin.js'
 import type { Db, Tx } from '../db/client.js'
 import { agendas, meetingAttendees, people } from '../db/schema.js'
 import { awayIntervals, findFreeSlots, type Interval } from './freetime.js'
+import { personalOccurrences } from './personal.js'
 import { awayBetween, holidaySet, officeHours } from './planning.js'
 import { bangkokInstant, plusDays } from './recurrence.js'
 import { staffAmong } from './service.js'
@@ -12,7 +13,8 @@ type Conn = Db | Tx
 
 /**
  * Busy time per person over a range (§4.5): meetings not cancelled that they accepted or have not answered (a
- * declined one is free), and their away periods. Times only: nothing of what the meetings are.
+ * declined one is free), their away periods and (1.71.0) their personal entries that count as busy. Times only:
+ * nothing of what the meetings or entries are.
  */
 export async function busyTimes(db: Conn, personIds: readonly string[], from: string, to: string, excludeId?: string): Promise<Map<string, Interval[]>> {
   const out = new Map<string, Interval[]>()
@@ -39,6 +41,8 @@ export async function busyTimes(db: Conn, personIds: readonly string[], from: st
   for (const r of rows) push(r.personId, { start: r.at.getTime(), end: r.ends.getTime() })
   const hours = await officeHours(db)
   for (const a of await awayBetween(db, personIds, from, to)) for (const i of awayIntervals(a, hours)) push(a.personId, i)
+  // นัดหมายส่วนตัว (1.71.0): entries that count as busy, as times only.
+  for (const o of await personalOccurrences(db, personIds, from, to, { busyOnly: true })) push(o.row.personId, { start: o.start.getTime(), end: o.end.getTime() })
   return out
 }
 

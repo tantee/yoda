@@ -192,7 +192,10 @@ export const CalendarFeedCreate = z
     projectId: uuid.optional(),
     /** Titles shown as "ไม่ว่าง" only. */
     busyOnly: z.boolean().default(false),
+    /** A `me` feed (1.71.0): the person's own personal entries too (titles and times, never notes or places). */
+    includePersonal: z.boolean().default(false),
   })
+  .refine((f) => f.scope === 'me' || !f.includePersonal, { message: 'personal entries in a me feed only', path: ['includePersonal'] })
   .refine((f) => (f.scope === 'project') === !!f.projectId, { message: 'projectId with project scope only', path: ['projectId'] })
 export type CalendarFeedCreate = z.infer<typeof CalendarFeedCreate>
 
@@ -204,6 +207,7 @@ export const CalendarFeed = z.object({
   projectId: uuid.nullable(),
   projectName: z.string().nullable(),
   busyOnly: z.boolean(),
+  includePersonal: z.boolean().default(false),
   createdAt: z.string(),
   lastUsedAt: z.string().nullable(),
 })

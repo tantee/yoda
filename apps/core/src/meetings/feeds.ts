@@ -15,7 +15,8 @@ import { plusDays } from './recurrence.js'
  * the token's SHA-256 is stored. Every fetch checks again that the person is still on staff and, for a project feed,
  * still a member; private meetings appear only to the people in them, declined and cancelled ones not at all.
  * Busy-only feeds say "ไม่ว่าง" instead of titles. The feed carries titles, times and a link, never descriptions,
- * places or minutes.
+ * places or minutes. A `me` feed made with `includePersonal` (1.71.0) adds the person's own personal entries (title
+ * and time only, never notes or places).
  */
 
 type Conn = Db | Tx
@@ -44,6 +45,7 @@ async function toFeeds(db: Conn, rows: FeedRow[]): Promise<CalendarFeed[]> {
     projectId: r.projectId,
     projectName: r.projectId ? (names.get(r.projectId) ?? null) : null,
     busyOnly: r.busyOnly,
+    includePersonal: r.includePersonal,
     createdAt: r.createdAt.toISOString(),
     lastUsedAt: r.lastUsedAt?.toISOString() ?? null,
   }))
@@ -69,7 +71,7 @@ export async function createFeed(db: Conn, me: Me, input: CalendarFeedCreate, po
   const token = randomBytes(32).toString('base64url')
   const [row] = await db
     .insert(calendarFeeds)
-    .values({ personId: me.id, scope: input.scope, projectId: input.scope === 'project' ? input.projectId! : null, tokenHash: feedTokenHash(token), busyOnly: input.busyOnly })
+    .values({ personId: me.id, scope: input.scope, projectId: input.scope === 'project' ? input.projectId! : null, tokenHash: feedTokenHash(token), busyOnly: input.busyOnly, includePersonal: input.scope === 'me' && input.includePersonal })
     .returning()
   const path = `/api/cal/${token}.ics`
   return { feed: (await toFeeds(db, [row!]))[0]!, url: portalUrl ? `${portalUrl.replace(/\/+$/, '')}${path}` : path }
@@ -106,7 +108,8 @@ export function feedEvent(e: CalendarEvent, busyOnly: boolean, portalUrl: string
   } else {
     const start = new Date(e.start)
     const end = e.end ? new Date(e.end) : new Date(start.getTime() + 15 * 60_000)
-    lines.push(`DTSTART;TZID=Asia/Bangkok:${bangkokStamp(start)}`, `DTEND;TZID=Asia/Bangkok:${bangkokStamp(end)}`, `TRANSP:${e.kind === 'meeting' ? 'OPAQUE' : 'TRANSPARENT'}`)
+    const opaque = e.kind === 'meeting' || (e.kind === 'personal' && e.busy)
+    lines.push(`DTSTART;TZID=Asia/Bangkok:${bangkokStamp(start)}`, `DTEND;TZID=Asia/Bangkok:${bangkokStamp(end)}`, `TRANSP:${opaque ? 'OPAQUE' : 'TRANSPARENT'}`)
   }
   lines.push(`SUMMARY:${escapeText(title)}`)
   if (!busyOnly && e.link && portalUrl) lines.push(`URL:${portalUrl.replace(/\/+$/, '')}${e.link}`)
@@ -137,7 +140,8 @@ export async function feedCalendar(db: Db, token: string, portalUrl: string | nu
     db,
     me,
     { from: plusDays(day, -FEED_DAYS_BACK), to: plusDays(day, FEED_DAYS_AHEAD), scope: feed.scope as 'me' | 'project', projectId: feed.projectId ?? undefined },
-    { maxDays: FEED_DAYS_BACK + FEED_DAYS_AHEAD + 1 },
+    // Personal entries (1.71.0) only in the owner's own feed that asked for them.
+    { maxDays: FEED_DAYS_BACK + FEED_DAYS_AHEAD + 1, personal: feed.scope === 'me' && feed.includePersonal },
   )
   const kept = events.filter((e) => e.kind !== 'meeting' || (e.state !== 'cancelled' && e.response !== 'declined'))
   if (!feed.lastUsedAt || now.getTime() - feed.lastUsedAt.getTime() > 3_600_000) {

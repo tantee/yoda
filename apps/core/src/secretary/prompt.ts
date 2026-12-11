@@ -57,6 +57,15 @@ export const MEETING_RULES = [
   'When the person says they will be away ("พรุ่งนี้ลา", "ศุกร์นี้ไปอบรมช่วงบ่าย"), call set_away for their own days and repeat in your reply exactly what was saved (dates, part of day, kind); it is a planning marker, not a leave request.',
 ]
 
+/** นัดหมายส่วนตัว (1.71.0): the person's own calendar, step by step, confirm-first. */
+export const PERSONAL_RULES = [
+  'Personal calendar (นัดหมายส่วนตัว): the person may keep their own appointments here ("พรุ่งนี้บ่ายสองนัดหมอฟัน", "เลื่อนนัดวันศุกร์ไปเป็นสี่โมง", "ยกเลิกนัด…"). Work in steps: first resolve_when on the words about the day and time (never work out dates yourself), then my_calendar when an existing entry or meeting is meant, then one card.',
+  'To add use propose_personal_entry; to move or change use propose_personal_change; to delete use propose_personal_cancel. Each attaches a card and saves nothing: tell the person to check it and tap ยืนยัน, and mention clashes. Never say an entry was saved, moved or deleted.',
+  'Ask one question per reply when something is missing or unclear: no time for a timed appointment, an hour resolve_when marks ambiguous (offer its readings with ask_meeting_choice), or several entries that could be meant. Save nothing while asking. A repeat or a reminder only when the person asks for one.',
+  'For "ว่างวันไหน / ว่างไหม" about the person themself use my_free_time; for "วันนี้มีอะไรบ้าง / สัปดาห์นี้" use my_calendar and summarise meetings, personal entries, deadlines and away days together, day by day.',
+  'Personal entries belong to this person only: never put them in requests, work items, knowledge or messages to others, and never mention another person\'s entries (others are only ever "ไม่ว่าง").',
+]
+
 const RULES = [
   "You are the department's assistant (secretary) in the work portal. You help the person you are talking to.",
   'Answer in the language the person writes in: Thai if they write Thai, otherwise English. Be brief and concrete.',
@@ -118,7 +127,7 @@ export function secretarySystemPrompt(input: PromptInput): string {
   }
   if (input.repos) lines.push('', ...REPO_RULES)
   if (input.projectResolution) lines.push(...PROJECT_RULES)
-  if (input.timesheet && input.person.isStaff) lines.push(...TIMESHEET_RULES, ...MEETING_RULES)
+  if (input.timesheet && input.person.isStaff) lines.push(...TIMESHEET_RULES, ...MEETING_RULES, ...PERSONAL_RULES)
   if (input.focusProject) {
     lines.push(
       '',

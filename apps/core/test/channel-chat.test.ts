@@ -13,7 +13,7 @@ import { postMessage } from '../src/chat/service.js'
 import { runWork } from '../src/work/context.js'
 import { splitText } from '../src/channel-chat/platform.js'
 import { markerText, plainText } from '../src/channel-chat/render.js'
-import { aiCalls, attachments, channelChatBatches, channelLinks, departmentSettings, intakeSessions, messages, notificationChannelSettings, projects as projectsTable, proposals, settingsAudit } from '../src/db/schema.js'
+import { aiCalls, attachments, channelChatBatches, channelLinks, personalEntries, departmentSettings, intakeSessions, messages, notificationChannelSettings, projects as projectsTable, proposals, settingsAudit } from '../src/db/schema.js'
 import { InlineJobQueue } from '../src/jobs/queue.js'
 import { LiveBus } from '../src/live/bus.js'
 import { turnStream } from './ai-mocks.js'
@@ -505,6 +505,29 @@ describe('chat from LINE / Telegram: role and scope', () => {
     await tgWebhook({ update_id: ++seq, callback_query: { id: 'cb-2', from: { id: 1 }, data: `yoda:p:${proposal!.id}:r`, message: { message_id: 1, chat: { id: 4242, type: 'private' } } } })
     await settle()
     expect((await db().select().from(proposals).where(eq(proposals.id, proposal!.id)))[0]!.state).toBe('accepted')
+  })
+
+  it('a personal calendar card (1.71.0) is text with a ยืนยัน postback; pressing it adds the entry to the person\'s own calendar, once', async () => {
+    await link(dev, 'line', LINE_USER)
+    const day = new Date(Date.now() + 9 * 86_400_000).toLocaleDateString('en-CA', { timeZone: 'Asia/Bangkok' })
+    play({ toolCalls: [{ name: 'propose_personal_entry', input: { title: 'หมอฟัน', date: day, start: '14:00', location: 'คลินิก' } }] }, { text: 'เตรียมนัดไว้แล้ว กดยืนยันได้เลย' })
+    await lineWebhook([lineText('นัดหมอฟันบ่ายสอง')])
+    await settle()
+    expect(await db().select().from(personalEntries)).toEqual([])
+    const last = line.sent.at(-1)!
+    expect(last.text).toContain('เพิ่มนัดหมาย (ยังไม่ได้บันทึก): หมอฟัน')
+    expect(last.text).toContain('ที่: คลินิก')
+    const reply = (await history(dev)).at(-1)!
+    expect(last.quickReplies).toEqual([{ label: 'ยืนยัน', data: `yoda:e:${reply.id}:0` }])
+    const postback = (id: string) => ({ type: 'postback', webhookEventId: id, timestamp: Date.now(), replyToken: `reply-${++seq}`, source: { type: 'user', userId: LINE_USER }, postback: { data: `yoda:e:${reply.id}:0` } })
+    await lineWebhook([postback('ev-personal')])
+    await settle()
+    expect(line.sent.at(-1)!.text).toContain('เพิ่มนัดหมายแล้ว')
+    await lineWebhook([postback('ev-personal-2')])
+    await settle()
+    const rows = await db().select().from(personalEntries)
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toMatchObject({ personId: dev.id, title: 'หมอฟัน', source: 'chat' })
   })
 
   it('a noAi project stays out of the AI from LINE as on the web', async () => {
