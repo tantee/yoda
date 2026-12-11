@@ -4,6 +4,17 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.69.1 — 2026-12-11
+
+**Checkbox lists keep the label beside the box.** No migration. Runners: no update needed.
+
+- **Project settings → ขั้นตอนงานของโครงการ:** each workflow's name, badges and description sit right next to its
+  checkbox, left-aligned, instead of at the card's far right edge. A click anywhere on the row switches the workflow on
+  or off.
+- **Agent result → Apply:** each action's icon and title sit next to its checkbox again.
+- A portal test checks that every checkbox in a row keeps its own width (Vuetify's checkbox grows to fill a row and
+  pushed the text after it to the end).
+
 ## 1.69.0 — 2026-12-10
 
 **Planning, phase 3 of the work log**, as decided in [the proposal](docs/design/worklog-calendar-proposal.md) (§4.5–§4.9):
