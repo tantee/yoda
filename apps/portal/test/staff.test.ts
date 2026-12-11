@@ -20,8 +20,8 @@ describe('staff menu and access', () => {
   it('every staff member gets ข้อมูลของฉัน; a supervisor also gets ทีมของฉัน', () => {
     const keys = (h: HrMe) => navGroupsFor(staff, hrNavOf(h)).find(g => g.key === 'nav.group.staff')!.items.map(i => i.key)
     const phase2 = ['nav.staff.skills', 'nav.staff.catalogue', 'nav.staff.cycles']
-    expect(keys(hrMe())).toEqual(['nav.staff.me', ...phase2])
-    expect(keys(hrMe({ isSupervisor: true }))).toEqual(['nav.staff.me', 'nav.staff.team', ...phase2])
+    expect(keys(hrMe())).toEqual(['nav.staff.me', 'nav.staff.competency', ...phase2])
+    expect(keys(hrMe({ isSupervisor: true }))).toEqual(['nav.staff.me', 'nav.staff.competency', 'nav.staff.team', ...phase2])
     // Not enrolled: the page shows the notice, and the phase 2 pages stay out of the menu.
     expect(keys(hrMe({ enrolled: false }))).toEqual(['nav.staff.me'])
   })

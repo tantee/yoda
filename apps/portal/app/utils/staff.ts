@@ -64,6 +64,20 @@ const HR_REASONS: Record<string, string> = {
   hr_ai_cloud_model: 'staff.skills.aiBlock.cloud_model',
   cancel_not_own: 'staff.err.cancelNotOwn',
   not_cancelled: 'staff.err.notCancelled',
+  // phase 3: team plans, expectations, IDPs, certifications
+  plan_incomplete: 'staff.err.planIncomplete',
+  plan_submitted: 'staff.err.planSubmitted',
+  plan_approved: 'staff.err.planApproved',
+  plan_not_submitted: 'staff.err.planNotSubmitted',
+  plan_not_approved: 'staff.err.planNotApproved',
+  no_team: 'staff.err.noTeam',
+  not_in_team: 'staff.err.notInTeam',
+  skill_not_approved: 'staff.err.skillNotApproved',
+  skill_not_linked: 'staff.err.skillNotLinked',
+  above_track_max: 'staff.err.aboveTrackMax',
+  no_supervisor: 'staff.err.noSupervisor',
+  already_verified: 'staff.err.alreadyVerified',
+  bad_dates: 'staff.err.badDates',
 }
 const HR_CODES: Record<string, string> = {
   version_conflict: 'staff.err.versionConflict',
