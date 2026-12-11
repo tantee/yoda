@@ -351,6 +351,7 @@ export async function importCutover(tx: Tx, me: Me, bundle: unknown, dryRun: boo
     const item = (action: AuditInput['action'], objectKind: string, objectId: string, staffId: string, after: Record<string, unknown>) =>
       items.push({ actorId: me.id, action, objectKind, objectId, ...about(staffId), reason: IMPORT_REASON, after: { ...after, runId } })
 
+    const byId = new Map(staff.map((x) => [x.id, x]))
     const certRows = await inChunks(certPlan, (part) =>
       w
         .insert(certifications)
@@ -370,6 +371,7 @@ export async function importCutover(tx: Tx, me: Me, bundle: unknown, dryRun: boo
             importRunId: runId,
             // The importer recorded it: verifying it needs someone else (M1).
             createdBy: me.id,
+            subjectPersonId: byId.get(c.staffId)?.personId ?? null,
           })),
         )
         .returning(),

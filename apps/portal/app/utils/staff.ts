@@ -78,6 +78,7 @@ const HR_REASONS: Record<string, string> = {
   no_supervisor: 'staff.err.noSupervisor',
   already_verified: 'staff.err.alreadyVerified',
   bad_dates: 'staff.err.badDates',
+  reason_too_short: 'staff.err.reasonTooShort',
 }
 const HR_CODES: Record<string, string> = {
   version_conflict: 'staff.err.versionConflict',
@@ -89,6 +90,7 @@ const HR_CODES: Record<string, string> = {
   import_refused: 'staff.err.importRefused',
   self_certification: 'staff.err.selfCertification',
   four_eyes: 'staff.err.fourEyes',
+  self_link: 'staff.err.selfLink',
 }
 
 export function hrErrorKey(e: unknown): string {

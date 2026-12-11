@@ -415,7 +415,7 @@ certification took effect counts as a major update for `renewOnMajorUpdate`; ste
 with the rollover of phase 5; the cut-over import is a generic `yoda-staff-bundle` JSON file (operations §8i, admin
 guide), imported certifications start unverified, and skill history, access requests and audit history stay in the
 archived former system. After the security review of 1.75.0: certifications are four-eyes (nobody records or verifies
-their own; the one who recorded or imported a certification does not verify it, except a department's only HR admin,
+their own; the one who recorded or imported a certification does not verify it, except a Yoda's only HR admin (no other in the last 30 days),
 with a reason and marked), and an imported approved plan passes the same completeness check as an approval.
 
 Each phase follows the release checklist (version bump, migration, CHANGELOG, operations notes) and lands as its own

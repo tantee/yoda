@@ -1142,8 +1142,11 @@ certification** records an exam result or a maintained level from a date; the en
 policy's validity for the level (fiscal years, October to September), unless continuing. A new or imported
 certification is *waiting for verification* and counts only once a directory admin presses **Verify**. Four eyes:
 nobody records or verifies a certification about themselves, and the admin who recorded or imported one does not
-verify it; another directory admin does. In a department with a single directory admin, that admin may verify their
-own entry with a reason, and the certification and the access history are marked. Certification facts never change:
+verify it; another directory admin does. Nor do you link or unlink your own staff record: another directory admin
+does. When the whole Yoda has a single directory admin (no other directory admin role active in the last 30 days),
+that admin may verify their
+own entry with a reason of at least 10 characters, and the certification (shown as *verified by who recorded it*)
+and the access history are marked. Certification facts never change:
 a correction is a new certification.
 
 **HR AI** (the IDP draft) follows the HR AI card of 1.74: off by default, self-hosted models only unless you chose

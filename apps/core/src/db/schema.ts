@@ -4580,7 +4580,7 @@ export const certifications = pgTable(
     verified: boolean('verified').notNull().default(false),
     verifiedBy: uuid('verified_by').references(() => people.id),
     verifiedAt: timestamp('verified_at', { withTimezone: true }),
-    /** Verified by the department's only HR admin about a certification they recorded or imported (with a reason). */
+    /** Verified by the only HR admin (none other in 30 days) who recorded or imported it, with a reason. */
     selfVerified: boolean('self_verified').notNull().default(false),
     policyId: uuid('policy_id').references(() => certPolicies.id),
     /** The result publication (phase 5) it came from. */
@@ -4588,7 +4588,12 @@ export const certifications = pgTable(
     reason: text('reason').notNull().default(''),
     sourceRef: text('source_ref').unique(),
     importRunId: uuid('import_run_id').references(() => hrImportRuns.id),
-    createdBy: uuid('created_by').references(() => people.id),
+    /** Who recorded or imported it: never the one who verifies it, except a lone HR admin (security review M1). */
+    createdBy: uuid('created_by')
+      .notNull()
+      .references(() => people.id),
+    /** The account the staff record was linked to when it was recorded: that person never verifies it (M1-bis). */
+    subjectPersonId: uuid('subject_person_id').references(() => people.id),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [

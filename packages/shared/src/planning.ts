@@ -122,6 +122,8 @@ export const Certification = z.object({
   basis: CertBasis,
   conditional: z.boolean(),
   verified: z.boolean(),
+  /** Verified by the HR admin who recorded it (an installation with a single HR admin, with a reason). */
+  selfVerified: z.boolean(),
   status: CertStatus,
   createdAt: z.string(),
 })

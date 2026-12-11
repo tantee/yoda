@@ -2232,8 +2232,12 @@ settings. Nothing is visible until the staff directory is on.
 - **Append-only tables.** Triggers refuse `UPDATE`, `DELETE` and `TRUNCATE` on `expectations` and `legacy_results`.
   On `certifications` the only change allowed is verifying an unverified row (`verified`, `verified_by`,
   `verified_at`, `self_verified`, once); the facts and `created_by` never change, and `DELETE` and `TRUNCATE` are
-  refused. Verifying is four-eyes: never about oneself, never by who recorded or imported the row (`created_by`),
-  except by a department's only HR admin with a reason (`self_verified`). As in section 8g, the triggers stop the application, not the database owner.
+  refused. Verifying is four-eyes: never about oneself (a record linked to the verifier now, when the certification
+  was recorded (`subject_person_id`), or at any time in hr_audit), never by who recorded or imported the row
+  (`created_by`). The one exception is an installation with a single HR admin, counted across the whole Yoda: no
+  other `hr_admin` grant active in the last 30 days, and a reason of at least 10 characters (`self_verified`). An HR
+  admin never links or unlinks their own staff record (403 `self_link`), and a revoked HR role is notified to its
+  holder too. As in section 8g, the triggers stop the application, not the database owner.
 - **Plans.** A supervisor writes only in the cycle's *supervisor planning* phase; directory admins act any time.
   The requirements come from the cycle's rubric version (choose an approved one for the cycle before the window
   opens: a cycle with none shows `no_rubric`). Submitting notifies the directory admins; approving, returning,

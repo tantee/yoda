@@ -1,5 +1,5 @@
 {
-  "id": "9b284445-405d-439c-93a6-766365706675",
+  "id": "9d3d0d5b-2054-4c60-b4a0-91f92c592f6a",
   "prevId": "318ce289-5997-42ac-a88a-fb1c81f6bebb",
   "version": "7",
   "dialect": "postgresql",
@@ -3505,6 +3505,12 @@
           "name": "created_by",
           "type": "uuid",
           "primaryKey": false,
+          "notNull": true
+        },
+        "subject_person_id": {
+          "name": "subject_person_id",
+          "type": "uuid",
+          "primaryKey": false,
           "notNull": false
         },
         "created_at": {
@@ -3610,6 +3616,19 @@
           "tableTo": "people",
           "columnsFrom": [
             "created_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "certifications_subject_person_id_people_id_fk": {
+          "name": "certifications_subject_person_id_people_id_fk",
+          "tableFrom": "certifications",
+          "tableTo": "people",
+          "columnsFrom": [
+            "subject_person_id"
           ],
           "columnsTo": [
             "id"

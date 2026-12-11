@@ -34,7 +34,10 @@ const { date } = useDateFormat()
           <td class="text-no-wrap">{{ date(c.effectiveFrom) }}</td>
           <td class="text-no-wrap">{{ c.expiresOn ? date(c.expiresOn) : t('staff.cert.noExpiry') }}</td>
           <td>{{ t(`staff.cert.basis.${c.basis}`) }}<template v-if="c.conditional"> · {{ t('staff.cert.conditional') }}</template></td>
-          <td><v-chip :color="CERT_STATUS_COLOR[c.status]" size="x-small" variant="tonal">{{ t(`staff.cert.status.${c.status}`) }}</v-chip></td>
+          <td>
+            <v-chip :color="CERT_STATUS_COLOR[c.status]" size="x-small" variant="tonal">{{ t(`staff.cert.status.${c.status}`) }}</v-chip>
+            <v-chip v-if="c.selfVerified" size="x-small" color="warning" variant="tonal" class="ms-1" data-testid="cert-self-verified">{{ t('staff.cert.selfVerified') }}</v-chip>
+          </td>
           <td v-if="canVerify" class="text-right">
             <v-btn v-if="!c.verified" size="small" variant="text" color="primary" :loading="busyId === c.id" data-testid="cert-verify" @click="emit('verify', c)">{{ t('staff.cert.verify') }}</v-btn>
           </td>

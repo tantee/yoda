@@ -25,7 +25,7 @@ the phase 2 catalogue. Migration `0088_staff_planning`. Runners: no update neede
 - **Certification status** is derived, never typed in: from the certifications and the policy (validity in fiscal
   years per level, renewal after a major rubric update). Directory admins record exam results and maintained
   levels; each starts unverified and counts once another directory admin verifies it (never about oneself; a
-  department's only directory admin may verify their own entry with a reason, marked). Certification facts never
+  Yoda's only directory admin, with no other in the last 30 days, may verify their own entry with a reason, marked). Certification facts never
   change (database triggers).
 - **แผนทีม for HR readers** (บุคลากร → แผนทีม): every supervisor's plan for a cycle and how far it got. Opening one is
   recorded in each member's access history.

@@ -1,8 +1,8 @@
 import type { CertBasis, CertPolicyRules, CertStatus, CertSummary, Certification, CertificationInput, LegacyResult, Me } from '@yoda/shared'
-import { and, asc, desc, eq, inArray, isNotNull, isNull } from 'drizzle-orm'
+import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, ne, or, sql } from 'drizzle-orm'
 import { HttpError, invalidState, notFound } from '../auth/plugin.js'
 import type { Db, Tx } from '../db/client.js'
-import { careerTracks, certPolicies, certifications, hrGrants, legacyResults, rubricVersions, staffProfiles } from '../db/schema.js'
+import { careerTracks, certPolicies, certifications, hrAudit, hrGrants, legacyResults, rubricVersions, staffProfiles } from '../db/schema.js'
 import { auditCommand, hashOf, priorReceipt } from './competency.js'
 import { audit, today } from './service.js'
 
@@ -115,6 +115,7 @@ export async function certificationsOf(db: Db | Tx, staffIds: string[], on = tod
       basis: c.basis as CertBasis,
       conditional: c.conditional,
       verified: c.verified,
+      selfVerified: c.selfVerified,
       status: certStatus(c, { on, renewOnMajorUpdate: !!rules?.renewOnMajorUpdate, majorUpdates: ctx.majorUpdates }),
       createdAt: c.createdAt.toISOString(),
     })
@@ -153,8 +154,8 @@ export async function createCertification(tx: Tx, me: Me, input: CertificationIn
   const [staff] = await tx.select().from(staffProfiles).where(eq(staffProfiles.id, input.staffId))
   const [track] = await tx.select().from(careerTracks).where(eq(careerTracks.id, input.trackId))
   if (!staff || !track) throw notFound()
-  // Nobody records their own certification (security review of 1.75.0, M1).
-  if (staff.personId === me.id) throw selfCertification()
+  // Nobody records their own certification (security review of 1.75.0, M1), nor one for a record once linked to them.
+  if (await aboutMe(tx, me, staff)) throw selfCertification()
   if (input.level > track.maxLevel) throw invalidState('above_track_max')
   const policy = await latestPolicy(tx)
   const expiresOn = input.expiresOn === undefined ? expiryFor(input.effectiveFrom, input.level, policy?.rules ?? null) : input.expiresOn
@@ -172,6 +173,7 @@ export async function createCertification(tx: Tx, me: Me, input: CertificationIn
       policyId: policy?.id ?? null,
       reason: input.reason,
       createdBy: me.id,
+      subjectPersonId: staff.personId,
     })
     .returning()
   const fields = { track: track.code, level: row!.level, effectiveFrom: row!.effectiveFrom, expiresOn: row!.expiresOn, basis: row!.basis, conditional: row!.conditional }
@@ -187,25 +189,56 @@ export async function createCertification(tx: Tx, me: Me, input: CertificationIn
 /** A certification about oneself: never recorded or verified by the person it is about (M1). */
 export const selfCertification = () => new HttpError(403, { error: 'self_certification' })
 
+/** The fewest characters of the reason a lone HR admin gives when verifying their own entry (L-a). */
+export const SELF_VERIFY_REASON_MIN = 10
+/** How long another HR admin's grant still counts after it is revoked, for the lone-admin exception (L-a). */
+const LONE_ADMIN_DAYS = 30
+
+/**
+ * Whether a staff record is, or ever was, the caller's (security re-check of 1.75.0, M1-bis): linked to them now, linked
+ * to them when the certification was recorded (`subjectPersonId`), or named with them in any access-history row about
+ * the record (every link, unlink, claim and change carries the account linked then). Unlinking one's own record does
+ * not make it someone else's.
+ */
+async function aboutMe(tx: Tx, me: Me, staff: { id: string; personId: string | null }, cert?: { subjectPersonId: string | null }): Promise<boolean> {
+  if (staff.personId === me.id || cert?.subjectPersonId === me.id) return true
+  const [hit] = await tx
+    .select({ id: hrAudit.id })
+    .from(hrAudit)
+    .where(and(eq(hrAudit.subjectStaffId, staff.id), eq(hrAudit.subjectPersonId, me.id)))
+    .limit(1)
+  return !!hit
+}
+
 /**
  * An HR admin verifies an imported or entered certification: from then on its level counts. Never undone. Four eyes
- * (security review of 1.75.0, M1): never about oneself, and by someone other than who recorded or imported it, except
- * in a department with a single HR admin, where it needs a reason and the row and the audit are marked selfVerified.
+ * (security review of 1.75.0, M1): never about oneself (now or ever), and by someone other than who recorded or
+ * imported it. The one exception is an installation with a single HR admin, where no other HR admin grant was active
+ * in the last 30 days (so revoking the others first does not make one): it needs a reason of at least 10 characters,
+ * and the row and the audit are marked selfVerified.
  */
 export async function verifyCertification(tx: Tx, me: Me, id: string, reason: string): Promise<void> {
   const [row] = await tx.select().from(certifications).where(eq(certifications.id, id)).for('update')
   if (!row) throw notFound()
   const [staff] = await tx.select().from(staffProfiles).where(eq(staffProfiles.id, row.staffId))
-  if (staff?.personId === me.id) throw selfCertification()
+  if (!staff || (await aboutMe(tx, me, staff, row))) throw selfCertification()
   if (row.verified) throw invalidState('already_verified')
   const selfVerified = row.createdBy === me.id
   if (selfVerified) {
-    const admins = await tx
-      .select({ personId: hrGrants.personId })
+    const [other] = await tx
+      .select({ id: hrGrants.id })
       .from(hrGrants)
-      .where(and(eq(hrGrants.grant, 'hr_admin'), isNull(hrGrants.revokedAt)))
-    if (new Set(admins.map((a) => a.personId)).size > 1) throw new HttpError(403, { error: 'four_eyes' })
+      .where(
+        and(
+          eq(hrGrants.grant, 'hr_admin'),
+          ne(hrGrants.personId, me.id),
+          or(isNull(hrGrants.revokedAt), gt(hrGrants.revokedAt, sql`now() - make_interval(days => ${LONE_ADMIN_DAYS})`)),
+        ),
+      )
+      .limit(1)
+    if (other) throw new HttpError(403, { error: 'four_eyes' })
     if (!reason.trim()) throw invalidState('reason_required')
+    if (reason.trim().length < SELF_VERIFY_REASON_MIN) throw invalidState('reason_too_short')
   }
   await tx
     .update(certifications)

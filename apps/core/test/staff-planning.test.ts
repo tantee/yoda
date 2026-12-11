@@ -405,11 +405,13 @@ describe('team plans, expectations, goals and IDPs (phase 3)', () => {
     await fails(hr, 'POST', '/hr/certifications', { ...input, staffId: ids.hr, commandId: randomUUID() }, 403, 'self_certification')
     // The only HR admin may verify what they recorded, with a reason, marked on the row and in the audit.
     await fails(hr, 'POST', `/hr/certifications/${cert.id}/verify`, {}, 409, 'reason_required')
+    await fails(hr, 'POST', `/hr/certifications/${cert.id}/verify`, { reason: 'ตรวจแล้ว' }, 409, 'reason_too_short')
     await ok(hr, 'POST', `/hr/certifications/${cert.id}/verify`, { reason: 'ผู้ดูแลคนเดียว ตรวจกับเอกสารผลสอบแล้ว' }, 204)
     await fails(hr, 'POST', `/hr/certifications/${cert.id}/verify`, { reason: 'x' }, 409, 'already_verified')
     expect((await (await testDb()).select().from(certifications).where(eq(certifications.id, cert.id)))[0]).toMatchObject({ verified: true, verifiedBy: hr.id, createdBy: hr.id, selfVerified: true })
     const verified = (await ok<{ certifications: Certification[] }>(dev, 'GET', `/hr/staff/${ids.dev}/certifications`)).certifications[0]!
     expect(verified.status).toBe(verified.expiresOn! < today() ? 'expired' : 'current')
+    expect(verified.selfVerified).toBe(true)
     const row = (await (await testDb()).select().from(hrAudit).where(eq(hrAudit.action, 'cert_verify')))[0]!
     expect(row.after).toMatchObject({ verified: true, selfVerified: true })
     const db = await testDb()
@@ -430,6 +432,41 @@ describe('team plans, expectations, goals and IDPs (phase 3)', () => {
     // The expectation set afterwards records the certified level.
     const c = await cycle()
     expect(await expect_(sup, c.id, ids.dev!, 4)).toMatchObject({ currentLevel: verified.status === 'current' ? 3 : null, basis: verified.status === 'current' ? 'certified' : 'unknown' })
+  })
+
+  it('never lets an HR admin unlink their own record to certify themselves (M1-bis)', async () => {
+    const db = await testDb()
+    const input = { trackId: ids['T-DEV'], level: 2, effectiveFrom: '2026-10-01', basis: 'exam', reason: 'ผลสอบรอบ 2569' }
+    const mine = await ok<StaffDetail>(hr, 'GET', `/hr/staff/${ids.hr}`)
+    // Nobody changes the link of their own record, either way: another HR admin does it.
+    await fails(hr, 'PATCH', `/hr/staff/${ids.hr}`, { version: mine.version, personId: null }, 403, 'self_link')
+    const otherRec = await ok<StaffDetail>(hr, 'POST', '/hr/staff', { employeeId: '200099', name: 'ว่าง' }, 201)
+    await fails(hr, 'PATCH', `/hr/staff/${otherRec.id}`, { version: otherRec.version, personId: hr.id }, 403, 'self_link')
+    await ok(hr, 'POST', '/hr/grants', { personId: viewer.id, grant: 'hr_admin' }, 201)
+    await ok(viewer, 'PATCH', `/hr/staff/${ids.hr}`, { version: mine.version, personId: null })
+    // Unlinked now, but the access history says it was this admin's record.
+    await fails(hr, 'POST', '/hr/certifications', { ...input, staffId: ids.hr, commandId: randomUUID() }, 403, 'self_certification')
+    const byOther = await ok<Certification>(viewer, 'POST', '/hr/certifications', { ...input, staffId: ids.hr, commandId: randomUUID() }, 201)
+    expect((await db.select().from(certifications).where(eq(certifications.id, byOther.id)))[0]!.subjectPersonId).toBeNull()
+    await fails(hr, 'POST', `/hr/certifications/${byOther.id}/verify`, { reason: 'ตรวจกับเอกสารผลสอบแล้ว' }, 403, 'self_certification')
+    // A certification records who the record belonged to when it was made, and that is locked.
+    const aboutDev = await ok<Certification>(viewer, 'POST', '/hr/certifications', { ...input, staffId: ids.dev, commandId: randomUUID() }, 201)
+    expect((await db.select().from(certifications).where(eq(certifications.id, aboutDev.id)))[0]!.subjectPersonId).toBe(dev.id)
+    await refused(db.update(certifications).set({ subjectPersonId: null }).where(eq(certifications.id, aboutDev.id)), /append-only/)
+  })
+
+  it('counts an HR admin revoked within 30 days for four eyes, and tells the revoked person (L-a)', async () => {
+    const input = { staffId: ids.dev, trackId: ids['T-DEV'], level: 2, effectiveFrom: '2026-10-01', basis: 'exam', reason: 'ผลสอบรอบ 2569', commandId: randomUUID() }
+    const g = await ok<{ id: string }>(hr, 'POST', '/hr/grants', { personId: viewer.id, grant: 'hr_admin' }, 201)
+    await ok(hr, 'DELETE', `/hr/grants/${g.id}`, undefined, 204)
+    const told = await (await testDb()).select().from(notifications).where(eq(notifications.personId, viewer.id))
+    expect(told.some((n) => n.kind === 'security_alert' && n.title.includes('ของคุณถูกถอน'))).toBe(true)
+    // Revoking the other admin first does not make this one the only admin.
+    const cert = await ok<Certification>(hr, 'POST', '/hr/certifications', input, 201)
+    await fails(hr, 'POST', `/hr/certifications/${cert.id}/verify`, { reason: 'ผู้ดูแลคนเดียว ตรวจกับเอกสารผลสอบแล้ว' }, 403, 'four_eyes')
+    // Thirty days on, it does.
+    await (await testDb()).execute(sql`UPDATE hr_grants SET revoked_at = now() - interval '31 days' WHERE id = ${g.id}`)
+    await ok(hr, 'POST', `/hr/certifications/${cert.id}/verify`, { reason: 'ผู้ดูแลคนเดียว ตรวจกับเอกสารผลสอบแล้ว' }, 204)
   })
 
   it('imports the cut-over bundle: dry run first, all or nothing, once, never over what Yoda holds', async () => {

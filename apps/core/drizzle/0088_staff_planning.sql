@@ -16,7 +16,8 @@ CREATE TABLE "certifications" (
 	"reason" text DEFAULT '' NOT NULL,
 	"source_ref" text,
 	"import_run_id" uuid,
-	"created_by" uuid,
+	"created_by" uuid NOT NULL,
+	"subject_person_id" uuid,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "certifications_source_ref_unique" UNIQUE("source_ref"),
 	CONSTRAINT "certifications_level_check" CHECK ("certifications"."level" between 1 and 4),
@@ -151,6 +152,7 @@ ALTER TABLE "certifications" ADD CONSTRAINT "certifications_verified_by_people_i
 ALTER TABLE "certifications" ADD CONSTRAINT "certifications_policy_id_cert_policies_id_fk" FOREIGN KEY ("policy_id") REFERENCES "public"."cert_policies"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "certifications" ADD CONSTRAINT "certifications_import_run_id_hr_import_runs_id_fk" FOREIGN KEY ("import_run_id") REFERENCES "public"."hr_import_runs"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "certifications" ADD CONSTRAINT "certifications_created_by_people_id_fk" FOREIGN KEY ("created_by") REFERENCES "public"."people"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "certifications" ADD CONSTRAINT "certifications_subject_person_id_people_id_fk" FOREIGN KEY ("subject_person_id") REFERENCES "public"."people"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "expectations" ADD CONSTRAINT "expectations_cycle_id_hr_cycles_id_fk" FOREIGN KEY ("cycle_id") REFERENCES "public"."hr_cycles"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "expectations" ADD CONSTRAINT "expectations_staff_id_staff_profiles_id_fk" FOREIGN KEY ("staff_id") REFERENCES "public"."staff_profiles"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "expectations" ADD CONSTRAINT "expectations_track_id_career_tracks_id_fk" FOREIGN KEY ("track_id") REFERENCES "public"."career_tracks"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
@@ -202,8 +204,8 @@ BEGIN
   IF TG_OP = 'DELETE' THEN
     RAISE EXCEPTION 'certifications are append-only';
   END IF;
-  IF (NEW.staff_id, NEW.track_id, NEW.level, NEW.effective_from, NEW.expires_on, NEW.basis, NEW.conditional, NEW.policy_id, NEW.source_ref, NEW.created_by, NEW.created_at)
-     IS DISTINCT FROM (OLD.staff_id, OLD.track_id, OLD.level, OLD.effective_from, OLD.expires_on, OLD.basis, OLD.conditional, OLD.policy_id, OLD.source_ref, OLD.created_by, OLD.created_at)
+  IF (NEW.staff_id, NEW.track_id, NEW.level, NEW.effective_from, NEW.expires_on, NEW.basis, NEW.conditional, NEW.policy_id, NEW.source_ref, NEW.created_by, NEW.subject_person_id, NEW.created_at)
+     IS DISTINCT FROM (OLD.staff_id, OLD.track_id, OLD.level, OLD.effective_from, OLD.expires_on, OLD.basis, OLD.conditional, OLD.policy_id, OLD.source_ref, OLD.created_by, OLD.subject_person_id, OLD.created_at)
      OR (OLD.verified AND (NEW.verified, NEW.verified_by, NEW.verified_at, NEW.self_verified) IS DISTINCT FROM (OLD.verified, OLD.verified_by, OLD.verified_at, OLD.self_verified))
      OR (NOT NEW.verified AND (NEW.verified_by IS NOT NULL OR NEW.self_verified)) THEN
     RAISE EXCEPTION 'certifications are append-only: only verifying is allowed';

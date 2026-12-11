@@ -24,6 +24,7 @@ import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { forbidden, HttpError, invalidState, notFound, requireAdmin, requireStaff } from '../auth/plugin.js'
 import { departmentSettings, hrAudit, hrGrants, orgUnits, people, reportingLines, staffProfiles } from '../db/schema.js'
+import { notify } from '../notifications/service.js'
 import { toCsv } from '../timesheet/export.js'
 import { exportCsv, importCsv } from '../staff/csv.js'
 import { runWork } from '../work/context.js'
@@ -69,6 +70,11 @@ import {
 const IdParams = z.object({ id: z.string().uuid() })
 const AuditQuery = z.object({ staffId: z.string().uuid().optional(), limit: z.coerce.number().int().min(1).max(500).default(200) })
 const selfGrant = () => new HttpError(403, { error: 'self_grant' })
+/**
+ * As grants: an HR admin never changes the link of their own record (unlinking it, or linking a record to themselves),
+ * so the record stays theirs for the certification rules (security re-check of 1.75.0, M1-bis); another admin does it.
+ */
+const selfLink = () => new HttpError(403, { error: 'self_link' })
 const bootstrapOnly = () => new HttpError(403, { error: 'bootstrap_hr_admin_only' })
 
 /**
@@ -245,6 +251,7 @@ export function staffRoutes(app: FastifyInstance): void {
         if (dup) throw invalidState('employee_id_taken')
       }
       const relink = patch.personId !== undefined && patch.personId !== cur.personId
+      if (relink && (cur.personId === request.me.id || patch.personId === request.me.id)) throw selfLink()
       if (patch.personId && relink) {
         await checkLinkable(tx, patch.personId, cur.id)
         // A claim this person waits on elsewhere is settled by this link.
@@ -290,6 +297,7 @@ export function staffRoutes(app: FastifyInstance): void {
       if (cur.version !== body.version) throw versionConflict(cur.version)
       if (!cur.pendingPersonId) throw invalidState('no_pending_link')
       const personId = cur.pendingPersonId
+      if (body.approve && personId === request.me.id) throw selfLink()
       const [p] = await tx.select({ name: people.displayName }).from(people).where(eq(people.id, personId))
       if (body.approve) {
         if (cur.personId) throw invalidState('record_linked')
@@ -499,6 +507,15 @@ export function staffRoutes(app: FastifyInstance): void {
         body: `โดย ${me.displayName}`,
         link: '/admin/people?tab=grants',
         dedupeKey: `hr-revoke:${id}`,
+      })
+      // The person who lost the grant hears of it too (they are no longer among the admins told above: L-a).
+      await notify(ctx, {
+        personId: g.personId,
+        kind: 'security_alert',
+        title: `สิทธิ์ ${GRANT_LABEL[g.grant as HrGrantKind]} ของคุณถูกถอน`,
+        body: `โดย ${me.displayName}`,
+        link: '/staff/me',
+        dedupeKey: `hr-revoke-self:${id}`,
       })
       await notifyIfBootstrapReopens(ctx, me.id)
     })
