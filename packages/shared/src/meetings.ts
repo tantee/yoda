@@ -167,7 +167,7 @@ export type MeetingPrefs = z.infer<typeof MeetingPrefs>
 
 // --- Calendar ---------------------------------------------------------------------------------------------------
 
-export const CalendarEventKind = z.enum(['meeting', 'due', 'train_departure', 'train_cutoff', 'release', 'action', 'away', 'holiday', 'personal'])
+export const CalendarEventKind = z.enum(['meeting', 'due', 'train_departure', 'train_cutoff', 'release', 'action', 'away', 'holiday', 'personal', 'hr_deadline'])
 export type CalendarEventKind = z.infer<typeof CalendarEventKind>
 
 /** Longest range one calendar request covers (a month view with its edge weeks fits). */
@@ -232,6 +232,11 @@ export const CalendarEvent = z.object({
     })
     .nullable()
     .default(null),
+  /**
+   * บุคลากรและสมรรถนะ (1.74.0): a cycle phase opening or closing, on the calendar of everyone in the staff directory.
+   * `phase` is a `CyclePhaseKind` (the portal names it).
+   */
+  hr: z.object({ cycleId: uuid, cycleLabel: z.string(), phase: z.string(), edge: z.enum(['opens', 'closes']) }).nullable().default(null),
 })
 export type CalendarEvent = z.infer<typeof CalendarEvent>
 

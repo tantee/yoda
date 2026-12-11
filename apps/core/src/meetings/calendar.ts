@@ -10,6 +10,7 @@ import { personalOccurrences } from './personal.js'
 import { awayBetween, holidaysBetween } from './planning.js'
 import { bangkokParts } from './recurrence.js'
 import { meetingVisibleTo, myMeetings } from './service.js'
+import { hrCalendarEvents } from '../staff/cycles.js'
 
 type Conn = Db | Tx
 
@@ -205,13 +206,15 @@ export async function calendarEvents(db: Conn, me: Me, q: CalendarQuery, opts: {
   for (const a of actions) {
     out.push({ key: `action:${a.id}`, kind: 'action', title: a.title, start: a.dueDate!, end: null, allDay: true, link: `/discussions/${a.discussionId}`, projectId: a.projectId, projectName: a.projectName, response: null, state: null, busy: false })
   }
+  // บุคลากรและสมรรถนะ (1.74.0): cycle phases opening and closing, on one's own calendar only.
+  if (!projectScope) out.push(...(await hrCalendarEvents(db, me, q.from, q.to)))
   return sortEvents(out)
 }
 
-type Ev = Omit<CalendarEvent, 'away' | 'titleEn' | 'personal'> & Partial<Pick<CalendarEvent, 'away' | 'titleEn' | 'personal'>>
+type Ev = Omit<CalendarEvent, 'away' | 'titleEn' | 'personal' | 'hr'> & Partial<Pick<CalendarEvent, 'away' | 'titleEn' | 'personal' | 'hr'>>
 
 function sortEvents(list: Ev[]): CalendarEvent[] {
   return list
-    .map((e) => ({ ...e, away: e.away ?? null, titleEn: e.titleEn ?? null, personal: e.personal ?? null }))
+    .map((e) => ({ ...e, away: e.away ?? null, titleEn: e.titleEn ?? null, personal: e.personal ?? null, hr: e.hr ?? null }))
     .sort((a, b) => (a.start < b.start ? -1 : a.start > b.start ? 1 : a.title.localeCompare(b.title)))
 }

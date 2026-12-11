@@ -36,6 +36,30 @@ const HR_REASONS: Record<string, string> = {
   revoked: 'staff.err.revoked',
   no_pending_link: 'staff.err.noPendingLink',
   record_linked: 'staff.err.recordLinked',
+  // phase 2: catalogue, skills, cycles, HR AI
+  window_closed: 'staff.err.windowClosed',
+  own_draft: 'staff.err.ownDraft',
+  no_draft: 'staff.err.noDraft',
+  skill_closed: 'staff.err.skillClosed',
+  no_change: 'staff.err.noChange',
+  merge_target: 'staff.err.mergeTarget',
+  bad_ai_receipt: 'staff.err.badAiReceipt',
+  unknown_competency: 'staff.err.unknownCompetency',
+  code_taken: 'staff.err.codeTaken',
+  rubric_not_draft: 'staff.err.rubricNotDraft',
+  rubric_not_approved: 'staff.err.rubricNotApproved',
+  unknown_policy: 'staff.err.unknownPolicy',
+  unknown_rubric: 'staff.err.unknownRubric',
+  certification_before_assessment: 'staff.err.certBeforeAssessment',
+  bad_move: 'staff.err.badMove',
+  reason_required: 'staff.err.reasonRequired',
+  cycle_closed: 'staff.err.cycleClosed',
+  cycle_archived: 'staff.err.cycleClosed',
+  cycle_not_published: 'staff.err.cycleNotPublished',
+  already_frozen: 'staff.err.alreadyFrozen',
+  hr_ai_off: 'staff.skills.aiBlock.off',
+  hr_ai_not_configured: 'staff.skills.aiBlock.not_configured',
+  hr_ai_self_hosted_only: 'staff.skills.aiBlock.self_hosted_only',
 }
 const HR_CODES: Record<string, string> = {
   version_conflict: 'staff.err.versionConflict',
@@ -44,6 +68,7 @@ const HR_CODES: Record<string, string> = {
   self_grant: 'staff.err.selfGrant',
   bootstrap_hr_admin_only: 'staff.err.bootstrapOnly',
   command_mismatch: 'staff.err.commandMismatch',
+  import_refused: 'staff.err.importRefused',
 }
 
 export function hrErrorKey(e: unknown): string {

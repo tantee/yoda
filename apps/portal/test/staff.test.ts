@@ -19,9 +19,10 @@ describe('staff menu and access', () => {
   })
   it('every staff member gets ข้อมูลของฉัน; a supervisor also gets ทีมของฉัน', () => {
     const keys = (h: HrMe) => navGroupsFor(staff, hrNavOf(h)).find(g => g.key === 'nav.group.staff')!.items.map(i => i.key)
-    expect(keys(hrMe())).toEqual(['nav.staff.me'])
-    expect(keys(hrMe({ isSupervisor: true }))).toEqual(['nav.staff.me', 'nav.staff.team'])
-    // Not enrolled: the page shows the notice.
+    const phase2 = ['nav.staff.skills', 'nav.staff.catalogue', 'nav.staff.cycles']
+    expect(keys(hrMe())).toEqual(['nav.staff.me', ...phase2])
+    expect(keys(hrMe({ isSupervisor: true }))).toEqual(['nav.staff.me', 'nav.staff.team', ...phase2])
+    // Not enrolled: the page shows the notice, and the phase 2 pages stay out of the menu.
     expect(keys(hrMe({ enrolled: false }))).toEqual(['nav.staff.me'])
   })
   it('HR readers who are not administrators reach the directory at บุคลากร; administrators already have it', () => {
@@ -46,9 +47,9 @@ describe('staff menu and access', () => {
     expect(forbiddenFor(requester, '/admin/people', viewer)).toBe('staff')
   })
   it('hr_admin is a reader too; hrAdmin only for hr_admin', () => {
-    expect(hrNavOf(hrMe({ grants: ['hr_admin'] }))).toEqual({ isSupervisor: false, reader: true, hrAdmin: true })
-    expect(hrNavOf(hrMe({ grants: ['hr_viewer'] }))).toEqual({ isSupervisor: false, reader: true, hrAdmin: false })
-    expect(hrNavOf(hrMe({ grants: ['committee'] }))).toEqual({ isSupervisor: false, reader: false, hrAdmin: false })
+    expect(hrNavOf(hrMe({ grants: ['hr_admin'] }))).toEqual({ isSupervisor: false, reader: true, hrAdmin: true, enrolled: true })
+    expect(hrNavOf(hrMe({ grants: ['hr_viewer'] }))).toEqual({ isSupervisor: false, reader: true, hrAdmin: false, enrolled: true })
+    expect(hrNavOf(hrMe({ grants: ['committee'] }))).toEqual({ isSupervisor: false, reader: false, hrAdmin: false, enrolled: true })
   })
 })
 

@@ -21,6 +21,7 @@ export const GROUP_OF: Record<CalendarEventKind, CalendarGroup | null> = {
   release: 'releases',
   away: 'away',
   holiday: null,
+  hr_deadline: 'work',
 }
 
 /** The events whose group is shown. */

@@ -47,6 +47,7 @@ import { meetingReminders } from '../meetings/reminders.js'
 import { personalReminders } from '../meetings/personal-reminders.js'
 import { topUpSeries } from '../meetings/series.js'
 import { timesheetReminders } from '../timesheet/reminders.js'
+import { hrDeadlineReminders } from '../staff/cycles.js'
 
 /** Registers every job handler on `deps.jobs` (server.ts with pg-boss, tests with InlineJobQueue). */
 export async function registerJobHandlers(deps: Pick<AppDeps, 'db' | 'ai' | 'bus' | 'jobs' | 'config' | 'gitlab' | 'mailTransport' | 'storage' | 'settings'> & Partial<Pick<AppDeps, 'outbound'>>): Promise<void> {
@@ -89,6 +90,10 @@ export async function registerJobHandlers(deps: Pick<AppDeps, 'db' | 'ai' | 'bus
   await deps.jobs.work('meeting-reminders', async () => {
     const n = (await meetingReminders(deps)) + (await personalReminders(deps))
     if (n) console.info(`meeting-reminders: ${n} notification(s)`)
+  })
+  await deps.jobs.work('hr-deadline-reminders', async () => {
+    const n = await hrDeadlineReminders(deps)
+    if (n) console.info(`hr-deadline-reminders: ${n} reminder(s)`)
   })
   await deps.jobs.work('meeting-series', async () => {
     const n = await topUpSeries(deps)

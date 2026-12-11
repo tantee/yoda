@@ -401,6 +401,11 @@ export class AiGateway {
     return !!this.deps.models.ids[job] && !!this.deps.models[job]
   }
 
+  /** The job's model runs on a self-hosted provider (Ollama, vLLM, …): HR AI's "self-hosted only" (D7) needs this. */
+  selfHosted(job: ModelJob): boolean {
+    return this.available(job) && !!this.deps.models.free?.[job]
+  }
+
   /**
    * One text answer. `feature` names the caller in the failure log. Like generateObject (1.54.1): room and a low
    * effort for models that think by default, `<think>` blocks stripped, and one retry of an empty answer or a

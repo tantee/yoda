@@ -53,6 +53,25 @@ export const HrAuditAction = z.enum([
   'unit_update',
   'import',
   'module',
+  // phase 2: the catalogue, the skill registry, cycles and releases (competency.ts)
+  'catalogue_create',
+  'catalogue_update',
+  'catalogue_import',
+  'rubric_approve',
+  'rubric_retire',
+  'policy_create',
+  'skill_create',
+  'skill_revise',
+  'skill_approve',
+  'skill_obsolete',
+  'skill_cancel',
+  'skill_merge',
+  'skill_ai',
+  'cycle_create',
+  'cycle_update',
+  'timeline_publish',
+  'release_freeze',
+  'ai_settings',
 ])
 export type HrAuditAction = z.infer<typeof HrAuditAction>
 

@@ -177,6 +177,19 @@ import {
   StaffLinkSource,
   HrGrantKind,
   HrAuditAction,
+  RubricState,
+  ThresholdOperator,
+  SkillKind,
+  SkillOrigin,
+  SkillState,
+  SkillDecisionKind,
+  SkillActorRole,
+  CycleState,
+  CyclePhaseKind,
+  HrAiModel,
+  type FcLink,
+  type SkillLevel,
+  type CertPolicyRules,
 } from '@yoda/shared'
 
 const list = (values: readonly string[]) => sql.raw(values.map((v) => `'${v}'`).join(', '))
@@ -1417,10 +1430,17 @@ export const departmentSettings = pgTable(
     officeHours: jsonb('office_hours').$type<OfficeHours>(),
     /** บุคลากรและสมรรถนะ (staff directory, admins): off by default (D2); every /hr route answers 404 while off. */
     staffModule: boolean('staff_module').notNull().default(false),
+    /** HR AI (1.74.0, §7.3): off hides every HR AI feature; the module works fully by hand. */
+    hrAi: boolean('hr_ai').notNull().default(false),
+    /** Which models may read HR text (D7): `self_hosted` (the default) or the department's draft model. */
+    hrAiModel: text('hr_ai_model').notNull().default('self_hosted'),
     updatedBy: uuid('updated_by').references(() => people.id, { onDelete: 'set null' }),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [check('department_settings_single_row', sql`${t.id} = 1`)],
+  (t) => [
+    check('department_settings_single_row', sql`${t.id} = 1`),
+    check('department_settings_hr_ai_model_check', sql`${t.hrAiModel} in (${list(HrAiModel.options)})`),
+  ],
 )
 
 export const projectRepos = pgTable(
@@ -4071,3 +4091,275 @@ export const hrAudit = pgTable(
     index('hr_audit_subject_person_ids_idx').using('gin', t.subjectPersonIds),
   ],
 )
+
+/**
+ * บุคลากรและสมรรถนะ, phase 2 (docs/design/staff-management-proposal.md §6.2): the competency catalogue. The
+ * organisation's own data (D11), imported or entered by HR admins; nothing of it ships with Yoda.
+ */
+export const competencies = pgTable('competencies', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  code: text('code').notNull().unique(),
+  titleTh: text('title_th').notNull(),
+  titleEn: text('title_en').notNull().default(''),
+  description: text('description').notNull().default(''),
+  active: boolean('active').notNull().default(true),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+})
+
+/** Career tracks; tracks of one `group_code` share a committee (phase 3 onwards). */
+export const careerTracks = pgTable(
+  'career_tracks',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    code: text('code').notNull().unique(),
+    nameTh: text('name_th').notNull(),
+    nameEn: text('name_en').notNull().default(''),
+    groupCode: text('group_code').notNull().default(''),
+    maxLevel: integer('max_level').notNull().default(4),
+    active: boolean('active').notNull().default(true),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [check('career_tracks_max_level_check', sql`${t.maxLevel} between 1 and 4`)],
+)
+
+/**
+ * Rubric versions: track requirements, document criteria and pass thresholds as data. Immutable once approved:
+ * a trigger (the catalogue migration) refuses changing an approved or retired version's rows.
+ */
+export const rubricVersions = pgTable(
+  'rubric_versions',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    label: text('label').notNull().unique(),
+    state: text('state').notNull().default('draft'),
+    approvedBy: uuid('approved_by').references(() => people.id),
+    approvedAt: timestamp('approved_at', { withTimezone: true }),
+    sourceHash: text('source_hash').notNull(),
+    createdBy: uuid('created_by').references(() => people.id),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('rubric_versions_state_check', sql`${t.state} in (${list(RubricState.options)})`),
+    check('rubric_versions_approved_check', sql`${t.state} = 'draft' or ${t.approvedAt} is not null`),
+  ],
+)
+
+export const trackRequirements = pgTable(
+  'track_requirements',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    rubricVersionId: uuid('rubric_version_id')
+      .notNull()
+      .references(() => rubricVersions.id),
+    trackId: uuid('track_id')
+      .notNull()
+      .references(() => careerTracks.id),
+    competencyId: uuid('competency_id')
+      .notNull()
+      .references(() => competencies.id),
+    careerLevel: integer('career_level').notNull(),
+    requiredLevel: integer('required_level').notNull(),
+  },
+  (t) => [
+    uniqueIndex('track_requirements_unique_idx').on(t.rubricVersionId, t.trackId, t.competencyId, t.careerLevel),
+    check('track_requirements_levels_check', sql`${t.careerLevel} between 1 and 4 and ${t.requiredLevel} between 0 and 4`),
+  ],
+)
+
+export const rubricCriteria = pgTable(
+  'rubric_criteria',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    rubricVersionId: uuid('rubric_version_id')
+      .notNull()
+      .references(() => rubricVersions.id),
+    competencyId: uuid('competency_id')
+      .notNull()
+      .references(() => competencies.id),
+    variant: text('variant').notNull().default(''),
+    level: integer('level').notNull(),
+    code: text('code').notNull(),
+    title: text('title').notNull(),
+    manualReview: boolean('manual_review').notNull().default(false),
+    rule: jsonb('rule').$type<Record<string, unknown>>().notNull().default(sql`'{}'::jsonb`),
+  },
+  (t) => [
+    uniqueIndex('rubric_criteria_code_idx').on(t.rubricVersionId, t.code),
+    check('rubric_criteria_level_check', sql`${t.level} between 1 and 4`),
+  ],
+)
+
+export const rubricThresholds = pgTable(
+  'rubric_thresholds',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    rubricVersionId: uuid('rubric_version_id')
+      .notNull()
+      .references(() => rubricVersions.id),
+    competencyId: uuid('competency_id')
+      .notNull()
+      .references(() => competencies.id),
+    variant: text('variant').notNull().default(''),
+    level: integer('level').notNull(),
+    minPercent: numeric('min_percent', { precision: 5, scale: 2 }).notNull(),
+    operator: text('operator').notNull().default('>='),
+  },
+  (t) => [
+    uniqueIndex('rubric_thresholds_unique_idx').on(t.rubricVersionId, t.competencyId, t.variant, t.level),
+    check('rubric_thresholds_level_check', sql`${t.level} between 1 and 4`),
+    check('rubric_thresholds_percent_check', sql`${t.minPercent} between 0 and 100`),
+    check('rubric_thresholds_operator_check', sql`${t.operator} in (${list(ThresholdOperator.options)})`),
+  ],
+)
+
+/** Certification policies (D10): versioned; a change is a new version, a cycle names the one it uses. */
+export const certPolicies = pgTable('cert_policies', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  version: integer('version').notNull().unique(),
+  label: text('label').notNull(),
+  rules: jsonb('rules').$type<CertPolicyRules>().notNull(),
+  createdBy: uuid('created_by').references(() => people.id),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+})
+
+/**
+ * The skill registry (§6.2): one shared registry. `skills` is the identity and a cache of the state its decisions
+ * derive (kept in the same transaction as each decision); revisions and decisions are append-only (a trigger).
+ */
+export const skills = pgTable(
+  'skills',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    /** SK-0001, … from a sequence; never reused. */
+    code: text('code').notNull().unique(),
+    state: text('state').notNull().default('draft'),
+    currentRevisionId: uuid('current_revision_id').references((): AnyPgColumn => skillRevisions.id),
+    draftRevisionId: uuid('draft_revision_id').references((): AnyPgColumn => skillRevisions.id),
+    aliases: text('aliases').array().notNull().default(sql`'{}'::text[]`),
+    mergedIntoId: uuid('merged_into_id').references((): AnyPgColumn => skills.id),
+    /** Search text: current (or draft) title and aliases, for the trigram duplicate check. */
+    searchText: text('search_text').notNull().default(''),
+    version: integer('version').notNull().default(1),
+    createdBy: uuid('created_by').references(() => people.id),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('skills_state_check', sql`${t.state} in (${list(SkillState.options)})`),
+    check('skills_merge_check', sql`(${t.state} = 'merged') = (${t.mergedIntoId} is not null)`),
+    check('skills_merge_self_check', sql`${t.mergedIntoId} is null or ${t.mergedIntoId} <> ${t.id}`),
+    index('skills_search_trgm_idx').using('gin', sql`${t.searchText} gin_trgm_ops`),
+  ],
+)
+
+export const skillRevisions = pgTable(
+  'skill_revisions',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    skillId: uuid('skill_id')
+      .notNull()
+      .references(() => skills.id),
+    seq: integer('seq').notNull(),
+    kind: text('kind').notNull(),
+    title: text('title').notNull(),
+    description: text('description').notNull().default(''),
+    fcLinks: jsonb('fc_links').$type<FcLink[]>().notNull().default(sql`'[]'::jsonb`),
+    levels: jsonb('levels').$type<SkillLevel[]>().notNull().default(sql`'[]'::jsonb`),
+    origin: text('origin').notNull().default('human'),
+    /** The AI draft's receipt (an hr_audit `skill_ai` row: model, prompt version, input hash). */
+    aiReceiptId: uuid('ai_receipt_id').references(() => hrAudit.id),
+    reason: text('reason').notNull().default(''),
+    contentHash: text('content_hash').notNull(),
+    createdBy: uuid('created_by').references(() => people.id),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('skill_revisions_seq_idx').on(t.skillId, t.seq),
+    check('skill_revisions_kind_check', sql`${t.kind} in (${list(SkillKind.options)})`),
+    check('skill_revisions_origin_check', sql`${t.origin} in (${list(SkillOrigin.options)})`),
+  ],
+)
+
+export const skillDecisions = pgTable(
+  'skill_decisions',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    skillId: uuid('skill_id')
+      .notNull()
+      .references(() => skills.id),
+    revisionId: uuid('revision_id').references(() => skillRevisions.id),
+    decision: text('decision').notNull(),
+    mergedIntoId: uuid('merged_into_id').references(() => skills.id),
+    reason: text('reason').notNull().default(''),
+    actorId: uuid('actor_id').references(() => people.id),
+    actorRole: text('actor_role').notNull(),
+    commandId: uuid('command_id').unique(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('skill_decisions_decision_check', sql`${t.decision} in (${list(SkillDecisionKind.options)})`),
+    check('skill_decisions_role_check', sql`${t.actorRole} in (${list(SkillActorRole.options)})`),
+    index('skill_decisions_skill_idx').on(t.skillId, t.createdAt),
+  ],
+)
+
+/** Assessment cycles: the assessment and certification fiscal years kept apart (Common Era years). */
+export const hrCycles = pgTable(
+  'hr_cycles',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    label: text('label').notNull(),
+    assessmentFy: integer('assessment_fy').notNull(),
+    certificationFy: integer('certification_fy').notNull(),
+    state: text('state').notNull().default('draft'),
+    policyId: uuid('policy_id').references(() => certPolicies.id),
+    rubricVersionId: uuid('rubric_version_id').references(() => rubricVersions.id),
+    timelineRevision: integer('timeline_revision').notNull().default(0),
+    version: integer('version').notNull().default(1),
+    createdBy: uuid('created_by').references(() => people.id),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [check('hr_cycles_state_check', sql`${t.state} in (${list(CycleState.options)})`)],
+)
+
+/** Each published timeline is a revision of rows; earlier revisions stay (append-only). */
+export const hrCyclePhases = pgTable(
+  'hr_cycle_phases',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    cycleId: uuid('cycle_id')
+      .notNull()
+      .references(() => hrCycles.id),
+    revision: integer('revision').notNull(),
+    phase: text('phase').notNull(),
+    opensOn: date('opens_on', { mode: 'string' }).notNull(),
+    closesOn: date('closes_on', { mode: 'string' }).notNull(),
+    publishedBy: uuid('published_by').references(() => people.id),
+    publishedAt: timestamp('published_at', { withTimezone: true }).notNull().defaultNow(),
+    reason: text('reason').notNull().default(''),
+  },
+  (t) => [
+    uniqueIndex('hr_cycle_phases_unique_idx').on(t.cycleId, t.revision, t.phase),
+    check('hr_cycle_phases_phase_check', sql`${t.phase} in (${list(CyclePhaseKind.options)})`),
+    check('hr_cycle_phases_dates_check', sql`${t.closesOn} >= ${t.opensOn}`),
+  ],
+)
+
+/** A cycle's frozen skill set (immutable: a trigger refuses UPDATE and DELETE). One per cycle. */
+export const skillReleases = pgTable('skill_releases', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  cycleId: uuid('cycle_id')
+    .notNull()
+    .unique()
+    .references(() => hrCycles.id),
+  previousId: uuid('previous_id').references((): AnyPgColumn => skillReleases.id),
+  revisionIds: uuid('revision_ids').array().notNull(),
+  /** skill id → its revision's content hash at the freeze. */
+  hashes: jsonb('hashes').$type<Record<string, string>>().notNull(),
+  frozenBy: uuid('frozen_by').references(() => people.id),
+  frozenAt: timestamp('frozen_at', { withTimezone: true }).notNull().defaultNow(),
+  commandId: uuid('command_id').unique(),
+})
