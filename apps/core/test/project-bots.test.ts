@@ -337,6 +337,9 @@ describe('project bots: the web chat', () => {
     expect(toolNames(0)).toEqual(expect.arrayContaining(['my_timesheet', 'log_time', 'find_people', 'propose_meeting']))
     expect(toolNames(0)).not.toContain('set_away')
     expect(toolNames(0)).not.toContain('my_todo')
+    // Nor the person's private appointments (1.71.0): those belong to their own chat, not a project's.
+    for (const name of ['propose_personal_entry', 'propose_personal_change', 'propose_personal_cancel']) expect(toolNames(0)).not.toContain(name)
+    expect(JSON.stringify(model.doStreamCalls[0]!.prompt)).not.toContain('propose_personal_entry')
     const out = toolOutputs()
     expect(out).toContain('LAB-ROW')
     expect(out).not.toContain('DRUG-ROW')
