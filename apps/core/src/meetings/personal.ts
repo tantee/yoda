@@ -43,10 +43,14 @@ export const PERSONAL_MAX_SERIES_DAYS = 200
 export const PERSONAL_PAST_DAYS = 366
 export const PERSONAL_FUTURE_DAYS = 5 * 366
 
-/** An entry starts within a year back and five years on (`now`: the server's clock). */
-function checkStartBound(startsAt: Date, now = Date.now()): void {
+/**
+ * An entry starts within a year back and five years on (`now`: the server's clock). `floor` lowers the year back to a
+ * start that already exists: an old repeat's first start, or an old day of it being changed, may stay where it is.
+ */
+function checkStartBound(startsAt: Date, now = Date.now(), floor?: Date): void {
   const t = startsAt.getTime()
-  if (!Number.isFinite(t) || t < now - PERSONAL_PAST_DAYS * DAY_MS || t > now + PERSONAL_FUTURE_DAYS * DAY_MS) throw refuse('date_range')
+  const lowest = Math.min(now - PERSONAL_PAST_DAYS * DAY_MS, floor?.getTime() ?? Infinity)
+  if (!Number.isFinite(t) || t < lowest || t > now + PERSONAL_FUTURE_DAYS * DAY_MS) throw refuse('date_range')
 }
 
 /**
@@ -114,7 +118,7 @@ export const toDraft = (r: PersonalRow | PersonalEntry): PersonalEntryDraft => {
 type TimeInput = Pick<PersonalEntryCreate, 'allDay' | 'startsAt' | 'endsAt' | 'startDate' | 'endDate'>
 
 /** An entry's first start and end from what was given, checked: the end after the start, not too long. */
-export function entryTimes(input: TimeInput, now = Date.now()): { startsAt: Date; endsAt: Date; allDay: boolean } {
+export function entryTimes(input: TimeInput, now = Date.now(), floor?: Date): { startsAt: Date; endsAt: Date; allDay: boolean } {
   if (input.allDay) {
     if (!input.startDate) throw refuse('time_range')
     const last = input.endDate ?? input.startDate
@@ -122,14 +126,14 @@ export function entryTimes(input: TimeInput, now = Date.now()): { startsAt: Date
     const days = Math.round((Date.parse(last) - Date.parse(input.startDate)) / DAY_MS) + 1
     if (days > PERSONAL_MAX_ALL_DAY_DAYS) throw refuse('time_range')
     const startsAt = bangkokInstant(input.startDate, '00:00')
-    checkStartBound(startsAt, now)
+    checkStartBound(startsAt, now, floor)
     return { startsAt, endsAt: bangkokInstant(plusDays(last, 1), '00:00'), allDay: true }
   }
   if (!input.startsAt) throw refuse('time_range')
   const startsAt = new Date(input.startsAt)
   const endsAt = input.endsAt ? new Date(input.endsAt) : new Date(startsAt.getTime() + PERSONAL_MINUTES_DEFAULT * 60_000)
   if (!(endsAt > startsAt) || endsAt.getTime() - startsAt.getTime() > PERSONAL_MAX_TIMED_MINUTES * 60_000) throw refuse('time_range')
-  checkStartBound(startsAt, now)
+  checkStartBound(startsAt, now, floor)
   return { startsAt, endsAt, allDay: false }
 }
 
@@ -170,8 +174,10 @@ export function occurrencesOf(row: Pick<PersonalRow, 'startsAt' | 'endsAt' | 're
 
 /** The occurrence on `date` of a repeating entry (not removed), or null. */
 export function occurrenceOn(row: PersonalRow, date: string): Occurrence | null {
-  // A day far off (year 9999, or before the calendar) is refused before anything is worked out from it.
-  checkStartBound(bangkokInstant(date, '12:00'))
+  // Days before the entry began are none of its; a day far ahead (year 9999) is refused before anything is worked out
+  // from it. Old days of an old repeat stay reachable, to change or remove one.
+  if (date < startDateOf(row.startsAt)) return null
+  if (!(bangkokInstant(date, '12:00').getTime() <= Date.now() + PERSONAL_FUTURE_DAYS * DAY_MS)) throw refuse('date_range')
   if (!row.repeat) return startDateOf(row.startsAt) === date ? { date, start: row.startsAt, end: row.endsAt } : null
   if (row.skipped.includes(date) || !repeatMatches(row.repeat, startDateOf(row.startsAt), date)) return null
   return occurrencesOf(row, date, date).find((o) => o.date === date) ?? null
@@ -294,11 +300,12 @@ export async function myEntryLog(db: Conn, me: Me, q: { entryId?: string; limit:
 type Values = Omit<typeof personalEntries.$inferInsert, 'id' | 'personId' | 'createdAt' | 'updatedAt'>
 
 /**
- * A row's values, checked. The start is checked against the bound (a year back, five years on) unless it is `keep`, the
- * entry's own first start unchanged (an old repeat edited as a whole stays where it began).
+ * A row's values, checked. The start is checked against the bound (a year back, five years on), the year back lowered
+ * to `floor` when given: a start already there (an old repeat moved as a whole may not move further back than it began;
+ * an old day changed may stay on its day).
  */
-function values(input: Omit<PersonalEntryCreate, 'startsAt' | 'endsAt' | 'startDate' | 'endDate'>, t: { startsAt: Date; endsAt: Date; allDay: boolean }, source: PersonalSource, keep?: Date): Values {
-  if (!keep || keep.getTime() !== t.startsAt.getTime()) checkStartBound(t.startsAt)
+function values(input: Omit<PersonalEntryCreate, 'startsAt' | 'endsAt' | 'startDate' | 'endDate'>, t: { startsAt: Date; endsAt: Date; allDay: boolean }, source: PersonalSource, floor?: Date): Values {
+  checkStartBound(t.startsAt, Date.now(), floor)
   checkRepeat(input.repeat, t)
   const repeat = input.repeat ?? null
   return {
@@ -351,21 +358,22 @@ function asInput(row: PersonalRow): PersonalEntryCreate {
   }
 }
 
-/** The patch's times, or the occurrence's own when the patch gives none. */
+/** The patch's times, or the occurrence's own when the patch gives none. An old occurrence may keep its old day. */
 function patchedTimes(patch: PersonalEntryPatch, occ: { start: Date; end: Date }, allDay: boolean): { startsAt: Date; endsAt: Date; allDay: boolean } {
+  const floor = occ.start
   const toAllDay = patch.allDay ?? allDay
   const timesGiven = patch.startsAt !== undefined || patch.endsAt !== undefined || patch.startDate !== undefined || patch.endDate !== undefined || patch.allDay !== undefined
   if (!timesGiven) return { startsAt: occ.start, endsAt: occ.end, allDay }
   if (toAllDay) {
     const startDate = patch.startDate ?? startDateOf(occ.start)
     const length = Math.max(1, Math.round((occ.end.getTime() - occ.start.getTime()) / DAY_MS))
-    return entryTimes({ allDay: true, startDate, endDate: patch.endDate ?? (allDay && !patch.startDate ? plusDays(startDate, length - 1) : startDate) })
+    return entryTimes({ allDay: true, startDate, endDate: patch.endDate ?? (allDay && !patch.startDate ? plusDays(startDate, length - 1) : startDate) }, Date.now(), floor)
   }
   const startsAt = patch.startsAt ?? (allDay ? bangkokInstant(startDateOf(occ.start), '09:00').toISOString() : occ.start.toISOString())
   // A new start without an end keeps the length (a timed entry), or takes the default (from all-day).
   const length = allDay ? PERSONAL_MINUTES_DEFAULT * 60_000 : occ.end.getTime() - occ.start.getTime()
   const endsAt = patch.endsAt ?? new Date(new Date(startsAt).getTime() + length).toISOString()
-  return entryTimes({ allDay: false, startsAt, endsAt })
+  return entryTimes({ allDay: false, startsAt, endsAt }, Date.now(), floor)
 }
 
 /** Patch fields other than times, merged over the row's. */
@@ -418,7 +426,7 @@ export async function updateEntry(db: Conn, me: Me, id: string, patch: PersonalE
     await ensureSeriesRoom(db, row)
     const [child] = await db
       .insert(personalEntries)
-      .values({ personId: me.id, ...values({ ...fields, repeat: null }, t, row.source as PersonalSource), seriesParentId: row.id })
+      .values({ personId: me.id, ...values({ ...fields, repeat: null }, t, row.source as PersonalSource, occ.start), seriesParentId: row.id })
       .returning()
     await db
       .update(personalEntries)
@@ -444,7 +452,7 @@ export async function updateEntry(db: Conn, me: Me, id: string, patch: PersonalE
       .insert(personalEntries)
       .values({
         personId: me.id,
-        ...values({ ...fields, repeat: nextRepeat }, t, row.source as PersonalSource),
+        ...values({ ...fields, repeat: nextRepeat }, t, row.source as PersonalSource, occ.start),
         skipped: row.skipped.filter((d) => d > occ.date),
         seriesParentId: row.id,
       })

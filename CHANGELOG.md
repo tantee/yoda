@@ -28,7 +28,9 @@ Runners: no update needed.
   repeat counts once), and a repeat at most 200 days changed or removed on their own. A counted repeat stores the date
   it ends on, worked out rather than walked; every read uses that stored end and steps from one date of the rule
   to the next within the range it asks for. A change that would move an entry, or a day it names, outside the range
-  is refused. `GET /me/calendar-entries` reads at most 62 days at a time.
+  is refused, except that what is already there may stay: a repeat begun more than a year ago can be moved as a whole
+  (just not further back than it began), and its old days changed or removed one at a time. A day before an entry
+  began is not one of its days. `GET /me/calendar-entries` reads at most 62 days at a time.
 - **Privacy.** An entry belongs to its owner only: every endpoint is `/me/...`, and anyone else's entry is a 404,
   admins included. Others, in free/busy and in the meeting conflict warning, see only *Busy*, unless the owner marks
   the entry visible, which shows its title there. All-day entries are not busy unless marked so.

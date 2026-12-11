@@ -353,8 +353,15 @@ describe('re-review: bounds on changes, the cap under load', () => {
   it('a change cannot carry an entry outside the bound, and a far day is refused, never a server error', async () => {
     const mon = monday()
     const gym = await add(dev, { title: 'ฟิตเนส', startsAt: iso(mon, '18:00'), repeat: { freq: 'weekly' } })
-    // A far occurrence (year 9999, before the calendar): refused as out of range, not a 500.
-    for (const day of ['9999-12-27', '0001-01-01', plusDays(mon, 7 * 400)]) {
+    // A day before the entry began (year 1) is none of its; a far occurrence (year 9999): out of range. Never a 500.
+    for (const p of [
+      await call(dev, 'PATCH', `/me/calendar-entries/${gym.id}`, { scope: 'this', occurrence: '0001-01-01', title: 'x' }),
+      await call(dev, 'DELETE', `/me/calendar-entries/${gym.id}?scope=this&occurrence=0001-01-01`),
+    ]) {
+      expect(p.statusCode, p.body).toBe(422)
+      expect(reason(p)).toBe('not_an_occurrence')
+    }
+    for (const day of ['9999-12-27', plusDays(mon, 7 * 400)]) {
       const p = await call(dev, 'PATCH', `/me/calendar-entries/${gym.id}`, { scope: 'this', occurrence: day, title: 'x' })
       expect(p.statusCode, p.body).toBe(422)
       expect(reason(p)).toBe('date_range')
@@ -371,6 +378,46 @@ describe('re-review: bounds on changes, the cap under load', () => {
     expect(reason(await call(dev, 'PATCH', `/me/calendar-entries/${gym.id}`, { scope: 'all', occurrence: later, startsAt: iso(back, '18:00') }))).toBe('date_range')
     // The entry is as it was.
     expect(((await call(dev, 'GET', `/me/calendar-entries/${gym.id}`)).json() as PersonalEntry).startDate).toBe(mon)
+  })
+
+  it('a repeat begun more than a year ago can still be moved as a whole, and its old days changed or removed', async () => {
+    const mon = monday()
+    const db = await testDb()
+    // A weekly meeting at 09:00 that began 58 weeks ago (moved back in the database: an add that old is refused).
+    const weekly = await add(dev, { title: 'ประชุมทีม', startsAt: iso(mon, '09:00'), endsAt: iso(mon, '10:00'), repeat: { freq: 'weekly' } })
+    const began = plusDays(mon, -7 * 58)
+    await db.update(personalEntries).set({ startsAt: bangkokInstant(began, '09:00'), endsAt: bangkokInstant(began, '10:00') }).where(eq(personalEntries.id, weekly.id))
+
+    // Every occurrence from 09:00 to 10:00, opened on this week's: the first start moves an hour on, and stays where it began.
+    const moved = await call(dev, 'PATCH', `/me/calendar-entries/${weekly.id}`, { scope: 'all', occurrence: mon, startsAt: iso(mon, '10:00'), endsAt: iso(mon, '11:00') })
+    expect(moved.statusCode, moved.body).toBe(200)
+    expect((moved.json() as PersonalEntry).startDate).toBe(began)
+    expect((moved.json() as PersonalEntry).startsAt).toBe(bangkokInstant(began, '10:00').toISOString())
+    // Opened on its first day too: later in the day.
+    const again = await call(dev, 'PATCH', `/me/calendar-entries/${weekly.id}`, { scope: 'all', occurrence: began, startsAt: iso(began, '10:30'), endsAt: iso(began, '11:30') })
+    expect(again.statusCode, again.body).toBe(200)
+    // A shift further into the past than it began, past the year back, is still refused (even half an hour).
+    expect(reason(await call(dev, 'PATCH', `/me/calendar-entries/${weekly.id}`, { scope: 'all', occurrence: began, startsAt: iso(began, '10:00') }))).toBe('date_range')
+    expect(reason(await call(dev, 'PATCH', `/me/calendar-entries/${weekly.id}`, { scope: 'all', occurrence: mon, startsAt: iso(plusDays(mon, -7), '10:30') }))).toBe('date_range')
+    expect(reason(await call(dev, 'PATCH', `/me/calendar-entries/${weekly.id}`, { scope: 'all', occurrence: began, startsAt: iso(plusDays(began, -1), '10:30') }))).toBe('date_range')
+    expect(((await call(dev, 'GET', `/me/calendar-entries/${weekly.id}`)).json() as PersonalEntry).startsAt).toBe(bangkokInstant(began, '10:30').toISOString())
+
+    // One day more than a year back: changed on its own, or removed.
+    const oldDay = plusDays(began, 7)
+    const one = await call(dev, 'PATCH', `/me/calendar-entries/${weekly.id}`, { scope: 'this', occurrence: oldDay, title: 'ประชุมทีม (ย้ายห้อง)' })
+    expect(one.statusCode, one.body).toBe(200)
+    expect((one.json() as PersonalEntry).startDate).toBe(oldDay)
+    const gone = await call(dev, 'DELETE', `/me/calendar-entries/${weekly.id}?scope=this&occurrence=${plusDays(began, 14)}`)
+    expect(gone.statusCode, gone.body).toBe(204)
+    // Moved on its own further back past the year: refused; within its old day: fine.
+    expect(reason(await call(dev, 'PATCH', `/me/calendar-entries/${weekly.id}`, { scope: 'this', occurrence: plusDays(began, 21), startsAt: iso(plusDays(began, 20), '10:30') }))).toBe('date_range')
+    const later = await call(dev, 'PATCH', `/me/calendar-entries/${weekly.id}`, { scope: 'this', occurrence: plusDays(began, 21), startsAt: iso(plusDays(began, 21), '13:00') })
+    expect(later.statusCode, later.body).toBe(200)
+    // From an old day on: the rest of the repeat splits off there.
+    const following = await call(dev, 'PATCH', `/me/calendar-entries/${weekly.id}`, { scope: 'following', occurrence: plusDays(began, 28), title: 'ประชุมทีมใหม่' })
+    expect(following.statusCode, following.body).toBe(200)
+    const [row] = await db.select().from(personalEntries).where(eq(personalEntries.id, weekly.id))
+    expect(row!.skipped).toEqual(expect.arrayContaining([oldDay, plusDays(began, 14), plusDays(began, 21)]))
   })
 
   it('the own-entries list reads at most a calendar range at a time', async () => {
