@@ -406,8 +406,14 @@ a denial in `disallowedTools` still wins), and `"codeBuildTools"` decides whethe
 build and tests: the dev profile's commands and the build tools the default branch shows (`./mvnw`, `mvn`,
 `./gradlew`, `gradle`, the package manager's `install` / `test` / `run`, `make`, `go`, `cargo`, `pytest`, and the
 Java version checks). Those run code the agent wrote on the machine as the runner's user, outside the checks'
-sandbox, so `"auto"` (the default) gives them only where an admin turned on **Allow runners to check code without a
-sandbox**; `"on"` gives them on this machine whatever that says (the owner's choice), `"off"` never. The task result
+sandbox, so `"auto"` (the default) gives them only on a runner with `"verifySandbox": "none"` and only where an
+admin turned on **Allow runners to check code without a sandbox**; `"on"` gives them on this machine whatever that
+says (the owner's choice), `"off"` never. A code run's agent has the agent environment (no SSH agent, askpass,
+code-host or package tokens, or variables named like secrets; git with no credential helper, ssh, hooks, fsmonitor
+or signing, pushing nowhere), may not edit `.git`, and may not use `git diff --no-index`, `--output=…` or
+`git commit -F`/`--template` to reach files outside the worktree. A script the agent changed still runs as the
+runner's user (it can read an unencrypted SSH key, for example), so protected branches on the code host stay the
+last line. The task result
 lists the commands the tool policy refused the agent, says when the runner committed and pushed what the agent left
 uncommitted, and says when a run added no commit to a branch that already had a merge request. Without the build
 commands, the runner's own checks (`verify`, in a container whose `verifyImage` has the project's toolchain, e.g. a

@@ -99,7 +99,7 @@ export function codexExecutor(cfg: Pick<RunnerConfig, 'coreUrl' | 'token' | 'ext
         ]
         const p = await runProcess('codex', args, {
           cwd: input.dir,
-          env: { ...(input.agent ? agentEnv(opts.env ?? process.env) : childEnv(opts.env ?? process.env)), [TOKEN_ENV]: cfg.token },
+          env: { ...(input.agent || input.code ? agentEnv(opts.env ?? process.env, 'codex') : childEnv(opts.env ?? process.env)), [TOKEN_ENV]: cfg.token },
           stdin: input.prompt,
           timeoutMs: input.timeoutMs,
           signal: input.signal,

@@ -153,19 +153,30 @@ const DECISION_EVENTS = ['work_item.repos_deciding', 'work_item.repos_planned', 
  * True when it started a decision. Reads the item without locking it (the caller holds its lock, or locked it).
  */
 export async function decideReposBeforeCode(ctx: WorkCtx, itemId: string, trigger: 'code_task' | 'sweep'): Promise<boolean> {
-  const { tx } = ctx
+  const item = await repoDecisionDue(ctx.tx, itemId)
+  if (!item) return false
+  await startRepoDecision(ctx, item, trigger)
+  return true
+}
+
+/**
+ * The item when its repositories should be decided now (read without locking it): active, top-level, not deciding;
+ * its current step has a code task (so never an item past its code step); no phase plan; two or more linked
+ * repositories, none planned; a project that uses the AI; and not asked since its code task's latest attempt.
+ */
+async function repoDecisionDue(tx: Tx, itemId: string): Promise<WorkItemRow | null> {
   const [item] = await tx.select().from(workItems).where(eq(workItems.id, itemId))
-  if (!item || item.state !== 'active' || item.parentId || reposDeciding(item.reposDecidingAt, new Date())) return false
+  if (!item || item.state !== 'active' || item.parentId || reposDeciding(item.reposDecidingAt, new Date())) return null
   const def = await definitionOf(tx, item)
   const step = def.steps.find((s) => s.key === item.currentStepKey)
   const codeKeys = step?.tasks.filter((t) => t.capability === 'code-change').map((t) => t.key) ?? []
-  if (!step || !codeKeys.length) return false
+  if (!step || !codeKeys.length) return null
   const plan = await planOf(tx, item.id)
-  if (plan && plan.state !== 'single') return false
+  if (plan && plan.state !== 'single') return null
   const links = await itemRepoLinks(tx, item.id)
-  if (links.length < 2 || links.some((l) => l.scope !== null)) return false
+  if (links.length < 2 || links.some((l) => l.scope !== null)) return null
   const [p] = await tx.select({ noAi: projects.noAi }).from(projects).where(eq(projects.id, item.projectId))
-  if (!p || p.noAi) return false
+  if (!p || p.noAi) return null
   // Once per attempt of the code task: none after the latest attempt was created.
   const [code] = await tx
     .select({ id: tasks.id })
@@ -173,60 +184,69 @@ export async function decideReposBeforeCode(ctx: WorkCtx, itemId: string, trigge
     .where(and(eq(tasks.workItemId, item.id), eq(tasks.stepKey, step.key), inArray(tasks.templateTaskKey, codeKeys), isNull(tasks.supersededAt)))
     .orderBy(desc(tasks.attempt))
     .limit(1)
-  if (!code) return false
+  if (!code) return null
   const [created] = await tx.select({ seq: events.seq }).from(events).where(and(eq(events.taskId, code.id), eq(events.type, 'task.created'))).orderBy(desc(events.seq)).limit(1)
   const [asked] = await tx
     .select({ seq: events.seq })
     .from(events)
     .where(and(eq(events.workItemId, item.id), inArray(events.type, DECISION_EVENTS), ...(created ? [gt(events.seq, created.seq)] : [])))
     .limit(1)
-  if (asked) return false
-  await startRepoDecision(ctx, item, trigger)
-  return true
+  return asked ? null : item
 }
 
 /**
  * 1.70.0: items already at their code step with two or more linked repositories and no plan (an item from before 1.67,
  * or one whose code step began before its decision): the decision starts now (`decideReposBeforeCode`), once per
  * attempt of the code task. The AI is called by the `repo-scope` job, never here. Runs with the 15-minute sweep.
+ *
+ * The query narrows the items; the exact check (`repoDecisionDue`, which knows the workflow: is the current step a code
+ * step) reads each without locking it, and only an item that is due is locked. Candidates are read page by page to the
+ * end (security review M3), so items past their code step, which the query cannot tell apart, never use up the sweep.
  */
-export async function sweepUndecidedRepos(deps: WorkDeps, limit = 25): Promise<number> {
+export async function sweepUndecidedRepos(deps: WorkDeps, limit = 25, page = 200): Promise<number> {
   const stale = new Date(Date.now() - REPO_SCOPE_HOLD_MS).toISOString()
-  const rows = await deps.db
-    .select({ id: workItems.id })
-    .from(workItems)
-    .innerJoin(projects, eq(projects.id, workItems.projectId))
-    .where(
-      and(
-        eq(workItems.state, 'active'),
-        isNull(workItems.parentId),
-        eq(projects.noAi, false),
-        sql`(${workItems.reposDecidingAt} is null or ${workItems.reposDecidingAt} <= ${stale}::timestamptz)`,
-        sql`(select count(*) from ${workItemRepos} r where r.work_item_id = ${workItems.id}) >= 2`,
-        sql`not exists (select 1 from ${workItemRepos} r where r.work_item_id = ${workItems.id} and r.scope is not null)`,
-        sql`exists (select 1 from ${tasks} t where t.work_item_id = ${workItems.id} and t.step_key = ${workItems.currentStepKey} and t.superseded_at is null)`,
-        sql`not exists (select 1 from ${phasePlans} pp where pp.work_item_id = ${workItems.id} and pp.state <> 'single')`,
-        // Not asked since the step's latest task was created (decideReposBeforeCode checks the code task exactly).
-        sql`not exists (
-          select 1 from ${events} e
-          where e.work_item_id = ${workItems.id} and e.type in ('work_item.repos_deciding', 'work_item.repos_planned', 'work_item.repos_plan_failed')
-            and e.seq > coalesce((
-              select max(c.seq) from ${events} c join ${tasks} t on t.id = c.task_id
-              where t.work_item_id = ${workItems.id} and t.step_key = ${workItems.currentStepKey} and t.superseded_at is null and c.type = 'task.created'
-            ), 0)
-        )`,
-      ),
-    )
-    .orderBy(asc(workItems.updatedAt))
-    .limit(limit * 8)
   let n = 0
-  for (const r of rows) {
-    if (n >= limit) break
-    const started = await runWork(deps, { id: null, kind: 'system' }, async (ctx) => {
-      await lockItem(ctx.tx, r.id)
-      return decideReposBeforeCode(ctx, r.id, 'sweep')
-    })
-    if (started) n++
+  let after: string | null = null
+  while (n < limit) {
+    const rows: { id: string }[] = await deps.db
+      .select({ id: workItems.id })
+      .from(workItems)
+      .innerJoin(projects, eq(projects.id, workItems.projectId))
+      .where(
+        and(
+          eq(workItems.state, 'active'),
+          isNull(workItems.parentId),
+          eq(projects.noAi, false),
+          ...(after ? [gt(workItems.id, after)] : []),
+          sql`(${workItems.reposDecidingAt} is null or ${workItems.reposDecidingAt} <= ${stale}::timestamptz)`,
+          sql`(select count(*) from ${workItemRepos} r where r.work_item_id = ${workItems.id}) >= 2`,
+          sql`not exists (select 1 from ${workItemRepos} r where r.work_item_id = ${workItems.id} and r.scope is not null)`,
+          sql`exists (select 1 from ${tasks} t where t.work_item_id = ${workItems.id} and t.step_key = ${workItems.currentStepKey} and t.superseded_at is null)`,
+          sql`not exists (select 1 from ${phasePlans} pp where pp.work_item_id = ${workItems.id} and pp.state <> 'single')`,
+          // Not asked since the step's latest task was created (the exact check compares with the code task's).
+          sql`not exists (
+            select 1 from ${events} e
+            where e.work_item_id = ${workItems.id} and e.type in ('work_item.repos_deciding', 'work_item.repos_planned', 'work_item.repos_plan_failed')
+              and e.seq > coalesce((
+                select max(c.seq) from ${events} c join ${tasks} t on t.id = c.task_id
+                where t.work_item_id = ${workItems.id} and t.step_key = ${workItems.currentStepKey} and t.superseded_at is null and c.type = 'task.created'
+              ), 0)
+          )`,
+        ),
+      )
+      .orderBy(asc(workItems.id))
+      .limit(page)
+    for (const r of rows) {
+      if (n >= limit) break
+      const started = await runWork(deps, { id: null, kind: 'system' }, async (ctx) => {
+        if (!(await repoDecisionDue(ctx.tx, r.id))) return false
+        await lockItem(ctx.tx, r.id)
+        return decideReposBeforeCode(ctx, r.id, 'sweep')
+      })
+      if (started) n++
+    }
+    if (rows.length < page) break
+    after = rows[rows.length - 1]!.id
   }
   return n
 }

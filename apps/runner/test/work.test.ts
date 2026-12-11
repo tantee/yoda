@@ -147,9 +147,11 @@ describe('workTask', () => {
     git(seed, 'add', 'pom.xml', 'mvnw')
     git(seed, 'commit', '-q', '-m', 'maven')
     git(seed, 'push', '-q', 'origin', 'main')
+    // A runner whose checks run on its host (verifySandbox none), the admin switch still off.
+    const host = RunnerConfig.parse({ ...cfg(), verifySandbox: 'none' })
     let allow: string[] = []
     await workTask(
-      { cfg: cfg(), core, executor: fakeExecutor((input) => ((allow = input.code?.allow ?? []), { ...commitFile(input), denied: ['./mvnw -q test'] })) },
+      { cfg: host, core, executor: fakeExecutor((input) => ((allow = input.code?.allow ?? []), { ...commitFile(input), denied: ['./mvnw -q test'] })) },
       { taskId: TASK_ID },
     )
     expect(allow).toContain('Bash(git commit:*)')
@@ -159,22 +161,45 @@ describe('workTask', () => {
     expect(text).toContain('Allow runners to check code without a sandbox')
     // The admin allows it: the next run gets the build commands.
     fake.code = { ...fake.code, checks: { allowUnsandboxed: true, previewHosts: [] } }
-    await workTask({ cfg: cfg(), core, executor: fakeExecutor((input) => ((allow = input.code?.allow ?? []), commitFile(input))) }, { taskId: TASK_ID })
+    await workTask({ cfg: host, core, executor: fakeExecutor((input) => ((allow = input.code?.allow ?? []), commitFile(input))) }, { taskId: TASK_ID })
     expect(allow).toEqual(expect.arrayContaining(['Bash(./mvnw:*)', 'Bash(mvn:*)']))
   })
 
-  it('1.70: codeBuildTools off: only the git commands, no build tools', async () => {
+  it('1.70.0 (security review M2): auto on a runner with a sandbox keeps builds in its checks even when the admin allows code without one', async () => {
     const seed = join(tmp.dir, 'seed')
     writeFileSync(join(seed, 'pom.xml'), '<project/>\n')
     git(seed, 'add', 'pom.xml')
     git(seed, 'commit', '-q', '-m', 'maven')
     git(seed, 'push', '-q', 'origin', 'main')
+    fake.code = { ...fake.code, checks: { allowUnsandboxed: true, previewHosts: [] } }
     let allow: string[] = []
-    const off = RunnerConfig.parse({ ...cfg(), codeBuildTools: 'off' })
-    await workTask({ cfg: off, core, executor: fakeExecutor((input) => ((allow = input.code?.allow ?? []), commitFile(input))) }, { taskId: TASK_ID })
+    // The default verifySandbox is docker.
+    await workTask(
+      { cfg: cfg(), core, executor: fakeExecutor((input) => ((allow = input.code?.allow ?? []), { ...commitFile(input), denied: ['mvn -q test'] })) },
+      { taskId: TASK_ID },
+    )
     expect(allow).toContain('Bash(git commit:*)')
     expect(allow).not.toContain('Bash(mvn:*)')
-    expect(fake.named('submit_result')[0]!.args.text).not.toContain('tool policy refused')
+    const text = String(fake.named('submit_result')[0]!.args.text)
+    expect(text).toContain('checks code in a sandbox')
+    expect(text).not.toContain('Allow runners to check code without a sandbox')
+  })
+
+  it('1.70: codeBuildTools off: only the git commands, no build tools; the note names the owner\'s setting (1.70.0, L5)', async () => {
+    const seed = join(tmp.dir, 'seed')
+    writeFileSync(join(seed, 'pom.xml'), '<project/>\n')
+    git(seed, 'add', 'pom.xml')
+    git(seed, 'commit', '-q', '-m', 'maven')
+    git(seed, 'push', '-q', 'origin', 'main')
+    fake.code = { ...fake.code, checks: { allowUnsandboxed: true, previewHosts: [] } }
+    let allow: string[] = []
+    const off = RunnerConfig.parse({ ...cfg(), codeBuildTools: 'off', verifySandbox: 'none' })
+    await workTask({ cfg: off, core, executor: fakeExecutor((input) => ((allow = input.code?.allow ?? []), { ...commitFile(input), denied: ['mvn -q test'] })) }, { taskId: TASK_ID })
+    expect(allow).toContain('Bash(git commit:*)')
+    expect(allow).not.toContain('Bash(mvn:*)')
+    const text = String(fake.named('submit_result')[0]!.args.text)
+    expect(text).toContain('codeBuildTools: "off"')
+    expect(text).not.toContain('Allow runners to check code without a sandbox')
   })
 
   it('1.70: a run that adds no commit to a branch with an earlier run\'s work says its merge request is unchanged', async () => {

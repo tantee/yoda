@@ -10,7 +10,9 @@ import type { DevProfile } from '@yoda/shared'
  * (`CODE_GIT_RULES`; pushing and switching branches stay denied), and, where `codeBuildTools` allows it, the
  * repository's build and test commands: the dev profile's commands and the build tools the repository's default branch
  * shows (`codeBuildRules`). Those run code the agent wrote as the runner's user, outside the checks' sandbox, so `auto`
- * gives them only where an admin allows code to run without a sandbox (as for `verifySandbox: "none"`).
+ * gives them only on a runner whose checks already run on its host (`verifySandbox: "none"`) where an admin allows
+ * that. Since 1.70.0 a code run's agent has the agent environment (no credentials or secrets, git pushing nowhere) and
+ * may not change `.git` or reach outside the worktree with git (`CODE_GIT_DENIALS`).
  */
 
 /** Git commands an agent needs to commit its work on the run's branch (denials in `disallowedTools` still win). */
@@ -24,6 +26,19 @@ export const CODE_GIT_RULES = [
   'Bash(git restore:*)',
   'Bash(git rm:*)',
   'Bash(git mv:*)',
+]
+
+/**
+ * What the code run's git commands may never do (1.70.0, security review M1): read or write a file outside the
+ * worktree (`git diff --no-index`, `--output=<file>`, a commit message read from a file). Prefix rules, and the same
+ * with a wildcard for the option after others.
+ */
+export const CODE_GIT_DENIALS = [
+  'Bash(git diff --no-index:*)',
+  'Bash(git diff * --no-index*)',
+  ...['diff', 'log', 'show'].flatMap((c) => [`Bash(git ${c} --output:*)`, `Bash(git ${c} * --output*)`]),
+  ...['-F', '-t'].flatMap((o) => [`Bash(git commit ${o}:*)`, `Bash(git commit * ${o} *)`]),
+  ...['--file', '--template'].flatMap((o) => [`Bash(git commit ${o}:*)`, `Bash(git commit * ${o}*)`]),
 ]
 
 const rule = (cmd: string) => `Bash(${cmd}:*)`
@@ -74,12 +89,25 @@ export function codeBuildRules(profile: DevProfile | null | undefined, files: st
 /** A permission denial as Claude Code reports it (`permission_denials` of its result event). */
 export type Denial = { tool_name?: string; tool_input?: unknown }
 
-/** The denied tool calls in a few words each (a Bash command, or the tool's name), deduplicated, at most 20. */
+/**
+ * A denied command as the task shows it (security review L3): what looks like a secret is cut out (an
+ * `Authorization` or token header's value, `token=`/`password=` values, a URL's user and password, long tokens).
+ */
+export function redactCommand(cmd: string): string {
+  return cmd
+    .replace(/((?:authorization|private-token|x-api-key|api-key|x-auth-token|cookie)\s*:\s*)(?:(?:bearer|basic|token)\s+)?[^\s'"]+/gi, '$1…')
+    .replace(/\b([A-Za-z0-9_]*(?:token|secret|password|passwd|apikey|api_key|key)[A-Za-z0-9_]*\s*[=:]\s*)(['"]?)[^\s'"]+\2/gi, '$1…')
+    .replace(/(\b[a-z][a-z0-9+.-]*:\/\/)[^/\s:@]+(?::[^/\s@]*)?@/gi, '$1…@')
+    .replace(/\b(?:gh[pousr]_|glpat-|github_pat_|yoda_rt_|xox[abp]-|sk-)[A-Za-z0-9_-]{8,}/g, '…')
+    .replace(/\b(?![0-9a-f]{40,64}\b)[A-Za-z0-9+/_-]{40,}={0,2}/g, '…')
+}
+
+/** The denied tool calls in a few words each (a Bash command, redacted, or the tool's name), deduplicated, at most 20. */
 export function deniedCalls(denials: readonly Denial[] | undefined): string[] {
   const out = new Set<string>()
   for (const d of denials ?? []) {
     const input = d.tool_input as { command?: unknown } | undefined
-    const text = d.tool_name === 'Bash' && typeof input?.command === 'string' ? input.command.replace(/\s+/g, ' ').trim().slice(0, 160) : (d.tool_name ?? '').slice(0, 80)
+    const text = d.tool_name === 'Bash' && typeof input?.command === 'string' ? redactCommand(input.command.replace(/\s+/g, ' ').trim()).slice(0, 160) : (d.tool_name ?? '').slice(0, 80)
     if (text) out.add(text)
     if (out.size >= 20) break
   }
@@ -87,17 +115,32 @@ export function deniedCalls(denials: readonly Denial[] | undefined): string[] {
 }
 
 /**
- * The task result's note on what the runner's policy refused the agent, and what the runner did about it. `buildHeld`:
+ * Why the repository's build and test commands were not given to the agent (`codeBuildTools`): `off`, the runner's
+ * owner turned them off; `sandbox`, (auto) this runner checks code in a sandbox, so builds stay there; `admin`, (auto)
+ * the admin does not allow code to run without a sandbox. Null: given, or the repository shows none.
+ */
+export type BuildHeld = 'off' | 'sandbox' | 'admin' | null
+
+const HELD_ADVICE: Record<Exclude<BuildHeld, null>, string> = {
+  off: 'เจ้าของ runner ปิดไว้ (codeBuildTools: "off") ตั้งเป็น "on" ถ้าต้องการให้ agent รัน build และ test บนเครื่องนี้ / The runner\'s owner turned this off (codeBuildTools: "off"); set it to "on" to let the agent build and test on this machine.',
+  sandbox:
+    'runner นี้ตรวจโค้ดใน sandbox (verifySandbox) build และ test จึงรันในการตรวจของ runner (verify) แทน ถ้าต้องการให้ agent รันเองบนเครื่องนี้ เจ้าของ runner ตั้ง codeBuildTools: "on" / This runner checks code in a sandbox (verifySandbox), so builds and tests run in its checks (verify) instead; to let the agent run them on this machine, the runner\'s owner sets codeBuildTools: "on".',
+  admin:
+    'ผู้ดูแลระบบยังไม่อนุญาตให้รันโค้ดนอก sandbox เปิดได้ที่ Runners → "Allow runners to check code without a sandbox" หรือเจ้าของ runner ตั้ง codeBuildTools: "on" / An admin has not allowed code to run without a sandbox: Runners → "Allow runners to check code without a sandbox", or the runner\'s owner sets codeBuildTools: "on".',
+}
+
+/**
+ * The task result's note on what the runner's policy refused the agent, and what the runner did about it. `held`: why
  * the repository's build and test commands were not given to the agent on this machine (`codeBuildTools`).
  */
-export function policyNote(denied: readonly string[], leftovers: boolean, buildHeld = false): string | null {
+export function policyNote(denied: readonly string[], leftovers: boolean, held: BuildHeld = null): string | null {
   const lines: string[] = []
   if (denied.length) {
     lines.push(
       'คำสั่งที่ runner ไม่อนุญาตให้ agent รัน / Commands the runner\'s tool policy refused the agent:',
       ...denied.map((d) => `- \`${d.replaceAll('`', "'")}\``),
-      buildHeld
-        ? 'runner นี้ไม่ให้ agent รัน build และ test ของ repository บนเครื่องนี้ (โค้ดที่ AI เขียนจะรันนอก sandbox) ผู้ดูแลระบบเปิดได้ที่ Runners → "Allow runners to check code without a sandbox" หรือเจ้าของ runner ตั้ง codeBuildTools: "on" ถ้าเปิด verify การตรวจของ runner จะรัน test ใน container ให้ / This runner does not let the agent run the repository\'s build and tests on this machine (code the AI wrote would run outside a sandbox). An admin allows it with Runners → "Allow runners to check code without a sandbox", or the runner\'s owner sets codeBuildTools: "on"; with verify on, the runner\'s checks run the tests in a container.'
+      held
+        ? `runner นี้ไม่ให้ agent รัน build และ test ของ repository บนเครื่องนี้ (โค้ดที่ AI เขียนจะรันนอก sandbox) / This runner does not let the agent run the repository's build and tests on this machine (code the AI wrote would run outside a sandbox). ${HELD_ADVICE[held]}`
         : 'ถ้าต้องให้ agent รันได้ เพิ่มใน allowedTools ของ runner / To let agents run them, add them to the runner\'s allowedTools.',
     )
   }

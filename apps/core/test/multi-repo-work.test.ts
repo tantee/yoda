@@ -1,10 +1,10 @@
 import type { FastifyInstance } from 'fastify'
 import { codegenByMatches, RecordConventionInput, type Me, type PhasePlanView, type Task, type WorkItemDetail, type WorkItemReposView, type WriteKnowledgeInput } from '@yoda/shared'
-import { and, eq, isNull } from 'drizzle-orm'
+import { and, eq, inArray, isNull } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AppDeps } from '../src/app.js'
 import { checkPhasePlan, runPhasePlan, runRepoScope, sweepUndecidedRepos } from '../src/work/phases.js'
-import { coordinatorLog, coordinatorQuestions, coordinatorReplans, events, knowledgeEntries, mergeRequests, notifications, people, phasePlans, projectRepos, projects, runners, tasks, workItemPhases, workItemRepos, workItems } from '../src/db/schema.js'
+import { coordinatorLog, coordinatorQuestions, coordinatorReplans, events, knowledgeEntries, mergeRequests, notifications, people, phasePlans, projectRepos, projects, proposals, runners, tasks, workItemPhases, workItemRepos, workItems } from '../src/db/schema.js'
 import { buildReplan, checkReplan, removablePlanned, replanWhy, replansUsed } from '../src/coordinator/replan.js'
 import { coordinatorTick } from '../src/coordinator/service.js'
 import { GitLabClient } from '../src/gitlab/client.js'
@@ -795,8 +795,22 @@ describe('an item across repositories without phases', { timeout: 60_000 }, () =
       await run(itemId, { repoId: apiRepo })
       const first = (await latest(itemId, 'implement'))!
       expect(first.state).toBe('accepted')
+      // The code review is open, and an AI proposal to move on waits for the PM.
+      const review = (await latest(itemId, 'review-code'))!
+      expect(review.state).not.toBe('accepted')
+      const [prop] = await app.deps.db
+        .insert(proposals)
+        .values({ projectId, workItemId: itemId, kind: 'step_advance', createdByKind: 'ai', payload: { fromStep: 'dev', toStep: 'qc' } })
+        .returning()
       await planBoth()
       expect(await reposOf(itemId)).toMatchObject({ planned: 2, pending: 1, decision: null, canAdd: true })
+      // The review is closed as a send-back closes it: nothing is written as the reviewer's (security review L1).
+      const [closed] = await app.deps.db.select().from(tasks).where(eq(tasks.id, review.id))
+      expect(closed).toMatchObject({ state: 'rejected', result: review.result })
+      const [why] = await app.deps.db.select().from(events).where(and(eq(events.taskId, review.id), eq(events.type, 'task.rejected')))
+      expect(why).toMatchObject({ reason: 'repos_added' })
+      // The proposal to move on is stale (L6).
+      expect((await app.deps.db.select().from(proposals).where(eq(proposals.id, prop!.id)))[0]).toMatchObject({ state: 'superseded' })
       // Another attempt of the code task, for the web UI only; its review waits for it again.
       const again = (await latest(itemId, 'implement'))!
       expect(again.id).not.toBe(first.id)
@@ -866,6 +880,29 @@ describe('an item across repositories without phases', { timeout: 60_000 }, () =
       // A project that sends nothing to the AI is never swept; the card says a person plans.
       await app.deps.db.update(projects).set({ noAi: true }).where(eq(projects.id, projectId))
       expect((await reposOf(itemId)).unplanned).toBe('no_ai')
+    })
+
+    it('the sweep passes over items past their code step without asking or locking them, page by page, and still reaches the item at its code step (security review M3)', async () => {
+      const db = app.deps.db
+      const templateId = (await latestTemplate(db, 'bug-fix'))!.id
+      const past: string[] = []
+      for (let i = 0; i < 3; i++) {
+        const [w] = await db.insert(workItems).values({ projectId, templateId, title: `In testing ${i}`, ownerId: pm.id, requesterId: pm.id, currentStepKey: 'qc' }).returning()
+        past.push(w!.id)
+        await db.insert(workItemRepos).values([
+          { workItemId: w!.id, repoId: apiRepo },
+          { workItemId: w!.id, repoId: webRepo },
+        ])
+        await db.insert(tasks).values({ workItemId: w!.id, projectId, stepKey: 'qc', attempt: 1, type: 'human', role: 'QC', executor: 'human', state: 'open', templateTaskKey: 'deploy-test', assigneeId: qc.id })
+      }
+      // One candidate per page: every page is read, the items in testing are passed over.
+      expect(await sweepUndecidedRepos(app.deps, 25, 1)).toBe(1)
+      expect((await reposOf(itemId)).decision).toMatchObject({ state: 'deciding' })
+      const asked = await db.select().from(events).where(and(inArray(events.workItemId, past), inArray(events.type, ['work_item.repos_deciding', 'work_item.repos_plan_failed'])))
+      expect(asked).toEqual([])
+      for (const id of past) expect((await reposOf(id)).unplanned).toBe('past_code')
+      // Nothing else is due: the next sweep starts nothing.
+      expect(await sweepUndecidedRepos(app.deps, 25, 1)).toBe(0)
     })
 
     it('sent back from testing to its code step: the new code attempt waits for the AI, which plans both; the run works the UI', async () => {

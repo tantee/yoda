@@ -114,19 +114,27 @@ without phases (`maybeDecideRepos`), so an item that reached its code step any o
   (`sweepUndecidedRepos`, trigger `sweep`; the AI call is in the `repo-scope` job). It applies to a top-level item at
   a step with a code task, with no phase plan or a `single` one (planning failed), two or more linked repositories and
   none decided, in a project that sends work to the AI, once per attempt of the code task (no decision event since
-  that attempt's `task.created`). It holds runners like the step-entry decision (`work_item.repos_deciding`).
+  that attempt's `task.created`). It holds runners like the step-entry decision (`work_item.repos_deciding`). The
+  sweep's query only narrows the candidates (it cannot read the workflow); each is checked without a lock
+  (`repoDecisionDue`) and locked only when due, and the candidates are read page by page to the end, so items past
+  their code step never use up the sweep (security review M3).
 - **A repository with the item's merge request is planned** (`planReposWithMr`), whatever the AI says: the work there
   happened.
 - **`code_step_passed` means past the code step**: the current step comes after every step with a code task
   (`stepAfterCode`). At the code step a repository may be added even when this round's code task is accepted;
   `reopenCodeForRepos` then gives the code task another attempt for the planned repositories without a merge request
-  (open reviews of it are rejected, accepted ones superseded, so the review is done again), recorded as
+  (open reviews of it are rejected as a send-back rejects them, with no result written in the reviewer's name, and
+  accepted ones superseded, so the review is done again; a pending `step_advance` proposal is superseded), recorded as
   `work_item.code_reopened_for_repos`. The AI's answer does the same; it is dropped as `late` only past the code step.
   The view carries `canAdd` (the same rule, so the card hides "add" past the code step) and `unplanned`
   (`before_code`, `code_ran`, `past_code`, `no_ai`) for the card's text.
 - **Runner (1.70.0).** A code run always gets the git commands to commit (`CODE_GIT_RULES`) and, with `codeBuildTools`
-  (`auto`: where the admin allows code outside a sandbox; `on`; `off`), the repository's build and test commands
-  (`codeBuildRules`: the dev profile and the default branch's build files). Claude Code's `permission_denials` are read
+  (`auto`: on a runner with `verifySandbox: "none"` where the admin allows code outside a sandbox; `on`; `off`), the
+  repository's build and test commands (`codeBuildRules`: the dev profile and the default branch's build files). The
+  agent has `agentEnv` (no credentials or secret-named variables; git with no credential helper, ssh, hooks,
+  fsmonitor or signing, and a push URL that goes nowhere), `agentGitDenials('.')`, and `CODE_GIT_DENIALS` (no
+  `git diff --no-index`, `--output`, `git commit -F`/`--template`). Refused commands are listed with token-like
+  values redacted. Claude Code's `permission_denials` are read
   from the result and listed on the task, with a note when the runner committed for the agent; a run that added no
   commit to a branch with earlier commits says its merge request is unchanged. The owner's runner had no way to run
   `./mvnw`, `mvn` or `java` (the defaults allow only git), which is why the tests never ran.

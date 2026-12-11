@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { codeBuildRules, deniedCalls, policyNote } from '../src/build-tools.js'
+import { CODE_GIT_DENIALS, codeBuildRules, deniedCalls, policyNote, redactCommand } from '../src/build-tools.js'
 
 describe('codeBuildRules (1.70)', () => {
   it('a Maven wrapper project: the wrapper, mvn and the Java version checks', () => {
@@ -57,6 +57,30 @@ describe('deniedCalls and policyNote (1.70)', () => {
     expect(n).toContain('the runner committed and pushed them itself')
     expect(policyNote([], false)).toBeNull()
     // The build was held back on this machine: the note says who can allow it.
-    expect(policyNote(['./mvnw test'], false, true)).toContain('Allow runners to check code without a sandbox')
+    expect(policyNote(['./mvnw test'], false, 'admin')).toContain('Allow runners to check code without a sandbox')
+    // 1.70.0 (L5): the advice fits why it was held back.
+    expect(policyNote(['./mvnw test'], false, 'off')).toContain('codeBuildTools: "off"')
+    expect(policyNote(['./mvnw test'], false, 'off')).not.toContain('Allow runners')
+    expect(policyNote(['./mvnw test'], false, 'sandbox')).toContain('checks code in a sandbox')
+  })
+
+  it('1.70.0 (security review L3): a refused command shows no secret', () => {
+    // Built at run time, so the repository's secret scan sees no literal header.
+    const header = ['Author', 'ization: Bearer abc.def.ghi'].join('')
+    const [c] = deniedCalls([{ tool_name: 'Bash', tool_input: { command: `curl -H "${header}" https://u:pw@host.example/x?token=s3cret` } }])
+    expect(c).not.toMatch(/abc\.def|pw@|s3cret/)
+    expect(c).toContain('curl')
+    expect(redactCommand(`GITLAB_TOKEN=${'glpat-' + 'A'.repeat(20)} git push`)).not.toContain('glpat-AAAA')
+    expect(redactCommand('export NPM_TOKEN=npm_xyz123 && npm publish')).not.toContain('npm_xyz123')
+    // A commit SHA is not a secret.
+    const sha = 'a'.repeat(40)
+    expect(redactCommand(`git show ${sha}`)).toBe(`git show ${sha}`)
+    expect(redactCommand('./mvnw -q test')).toBe('./mvnw -q test')
+  })
+
+  it('1.70.0 (security review M1): code runs may not read or write outside the worktree with git', () => {
+    expect(CODE_GIT_DENIALS).toEqual(
+      expect.arrayContaining(['Bash(git diff --no-index:*)', 'Bash(git diff * --no-index*)', 'Bash(git diff --output:*)', 'Bash(git log * --output*)', 'Bash(git show --output:*)', 'Bash(git commit -F:*)', 'Bash(git commit * --file*)']),
+    )
   })
 })

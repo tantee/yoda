@@ -4,6 +4,7 @@ import { forbidden, HttpError, invalidState, notFound } from '../auth/plugin.js'
 import type { Db, Tx } from '../db/client.js'
 import { agentRuns, codeHostConnections, events, mergeRequests, people, projectMembers, projectRepos, projects, tasks, workItemPhases, workItemRepos, workItems } from '../db/schema.js'
 import { notify } from '../notifications/service.js'
+import { supersedePending } from '../proposals/service.js'
 import { recordEvent, type WorkCtx } from './context.js'
 import { acceptTaskAsSystem, definitionOf, isPmOrLead, lockItem, memberRoles, type WorkItemRow } from './engine.js'
 import { dropTaskDrafts } from './drafts.js'
@@ -352,13 +353,16 @@ export async function reopenCodeForRepos(ctx: WorkCtx, item: WorkItemRow, why: '
     const r = latestOf(key)
     if (!r) continue
     if ((ACTIVE_TASK_STATES as readonly string[]).includes(r.state)) {
-      await tx.update(tasks).set({ state: 'rejected', result: { text: feedback, decision: 'changes', attachmentIds: [] }, updatedAt: sql`now()` }).where(eq(tasks.id, r.id))
+      // As a send-back does: closed, with nothing written as the reviewer's (security review L1); the event says why.
+      await tx.update(tasks).set({ state: 'rejected', updatedAt: sql`now()` }).where(eq(tasks.id, r.id))
       await dropTaskDrafts(tx, [r.id])
       await recordEvent(ctx, { type: 'task.rejected', ...base, taskId: r.id, reason: 'repos_added', payload: { via: 'repos_added' } })
     } else if (r.state === 'accepted') {
       await tx.update(tasks).set({ supersededAt: sql`now()` }).where(eq(tasks.id, r.id))
     }
   }
+  // A proposal to move on is stale now (security review L6).
+  await supersedePending(ctx, item.id, 'step_advance')
   const [last] = await tx
     .select({ attempt: tasks.attempt })
     .from(tasks)

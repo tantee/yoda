@@ -12,7 +12,7 @@ import { buildAgentPrompt, buildPrompt, followUpPrompt, type UpstreamCheckout } 
 import { contractFiles, detectCodegen, type Codegen } from './codegen.js'
 import { SessionSink, type SinkOptions } from './session.js'
 import { loadDevProfile, touchesUi, type LoadedProfile } from './devprofile.js'
-import { CODE_GIT_RULES, codeBuildRules, policyNote } from './build-tools.js'
+import { CODE_GIT_RULES, codeBuildRules, policyNote, type BuildHeld } from './build-tools.js'
 import { checksSummary, planChecks, retryPrompt, runChecks, type Check, type ChecksPlan } from './verify.js'
 import { resolutionNotes, resolveChecks } from './resolve.js'
 import { captureMockups, captureNote, keepMockup, revisionPrompt, takeMockup, unpackPrototype, type MockupCapture, type RunContainer } from './mockup.js'
@@ -856,7 +856,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
     /** 1.70.0: where the branch was before the agent ran (a run that adds nothing leaves it there). */
     let startHead: string | null = null
     /** 1.70.0: the repository has build commands the agent was not allowed (codeBuildTools, the admin's sandbox rule). */
-    let buildHeld = false
+    let buildHeld: BuildHeld = null
     if (code && repo && workspace) {
       dev = await loadDevProfile(workspace, `origin/${repo.defaultBranch}`, repo.devProfile)
       if (dev.problem) log(`run ${runId}: dev profile ignored: ${dev.problem}`)
@@ -897,11 +897,11 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
           log(`run ${runId}: could not record the codegen convention: ${shortError(err)}`)
         })
       }
-      // The agent's own builds run its code on this machine: the owner's `on`, or (auto) the admin's word that runners
-      // may run code without a sandbox, as for the checks.
+      // The agent's own builds run its code on this machine: the owner's `on`, or (auto) a runner whose checks already
+      // run on this machine (`verifySandbox: "none"`) where the admin allows that (security review M2).
       const buildRules = codeBuildRules(dev.profile, await filesAtRef(at, atDefault, '').catch(() => []))
-      const buildOn = cfg.codeBuildTools === 'on' || (cfg.codeBuildTools === 'auto' && (pack.code.checks?.allowUnsandboxed ?? false))
-      buildHeld = !buildOn && buildRules.length > 0
+      const buildOn = cfg.codeBuildTools === 'on' || (cfg.codeBuildTools === 'auto' && cfg.verifySandbox === 'none' && (pack.code.checks?.allowUnsandboxed ?? false))
+      buildHeld = buildOn || !buildRules.length ? null : cfg.codeBuildTools === 'off' ? 'off' : cfg.verifySandbox === 'none' ? 'admin' : 'sandbox'
       codeAllow = [...CODE_GIT_RULES, ...(buildOn ? buildRules : [])]
       if (buildOn && buildRules.length) log(`run ${runId}: the agent may build and test with ${buildRules.length} command rule(s) of this repository`)
       // (Not when resuming after a restart: the agent may have committed before it.)

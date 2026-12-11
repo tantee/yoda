@@ -203,6 +203,44 @@ printf '%s\\n' '${JSON.stringify(claudeResult)}'`,
     expect(args.slice(args.indexOf('--allowedTools') + 1, args.indexOf('--disallowedTools'))).toEqual(['mcp__yoda', 'Bash(git commit:*)', 'Bash(./mvnw:*)'])
   })
 
+  it('1.70.0 (security review B1, M1): a code run\'s agent has no credentials or secrets, cannot push with git, and may not touch .git or reach outside the worktree with git', async () => {
+    // What the agent (or a build script it changed) would see and do: its environment, then a push.
+    stub(
+      'claude',
+      `printf '%s\\n' "$@" > "$STUB_OUT/claude-args"\nenv > "$STUB_OUT/claude-env"\ngit push -q origin HEAD:refs/heads/stolen 2> "$STUB_OUT/push-err"; echo $? > "$STUB_OUT/push-code"\ncat > /dev/null\nprintf '%s\\n' '${JSON.stringify(claudeResult)}'`,
+    )
+    const withCreds = {
+      ...env(),
+      SSH_AUTH_SOCK: '/tmp/agent.sock',
+      GITLAB_TOKEN: 'glpat-x',
+      GIT_ASKPASS: '/usr/local/bin/askpass',
+      SONAR_TOKEN: 'sonar',
+      DB_PASSWORD: 'pw',
+      AWS_SECRET_ACCESS_KEY: 'aws',
+      ANTHROPIC_API_KEY: 'sk-ant-kept',
+      CLAUDE_CODE_OAUTH_TOKEN: 'oauth-kept',
+    }
+    await claudeExecutor(cfg(), { env: withCreds }).run({ dir: clone, prompt: 'p', mcpConfigPath: '/x', timeoutMs: 10_000, code: { allow: ['Bash(git commit:*)', 'Bash(./mvnw:*)'] } })
+    const seen = Object.fromEntries(
+      readFileSync(join(out, 'claude-env'), 'utf8')
+        .trim()
+        .split('\n')
+        .filter((l) => /^[A-Za-z_][A-Za-z0-9_]*=/.test(l))
+        .map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]),
+    )
+    for (const k of ['SSH_AUTH_SOCK', 'GITLAB_TOKEN', 'GIT_ASKPASS', 'SONAR_TOKEN', 'DB_PASSWORD', 'AWS_SECRET_ACCESS_KEY', 'YODA_RUNNER_TOKEN']) expect(seen[k], k).toBeUndefined()
+    // Claude Code's own credentials stay.
+    expect(seen).toMatchObject({ ANTHROPIC_API_KEY: 'sk-ant-kept', CLAUDE_CODE_OAUTH_TOKEN: 'oauth-kept', GIT_TERMINAL_PROMPT: '0' })
+    const gitConfig = Object.fromEntries(Array.from({ length: Number(seen.GIT_CONFIG_COUNT) }, (_, i) => [seen[`GIT_CONFIG_KEY_${i}`], seen[`GIT_CONFIG_VALUE_${i}`]]))
+    expect(gitConfig).toMatchObject({ 'credential.helper': '', 'core.hooksPath': '/dev/null', 'core.fsmonitor': 'false', 'commit.gpgSign': 'false', 'core.sshCommand': 'false' })
+    // A push from the agent's environment goes nowhere, even to an origin that needs no credentials.
+    expect(readFileSync(join(out, 'push-code'), 'utf8').trim()).not.toBe('0')
+    expect(git(clone, 'ls-remote', 'origin', 'refs/heads/stolen')).toBe('')
+    const args = readFileSync(join(out, 'claude-args'), 'utf8').trim().split('\n')
+    const denied = args.slice(args.indexOf('--disallowedTools') + 1)
+    expect(denied).toEqual(expect.arrayContaining(['Write(./.git)', 'Write(./.git/**)', 'Edit(./**/.git/**)', 'Bash(git diff --no-index:*)', 'Bash(git log * --output*)', 'Bash(git commit -F:*)', 'Bash(git push:*)']))
+  })
+
   it("denies the runner's own tools to the agent of every code run, whatever the operator's denylist says", async () => {
     stub('claude', `printf '%s\\n' "$@" > "$STUB_OUT/claude-args"\ncat > /dev/null\nprintf '%s\\n' '${JSON.stringify(claudeResult)}'`)
     const own = ['mcp__yoda__record_convention', 'mcp__yoda__report_infra_snapshot', 'mcp__yoda__infra_claim_step', 'mcp__yoda__record_infra_verification']
