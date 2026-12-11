@@ -24,7 +24,8 @@ jobs:
 
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # The suite takes 20-29 minutes on hosted runners (v1.75.0: 28.5); 30 cut off runs whose tests had all passed.
+    timeout-minutes: 45
     services:
       postgres:
         image: pgvector/pgvector:pg17
