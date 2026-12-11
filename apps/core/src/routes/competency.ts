@@ -45,6 +45,7 @@ import {
 import { competencyAccess, competencyContext, draftEndpoint, hrAiSettings, syncHrAiDraft } from '../staff/competency.js'
 import { createCycle, cycleDetail, freezeRelease, listCycles, listReleases, publishTimeline, releaseDetail, updateCycle } from '../staff/cycles.js'
 import { audit, hrGate, notifyHrAdmins, requireHrAdmin, requireHrReader } from '../staff/service.js'
+import { hostAllowed } from '../staff/hr-ai.js'
 import { aiSkillDraft, checkDuplicates, createSkill, decideSkill, listSkills, mergeSkill, reviseSkill, skillDetail } from '../staff/skills.js'
 
 const IdParams = z.object({ id: z.string().uuid() })
@@ -115,6 +116,20 @@ export function competencyRoutes(app: FastifyInstance): void {
           body: `${request.me.displayName} ตั้งให้ข้อความด้านบุคลากร (ทักษะและสมรรถนะ) ส่งไปยังโมเดลร่างของฝ่ายได้ ซึ่งอาจเป็นบริการภายนอก${d.ep ? ` (ตอนนี้คือ ${d.ep.modelId} ที่ ${d.host ?? 'ไม่ทราบโฮสต์'})` : ''}`,
           link: '/staff/skills',
           dedupeKey: `hr-ai-model:${Date.now()}`,
+        })
+      }
+      // A change of the allow-list changes which hosts count as self-hosted (N2): HR admins are told which hosts and
+      // whether the draft model's host is now allowed.
+      const added = next.hosts.filter((h) => !before.hosts.includes(h))
+      const removed = before.hosts.filter((h) => !next.hosts.includes(h))
+      if (added.length || removed.length) {
+        const parts = [added.length ? `เพิ่ม ${added.join(', ')}` : '', removed.length ? `ลบ ${removed.join(', ')}` : ''].filter(Boolean).join(' และ ')
+        const now = d.host ? `โฮสต์ของโมเดลร่างตอนนี้ (${d.host}) ${hostAllowed(d.host, next.hosts) ? 'นับเป็นเครื่องภายใน' : 'ไม่นับเป็นเครื่องภายใน'}` : 'ยังไม่ได้ตั้งโมเดลร่าง'
+        await notifyHrAdmins(ctx, {
+          title: 'รายชื่อเครื่องภายในของ AI ด้านบุคลากรเปลี่ยน',
+          body: `${request.me.displayName} ${parts} ในรายชื่อเครื่องที่นับเป็นเครื่องภายใน ${now}`,
+          link: '/staff/skills',
+          dedupeKey: `hr-ai-hosts:${Date.now()}`,
         })
       }
     })

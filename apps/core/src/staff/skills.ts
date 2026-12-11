@@ -270,8 +270,8 @@ export async function decideSkill(tx: Tx, c: CompetencyAccess, id: string, body:
 }
 
 /**
- * Merge a skill into a survivor the HR admin chose: the merged skill's titles and aliases become the survivor's
- * aliases; the merged skill keeps its history and points at the survivor.
+ * Merge a skill into a survivor the HR admin chose: the merged skill's approved title and aliases become the
+ * survivor's aliases (never a draft title); the merged skill keeps its history and points at the survivor.
  */
 export async function mergeSkill(tx: Tx, c: CompetencyAccess, id: string, body: SkillMerge): Promise<SkillReceipt> {
   if (!c.hrAdmin) throw new HttpError(403, { error: 'forbidden' })
@@ -287,12 +287,12 @@ export async function mergeSkill(tx: Tx, c: CompetencyAccess, id: string, body: 
   if (skill.version !== body.version) throw versionConflict(skill.version)
   if (!['draft', 'approved'].includes(skill.state)) throw invalidState('skill_closed')
   if (into.state !== 'approved') throw invalidState('merge_target')
-  const [cur, dr, intoCur] = await Promise.all([
+  const [cur, intoCur] = await Promise.all([
     skill.currentRevisionId ? revisionById(tx, skill.currentRevisionId) : null,
-    skill.draftRevisionId ? revisionById(tx, skill.draftRevisionId) : null,
     into.currentRevisionId ? revisionById(tx, into.currentRevisionId) : null,
   ])
-  const aliases = [...new Set([...into.aliases, ...[cur?.title, dr?.title].filter((x): x is string => !!x), ...skill.aliases])].filter((x) => x !== intoCur?.title)
+  // Only approved titles become aliases (N5): aliases are searchable by all staff, a draft title is not.
+  const aliases = [...new Set([...into.aliases, ...(cur ? [cur.title] : []), ...skill.aliases])].filter((x) => x !== intoCur?.title)
   const [decision] = await tx
     .insert(skillDecisions)
     .values({ skillId: skill.id, revisionId: null, decision: 'merge', mergedIntoId: into.id, reason: body.reason, actorId: c.me.id, actorRole: 'hr_admin', commandId: body.commandId })
@@ -502,7 +502,7 @@ export async function checkDuplicates(deps: AppDeps, c: CompetencyAccess, body: 
     candidates: found.map((s, i) => ({ key: `c${i + 1}`, title: s.title, description: s.description })),
   })
   try {
-    const { object } = await deps.ai.generateObject({ job: 'draft', billing: { department: true }, system: DUPLICATE_SYSTEM, prompt, schema: VerdictOutput, feature: 'hr-skill-duplicate', maxOutputTokens: 1500 })
+    const { object } = await deps.ai.generateObject({ job: 'draft', billing: { department: true }, system: DUPLICATE_SYSTEM, prompt, schema: VerdictOutput, feature: 'hr-skill-duplicate', maxOutputTokens: 1500, noRedirect: true })
     const allowed = new Set(found.map((_, i) => `c${i + 1}`))
     return out('done', new Map(object.verdicts.filter((v) => allowed.has(v.key)).map((v) => [v.key, { verdict: v.verdict, reason: v.reason.slice(0, 500) }])))
   } catch {
@@ -551,7 +551,7 @@ export async function aiSkillDraft(deps: AppDeps, c: CompetencyAccess, body: Ski
     similarSkills: similar,
   }
   const prompt = JSON.stringify(input)
-  const { object, model } = await deps.ai.generateObject({ job: 'draft', billing: { department: true }, system: DRAFT_SYSTEM, prompt, schema: DraftOutput, feature: 'hr-skill-draft', maxOutputTokens: 3000 })
+  const { object, model } = await deps.ai.generateObject({ job: 'draft', billing: { department: true }, system: DRAFT_SYSTEM, prompt, schema: DraftOutput, feature: 'hr-skill-draft', maxOutputTokens: 3000, noRedirect: true })
   const allowed = new Set(fcs.map((f) => f.code))
   const dropped = [...new Set(object.fcLinks.map((l) => l.code).filter((code) => !allowed.has(code)))]
   const seenLevels = new Set<number>()

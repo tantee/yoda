@@ -36,9 +36,14 @@ function v4Local(o: number[]): boolean {
   return a === 127 || a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168)
 }
 
-/** Loopback or private: 127/8, 10/8, 172.16/12, 192.168/16, ::1, fc00::/7, and IPv4-mapped forms of those. */
+/**
+ * Loopback or private: `localhost` (exactly; `*.localhost` is a name anyone's DNS may answer), 127/8, 10/8,
+ * 172.16/12, 192.168/16, ::1, fc00::/7, and IPv4-mapped forms of those. Private means reachable only inside the
+ * network, not that the server behind it runs there: an Ollama server on a private address can still forward a model
+ * to Ollama's cloud under an alias that hides the `-cloud` tag, which only the server's administrator can rule out.
+ */
 export function isLocalAddress(host: string): boolean {
-  if (host === 'localhost' || host.endsWith('.localhost')) return true
+  if (host === 'localhost') return true
   const v4 = v4Octets(host)
   if (v4) return v4Local(v4)
   if (isIP(host) !== 6) return false
@@ -49,7 +54,8 @@ export function isLocalAddress(host: string): boolean {
     const o = v4Octets(mapped[1]!)
     return !!o && v4Local(o)
   }
-  return /^f[cd][0-9a-f]{0,2}:/.test(h)
+  // fc00::/7: the first group has four hex digits starting fc or fd (`fd12:…`); `fd::1` is 00fd::1, not ULA.
+  return /^f[cd][0-9a-f]{2}:/.test(h)
 }
 
 /** Whether HR text may go to this host: loopback, private, or named on the allow-list (exact, case-insensitive). */

@@ -1,4 +1,5 @@
 import { MockLanguageModelV4 } from 'ai/test'
+import { NO_TRUNCATE } from '../src/db/append-only.js'
 import { sql } from 'drizzle-orm'
 import { createDb, type Db } from '../src/db/client.js'
 import { seedTemplates } from '../src/workflow/seed.js'
@@ -56,7 +57,6 @@ export async function resetDb(db: Db): Promise<void> {
 }
 
 /** Tables whose triggers refuse TRUNCATE (0086, 0087). */
-const NO_TRUNCATE = ['hr_audit', 'skill_revisions', 'skill_decisions', 'hr_cycle_phases', 'skill_releases', 'cert_policies', 'rubric_versions', 'track_requirements', 'rubric_criteria', 'rubric_thresholds']
 
 async function truncateAll(db: Db): Promise<void> {
   // hr_audit and the append-only HR tables refuse TRUNCATE: the owner (this test role) disables their triggers for

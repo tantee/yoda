@@ -9363,7 +9363,7 @@
         "cloud_model": "cloud model"
       },
       "hosts": "Hosts also counted as self-hosted",
-      "hostsHint": "One host name per line. Local and private addresses (localhost, 10.x, 172.16–31.x, 192.168.x, fc00::/7) count already; add only hosts your department runs itself."
+      "hostsHint": "One host name per line. Local and private addresses (localhost, 10.x, 172.16–31.x, 192.168.x, fc00::/7) count already; add only hosts your department runs itself. Private means reachable only inside the network, not that the model runs inside it: a server on a private address may still pass requests to a cloud service (an Ollama model alias can hide a cloud model), so check what each listed server does."
     }
   }
 }

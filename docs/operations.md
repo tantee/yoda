@@ -2195,9 +2195,16 @@ the department settings. Nothing is visible until the staff directory is on.
   With `self_hosted`, the buttons are offered only when the department's *draft* model runs on a self-hosted
   provider type (Ollama, vLLM and the like, as set in the AI settings) **and** its base-URL host is loopback, private
   (RFC 1918, ULA) or listed in `hr_ai_hosts` (the card's allow-list, at most 20 host names). Ollama cloud model tags
-  (`:cloud`, `-cloud`) are refused. The fingerprint of the draft endpoint is kept in `hr_ai_draft`. When it
-  changes while HR AI is on, an `ai_settings` row is written to hr_audit and the directory admins are notified (on the AI settings save, or
-  else at the next HR AI use). `POST /hr/skills/ai-draft` is limited to 10 a minute and 60 an hour per person,
+  (`:cloud`, `-cloud`) are refused. *Private* means reachable only inside the network, not that the model runs
+  inside it: a server on a private address can still pass requests on to a cloud service, and an Ollama model alias
+  (`ollama cp gpt-oss:120b-cloud hr-model`) hides the `-cloud` tag, which Yoda cannot see. Check what each server
+  does before relying on it. HR AI calls refuse HTTP redirects, so the host checked is the host that receives the
+  text. Only `localhost` exactly counts as a name (`*.localhost` does not), and IPv6 ULA means `fc00::/7` with a full
+  first group (`fd12:…`). The fingerprint of the draft endpoint is kept in `hr_ai_draft`. When it changes while HR
+  AI is on, an `ai_settings` row is written to hr_audit and the directory admins are notified (on the AI settings
+  save, or else at the next HR AI use). A change of the allow-list notifies them too, naming the hosts and whether
+  the draft model's host now counts. A merged skill passes on only its approved title as an alias, never a draft
+  title. `POST /hr/skills/ai-draft` is limited to 10 a minute and 60 an hour per person,
   and `/hr/skills/duplicates` to 30 a minute and 300 an hour (429 with `Retry-After`). The features are logged as `hr-skill-draft` and
   `hr-skill-duplicate` in the AI work log and count against the department budget. They send skill titles, track
   names and catalogue texts only; candidates in a duplicate check go as opaque keys.

@@ -550,12 +550,14 @@ export class AiGateway {
       /** The work item it is about when no task is (phase planning), so the coordinator counts it (1.57). */
       workItemId?: string | null
       feature?: string
+      /** Use the draft model's client that refuses redirects (HR AI, N1); not configured when there is none. */
+      noRedirect?: boolean
     },
     attempt: { extraRoom?: boolean } = {},
   ): Promise<{ object: T; model: string }> {
     const { models } = this.deps
     const spec = models.ids[input.job]
-    const lm = models[input.job]
+    const lm = input.noRedirect ? (input.job === 'draft' ? models.noRedirect?.draft : undefined) : models[input.job]
     if (!spec || !lm) throw new AiFailed('not_configured')
     const { provider, model } = parseModelId(spec)
     const projectId = billedProject(input.billing)

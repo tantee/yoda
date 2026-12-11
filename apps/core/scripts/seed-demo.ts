@@ -20,6 +20,7 @@ import type { Me, TaskResult } from '@yoda/shared'
 import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm'
 import { loadConfig } from '../src/config.js'
 import { createDb, type Db } from '../src/db/client.js'
+import { NO_TRUNCATE } from '../src/db/append-only.js'
 import {
   agentRuns,
   aiCalls,
@@ -426,16 +427,17 @@ async function reset(): Promise<void> {
     process.exit(1)
   }
   if (!RESET) return
-  // The cascade reaches hr_audit, which refuses TRUNCATE (append-only): as the owner, wiping the demo database
-  // disables its triggers for this transaction only.
+  // The cascade reaches hr_audit and the append-only HR tables, which refuse TRUNCATE: as the owner, wiping the demo
+  // database disables their triggers for this transaction only.
   await db.transaction(async (tx) => {
-    await tx.execute(sql`ALTER TABLE hr_audit DISABLE TRIGGER USER`)
+    for (const t of NO_TRUNCATE) await tx.execute(sql.raw(`ALTER TABLE ${t} DISABLE TRIGGER USER`))
     await tx.execute(sql`truncate table
       people, projects, agendas, runners, conversations, proposals, notifications, knowledge_entries, attachments,
       ai_calls, discussions, channel_link_codes, channel_link_attempts, gitlab_deliveries, notification_prefs,
       channel_links, events
       restart identity cascade`)
-    await tx.execute(sql`ALTER TABLE hr_audit ENABLE TRIGGER USER`)
+    for (const t of NO_TRUNCATE) await tx.execute(sql.raw(`ALTER TABLE ${t} ENABLE TRIGGER USER`))
+    await tx.execute(sql`ALTER SEQUENCE skill_code_seq RESTART`)
   })
   // Single-row settings tables are emptied by the cascade (their updated_by references people).
   await db.insert(departmentSettings).values({ id: 1 }).onConflictDoNothing()

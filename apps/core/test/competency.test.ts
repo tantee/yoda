@@ -340,12 +340,17 @@ describe('competency catalogue, skills and cycles (phase 2)', () => {
     expect(check.candidates.map((c) => c.title)).not.toContain('การสื่อสารกับผู้ใช้งาน')
     await fails(dev, 'POST', '/hr/skills/duplicates', { title: 'API' }, 403)
     const survivor = (await skillByTitle(hr, 'การออกแบบ API แบบ REST'))!
+    // N5: a merged skill's draft title never becomes an alias (aliases are searchable by all staff).
+    const approvedDup = await ok<SkillReceipt>(hr, 'POST', `/hr/skills/${dup.skillId}/decisions`, { decision: 'approve', version: dup.version, commandId: randomUUID() })
+    const drafted = await ok<SkillReceipt>(sup, 'POST', `/hr/skills/${dup.skillId}/revisions`, { ...content('ชื่อร่างที่ยังไม่อนุมัติ'), version: approvedDup.version, reason: 'ลองชื่อใหม่', commandId: randomUUID() })
+    Object.assign(dup, { version: drafted.version })
     await fails(sup, 'POST', `/hr/skills/${dup.skillId}/merge`, { intoId: survivor.id, version: dup.version, reason: 'ซ้ำ', commandId: randomUUID() }, 403)
     await fails(hr, 'POST', `/hr/skills/${dup.skillId}/merge`, { intoId: dup.skillId, version: dup.version, reason: 'ซ้ำ', commandId: randomUUID() }, 409, 'merge_target')
     const merged = await ok<SkillReceipt>(hr, 'POST', `/hr/skills/${dup.skillId}/merge`, { intoId: survivor.id, version: dup.version, reason: 'ซ้ำ', commandId: randomUUID() })
     expect(merged.state).toBe('merged')
     const after = await ok<SkillDetail>(hr, 'GET', `/hr/skills/${survivor.id}`)
     expect(after.aliases).toEqual(['ออกแบบ API แบบ REST สำหรับระบบภายใน'])
+    expect((await ok<SkillSummary[]>(dev, 'GET', '/hr/skills?q=ยังไม่อนุมัติ')).map((s) => s.id)).toEqual([])
     expect((await ok<SkillDetail>(hr, 'GET', `/hr/skills/${dup.skillId}`)).mergedInto).toMatchObject({ id: survivor.id, code: survivor.code })
     // A merged skill drops out of the duplicate check; its name still finds the survivor (alias).
     const again = await ok<DuplicateCheckResult>(hr, 'POST', '/hr/skills/duplicates', { title: 'ออกแบบ API แบบ REST สำหรับระบบภายใน' })
@@ -386,7 +391,7 @@ describe('competency catalogue, skills and cycles (phase 2)', () => {
     expect(draft.dropped).toEqual(['RAMA-X1'])
     expect(draft.content.fcLinks).toEqual([{ code: 'DEMO-C2', rationale: 'งานพัฒนา' }])
     expect(draft.content.levels.map((l) => l.level)).toEqual([1, 2])
-    expect(generate).toHaveBeenCalledWith(expect.objectContaining({ job: 'draft', feature: 'hr-skill-draft', billing: { department: true } }))
+    expect(generate).toHaveBeenCalledWith(expect.objectContaining({ job: 'draft', feature: 'hr-skill-draft', billing: { department: true }, noRedirect: true }))
     // No names, usernames or employee IDs reach the model (D8).
     const sent = JSON.stringify(generate.mock.calls[0]![0])
     for (const leak of ['กมล', 'วิชาการ', '100003', 'สมใจ', '100005', 'ปรียา', 'วรา']) expect(sent.includes(leak), leak).toBe(false)
@@ -419,6 +424,7 @@ describe('competency catalogue, skills and cycles (phase 2)', () => {
     const res = await ok<DuplicateCheckResult>(hr, 'POST', '/hr/skills/duplicates', { title: 'การออกแบบ API แบบ REST', ai: true })
     expect(res.ai).toBe('done')
     expect(res.candidates[0]).toMatchObject({ title: 'การออกแบบ API แบบ REST', verdict: 'same', verdictReason: 'ขอบเขตเดียวกัน' })
+    expect(generate.mock.calls[0]![0]).toMatchObject({ feature: 'hr-skill-duplicate', noRedirect: true })
     const sent = generate.mock.calls[0]![0].prompt
     expect(sent).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-/)
     expect(sent).not.toContain('SK-0001')
@@ -558,6 +564,11 @@ describe('competency catalogue, skills and cycles (phase 2)', () => {
     await fails(boss, 'PUT', '/admin/hr-ai', { enabled: true, model: 'self_hosted', hosts: ['http://ollama:11434'] }, 400)
     await ok(boss, 'PUT', '/admin/hr-ai', { enabled: true, model: 'self_hosted', hosts: ['Ollama'] })
     await ok(sup, 'POST', '/hr/skills/ai-draft', ask)
+    // N2: an allow-list change is sent to the HR admins, naming the hosts and whether the draft host now counts.
+    const hostNotes = async () => (await (await testDb()).select().from(notifications).where(eq(notifications.personId, hr.id))).filter((n) => n.title === 'รายชื่อเครื่องภายในของ AI ด้านบุคลากรเปลี่ยน')
+    expect((await hostNotes()).map((n) => n.body)).toEqual([expect.stringMatching(/เพิ่ม ollama .*\(ollama\) นับเป็นเครื่องภายใน/)])
+    await ok(boss, 'PUT', '/admin/hr-ai', { enabled: true, model: 'self_hosted', hosts: ['ollama'] })
+    expect(await hostNotes()).toHaveLength(1)
     // Every change of the draft model while HR AI was on is in the access history and was sent to the HR admins, once each.
     const db = await testDb()
     // (Turning HR AI on records the model it starts with: that is not a change.)

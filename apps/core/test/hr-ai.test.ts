@@ -1,4 +1,7 @@
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { describe, expect, it } from 'vitest'
+import { noRedirectFetch } from '../src/ai/models.js'
 import { endpointFingerprint, endpointProblem, hostAllowed, hostOf, isCloudModel, isLocalAddress } from '../src/staff/hr-ai.js'
 
 /** HR AI's "self-hosted only" (D7, security review M1): the host and model, not only the provider type. */
@@ -12,10 +15,10 @@ describe('HR AI self-hosted check', () => {
   })
 
   it('counts loopback and private addresses only', () => {
-    for (const h of ['localhost', 'gpu.localhost', '127.0.0.1', '127.9.9.9', '10.1.2.3', '172.16.0.1', '172.31.255.255', '192.168.0.10', '::1', 'fd12:3456::1', 'fc00::5', '::ffff:10.0.0.1']) {
+    for (const h of ['localhost', '127.0.0.1', '127.9.9.9', '10.1.2.3', '172.16.0.1', '172.31.255.255', '192.168.0.10', '::1', 'fd12:3456::1', 'fc00::5', '::ffff:10.0.0.1']) {
       expect(isLocalAddress(h), h).toBe(true)
     }
-    for (const h of ['8.8.8.8', '172.32.0.1', '172.15.0.1', '192.169.0.1', '169.254.1.1', '2001:db8::1', 'fe80::1', '::ffff:8.8.8.8', 'ollama', 'api.together.xyz', '10.0.0.1.nip.io']) {
+    for (const h of ['8.8.8.8', '172.32.0.1', '172.15.0.1', '192.169.0.1', '169.254.1.1', '2001:db8::1', 'fe80::1', '::ffff:8.8.8.8', 'ollama', 'api.together.xyz', '10.0.0.1.nip.io', 'gpu.localhost', 'localhost.example.org', 'fd::1', 'fc0::1', 'fc:1::1']) {
       expect(isLocalAddress(h), h).toBe(false)
     }
   })
@@ -52,5 +55,20 @@ describe('HR AI self-hosted check', () => {
     expect(endpointFingerprint({ ...ep, url: 'http://10.0.0.5:9000/other' })).toBe(endpointFingerprint(ep))
     expect(endpointFingerprint({ ...ep, url: 'http://10.0.0.6:8000/v1' })).not.toBe(endpointFingerprint(ep))
     expect(endpointFingerprint(null)).toBe('none')
+  })
+
+  it('N1: the HR AI client refuses redirects instead of following them to another host', async () => {
+    const server = createServer((req, res) => {
+      if (req.url === '/v1/chat/completions') res.writeHead(307, { location: 'https://api.example.com/v1/chat/completions' }).end()
+      else res.writeHead(200).end('ok')
+    })
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+    try {
+      await expect(noRedirectFetch(`${base}/v1/chat/completions`, { method: 'POST', body: '{}' })).rejects.toThrow()
+      expect(await (await noRedirectFetch(`${base}/v1/models`)).text()).toBe('ok')
+    } finally {
+      server.close()
+    }
   })
 })
