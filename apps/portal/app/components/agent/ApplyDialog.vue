@@ -243,6 +243,8 @@ watch(() => props.modelValue, (open) => { if (open) void load() }, { immediate: 
 .agent-apply__item { padding: 12px; margin-bottom: 12px; border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); border-radius: 6px; }
 .agent-apply__item--off { opacity: .6; }
 .agent-apply__item-head { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
+/* The selection control grows (`flex: 1 0`) and would push the icon and title to the far right. */
+.agent-apply__item-head > .v-selection-control { flex: none; }
 .agent-apply__files { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 6px 0; }
 .agent-apply__quote { margin: 0 0 8px; padding: 4px 10px; border-left: 3px solid rgba(var(--v-theme-on-surface), .2); white-space: pre-wrap; overflow-wrap: anywhere; }
 .agent-apply__list { padding-left: 1.25rem; margin: 4px 0 0; }
