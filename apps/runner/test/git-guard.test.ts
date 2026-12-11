@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { installGitGuard } from '../src/git-guard.js'
 import { git, isolateGit, makeOrigin, tempDir } from './helpers.js'
@@ -100,6 +100,24 @@ describe('the code agent\'s git guard (1.70.0, security re-review N1)', () => {
     expect(run('git grep -n two -- a.txt').code).toBe(0)
     expect(run('git grep -e /two -e two').code).toBe(0)
     expect(run('git blame -L 1,1 a.txt').code).toBe(0)
+  })
+
+  it('resolves .. after a symbolic link as git does, not lexically (a link in the worktree pointing out)', () => {
+    // sub/up points at the folder above the worktree: sub/up/../<that folder>/x is that folder's x, though it reads
+    // lexically as sub/<that folder>/x inside the worktree.
+    const via = `sub/up/../${basename(tmp.dir)}/runner-config.json`
+    expect(run(`cat ${via}`).out).toContain('yoda_rt_secret')
+    for (const cmd of [`git blame --contents ${via} a.txt`, `git blame -S ${via} a.txt`, `git diff /dev/null ${via}`, `git grep -f ${via} HEAD`]) {
+      const r = run(cmd)
+      expect(r.code, cmd).toBe(128)
+      expect(r.out, cmd).not.toContain('yoda_rt_secret')
+    }
+  })
+
+  it('reads short-option clusters of diff, log and show: -pO<file> is an order file outside', () => {
+    for (const cmd of [`git diff -pO${outside}`, `git log -pO${outside} -n 1`, `git show -sO${outside}`, `git diff -O ${outside}`]) expect(run(cmd).code, cmd).toBe(128)
+    expect(run('git log -pS/no/such -n 1').code).toBe(0)
+    expect(run('git diff -U3 -M50% a.txt').code).toBe(0)
   })
 
   it('text that only looks like a path passes (a message, a pattern starting with /)', () => {

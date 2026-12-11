@@ -417,7 +417,8 @@ and mv, refuses a path or option value outside the run's folders (symbolic links
 `git diff /dev/null <file>`, which implies `--no-index`), `--no-index`, `--output`, `--file`, `--template` in any
 abbreviation, `-F`/`-t` among a commit's short options, an agent task's `git grep -O` / `--open-files-in-pager` (it
 runs a program) and `git blame --contents` / `-S` / `git grep -f` with a file outside, and global options or `-c`
-settings that move git elsewhere or run a program. Only an existing file or folder outside counts, so a message or
+settings that move git elsewhere or run a program. Paths are resolved as the system does (symbolic links followed, `..`
+taken after each link, not lexically). Only an existing file or folder outside counts, so a message or
 pattern starting with `/` passes. Two limits: Codex's own sandbox lets its agent read any file the runner's user can
 (the runner's config file included), whatever the guard says; and a shell alias or function named `git` in the runner
 user's shell profile (Claude Code's shell keeps them) would run instead of the wrapper, so keep none on a runner's

@@ -41,6 +41,10 @@ const SHORT = {
   commit: { refuse: 'Ft', value: 'mcC', file: '', optional: 'Su' },
   grep: { refuse: 'O', value: 'efABCm', file: 'f', optional: '' },
   blame: { refuse: '', value: 'LS', file: 'S', optional: '' },
+  // -O<orderfile> is a file; -S/-G/-I/-L/-n take text or numbers; -U/-l/-B/-M/-C/-X a number attached, if any.
+  diff: { refuse: '', value: 'OSGIL', file: 'O', optional: 'UlBMCX' },
+  log: { refuse: '', value: 'OSGILn', file: 'O', optional: 'UlBMCX' },
+  show: { refuse: '', value: 'OSGILn', file: 'O', optional: 'UlBMCX' },
 }
 // Long options whose separate value is text, not a path (not checked, so a message or pattern may start with /).
 const TEXT_LONG = { commit: ['message', 'author', 'date', 'trailer'], log: ['grep', 'author', 'committer', 'format', 'pretty'], grep: ['regexp'] }
@@ -52,18 +56,25 @@ const refuse = (why) => {
   process.exit(128)
 }
 
+// Where a path really is, as git (the system) resolves it: through symbolic links, with .. taken after each link
+// (never lexically first: sub/link/../x is x beside the link's target). realpathSync.native is the system's realpath;
+// Node's own realpathSync collapses .. lexically first. A path that does not exist yet: the real path of
+// its nearest existing parent, then the rest.
 function canon(p) {
-  let cur = path.resolve(p)
+  if (existsSync(p)) {
+    try { return realpathSync.native(p) } catch {}
+  }
+  const abs = p.startsWith('/') ? p : process.cwd() + '/' + p
+  let cur = abs
   const rest = []
-  while (!existsSync(cur)) {
-    const up = path.dirname(cur)
-    if (up === cur) break
-    rest.unshift(path.basename(cur))
-    cur = up
+  while (cur.length > 1 && !existsSync(cur)) {
+    const at = cur.lastIndexOf('/')
+    rest.unshift(cur.slice(at + 1))
+    cur = at > 0 ? cur.slice(0, at) : '/'
   }
   let base = cur
-  try { base = realpathSync(cur) } catch {}
-  return path.join(base, ...rest)
+  try { base = realpathSync.native(cur) } catch {}
+  return path.resolve(base, ...rest)
 }
 const inside = (p) => {
   const c = canon(p)
@@ -167,7 +178,7 @@ export function findGit(path: string | undefined, skip?: string): string | null 
 
 const realOrSelf = (p: string): string => {
   try {
-    return realpathSync(p)
+    return realpathSync.native(p)
   } catch {
     return p
   }
