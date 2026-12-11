@@ -29,11 +29,36 @@ import { bangkokInstant, bangkokParts, plusDays } from './recurrence.js'
  */
 
 type Conn = Db | Tx
+const DAY_MS = 86_400_000
 export type PersonalRow = typeof personalEntries.$inferSelect
 
-const DAY_MS = 86_400_000
+type RefuseReason = 'time_range' | 'repeat_too_long' | 'repeat_until' | 'not_an_occurrence' | 'occurrence_required' | 'date_range' | 'too_many_entries' | 'series_too_big'
+const refuse = (reason: RefuseReason) => new HttpError(422, { error: 'invalid_state', reason })
 
-const refuse = (reason: 'time_range' | 'repeat_too_long' | 'repeat_until' | 'not_an_occurrence' | 'occurrence_required') => new HttpError(422, { error: 'invalid_state', reason })
+/** How many entries one person keeps (a repeat counts once), and how many changed days one repeat keeps. */
+export const PERSONAL_MAX_ENTRIES = 1000
+export const PERSONAL_MAX_SERIES_DAYS = 200
+/** How far back and ahead an entry may start: a year back, five years on. */
+export const PERSONAL_PAST_DAYS = 366
+export const PERSONAL_FUTURE_DAYS = 5 * 366
+
+/** An entry starts within a year back and five years on (`now`: the server's clock). */
+function checkStartBound(startsAt: Date, now = Date.now()): void {
+  const t = startsAt.getTime()
+  if (!Number.isFinite(t) || t < now - PERSONAL_PAST_DAYS * DAY_MS || t > now + PERSONAL_FUTURE_DAYS * DAY_MS) throw refuse('date_range')
+}
+
+/** Room for one more of `personId`'s entries. */
+async function ensureRoom(db: Conn, personId: string): Promise<void> {
+  const [c] = await db.select({ n: sql<number>`count(*)::int` }).from(personalEntries).where(eq(personalEntries.personId, personId))
+  if ((c?.n ?? 0) >= PERSONAL_MAX_ENTRIES) throw refuse('too_many_entries')
+}
+
+/** Room for one more changed day of a repeat (removed days plus days made entries of their own). */
+async function ensureSeriesRoom(db: Conn, row: PersonalRow): Promise<void> {
+  const [c] = await db.select({ n: sql<number>`count(*)::int` }).from(personalEntries).where(eq(personalEntries.seriesParentId, row.id))
+  if (row.skipped.length + (c?.n ?? 0) >= PERSONAL_MAX_SERIES_DAYS) throw refuse('series_too_big')
+}
 
 /** The Bangkok date an entry occurrence starts on; an all-day entry's last day. */
 const startDateOf = (at: Date) => bangkokParts(at).date
@@ -84,19 +109,22 @@ export const toDraft = (r: PersonalRow | PersonalEntry): PersonalEntryDraft => {
 type TimeInput = Pick<PersonalEntryCreate, 'allDay' | 'startsAt' | 'endsAt' | 'startDate' | 'endDate'>
 
 /** An entry's first start and end from what was given, checked: the end after the start, not too long. */
-export function entryTimes(input: TimeInput): { startsAt: Date; endsAt: Date; allDay: boolean } {
+export function entryTimes(input: TimeInput, now = Date.now()): { startsAt: Date; endsAt: Date; allDay: boolean } {
   if (input.allDay) {
     if (!input.startDate) throw refuse('time_range')
     const last = input.endDate ?? input.startDate
     if (last < input.startDate) throw refuse('time_range')
     const days = Math.round((Date.parse(last) - Date.parse(input.startDate)) / DAY_MS) + 1
     if (days > PERSONAL_MAX_ALL_DAY_DAYS) throw refuse('time_range')
-    return { startsAt: bangkokInstant(input.startDate, '00:00'), endsAt: bangkokInstant(plusDays(last, 1), '00:00'), allDay: true }
+    const startsAt = bangkokInstant(input.startDate, '00:00')
+    checkStartBound(startsAt, now)
+    return { startsAt, endsAt: bangkokInstant(plusDays(last, 1), '00:00'), allDay: true }
   }
   if (!input.startsAt) throw refuse('time_range')
   const startsAt = new Date(input.startsAt)
   const endsAt = input.endsAt ? new Date(input.endsAt) : new Date(startsAt.getTime() + PERSONAL_MINUTES_DEFAULT * 60_000)
   if (!(endsAt > startsAt) || endsAt.getTime() - startsAt.getTime() > PERSONAL_MAX_TIMED_MINUTES * 60_000) throw refuse('time_range')
+  checkStartBound(startsAt, now)
   return { startsAt, endsAt, allDay: false }
 }
 
@@ -163,7 +191,8 @@ export async function rowsBetween(db: Conn, personIds: readonly string[], from: 
       ),
     )
     .orderBy(asc(personalEntries.startsAt))
-    .limit(2000)
+    // Nobody keeps more than PERSONAL_MAX_ENTRIES, so one person's entries never crowd out another's.
+    .limit(PERSONAL_MAX_ENTRIES * personIds.length)
 }
 
 export type PersonalOccurrence = Occurrence & { row: PersonalRow }
@@ -279,9 +308,11 @@ function values(input: Omit<PersonalEntryCreate, 'startsAt' | 'endsAt' | 'startD
 /** `POST /me/calendar-entries`, and the chat's confirmed card: a new entry of the caller's own. */
 export async function createEntry(db: Conn, me: Me, input: PersonalEntryCreate, via: PersonalSource = 'web'): Promise<PersonalEntry> {
   if (!me.isStaff) throw forbidden()
+  const v = values(input, entryTimes(input), via)
+  await ensureRoom(db, me.id)
   const [row] = await db
     .insert(personalEntries)
-    .values({ personId: me.id, ...values(input, entryTimes(input), via) })
+    .values({ personId: me.id, ...v })
     .returning()
   await log(db, me, { entryId: row!.id, action: 'created', title: row!.title, via })
   return toEntry(row!)
@@ -370,6 +401,8 @@ export async function updateEntry(db: Conn, me: Me, id: string, patch: PersonalE
 
   if (scope === 'this' && row.repeat) {
     // The occurrence leaves the repeat and becomes an entry of its own.
+    await ensureRoom(db, me.id)
+    await ensureSeriesRoom(db, row)
     const [child] = await db
       .insert(personalEntries)
       .values({ personId: me.id, ...values({ ...fields, repeat: null }, t, row.source as PersonalSource), seriesParentId: row.id })
@@ -378,7 +411,10 @@ export async function updateEntry(db: Conn, me: Me, id: string, patch: PersonalE
       .update(personalEntries)
       .set({ skipped: [...new Set([...row.skipped, occ.date])], updatedAt: sql`now()` })
       .where(eq(personalEntries.id, row.id))
-    await log(db, me, { entryId: row.id, action: 'updated', title: child!.title, via, scope, occurrence: occ.date, changes: diffEntries({ ...before, startsAt: occ.start.toISOString(), endsAt: occ.end.toISOString(), repeat: null }, toDraft(child!)) })
+    const changes = diffEntries({ ...before, startsAt: occ.start.toISOString(), endsAt: occ.end.toISOString(), repeat: null }, toDraft(child!))
+    await log(db, me, { entryId: row.id, action: 'updated', title: child!.title, via, scope, occurrence: occ.date, changes })
+    // The day's own history starts with the change that made it.
+    await log(db, me, { entryId: child!.id, action: 'updated', title: child!.title, via, scope, occurrence: occ.date, changes })
     return toEntry(child!)
   }
 
@@ -390,6 +426,7 @@ export async function updateEntry(db: Conn, me: Me, id: string, patch: PersonalE
     if (nextRepeat && patch.repeat === undefined && row.repeat.count !== null) nextRepeat = { ...nextRepeat, count: Math.max(1, row.repeat.count - before_), until: null }
     if (nextRepeat) nextRepeat = shiftWeekdays(nextRepeat, occ.date, Math.round((Date.parse(startDateOf(t.startsAt)) - Date.parse(occ.date)) / DAY_MS))
     // A monthly or every-n repeat counts from its new first day: keep the occurrence's own place in it.
+    await ensureRoom(db, me.id)
     const [next] = await db
       .insert(personalEntries)
       .values({
@@ -403,7 +440,9 @@ export async function updateEntry(db: Conn, me: Me, id: string, patch: PersonalE
       .update(personalEntries)
       .set({ repeat: oldRepeat, repeatUntil: oldRepeat.until, skipped: row.skipped.filter((d) => d < occ.date), updatedAt: sql`now()` })
       .where(eq(personalEntries.id, row.id))
-    await log(db, me, { entryId: row.id, action: 'updated', title: next!.title, via, scope, occurrence: occ.date, changes: diffEntries(before, toDraft(next!)) })
+    const changes = diffEntries(before, toDraft(next!))
+    await log(db, me, { entryId: row.id, action: 'updated', title: next!.title, via, scope, occurrence: occ.date, changes })
+    await log(db, me, { entryId: next!.id, action: 'updated', title: next!.title, via, scope, occurrence: occ.date, changes })
     return toEntry(next!)
   }
 
@@ -414,16 +453,24 @@ export async function updateEntry(db: Conn, me: Me, id: string, patch: PersonalE
     const delta = t.startsAt.getTime() - occ.start.getTime()
     times = { startsAt: new Date(row.startsAt.getTime() + delta), endsAt: new Date(row.startsAt.getTime() + delta + (t.endsAt.getTime() - t.startsAt.getTime())), allDay: t.allDay }
   }
-  if (repeat && row.repeat && patch.repeat === undefined) {
-    const dayShift = Math.round((Date.parse(startDateOf(times.startsAt)) - Date.parse(first)) / DAY_MS)
-    repeat = shiftWeekdays(repeat, first, dayShift)
-  }
+  const dayShift = Math.round((Date.parse(startDateOf(times.startsAt)) - Date.parse(first)) / DAY_MS)
+  if (repeat && row.repeat && patch.repeat === undefined) repeat = shiftWeekdays(repeat, first, dayShift)
   const v = values({ ...fields, repeat }, times, row.source as PersonalSource)
+  // Moving every occurrence by days moves the days taken out of it, and the days made entries of their own, as much.
+  // Whole days only: a day made its own keeps its own time of day.
+  const shiftSecs = (dayShift * DAY_MS) / 1000
+  const skipped = repeat ? (dayShift && row.repeat ? row.skipped.map((d) => plusDays(d, dayShift)) : row.skipped) : []
   const [after] = await db
     .update(personalEntries)
-    .set({ ...v, source: row.source, skipped: repeat ? row.skipped : [], updatedAt: sql`now()` })
+    .set({ ...v, source: row.source, skipped, updatedAt: sql`now()` })
     .where(eq(personalEntries.id, row.id))
     .returning()
+  if (row.repeat && dayShift) {
+    await db
+      .update(personalEntries)
+      .set({ startsAt: sql`${personalEntries.startsAt} + make_interval(secs => ${shiftSecs})`, endsAt: sql`${personalEntries.endsAt} + make_interval(secs => ${shiftSecs})`, updatedAt: sql`now()` })
+      .where(and(eq(personalEntries.seriesParentId, row.id), eq(personalEntries.personId, me.id), isNull(personalEntries.repeat)))
+  }
   const changes = diffEntries(before, toDraft(after!))
   await log(db, me, { entryId: row.id, action: 'updated', title: after!.title, via, scope: row.repeat ? 'all' : null, occurrence: row.repeat ? occ.date : null, changes })
   return toEntry(after!)
@@ -440,6 +487,7 @@ export async function deleteEntry(db: Conn, me: Me, id: string, q: PersonalEntry
     if (!q.occurrence) throw refuse('occurrence_required')
     if (!occurrenceOn(row, q.occurrence)) throw refuse('not_an_occurrence')
     if (q.scope === 'this') {
+      await ensureSeriesRoom(db, row)
       await db
         .update(personalEntries)
         .set({ skipped: [...new Set([...row.skipped, q.occurrence])], updatedAt: sql`now()` })
@@ -457,8 +505,40 @@ export async function deleteEntry(db: Conn, me: Me, id: string, q: PersonalEntry
       return
     }
   }
-  await db.delete(personalEntries).where(eq(personalEntries.id, row.id))
-  await log(db, me, { entryId: row.id, action: 'deleted', title: row.title, via, scope: row.repeat ? 'all' : null })
+  if (!row.repeat) {
+    await db.delete(personalEntries).where(eq(personalEntries.id, row.id))
+    await log(db, me, { entryId: row.id, action: 'deleted', title: row.title, via, scope: null })
+    return
+  }
+  // Every time: the whole repeat as first made, with its later parts (split off) and days made entries of their own.
+  const family = await seriesFamily(db, me.id, row)
+  await db.delete(personalEntries).where(and(inArray(personalEntries.id, family.map((f) => f.id)), eq(personalEntries.personId, me.id)))
+  for (const f of family) await log(db, me, { entryId: f.id, action: 'deleted', title: f.title, via, scope: 'all' })
+}
+
+/** A repeat's family: its first part (up the split chain) and every part and day split off it, the row included. */
+async function seriesFamily(db: Conn, personId: string, row: PersonalRow): Promise<{ id: string; title: string }[]> {
+  let root: { id: string; title: string; parent: string | null } = { id: row.id, title: row.title, parent: row.seriesParentId }
+  for (let i = 0; root.parent && i < PERSONAL_MAX_ENTRIES; i++) {
+    const [p] = await db
+      .select({ id: personalEntries.id, title: personalEntries.title, parent: personalEntries.seriesParentId })
+      .from(personalEntries)
+      .where(and(eq(personalEntries.id, root.parent), eq(personalEntries.personId, personId)))
+    if (!p) break
+    root = p
+  }
+  const out = new Map<string, { id: string; title: string }>([[root.id, { id: root.id, title: root.title }]])
+  let frontier = [root.id]
+  while (frontier.length && out.size < PERSONAL_MAX_ENTRIES) {
+    const kids = await db
+      .select({ id: personalEntries.id, title: personalEntries.title })
+      .from(personalEntries)
+      .where(and(inArray(personalEntries.seriesParentId, frontier), eq(personalEntries.personId, personId)))
+    frontier = kids.map((k) => k.id).filter((id) => !out.has(id))
+    for (const k of kids) out.set(k.id, k)
+  }
+  out.set(row.id, { id: row.id, title: row.title })
+  return [...out.values()]
 }
 
 // --- Words ---------------------------------------------------------------------------------------------------------

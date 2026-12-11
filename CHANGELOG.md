@@ -22,7 +22,11 @@ Runners: no update needed.
 
   A repeat expands when the calendar is read and is never stored ahead. Changing or deleting one occurrence asks
   *this day only*, *this and later ones* or *every time*. A this-day change becomes its own entry, linked to the
-  series.
+  series. *Every time* (delete) removes the whole repeat: the parts split off and the days changed on their own too.
+  Moving a whole repeat by days moves its removed days and its own days with it.
+- **Limits.** An entry starts within the past year and the next five years. A person keeps at most 1,000 entries (a
+  repeat counts once), and a repeat at most 200 days changed or removed on their own. A counted repeat stores the date
+  it ends on, worked out rather than walked, and every read walks only the range it asks for.
 - **Privacy.** An entry belongs to its owner only: every endpoint is `/me/...`, and anyone else's entry is a 404,
   admins included. Others, in free/busy and in the meeting conflict warning, see only *Busy*, unless the owner marks
   the entry visible, which shows its title there. All-day entries are not busy unless marked so.
@@ -30,7 +34,7 @@ Runners: no update needed.
   legend names each group (meetings, personal, work, releases, away) and filters what shows, remembered per browser.
   **Personal entry** and a click on a day add an entry; clicking an entry opens it to edit, delete or read its history.
 - **Meetings.** *Find a time* and the meeting conflict check count busy personal entries.
-- **Reminders** go through the existing notifications: in-app always, plus LINE and Telegram by default, configurable
+- **Reminders** (to people still on staff only) go through the existing notifications: in-app always, plus LINE and Telegram by default, configurable
   per person. All-day entries are reminded from 08:00. The meeting reminder job sends them.
 - **The AI assistant (own chat only).**
   - New tools: `resolve_when` turns Thai or English dates and times into exact Bangkok times, in code. `my_free_time`
@@ -39,7 +43,8 @@ Runners: no update needed.
   - `my_calendar` now includes your entries.
   - The assistant asks one question at a time: an ambiguous "สองโมง", or which of two entries.
   - Each change is a confirm-first card, at most three per reply. Nothing changes until **Confirm**; *Edit first*
-    opens the entry form, and a card applies once.
+    opens the entry form, and a card applies once. A move card changes only what it proposed (or what was edited in
+    its form): a change made on the web after the card was prepared is kept.
   - On LINE and Telegram the card is a quick-reply confirm.
   - Entries go to the AI only in the owner's own conversation, and never into project knowledge or project chats.
 - **Audit and export.** Every create, change and delete is logged with what changed, the scope, and whether it came

@@ -119,7 +119,7 @@ onBeforeUnmount(() => { if (timer) clearTimeout(timer) })
 
 function errorText(e: unknown): string {
   const reason = (e as { data?: { reason?: string } }).data?.reason
-  return reason && ['time_range', 'repeat_too_long', 'repeat_until', 'not_an_occurrence'].includes(reason) ? t(`personal.errors.${reason}`) : t(errorKey(e))
+  return reason && ['time_range', 'repeat_too_long', 'repeat_until', 'not_an_occurrence', 'date_range', 'too_many_entries', 'series_too_big'].includes(reason) ? t(`personal.errors.${reason}`) : t(errorKey(e))
 }
 
 async function save() {
@@ -274,6 +274,7 @@ const changedFields = (l: PersonalLogEntry) => Object.keys(l.changes).map(k => t
         <v-radio value="following" :label="t('personal.scope.following')" />
         <v-radio value="all" :label="t('personal.scope.all')" />
       </v-radio-group>
+      <p v-if="repeating && scope === 'all'" class="text-caption text-medium-emphasis mt-2 mb-0" data-testid="personal-delete-all-hint">{{ t('personal.deleteAllHint') }}</p>
       <template #actions>
         <v-btn variant="text" :disabled="busy" @click="confirmDelete = false">{{ t('common.cancel') }}</v-btn>
         <v-btn color="error" :loading="busy" data-testid="personal-delete-confirm" @click="remove">{{ t('personal.delete') }}</v-btn>

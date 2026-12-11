@@ -168,6 +168,8 @@ describe('PersonalEntryDialog', () => {
     await flushPromises()
     await w.get('[data-testid="personal-delete"]').trigger('click')
     await flushPromises()
+    await w.get('[data-testid="personal-delete-dialog"] input[value="all"]').setValue(true)
+    expect(w.get('[data-testid="personal-delete-all-hint"]').text()).toBe('personal.deleteAllHint')
     await w.get('[data-testid="personal-delete-dialog"] input[value="following"]').setValue(true)
     await w.get('[data-testid="personal-delete-confirm"]').trigger('click')
     await flushPromises()

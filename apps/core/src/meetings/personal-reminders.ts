@@ -1,6 +1,6 @@
 import { PERSONAL_ALL_DAY_REMINDER_AT } from '@yoda/shared'
-import { and, gte, isNull, lt, or, sql } from 'drizzle-orm'
-import { personalEntries } from '../db/schema.js'
+import { and, asc, eq, gt, gte, isNull, lt, or, sql } from 'drizzle-orm'
+import { people, personalEntries } from '../db/schema.js'
 import { notify, type NotifyInput } from '../notifications/service.js'
 import { bangkokDate } from '../status/health.js'
 import { runWork } from '../work/context.js'
@@ -12,6 +12,8 @@ import type { MeetingJobDeps } from './reminders.js'
 const GRACE_MINUTES = 10
 /** The largest offset (one day) and a little more. */
 const HORIZON_MINUTES = 1441
+/** Entries read at a time. */
+const PAGE = 2000
 
 /**
  * นัดหมายส่วนตัว (1.71.0): reminders of people's own entries, run with `meeting-reminders` every 5 minutes. Each
@@ -22,20 +24,32 @@ const HORIZON_MINUTES = 1441
 export async function personalReminders(deps: MeetingJobDeps, at: Date = new Date()): Promise<number> {
   const day = bangkokDate(at)
   const horizon = new Date(at.getTime() + HORIZON_MINUTES * 60_000)
-  const rows = await deps.db
-    .select()
-    .from(personalEntries)
-    .where(
-      and(
-        sql`cardinality(${personalEntries.reminderMinutes}) > 0`,
-        lt(personalEntries.startsAt, new Date(horizon.getTime() + 86_400_000)),
-        or(
-          and(isNull(personalEntries.repeat), gte(personalEntries.startsAt, new Date(at.getTime() - 86_400_000))),
-          and(sql`${personalEntries.repeat} is not null`, or(isNull(personalEntries.repeatUntil), gte(personalEntries.repeatUntil, plusDays(day, -1)))),
+  const staff = sql<boolean>`(${people.isAdmin} or coalesce(${people.staffOverride}, ${people.lastSeenStaff}, false))`
+  const rows: (typeof personalEntries.$inferSelect)[] = []
+  // Page through in id order: none dropped however many there are, and only people still on staff.
+  for (let after: string | null = null; ; ) {
+    const page: { e: typeof personalEntries.$inferSelect }[] = await deps.db
+      .select({ e: personalEntries })
+      .from(personalEntries)
+      .innerJoin(people, eq(people.id, personalEntries.personId))
+      .where(
+        and(
+          staff,
+          after ? gt(personalEntries.id, after) : undefined,
+          sql`cardinality(${personalEntries.reminderMinutes}) > 0`,
+          lt(personalEntries.startsAt, new Date(horizon.getTime() + 86_400_000)),
+          or(
+            and(isNull(personalEntries.repeat), gte(personalEntries.startsAt, new Date(at.getTime() - 86_400_000))),
+            and(sql`${personalEntries.repeat} is not null`, or(isNull(personalEntries.repeatUntil), gte(personalEntries.repeatUntil, plusDays(day, -1)))),
+          ),
         ),
-      ),
-    )
-    .limit(5000)
+      )
+      .orderBy(asc(personalEntries.id))
+      .limit(PAGE)
+    rows.push(...page.map((p) => p.e))
+    if (page.length < PAGE) break
+    after = page[page.length - 1]!.e.id
+  }
   let sent = 0
   for (const row of rows) {
     for (const o of occurrencesOf(row, day, plusDays(day, 2))) {

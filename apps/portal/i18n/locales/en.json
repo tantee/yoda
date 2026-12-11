@@ -8528,7 +8528,10 @@
       "time_range": "Too long (up to 7 days, or 60 days all day)",
       "repeat_too_long": "A repeating entry must be shorter than its repeat",
       "repeat_until": "The repeat's last day cannot be before the first",
-      "not_an_occurrence": "The entry is not on that day any more; reload the calendar"
+      "not_an_occurrence": "The entry is not on that day any more; reload the calendar",
+      "date_range": "An entry must start within the past year and the next five years",
+      "too_many_entries": "You already keep 1,000 personal entries; delete old ones to add more",
+      "series_too_big": "This repeat already has 200 days changed or removed on their own; change it as a whole, or end it and start a new one"
     },
     "card": {
       "ready": {
@@ -8550,6 +8553,7 @@
       "edit": "Edit first",
       "open": "View in calendar",
       "reminders": "{n} reminder(s)"
-    }
+    },
+    "deleteAllHint": "Deletes every time of this entry, including parts split off and days changed on their own"
   }
 }

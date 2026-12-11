@@ -3,7 +3,9 @@ import { and, eq } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { notifications, personalEntries, personalEntryLog } from '../src/db/schema.js'
+import { PERSONAL_MAX_ENTRIES } from '../src/meetings/personal.js'
 import { personalReminders } from '../src/meetings/personal-reminders.js'
+import { repeatLastDate } from '../src/meetings/personal-repeat.js'
 import { bangkokInstant, isoWeekday, plusDays } from '../src/meetings/recurrence.js'
 import { bangkokDate } from '../src/status/health.js'
 import { resetDb, testDb, testDeps } from './helpers.js'
@@ -227,5 +229,122 @@ describe('reminders', () => {
     await call(dev, 'DELETE', `/me/calendar-entries/${e.id}`)
     expect(await personalReminders(deps, bangkokInstant(plusDays(mon, 2), '07:50'))).toBe(0)
     expect(await (await testDb()).select().from(personalEntries)).toHaveLength(1)
+  })
+})
+
+describe('limits and series families (security review)', () => {
+  /** `n` of `who`'s entries straight into the table (as many as the cap allows), a repeat every 12 weeks 366 times. */
+  async function bulk(who: Who, n: number, first: string, o: { repeat?: boolean; reminder?: boolean } = {}) {
+    const repeat = { freq: 'weekly' as const, interval: 12, weekdays: [isoWeekday(first)], until: null, count: 366 }
+    const rows = Array.from({ length: n }, (_, i) => ({
+      personId: who.id,
+      title: `นัด ${i}`,
+      startsAt: bangkokInstant(first, '07:00'),
+      endsAt: bangkokInstant(first, '08:00'),
+      repeat: o.repeat === false ? null : repeat,
+      repeatUntil: o.repeat === false ? null : repeatLastDate(repeat, first),
+      reminderMinutes: o.reminder ? [15] : [],
+    }))
+    const db = await testDb()
+    for (let i = 0; i < rows.length; i += 500) await db.insert(personalEntries).values(rows.slice(i, i + 500))
+  }
+  const timed = async <T>(f: () => Promise<T>): Promise<[T, number]> => {
+    const t0 = performance.now()
+    const v = await f()
+    return [v, performance.now() - t0]
+  }
+
+  it('refuses starts more than a year back or five years on', async () => {
+    const today = bangkokDate()
+    expect(reason(await call(dev, 'POST', '/me/calendar-entries', { title: 'x', startsAt: iso(plusDays(today, -400), '09:00') }))).toBe('date_range')
+    expect(reason(await call(dev, 'POST', '/me/calendar-entries', { title: 'x', allDay: true, startDate: plusDays(today, 6 * 366) }))).toBe('date_range')
+    expect(reason(await call(dev, 'POST', '/me/calendar-entries', { title: 'x', startsAt: '1990-01-03T09:00:00+07:00', repeat: { freq: 'weekly', interval: 12, count: 366 } }))).toBe('date_range')
+    expect((await call(dev, 'POST', '/me/calendar-entries', { title: 'x', startsAt: iso(plusDays(today, -300), '09:00') })).statusCode).toBe(201)
+  })
+
+  it('a person keeps at most the cap; the worst repeats at the cap read quickly everywhere they are read', async () => {
+    // Nearly a year back; every 12 weeks it lands again a week from today.
+    const first = plusDays(bangkokDate(), -329)
+    await bulk(dev, PERSONAL_MAX_ENTRIES, first, { reminder: true })
+    // A counted repeat stores the date it ends on.
+    const [one] = await (await testDb()).select().from(personalEntries).where(eq(personalEntries.personId, dev.id)).limit(1)
+    expect(one!.repeatUntil).not.toBeNull()
+    const more = await call(dev, 'POST', '/me/calendar-entries', { title: 'อีกอัน', startsAt: iso(monday(), '09:00') })
+    expect(more.statusCode).toBe(422)
+    expect(reason(more)).toBe('too_many_entries')
+
+    const from = bangkokDate()
+    const to = plusDays(from, 41)
+    const [cal, calMs] = await timed(async () => calendar(dev, from, to))
+    expect(cal.filter((e) => e.kind === 'personal').length).toBeGreaterThan(0)
+    expect(calMs).toBeLessThan(3000)
+    const [free, freeMs] = await timed(() => call(pm, 'POST', '/meetings/free-time', { personIds: [dev.id, pm.id], from, to: plusDays(from, 13), minutes: 60 }))
+    expect(free.statusCode, free.body).toBe(200)
+    expect(freeMs).toBeLessThan(3000)
+    const [, remindMs] = await timed(async () => personalReminders(await testDeps(), new Date()))
+    expect(remindMs).toBeLessThan(3000)
+  }, 60_000)
+
+  it('one person\'s many entries never crowd another\'s out of conflicts', async () => {
+    const mon = monday()
+    // dev's entries all start earlier and all overlap the time asked about.
+    await bulk(dev, PERSONAL_MAX_ENTRIES, plusDays(mon, -7), { repeat: false })
+    await (await testDb()).update(personalEntries).set({ endsAt: bangkokInstant(mon, '12:00') }).where(eq(personalEntries.personId, dev.id))
+    await add(pm, { title: 'ของพีเอ็ม', startsAt: iso(mon, '10:00'), endsAt: iso(mon, '11:00') })
+    const res = await call(admin, 'POST', '/meetings/conflicts', { personIds: [dev.id, pm.id], meetingAt: iso(mon, '10:00'), endsAt: iso(mon, '11:00') })
+    const list = res.json() as MeetingConflict[]
+    expect(list.some((c) => c.personId === pm.id && c.personal)).toBe(true)
+  }, 60_000)
+
+  it('moving a whole repeat by days moves its removed days and its days made their own; each day keeps its history', async () => {
+    const mon = monday()
+    const gym = await add(dev, { title: 'ฟิตเนส', startsAt: iso(mon, '18:00'), endsAt: iso(mon, '19:00'), repeat: { freq: 'weekly' } })
+    expect((await call(dev, 'DELETE', `/me/calendar-entries/${gym.id}?scope=this&occurrence=${plusDays(mon, 7)}`)).statusCode).toBe(204)
+    const own = (await call(dev, 'PATCH', `/me/calendar-entries/${gym.id}`, { scope: 'this', occurrence: plusDays(mon, 14), startsAt: iso(plusDays(mon, 14), '20:00') })).json() as PersonalEntry
+    // The day made its own has its history from the start.
+    const ownLog = (await call(dev, 'GET', `/me/calendar-entries/log?entryId=${own.id}`)).json() as PersonalLogEntry[]
+    expect(ownLog.map((l) => [l.action, l.scope, l.occurrence])).toEqual([['updated', 'this', plusDays(mon, 14)]])
+
+    // Every Tuesday now.
+    const moved = (await call(dev, 'PATCH', `/me/calendar-entries/${gym.id}`, { scope: 'all', startsAt: iso(plusDays(mon, 1), '18:00') })).json() as PersonalEntry
+    expect(moved).toMatchObject({ startDate: plusDays(mon, 1), skipped: [plusDays(mon, 8), plusDays(mon, 15)].sort() })
+    expect(((await call(dev, 'GET', `/me/calendar-entries/${own.id}`)).json() as PersonalEntry).startsAt).toBe(new Date(iso(plusDays(mon, 15), '20:00')).toISOString())
+    const days = (await calendar(dev, mon, plusDays(mon, 20))).filter((x) => x.kind === 'personal').map((x) => `${x.start.slice(0, 10)} ${x.start.slice(11, 16)}`)
+    // Tuesday 18:00 (11:00 UTC) weekly, the removed week gone, the own day at 20:00 (13:00 UTC) on its Tuesday.
+    expect(days).toEqual([`${plusDays(mon, 1)} 11:00`, `${plusDays(mon, 15)} 13:00`])
+  })
+
+  it('deleting every time deletes the whole family: the parts split off and the days made their own', async () => {
+    const mon = monday()
+    const gym = await add(dev, { title: 'ฟิตเนส', startsAt: iso(mon, '18:00'), repeat: { freq: 'weekly' } })
+    const own = (await call(dev, 'PATCH', `/me/calendar-entries/${gym.id}`, { scope: 'this', occurrence: plusDays(mon, 7), title: 'ฟิตเนสพิเศษ' })).json() as PersonalEntry
+    const later = (await call(dev, 'PATCH', `/me/calendar-entries/${gym.id}`, { scope: 'following', occurrence: plusDays(mon, 14), title: 'ว่ายน้ำ' })).json() as PersonalEntry
+    const laterOwn = (await call(dev, 'PATCH', `/me/calendar-entries/${later.id}`, { scope: 'this', occurrence: plusDays(mon, 21), title: 'ว่ายน้ำไกล' })).json() as PersonalEntry
+    const keep = await add(dev, { title: 'อื่น', startsAt: iso(mon, '09:00') })
+    // Opened from the part split off: still the whole family.
+    expect((await call(dev, 'DELETE', `/me/calendar-entries/${later.id}?scope=all`)).statusCode).toBe(204)
+    for (const id of [gym.id, own.id, later.id, laterOwn.id]) expect((await call(dev, 'GET', `/me/calendar-entries/${id}`)).statusCode).toBe(404)
+    expect((await call(dev, 'GET', `/me/calendar-entries/${keep.id}`)).statusCode).toBe(200)
+    const log = (await call(dev, 'GET', '/me/calendar-entries/log')).json() as PersonalLogEntry[]
+    expect(log.filter((l) => l.action === 'deleted').map((l) => l.entryId).sort()).toEqual([gym.id, own.id, later.id, laterOwn.id].sort())
+  })
+
+  it('a repeat keeps at most so many days changed on their own', async () => {
+    const mon = monday()
+    const daily = await add(dev, { title: 'กินยา', startsAt: iso(mon, '08:00'), endsAt: iso(mon, '08:15'), repeat: { freq: 'daily' } })
+    const skipped = Array.from({ length: 200 }, (_, i) => plusDays(mon, i + 1))
+    await (await testDb()).update(personalEntries).set({ skipped }).where(eq(personalEntries.id, daily.id))
+    expect(reason(await call(dev, 'DELETE', `/me/calendar-entries/${daily.id}?scope=this&occurrence=${plusDays(mon, 250)}`))).toBe('series_too_big')
+    expect(reason(await call(dev, 'PATCH', `/me/calendar-entries/${daily.id}`, { scope: 'this', occurrence: plusDays(mon, 250), title: 'x' }))).toBe('series_too_big')
+  })
+
+  it('reminders reach only people still on staff', async () => {
+    const mon = monday()
+    // An entry left behind by someone no longer on staff (the requester account stands in).
+    await (await testDb()).insert(personalEntries).values({ personId: requester.id, title: 'เก่า', startsAt: bangkokInstant(mon, '08:00'), endsAt: bangkokInstant(mon, '09:00'), reminderMinutes: [15] })
+    await add(dev, { title: 'กินยา', startsAt: iso(mon, '08:00'), reminderMinutes: [15] })
+    expect(await personalReminders(await testDeps(), bangkokInstant(mon, '07:47'))).toBe(1)
+    const sent = await (await testDb()).select().from(notifications).where(eq(notifications.kind, 'personal'))
+    expect(sent.map((n) => n.personId)).toEqual([dev.id])
   })
 })

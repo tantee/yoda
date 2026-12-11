@@ -1,14 +1,15 @@
 import { PersonalRepeat } from '@yoda/shared'
 import { describe, expect, it } from 'vitest'
 import { entryTimes, occurrencesOf } from '../src/meetings/personal.js'
-import { repeatDates, repeatLastDate, repeatText } from '../src/meetings/personal-repeat.js'
-import { bangkokInstant } from '../src/meetings/recurrence.js'
+import { countedLastDate, repeatDates, repeatLastDate, repeatMatches, repeatText } from '../src/meetings/personal-repeat.js'
+import { bangkokInstant, plusDays } from '../src/meetings/recurrence.js'
 import { findMinutes, findTime, resolveWhen } from '../src/meetings/when.js'
 
 const rep = (r: Partial<PersonalRepeat> & Pick<PersonalRepeat, 'freq'>) => PersonalRepeat.parse(r)
 
 // 2026-12-11 is a Friday.
 const TODAY = '2026-12-11'
+const NOW = Date.parse('2026-12-11T02:00:00Z')
 
 describe('resolve_when: Thai and English phrases (pure)', () => {
   const at = (phrase: string, now = '09:00') => resolveWhen(phrase, TODAY, now)
@@ -110,10 +111,49 @@ describe('personal repeats (pure)', () => {
   })
 
   it('checks times: all-day spans midnights, timed entries need an end after the start', () => {
-    const t = entryTimes({ allDay: true, startDate: '2027-01-04', endDate: '2027-01-05' })
+    const t = entryTimes({ allDay: true, startDate: '2027-01-04', endDate: '2027-01-05' }, NOW)
     expect(t.startsAt.toISOString()).toBe('2027-01-03T17:00:00.000Z')
     expect(t.endsAt.toISOString()).toBe('2027-01-05T17:00:00.000Z')
-    expect(() => entryTimes({ allDay: false, startsAt: '2027-01-04T10:00:00+07:00', endsAt: '2027-01-04T09:00:00+07:00' })).toThrow()
-    expect(entryTimes({ allDay: false, startsAt: '2027-01-04T10:00:00+07:00' }).endsAt.toISOString()).toBe('2027-01-04T04:00:00.000Z')
+    expect(() => entryTimes({ allDay: false, startsAt: '2027-01-04T10:00:00+07:00', endsAt: '2027-01-04T09:00:00+07:00' }, NOW)).toThrow()
+    expect(entryTimes({ allDay: false, startsAt: '2027-01-04T10:00:00+07:00' }, NOW).endsAt.toISOString()).toBe('2027-01-04T04:00:00.000Z')
+  })
+})
+
+describe('personal repeats: bounded work (security review, 1.71.0)', () => {
+  /** The old way: walk day by day from the start, counting dates. */
+  function walked(r: PersonalRepeat, start: string): string {
+    let n = 0
+    for (let d = start; ; d = plusDays(d, 1)) if (repeatMatches(r, start, d) && ++n === r.count) return d
+  }
+
+  it('works out where a count ends, the same as walking it', () => {
+    const starts = ['2026-01-31', '2026-02-28', '2027-03-15', '2028-02-29', '2026-12-11', '2026-12-13']
+    const cases: PersonalRepeat[] = []
+    for (const interval of [1, 2, 3, 12])
+      for (const count of [1, 2, 3, 7, 25]) {
+        cases.push(rep({ freq: 'daily', interval, count }))
+        cases.push(rep({ freq: 'monthly', interval, count }))
+        for (const weekdays of [[], [1], [3, 5], [1, 2, 3, 4, 5, 6, 7], [7, 2]]) cases.push(rep({ freq: 'weekly', interval, weekdays, count }))
+      }
+    for (const start of starts) for (const r of cases) expect(countedLastDate(r, start, r.count!), `${start} ${JSON.stringify(r)}`).toBe(walked(r, start))
+  })
+
+  it('a long counted repeat costs no more than the range asked for', () => {
+    // Every 12 weeks, one weekday, 366 times: ends 84 years on. 2000 of them, read over 400 days.
+    const r = rep({ freq: 'weekly', interval: 12, weekdays: [3], count: 366 })
+    expect(repeatLastDate(r, '2026-01-07')).toBe(countedLastDate(r, '2026-01-07', 366))
+    const row = { startsAt: bangkokInstant('2026-01-07', '09:00'), endsAt: bangkokInstant('2026-01-07', '10:00'), repeat: r, skipped: [] as string[] }
+    const t0 = performance.now()
+    let n = 0
+    for (let i = 0; i < 2000; i++) n += occurrencesOf(row, '2026-12-01', '2027-12-31').length
+    expect(n).toBe(2000 * 5)
+    expect(performance.now() - t0).toBeLessThan(1500)
+  })
+
+  it('entries start within a year back and five years on', () => {
+    expect(() => entryTimes({ allDay: false, startsAt: '2025-11-01T10:00:00+07:00' }, NOW)).toThrow()
+    expect(() => entryTimes({ allDay: true, startDate: '2032-12-31' }, NOW)).toThrow()
+    expect(() => entryTimes({ allDay: true, startDate: '2026-01-01' }, NOW)).not.toThrow()
+    expect(() => entryTimes({ allDay: false, startsAt: '2031-12-01T10:00:00+07:00' }, NOW)).not.toThrow()
   })
 })

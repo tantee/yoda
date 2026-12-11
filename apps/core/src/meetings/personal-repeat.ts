@@ -26,35 +26,60 @@ export function repeatMatches(r: PersonalRepeat, startDate: string, d: string): 
   return d.slice(8, 10) === startDate.slice(8, 10) && monthsBetween(startDate, d) % r.interval === 0
 }
 
-/** About 33 years of days: a guard for counted repeats walked from their start. */
+/** A guard on any walk over days (a range is never this long: callers bound theirs). */
 const MAX_WALK = 12_000
+
+/** `d` plus `n` months, or null when that month has no such day (the 31st, 29 February). */
+function plusMonths(d: string, n: number): string | null {
+  const total = Number(d.slice(0, 4)) * 12 + Number(d.slice(5, 7)) - 1 + n
+  const y = Math.floor(total / 12)
+  const m = (total % 12) + 1
+  const day = Number(d.slice(8, 10))
+  const days = new Date(Date.UTC(y, m, 0)).getUTCDate()
+  return day > days ? null : `${String(y).padStart(4, '0')}-${String(m).padStart(2, '0')}-${d.slice(8, 10)}`
+}
+
+/**
+ * The date a counted repeat's `count`-th date falls on, worked out rather than walked (a repeat every 12 weeks, 366
+ * times, ends 84 years on: walking it day by day would cost every read).
+ */
+export function countedLastDate(r: Pick<PersonalRepeat, 'freq' | 'interval' | 'weekdays'>, startDate: string, count: number): string {
+  if (r.freq === 'daily') return plusDays(startDate, (count - 1) * r.interval)
+  if (r.freq === 'weekly') {
+    const days = [...new Set(repeatWeekdays(r as PersonalRepeat, startDate))].sort((a, b) => a - b)
+    const monday = mondayOf(startDate)
+    const firstWeek = days.filter((w) => w >= isoWeekday(startDate))
+    if (count <= firstWeek.length) return plusDays(monday, firstWeek[count - 1]! - 1)
+    const i = count - firstWeek.length - 1
+    return plusDays(monday, (Math.floor(i / days.length) + 1) * r.interval * 7 + days[i % days.length]! - 1)
+  }
+  // Monthly on the same date: a month without that date (the 31st) does not count. At most a few skipped per hit.
+  let counted = 0
+  for (let k = 0; k < count * 48 + 48; k++) {
+    const d = plusMonths(startDate, k * r.interval)
+    if (d && ++counted === count) return d
+  }
+  return startDate
+}
 
 /** The repeat's last date: its `until`, or the date its `count` ends on (null: never ends). */
 export function repeatLastDate(r: PersonalRepeat, startDate: string): string | null {
   if (r.until) return r.until
   if (r.count === null) return null
-  let counted = 0
-  let d = startDate
-  for (let i = 0; i < MAX_WALK; i++, d = plusDays(d, 1)) {
-    if (repeatMatches(r, startDate, d) && ++counted === r.count) return d
-  }
-  return null
+  return countedLastDate(r, startDate, r.count)
 }
 
 /**
- * The repeat's dates in `[from, to]` (inclusive), within `until` and `count`, without `skip`. A repeat that never ends
- * by count is walked from `from` only, so an old daily repeat costs no more than the range.
+ * The repeat's dates in `[from, to]` (inclusive), within `until` and `count`, without `skip`. Only the range is walked
+ * (a count ends on a date worked out in advance), so an old or long repeat costs no more than the range.
  */
 export function repeatDates(r: PersonalRepeat, startDate: string, from: string, to: string, skip: ReadonlySet<string> = new Set()): string[] {
-  const last = r.until && r.until < to ? r.until : to
+  const end = repeatLastDate(r, startDate)
+  const last = end !== null && end < to ? end : to
   const out: string[] = []
-  let counted = 0
-  let d = r.count === null && from > startDate ? from : startDate
+  let d = from > startDate ? from : startDate
   for (let i = 0; i < MAX_WALK && d <= last; i++, d = plusDays(d, 1)) {
-    if (!repeatMatches(r, startDate, d)) continue
-    counted++
-    if (r.count !== null && counted > r.count) break
-    if (d >= from && !skip.has(d)) out.push(d)
+    if (repeatMatches(r, startDate, d) && !skip.has(d)) out.push(d)
   }
   return out
 }

@@ -55,6 +55,12 @@ function explain(err: unknown): never {
         throw new ToolRefusal('That date is not one of the entry\'s occurrences: check my_calendar for its dates.')
       case 'occurrence_required':
         throw new ToolRefusal('The entry repeats: give the occurrence (its date from my_calendar) and a scope.')
+      case 'date_range':
+        throw new ToolRefusal('An entry must start within the past year and the next five years.')
+      case 'too_many_entries':
+        throw new ToolRefusal('The person already keeps the most personal entries allowed (1000): they need to delete old ones first.')
+      case 'series_too_big':
+        throw new ToolRefusal('This repeat has too many changed or removed days (200): change it as a whole, or end it and start a new one.')
     }
     if (err.statusCode === 404 || err.statusCode === 403) throw new ToolRefusal('Not found: use an entryId from my_calendar (the person\'s own entries only).')
   }

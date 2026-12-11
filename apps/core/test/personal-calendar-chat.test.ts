@@ -176,6 +176,30 @@ describe('personal calendar by chat', () => {
     expect(cardsOf(await lastReply(dev, c.id)).every((x) => x.done)).toBe(true)
   })
 
+  it('an older move card changes only the time: edits made on the web since are kept', async () => {
+    const fri = ahead(5)
+    const doc = (await call(dev, 'POST', '/me/calendar-entries', { title: 'หมอฟัน', startsAt: iso(fri, '10:00'), visibility: 'visible', location: 'คลินิก' })).json() as PersonalEntry
+    play({ toolCalls: [{ name: 'propose_personal_change', input: { entryId: doc.id, start: '16:00' } }] }, { text: 'กดยืนยันบนการ์ด' })
+    const c = await personal(dev)
+    await say(dev, c.id, 'เลื่อนนัดหมอฟันไปสี่โมง')
+    const reply = await lastReply(dev, c.id)
+    expect(cardsOf(reply)[0]!.draft).toMatchObject({ visibility: 'visible', location: 'คลินิก' })
+    // Later, on the web: made private and renamed.
+    expect((await call(dev, 'PATCH', `/me/calendar-entries/${doc.id}`, { visibility: 'private', title: 'ทำฟัน', location: 'โรงพยาบาล' })).statusCode).toBe(200)
+    expect((await call(dev, 'POST', `/messages/${reply.id}/personal-entry`, { n: 0 })).statusCode).toBe(200)
+    const after = (await call(dev, 'GET', `/me/calendar-entries/${doc.id}`)).json() as PersonalEntry
+    expect(after).toMatchObject({ startsAt: new Date(iso(fri, '16:00')).toISOString(), visibility: 'private', title: 'ทำฟัน', location: 'โรงพยาบาล' })
+    // "แก้ไขก่อน" with the card's (stale) form: only what the person changed in it applies.
+    play({ toolCalls: [{ name: 'propose_personal_change', input: { entryId: doc.id, start: '13:00' } }] }, { text: 'ok' })
+    await say(dev, c.id, 'เลื่อนเป็นบ่ายโมง')
+    const again = await lastReply(dev, c.id)
+    const card = cardsOf(again)[0]!
+    await call(dev, 'PATCH', `/me/calendar-entries/${doc.id}`, { notes: 'จดไว้ทีหลัง' })
+    const form = { title: card.draft.title, allDay: false, startsAt: card.draft.startsAt, endsAt: card.draft.endsAt, location: card.draft.location, onlineUrl: null, notes: card.draft.notes, visibility: card.draft.visibility, busy: true, reminderMinutes: [15], repeat: null }
+    expect((await call(dev, 'POST', `/messages/${again.id}/personal-entry`, { n: 0, entry: form })).statusCode).toBe(200)
+    expect((await call(dev, 'GET', `/me/calendar-entries/${doc.id}`)).json()).toMatchObject({ startsAt: new Date(iso(fri, '13:00')).toISOString(), notes: 'จดไว้ทีหลัง', reminderMinutes: [15], visibility: 'private' })
+  })
+
   it('my_free_time answers for the person from meetings, away days and busy entries', async () => {
     const mon = ahead(1)
     await call(dev, 'POST', '/me/calendar-entries', { title: 'หมอฟัน', startsAt: iso(mon, '09:00'), endsAt: iso(mon, '12:00') })

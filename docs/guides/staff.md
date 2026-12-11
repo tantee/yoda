@@ -1443,8 +1443,11 @@ Your calendar also keeps your own appointments (นัดหมายส่ว�
 - **On the calendar.** Personal entries have their own colour (dark blue) beside meetings, work, releases and away
   days. The legend above the calendar names each colour; click a colour to hide or show that group. Your choice is
   remembered in this browser. Click an entry to change or delete it. For a repeating entry, choose *This day only*,
-  *This and later ones* or *Every time*. *History* lists every change to the entry, whether you made it on the web or
+  *This and later ones* or *Every time*. Deleting *Every time* removes the whole repeat, including parts you split
+  off and days you changed on their own. *History* lists every change to the entry, whether you made it on the web or
   through the assistant. Only you see the history.
+- **Limits.** An entry starts within the past year and the next five years. You can keep up to 1,000 entries (a
+  repeat counts once), and a repeat up to 200 days changed or removed on their own.
 - **Booking meetings.** *Find a time* and the conflict warning in the meeting dialog count your busy personal entries,
   so a meeting is not suggested over your dentist.
 - **The assistant.** In your own chat (not in project chats), the assistant can:
