@@ -66,6 +66,18 @@ export const WorkItemReposView = z.object({
   repos: z.array(WorkItemRepoView),
   /** May this person change the scope (PM, SA, DEV, stream lead or admin, while the item is active)? */
   canEdit: z.boolean(),
+  /**
+   * 1.70.0: may this person add a repository to the plan now? Like `canEdit`, and only while the item is at or before
+   * its code step (also when it came back to it); past it the item must be sent back first (`code_step_passed`).
+   */
+  canAdd: z.boolean().default(false),
+  /**
+   * 1.70.0: nothing planned yet (two or more linked): what happens next. `before_code`: the AI decides before the code
+   * runs; `code_ran`: code ran without a plan (an item from before 1.67, or planning failed): the AI decides before the
+   * next code run; `past_code`: the item is past its code step; `no_ai`: the project does not send work to the AI, a
+   * person plans. Null when something is planned.
+   */
+  unplanned: z.enum(['before_code', 'code_ran', 'past_code', 'no_ai']).nullable().default(null),
   /** Planned repositories (two or more planned) that still have no merge request. */
   pending: z.number().int(),
   /** How many repositories planning put in this change's planned set (`change`). */

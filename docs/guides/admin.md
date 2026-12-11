@@ -761,7 +761,12 @@ code: redeeming it replaces the runner's token, so use it for a replaced machine
 and **Allow runners to check code without a sandbox** (1.42, off): a runner's checks (install, tests) run the code
 an agent wrote, normally in a throwaway container with none of the machine's files or logins; with this on, runners
 whose owner set `"verifySandbox": "none"` run them directly on their machine, where that code could read the owner's
-files and credentials. Turn it on only when those runners' machines are set aside for runner work.
+files and credentials. Turn it on only when those runners' machines are set aside for runner work. Since 1.70 the
+same switch also lets the agent of a code run build and test the repository itself on those same machines (the
+runners with `"verifySandbox": "none"`; `./mvnw`, `mvn`, the package manager's test, …; runner setting
+`codeBuildTools`, default `auto`), with no SSH agent, tokens or other secrets in its environment. Runners that check
+code in a container are not affected. While it is off, such a run's result says which commands were refused and how
+to allow them, and a runner's owner can still choose `"codeBuildTools": "on"` for their own machine.
 Installing a runner (`install-runner.sh`, `yoda-runner setup`, `doctor`, the background service): [development
 guide, Runners](../development.md#runners).
 

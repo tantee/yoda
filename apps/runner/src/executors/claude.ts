@@ -1,6 +1,8 @@
 import { RunUsage } from '@yoda/shared'
 import { AGENT_ALLOWED_TOOLS, AGENT_DISALLOWED_TOOLS, AGENT_MOCK_RULES, AGENT_OUT_RULES, RUNNER_ONLY_TOOL_RULES, agentFileTools, agentGitDenials, agentInfraChangeTools, agentKnowledgeTools, agentWebTools, agentWriteRules, type RunnerConfig } from '../config.js'
 import { claudeStream, type ClaudeResultEvent } from '../session.js'
+import { CODE_GIT_DENIALS, deniedCalls } from '../build-tools.js'
+import { installGitGuard } from '../git-guard.js'
 import { runProcess } from './process.js'
 import { agentEnv, childEnv, notStarted, readMarker, tail, type Executor, type ExecutorOptions } from './types.js'
 
@@ -141,7 +143,10 @@ export function claudeExecutor(
     async run(input) {
       const tools = input.agent
         ? agentTools(cfg, input.agent.exec, input.agent.web, input.agent.knowledge, input.agent.files, input.agent.toolRules, input.agent.write ?? null, input.agent.infraChange ?? false, input.agent.mockup ?? false)
-        : { allowed: cfg.allowedTools, disallowed: cfg.disallowedTools, mode: cfg.permissionMode }
+        : input.code
+          ? // A code run (1.70.0, security review M1): its git commands, never on .git itself or outside the worktree.
+            { allowed: [...new Set([...cfg.allowedTools, ...input.code.allow])], disallowed: [...cfg.disallowedTools, ...agentGitDenials('.'), ...CODE_GIT_DENIALS], mode: cfg.permissionMode }
+          : { allowed: cfg.allowedTools, disallowed: cfg.disallowedTools, mode: cfg.permissionMode }
       // A folder added read-only (an upstream checkout, a step's in/) is read-only for Claude too, not by the prompt
       // alone (security review L4): file edits there are denied (an absolute path rule starts with //).
       const readOnly = (input.extraDirs ?? []).filter((d) => !d.writable).flatMap((d) => readOnlyRules(d.path))
@@ -165,16 +170,19 @@ export function claudeExecutor(
         ...cfg.extraArgs,
       ]
       const stream = claudeStream(input.onSession)
+      const env = input.agent || input.code ? agentEnv(opts.env ?? process.env) : childEnv(opts.env ?? process.env)
+      // The agent's git works only inside its folders (security re-review N1): prefix rules cannot say so.
+      const guard = input.agent || input.code ? await installGitGuard(env, [input.dir, ...(input.extraDirs ?? []).map((d) => d.path)]) : null
       const p = await runProcess('claude', args, {
         cwd: input.dir,
-        env: input.agent ? agentEnv(opts.env ?? process.env) : childEnv(opts.env ?? process.env),
+        env: guard?.env ?? env,
         stdin: input.prompt,
         timeoutMs: input.timeoutMs,
         signal: input.signal,
         killGraceMs: opts.killGraceMs,
         onStdoutLine: stream.line,
         keepStdoutTail: true,
-      })
+      }).finally(() => guard?.cleanup())
       if (p.spawnError) return notStarted('claude', p.spawnError)
       if (p.timedOut) return { ok: false, summary: `claude timed out after ${Math.round(input.timeoutMs / 60_000)} min`, needsHuman: false }
       if (p.aborted) return { ok: false, summary: 'claude was stopped', needsHuman: false }
@@ -196,8 +204,10 @@ export function claudeExecutor(
       const { needsHuman, summary } = readMarker(String(r.result ?? ''))
       const usage = usageOf(r)
       const ok = p.code === 0 && !r.is_error && r.subtype === 'success'
+      const denied = deniedCalls(r.permission_denials)
       return {
         ok,
+        ...(denied.length ? { denied } : {}),
         summary: ok ? summary : `claude failed (${r.subtype ?? 'error'}): ${summary || tail(p.stderr)}`,
         needsHuman: ok && needsHuman,
         ...(usage ? { usage } : {}),

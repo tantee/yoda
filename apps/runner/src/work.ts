@@ -12,6 +12,7 @@ import { buildAgentPrompt, buildPrompt, followUpPrompt, type UpstreamCheckout } 
 import { contractFiles, detectCodegen, type Codegen } from './codegen.js'
 import { SessionSink, type SinkOptions } from './session.js'
 import { loadDevProfile, touchesUi, type LoadedProfile } from './devprofile.js'
+import { CODE_GIT_RULES, codeBuildRules, policyNote, type BuildHeld } from './build-tools.js'
 import { checksSummary, planChecks, retryPrompt, runChecks, type Check, type ChecksPlan } from './verify.js'
 import { resolutionNotes, resolveChecks } from './resolve.js'
 import { captureMockups, captureNote, keepMockup, revisionPrompt, takeMockup, unpackPrototype, type MockupCapture, type RunContainer } from './mockup.js'
@@ -71,6 +72,9 @@ export function heartbeatInterval(leaseExpiresAt: string | undefined, now = Date
   return Math.max(HEARTBEAT_MIN_MS, Math.min(HEARTBEAT_MS, Math.floor(left / 3)))
 }
 /** Added to a code run's result when the agent made no commits: nothing was pushed and no merge request opened. */
+/** 1.70.0: added when a run on a branch that already had commits made none: its merge request is unchanged. */
+export const noNewCommitsNote = (sha: string) =>
+  `ไม่มี commit ใหม่ในรอบนี้: branch และ merge request ยังอยู่ที่ ${sha.slice(0, 12)} เหมือนเดิม / No new commits in this run: the branch and its merge request are unchanged (still at ${sha.slice(0, 12)}).`
 export const NO_CODE_CHANGES = 'ไม่มีการเปลี่ยนแปลงโค้ด: agent ไม่ได้ commit จึงไม่มี merge request / No code changes: the agent made no commits, so no merge request was opened.'
 const LEFTOVERS_MESSAGE = 'yoda: uncommitted changes from agent run'
 /** Capabilities whose result is a merge request; the others submit their summary only. */
@@ -847,6 +851,12 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
     const upstream: UpstreamCheckout[] = []
     const upstreamMissing: { path: string; ref: string; mrUrl: string; why: string }[] = []
     let codegen: Codegen | null = null
+    /** 1.70.0: what a code run's agent may run besides allowedTools: git to commit, the repository's build and tests. */
+    let codeAllow: string[] = []
+    /** 1.70.0: where the branch was before the agent ran (a run that adds nothing leaves it there). */
+    let startHead: string | null = null
+    /** 1.70.0: the repository has build commands the agent was not allowed (codeBuildTools, the admin's sandbox rule). */
+    let buildHeld: BuildHeld = null
     if (code && repo && workspace) {
       dev = await loadDevProfile(workspace, `origin/${repo.defaultBranch}`, repo.devProfile)
       if (dev.problem) log(`run ${runId}: dev profile ignored: ${dev.problem}`)
@@ -887,6 +897,15 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
           log(`run ${runId}: could not record the codegen convention: ${shortError(err)}`)
         })
       }
+      // The agent's own builds run its code on this machine: the owner's `on`, or (auto) a runner whose checks already
+      // run on this machine (`verifySandbox: "none"`) where the admin allows that (security review M2).
+      const buildRules = codeBuildRules(dev.profile, await filesAtRef(at, atDefault, '').catch(() => []))
+      const buildOn = cfg.codeBuildTools === 'on' || (cfg.codeBuildTools === 'auto' && cfg.verifySandbox === 'none' && (pack.code.checks?.allowUnsandboxed ?? false))
+      buildHeld = buildOn || !buildRules.length ? null : cfg.codeBuildTools === 'off' ? 'off' : cfg.verifySandbox === 'none' ? 'admin' : 'sandbox'
+      codeAllow = [...CODE_GIT_RULES, ...(buildOn ? buildRules : [])]
+      if (buildOn && buildRules.length) log(`run ${runId}: the agent may build and test with ${buildRules.length} command rule(s) of this repository`)
+      // (Not when resuming after a restart: the agent may have committed before it.)
+      startHead = resuming ? null : await headCommit(workspace).catch(() => null)
       if (checksPlan.mode === 'off' && cfg.verify) log(`run ${runId}: checks skipped: ${checksPlan.why}`)
       evidenceDir = join(cfg.workRoot, runId, 'evidence')
       await mkdir(evidenceDir, { recursive: true })
@@ -905,7 +924,10 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
       code && (upstream.length || upstreamMissing.length || (codegen && pack.code.repos.length > 1)) ? { upstream, missing: upstreamMissing, codegen } : undefined,
     )
 
-    const agentInput = { dir, prompt, timeoutMs: cfg.maxTurnsMinutes * 60_000, signal, ...(extraDirs.length ? { extraDirs } : {}) }
+    const agentInput = { dir, prompt, timeoutMs: cfg.maxTurnsMinutes * 60_000, signal, ...(extraDirs.length ? { extraDirs } : {}), ...(codeAllow.length ? { code: { allow: codeAllow } } : {}) }
+    /** 1.70.0: what the permission policy refused the agent in this run, and whether the runner committed for it. */
+    const denied = new Set<string>()
+    let leftovers = false
     const following = !resuming && agentSession !== runId
     let result: ExecutorResult = await runAgent(agentInput, following || !!state?.sessionStarted, following ? followUpPrompt(prompt, followNote) : undefined)
     if (following && result.sessionLost) {
@@ -915,6 +937,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
       result = await runAgent(agentInput, false)
     }
     await session?.close()
+    for (const d of result.denied ?? []) denied.add(d)
     if (result.notStarted) throw new EnvironmentError(result.summary, true)
     if (result.sessionLost) return await lost('the agent session is gone')
     /** D8: the agent's digest, taken out of its final message (the last one it wrote). */
@@ -953,7 +976,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
       const verify = plan.mode !== 'off' && !!dev.profile?.test
       if (plan.mode !== 'off' && verify) {
         for (;;) {
-          await commitLeftovers(workspace, LEFTOVERS_MESSAGE)
+          if (await commitLeftovers(workspace, LEFTOVERS_MESSAGE)) leftovers = true
           checks = await runChecks(dir, dev.profile!, {
             timeoutMs: cfg.verifyTimeoutMinutes * 60_000,
             signal,
@@ -971,6 +994,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
             if (err instanceof Stop) throw err
           })
           const again = await runAgent(agentInput, true, retryPrompt(checks, retries, cfg.verifyRetries))
+          for (const d of again.denied ?? []) denied.add(d)
           if (again.sessionLost || !again.ok || again.needsHuman) {
             // The agent could not continue: the last checks stand.
             log(`run ${runId}: the agent could not continue to fix the checks (${shortError(again.summary)})`)
@@ -994,10 +1018,15 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
     }
 
     let mrUrl: string | null = null
+    let noNewCommits: string | null = null
     if (code && repo && workspace) {
       const ws = workspace
       const base = `origin/${repo.defaultBranch}`
-      await commitLeftovers(ws, LEFTOVERS_MESSAGE)
+      if (await commitLeftovers(ws, LEFTOVERS_MESSAGE)) leftovers = true
+      // 1.70.0: a branch that already had commits (an earlier run's merge request) and got none in this run: nothing new
+      // is pushed, and the result says so instead of reading as if the merge request had this run's work.
+      const head = await headCommit(ws).catch(() => null)
+      if (startHead && head === startHead && (await hasNewCommits(ws, base))) noNewCommits = head
       if (await hasNewCommits(ws, base)) {
         // A push that fails on the network is retried like a core call (pushing the same commits again is harmless).
         // 1.47.0: never over someone else's push: when origin moved since the fetch, a person decides (nothing pushed).
@@ -1070,7 +1099,10 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
     // A code step whose agent changed nothing is done all the same: say so, so nobody waits for a merge request.
     const noChanges = code && !mrUrl ? NO_CODE_CHANGES : null
     const failing = tests?.status === 'failing' ? TESTS_FAILING : null
-    const text = [result.summary.trim() || 'Done.', mrUrl ? `Merge request: ${mrUrl}` : null, noChanges, failing, filesNote, note].filter(Boolean).join('\n\n')
+    const unchanged = code && mrUrl && noNewCommits ? noNewCommitsNote(noNewCommits) : null
+    const policy = code ? policyNote([...denied], leftovers, buildHeld) : null
+    if (denied.size) log(`run ${runId}: the tool policy refused the agent ${denied.size} call(s): ${[...denied].slice(0, 5).join('; ')}`)
+    const text = [result.summary.trim() || 'Done.', mrUrl ? `Merge request: ${mrUrl}` : null, noChanges, unchanged, failing, policy, filesNote, note].filter(Boolean).join('\n\n')
     const usage: RunUsage | undefined = result.usage
     // D8/D9: the worktree and session stay for a follow-up; core is told which session and gets the digest.
     keepForFollowUp = !!packSession && !!workspace && cfg.keepWorktreesGb > 0

@@ -1,10 +1,10 @@
 import type { FastifyInstance } from 'fastify'
 import { codegenByMatches, RecordConventionInput, type Me, type PhasePlanView, type Task, type WorkItemDetail, type WorkItemReposView, type WriteKnowledgeInput } from '@yoda/shared'
-import { and, eq, isNull } from 'drizzle-orm'
+import { and, eq, inArray, isNull } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AppDeps } from '../src/app.js'
-import { checkPhasePlan, runPhasePlan, runRepoScope } from '../src/work/phases.js'
-import { coordinatorLog, coordinatorQuestions, coordinatorReplans, events, knowledgeEntries, mergeRequests, notifications, people, phasePlans, projectRepos, projects, runners, tasks, workItemPhases, workItemRepos, workItems } from '../src/db/schema.js'
+import { checkPhasePlan, runPhasePlan, runRepoScope, sweepUndecidedRepos } from '../src/work/phases.js'
+import { coordinatorLog, coordinatorQuestions, coordinatorReplans, events, knowledgeEntries, mergeRequests, notifications, people, phasePlans, projectRepos, projects, proposals, runners, tasks, workItemPhases, workItemRepos, workItems } from '../src/db/schema.js'
 import { buildReplan, checkReplan, removablePlanned, replanWhy, replansUsed } from '../src/coordinator/replan.js'
 import { coordinatorTick } from '../src/coordinator/service.js'
 import { GitLabClient } from '../src/gitlab/client.js'
@@ -111,7 +111,8 @@ beforeEach(async () => {
   jobs = new InlineJobQueue({
     onError: (err, name, id) => console.warn(`test job ${name} ${id} failed`, err),
     // The AI's phase plan is driven by hand (runPhasePlan with a scripted model); MR effects and phase-sync run.
-    ignore: ['draft-task', 'secretary-chat', 'secretary-event', 'discussion-brief', 'gitlab-issue-sync', 'gitlab-mr-reconcile', 'phase-plan', 'code-mr-health'],
+    // The repository decision too (runRepoScope with a scripted model): a test sees the hold it starts.
+    ignore: ['draft-task', 'secretary-chat', 'secretary-event', 'discussion-brief', 'gitlab-issue-sync', 'gitlab-mr-reconcile', 'phase-plan', 'code-mr-health', 'repo-scope'],
   })
   app = await makeApp({ jobs, gitlab: new GitLabClient({ baseUrl: fake.url, policy: { allowLoopback: true }, token: 'fake-test-token', retryBaseMs: 1 }) })
   admin = await login(app, 'boss')
@@ -421,6 +422,27 @@ describe('work across repositories', { timeout: 120_000 }, () => {
     expect((await call(pm, 'PUT', `/work-items/${id}/repos/${webRepo}/scope`, { scope: null, reason: '' })).statusCode).toBe(200)
     await drain()
     expect((await reposOf(id)).planned).toBe(1)
+  })
+
+  it('a phased workflow whose planning failed: the repositories are decided before the code runs, then both are worked (1.70.0)', async () => {
+    const id = await designed()
+    // The phase plan AI fails: the step runs on the item itself (a `single` plan without repositories), as items
+    // designed before 1.67 did.
+    await runPhasePlan(planDeps({ available: () => true, generateObject: async () => { throw new Error('provider down') } }), { id })
+    await drain()
+    expect((await phasesOf(id)).plan).toMatchObject({ state: 'single' })
+    expect(await latest(id, 'implement')).toBeDefined()
+    // The code task waits for the AI's repository decision (it used to work the first repository unplanned).
+    expect((await reposOf(id)).decision).toMatchObject({ state: 'deciding' })
+    await expect(claimTask(deps(), rc, (await latest(id, 'implement'))!.id)).rejects.toMatchObject({ body: { reason: 'repos_deciding' } })
+    await runRepoScope(planDeps(scripted({ repos: [{ path: API, change: true, reason: 'schema' }, { path: WEB, change: true, reason: 'codegen and the page' }] })), { id })
+    expect(await reposOf(id)).toMatchObject({ planned: 2, pending: 2, decision: null })
+    await drive(id, 'draft-tests', qc, { text: 'กรณีทดสอบ' })
+    expect((await run(id, { repoId: apiRepo })).outcome).toBe('repos_pending')
+    const two = await run(id, { repoId: webRepo })
+    expect(two.pack.code.upstream).toEqual([expect.objectContaining({ path: API })])
+    expect(['accepted', 'already_done']).toContain(two.outcome)
+    expect((await latest(id, 'implement'))!.state).toBe('accepted')
   })
 
   it('a person says a phase\'s repository needs no change: the work item learns it, and nothing is added or raised for it (security review M2, M4)', async () => {
@@ -767,16 +789,143 @@ describe('an item across repositories without phases', { timeout: 60_000 }, () =
       expect(r.id).toBeTruthy()
     })
 
-    it('an answer after the code is done is dropped, and a repository cannot be added then (security review M1)', async () => {
+    it('an answer after the code ran, while the item is still at its code step, is used: the code task works the repository it missed (1.70.0)', async () => {
       // The wait timed out, the runner worked the backend and its merge request completed the code task.
       await deciding(6 * 60_000)
       await run(itemId, { repoId: apiRepo })
-      expect((await latest(itemId, 'implement'))!.state).toBe('accepted')
+      const first = (await latest(itemId, 'implement'))!
+      expect(first.state).toBe('accepted')
+      // The code review is open, and an AI proposal to move on waits for the PM.
+      const review = (await latest(itemId, 'review-code'))!
+      expect(review.state).not.toBe('accepted')
+      const [prop] = await app.deps.db
+        .insert(proposals)
+        .values({ projectId, workItemId: itemId, kind: 'step_advance', createdByKind: 'ai', payload: { fromStep: 'dev', toStep: 'qc' } })
+        .returning()
       await planBoth()
-      expect((await reposOf(itemId))).toMatchObject({ planned: 0, decision: { state: 'failed', reason: 'late' } })
+      expect(await reposOf(itemId)).toMatchObject({ planned: 2, pending: 1, decision: null, canAdd: true })
+      // The review is closed as a send-back closes it: nothing is written as the reviewer's (security review L1).
+      const [closed] = await app.deps.db.select().from(tasks).where(eq(tasks.id, review.id))
+      expect(closed).toMatchObject({ state: 'rejected', result: review.result })
+      const [why] = await app.deps.db.select().from(events).where(and(eq(events.taskId, review.id), eq(events.type, 'task.rejected')))
+      expect(why).toMatchObject({ reason: 'repos_added' })
+      // The proposal to move on is stale (L6).
+      expect((await app.deps.db.select().from(proposals).where(eq(proposals.id, prop!.id)))[0]).toMatchObject({ state: 'superseded' })
+      // Another attempt of the code task, for the web UI only; its review waits for it again.
+      const again = (await latest(itemId, 'implement'))!
+      expect(again.id).not.toBe(first.id)
+      expect(again.state).toBe('open')
+      expect(again.feedback).toContain(WEB)
+      const [ev] = await app.deps.db.select().from(events).where(and(eq(events.workItemId, itemId), eq(events.type, 'work_item.code_reopened_for_repos')))
+      expect(ev).toMatchObject({ reason: 'plan', payload: { repos: [WEB], previousTaskId: first.id } })
+      const two = await run(itemId, { repoId: webRepo })
+      expect(two.pack.code.repos.map((r) => [r.path, r.pending])).toEqual([
+        [WEB, true],
+        [API, false],
+      ])
+      expect(['accepted', 'already_done']).toContain(two.outcome)
+      expect((await latest(itemId, 'implement'))!.state).toBe('accepted')
+    })
+
+    it('past the code step an answer is dropped and a repository cannot be added (security review M1); the card says why', async () => {
+      await deciding(6 * 60_000)
+      await run(itemId, { repoId: apiRepo })
+      // The item went on to testing.
+      await app.deps.db.update(workItems).set({ currentStepKey: 'qc' }).where(eq(workItems.id, itemId))
+      await planBoth()
+      expect(await reposOf(itemId)).toMatchObject({ planned: 0, decision: { state: 'failed', reason: 'late' }, unplanned: 'past_code', canEdit: true, canAdd: false })
       const res = await call(pm, 'PUT', `/work-items/${itemId}/repos/${webRepo}/scope`, { scope: 'change', reason: '' })
       expect(res.statusCode).toBe(409)
       expect(res.json()).toMatchObject({ reason: 'code_step_passed' })
+    })
+  })
+
+  describe('an item whose code ran without a plan (designed before 1.67, or planning failed) (1.70.0)', () => {
+    it('at its code step with the code task done: the card says the code ran unplanned, and adding the UI reopens the code for it', async () => {
+      // No plan: the runner worked the backend and its merge request completed the code task (as before 1.67).
+      await run(itemId, { repoId: apiRepo })
+      const first = (await latest(itemId, 'implement'))!
+      expect(first.state).toBe('accepted')
+      const before = await reposOf(itemId)
+      expect(before).toMatchObject({ planned: 0, unplanned: 'code_ran', canAdd: true })
+      expect(before.repos.find((r) => r.path === WEB)).toMatchObject({ status: 'undecided' })
+      // Adding the UI is allowed at the code step (it used to be refused as code_step_passed).
+      const res = await call(dev, 'PUT', `/work-items/${itemId}/repos/${webRepo}/scope`, { scope: 'change', reason: 'The page shows the note' })
+      expect(res.statusCode, res.body).toBe(200)
+      const after = res.json() as WorkItemReposView
+      // The backend's merge request puts it in the plan too: two planned, the UI waits.
+      expect(after.repos.map((r) => [r.path, r.scope, r.status])).toEqual([
+        [API, 'change', 'in_review'],
+        [WEB, 'change', 'pending'],
+      ])
+      expect(after).toMatchObject({ planned: 2, pending: 1, unplanned: null })
+      const again = (await latest(itemId, 'implement'))!
+      expect(again.state).toBe('open')
+      expect(again.attempt).toBe(first.attempt + 1)
+      const two = await run(itemId, { repoId: webRepo })
+      expect(two.pack.code.repos[0]).toMatchObject({ path: WEB, pending: true })
+      expect(['accepted', 'already_done']).toContain(two.outcome)
+    })
+
+    it('the sweep asks the AI once for an item already at its code step, and runners wait for the answer', async () => {
+      expect((await reposOf(itemId)).unplanned).toBe('before_code')
+      expect(await sweepUndecidedRepos(app.deps)).toBe(1)
+      expect((await reposOf(itemId)).decision).toMatchObject({ state: 'deciding' })
+      await expect(claimTask(deps(), rc, (await latest(itemId, 'implement'))!.id)).rejects.toMatchObject({ body: { reason: 'repos_deciding' } })
+      const [ev] = await app.deps.db.select().from(events).where(and(eq(events.workItemId, itemId), eq(events.type, 'work_item.repos_deciding')))
+      expect(ev).toMatchObject({ reason: 'sweep' })
+      // The AI fails: not asked again for the same attempt of the code task.
+      await runRepoScope(planDeps({ available: () => true, generateObject: async () => { throw new Error('provider down') } }), { id: itemId })
+      expect(await sweepUndecidedRepos(app.deps)).toBe(0)
+      // A project that sends nothing to the AI is never swept; the card says a person plans.
+      await app.deps.db.update(projects).set({ noAi: true }).where(eq(projects.id, projectId))
+      expect((await reposOf(itemId)).unplanned).toBe('no_ai')
+    })
+
+    it('the sweep passes over items past their code step without asking or locking them, page by page, and still reaches the item at its code step (security review M3)', async () => {
+      const db = app.deps.db
+      const templateId = (await latestTemplate(db, 'bug-fix'))!.id
+      const past: string[] = []
+      for (let i = 0; i < 3; i++) {
+        const [w] = await db.insert(workItems).values({ projectId, templateId, title: `In testing ${i}`, ownerId: pm.id, requesterId: pm.id, currentStepKey: 'qc' }).returning()
+        past.push(w!.id)
+        await db.insert(workItemRepos).values([
+          { workItemId: w!.id, repoId: apiRepo },
+          { workItemId: w!.id, repoId: webRepo },
+        ])
+        await db.insert(tasks).values({ workItemId: w!.id, projectId, stepKey: 'qc', attempt: 1, type: 'human', role: 'QC', executor: 'human', state: 'open', templateTaskKey: 'deploy-test', assigneeId: qc.id })
+      }
+      // One candidate per page: every page is read, the items in testing are passed over.
+      expect(await sweepUndecidedRepos(app.deps, 25, 1)).toBe(1)
+      expect((await reposOf(itemId)).decision).toMatchObject({ state: 'deciding' })
+      const asked = await db.select().from(events).where(and(inArray(events.workItemId, past), inArray(events.type, ['work_item.repos_deciding', 'work_item.repos_plan_failed'])))
+      expect(asked).toEqual([])
+      for (const id of past) expect((await reposOf(id)).unplanned).toBe('past_code')
+      // Nothing else is due: the next sweep starts nothing.
+      expect(await sweepUndecidedRepos(app.deps, 25, 1)).toBe(0)
+    })
+
+    it('sent back from testing to its code step: the new code attempt waits for the AI, which plans both; the run works the UI', async () => {
+      // The code step ran without a plan (backend only) and the item went on to testing.
+      await run(itemId, { repoId: apiRepo })
+      const db = app.deps.db
+      await db.update(tasks).set({ state: 'accepted' }).where(eq(tasks.workItemId, itemId))
+      await db.insert(tasks).values({ workItemId: itemId, projectId, stepKey: 'qc', attempt: 1, type: 'human', role: 'QC', executor: 'human', state: 'open', templateTaskKey: 'deploy-test', assigneeId: qc.id })
+      await db.update(workItems).set({ currentStepKey: 'qc' }).where(eq(workItems.id, itemId))
+      expect((await reposOf(itemId)).canAdd).toBe(false)
+      const back = await call(pm, 'POST', `/work-items/${itemId}/send-back`, { toStep: 'dev', reason: 'หน้าเว็บยังไม่แสดง note', redoBetween: false })
+      expect(back.statusCode, back.body).toBe(200)
+      expect((await detail(itemId)).currentStepKey).toBe('dev')
+      // Back at the code step: adding is allowed again, and the new code attempt waits for the AI's decision.
+      expect(await reposOf(itemId)).toMatchObject({ canAdd: true, decision: { state: 'deciding' } })
+      const [ev] = await db.select().from(events).where(and(eq(events.workItemId, itemId), eq(events.type, 'work_item.repos_deciding')))
+      expect(ev).toMatchObject({ reason: 'code_task' })
+      await planBoth()
+      const view = await reposOf(itemId)
+      expect(view).toMatchObject({ planned: 2, pending: 1, decision: null })
+      const two = await run(itemId, { repoId: webRepo })
+      expect(two.pack.code.repos[0]).toMatchObject({ path: WEB, pending: true })
+      expect(['accepted', 'already_done']).toContain(two.outcome)
     })
   })
 

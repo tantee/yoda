@@ -2,10 +2,13 @@ import { ACTIVE_TASK_STATES, noChangeReason as noChangeReasonOf, WorkItemReposVi
 import { and, asc, desc, eq, gte, inArray, isNull, ne, sql } from 'drizzle-orm'
 import { forbidden, HttpError, invalidState, notFound } from '../auth/plugin.js'
 import type { Db, Tx } from '../db/client.js'
-import { agentRuns, codeHostConnections, events, mergeRequests, people, projectMembers, projectRepos, tasks, workItemPhases, workItemRepos, workItems } from '../db/schema.js'
+import { agentRuns, codeHostConnections, events, mergeRequests, people, projectMembers, projectRepos, projects, tasks, workItemPhases, workItemRepos, workItems } from '../db/schema.js'
 import { notify } from '../notifications/service.js'
+import { supersedePending } from '../proposals/service.js'
 import { recordEvent, type WorkCtx } from './context.js'
 import { acceptTaskAsSystem, definitionOf, isPmOrLead, lockItem, memberRoles, type WorkItemRow } from './engine.js'
+import { dropTaskDrafts } from './drafts.js'
+import { createTaskAttempt } from './tasks.js'
 import { canSeeProject } from './queries.js'
 
 /**
@@ -89,7 +92,7 @@ async function livePhaseItems(db: Conn, workItemId: string): Promise<string[]> {
 }
 
 /** Repositories (ids) with an open or merged merge request on the item or one of its live phase items. */
-async function reposWithMr(db: Conn, workItemId: string): Promise<Set<string>> {
+export async function reposWithMr(db: Conn, workItemId: string): Promise<Set<string>> {
   const ids = [workItemId, ...(await livePhaseItems(db, workItemId))]
   const rows = await db
     .select({ repoId: mergeRequests.repoId })
@@ -273,24 +276,111 @@ async function mayScope(db: Conn, me: Me, item: { projectId: string; streamId: s
 export type ScopeChange = { itemId: string; repoId: string; path: string; added: boolean } | null
 
 /**
- * Has the item gone past its last code step (no code step at or after its current one, or the current one's code task
- * is accepted)? Adding a repository then would never be worked: the item must be sent back to the code step first.
+ * Has the item gone past its last code step (its current step comes after every step with a code-change task)? Adding
+ * a repository then would never be worked: the item must be sent back to the code step first. At the code step itself
+ * (also when it came back to it, sent back from a later step, and also when its code task of this round is already
+ * accepted) a repository may be added: `reopenCodeForRepos` gives the code task another attempt for it.
  */
 export async function codeStepPassed(tx: Tx, item: WorkItemRow): Promise<boolean> {
   const def = await definitionOf(tx, item)
-  const cur = def.steps.findIndex((s) => s.key === item.currentStepKey)
+  return stepAfterCode(def, item.currentStepKey)
+}
+
+/** Is `stepKey` after the workflow's last code step (none at or after it)? False before or at a code step, or with none. */
+export function stepAfterCode(def: WorkflowTemplateDef, stepKey: string | null): boolean {
+  const cur = def.steps.findIndex((s) => s.key === stepKey)
   const code = def.steps.flatMap((s, i) => (s.tasks.some((t) => t.capability === 'code-change') ? [i] : []))
   if (!code.length || cur < 0) return false
-  if (code.some((i) => i > cur)) return false
-  if (!code.includes(cur)) return true
-  if (def.steps[cur]!.repeatPerPhase && !item.parentId) return false
-  const [latest] = await tx
-    .select({ state: tasks.state })
+  return !code.some((i) => i >= cur)
+}
+
+/**
+ * Repositories with an opened or merged merge request on the item that nobody planned (scope null) go into the plan:
+ * the work there happened (a run before the plan existed), so the plan says so instead of "not in the plan". Called
+ * when a repository is added to the plan or the AI plans it. The item is locked by the caller.
+ */
+export async function planReposWithMr(ctx: WorkCtx, item: Pick<WorkItemRow, 'id' | 'projectId' | 'parentId'>): Promise<void> {
+  const links = await itemRepoLinks(ctx.tx, item.id)
+  const done = await reposWithMr(ctx.tx, item.id)
+  const order = Math.max(0, ...links.map((l) => l.scopeOrder ?? 0))
+  let n = 0
+  for (const l of links) {
+    if (l.scope !== null || !done.has(l.repoId)) continue
+    await setScope(ctx, item, l.repoId, { scope: 'change', reason: 'มี merge request ของงานนี้แล้ว / This work item already has a merge request here', order: order + ++n, by: null, via: 'plan' })
+  }
+}
+
+/**
+ * A repository was put in the plan while the item is at its code step and the code task of this round is already
+ * accepted (a run worked another repository before the plan existed, or the AI's answer came after that run): nothing
+ * would ever work the new repository, so the code task gets another attempt for the planned repositories still
+ * without a merge request (`work_item.code_reopened_for_repos`). What reviewed or built on the accepted attempt in the
+ * step (its code review) is done again after it: open ones are rejected with the note, accepted ones superseded. A code
+ * task still open or running needs nothing: its run works the pending repositories (`holdForRepos`). The item is
+ * locked by the caller. True when it opened an attempt.
+ */
+export async function reopenCodeForRepos(ctx: WorkCtx, item: WorkItemRow, why: 'person' | 'plan'): Promise<boolean> {
+  const { tx } = ctx
+  if (item.state !== 'active') return false
+  const def = await definitionOf(tx, item)
+  const step = def.steps.find((s) => s.key === item.currentStepKey)
+  const code = step?.tasks.find((t) => t.capability === 'code-change')
+  if (!step || !code) return false
+  const pending = await pendingRepos(tx, item.id)
+  if (!pending.length) return false
+  const rows = await tx.select().from(tasks).where(and(eq(tasks.workItemId, item.id), eq(tasks.stepKey, step.key), isNull(tasks.supersededAt)))
+  const latestOf = (key: string) => rows.filter((r) => r.templateTaskKey === key).sort((a, b) => b.attempt - a.attempt)[0]
+  const latest = latestOf(code.key)
+  if (!latest || latest.state !== 'accepted') return false
+  // Everything in the step that builds on the code task, directly or not.
+  const after = new Set<string>()
+  for (let grew = true; grew; ) {
+    grew = false
+    for (const t of step.tasks) {
+      if (after.has(t.key) || !t.dependsOn.some((d) => d === code.key || after.has(d))) continue
+      after.add(t.key)
+      grew = true
+    }
+  }
+  const paths = pending.map((p) => p.path)
+  const feedback = [
+    `Repositories added to this work item's plan still have no merge request: ${paths.join(', ')}.`,
+    'Work them now, on top of what the earlier runs did in the other repositories (see "Upstream"). A repository that really needs no change: say why with a line "YODA-NO-CHANGE: <reason>".',
+    `ยังไม่มี merge request ใน repository ที่อยู่ในแผน: ${paths.join(', ')} ทำส่วนนี้ต่อจากงานใน repository อื่น`,
+  ].join('\n')
+  const base = { projectId: item.projectId, workItemId: item.id }
+  for (const key of after) {
+    const r = latestOf(key)
+    if (!r) continue
+    if ((ACTIVE_TASK_STATES as readonly string[]).includes(r.state)) {
+      // As a send-back does: closed, with nothing written as the reviewer's (security review L1); the event says why.
+      await tx.update(tasks).set({ state: 'rejected', updatedAt: sql`now()` }).where(eq(tasks.id, r.id))
+      await dropTaskDrafts(tx, [r.id])
+      await recordEvent(ctx, { type: 'task.rejected', ...base, taskId: r.id, reason: 'repos_added', payload: { via: 'repos_added' } })
+    } else if (r.state === 'accepted') {
+      await tx.update(tasks).set({ supersededAt: sql`now()` }).where(eq(tasks.id, r.id))
+    }
+  }
+  // A proposal to move on is stale now (security review L6).
+  await supersedePending(ctx, item.id, 'step_advance')
+  const [last] = await tx
+    .select({ attempt: tasks.attempt })
     .from(tasks)
-    .where(and(eq(tasks.workItemId, item.id), eq(tasks.stepKey, item.currentStepKey!), inArray(tasks.templateTaskKey, codeKeysOf(def, item.currentStepKey)), isNull(tasks.supersededAt)))
+    .where(and(eq(tasks.workItemId, item.id), eq(tasks.templateTaskKey, code.key)))
     .orderBy(desc(tasks.attempt))
     .limit(1)
-  return latest?.state === 'accepted'
+  const taskId = await createTaskAttempt(ctx, {
+    workItemId: item.id,
+    projectId: item.projectId,
+    stepKey: step.key,
+    task: code,
+    attempt: (last?.attempt ?? latest.attempt) + 1,
+    feedback,
+    assigneeHint: latest.assigneeId,
+    executor: (latest.executor as 'ai' | 'human') ?? 'ai',
+  })
+  await recordEvent(ctx, { type: 'work_item.code_reopened_for_repos', ...base, taskId, reason: why, payload: { repos: paths, previousTaskId: latest.id } })
+  return true
 }
 
 /**
@@ -316,6 +406,12 @@ export async function putRepoScope(ctx: WorkCtx, me: Me, itemId: string, repoId:
   await setScope(ctx, item, repoId, { scope: input.scope, reason: input.reason || null, by: me.id, via: 'person' })
   // A person decided: runners no longer wait for the AI's word on the repositories.
   if (item.reposDecidingAt) await ctx.tx.update(workItems).set({ reposDecidingAt: null }).where(eq(workItems.id, item.id))
+  if (nowPlanned && !wasPlanned) {
+    // 1.70.0: the repositories already worked before there was a plan are in it too, and a code task this round
+    // already finished works the added one (instead of the add being refused at the code step).
+    await planReposWithMr(ctx, item)
+    await reopenCodeForRepos(ctx, item, 'person')
+  }
   if (item.parentId && input.scope === 'no_change') {
     // The work item's plan learns it too (security review M2), as from a runner (no lock on the parent: one row).
     await noChangeToParent(ctx, item, repoId, { scope: 'no_change', reason: input.reason || null, by: me.id, via: 'phase' })
@@ -416,7 +512,33 @@ export async function getItemRepos(db: Db, me: Me, itemId: string): Promise<Work
       .limit(1)
     if (ev?.type === 'work_item.repos_plan_failed') decision = { state: 'failed', since: ev.at.toISOString(), reason: ['no_ai', 'failed', 'none', 'late'].includes(ev.reason ?? '') ? ev.reason : null }
   }
-  return WorkItemReposView.parse({ repos, canEdit, pending, planned: plannedRepos(links).length, runnerUpgrade, decision })
+  // 1.70.0: where the plan stands when nothing is planned, so the card says what really happens next.
+  const def = await db.transaction((tx) => definitionOf(tx, item))
+  const passed = item.state === 'active' ? stepAfterCode(def, item.currentStepKey) : true
+  let unplanned: 'before_code' | 'code_ran' | 'past_code' | 'no_ai' | null = null
+  if (!plannedRepos(links).length && links.length >= 2) {
+    const [proj] = await db.select({ noAi: projects.noAi }).from(projects).where(eq(projects.id, item.projectId))
+    const codeKeys = def.steps.flatMap((s) => s.tasks.filter((t) => t.capability === 'code-change').map((t) => t.key))
+    // Code ran: a code task was accepted or a runner started on one (a task only created has not run).
+    const [ran] = codeKeys.length
+      ? await db
+          .select({ id: tasks.id })
+          .from(tasks)
+          .where(
+            and(
+              eq(tasks.workItemId, item.id),
+              inArray(tasks.templateTaskKey, codeKeys),
+              sql`(${tasks.state} = 'accepted' or exists (select 1 from ${agentRuns} r where r.task_id = ${tasks.id}))`,
+            ),
+          )
+          .limit(1)
+      : []
+    if (passed) unplanned = 'past_code'
+    else if (proj?.noAi) unplanned = 'no_ai'
+    else if (ran || mrs.some((m) => m.state !== 'closed')) unplanned = 'code_ran'
+    else unplanned = 'before_code'
+  }
+  return WorkItemReposView.parse({ repos, canEdit, canAdd: canEdit && !passed, pending, planned: plannedRepos(links).length, runnerUpgrade, decision, unplanned })
 }
 
 // --- Upstream: what a run builds on -----------------------------------------------------------------------------

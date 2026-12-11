@@ -80,6 +80,8 @@ export type ClaudeResultEvent = {
   total_cost_usd?: number
   usage?: { input_tokens?: number; cache_creation_input_tokens?: number; cache_read_input_tokens?: number; output_tokens?: number }
   modelUsage?: Record<string, { costUSD?: number; outputTokens?: number }>
+  /** The tool calls the permission policy refused (Claude Code 2.x). */
+  permission_denials?: { tool_name?: string; tool_use_id?: string; tool_input?: unknown }[]
 }
 
 type Block = { type?: string; text?: string; name?: string; id?: string; input?: unknown; tool_use_id?: string; content?: unknown; is_error?: boolean }

@@ -1,0 +1,246 @@
+import { accessSync, constants, realpathSync, statSync } from 'node:fs'
+import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { delimiter, join } from 'node:path'
+
+/**
+ * 1.70.0 (security re-review N1): the `git` a code run's agent runs. Claude Code's prefix rules allow `git diff:*`,
+ * `git commit:*` and the like, but cannot say "only inside the worktree": git implies `--no-index` for a path outside
+ * the repository (`git diff /dev/null ~/.ssh/id_ed25519`), accepts abbreviated long options (`--fil=<file>`) and
+ * clustered short ones (`-aF<file>`). So the agent's PATH starts with a folder holding this wrapper, which parses the
+ * arguments as git does and refuses, for the commands an agent may run (add, commit, status, diff, log, show, restore,
+ * rm, mv, and an agent task's grep and blame):
+ *
+ * - options that read or write a file or run a program, outright, in any abbreviation git accepts and in short-option
+ *   clusters: `--no-index`, `--output`, `--exec-path`, `--pathspec-from-file`, `--orderfile` / `-O`; a commit's
+ *   `--file` / `--template` / `-F` / `-t`; grep's `-O` / `--open-files-in-pager` (runs a program: security re-review
+ *   H1) and `-f` / `--file`; blame's `--contents`, `-S` and `--ignore-revs-file` (git reads those from the repository's
+ *   top, not the current folder);
+ * - a path argument or option value naming an existing file outside the worktree and the run's other folders
+ *   (symbolic links followed; a relative one looked up from the folder git works in, after any `-C`, and from the
+ *   repository's top); text that only looks like a path (`-m "/api fix"`, `--grep=/api`) passes;
+ * - global options that move git elsewhere (`-C`, `--git-dir`, `--work-tree` outside those folders, `--exec-path`) or
+ *   set a config key that runs a program (`-c core.fsmonitor=…`, `alias.*`, `*.textconv`, …).
+ *
+ * Other git commands (a build tool's `git clone` of a dependency, say) pass through: the agent's rules never allow
+ * them directly. The wrapper holds the real git's path and the allowed folders itself (no environment variable a
+ * process could change), and is written per run in a temporary folder.
+ */
+export const GIT_GUARD_SOURCE = String.raw`
+import { existsSync, realpathSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import path from 'node:path'
+
+const REAL = __REAL__
+const ROOTS = __ROOTS__
+const GUARDED = new Set(['add', 'commit', 'status', 'diff', 'log', 'show', 'restore', 'rm', 'mv', 'grep', 'blame'])
+// Options that read or write a file, or run a program, refused outright (in any abbreviation git accepts): an agent
+// needs none of them, and checking their paths has proved fragile (git reads some from the repository's top, not the
+// current folder). Everywhere, and per command.
+const FORBIDDEN_LONG = ['no-index', 'output', 'exec-path', 'pathspec-from-file', 'orderfile']
+const FORBIDDEN_BY_CMD = {
+  commit: ['file', 'template'],
+  grep: ['open-files-in-pager', 'file'],
+  blame: ['contents', 'ignore-revs-file'],
+}
+// Short options per command: refused letters, letters that take a value (the rest of the cluster or the next
+// argument), and letters with an optional attached value.
+const SHORT = {
+  commit: { refuse: 'Ft', value: 'mcC', optional: 'Su' },
+  grep: { refuse: 'Of', value: 'eABCm', optional: '' },
+  blame: { refuse: 'S', value: 'L', optional: '' },
+  // -O<orderfile> reads a file; -S/-G/-I/-L/-n take text or numbers; -U/-l/-B/-M/-C/-X a number attached, if any.
+  diff: { refuse: 'O', value: 'SGI', optional: 'UlBMCX' },
+  log: { refuse: 'O', value: 'SGILn', optional: 'UlBMCX' },
+  show: { refuse: 'O', value: 'SGILn', optional: 'UlBMCX' },
+}
+// Long options that take their text as the next argument (exact names: git takes --pretty / --format only with =).
+const TEXT_LONG = { commit: ['message', 'author', 'date', 'trailer'], log: ['grep', 'author', 'committer'], show: ['grep', 'author', 'committer'] }
+const RISKY_CONFIG = /^(core\.(fsmonitor|hookspath|sshcommand|pager|editor|askpass|gitproxy|alternaterefscommand|worktree|bare)|pager\.|credential|diff\.external|.*\.(textconv|command|clean|smudge|process|cmd)$|gpg\.|alias\.|protocol\.|url\.|remote\.|include|sequence\.editor|uploadpack\.|receive\.|http\.|filter\.)/i
+
+const args = process.argv.slice(2)
+const refuse = (why) => {
+  process.stderr.write('yoda-runner: git ' + args.join(' ').slice(0, 200) + ' refused: ' + why + '. In a code run git works only inside the worktree.\n')
+  process.exit(128)
+}
+
+// Where a path really is, as git (the system) resolves it: through symbolic links, with .. taken after each link
+// (never lexically first: sub/link/../x is x beside the link's target). realpathSync.native is the system's realpath;
+// Node's own realpathSync collapses .. lexically first. A path that does not exist yet: the real path of
+// its nearest existing parent, then the rest.
+function canon(p) {
+  if (existsSync(p)) {
+    try { return realpathSync.native(p) } catch {}
+  }
+  const abs = p.startsWith('/') ? p : here + '/' + p
+  let cur = abs
+  const rest = []
+  while (cur.length > 1 && !existsSync(cur)) {
+    const at = cur.lastIndexOf('/')
+    rest.unshift(cur.slice(at + 1))
+    cur = at > 0 ? cur.slice(0, at) : '/'
+  }
+  let base = cur
+  try { base = realpathSync.native(cur) } catch {}
+  return path.resolve(base, ...rest)
+}
+// The folder git works in: the current one, moved by each -C in turn.
+let here = process.cwd()
+const inside = (p) => {
+  const c = canon(p)
+  return ROOTS.some((r) => c === r || c.startsWith(r + path.sep))
+}
+// Only what exists on disk can be read: an argument naming an existing file or folder outside the run's folders is
+// refused (symbolic links followed); text that only looks like a path (a message, a pattern starting with /) is not.
+// A relative path is looked up from the folder git works in and from the repository's top (git reads some paths
+// from there): outside from either, it is refused.
+let tops = null
+const repoTops = () => {
+  if (tops) return tops
+  const t = spawnSync(REAL, ['rev-parse', '--show-toplevel'], { cwd: here, encoding: 'utf8' })
+  tops = t.status === 0 && t.stdout.trim() ? [t.stdout.trim()] : []
+  return tops
+}
+const checkPath = (v, what) => {
+  if (!v || v === '-') return
+  if (v.startsWith('~')) refuse(what + ' ' + v + ' is outside the worktree')
+  const bases = v.startsWith('/') ? [''] : [here, ...repoTops()]
+  for (const b of bases) {
+    const p = b ? b + '/' + v : v
+    if (existsSync(p) && !inside(p)) refuse(what + ' ' + v + ' is outside the worktree')
+  }
+}
+// Harmless options that are also a prefix of a refused one: git takes an exact name as itself.
+const EXACT_OK = { blame: ['ignore-rev'] }
+const forbiddenLong = (cmd, name) =>
+  (EXACT_OK[cmd] ?? []).includes(name) ? undefined : [...FORBIDDEN_LONG, ...(FORBIDDEN_BY_CMD[cmd] ?? [])].find((f) => name.length > 0 && f.startsWith(name))
+const textLong = (cmd, name) => (TEXT_LONG[cmd] ?? []).includes(name)
+
+// Global options, before the command.
+let i = 0
+while (i < args.length && args[i].startsWith('-')) {
+  const a = args[i]
+  const takeValue = () => (a.includes('=') ? a.slice(a.indexOf('=') + 1) : args[++i])
+  if (a === '-C') {
+    const d = args[++i] ?? ''
+    if (d) {
+      checkPath(d, 'folder')
+      here = canon(d.startsWith('/') ? d : here + '/' + d)
+    }
+  }
+  else if (a === '-c') {
+    const kv = args[++i] ?? ''
+    if (RISKY_CONFIG.test(kv.split('=')[0])) refuse('config ' + kv.split('=')[0] + ' may run a program')
+  } else if (a.startsWith('--config-env')) {
+    const kv = takeValue() ?? ''
+    if (RISKY_CONFIG.test(kv.split('=')[0])) refuse('config ' + kv.split('=')[0] + ' may run a program')
+  } else if (a.startsWith('--exec-path')) {
+    if (a.includes('=')) refuse('--exec-path')
+  } else if (a.startsWith('--git-dir') || a.startsWith('--work-tree')) {
+    checkPath(takeValue() ?? '', a.split('=')[0])
+  } else if (a === '--namespace' || a === '--super-prefix' || a === '--list-cmds') i++
+  i++
+}
+const cmd = args[i]
+
+if (cmd && GUARDED.has(cmd)) {
+  if (!inside(here)) refuse('the folder ' + here + ' is outside the worktree')
+  const rest = args.slice(i + 1)
+  // Every argument that reads as a long option, the ones taken as another option's value too (git diff -L
+  // --output=<file>: git opens the file before it fails): a message or pattern that reads so is refused as well.
+  for (const a of rest) {
+    if (!a.startsWith('--') || a === '--') continue
+    const eq = a.indexOf('=')
+    const bad = forbiddenLong(cmd, (eq >= 0 ? a.slice(2, eq) : a.slice(2)).toLowerCase())
+    if (bad) refuse('--' + bad)
+  }
+  let paths = false
+  for (let j = 0; j < rest.length; j++) {
+    const a = rest[j]
+    if (paths) { checkPath(a, 'path'); continue }
+    if (a === '--') { paths = true; continue }
+    if (a.startsWith('--')) {
+      const eq = a.indexOf('=')
+      const name = (eq >= 0 ? a.slice(2, eq) : a.slice(2)).toLowerCase()
+      const bad = forbiddenLong(cmd, name)
+      if (bad) refuse('--' + bad)
+      if (eq < 0 && textLong(cmd, name)) { j++; continue }
+      if (eq >= 0 && !textLong(cmd, name)) checkPath(a.slice(eq + 1), '--' + name)
+      continue
+    }
+    if (a.startsWith('-') && a.length > 1) {
+      const sh = SHORT[cmd]
+      if (sh) {
+        // A cluster of short options, as git reads it: a letter that takes a value takes the rest of the cluster, or
+        // the next argument.
+        for (let k = 1; k < a.length; k++) {
+          const c = a[k]
+          if (sh.refuse.includes(c)) refuse('-' + c)
+          if (sh.value.includes(c)) {
+            if (k === a.length - 1) j++
+            break
+          }
+          if (sh.optional.includes(c)) break
+        }
+      } else if (a.length > 2) checkPath(a.slice(2), a.slice(0, 2))
+      continue
+    }
+    checkPath(a, 'path')
+  }
+}
+
+const r = spawnSync(REAL, args, { stdio: 'inherit' })
+if (r.error) { process.stderr.write('yoda-runner: cannot run git: ' + r.error.message + '\n'); process.exit(127) }
+if (r.signal) process.kill(process.pid, r.signal)
+process.exit(r.status ?? 1)
+`
+
+const isExecutable = (p: string): boolean => {
+  try {
+    accessSync(p, constants.X_OK)
+    return statSync(p).isFile()
+  } catch {
+    return false
+  }
+}
+
+/** The git the PATH finds, skipping `skip` (the wrapper's own folder). */
+export function findGit(path: string | undefined, skip?: string): string | null {
+  for (const d of (path ?? '').split(delimiter)) {
+    if (!d || d === skip) continue
+    const p = join(d, 'git')
+    if (isExecutable(p)) return p
+  }
+  return null
+}
+
+const realOrSelf = (p: string): string => {
+  try {
+    return realpathSync.native(p)
+  } catch {
+    return p
+  }
+}
+
+/** A single-quoted shell word. */
+const sh = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`
+
+/**
+ * Writes the wrapper for one run: a temporary folder with `git` (a shell script starting the guard with the node that
+ * runs this runner) and the guard. `roots`: the worktree and the run's other folders. Returns the environment with the
+ * folder first on PATH, and a cleanup; null when the PATH has no git (nothing to guard).
+ */
+export async function installGitGuard(env: NodeJS.ProcessEnv, roots: string[]): Promise<{ env: NodeJS.ProcessEnv; cleanup: () => Promise<void> } | null> {
+  const real = findGit(env.PATH)
+  if (!real) return null
+  const bin = await mkdtemp(join(tmpdir(), 'yoda-runner-git-'))
+  const guard = join(bin, 'git-guard.mjs')
+  const src = GIT_GUARD_SOURCE.replace('__REAL__', JSON.stringify(real)).replace('__ROOTS__', JSON.stringify([...new Set(roots.map(realOrSelf))]))
+  await writeFile(guard, src, { mode: 0o500 })
+  await writeFile(join(bin, 'git'), `#!/bin/sh\nexec ${sh(process.execPath)} ${sh(guard)} "$@"\n`, { mode: 0o500 })
+  await chmod(join(bin, 'git'), 0o500)
+  return {
+    env: { ...env, PATH: `${bin}${delimiter}${env.PATH ?? ''}` },
+    cleanup: () => rm(bin, { recursive: true, force: true }),
+  }
+}

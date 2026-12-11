@@ -4,6 +4,75 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.70.0 — 2026-12-11
+
+**Work across repositories for work already under way.** The 1.67.0 planning only ran at design approval, so an item
+designed earlier (or one whose phase planning failed) went to its code step with no plan: the runner worked the first
+repository, the item finished it without the others, and coming back to the code step never planned it. Now the
+repositories are decided before every code run, the plan can be changed while the item is at its code step, and a code
+run's agent can always commit, and build and test where the admin allows code to run outside a sandbox. No migration:
+items already under way are picked up by the sweep. Runners: update to 1.70.0 for the git and build commands and for
+the task to show what the runner's tool policy refused.
+
+- **Decided before every code run.** When a code task attempt starts on an item linked to two or more repositories
+  nobody planned (an item designed before 1.67, a phase plan that failed, an item sent back to its code step, a bug fix),
+  the AI decides which repositories the change needs first, and runners wait for the answer (at most 5 minutes), as a
+  bug fix's code step already did. Items already at their code step are found by the 15-minute sweep and decided once
+  per attempt of their code task (the AI call happens in its own job, not in the sweep; items past their code step
+  are passed over without being locked, and no number of them keeps the sweep from the rest). A repository that already has
+  a merge request from this item is always in the plan.
+- **The code runs again for a repository it missed.** When the plan gains a repository (the AI's answer, or a person's
+  "add to the plan") while the item is at its code step but its code task of this round is already done, the code task
+  gets another attempt for the repositories without a merge request, and the code review after it is done again (an
+  open review is closed as a send-back closes it, with nothing written in the reviewer's name, and a pending proposal
+  to move to the next step is withdrawn). The
+  next run works the missing repository first, on top of the other repository's merge request.
+- **Add to or take out of the plan at the code step.** Adding a repository is refused only when the item's current
+  step is after its code step (`code_step_passed`), no longer when the code task of the current round was accepted, so
+  an item sent back from testing to development can be re-planned. The work item page hides "add to the plan" past the
+  code step, the same rule as the API.
+- **The card says what really happens.** With nothing planned, the "Work per repository" card now says whether the AI
+  decides before the code starts, the code already ran without a plan (and what to do), the item is past its code
+  step, or the project sends nothing to the AI. An answer the AI gave too late now says it came after the code step.
+- **Runner: a code run can commit, and build and test where allowed** (runner 1.70.0). The agent of a code run always
+  gets the git commands it needs to commit on its branch (add, commit, status, diff, log, show, restore, rm, mv), even
+  when `allowedTools` was set by hand. The new `codeBuildTools` setting decides whether it may also run the
+  repository's own build and tests: its dev profile's commands and the build tools its default branch shows (`./mvnw`
+  and `mvn` for Maven, `./gradlew` and `gradle`, the package manager's install / test / run, `make`, `go`, `cargo`,
+  `pytest`, and the Java version checks). Before, the defaults allowed only git, so a Java project's agent could not
+  run `./mvnw`, `mvn` or `java` and its tests never ran. These commands run code the agent wrote on the runner's
+  machine, outside the checks' sandbox, so `auto` (the default) gives them only on a runner whose own checks already
+  run on its machine (`"verifySandbox": "none"`) and only where an admin turned on **Allow runners to check code
+  without a sandbox**; a runner with a docker or podman sandbox keeps the builds in its checks. A runner's owner can set
+  `"on"` for their own machine, or `"off"`.
+- **Runner: a code run's agent gets no credentials.** Like an agent task's, a code run's agent (and every build or
+  test command it runs) now gets an environment without the owner's SSH agent, askpass, code-host and package tokens
+  or other variables named like secrets (Claude Code keeps its own login), and git set to use no credential helper,
+  ssh, hooks, fsmonitor or signing program and to push nowhere: the runner pushes, with its own environment. Commit
+  identity (`GIT_AUTHOR_*`, `GIT_COMMITTER_*`) stays; a private registry's token in an environment variable
+  (`NPM_TOKEN`, a Maven password) does not, so a build that needs one fails on the agent's side (the runner's checks
+  pass their `verifyEnv` as before). The agent may not edit `.git`, and the `git` an agent runs (in a code run or an
+  agent task) is a wrapper that parses its arguments as git does: for add, commit, status, diff, log, show, restore,
+  rm and mv it refuses any path or option value that leads outside the run's folders (symbolic links followed, so
+  `git diff /dev/null <file>`, which implies `--no-index`, is refused too), `--no-index`, `--output`, `--file`,
+  `--template` in any abbreviation, `-F`/`-t` in a commit's short options (`-aF<file>`), and `-C`, `--git-dir`,
+  `-c` settings that would take git elsewhere or run a program. An agent task's `git grep` and `git blame` are guarded
+  too: before, `git grep -O<program>` ran any program on the runner's machine from a read-only agent task, and
+  `git blame --contents <file>` or `-S <file>` read files outside the repository. Options that read or write a file
+  or run a program (`--output`, `--orderfile`, `--pathspec-from-file`, grep's `-f`, blame's `--contents`, `-S` and
+  `--ignore-revs-file`, …) are refused outright, not path-checked. Text that only looks like a path (a
+  message or pattern starting with `/`) passes. Other git commands (a build tool's `git clone`) pass through. Codex's
+  shell commands no longer get the runner token; Codex's own sandbox still lets its agent read files anywhere (the
+  runner's config file included), so the guard does not change what a Codex agent can read. A shell alias or function
+  named `git` in the runner user's shell profile would bypass the wrapper: keep none on a runner's machine. A refused command shown on the task has token-like
+  values cut out. A script the agent changed still runs as the runner's user, so keep the code host's protected
+  branches on.
+- **Runner: the task shows what was refused and what the runner did.** A code run's result lists the commands the
+  runner's tool policy refused the agent, says when the agent left its changes uncommitted and the runner committed and
+  pushed them itself, and says when a run added no commit to a branch that already had a merge request ("No new
+  commits in this run: the merge request is unchanged"), instead of reading as if the merge request held the run's
+  work.
+
 ## 1.69.1 — 2026-12-11
 
 **Checkbox lists keep the label beside the box.** No migration. Runners: no update needed.

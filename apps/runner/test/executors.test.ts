@@ -193,6 +193,63 @@ printf '%s\\n' '${JSON.stringify(claudeResult)}'`,
     expect(args.slice(args.indexOf('--disallowedTools') + 1)).toEqual(expect.arrayContaining(['mcp__yoda__record_convention']))
   })
 
+  it('1.70: a code run adds its git and build rules to the allow list, and reports the calls the policy refused', async () => {
+    const withDenials = { ...claudeResult, permission_denials: [{ tool_name: 'Bash', tool_use_id: 't1', tool_input: { command: 'java -jar app.jar' } }] }
+    stub('claude', `printf '%s\\n' "$@" > "$STUB_OUT/claude-args"\ncat > /dev/null\nprintf '%s\\n' '${JSON.stringify(withDenials)}'`)
+    const ex = claudeExecutor(cfg({ allowedTools: ['mcp__yoda'], disallowedTools: [] }), { env: env() })
+    const r = await ex.run({ dir: clone, prompt: 'p', mcpConfigPath: '/x', timeoutMs: 10_000, code: { allow: ['Bash(git commit:*)', 'Bash(./mvnw:*)', 'mcp__yoda'] } })
+    expect(r.denied).toEqual(['java -jar app.jar'])
+    const args = readFileSync(join(out, 'claude-args'), 'utf8').trim().split('\n')
+    expect(args.slice(args.indexOf('--allowedTools') + 1, args.indexOf('--disallowedTools'))).toEqual(['mcp__yoda', 'Bash(git commit:*)', 'Bash(./mvnw:*)'])
+  })
+
+  it('1.70.0 (security review B1, M1): a code run\'s agent has no credentials or secrets, cannot push with git, and may not touch .git or reach outside the worktree with git', async () => {
+    // What the agent (or a build script it changed) would see and do: its environment, then a push.
+    stub(
+      'claude',
+      `printf '%s\\n' "$@" > "$STUB_OUT/claude-args"\nenv > "$STUB_OUT/claude-env"\ngit push -q origin HEAD:refs/heads/stolen 2> "$STUB_OUT/push-err"; echo $? > "$STUB_OUT/push-code"\ncat > /dev/null\nprintf '%s\\n' '${JSON.stringify(claudeResult)}'`,
+    )
+    const withCreds = {
+      ...env(),
+      SSH_AUTH_SOCK: '/tmp/agent.sock',
+      GITLAB_TOKEN: 'glpat-x',
+      GIT_ASKPASS: '/usr/local/bin/askpass',
+      SONAR_TOKEN: 'sonar',
+      DB_PASSWORD: 'pw',
+      AWS_SECRET_ACCESS_KEY: 'aws',
+      ANTHROPIC_API_KEY: 'sk-ant-kept',
+      CLAUDE_CODE_OAUTH_TOKEN: 'oauth-kept',
+      GIT_AUTHOR_NAME: 'Runner Bot',
+      GIT_COMMITTER_EMAIL: 'bot@example.invalid',
+      XAUTHORITY: '/tmp/xauth',
+      GH_AUTH: 'gone',
+    }
+    await claudeExecutor(cfg(), { env: withCreds }).run({ dir: clone, prompt: 'p', mcpConfigPath: '/x', timeoutMs: 10_000, code: { allow: ['Bash(git commit:*)', 'Bash(./mvnw:*)'] } })
+    const seen = Object.fromEntries(
+      readFileSync(join(out, 'claude-env'), 'utf8')
+        .trim()
+        .split('\n')
+        .filter((l) => /^[A-Za-z_][A-Za-z0-9_]*=/.test(l))
+        .map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]),
+    )
+    for (const k of ['SSH_AUTH_SOCK', 'GITLAB_TOKEN', 'GIT_ASKPASS', 'SONAR_TOKEN', 'DB_PASSWORD', 'AWS_SECRET_ACCESS_KEY', 'YODA_RUNNER_TOKEN']) expect(seen[k], k).toBeUndefined()
+    // Claude Code's own credentials stay.
+    expect(seen).toMatchObject({ ANTHROPIC_API_KEY: 'sk-ant-kept', CLAUDE_CODE_OAUTH_TOKEN: 'oauth-kept', GIT_TERMINAL_PROMPT: '0' })
+    // Not secrets, though their names look so (security re-review N2).
+    expect(seen).toMatchObject({ GIT_AUTHOR_NAME: 'Runner Bot', GIT_COMMITTER_EMAIL: 'bot@example.invalid', XAUTHORITY: '/tmp/xauth' })
+    expect(seen.GH_AUTH).toBeUndefined()
+    // The agent's git is the guard (security re-review N1).
+    expect(seen.PATH!.split(':')[0]).toMatch(/yoda-runner-git-/)
+    const gitConfig = Object.fromEntries(Array.from({ length: Number(seen.GIT_CONFIG_COUNT) }, (_, i) => [seen[`GIT_CONFIG_KEY_${i}`], seen[`GIT_CONFIG_VALUE_${i}`]]))
+    expect(gitConfig).toMatchObject({ 'credential.helper': '', 'core.hooksPath': '/dev/null', 'core.fsmonitor': 'false', 'commit.gpgSign': 'false', 'core.sshCommand': 'false' })
+    // A push from the agent's environment goes nowhere, even to an origin that needs no credentials.
+    expect(readFileSync(join(out, 'push-code'), 'utf8').trim()).not.toBe('0')
+    expect(git(clone, 'ls-remote', 'origin', 'refs/heads/stolen')).toBe('')
+    const args = readFileSync(join(out, 'claude-args'), 'utf8').trim().split('\n')
+    const denied = args.slice(args.indexOf('--disallowedTools') + 1)
+    expect(denied).toEqual(expect.arrayContaining(['Write(./.git)', 'Write(./.git/**)', 'Edit(./**/.git/**)', 'Bash(git diff --no-index:*)', 'Bash(git log * --output*)', 'Bash(git commit -F:*)', 'Bash(git push:*)']))
+  })
+
   it("denies the runner's own tools to the agent of every code run, whatever the operator's denylist says", async () => {
     stub('claude', `printf '%s\\n' "$@" > "$STUB_OUT/claude-args"\ncat > /dev/null\nprintf '%s\\n' '${JSON.stringify(claudeResult)}'`)
     const own = ['mcp__yoda__record_convention', 'mcp__yoda__report_infra_snapshot', 'mcp__yoda__infra_claim_step', 'mcp__yoda__record_infra_verification']
@@ -460,12 +517,20 @@ describe('agent write tasks (phase 5)', () => {
     })
     // The MCP token is the one exception: codex reads it from its own variable.
     expect(seen.YODA_RUNNER_TOKEN).toBe(TOKEN)
+    // ...for its MCP server only: the agent's shell commands never get it (security re-review N3).
   })
   it('codex works a write task in workspace-write', async () => {
     stub('codex', `printf '%s\\n' "$@" > "$STUB_OUT/codex-args-w"`)
     await codexExecutor(cfg(), { env: env() }).run({ dir: clone, prompt: 'p', mcpConfigPath: '/unused', timeoutMs: 10_000, agent: { exec: true, write: 'lab-report' } })
     const args = readFileSync(join(out, 'codex-args-w'), 'utf8').trim().split('\n')
     expect(args[args.indexOf('--sandbox') + 1]).toBe('workspace-write')
+  })
+  it('a codex code run keeps the runner token from the agent\'s shell commands (security re-review N3)', async () => {
+    stub('codex', `printf '%s\\n' "$@" > "$STUB_OUT/codex-args-c"`)
+    await codexExecutor(cfg(), { env: env() }).run({ dir: clone, prompt: 'p', mcpConfigPath: '/unused', timeoutMs: 10_000, code: { allow: [] } })
+    const args = readFileSync(join(out, 'codex-args-c'), 'utf8').trim().split('\n')
+    expect(args).toContain('shell_environment_policy.exclude=["YODA_RUNNER_TOKEN"]')
+    expect(args).toContain('mcp_servers.yoda.bearer_token_env_var="YODA_RUNNER_TOKEN"')
   })
 })
 

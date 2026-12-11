@@ -1,7 +1,7 @@
 import { resumeStepRun } from '../ai/step-jobs.js'
 import { staleWaits, trimStepLogs } from '../ai/steps.js'
 import type { AppDeps } from '../app.js'
-import { runPhasePlan, runPhaseSync, runRepoScope } from '../work/phases.js'
+import { runPhasePlan, runPhaseSync, runRepoScope, sweepUndecidedRepos } from '../work/phases.js'
 import { runDraft } from '../ai/drafter.js'
 import { runBriefing } from '../work/briefing.js'
 import { runBrief } from '../discussions/brief.js'
@@ -73,6 +73,9 @@ export async function registerJobHandlers(deps: Pick<AppDeps, 'db' | 'ai' | 'bus
     // Workflow service levels (workflow library §5.4) ride along with the 15-minute sweep.
     const n = await slaSweep(deps)
     if (n) console.info(`secretary-sweep: ${n} task(s) past their SLA`)
+    // 1.70.0: items at their code step with several repositories nobody planned get the AI's decision (once per attempt).
+    const repos = await sweepUndecidedRepos(deps)
+    if (repos) console.info(`secretary-sweep: deciding the repositories of ${repos} work item(s)`)
   })
   await deps.jobs.work('discussion-brief', (run) => runBrief(deps, run.id, run))
   await deps.jobs.work('agenda-deck', (run) => runDeck(deps, run.id, run))

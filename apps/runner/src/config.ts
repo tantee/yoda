@@ -188,7 +188,9 @@ export const agentWriteRules = (dir: string): string[] => {
  * runner's own git ignores it anyway (explicit `--git-dir`, `.git` restored first), but the agent has no reason to.
  */
 export const agentGitDenials = (dir: string): string[] => {
-  const d = `./${dir.replace(/^\.\//, '').replace(/\/+$/, '')}`
+  const rel = dir.replace(/^\.\//, '').replace(/\/+$/, '')
+  // `.` (or ''): the agent's own working directory, a code run's worktree.
+  const d = rel === '.' || rel === '' ? '.' : `./${rel}`
   return ['Write', 'Edit', 'MultiEdit'].flatMap((t) => [`${t}(${d}/.git)`, `${t}(${d}/.git/**)`, `${t}(${d}/**/.git)`, `${t}(${d}/**/.git/**)`])
 }
 
@@ -294,6 +296,18 @@ export const RunnerConfig = z.object({
    */
   keepWorktreesGb: z.number().min(0).max(1000).default(10),
   permissionMode: PermissionMode.default('acceptEdits'),
+  /**
+   * 1.70.0: may the agent of a code run run the repository's build and test commands (its dev profile's commands, and
+   * the build tools its default branch shows: `./mvnw`, `mvn`, `./gradlew`, the package manager's install / test / run,
+   * `make`, …) besides `allowedTools`? They run code the agent wrote on this machine as the runner's user, outside the
+   * checks' sandbox (with the agent's environment: no SSH agent, tokens, credential helper or other secrets, and git set
+   * to push nowhere). `auto` (default): only on a runner whose own checks already run code on this machine
+   * (`verifySandbox: "none"`) and where an admin allows that (Runners → "Allow runners to check code without a
+   * sandbox"); a runner with a docker or podman sandbox keeps its builds in it. `on`: always (the owner's choice for
+   * this machine); `off`: never (only `allowedTools`, as before 1.70). A code run always gets the git commands it needs
+   * to commit on its branch, never on `.git` itself or outside the worktree.
+   */
+  codeBuildTools: z.enum(['auto', 'on', 'off']).default('auto'),
   /** Claude Code `--allowedTools`: headless runs deny anything not allowed (MCP tools, Bash). */
   allowedTools: z.array(z.string().min(1)).default(DEFAULT_ALLOWED_TOOLS),
   /** Claude Code `--disallowedTools`: denied even when another rule would allow them. */

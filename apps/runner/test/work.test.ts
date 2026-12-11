@@ -107,6 +107,112 @@ describe('workTask', () => {
     expect(git(origin, 'show', `${BRANCH}:left.txt`)).toBe('x')
   })
 
+  it('1.70: a code run may commit, and run the repository\'s build where allowed (a Maven project); what the policy refused and the runner\'s own commit are on the task', async () => {
+    // A Maven project on the default branch.
+    const seed = join(tmp.dir, 'seed')
+    writeFileSync(join(seed, 'pom.xml'), '<project/>\n')
+    writeFileSync(join(seed, 'mvnw'), '#!/bin/sh\n')
+    git(seed, 'add', 'pom.xml', 'mvnw')
+    git(seed, 'commit', '-q', '-m', 'maven')
+    git(seed, 'push', '-q', 'origin', 'main')
+    let allow: string[] = []
+    const res = await workTask(
+      {
+        // The owner's choice for this machine.
+        cfg: RunnerConfig.parse({ ...cfg(), codeBuildTools: 'on' }),
+        core,
+        executor: fakeExecutor((input) => {
+          allow = input.code?.allow ?? []
+          writeFileSync(join(input.dir, 'Note.java'), 'class Note {}\n')
+          return { ok: true, summary: 'Added the note.', needsHuman: false, denied: ['git -C . commit -m wip', 'curl https://example.invalid'] }
+        }),
+      },
+      { taskId: TASK_ID },
+    )
+    expect(res.status).toBe('submitted')
+    expect(allow).toEqual(expect.arrayContaining(['Bash(git add:*)', 'Bash(git commit:*)', 'Bash(git status:*)', 'Bash(./mvnw:*)', 'Bash(mvn:*)', 'Bash(java -version:*)']))
+    // The runner committed and pushed what the agent left; the task says so, with the refused commands.
+    expect(git(origin, 'show', `${BRANCH}:Note.java`)).toBe('class Note {}')
+    const text = String(fake.named('submit_result')[0]!.args.text)
+    expect(text).toContain('`git -C . commit -m wip`')
+    expect(text).toContain('`curl https://example.invalid`')
+    expect(text).toContain('the runner committed and pushed them itself')
+    expect(text).toContain('add them to the runner\'s allowedTools')
+  })
+
+  it('1.70: by default (auto) a developer machine gives the agent no build commands unless an admin allows code outside a sandbox, and the task says how', async () => {
+    const seed = join(tmp.dir, 'seed')
+    writeFileSync(join(seed, 'pom.xml'), '<project/>\n')
+    writeFileSync(join(seed, 'mvnw'), '#!/bin/sh\n')
+    git(seed, 'add', 'pom.xml', 'mvnw')
+    git(seed, 'commit', '-q', '-m', 'maven')
+    git(seed, 'push', '-q', 'origin', 'main')
+    // A runner whose checks run on its host (verifySandbox none), the admin switch still off.
+    const host = RunnerConfig.parse({ ...cfg(), verifySandbox: 'none' })
+    let allow: string[] = []
+    await workTask(
+      { cfg: host, core, executor: fakeExecutor((input) => ((allow = input.code?.allow ?? []), { ...commitFile(input), denied: ['./mvnw -q test'] })) },
+      { taskId: TASK_ID },
+    )
+    expect(allow).toContain('Bash(git commit:*)')
+    expect(allow).not.toContain('Bash(./mvnw:*)')
+    const text = String(fake.named('submit_result')[0]!.args.text)
+    expect(text).toContain('`./mvnw -q test`')
+    expect(text).toContain('Allow runners to check code without a sandbox')
+    // The admin allows it: the next run gets the build commands.
+    fake.code = { ...fake.code, checks: { allowUnsandboxed: true, previewHosts: [] } }
+    await workTask({ cfg: host, core, executor: fakeExecutor((input) => ((allow = input.code?.allow ?? []), commitFile(input))) }, { taskId: TASK_ID })
+    expect(allow).toEqual(expect.arrayContaining(['Bash(./mvnw:*)', 'Bash(mvn:*)']))
+  })
+
+  it('1.70.0 (security review M2): auto on a runner with a sandbox keeps builds in its checks even when the admin allows code without one', async () => {
+    const seed = join(tmp.dir, 'seed')
+    writeFileSync(join(seed, 'pom.xml'), '<project/>\n')
+    git(seed, 'add', 'pom.xml')
+    git(seed, 'commit', '-q', '-m', 'maven')
+    git(seed, 'push', '-q', 'origin', 'main')
+    fake.code = { ...fake.code, checks: { allowUnsandboxed: true, previewHosts: [] } }
+    let allow: string[] = []
+    // The default verifySandbox is docker.
+    await workTask(
+      { cfg: cfg(), core, executor: fakeExecutor((input) => ((allow = input.code?.allow ?? []), { ...commitFile(input), denied: ['mvn -q test'] })) },
+      { taskId: TASK_ID },
+    )
+    expect(allow).toContain('Bash(git commit:*)')
+    expect(allow).not.toContain('Bash(mvn:*)')
+    const text = String(fake.named('submit_result')[0]!.args.text)
+    expect(text).toContain('checks code in a sandbox')
+    expect(text).not.toContain('Allow runners to check code without a sandbox')
+  })
+
+  it('1.70: codeBuildTools off: only the git commands, no build tools; the note names the owner\'s setting (1.70.0, L5)', async () => {
+    const seed = join(tmp.dir, 'seed')
+    writeFileSync(join(seed, 'pom.xml'), '<project/>\n')
+    git(seed, 'add', 'pom.xml')
+    git(seed, 'commit', '-q', '-m', 'maven')
+    git(seed, 'push', '-q', 'origin', 'main')
+    fake.code = { ...fake.code, checks: { allowUnsandboxed: true, previewHosts: [] } }
+    let allow: string[] = []
+    const off = RunnerConfig.parse({ ...cfg(), codeBuildTools: 'off', verifySandbox: 'none' })
+    await workTask({ cfg: off, core, executor: fakeExecutor((input) => ((allow = input.code?.allow ?? []), { ...commitFile(input), denied: ['mvn -q test'] })) }, { taskId: TASK_ID })
+    expect(allow).toContain('Bash(git commit:*)')
+    expect(allow).not.toContain('Bash(mvn:*)')
+    const text = String(fake.named('submit_result')[0]!.args.text)
+    expect(text).toContain('codeBuildTools: "off"')
+    expect(text).not.toContain('Allow runners to check code without a sandbox')
+  })
+
+  it('1.70: a run that adds no commit to a branch with an earlier run\'s work says its merge request is unchanged', async () => {
+    await workTask({ cfg: cfg(), core, executor: fakeExecutor(commitFile) }, { taskId: TASK_ID })
+    const pushed = git(origin, 'rev-parse', BRANCH)
+    await workTask({ cfg: cfg(), core, executor: fakeExecutor(() => ({ ok: true, summary: 'Could not build; changed nothing.', needsHuman: false })) }, { taskId: TASK_ID })
+    expect(git(origin, 'rev-parse', BRANCH)).toBe(pushed)
+    const text = String(fake.named('submit_result')[1]!.args.text)
+    expect(text).toContain(`No new commits in this run: the branch and its merge request are unchanged (still at ${pushed.slice(0, 12)})`)
+    // The first run's result has no such note.
+    expect(String(fake.named('submit_result')[0]!.args.text)).not.toContain('No new commits')
+  })
+
   it('submits without an MR when the executor changed nothing', async () => {
     const res = await workTask({ cfg: cfg(), core, executor: fakeExecutor(() => ({ ok: true, summary: 'Nothing to change.', needsHuman: false })) }, { taskId: TASK_ID })
     expect(res.status).toBe('submitted')

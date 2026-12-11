@@ -37,6 +37,11 @@ export type ExecutorInput = {
    * Claude Code gets each with `--add-dir`; Codex may write the `writable` ones (it reads anywhere already).
    */
   extraDirs?: { path: string; writable: boolean }[]
+  /**
+   * 1.70.0: a code run: more Claude Code rules it may use besides `allowedTools` (the git commands to commit, and the
+   * repository's build and test commands unless `codeBuildTools` is off).
+   */
+  code?: { allow: string[] }
   /** The agent's steps as they happen (the task page's session view); executors without a stream ignore it. */
   onSession?: SessionListener
   /**
@@ -61,6 +66,8 @@ export type ExecutorResult = {
   retryable?: boolean
   /** A resume found no such session (the agent's transcript is gone): the run cannot be continued here. */
   sessionLost?: boolean
+  /** 1.70.0: tool calls the permission policy refused the agent (a Bash command, or a tool's name). */
+  denied?: string[]
 }
 
 export type Executor = { name: string; run(input: ExecutorInput): Promise<ExecutorResult> }
@@ -101,23 +108,48 @@ export function childEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 const AGENT_CREDENTIAL_ENV = /^(SSH_AUTH_SOCK|SSH_AGENT_PID|SSH_ASKPASS|SSH_ASKPASS_REQUIRE|GIT_ASKPASS|GIT_SSH|GIT_SSH_COMMAND|GIT_SSH_VARIANT|GIT_CONFIG_(COUNT|KEY_\d+|VALUE_\d+|PARAMETERS|GLOBAL|SYSTEM)|GIT_CREDENTIAL_[A-Z_]+|GH_TOKEN|GITHUB_TOKEN|GH_ENTERPRISE_TOKEN|GITHUB_ENTERPRISE_TOKEN|GITLAB_TOKEN|GL_TOKEN|GITLAB_PRIVATE_TOKEN|CI_JOB_TOKEN|NPM_TOKEN|NODE_AUTH_TOKEN)$/
 
 /**
- * The environment of an agent task's agent (and every command it runs): `childEnv`, without the owner's SSH agent,
- * askpass programs, credential variables and code-host tokens, and with git told to use no credential helper, no
- * askpass and no ssh (`GIT_CONFIG_*`, the highest-priority config). An agent task never pushes: the runner does, with
- * its own environment. A script the agent wrote can still undo this (it runs as the runner's user), which is why the
- * code host must protect its branches (operations guide, section 8).
+ * Other secrets by name (1.70.0, security review B1): tokens, passwords, API and access keys. Claude Code's own
+ * credentials stay (`ANTHROPIC_*`, `CLAUDE_*`, Codex's `OPENAI_*`, and the cloud provider's when Claude Code uses Bedrock or Vertex).
  */
-export function agentEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+const SECRET_ENV = /(TOKEN|SECRET|PASSWORD|PASSWD|PASSPHRASE|API_?KEY|ACCESS_?KEY|PRIVATE_?KEY|CREDENTIAL|(^|_)AUTH(_|$))/i
+/** Never secrets, though their names look so (security re-review N2): git's commit identity, X11's cookie file path. */
+const NOT_SECRET_ENV = /^(GIT_(AUTHOR|COMMITTER)_(NAME|EMAIL|DATE)|XAUTHORITY)$/
+const keepForExecutor = (k: string, env: NodeJS.ProcessEnv, executor: 'claude' | 'codex'): boolean =>
+  (executor === 'codex' ? /^(OPENAI|CODEX)_/ : /^(ANTHROPIC|CLAUDE)_/).test(k) ||
+  (!!env.CLAUDE_CODE_USE_BEDROCK && /^AWS_/.test(k)) ||
+  (!!env.CLAUDE_CODE_USE_VERTEX && /^(GOOGLE|GCLOUD|CLOUD_ML|VERTEX)_/.test(k))
+
+/**
+ * Git settings an agent's git (and anything it runs) gets, above every config file (`GIT_CONFIG_*`): no credential
+ * helper, askpass or ssh; no hooks, fsmonitor or signing program (each runs a command a config file could name); and
+ * a push URL that goes nowhere: the runner pushes, with its own environment.
+ */
+export const AGENT_GIT_CONFIG: readonly (readonly [string, string])[] = [
+  ['credential.helper', ''],
+  ['core.askPass', 'false'],
+  ['core.sshCommand', 'false'],
+  ['core.hooksPath', '/dev/null'],
+  ['core.fsmonitor', 'false'],
+  ['commit.gpgSign', 'false'],
+  ['tag.gpgSign', 'false'],
+  ['remote.origin.pushurl', 'file:///dev/null/yoda-runner-pushes'],
+]
+
+/**
+ * The environment of an agent (and every command it runs): an agent task's, and since 1.70.0 a code run's too
+ * (security review B1: its build and test commands run code the agent may have changed). `childEnv`, without the
+ * owner's SSH agent, askpass programs, credential variables, code-host tokens and other secrets by name, with git
+ * told to use no credential helper, askpass, ssh, hooks or fsmonitor and to push nowhere (`AGENT_GIT_CONFIG`). The
+ * runner pushes with its own environment. A script the agent wrote can still undo this (it runs as the runner's user,
+ * so it can read files such as an unencrypted SSH key), which is why the code host must protect its branches
+ * (operations guide, section 8) and why `codeBuildTools` gives build commands only where an admin allows code to run
+ * without a sandbox.
+ */
+export function agentEnv(env: NodeJS.ProcessEnv, executor: 'claude' | 'codex' = 'claude'): NodeJS.ProcessEnv {
   const out = childEnv(env)
-  for (const k of Object.keys(out)) if (AGENT_CREDENTIAL_ENV.test(k)) delete out[k]
-  const config: [string, string][] = [
-    ['credential.helper', ''],
-    ['core.askPass', 'false'],
-    ['core.sshCommand', 'false'],
-    ['core.hooksPath', '/dev/null'],
-  ]
-  out.GIT_CONFIG_COUNT = String(config.length)
-  config.forEach(([k, v], i) => {
+  for (const k of Object.keys(out)) if (AGENT_CREDENTIAL_ENV.test(k) || (SECRET_ENV.test(k) && !NOT_SECRET_ENV.test(k) && !keepForExecutor(k, env, executor))) delete out[k]
+  out.GIT_CONFIG_COUNT = String(AGENT_GIT_CONFIG.length)
+  AGENT_GIT_CONFIG.forEach(([k, v], i) => {
     out[`GIT_CONFIG_KEY_${i}`] = k
     out[`GIT_CONFIG_VALUE_${i}`] = v
   })

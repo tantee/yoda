@@ -400,9 +400,42 @@ the time held counts neither as runner minutes nor toward an agent task's time l
 `remote` plus the run lifecycle tools (`claim_task`, `heartbeat`, `open_merge_request`,
 `submit_result`, `release_task`, `list_available_tasks`, `my_runs`), which the runner calls itself. Whatever the
 agent does, the runner refuses to push anything but the run's branch, and core refuses MRs from the
-default branch. The default `allowedTools` permit only git, so an agent cannot build or run tests until
-you allow it. Add the commands your projects need to `allowedTools`, per runner and capability, e.g. a
-`run-tests` or `code-change` runner for a pnpm repo:
+default branch. The default `allowedTools` permit only git. Since 1.70 a **code run** also always gets the git
+commands it needs to commit on its branch (`add`, `commit`, `status`, `diff`, `log`, `show`, `restore`, `rm`, `mv`;
+a denial in `disallowedTools` still wins), and `"codeBuildTools"` decides whether its agent may run the repository's
+build and tests: the dev profile's commands and the build tools the default branch shows (`./mvnw`, `mvn`,
+`./gradlew`, `gradle`, the package manager's `install` / `test` / `run`, `make`, `go`, `cargo`, `pytest`, and the
+Java version checks). Those run code the agent wrote on the machine as the runner's user, outside the checks'
+sandbox, so `"auto"` (the default) gives them only on a runner with `"verifySandbox": "none"` and only where an
+admin turned on **Allow runners to check code without a sandbox**; `"on"` gives them on this machine whatever that
+says (the owner's choice), `"off"` never. A code run's agent has the agent environment (no SSH agent, askpass,
+code-host or package tokens, or variables named like secrets; git with no credential helper, ssh, hooks, fsmonitor
+or signing, pushing nowhere; commit identity stays; a private registry's token in a variable does not) and may not
+edit `.git`. Its `git` (an agent task's too) is a wrapper the executor puts first on its PATH for the run
+(`src/git-guard.ts`): it parses the arguments as git does and, for add, commit, status, diff, log, show, restore, rm
+and mv, refuses a path or option value outside the run's folders (symbolic links followed; this catches
+`git diff /dev/null <file>`, which implies `--no-index`), `--no-index`, `--output`, `--file`, `--template` in any
+abbreviation, `-F`/`-t` among a commit's short options, and global options or `-c` settings that move git elsewhere,
+change the worktree or run a program (a pager too). Options that read or write a file or run a program are refused
+outright rather than path-checked, in any abbreviation and in short-option clusters: `--no-index`, `--output`,
+`--pathspec-from-file`, `-O` / `--orderfile`, a commit's `-F` / `--file` / `-t` / `--template`, an agent task's
+`git grep -O` / `--open-files-in-pager` (it runs a program) and `-f` / `--file`, and `git blame --contents` / `-S` /
+`--ignore-revs-file` (git reads those from the repository's top, so a path check from the current folder missed
+them). Paths are resolved as the system does (symbolic links followed, `..` taken after each link, not lexically), a
+relative one from both the folder git works in (after each `-C`) and the repository's top. Only an existing file or folder outside counts, so a message or
+pattern starting with `/` passes. Two limits: Codex's own sandbox lets its agent read any file the runner's user can
+(the runner's config file included), whatever the guard says; and a shell alias or function named `git` in the runner
+user's shell profile (Claude Code's shell keeps them) would run instead of the wrapper, so keep none on a runner's
+machine. Prefix rules alone cannot: the `Bash(git … --no-index:*)` style denials stay as a first line.
+Other git commands pass through (the agent's rules never allow them directly; a build tool may clone). A script the
+agent changed still runs as the
+runner's user (it can read an unencrypted SSH key, for example), so protected branches on the code host stay the
+last line. The task result
+lists the commands the tool policy refused the agent, says when the runner committed and pushed what the agent left
+uncommitted, and says when a run added no commit to a branch that already had a merge request. Without the build
+commands, the runner's own checks (`verify`, in a container whose `verifyImage` has the project's toolchain, e.g. a
+Maven image for Java) are what runs the tests. For anything else, add the commands your projects need to
+`allowedTools`, per runner and capability, e.g. a `run-tests` or `code-change` runner for a pnpm repo:
 
 ```json
 "allowedTools": [
