@@ -24,8 +24,8 @@ import { randomUUID } from 'node:crypto'
 import { and, eq, sql } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { certifications, expectations, hrAudit, legacyResults, notifications } from '../src/db/schema.js'
-import { certStatus, expiryFor, fiscalYearOf, summaryOf } from '../src/staff/certification.js'
+import { certificationReverifications, certifications, expectations, hrAudit, legacyResults, notifications } from '../src/db/schema.js'
+import { certStatus, expiryFor, fiscalYearOf, needsReverification, summaryOf } from '../src/staff/certification.js'
 import { bangkokDate } from '../src/status/health.js'
 import { addDays } from '../src/timesheet/service.js'
 import { resetDb, testDb, linkOwnRecord } from './helpers.js'
@@ -175,6 +175,14 @@ describe('certification status rules (§2.1, D10)', () => {
     const base = { effectiveFrom: '2026-10-01', expiresOn: null, conditional: false, verified: true }
     const o = { on: '2027-06-01', renewOnMajorUpdate: true, majorUpdates: [] as string[] }
     expect(certStatus({ ...base, verified: false }, o)).toBe('pending_verification')
+    expect(certStatus({ ...base, verified: false }, { ...o, needsReverification: true })).toBe('pending_verification')
+    expect(certStatus(base, { ...o, needsReverification: true })).toBe('needs_reverification')
+    // G1: recorded or verified by the person the record is linked to now, and not looked at again for them.
+    expect(needsReverification({ createdBy: 'p', verifiedBy: 'q' }, 'p', new Set())).toBe(true)
+    expect(needsReverification({ createdBy: 'q', verifiedBy: 'p' }, 'p', new Set())).toBe(true)
+    expect(needsReverification({ createdBy: 'p', verifiedBy: 'q' }, 'p', new Set(['p']))).toBe(false)
+    expect(needsReverification({ createdBy: 'p', verifiedBy: 'q' }, 'r', new Set())).toBe(false)
+    expect(needsReverification({ createdBy: 'p', verifiedBy: 'q' }, null, new Set())).toBe(false)
     expect(certStatus({ ...base, conditional: true }, o)).toBe('conditional')
     expect(certStatus({ ...base, expiresOn: '2027-05-31' }, o)).toBe('expired')
     expect(certStatus({ ...base, expiresOn: '2027-06-01' }, o)).toBe('current')
@@ -459,33 +467,59 @@ describe('team plans, expectations, goals and IDPs (phase 3)', () => {
     await refused(db.update(certifications).set({ subjectPersonId: null }).where(eq(certifications.id, aboutDev.id)), /append-only/)
   })
 
-  it('never links a record to who recorded it or its certifications, by any path (M1-ter)', async () => {
+  it('links a record carrying a certification by its person only by another admin with a reason; it counts once re-verified (M1-ter, G1)', async () => {
     const db = await testDb()
     const errorsOf = async (who: Who, csv: string) =>
       (await ok<StaffImportResult>(who, 'POST', '/hr/import', { csv, dryRun: true })).rows.flatMap((r) => r.errors.map((e) => e.code))
+    const certsOf = async (staffId: string) => (await ok<{ certifications: Certification[] }>(viewer, 'GET', `/hr/staff/${staffId}/certifications`)).certifications
     // POST /hr/staff: never to oneself, a new record included.
     await fails(hr, 'POST', '/hr/staff', { employeeId: '200050', name: 'ใหม่', personId: hr.id }, 403, 'self_link')
     await ok(hr, 'POST', '/hr/grants', { personId: viewer.id, grant: 'hr_admin' }, 201)
     const mine = await ok<StaffDetail>(hr, 'GET', `/hr/staff/${ids.hr}`)
-    await ok(viewer, 'PATCH', `/hr/staff/${ids.hr}`, { version: mine.version, personId: null })
+    const unlinked = await ok<StaffDetail>(viewer, 'PATCH', `/hr/staff/${ids.hr}`, { version: mine.version, personId: null })
     // CSV: a row whose username is the importer is refused.
     expect(await errorsOf(hr, 'employee_id,username\n200001,hr')).toEqual(['self_link'])
-    // A record another admin recorded, certified by hr while it was nobody's.
+    // Recording a record certifies nothing: another admin links hr back to the record hr created, no reason needed (G1).
+    const back = await ok<StaffDetail>(viewer, 'PATCH', `/hr/staff/${ids.hr}`, { version: unlinked.version, personId: hr.id })
+    await ok(viewer, 'PATCH', `/hr/staff/${ids.hr}`, { version: back.version, personId: null })
+    // A record another admin recorded, certified by hr while it was nobody's: one verified by viewer, one left unverified.
     const y = await ok<StaffDetail>(viewer, 'POST', '/hr/staff', { employeeId: '200070', name: 'ว่าง' }, 201)
-    await ok(hr, 'POST', '/hr/certifications', { staffId: y.id, trackId: ids['T-DEV'], level: 2, effectiveFrom: '2026-10-01', basis: 'exam', reason: 'ผลสอบรอบ 2569', commandId: randomUUID() }, 201)
-    // PATCH by another admin: refused, for that record and for the one hr recorded (created_by).
+    const input = { staffId: y.id, trackId: ids['T-DEV'], level: 2, effectiveFrom: '2026-10-01', basis: 'exam', reason: 'ผลสอบรอบ 2569' }
+    const c1 = await ok<Certification>(hr, 'POST', '/hr/certifications', { ...input, commandId: randomUUID() }, 201)
+    const c2 = await ok<Certification>(hr, 'POST', '/hr/certifications', { ...input, trackId: ids['T-OPS'], commandId: randomUUID() }, 201)
+    await ok(viewer, 'POST', `/hr/certifications/${c1.id}/verify`, {}, 204)
+    expect((await certsOf(y.id)).find((c) => c.id === c1.id)!.status).toBe('renewal_due')
+    // PATCH or CSV by another admin without a reason: refused (the CSV has no reason column).
     await fails(viewer, 'PATCH', `/hr/staff/${y.id}`, { version: y.version, personId: hr.id }, 409, 'recorded_by_person')
-    const unlinked = await ok<StaffDetail>(viewer, 'GET', `/hr/staff/${ids.hr}`)
-    await fails(viewer, 'PATCH', `/hr/staff/${ids.hr}`, { version: unlinked.version, personId: hr.id }, 409, 'recorded_by_person')
-    // CSV by another admin: refused the same way.
     expect(await errorsOf(viewer, 'employee_id,username\n200070,hr')).toEqual(['recorded_by_person'])
-    // The directory claim does not link it: it waits for an HR admin, who cannot approve it either.
+    // The directory claim waits for an HR admin, who approves it with a reason.
     const token = await signToken({ sub: 'sub-hr', preferred_username: 'hr', name: 'ปรียา บุคคล', groups: ['/it-dev'], employee_id: '200070' })
     expect((await ok<HrMe>({ token, id: hr.id }, 'GET', '/hr/me')).enrolled).toBe(false)
     const held = await ok<StaffDetail>(viewer, 'GET', `/hr/staff/${y.id}`)
     expect(held).toMatchObject({ personId: null, pendingLink: { personId: hr.id } })
-    expect((await db.select().from(hrAudit).where(and(eq(hrAudit.action, 'link_hold'), eq(hrAudit.subjectStaffId, y.id))))[0]!.reason).toContain('recorded')
+    expect((await db.select().from(hrAudit).where(and(eq(hrAudit.action, 'link_hold'), eq(hrAudit.subjectStaffId, y.id))))[0]!.reason).toContain('certifications')
     await fails(viewer, 'POST', `/hr/staff/${y.id}/pending-link`, { approve: true, version: held.version }, 409, 'recorded_by_person')
+    await fails(hr, 'POST', `/hr/staff/${y.id}/pending-link`, { approve: true, version: held.version, reason: 'ระเบียนของฉันเอง' }, 403, 'self_link')
+    await ok(viewer, 'POST', `/hr/staff/${y.id}/pending-link`, { approve: true, version: held.version, reason: 'ตรวจกับทะเบียนบุคคลแล้ว' })
+    // Now hr's own: the certification hr recorded stops counting until another admin looks again.
+    expect((await certsOf(y.id)).find((c) => c.id === c1.id)!.status).toBe('needs_reverification')
+    const comp = await ok<MyCompetency>(hr, 'GET', '/hr/me/competency')
+    expect(comp.certifications.find((c) => c.id === c1.id)!.status).toBe('needs_reverification')
+    await fails(hr, 'POST', `/hr/certifications/${c1.id}/reverify`, { reason: 'ของฉันเอง' }, 403, 'self_certification')
+    await fails(viewer, 'POST', `/hr/certifications/${c1.id}/reverify`, {}, 409, 'reason_required')
+    await ok(viewer, 'POST', `/hr/certifications/${c1.id}/reverify`, { reason: 'ตรวจเอกสารผลสอบอีกครั้ง' }, 204)
+    expect((await certsOf(y.id)).find((c) => c.id === c1.id)!.status).toBe('renewal_due')
+    await fails(viewer, 'POST', `/hr/certifications/${c1.id}/reverify`, { reason: 'ซ้ำ' }, 409, 'already_verified')
+    // Verifying the unverified one now is that second look: it needs a reason, and then counts.
+    await fails(viewer, 'POST', `/hr/certifications/${c2.id}/verify`, {}, 409, 'reason_required')
+    await ok(viewer, 'POST', `/hr/certifications/${c2.id}/verify`, { reason: 'ตรวจเอกสารผลสอบแล้ว' }, 204)
+    expect((await certsOf(y.id)).find((c) => c.id === c2.id)!.status).not.toBe('needs_reverification')
+    // A certification with no link to who recorded it needs no second look; the facts stay append-only.
+    const aboutDev = await ok<Certification>(viewer, 'POST', '/hr/certifications', { ...input, staffId: ids.dev, commandId: randomUUID() }, 201)
+    await ok(hr, 'POST', `/hr/certifications/${aboutDev.id}/verify`, {}, 204)
+    await fails(hr, 'POST', `/hr/certifications/${aboutDev.id}/reverify`, { reason: 'ไม่จำเป็น' }, 409, 'not_needed')
+    await refused(db.update(certificationReverifications).set({ reason: 'แก้' }), /append-only/)
+    await refused(db.delete(certificationReverifications), /append-only/)
     // Someone who never touched it may still be linked.
     const z = await ok<StaffDetail>(viewer, 'POST', '/hr/staff', { employeeId: '200071', name: 'ว่าง 2' }, 201)
     const fresh = await login(app, 'staff9', { staff: true })

@@ -2,7 +2,7 @@ import type { CertBasis, CertPolicyRules, CertStatus, CertSummary, Certification
 import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, ne, or, sql } from 'drizzle-orm'
 import { HttpError, invalidState, notFound } from '../auth/plugin.js'
 import type { Db, Tx } from '../db/client.js'
-import { careerTracks, certPolicies, certifications, hrAudit, hrGrants, legacyResults, rubricVersions, staffProfiles } from '../db/schema.js'
+import { careerTracks, certPolicies, certificationReverifications, certifications, hrAudit, hrGrants, legacyResults, rubricVersions, staffProfiles } from '../db/schema.js'
 import { auditCommand, hashOf, priorReceipt } from './competency.js'
 import { audit, today } from './service.js'
 
@@ -38,13 +38,16 @@ export type CertFacts = { effectiveFrom: string; expiresOn: string | null; condi
 /**
  * A certification's status on `on`:
  * - not verified yet (imported or entered): `pending_verification`;
+ * - verified, but the record is now linked to who recorded or verified it and no other HR admin has looked again for
+ *   that person (G1): `needs_reverification`;
  * - a conditional pass: `conditional`;
  * - an expiry passed: `expired`; an expiry ahead: `current`;
  * - no expiry: `continuing`, or `renewal_due` when the policy renews on a major update and one happened after it took
  *   effect (each approved rubric version counts as a major update).
  */
-export function certStatus(c: CertFacts, o: { on: string; renewOnMajorUpdate: boolean; majorUpdates: readonly string[] }): CertStatus {
+export function certStatus(c: CertFacts, o: { on: string; renewOnMajorUpdate: boolean; majorUpdates: readonly string[]; needsReverification?: boolean }): CertStatus {
   if (!c.verified) return 'pending_verification'
+  if (o.needsReverification) return 'needs_reverification'
   if (c.conditional) return 'conditional'
   if (c.expiresOn) return c.expiresOn < o.on ? 'expired' : 'current'
   if (o.renewOnMajorUpdate && o.majorUpdates.some((d) => d > c.effectiveFrom)) return 'renewal_due'
@@ -89,20 +92,38 @@ export async function latestPolicy(db: Db | Tx): Promise<{ id: string; rules: Ce
   return p ?? null
 }
 
+/**
+ * Whether a certification is about the person who recorded or verified it, as the record is linked now (G1), and
+ * no other HR admin has re-verified it for that person. Such a certification does not count: linking a record never
+ * turns a self-recorded certification into a counted one.
+ */
+export function needsReverification(c: { createdBy: string; verifiedBy: string | null }, personId: string | null, reverifiedFor: ReadonlySet<string>): boolean {
+  if (!personId || (c.createdBy !== personId && c.verifiedBy !== personId)) return false
+  return !reverifiedFor.has(personId)
+}
+
 /** Every certification of these people, with their status today, oldest first. */
 export async function certificationsOf(db: Db | Tx, staffIds: string[], on = today()): Promise<Map<string, Certification[]>> {
   const out = new Map<string, Certification[]>(staffIds.map((id) => [id, []]))
   if (!staffIds.length) return out
   const [rows, ctx] = await Promise.all([
     db
-      .select({ c: certifications, trackCode: careerTracks.code, trackName: careerTracks.nameTh })
+      .select({ c: certifications, trackCode: careerTracks.code, trackName: careerTracks.nameTh, personId: staffProfiles.personId })
       .from(certifications)
       .innerJoin(careerTracks, eq(careerTracks.id, certifications.trackId))
+      .innerJoin(staffProfiles, eq(staffProfiles.id, certifications.staffId))
       .where(inArray(certifications.staffId, staffIds))
       .orderBy(asc(certifications.effectiveFrom), asc(certifications.createdAt)),
     policyContext(db),
   ])
-  for (const { c, trackCode, trackName } of rows) {
+  // Re-verifications only matter for a certification recorded or verified by the person linked now.
+  const tainted = rows.filter((x) => x.personId && (x.c.createdBy === x.personId || x.c.verifiedBy === x.personId)).map((x) => x.c.id)
+  const reverified = new Map<string, Set<string>>()
+  if (tainted.length) {
+    const rv = await db.select({ certificationId: certificationReverifications.certificationId, personId: certificationReverifications.personId }).from(certificationReverifications).where(inArray(certificationReverifications.certificationId, tainted))
+    for (const x of rv) reverified.set(x.certificationId, (reverified.get(x.certificationId) ?? new Set()).add(x.personId))
+  }
+  for (const { c, trackCode, trackName, personId } of rows) {
     const rules = (c.policyId ? ctx.rules.get(c.policyId) : null) ?? ctx.latest
     out.get(c.staffId)!.push({
       id: c.id,
@@ -116,7 +137,12 @@ export async function certificationsOf(db: Db | Tx, staffIds: string[], on = tod
       conditional: c.conditional,
       verified: c.verified,
       selfVerified: c.selfVerified,
-      status: certStatus(c, { on, renewOnMajorUpdate: !!rules?.renewOnMajorUpdate, majorUpdates: ctx.majorUpdates }),
+      status: certStatus(c, {
+        on,
+        renewOnMajorUpdate: !!rules?.renewOnMajorUpdate,
+        majorUpdates: ctx.majorUpdates,
+        needsReverification: needsReverification(c, personId, reverified.get(c.id) ?? new Set()),
+      }),
       createdAt: c.createdAt.toISOString(),
     })
   }
@@ -240,9 +266,38 @@ export async function verifyCertification(tx: Tx, me: Me, id: string, reason: st
     if (!reason.trim()) throw invalidState('reason_required')
     if (reason.trim().length < SELF_VERIFY_REASON_MIN) throw invalidState('reason_too_short')
   }
+  // Verifying, by someone else, a certification its own person recorded is also the second look G1 asks for.
+  const forLinked = !!staff.personId && row.createdBy === staff.personId
+  if (forLinked && !reason.trim()) throw invalidState('reason_required')
   await tx
     .update(certifications)
     .set({ verified: true, verifiedBy: me.id, verifiedAt: new Date(), selfVerified })
     .where(and(eq(certifications.id, id), eq(certifications.verified, false)))
+  if (forLinked) await tx.insert(certificationReverifications).values({ certificationId: id, personId: staff.personId!, verifiedBy: me.id, reason })
   await audit(tx, { actorId: me.id, action: 'cert_verify', objectKind: 'certification', objectId: id, subjectStaffId: row.staffId, subjectPersonId: staff?.personId ?? null, subjectName: staff?.displayName ?? null, reason, before: { verified: false }, after: { verified: true, ...(selfVerified ? { selfVerified: true } : {}) } })
+}
+
+/**
+ * Another HR admin looks again at a verified certification whose record is now linked to who recorded or verified it
+ * (security re-check 3 of 1.75.0, G1): a new fact (`certification_reverifications`, append-only), after which it
+ * counts again for that person. Never by the person it is about, nor by who recorded it; a reason is required.
+ */
+export async function reverifyCertification(tx: Tx, me: Me, id: string, reason: string): Promise<void> {
+  const [row] = await tx.select().from(certifications).where(eq(certifications.id, id)).for('update')
+  if (!row) throw notFound()
+  const [staff] = await tx.select().from(staffProfiles).where(eq(staffProfiles.id, row.staffId))
+  if (!staff || (await aboutMe(tx, me, staff, row))) throw selfCertification()
+  if (!row.verified) throw invalidState('not_verified')
+  const personId = staff.personId
+  const [done] = personId
+    ? await tx
+        .select({ id: certificationReverifications.id })
+        .from(certificationReverifications)
+        .where(and(eq(certificationReverifications.certificationId, id), eq(certificationReverifications.personId, personId)))
+    : []
+  if (!personId || !needsReverification(row, personId, new Set(done ? [personId] : []))) throw invalidState(done ? 'already_verified' : 'not_needed')
+  if (row.createdBy === me.id) throw new HttpError(403, { error: 'four_eyes' })
+  if (!reason.trim()) throw invalidState('reason_required')
+  await tx.insert(certificationReverifications).values({ certificationId: id, personId, verifiedBy: me.id, reason })
+  await audit(tx, { actorId: me.id, action: 'cert_reverify', objectKind: 'certification', objectId: id, subjectStaffId: staff.id, subjectPersonId: personId, subjectName: staff.displayName, reason, after: { reverified: true } })
 }

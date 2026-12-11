@@ -45,7 +45,8 @@ async function verify(c: Certification) {
   verifying.value = c.id
   error.value = ''
   try {
-    await api(`/hr/certifications/${c.id}/verify`, { method: 'POST', body: { reason: verifyReason.value } })
+    // A verified one shown as needing re-verification gets a second look (G1); otherwise the first verification.
+    await api(`/hr/certifications/${c.id}/${c.verified ? 'reverify' : 'verify'}`, { method: 'POST', body: { reason: verifyReason.value } })
     await load()
     emit('changed')
   } catch (e) {
@@ -87,7 +88,7 @@ async function add() {
     <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mb-3" data-testid="action-error">{{ error }}</v-alert>
     <SkeletonList v-if="loading && !certs.length" :rows="2" quiet />
     <CertificationTable v-else :certifications="certs" :legacy-results="legacy" :can-verify="manage" :busy-id="verifying" @verify="verify" />
-    <v-text-field v-if="manage && certs.some((c) => !c.verified)" v-model="verifyReason" :label="t('staff.cert.verifyReason')" density="compact" class="mt-3" data-testid="cert-verify-reason" />
+    <v-text-field v-if="manage && certs.some((c) => !c.verified || c.status === 'needs_reverification')" v-model="verifyReason" :label="t('staff.cert.verifyReason')" density="compact" class="mt-3" data-testid="cert-verify-reason" />
     <v-card v-if="adding" variant="outlined" class="mt-4 pa-4" data-testid="cert-add-form">
       <v-select v-model="form.trackId" :items="tracks" item-value="id" :item-title="(x: CareerTrackOption) => `${x.code} ${x.nameTh}`" :label="t('staff.plan.track')" />
       <v-select v-model="form.level" :items="levelsUpTo(maxLevel)" :label="t('staff.cert.level')" />

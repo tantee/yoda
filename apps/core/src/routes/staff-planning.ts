@@ -19,7 +19,7 @@ import { staffProfiles } from '../db/schema.js'
 import { forbidden, HttpError, notFound } from '../auth/plugin.js'
 import { RateLimiter } from '../settings/rate-limit.js'
 import { runWork } from '../work/context.js'
-import { certificationsOf, createCertification, legacyResultsOf, verifyCertification } from '../staff/certification.js'
+import { certificationsOf, createCertification, legacyResultsOf, reverifyCertification, verifyCertification } from '../staff/certification.js'
 import { importCutover } from '../staff/cutover.js'
 import {
   aiIdpDraft,
@@ -230,6 +230,16 @@ export function staffPlanningRoutes(app: FastifyInstance): void {
     const { id } = IdParams.parse(request.params)
     const { reason } = CertificationVerify.parse(request.body ?? {})
     await db().transaction((tx) => verifyCertification(tx, a.me, id, reason))
+    return reply.code(204).send()
+  })
+
+  /** A second look once the record is linked to who recorded or verified the certification (G1). */
+  app.post('/hr/certifications/:id/reverify', async (request, reply) => {
+    const a = await gate(request)
+    requireHrAdmin(a)
+    const { id } = IdParams.parse(request.params)
+    const { reason } = CertificationVerify.parse(request.body ?? {})
+    await db().transaction((tx) => reverifyCertification(tx, a.me, id, reason))
     return reply.code(204).send()
   })
 

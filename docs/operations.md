@@ -2237,11 +2237,15 @@ settings. Nothing is visible until the staff directory is on.
   (`created_by`). The one exception is an installation with a single HR admin, counted across the whole Yoda: no
   other `hr_admin` grant active in the last 30 days, and a reason of at least 10 characters (`self_verified`). An HR
   admin never links or unlinks their own staff record (403 `self_link`, a new record or a CSV row with their own
-  username included), and a revoked HR role is notified to its holder too. No path links a person to a record they
-  recorded (`staff_profiles.created_by`) or whose certification they recorded or verified: PATCH, CSV import and
-  pending-link approval answer `recorded_by_person`, and the directory claim waits as a `link_hold` instead. So an
-  HR admin's own record is recorded by someone else, or linked by another HR admin before they certify anyone. As
-  in section 8g, the triggers stop the application, not the database owner.
+  username included), and a revoked HR role is notified to its holder too. Recording a staff record certifies
+  nothing, so an HR admin who imported their own row is linked to it by another HR admin. A record carrying a
+  certification the person recorded or verified is linked only by another HR admin with a reason (PATCH and
+  pending-link approval answer `recorded_by_person` without one; a CSV row is an error row, since the file has no
+  reason; the directory claim waits as a `link_hold`). While the record is that person's, such a certification
+  shows `needs_reverification` and does not count (status, current level, expectations) until another HR admin, not
+  who recorded it, re-verifies it with a reason (`POST /hr/certifications/:id/reverify`): a row in
+  `certification_reverifications`, append-only like the rest, for that person. Verifying an unverified one after
+  the link is that second look too. As in section 8g, the triggers stop the application, not the database owner.
 - **Plans.** A supervisor writes only in the cycle's *supervisor planning* phase; directory admins act any time.
   The requirements come from the cycle's rubric version (choose an approved one for the cycle before the window
   opens: a cycle with none shows `no_rubric`). Submitting notifies the directory admins; approving, returning,

@@ -1,5 +1,5 @@
 {
-  "id": "9d3d0d5b-2054-4c60-b4a0-91f92c592f6a",
+  "id": "5e39131e-8da7-4767-8f75-72c15b321dfe",
   "prevId": "318ce289-5997-42ac-a88a-fb1c81f6bebb",
   "version": "7",
   "dialect": "postgresql",
@@ -3388,6 +3388,124 @@
       },
       "policies": {},
       "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.certification_reverifications": {
+      "name": "certification_reverifications",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "certification_id": {
+          "name": "certification_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "person_id": {
+          "name": "person_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "verified_by": {
+          "name": "verified_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "reason": {
+          "name": "reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "certification_reverifications_cert_person_idx": {
+          "name": "certification_reverifications_cert_person_idx",
+          "columns": [
+            {
+              "expression": "certification_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "person_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "certification_reverifications_certification_id_certifications_id_fk": {
+          "name": "certification_reverifications_certification_id_certifications_id_fk",
+          "tableFrom": "certification_reverifications",
+          "tableTo": "certifications",
+          "columnsFrom": [
+            "certification_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "certification_reverifications_person_id_people_id_fk": {
+          "name": "certification_reverifications_person_id_people_id_fk",
+          "tableFrom": "certification_reverifications",
+          "tableTo": "people",
+          "columnsFrom": [
+            "person_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "certification_reverifications_verified_by_people_id_fk": {
+          "name": "certification_reverifications_verified_by_people_id_fk",
+          "tableFrom": "certification_reverifications",
+          "tableTo": "people",
+          "columnsFrom": [
+            "verified_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "certification_reverifications_four_eyes_check": {
+          "name": "certification_reverifications_four_eyes_check",
+          "value": "\"certification_reverifications\".\"verified_by\" <> \"certification_reverifications\".\"person_id\""
+        }
+      },
       "isRLSEnabled": false
     },
     "public.certifications": {
@@ -8602,7 +8720,7 @@
       "checkConstraints": {
         "hr_audit_action_check": {
           "name": "hr_audit_action_check",
-          "value": "\"hr_audit\".\"action\" in ('view', 'view_list', 'export', 'create', 'update', 'link', 'unlink', 'line_add', 'line_end', 'line_revoke', 'link_hold', 'link_reject', 'grant', 'revoke', 'unit_create', 'unit_update', 'import', 'module', 'catalogue_create', 'catalogue_update', 'catalogue_import', 'rubric_approve', 'rubric_retire', 'policy_create', 'skill_create', 'skill_revise', 'skill_approve', 'skill_obsolete', 'skill_cancel', 'skill_merge', 'skill_reopen', 'skill_ai', 'cycle_create', 'cycle_update', 'timeline_publish', 'release_freeze', 'ai_settings', 'plan_update', 'plan_submit', 'plan_approve', 'plan_return', 'plan_reset', 'plan_reopen', 'expectation_set', 'goal_set', 'idp_update', 'idp_comment', 'idp_ai', 'cert_create', 'cert_verify', 'cutover_import')"
+          "value": "\"hr_audit\".\"action\" in ('view', 'view_list', 'export', 'create', 'update', 'link', 'unlink', 'line_add', 'line_end', 'line_revoke', 'link_hold', 'link_reject', 'grant', 'revoke', 'unit_create', 'unit_update', 'import', 'module', 'catalogue_create', 'catalogue_update', 'catalogue_import', 'rubric_approve', 'rubric_retire', 'policy_create', 'skill_create', 'skill_revise', 'skill_approve', 'skill_obsolete', 'skill_cancel', 'skill_merge', 'skill_reopen', 'skill_ai', 'cycle_create', 'cycle_update', 'timeline_publish', 'release_freeze', 'ai_settings', 'plan_update', 'plan_submit', 'plan_approve', 'plan_return', 'plan_reset', 'plan_reopen', 'expectation_set', 'goal_set', 'idp_update', 'idp_comment', 'idp_ai', 'cert_create', 'cert_verify', 'cert_reverify', 'cutover_import')"
         }
       },
       "isRLSEnabled": false

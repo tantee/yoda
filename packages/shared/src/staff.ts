@@ -87,6 +87,7 @@ export const HrAuditAction = z.enum([
   'idp_ai',
   'cert_create',
   'cert_verify',
+  'cert_reverify',
   'cutover_import',
 ])
 export type HrAuditAction = z.infer<typeof HrAuditAction>

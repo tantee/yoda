@@ -106,9 +106,10 @@ export type CertBasis = z.infer<typeof CertBasis>
 /**
  * `current` (valid until `expiresOn`), `continuing` (no expiry), `renewal_due` (continuing, but a rubric version was
  * approved after it took effect and the policy renews on a major update), `expired`, `conditional` (a conditional
- * pass), `pending_verification` (imported or entered, not yet verified by an HR admin), `not_certified`.
+ * pass), `needs_reverification` (the record is now linked to who recorded or verified it: another HR admin looks again
+ * before it counts), `pending_verification` (imported or entered, not yet verified by an HR admin), `not_certified`.
  */
-export const CertStatus = z.enum(['current', 'continuing', 'renewal_due', 'expired', 'conditional', 'pending_verification', 'not_certified'])
+export const CertStatus = z.enum(['current', 'continuing', 'renewal_due', 'expired', 'conditional', 'pending_verification', 'needs_reverification', 'not_certified'])
 export type CertStatus = z.infer<typeof CertStatus>
 
 export const Certification = z.object({

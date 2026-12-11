@@ -39,7 +39,7 @@ const { date } = useDateFormat()
             <v-chip v-if="c.selfVerified" size="x-small" color="warning" variant="tonal" class="ms-1" data-testid="cert-self-verified">{{ t('staff.cert.selfVerified') }}</v-chip>
           </td>
           <td v-if="canVerify" class="text-right">
-            <v-btn v-if="!c.verified" size="small" variant="text" color="primary" :loading="busyId === c.id" data-testid="cert-verify" @click="emit('verify', c)">{{ t('staff.cert.verify') }}</v-btn>
+            <v-btn v-if="!c.verified || c.status === 'needs_reverification'" size="small" variant="text" color="primary" :loading="busyId === c.id" data-testid="cert-verify" @click="emit('verify', c)">{{ t(c.verified ? 'staff.cert.reverify' : 'staff.cert.verify') }}</v-btn>
           </td>
         </tr>
       </tbody>

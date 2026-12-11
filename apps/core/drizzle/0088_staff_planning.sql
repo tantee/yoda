@@ -1,3 +1,13 @@
+CREATE TABLE "certification_reverifications" (
+	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+	"certification_id" uuid NOT NULL,
+	"person_id" uuid NOT NULL,
+	"verified_by" uuid NOT NULL,
+	"reason" text NOT NULL,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "certification_reverifications_four_eyes_check" CHECK ("certification_reverifications"."verified_by" <> "certification_reverifications"."person_id")
+);
+--> statement-breakpoint
 CREATE TABLE "certifications" (
 	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
 	"staff_id" uuid NOT NULL,
@@ -146,6 +156,9 @@ CREATE TABLE "team_plans" (
 --> statement-breakpoint
 ALTER TABLE "hr_audit" DROP CONSTRAINT "hr_audit_action_check";--> statement-breakpoint
 ALTER TABLE "department_settings" ADD COLUMN "hr_plan_min_skills" integer DEFAULT 2 NOT NULL;--> statement-breakpoint
+ALTER TABLE "certification_reverifications" ADD CONSTRAINT "certification_reverifications_certification_id_certifications_id_fk" FOREIGN KEY ("certification_id") REFERENCES "public"."certifications"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "certification_reverifications" ADD CONSTRAINT "certification_reverifications_person_id_people_id_fk" FOREIGN KEY ("person_id") REFERENCES "public"."people"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "certification_reverifications" ADD CONSTRAINT "certification_reverifications_verified_by_people_id_fk" FOREIGN KEY ("verified_by") REFERENCES "public"."people"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "certifications" ADD CONSTRAINT "certifications_staff_id_staff_profiles_id_fk" FOREIGN KEY ("staff_id") REFERENCES "public"."staff_profiles"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "certifications" ADD CONSTRAINT "certifications_track_id_career_tracks_id_fk" FOREIGN KEY ("track_id") REFERENCES "public"."career_tracks"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "certifications" ADD CONSTRAINT "certifications_verified_by_people_id_fk" FOREIGN KEY ("verified_by") REFERENCES "public"."people"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
@@ -182,6 +195,7 @@ ALTER TABLE "team_plans" ADD CONSTRAINT "team_plans_submitted_by_people_id_fk" F
 ALTER TABLE "team_plans" ADD CONSTRAINT "team_plans_approved_by_people_id_fk" FOREIGN KEY ("approved_by") REFERENCES "public"."people"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "team_plans" ADD CONSTRAINT "team_plans_import_run_id_hr_import_runs_id_fk" FOREIGN KEY ("import_run_id") REFERENCES "public"."hr_import_runs"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "team_plans" ADD CONSTRAINT "team_plans_created_by_people_id_fk" FOREIGN KEY ("created_by") REFERENCES "public"."people"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+CREATE UNIQUE INDEX "certification_reverifications_cert_person_idx" ON "certification_reverifications" USING btree ("certification_id","person_id");--> statement-breakpoint
 CREATE INDEX "certifications_staff_idx" ON "certifications" USING btree ("staff_id","effective_from");--> statement-breakpoint
 CREATE UNIQUE INDEX "expectations_seq_idx" ON "expectations" USING btree ("cycle_id","staff_id","seq");--> statement-breakpoint
 CREATE UNIQUE INDEX "idps_unique_idx" ON "idps" USING btree ("cycle_id","staff_id");--> statement-breakpoint
@@ -190,7 +204,7 @@ CREATE UNIQUE INDEX "personal_goals_unique_idx" ON "personal_goals" USING btree 
 CREATE UNIQUE INDEX "team_plan_skills_basket_idx" ON "team_plan_skills" USING btree ("plan_id","skill_id") WHERE "team_plan_skills"."track_id" is null;--> statement-breakpoint
 CREATE UNIQUE INDEX "team_plan_skills_choice_idx" ON "team_plan_skills" USING btree ("plan_id","track_id","competency_id","skill_id") WHERE "team_plan_skills"."track_id" is not null;--> statement-breakpoint
 CREATE UNIQUE INDEX "team_plans_cycle_supervisor_idx" ON "team_plans" USING btree ("cycle_id","supervisor_id");--> statement-breakpoint
-ALTER TABLE "hr_audit" ADD CONSTRAINT "hr_audit_action_check" CHECK ("hr_audit"."action" in ('view', 'view_list', 'export', 'create', 'update', 'link', 'unlink', 'line_add', 'line_end', 'line_revoke', 'link_hold', 'link_reject', 'grant', 'revoke', 'unit_create', 'unit_update', 'import', 'module', 'catalogue_create', 'catalogue_update', 'catalogue_import', 'rubric_approve', 'rubric_retire', 'policy_create', 'skill_create', 'skill_revise', 'skill_approve', 'skill_obsolete', 'skill_cancel', 'skill_merge', 'skill_reopen', 'skill_ai', 'cycle_create', 'cycle_update', 'timeline_publish', 'release_freeze', 'ai_settings', 'plan_update', 'plan_submit', 'plan_approve', 'plan_return', 'plan_reset', 'plan_reopen', 'expectation_set', 'goal_set', 'idp_update', 'idp_comment', 'idp_ai', 'cert_create', 'cert_verify', 'cutover_import'));--> statement-breakpoint
+ALTER TABLE "hr_audit" ADD CONSTRAINT "hr_audit_action_check" CHECK ("hr_audit"."action" in ('view', 'view_list', 'export', 'create', 'update', 'link', 'unlink', 'line_add', 'line_end', 'line_revoke', 'link_hold', 'link_reject', 'grant', 'revoke', 'unit_create', 'unit_update', 'import', 'module', 'catalogue_create', 'catalogue_update', 'catalogue_import', 'rubric_approve', 'rubric_retire', 'policy_create', 'skill_create', 'skill_revise', 'skill_approve', 'skill_obsolete', 'skill_cancel', 'skill_merge', 'skill_reopen', 'skill_ai', 'cycle_create', 'cycle_update', 'timeline_publish', 'release_freeze', 'ai_settings', 'plan_update', 'plan_submit', 'plan_approve', 'plan_return', 'plan_reset', 'plan_reopen', 'expectation_set', 'goal_set', 'idp_update', 'idp_comment', 'idp_ai', 'cert_create', 'cert_verify', 'cert_reverify', 'cutover_import'));--> statement-breakpoint
 CREATE TRIGGER expectations_append_only BEFORE UPDATE OR DELETE ON "expectations"
 FOR EACH ROW EXECUTE FUNCTION hr_append_only();--> statement-breakpoint
 CREATE TRIGGER legacy_results_append_only BEFORE UPDATE OR DELETE ON "legacy_results"
@@ -215,4 +229,8 @@ END $$;--> statement-breakpoint
 CREATE TRIGGER certifications_facts_locked BEFORE UPDATE OR DELETE ON "certifications"
 FOR EACH ROW EXECUTE FUNCTION certifications_facts_locked();--> statement-breakpoint
 CREATE TRIGGER certifications_no_truncate BEFORE TRUNCATE ON "certifications"
+FOR EACH STATEMENT EXECUTE FUNCTION hr_append_only();--> statement-breakpoint
+CREATE TRIGGER certification_reverifications_append_only BEFORE UPDATE OR DELETE ON "certification_reverifications"
+FOR EACH ROW EXECUTE FUNCTION hr_append_only();--> statement-breakpoint
+CREATE TRIGGER certification_reverifications_no_truncate BEFORE TRUNCATE ON "certification_reverifications"
 FOR EACH STATEMENT EXECUTE FUNCTION hr_append_only();

@@ -18,4 +18,5 @@ export const NO_TRUNCATE = [
   'expectations',
   'legacy_results',
   'certifications',
+  'certification_reverifications',
 ] as const

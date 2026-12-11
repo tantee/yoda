@@ -8893,7 +8893,8 @@
       "fourEyes": "Another HR admin verifies what you recorded or imported.",
       "selfLink": "Another HR admin links or unlinks your own staff record.",
       "reasonTooShort": "Give a reason of at least 10 characters.",
-      "recordedByPerson": "This account recorded the record or one of its certifications, so it cannot be linked to it."
+      "recordedByPerson": "This account recorded or verified a certification on this record: give a reason to link it. That certification then needs another HR admin to verify it again before it counts.",
+      "reverifyNotNeeded": "This certification does not need another verification."
     },
     "grant": {
       "hr_admin": "Directory admin",
@@ -8975,7 +8976,7 @@
         "supervisor_left": "Supervisor {value} has left",
         "last_hr_admin": "The last directory admin cannot leave; name another directory admin first",
         "self_link": "{value} is you: another HR admin links your own record",
-        "recorded_by_person": "{value} recorded this record or one of its certifications"
+        "recorded_by_person": "{value} recorded or verified a certification on this record: link it on the record, with a reason"
       }
     },
     "search": "Search name, ID, username or position",
@@ -9534,7 +9535,8 @@
         "expired": "Expired",
         "conditional": "Conditional",
         "pending_verification": "Waiting for verification",
-        "not_certified": "Not certified"
+        "not_certified": "Not certified",
+        "needs_reverification": "Needs re-verification"
       },
       "explain": {
         "current": "Valid until the date shown, under the certification policy.",
@@ -9543,10 +9545,12 @@
         "expired": "The certification ended; your level counts as unknown until certified again.",
         "conditional": "A conditional pass: HR confirms when the condition is met.",
         "pending_verification": "Recorded but not yet verified by HR, so it does not count yet.",
-        "not_certified": "No certification is recorded for you."
+        "not_certified": "No certification is recorded for you.",
+        "needs_reverification": "Recorded or verified by the person it is about: it counts once another HR admin verifies it again."
       },
       "verifyReason": "Reason for verifying (at least 10 characters when you, as the only HR admin, recorded it yourself)",
-      "selfVerified": "Verified by who recorded it"
+      "selfVerified": "Verified by who recorded it",
+      "reverify": "Verify again"
     },
     "cutover": {
       "title": "Import from the former system",

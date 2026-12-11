@@ -4604,6 +4604,34 @@ export const certifications = pgTable(
   ],
 )
 
+/**
+ * Another HR admin's second look at a verified certification whose record is now linked to who recorded or verified
+ * it (security re-check 3 of 1.75.0, G1). Until one exists for the person linked now, the certification does not
+ * count. Append-only.
+ */
+export const certificationReverifications = pgTable(
+  'certification_reverifications',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    certificationId: uuid('certification_id')
+      .notNull()
+      .references(() => certifications.id),
+    /** The account the record was linked to: the look holds for this person only. */
+    personId: uuid('person_id')
+      .notNull()
+      .references(() => people.id),
+    verifiedBy: uuid('verified_by')
+      .notNull()
+      .references(() => people.id),
+    reason: text('reason').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('certification_reverifications_cert_person_idx').on(t.certificationId, t.personId),
+    check('certification_reverifications_four_eyes_check', sql`${t.verifiedBy} <> ${t.personId}`),
+  ],
+)
+
 /** Imported exam history (§6.3): read-only (append-only), never a certification by itself. */
 export const legacyResults = pgTable(
   'legacy_results',

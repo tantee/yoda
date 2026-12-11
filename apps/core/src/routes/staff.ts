@@ -257,7 +257,7 @@ export function staffRoutes(app: FastifyInstance): void {
       if (relink && (cur.personId === request.me.id || patch.personId === request.me.id)) throw selfLink()
       if (patch.personId && relink) {
         await checkLinkable(tx, patch.personId, cur.id)
-        await checkNotCertifier(tx, patch.personId, cur.id)
+        await checkNotCertifier(tx, patch.personId, cur.id, patch.reason)
         // A claim this person waits on elsewhere is settled by this link.
         await tx.update(staffProfiles).set({ pendingPersonId: null }).where(eq(staffProfiles.pendingPersonId, patch.personId))
       }
@@ -306,7 +306,7 @@ export function staffRoutes(app: FastifyInstance): void {
       if (body.approve) {
         if (cur.personId) throw invalidState('record_linked')
         await checkLinkable(tx, personId, cur.id)
-        await checkNotCertifier(tx, personId, cur.id)
+        await checkNotCertifier(tx, personId, cur.id, body.reason)
       }
       const [r] = await tx
         .update(staffProfiles)

@@ -15,6 +15,7 @@ export const CERT_STATUS_COLOR: Record<CertStatus, string | undefined> = {
   expired: 'error',
   conditional: 'warning',
   pending_verification: 'info',
+  needs_reverification: 'warning',
   not_certified: undefined,
 }
 

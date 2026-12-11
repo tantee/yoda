@@ -1143,9 +1143,11 @@ policy's validity for the level (fiscal years, October to September), unless con
 certification is *waiting for verification* and counts only once a directory admin presses **Verify**. Four eyes:
 nobody records or verifies a certification about themselves, and the admin who recorded or imported one does not
 verify it; another directory admin does. Nor do you link or unlink your own staff record, by hand or by a CSV row
-with your username: another directory admin does. No one links a person to a record they recorded, or whose
-certification they recorded or verified (`recorded_by_person`); a sign-in claim on such a record waits instead. So
-have your own record recorded, or linked, by another directory admin before you certify anyone. When the whole Yoda
+with your username: another directory admin does (recording a record yourself, in a CSV import say, is fine). A
+record carrying a certification its person recorded or verified is linked only by another directory admin, with a
+reason; a sign-in claim on it waits for that admin. While linked, such a certification shows *needs
+re-verification* and does not count until another directory admin (not who recorded it) presses **Verify again**
+with a reason. When the whole Yoda
 has a single directory admin (no other directory admin role active in the last 30 days), that admin may verify their
 own entry with a reason of at least 10 characters, and the certification (shown as *verified by who recorded it*)
 and the access history are marked. Certification facts never change: a correction is a new certification. At
