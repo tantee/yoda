@@ -13,8 +13,10 @@ import { and, asc, desc, eq, gte, inArray, isNull, lte, ne, or, sql, type SQL } 
 import { forbidden, HttpError, invalidState, notFound } from '../auth/plugin.js'
 import type { Db, Tx } from '../db/client.js'
 import { departmentSettings, hrAudit, hrGrants, orgUnits, people, reportingLines, staffProfiles } from '../db/schema.js'
+import { notify } from '../notifications/service.js'
 import { bangkokDate } from '../status/health.js'
 import { addDays } from '../timesheet/service.js'
+import { runWork, type WorkCtx, type WorkDeps } from '../work/context.js'
 
 /**
  * บุคลากรและสมรรถนะ, phase 1: the staff directory (docs/design/staff-management-proposal.md §6.1, §7). Who may see
@@ -23,7 +25,8 @@ import { addDays } from '../timesheet/service.js'
  * - every staff member reads their own record, lines and grants, and who read or changed them;
  * - a supervisor reads their current direct reports (today's lines, recomputed on every request);
  * - `hr_viewer` reads the whole directory, `hr_admin` reads and writes it; their reads of other people are audited;
- * - a Yoda administrator without a grant sees no HR data (D4); they may hand out HR grants (audited);
+ * - a Yoda administrator without a grant sees no HR data (D4); while no HR admin is active they may name the first
+ *   one (themselves included), after that only HR admins grant and revoke, never to themselves (routes/staff.ts);
  * - requesters, and staff with no record and no grant, get 404.
  */
 
@@ -87,6 +90,28 @@ export function requireHrAdmin(a: HrAccess): void {
   if (!a.hrAdmin) throw forbidden()
 }
 
+/** Whether any HR admin grant is active (the grants bootstrap, D4). */
+export async function hrAdminExists(db: Db | Tx): Promise<boolean> {
+  const [row] = await db.select({ id: hrGrants.id }).from(hrGrants).where(and(eq(hrGrants.grant, 'hr_admin'), isNull(hrGrants.revokedAt))).limit(1)
+  return !!row
+}
+
+/**
+ * Tells every active HR admin (feed, and email when they have it): grants, revokes, claim links. Inside the work's
+ * own transaction, so a refused change tells nobody.
+ */
+export async function notifyHrAdmins(ctx: WorkCtx, n: { title: string; body: string; link: string; dedupeKey: string; kind?: 'security_alert' | 'action' }): Promise<void> {
+  const admins = await ctx.tx
+    .select({ personId: hrGrants.personId })
+    .from(hrGrants)
+    .where(and(eq(hrGrants.grant, 'hr_admin'), isNull(hrGrants.revokedAt)))
+  for (const { personId } of admins) {
+    await notify(ctx, { personId, kind: n.kind ?? 'security_alert', title: n.title, body: n.body, link: n.link, dedupeKey: `${n.dedupeKey}:${personId}` })
+  }
+}
+
+export const GRANT_LABEL: Record<HrGrantKind, string> = { hr_admin: 'ผู้ดูแลข้อมูลบุคลากร', hr_viewer: 'ผู้อ่านทะเบียนบุคลากร', committee: 'กรรมการ' }
+
 // ---- audit ----
 
 export type AuditInput = {
@@ -97,6 +122,9 @@ export type AuditInput = {
   subjectStaffId?: string | null
   subjectPersonId?: string | null
   subjectName?: string | null
+  /** A list read or export: every record shown (one row, L6). */
+  subjectStaffIds?: string[]
+  subjectPersonIds?: string[]
   reason?: string
   before?: Record<string, unknown> | null
   after?: Record<string, unknown> | null
@@ -115,6 +143,8 @@ export async function audit(db: Db | Tx, rows: AuditInput | AuditInput[]): Promi
       subjectStaffId: r.subjectStaffId ?? null,
       subjectPersonId: r.subjectPersonId ?? null,
       subjectName: r.subjectName ?? null,
+      subjectStaffIds: r.subjectStaffIds ?? [],
+      subjectPersonIds: r.subjectPersonIds ?? [],
       reason: r.reason ?? '',
       before: r.before ?? null,
       after: r.after ?? null,
@@ -136,13 +166,46 @@ export function auditFields(p: ProfileRow): Record<string, unknown> {
   }
 }
 
-/** Audit rows for reads of other people's records by an HR reader (`view`, `view_list`, `export`). */
-export async function auditReads(db: Db, a: HrAccess, action: 'view' | 'view_list' | 'export', subjects: { id: string; personId: string | null; displayName: string }[], objectKind = 'staff'): Promise<void> {
+/**
+ * The audit of a read of other people's records by an HR reader. One record (`view`): a row naming it. A list or
+ * an export: one row naming every record shown in `subject_staff_ids` / `subject_person_ids` (L6), so a list read
+ * is one write, not one per record. The reader's own record is left out.
+ */
+export async function auditReads(
+  db: Db | Tx,
+  a: { me: Me },
+  action: 'view' | 'view_list' | 'export',
+  subjects: { id: string; personId: string | null; displayName: string }[],
+  objectKind = 'staff',
+  after?: Record<string, unknown>,
+): Promise<void> {
   const others = subjects.filter((s) => s.personId !== a.me.id)
-  await audit(
-    db,
-    others.map((s) => ({ actorId: a.me.id, action, objectKind, objectId: s.id, subjectStaffId: s.id, subjectPersonId: s.personId, subjectName: s.displayName })),
-  )
+  if (action === 'view') {
+    await audit(db, others.map((s) => ({ actorId: a.me.id, action, objectKind, objectId: s.id, subjectStaffId: s.id, subjectPersonId: s.personId, subjectName: s.displayName })))
+    return
+  }
+  await audit(db, {
+    actorId: a.me.id,
+    action,
+    objectKind,
+    subjectStaffIds: others.map((s) => s.id),
+    subjectPersonIds: others.map((s) => s.personId).filter((x): x is string => !!x),
+    after: { count: others.length, ...after },
+  })
+}
+
+/**
+ * The audit rows about a person (theirs to see, §7.2): rows naming their account, and rows naming their record
+ * written while it was linked to them (L4), so what happened to the record before they held it stays HR's.
+ */
+export function auditOfPerson(personId: string, profile: ProfileRow | null): SQL {
+  const byPerson = or(eq(hrAudit.subjectPersonId, personId), sql`${personId}::uuid = any(${hrAudit.subjectPersonIds})`)!
+  if (!profile?.linkedAt) return byPerson
+  const byRecord = and(
+    or(eq(hrAudit.subjectStaffId, profile.id), sql`${profile.id}::uuid = any(${hrAudit.subjectStaffIds})`),
+    gte(hrAudit.createdAt, profile.linkedAt),
+  )!
+  return or(byPerson, byRecord)!
 }
 
 // ---- reading ----
@@ -205,6 +268,8 @@ export async function profilesOut(db: Db | Tx, rows: ProfileRow[]): Promise<Staf
     ? await db.select({ personId: hrGrants.personId, grant: hrGrants.grant }).from(hrGrants).where(and(inArray(hrGrants.personId, personIds), isNull(hrGrants.revokedAt)))
     : []
   const names = await namesOf(db, [...rows, ...sups])
+  const pendingIds = rows.map((r) => r.pendingPersonId).filter((x): x is string => !!x)
+  const pending = pendingIds.length ? await db.select({ id: people.id, name: people.displayName, username: people.username }).from(people).where(inArray(people.id, pendingIds)) : []
   const supById = new Map(sups.map((s) => [s.id, s]))
   const unitById = new Map(units.map((u) => [u.id, u]))
   return rows.map((r) => {
@@ -222,6 +287,11 @@ export async function profilesOut(db: Db | Tx, rows: ProfileRow[]): Promise<Staf
       employment: r.employment as StaffProfile['employment'],
       leftOn: r.leftOn,
       source: r.source as StaffProfile['source'],
+      linkSource: r.personId ? ((r.linkSource ?? 'hr') as StaffProfile['linkSource']) : null,
+      pendingLink: (() => {
+        const p = r.pendingPersonId ? pending.find((x) => x.id === r.pendingPersonId) : undefined
+        return p ? { personId: p.id, name: p.name, username: p.username } : null
+      })(),
       supervisor: sup ? refOf(sup, names) : null,
       supervisorSince: line?.since ?? null,
       grants: grants.filter((g) => g.personId === r.personId).map((g) => g.grant as HrGrantKind),
@@ -301,33 +371,60 @@ export async function hrAdminNames(db: Db | Tx): Promise<string[]> {
 
 // ---- linking (D6) ----
 
+/** The columns a link (or unlink) sets: who linked, how, and since when (the person's own audit starts there, L4). */
+export function linkSet(personId: string | null, source: 'claim' | 'hr' | 'import') {
+  return personId ? { personId, linkSource: source, linkedAt: sql`now()`, pendingPersonId: null } : { personId: null, linkSource: null, linkedAt: null }
+}
+
 /**
- * Links the signed-in person to the unlinked record carrying their directory `employee_id` claim. A record already
- * linked to someone else, or a person already linked, is left alone (an HR admin sorts that out). Audited as the
- * directory's doing (no actor).
+ * Links the signed-in person to the unlinked record carrying their directory `employee_id` claim (D6). A record
+ * already linked to someone else, or a person already linked (or waiting), is left alone (an HR admin sorts that
+ * out). The claim is only as good as the directory's attribute (install.md: users view it, never edit it), so:
+ *
+ * - every claim link is audited as the directory's doing (no actor), marked in the directory (`link_source` claim),
+ *   and told to the HR admins;
+ * - a record that leads people today is not linked: the claim waits for an HR admin (`pending_person_id`), since the
+ *   account would read the whole team's records at once.
  */
-export async function linkByClaim(db: Db, me: Me, claim: string | null): Promise<void> {
+export async function linkByClaim(deps: WorkDeps, me: Me, claim: string | null): Promise<void> {
   if (!claim) return
-  await db.transaction(async (tx) => {
-    const [mine] = await tx.select({ id: staffProfiles.id }).from(staffProfiles).where(eq(staffProfiles.personId, me.id))
+  // Most calls have nothing to do: look before taking the directory lock.
+  const [open] = await deps.db
+    .select({ id: staffProfiles.id })
+    .from(staffProfiles)
+    .where(and(eq(staffProfiles.employeeId, claim), isNull(staffProfiles.personId), isNull(staffProfiles.pendingPersonId)))
+  if (!open) return
+  await runWork(deps, { id: null, kind: 'system' }, async (ctx) => {
+    const tx = ctx.tx
+    await lockDirectory(tx)
+    const [mine] = await tx
+      .select({ id: staffProfiles.id })
+      .from(staffProfiles)
+      .where(or(eq(staffProfiles.personId, me.id), eq(staffProfiles.pendingPersonId, me.id)))
     if (mine) return
-    const [row] = await tx
-      .update(staffProfiles)
-      .set({ personId: me.id, version: sql`${staffProfiles.version} + 1`, updatedAt: sql`now()` })
-      .where(and(eq(staffProfiles.employeeId, claim), isNull(staffProfiles.personId)))
-      .returning()
-    if (!row) return
-    await audit(tx, {
-      actorId: null,
-      action: 'link',
-      objectKind: 'staff',
-      objectId: row.id,
-      subjectStaffId: row.id,
-      subjectPersonId: me.id,
-      subjectName: me.displayName,
-      reason: 'directory employee_id claim',
-      before: { personId: null },
-      after: { personId: me.id },
+    const [row] = await tx.select().from(staffProfiles).where(and(eq(staffProfiles.employeeId, claim), isNull(staffProfiles.personId), isNull(staffProfiles.pendingPersonId)))
+    if (!row || row.employment !== 'active') return
+    const who = `${me.displayName} (${me.username})`
+    const subject = { objectKind: 'staff', objectId: row.id, subjectStaffId: row.id, subjectPersonId: me.id, subjectName: row.displayName }
+    if ((await teamOf(tx, row.id)).length) {
+      await tx.update(staffProfiles).set({ pendingPersonId: me.id, version: sql`${staffProfiles.version} + 1`, updatedAt: sql`now()` }).where(eq(staffProfiles.id, row.id))
+      await audit(tx, { actorId: null, action: 'link_hold', ...subject, reason: 'directory employee_id claim: the record leads people, held for an HR admin', after: { pendingPersonId: me.id } })
+      await notifyHrAdmins(ctx, {
+        kind: 'action',
+        title: `รอยืนยันการผูกบัญชี: ${who} → ${row.employeeId}`,
+        body: `บัญชีนี้เข้าสู่ระบบด้วยรหัสพนักงาน ${row.employeeId} (${row.displayName}) ซึ่งมีผู้ใต้บังคับบัญชาอยู่ จึงยังไม่ผูกให้อัตโนมัติ ตรวจสอบแล้วอนุมัติหรือปฏิเสธในทะเบียนบุคลากร`,
+        link: '/admin/people?tab=directory',
+        dedupeKey: `hr-claim-hold:${row.id}:${me.id}`,
+      })
+      return
+    }
+    await tx.update(staffProfiles).set({ ...linkSet(me.id, 'claim'), version: sql`${staffProfiles.version} + 1`, updatedAt: sql`now()` }).where(eq(staffProfiles.id, row.id))
+    await audit(tx, { actorId: null, action: 'link', ...subject, reason: 'directory employee_id claim', before: { personId: null }, after: { personId: me.id, linkSource: 'claim' } })
+    await notifyHrAdmins(ctx, {
+      title: `ผูกบัญชีจากรหัสพนักงาน: ${who} → ${row.employeeId}`,
+      body: `ระบบผูกบัญชีนี้กับระเบียน ${row.employeeId} (${row.displayName}) ตามรหัสพนักงานจาก Keycloak หากไม่ถูกต้อง ให้ยกเลิกการผูกในทะเบียนบุคลากร`,
+      link: '/admin/people?tab=directory',
+      dedupeKey: `hr-claim-link:${row.id}:${me.id}`,
     })
   })
 }
@@ -413,6 +510,38 @@ export async function setSupervisor(
     })
   }
   return true
+}
+
+/**
+ * Someone marked left: their lines end (below) and their HR grants go (L5), audited as revokes with the reason, and
+ * the HR admins are told. The last HR admin leaving reopens the bootstrap (a Yoda admin names the next one).
+ */
+export async function onLeaving(ctx: WorkCtx, actorId: string, staff: ProfileRow, leftOn: string, reason: string): Promise<void> {
+  await endLinesOnLeaving(ctx.tx, actorId, staff, leftOn, reason)
+  if (!staff.personId) return
+  const grants = await ctx.tx.select().from(hrGrants).where(and(eq(hrGrants.personId, staff.personId), isNull(hrGrants.revokedAt)))
+  if (!grants.length) return
+  const name = (await namesOf(ctx.tx, [staff])).get(staff.id)!.name
+  for (const g of grants) {
+    await ctx.tx.update(hrGrants).set({ revokedAt: sql`now()`, revokedBy: actorId }).where(eq(hrGrants.id, g.id))
+    await audit(ctx.tx, {
+      actorId,
+      action: 'revoke',
+      objectKind: 'grant',
+      objectId: g.id,
+      subjectPersonId: staff.personId,
+      subjectName: name,
+      reason: `left on ${leftOn}${reason ? `: ${reason}` : ''}`,
+      before: { grant: g.grant },
+      after: { cause: 'left' },
+    })
+  }
+  await notifyHrAdmins(ctx, {
+    title: `ถอนสิทธิ์ HR ของ ${name} (พ้นสภาพ)`,
+    body: `${name} ถูกบันทึกว่าพ้นสภาพเมื่อ ${leftOn} สิทธิ์ ${grants.map((g) => GRANT_LABEL[g.grant as HrGrantKind]).join(', ')} จึงถูกถอนโดยอัตโนมัติ`,
+    link: '/admin/people?tab=grants',
+    dedupeKey: `hr-left-revoke:${staff.id}:${leftOn}`,
+  })
 }
 
 /** Ends every open line of a staff member who left (as staff and as supervisor) on `leftOn`. */

@@ -1,5 +1,5 @@
 {
-  "id": "796db342-fca2-4eb7-ac3c-42e1342d326f",
+  "id": "14ee8b0b-905a-4807-a9dd-9cc9f682b326",
   "prevId": "86f131b6-d982-4f77-8fea-d4ecbecab0cb",
   "version": "7",
   "dialect": "postgresql",
@@ -7623,6 +7623,20 @@
           "primaryKey": false,
           "notNull": false
         },
+        "subject_staff_ids": {
+          "name": "subject_staff_ids",
+          "type": "uuid[]",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::uuid[]"
+        },
+        "subject_person_ids": {
+          "name": "subject_person_ids",
+          "type": "uuid[]",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::uuid[]"
+        },
         "action": {
           "name": "action",
           "type": "text",
@@ -7731,6 +7745,36 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
+        },
+        "hr_audit_subject_staff_ids_idx": {
+          "name": "hr_audit_subject_staff_ids_idx",
+          "columns": [
+            {
+              "expression": "subject_staff_ids",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "gin",
+          "with": {}
+        },
+        "hr_audit_subject_person_ids_idx": {
+          "name": "hr_audit_subject_person_ids_idx",
+          "columns": [
+            {
+              "expression": "subject_person_ids",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "gin",
+          "with": {}
         }
       },
       "foreignKeys": {
@@ -7788,7 +7832,7 @@
       "checkConstraints": {
         "hr_audit_action_check": {
           "name": "hr_audit_action_check",
-          "value": "\"hr_audit\".\"action\" in ('view', 'view_list', 'export', 'create', 'update', 'link', 'unlink', 'line_add', 'line_end', 'line_revoke', 'grant', 'revoke', 'unit_create', 'unit_update', 'import', 'module')"
+          "value": "\"hr_audit\".\"action\" in ('view', 'view_list', 'export', 'create', 'update', 'link', 'unlink', 'line_add', 'line_end', 'line_revoke', 'link_hold', 'link_reject', 'grant', 'revoke', 'unit_create', 'unit_update', 'import', 'module')"
         }
       },
       "isRLSEnabled": false
@@ -15928,6 +15972,24 @@
           "primaryKey": false,
           "notNull": false
         },
+        "link_source": {
+          "name": "link_source",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "linked_at": {
+          "name": "linked_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "pending_person_id": {
+          "name": "pending_person_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
         "version": {
           "name": "version",
           "type": "integer",
@@ -15984,6 +16046,19 @@
           "onDelete": "set null",
           "onUpdate": "no action"
         },
+        "staff_profiles_pending_person_id_people_id_fk": {
+          "name": "staff_profiles_pending_person_id_people_id_fk",
+          "tableFrom": "staff_profiles",
+          "tableTo": "people",
+          "columnsFrom": [
+            "pending_person_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
         "staff_profiles_created_by_people_id_fk": {
           "name": "staff_profiles_created_by_people_id_fk",
           "tableFrom": "staff_profiles",
@@ -16013,6 +16088,13 @@
           "columns": [
             "employee_id"
           ]
+        },
+        "staff_profiles_pending_person_id_unique": {
+          "name": "staff_profiles_pending_person_id_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "pending_person_id"
+          ]
         }
       },
       "policies": {},
@@ -16028,6 +16110,10 @@
         "staff_profiles_left_check": {
           "name": "staff_profiles_left_check",
           "value": "(\"staff_profiles\".\"employment\" = 'left') or \"staff_profiles\".\"left_on\" is null"
+        },
+        "staff_profiles_link_source_check": {
+          "name": "staff_profiles_link_source_check",
+          "value": "\"staff_profiles\".\"link_source\" is null or \"staff_profiles\".\"link_source\" in ('claim', 'hr', 'import')"
         }
       },
       "isRLSEnabled": false

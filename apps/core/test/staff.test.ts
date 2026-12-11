@@ -1,8 +1,8 @@
 import type { HrAuditEntry, HrGrant, HrMe, MyHrAuditEntry, OrgUnit, StaffDetail, StaffImportResult, StaffProfile, TeamMember, UiConfig } from '@yoda/shared'
-import { and, eq } from 'drizzle-orm'
+import { and, eq, sql } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { hrAudit, reportingLines } from '../src/db/schema.js'
+import { hrAudit, hrGrants, notifications, people, reportingLines, staffProfiles } from '../src/db/schema.js'
 import { bangkokDate } from '../src/status/health.js'
 import { addDays } from '../src/timesheet/service.js'
 import { resetDb, testDb } from './helpers.js'
@@ -74,14 +74,15 @@ describe('staff directory (phase 1)', () => {
   it('is off by default: the menu flag is off, /hr/me says so and every other route is 404, even for an HR admin', async () => {
     expect((await ok<UiConfig>(dev, 'GET', '/ui-config')).staffModule).toBe(false)
     expect(await ok<HrMe>(dev, 'GET', '/hr/me')).toMatchObject({ module: false, enrolled: false })
-    // Grants can be prepared before the switch (Yoda admins, D4).
+    // The first HR admin can be named before the switch (the bootstrap, D4).
+    expect(await ok(boss, 'GET', '/admin/staff-module')).toEqual({ enabled: false, hrAdminExists: false, keycloakWarnings: [] })
     await ok(boss, 'POST', '/hr/grants', { personId: hr.id, grant: 'hr_admin' }, 201)
     for (const url of ['/hr/staff', '/hr/team', '/hr/units', '/hr/export', '/hr/audit', '/hr/me/audit', '/hr/me/export']) expect((await call(hr, 'GET', url)).statusCode, url).toBe(404)
     // Only a Yoda administrator turns it on.
     expect((await call(hr, 'PUT', '/admin/staff-module', { enabled: true })).statusCode).toBe(403)
     await ok(boss, 'PUT', '/admin/staff-module', { enabled: true })
     expect((await ok<UiConfig>(nurse, 'GET', '/ui-config')).staffModule).toBe(true)
-    expect(await ok<{ enabled: boolean }>(boss, 'GET', '/admin/staff-module')).toEqual({ enabled: true })
+    expect(await ok<{ enabled: boolean }>(boss, 'GET', '/admin/staff-module')).toEqual({ enabled: true, hrAdminExists: true, keycloakWarnings: [] })
     const log = await ok<HrAuditEntry[]>(hr, 'GET', '/hr/audit')
     expect(log.map((l) => l.action)).toEqual(expect.arrayContaining(['module', 'grant']))
   })
@@ -94,12 +95,16 @@ describe('staff directory (phase 1)', () => {
     expect((await call(hr, 'POST', '/hr/staff', { employeeId: '000999', name: 'nurse', personId: nurse.id })).json()).toMatchObject({ error: 'not_staff' })
   })
 
-  it('a Yoda administrator without an HR grant sees no HR data, but may hand out HR grants (audited)', async () => {
+  it('a Yoda administrator without an HR grant sees no HR data, the grant list included, and grants nothing once an HR admin exists', async () => {
     await setUp()
     for (const url of ['/hr/staff', `/hr/staff/${ids.dev}`, '/hr/export', '/hr/audit', '/hr/units', '/hr/unlinked']) expect((await call(boss, 'GET', url)).statusCode, url).toBe(404)
     expect((await call(boss, 'POST', '/hr/staff', { employeeId: '000777', name: 'x' })).statusCode).toBe(404)
-    const grants = await ok<HrGrant[]>(boss, 'GET', '/hr/grants')
-    expect(grants.map((g) => [g.personName, g.grant])).toEqual(expect.arrayContaining([['ปรียา บุคคล', 'hr_admin'], ['ธนา บริการ', 'hr_viewer']]))
+    expect((await call(boss, 'GET', '/hr/grants')).statusCode).toBe(403)
+    const hrAdmin = (await ok<HrGrant[]>(hr, 'GET', '/hr/grants')).find((g) => g.grant === 'hr_admin')!
+    expect((await call(boss, 'POST', '/hr/grants', { personId: boss.id, grant: 'hr_admin' })).statusCode).toBe(403)
+    expect((await call(boss, 'POST', '/hr/grants', { personId: dev.id, grant: 'hr_viewer' })).statusCode).toBe(403)
+    expect((await call(boss, 'DELETE', `/hr/grants/${hrAdmin.id}`)).statusCode).toBe(403)
+    expect((await ok<{ hrAdminExists: boolean }>(boss, 'GET', '/admin/staff-module')).hrAdminExists).toBe(true)
     // With a record of their own the answer is 403: they are enrolled, just not an HR reader.
     await ok(hr, 'POST', '/hr/staff', { employeeId: '000001', name: 'boss', personId: boss.id }, 201)
     expect((await call(boss, 'GET', '/hr/staff')).statusCode).toBe(403)
@@ -219,13 +224,18 @@ describe('staff directory (phase 1)', () => {
     expect((await call(hr, 'POST', `/hr/staff/${ids.dev}/supervisor`, { supervisorId: ids.sup, validFrom: addDays(today(), 1) })).json()).toMatchObject({ reason: 'supervisor_left' })
   })
 
-  it('the last HR admin cannot be revoked; Yoda admins and HR admins hand out and take back grants', async () => {
+  it('HR admins hand out and take back grants, never to themselves; the last one stays; every change is told to the HR admins', async () => {
     await setUp()
     const grants = await ok<HrGrant[]>(hr, 'GET', '/hr/grants')
     const hrAdmin = grants.find((g) => g.grant === 'hr_admin')!
-    expect((await call(boss, 'DELETE', `/hr/grants/${hrAdmin.id}`)).json()).toMatchObject({ error: 'last_admin', reason: 'hr_admin' })
+    expect((await call(hr, 'DELETE', `/hr/grants/${hrAdmin.id}`)).json()).toMatchObject({ error: 'last_admin', reason: 'hr_admin' })
+    expect((await call(hr, 'POST', '/hr/grants', { personId: hr.id, grant: 'hr_viewer' })).json()).toMatchObject({ error: 'self_grant' })
     await ok(hr, 'POST', '/hr/grants', { personId: sup.id, grant: 'hr_admin' }, 201)
-    await ok(boss, 'DELETE', `/hr/grants/${hrAdmin.id}`, undefined, 204)
+    // The new HR admin takes the first one's grant away: both were told of the grant, the one left of the revoke.
+    await ok(sup, 'DELETE', `/hr/grants/${hrAdmin.id}`, undefined, 204)
+    const told = async (who: Who) => (await (await testDb()).select().from(notifications).where(eq(notifications.personId, who.id))).map((n) => n.title)
+    expect(await told(hr)).toEqual(expect.arrayContaining([expect.stringContaining('ให้สิทธิ์ ผู้อ่านทะเบียนบุคลากร แก่ ธนา บริการ'), expect.stringContaining('แก่ กมล วิชาการ')]))
+    expect(await told(sup)).toEqual(expect.arrayContaining([expect.stringContaining('แก่ กมล วิชาการ'), expect.stringContaining('ถอนสิทธิ์ ผู้ดูแลข้อมูลบุคลากร ของ ปรียา บุคคล')]))
     expect((await call(hr, 'GET', '/hr/audit')).statusCode).toBe(403)
     expect((await ok<HrMe>(hr, 'GET', '/hr/me')).grants).toEqual([])
     // A staff member without a grant cannot hand one out.
@@ -276,6 +286,15 @@ describe('staff directory (phase 1)', () => {
     expect(dry.rows.find((r) => r.line === 5)!.errors).toEqual([{ code: 'unknown_supervisor', value: '009999' }])
     expect(dry.rows.find((r) => r.line === 3)!.errors.map((e) => e.code)).toContain('duplicate')
     expect(dry.rows.find((r) => r.line === 4)!.changes).toEqual([{ field: 'position', before: 'นักวิชาการคอมพิวเตอร์', after: 'นักวิชาการคอมพิวเตอร์ชำนาญการ' }])
+    // The dry run showed dev's current position: that read is audited (L2).
+    expect((await ok<MyHrAuditEntry[]>(dev, 'GET', '/hr/me/audit')).some((l) => l.action === 'view_list' && l.actorName === 'ปรียา บุคคล')).toBe(true)
+    // Line checks in the dry run (L7): sup → dev while dev → sup; other already has a line from next week.
+    await ok(hr, 'POST', `/hr/staff/${ids.other}/supervisor`, { supervisorId: ids.hr, validFrom: addDays(today(), 7) })
+    const lines = await ok<StaffImportResult>(hr, 'POST', '/hr/import', {
+      csv: ['employee_id,supervisor_employee_id,supervisor_from', '000412,000587,', `000611,000412,${today()}`, '000233,000611,'].join('\n'),
+      dryRun: true,
+    })
+    expect(lines.rows.map((r) => r.errors.map((e) => e.code))).toEqual([['line_cycle'], ['line_overlap'], []])
     // Apply with errors: nothing written.
     const refused = await ok<StaffImportResult>(hr, 'POST', '/hr/import', { csv, dryRun: false })
     expect(refused.applied).toBe(false)
@@ -291,6 +310,11 @@ describe('staff directory (phase 1)', () => {
     // The same command again returns the first result and writes nothing; the same file again changes nothing.
     const again = await ok<StaffImportResult>(hr, 'POST', '/hr/import', { csv: fixed, dryRun: false, commandId })
     expect(again).toEqual(applied)
+    // The id is bound to who sent it and to the file (L3).
+    expect((await call(hr, 'POST', '/hr/import', { csv: `${fixed}
+`, dryRun: false, commandId })).json()).toMatchObject({ error: 'command_mismatch' })
+    await ok(hr, 'POST', '/hr/grants', { personId: sup.id, grant: 'hr_admin' }, 201)
+    expect((await call(sup, 'POST', '/hr/import', { csv: fixed, dryRun: false, commandId })).json()).toMatchObject({ error: 'command_mismatch' })
     expect((await ok<StaffImportResult>(hr, 'POST', '/hr/import', { csv: fixed, dryRun: true })).counts).toMatchObject({ create: 0, update: 0, unchanged: 3 })
     expect((await ok<HrMe>(newbie, 'GET', '/hr/me')).enrolled).toBe(true)
     // Bad files.
@@ -305,5 +329,118 @@ describe('staff directory (phase 1)', () => {
     expect((await call(hr, 'POST', '/hr/units', { code: 'DEV', nameTh: 'ซ้ำ' })).json()).toMatchObject({ reason: 'unit_code_taken' })
     expect(await ok<OrgUnit>(hr, 'PATCH', `/hr/units/${child.id}`, { activeTo: today() })).toMatchObject({ activeTo: today() })
     expect((await call(dev, 'GET', '/hr/units')).statusCode).toBe(403)
+  })
+  it('bootstrap: with no HR admin a Yoda admin names the first one, themselves included, and only an HR admin', async () => {
+    await ok(boss, 'PUT', '/admin/staff-module', { enabled: true })
+    expect((await call(boss, 'POST', '/hr/grants', { personId: dev.id, grant: 'hr_viewer' })).json()).toMatchObject({ error: 'bootstrap_hr_admin_only' })
+    expect((await call(boss, 'GET', '/hr/grants')).statusCode).toBe(403)
+    await ok(boss, 'POST', '/hr/grants', { personId: boss.id, grant: 'hr_admin' }, 201)
+    // Now an HR admin: grants others, never themselves.
+    expect((await call(boss, 'POST', '/hr/grants', { personId: boss.id, grant: 'hr_viewer' })).json()).toMatchObject({ error: 'self_grant' })
+    await ok(boss, 'POST', '/hr/grants', { personId: hr.id, grant: 'hr_admin' }, 201)
+    const [first] = await (await testDb()).select().from(hrAudit).where(eq(hrAudit.action, 'grant'))
+    expect(first!.after).toMatchObject({ grant: 'hr_admin', bootstrap: true })
+    // Another Yoda admin cannot step in any more.
+    const boss2 = await login(app, 'boss2')
+    await (await testDb()).update(people).set({ isAdmin: true }).where(eq(people.id, boss2.id))
+    expect((await call(boss2, 'POST', '/hr/grants', { personId: boss2.id, grant: 'hr_admin' })).statusCode).toBe(403)
+  })
+
+  it('claim links are marked and told to the HR admins; a record that leads people waits for an HR admin', async () => {
+    await setUp()
+    await ok(hr, 'POST', '/hr/staff', { employeeId: '000701', name: 'ปกรณ์ เครือข่าย' }, 201)
+    const lead = await ok<StaffDetail>(hr, 'POST', '/hr/staff', { employeeId: '000800', name: 'หัวหน้าใหม่' }, 201)
+    await ok(hr, 'POST', `/hr/staff/${ids.other}/supervisor`, { supervisorId: lead.id, validFrom: addDays(today(), -1) })
+    const signIn = async (sub: string, employeeId: string): Promise<Who> => {
+      const token = await signToken({ sub, preferred_username: sub, name: sub, groups: ['/it-dev'], employee_id: employeeId })
+      return { token, id: (await app.inject({ url: '/me', headers: { authorization: `Bearer ${token}` } })).json().id }
+    }
+    const pakorn = await signIn('pakorn', '000701')
+    expect((await ok<HrMe>(pakorn, 'GET', '/hr/me')).profile).toMatchObject({ employeeId: '000701', linkSource: 'claim', pendingLink: null })
+    // The claim on a record with a direct report links nothing yet.
+    const claimer = await signIn('claimer', '000800')
+    expect((await ok<HrMe>(claimer, 'GET', '/hr/me')).enrolled).toBe(false)
+    const held = await ok<StaffDetail>(hr, 'GET', `/hr/staff/${lead.id}`)
+    expect(held).toMatchObject({ personId: null, pendingLink: { personId: claimer.id, username: 'claimer' } })
+    expect((await call(claimer, 'GET', `/hr/staff/${ids.other}`)).statusCode).toBe(404)
+    const titles = (await (await testDb()).select().from(notifications).where(eq(notifications.personId, hr.id))).map((n) => n.title)
+    expect(titles).toEqual(expect.arrayContaining([expect.stringContaining('ผูกบัญชีจากรหัสพนักงาน: pakorn'), expect.stringContaining('รอยืนยันการผูกบัญชี: claimer')]))
+    // A viewer cannot decide; an HR admin approves (a stale version is refused).
+    expect((await call(viewer, 'POST', `/hr/staff/${lead.id}/pending-link`, { approve: true, version: held.version })).statusCode).toBe(403)
+    expect((await call(hr, 'POST', `/hr/staff/${lead.id}/pending-link`, { approve: true, version: held.version - 1 })).json()).toMatchObject({ error: 'version_conflict' })
+    expect(await ok<StaffDetail>(hr, 'POST', `/hr/staff/${lead.id}/pending-link`, { approve: true, version: held.version, reason: 'ตรวจแล้ว' })).toMatchObject({ personId: claimer.id, linkSource: 'hr', pendingLink: null })
+    expect((await ok<TeamMember[]>(claimer, 'GET', '/hr/team')).map((m) => m.employeeId)).toEqual(['000611'])
+    // Rejecting: the claim is dropped, and the same sign-in does not hold it again until the record is free of reports.
+    const lead2 = await ok<StaffDetail>(hr, 'POST', '/hr/staff', { employeeId: '000801', name: 'หัวหน้าสอง' }, 201)
+    await ok(hr, 'POST', `/hr/staff/${ids.dev}/supervisor`, { supervisorId: lead2.id, validFrom: today() })
+    const c2 = await signIn('c2', '000801')
+    await ok(c2, 'GET', '/hr/me')
+    const h2 = await ok<StaffDetail>(hr, 'GET', `/hr/staff/${lead2.id}`)
+    expect(await ok<StaffDetail>(hr, 'POST', `/hr/staff/${lead2.id}/pending-link`, { approve: false, version: h2.version })).toMatchObject({ personId: null, pendingLink: null })
+    expect((await call(hr, 'POST', `/hr/staff/${lead2.id}/pending-link`, { approve: true, version: h2.version + 1 })).json()).toMatchObject({ reason: 'no_pending_link' })
+    const actions = (await ok<HrAuditEntry[]>(hr, 'GET', `/hr/audit?staffId=${lead2.id}`)).map((e) => e.action)
+    expect(actions).toEqual(expect.arrayContaining(['link_hold', 'link_reject']))
+  })
+
+  it('hr_audit is append-only: UPDATE, DELETE and TRUNCATE are refused; an account that goes keeps its rows', async () => {
+    await setUp()
+    const db = await testDb()
+    await expect(db.update(hrAudit).set({ reason: 'x' })).rejects.toThrow()
+    await expect(db.delete(hrAudit)).rejects.toThrow()
+    await expect(db.execute(sql`truncate hr_audit`)).rejects.toThrow()
+    const n = (await db.select().from(hrAudit)).length
+    // The foreign keys' own set null still works.
+    await db.delete(hrGrants).where(eq(hrGrants.personId, viewer.id))
+    await db.update(staffProfiles).set({ personId: null }).where(eq(staffProfiles.personId, viewer.id))
+    await db.delete(people).where(eq(people.id, viewer.id))
+    const rows = await db.select().from(hrAudit)
+    expect(rows.length).toBe(n)
+    expect(rows.some((r) => r.subjectName === 'ธนา บริการ' && r.subjectPersonId === null)).toBe(true)
+  })
+
+  it('a person sees the audit of their record from their link on, not what happened to it before', async () => {
+    await setUp()
+    const rec = await ok<StaffDetail>(hr, 'POST', '/hr/staff', { employeeId: '000900', name: 'ยังไม่ผูก' }, 201)
+    await ok(viewer, 'GET', `/hr/staff/${rec.id}`)
+    await ok(hr, 'PATCH', `/hr/staff/${rec.id}`, { version: rec.version, personId: newbie.id })
+    const log = await ok<MyHrAuditEntry[]>(newbie, 'GET', '/hr/me/audit')
+    expect(log.map((l) => l.action)).toContain('link')
+    expect(log.some((l) => l.action === 'view' || l.action === 'create')).toBe(false)
+    const data = (await call(newbie, 'GET', '/hr/me/export')).json() as { auditOfMyData: { action: string }[] }
+    expect(data.auditOfMyData.some((l) => l.action === 'view' || l.action === 'create')).toBe(false)
+    await ok(viewer, 'GET', `/hr/staff/${rec.id}`)
+    expect((await ok<MyHrAuditEntry[]>(newbie, 'GET', '/hr/me/audit')).filter((l) => l.action === 'view')).toHaveLength(1)
+  })
+
+  it('leaving revokes the HR grants (audited as revokes, told to the HR admins)', async () => {
+    await setUp()
+    const v = await ok<StaffDetail>(hr, 'GET', `/hr/staff/${ids.viewer}`)
+    await ok(hr, 'PATCH', `/hr/staff/${ids.viewer}`, { version: v.version, employment: 'left', leftOn: today(), reason: 'ลาออก' })
+    expect((await ok<HrMe>(viewer, 'GET', '/hr/me')).grants).toEqual([])
+    expect((await call(viewer, 'GET', '/hr/staff')).statusCode).toBe(403)
+    const [revoke] = await (await testDb()).select().from(hrAudit).where(and(eq(hrAudit.action, 'revoke'), eq(hrAudit.subjectPersonId, viewer.id)))
+    expect(revoke).toMatchObject({ before: { grant: 'hr_viewer' }, after: { cause: 'left' } })
+    expect(revoke!.reason).toContain('left on')
+    const titles = (await (await testDb()).select().from(notifications).where(eq(notifications.personId, hr.id))).map((n) => n.title)
+    expect(titles).toContain('ถอนสิทธิ์ HR ของ ธนา บริการ (พ้นสภาพ)')
+  })
+
+  it('list reads are one audit row naming every record; reads of the audit and the grants are audited too', async () => {
+    await setUp()
+    const db = await testDb()
+    const count = async () => (await db.select().from(hrAudit)).length
+    const n0 = await count()
+    await ok(viewer, 'GET', '/hr/staff')
+    expect(await count()).toBe(n0 + 1)
+    const [list] = await db.select().from(hrAudit).where(eq(hrAudit.action, 'view_list'))
+    expect(list!.subjectStaffIds.sort()).toEqual([ids.hr, ids.sup, ids.dev, ids.other].sort())
+    expect(list!.subjectPersonIds).not.toContain(viewer.id)
+    await ok(hr, 'GET', '/hr/audit')
+    await ok(hr, 'GET', '/hr/grants')
+    const kinds = (await db.select().from(hrAudit).where(eq(hrAudit.action, 'view_list'))).map((r) => r.objectKind)
+    expect(kinds).toEqual(expect.arrayContaining(['staff', 'audit', 'grants']))
+    const entry = (await ok<HrAuditEntry[]>(hr, 'GET', '/hr/audit')).find((e) => e.action === 'view_list' && e.objectKind === 'staff')!
+    expect(entry.subjectCount).toBe(4)
+    expect((await ok<MyHrAuditEntry[]>(viewer, 'GET', '/hr/me/audit')).some((l) => l.action === 'view_list')).toBe(true)
   })
 })

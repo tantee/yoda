@@ -174,6 +174,7 @@ import {
   PersonalScope,
   Employment,
   StaffSource,
+  StaffLinkSource,
   HrGrantKind,
   HrAuditAction,
 } from '@yoda/shared'
@@ -3963,6 +3964,13 @@ export const staffProfiles = pgTable(
     leftOn: date('left_on', { mode: 'string' }),
     source: text('source').notNull().default('manual'),
     sourceRef: text('source_ref'),
+    /** How `person_id` got set (claim, hr, import) and when: the person's own audit starts there (L4). */
+    linkSource: text('link_source'),
+    linkedAt: timestamp('linked_at', { withTimezone: true }),
+    /** A claim link held for an HR admin (the record leads people at the time of the claim). */
+    pendingPersonId: uuid('pending_person_id')
+      .unique()
+      .references(() => people.id, { onDelete: 'set null' }),
     version: integer('version').notNull().default(1),
     createdBy: uuid('created_by').references(() => people.id, { onDelete: 'set null' }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -3972,6 +3980,7 @@ export const staffProfiles = pgTable(
     check('staff_profiles_employment_check', sql`${t.employment} in (${list(Employment.options)})`),
     check('staff_profiles_source_check', sql`${t.source} in (${list(StaffSource.options)})`),
     check('staff_profiles_left_check', sql`(${t.employment} = 'left') or ${t.leftOn} is null`),
+    check('staff_profiles_link_source_check', sql`${t.linkSource} is null or ${t.linkSource} in (${list(StaffLinkSource.options)})`),
   ],
 )
 
@@ -4030,7 +4039,8 @@ export const hrGrants = pgTable(
 /**
  * HR audit (§6.1, §7.2): every write, and every read of another person's HR data by an HR admin or HR viewer (and
  * every export). The subject sees their own rows. Kept when the subject's record or account goes (`set null`, with
- * the subject's name kept in `subject_name`).
+ * the subject's name kept in `subject_name`). Append-only: a trigger (the staff directory migration) refuses UPDATE, DELETE and
+ * TRUNCATE, except the foreign keys' own `set null`.
  */
 export const hrAudit = pgTable(
   'hr_audit',
@@ -4040,6 +4050,9 @@ export const hrAudit = pgTable(
     subjectStaffId: uuid('subject_staff_id').references(() => staffProfiles.id, { onDelete: 'set null' }),
     subjectPersonId: uuid('subject_person_id').references(() => people.id, { onDelete: 'set null' }),
     subjectName: text('subject_name'),
+    /** A list read or export: every record it showed, in one row (L6). */
+    subjectStaffIds: uuid('subject_staff_ids').array().notNull().default(sql`'{}'::uuid[]`),
+    subjectPersonIds: uuid('subject_person_ids').array().notNull().default(sql`'{}'::uuid[]`),
     action: text('action').notNull(),
     objectKind: text('object_kind').notNull(),
     objectId: uuid('object_id'),
@@ -4054,5 +4067,7 @@ export const hrAudit = pgTable(
     index('hr_audit_subject_staff_idx').on(t.subjectStaffId, t.createdAt),
     index('hr_audit_subject_person_idx').on(t.subjectPersonId, t.createdAt),
     index('hr_audit_created_idx').on(t.createdAt),
+    index('hr_audit_subject_staff_ids_idx').using('gin', t.subjectStaffIds),
+    index('hr_audit_subject_person_ids_idx').using('gin', t.subjectPersonIds),
   ],
 )

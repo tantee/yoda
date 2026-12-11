@@ -45,6 +45,8 @@ export const HrAuditAction = z.enum([
   'line_add',
   'line_end',
   'line_revoke',
+  'link_hold',
+  'link_reject',
   'grant',
   'revoke',
   'unit_create',
@@ -124,6 +126,17 @@ export const HrGrant = z.object({
 })
 export type HrGrant = z.infer<typeof HrGrant>
 
+/**
+ * How the linked account got linked (M2): `claim` by the directory's `employee_id` claim at sign-in (shown in the
+ * directory, HR admins are told), `hr` by an HR admin (or approved by one), `import` by a CSV username.
+ */
+export const StaffLinkSource = z.enum(['claim', 'hr', 'import'])
+export type StaffLinkSource = z.infer<typeof StaffLinkSource>
+
+/** An account that signed in with this record's employee ID while the record leads people: waits for an HR admin. */
+export const PendingLink = z.object({ personId: uuid, name: z.string(), username: z.string() })
+export type PendingLink = z.infer<typeof PendingLink>
+
 /** One staff record as an HR reader (or the person, or their supervisor) sees it. */
 export const StaffProfile = z.object({
   id: uuid,
@@ -138,6 +151,10 @@ export const StaffProfile = z.object({
   employment: Employment,
   leftOn: IsoDate.nullable(),
   source: StaffSource,
+  /** How the linked account got linked (null: unlinked). */
+  linkSource: StaffLinkSource.nullable(),
+  /** A claim link held for an HR admin's approval (the record has direct reports), else null. */
+  pendingLink: PendingLink.nullable(),
   /** The current direct supervisor (today's line), if any. */
   supervisor: StaffRef.nullable(),
   supervisorSince: IsoDate.nullable(),
@@ -188,6 +205,10 @@ export type SupervisorChange = z.infer<typeof SupervisorChange>
 
 export const LineRevoke = z.object({ reason: z.string().trim().min(1).max(500) })
 
+/** An HR admin's answer to a held claim link: approve links the account, reject drops the claim. */
+export const PendingLinkDecision = z.object({ approve: z.boolean(), version: z.number().int(), reason: Reason.default('') })
+export type PendingLinkDecision = z.infer<typeof PendingLinkDecision>
+
 export const GrantInput = z.object({ personId: uuid, grant: HrGrantable, reason: Reason.default('') })
 export type GrantInput = z.infer<typeof GrantInput>
 
@@ -199,6 +220,8 @@ export const HrAuditEntry = z.object({
   id: uuid,
   actorName: z.string().nullable(),
   subjectName: z.string().nullable(),
+  /** A list read or export names its records in one row: how many. */
+  subjectCount: z.number().int(),
   action: HrAuditAction,
   objectKind: z.string(),
   reason: z.string(),
@@ -246,6 +269,17 @@ export type TeamMember = z.infer<typeof TeamMember>
 
 export const StaffModule = z.object({ enabled: z.boolean() })
 export type StaffModule = z.infer<typeof StaffModule>
+
+/**
+ * GET /admin/staff-module (Yoda admins): the switch, and what the grants bootstrap needs (D4). While no HR admin is
+ * active a Yoda admin may name the first one (themselves included); after that only HR admins grant.
+ */
+export const StaffModuleState = StaffModule.extend({
+  hrAdminExists: z.boolean(),
+  /** Realm problems the built-in Keycloak's last sync saw (`unmanaged_attributes_editable`, …). */
+  keycloakWarnings: z.array(z.string()),
+})
+export type StaffModuleState = z.infer<typeof StaffModuleState>
 
 /** The CSV columns, in order (import and export use the same file). */
 export const STAFF_CSV_COLUMNS = [

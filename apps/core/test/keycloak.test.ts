@@ -164,6 +164,21 @@ describe('KeycloakAdmin.reconcile', () => {
     })
   })
 
+  it('keeps employee_id admin-edit only (the claim links staff records) and warns when users may edit undeclared attributes', async () => {
+    await admin.reconcile({ publicUrl: 'https://portal.example.org', staffGroup: '/yoda-staff' })
+    // An owner (or an external realm) lets users edit it: the next reconcile takes that back.
+    kc.state.profile.attributes.find((a) => a.name === 'employee_id')!.permissions = { view: ['admin', 'user'], edit: ['admin', 'user'] }
+    kc.state.profile.unmanagedAttributePolicy = 'ENABLED'
+    const r = await admin.reconcile({ publicUrl: 'https://portal.example.org', staffGroup: '/yoda-staff' })
+    expect(r.changed).toEqual(['userProfile:employee_id'])
+    expect(r.warnings).toEqual(['unmanaged_attributes_editable'])
+    expect(kc.state.profile.attributes.find((a) => a.name === 'employee_id')!.permissions).toEqual({ view: ['admin', 'user'], edit: ['admin'] })
+    // The owner's unmanaged-attribute choice is theirs: kept, and warned about only.
+    expect(kc.state.profile.unmanagedAttributePolicy).toBe('ENABLED')
+    kc.state.profile.unmanagedAttributePolicy = 'ADMIN_EDIT'
+    expect(await admin.reconcile({ publicUrl: 'https://portal.example.org', staffGroup: '/yoda-staff' })).toEqual({ changed: [], warnings: [] })
+  })
+
   it('follows a new public URL: frontend URL, redirect URIs, web origin; a token from before is renewed once', async () => {
     await admin.reconcile({ publicUrl: 'https://portal.example.org', staffGroup: '/yoda-staff' })
     kc.expireTokens()

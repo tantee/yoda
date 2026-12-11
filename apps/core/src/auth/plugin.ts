@@ -64,6 +64,9 @@ export class HttpError extends Error {
         | 'import_not_found'
         | 'view_mismatch'
         | 'result_too_long'
+        | 'self_grant'
+        | 'bootstrap_hr_admin_only'
+        | 'command_mismatch'
       /** The alias an `alias_taken` error is about. */
       alias?: string
       /** Machine-readable detail for some errors (runner claims: why `invalid_state`; a setting's lock reason). */

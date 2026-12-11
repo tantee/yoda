@@ -1,13 +1,15 @@
 <script setup lang="ts">
-import { HR_GRANTABLE, type HrGrant, type HrGrantable, type Person, type StaffModule, type StaffProfile } from '@yoda/shared'
+import { HR_GRANTABLE, type HrGrant, type HrGrantable, type Person, type StaffModuleState, type StaffProfile } from '@yoda/shared'
 import { hrErrorKey } from '~/utils/staff'
 
 /**
- * สิทธิ์ HR (D4): who may read (hr_viewer) or manage (hr_admin) the directory. A Yoda administrator hands them out
- * and switches the module on or off, but sees no HR data by being administrator. HR admins hand them out too.
- * The last HR admin cannot be taken away. Every change is in the access history.
+ * สิทธิ์ HR (D4): who may read (hr_viewer) or manage (hr_admin) the directory. HR admins hand them out and take them
+ * back, never to themselves. A Yoda administrator switches the module and sees no HR data by being administrator:
+ * while no HR admin exists they may name the first one (themselves included), after that nothing (the server
+ * decides; this only shows what it allows). The last HR admin cannot be taken away. Every change is in the access
+ * history and told to the HR admins.
  */
-const props = defineProps<{ yodaAdmin: boolean; hrAdmin: boolean }>()
+const props = defineProps<{ yodaAdmin: boolean; hrAdmin: boolean; hrReader: boolean; meId: string }>()
 const emit = defineEmits<{ changed: [] }>()
 const { t } = useI18n()
 const api = useApi()
@@ -15,29 +17,35 @@ const { dateTime } = useDateFormat()
 
 const grants = ref<HrGrant[]>([])
 const candidates = ref<{ value: string; title: string }[]>([])
-const moduleOn = ref<boolean | null>(null)
+const state = ref<StaffModuleState | null>(null)
+const moduleOn = computed(() => state.value?.enabled ?? null)
 const loaded = ref(false)
 const loadFailure = ref<unknown>(null)
+/** A Yoda administrator naming the first HR admin (no HR admin exists yet). */
+const bootstrap = computed(() => props.yodaAdmin && !props.hrAdmin && state.value?.hrAdminExists === false)
 
 async function load() {
   loadFailure.value = null
   try {
-    grants.value = await api<HrGrant[]>('/hr/grants')
-    if (props.yodaAdmin) {
-      moduleOn.value = (await api<StaffModule>('/admin/staff-module')).enabled
+    if (props.yodaAdmin) state.value = await api<StaffModuleState>('/admin/staff-module')
+    // The grant list is HR data: HR readers only (its read is in the access history).
+    grants.value = props.hrReader ? await api<HrGrant[]>('/hr/grants') : []
+    if (props.hrAdmin) {
+      const list = await api<StaffProfile[]>('/hr/staff')
+      candidates.value = list.filter(p => p.personId && p.personId !== props.meId && p.employment === 'active').map(p => ({ value: p.personId!, title: `${p.name} · ${p.employeeId}` }))
+    } else if (bootstrap.value) {
       // Staff accounts: a Yoda administrator reads the account list, not the HR directory.
       const people = await api<Person[]>('/people')
       candidates.value = people.filter(p => p.isStaff).map(p => ({ value: p.id, title: `${p.displayName} · ${p.username}` }))
-    } else {
-      const list = await api<StaffProfile[]>('/hr/staff')
-      candidates.value = list.filter(p => p.personId && p.employment === 'active').map(p => ({ value: p.personId!, title: `${p.name} · ${p.employeeId}` }))
-    }
+    } else candidates.value = []
     loaded.value = true
   } catch (e) {
     loadFailure.value = e
   }
 }
 onMounted(load)
+// Naming yourself the first HR admin changes what this card shows.
+watch(() => [props.hrAdmin, props.hrReader], () => { void load() })
 
 const busy = ref(false)
 const error = ref('')
@@ -62,9 +70,9 @@ const toggleModule = () => run(async () => {
 })
 
 const draft = reactive({ personId: null as string | null, grant: 'hr_viewer' as HrGrantable, reason: '' })
-const grantItems = computed(() => HR_GRANTABLE.map(g => ({ value: g, title: t(`staff.grant.${g}`) })))
+const grantItems = computed(() => (bootstrap.value ? (['hr_admin'] as const) : HR_GRANTABLE).map(g => ({ value: g, title: t(`staff.grant.${g}`) })))
 const add = () => run(async () => {
-  await api('/hr/grants', { method: 'POST', body: { personId: draft.personId, grant: draft.grant, reason: draft.reason.trim() } })
+  await api('/hr/grants', { method: 'POST', body: { personId: draft.personId, grant: bootstrap.value ? 'hr_admin' : draft.grant, reason: draft.reason.trim() } })
   draft.personId = null
   draft.reason = ''
 })
@@ -73,7 +81,7 @@ const revoke = () => run(async () => {
   await api(`/hr/grants/${revoking.value!.id}`, { method: 'DELETE' })
   revoking.value = null
 })
-const canGrant = computed(() => props.yodaAdmin || props.hrAdmin)
+const canGrant = computed(() => props.hrAdmin || bootstrap.value)
 </script>
 
 <template>
@@ -86,7 +94,12 @@ const canGrant = computed(() => props.yodaAdmin || props.hrAdmin)
       </div>
       <v-btn :color="moduleOn ? undefined : 'primary'" :variant="moduleOn ? 'outlined' : 'flat'" data-testid="staff-module-toggle" @click="switchOpen = true">{{ t(moduleOn ? 'staff.module.turnOff' : 'staff.module.turnOn') }}</v-btn>
     </v-card>
-    <v-alert v-if="yodaAdmin && !hrAdmin" type="info" variant="tonal" density="compact" class="mb-4" data-testid="staff-admin-note">{{ t('staff.grants.adminNote') }}</v-alert>
+    <v-alert v-if="state?.keycloakWarnings.includes('unmanaged_attributes_editable')" type="warning" variant="tonal" density="compact" class="mb-4" data-testid="staff-keycloak-warning">{{ t('staff.grants.keycloakWarn') }}</v-alert>
+    <v-alert v-if="bootstrap" type="info" variant="tonal" class="mb-4" data-testid="staff-bootstrap">
+      <div class="font-weight-medium">{{ t('staff.grants.bootstrapTitle') }}</div>
+      <div class="text-body-2">{{ t('staff.grants.bootstrapText') }}</div>
+    </v-alert>
+    <v-alert v-else-if="yodaAdmin && !hrAdmin" type="info" variant="tonal" density="compact" class="mb-4" data-testid="staff-admin-note">{{ t('staff.grants.adminNote') }} {{ t('staff.grants.managedByHr') }}</v-alert>
     <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mb-3" data-testid="action-error">{{ error }}</v-alert>
 
     <ErrorState v-if="loadFailure" :error="loadFailure" @retry="load" />
@@ -99,22 +112,24 @@ const canGrant = computed(() => props.yodaAdmin || props.hrAdmin)
           <v-text-field v-model="draft.reason" :label="t('staff.edit.reason')" hide-details data-testid="grant-reason" />
           <v-btn color="primary" variant="flat" :loading="busy" :disabled="!draft.personId" data-testid="grant-save" @click="add">{{ t('staff.grants.add') }}</v-btn>
         </div>
-        <p class="text-caption text-medium-emphasis mt-2 mb-0">{{ t('staff.grants.hint') }}</p>
+        <p class="text-caption text-medium-emphasis mt-2 mb-0">{{ t('staff.grants.hint') }}<template v-if="hrAdmin"> · {{ t('staff.grants.notSelf') }}</template></p>
       </v-card>
-      <EmptyState v-if="!grants.length" icon="mdi-shield-account-outline" :title="t('staff.grants.empty')" :text="t('staff.grants.emptyText')" data-testid="grants-empty" />
-      <v-card v-else data-testid="grants-list">
-        <v-table>
-          <thead><tr><th>{{ t('staff.field.name') }}</th><th>{{ t('staff.grants.grant') }}</th><th>{{ t('staff.grants.by') }}</th><th><span class="d-sr-only">{{ t('people.actions') }}</span></th></tr></thead>
-          <tbody>
-            <tr v-for="g in grants" :key="g.id" data-testid="grant-row">
-              <td class="font-weight-medium">{{ g.personName }}</td>
-              <td><v-chip size="x-small" variant="tonal" color="secondary">{{ t(`staff.grant.${g.grant}`) }}</v-chip></td>
-              <td class="text-caption">{{ g.grantedBy ?? '–' }} · {{ dateTime(g.grantedAt) }}</td>
-              <td class="text-right"><v-btn v-if="canGrant" size="small" variant="text" color="error" :aria-label="t('staff.grants.revokeNamed', { name: g.personName })" data-testid="grant-revoke" @click="revoking = g">{{ t('staff.grants.revoke') }}</v-btn></td>
-            </tr>
-          </tbody>
-        </v-table>
-      </v-card>
+      <template v-if="hrReader">
+        <EmptyState v-if="!grants.length" icon="mdi-shield-account-outline" :title="t('staff.grants.empty')" :text="t('staff.grants.emptyText')" data-testid="grants-empty" />
+        <v-card v-else data-testid="grants-list">
+          <v-table>
+            <thead><tr><th>{{ t('staff.field.name') }}</th><th>{{ t('staff.grants.grant') }}</th><th>{{ t('staff.grants.by') }}</th><th><span class="d-sr-only">{{ t('people.actions') }}</span></th></tr></thead>
+            <tbody>
+              <tr v-for="g in grants" :key="g.id" data-testid="grant-row">
+                <td class="font-weight-medium">{{ g.personName }}</td>
+                <td><v-chip size="x-small" variant="tonal" color="secondary">{{ t(`staff.grant.${g.grant}`) }}</v-chip></td>
+                <td class="text-caption">{{ g.grantedBy ?? '–' }} · {{ dateTime(g.grantedAt) }}</td>
+                <td class="text-right"><v-btn v-if="hrAdmin" size="small" variant="text" color="error" :aria-label="t('staff.grants.revokeNamed', { name: g.personName })" data-testid="grant-revoke" @click="revoking = g">{{ t('staff.grants.revoke') }}</v-btn></td>
+              </tr>
+            </tbody>
+          </v-table>
+        </v-card>
+      </template>
     </template>
 
     <ConfirmDialog

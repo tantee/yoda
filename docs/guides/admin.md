@@ -981,15 +981,20 @@ administrator (decision D4 of the [proposal](../design/staff-management-proposal
 
 **As a Yoda administrator** you open **System → People → HR roles** (สิทธิ์ HR):
 
-1. **Grant a directory admin** (ผู้ดูแลทะเบียน, `hr_admin`): pick a staff member, the role, and a reason. Grant a
-   second one if you can; the last directory admin cannot be removed.
+1. **Name the first directory admin** (ผู้ดูแลทะเบียน, `hr_admin`): pick a staff member and a reason. You can do
+   this only while nobody holds the role. In a small team you may pick yourself. From then on, only directory admins
+   grant and revoke HR roles, nobody grants a role to themselves, and every grant and revoke is recorded and sent as
+   a notification to the directory admins. Ask them for a second directory admin; the last one cannot be removed.
 2. **Switch the staff directory on** (เปิดใช้ทะเบียนบุคลากร). Every staff member then sees **บุคลากร → ข้อมูลของฉัน**
    (my record) in the menu, and supervisors also **ทีมของฉัน** (my team). Switching it off hides the menu and pages
    from everyone and keeps the data.
-   ![HR roles: the module switch and who holds a role, as a Yoda administrator sees it](../images/hr-roles.webp)
+   ![HR roles: the module switch and who holds a role, as a Yoda administrator who is also a directory admin sees it](../images/hr-roles.webp)
 
-3. The **Accounts** tab (บัญชีผู้ใช้, the list above) gains an **HR roles** column. You see the roles, never the
-   records. If you need to read the directory, grant yourself *directory reader*: it shows in the access history.
+3. As administrator you see no HR data, not even who holds an HR role. If you need to read the directory, ask a
+   directory admin for *directory reader*. The grant is recorded and the other directory admins are told. Then the
+   **Accounts** tab (บัญชีผู้ใช้, the list above) also shows an **HR roles** column.
+4. If a directory admin leaves, marking them *left* removes their HR roles. If no directory admin remains, you can name
+   the next one again (step 1).
 
 **As a directory admin** (who need not be a Yoda administrator) you open **บุคลากร → ทะเบียนบุคลากร**, which is the
 same page with these tabs:
@@ -1011,17 +1016,25 @@ same page with these tabs:
 - **รอลงทะเบียน** (awaiting enrolment): staff who signed in but have no record. **ลงทะเบียน** (enrol) creates their
   record linked to their account.
 - **หน่วยงาน** (units): codes, Thai and English names, parent unit; close a unit that is no longer used.
-- **สิทธิ์ HR** (HR roles) and **ประวัติการเข้าถึง** (access history): every change, and every time someone viewed or
-  exported another person's data.
+- **สิทธิ์ HR** (HR roles): grant and revoke roles for other staff (never for yourself). Every change is sent as a
+  notification to all directory admins. Marking someone *left* removes their roles.
+- **ประวัติการเข้าถึง** (access history): every change, and every time someone viewed or exported another person's
+  data. Opening the access history or the role list, and checking an import file, are recorded too. One list view
+  is one entry that names every record shown. Nobody can edit or delete the history, not even in the database.
 
 A *directory reader* (ผู้อ่านทะเบียน, `hr_viewer`) sees the directory, units and enrolment list, and exports; they
 change nothing. Opening the directory or a record is recorded in the access history of the people shown, and each
 person sees it on their own **ข้อมูลของฉัน** page.
 
 **Linking by employee ID.** If Keycloak gives each person an `employee_id` (from AD, or typed in Keycloak), a record
-with the same employee ID is linked to the person when they next sign in, and they no longer wait for enrolment. With
-the built-in Keycloak the mapping is ready; filling it from AD is one LDAP mapper ([operations guide, section
-4c](../operations.md#4c-built-in-keycloak)).
+with the same employee ID is linked to the person when they next sign in, and they no longer wait for enrolment.
+Such a link is marked **ผูกจากรหัสพนักงาน** (linked by employee ID) in the directory, and every directory admin
+gets a notification; unlink it if it is wrong. A record that has direct reports is **not** linked automatically:
+it shows **รอยืนยันการผูกบัญชี** (link awaiting approval), and a directory admin approves or rejects the link in the
+record. The link can only be trusted while people cannot edit their own `employee_id` in Keycloak. The built-in
+Keycloak keeps that attribute admin-only. If it lets users edit attributes the user profile does not declare, a
+warning appears on this page and in sign-in settings. Filling the attribute from AD takes one LDAP mapper
+([operations guide, section 4c](../operations.md#4c-built-in-keycloak)).
 
 ## The built-in Keycloak
 

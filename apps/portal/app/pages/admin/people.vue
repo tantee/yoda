@@ -45,10 +45,14 @@ const tab = computed<Tab>({
     void router.replace({ query: { ...route.query, tab: v === tabs.value[0] ? undefined : v, highlight: undefined } })
   },
 })
-// The HR roles column on the accounts tab: grants are readable by administrators even with the module off.
+// The HR roles column on the accounts tab: an administrator who is also an HR reader sees it (the grant list is HR
+// data, D4; each read is in the access history), nobody else.
 const hrGrants = ref<Map<string, HrGrantKind[]>>(new Map())
 async function loadGrants() {
-  if (!me.value?.isAdmin) return
+  if (!me.value?.isAdmin || !hrNav.value?.reader) {
+    hrGrants.value = new Map()
+    return
+  }
   try {
     const list = await api<HrGrant[]>('/hr/grants')
     const m = new Map<string, HrGrantKind[]>()
@@ -164,11 +168,12 @@ async function refresh() {
   }
 }
 
-onMounted(() => {
-  if (me.value) void ensureHr(me.value.id)
+onMounted(async () => {
+  const hr = me.value ? ensureHr(me.value.id) : Promise.resolve()
   if (!me.value?.isAdmin) return
   load()
   loadConsole()
+  await hr.catch(() => null)
   loadGrants()
 })
 </script>
@@ -215,7 +220,7 @@ onMounted(() => {
 
     <StaffDirectory v-if="tab === 'directory' || tab === 'unlinked'" :key="tab" :view="tab" :hr-admin="!!hrNav?.hrAdmin" />
     <StaffUnits v-else-if="tab === 'units'" :hr-admin="!!hrNav?.hrAdmin" />
-    <StaffGrants v-else-if="tab === 'grants'" :yoda-admin="!!me?.isAdmin" :hr-admin="!!hrNav?.hrAdmin" @changed="grantsChanged" />
+    <StaffGrants v-else-if="tab === 'grants'" :yoda-admin="!!me?.isAdmin" :hr-admin="!!hrNav?.hrAdmin" :hr-reader="!!hrNav?.reader" :me-id="me?.id ?? ''" @changed="grantsChanged" />
     <StaffAudit v-else-if="tab === 'audit'" />
     <template v-else>
     <v-alert v-if="consoleUnknown" type="info" variant="tonal" density="compact" class="mb-4" data-testid="people-kc-unknown">

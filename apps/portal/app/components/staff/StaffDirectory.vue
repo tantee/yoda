@@ -141,6 +141,8 @@ const unitLabel = (p: StaffProfile) => (p.unit ? (locale.value === 'en' && p.uni
                 <div class="text-caption text-medium-emphasis">
                   <template v-if="p.username">{{ p.username }}</template>
                   <span v-else class="text-warning">{{ t('staff.notLinked') }}</span>
+                  <v-chip v-if="p.linkSource === 'claim'" size="x-small" variant="tonal" color="info" class="ml-1" :title="t('staff.link.claimHint')" data-testid="staff-link-claim">{{ t('staff.link.claim') }}</v-chip>
+                  <v-chip v-if="p.pendingLink" size="x-small" variant="tonal" color="warning" class="ml-1" data-testid="staff-link-pending">{{ t('staff.link.pending') }}</v-chip>
                   <template v-if="p.employment === 'left'"> · {{ t('staff.employment.left') }} {{ date(p.leftOn) }}</template>
                 </div>
               </td>

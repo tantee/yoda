@@ -119,6 +119,14 @@ const unlink = () => run(async () => {
   emit('saved')
 })
 
+/** A claim link held because the record leads people (M2): an HR admin approves or rejects it. */
+const decidePending = (approve: boolean) => run(async () => {
+  const d = detail.value!
+  detail.value = await api<StaffDetail>(`/hr/staff/${d.id}/pending-link`, { method: 'POST', body: { approve, version: d.version, reason: draft.reason } })
+  reset(detail.value)
+  emit('saved')
+})
+
 const revoking = ref<ReportingLine | null>(null)
 const revokeReason = ref('')
 const revoke = () => run(async () => {
@@ -149,7 +157,16 @@ const employmentItems = computed(() => (['active', 'left'] as const).map(v => ({
         <template v-else>{{ t('staff.edit.unlinked') }}</template>
         <template v-if="detail.grants.length"> · {{ detail.grants.map(g => t(`staff.grant.${g}`)).join(', ') }}</template>
         <v-btn v-if="canEdit && detail.personId" size="x-small" variant="text" color="error" class="ml-1" :disabled="busy" data-testid="staff-unlink" @click="unlink">{{ t('staff.edit.unlink') }}</v-btn>
+        <template v-if="detail.linkSource === 'claim'"><br>{{ t('staff.link.claimHint') }}</template>
       </p>
+      <v-alert v-if="detail?.pendingLink" type="warning" variant="tonal" density="compact" class="mb-4" data-testid="staff-pending-link">
+        <div class="font-weight-medium">{{ t('staff.link.pending') }}</div>
+        <div class="text-body-2">{{ t('staff.link.pendingText', { name: detail.pendingLink.name, username: detail.pendingLink.username }) }}</div>
+        <div v-if="canEdit" class="d-flex ga-2 mt-2">
+          <v-btn size="small" color="primary" variant="flat" :disabled="busy" data-testid="staff-pending-approve" @click="decidePending(true)">{{ t('staff.link.approve') }}</v-btn>
+          <v-btn size="small" variant="text" :disabled="busy" data-testid="staff-pending-reject" @click="decidePending(false)">{{ t('staff.link.reject') }}</v-btn>
+        </div>
+      </v-alert>
       <div class="staff-form">
         <v-text-field v-model="draft.employeeId" :label="t('staff.field.employeeId')" :readonly="!canEdit" :autofocus="creating" :hint="t('staff.edit.employeeIdHint')" persistent-hint data-testid="staff-employee-id-input" />
         <v-text-field v-model="draft.name" :label="t('staff.field.name')" :readonly="!canEdit" :hint="detail?.personId ? t('staff.edit.nameHint') : undefined" :persistent-hint="!!detail?.personId" data-testid="staff-name-input" />

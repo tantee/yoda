@@ -260,9 +260,10 @@ export class KeycloakAdmin {
    * Applies the realm settings Yoda depends on (see the file comment); returns what it changed (names only).
    * `publicUrl` is the portal's origin (https://portal.example.org).
    */
-  async reconcile(input: { publicUrl: string; staffGroup: string; funMode?: boolean }): Promise<{ changed: string[] }> {
+  async reconcile(input: { publicUrl: string; staffGroup: string; funMode?: boolean }): Promise<{ changed: string[]; warnings: string[] }> {
     const publicUrl = new URL(input.publicUrl).origin
     const changed: string[] = []
+    const warnings: string[] = []
     const realm = await this.json<RealmRep>('GET', '')
     const attrs = realm.attributes ?? {}
     const frontendUrl = `${publicUrl}/auth`
@@ -385,14 +386,24 @@ export class KeycloakAdmin {
     }
 
     // Staff directory (D6): Keycloak 24+ keeps only user attributes its user profile declares, so `employee_id`
-    // (filled by an LDAP federation mapper, or typed by an admin) is declared once: admins edit, users only see it.
-    const profile = await this.json<{ attributes?: { name: string }[] }>('GET', '/users/profile')
-    if (!(profile.attributes ?? []).some((a) => a.name === 'employee_id')) {
+    // (filled by an LDAP federation mapper, or typed by an admin) is declared: admins edit, users only see it. The
+    // claim links a staff record at sign-in, so a user who could edit it could take someone else's record: an
+    // existing declaration is brought back to admin-only edit every time.
+    const profile = await this.json<{ attributes?: ({ name: string; permissions?: { view?: string[]; edit?: string[] } } & Record<string, unknown>)[]; unmanagedAttributePolicy?: string }>('GET', '/users/profile')
+    const declared = (profile.attributes ?? []).find((a) => a.name === 'employee_id')
+    if (!declared) {
       profile.attributes = [...(profile.attributes ?? []), EMPLOYEE_ID_ATTRIBUTE]
       await this.call('PUT', '/users/profile', profile)
       changed.push('userProfile:employee_id')
+    } else if (JSON.stringify(declared.permissions?.edit ?? []) !== JSON.stringify(['admin'])) {
+      declared.permissions = { view: declared.permissions?.view ?? ['admin', 'user'], edit: ['admin'] }
+      await this.call('PUT', '/users/profile', profile)
+      changed.push('userProfile:employee_id')
     }
-    return { changed }
+    // Attributes the profile does not declare: ENABLED lets users edit them in the account console (core leaves the
+    // owner's choice alone and warns on the sign-in settings and staff pages).
+    if (profile.unmanagedAttributePolicy === 'ENABLED') warnings.push('unmanaged_attributes_editable')
+    return { changed, warnings }
   }
 
   /**

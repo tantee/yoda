@@ -426,11 +426,15 @@ async function reset(): Promise<void> {
     process.exit(1)
   }
   if (!RESET) return
-  await db.execute(sql`truncate table
-    people, projects, agendas, runners, conversations, proposals, notifications, knowledge_entries, attachments,
-    ai_calls, discussions, channel_link_codes, channel_link_attempts, gitlab_deliveries, notification_prefs,
-    channel_links, events
-    restart identity cascade`)
+  // The cascade reaches hr_audit, which refuses TRUNCATE outside a maintenance transaction (append-only).
+  await db.transaction(async (tx) => {
+    await tx.execute(sql`select set_config('yoda.hr_audit_maintenance', 'on', true)`)
+    await tx.execute(sql`truncate table
+      people, projects, agendas, runners, conversations, proposals, notifications, knowledge_entries, attachments,
+      ai_calls, discussions, channel_link_codes, channel_link_attempts, gitlab_deliveries, notification_prefs,
+      channel_links, events
+      restart identity cascade`)
+  })
   // Single-row settings tables are emptied by the cascade (their updated_by references people).
   await db.insert(departmentSettings).values({ id: 1 }).onConflictDoNothing()
   await db.insert(runnerSettings).values({ id: 1 }).onConflictDoNothing()

@@ -55,7 +55,7 @@ function summary(e: HrAuditEntry): string {
             <td class="text-no-wrap">{{ dateTime(e.createdAt) }}</td>
             <td>{{ e.actorName ?? t('staff.audit.system') }}</td>
             <td>{{ t(auditActionKey(e.action)) }}</td>
-            <td>{{ e.subjectName ?? '–' }}</td>
+            <td>{{ e.subjectName ?? (e.subjectCount > 1 ? t('staff.audit.subjects', { n: e.subjectCount }) : '–') }}</td>
             <td class="text-caption">{{ [summary(e), e.reason].filter(Boolean).join(' · ') || '–' }}</td>
           </tr>
         </tbody>

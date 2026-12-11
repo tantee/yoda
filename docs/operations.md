@@ -98,8 +98,11 @@ Owner checklist (realm `yoda` here; an existing organisation realm works the sam
       Keycloak does for tokens issued to `yoda-portal`.
 - [ ] **Employee ID (optional, staff directory 1.73):** a **User Attribute** mapper with user attribute
       `employee_id`, token claim name `employee_id`, **Add to access token** on, and the attribute in the realm's
-      **User profile** (admins edit, users view). Fill it from your directory (an LDAP attribute mapper, section 4c)
-      or by hand. Yoda then links each person to their staff record on sign-in, by this ID only (section 8g).
+      **User profile**. **Hard requirement:** users may only view it and never edit it (edit: `admin` only), and
+      **Unmanaged attributes** is *Disabled* or administrators only, never *Enabled*. A user who can edit the claim
+      can link themselves to someone else's staff record. Fill it from your directory (a read-only LDAP attribute
+      mapper, section 4c) or by hand. Yoda then links each person to their staff record on sign-in, by this ID only
+      (section 8g).
 - [ ] **Staff group**, e.g. `/it-dev`, with every IT staff member in it. `STAFF_GROUP` is its full path.
       Everyone else who signs in is a requester. An admin can override staff status per person in
       Admin → People.
@@ -957,7 +960,10 @@ network). Email (password reset, verification) is in **Realm settings → Email*
 in the admin console.
 
 **Employee IDs from AD (staff directory, 1.73).** Yoda keeps the built-in realm's `employee_id` user-profile
-attribute and the `employee_id` token mapper in place by itself. To fill the attribute from AD, open the LDAP
+attribute and the `employee_id` token mapper in place by itself, and resets the attribute's permissions to
+admin-only edit on every sync. If the realm's **Unmanaged attributes** is *Enabled*, so users can edit attributes the
+profile does not declare, Yoda leaves the setting alone but shows a warning in **System settings → Sign-in** and on
+**People → HR roles**. To fill the attribute from AD, open the LDAP
 provider → **Mappers → Add mapper**: type **user-attribute-ldap-mapper**, user model attribute `employee_id`, LDAP
 attribute `employeeID` (or whichever attribute your directory keeps the ID in), **Read only** on, **Always read value
 from LDAP** on; save, then **Synchronize all users**. Everyone who signs in after that carries the ID, and a staff
@@ -2134,20 +2140,31 @@ The staff directory (บุคลากร, phase 1 of [the staff and competency
 **off by default**. Migration `0086_staff_directory` adds `org_units`, `staff_profiles`, `reporting_lines`,
 `hr_grants`, `hr_audit` and `staff_module` on the department settings; nothing changes until an admin switches it on.
 
-- **Switch it on** in **System → People → HR roles** ([admin guide](guides/admin.md#staff-directory-173)): grant at
-  least one *directory admin* (`hr_admin`) first. Yoda administrators grant and revoke HR roles and the switch but see
-  no HR data by being administrators; to see it they grant themselves a role, which the access history records.
+- **Switch it on** in **System → People → HR roles** ([admin guide](guides/admin.md#staff-directory-173)): name
+  the first *directory admin* (`hr_admin`). A Yoda administrator may grant only while no directory admin is active,
+  and then only that role, themselves included. After that, only directory admins grant and revoke HR roles, never
+  to themselves. Yoda administrators keep the switch and see no HR data, not even the role list. Every grant and
+  revoke is audited and sent as a notification to the active directory admins. Marking someone *left* revokes their
+  roles. If the last directory admin leaves, a Yoda administrator can name the next one.
 - **Linking accounts.** A staff record is linked to a Yoda account by an HR admin (enrolment from **Awaiting
-  enrolment**, or the `username` column of the CSV), or by the `employee_id` claim when the person signs in: the
-  claim must equal the record's employee ID, and the record must not be linked yet. Names and emails never link.
-  The built-in Keycloak has the claim mapper already (section 4c, "Employee IDs from AD"); with your own Keycloak add
-  it as in section 2.
+  enrolment**, or the `username` column of the CSV), or by the `employee_id` claim when the person signs in. For a
+  claim link, the claim must equal the record's employee ID and the record must not be linked yet. Names and emails
+  never link. Every claim link is audited, marked in the directory and sent to the directory admins as a
+  notification. A record that has direct reports is held until a directory admin approves the link. The claim is
+  only as trustworthy as the realm: users must never be able to edit `employee_id` (section 2). The built-in
+  Keycloak has the claim mapper already (section 4c, "Employee IDs from AD"); with your own Keycloak add it as in
+  section 2.
 - **CSV.** **Export CSV** writes UTF-8 with a BOM, cells that start with `=`, `+`, `-` or `@` get a leading `'`
-  (the import removes it again). The import checks the whole file first (dry run), writes all or nothing, and an
-  apply repeated with the same command id (a retry) writes once. At most 5,000 rows, 4 MB.
-- **Access history.** `hr_audit` keeps every write and every read of another person's HR data (list views,
-  record views, exports); a person's own reads are not recorded, a supervisor's views of their direct reports are
-  not recorded one by one (their exports are). Nothing in the portal edits or deletes it.
+  (the import removes it again). The import checks the whole file first (dry run), including the reporting-line
+  overlap and loop checks, and writes all or nothing. An apply repeated with the same command id writes once, but
+  only when the same person sends the same file (SHA-256); anything else under that id is refused. At most 5,000
+  rows, 4 MB.
+- **Access history.** `hr_audit` keeps every write and every read of another person's HR data: list views (one
+  row naming every record shown), record views, exports, the access history and role list themselves, and the
+  current values an import check shows. A person's own reads are not recorded. A supervisor's views of their direct
+  reports are not recorded one by one (their exports are). A person sees the rows about their account, and the rows
+  about their record from the time it was linked to them. A database trigger refuses `UPDATE`, `DELETE` and
+  `TRUNCATE` on the table, except the foreign keys' own *set null* when an account or record is deleted.
 - **Personal data.** HR data is in the database dumps (section 6): give the backups the same care as the
   database, and when the directory is in use, keep the number of people who can read the backup volume small.
   Timesheets are never read by this module.

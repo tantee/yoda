@@ -234,6 +234,12 @@ your own reverse proxy provides HTTPS. The name and certificate are changed on s
   group. Copy the redirect URIs and web origin shown into the Keycloak client, then **Test connection**: the wizard
   checks discovery, the keys and the client before it lets you on.
 
+  **Required if this Keycloak sends an `employee_id` claim** (the staff directory links records by it): in the
+  realm's **User profile**, the `employee_id` attribute must be **view only for users and never editable by them**
+  (edit: admin only). **Unmanaged attributes** must also be *Disabled* or administrators only, never *Enabled*.
+  Otherwise someone could type another person's employee ID and be linked to their staff record. Yoda cannot
+  check or enforce this on a Keycloak it does not run ([runbook, section 2](../operations.md#2-keycloak)).
+
   ![Connect Keycloak](../images/setup-signin.webp)
 
 - **Built-in Keycloak** (only on an install made with `--with-keycloak`; greyed out otherwise): keep the staff

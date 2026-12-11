@@ -7,9 +7,11 @@ import {
   MyHrAuditEntry,
   OrgUnitInput,
   OrgUnitPatch,
+  PendingLinkDecision,
   StaffImportRequest,
   StaffInput,
   StaffModule,
+  StaffModuleState,
   StaffPatch,
   SupervisorChange,
   type HrGrantKind,
@@ -23,21 +25,27 @@ import { forbidden, HttpError, invalidState, notFound, requireAdmin, requireStaf
 import { departmentSettings, hrAudit, hrGrants, orgUnits, people, reportingLines, staffProfiles } from '../db/schema.js'
 import { toCsv } from '../timesheet/export.js'
 import { exportCsv, importCsv } from '../staff/csv.js'
+import { runWork } from '../work/context.js'
 import {
   allProfiles,
   audit,
   auditFields,
+  auditOfPerson,
   auditReads,
   checkLinkable,
   detailOf,
-  endLinesOnLeaving,
+  GRANT_LABEL,
   hrAccess,
+  hrAdminExists,
   hrAdminNames,
   hrGate,
   leadsToday,
   linesOf,
   linkByClaim,
+  linkSet,
   lockDirectory,
+  notifyHrAdmins,
+  onLeaving,
   profileById,
   profilesOut,
   requireHrAdmin,
@@ -55,6 +63,8 @@ import {
 const IdParams = z.object({ id: z.string().uuid() })
 const AuditQuery = z.object({ staffId: z.string().uuid().optional(), limit: z.coerce.number().int().min(1).max(500).default(200) })
 const lastHrAdmin = () => new HttpError(409, { error: 'last_admin', reason: 'hr_admin' })
+const selfGrant = () => new HttpError(403, { error: 'self_grant' })
+const bootstrapOnly = () => new HttpError(403, { error: 'bootstrap_hr_admin_only' })
 
 /**
  * บุคลากรและสมรรถนะ, phase 1: the staff directory (docs/design/staff-management-proposal.md §7, §11). Every route
@@ -65,9 +75,14 @@ export function staffRoutes(app: FastifyInstance): void {
 
   // ---- the module switch (Yoda admins) ----
 
+  /** The switch, and only what the grants bootstrap needs: whether an HR admin exists (no names, D4). */
   app.get('/admin/staff-module', async (request) => {
     requireAdmin(request)
-    return StaffModule.parse({ enabled: await staffModuleOn(db()) })
+    return StaffModuleState.parse({
+      enabled: await staffModuleOn(db()),
+      hrAdminExists: await hrAdminExists(db()),
+      keycloakWarnings: app.deps.keycloak?.status().lastSync?.warnings ?? [],
+    })
   })
 
   app.put('/admin/staff-module', async (request) => {
@@ -86,7 +101,7 @@ export function staffRoutes(app: FastifyInstance): void {
   app.get('/hr/me', async (request) => {
     if (!request.me.isStaff) throw notFound()
     if (!(await staffModuleOn(db()))) return HrMe.parse({ module: false, enrolled: false, profile: null, grants: [], isSupervisor: false, hrAdmins: [] })
-    await linkByClaim(db(), request.me, request.employeeIdClaim)
+    await linkByClaim(app.deps, request.me, request.employeeIdClaim)
     const a = await hrAccess(db(), request.me)
     const [profile] = a.profile ? await profilesOut(db(), [a.profile]) : []
     const team = a.profile ? await teamOf(db(), a.profile.id) : []
@@ -111,10 +126,7 @@ export function staffRoutes(app: FastifyInstance): void {
       .from(hrAudit)
       .leftJoin(actor, eq(actor.id, hrAudit.actorId))
       .where(
-        and(
-          or(eq(hrAudit.subjectPersonId, request.me.id), a.profile ? eq(hrAudit.subjectStaffId, a.profile.id) : sql`false`),
-          or(isNull(hrAudit.actorId), ne(hrAudit.actorId, request.me.id)),
-        ),
+        and(auditOfPerson(request.me.id, a.profile), or(isNull(hrAudit.actorId), ne(hrAudit.actorId, request.me.id))),
       )
       .orderBy(desc(hrAudit.createdAt))
       .limit(200)
@@ -134,7 +146,7 @@ export function staffRoutes(app: FastifyInstance): void {
       .select({ action: hrAudit.action, actorName: actor.displayName, reason: hrAudit.reason, before: hrAudit.before, after: hrAudit.after, createdAt: hrAudit.createdAt })
       .from(hrAudit)
       .leftJoin(actor, eq(actor.id, hrAudit.actorId))
-      .where(or(eq(hrAudit.subjectPersonId, request.me.id), a.profile ? eq(hrAudit.subjectStaffId, a.profile.id) : sql`false`))
+      .where(auditOfPerson(request.me.id, a.profile))
       .orderBy(asc(hrAudit.createdAt))
     const body = {
       exportedAt: new Date().toISOString(),
@@ -159,10 +171,7 @@ export function staffRoutes(app: FastifyInstance): void {
   app.get('/hr/team/export', async (request, reply) => {
     const a = await hrGate(db(), request.me)
     const team = a.profile ? await teamMembers(db(), a.profile.id) : []
-    await audit(
-      db(),
-      team.map((m) => ({ actorId: request.me.id, action: 'export' as const, objectKind: 'team', objectId: m.staffId, subjectStaffId: m.staffId, subjectPersonId: m.personId, subjectName: m.name })),
-    )
+    await auditReads(db(), a, 'export', team.map((m) => ({ id: m.staffId, personId: m.personId, displayName: m.name })), 'team')
     reply.header('content-disposition', 'attachment; filename="my-team.csv"')
     reply.header('cache-control', 'no-store')
     return reply.type('text/csv; charset=utf-8').send(toCsv({ header: ['employee_id', 'display_name', 'position', 'unit', 'since'], rows: team.map((m) => [m.employeeId, m.name, m.position, m.unit, m.since]) }))
@@ -198,11 +207,14 @@ export function staffRoutes(app: FastifyInstance): void {
       await lockDirectory(tx)
       const [dup] = await tx.select({ id: staffProfiles.id }).from(staffProfiles).where(eq(staffProfiles.employeeId, input.employeeId))
       if (dup) throw invalidState('employee_id_taken')
-      if (input.personId) await checkLinkable(tx, input.personId, null)
+      if (input.personId) {
+        await checkLinkable(tx, input.personId, null)
+        await tx.update(staffProfiles).set({ pendingPersonId: null }).where(eq(staffProfiles.pendingPersonId, input.personId))
+      }
       await unitExists(tx, input.unitId)
       const [r] = await tx
         .insert(staffProfiles)
-        .values({ employeeId: input.employeeId, displayName: input.name, position: input.position, orgUnitId: input.unitId, personId: input.personId, source: 'manual', createdBy: request.me.id })
+        .values({ employeeId: input.employeeId, displayName: input.name, position: input.position, orgUnitId: input.unitId, ...linkSet(input.personId, 'hr'), source: 'manual', createdBy: request.me.id })
         .returning()
       await audit(tx, { actorId: request.me.id, action: 'create', objectKind: 'staff', objectId: r!.id, subjectStaffId: r!.id, subjectPersonId: r!.personId, subjectName: r!.displayName, reason: input.reason, after: auditFields(r!) })
       return r!
@@ -215,7 +227,8 @@ export function staffRoutes(app: FastifyInstance): void {
     requireHrAdmin(a)
     const { id } = IdParams.parse(request.params)
     const patch = StaffPatch.parse(request.body)
-    const row = await db().transaction(async (tx) => {
+    const row = await runWork(app.deps, { id: request.me.id, kind: 'person' }, async (ctx) => {
+      const tx = ctx.tx
       await lockDirectory(tx)
       const cur = await profileById(tx, id)
       if (!cur) throw notFound()
@@ -224,7 +237,12 @@ export function staffRoutes(app: FastifyInstance): void {
         const [dup] = await tx.select({ id: staffProfiles.id }).from(staffProfiles).where(eq(staffProfiles.employeeId, patch.employeeId))
         if (dup) throw invalidState('employee_id_taken')
       }
-      if (patch.personId) await checkLinkable(tx, patch.personId, cur.id)
+      const relink = patch.personId !== undefined && patch.personId !== cur.personId
+      if (patch.personId && relink) {
+        await checkLinkable(tx, patch.personId, cur.id)
+        // A claim this person waits on elsewhere is settled by this link.
+        await tx.update(staffProfiles).set({ pendingPersonId: null }).where(eq(staffProfiles.pendingPersonId, patch.personId))
+      }
       if (patch.unitId !== undefined) await unitExists(tx, patch.unitId)
       const employment = patch.employment ?? cur.employment
       const leftOn = patch.leftOn !== undefined ? patch.leftOn : employment === 'active' ? null : cur.leftOn
@@ -236,7 +254,7 @@ export function staffRoutes(app: FastifyInstance): void {
           ...(patch.name !== undefined && { displayName: patch.name }),
           ...(patch.position !== undefined && { position: patch.position }),
           ...(patch.unitId !== undefined && { orgUnitId: patch.unitId }),
-          ...(patch.personId !== undefined && { personId: patch.personId }),
+          ...(relink && linkSet(patch.personId ?? null, 'hr')),
           employment,
           leftOn: employment === 'active' ? null : leftOn,
           version: sql`${staffProfiles.version} + 1`,
@@ -244,9 +262,49 @@ export function staffRoutes(app: FastifyInstance): void {
         })
         .where(eq(staffProfiles.id, id))
         .returning()
-      const action = patch.personId !== undefined && patch.personId !== cur.personId ? (patch.personId ? 'link' : 'unlink') : 'update'
+      const action = relink ? (patch.personId ? 'link' : 'unlink') : 'update'
       await audit(tx, { actorId: request.me.id, action, objectKind: 'staff', objectId: id, subjectStaffId: id, subjectPersonId: r!.personId ?? cur.personId, subjectName: r!.displayName, reason: patch.reason, before: auditFields(cur), after: auditFields(r!) })
-      if (r!.employment === 'left' && cur.employment !== 'left') await endLinesOnLeaving(tx, request.me.id, r!, r!.leftOn!, patch.reason)
+      if (r!.employment === 'left' && cur.employment !== 'left') await onLeaving(ctx, request.me.id, r!, r!.leftOn!, patch.reason)
+      return r!
+    })
+    return detailOf(db(), row)
+  })
+
+  /** An HR admin's answer to a claim link held because the record leads people (M2). */
+  app.post('/hr/staff/:id/pending-link', async (request) => {
+    const a = await hrGate(db(), request.me)
+    requireHrAdmin(a)
+    const { id } = IdParams.parse(request.params)
+    const body = PendingLinkDecision.parse(request.body)
+    const row = await db().transaction(async (tx) => {
+      await lockDirectory(tx)
+      const cur = await profileById(tx, id)
+      if (!cur) throw notFound()
+      if (cur.version !== body.version) throw versionConflict(cur.version)
+      if (!cur.pendingPersonId) throw invalidState('no_pending_link')
+      const personId = cur.pendingPersonId
+      const [p] = await tx.select({ name: people.displayName }).from(people).where(eq(people.id, personId))
+      if (body.approve) {
+        if (cur.personId) throw invalidState('record_linked')
+        await checkLinkable(tx, personId, cur.id)
+      }
+      const [r] = await tx
+        .update(staffProfiles)
+        .set({ ...(body.approve ? linkSet(personId, 'hr') : { pendingPersonId: null }), version: sql`${staffProfiles.version} + 1`, updatedAt: sql`now()` })
+        .where(eq(staffProfiles.id, id))
+        .returning()
+      await audit(tx, {
+        actorId: request.me.id,
+        action: body.approve ? 'link' : 'link_reject',
+        objectKind: 'staff',
+        objectId: id,
+        subjectStaffId: id,
+        subjectPersonId: personId,
+        subjectName: p?.name ?? cur.displayName,
+        reason: body.reason,
+        before: { personId: cur.personId, pendingPersonId: personId },
+        after: { personId: r!.personId, pendingPersonId: null },
+      })
       return r!
     })
     return detailOf(db(), row)
@@ -342,19 +400,25 @@ export function staffRoutes(app: FastifyInstance): void {
     return toUnit(row)
   })
 
-  // ---- grants (Yoda admins and HR admins; D4) ----
+  // ---- grants (D4) ----
+  //
+  // HR admins grant and revoke, never to themselves. A Yoda admin is no HR admin by being one: they may act only while
+  // no HR admin is active (the bootstrap), and then only to name the first one, themselves included (a small team's
+  // admin may be its HR admin). Every grant and revoke is audited and told to the active HR admins.
 
-  const grantsReader = async (me: Me, write: boolean) => {
-    const a = await hrAccess(db(), me)
-    if (me.isAdmin) return a
-    if (!me.isStaff || !a.module) throw notFound()
-    if (write ? !a.hrAdmin : !a.hrReader) throw a.profile || a.hrReader ? forbidden() : notFound()
-    return a
+  /** Who may manage grants now; checked inside the grants lock, so two bootstraps cannot both pass. */
+  const grantManager = async (tx: Parameters<typeof hrAccess>[0], me: Me): Promise<'hr_admin' | 'bootstrap'> => {
+    const a = await hrAccess(tx, me)
+    if (a.hrAdmin && a.module) return 'hr_admin'
+    if (me.isAdmin && !(await hrAdminExists(tx))) return 'bootstrap'
+    throw me.isAdmin || a.profile || a.hrReader ? forbidden() : notFound()
   }
 
+  /** The grant list: HR readers only (a Yoda admin without a grant reads none of it, D4); the read is audited. */
   app.get('/hr/grants', async (request) => {
     requireStaff(request)
-    await grantsReader(request.me, false)
+    const a = await hrAccess(db(), request.me)
+    if (!a.module || !a.hrReader) throw a.profile || a.hrReader || request.me.isAdmin ? forbidden() : notFound()
     const granter = alias(people, 'granter')
     const rows = await db()
       .select({ g: hrGrants, personName: people.displayName, grantedBy: granter.displayName })
@@ -363,22 +427,39 @@ export function staffRoutes(app: FastifyInstance): void {
       .leftJoin(granter, eq(granter.id, hrGrants.grantedBy))
       .where(isNull(hrGrants.revokedAt))
       .orderBy(asc(people.displayName))
+    await audit(db(), {
+      actorId: request.me.id,
+      action: 'view_list',
+      objectKind: 'grants',
+      subjectPersonIds: [...new Set(rows.map((r) => r.g.personId).filter((x) => x !== request.me.id))],
+      after: { count: rows.length },
+    })
     return rows.map((r) => HrGrant.parse({ id: r.g.id, personId: r.g.personId, personName: r.personName, grant: r.g.grant, scope: r.g.scope, grantedBy: r.grantedBy, grantedAt: r.g.grantedAt.toISOString() }))
   })
 
   app.post('/hr/grants', async (request, reply) => {
     requireStaff(request)
-    await grantsReader(request.me, true)
     const input = GrantInput.parse(request.body)
-    const row = await db().transaction(async (tx) => {
+    const me = request.me
+    const row = await runWork(app.deps, { id: me.id, kind: 'person' }, async (ctx) => {
+      const tx = ctx.tx
       await tx.execute(sql`select pg_advisory_xact_lock(hashtext('hr:grants'))`)
+      const as = await grantManager(tx, me)
+      if (as === 'bootstrap' && input.grant !== 'hr_admin') throw bootstrapOnly()
+      if (as === 'hr_admin' && input.personId === me.id) throw selfGrant()
       const [p] = await tx.select().from(people).where(eq(people.id, input.personId))
       if (!p) throw notFound()
       if (!(p.isAdmin || (p.staffOverride ?? p.lastSeenStaff))) throw new HttpError(422, { error: 'not_staff' })
       const [cur] = await tx.select().from(hrGrants).where(and(eq(hrGrants.personId, input.personId), eq(hrGrants.grant, input.grant), isNull(hrGrants.revokedAt)))
       if (cur) return cur
-      const [r] = await tx.insert(hrGrants).values({ personId: input.personId, grant: input.grant, grantedBy: request.me.id }).returning()
-      await audit(tx, { actorId: request.me.id, action: 'grant', objectKind: 'grant', objectId: r!.id, subjectPersonId: p.id, subjectName: p.displayName, reason: input.reason, after: { grant: input.grant } })
+      const [r] = await tx.insert(hrGrants).values({ personId: input.personId, grant: input.grant, grantedBy: me.id }).returning()
+      await audit(tx, { actorId: me.id, action: 'grant', objectKind: 'grant', objectId: r!.id, subjectPersonId: p.id, subjectName: p.displayName, reason: input.reason, after: { grant: input.grant, ...(as === 'bootstrap' && { bootstrap: true }) } })
+      await notifyHrAdmins(ctx, {
+        title: `ให้สิทธิ์ ${GRANT_LABEL[input.grant]} แก่ ${p.displayName}`,
+        body: `โดย ${me.displayName}${as === 'bootstrap' ? ' (ผู้ดูแลระบบ ตั้งผู้ดูแลข้อมูลบุคลากรคนแรก)' : ''}${input.reason ? ` เหตุผล: ${input.reason}` : ''}`,
+        link: '/admin/people?tab=grants',
+        dedupeKey: `hr-grant:${r!.id}`,
+      })
       return r!
     })
     return reply.status(201).send({ id: row.id, grant: row.grant as HrGrantKind, personId: row.personId })
@@ -386,19 +467,27 @@ export function staffRoutes(app: FastifyInstance): void {
 
   app.delete('/hr/grants/:id', async (request, reply) => {
     requireStaff(request)
-    await grantsReader(request.me, true)
     const { id } = IdParams.parse(request.params)
-    await db().transaction(async (tx) => {
+    const me = request.me
+    await runWork(app.deps, { id: me.id, kind: 'person' }, async (ctx) => {
+      const tx = ctx.tx
       await tx.execute(sql`select pg_advisory_xact_lock(hashtext('hr:grants'))`)
+      await grantManager(tx, me)
       const [g] = await tx.select().from(hrGrants).where(and(eq(hrGrants.id, id), isNull(hrGrants.revokedAt)))
       if (!g) throw notFound()
       if (g.grant === 'hr_admin') {
         const [other] = await tx.select({ id: hrGrants.id }).from(hrGrants).where(and(eq(hrGrants.grant, 'hr_admin'), isNull(hrGrants.revokedAt), ne(hrGrants.id, id))).limit(1)
         if (!other) throw lastHrAdmin()
       }
-      await tx.update(hrGrants).set({ revokedAt: sql`now()`, revokedBy: request.me.id }).where(eq(hrGrants.id, id))
+      await tx.update(hrGrants).set({ revokedAt: sql`now()`, revokedBy: me.id }).where(eq(hrGrants.id, id))
       const [p] = await tx.select({ name: people.displayName }).from(people).where(eq(people.id, g.personId))
-      await audit(tx, { actorId: request.me.id, action: 'revoke', objectKind: 'grant', objectId: id, subjectPersonId: g.personId, subjectName: p?.name ?? null, before: { grant: g.grant } })
+      await audit(tx, { actorId: me.id, action: 'revoke', objectKind: 'grant', objectId: id, subjectPersonId: g.personId, subjectName: p?.name ?? null, before: { grant: g.grant } })
+      await notifyHrAdmins(ctx, {
+        title: `ถอนสิทธิ์ ${GRANT_LABEL[g.grant as HrGrantKind]} ของ ${p?.name ?? ''}`,
+        body: `โดย ${me.displayName}`,
+        link: '/admin/people?tab=grants',
+        dedupeKey: `hr-revoke:${id}`,
+      })
     })
     return reply.status(204).send()
   })
@@ -414,14 +503,27 @@ export function staffRoutes(app: FastifyInstance): void {
       .select({ r: hrAudit, actorName: actor.displayName })
       .from(hrAudit)
       .leftJoin(actor, eq(actor.id, hrAudit.actorId))
-      .where(q.staffId ? eq(hrAudit.subjectStaffId, q.staffId) : sql`true`)
+      .where(q.staffId ? or(eq(hrAudit.subjectStaffId, q.staffId), sql`${q.staffId}::uuid = any(${hrAudit.subjectStaffIds})`) : sql`true`)
       .orderBy(desc(hrAudit.createdAt))
       .limit(q.limit)
+    // Reading the audit reads what it says about people (L2): audited too, naming the records it showed.
+    const staffIds = new Set<string>()
+    const personIds = new Set<string>()
+    for (const { r } of rows) {
+      if (r.subjectStaffId) staffIds.add(r.subjectStaffId)
+      if (r.subjectPersonId) personIds.add(r.subjectPersonId)
+      for (const x of r.subjectStaffIds) staffIds.add(x)
+      for (const x of r.subjectPersonIds) personIds.add(x)
+    }
+    if (a.profile) staffIds.delete(a.profile.id)
+    personIds.delete(request.me.id)
+    await audit(db(), { actorId: request.me.id, action: 'view_list', objectKind: 'audit', subjectStaffIds: [...staffIds], subjectPersonIds: [...personIds], after: { count: rows.length, ...(q.staffId && { staffId: q.staffId }) } })
     return rows.map(({ r, actorName }) =>
       HrAuditEntry.parse({
         id: r.id,
         actorName,
         subjectName: r.subjectName,
+        subjectCount: r.subjectStaffIds.length || r.subjectPersonIds.length || (r.subjectStaffId || r.subjectPersonId ? 1 : 0),
         action: r.action,
         objectKind: r.objectKind,
         reason: r.reason,
@@ -449,7 +551,7 @@ export function staffRoutes(app: FastifyInstance): void {
     const a = await hrGate(db(), request.me)
     requireHrAdmin(a)
     const body = StaffImportRequest.parse(request.body)
-    return db().transaction((tx) => importCsv(tx, request.me.id, body.csv, body.dryRun, body.commandId))
+    return runWork(app.deps, { id: request.me.id, kind: 'person' }, (ctx) => importCsv(ctx, request.me, body.csv, body.dryRun, body.commandId))
   })
 
 }

@@ -7,13 +7,17 @@ import {
   type StaffCsvColumn,
   type StaffImportResult,
   type StaffImportRow,
+  type Me,
   type StaffProfile,
 } from '@yoda/shared'
-import { eq, inArray, sql } from 'drizzle-orm'
+import { createHash } from 'node:crypto'
+import { eq, inArray, isNull, sql } from 'drizzle-orm'
+import { HttpError } from '../auth/plugin.js'
 import type { Tx } from '../db/client.js'
-import { hrAudit, orgUnits, people, staffProfiles } from '../db/schema.js'
+import { hrAudit, orgUnits, people, reportingLines, staffProfiles } from '../db/schema.js'
 import { toCsv } from '../timesheet/export.js'
-import { audit, auditFields, endLinesOnLeaving, lockDirectory, profilesOut, setSupervisor, today } from './service.js'
+import type { WorkCtx } from '../work/context.js'
+import { audit, auditFields, auditReads, linkSet, lockDirectory, onLeaving, profilesOut, setSupervisor, today } from './service.js'
 
 /**
  * The directory as CSV (§11 phase 1): one file format for export and import, so HR can export, edit in a
@@ -89,6 +93,8 @@ type Plan = {
   /** Rows to write, in file order (errors excluded). */
   writes: { row: Parsed; existingId: string | null; personId: string | null | undefined; supervisor: string | null | undefined }[]
   units: { code: string; nameTh: string }[]
+  /** Existing records whose current values the result shows (a dry run's read, audited). */
+  shown: { id: string; personId: string | null; displayName: string }[]
 }
 
 const emptyResult = (dryRun: boolean, fileError: string | null): StaffImportResult => ({
@@ -103,13 +109,13 @@ const emptyResult = (dryRun: boolean, fileError: string | null): StaffImportResu
 /** Checks a file against the directory as it is now; writes nothing. */
 async function plan(tx: Tx, csv: string, dryRun: boolean): Promise<Plan> {
   const table = parseCsv(csv)
-  if (!table.length) return { result: emptyResult(dryRun, 'empty'), writes: [], units: [] }
+  if (!table.length) return { result: emptyResult(dryRun, 'empty'), writes: [], units: [], shown: [] }
   const header = table[0]!.map((h) => h.trim().toLowerCase())
   const known = new Set<string>(STAFF_CSV_COLUMNS)
   if (!header.includes('employee_id') || header.some((h) => !known.has(h)) || new Set(header).size !== header.length) {
-    return { result: emptyResult(dryRun, 'bad_header'), writes: [], units: [] }
+    return { result: emptyResult(dryRun, 'bad_header'), writes: [], units: [], shown: [] }
   }
-  if (table.length - 1 > STAFF_IMPORT_MAX_ROWS) return { result: emptyResult(dryRun, 'too_many_rows'), writes: [], units: [] }
+  if (table.length - 1 > STAFF_IMPORT_MAX_ROWS) return { result: emptyResult(dryRun, 'too_many_rows'), writes: [], units: [], shown: [] }
   const parsed: Parsed[] = table.slice(1).map((cells, i) => ({
     line: i + 2,
     v: Object.fromEntries(header.map((h, j) => [h, unprotect(cells[j] ?? '')]).filter(([, x]) => x !== '')) as Parsed['v'],
@@ -128,8 +134,9 @@ async function plan(tx: Tx, csv: string, dryRun: boolean): Promise<Plan> {
   const newUnits = new Map<string, string>()
   const linkedInFile = new Map<string, string>()
   const result = emptyResult(dryRun, null)
-  const writes: Plan['writes'] = []
   const date = today()
+  type Checked = { p: Parsed; emp: string; cur: (typeof existing)[number] | null; errors: StaffImportRow['errors']; changes: StaffImportRow['changes']; personId: string | null | undefined; supervisor: string | null | undefined }
+  const checked: Checked[] = []
 
   for (const p of parsed) {
     const v = p.v
@@ -207,33 +214,90 @@ async function plan(tx: Tx, csv: string, dryRun: boolean): Promise<Plan> {
       }
     }
 
+    if (supervisor) {
+      const sup = byEmp.get(supervisor)
+      const supLeaves = parsed.find((x) => x.v.employee_id === supervisor)?.v.employment
+      if ((supLeaves ?? sup?.employment) === 'left') errors.push({ code: 'supervisor_left', value: supervisor })
+    }
+    checked.push({ p, emp, cur, errors, changes, personId, supervisor })
+  }
+
+  // The reporting-line checks setSupervisor makes on apply, made here so the dry run shows them (L7): a line that
+  // starts after the new one (line_overlap), and a chain that comes back to the row (line_cycle), on the new line's
+  // date, with the file's own supervisor changes over the directory's lines.
+  const lines = await tx
+    .select({ staffId: reportingLines.staffId, supervisorId: reportingLines.supervisorId, validFrom: reportingLines.validFrom, validTo: reportingLines.validTo })
+    .from(reportingLines)
+    .where(isNull(reportingLines.revokedAt))
+  const empById = new Map(existing.map((x) => [x.id, x.employeeId]))
+  const fileSup = new Map<string, { sup: string; from: string }>()
+  for (const c of checked) if (c.supervisor && !c.errors.length) fileSup.set(c.emp, { sup: c.supervisor, from: c.p.v.supervisor_from ?? date })
+  const supOn = (emp: string, on: string): string | null => {
+    const f = fileSup.get(emp)
+    if (f && f.from <= on) return f.sup
+    const id = byEmp.get(emp)?.id
+    const l = id ? lines.find((x) => x.staffId === id && x.validFrom <= on && (x.validTo === null || x.validTo >= on)) : undefined
+    return l ? (empById.get(l.supervisorId) ?? null) : null
+  }
+  for (const c of checked) {
+    if (!c.supervisor) continue
+    const from = c.p.v.supervisor_from ?? date
+    if (c.cur && lines.some((l) => l.staffId === c.cur!.id && l.validFrom > from)) c.errors.push({ code: 'line_overlap', value: from })
+    // Only a chain back to this row is this row's cycle (another loop is reported on its own rows).
+    const seen = new Set<string>()
+    for (let at: string | null = c.supervisor; at && !seen.has(at); at = supOn(at, from)) {
+      if (at === c.emp) {
+        c.errors.push({ code: 'line_cycle', value: c.supervisor })
+        break
+      }
+      seen.add(at)
+    }
+  }
+
+  const writes: Plan['writes'] = []
+  const shown: Plan['shown'] = []
+  for (const { p, emp, cur, errors, changes, personId, supervisor } of checked) {
     const outcome: StaffImportRow['outcome'] = errors.length ? 'error' : !cur ? 'create' : changes.length ? 'update' : 'unchanged'
     result.counts[outcome]++
     result.rows.push({ line: p.line, employeeId: emp, outcome, changes: outcome === 'create' ? changes.filter((c) => c.field !== 'name') : changes, errors })
     if (outcome === 'create' || outcome === 'update') writes.push({ row: p, existingId: cur?.id ?? null, personId, supervisor })
+    if (cur && changes.length) shown.push({ id: cur.id, personId: cur.personId, displayName: cur.displayName })
   }
   // Units only count when a row that is written needs them.
   const used = new Set(writes.map((w) => w.row.v.unit_code).filter((c): c is string => !!c && newUnits.has(c)))
   result.newUnits = [...used].sort()
   result.counts.newUnits = used.size
-  return { result, writes, units: [...used].map((code) => ({ code, nameTh: newUnits.get(code)! })) }
+  return { result, writes, units: [...used].map((code) => ({ code, nameTh: newUnits.get(code)! })), shown }
 }
+
+const sha256 = (s: string) => createHash('sha256').update(s, 'utf8').digest('hex')
 
 /**
  * Dry-run or apply. Apply refuses a file with any error row (nothing written) and otherwise writes every row in one
- * transaction, each change audited, plus one `import` row that keeps the result under the command id (a repeat with
- * the same id returns it).
+ * transaction, each change audited, plus one `import` row that keeps the result under the command id with who sent
+ * it and the file's SHA-256: a repeat by the same person with the same file returns it; anything else under that id
+ * is refused (409 command_mismatch, L3). A dry run's result shows records' current values: that read is audited (L2).
  */
-export async function importCsv(tx: Tx, actorId: string, csv: string, dryRun: boolean, commandId?: string): Promise<StaffImportResult> {
+export async function importCsv(ctx: WorkCtx, me: Me, csv: string, dryRun: boolean, commandId?: string): Promise<StaffImportResult> {
+  const tx: Tx = ctx.tx
+  const actorId = me.id
+  const csvSha256 = sha256(csv)
   if (!dryRun) {
     await lockDirectory(tx)
     if (commandId) {
-      const [done] = await tx.select({ after: hrAudit.after }).from(hrAudit).where(eq(hrAudit.commandId, commandId))
-      if (done?.after && 'result' in done.after) return done.after.result as StaffImportResult
+      const [done] = await tx.select({ actorId: hrAudit.actorId, after: hrAudit.after }).from(hrAudit).where(eq(hrAudit.commandId, commandId))
+      if (done) {
+        if (done.actorId !== actorId || done.after?.csvSha256 !== csvSha256 || !('result' in done.after)) throw new HttpError(409, { error: 'command_mismatch' })
+        return done.after.result as StaffImportResult
+      }
     }
   }
-  const { result, writes, units } = await plan(tx, csv, dryRun)
-  if (dryRun || result.fileError || result.counts.error > 0) return result
+  const { result, writes, units, shown } = await plan(tx, csv, dryRun)
+  if (dryRun) {
+    if (shown.length) await auditReads(tx, { me }, 'view_list', shown, 'import', { dryRun: true, csvSha256 })
+    return result
+  }
+  if (result.fileError || result.counts.error > 0) return result
 
   for (const u of units) {
     const [row] = await tx.insert(orgUnits).values({ code: u.code, nameTh: u.nameTh }).returning()
@@ -251,7 +315,7 @@ export async function importCsv(tx: Tx, actorId: string, csv: string, dryRun: bo
       ...(v.unit_code !== undefined && { orgUnitId: unitIds.get(v.unit_code)! }),
       ...(v.employment !== undefined && { employment: v.employment }),
       ...(v.left_on !== undefined ? { leftOn: v.left_on } : v.employment === 'active' ? { leftOn: null } : {}),
-      ...(w.personId !== undefined && { personId: w.personId }),
+      ...(w.personId !== undefined && linkSet(w.personId, 'import')),
     }
     if (w.existingId) {
       const [before] = await tx.select().from(staffProfiles).where(eq(staffProfiles.id, w.existingId))
@@ -262,11 +326,11 @@ export async function importCsv(tx: Tx, actorId: string, csv: string, dryRun: bo
         .returning()
       ids.set(after!.employeeId, after!.id)
       await audit(tx, { actorId, action: 'import', objectKind: 'staff', objectId: after!.id, subjectStaffId: after!.id, subjectPersonId: after!.personId, subjectName: after!.displayName, reason: 'csv import', before: auditFields(before!), after: auditFields(after!) })
-      if (after!.employment === 'left' && before!.employment !== 'left' && after!.leftOn) await endLinesOnLeaving(tx, actorId, after!, after!.leftOn, 'csv import')
+      if (after!.employment === 'left' && before!.employment !== 'left' && after!.leftOn) await onLeaving(ctx, actorId, after!, after!.leftOn, 'csv import')
     } else {
       const [row] = await tx
         .insert(staffProfiles)
-        .values({ employeeId: v.employee_id!, displayName: v.display_name!, position: v.position ?? '', orgUnitId: v.unit_code ? unitIds.get(v.unit_code)! : null, employment: v.employment ?? 'active', leftOn: v.left_on ?? null, personId: w.personId ?? null, source: 'import', createdBy: actorId })
+        .values({ employeeId: v.employee_id!, displayName: v.display_name!, position: v.position ?? '', orgUnitId: v.unit_code ? unitIds.get(v.unit_code)! : null, employment: v.employment ?? 'active', leftOn: v.left_on ?? null, ...linkSet(w.personId ?? null, 'import'), source: 'import', createdBy: actorId })
         .returning()
       ids.set(row!.employeeId, row!.id)
       await audit(tx, { actorId, action: 'import', objectKind: 'staff', objectId: row!.id, subjectStaffId: row!.id, subjectPersonId: row!.personId, subjectName: row!.displayName, reason: 'csv import', after: auditFields(row!) })
@@ -280,6 +344,6 @@ export async function importCsv(tx: Tx, actorId: string, csv: string, dryRun: bo
     await setSupervisor(tx, actorId, staff, byEmp.get(w.supervisor)!.id, w.row.v.supervisor_from ?? date, 'csv import')
   }
   const applied: StaffImportResult = { ...result, applied: true }
-  await audit(tx, { actorId, action: 'import', objectKind: 'file', reason: 'csv import', after: { result: applied }, commandId: commandId ?? null })
+  await audit(tx, { actorId, action: 'import', objectKind: 'file', reason: 'csv import', after: { result: applied, csvSha256 }, commandId: commandId ?? null })
   return applied
 }

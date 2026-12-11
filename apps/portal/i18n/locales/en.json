@@ -2785,7 +2785,10 @@
         "issuer": "Issuer: {issuer} (follows the public URL by itself)",
         "console": "Its admin console (users, AD/LDAP):",
         "synced": "Realm updated from the public URL {at}",
-        "syncFailed": "Could not update the realm {at} ({code}); Yoda tries again"
+        "syncFailed": "Could not update the realm {at} ({code}); Yoda tries again",
+        "warn": {
+          "unmanaged_attributes_editable": "Users can edit attributes the user profile does not declare (Unmanaged attributes: Enabled). Set it to Disabled or administrators only in Realm settings → User profile."
+        }
       }
     },
     "runners": {
@@ -8770,8 +8773,11 @@
         "unit_create": "Added a unit",
         "unit_update": "Changed a unit",
         "import": "CSV import",
-        "module": "Switched the module"
-      }
+        "module": "Switched the module",
+        "link_hold": "Held a link for approval",
+        "link_reject": "Rejected a link"
+      },
+      "subjects": "{n} records"
     },
     "off": {
       "title": "The staff directory is not switched on",
@@ -8808,7 +8814,12 @@
       "revoked": "This line is already revoked",
       "versionConflict": "Someone changed this record first; close and open it again for the latest",
       "lastHrAdmin": "At least one directory admin must remain",
-      "notStaff": "Only for staff"
+      "notStaff": "Only for staff",
+      "selfGrant": "Nobody grants a role to themselves",
+      "bootstrapOnly": "While there is no directory admin, only the directory admin role can be granted",
+      "commandMismatch": "This import was already sent with another file or by someone else; check the file again",
+      "noPendingLink": "There is no link waiting for approval any more",
+      "recordLinked": "This record is already linked to an account"
     },
     "grant": {
       "hr_admin": "Directory admin",
@@ -8884,7 +8895,10 @@
         "left_on_not_left": "A leaving date with an active status",
         "supervisor_required": "A date without a supervisor ID",
         "self_supervisor": "Nobody supervises themselves",
-        "unknown_supervisor": "No supervisor with ID {value}"
+        "unknown_supervisor": "No supervisor with ID {value}",
+        "line_overlap": "A supervisor line starting after {value} exists; revoke it first",
+        "line_cycle": "The reporting line would loop back (via {value})",
+        "supervisor_left": "Supervisor {value} has left"
       }
     },
     "search": "Search name, ID, username or position",
@@ -8939,7 +8953,7 @@
       "offText": "The menu and pages hide from everyone. The data is kept; switch it on again any time."
     },
     "grants": {
-      "adminNote": "Administrators grant and revoke HR roles but do not see directory data. To see it, grant yourself Directory reader (recorded in the history).",
+      "adminNote": "Administrators see no directory data. They may name the first directory admin while none exists; after that only directory admins grant and revoke HR roles.",
       "person": "Staff member",
       "grant": "Role",
       "add": "Grant",
@@ -8950,7 +8964,12 @@
       "revoke": "Revoke",
       "revokeNamed": "Revoke {name}'s role",
       "revokeTitle": "Revoke an HR role",
-      "revokeText": "Revoke {grant} from {name}"
+      "revokeText": "Revoke {grant} from {name}",
+      "bootstrapTitle": "Name the first directory admin",
+      "bootstrapText": "No directory admin exists yet. As administrator you may name the first one, yourself included (in a small team the administrator may be the directory admin). After that, only directory admins grant roles, and nobody grants a role to themselves. Every grant is recorded and told to the directory admins.",
+      "managedByHr": "Directory admins manage HR roles. Ask one of them to grant or revoke a role.",
+      "notSelf": "You cannot grant yourself a role; another directory admin can.",
+      "keycloakWarn": "Keycloak lets users edit attributes its user profile does not declare (Unmanaged attributes: Enabled). Set it to Disabled or to administrators only in the realm's User profile settings, so nobody can change their own data."
     },
     "tab": {
       "accounts": "Accounts",
@@ -8966,6 +8985,14 @@
       "units": "The organisation's units",
       "grants": "Who may read and manage the staff directory",
       "audit": "Every change, and every view of someone else's data"
+    },
+    "link": {
+      "claim": "Linked by employee ID",
+      "claimHint": "Linked automatically when the person signed in with this employee ID from Keycloak. Unlink it if it is wrong.",
+      "pending": "Link awaiting approval",
+      "pendingText": "{name} ({username}) signed in with this employee ID. The record leads people, so the link waits for a directory admin.",
+      "approve": "Approve the link",
+      "reject": "Reject"
     }
   }
 }

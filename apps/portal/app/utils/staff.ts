@@ -34,11 +34,16 @@ const HR_REASONS: Record<string, string> = {
   unit_code_taken: 'staff.err.unitCodeTaken',
   unknown_unit: 'staff.err.unknownUnit',
   revoked: 'staff.err.revoked',
+  no_pending_link: 'staff.err.noPendingLink',
+  record_linked: 'staff.err.recordLinked',
 }
 const HR_CODES: Record<string, string> = {
   version_conflict: 'staff.err.versionConflict',
   last_admin: 'staff.err.lastHrAdmin',
   not_staff: 'staff.err.notStaff',
+  self_grant: 'staff.err.selfGrant',
+  bootstrap_hr_admin_only: 'staff.err.bootstrapOnly',
+  command_mismatch: 'staff.err.commandMismatch',
 }
 
 export function hrErrorKey(e: unknown): string {

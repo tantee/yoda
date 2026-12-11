@@ -33,7 +33,7 @@ const ref = (n: number) => {
 }
 export const PROFILES: StaffProfile[] = ROWS.map(([n, name, username, emp, position, code, sup, since, grants]) => ({
   id: id(n), personId: username ? id(100 + n) : null, name, username, employeeId: emp, position, unit: U[code] ?? null,
-  employment: 'active', leftOn: null, source: n === 7 ? 'import' : 'manual', supervisor: sup ? ref(sup) : null, supervisorSince: since, grants: grants ?? [], version: 3,
+  employment: 'active', leftOn: null, source: n === 7 ? 'import' : 'manual', linkSource: username ? (n === 8 ? 'claim' : 'hr') : null, pendingLink: null, supervisor: sup ? ref(sup) : null, supervisorSince: since, grants: grants ?? [], version: 3,
 }))
 PROFILES.push({ ...PROFILES[7]!, id: id(9), personId: null, name: 'สุดา เกษียณ', username: null, employeeId: '000118', position: 'นักวิชาการคอมพิวเตอร์ชำนาญการพิเศษ', employment: 'left', leftOn: '2026-09-30', supervisor: null, supervisorSince: null })
 
@@ -60,13 +60,13 @@ export const UNLINKED: UnlinkedPerson[] = [
 ]
 const at = (h: number) => new Date(Date.UTC(2026, 11, 11, h, 5)).toISOString()
 export const AUDIT: HrAuditEntry[] = [
-  { id: id(801), actorName: 'นภา ข้อมูล', subjectName: 'สมหญิง ใจดี', action: 'view', objectKind: 'staff', reason: '', before: null, after: null, createdAt: at(7) },
-  { id: id(802), actorName: 'นภา ข้อมูล', subjectName: null, action: 'view_list', objectKind: 'staff', reason: '', before: null, after: { count: 9 }, createdAt: at(6) },
-  { id: id(803), actorName: 'ปรียา บุคคล', subjectName: 'สมหญิง ใจดี', action: 'update', objectKind: 'staff', reason: 'เลื่อนตำแหน่ง', before: { position: 'นักวิชาการคอมพิวเตอร์' }, after: { position: 'นักวิชาการคอมพิวเตอร์ชำนาญการ' }, createdAt: at(5) },
-  { id: id(804), actorName: 'ปรียา บุคคล', subjectName: null, action: 'import', objectKind: 'file', reason: 'csv import', before: null, after: { counts: { create: 6, update: 2 } }, createdAt: at(4) },
-  { id: id(805), actorName: null, subjectName: 'อรุณ ช่วยเหลือ', action: 'link', objectKind: 'staff', reason: 'employee_id claim', before: null, after: { username: 'arun' }, createdAt: at(3) },
-  { id: id(806), actorName: 'กมล วิชาการ', subjectName: 'ปรียา บุคคล', action: 'grant', objectKind: 'grant', reason: 'ผู้ดูแลทะเบียนของฝ่าย', before: null, after: { grant: 'hr_admin' }, createdAt: at(2) },
-  { id: id(807), actorName: 'กมล วิชาการ', subjectName: null, action: 'module', objectKind: 'module', reason: '', before: { enabled: false }, after: { enabled: true }, createdAt: at(2) },
+  { id: id(801), actorName: 'นภา ข้อมูล', subjectName: 'สมหญิง ใจดี', subjectCount: 1, action: 'view', objectKind: 'staff', reason: '', before: null, after: null, createdAt: at(7) },
+  { id: id(802), actorName: 'นภา ข้อมูล', subjectName: null, subjectCount: 9, action: 'view_list', objectKind: 'staff', reason: '', before: null, after: { count: 9 }, createdAt: at(6) },
+  { id: id(803), actorName: 'ปรียา บุคคล', subjectName: 'สมหญิง ใจดี', subjectCount: 1, action: 'update', objectKind: 'staff', reason: 'เลื่อนตำแหน่ง', before: { position: 'นักวิชาการคอมพิวเตอร์' }, after: { position: 'นักวิชาการคอมพิวเตอร์ชำนาญการ' }, createdAt: at(5) },
+  { id: id(804), actorName: 'ปรียา บุคคล', subjectName: null, subjectCount: 0, action: 'import', objectKind: 'file', reason: 'csv import', before: null, after: { counts: { create: 6, update: 2 } }, createdAt: at(4) },
+  { id: id(805), actorName: null, subjectName: 'อรุณ ช่วยเหลือ', subjectCount: 1, action: 'link', objectKind: 'staff', reason: 'employee_id claim', before: null, after: { username: 'arun' }, createdAt: at(3) },
+  { id: id(806), actorName: 'กมล วิชาการ', subjectName: 'ปรียา บุคคล', subjectCount: 1, action: 'grant', objectKind: 'grant', reason: 'ผู้ดูแลทะเบียนของฝ่าย', before: null, after: { grant: 'hr_admin' }, createdAt: at(2) },
+  { id: id(807), actorName: 'กมล วิชาการ', subjectName: null, subjectCount: 0, action: 'module', objectKind: 'module', reason: '', before: { enabled: false }, after: { enabled: true }, createdAt: at(2) },
 ]
 export const MY_AUDIT: MyHrAuditEntry[] = [
   { id: id(811), actorName: 'นภา ข้อมูล', action: 'view', createdAt: at(7) },
@@ -126,7 +126,7 @@ export function mockApiFor(view: View) {
       [/^\/hr\/grants$/, () => GRANTS],
       [/^\/hr\/audit$/, () => AUDIT],
       [/^\/hr\/team$/, () => TEAM],
-      [/^\/admin\/staff-module$/, () => ({ enabled: true })],
+      [/^\/admin\/staff-module$/, () => ({ enabled: true, hrAdminExists: true, keycloakWarnings: [] })],
       [/^\/people$/, () => PEOPLE],
       [/^\/admin\/keycloak\/console$/, () => ({ builtin: true, url: 'https://portal.example.org/auth/admin/yoda/console/', realm: 'yoda' })],
       [/^\/ui-config$/, () => ({ funMode: false, staffModule: true })],

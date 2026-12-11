@@ -26,7 +26,8 @@ export function fakeKeycloak(opts: { secret?: string; base?: string } = {}) {
       { name: 'email', required: { roles: ['user'] } },
       { name: 'firstName', required: { roles: ['user'] } },
       { name: 'lastName', required: { roles: ['user'] } },
-    ] as { name: string; required?: unknown }[],
+    ] as { name: string; required?: unknown; permissions?: { view?: string[]; edit?: string[] } }[],
+    unmanagedAttributePolicy: undefined as string | undefined,
   }
   const tokens = new Set<string>()
   const calls: string[] = []
@@ -84,6 +85,7 @@ export function fakeKeycloak(opts: { secret?: string; base?: string } = {}) {
     if (r === '/users/profile' && method === 'GET') return json(200, profile)
     if (r === '/users/profile' && method === 'PUT') {
       profile.attributes = body.attributes
+      profile.unmanagedAttributePolicy = body.unmanagedAttributePolicy
       return json(200, profile)
     }
     if (r === '/clients' && method === 'GET') return json(200, [...clients.values()].filter((c) => !u.searchParams.get('clientId') || c.clientId === u.searchParams.get('clientId')))
