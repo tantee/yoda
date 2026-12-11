@@ -1,4 +1,4 @@
-import type { Me, MeCounts } from '@yoda/shared'
+import type { HrMe, Me, MeCounts } from '@yoda/shared'
 
 /** Which `/me/counts` field badges a rail item. */
 export type CountKey = 'todo' | 'chat' | 'discussions' | 'answers'
@@ -26,8 +26,28 @@ const ASSISTANT = item('assistant', '/chat', 'mdi-message-text-outline')
 /** Yoda Tester, the browser extension (install, connect, IT policy), with the extension's icon. */
 const TESTER: NavItem = { ...item('tester', '/tester', 'mdi-puzzle-outline'), image: '/tester-icon.png' }
 
+/** บุคลากร (staff directory, phase 1): my record, my team, and the directory for HR readers. */
+const MY_RECORD = item('staff.me', '/staff/me', 'mdi-card-account-details-outline')
+const MY_TEAM = item('staff.team', '/staff/team', 'mdi-account-supervisor-outline')
+const DIRECTORY = item('staff.directory', '/admin/people', 'mdi-badge-account-horizontal-outline')
+
+/**
+ * What the menu needs from `GET /hr/me`: null while unknown, for requesters, or with the module off (the default).
+ * `reader`: holds hr_admin or hr_viewer; `hrAdmin`: holds hr_admin.
+ */
+export type HrNav = { isSupervisor: boolean; reader: boolean; hrAdmin: boolean } | null
+
+export function hrNavOf(hr: HrMe | null | undefined): HrNav {
+  if (!hr?.module) return null
+  return {
+    isSupervisor: hr.isSupervisor,
+    reader: hr.grants.includes('hr_admin') || hr.grants.includes('hr_viewer'),
+    hrAdmin: hr.grants.includes('hr_admin'),
+  }
+}
+
 /** The side rail (proposal §5.1, §5.2). */
-export function navGroupsFor(me: Me): NavGroup[] {
+export function navGroupsFor(me: Me, hr: HrNav = null): NavGroup[] {
   if (!me.isStaff) return [{ key: null, items: [REQUESTS, ANSWERS, ASSISTANT] }]
   const groups: NavGroup[] = [
     { key: 'nav.group.mine', items: [TODO, CHAT, CALENDAR, TIMESHEET] },
@@ -43,6 +63,13 @@ export function navGroupsFor(me: Me): NavGroup[] {
       ],
     },
   ]
+  if (hr) {
+    const items = [MY_RECORD]
+    if (hr.isSupervisor) items.push(MY_TEAM)
+    // A Yoda administrator reaches the directory from ระบบ → บุคลากร.
+    if (hr.reader && !me.isAdmin) items.push(DIRECTORY)
+    groups.push({ key: 'nav.group.staff', items })
+  }
   if (me.isAdmin) {
     groups.push({
       key: 'nav.group.system',
@@ -59,8 +86,8 @@ export function navGroupsFor(me: Me): NavGroup[] {
   return groups
 }
 
-export function navItemsFor(me: Me): NavItem[] {
-  return navGroupsFor(me).flatMap(g => g.items)
+export function navItemsFor(me: Me, hr: HrNav = null): NavItem[] {
+  return navGroupsFor(me, hr).flatMap(g => g.items)
 }
 
 /** Mobile bottom navigation (proposal §4.3): the daily pages. */
@@ -91,7 +118,7 @@ export function navCount(i: NavItem, counts: MeCounts | null): string | null {
   return capCount((counts as Record<string, number>)[i.count] ?? 0)
 }
 
-const STAFF_PREFIXES = ['/todo', '/discussions', '/agendas', '/status', '/shared', '/projects', '/work-items', '/workflows', '/runners', '/runner-queue', '/admin', '/tester', '/help', '/timesheet', '/calendar']
+const STAFF_PREFIXES = ['/todo', '/discussions', '/agendas', '/status', '/shared', '/projects', '/work-items', '/workflows', '/runners', '/runner-queue', '/admin', '/tester', '/help', '/timesheet', '/calendar', '/staff']
 
 export function isStaffPath(path: string): boolean {
   // A single task page (/todo/<id>) is also reached by requesters, from notifications and "answers".
@@ -99,9 +126,13 @@ export function isStaffPath(path: string): boolean {
   return STAFF_PREFIXES.some(p => path === p || path.startsWith(p + '/'))
 }
 
+/** The admin page an HR reader who is not a Yoda administrator may open: บุคลากร, as the staff directory. */
+export const HR_DIRECTORY_PATH = '/admin/people'
+
 /** Why `me` may not open `path` ('staff' pages, 'admin' pages), or null. The server enforces it either way. */
-export function forbiddenFor(me: Me, path: string): 'staff' | 'admin' | null {
+export function forbiddenFor(me: Me, path: string, hr: HrNav = null): 'staff' | 'admin' | null {
   if (!me.isStaff && isStaffPath(path)) return 'staff'
+  if (hr?.reader && (path === HR_DIRECTORY_PATH || path === HR_DIRECTORY_PATH + '/')) return null
   if ((path === '/admin' || path.startsWith('/admin/')) && !me.isAdmin) return 'admin'
   return null
 }

@@ -163,6 +163,7 @@ export function registerAuth(app: FastifyInstance): void {
   app.decorateRequest('tokenExp', 0)
   app.decorateRequest('authTime', null)
   app.decorateRequest('extension', null)
+  app.decorateRequest('employeeIdClaim', null)
 
   app.addHook('onRequest', async (request) => {
     const { deps } = app
@@ -182,6 +183,7 @@ export function registerAuth(app: FastifyInstance): void {
     const person = await personOf(deps, claims, config)
     request.tokenExp = claims.exp * 1000
     request.authTime = claims.auth_time ?? null
+    request.employeeIdClaim = claims.employee_id ?? null
     request.me = {
       id: person.id,
       username: person.username,
@@ -247,6 +249,8 @@ declare module 'fastify' {
      * when the token has none. Token refreshes keep it; only a fresh sign-in (`prompt=login` / `max_age`) moves it.
      */
     authTime: number | null
+    /** The token's `employee_id` claim (staff directory, D6), or null. */
+    employeeIdClaim: string | null
   }
   interface FastifyContextConfig {
     public?: boolean

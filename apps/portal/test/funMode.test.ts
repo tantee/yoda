@@ -252,6 +252,13 @@ describe('the gimmick stays on its own surfaces', () => {
       'app/pages/timesheet/team.vue team-empty': 'none',
       'app/pages/timesheet/team.vue team-no-access': 'none',
       'app/pages/chat.vue bot-empty': 'none',
+      'app/pages/staff/me.vue staff-off': 'none',
+      'app/pages/staff/team.vue staff-team-empty': 'none',
+      'app/components/staff/StaffDirectory.vue staff-unlinked-empty': 'none',
+      'app/components/staff/StaffDirectory.vue staff-empty': 'none',
+      'app/components/staff/StaffUnits.vue units-empty': 'none',
+      'app/components/staff/StaffGrants.vue grants-empty': 'none',
+      'app/components/staff/StaffAudit.vue audit-empty': 'none',
     })
   })
   it('skeleton captions only on whole-page loads: tabs and in-page sections are quiet', () => {
@@ -274,6 +281,14 @@ describe('the gimmick stays on its own surfaces', () => {
       'app/pages/timesheet/team.vue SkeletonList': 'caption',
       'app/components/timesheet/ProjectTab.vue SkeletonList': 'quiet',
       'app/components/project/BotTab.vue SkeletonDetail': 'quiet',
+      'app/pages/staff/me.vue SkeletonDetail': 'caption',
+      'app/pages/staff/team.vue SkeletonList': 'caption',
+      'app/pages/staff/team.vue SkeletonList #2': 'quiet',
+      'app/components/staff/StaffDirectory.vue SkeletonList': 'quiet',
+      'app/components/staff/StaffUnits.vue SkeletonList': 'quiet',
+      'app/components/staff/StaffGrants.vue SkeletonList': 'quiet',
+      'app/components/staff/StaffAudit.vue SkeletonList': 'quiet',
+      'app/components/staff/StaffEditDialog.vue SkeletonList': 'quiet',
       'app/pages/todo/[id].vue SkeletonDetail': 'caption',
       'app/pages/agenda-items/[id]/deck.vue SkeletonDetail': 'caption',
       'app/pages/progress.vue SkeletonList': 'caption',

@@ -383,6 +383,15 @@ export class KeycloakAdmin {
         changed.push(`mapper:${m.name}`)
       }
     }
+
+    // Staff directory (D6): Keycloak 24+ keeps only user attributes its user profile declares, so `employee_id`
+    // (filled by an LDAP federation mapper, or typed by an admin) is declared once: admins edit, users only see it.
+    const profile = await this.json<{ attributes?: { name: string }[] }>('GET', '/users/profile')
+    if (!(profile.attributes ?? []).some((a) => a.name === 'employee_id')) {
+      profile.attributes = [...(profile.attributes ?? []), EMPLOYEE_ID_ATTRIBUTE]
+      await this.call('PUT', '/users/profile', profile)
+      changed.push('userProfile:employee_id')
+    }
     return { changed }
   }
 
@@ -429,6 +438,15 @@ export class KeycloakAdmin {
   }
 }
 
+/** The user-profile attribute the `employee_id` mapper reads (staff directory, D6). */
+const EMPLOYEE_ID_ATTRIBUTE = {
+  name: 'employee_id',
+  displayName: 'Employee ID',
+  permissions: { view: ['admin', 'user'], edit: ['admin'] },
+  multivalued: false,
+  validations: { length: { max: 32 } },
+}
+
 const PORTAL_MAPPERS: Mapper[] = [
   {
     name: 'groups',
@@ -441,5 +459,13 @@ const PORTAL_MAPPERS: Mapper[] = [
     protocol: 'openid-connect',
     protocolMapper: 'oidc-usersessionmodel-note-mapper',
     config: { 'user.session.note': 'AUTH_TIME', 'claim.name': 'auth_time', 'jsonType.label': 'long', 'access.token.claim': 'true', 'id.token.claim': 'true', 'introspection.token.claim': 'true' },
+  },
+  {
+    // Staff directory (D6): the user's `employee_id` attribute (LDAP federation fills it from the directory) links
+    // them to their staff record. A user without the attribute simply gets no claim.
+    name: 'employee_id',
+    protocol: 'openid-connect',
+    protocolMapper: 'oidc-usermodel-attribute-mapper',
+    config: { 'user.attribute': 'employee_id', 'claim.name': 'employee_id', 'jsonType.label': 'String', 'access.token.claim': 'true', 'id.token.claim': 'false', 'userinfo.token.claim': 'false', 'introspection.token.claim': 'true' },
   },
 ]

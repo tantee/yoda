@@ -37,7 +37,7 @@ describe('KeycloakAdmin.reconcile', () => {
 
   it('configures a fresh realm: frontend URL, the portal client with PKCE, both mappers, the staff group as default, policies', async () => {
     const r = await admin.reconcile({ publicUrl: 'https://portal.example.org', staffGroup: '/yoda-staff' })
-    expect(r.changed).toEqual(expect.arrayContaining(['frontendUrl', 'defaults', 'defaultGroup', 'userProfile', 'client', 'mapper:groups', 'mapper:auth_time']))
+    expect(r.changed).toEqual(expect.arrayContaining(['frontendUrl', 'defaults', 'defaultGroup', 'userProfile', 'client', 'mapper:groups', 'mapper:auth_time', 'mapper:employee_id', 'userProfile:employee_id']))
     const realm = kc.state.realm
     expect(realm.attributes.frontendUrl).toBe('https://portal.example.org/auth')
     expect(realm).toMatchObject({ bruteForceProtected: true, registrationAllowed: false, passwordPolicy: PASSWORD_POLICY, defaultLocale: 'th', sslRequired: 'external' })
@@ -57,6 +57,9 @@ describe('KeycloakAdmin.reconcile', () => {
     const mappers = kc.portalMappers()
     expect(mappers.find((m) => m.name === 'groups')).toMatchObject({ protocolMapper: 'oidc-group-membership-mapper', config: { 'full.path': 'true', 'access.token.claim': 'true', 'claim.name': 'groups' } })
     expect(mappers.find((m) => m.name === 'auth_time')).toMatchObject({ config: { 'user.session.note': 'AUTH_TIME', 'access.token.claim': 'true', 'claim.name': 'auth_time' } })
+    // Staff directory (D6): the directory's employee ID reaches the access token, and the profile keeps the attribute.
+    expect(mappers.find((m) => m.name === 'employee_id')).toMatchObject({ protocolMapper: 'oidc-usermodel-attribute-mapper', config: { 'user.attribute': 'employee_id', 'claim.name': 'employee_id', 'access.token.claim': 'true' } })
+    expect(kc.state.profile.attributes.find((a) => a.name === 'employee_id')).toMatchObject({ permissions: { edit: ['admin'] } })
   })
 
   it('is idempotent, and never re-applies the one-time defaults an owner may have changed', async () => {

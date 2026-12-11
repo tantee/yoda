@@ -1,5 +1,5 @@
 import type { MyRequest } from '@yoda/shared'
-import { forbiddenFor, workItemIdOf } from '~/utils/nav'
+import { forbiddenFor, HR_DIRECTORY_PATH, workItemIdOf } from '~/utils/nav'
 import { bootRedirect, isLocalAuthPath } from '~/utils/publicConfig'
 
 export default defineNuxtRouteMiddleware(async (to) => {
@@ -32,6 +32,12 @@ export default defineNuxtRouteMiddleware(async (to) => {
     }
   }
   // A page the user may not open: say so instead of a silent redirect. The server enforces access regardless.
-  const need = forbiddenFor(user, to.path)
+  let need = forbiddenFor(user, to.path)
+  // บุคลากร is also the staff directory: an HR reader who is not a Yoda administrator may open it.
+  if (need === 'admin' && user.isStaff && to.path.replace(/\/$/, '') === HR_DIRECTORY_PATH) {
+    const hr = useHr()
+    await hr.ensure(user.id)
+    need = forbiddenFor(user, to.path, hr.nav.value)
+  }
   if (need) return navigateTo({ path: '/forbidden', query: { need } }, { replace: true })
 })

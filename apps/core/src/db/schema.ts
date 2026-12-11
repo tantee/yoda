@@ -172,6 +172,10 @@ import {
   PersonalSource,
   PersonalLogAction,
   PersonalScope,
+  Employment,
+  StaffSource,
+  HrGrantKind,
+  HrAuditAction,
 } from '@yoda/shared'
 
 const list = (values: readonly string[]) => sql.raw(values.map((v) => `'${v}'`).join(', '))
@@ -1410,6 +1414,8 @@ export const departmentSettings = pgTable(
     timesheet: jsonb('timesheet').$type<Partial<TimesheetSettings>>().notNull().default(sql`'{}'::jsonb`),
     /** เวลาทำงาน (1.69.0, admins): the free-time finder's days and hours; null reads as `OFFICE_HOURS_DEFAULT`. */
     officeHours: jsonb('office_hours').$type<OfficeHours>(),
+    /** บุคลากรและสมรรถนะ (staff directory, admins): off by default (D2); every /hr route answers 404 while off. */
+    staffModule: boolean('staff_module').notNull().default(false),
     updatedBy: uuid('updated_by').references(() => people.id, { onDelete: 'set null' }),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
@@ -3916,5 +3922,137 @@ export const timesheetAudit = pgTable(
   (t) => [
     check('timesheet_audit_action_check', sql`${t.action} in (${list(TimesheetAuditAction.options)})`),
     index('timesheet_audit_subject_idx').on(t.subjectId, t.createdAt),
+  ],
+)
+
+/**
+ * บุคลากรและสมรรถนะ, phase 1 (docs/design/staff-management-proposal.md §6.1). Departments and units: a small tree,
+ * kept by HR admins; a closed unit (`active_to`) stays for history.
+ */
+export const orgUnits = pgTable(
+  'org_units',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    parentId: uuid('parent_id').references((): AnyPgColumn => orgUnits.id, { onDelete: 'set null' }),
+    code: text('code').notNull().unique(),
+    nameTh: text('name_th').notNull(),
+    nameEn: text('name_en').notNull().default(''),
+    activeTo: date('active_to', { mode: 'string' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [check('org_units_parent_check', sql`${t.parentId} is null or ${t.parentId} <> ${t.id}`)],
+)
+
+/**
+ * A staff record (§6.1): one per staff member, HR-owned. `person_id` links the Yoda account (name and email stay
+ * in `people`); it is null until the person signs in with a matching `employee_id` claim (D6) or an HR admin links
+ * them (D18). `display_name` names an unlinked record. No salary, national ID, birth date or address (§7.2).
+ */
+export const staffProfiles = pgTable(
+  'staff_profiles',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    personId: uuid('person_id')
+      .unique()
+      .references(() => people.id, { onDelete: 'set null' }),
+    employeeId: text('employee_id').notNull().unique(),
+    displayName: text('display_name').notNull(),
+    position: text('position').notNull().default(''),
+    orgUnitId: uuid('org_unit_id').references(() => orgUnits.id, { onDelete: 'set null' }),
+    employment: text('employment').notNull().default('active'),
+    leftOn: date('left_on', { mode: 'string' }),
+    source: text('source').notNull().default('manual'),
+    sourceRef: text('source_ref'),
+    version: integer('version').notNull().default(1),
+    createdBy: uuid('created_by').references(() => people.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('staff_profiles_employment_check', sql`${t.employment} in (${list(Employment.options)})`),
+    check('staff_profiles_source_check', sql`${t.source} in (${list(StaffSource.options)})`),
+    check('staff_profiles_left_check', sql`(${t.employment} = 'left') or ${t.leftOn} is null`),
+  ],
+)
+
+/**
+ * Reporting lines (§6.1): dated, the only source of supervisor scope. A staff member has at most one line on any
+ * day (checked in the service under a lock); a change ends today's line and adds a new one; a mistake is revoked,
+ * never deleted.
+ */
+export const reportingLines = pgTable(
+  'reporting_lines',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    staffId: uuid('staff_id')
+      .notNull()
+      .references(() => staffProfiles.id, { onDelete: 'cascade' }),
+    supervisorId: uuid('supervisor_id')
+      .notNull()
+      .references(() => staffProfiles.id, { onDelete: 'cascade' }),
+    validFrom: date('valid_from', { mode: 'string' }).notNull(),
+    validTo: date('valid_to', { mode: 'string' }),
+    supersedesId: uuid('supersedes_id').references((): AnyPgColumn => reportingLines.id, { onDelete: 'set null' }),
+    revokedAt: timestamp('revoked_at', { withTimezone: true }),
+    reason: text('reason').notNull().default(''),
+    createdBy: uuid('created_by').references(() => people.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('reporting_lines_self_check', sql`${t.staffId} <> ${t.supervisorId}`),
+    check('reporting_lines_dates_check', sql`${t.validTo} is null or ${t.validTo} >= ${t.validFrom}`),
+    index('reporting_lines_staff_idx').on(t.staffId, t.validFrom),
+    index('reporting_lines_supervisor_idx').on(t.supervisorId),
+  ],
+)
+
+/** HR grants (§6.1, D4): separate from `people.is_admin`. One active grant of a kind per person. */
+export const hrGrants = pgTable(
+  'hr_grants',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    personId: uuid('person_id')
+      .notNull()
+      .references(() => people.id, { onDelete: 'cascade' }),
+    grant: text('grant').notNull(),
+    scope: text('scope'),
+    grantedBy: uuid('granted_by').references(() => people.id, { onDelete: 'set null' }),
+    grantedAt: timestamp('granted_at', { withTimezone: true }).notNull().defaultNow(),
+    revokedBy: uuid('revoked_by').references(() => people.id, { onDelete: 'set null' }),
+    revokedAt: timestamp('revoked_at', { withTimezone: true }),
+  },
+  (t) => [
+    check('hr_grants_grant_check', sql`${t.grant} in (${list(HrGrantKind.options)})`),
+    uniqueIndex('hr_grants_one_active_idx').on(t.personId, t.grant).where(sql`${t.revokedAt} is null`),
+  ],
+)
+
+/**
+ * HR audit (§6.1, §7.2): every write, and every read of another person's HR data by an HR admin or HR viewer (and
+ * every export). The subject sees their own rows. Kept when the subject's record or account goes (`set null`, with
+ * the subject's name kept in `subject_name`).
+ */
+export const hrAudit = pgTable(
+  'hr_audit',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    actorId: uuid('actor_id').references(() => people.id, { onDelete: 'set null' }),
+    subjectStaffId: uuid('subject_staff_id').references(() => staffProfiles.id, { onDelete: 'set null' }),
+    subjectPersonId: uuid('subject_person_id').references(() => people.id, { onDelete: 'set null' }),
+    subjectName: text('subject_name'),
+    action: text('action').notNull(),
+    objectKind: text('object_kind').notNull(),
+    objectId: uuid('object_id'),
+    reason: text('reason').notNull().default(''),
+    before: jsonb('before').$type<Record<string, unknown>>(),
+    after: jsonb('after').$type<Record<string, unknown>>(),
+    commandId: uuid('command_id').unique(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('hr_audit_action_check', sql`${t.action} in (${list(HrAuditAction.options)})`),
+    index('hr_audit_subject_staff_idx').on(t.subjectStaffId, t.createdAt),
+    index('hr_audit_subject_person_idx').on(t.subjectPersonId, t.createdAt),
+    index('hr_audit_created_idx').on(t.createdAt),
   ],
 )

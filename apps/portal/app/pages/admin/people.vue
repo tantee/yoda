@@ -1,8 +1,12 @@
 <script setup lang="ts">
-import { keycloakAddUserUrl, keycloakUserUrl, type KeycloakConsole, type Person, type PersonPatch } from '@yoda/shared'
+import { keycloakAddUserUrl, keycloakUserUrl, type HrGrant, type HrGrantKind, type KeycloakConsole, type Person, type PersonPatch } from '@yoda/shared'
 import { useDisplay } from 'vuetify'
 import { peopleRows, type PeopleFilter } from '~/utils/people'
 import { initials } from '~/utils/nav'
+import StaffAudit from '~/components/staff/StaffAudit.vue'
+import StaffDirectory from '~/components/staff/StaffDirectory.vue'
+import StaffGrants from '~/components/staff/StaffGrants.vue'
+import StaffUnits from '~/components/staff/StaffUnits.vue'
 
 const { t } = useI18n()
 const api = useApi()
@@ -15,6 +19,48 @@ const loadFailure = ref<unknown>(null)
 const q = ref('')
 const filter = ref<PeopleFilter>('all')
 const { me } = useMe()
+const route = useRoute()
+
+// บุคลากร is also the staff directory (phase 1). Tabs by role: accounts for Yoda administrators; the directory, the
+// signed-in staff without a record, and units for HR readers; HR grants for administrators and HR admins; the access
+// history for HR admins. A Yoda administrator sees no HR data by being administrator (D4).
+const { nav: hrNav, ensure: ensureHr, refresh: refreshHr } = useHr()
+type Tab = 'accounts' | 'directory' | 'unlinked' | 'units' | 'grants' | 'audit'
+const tabs = computed<Tab[]>(() => {
+  const out: Tab[] = []
+  const hr = hrNav.value
+  if (hr?.reader) out.push('directory', 'unlinked', 'units')
+  if (me.value?.isAdmin) out.unshift('accounts')
+  if (me.value?.isAdmin || hr?.hrAdmin) out.push('grants')
+  if (hr?.hrAdmin) out.push('audit')
+  return out
+})
+const router = useRouter()
+const tab = computed<Tab>({
+  get: () => {
+    const q = route.query.tab as Tab | undefined
+    return q && tabs.value.includes(q) ? q : (tabs.value[0] ?? 'accounts')
+  },
+  set: (v) => {
+    void router.replace({ query: { ...route.query, tab: v === tabs.value[0] ? undefined : v, highlight: undefined } })
+  },
+})
+// The HR roles column on the accounts tab: grants are readable by administrators even with the module off.
+const hrGrants = ref<Map<string, HrGrantKind[]>>(new Map())
+async function loadGrants() {
+  if (!me.value?.isAdmin) return
+  try {
+    const list = await api<HrGrant[]>('/hr/grants')
+    const m = new Map<string, HrGrantKind[]>()
+    for (const g of list) m.set(g.personId, [...(m.get(g.personId) ?? []), g.grant])
+    hrGrants.value = m
+  } catch {
+    hrGrants.value = new Map()
+  }
+}
+async function grantsChanged() {
+  await Promise.all([loadGrants(), refreshHr()])
+}
 
 // Accounts live in Keycloak: links to its admin console (admins only; hidden when Yoda cannot tell where it is).
 const kcConsole = ref<KeycloakConsole | null>(null)
@@ -39,7 +85,6 @@ const busy = ref(false)
 const editError = ref('')
 
 // From the jump box: `?highlight=<person id>` marks that row and scrolls it into view.
-const route = useRoute()
 const highlight = computed(() => (typeof route.query.highlight === 'string' ? route.query.highlight : null))
 watch([highlight, () => people.value.length], async ([id]) => {
   if (!id) return
@@ -120,16 +165,27 @@ async function refresh() {
 }
 
 onMounted(() => {
+  if (me.value) void ensureHr(me.value.id)
+  if (!me.value?.isAdmin) return
   load()
   loadConsole()
+  loadGrants()
 })
 </script>
 
 <template>
   <div>
     <PageHeader :title="t('nav.admin.people')">
-      <template #meta><span>{{ t('people.hint') }} {{ t('people.keycloak.firstLogin') }}</span></template>
-      <template #actions>
+      <template #meta>
+        <span v-if="tab === 'accounts'">{{ t('people.hint') }} {{ t('people.keycloak.firstLogin') }}</span>
+        <span v-else>{{ t(`staff.tabHint.${tab}`) }}</span>
+      </template>
+      <template v-if="tabs.length > 1" #tabs>
+        <v-tabs v-model="tab" density="compact" color="primary" data-testid="people-tabs">
+          <v-tab v-for="k in tabs" :key="k" :value="k" :data-testid="`people-tab-${k}`">{{ t(`staff.tab.${k}`) }}</v-tab>
+        </v-tabs>
+      </template>
+      <template v-if="tab === 'accounts'" #actions>
         <v-btn
           variant="text"
           prepend-icon="mdi-refresh"
@@ -157,6 +213,11 @@ onMounted(() => {
       </template>
     </PageHeader>
 
+    <StaffDirectory v-if="tab === 'directory' || tab === 'unlinked'" :key="tab" :view="tab" :hr-admin="!!hrNav?.hrAdmin" />
+    <StaffUnits v-else-if="tab === 'units'" :hr-admin="!!hrNav?.hrAdmin" />
+    <StaffGrants v-else-if="tab === 'grants'" :yoda-admin="!!me?.isAdmin" :hr-admin="!!hrNav?.hrAdmin" @changed="grantsChanged" />
+    <StaffAudit v-else-if="tab === 'audit'" />
+    <template v-else>
     <v-alert v-if="consoleUnknown" type="info" variant="tonal" density="compact" class="mb-4" data-testid="people-kc-unknown">
       {{ t('people.keycloak.unknown') }}
       <NuxtLink to="/admin/settings/signin" class="text-primary">{{ t('people.keycloak.unknownLink') }}</NuxtLink>
@@ -185,6 +246,7 @@ onMounted(() => {
             <th>{{ t('people.name') }}</th>
             <th>{{ t('people.type') }}</th>
             <th>{{ t('people.skills') }}</th>
+            <th v-if="hrGrants.size">{{ t('staff.field.grants') }}</th>
             <th><span class="d-sr-only">{{ t('people.actions') }}</span></th>
           </tr>
         </thead>
@@ -215,6 +277,12 @@ onMounted(() => {
             <td>
               <div v-if="p.skills.length" class="d-flex flex-wrap ga-1">
                 <v-chip v-for="s in p.skills" :key="s" size="x-small" variant="outlined">{{ s }}</v-chip>
+              </div>
+              <span v-else class="text-caption text-medium-emphasis">–</span>
+            </td>
+            <td v-if="hrGrants.size" data-testid="person-hr-grants">
+              <div v-if="hrGrants.get(p.id)" class="d-flex flex-wrap ga-1">
+                <v-chip v-for="g in hrGrants.get(p.id)" :key="g" size="x-small" variant="tonal" color="secondary">{{ t(`staff.grant.${g}`) }}</v-chip>
               </div>
               <span v-else class="text-caption text-medium-emphasis">–</span>
             </td>
@@ -266,6 +334,8 @@ onMounted(() => {
         </li>
       </ul>
     </v-card>
+
+    </template>
 
     <AppDialog v-model="editOpen" :busy="busy" :dirty="dirty" data-testid="person-dialog">
       <template #title>{{ t('people.editTitle') }} <em>{{ editing?.displayName }}</em></template>

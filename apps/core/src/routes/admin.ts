@@ -9,6 +9,7 @@ import { departmentSettings } from '../db/schema.js'
 import { chatAgentLimits } from '../secretary/agentic.js'
 import { departmentStepAgent } from '../ai/steps.js'
 import { badgesOn } from '../motivation/stats.js'
+import { staffModuleOn } from '../staff/service.js'
 
 export async function funMode(db: Db): Promise<boolean> {
   const [row] = await db.select({ funMode: departmentSettings.funMode }).from(departmentSettings).where(eq(departmentSettings.id, 1))
@@ -67,6 +68,7 @@ export function adminRoutes(app: FastifyInstance): void {
   // Cosmetic shell settings, read-only for every signed-in user (requesters too).
   app.get('/ui-config', async (request) => {
     requireSignedIn(request)
-    return UiConfig.parse({ funMode: await funMode(app.deps.db) })
+    const [fun, staffModule] = await Promise.all([funMode(app.deps.db), staffModuleOn(app.deps.db)])
+    return UiConfig.parse({ funMode: fun, staffModule })
   })
 }
