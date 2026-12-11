@@ -191,6 +191,6 @@ const employmentItems = computed(() => (['active', 'left'] as const).map(v => ({
 </template>
 
 <style scoped>
-.staff-form { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 4px 16px; }
+.staff-form { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 16px 16px; }
 .staff-revoke { padding: 12px; border-radius: 8px; background: rgba(var(--v-theme-on-surface), .04); }
 </style>

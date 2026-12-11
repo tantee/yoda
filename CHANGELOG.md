@@ -4,6 +4,36 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.73.0 — 2026-12-11
+
+**Staff directory (บุคลากร), phase 1 of staff and competency**, as approved in
+[the proposal](docs/design/staff-management-proposal.md) (decisions D1–D20, §11 phase 1). **Off by default.**
+Migration `0086_staff_directory` (`org_units`, `staff_profiles`, `reporting_lines`, `hr_grants`, `hr_audit`, and the
+module switch on the department settings). Runners: no update needed.
+
+- **HR roles, apart from admin** (D4): *directory admin* (`hr_admin`) and *directory reader* (`hr_viewer`), granted
+  in **System → People → HR roles** by a Yoda administrator or a directory admin, with a reason. A Yoda administrator
+  sees the roles and the module switch, never the records. The last directory admin cannot be removed.
+- **The directory** in **Admin → บุคลากร**, now with tabs: employee ID, name, position, unit, direct supervisor and
+  HR roles per person; directory readers who are not Yoda administrators reach it from the บุคลากร menu. Directory
+  admins add and edit records (a stale edit is refused), set the supervisor *from a date* (the current line ends the
+  day before; a line entered by mistake is revoked with a reason, never deleted), mark people as left (their lines end
+  that day), keep units, and enrol signed-in staff who have no record yet (D18).
+- **CSV import and export.** Export writes the same columns the import reads, with spreadsheet formulas made
+  harmless. The import checks the whole file first (every row's changes and errors), then writes all or nothing; a
+  retried apply writes once. New units come from the file; `username` links a record to a person.
+- **Linking by employee ID** (D6): an `employee_id` claim in the sign-in token links the person to the record with that
+  ID, never by name or email. The built-in Keycloak gets the claim mapper and the user-profile attribute by itself;
+  the operations guide shows how to fill it from AD with an LDAP attribute mapper, and how to add it to your own
+  Keycloak.
+- **ข้อมูลของฉัน** (my record), for every staff member: the record, read-only, the supervisor history, *who accessed my
+  data*, **download my data** (a JSON file) and print. Not enrolled: the page says so and names the directory admins.
+- **ทีมของฉัน** (my team), for supervisors: their direct reports today, read-only, with a CSV export. A line that
+  ended, starts later or was revoked gives no access.
+- **Access history** (PDPA): every change, and every list view, record view and export of another person's data, is
+  recorded; directory admins read it all, each person reads their own. Requesters, and staff with neither a record
+  nor an HR role, get "not found" from the HR data. Timesheets are never read by the module.
+
 ## 1.72.0 — 2026-12-11
 
 **Project bots (บอทโครงการ): a dedicated assistant per project**, on the web, in LINE and Telegram groups, and
@@ -48,6 +78,7 @@ and chat batches keyed per route). Runners: no update needed.
   their link code to it. Notifications still go through the main Yoda Telegram bot (Yoda has had Telegram linking and
   notifications since 1.8).
 - Master key rotation re-wraps the project bots' sealed credentials; a key reset clears them (enter them again).
+
 
 ## 1.71.0 — 2026-12-11
 
@@ -175,6 +206,7 @@ the task to show what the runner's tool policy refused.
   pushed them itself, and says when a run added no commit to a branch that already had a merge request ("No new
   commits in this run: the merge request is unchanged"), instead of reading as if the merge request held the run's
   work.
+
 
 ## 1.69.1 — 2026-12-11
 

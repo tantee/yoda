@@ -972,6 +972,57 @@ skills, staff status and the admin right.
 - Project membership and roles are set on each project's **Members & settings** tab (a project keeps at least
   one PM).
 
+## Staff directory (1.73)
+
+The staff directory (บุคลากร) keeps each staff member's employee ID, position, unit and direct supervisor (with dates),
+for HR and for supervisors, with a record of who read or changed what. It is **off by default** and is personal
+data under PDPA: who sees what is decided on the server, and a Yoda administrator **does not** see it by being
+administrator (decision D4 of the [proposal](../design/staff-management-proposal.md)).
+
+**As a Yoda administrator** you open **System → People → HR roles** (สิทธิ์ HR):
+
+1. **Grant a directory admin** (ผู้ดูแลทะเบียน, `hr_admin`): pick a staff member, the role, and a reason. Grant a
+   second one if you can; the last directory admin cannot be removed.
+2. **Switch the staff directory on** (เปิดใช้ทะเบียนบุคลากร). Every staff member then sees **บุคลากร → ข้อมูลของฉัน**
+   (my record) in the menu, and supervisors also **ทีมของฉัน** (my team). Switching it off hides the menu and pages
+   from everyone and keeps the data.
+   ![HR roles: the module switch and who holds a role, as a Yoda administrator sees it](../images/hr-roles.webp)
+
+3. The **Accounts** tab (บัญชีผู้ใช้, the list above) gains an **HR roles** column. You see the roles, never the
+   records. If you need to read the directory, grant yourself *directory reader*: it shows in the access history.
+
+**As a directory admin** (who need not be a Yoda administrator) you open **บุคลากร → ทะเบียนบุคลากร**, which is the
+same page with these tabs:
+
+![The staff directory as a directory admin sees it](../images/hr-directory.webp)
+
+- **ทะเบียนบุคลากร** (directory): search by name, employee ID, username or position; filter by unit and status.
+  **Edit** opens a record: employee ID, name, position, unit, status (leaving ends their reporting lines that day), the
+  direct supervisor *from a date* (the current line ends the day before), the supervisor history (revoke a line
+  entered by mistake, with a reason), and a reason for the change. A change made by someone else meanwhile is refused
+  ("someone changed this record first"); open it again.
+- **นำเข้า CSV** (import): start from **ส่งออก CSV** (export) for the columns (`employee_id, display_name, username,
+  position, unit_code, unit_name, supervisor_employee_id, supervisor_from, employment, left_on`). An empty cell means
+  "no change"; a new unit code with a unit name creates the unit; `username` links the record to a person who has
+  signed in to Yoda. **ตรวจไฟล์** (check) shows every row's changes and errors; nothing is written until you press
+  **บันทึก** (write), and a file with any error row is not written at all.
+
+  ![CSV import: the check before anything is written](../images/hr-import.webp)
+- **รอลงทะเบียน** (awaiting enrolment): staff who signed in but have no record. **ลงทะเบียน** (enrol) creates their
+  record linked to their account.
+- **หน่วยงาน** (units): codes, Thai and English names, parent unit; close a unit that is no longer used.
+- **สิทธิ์ HR** (HR roles) and **ประวัติการเข้าถึง** (access history): every change, and every time someone viewed or
+  exported another person's data.
+
+A *directory reader* (ผู้อ่านทะเบียน, `hr_viewer`) sees the directory, units and enrolment list, and exports; they
+change nothing. Opening the directory or a record is recorded in the access history of the people shown, and each
+person sees it on their own **ข้อมูลของฉัน** page.
+
+**Linking by employee ID.** If Keycloak gives each person an `employee_id` (from AD, or typed in Keycloak), a record
+with the same employee ID is linked to the person when they next sign in, and they no longer wait for enrolment. With
+the built-in Keycloak the mapping is ready; filling it from AD is one LDAP mapper ([operations guide, section
+4c](../operations.md#4c-built-in-keycloak)).
+
 ## The built-in Keycloak
 
 On an install made with `install.sh --with-keycloak`, people sign in to Yoda's own Keycloak at

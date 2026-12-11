@@ -96,6 +96,10 @@ Owner checklist (realm `yoda` here; an existing organisation realm works the sam
 - [ ] **Claims in the access token:** `preferred_username` (default), and a **Group Membership** mapper named
       `groups` with **Full group path** on and **Add to access token** on. `azp` must equal the client id, which
       Keycloak does for tokens issued to `yoda-portal`.
+- [ ] **Employee ID (optional, staff directory 1.73):** a **User Attribute** mapper with user attribute
+      `employee_id`, token claim name `employee_id`, **Add to access token** on, and the attribute in the realm's
+      **User profile** (admins edit, users view). Fill it from your directory (an LDAP attribute mapper, section 4c)
+      or by hand. Yoda then links each person to their staff record on sign-in, by this ID only (section 8g).
 - [ ] **Staff group**, e.g. `/it-dev`, with every IT staff member in it. `STAFF_GROUP` is its full path.
       Everyone else who signs in is a requester. An admin can override staff status per person in
       Admin → People.
@@ -951,6 +955,14 @@ CA that is not public needs its root in Keycloak's truststore (`KC_TRUSTSTORE_PA
 mounted into Keycloak: ask before changing the compose files, or use `ldap://` with StartTLS only on a trusted
 network). Email (password reset, verification) is in **Realm settings → Email**; until it is set, reset passwords
 in the admin console.
+
+**Employee IDs from AD (staff directory, 1.73).** Yoda keeps the built-in realm's `employee_id` user-profile
+attribute and the `employee_id` token mapper in place by itself. To fill the attribute from AD, open the LDAP
+provider → **Mappers → Add mapper**: type **user-attribute-ldap-mapper**, user model attribute `employee_id`, LDAP
+attribute `employeeID` (or whichever attribute your directory keeps the ID in), **Read only** on, **Always read value
+from LDAP** on; save, then **Synchronize all users**. Everyone who signs in after that carries the ID, and a staff
+record with the same employee ID is linked to them (section 8g). Without AD, an admin types the attribute on each
+user's **Details** page, or HR enrols people from the portal instead.
 
 **Look and branding.** The built-in Keycloak uses Yoda's themes (section 2, "Yoda themes"): the sign-in pages,
 the account console (`https://<public name>/auth/realms/yoda/account`, where people change their password or
@@ -2115,6 +2127,30 @@ year's holidays under **System settings → Working hours and holidays** ([admin
 - A link carries meeting titles and times, due dates, release dates and away days for 30 days back and 180 ahead, with
   a link to each in the portal, never descriptions, places, online links or minutes; with *busy only* the titles are
   "ไม่ว่าง". Private meetings appear only in the links of the people in them.
+
+## 8g. Staff directory (1.73.0)
+
+The staff directory (บุคลากร, phase 1 of [the staff and competency proposal](design/staff-management-proposal.md)) is
+**off by default**. Migration `0086_staff_directory` adds `org_units`, `staff_profiles`, `reporting_lines`,
+`hr_grants`, `hr_audit` and `staff_module` on the department settings; nothing changes until an admin switches it on.
+
+- **Switch it on** in **System → People → HR roles** ([admin guide](guides/admin.md#staff-directory-173)): grant at
+  least one *directory admin* (`hr_admin`) first. Yoda administrators grant and revoke HR roles and the switch but see
+  no HR data by being administrators; to see it they grant themselves a role, which the access history records.
+- **Linking accounts.** A staff record is linked to a Yoda account by an HR admin (enrolment from **Awaiting
+  enrolment**, or the `username` column of the CSV), or by the `employee_id` claim when the person signs in: the
+  claim must equal the record's employee ID, and the record must not be linked yet. Names and emails never link.
+  The built-in Keycloak has the claim mapper already (section 4c, "Employee IDs from AD"); with your own Keycloak add
+  it as in section 2.
+- **CSV.** **Export CSV** writes UTF-8 with a BOM, cells that start with `=`, `+`, `-` or `@` get a leading `'`
+  (the import removes it again). The import checks the whole file first (dry run), writes all or nothing, and an
+  apply repeated with the same command id (a retry) writes once. At most 5,000 rows, 4 MB.
+- **Access history.** `hr_audit` keeps every write and every read of another person's HR data (list views,
+  record views, exports); a person's own reads are not recorded, a supervisor's views of their direct reports are
+  not recorded one by one (their exports are). Nothing in the portal edits or deletes it.
+- **Personal data.** HR data is in the database dumps (section 6): give the backups the same care as the
+  database, and when the directory is in use, keep the number of people who can read the backup volume small.
+  Timesheets are never read by this module.
 
 ## 9. Email, LINE and Telegram
 
