@@ -195,7 +195,7 @@ Bootstrap only: release and host (compose reads them before any container exists
 | Variable | Purpose | Required | Example |
 | --- | --- | --- | --- |
 | `YODA_IMAGE_PREFIX` | Registry path of the images; compose uses `<prefix>/<name>:<version>`. `install.sh` pins it in `release.env` (from the bundle); `deploy.sh` uses `ghcr.io/tantee/yoda` when it is set nowhere (never Docker Hub) | optional (`ghcr.io/tantee/yoda`) | `registry.example.org/group/yoda` |
-| `YODA_VERSION` | Release tag to run; `deploy.sh` pins it in `release.env`, never in `.env` (compose refuses to start without it) | yes, in `release.env` | `1.74.0` |
+| `YODA_VERSION` | Release tag to run; `deploy.sh` pins it in `release.env`, never in `.env` (compose refuses to start without it) | yes, in `release.env` | `1.75.0` |
 | `YODA_CORE_DIGEST` | Manifest digest of the core image; compose then runs `<prefix>/core:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
 | `YODA_PORTAL_DIGEST` | Manifest digest of the portal image; compose then runs `<prefix>/portal:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
 | `YODA_RUNNER_DIGEST` | Manifest digest of the runner image; compose then runs `<prefix>/runner:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
@@ -423,26 +423,26 @@ in your shell overrides `release.env`, so leave it unset.
 
    ```bash
    curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh
-   curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh -s -- --version 1.74.0 --dir /srv/yoda
+   curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh -s -- --version 1.75.0 --dir /srv/yoda
    ```
 
    Piping trusts GitHub's TLS for `install.sh` itself; everything it downloads is signature-checked. To verify
    `install.sh` itself first, download it and its checksums for a pinned release (the latest on
-   https://github.com/tantee/yoda/releases; `1.74.0` here is an example) from its GitHub Release, check them, then
+   https://github.com/tantee/yoda/releases; `1.75.0` here is an example) from its GitHub Release, check them, then
    run it:
 
    ```bash
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.74.0/install.sh
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.74.0/SHA256SUMS
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.74.0/SHA256SUMS.minisig
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.75.0/install.sh
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.75.0/SHA256SUMS
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.75.0/SHA256SUMS.minisig
    out=$(minisign -Vm SHA256SUMS -P RWSErktAr/A+x5Gvgr0x29wiu41FmYEVlJYoXyB6oJk4kvwQLOZs9O9j) &&
-     printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.74.0' &&
+     printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.75.0' &&
      sha256sum --check --ignore-missing SHA256SUMS &&
-     sh install.sh --version 1.74.0 --dir /srv/yoda
+     sh install.sh --version 1.75.0 --dir /srv/yoda
    ```
 
    Each command runs only when the one before it passed: the signature, then that the signed trusted comment
-   names this release (`Trusted comment: yoda release 1.74.0`), then the checksum of `install.sh`. Run that way,
+   names this release (`Trusted comment: yoda release 1.75.0`), then the checksum of `install.sh`. Run that way,
    `install.sh` uses the `SHA256SUMS` next to it and checks its own checksum against it. From an
    internal mirror add `--base-url 'https://files.example.org/yoda/releases/{version}/'` and
    `--image-prefix registry.example.org/group/yoda` (`{version}` becomes the version; the mirror's `install.sh`
@@ -487,7 +487,7 @@ in your shell overrides `release.env`, so leave it unset.
    `deploy.sh`. **Without the script:** copy `docker-compose.yml`,
    `docker-compose.prod.yml` and `ops/deploy/deploy.sh` (keep the paths) from the bundle or the release tag
    into the deploy directory, for a mirror put its path in `.env` as `YODA_IMAGE_PREFIX` (without one `deploy.sh` uses
-   `ghcr.io/tantee/yoda`), log in to a mirror's registry (section 1), and run `cd /srv/yoda && YODA_VERSION=1.74.0 sh ops/deploy/deploy.sh`.
+   `ghcr.io/tantee/yoda`), log in to a mirror's registry (section 1), and run `cd /srv/yoda && YODA_VERSION=1.75.0 sh ops/deploy/deploy.sh`.
 2. **Deploy** (what `install.sh` runs; later releases: section 5): it creates an empty
    `.env` when there is none, pulls the images, writes `release.env`, fills the bootstrap volume (`init`),
    runs the migrations, starts everything and waits until `/api/ready` answers. While setup is not finished it
@@ -1014,7 +1014,7 @@ assets, which `install.sh` downloads. How to cut a release, the signing key and 
 
 **Internal mirror (optional, GitLab CI).** For hosts that cannot reach GitHub, `.gitlab-ci.yml` keeps a mirror
 inside the network: it builds the four images for every pipeline on the default branch and on tags, and pushes
-them to `$CI_REGISTRY_IMAGE/<name>` tagged with the commit SHA, plus the version on tags (a mirrored tag `v1.74.0`
+them to `$CI_REGISTRY_IMAGE/<name>` tagged with the commit SHA, plus the version on tags (a mirrored tag `v1.75.0`
 is `1.4.0`) and `latest` on the default branch. On tags the `release-bundle` job also builds and signs the release
 bundle for the internal file server (below), and the manual `deploy` job deploys a tag over SSH. The rest of this
 part covers that pipeline; a host that installs from GitHub needs none of it.
@@ -1081,9 +1081,9 @@ Simpler, when the mirror only needs to copy what GitHub publishes: put the GitHu
    `deploy.sh` rewrites `release.env`, keeping a `YODA_IMAGE_PREFIX` pinned there.
 2. **Take a backup** on the host, every time: `cd /srv/yoda && dc run --rm backup --now`
    (wait for it to finish; it is the restore point if the upgrade or a later rollback goes wrong).
-3. The release is published (a maintainer pushed the tag `v1.74.0`, [releasing](releasing.md#cut-a-release)).
+3. The release is published (a maintainer pushed the tag `v1.75.0`, [releasing](releasing.md#cut-a-release)).
    **From GitHub:** on the host, as the deploy user, run the install one-liner with the install's directory
-   (`--version 1.74.0` pins the release; without it, the latest):
+   (`--version 1.75.0` pins the release; without it, the latest):
 
    ```bash
    curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh |
@@ -2221,6 +2221,33 @@ the department settings. Nothing is visible until the staff directory is on.
   policy and skill (before and after, reason `catalogue import`), like the manual edits do.
 - **Backups.** The registry and cycles are in the database dumps (section 6). They hold no personal data apart from
   who wrote or decided what.
+
+## 8i. Planning, IDPs and certification (1.75.0)
+
+Phase 3 of [the staff and competency proposal](design/staff-management-proposal.md). Migration
+`0088_staff_planning` adds `team_plans`, `team_plan_skills`, `expectations`, `personal_goals`, `idps`,
+`certifications`, `legacy_results` and `hr_import_runs`, and `hr_plan_min_skills` (default 2) on the department
+settings. Nothing is visible until the staff directory is on.
+
+- **Append-only tables.** Triggers refuse `UPDATE`, `DELETE` and `TRUNCATE` on `expectations` and `legacy_results`.
+  On `certifications` the only change allowed is verifying an unverified row (`verified` false → true); `DELETE` and
+  `TRUNCATE` are refused. As in section 8g, the triggers stop the application, not the database owner.
+- **Plans.** A supervisor writes only in the cycle's *supervisor planning* phase; directory admins act any time.
+  The requirements come from the cycle's rubric version (choose an approved one for the cycle before the window
+  opens: a cycle with none shows `no_rubric`). Submitting notifies the directory admins; approving, returning,
+  resetting and reopening notify the supervisor, and approval notifies the members.
+- **IDP AI draft.** `POST /hr/idps/:id/ai-draft` uses HR AI with the same self-hosted rule and redirect refusal as
+  section 8h, is limited to 10 a minute and 60 an hour per person (429 with `Retry-After`), and is logged as
+  `hr-idp` in the AI work log against the department budget. It sends the track, levels, competency and skill
+  texts and the days left, never a name, employee ID or unit. hr_audit keeps an `idp_ai` receipt (model, prompt
+  version `hr-idp/1`, input hash), not the text.
+- **Cut-over import.** Run it once, at the end of phase 3 (D19), in this order: staff CSV (8g), catalogue JSON (8h),
+  cycles with their timelines and rubric, then `yoda-staff-bundle` (admin guide). Keep the source file with your HR
+  records: the run stores its SHA-256 in `hr_import_runs`, not the file. Every imported item writes an hr_audit row
+  (reason `cut-over import`). Skill history, access requests and the former system's audit history are not
+  imported: keep the former system archived, read-only.
+- **Backups.** Plans, IDPs and certifications are personal data in the database dumps (section 6); handle the dumps
+  as HR records.
 
 ## 9. Email, LINE and Telegram
 

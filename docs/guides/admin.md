@@ -1109,6 +1109,74 @@ self-hosted**. A vLLM or Ollama provider that points at a public address doesn't
 cloud model (a tag such as `:cloud`). While HR AI is on, any change of the draft provider or model in the AI settings
 is recorded in the access history and sent to the directory admins.
 
+## Planning, IDPs and certification (1.75)
+
+Phase 3 of the [proposal](../design/staff-management-proposal.md): team plans, expectations, IDPs, personal goals,
+certification status, and the one-off cut-over import from the former system (D19). It needs phases 1 and 2 (the
+directory, the catalogue and a cycle with an approved rubric version and a *supervisor planning* phase).
+
+**Who does what**
+
+| | Staff | Supervisor | Directory reader | Directory admin |
+|---|---|---|---|---|
+| Own certification, expectation, IDP (after approval), goal | read; set own goal; comment on IDP | | | |
+| Own team's plan, expectations and IDPs | | write in the planning window | | |
+| Every team plan | | | read (recorded) | read; approve, return, reset, reopen; set expectations any time |
+| Certifications | own | own team | read (recorded) | record, verify |
+| Minimum skills per competency, cut-over import | | | | yes |
+
+**Plans** (บุคลากร → แผนทีม): choose the cycle; the list shows each supervisor's plan, its state and how many people
+have a level set. Open one to see it as the supervisor does.
+
+- **Approve** a submitted plan: it locks, and its members see their expected level, skills and IDP. You may approve
+  your own plan as a supervisor; the history marks it.
+- **Return** sends a submitted plan back to draft, with your reason.
+- **Reset to draft** takes an approved plan back to draft, with your reason; its members stop seeing it until it is
+  approved again.
+- **Reopen** one person of an approved plan, with a reason: the supervisor may set that person's level again, and
+  you **Approve** again to lock it.
+- **Minimum skills per competency** (default 2) applies to every plan.
+
+**Certifications**: from a member's row, **Certifications** shows their history (the read is recorded). **Add
+certification** records an exam result or a maintained level from a date; the end date comes from the cycle
+policy's validity for the level (fiscal years, October to September), unless continuing. A new or imported
+certification is *waiting for verification* and counts only once a directory admin presses **Verify**. Certification
+facts never change: a correction is a new certification.
+
+**HR AI** (the IDP draft) follows the HR AI card of 1.74: off by default, self-hosted models only unless you chose
+the department's draft model. Only the track, levels, competency and skill texts are sent.
+
+**Cut-over import** (directory admins, once, at the end of phase 3): bring the former system's plans, expected
+levels, IDPs, certifications and exam history in after the staff CSV, the catalogue JSON and the cycles.
+
+1. Prepare one JSON file in the generic `yoda-staff-bundle` format (below), converted from the former system's export
+   by your own script. People are matched by employee ID, tracks and competencies by code, cycles by label and skills
+   by approved title or earlier name.
+2. **แผนทีม → นำเข้าข้อมูลจากระบบเดิม**: the check shows per section what would be created, what is unchanged, what is
+   kept because Yoda already holds something else (never overwritten), and every error row. Nothing is written
+   while any row has an error.
+3. **Import**. A retried import writes once; running the same file again adds nothing. Every imported item is
+   recorded in the access history (reason `cut-over import`). Then verify the imported certifications.
+
+Skill history, access requests and the former system's audit history are not imported: keep it archived, read-only.
+
+```json
+{
+  "format": "yoda-staff-bundle",
+  "version": 1,
+  "certifications": [{ "sourceRef": "C-1", "employeeId": "000123", "trackCode": "T-DEV", "level": 2, "effectiveFrom": "2025-10-01" }],
+  "legacyResults": [{ "sourceRef": "L-1", "employeeId": "000123", "trackCode": "T-DEV", "requestedLevel": 3, "resultLevel": 2, "score": 71.5, "examDate": "2025-08-01", "documentStatus": "passed" }],
+  "expectations": [{ "sourceRef": "E-1", "cycleLabel": "Cycle 2027", "employeeId": "000123", "trackCode": "T-DEV", "expectedLevel": 2 }],
+  "idps": [{ "sourceRef": "I-1", "expectationRef": "E-1", "text": "Quarter 1: write tests for the main module" }],
+  "plans": [{ "sourceRef": "P-1", "cycleLabel": "Cycle 2027", "supervisorEmployeeId": "000100", "state": "approved",
+              "basket": ["REST API design"], "skills": [{ "trackCode": "T-DEV", "competencyCode": "DEMO-C2", "skillTitle": "Automated tests" }] }]
+}
+```
+
+`expiresOn` on a certification is optional (omitted: from the policy; `null`: continuing); `conditional` marks a
+conditional pass. Every section is optional, at most 20,000 rows each, 16 MB in all. Every `sourceRef` is unique in
+its section.
+
 ## The built-in Keycloak
 
 On an install made with `install.sh --with-keycloak`, people sign in to Yoda's own Keycloak at

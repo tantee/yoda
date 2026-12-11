@@ -1592,13 +1592,58 @@ department's skills and its yearly assessment, not people.
   what is new, updated or retired since the previous cycle. The dates stay out of the calendar assistant, and out
   of a calendar link unless you tick *Include my HR cycle dates* when you make a personal one.
 
-The portfolio, supervisor plans, committee review and exams come in later phases.
+Supervisor plans, IDPs and certification status came in 1.75 (next section). The portfolio, committee review and
+exams come in later phases.
 
 ### If you look after the catalogue
 
 Directory admins also manage the catalogue, the registry and the cycles; directory readers see every cycle and
 rubric version, drafts included, and export the catalogue. See the
 [admin guide](admin.md#competencies-skills-and-cycles-174).
+
+## My competency, team plans and IDPs (1.75)
+
+With the staff directory on, the บุคลากร group also has **สมรรถนะของฉัน** (my competency). Supervisors plan in
+**ทีมของฉัน → แผนทีม** (team plan).
+
+- **สมรรถนะของฉัน** (my competency), for the cycle you choose:
+  - your **certification**: the level and track you are certified at and its status (*current* until a date,
+    *continuing*, *renewal due* after the criteria changed, *expired*, *conditional*, *waiting for verification*,
+    *not certified*). Yoda works the status out from your certifications and the policy; nobody types it in. An
+    unverified or expired certification does not count, so your level counts as unknown;
+  - the **level expected of you** this cycle, who set it and when, and the skills your supervisor chose for each
+    competency that level needs. It shows once your supervisor's plan is approved;
+  - your **IDP** (แผนพัฒนารายบุคคล): the plan your supervisor wrote for you, once the plan is approved. You can send
+    a comment back; your supervisor is notified;
+  - **my own goal**: the track and level you aim for, with a note. It is yours alone: your supervisor reads it when
+    planning and never changes it;
+  - your certification and exam history.
+
+  *Export my data* on ข้อมูลของฉัน includes all of it.
+
+**If you supervise a team**, open **ทีมของฉัน → แผนทีม** while the cycle's *supervisor planning* phase is open (the
+dates show on the plan):
+
+1. **Set level** for each person: the track and the level you expect this cycle. Their certified level and their
+   own goal are shown next to it. Every change is a new version; earlier ones stay.
+2. **Skills per competency** lists what the expected levels need under the cycle's rubric. **Choose** at least two
+   approved skills for each (HR may set another minimum). The **basket** holds further approved skills the team may
+   use.
+3. **IDP**: write each person's development plan. **Draft with AI** (when HR AI is on) proposes one from the track,
+   the levels and the chosen skills; no name or employee ID is sent. The draft never replaces your text: **Use this
+   draft** copies it in for you to edit. If you change the person's level while the AI writes, its answer is
+   dropped; ask again.
+4. **Submit for approval** once nothing is missing (the plan lists what is). A directory admin approves it (it
+   locks and your people see it), or returns it with a reason. To change a locked plan, ask HR to reopen one
+   person, or to reset the plan to draft.
+
+Outside the window the plan is read-only.
+
+### If you look after plans and certifications
+
+Directory readers see **แผนทีม** (team plans) in the บุคลากร group: every supervisor's plan for a cycle. Opening one
+is recorded in each member's access history. Directory admins approve, return, reset and reopen plans, record and
+verify certifications, and run the cut-over import: see the [admin guide](admin.md#planning-idps-and-certification-175).
 
 ## Overall status
 
