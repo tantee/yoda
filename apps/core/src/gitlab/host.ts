@@ -178,7 +178,9 @@ export class GitLabHost implements CodeHost {
   /* 1.47.0: imports. */
 
   private changeRequestOf(m: GitLabMergeRequestFull): HostChangeRequest {
-    const pipeline = m.head_pipeline?.status ? (PIPELINE_STATES[m.head_pipeline.status] ?? null) : 'none'
+    // 1.79.2 (security re-review L1): GitLab leaves `head_pipeline` out when the token cannot read pipelines: unknown,
+    // never "none" (headPipelineOf).
+    const pipeline = headPipelineOf(m).pipeline ?? null
     return {
       repoExternalId: m.project_id,
       number: m.iid,

@@ -296,6 +296,11 @@ describe('imports on the hosts (1.47.0)', () => {
         },
       )
       expect(await host.readChangeRequest(repo, 12)).toMatchObject({ number: 12, author: 'somchai', targetBranch: 'main', pipeline: 'failed', draft: true, headSha: 'h1', body: 'Adds CSV' })
+      // 1.79.2 (security re-review L1): GitLab leaves head_pipeline out for a token that cannot read pipelines: unknown, not "none".
+      fake.stubs.unshift({ method: 'GET', path: '/api/v4/projects/42/merge_requests/14', status: 200, body: (({ head_pipeline: _p, ...rest }) => ({ ...rest, iid: 14 }))(full()) })
+      expect((await host.readChangeRequest(repo, 14)).pipeline).toBeNull()
+      fake.stubs.unshift({ method: 'GET', path: '/api/v4/projects/42/merge_requests/15', status: 200, body: full({ iid: 15, head_pipeline: null }) })
+      expect((await host.readChangeRequest(repo, 15)).pipeline).toBe('none')
       expect(await host.changeRequestForBranch(repo, 'feature/csv')).toMatchObject({ number: 12, state: 'opened' })
       expect(await host.branchInfo(repo, 'feature/csv')).toEqual({ name: 'feature/csv', sha: 'h1', protected: false, author: 'Somchai' })
       expect(await host.listBranches(repo, 'feat', 20)).toEqual(['feature/csv', 'feature/pdf'])

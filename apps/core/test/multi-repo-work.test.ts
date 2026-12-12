@@ -856,6 +856,15 @@ describe('an item across repositories without phases', { timeout: 60_000 }, () =
       expect(await sweep()).toBe(1)
       await app.deps.db.update(mergeRequests).set({ updatedAt: ago(2 * 24 * 60), healthCheckedAt: ago(120) }).where(eq(mergeRequests.id, mr.id))
       expect(await sweep()).toBe(0)
+      // Security re-review L3: "none" read once is read again after the grace period, then backs off like the rest when
+      // the host answers nothing.
+      const sha = mr.headSha!
+      await app.deps.db.update(mergeRequests).set({ pipeline: 'none', pipelineSha: sha, createdAt: ago(120), pipelineShaAt: ago(60), pipelineCheckedAt: ago(60), updatedAt: ago(5), healthCheckedAt: ago(60) }).where(eq(mergeRequests.id, mr.id))
+      expect(await sweep()).toBe(1)
+      await app.deps.db.update(mergeRequests).set({ healthCheckedAt: ago(5) }).where(eq(mergeRequests.id, mr.id))
+      expect(await sweep()).toBe(0)
+      await app.deps.db.update(mergeRequests).set({ healthCheckedAt: ago(15) }).where(eq(mergeRequests.id, mr.id))
+      expect(await sweep()).toBe(1)
     })
 
     it('a PM lets the work go on with a reason; others may not; taking it back makes it wait again', async () => {

@@ -25,7 +25,7 @@ import type { ImportedIdentities } from '../db/schema.js'
 import { agentRuns, knowledgeEntries, mergeRequests, people, projectRepos, projects, tasks, workItemRepos, workItems } from '../db/schema.js'
 import { endRun } from '../runners/records.js'
 import { sensitiveDefectIds } from '../defects/ai-view.js'
-import { recordMrNote, upsertMergeRequest } from '../gitlab/webhook.js'
+import { pipelineRead, recordMrNote, upsertMergeRequest } from '../gitlab/webhook.js'
 import type { JobRun } from '../jobs/queue.js'
 import { createAiEntryOnce } from '../knowledge/service.js'
 import { lockProject } from '../projects/access.js'
@@ -513,9 +513,11 @@ async function recordImport(ctx: WorkCtx, me: Me, workItemId: string, r: Resolve
     const [mr] = await tx.select().from(mergeRequests).where(and(eq(mergeRequests.repoId, r.repo.id), eq(mergeRequests.mrIid, r.cr.number)))
     if (mr) {
       mergeRequestId = mr.id
+      // 1.79.2 (security re-review L1): a pipeline state read from the host now, for the head it reported; recorded with
+      // its commit and time, like every other read, so readiness never trusts it for another head or older timestamps.
       await tx
         .update(mergeRequests)
-        .set({ ...(pipeline ? { pipeline } : {}), ...(r.cr.targetBranch ? { targetBranch: r.cr.targetBranch } : {}), updatedAt: sql`now()` })
+        .set({ ...(pipeline ? { pipeline, ...pipelineRead(r.cr.headSha ?? null) } : {}), ...(r.cr.targetBranch ? { targetBranch: r.cr.targetBranch } : {}), updatedAt: sql`now()` })
         .where(eq(mergeRequests.id, mr.id))
       queueHealth(ctx, [mr.id])
     }

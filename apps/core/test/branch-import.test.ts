@@ -211,6 +211,9 @@ describe('importing into a work item', () => {
     expect(link).toMatchObject({ importedBranch: 'feature/export', importedHeadSha: H1, importedAuthor: 'somchai', importedBy: dev.id })
     const [mr] = await d.select().from(mergeRequests)
     expect(mr).toMatchObject({ workItemId: w, mrIid: 12, sourceBranch: 'feature/export', pipeline: 'failed', targetBranch: 'main', headSha: H1 })
+    // 1.79.2 (security re-review L1): the pipeline read at import is recorded for the head it was read for.
+    expect(mr).toMatchObject({ pipelineSha: H1 })
+    expect(mr!.pipelineCheckedAt).not.toBeNull()
     // An import is not "the code task opened its merge request": the task stays for the runner.
     expect((await d.select().from(tasks).where(eq(tasks.id, impl!.id)))[0]!.state).toBe('open')
     // The review comments already there (not the bot's) are on the item, as webhooks record them.

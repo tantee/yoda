@@ -33,8 +33,10 @@ export async function refreshMrHealth(deps: CodeHostDeps, run: Pick<JobRun, 'id'
   const host = await hostForRepo(deps, row.repo)
   if (!host?.changeRequestHealth) return
   const ref = repoRef(row.repo)
-  // What a webhook writes after this moment is newer than this read (security review L2).
-  const startedAt = new Date()
+  // What a webhook writes after this moment is newer than this read (security review L2). The database's clock, the one
+  // every pipeline_checked_at is written with (security re-review L2), not this process's.
+  const [clock] = await deps.db.execute<{ at: string }>(sql`select now()::text as at`)
+  const startedAt = clock!.at
   let h: Awaited<ReturnType<NonNullable<typeof host.changeRequestHealth>>>
   try {
     h = await host.changeRequestHealth(ref, row.mr.mrIid)
@@ -59,8 +61,9 @@ export async function refreshMrHealth(deps: CodeHostDeps, run: Pick<JobRun, 'id'
   let pipeline: PipelineStatus | undefined = h.pipeline
   // GitHub's checks follow their own webhooks (`code-checks-refresh`): read them here only when not known for this head.
   const settled = pipelineKnown({ headSha: head, pipelineSha: row.mr.pipelineSha }) && ['success', 'failed', 'canceled'].includes(row.mr.pipeline)
-  if (pipeline === undefined && head && host.checksStatus && !settled) pipeline = await host.checksStatus(ref, head).catch(() => undefined)
-  const now = new Date()
+  if (pipeline === undefined && head && host.checksStatus && !settled) pipeline = await Promise.resolve()
+      .then(() => host.checksStatus!(ref, head))
+      .then((p) => p ?? undefined, () => undefined)
   const read = pipeline !== undefined && head ? { pipeline, sha: head, same: !!row.mr.pipelineSha && row.mr.pipelineSha.toLowerCase() === head.toLowerCase() } : null
   await deps.db
     .update(mergeRequests)
@@ -83,13 +86,13 @@ export async function refreshMrHealth(deps: CodeHostDeps, run: Pick<JobRun, 'id'
       .update(mergeRequests)
       .set({
         ...(headMoved ? { headSha: h.headSha } : {}),
-        ...(read ? { pipeline: read.pipeline, pipelineSha: read.sha, pipelineShaAt: read.same ? (row.mr.pipelineShaAt ?? now) : now, pipelineCheckedAt: now } : {}),
+        ...(read ? { pipeline: read.pipeline, pipelineSha: read.sha, pipelineShaAt: read.same && row.mr.pipelineShaAt ? row.mr.pipelineShaAt : sql`now()`, pipelineCheckedAt: sql`now()` } : {}),
       })
       .where(
         and(
           eq(mergeRequests.id, run.id),
           sql`${mergeRequests.headSha} is not distinct from ${row.mr.headSha}`,
-          sql`(${mergeRequests.pipelineCheckedAt} is null or ${mergeRequests.pipelineCheckedAt} <= ${startedAt.toISOString()}::timestamptz)`,
+          sql`(${mergeRequests.pipelineCheckedAt} is null or ${mergeRequests.pipelineCheckedAt} <= ${startedAt}::timestamptz)`,
         ),
       )
   }
@@ -152,7 +155,11 @@ export async function sweepMrPipelines(deps: { db: Db; jobs: { send: (n: 'code-m
             )
             and (${mergeRequests.healthCheckedAt} is null or ${mergeRequests.healthCheckedAt} < now() - ${backoff})
           )
-          or (${mergeRequests.pipeline} = 'none' and ${mergeRequests.pipelineSha} is not null and ${mergeRequests.pipelineCheckedAt} < ${since} + ${grace} and now() >= ${since} + ${grace})
+          or (
+            ${mergeRequests.pipeline} = 'none' and ${mergeRequests.pipelineSha} is not null and ${mergeRequests.pipelineCheckedAt} < ${since} + ${grace} and now() >= ${since} + ${grace}
+            -- Security re-review L3: the second read backs off too when the host answers nothing.
+            and (${mergeRequests.healthCheckedAt} is null or ${mergeRequests.healthCheckedAt} < ${since} + ${grace} or ${mergeRequests.healthCheckedAt} < now() - ${backoff})
+          )
         )`,
       ),
     )

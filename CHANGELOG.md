@@ -30,9 +30,13 @@ nullable columns on `merge_requests`). Upgrade core and the portal together. Run
 - **The health check writes only what is current.** It takes the head the host reports (a stored head that a missed
   webhook left behind no longer keeps an item "checking" forever). It writes the head and pipeline only when no
   webhook changed the head or recorded a pipeline state after its read began.
+- **An import records its pipeline like every other read.** Importing a branch's merge request records the pipeline
+  it read with the head it was read for. GitLab leaves out the head pipeline when the token cannot read pipelines:
+  that is now unknown ("checking"), not "no pipeline", which an older read's timestamps could have turned ready.
 - **The pipeline sweep is bounded.** It queues at most 200 merge requests a run, least recently checked first. One the
   host keeps not answering backs off: every 10 minutes for an hour after its last event, then hourly for a day, then
-  every 6 hours. The health check logs that the host did not report the head pipeline.
+  every 6 hours, also for the second "no pipeline" read. The health check logs that the host did not report the head
+  pipeline, and compares the times it writes on the database's clock.
 - **A phase waits for its previous phase's first pipeline.** A done phase whose head was read as "no pipeline" only
   once (just after a push, before its pipeline exists) now holds the next phase until the second read, a grace period
   later.
