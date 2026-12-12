@@ -326,7 +326,7 @@ export class GitLabClient {
   }
 
   /** A merge request with its target, conflict flag and commits behind its target (large projects §4.3). */
-  mergeRequestHealth(projectId: number, iid: number): Promise<{ target_branch: string; source_branch: string; has_conflicts?: boolean; detailed_merge_status?: string; merge_status?: string; diverged_commits_count?: number | null; sha?: string | null; state: string }> {
+  mergeRequestHealth(projectId: number, iid: number): Promise<{ target_branch: string; source_branch: string; has_conflicts?: boolean; detailed_merge_status?: string; merge_status?: string; diverged_commits_count?: number | null; sha?: string | null; state: string; head_pipeline?: { status?: string | null; sha?: string | null } | null }> {
     return this.request('GET', `/projects/${this.proj(projectId)}/merge_requests/${iid}?include_diverged_commits_count=true`)
   }
 

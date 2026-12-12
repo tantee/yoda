@@ -49,6 +49,11 @@ export const RepoReadiness = z.enum([
   'pipeline_running',
   /** No pipeline reported yet (Yoda waits a few minutes for one to start). */
   'pipeline_waiting',
+  /**
+   * 1.79.2: Yoda does not know the pipeline of the merge request's current head yet (never read, or a new push): it
+   * reads it from the host. Never ready until it knows.
+   */
+  'pipeline_checking',
 ])
 export type RepoReadiness = z.infer<typeof RepoReadiness>
 
@@ -104,6 +109,11 @@ export const WorkItemRepoView = z.object({
       url: z.string(),
       state: MergeRequestState,
       pipeline: PipelineStatus,
+      /**
+       * 1.79.2: `pipeline` was read for the merge request's current head. False: Yoda is checking it with the host (the
+       * order of work across repositories never treats it as ready meanwhile).
+       */
+      pipelineKnown: z.boolean().default(true),
       draft: z.boolean(),
       sourceBranch: z.string(),
       /** The phase item it belongs to, when not the item itself. */
@@ -191,7 +201,10 @@ export type RepoProceedInput = z.infer<typeof RepoProceedInput>
  */
 export const AUTO_FIX_PER_MR = 2
 
-/** 1.79.0: how long an open merge request without any pipeline reported waits before it counts as ready. */
+/**
+ * 1.79.0: how long an open merge request without any pipeline waits before it counts as ready. 1.79.2: "without any
+ * pipeline" means the host said so for its current head twice, this far apart (a webhook that never came is not "none").
+ */
 export const PIPELINE_GRACE_MS = 10 * 60 * 1000
 
 /**

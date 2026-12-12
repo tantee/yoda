@@ -99,6 +99,8 @@ const deps = live.attach({ db, bus, storage, ai, jobs, settings, outbound, setup
 await ensureLegacyConnection(deps)
 const app = await buildApp(deps)
 await registerJobHandlers(app.deps)
+// 1.79.2: open merge requests whose head pipeline Yoda never read (the order of work across repositories waits for it).
+await jobs.send('code-mr-pipeline-sweep', { id: 'start' }).catch((err) => app.log.warn({ err }, 'merge request pipeline backfill'))
 // The shared space keeps only staff, and coordinators who are administrators unless made one by hand.
 await syncSharedSpace(app.deps).catch((err) => app.log.warn({ err }, 'shared space membership sync'))
 // Telegram long polling (System settings → Telegram): idle unless the mode is polling; one instance polls at a time.

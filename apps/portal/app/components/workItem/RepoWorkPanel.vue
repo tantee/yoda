@@ -7,6 +7,7 @@ import type { RepoReadiness, RepoScope, RepoWorkStatus, WorkItemRepoView, WorkIt
  * repositories. A PM, SA or DEV may mark a repository as needing no change (with the reason) or as needing it.
  * 1.79.0: each planned repository shows whether it is ready for the ones after it (merge request open, no conflict,
  * pipeline green) and which it waits for; work that waits says why, and a PM may let it go on with a reason.
+ * 1.79.2: each open merge request shows its head's pipeline, or that Yoda is still checking it with the host.
  */
 const props = defineProps<{ workItemId: string; active: boolean }>()
 const emit = defineEmits<{ changed: [] }>()
@@ -28,7 +29,7 @@ const STATUS_ICON: Record<RepoWorkStatus, string> = {
 
 const READY_COLOR: Record<RepoReadiness, string> = {
   ready: 'success', merged: 'success', no_mr: 'default', draft: 'warning', conflict: 'error',
-  pipeline_failed: 'error', pipeline_running: 'info', pipeline_waiting: 'info',
+  pipeline_failed: 'error', pipeline_running: 'info', pipeline_waiting: 'info', pipeline_checking: 'info',
 }
 
 let seq = 0
@@ -182,7 +183,8 @@ watch(() => props.workItemId, load)
           <span class="d-inline-flex align-center ga-1">
             <span v-if="mr.phaseNumber" class="text-caption text-medium-emphasis">{{ t('repoWork.phaseMr', { n: mr.phaseNumber }) }}</span>
             <StatusChip kind="mr" :value="mr.state" size="x-small" />
-            <StatusChip v-if="mr.pipeline !== 'none'" kind="pipeline" :value="mr.pipeline" size="x-small" :label="t(`gitlab.pipeline.${mr.pipeline}`)" />
+            <StatusChip v-if="mr.state === 'opened' && !mr.pipelineKnown" kind="pipeline" value="pending" size="x-small" :label="t('repoWork.mrPipelineChecking')" data-testid="repo-work-mr-pipeline" data-pipeline="checking" />
+            <StatusChip v-else-if="mr.pipeline !== 'none' || mr.state === 'opened'" kind="pipeline" :value="mr.pipeline" size="x-small" :label="t(`gitlab.pipeline.${mr.pipeline}`)" data-testid="repo-work-mr-pipeline" :data-pipeline="mr.pipeline" />
           </span>
         </div>
         <div v-if="canEdit && !r.mrs.length" class="d-flex justify-end flex-wrap ga-1 mt-1">

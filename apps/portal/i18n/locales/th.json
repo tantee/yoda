@@ -8218,6 +8218,7 @@
     "changeWhat": "ในแผน",
     "phase": "เฟส {n}: {title}",
     "phaseMr": "เฟส {n}",
+    "mrPipelineChecking": "กำลังตรวจสอบ pipeline",
     "markChange": "เพิ่มในแผน",
     "markNoChange": "เอาออกจากแผน",
     "noChangeTitle": "เอา {path} ออกจากแผน",
@@ -8249,7 +8250,8 @@
       "conflict": "merge request ชนกับ branch ปลายทาง",
       "pipeline_failed": "pipeline ไม่ผ่าน",
       "pipeline_running": "pipeline กำลังทำงาน",
-      "pipeline_waiting": "รอ pipeline เริ่ม"
+      "pipeline_waiting": "รอ pipeline เริ่ม",
+      "pipeline_checking": "กำลังตรวจสอบสถานะ pipeline"
     },
     "waiting": "งานของ {path} รออยู่ จะเริ่มเมื่อ repository ที่ต้องทำก่อนพร้อม:",
     "waitingHint": "พร้อมคือ merge request เปิดอยู่ ไม่ชน และ pipeline ผ่าน Yoda ส่ง pipeline ที่ไม่ผ่านกลับให้ AI แก้เองสูงสุด 2 ครั้งต่อ merge request ถ้าชนหรือแก้ไม่สำเร็จจะแจ้ง PM",

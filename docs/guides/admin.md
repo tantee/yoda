@@ -407,7 +407,8 @@ admin checks:
 - **Runners 1.45 for stream branches.** Items in a stream that uses its own branch are offered only to runners 1.45.0
   or later; an older runner never sees them. Trunk-based items run on any runner.
 - **Branch health** is refreshed from webhooks and by a nightly sweep (04:45, `code-mr-health-sweep`); without
-  webhooks it is at most a day old.
+  webhooks it is at most a day old. Since 1.79.2 a sweep every 10 minutes (`code-mr-pipeline-sweep`) also reads the
+  head pipeline of work items' open merge requests whose pipeline is not known or not settled.
 
 ### Conflict resolution and release trains (1.46)
 

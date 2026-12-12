@@ -23,24 +23,60 @@ import { acrossRepos, itemRepoLinks, pendingRepos, plannedRepos, type RepoLinkRo
 
 type Conn = Db | Tx
 
-export type MrFacts = { state: string; draft: boolean; hasConflicts: boolean; pipeline: string; createdAt: Date }
+export type MrFacts = {
+  state: string
+  draft: boolean
+  hasConflicts: boolean
+  pipeline: string
+  createdAt: Date
+  /** 1.79.2: the merge request's head, and the commit `pipeline` is the state of (null: never read). */
+  headSha?: string | null
+  pipelineSha?: string | null
+  /** 1.79.2: when Yoda first read a pipeline state for `pipelineSha`, and when it last read one. */
+  pipelineShaAt?: Date | null
+  pipelineCheckedAt?: Date | null
+}
+
+/**
+ * 1.79.2: does Yoda know the pipeline of the merge request's current head? Only a state read for that commit counts:
+ * a merge request recorded before 1.79.2 (no webhook ever came, or it came before the upgrade) or one pushed to since
+ * is "checking" until the host is asked (`code-mr-health`), never ready.
+ */
+export function pipelineKnown(mr: Pick<MrFacts, 'headSha' | 'pipelineSha'>): boolean {
+  if (!mr.pipelineSha) return false
+  return !mr.headSha || mr.headSha.toLowerCase() === mr.pipelineSha.toLowerCase()
+}
+
+/**
+ * 1.79.2: the host said "no pipeline" for this head, and said it again at least the grace period after it first read a
+ * state for it: the repository has no CI for this branch. One "none" read just after a push is not enough (the pipeline
+ * may not be created yet); `code-mr-health` reads again once the grace period passed.
+ */
+export function noPipelineConfirmed(mr: Pick<MrFacts, 'pipeline' | 'pipelineShaAt' | 'pipelineCheckedAt' | 'createdAt'>): boolean {
+  if (mr.pipeline !== 'none' || !mr.pipelineCheckedAt) return false
+  const since = Math.max(mr.pipelineShaAt?.getTime() ?? 0, mr.createdAt.getTime())
+  return mr.pipelineCheckedAt.getTime() - since >= PIPELINE_GRACE_MS
+}
 
 /** One merge request's readiness for the work that waits for it. */
-export function mrReadiness(mr: MrFacts, now: Date): RepoReadiness {
+export function mrReadiness(mr: MrFacts, _now?: Date): RepoReadiness {
   if (mr.state === 'merged') return 'merged'
   if (mr.state !== 'opened') return 'no_mr'
   if (mr.draft) return 'draft'
   if (mr.hasConflicts) return 'conflict'
+  // 1.79.2: only the pipeline of the current head counts; one Yoda has not read is never ready.
+  if (!pipelineKnown(mr)) return 'pipeline_checking'
   if (mr.pipeline === 'failed' || mr.pipeline === 'canceled') return 'pipeline_failed'
   if (mr.pipeline === 'pending' || mr.pipeline === 'running') return 'pipeline_running'
-  // No pipeline reported: one may still start (the webhook comes a little later). Past the grace period the
-  // repository has no CI for this branch, and the merge request counts as ready.
-  if (mr.pipeline === 'none' && now.getTime() - mr.createdAt.getTime() < PIPELINE_GRACE_MS) return 'pipeline_waiting'
-  return 'ready'
+  if (mr.pipeline === 'success') return 'ready'
+  // No pipeline: one may still start (its webhook comes a little later). Ready only once the host said "none" again
+  // after the grace period: the repository has no CI for this branch.
+  if (mr.pipeline === 'none' && noPipelineConfirmed(mr)) return 'ready'
+  return 'pipeline_waiting'
 }
 
 /** Worst first: the readiness a repository shows when its merge requests disagree. */
-const SEVERITY: RepoReadiness[] = ['conflict', 'pipeline_failed', 'draft', 'pipeline_running', 'pipeline_waiting', 'no_mr', 'ready', 'merged']
+const SEVERITY: RepoReadiness[] = ['conflict', 'pipeline_failed', 'draft', 'pipeline_running', 'pipeline_checking', 'pipeline_waiting', 'no_mr', 'ready', 'merged']
 
 /**
  * A repository's readiness from its merge requests (open and merged; closed ones never count): the worst open one,
@@ -187,10 +223,12 @@ export async function phaseUpstreamWaits(db: Conn, parentId: string, depChildId:
   const out: RepoWaitOn[] = []
   for (const m of mrs) {
     const readiness = mrReadiness(m, now)
-    // A done phase passed its code review already; a pipeline not reported yet does not hold the next one (nothing
-    // would look again once the grace period ends). A running one does: its result re-checks (afterMrChange).
+    // A pipeline that is running, not read for the current head (`pipeline_checking`) or not there yet
+    // (`pipeline_waiting`) holds the next phase. 1.79.2 (security review L3): before, a pipeline not reported yet did
+    // not hold it, because nothing looked again once the grace period ended; now the pipeline sweep reads it again, and
+    // a change in readiness re-checks the phases (afterMrChange).
     const link = links.get(m.repoId)
-    if (repoReadyFor(readiness) || readiness === 'pipeline_waiting' || (link && proceedHolds(link, ready.get(m.repoId)?.open ?? []))) continue
+    if (repoReadyFor(readiness) || (link && proceedHolds(link, ready.get(m.repoId)?.open ?? []))) continue
     out.push({ repoId: m.repoId, path: links.get(m.repoId)?.path ?? '', readiness, mrUrl: m.url, mrId: m.id, headSha: m.headSha ?? null, open: ready.get(m.repoId)?.open ?? [] })
   }
   return out
@@ -244,6 +282,7 @@ export const READINESS_TEXT: Record<RepoReadiness, string> = {
   pipeline_failed: 'pipeline ไม่ผ่าน / pipeline failed',
   pipeline_running: 'pipeline กำลังรัน / pipeline running',
   pipeline_waiting: 'รอ pipeline เริ่ม / waiting for a pipeline to start',
+  pipeline_checking: 'กำลังตรวจสอบสถานะ pipeline / checking the pipeline',
 }
 
 /**

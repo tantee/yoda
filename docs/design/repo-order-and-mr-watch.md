@@ -49,10 +49,39 @@ open. If none is open, it is `merged` when one was merged; otherwise it is `no_m
 | `conflict` | Conflicts with its target branch | no |
 | `pipeline_failed` | Pipeline failed or was cancelled | no |
 | `pipeline_running` | Pipeline pending or running | no |
-| `pipeline_waiting` | No pipeline reported yet. If a project has no CI, this becomes `ready` after a grace period of 10 minutes. | no |
+| `pipeline_waiting` | The host said the head has no pipeline. If it says so again at least 10 minutes later (the grace period), the project has no CI for the branch and this becomes `ready`. | no |
+| `pipeline_checking` | Since 1.79.2: Yoda has not read the pipeline of the merge request's current head (recorded before 1.79.2, a webhook that never came, or a new push). | no |
 
-A phase is gated the same way, with one exception. In the phase's `depends_on` check, `pipeline_waiting` does not
-block, because no event would re-check the phase once the grace period ends.
+A phase is gated the same way. Before 1.79.2, `pipeline_waiting` did not block a phase's `depends_on` check, because
+no event re-checked the phase once the grace period ended. The pipeline sweep now reads the pipeline again, so it
+blocks.
+
+### Where the pipeline state comes from (1.79.2)
+
+Readiness trusts a pipeline state only for the merge request's current head. `merge_requests.pipeline_sha` is the
+commit the state was read for. `pipeline_sha_at` is when Yoda first read a state for that commit, and
+`pipeline_checked_at` is when it last read one. Three sources write them:
+
+- A GitLab pipeline webhook (its `sha`). Every pipeline webhook of an open merge request queues a health check. A
+  webhook never makes a merge request ready by itself: a success is recorded as not known for any commit until the
+  host's head pipeline confirms it. A branch pipeline matched by ref, or a late rerun, can report success while the
+  merge request's own head pipeline failed (security review M1).
+- GitHub's checks refresh (the head commit's checks).
+- The merge request health check (`code-mr-health`). It reads GitLab's `head_pipeline` with the merge request, or
+  GitHub's checks when they are not known for the head. A change in readiness re-checks the work that waits
+  (`afterMrChange`).
+
+`code-mr-pipeline-sweep` runs every 10 minutes and once at start. It queues a health check of every open merge request
+of a work item whose head pipeline is not known, is still pending or running (its webhook may never come), or was read
+as "none" once and is due for the second read after the grace period. It queues at most 200 a run, least recently
+checked first. A merge request whose host keeps not answering backs off: every 10 minutes for an hour after its last
+event, then hourly for a day, then every 6 hours. The health check writes the host's head and pipeline only when no
+webhook changed the head or recorded a pipeline state after the read began.
+
+1.79.0 counted a pipeline that was never recorded (`none`) as "no CI" once the grace period passed. A backend merge
+request with three red pipelines, whose webhooks came before the server ran 1.79, therefore read `ready`, and the
+web UI's work did not wait for it. Since 1.79.2 such a merge request is `pipeline_checking` until its head pipeline is
+read. The pipeline sweep at start reads every such merge request.
 
 ## Dependencies
 

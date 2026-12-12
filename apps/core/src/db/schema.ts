@@ -1622,6 +1622,14 @@ export const mergeRequests = pgTable(
     authorLogin: text('author_login'),
     draft: boolean('draft').notNull().default(false),
     pipeline: text('pipeline').notNull().default('none'),
+    /**
+     * 1.79.2: the commit `pipeline` is the state of (a pipeline webhook's sha, the checks read, the host's head pipeline).
+     * Null: never read (merge requests recorded before 1.79.2). Readiness trusts `pipeline` only for the current head.
+     */
+    pipelineSha: text('pipeline_sha'),
+    /** 1.79.2: when Yoda first read a pipeline state for `pipelineSha`, and when it last read one. */
+    pipelineShaAt: timestamp('pipeline_sha_at', { withTimezone: true }),
+    pipelineCheckedAt: timestamp('pipeline_checked_at', { withTimezone: true }),
     /** Large projects §4.3: the branch it merges into, and its health as the host last reported it. */
     targetBranch: text('target_branch'),
     behindBy: integer('behind_by'),

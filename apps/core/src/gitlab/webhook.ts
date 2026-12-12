@@ -555,11 +555,18 @@ async function onPipeline(ctx: WorkCtx, hook: z.infer<typeof PipelineHook>, scop
     if (!which) continue
     const mrs = await ctx.tx
       .update(mergeRequests)
-      .set({ pipeline: status, updatedAt: sql`now()` })
+      // 1.79.2 (security review M1): a webhook never makes a merge request ready by itself. A branch pipeline matched by
+      // ref, or a late or rerun pipeline, can say "success" while the merge request's own head pipeline failed: a
+      // success is recorded as not known for any commit (`pipeline_checking`) until the host's head pipeline confirms
+      // it. A failure or a running pipeline only ever holds work back, so it is recorded for its commit.
+      .set({ pipeline: status, ...pipelineRead(status === 'success' ? null : sha), updatedAt: sql`now()` })
       .where(and(eq(mergeRequests.repoId, repo.id), which))
       .returning()
     for (const mr of mrs) {
       matched = true
+      // Every pipeline webhook of an open merge request asks the host for its head pipeline (`code-mr-health`): the last
+      // webhook to arrive is not necessarily the head's state.
+      if (mr.state === 'opened') queueHealth(ctx, [mr.id])
       await pipelineResult(ctx, repo, mr, status, pipelineId)
     }
   }
@@ -679,4 +686,16 @@ export async function recordIssueNote(ctx: WorkCtx, scope: RepoScope, botUserId:
     })
   }
   return OK
+}
+
+/**
+ * 1.79.2: the columns recording that a pipeline state was read for commit `sha` now (`pipelineShaAt` keeps the first
+ * read of that commit; the grace period for "no pipeline" counts from it). A state without its commit is not trusted.
+ */
+export function pipelineRead(sha: string | null) {
+  return {
+    pipelineSha: sha,
+    pipelineShaAt: sha ? sql`case when ${mergeRequests.pipelineSha} = ${sha} then coalesce(${mergeRequests.pipelineShaAt}, now()) else now() end` : null,
+    pipelineCheckedAt: sql`now()`,
+  }
 }

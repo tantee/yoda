@@ -4,6 +4,48 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.79.2 — 2026-12-13
+
+**The order of work across repositories reads the head pipeline.** One migration (`0093_mr_pipeline_sha`: three
+nullable columns on `merge_requests`). Upgrade core and the portal together. Runners are unchanged.
+
+- **A pipeline Yoda never read is never "ready".** 1.79.0 counted a merge request whose pipeline it had never recorded
+  (`none`) as having no CI once 10 minutes had passed. On a live item, a backend merge request with three red
+  pipelines (`maven_test`), all from before the server ran 1.79, read **พร้อม** (ready). The web UI's work, planned
+  after it, did not wait. Readiness now trusts only a pipeline state read for the merge request's current head
+  (`pipeline_sha`). Without one, the repository is **กำลังตรวจสอบสถานะ pipeline** (`pipeline_checking`, checking the
+  pipeline) and the work after it waits. A push makes the earlier pipeline unknown again. "No pipeline" counts as no CI
+  only when the host says so twice, at least the grace period apart.
+- **Core asks the host.** The merge request health check (`code-mr-health`) now also reads the head pipeline: GitLab's
+  `head_pipeline`, or GitHub's checks when they are not known for the head. A new sweep (`code-mr-pipeline-sweep`,
+  every 10 minutes) reads again every open merge request of a work item whose head pipeline is not known, still
+  pending or running, or read as "none" only once. A change in readiness re-checks the work that waits. A GitLab
+  pipeline webhook records the commit it is for. A pipeline of another commit than the known head (an older push
+  finishing late) queues a health check.
+- **A webhook never makes a merge request ready.** A branch pipeline matched to the merge request by its branch, or
+  a late or rerun pipeline, can report success while the merge request's own head pipeline failed. A success from a
+  webhook is now recorded as not known for any commit ("checking") until the host's head pipeline confirms it, and
+  every pipeline webhook of an open merge request asks the host. A failure or a running pipeline from a webhook only
+  ever holds work back, and is recorded for its commit.
+- **The health check writes only what is current.** It takes the head the host reports (a stored head that a missed
+  webhook left behind no longer keeps an item "checking" forever). It writes the head and pipeline only when no
+  webhook changed the head or recorded a pipeline state after its read began.
+- **An import records its pipeline like every other read.** Importing a branch's merge request records the pipeline
+  it read with the head it was read for. GitLab leaves out the head pipeline when the token cannot read pipelines:
+  that is now unknown ("checking"), not "no pipeline", which an older read's timestamps could have turned ready.
+- **The pipeline sweep is bounded.** It queues at most 200 merge requests a run, least recently checked first. One the
+  host keeps not answering backs off: every 10 minutes for an hour after its last event, then hourly for a day, then
+  every 6 hours, also for the second "no pipeline" read. The health check logs that the host did not report the head
+  pipeline, and compares the times it writes on the database's clock.
+- **A phase waits for its previous phase's first pipeline.** A done phase whose head was read as "no pipeline" only
+  once (just after a push, before its pipeline exists) now holds the next phase until the second read, a grace period
+  later.
+- **Existing merge requests are backfilled.** Core runs the pipeline sweep once at start, so open merge requests of
+  work items whose head pipeline it has not read get their real state within minutes of the upgrade.
+- **The merge request badge shows the pipeline.** In the repository panel (**งานแยกตาม repository**), each open merge
+  request shows its head pipeline (passed, failed, running, no pipeline) or **กำลังตรวจสอบ pipeline** (checking the
+  pipeline) while core reads it. Before, it showed only **เปิดอยู่** (open) when no pipeline was recorded.
+
 ## 1.79.1 — 2026-12-12
 
 **The 1.79.0 review lows.** Fixes from the final review of 1.79.0 and the security review of this release. One
