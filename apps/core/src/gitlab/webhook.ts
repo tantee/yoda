@@ -555,14 +555,18 @@ async function onPipeline(ctx: WorkCtx, hook: z.infer<typeof PipelineHook>, scop
     if (!which) continue
     const mrs = await ctx.tx
       .update(mergeRequests)
-      .set({ pipeline: status, ...pipelineRead(sha), updatedAt: sql`now()` })
+      // 1.79.2 (security review M1): a webhook never makes a merge request ready by itself. A branch pipeline matched by
+      // ref, or a late or rerun pipeline, can say "success" while the merge request's own head pipeline failed: a
+      // success is recorded as not known for any commit (`pipeline_checking`) until the host's head pipeline confirms
+      // it. A failure or a running pipeline only ever holds work back, so it is recorded for its commit.
+      .set({ pipeline: status, ...pipelineRead(status === 'success' ? null : sha), updatedAt: sql`now()` })
       .where(and(eq(mergeRequests.repoId, repo.id), which))
       .returning()
     for (const mr of mrs) {
       matched = true
-      // 1.79.2: a pipeline of another commit than the head Yoda knows (an older push finishing late, or the push's own
-      // webhook not here yet) does not tell the head's state: the host is asked (repo-order.ts trusts the head's only).
-      if (mr.state === 'opened' && (!sha || !mr.headSha || mr.headSha.toLowerCase() !== sha.toLowerCase())) queueHealth(ctx, [mr.id])
+      // Every pipeline webhook of an open merge request asks the host for its head pipeline (`code-mr-health`): the last
+      // webhook to arrive is not necessarily the head's state.
+      if (mr.state === 'opened') queueHealth(ctx, [mr.id])
       await pipelineResult(ctx, repo, mr, status, pipelineId)
     }
   }

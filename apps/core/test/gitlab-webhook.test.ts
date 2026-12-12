@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify'
 import type { Repo, Task, WorkItemDetail } from '@yoda/shared'
 import { and, eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { mrReadiness } from '../src/work/repo-order.js'
 import { events, gitlabDeliveries, gitlabSettings, knowledgeEntries, mergeRequests, notifications, reviewComments } from '../src/db/schema.js'
 import { GitLabClient } from '../src/gitlab/client.js'
 import { PORTAL_NOTE_MARKER } from '../src/gitlab/issue-section.js'
@@ -286,28 +287,32 @@ describe('gitlab webhook', () => {
       expect(after.filter((n) => n.dedupeKey?.startsWith('pipeline:'))).toHaveLength(2)
     })
 
-    it('1.79.2: records the commit a pipeline state is for; a state for another commit than the head asks the host', async () => {
+    it('1.79.2: records the commit a failed or running pipeline is for; a success is never trusted from a webhook (security review M1)', async () => {
       await itemInDev()
       await hook(mr({ description: 'Closes #12' }))
       const head = 'a'.repeat(40)
       await app.deps.db.update(mergeRequests).set({ headSha: head })
       sent.length = 0
+      const health = () => sent.filter((j) => j.name === 'code-mr-health').length
       await hook(pipeline({ id: 311, status: 'failed', sha: head }))
       let [row] = await mrRows()
       expect(row).toMatchObject({ pipeline: 'failed', pipelineSha: head })
       expect(row!.pipelineCheckedAt).not.toBeNull()
       const firstAt = row!.pipelineShaAt
       expect(firstAt).not.toBeNull()
-      expect(sent.filter((j) => j.name === 'code-mr-health')).toHaveLength(0)
+      // Every pipeline webhook asks the host for the head pipeline.
+      expect(health()).toBe(1)
       // The same commit again keeps when its state was first read (the "no pipeline" grace counts from it).
       await hook(pipeline({ id: 312, status: 'running', sha: head }))
       ;[row] = await mrRows()
       expect(row!.pipelineShaAt?.getTime()).toBe(firstAt!.getTime())
-      // An older push's pipeline finishing late: recorded for its commit, and the host is asked about the head.
-      await hook(pipeline({ id: 313, status: 'success', sha: 'c'.repeat(40) }))
+      // A branch pipeline (matched by ref) for the same head succeeds after the merge request's own one failed: not
+      // trusted. The state is unknown ("checking") until the host's head pipeline says, never ready.
+      await hook(pipeline({ id: 313, status: 'success', sha: head, mrIid: null }))
       ;[row] = await mrRows()
-      expect(row).toMatchObject({ pipeline: 'success', pipelineSha: 'c'.repeat(40) })
-      expect(sent.filter((j) => j.name === 'code-mr-health').map((j) => j.id)).toEqual([row!.id])
+      expect(row).toMatchObject({ pipeline: 'success', pipelineSha: null })
+      expect(mrReadiness(row!)).toBe('pipeline_checking')
+      expect(health()).toBe(3)
     })
 
     it('records review comments on the item\'s merge request with file and line (D10); never system or bot notes; a failure queues one auto-fix', async () => {

@@ -33,6 +33,8 @@ export async function refreshMrHealth(deps: CodeHostDeps, run: Pick<JobRun, 'id'
   const host = await hostForRepo(deps, row.repo)
   if (!host?.changeRequestHealth) return
   const ref = repoRef(row.repo)
+  // What a webhook writes after this moment is newer than this read (security review L2).
+  const startedAt = new Date()
   let h: Awaited<ReturnType<NonNullable<typeof host.changeRequestHealth>>>
   try {
     h = await host.changeRequestHealth(ref, row.mr.mrIid)
@@ -60,7 +62,7 @@ export async function refreshMrHealth(deps: CodeHostDeps, run: Pick<JobRun, 'id'
   if (pipeline === undefined && head && host.checksStatus && !settled) pipeline = await host.checksStatus(ref, head).catch(() => undefined)
   const now = new Date()
   const read = pipeline !== undefined && head ? { pipeline, sha: head, same: !!row.mr.pipelineSha && row.mr.pipelineSha.toLowerCase() === head.toLowerCase() } : null
-  const [after] = await deps.db
+  await deps.db
     .update(mergeRequests)
     .set({
       targetBranch: h.targetBranch,
@@ -68,13 +70,34 @@ export async function refreshMrHealth(deps: CodeHostDeps, run: Pick<JobRun, 'id'
       // Not known yet (the host is still computing) keeps what was known.
       ...(h.conflicts !== null ? { hasConflicts: h.conflicts } : {}),
       ...(files ? { changedFiles: files.slice(0, HEALTH_FILES) } : {}),
-      // A merge request recorded without its head (GitLab before 1.14) gets it.
-      ...(!row.mr.headSha && h.headSha ? { headSha: h.headSha } : {}),
-      ...(read ? { pipeline: read.pipeline, pipelineSha: read.sha, pipelineShaAt: read.same ? (row.mr.pipelineShaAt ?? now) : now, pipelineCheckedAt: now } : {}),
       healthCheckedAt: sql`now()`,
     })
     .where(eq(mergeRequests.id, run.id))
-    .returning()
+  // 1.79.2: the head and its pipeline as the host reports them now (security review L4: a stored head a missed webhook
+  // left behind would never match a pipeline read). Written only when nothing newer came meanwhile (L2): the head is
+  // still the one read before asking, and no pipeline state was recorded after this read started. A webhook that did
+  // come queued its own health check.
+  const headMoved = !!h.headSha && h.headSha.toLowerCase() !== (row.mr.headSha ?? '').toLowerCase()
+  if (read || headMoved) {
+    await deps.db
+      .update(mergeRequests)
+      .set({
+        ...(headMoved ? { headSha: h.headSha } : {}),
+        ...(read ? { pipeline: read.pipeline, pipelineSha: read.sha, pipelineShaAt: read.same ? (row.mr.pipelineShaAt ?? now) : now, pipelineCheckedAt: now } : {}),
+      })
+      .where(
+        and(
+          eq(mergeRequests.id, run.id),
+          sql`${mergeRequests.headSha} is not distinct from ${row.mr.headSha}`,
+          sql`(${mergeRequests.pipelineCheckedAt} is null or ${mergeRequests.pipelineCheckedAt} <= ${startedAt.toISOString()}::timestamptz)`,
+        ),
+      )
+  }
+  if (!read && !pipelineKnown({ headSha: head, pipelineSha: row.mr.pipelineSha }) && row.mr.workItemId) {
+    // The host did not say (GitLab: no `head_pipeline` in the answer, e.g. a token without read access to pipelines).
+    console.warn(`code-mr-health: ${row.repo.pathWithNamespace}!${row.mr.mrIid}: the host did not report the head pipeline; the work that waits for it stays "checking"`)
+  }
+  const [after] = await deps.db.select().from(mergeRequests).where(eq(mergeRequests.id, run.id))
   // 1.79.0: a conflict that appeared (or went away) changes what waits for this merge request (repo-order.ts); 1.79.2:
   // so does its pipeline read from the host (a webhook that never came, a merge request recorded before 1.79.2).
   const changed = after && mrReadiness(after) !== mrReadiness(row.mr)
@@ -96,15 +119,23 @@ export async function sweepMrHealth(deps: { db: Db; jobs: { send: (n: 'code-mr-h
   return rows.length
 }
 
+/** 1.79.2: the most merge requests one pipeline sweep queues (the least recently checked first). */
+export const PIPELINE_SWEEP_MAX = 200
+
 /**
- * 1.79.2: job `code-mr-pipeline-sweep` (every 10 minutes, and once at start): queues a health check of every open
- * merge request of a work item whose head pipeline the order of work across repositories still waits to learn: never
- * read for its current head (recorded before 1.79.2, a webhook that never came, a push), still pending or running
- * (its webhook may never come), or "none" read once and due for the second read after the grace period.
+ * 1.79.2: job `code-mr-pipeline-sweep` (every 10 minutes, and once at start): queues a health check of open merge
+ * requests of work items whose head pipeline the order of work across repositories still waits to learn: never read for
+ * its current head (recorded before 1.79.2, a webhook that never came, a push, a success a webhook reported), still
+ * pending or running (its webhook may never come), or "none" read once and due for the second read after the grace
+ * period. Security review L4: bounded. At most `PIPELINE_SWEEP_MAX` a run, and one the host keeps not answering backs
+ * off: every 10 minutes for an hour after its last event, then hourly for a day, then every 6 hours (the panel keeps
+ * saying "checking", and the health check logs why).
  */
 export async function sweepMrPipelines(deps: { db: Db; jobs: { send: (n: 'code-mr-health', d: { id: string }) => Promise<unknown> } }): Promise<number> {
   const grace = sql.raw(`interval '${Math.round(PIPELINE_GRACE_MS / 1000)} seconds'`)
   const since = sql`greatest(coalesce(${mergeRequests.pipelineShaAt}, ${mergeRequests.createdAt}), ${mergeRequests.createdAt})`
+  const quiet = sql`now() - ${mergeRequests.updatedAt}`
+  const backoff = sql`(case when ${quiet} < interval '1 hour' then interval '9 minutes' when ${quiet} < interval '1 day' then interval '59 minutes' else interval '359 minutes' end)`
   const rows = await deps.db
     .select({ id: mergeRequests.id })
     .from(mergeRequests)
@@ -113,13 +144,20 @@ export async function sweepMrPipelines(deps: { db: Db; jobs: { send: (n: 'code-m
         eq(mergeRequests.state, 'opened'),
         isNotNull(mergeRequests.workItemId),
         sql`(
-          ${mergeRequests.pipelineSha} is null
-          or (${mergeRequests.headSha} is not null and lower(${mergeRequests.pipelineSha}) <> lower(${mergeRequests.headSha}))
-          or ${mergeRequests.pipeline} in ('pending', 'running')
-          or (${mergeRequests.pipeline} = 'none' and ${mergeRequests.pipelineCheckedAt} < ${since} + ${grace} and now() >= ${since} + ${grace})
+          (
+            (
+              ${mergeRequests.pipelineSha} is null
+              or (${mergeRequests.headSha} is not null and lower(${mergeRequests.pipelineSha}) <> lower(${mergeRequests.headSha}))
+              or ${mergeRequests.pipeline} in ('pending', 'running')
+            )
+            and (${mergeRequests.healthCheckedAt} is null or ${mergeRequests.healthCheckedAt} < now() - ${backoff})
+          )
+          or (${mergeRequests.pipeline} = 'none' and ${mergeRequests.pipelineSha} is not null and ${mergeRequests.pipelineCheckedAt} < ${since} + ${grace} and now() >= ${since} + ${grace})
         )`,
       ),
     )
+    .orderBy(sql`${mergeRequests.healthCheckedAt} asc nulls first`)
+    .limit(PIPELINE_SWEEP_MAX)
   for (const r of rows) await deps.jobs.send('code-mr-health', { id: r.id })
   return rows.length
 }

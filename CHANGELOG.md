@@ -22,6 +22,20 @@ nullable columns on `merge_requests`). Upgrade core and the portal together. Run
   pending or running, or read as "none" only once. A change in readiness re-checks the work that waits. A GitLab
   pipeline webhook records the commit it is for. A pipeline of another commit than the known head (an older push
   finishing late) queues a health check.
+- **A webhook never makes a merge request ready.** A branch pipeline matched to the merge request by its branch, or
+  a late or rerun pipeline, can report success while the merge request's own head pipeline failed. A success from a
+  webhook is now recorded as not known for any commit ("checking") until the host's head pipeline confirms it, and
+  every pipeline webhook of an open merge request asks the host. A failure or a running pipeline from a webhook only
+  ever holds work back, and is recorded for its commit.
+- **The health check writes only what is current.** It takes the head the host reports (a stored head that a missed
+  webhook left behind no longer keeps an item "checking" forever). It writes the head and pipeline only when no
+  webhook changed the head or recorded a pipeline state after its read began.
+- **The pipeline sweep is bounded.** It queues at most 200 merge requests a run, least recently checked first. One the
+  host keeps not answering backs off: every 10 minutes for an hour after its last event, then hourly for a day, then
+  every 6 hours. The health check logs that the host did not report the head pipeline.
+- **A phase waits for its previous phase's first pipeline.** A done phase whose head was read as "no pipeline" only
+  once (just after a push, before its pipeline exists) now holds the next phase until the second read, a grace period
+  later.
 - **Existing merge requests are backfilled.** Core runs the pipeline sweep once at start, so open merge requests of
   work items whose head pipeline it has not read get their real state within minutes of the upgrade.
 - **The merge request badge shows the pipeline.** In the repository panel (**งานแยกตาม repository**), each open merge

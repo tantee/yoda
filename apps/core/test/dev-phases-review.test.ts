@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify'
 import type { PhasePlanView, Task, WorkItemDetail } from '@yoda/shared'
-import { workflowProblems, type WorkflowTemplateDef } from '@yoda/shared'
+import { PIPELINE_GRACE_MS, workflowProblems, type WorkflowTemplateDef } from '@yoda/shared'
 import { readFileSync } from 'node:fs'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { and, desc, eq, inArray, isNull } from 'drizzle-orm'
@@ -9,6 +9,7 @@ import { InlineJobQueue } from '../src/jobs/queue.js'
 import { closeCancelledPhaseMrs, pastReleaseApprovals, phaseBaseBranch, runPhasePlan, shipsWithParent } from '../src/work/phases.js'
 import { progressWorkItem } from '../src/work/engine.js'
 import { runWork } from '../src/work/context.js'
+import { afterMrChange } from '../src/work/repo-order.js'
 import { sensitiveDefectIds } from '../src/defects/ai-view.js'
 import { ensureSharedSpace } from '../src/projects/shared-space.js'
 import { resetDb, testDb } from './helpers.js'
@@ -287,6 +288,24 @@ describe('development phases: review fixes', { timeout: 90_000 }, () => {
     await progress(id)
     expect((await phasesOf(id)).phases[0]!.state).toBe('running')
     expect(await latest(c1, 'implement')).toMatchObject({ state: 'open', attempt: 2 })
+  })
+
+  it('1.79.2 (security review L3): a done phase whose head was read as "no pipeline" only once holds the next phase until the second read', async () => {
+    const { id, projectId } = await designed(DESIGN)
+    const db = await testDb()
+    await db.insert(releaseTrains).values({ projectId, name: 'รอบสัปดาห์', cadence: 'weekly', day: 1 })
+    const v = (await call(pm, 'PUT', `/work-items/${id}/phases`, plan(['ข้อมูล', 'API']))).json() as PhasePlanView
+    const c1 = v.phases[0]!.child!.id
+    const [repo] = await db.insert(projectRepos).values({ projectId, externalId: 9, pathWithNamespace: 'fin/pay', webUrl: 'https://git.example.invalid/fin/pay', defaultBranch: 'main' }).returning()
+    const read = new Date()
+    const [mr] = await db.insert(mergeRequests).values({ repoId: repo!.id, mrIid: 1, workItemId: c1, title: 'phase 1', url: 'https://git.example.invalid/fin/pay/-/merge_requests/1', state: 'opened', sourceBranch: 'yoda/abc-phase-1', headSha: 'h1', pipeline: 'none', pipelineSha: 'h1', pipelineShaAt: read, pipelineCheckedAt: read, createdAt: new Date(read.getTime() - 3600_000) }).returning()
+    await finishPhase(c1)
+    expect((await phasesOf(id)).phases.map((x) => x.state)).toEqual(['done', 'waiting'])
+    // Read again a grace period later, still no pipeline: no CI for the branch, the next phase starts.
+    await db.update(mergeRequests).set({ pipelineCheckedAt: new Date(read.getTime() + PIPELINE_GRACE_MS) }).where(eq(mergeRequests.id, mr!.id))
+    await runWork(app.deps, { id: null, kind: 'system' }, (ctx) => afterMrChange(ctx, mr!.id))
+    await drain()
+    expect((await phasesOf(id)).phases.map((x) => x.state)).toEqual(['done', 'running'])
   })
 
   it('#4 a release-train project stacks the next phase instead of waiting for a merge', async () => {

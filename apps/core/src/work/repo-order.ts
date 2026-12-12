@@ -223,11 +223,12 @@ export async function phaseUpstreamWaits(db: Conn, parentId: string, depChildId:
   const out: RepoWaitOn[] = []
   for (const m of mrs) {
     const readiness = mrReadiness(m, now)
-    // A done phase passed its code review already; a pipeline not reported yet does not hold the next one (nothing
-    // would look again once the grace period ends). A running one does: its result re-checks (afterMrChange). 1.79.2:
-    // so does one Yoda has not read for the current head (`pipeline_checking`): `code-mr-health` reads it and re-checks.
+    // A pipeline that is running, not read for the current head (`pipeline_checking`) or not there yet
+    // (`pipeline_waiting`) holds the next phase. 1.79.2 (security review L3): before, a pipeline not reported yet did
+    // not hold it, because nothing looked again once the grace period ended; now the pipeline sweep reads it again, and
+    // a change in readiness re-checks the phases (afterMrChange).
     const link = links.get(m.repoId)
-    if (repoReadyFor(readiness) || readiness === 'pipeline_waiting' || (link && proceedHolds(link, ready.get(m.repoId)?.open ?? []))) continue
+    if (repoReadyFor(readiness) || (link && proceedHolds(link, ready.get(m.repoId)?.open ?? []))) continue
     out.push({ repoId: m.repoId, path: links.get(m.repoId)?.path ?? '', readiness, mrUrl: m.url, mrId: m.id, headSha: m.headSha ?? null, open: ready.get(m.repoId)?.open ?? [] })
   }
   return out

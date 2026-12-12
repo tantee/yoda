@@ -824,6 +824,40 @@ describe('an item across repositories without phases', { timeout: 60_000 }, () =
       expect(r.waiting).toBeNull()
     })
 
+    it('1.79.2 review (L2, L4): the health check takes the host\'s head, never overwrites a newer state, and the sweep backs off', async () => {
+      await planBoth()
+      await run(itemId, { repoId: apiRepo, pipeline: 'none' })
+      const mr = await apiMr()
+      const k = `${API_ID}/${mr.mrIid}`
+      fake.mrHeads.set(k, { sha: mr.headSha!, files: ['schema.graphql'] })
+      fake.mrPipelines.set(k, { status: 'failed' })
+      // L4: a merge request webhook was missed, so the stored head is stale: the host's head is taken with its pipeline.
+      await app.deps.db.update(mergeRequests).set({ headSha: 'd'.repeat(40) }).where(eq(mergeRequests.id, mr.id))
+      await refreshMrHealth(app.deps, { id: mr.id })
+      await drain()
+      expect(await apiMr()).toMatchObject({ headSha: mr.headSha, pipeline: 'failed', pipelineSha: mr.headSha })
+      expect((await reposOf(itemId)).repos[0]!.readiness).toBe('pipeline_failed')
+      // L2: a webhook recorded a state after the read began: the older read does not overwrite it.
+      fake.mrPipelines.set(k, { status: 'success' })
+      const later = new Date(Date.now() + 60_000)
+      await app.deps.db.update(mergeRequests).set({ pipeline: 'running', pipelineCheckedAt: later }).where(eq(mergeRequests.id, mr.id))
+      await refreshMrHealth(app.deps, { id: mr.id })
+      expect(await apiMr()).toMatchObject({ pipeline: 'running' })
+      // L4: the sweep backs off a merge request the host keeps not answering.
+      const sweep = () => sweepMrPipelines({ db: app.deps.db, jobs: { send: async () => undefined } })
+      const ago = (min: number) => new Date(Date.now() - min * 60_000)
+      await app.deps.db.update(mergeRequests).set({ pipelineSha: null, updatedAt: ago(1), healthCheckedAt: ago(5) }).where(eq(mergeRequests.id, mr.id))
+      expect(await sweep()).toBe(0)
+      await app.deps.db.update(mergeRequests).set({ healthCheckedAt: ago(15) }).where(eq(mergeRequests.id, mr.id))
+      expect(await sweep()).toBe(1)
+      await app.deps.db.update(mergeRequests).set({ updatedAt: ago(120), healthCheckedAt: ago(30) }).where(eq(mergeRequests.id, mr.id))
+      expect(await sweep()).toBe(0)
+      await app.deps.db.update(mergeRequests).set({ healthCheckedAt: ago(61) }).where(eq(mergeRequests.id, mr.id))
+      expect(await sweep()).toBe(1)
+      await app.deps.db.update(mergeRequests).set({ updatedAt: ago(2 * 24 * 60), healthCheckedAt: ago(120) }).where(eq(mergeRequests.id, mr.id))
+      expect(await sweep()).toBe(0)
+    })
+
     it('a PM lets the work go on with a reason; others may not; taking it back makes it wait again', async () => {
       await planBoth()
       await run(itemId, { repoId: apiRepo, pipeline: 'failed' })
