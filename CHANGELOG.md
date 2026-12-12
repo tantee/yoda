@@ -4,6 +4,41 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.77.0 — 2026-12-12
+
+**Assessment, exams and results (บุคลากรและสมรรถนะ), phase 5, the last, of staff and competency**, as approved in
+[the proposal](docs/design/staff-management-proposal.md) (§6.4, §7.1, §11 phase 5, §12, D10, D12, D13, D14). Needs
+the staff directory on and a cycle with a rubric version, a certification policy and a timeline. Migration
+`0090_staff_assessment`. Runners: no update needed. Every rule (rubric bands, exam weights, pass totals, policy
+dates, step-down, mandatory sitting) is data per cycle: see the admin guide for what to enter before the first
+cycle. No AI scores anyone and nobody takes an exam in Yoda.
+
+- **Submission**: *Submit my portfolio* freezes a snapshot (hash and evidence) that every reviewer reads; withdraw
+  until the supervisor decides. A daily job submits what is still open after the last day, as it stands, at 00:20
+  Bangkok time; a withdrawn application is left alone.
+- **พิจารณาใบสมัคร** (reviews): supervisors approve or return (with a reason; the portfolio reopens until the
+  supervisor review closes, else 14 days); the committee, scoped by its track groups, reads the snapshot and the
+  **scorer**, enters manual scores with reasons, and passes or fails the documents (with a reason when it differs
+  from the scorer); HR readers read all. Committee and HR reads are recorded.
+- **Deterministic scorer** with exact fractions: one document counts once per criterion, missing criteria stay in
+  the denominator, nothing is rounded across a threshold (fixture tests of §12).
+- **การสอบ** (exams): exam groups per track group and mode, versioned rules (components, weights totalling 100,
+  optional minimums, pass totals per level), sessions and candidates, set by HR admins; the committee enters draft
+  scores (never shown outside the committee's and HR admins' endpoints) and finalizes them, or marks absence.
+- **ผลการประเมิน** (results): publication citing the committee meeting that approved it; results never change, and
+  a correction is a new publication with a reason. A pass creates a certification another HR admin verifies
+  (four-eyes, `created_by` the publisher). **Rollover** to the next cycle: certify, carry forward, keep or step
+  down a level, and the mandatory list, by the policy.
+- **รายงานสมรรถนะ** (skill reports): the skill dashboard (cells under five hidden except from HR admins) and the
+  **compensation eligibility list** with no amounts (D14), its openings and CSV exports recorded.
+- **Dual roles**: nobody reviews, scores, examines, publishes, corrects or rolls over their own application (403
+  `own_application`). **Committee grants** take a track group; a person may hold several.
+- **File reading, from the 1.76.0 review**: each person has at most one file waiting to be read (another gets 429
+  `extraction_busy`), a share of the queue is kept for runner and AI task files, and a full queue refuses an upload
+  with 503 and `Retry-After` instead of storing the file as unreadable. The reader's memory limit comes from the
+  container's cgroup limit (at least 1.5 GB for the full limits; operations §8j), and it runs with the Node
+  permission model, reading only the installed packages.
+
 ## 1.76.0 — 2026-12-12
 
 **Portfolios and evidence (บุคลากรและสมรรถนะ), phase 4 of staff and competency**, as approved in

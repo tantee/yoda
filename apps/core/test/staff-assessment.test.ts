@@ -314,7 +314,7 @@ describe('the scorer, the exam total and the rollover rules (pure, §12 fixtures
       { id: 'o', maxScore: '100', weight: '33.33', minPercent: null },
       { id: 'p', maxScore: '50', weight: '33.34', minPercent: null },
     ]
-    const at = (w: string, o: string, p: string, rule = { minTotal: 60, operator: '>=' as const }) => examResult(comps, new Map([['w', w], ['o', o], ['p', p]]), rule)
+    const at = (w: string, o: string, p: string, rule: { minTotal: number; operator: '>' | '>=' } = { minTotal: 60, operator: '>=' }) => examResult(comps, new Map([['w', w], ['o', o], ['p', p]]), rule)
     const sixty = at('60', '60', '30')
     expect([cut2(sixty.total), sixty.passes]).toEqual(['60.00', true])
     expect(at('60', '60', '30', { minTotal: 60, operator: '>' }).passes).toBe(false)
@@ -553,7 +553,7 @@ describe('assessment, exams, publication and rollover (phase 5)', () => {
     expect(now).toHaveLength(2)
     expect((await ok<{ certifications: Certification[] }>(dev, 'GET', `/hr/staff/${ids.dev}/certifications`)).certifications).toEqual([expect.objectContaining({ level: 2, verified: false })])
     const notes = await db.execute<{ kind: string }>(sql`select kind from notifications where person_id = ${dev.id} and kind = 'hr_result'`)
-    expect(notes.rows ?? notes).toHaveLength(3)
+    expect(notes).toHaveLength(3)
   })
 
   it('keeps dual roles apart: nobody reviews, scores or publishes their own application', async () => {

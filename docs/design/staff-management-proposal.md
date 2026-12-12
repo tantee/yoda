@@ -405,7 +405,7 @@ content ships with Yoda.
 | **4. Portfolio and evidence** | 1.73 | Portfolios, evidence upload and Yoda-work evidence, links to criteria and skills, page-aware extraction, AI evidence reading, coverage checklist and gap summary, stale evidence, countdown to the cut-off. |
 | **5. Assessment and certification** | 1.74 | Submission snapshot (and auto-submit at the cut-off), supervisor and committee review queues, manual scoring with reasons, exam groups / sessions / components / scores, publication citing the meeting, certifications and rollover (level carry-forward, step-down, mandatory sitting), compensation eligibility list and skill dashboard. |
 
-**Built so far:** phase 1 in 1.73.0, phase 2 in 1.74.0, phase 3 in 1.75.0, phase 4 in 1.76.0. Phase 3 choices where this document
+**Built so far:** phase 1 in 1.73.0, phase 2 in 1.74.0, phase 3 in 1.75.0, phase 4 in 1.76.0, phase 5 in 1.77.0. Phase 3 choices where this document
 left room: plan states are draft → submitted → approved, and "per-person reset" is an HR admin reopening one person
 of an approved plan (a whole-plan reset to draft is also offered, with a reason); the minimum of skills per
 competency is a department setting (`hr_plan_min_skills`, default 2); the requirements come from the cycle's rubric
@@ -430,6 +430,21 @@ gap summary is written by rules, not by AI; AI reading is on request, per docume
 with the same input answered from the stored reading, and its suggestions are linked only when the person confirms
 one; images are not read (no OCR); retention is a daily job with a department setting (default 2 fiscal years after
 the year of leaving) that removes files, texts and readings and keeps links and the audit.
+
+Phase 5 choices where this document left room: committee grants are scoped by the track's `groupCode`, one grant
+per group, and a person may hold several; a supervisor's return reopens the portfolio until the *supervisor_review*
+phase closes, else for 14 days; the last day to submit is the *submission* phase's, else the portfolio cut-off, and
+a daily job at 00:20 Bangkok submits what is still open (never a withdrawn application, and a returned one only
+after its window); every application that passes the documents goes through an exam group; a document pass needs
+every manual criterion scored, and the committee may differ from the scorer with a reason; exam totals are exact
+fractions shown cut to two decimals; publication needs a meeting that exists, is not cancelled and has started, and
+certifications take effect on the *certification_effective* phase's first day, else 1 October of the certification
+fiscal year; absent and document-failed count as fails at rollover; step-down applies from level 2 up (level 1 is
+kept); rollover runs once, only when every application is published, and not by someone it changes; dashboard
+cells under five are hidden from everyone but HR admins; the eligibility list (passed or maintained, with level and
+reason, no amounts) is audited as an export. The rule values (bands, thresholds, exam components and pass totals,
+policy validity, `failStepDown`, `mandatorySitting`, `evidenceMaxAgeMonths`, timeline phases and committee members)
+are entered per cycle by the owner before the first assessment.
 
 Each phase follows the release checklist (version bump, migration, CHANGELOG, operations notes) and lands as its own
 PR with mockups first. Phases 1 to 3 are what RAMA FC has built; 4 and 5 are what it has only designed, so their

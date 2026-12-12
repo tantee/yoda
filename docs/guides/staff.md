@@ -1683,6 +1683,60 @@ readers also get **แฟ้มผลงานของทีม** (team portfol
 (your team today, or everyone), with the evidence and criteria counts. Open one to read it; you change nothing.
 A directory reader's opening is recorded in the person's access history.
 
+## Assessment, exams and results (1.77)
+
+The last part of บุคลากรและสมรรถนะ: submitting the portfolio, the reviews, the exams and the published results. What
+counts and how much (the rubric bands, the exam weights, the pass totals, the step-down and mandatory-sitting rules)
+is data that HR sets per cycle, not something Yoda decides. Yoda never scores with AI and nobody takes an exam in
+Yoda: exams are sat in person and the committee enters the scores afterwards.
+
+**My assessment** (on แฟ้มผลงานของฉัน, below the portfolio):
+
+- **Submit my portfolio** freezes it as it is now: the submitted snapshot is what everyone reviews, even if the
+  evidence files change later. It goes to your supervisor. You can **Withdraw** it until they decide; the portfolio
+  opens again and you submit it again before the last day.
+- **Submit by** shows the last day (the cycle's *submission* phase, else the portfolio cut-off). A portfolio still
+  open after that day is submitted for you as it stands at 00:20 the next morning (Bangkok time), marked *submitted
+  at the cut-off*. A withdrawn portfolio is not.
+- If your supervisor **returns** it, the reason is shown and the portfolio opens again until the supervisor review
+  closes (or for 14 days when the cycle sets no such phase). Change it and submit again; if you do not, it is
+  submitted for you as it stands when that window ends.
+- **Must sit this cycle** shows when a rollover put you on the mandatory list (see below).
+- After the document review you see your **exam** group, its session (date, time and place) and the components it
+  is scored on. The results appear when they are published, with the meeting that approved them.
+
+**พิจารณาใบสมัคร** (reviews) lists the applications you may review:
+
+- **My team** (supervisors): approve, or **Return for changes** with a reason.
+- **Committee** (committee members, only for the track groups they sit on): the snapshot, the evidence and the
+  **scorer**. The scorer applies the cycle's rubric to the submitted evidence: one document counts once per
+  criterion, every criterion of the level is in the denominator (a missing one counts as zero), and a total is
+  never rounded across a threshold. Criteria marked for the committee need a **manual score** with a reason
+  before the documents can pass. The committee then decides **Documents pass** or **Documents do not pass**; it
+  may differ from the scorer, with a reason.
+- **All** (HR readers): every application, read only.
+- Nobody reviews, scores, examines or publishes their own application: the buttons are not there and the server
+  refuses. A committee or HR reader's opening is recorded in the person's access history.
+
+**การสอบ** (exams), for HR admins and the committee: each exam group (a track group and a mode: computer, oral or
+pitching) has published rules (components, maximum, weight, optional minimum per component; weights total exactly
+100; a pass total per target level) and sessions. The committee enters scores for the candidates as drafts, which
+only the committee and HR admins see, then **Finalize**: the total is computed from the published rules (shown cut
+to two decimals, never rounded up) and does not change after. A candidate who did not sit is marked **absent**.
+
+**ผลการประเมิน** (results), for HR readers: results ready to publish and the publications of the cycle. HR admins
+publish them citing the committee meeting that approved them (it must have started and not be cancelled). A
+published result never changes: a **Correction** is a new publication with a reason, and the outcome is worked out
+again from the rules. A pass becomes a certification another HR admin verifies (the four-eyes rule of 1.75). When
+every application is published, an HR admin runs the **rollover** to the next cycle: a pass is certified, a level
+held without a new result is carried forward, and a fail keeps the level or steps it down one (from level 2 up)
+when the policy says so; the policy can also put people on the mandatory list for the next cycle.
+
+**รายงานสมรรถนะ** (skill reports), for supervisors (their team), the committee (their groups) and HR readers
+(everyone): how many people reach the level their track expects, per track and level. Counts below five are hidden
+except from HR admins. HR readers also see the **compensation eligibility** list: who qualifies and why, with no
+amounts (those are decided outside Yoda). Opening or exporting it is recorded.
+
 ## Overall status
 
 **Overall status** shows the health of every project you can see: work in progress, overdue items, open
