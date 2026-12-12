@@ -133,7 +133,9 @@ async function download(e: ApplicationEvidence) {
     <v-card class="mb-4" data-testid="review-decisions">
       <v-card-title class="text-subtitle-1">{{ t('staff.assess.review.history') }}</v-card-title>
       <v-list density="compact">
-        <v-list-item v-for="d in app.decisions" :key="d.id" :title="`${t(`staff.assess.stage.${d.stage}`)}: ${d.decision}`" :subtitle="`${d.actorName ?? t('staff.assess.system')} (${t(`staff.assess.role.${d.actorRole}`)}) · ${dateTime(d.createdAt)}${d.reason ? ` · ${d.reason}` : ''}`" />
+        <v-list-item v-for="d in app.decisions" :key="d.id" :title="`${t(`staff.assess.stage.${d.stage}`)}: ${d.decision}`" :subtitle="`${d.actorName ?? t('staff.assess.system')} (${t(`staff.assess.role.${d.actorRole}`)}) · ${dateTime(d.createdAt)}${d.reason ? ` · ${d.reason}` : ''}`">
+          <template v-if="d.alsoSupervisor" #append><v-chip size="x-small" color="warning" variant="tonal" data-testid="decision-also-supervisor">{{ t('staff.assess.review.alsoSupervisor') }}</v-chip></template>
+        </v-list-item>
       </v-list>
       <v-card-text v-if="app.result">
         <v-chip size="small" variant="tonal" :color="OUTCOME_COLOR[app.result.outcome]">{{ t(`staff.assess.outcome.${app.result.outcome}`) }}</v-chip>

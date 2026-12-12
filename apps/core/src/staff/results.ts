@@ -42,7 +42,7 @@ import { auditCommand, hashOf, priorReceipt } from './competency.js'
 import { latestExpectations } from './planning.js'
 import { policyOf } from './portfolio.js'
 import { cut2, examResult, fractionText, hundredths, type ExamComponentRule } from './scorer.js'
-import { audit, auditReads, teamOf, type HrAccess } from './service.js'
+import { audit, auditReads, notifyHrAdmins, teamOf, type HrAccess } from './service.js'
 
 /**
  * Publication, corrections, rollover and the reports (proposal §6.4, D14).
@@ -72,11 +72,18 @@ export async function effectiveFromOf(db: Db | Tx, cycle: CycleRow): Promise<str
   return (await phaseOf(db, cycle, 'certification_effective'))?.opensOn ?? `${cycle.certificationFy - 1}-10-01`
 }
 
-/** The approving meeting: an agenda that exists, is not cancelled, and has started (it took place). */
-async function meetingOf(tx: Tx, agendaId: string) {
+/**
+ * The approving meeting: an agenda that exists, is not cancelled, and has started (it took place); tied to the cycle
+ * (L1): never one another cycle's publications cite, and held no earlier than `notBefore` (the latest submission it
+ * approves, or for a correction the meeting of the publication it corrects).
+ */
+async function meetingOf(tx: Tx, agendaId: string, cycleId: string, notBefore: Date) {
   const [m] = await tx.select().from(agendas).where(eq(agendas.id, agendaId))
   if (!m) throw notFound()
   if (m.state === 'cancelled' || m.meetingAt.getTime() > Date.now()) throw invalidState('meeting_not_held')
+  const [other] = await tx.select({ id: resultPublications.id }).from(resultPublications).where(and(eq(resultPublications.agendaId, agendaId), ne(resultPublications.cycleId, cycleId))).limit(1)
+  if (other) throw invalidState('meeting_of_another_cycle')
+  if (m.meetingAt.getTime() < notBefore.getTime()) throw invalidState('meeting_before_applications')
   return m
 }
 
@@ -182,7 +189,6 @@ export async function publishResults(deps: WorkDeps, a: HrAccess, input: Publica
     const inputHash = hashOf({ op: 'publish', ...input, applicationIds: [...input.applicationIds].sort(), commandId: undefined })
     const prior = await priorReceipt<{ id: string }>(tx, a.me, input.commandId, inputHash)
     if (prior) return prior.id
-    const meeting = await meetingOf(tx, input.agendaId)
     const [cycle] = await tx.select().from(hrCycles).where(eq(hrCycles.id, input.cycleId))
     if (!cycle) throw notFound()
     const ids = [...new Set(input.applicationIds)].sort()
@@ -196,6 +202,7 @@ export async function publishResults(deps: WorkDeps, a: HrAccess, input: Publica
       if (!o) throw new HttpError(409, { error: 'invalid_state', reason: 'not_publishable' })
       apps.push({ app, staff, o })
     }
+    const meeting = await meetingOf(tx, input.agendaId, cycle.id, new Date(Math.max(...apps.map((x) => x.app.submittedAt.getTime()))))
     const [pub] = await tx
       .insert(resultPublications)
       .values({ cycleId: cycle.id, agendaId: meeting.id, meetingTitle: meeting.title, meetingAt: meeting.meetingAt, publishedBy: a.me.id, publishedByName: a.profile?.displayName ?? a.me.displayName, reason: input.reason, commandId: input.commandId })
@@ -233,12 +240,13 @@ export async function correctResult(deps: WorkDeps, a: HrAccess, input: Correcti
     const inputHash = hashOf({ op: 'correct', ...input, commandId: undefined })
     const prior = await priorReceipt<{ id: string }>(tx, a.me, input.commandId, inputHash)
     if (prior) return prior.id
-    const meeting = await meetingOf(tx, input.agendaId)
     const app = await appRow(tx, input.applicationId, true)
     const staff = await staffRow(tx, app.staffId)
     await notAboutMe(tx, a.me, staff, app)
     const prev = await latestResult(tx, app.id)
     if (app.state !== 'published' || !prev) throw invalidState('not_published')
+    const [prevPub] = await tx.select().from(resultPublications).where(eq(resultPublications.id, prev.publicationId))
+    const meeting = await meetingOf(tx, input.agendaId, app.cycleId, prevPub!.meetingAt)
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`hr:result:${app.id}`}))`)
     const [cycle] = await tx.select().from(hrCycles).where(eq(hrCycles.id, app.cycleId))
     const docPassed = input.documentPassed ?? prev.outcome !== 'document_failed'
@@ -281,6 +289,16 @@ export async function correctResult(deps: WorkDeps, a: HrAccess, input: Correcti
       { id: pub!.id },
     )
     await tellResult(ctx, staff, cycle!, r!.id, true)
+    // A correction that changes the outcome or the level is told to every other HR admin (L1): four eyes after the fact.
+    if (o.outcome !== prev.outcome || o.levelAwarded !== prev.levelAwarded) {
+      await notifyHrAdmins(ctx, {
+        title: `แก้ไขผลการประเมินของ ${staff.displayName}`,
+        body: `${cycle!.label}: ${prev.outcome}${prev.levelAwarded ? ` ระดับ ${prev.levelAwarded}` : ''} → ${o.outcome}${o.levelAwarded ? ` ระดับ ${o.levelAwarded}` : ''} โดย ${a.profile?.displayName ?? a.me.displayName} อ้างการประชุม ${meeting.title}: ${input.reason}`,
+        link: '/staff/results',
+        dedupeKey: `hr-correction:${r!.id}`,
+        except: a.me.id,
+      })
+    }
     return pub!.id
   })
 }
@@ -440,9 +458,10 @@ export async function runRollover(deps: WorkDeps, a: HrAccess, fromCycleId: stri
 export async function eligibilityList(db: Db, a: HrAccess, cycleId: string): Promise<EligibilityRow[]> {
   if (!a.hrReader) throw forbidden()
   const rows = await db
-    .select({ r: assessmentResults, staff: staffProfiles, trackCode: careerTracks.code, unit: orgUnits.nameTh, publishedAt: resultPublications.createdAt })
+    .select({ r: assessmentResults, staff: staffProfiles, trackCode: careerTracks.code, unit: orgUnits.nameTh, publishedAt: resultPublications.createdAt, verified: certifications.verified })
     .from(assessmentResults)
     .innerJoin(resultPublications, eq(resultPublications.id, assessmentResults.publicationId))
+    .leftJoin(certifications, eq(certifications.id, assessmentResults.certificationId))
     .innerJoin(staffProfiles, eq(staffProfiles.id, assessmentResults.staffId))
     .innerJoin(careerTracks, eq(careerTracks.id, assessmentResults.trackId))
     .leftJoin(orgUnits, eq(orgUnits.id, staffProfiles.orgUnitId))
@@ -464,6 +483,7 @@ export async function eligibilityList(db: Db, a: HrAccess, cycleId: string): Pro
     level: x.r.levelAwarded!,
     reason: x.r.outcome as 'passed' | 'maintained',
     publishedAt: x.publishedAt.toISOString(),
+    verification: x.verified ? ('verified' as const) : ('pending' as const),
   }))
 }
 

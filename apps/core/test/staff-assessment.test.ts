@@ -21,6 +21,7 @@ import type {
   TeamPlan,
 } from '@yoda/shared'
 import { randomUUID } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import { and, eq, sql } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -386,34 +387,30 @@ describe('assessment, exams, publication and rollover (phase 5)', () => {
     expect(res.statusCode).toBe(409)
     await fails(dev, 'POST', '/hr/portfolio', { cycleId: c.id, trackId: ids['T-OPS'], targetLevel: 1 }, 409, 'already_submitted')
 
-    // The queues: the supervisor's team, the committee of G1 (not G2), HR readers; others 403/404.
+    // The queues: the supervisor's team, HR readers; others 403/404.
     expect((await ok<ApplicationSummary[]>(sup, 'GET', `/hr/applications?cycleId=${c.id}&view=supervisor`)).map((x) => x.id)).toEqual([app1.id])
-    expect((await ok<ApplicationSummary[]>(com, 'GET', `/hr/applications?cycleId=${c.id}&view=committee`)).map((x) => x.id)).toEqual([app1.id])
-    expect(await ok<ApplicationSummary[]>(com2, 'GET', `/hr/applications?cycleId=${c.id}&view=committee`)).toEqual([])
     expect(await ok<ApplicationSummary[]>(viewer, 'GET', `/hr/applications?cycleId=${c.id}&view=hr`)).toHaveLength(1)
     await fails(com2, 'GET', `/hr/applications?cycleId=${c.id}&view=supervisor`, undefined, 403)
     await fails(com, 'GET', `/hr/applications?cycleId=${c.id}&view=hr`, undefined, 403)
     await fails(dev2, 'GET', `/hr/applications/${app1.id}`, undefined, 404)
     await fails(com2, 'GET', `/hr/applications/${app1.id}`, undefined, 404)
     await fails(sup2, 'GET', `/hr/applications/${app1.id}`, undefined, 404)
+    // M1: the committee reads nothing before the supervisor approves: not in its queue, 404 on the detail and the file.
+    const fileItem = app1.evidence[0]!.id
+    expect(await ok<ApplicationSummary[]>(com, 'GET', `/hr/applications?cycleId=${c.id}&view=committee`)).toEqual([])
+    await fails(com, 'GET', `/hr/applications/${app1.id}`, undefined, 404)
+    await fails(com, 'GET', `/hr/applications/${app1.id}/evidence/${fileItem}/file`, undefined, 404)
     // Who sees the scorer: the committee and HR admins; not the person, the supervisor or an HR viewer.
     expect((await ok<ApplicationDetail>(sup, 'GET', `/hr/applications/${app1.id}`)).score).toBeNull()
     expect((await ok<ApplicationDetail>(viewer, 'GET', `/hr/applications/${app1.id}`)).score).toBeNull()
-    const seen = await ok<ApplicationDetail>(com, 'GET', `/hr/applications/${app1.id}`)
-    expect(seen.score!.competencies.map((k) => [k.code, k.points, k.maxPoints, k.reaches])).toEqual([
-      ['DEMO-C1', 1, 1, true],
-      ['DEMO-C2', 2, 3, true],
-    ])
-    expect(seen.score!.pendingManual).toBe(1)
-    expect(seen.can).toMatchObject({ committee: false, supervisor: false })
     const db = await testDb()
     const reads = await db.select().from(hrAudit).where(and(eq(hrAudit.objectKind, 'assessment_application'), eq(hrAudit.action, 'view')))
-    expect(reads.map((r) => r.actorId).sort()).toEqual([com.id, viewer.id].sort())
+    expect(reads.map((r) => r.actorId)).toEqual([viewer.id])
     expect(await db.select().from(hrAudit).where(and(eq(hrAudit.objectKind, 'assessment_application'), eq(hrAudit.action, 'view_list'), eq(hrAudit.actorId, sup.id)))).toHaveLength(0)
 
     // Stages in order: the committee waits for the supervisor.
-    await fails(com, 'POST', `/hr/applications/${app1.id}/committee`, { decision: 'document_pass', reason: 'ครบ', commandId: randomUUID() }, 409, 'not_in_committee_review')
-    await fails(com, 'POST', `/hr/applications/${app1.id}/supervisor`, { decision: 'approve', commandId: randomUUID() }, 403)
+    await fails(com, 'POST', `/hr/applications/${app1.id}/committee`, { decision: 'document_pass', reason: 'ครบ', commandId: randomUUID() }, 404)
+    await fails(com, 'POST', `/hr/applications/${app1.id}/supervisor`, { decision: 'approve', commandId: randomUUID() }, 404)
     await fails(sup, 'POST', `/hr/applications/${app1.id}/supervisor`, { decision: 'return', reason: '', commandId: randomUUID() }, 409, 'reason_required')
     // A return reopens the portfolio; the resubmission is a new snapshot of the same application.
     await ok(sup, 'POST', `/hr/applications/${app1.id}/supervisor`, { decision: 'return', reason: 'เพิ่มหลักฐานการทบทวนโค้ด', commandId: randomUUID() })
@@ -434,10 +431,23 @@ describe('assessment, exams, publication and rollover (phase 5)', () => {
     await refused(db.delete(assessmentApplications).where(eq(assessmentApplications.id, app1.id)), /never deleted/)
     await refused(db.update(assessmentDecisions).set({ reason: 'x' }).where(eq(assessmentDecisions.applicationId, app1.id)), /append-only/)
 
+    // A return is not the committee's to see either.
+    await fails(com, 'GET', `/hr/applications/${app1.id}`, undefined, 404)
+
     // Manual scores need a reason and a manual-review criterion, within its maximum.
     await ok(sup, 'POST', `/hr/applications/${app1.id}/supervisor`, { decision: 'approve', commandId: randomUUID() })
+    expect((await ok<ApplicationSummary[]>(com, 'GET', `/hr/applications?cycleId=${c.id}&view=committee`)).map((x) => x.id)).toEqual([app1.id])
+    expect(await ok<ApplicationSummary[]>(com2, 'GET', `/hr/applications?cycleId=${c.id}&view=committee`)).toEqual([])
     const d = await ok<ApplicationDetail>(com, 'GET', `/hr/applications/${app1.id}`)
-    expect(d.can).toMatchObject({ committee: true, score: true })
+    expect(d.state).toBe('supervisor_approved')
+    expect(d.score!.competencies.map((k) => [k.code, k.points, k.maxPoints, k.reaches])).toEqual([
+      ['DEMO-C1', 1, 1, true],
+      ['DEMO-C2', 2, 3, true],
+    ])
+    expect(d.score!.pendingManual).toBe(1)
+    expect(d.can).toMatchObject({ committee: true, score: true, supervisor: false })
+    expect((await db.select().from(hrAudit).where(and(eq(hrAudit.objectKind, 'assessment_application'), eq(hrAudit.action, 'view'), eq(hrAudit.actorId, com.id)))).length).toBeGreaterThan(0)
+
     const crits = d.score!.competencies.flatMap((k) => k.criteria)
     const k23 = crits.find((x) => x.code === 'K2-3')!
     await fails(com, 'POST', `/hr/applications/${app1.id}/scores`, { criterionId: k23.criterionId, points: 1, reason: '', commandId: randomUUID() }, 400)
@@ -453,6 +463,19 @@ describe('assessment, exams, publication and rollover (phase 5)', () => {
     const own = await ok<ApplicationDetail>(dev, 'GET', `/hr/applications/${app1.id}`)
     expect(own.score).toBeNull()
     expect(own.decisions.some((x) => x.stage === 'manual_score' || x.stage === 'committee')).toBe(false)
+    // M2: neither the person nor the supervisor learns the document decision before publication: queue, detail, mine.
+    const leaks = (x: unknown) => /document_(passed|failed)|supervisor_approved|document_pass|document_fail/.test(JSON.stringify(x))
+    const views = [
+      own,
+      await ok<ApplicationDetail>(sup, 'GET', `/hr/applications/${app1.id}`),
+      await ok<ApplicationSummary[]>(sup, 'GET', `/hr/applications?cycleId=${c.id}&view=supervisor`),
+      await ok<MyAssessment>(dev, 'GET', `/hr/assessment/mine?cycleId=${c.id}`),
+    ]
+    for (const v of views) expect(leaks(v)).toBe(false)
+    expect(own.state).toBe('in_review')
+    expect(own.examGroupId).toBeNull()
+    // HR readers see it as it is.
+    expect((await ok<ApplicationDetail>(viewer, 'GET', `/hr/applications/${app1.id}`)).state).toBe('document_passed')
   })
 
   it('runs exams with drafts only for the committee and HR admins, publishes citing the meeting, and corrects with a reason', async () => {
@@ -467,6 +490,14 @@ describe('assessment, exams, publication and rollover (phase 5)', () => {
     let g = await ok<ExamGroup>(hr, 'POST', '/hr/exam-groups', { cycleId: c.id, trackGroup: 'G1', mode: 'oral', title: 'สอบสัมภาษณ์ G1' })
     g = await ok<ExamGroup>(hr, 'PUT', `/hr/exam-groups/${g.id}/draft`, { ...examConfig, components: examConfig.components.map((x) => ({ ...x, weight: 33.33 })) })
     await fails(hr, 'POST', `/hr/exam-groups/${g.id}/publish`, {}, 409, 'weights_not_100')
+    // More than two decimals is refused, never rounded (L3); a maximum is at least 0.01.
+    for (const bad of [
+      { ...examConfig, components: [{ ...examConfig.components[0]!, weight: 33.333 }, ...examConfig.components.slice(1)] },
+      { ...examConfig, components: [{ ...examConfig.components[0]!, maxScore: 0.001 }, ...examConfig.components.slice(1)] },
+      { ...examConfig, components: [{ ...examConfig.components[0]!, maxScore: 0 }, ...examConfig.components.slice(1)] },
+      { ...examConfig, passRules: { '2': { minTotal: 59.995, operator: '>=' } } },
+    ])
+      await fails(hr, 'PUT', `/hr/exam-groups/${g.id}/draft`, bad, 400)
     g = await ok<ExamGroup>(hr, 'PUT', `/hr/exam-groups/${g.id}/draft`, examConfig)
     g = await ok<ExamGroup>(hr, 'POST', `/hr/exam-groups/${g.id}/publish`, { reason: 'ประกาศเกณฑ์สอบ' })
     expect(g.config).toMatchObject({ version: 1, passRules: { '2': { minTotal: 60, operator: '>=' } } })
@@ -516,7 +547,10 @@ describe('assessment, exams, publication and rollover (phase 5)', () => {
     await fails(viewer, 'GET', `/hr/publishable?cycleId=${c.id}`, undefined, 403)
     const future = await meeting('ประชุมคณะกรรมการ (ยังไม่ถึง)', new Date(Date.now() + 86_400_000), 'scheduled')
     const cancelled = await meeting('ประชุมที่ยกเลิก', new Date(Date.now() - 86_400_000), 'cancelled')
-    const held = await meeting('ประชุมคณะกรรมการรับรองผล ครั้งที่ 1', new Date(Date.now() - 86_400_000))
+    // L1: the meeting is the cycle's: held after the applications it approves, and cited by no other cycle.
+    const early = await meeting('ประชุมก่อนรับใบสมัคร', new Date(Date.now() - 86_400_000))
+    await fails(hr, 'POST', '/hr/publications', { cycleId: c.id, agendaId: early, applicationIds: [a1.id, a2.id], commandId: randomUUID() }, 409, 'meeting_before_applications')
+    const held = await meeting('ประชุมคณะกรรมการรับรองผล ครั้งที่ 1', new Date())
     for (const agendaId of [future, cancelled]) await fails(hr, 'POST', '/hr/publications', { cycleId: c.id, agendaId, applicationIds: [a1.id, a2.id], commandId: randomUUID() }, 409, 'meeting_not_held')
     await fails(com, 'POST', '/hr/publications', { cycleId: c.id, agendaId: held, applicationIds: [a1.id], commandId: randomUUID() }, 403)
     await ok(hr, 'POST', '/hr/publications', { cycleId: c.id, agendaId: held, applicationIds: [a1.id, a2.id], reason: 'ตามมติที่ประชุม', commandId: randomUUID() })
@@ -538,8 +572,17 @@ describe('assessment, exams, publication and rollover (phase 5)', () => {
     // A correction: a new publication with a reason, recomputed by the rules; the pass's certification is revoked.
     await fails(hr, 'POST', '/hr/corrections', { agendaId: held, applicationId: a1.id, reason: '', commandId: randomUUID() }, 400)
     await fails(hr, 'POST', '/hr/corrections', { agendaId: held, applicationId: a1.id, reason: 'ไม่มีอะไรเปลี่ยน', commandId: randomUUID() }, 409, 'no_change')
-    const fix = await meeting('ประชุมคณะกรรมการ ครั้งที่ 2 (แก้ไขผล)', new Date(Date.now() - 3_600_000))
+    await fails(hr, 'POST', '/hr/corrections', { agendaId: early, applicationId: a1.id, reason: 'บันทึกคะแนนข้อเขียนผิด', scores: scoresFor(g, [40, 70, 70]).scores, commandId: randomUUID() }, 409, 'meeting_before_applications')
+    // A meeting another cycle's publication cites is not this cycle's.
+    const [elsewhere] = await db.insert(resultPublications).values({ cycleId: (await cycle('รอบอื่น 2571', 2028)).id, agendaId: early, meetingTitle: 'x', meetingAt: new Date(Date.now() - 86_400_000), publishedBy: hr.id, publishedByName: 'hr', reason: 'x' }).returning()
+    expect(elsewhere).toBeTruthy()
+    await fails(hr, 'POST', '/hr/corrections', { agendaId: early, applicationId: a1.id, reason: 'x', scores: scoresFor(g, [40, 70, 70]).scores, commandId: randomUUID() }, 409, 'meeting_of_another_cycle')
+    const fix = await meeting('ประชุมคณะกรรมการ ครั้งที่ 2 (แก้ไขผล)', new Date())
     await ok(hr, 'POST', '/hr/corrections', { agendaId: fix, applicationId: a1.id, reason: 'บันทึกคะแนนข้อเขียนผิด', scores: scoresFor(g, [40, 70, 70]).scores, commandId: randomUUID() })
+    // A correction that changes the outcome tells every other HR admin, not the one who made it (L1).
+    const told = async (who: Who) => (await db.execute<{ title: string }>(sql`select title from notifications where person_id = ${who.id} and title like 'แก้ไขผลการประเมินของ%'`)).length
+    expect(await told(hr2)).toBe(1)
+    expect(await told(hr)).toBe(0)
     const after = await ok<MyAssessment>(dev, 'GET', `/hr/assessment/mine?cycleId=${c.id}`)
     expect(after.results).toEqual([expect.objectContaining({ outcome: 'failed', levelAwarded: null, correction: true, reason: 'บันทึกคะแนนข้อเขียนผิด' })])
     const certs = await ok<{ certifications: Certification[] }>(dev, 'GET', `/hr/staff/${ids.dev}/certifications`)
@@ -554,6 +597,34 @@ describe('assessment, exams, publication and rollover (phase 5)', () => {
     expect((await ok<{ certifications: Certification[] }>(dev, 'GET', `/hr/staff/${ids.dev}/certifications`)).certifications).toEqual([expect.objectContaining({ level: 2, verified: false })])
     const notes = await db.execute<{ kind: string }>(sql`select kind from notifications where person_id = ${dev.id} and kind = 'hr_result'`)
     expect(notes).toHaveLength(3)
+  })
+
+  it('records committee reads by the supervisor of record and flags their committee steps (L2)', async () => {
+    const c = await cycle()
+    await approvedPlan(c.id)
+    const a1 = await submit(dev, (await fullPortfolio(dev, c.id)).id)
+    // sup supervises dev and also sits on the G1 committee.
+    await ok(hr, 'POST', '/hr/grants', { personId: sup.id, grant: 'committee', scope: 'G1' }, 201)
+    const db = await testDb()
+    const reads = async () => (await db.select().from(hrAudit).where(and(eq(hrAudit.action, 'view'), eq(hrAudit.actorId, sup.id), eq(hrAudit.objectKind, 'assessment_application')))).length
+    // As the supervisor alone (before approval, no committee role yet): not recorded.
+    await ok<ApplicationDetail>(sup, 'GET', `/hr/applications/${a1.id}`)
+    expect(await reads()).toBe(0)
+    // The approval's answer is already a committee read (sup now holds both roles): recorded.
+    await ok(sup, 'POST', `/hr/applications/${a1.id}/supervisor`, { decision: 'approve', commandId: randomUUID() })
+    expect(await reads()).toBe(1)
+    const d = await ok<ApplicationDetail>(sup, 'GET', `/hr/applications/${a1.id}`)
+    expect(d.state).toBe('supervisor_approved')
+    expect(await reads()).toBe(2)
+    const res = await call(sup, 'GET', `/hr/applications/${a1.id}/evidence/${d.evidence[0]!.id}/file`)
+    expect(res.statusCode).toBe(200)
+    expect((await db.select().from(hrAudit).where(and(eq(hrAudit.action, 'view'), eq(hrAudit.actorId, sup.id), eq(hrAudit.objectKind, 'evidence_file')))).length).toBe(1)
+    const k23 = d.score!.competencies.flatMap((k) => k.criteria).find((x) => x.code === 'K2-3')!
+    await ok(sup, 'POST', `/hr/applications/${a1.id}/scores`, { criterionId: k23.criterionId, points: 1, reason: 'ทบทวนโค้ดของทีม', commandId: randomUUID() })
+    await ok(sup, 'POST', `/hr/applications/${a1.id}/committee`, { decision: 'document_pass', reason: 'ครบตามเกณฑ์', commandId: randomUUID() })
+    const seen = await ok<ApplicationDetail>(com, 'GET', `/hr/applications/${a1.id}`)
+    expect(seen.decisions.filter((x) => x.alsoSupervisor).map((x) => x.stage)).toEqual(['manual_score', 'committee'])
+    expect(seen.decisions.find((x) => x.stage === 'supervisor')!.alsoSupervisor).toBe(false)
   })
 
   it('keeps dual roles apart: nobody reviews, scores or publishes their own application', async () => {
@@ -587,7 +658,7 @@ describe('assessment, exams, publication and rollover (phase 5)', () => {
     expect(view.candidates[0]).toMatchObject({ scores: [], total: null })
     await ok(com, 'POST', `/hr/applications/${a1.id}/exam-finalize`, { commandId: randomUUID() })
     expect(await ok<Publishable[]>(dev, 'GET', `/hr/publishable?cycleId=${c.id}`)).toEqual([])
-    const held = await meeting('ประชุมรับรองผล', new Date(Date.now() - 86_400_000))
+    const held = await meeting('ประชุมรับรองผล', new Date())
     await fails(dev, 'POST', '/hr/publications', { cycleId: c.id, agendaId: held, applicationIds: [a1.id], commandId: randomUUID() }, 403, 'own_application')
     await ok(hr, 'POST', '/hr/publications', { cycleId: c.id, agendaId: held, applicationIds: [a1.id], commandId: randomUUID() })
     await fails(dev, 'POST', '/hr/corrections', { agendaId: held, applicationId: a1.id, reason: 'ขอแก้', absent: true, commandId: randomUUID() }, 403, 'own_application')
@@ -638,7 +709,7 @@ describe('assessment, exams, publication and rollover (phase 5)', () => {
       await ok(com, 'PUT', `/hr/applications/${a.id}/exam-scores`, scoresFor(g, [...s]))
       await ok(com, 'POST', `/hr/applications/${a.id}/exam-finalize`, { commandId: randomUUID() })
     }
-    const held = await meeting('ประชุมรับรองผล', new Date(Date.now() - 86_400_000))
+    const held = await meeting('ประชุมรับรองผล', new Date())
     await ok(hr, 'POST', '/hr/publications', { cycleId: c.id, agendaId: held, applicationIds: [a1.id, a2.id], commandId: randomUUID() })
 
     const preview = await ok<Rollover>(hr, 'GET', `/hr/cycles/${c.id}/rollover`)
@@ -663,12 +734,18 @@ describe('assessment, exams, publication and rollover (phase 5)', () => {
     // Eligibility (D14): HR readers only, recorded as an export, and no amounts.
     await fails(sup, 'GET', `/hr/reports/eligibility?cycleId=${c.id}`, undefined, 403)
     const list = await ok<EligibilityRow[]>(viewer, 'GET', `/hr/reports/eligibility?cycleId=${c.id}`)
-    expect(list.map((r) => [r.name, r.trackCode, r.level, r.reason])).toEqual([['dev', 'T-DEV', 2, 'passed']])
+    // L1: whether the certification behind each row is verified yet.
+    expect(list.map((r) => [r.name, r.trackCode, r.level, r.reason, r.verification])).toEqual([['dev', 'T-DEV', 2, 'passed', 'pending']])
     expect(JSON.stringify(list)).not.toMatch(/amount|baht|salary|pay/i)
     const csv = await call(viewer, 'GET', `/hr/reports/eligibility?cycleId=${c.id}&format=csv`)
     expect(csv.headers['content-type']).toMatch(/text\/csv/)
     expect(csv.body).toContain('"400008","dev"')
-    expect((await db.select().from(hrAudit).where(and(eq(hrAudit.action, 'export'), eq(hrAudit.objectKind, 'eligibility')))).length).toBe(2)
+    expect(csv.body.split('\r\n')[0]).toMatch(/,verification$/)
+    expect(csv.body).toMatch(/"pending"\r\n/)
+    const [devCert] = await db.select().from(certifications).where(and(eq(certifications.staffId, ids.dev!), eq(certifications.basis, 'exam')))
+    await ok(hr2, 'POST', `/hr/certifications/${devCert!.id}/verify`, { reason: '' }, 204)
+    expect((await ok<EligibilityRow[]>(viewer, 'GET', `/hr/reports/eligibility?cycleId=${c.id}`))[0]!.verification).toBe('verified')
+    expect((await db.select().from(hrAudit).where(and(eq(hrAudit.action, 'export'), eq(hrAudit.objectKind, 'eligibility')))).length).toBe(3)
 
     // The dashboard: small cells hidden from all but HR admins.
     const team = await ok<Dashboard>(sup, 'GET', `/hr/reports/dashboard?cycleId=${c.id}`)
@@ -708,5 +785,32 @@ describe('assessment, exams, publication and rollover (phase 5)', () => {
       Object.assign(SANDBOX, saved)
     }
     expect((await ok<Portfolio>(dev, 'GET', `/hr/portfolios/${p.id}`)).evidence).toHaveLength(1)
+  })
+})
+
+describe('migration 0090 on existing data (L6)', () => {
+  it('stops with a clear message when a hand-written committee grant has no track group, and passes otherwise', async () => {
+    const file = readFileSync(new URL('../drizzle/0090_staff_assessment.sql', import.meta.url), 'utf8')
+    const block = file.slice(file.indexOf('DO $$'), file.indexOf('END $$;') + 'END $$;'.length)
+    expect(block).toMatch(/RAISE EXCEPTION/)
+    expect(file).toContain('ADD CONSTRAINT "hr_grants_scope_check" CHECK (("hr_grants"."grant" = \'committee\') = ("hr_grants"."scope" is not null)) NOT VALID')
+    expect(file).toContain('VALIDATE CONSTRAINT "hr_grants_scope_check"')
+    const db = await testDb()
+    await resetDb(db)
+    // Clean data: the check passes.
+    await db.execute(sql.raw(block))
+    // A committee row without a scope, as only hand-written SQL could leave it before 1.77.0: refused by name.
+    const [p] = await db.execute<{ id: string }>(sql`insert into people (keycloak_sub, username, display_name) values ('l6', 'l6', 'l6') returning id`)
+    const err = (await db
+      .transaction(async (tx) => {
+        await tx.execute(sql`alter table hr_grants drop constraint hr_grants_scope_check`)
+        await tx.execute(sql`insert into hr_grants (person_id, "grant") values (${p!.id}, 'committee')`)
+        await tx.execute(sql.raw(block))
+        throw new Error('the check did not stop the migration')
+      })
+      .catch((e: unknown) => e)) as Error & { cause?: Error }
+    expect(err.cause?.message ?? err.message).toMatch(/yoda 1\.77\.0: 1 committee grant\(s\) in hr_grants have no track group/)
+    const [still] = await db.execute<{ n: number }>(sql`select count(*)::int as n from pg_constraint where conname = 'hr_grants_scope_check'`)
+    expect(still!.n).toBe(1)
   })
 })

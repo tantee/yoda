@@ -1,11 +1,11 @@
-import type { ApplicationState, ExamComponentInput, ResultOutcome } from '@yoda/shared'
+import type { ShownApplicationState, ExamComponentInput, ResultOutcome } from '@yoda/shared'
 
 /**
  * บุคลากรและสมรรถนะ, phase 5 (1.77.0): pure helpers for the assessment pages. Who may see and do what, the scores and
  * the outcomes are decided by the server (docs/design/staff-management-proposal.md §6.4, §7.1); these only shape them.
  */
 
-export const APPLICATION_STATE_COLOR: Record<ApplicationState, string | undefined> = {
+export const APPLICATION_STATE_COLOR: Record<ShownApplicationState, string | undefined> = {
   submitted: 'info',
   returned: 'warning',
   supervisor_approved: 'info',
@@ -14,6 +14,7 @@ export const APPLICATION_STATE_COLOR: Record<ApplicationState, string | undefine
   exam: 'primary',
   published: 'success',
   withdrawn: undefined,
+  in_review: 'info',
 }
 
 export const OUTCOME_COLOR: Record<ResultOutcome, string> = {

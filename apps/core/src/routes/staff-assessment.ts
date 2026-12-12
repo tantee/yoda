@@ -218,8 +218,8 @@ export function staffAssessmentRoutes(app: FastifyInstance): void {
     const q = CycleQuery.extend({ format: z.enum(['json', 'csv']).default('json') }).parse(request.query)
     const rows = await eligibilityList(db(), a, q.cycleId)
     if (q.format === 'json') return rows
-    const head = ['employee_id', 'name', 'unit', 'track', 'level', 'reason', 'published_at']
-    const body = rows.map((r) => [r.employeeId, r.name, r.unit ?? '', r.trackCode, r.level, r.reason, r.publishedAt].map(cell).join(','))
+    const head = ['employee_id', 'name', 'unit', 'track', 'level', 'reason', 'published_at', 'verification']
+    const body = rows.map((r) => [r.employeeId, r.name, r.unit ?? '', r.trackCode, r.level, r.reason, r.publishedAt, r.verification].map(cell).join(','))
     return reply
       .header('Content-Type', 'text/csv; charset=utf-8')
       .header('Cache-Control', 'private, no-store')

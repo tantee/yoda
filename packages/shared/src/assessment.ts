@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { Level, LevelOrNone, ThresholdOperator } from './competency.js'
+import { Hundredths, Level, LevelOrNone, ThresholdOperator } from './competency.js'
 import { IsoDate } from './work.js'
 
 /**
@@ -32,6 +32,12 @@ export type ApplicationKind = z.infer<typeof ApplicationKind>
  */
 export const ApplicationState = z.enum(['submitted', 'returned', 'supervisor_approved', 'document_passed', 'document_failed', 'exam', 'published', 'withdrawn'])
 export type ApplicationState = z.infer<typeof ApplicationState>
+/**
+ * A state as shown: the person and their supervisor see `in_review` for the committee's steps (approved by the
+ * supervisor, documents passed or failed, in the exam before a session is set) until a result is published (§7.1).
+ */
+export const ShownApplicationState = z.enum([...ApplicationState.options, 'in_review'])
+export type ShownApplicationState = z.infer<typeof ShownApplicationState>
 
 export const DecisionStage = z.enum(['submit', 'supervisor', 'committee', 'manual_score', 'exam', 'publication'])
 export type DecisionStage = z.infer<typeof DecisionStage>
@@ -123,6 +129,8 @@ export const AssessmentDecision = z.object({
   actorName: z.string().nullable(),
   actorRole: AssessmentActorRole,
   createdAt: z.string(),
+  /** A committee step taken by the person's supervisor of record (a dual role, §7.1): flagged for the reader. */
+  alsoSupervisor: z.boolean().default(false),
 })
 export type AssessmentDecision = z.infer<typeof AssessmentDecision>
 
@@ -153,7 +161,7 @@ export const ApplicationSummary = z.object({
   trackGroup: z.string(),
   targetLevel: Level,
   kind: ApplicationKind,
-  state: ApplicationState,
+  state: ShownApplicationState,
   autoSubmitted: z.boolean(),
   submittedAt: z.string(),
   /** Flagged or unreadable evidence: the committee's queue shows these first. */
@@ -179,16 +187,16 @@ export type ApplicationDetail = z.infer<typeof ApplicationDetail>
 
 // ---- exams ----
 
-export const PassRule = z.object({ minTotal: z.number().min(0).max(100), operator: ThresholdOperator })
+export const PassRule = z.object({ minTotal: Hundredths.pipe(z.number().min(0).max(100)), operator: ThresholdOperator })
 export type PassRule = z.infer<typeof PassRule>
 
 export const ExamComponentInput = z.object({
   name: Name,
-  maxScore: z.number().positive().max(10000),
+  maxScore: Hundredths.pipe(z.number().min(0.01).max(10000)),
   /** Weights of a configuration total exactly 100. */
-  weight: z.number().positive().max(100),
+  weight: Hundredths.pipe(z.number().min(0.01).max(100)),
   /** Below this share of its maximum the component fails the exam whatever the total; null: no minimum. */
-  minPercent: z.number().min(0).max(100).nullable().default(null),
+  minPercent: Hundredths.pipe(z.number().min(0).max(100)).nullable().default(null),
 })
 export type ExamComponentInput = z.infer<typeof ExamComponentInput>
 
@@ -271,7 +279,7 @@ export const ExamGroup = z.object({
 })
 export type ExamGroup = z.infer<typeof ExamGroup>
 
-export const ExamScoresInput = z.object({ scores: z.array(z.object({ componentId: uuid, score: z.number().min(0) })).min(1), commandId: CommandId })
+export const ExamScoresInput = z.object({ scores: z.array(z.object({ componentId: uuid, score: Hundredths.pipe(z.number().min(0)) })).min(1), commandId: CommandId })
 export type ExamScoresInput = z.infer<typeof ExamScoresInput>
 
 export const ExamFinalize = z.object({ absent: z.boolean().default(false), reason: Reason.default(''), commandId: CommandId })
@@ -298,7 +306,7 @@ export const CorrectionInput = z.object({
   applicationId: uuid,
   reason: RequiredReason,
   /** Corrected exam scores (every component of the configuration used). */
-  scores: z.array(z.object({ componentId: uuid, score: z.number().min(0) })).optional(),
+  scores: z.array(z.object({ componentId: uuid, score: Hundredths.pipe(z.number().min(0)) })).optional(),
   /** A corrected document review outcome. */
   documentPassed: z.boolean().optional(),
   absent: z.boolean().optional(),
@@ -399,6 +407,8 @@ export const EligibilityRow = z.object({
   level: Level,
   reason: z.enum(['passed', 'maintained']),
   publishedAt: z.string(),
+  /** The certification behind the row: verified by a second HR admin, or still waiting for it (L1). */
+  verification: z.enum(['verified', 'pending']),
 })
 export type EligibilityRow = z.infer<typeof EligibilityRow>
 

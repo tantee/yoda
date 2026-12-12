@@ -2316,6 +2316,13 @@ quotes, reasons, pages or missing items). Nothing is visible until the staff dir
   unlimited. On macOS (development) there is no data limit, only the heap limit and the timeout. Evidence,
   attachment and template uploads are each limited to 20 a minute and 120 an hour per person (429 with
   `Retry-After`).
+  **Network.** The permission model limits files, child processes, workers and addons, not the network: the child
+  still has core's network access (it gets no keys or database URL, and pdf.js and jszip open no connections, but a
+  parser exploit could). To take that away, run core so that the child has no route out: either start the child in
+  its own network namespace (`unshare -n`, which needs `CAP_SYS_ADMIN` or an unprivileged user namespace in the
+  container), or run core's extraction under a separate uid and add an egress rule that drops that uid's traffic
+  (`iptables -A OUTPUT -m owner --uid-owner <uid> -j REJECT` on the host or in the pod's network policy). Yoda does
+  neither by itself: core's own image runs one uid with the network it needs.
 - **Append-only.** Triggers refuse `DELETE` and `TRUNCATE` on `portfolios` and `evidence_items` (removing evidence
   sets `removed_at`). `evidence_files` allow only the retention purge (`purged_at` once, `page_texts` cleared).
   `evidence_analyses` allow finishing a running reading once, then only the purge (facts, suggestions and missing
@@ -2351,6 +2358,10 @@ a *committee* grant; one active grant per person, role and scope); `publication_
 `rollover_id` on `certifications`; and `reopened_until` on `portfolios`. Nothing is visible until the staff
 directory is on.
 
+- **Upgrading.** Before 1.77.0 nothing in Yoda granted *committee*; a committee row written by hand into
+  `hr_grants` has no track group, and the migration stops with `yoda 1.77.0: N committee grant(s) in hr_grants have
+  no track group`. Give each a `scope` (a track's `group_code`) or remove it, then upgrade again. The scope check is
+  added `NOT VALID`, checked, then validated.
 - **Append-only.** Triggers refuse `UPDATE`, `DELETE` and `TRUNCATE` on `assessment_decisions`,
   `result_publications`, `assessment_results`, `certification_revocations`, `hr_rollovers` and
   `mandatory_sittings`. An application's snapshot (hash, evidence, submitted time) never changes once submitted; a
@@ -2365,12 +2376,20 @@ directory is on.
   thresholds) and the submitted snapshot, with exact fractions (no floating point): one document counts once per
   criterion, missing criteria are in the denominator, nothing is rounded across a threshold. Exam totals are exact
   weighted fractions, shown cut to two decimals. No AI is called anywhere in phase 5.
+- **Who sees what when.** The committee reads an application only once the supervisor approved it (a submitted,
+  returned or withdrawn one is 404 and not in `view=committee`). The person and their supervisor see the committee's
+  steps as `in_review` until the result is published, and the exam only once a session is set. Values with more than
+  two decimals (scores, weights, maximums, pass totals, thresholds) are refused (400), never rounded.
 - **Reads recorded.** Committee and HR readers' openings of an application, its evidence file, the queue, and the
-  eligibility list (as an `export`) write hr_audit read rows; every write (13 new actions: `application_submit`,
+  eligibility list (as an `export`) write hr_audit read rows, also when the reader is the person's supervisor too (a
+  committee step by the supervisor of record is flagged `alsoSupervisor`); every write (13 new actions: `application_submit`,
   `application_withdraw`, `application_review`, `application_score`, `exam_group`, `exam_config`, `exam_session`,
   `exam_assign`, `exam_score`, `exam_finalize`, `result_publish`, `result_correct`, `rollover`) writes one row.
   Draft exam scores are returned only by the committee's and HR admins' endpoints.
-- **Publication.** `POST /hr/publications` needs a meeting that exists, is not cancelled and has started. A pass
+- **Publication.** `POST /hr/publications` needs a meeting that exists, is not cancelled and has started, that no
+  other cycle's publication cites (`meeting_of_another_cycle`), and that was held no earlier than the latest
+  submission it approves (`meeting_before_applications`; for a correction, no earlier than the meeting of the
+  publication it corrects). A correction that changes an outcome or a level notifies every other HR admin. A pass
   creates an unverified certification with `created_by` the publisher (four-eyes, section 8i). A correction that
   turns a pass into a fail records a `certification_revocations` row; certifications are never deleted.
 - **Rollover.** `POST /hr/cycles/:id/rollover` runs once per cycle (409 `already_rolled_over`), only when every

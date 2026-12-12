@@ -238,7 +238,20 @@ ALTER TABLE "certifications" ADD CONSTRAINT "certifications_rollover_id_hr_rollo
 CREATE UNIQUE INDEX "hr_grants_one_active_idx" ON "hr_grants" USING btree ("person_id","grant",coalesce("scope", '')) WHERE "hr_grants"."revoked_at" is null;--> statement-breakpoint
 ALTER TABLE "certifications" ADD CONSTRAINT "certifications_basis_check" CHECK ("certifications"."basis" in ('exam', 'maintained', 'import', 'step_down'));--> statement-breakpoint
 ALTER TABLE "hr_audit" ADD CONSTRAINT "hr_audit_action_check" CHECK ("hr_audit"."action" in ('view', 'view_list', 'export', 'create', 'update', 'link', 'unlink', 'line_add', 'line_end', 'line_revoke', 'link_hold', 'link_reject', 'grant', 'revoke', 'unit_create', 'unit_update', 'import', 'module', 'catalogue_create', 'catalogue_update', 'catalogue_import', 'rubric_approve', 'rubric_retire', 'policy_create', 'skill_create', 'skill_revise', 'skill_approve', 'skill_obsolete', 'skill_cancel', 'skill_merge', 'skill_reopen', 'skill_ai', 'cycle_create', 'cycle_update', 'timeline_publish', 'release_freeze', 'ai_settings', 'plan_update', 'plan_submit', 'plan_approve', 'plan_return', 'plan_reset', 'plan_reopen', 'expectation_set', 'goal_set', 'idp_update', 'idp_comment', 'idp_ai', 'cert_create', 'cert_verify', 'cert_reverify', 'cutover_import', 'portfolio_open', 'portfolio_update', 'evidence_add', 'evidence_update', 'evidence_remove', 'evidence_link', 'evidence_unlink', 'evidence_ai', 'evidence_purge', 'evidence_purge_notice', 'evidence_refused', 'application_submit', 'application_withdraw', 'application_review', 'application_score', 'exam_group', 'exam_config', 'exam_session', 'exam_assign', 'exam_score', 'exam_finalize', 'result_publish', 'result_correct', 'rollover'));--> statement-breakpoint
-ALTER TABLE "hr_grants" ADD CONSTRAINT "hr_grants_scope_check" CHECK (("hr_grants"."grant" = 'committee') = ("hr_grants"."scope" is not null));--> statement-breakpoint
+-- Safe on existing data (L6): only committee grants carry a scope; before 1.77.0 no route granted "committee", so a
+-- committee row can only come from hand-written SQL, and it has no track group: stop with a clear message rather than
+-- guess one. The constraint is added NOT VALID, checked, then validated.
+UPDATE "hr_grants" SET "scope" = NULL WHERE "grant" <> 'committee' AND "scope" IS NOT NULL;--> statement-breakpoint
+ALTER TABLE "hr_grants" ADD CONSTRAINT "hr_grants_scope_check" CHECK (("hr_grants"."grant" = 'committee') = ("hr_grants"."scope" is not null)) NOT VALID;--> statement-breakpoint
+DO $$
+DECLARE n integer;
+BEGIN
+  SELECT count(*) INTO n FROM "hr_grants" WHERE "grant" = 'committee' AND "scope" IS NULL;
+  IF n > 0 THEN
+    RAISE EXCEPTION 'yoda 1.77.0: % committee grant(s) in hr_grants have no track group. Committee grants are scoped by track group from 1.77.0. Before upgrading, give each a scope (UPDATE hr_grants SET scope = ''<track group code>'' WHERE id = ...) or remove the rows, then run the upgrade again (operations 8k).', n;
+  END IF;
+END $$;--> statement-breakpoint
+ALTER TABLE "hr_grants" VALIDATE CONSTRAINT "hr_grants_scope_check";--> statement-breakpoint
 ALTER TABLE "notifications" ADD CONSTRAINT "notifications_kind_check" CHECK ("notifications"."kind" in ('task_assigned', 'proposal_pending', 'request_update', 'work_item_stuck', 'secretary_message', 'budget_alert', 'discussion', 'security_alert', 'infra_alert', 'release_update', 'kudos', 'coordinator', 'action', 'timesheet', 'meeting', 'personal', 'hr_deadline', 'hr_review', 'hr_result'));--> statement-breakpoint
 CREATE OR REPLACE FUNCTION certifications_facts_locked() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN

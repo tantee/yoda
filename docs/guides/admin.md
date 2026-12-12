@@ -1264,10 +1264,16 @@ anyone (D12, D13): the committee enters the scores of exams held as usual.
 | Eligibility list (recorded as an export) | | | | ✓ | ✓ |
 | Skill dashboard | | team | own groups | all | all |
 
+**What each sees when.** The committee reads an application only once the supervisor approved it. The person and
+their supervisor see the committee's steps as *In review* until the result is published, and the exam once a session
+is set. Values with more than two decimals (scores, weights, maximums, pass totals, thresholds) are refused, never
+rounded; a component's maximum is at least 0.01.
+
 **Dual roles.** Nobody reviews, scores, examines, publishes, rolls over or corrects their own application, or one
 about themselves (the server answers `own_application`). A committee member who applies in their own group is a
 candidate there, not a member. The publisher becomes the certifications' `created_by`, so the four-eyes rule of
-1.75 applies: another directory admin verifies them.
+1.75 applies: another directory admin verifies them. A committee member who is also the person's supervisor of record
+may act; their committee reads are recorded and their committee steps are marked *Also the supervisor*.
 
 **Committee grants.** On **People → HR grants**, the *committee* grant takes a **track group** (the `groupCode` of
 the career tracks in the catalogue); give one grant per group. Grants without a group are refused, and the group
@@ -1295,9 +1301,10 @@ must exist. Committee members do not need any other grant.
 
 **Flow.** Submitted → approved by the supervisor (or returned) → documents passed or not by the committee → exam
 (assign every passed application to an exam group and session; the committee enters drafts and finalizes) →
-**ผลการประเมิน**: publish the ready results citing the committee meeting that approved them (it must have started
-and not be cancelled). Results never change: **Correct** makes a new publication with a reason, and the outcome is
-worked out again from the published rules. Absent and document-failed count as fails.
+**ผลการประเมิน**: publish the ready results citing the committee meeting that approved them (it must have started,
+not be cancelled, be held no earlier than the latest submission it approves, and not be cited by another cycle). Results never change: **Correct** makes a new publication with a reason, and the outcome is
+worked out again from the published rules; its meeting is held no earlier than the one it corrects, and a correction
+that changes an outcome or level notifies every other directory admin. Absent and document-failed count as fails.
 
 **Rollover**, on **ผลการประเมิน**, once every application of the cycle is published: preview it, choose the next
 cycle and run it with a reason. A pass is certified; a level held without a new result is carried forward (and on
@@ -1306,7 +1313,7 @@ on, as a `step_down` certification another directory admin verifies. It runs onc
 changes.
 
 **Reports.** The **eligibility list** is who passed or maintained a level in the cycle's current results, with the
-level and why: no amounts (D14). Each opening or CSV export is recorded in every listed person's access history.
+level, why, and whether the certification is verified yet: no amounts (D14). Each opening or CSV export is recorded in every listed person's access history.
 The **skill dashboard** counts people at or above their track's expected level; cells under five are hidden from
 everyone but directory admins.
 

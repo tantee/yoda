@@ -32,7 +32,12 @@ cycle. No AI scores anyone and nobody takes an exam in Yoda.
 - **รายงานสมรรถนะ** (skill reports): the skill dashboard (cells under five hidden except from HR admins) and the
   **compensation eligibility list** with no amounts (D14), its openings and CSV exports recorded.
 - **Dual roles**: nobody reviews, scores, examines, publishes, corrects or rolls over their own application (403
-  `own_application`). **Committee grants** take a track group; a person may hold several.
+  `own_application`). **Committee grants** take a track group; a person may hold several. The committee reads an
+  application only after the supervisor approved it; the person and the supervisor see *in review* until the result
+  is published. Committee reads are recorded even when the reader is also the supervisor, whose committee steps are
+  flagged. The eligibility list shows whether each certification is verified; a correction that changes an outcome
+  notifies the other HR admins; the cited meeting belongs to the cycle. Scores and rule values with more than two
+  decimals are refused, not rounded. The migration checks existing HR grants before adding the scope check.
 - **File reading, from the 1.76.0 review**: each person has at most one file waiting to be read (another gets 429
   `extraction_busy`), a share of the queue is kept for runner and AI task files, and a full queue refuses an upload
   with 503 and `Retry-After` instead of storing the file as unreadable. The reader's memory limit comes from the

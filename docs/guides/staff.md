@@ -1702,13 +1702,15 @@ Yoda: exams are sat in person and the committee enters the scores afterwards.
   closes (or for 14 days when the cycle sets no such phase). Change it and submit again; if you do not, it is
   submitted for you as it stands when that window ends.
 - **Must sit this cycle** shows when a rollover put you on the mandatory list (see below).
-- After the document review you see your **exam** group, its session (date, time and place) and the components it
-  is scored on. The results appear when they are published, with the meeting that approved them.
+- While the committee reviews it, your application shows **In review**: the document decision is not shown to you or
+  your supervisor until the result is published. Once you are given an exam session you see your **exam** group, its
+  session (date, time and place) and the components it is scored on. The results appear when they are published, with the meeting that approved them.
 
 **พิจารณาใบสมัคร** (reviews) lists the applications you may review:
 
 - **My team** (supervisors): approve, or **Return for changes** with a reason.
-- **Committee** (committee members, only for the track groups they sit on): the snapshot, the evidence and the
+- **Committee** (committee members, only for the track groups they sit on, and only once the supervisor approved):
+  the snapshot, the evidence and the
   **scorer**. The scorer applies the cycle's rubric to the submitted evidence: one document counts once per
   criterion, every criterion of the level is in the denominator (a missing one counts as zero), and a total is
   never rounded across a threshold. Criteria marked for the committee need a **manual score** with a reason

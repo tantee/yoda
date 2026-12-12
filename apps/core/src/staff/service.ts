@@ -107,12 +107,13 @@ export async function hrAdminExists(db: Db | Tx): Promise<boolean> {
  * Tells every active HR admin (feed, and email when they have it): grants, revokes, claim links. Inside the work's
  * own transaction, so a refused change tells nobody.
  */
-export async function notifyHrAdmins(ctx: WorkCtx, n: { title: string; body: string; link: string; dedupeKey: string; kind?: 'security_alert' | 'action' }): Promise<void> {
+export async function notifyHrAdmins(ctx: WorkCtx, n: { title: string; body: string; link: string; dedupeKey: string; kind?: 'security_alert' | 'action'; except?: string }): Promise<void> {
   const admins = await ctx.tx
     .select({ personId: hrGrants.personId })
     .from(hrGrants)
     .where(and(eq(hrGrants.grant, 'hr_admin'), isNull(hrGrants.revokedAt)))
   for (const { personId } of admins) {
+    if (personId === n.except) continue
     await notify(ctx, { personId, kind: n.kind ?? 'security_alert', title: n.title, body: n.body, link: n.link, dedupeKey: `${n.dedupeKey}:${personId}` })
   }
 }

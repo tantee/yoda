@@ -107,7 +107,7 @@ async function downloadCsv() {
         <v-card-subtitle>{{ t('staff.assess.reports.eligibilityHint') }}</v-card-subtitle>
         <EmptyState v-if="!eligibility.length" icon="mdi-certificate-outline" :title="t('staff.assess.reports.noEligible')" />
         <v-table v-else density="compact">
-          <thead><tr><th>{{ t('staff.field.name') }}</th><th>{{ t('staff.field.employeeId') }}</th><th>{{ t('staff.plan.track') }}</th><th>{{ t('staff.assess.reports.level') }}</th><th>{{ t('staff.assess.reports.why') }}</th><th>{{ t('staff.assess.reports.publishedOn') }}</th></tr></thead>
+          <thead><tr><th>{{ t('staff.field.name') }}</th><th>{{ t('staff.field.employeeId') }}</th><th>{{ t('staff.plan.track') }}</th><th>{{ t('staff.assess.reports.level') }}</th><th>{{ t('staff.assess.reports.why') }}</th><th>{{ t('staff.assess.reports.publishedOn') }}</th><th>{{ t('staff.assess.reports.verification') }}</th></tr></thead>
           <tbody>
             <tr v-for="r in eligibility" :key="`${r.staffId}:${r.trackCode}`">
               <td>{{ r.name }}</td>
@@ -116,6 +116,7 @@ async function downloadCsv() {
               <td>{{ t('staff.plan.levelN', { n: r.level }) }}</td>
               <td>{{ t(`staff.assess.outcome.${r.reason}`) }}</td>
               <td>{{ date(r.publishedAt) }}</td>
+              <td><v-chip size="x-small" variant="tonal" :color="r.verification === 'verified' ? 'success' : 'warning'">{{ t(`staff.assess.reports.verify.${r.verification}`) }}</v-chip></td>
             </tr>
           </tbody>
         </v-table>

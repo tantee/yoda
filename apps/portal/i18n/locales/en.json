@@ -8950,7 +8950,10 @@
       "unknownTrackGroup": "No track has this group.",
       "notDocumentPassed": "Only applications that passed the document review.",
       "aboveMaxScore": "Above the component's maximum.",
-      "notALaterCycle": "Choose a later cycle."
+      "notALaterCycle": "Choose a later cycle.",
+      "meetingOfAnotherCycle": "That meeting approved another cycle's results: cite this cycle's meeting.",
+      "meetingBeforeApplications": "That meeting took place before the applications (or the publication) it would approve.",
+      "tooManyDecimals": "Use at most two decimals."
     },
     "grant": {
       "hr_admin": "Directory admin",
@@ -9784,7 +9787,8 @@
         "document_failed": "Documents not passed",
         "exam": "In the exam",
         "published": "Published",
-        "withdrawn": "Withdrawn"
+        "withdrawn": "Withdrawn",
+        "in_review": "In review"
       },
       "kind": {
         "maintain": "Maintain",
@@ -9865,7 +9869,8 @@
         "return": "Return for changes",
         "docPass": "Documents pass",
         "docFail": "Documents do not pass",
-        "history": "History"
+        "history": "History",
+        "alsoSupervisor": "Also the supervisor"
       },
       "exam": {
         "hint": "Exam groups of the cycle: HR admins set them up; the committee of the group enters scores after the exam. Nobody takes an exam in Yoda.",
@@ -9955,7 +9960,12 @@
         "noEligible": "Nobody yet.",
         "level": "Level",
         "why": "Why",
-        "publishedOn": "Published"
+        "publishedOn": "Published",
+        "verification": "Certification",
+        "verify": {
+          "verified": "Verified",
+          "pending": "Waiting for verification"
+        }
       }
     }
   }

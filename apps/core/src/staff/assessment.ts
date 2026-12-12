@@ -3,6 +3,7 @@ import type {
   ApplicationEvidence,
   ApplicationKind,
   ApplicationState,
+  ShownApplicationState,
   ApplicationSubmit,
   ApplicationSummary,
   AssessmentActorRole,
@@ -16,7 +17,7 @@ import type {
   PublishedResult,
   SupervisorDecide,
 } from '@yoda/shared'
-import { and, asc, desc, eq, inArray, isNull, ne, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, isNull, ne, notInArray, sql } from 'drizzle-orm'
 import type { AppDeps } from '../app.js'
 import { forbidden, HttpError, invalidState, notFound } from '../auth/plugin.js'
 import type { Db, Tx } from '../db/client.js'
@@ -191,6 +192,22 @@ export async function kindOf(db: Db | Tx, cycleId: string, staffId: string, trac
 
 export type AppRole = 'own' | 'lead' | 'committee' | 'hr'
 
+/** States the committee never sees (§7.1: it reads after the supervisor's approval). */
+const BEFORE_COMMITTEE: readonly string[] = ['submitted', 'returned', 'withdrawn']
+/** The committee's steps, shown to the person and their supervisor as `in_review` until a result is published. */
+const COMMITTEE_STEPS: readonly string[] = ['supervisor_approved', 'document_passed', 'document_failed']
+
+/**
+ * The state as the caller may see it (M2): the person and their supervisor learn the document decision only from the
+ * publication, and the exam only once a session is set.
+ */
+export function shownState(app: Pick<AppRow, 'state' | 'examSessionId'>, neutral: boolean): ShownApplicationState {
+  if (!neutral) return app.state as ApplicationState
+  if (COMMITTEE_STEPS.includes(app.state)) return 'in_review'
+  if (app.state === 'exam' && !app.examSessionId) return 'in_review'
+  return app.state as ApplicationState
+}
+
 async function groupOf(db: Db | Tx, trackId: string): Promise<string> {
   const [t] = await db.select({ g: careerTracks.groupCode }).from(careerTracks).where(eq(careerTracks.id, trackId))
   return t?.g ?? ''
@@ -201,7 +218,9 @@ export async function rolesOn(db: Db | Tx, a: HrAccess, app: AppRow): Promise<Se
   const roles = new Set<AppRole>()
   if (a.profile?.id === app.staffId) roles.add('own')
   if (a.profile && (await supervisorOn(db, app.staffId, today())) === a.profile.id) roles.add('lead')
-  if (a.committeeGroups.size && a.committeeGroups.has(await groupOf(db, app.trackId))) roles.add('committee')
+  // The committee reads an application only after the supervisor approved it (§7.1): never while it is submitted,
+  // returned or withdrawn.
+  if (a.committeeGroups.size && !BEFORE_COMMITTEE.includes(app.state) && a.committeeGroups.has(await groupOf(db, app.trackId))) roles.add('committee')
   if (a.hrReader) roles.add('hr')
   if (!roles.size) throw notFound()
   return roles
@@ -437,12 +456,13 @@ export async function supervisorDecide(deps: WorkDeps, a: HrAccess, id: string, 
 
 // ---- the committee ----
 
-async function committeeOn(tx: Tx, a: HrAccess, app: AppRow): Promise<{ staff: ProfileRow }> {
+async function committeeOn(tx: Tx, a: HrAccess, app: AppRow): Promise<{ staff: ProfileRow; alsoSupervisor: boolean }> {
   const roles = await rolesOn(tx, a, app)
   if (!roles.has('committee')) throw forbidden()
   const staff = await staffRow(tx, app.staffId)
   await notAboutMe(tx, a.me, staff, app)
-  return { staff }
+  // A committee member who is also the person's supervisor of record may act (§7.1), and the decision says so (L2).
+  return { staff, alsoSupervisor: roles.has('lead') }
 }
 
 /** A committee member scores a manual-review criterion (points with a reason): a new decision row, the latest counts. */
@@ -452,7 +472,7 @@ export async function manualScore(deps: WorkDeps, a: HrAccess, id: string, body:
     const inputHash = hashOf({ op: 'manual', id, ...body, commandId: undefined })
     if (await priorReceipt(tx, a.me, body.commandId, inputHash)) return
     const app = await appRow(tx, id, true)
-    const { staff } = await committeeOn(tx, a, app)
+    const { staff, alsoSupervisor } = await committeeOn(tx, a, app)
     if (app.state !== 'supervisor_approved') throw invalidState('not_in_committee_review')
     const snap = app.snapshot as unknown as Snapshot
     const c = snap.criteria.find((x) => x.id === body.criterionId)
@@ -461,7 +481,7 @@ export async function manualScore(deps: WorkDeps, a: HrAccess, id: string, body:
     if (!c || !counted) throw notFound()
     if (!c.manualReview) throw invalidState('not_manual_review')
     if (body.points > counted.maxPoints) throw invalidState('above_max_points')
-    await decide(tx, app, { stage: 'manual_score', decision: 'scored', reason: body.reason, detail: { criterionId: c.id, points: body.points }, actor: { id: a.me.id, name: nameOf(a), role: 'committee' }, commandId: body.commandId })
+    await decide(tx, app, { stage: 'manual_score', decision: 'scored', reason: body.reason, detail: { criterionId: c.id, points: body.points, alsoSupervisor }, actor: { id: a.me.id, name: nameOf(a), role: 'committee' }, commandId: body.commandId })
     await auditCommand(tx, { actorId: a.me.id, action: 'application_score', objectKind: 'assessment_application', objectId: app.id, ...subjectOf(staff), reason: body.reason, after: { criterion: c.code, points: body.points }, commandId: body.commandId }, inputHash, { ok: true })
   })
 }
@@ -477,15 +497,15 @@ export async function committeeDecide(deps: WorkDeps, a: HrAccess, id: string, b
     const inputHash = hashOf({ op: 'committee', id, ...body, commandId: undefined })
     if (await priorReceipt(tx, a.me, body.commandId, inputHash)) return
     const app = await appRow(tx, id, true)
-    const { staff } = await committeeOn(tx, a, app)
+    const { staff, alsoSupervisor } = await committeeOn(tx, a, app)
     if (app.state !== 'supervisor_approved') throw invalidState('not_in_committee_review')
     const decisions = await tx.select().from(assessmentDecisions).where(eq(assessmentDecisions.applicationId, app.id)).orderBy(asc(assessmentDecisions.createdAt))
     const score = scoreOf(app.snapshot as unknown as Snapshot, decisions)
     if (body.decision === 'document_pass' && score.pendingManual) throw invalidState('manual_scores_pending')
     const next: ApplicationState = body.decision === 'document_pass' ? 'document_passed' : 'document_failed'
     await tx.update(assessmentApplications).set({ state: next, version: sql`${assessmentApplications.version} + 1`, updatedAt: sql`now()` }).where(eq(assessmentApplications.id, app.id))
-    await decide(tx, app, { stage: 'committee', decision: body.decision, reason: body.reason, detail: { scorerPasses: score.passes, competencies: score.competencies.map((c) => ({ code: c.code, points: c.points, maxPoints: c.maxPoints, reaches: c.reaches })) }, actor: { id: a.me.id, name: nameOf(a), role: 'committee' }, commandId: body.commandId })
-    await auditCommand(tx, { actorId: a.me.id, action: 'application_review', objectKind: 'assessment_application', objectId: app.id, ...subjectOf(staff), reason: body.reason, after: { stage: 'committee', decision: body.decision, scorerPasses: score.passes }, commandId: body.commandId }, inputHash, { ok: true })
+    await decide(tx, app, { stage: 'committee', decision: body.decision, reason: body.reason, detail: { alsoSupervisor, scorerPasses: score.passes, competencies: score.competencies.map((c) => ({ code: c.code, points: c.points, maxPoints: c.maxPoints, reaches: c.reaches })) }, actor: { id: a.me.id, name: nameOf(a), role: 'committee' }, commandId: body.commandId })
+    await auditCommand(tx, { actorId: a.me.id, action: 'application_review', objectKind: 'assessment_application', objectId: app.id, ...subjectOf(staff), reason: body.reason, after: { stage: 'committee', decision: body.decision, scorerPasses: score.passes, alsoSupervisor }, commandId: body.commandId }, inputHash, { ok: true })
   })
 }
 
@@ -505,7 +525,7 @@ async function joined(db: Db | Tx, where: ReturnType<typeof and>): Promise<Joine
   return rows
 }
 
-const summaryOut = (j: Joined): ApplicationSummary => ({
+const summaryOut = (j: Joined, neutral: boolean): ApplicationSummary => ({
   id: j.app.id,
   cycleId: j.app.cycleId,
   cycleLabel: j.cycleLabel,
@@ -517,11 +537,12 @@ const summaryOut = (j: Joined): ApplicationSummary => ({
   trackGroup: j.trackGroup,
   targetLevel: j.app.targetLevel,
   kind: j.app.kind as ApplicationKind,
-  state: j.app.state as ApplicationState,
+  state: shownState(j.app, neutral),
   autoSubmitted: j.app.autoSubmitted,
   submittedAt: j.app.submittedAt.toISOString(),
   flaggedCount: flaggedCount(j.app.snapshot as unknown as Snapshot),
-  examGroupId: j.app.examGroupId,
+  // Only document passes get an exam group: hidden from the person and the supervisor until a session is set.
+  examGroupId: neutral && !j.app.examSessionId ? null : j.app.examGroupId,
 })
 
 export type QueueView = 'supervisor' | 'committee' | 'hr'
@@ -540,14 +561,15 @@ export async function applicationQueue(db: Db, a: HrAccess, cycleId: string, vie
     rows = await joined(db, and(base, inArray(assessmentApplications.staffId, team.map((t) => t.staffId))))
   } else if (view === 'committee') {
     if (!a.committeeGroups.size) throw forbidden()
-    rows = await joined(db, and(base, inArray(careerTracks.groupCode, [...a.committeeGroups])))
+    rows = await joined(db, and(base, inArray(careerTracks.groupCode, [...a.committeeGroups]), notInArray(assessmentApplications.state, [...BEFORE_COMMITTEE])))
   } else {
     if (!a.hrReader) throw forbidden()
     rows = await joined(db, base)
   }
   // Nobody sees their own application in a review queue.
   rows = rows.filter((j) => j.staff.personId !== a.me.id && j.app.subjectPersonId !== a.me.id)
-  const out = rows.map(summaryOut)
+  // A supervisor's view is the team's: the committee's steps stay neutral until published (HR readers use view=hr).
+  const out = rows.map((j) => summaryOut(j, view === 'supervisor'))
   if (view === 'committee') out.sort((x, y) => Number(y.flaggedCount > 0) - Number(x.flaggedCount > 0))
   if (view !== 'supervisor' && rows.length) await auditReads(db, a, 'view_list', rows.map((j) => ({ id: j.staff.id, personId: j.staff.personId, displayName: j.staff.displayName })), 'assessment_application', { cycleId, view })
   return out
@@ -561,6 +583,7 @@ const decisionOut = (d: typeof assessmentDecisions.$inferSelect): AssessmentDeci
   actorName: d.actorName,
   actorRole: d.actorRole as AssessmentActorRole,
   createdAt: d.createdAt.toISOString(),
+  alsoSupervisor: (d.detail as { alsoSupervisor?: boolean } | null)?.alsoSupervisor === true,
 })
 
 /** The current published result of an application (the latest publication's), as the person and readers see it. */
@@ -601,8 +624,10 @@ export async function applicationDetail(db: Db, a: HrAccess, id: string): Promis
   const roles = await rolesOn(db, a, app)
   const [j] = await joined(db, eq(assessmentApplications.id, id))
   const reviewer = (roles.has('committee') || a.hrAdmin) && !roles.has('own')
-  const reader = reviewer || roles.has('hr')
-  if (!roles.has('own') && !roles.has('lead')) await auditReads(db, a, 'view', [{ id: j!.staff.id, personId: j!.staff.personId, displayName: j!.staff.displayName }], 'assessment_application')
+  // The person never reads the committee's steps on their own application, whatever else they hold.
+  const reader = (reviewer || roles.has('hr')) && !roles.has('own')
+  // Committee and HR reads are recorded even when the caller is also the supervisor (L2); a supervisor's alone is not.
+  if (!roles.has('own') && (roles.has('committee') || roles.has('hr') || !roles.has('lead'))) await auditReads(db, a, 'view', [{ id: j!.staff.id, personId: j!.staff.personId, displayName: j!.staff.displayName }], 'assessment_application')
   const snap = app.snapshot as unknown as Snapshot
   const decisions = await db.select().from(assessmentDecisions).where(eq(assessmentDecisions.applicationId, app.id)).orderBy(asc(assessmentDecisions.createdAt))
   const shown = reader ? decisions : decisions.filter((d) => d.stage === 'submit' || d.stage === 'supervisor' || d.stage === 'publication')
@@ -611,7 +636,7 @@ export async function applicationDetail(db: Db, a: HrAccess, id: string): Promis
   if (reviewer) selfOrNot = await aboutMe(db, a.me, j!.staff, { subjectPersonId: app.subjectPersonId })
   const canAct = reviewer && !selfOrNot
   return {
-    ...summaryOut(j!),
+    ...summaryOut(j!, !reader),
     portfolioId: app.portfolioId,
     snapshotHash: app.snapshotHash,
     rubricVersionId: snap.rubricVersionId,
@@ -636,7 +661,7 @@ export async function applicationFile(db: Db, a: HrAccess, id: string, itemId: s
   if (!e?.fileId) throw notFound()
   const [f] = await db.select().from(evidenceFiles).where(eq(evidenceFiles.id, e.fileId))
   if (!f || f.purgedAt) throw new HttpError(404, { error: 'not_found', reason: 'purged' })
-  if (!roles.has('own') && !roles.has('lead')) {
+  if (!roles.has('own') && (roles.has('committee') || roles.has('hr') || !roles.has('lead'))) {
     const s = await staffRow(db, app.staffId)
     await audit(db, { actorId: a.me.id, action: 'view', objectKind: 'evidence_file', objectId: itemId, ...subjectOf(s), after: { applicationId: app.id } })
   }
@@ -659,7 +684,7 @@ export async function myAssessment(db: Db, a: HrAccess, cycleId?: string): Promi
   const reopenedOk = !!open?.reopenedUntil && today() <= open.reopenedUntil
   const canSubmit = !!open && (!current || current.state === 'returned') && ((await submissionOpen(db, cycle)) || reopenedOk)
   let exam: MyAssessment['exam'] = null
-  if (current?.examGroupId) {
+  if (current?.examGroupId && current.examSessionId) {
     const [g] = await db.select().from(examGroups).where(eq(examGroups.id, current.examGroupId))
     const [session] = current.examSessionId ? await db.select().from(examSessions).where(eq(examSessions.id, current.examSessionId)) : []
     exam = {
