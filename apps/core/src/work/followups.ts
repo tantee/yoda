@@ -167,6 +167,9 @@ export const CI_LOGS_MAX = 16000
 const CI_LOG_OPEN = '<<<CI_LOG'
 const CI_LOG_CLOSE = '<<<END_CI_LOG>>>'
 
+/** A name from the code host (a branch, a project path) on one line, without backticks or control characters (re-review L5). */
+export const hostName = (s: string) => cleanCiLog(s, 300).replace(/[`\s]+/g, ' ').trim()
+
 /**
  * A CI log as data: ANSI escapes and control characters (but newlines and tabs) removed, the markers that fence it
  * neutralised, the last `max` characters kept.
@@ -301,7 +304,7 @@ export async function autoFixPipeline(deps: SyncDeps, run: Pick<JobRun, 'id'>): 
       taskId = held.id
       await tx
         .update(tasks)
-        .set({ feedback: `${feedback}\n\nWork only in ${row.repo.pathWithNamespace} this time, on the merge request's branch \`${row.mr.sourceBranch}\`. The repositories after it wait until this pipeline is green.`, updatedAt: sql`now()` })
+        .set({ feedback: `${feedback}\n\nWork only in \`${hostName(row.repo.pathWithNamespace)}\` this time, on the merge request's branch \`${hostName(row.mr.sourceBranch)}\`. The repositories after it wait until this pipeline is green.`, updatedAt: sql`now()` })
         .where(eq(tasks.id, held.id))
     } else {
       taskId = await reworkCode(ctx, item, cr as CodeReview, feedback, 'pipeline')

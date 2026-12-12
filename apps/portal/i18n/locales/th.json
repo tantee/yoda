@@ -331,7 +331,8 @@
       "repo_not_planned": "ทำต่อโดยไม่รอได้เฉพาะ repository ที่อยู่ในแผน",
       "repos_waiting": "repository ถัดไปรอ repository ก่อนหน้าให้พร้อมก่อน (merge request ไม่มี conflict และ pipeline ผ่าน)",
       "unknown_after": "repository ที่ต้องรอต้องอยู่ในแผนของงานนี้",
-      "after_cycle": "ลำดับนี้ทำให้ repository รอกันเป็นวง จึงไม่มีงานใดเริ่มได้"
+      "after_cycle": "ลำดับนี้ทำให้ repository รอกันเป็นวง จึงไม่มีงานใดเริ่มได้",
+      "repo_changed": "merge request เปลี่ยนไปหลังจากที่แสดง (มี push ใหม่หรือ merge request อื่น) ดูสถานะล่าสุดแล้วตัดสินใหม่"
     },
     "adminOnly": "เฉพาะผู้ดูแลระบบเท่านั้นที่ทำรายการนี้ได้",
     "botConversationOpen": "คุณมีแชตกับบอทนี้ที่เปิดอยู่แล้ว เก็บแชตนั้นเข้าคลังก่อนจึงจะนำแชตนี้กลับมาได้",

@@ -1,6 +1,6 @@
 import { PIPELINE_GRACE_MS, repoReadyFor, type Me, type RepoProceedInput, type RepoReadiness, type RepoWaitOn } from '@yoda/shared'
 import { and, desc, eq, inArray, ne, sql } from 'drizzle-orm'
-import { forbidden, invalidState, notFound } from '../auth/plugin.js'
+import { forbidden, HttpError, invalidState, notFound } from '../auth/plugin.js'
 import type { Db, Tx } from '../db/client.js'
 import { events, mergeRequests, projectRepos, workItemPhases, workItemRepos, workItems } from '../db/schema.js'
 import { notify, projectPms } from '../notifications/service.js'
@@ -145,7 +145,7 @@ export async function upstreamWait(db: Conn, item: Pick<WorkItemRow, 'id' | 'par
   for (const d of deps) {
     const r = ready.get(d.repoId) ?? { readiness: 'no_mr' as const, mrUrl: null, mrId: null, headSha: null }
     if (proceedHolds(d, r)) continue
-    if (!repoReadyFor(r.readiness)) on.push({ repoId: d.repoId, path: d.path, readiness: r.readiness, mrUrl: r.mrUrl })
+    if (!repoReadyFor(r.readiness)) on.push({ repoId: d.repoId, path: d.path, readiness: r.readiness, mrUrl: r.mrUrl, mrId: r.mrId, headSha: r.headSha })
   }
   return on.length ? { repoId: next.repoId, path: next.path, on } : null
 }
@@ -168,7 +168,7 @@ export async function phaseUpstreamWaits(db: Conn, parentId: string, depChildId:
     // would look again once the grace period ends). A running one does: its result re-checks (afterMrChange).
     const link = links.get(m.repoId)
     if (repoReadyFor(readiness) || readiness === 'pipeline_waiting' || (link && proceedHolds(link, { mrId: m.id, headSha: m.headSha ?? null }))) continue
-    out.push({ repoId: m.repoId, path: links.get(m.repoId)?.path ?? '', readiness, mrUrl: m.url })
+    out.push({ repoId: m.repoId, path: links.get(m.repoId)?.path ?? '', readiness, mrUrl: m.url, mrId: m.id, headSha: m.headSha ?? null })
   }
   return out
 }
@@ -286,6 +286,8 @@ export async function proceedRepo(ctx: WorkCtx, me: Me, itemId: string, repoId: 
   const at = input ? (await readinessByRepo(ctx.tx, item.id, new Date())).get(repoId) : undefined
   const mrId = at?.mrId ?? null
   const headSha = at?.headSha ?? null
+  // Security re-review L3: given for what the PM saw, or not at all (a push or another merge request since).
+  if (input && (input.mrId !== mrId || input.headSha !== headSha)) throw new HttpError(409, { error: 'invalid_state', reason: 'repo_changed' })
   await ctx.tx
     .update(workItemRepos)
     .set(

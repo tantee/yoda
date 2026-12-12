@@ -92,6 +92,7 @@ const REASONS: Record<string, string> = {
   repos_waiting: 'errors.repos.repos_waiting',
   unknown_after: 'errors.repos.unknown_after',
   after_cycle: 'errors.repos.after_cycle',
+  repo_changed: 'errors.repos.repo_changed',
   // The phase coordinator (phase A).
   coordinator_not_on: 'coordinator.errors.notOn',
   already_paused: 'coordinator.errors.alreadyPaused',

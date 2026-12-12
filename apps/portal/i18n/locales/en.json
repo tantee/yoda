@@ -331,7 +331,8 @@
       "repo_not_planned": "Only a repository in the plan can let the work after it go on",
       "repos_waiting": "The next repository waits for earlier ones to be ready (merge request without conflicts, pipeline green)",
       "unknown_after": "The repositories it waits for must be in this work item's plan",
-      "after_cycle": "This order makes the repositories wait for each other in a circle, so none could start"
+      "after_cycle": "This order makes the repositories wait for each other in a circle, so none could start",
+      "repo_changed": "The merge request changed since it was shown (a new push or another merge request): check what it is now and decide again"
     },
     "adminOnly": "Only an administrator can do this.",
     "botConversationOpen": "You already have an open chat with this bot: archive it first to bring this one back.",

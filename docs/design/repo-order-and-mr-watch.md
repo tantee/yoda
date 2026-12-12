@@ -63,7 +63,8 @@ block, because no event would re-check the phase once the grace period ends.
 - A list of ids means those repositories only.
 
 A person sets `after` in the scope API (`PUT .../scope` with `after`). A repository that is not in the plan, or the
-repository itself, is refused (`unknown_after`), and so is an order that waits in a circle (`after_cycle`).
+repository itself, is refused (`unknown_after`). Any scope change that leaves the order waiting in a circle is
+refused whole (`after_cycle`), including a repository joining the plan that another repository's `after` names.
 
 The AI's repository decision may narrow `after` to some of the repositories before it. It cannot empty it: only a
 person makes a repository parallel, so text in an issue cannot talk the order away. An AI order that waits in a circle
@@ -88,7 +89,9 @@ open to a PM, a stream lead or an admin, and the reason must be at least 3 chara
 waiting for it. `DELETE` takes that back. Both are recorded on the item, and the panel shows who let the work go on and
 why.
 
-The decision is stored with the merge request and head commit it was given for (`proceed_mr_id`, `proceed_head_sha`).
+The request names the merge request and head commit the PM saw (`mrId`, `headSha`). When the repository's are
+different now, it is refused with 409 `repo_changed`, and the panel reloads. The decision is stored with the merge
+request and head commit it was given for (`proceed_mr_id`, `proceed_head_sha`).
 It holds only while the repository's merge request and head are the same. A new push, another merge request, or a
 merge request where there was none needs a new decision. The panel shows the old one as expired.
 
@@ -146,21 +149,28 @@ Security limits:
     or the internet, around the mediated web tools;
   - no capabilities, with memory and CPU limits;
   - a JDK image is used for a Maven or Gradle project. The toolchain images are pinned by digest.
-- **Dependencies come from the default branch.** `yoda-check install` first runs a fetch in a separate container:
-  the default branch's build files only (`git archive origin/<default>` of `pom.xml`, `mvnw`, `.mvn/wrapper/*`,
-  Gradle files, `package.json` and lockfiles, `go.mod`/`go.sum`), with no worktree and no git directory mounted.
-  Lifecycle scripts are off (`--ignore-scripts`). It has the network only when the runner's own checks have it at
-  install (`verifyInstallNetwork`). The fetch fills the run-scoped home (`~/.m2`, `~/.gradle`, the npm/pnpm store,
-  the Go module cache). The agent's `install` and `test` then run offline from that cache. A dependency the agent adds
-  is not fetched: the check fails offline, and the merge request's pipeline is where it is resolved. A dev profile's
-  own `install` command gets no fetch and runs offline.
+- **Dependencies come from the default branch.** `yoda-check install` first runs a fetch in a separate container.
+  - It sees the default branch's build files only: `git archive` of `pom.xml`, `mvnw`, `.mvn/wrapper/*`, Gradle
+    files, `package.json` and lockfiles, `go.mod`/`go.sum`. The commit is the one the remote reports now
+    (`ls-remote`), not the clone's `origin/<default>` ref, which an earlier run could have moved.
+  - No worktree and no git directory are mounted, and lifecycle scripts are off (`--ignore-scripts`).
+  - It has the network only when the runner's own checks have it at install (`verifyInstallNetwork`).
+  - It has **a home of its own** (`fetch-home`), which no container that runs the agent's code ever mounts. A
+    networked container must never read what offline agent code could have planted, such as a cached package
+    manager, a Gradle init script or wrapper, `~/.npmrc`, `~/.m2/settings.xml` or a `GOPROXY`.
+  - After the fetch, an offline container copies that home one way into the agent's run-scoped home. The copy sees
+    `fetch-home` read-only, and a link the agent planted resolves inside that container, not on the runner.
+  - The agent's `install` and `test` then run offline from that cache. A dependency the agent adds is not fetched:
+    the check fails offline, and the merge request's pipeline is where it is resolved. A dev profile's own `install`
+    command gets no fetch and runs offline.
 - **Nothing outlives the run.**
   - A step that fails, times out or is stopped has its container removed (`rm -f`), because killing the engine's
     client leaves the container running.
   - On the machine, the step's whole process group is killed. Signals (SIGTERM, SIGINT, SIGHUP) to `yoda-check` do
     the same.
   - When the run ends, every `yoda-agent-check-<run>-*` container and every process group the tool noted is
-    removed.
+    removed. A noted group is killed only while the same process, by start time, still leads it: the file is not
+    trusted.
 - **On the runner's machine only where its checks already run there**: `verifySandbox: "none"` together with an
   admin's `allowUnsandboxed` for the project. There the checks get the runner's base environment only, not the
   `verifyEnv` pass-throughs, which may hold tokens. Nothing secret is written into the tool, which reads its fixed

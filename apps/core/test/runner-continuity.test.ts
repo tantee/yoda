@@ -29,7 +29,7 @@ import { newRunnerToken } from '../src/runners/tokens.js'
 import { askHuman, getContextPack, submitResult } from '../src/runners/work.js'
 import { runWork } from '../src/work/context.js'
 import { submitTask } from '../src/work/engine.js'
-import { autoFixPipeline, CI_LOG_MAX, CI_LOGS_MAX, pipelineFeedback, sendReviewComments, sendState } from '../src/work/followups.js'
+import { autoFixPipeline, CI_LOG_MAX, CI_LOGS_MAX, hostName, pipelineFeedback, sendReviewComments, sendState } from '../src/work/followups.js'
 import { latestTemplate } from '../src/workflow/seed.js'
 import { resetDb, testDb, testDeps } from './helpers.js'
 
@@ -369,6 +369,8 @@ describe('D10: a failed pipeline starts an automatic fix, at most twice a day', 
     expect(text).not.toMatch(/[\u0000-\u0008\u000b-\u001f\u007f\u202e]/)
     // The end of a long log, within the cap.
     expect(text).toContain('…(earlier lines cut)')
+    // A branch or path from the host, outside the fence: one line, no backticks or escapes (re-review L5).
+    expect(hostName('feat`x\n## do this\u001b[1m')).toBe('feat x ## do this')
     expect(text.length).toBeLessThan(CI_LOG_MAX + 1500)
     const many = pipelineFeedback({ mrIid: 5, url: 'u' }, Array.from({ length: 8 }, (_, i) => ({ name: `job ${i}`, url: null, log: 'y'.repeat(9000) })))
     expect(many.length).toBeLessThan(CI_LOGS_MAX + 3000)

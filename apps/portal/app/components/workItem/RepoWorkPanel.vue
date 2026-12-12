@@ -86,23 +86,29 @@ function afterText(r: WorkItemRepoView): string | null {
 }
 
 /* A PM lets the work after a repository go on although it is not ready (the reason is kept), or takes that back. */
-const proceedFor = ref<{ repoId: string; path: string } | null>(null)
+const proceedFor = ref<{ repoId: string; path: string; mrId: string | null; headSha: string | null } | null>(null)
 const proceedReason = ref('')
 const proceedOpen = computed({ get: () => !!proceedFor.value, set: (v) => { if (!v) proceedFor.value = null } })
-function askProceed(repo: { repoId: string; path: string }) {
+function askProceed(repo: { repoId: string; path: string; mrId: string | null; headSha: string | null }) {
   proceedReason.value = ''
   proceedFor.value = repo
 }
-async function proceed(repoId: string, reasonText: string | null) {
+/* Given for the merge request and head commit shown (core refuses with 409 when they changed meanwhile). */
+async function proceed(repoId: string, reasonText: string | null, seen?: { mrId: string | null; headSha: string | null }) {
   busy.value = repoId
   error.value = ''
   try {
     seq++
-    view.value = await api<WorkItemReposView>(`/work-items/${props.workItemId}/repos/${repoId}/proceed`, reasonText === null ? { method: 'DELETE' } : { method: 'POST', body: { reason: reasonText } })
+    view.value = await api<WorkItemReposView>(`/work-items/${props.workItemId}/repos/${repoId}/proceed`, reasonText === null ? { method: 'DELETE' } : { method: 'POST', body: { reason: reasonText, mrId: seen?.mrId ?? null, headSha: seen?.headSha ?? null } })
     proceedFor.value = null
     emit('changed')
   } catch (e) {
     error.value = t(errorKey(e), errorParams(e, t))
+    // The merge request changed since it was shown: show what it is now.
+    if (errorKey(e) === 'errors.repos.repo_changed') {
+      proceedFor.value = null
+      await load()
+    }
   } finally {
     busy.value = null
   }
@@ -198,7 +204,7 @@ watch(() => props.workItemId, load)
       <v-textarea v-model="proceedReason" :label="t('repoWork.reasonLabel')" rows="3" auto-grow counter="500" maxlength="500" data-testid="repo-work-proceed-reason" />
       <template #actions>
         <v-btn variant="text" @click="proceedFor = null">{{ t('common.cancel') }}</v-btn>
-        <v-btn color="primary" variant="flat" :disabled="proceedReason.trim().length < 3" :loading="!!busy" data-testid="repo-work-proceed-save" @click="proceedFor && proceed(proceedFor.repoId, proceedReason.trim())">{{ t('repoWork.proceed') }}</v-btn>
+        <v-btn color="primary" variant="flat" :disabled="proceedReason.trim().length < 3" :loading="!!busy" data-testid="repo-work-proceed-save" @click="proceedFor && proceed(proceedFor.repoId, proceedReason.trim(), proceedFor)">{{ t('repoWork.proceed') }}</v-btn>
       </template>
     </AppDialog>
   </v-card>

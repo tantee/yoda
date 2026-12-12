@@ -117,6 +117,8 @@ const ENGINE_ENV = ['DOCKER_HOST', 'DOCKER_CONTEXT', 'DOCKER_CONFIG', 'DOCKER_CE
 /** The prefix of every container the agent's checks of one run start (the run's cleanup removes what is left). */
 export const containerPrefix = (runKey: string) => `yoda-agent-check-${runKey}-`.replace(/[^A-Za-z0-9_.-]/g, '-')
 
+const sh = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`
+
 /** `--init` after `run`: a real PID 1 that passes signals on and reaps, so a stop ends the build. */
 const withInit = (args: string[]) => [args[0]!, '--init', ...args.slice(1)]
 
@@ -130,8 +132,12 @@ export function bakeChecks(o: {
   gitDirs: string[]
   home: string
   runKey: string
-  /** A folder of the default branch's build files and the command that fetches their dependencies (container only). */
-  fetch?: { dir: string; command: string } | null
+  /**
+   * A folder of the default branch's build files, the command that fetches their dependencies, and the fetch's own
+   * home (container only). That home is never mounted into a container the agent's code runs in: the fetch has the
+   * network, so it must not read anything the agent could have written (security re-review B1).
+   */
+  fetch?: { dir: string; command: string; home: string } | null
   env?: NodeJS.ProcessEnv
   uid?: number
   gid?: number
@@ -144,7 +150,7 @@ export function bakeChecks(o: {
     const command = fillCommand(raw, [])
     if (o.plan.mode === 'container') {
       const plan = o.plan
-      const run = (step: string, dir: string, readOnly: string[], network: boolean, cmd: string): Step => ({
+      const run = (step: string, dir: string, readOnly: string[], network: boolean, cmd: string, home: string | undefined = o.home): Step => ({
         argv: [
           plan.engine,
           ...withInit(
@@ -158,7 +164,7 @@ export function bakeChecks(o: {
               cpus: o.sandbox.verifyCpus ?? 2,
               pass: [],
               command: cmd,
-              home: o.home,
+              ...(home ? { home } : {}),
               ...(o.uid !== undefined ? { uid: o.uid, gid: o.gid } : {}),
             }),
           ),
@@ -166,10 +172,15 @@ export function bakeChecks(o: {
       })
       // The fetch: the default branch's build files only (no worktree, no git directory), with the network when the
       // runner's checks have it at install. The agent's own command never has the network.
-      const fetch = name === 'install' && o.fetch && (o.sandbox.verifyInstallNetwork ?? true) ? run('fetch', o.fetch.dir, [], true, o.fetch.command) : null
+      // It writes its own home only; then an offline container copies that home one way into the agent's home (the copy
+      // sees the fetch home read-only, and a link the agent planted resolves inside that container, not on this machine).
+      const f = name === 'install' && o.fetch && (o.sandbox.verifyInstallNetwork ?? true) ? o.fetch : null
+      const fetchSteps = f
+        ? [run('fetch', f.dir, [], true, f.command, f.home), run('fetch-copy', o.home, [f.home], false, `cp -a ${sh(`${f.home}/.`)} ${sh(`${o.home}/`)}`, undefined)]
+        : []
       const keep: Record<string, string> = {}
       for (const k of ENGINE_ENV) if (env[k] !== undefined) keep[k] = env[k]!
-      out.push({ name, command, fetch: !!fetch, steps: [...(fetch ? [fetch] : []), run(name, o.dir, o.gitDirs, false, command)], env: keep })
+      out.push({ name, command, fetch: !!f, steps: [...fetchSteps, run(name, o.dir, o.gitDirs, false, command)], env: keep })
     } else {
       // Security review L2: the runner's own variables only, not the `verifyEnv` pass-throughs (they may be tokens),
       // and nothing of them written into the tool. On this machine the owner's own home stays (their build settings).
@@ -245,7 +256,9 @@ function runStep(step, env) {
     }
     current = { child, container, group, env, engine: argv[0] }
     if (!container && child.pid) {
-      try { appendFileSync(LOG + '.pids', child.pid + '\n') } catch {}
+      // With its start time: the cleanup kills a group only while that same process still leads it.
+      const started = spawnSync('ps', ['-o', 'lstart=', '-p', String(child.pid)], { encoding: 'utf8' }).stdout?.trim() ?? ''
+      try { appendFileSync(LOG + '.pids', child.pid + '\t' + started + '\n') } catch {}
     }
     child.on('error', (e) => {
       process.stderr.write('yoda-check: could not start: ' + e.message + '\n')
@@ -297,8 +310,6 @@ async function main() {
 main().then((code) => process.exit(code))
 `
 
-const sh = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`
-
 export type CheckTool = { bin: string; names: CheckName[]; where: 'container' | 'host'; log: string; cleanup: () => Promise<void> }
 
 /** Runs `argv` with a time limit; its output, or '' when it fails. */
@@ -315,13 +326,18 @@ function quiet(argv: string[], env: NodeJS.ProcessEnv, timeoutMs = 30_000): Prom
 export async function stopAgentChecks(o: { engine: string | null; runKey: string; log: string; env?: NodeJS.ProcessEnv }): Promise<void> {
   const pids = await readFile(`${o.log}.pids`, 'utf8').catch(() => '')
   for (const line of pids.split('\n')) {
-    const pid = Number(line)
-    if (Number.isInteger(pid) && pid > 1) {
-      try {
-        process.kill(-pid, 'SIGKILL')
-      } catch {
-        /* already gone */
-      }
+    const [pidText, started] = line.split('\t')
+    const pid = Number(pidText)
+    if (!Number.isInteger(pid) || pid <= 1 || !started) continue
+    // Security re-review L1: the file is not trusted. Only a process that still leads its own group and started when
+    // the tool noted it (not a reused pid, not a line someone wrote) has its group killed.
+    const now = (await quiet(['ps', '-o', 'pgid=', '-o', 'lstart=', '-p', String(pid)], process.env)).trim()
+    const m = /^(\d+)\s+(.+)$/.exec(now)
+    if (!m || Number(m[1]) !== pid || m[2]!.trim() !== started.trim()) continue
+    try {
+      process.kill(-pid, 'SIGKILL')
+    } catch {
+      /* already gone */
     }
   }
   if (!o.engine) return

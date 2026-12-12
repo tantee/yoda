@@ -423,11 +423,12 @@ export async function putRepoScope(ctx: WorkCtx, me: Me, itemId: string, repoId:
   if (input.after !== undefined) {
     const after = input.after === null ? null : [...new Set(input.after)]
     if (after && after.some((a) => a === repoId || !links.some((l) => l.repoId === a))) throw new HttpError(400, { error: 'invalid_state', reason: 'unknown_after' })
-    // An order that waits in a circle would never start (security review L5).
-    const next = (await itemRepoLinks(ctx.tx, item.id)).map((l) => (l.repoId === repoId ? { ...l, scopeAfter: after } : l))
-    if (dependencyCycle(next)) throw new HttpError(400, { error: 'invalid_state', reason: 'after_cycle' })
     await ctx.tx.update(workItemRepos).set({ scopeAfter: after }).where(and(eq(workItemRepos.workItemId, item.id), eq(workItemRepos.repoId, repoId)))
   }
+  // An order that waits in a circle would never start (security review L5), whatever made it one: this `after`, or a
+  // repository joining the plan that another's `after` (set while it was out) names (re-review L4). The whole change
+  // is refused (the transaction rolls back).
+  if (dependencyCycle(await itemRepoLinks(ctx.tx, item.id))) throw new HttpError(400, { error: 'invalid_state', reason: 'after_cycle' })
   // Out of the plan: nothing waits for it, so a PM's "go on" for it ends too.
   if (!nowPlanned && link.proceedAt) {
     await ctx.tx.update(workItemRepos).set({ proceedAt: null, proceedBy: null, proceedReason: null, proceedMrId: null, proceedHeadSha: null }).where(and(eq(workItemRepos.workItemId, item.id), eq(workItemRepos.repoId, repoId)))

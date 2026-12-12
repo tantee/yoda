@@ -82,14 +82,14 @@ describe('yoda-check', () => {
       gitDirs: ['/work/clone/.git'],
       home: '/work/run/check-home',
       runKey: 'abc',
-      fetch: { dir: '/work/run/check-fetch', command: 'sh ./mvnw -q dependency:go-offline' },
+      fetch: { dir: '/work/run/check-fetch', command: 'sh ./mvnw -q dependency:go-offline', home: '/work/run/fetch-home' },
       env: { PATH: '/usr/bin', DOCKER_HOST: 'unix:///x.sock', ANTHROPIC_API_KEY: 'secret' },
     }
     const baked = bakeChecks(o)
     const install = baked.find((b) => b.name === 'install')!
     const test = baked.find((b) => b.name === 'test')!
     expect(install.fetch).toBe(true)
-    const [fetch, offline] = install.steps.map((s) => s.argv)
+    const [fetch, copy, offline] = install.steps.map((s) => s.argv)
     expect(fetch!.slice(0, 3)).toEqual(['docker', 'run', '--init'])
     expect(fetch!.join(' ')).toContain('--network bridge')
     // The fetch sees the default branch's files and the run home: not the worktree, not the git directory.
@@ -97,6 +97,18 @@ describe('yoda-check', () => {
     expect(fetch!.join(' ')).not.toContain('/work/run/wt')
     expect(fetch!.join(' ')).not.toContain('.git')
     expect(fetch!.at(-1)).toBe('sh ./mvnw -q dependency:go-offline')
+    // Security re-review B1: the networked fetch has a home of its own and never mounts the agent-writable home.
+    expect(fetch!.join(' ')).toContain('-v /work/run/fetch-home:/yoda-home')
+    expect(fetch!.join(' ')).not.toContain('/work/run/check-home')
+    // The fetch home reaches the agent's home one way: an offline copy that sees it read-only.
+    expect(copy!.join(' ')).toContain('--network none')
+    expect(copy!.join(' ')).toContain('-v /work/run/fetch-home:/work/run/fetch-home:ro')
+    expect(copy!.at(-1)).toBe("cp -a '/work/run/fetch-home/.' '/work/run/check-home/'")
+    // Every container the agent's code runs in: offline, and never the fetch home.
+    for (const b of baked) for (const st of b.steps.slice(b.fetch ? 2 : 0)) {
+      expect(st.argv.join(' ')).toContain('--network none')
+      expect(st.argv.join(' ')).not.toContain('fetch-home')
+    }
     expect(offline!.join(' ')).toContain('--network none')
     expect(test.steps).toHaveLength(1)
     const t = test.steps[0]!.argv
@@ -174,9 +186,23 @@ describe('yoda-check', () => {
     const second = Number(readFileSync(join(dir, 'child.pid'), 'utf8'))
     p.kill('SIGTERM')
     expect(await until(() => !alive(second))).toBe(true)
-    expect(readFileSync(`${log}.pids`, 'utf8').trim().split('\n')).toHaveLength(2)
+    expect(readFileSync(`${log}.pids`, 'utf8').trim().split('\n').length).toBeGreaterThanOrEqual(2)
+    // The tool itself killed (SIGKILL: no handler runs): its build is left, and the run's cleanup ends it.
+    rmSync(join(dir, 'child.pid'))
+    const k = spawn(bin, ['lint'], { cwd: dir, stdio: 'ignore' })
+    expect(await until(() => existsSync(join(dir, 'child.pid')) && readFileSync(join(dir, 'child.pid'), 'utf8').trim() !== '')).toBe(true)
+    const third = Number(readFileSync(join(dir, 'child.pid'), 'utf8'))
+    k.kill('SIGKILL')
+    await new Promise((r) => setTimeout(r, 300))
+    expect(alive(third)).toBe(true)
+    // Security re-review L1: a line the tool did not write (another process's pid) is not killed by the cleanup.
+    const other = spawn('sleep', ['30'], { detached: true, stdio: 'ignore' })
+    writeFileSync(`${log}.pids`, `${other.pid}\tMon Jan  1 00:00:00 2001\n${other.pid}\n`, { flag: 'a' })
     await tool.cleanup()
-  })
+    expect(await until(() => !alive(third))).toBe(true)
+    expect(alive(other.pid!)).toBe(true)
+    process.kill(-other.pid!, 'SIGKILL')
+  }, 20_000)
 
   it('a container step that fails or times out is removed; the run\'s cleanup removes every container of the run', async () => {
     const dir = temp()

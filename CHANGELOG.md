@@ -44,7 +44,8 @@ Upgrade core and the runners; an older runner still works, but without `yoda-che
   agent's branch. They run where the runner's checks run: in the sandbox container with **no network**, a JDK image
   for Maven or Gradle (toolchain images pinned by digest), and a run-scoped home for the dependency cache.
   `install` first fetches the dependencies of the **default branch's** build files in a container of their own, with
-  lifecycle scripts off and no worktree or git directory mounted. That container has the network only when the
+  lifecycle scripts off, no worktree or git directory mounted, the commit the remote reports, and a home of its own
+  that no agent container mounts (copied one way into the agent's). That container has the network only when the
   runner's checks have it at install. Failed, timed-out or stopped checks have their containers and processes
   removed, and the run's end removes anything left. On the machine they run only where `"verifySandbox": "none"` and
   the admin switch already allow it, and without the `verifyEnv` pass-throughs. `"codeBuildTools": "off"` turns it

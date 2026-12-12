@@ -56,7 +56,15 @@ export type RepoReadiness = z.infer<typeof RepoReadiness>
 export const repoReadyFor = (r: RepoReadiness): boolean => r === 'ready' || r === 'merged'
 
 /** What a waiting repository waits for: an earlier repository that is not ready yet. */
-export const RepoWaitOn = z.object({ repoId: uuid, path: z.string(), readiness: RepoReadiness, mrUrl: z.string().nullable() })
+export const RepoWaitOn = z.object({
+  repoId: uuid,
+  path: z.string(),
+  readiness: RepoReadiness,
+  mrUrl: z.string().nullable(),
+  /** The merge request and head commit the readiness is about (what a PM's "go on" is given for). */
+  mrId: uuid.nullable().default(null),
+  headSha: z.string().nullable().default(null),
+})
 export type RepoWaitOn = z.infer<typeof RepoWaitOn>
 
 export const WorkItemRepoView = z.object({
@@ -159,7 +167,11 @@ export const RepoScopeInput = z
 export type RepoScopeInput = z.infer<typeof RepoScopeInput>
 
 /** POST /work-items/:id/repos/:repoId/proceed (1.79.0): a PM lets the work after this repository go on; why. */
-export const RepoProceedInput = z.object({ reason: z.string().trim().min(3).max(500) })
+/**
+ * The merge request and head commit the PM saw (null: none): when the repository's are different now, the request is
+ * refused (409 `repo_changed`), so a "go on" is never given for a state the PM did not see.
+ */
+export const RepoProceedInput = z.object({ reason: z.string().trim().min(3).max(500), mrId: uuid.nullable(), headSha: z.string().max(100).nullable() })
 export type RepoProceedInput = z.infer<typeof RepoProceedInput>
 
 /**

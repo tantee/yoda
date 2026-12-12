@@ -4,7 +4,7 @@ import { ARTIFACT_MAX_BYTES, ARTIFACT_MAX_FILES, artifactFormatOf, artifactMaxFi
 import { withMcpConfigFile, type RunnerConfig } from './config.js'
 import { McpToolError, type CoreClient, type RunCode } from './core.js'
 import type { Executor, ExecutorInput, ExecutorResult } from './executors/index.js'
-import { changedFiles, commitLeftovers, EnvironmentError, extractAtRef, fileAtRef, filesAtRef, treeAtRef, filesWithMarkers, finishMerge, hasNewCommits, headCommit, prepareReadOnly, prepareWorkspace, startMerge, type MergeStart, pushBranch, refreshKeptWorkspace, RemoteMoved, releaseWorktree, resolutionDelta, reuseWorkspace, scrub, type Workspace } from './git.js'
+import { changedFiles, commitLeftovers, EnvironmentError, extractAtRef, fileAtRef, remoteHead, filesAtRef, treeAtRef, filesWithMarkers, finishMerge, hasNewCommits, headCommit, prepareReadOnly, prepareWorkspace, startMerge, type MergeStart, pushBranch, refreshKeptWorkspace, RemoteMoved, releaseWorktree, resolutionDelta, reuseWorkspace, scrub, type Workspace } from './git.js'
 import { dropKept, keepSession, markIdle, takeKept } from './kept.js'
 import { backoffMs, isTransient, retryTransient, sleepFor, type Sleep } from './net.js'
 import { loadRunState, removeRunState, saveRunState } from './runstate.js'
@@ -915,13 +915,24 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
         const found = checkCommands(dev.profile, await filesAtRef(at, atDefault, '').catch(() => []))
         // Security review M2: the dependencies come from the default branch's build files (never the agent's), fetched
         // in a folder of their own; the agent's checks run without the network.
-        let fetch: { dir: string; command: string } | null = null
+        let fetch: { dir: string; command: string; home: string } | null = null
         if (toolPlan.mode === 'container' && found.fetch && (cfg.verifyInstallNetwork ?? true)) {
           const fetchDir = join(cfg.workRoot, runId, 'check-fetch')
-          const paths = fetchPaths(await treeAtRef(at, atDefault))
-          if (paths.length) {
-            fetch = await extractAtRef(at, atDefault, paths, fetchDir).then(
-              () => ({ dir: fetchDir, command: found.fetch! }),
+          // Its own home, never mounted where the agent's code runs (security re-review B1).
+          const fetchHome = join(cfg.workRoot, runId, 'fetch-home')
+          // The default branch as the remote has it now (security re-review L2: the clone's `origin/<default>` is a
+          // local ref an earlier run could have moved); its build files are read at that commit only.
+          const sha = !repo.defaultBranch ? null : await remoteHead(workspace, repo.defaultBranch).catch((err: unknown) => {
+            log(`run ${runId}: could not read the default branch's head for the dependency fetch: ${shortError(err)}`)
+            return null
+          })
+          const paths = sha ? fetchPaths(await treeAtRef(at, sha)) : []
+          if (sha && paths.length) {
+            fetch = await extractAtRef(at, sha, paths, fetchDir).then(
+              async () => {
+                await mkdir(fetchHome, { recursive: true })
+                return { dir: fetchDir, command: found.fetch!, home: fetchHome }
+              },
               (err: unknown) => {
                 log(`run ${runId}: could not read the default branch's build files for the dependency fetch: ${shortError(err)}`)
                 return null
@@ -1197,7 +1208,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
       await removeRunState(cfg, runId)
       // Before the worktree: its cleanup removes the run folder only when it is empty.
       for (const d of [stepIn, stepOut, evidenceDir]) if (d) await rm(d, { recursive: true, force: true }).catch(() => undefined)
-      for (const d of [join(cfg.workRoot, runId, 'check-home'), join(cfg.workRoot, runId, 'check-fetch'), join(cfg.workRoot, runId, 'agent-checks.log'), join(cfg.workRoot, runId, 'agent-checks.log.pids')]) await rm(d, { recursive: true, force: true }).catch(() => undefined)
+      for (const d of [join(cfg.workRoot, runId, 'check-home'), join(cfg.workRoot, runId, 'check-fetch'), join(cfg.workRoot, runId, 'fetch-home'), join(cfg.workRoot, runId, 'agent-checks.log'), join(cfg.workRoot, runId, 'agent-checks.log.pids')]) await rm(d, { recursive: true, force: true }).catch(() => undefined)
       if (workspace && keepForFollowUp) {
         // D9: left for a follow-up (the sweep removes it when core says the work is done, or for the disk cap).
         const ws = workspace

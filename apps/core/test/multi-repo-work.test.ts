@@ -776,10 +776,18 @@ describe('an item across repositories without phases', { timeout: 60_000 }, () =
     it('a PM lets the work go on with a reason; others may not; taking it back makes it wait again', async () => {
       await planBoth()
       await run(itemId, { repoId: apiRepo, pipeline: 'failed' })
-      expect((await call(dev, 'POST', `/work-items/${itemId}/repos/${apiRepo}/proceed`, { reason: 'flaky e2e job' })).statusCode).toBe(403)
-      expect((await call(pm, 'POST', `/work-items/${itemId}/repos/${apiRepo}/proceed`, { reason: 'x' })).statusCode).toBe(400)
+      // What the PM sees: the merge request and head commit the wait is about.
+      const seen = (await reposOf(itemId)).waiting!.on[0]!
+      expect(seen.mrId).toBe((await apiMr()).id)
+      const saw = { mrId: seen.mrId, headSha: seen.headSha }
+      expect((await call(dev, 'POST', `/work-items/${itemId}/repos/${apiRepo}/proceed`, { reason: 'flaky e2e job', ...saw })).statusCode).toBe(403)
+      expect((await call(pm, 'POST', `/work-items/${itemId}/repos/${apiRepo}/proceed`, { reason: 'x', ...saw })).statusCode).toBe(400)
       expect((await reposOf(itemId)).canProceed).toBe(true)
-      const res = await call(pm, 'POST', `/work-items/${itemId}/repos/${apiRepo}/proceed`, { reason: 'The failing job is a known flaky e2e test' })
+      // Security re-review L3: a state the PM did not see (another head) is refused.
+      const stale = await call(pm, 'POST', `/work-items/${itemId}/repos/${apiRepo}/proceed`, { reason: 'The failing job is a known flaky e2e test', mrId: seen.mrId, headSha: 'not-what-is-there' })
+      expect(stale.statusCode).toBe(409)
+      expect(stale.json()).toMatchObject({ reason: 'repo_changed' })
+      const res = await call(pm, 'POST', `/work-items/${itemId}/repos/${apiRepo}/proceed`, { reason: 'The failing job is a known flaky e2e test', ...saw })
       expect(res.statusCode).toBe(200)
       const v = res.json() as WorkItemReposView
       expect(v.waiting).toBeNull()
@@ -787,7 +795,7 @@ describe('an item across repositories without phases', { timeout: 60_000 }, () =
       expect(await app.deps.db.select().from(events).where(and(eq(events.workItemId, itemId), eq(events.type, 'work_item.repo_proceed')))).toHaveLength(1)
       expect((await call(pm, 'DELETE', `/work-items/${itemId}/repos/${apiRepo}/proceed`)).statusCode).toBe(200)
       expect(await claimRefusal()).toEqual({ reason: 'repos_waiting' })
-      await call(pm, 'POST', `/work-items/${itemId}/repos/${apiRepo}/proceed`, { reason: 'The failing job is a known flaky e2e test' })
+      await call(pm, 'POST', `/work-items/${itemId}/repos/${apiRepo}/proceed`, { reason: 'The failing job is a known flaky e2e test', ...saw })
       // Security review L4: it holds for that merge request and head commit only. A new push needs a new decision.
       const mr = await apiMr()
       await app.deps.db.update(mergeRequests).set({ headSha: 'f00dfeed' }).where(eq(mergeRequests.id, mr.id))
@@ -821,6 +829,21 @@ describe('an item across repositories without phases', { timeout: 60_000 }, () =
       const cycle = await call(sa, 'PUT', `/work-items/${itemId}/repos/${apiRepo}/scope`, { scope: 'change', reason: 'Resolver', after: [webRepo] })
       expect(cycle.statusCode).toBe(400)
       expect(cycle.json()).toMatchObject({ reason: 'after_cycle' })
+      expect((await reposOf(itemId)).repos.find((x) => x.path === API)!.after).toBeNull()
+    })
+
+    it('a repository joining the plan cannot close a circle another repository\'s `after` set while it was out', async () => {
+      await planRepos([
+        { path: API, change: true, reason: 'Resolver' },
+        { path: WEB, change: false, reason: 'Not needed' },
+      ])
+      // The backend waits for the UI, which is not in the plan: nothing to wait for yet, so allowed.
+      expect((await call(sa, 'PUT', `/work-items/${itemId}/repos/${apiRepo}/scope`, { scope: 'change', reason: 'Resolver', after: [webRepo] })).statusCode).toBe(200)
+      // The UI joins the plan (after the backend by default): a circle, refused whole.
+      const join = await call(sa, 'PUT', `/work-items/${itemId}/repos/${webRepo}/scope`, { scope: 'change', reason: 'Label' })
+      expect(join.statusCode).toBe(400)
+      expect(join.json()).toMatchObject({ reason: 'after_cycle' })
+      expect((await reposOf(itemId)).repos.find((x) => x.path === WEB)!.scope).toBe('no_change')
     })
 
     it('an AI order that waits in a circle is dropped whole, and the AI\'s order is on the record', async () => {
@@ -847,7 +870,7 @@ describe('an item across repositories without phases', { timeout: 60_000 }, () =
       await fix(101)
       const [sent] = await app.deps.db.select().from(events).where(and(eq(events.workItemId, itemId), eq(events.type, 'code.auto_fix')))
       expect(sent?.payload).toMatchObject({ held: true, repoId: apiRepo, attempt: 1, of: 2 })
-      expect((await latest(itemId, 'implement'))!.feedback).toContain(`Work only in ${API}`)
+      expect((await latest(itemId, 'implement'))!.feedback).toContain(`Work only in \`${API}\``)
       // The fix run is not held back by the wait (it is the wait's cure) and works the backend first.
       const one = await run(itemId, { repoId: apiRepo, pipeline: 'failed' })
       expect(one.pack.code.repos.map((x) => [x.path, x.pending])).toEqual([
