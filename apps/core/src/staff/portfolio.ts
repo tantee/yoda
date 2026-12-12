@@ -27,6 +27,7 @@ import { forbidden, HttpError, invalidState, notFound } from '../auth/plugin.js'
 import { sanitizeFileName } from '../attachments/service.js'
 import type { Db, Tx } from '../db/client.js'
 import {
+  assessmentApplications,
   careerTracks,
   certPolicies,
   competencies,
@@ -103,13 +104,13 @@ export async function cutoffOf(db: Db | Tx, cycle: CycleRow): Promise<PortfolioC
   }
 }
 
-async function policyOf(db: Db | Tx, cycle: CycleRow): Promise<CertPolicyRules | null> {
+export async function policyOf(db: Db | Tx, cycle: CycleRow): Promise<CertPolicyRules | null> {
   const q = db.select({ rules: certPolicies.rules }).from(certPolicies)
   const [p] = cycle.policyId ? await q.where(eq(certPolicies.id, cycle.policyId)) : await q.orderBy(desc(certPolicies.version)).limit(1)
   return p?.rules ?? null
 }
 
-type Rules = { reqs: ReqRow[]; criteria: CriterionRow[]; thresholds: ThresholdRow[]; skills: PlanSkill[] }
+export type Rules = { reqs: ReqRow[]; criteria: CriterionRow[]; thresholds: ThresholdRow[]; skills: PlanSkill[] }
 
 /**
  * What a portfolio is measured against: the competencies the track needs at the target career level (required level
@@ -125,7 +126,7 @@ async function rulesFor(db: Db | Tx, cycle: CycleRow, p: PortfolioRow): Promise<
 }
 
 /** The rubric part of the rules: the track's requirements at a career level, their criteria and thresholds. */
-async function rubricRules(db: Db | Tx, cycle: CycleRow, trackId: string, targetLevel: number): Promise<Omit<Rules, 'skills'>> {
+export async function rubricRules(db: Db | Tx, cycle: CycleRow, trackId: string, targetLevel: number): Promise<Omit<Rules, 'skills'>> {
   if (!cycle.rubricVersionId) return { reqs: [], criteria: [], thresholds: [] }
   const reqs = (
     await db
@@ -163,6 +164,9 @@ function targetsOf(rules: Rules, cov: Coverage): Target[] {
 
 // ---- access ----
 
+/** A supervisor returned the application (phase 5): the person may change the portfolio until `reopened_until`. */
+export const reopened = (p: { reopenedUntil: string | null; state: string }): boolean => p.state === 'open' && !!p.reopenedUntil && today() <= p.reopenedUntil
+
 type Role = 'own' | 'lead' | 'hr'
 
 /** §7.1: the person, their supervisor today, or an HR reader; anyone else gets 404. */
@@ -187,7 +191,7 @@ async function writable(tx: Tx, a: HrAccess, portfolioId: string): Promise<{ p: 
   if (role !== 'own') throw forbidden()
   if (p.state !== 'open') throw invalidState('portfolio_closed')
   const cycle = await cycleRow(tx, p.cycleId)
-  if (!(await cutoffOf(tx, cycle)).open) throw invalidState('cutoff_passed')
+  if (!(await cutoffOf(tx, cycle)).open && !reopened(p)) throw invalidState('cutoff_passed')
   return { p, cycle }
 }
 
@@ -435,7 +439,7 @@ async function build(deps: Pick<AppDeps, 'db'> & Partial<AppDeps>, a: HrAccess, 
       purged: !!i.purgedAt,
     }
   })
-  const canEdit = role === 'own' && p.state === 'open' && cutoff.open
+  const canEdit = role === 'own' && p.state === 'open' && (cutoff.open || reopened(p))
   return {
     portfolio: {
       id: p.id,
@@ -478,7 +482,11 @@ export async function portfolioById(deps: AppDeps, a: HrAccess, id: string): Pro
 /** A person's open portfolio of a cycle (null when they have not opened one), for whoever may read it. */
 export async function portfolioOfStaff(deps: AppDeps, a: HrAccess, staffId: string, cycleId: string): Promise<Portfolio | null> {
   const role = await roleFor(deps.db, a, staffId)
-  const [p] = await deps.db.select().from(portfolios).where(and(eq(portfolios.staffId, staffId), eq(portfolios.cycleId, cycleId), eq(portfolios.state, 'open')))
+  const [p] = await deps.db
+    .select()
+    .from(portfolios)
+    .where(and(eq(portfolios.staffId, staffId), eq(portfolios.cycleId, cycleId), inArray(portfolios.state, ['open', 'submitted'])))
+    .orderBy(asc(portfolios.state))
   if (role === 'hr') {
     const [s] = await deps.db.select().from(staffProfiles).where(eq(staffProfiles.id, staffId))
     if (s) await auditReads(deps.db, a, 'view', [subjectOf(s)], 'portfolio')
@@ -509,7 +517,8 @@ export async function myPortfolio(deps: AppDeps, a: HrAccess, cycleId?: string):
     .innerJoin(careerTracks, eq(careerTracks.id, portfolios.trackId))
     .where(and(eq(portfolios.staffId, me.id), eq(portfolios.cycleId, cycle.id)))
     .orderBy(desc(portfolios.createdAt))
-  const open = all.find((x) => x.p.state === 'open')
+  // Submitted (phase 5) shows as it was handed in, read-only.
+  const open = all.find((x) => x.p.state === 'open') ?? all.find((x) => x.p.state === 'submitted')
   // What to open with: the supervisor's expectation once their plan is approved, else my own goal.
   let suggested: MyPortfolio['suggested'] = null
   const supervisorId = await supervisorOn(db, me.id, today())
@@ -633,6 +642,12 @@ export async function openPortfolio(deps: AppDeps, a: HrAccess, body: PortfolioO
     const tx = ctx.tx
     const cycle = await cycleRow(tx, body.cycleId)
     if (!(await cutoffOf(tx, cycle)).open) throw invalidState('cutoff_passed')
+    // Submitted (phase 5): the application holds this portfolio; withdraw it first to change track or level.
+    const [applied] = await tx
+      .select({ id: assessmentApplications.id })
+      .from(assessmentApplications)
+      .where(and(eq(assessmentApplications.staffId, me.id), eq(assessmentApplications.cycleId, cycle.id), ne(assessmentApplications.state, 'withdrawn')))
+    if (applied) throw invalidState('already_submitted')
     const [track] = await tx.select().from(careerTracks).where(eq(careerTracks.id, body.trackId))
     if (!track || !track.active) throw notFound()
     if (body.targetLevel > track.maxLevel) throw invalidState('above_track_max')

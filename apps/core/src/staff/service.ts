@@ -50,6 +50,8 @@ export type HrAccess = {
   hrAdmin: boolean
   /** May read the whole directory: an HR admin or HR viewer. */
   hrReader: boolean
+  /** The career-track groups the person reviews and examines as a committee member (phase 5): scoped, never all. */
+  committeeGroups: Set<string>
 }
 
 export async function activeGrants(db: Db | Tx, personId: string): Promise<Set<HrGrantKind>> {
@@ -61,13 +63,18 @@ export async function activeGrants(db: Db | Tx, personId: string): Promise<Set<H
 }
 
 export async function hrAccess(db: Db | Tx, me: Me): Promise<HrAccess> {
-  const [module, grants, [profile]] = await Promise.all([
+  const [module, grants, [profile], committee] = await Promise.all([
     staffModuleOn(db),
     activeGrants(db, me.id),
     db.select().from(staffProfiles).where(eq(staffProfiles.personId, me.id)),
+    db
+      .select({ scope: hrGrants.scope })
+      .from(hrGrants)
+      .where(and(eq(hrGrants.personId, me.id), eq(hrGrants.grant, 'committee'), isNull(hrGrants.revokedAt))),
   ])
   const hrAdmin = grants.has('hr_admin')
-  return { me, module, grants, profile: profile ?? null, hrAdmin, hrReader: hrAdmin || grants.has('hr_viewer') }
+  const committeeGroups = new Set(committee.map((r) => r.scope).filter((x): x is string => !!x))
+  return { me, module, grants, profile: profile ?? null, hrAdmin, hrReader: hrAdmin || grants.has('hr_viewer'), committeeGroups }
 }
 
 /**
@@ -78,7 +85,7 @@ export async function hrGate(db: Db, me: Me): Promise<HrAccess> {
   if (!me.isStaff) throw notFound()
   const a = await hrAccess(db, me)
   if (!a.module) throw notFound()
-  if (!a.profile && !a.hrReader) throw notFound()
+  if (!a.profile && !a.hrReader && !a.committeeGroups.size) throw notFound()
   return a
 }
 

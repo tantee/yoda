@@ -100,7 +100,8 @@ export type PersonalGoal = z.infer<typeof PersonalGoal>
 
 // ---- certification status (derived, never typed in: §2.1, D10) ----
 
-export const CertBasis = z.enum(['exam', 'maintained', 'import'])
+/** `step_down`: the rollover after a failed sitting, one level down, when the cycle's policy says so (phase 5). */
+export const CertBasis = z.enum(['exam', 'maintained', 'import', 'step_down'])
 export type CertBasis = z.infer<typeof CertBasis>
 
 /**

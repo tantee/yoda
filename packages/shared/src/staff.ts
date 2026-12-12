@@ -28,8 +28,8 @@ export type StaffSource = z.infer<typeof StaffSource>
  */
 export const HrGrantKind = z.enum(['hr_admin', 'hr_viewer', 'committee'])
 export type HrGrantKind = z.infer<typeof HrGrantKind>
-/** The grants phase 1 hands out. */
-export const HR_GRANTABLE = ['hr_admin', 'hr_viewer'] as const satisfies readonly HrGrantKind[]
+/** The grants HR admins hand out; `committee` (phase 5) carries a scope: the career-track group it reviews. */
+export const HR_GRANTABLE = ['hr_admin', 'hr_viewer', 'committee'] as const satisfies readonly HrGrantKind[]
 export const HrGrantable = z.enum(HR_GRANTABLE)
 export type HrGrantable = z.infer<typeof HrGrantable>
 
@@ -101,6 +101,20 @@ export const HrAuditAction = z.enum([
   'evidence_purge',
   'evidence_purge_notice',
   'evidence_refused',
+  // phase 5: assessment, exams, publication, rollover (assessment.ts)
+  'application_submit',
+  'application_withdraw',
+  'application_review',
+  'application_score',
+  'exam_group',
+  'exam_config',
+  'exam_session',
+  'exam_assign',
+  'exam_score',
+  'exam_finalize',
+  'result_publish',
+  'result_correct',
+  'rollover',
 ])
 export type HrAuditAction = z.infer<typeof HrAuditAction>
 
@@ -257,7 +271,15 @@ export const LineRevoke = z.object({ reason: z.string().trim().min(1).max(500) }
 export const PendingLinkDecision = z.object({ approve: z.boolean(), version: z.number().int(), reason: Reason.default('') })
 export type PendingLinkDecision = z.infer<typeof PendingLinkDecision>
 
-export const GrantInput = z.object({ personId: uuid, grant: HrGrantable, reason: Reason.default('') })
+export const GrantInput = z
+  .object({
+    personId: uuid,
+    grant: HrGrantable,
+    /** A committee grant's career-track group (career_tracks.group_code): required for `committee`, none otherwise. */
+    scope: z.string().trim().min(1).max(64).nullable().default(null),
+    reason: Reason.default(''),
+  })
+  .refine((g) => (g.grant === 'committee') === (g.scope !== null), { message: 'a committee grant needs a track group; other grants take none', path: ['scope'] })
 export type GrantInput = z.infer<typeof GrantInput>
 
 /** A signed-in staff member with no staff record yet (enrolment, D18). */

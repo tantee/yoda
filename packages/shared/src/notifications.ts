@@ -2,7 +2,7 @@ import { z } from 'zod'
 
 const uuid = z.string().uuid()
 
-export const NotificationKind = z.enum(['task_assigned', 'proposal_pending', 'request_update', 'work_item_stuck', 'secretary_message', 'budget_alert', 'discussion', 'security_alert', 'infra_alert', 'release_update', 'kudos', 'coordinator', 'action', 'timesheet', 'meeting', 'personal', 'hr_deadline'])
+export const NotificationKind = z.enum(['task_assigned', 'proposal_pending', 'request_update', 'work_item_stuck', 'secretary_message', 'budget_alert', 'discussion', 'security_alert', 'infra_alert', 'release_update', 'kudos', 'coordinator', 'action', 'timesheet', 'meeting', 'personal', 'hr_deadline', 'hr_review', 'hr_result'])
 export type NotificationKind = z.infer<typeof NotificationKind>
 
 export const Notification = z.object({

@@ -1,5 +1,5 @@
 /**
- * Tables whose triggers refuse TRUNCATE (hr_audit and the append-only HR tables of migrations 0087 to 0089,
+ * Tables whose triggers refuse TRUNCATE (hr_audit and the append-only HR tables of migrations 0087 to 0090,
  * security review L8). Only something that wipes a whole database on purpose (the test helpers, `seed-demo --reset`)
  * disables their triggers, as the owner and for one transaction.
  */
@@ -24,4 +24,16 @@ export const NO_TRUNCATE = [
   'evidence_items',
   'evidence_files',
   'evidence_analyses',
+  // phase 5 (0090)
+  'assessment_applications',
+  'assessment_decisions',
+  'exam_groups',
+  'exam_configs',
+  'exam_components',
+  'exam_scores',
+  'result_publications',
+  'assessment_results',
+  'certification_revocations',
+  'hr_rollovers',
+  'mandatory_sittings',
 ] as const
