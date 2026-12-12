@@ -17,7 +17,9 @@ change to core, the portal or runners.
 - **Reload and install**, offered when a new version is available: it reloads the extension
   (`chrome.runtime.reload()`), which installs the update. It waits while a clip records, the replay buffer is on, a
   capture is under way, or a report is being sent or saved in the browser. Every open report editor writes what is
-  typed to its draft first, and the editors open again after the reload.
+  typed to its draft first, and the editors open again after the reload. From that question until the reload (or
+  ten seconds, if none comes) Send, Save and the saved-report page's send, share and GitLab buttons wait, so nothing
+  starts that the reload would cut off or repeat; a Send clicked just before the question counts as sending at once.
 - **Unpacked copies** (loaded with developer mode) never update themselves: the check says updates come from the
   Chrome Web Store. A store install, a policy force-install and a self-hosted CRX (IT guide B and C) are checked
   (`chrome.management.getSelf`, no new permission).

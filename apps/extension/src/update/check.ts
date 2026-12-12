@@ -1,4 +1,5 @@
 import { installSource } from '../sw/api'
+import { ref, type Ref } from 'vue'
 
 /**
  * "Check for updates" (1.78): asks the browser's store for a newer Yoda Tester now, instead of waiting for its own
@@ -135,4 +136,55 @@ export async function reopenAfterUpdate(deps: ReopenDeps): Promise<string[]> {
     opened.push(id)
   }
   return opened
+}
+
+/** How long a page that said "not sending" holds its send, save and share buttons for a reload that may not come. */
+export const RELOAD_HOLD_MS = 10_000
+
+export type ReloadHold = {
+  /** True from the popup's question until the reload, or until `ms` pass without one: send, save and share wait. */
+  readonly reloading: Ref<boolean>
+  start(): void
+  stop(): void
+}
+
+type Timers = { setTimeout: (fn: () => void, ms: number) => unknown; clearTimeout: (t: unknown) => void }
+const realTimers: Timers = { setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (t) => clearTimeout(t as ReturnType<typeof setTimeout>) }
+
+export function reloadHold(ms = RELOAD_HOLD_MS, timers: Timers = realTimers): ReloadHold {
+  const reloading = ref(false)
+  let timer: unknown
+  const stop = () => {
+    if (timer !== undefined) timers.clearTimeout(timer)
+    timer = undefined
+    reloading.value = false
+  }
+  return {
+    reloading,
+    start() {
+      if (timer !== undefined) timers.clearTimeout(timer)
+      reloading.value = true
+      timer = timers.setTimeout(stop, ms)
+    },
+    stop,
+  }
+}
+
+/**
+ * Between a page's "not sending" answer and `chrome.runtime.reload` there is a moment in which a click could start a
+ * send, a save or a GitLab issue that the reload cuts off (and, not being idempotent, may be repeated after it). The
+ * page holds them from the question on; if it turns out to be sending (no reload follows) the hold ends at once.
+ */
+export function holdingForReload(fn: BeforeReload, hold: Pick<ReloadHold, 'start' | 'stop'>): BeforeReload {
+  return async () => {
+    hold.start()
+    try {
+      const answer = await fn()
+      if (answer.sending) hold.stop()
+      return answer
+    } catch (e) {
+      hold.stop()
+      throw e
+    }
+  }
 }

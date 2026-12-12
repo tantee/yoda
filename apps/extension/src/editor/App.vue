@@ -13,7 +13,7 @@ import { drawVector } from './draw'
 import { flatten } from './flatten'
 import { prepareImages, type Limits } from './prepare'
 import type { PreparedImage } from '../report/outgoing'
-import { onBeforeReload } from '../update/check'
+import { holdingForReload, onBeforeReload, reloadHold } from '../update/check'
 
 /**
  * The editor tab (editor.html?draft=<id>): the report's screenshots and videos (1.38: several, in a strip the tester
@@ -202,16 +202,21 @@ function flushSave() {
   void save()
 }
 
-/** A send or a save to this browser is running (ReportForm): the popup's update reload waits for it. */
-const formBusy = ref(false)
+/** The report form: asked at once whether a send or a save to this browser is running (no watcher, no tick late). */
+const reportForm = ref<InstanceType<typeof ReportForm> | null>(null)
+/** Send and save wait from the popup's question until the reload (or ten seconds without one). */
+const reloadHolder = reloadHold()
+const reloading = reloadHolder.reloading
 // The popup reloads the extension for an update: what is typed is written to the draft first, and the worker
 // opens this report again after the reload.
-const offBeforeReload = onBeforeReload(async () => {
-  if (formBusy.value) return { draftId: null, sending: true }
-  if (sent.value || !draft.value) return { draftId: null, sending: false }
-  await saveNow()
-  return { draftId: draft.value.id, sending: false }
-})
+const offBeforeReload = onBeforeReload(
+  holdingForReload(async () => {
+    if (reportForm.value?.isBusy()) return { draftId: null, sending: true }
+    if (sent.value || !draft.value) return { draftId: null, sending: false }
+    await saveNow()
+    return { draftId: draft.value.id, sending: false }
+  }, reloadHolder),
+)
 
 function onSent() {
   if (saveTimer) clearTimeout(saveTimer)
@@ -347,6 +352,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   flushSave()
   offBeforeReload()
+  reloadHolder.stop()
   window.removeEventListener('keydown', onKey)
   window.removeEventListener('pagehide', flushSave)
   chrome.runtime.onMessage.removeListener(onRuntimeMessage)
@@ -447,7 +453,7 @@ defineExpose({ doc, base, draft })
             </div>
           </section>
           <aside class="editor__side" data-testid="editor-side">
-            <ReportForm :draft="draft" :prepare="prepare" :save="saveNow" @sent="onSent" @saved="onSent" @select="select" @busy="(b: boolean) => (formBusy = b)" />
+            <ReportForm ref="reportForm" :draft="draft" :prepare="prepare" :save="saveNow" :reloading="reloading" @sent="onSent" @saved="onSent" @select="select" />
           </aside>
         </template>
       </div>

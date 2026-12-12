@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { BEFORE_RELOAD, checkForUpdate, onBeforeReload, prepareReload, reloadBlock, reloadForUpdate, reopenAfterUpdate, REOPEN_KEY } from '../src/update/check'
+import { BEFORE_RELOAD, checkForUpdate, holdingForReload, onBeforeReload, prepareReload, RELOAD_HOLD_MS, reloadBlock, reloadForUpdate, reloadHold, reopenAfterUpdate, REOPEN_KEY } from '../src/update/check'
 
 const STORE = 'https://clients2.google.com/service/update2/crx'
 const runtime = (updateUrl: string | undefined, check: () => Promise<unknown>) =>
@@ -135,5 +135,69 @@ describe('reopenAfterUpdate', () => {
     expect(await reopenAfterUpdate({ storage: s as never, exists: async () => true, isOpen: async () => false, open, now: 11 * 60_000 })).toEqual([])
     expect(open).not.toHaveBeenCalled()
     expect(s.data).not.toHaveProperty(REOPEN_KEY)
+  })
+})
+
+describe('the hold between "not sending" and the reload (send, save and share wait)', () => {
+  it('holds for ten seconds when no reload comes, and again from the start when asked again', () => {
+    vi.useFakeTimers()
+    try {
+      const hold = reloadHold()
+      expect(hold.reloading.value).toBe(false)
+      hold.start()
+      expect(hold.reloading.value).toBe(true)
+      vi.advanceTimersByTime(RELOAD_HOLD_MS - 1)
+      expect(hold.reloading.value).toBe(true)
+      hold.start()
+      vi.advanceTimersByTime(RELOAD_HOLD_MS - 1)
+      expect(hold.reloading.value).toBe(true)
+      vi.advanceTimersByTime(1)
+      expect(hold.reloading.value).toBe(false)
+      hold.start()
+      hold.stop()
+      expect(hold.reloading.value).toBe(false)
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('holds from the question on, while the page saves, and keeps holding after a "not sending" answer', async () => {
+    const hold = reloadHold()
+    let saved!: () => void
+    const answer = holdingForReload(() => new Promise((r) => (saved = () => r({ draftId: 'd1', sending: false }))), hold)()
+    // A click while the draft is still being written finds Send and Save already held.
+    expect(hold.reloading.value).toBe(true)
+    saved()
+    expect(await answer).toEqual({ draftId: 'd1', sending: false })
+    expect(hold.reloading.value).toBe(true)
+    hold.stop()
+  })
+
+  it('lets go at once when the page is sending, or fails to answer: no reload follows', async () => {
+    const hold = reloadHold()
+    expect(await holdingForReload(async () => ({ draftId: null, sending: true }), hold)()).toEqual({ draftId: null, sending: true })
+    expect(hold.reloading.value).toBe(false)
+    await expect(holdingForReload(async () => Promise.reject(new Error('x')), hold)()).rejects.toThrow('x')
+    expect(hold.reloading.value).toBe(false)
+  })
+
+  it('a page that answered "not sending" cannot start a send before the reload', async () => {
+    const hold = reloadHold()
+    const sends: string[] = []
+    const send = () => {
+      if (hold.reloading.value) return
+      sends.push('sent')
+    }
+    const w = view()
+    onBeforeReload(holdingForReload(async () => ({ draftId: 'd1', sending: false }), hold), w)
+    const reload = vi.fn()
+    const asked = reloadForUpdate({ views: () => [w], storage: { set: async () => {} }, reload })
+    send()
+    expect(await asked).toBe('reloading')
+    send()
+    expect(sends).toEqual([])
+    expect(reload).toHaveBeenCalledOnce()
+    hold.stop()
   })
 })

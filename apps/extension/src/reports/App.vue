@@ -8,7 +8,7 @@ import { createGitlabIssue, gitlabSettings, type GitlabSettings } from '../local
 import { gitlabNewIssueUrl, lineShareUrl, lineText, logEntries, parseGitlabProject, reportMarkdown, zipName, zipReport, type Lang } from '../local/package'
 import { deleteAllReports, deleteReport, getReport, listReports, nearlyFull, reportBytes, storageUse, type SavedFile, type SavedReport } from '../local/reports'
 import { profiles as loadProfiles, type Profile } from '../sw/store'
-import { onBeforeReload } from '../update/check'
+import { holdingForReload, onBeforeReload, reloadHold } from '../update/check'
 
 /**
  * รายงานที่บันทึกไว้ (src/reports/index.html?id=<report>): the reports saved in standalone mode, each with what goes
@@ -86,7 +86,11 @@ const isVideo = (f: SavedFile) => f.type.startsWith('video/')
 function flash(message: string) {
   toast.value = message
 }
+/** The popup is about to reload the extension for an update: sending, saving and sharing wait (update/check.ts). */
+const reloadHolder = reloadHold()
+const reloading = reloadHolder.reloading
 async function run(key: string, fn: () => Promise<void>) {
+  if (reloading.value || busy.value) return
   busy.value = key
   error.value = ''
   try {
@@ -132,7 +136,7 @@ function openGitlabIssue() {
 function createGitlab() {
   const r = current.value
   const p = project.value
-  if (!r || !p || !gitlab.value.token) return
+  if (!r || !p || !gitlab.value.token || reloading.value || busy.value) return
   busy.value = 'gitlab.api'
   error.value = ''
   // The GitLab origin is asked for from this click, before anything is awaited.
@@ -272,7 +276,8 @@ function openOptions() {
 
 onMounted(load)
 // The popup's update reload waits while a saved report is being sent or shared from here.
-onBeforeUnmount(onBeforeReload(async () => ({ draftId: null, sending: busy.value !== '' })))
+onBeforeUnmount(onBeforeReload(holdingForReload(async () => ({ draftId: null, sending: busy.value !== '' }), reloadHolder)))
+onBeforeUnmount(reloadHolder.stop)
 </script>
 
 <template>
@@ -330,7 +335,7 @@ onBeforeUnmount(onBeforeReload(async () => ({ draftId: null, sending: busy.value
               </div>
             </div>
             <div v-if="profiles.length && tickedIds.length" class="reports__bulk" data-testid="reports-bulk">
-              <v-btn block color="primary" prepend-icon="mdi-cloud-upload-outline" :loading="busy === 'yoda.bulk'" data-testid="reports-send-ticked" @click="sendTicked">{{ t('local.yoda.sendTicked', { n: tickedIds.length }) }}</v-btn>
+              <v-btn block color="primary" prepend-icon="mdi-cloud-upload-outline" :loading="busy === 'yoda.bulk'" :disabled="reloading" data-testid="reports-send-ticked" @click="sendTicked">{{ t('local.yoda.sendTicked', { n: tickedIds.length }) }}</v-btn>
               <p class="text-caption text-medium-emphasis mt-1">{{ t('local.yoda.bulkHint') }}</p>
             </div>
           </aside>
@@ -339,7 +344,7 @@ onBeforeUnmount(onBeforeReload(async () => ({ draftId: null, sending: busy.value
             <div class="reports__titlebar">
               <h1 class="text-h6" data-testid="report-detail-title">{{ current.title }}</h1>
               <v-spacer />
-              <v-btn variant="text" prepend-icon="mdi-image-edit-outline" :loading="busy === 'edit'" :disabled="!!current.sent" data-testid="report-edit" @click="editImages">{{ t('local.edit') }}</v-btn>
+              <v-btn variant="text" prepend-icon="mdi-image-edit-outline" :loading="busy === 'edit'" :disabled="!!current.sent || reloading" data-testid="report-edit" @click="editImages">{{ t('local.edit') }}</v-btn>
               <v-btn variant="text" color="error" prepend-icon="mdi-delete-outline" data-testid="report-delete" @click="confirmDelete = 'one'">{{ t('common.remove') }}</v-btn>
             </div>
             <div class="text-caption text-medium-emphasis mb-3">
@@ -389,7 +394,7 @@ onBeforeUnmount(onBeforeReload(async () => ({ draftId: null, sending: busy.value
                 <v-card variant="outlined" class="pa-4 mb-3" data-testid="export-file">
                   <div class="reports__cardhead"><v-icon icon="mdi-folder-zip-outline" /> {{ t('local.zip.title') }}</div>
                   <p class="text-caption text-medium-emphasis mb-2">{{ t('local.zip.hint') }}</p>
-                  <v-btn color="primary" prepend-icon="mdi-download" :loading="busy === 'zip'" data-testid="export-zip" @click="downloadZip">{{ t('local.zip.download') }}</v-btn>
+                  <v-btn color="primary" prepend-icon="mdi-download" :loading="busy === 'zip'" :disabled="reloading" data-testid="export-zip" @click="downloadZip">{{ t('local.zip.download') }}</v-btn>
                 </v-card>
 
                 <v-card variant="outlined" class="pa-4 mb-3" data-testid="export-gitlab">
@@ -398,7 +403,7 @@ onBeforeUnmount(onBeforeReload(async () => ({ draftId: null, sending: busy.value
                   <div class="reports__buttons">
                     <v-btn variant="tonal" prepend-icon="mdi-content-copy" :loading="busy === 'gitlab.copy'" data-testid="export-gitlab-copy" @click="copyGitlab">{{ t('local.gitlab.copy') }}</v-btn>
                     <v-btn variant="tonal" prepend-icon="mdi-open-in-new" :disabled="!project" data-testid="export-gitlab-open" @click="openGitlabIssue">{{ t('local.gitlab.open') }}</v-btn>
-                    <v-btn v-if="project && gitlab.token" color="primary" variant="flat" prepend-icon="mdi-api" :loading="busy === 'gitlab.api'" data-testid="export-gitlab-api" @click="tokenWarn = true">{{ t('local.gitlab.create') }}</v-btn>
+                    <v-btn v-if="project && gitlab.token" color="primary" variant="flat" prepend-icon="mdi-api" :loading="busy === 'gitlab.api'" :disabled="reloading" data-testid="export-gitlab-api" @click="tokenWarn = true">{{ t('local.gitlab.create') }}</v-btn>
                   </div>
                   <p class="text-caption text-medium-emphasis mt-2">{{ t('local.gitlab.dragHint') }}</p>
                   <v-btn v-if="!project" variant="text" size="small" class="mt-1" data-testid="export-gitlab-setup" @click="openOptions">{{ t('local.gitlab.setup') }}</v-btn>
@@ -429,7 +434,7 @@ onBeforeUnmount(onBeforeReload(async () => ({ draftId: null, sending: busy.value
                     <v-select v-if="profiles.length > 1" v-model="target.profileId" :items="profiles" item-title="name" item-value="id" :label="t('popup.yoda')" density="compact" class="mb-2" hide-details @update:model-value="loadProjects" />
                     <v-select v-model="target.projectId" :items="projects ?? []" item-title="name" item-value="id" :label="t('report.project')" density="compact" class="mb-2" hide-details :disabled="!projects" data-testid="export-yoda-project" />
                     <p v-if="projects === null" class="text-caption text-error mb-2">{{ t('local.yoda.unreachable') }}</p>
-                    <v-btn color="primary" prepend-icon="mdi-cloud-upload-outline" :disabled="!target.projectId" :loading="busy === 'yoda.one'" data-testid="export-yoda-send" @click="sendOne">{{ t('local.yoda.send') }}</v-btn>
+                    <v-btn color="primary" prepend-icon="mdi-cloud-upload-outline" :disabled="!target.projectId || reloading" :loading="busy === 'yoda.one'" data-testid="export-yoda-send" @click="sendOne">{{ t('local.yoda.send') }}</v-btn>
                   </template>
                   <template v-else>
                     <p class="text-caption text-medium-emphasis mb-2">{{ t('local.yoda.notConnected') }}</p>
@@ -459,7 +464,7 @@ onBeforeUnmount(onBeforeReload(async () => ({ draftId: null, sending: busy.value
             <v-card-text>{{ t('local.gitlab.createText', { p: project?.webUrl ?? '', n: chosenFiles.length }) }}</v-card-text>
             <v-card-actions class="justify-end">
               <v-btn variant="text" @click="tokenWarn = false">{{ t('common.cancel') }}</v-btn>
-              <v-btn color="primary" variant="flat" data-testid="export-gitlab-api-confirm" @click="tokenWarn = false; createGitlab()">{{ t('local.gitlab.create') }}</v-btn>
+              <v-btn color="primary" variant="flat" :disabled="reloading" data-testid="export-gitlab-api-confirm" @click="tokenWarn = false; createGitlab()">{{ t('local.gitlab.create') }}</v-btn>
             </v-card-actions>
           </v-card>
         </v-dialog>
