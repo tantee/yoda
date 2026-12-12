@@ -314,6 +314,12 @@ main().then((code) => process.exit(code))
 
 export type CheckTool = { bin: string; names: CheckName[]; where: 'container' | 'host'; log: string; cleanup: () => Promise<void> }
 
+/**
+ * How much earlier than the noted spawn time a process of that group may show as started, once `ps`'s clock offset is
+ * taken out: `ps` shows whole seconds, and the offset itself is measured to about a second.
+ */
+const START_SLACK_MS = 2500
+
 /** Runs `argv` with a time limit; its output, or '' when it fails. */
 function quiet(argv: string[], env: NodeJS.ProcessEnv, timeoutMs = 30_000): Promise<string> {
   return new Promise((resolve) => {
@@ -335,18 +341,25 @@ export async function stopAgentChecks(o: { engine: string | null; runKey: string
     .filter((n) => Number.isInteger(n.pid) && n.pid > 1 && Number.isFinite(n.at) && n.at >= (o.since ?? 1) && n.at <= Date.now())
   if (!noted.length) return void (o.engine ? await removeContainers(o) : undefined)
   // Every process with its group and start time (`ps` in the C locale: one date format).
-  const table = (await quiet(['ps', '-A', '-o', 'pid=', '-o', 'pgid=', '-o', 'lstart='], { ...process.env, LC_ALL: 'C', LANG: 'C' }))
-    .split('\n')
+  // `ps` reports a start time from its own clock (Linux: the boot time plus ticks, which drifts from the wall clock on a
+  // machine up for long), so its offset is measured on the `ps` process itself, started at a time known here.
+  const before = Date.now()
+  const out = await quiet(['sh', '-c', 'echo $$; exec ps -A -o pid= -o pgid= -o lstart='], { ...process.env, LC_ALL: 'C', LANG: 'C' })
+  const [self, ...rows] = out.split('\n')
+  const table = rows
     .map((l) => /^\s*(\d+)\s+(\d+)\s+(.+)$/.exec(l))
     .filter((m): m is RegExpExecArray => !!m)
     .map((m) => ({ pid: Number(m[1]), pgid: Number(m[2]), started: Date.parse(m[3]!.trim()) }))
+  const own = table.find((p) => p.pid === Number(self))
+  if (!own || !Number.isFinite(own.started)) return void (o.engine ? await removeContainers(o) : undefined)
+  const offset = own.started - before
   for (const n of noted) {
     // Security re-review L1: the file is not trusted. A group is killed only when it still has processes and every one
-    // of them started after the tool spawned its leader (a whole second of slack: `ps` shows whole seconds), so not a
-    // reused group id nor a group a written line names. 1.79.1: the leader may have ended already (its children keep
+    // of them started after the tool spawned its leader (on `ps`'s clock, with a little slack), so not a reused group
+    // id nor a group a written line names. 1.79.1: the leader may have ended already (its children keep
     // the group), which is the case this sweep is for.
     const members = table.filter((p) => p.pgid === n.pid)
-    if (!members.length || members.some((p) => !Number.isFinite(p.started) || p.started < n.at - 1000)) continue
+    if (!members.length || members.some((p) => !Number.isFinite(p.started) || p.started - offset < n.at - START_SLACK_MS)) continue
     try {
       process.kill(-n.pid, 'SIGKILL')
     } catch {

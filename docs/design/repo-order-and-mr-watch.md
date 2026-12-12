@@ -176,7 +176,7 @@ Security limits:
   - When the run ends, every `yoda-agent-check-<run>-*` container and every process group the tool noted is
     removed. The file is not trusted. The tool notes each group with the time it spawned the leader (1.79.1; before,
     a start time asked of `ps` afterwards, which a step that ended at once never got). A noted group is killed only
-    while it still has processes, every one started after that time, and the time is between the tool's install and
+    while it still has processes, every one started after that time (on the clock `ps` reports, its offset measured on the cleanup's own `ps` process), and the time is between the tool's install and
     now. The leader itself may have ended: what it left in the background keeps the group.
 - **On the runner's machine only where its checks already run there**: `verifySandbox: "none"` together with an
   admin's `allowUnsandboxed` for the project. There the checks get the runner's base environment only, not the

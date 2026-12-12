@@ -24,7 +24,7 @@ nullable column on `work_item_repos`). Upgrade core and the runners.
 - **The checks' cleanup sweeps a group whose leader has ended.** `yoda-check` noted each host step's process group
   with its leader's start time, read from `ps` after the start. A step that ended at once had no start time, so the
   run's cleanup never swept what it left in the background. The tool now records the time at spawn. The cleanup kills
-  a noted group while it still has processes, all started after that time and after the tool was installed, whether
+  a noted group while it still has processes, all started after that time (on the clock `ps` reports, measured on the cleanup's own `ps`) and after the tool was installed, whether
   or not its leader is still running. A line in another format, or with a time outside the run, is ignored.
 - **A stop just before the agent starts.** A runner stopping during a code run's setup (the remote's default branch,
   the checks) now gives the run back (`runner_stopped`) before it starts the agent, not after.
