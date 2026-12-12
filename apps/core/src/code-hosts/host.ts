@@ -206,7 +206,18 @@ export type HostCompare = {
 
 export type HostDiffFile = { path: string; oldPath: string | null; status: 'added' | 'modified' | 'deleted' | 'renamed'; diff: string }
 
-export type HostChangeRequestHealth = { targetBranch: string; behindBy: number | null; conflicts: boolean | null; headSha: string | null; state: string }
+export type HostChangeRequestHealth = {
+  targetBranch: string
+  behindBy: number | null
+  conflicts: boolean | null
+  headSha: string | null
+  state: string
+  /**
+   * 1.79.2: the pipeline of the head commit (`headSha`), when the host gives it with the change request (GitLab's
+   * `head_pipeline`): `none` when it has none; undefined when the host does not say (GitHub: `checksStatus`).
+   */
+  pipeline?: PipelineStatus
+}
 
 export type HostFailedCheck = { name: string; url: string | null; log: string }
 

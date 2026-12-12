@@ -10,7 +10,7 @@ import { acceptTaskAsSystem, definitionOf, isPmOrLead, lockItem, memberRoles, ty
 import { dropTaskDrafts } from './drafts.js'
 import { createTaskAttempt } from './tasks.js'
 import { canSeeProject } from './queries.js'
-import { dependencyCycle, fixFocusOf, noteUpstreamWait, proceedHolds, readinessByRepo, upstreamWait } from './repo-order.js'
+import { dependencyCycle, fixFocusOf, noteUpstreamWait, pipelineKnown, proceedHolds, readinessByRepo, upstreamWait } from './repo-order.js'
 
 /**
  * Work across repositories (1.67.0, docs/design/multi-repo-work.md).
@@ -529,6 +529,7 @@ export async function getItemRepos(db: Db, me: Me, itemId: string): Promise<Work
           url: m.url,
           state: m.state as 'opened',
           pipeline: m.pipeline as 'none',
+          pipelineKnown: pipelineKnown(m),
           draft: m.draft,
           sourceBranch: m.sourceBranch,
           phaseNumber: p ? (number.get(p.id) ?? null) : null,

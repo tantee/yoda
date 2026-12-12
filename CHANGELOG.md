@@ -4,6 +4,30 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.79.2 — 2026-12-13
+
+**The order of work across repositories reads the head pipeline.** One migration (`0093_mr_pipeline_sha`: three
+nullable columns on `merge_requests`). Upgrade core and the portal together. Runners are unchanged.
+
+- **A pipeline Yoda never read is never "ready".** 1.79.0 counted a merge request whose pipeline it had never recorded
+  (`none`) as having no CI once 10 minutes had passed. On a live item, a backend merge request with three red
+  pipelines (`maven_test`), all from before the server ran 1.79, read **พร้อม** (ready). The web UI's work, planned
+  after it, did not wait. Readiness now trusts only a pipeline state read for the merge request's current head
+  (`pipeline_sha`). Without one, the repository is **กำลังตรวจสอบสถานะ pipeline** (`pipeline_checking`, checking the
+  pipeline) and the work after it waits. A push makes the earlier pipeline unknown again. "No pipeline" counts as no CI
+  only when the host says so twice, at least the grace period apart.
+- **Core asks the host.** The merge request health check (`code-mr-health`) now also reads the head pipeline: GitLab's
+  `head_pipeline`, or GitHub's checks when they are not known for the head. When the head has no pipeline yet, or one is
+  still running, it reads again after the grace period. A change in readiness re-checks the work that waits. A GitLab
+  pipeline webhook records the commit it is for. A pipeline of another commit than the known head (an older push
+  finishing late) queues a health check.
+- **Existing merge requests are backfilled.** At start, core queues a health check of every open merge request whose
+  head pipeline it has not read (`code-mr-health-sweep` with `{ id: 'pipelines' }`). Items already waiting get their
+  real state within minutes of the upgrade.
+- **The merge request badge shows the pipeline.** In the repository panel (**งานแยกตาม repository**), each open merge
+  request shows its head pipeline (passed, failed, running, no pipeline) or **กำลังตรวจสอบ pipeline** (checking the
+  pipeline) while core reads it. Before, it showed only **เปิดอยู่** (open) when no pipeline was recorded.
+
 ## 1.79.1 — 2026-12-12
 
 **The 1.79.0 review lows.** Fixes from the final review of 1.79.0 and the security review of this release. One

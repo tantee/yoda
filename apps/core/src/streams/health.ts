@@ -1,5 +1,5 @@
 import { ownsBranch, withBranchUpdateLock } from './branch-update.js'
-import type { Me, MrHealth } from '@yoda/shared'
+import { PIPELINE_GRACE_MS, type Me, type MrHealth, type PipelineStatus } from '@yoda/shared'
 import { and, eq, inArray, sql } from 'drizzle-orm'
 import { forbidden, invalidState, notFound } from '../auth/plugin.js'
 import { type CodeHostDeps, hostForRepo, repoRef } from '../code-hosts/connections.js'
@@ -10,7 +10,7 @@ import type { JobRun } from '../jobs/queue.js'
 import { recordEvent, runWork, type WorkCtx, type WorkDeps } from '../work/context.js'
 import { isPmOrLead, memberRoles } from '../work/engine.js'
 import { canSeeProject } from '../work/queries.js'
-import { afterMrChange } from '../work/repo-order.js'
+import { afterMrChange, mrReadiness, noPipelineConfirmed, pipelineKnown } from '../work/repo-order.js'
 
 type Conn = Db | Tx
 
@@ -21,6 +21,7 @@ export const HEALTH_FILES = 300
  * Job `code-mr-health` `{ id: mergeRequestId }` (large projects §4.3): asks the host how far an open merge request is
  * behind its target, whether it conflicts, and which files it changes; stores it on the row. Queued by merge request
  * events, after Yoda updates or merges a branch, and nightly for every open one. Overlaps are worked out on read.
+ * 1.79.2: also the pipeline of its head, which the order of work across repositories waits for (repo-order.ts).
  */
 export async function refreshMrHealth(deps: CodeHostDeps, run: Pick<JobRun, 'id'>): Promise<void> {
   const [row] = await deps.db
@@ -50,7 +51,16 @@ export async function refreshMrHealth(deps: CodeHostDeps, run: Pick<JobRun, 'id'
       files = []
     }
   }
-  await deps.db
+  // 1.79.2: the pipeline of the head the host reports (GitLab's head pipeline; GitHub's checks of that commit). The
+  // order of work across repositories trusts only a pipeline read for the current head (repo-order.ts).
+  const head = h.headSha ?? row.mr.headSha ?? null
+  let pipeline: PipelineStatus | undefined = h.pipeline
+  // GitHub's checks follow their own webhooks (`code-checks-refresh`): read them here only when not known for this head.
+  const settled = pipelineKnown({ headSha: head, pipelineSha: row.mr.pipelineSha }) && ['success', 'failed', 'canceled'].includes(row.mr.pipeline)
+  if (pipeline === undefined && head && host.checksStatus && !settled) pipeline = await host.checksStatus(ref, head).catch(() => undefined)
+  const now = new Date()
+  const read = pipeline !== undefined && head ? { pipeline, sha: head, same: !!row.mr.pipelineSha && row.mr.pipelineSha.toLowerCase() === head.toLowerCase() } : null
+  const [after] = await deps.db
     .update(mergeRequests)
     .set({
       targetBranch: h.targetBranch,
@@ -58,24 +68,52 @@ export async function refreshMrHealth(deps: CodeHostDeps, run: Pick<JobRun, 'id'
       // Not known yet (the host is still computing) keeps what was known.
       ...(h.conflicts !== null ? { hasConflicts: h.conflicts } : {}),
       ...(files ? { changedFiles: files.slice(0, HEALTH_FILES) } : {}),
+      // A merge request recorded without its head (GitLab before 1.14) gets it.
+      ...(!row.mr.headSha && h.headSha ? { headSha: h.headSha } : {}),
+      ...(read ? { pipeline: read.pipeline, pipelineSha: read.sha, pipelineShaAt: read.same ? (row.mr.pipelineShaAt ?? now) : now, pipelineCheckedAt: now } : {}),
       healthCheckedAt: sql`now()`,
     })
     .where(eq(mergeRequests.id, run.id))
-  // 1.79.0: a conflict that appeared (or went away) changes what waits for this merge request (repo-order.ts).
-  if (h.conflicts !== null && h.conflicts !== row.mr.hasConflicts && row.mr.workItemId && isWorkDeps(deps)) {
+    .returning()
+  // 1.79.0: a conflict that appeared (or went away) changes what waits for this merge request (repo-order.ts); 1.79.2:
+  // so does its pipeline read from the host (a webhook that never came, a merge request recorded before 1.79.2).
+  const changed = after && mrReadiness(after) !== mrReadiness(row.mr)
+  if ((changed || (h.conflicts !== null && h.conflicts !== row.mr.hasConflicts)) && row.mr.workItemId && isWorkDeps(deps)) {
     await runWork(deps, { id: null, kind: 'system' }, (ctx) => afterMrChange(ctx, run.id))
+  }
+  // No pipeline yet, or one still running, on a merge request of a work item: read again once the grace period passed
+  // (a pipeline may start late, its webhook may never come). "None" twice that far apart: no CI for this branch.
+  if (after && read && row.mr.workItemId && isWorkDeps(deps) && (read.pipeline === 'none' ? !noPipelineConfirmed(after) : read.pipeline === 'pending' || read.pipeline === 'running')) {
+    const since = Math.max(after.pipelineShaAt?.getTime() ?? 0, after.createdAt.getTime())
+    const wait = read.pipeline === 'none' ? Math.max(0, since + PIPELINE_GRACE_MS - now.getTime()) : PIPELINE_GRACE_MS
+    await deps.jobs.send('code-mr-health', { id: run.id }, { startAfterSeconds: Math.ceil(wait / 1000) + 5 })
   }
 }
 
 const isWorkDeps = (d: CodeHostDeps): d is CodeHostDeps & WorkDeps => 'jobs' in d && 'bus' in d
 
-/** Job `code-mr-health-sweep` (nightly; `{ id: projectId }` or `all`): queues a health check of every open merge request. */
+/**
+ * 1.79.2: the sweep core sends at start (`{ id: 'pipelines' }`): every open merge request whose pipeline Yoda has not
+ * read for its current head (recorded before 1.79.2, or a webhook that never came) is checked now, not at night.
+ */
+export const PIPELINE_BACKFILL = 'pipelines'
+
+/** Job `code-mr-health-sweep` (nightly; `{ id: projectId }`, `all` or `pipelines`): queues a health check of every open merge request. */
 export async function sweepMrHealth(deps: { db: Db; jobs: { send: (n: 'code-mr-health', d: { id: string }) => Promise<unknown> } }, run: Pick<JobRun, 'id'>): Promise<number> {
   const rows = await deps.db
     .select({ id: mergeRequests.id })
     .from(mergeRequests)
     .innerJoin(projectRepos, eq(projectRepos.id, mergeRequests.repoId))
-    .where(and(eq(mergeRequests.state, 'opened'), run.id === 'all' || !/^[0-9a-f-]{36}$/.test(run.id) ? undefined : eq(projectRepos.projectId, run.id)))
+    .where(
+      and(
+        eq(mergeRequests.state, 'opened'),
+        run.id === PIPELINE_BACKFILL
+          ? sql`(${mergeRequests.pipelineSha} is null or ${mergeRequests.headSha} is null or lower(${mergeRequests.pipelineSha}) <> lower(${mergeRequests.headSha}))`
+          : run.id === 'all' || !/^[0-9a-f-]{36}$/.test(run.id)
+            ? undefined
+            : eq(projectRepos.projectId, run.id),
+      ),
+    )
   for (const r of rows) await deps.jobs.send('code-mr-health', { id: r.id })
   return rows.length
 }

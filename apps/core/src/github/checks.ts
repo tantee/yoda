@@ -1,7 +1,7 @@
 import { eq, sql } from 'drizzle-orm'
 import { hostForRepo, repoRef } from '../code-hosts/connections.js'
 import { mergeRequests, projectRepos } from '../db/schema.js'
-import { pipelineResult } from '../gitlab/webhook.js'
+import { pipelineRead, pipelineResult } from '../gitlab/webhook.js'
 import type { SyncDeps } from '../gitlab/sync.js'
 import type { JobRun } from '../jobs/queue.js'
 import { runWork } from '../work/context.js'
@@ -27,8 +27,8 @@ export async function refreshChecks(deps: SyncDeps, run: Pick<JobRun, 'id'>): Pr
     // Only for the commit that was read: a newer push meanwhile gets its own refresh.
     const [mr] = await ctx.tx
       .update(mergeRequests)
-      .set({ pipeline: status, updatedAt: sql`now()` })
-      .where(sql`${mergeRequests.id} = ${run.id} and ${mergeRequests.headSha} = ${sha} and ${mergeRequests.pipeline} is distinct from ${status}`)
+      .set({ pipeline: status, ...pipelineRead(sha), updatedAt: sql`now()` })
+      .where(sql`${mergeRequests.id} = ${run.id} and ${mergeRequests.headSha} = ${sha} and (${mergeRequests.pipeline} is distinct from ${status} or ${mergeRequests.pipelineSha} is distinct from ${sha})`)
       .returning()
     if (mr) await pipelineResult(ctx, row.repo, mr, status, `checks:${sha}`)
   })

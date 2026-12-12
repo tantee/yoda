@@ -652,6 +652,13 @@
       "when": 1797068338585,
       "tag": "0092_proceed_heads",
       "breakpoints": true
+    },
+    {
+      "idx": 93,
+      "version": "7",
+      "when": 1797096441675,
+      "tag": "0093_mr_pipeline_sha",
+      "breakpoints": true
     }
   ]
 }

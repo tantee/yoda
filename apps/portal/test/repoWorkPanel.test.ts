@@ -37,7 +37,7 @@ const repo = (path: string, o: Partial<WorkItemReposView['repos'][number]> = {})
 
 const view = (o: Partial<WorkItemReposView> = {}): WorkItemReposView => ({
   repos: [
-    repo('his/service', { status: 'in_review', mrs: [{ id: 'm1', mrIid: 519, url: 'https://git.example.test/his/service/-/merge_requests/519', state: 'opened', pipeline: 'none', draft: false, sourceBranch: 'yoda/x', phaseNumber: null }] }),
+    repo('his/service', { status: 'in_review', mrs: [{ id: 'm1', mrIid: 519, url: 'https://git.example.test/his/service/-/merge_requests/519', state: 'opened', pipeline: 'none', pipelineKnown: true, draft: false, sourceBranch: 'yoda/x', phaseNumber: null }] }),
     repo('his/ui'),
   ],
   canEdit: true,
@@ -115,7 +115,7 @@ describe('RepoWorkPanel', () => {
   })
 
   it('1.79.0: the next repository waits for one that is not ready; a PM may let it go on, and undo that', async () => {
-    const mr = { id: 'm1', mrIid: 519, url: 'https://git.example.test/his/service/-/merge_requests/519', state: 'opened', pipeline: 'failed', draft: false, sourceBranch: 'yoda/x', phaseNumber: null } as const
+    const mr = { id: 'm1', mrIid: 519, url: 'https://git.example.test/his/service/-/merge_requests/519', state: 'opened', pipeline: 'failed', pipelineKnown: true, draft: false, sourceBranch: 'yoda/x', phaseNumber: null } as const
     const { w, api } = mountWith(view({
       unplanned: null,
       planned: 2,
@@ -160,5 +160,22 @@ describe('RepoWorkPanel', () => {
     await w.get('[data-testid="repo-work-proceed-undo"]').trigger('click')
     await flushPromises()
     expect(api).toHaveBeenCalledWith('/work-items/w1/repos/id-his/service/proceed', { method: 'DELETE' })
+  })
+
+  it('1.79.2: each open merge request shows its head pipeline, or that core is still checking it; the readiness says so too', async () => {
+    const mr = (id: string, iid: number, o: { pipeline: 'none' | 'failed' | 'success'; pipelineKnown: boolean; state?: 'opened' | 'merged' }) => ({ id, mrIid: iid, url: `https://git.example.test/his/x/-/merge_requests/${iid}`, state: o.state ?? 'opened', pipeline: o.pipeline, pipelineKnown: o.pipelineKnown, draft: false, sourceBranch: `yoda/${iid}`, phaseNumber: null })
+    const { w } = mountWith(view({
+      unplanned: null,
+      planned: 2,
+      repos: [
+        repo('his/service', { scope: 'change', order: 1, status: 'in_review', readiness: 'pipeline_checking', mrs: [mr('m1', 519, { pipeline: 'none', pipelineKnown: false })] }),
+        repo('his/ui', { scope: 'change', order: 2, status: 'in_review', readiness: 'pipeline_failed', mrs: [mr('m2', 715, { pipeline: 'failed', pipelineKnown: true }), mr('m3', 700, { pipeline: 'none', pipelineKnown: true, state: 'merged' })] }),
+      ],
+    }))
+    await flushPromises()
+    expect(w.findAll('[data-testid="repo-work-readiness"]').map((c) => c.attributes('data-readiness'))).toEqual(['pipeline_checking', 'pipeline_failed'])
+    expect(w.findAll('[data-testid="repo-work-readiness"]')[0]!.text()).toBe('repoWork.readiness.pipeline_checking')
+    // A merged merge request without a pipeline shows none (nothing to wait for).
+    expect(w.findAll('[data-testid="repo-work-mr-pipeline"]').map((c) => c.attributes('data-pipeline'))).toEqual(['checking', 'failed'])
   })
 })

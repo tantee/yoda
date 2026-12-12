@@ -1,4 +1,5 @@
 import { decodeFile, HostError, FAILED_LOG_CHARS, logTail, READ_FILE_MAX_BYTES, type HostFailedCheck, type CodeHost, type HostChangeRequest, type HostEnvironment, type HostRepo, type HostRepoRef, type HostTreeEntry, type HostCodeHit, type ProductionProtection, type HostChangeRequestHealth, type HostDiffFile, type HostCompare, emailsOf } from '../code-hosts/host.js'
+import type { PipelineStatus } from '@yoda/shared'
 import { GitLabError, type GitLabClient, type GitLabMergeRequestFull } from './client.js'
 import { PIPELINE_STATES, type BranchUpdate, type HostBranch, type HostReviewNote } from '../code-hosts/host.js'
 
@@ -105,6 +106,7 @@ export class GitLabHost implements CodeHost {
       conflicts: checking ? null : !!mr.has_conflicts || status === 'conflict' || status === 'cannot_be_merged',
       headSha: mr.sha ?? null,
       state: mr.state,
+      ...headPipelineOf(mr),
     }
   }
 
@@ -309,4 +311,16 @@ export class GitLabHost implements CodeHost {
     const rows = await this.client.searchBlobs(repo.externalId, query, max)
     return rows.slice(0, max).map((r) => ({ path: r.path, line: typeof r.startline === 'number' ? r.startline : null, fragment: r.data ?? '' }))
   }
+}
+
+/**
+ * 1.79.2: the pipeline of a merge request's head from GitLab's `head_pipeline` (the API gives only a pipeline of the
+ * current diff head, its merged-results pipeline included; null when that head has none yet). Not given (an older GitLab,
+ * a partial answer) or a status Yoda does not read says nothing.
+ */
+export function headPipelineOf(mr: { sha?: string | null; head_pipeline?: { status?: string | null; sha?: string | null } | null }): { pipeline?: PipelineStatus } {
+  if (!('head_pipeline' in mr) || mr.head_pipeline === undefined) return {}
+  if (mr.head_pipeline === null) return mr.sha ? { pipeline: 'none' } : {}
+  const status = mr.head_pipeline.status ? PIPELINE_STATES[mr.head_pipeline.status] : undefined
+  return status ? { pipeline: status } : {}
 }

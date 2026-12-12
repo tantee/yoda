@@ -8218,6 +8218,7 @@
     "changeWhat": "In the plan",
     "phase": "Phase {n}: {title}",
     "phaseMr": "Phase {n}",
+    "mrPipelineChecking": "Checking the pipeline",
     "markChange": "Add to the plan",
     "markNoChange": "Remove from the plan",
     "noChangeTitle": "Remove {path} from the plan",
@@ -8249,7 +8250,8 @@
       "conflict": "Merge request conflicts with its target",
       "pipeline_failed": "Pipeline failed",
       "pipeline_running": "Pipeline running",
-      "pipeline_waiting": "Waiting for the pipeline to start"
+      "pipeline_waiting": "Waiting for the pipeline to start",
+      "pipeline_checking": "Checking the pipeline"
     },
     "waiting": "The work on {path} waits until the repositories before it are ready:",
     "waitingHint": "Ready means the merge request is open, has no conflict and its pipeline passed. Yoda sends a failed pipeline back to the AI to fix, up to 2 times per merge request; a conflict or fixes that run out go to the PM.",

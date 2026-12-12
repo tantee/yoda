@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify'
 import { codegenByMatches, RecordConventionInput, type Me, type PhasePlanView, type Task, type WorkItemDetail, type WorkItemReposView, type WriteKnowledgeInput } from '@yoda/shared'
-import { and, eq, inArray, isNull } from 'drizzle-orm'
+import { and, eq, inArray, isNull, sql } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AppDeps } from '../src/app.js'
 import { checkPhasePlan, runPhasePlan, runRepoScope, sweepUndecidedRepos } from '../src/work/phases.js'
@@ -17,11 +17,15 @@ import { getContextPack, recordConvention, submitResult, writeKnowledge } from '
 import { latestTemplate } from '../src/workflow/seed.js'
 import { runWork } from '../src/work/context.js'
 import { afterMrChange } from '../src/work/repo-order.js'
+import { PIPELINE_BACKFILL, refreshMrHealth, sweepMrHealth } from '../src/streams/health.js'
 import { autoFixPipeline } from '../src/work/followups.js'
 import { acceptRunnerResultAsSystem } from '../src/work/engine.js'
 import { FakeGitLab, startFakeGitLab } from './fake-gitlab.js'
 import { resetDb, testDb } from './helpers.js'
 import { acceptStepAdvance, auth, login, makeApp, type Who } from './support.js'
+
+/** 1.79.2: a pipeline state the host reported for the merge request's current head (readiness trusts only that). */
+const ci = (pipeline: 'none' | 'pending' | 'running' | 'success' | 'failed' | 'canceled') => ({ pipeline, pipelineSha: sql`${mergeRequests.headSha}`, pipelineShaAt: new Date(), pipelineCheckedAt: new Date() })
 
 // Work across repositories (1.67.0): a GraphQL backend and a web UI that generates its types from the backend's
 // schema. The change is planned per repository, in order (backend first), the UI run builds on the backend's branch,
@@ -100,7 +104,7 @@ async function run(itemId: string, opts: { repoId: string | null; text?: string;
     fake.pushBranch(gl, pack.code.branch)
     mrUrl = (await openMergeRequest({ ...deps(), gitlab: app.deps.gitlab }, rc0, { runId: run.id, repoId: opts.repoId, sourceBranch: pack.code.branch, title: 'Add the note field', description: 'Adds it.' })).url
     // 1.79.0: the next repository waits for this one's pipeline: CI ran (green unless the test says otherwise).
-    if ((opts.pipeline ?? 'success') !== 'none') await app.deps.db.update(mergeRequests).set({ pipeline: opts.pipeline ?? 'success' }).where(eq(mergeRequests.url, mrUrl))
+    if ((opts.pipeline ?? 'success') !== 'none') await app.deps.db.update(mergeRequests).set({ ...ci(opts.pipeline ?? 'success') }).where(eq(mergeRequests.url, mrUrl))
   }
   const out = await submitResult(deps(), rc0, { runId: run.id, text: opts.text ?? `Done.${mrUrl ? `\n\nMerge request: ${mrUrl}` : ''}`, repoId: opts.worked ?? opts.repoId ?? pack.code.repos[0]!.repoId })
   await drain()
@@ -268,14 +272,14 @@ describe('work across repositories', { timeout: 120_000 }, () => {
     // 1.79.0: the backend's pipeline goes red before its phase is done: done is not enough, the UI phase waits for a
     // green pipeline (or a PM's word), and starts when it turns green.
     const [apiRow] = await app.deps.db.select().from(mergeRequests).where(eq(mergeRequests.repoId, apiRepo))
-    await app.deps.db.update(mergeRequests).set({ pipeline: 'failed' }).where(eq(mergeRequests.id, apiRow!.id))
+    await app.deps.db.update(mergeRequests).set({ ...ci('failed') }).where(eq(mergeRequests.id, apiRow!.id))
     await finishPhaseTasks(backend)
     v = await phasesOf(id)
     expect(v.phases.map((p) => [p.state, p.wait])).toEqual([
       ['done', null],
       ['waiting', 'upstream'],
     ])
-    await app.deps.db.update(mergeRequests).set({ pipeline: 'success' }).where(eq(mergeRequests.id, apiRow!.id))
+    await app.deps.db.update(mergeRequests).set({ ...ci('success') }).where(eq(mergeRequests.id, apiRow!.id))
     await runWork(app.deps, { id: null, kind: 'system' }, (ctx) => afterMrChange(ctx, apiRow!.id))
     await drain()
 
@@ -762,15 +766,62 @@ describe('an item across repositories without phases', { timeout: 60_000 }, () =
       const [waited] = await app.deps.db.select().from(events).where(and(eq(events.workItemId, itemId), eq(events.type, 'work_item.repos_waiting')))
       expect(waited?.payload).toMatchObject({ path: WEB, on: [{ path: API, readiness: 'pipeline_failed' }] })
       const mr = await apiMr()
-      await app.deps.db.update(mergeRequests).set({ pipeline: 'running' }).where(eq(mergeRequests.id, mr.id))
+      await app.deps.db.update(mergeRequests).set({ ...ci('running') }).where(eq(mergeRequests.id, mr.id))
       expect(await claimRefusal()).toEqual({ reason: 'repos_waiting' })
-      await app.deps.db.update(mergeRequests).set({ pipeline: 'success', hasConflicts: true }).where(eq(mergeRequests.id, mr.id))
+      await app.deps.db.update(mergeRequests).set({ ...ci('success'), hasConflicts: true }).where(eq(mergeRequests.id, mr.id))
       expect((await reposOf(itemId)).waiting?.on).toEqual([expect.objectContaining({ readiness: 'conflict' })])
       await app.deps.db.update(mergeRequests).set({ hasConflicts: false }).where(eq(mergeRequests.id, mr.id))
       r = await reposOf(itemId)
       expect(r.waiting).toBeNull()
       const two = await run(itemId, { repoId: webRepo })
       expect(['accepted', 'already_done']).toContain(two.outcome)
+    })
+
+    it('1.79.2: a backend merge request whose pipeline Yoda never read is not ready; the host\'s head pipeline decides, and the badge shows it', async () => {
+      await planBoth()
+      // Recorded before 1.79.2 (or its pipeline webhook never came): pipeline "none", never read, opened long ago.
+      expect((await run(itemId, { repoId: apiRepo, pipeline: 'none' })).outcome).toBe('repos_pending')
+      const mr = await apiMr()
+      await app.deps.db.update(mergeRequests).set({ createdAt: new Date(Date.now() - 24 * 3600_000), pipelineSha: null, pipelineShaAt: null, pipelineCheckedAt: null }).where(eq(mergeRequests.id, mr.id))
+      let r = await reposOf(itemId)
+      expect(r.repos.map((x) => [x.path, x.readiness])).toEqual([
+        [API, 'pipeline_checking'],
+        [WEB, 'no_mr'],
+      ])
+      expect(r.waiting?.on).toEqual([expect.objectContaining({ path: API, readiness: 'pipeline_checking' })])
+      expect(r.repos[0]!.mrs[0]).toMatchObject({ pipeline: 'none', pipelineKnown: false })
+      expect(await claimRefusal()).toEqual({ reason: 'repos_waiting' })
+      // The backfill at start: every open merge request whose head pipeline is not known is checked with the host.
+      const sent: string[] = []
+      expect(await sweepMrHealth({ db: app.deps.db, jobs: { send: async (_n, d) => void sent.push(d.id) } }, { id: PIPELINE_BACKFILL })).toBe(1)
+      expect(sent).toEqual([mr.id])
+      // GitLab says its head pipeline failed (maven_test): not ready, and the UI keeps waiting.
+      fake.mrHeads.set(`${API_ID}/${mr.mrIid}`, { sha: mr.headSha!, files: ['schema.graphql'] })
+      fake.mrPipelines.set(`${API_ID}/${mr.mrIid}`, { status: 'failed' })
+      await refreshMrHealth(app.deps, { id: mr.id })
+      await drain()
+      const read = await apiMr()
+      expect(read).toMatchObject({ pipeline: 'failed', pipelineSha: mr.headSha })
+      r = await reposOf(itemId)
+      expect(r.repos.map((x) => [x.path, x.readiness])).toEqual([
+        [API, 'pipeline_failed'],
+        [WEB, 'no_mr'],
+      ])
+      expect(r.repos[0]!.mrs[0]).toMatchObject({ pipeline: 'failed', pipelineKnown: true })
+      expect(await claimRefusal()).toEqual({ reason: 'repos_waiting' })
+      // Known now: the backfill leaves it alone.
+      expect(await sweepMrHealth({ db: app.deps.db, jobs: { send: async () => undefined } }, { id: PIPELINE_BACKFILL })).toBe(0)
+      // A push: the head moved, so the failed pipeline of the old head no longer tells anything.
+      await app.deps.db.update(mergeRequests).set({ headSha: 'b'.repeat(40) }).where(eq(mergeRequests.id, mr.id))
+      expect((await reposOf(itemId)).repos[0]!.readiness).toBe('pipeline_checking')
+      await app.deps.db.update(mergeRequests).set({ headSha: mr.headSha }).where(eq(mergeRequests.id, mr.id))
+      // Green on the host: ready, and the UI may start.
+      fake.mrPipelines.set(`${API_ID}/${mr.mrIid}`, { status: 'success' })
+      await refreshMrHealth(app.deps, { id: mr.id })
+      await drain()
+      r = await reposOf(itemId)
+      expect(r.repos[0]!.readiness).toBe('ready')
+      expect(r.waiting).toBeNull()
     })
 
     it('a PM lets the work go on with a reason; others may not; taking it back makes it wait again', async () => {
@@ -818,7 +869,7 @@ describe('an item across repositories without phases', { timeout: 60_000 }, () =
       // A second open merge request of the same repository (as a later phase would have), green.
       const [second] = await app.deps.db
         .insert(mergeRequests)
-        .values({ ...first, mrIid: first.mrIid + 100, url: `${first.url}-2`, sourceBranch: `${first.sourceBranch}-2`, pipeline: 'success', headSha: 'second-head' } as never)
+        .values({ ...first, mrIid: first.mrIid + 100, url: `${first.url}-2`, sourceBranch: `${first.sourceBranch}-2`, pipeline: 'success', headSha: 'second-head', pipelineSha: 'second-head' } as never)
         .returning()
       // Security review M1 (1.79.1): a merge request that opened after the PM looked is not approved with the old view.
       const late = await call(pm, 'POST', `/work-items/${itemId}/repos/${apiRepo}/proceed`, { reason: 'Known flaky job on the first phase', mrId: before.mrId, headSha: before.headSha, open: before.open })

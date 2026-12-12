@@ -555,11 +555,14 @@ async function onPipeline(ctx: WorkCtx, hook: z.infer<typeof PipelineHook>, scop
     if (!which) continue
     const mrs = await ctx.tx
       .update(mergeRequests)
-      .set({ pipeline: status, updatedAt: sql`now()` })
+      .set({ pipeline: status, ...pipelineRead(sha), updatedAt: sql`now()` })
       .where(and(eq(mergeRequests.repoId, repo.id), which))
       .returning()
     for (const mr of mrs) {
       matched = true
+      // 1.79.2: a pipeline of another commit than the head Yoda knows (an older push finishing late, or the push's own
+      // webhook not here yet) does not tell the head's state: the host is asked (repo-order.ts trusts the head's only).
+      if (mr.state === 'opened' && (!sha || !mr.headSha || mr.headSha.toLowerCase() !== sha.toLowerCase())) queueHealth(ctx, [mr.id])
       await pipelineResult(ctx, repo, mr, status, pipelineId)
     }
   }
@@ -679,4 +682,16 @@ export async function recordIssueNote(ctx: WorkCtx, scope: RepoScope, botUserId:
     })
   }
   return OK
+}
+
+/**
+ * 1.79.2: the columns recording that a pipeline state was read for commit `sha` now (`pipelineShaAt` keeps the first
+ * read of that commit; the grace period for "no pipeline" counts from it). A state without its commit is not trusted.
+ */
+export function pipelineRead(sha: string | null) {
+  return {
+    pipelineSha: sha,
+    pipelineShaAt: sha ? sql`case when ${mergeRequests.pipelineSha} = ${sha} then coalesce(${mergeRequests.pipelineShaAt}, now()) else now() end` : null,
+    pipelineCheckedAt: sql`now()`,
+  }
 }

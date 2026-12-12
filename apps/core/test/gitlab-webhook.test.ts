@@ -56,10 +56,10 @@ const mr = (o: { project?: number; iid?: number; state?: string; description?: s
   },
 })
 
-const pipeline = (o: { id: number; status: string; mrIid?: number | null; ref?: string }) => ({
+const pipeline = (o: { id: number; status: string; mrIid?: number | null; ref?: string; sha?: string }) => ({
   object_kind: 'pipeline',
   project: { id: 11 },
-  object_attributes: { id: o.id, status: o.status, ref: o.ref ?? 'fix-lab' },
+  object_attributes: { id: o.id, status: o.status, ref: o.ref ?? 'fix-lab', ...(o.sha ? { sha: o.sha } : {}) },
   merge_request: o.mrIid === null ? null : { iid: o.mrIid ?? 5 },
 })
 
@@ -284,6 +284,30 @@ describe('gitlab webhook', () => {
       await hook(pipeline({ id: 302, status: 'failed', mrIid: null }))
       const after = await app.deps.db.select().from(notifications).where(eq(notifications.personId, dev.id))
       expect(after.filter((n) => n.dedupeKey?.startsWith('pipeline:'))).toHaveLength(2)
+    })
+
+    it('1.79.2: records the commit a pipeline state is for; a state for another commit than the head asks the host', async () => {
+      await itemInDev()
+      await hook(mr({ description: 'Closes #12' }))
+      const head = 'a'.repeat(40)
+      await app.deps.db.update(mergeRequests).set({ headSha: head })
+      sent.length = 0
+      await hook(pipeline({ id: 311, status: 'failed', sha: head }))
+      let [row] = await mrRows()
+      expect(row).toMatchObject({ pipeline: 'failed', pipelineSha: head })
+      expect(row!.pipelineCheckedAt).not.toBeNull()
+      const firstAt = row!.pipelineShaAt
+      expect(firstAt).not.toBeNull()
+      expect(sent.filter((j) => j.name === 'code-mr-health')).toHaveLength(0)
+      // The same commit again keeps when its state was first read (the "no pipeline" grace counts from it).
+      await hook(pipeline({ id: 312, status: 'running', sha: head }))
+      ;[row] = await mrRows()
+      expect(row!.pipelineShaAt?.getTime()).toBe(firstAt!.getTime())
+      // An older push's pipeline finishing late: recorded for its commit, and the host is asked about the head.
+      await hook(pipeline({ id: 313, status: 'success', sha: 'c'.repeat(40) }))
+      ;[row] = await mrRows()
+      expect(row).toMatchObject({ pipeline: 'success', pipelineSha: 'c'.repeat(40) })
+      expect(sent.filter((j) => j.name === 'code-mr-health').map((j) => j.id)).toEqual([row!.id])
     })
 
     it('records review comments on the item\'s merge request with file and line (D10); never system or bot notes; a failure queues one auto-fix', async () => {

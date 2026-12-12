@@ -44,6 +44,11 @@ export class FakeGitLab {
   readonly commits = new Map<string, Set<string>>()
   /** An MR's head and changed files (`GET …/merge_requests/:iid`, `…/diffs`), by `<projectId>/<iid>`. */
   readonly mrHeads = new Map<string, { sha: string; files: string[] }>()
+  /**
+   * 1.79.2: an MR's head pipeline (`head_pipeline` of `GET …/merge_requests/:iid`), by `<projectId>/<iid>`: null when it
+   * has none. Unset: the answer leaves `head_pipeline` out (as before).
+   */
+  readonly mrPipelines = new Map<string, { status: string } | null>()
   /** The head a new merge request reports for its source branch (a hash of the branch when unset). */
   readonly branchShas = new Map<string, string>()
   /** `GET …/repository/compare` answers with these diffs when set (404 otherwise, as before). */
@@ -208,10 +213,10 @@ export class FakeGitLab {
       if (!head) {
         // A merge request opened through the fake (no head set by a test): read back as GitLab answers it.
         const mr = this.mergeRequests.get(project.id)?.find((m) => String(m.iid) === parts[3])
-        if (mr && parts.length === 4 && method === 'GET') return send(200, { ...mr, diff_refs: { head_sha: mr.sha } })
+        if (mr && parts.length === 4 && method === 'GET') return send(200, { ...mr, diff_refs: { head_sha: mr.sha }, ...(this.mrPipelines.has(k) ? { head_pipeline: this.mrPipelines.get(k) } : {}) })
         return send(404, { message: '404 Not found' })
       }
-      if (parts.length === 4 && method === 'GET') return send(200, { iid: Number(parts[3]), sha: head.sha, diff_refs: { head_sha: head.sha } })
+      if (parts.length === 4 && method === 'GET') return send(200, { iid: Number(parts[3]), sha: head.sha, diff_refs: { head_sha: head.sha }, ...(this.mrPipelines.has(k) ? { head_pipeline: this.mrPipelines.get(k) } : {}) })
       if (parts.length === 5 && parts[4] === 'diffs' && method === 'GET') {
         const page = Number(new URL(rawUrl, 'http://x').searchParams.get('page') ?? 1)
         const all = head.files.map((f) => ({ old_path: f, new_path: f }))
