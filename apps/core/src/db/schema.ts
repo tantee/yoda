@@ -1581,6 +1581,11 @@ export const workItemRepos = pgTable(
      */
     proceedMrId: uuid('proceed_mr_id'),
     proceedHeadSha: text('proceed_head_sha'),
+    /**
+     * 1.79.1: every open merge request of the repository (on the item and its phases) and its head commit when the
+     * "go on" was given. It holds while that set is the same: a push to any of them, or a new one, needs a new decision.
+     */
+    proceedHeads: jsonb('proceed_heads').$type<Record<string, string | null>>(),
   },
   (t) => [
     primaryKey({ columns: [t.workItemId, t.repoId] }),

@@ -1,0 +1,1 @@
+ALTER TABLE "work_item_repos" ADD COLUMN "proceed_heads" jsonb;

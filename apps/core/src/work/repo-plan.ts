@@ -67,6 +67,7 @@ export type RepoLinkRow = {
   proceedReason: string | null
   proceedMrId: string | null
   proceedHeadSha: string | null
+  proceedHeads: Record<string, string | null> | null
 }
 
 /** The item's linked repositories in the order of work: by plan order (unordered last), then path. */
@@ -89,6 +90,7 @@ export async function itemRepoLinks(db: Conn, workItemId: string): Promise<RepoL
       proceedReason: workItemRepos.proceedReason,
     proceedMrId: workItemRepos.proceedMrId,
     proceedHeadSha: workItemRepos.proceedHeadSha,
+    proceedHeads: workItemRepos.proceedHeads,
     })
     .from(workItemRepos)
     .innerJoin(projectRepos, eq(projectRepos.id, workItemRepos.repoId))
@@ -431,7 +433,7 @@ export async function putRepoScope(ctx: WorkCtx, me: Me, itemId: string, repoId:
   if (dependencyCycle(await itemRepoLinks(ctx.tx, item.id))) throw new HttpError(400, { error: 'invalid_state', reason: 'after_cycle' })
   // Out of the plan: nothing waits for it, so a PM's "go on" for it ends too.
   if (!nowPlanned && link.proceedAt) {
-    await ctx.tx.update(workItemRepos).set({ proceedAt: null, proceedBy: null, proceedReason: null, proceedMrId: null, proceedHeadSha: null }).where(and(eq(workItemRepos.workItemId, item.id), eq(workItemRepos.repoId, repoId)))
+    await ctx.tx.update(workItemRepos).set({ proceedAt: null, proceedBy: null, proceedReason: null, proceedMrId: null, proceedHeadSha: null, proceedHeads: null }).where(and(eq(workItemRepos.workItemId, item.id), eq(workItemRepos.repoId, repoId)))
   }
   // A person decided: runners no longer wait for the AI's word on the repositories.
   if (item.reposDecidingAt) await ctx.tx.update(workItems).set({ reposDecidingAt: null }).where(eq(workItems.id, item.id))
@@ -513,7 +515,7 @@ export async function getItemRepos(db: Db, me: Me, itemId: string): Promise<Work
             at: l.proceedAt.toISOString(),
             reason: l.proceedReason ?? '',
             // The merge request changed since (a new push, another merge request): it no longer holds.
-            expired: !proceedHolds(l, readiness.get(l.repoId)),
+            expired: !proceedHolds(l, readiness.get(l.repoId)?.open ?? []),
           }
         : null,
       phases: live

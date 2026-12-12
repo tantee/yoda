@@ -4,7 +4,7 @@ import { ARTIFACT_MAX_BYTES, ARTIFACT_MAX_FILES, artifactFormatOf, artifactMaxFi
 import { withMcpConfigFile, type RunnerConfig } from './config.js'
 import { McpToolError, type CoreClient, type RunCode } from './core.js'
 import type { Executor, ExecutorInput, ExecutorResult } from './executors/index.js'
-import { changedFiles, commitLeftovers, EnvironmentError, extractAtRef, fileAtRef, remoteHead, filesAtRef, treeAtRef, filesWithMarkers, finishMerge, hasNewCommits, headCommit, prepareReadOnly, prepareWorkspace, startMerge, type MergeStart, pushBranch, refreshKeptWorkspace, RemoteMoved, releaseWorktree, resolutionDelta, reuseWorkspace, scrub, type Workspace } from './git.js'
+import { changedFiles, commitLeftovers, EnvironmentError, extractAtRef, fileAtRef, defaultBranchCommit, filesAtRef, treeAtRef, filesWithMarkers, finishMerge, hasNewCommits, headCommit, prepareReadOnly, prepareWorkspace, startMerge, type MergeStart, pushBranch, refreshKeptWorkspace, RemoteMoved, releaseWorktree, resolutionDelta, reuseWorkspace, scrub, type Workspace } from './git.js'
 import { dropKept, keepSession, markIdle, takeKept } from './kept.js'
 import { backoffMs, isTransient, retryTransient, sleepFor, type Sleep } from './net.js'
 import { loadRunState, removeRunState, saveRunState } from './runstate.js'
@@ -861,7 +861,14 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
     /** 1.70.0: the repository has build commands the agent was not allowed (codeBuildTools, the admin's sandbox rule). */
     let buildHeld: BuildHeld = null
     if (code && repo && workspace) {
-      dev = await loadDevProfile(workspace, `origin/${repo.defaultBranch}`, repo.devProfile)
+      // 1.79.1: the default branch at the commit the remote reports, once, for the dev profile, the codegen and build
+      // rules, the checks and the dependency fetch (the clone's `origin/<default>` only when the remote cannot be asked).
+      const branchName = repo.defaultBranch
+      const defaultAt = branchName
+        ? await withRepoLock(lockKey, () => defaultBranchCommit(workspace!, branchName))
+        : { ref: `origin/${branchName}`, verified: false as const, why: 'the repository has no default branch' }
+      if (!defaultAt.verified) log(`run ${runId}: reading the default branch at the clone's ${defaultAt.ref}: ${defaultAt.why}`)
+      dev = await loadDevProfile(workspace, defaultAt.ref, repo.devProfile)
       if (dev.problem) log(`run ${runId}: dev profile ignored: ${dev.problem}`)
       // D13: screenshots only on a loopback or the project's preview address, never production: another url is dropped.
       const url = dev.profile?.url
@@ -889,7 +896,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
         }
       }
       // From the default branch, as the dev profile (security review L3): not the run's (imported or AI) branch.
-      const atDefault = `origin/${repo.defaultBranch}`
+      const atDefault = defaultAt.ref
       const at = workspace
       codegen = await detectCodegen({ list: () => filesAtRef(at, atDefault, ''), read: (path) => fileAtRef(at, atDefault, path) }, dev.profile ?? repo.devProfile ?? null).catch(() => null)
       if (codegen && codegen.source !== 'profile' && upstream.length) {
@@ -920,13 +927,12 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
           const fetchDir = join(cfg.workRoot, runId, 'check-fetch')
           // Its own home, never mounted where the agent's code runs (security re-review B1).
           const fetchHome = join(cfg.workRoot, runId, 'fetch-home')
-          // The default branch as the remote has it now (security re-review L2: the clone's `origin/<default>` is a
-          // local ref an earlier run could have moved); its build files are read at that commit only.
-          const sha = !repo.defaultBranch ? null : await remoteHead(workspace, repo.defaultBranch).catch((err: unknown) => {
-            log(`run ${runId}: could not read the default branch's head for the dependency fetch: ${shortError(err)}`)
-            return null
-          })
+          // The default branch as the remote has it now (security re-review L2), its build files read at that commit
+          // only; no fetch (the networked step) from a commit the remote did not confirm.
+          const sha = defaultAt.verified ? defaultAt.ref : null
           const paths = sha ? fetchPaths(await treeAtRef(at, sha)) : []
+          if (!sha) log(`run ${runId}: no dependency fetch: the default branch's commit could not be confirmed with the remote`)
+          else if (!paths.length) log(`run ${runId}: no dependency fetch: no build files of ${found.toolchain ?? 'this build'} at ${sha.slice(0, 12)}`)
           if (sha && paths.length) {
             fetch = await extractAtRef(at, sha, paths, fetchDir).then(
               async () => {
@@ -984,6 +990,12 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
       code && (upstream.length || upstreamMissing.length || (codegen && pack.code.repos.length > 1)) ? { upstream, missing: upstreamMissing, codegen } : undefined,
       code && repo ? { issueRef: issueRefOf(repo), checks: checkTool ? { names: checkTool.names, where: checkTool.where } : null } : undefined,
     )
+
+    // Again just before the agent: the setup above (the remote's default branch, the checks) takes time a stop can arrive in.
+    if (deps.signal?.aborted) {
+      await release(false, 'runner_stopped')
+      return stopped()
+    }
 
     const agentInput = {
       dir,

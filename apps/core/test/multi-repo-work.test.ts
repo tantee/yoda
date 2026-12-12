@@ -806,6 +806,27 @@ describe('an item across repositories without phases', { timeout: 60_000 }, () =
       expect(await claimRefusal()).toMatchObject({ claimed: expect.any(String) })
     })
 
+    it('1.79.1: a repository with two open merge requests (one per phase): a "go on" for either one shown is taken, and holds for both', async () => {
+      await planBoth()
+      await run(itemId, { repoId: apiRepo, pipeline: 'failed' })
+      const { id: _first, createdAt: _c, ...first } = await apiMr()
+      // A second open merge request of the same repository (as a later phase would have), green.
+      const [second] = await app.deps.db
+        .insert(mergeRequests)
+        .values({ ...first, mrIid: first.mrIid + 100, url: `${first.url}-2`, sourceBranch: `${first.sourceBranch}-2`, pipeline: 'success', headSha: 'second-head' } as never)
+        .returning()
+      // The panel named the red one; the PM may also act on the green one it showed (a phase's entry).
+      const res = await call(pm, 'POST', `/work-items/${itemId}/repos/${apiRepo}/proceed`, { reason: 'Known flaky job on the first phase', mrId: second!.id, headSha: 'second-head' })
+      expect(res.statusCode).toBe(200)
+      expect((res.json() as WorkItemReposView).waiting).toBeNull()
+      // A push to either merge request needs a new decision.
+      await app.deps.db.update(mergeRequests).set({ headSha: 'pushed' }).where(eq(mergeRequests.id, _first))
+      expect((await reposOf(itemId)).waiting?.on.map((o) => o.path)).toEqual([API])
+      expect((await reposOf(itemId)).repos.find((x) => x.path === API)!.proceeded).toMatchObject({ expired: true })
+      // Another head than the one shown: refused.
+      expect((await call(pm, 'POST', `/work-items/${itemId}/repos/${apiRepo}/proceed`, { reason: 'again', mrId: second!.id, headSha: 'old' })).statusCode).toBe(409)
+    })
+
     it('only a person makes a repository parallel; the AI cannot empty the order, and no order may wait in a circle', async () => {
       // The AI says the UI may run in parallel: ignored (issue text could talk the order away), the default stands.
       await planRepos([

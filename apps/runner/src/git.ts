@@ -791,6 +791,33 @@ export async function remoteHead(ws: Pick<Workspace, 'clone' | 'remoteUrl'>, bra
   return line ? line.split('\t')[0]!.trim() : null
 }
 
+/**
+ * 1.79.1: the default branch's commit as the remote has it now, present in the clone (fetched when it is not), for
+ * everything a run reads from the default branch: the dev profile, the checks and the dependency fetch. The clone's
+ * `origin/<default>` is a local ref an earlier run could have moved (security re-review L2). `verified: false` (the
+ * remote could not be asked, or its commit could not be fetched) falls back to that ref with the reason; callers that
+ * use the network (the dependency fetch) need a verified commit.
+ */
+export async function defaultBranchCommit(
+  ws: Workspace,
+  branch: string,
+): Promise<{ ref: string; verified: true } | { ref: string; verified: false; why: string }> {
+  const fallback = `origin/${branch}`
+  let sha: string | null
+  try {
+    sha = await remoteHead(ws, branch)
+  } catch (err) {
+    return { ref: fallback, verified: false, why: `could not ask the remote for ${branch}: ${err instanceof Error ? err.message : String(err)}` }
+  }
+  if (!sha || !/^[0-9a-f]{40,64}$/.test(sha)) return { ref: fallback, verified: false, why: `the remote has no branch ${branch}` }
+  const present = () => git(ws.clone, ['cat-file', '-e', `${sha}^{commit}`]).then(() => true, () => false)
+  if (!(await present())) {
+    await fetchOrigin(ws.clone, ws.remoteUrl).catch(() => undefined)
+    if (!(await present())) return { ref: fallback, verified: false, why: `the remote's ${branch} (${sha.slice(0, 12)}) is not in the clone and could not be fetched` }
+  }
+  return { ref: sha, verified: true }
+}
+
 /* ------------------------------------------------ conflict resolution (phase D, runner 1.46) */
 
 export type MergeStart = { itemSha: string; targetSha: string | null; conflicted: string[] }

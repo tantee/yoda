@@ -197,11 +197,31 @@ describe('yoda-check', () => {
     expect(alive(third)).toBe(true)
     // Security re-review L1: a line the tool did not write (another process's pid) is not killed by the cleanup.
     const other = spawn('sleep', ['30'], { detached: true, stdio: 'ignore' })
-    writeFileSync(`${log}.pids`, `${other.pid}\tMon Jan  1 00:00:00 2001\n${other.pid}\n`, { flag: 'a' })
+    // 1.79.1: lines with a start time before the tool was installed, in the future, or none (the old format).
+    writeFileSync(`${log}.pids`, `${other.pid}\t1\n${other.pid}\t${Date.now() + 60_000}\n${other.pid}\tMon Jan  1 00:00:00 2001\n${other.pid}\n`, { flag: 'a' })
     await tool.cleanup()
     expect(await until(() => !alive(third))).toBe(true)
     expect(alive(other.pid!)).toBe(true)
     process.kill(-other.pid!, 'SIGKILL')
+  }, 20_000)
+
+  it('1.79.1: a step whose leader ends at once still has what it left in the background swept by the cleanup', async () => {
+    const dir = temp()
+    const log = join(dir, 'agent-checks.log')
+    const cmd = `(sleep 30 & echo $! > "${dir}/child.pid"); sleep 1`
+    const baked = bakeChecks({ commands: { test: cmd }, plan: { mode: 'host' }, sandbox, image: 'x', dir, gitDirs: [], home: dir, runKey: 'k', env: { PATH: process.env.PATH } })
+    const tool = (await installCheckTool(baked, { log, timeoutMs: 10_000, where: 'host' }))!
+    // The tool killed (SIGKILL) while the step runs; then the step's leader ends, its background process keeps the group.
+    const k = spawn(join(tool.bin, 'yoda-check'), ['test'], { cwd: dir, stdio: 'ignore' })
+    expect(await until(() => existsSync(join(dir, 'child.pid')) && readFileSync(join(dir, 'child.pid'), 'utf8').trim() !== '')).toBe(true)
+    k.kill('SIGKILL')
+    const left = Number(readFileSync(join(dir, 'child.pid'), 'utf8'))
+    const [pid, at] = readFileSync(`${log}.pids`, 'utf8').trim().split('\t')
+    expect(Number(at)).toBeGreaterThan(0)
+    expect(await until(() => !alive(Number(pid)))).toBe(true)
+    expect(alive(left)).toBe(true)
+    await tool.cleanup()
+    expect(await until(() => !alive(left))).toBe(true)
   }, 20_000)
 
   it('a container step that fails or times out is removed; the run\'s cleanup removes every container of the run', async () => {

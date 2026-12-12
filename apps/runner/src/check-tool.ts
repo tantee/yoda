@@ -232,6 +232,7 @@ function runStep(step, env) {
     let settled = false
     let timedOut = false
     let child
+    let spawnedAt = 0
     const done = (code) => {
       if (settled) return
       settled = true
@@ -249,6 +250,7 @@ function runStep(step, env) {
       done(124)
     }, TIMEOUT_MS)
     try {
+      spawnedAt = Date.now()
       child = spawn(argv[0], argv.slice(1), { stdio: 'inherit', env, detached: group })
     } catch (e) {
       process.stderr.write('yoda-check: could not start: ' + e.message + '\n')
@@ -256,9 +258,9 @@ function runStep(step, env) {
     }
     current = { child, container, group, env, engine: argv[0] }
     if (!container && child.pid) {
-      // With its start time: the cleanup kills a group only while that same process still leads it.
-      const started = spawnSync('ps', ['-o', 'lstart=', '-p', String(child.pid)], { encoding: 'utf8' }).stdout?.trim() ?? ''
-      try { appendFileSync(LOG + '.pids', child.pid + '\t' + started + '\n') } catch {}
+      // The group and when the tool started it (1.79.1: the time at spawn, not asked of ps afterwards, which a step that
+      // ends at once would not answer): the cleanup kills a group only when all of it started after that.
+      try { appendFileSync(LOG + '.pids', child.pid + '\t' + spawnedAt + '\n') } catch {}
     }
     child.on('error', (e) => {
       process.stderr.write('yoda-check: could not start: ' + e.message + '\n')
@@ -323,23 +325,39 @@ function quiet(argv: string[], env: NodeJS.ProcessEnv, timeoutMs = 30_000): Prom
  * Ends what the agent's checks of a run left (security review M1): its containers (by the run's name prefix) and the
  * process groups the tool noted on this machine.
  */
-export async function stopAgentChecks(o: { engine: string | null; runKey: string; log: string; env?: NodeJS.ProcessEnv }): Promise<void> {
+export async function stopAgentChecks(o: { engine: string | null; runKey: string; log: string; env?: NodeJS.ProcessEnv; since?: number }): Promise<void> {
   const pids = await readFile(`${o.log}.pids`, 'utf8').catch(() => '')
-  for (const line of pids.split('\n')) {
-    const [pidText, started] = line.split('\t')
-    const pid = Number(pidText)
-    if (!Number.isInteger(pid) || pid <= 1 || !started) continue
-    // Security re-review L1: the file is not trusted. Only a process that still leads its own group and started when
-    // the tool noted it (not a reused pid, not a line someone wrote) has its group killed.
-    const now = (await quiet(['ps', '-o', 'pgid=', '-o', 'lstart=', '-p', String(pid)], process.env)).trim()
-    const m = /^(\d+)\s+(.+)$/.exec(now)
-    if (!m || Number(m[1]) !== pid || m[2]!.trim() !== started.trim()) continue
+  const noted = pids
+    .split('\n')
+    .map((line) => line.split('\t'))
+    .map(([pid, at]) => ({ pid: Number(pid), at: Number(at) }))
+    // A time noted while this run's tool could have run: from its install (`since`) to now.
+    .filter((n) => Number.isInteger(n.pid) && n.pid > 1 && Number.isFinite(n.at) && n.at >= (o.since ?? 1) && n.at <= Date.now())
+  if (!noted.length) return void (o.engine ? await removeContainers(o) : undefined)
+  // Every process with its group and start time (`ps` in the C locale: one date format).
+  const table = (await quiet(['ps', '-A', '-o', 'pid=', '-o', 'pgid=', '-o', 'lstart='], { ...process.env, LC_ALL: 'C', LANG: 'C' }))
+    .split('\n')
+    .map((l) => /^\s*(\d+)\s+(\d+)\s+(.+)$/.exec(l))
+    .filter((m): m is RegExpExecArray => !!m)
+    .map((m) => ({ pid: Number(m[1]), pgid: Number(m[2]), started: Date.parse(m[3]!.trim()) }))
+  for (const n of noted) {
+    // Security re-review L1: the file is not trusted. A group is killed only when it still has processes and every one
+    // of them started after the tool spawned its leader (a whole second of slack: `ps` shows whole seconds), so not a
+    // reused group id nor a group a written line names. 1.79.1: the leader may have ended already (its children keep
+    // the group), which is the case this sweep is for.
+    const members = table.filter((p) => p.pgid === n.pid)
+    if (!members.length || members.some((p) => !Number.isFinite(p.started) || p.started < n.at - 1000)) continue
     try {
-      process.kill(-pid, 'SIGKILL')
+      process.kill(-n.pid, 'SIGKILL')
     } catch {
       /* already gone */
     }
   }
+  if (o.engine) await removeContainers(o)
+}
+
+/** The containers of a run's agent checks still there, removed. */
+async function removeContainers(o: { engine: string | null; runKey: string; env?: NodeJS.ProcessEnv }): Promise<void> {
   if (!o.engine) return
   const env = o.env ?? process.env
   const ids = (await quiet([o.engine, 'ps', '-aq', '--filter', `name=${containerPrefix(o.runKey)}`], env)).split('\n').filter(Boolean)
@@ -356,6 +374,7 @@ export async function installCheckTool(
   o: { log: string; timeoutMs: number; where: 'container' | 'host'; engine?: string | null; runKey?: string },
 ): Promise<CheckTool | null> {
   if (!baked.length) return null
+  const installedAt = Date.now()
   const bin = await mkdtemp(join(tmpdir(), 'yoda-runner-check-'))
   const tool = join(bin, 'yoda-check.mjs')
   await writeFile(join(bin, 'yoda-check.json'), JSON.stringify({ checks: baked, log: o.log, timeoutMs: o.timeoutMs }), { mode: 0o400 })
@@ -368,7 +387,7 @@ export async function installCheckTool(
     where: o.where,
     log: o.log,
     cleanup: async () => {
-      await stopAgentChecks({ engine: o.where === 'container' && o.runKey ? (o.engine ?? null) : null, runKey: o.runKey ?? '', log: o.log, env: baked[0]?.env }).catch(() => undefined)
+      await stopAgentChecks({ engine: o.where === 'container' && o.runKey ? (o.engine ?? null) : null, runKey: o.runKey ?? '', log: o.log, env: baked[0]?.env, since: installedAt }).catch(() => undefined)
       await rm(bin, { recursive: true, force: true })
     },
   }
