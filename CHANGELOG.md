@@ -4,6 +4,38 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.79.1 — 2026-12-12
+
+**The 1.79.0 review lows.** Fixes from the final review of 1.79.0 and the security review of this release. One
+migration (`0092_proceed_heads`: one nullable column on `work_item_repos`). Upgrade core, the portal and the runners
+together: a "go on" from an older portal is refused (400) until the portal is upgraded.
+
+- **A "go on" for a repository with more than one open merge request.** On a phased item, a repository can have an
+  open merge request on the item and another on a phase. **ให้ทำต่อ** (go on) was checked against the worst of them,
+  while the card named the one its phase waits for, so it was refused (409) every time. The card now sends back every
+  open merge request of that repository with the head it showed (`open` on `POST .../proceed`). It is taken only when
+  that is exactly what is open now, each at that head, and it holds while none of them changes. A push to any of them,
+  a new one or a merged one, between the PM looking and clicking or afterwards, needs a new decision
+  (`proceed_heads`).
+- **The default branch, read once at the remote's commit.** A code run read the dev profile, the codegen and build
+  rules and the checks from the clone's `origin/<default>`, a local ref an earlier run could have moved; only the
+  dependency fetch used the commit the remote reports. The runner now asks the remote once (`git ls-remote`) and
+  reads all of them at that commit, fetching it when the clone does not have it. When the remote cannot be asked, or
+  the commit cannot be fetched, nothing is taken from the default branch for that run: the dev profile comes from the
+  project's settings only (also for the runner's checks after the run), the agent gets no build commands, no codegen
+  and no `yoda-check`, and the runner logs why (credentials and the runner token taken out).
+- **The checks' cleanup finds only what the tool started.** Each `yoda-check` step now runs under a keeper, the leader
+  of the step's process group, whose command line carries a marker the runner made for the run. The keeper stays while
+  anything of its group still runs, so the run's cleanup finds and ends what a killed tool left, also after the step
+  itself ended. The cleanup no longer reads a list of process groups from the run folder, where the agent could write
+  any process's id: only a group led by a keeper with this run's marker is ended, never another run's or the
+  operator's processes. The keeper is not executable and `yoda-check` still takes a check name only. A limit on a
+  runner whose checks run on its machine (`verifySandbox: "none"`): the agent's code runs as the runner's user, so it
+  can leave the group (`setsid`) or kill its keeper and escape the sweep; only the container mode (the default)
+  contains it.
+- **A stop just before the agent starts.** A runner stopping during a code run's setup (the remote's default branch,
+  the checks) now gives the run back (`runner_stopped`) before it starts the agent, not after.
+
 ## 1.79.0 — 2026-12-12
 
 **Repository order and the merge request watch.** Work across repositories now keeps its order for real: a later

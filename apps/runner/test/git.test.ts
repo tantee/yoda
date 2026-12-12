@@ -7,6 +7,7 @@ import { RunnerConfig } from '../src/config.js'
 import type { RunCode } from '../src/core.js'
 import {
   commitLeftovers,
+  defaultBranchCommit,
   credentialedGitEnv,
   filesWithMarkers,
   finishMerge,
@@ -659,5 +660,28 @@ describe('repoSlug', () => {
     expect(repoSlug('OUT')).toBe('OUT-repo')
     expect(repoSlug('scratch')).toBe('scratch-repo')
     expect(repoSlug('team/in')).toBe('team-in')
+  })
+})
+
+describe('the default branch a run reads (1.79.1)', () => {
+  it('is the commit the remote reports, fetched when the clone lacks it; a moved origin/main in the clone is not used', async () => {
+    const ws = await prepareWorkspace(cfgWith({ 'group/demo': { clonePath: clone } }), repo(), 'yoda/abcd1234-default', { runId: '00000000-0000-4000-8000-000000000079' })
+    // An earlier run moves the clone's origin/main to a commit of its own.
+    const planted = git(ws.dir, 'rev-parse', 'HEAD')
+    commitFile(ws.dir, 'planted.txt')
+    git(clone, 'update-ref', 'refs/remotes/origin/main', git(ws.dir, 'rev-parse', 'HEAD'))
+    // The remote moves on, and the clone has not fetched it.
+    const other = join(tmp.dir, 'other-default')
+    git(tmp.dir, 'clone', '-q', origin, other)
+    commitFile(other, 'remote-later.txt')
+    git(other, 'push', '-q', 'origin', 'main')
+    const remote = git(origin, 'rev-parse', 'main')
+    expect(remote).not.toBe(planted)
+    const at = await defaultBranchCommit(ws, 'main')
+    expect(at).toEqual({ ref: remote, verified: true })
+    expect(git(clone, 'cat-file', '-t', remote)).toBe('commit')
+    // No such branch on the remote: the clone's ref, with the reason.
+    expect(await defaultBranchCommit(ws, 'no-such-branch')).toMatchObject({ ref: 'origin/no-such-branch', verified: false })
+    await ws.cleanup()
   })
 })

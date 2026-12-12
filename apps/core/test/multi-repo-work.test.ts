@@ -779,12 +779,15 @@ describe('an item across repositories without phases', { timeout: 60_000 }, () =
       // What the PM sees: the merge request and head commit the wait is about.
       const seen = (await reposOf(itemId)).waiting!.on[0]!
       expect(seen.mrId).toBe((await apiMr()).id)
-      const saw = { mrId: seen.mrId, headSha: seen.headSha }
+      expect(seen.open).toEqual([{ mrId: seen.mrId, headSha: seen.headSha }])
+      const saw = { mrId: seen.mrId, headSha: seen.headSha, open: seen.open }
       expect((await call(dev, 'POST', `/work-items/${itemId}/repos/${apiRepo}/proceed`, { reason: 'flaky e2e job', ...saw })).statusCode).toBe(403)
       expect((await call(pm, 'POST', `/work-items/${itemId}/repos/${apiRepo}/proceed`, { reason: 'x', ...saw })).statusCode).toBe(400)
+      // 1.79.1: without the open merge requests it showed, the request is not taken.
+      expect((await call(pm, 'POST', `/work-items/${itemId}/repos/${apiRepo}/proceed`, { reason: 'The failing job is a known flaky e2e test', mrId: seen.mrId, headSha: seen.headSha })).statusCode).toBe(400)
       expect((await reposOf(itemId)).canProceed).toBe(true)
       // Security re-review L3: a state the PM did not see (another head) is refused.
-      const stale = await call(pm, 'POST', `/work-items/${itemId}/repos/${apiRepo}/proceed`, { reason: 'The failing job is a known flaky e2e test', mrId: seen.mrId, headSha: 'not-what-is-there' })
+      const stale = await call(pm, 'POST', `/work-items/${itemId}/repos/${apiRepo}/proceed`, { reason: 'The failing job is a known flaky e2e test', mrId: seen.mrId, headSha: 'not-what-is-there', open: [{ mrId: seen.mrId!, headSha: 'not-what-is-there' }] })
       expect(stale.statusCode).toBe(409)
       expect(stale.json()).toMatchObject({ reason: 'repo_changed' })
       const res = await call(pm, 'POST', `/work-items/${itemId}/repos/${apiRepo}/proceed`, { reason: 'The failing job is a known flaky e2e test', ...saw })
@@ -804,6 +807,38 @@ describe('an item across repositories without phases', { timeout: 60_000 }, () =
       await app.deps.db.update(mergeRequests).set({ headSha: mr.headSha }).where(eq(mergeRequests.id, mr.id))
       expect((await reposOf(itemId)).repos.find((x) => x.path === API)!.proceeded).toMatchObject({ expired: false })
       expect(await claimRefusal()).toMatchObject({ claimed: expect.any(String) })
+    })
+
+    it('1.79.1: a repository with two open merge requests (one per phase): a "go on" for either one shown is taken, and holds for both', async () => {
+      await planBoth()
+      await run(itemId, { repoId: apiRepo, pipeline: 'failed' })
+      // What the PM saw before the second merge request opened.
+      const before = (await reposOf(itemId)).waiting!.on[0]!
+      const { id: _first, createdAt: _c, ...first } = await apiMr()
+      // A second open merge request of the same repository (as a later phase would have), green.
+      const [second] = await app.deps.db
+        .insert(mergeRequests)
+        .values({ ...first, mrIid: first.mrIid + 100, url: `${first.url}-2`, sourceBranch: `${first.sourceBranch}-2`, pipeline: 'success', headSha: 'second-head' } as never)
+        .returning()
+      // Security review M1 (1.79.1): a merge request that opened after the PM looked is not approved with the old view.
+      const late = await call(pm, 'POST', `/work-items/${itemId}/repos/${apiRepo}/proceed`, { reason: 'Known flaky job on the first phase', mrId: before.mrId, headSha: before.headSha, open: before.open })
+      expect(late.statusCode).toBe(409)
+      expect(late.json()).toMatchObject({ reason: 'repo_changed' })
+      const shown = (await reposOf(itemId)).waiting!.on[0]!
+      expect(shown.open).toHaveLength(2)
+      // A push to the other merge request after the PM looked: refused too.
+      const pushedOther = shown.open.map((o) => (o.mrId === second!.id ? { ...o, headSha: 'older-second' } : o))
+      expect((await call(pm, 'POST', `/work-items/${itemId}/repos/${apiRepo}/proceed`, { reason: 'Known flaky job on the first phase', mrId: shown.mrId, headSha: shown.headSha, open: pushedOther })).statusCode).toBe(409)
+      // The panel named the red one; the PM may also act on the green one it showed (a phase's entry).
+      const res = await call(pm, 'POST', `/work-items/${itemId}/repos/${apiRepo}/proceed`, { reason: 'Known flaky job on the first phase', mrId: second!.id, headSha: 'second-head', open: shown.open })
+      expect(res.statusCode).toBe(200)
+      expect((res.json() as WorkItemReposView).waiting).toBeNull()
+      // A push to either merge request needs a new decision.
+      await app.deps.db.update(mergeRequests).set({ headSha: 'pushed' }).where(eq(mergeRequests.id, _first))
+      expect((await reposOf(itemId)).waiting?.on.map((o) => o.path)).toEqual([API])
+      expect((await reposOf(itemId)).repos.find((x) => x.path === API)!.proceeded).toMatchObject({ expired: true })
+      // Another head than the one shown: refused.
+      expect((await call(pm, 'POST', `/work-items/${itemId}/repos/${apiRepo}/proceed`, { reason: 'again', mrId: second!.id, headSha: 'old', open: shown.open })).statusCode).toBe(409)
     })
 
     it('only a person makes a repository parallel; the AI cannot empty the order, and no order may wait in a circle', async () => {
