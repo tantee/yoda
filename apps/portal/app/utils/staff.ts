@@ -94,6 +94,24 @@ const HR_REASONS: Record<string, string> = {
   removed: 'staff.portfolio.aiBlock.removed',
   purged: 'staff.portfolio.purged',
   not_visible: 'staff.portfolio.notVisible',
+  // phase 5: assessment, exams, publication, rollover
+  already_submitted: 'staff.err.alreadySubmitted',
+  already_reviewed: 'staff.err.alreadyReviewed',
+  not_awaiting_supervisor: 'staff.err.notAwaitingSupervisor',
+  not_in_committee_review: 'staff.err.notInCommitteeReview',
+  manual_scores_pending: 'staff.err.manualScoresPending',
+  weights_not_100: 'staff.err.weightsNot100',
+  no_pass_rule: 'staff.err.noPassRule',
+  meeting_not_held: 'staff.err.meetingNotHeld',
+  not_publishable: 'staff.err.notPublishable',
+  unpublished_applications: 'staff.err.unpublishedApplications',
+  already_rolled_over: 'staff.err.alreadyRolledOver',
+  exam_closed: 'staff.err.examClosed',
+  scores_missing: 'staff.err.scoresMissing',
+  unknown_track_group: 'staff.err.unknownTrackGroup',
+  not_document_passed: 'staff.err.notDocumentPassed',
+  above_max_score: 'staff.err.aboveMaxScore',
+  not_a_later_cycle: 'staff.err.notALaterCycle',
 }
 const HR_CODES: Record<string, string> = {
   version_conflict: 'staff.err.versionConflict',
@@ -106,6 +124,7 @@ const HR_CODES: Record<string, string> = {
   self_certification: 'staff.err.selfCertification',
   four_eyes: 'staff.err.fourEyes',
   self_link: 'staff.err.selfLink',
+  own_application: 'staff.err.ownApplication',
 }
 
 export function hrErrorKey(e: unknown): string {

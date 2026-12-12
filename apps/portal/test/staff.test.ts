@@ -21,7 +21,9 @@ describe('staff menu and access', () => {
     const keys = (h: HrMe) => navGroupsFor(staff, hrNavOf(h)).find(g => g.key === 'nav.group.staff')!.items.map(i => i.key)
     const phase2 = ['nav.staff.skills', 'nav.staff.catalogue', 'nav.staff.cycles']
     expect(keys(hrMe())).toEqual(['nav.staff.me', 'nav.staff.competency', 'nav.staff.portfolio', ...phase2])
-    expect(keys(hrMe({ isSupervisor: true }))).toEqual(['nav.staff.me', 'nav.staff.competency', 'nav.staff.portfolio', 'nav.staff.team', ...phase2, 'nav.staff.portfolios'])
+    expect(keys(hrMe({ isSupervisor: true }))).toEqual(['nav.staff.me', 'nav.staff.competency', 'nav.staff.portfolio', 'nav.staff.team', ...phase2, 'nav.staff.portfolios', 'nav.staff.reviews', 'nav.staff.reports'])
+    // Phase 5: the committee gets the review queue, the exams and the dashboard; HR readers also get the results.
+    expect(keys(hrMe({ grants: ['committee'], committeeGroups: ['IT'] }))).toEqual(['nav.staff.me', 'nav.staff.competency', 'nav.staff.portfolio', ...phase2, 'nav.staff.reviews', 'nav.staff.exams', 'nav.staff.reports'])
     // Not enrolled: the page shows the notice, and the phase 2 pages stay out of the menu.
     expect(keys(hrMe({ enrolled: false }))).toEqual(['nav.staff.me'])
   })
@@ -47,9 +49,11 @@ describe('staff menu and access', () => {
     expect(forbiddenFor(requester, '/admin/people', viewer)).toBe('staff')
   })
   it('hr_admin is a reader too; hrAdmin only for hr_admin', () => {
-    expect(hrNavOf(hrMe({ grants: ['hr_admin'] }))).toEqual({ isSupervisor: false, reader: true, hrAdmin: true, enrolled: true })
-    expect(hrNavOf(hrMe({ grants: ['hr_viewer'] }))).toEqual({ isSupervisor: false, reader: true, hrAdmin: false, enrolled: true })
-    expect(hrNavOf(hrMe({ grants: ['committee'] }))).toEqual({ isSupervisor: false, reader: false, hrAdmin: false, enrolled: true })
+    expect(hrNavOf(hrMe({ grants: ['hr_admin'] }))).toEqual({ isSupervisor: false, reader: true, hrAdmin: true, enrolled: true, committee: false })
+    expect(hrNavOf(hrMe({ grants: ['hr_viewer'] }))).toEqual({ isSupervisor: false, reader: true, hrAdmin: false, enrolled: true, committee: false })
+    // A committee grant alone (no scoped group) is not a committee seat: hr/me lists the groups.
+    expect(hrNavOf(hrMe({ grants: ['committee'] }))).toEqual({ isSupervisor: false, reader: false, hrAdmin: false, enrolled: true, committee: false })
+    expect(hrNavOf(hrMe({ grants: ['committee'], committeeGroups: ['IT'] }))).toEqual({ isSupervisor: false, reader: false, hrAdmin: false, enrolled: true, committee: true })
   })
 })
 

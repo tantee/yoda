@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { CareerTrackOption, MyPortfolio, Portfolio } from '@yoda/shared'
+import AssessmentCard from '~/components/staff/AssessmentCard.vue'
 import PortfolioView from '~/components/staff/PortfolioView.vue'
 import { levelsUpTo } from '~/utils/planning'
 import { countdownOf } from '~/utils/portfolio'
@@ -114,6 +115,7 @@ async function openPortfolio() {
             </div>
           </v-card-text>
         </v-card>
+        <AssessmentCard v-if="mine.cycleId" :cycle-id="mine.cycleId" :portfolio-id="mine.portfolio?.state === 'open' ? mine.portfolio.id : null" @changed="load" />
         <PortfolioView v-if="mine.portfolio" :portfolio="mine.portfolio" @changed="changed" />
         <div v-if="mine.closed.length" class="text-caption text-medium-emphasis mt-2" data-testid="portfolio-closed">
           {{ t('staff.portfolio.closedList') }}

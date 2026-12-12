@@ -14,6 +14,8 @@ const CODES: Record<string, string> = {
   import_not_found: 'branchImport.notFound',
   view_mismatch: 'errors.viewMismatch',
   result_too_long: 'errors.resultTooLong',
+  // 1.77.0: the file extraction queue is full (503) or the person already has one waiting (429): try again shortly.
+  extraction_busy: 'errors.extractionBusy',
 }
 
 /** Some errors are told apart by their `reason` (a 409 `invalid_state`, a 400 `bad_request`). */

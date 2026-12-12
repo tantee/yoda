@@ -343,7 +343,7 @@ export const MyCompetency = z.object({
 })
 export type MyCompetency = z.infer<typeof MyCompetency>
 
-export const CareerTrackOption = z.object({ id: uuid, code: z.string(), nameTh: z.string(), maxLevel: Level })
+export const CareerTrackOption = z.object({ id: uuid, code: z.string(), nameTh: z.string(), maxLevel: Level, groupCode: z.string().default('') })
 export type CareerTrackOption = z.infer<typeof CareerTrackOption>
 
 // ---- the cut-over import (§10, D19): a generic staff bundle, after the staff CSV and the catalogue ----

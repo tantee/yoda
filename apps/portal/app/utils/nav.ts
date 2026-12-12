@@ -40,12 +40,17 @@ const PLANS = item('staff.plans', '/staff/plans', 'mdi-clipboard-check-multiple-
 /** Phase 4 (1.76.0): my portfolio and evidence; my team's (supervisors) or everyone's (HR readers), read-only. */
 const MY_PORTFOLIO = item('staff.portfolio', '/staff/portfolio', 'mdi-folder-account-outline')
 const PORTFOLIOS = item('staff.portfolios', '/staff/portfolios', 'mdi-folder-multiple-outline')
+/** Phase 5 (1.77.0): review queues, exams (HR admins and the committee), results and reports. */
+const REVIEWS = item('staff.reviews', '/staff/reviews', 'mdi-clipboard-text-search-outline')
+const EXAMS = item('staff.exams', '/staff/exams', 'mdi-clipboard-edit-outline')
+const RESULTS = item('staff.results', '/staff/results', 'mdi-certificate-outline')
+const REPORTS = item('staff.reports', '/staff/reports', 'mdi-chart-bar')
 
 /**
  * What the menu needs from `GET /hr/me`: null while unknown, for requesters, or with the module off (the default).
  * `reader`: holds hr_admin or hr_viewer; `hrAdmin`: holds hr_admin.
  */
-export type HrNav = { isSupervisor: boolean; reader: boolean; hrAdmin: boolean; enrolled: boolean } | null
+export type HrNav = { isSupervisor: boolean; reader: boolean; hrAdmin: boolean; enrolled: boolean; committee?: boolean } | null
 
 export function hrNavOf(hr: HrMe | null | undefined): HrNav {
   if (!hr?.module) return null
@@ -54,6 +59,7 @@ export function hrNavOf(hr: HrMe | null | undefined): HrNav {
     reader: hr.grants.includes('hr_admin') || hr.grants.includes('hr_viewer'),
     hrAdmin: hr.grants.includes('hr_admin'),
     enrolled: hr.enrolled,
+    committee: (hr.committeeGroups ?? []).length > 0,
   }
 }
 
@@ -81,6 +87,10 @@ export function navGroupsFor(me: Me, hr: HrNav = null): NavGroup[] {
     if (hr.enrolled || hr.reader) items.push(SKILLS, CATALOGUE, CYCLES)
     if (hr.reader) items.push(PLANS)
     if (hr.isSupervisor || hr.reader) items.push(PORTFOLIOS)
+    if (hr.isSupervisor || hr.reader || hr.committee) items.push(REVIEWS)
+    if (hr.hrAdmin || hr.committee) items.push(EXAMS)
+    if (hr.reader) items.push(RESULTS)
+    if (hr.isSupervisor || hr.reader || hr.committee) items.push(REPORTS)
     // A Yoda administrator reaches the directory from ระบบ → บุคลากร.
     if (hr.reader && !me.isAdmin) items.push(DIRECTORY)
     groups.push({ key: 'nav.group.staff', items })

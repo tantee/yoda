@@ -60,7 +60,11 @@
       "competency": "My competency",
       "plans": "Team plans",
       "portfolio": "My portfolio",
-      "portfolios": "Team portfolios"
+      "portfolios": "Team portfolios",
+      "reviews": "Reviews",
+      "exams": "Exams",
+      "results": "Results",
+      "reports": "Skill reports"
     }
   },
   "projects": {
@@ -327,7 +331,8 @@
     },
     "adminOnly": "Only an administrator can do this.",
     "botConversationOpen": "You already have an open chat with this bot: archive it first to bring this one back.",
-    "changedMeanwhile": "Someone changed this at the same time. Reload and try again."
+    "changedMeanwhile": "Someone changed this at the same time. Reload and try again.",
+    "extractionBusy": "Busy reading other files: try again in a few seconds."
   },
   "todo": {
     "myTasks": "My tasks",
@@ -1308,7 +1313,9 @@
       "timesheet": "Timesheet reminders",
       "meeting": "Meetings",
       "personal": "Personal entry reminders",
-      "hr_deadline": "Staff and competency deadlines"
+      "hr_deadline": "Staff and competency deadlines",
+      "hr_review": "Assessment reviews",
+      "hr_result": "Assessment results"
     },
     "channels": {
       "email": "Email",
@@ -8821,7 +8828,20 @@
         "evidence_ai": "AI read evidence",
         "evidence_purge": "Evidence removed (retention)",
         "evidence_purge_notice": "Evidence removal announced",
-        "evidence_refused": "Evidence file refused"
+        "evidence_refused": "Evidence file refused",
+        "application_submit": "Submitted an application",
+        "application_withdraw": "Withdrew an application",
+        "application_review": "Reviewed an application",
+        "application_score": "Scored a criterion",
+        "exam_group": "Set up an exam group",
+        "exam_config": "Changed exam rules",
+        "exam_session": "Added an exam session",
+        "exam_assign": "Assigned to an exam",
+        "exam_score": "Entered exam scores",
+        "exam_finalize": "Finalized exam scores",
+        "result_publish": "Published results",
+        "result_correct": "Corrected a result",
+        "rollover": "Rolled over a cycle"
       },
       "subjects": "{n} records"
     },
@@ -8908,11 +8928,29 @@
       "reasonTooShort": "Give a reason of at least 10 characters.",
       "recordedByPerson": "This account recorded or verified a certification on this record: give a reason to link it. That certification then needs another HR admin to verify it again before it counts.",
       "reverifyNotNeeded": "This certification does not need another verification.",
-      "cutoffPassed": "The portfolio cut-off has passed: nothing can be added or changed",
+      "cutoffPassed": "The cut-off has passed: nothing can be submitted, added or changed",
       "portfolioClosed": "This portfolio is closed",
       "notInChecklist": "Not in this portfolio's checklist",
       "notSuggested": "The AI did not suggest this one; link it yourself",
-      "alreadyAdded": "Already in this portfolio"
+      "alreadyAdded": "Already in this portfolio",
+      "ownApplication": "Not on your own application.",
+      "alreadySubmitted": "Already submitted for this cycle.",
+      "alreadyReviewed": "Your supervisor has already decided.",
+      "notAwaitingSupervisor": "It is not waiting for the supervisor.",
+      "notInCommitteeReview": "It is not in the committee's review.",
+      "manualScoresPending": "Score every manual-review criterion first.",
+      "weightsNot100": "Weights must total exactly 100.",
+      "noPassRule": "There is no pass total for this level.",
+      "meetingNotHeld": "Cite a meeting that took place.",
+      "notPublishable": "Not ready to publish.",
+      "unpublishedApplications": "Some applications are not published yet.",
+      "alreadyRolledOver": "This cycle was already rolled over.",
+      "examClosed": "The exam is final.",
+      "scoresMissing": "Score every component first.",
+      "unknownTrackGroup": "No track has this group.",
+      "notDocumentPassed": "Only applications that passed the document review.",
+      "aboveMaxScore": "Above the component's maximum.",
+      "notALaterCycle": "Choose a later cycle."
     },
     "grant": {
       "hr_admin": "Directory admin",
@@ -9065,7 +9103,8 @@
       "bootstrapText": "No directory admin exists yet. As administrator you may name the first one, yourself included (in a small team the administrator may be the directory admin). After that, only directory admins grant roles, and nobody grants a role to themselves. Every grant is recorded and told to the directory admins.",
       "managedByHr": "Directory admins manage HR roles. Ask one of them to grant or revoke a role.",
       "notSelf": "You cannot grant yourself a role; another directory admin can.",
-      "keycloakWarn": "Keycloak lets users edit attributes its user profile does not declare (Unmanaged attributes: Enabled). Set it to Disabled or to administrators only in the realm's User profile settings, so nobody can change their own data."
+      "keycloakWarn": "Keycloak lets users edit attributes its user profile does not declare (Unmanaged attributes: Enabled). Set it to Disabled or to administrators only in the realm's User profile settings, so nobody can change their own data.",
+      "scope": "Track group"
     },
     "tab": {
       "accounts": "Accounts",
@@ -9728,6 +9767,196 @@
       "retentionHint": "Evidence files and text of people who left are removed this many fiscal years after the year they left; links and the access history stay.",
       "notVisible": "You can no longer see this work in Yoda",
       "byAuthor": "by {author}"
+    },
+    "assess": {
+      "reason": "Reason",
+      "correction": "Correction",
+      "system": "The system",
+      "stateLabel": "State",
+      "submitted": "Submitted",
+      "total": "Total {n}",
+      "totalLabel": "Total",
+      "state": {
+        "submitted": "Submitted",
+        "returned": "Returned",
+        "supervisor_approved": "Approved by supervisor",
+        "document_passed": "Documents passed",
+        "document_failed": "Documents not passed",
+        "exam": "In the exam",
+        "published": "Published",
+        "withdrawn": "Withdrawn"
+      },
+      "kind": {
+        "maintain": "Maintain",
+        "upgrade": "Upgrade",
+        "track_change": "Track change",
+        "mandatory": "Mandatory sitting"
+      },
+      "mode": {
+        "computer": "Computer test",
+        "oral": "Oral",
+        "pitching": "Pitching"
+      },
+      "outcome": {
+        "passed": "Passed",
+        "maintained": "Maintained",
+        "failed": "Not passed",
+        "document_failed": "Documents not passed",
+        "absent": "Absent"
+      },
+      "stage": {
+        "submit": "Submission",
+        "supervisor": "Supervisor",
+        "committee": "Committee",
+        "manual_score": "Manual score",
+        "exam": "Exam",
+        "publication": "Publication"
+      },
+      "role": {
+        "self": "self",
+        "supervisor": "supervisor",
+        "committee": "committee",
+        "hr_admin": "HR admin",
+        "system": "system"
+      },
+      "mine": {
+        "title": "My assessment",
+        "mandatory": "Must sit this cycle",
+        "submitBy": "Submit by {date}",
+        "notSubmitted": "Not submitted yet. What is still open after the last day is submitted for you as it stands.",
+        "submittedAt": "Submitted {at}",
+        "autoSubmitted": "submitted at the cut-off",
+        "returned": "Your supervisor returned it: {reason}. Change it and submit again.",
+        "submit": "Submit my portfolio",
+        "submitText": "Your portfolio is frozen as it is now and goes to your supervisor. You can withdraw it until they decide.",
+        "withdraw": "Withdraw",
+        "withdrawText": "Your portfolio opens again; submit it again before the last day.",
+        "exam": "Exam: {group}",
+        "session": "{at} at {place}",
+        "rules": "Components:",
+        "results": "Results",
+        "meeting": "approved at {title} ({at})"
+      },
+      "review": {
+        "hint": "Applications of the cycle: your team, your committee groups, or all of them for HR readers. Committee and HR openings are recorded in the person's access history.",
+        "view": {
+          "supervisor": "My team",
+          "committee": "Committee",
+          "hr": "All"
+        },
+        "empty": "No applications to show.",
+        "snapshot": "Submitted snapshot {hash}",
+        "flags": "Flags",
+        "flagged": "Needs a look",
+        "scorer": "Scorer (rules, not AI)",
+        "scorerHint": "From the rubric of the cycle and the submitted evidence: one document counts once per criterion; every criterion is in the denominator; nothing is rounded across a threshold.",
+        "reaches": "reaches the threshold",
+        "below": "below the threshold",
+        "evidenceN": "{n} pieces",
+        "pendingManual": "waiting for a committee score",
+        "points": "Points",
+        "scorerPass": "The scorer finds every competency at its threshold",
+        "scorerFail": "The scorer finds a competency below its threshold",
+        "supervisorStep": "Your decision as supervisor",
+        "committeeStep": "The committee's document review",
+        "reasonRequired": "Required.",
+        "reasonOnReturn": "Required to return it.",
+        "approve": "Approve",
+        "return": "Return for changes",
+        "docPass": "Documents pass",
+        "docFail": "Documents do not pass",
+        "history": "History"
+      },
+      "exam": {
+        "hint": "Exam groups of the cycle: HR admins set them up; the committee of the group enters scores after the exam. Nobody takes an exam in Yoda.",
+        "trackGroup": "Track group",
+        "mode": "Mode",
+        "title": "Title",
+        "create": "Add group",
+        "empty": "No exam groups yet.",
+        "published": "Published rules, version {v}",
+        "componentLine": "max {max}, weight {weight}%",
+        "minLine": "at least {n}%",
+        "draftOpen": "Draft of the next version",
+        "newVersion": "Prepare a new version",
+        "component": "Component",
+        "maxScore": "Max score",
+        "weight": "Weight %",
+        "minPercent": "Minimum % (optional)",
+        "addComponent": "Add component",
+        "weightTotal": "Weights total {n} (must be 100)",
+        "passRules": "Pass total per target level",
+        "minTotal": "Total",
+        "saveDraft": "Save draft",
+        "publish": "Publish",
+        "noComponents": "Add at least one component.",
+        "badComponent": "Every component needs a name, a maximum and a weight.",
+        "noPassRule": "Set the pass total for at least one level.",
+        "sessions": "Sessions ({n})",
+        "startsAt": "Starts",
+        "endsAt": "Ends",
+        "place": "Place",
+        "addSession": "Add session",
+        "eligible": "Passed the document review, waiting for a group",
+        "assign": "Add to this group",
+        "noCandidates": "No candidates yet.",
+        "draftScore": "Draft",
+        "passes": "passes",
+        "fails": "does not pass",
+        "finalized": "Final",
+        "finalize": "Finalize",
+        "finalizeText": "The scores become final and never change; a later correction is a new publication.",
+        "absent": "Did not sit (absent)"
+      },
+      "results": {
+        "hint": "Publications cite the committee meeting that approved them and never change; a correction is a new publication with a reason. A pass becomes a certification another HR admin verifies.",
+        "ready": "Ready to publish ({n})",
+        "nothingReady": "Nothing to publish.",
+        "meeting": "Approving meeting",
+        "publish": "Publish {n}",
+        "publishHint": "You cannot publish a result about yourself.",
+        "none": "Nothing published in this cycle.",
+        "publishedBy": "Published by {name}, {at}",
+        "correct": "Correct",
+        "correctNamed": "Correct the result of {name}",
+        "correctText": "A new publication with a reason; the outcome is recomputed by the rules.",
+        "documentPassed": "Documents passed"
+      },
+      "rollover": {
+        "title": "Rollover to the next cycle",
+        "preview": "Preview: certifications take effect on {date}",
+        "done": "Rolled over by {name}, {at}",
+        "pending": "{n} applications are not published yet.",
+        "to": "Next cycle",
+        "run": "Run rollover",
+        "outcome": {
+          "certified": "Certified",
+          "carried_forward": "Carried forward",
+          "stepped_down": "Stepped down",
+          "failed_kept": "Not passed, level kept",
+          "not_certified": "Not certified"
+        }
+      },
+      "reports": {
+        "hint": "Skill coverage by track and expected level, and the compensation eligibility list (no amounts).",
+        "dashboard": "Skill dashboard",
+        "scope": {
+          "all": "Everyone",
+          "team": "My team",
+          "committee": "My committee groups"
+        },
+        "small": "Counts below five are hidden",
+        "noCells": "No expectations in this cycle.",
+        "expected": "Expected level",
+        "people": "People",
+        "atExpected": "At the level or above",
+        "eligibility": "Compensation eligibility",
+        "eligibilityHint": "Who qualifies and why. Amounts are decided outside Yoda. Opening it is recorded.",
+        "noEligible": "Nobody yet.",
+        "level": "Level",
+        "why": "Why",
+        "publishedOn": "Published"
+      }
     }
   }
 }

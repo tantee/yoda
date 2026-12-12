@@ -125,6 +125,7 @@ export function staffRoutes(app: FastifyInstance): void {
       grants: [...a.grants],
       isSupervisor: team.length > 0,
       hrAdmins: a.profile ? [] : await hrAdminNames(db()),
+      committeeGroups: [...a.committeeGroups].sort(),
     })
   })
 

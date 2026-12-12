@@ -323,6 +323,8 @@ export const HrMe = z.object({
   isSupervisor: z.boolean(),
   /** The HR admins' names, for the not-enrolled notice. */
   hrAdmins: z.array(z.string()),
+  /** The career-track groups the person sits on the committee for (phase 5). */
+  committeeGroups: z.array(z.string()).optional(),
 })
 export type HrMe = z.infer<typeof HrMe>
 
