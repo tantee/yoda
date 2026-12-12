@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -105,6 +106,52 @@ describe('workTask', () => {
     )
     expect(res.status).toBe('submitted')
     expect(git(origin, 'show', `${BRANCH}:left.txt`)).toBe('x')
+    // 1.79.0: a message made from the change, not "yoda: uncommitted changes from agent run".
+    const msg = git(origin, 'log', '-1', '--format=%B', BRANCH)
+    expect(msg.split('\n')[0]).toBe('docs: add left.txt')
+    expect(msg).toContain('Left a file.')
+    expect(msg).toContain('- A left.txt')
+    expect(msg).not.toContain('uncommitted changes from agent run')
+  })
+
+  it('1.79: on a runner whose checks run in a sandbox, the agent gets yoda-check (not the raw build tools) and is told to commit per change', async () => {
+    const seed = join(tmp.dir, 'seed')
+    writeFileSync(join(seed, 'pom.xml'), '<project/>\n')
+    writeFileSync(join(seed, 'mvnw'), '#!/bin/sh\n')
+    git(seed, 'add', 'pom.xml', 'mvnw')
+    git(seed, 'commit', '-q', '-m', 'maven')
+    git(seed, 'push', '-q', 'origin', 'main')
+    // An admin allows checks without a sandbox (the pack says so), and the owner chose to run them on this machine.
+    fake.code = { ...fake.code, checks: { allowUnsandboxed: true, previewHosts: [] } }
+    let allow: string[] = []
+    let pathDirs: string[] = []
+    let prompt = ''
+    let ran = ''
+    const res = await workTask(
+      {
+        // Checks on this machine (the owner's choice, an admin allows it in the pack): the tool runs them there.
+        cfg: RunnerConfig.parse({ ...cfg(), verifySandbox: 'none', codeBuildTools: 'auto' }),
+        core,
+        executor: fakeExecutor((input) => {
+          allow = input.code?.allow ?? []
+          pathDirs = input.code?.pathDirs ?? []
+          prompt = input.prompt
+          // The tool lists the commands it would run (fixed by the runner, from the default branch's build files).
+          ran = execFileSync(join(pathDirs[0]!, 'yoda-check'), ['list'], { encoding: 'utf8' })
+          return commitFile(input)
+        }),
+      },
+      { taskId: TASK_ID },
+    )
+    expect(res).toMatchObject({ status: 'submitted' })
+    expect(prompt).toContain('Conventional Commits')
+    expect(prompt).toContain('git commit -m "<subject>" -m "<body>"')
+    expect(allow).toContain('Bash(yoda-check:*)')
+    expect(pathDirs).toHaveLength(1)
+    expect(prompt).toContain('yoda-check <install|test>')
+    expect(ran).toContain('test: sh ./mvnw -B -ntp -o test')
+    // The tool is gone with the run.
+    expect(existsSync(pathDirs[0]!)).toBe(false)
   })
 
   it('1.70: a code run may commit, and run the repository\'s build where allowed (a Maven project); what the policy refused and the runner\'s own commit are on the task', async () => {

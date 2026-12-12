@@ -1,3 +1,4 @@
+import { delimiter } from 'node:path'
 import { RunUsage } from '@yoda/shared'
 import { AGENT_ALLOWED_TOOLS, AGENT_DISALLOWED_TOOLS, AGENT_MOCK_RULES, AGENT_OUT_RULES, RUNNER_ONLY_TOOL_RULES, agentFileTools, agentGitDenials, agentInfraChangeTools, agentKnowledgeTools, agentWebTools, agentWriteRules, type RunnerConfig } from '../config.js'
 import { claudeStream, type ClaudeResultEvent } from '../session.js'
@@ -171,6 +172,8 @@ export function claudeExecutor(
       ]
       const stream = claudeStream(input.onSession)
       const env = input.agent || input.code ? agentEnv(opts.env ?? process.env) : childEnv(opts.env ?? process.env)
+      // 1.79.0: the run's sandboxed checks (`yoda-check`) come first on the agent's PATH.
+      if (input.code?.pathDirs?.length) env.PATH = [...input.code.pathDirs, env.PATH ?? ''].join(delimiter)
       // The agent's git works only inside its folders (security re-review N1): prefix rules cannot say so.
       const guard = input.agent || input.code ? await installGitGuard(env, [input.dir, ...(input.extraDirs ?? []).map((d) => d.path)]) : null
       const p = await runProcess('claude', args, {

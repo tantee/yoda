@@ -878,6 +878,14 @@ export const EventType = z.enum([
    */
   'work_item.repos_deciding', 'work_item.code_reopened_for_repos',
   /**
+   * 1.79.0 (docs/design/repo-order-and-mr-watch.md): the next repository's work waits for earlier ones that are not
+   * ready (payload `{ repoId, path, on: [{ repoId, path, readiness }] }`); a PM let it go on although one is not ready
+   * (payload `{ repoId, path }`, the reason as the event reason) or took that back; the coordinator asked a person about
+   * a merge request it may not fix by itself (reason `fixes_exhausted` | `conflict`, payload `{ mergeRequestId, path,
+   * mrIid }`).
+   */
+  'work_item.repos_waiting', 'work_item.repo_proceed', 'work_item.repo_proceed_cleared', 'code.mr_needs_person',
+  /**
    * The phase coordinator (phase A, docs/design/phase-coordinator-proposal.md): a person paused it on the item (the
    * reason as the event reason) or resumed it; a PM or admin changed a project's coordinator settings (payload
    * `{ before, after }`).

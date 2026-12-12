@@ -41,7 +41,11 @@ export type ExecutorInput = {
    * 1.70.0: a code run: more Claude Code rules it may use besides `allowedTools` (the git commands to commit, and the
    * repository's build and test commands unless `codeBuildTools` is off).
    */
-  code?: { allow: string[] }
+  code?: {
+    allow: string[]
+    /** 1.79.0: folders put first on the agent's PATH (the run's `yoda-check`, check-tool.ts). */
+    pathDirs?: string[]
+  }
   /** The agent's steps as they happen (the task page's session view); executors without a stream ignore it. */
   onSession?: SessionListener
   /**

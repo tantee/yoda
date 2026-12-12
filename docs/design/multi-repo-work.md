@@ -168,6 +168,12 @@ without phases (`maybeDecideRepos`), so an item that reached its code step any o
 - A read-only folder (an upstream checkout, a step's `in/`) is denied file edits by Claude Code rules too, not only by
   the prompt.
 
+## Order, readiness and the fix loop (1.79.0)
+
+A later repository starts when the planned repositories it depends on are ready, not merely opened. A failed pipeline
+goes back to the coding agent at most twice per merge request, and then a person is asked. See
+[repo-order-and-mr-watch.md](repo-order-and-mr-watch.md).
+
 ## Not in scope
 
 - Starting a backend from the runner to introspect a schema over HTTP. The agent says what is missing instead.

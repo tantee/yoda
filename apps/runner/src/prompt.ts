@@ -25,6 +25,11 @@ export function buildPrompt(
    * make), and this repository's codegen command (learnt from the repository).
    */
   repos?: { upstream: UpstreamCheckout[]; missing: { path: string; ref: string; mrUrl: string; why: string }[]; codegen: Codegen | null },
+  /**
+   * 1.79.0: a code run's commits (the issue the commits refer to) and the repository's checks the agent may run with
+   * `yoda-check` (in the runner's sandbox container, or on this machine), null when it has none.
+   */
+  commit?: { issueRef: string | null; checks: { names: string[]; where: 'container' | 'host' } | null },
 ): string {
   const branch = pack.code.branch
   const rules = [
@@ -43,6 +48,7 @@ export function buildPrompt(
         ]
       : []),
     ...(dev ? devRules(dev) : []),
+    ...(dev && commit ? commitRules(commit) : []),
     ...(repos ? upstreamRules(repos) : []),
     ...(dev
       ? [
@@ -167,6 +173,31 @@ export function buildAgentPrompt(pack: { text: string; code: RunCode }, runId: s
     '',
   ]
   return [...rules, pack.text.trimEnd(), ...after].join('\n')
+}
+
+/**
+ * 1.79.0: how a code run commits, and how it runs the repository's checks. The agent commits each logical change
+ * itself with a Conventional Commit message: the runner's commit of leftovers is only a fallback. The commit command
+ * must be one the runner's policy allows: no heredoc, command substitution, `-F` or editor (refused, so the work was
+ * left uncommitted and every commit read "yoda: uncommitted changes from agent run").
+ */
+export function commitRules(c: { issueRef: string | null; checks: { names: string[]; where: 'container' | 'host' } | null }): string[] {
+  const out = [
+    '',
+    'Commits (people read them in the merge request; the runner pushes them as they are):',
+    ' C1. Commit each logical change on its own as you go (a test and the code it checks may share one), not one commit at the end. Before you finish, `git status` shows nothing left to commit.',
+    ' C2. Conventional Commits: `<type>(<scope>): <what it does>` in the imperative, at most 72 characters; type is one of feat, fix, refactor, test, docs, build, ci, perf, chore; the scope is the module or area changed.',
+    ` C3. Add a body when the reason is not obvious from the subject${c.issueRef ? `, and end every commit with the line \`Refs: ${c.issueRef}\`` : ''}.`,
+    ' C4. Stage with `git add <paths>` and commit with `git commit -m "<subject>" -m "<body>"` (one -m per paragraph). Never use a heredoc (<<), `$(...)`, `-F`/`--file`, `--amend` or an editor: the runner refuses them and your work would be left uncommitted.',
+    ' C5. Do not rewrite commits that are already on the branch (an earlier run pushed them).',
+  ]
+  if (c.checks?.names.length) {
+    out.push(
+      '',
+      `Checks: run the repository's ${c.checks.names.join(', ')} with \`yoda-check <${c.checks.names.join('|')}>\` (or \`yoda-check all\`; \`yoda-check list\` shows each command). ${c.checks.where === 'container' ? "It runs in the runner's sandbox container (only this worktree mounted, no network): install fetches the dependencies of the default branch's build files, then everything runs offline, so a dependency you add cannot be fetched here (say so in your summary; the merge request's pipeline resolves it)" : 'It runs on this machine'}, so use it instead of calling the build tool directly. Run install first when the dependencies are missing. Run the tests before every commit that changes code, and report the last result in your summary.`,
+    )
+  }
+  return out
 }
 
 /** The definition of done, the work loop and the evidence rules of a code change (large projects §6.3). */

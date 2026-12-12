@@ -327,7 +327,12 @@
       "unknown_repo": "repository ที่เลือกไม่ได้ผูกกับงานนี้",
       "repos_pending": "ยังส่งไม่ได้ repository ต่อไปนี้ยังไม่มี merge request: {repos} (เปิด merge request หรือระบุว่าไม่ต้องแก้พร้อมเหตุผล)",
       "repo_has_mr": "repository นี้มี merge request แล้ว เอาออกจากแผนไม่ได้",
-      "code_step_passed": "งานนี้ผ่านขั้นเขียนโค้ดแล้ว เพิ่ม repository ในแผนไม่ได้ ส่งงานกลับไปขั้นเขียนโค้ดก่อน"
+      "code_step_passed": "งานนี้ผ่านขั้นเขียนโค้ดแล้ว เพิ่ม repository ในแผนไม่ได้ ส่งงานกลับไปขั้นเขียนโค้ดก่อน",
+      "repo_not_planned": "ทำต่อโดยไม่รอได้เฉพาะ repository ที่อยู่ในแผน",
+      "repos_waiting": "repository ถัดไปรอ repository ก่อนหน้าให้พร้อมก่อน (merge request ไม่มี conflict และ pipeline ผ่าน)",
+      "unknown_after": "repository ที่ต้องรอต้องอยู่ในแผนของงานนี้",
+      "after_cycle": "ลำดับนี้ทำให้ repository รอกันเป็นวง จึงไม่มีงานใดเริ่มได้",
+      "repo_changed": "merge request เปลี่ยนไปหลังจากที่แสดง (มี push ใหม่หรือ merge request อื่น) ดูสถานะล่าสุดแล้วตัดสินใหม่"
     },
     "adminOnly": "เฉพาะผู้ดูแลระบบเท่านั้นที่ทำรายการนี้ได้",
     "botConversationOpen": "คุณมีแชตกับบอทนี้ที่เปิดอยู่แล้ว เก็บแชตนั้นเข้าคลังก่อนจึงจะนำแชตนี้กลับมาได้",
@@ -661,7 +666,10 @@
       "repos_plan_failed": "AI ไม่ได้ตัดสินว่างานนี้ต้องแก้ repository ใด",
       "repos_replan": "repository ในแผนเปลี่ยน ต้องปรับแผนเฟส",
       "repos_deciding": "ขอให้ AI ตัดสินว่างานนี้ต้องแก้ repository ใด",
-      "code_reopened_for_repos": "เปิดงานเขียนโค้ดอีกรอบให้ repository ที่เพิ่มในแผน"
+      "code_reopened_for_repos": "เปิดงานเขียนโค้ดอีกรอบให้ repository ที่เพิ่มในแผน",
+      "repos_waiting": "repository ถัดไปรอ repository ก่อนหน้าให้พร้อม",
+      "repo_proceed": "PM ให้ทำ repository ถัดไปต่อแม้ repository ก่อนหน้ายังไม่พร้อม",
+      "repo_proceed_cleared": "ยกเลิกการให้ทำต่อ กลับไปรอ repository ก่อนหน้า"
     },
     "status": {
       "weekly_summary": "AI สรุปประจำสัปดาห์แล้ว",
@@ -796,7 +804,8 @@
       "branch_imported": "นำเข้า branch / merge request ที่ทำนอก Yoda",
       "branch_unlinked": "ยกเลิกการเชื่อม branch ที่นำเข้า (ไม่ได้แก้อะไรบน code host)",
       "push_held": "runner ยังไม่ push เพราะมีคนอื่น push ขึ้น branch ระหว่างทำงาน",
-      "repos_pending": "ยังมี repository ที่รอแก้"
+      "repos_pending": "ยังมี repository ที่รอแก้",
+      "mr_needs_person": "ผู้ประสานงาน AI ขอให้คนดู merge request ที่ AI แก้เองไม่ได้"
     },
     "agent_task": {
       "created": "ขอให้ runner ช่วย",
@@ -7144,7 +7153,8 @@
       "step_not_reached": "เริ่มเมื่องานถึงขั้นพัฒนา",
       "parent_away": "พักไว้ระหว่างที่งานอยู่ขั้นอื่น",
       "depends_on": "รอ {phases}",
-      "merge": "รอ {phases} merge ก่อน"
+      "merge": "รอ {phases} merge ก่อน",
+      "upstream": "รอ merge request ของ {phases} พร้อมก่อน (ไม่มี conflict และ pipeline ผ่าน)"
     },
     "replanHint": "แผนที่ยืนยันแล้วจะถูกแทนด้วยแผนใหม่จาก AI ซึ่ง PM หรือ SA ต้องยืนยันอีกครั้ง ระบุเหตุผล (บันทึกในไทม์ไลน์)",
     "fieldRepo": "Repository ที่เฟสนี้ทำ",
@@ -8227,7 +8237,30 @@
         "none": "AI ไม่ได้ระบุ repository ที่ต้องแก้ งานทำตามเดิม (repository แรก) PM เพิ่ม repository ในแผนได้",
         "late": "AI ตัดสินหลังเขียนโค้ดเสร็จแล้ว จึงไม่ได้ใช้คำตอบนั้น ถ้าต้องแก้ repository อื่นด้วย ส่งงานกลับไปขั้นเขียนโค้ดแล้วเพิ่มในแผน"
       }
-    }
+    },
+    "afterEarlier": "เริ่มหลัง repository ก่อนหน้าพร้อม",
+    "after": "เริ่มหลัง {repos} พร้อม",
+    "parallel": "ทำคู่ขนานได้ ไม่ต้องรอ repository อื่น",
+    "readiness": {
+      "ready": "พร้อม",
+      "merged": "merge แล้ว",
+      "no_mr": "ยังไม่มี merge request",
+      "draft": "merge request ยังเป็น draft",
+      "conflict": "merge request ชนกับ branch ปลายทาง",
+      "pipeline_failed": "pipeline ไม่ผ่าน",
+      "pipeline_running": "pipeline กำลังทำงาน",
+      "pipeline_waiting": "รอ pipeline เริ่ม"
+    },
+    "waiting": "งานของ {path} รออยู่ จะเริ่มเมื่อ repository ที่ต้องทำก่อนพร้อม:",
+    "waitingHint": "พร้อมคือ merge request เปิดอยู่ ไม่ชน และ pipeline ผ่าน Yoda ส่ง pipeline ที่ไม่ผ่านกลับให้ AI แก้เองสูงสุด 2 ครั้งต่อ merge request ถ้าชนหรือแก้ไม่สำเร็จจะแจ้ง PM",
+    "proceed": "ให้ทำต่อ",
+    "proceedTitle": "ให้งานหลัง {path} ทำต่อแม้ยังไม่พร้อม",
+    "proceedHint": "งานของ repository ถัดไปจะเริ่มได้ทันทีโดยไม่รอ repository นี้ ใส่เหตุผล (ทีมจะเห็น) ยกเลิกได้ภายหลัง",
+    "proceeded": "{name} ให้ทำต่อแม้ยังไม่พร้อม: {reason}",
+    "proceedUndo": "ยกเลิก",
+    "fixesExhausted": "AI แก้ pipeline ของ {path} !{mr} ไปแล้ว {n} ครั้งแต่ยังไม่ผ่าน ต้องให้คนดู",
+    "proceededExpired": "(merge request เปลี่ยนแล้วหลังจากนั้น จึงต้องตัดสินใหม่)",
+    "afterByAi": "AI กำหนดลำดับนี้"
   },
   "repoRole": {
     "label": "บทบาทของ repository",

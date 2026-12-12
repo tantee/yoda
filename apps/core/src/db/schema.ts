@@ -1562,6 +1562,25 @@ export const workItemRepos = pgTable(
     scopeSource: text('scope_source'),
     scopeBy: uuid('scope_by').references(() => people.id, { onDelete: 'set null' }),
     scopeAt: timestamp('scope_at', { withTimezone: true }),
+    /**
+     * 1.79.0 (docs/design/repo-order-and-mr-watch.md): the planned repositories this one waits for (their merge request
+     * open, without conflicts, its pipeline green, or merged) before its work starts. Null: every planned repository
+     * before it in the order of work (the plan's default, one after another); empty: none (it may run in parallel).
+     */
+    scopeAfter: uuid('scope_after').array(),
+    /**
+     * 1.79.0: a PM (or lead) let the work that waits for this repository go on although it is not ready (a red pipeline
+     * that is known flaky, a conflict a person resolves later). Cleared by a person, or when the repository leaves the plan.
+     */
+    proceedAt: timestamp('proceed_at', { withTimezone: true }),
+    proceedBy: uuid('proceed_by').references(() => people.id, { onDelete: 'set null' }),
+    proceedReason: text('proceed_reason'),
+    /**
+     * The merge request and head commit the "go on" was given for (security review L4): it holds only while the
+     * repository's merge request and its head are the same; a new push or another merge request needs a new decision.
+     */
+    proceedMrId: uuid('proceed_mr_id'),
+    proceedHeadSha: text('proceed_head_sha'),
   },
   (t) => [
     primaryKey({ columns: [t.workItemId, t.repoId] }),

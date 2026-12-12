@@ -29,6 +29,44 @@ export const RepoWorkStatus = z.enum([
 ])
 export type RepoWorkStatus = z.infer<typeof RepoWorkStatus>
 
+/**
+ * 1.79.0: is a repository's part of the work ready for the repositories that wait for it (docs/design/
+ * repo-order-and-mr-watch.md)? `ready`: its merge request is open, not a draft, without conflicts and its pipeline
+ * passed (or it has no pipeline once the grace period passed); `merged`; otherwise why not.
+ */
+export const RepoReadiness = z.enum([
+  'ready',
+  'merged',
+  /** No open or merged merge request yet. */
+  'no_mr',
+  /** A draft (the runner's checks failed). */
+  'draft',
+  /** It conflicts with its target branch. */
+  'conflict',
+  /** Its pipeline failed or was cancelled. */
+  'pipeline_failed',
+  /** Its pipeline is pending or running. */
+  'pipeline_running',
+  /** No pipeline reported yet (Yoda waits a few minutes for one to start). */
+  'pipeline_waiting',
+])
+export type RepoReadiness = z.infer<typeof RepoReadiness>
+
+/** Readiness that lets the repositories after it start. */
+export const repoReadyFor = (r: RepoReadiness): boolean => r === 'ready' || r === 'merged'
+
+/** What a waiting repository waits for: an earlier repository that is not ready yet. */
+export const RepoWaitOn = z.object({
+  repoId: uuid,
+  path: z.string(),
+  readiness: RepoReadiness,
+  mrUrl: z.string().nullable(),
+  /** The merge request and head commit the readiness is about (what a PM's "go on" is given for). */
+  mrId: uuid.nullable().default(null),
+  headSha: z.string().nullable().default(null),
+})
+export type RepoWaitOn = z.infer<typeof RepoWaitOn>
+
 export const WorkItemRepoView = z.object({
   repoId: uuid,
   path: z.string(),
@@ -43,6 +81,15 @@ export const WorkItemRepoView = z.object({
   /** Who decided the scope: the AI, a person (name), or nobody yet. */
   decidedBy: z.object({ kind: z.enum(['ai', 'person']), name: z.string().nullable() }).nullable(),
   status: RepoWorkStatus,
+  /**
+   * 1.79.0: the planned repositories it waits for before its work starts (ids). Null: the ones before it in the order
+   * (the default); empty: none (it may run in parallel).
+   */
+  after: z.array(uuid).nullable().default(null),
+  /** 1.79.0: its readiness for the repositories after it (planned repositories only, else null). */
+  readiness: RepoReadiness.nullable().default(null),
+  /** 1.79.0: a PM let the work after it go on although it is not ready. */
+  proceeded: z.object({ by: z.string().nullable(), at: z.string(), reason: z.string(), expired: z.boolean().default(false) }).nullable().default(null),
   /** The phases that work it (a phased item), by number and title. */
   phases: z.array(z.object({ number: z.number().int(), title: z.string(), state: z.string() })),
   mrs: z.array(
@@ -93,14 +140,48 @@ export const WorkItemReposView = z.object({
     .object({ state: z.enum(['deciding', 'timed_out', 'failed']), since: z.string().nullable(), reason: z.enum(['no_ai', 'failed', 'none', 'late']).nullable().default(null) })
     .nullable()
     .default(null),
+  /**
+   * 1.79.0: the next repository's work waits for earlier ones that are not ready (runners are not offered it until they
+   * are, or a PM lets it go on). Null when nothing waits.
+   */
+  waiting: z.object({ repoId: uuid, path: z.string(), on: z.array(RepoWaitOn) }).nullable().default(null),
+  /** 1.79.0: may this person let waiting work go on (PM, stream lead or admin)? */
+  canProceed: z.boolean().default(false),
+  /**
+   * 1.79.0: merge requests whose automatic fixes ran out (the coordinator asks a person). Per merge request: the
+   * attempts made and the limit.
+   */
+  fixesExhausted: z.array(z.object({ mrId: uuid, path: z.string(), mrIid: z.number().int(), attempts: z.number().int() })).default([]),
 })
 export type WorkItemReposView = z.infer<typeof WorkItemReposView>
 
 /** PUT /work-items/:id/repos/:repoId/scope: a person decides; `no_change` needs the reason. */
 export const RepoScopeInput = z
-  .object({ scope: RepoScope.nullable(), reason: z.string().trim().max(2000).default('') })
+  .object({
+    scope: RepoScope.nullable(),
+    reason: z.string().trim().max(2000).default(''),
+    /** 1.79.0: the planned repositories it waits for (null: the ones before it; []: none). Left out: unchanged. */
+    after: z.array(uuid).max(50).nullable().optional(),
+  })
   .refine((v) => v.scope !== 'no_change' || v.reason.length >= 3, { message: 'a reason is required for no change', path: ['reason'] })
 export type RepoScopeInput = z.infer<typeof RepoScopeInput>
+
+/** POST /work-items/:id/repos/:repoId/proceed (1.79.0): a PM lets the work after this repository go on; why. */
+/**
+ * The merge request and head commit the PM saw (null: none): when the repository's are different now, the request is
+ * refused (409 `repo_changed`), so a "go on" is never given for a state the PM did not see.
+ */
+export const RepoProceedInput = z.object({ reason: z.string().trim().min(3).max(500), mrId: uuid.nullable(), headSha: z.string().max(100).nullable() })
+export type RepoProceedInput = z.infer<typeof RepoProceedInput>
+
+/**
+ * 1.79.0 (Orca's "fix attempt k of 2"): how many times Yoda sends one merge request's failed pipeline back to the AI
+ * by itself before it asks a person. Counted per merge request over its life, besides the daily limit per item.
+ */
+export const AUTO_FIX_PER_MR = 2
+
+/** 1.79.0: how long an open merge request without any pipeline reported waits before it counts as ready. */
+export const PIPELINE_GRACE_MS = 10 * 60 * 1000
 
 /**
  * A runner's word on the repository it worked when it pushed nothing (runner 1.67+): why that repository needs no

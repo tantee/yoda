@@ -87,6 +87,12 @@ const REASONS: Record<string, string> = {
   repos_pending: 'errors.repos.repos_pending',
   repo_has_mr: 'errors.repos.repo_has_mr',
   code_step_passed: 'errors.repos.code_step_passed',
+  // 1.79.0: the order of work across repositories.
+  repo_not_planned: 'errors.repos.repo_not_planned',
+  repos_waiting: 'errors.repos.repos_waiting',
+  unknown_after: 'errors.repos.unknown_after',
+  after_cycle: 'errors.repos.after_cycle',
+  repo_changed: 'errors.repos.repo_changed',
   // The phase coordinator (phase A).
   coordinator_not_on: 'coordinator.errors.notOn',
   already_paused: 'coordinator.errors.alreadyPaused',

@@ -11,6 +11,7 @@ import {
 } from '@yoda/shared'
 import { isHeldPhase, isManualPhase, notHeldPhase, notManualPhase } from '../coordinator/hold.js'
 import { notDecidingRepos, reposDeciding } from '../work/repo-plan.js'
+import { upstreamWait } from '../work/repo-order.js'
 import { and, asc, eq, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm'
 import { invalidState, notFound } from '../auth/plugin.js'
 import type { Db, Tx } from '../db/client.js'
@@ -163,6 +164,8 @@ async function listAvailableWorkflowTasks(deps: RunnerDeps, rc: RunnerCtx, input
     if (r.w.streamId && !runnerReaches(rc.runner.version, RUNNER_STREAMS_VERSION) && templateTaskOf(r.definition as WorkflowTemplateDef, r.t)?.capability === 'code-change' && (await baseBranchFor(deps.db, r.w))) continue
     // 1.47.0: code on an imported branch needs a runner that pushes it (1.47+), and a repo the AI may write.
     if (templateTaskOf(r.definition as WorkflowTemplateDef, r.t)?.capability === 'code-change' && (await importBlocksRunner(deps.db, r.w, rc.runner.version))) continue
+    // 1.79.0: nor while the repositories it waits for are not ready.
+    if (templateTaskOf(r.definition as WorkflowTemplateDef, r.t)?.capability === 'code-change' && (await upstreamWait(deps.db, r.w, nowOf(deps), { codeTaskId: r.t.id }))) continue
     offerable.push(r)
   }
   const hidden = await sensitiveDefectIds(deps.db, offerable.map((r) => r.w.id))
@@ -259,6 +262,9 @@ export async function claimTask(deps: RunnerDeps, rc: RunnerCtx, taskId: string,
     if (!own && (await isManualPhase(tx, item.id))) throw invalidState('phase_taken_over')
     // 1.67.0: a runner never starts on the wrong repository while the AI decides which ones the change needs.
     if (!own && reposDeciding(item.reposDecidingAt, nowOf(deps))) throw invalidState('repos_deciding')
+    // 1.79.0: the next repository waits until the ones before it are ready (merge request without conflicts, pipeline
+    // green, or merged), unless a PM let it go on (docs/design/repo-order-and-mr-watch.md).
+    if (!own && tt?.capability === 'code-change' && (await upstreamWait(tx, item, nowOf(deps), { codeTaskId: task.id }))) throw invalidState('repos_waiting')
     // D3: a runner older than 1.45 would branch from the default branch: stream-mode code waits for a newer one.
     if (tt?.capability === 'code-change' && !runnerReaches(runner.version, RUNNER_STREAMS_VERSION) && (await baseBranchFor(tx, item))) throw invalidState('runner_too_old')
     if (tt?.capability === 'code-change') {

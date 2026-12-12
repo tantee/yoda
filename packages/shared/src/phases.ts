@@ -66,7 +66,7 @@ export const PhaseReasonInput = z.object({ reason: z.string().trim().min(1).max(
 export type PhaseReasonInput = z.infer<typeof PhaseReasonInput>
 
 /** Why a planned phase has not started. */
-export const PhaseWait = z.enum(['plan_unconfirmed', 'step_not_reached', 'depends_on', 'merge', 'parent_away'])
+export const PhaseWait = z.enum(['plan_unconfirmed', 'step_not_reached', 'depends_on', 'merge', 'parent_away', 'upstream'])
 export type PhaseWait = z.infer<typeof PhaseWait>
 
 export const PhaseView = z.object({

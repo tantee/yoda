@@ -10,6 +10,7 @@ import { acceptTaskAsSystem, definitionOf, isPmOrLead, lockItem, memberRoles, ty
 import { dropTaskDrafts } from './drafts.js'
 import { createTaskAttempt } from './tasks.js'
 import { canSeeProject } from './queries.js'
+import { dependencyCycle, fixFocusOf, noteUpstreamWait, proceedHolds, readinessByRepo, upstreamWait } from './repo-order.js'
 
 /**
  * Work across repositories (1.67.0, docs/design/multi-repo-work.md).
@@ -58,6 +59,14 @@ export type RepoLinkRow = {
   scopeOrder: number | null
   scopeSource: 'ai' | 'person' | null
   scopeBy: string | null
+  /** 1.79.0: the planned repositories it waits for (null: the ones before it; []: none). */
+  scopeAfter: string[] | null
+  /** 1.79.0: a PM let the work after it go on although it is not ready. */
+  proceedAt: Date | null
+  proceedBy: string | null
+  proceedReason: string | null
+  proceedMrId: string | null
+  proceedHeadSha: string | null
 }
 
 /** The item's linked repositories in the order of work: by plan order (unordered last), then path. */
@@ -74,6 +83,12 @@ export async function itemRepoLinks(db: Conn, workItemId: string): Promise<RepoL
       scopeOrder: workItemRepos.scopeOrder,
       scopeSource: workItemRepos.scopeSource,
       scopeBy: workItemRepos.scopeBy,
+      scopeAfter: workItemRepos.scopeAfter,
+      proceedAt: workItemRepos.proceedAt,
+      proceedBy: workItemRepos.proceedBy,
+      proceedReason: workItemRepos.proceedReason,
+    proceedMrId: workItemRepos.proceedMrId,
+    proceedHeadSha: workItemRepos.proceedHeadSha,
     })
     .from(workItemRepos)
     .innerJoin(projectRepos, eq(projectRepos.id, workItemRepos.repoId))
@@ -404,6 +419,20 @@ export async function putRepoScope(ctx: WorkCtx, me: Me, itemId: string, repoId:
   // A repository added once the code is done would never be worked (security review M1).
   if (nowPlanned && !wasPlanned && (await codeStepPassed(ctx.tx, item))) throw new HttpError(409, { error: 'invalid_state', reason: 'code_step_passed' })
   await setScope(ctx, item, repoId, { scope: input.scope, reason: input.reason || null, by: me.id, via: 'person' })
+  // 1.79.0: what it waits for (other linked repositories only), or back to the order's default (null).
+  if (input.after !== undefined) {
+    const after = input.after === null ? null : [...new Set(input.after)]
+    if (after && after.some((a) => a === repoId || !links.some((l) => l.repoId === a))) throw new HttpError(400, { error: 'invalid_state', reason: 'unknown_after' })
+    await ctx.tx.update(workItemRepos).set({ scopeAfter: after }).where(and(eq(workItemRepos.workItemId, item.id), eq(workItemRepos.repoId, repoId)))
+  }
+  // An order that waits in a circle would never start (security review L5), whatever made it one: this `after`, or a
+  // repository joining the plan that another's `after` (set while it was out) names (re-review L4). The whole change
+  // is refused (the transaction rolls back).
+  if (dependencyCycle(await itemRepoLinks(ctx.tx, item.id))) throw new HttpError(400, { error: 'invalid_state', reason: 'after_cycle' })
+  // Out of the plan: nothing waits for it, so a PM's "go on" for it ends too.
+  if (!nowPlanned && link.proceedAt) {
+    await ctx.tx.update(workItemRepos).set({ proceedAt: null, proceedBy: null, proceedReason: null, proceedMrId: null, proceedHeadSha: null }).where(and(eq(workItemRepos.workItemId, item.id), eq(workItemRepos.repoId, repoId)))
+  }
   // A person decided: runners no longer wait for the AI's word on the repositories.
   if (item.reposDecidingAt) await ctx.tx.update(workItems).set({ reposDecidingAt: null }).where(eq(workItems.id, item.id))
   if (nowPlanned && !wasPlanned) {
@@ -452,6 +481,11 @@ export async function getItemRepos(db: Db, me: Me, itemId: string): Promise<Work
     deciders.length ? (await db.select({ id: people.id, name: people.displayName }).from(people).where(inArray(people.id, deciders))).map((p) => [p.id, p.name]) : [],
   )
   const across = acrossRepos(links)
+  const now = new Date()
+  // 1.79.0: readiness of each planned repository for the ones after it, and what the next one waits for.
+  const readiness = across ? await readinessByRepo(db, item.id, now) : new Map()
+  const deciders2 = [...new Set(links.map((l) => l.proceedBy).filter((x): x is string => !!x && !names.has(x)))]
+  if (deciders2.length) for (const p of await db.select({ id: people.id, name: people.displayName }).from(people).where(inArray(people.id, deciders2))) names.set(p.id, p.name)
   const repos = links.map((l) => {
     const mine = mrs.filter((m) => m.repoId === l.repoId && m.state !== 'closed')
     const allMine = mrs.filter((m) => m.repoId === l.repoId)
@@ -471,6 +505,17 @@ export async function getItemRepos(db: Db, me: Me, itemId: string): Promise<Work
       order: l.scopeOrder,
       decidedBy: l.scopeSource ? { kind: l.scopeSource, name: l.scopeBy ? (names.get(l.scopeBy) ?? null) : null } : null,
       status,
+      after: l.scopeAfter,
+      readiness: across && l.scope === 'change' ? (readiness.get(l.repoId)?.readiness ?? 'no_mr') : null,
+      proceeded: l.proceedAt
+        ? {
+            by: l.proceedBy ? (names.get(l.proceedBy) ?? null) : null,
+            at: l.proceedAt.toISOString(),
+            reason: l.proceedReason ?? '',
+            // The merge request changed since (a new push, another merge request): it no longer holds.
+            expired: !proceedHolds(l, readiness.get(l.repoId)),
+          }
+        : null,
       phases: live
         .filter((p) => p.repoIds.includes(l.repoId) || (!p.repoIds.length && links.length === 1))
         .map((p) => ({ number: number.get(p.id)!, title: p.title, state: p.state })),
@@ -538,7 +583,22 @@ export async function getItemRepos(db: Db, me: Me, itemId: string): Promise<Work
     else if (ran || mrs.some((m) => m.state !== 'closed')) unplanned = 'code_ran'
     else unplanned = 'before_code'
   }
-  return WorkItemReposView.parse({ repos, canEdit, canAdd: canEdit && !passed, pending, planned: plannedRepos(links).length, runnerUpgrade, decision, unplanned })
+  const waiting = item.state === 'active' ? await upstreamWait(db, item, now) : null
+  const canProceed = item.state === 'active' && across && (await isPmOrLead(db, me, item))
+  // Merge requests the coordinator stopped fixing by itself (a person decides), while still open.
+  const asked = await db
+    .select({ payload: events.payload, reason: events.reason })
+    .from(events)
+    .where(and(eq(events.workItemId, item.id), eq(events.type, 'code.mr_needs_person')))
+  const fixesExhausted = asked
+    .filter((a) => a.reason === 'fixes_exhausted')
+    .map((a) => a.payload as { mergeRequestId?: string; attempts?: number })
+    .flatMap((p) => {
+      const m = mrs.find((x) => x.id === p.mergeRequestId && x.state === 'opened' && x.pipeline === 'failed')
+      const path = m ? links.find((l) => l.repoId === m.repoId)?.path : undefined
+      return m && path ? [{ mrId: m.id, path, mrIid: m.mrIid, attempts: p.attempts ?? 0 }] : []
+    })
+  return WorkItemReposView.parse({ repos, canEdit, canAdd: canEdit && !passed, pending, planned: plannedRepos(links).length, runnerUpgrade, decision, unplanned, waiting, canProceed, fixesExhausted })
 }
 
 // --- Upstream: what a run builds on -----------------------------------------------------------------------------
@@ -674,6 +734,9 @@ export async function holdForRepos(
     if (item.parentId) await noChangeToParent(ctx, item, worked.repoId, { scope: 'no_change', reason, by: null, via: 'phase', runId: run.id })
     pending = await pendingRepos(tx, item.id)
     if (!pending.length) return 'go'
+  } else if (input.repoId && (await fixFocusOf(tx, task.id))?.repoId === input.repoId) {
+    // 1.79.0: the run fixed an earlier repository's merge request (its pipeline failed): the fix is pushed to that
+    // merge request's branch; the task stays held for the repositories still waiting (below).
   } else if (input.repoId) {
     // The run worked a repository that no longer waits and got no new merge request from it (an imported branch's
     // repository again, or a fallback past a planned repository with no default branch). Sending the task again
@@ -705,6 +768,15 @@ export async function holdForRepos(
     actorKind: 'system',
     payload: { runId: run.id, worked: worked.path, pending: pending.map((p) => p.path), text: input.text.slice(0, 4000) },
   })
+  // 1.79.0: the next repository starts only once the ones it waits for are ready. Their health (conflicts) is read
+  // again now, and the wait is recorded so the task page says why nothing runs (docs/design/repo-order-and-mr-watch.md).
+  const open = await tx
+    .select({ id: mergeRequests.id })
+    .from(mergeRequests)
+    .where(and(eq(mergeRequests.workItemId, item.id), eq(mergeRequests.state, 'opened')))
+  for (const m of open) if (!ctx.jobs.some((j) => j.name === 'code-mr-health' && j.id === m.id)) ctx.jobs.push({ name: 'code-mr-health', id: m.id })
+  const wait = await upstreamWait(tx, item, new Date())
+  if (wait) await noteUpstreamWait(ctx, item, wait)
   return 'held'
 }
 

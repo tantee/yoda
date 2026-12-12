@@ -327,7 +327,12 @@
       "unknown_repo": "The repository picked is not linked to this work item",
       "repos_pending": "Not yet: these repositories have no merge request: {repos} (open one, or say why it needs no change)",
       "repo_has_mr": "This repository has a merge request: it can't be taken out of the plan",
-      "code_step_passed": "This work is past its code step: send it back to the code step before adding a repository to the plan"
+      "code_step_passed": "This work is past its code step: send it back to the code step before adding a repository to the plan",
+      "repo_not_planned": "Only a repository in the plan can let the work after it go on",
+      "repos_waiting": "The next repository waits for earlier ones to be ready (merge request without conflicts, pipeline green)",
+      "unknown_after": "The repositories it waits for must be in this work item's plan",
+      "after_cycle": "This order makes the repositories wait for each other in a circle, so none could start",
+      "repo_changed": "The merge request changed since it was shown (a new push or another merge request): check what it is now and decide again"
     },
     "adminOnly": "Only an administrator can do this.",
     "botConversationOpen": "You already have an open chat with this bot: archive it first to bring this one back.",
@@ -661,7 +666,10 @@
       "repos_plan_failed": "The AI did not decide which repositories this change needs",
       "repos_replan": "Planned repositories changed: phases to re-plan",
       "repos_deciding": "The AI was asked which repositories this change needs",
-      "code_reopened_for_repos": "Code reopened for repositories added to the plan"
+      "code_reopened_for_repos": "Code reopened for repositories added to the plan",
+      "repos_waiting": "The next repository waits for earlier ones to be ready",
+      "repo_proceed": "A PM let the next repository go on although an earlier one is not ready",
+      "repo_proceed_cleared": "Went back to waiting for the earlier repository"
     },
     "status": {
       "weekly_summary": "Weekly AI summary written",
@@ -796,7 +804,8 @@
       "branch_imported": "Branch / merge request made outside Yoda imported",
       "branch_unlinked": "Imported branch unlinked (nothing changed on the code host)",
       "push_held": "Runner held back its push: someone else pushed to the branch",
-      "repos_pending": "Repositories still waiting"
+      "repos_pending": "Repositories still waiting",
+      "mr_needs_person": "The AI coordinator asked a person about a merge request the AI may not fix by itself"
     },
     "agent_task": {
       "created": "Runner task requested",
@@ -7144,7 +7153,8 @@
       "step_not_reached": "Starts when the work item reaches development",
       "parent_away": "On hold while the work item is at another step",
       "depends_on": "Waits for {phases}",
-      "merge": "Waits for {phases} to merge"
+      "merge": "Waits for {phases} to merge",
+      "upstream": "Waits until the merge requests of {phases} are ready (no conflict, pipeline green)"
     },
     "replanHint": "The confirmed plan is replaced by a new one from the AI, which a PM or SA confirms again. Give a reason: it is recorded on the timeline.",
     "fieldRepo": "Repository this phase works",
@@ -8227,7 +8237,30 @@
         "none": "The AI named no repository to change: the work goes on as before (the first repository). A PM can add repositories to the plan",
         "late": "The AI answered after the code was done, so its answer was not used. If another repository needs changes, send the work back to the code step and add it to the plan"
       }
-    }
+    },
+    "afterEarlier": "Starts when the repositories before it are ready",
+    "after": "Starts when {repos} is ready",
+    "parallel": "May run in parallel; waits for no other repository",
+    "readiness": {
+      "ready": "Ready",
+      "merged": "Merged",
+      "no_mr": "No merge request yet",
+      "draft": "Merge request is a draft",
+      "conflict": "Merge request conflicts with its target",
+      "pipeline_failed": "Pipeline failed",
+      "pipeline_running": "Pipeline running",
+      "pipeline_waiting": "Waiting for the pipeline to start"
+    },
+    "waiting": "The work on {path} waits until the repositories before it are ready:",
+    "waitingHint": "Ready means the merge request is open, has no conflict and its pipeline passed. Yoda sends a failed pipeline back to the AI to fix, up to 2 times per merge request; a conflict or fixes that run out go to the PM.",
+    "proceed": "Go on",
+    "proceedTitle": "Let the work after {path} go on although it is not ready",
+    "proceedHint": "The next repository's work can start now without waiting for this one. Give the reason (the team sees it); you can undo it later.",
+    "proceeded": "{name} let the work go on although it was not ready: {reason}",
+    "proceedUndo": "Undo",
+    "fixesExhausted": "The AI tried to fix the pipeline of {path} !{mr} {n} times without success; a person needs to look.",
+    "proceededExpired": "(the merge request changed since then, so it needs a new decision)",
+    "afterByAi": "order set by the AI"
   },
   "repoRole": {
     "label": "Repository role",

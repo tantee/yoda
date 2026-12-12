@@ -1,0 +1,404 @@
+import { execFile } from 'node:child_process'
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import type { DevProfile } from '@yoda/shared'
+import { containerArgs, fillCommand, checkEnv, type ChecksPlan, type SandboxConfig } from './verify.js'
+
+/**
+ * 1.79.0: `yoda-check`, the repository's build and tests for a code run's agent, run where the runner's own checks run
+ * (docs/design/repo-order-and-mr-watch.md).
+ *
+ * Before 1.79 an agent on a runner whose checks run in a sandbox container (the default, `verifySandbox: "docker"`) was
+ * not given `./mvnw`, `mvn`, `java` or `npm test`: running them would run the AI's code on the runner's machine. So it
+ * opened merge requests with tests it never ran. Now it runs `yoda-check test` (or install, typecheck, lint, all): a
+ * small program on its PATH, written per run, that runs the repository's command in the same throwaway container as the
+ * runner's checks (only the worktree mounted, no network, no capabilities, memory and CPU limits),
+ * or on this machine only where the runner's checks already run there (`verifySandbox: "none"`, an admin allows it).
+ *
+ * The commands are fixed when the run starts, from the dev profile or the build files of the repository's default
+ * branch (never the agent's branch), and baked into the program; the agent picks only which one runs. A run-scoped
+ * folder is the container's home, so a dependency cache (`~/.m2`, `~/.gradle`, `~/.npm`) carries from install to test.
+ */
+
+export const CHECK_NAMES = ['install', 'typecheck', 'lint', 'test'] as const
+export type CheckName = (typeof CHECK_NAMES)[number]
+export type CheckCommands = Partial<Record<CheckName, string>>
+export type Toolchain = 'jvm' | 'node' | 'go' | 'rust' | 'python' | 'make' | null
+
+/** The default image (`verifyImage`) has Node only: a JVM repository's checks need a JDK. */
+export const DEFAULT_VERIFY_IMAGE = 'node:22-bookworm'
+/**
+ * The toolchain images, pinned by digest (security review L3: a tag on Docker Hub can be moved). Used only while the
+ * runner keeps the default `verifyImage`; an owner's own image always wins.
+ */
+export const TOOLCHAIN_IMAGE: Partial<Record<Exclude<Toolchain, null>, string>> = {
+  jvm: 'eclipse-temurin:21-jdk@sha256:a23dfdaf46f0fed2a5332565fe504fc02cfe0149ca68f6a58722ab96020cf68d',
+  go: 'golang:1.23-bookworm@sha256:167053a2bb901972bf2c1611f8f52c44d5fe7e762e5cab213708d82c421614db',
+  rust: 'rust:1-bookworm@sha256:e8e9a26557403bec5a37ba8b0c3f57ec0992f984ade7dee820071ab418a86b85',
+  python: 'python:3.12-bookworm@sha256:d1f53c761efb83cc3c238a8ee02e85384c7482f2b282fcbc817e5a38e3d55cd7',
+}
+
+/**
+ * The checks a repository's top-level files show (on its default branch), when its dev profile does not name them.
+ *
+ * Security review M2: the agent's checks never have the network (the agent writes package.json, mvnw and the build
+ * scripts, so a network would be the agent's own way out). The dependencies come first, from the default branch's build
+ * files only (`fetch`: run with the network in a folder of those files, lifecycle scripts off), into the run's home;
+ * the agent's `install` and `test` then work offline from that cache.
+ */
+export function inferChecks(files: string[]): { commands: CheckCommands; toolchain: Toolchain; fetch: string | null } {
+  const has = (f: string) => files.includes(f)
+  if (has('mvnw')) return { toolchain: 'jvm', fetch: 'sh ./mvnw -B -ntp -q dependency:go-offline', commands: { install: 'sh ./mvnw -B -ntp -o -q dependency:go-offline', test: 'sh ./mvnw -B -ntp -o test' } }
+  if (has('pom.xml')) return { toolchain: 'jvm', fetch: 'mvn -B -ntp -q dependency:go-offline', commands: { install: 'mvn -B -ntp -o -q dependency:go-offline', test: 'mvn -B -ntp -o test' } }
+  if (has('gradlew')) return { toolchain: 'jvm', fetch: 'sh ./gradlew --no-daemon -q dependencies', commands: { install: 'sh ./gradlew --no-daemon --offline -q dependencies', test: 'sh ./gradlew --no-daemon --offline test' } }
+  if (has('build.gradle') || has('build.gradle.kts')) return { toolchain: 'jvm', fetch: 'gradle --no-daemon -q dependencies', commands: { install: 'gradle --no-daemon --offline -q dependencies', test: 'gradle --no-daemon --offline test' } }
+  if (has('package.json')) {
+    const pm = has('pnpm-lock.yaml') ? 'pnpm' : has('yarn.lock') ? 'yarn' : has('bun.lockb') || has('bun.lock') ? 'bun' : 'npm'
+    const corepack = 'corepack enable >/dev/null 2>&1; '
+    const [fetch, install] =
+      pm === 'npm'
+        ? has('package-lock.json')
+          ? ['npm ci --ignore-scripts', 'npm ci --offline']
+          : ['npm install --ignore-scripts', 'npm install --offline']
+        : pm === 'pnpm'
+          ? [`${corepack}pnpm install --frozen-lockfile --ignore-scripts`, `${corepack}pnpm install --frozen-lockfile --offline`]
+          : pm === 'yarn'
+            ? [`${corepack}yarn install --frozen-lockfile --ignore-scripts`, `${corepack}yarn install --frozen-lockfile --offline`]
+            : ['bun install --ignore-scripts', 'bun install']
+    return { toolchain: 'node', fetch, commands: { install, test: `${pm} test` } }
+  }
+  if (has('go.mod')) return { toolchain: 'go', fetch: 'go mod download', commands: { install: 'GOPROXY=off go mod download', test: 'GOPROXY=off go test ./...' } }
+  if (has('Cargo.toml')) return { toolchain: 'rust', fetch: null, commands: { install: 'cargo fetch --offline', test: 'cargo test --offline' } }
+  if (has('pyproject.toml') || has('pytest.ini') || has('setup.py')) return { toolchain: 'python', fetch: null, commands: { test: 'python -m pytest' } }
+  if (has('Makefile') || has('makefile')) return { toolchain: 'make', fetch: null, commands: { test: 'make test' } }
+  return { toolchain: null, fetch: null, commands: {} }
+}
+
+/**
+ * The dev profile's commands, with the inferred ones filling the gaps (only when the profile names no test). A
+ * profile's own install has no dependency fetch: it runs offline like the rest.
+ */
+export function checkCommands(profile: DevProfile | null | undefined, files: string[]): { commands: CheckCommands; toolchain: Toolchain; inferred: boolean; fetch: string | null } {
+  const fromProfile: CheckCommands = {}
+  for (const k of CHECK_NAMES) if (profile?.[k]) fromProfile[k] = profile[k]!
+  const guess = inferChecks(files)
+  if (fromProfile.test) return { commands: fromProfile, toolchain: guess.toolchain, inferred: false, fetch: fromProfile.install ? null : guess.fetch }
+  return { commands: { ...guess.commands, ...fromProfile }, toolchain: guess.toolchain, inferred: Object.keys(guess.commands).length > 0, fetch: fromProfile.install ? null : guess.fetch }
+}
+
+/** Build files a dependency fetch reads (any depth, outside node_modules), from the default branch only. */
+const FETCH_NAMES = new Set([
+  'pom.xml', 'build.gradle', 'build.gradle.kts', 'settings.gradle', 'settings.gradle.kts', 'gradle.properties', 'libs.versions.toml',
+  'package.json', 'package-lock.json', 'npm-shrinkwrap.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'yarn.lock', '.yarnrc.yml', 'bun.lock', 'bun.lockb', '.npmrc',
+  'go.mod', 'go.sum',
+])
+const FETCH_PATHS = /^(mvnw|gradlew|\.mvn\/(wrapper\/maven-wrapper\.(properties|jar)|maven\.config|jvm\.config)|gradle\/wrapper\/gradle-wrapper\.(properties|jar))$/
+
+/** The paths of a default branch's tree that its dependency fetch needs (at most 500). */
+export function fetchPaths(tree: string[]): string[] {
+  return tree.filter((p) => !/(^|\/)node_modules\//.test(p) && (FETCH_PATHS.test(p) || FETCH_NAMES.has(p.slice(p.lastIndexOf('/') + 1)))).slice(0, 500)
+}
+
+/** The image a toolchain's checks use: the runner's own `verifyImage` unless it is the Node default and the build is not Node. */
+export function imageFor(cfg: Pick<SandboxConfig, 'verifyImage'>, toolchain: Toolchain): string {
+  if (cfg.verifyImage !== DEFAULT_VERIFY_IMAGE || !toolchain) return cfg.verifyImage
+  return TOOLCHAIN_IMAGE[toolchain as Exclude<Toolchain, null>] ?? cfg.verifyImage
+}
+
+/** One step of a check: a program and its arguments (a container run names its container with `--name`). */
+type Step = { argv: string[] }
+/** One baked check: what the agent sees, the steps the tool runs, and the variables it needs from the runner. */
+export type Baked = { name: CheckName; command: string; fetch: boolean; steps: Step[]; env: Record<string, string> }
+
+/** Variables the container engine's client needs (none secret), passed to the tool as they are on the runner. */
+const ENGINE_ENV = ['DOCKER_HOST', 'DOCKER_CONTEXT', 'DOCKER_CONFIG', 'DOCKER_CERT_PATH', 'DOCKER_TLS_VERIFY', 'CONTAINER_HOST', 'CONTAINER_CONNECTION', 'XDG_RUNTIME_DIR', 'PATH', 'HOME']
+
+/** The prefix of every container the agent's checks of one run start (the run's cleanup removes what is left). */
+export const containerPrefix = (runKey: string) => `yoda-agent-check-${runKey}-`.replace(/[^A-Za-z0-9_.-]/g, '-')
+
+const sh = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`
+
+/** `--init` after `run`: a real PID 1 that passes signals on and reaps, so a stop ends the build. */
+const withInit = (args: string[]) => [args[0]!, '--init', ...args.slice(1)]
+
+/** The program each check runs, fixed now (the agent chooses only the name). */
+export function bakeChecks(o: {
+  commands: CheckCommands
+  plan: Exclude<ChecksPlan, { mode: 'off' }>
+  sandbox: SandboxConfig
+  image: string
+  dir: string
+  gitDirs: string[]
+  home: string
+  runKey: string
+  /**
+   * A folder of the default branch's build files, the command that fetches their dependencies, and the fetch's own
+   * home (container only). That home is never mounted into a container the agent's code runs in: the fetch has the
+   * network, so it must not read anything the agent could have written (security re-review B1).
+   */
+  fetch?: { dir: string; command: string; home: string } | null
+  env?: NodeJS.ProcessEnv
+  uid?: number
+  gid?: number
+}): Baked[] {
+  const env = o.env ?? process.env
+  const out: Baked[] = []
+  for (const name of CHECK_NAMES) {
+    const raw = o.commands[name]
+    if (!raw) continue
+    const command = fillCommand(raw, [])
+    if (o.plan.mode === 'container') {
+      const plan = o.plan
+      const run = (step: string, dir: string, readOnly: string[], network: boolean, cmd: string, home: string | undefined = o.home): Step => ({
+        argv: [
+          plan.engine,
+          ...withInit(
+            containerArgs({
+              name: `${containerPrefix(o.runKey)}${step}`.slice(0, 100),
+              image: o.image,
+              dir,
+              readOnly,
+              network,
+              memory: o.sandbox.verifyMemory ?? '4g',
+              cpus: o.sandbox.verifyCpus ?? 2,
+              pass: [],
+              command: cmd,
+              ...(home ? { home } : {}),
+              ...(o.uid !== undefined ? { uid: o.uid, gid: o.gid } : {}),
+            }),
+          ),
+        ],
+      })
+      // The fetch: the default branch's build files only (no worktree, no git directory), with the network when the
+      // runner's checks have it at install. The agent's own command never has the network.
+      // It writes its own home only; then an offline container copies that home one way into the agent's home (the copy
+      // sees the fetch home read-only, and a link the agent planted resolves inside that container, not on this machine).
+      const f = name === 'install' && o.fetch && (o.sandbox.verifyInstallNetwork ?? true) ? o.fetch : null
+      const fetchSteps = f
+        ? [run('fetch', f.dir, [], true, f.command, f.home), run('fetch-copy', o.home, [f.home], false, `cp -a ${sh(`${f.home}/.`)} ${sh(`${o.home}/`)}`, undefined)]
+        : []
+      const keep: Record<string, string> = {}
+      for (const k of ENGINE_ENV) if (env[k] !== undefined) keep[k] = env[k]!
+      out.push({ name, command, fetch: !!f, steps: [...fetchSteps, run(name, o.dir, o.gitDirs, false, command)], env: keep })
+    } else {
+      // Security review L2: the runner's own variables only, not the `verifyEnv` pass-throughs (they may be tokens),
+      // and nothing of them written into the tool. On this machine the owner's own home stays (their build settings).
+      const keep: Record<string, string> = {}
+      for (const [k, v] of Object.entries(checkEnv(env, []))) if (v !== undefined) keep[k] = v
+      out.push({ name, command, fetch: false, steps: [{ argv: ['sh', '-c', command] }], env: keep })
+    }
+  }
+  return out
+}
+
+/**
+ * The tool itself (node, run by the runner's node): `yoda-check <name>` or `yoda-check all`, `yoda-check list`. It
+ * reads its checks from `yoda-check.json` beside it. Each container run gets a fresh name; a step that fails, times out
+ * or is stopped has its container removed (`rm -f`: killing the engine's client does not stop a container) or, on this
+ * machine, its whole process group killed. Each host process group is noted in `<log>.pids` so the run's cleanup ends
+ * what a SIGKILL of the tool left. One line per check goes to the log the runner reads after the run.
+ */
+export const CHECK_TOOL_SOURCE = String.raw`
+import { spawn, spawnSync } from 'node:child_process'
+import { appendFileSync, readFileSync } from 'node:fs'
+
+const { checks: CHECKS, log: LOG, timeoutMs: TIMEOUT_MS } = JSON.parse(readFileSync(new URL('./yoda-check.json', import.meta.url), 'utf8'))
+const ORDER = ['install', 'typecheck', 'lint', 'test']
+
+let current = null
+function stop(c) {
+  if (!c) return
+  try {
+    if (c.group) process.kill(-c.child.pid, 'SIGKILL')
+    else c.child.kill('SIGKILL')
+  } catch {}
+  if (c.container) spawnSync(c.engine, ['rm', '-f', c.container], { stdio: 'ignore', env: c.env, timeout: 30000 })
+}
+for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP']) {
+  process.on(sig, () => {
+    stop(current)
+    process.exit(143)
+  })
+}
+
+function runStep(step, env) {
+  return new Promise((resolve) => {
+    const argv = step.argv.slice()
+    const at = argv.indexOf('--name')
+    const container = at >= 0 ? (argv[at + 1] = argv[at + 1] + '-' + Date.now().toString(36) + '-' + process.pid) : null
+    // Its own process group, container or not: a stop ends the engine's client and everything under it.
+    const group = true
+    let settled = false
+    let timedOut = false
+    let child
+    const done = (code) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      const c = current
+      current = null
+      if (code !== 0) stop(c)
+      else if (c && c.group) {
+        try { process.kill(-c.child.pid, 'SIGKILL') } catch {}
+      }
+      resolve(code)
+    }
+    const timer = setTimeout(() => {
+      timedOut = true
+      done(124)
+    }, TIMEOUT_MS)
+    try {
+      child = spawn(argv[0], argv.slice(1), { stdio: 'inherit', env, detached: group })
+    } catch (e) {
+      process.stderr.write('yoda-check: could not start: ' + e.message + '\n')
+      return done(127)
+    }
+    current = { child, container, group, env, engine: argv[0] }
+    if (!container && child.pid) {
+      // With its start time: the cleanup kills a group only while that same process still leads it.
+      const started = spawnSync('ps', ['-o', 'lstart=', '-p', String(child.pid)], { encoding: 'utf8' }).stdout?.trim() ?? ''
+      try { appendFileSync(LOG + '.pids', child.pid + '\t' + started + '\n') } catch {}
+    }
+    child.on('error', (e) => {
+      process.stderr.write('yoda-check: could not start: ' + e.message + '\n')
+      done(127)
+    })
+    child.on('exit', (code) => done(timedOut ? 124 : code === null ? 137 : code))
+  })
+}
+
+async function main() {
+  const arg = process.argv[2] ?? ''
+  if (!arg || arg === 'list' || arg === '--help' || arg === '-h') {
+    process.stdout.write('yoda-check: runs this repository\'s checks in the runner\'s sandbox.\nUsage: yoda-check <' + CHECKS.map((c) => c.name).join('|') + '|all>\n')
+    for (const c of CHECKS) process.stdout.write('  ' + c.name + ': ' + c.command + (c.fetch ? ' (after fetching the dependencies of the default branch\'s build files)' : '') + '\n')
+    return CHECKS.length ? 0 : 1
+  }
+  if (process.argv.length > 3) {
+    process.stderr.write('yoda-check takes one argument: the check to run (its command is fixed by the runner).\n')
+    return 2
+  }
+  const wanted = arg === 'all' ? ORDER.filter((n) => CHECKS.some((c) => c.name === n)) : [arg]
+  let code = 0
+  for (const name of wanted) {
+    const c = CHECKS.find((x) => x.name === name)
+    if (!c) {
+      process.stderr.write('yoda-check: no "' + name + '" check for this repository. Known: ' + CHECKS.map((x) => x.name).join(', ') + '\n')
+      return 2
+    }
+    process.stdout.write('yoda-check ' + name + ': ' + c.command + '\n')
+    const started = Date.now()
+    let exit = 0
+    for (const [i, step] of c.steps.entries()) {
+      if (c.fetch && i === 0) process.stdout.write('yoda-check ' + name + ': fetching the dependencies of the default branch\'s build files\n')
+      exit = await runStep(step, c.env)
+      if (exit === 124) process.stderr.write('yoda-check: ' + name + ' timed out\n')
+      if (exit !== 0) break
+    }
+    try {
+      appendFileSync(LOG, JSON.stringify({ name, exit, seconds: Math.round((Date.now() - started) / 1000), at: new Date().toISOString() }) + '\n')
+    } catch {}
+    process.stdout.write('yoda-check ' + name + ': ' + (exit === 0 ? 'PASS' : 'FAIL (exit ' + exit + ')') + '\n')
+    if (exit !== 0) {
+      code = exit
+      if (name === 'install') break
+    }
+  }
+  return code
+}
+main().then((code) => process.exit(code))
+`
+
+export type CheckTool = { bin: string; names: CheckName[]; where: 'container' | 'host'; log: string; cleanup: () => Promise<void> }
+
+/** Runs `argv` with a time limit; its output, or '' when it fails. */
+function quiet(argv: string[], env: NodeJS.ProcessEnv, timeoutMs = 30_000): Promise<string> {
+  return new Promise((resolve) => {
+    execFile(argv[0]!, argv.slice(1), { env, timeout: timeoutMs }, (err, stdout) => resolve(err ? '' : String(stdout)))
+  })
+}
+
+/**
+ * Ends what the agent's checks of a run left (security review M1): its containers (by the run's name prefix) and the
+ * process groups the tool noted on this machine.
+ */
+export async function stopAgentChecks(o: { engine: string | null; runKey: string; log: string; env?: NodeJS.ProcessEnv }): Promise<void> {
+  const pids = await readFile(`${o.log}.pids`, 'utf8').catch(() => '')
+  for (const line of pids.split('\n')) {
+    const [pidText, started] = line.split('\t')
+    const pid = Number(pidText)
+    if (!Number.isInteger(pid) || pid <= 1 || !started) continue
+    // Security re-review L1: the file is not trusted. Only a process that still leads its own group and started when
+    // the tool noted it (not a reused pid, not a line someone wrote) has its group killed.
+    const now = (await quiet(['ps', '-o', 'pgid=', '-o', 'lstart=', '-p', String(pid)], process.env)).trim()
+    const m = /^(\d+)\s+(.+)$/.exec(now)
+    if (!m || Number(m[1]) !== pid || m[2]!.trim() !== started.trim()) continue
+    try {
+      process.kill(-pid, 'SIGKILL')
+    } catch {
+      /* already gone */
+    }
+  }
+  if (!o.engine) return
+  const env = o.env ?? process.env
+  const ids = (await quiet([o.engine, 'ps', '-aq', '--filter', `name=${containerPrefix(o.runKey)}`], env)).split('\n').filter(Boolean)
+  if (ids.length) await quiet([o.engine, 'rm', '-f', ...ids], env, 60_000)
+}
+
+/**
+ * Writes `yoda-check` for one run (a temporary folder the executor puts first on the agent's PATH) and its checks as
+ * JSON beside it (security review L1: no text substitution into the source). Null when the repository shows no checks.
+ * `log` is where each check the agent ran is recorded. The cleanup ends what is still running, then removes the tool.
+ */
+export async function installCheckTool(
+  baked: Baked[],
+  o: { log: string; timeoutMs: number; where: 'container' | 'host'; engine?: string | null; runKey?: string },
+): Promise<CheckTool | null> {
+  if (!baked.length) return null
+  const bin = await mkdtemp(join(tmpdir(), 'yoda-runner-check-'))
+  const tool = join(bin, 'yoda-check.mjs')
+  await writeFile(join(bin, 'yoda-check.json'), JSON.stringify({ checks: baked, log: o.log, timeoutMs: o.timeoutMs }), { mode: 0o400 })
+  await writeFile(tool, CHECK_TOOL_SOURCE, { mode: 0o500 })
+  await writeFile(join(bin, 'yoda-check'), `#!/bin/sh\nexec ${sh(process.execPath)} ${sh(tool)} "$@"\n`, { mode: 0o500 })
+  await chmod(join(bin, 'yoda-check'), 0o500)
+  return {
+    bin,
+    names: baked.map((b) => b.name),
+    where: o.where,
+    log: o.log,
+    cleanup: async () => {
+      await stopAgentChecks({ engine: o.where === 'container' && o.runKey ? (o.engine ?? null) : null, runKey: o.runKey ?? '', log: o.log, env: baked[0]?.env }).catch(() => undefined)
+      await rm(bin, { recursive: true, force: true })
+    },
+  }
+}
+
+/** A run-scoped home for the checks' caches (beside the worktree, never in it). */
+export async function checkHome(workRoot: string, runId: string): Promise<string> {
+  const home = join(workRoot, runId, 'check-home')
+  await mkdir(home, { recursive: true })
+  return home
+}
+
+/** What the agent ran with `yoda-check`, one line per check (the last run of each), for the task's result. */
+export async function agentChecksNote(log: string): Promise<string | null> {
+  let text: string
+  try {
+    text = await readFile(log, 'utf8')
+  } catch {
+    return null
+  }
+  const last = new Map<string, { exit: number; seconds: number }>()
+  for (const line of text.split('\n')) {
+    try {
+      const r = JSON.parse(line) as { name?: unknown; exit?: unknown; seconds?: unknown }
+      if (typeof r.name === 'string' && typeof r.exit === 'number') last.set(r.name, { exit: r.exit, seconds: typeof r.seconds === 'number' ? r.seconds : 0 })
+    } catch {
+      /* not a line of ours */
+    }
+  }
+  if (!last.size) return null
+  const runs = [...last].map(([name, r]) => `- ${name}: ${r.exit === 0 ? 'ผ่าน / pass' : `ไม่ผ่าน / fail (exit ${r.exit})`} (${r.seconds}s)`)
+  return ['การตรวจที่ agent รันเองใน sandbox ของ runner (ครั้งล่าสุดของแต่ละอย่าง) / Checks the agent ran in the runner\'s sandbox (the last run of each):', ...runs].join('\n')
+}

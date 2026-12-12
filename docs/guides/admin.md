@@ -779,6 +779,11 @@ runners with `"verifySandbox": "none"`; `./mvnw`, `mvn`, the package manager's t
 `codeBuildTools`, default `auto`), with no SSH agent, tokens or other secrets in its environment. Runners that check
 code in a container are not affected. While it is off, such a run's result says which commands were refused and how
 to allow them, and a runner's owner can still choose `"codeBuildTools": "on"` for their own machine.
+Since 1.79 an agent on any runner may also run the repository's own checks through `yoda-check` (install, typecheck,
+lint, test). The commands are fixed from the dev profile or the default branch's build files, and they run where that
+runner's checks run: in the sandbox container for most runners, and on the machine only where this switch and
+`"verifySandbox": "none"` already allow it. `"codeBuildTools": "off"` turns `yoda-check` off. See
+[repository order and merge request watch](../design/repo-order-and-mr-watch.md).
 Installing a runner (`install-runner.sh`, `yoda-runner setup`, `doctor`, the background service): [development
 guide, Runners](../development.md#runners).
 

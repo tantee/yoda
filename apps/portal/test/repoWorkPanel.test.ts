@@ -27,6 +27,9 @@ const repo = (path: string, o: Partial<WorkItemReposView['repos'][number]> = {})
   order: null,
   decidedBy: null,
   status: 'undecided',
+  after: null,
+  readiness: null,
+  proceeded: null,
   phases: [],
   mrs: [],
   ...o,
@@ -44,6 +47,9 @@ const view = (o: Partial<WorkItemReposView> = {}): WorkItemReposView => ({
   runnerUpgrade: false,
   decision: null,
   unplanned: 'code_ran',
+  waiting: null,
+  canProceed: false,
+  fixesExhausted: [],
   ...o,
 })
 
@@ -106,5 +112,53 @@ describe('RepoWorkPanel', () => {
     await flushPromises()
     expect(w.get('[data-testid="repo-work-unplanned"]').text()).toBe('repoWork.unplanned.before_code')
     expect(w.findAll('[data-testid="repo-work-change"]')).toHaveLength(2)
+  })
+
+  it('1.79.0: the next repository waits for one that is not ready; a PM may let it go on, and undo that', async () => {
+    const mr = { id: 'm1', mrIid: 519, url: 'https://git.example.test/his/service/-/merge_requests/519', state: 'opened', pipeline: 'failed', draft: false, sourceBranch: 'yoda/x', phaseNumber: null } as const
+    const { w, api } = mountWith(view({
+      unplanned: null,
+      planned: 2,
+      pending: 1,
+      canProceed: true,
+      repos: [
+        repo('his/service', { scope: 'change', order: 1, status: 'in_review', readiness: 'pipeline_failed', mrs: [mr] }),
+        repo('his/ui', { scope: 'change', order: 2, status: 'pending' }),
+      ],
+      waiting: { repoId: 'id-his/ui', path: 'his/ui', on: [{ repoId: 'id-his/service', path: 'his/service', readiness: 'pipeline_failed', mrUrl: mr.url, mrId: 'm1', headSha: 'abc123' }] },
+      fixesExhausted: [{ mrId: 'm1', path: 'his/service', mrIid: 519, attempts: 2 }],
+    }))
+    await flushPromises()
+    expect(w.get('[data-testid="repo-work-readiness"]').attributes('data-readiness')).toBe('pipeline_failed')
+    expect(w.get('[data-testid="repo-work-after"]').text()).toBe('repoWork.afterEarlier')
+    expect(w.get('[data-testid="repo-work-waiting-on"]').attributes('data-path')).toBe('his/service')
+    expect(w.findAll('[data-testid="repo-work-fixes-exhausted"]')).toHaveLength(1)
+    await w.get('[data-testid="repo-work-proceed"]').trigger('click')
+    await flushPromises()
+    expect(w.vm.$.setupState.proceedFor).toEqual(expect.objectContaining({ repoId: 'id-his/service' }))
+    const state = w.vm.$.setupState as { proceedFor: { mrId: string; headSha: string }; proceed: (id: string, r: string | null, seen?: unknown) => Promise<void> }
+    await state.proceed('id-his/service', 'the UI only reads the old API', state.proceedFor)
+    // Given for the merge request and head commit it showed.
+    expect(api).toHaveBeenCalledWith('/work-items/w1/repos/id-his/service/proceed', { method: 'POST', body: { reason: 'the UI only reads the old API', mrId: 'm1', headSha: 'abc123' } })
+  })
+
+  it('1.79.0: a proceeded repository shows who let the work go on, and a parallel one says so', async () => {
+    const { w, api } = mountWith(view({
+      unplanned: null,
+      planned: 2,
+      canProceed: true,
+      repos: [
+        repo('his/service', { scope: 'change', order: 1, status: 'in_review', readiness: 'conflict', proceeded: { by: 'Pm', at: '2026-12-12T00:00:00Z', reason: 'urgent', expired: true } }),
+        repo('his/ui', { scope: 'change', order: 2, status: 'pending', after: [] }),
+      ],
+    }))
+    await flushPromises()
+    expect(w.get('[data-testid="repo-work-proceeded"]').text()).toContain('repoWork.proceeded')
+    // Given for an earlier head of the merge request: shown as needing a new decision.
+    expect(w.get('[data-testid="repo-work-proceeded-expired"]').text()).toBe('repoWork.proceededExpired')
+    expect(w.get('[data-testid="repo-work-after"]').text()).toBe('repoWork.parallel')
+    await w.get('[data-testid="repo-work-proceed-undo"]').trigger('click')
+    await flushPromises()
+    expect(api).toHaveBeenCalledWith('/work-items/w1/repos/id-his/service/proceed', { method: 'DELETE' })
   })
 })
