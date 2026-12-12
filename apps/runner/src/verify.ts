@@ -70,11 +70,14 @@ export function containerArgs(o: {
   command: string
   uid?: number
   gid?: number
+  /** 1.79.0: a host folder mounted as the container's home (a run's dependency cache); default: a fresh one in /tmp. */
+  home?: string
 }): string[] {
   const args = ['run', '--rm', '--name', o.name, '--network', o.network ? 'bridge' : 'none', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges']
   args.push('--pids-limit', '1024', '--memory', o.memory, '--cpus', String(o.cpus), '--tmpfs', '/tmp:rw,exec,size=4g')
   if (o.uid !== undefined && o.uid !== 0) args.push('--user', `${o.uid}:${o.gid ?? o.uid}`)
-  args.push('-e', 'CI=true', '-e', 'HOME=/tmp/home')
+  args.push('-e', 'CI=true', '-e', `HOME=${o.home ? '/yoda-home' : '/tmp/home'}`)
+  if (o.home) args.push('-v', `${o.home}:/yoda-home`)
   for (const k of o.pass) args.push('-e', k)
   args.push('-v', `${o.dir}:${o.dir}`)
   for (const m of new Set(o.readOnly)) if (m !== o.dir) args.push('-v', `${m}:${m}:ro`)

@@ -4,6 +4,44 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.79.0 — 2026-12-12
+
+**Repository order and the merge request watch.** Work across repositories now keeps its order for real: a later
+repository's work starts only when the earlier ones it depends on are ready. Failed pipelines go back to the AI a
+bounded number of times, then a person is asked. The coding agent writes real commits and can run the project's
+build and tests. Design: [docs/design/repo-order-and-mr-watch.md](docs/design/repo-order-and-mr-watch.md). It takes
+ideas from Orca (MIT), not code. One migration (`0091_repo_order`: four nullable columns on `work_item_repos`).
+Upgrade core and the runners; an older runner still works, but without `yoda-check` or the new commit rules.
+
+- **Readiness and dependencies.** A planned repository is *ready* when its merge request is open, is not a draft, has
+  no conflict and its pipeline passed, or when it is merged. If no pipeline starts within 10 minutes, it counts as
+  ready. By default a repository waits for every planned one before it. The AI's plan, or a person (`after` on
+  `PUT /work-items/:id/repos/:repoId/scope`), may make it parallel (`[]`) or wait only for some. Runners are not
+  offered the waiting work (a claim gets `repos_waiting`). A phase whose dependency's merge request is not ready waits
+  as **upstream** (รอ merge request ของเฟสก่อนหน้าพร้อม).
+- **What it waits for, shown.** The card **งานแยกตาม repository** shows each merge request's readiness, what each
+  repository waits for (or that it may run in parallel), and why the next repository waits (pipeline failed,
+  conflict, running, ...). The history records it once per cause. A pipeline result or a conflict change re-checks
+  the item at once.
+- **A PM lets work go on.** **ให้ทำต่อ** (go on), with a reason, lets the work after a repository start although
+  that repository is not ready (`POST`/`DELETE /work-items/:id/repos/:repoId/proceed`; PM, stream lead or admin).
+  The card shows who did it and why, and it can be undone.
+- **Bounded fixes, then a person.** When a pipeline fails on a repository that others wait for, the held code task
+  goes back to the AI to fix that merge request's branch only. Automatic fixes are now capped at **2 per merge
+  request** (the cap of 2 per item per day still applies). After that the PM is notified (`code.mr_needs_person`) and
+  the card says a person must look. A merge request conflict always goes to the PM and is never fixed by the AI alone.
+- **Real commits.** The coding agent commits each logical change itself, with a Conventional Commits message and a
+  `Refs:` line for the issue. The prompt names the forms Claude Code allows (`git commit -m ... -m ...`, no heredoc
+  or `$(...)`). The runner's leftover commit stays as a fallback, with a message built from the changed files
+  (`docs: add left.txt` plus the file list) instead of "uncommitted changes".
+- **`yoda-check`: build and tests for the agent.** The runner puts a per-run `yoda-check` on the agent's PATH
+  (`list`, `install`, `typecheck`, `lint`, `test`, `all`). The commands are fixed from the dev profile, or from the
+  default branch's build files (`./mvnw`, Gradle, the package manager, Go, Cargo, Python, make), never from the
+  agent's branch. They run where the runner's checks run: in the sandbox container, with network only for
+  `install`, a JDK image for Maven or Gradle, and a run-scoped home for the dependency cache. They run on the
+  machine only where `"verifySandbox": "none"` and the admin switch already allow it. `"codeBuildTools": "off"`
+  turns it off. The run's result says which checks the agent ran.
+
 ## 1.78.0 — 2026-12-12
 
 **Yoda Tester: check for updates.** The browser still updates the extension from the Chrome Web Store (or Edge

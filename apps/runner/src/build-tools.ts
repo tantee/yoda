@@ -125,7 +125,7 @@ export type BuildHeld = 'off' | 'sandbox' | 'admin' | null
 const HELD_ADVICE: Record<Exclude<BuildHeld, null>, string> = {
   off: 'เจ้าของ runner ปิดไว้ (codeBuildTools: "off") ตั้งเป็น "on" ถ้าต้องการให้ agent รัน build และ test บนเครื่องนี้ / The runner\'s owner turned this off (codeBuildTools: "off"); set it to "on" to let the agent build and test on this machine.',
   sandbox:
-    'runner นี้ตรวจโค้ดใน sandbox (verifySandbox) build และ test จึงรันในการตรวจของ runner (verify) แทน ถ้าต้องการให้ agent รันเองบนเครื่องนี้ เจ้าของ runner ตั้ง codeBuildTools: "on" / This runner checks code in a sandbox (verifySandbox), so builds and tests run in its checks (verify) instead; to let the agent run them on this machine, the runner\'s owner sets codeBuildTools: "on".',
+    'runner นี้ตรวจโค้ดใน sandbox (verifySandbox) agent จึงรัน build และ test ผ่าน `yoda-check` ใน sandbox แทนการเรียกเครื่องมือโดยตรง (ตั้งแต่ 1.79.0) ถ้าต้องการให้ agent รันเองบนเครื่องนี้ เจ้าของ runner ตั้ง codeBuildTools: "on" / This runner checks code in a sandbox (verifySandbox), so the agent runs builds and tests with `yoda-check` in that sandbox instead of calling the build tool directly (since 1.79.0); to let it run them on this machine, the runner\'s owner sets codeBuildTools: "on".',
   admin:
     'ผู้ดูแลระบบยังไม่อนุญาตให้รันโค้ดนอก sandbox เปิดได้ที่ Runners → "Allow runners to check code without a sandbox" หรือเจ้าของ runner ตั้ง codeBuildTools: "on" / An admin has not allowed code to run without a sandbox: Runners → "Allow runners to check code without a sandbox", or the runner\'s owner sets codeBuildTools: "on".',
 }

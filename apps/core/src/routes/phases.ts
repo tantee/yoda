@@ -1,10 +1,11 @@
-import { PhasePlanInput, PhaseReasonInput, RepoScopeInput } from '@yoda/shared'
+import { PhasePlanInput, PhaseReasonInput, RepoProceedInput, RepoScopeInput } from '@yoda/shared'
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { requireStaff } from '../auth/plugin.js'
 import { runWork } from '../work/context.js'
 import { cancelPhase, getPhasePlan, replanForRepos, requestPhasePlan, runAsOnePhase, savePhasePlan } from '../work/phases.js'
 import { getItemRepos, putRepoScope } from '../work/repo-plan.js'
+import { proceedRepo } from '../work/repo-order.js'
 
 const IdParams = z.object({ id: z.string().uuid() })
 const PhaseParams = z.object({ id: z.string().uuid(), phaseId: z.string().uuid() })
@@ -35,6 +36,27 @@ export function phaseRoutes(app: FastifyInstance): void {
       const change = await putRepoScope(ctx, me, id, repoId, input)
       if (change) await replanForRepos(ctx, change)
     })
+    return getItemRepos(db(), me, id)
+  })
+
+  /**
+   * 1.79.0: a PM (stream lead, admin) lets the work that waits for this repository go on although it is not ready
+   * (with a reason); DELETE takes it back (docs/design/repo-order-and-mr-watch.md).
+   */
+  app.post('/work-items/:id/repos/:repoId/proceed', async (request) => {
+    requireStaff(request)
+    const { id, repoId } = RepoParams.parse(request.params)
+    const input = RepoProceedInput.parse(request.body ?? {})
+    const me = request.me
+    await runWork(app.deps, { id: me.id, kind: 'person' }, (ctx) => proceedRepo(ctx, me, id, repoId, input))
+    return getItemRepos(db(), me, id)
+  })
+
+  app.delete('/work-items/:id/repos/:repoId/proceed', async (request) => {
+    requireStaff(request)
+    const { id, repoId } = RepoParams.parse(request.params)
+    const me = request.me
+    await runWork(app.deps, { id: me.id, kind: 'person' }, (ctx) => proceedRepo(ctx, me, id, repoId, null))
     return getItemRepos(db(), me, id)
   })
 

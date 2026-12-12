@@ -10,6 +10,7 @@ import type { JobRun } from '../jobs/queue.js'
 import { recordEvent, runWork, type WorkCtx, type WorkDeps } from '../work/context.js'
 import { isPmOrLead, memberRoles } from '../work/engine.js'
 import { canSeeProject } from '../work/queries.js'
+import { afterMrChange } from '../work/repo-order.js'
 
 type Conn = Db | Tx
 
@@ -60,7 +61,13 @@ export async function refreshMrHealth(deps: CodeHostDeps, run: Pick<JobRun, 'id'
       healthCheckedAt: sql`now()`,
     })
     .where(eq(mergeRequests.id, run.id))
+  // 1.79.0: a conflict that appeared (or went away) changes what waits for this merge request (repo-order.ts).
+  if (h.conflicts !== null && h.conflicts !== row.mr.hasConflicts && row.mr.workItemId && isWorkDeps(deps)) {
+    await runWork(deps, { id: null, kind: 'system' }, (ctx) => afterMrChange(ctx, run.id))
+  }
 }
+
+const isWorkDeps = (d: CodeHostDeps): d is CodeHostDeps & WorkDeps => 'jobs' in d && 'bus' in d
 
 /** Job `code-mr-health-sweep` (nightly; `{ id: projectId }` or `all`): queues a health check of every open merge request. */
 export async function sweepMrHealth(deps: { db: Db; jobs: { send: (n: 'code-mr-health', d: { id: string }) => Promise<unknown> } }, run: Pick<JobRun, 'id'>): Promise<number> {

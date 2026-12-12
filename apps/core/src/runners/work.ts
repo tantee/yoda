@@ -63,6 +63,7 @@ import { baseBranchFor } from '../streams/service.js'
 import { importedBranchOf } from '../imports/service.js'
 import { phaseBaseBranch } from '../work/phases.js'
 import { acrossRepos, holdForRepos, itemRepoLinks, mrListText, pendingRepos, runnerUpgradeNeeded, upstreamFor } from '../work/repo-plan.js'
+import { fixFocusOf } from '../work/repo-order.js'
 export type { RunCode }
 
 /** Runner calls that read knowledge may embed the query. */
@@ -95,7 +96,11 @@ async function capabilityOf(tx: Tx, item: WorkItemRow, task: { stepKey: string; 
   return def?.steps.find((s) => s.key === task.stepKey)?.tasks.find((t) => t.key === task.templateTaskKey)?.capability ?? null
 }
 
-async function runCode(db: RunnerDeps['db'] | Tx, item: Pick<WorkItemRow, 'id' | 'title' | 'projectId' | 'streamId' | 'featureFlag' | 'parentId'>): Promise<RunCode> {
+async function runCode(
+  db: RunnerDeps['db'] | Tx,
+  item: Pick<WorkItemRow, 'id' | 'title' | 'projectId' | 'streamId' | 'featureFlag' | 'parentId'>,
+  opts: { /** 1.79.0: the run's task: a fix of an earlier repository's merge request works that repository first. */ taskId?: string } = {},
+): Promise<RunCode> {
   const rows = await db
     .select({
       repoId: projectRepos.id,
@@ -133,6 +138,13 @@ async function runCode(db: RunnerDeps['db'] | Tx, item: Pick<WorkItemRow, 'id' |
   const imported = await importedBranchOf(db, item.id)
   // 1.67.0: the repositories still waiting for this item's change come first, in the plan's order.
   const waiting = new Set((await pendingRepos(db, item.id)).map((r) => r.repoId))
+  // 1.79.0: an automatic fix of an earlier repository's merge request (its pipeline failed while the next repository
+  // waited for it): that repository is the one this run works, so it alone is marked waiting and comes first.
+  const fix = opts.taskId ? await fixFocusOf(db, opts.taskId) : null
+  if (fix && rows.some((r) => r.repoId === fix.repoId)) {
+    waiting.clear()
+    waiting.add(fix.repoId)
+  }
   const across = waiting.size > 0 || rows.length > 1
   const repos = []
   for (const { scopeOrder: _order, ...r } of rows) {
@@ -197,7 +209,7 @@ export async function getContextPack(
     .innerJoin(workItems, eq(workItems.id, tasks.workItemId))
     .where(eq(tasks.id, run.taskId))
   if (!row || !(await canSeeProject(deps.db, rc.owner, row.projectId))) throw notFound()
-  const code = await runCode(deps.db, row.item)
+  const code = await runCode(deps.db, row.item, { taskId: run.taskId })
   // The template task's capability (null for a task without one, e.g. an ad hoc task), so the runner knows
   // whether its result is a merge request.
   const def = (await templateById(deps.db, row.item.templateId)) as WorkflowTemplateDef | null

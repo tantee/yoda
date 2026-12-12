@@ -16,6 +16,8 @@ import { newRunnerToken } from '../src/runners/tokens.js'
 import { getContextPack, recordConvention, submitResult, writeKnowledge } from '../src/runners/work.js'
 import { latestTemplate } from '../src/workflow/seed.js'
 import { runWork } from '../src/work/context.js'
+import { afterMrChange } from '../src/work/repo-order.js'
+import { autoFixPipeline } from '../src/work/followups.js'
 import { acceptRunnerResultAsSystem } from '../src/work/engine.js'
 import { FakeGitLab, startFakeGitLab } from './fake-gitlab.js'
 import { resetDb, testDb } from './helpers.js'
@@ -46,7 +48,7 @@ let apiRepo: string
 let webRepo: string
 let rc: RunnerCtx
 
-const call = (who: Who, method: 'GET' | 'POST' | 'PUT', url: string, payload?: unknown) =>
+const call = (who: Who, method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, payload?: unknown) =>
   app.inject({ method, url, headers: auth(who), payload: payload as object | undefined })
 const deps = () => app.deps as AppDeps & { config: AppDeps['config'] & { runnerLeaseSeconds: number } }
 const drain = () => InlineJobQueue.drainAll()
@@ -82,7 +84,7 @@ async function runnerFor(who: Who, version = '1.67.0'): Promise<RunnerCtx> {
 }
 
 /** A runner run of the item's implement task: claim, read the pack, push and open a merge request in `repoId` (unless none), submit. */
-async function run(itemId: string, opts: { repoId: string | null; text?: string; worked?: string; rc?: RunnerCtx }) {
+async function run(itemId: string, opts: { repoId: string | null; text?: string; worked?: string; rc?: RunnerCtx; /** 1.79.0: the merge request's CI result (default green). */ pipeline?: 'success' | 'failed' | 'none' }) {
   const rc0 = opts.rc ?? rc
   const [t] = await app.deps.db
     .select()
@@ -97,6 +99,8 @@ async function run(itemId: string, opts: { repoId: string | null; text?: string;
     const gl = opts.repoId === apiRepo ? API_ID : WEB_ID
     fake.pushBranch(gl, pack.code.branch)
     mrUrl = (await openMergeRequest({ ...deps(), gitlab: app.deps.gitlab }, rc0, { runId: run.id, repoId: opts.repoId, sourceBranch: pack.code.branch, title: 'Add the note field', description: 'Adds it.' })).url
+    // 1.79.0: the next repository waits for this one's pipeline: CI ran (green unless the test says otherwise).
+    if ((opts.pipeline ?? 'success') !== 'none') await app.deps.db.update(mergeRequests).set({ pipeline: opts.pipeline ?? 'success' }).where(eq(mergeRequests.url, mrUrl))
   }
   const out = await submitResult(deps(), rc0, { runId: run.id, text: opts.text ?? `Done.${mrUrl ? `\n\nMerge request: ${mrUrl}` : ''}`, repoId: opts.worked ?? opts.repoId ?? pack.code.repos[0]!.repoId })
   await drain()
@@ -261,7 +265,19 @@ describe('work across repositories', { timeout: 120_000 }, () => {
     expect(apiMr.description).toContain(`/work-items/${id}`)
     // The UI phase has not started: it waits for the backend phase.
     expect((await phasesOf(id)).phases[1]!.state).toBe('waiting')
+    // 1.79.0: the backend's pipeline goes red before its phase is done: done is not enough, the UI phase waits for a
+    // green pipeline (or a PM's word), and starts when it turns green.
+    const [apiRow] = await app.deps.db.select().from(mergeRequests).where(eq(mergeRequests.repoId, apiRepo))
+    await app.deps.db.update(mergeRequests).set({ pipeline: 'failed' }).where(eq(mergeRequests.id, apiRow!.id))
     await finishPhaseTasks(backend)
+    v = await phasesOf(id)
+    expect(v.phases.map((p) => [p.state, p.wait])).toEqual([
+      ['done', null],
+      ['waiting', 'upstream'],
+    ])
+    await app.deps.db.update(mergeRequests).set({ pipeline: 'success' }).where(eq(mergeRequests.id, apiRow!.id))
+    await runWork(app.deps, { id: null, kind: 'system' }, (ctx) => afterMrChange(ctx, apiRow!.id))
+    await drain()
 
     v = await phasesOf(id)
     expect(v.phases.map((p) => p.state)).toEqual(['done', 'running'])
@@ -645,7 +661,7 @@ describe('an item across repositories without phases', { timeout: 60_000 }, () =
   })
 
   /** The repo-scope job's AI decides the planned set. */
-  const planRepos = (repos: { path: string; change: boolean; reason: string }[]) => runRepoScope(planDeps(scripted({ repos })), { id: itemId })
+  const planRepos = (repos: { path: string; change: boolean; reason: string; after?: string[] }[]) => runRepoScope(planDeps(scripted({ repos })), { id: itemId })
   const planBoth = () =>
     planRepos([
       { path: API, change: true, reason: 'The schema gets the note field' },
@@ -718,6 +734,130 @@ describe('an item across repositories without phases', { timeout: 60_000 }, () =
     expect(done.state).toBe('accepted')
     expect(done.result?.text).toContain(`${API}!`)
     expect(done.result?.text).toContain(`${WEB}!`)
+  })
+
+  describe('the order of work is enforced (1.79.0)', () => {
+    const apiMr = async () => (await app.deps.db.select().from(mergeRequests).where(and(eq(mergeRequests.workItemId, itemId), eq(mergeRequests.repoId, apiRepo))))[0]!
+    const implementId = async () => (await latest(itemId, 'implement'))!.id
+    const claimRefusal = async () => {
+      try {
+        const { run: r } = await claimTask(deps(), rc, await implementId())
+        return { claimed: r.id }
+      } catch (err) {
+        return { reason: (err as { body?: { reason?: string } }).body?.reason ?? String(err) }
+      }
+    }
+
+    it('the web UI waits while the backend merge request is red, running or conflicting; it starts once it is green', async () => {
+      await planBoth()
+      expect((await run(itemId, { repoId: apiRepo, pipeline: 'failed' })).outcome).toBe('repos_pending')
+      // No runner is offered or may claim the next repository's work, and the card says why.
+      expect(await claimRefusal()).toEqual({ reason: 'repos_waiting' })
+      let r = await reposOf(itemId)
+      expect(r.waiting).toEqual({ repoId: webRepo, path: WEB, on: [expect.objectContaining({ path: API, readiness: 'pipeline_failed' })] })
+      expect(r.repos.map((x) => [x.path, x.readiness])).toEqual([
+        [API, 'pipeline_failed'],
+        [WEB, 'no_mr'],
+      ])
+      const [waited] = await app.deps.db.select().from(events).where(and(eq(events.workItemId, itemId), eq(events.type, 'work_item.repos_waiting')))
+      expect(waited?.payload).toMatchObject({ path: WEB, on: [{ path: API, readiness: 'pipeline_failed' }] })
+      const mr = await apiMr()
+      await app.deps.db.update(mergeRequests).set({ pipeline: 'running' }).where(eq(mergeRequests.id, mr.id))
+      expect(await claimRefusal()).toEqual({ reason: 'repos_waiting' })
+      await app.deps.db.update(mergeRequests).set({ pipeline: 'success', hasConflicts: true }).where(eq(mergeRequests.id, mr.id))
+      expect((await reposOf(itemId)).waiting?.on).toEqual([expect.objectContaining({ readiness: 'conflict' })])
+      await app.deps.db.update(mergeRequests).set({ hasConflicts: false }).where(eq(mergeRequests.id, mr.id))
+      r = await reposOf(itemId)
+      expect(r.waiting).toBeNull()
+      const two = await run(itemId, { repoId: webRepo })
+      expect(['accepted', 'already_done']).toContain(two.outcome)
+    })
+
+    it('a PM lets the work go on with a reason; others may not; taking it back makes it wait again', async () => {
+      await planBoth()
+      await run(itemId, { repoId: apiRepo, pipeline: 'failed' })
+      expect((await call(dev, 'POST', `/work-items/${itemId}/repos/${apiRepo}/proceed`, { reason: 'flaky e2e job' })).statusCode).toBe(403)
+      expect((await call(pm, 'POST', `/work-items/${itemId}/repos/${apiRepo}/proceed`, { reason: 'x' })).statusCode).toBe(400)
+      expect((await reposOf(itemId)).canProceed).toBe(true)
+      const res = await call(pm, 'POST', `/work-items/${itemId}/repos/${apiRepo}/proceed`, { reason: 'The failing job is a known flaky e2e test' })
+      expect(res.statusCode).toBe(200)
+      const v = res.json() as WorkItemReposView
+      expect(v.waiting).toBeNull()
+      expect(v.repos.find((x) => x.path === API)!.proceeded).toMatchObject({ reason: 'The failing job is a known flaky e2e test' })
+      expect(await app.deps.db.select().from(events).where(and(eq(events.workItemId, itemId), eq(events.type, 'work_item.repo_proceed')))).toHaveLength(1)
+      expect((await call(pm, 'DELETE', `/work-items/${itemId}/repos/${apiRepo}/proceed`)).statusCode).toBe(200)
+      expect(await claimRefusal()).toEqual({ reason: 'repos_waiting' })
+      await call(pm, 'POST', `/work-items/${itemId}/repos/${apiRepo}/proceed`, { reason: 'The failing job is a known flaky e2e test' })
+      expect(await claimRefusal()).toMatchObject({ claimed: expect.any(String) })
+    })
+
+    it('a repository the plan says can run in parallel (after: []) does not wait', async () => {
+      await planRepos([
+        { path: API, change: true, reason: 'Fix the resolver' },
+        { path: WEB, change: true, reason: 'Fix the label (no contract change)', after: [] } as never,
+      ])
+      expect((await reposOf(itemId)).repos.map((x) => [x.path, x.after])).toEqual([
+        [API, null],
+        [WEB, []],
+      ])
+      await run(itemId, { repoId: apiRepo, pipeline: 'failed' })
+      expect((await reposOf(itemId)).waiting).toBeNull()
+      // A person sets it back to "after the backend".
+      expect((await call(sa, 'PUT', `/work-items/${itemId}/repos/${webRepo}/scope`, { scope: 'change', reason: 'Uses the new field', after: [apiRepo] })).statusCode).toBe(200)
+      expect((await reposOf(itemId)).waiting?.on.map((o) => o.path)).toEqual([API])
+      expect((await call(sa, 'PUT', `/work-items/${itemId}/repos/${webRepo}/scope`, { scope: 'change', reason: 'x', after: [webRepo] })).statusCode).toBe(400)
+    })
+
+    it('a red pipeline goes back to the coding agent for that repository, at most twice; then a person is asked', async () => {
+      await planBoth()
+      await run(itemId, { repoId: apiRepo, pipeline: 'failed' })
+      const mr = await apiMr()
+      const fix = async (pipelineId: number) => {
+        await runWork(app.deps, { id: null, kind: 'system' }, (ctx) =>
+          ctx.tx.insert(events).values({ type: 'code.pipeline', projectId, workItemId: itemId, taskId: null, payload: { mergeRequestId: mr.id, pipelineId, status: 'failed' } }).then(() => undefined),
+        )
+        await autoFixPipeline(app.deps as never, { id: mr.id })
+        await drain()
+      }
+      await fix(101)
+      const [sent] = await app.deps.db.select().from(events).where(and(eq(events.workItemId, itemId), eq(events.type, 'code.auto_fix')))
+      expect(sent?.payload).toMatchObject({ held: true, repoId: apiRepo, attempt: 1, of: 2 })
+      expect((await latest(itemId, 'implement'))!.feedback).toContain(`Work only in ${API}`)
+      // The fix run is not held back by the wait (it is the wait's cure) and works the backend first.
+      const one = await run(itemId, { repoId: apiRepo, pipeline: 'failed' })
+      expect(one.pack.code.repos.map((x) => [x.path, x.pending])).toEqual([
+        [API, true],
+        [WEB, false],
+      ])
+      expect(one.outcome).toBe('repos_pending')
+      await fix(102)
+      const two = await run(itemId, { repoId: apiRepo, pipeline: 'failed' })
+      expect(two.outcome).toBe('repos_pending')
+      // The third red pipeline: no third fix; the PMs are asked once, and the card lists it.
+      await fix(103)
+      expect(await app.deps.db.select().from(events).where(and(eq(events.workItemId, itemId), eq(events.type, 'code.auto_fix')))).toHaveLength(2)
+      const [skipped] = await app.deps.db.select().from(events).where(and(eq(events.workItemId, itemId), eq(events.type, 'code.auto_fix_skipped')))
+      expect(skipped?.reason).toBe('attempts_exhausted')
+      await fix(104)
+      const asked = await app.deps.db.select().from(events).where(and(eq(events.workItemId, itemId), eq(events.type, 'code.mr_needs_person')))
+      expect(asked.map((a) => a.reason)).toEqual(['fixes_exhausted'])
+      const told = await app.deps.db.select().from(notifications).where(eq(notifications.personId, pm.id))
+      expect(told.filter((n) => n.title.includes('ยังไม่ผ่านหลังให้ AI แก้'))).toHaveLength(1)
+      expect((await reposOf(itemId)).fixesExhausted).toEqual([expect.objectContaining({ path: API, attempts: 2 })])
+      expect(await claimRefusal()).toEqual({ reason: 'repos_waiting' })
+    })
+
+    it('a conflict on the merge request the next repository waits for asks a person (resolving writes the branch)', async () => {
+      await planBoth()
+      await run(itemId, { repoId: apiRepo })
+      const mr = await apiMr()
+      await app.deps.db.update(mergeRequests).set({ hasConflicts: true }).where(eq(mergeRequests.id, mr.id))
+      for (let i = 0; i < 2; i++) await runWork(app.deps, { id: null, kind: 'system' }, (ctx) => afterMrChange(ctx, mr.id))
+      const asked = await app.deps.db.select().from(events).where(and(eq(events.workItemId, itemId), eq(events.type, 'code.mr_needs_person')))
+      expect(asked.map((a) => a.reason)).toEqual(['conflict'])
+      const told = await app.deps.db.select().from(notifications).where(eq(notifications.personId, pm.id))
+      expect(told.filter((n) => n.title.includes('มี conflict'))).toHaveLength(1)
+    })
   })
 
   it('a person says a repository needs no change (with the reason): the held code task completes', async () => {

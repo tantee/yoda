@@ -331,7 +331,10 @@ describe('D10: a failed pipeline starts an automatic fix, at most twice a day', 
     expect(await fixes()).toBe(2)
     expect((await latest('implement')).state).toBe('accepted')
     const skipped = await (await db()).select().from(events).where(and(eq(events.workItemId, itemId), eq(events.type, 'code.auto_fix_skipped')))
-    expect(skipped[0]).toMatchObject({ reason: 'daily_limit' })
+    // 1.79.0: the same merge request had its 2 fixes, so a person is asked (before the daily limit, which also holds).
+    expect(skipped[0]).toMatchObject({ reason: 'attempts_exhausted', payload: expect.objectContaining({ attempts: 2 }) })
+    const asked = await (await db()).select().from(events).where(and(eq(events.workItemId, itemId), eq(events.type, 'code.mr_needs_person')))
+    expect(asked).toHaveLength(1)
   })
 
   it('does nothing when the admin turned it off', async () => {

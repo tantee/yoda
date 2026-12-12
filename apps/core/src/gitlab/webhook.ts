@@ -19,6 +19,7 @@ import { queueSweepForRepos } from '../test-env/service.js'
 import { inScope, type RepoScope } from '../code-hosts/connections.js'
 import { PIPELINE_STATES } from '../code-hosts/host.js'
 import { queueHealth, queueTargetHealth } from '../streams/health.js'
+import { afterMrChange } from '../work/repo-order.js'
 
 export type WebhookResult = { ok: true; duplicate?: true; ignored?: true }
 
@@ -492,6 +493,8 @@ export async function pipelineResult(
   status: PipelineStatus,
   pipelineKey: number | string,
 ): Promise<void> {
+  // 1.79.0: work waiting for this merge request (the next repository, a later phase) re-checks it (repo-order.ts).
+  if (mr.workItemId && status !== 'pending' && status !== 'running') await afterMrChange(ctx, mr.id)
   if (status !== 'failed' || !mr.workItemId) return
   await lockKey(ctx, `gitlab-pipeline:${mr.id}:${pipelineKey}`)
   const [seen] = await ctx.tx

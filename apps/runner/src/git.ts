@@ -7,6 +7,7 @@ import { dirname, isAbsolute, join, relative } from 'node:path'
 import type { RunnerConfig } from './config.js'
 import type { RunCode } from './core.js'
 import { IMPORT_BRANCH } from '@yoda/shared'
+import { parsePorcelain, type LeftoverChange } from './commit-message.js'
 
 type Repo = RunCode['repos'][number]
 
@@ -901,10 +902,12 @@ export async function headCommit(ws: Pick<Workspace, 'dir' | 'gitDir'>): Promise
  * Commits whatever the agent left uncommitted (`git add -A`, so .gitignore applies) on the current branch.
  * Returns whether it made a commit. The push guard still checks the branch afterwards.
  */
-export async function commitLeftovers(ws: Pick<Workspace, 'dir' | 'gitDir'>, message: string): Promise<boolean> {
+export async function commitLeftovers(ws: Pick<Workspace, 'dir' | 'gitDir'>, message: string | ((changes: LeftoverChange[]) => string)): Promise<boolean> {
   if (!(await inWorktree(ws, ['status', '--porcelain']))) return false
   await inWorktree(ws, ['add', '-A'])
-  await inWorktree(ws, ['commit', '--quiet', '--no-verify', '-m', message])
+  // 1.79.0: the message may be made from what is staged (commit-message.ts), after .gitignore applied.
+  const text = typeof message === 'string' ? message : message(parsePorcelain(await inWorktree(ws, ['status', '--porcelain', '--untracked-files=no'])))
+  await inWorktree(ws, ['commit', '--quiet', '--no-verify', '-m', text])
   return true
 }
 

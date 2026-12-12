@@ -1,5 +1,5 @@
-import { ACTIVE_TASK_STATES, AUTO_FIX_PER_DAY, redactLog, type Me, type SendReviewCommentsInput, type TemplateTask, type WorkflowTemplateDef } from '@yoda/shared'
-import { and, desc, eq, isNull, sql } from 'drizzle-orm'
+import { ACTIVE_TASK_STATES, AUTO_FIX_PER_DAY, AUTO_FIX_PER_MR, redactLog, type Me, type SendReviewCommentsInput, type TemplateTask, type WorkflowTemplateDef } from '@yoda/shared'
+import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm'
 import { forbidden, HttpError } from '../auth/plugin.js'
 import type { Db, Tx } from '../db/client.js'
 import { events, mergeRequests, projectRepos, projects, runnerSettings, tasks, workItems } from '../db/schema.js'
@@ -13,6 +13,8 @@ import { createTaskAttempt } from './tasks.js'
 import { sensitiveDefectIds } from '../defects/ai-view.js'
 import { commentsFeedback, markSent, openReviewComments } from './review-comments.js'
 import { dropTaskDrafts } from './drafts.js'
+import { activeCodeTask } from './repo-plan.js'
+import { askPersonAboutMr, upstreamWait } from './repo-order.js'
 
 type TaskRow = typeof tasks.$inferSelect
 
@@ -129,6 +131,35 @@ async function autoFixesToday(tx: Tx, workItemId: string): Promise<number> {
   return row?.n ?? 0
 }
 
+/** Automatic fixes already sent for one merge request (over its life). */
+async function autoFixesOfMr(tx: Tx, workItemId: string, mergeRequestId: string): Promise<number> {
+  const [row] = await tx
+    .select({ n: sql<number>`count(*)::int` })
+    .from(events)
+    .where(and(eq(events.workItemId, workItemId), eq(events.type, 'code.auto_fix'), sql`${events.payload}->>'mergeRequestId' = ${mergeRequestId}`))
+  return row?.n ?? 0
+}
+
+/**
+ * 1.79.0: the item's code task, held open for the repositories still waiting (its latest word is `code.repos_pending`,
+ * or an earlier automatic fix of it), when the merge request in `repoId` is one the next repository waits for. Not
+ * while a runner works it or a person has it.
+ */
+async function heldCodeTask(tx: Tx, item: WorkItemRow, repoId: string): Promise<TaskRow | null> {
+  if (item.parentId) return null
+  const t = await activeCodeTask(tx, item)
+  if (!t || t.state !== 'open' || t.assigneeId || t.executor !== 'ai') return null
+  const [last] = await tx
+    .select({ type: events.type })
+    .from(events)
+    .where(and(eq(events.taskId, t.id), inArray(events.type, ['code.repos_pending', 'code.auto_fix', 'ai.failed', 'ai.retried'])))
+    .orderBy(desc(events.seq))
+    .limit(1)
+  if (last?.type !== 'code.repos_pending' && last?.type !== 'code.auto_fix') return null
+  const wait = await upstreamWait(tx, item, new Date())
+  return wait?.on.some((o) => o.repoId === repoId) ? t : null
+}
+
 /** The failed checks as the AI's feedback: the pipeline, then each failed job with its log tail (redacted). */
 export function pipelineFeedback(mr: { mrIid: number; url: string }, checks: HostFailedCheck[], opts: { withheld?: boolean } = {}): string {
   const head = `The CI pipeline of merge request !${mr.mrIid} (${mr.url}) failed. Find the cause, fix it on the same branch, and run the failing checks locally before you finish.`
@@ -199,7 +230,24 @@ export async function autoFixPipeline(deps: SyncDeps, run: Pick<JobRun, 'id'>): 
       .limit(1)
     if (done) return
     const cr = await codeReviewOf(tx, item)
-    if (typeof cr === 'string') return
+    // 1.79.0: across repositories, the code task is held open while the next repository waits for this merge request
+    // (repo-order.ts): the fix goes to that held task, and its next run works this repository first.
+    const held = typeof cr === 'string' ? await heldCodeTask(tx, item, row.mr.repoId) : null
+    if (typeof cr === 'string' && !held) return
+    // Orca's "fix attempt k of 2": per merge request, then a person decides (besides the daily limit per item).
+    const tried = await autoFixesOfMr(tx, workItemId, row.mr.id)
+    if (tried >= AUTO_FIX_PER_MR) {
+      await recordEvent(ctx, {
+        type: 'code.auto_fix_skipped',
+        projectId: item.projectId,
+        workItemId,
+        taskId: null,
+        reason: 'attempts_exhausted',
+        payload: { mergeRequestId: row.mr.id, pipelineId: pipelineKey, attempts: tried },
+      })
+      await askPersonAboutMr(ctx, item, { id: row.mr.id, mrIid: row.mr.mrIid, url: row.mr.url, path: row.repo.pathWithNamespace }, 'fixes_exhausted', tried)
+      return
+    }
     if ((await autoFixesToday(tx, workItemId)) >= AUTO_FIX_PER_DAY) {
       await recordEvent(ctx, {
         type: 'code.auto_fix_skipped',
@@ -211,13 +259,33 @@ export async function autoFixPipeline(deps: SyncDeps, run: Pick<JobRun, 'id'>): 
       })
       return
     }
-    const taskId = await reworkCode(ctx, item, cr, pipelineFeedback(row.mr, sensitive ? [] : checks, { withheld: sensitive }), 'pipeline')
+    const feedback = pipelineFeedback(row.mr, sensitive ? [] : checks, { withheld: sensitive })
+    let taskId: string
+    if (held) {
+      // The held task keeps its attempt: the feedback is the fix, and the `held` event points its next run at this
+      // repository (fixFocusOf). Its runner is the one that holds the session (as any follow-up).
+      taskId = held.id
+      await tx
+        .update(tasks)
+        .set({ feedback: `${feedback}\n\nWork only in ${row.repo.pathWithNamespace} this time, on the merge request's branch \`${row.mr.sourceBranch}\`. The repositories after it wait until this pipeline is green.`, updatedAt: sql`now()` })
+        .where(eq(tasks.id, held.id))
+    } else {
+      taskId = await reworkCode(ctx, item, cr as CodeReview, feedback, 'pipeline')
+    }
     await recordEvent(ctx, {
       type: 'code.auto_fix',
       projectId: item.projectId,
       workItemId,
       taskId,
-      payload: { mergeRequestId: row.mr.id, mrIid: row.mr.mrIid, pipelineId: pipelineKey, jobs: sensitive ? [] : checks.map((c) => c.name).slice(0, 5) },
+      payload: {
+        mergeRequestId: row.mr.id,
+        mrIid: row.mr.mrIid,
+        pipelineId: pipelineKey,
+        jobs: sensitive ? [] : checks.map((c) => c.name).slice(0, 5),
+        attempt: tried + 1,
+        of: AUTO_FIX_PER_MR,
+        ...(held ? { held: true, repoId: row.mr.repoId } : {}),
+      },
     })
   })
 }

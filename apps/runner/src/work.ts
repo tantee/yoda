@@ -13,6 +13,8 @@ import { contractFiles, detectCodegen, type Codegen } from './codegen.js'
 import { SessionSink, type SinkOptions } from './session.js'
 import { loadDevProfile, touchesUi, type LoadedProfile } from './devprofile.js'
 import { CODE_GIT_RULES, codeBuildRules, policyNote, type BuildHeld } from './build-tools.js'
+import { agentChecksNote, bakeChecks, checkCommands, checkHome, imageFor, installCheckTool, type CheckTool } from './check-tool.js'
+import { issueRefOf, leftoverCommitMessage, type LeftoverChange } from './commit-message.js'
 import { checksSummary, planChecks, retryPrompt, runChecks, type Check, type ChecksPlan } from './verify.js'
 import { resolutionNotes, resolveChecks } from './resolve.js'
 import { captureMockups, captureNote, keepMockup, revisionPrompt, takeMockup, unpackPrototype, type MockupCapture, type RunContainer } from './mockup.js'
@@ -76,7 +78,6 @@ export function heartbeatInterval(leaseExpiresAt: string | undefined, now = Date
 export const noNewCommitsNote = (sha: string) =>
   `ไม่มี commit ใหม่ในรอบนี้: branch และ merge request ยังอยู่ที่ ${sha.slice(0, 12)} เหมือนเดิม / No new commits in this run: the branch and its merge request are unchanged (still at ${sha.slice(0, 12)}).`
 export const NO_CODE_CHANGES = 'ไม่มีการเปลี่ยนแปลงโค้ด: agent ไม่ได้ commit จึงไม่มี merge request / No code changes: the agent made no commits, so no merge request was opened.'
-const LEFTOVERS_MESSAGE = 'yoda: uncommitted changes from agent run'
 /** Capabilities whose result is a merge request; the others submit their summary only. */
 const CODE_CAPABILITIES: RunnerCapability[] = ['code-change']
 
@@ -428,6 +429,8 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
   let continued: string | null = null
   let keepForFollowUp = false
   let keptBranch = ''
+  /** 1.79.0: the agent's `yoda-check` for this run (removed when the run ends, with its home and log). */
+  let checkTool: CheckTool | null = null
   /** Core 1.47+: the run works on a branch imported into the work item (not a `yoda/…` one). */
   let isImported = false
   /** Gives the run back. Every failure is logged here with its reason (the same text core records). */
@@ -904,6 +907,29 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
       buildHeld = buildOn || !buildRules.length ? null : cfg.codeBuildTools === 'off' ? 'off' : cfg.verifySandbox === 'none' ? 'admin' : 'sandbox'
       codeAllow = [...CODE_GIT_RULES, ...(buildOn ? buildRules : [])]
       if (buildOn && buildRules.length) log(`run ${runId}: the agent may build and test with ${buildRules.length} command rule(s) of this repository`)
+      // 1.79.0: the repository's checks for the agent, where the runner's own checks run (its sandbox container by
+      // default): `yoda-check test` (check-tool.ts). Commands from the dev profile or the default branch's build files.
+      // Its own sandbox plan: the agent's checks do not need the runner's checks after the run (`verify`) to be on.
+      const toolPlan = cfg.codeBuildTools === 'off' ? null : await planChecks({ ...cfg, verify: true }, pack.code.checks?.allowUnsandboxed ?? false)
+      if (toolPlan && toolPlan.mode !== 'off') {
+        const found = checkCommands(dev.profile, await filesAtRef(at, atDefault, '').catch(() => []))
+        const baked = bakeChecks({
+          commands: found.commands,
+          plan: toolPlan,
+          sandbox: cfg,
+          image: imageFor(cfg, found.toolchain),
+          dir,
+          gitDirs: [join(workspace.clone, '.git'), workspace.gitDir],
+          home: await checkHome(cfg.workRoot, runId),
+          runKey: runId.slice(0, 8),
+          ...(process.getuid ? { uid: process.getuid(), gid: process.getgid?.() } : {}),
+        })
+        checkTool = await installCheckTool(baked, { log: join(cfg.workRoot, runId, 'agent-checks.log'), timeoutMs: cfg.verifyTimeoutMinutes * 60_000, where: toolPlan.mode })
+        if (checkTool) {
+          codeAllow.push('Bash(yoda-check:*)')
+          log(`run ${runId}: the agent may run ${checkTool.names.join(', ')} with yoda-check (${toolPlan.mode}${found.inferred ? ', inferred from the build files' : ''})`)
+        }
+      }
       // (Not when resuming after a restart: the agent may have committed before it.)
       startHead = resuming ? null : await headCommit(workspace).catch(() => null)
       if (checksPlan.mode === 'off' && cfg.verify) log(`run ${runId}: checks skipped: ${checksPlan.why}`)
@@ -922,9 +948,19 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
       },
       dev && evidenceDir ? { profile: dev.profile, source: dev.source, evidencePrefix: `${relative(dir, evidenceDir)}/`, verified: checksPlan.mode !== 'off' && !!dev.profile?.test } : undefined,
       code && (upstream.length || upstreamMissing.length || (codegen && pack.code.repos.length > 1)) ? { upstream, missing: upstreamMissing, codegen } : undefined,
+      code && repo ? { issueRef: issueRefOf(repo), checks: checkTool ? { names: checkTool.names, where: checkTool.where } : null } : undefined,
     )
 
-    const agentInput = { dir, prompt, timeoutMs: cfg.maxTurnsMinutes * 60_000, signal, ...(extraDirs.length ? { extraDirs } : {}), ...(codeAllow.length ? { code: { allow: codeAllow } } : {}) }
+    const agentInput = {
+      dir,
+      prompt,
+      timeoutMs: cfg.maxTurnsMinutes * 60_000,
+      signal,
+      ...(extraDirs.length ? { extraDirs } : {}),
+      ...(codeAllow.length ? { code: { allow: codeAllow, ...(checkTool ? { pathDirs: [checkTool.bin] } : {}) } } : {}),
+    }
+    /** 1.79.0: the runner's fallback commit of what the agent left uncommitted, described from the change itself. */
+    const leftoverMessage = (changes: LeftoverChange[]) => leftoverCommitMessage(changes, { issueRef: issueRefOf(repo), summary: result.summary })
     /** 1.70.0: what the permission policy refused the agent in this run, and whether the runner committed for it. */
     const denied = new Set<string>()
     let leftovers = false
@@ -976,7 +1012,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
       const verify = plan.mode !== 'off' && !!dev.profile?.test
       if (plan.mode !== 'off' && verify) {
         for (;;) {
-          if (await commitLeftovers(workspace, LEFTOVERS_MESSAGE)) leftovers = true
+          if (await commitLeftovers(workspace, leftoverMessage)) leftovers = true
           checks = await runChecks(dir, dev.profile!, {
             timeoutMs: cfg.verifyTimeoutMinutes * 60_000,
             signal,
@@ -1022,7 +1058,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
     if (code && repo && workspace) {
       const ws = workspace
       const base = `origin/${repo.defaultBranch}`
-      if (await commitLeftovers(ws, LEFTOVERS_MESSAGE)) leftovers = true
+      if (await commitLeftovers(ws, leftoverMessage)) leftovers = true
       // 1.70.0: a branch that already had commits (an earlier run's merge request) and got none in this run: nothing new
       // is pushed, and the result says so instead of reading as if the merge request had this run's work.
       const head = await headCommit(ws).catch(() => null)
@@ -1101,8 +1137,9 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
     const failing = tests?.status === 'failing' ? TESTS_FAILING : null
     const unchanged = code && mrUrl && noNewCommits ? noNewCommitsNote(noNewCommits) : null
     const policy = code ? policyNote([...denied], leftovers, buildHeld) : null
+    const agentChecks = checkTool ? await agentChecksNote(checkTool.log) : null
     if (denied.size) log(`run ${runId}: the tool policy refused the agent ${denied.size} call(s): ${[...denied].slice(0, 5).join('; ')}`)
-    const text = [result.summary.trim() || 'Done.', mrUrl ? `Merge request: ${mrUrl}` : null, noChanges, unchanged, failing, policy, filesNote, note].filter(Boolean).join('\n\n')
+    const text = [result.summary.trim() || 'Done.', mrUrl ? `Merge request: ${mrUrl}` : null, noChanges, unchanged, failing, agentChecks, policy, filesNote, note].filter(Boolean).join('\n\n')
     const usage: RunUsage | undefined = result.usage
     // D8/D9: the worktree and session stay for a follow-up; core is told which session and gets the digest.
     keepForFollowUp = !!packSession && !!workspace && cfg.keepWorktreesGb > 0
@@ -1128,6 +1165,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
   } finally {
     clearInterval(heartbeat)
     await session?.close(0)
+    await checkTool?.cleanup().catch(() => undefined)
     if (kept) {
       // Left for this runner to continue after its restart: worktrees, session and `<runId>.run.json` stay.
       if (workspace) releaseWorktree(workspace)
@@ -1136,6 +1174,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
       await removeRunState(cfg, runId)
       // Before the worktree: its cleanup removes the run folder only when it is empty.
       for (const d of [stepIn, stepOut, evidenceDir]) if (d) await rm(d, { recursive: true, force: true }).catch(() => undefined)
+      for (const d of [join(cfg.workRoot, runId, 'check-home'), join(cfg.workRoot, runId, 'agent-checks.log')]) await rm(d, { recursive: true, force: true }).catch(() => undefined)
       if (workspace && keepForFollowUp) {
         // D9: left for a follow-up (the sweep removes it when core says the work is done, or for the disk cap).
         const ws = workspace

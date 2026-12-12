@@ -1,10 +1,12 @@
 <script setup lang="ts">
-import type { RepoScope, RepoWorkStatus, WorkItemRepoView, WorkItemReposView } from '@yoda/shared'
+import type { RepoReadiness, RepoScope, RepoWorkStatus, WorkItemRepoView, WorkItemReposView } from '@yoda/shared'
 
 /**
  * Work across repositories (1.67.0): one row per repository the work item links: its role, whether the change
  * needs it (and why not, visibly), its phases and merge requests. Shown when the item links two or more
  * repositories. A PM, SA or DEV may mark a repository as needing no change (with the reason) or as needing it.
+ * 1.79.0: each planned repository shows whether it is ready for the ones after it (merge request open, no conflict,
+ * pipeline green) and which it waits for; work that waits says why, and a PM may let it go on with a reason.
  */
 const props = defineProps<{ workItemId: string; active: boolean }>()
 const emit = defineEmits<{ changed: [] }>()
@@ -22,6 +24,11 @@ const STATUS_ICON: Record<RepoWorkStatus, string> = {
   in_review: 'mdi-source-pull',
   merged: 'mdi-source-merge',
   no_change: 'mdi-minus-circle-outline',
+}
+
+const READY_COLOR: Record<RepoReadiness, string> = {
+  ready: 'success', merged: 'success', no_mr: 'default', draft: 'warning', conflict: 'error',
+  pipeline_failed: 'error', pipeline_running: 'info', pipeline_waiting: 'info',
 }
 
 let seq = 0
@@ -68,6 +75,38 @@ function askNoChange(repo: WorkItemRepoView) {
   askFor.value = repo
 }
 
+/* 1.79.0: which planned repositories a repository waits for (null: the ones before it; []: none). */
+const pathOf = (id: string) => view.value?.repos.find(r => r.repoId === id)?.path ?? '—'
+function afterText(r: WorkItemRepoView): string | null {
+  if (r.scope !== 'change' || !r.order) return null
+  if (r.after === null) return r.order > 1 ? t('repoWork.afterEarlier') : null
+  if (!r.after.length) return t('repoWork.parallel')
+  return t('repoWork.after', { repos: r.after.map(pathOf).join(', ') })
+}
+
+/* A PM lets the work after a repository go on although it is not ready (the reason is kept), or takes that back. */
+const proceedFor = ref<{ repoId: string; path: string } | null>(null)
+const proceedReason = ref('')
+const proceedOpen = computed({ get: () => !!proceedFor.value, set: (v) => { if (!v) proceedFor.value = null } })
+function askProceed(repo: { repoId: string; path: string }) {
+  proceedReason.value = ''
+  proceedFor.value = repo
+}
+async function proceed(repoId: string, reasonText: string | null) {
+  busy.value = repoId
+  error.value = ''
+  try {
+    seq++
+    view.value = await api<WorkItemReposView>(`/work-items/${props.workItemId}/repos/${repoId}/proceed`, reasonText === null ? { method: 'DELETE' } : { method: 'POST', body: { reason: reasonText } })
+    proceedFor.value = null
+    emit('changed')
+  } catch (e) {
+    error.value = t(errorKey(e), errorParams(e, t))
+  } finally {
+    busy.value = null
+  }
+}
+
 defineExpose({ reload: load })
 onMounted(load)
 watch(() => props.workItemId, load)
@@ -87,6 +126,18 @@ watch(() => props.workItemId, load)
       <p class="text-caption text-medium-emphasis mb-2">{{ t('repoWork.hint') }}</p>
       <v-alert v-if="view.decision" :type="view.decision.state === 'deciding' ? 'info' : 'warning'" variant="tonal" density="compact" class="mb-3" data-testid="repo-work-decision">{{ view.decision.state === 'failed' ? t(`repoWork.decision.failed.${view.decision.reason ?? 'failed'}`) : t(`repoWork.decision.${view.decision.state}`) }}</v-alert>
       <v-alert v-if="view.runnerUpgrade" type="warning" variant="tonal" density="compact" class="mb-3" data-testid="repo-work-runner-upgrade">{{ t('repoWork.runnerUpgrade') }}</v-alert>
+      <v-alert v-if="view.waiting" type="warning" variant="tonal" density="compact" class="mb-3" data-testid="repo-work-waiting">
+        <div>{{ t('repoWork.waiting', { path: view.waiting.path }) }}</div>
+        <div v-for="w in view.waiting.on" :key="w.repoId" class="rw-row text-body-2" data-testid="repo-work-waiting-on" :data-path="w.path" :data-readiness="w.readiness">
+          <span>
+            <a v-if="w.mrUrl" :href="w.mrUrl" target="_blank" rel="noopener noreferrer">{{ w.path }}</a><template v-else>{{ w.path }}</template>:
+            {{ t(`repoWork.readiness.${w.readiness}`) }}
+          </span>
+          <v-btn v-if="view.canProceed && active" size="x-small" variant="text" prepend-icon="mdi-debug-step-over" :disabled="!!busy" data-testid="repo-work-proceed" @click="askProceed(w)">{{ t('repoWork.proceed') }}</v-btn>
+        </div>
+        <div class="text-caption mt-1">{{ t('repoWork.waitingHint') }}</div>
+      </v-alert>
+      <v-alert v-for="x in view.fixesExhausted" :key="x.mrId" type="warning" variant="tonal" density="compact" class="mb-3" data-testid="repo-work-fixes-exhausted">{{ t('repoWork.fixesExhausted', { path: x.path, mr: x.mrIid, n: x.attempts }) }}</v-alert>
       <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mb-3" data-testid="repo-work-error">{{ error }}</v-alert>
       <div v-for="r in view.repos" :key="r.repoId" class="rw-repo" data-testid="repo-work-row" :data-path="r.path" :data-status="r.status">
         <div class="rw-row">
@@ -94,7 +145,15 @@ watch(() => props.workItemId, load)
             <v-chip v-if="r.order" size="x-small" variant="outlined" class="mr-1">{{ t('repoWork.order', { n: r.order }) }}</v-chip>
             <a :href="r.webUrl" target="_blank" rel="noopener noreferrer">{{ r.path }}</a>
           </span>
-          <v-chip size="x-small" :color="STATUS_COLOR[r.status]" variant="tonal" :prepend-icon="STATUS_ICON[r.status]" data-testid="repo-work-status">{{ t(`repoWork.status.${r.status}`) }}</v-chip>
+          <span class="d-inline-flex align-center ga-1">
+            <v-chip v-if="r.readiness && r.status === 'in_review'" size="x-small" :color="READY_COLOR[r.readiness]" variant="outlined" data-testid="repo-work-readiness" :data-readiness="r.readiness">{{ t(`repoWork.readiness.${r.readiness}`) }}</v-chip>
+            <v-chip size="x-small" :color="STATUS_COLOR[r.status]" variant="tonal" :prepend-icon="STATUS_ICON[r.status]" data-testid="repo-work-status">{{ t(`repoWork.status.${r.status}`) }}</v-chip>
+          </span>
+        </div>
+        <div v-if="afterText(r)" class="text-caption text-medium-emphasis" data-testid="repo-work-after">{{ afterText(r) }}</div>
+        <div v-if="r.proceeded" class="rw-reason rw-reason--none text-body-2" data-testid="repo-work-proceeded">
+          {{ t('repoWork.proceeded', { name: r.proceeded.by ?? '—', reason: r.proceeded.reason }) }}
+          <v-btn v-if="view.canProceed && active" size="x-small" variant="text" :loading="busy === r.repoId" data-testid="repo-work-proceed-undo" @click="proceed(r.repoId, null)">{{ t('repoWork.proceedUndo') }}</v-btn>
         </div>
         <div v-if="r.role" class="text-caption text-medium-emphasis">{{ r.role }}</div>
         <div v-if="r.reason" class="rw-reason text-body-2" :class="{ 'rw-reason--none': r.scope !== 'change' }" data-testid="repo-work-reason">
@@ -130,6 +189,14 @@ watch(() => props.workItemId, load)
       <template #actions>
         <v-btn variant="text" @click="askFor = null">{{ t('common.cancel') }}</v-btn>
         <v-btn color="primary" variant="flat" :disabled="reason.trim().length > 0 && reason.trim().length < 3" :loading="!!busy" data-testid="repo-work-reason-save" @click="askFor && setScope(askFor, reason.trim().length >= 3 ? 'no_change' : null, reason.trim())">{{ t('repoWork.save') }}</v-btn>
+      </template>
+    </AppDialog>
+    <AppDialog v-model="proceedOpen" :title="t('repoWork.proceedTitle', { path: proceedFor?.path ?? '' })" size="form" :busy="!!busy" :dirty="!!proceedReason.trim()">
+      <p class="text-body-2 mb-3">{{ t('repoWork.proceedHint') }}</p>
+      <v-textarea v-model="proceedReason" :label="t('repoWork.reasonLabel')" rows="3" auto-grow counter="500" maxlength="500" data-testid="repo-work-proceed-reason" />
+      <template #actions>
+        <v-btn variant="text" @click="proceedFor = null">{{ t('common.cancel') }}</v-btn>
+        <v-btn color="primary" variant="flat" :disabled="proceedReason.trim().length < 3" :loading="!!busy" data-testid="repo-work-proceed-save" @click="proceedFor && proceed(proceedFor.repoId, proceedReason.trim())">{{ t('repoWork.proceed') }}</v-btn>
       </template>
     </AppDialog>
   </v-card>
