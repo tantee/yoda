@@ -788,24 +788,49 @@ describe('an item across repositories without phases', { timeout: 60_000 }, () =
       expect((await call(pm, 'DELETE', `/work-items/${itemId}/repos/${apiRepo}/proceed`)).statusCode).toBe(200)
       expect(await claimRefusal()).toEqual({ reason: 'repos_waiting' })
       await call(pm, 'POST', `/work-items/${itemId}/repos/${apiRepo}/proceed`, { reason: 'The failing job is a known flaky e2e test' })
+      // Security review L4: it holds for that merge request and head commit only. A new push needs a new decision.
+      const mr = await apiMr()
+      await app.deps.db.update(mergeRequests).set({ headSha: 'f00dfeed' }).where(eq(mergeRequests.id, mr.id))
+      expect(await claimRefusal()).toEqual({ reason: 'repos_waiting' })
+      expect((await reposOf(itemId)).repos.find((x) => x.path === API)!.proceeded).toMatchObject({ expired: true })
+      await app.deps.db.update(mergeRequests).set({ headSha: mr.headSha }).where(eq(mergeRequests.id, mr.id))
+      expect((await reposOf(itemId)).repos.find((x) => x.path === API)!.proceeded).toMatchObject({ expired: false })
       expect(await claimRefusal()).toMatchObject({ claimed: expect.any(String) })
     })
 
-    it('a repository the plan says can run in parallel (after: []) does not wait', async () => {
+    it('only a person makes a repository parallel; the AI cannot empty the order, and no order may wait in a circle', async () => {
+      // The AI says the UI may run in parallel: ignored (issue text could talk the order away), the default stands.
       await planRepos([
         { path: API, change: true, reason: 'Fix the resolver' },
         { path: WEB, change: true, reason: 'Fix the label (no contract change)', after: [] } as never,
       ])
       expect((await reposOf(itemId)).repos.map((x) => [x.path, x.after])).toEqual([
         [API, null],
-        [WEB, []],
+        [WEB, null],
       ])
       await run(itemId, { repoId: apiRepo, pipeline: 'failed' })
+      expect((await reposOf(itemId)).waiting?.on.map((o) => o.path)).toEqual([API])
+      // A person may make it parallel.
+      expect((await call(sa, 'PUT', `/work-items/${itemId}/repos/${webRepo}/scope`, { scope: 'change', reason: 'No contract change', after: [] })).statusCode).toBe(200)
       expect((await reposOf(itemId)).waiting).toBeNull()
-      // A person sets it back to "after the backend".
+      // And back to "after the backend".
       expect((await call(sa, 'PUT', `/work-items/${itemId}/repos/${webRepo}/scope`, { scope: 'change', reason: 'Uses the new field', after: [apiRepo] })).statusCode).toBe(200)
       expect((await reposOf(itemId)).waiting?.on.map((o) => o.path)).toEqual([API])
       expect((await call(sa, 'PUT', `/work-items/${itemId}/repos/${webRepo}/scope`, { scope: 'change', reason: 'x', after: [webRepo] })).statusCode).toBe(400)
+      // The backend after the UI while the UI waits for the backend: a circle, refused.
+      const cycle = await call(sa, 'PUT', `/work-items/${itemId}/repos/${apiRepo}/scope`, { scope: 'change', reason: 'Resolver', after: [webRepo] })
+      expect(cycle.statusCode).toBe(400)
+      expect(cycle.json()).toMatchObject({ reason: 'after_cycle' })
+    })
+
+    it('an AI order that waits in a circle is dropped whole, and the AI\'s order is on the record', async () => {
+      await planRepos([
+        { path: API, change: true, reason: 'Resolver', after: [WEB] } as never,
+        { path: WEB, change: true, reason: 'Label', after: [API] } as never,
+      ])
+      expect((await reposOf(itemId)).repos.map((x) => x.after)).toEqual([null, null])
+      const [planned] = await app.deps.db.select().from(events).where(and(eq(events.workItemId, itemId), eq(events.type, 'work_item.repos_planned')))
+      expect(planned?.payload).toMatchObject({ after: null, afterDropped: 'cycle' })
     })
 
     it('a red pipeline goes back to the coding agent for that repository, at most twice; then a person is asked', async () => {

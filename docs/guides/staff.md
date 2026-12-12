@@ -824,11 +824,12 @@ repository it needs is untouched.
   repositories it stops, the PM is told to upgrade it, and the work item page shows the warning.
 - **The order is kept (1.79).** A repository's work starts only when the repositories it depends on are **ready**:
   merge request open, no conflict, pipeline passed (or merged). By default a repository depends on every planned one
-  before it. The AI's plan, or a person through the API, may let it run in parallel or wait only for some. The card
+  before it. The AI's plan may narrow that to some of them; only a person (through the API) makes it parallel. The card
   shows each merge request's readiness and what the next repository waits for, and runners are not given that work
   until then. A failed pipeline goes back to the AI to fix, at most 2 times per merge request; then the PM is notified
   and the card says a person must look. A conflict always goes to the PM. A PM may press **ให้ทำต่อ** (go on) with a
-  reason, so the next repository starts anyway, and can undo it. Design:
+  reason, so the next repository starts anyway, and can undo it. It holds for the merge request and head commit it
+  was given for: a new push needs a new decision. Design:
   [repository order and merge request watch](../design/repo-order-and-mr-watch.md).
 - **Real commits (1.79).** The agent commits each logical change itself, with a Conventional Commits message and the
   issue reference. The runner commits leftovers only, with a message built from the changed files. The agent may run

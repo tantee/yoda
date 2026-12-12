@@ -4,7 +4,7 @@ import { ARTIFACT_MAX_BYTES, ARTIFACT_MAX_FILES, artifactFormatOf, artifactMaxFi
 import { withMcpConfigFile, type RunnerConfig } from './config.js'
 import { McpToolError, type CoreClient, type RunCode } from './core.js'
 import type { Executor, ExecutorInput, ExecutorResult } from './executors/index.js'
-import { changedFiles, commitLeftovers, EnvironmentError, fileAtRef, filesAtRef, filesWithMarkers, finishMerge, hasNewCommits, headCommit, prepareReadOnly, prepareWorkspace, startMerge, type MergeStart, pushBranch, refreshKeptWorkspace, RemoteMoved, releaseWorktree, resolutionDelta, reuseWorkspace, scrub, type Workspace } from './git.js'
+import { changedFiles, commitLeftovers, EnvironmentError, extractAtRef, fileAtRef, filesAtRef, treeAtRef, filesWithMarkers, finishMerge, hasNewCommits, headCommit, prepareReadOnly, prepareWorkspace, startMerge, type MergeStart, pushBranch, refreshKeptWorkspace, RemoteMoved, releaseWorktree, resolutionDelta, reuseWorkspace, scrub, type Workspace } from './git.js'
 import { dropKept, keepSession, markIdle, takeKept } from './kept.js'
 import { backoffMs, isTransient, retryTransient, sleepFor, type Sleep } from './net.js'
 import { loadRunState, removeRunState, saveRunState } from './runstate.js'
@@ -13,7 +13,7 @@ import { contractFiles, detectCodegen, type Codegen } from './codegen.js'
 import { SessionSink, type SinkOptions } from './session.js'
 import { loadDevProfile, touchesUi, type LoadedProfile } from './devprofile.js'
 import { CODE_GIT_RULES, codeBuildRules, policyNote, type BuildHeld } from './build-tools.js'
-import { agentChecksNote, bakeChecks, checkCommands, checkHome, imageFor, installCheckTool, type CheckTool } from './check-tool.js'
+import { agentChecksNote, bakeChecks, checkCommands, checkHome, fetchPaths, imageFor, installCheckTool, type CheckTool } from './check-tool.js'
 import { issueRefOf, leftoverCommitMessage, type LeftoverChange } from './commit-message.js'
 import { checksSummary, planChecks, retryPrompt, runChecks, type Check, type ChecksPlan } from './verify.js'
 import { resolutionNotes, resolveChecks } from './resolve.js'
@@ -913,6 +913,22 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
       const toolPlan = cfg.codeBuildTools === 'off' ? null : await planChecks({ ...cfg, verify: true }, pack.code.checks?.allowUnsandboxed ?? false)
       if (toolPlan && toolPlan.mode !== 'off') {
         const found = checkCommands(dev.profile, await filesAtRef(at, atDefault, '').catch(() => []))
+        // Security review M2: the dependencies come from the default branch's build files (never the agent's), fetched
+        // in a folder of their own; the agent's checks run without the network.
+        let fetch: { dir: string; command: string } | null = null
+        if (toolPlan.mode === 'container' && found.fetch && (cfg.verifyInstallNetwork ?? true)) {
+          const fetchDir = join(cfg.workRoot, runId, 'check-fetch')
+          const paths = fetchPaths(await treeAtRef(at, atDefault))
+          if (paths.length) {
+            fetch = await extractAtRef(at, atDefault, paths, fetchDir).then(
+              () => ({ dir: fetchDir, command: found.fetch! }),
+              (err: unknown) => {
+                log(`run ${runId}: could not read the default branch's build files for the dependency fetch: ${shortError(err)}`)
+                return null
+              },
+            )
+          }
+        }
         const baked = bakeChecks({
           commands: found.commands,
           plan: toolPlan,
@@ -922,9 +938,16 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
           gitDirs: [join(workspace.clone, '.git'), workspace.gitDir],
           home: await checkHome(cfg.workRoot, runId),
           runKey: runId.slice(0, 8),
+          fetch,
           ...(process.getuid ? { uid: process.getuid(), gid: process.getgid?.() } : {}),
         })
-        checkTool = await installCheckTool(baked, { log: join(cfg.workRoot, runId, 'agent-checks.log'), timeoutMs: cfg.verifyTimeoutMinutes * 60_000, where: toolPlan.mode })
+        checkTool = await installCheckTool(baked, {
+          log: join(cfg.workRoot, runId, 'agent-checks.log'),
+          timeoutMs: Math.max(60_000, cfg.verifyTimeoutMinutes * 60_000),
+          where: toolPlan.mode,
+          engine: toolPlan.mode === 'container' ? toolPlan.engine : null,
+          runKey: runId.slice(0, 8),
+        })
         if (checkTool) {
           codeAllow.push('Bash(yoda-check:*)')
           log(`run ${runId}: the agent may run ${checkTool.names.join(', ')} with yoda-check (${toolPlan.mode}${found.inferred ? ', inferred from the build files' : ''})`)
@@ -1174,7 +1197,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
       await removeRunState(cfg, runId)
       // Before the worktree: its cleanup removes the run folder only when it is empty.
       for (const d of [stepIn, stepOut, evidenceDir]) if (d) await rm(d, { recursive: true, force: true }).catch(() => undefined)
-      for (const d of [join(cfg.workRoot, runId, 'check-home'), join(cfg.workRoot, runId, 'agent-checks.log')]) await rm(d, { recursive: true, force: true }).catch(() => undefined)
+      for (const d of [join(cfg.workRoot, runId, 'check-home'), join(cfg.workRoot, runId, 'check-fetch'), join(cfg.workRoot, runId, 'agent-checks.log'), join(cfg.workRoot, runId, 'agent-checks.log.pids')]) await rm(d, { recursive: true, force: true }).catch(() => undefined)
       if (workspace && keepForFollowUp) {
         // D9: left for a follow-up (the sweep removes it when core says the work is done, or for the disk cap).
         const ws = workspace

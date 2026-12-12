@@ -330,7 +330,8 @@
       "code_step_passed": "งานนี้ผ่านขั้นเขียนโค้ดแล้ว เพิ่ม repository ในแผนไม่ได้ ส่งงานกลับไปขั้นเขียนโค้ดก่อน",
       "repo_not_planned": "ทำต่อโดยไม่รอได้เฉพาะ repository ที่อยู่ในแผน",
       "repos_waiting": "repository ถัดไปรอ repository ก่อนหน้าให้พร้อมก่อน (merge request ไม่มี conflict และ pipeline ผ่าน)",
-      "unknown_after": "repository ที่ต้องรอต้องอยู่ในแผนของงานนี้"
+      "unknown_after": "repository ที่ต้องรอต้องอยู่ในแผนของงานนี้",
+      "after_cycle": "ลำดับนี้ทำให้ repository รอกันเป็นวง จึงไม่มีงานใดเริ่มได้"
     },
     "adminOnly": "เฉพาะผู้ดูแลระบบเท่านั้นที่ทำรายการนี้ได้",
     "botConversationOpen": "คุณมีแชตกับบอทนี้ที่เปิดอยู่แล้ว เก็บแชตนั้นเข้าคลังก่อนจึงจะนำแชตนี้กลับมาได้",
@@ -8256,7 +8257,9 @@
     "proceedHint": "งานของ repository ถัดไปจะเริ่มได้ทันทีโดยไม่รอ repository นี้ ใส่เหตุผล (ทีมจะเห็น) ยกเลิกได้ภายหลัง",
     "proceeded": "{name} ให้ทำต่อแม้ยังไม่พร้อม: {reason}",
     "proceedUndo": "ยกเลิก",
-    "fixesExhausted": "AI แก้ pipeline ของ {path} !{mr} ไปแล้ว {n} ครั้งแต่ยังไม่ผ่าน ต้องให้คนดู"
+    "fixesExhausted": "AI แก้ pipeline ของ {path} !{mr} ไปแล้ว {n} ครั้งแต่ยังไม่ผ่าน ต้องให้คนดู",
+    "proceededExpired": "(merge request เปลี่ยนแล้วหลังจากนั้น จึงต้องตัดสินใหม่)",
+    "afterByAi": "AI กำหนดลำดับนี้"
   },
   "repoRole": {
     "label": "บทบาทของ repository",

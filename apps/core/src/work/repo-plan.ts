@@ -10,7 +10,7 @@ import { acceptTaskAsSystem, definitionOf, isPmOrLead, lockItem, memberRoles, ty
 import { dropTaskDrafts } from './drafts.js'
 import { createTaskAttempt } from './tasks.js'
 import { canSeeProject } from './queries.js'
-import { fixFocusOf, noteUpstreamWait, readinessByRepo, upstreamWait } from './repo-order.js'
+import { dependencyCycle, fixFocusOf, noteUpstreamWait, proceedHolds, readinessByRepo, upstreamWait } from './repo-order.js'
 
 /**
  * Work across repositories (1.67.0, docs/design/multi-repo-work.md).
@@ -65,6 +65,8 @@ export type RepoLinkRow = {
   proceedAt: Date | null
   proceedBy: string | null
   proceedReason: string | null
+  proceedMrId: string | null
+  proceedHeadSha: string | null
 }
 
 /** The item's linked repositories in the order of work: by plan order (unordered last), then path. */
@@ -85,6 +87,8 @@ export async function itemRepoLinks(db: Conn, workItemId: string): Promise<RepoL
       proceedAt: workItemRepos.proceedAt,
       proceedBy: workItemRepos.proceedBy,
       proceedReason: workItemRepos.proceedReason,
+    proceedMrId: workItemRepos.proceedMrId,
+    proceedHeadSha: workItemRepos.proceedHeadSha,
     })
     .from(workItemRepos)
     .innerJoin(projectRepos, eq(projectRepos.id, workItemRepos.repoId))
@@ -419,11 +423,14 @@ export async function putRepoScope(ctx: WorkCtx, me: Me, itemId: string, repoId:
   if (input.after !== undefined) {
     const after = input.after === null ? null : [...new Set(input.after)]
     if (after && after.some((a) => a === repoId || !links.some((l) => l.repoId === a))) throw new HttpError(400, { error: 'invalid_state', reason: 'unknown_after' })
+    // An order that waits in a circle would never start (security review L5).
+    const next = (await itemRepoLinks(ctx.tx, item.id)).map((l) => (l.repoId === repoId ? { ...l, scopeAfter: after } : l))
+    if (dependencyCycle(next)) throw new HttpError(400, { error: 'invalid_state', reason: 'after_cycle' })
     await ctx.tx.update(workItemRepos).set({ scopeAfter: after }).where(and(eq(workItemRepos.workItemId, item.id), eq(workItemRepos.repoId, repoId)))
   }
   // Out of the plan: nothing waits for it, so a PM's "go on" for it ends too.
   if (!nowPlanned && link.proceedAt) {
-    await ctx.tx.update(workItemRepos).set({ proceedAt: null, proceedBy: null, proceedReason: null }).where(and(eq(workItemRepos.workItemId, item.id), eq(workItemRepos.repoId, repoId)))
+    await ctx.tx.update(workItemRepos).set({ proceedAt: null, proceedBy: null, proceedReason: null, proceedMrId: null, proceedHeadSha: null }).where(and(eq(workItemRepos.workItemId, item.id), eq(workItemRepos.repoId, repoId)))
   }
   // A person decided: runners no longer wait for the AI's word on the repositories.
   if (item.reposDecidingAt) await ctx.tx.update(workItems).set({ reposDecidingAt: null }).where(eq(workItems.id, item.id))
@@ -499,7 +506,15 @@ export async function getItemRepos(db: Db, me: Me, itemId: string): Promise<Work
       status,
       after: l.scopeAfter,
       readiness: across && l.scope === 'change' ? (readiness.get(l.repoId)?.readiness ?? 'no_mr') : null,
-      proceeded: l.proceedAt ? { by: l.proceedBy ? (names.get(l.proceedBy) ?? null) : null, at: l.proceedAt.toISOString(), reason: l.proceedReason ?? '' } : null,
+      proceeded: l.proceedAt
+        ? {
+            by: l.proceedBy ? (names.get(l.proceedBy) ?? null) : null,
+            at: l.proceedAt.toISOString(),
+            reason: l.proceedReason ?? '',
+            // The merge request changed since (a new push, another merge request): it no longer holds.
+            expired: !proceedHolds(l, readiness.get(l.repoId)),
+          }
+        : null,
       phases: live
         .filter((p) => p.repoIds.includes(l.repoId) || (!p.repoIds.length && links.length === 1))
         .map((p) => ({ number: number.get(p.id)!, title: p.title, state: p.state })),

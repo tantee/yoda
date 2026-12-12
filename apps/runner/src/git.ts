@@ -920,6 +920,38 @@ export async function fileAtRef(ws: Pick<Workspace, 'dir' | 'gitDir'>, ref: stri
   }
 }
 
+/** 1.79.0: every file path at `ref` (recursive), at most `max` (`[]` when the ref is missing). */
+export async function treeAtRef(ws: Pick<Workspace, 'dir' | 'gitDir'>, ref: string, max = 20_000): Promise<string[]> {
+  try {
+    const out = await inWorktree(ws, ['ls-tree', '-r', '--name-only', ref])
+    return out ? out.split('\n').filter(Boolean).slice(0, max) : []
+  } catch {
+    return []
+  }
+}
+
+/**
+ * 1.79.0: writes `paths` as they are at `ref` into `dest` (`git archive | tar -x`: binary files and the executable bit
+ * kept). Used for a default branch's build files, never the run's branch.
+ */
+export async function extractAtRef(ws: Pick<Workspace, 'dir' | 'gitDir'>, ref: string, paths: string[], dest: string): Promise<void> {
+  if (!paths.length) return
+  await restoreDotGit(ws)
+  const tar = await new Promise<Buffer>((resolve, reject) => {
+    execFile(
+      'git',
+      [...SAFE_GIT_CONFIG, '--git-dir', ws.gitDir, 'archive', '--format=tar', ref, '--', ...paths],
+      { cwd: ws.dir, env: localGitEnv(), encoding: 'buffer', maxBuffer: 256 * 1024 * 1024 },
+      (err, stdout, stderr) => (err ? reject(new GitError(scrub(`git archive failed: ${String(stderr).trim() || err.message}`))) : resolve(stdout)),
+    )
+  })
+  await mkdir(dest, { recursive: true })
+  await new Promise<void>((resolve, reject) => {
+    const child = execFile('tar', ['-x', '-f', '-', '-C', dest], { env: localGitEnv() }, (err) => (err ? reject(err) : resolve()))
+    child.stdin?.end(tar)
+  })
+}
+
 /** The names of the files directly in `dir` at `ref` (`''`: the top level; `[]` when the folder or the ref is missing). */
 export async function filesAtRef(ws: Pick<Workspace, 'dir' | 'gitDir'>, ref: string, dir: string): Promise<string[]> {
   try {

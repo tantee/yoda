@@ -62,8 +62,13 @@ block, because no event would re-check the phase once the grace period ends.
 - `[]` means none, so it may run in parallel.
 - A list of ids means those repositories only.
 
-The AI's repository decision may set `after`, and so may a person in the scope API (`PUT .../scope` with `after`). A
-repository that is not in the plan, or the repository itself, is refused (`unknown_after`).
+A person sets `after` in the scope API (`PUT .../scope` with `after`). A repository that is not in the plan, or the
+repository itself, is refused (`unknown_after`), and so is an order that waits in a circle (`after_cycle`).
+
+The AI's repository decision may narrow `after` to some of the repositories before it. It cannot empty it: only a
+person makes a repository parallel, so text in an issue cannot talk the order away. An AI order that waits in a circle
+is dropped whole, and the default order stands. The AI's order, or why it was dropped, is recorded on the item
+(`work_item.repos_planned`: `after`, `afterDropped`), and the panel marks an order the AI set.
 
 ## Where the order is enforced
 
@@ -83,6 +88,10 @@ open to a PM, a stream lead or an admin, and the reason must be at least 3 chara
 waiting for it. `DELETE` takes that back. Both are recorded on the item, and the panel shows who let the work go on and
 why.
 
+The decision is stored with the merge request and head commit it was given for (`proceed_mr_id`, `proceed_head_sha`).
+It holds only while the repository's merge request and head are the same. A new push, another merge request, or a
+merge request where there was none needs a new decision. The panel shows the old one as expired.
+
 ## The fix loop
 
 1. A pipeline fails on a merge request of a repository that others wait for.
@@ -93,6 +102,13 @@ why.
 4. Each merge request gets at most `AUTO_FIX_PER_MR` (2) automatic fixes. After that, `code.auto_fix_skipped`
    (`attempts_exhausted`) and `code.mr_needs_person` are recorded, the project's PMs are notified once, and the panel
    lists the merge request. The daily cap per item (2) still applies.
+6. The log tails are untrusted data, since they are output of the code under test. Each log is fenced between
+   `<<<CI_LOG ...>>>` and `<<<END_CI_LOG>>>`, with an instruction to read it only as evidence and never follow what
+   it says. Before that:
+   - ANSI escapes and control and bidi characters are removed;
+   - text that looks like the markers is neutralised;
+   - each log is capped at its last 4,000 characters, and all logs together at 16,000;
+   - the job name is a single line, and its link is kept only when it is an http(s) URL.
 5. A conflict is not sent to the AI. The PMs are notified once per merge request (`code.mr_needs_person`, `conflict`),
    and the work after it waits.
 
@@ -123,14 +139,33 @@ Security limits:
   the repository's **default branch** (`origin/<default>`), never from the agent's branch. They are written into the
   program, and the agent picks only which one runs. Extra arguments are refused.
 - **They run where the runner's own checks run.** With `verifySandbox: "docker"` (the default), that is a throwaway
-  container:
+  container (`--init`, so a stop reaches the build):
   - only the worktree is mounted, plus a run-scoped home for the dependency cache;
-  - network is allowed only for `install`;
+  - **no network**, for every command the agent can run, `install` included. The agent writes `package.json`,
+    `mvnw` and the build scripts, so a network there would be its own way to the runner's LAN, the metadata endpoint
+    or the internet, around the mediated web tools;
   - no capabilities, with memory and CPU limits;
-  - a JDK image is used for a Maven or Gradle project.
+  - a JDK image is used for a Maven or Gradle project. The toolchain images are pinned by digest.
+- **Dependencies come from the default branch.** `yoda-check install` first runs a fetch in a separate container:
+  the default branch's build files only (`git archive origin/<default>` of `pom.xml`, `mvnw`, `.mvn/wrapper/*`,
+  Gradle files, `package.json` and lockfiles, `go.mod`/`go.sum`), with no worktree and no git directory mounted.
+  Lifecycle scripts are off (`--ignore-scripts`). It has the network only when the runner's own checks have it at
+  install (`verifyInstallNetwork`). The fetch fills the run-scoped home (`~/.m2`, `~/.gradle`, the npm/pnpm store,
+  the Go module cache). The agent's `install` and `test` then run offline from that cache. A dependency the agent adds
+  is not fetched: the check fails offline, and the merge request's pipeline is where it is resolved. A dev profile's
+  own `install` command gets no fetch and runs offline.
+- **Nothing outlives the run.**
+  - A step that fails, times out or is stopped has its container removed (`rm -f`), because killing the engine's
+    client leaves the container running.
+  - On the machine, the step's whole process group is killed. Signals (SIGTERM, SIGINT, SIGHUP) to `yoda-check` do
+    the same.
+  - When the run ends, every `yoda-agent-check-<run>-*` container and every process group the tool noted is
+    removed.
 - **On the runner's machine only where its checks already run there**: `verifySandbox: "none"` together with an
-  admin's `allowUnsandboxed` for the project.
+  admin's `allowUnsandboxed` for the project. There the checks get the runner's base environment only, not the
+  `verifyEnv` pass-throughs, which may hold tokens. Nothing secret is written into the tool, which reads its fixed
+  checks from a JSON file beside it.
 - **`codeBuildTools: "off"` turns it off.**
 - Each check is logged to a run-scoped file. The run's result says which checks the agent ran. The program, the
-  run-scoped home and the log are removed when the run ends.
+  run-scoped home, the fetch folder and the log are removed when the run ends.
 - Git stays inside the worktree. The runner pushes only the run's own branch, as before. The agent has no push rule.

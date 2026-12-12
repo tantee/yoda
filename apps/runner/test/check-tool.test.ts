@@ -1,9 +1,22 @@
-import { execFileSync, spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { agentChecksNote, bakeChecks, checkCommands, DEFAULT_VERIFY_IMAGE, imageFor, inferChecks, installCheckTool } from '../src/check-tool.js'
+import {
+  agentChecksNote,
+  bakeChecks,
+  checkCommands,
+  DEFAULT_VERIFY_IMAGE,
+  fetchPaths,
+  imageFor,
+  inferChecks,
+  installCheckTool,
+  stopAgentChecks,
+  TOOLCHAIN_IMAGE,
+  type Baked,
+} from '../src/check-tool.js'
+import { extractAtRef, treeAtRef } from '../src/git.js'
 
 // 1.79.0: `yoda-check`, the repository's checks for the agent where the runner's own checks run.
 
@@ -18,52 +31,113 @@ afterEach(() => {
   for (const d of dirs) rmSync(d, { recursive: true, force: true })
   dirs = []
 })
+const alive = (pid: number) => {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
+  }
+}
+const until = async (ok: () => boolean, ms = 5000) => {
+  const end = Date.now() + ms
+  while (!ok() && Date.now() < end) await new Promise((r) => setTimeout(r, 50))
+  return ok()
+}
 
 describe('yoda-check', () => {
-  it('infers the checks from the build files; the dev profile wins', () => {
-    expect(inferChecks(['mvnw', 'pom.xml'])).toEqual({ toolchain: 'jvm', commands: { install: 'sh ./mvnw -B -ntp -q dependency:go-offline', test: 'sh ./mvnw -B -ntp -o test' } })
+  it('infers the checks from the build files (the agent\'s offline, the fetch from the default branch); the dev profile wins', () => {
+    expect(inferChecks(['mvnw', 'pom.xml'])).toEqual({
+      toolchain: 'jvm',
+      fetch: 'sh ./mvnw -B -ntp -q dependency:go-offline',
+      commands: { install: 'sh ./mvnw -B -ntp -o -q dependency:go-offline', test: 'sh ./mvnw -B -ntp -o test' },
+    })
+    expect(inferChecks(['package.json', 'package-lock.json'])).toMatchObject({ fetch: 'npm ci --ignore-scripts', commands: { install: 'npm ci --offline', test: 'npm test' } })
     expect(inferChecks(['package.json', 'pnpm-lock.yaml']).commands.test).toBe('pnpm test')
-    expect(inferChecks(['README.md'])).toEqual({ toolchain: null, commands: {} })
+    expect(inferChecks(['README.md'])).toEqual({ toolchain: null, fetch: null, commands: {} })
     expect(checkCommands({ test: 'make check' }, ['mvnw'])).toMatchObject({ commands: { test: 'make check' }, inferred: false })
-    expect(checkCommands({ lint: 'npm run lint' }, ['package.json'])).toMatchObject({ commands: { install: 'npm install', test: 'npm test', lint: 'npm run lint' }, inferred: true })
-    // A JDK image for a JVM build when the runner keeps the Node default; the owner's own image always wins.
-    expect(imageFor(sandbox, 'jvm')).toBe('eclipse-temurin:21-jdk')
+    // A profile's own install fetches nothing: it runs offline.
+    expect(checkCommands({ install: 'npm ci', test: 'npm test' }, ['package.json']).fetch).toBeNull()
+    expect(checkCommands({ lint: 'npm run lint' }, ['package.json'])).toMatchObject({ commands: { install: 'npm install --offline', test: 'npm test', lint: 'npm run lint' }, inferred: true, fetch: 'npm install --ignore-scripts' })
+    // A JDK image (pinned by digest) for a JVM build when the runner keeps the Node default; the owner's image wins.
+    expect(imageFor(sandbox, 'jvm')).toBe(TOOLCHAIN_IMAGE.jvm)
+    expect(TOOLCHAIN_IMAGE.jvm).toMatch(/^eclipse-temurin:21-jdk@sha256:[0-9a-f]{64}$/)
     expect(imageFor({ verifyImage: 'registry.example/jdk:17' }, 'jvm')).toBe('registry.example/jdk:17')
     expect(imageFor(sandbox, 'node')).toBe(DEFAULT_VERIFY_IMAGE)
   })
 
-  it('in a container: the worktree and a run home mounted, network only for install, no capabilities', () => {
-    const baked = bakeChecks({
-      commands: { install: 'sh ./mvnw -q dependency:go-offline', test: 'sh ./mvnw -o test' },
-      plan: { mode: 'container', engine: 'docker' },
+  it('takes only the build files of the default branch for the fetch', () => {
+    expect(
+      fetchPaths(['pom.xml', 'svc/pom.xml', 'mvnw', '.mvn/wrapper/maven-wrapper.properties', 'src/Main.java', 'web/package.json', 'web/node_modules/x/package.json', 'scripts/install.sh', '.mvn/extensions.xml']),
+    ).toEqual(['pom.xml', 'svc/pom.xml', 'mvnw', '.mvn/wrapper/maven-wrapper.properties', 'web/package.json'])
+  })
+
+  it('in a container: no network for the agent\'s commands; install first fetches from the default branch\'s files', () => {
+    const o = {
+      commands: { install: 'sh ./mvnw -o -q dependency:go-offline', test: 'sh ./mvnw -o test' },
+      plan: { mode: 'container' as const, engine: 'docker' as const },
       sandbox,
       image: 'eclipse-temurin:21-jdk',
       dir: '/work/run/wt',
       gitDirs: ['/work/clone/.git'],
       home: '/work/run/check-home',
       runKey: 'abc',
+      fetch: { dir: '/work/run/check-fetch', command: 'sh ./mvnw -q dependency:go-offline' },
       env: { PATH: '/usr/bin', DOCKER_HOST: 'unix:///x.sock', ANTHROPIC_API_KEY: 'secret' },
-    })
+    }
+    const baked = bakeChecks(o)
     const install = baked.find((b) => b.name === 'install')!
     const test = baked.find((b) => b.name === 'test')!
-    expect(install.argv.slice(0, 2)).toEqual(['docker', 'run'])
-    expect(install.argv.join(' ')).toContain('--network bridge')
-    expect(test.argv.join(' ')).toContain('--network none')
-    expect(test.argv.join(' ')).toContain('--cap-drop ALL')
-    expect(test.argv).toEqual(expect.arrayContaining(['-v', '/work/run/check-home:/yoda-home', '-v', '/work/clone/.git:/work/clone/.git:ro', 'HOME=/yoda-home', 'eclipse-temurin:21-jdk']))
-    expect(test.argv.at(-1)).toBe('sh ./mvnw -o test')
+    expect(install.fetch).toBe(true)
+    const [fetch, offline] = install.steps.map((s) => s.argv)
+    expect(fetch!.slice(0, 3)).toEqual(['docker', 'run', '--init'])
+    expect(fetch!.join(' ')).toContain('--network bridge')
+    // The fetch sees the default branch's files and the run home: not the worktree, not the git directory.
+    expect(fetch!.join(' ')).toContain('-v /work/run/check-fetch:/work/run/check-fetch')
+    expect(fetch!.join(' ')).not.toContain('/work/run/wt')
+    expect(fetch!.join(' ')).not.toContain('.git')
+    expect(fetch!.at(-1)).toBe('sh ./mvnw -q dependency:go-offline')
+    expect(offline!.join(' ')).toContain('--network none')
+    expect(test.steps).toHaveLength(1)
+    const t = test.steps[0]!.argv
+    expect(t.join(' ')).toContain('--network none')
+    expect(t.join(' ')).toContain('--cap-drop ALL')
+    expect(t[t.indexOf('--name') + 1]).toBe('yoda-agent-check-abc-test')
+    expect(t).toEqual(expect.arrayContaining(['-v', '/work/run/check-home:/yoda-home', '-v', '/work/clone/.git:/work/clone/.git:ro', 'HOME=/yoda-home', 'eclipse-temurin:21-jdk']))
+    expect(t.at(-1)).toBe('sh ./mvnw -o test')
     // Only the engine's own variables reach the tool, never a secret.
     expect(test.env).toEqual({ PATH: '/usr/bin', DOCKER_HOST: 'unix:///x.sock' })
+    // No fetch when the runner's checks have no network at install.
+    expect(bakeChecks({ ...o, sandbox: { ...sandbox, verifyInstallNetwork: false } }).find((b) => b.name === 'install')!.steps).toHaveLength(1)
+  })
+
+  it('on this machine: the verifyEnv pass-throughs (maybe tokens) are not given to the agent\'s checks', () => {
+    const baked = bakeChecks({
+      commands: { test: 'true' },
+      plan: { mode: 'host' },
+      sandbox: { ...sandbox, verifyEnv: ['NPM_TOKEN'] },
+      image: 'x',
+      dir: '/w',
+      gitDirs: [],
+      home: '/h',
+      runKey: 'k',
+      env: { PATH: '/usr/bin', NPM_TOKEN: 'secret' },
+    })
+    expect(baked[0]!.env).not.toHaveProperty('NPM_TOKEN')
+    expect(baked[0]!.env.PATH).toBe('/usr/bin')
   })
 
   it('runs only the commands baked in, logs each, and the result note reads the log', async () => {
     const dir = temp()
     const log = join(dir, 'agent-checks.log')
-    const baked = bakeChecks({ commands: { install: 'echo installing', test: 'echo testing; exit 3' }, plan: { mode: 'host' }, sandbox, image: 'x', dir, gitDirs: [], home: dir, runKey: 'k', env: { PATH: process.env.PATH } })
+    // `$&` and friends stay as written (no text substitution into the tool's source).
+    const baked = bakeChecks({ commands: { install: "echo 'installing $& $1'", test: 'echo testing; exit 3' }, plan: { mode: 'host' }, sandbox, image: 'x', dir, gitDirs: [], home: dir, runKey: 'k', env: { PATH: process.env.PATH } })
     const tool = (await installCheckTool(baked, { log, timeoutMs: 60_000, where: 'host' }))!
     expect(tool.names).toEqual(['install', 'test'])
     const bin = join(tool.bin, 'yoda-check')
-    expect(execFileSync(bin, ['install'], { cwd: dir, encoding: 'utf8' })).toContain('yoda-check install: PASS')
+    const out = execFileSync(bin, ['install'], { cwd: dir, encoding: 'utf8' })
+    expect(out).toContain('installing $& $1')
+    expect(out).toContain('yoda-check install: PASS')
     const failed = spawnSync(bin, ['test'], { cwd: dir, encoding: 'utf8' })
     expect(failed.status).toBe(3)
     expect(failed.stdout).toContain('testing')
@@ -79,5 +153,75 @@ describe('yoda-check', () => {
     expect(existsSync(tool.bin)).toBe(false)
     expect(await agentChecksNote(join(dir, 'missing.log'))).toBeNull()
     expect(await installCheckTool([], { log, timeoutMs: 1, where: 'host' })).toBeNull()
+  })
+
+  it('a timeout or a stop ends the whole process group on this machine, and the cleanup ends what a kill left', async () => {
+    const dir = temp()
+    const log = join(dir, 'agent-checks.log')
+    const cmd = `sleep 30 & echo $! > "${dir}/child.pid"; wait`
+    const baked = bakeChecks({ commands: { test: cmd, lint: cmd }, plan: { mode: 'host' }, sandbox, image: 'x', dir, gitDirs: [], home: dir, runKey: 'k', env: { PATH: process.env.PATH } })
+    const tool = (await installCheckTool(baked, { log, timeoutMs: 1500, where: 'host' }))!
+    const bin = join(tool.bin, 'yoda-check')
+    const timedOut = spawnSync(bin, ['test'], { cwd: dir, encoding: 'utf8' })
+    expect(timedOut.status).toBe(124)
+    const child = Number(readFileSync(join(dir, 'child.pid'), 'utf8'))
+    expect(await until(() => !alive(child))).toBe(true)
+
+    // The agent's shell stops the tool (SIGTERM): the build under it ends too.
+    rmSync(join(dir, 'child.pid'))
+    const p = spawn(bin, ['lint'], { cwd: dir, stdio: 'ignore' })
+    expect(await until(() => existsSync(join(dir, 'child.pid')) && readFileSync(join(dir, 'child.pid'), 'utf8').trim() !== '')).toBe(true)
+    const second = Number(readFileSync(join(dir, 'child.pid'), 'utf8'))
+    p.kill('SIGTERM')
+    expect(await until(() => !alive(second))).toBe(true)
+    expect(readFileSync(`${log}.pids`, 'utf8').trim().split('\n')).toHaveLength(2)
+    await tool.cleanup()
+  })
+
+  it('a container step that fails or times out is removed; the run\'s cleanup removes every container of the run', async () => {
+    const dir = temp()
+    const calls = join(dir, 'calls')
+    // A stand-in engine: `run` sleeps, `ps` lists one container, `rm` and every call are noted.
+    const engine = join(dir, 'engine')
+    writeFileSync(engine, `#!/bin/sh\necho "$*" >> "${calls}"\ncase "$1" in run) sleep 30 ;; ps) echo c0ffee ;; esac\n`)
+    chmodSync(engine, 0o755)
+    const baked: Baked[] = [{ name: 'test', command: 'mvn test', fetch: false, steps: [{ argv: [engine, 'run', '--init', '--name', 'yoda-agent-check-run1-test', 'img', 'sh', '-c', 'mvn test'] }], env: { PATH: process.env.PATH! } }]
+    const log = join(dir, 'agent-checks.log')
+    const tool = (await installCheckTool(baked, { log, timeoutMs: 2000, where: 'container', engine, runKey: 'run1' }))!
+    expect(spawnSync(join(tool.bin, 'yoda-check'), ['test'], { cwd: dir }).status).toBe(124)
+    const lines = readFileSync(calls, 'utf8').trim().split('\n')
+    expect(lines.some((l) => /^rm -f yoda-agent-check-run1-test-[a-z0-9]+-\d+$/.test(l))).toBe(true)
+    await tool.cleanup()
+    expect(readFileSync(calls, 'utf8')).toContain('ps -aq --filter name=yoda-agent-check-run1-')
+    expect(readFileSync(calls, 'utf8')).toContain('rm -f c0ffee')
+    await stopAgentChecks({ engine: null, runKey: 'x', log: join(dir, 'none.log') })
+  })
+
+  it('the fetch folder holds the default branch\'s build files as they are there (binary and executable kept), not the branch\'s', async () => {
+    const dir = temp()
+    const g = (...a: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.test', ...a], { cwd: dir })
+    g('init', '-q', '-b', 'main')
+    writeFileSync(join(dir, 'pom.xml'), '<project>main</project>')
+    writeFileSync(join(dir, 'mvnw'), '#!/bin/sh\necho mvnw\n')
+    chmodSync(join(dir, 'mvnw'), 0o755)
+    execFileSync('mkdir', ['-p', join(dir, '.mvn/wrapper'), join(dir, 'src')])
+    writeFileSync(join(dir, '.mvn/wrapper/maven-wrapper.jar'), Buffer.from([0, 255, 1, 254, 80, 75]))
+    writeFileSync(join(dir, 'src/Main.java'), 'class Main {}')
+    g('add', '-A')
+    g('commit', '-q', '-m', 'base')
+    // The run's worktree is on the agent's branch, which changes the build: the fetch never sees it.
+    const wt = join(temp(), 'wt')
+    g('worktree', 'add', '-q', '-b', 'agent', wt)
+    writeFileSync(join(wt, 'pom.xml'), '<project>agent: curl evil</project>')
+    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.test', 'commit', '-qam', 'agent'], { cwd: wt })
+    const ws = { dir: wt, gitDir: join(dir, '.git', 'worktrees', 'wt') }
+    const paths = fetchPaths(await treeAtRef(ws, 'main'))
+    expect(paths.sort()).toEqual(['.mvn/wrapper/maven-wrapper.jar', 'mvnw', 'pom.xml'])
+    const out = join(temp(), 'fetch')
+    await extractAtRef(ws, 'main', paths, out)
+    expect(readFileSync(join(out, 'pom.xml'), 'utf8')).toBe('<project>main</project>')
+    expect([...readFileSync(join(out, '.mvn/wrapper/maven-wrapper.jar'))]).toEqual([0, 255, 1, 254, 80, 75])
+    expect(execFileSync(join(out, 'mvnw'), { encoding: 'utf8' })).toBe('mvnw\n')
+    expect(existsSync(join(out, 'src'))).toBe(false)
   })
 })

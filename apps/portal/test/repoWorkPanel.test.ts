@@ -146,12 +146,14 @@ describe('RepoWorkPanel', () => {
       planned: 2,
       canProceed: true,
       repos: [
-        repo('his/service', { scope: 'change', order: 1, status: 'in_review', readiness: 'conflict', proceeded: { by: 'Pm', at: '2026-12-12T00:00:00Z', reason: 'urgent' } }),
+        repo('his/service', { scope: 'change', order: 1, status: 'in_review', readiness: 'conflict', proceeded: { by: 'Pm', at: '2026-12-12T00:00:00Z', reason: 'urgent', expired: true } }),
         repo('his/ui', { scope: 'change', order: 2, status: 'pending', after: [] }),
       ],
     }))
     await flushPromises()
     expect(w.get('[data-testid="repo-work-proceeded"]').text()).toContain('repoWork.proceeded')
+    // Given for an earlier head of the merge request: shown as needing a new decision.
+    expect(w.get('[data-testid="repo-work-proceeded-expired"]').text()).toBe('repoWork.proceededExpired')
     expect(w.get('[data-testid="repo-work-after"]').text()).toBe('repoWork.parallel')
     await w.get('[data-testid="repo-work-proceed-undo"]').trigger('click')
     await flushPromises()

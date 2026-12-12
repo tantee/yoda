@@ -59,6 +59,25 @@ export function dependenciesOf<T extends Pick<RepoLinkRow, 'repoId' | 'scopeAfte
   return at < 0 ? [] : planned.slice(0, at)
 }
 
+/**
+ * Does the planned order wait in a circle (security review L5)? Then nothing could ever start, so it is refused. The
+ * default (null: the planned repositories before it) only points back; an explicit `after` may point forward.
+ */
+export function dependencyCycle<T extends Pick<RepoLinkRow, 'repoId' | 'scopeAfter' | 'scope'>>(links: T[]): boolean {
+  const planned = plannedRepos(links)
+  const state = new Map<string, 'visiting' | 'done'>()
+  const visit = (l: T): boolean => {
+    const s = state.get(l.repoId)
+    if (s === 'visiting') return true
+    if (s === 'done') return false
+    state.set(l.repoId, 'visiting')
+    for (const d of dependenciesOf(l, planned)) if (visit(d)) return true
+    state.set(l.repoId, 'done')
+    return false
+  }
+  return planned.some((l) => visit(l))
+}
+
 /** The work items whose merge requests count for `workItemId`: itself and its live phase items. */
 async function itemAndPhases(db: Conn, workItemId: string): Promise<string[]> {
   const rows = await db
@@ -68,7 +87,19 @@ async function itemAndPhases(db: Conn, workItemId: string): Promise<string[]> {
   return [workItemId, ...rows.map((r) => r.childId).filter((x): x is string => !!x)]
 }
 
-export type RepoReadinessRow = { readiness: RepoReadiness; mrUrl: string | null; mrId: string | null }
+export type RepoReadinessRow = { readiness: RepoReadiness; mrUrl: string | null; mrId: string | null; headSha: string | null }
+
+/**
+ * Does a PM's "go on" for a repository still hold? Only for the merge request and head commit it was given for
+ * (security review L4): a new push, another merge request, or a merge request where there was none needs a new one.
+ */
+export function proceedHolds(
+  link: { proceedAt: Date | null; proceedMrId: string | null; proceedHeadSha: string | null },
+  mr: { mrId: string | null; headSha: string | null } | undefined,
+): boolean {
+  if (!link.proceedAt) return false
+  return (link.proceedMrId ?? null) === (mr?.mrId ?? null) && (link.proceedHeadSha ?? null) === (mr?.headSha ?? null)
+}
 
 /** Each repository's readiness on the item (with its live phases), from its open and merged merge requests. */
 export async function readinessByRepo(db: Conn, workItemId: string, now: Date): Promise<Map<string, RepoReadinessRow>> {
@@ -85,7 +116,7 @@ export async function readinessByRepo(db: Conn, workItemId: string, now: Date): 
     const readiness = combineReadiness(mrs, now)
     // The merge request the readiness is about: the worst open one, else the newest.
     const pick = mrs.filter((m) => m.state === 'opened').find((m) => mrReadiness(m, now) === readiness) ?? mrs[0]!
-    out.set(repoId, { readiness, mrUrl: pick.url, mrId: pick.id })
+    out.set(repoId, { readiness, mrUrl: pick.url, mrId: pick.id, headSha: pick.headSha ?? null })
   }
   return out
 }
@@ -112,8 +143,8 @@ export async function upstreamWait(db: Conn, item: Pick<WorkItemRow, 'id' | 'par
   const ready = await readinessByRepo(db, item.id, now)
   const on: RepoWaitOn[] = []
   for (const d of deps) {
-    if (d.proceedAt) continue
-    const r = ready.get(d.repoId) ?? { readiness: 'no_mr' as const, mrUrl: null }
+    const r = ready.get(d.repoId) ?? { readiness: 'no_mr' as const, mrUrl: null, mrId: null, headSha: null }
+    if (proceedHolds(d, r)) continue
     if (!repoReadyFor(r.readiness)) on.push({ repoId: d.repoId, path: d.path, readiness: r.readiness, mrUrl: r.mrUrl })
   }
   return on.length ? { repoId: next.repoId, path: next.path, on } : null
@@ -135,7 +166,8 @@ export async function phaseUpstreamWaits(db: Conn, parentId: string, depChildId:
     const readiness = mrReadiness(m, now)
     // A done phase passed its code review already; a pipeline not reported yet does not hold the next one (nothing
     // would look again once the grace period ends). A running one does: its result re-checks (afterMrChange).
-    if (repoReadyFor(readiness) || readiness === 'pipeline_waiting' || links.get(m.repoId)?.proceedAt) continue
+    const link = links.get(m.repoId)
+    if (repoReadyFor(readiness) || readiness === 'pipeline_waiting' || (link && proceedHolds(link, { mrId: m.id, headSha: m.headSha ?? null }))) continue
     out.push({ repoId: m.repoId, path: links.get(m.repoId)?.path ?? '', readiness, mrUrl: m.url })
   }
   return out
@@ -250,9 +282,17 @@ export async function proceedRepo(ctx: WorkCtx, me: Me, itemId: string, repoId: 
   const link = links.find((l) => l.repoId === repoId)
   if (!link) throw notFound()
   if (input && link.scope !== 'change') throw invalidState('repo_not_planned')
+  // Given for the merge request (and head commit) the repository's readiness is about now.
+  const at = input ? (await readinessByRepo(ctx.tx, item.id, new Date())).get(repoId) : undefined
+  const mrId = at?.mrId ?? null
+  const headSha = at?.headSha ?? null
   await ctx.tx
     .update(workItemRepos)
-    .set(input ? { proceedAt: new Date(), proceedBy: me.id, proceedReason: input.reason } : { proceedAt: null, proceedBy: null, proceedReason: null })
+    .set(
+      input
+        ? { proceedAt: new Date(), proceedBy: me.id, proceedReason: input.reason, proceedMrId: mrId, proceedHeadSha: headSha }
+        : { proceedAt: null, proceedBy: null, proceedReason: null, proceedMrId: null, proceedHeadSha: null },
+    )
     .where(and(eq(workItemRepos.workItemId, item.id), eq(workItemRepos.repoId, repoId)))
   await recordEvent(ctx, {
     type: input ? 'work_item.repo_proceed' : 'work_item.repo_proceed_cleared',
@@ -260,7 +300,7 @@ export async function proceedRepo(ctx: WorkCtx, me: Me, itemId: string, repoId: 
     workItemId: item.id,
     taskId: null,
     reason: input?.reason ?? null,
-    payload: { repoId, path: link.path },
+    payload: { repoId, path: link.path, ...(input ? { mergeRequestId: mrId, headSha } : {}) },
   })
   // A phased item: a phase that waited for this repository may start now.
   ctx.jobs.push({ name: 'phase-sync', id: item.id })

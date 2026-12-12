@@ -1,5 +1,5 @@
 {
-  "id": "222da1d3-a509-470d-9b97-d0d4d974b4fc",
+  "id": "753afd49-50d4-44fa-9d46-219ef210c445",
   "prevId": "600ad2cf-5d99-45b3-ba52-817a7bcbb852",
   "version": "7",
   "dialect": "postgresql",
@@ -25203,6 +25203,18 @@
         },
         "proceed_reason": {
           "name": "proceed_reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "proceed_mr_id": {
+          "name": "proceed_mr_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "proceed_head_sha": {
+          "name": "proceed_head_sha",
           "type": "text",
           "primaryKey": false,
           "notNull": false

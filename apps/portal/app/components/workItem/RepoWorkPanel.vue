@@ -81,7 +81,8 @@ function afterText(r: WorkItemRepoView): string | null {
   if (r.scope !== 'change' || !r.order) return null
   if (r.after === null) return r.order > 1 ? t('repoWork.afterEarlier') : null
   if (!r.after.length) return t('repoWork.parallel')
-  return t('repoWork.after', { repos: r.after.map(pathOf).join(', ') })
+  const text = t('repoWork.after', { repos: r.after.map(pathOf).join(', ') })
+  return r.decidedBy?.kind === 'ai' ? `${text} · ${t('repoWork.afterByAi')}` : text
 }
 
 /* A PM lets the work after a repository go on although it is not ready (the reason is kept), or takes that back. */
@@ -153,6 +154,7 @@ watch(() => props.workItemId, load)
         <div v-if="afterText(r)" class="text-caption text-medium-emphasis" data-testid="repo-work-after">{{ afterText(r) }}</div>
         <div v-if="r.proceeded" class="rw-reason rw-reason--none text-body-2" data-testid="repo-work-proceeded">
           {{ t('repoWork.proceeded', { name: r.proceeded.by ?? '—', reason: r.proceeded.reason }) }}
+          <span v-if="r.proceeded.expired" class="text-caption text-medium-emphasis" data-testid="repo-work-proceeded-expired">{{ t('repoWork.proceededExpired') }}</span>
           <v-btn v-if="view.canProceed && active" size="x-small" variant="text" :loading="busy === r.repoId" data-testid="repo-work-proceed-undo" @click="proceed(r.repoId, null)">{{ t('repoWork.proceedUndo') }}</v-btn>
         </div>
         <div v-if="r.role" class="text-caption text-medium-emphasis">{{ r.role }}</div>

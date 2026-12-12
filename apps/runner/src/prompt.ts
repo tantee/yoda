@@ -194,7 +194,7 @@ export function commitRules(c: { issueRef: string | null; checks: { names: strin
   if (c.checks?.names.length) {
     out.push(
       '',
-      `Checks: run the repository's ${c.checks.names.join(', ')} with \`yoda-check <${c.checks.names.join('|')}>\` (or \`yoda-check all\`; \`yoda-check list\` shows each command). ${c.checks.where === 'container' ? "It runs in the runner's sandbox container (only this worktree mounted; network only for install)" : 'It runs on this machine'}, so use it instead of calling the build tool directly. Run install first when the dependencies are missing. Run the tests before every commit that changes code, and report the last result in your summary.`,
+      `Checks: run the repository's ${c.checks.names.join(', ')} with \`yoda-check <${c.checks.names.join('|')}>\` (or \`yoda-check all\`; \`yoda-check list\` shows each command). ${c.checks.where === 'container' ? "It runs in the runner's sandbox container (only this worktree mounted, no network): install fetches the dependencies of the default branch's build files, then everything runs offline, so a dependency you add cannot be fetched here (say so in your summary; the merge request's pipeline resolves it)" : 'It runs on this machine'}, so use it instead of calling the build tool directly. Run install first when the dependencies are missing. Run the tests before every commit that changes code, and report the last result in your summary.`,
     )
   }
   return out

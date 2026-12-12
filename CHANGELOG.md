@@ -15,8 +15,9 @@ Upgrade core and the runners; an older runner still works, but without `yoda-che
 
 - **Readiness and dependencies.** A planned repository is *ready* when its merge request is open, is not a draft, has
   no conflict and its pipeline passed, or when it is merged. If no pipeline starts within 10 minutes, it counts as
-  ready. By default a repository waits for every planned one before it. The AI's plan, or a person (`after` on
-  `PUT /work-items/:id/repos/:repoId/scope`), may make it parallel (`[]`) or wait only for some. Runners are not
+  ready. By default a repository waits for every planned one before it. The AI's plan may narrow that to some of them.
+  Only a person (`after` on `PUT /work-items/:id/repos/:repoId/scope`) may make it parallel (`[]`), and an order
+  that waits in a circle is refused (the AI's is dropped and recorded). Runners are not
   offered the waiting work (a claim gets `repos_waiting`). A phase whose dependency's merge request is not ready waits
   as **upstream** (รอ merge request ของเฟสก่อนหน้าพร้อม).
 - **What it waits for, shown.** The card **งานแยกตาม repository** shows each merge request's readiness, what each
@@ -25,11 +26,14 @@ Upgrade core and the runners; an older runner still works, but without `yoda-che
   the item at once.
 - **A PM lets work go on.** **ให้ทำต่อ** (go on), with a reason, lets the work after a repository start although
   that repository is not ready (`POST`/`DELETE /work-items/:id/repos/:repoId/proceed`; PM, stream lead or admin).
-  The card shows who did it and why, and it can be undone.
+  The card shows who did it and why, and it can be undone. It holds only for the merge request and head commit it was
+  given for, so a new push needs a new decision.
 - **Bounded fixes, then a person.** When a pipeline fails on a repository that others wait for, the held code task
   goes back to the AI to fix that merge request's branch only. Automatic fixes are now capped at **2 per merge
   request** (the cap of 2 per item per day still applies). After that the PM is notified (`code.mr_needs_person`) and
   the card says a person must look. A merge request conflict always goes to the PM and is never fixed by the AI alone.
+  The failed jobs' log tails reach the AI fenced as untrusted data, cleaned of escapes and control characters, and
+  capped.
 - **Real commits.** The coding agent commits each logical change itself, with a Conventional Commits message and a
   `Refs:` line for the issue. The prompt names the forms Claude Code allows (`git commit -m ... -m ...`, no heredoc
   or `$(...)`). The runner's leftover commit stays as a fallback, with a message built from the changed files
@@ -37,10 +41,14 @@ Upgrade core and the runners; an older runner still works, but without `yoda-che
 - **`yoda-check`: build and tests for the agent.** The runner puts a per-run `yoda-check` on the agent's PATH
   (`list`, `install`, `typecheck`, `lint`, `test`, `all`). The commands are fixed from the dev profile, or from the
   default branch's build files (`./mvnw`, Gradle, the package manager, Go, Cargo, Python, make), never from the
-  agent's branch. They run where the runner's checks run: in the sandbox container, with network only for
-  `install`, a JDK image for Maven or Gradle, and a run-scoped home for the dependency cache. They run on the
-  machine only where `"verifySandbox": "none"` and the admin switch already allow it. `"codeBuildTools": "off"`
-  turns it off. The run's result says which checks the agent ran.
+  agent's branch. They run where the runner's checks run: in the sandbox container with **no network**, a JDK image
+  for Maven or Gradle (toolchain images pinned by digest), and a run-scoped home for the dependency cache.
+  `install` first fetches the dependencies of the **default branch's** build files in a container of their own, with
+  lifecycle scripts off and no worktree or git directory mounted. That container has the network only when the
+  runner's checks have it at install. Failed, timed-out or stopped checks have their containers and processes
+  removed, and the run's end removes anything left. On the machine they run only where `"verifySandbox": "none"` and
+  the admin switch already allow it, and without the `verifyEnv` pass-throughs. `"codeBuildTools": "off"` turns it
+  off. The run's result says which checks the agent ran.
 
 ## 1.78.0 — 2026-12-12
 

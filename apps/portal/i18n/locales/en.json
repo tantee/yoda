@@ -330,7 +330,8 @@
       "code_step_passed": "This work is past its code step: send it back to the code step before adding a repository to the plan",
       "repo_not_planned": "Only a repository in the plan can let the work after it go on",
       "repos_waiting": "The next repository waits for earlier ones to be ready (merge request without conflicts, pipeline green)",
-      "unknown_after": "The repositories it waits for must be in this work item's plan"
+      "unknown_after": "The repositories it waits for must be in this work item's plan",
+      "after_cycle": "This order makes the repositories wait for each other in a circle, so none could start"
     },
     "adminOnly": "Only an administrator can do this.",
     "botConversationOpen": "You already have an open chat with this bot: archive it first to bring this one back.",
@@ -8256,7 +8257,9 @@
     "proceedHint": "The next repository's work can start now without waiting for this one. Give the reason (the team sees it); you can undo it later.",
     "proceeded": "{name} let the work go on although it was not ready: {reason}",
     "proceedUndo": "Undo",
-    "fixesExhausted": "The AI tried to fix the pipeline of {path} !{mr} {n} times without success; a person needs to look."
+    "fixesExhausted": "The AI tried to fix the pipeline of {path} !{mr} {n} times without success; a person needs to look.",
+    "proceededExpired": "(the merge request changed since then, so it needs a new decision)",
+    "afterByAi": "order set by the AI"
   },
   "repoRole": {
     "label": "Repository role",

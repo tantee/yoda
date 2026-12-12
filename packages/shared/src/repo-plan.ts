@@ -81,7 +81,7 @@ export const WorkItemRepoView = z.object({
   /** 1.79.0: its readiness for the repositories after it (planned repositories only, else null). */
   readiness: RepoReadiness.nullable().default(null),
   /** 1.79.0: a PM let the work after it go on although it is not ready. */
-  proceeded: z.object({ by: z.string().nullable(), at: z.string(), reason: z.string() }).nullable().default(null),
+  proceeded: z.object({ by: z.string().nullable(), at: z.string(), reason: z.string(), expired: z.boolean().default(false) }).nullable().default(null),
   /** The phases that work it (a phased item), by number and title. */
   phases: z.array(z.object({ number: z.number().int(), title: z.string(), state: z.string() })),
   mrs: z.array(

@@ -1575,6 +1575,12 @@ export const workItemRepos = pgTable(
     proceedAt: timestamp('proceed_at', { withTimezone: true }),
     proceedBy: uuid('proceed_by').references(() => people.id, { onDelete: 'set null' }),
     proceedReason: text('proceed_reason'),
+    /**
+     * The merge request and head commit the "go on" was given for (security review L4): it holds only while the
+     * repository's merge request and its head are the same; a new push or another merge request needs a new decision.
+     */
+    proceedMrId: uuid('proceed_mr_id'),
+    proceedHeadSha: text('proceed_head_sha'),
   },
   (t) => [
     primaryKey({ columns: [t.workItemId, t.repoId] }),
