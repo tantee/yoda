@@ -1,5 +1,5 @@
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -186,7 +186,6 @@ describe('yoda-check', () => {
     const second = Number(readFileSync(join(dir, 'child.pid'), 'utf8'))
     p.kill('SIGTERM')
     expect(await until(() => !alive(second))).toBe(true)
-    expect(readFileSync(`${log}.pids`, 'utf8').trim().split('\n').length).toBeGreaterThanOrEqual(2)
     // The tool itself killed (SIGKILL: no handler runs): its build is left, and the run's cleanup ends it.
     rmSync(join(dir, 'child.pid'))
     const k = spawn(bin, ['lint'], { cwd: dir, stdio: 'ignore' })
@@ -195,13 +194,38 @@ describe('yoda-check', () => {
     k.kill('SIGKILL')
     await new Promise((r) => setTimeout(r, 300))
     expect(alive(third)).toBe(true)
-    // Security re-review L1: a line the tool did not write (another process's pid) is not killed by the cleanup.
+    // Security review M2 (1.79.1): only groups the tool started (their keeper shows this run's marker) are ended: not
+    // another process group, not another run's keeper, whatever a file in the run folder says.
     const other = spawn('sleep', ['30'], { detached: true, stdio: 'ignore' })
-    writeFileSync(`${log}.pids`, `${other.pid}\tMon Jan  1 00:00:00 2001\n${other.pid}\n`, { flag: 'a' })
+    const otherRun = spawn('sh', ['-c', 'sleep 30', `yoda-check-keeper:${'f'.repeat(32)}`], { detached: true, stdio: 'ignore' })
+    writeFileSync(`${log}.pids`, `${other.pid}\t${Date.now()}\n${otherRun.pid}\t${Date.now()}\n`)
     await tool.cleanup()
     expect(await until(() => !alive(third))).toBe(true)
     expect(alive(other.pid!)).toBe(true)
+    expect(alive(otherRun.pid!)).toBe(true)
     process.kill(-other.pid!, 'SIGKILL')
+    process.kill(-otherRun.pid!, 'SIGKILL')
+  }, 20_000)
+
+  it('1.79.1: what a step left in the background is swept by the cleanup after the step itself ended', async () => {
+    const dir = temp()
+    const log = join(dir, 'agent-checks.log')
+    const cmd = `(sleep 30 & echo $! > "${dir}/child.pid"); echo $$ > "${dir}/step.pid"; sleep 1`
+    const baked = bakeChecks({ commands: { test: cmd }, plan: { mode: 'host' }, sandbox, image: 'x', dir, gitDirs: [], home: dir, runKey: 'k', env: { PATH: process.env.PATH } })
+    const tool = (await installCheckTool(baked, { log, timeoutMs: 10_000, where: 'host' }))!
+    // The tool killed (SIGKILL) while the step runs; then the step's leader ends, its background process keeps the group.
+    const k = spawn(join(tool.bin, 'yoda-check'), ['test'], { cwd: dir, stdio: 'ignore' })
+    expect(await until(() => existsSync(join(dir, 'child.pid')) && readFileSync(join(dir, 'child.pid'), 'utf8').trim() !== '')).toBe(true)
+    k.kill('SIGKILL')
+    const left = Number(readFileSync(join(dir, 'child.pid'), 'utf8'))
+    expect(await until(() => existsSync(join(dir, 'step.pid')) && readFileSync(join(dir, 'step.pid'), 'utf8').trim() !== '')).toBe(true)
+    expect(await until(() => !alive(Number(readFileSync(join(dir, 'step.pid'), 'utf8'))))).toBe(true)
+    // The keeper is not something the agent can run: not executable, and yoda-check takes a check name only.
+    expect(statSync(join(tool.bin, 'yoda-check-keeper.mjs')).mode & 0o111).toBe(0)
+    expect(spawnSync(join(tool.bin, 'yoda-check'), ['yoda-check-keeper:x', 'sh'], { cwd: dir }).status).toBe(2)
+    expect(alive(left)).toBe(true)
+    await tool.cleanup()
+    expect(await until(() => !alive(left))).toBe(true)
   }, 20_000)
 
   it('a container step that fails or times out is removed; the run\'s cleanup removes every container of the run', async () => {
@@ -220,7 +244,7 @@ describe('yoda-check', () => {
     await tool.cleanup()
     expect(readFileSync(calls, 'utf8')).toContain('ps -aq --filter name=yoda-agent-check-run1-')
     expect(readFileSync(calls, 'utf8')).toContain('rm -f c0ffee')
-    await stopAgentChecks({ engine: null, runKey: 'x', log: join(dir, 'none.log') })
+    await stopAgentChecks({ engine: null, runKey: 'x', mark: 'not-a-mark' })
   })
 
   it('the fetch folder holds the default branch\'s build files as they are there (binary and executable kept), not the branch\'s', async () => {

@@ -86,20 +86,20 @@ function afterText(r: WorkItemRepoView): string | null {
 }
 
 /* A PM lets the work after a repository go on although it is not ready (the reason is kept), or takes that back. */
-const proceedFor = ref<{ repoId: string; path: string; mrId: string | null; headSha: string | null } | null>(null)
+const proceedFor = ref<{ repoId: string; path: string; mrId: string | null; headSha: string | null; open: { mrId: string; headSha: string | null }[] } | null>(null)
 const proceedReason = ref('')
 const proceedOpen = computed({ get: () => !!proceedFor.value, set: (v) => { if (!v) proceedFor.value = null } })
-function askProceed(repo: { repoId: string; path: string; mrId: string | null; headSha: string | null }) {
+function askProceed(repo: { repoId: string; path: string; mrId: string | null; headSha: string | null; open: { mrId: string; headSha: string | null }[] }) {
   proceedReason.value = ''
   proceedFor.value = repo
 }
 /* Given for the merge request and head commit shown (core refuses with 409 when they changed meanwhile). */
-async function proceed(repoId: string, reasonText: string | null, seen?: { mrId: string | null; headSha: string | null }) {
+async function proceed(repoId: string, reasonText: string | null, seen?: { mrId: string | null; headSha: string | null; open: { mrId: string; headSha: string | null }[] }) {
   busy.value = repoId
   error.value = ''
   try {
     seq++
-    view.value = await api<WorkItemReposView>(`/work-items/${props.workItemId}/repos/${repoId}/proceed`, reasonText === null ? { method: 'DELETE' } : { method: 'POST', body: { reason: reasonText, mrId: seen?.mrId ?? null, headSha: seen?.headSha ?? null } })
+    view.value = await api<WorkItemReposView>(`/work-items/${props.workItemId}/repos/${repoId}/proceed`, reasonText === null ? { method: 'DELETE' } : { method: 'POST', body: { reason: reasonText, mrId: seen?.mrId ?? null, headSha: seen?.headSha ?? null, open: seen?.open ?? [] } })
     proceedFor.value = null
     emit('changed')
   } catch (e) {

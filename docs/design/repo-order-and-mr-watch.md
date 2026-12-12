@@ -89,11 +89,14 @@ open to a PM, a stream lead or an admin, and the reason must be at least 3 chara
 waiting for it. `DELETE` takes that back. Both are recorded on the item, and the panel shows who let the work go on and
 why.
 
-The request names the merge request and head commit the PM saw (`mrId`, `headSha`). When the repository's are
-different now, it is refused with 409 `repo_changed`, and the panel reloads. The decision is stored with the merge
-request and head commit it was given for (`proceed_mr_id`, `proceed_head_sha`).
-It holds only while the repository's merge request and head are the same. A new push, another merge request, or a
-merge request where there was none needs a new decision. The panel shows the old one as expired.
+The request names the merge request and head commit the PM saw (`mrId`, `headSha`) and, since 1.79.1, every open merge
+request of the repository with the head the panel showed (`open`; on a phased item a repository can have one on the
+item and one on a phase). It is taken only when that is exactly the repository's open merge requests now, each at
+that head, and the named one is among them; otherwise it is refused with 409 `repo_changed`, and the panel reloads.
+The decision is stored with the merge request and head commit it was given for (`proceed_mr_id`, `proceed_head_sha`)
+and those heads (`proceed_heads`).
+It holds only while those are the same. A new push to any of them, another merge request, or a merge request where
+there was none needs a new decision. The panel shows the old one as expired.
 
 ## The fix loop
 
@@ -139,8 +142,12 @@ allowed: `Bash(yoda-check:*)` is the only new rule.
 Security limits:
 
 - **The commands are fixed when the run starts.** They come from the project's dev profile or from the build files of
-  the repository's **default branch** (`origin/<default>`), never from the agent's branch. They are written into the
-  program, and the agent picks only which one runs. Extra arguments are refused.
+  the repository's **default branch**, never from the agent's branch. Since 1.79.1 the dev profile, the codegen and
+  build rules, the checks and the dependency fetch all read it at the commit the remote reports (`ls-remote`, fetched
+  into the clone when missing). When the remote cannot confirm it, the run takes nothing from the default branch: the
+  dev profile comes from the project's settings only (also for the checks after the run, the preview url and the UI
+  paths), and the agent gets no build commands, no codegen and no `yoda-check`; the run logs why. They are written into the program, and the agent picks only which one
+  runs. Extra arguments are refused.
 - **They run where the runner's own checks run.** With `verifySandbox: "docker"` (the default), that is a throwaway
   container (`--init`, so a stop reaches the build):
   - only the worktree is mounted, plus a run-scoped home for the dependency cache;
@@ -168,9 +175,16 @@ Security limits:
     client leaves the container running.
   - On the machine, the step's whole process group is killed. Signals (SIGTERM, SIGINT, SIGHUP) to `yoda-check` do
     the same.
-  - When the run ends, every `yoda-agent-check-<run>-*` container and every process group the tool noted is
-    removed. A noted group is killed only while the same process, by start time, still leads it: the file is not
-    trusted.
+  - When the run ends, every `yoda-agent-check-<run>-*` container and every process group the tool started is
+    removed. Since 1.79.1 each step runs under a keeper (`yoda-check-keeper.mjs`, not executable), the leader of
+    the step's process group, whose command line carries a marker the runner made for the run. It stays while
+    anything of its group still runs. The cleanup ends only the groups led by a keeper with this run's marker, found
+    with `ps`; nothing the agent can write (such as a list in the run folder) names what is killed, so another run's
+    or the operator's processes are never ended.
+  - A limit on the runner's machine (`verifySandbox: "none"`): the agent's code runs as the runner's user there, so
+    it can leave the keeper's group (`setsid`) or kill its keeper, and such a process is not swept when the run ends.
+    The sweep is a cleanup, not a boundary. Only the container mode (the default) contains what the agent's code
+    starts.
 - **On the runner's machine only where its checks already run there**: `verifySandbox: "none"` together with an
   admin's `allowUnsandboxed` for the project. There the checks get the runner's base environment only, not the
   `verifyEnv` pass-throughs, which may hold tokens. Nothing secret is written into the tool, which reads its fixed

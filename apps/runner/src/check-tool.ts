@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -196,15 +197,19 @@ export function bakeChecks(o: {
  * The tool itself (node, run by the runner's node): `yoda-check <name>` or `yoda-check all`, `yoda-check list`. It
  * reads its checks from `yoda-check.json` beside it. Each container run gets a fresh name; a step that fails, times out
  * or is stopped has its container removed (`rm -f`: killing the engine's client does not stop a container) or, on this
- * machine, its whole process group killed. Each host process group is noted in `<log>.pids` so the run's cleanup ends
- * what a SIGKILL of the tool left. One line per check goes to the log the runner reads after the run.
+ * machine, its whole process group killed. Each step runs under a keeper (`yoda-check-keeper.mjs`, the leader of the
+ * step's process group) whose command line carries the run's marker; it stays while anything of its group still runs,
+ * so the run's cleanup finds (by that marker, never by a file the agent can write) and ends what a SIGKILL of the tool
+ * left. One line per check goes to the log the runner reads after the run.
  */
 export const CHECK_TOOL_SOURCE = String.raw`
 import { spawn, spawnSync } from 'node:child_process'
 import { appendFileSync, readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 
-const { checks: CHECKS, log: LOG, timeoutMs: TIMEOUT_MS } = JSON.parse(readFileSync(new URL('./yoda-check.json', import.meta.url), 'utf8'))
+const { checks: CHECKS, log: LOG, timeoutMs: TIMEOUT_MS, mark: MARK } = JSON.parse(readFileSync(new URL('./yoda-check.json', import.meta.url), 'utf8'))
 const ORDER = ['install', 'typecheck', 'lint', 'test']
+const KEEPER = fileURLToPath(new URL('./yoda-check-keeper.mjs', import.meta.url))
 
 let current = null
 function stop(c) {
@@ -249,17 +254,18 @@ function runStep(step, env) {
       done(124)
     }, TIMEOUT_MS)
     try {
-      child = spawn(argv[0], argv.slice(1), { stdio: 'inherit', env, detached: group })
+      // Under the keeper, the leader of the step's own group (security review M2, 1.79.1): its command line carries the
+      // run's marker, which is how the run's cleanup knows a group this tool started.
+      child = spawn(process.execPath, [KEEPER, 'yoda-check-keeper:' + MARK, ...argv], { stdio: ['inherit', 'inherit', 'inherit', 'ipc'], env, detached: group })
     } catch (e) {
       process.stderr.write('yoda-check: could not start: ' + e.message + '\n')
       return done(127)
     }
     current = { child, container, group, env, engine: argv[0] }
-    if (!container && child.pid) {
-      // With its start time: the cleanup kills a group only while that same process still leads it.
-      const started = spawnSync('ps', ['-o', 'lstart=', '-p', String(child.pid)], { encoding: 'utf8' }).stdout?.trim() ?? ''
-      try { appendFileSync(LOG + '.pids', child.pid + '\t' + started + '\n') } catch {}
-    }
+    // The step's own result, from the keeper (which may stay for what the step left running: the group is ended here).
+    child.on('message', (m) => {
+      if (m && typeof m.code === 'number') done(timedOut ? 124 : m.code)
+    })
     child.on('error', (e) => {
       process.stderr.write('yoda-check: could not start: ' + e.message + '\n')
       done(127)
@@ -310,36 +316,89 @@ async function main() {
 main().then((code) => process.exit(code))
 `
 
+/**
+ * The keeper of one step (`node yoda-check-keeper.mjs yoda-check-keeper:<mark> <argv...>`), started by `yoda-check` as
+ * the leader of the step's own process group. It runs the step, sends its exit code to the tool, then stays while
+ * anything else of its group runs, so the group keeps a process that shows the run's marker. Not on the agent's
+ * allowed commands: written without the executable bit, run by the runner's node only.
+ */
+export const CHECK_KEEPER_SOURCE = String.raw`
+import { spawn, spawnSync } from 'node:child_process'
+
+const [, , , cmd, ...args] = process.argv
+let child
+try {
+  child = spawn(cmd, args, { stdio: 'inherit', env: process.env })
+} catch (e) {
+  process.stderr.write('yoda-check: could not start: ' + e.message + '\n')
+  finish(127)
+}
+child?.on('error', (e) => {
+  process.stderr.write('yoda-check: could not start: ' + e.message + '\n')
+  finish(127)
+})
+child?.on('exit', (code) => finish(code === null ? 137 : code))
+
+let finished = false
+function finish(code) {
+  if (finished) return
+  finished = true
+  // The tool may be gone (killed): a send then fails, which must not end the keeper.
+  process.on('error', () => {})
+  if (process.connected) {
+    try { process.send({ code }, () => { try { process.disconnect() } catch {} }) } catch {}
+  }
+  // What the step left in the background still runs in this group: stay (the tool, or the run's cleanup, ends it).
+  const others = () => {
+    const ps = spawnSync('ps', ['-A', '-o', 'pid=', '-o', 'pgid='], { encoding: 'utf8' })
+    return (ps.stdout ?? '').split('\n').some((l) => {
+      const [pid, pgid] = l.trim().split(/\s+/).map(Number)
+      return pgid === process.pid && pid !== process.pid && pid !== ps.pid
+    })
+  }
+  const tick = () => (others() ? setTimeout(tick, 1000) : process.exit(code))
+  tick()
+}
+`
+
 export type CheckTool = { bin: string; names: CheckName[]; where: 'container' | 'host'; log: string; cleanup: () => Promise<void> }
 
 /** Runs `argv` with a time limit; its output, or '' when it fails. */
 function quiet(argv: string[], env: NodeJS.ProcessEnv, timeoutMs = 30_000): Promise<string> {
   return new Promise((resolve) => {
-    execFile(argv[0]!, argv.slice(1), { env, timeout: timeoutMs }, (err, stdout) => resolve(err ? '' : String(stdout)))
+    execFile(argv[0]!, argv.slice(1), { env, timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024 }, (err, stdout) => resolve(err ? '' : String(stdout)))
   })
 }
 
 /**
- * Ends what the agent's checks of a run left (security review M1): its containers (by the run's name prefix) and the
- * process groups the tool noted on this machine.
+ * Ends what the agent's checks of a run left (security review M1): its containers (by the run's name prefix) and, on
+ * this machine, the process groups the run's tool started. Security review M2 (1.79.1): a group is found by its
+ * keeper, the group's leader, whose command line carries the run's marker (`yoda-check-keeper:<mark>`), never by a list
+ * the agent could write. Only the agent's own processes can carry it, so no other run's group and none of the
+ * operator's processes is ever killed.
  */
-export async function stopAgentChecks(o: { engine: string | null; runKey: string; log: string; env?: NodeJS.ProcessEnv }): Promise<void> {
-  const pids = await readFile(`${o.log}.pids`, 'utf8').catch(() => '')
-  for (const line of pids.split('\n')) {
-    const [pidText, started] = line.split('\t')
-    const pid = Number(pidText)
-    if (!Number.isInteger(pid) || pid <= 1 || !started) continue
-    // Security re-review L1: the file is not trusted. Only a process that still leads its own group and started when
-    // the tool noted it (not a reused pid, not a line someone wrote) has its group killed.
-    const now = (await quiet(['ps', '-o', 'pgid=', '-o', 'lstart=', '-p', String(pid)], process.env)).trim()
-    const m = /^(\d+)\s+(.+)$/.exec(now)
-    if (!m || Number(m[1]) !== pid || m[2]!.trim() !== started.trim()) continue
-    try {
-      process.kill(-pid, 'SIGKILL')
-    } catch {
-      /* already gone */
+export async function stopAgentChecks(o: { engine: string | null; runKey: string; mark?: string | null; env?: NodeJS.ProcessEnv }): Promise<void> {
+  if (o.mark && /^[0-9a-f]{32}$/.test(o.mark)) {
+    const token = `yoda-check-keeper:${o.mark}`
+    const leaders = (await quiet(['ps', '-A', '-ww', '-o', 'pid=', '-o', 'pgid=', '-o', 'command='], process.env))
+      .split('\n')
+      .map((l) => /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(l))
+      .filter((m): m is RegExpExecArray => !!m && m[1] === m[2] && m[3]!.split(/\s+/).includes(token))
+      .map((m) => Number(m[1]))
+    for (const pid of leaders) {
+      if (pid <= 1 || pid === process.pid) continue
+      try {
+        process.kill(-pid, 'SIGKILL')
+      } catch {
+        /* already gone */
+      }
     }
   }
+  if (o.engine) await removeContainers(o)
+}
+
+/** The containers of a run's agent checks still there, removed. */
+async function removeContainers(o: { engine: string | null; runKey: string; env?: NodeJS.ProcessEnv }): Promise<void> {
   if (!o.engine) return
   const env = o.env ?? process.env
   const ids = (await quiet([o.engine, 'ps', '-aq', '--filter', `name=${containerPrefix(o.runKey)}`], env)).split('\n').filter(Boolean)
@@ -356,10 +415,14 @@ export async function installCheckTool(
   o: { log: string; timeoutMs: number; where: 'container' | 'host'; engine?: string | null; runKey?: string },
 ): Promise<CheckTool | null> {
   if (!baked.length) return null
+  // The run's marker (security review M2): held by the runner for the cleanup; the tool puts it on each step's keeper.
+  const mark = randomBytes(16).toString('hex')
   const bin = await mkdtemp(join(tmpdir(), 'yoda-runner-check-'))
   const tool = join(bin, 'yoda-check.mjs')
-  await writeFile(join(bin, 'yoda-check.json'), JSON.stringify({ checks: baked, log: o.log, timeoutMs: o.timeoutMs }), { mode: 0o400 })
+  await writeFile(join(bin, 'yoda-check.json'), JSON.stringify({ checks: baked, log: o.log, timeoutMs: o.timeoutMs, mark }), { mode: 0o400 })
   await writeFile(tool, CHECK_TOOL_SOURCE, { mode: 0o500 })
+  // Not executable: only `yoda-check` (the runner's node) starts it.
+  await writeFile(join(bin, 'yoda-check-keeper.mjs'), CHECK_KEEPER_SOURCE, { mode: 0o400 })
   await writeFile(join(bin, 'yoda-check'), `#!/bin/sh\nexec ${sh(process.execPath)} ${sh(tool)} "$@"\n`, { mode: 0o500 })
   await chmod(join(bin, 'yoda-check'), 0o500)
   return {
@@ -368,7 +431,7 @@ export async function installCheckTool(
     where: o.where,
     log: o.log,
     cleanup: async () => {
-      await stopAgentChecks({ engine: o.where === 'container' && o.runKey ? (o.engine ?? null) : null, runKey: o.runKey ?? '', log: o.log, env: baked[0]?.env }).catch(() => undefined)
+      await stopAgentChecks({ engine: o.where === 'container' && o.runKey ? (o.engine ?? null) : null, runKey: o.runKey ?? '', mark, env: baked[0]?.env }).catch(() => undefined)
       await rm(bin, { recursive: true, force: true })
     },
   }
