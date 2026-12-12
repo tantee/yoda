@@ -4,7 +4,7 @@
  * an image has no text (no OCR in v1: the page is unreadable and a person reads it). Never throws.
  */
 
-import { DOCX, extractSandboxed } from '../extract/sandbox.js'
+import { DOCX, ExtractionBusy, extractSandboxed } from '../extract/sandbox.js'
 
 export const EVIDENCE_TYPES: ReadonlySet<string> = new Set([
   'application/pdf',
@@ -35,7 +35,8 @@ export type EvidenceText = {
  * The page texts of an evidence file. A PDF or Word file is parsed in a sandboxed child process (extract/sandbox.ts:
  * a memory limit, a 20 s timeout, at most MAX_PAGES pages and MAX_TOTAL_CHARS characters, one at a time for `owner`);
  * a failure gives one unreadable page. The caller checks `refusalOf` first (the bytes match the type, a Word file's
- * zip is not a bomb). Never throws.
+ * zip is not a bomb). A full queue is not a failure: it throws `ExtractionBusy` (the upload is refused, see
+ * extract/busy.ts).
  */
 export async function extractEvidence(buf: Buffer, contentType: string, owner: string | null = null): Promise<EvidenceText> {
   const limits = { maxPages: MAX_PAGES, maxPageChars: MAX_PAGE_CHARS, maxTotalChars: MAX_TOTAL_CHARS }
@@ -44,6 +45,7 @@ export async function extractEvidence(buf: Buffer, contentType: string, owner: s
   if (contentType === 'application/pdf' || contentType === DOCX) {
     const r = await extractSandboxed(contentType === DOCX ? 'docx' : 'pdf', buf, limits, { owner })
     if (r.ok) pages = r.pages
+    else if (r.reason === 'busy' || r.reason === 'owner_busy') throw new ExtractionBusy(r.reason)
     else failed = r.reason
   } else if (contentType === 'text/plain' || contentType === 'text/markdown') {
     pages = new TextDecoder('utf-8').decode(buf.subarray(0, MAX_TOTAL_CHARS * 4)).split('\f')

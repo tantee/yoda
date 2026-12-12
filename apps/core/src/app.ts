@@ -208,6 +208,8 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
 
   app.setErrorHandler(async (err, request, reply) => {
     if (err instanceof HttpError) {
+      // A refusal that says when to come back (429, 503) carries it as the Retry-After header too.
+      if (err.body.retryAfter && !reply.hasHeader('retry-after')) reply.header('retry-after', String(err.body.retryAfter))
       return reply.status(err.statusCode).send(err.body)
     }
     if (err instanceof ZodError) {

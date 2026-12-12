@@ -3,8 +3,8 @@ import { DOCX, extractSandboxed, refusalOf } from './sandbox.js'
 
 /**
  * `node dist/extract-check.js`: checks the extraction sandbox where core runs (CI runs it in the built image). A
- * PDF and a Word file are read in the child process; on Linux a child that allocates buffers past the data limit
- * must end with `memory`. Exits 1 on any difference.
+ * PDF and a Word file are read in the child process; a read outside the packages is refused (permission model); on
+ * Linux a child that allocates buffers past the data limit must end with `memory`. Exits 1 on any difference.
  */
 
 function pdf(text: string): Buffer {
@@ -82,6 +82,9 @@ results.push(['pdf', p.ok && p.pages.join('').trim(), 'PDF check'])
 results.push(['docx refusal', await refusalOf(docx, DOCX), null])
 const d = await extractSandboxed('docx', docx, limits)
 results.push(['docx', d.ok && d.pages.join('').trim(), 'Word check'])
+// The permission model: the child reads the packages and nothing else.
+const peek = await extractSandboxed('peek', new Uint8Array(1), limits)
+results.push(['permission model', peek.ok ? 'read outside the packages' : peek.reason, 'unparsable'])
 if (process.platform === 'linux') {
   const m = await extractSandboxed('buffers', new Uint8Array(1), limits)
   results.push(['data limit', m.ok ? 'ok' : m.reason, 'memory'])

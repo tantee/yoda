@@ -56,6 +56,7 @@ import { fiscalYearEnd, fiscalYearOf } from './certification.js'
 import { hashOf, hrAiBlock, requireHrAi } from './competency.js'
 import { coverageOf, gapsOf, isStale, type CriterionRow, type PlanSkill, type ReqRow, type ThresholdRow } from './coverage.js'
 import { buildInput, checkOutput, EVIDENCE_PROMPT, EVIDENCE_SYSTEM, EvidenceOutput, looksLikeInjection, looksPersonal, type Target } from './evidence-ai.js'
+import { orBusy } from '../extract/busy.js'
 import { refusalOf } from '../extract/sandbox.js'
 import { bangkokDate } from '../status/health.js'
 import { EVIDENCE_TYPES, extractEvidence, unreadablePages } from './evidence-extract.js'
@@ -683,7 +684,7 @@ export async function addFileEvidence(deps: AppDeps, a: HrAccess, portfolioId: s
     await audit(deps.db, { actorId: a.me.id, action: 'evidence_refused', objectKind: 'portfolio', objectId: target.id, subjectStaffId: target.staffId, subjectPersonId: a.me.id, subjectName: a.profile!.displayName, reason: refusal, after: { contentType: file.type, sizeBytes: file.buf.length, contentHash: sha256(file.buf) } })
     throw new HttpError(415, { error: 'unsupported_type', reason: refusal })
   }
-  const { pages, failed } = await extractEvidence(file.buf, file.type, a.me.id)
+  const { pages, failed } = await orBusy(() => extractEvidence(file.buf, file.type, a.me.id))
   const fileName = sanitizeFileName(file.name)
   const storageKey = `hr/evidence/${a.profile!.id}/${randomUUID()}/${fileName}`
   await deps.storage.put(storageKey, file.buf, file.type)
