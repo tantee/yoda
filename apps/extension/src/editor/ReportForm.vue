@@ -19,7 +19,8 @@ import ReviewPanel, { type ReviewFile } from './ReviewPanel.vue'
  * capture and log ticked or not, the space left), and Send. `prepare` flattens and fits the images that go.
  */
 type Prepare = (o: { attach: { console: boolean; network: boolean }; limits: Pick<Limits, 'maxReportBytes' | 'compressImageAbove' | 'perRole'> }) => Promise<Record<string, PreparedImage>>
-const props = defineProps<{ draft: Draft; prepare: Prepare; save?: () => Promise<void> }>()
+/** `reloading`: the popup is about to reload the extension for an update (update/check.ts), so nothing starts. */
+const props = defineProps<{ draft: Draft; prepare: Prepare; save?: () => Promise<void>; reloading?: boolean }>()
 const emit = defineEmits<{ sent: [DefectReportCreated]; saved: [string]; select: [string] }>()
 const { t } = useI18n()
 
@@ -33,6 +34,11 @@ const created = ref<DefectReportCreated | null>(null)
 /** Standalone mode (no Yoda): the report is saved in this browser, then exported or shared from the saved list. */
 const standalone = computed(() => !props.draft.profileId)
 const saving = ref(false)
+/** The popup's update reload waits while a send or a save to this browser runs (update/check.ts): read now, not on a later tick. */
+function isBusy(): boolean {
+  return sending.value || saving.value
+}
+defineExpose({ isBusy })
 
 const detected = computed(() => (props.draft.metadata ? detectBuild({ ...props.draft.metadata.buildSources, gitlab: null }) : null))
 const saved = (props.draft.form ?? {}) as Partial<ReportForm>
@@ -166,9 +172,9 @@ function limitError(list: { role: AttachmentRole; sizeBytes: number }[]): string
   return t('report.error.limit.role', { kind: isMediaRole(role) ? t(`editor.kind.${role}`) : t(`review.${role}`), max: mbText(limits.value.perRole[role] ?? 0) })
 }
 /** Saving locally needs no Yoda: a title, the check, and no unapplied video mosaic. */
-const canSave = computed(() => !!form.value.title.trim() && form.value.confirmedNoPatientData && !mosaicPending.value && !saving.value && !sending.value)
+const canSave = computed(() => !!form.value.title.trim() && form.value.confirmedNoPatientData && !mosaicPending.value && !saving.value && !sending.value && !props.reloading)
 const canSend = computed(
-  () => !!form.value.title.trim() && !!form.value.projectId && form.value.confirmedNoPatientData && !mosaicPending.value && !sending.value && !reconnect.value,
+  () => !!form.value.title.trim() && !!form.value.projectId && form.value.confirmedNoPatientData && !mosaicPending.value && !sending.value && !reconnect.value && !props.reloading,
 )
 
 async function send() {

@@ -9,6 +9,7 @@ import { saveLocale, type Locale } from '../i18n'
 import { onRecordClick, startErrorKey } from './record'
 import { grantPattern, siteOf } from '../sw/capture-errors'
 import { resolveTargetTab } from './target'
+import { checkForUpdate, reloadBlock, reloadForUpdate, type ReloadBlock, type UpdateResult } from '../update/check'
 
 /** The toolbar popup (mockup extension-popup.html): which Yoda and project, capture, and the report actions. */
 const { t, locale } = useI18n()
@@ -292,6 +293,29 @@ async function switchLocale(value: string) {
   await saveLocale(l)
 }
 
+/** "Check for updates" (the header menu): asks the store now, and on an update offers to reload the extension. */
+const updateCheck = ref<UpdateResult | null>(null)
+const checking = ref(false)
+const reloadBlocked = ref<ReloadBlock | null>(null)
+async function checkUpdates() {
+  checking.value = true
+  reloadBlocked.value = null
+  updateCheck.value = null
+  updateCheck.value = await checkForUpdate()
+  checking.value = false
+}
+/** A reload ends a clip, the buffer and a capture under way; open reports are saved and open again (update/check.ts). */
+async function applyUpdate() {
+  await Promise.all([refreshClip(), refreshBuffer()])
+  reloadBlocked.value = reloadBlock({ recording: !!clip.value, buffer: !!buffer.value, capturing: busy.value !== '' })
+  if (reloadBlocked.value) return
+  busy.value = 'reload'
+  const r = await reloadForUpdate()
+  // Still here: a report is being sent or saved.
+  busy.value = ''
+  if (r === 'sending') reloadBlocked.value = 'sending'
+}
+
 onMounted(load)
 </script>
 
@@ -307,7 +331,30 @@ onMounted(load)
             <v-btn value="th" size="x-small" data-testid="lang-th">ไทย</v-btn>
             <v-btn value="en" size="x-small" data-testid="lang-en">EN</v-btn>
           </v-btn-toggle>
+          <v-menu location="bottom end">
+            <template #activator="{ props: menuProps }">
+              <v-btn v-bind="menuProps" icon="mdi-dots-vertical" variant="text" size="small" density="comfortable" :aria-label="t('popup.updates.menu')" data-testid="popup-menu" />
+            </template>
+            <v-list density="compact" data-testid="popup-menu-list">
+              <v-list-item prepend-icon="mdi-information-outline" :title="t('popup.updates.version', { v: installed.version })" disabled data-testid="popup-version" />
+              <v-list-item prepend-icon="mdi-update" :title="t('popup.updates.check')" data-testid="popup-check-update" @click="checkUpdates" />
+            </v-list>
+          </v-menu>
         </header>
+
+        <div v-if="checking || updateCheck" class="px-3 pt-2" data-testid="popup-update-check">
+          <v-alert v-if="checking" type="info" variant="tonal" density="compact" data-testid="popup-update-checking">{{ t('popup.updates.checking') }}</v-alert>
+          <v-alert v-else-if="updateCheck?.status === 'no_update'" type="success" variant="tonal" density="compact" closable data-testid="popup-update-none" @click:close="updateCheck = null">{{ t('popup.updates.upToDate', { v: installed.version }) }}</v-alert>
+          <v-alert v-else-if="updateCheck?.status === 'update_available'" type="info" variant="tonal" density="compact" data-testid="popup-update-ready">
+            {{ t('popup.updates.available', { v: updateCheck.version ?? '' }) }}
+            <div class="text-caption mt-1">{{ t('popup.updates.reloadNote') }}</div>
+            <div v-if="reloadBlocked" class="text-caption text-error mt-1" data-testid="popup-update-blocked">{{ t(`popup.updates.blocked.${reloadBlocked}`) }}</div>
+            <v-btn class="mt-2" size="small" color="primary" variant="flat" prepend-icon="mdi-restart" :loading="busy === 'reload'" data-testid="popup-update-reload" @click="applyUpdate">{{ t('popup.updates.reload') }}</v-btn>
+          </v-alert>
+          <v-alert v-else-if="updateCheck?.status === 'throttled'" type="warning" variant="tonal" density="compact" closable data-testid="popup-update-throttled" @click:close="updateCheck = null">{{ t('popup.updates.throttled') }}</v-alert>
+          <v-alert v-else-if="updateCheck?.status === 'not_store'" type="info" variant="tonal" density="compact" closable data-testid="popup-update-not-store" @click:close="updateCheck = null">{{ t('popup.updates.notStore') }}</v-alert>
+          <v-alert v-else-if="updateCheck" type="warning" variant="tonal" density="compact" closable data-testid="popup-update-error" @click:close="updateCheck = null">{{ t('popup.updates.error') }}</v-alert>
+        </div>
 
         <div v-if="!list.length && !standalone" class="pa-3" data-testid="popup-empty">
           <p class="text-body-2 mb-3">{{ t('popup.chooseMode') }}</p>
