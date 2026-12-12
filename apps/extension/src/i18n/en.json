@@ -334,7 +334,26 @@
     "addCount": "{n} items",
     "region": "Region",
     "addingHint": "The next screenshot or video joins this report.",
-    "recordOff": "Not available here"
+    "recordOff": "Not available here",
+    "updates": {
+      "menu": "Menu",
+      "version": "@:{'app.name'} version {v}",
+      "check": "Check for updates",
+      "checking": "Checking for updates…",
+      "upToDate": "@:{'app.name'} is up to date ({v})",
+      "available": "@:{'app.name'} {v} is available. Reload the extension to start using it.",
+      "reload": "Reload and install",
+      "reloadNote": "Open reports are saved first and open again after the reload.",
+      "throttled": "Checked too often: the browser asks you to wait a few minutes and try again.",
+      "error": "Could not check for updates right now. Try again later.",
+      "notStore": "This copy is unpacked or a development build, so it does not update itself. @:{'app.name'} updates come from the Chrome Web Store.",
+      "blocked": {
+        "recording": "A video is recording. Stop it first, then reload.",
+        "buffer": "The replay buffer is on. Stop it first, then reload.",
+        "capturing": "Wait for the capture to finish, then reload.",
+        "sending": "A report is being sent or saved. Wait for it to finish, then reload."
+      }
+    }
   },
   "video": {
     "title": "Mosaic on video",

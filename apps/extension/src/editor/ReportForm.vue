@@ -20,7 +20,7 @@ import ReviewPanel, { type ReviewFile } from './ReviewPanel.vue'
  */
 type Prepare = (o: { attach: { console: boolean; network: boolean }; limits: Pick<Limits, 'maxReportBytes' | 'compressImageAbove' | 'perRole'> }) => Promise<Record<string, PreparedImage>>
 const props = defineProps<{ draft: Draft; prepare: Prepare; save?: () => Promise<void> }>()
-const emit = defineEmits<{ sent: [DefectReportCreated]; saved: [string]; select: [string] }>()
+const emit = defineEmits<{ sent: [DefectReportCreated]; saved: [string]; select: [string]; busy: [boolean] }>()
 const { t } = useI18n()
 
 const profile = ref<Profile | null>(null)
@@ -33,6 +33,8 @@ const created = ref<DefectReportCreated | null>(null)
 /** Standalone mode (no Yoda): the report is saved in this browser, then exported or shared from the saved list. */
 const standalone = computed(() => !props.draft.profileId)
 const saving = ref(false)
+// The popup's update reload waits while a send or a save to this browser runs (update/check.ts).
+watch([sending, saving], ([a, b]) => emit('busy', a || b))
 
 const detected = computed(() => (props.draft.metadata ? detectBuild({ ...props.draft.metadata.buildSources, gitlab: null }) : null))
 const saved = (props.draft.form ?? {}) as Partial<ReportForm>

@@ -161,6 +161,12 @@ policy and shows "Your organisation's policy for this extension is invalid" on i
 - **Edge:** Edge accepts the same CRX and update URL as Chrome, and installs from the Chrome Web Store listing too
   (with the Chrome Web Store update URL); the sign-in window during "Connect" works the same
   way. One manual check on a managed Edge machine before the rollout is recommended (connect once, record one clip).
+- **Updates:** the browser checks for a new version every few hours on its own. A user can also choose
+  **Check for updates** (ตรวจสอบอัปเดต) in the popup's menu (⋮), which shows the installed version, asks the
+  browser to check the store or your update URL now and, when a new version is ready, offers to reload the extension
+  to install it (1.78.0). The reload waits while a clip, the replay buffer, a capture or a send is running; open
+  reports are saved first and open again afterwards. An unpacked copy says its updates come from the Chrome Web
+  Store.
 - **Permissions:** the extension asks for no host access at install. It asks for each Yoda's address when a user
   connects it, and for a site only when the user starts capturing logs there. Video asks for tab capture on first
   use.

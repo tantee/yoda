@@ -8,6 +8,7 @@ import { createGitlabIssue, gitlabSettings, type GitlabSettings } from '../local
 import { gitlabNewIssueUrl, lineShareUrl, lineText, logEntries, parseGitlabProject, reportMarkdown, zipName, zipReport, type Lang } from '../local/package'
 import { deleteAllReports, deleteReport, getReport, listReports, nearlyFull, reportBytes, storageUse, type SavedFile, type SavedReport } from '../local/reports'
 import { profiles as loadProfiles, type Profile } from '../sw/store'
+import { onBeforeReload } from '../update/check'
 
 /**
  * รายงานที่บันทึกไว้ (src/reports/index.html?id=<report>): the reports saved in standalone mode, each with what goes
@@ -270,6 +271,8 @@ function openOptions() {
 }
 
 onMounted(load)
+// The popup's update reload waits while a saved report is being sent or shared from here.
+onBeforeUnmount(onBeforeReload(async () => ({ draftId: null, sending: busy.value !== '' })))
 </script>
 
 <template>

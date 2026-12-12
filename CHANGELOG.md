@@ -4,6 +4,26 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.78.0 — 2026-12-12
+
+**Yoda Tester: check for updates.** The browser still updates the extension from the Chrome Web Store (or Edge
+Add-ons, or your update URL) every few hours; now a tester can ask for it now. Yoda Tester only: no migration, no
+change to core, the portal or runners.
+
+- **Version and "Check for updates"** (ตรวจสอบอัปเดต) in a new menu (⋮) in the popup's header: the installed
+  version, then a check through `chrome.runtime.requestUpdateCheck()`. The popup says what came back: up to date, a
+  new version is available, checked too often (the browser throttles repeated checks: wait a few minutes), or the
+  check failed (try later).
+- **Reload and install**, offered when a new version is available: it reloads the extension
+  (`chrome.runtime.reload()`), which installs the update. It waits while a clip records, the replay buffer is on, a
+  capture is under way, or a report is being sent or saved in the browser. Every open report editor writes what is
+  typed to its draft first, and the editors open again after the reload.
+- **Unpacked copies** (loaded with developer mode) never update themselves: the check says updates come from the
+  Chrome Web Store. A store install, a policy force-install and a self-hosted CRX (IT guide B and C) are checked
+  (`chrome.management.getSelf`, no new permission).
+- **Icons:** checked; they are full-bleed (no white padding) and already fill the toolbar slot, so they are
+  unchanged.
+
 ## 1.77.0 — 2026-12-12
 
 **Assessment, exams and results (บุคลากรและสมรรถนะ), phase 5, the last, of staff and competency**, as approved in

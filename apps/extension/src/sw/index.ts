@@ -7,7 +7,9 @@ import { deleteClip, getClip, purgeClips } from '../drafts/clips'
 import { clearStaleClip, endClip, jobs, onClipTabNavigated, startClip, stopClip } from './offscreen'
 import { armBuffer, bufferState, disarmBuffer, onBufferDisarmed, onBufferTabNavigated, onBufferTabRemoved, saveBuffer } from './buffer'
 import { injectCapture } from './inject'
-import { openDrafts, pageMetadata, startReport } from './report-start'
+import { editorTabOf, openDrafts, pageMetadata, startReport } from './report-start'
+import { getDraft } from '../drafts/db'
+import { reopenAfterUpdate } from '../update/check'
 import { allRules, deleteMineRule, repoOf, resolveUrl, saveMineRule } from './rules'
 import { pickRule } from '../rules/match'
 import { onMessage } from './messages'
@@ -37,6 +39,17 @@ const policy = () =>
     })
     .catch(() => {})
 policy()
+// Reloaded for an update from the popup: the reports that were open get their editors back.
+void ready
+  .then(() =>
+    reopenAfterUpdate({
+      storage: chrome.storage.local,
+      exists: async (id) => !!(await getDraft(id)),
+      isOpen: async (id) => !!(await editorTabOf(id)),
+      open: async (id) => void (await chrome.tabs.create({ url: chrome.runtime.getURL(`src/editor/index.html?draft=${id}`), active: false })),
+    }),
+  )
+  .catch(() => [])
 chrome.storage.onChanged?.addListener((_changes, area) => area === 'managed' && policy())
 chrome.runtime.onStartup?.addListener(() => {
   void initSecrets()
