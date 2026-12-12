@@ -17,7 +17,7 @@ import { getContextPack, recordConvention, submitResult, writeKnowledge } from '
 import { latestTemplate } from '../src/workflow/seed.js'
 import { runWork } from '../src/work/context.js'
 import { afterMrChange } from '../src/work/repo-order.js'
-import { PIPELINE_BACKFILL, refreshMrHealth, sweepMrHealth } from '../src/streams/health.js'
+import { refreshMrHealth, sweepMrPipelines } from '../src/streams/health.js'
 import { autoFixPipeline } from '../src/work/followups.js'
 import { acceptRunnerResultAsSystem } from '../src/work/engine.js'
 import { FakeGitLab, startFakeGitLab } from './fake-gitlab.js'
@@ -791,9 +791,9 @@ describe('an item across repositories without phases', { timeout: 60_000 }, () =
       expect(r.waiting?.on).toEqual([expect.objectContaining({ path: API, readiness: 'pipeline_checking' })])
       expect(r.repos[0]!.mrs[0]).toMatchObject({ pipeline: 'none', pipelineKnown: false })
       expect(await claimRefusal()).toEqual({ reason: 'repos_waiting' })
-      // The backfill at start: every open merge request whose head pipeline is not known is checked with the host.
+      // The sweep (at start, then every 10 minutes): every open merge request whose head pipeline is not known is checked.
       const sent: string[] = []
-      expect(await sweepMrHealth({ db: app.deps.db, jobs: { send: async (_n, d) => void sent.push(d.id) } }, { id: PIPELINE_BACKFILL })).toBe(1)
+      expect(await sweepMrPipelines({ db: app.deps.db, jobs: { send: async (_n, d) => void sent.push(d.id) } })).toBe(1)
       expect(sent).toEqual([mr.id])
       // GitLab says its head pipeline failed (maven_test): not ready, and the UI keeps waiting.
       fake.mrHeads.set(`${API_ID}/${mr.mrIid}`, { sha: mr.headSha!, files: ['schema.graphql'] })
@@ -809,8 +809,8 @@ describe('an item across repositories without phases', { timeout: 60_000 }, () =
       ])
       expect(r.repos[0]!.mrs[0]).toMatchObject({ pipeline: 'failed', pipelineKnown: true })
       expect(await claimRefusal()).toEqual({ reason: 'repos_waiting' })
-      // Known now: the backfill leaves it alone.
-      expect(await sweepMrHealth({ db: app.deps.db, jobs: { send: async () => undefined } }, { id: PIPELINE_BACKFILL })).toBe(0)
+      // Known and settled now: the sweep leaves it alone.
+      expect(await sweepMrPipelines({ db: app.deps.db, jobs: { send: async () => undefined } })).toBe(0)
       // A push: the head moved, so the failed pipeline of the old head no longer tells anything.
       await app.deps.db.update(mergeRequests).set({ headSha: 'b'.repeat(40) }).where(eq(mergeRequests.id, mr.id))
       expect((await reposOf(itemId)).repos[0]!.readiness).toBe('pipeline_checking')

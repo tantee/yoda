@@ -1,6 +1,6 @@
 import { PgBoss } from 'pg-boss'
 
-export type JobName = 'embed-entry' | 'draft-task' | 'secretary-chat' | 'secretary-event' | 'secretary-sweep' | 'discussion-brief' | 'gitlab-issue-sync' | 'gitlab-mr-effect' | 'gitlab-mr-reconcile' | 'code-checks-refresh' | 'runner-lease-sweep' | 'weekly-summary' | 'weekly-summary-project' | 'notify-deliver' | 'gitlab-env-sync' | 'defect-retention' | 'defect-orphan-sweep' | 'channel-chat-flush' | 'test-env-check' | 'test-env-sweep' | 'knowledge-refresh' | 'agent-light-run' | 'infra-import' | 'infra-daily' | 'chat-maintain' | 'chat-agent-result' | 'step-suggest' | 'code-auto-fix' | 'code-mr-health' | 'code-mr-health-sweep' | 'release-merge' | 'conflict-resolution-apply' | 'release-train-tick' | 'branch-import-summary' | 'knowledge-capture' | 'agent-apply-auto' | 'phase-plan' | 'phase-sync' | 'task-briefing' | 'coordinator-tick' | 'coordinator-sweep' | 'coordinator-digest' | 'agenda-deck' | 'topic-actions' | 'topic-actions-overdue' | 'topic-knowledge' | 'step-resume' | 'step-log-retention' | 'timesheet-reminders' | 'meeting-reminders' | 'meeting-series' | 'repo-scope' | 'hr-deadline-reminders' | 'hr-evidence-retention' | 'hr-assessment-autosubmit'
+export type JobName = 'embed-entry' | 'draft-task' | 'secretary-chat' | 'secretary-event' | 'secretary-sweep' | 'discussion-brief' | 'gitlab-issue-sync' | 'gitlab-mr-effect' | 'gitlab-mr-reconcile' | 'code-checks-refresh' | 'runner-lease-sweep' | 'weekly-summary' | 'weekly-summary-project' | 'notify-deliver' | 'gitlab-env-sync' | 'defect-retention' | 'defect-orphan-sweep' | 'channel-chat-flush' | 'test-env-check' | 'test-env-sweep' | 'knowledge-refresh' | 'agent-light-run' | 'infra-import' | 'infra-daily' | 'chat-maintain' | 'chat-agent-result' | 'step-suggest' | 'code-auto-fix' | 'code-mr-health' | 'code-mr-health-sweep' | 'code-mr-pipeline-sweep' | 'release-merge' | 'conflict-resolution-apply' | 'release-train-tick' | 'branch-import-summary' | 'knowledge-capture' | 'agent-apply-auto' | 'phase-plan' | 'phase-sync' | 'task-briefing' | 'coordinator-tick' | 'coordinator-sweep' | 'coordinator-digest' | 'agenda-deck' | 'topic-actions' | 'topic-actions-overdue' | 'topic-knowledge' | 'step-resume' | 'step-log-retention' | 'timesheet-reminders' | 'meeting-reminders' | 'meeting-series' | 'repo-scope' | 'hr-deadline-reminders' | 'hr-evidence-retention' | 'hr-assessment-autosubmit'
 export const JOB_NAMES: readonly JobName[] = [
   'embed-entry',
   'draft-task',
@@ -32,6 +32,7 @@ export const JOB_NAMES: readonly JobName[] = [
   'code-auto-fix',
   'code-mr-health',
   'code-mr-health-sweep',
+  'code-mr-pipeline-sweep',
   'release-merge',
   'conflict-resolution-apply',
   'release-train-tick',
@@ -77,6 +78,8 @@ export const SCHEDULES: Partial<Record<JobName, string>> = {
   'infra-daily': '0 4 * * *',
   // Large projects §4.3: every open merge request's health (behind, conflicts, files), so the chips stay current.
   'code-mr-health-sweep': '45 4 * * *',
+  // 1.79.2: merge requests of work items whose head pipeline is not known or not settled (a webhook may never come).
+  'code-mr-pipeline-sweep': '*/10 * * * *',
   // Release trains (phase D): open the next release before a departure, carry over, notify.
   'release-train-tick': '*/15 * * * *',
   // The phase coordinator (phase A): watch every phased item that has it on, and the daily digest (D8).
@@ -159,6 +162,7 @@ export const POLICY: Partial<Record<JobName, 'exclusive' | 'stately'>> = {
   // One health check per merge request running, one queued behind it (a burst of events).
   'code-mr-health': 'stately',
   'code-mr-health-sweep': 'exclusive',
+  'code-mr-pipeline-sweep': 'exclusive',
   // One merge run per release at a time (D6): merges are sequential; a waiting run queues its next look behind it.
   'release-merge': 'stately',
   // One apply per conflict resolution at a time (phase D).

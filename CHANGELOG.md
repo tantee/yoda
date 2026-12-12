@@ -17,13 +17,13 @@ nullable columns on `merge_requests`). Upgrade core and the portal together. Run
   pipeline) and the work after it waits. A push makes the earlier pipeline unknown again. "No pipeline" counts as no CI
   only when the host says so twice, at least the grace period apart.
 - **Core asks the host.** The merge request health check (`code-mr-health`) now also reads the head pipeline: GitLab's
-  `head_pipeline`, or GitHub's checks when they are not known for the head. When the head has no pipeline yet, or one is
-  still running, it reads again after the grace period. A change in readiness re-checks the work that waits. A GitLab
+  `head_pipeline`, or GitHub's checks when they are not known for the head. A new sweep (`code-mr-pipeline-sweep`,
+  every 10 minutes) reads again every open merge request of a work item whose head pipeline is not known, still
+  pending or running, or read as "none" only once. A change in readiness re-checks the work that waits. A GitLab
   pipeline webhook records the commit it is for. A pipeline of another commit than the known head (an older push
   finishing late) queues a health check.
-- **Existing merge requests are backfilled.** At start, core queues a health check of every open merge request whose
-  head pipeline it has not read (`code-mr-health-sweep` with `{ id: 'pipelines' }`). Items already waiting get their
-  real state within minutes of the upgrade.
+- **Existing merge requests are backfilled.** Core runs the pipeline sweep once at start, so open merge requests of
+  work items whose head pipeline it has not read get their real state within minutes of the upgrade.
 - **The merge request badge shows the pipeline.** In the repository panel (**งานแยกตาม repository**), each open merge
   request shows its head pipeline (passed, failed, running, no pipeline) or **กำลังตรวจสอบ pipeline** (checking the
   pipeline) while core reads it. Before, it showed only **เปิดอยู่** (open) when no pipeline was recorded.

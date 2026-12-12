@@ -64,15 +64,17 @@ commit the state was read for. `pipeline_sha_at` is when Yoda first read a state
 - A GitLab pipeline webhook (its `sha`). A pipeline of another commit than the known head queues a health check.
 - GitHub's checks refresh (the head commit's checks).
 - The merge request health check (`code-mr-health`). It reads GitLab's `head_pipeline` with the merge request, or
-  GitHub's checks when they are not known for the head. When the head has no pipeline yet, or one is still running,
-  it reads again once the grace period has passed. A change in readiness re-checks the work that waits
+  GitHub's checks when they are not known for the head. A change in readiness re-checks the work that waits
   (`afterMrChange`).
+
+`code-mr-pipeline-sweep` runs every 10 minutes and once at start. It queues a health check of every open merge request
+of a work item whose head pipeline is not known, is still pending or running (its webhook may never come), or was read
+as "none" once and is due for the second read after the grace period.
 
 1.79.0 counted a pipeline that was never recorded (`none`) as "no CI" once the grace period passed. A backend merge
 request with three red pipelines, whose webhooks came before the server ran 1.79, therefore read `ready`, and the
 web UI's work did not wait for it. Since 1.79.2 such a merge request is `pipeline_checking` until its head pipeline is
-read. At start, core queues a health check of every open merge request whose head pipeline it has not read
-(`code-mr-health-sweep` with `{ id: 'pipelines' }`).
+read. The pipeline sweep at start reads every such merge request.
 
 ## Dependencies
 

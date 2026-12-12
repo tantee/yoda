@@ -296,7 +296,7 @@ describe('development phases: review fixes', { timeout: 90_000 }, () => {
     const v = (await call(pm, 'PUT', `/work-items/${id}/phases`, plan(['ข้อมูล', 'API']))).json() as PhasePlanView
     const c1 = v.phases[0]!.child!.id
     const [repo] = await db.insert(projectRepos).values({ projectId, externalId: 9, pathWithNamespace: 'fin/pay', webUrl: 'https://git.example.invalid/fin/pay', defaultBranch: 'main' }).returning()
-    await db.insert(mergeRequests).values({ repoId: repo!.id, mrIid: 1, workItemId: c1, title: 'phase 1', url: 'https://git.example.invalid/fin/pay/-/merge_requests/1', state: 'opened', sourceBranch: 'yoda/abc-phase-1' })
+    await db.insert(mergeRequests).values({ repoId: repo!.id, mrIid: 1, workItemId: c1, title: 'phase 1', url: 'https://git.example.invalid/fin/pay/-/merge_requests/1', state: 'opened', sourceBranch: 'yoda/abc-phase-1', headSha: 'h1', pipeline: 'success', pipelineSha: 'h1', pipelineShaAt: new Date(), pipelineCheckedAt: new Date() })
     await finishPhase(c1)
     const after = await phasesOf(id)
     expect(after.phases.map((x) => x.state)).toEqual(['done', 'running'])

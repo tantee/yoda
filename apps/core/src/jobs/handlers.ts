@@ -38,7 +38,7 @@ import { infraReminders } from '../infra/alerts.js'
 import { maintainConversation } from '../secretary/memory.js'
 import { postAgentResult } from '../secretary/agent-result.js'
 import { suggestSteps } from '../workflow/adaptive.js'
-import { refreshMrHealth, sweepMrHealth } from '../streams/health.js'
+import { refreshMrHealth, sweepMrHealth, sweepMrPipelines } from '../streams/health.js'
 import { runReleaseMerge } from '../releases/service.js'
 import { runTrainTick } from '../releases/trains.js'
 import { runResolutionApply } from '../conflicts/service.js'
@@ -125,6 +125,10 @@ export async function registerJobHandlers(deps: Pick<AppDeps, 'db' | 'ai' | 'bus
   await deps.jobs.work('code-mr-health-sweep', async (run) => {
     const n = await sweepMrHealth(deps, run)
     if (n) console.info(`code-mr-health-sweep: queued ${n} merge request health checks`)
+  })
+  await deps.jobs.work('code-mr-pipeline-sweep', async () => {
+    const n = await sweepMrPipelines(deps)
+    if (n) console.info(`code-mr-pipeline-sweep: queued ${n} merge request pipeline checks`)
   })
   await deps.jobs.work('release-merge', (run) => runReleaseMerge(deps, run))
   await deps.jobs.work('conflict-resolution-apply', (run) => runResolutionApply(deps, run))
