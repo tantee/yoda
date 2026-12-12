@@ -99,11 +99,6 @@ export type RepoReadinessRow = {
   open: OpenHead[]
 }
 
-/**
- * Does a PM's "go on" for a repository still hold? Only for the open merge requests and head commits it was given for
- * (security review L4): a push to any of them, another merge request, or a merge request where there was none needs a
- * new one. 1.79.1: all of the repository's open merge requests (a phased item may have one per phase), not only one.
- */
 /** The open merge requests a PM saw are exactly the ones open now (same heads), and the one named is among them. */
 export function sameOpen(seen: OpenHead[], now: OpenHead[], mrId: string | null, headSha: string | null): boolean {
   const heads = new Map(seen.map((o) => [o.mrId, o.headSha ?? null]))
@@ -112,6 +107,11 @@ export function sameOpen(seen: OpenHead[], now: OpenHead[], mrId: string | null,
   return mrId === null ? now.length === 0 : heads.get(mrId) === headSha
 }
 
+/**
+ * Does a PM's "go on" for a repository still hold? Only for the open merge requests and head commits it was given for
+ * (security review L4): a push to any of them, another merge request, or a merge request where there was none needs a
+ * new one. 1.79.1: all of the repository's open merge requests (a phased item may have one per phase), not only one.
+ */
 export function proceedHolds(
   link: { proceedAt: Date | null; proceedMrId: string | null; proceedHeadSha: string | null; proceedHeads?: Record<string, string | null> | null },
   open: OpenHead[],

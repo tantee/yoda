@@ -867,10 +867,15 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
       const defaultAt = branchName
         ? await withRepoLock(lockKey, () => defaultBranchCommit(workspace!, branchName))
         : { ref: `origin/${branchName}`, verified: false as const, why: 'the repository has no default branch' }
-      // Security review L1/L2 (1.79.1): without the remote's commit, nothing that runs commands is taken from the default
-      // branch (the clone's ref is one an earlier run could have moved): no build rules, no codegen, no yoda-check.
-      if (!defaultAt.verified) log(`run ${runId}: the default branch's commit could not be confirmed with the remote, so the agent gets no build commands or yoda-check this run (${shortError(defaultAt.why)})`)
-      dev = await loadDevProfile(workspace, defaultAt.ref, repo.devProfile)
+      // Security review L1/L2 (1.79.1): without the remote's commit, nothing is taken from the default branch (the clone's
+      // ref is one an earlier run could have moved): not its dev profile (the project's settings only, so the checks
+      // after the run, the url and the UI paths are not the branch's), no build rules, no codegen, no yoda-check.
+      if (!defaultAt.verified) log(`run ${runId}: the default branch's commit could not be confirmed with the remote, so this run uses the project's dev profile settings only and the agent gets no build commands or yoda-check (${shortError(defaultAt.why)})`)
+      dev = defaultAt.verified
+        ? await loadDevProfile(workspace, defaultAt.ref, repo.devProfile)
+        : repo.devProfile
+          ? { profile: repo.devProfile, source: 'settings' }
+          : { profile: null, source: 'none' }
       if (dev.problem) log(`run ${runId}: dev profile ignored: ${dev.problem}`)
       // D13: screenshots only on a loopback or the project's preview address, never production: another url is dropped.
       const url = dev.profile?.url

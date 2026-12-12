@@ -158,10 +158,13 @@ describe('workTask', () => {
     const seed = join(tmp.dir, 'seed')
     writeFileSync(join(seed, 'pom.xml'), '<project/>\n')
     writeFileSync(join(seed, 'mvnw'), '#!/bin/sh\n')
-    git(seed, 'add', 'pom.xml', 'mvnw')
+    // A dev profile on the default branch: not taken when the branch cannot be confirmed (the project's settings are).
+    mkdirSync(join(seed, '.yoda'))
+    writeFileSync(join(seed, '.yoda', 'dev.yml'), 'test: "echo from-the-branch-profile"\n')
+    git(seed, 'add', 'pom.xml', 'mvnw', '.yoda/dev.yml')
     git(seed, 'commit', '-q', '-m', 'maven')
     git(seed, 'push', '-q', 'origin', 'main')
-    fake.code = { ...fake.code, checks: { allowUnsandboxed: true, previewHosts: [] } }
+    fake.code = { ...fake.code, checks: { allowUnsandboxed: true, previewHosts: [] }, repos: [{ ...fake.code.repos[0]!, devProfile: { test: 'echo from-the-settings' } }] }
     // A git whose `ls-remote` of the default branch fails (the remote cannot be asked), with a credential in its message.
     const shim = join(tmp.dir, 'shim')
     mkdirSync(shim)
@@ -173,6 +176,7 @@ describe('workTask', () => {
     const lines: string[] = []
     let allow: string[] = []
     let pathDirs: string[] = []
+    let prompt = ''
     try {
       const res = await workTask(
         {
@@ -182,6 +186,7 @@ describe('workTask', () => {
           executor: fakeExecutor((input) => {
             allow = input.code?.allow ?? []
             pathDirs = input.code?.pathDirs ?? []
+            prompt = input.prompt
             return commitFile(input)
           }),
         },
@@ -195,6 +200,8 @@ describe('workTask', () => {
     expect(allow).not.toContain('Bash(yoda-check:*)')
     expect(allow).not.toContain('Bash(./mvnw:*)')
     expect(pathDirs).toEqual([])
+    expect(prompt).toContain('echo from-the-settings')
+    expect(prompt).not.toContain('from-the-branch-profile')
     const why = lines.find((l) => l.includes('could not be confirmed with the remote'))
     expect(why).toBeDefined()
     // Security review L2: logged through shortError (no runner token, no URL credentials).

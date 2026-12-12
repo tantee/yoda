@@ -21,14 +21,18 @@ together: a "go on" from an older portal is refused (400) until the portal is up
   rules and the checks from the clone's `origin/<default>`, a local ref an earlier run could have moved; only the
   dependency fetch used the commit the remote reports. The runner now asks the remote once (`git ls-remote`) and
   reads all of them at that commit, fetching it when the clone does not have it. When the remote cannot be asked, or
-  the commit cannot be fetched, the agent gets no build commands, no codegen and no `yoda-check` for that run, and the
-  runner logs why (credentials and the runner token taken out).
+  the commit cannot be fetched, nothing is taken from the default branch for that run: the dev profile comes from the
+  project's settings only (also for the runner's checks after the run), the agent gets no build commands, no codegen
+  and no `yoda-check`, and the runner logs why (credentials and the runner token taken out).
 - **The checks' cleanup finds only what the tool started.** Each `yoda-check` step now runs under a keeper, the leader
   of the step's process group, whose command line carries a marker the runner made for the run. The keeper stays while
   anything of its group still runs, so the run's cleanup finds and ends what a killed tool left, also after the step
   itself ended. The cleanup no longer reads a list of process groups from the run folder, where the agent could write
   any process's id: only a group led by a keeper with this run's marker is ended, never another run's or the
-  operator's processes. The keeper is not executable and `yoda-check` still takes a check name only.
+  operator's processes. The keeper is not executable and `yoda-check` still takes a check name only. A limit on a
+  runner whose checks run on its machine (`verifySandbox: "none"`): the agent's code runs as the runner's user, so it
+  can leave the group (`setsid`) or kill its keeper and escape the sweep; only the container mode (the default)
+  contains it.
 - **A stop just before the agent starts.** A runner stopping during a code run's setup (the remote's default branch,
   the checks) now gives the run back (`runner_stopped`) before it starts the agent, not after.
 
