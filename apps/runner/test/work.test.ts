@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { RunnerConfig } from '../src/config.js'
@@ -152,6 +152,54 @@ describe('workTask', () => {
     expect(ran).toContain('test: sh ./mvnw -B -ntp -o test')
     // The tool is gone with the run.
     expect(existsSync(pathDirs[0]!)).toBe(false)
+  })
+
+  it('1.79.1: when the remote cannot confirm the default branch\'s commit, the agent gets no build commands and no yoda-check (security review L1/L2)', async () => {
+    const seed = join(tmp.dir, 'seed')
+    writeFileSync(join(seed, 'pom.xml'), '<project/>\n')
+    writeFileSync(join(seed, 'mvnw'), '#!/bin/sh\n')
+    git(seed, 'add', 'pom.xml', 'mvnw')
+    git(seed, 'commit', '-q', '-m', 'maven')
+    git(seed, 'push', '-q', 'origin', 'main')
+    fake.code = { ...fake.code, checks: { allowUnsandboxed: true, previewHosts: [] } }
+    // A git whose `ls-remote` of the default branch fails (the remote cannot be asked), with a credential in its message.
+    const shim = join(tmp.dir, 'shim')
+    mkdirSync(shim)
+    const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim()
+    writeFileSync(join(shim, 'git'), `#!/bin/sh\nfor a in "$@"; do [ "$a" = refs/heads/main ] && { echo "fatal: unable to access 'https://oauth2:${TOKEN}@git.example.test/x.git/'" >&2; exit 128; }; done\nexec ${real} "$@"\n`)
+    chmodSync(join(shim, 'git'), 0o755)
+    const path = process.env.PATH
+    process.env.PATH = `${shim}:${path}`
+    const lines: string[] = []
+    let allow: string[] = []
+    let pathDirs: string[] = []
+    try {
+      const res = await workTask(
+        {
+          cfg: RunnerConfig.parse({ ...cfg(), verifySandbox: 'none', codeBuildTools: 'on' }),
+          core,
+          log: (l: string) => void lines.push(l),
+          executor: fakeExecutor((input) => {
+            allow = input.code?.allow ?? []
+            pathDirs = input.code?.pathDirs ?? []
+            return commitFile(input)
+          }),
+        },
+        { taskId: TASK_ID },
+      )
+      expect(res).toMatchObject({ status: 'submitted' })
+    } finally {
+      process.env.PATH = path
+    }
+    expect(allow).toContain('Bash(git commit:*)')
+    expect(allow).not.toContain('Bash(yoda-check:*)')
+    expect(allow).not.toContain('Bash(./mvnw:*)')
+    expect(pathDirs).toEqual([])
+    const why = lines.find((l) => l.includes('could not be confirmed with the remote'))
+    expect(why).toBeDefined()
+    // Security review L2: logged through shortError (no runner token, no URL credentials).
+    expect(why).not.toContain(TOKEN)
+    expect(why).not.toContain('oauth2:')
   })
 
   it('1.70: a code run may commit, and run the repository\'s build where allowed (a Maven project); what the policy refused and the runner\'s own commit are on the task', async () => {

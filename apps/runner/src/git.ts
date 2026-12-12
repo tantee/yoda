@@ -807,7 +807,7 @@ export async function defaultBranchCommit(
   try {
     sha = await remoteHead(ws, branch)
   } catch (err) {
-    return { ref: fallback, verified: false, why: `could not ask the remote for ${branch}: ${err instanceof Error ? err.message : String(err)}` }
+    return { ref: fallback, verified: false, why: `could not ask the remote for ${branch}: ${scrub(err instanceof Error ? err.message : String(err))}` }
   }
   if (!sha || !/^[0-9a-f]{40,64}$/.test(sha)) return { ref: fallback, verified: false, why: `the remote has no branch ${branch}` }
   const present = () => git(ws.clone, ['cat-file', '-e', `${sha}^{commit}`]).then(() => true, () => false)

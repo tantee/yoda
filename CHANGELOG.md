@@ -6,26 +6,29 @@ as a GitHub Release, and the version without the `v` is the image tag a host run
 
 ## 1.79.1 — 2026-12-12
 
-**The 1.79.0 review lows.** Four fixes from the final review of 1.79.0. One migration (`0092_proceed_heads`: one
-nullable column on `work_item_repos`). Upgrade core and the runners.
+**The 1.79.0 review lows.** Fixes from the final review of 1.79.0 and the security review of this release. One
+migration (`0092_proceed_heads`: one nullable column on `work_item_repos`). Upgrade core, the portal and the runners
+together: a "go on" from an older portal is refused (400) until the portal is upgraded.
 
 - **A "go on" for a repository with more than one open merge request.** On a phased item, a repository can have an
   open merge request on the item and another on a phase. **ให้ทำต่อ** (go on) was checked against the worst of them,
-  while the card named the one its phase waits for, so it was refused (409) every time. It is now taken for any open
-  merge request of that repository whose shown head is current. It records the heads of all of that repository's
-  open merge requests, and holds while none of them changes (a new push to any of them, or a new one, needs a new
-  decision).
+  while the card named the one its phase waits for, so it was refused (409) every time. The card now sends back every
+  open merge request of that repository with the head it showed (`open` on `POST .../proceed`). It is taken only when
+  that is exactly what is open now, each at that head, and it holds while none of them changes. A push to any of them,
+  a new one or a merged one, between the PM looking and clicking or afterwards, needs a new decision
+  (`proceed_heads`).
 - **The default branch, read once at the remote's commit.** A code run read the dev profile, the codegen and build
   rules and the checks from the clone's `origin/<default>`, a local ref an earlier run could have moved; only the
   dependency fetch used the commit the remote reports. The runner now asks the remote once (`git ls-remote`) and
-  reads all of them at that commit. When that commit is not in the clone, the runner fetches it. When the remote
-  cannot be asked, or the commit cannot be fetched, the runner falls back to the clone's ref, logs why, and skips the
-  dependency fetch (the step that uses the network), instead of skipping it silently.
-- **The checks' cleanup sweeps a group whose leader has ended.** `yoda-check` noted each host step's process group
-  with its leader's start time, read from `ps` after the start. A step that ended at once had no start time, so the
-  run's cleanup never swept what it left in the background. The tool now records the time at spawn. The cleanup kills
-  a noted group while it still has processes, all started after that time (on the clock `ps` reports, measured on the cleanup's own `ps`) and after the tool was installed, whether
-  or not its leader is still running. A line in another format, or with a time outside the run, is ignored.
+  reads all of them at that commit, fetching it when the clone does not have it. When the remote cannot be asked, or
+  the commit cannot be fetched, the agent gets no build commands, no codegen and no `yoda-check` for that run, and the
+  runner logs why (credentials and the runner token taken out).
+- **The checks' cleanup finds only what the tool started.** Each `yoda-check` step now runs under a keeper, the leader
+  of the step's process group, whose command line carries a marker the runner made for the run. The keeper stays while
+  anything of its group still runs, so the run's cleanup finds and ends what a killed tool left, also after the step
+  itself ended. The cleanup no longer reads a list of process groups from the run folder, where the agent could write
+  any process's id: only a group led by a keeper with this run's marker is ended, never another run's or the
+  operator's processes. The keeper is not executable and `yoda-check` still takes a check name only.
 - **A stop just before the agent starts.** A runner stopping during a code run's setup (the remote's default branch,
   the checks) now gives the run back (`runner_stopped`) before it starts the agent, not after.
 

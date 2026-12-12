@@ -125,7 +125,7 @@ describe('RepoWorkPanel', () => {
         repo('his/service', { scope: 'change', order: 1, status: 'in_review', readiness: 'pipeline_failed', mrs: [mr] }),
         repo('his/ui', { scope: 'change', order: 2, status: 'pending' }),
       ],
-      waiting: { repoId: 'id-his/ui', path: 'his/ui', on: [{ repoId: 'id-his/service', path: 'his/service', readiness: 'pipeline_failed', mrUrl: mr.url, mrId: 'm1', headSha: 'abc123' }] },
+      waiting: { repoId: 'id-his/ui', path: 'his/ui', on: [{ repoId: 'id-his/service', path: 'his/service', readiness: 'pipeline_failed', mrUrl: mr.url, mrId: 'm1', headSha: 'abc123', open: [{ mrId: 'm1', headSha: 'abc123' }] }] },
       fixesExhausted: [{ mrId: 'm1', path: 'his/service', mrIid: 519, attempts: 2 }],
     }))
     await flushPromises()
@@ -139,7 +139,7 @@ describe('RepoWorkPanel', () => {
     const state = w.vm.$.setupState as { proceedFor: { mrId: string; headSha: string }; proceed: (id: string, r: string | null, seen?: unknown) => Promise<void> }
     await state.proceed('id-his/service', 'the UI only reads the old API', state.proceedFor)
     // Given for the merge request and head commit it showed.
-    expect(api).toHaveBeenCalledWith('/work-items/w1/repos/id-his/service/proceed', { method: 'POST', body: { reason: 'the UI only reads the old API', mrId: 'm1', headSha: 'abc123' } })
+    expect(api).toHaveBeenCalledWith('/work-items/w1/repos/id-his/service/proceed', { method: 'POST', body: { reason: 'the UI only reads the old API', mrId: 'm1', headSha: 'abc123', open: [{ mrId: 'm1', headSha: 'abc123' }] } })
   })
 
   it('1.79.0: a proceeded repository shows who let the work go on, and a parallel one says so', async () => {

@@ -104,6 +104,14 @@ export type RepoReadinessRow = {
  * (security review L4): a push to any of them, another merge request, or a merge request where there was none needs a
  * new one. 1.79.1: all of the repository's open merge requests (a phased item may have one per phase), not only one.
  */
+/** The open merge requests a PM saw are exactly the ones open now (same heads), and the one named is among them. */
+export function sameOpen(seen: OpenHead[], now: OpenHead[], mrId: string | null, headSha: string | null): boolean {
+  const heads = new Map(seen.map((o) => [o.mrId, o.headSha ?? null]))
+  if (heads.size !== seen.length || heads.size !== now.length) return false
+  if (!now.every((o) => heads.has(o.mrId) && heads.get(o.mrId) === (o.headSha ?? null))) return false
+  return mrId === null ? now.length === 0 : heads.get(mrId) === headSha
+}
+
 export function proceedHolds(
   link: { proceedAt: Date | null; proceedMrId: string | null; proceedHeadSha: string | null; proceedHeads?: Record<string, string | null> | null },
   open: OpenHead[],
@@ -159,7 +167,7 @@ export async function upstreamWait(db: Conn, item: Pick<WorkItemRow, 'id' | 'par
   for (const d of deps) {
     const r = ready.get(d.repoId) ?? { readiness: 'no_mr' as const, mrUrl: null, mrId: null, headSha: null, open: [] }
     if (proceedHolds(d, r.open)) continue
-    if (!repoReadyFor(r.readiness)) on.push({ repoId: d.repoId, path: d.path, readiness: r.readiness, mrUrl: r.mrUrl, mrId: r.mrId, headSha: r.headSha })
+    if (!repoReadyFor(r.readiness)) on.push({ repoId: d.repoId, path: d.path, readiness: r.readiness, mrUrl: r.mrUrl, mrId: r.mrId, headSha: r.headSha, open: r.open })
   }
   return on.length ? { repoId: next.repoId, path: next.path, on } : null
 }
@@ -183,7 +191,7 @@ export async function phaseUpstreamWaits(db: Conn, parentId: string, depChildId:
     // would look again once the grace period ends). A running one does: its result re-checks (afterMrChange).
     const link = links.get(m.repoId)
     if (repoReadyFor(readiness) || readiness === 'pipeline_waiting' || (link && proceedHolds(link, ready.get(m.repoId)?.open ?? []))) continue
-    out.push({ repoId: m.repoId, path: links.get(m.repoId)?.path ?? '', readiness, mrUrl: m.url, mrId: m.id, headSha: m.headSha ?? null })
+    out.push({ repoId: m.repoId, path: links.get(m.repoId)?.path ?? '', readiness, mrUrl: m.url, mrId: m.id, headSha: m.headSha ?? null, open: ready.get(m.repoId)?.open ?? [] })
   }
   return out
 }
@@ -297,15 +305,13 @@ export async function proceedRepo(ctx: WorkCtx, me: Me, itemId: string, repoId: 
   const link = links.find((l) => l.repoId === repoId)
   if (!link) throw notFound()
   if (input && link.scope !== 'change') throw invalidState('repo_not_planned')
-  // Given for what the PM saw (security re-review L3): the merge request the waiting entry named, at the head it showed,
-  // must be one of the repository's open ones now (1.79.1: on a phased item the entry names one merge request per
-  // phase, not the repository's worst one); none shown, none open. Otherwise a push or another merge request came since.
+  // Given for what the PM saw (security re-review L3; 1.79.1): the open merge requests the waiting entry showed, each at
+  // the head it showed, must be exactly the repository's open ones now (the item's and its phases'), and the one it named
+  // among them. Otherwise a push, another merge request or a merged one came since, and the PM decides again.
   const open = input ? ((await readinessByRepo(ctx.tx, item.id, new Date())).get(repoId)?.open ?? []) : []
   const mrId = input?.mrId ?? null
   const headSha = input?.headSha ?? null
-  if (input && (mrId === null ? open.length > 0 : !open.some((o) => o.mrId === mrId && (o.headSha ?? null) === headSha))) {
-    throw new HttpError(409, { error: 'invalid_state', reason: 'repo_changed' })
-  }
+  if (input && !sameOpen(input.open, open, mrId, headSha)) throw new HttpError(409, { error: 'invalid_state', reason: 'repo_changed' })
   await ctx.tx
     .update(workItemRepos)
     .set(

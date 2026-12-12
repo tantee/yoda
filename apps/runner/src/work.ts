@@ -867,7 +867,9 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
       const defaultAt = branchName
         ? await withRepoLock(lockKey, () => defaultBranchCommit(workspace!, branchName))
         : { ref: `origin/${branchName}`, verified: false as const, why: 'the repository has no default branch' }
-      if (!defaultAt.verified) log(`run ${runId}: reading the default branch at the clone's ${defaultAt.ref}: ${defaultAt.why}`)
+      // Security review L1/L2 (1.79.1): without the remote's commit, nothing that runs commands is taken from the default
+      // branch (the clone's ref is one an earlier run could have moved): no build rules, no codegen, no yoda-check.
+      if (!defaultAt.verified) log(`run ${runId}: the default branch's commit could not be confirmed with the remote, so the agent gets no build commands or yoda-check this run (${shortError(defaultAt.why)})`)
       dev = await loadDevProfile(workspace, defaultAt.ref, repo.devProfile)
       if (dev.problem) log(`run ${runId}: dev profile ignored: ${dev.problem}`)
       // D13: screenshots only on a loopback or the project's preview address, never production: another url is dropped.
@@ -898,7 +900,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
       // From the default branch, as the dev profile (security review L3): not the run's (imported or AI) branch.
       const atDefault = defaultAt.ref
       const at = workspace
-      codegen = await detectCodegen({ list: () => filesAtRef(at, atDefault, ''), read: (path) => fileAtRef(at, atDefault, path) }, dev.profile ?? repo.devProfile ?? null).catch(() => null)
+      codegen = !defaultAt.verified ? null : await detectCodegen({ list: () => filesAtRef(at, atDefault, ''), read: (path) => fileAtRef(at, atDefault, path) }, dev.profile ?? repo.devProfile ?? null).catch(() => null)
       if (codegen && codegen.source !== 'profile' && upstream.length) {
         // Structured fields only: core checks them and writes the note (security re-review N1).
         const { command, by, configs } = codegen
@@ -909,7 +911,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
       }
       // The agent's own builds run its code on this machine: the owner's `on`, or (auto) a runner whose checks already
       // run on this machine (`verifySandbox: "none"`) where the admin allows that (security review M2).
-      const buildRules = codeBuildRules(dev.profile, await filesAtRef(at, atDefault, '').catch(() => []))
+      const buildRules = !defaultAt.verified ? [] : codeBuildRules(dev.profile, await filesAtRef(at, atDefault, '').catch(() => []))
       const buildOn = cfg.codeBuildTools === 'on' || (cfg.codeBuildTools === 'auto' && cfg.verifySandbox === 'none' && (pack.code.checks?.allowUnsandboxed ?? false))
       buildHeld = buildOn || !buildRules.length ? null : cfg.codeBuildTools === 'off' ? 'off' : cfg.verifySandbox === 'none' ? 'admin' : 'sandbox'
       codeAllow = [...CODE_GIT_RULES, ...(buildOn ? buildRules : [])]
@@ -917,7 +919,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
       // 1.79.0: the repository's checks for the agent, where the runner's own checks run (its sandbox container by
       // default): `yoda-check test` (check-tool.ts). Commands from the dev profile or the default branch's build files.
       // Its own sandbox plan: the agent's checks do not need the runner's checks after the run (`verify`) to be on.
-      const toolPlan = cfg.codeBuildTools === 'off' ? null : await planChecks({ ...cfg, verify: true }, pack.code.checks?.allowUnsandboxed ?? false)
+      const toolPlan = cfg.codeBuildTools === 'off' || !defaultAt.verified ? null : await planChecks({ ...cfg, verify: true }, pack.code.checks?.allowUnsandboxed ?? false)
       if (toolPlan && toolPlan.mode !== 'off') {
         const found = checkCommands(dev.profile, await filesAtRef(at, atDefault, '').catch(() => []))
         // Security review M2: the dependencies come from the default branch's build files (never the agent's), fetched
@@ -927,13 +929,11 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
           const fetchDir = join(cfg.workRoot, runId, 'check-fetch')
           // Its own home, never mounted where the agent's code runs (security re-review B1).
           const fetchHome = join(cfg.workRoot, runId, 'fetch-home')
-          // The default branch as the remote has it now (security re-review L2), its build files read at that commit
-          // only; no fetch (the networked step) from a commit the remote did not confirm.
-          const sha = defaultAt.verified ? defaultAt.ref : null
-          const paths = sha ? fetchPaths(await treeAtRef(at, sha)) : []
-          if (!sha) log(`run ${runId}: no dependency fetch: the default branch's commit could not be confirmed with the remote`)
-          else if (!paths.length) log(`run ${runId}: no dependency fetch: no build files of ${found.toolchain ?? 'this build'} at ${sha.slice(0, 12)}`)
-          if (sha && paths.length) {
+          // The default branch as the remote has it now (security re-review L2), its build files read at that commit only.
+          const sha = defaultAt.ref
+          const paths = fetchPaths(await treeAtRef(at, sha))
+          if (!paths.length) log(`run ${runId}: no dependency fetch: no build files of ${found.toolchain ?? 'this build'} at ${sha.slice(0, 12)}`)
+          if (paths.length) {
             fetch = await extractAtRef(at, sha, paths, fetchDir).then(
               async () => {
                 await mkdir(fetchHome, { recursive: true })

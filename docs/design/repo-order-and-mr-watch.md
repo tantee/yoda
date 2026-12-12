@@ -89,11 +89,12 @@ open to a PM, a stream lead or an admin, and the reason must be at least 3 chara
 waiting for it. `DELETE` takes that back. Both are recorded on the item, and the panel shows who let the work go on and
 why.
 
-The request names the merge request and head commit the PM saw (`mrId`, `headSha`). On a phased item a repository can
-have more than one open merge request (one on the item, one on a phase). The request is taken when it names any of
-them with its current head; otherwise it is refused with 409 `repo_changed`, and the panel reloads. The decision is
-stored with the merge request and head commit it was given for (`proceed_mr_id`, `proceed_head_sha`), and with the
-heads of all of the repository's open merge requests then (`proceed_heads`, 1.79.1).
+The request names the merge request and head commit the PM saw (`mrId`, `headSha`) and, since 1.79.1, every open merge
+request of the repository with the head the panel showed (`open`; on a phased item a repository can have one on the
+item and one on a phase). It is taken only when that is exactly the repository's open merge requests now, each at
+that head, and the named one is among them; otherwise it is refused with 409 `repo_changed`, and the panel reloads.
+The decision is stored with the merge request and head commit it was given for (`proceed_mr_id`, `proceed_head_sha`)
+and those heads (`proceed_heads`).
 It holds only while those are the same. A new push to any of them, another merge request, or a merge request where
 there was none needs a new decision. The panel shows the old one as expired.
 
@@ -143,9 +144,9 @@ Security limits:
 - **The commands are fixed when the run starts.** They come from the project's dev profile or from the build files of
   the repository's **default branch**, never from the agent's branch. Since 1.79.1 the dev profile, the codegen and
   build rules, the checks and the dependency fetch all read it at the commit the remote reports (`ls-remote`, fetched
-  into the clone when missing); only when the remote cannot be asked do they read the clone's `origin/<default>`, the
-  run logs why, and there is no dependency fetch. They are written into the
-  program, and the agent picks only which one runs. Extra arguments are refused.
+  into the clone when missing). When the remote cannot confirm it, the run gives the agent no build commands, no
+  codegen and no `yoda-check`, and logs why. They are written into the program, and the agent picks only which one
+  runs. Extra arguments are refused.
 - **They run where the runner's own checks run.** With `verifySandbox: "docker"` (the default), that is a throwaway
   container (`--init`, so a stop reaches the build):
   - only the worktree is mounted, plus a run-scoped home for the dependency cache;
@@ -173,11 +174,12 @@ Security limits:
     client leaves the container running.
   - On the machine, the step's whole process group is killed. Signals (SIGTERM, SIGINT, SIGHUP) to `yoda-check` do
     the same.
-  - When the run ends, every `yoda-agent-check-<run>-*` container and every process group the tool noted is
-    removed. The file is not trusted. The tool notes each group with the time it spawned the leader (1.79.1; before,
-    a start time asked of `ps` afterwards, which a step that ended at once never got). A noted group is killed only
-    while it still has processes, every one started after that time (on the clock `ps` reports, its offset measured on the cleanup's own `ps` process), and the time is between the tool's install and
-    now. The leader itself may have ended: what it left in the background keeps the group.
+  - When the run ends, every `yoda-agent-check-<run>-*` container and every process group the tool started is
+    removed. Since 1.79.1 each step runs under a keeper (`yoda-check-keeper.mjs`, not executable), the leader of
+    the step's process group, whose command line carries a marker the runner made for the run. It stays while
+    anything of its group still runs. The cleanup ends only the groups led by a keeper with this run's marker, found
+    with `ps`; nothing the agent can write (such as a list in the run folder) names what is killed, so another run's
+    or the operator's processes are never ended.
 - **On the runner's machine only where its checks already run there**: `verifySandbox: "none"` together with an
   admin's `allowUnsandboxed` for the project. There the checks get the runner's base environment only, not the
   `verifyEnv` pass-throughs, which may hold tokens. Nothing secret is written into the tool, which reads its fixed

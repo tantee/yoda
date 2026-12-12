@@ -64,6 +64,11 @@ export const RepoWaitOn = z.object({
   /** The merge request and head commit the readiness is about (what a PM's "go on" is given for). */
   mrId: uuid.nullable().default(null),
   headSha: z.string().nullable().default(null),
+  /**
+   * 1.79.1: every open merge request of the repository (the item's and its phases') with its head, as the PM sees them:
+   * a "go on" sends them back, and holds only for exactly these.
+   */
+  open: z.array(z.object({ mrId: uuid, headSha: z.string().nullable() })).default([]),
 })
 export type RepoWaitOn = z.infer<typeof RepoWaitOn>
 
@@ -168,10 +173,16 @@ export type RepoScopeInput = z.infer<typeof RepoScopeInput>
 
 /** POST /work-items/:id/repos/:repoId/proceed (1.79.0): a PM lets the work after this repository go on; why. */
 /**
- * The merge request and head commit the PM saw (null: none): when the repository's are different now, the request is
- * refused (409 `repo_changed`), so a "go on" is never given for a state the PM did not see.
+ * The merge request and head commit the PM saw (null: none), and (1.79.1) every open merge request of the repository
+ * with the head the PM saw (`open`, the waiting entry's). When the repository's open merge requests or their heads are
+ * different now, the request is refused (409 `repo_changed`), so a "go on" is never given for a state the PM did not see.
  */
-export const RepoProceedInput = z.object({ reason: z.string().trim().min(3).max(500), mrId: uuid.nullable(), headSha: z.string().max(100).nullable() })
+export const RepoProceedInput = z.object({
+  reason: z.string().trim().min(3).max(500),
+  mrId: uuid.nullable(),
+  headSha: z.string().max(100).nullable(),
+  open: z.array(z.object({ mrId: uuid, headSha: z.string().max(100).nullable() })).max(100),
+})
 export type RepoProceedInput = z.infer<typeof RepoProceedInput>
 
 /**
