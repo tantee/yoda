@@ -2,7 +2,7 @@ import type { CertBasis, CertPolicyRules, CertStatus, CertSummary, Certification
 import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, ne, or, sql } from 'drizzle-orm'
 import { HttpError, invalidState, notFound } from '../auth/plugin.js'
 import type { Db, Tx } from '../db/client.js'
-import { careerTracks, certPolicies, certificationReverifications, certifications, hrAudit, hrGrants, legacyResults, rubricVersions, staffProfiles } from '../db/schema.js'
+import { careerTracks, certPolicies, certificationReverifications, certificationRevocations, certifications, hrAudit, hrGrants, legacyResults, rubricVersions, staffProfiles } from '../db/schema.js'
 import { auditCommand, hashOf, priorReceipt } from './competency.js'
 import { audit, today } from './service.js'
 
@@ -102,7 +102,7 @@ export function needsReverification(c: { createdBy: string; verifiedBy: string |
   return !reverifiedFor.has(personId)
 }
 
-/** Every certification of these people, with their status today, oldest first. */
+/** Every certification of these people (but those a correction revoked), with their status today, oldest first. */
 export async function certificationsOf(db: Db | Tx, staffIds: string[], on = today()): Promise<Map<string, Certification[]>> {
   const out = new Map<string, Certification[]>(staffIds.map((id) => [id, []]))
   if (!staffIds.length) return out
@@ -112,7 +112,8 @@ export async function certificationsOf(db: Db | Tx, staffIds: string[], on = tod
       .from(certifications)
       .innerJoin(careerTracks, eq(careerTracks.id, certifications.trackId))
       .innerJoin(staffProfiles, eq(staffProfiles.id, certifications.staffId))
-      .where(inArray(certifications.staffId, staffIds))
+      // A certification a correction took back (phase 5) no longer counts, nor shows.
+      .where(and(inArray(certifications.staffId, staffIds), sql`not exists (select 1 from ${certificationRevocations} r where r.certification_id = ${certifications.id})`))
       .orderBy(asc(certifications.effectiveFrom), asc(certifications.createdAt)),
     policyContext(db),
   ])
@@ -226,7 +227,7 @@ const LONE_ADMIN_DAYS = 30
  * the record (every link, unlink, claim and change carries the account linked then). Unlinking one's own record does
  * not make it someone else's.
  */
-async function aboutMe(tx: Tx, me: Me, staff: { id: string; personId: string | null }, cert?: { subjectPersonId: string | null }): Promise<boolean> {
+export async function aboutMe(tx: Db | Tx, me: Me, staff: { id: string; personId: string | null }, cert?: { subjectPersonId: string | null }): Promise<boolean> {
   if (staff.personId === me.id || cert?.subjectPersonId === me.id) return true
   const [hit] = await tx
     .select({ id: hrAudit.id })

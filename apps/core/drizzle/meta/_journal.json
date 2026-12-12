@@ -631,6 +631,13 @@
       "when": 1797021128205,
       "tag": "0089_staff_portfolio",
       "breakpoints": true
+    },
+    {
+      "idx": 90,
+      "version": "7",
+      "when": 1797034241899,
+      "tag": "0090_staff_assessment",
+      "breakpoints": true
     }
   ]
 }

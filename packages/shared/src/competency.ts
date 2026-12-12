@@ -2,6 +2,15 @@ import { z } from 'zod'
 import { IsoDate } from './work.js'
 
 /**
+ * A rule or score value stored in hundredths (`numeric(…, 2)`): more than two decimals is refused, never rounded
+ * (1.77.0, L3), so what is stored is exactly what was entered.
+ */
+export const Hundredths = z
+  .number()
+  .finite()
+  .refine((n) => Math.abs(Math.round(n * 100) - n * 100) < 1e-6, { message: 'too_many_decimals' })
+
+/**
  * บุคลากรและสมรรถนะ / Staff & competency, phase 2: the competency catalogue, the skill registry, cycles and skill
  * releases (docs/design/staff-management-proposal.md §6.2, §7, §9). The catalogue is the organisation's own data
  * (D11): nothing of it ships with Yoda; it is imported or entered by HR admins. Who may see and do what is decided on
@@ -107,7 +116,7 @@ export const RubricThreshold = z.object({
   competencyCode: CatalogueCode,
   variant: z.string().trim().max(64).default(''),
   level: Level,
-  minPercent: z.number().min(0).max(100),
+  minPercent: Hundredths.pipe(z.number().min(0).max(100)),
   operator: ThresholdOperator.default('>='),
 })
 export type RubricThreshold = z.infer<typeof RubricThreshold>

@@ -100,7 +100,8 @@ export type PersonalGoal = z.infer<typeof PersonalGoal>
 
 // ---- certification status (derived, never typed in: §2.1, D10) ----
 
-export const CertBasis = z.enum(['exam', 'maintained', 'import'])
+/** `step_down`: the rollover after a failed sitting, one level down, when the cycle's policy says so (phase 5). */
+export const CertBasis = z.enum(['exam', 'maintained', 'import', 'step_down'])
 export type CertBasis = z.infer<typeof CertBasis>
 
 /**
@@ -342,7 +343,7 @@ export const MyCompetency = z.object({
 })
 export type MyCompetency = z.infer<typeof MyCompetency>
 
-export const CareerTrackOption = z.object({ id: uuid, code: z.string(), nameTh: z.string(), maxLevel: Level })
+export const CareerTrackOption = z.object({ id: uuid, code: z.string(), nameTh: z.string(), maxLevel: Level, groupCode: z.string().default('') })
 export type CareerTrackOption = z.infer<typeof CareerTrackOption>
 
 // ---- the cut-over import (§10, D19): a generic staff bundle, after the staff CSV and the catalogue ----

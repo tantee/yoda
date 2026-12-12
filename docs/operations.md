@@ -195,7 +195,7 @@ Bootstrap only: release and host (compose reads them before any container exists
 | Variable | Purpose | Required | Example |
 | --- | --- | --- | --- |
 | `YODA_IMAGE_PREFIX` | Registry path of the images; compose uses `<prefix>/<name>:<version>`. `install.sh` pins it in `release.env` (from the bundle); `deploy.sh` uses `ghcr.io/tantee/yoda` when it is set nowhere (never Docker Hub) | optional (`ghcr.io/tantee/yoda`) | `registry.example.org/group/yoda` |
-| `YODA_VERSION` | Release tag to run; `deploy.sh` pins it in `release.env`, never in `.env` (compose refuses to start without it) | yes, in `release.env` | `1.76.0` |
+| `YODA_VERSION` | Release tag to run; `deploy.sh` pins it in `release.env`, never in `.env` (compose refuses to start without it) | yes, in `release.env` | `1.77.0` |
 | `YODA_CORE_DIGEST` | Manifest digest of the core image; compose then runs `<prefix>/core:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
 | `YODA_PORTAL_DIGEST` | Manifest digest of the portal image; compose then runs `<prefix>/portal:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
 | `YODA_RUNNER_DIGEST` | Manifest digest of the runner image; compose then runs `<prefix>/runner:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
@@ -423,26 +423,26 @@ in your shell overrides `release.env`, so leave it unset.
 
    ```bash
    curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh
-   curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh -s -- --version 1.76.0 --dir /srv/yoda
+   curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh -s -- --version 1.77.0 --dir /srv/yoda
    ```
 
    Piping trusts GitHub's TLS for `install.sh` itself; everything it downloads is signature-checked. To verify
    `install.sh` itself first, download it and its checksums for a pinned release (the latest on
-   https://github.com/tantee/yoda/releases; `1.76.0` here is an example) from its GitHub Release, check them, then
+   https://github.com/tantee/yoda/releases; `1.77.0` here is an example) from its GitHub Release, check them, then
    run it:
 
    ```bash
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.76.0/install.sh
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.76.0/SHA256SUMS
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.76.0/SHA256SUMS.minisig
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.77.0/install.sh
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.77.0/SHA256SUMS
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.77.0/SHA256SUMS.minisig
    out=$(minisign -Vm SHA256SUMS -P RWSErktAr/A+x5Gvgr0x29wiu41FmYEVlJYoXyB6oJk4kvwQLOZs9O9j) &&
-     printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.76.0' &&
+     printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.77.0' &&
      sha256sum --check --ignore-missing SHA256SUMS &&
-     sh install.sh --version 1.76.0 --dir /srv/yoda
+     sh install.sh --version 1.77.0 --dir /srv/yoda
    ```
 
    Each command runs only when the one before it passed: the signature, then that the signed trusted comment
-   names this release (`Trusted comment: yoda release 1.76.0`), then the checksum of `install.sh`. Run that way,
+   names this release (`Trusted comment: yoda release 1.77.0`), then the checksum of `install.sh`. Run that way,
    `install.sh` uses the `SHA256SUMS` next to it and checks its own checksum against it. From an
    internal mirror add `--base-url 'https://files.example.org/yoda/releases/{version}/'` and
    `--image-prefix registry.example.org/group/yoda` (`{version}` becomes the version; the mirror's `install.sh`
@@ -487,7 +487,7 @@ in your shell overrides `release.env`, so leave it unset.
    `deploy.sh`. **Without the script:** copy `docker-compose.yml`,
    `docker-compose.prod.yml` and `ops/deploy/deploy.sh` (keep the paths) from the bundle or the release tag
    into the deploy directory, for a mirror put its path in `.env` as `YODA_IMAGE_PREFIX` (without one `deploy.sh` uses
-   `ghcr.io/tantee/yoda`), log in to a mirror's registry (section 1), and run `cd /srv/yoda && YODA_VERSION=1.76.0 sh ops/deploy/deploy.sh`.
+   `ghcr.io/tantee/yoda`), log in to a mirror's registry (section 1), and run `cd /srv/yoda && YODA_VERSION=1.77.0 sh ops/deploy/deploy.sh`.
 2. **Deploy** (what `install.sh` runs; later releases: section 5): it creates an empty
    `.env` when there is none, pulls the images, writes `release.env`, fills the bootstrap volume (`init`),
    runs the migrations, starts everything and waits until `/api/ready` answers. While setup is not finished it
@@ -1014,7 +1014,7 @@ assets, which `install.sh` downloads. How to cut a release, the signing key and 
 
 **Internal mirror (optional, GitLab CI).** For hosts that cannot reach GitHub, `.gitlab-ci.yml` keeps a mirror
 inside the network: it builds the four images for every pipeline on the default branch and on tags, and pushes
-them to `$CI_REGISTRY_IMAGE/<name>` tagged with the commit SHA, plus the version on tags (a mirrored tag `v1.76.0`
+them to `$CI_REGISTRY_IMAGE/<name>` tagged with the commit SHA, plus the version on tags (a mirrored tag `v1.77.0`
 is `1.4.0`) and `latest` on the default branch. On tags the `release-bundle` job also builds and signs the release
 bundle for the internal file server (below), and the manual `deploy` job deploys a tag over SSH. The rest of this
 part covers that pipeline; a host that installs from GitHub needs none of it.
@@ -1081,9 +1081,9 @@ Simpler, when the mirror only needs to copy what GitHub publishes: put the GitHu
    `deploy.sh` rewrites `release.env`, keeping a `YODA_IMAGE_PREFIX` pinned there.
 2. **Take a backup** on the host, every time: `cd /srv/yoda && dc run --rm backup --now`
    (wait for it to finish; it is the restore point if the upgrade or a later rollback goes wrong).
-3. The release is published (a maintainer pushed the tag `v1.76.0`, [releasing](releasing.md#cut-a-release)).
+3. The release is published (a maintainer pushed the tag `v1.77.0`, [releasing](releasing.md#cut-a-release)).
    **From GitHub:** on the host, as the deploy user, run the install one-liner with the install's directory
-   (`--version 1.76.0` pins the release; without it, the latest):
+   (`--version 1.77.0` pins the release; without it, the latest):
 
    ```bash
    curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh |
@@ -2295,17 +2295,34 @@ quotes, reasons, pages or missing items). Nothing is visible until the staff dir
   read first: over 50 MB unpacked or packed more than 100 to 1 is refused (415, an `evidence_refused` hr_audit row),
   and then every entry is inflated (streamed and counted, nothing kept) to prove its declared size: an entry that
   unpacks to more or other than it says is refused the same way.
-  PDFs and Word files are parsed in a **child process** of core: `node` with a 256 MB heap
-  (`--max-old-space-size`), started through `/bin/sh` with `ulimit -d 524288` (512 MB of data memory, which counts
-  the buffers pdf.js and jszip inflate into, not only the heap) and `ulimit -c 0` (no core dump when it aborts), no
-  environment (no database URL or keys), the temporary directory as working directory, stdout and stderr closed,
-  and killed after 20 seconds. Two run at a time and one per person; with eight already waiting a
-  new one is not queued. A parser that fails, times out, runs out of memory or is not queued leaves the file
-  unreadable (noted in the `evidence_add` row as `timeout`, `memory`, `crashed`, `unparsable` or `busy`), never the
-  server. Project attachments and chat files use the same sandbox. The core image needs `/bin/sh` (the Alpine base
-  has it); if the limit cannot be set the child exits and the file stays unreadable rather than parse unlimited. On
-  macOS (development) there is no data limit, only the heap limit and the timeout. Evidence, attachment and template
-  uploads are each limited to 20 a minute and 120 an hour per person (429 with `Retry-After`).
+  PDFs and Word files are parsed in a **child process** of core: `node` with the **Node permission model**
+  (`--permission`, reading only the installed packages' `node_modules`; no writes, no child processes, no workers,
+  no addons) and a heap limit (`--max-old-space-size`), started through `/bin/sh` with `ulimit -d` (a data-memory
+  limit, which counts the buffers pdf.js and jszip inflate into, not only the heap) and `ulimit -c 0` (no core dump
+  when it aborts), no environment (no database URL or keys), the temporary directory as working directory, stdout
+  and stderr closed, and killed after 20 seconds. **Memory** (since 1.77.0): the data limit is derived from the
+  container's cgroup memory limit (`memory.max`, or v1 `memory.limit_in_bytes`): what is left after 512 MB for core,
+  split between the two parallel children, between 192 MB and 512 MB; the heap is half of it, at most 256 MB. The
+  full limits need a container of **at least 1.5 GB**; below about 900 MB the children run at the 192 MB minimum and
+  large PDFs fail as `memory`. Without a cgroup limit the full limits apply. Two run at a time; each person has at
+  most one waiting (another gets **429** `extraction_busy`, reason `owner_busy`, with `Retry-After`); eight may
+  wait in all, two of them kept for callers with no person (runner and AI task files). When the queue is full an
+  evidence or project attachment upload is refused with **503** `extraction_busy` and `Retry-After: 15`, and
+  nothing is stored: the person tries again (before 1.77.0 the file was stored as unreadable). Chat, runner and AI
+  task files, which have no one to retry, still keep the file without text (`busy`). A parser that fails, times out or runs out of memory
+  leaves the file unreadable (noted in the `evidence_add` row as `timeout`, `memory`, `crashed` or `unparsable`),
+  never the server. Project attachments and chat files use the same sandbox. The core image needs `/bin/sh` (the
+  Alpine base has it); if the limit cannot be set the child exits and the file stays unreadable rather than parse
+  unlimited. On macOS (development) there is no data limit, only the heap limit and the timeout. Evidence,
+  attachment and template uploads are each limited to 20 a minute and 120 an hour per person (429 with
+  `Retry-After`).
+  **Network.** The permission model limits files, child processes, workers and addons, not the network: the child
+  still has core's network access (it gets no keys or database URL, and pdf.js and jszip open no connections, but a
+  parser exploit could). To take that away, run core so that the child has no route out: either start the child in
+  its own network namespace (`unshare -n`, which needs `CAP_SYS_ADMIN` or an unprivileged user namespace in the
+  container), or run core's extraction under a separate uid and add an egress rule that drops that uid's traffic
+  (`iptables -A OUTPUT -m owner --uid-owner <uid> -j REJECT` on the host or in the pod's network policy). Yoda does
+  neither by itself: core's own image runs one uid with the network it needs.
 - **Append-only.** Triggers refuse `DELETE` and `TRUNCATE` on `portfolios` and `evidence_items` (removing evidence
   sets `removed_at`). `evidence_files` allow only the retention purge (`purged_at` once, `page_texts` cleared).
   `evidence_analyses` allow finishing a running reading once, then only the purge (facts, suggestions and missing
@@ -2330,6 +2347,57 @@ quotes, reasons, pages or missing items). Nothing is visible until the staff dir
 - **Backups.** Evidence files are in the object-store backup and their text in the database dumps: handle both as
   HR records. A restored backup can bring back files purged after it was taken; the next daily run removes them
   again.
+
+## 8k. Assessment, exams and results (1.77.0)
+
+Phase 5, the last, of [the staff and competency proposal](design/staff-management-proposal.md). Migration
+`0090_staff_assessment` adds `assessment_applications`, `assessment_decisions`, `exam_groups`, `exam_configs`,
+`exam_components`, `exam_sessions`, `exam_scores`, `result_publications`, `assessment_results`,
+`certification_revocations`, `hr_rollovers` and `mandatory_sittings`; a `scope` on `hr_grants` (the track group of
+a *committee* grant; one active grant per person, role and scope); `publication_id` (now a foreign key) and
+`rollover_id` on `certifications`; and `reopened_until` on `portfolios`. Nothing is visible until the staff
+directory is on.
+
+- **Upgrading.** Before 1.77.0 nothing in Yoda granted *committee*; a committee row written by hand into
+  `hr_grants` has no track group, and the migration stops with `yoda 1.77.0: N committee grant(s) in hr_grants have
+  no track group`. Give each a `scope` (a track's `group_code`) or remove it, then upgrade again. The scope check is
+  added `NOT VALID`, checked, then validated.
+- **Append-only.** Triggers refuse `UPDATE`, `DELETE` and `TRUNCATE` on `assessment_decisions`,
+  `result_publications`, `assessment_results`, `certification_revocations`, `hr_rollovers` and
+  `mandatory_sittings`. An application's snapshot (hash, evidence, submitted time) never changes once submitted; a
+  published exam configuration and its components never change; a finalized exam score never changes; exam groups
+  are never deleted. `certifications.publication_id` and `rollover_id` join the facts that never change. As in
+  section 8g, the triggers stop the application, not the database owner.
+- **Auto-submit.** The daily `hr-assessment-autosubmit` job (00:20 Asia/Bangkok) submits, for each live cycle whose last
+  day to submit (the *submission* phase's last day, else the *portfolio* phase's) has passed, every open portfolio
+  never submitted, and every returned one whose reopened window has ended, as it stands, as a `system` decision.
+  Withdrawn applications are left alone. It is idempotent and catches up by itself after an outage.
+- **Scoring.** The scorer is deterministic code over the cycle's rubric version (bands, points, `minEvidence`,
+  thresholds) and the submitted snapshot, with exact fractions (no floating point): one document counts once per
+  criterion, missing criteria are in the denominator, nothing is rounded across a threshold. Exam totals are exact
+  weighted fractions, shown cut to two decimals. No AI is called anywhere in phase 5.
+- **Who sees what when.** The committee reads an application only once the supervisor approved it (a submitted,
+  returned or withdrawn one is 404 and not in `view=committee`). The person and their supervisor see the committee's
+  steps as `in_review` until the result is published, and the exam only once a session is set. Values with more than
+  two decimals (scores, weights, maximums, pass totals, thresholds) are refused (400), never rounded.
+- **Reads recorded.** Committee and HR readers' openings of an application, its evidence file, the queue, and the
+  eligibility list (as an `export`) write hr_audit read rows, also when the reader is the person's supervisor too (a
+  committee step by the supervisor of record is flagged `alsoSupervisor`); every write (13 new actions: `application_submit`,
+  `application_withdraw`, `application_review`, `application_score`, `exam_group`, `exam_config`, `exam_session`,
+  `exam_assign`, `exam_score`, `exam_finalize`, `result_publish`, `result_correct`, `rollover`) writes one row.
+  Draft exam scores are returned only by the committee's and HR admins' endpoints.
+- **Publication.** `POST /hr/publications` needs a meeting that exists, is not cancelled and has started, that no
+  other cycle's publication cites (`meeting_of_another_cycle`), and that was held no earlier than the latest
+  submission it approves (`meeting_before_applications`; for a correction, no earlier than the meeting of the
+  publication it corrects). A correction that changes an outcome or a level notifies every other HR admin. A pass
+  creates an unverified certification with `created_by` the publisher (four-eyes, section 8i). A correction that
+  turns a pass into a fail records a `certification_revocations` row; certifications are never deleted.
+- **Rollover.** `POST /hr/cycles/:id/rollover` runs once per cycle (409 `already_rolled_over`), only when every
+  application is published (409 `unpublished_applications`), and not by someone it steps down or puts on the
+  mandatory list (403 `own_application`).
+- **Notifications.** `hr_review` (an application waiting for you, returned or decided) and `hr_result` (your result
+  is published). They carry no scores.
+- **Backups.** The new tables hold HR records: handle the database dumps as such.
 
 ## 9. Email, LINE and Telegram
 

@@ -156,7 +156,7 @@ export async function planningContext(deps: AppDeps, a: HrAccess): Promise<Plann
 }
 
 export async function trackOptions(db: Db | Tx): Promise<CareerTrackOption[]> {
-  return db.select({ id: careerTracks.id, code: careerTracks.code, nameTh: careerTracks.nameTh, maxLevel: careerTracks.maxLevel }).from(careerTracks).where(eq(careerTracks.active, true)).orderBy(asc(careerTracks.code))
+  return db.select({ id: careerTracks.id, code: careerTracks.code, nameTh: careerTracks.nameTh, maxLevel: careerTracks.maxLevel, groupCode: careerTracks.groupCode }).from(careerTracks).where(eq(careerTracks.active, true)).orderBy(asc(careerTracks.code))
 }
 
 // ---- reading a plan ----

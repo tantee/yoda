@@ -54,6 +54,7 @@ import { staffRoutes } from './routes/staff.js'
 import { competencyRoutes } from './routes/competency.js'
 import { staffPlanningRoutes } from './routes/staff-planning.js'
 import { staffPortfolioRoutes } from './routes/staff-portfolio.js'
+import { staffAssessmentRoutes } from './routes/staff-assessment.js'
 import { adminSettingsRoutes } from './routes/admin-settings.js'
 import { gitlabRoutes } from './routes/gitlab.js'
 import { runnerRoutes } from './routes/runners.js'
@@ -208,6 +209,8 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
 
   app.setErrorHandler(async (err, request, reply) => {
     if (err instanceof HttpError) {
+      // A refusal that says when to come back (429, 503) carries it as the Retry-After header too.
+      if (err.body.retryAfter && !reply.hasHeader('retry-after')) reply.header('retry-after', String(err.body.retryAfter))
       return reply.status(err.statusCode).send(err.body)
     }
     if (err instanceof ZodError) {
@@ -286,6 +289,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   competencyRoutes(app)
   staffPlanningRoutes(app)
   staffPortfolioRoutes(app)
+  staffAssessmentRoutes(app)
   meetingRoutes(app)
   planningRoutes(app)
   personalCalendarRoutes(app)

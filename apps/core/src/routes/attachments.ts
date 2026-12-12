@@ -6,6 +6,7 @@ import { sharedFileOf } from '../agent-tasks/shares.js'
 import { forbidden, HttpError, invalidState, notFound, requireSignedIn, requireStaff, tooLarge, unsupportedType } from '../auth/plugin.js'
 import { attachmentInConversation, requireConversation } from '../chat/service.js'
 import { extractText } from '../attachments/extract.js'
+import { orBusy } from '../extract/busy.js'
 import {
   ALLOWED_TYPES,
   getAttachment,
@@ -79,7 +80,7 @@ export function attachmentRoutes(app: FastifyInstance, opts: { onStored: Attachm
   ): Promise<{ row: typeof attachments.$inferSelect; text: string | null }> {
     const fileName = sanitizeFileName(file.name)
     const storageKey = `${prefix}/${randomUUID()}/${fileName}`
-    const text = await extractText(file.buf, file.type, fileName, values.uploadedBy ?? null)
+    const text = await orBusy(() => extractText(file.buf, file.type, fileName, values.uploadedBy ?? null, 'throw'))
     await storage().put(storageKey, file.buf, file.type)
     try {
       const [row] = await db()

@@ -1,8 +1,9 @@
 import { deflateSync } from 'node:zlib'
 import { zipSync } from 'fflate'
 import { describe, expect, it } from 'vitest'
-import { DOCX, extractSandboxed, refusalOf, SANDBOX, sandboxLoad, zipRefusal } from '../src/extract/sandbox.js'
+import { childLimits, containerMemoryMb, DOCX, ExtractionBusy, extractSandboxed, refusalOf, SANDBOX, sandboxLoad, zipRefusal } from '../src/extract/sandbox.js'
 import { extractPages } from '../src/staff/evidence-extract.js'
+import { orBusy } from '../src/extract/busy.js'
 
 /** The text extraction sandbox (security review of 1.76.0, P1 and its re-check P1-bis, L1, L2). */
 
@@ -97,20 +98,55 @@ describe('the extraction sandbox', () => {
     expect(await extractSandboxed('pdf', Buffer.from('%PDF-1.7 broken'), limits)).toEqual({ ok: false, reason: 'unparsable' })
   }, 60_000)
 
-  it('runs two at a time, one per person, and refuses at once past eight waiting (L1)', async () => {
+  it('runs two at a time, one running and one waiting per person, with places kept for callers with no person', async () => {
     const spin = (owner: string | null) => extractSandboxed('spin', new Uint8Array(1), limits, { timeoutMs: 1500, owner })
-    const first = [spin('p'), spin('p')]
+    const all = [spin('p'), spin('p')]
     await new Promise((r) => setTimeout(r, 50))
-    // The person's second waits although a slot is free.
+    // The person's second waits although a slot is free; a third is refused for them alone (429 at the routes).
     expect(sandboxLoad()).toEqual({ running: 1, waiting: 1 })
-    const others = [spin(null)]
-    for (let i = 1; i < SANDBOX.maxWaiting; i++) others.push(spin(null))
+    expect(await spin('p')).toEqual({ ok: false, reason: 'owner_busy' })
+    all.push(spin(null))
+    // People fill the queue up to the places kept for callers with no person (8 - 2).
+    for (let i = 1; i < SANDBOX.maxWaiting - SANDBOX.reservedUnowned; i++) all.push(spin(`o${i}`))
     await new Promise((r) => setTimeout(r, 50))
-    expect(sandboxLoad()).toEqual({ running: 2, waiting: SANDBOX.maxWaiting })
+    expect(sandboxLoad()).toEqual({ running: 2, waiting: SANDBOX.maxWaiting - SANDBOX.reservedUnowned })
     expect(await spin('q')).toEqual({ ok: false, reason: 'busy' })
-    for (const r of await Promise.all([...first, ...others])) expect(r).toEqual({ ok: false, reason: 'timeout' })
+    for (let i = 0; i < SANDBOX.reservedUnowned; i++) all.push(spin(null))
+    await new Promise((r) => setTimeout(r, 50))
+    expect(sandboxLoad().waiting).toBe(SANDBOX.maxWaiting)
+    expect(await spin(null)).toEqual({ ok: false, reason: 'busy' })
+    for (const r of await Promise.all(all)) expect(r).toEqual({ ok: false, reason: 'timeout' })
     expect(sandboxLoad()).toEqual({ running: 0, waiting: 0 })
   }, 60_000)
+
+  it("sizes the child's memory from the container's limit (cgroup v2, then v1)", () => {
+    const files = (m: Record<string, string>) => (path: string) => m[path] ?? null
+    expect(containerMemoryMb(files({ '/sys/fs/cgroup/memory.max': '2147483648\n' }))).toBe(2048)
+    expect(containerMemoryMb(files({ '/sys/fs/cgroup/memory.max': 'max\n' }))).toBeNull()
+    expect(containerMemoryMb(files({ '/sys/fs/cgroup/memory/memory.limit_in_bytes': '1073741824' }))).toBe(1024)
+    expect(containerMemoryMb(files({ '/sys/fs/cgroup/memory/memory.limit_in_bytes': '9223372036854771712' }))).toBeNull()
+    expect(containerMemoryMb(files({}))).toBeNull()
+    // No limit, or a large one: the full 512 MB; a small container: its share after core's 512 MB, never below 192.
+    expect(childLimits(null)).toEqual({ dataMb: 512, heapMb: 256 })
+    expect(childLimits(4096)).toEqual({ dataMb: 512, heapMb: 256 })
+    expect(childLimits(1536)).toEqual({ dataMb: 512, heapMb: 256 })
+    expect(childLimits(1024)).toEqual({ dataMb: 256, heapMb: 128 })
+    expect(childLimits(512)).toEqual({ dataMb: 192, heapMb: 96 })
+  })
+
+  it('runs the parser under the permission model: it reads the packages, nothing else', async () => {
+    // A PDF still parses with only the packages readable; a child that tries to read elsewhere is refused (crash →
+    // nothing returned), shown here by the `peek` probe reading /etc/hosts.
+    expect(await extractSandboxed('peek', new Uint8Array(1), limits)).toEqual({ ok: false, reason: 'unparsable' })
+  })
+})
+
+describe('a full queue refuses the upload (L1)', () => {
+  it('maps a busy extraction to 503, a person\'s third to 429, both with Retry-After', async () => {
+    await expect(orBusy(async () => { throw new ExtractionBusy('busy') })).rejects.toMatchObject({ statusCode: 503, body: { error: 'extraction_busy', reason: 'busy', retryAfter: 15 } })
+    await expect(orBusy(async () => { throw new ExtractionBusy('owner_busy') })).rejects.toMatchObject({ statusCode: 429, body: { reason: 'owner_busy' } })
+    await expect(orBusy(async () => 'text')).resolves.toBe('text')
+  })
 })
 
 describe('refusals before parsing', () => {

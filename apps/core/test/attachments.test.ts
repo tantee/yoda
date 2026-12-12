@@ -6,6 +6,7 @@ import { attachments, tasks } from '../src/db/schema.js'
 import { buildApp } from '../src/app.js'
 import type { AttachmentStoredHook } from '../src/attachments/service.js'
 import type { Storage } from '../src/storage/s3.js'
+import { SANDBOX } from '../src/extract/sandbox.js'
 import { resetDb, testDb, testDeps } from './helpers.js'
 import { auth, login, type Who } from './support.js'
 
@@ -160,6 +161,23 @@ describe('attachments API', () => {
     const r2 = await upload(member, p, { name: 'scan.pdf', type: 'application/pdf', data: noText })
     expect(r2.statusCode).toBe(201)
     expect((r2.json() as Attachment).hasText).toBe(false)
+  })
+
+  it('refuses a PDF with 503 and retry-after while the extraction queue is full, storing nothing (review of 1.76.0)', async () => {
+    const p = await newProject()
+    const saved = { ...SANDBOX }
+    try {
+      SANDBOX.concurrency = 0
+      SANDBOX.maxWaiting = SANDBOX.reservedUnowned
+      const res = await upload(member, p, { name: 'r.pdf', type: 'application/pdf', data: makePdf('BT /F1 18 Tf 20 80 Td (Busy) Tj ET') })
+      expect(res.statusCode, res.body).toBe(503)
+      expect(res.headers['retry-after']).toBe('15')
+      expect(res.json()).toMatchObject({ error: 'extraction_busy', reason: 'busy', retryAfter: 15 })
+    } finally {
+      Object.assign(SANDBOX, saved)
+    }
+    expect(puts).toEqual([])
+    expect((await call(member, 'GET', `/projects/${p}/attachments`)).json()).toEqual([])
   })
 
   it('stores images without text and a corrupt docx still uploads', async () => {

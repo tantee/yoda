@@ -1,4 +1,5 @@
 import { resumeStepRun } from '../ai/step-jobs.js'
+import { autoSubmit } from '../staff/assessment.js'
 import { failStaleReadings, purgeLeaverEvidence } from '../staff/portfolio.js'
 import { staleWaits, trimStepLogs } from '../ai/steps.js'
 import type { AppDeps } from '../app.js'
@@ -96,6 +97,10 @@ export async function registerJobHandlers(deps: Pick<AppDeps, 'db' | 'ai' | 'bus
     await failStaleReadings(deps.db)
     const n = await purgeLeaverEvidence(deps)
     if (n) console.info(`hr-evidence-retention: purged the evidence of ${n} person(s)`)
+  })
+  await deps.jobs.work('hr-assessment-autosubmit', async () => {
+    const n = await autoSubmit(deps)
+    if (n) console.info(`hr-assessment-autosubmit: submitted ${n} portfolio(s) at the cut-off`)
   })
   await deps.jobs.work('hr-deadline-reminders', async () => {
     const n = await hrDeadlineReminders(deps)

@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process'
+import { readFileSync, realpathSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import type { Readable } from 'node:stream'
@@ -14,7 +15,13 @@ import { createInflateRaw } from 'node:zlib'
  *   - killed (SIGKILL) at a hard timeout;
  *   - with no environment (no database URL, no keys), the temporary directory as its working directory, no core dumps,
  *     the bytes on stdin, stdout and stderr not opened, and its answer on fd 3, read up to a bound;
- *   - behind a bounded queue: two at a time, one per person, at most eight waiting; past that it fails fast (unreadable).
+ *   - under Node's permission model (`--permission`): it may read only the installed packages (no keys, no config, no
+ *     other files) and may not start processes or workers;
+ *   - behind a bounded queue: two at a time, one running and one waiting per person (a third is `owner_busy`, 429),
+ *     at most eight waiting with two places kept for callers with no person (runner and agent files); past that it is
+ *     `busy` (503: the upload is refused with Retry-After, never stored as unreadable).
+ * The data limit follows the container's memory limit (cgroup v2 or v1) when it has one: what is left after core's
+ * own share, split between the parallel children, at most 512 MB (operations §8j).
  * Before a Word file is parsed at all its zip is checked here: the central directory's sizes, then every entry inflated
  * (streamed and counted, nothing kept) to prove the sizes are true. Used by project attachments (attachments/extract.ts)
  * and evidence files (staff/evidence-extract.ts).
@@ -24,22 +31,68 @@ export const DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessin
 
 export type ExtractLimits = { maxPages: number; maxPageChars: number; maxTotalChars: number }
 export type ExtractKind = 'pdf' | 'docx'
-/** `spin`, `grow` and `buffers` exist for the tests of the limits (a parser that hangs, eats heap, eats array buffers). */
-type SandboxKind = ExtractKind | 'spin' | 'grow' | 'buffers'
+/**
+ * `spin`, `grow`, `buffers` and `peek` exist for the tests of the limits (a parser that hangs, eats heap, eats array
+ * buffers, reads a file outside the packages).
+ */
+type SandboxKind = ExtractKind | 'spin' | 'grow' | 'buffers' | 'peek'
 
-export type ExtractFailure = 'timeout' | 'memory' | 'crashed' | 'unparsable' | 'busy'
+export type ExtractFailure = 'timeout' | 'memory' | 'crashed' | 'unparsable' | 'busy' | 'owner_busy'
 export type Extracted = { ok: true; pages: string[]; pageCount: number; truncated: boolean } | { ok: false; reason: ExtractFailure }
 
 export const SANDBOX = {
   timeoutMs: 20_000,
   /** The child's V8 old generation. */
   maxOldGenerationSizeMb: 256,
-  /** The child's OS data limit (Linux, `ulimit -d`): heap, array buffers and native allocations together. */
+  /** The child's OS data limit (Linux, `ulimit -d`) at most: heap, array buffers and native allocations together. */
   dataLimitMb: 512,
+  /** The least data limit the child gets, however small the container (below it PDFs of a few MB fail). */
+  minDataLimitMb: 192,
+  /** What core itself keeps of the container's memory before the children's share is counted. */
+  coreReserveMb: 512,
   concurrency: 2,
-  /** Extractions waiting for a slot; one more is refused at once (unreadable). */
+  /** Extractions waiting for a slot; one more is refused at once (`busy`). */
   maxWaiting: 8,
+  /** Of those places, kept for callers with no person (runner and agent files). */
+  reservedUnowned: 2,
 }
+
+/** The container's memory limit in MB (cgroup v2, then v1), or null when there is none. */
+export function containerMemoryMb(read: (path: string) => string | null = readOrNull): number | null {
+  const v2 = read('/sys/fs/cgroup/memory.max')?.trim()
+  if (v2 && v2 !== 'max' && /^\d+$/.test(v2)) return Math.floor(Number(v2) / 1048576)
+  const v1 = read('/sys/fs/cgroup/memory/memory.limit_in_bytes')?.trim()
+  // cgroup v1 writes a huge number (about 2^63) for "no limit".
+  if (v1 && /^\d+$/.test(v1) && Number(v1) < 2 ** 50) return Math.floor(Number(v1) / 1048576)
+  return null
+}
+function readOrNull(path: string): string | null {
+  try {
+    return readFileSync(path, 'utf8')
+  } catch {
+    return null
+  }
+}
+
+/**
+ * The child's data limit and heap (MB) for a container of `memoryMb`: what is left after core's share, split between
+ * the parallel children, between the minimum and the maximum; the heap half of it, at most 256 MB.
+ */
+export function childLimits(memoryMb: number | null): { dataMb: number; heapMb: number } {
+  const share = memoryMb === null ? SANDBOX.dataLimitMb : Math.floor((memoryMb - SANDBOX.coreReserveMb) / SANDBOX.concurrency)
+  const dataMb = Math.max(SANDBOX.minDataLimitMb, Math.min(SANDBOX.dataLimitMb, share))
+  return { dataMb, heapMb: Math.min(SANDBOX.maxOldGenerationSizeMb, Math.floor(dataMb / 2)) }
+}
+let limitsCache: { dataMb: number; heapMb: number } | null = null
+const currentLimits = () => (limitsCache ??= childLimits(process.platform === 'linux' ? containerMemoryMb() : null))
+
+/** The installed packages' root (the first `node_modules` of the parser's real path): all the child may read. */
+function packagesRoot(): string {
+  const real = realpathSync(require.resolve('unpdf'))
+  const at = real.indexOf(`${'/'}node_modules${'/'}`)
+  return at < 0 ? real.slice(0, real.lastIndexOf('/')) : real.slice(0, at + '/node_modules'.length)
+}
+let rootCache: string | null = null
 
 const require = createRequire(import.meta.url)
 const moduleUrl = (name: string) => pathToFileURL(require.resolve(name)).href
@@ -85,6 +138,7 @@ async function main(buf) {
   if (w.kind === 'spin') for (;;) {}
   if (w.kind === 'grow') { const keep = []; for (;;) keep.push(new Array(1e6).fill(Math.random())) }
   if (w.kind === 'buffers') { const keep = []; for (;;) keep.push(Buffer.alloc(32 * 1024 * 1024, 1)) }
+  if (w.kind === 'peek') return { pages: [require('node:fs').readFileSync('/etc/hosts', 'utf8')], pageCount: 1, truncated: false }
   return w.kind === 'pdf' ? pdf(buf) : docx(buf)
 }
 const chunks = []
@@ -97,7 +151,18 @@ process.stdin.on('end', () => {
 })
 `
 
-// ---- the queue: two at a time, one per person, a bounded wait ----
+/**
+ * Thrown (instead of keeping the file unreadable) where the caller asked for it: an upload is refused and retried
+ * later. `owner_busy`: this person already has one running and one waiting (429); `busy`: the queue is full (503).
+ */
+export class ExtractionBusy extends Error {
+  constructor(readonly reason: 'busy' | 'owner_busy') {
+    super(reason)
+  }
+}
+export const BUSY_RETRY_SECONDS = 15
+
+// ---- the queue: two at a time, one running and one waiting per person, a bounded wait ----
 
 type Waiter = { owner: string | null; go: () => void }
 let running = 0
@@ -115,10 +180,16 @@ function schedule() {
   }
 }
 
-/** A slot, or null when too many are waiting already (the caller fails fast). */
-async function slot(owner: string | null): Promise<(() => void) | null> {
+/**
+ * A slot, or why not at once: the person already has one waiting (`owner_busy`), or the queue is full (`busy`; for a
+ * person, two places stay free for callers with no person).
+ */
+async function slot(owner: string | null): Promise<(() => void) | 'busy' | 'owner_busy'> {
   const free = running < SANDBOX.concurrency && !(owner && runningOwners.has(owner))
-  if (!free && queue.length >= SANDBOX.maxWaiting) return null
+  if (!free) {
+    if (owner && queue.some((q) => q.owner === owner)) return 'owner_busy'
+    if (queue.length >= SANDBOX.maxWaiting - (owner ? SANDBOX.reservedUnowned : 0)) return 'busy'
+  }
   await new Promise<void>((go) => {
     queue.push({ owner, go })
     schedule()
@@ -136,18 +207,20 @@ export const sandboxLoad = () => ({ running, waiting: queue.length })
 // ---- the child process ----
 
 function spawnChild(config: string): ChildProcess {
-  const node = [`--max-old-space-size=${SANDBOX.maxOldGenerationSizeMb}`, '--max-semi-space-size=16', '-e', CHILD, config]
+  const { dataMb, heapMb } = currentLimits()
+  rootCache ??= packagesRoot()
+  const node = [`--max-old-space-size=${heapMb}`, '--max-semi-space-size=16', '--permission', `--allow-fs-read=${rootCache}`, '-e', CHILD, config]
   const options = { env: {}, cwd: tmpdir(), stdio: ['pipe', 'ignore', 'ignore', 'pipe'] as ('pipe' | 'ignore')[], windowsHide: true }
   if (process.platform !== 'linux') return spawn(process.execPath, node, options)
   // Linux: the shell sets the data limit and no core dumps (an abort at the heap limit would write hundreds of MB),
   // then node replaces it (the same pid, so the kill reaches the parser). A limit that cannot be set ends the child
   // (fails closed: unreadable).
-  return spawn('/bin/sh', ['-c', 'ulimit -d "$1" || exit 97; ulimit -c 0; shift; exec "$@"', 'yoda-extract', String(SANDBOX.dataLimitMb * 1024), process.execPath, ...node], options)
+  return spawn('/bin/sh', ['-c', 'ulimit -d "$1" || exit 97; ulimit -c 0; shift; exec "$@"', 'yoda-extract', String(dataMb * 1024), process.execPath, ...node], options)
 }
 
 /**
  * Parses `buf` in a child process (data limit, heap limit, timeout, bounded answer). `owner` is the person the file is
- * for: one of theirs runs at a time. Never throws.
+ * for: one of theirs runs at a time and one waits. Never throws.
  */
 export async function extractSandboxed(
   kind: SandboxKind,
@@ -156,7 +229,7 @@ export async function extractSandboxed(
   opts: { timeoutMs?: number; owner?: string | null } = {},
 ): Promise<Extracted> {
   const release = await slot(opts.owner ?? null)
-  if (!release) return { ok: false, reason: 'busy' }
+  if (typeof release === 'string') return { ok: false, reason: release }
   try {
     return await new Promise<Extracted>((resolve) => {
       const config = { kind, limits, moduleUrl: kind === 'pdf' ? moduleUrl('unpdf') : kind === 'docx' ? moduleUrl('mammoth') : null }

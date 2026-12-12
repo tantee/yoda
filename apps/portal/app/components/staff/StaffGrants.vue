@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import HrAiCard from '~/components/staff/HrAiCard.vue'
-import { HR_GRANTABLE, type HrGrant, type HrGrantable, type Person, type StaffModuleState, type StaffProfile } from '@yoda/shared'
+import { HR_GRANTABLE, type CareerTrackOption, type HrGrant, type HrGrantable, type Person, type StaffModuleState, type StaffProfile } from '@yoda/shared'
 import { hrErrorKey } from '~/utils/staff'
 
 /**
@@ -17,6 +17,7 @@ const api = useApi()
 const { dateTime } = useDateFormat()
 
 const grants = ref<HrGrant[]>([])
+const groups = ref<string[]>([])
 const candidates = ref<{ value: string; title: string }[]>([])
 const state = ref<StaffModuleState | null>(null)
 const moduleOn = computed(() => state.value?.enabled ?? null)
@@ -32,6 +33,8 @@ async function load() {
     // The grant list is HR data: HR readers only (its read is in the access history).
     grants.value = props.hrReader ? await api<HrGrant[]>('/hr/grants') : []
     if (props.hrAdmin) {
+      // Committee grants are scoped to a career-track group (phase 5).
+      groups.value = [...new Set((await api<CareerTrackOption[]>('/hr/planning/tracks').catch(() => [] as CareerTrackOption[])).map(x => x.groupCode).filter(Boolean))].sort()
       const list = await api<StaffProfile[]>('/hr/staff')
       candidates.value = list.filter(p => p.personId && p.personId !== props.meId && p.employment === 'active').map(p => ({ value: p.personId!, title: `${p.name} · ${p.employeeId}` }))
     } else if (bootstrap.value) {
@@ -70,11 +73,13 @@ const toggleModule = () => run(async () => {
   switchOpen.value = false
 })
 
-const draft = reactive({ personId: null as string | null, grant: 'hr_viewer' as HrGrantable, reason: '' })
+const draft = reactive({ personId: null as string | null, grant: 'hr_viewer' as HrGrantable, scope: null as string | null, reason: '' })
 const grantItems = computed(() => (bootstrap.value ? (['hr_admin'] as const) : HR_GRANTABLE).map(g => ({ value: g, title: t(`staff.grant.${g}`) })))
 const add = () => run(async () => {
-  await api('/hr/grants', { method: 'POST', body: { personId: draft.personId, grant: bootstrap.value ? 'hr_admin' : draft.grant, reason: draft.reason.trim() } })
+  const grant = bootstrap.value ? 'hr_admin' : draft.grant
+  await api('/hr/grants', { method: 'POST', body: { personId: draft.personId, grant, scope: grant === 'committee' ? draft.scope : null, reason: draft.reason.trim() } })
   draft.personId = null
+  draft.scope = null
   draft.reason = ''
 })
 const revoking = ref<HrGrant | null>(null)
@@ -111,8 +116,9 @@ const canGrant = computed(() => props.hrAdmin || bootstrap.value)
         <div class="grant-form">
           <v-autocomplete v-model="draft.personId" :items="candidates" :label="t('staff.grants.person')" hide-details data-testid="grant-person" />
           <v-select v-model="draft.grant" :items="grantItems" :label="t('staff.grants.grant')" hide-details data-testid="grant-kind" />
+          <v-select v-if="draft.grant === 'committee' && !bootstrap" v-model="draft.scope" :items="groups" :label="t('staff.grants.scope')" hide-details data-testid="grant-scope" />
           <v-text-field v-model="draft.reason" :label="t('staff.edit.reason')" hide-details data-testid="grant-reason" />
-          <v-btn color="primary" variant="flat" :loading="busy" :disabled="!draft.personId" data-testid="grant-save" @click="add">{{ t('staff.grants.add') }}</v-btn>
+          <v-btn color="primary" variant="flat" :loading="busy" :disabled="!draft.personId || (draft.grant === 'committee' && !bootstrap && !draft.scope)" data-testid="grant-save" @click="add">{{ t('staff.grants.add') }}</v-btn>
         </div>
         <p class="text-caption text-medium-emphasis mt-2 mb-0">{{ t('staff.grants.hint') }}<template v-if="hrAdmin"> · {{ t('staff.grants.notSelf') }}</template></p>
       </v-card>
@@ -124,7 +130,7 @@ const canGrant = computed(() => props.hrAdmin || bootstrap.value)
             <tbody>
               <tr v-for="g in grants" :key="g.id" data-testid="grant-row">
                 <td class="font-weight-medium">{{ g.personName }}</td>
-                <td><v-chip size="x-small" variant="tonal" color="secondary">{{ t(`staff.grant.${g.grant}`) }}</v-chip></td>
+                <td><v-chip size="x-small" variant="tonal" color="secondary">{{ t(`staff.grant.${g.grant}`) }}<template v-if="g.scope"> · {{ g.scope }}</template></v-chip></td>
                 <td class="text-caption">{{ g.grantedBy ?? '–' }} · {{ dateTime(g.grantedAt) }}</td>
                 <td class="text-right"><v-btn v-if="hrAdmin" size="small" variant="text" color="error" :aria-label="t('staff.grants.revokeNamed', { name: g.personName })" data-testid="grant-revoke" @click="revoking = g">{{ t('staff.grants.revoke') }}</v-btn></td>
               </tr>
@@ -161,6 +167,6 @@ const canGrant = computed(() => props.hrAdmin || bootstrap.value)
 </template>
 
 <style scoped>
-.grant-form { display: grid; grid-template-columns: minmax(220px, 2fr) minmax(160px, 1fr) minmax(160px, 1.5fr) auto; gap: 12px; align-items: center; }
+.grant-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)) auto; gap: 12px; align-items: center; }
 @media (max-width: 800px) { .grant-form { grid-template-columns: 1fr; } }
 </style>

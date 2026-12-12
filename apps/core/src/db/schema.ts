@@ -200,6 +200,12 @@ import {
   type FcLink,
   type SkillLevel,
   type CertPolicyRules,
+  ApplicationKind,
+  ApplicationState,
+  DecisionStage,
+  AssessmentActorRole,
+  ExamMode,
+  ResultOutcome,
 } from '@yoda/shared'
 
 const list = (values: readonly string[]) => sql.raw(values.map((v) => `'${v}'`).join(', '))
@@ -4080,7 +4086,11 @@ export const hrGrants = pgTable(
   },
   (t) => [
     check('hr_grants_grant_check', sql`${t.grant} in (${list(HrGrantKind.options)})`),
-    uniqueIndex('hr_grants_one_active_idx').on(t.personId, t.grant).where(sql`${t.revokedAt} is null`),
+    /** One active grant per person, kind and scope (a committee member may sit for several track groups). */
+    uniqueIndex('hr_grants_one_active_idx')
+      .on(t.personId, t.grant, sql`coalesce(${t.scope}, '')`)
+      .where(sql`${t.revokedAt} is null`),
+    check('hr_grants_scope_check', sql`(${t.grant} = 'committee') = (${t.scope} is not null)`),
   ],
 )
 
@@ -4593,8 +4603,9 @@ export const certifications = pgTable(
     /** Verified by the only HR admin (none other in 30 days) who recorded or imported it, with a reason. */
     selfVerified: boolean('self_verified').notNull().default(false),
     policyId: uuid('policy_id').references(() => certPolicies.id),
-    /** The result publication (phase 5) it came from. */
-    publicationId: uuid('publication_id'),
+    /** The result publication (phase 5) it came from, or the rollover that stepped it down. */
+    publicationId: uuid('publication_id').references((): AnyPgColumn => resultPublications.id),
+    rolloverId: uuid('rollover_id').references((): AnyPgColumn => hrRollovers.id),
     reason: text('reason').notNull().default(''),
     sourceRef: text('source_ref').unique(),
     importRunId: uuid('import_run_id').references(() => hrImportRuns.id),
@@ -4694,6 +4705,8 @@ export const portfolios = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
     closedAt: timestamp('closed_at', { withTimezone: true }),
+    /** A supervisor returned the application (phase 5): the person may change it again until this day (Bangkok). */
+    reopenedUntil: date('reopened_until', { mode: 'string' }),
   },
   (t) => [
     uniqueIndex('portfolios_open_idx').on(t.staffId, t.cycleId).where(sql`${t.state} = 'open'`),
@@ -4843,3 +4856,321 @@ export const evidenceAnalyses = pgTable(
   ],
 )
 
+
+// ---- บุคลากรและสมรรถนะ, phase 5: assessment, exams, publication, rollover (proposal §6.4) ----
+
+/**
+ * One person's application in a cycle: the portfolio as submitted (`snapshot`: rules, evidence versions and hashes,
+ * links; `snapshot_hash` proves it unchanged), then the supervisor's and committee's stages and the exam. Never
+ * deleted (a trigger); the snapshot changes only on a resubmission after a return, and a published application no
+ * longer changes (a trigger).
+ */
+export const assessmentApplications = pgTable(
+  'assessment_applications',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    cycleId: uuid('cycle_id')
+      .notNull()
+      .references(() => hrCycles.id),
+    portfolioId: uuid('portfolio_id')
+      .notNull()
+      .references(() => portfolios.id),
+    staffId: uuid('staff_id')
+      .notNull()
+      .references(() => staffProfiles.id),
+    trackId: uuid('track_id')
+      .notNull()
+      .references(() => careerTracks.id),
+    targetLevel: integer('target_level').notNull(),
+    kind: text('kind').notNull(),
+    state: text('state').notNull().default('submitted'),
+    snapshot: jsonb('snapshot').$type<Record<string, unknown>>().notNull(),
+    snapshotHash: text('snapshot_hash').notNull(),
+    autoSubmitted: boolean('auto_submitted').notNull().default(false),
+    /** Null: the auto-submit job at the cut-off. */
+    submittedBy: uuid('submitted_by').references(() => people.id),
+    submittedAt: timestamp('submitted_at', { withTimezone: true }).notNull().defaultNow(),
+    /** The account the staff record was linked to at submission: never one of its reviewers, scorers or publishers. */
+    subjectPersonId: uuid('subject_person_id').references(() => people.id),
+    examGroupId: uuid('exam_group_id').references((): AnyPgColumn => examGroups.id),
+    examSessionId: uuid('exam_session_id').references((): AnyPgColumn => examSessions.id),
+    /** The published exam configuration the scores were entered against (fixed at the first score). */
+    examConfigId: uuid('exam_config_id').references((): AnyPgColumn => examConfigs.id),
+    examFinalizedAt: timestamp('exam_finalized_at', { withTimezone: true }),
+    examAbsent: boolean('exam_absent').notNull().default(false),
+    version: integer('version').notNull().default(1),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('assessment_applications_one_idx').on(t.staffId, t.cycleId).where(sql`${t.state} <> 'withdrawn'`),
+    index('assessment_applications_cycle_idx').on(t.cycleId, t.state),
+    check('assessment_applications_kind_check', sql`${t.kind} in (${list(ApplicationKind.options)})`),
+    check('assessment_applications_state_check', sql`${t.state} in (${list(ApplicationState.options)})`),
+    check('assessment_applications_level_check', sql`${t.targetLevel} between 1 and 4`),
+  ],
+)
+
+/** Every step on an application, with who (name and role as they were) and why: append-only (a trigger). */
+export const assessmentDecisions = pgTable(
+  'assessment_decisions',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    applicationId: uuid('application_id')
+      .notNull()
+      .references(() => assessmentApplications.id),
+    stage: text('stage').notNull(),
+    decision: text('decision').notNull(),
+    reason: text('reason').notNull().default(''),
+    /** manual_score: { criterionId, points }; committee: the scorer's result as recorded. */
+    detail: jsonb('detail').$type<Record<string, unknown>>(),
+    actorId: uuid('actor_id').references(() => people.id),
+    actorName: text('actor_name'),
+    actorRole: text('actor_role').notNull(),
+    commandId: uuid('command_id').unique(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index('assessment_decisions_application_idx').on(t.applicationId, t.createdAt),
+    check('assessment_decisions_stage_check', sql`${t.stage} in (${list(DecisionStage.options)})`),
+    check('assessment_decisions_role_check', sql`${t.actorRole} in (${list(AssessmentActorRole.options)})`),
+  ],
+)
+
+/** An exam group of a cycle: the track group it examines and how (computer, oral, pitching; entry only, D13). */
+export const examGroups = pgTable(
+  'exam_groups',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    cycleId: uuid('cycle_id')
+      .notNull()
+      .references(() => hrCycles.id),
+    trackGroup: text('track_group').notNull(),
+    mode: text('mode').notNull(),
+    title: text('title').notNull(),
+    createdBy: uuid('created_by')
+      .notNull()
+      .references(() => people.id),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('exam_groups_cycle_idx').on(t.cycleId), check('exam_groups_mode_check', sql`${t.mode} in (${list(ExamMode.options)})`)],
+)
+
+/**
+ * A version of a group's exam rules: components (weights total 100, checked on publishing) and the pass total per
+ * target level (D10). A draft may change; a published one never does (a trigger), a change is a new version.
+ */
+export const examConfigs = pgTable(
+  'exam_configs',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    groupId: uuid('group_id')
+      .notNull()
+      .references(() => examGroups.id),
+    version: integer('version').notNull(),
+    passRules: jsonb('pass_rules').$type<Record<string, { minTotal: number; operator: '>' | '>=' }>>().notNull(),
+    reason: text('reason').notNull().default(''),
+    createdBy: uuid('created_by')
+      .notNull()
+      .references(() => people.id),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    publishedAt: timestamp('published_at', { withTimezone: true }),
+    publishedBy: uuid('published_by').references(() => people.id),
+  },
+  (t) => [
+    uniqueIndex('exam_configs_version_idx').on(t.groupId, t.version),
+    uniqueIndex('exam_configs_one_draft_idx').on(t.groupId).where(sql`${t.publishedAt} is null`),
+  ],
+)
+
+export const examComponents = pgTable(
+  'exam_components',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    configId: uuid('config_id')
+      .notNull()
+      .references(() => examConfigs.id),
+    ordinal: integer('ordinal').notNull(),
+    name: text('name').notNull(),
+    maxScore: numeric('max_score', { precision: 9, scale: 2 }).notNull(),
+    weight: numeric('weight', { precision: 6, scale: 2 }).notNull(),
+    minPercent: numeric('min_percent', { precision: 5, scale: 2 }),
+  },
+  (t) => [
+    uniqueIndex('exam_components_ordinal_idx').on(t.configId, t.ordinal),
+    check('exam_components_values_check', sql`${t.maxScore} > 0 and ${t.weight} > 0 and ${t.weight} <= 100 and (${t.minPercent} is null or ${t.minPercent} between 0 and 100)`),
+  ],
+)
+
+export const examSessions = pgTable(
+  'exam_sessions',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    groupId: uuid('group_id')
+      .notNull()
+      .references(() => examGroups.id),
+    startsAt: timestamp('starts_at', { withTimezone: true }).notNull(),
+    endsAt: timestamp('ends_at', { withTimezone: true }).notNull(),
+    place: text('place').notNull().default(''),
+    agendaId: uuid('agenda_id').references(() => agendas.id),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('exam_sessions_group_idx').on(t.groupId), check('exam_sessions_dates_check', sql`${t.endsAt} > ${t.startsAt}`)],
+)
+
+/**
+ * A component's score for an application: a draft (committee and HR admins only) until finalized; a final score never
+ * changes (a trigger). A correction after publication is a new publication, not an edit.
+ */
+export const examScores = pgTable(
+  'exam_scores',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    applicationId: uuid('application_id')
+      .notNull()
+      .references(() => assessmentApplications.id),
+    componentId: uuid('component_id')
+      .notNull()
+      .references(() => examComponents.id),
+    score: numeric('score', { precision: 9, scale: 2 }).notNull(),
+    state: text('state').notNull().default('draft'),
+    enteredBy: uuid('entered_by')
+      .notNull()
+      .references(() => people.id),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('exam_scores_unique_idx').on(t.applicationId, t.componentId),
+    check('exam_scores_state_check', sql`${t.state} in ('draft', 'final')`),
+    check('exam_scores_score_check', sql`${t.score} >= 0`),
+  ],
+)
+
+/**
+ * A publication of results, citing the committee meeting that approved them. Immutable (a trigger); a correction is
+ * a new publication with a reason that names the one it corrects.
+ */
+export const resultPublications = pgTable(
+  'result_publications',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    cycleId: uuid('cycle_id')
+      .notNull()
+      .references(() => hrCycles.id),
+    agendaId: uuid('agenda_id')
+      .notNull()
+      .references(() => agendas.id),
+    meetingTitle: text('meeting_title').notNull(),
+    meetingAt: timestamp('meeting_at', { withTimezone: true }).notNull(),
+    publishedBy: uuid('published_by')
+      .notNull()
+      .references(() => people.id),
+    publishedByName: text('published_by_name'),
+    reason: text('reason').notNull().default(''),
+    correctsId: uuid('corrects_id').references((): AnyPgColumn => resultPublications.id),
+    commandId: uuid('command_id').unique(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index('result_publications_cycle_idx').on(t.cycleId),
+    check('result_publications_correction_reason_check', sql`${t.correctsId} is null or length(btrim(${t.reason})) > 0`),
+  ],
+)
+
+/** One published result: immutable (a trigger). The latest for an application is the one that counts. */
+export const assessmentResults = pgTable(
+  'assessment_results',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    publicationId: uuid('publication_id')
+      .notNull()
+      .references(() => resultPublications.id),
+    applicationId: uuid('application_id')
+      .notNull()
+      .references(() => assessmentApplications.id),
+    staffId: uuid('staff_id')
+      .notNull()
+      .references(() => staffProfiles.id),
+    trackId: uuid('track_id')
+      .notNull()
+      .references(() => careerTracks.id),
+    targetLevel: integer('target_level').notNull(),
+    kind: text('kind').notNull(),
+    outcome: text('outcome').notNull(),
+    levelAwarded: integer('level_awarded'),
+    /** The weighted exam total as an exact fraction "numerator/denominator", and to two decimals (cut) for showing. */
+    examTotal: text('exam_total'),
+    examTotalShown: text('exam_total_shown'),
+    /** The scores and the document result the outcome came from (the configuration and component ids, as they were). */
+    detail: jsonb('detail').$type<Record<string, unknown>>().notNull(),
+    certificationId: uuid('certification_id').references(() => certifications.id),
+    supersedesId: uuid('supersedes_id').references((): AnyPgColumn => assessmentResults.id),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index('assessment_results_application_idx').on(t.applicationId, t.createdAt),
+    index('assessment_results_staff_idx').on(t.staffId),
+    uniqueIndex('assessment_results_publication_application_idx').on(t.publicationId, t.applicationId),
+    check('assessment_results_outcome_check', sql`${t.outcome} in (${list(ResultOutcome.options)})`),
+    check('assessment_results_level_check', sql`${t.levelAwarded} is null or ${t.levelAwarded} between 1 and 4`),
+  ],
+)
+
+/** A certification a correction took back (append-only): it no longer counts. */
+export const certificationRevocations = pgTable('certification_revocations', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  certificationId: uuid('certification_id')
+    .notNull()
+    .unique()
+    .references(() => certifications.id),
+  publicationId: uuid('publication_id')
+    .notNull()
+    .references(() => resultPublications.id),
+  reason: text('reason').notNull(),
+  revokedBy: uuid('revoked_by')
+    .notNull()
+    .references(() => people.id),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+})
+
+/** A cycle's rollover into the next (once per cycle): what happened to each person, as it was. Immutable. */
+export const hrRollovers = pgTable('hr_rollovers', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  fromCycleId: uuid('from_cycle_id')
+    .notNull()
+    .unique()
+    .references(() => hrCycles.id),
+  toCycleId: uuid('to_cycle_id')
+    .notNull()
+    .references(() => hrCycles.id),
+  effectiveFrom: date('effective_from', { mode: 'string' }).notNull(),
+  rows: jsonb('rows').$type<Record<string, unknown>[]>().notNull(),
+  reason: text('reason').notNull(),
+  runBy: uuid('run_by')
+    .notNull()
+    .references(() => people.id),
+  runByName: text('run_by_name'),
+  commandId: uuid('command_id').unique(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+})
+
+/** Someone the rollover says must sit in a cycle (the policy's mandatory sitting rule). Append-only. */
+export const mandatorySittings = pgTable(
+  'mandatory_sittings',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    cycleId: uuid('cycle_id')
+      .notNull()
+      .references(() => hrCycles.id),
+    staffId: uuid('staff_id')
+      .notNull()
+      .references(() => staffProfiles.id),
+    trackId: uuid('track_id').references(() => careerTracks.id),
+    level: integer('level'),
+    rolloverId: uuid('rollover_id')
+      .notNull()
+      .references(() => hrRollovers.id),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex('mandatory_sittings_unique_idx').on(t.cycleId, t.staffId)],
+)

@@ -24,7 +24,7 @@ import { alias } from 'drizzle-orm/pg-core'
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { forbidden, HttpError, invalidState, notFound, requireAdmin, requireStaff } from '../auth/plugin.js'
-import { departmentSettings, hrAudit, hrGrants, orgUnits, people, reportingLines, staffProfiles } from '../db/schema.js'
+import { careerTracks, departmentSettings, hrAudit, hrGrants, orgUnits, people, reportingLines, staffProfiles } from '../db/schema.js'
 import { notify } from '../notifications/service.js'
 import { toCsv } from '../timesheet/export.js'
 import { exportCsv, importCsv } from '../staff/csv.js'
@@ -125,6 +125,7 @@ export function staffRoutes(app: FastifyInstance): void {
       grants: [...a.grants],
       isSupervisor: team.length > 0,
       hrAdmins: a.profile ? [] : await hrAdminNames(db()),
+      committeeGroups: [...a.committeeGroups].sort(),
     })
   })
 
@@ -472,12 +473,18 @@ export function staffRoutes(app: FastifyInstance): void {
       const [p] = await tx.select().from(people).where(eq(people.id, input.personId))
       if (!p) throw notFound()
       if (!(p.isAdmin || (p.staffOverride ?? p.lastSeenStaff))) throw new HttpError(422, { error: 'not_staff' })
-      const [cur] = await tx.select().from(hrGrants).where(and(eq(hrGrants.personId, input.personId), eq(hrGrants.grant, input.grant), isNull(hrGrants.revokedAt)))
+      // A committee grant is scoped to a career-track group (phase 5): one that exists.
+      if (input.scope) {
+        const [g] = await tx.select({ id: careerTracks.id }).from(careerTracks).where(eq(careerTracks.groupCode, input.scope)).limit(1)
+        if (!g) throw invalidState('unknown_track_group')
+      }
+      const sameScope = input.scope ? eq(hrGrants.scope, input.scope) : isNull(hrGrants.scope)
+      const [cur] = await tx.select().from(hrGrants).where(and(eq(hrGrants.personId, input.personId), eq(hrGrants.grant, input.grant), sameScope, isNull(hrGrants.revokedAt)))
       if (cur) return cur
-      const [r] = await tx.insert(hrGrants).values({ personId: input.personId, grant: input.grant, grantedBy: me.id }).returning()
-      await audit(tx, { actorId: me.id, action: 'grant', objectKind: 'grant', objectId: r!.id, subjectPersonId: p.id, subjectName: p.displayName, reason: input.reason, after: { grant: input.grant, ...(as === 'bootstrap' && { bootstrap: true }) } })
+      const [r] = await tx.insert(hrGrants).values({ personId: input.personId, grant: input.grant, scope: input.scope, grantedBy: me.id }).returning()
+      await audit(tx, { actorId: me.id, action: 'grant', objectKind: 'grant', objectId: r!.id, subjectPersonId: p.id, subjectName: p.displayName, reason: input.reason, after: { grant: input.grant, ...(input.scope && { scope: input.scope }), ...(as === 'bootstrap' && { bootstrap: true }) } })
       await notifyHrAdmins(ctx, {
-        title: `ให้สิทธิ์ ${GRANT_LABEL[input.grant]} แก่ ${p.displayName}`,
+        title: `ให้สิทธิ์ ${GRANT_LABEL[input.grant]}${input.scope ? ` (กลุ่ม ${input.scope})` : ''} แก่ ${p.displayName}`,
         body: `โดย ${me.displayName}${as === 'bootstrap' ? ' (ผู้ดูแลระบบ ตั้งผู้ดูแลข้อมูลบุคลากรคนแรก)' : ''}${input.reason ? ` เหตุผล: ${input.reason}` : ''}`,
         link: '/admin/people?tab=grants',
         dedupeKey: `hr-grant:${r!.id}`,

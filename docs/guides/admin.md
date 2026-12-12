@@ -1243,6 +1243,80 @@ years have passed after the fiscal year they left. The links, the coverage count
 It only trusts a leaving date recorded in the directory at least 30 days earlier, and notifies the directory
 admins with the list at least 14 days before removing anything: correct a wrong leaving date before then.
 
+## Assessment, exams and results (1.77)
+
+Phase 5, the last, of the [proposal](../design/staff-management-proposal.md): submission, the supervisor and
+committee reviews, the rule-based scorer and manual scores, exam groups and scores, publication, corrections,
+rollover, the compensation eligibility list and the skill dashboard. Nobody takes an exam in Yoda and no AI scores
+anyone (D12, D13): the committee enters the scores of exams held as usual.
+
+**Who does what**
+
+| | Staff | Supervisor today | Committee (per track group) | Directory reader | Directory admin |
+|---|---|---|---|---|---|
+| Submit, withdraw own application | until the last day | | | | |
+| Approve or return the team's applications | | ✓ | | | |
+| Read applications, evidence, scorer | own | team | own groups (recorded) | all (recorded) | all (recorded) |
+| Manual scores, document pass or fail | | | own groups | | |
+| Exam groups, rules, sessions, candidates | | | read own groups | | ✓ |
+| Exam scores (drafts, finalize) | | | own groups | | |
+| Publish results, corrections, rollover | | | | | ✓ |
+| Eligibility list (recorded as an export) | | | | ✓ | ✓ |
+| Skill dashboard | | team | own groups | all | all |
+
+**What each sees when.** The committee reads an application only once the supervisor approved it. The person and
+their supervisor see the committee's steps as *In review* until the result is published, and the exam once a session
+is set. Values with more than two decimals (scores, weights, maximums, pass totals, thresholds) are refused, never
+rounded; a component's maximum is at least 0.01.
+
+**Dual roles.** Nobody reviews, scores, examines, publishes, rolls over or corrects their own application, or one
+about themselves (the server answers `own_application`). A committee member who applies in their own group is a
+candidate there, not a member. The publisher becomes the certifications' `created_by`, so the four-eyes rule of
+1.75 applies: another directory admin verifies them. A committee member who is also the person's supervisor of record
+may act; their committee reads are recorded and their committee steps are marked *Also the supervisor*.
+
+**Committee grants.** On **People → HR grants**, the *committee* grant takes a **track group** (the `groupCode` of
+the career tracks in the catalogue); give one grant per group. Grants without a group are refused, and the group
+must exist. Committee members do not need any other grant.
+
+**The rules are data** (D10), versioned per cycle. Enter or confirm all of these before the first cycle:
+
+- **Rubric bands**: a criterion's `rule` may hold `bands`, for example
+  `{ "bands": [ { "minEvidence": 1, "points": 2 }, { "minEvidence": 3, "points": 4 } ] }`: the highest band whose
+  `minEvidence` the distinct evidence reaches. Without bands a criterion scores `points` (1 to 100, default 1) once
+  it has `minEvidence` pieces. `manualReview` criteria are scored by the committee (0 to 100 points, with a reason).
+- **Thresholds**: a competency passes when points over maximum points, as an exact fraction, is `>` or `>=` the
+  rubric's `minPercent` for the level. Every criterion of the level is in the denominator, one document counts once
+  per criterion, and nothing is rounded across the threshold.
+- **Exam rules** per exam group (on **การสอบ**): components with a maximum, a weight (weights total exactly 100) and
+  an optional minimum percentage, and a pass total (`>` or `>=`) for each target level. Prepare a draft, then
+  **Publish**: a published version never changes; prepare a new version to change it (candidates already finalized
+  keep theirs).
+- **Certification policy**: `validityYears` per level, `failStepDown` (a fail steps a held level of 2 or more down
+  one at rollover; level 1 is kept), `mandatorySitting` (people carried forward must sit the next cycle) and
+  `evidenceMaxAgeMonths`.
+- **Timeline phases**: *submission* (its last day is when open portfolios are submitted for the person),
+  *supervisor_review* (how long a returned portfolio stays open; else 14 days) and *certification_effective* (when
+  published certifications take effect; else 1 October, the start of the certification fiscal year).
+
+**Flow.** Submitted → approved by the supervisor (or returned) → documents passed or not by the committee → exam
+(assign every passed application to an exam group and session; the committee enters drafts and finalizes) →
+**ผลการประเมิน**: publish the ready results citing the committee meeting that approved them (it must have started,
+not be cancelled, be held no earlier than the latest submission it approves, and not be cited by another cycle). Results never change: **Correct** makes a new publication with a reason, and the outcome is
+worked out again from the published rules; its meeting is held no earlier than the one it corrects, and a correction
+that changes an outcome or level notifies every other directory admin. Absent and document-failed count as fails.
+
+**Rollover**, on **ผลการประเมิน**, once every application of the cycle is published: preview it, choose the next
+cycle and run it with a reason. A pass is certified; a level held without a new result is carried forward (and on
+the mandatory list when the policy says so); a fail keeps the level, or steps it down one when `failStepDown` is
+on, as a `step_down` certification another directory admin verifies. It runs once per cycle, and not by someone it
+changes.
+
+**Reports.** The **eligibility list** is who passed or maintained a level in the cycle's current results, with the
+level, why, and whether the certification is verified yet: no amounts (D14). Each opening or CSV export is recorded in every listed person's access history.
+The **skill dashboard** counts people at or above their track's expected level; cells under five are hidden from
+everyone but directory admins.
+
 ## The built-in Keycloak
 
 On an install made with `install.sh --with-keycloak`, people sign in to Yoda's own Keycloak at
