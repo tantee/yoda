@@ -343,6 +343,8 @@ export function renderCode(code: RunCode): string {
       next
         ? `This run works ${oneLine(next.path)}. If, after reading the code, it truly needs no change, change nothing and put one line in your summary: "YODA-NO-CHANGE: <why>" (shown to the team).`
         : 'Every repository already has its merge request or needs no change.',
+      // 1.80.0: a later round (sent back, a failed check) visits each repository again, in the same order.
+      'In a later round (the item came back with feedback), a repository that already has its merge request is worked again in its turn: push what the feedback needs to the same branch; if the feedback does not concern it, change nothing and say so in your summary.',
     )
   }
   if (code.upstream?.length) {

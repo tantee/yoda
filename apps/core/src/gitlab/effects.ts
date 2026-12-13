@@ -9,7 +9,7 @@ import { endRun } from '../runners/records.js'
 import { recordEvent, runWork, type WorkCtx, type WorkDeps } from '../work/context.js'
 import { acceptTaskAsSystem, definitionOf, lockItem, testsFailingEvent, type WorkItemRow } from '../work/engine.js'
 import { implementTask } from './webhook.js'
-import { pendingRepos } from '../work/repo-plan.js'
+import { nextRepos } from '../work/repo-plan.js'
 
 /**
  * Job `gitlab-mr-effect` `{ id: mergeRequestRowId }`: what an MR's state means for the work item it is linked
@@ -89,7 +89,8 @@ async function mrEffect(ctx: WorkCtx, mergeRequestId: string): Promise<void> {
     // 1.67.0: across repositories, the code task is done only once every repository the work needs has its merge
     // request (repo-plan.ts): until then a runner's next run works the next one.
     const accepts =
-      !(await pendingRepos(tx, item.id)).length &&
+      // 1.80.0: nor while a later round still has repositories to visit (roundRepos).
+      !(await nextRepos(tx, item, impl.id)).length &&
       (mr.state === 'merged'
         ? await mergedAfter(tx, item.id, mr.id, impl.id)
         : !mr.draft && !(await acceptedImplementBefore(tx, item.id, mr.id, impl.id)) && !(await testsFailingEvent(tx, impl.id)))

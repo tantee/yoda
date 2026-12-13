@@ -152,6 +152,61 @@ export async function pendingRepos(db: Conn, workItemId: string): Promise<RepoLi
 }
 
 /**
+ * 1.80.0: a later round of the code work (a new code task after a send-back or a failed check) on an item across
+ * repositories. Every planned repository already has its merge request, so `pendingRepos` is empty and a run used to
+ * work the first one only. The round's repositories: the planned ones with an open merge request that existed before
+ * the task began and that no run of this task has worked yet, in the plan's order. Each run of the round works the
+ * next one (pushing to its merge request's branch, or changing nothing when the round's feedback does not concern it);
+ * the next waits until the earlier ones are ready (`upstreamWait`). Not for phases (each phase is its own task).
+ */
+export async function roundRepos(db: Conn, item: Pick<WorkItemRow, 'id' | 'parentId'>, taskId: string | null | undefined): Promise<RepoLinkRow[]> {
+  if (!taskId || item.parentId) return []
+  const links = await itemRepoLinks(db, item.id)
+  if (!acrossRepos(links)) return []
+  const [task] = await db.select({ createdAt: tasks.createdAt }).from(tasks).where(eq(tasks.id, taskId))
+  if (!task) return []
+  const open = await db
+    .select({ repoId: mergeRequests.repoId, createdAt: mergeRequests.createdAt })
+    .from(mergeRequests)
+    .where(and(eq(mergeRequests.workItemId, item.id), eq(mergeRequests.state, 'opened')))
+  const earlier = new Set(open.filter((m) => m.createdAt < task.createdAt).map((m) => m.repoId))
+  if (!earlier.size) return []
+  // An attempt opened only for repositories added to the plan later works those, not the others again.
+  const [reopened] = await db
+    .select({ id: events.id })
+    .from(events)
+    .where(and(eq(events.taskId, taskId), eq(events.type, 'work_item.code_reopened_for_repos')))
+    .limit(1)
+  if (reopened) return []
+  const worked = await workedInTask(db, taskId)
+  return plannedRepos(links).filter((l) => earlier.has(l.repoId) && !worked.has(l.repoId) && !worked.has(l.path))
+}
+
+/** The repositories (ids, and paths for events before 1.80.0) a task's runs worked and were held for the next. */
+async function workedInTask(db: Conn, taskId: string): Promise<Set<string>> {
+  const rows = await db
+    .select({ payload: events.payload })
+    .from(events)
+    .where(and(eq(events.taskId, taskId), eq(events.type, 'code.repos_pending')))
+  const out = new Set<string>()
+  for (const r of rows) {
+    const p = (r.payload ?? {}) as { workedRepoId?: unknown; worked?: unknown }
+    if (typeof p.workedRepoId === 'string') out.add(p.workedRepoId)
+    else if (typeof p.worked === 'string') out.add(p.worked)
+  }
+  return out
+}
+
+/** What the next run of the code task works: the repositories without a merge request, then the round's, in plan order. */
+export async function nextRepos(db: Conn, item: Pick<WorkItemRow, 'id' | 'parentId'>, taskId: string | null | undefined): Promise<RepoLinkRow[]> {
+  const pending = await pendingRepos(db, item.id)
+  const round = await roundRepos(db, item, taskId)
+  if (!round.length) return pending
+  const ids = new Set([...pending, ...round].map((r) => r.repoId))
+  return plannedRepos(await itemRepoLinks(db, item.id)).filter((l) => ids.has(l.repoId))
+}
+
+/**
  * The repositories a person's code submit waits for: the planned ones without a merge request, when two or more are
  * planned. With one (or none) planned, a person submits by hand as before (a person may work outside merge requests).
  */
@@ -715,11 +770,19 @@ export async function holdForRepos(
   const links = await itemRepoLinks(tx, item.id)
   if (!(await checksRepos(tx, item, links))) return 'go'
   let pending = await pendingRepos(tx, item.id)
-  if (!pending.length) return 'go'
+  // 1.80.0: a later round visits the repositories that already have their merge request too, one run each.
+  const round = await roundRepos(tx, item, task.id)
+  if (!pending.length && !round.length) return 'go'
+  const upNext = [...pending, ...round]
   // The repository the run worked: as the runner reports it, else the first waiting one (what runCode gave it).
-  const worked = (input.repoId && links.find((l) => l.repoId === input.repoId)) || pending.find((p) => p.defaultBranch) || pending[0]!
+  const worked = (input.repoId && links.find((l) => l.repoId === input.repoId)) || upNext.find((p) => p.defaultBranch) || upNext[0]!
   const base = { projectId: task.projectId, workItemId: task.workItemId, taskId: task.id }
-  if (pending.some((p) => p.repoId === worked.repoId)) {
+  const rest = () => round.filter((r) => r.repoId !== worked.repoId && !pending.some((p) => p.repoId === r.repoId))
+  if (round.some((r) => r.repoId === worked.repoId) && !pending.some((p) => p.repoId === worked.repoId)) {
+    // The round's run on a repository with its merge request: pushed to it, or changed nothing (its feedback was not
+    // about this one). Either way it is done for this round.
+    if (!pending.length && !rest().length) return 'go'
+  } else if (pending.some((p) => p.repoId === worked.repoId)) {
     const reason = noChangeReasonOf(input.text)
     if (!reason) {
       await tx.update(tasks).set({ state: 'open', updatedAt: sql`now()` }).where(eq(tasks.id, task.id))
@@ -736,7 +799,7 @@ export async function holdForRepos(
     // A phase's repository: the work item's plan learns it too.
     if (item.parentId) await noChangeToParent(ctx, item, worked.repoId, { scope: 'no_change', reason, by: null, via: 'phase', runId: run.id })
     pending = await pendingRepos(tx, item.id)
-    if (!pending.length) return 'go'
+    if (!pending.length && !rest().length) return 'go'
   } else if (input.repoId && (await fixFocusOf(tx, task.id))?.repoId === input.repoId) {
     // 1.79.0: the run fixed an earlier repository's merge request (its pipeline failed): the fix is pushed to that
     // merge request's branch; the task stays held for the repositories still waiting (below).
@@ -769,7 +832,7 @@ export async function holdForRepos(
     ...base,
     type: 'code.repos_pending',
     actorKind: 'system',
-    payload: { runId: run.id, worked: worked.path, pending: pending.map((p) => p.path), text: input.text.slice(0, 4000) },
+    payload: { runId: run.id, worked: worked.path, workedRepoId: worked.repoId, pending: [...pending, ...rest()].map((p) => p.path), text: input.text.slice(0, 4000) },
   })
   // 1.79.0: the next repository starts only once the ones it waits for are ready. Their health (conflicts) is read
   // again now, and the wait is recorded so the task page says why nothing runs (docs/design/repo-order-and-mr-watch.md).
@@ -778,7 +841,7 @@ export async function holdForRepos(
     .from(mergeRequests)
     .where(and(eq(mergeRequests.workItemId, item.id), eq(mergeRequests.state, 'opened')))
   for (const m of open) if (!ctx.jobs.some((j) => j.name === 'code-mr-health' && j.id === m.id)) ctx.jobs.push({ name: 'code-mr-health', id: m.id })
-  const wait = await upstreamWait(tx, item, new Date())
+  const wait = await upstreamWait(tx, item, new Date(), { codeTaskId: task.id })
   if (wait) await noteUpstreamWait(ctx, item, wait)
   return 'held'
 }
