@@ -201,6 +201,29 @@ describe('RunChip', () => {
   })
 })
 
+describe('RunChip give-back (1.81.0)', () => {
+  const g = { category: 'upstream_http_5xx' as const, message: "git fetch origin: unable to access 'https://[host]/a.git/': The requested URL returned error: 500", at: new Date().toISOString(), since: new Date().toISOString(), host: 'GitLab' as const }
+  const released = { state: 'released' as const, runnerName: 'MacBook Claude', heartbeatAt: new Date().toISOString(), branch: null }
+  it('says why the runner gave it back, in Thai, and when it is retried', async () => {
+    const html = await render(RunChip, { run: { ...released, giveBack: { ...g, count: 1, retryAt: new Date(Date.now() + 110_000).toISOString(), transient: true } } })
+    expect(html).toContain('runners.run.chip(state=runners.state.released,name=MacBook Claude)')
+    expect(html).toContain('data-testid="run-give-back"')
+    expect(html).toContain('GitLab ตอบ 500 ตอน git fetch')
+    expect(html).toContain('runners.run.giveBackRetry(n=2)')
+    expect(html).not.toContain('runners.run.giveBackTimes')
+  })
+  it('repeats show a count; a cause that needs a person says so instead of a retry', async () => {
+    const html = await render(RunChip, { run: { ...released, giveBack: { ...g, category: 'git_auth' as const, message: 'Authentication failed', count: 3, retryAt: null, transient: false } } })
+    expect(html).toContain('GitLab ไม่ยอมรับสิทธิ์ของรันเนอร์')
+    expect(html).toContain('runners.run.giveBackTimes(n=3)')
+    expect(html).toContain('runners.run.giveBackAttention')
+    expect(html).not.toContain('runners.run.giveBackRetry')
+  })
+  it('a run with no give-back shows none', async () => {
+    expect(await render(RunChip, { run: released })).not.toContain('run-give-back')
+  })
+})
+
 describe('RunChip held for its silent runner', () => {
   const now = Date.now()
   const iso = (ms: number) => new Date(now + ms).toISOString()

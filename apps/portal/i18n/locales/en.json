@@ -1904,6 +1904,10 @@
     "copied": "Copied",
     "done": "Done",
     "run": {
+      "giveBackRetry": "retry in {n} min",
+      "giveBackRetryNow": "waiting for a runner to take it again",
+      "giveBackTimes": "{n} times",
+      "giveBackAttention": "needs someone to fix the runner",
       "chip": "{state} · {name}",
       "held": "Waiting for runner · {name}",
       "heldSince": "Silent since {since} · waiting until {until}",

@@ -1,5 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { RunnerConfig } from '../src/config.js'
@@ -449,6 +451,29 @@ describe('workTask', () => {
     expect(release.failed).toBe(false)
     expect(String(release.reason)).toMatch(/^runner_environment: .*group\/demo/)
     expect(ran).toBe(false)
+  })
+
+  it('1.81.0: the code host answering 500 on git fetch: released without a strike, with its cause, redacted; core\'s retryAt is returned', async () => {
+    const server = createServer((_req, res) => ((res.statusCode = 500), res.end('boom')))
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()))
+    const port = (server.address() as AddressInfo).port
+    git(clone, 'remote', 'set-url', 'origin', `http://oauth2:glpat-supersecret123456@127.0.0.1:${port}/group/demo.git`)
+    fake.override.release_task = (args) => {
+      fake.handle('release_task', args)
+      return { body: { released: true, retryAt: '2026-11-25T03:01:00.000Z' } }
+    }
+    try {
+      const res = await workTask({ cfg: cfg(), core, executor: fakeExecutor(commitFile) }, { taskId: TASK_ID })
+      expect(res).toMatchObject({ status: 'environment', retryAt: '2026-11-25T03:01:00.000Z' })
+      const args = fake.named('release_task')[0]!.args as { failed: boolean; cause: { category: string; message: string; at: string } }
+      expect(args.failed).toBe(false)
+      expect(args.cause.category).toBe('upstream_http_5xx')
+      expect(args.cause.message).toContain('500')
+      expect(args.cause.message).not.toMatch(/glpat|supersecret|127\.0\.0\.1/)
+      expect(Number.isNaN(Date.parse(args.cause.at))).toBe(false)
+    } finally {
+      server.close()
+    }
   })
 
   it('releases without a strike when the clone path is gone or origin/main is missing', async () => {

@@ -156,7 +156,7 @@ const Outputs = {
   report_tool_decisions: z.object({ recorded: z.number().int() }),
   submit_result: z.object({ outcome: z.enum(['accepted', 'needs_person', 'already_done', 'task_unavailable', 'repos_pending']) }),
   ask_human: z.object({ discussionId: z.string() }),
-  release_task: z.object({ released: z.literal(true) }),
+  release_task: z.object({ released: z.literal(true), retryAt: z.string().optional() }),
   attach_artifact: z.object({ attachmentId: z.string() }),
   read_attachment: z.object({
     fileName: z.string(),

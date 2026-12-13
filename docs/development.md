@@ -411,6 +411,14 @@ call, or a person on the task page. The agent waits up to `"approvalWaitMinutes"
 time limit). Every answer is bound to the exact command, folder and run, and every decision is on the task's
 timeline. See [runner supervised approvals](design/runner-supervised-approvals.md).
 
+**The token saver (1.81).** `"tokenSaver": "auto"` (the default) gives a supervised Claude Code run a trusted rtk, if
+one is installed: found at start outside the work root and temp folder, owned by root or the runner's user, not
+world-writable, pinned by its real path. Yoda's own `PreToolUse` hook asks the supervisor to rewrite an allowed
+`git status` into `<pinned rtk> git status`. The supervisor and core judge the command underneath, and git through rtk
+keeps the run's git guard. `"rtk"` warns in `doctor` when none is found; `"off"` turns it off. The run's savings are
+added to its `code.tool_decisions` timeline entry. Design: part F of
+[runner supervised approvals](design/runner-supervised-approvals.md).
+
 **What the agent may do (Claude Code).** Runs are headless with `--permission-mode` from the config
 (default `acceptEdits`; avoid `bypassPermissions` outside a sandbox) and tool lists from
 `allowedTools` / `disallowedTools`. The defaults allow the `yoda` MCP tools and `git add` / `commit` /

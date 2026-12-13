@@ -4,6 +4,48 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.81.0 — 2026-12-13
+
+**A token saver for runner agents, and why a runner gave a round back.** One migration (`0095_run_give_back`: a
+`give_back` column on `agent_runs`). Upgrade core, the portal and runners. A runner older than 1.81 keeps working: it
+uses no token saver, and core reads the cause of its give-back from its `runner_environment: …` reason. Design:
+[runner supervised approvals](docs/design/runner-supervised-approvals.md), parts F and G.
+
+- **rtk in runner agents, managed by Yoda.** Runner config `tokenSaver`: `"auto"` (default: use rtk when a trusted
+  one is installed), `"rtk"` (the same, and `yoda-runner doctor` warns when there is none) or `"off"`. It applies to
+  supervised Claude Code runs only.
+  - **Found once, pinned by path.** At start the runner looks for `rtk` on its own PATH and in the usual install
+    folders, never in the agent's PATH or a worktree. It takes the real path and checks the file: a regular
+    executable owned by root or the runner's user, not world-writable, every folder above it the same, and outside
+    the work root and the temp folder. It must answer `--version` as rtk and list `proxy` and `gain`. The file is
+    checked again before each run. The runner status says `tokenSaver: rtk 0.37.1` or `off` and why.
+  - **Rewritten by Yoda's own hook, not the host's.** The per-run settings add one `PreToolUse` hook for `Bash`. The
+    hook asks the run's supervisor, which rewrites a command (`git status` → `<pinned rtk> git status`) only when its
+    own policy allows the command as written. The owner's hooks stay off. Claude Code allows read-only commands such
+    as `git status` without a permission prompt, so a rewrite at the prompt would never see them.
+  - **The command underneath is judged.** The supervisor and core unwrap `rtk <cmd>` and `rtk proxy <cmd>` only for
+    the pinned path, or the bare name `rtk` when the run has a pinned saver (a private folder first on the agent's
+    PATH makes the bare name that binary). Any other rtk is judged by its path, and core sends an unpinned rtk or
+    rtk's own commands to a person. Approvals stay bound to the command the agent wrote. git through rtk is
+    hardened like any other git in the run (a test runs the real rtk against a planted textconv).
+  - **Savings on the timeline.** The run's `code.tool_decisions` entry says how many commands went through rtk and
+    the tokens it saved, read from a per-run rtk database. Telemetry is off, and the agent's `RTK_*` variables are
+    dropped.
+  - A small registry of wrappers (`packages/shared/src/token-savers.ts`) holds rtk only.
+- **Why a runner gave a round back.** On a T-HIS round, GitLab answered 500 to `git fetch`, and the task page only
+  said "คืนงานแล้ว · MacBook Claude" and "รอรันเนอร์ว่าง".
+  - The runner now sends a cause with a give-back it could not work: `git_fetch`, `git_auth`,
+    `upstream_http_5xx`, `disk`, `agent_missing` or `other`, a one-line message with secrets and hosts cut out, and
+    the time. Core redacts it again and keeps it on the run. A git error of the code host is no longer a strike.
+  - The task page says it next to "คืนงานแล้ว": "GitLab ตอบ 500 ตอน git fetch · ลองใหม่ใน 2 นาที" (the message in
+    a tooltip). The timeline has one entry per cause in a row, with a count, not one per attempt.
+  - Core retries after 1, 2, 5, 10, then every 15 minutes. No runner may claim the task before then
+    (`retry_later`), and the runner that gave it back waits for the same time.
+  - A cause no retry fixes (the runner's access, its disk, a missing agent) tells the PMs and the one waiting for
+    the round (the assignee, or the work item's owner for an AI task), once. After 30 minutes blocked on one cause
+    they hear "รอบพัฒนาไม่เริ่ม เพราะ GitLab ใช้ไม่ได้", once. Both notices are marked read when a run of the task
+    starts its agent.
+
 ## 1.80.0 — 2026-12-13
 
 **Runner coding rounds that work: isolated agents, supervised approvals, per-stack checks, every repository in a

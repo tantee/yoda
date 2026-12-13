@@ -131,6 +131,36 @@ describe('startLoop', () => {
     expect(fake.named('release_task').map((c) => c.args.failed)).toEqual([false, false])
   })
 
+  it('1.81.0: a give-back core retries at retryAt is tried again then, not after 10 minutes', async () => {
+    fake.tasks = [availableTask(taskId(1))]
+    let clock = Date.parse('2026-11-25T03:00:00.000Z')
+    fake.override.release_task = (args) => {
+      fake.handle('release_task', args)
+      return { body: { released: true, retryAt: new Date(clock + 60_000).toISOString() } }
+    }
+    const stop = new AbortController()
+    let polls = 0
+    const noClone = RunnerConfig.parse({ coreUrl: 'https://core.example.invalid', token: TOKEN, executor: 'fake', workRoot: join(tmp.dir, 'work') })
+    await startLoop(
+      {
+        ...deps(1),
+        cfg: noClone,
+        now: () => clock,
+        signal: stop.signal,
+        sleep: async () => {
+          for (let i = 0; i < 500 && [...fake.runs.values()].some((r) => r.state === 'running'); i++) await new Promise((r) => setTimeout(r, 10))
+          polls++
+          if (polls === 1) clock += 30_000
+          if (polls === 2) clock += 31_000
+          if (polls === 3) stop.abort()
+        },
+      },
+      {},
+    )
+    // Poll 2 (30 s later) skips it; poll 3 (past retryAt, 1 minute) claims it again.
+    expect(fake.named('claim_task')).toHaveLength(2)
+  })
+
   it('exits with code 3 when the executor cannot be started, without claiming more', async () => {
     const stop = new AbortController()
     const code = await startLoop(

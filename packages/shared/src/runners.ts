@@ -3,6 +3,7 @@ import { KnowledgeDueReason, KnowledgeSources, KnowledgeType } from './knowledge
 import { AgentResult, ArtifactFormat, RunnerToolTag } from './agent-tasks.js'
 import { RunTests } from './run-tests.js'
 import { RunSessionReport } from './work-sessions.js'
+import { GiveBackCause, GiveBackView } from './give-back.js'
 
 const uuid = z.string().uuid()
 
@@ -228,6 +229,8 @@ export const TaskRunSummary = z.object({
    * is the agent task's (`/agent-tasks/:id/runs`).
    */
   agentTaskId: uuid.optional(),
+  /** 1.81.0: the run was given back with a cause (give-back.ts): what, how many times in a row, when it is retried. */
+  giveBack: GiveBackView.optional(),
 })
 export type TaskRunSummary = z.infer<typeof TaskRunSummary>
 
@@ -269,6 +272,8 @@ export const ClaimRefusal = z.enum([
    * 1.30+): it is left for a runner that does, unless a person chose to run it text only.
    */
   'runner_no_files',
+  /** 1.81.0: the task's last run was given back for a cause; it is retried after a backoff (give-back.ts). */
+  'retry_later',
 ])
 export type ClaimRefusal = z.infer<typeof ClaimRefusal>
 
@@ -565,6 +570,8 @@ export type AskHumanInput = z.infer<typeof AskHumanInput>
 export const ReleaseInput = RunRef.extend({
   reason: z.string().min(1).max(500),
   failed: z.boolean(),
+  /** 1.81.0: why this runner could not work the run (give-back.ts): shown on the task, retried with backoff. */
+  cause: GiveBackCause.optional(),
 })
 export type ReleaseInput = z.infer<typeof ReleaseInput>
 

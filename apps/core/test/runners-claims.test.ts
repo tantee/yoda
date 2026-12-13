@@ -2,8 +2,9 @@ import type { LiveEvent, Me, WorkingHours } from '@yoda/shared'
 import { and, eq } from 'drizzle-orm'
 import { beforeEach, describe, expect, it } from 'vitest'
 import type { AppDeps } from '../src/app.js'
-import { agentRuns, aiCalls, discussions, events, people, projectMembers, projects, runners, runnerSettings, tasks, workItems } from '../src/db/schema.js'
+import { agentRuns, aiCalls, discussions, events, notifications, people, projectMembers, projects, runners, runnerSettings, tasks, workItems } from '../src/db/schema.js'
 import { claimTask, expireLeases, heartbeat, listAvailableTasks, myRuns, releaseHeldRun, releaseRun, requireLiveRun, type RunnerCtx } from '../src/runners/claims.js'
+import { storeSessionSteps } from '../src/runners/session.js'
 import { postProgress, writeKnowledge, getContextPack } from '../src/runners/work.js'
 import { meFromPerson, revokeRunner } from '../src/runners/records.js'
 import { newRunnerToken } from '../src/runners/tokens.js'
@@ -596,5 +597,124 @@ describe('the hold: a silent runner\'s run waits for it (runner network resilien
     expect(text).toContain('Surveyed his-service; drafted N-01 and N-02')
     expect(text).toMatch(/- fact `[0-9a-f-]{36}` \[draft\] N-01 overview/)
     expect(text).toContain('git log')
+  })
+})
+
+describe('give-back: why a runner handed a run back, and the retry (1.81.0)', () => {
+  const at = () => clock.toISOString()
+  const http500 = () => ({ category: 'upstream_http_5xx' as const, message: "git fetch origin: fatal: unable to access 'https://oauth2:glpat-SECRET123456789@gitlab.example.org/lab/app.git/': The requested URL returned error: 500", at: at() })
+  const minutes = (n: number) => (clock = new Date(clock.getTime() + n * 60_000))
+  const giveBack = async (rc: RunnerCtx, cause: ReturnType<typeof http500> | { category: 'git_auth'; message: string; at: string }) => {
+    const { run } = await claimTask(deps, rc, implement.id)
+    return releaseRun(deps, rc, { runId: run.id, reason: `runner_environment: ${cause.message}`.slice(0, 500), failed: false, cause })
+  }
+  const timeline = async () =>
+    (await (await testDb()).select().from(events).where(and(eq(events.taskId, implement.id)))).filter((e) => e.type === 'run.released')
+  const notices = async () => (await (await testDb()).select().from(notifications)).filter((n) => n.dedupeKey?.startsWith('give-back'))
+
+  it('stores the cause redacted, backs off 1, 2, 5, 10, then 15 minutes, and refuses claims meanwhile', async () => {
+    const rc = await runner(owner)
+    const other = await runner(owner, { name: 'second' })
+    const first = await giveBack(rc, http500())
+    expect(first.retryAt).toBe(new Date(WED_10.getTime() + 60_000).toISOString())
+    const [stored] = await runsOf(implement.id)
+    expect(stored!.giveBack).toMatchObject({ category: 'upstream_http_5xx', count: 1, since: WED_10.toISOString(), host: 'GitLab' })
+    expect(stored!.giveBack!.message).not.toMatch(/glpat|SECRET|gitlab\.example\.org/)
+    expect(stored!.giveBack!.message).toContain('500')
+    // No runner takes it before the backoff passes: not listed, a claim is refused.
+    expect(await listed(other)).not.toContain(implement.id)
+    await refused(claimTask(deps, other, implement.id), 'retry_later')
+    const backoff: number[] = []
+    for (let i = 0; i < 6; i++) {
+      const { retryAt } = await giveBackAfterWait(other)
+      backoff.push(Math.round((Date.parse(retryAt!) - clock.getTime()) / 60_000))
+    }
+    expect(backoff).toEqual([2, 5, 10, 15, 15, 15])
+    async function giveBackAfterWait(rc2: RunnerCtx) {
+      const [last] = (await runsOf(implement.id)).sort((a, b) => b.startedAt.getTime() - a.startedAt.getTime())
+      clock = new Date(last!.giveBack!.retryAt!)
+      minutes(0.01)
+      return giveBack(rc2, http500())
+    }
+  })
+
+  it('one timeline entry per cause in a row, with its count; the task page shows the latest give-back', async () => {
+    const db = await testDb()
+    const rc = await runner(owner)
+    await giveBack(rc, http500())
+    minutes(1.01)
+    await giveBack(rc, http500())
+    minutes(2.01)
+    await giveBack(rc, http500())
+    const entries = await timeline()
+    expect(entries).toHaveLength(1)
+    expect((entries[0]!.payload as { giveBack: { count: number } }).giveBack).toMatchObject({ count: 3, category: 'upstream_http_5xx', since: WED_10.toISOString() })
+    const t = (await getWorkItemDetail(db, owner, itemId)).tasks.find((x) => x.id === implement.id)!
+    expect(t.run!.giveBack).toMatchObject({ category: 'upstream_http_5xx', count: 3, transient: true, host: 'GitLab' })
+    expect(Date.parse(t.run!.giveBack!.retryAt!)).toBe(clock.getTime() + 5 * 60_000)
+    // A different cause starts a new streak: a new entry, the backoff from 1 minute again.
+    minutes(5.01)
+    const auth = await giveBack(rc, { category: 'git_auth', message: 'fatal: Authentication failed', at: at() })
+    expect(Date.parse(auth.retryAt!)).toBe(clock.getTime() + 60_000)
+    expect(await timeline()).toHaveLength(2)
+  })
+
+  it('an older runner: the cause is read from its runner_environment reason', async () => {
+    const rc = await runner(owner)
+    const { run } = await claimTask(deps, rc, implement.id)
+    const out = await releaseRun(deps, rc, { runId: run.id, failed: false, reason: 'runner_environment: git fetch failed: error: RPC failed; HTTP 502 curl 22 The requested URL returned error: 502' })
+    expect(out.retryAt).toBeDefined()
+    expect((await runsOf(implement.id))[0]!.giveBack).toMatchObject({ category: 'upstream_http_5xx', count: 1 })
+    // A release with no cause (the runner stopped) keeps none and no backoff.
+    clock = new Date(out.retryAt!)
+    minutes(0.01)
+    const again = await claimTask(deps, rc, implement.id)
+    expect(await releaseRun(deps, rc, { runId: again.run.id, failed: false, reason: 'runner_stopped' })).toEqual({})
+    await claimTask(deps, rc, implement.id)
+  })
+
+  it('a cause that needs a person (auth) tells the PMs and the assignee once; a transient one tells nobody', async () => {
+    const db = await testDb()
+    const pm = await person('pm')
+    await db.insert(projectMembers).values({ projectId, personId: pm.id, roles: ['PM'] })
+    const rc = await runner(owner)
+    await giveBack(rc, http500())
+    expect(await notices()).toEqual([])
+    minutes(1.01)
+    await giveBack(rc, { category: 'git_auth', message: 'fatal: Authentication failed for https://gitlab.example.org/lab/app.git', at: at() })
+    minutes(1.01)
+    await giveBack(rc, { category: 'git_auth', message: 'fatal: Authentication failed', at: at() })
+    const sent = await notices()
+    // The PMs and the one waiting for the round (an AI task has no assignee: the work item's owner).
+    expect(sent.map((n) => n.personId).sort()).toEqual([pm.id, owner.id].sort())
+    expect(sent.every((n) => n.kind === 'action')).toBe(true)
+    expect(sent[0]!.title).toContain('GitLab ไม่ยอมรับสิทธิ์ของรันเนอร์')
+    expect(sent[0]!.body).not.toContain('gitlab.example.org')
+  })
+
+  it('blocked 30 minutes on one cause: the owner and the PMs hear it once; cleared when a run starts its agent', async () => {
+    const db = await testDb()
+    const pm = await person('pm')
+    await db.insert(projectMembers).values({ projectId, personId: pm.id, roles: ['PM'] })
+    const rc = await runner(owner)
+    const step = async () => {
+      const [last] = (await runsOf(implement.id)).sort((a, b) => b.startedAt.getTime() - a.startedAt.getTime())
+      clock = new Date(Date.parse(last!.giveBack!.retryAt!) + 1000)
+      return giveBack(rc, http500())
+    }
+    await giveBack(rc, http500())
+    while (clock.getTime() - WED_10.getTime() < 30 * 60_000) {
+      expect(await notices()).toEqual([])
+      await step()
+    }
+    await step()
+    const sent = await notices()
+    expect(sent.map((n) => n.personId).sort()).toEqual([pm.id, owner.id].sort())
+    expect(sent.every((n) => n.kind === 'work_item_stuck' && n.title.startsWith('รอบพัฒนาไม่เริ่ม เพราะ GitLab ใช้ไม่ได้'))).toBe(true)
+    // The next run starts its agent: the notices are read.
+    clock = new Date(Date.parse((await getTask(db, owner, implement.id)).run!.giveBack!.retryAt!) + 1000)
+    const { run } = await claimTask(deps, rc, implement.id)
+    await storeSessionSteps(deps, rc, run.id, { events: [{ at: at(), kind: 'text', text: 'hello' }] })
+    expect((await notices()).every((n) => n.readAt !== null)).toBe(true)
   })
 })

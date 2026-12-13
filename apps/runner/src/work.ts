@@ -1,11 +1,11 @@
 import { randomUUID } from 'node:crypto'
 import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { basename, join, relative } from 'node:path'
-import { ARTIFACT_MAX_BYTES, ARTIFACT_MAX_FILES, artifactFormatOf, artifactMaxFiles, artifactNotes, evidenceContentType, evidenceUrlProblem, redactLog, splitAgentResult, splitDigest, type AgentResult, type PackSession, type RecordConventionInput, type SessionDigest, type RunnerCapability, type RunnerPartialCode, type RunTests, type RunUsage, type StepFile, UI_MOCKUP_CAPTURE_MINUTES } from '@yoda/shared'
+import { classifyGiveBack, redactGiveBack, type GiveBackCause, ARTIFACT_MAX_BYTES, ARTIFACT_MAX_FILES, artifactFormatOf, artifactMaxFiles, artifactNotes, evidenceContentType, evidenceUrlProblem, redactLog, splitAgentResult, splitDigest, type AgentResult, type PackSession, type RecordConventionInput, type SessionDigest, type RunnerCapability, type RunnerPartialCode, type RunTests, type RunUsage, type StepFile, UI_MOCKUP_CAPTURE_MINUTES } from '@yoda/shared'
 import { withMcpConfigFile, type RunnerConfig } from './config.js'
 import { McpToolError, type CoreClient, type RunCode } from './core.js'
 import type { Executor, ExecutorInput, ExecutorResult } from './executors/index.js'
-import { changedFiles, commitLeftovers, EnvironmentError, extractAtRef, fileAtRef, defaultBranchCommit, filesAtRef, treeAtRef, filesWithMarkers, finishMerge, hasNewCommits, headCommit, prepareReadOnly, prepareWorkspace, startMerge, type MergeStart, pushBranch, refreshKeptWorkspace, RemoteMoved, releaseWorktree, resolutionDelta, reuseWorkspace, scrub, type Workspace } from './git.js'
+import { changedFiles, commitLeftovers, EnvironmentError, GitError, extractAtRef, fileAtRef, defaultBranchCommit, filesAtRef, treeAtRef, filesWithMarkers, finishMerge, hasNewCommits, headCommit, prepareReadOnly, prepareWorkspace, startMerge, type MergeStart, pushBranch, refreshKeptWorkspace, RemoteMoved, releaseWorktree, resolutionDelta, reuseWorkspace, scrub, type Workspace } from './git.js'
 import { dropKept, keepSession, markIdle, takeKept } from './kept.js'
 import { backoffMs, isTransient, retryTransient, sleepFor, type Sleep } from './net.js'
 import { loadRunState, removeRunState, saveRunState } from './runstate.js'
@@ -64,7 +64,7 @@ export type WorkResult =
    * This machine could not work the run (see `EnvironmentError`): released with `failed: false` (reason
    * `runner_environment: …`), so it is no strike. `fatal`: no run can succeed here until the runner is fixed.
    */
-  | { status: 'environment'; runId: string; error: string; fatal: boolean }
+  | { status: 'environment'; runId: string; error: string; fatal: boolean; retryAt?: string }
   /** The task was cancelled, reassigned, superseded or done meanwhile: released with `failed: false`. */
   | { status: 'unavailable'; runId: string }
   /** The runner stopped: released with `failed: false`, or `kept` for this runner to continue after a restart. */
@@ -454,12 +454,14 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
   /** Core 1.47+: the run works on a branch imported into the work item (not a `yoda/…` one). */
   let isImported = false
   /** Gives the run back. Every failure is logged here with its reason (the same text core records). */
-  const release = async (failed: boolean, reason: string) => {
+  const release = async (failed: boolean, reason: string, cause?: GiveBackCause): Promise<string | undefined> => {
     if (failed) log(`run ${runId}: failed: ${reason}`)
     try {
-      await retry(() => core.releaseTask({ runId, failed, reason }))
+      const out = await retry(() => core.releaseTask({ runId, failed, reason, ...(cause ? { cause } : {}) }))
+      return out.retryAt
     } catch (err) {
       if (!runNotActive(err)) log(`run ${runId}: release failed: ${shortError(err)}`)
+      return undefined
     }
   }
   const stopped = (): WorkResult => ({ status: 'stopped', runId })
@@ -1308,10 +1310,15 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
       return err.result
     }
     const error = shortError(err)
-    if (err instanceof EnvironmentError) {
+    // 1.81.0: a git error of the code host (its 5xx, the network, the runner's access) is this machine's, not the
+    // agent's: released without a strike, with its cause, like an `EnvironmentError`.
+    const category = err instanceof EnvironmentError || err instanceof GitError ? classifyGiveBack(error) : 'other'
+    if (err instanceof EnvironmentError || category !== 'other') {
       log(`run ${runId}: this runner cannot work it: ${error}`)
-      await release(false, `runner_environment: ${error}`.slice(0, 500))
-      return { status: 'environment', runId, error, fatal: err.fatal }
+      const cause: GiveBackCause = { category, message: redactGiveBack(error), at: new Date().toISOString() }
+      const retryAt = await release(false, `runner_environment: ${error}`.slice(0, 500), cause)
+      if (retryAt) log(`run ${runId}: core retries it after ${retryAt}`)
+      return { status: 'environment', runId, error, fatal: err instanceof EnvironmentError && err.fatal, ...(retryAt ? { retryAt } : {}) }
     }
     await release(true, error)
     return { status: 'failed', runId, error }
