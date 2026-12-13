@@ -1,4 +1,5 @@
-import { existsSync } from 'node:fs'
+import { existsSync, realpathSync } from 'node:fs'
+import { delimiter, isAbsolute, resolve, sep } from 'node:path'
 import type { RunUsage } from '@yoda/shared'
 import type { SessionListener } from '../session.js'
 
@@ -179,7 +180,32 @@ export function agentEnv(env: NodeJS.ProcessEnv, executor: 'claude' | 'codex' = 
     out.CLAUDE_CODE_SHELL = '/bin/bash'
   }
   out.CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR = '1'
+  if (out.PATH !== undefined) out.PATH = agentPath(out.PATH)
   return out
+}
+
+/**
+ * Security re-review 2, R4: the agent's PATH holds only absolute folders outside the run's folders. A relative entry
+ * (`.`, `bin`, `node_modules/.bin`), an empty one (the current folder) or one inside the worktree would let a bare
+ * name such as `cat` or `rtk` find a program the agent wrote.
+ */
+export function agentPath(path: string, folders: string[] = []): string {
+  const real = (p: string) => {
+    try {
+      return realpathSync.native(p)
+    } catch {
+      return resolve(p)
+    }
+  }
+  const roots = folders.map(real)
+  return path
+    .split(delimiter)
+    .filter((d) => d && isAbsolute(d))
+    .filter((d) => {
+      const c = real(d)
+      return !roots.some((r) => c === r || c.startsWith(r + sep))
+    })
+    .join(delimiter)
 }
 
 /** The result when the executor's command could not be started (`spawnError` from `runProcess`). */

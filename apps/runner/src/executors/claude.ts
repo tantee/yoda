@@ -6,7 +6,7 @@ import { CODE_GIT_DENIALS, deniedCalls } from '../build-tools.js'
 import { installGitGuard } from '../git-guard.js'
 import { isolatedSettingsArgs } from '../agent-settings.js'
 import { runProcess } from './process.js'
-import { agentEnv, childEnv, notStarted, readMarker, tail, type Executor, type ExecutorOptions } from './types.js'
+import { agentEnv, agentPath, childEnv, notStarted, readMarker, tail, type Executor, type ExecutorOptions } from './types.js'
 
 type ClaudeResult = ClaudeResultEvent & {
   /** The HTTP status of the API error that ended the session, when one did (Claude Code 2.1+). */
@@ -190,6 +190,8 @@ export function claudeExecutor(
       ]
       const stream = claudeStream(input.onSession)
       const env = input.agent || input.code ? agentEnv(opts.env ?? process.env) : childEnv(opts.env ?? process.env)
+      // Security re-review 2, R4: nothing on the agent's PATH inside the run's folders, nothing relative.
+      if (input.agent || input.code) env.PATH = agentPath(env.PATH ?? '', [input.dir, ...(input.extraDirs ?? []).map((d) => d.path)])
       // 1.79.0: the run's sandboxed checks (`yoda-check`) come first on the agent's PATH.
       if (input.code?.pathDirs?.length) env.PATH = [...input.code.pathDirs, env.PATH ?? ''].join(delimiter)
       // 1.80.0: an approval may wait for a person: the prompt tool's call may last as long as the run.

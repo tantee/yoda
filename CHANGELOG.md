@@ -67,15 +67,21 @@ runner older than 1.80 keeps working as before: it does not ask core for approva
   - **Re-review fixes.**
     - Only a bare `rtk` (the owner's, on the PATH) is taken as a wrapper. `./rtk` or `sub/rtk` is the worktree's
       own program and is judged by its path, in the runner and in core.
-    - The commit heredoc is read only when its end is exactly the delimiter line, as bash reads it. A line that is
-      the delimiter with spaces around it, or starts with it, sends the command to supervision. Before this, such a
-      line could hide a command from the reader.
+    - No heredoc is read as text, the commit one included, so every heredoc goes to supervision. Commits use
+      `git commit -m … -m …`. Bash versions end a heredoc differently: bash 4 and 5 differ from the reader on a
+      delimiter line with spaces, and macOS's bash 3.2 ends `$( )` at the first `)` in the body. Either could hide
+      a command. A CI step shows both payloads running in a real bash 3.2.
     - Core sends any operand naming a place by an absolute path, `~` or `..`, or inside `.git`, to a person
-      (`cp x /Users/…`, `dd of=/…`, `tee ../../x`).
+      (`cp x /Users/…`, `dd of=/…`, `tee ../../x`). This includes the value of an attached short option
+      (`cp -t/abs`, `tar -C/abs`, `unzip -d/abs`). Archive tools (`tar`, `unzip`, `cpio`, `7z`, `jar`, `rsync`,
+      decompressing to stdout) always go to a person, since an archive's entries can point anywhere.
     - `.git` is matched in any case (`.GIT`), in the file tools' rules and the supervisor.
     - When the run starts, the supervisor looks for links in the worktree that point out of the run's folders. If
       any exist, git commands that move or restore files are refused, so a read checked against a plain file
       cannot follow a link put in its place by a parallel call. `git restore --source` always goes to supervision.
+      A walk that is cut off before its end (a very large worktree) counts as if such a link were there.
+    - The agent's PATH keeps only absolute folders outside the run's folders. Relative and empty entries are
+      dropped, so a bare `cat` or `rtk` never finds a program the agent wrote.
   - **Smaller fixes.**
     - The settings `env` is an explicit allowlist of sign-in, model and proxy variables. `BASH_ENV` and
       `CLAUDE_CODE_SHELL_PREFIX` are dropped from both the settings and the agent's environment.

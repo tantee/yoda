@@ -42,13 +42,23 @@ export type SupervisorScope = {
   linksOut?: string[]
 }
 
-/** The worktree's links that point out of the run's folders (at most 50; `.git` and up to 200,000 entries walked). */
-export function findLinksOut(worktree: string, roots: string[]): string[] {
+/** The scope with its links out found; a walk that did not finish fails closed, as if a link out were there. */
+export function withLinksOut(scope: SupervisorScope, maxEntries?: number): SupervisorScope {
+  const found = findLinksOut(scope.worktree, scope.roots, maxEntries)
+  return { ...scope, linksOut: found.complete ? found.links : [...found.links, '(the worktree is too large to check every link)'] }
+}
+
+/**
+ * The worktree's links that point out of the run's folders (at most 50; `.git` skipped, up to `maxEntries` walked).
+ * Security re-review 2, R3: a walk cut off before its end could miss one, so it says so (`complete: false`), and the
+ * supervisor then acts as if there were one.
+ */
+export function findLinksOut(worktree: string, roots: string[], maxEntries = 200_000): { links: string[]; complete: boolean } {
   const rootsC = [...new Set(roots.map((r) => canon(r)))]
   const out: string[] = []
   const stack = [worktree]
   let seen = 0
-  while (stack.length && out.length < 50 && seen < 200_000) {
+  while (stack.length && out.length < 50 && seen < maxEntries) {
     const d = stack.pop()!
     let entries: Dirent[]
     try {
@@ -57,14 +67,14 @@ export function findLinksOut(worktree: string, roots: string[]): string[] {
       continue
     }
     for (const e of entries) {
-      seen++
+      if (++seen > maxEntries) break
       const p = join(d, e.name)
       if (e.isSymbolicLink()) {
         if (!inside(canon(p), rootsC)) out.push(relative(worktree, p))
       } else if (e.isDirectory() && e.name.toLowerCase() !== '.git') stack.push(p)
     }
   }
-  return out
+  return { links: out, complete: !stack.length && seen <= maxEntries }
 }
 
 type Verdict = { verdict: 'allow' | 'deny' | 'escalate'; why: string }
@@ -591,9 +601,8 @@ export async function startSupervisor(scope: SupervisorScope, escalate: Escalate
     else local.set(key, { tool, command: shown, decision, why: why.slice(0, 300), count: 1 })
   }
   if (scope.linksOut === undefined) {
-    const linksOut = findLinksOut(scope.worktree, scope.roots)
-    if (linksOut.length) log(`supervisor: the worktree has links out of the run's folders (${linksOut.slice(0, 5).join(', ')}): moving or restoring files with git is refused`)
-    scope = { ...scope, linksOut }
+    scope = withLinksOut(scope)
+    if (scope.linksOut!.length) log(`supervisor: the worktree has, or may have, links out of the run's folders (${scope.linksOut!.slice(0, 5).join(', ')}): moving or restoring files with git is refused`)
   }
   const answer = async (req: PromptRequest): Promise<PromptAnswer> => {
     const v = judgeLocally(req, scope)

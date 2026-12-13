@@ -25,43 +25,19 @@ export type ShellSegment = {
 
 export type ReadCommand =
   | { ok: true; segments: ShellSegment[]; operators: string[] }
-  /** A command line this reader does not take apart safely (substitution, subshell, a heredoc but the commit one, …). */
+  /** A command line this reader does not take apart safely (substitution, subshell, a heredoc, …). */
   | { ok: false; why: string }
 
-/**
- * `$(cat <<'EOF' … EOF)`: the heredoc Claude Code writes commit messages with. With a quoted delimiter nothing in it
- * is expanded, so it is literal text. Matched at `$(`; returns the text and how many characters it took.
- */
-function literalHeredoc(s: string, at: number): { text: string; length: number } | null {
-  const head = /^\$\([ \t]*cat[ \t]+<<(-?)[ \t]*(['"])([A-Za-z_][A-Za-z0-9_]*)\2[ \t]*\n/.exec(s.slice(at))
-  if (!head) return null
-  const [, dash, , delim] = head
-  // Security re-review N2: bash ends a heredoc only on a line that is exactly the delimiter (`<<-`: after leading
-  // tabs). A line that is the delimiter with spaces around it, or starts with it, is where a reader and bash could
-  // disagree: refused (the caller escalates).
-  let i = at + head[0].length
-  const lines: string[] = []
-  for (;;) {
-    const nl = s.indexOf('\n', i)
-    if (nl < 0) return null
-    const line = s.slice(i, nl)
-    const body = dash ? line.replace(/^\t+/, '') : line
-    i = nl + 1
-    if (body === delim) break
-    if (line.trim().startsWith(delim!)) return null
-    lines.push(body)
-  }
-  const close = /^[ \t]*\)/.exec(s.slice(i))
-  if (!close) return null
-  return { text: lines.join('\n'), length: i + close[0].length - at }
-}
+// Security re-review 2, R1: no heredoc is read as text. bash 3.2 (macOS's /bin/bash) ends `$(…)` at the first `)`
+// in a heredoc's body, so the reader and the shell could not agree on where it ends: any heredoc goes to supervision.
+// The agent commits with `git commit -m … -m …` (prompt rule C4).
 
 const OPERATORS = ['&&', '||', ';', '|', '&', '\n']
 
 /**
  * Takes a shell command line apart the way sh would for the plain cases: words, quotes ('…', "…", backslash), the
  * operators `;`, `&&`, `||`, `|`, `&` and newlines, redirections, and leading `NAME=value` words. Anything that makes
- * the shell run or read something this reader cannot see (`$(…)` and backticks but the literal commit heredoc,
+ * the shell run or read something this reader cannot see (`$(…)` and backticks,
  * `${…}`/`$VAR`, `<(…)`, subshells and groups, heredocs, globs are kept as text) is refused (`ok: false`), so the
  * caller escalates it instead of judging what it does not understand.
  */
@@ -122,12 +98,6 @@ export function readCommand(line: string): ReadCommand {
           continue
         }
         if (d === '$') {
-          const h = s[j + 1] === '(' ? literalHeredoc(s, j) : null
-          if (h) {
-            text += h.text
-            j += h.length
-            continue
-          }
           if (/[A-Za-z_{(0-9@*#?$!-]/.test(s[j + 1] ?? '')) return { ok: false, why: 'a shell expansion ($…)' }
         }
         if (d === '`') return { ok: false, why: 'a command substitution (`…`)' }
@@ -139,12 +109,6 @@ export function readCommand(line: string): ReadCommand {
       continue
     }
     if (c === '$') {
-      const h = s[i + 1] === '(' ? literalHeredoc(s, i) : null
-      if (h) {
-        word = (word ?? '') + h.text
-        i += h.length
-        continue
-      }
       // Security review B4: an unquoted $ is always an expansion of some kind (bash's $'…' ANSI-C and $"…" locale
       // quoting included), never taken as text.
       return { ok: false, why: 'a shell expansion ($…)' }

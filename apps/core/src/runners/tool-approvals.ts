@@ -153,6 +153,9 @@ export function hardRisk(tool: string, command: string): string | null {
     if (['npm', 'pnpm', 'yarn', 'mvn', 'gradle', 'mvnw', 'gradlew', 'cargo', 'go', 'poetry', 'uv'].includes(name) && PUBLISH.test(rest)) return 'publish'
     if (['npm', 'pnpm', 'yarn'].includes(name) && /\b(install|add|i|ci|update|upgrade|dlx|exec)\b/.test(rest)) return 'install'
     if (name === 'rm' && /(^|\s)-\w*r\w*/.test(rest) && /(^|\s)(\/|~|\.\.?(\/)?(\s|$)|\*)/.test(rest)) return 'machine'
+    // Security re-review 2, R2: an archive (in the worktree, so the agent's) can hold links, absolute names or ../
+    // entries: extracting or syncing one can write anywhere, whatever its operands say.
+    if (ARCHIVE.has(name) || (COMPRESS.has(name) && /(^|\s)-[A-Za-z]*[co]|(^|\s)--(stdout|to-stdout|output)/.test(rest))) return 'archive'
     if (REPO_CODE.has(name)) return 'repo code'
     // Security re-review N3: core does not know where the worktree is, so any operand naming a place by an absolute
     // path, ~ or .., or inside .git, is a person's call (cp x /Users/…/LaunchAgents, dd of=/…, tee ../../.zshenv).
@@ -161,11 +164,19 @@ export function hardRisk(tool: string, command: string): string | null {
   return null
 }
 
-/** A word that names a place outside the worktree, or git's own files: the value of `--opt=` / `key=` too. */
+const ARCHIVE = new Set(['tar', 'bsdtar', 'gtar', 'unzip', 'zip', 'cpio', 'pax', '7z', '7za', '7zr', 'jar', 'ar', 'rsync', 'unrar', 'ditto'])
+const COMPRESS = new Set(['gzip', 'gunzip', 'xz', 'unxz', 'zstd', 'unzstd', 'bzip2', 'bunzip2', 'lz4', 'brotli'])
+
+/**
+ * A word that names a place outside the worktree, or git's own files: the word itself, the value of `--opt=` /
+ * `key=`, and (security re-review 2, R2) the value of an attached short option (`cp -t/abs`, `tar -C/abs`,
+ * `unzip -d/abs`): whatever an option's value is, a path outside is a person's call.
+ */
 function outsideOperand(word: string): boolean {
-  const v = word.replace(/^(--?[A-Za-z][\w-]*=|[A-Za-z_]+=)/, '')
-  if (v === '/dev/null' || v === '-') return false
-  return /^(\/|~)|(^|\/)\.\.(\/|$)/.test(v) || /(^|\/)\.git(\/|$)/i.test(v)
+  const values = [word, word.replace(/^(--?[A-Za-z][\w-]*=|[A-Za-z_]+=)/, '')]
+  const short = /^-[A-Za-z]+([^A-Za-z].*)$/.exec(word)
+  if (short) values.push(short[1]!.replace(/^=/, ''))
+  return values.some((v) => v !== '/dev/null' && v !== '-' && (/^(\/|~)|(^|\/)\.\.(\/|$)/.test(v) || /(^|\/)\.git(\/|$)/i.test(v)))
 }
 
 /** The answer the runner reads. */

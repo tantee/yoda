@@ -51,6 +51,9 @@ jobs:
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - run: pnpm typecheck
       - run: pnpm test
+      # Security re-review 2 of PR #161, R1: bash 3.2 (macOS) runs a command hidden in a heredoc; the reader reads none.
+      - name: bash 3.2 heredoc control
+        run: sh .github/scripts/heredoc-bash32.sh
 
   # The Reporter extension end to end (plan B12): the unpacked e2e build in Playwright's Chromium, against a stub Yoda
   # (apps/extension/e2e/stub-yoda.ts). Its unit tests run in the test job with the rest.

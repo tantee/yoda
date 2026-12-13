@@ -173,7 +173,16 @@ describe('hardRisk', () => {
       expect(hardRisk('Bash', cmd), cmd).not.toBeNull()
     }
     expect(hardRisk('Bash', 'cp a.txt docs/b.txt')).toBeNull()
+    expect(hardRisk('Bash', 'cp -r a b')).toBeNull()
     expect(hardRisk('Bash', 'cp a.txt /dev/null')).toBeNull()
+  })
+  it('sends attached option paths outside, and any archive extraction, to a person (security re-review 2, R2)', () => {
+    for (const cmd of ['cp -t/abs x', 'cp -t../.. x', 'mv -t~/x y', 'install -Dt/abs x']) expect(hardRisk('Bash', cmd), cmd).not.toBeNull()
+    for (const cmd of ['cp -t/abs x', 'cp -t../.. x', 'mv -t~/x y']) expect(hardRisk('Bash', cmd), cmd).toBe('outside')
+    for (const cmd of ['tar -C/abs -xf a.tar', 'tar -xf a.tar', 'unzip a.zip -d/abs', 'unzip a.zip', 'bsdtar -xf a.tar', 'cpio -i < a.cpio', '7z x a.7z', 'jar xf a.jar', 'rsync -a x y', 'gunzip -c a.gz', 'xz -dc a.xz']) {
+      expect(hardRisk('Bash', cmd), cmd).not.toBeNull()
+    }
+    expect(hardRisk('Bash', 'gzip -k notes.txt')).toBeNull()
   })
   it('redacts secrets in every header form (security review L7)', () => {
     // The header name is built in pieces so the repository's secret scanner does not read the fake value as real.

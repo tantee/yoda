@@ -89,11 +89,17 @@ out of the run's folders (`findLinksOut`). It checks each path when the call is 
 change the path afterwards and race the check. If any such links exist, the git commands that move or restore files
 (`mv`, `restore`, `checkout`, `reset`, `stash`, …) are refused. `git restore --source` always goes to supervision,
 since another commit's tree can hold such a link. What remains: a call a person approves can still create such a
-link, and a read can still race that call.
+link, and a read can still race that call. The walk is capped; a walk cut off before its end counts as if such a
+link were there.
 
-**The heredoc.** The reader accepts the commit heredoc only when its end is exactly the delimiter line (with `<<-`,
-after leading tabs only), as bash reads it. It refuses one whose body has a line that starts with the delimiter or
-equals it apart from spaces or tabs. In such a heredoc, the reader and bash would disagree on where it ends.
+**The agent's PATH** keeps only absolute folders outside the run's folders (`agentPath`). Relative and empty
+entries are dropped, so a bare name never finds a program in the worktree.
+
+**No heredoc.** The reader reads no heredoc, the commit one included: each goes to supervision, and the agent
+commits with `git commit -m … -m …` (prompt rule C4). Bash versions do not agree on where a heredoc inside `$( )`
+ends. bash 4 and 5 end it only on an exact delimiter line. macOS's `/bin/bash` 3.2 ends the substitution at the
+first `)` in the body, so text after it runs as shell code. `.github/scripts/heredoc-bash32.sh` shows this in CI,
+in a pinned `bash:3.2` image.
 
 **The git guard pins the repository.** A code run's guard (`installGitGuard(…, { repo })`) reads the worktree's
 git dir before the agent starts. It runs every git with `GIT_DIR`, `GIT_WORK_TREE` and `GIT_CEILING_DIRECTORIES`
@@ -121,8 +127,10 @@ The server forwards each request over a 0700 unix socket to the runner process, 
       follow (`$()`, backticks, `$VAR`). The same goes for anything that runs the worktree's code, which the agent
       wrote: a program by its path, an interpreter with a file, build tools, test runners, compilers, linters,
       formatters, `make`, npm scripts, `chmod`, `sed`, `awk`, `xargs`, `ln`, `cd` (an `rtk` named by a path
-      included: only the bare `rtk` is a wrapper). It also covers any operand or redirect that names a place by an
-      absolute path, `~` or `..`, or inside `.git` (any case), because core does not know where the worktree is.
+      included: only the bare `rtk` is a wrapper). It also covers any operand, option value (`--opt=`, `key=` or
+      attached, as in `cp -t/abs`) or redirect that names a place by an absolute path, `~` or `..`, or inside `.git`
+      (any case), because core does not know where the worktree is. It covers archive tools too (`tar`, `unzip`,
+      `cpio`, `7z`, `jar`, `rsync`, decompressing to stdout), since an archive's entries can point anywhere.
    3. **Yoda's AI** (`fast` job, 30 s cap) reads the call against a written policy (`SUPERVISOR_POLICY` in
       `apps/core/src/runners/tool-approvals.ts`). It sees the command and the runner's reason, never the agent's own
       description of the call. It may approve **low** risk only: plain file work inside the worktree. It may refuse a call the policy

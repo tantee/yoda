@@ -2,7 +2,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { findLinksOut, judgeLocally, startSupervisor, type PromptRequest, type SupervisorScope } from '../src/supervisor.js'
+import { findLinksOut, judgeLocally, withLinksOut, startSupervisor, type PromptRequest, type SupervisorScope } from '../src/supervisor.js'
 import { tempDir } from './helpers.js'
 
 const bash = (command: string): PromptRequest => ({ tool_name: 'Bash', input: { command, description: 'x' } })
@@ -31,7 +31,7 @@ describe('the runner\'s written policy (1.80.0)', () => {
       'git log --oneline -15',
       'git diff --stat origin/main..HEAD',
       'git add -A && git commit -m "fix(cashier): split the bill between payers"',
-      `git commit -m "$(cat <<'EOF'\nfeat(patient): insurance limit\n\nwhy\nEOF\n)"`,
+      'git commit -m "feat(patient): insurance limit" -m "why"',
       'git branch --show-current',
       'git branch -a',
       'grep -rn "InsuranceLimit" src | head -20',
@@ -228,15 +228,30 @@ describe('the runner\'s written policy after the re-review of PR #161', () => {
     expect(verdict('rtk git status')).toBe('allow')
   })
 
-  it('N2: a heredoc whose end bash reads differently hides nothing', () => {
-    const payload = `git commit -m "$(cat <<'EOF'\nx\n EOF\n)" -m '\nEOF\n)" -m 'y' ; touch /tmp/zz-pwned-heredoc #'`
-    expect(verdict(payload)).toBe('escalate')
-    expect(verdict(`git commit -m "$(cat <<'EOF'\nfix: x\n\nbody\nEOF\n)"`)).toBe('allow')
-    // The control: bash 4 or later (Linux, Homebrew) runs the hidden command (macOS /bin/bash 3.2 happens not to).
-    const marker = join(tmp.dir, 'pwned-heredoc')
-    const run = spawnSync('bash', ['-c', payload.replace('git commit', 'true').replace('/tmp/zz-pwned-heredoc', marker)], { encoding: 'utf8' })
-    const major = Number(spawnSync('bash', ['-c', 'echo ${BASH_VERSINFO[0]}'], { encoding: 'utf8' }).stdout.trim())
-    if (major >= 4) expect(existsSync(marker), run.stderr).toBe(true)
+  it('N2, R1: no heredoc runs without a person, as each bash reads them differently', () => {
+    const n2 = `git commit -m "$(cat <<'EOF'\nx\n EOF\n)" -m '\nEOF\n)" -m 'y' ; touch /tmp/zz-pwned-heredoc #'`
+    const r1 = [`git commit -m "$(cat <<'EOF'\nx\n)" ; touch /tmp/zz-p32 ; echo "\nEOF\n)"`, `git commit -m "$(cat <<'EOF'\nx)" ; touch /tmp/zz-p32 ; echo "\nEOF\n)"`]
+    for (const cmd of [n2, ...r1, `git commit -m "$(cat <<'EOF'\nfix: x\n\nbody\nEOF\n)"`]) expect(verdict(cmd), cmd).toBe('escalate')
+    expect(verdict('git commit -m "fix: x" -m "body"')).toBe('allow')
+    // The controls, in a real bash: bash 4 or later runs N2's hidden command; macOS's /bin/bash 3.2 runs R1's.
+    const version = (bin: string) => Number(spawnSync(bin, ['-c', 'echo ${BASH_VERSINFO[0]}'], { encoding: 'utf8' }).stdout?.trim() ?? 0)
+    const runs = (bin: string, cmd: string, tag: string) => {
+      const marker = join(tmp.dir, `pwned-${tag}`)
+      spawnSync(bin, ['-c', cmd.replace('git commit', 'true').replace(/\/tmp\/zz-[a-z0-9-]+/, marker)], { encoding: 'utf8' })
+      return existsSync(marker)
+    }
+    if (version('bash') >= 4) expect(runs('bash', n2, 'n2')).toBe(true)
+    if (existsSync('/bin/bash') && version('/bin/bash') === 3) {
+      expect(runs('/bin/bash', r1[0]!, 'r1a')).toBe(true)
+      expect(runs('/bin/bash', r1[1]!, 'r1b')).toBe(true)
+    }
+  })
+
+  it('R3: a walk cut off before its end says so, and the supervisor fails closed', async () => {
+    expect(findLinksOut(wt, [wt])).toMatchObject({ complete: true })
+    expect(findLinksOut(wt, [wt], 1)).toMatchObject({ links: [], complete: false })
+    expect(verdict('git mv sub/rtk sub/rtk2', withLinksOut(scope, 1))).toBe('deny')
+    expect(verdict('git mv sub/rtk sub/rtk2', withLinksOut(scope))).toBe('allow')
   })
 
   it('N4: git\'s files in any case are not the agent\'s to write', () => {
@@ -249,8 +264,9 @@ describe('the runner\'s written policy after the re-review of PR #161', () => {
     const link = join(wt, 'docs')
     symlinkSync(join(tmp.dir, 'outside'), link)
     try {
-      const linksOut = findLinksOut(wt, [wt])
-      expect(linksOut).toEqual(['docs'])
+      const found = findLinksOut(wt, [wt])
+      expect(found).toEqual({ links: ['docs'], complete: true })
+      const linksOut = found.links
       const linked = { ...scope, linksOut }
       for (const cmd of ['git mv docs y', 'git restore y', 'git checkout -- y']) expect(verdict(cmd, linked), cmd).not.toBe('allow')
       expect(verdict('git mv a b', linked)).toBe('deny')

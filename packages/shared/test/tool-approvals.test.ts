@@ -24,25 +24,18 @@ describe('readCommand', () => {
     expect(r.ok && r.operators).toEqual([';'])
   })
 
-  it('reads the commit heredoc Claude Code writes as literal text', () => {
-    const line = `git commit -m "$(cat <<'EOF'\nfix(cashier): split the bill\n\nCo-Authored-By: x $HOME\nEOF\n)"`
-    expect(argvs(line)).toEqual([['git', 'commit', '-m', 'fix(cashier): split the bill\n\nCo-Authored-By: x $HOME']])
-  })
-
-  it('reads a heredoc only when its end is exactly the delimiter line, as bash does (security re-review N2)', () => {
-    const payload = `git commit -m "$(cat <<'EOF'\nx\n EOF\n)" -m '\nEOF\n)" -m 'y' ; touch /tmp/zz-pwned-heredoc #'`
-    expect(readCommand(payload).ok).toBe(false)
-    for (const bad of [
-      `git commit -m "$(cat <<'EOF'\nx\nEOF \n)"`,
-      `git commit -m "$(cat <<'EOF'\nx\n\tEOF\n)"`,
-      `git commit -m "$(cat <<'EOF'\nx\nEOFX\nEOF\n)"`,
-      `git commit -m "$(cat <<'EOF'\nx\nEOF)"`,
+  it('reads no heredoc at all, the commit one included (security re-reviews N2, R1)', () => {
+    for (const line of [
+      `git commit -m "$(cat <<'EOF'\nfix(cashier): split the bill\n\nCo-Authored-By: x\nEOF\n)"`,
+      `git commit -m "$(cat <<-'EOF'\n\tx\n\tEOF\n)"`,
+      `git commit -m "$(cat <<'EOF'\nx\n EOF\n)" -m '\nEOF\n)" -m 'y' ; touch /tmp/zz-pwned-heredoc #'`,
+      // bash 3.2 ends $( ) at the first ) in the body: the rest is shell code there.
+      `git commit -m "$(cat <<'EOF'\nx\n)" ; touch /tmp/zz-p32 ; echo "\nEOF\n)"`,
+      `git commit -m "$(cat <<'EOF'\nx)" ; touch /tmp/zz-p32 ; echo "\nEOF\n)"`,
+      `git commit -m "$(cat <<EOF\nx\nEOF\n)"`,
     ]) {
-      expect(readCommand(bad).ok, JSON.stringify(bad)).toBe(false)
+      expect(readCommand(line).ok, JSON.stringify(line)).toBe(false)
     }
-    // <<- takes leading tabs off, never spaces.
-    expect(argvs(`git commit -m "$(cat <<-'EOF'\n\tx\n\tEOF\n)"`)).toEqual([['git', 'commit', '-m', 'x']])
-    expect(readCommand(`git commit -m "$(cat <<-'EOF'\nx\n  EOF\n)"`).ok).toBe(false)
   })
 
   it('refuses what it cannot see through', () => {
