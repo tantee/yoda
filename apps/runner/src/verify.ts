@@ -4,6 +4,7 @@ import { runProcess } from './executors/process.js'
 import { childEnv } from './executors/types.js'
 import type { RunnerConfig } from './config.js'
 import { scrub } from './git.js'
+import { DEFAULT_VERIFY_IMAGE, imageFor } from './check-tool.js'
 
 export type Check = RunTests['checks'][number]
 
@@ -121,7 +122,7 @@ export async function runChecks(
       const container = `yoda-check-${opts.name ?? 'run'}-${name}`.replace(/[^A-Za-z0-9_.-]/g, '-').slice(0, 120)
       const args = containerArgs({
         name: container,
-        image: opts.image ?? sb?.verifyImage ?? 'node:22-bookworm',
+        image: opts.image ?? imageFor({ verifyImage: sb?.verifyImage ?? DEFAULT_VERIFY_IMAGE }, null),
         dir,
         readOnly: opts.gitDirs ?? [],
         network: name === 'install' && (sb?.verifyInstallNetwork ?? true),

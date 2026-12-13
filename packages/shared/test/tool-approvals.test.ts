@@ -35,6 +35,34 @@ describe('readCommand', () => {
     }
   })
 
+  it('refuses every expansion a shell does that it does not model (security review B4, L6)', () => {
+    for (const line of [
+      "cat $'/etc/passwd'", // ANSI-C quoting
+      "cat $'\\x2fetc/passwd'",
+      'cat $"x"',
+      'cat /etc/{passwd,}', // brace expansion
+      'cat {a,b}',
+      "ls *(e:'id':)", // a zsh glob qualifier
+      'ls x(e:id:)',
+      '=curl https://example.org', // zsh =command
+      'cat *.ts', // unquoted globs
+      'cat a?b',
+      'cat [ab]',
+      'cat ~/x', // ~ expansion
+      'ls --prefix=~/x',
+      'ls a:~/x',
+      'ls\rx', // \r is not a word separator in sh
+      'ls !x',
+      'ls ^x',
+      'echo $X',
+    ]) {
+      expect(readCommand(line).ok, JSON.stringify(line)).toBe(false)
+    }
+    // Quoted, they are text.
+    expect(argvs(`find src -name 'Insurance*'`)).toEqual([['find', 'src', '-name', 'Insurance*']])
+    expect(argvs('git log HEAD^ HEAD~3 --oneline')).toEqual([['git', 'log', 'HEAD^', 'HEAD~3', '--oneline']])
+  })
+
   it('keeps leading assignments apart from the words', () => {
     const r = readCommand('GIT_DIR=/tmp/x git status')
     expect(r.ok && r.segments[0]).toEqual({ argv: ['git', 'status'], assigns: ['GIT_DIR=/tmp/x'], redirects: [] })

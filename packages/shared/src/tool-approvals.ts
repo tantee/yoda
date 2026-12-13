@@ -127,14 +127,24 @@ export function readCommand(line: string): ReadCommand {
         i += h.length
         continue
       }
-      if (/[A-Za-z_{(0-9@*#?$!-]/.test(s[i + 1] ?? '')) return { ok: false, why: 'a shell expansion ($…)' }
-      word = (word ?? '') + c
-      i++
-      continue
+      // Security review B4: an unquoted $ is always an expansion of some kind (bash's $'…' ANSI-C and $"…" locale
+      // quoting included), never taken as text.
+      return { ok: false, why: 'a shell expansion ($…)' }
     }
     if (c === '`') return { ok: false, why: 'a command substitution (`…`)' }
-    if ((c === '(' || c === ')') && word === null) return { ok: false, why: 'a subshell or group' }
-    if (c === '{' && word === null && (s[i + 1] === ' ' || s[i + 1] === '\n')) return { ok: false, why: 'a command group' }
+    if (c === '(' || c === ')') return { ok: false, why: word === null ? 'a subshell or group' : 'a ( in a word (a glob qualifier or pattern)' }
+    // Security review B4: brace expansion ({a,b}, {1..9}) and command groups, globs (*, ?, […], and zsh's ^ and #
+    // patterns), tilde and zsh =command expansion: the shell turns them into words this reader cannot see.
+    if (c === '{' || c === '}') return { ok: false, why: 'a brace expansion or command group' }
+    if (c === '*' || c === '?' || c === '[' || c === ']') return { ok: false, why: 'a glob (*, ?, […])' }
+    // bash expands ~ at a word's start and after = or : (`--prefix=~/x`, `a:~/b`); HEAD~3 stays.
+    if (c === '~' && (word === null || word.endsWith('=') || word.endsWith(':'))) return { ok: false, why: 'a ~ expansion' }
+    if (c === '=' && word === null) return { ok: false, why: 'a word starting with = (zsh runs =command expansion)' }
+    // `!` (history expansion, a negated pattern) anywhere, `^` at a word's start (zsh's negated glob); HEAD^ stays.
+    if (c === '!' || (c === '^' && word === null)) return { ok: false, why: `a ${c} (a pattern or history expansion in some shells)` }
+    // Security review L6: sh splits words on space, tab and newline only; a carriage return or other control
+    // character would be read differently by the reader and the shell.
+    if (c === '\r' || (c < ' ' && c !== '\t' && c !== '\n')) return { ok: false, why: 'a control character' }
     if (c === '#' && word === null) {
       // A comment runs to the end of the line.
       const nl = s.indexOf('\n', i)
@@ -180,7 +190,7 @@ export function readCommand(line: string): ReadCommand {
       pendingRedirect = `${fd}${op}`
       continue
     }
-    if (c === ' ' || c === '\t' || c === '\r') {
+    if (c === ' ' || c === '\t') {
       endWord()
       i++
       continue

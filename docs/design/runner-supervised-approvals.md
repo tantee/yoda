@@ -26,8 +26,18 @@ Runner config `agentSettings` (`"isolated"`, the default, or `"user"`):
 - `isolated` runs Claude Code with `--setting-sources ""` (no user, project or local settings, no `CLAUDE.md` from
   the owner's home). It adds `--settings <file>`, a 0600 temp file the runner writes per run. The file keeps only what
   is needed to sign in and pick a model from the owner's settings (`apiKeyHelper`, cloud auth, `forceLogin*`,
-  `model`, `otelHeadersHelper`, and `ANTHROPIC_*` / `CLAUDE_*` env keys, but not `CLAUDE_CONFIG_DIR`). It sets
-  `disableAllHooks: true` and `includeCoAuthoredBy: false` (`src/agent-settings.ts`).
+  `model`, `otelHeadersHelper`). Of its `env` it keeps an explicit list of sign-in, model and proxy variables
+  (`ANTHROPIC_API_KEY`, `ANTHROPIC_BASE_URL`, `CLAUDE_CODE_USE_BEDROCK`, the AWS and Vertex region, `HTTPS_PROXY`,
+  …), never `BASH_ENV` or `CLAUDE_CODE_SHELL_PREFIX`. It sets `disableAllHooks: true` and
+  `includeCoAuthoredBy: false` (`src/agent-settings.ts`).
+- The agent's environment drops `BASH_ENV`, `ENV`, `CLAUDE_CODE_SHELL_PREFIX` and exported bash functions. Its
+  commands run in bash (`SHELL` and `CLAUDE_CODE_SHELL` are `/bin/bash`), which is the shell the supervisor's reader
+  models; zsh would also expand glob qualifiers and `=cmd`. `CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR=1` brings the
+  shell back to the worktree after each command.
+- Checked by hand with Claude Code 2.1.337, and by an opt-in e2e test (`test/agent-isolation.e2e.test.ts`,
+  `YODA_E2E_CLAUDE=1`): with these flags and `--strict-mcp-config`, the agent loads no `CLAUDE.md`, agents, skills,
+  commands or MCP servers, neither the repository's nor the machine's. Only Claude Code's built-in agents and skills
+  remain.
 - `user` is the old behaviour, for an owner who wants their own setup on purpose.
 
 Belt and braces: the supervisor (below) unwraps `rtk`, `rtk proxy` and `command` before it judges a call, and it
@@ -36,23 +46,53 @@ PATH; an absolute path would get around it). The prompt asks the agent to run co
 
 ## B. Git and reading in the worktree need no approval
 
-The runner's own supervisor (`src/supervisor.ts`, `judgeLocally`) allows these at once. Each argument must stay
-inside the run's folders: no `~`, no absolute path outside them, no `..` that climbs out. Redirections must target
-those folders too.
+The runner's own supervisor (`src/supervisor.ts`, `judgeLocally`) allows these at once. Since the security review
+of this release it works as an allowlist of exact command shapes: anything it does not fully read goes to
+supervision.
 
-- Reading: `ls`, `cat`, `head`, `tail`, `wc`, `grep`, `rg`, `find`, `tree`, `file`, `stat`, `diff`, `sort`,
-  `uniq`, `cut`, `tr`, `jq`, `sed -n Np`, and similar commands. Risky options of these (`find -exec/-delete`,
-  `rg --pre`, `sort -o`, …) go to the supervisor in core.
-- Git: `status`, `log`, `diff`, `show`, `blame`, `grep`, `rev-parse`, `ls-files`, `branch` (listing only), `add`,
-  `commit`, `restore`, `rm` and `mv`.
+- **The command line must be fully readable.** The shared reader (`readCommand` in `packages/shared`) refuses
+  `$`-expansions (`$'…'`, `$"…"` and `$VAR` included), command and process substitution, brace expansion, unquoted
+  globs, `(`/`)` (subshells, zsh glob qualifiers), `=cmd`, `~` expansion, `!` and control characters. Each refusal
+  goes to supervision.
+- **Each command must have a known shape** (`SPECS`): known options only, clustered or long, with values of the right
+  kind (a number, text that is matched or printed, a path), attached short values included (`-f/etc/x` is a path),
+  and a bounded number of operands (`uniq` takes one, `diff`, `cmp` and `comm` two). The commands are `ls`, `cat`,
+  `head`, `tail`, `wc`, `grep`, `rg`, `find` (tests only), `diff`, `cmp`, `comm`, `sort`, `uniq`, `cut`, `column`,
+  `paste`, `nl`, `du`, `strings`, `od`, `hexdump`, the checksums, `file`, `stat`, `realpath`, `readlink`,
+  `basename`, `dirname`, `which`, `tr`, `echo`, `printf`, `pwd`, `true`, `false`, `sed -n '<lines>p' <file>` and
+  `yoda-check <name>`. Some options are refused outright because they run a program, write a file or follow links
+  out: `rg --pre`, `--hostname-bin`, `-z` and `-L`, `grep -f` and `-R`, `sort -o`, `find -exec`, `-delete`, `-L`
+  and `-follow`, `diff -r`. `jq`, `xxd`, `tree`, `awk` and `test` are not on the list.
+- **Every path is pinned inside the run's folders.** Paths are resolved from the worktree as the kernel does: each
+  link replaced by its target, `..` taken after the link. A path that does not exist yet is judged the same way, so
+  a new file outside is outside. Outside the run's folders is refused.
+- **Not decided here, so supervision decides:** `cd`, `pushd` and `popd`; redirects to or from a file (only
+  `/dev/null` and stream redirects such as `2>&1` pass); a program named by a path (`./mvnw`, `bin/x`); leading
+  variable assignments; `&`.
+- **Git**, each subcommand in its own shape (`GIT_SPECS`): `status`, `log`, `diff`, `show`, `blame`, `grep`,
+  `ls-files`, `ls-tree`, `rev-parse`, `describe`, `merge-base`, `show-ref`, `branch` (listing only), `add`,
+  `commit`, `restore`, `rm` and `mv`. The global options `-C`, `-c`, `--git-dir`, `--work-tree` and `--exec-path`
+  are refused. On every subcommand, options that write a file, run a program or read outside are refused, written
+  in full or abbreviated: `--output`, `--ext-diff`, `--textconv`, `--open-files-in-pager`, `--no-index`,
+  `--contents`, `--file`, `--template` and others.
 - Git that is never allowed: `push`, `remote`, `config`, `credential`, `submodule`, `worktree`, `gc`, `reflog`
   expiry, any `--force`, and `branch` delete, move, copy, force or upstream changes. The git guard refuses the same
   `branch` options (`src/git-guard.ts`). The runner still pushes the run's branch itself, and only that branch.
   `commit --amend` goes to core's supervisor.
-- `yoda-check` (the repository's own checks, in the sandbox).
 
-File tools (`Read`, `Edit`, `Write`, …) are allowed inside the run's folders and refused outside them. Anything else
-goes to core's supervisor.
+File tools (`Read`, `Edit`, `Write`, …) are allowed inside the run's folders and refused outside them, with the same
+path resolution. The write tools never write under a `.git`. The `Glob` tool's pattern and `Grep`'s glob are
+checked as well (`/etc/*`, `~/…` and `../…` are refused). Anything else goes to core's supervisor.
+
+**The git guard pins the repository.** A code run's guard (`installGitGuard(…, { repo })`) reads the worktree's
+git dir before the agent starts. It runs every git with `GIT_DIR`, `GIT_WORK_TREE` and `GIT_CEILING_DIRECTORIES`
+set, and refuses `-C`, `--git-dir`, `--work-tree` and `--bare`. Every git also gets hardened `-c` settings: no
+hooks, fsmonitor, pager, editor, credential helper, ssh, askpass or gpg program, `safe.bareRepository=explicit`,
+and `protocol.ext.allow=never`. `diff`, `log` and `show` get `--no-ext-diff --no-textconv`; `blame` and `grep` get
+`--no-textconv`. git runs with `GIT_CONFIG_NOSYSTEM=1` and, as its global config, a file holding only the owner's
+name and e-mail. A repository the agent writes into its worktree (a bare one with a textconv driver) is never the
+one git reads. `AGENT_GIT_CONFIG` adds `safe.bareRepository=explicit`, `core.pager=cat` and `core.editor=false`
+for every process of the agent.
 
 ## C. Supervised approvals (borrowed from Orca)
 
@@ -67,14 +107,19 @@ The server forwards each request over a 0700 unix socket to the runner process, 
    2. **Hard risks go to a person, never to the AI**: the network (`curl`, `ssh`, `git push/fetch`, …), the machine
       (`sudo`, `kill`, `launchctl`, …), containers, secrets (`env`, `.env`, `~/.ssh`, `gh`, cloud CLIs), installs,
       publishing, shells and interpreter one-liners (`bash -c`, `python -c`), and anything the shell reader cannot
-      follow (`$()`, backticks, `$VAR`).
+      follow (`$()`, backticks, `$VAR`). The same goes for anything that runs the worktree's code, which the agent
+      wrote: a program by its path, an interpreter with a file, build tools, test runners, compilers, linters,
+      formatters, `make`, npm scripts, `chmod`, `sed`, `awk`, `xargs`, `ln`, `cd`, and redirects outside the
+      worktree or into `.git`.
    3. **Yoda's AI** (`fast` job, 30 s cap) reads the call against a written policy (`SUPERVISOR_POLICY` in
-      `apps/core/src/runners/tool-approvals.ts`). It may approve **low** risk only. It may refuse a call the policy
+      `apps/core/src/runners/tool-approvals.ts`). It sees the command and the runner's reason, never the agent's own
+      description of the call. It may approve **low** risk only: plain file work inside the worktree. It may refuse a call the policy
       rules out, with a note for the agent ("use yoda-check"). Otherwise it leaves the call to a person. If the AI
       is down or not configured, a person decides.
    4. **A person on the task page**: the PMs and the item's lead, and the run's owner, get an **action**
       notification. The panel **คำสั่งที่ AI ขอรัน** (*Commands the AI asked to run*) offers **อนุมัติครั้งนี้**
-      (*Approve once*), **อนุมัติถาวรในโครงการนี้** (*Always for this project*, not for hard risks) and
+      (*Approve once*), **อนุมัติถาวรในโครงการนี้** (*Always for this project*: a PM, the lead or an admin only, for
+      the request's repository, not for hard risks; a runner's owner approves once) and
       **ไม่อนุมัติ** (*Refuse*), with an optional note. A PM or admin can take a standing approval back there.
    5. **Nobody in time** (`timeout`): the runner polls every 5 s. It stops at `approvalWaitMinutes` (default 30),
       or a minute before the agent's own time runs out, whichever comes first. It then marks the request expired;
@@ -83,9 +128,14 @@ The server forwards each request over a 0700 unix socket to the runner process, 
 
 **Bound to the exact call.** Each request carries the run, the tool, where it runs and the exact command. Core stores
 `binding = sha256(run, tool, cwd, command)`. The runner checks that the answer's binding matches the call it asked
-about before letting it through. An answer for another call, run or folder is a refusal. A standing approval matches
-on the normalised command (wrappers removed) and the repository. Secrets in a command (tokens, `Authorization:`
-headers, `user:password@` in URLs, `*_TOKEN=`) are cut out before the command is stored or shown.
+about before letting it through. An answer for another call, run or folder is a refusal. The folder is always the
+worktree: `cd` is never allowed by the policy, and Claude Code returns to the worktree after each command. A call
+without Claude Code's `tool_use_id` gets a fresh request key, so one answer never covers a later call. Core
+recomputes the normalised command itself (wrappers removed) and ignores the runner's. A standing approval matches it
+and the request's repository; a request without a repository never matches one. Secrets in a command (tokens, `Authorization:`
+headers and other credential headers such as `X-Api-Key` and `Private-Token`, `user:password@` in URLs, `*_TOKEN=`)
+are cut out before the command is stored or shown. The same is done for the agent's purpose, the runner's reason,
+the AI's reason and the notification.
 
 **Recorded.** The timeline has `code.tool_approval_requested` and `code.tool_approval_decided` for each request
 (who decided: rule, AI, person or timeout; the scope and the note). It has one `code.tool_decisions` per run: the
@@ -142,3 +192,10 @@ Unit and integration tests: `packages/shared/test/tool-approvals.test.ts`, `apps
 `sandbox-image.test.ts`, `executors.test.ts`, `check-tool.test.ts`, `git-guard.test.ts`,
 `apps/core/test/tool-approvals.test.ts`, `multi-repo-work.test.ts` (the round tests),
 `apps/portal/test/toolApprovals.test.ts`. The live check is a T-HIS round on the macOS runner (see the pull request).
+
+The security review of this release (before merge) has one regression test per bypass. These cover every line of
+its policy table (`supervisor.test.ts`), the reader's refusals (`packages/shared`), and the planted bare repository
+with a control that shows plain git running its textconv (`git-guard.test.ts`). They also cover the environment and
+settings drops (`executors.test.ts`), the AI's narrower brief, `always` and the redaction (`apps/core`), and the
+pinned default image and the error masking. `agent-isolation.e2e.test.ts` runs the real Claude Code when
+`YODA_E2E_CLAUDE=1`.

@@ -195,7 +195,7 @@ export function commitRules(c: { issueRef: string | null; checks: { names: strin
   if (c.supervised) {
     out.push(
       '',
-      "Approvals: reading files and git in this worktree (status, log, diff, show, add, commit, a branch listing) run without asking. Anything else goes to Yoda's supervisor: its AI may allow a low-risk command, otherwise a person on the task page decides while you wait (your call simply takes longer). If a call is refused, its message says why: do not try the same thing another way; carry on without it and say in your summary what you could not run. Anything outside this run's folders, pushes, remotes, git config and force are always refused.",
+      "Approvals: reading files and git in this worktree (status, log, diff, show, add, commit, a branch listing) run without asking. Anything else goes to Yoda's supervisor: its AI may allow a low-risk command, otherwise a person on the task page decides while you wait (your call simply takes longer). Stay in the worktree: do not `cd` (name paths from the worktree; your shell returns there after each command), and use the Glob, Grep and Read tools rather than shell globs (`*`), `~`, `$VAR` or redirects into files, which always go to a person. If a call is refused, its message says why: do not try the same thing another way; carry on without it and say in your summary what you could not run. Anything outside this run's folders, pushes, remotes, git config and force are always refused.",
     )
   }
   if (c.checks?.names.length) {

@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs'
 import type { RunUsage } from '@yoda/shared'
 import type { SessionListener } from '../session.js'
 
@@ -139,6 +140,10 @@ export const AGENT_GIT_CONFIG: readonly (readonly [string, string])[] = [
   ['core.sshCommand', 'false'],
   ['core.hooksPath', '/dev/null'],
   ['core.fsmonitor', 'false'],
+  // 1.80.0 (security review B1): a bare repository only when named, no pager or editor program.
+  ['safe.bareRepository', 'explicit'],
+  ['core.pager', 'cat'],
+  ['core.editor', 'false'],
   ['commit.gpgSign', 'false'],
   ['tag.gpgSign', 'false'],
   ['remote.origin.pushurl', 'file:///dev/null/yoda-runner-pushes'],
@@ -163,6 +168,17 @@ export function agentEnv(env: NodeJS.ProcessEnv, executor: 'claude' | 'codex' = 
     out[`GIT_CONFIG_VALUE_${i}`] = v
   })
   out.GIT_TERMINAL_PROMPT = '0'
+  // 1.80.0 (security review M5, B2, B4): nothing runs before or around each of the agent's commands (BASH_ENV, ENV,
+  // CLAUDE_CODE_SHELL_PREFIX), its commands run in bash (the shell the supervisor's reader models, not zsh with its
+  // glob qualifiers and =command), and Claude Code returns to the worktree after each one, where the supervisor
+  // resolves every path from.
+  for (const k of ['BASH_ENV', 'ENV', 'CLAUDE_CODE_SHELL_PREFIX', 'CLAUDE_ENV_FILE', 'PROMPT_COMMAND']) delete out[k]
+  for (const k of Object.keys(out)) if (k.startsWith('BASH_FUNC_')) delete out[k]
+  if (existsSync('/bin/bash')) {
+    out.SHELL = '/bin/bash'
+    out.CLAUDE_CODE_SHELL = '/bin/bash'
+  }
+  out.CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR = '1'
   return out
 }
 

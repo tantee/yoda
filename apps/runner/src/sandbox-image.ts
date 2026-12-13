@@ -47,12 +47,15 @@ async function anonymousDockerConfig(env: NodeJS.ProcessEnv): Promise<{ dir: str
 }
 
 /** The engine's words, one line, without anything that looks like a secret. */
-const firstError = (text: string) =>
+export const firstError = (text: string) =>
   (text
     .split('\n')
     .map((l) => l.trim())
     .find((l) => /error|denied|not found|unauthorized|cannot|failed/i.test(l)) ?? text.trim().split('\n').pop() ?? '')
-    .replace(/(token|password|secret)=\S+/gi, '$1=…')
+    // Security review L8: credentials in any form an engine may echo (key=value, an Authorization header, URL userinfo).
+    .replace(/(token|password|secret|auth)=\S+/gi, '$1=…')
+    .replace(/\b(authorization:?\s*(bearer|basic)?|bearer|basic)\s+[A-Za-z0-9._~+/=-]{6,}/gi, '$1 …')
+    .replace(/(\b[a-z][a-z0-9+.-]*:\/\/)[^/\s@]+@/gi, '$1…@')
     .slice(0, 300)
 
 /**

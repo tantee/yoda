@@ -264,12 +264,13 @@ printf '%s\\n' '${JSON.stringify(claudeResult)}'`,
         permissions: { allow: ['Bash(rtk ls *)'], defaultMode: 'auto' },
         model: 'opus',
         apiKeyHelper: '/usr/local/bin/key-helper',
-        env: { ANTHROPIC_BASE_URL: 'https://llm.example.invalid', GITLAB_TOKEN: 'glpat-x', CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS: '1' },
+        // Security review M5: BASH_ENV and CLAUDE_CODE_SHELL_PREFIX run host code around every command.
+        env: { ANTHROPIC_BASE_URL: 'https://llm.example.invalid', GITLAB_TOKEN: 'glpat-x', CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS: '1', BASH_ENV: '/x/env.sh', CLAUDE_CODE_SHELL_PREFIX: 'rtk', CLAUDE_CODE_SHELL: '/bin/zsh', CLAUDE_CONFIG_DIR: '/x' },
         enabledPlugins: { 'x@y': true },
       }),
     )
-    stub('claude', `printf '%s\\n' "$@" > "$STUB_OUT/claude-args"\nprintf '%s' "$MCP_TOOL_TIMEOUT" > "$STUB_OUT/claude-mcp-timeout"\nfor a in "$@"; do case "$a" in */settings.json) cat "$a" > "$STUB_OUT/claude-settings";; esac; done\ncat > /dev/null\nprintf '%s\\n' '${JSON.stringify(claudeResult)}'`)
-    await claudeExecutor(cfg(), { env: { ...env(), CLAUDE_CONFIG_DIR: home } }).run({
+    stub('claude', `printf '%s\\n' "$@" > "$STUB_OUT/claude-args"\nprintf '%s' "$MCP_TOOL_TIMEOUT" > "$STUB_OUT/claude-mcp-timeout"\nenv > "$STUB_OUT/claude-env"\nfor a in "$@"; do case "$a" in */settings.json) cat "$a" > "$STUB_OUT/claude-settings";; esac; done\ncat > /dev/null\nprintf '%s\\n' '${JSON.stringify(claudeResult)}'`)
+    await claudeExecutor(cfg(), { env: { ...env(), CLAUDE_CONFIG_DIR: home, BASH_ENV: '/x/env.sh', CLAUDE_CODE_SHELL_PREFIX: 'rtk', SHELL: '/bin/zsh' } }).run({
       dir: clone,
       prompt: 'p',
       mcpConfigPath: '/x',
@@ -286,6 +287,11 @@ printf '%s\\n' '${JSON.stringify(claudeResult)}'`,
       disableAllHooks: true,
       includeCoAuthoredBy: false,
     })
+    // Nothing wraps or precedes the agent's commands; they run in bash, from the worktree each time.
+    const agentEnvText = readFileSync(join(out, 'claude-env'), 'utf8')
+    expect(agentEnvText).not.toMatch(/^(BASH_ENV|CLAUDE_CODE_SHELL_PREFIX)=/m)
+    if (existsSync('/bin/bash')) expect(agentEnvText).toMatch(/^SHELL=\/bin\/bash$/m)
+    expect(agentEnvText).toMatch(/^CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR=1$/m)
     // The prompt tool's call may wait for a person for as long as the run.
     expect(readFileSync(join(out, 'claude-mcp-timeout'), 'utf8')).toBe('600000')
     const denied = args.slice(args.indexOf('--disallowedTools') + 1, args.indexOf('--permission-mode'))

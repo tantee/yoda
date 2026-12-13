@@ -66,6 +66,10 @@ describe('yoda-check', () => {
     expect(imageFor({ verifyImage: 'registry.example/jdk:17' }, 'jvm')).toBe('registry.example/jdk:17')
     // 1.80.0: the Node default is pinned by digest as well.
     expect(imageFor(sandbox, 'node')).toMatch(/^node:22-bookworm@sha256:[0-9a-f]{64}$/)
+    // Security review L8: the default never means the bare tag, whatever the toolchain (none, make).
+    expect(imageFor(sandbox, null)).toBe(TOOLCHAIN_IMAGE.node)
+    expect(imageFor(sandbox, 'make')).toBe(TOOLCHAIN_IMAGE.node)
+    expect(imageFor({ verifyImage: 'node:20' }, null)).toBe('node:20')
   })
 
   it('takes only the build files of the default branch for the fetch', () => {

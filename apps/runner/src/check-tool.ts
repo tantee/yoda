@@ -38,7 +38,8 @@ export const TOOLCHAIN_IMAGE: Partial<Record<Exclude<Toolchain, null>, string>> 
   go: 'golang:1.23-bookworm@sha256:167053a2bb901972bf2c1611f8f52c44d5fe7e762e5cab213708d82c421614db',
   rust: 'rust:1-bookworm@sha256:e8e9a26557403bec5a37ba8b0c3f57ec0992f984ade7dee820071ab418a86b85',
   python: 'python:3.12-bookworm@sha256:d1f53c761efb83cc3c238a8ee02e85384c7482f2b282fcbc817e5a38e3d55cd7',
-  // 1.80.0: the Node default by digest too (the config's `verifyImage` default stays the tag, so an owner's own wins).
+  // 1.80.0: the Node default by digest too (the config's `verifyImage` default stays the tag, as the mark of "the
+  // default"; `imageFor` turns it into this, so an owner's own image wins and the tag is never pulled).
   node: 'node:22-bookworm@sha256:a9d1a8d55c021ed343f07bf360b214da01a663c00e1ea1ab925e64b296611a31',
 }
 
@@ -128,10 +129,14 @@ export function fetchPaths(tree: string[]): string[] {
   return tree.filter((p) => !/(^|\/)node_modules\//.test(p) && (FETCH_PATHS.test(p) || FETCH_NAMES.has(p.slice(p.lastIndexOf('/') + 1)))).slice(0, 500)
 }
 
-/** The image a toolchain's checks use: the runner's own `verifyImage` unless it is the Node default and the build is not Node. */
+/**
+ * The image a toolchain's checks use: the runner's own `verifyImage`, unless it is the default, which always means a
+ * digest-pinned image: the toolchain's, or the Node one (security review of PR #161, L8: the default tag itself is
+ * never pulled).
+ */
 export function imageFor(cfg: Pick<SandboxConfig, 'verifyImage'>, toolchain: Toolchain): string {
-  if (cfg.verifyImage !== DEFAULT_VERIFY_IMAGE || !toolchain) return cfg.verifyImage
-  return TOOLCHAIN_IMAGE[toolchain as Exclude<Toolchain, null>] ?? cfg.verifyImage
+  if (cfg.verifyImage !== DEFAULT_VERIFY_IMAGE) return cfg.verifyImage
+  return (toolchain && TOOLCHAIN_IMAGE[toolchain as Exclude<Toolchain, null>]) || TOOLCHAIN_IMAGE.node!
 }
 
 /** One step of a check: a program and its arguments (a container run names its container with `--name`). */

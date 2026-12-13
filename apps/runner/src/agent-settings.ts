@@ -20,10 +20,20 @@ import { join } from 'node:path'
 
 /** User settings an agent keeps: how Claude Code authenticates and which model it uses. */
 const KEEP = ['apiKeyHelper', 'awsAuthRefresh', 'awsCredentialExport', 'gcpAuthRefresh', 'forceLoginMethod', 'forceLoginOrgUUID', 'model', 'otelHeadersHelper'] as const
-/** Variables of the user settings' `env` an agent keeps: Claude Code's and its provider's own (as `agentEnv` does). */
-const KEEP_ENV = /^(ANTHROPIC_|CLAUDE_CODE_|CLAUDE_|AWS_REGION$|AWS_PROFILE$|AWS_DEFAULT_REGION$|CLOUD_ML_REGION$|ANTHROPIC_VERTEX_|VERTEX_REGION|HTTPS?_PROXY$|NO_PROXY$|NODE_EXTRA_CA_CERTS$|DISABLE_|MAX_THINKING_TOKENS$|BASH_)/i
-/** Never from the user's env, even under a kept prefix: what changes which settings or hooks load. */
-const DROP_ENV = /^(CLAUDE_CONFIG_DIR|CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS|CLAUDE_ENV_FILE)$/
+/**
+ * Variables of the user settings' `env` an agent keeps: how Claude Code reaches its model, and nothing else (security
+ * review of PR #161, M5: a prefix such as `BASH_` or `CLAUDE_CODE_` also kept `BASH_ENV`, a file bash sources before
+ * every command, and `CLAUDE_CODE_SHELL_PREFIX`, a program put before every command, both outside what the
+ * supervisor judged). An explicit list; `DISABLE_*` are switches only.
+ */
+const KEEP_ENV = new Set([
+  'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL', 'ANTHROPIC_CUSTOM_HEADERS', 'ANTHROPIC_MODEL', 'ANTHROPIC_SMALL_FAST_MODEL',
+  'ANTHROPIC_DEFAULT_OPUS_MODEL', 'ANTHROPIC_DEFAULT_SONNET_MODEL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'ANTHROPIC_BEDROCK_BASE_URL', 'ANTHROPIC_VERTEX_BASE_URL',
+  'ANTHROPIC_VERTEX_PROJECT_ID', 'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_SKIP_BEDROCK_AUTH', 'CLAUDE_CODE_SKIP_VERTEX_AUTH',
+  'CLAUDE_CODE_MAX_OUTPUT_TOKENS', 'CLAUDE_CODE_API_KEY_HELPER_TTL_MS', 'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC', 'AWS_REGION', 'AWS_DEFAULT_REGION', 'AWS_PROFILE',
+  'AWS_BEARER_TOKEN_BEDROCK', 'CLOUD_ML_REGION', 'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'NODE_EXTRA_CA_CERTS', 'MAX_THINKING_TOKENS',
+])
+const keepEnv = (k: string) => KEEP_ENV.has(k.toUpperCase()) || /^(VERTEX_REGION_[A-Z0-9_]+|DISABLE_[A-Z_]+)$/i.test(k)
 
 /** The settings file of the user Claude Code reads (`CLAUDE_CONFIG_DIR` or `~/.claude`), parsed; `{}` when none. */
 export function readUserSettings(env: NodeJS.ProcessEnv = process.env): Record<string, unknown> {
@@ -41,7 +51,7 @@ export function agentSettings(user: Record<string, unknown>): Record<string, unk
   const out: Record<string, unknown> = {}
   for (const k of KEEP) if (user[k] !== undefined) out[k] = user[k]
   const env = user.env && typeof user.env === 'object' && !Array.isArray(user.env) ? (user.env as Record<string, unknown>) : {}
-  const keptEnv = Object.fromEntries(Object.entries(env).filter(([k, v]) => typeof v === 'string' && KEEP_ENV.test(k) && !DROP_ENV.test(k)))
+  const keptEnv = Object.fromEntries(Object.entries(env).filter(([k, v]) => typeof v === 'string' && keepEnv(k)))
   if (Object.keys(keptEnv).length) out.env = keptEnv
   out.disableAllHooks = true
   // Nothing of the user's: no permission rules (the runner's flags are the policy), no co-author lines it did not ask for.

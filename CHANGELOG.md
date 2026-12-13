@@ -16,8 +16,8 @@ runner older than 1.80 keeps working as before: it does not ask core for approva
   the runner's tool rules then matched, and a headless round stalled on permission prompts. Runs now start with
   `--setting-sources ""` and a per-run settings file. That file keeps only the owner's sign-in and model settings and
   turns all hooks off. Runner config `agentSettings` (`"isolated"`, default, or `"user"` for the old behaviour).
-- **Git and reading in the worktree need no approval.** The runner's own policy allows these, with every path inside
-  the run's folders: `git status`, `log`, `diff`, `show`, `add`, `commit`, `restore`, `rm`, `mv`, listing
+- **Git and reading in the worktree need no approval.** The runner's own policy allows these, in their known shapes,
+  with every path inside the run's folders: `git status`, `log`, `diff`, `show`, `add`, `commit`, `restore`, `rm`, `mv`, listing
   branches, reading commands (`ls`, `find`, `grep`, `cat`, …) and `yoda-check`. It refuses `push`, remote and config
   changes, `--force`, deleting or moving branches, git by absolute path, and any path outside the worktree. The git
   guard refuses the same `git branch` options. `rtk`, `rtk proxy` and `command` prefixes are judged by what they run.
@@ -35,8 +35,46 @@ runner older than 1.80 keeps working as before: it does not ask core for approva
   answer is bound to the exact command, folder and run (`sha256`), and the runner checks that binding before running
   anything. Every decision is on the task's timeline (`code.tool_approval_requested` / `_decided`, the runner's own
   counts in `code.tool_decisions`, `project.command_allowed` / `_revoked`). Runner config `supervise` (default on).
+- **Hardened after a security review of the release.** Before release, a review found ways past the policy above.
+  Each is now closed and has a regression test:
+  - **Exact command shapes only.** The runner allows a reading command only in a shape it fully reads: known
+    options, values of the right kind (attached short values included), and a bounded number of operands. An unknown
+    option goes to supervision. Options that run a program or write a file (`rg --pre` / `--hostname-bin` / `-z`,
+    `sort -o`, `grep -f`, `find -exec`) and options that follow links out (`-L`, `-R`, `--follow`) are refused.
+    `cd`, redirects to a file and programs named by a path (`./x`) go to supervision. `jq`, `xxd`, `tree` and `awk`
+    are no longer on the list.
+  - **The shell reader refuses what it cannot model.** It refuses `$'…'`, `$"…"`, brace expansion, unquoted globs,
+    zsh glob qualifiers and `=cmd`, a `~` expansion, `!` and control characters (`\r` included). The agent's
+    commands run in bash (`SHELL`, `CLAUDE_CODE_SHELL`), and Claude Code returns to the worktree after each one
+    (`CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR`).
+  - **Every path is pinned inside the run's folders.** Links are resolved and `..` is taken after them. A path that
+    does not exist yet is judged the same way. The `Glob` tool's pattern and `Grep`'s glob are checked too. File
+    tools never write under `.git`.
+  - **git reads only the run's own repository.** A code run's git guard pins `GIT_DIR`, `GIT_WORK_TREE` and a
+    ceiling, and refuses `-C`, `--git-dir` and `--work-tree`. Every git the agent runs gets hardened settings:
+    no hooks, fsmonitor, pager, editor, credential helper, ssh or gpg program, and `safe.bareRepository=explicit`.
+    It also gets `--no-ext-diff --no-textconv`, no system config, and a global config that holds only the owner's
+    name and e-mail. `--output`, `--ext-diff` and `--textconv` are refused on every subcommand. Before this, a bare
+    repository planted in the worktree could run a textconv program on the host.
+  - **The AI approves less.** It never approves anything that runs the worktree's code, and these always go to a
+    person: build tools, test runners, compilers, linters, formatters, interpreters with a file, `make`, npm
+    scripts, `./x`, `chmod`, `sed`, `awk`, `xargs`, `ln`, `cd`, and redirects outside the worktree or into `.git`.
+    The agent's own description of a call is no longer given to the AI. Core recomputes the normalized command
+    itself instead of trusting the runner's.
+  - **"Always for this project" is narrower.** Only a PM, the item's lead or an admin can grant it, and only for
+    one repository, and never for a call that runs the worktree's code. A runner's owner approves once.
+  - **Smaller fixes.**
+    - The settings `env` is an explicit allowlist of sign-in, model and proxy variables. `BASH_ENV` and
+      `CLAUDE_CODE_SHELL_PREFIX` are dropped from both the settings and the agent's environment.
+    - A call without an id gets a fresh approval key.
+    - The purpose, the AI's reason and the notification are redacted. Redaction now also covers credential
+      headers (`X-Api-Key`, `Private-Token`, `Cookie`).
+    - The default check image is never pulled by tag: the default always means a digest-pinned image.
+    - An engine's error line masks `Authorization` headers and URL user info.
+    - It is verified that the agent loads no CLAUDE.md, agents, skills or commands, the repository's or the
+      machine's (an opt-in e2e test, `YODA_E2E_CLAUDE=1`).
 - **Checks use an image that fits the repository, and say why they failed.** Maven or Gradle gets a JDK image
-  (`eclipse-temurin:21-jdk`), Node `node:22-bookworm`, and Go, Rust and Python their own. All are pinned by digest.
+  (`eclipse-temurin:21-jdk`), Node `node:22-bookworm` (by digest, the default too), and Go, Rust and Python their own. All are pinned by digest.
   The runner pulls the image before offering `yoda-check` (runner config `pullCheckImage`, default on). On a missing Docker credential helper (Docker Desktop's
   `credsStore` outside a login shell), it retries anonymously, since the images are public. A failed check now prints
   the real cause: helper missing, engine not running, image not found, timeout, out of memory, command missing in the

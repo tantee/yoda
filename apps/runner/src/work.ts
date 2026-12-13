@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { basename, join, relative } from 'node:path'
 import { ARTIFACT_MAX_BYTES, ARTIFACT_MAX_FILES, artifactFormatOf, artifactMaxFiles, artifactNotes, evidenceContentType, evidenceUrlProblem, redactLog, splitAgentResult, splitDigest, type AgentResult, type PackSession, type RecordConventionInput, type SessionDigest, type RunnerCapability, type RunnerPartialCode, type RunTests, type RunUsage, type StepFile, UI_MOCKUP_CAPTURE_MINUTES } from '@yoda/shared'
@@ -526,7 +527,10 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
     const tool = req.tool_name
     const command = tool === 'Bash' ? String(req.input.command ?? '') : JSON.stringify({ tool, input: req.input }).slice(0, 8000)
     const purpose = typeof req.input.description === 'string' ? req.input.description.slice(0, 500) : undefined
-    const requestKey = (req.tool_use_id ?? `${tool}:${command}`).slice(0, 200)
+    // Security review L4: without Claude Code's id, a fresh key (one approval answers one call, never a later same one).
+    const requestKey = (req.tool_use_id ?? `call:${randomUUID()}`).slice(0, 200)
+    // The cwd is always the worktree (L3): `cd` is never allowed by the policy, and Claude Code returns there after each
+    // command (CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR); a command line with a cd in it is shown to the decider whole.
     const binding = approvalBinding({ runId, tool, command, cwd: '.' })
     const deadline = Math.min(agentUntil - 60_000, Date.now() + cfg.approvalWaitMinutes * 60_000)
     let st = await retry(() => core.requestToolApproval({ runId, requestKey, ...(repoId ? { repoId } : {}), tool, command, normalized: local.normalized, cwd: '.', ...(purpose ? { purpose } : {}), why: local.why, waitSeconds: Math.max(0, Math.round((deadline - Date.now()) / 1000)) }))

@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { judgeLocally, startSupervisor, type PromptRequest, type SupervisorScope } from '../src/supervisor.js'
@@ -56,8 +56,12 @@ describe('the runner\'s written policy (1.80.0)', () => {
   })
 
   it('refuses anything outside the run\'s folders, reads included', () => {
-    for (const cmd of [`cat ${join(tmp.dir, 'secret.json')}`, 'cat ~/.ssh/id_ed25519', 'ls ../../', 'find / -name id_rsa', `ls ${tmp.dir}/*`, 'git diff > /tmp/x.patch']) {
+    for (const cmd of [`cat ${join(tmp.dir, 'secret.json')}`, 'ls ../../', 'find / -name id_rsa', "cat '/etc/passwd'"]) {
       expect(verdict(cmd), cmd).toBe('deny')
+    }
+    // A ~, a glob or a redirect to a file is not read by the policy at all: supervision decides.
+    for (const cmd of ['cat ~/.ssh/id_ed25519', `ls ${tmp.dir}/*`, 'git diff > /tmp/x.patch']) {
+      expect(verdict(cmd), cmd).toBe('escalate')
     }
     expect(judgeLocally({ tool_name: 'Read', input: { file_path: join(tmp.dir, 'secret.json') } }, scope).verdict).toBe('deny')
     expect(judgeLocally({ tool_name: 'Read', input: { file_path: join(scope.worktree, 'pom.xml') } }, scope).verdict).toBe('allow')
@@ -68,6 +72,137 @@ describe('the runner\'s written policy (1.80.0)', () => {
     for (const cmd of ['./mvnw -v', 'sh ./mvnw -q test', 'npm install', 'curl https://example.org', 'echo $(id)', 'find . -name x -exec rm {} \\;', "sed -i 's/a/b/' pom.xml", 'FOO=1 git status', 'git commit --amend -m x', 'git stash', 'sleep 100 &']) {
       expect(verdict(cmd), cmd).toBe('escalate')
     }
+  })
+})
+
+describe('the runner\'s written policy after the security review of PR #161', () => {
+  const tmp = tempDir()
+  let scope: SupervisorScope
+  let wt: string
+  beforeAll(() => {
+    wt = join(tmp.dir, 'run', 'wt')
+    mkdirSync(join(wt, 'src'), { recursive: true })
+    mkdirSync(join(wt, 'sub', 'objects', 'info'), { recursive: true })
+    writeFileSync(join(wt, 'payload.txt'), 'x')
+    writeFileSync(join(wt, 'gradlew'), '#!/bin/sh\n')
+    mkdirSync(join(tmp.dir, 'home', '.ssh'), { recursive: true })
+    writeFileSync(join(tmp.dir, 'home', '.ssh', 'id_rsa'), 'secret')
+    // A link committed to the repository, pointing out (M6), and one to a place that does not exist yet (B3).
+    symlinkSync(join(tmp.dir, 'home'), join(wt, 'docs'))
+    symlinkSync(join(tmp.dir, 'home', 'new-file'), join(wt, 'dangling'))
+    scope = { worktree: wt, roots: [wt], writable: [wt] }
+  })
+  afterAll(() => tmp.remove())
+  const verdict = (cmd: string) => judgeLocally(bash(cmd), scope).verdict
+
+  it('allows none of the review\'s bypasses (each line of its policy table)', () => {
+    const home = join(tmp.dir, 'home')
+    for (const cmd of [
+      'cd && cat .ssh/id_rsa', // B2
+      'cd; cat .config/yoda/runner.json',
+      'cd -',
+      'cd src && cat ../../../home/.ssh/id_rsa',
+      "cat $'/etc/passwd'", // B4
+      'cat /etc/{passwd,}',
+      "ls *(e:'id':)",
+      '=curl https://example.org',
+      `uniq payload.txt ${home}/Library/LaunchAgents/e.plist`, // B3
+      'sort -uo /tmp/newfile x',
+      'sort -o out.txt payload.txt',
+      'xxd payload /tmp/new',
+      `cat payload.txt > ${home}/new`,
+      `printf 'gitdir: sub\\n' > .git`,
+      'file -f/etc/passwd', // M1
+      'grep -f/etc/passwd x',
+      'rg -f/etc/passwd x',
+      'diff -X/etc/passwd a b',
+      'sort --files0-from=/etc/passwd',
+      'jq -n env', // M2
+      "jq -n '$ENV'",
+      'git -C sub show HEAD', // B1
+      'git --git-dir=sub show HEAD',
+      'git --work-tree=/ status',
+      'git -c core.pager=id log',
+      'git diff-tree -s --format=%B HEAD --output=/tmp/new', // B3
+      'git log --output=/tmp/new',
+      'git log --outp=/tmp/new',
+      'git diff --ext-diff',
+      'git show --textconv HEAD',
+      'git diff --no-index /etc/passwd x',
+      'git grep -O id x',
+      'git grep --open-files-in-pager=id x',
+      'git blame --contents=/etc/passwd x',
+      'git commit -F /etc/passwd',
+      'git commit --file=/etc/passwd',
+      'rg --hostname-bin=./gradlew --hyperlink-format=default x', // B5
+      'rg --pre=./gradlew x',
+      'rg -z x',
+      'cat docs/.ssh/id_rsa', // M6
+      'rg -L key .',
+      'rg --follow key .',
+      'find -L . -name id_rsa',
+      'find . -follow -name id_rsa',
+      'ls -L docs',
+      'grep -R key .',
+      'cat docs/*',
+      'cat dangling',
+      `cat ${home}/does-not-exist-yet`, // B3: absolute, not existing
+      './cat payload.txt',
+      'src/ls',
+    ]) {
+      expect(verdict(cmd), cmd).not.toBe('allow')
+    }
+  })
+
+  it('refuses outright what names a place outside, existing or not', () => {
+    for (const cmd of [`uniq payload.txt ${join(tmp.dir, 'home', 'x.plist')}`, 'git diff-tree -s --format=%B HEAD --output=/tmp/new', 'git -C sub show HEAD', 'cat docs/.ssh/id_rsa', 'cat dangling', 'grep -f/etc/passwd x', 'rg --hostname-bin=./gradlew x', 'ls ../../nowhere']) {
+      expect(verdict(cmd), cmd).toBe('deny')
+    }
+  })
+
+  it('still allows the usual reads and git in their known shapes', () => {
+    for (const cmd of [
+      'ls -la src',
+      'head -n 20 payload.txt',
+      'tail -5 payload.txt',
+      "grep -rn -e InsuranceLimit --include='*.java' src",
+      "rg -n 'foo' src -g '*.ts'",
+      'rg --files',
+      'wc -l payload.txt',
+      'sort -u payload.txt',
+      'uniq -c payload.txt',
+      "find src -name '*.ts' -type f -maxdepth 3",
+      'diff -u payload.txt payload.txt',
+      'echo ---',
+      'git log --oneline -15 -- src',
+      'git log -n 5 --format=%h%x09%s',
+      'git show HEAD~1 --stat',
+      'git diff --cached --no-ext-diff --stat',
+      'git status -sb',
+      'git status -uno',
+      'git commit -am "fix: x"',
+      'git add -A',
+      'git restore --staged src',
+      'git rev-parse --show-toplevel',
+      'git ls-files src',
+      'yoda-check test',
+    ]) {
+      expect(verdict(cmd), cmd).toBe('allow')
+    }
+  })
+
+  it('checks the Glob tool\'s pattern and Grep\'s glob, not only their folder (L1)', () => {
+    const tool = (tool_name: string, input: Record<string, unknown>) => judgeLocally({ tool_name, input }, scope).verdict
+    expect(tool('Glob', { pattern: '/etc/*' })).toBe('deny')
+    expect(tool('Glob', { pattern: '~/.ssh/*' })).toBe('deny')
+    expect(tool('Glob', { pattern: '../../*' })).toBe('deny')
+    expect(tool('Glob', { pattern: '**/*.ts', path: wt })).toBe('allow')
+    expect(tool('Glob', { pattern: `${wt}/src/**/*.ts` })).toBe('allow')
+    expect(tool('Grep', { pattern: 'x', glob: '../../**' })).toBe('deny')
+    expect(tool('Read', { file_path: join(wt, 'docs', '.ssh', 'id_rsa') })).toBe('deny')
+    expect(tool('Write', { file_path: join(wt, 'dangling') })).toBe('deny')
+    expect(tool('Write', { file_path: join(wt, '.git') })).toBe('deny')
+    expect(tool('Edit', { file_path: join(wt, 'sub', '.git', 'config') })).toBe('deny')
   })
 })
 

@@ -1,7 +1,7 @@
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
-import { ensureImage, explainEngineError } from '../src/sandbox-image.js'
+import { ensureImage, explainEngineError, firstError } from '../src/sandbox-image.js'
 import { tempDir } from './helpers.js'
 
 describe('the check image (1.80.0)', () => {
@@ -65,5 +65,12 @@ esac
     expect(explainEngineError('error getting credentials - err: exec: "docker-credential-desktop": executable file not found', 'img')).toContain('docker-credential-desktop')
     expect(explainEngineError('Cannot connect to the Docker daemon at unix:///var/run/docker.sock', 'img')).toContain('not running')
     expect(explainEngineError('something else', 'img')).toBeNull()
+  })
+
+  it('masks credentials in an engine\'s error line, in every form (security review L8)', () => {
+    const line = firstError('Error response from daemon: Get "https://bob:hunter2@registry.example/v2/": unauthorized; Authorization: Basic Ym9iOmh1bnRlcjI= token=abc123 password=p')
+    expect(line).not.toMatch(/hunter2|Ym9iOmh1bnRlcjI|abc123|password=p/)
+    expect(line).toContain('https://…@registry.example')
+    expect(firstError('failed: Bearer eyJhbGciOiJIUzI1NiJ9.x.y')).not.toContain('eyJhbGci')
   })
 })

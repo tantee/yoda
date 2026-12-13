@@ -195,7 +195,7 @@ export function claudeExecutor(
       // 1.80.0: an approval may wait for a person: the prompt tool's call may last as long as the run.
       if (supervisor) env.MCP_TOOL_TIMEOUT = String(Math.max(60_000, input.timeoutMs))
       // The agent's git works only inside its folders (security re-review N1): prefix rules cannot say so.
-      const guard = input.agent || input.code ? await installGitGuard(env, [input.dir, ...(input.extraDirs ?? []).map((d) => d.path)]) : null
+      const guard = input.agent || input.code ? await installGitGuard(env, [input.dir, ...(input.extraDirs ?? []).map((d) => d.path)], input.code ? { repo: input.dir } : {}) : null
       const p = await runProcess('claude', args, {
         cwd: input.dir,
         env: guard?.env ?? env,
