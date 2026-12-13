@@ -38,6 +38,33 @@ export const TOOLCHAIN_IMAGE: Partial<Record<Exclude<Toolchain, null>, string>> 
   go: 'golang:1.23-bookworm@sha256:167053a2bb901972bf2c1611f8f52c44d5fe7e762e5cab213708d82c421614db',
   rust: 'rust:1-bookworm@sha256:e8e9a26557403bec5a37ba8b0c3f57ec0992f984ade7dee820071ab418a86b85',
   python: 'python:3.12-bookworm@sha256:d1f53c761efb83cc3c238a8ee02e85384c7482f2b282fcbc817e5a38e3d55cd7',
+  // 1.80.0: the Node default by digest too (the config's `verifyImage` default stays the tag, so an owner's own wins).
+  node: 'node:22-bookworm@sha256:a9d1a8d55c021ed343f07bf360b214da01a663c00e1ea1ab925e64b296611a31',
+}
+
+/**
+ * 1.80.0: why a check failed, in words the agent and people can act on, from its exit code and the end of its error
+ * output (null: the command itself failed, its output says why). Self-contained: its source is also part of the
+ * `yoda-check` program (CHECK_TOOL_SOURCE).
+ */
+export function explainCheckFailure(exit: number, stderrTail: string, image: string | null): string | null {
+  const t = stderrTail || ''
+  const helper = /docker-credential-[\w-]+/.exec(t)
+  if (/error getting credentials|credential helper/i.test(t)) {
+    return 'the container engine could not pull the check image ' + (image || '') + ': its credential helper' + (helper ? ' (' + helper[0] + ')' : '') + ' is not installed. The image is public and needs none: the runner\'s owner removes "credsStore" from ~/.docker/config.json, installs the helper, or runs once: docker pull ' + (image || '<image>') + '. This is the runner\'s setup, not your code.'
+  }
+  if (/Cannot connect to the Docker daemon|error during connect|Is the docker daemon running/i.test(t)) return 'the container engine is not running on the runner. This is the runner\'s setup, not your code.'
+  if (/pull access denied|manifest unknown|not found: manifest|Unable to find image .* locally[\s\S]*(denied|not found|error)/i.test(t)) return 'the check image ' + (image || '') + ' could not be pulled. This is the runner\'s setup, not your code.'
+  if (exit === 124) return 'it ran out of time (verifyTimeoutMinutes).'
+  if (exit === 125) return 'the container engine refused to start the check (exit 125). This is the runner\'s setup, not your code.'
+  if (exit === 137) return 'it was killed (out of memory? the runner\'s verifyMemory limits the container).'
+  if (exit === 127) {
+    if (/^docker:|^podman:|could not start: spawn/m.test(t)) return 'the container engine could not be started on the runner (exit 127). This is the runner\'s setup, not your code.'
+    const m = /(?:sh: \d+: |sh: |\/bin\/sh: \d+: )?([\w./-]+): (?:not found|command not found)/.exec(t)
+    return 'a command was not found' + (m ? ' (' + m[1] + ')' : '') + (image ? ' inside ' + image + ': the image lacks a tool this repository\'s check needs' : ' on the runner') + '.'
+  }
+  if (exit === 126) return 'a command could not be executed (exit 126: not executable, e.g. mvnw without its executable bit; the checks run it with sh).'
+  return null
 }
 
 /**
@@ -110,7 +137,7 @@ export function imageFor(cfg: Pick<SandboxConfig, 'verifyImage'>, toolchain: Too
 /** One step of a check: a program and its arguments (a container run names its container with `--name`). */
 type Step = { argv: string[] }
 /** One baked check: what the agent sees, the steps the tool runs, and the variables it needs from the runner. */
-export type Baked = { name: CheckName; command: string; fetch: boolean; steps: Step[]; env: Record<string, string> }
+export type Baked = { name: CheckName; command: string; fetch: boolean; steps: Step[]; env: Record<string, string>; image: string | null }
 
 /** Variables the container engine's client needs (none secret), passed to the tool as they are on the runner. */
 const ENGINE_ENV = ['DOCKER_HOST', 'DOCKER_CONTEXT', 'DOCKER_CONFIG', 'DOCKER_CERT_PATH', 'DOCKER_TLS_VERIFY', 'CONTAINER_HOST', 'CONTAINER_CONNECTION', 'XDG_RUNTIME_DIR', 'PATH', 'HOME']
@@ -140,6 +167,8 @@ export function bakeChecks(o: {
    */
   fetch?: { dir: string; command: string; home: string } | null
   env?: NodeJS.ProcessEnv
+  /** 1.80.0: variables the engine's client needs for this image (the runner's own docker config: sandbox-image.ts). */
+  engineEnv?: Record<string, string>
   uid?: number
   gid?: number
 }): Baked[] {
@@ -181,13 +210,14 @@ export function bakeChecks(o: {
         : []
       const keep: Record<string, string> = {}
       for (const k of ENGINE_ENV) if (env[k] !== undefined) keep[k] = env[k]!
-      out.push({ name, command, fetch: !!f, steps: [...fetchSteps, run(name, o.dir, o.gitDirs, false, command)], env: keep })
+      for (const [k, v] of Object.entries(o.engineEnv ?? {})) keep[k] = v
+      out.push({ name, command, fetch: !!f, steps: [...fetchSteps, run(name, o.dir, o.gitDirs, false, command)], env: keep, image: o.image })
     } else {
       // Security review L2: the runner's own variables only, not the `verifyEnv` pass-throughs (they may be tokens),
       // and nothing of them written into the tool. On this machine the owner's own home stays (their build settings).
       const keep: Record<string, string> = {}
       for (const [k, v] of Object.entries(checkEnv(env, []))) if (v !== undefined) keep[k] = v
-      out.push({ name, command, fetch: false, steps: [{ argv: ['sh', '-c', command] }], env: keep })
+      out.push({ name, command, fetch: false, steps: [{ argv: ['sh', '-c', command] }], env: keep, image: null })
     }
   }
   return out
@@ -204,6 +234,7 @@ export function bakeChecks(o: {
  */
 export const CHECK_TOOL_SOURCE = String.raw`
 import { spawn, spawnSync } from 'node:child_process'
+const explainCheckFailure = ${'$'}{EXPLAIN}
 import { appendFileSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
@@ -227,7 +258,7 @@ for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP']) {
   })
 }
 
-function runStep(step, env) {
+function runStep(step, env, errTail) {
   return new Promise((resolve) => {
     const argv = step.argv.slice()
     const at = argv.indexOf('--name')
@@ -256,7 +287,12 @@ function runStep(step, env) {
     try {
       // Under the keeper, the leader of the step's own group (security review M2, 1.79.1): its command line carries the
       // run's marker, which is how the run's cleanup knows a group this tool started.
-      child = spawn(process.execPath, [KEEPER, 'yoda-check-keeper:' + MARK, ...argv], { stdio: ['inherit', 'inherit', 'inherit', 'ipc'], env, detached: group })
+      child = spawn(process.execPath, [KEEPER, 'yoda-check-keeper:' + MARK, ...argv], { stdio: ['inherit', 'inherit', 'pipe', 'ipc'], env, detached: group })
+      // The error output goes on to the agent, and its end is kept to say why a step failed (1.80.0).
+      child.stderr.on('data', (d) => {
+        process.stderr.write(d)
+        errTail.text = (errTail.text + d.toString()).slice(-4000)
+      })
     } catch (e) {
       process.stderr.write('yoda-check: could not start: ' + e.message + '\n')
       return done(127)
@@ -296,16 +332,19 @@ async function main() {
     process.stdout.write('yoda-check ' + name + ': ' + c.command + '\n')
     const started = Date.now()
     let exit = 0
+    const errTail = { text: '' }
     for (const [i, step] of c.steps.entries()) {
       if (c.fetch && i === 0) process.stdout.write('yoda-check ' + name + ': fetching the dependencies of the default branch\'s build files\n')
-      exit = await runStep(step, c.env)
+      errTail.text = ''
+      exit = await runStep(step, c.env, errTail)
       if (exit === 124) process.stderr.write('yoda-check: ' + name + ' timed out\n')
       if (exit !== 0) break
     }
+    const why = exit === 0 ? null : explainCheckFailure(exit, errTail.text, c.image ?? null)
     try {
-      appendFileSync(LOG, JSON.stringify({ name, exit, seconds: Math.round((Date.now() - started) / 1000), at: new Date().toISOString() }) + '\n')
+      appendFileSync(LOG, JSON.stringify({ name, exit, seconds: Math.round((Date.now() - started) / 1000), at: new Date().toISOString(), ...(why ? { why } : {}) }) + '\n')
     } catch {}
-    process.stdout.write('yoda-check ' + name + ': ' + (exit === 0 ? 'PASS' : 'FAIL (exit ' + exit + ')') + '\n')
+    process.stdout.write('yoda-check ' + name + ': ' + (exit === 0 ? 'PASS' : 'FAIL (exit ' + exit + ')' + (why ? ': ' + why : '')) + '\n')
     if (exit !== 0) {
       code = exit
       if (name === 'install') break
@@ -315,6 +354,9 @@ async function main() {
 }
 main().then((code) => process.exit(code))
 `
+
+/** The tool's source with the failure explainer in it (one function, shared with the runner). */
+export const checkToolSource = () => CHECK_TOOL_SOURCE.replace('${EXPLAIN}', explainCheckFailure.toString())
 
 /**
  * The keeper of one step (`node yoda-check-keeper.mjs yoda-check-keeper:<mark> <argv...>`), started by `yoda-check` as
@@ -420,7 +462,7 @@ export async function installCheckTool(
   const bin = await mkdtemp(join(tmpdir(), 'yoda-runner-check-'))
   const tool = join(bin, 'yoda-check.mjs')
   await writeFile(join(bin, 'yoda-check.json'), JSON.stringify({ checks: baked, log: o.log, timeoutMs: o.timeoutMs, mark }), { mode: 0o400 })
-  await writeFile(tool, CHECK_TOOL_SOURCE, { mode: 0o500 })
+  await writeFile(tool, checkToolSource(), { mode: 0o500 })
   // Not executable: only `yoda-check` (the runner's node) starts it.
   await writeFile(join(bin, 'yoda-check-keeper.mjs'), CHECK_KEEPER_SOURCE, { mode: 0o400 })
   await writeFile(join(bin, 'yoda-check'), `#!/bin/sh\nexec ${sh(process.execPath)} ${sh(tool)} "$@"\n`, { mode: 0o500 })
@@ -452,16 +494,16 @@ export async function agentChecksNote(log: string): Promise<string | null> {
   } catch {
     return null
   }
-  const last = new Map<string, { exit: number; seconds: number }>()
+  const last = new Map<string, { exit: number; seconds: number; why?: string }>()
   for (const line of text.split('\n')) {
     try {
-      const r = JSON.parse(line) as { name?: unknown; exit?: unknown; seconds?: unknown }
-      if (typeof r.name === 'string' && typeof r.exit === 'number') last.set(r.name, { exit: r.exit, seconds: typeof r.seconds === 'number' ? r.seconds : 0 })
+      const r = JSON.parse(line) as { name?: unknown; exit?: unknown; seconds?: unknown; why?: unknown }
+      if (typeof r.name === 'string' && typeof r.exit === 'number') last.set(r.name, { exit: r.exit, seconds: typeof r.seconds === 'number' ? r.seconds : 0, ...(typeof r.why === 'string' ? { why: r.why.slice(0, 600) } : {}) })
     } catch {
       /* not a line of ours */
     }
   }
   if (!last.size) return null
-  const runs = [...last].map(([name, r]) => `- ${name}: ${r.exit === 0 ? 'ผ่าน / pass' : `ไม่ผ่าน / fail (exit ${r.exit})`} (${r.seconds}s)`)
+  const runs = [...last].map(([name, r]) => `- ${name}: ${r.exit === 0 ? 'ผ่าน / pass' : `ไม่ผ่าน / fail (exit ${r.exit})`} (${r.seconds}s)${r.why ? `: ${r.why}` : ''}`)
   return ['การตรวจที่ agent รันเองใน sandbox ของ runner (ครั้งล่าสุดของแต่ละอย่าง) / Checks the agent ran in the runner\'s sandbox (the last run of each):', ...runs].join('\n')
 }

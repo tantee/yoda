@@ -36,6 +36,16 @@ describe('the code agent\'s git guard (1.70.0, security re-review N1)', () => {
     return { code: r.status, out: `${r.stdout}${r.stderr}` }
   }
 
+  it('1.80.0: lets the agent list branches, never delete, move or force one', () => {
+    expect(run('git branch --show-current').code).toBe(0)
+    expect(run('git branch -a').code).toBe(0)
+    for (const cmd of ['git branch -D main', 'git branch -df x', 'git branch --delete x', 'git branch -m new', 'git branch --force x HEAD', 'git branch -u origin/main']) {
+      const r = run(cmd)
+      expect(r.code, cmd).toBe(128)
+      expect(r.out, cmd).toContain('refused')
+    }
+  })
+
   it('lets the agent work in its worktree', () => {
     expect(run('git status --porcelain').code).toBe(0)
     expect(run('git diff a.txt').out).toContain('+two')

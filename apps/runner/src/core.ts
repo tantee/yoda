@@ -35,6 +35,10 @@ import {
   type KeptSessionsInput,
   type CheckPushInput,
   PackSession,
+  ToolApprovalState,
+  type RequestToolApprovalInput,
+  type ToolApprovalStatusInput,
+  type ReportToolDecisionsInput,
 } from '@yoda/shared'
 import { z } from 'zod'
 import { mcpUrl, type RunnerConfig } from './config.js'
@@ -147,6 +151,9 @@ const Outputs = {
   open_merge_request: z.object({ mrIid: z.number().int(), url: z.string() }),
   kept_sessions: z.object({ drop: z.array(z.string()) }),
   check_push: z.object({ ok: z.literal(true) }),
+  request_tool_approval: ToolApprovalState,
+  tool_approval_status: ToolApprovalState,
+  report_tool_decisions: z.object({ recorded: z.number().int() }),
   submit_result: z.object({ outcome: z.enum(['accepted', 'needs_person', 'already_done', 'task_unavailable', 'repos_pending']) }),
   ask_human: z.object({ discussionId: z.string() }),
   release_task: z.object({ released: z.literal(true) }),
@@ -252,6 +259,10 @@ export class CoreClient {
   keptSessions = (input: KeptSessionsInput) => this.call('kept_sessions', input)
   /** 1.47.0: may the run still push this imported branch (core 1.47+)? Refused (an McpToolError) when not. */
   checkPush = (input: CheckPushInput) => this.call('check_push', input)
+  /** 1.80.0: the supervisor asks core to decide an agent's call (core 1.80+; an older core refuses the unknown tool). */
+  requestToolApproval = (input: RequestToolApprovalInput) => this.call('request_tool_approval', input)
+  toolApprovalStatus = (input: ToolApprovalStatusInput) => this.call('tool_approval_status', input)
+  reportToolDecisions = (input: ReportToolDecisionsInput) => this.call('report_tool_decisions', input)
   attachArtifact = (input: AttachArtifactInput) => this.call('attach_artifact', input)
   readAttachment = (input: ReadAttachmentInput) => this.call('read_attachment', input)
   infraListSources = (input: Partial<ListSourcesInput> = {}) => this.call('infra_list_sources', input)

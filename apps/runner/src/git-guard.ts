@@ -143,6 +143,16 @@ while (i < args.length && args[i].startsWith('-')) {
 }
 const cmd = args[i]
 
+// 1.80.0: a code run may list branches; creating one is harmless, but never deleting, moving, copying or forcing one,
+// or pointing one at another upstream (short options may be clustered: -df).
+if (cmd === 'branch') {
+  for (const a of args.slice(i + 1)) {
+    if (a === '--') break
+    if (/^--(delete|move|copy|force|set-upstream-to|unset-upstream|edit-description|track|no-track)(=|$)/.test(a)) refuse(a.split('=')[0])
+    if (/^-[A-Za-z]+$/.test(a) && /[dDmMcCfut]/.test(a.slice(1))) refuse(a)
+  }
+}
+
 if (cmd && GUARDED.has(cmd)) {
   if (!inside(here)) refuse('the folder ' + here + ' is outside the worktree')
   const rest = args.slice(i + 1)

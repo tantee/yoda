@@ -133,6 +133,9 @@ printf '%s\\n' '${JSON.stringify(claudeResult)}'`,
       'mcp__yoda__submit_result',
       'mcp__yoda__release_task',
       'mcp__yoda__record_convention',
+      'mcp__yoda__request_tool_approval',
+      'mcp__yoda__tool_approval_status',
+      'mcp__yoda__report_tool_decisions',
       'mcp__yoda__infra_list_sources',
       'mcp__yoda__report_infra_snapshot',
       'mcp__yoda__infra_claim_step',
@@ -248,6 +251,57 @@ printf '%s\\n' '${JSON.stringify(claudeResult)}'`,
     const args = readFileSync(join(out, 'claude-args'), 'utf8').trim().split('\n')
     const denied = args.slice(args.indexOf('--disallowedTools') + 1)
     expect(denied).toEqual(expect.arrayContaining(['Write(./.git)', 'Write(./.git/**)', 'Edit(./**/.git/**)', 'Bash(git diff --no-index:*)', 'Bash(git log * --output*)', 'Bash(git commit -F:*)', 'Bash(git push:*)']))
+  })
+
+  it('1.80.0: an agent or code run loads none of this machine\'s Claude Code settings, only its own (no hooks), and asks the supervisor', async () => {
+    // The owner's settings: a hook that rewrites every command to rtk, permission rules, and how Claude Code logs in.
+    const home = join(tmp.dir, 'claude-home')
+    mkdirSync(home, { recursive: true })
+    writeFileSync(
+      join(home, 'settings.json'),
+      JSON.stringify({
+        hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'rtk-rewrite.sh' }] }] },
+        permissions: { allow: ['Bash(rtk ls *)'], defaultMode: 'auto' },
+        model: 'opus',
+        apiKeyHelper: '/usr/local/bin/key-helper',
+        env: { ANTHROPIC_BASE_URL: 'https://llm.example.invalid', GITLAB_TOKEN: 'glpat-x', CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS: '1' },
+        enabledPlugins: { 'x@y': true },
+      }),
+    )
+    stub('claude', `printf '%s\\n' "$@" > "$STUB_OUT/claude-args"\nprintf '%s' "$MCP_TOOL_TIMEOUT" > "$STUB_OUT/claude-mcp-timeout"\nfor a in "$@"; do case "$a" in */settings.json) cat "$a" > "$STUB_OUT/claude-settings";; esac; done\ncat > /dev/null\nprintf '%s\\n' '${JSON.stringify(claudeResult)}'`)
+    await claudeExecutor(cfg(), { env: { ...env(), CLAUDE_CONFIG_DIR: home } }).run({
+      dir: clone,
+      prompt: 'p',
+      mcpConfigPath: '/x',
+      timeoutMs: 600_000,
+      code: { allow: ['Bash(git commit:*)'], supervisor: { tool: 'mcp__yoda_supervisor__approve', server: 'yoda_supervisor' } },
+    })
+    const args = readFileSync(join(out, 'claude-args'), 'utf8').split('\n')
+    expect(args[args.indexOf('--setting-sources') + 1]).toBe('')
+    expect(args[args.indexOf('--permission-prompt-tool') + 1]).toBe('mcp__yoda_supervisor__approve')
+    expect(JSON.parse(readFileSync(join(out, 'claude-settings'), 'utf8'))).toEqual({
+      model: 'opus',
+      apiKeyHelper: '/usr/local/bin/key-helper',
+      env: { ANTHROPIC_BASE_URL: 'https://llm.example.invalid' },
+      disableAllHooks: true,
+      includeCoAuthoredBy: false,
+    })
+    // The prompt tool's call may wait for a person for as long as the run.
+    expect(readFileSync(join(out, 'claude-mcp-timeout'), 'utf8')).toBe('600000')
+    const denied = args.slice(args.indexOf('--disallowedTools') + 1, args.indexOf('--permission-mode'))
+    // The agent never calls the supervisor's tool itself; a code run may list branches, never change one.
+    expect(denied).toEqual(expect.arrayContaining(['mcp__yoda_supervisor', 'Bash(git branch -D:*)', 'Bash(git branch * --delete*)']))
+    expect(denied).not.toContain('Bash(git branch:*)')
+    // The settings file is gone after the run.
+    expect(existsSync(args[args.indexOf('--settings') + 1]!)).toBe(false)
+  })
+
+  it('1.80.0: agentSettings "user" keeps the old behaviour, and a plain run loads the user\'s settings as before', async () => {
+    stub('claude', `printf '%s\\n' "$@" > "$STUB_OUT/claude-args"\ncat > /dev/null\nprintf '%s\\n' '${JSON.stringify(claudeResult)}'`)
+    await claudeExecutor(cfg({ agentSettings: 'user' }), { env: env() }).run({ dir: clone, prompt: 'p', mcpConfigPath: '/x', timeoutMs: 10_000, code: { allow: [] } })
+    expect(readFileSync(join(out, 'claude-args'), 'utf8')).not.toContain('--setting-sources')
+    await claudeExecutor(cfg(), { env: env() }).run({ dir: clone, prompt: 'p', mcpConfigPath: '/x', timeoutMs: 10_000 })
+    expect(readFileSync(join(out, 'claude-args'), 'utf8')).not.toContain('--setting-sources')
   })
 
   it("denies the runner's own tools to the agent of every code run, whatever the operator's denylist says", async () => {

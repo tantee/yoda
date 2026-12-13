@@ -46,7 +46,7 @@ export const YODA_TOOLS = [
 ] as const
 
 /** Core's tools the runner calls itself and its agent never may (1.67+): a convention it detected (codegen). */
-export const RUNNER_OWN_TOOLS = ['record_convention'] as const
+export const RUNNER_OWN_TOOLS = ['record_convention', 'request_tool_approval', 'tool_approval_status', 'report_tool_decisions'] as const
 
 /**
  * Claude Code rules for core tools only the runner itself calls (its convention note, the infra collector): denied to
@@ -114,6 +114,10 @@ export const DEFAULT_DISALLOWED_TOOLS = [
   'mcp__yoda__release_task',
   // The runner's own tools (1.67+, security re-review N1): never the agent's, in any run.
   'mcp__yoda__record_convention',
+  // 1.80.0: the supervisor's own calls to core (an agent asking itself for an approval would bypass the runner's policy).
+  'mcp__yoda__request_tool_approval',
+  'mcp__yoda__tool_approval_status',
+  'mcp__yoda__report_tool_decisions',
 ]
 
 /**
@@ -308,6 +312,25 @@ export const RunnerConfig = z.object({
    * to commit on its branch, never on `.git` itself or outside the worktree.
    */
   codeBuildTools: z.enum(['auto', 'on', 'off']).default('auto'),
+  /**
+   * 1.80.0: which Claude Code settings the agent of an agent task or code run loads. `isolated` (default): none of this
+   * machine's user, project or local settings (no hooks such as one that rewrites commands, no permission rules,
+   * plugins or CLAUDE.md memory), only how Claude Code authenticates and its model (agent-settings.ts). `user`: the
+   * settings of the user the runner runs as, as before 1.80 (their hooks run on every call of the agent).
+   */
+  agentSettings: z.enum(['isolated', 'user']).default('isolated'),
+  /**
+   * 1.80.0: supervised approvals in code runs (docs/design/runner-supervised-approvals.md). A call Claude Code's rules
+   * neither allow nor deny goes to the runner's supervisor (its written policy), then to core (a standing approval,
+   * Yoda's AI for low-risk calls, then a person on the task page) while the agent waits. Off: such calls are refused,
+   * as before 1.80.
+   */
+  supervise: z.boolean().default(true),
+  /**
+   * How long the agent waits for a person to answer one approval (minutes; never past the run's own time). 0: it never
+   * waits for a person (only a standing approval or Yoda's AI can allow a call).
+   */
+  approvalWaitMinutes: z.number().int().min(0).max(24 * 60).default(30),
   /** Claude Code `--allowedTools`: headless runs deny anything not allowed (MCP tools, Bash). */
   allowedTools: z.array(z.string().min(1)).default(DEFAULT_ALLOWED_TOOLS),
   /** Claude Code `--disallowedTools`: denied even when another rule would allow them. */
@@ -593,20 +616,23 @@ export function warnConfigOnce(cfg: RunnerConfig, write: (line: string) => void 
 export const mcpUrl = (cfg: Pick<RunnerConfig, 'coreUrl'>) => `${cfg.coreUrl.replace(/\/+$/, '')}/mcp`
 
 /** The Claude Code MCP config for core's server. Holds the token: write it only to a private file. */
-export const mcpConfig = (cfg: Pick<RunnerConfig, 'coreUrl' | 'token'>) => ({
-  mcpServers: { yoda: { type: 'http', url: mcpUrl(cfg), headers: { Authorization: `Bearer ${cfg.token}` } } },
+export const mcpConfig = (cfg: Pick<RunnerConfig, 'coreUrl' | 'token'>, extra: Record<string, McpServerEntry> = {}) => ({
+  mcpServers: { ...extra, yoda: { type: 'http', url: mcpUrl(cfg), headers: { Authorization: `Bearer ${cfg.token}` } } },
 })
+
+/** Another MCP server of a run (1.80.0: the supervisor's permission prompt tool, a local program). */
+export type McpServerEntry = { type: 'stdio'; command: string; args: string[] }
 
 /**
  * Writes the MCP config to `<private temp dir>/mcp.json` (dir 0700, file 0600) and returns its path. Remove it
  * with `removeMcpConfigFile` (or use `withMcpConfigFile`) as soon as the run ends.
  */
-export function mcpConfigFile(cfg: Pick<RunnerConfig, 'coreUrl' | 'token'>): string {
+export function mcpConfigFile(cfg: Pick<RunnerConfig, 'coreUrl' | 'token'>, extra: Record<string, McpServerEntry> = {}): string {
   const dir = mkdtempSync(join(tmpdir(), 'yoda-runner-mcp-'))
   chmodSync(dir, 0o700)
   const path = join(dir, 'mcp.json')
   try {
-    writeFileSync(path, JSON.stringify(mcpConfig(cfg)), { mode: 0o600, flag: 'wx' })
+    writeFileSync(path, JSON.stringify(mcpConfig(cfg, extra)), { mode: 0o600, flag: 'wx' })
     chmodSync(path, 0o600)
   } catch (err) {
     rmSync(dir, { recursive: true, force: true })
@@ -623,8 +649,8 @@ export function removeMcpConfigFile(path: string): void {
 }
 
 /** Runs `fn` with a fresh MCP config file that is deleted afterwards, even when `fn` throws. */
-export async function withMcpConfigFile<T>(cfg: Pick<RunnerConfig, 'coreUrl' | 'token'>, fn: (path: string) => Promise<T>): Promise<T> {
-  const path = mcpConfigFile(cfg)
+export async function withMcpConfigFile<T>(cfg: Pick<RunnerConfig, 'coreUrl' | 'token'>, fn: (path: string) => Promise<T>, extra: Record<string, McpServerEntry> = {}): Promise<T> {
+  const path = mcpConfigFile(cfg, extra)
   try {
     return await fn(path)
   } finally {
