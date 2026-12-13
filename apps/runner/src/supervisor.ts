@@ -3,7 +3,7 @@ import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { createServer, type Server, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, relative, sep } from 'node:path'
-import { isTokenSaverName, normalizedCommand, readCommand, rewriteForTokenSaver, unwrapCommand, type PinnedTokenSaver, type ShellSegment } from '@yoda/shared'
+import { bashRuleMatches, isTokenSaverName, normalizedCommand, readCommand, rewriteForTokenSaver, unwrapCommand, type PinnedTokenSaver, type ShellSegment } from '@yoda/shared'
 import { redactCommand } from './build-tools.js'
 
 /**
@@ -389,6 +389,15 @@ export function judgeLocally(req: PromptRequest, scope: SupervisorScope): LocalV
   if (!command.trim()) return { verdict: 'deny', why: 'an empty command', normalized }
   const read = readCommand(command)
   if (!read.ok) return { verdict: 'escalate', why: `the runner's policy does not read ${read.why}`, normalized }
+  // Security re-review of 1.81.0 (R-M1): the operator's Bash deny rules hold on the real command too. Claude Code
+  // matches them on the text as typed, so `rtk git commit`, `rtk proxy git commit` and `command git commit` pass a
+  // `Bash(git commit:*)` rule and come here; each command is matched again with its wrappers off.
+  const denials = scope.bashDenials ?? []
+  if (denials.length) {
+    const texts = [command, normalized, ...read.segments.flatMap((seg) => [[...seg.assigns, ...seg.argv].join(' '), [...seg.assigns, ...unwrapCommand(seg.argv, pinned).argv].join(' '), unwrapCommand(seg.argv, pinned).argv.join(' ')])]
+    const rule = denials.find((r) => texts.some((t) => bashRuleMatches(r, t)))
+    if (rule) return { verdict: 'deny', why: `the runner's settings deny it (${rule})`, normalized }
+  }
   let escalate: string | null = null
   // Security review of 1.81.0 (L3): a command naming `.claude/` (git mv, restore, checkout of such a file) goes to a
   // person while the hook is on.

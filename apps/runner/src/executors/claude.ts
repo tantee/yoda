@@ -1,8 +1,8 @@
 import { delimiter } from 'node:path'
-import { RunUsage } from '@yoda/shared'
+import { RunUsage, bashRuleMatches } from '@yoda/shared'
 import { AGENT_ALLOWED_TOOLS, AGENT_DISALLOWED_TOOLS, AGENT_MOCK_RULES, AGENT_OUT_RULES, RUNNER_ONLY_TOOL_RULES, agentFileTools, agentGitDenials, agentInfraChangeTools, agentKnowledgeTools, agentWebTools, agentWriteRules, type RunnerConfig } from '../config.js'
 import { claudeStream, type ClaudeResultEvent } from '../session.js'
-import { CODE_GIT_DENIALS, deniedCalls } from '../build-tools.js'
+import { CODE_GIT_DENIALS, codeDenials, deniedCalls } from '../build-tools.js'
 import { installGitGuard } from '../git-guard.js'
 import { isolatedSettingsArgs } from '../agent-settings.js'
 import { installSaverLink, saverEnv } from '../token-saver.js'
@@ -137,24 +137,27 @@ export const readOnlyRules = (dir: string): string[] => {
  * its final `result` event is the run's result. `stream-json` prints one message per line whatever the user's
  * `verbose` setting (with it on, `json` prints an array of every message instead of the result object).
  */
-/**
- * 1.80.0: a code run's git may list branches (`git branch --show-current`, the supervisor allows it): the default
- * blanket denial gives way to the denials of what changes a branch. A list the operator wrote stays as written.
- */
-export const CODE_BRANCH_DENIALS = ['-d', '-D', '--delete', '-m', '-M', '--move', '-c', '-C', '--copy', '-f', '--force', '-u', '--set-upstream-to', '--unset-upstream', '--edit-description'].flatMap((o) => [
-  `Bash(git branch ${o}:*)`,
-  `Bash(git branch * ${o}*)`,
-])
+export { CODE_BRANCH_DENIALS } from '../build-tools.js'
 /**
  * Security review of 1.81.0 (L3): with the token saver's hook the run's settings no longer turn every hook off, so a
  * code run's file tools never write Claude Code's own folder (agents and skills with hooks of their own). The
  * supervisor refuses any case of `.claude` when it is asked; these cover the common spellings without a prompt.
  */
-export const CLAUDE_CONFIG_DENIALS = ['.claude', '.Claude', '.CLAUDE'].flatMap((n) =>
+/** Every case spelling of `.claude` (64): a case-insensitive file system (APFS, NTFS) reads them as one folder. */
+export const CLAUDE_DIR_SPELLINGS: string[] = [...'claude'].reduce<string[]>((acc, ch) => acc.flatMap((p) => [p + ch, p + ch.toUpperCase()]), ['.'])
+export const CLAUDE_CONFIG_DENIALS = CLAUDE_DIR_SPELLINGS.flatMap((n) =>
   ['Write', 'Edit', 'MultiEdit', 'NotebookEdit'].flatMap((t) => [`${t}(./${n}/**)`, `${t}(./**/${n}/**)`]),
 )
-const codeDenials = (disallowed: readonly string[]): string[] =>
-  disallowed.includes('Bash(git branch:*)') ? [...disallowed.filter((t) => t !== 'Bash(git branch:*)'), ...CODE_BRANCH_DENIALS] : [...disallowed]
+/**
+ * Security re-review of 1.81.0 (R1): a Claude Code allow rule answers before the permission prompt tool, so with the
+ * supervisor on a code run gets no allow rule that lets a git command through: every git call goes to the supervisor's
+ * policy (`judgeLocally`), which allows the same everyday git and escalates or refuses the rest (`git mv` into
+ * `.claude/`, `git restore -s`, `git commit --amend`, `add -f`, a worktree with links out). This was so since 1.80.0.
+ */
+const GIT_PROBES = ['git add -f x', 'git commit --amend', 'git status', 'git diff', 'git log', 'git show', 'git restore -s HEAD x', 'git rm -f x', 'git mv a .claude/a', 'git grep x', 'git blame x']
+export const letsGitThrough = (rule: string): boolean => /^Bash\(\s*git\b/.test(rule) || GIT_PROBES.some((c) => bashRuleMatches(rule, c))
+/** The allow rules of a supervised code run: none that lets a git command round the supervisor. */
+export const supervisedAllow = (allowed: readonly string[]): string[] => allowed.filter((r) => !letsGitThrough(r))
 
 export function claudeExecutor(
   cfg: Pick<RunnerConfig, 'permissionMode' | 'extraArgs' | 'allowedTools' | 'disallowedTools'> & Partial<Pick<RunnerConfig, 'agentExecTools' | 'agentSettings'>>,
@@ -168,7 +171,7 @@ export function claudeExecutor(
         ? agentTools(cfg, input.agent.exec, input.agent.web, input.agent.knowledge, input.agent.files, input.agent.toolRules, input.agent.write ?? null, input.agent.infraChange ?? false, input.agent.mockup ?? false)
         : input.code
           ? // A code run (1.70.0, security review M1): its git commands, never on .git itself or outside the worktree.
-            { allowed: [...new Set([...cfg.allowedTools, ...input.code.allow])], disallowed: [...codeDenials(cfg.disallowedTools), ...agentGitDenials('.'), ...CODE_GIT_DENIALS, ...(saver ? CLAUDE_CONFIG_DENIALS : [])], mode: cfg.permissionMode }
+            { allowed: ((all) => (input.code!.supervisor ? supervisedAllow(all) : all))([...new Set([...cfg.allowedTools, ...input.code.allow])]), disallowed: [...codeDenials(cfg.disallowedTools), ...agentGitDenials('.'), ...CODE_GIT_DENIALS, ...(saver ? CLAUDE_CONFIG_DENIALS : [])], mode: cfg.permissionMode }
           : { allowed: cfg.allowedTools, disallowed: cfg.disallowedTools, mode: cfg.permissionMode }
       // A folder added read-only (an upstream checkout, a step's in/) is read-only for Claude too, not by the prompt
       // alone (security review L4): file edits there are denied (an absolute path rule starts with //).

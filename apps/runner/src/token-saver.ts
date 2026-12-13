@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process'
-import { accessSync, constants, existsSync, lstatSync, realpathSync, statSync } from 'node:fs'
+import { accessSync, constants, existsSync, lstatSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { chmod, mkdtemp, rm, symlink } from 'node:fs/promises'
-import { homedir, tmpdir } from 'node:os'
+import { homedir, tmpdir, userInfo } from 'node:os'
 import { delimiter, dirname, isAbsolute, join, sep } from 'node:path'
 import { TOKEN_SAVERS, type PinnedTokenSaver, type TokenSaverName } from '@yoda/shared'
 import type { RunnerConfig } from './config.js'
@@ -33,10 +33,32 @@ const USER_DIRS = (home: string) => [join(home, '.cargo', 'bin'), join(home, '.l
 const WELL_KNOWN = (home: string) => [...SYSTEM_DIRS, ...USER_DIRS(home)]
 
 /**
- * Groups a folder or binary may be writable by (security review of 1.81.0, L2): the runner user's own primary group,
- * and the groups whose members can become root anyway (wheel; macOS's admin, which owns Homebrew's folders).
+ * Groups a folder or binary may be writable by (security review of 1.81.0, L2): those whose members can become root
+ * anyway (wheel; macOS's admin, which owns Homebrew's folders), and the runner user's primary group only when it is
+ * the user's own (security re-review R-L2: a Linux user-private group, named after the user, with no other members).
+ * A shared primary group, macOS's `staff` above all, which every local user is in, is never trusted.
  */
-export const trustedGroups = (gid: number): number[] => [gid, 0, ...(process.platform === 'darwin' ? [80] : [])]
+export const trustedGroups = (gid: number, privateGroup = false): number[] => [0, ...(process.platform === 'darwin' ? [80] : []), ...(privateGroup && gid > 0 ? [gid] : [])]
+
+/** Whether `gid` is `user`'s private group: `/etc/group` names it after the user and lists no other member (never on macOS). */
+export function isUserPrivateGroup(gid: number, user: string = safeUser(), groupFile = '/etc/group'): boolean {
+  if (process.platform === 'darwin' || gid <= 0 || !user) return false
+  let text: string
+  try {
+    text = readFileSync(groupFile, 'utf8')
+  } catch {
+    return false
+  }
+  const rows = text.split('\n').map((l) => l.split(':')).filter((f) => f.length >= 3 && Number(f[2]) === gid)
+  return rows.length === 1 && rows[0]![0] === user && (rows[0]![3] ?? '').split(',').every((m) => !m.trim() || m.trim() === user)
+}
+const safeUser = (): string => {
+  try {
+    return userInfo().username
+  } catch {
+    return ''
+  }
+}
 
 const real = (p: string): string => {
   try {
@@ -52,7 +74,7 @@ const within = (p: string, root: string) => p === root || p.startsWith(root.ends
  * runner's user, not writable by everyone, and so is every folder above it; outside `forbidden` (the run folders, the
  * temp folder).
  */
-export function untrusted(file: string, opts: { uid: number; gid?: number; forbidden: string[] }): string | null {
+export function untrusted(file: string, opts: { uid: number; gid?: number; privateGroup?: boolean; forbidden: string[] }): string | null {
   if (!isAbsolute(file)) return `${file} is not an absolute path`
   for (const f of opts.forbidden.map(real)) if (within(file, f)) return `${file} is inside ${f}, where runs write`
   let st
@@ -66,7 +88,8 @@ export function untrusted(file: string, opts: { uid: number; gid?: number; forbi
   const owned = (s: { uid: number }) => s.uid === 0 || s.uid === opts.uid
   if (!owned(st)) return `${file} belongs to another user (uid ${st.uid})`
   if (st.mode & 0o002) return `${file} is writable by everyone`
-  const groups = trustedGroups(opts.gid ?? process.getgid?.() ?? -1)
+  const gid = opts.gid ?? process.getgid?.() ?? -1
+  const groups = trustedGroups(gid, opts.privateGroup ?? isUserPrivateGroup(gid))
   const groupOk = (s: { mode: number; gid: number }) => !(s.mode & 0o020) || groups.includes(s.gid)
   if (!groupOk(st)) return `${file} is writable by its group (gid ${st.gid})`
   for (let d = dirname(file); ; d = dirname(d)) {

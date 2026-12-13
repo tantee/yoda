@@ -13,7 +13,7 @@ import { buildAgentPrompt, buildPrompt, followUpPrompt, type UpstreamCheckout } 
 import { contractFiles, detectCodegen, type Codegen } from './codegen.js'
 import { SessionSink, type SinkOptions } from './session.js'
 import { loadDevProfile, touchesUi, type LoadedProfile } from './devprofile.js'
-import { CODE_GIT_DENIALS, CODE_GIT_RULES, codeBuildRules, policyNote, type BuildHeld } from './build-tools.js'
+import { CODE_GIT_RULES, codeBashDenials, codeBuildRules, policyNote, type BuildHeld } from './build-tools.js'
 import { agentChecksNote, bakeChecks, checkCommands, checkHome, fetchPaths, imageFor, inferChecks, installCheckTool, type CheckTool } from './check-tool.js'
 import { ensureImage } from './sandbox-image.js'
 import { childEnv } from './executors/types.js'
@@ -1087,7 +1087,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
           log(`run ${runId}: the agent's git and reads go through ${saver.name} ${saver.version} (${saver.path})`)
         }
         supervisor = await startSupervisor(
-          { worktree: dir, roots: [dir, ...extraDirs.map((d) => d.path)], writable: [dir, ...extraDirs.filter((d) => d.writable).map((d) => d.path)], ...(saver ? { tokenSavers: [{ name: saver.name, path: saver.path }], bashDenials: [...cfg.disallowedTools, ...CODE_GIT_DENIALS].filter((r) => r === 'Bash' || r.startsWith('Bash(')) } : {}) },
+          { worktree: dir, roots: [dir, ...extraDirs.map((d) => d.path)], writable: [dir, ...extraDirs.filter((d) => d.writable).map((d) => d.path)], bashDenials: codeBashDenials(cfg.disallowedTools), ...(saver ? { tokenSavers: [{ name: saver.name, path: saver.path }] } : {}) },
           escalateToCore(repo.repoId),
           log,
           saver ? { name: saver.name, path: saver.path } : null,

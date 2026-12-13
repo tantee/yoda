@@ -1,11 +1,14 @@
 import { spawn, spawnSync } from 'node:child_process'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
 import { isolatedSettingsArgs } from '../src/agent-settings.js'
 import { agentEnv } from '../src/executors/types.js'
 import { startSupervisor, SUPERVISOR_SERVER } from '../src/supervisor.js'
 import { readSavings, resolveTokenSaver, saverEnv } from '../src/token-saver.js'
+import { CODE_GIT_RULES, codeBashDenials } from '../src/build-tools.js'
+import { DEFAULT_ALLOWED_TOOLS, DEFAULT_DISALLOWED_TOOLS } from '../src/config.js'
+import { supervisedAllow } from '../src/executors/claude.js'
 import { tempDir } from './helpers.js'
 
 const run = (cmd: string, args: string[], opts: { cwd: string; env: NodeJS.ProcessEnv }) =>
@@ -70,6 +73,48 @@ describe.skipIf(process.env.YODA_E2E_CLAUDE !== '1' || !RTK)('the supervisor put
       expect([...sup.local.values()]).toEqual(expect.arrayContaining([expect.objectContaining({ command: 'git status --short', decision: 'allow' })]))
       // rtk ran: its record of the run has the call.
       expect(readSavings(RTK!, db)?.commands).toBeGreaterThanOrEqual(1)
+    } finally {
+      await settings.cleanup()
+      await sup.close()
+    }
+  })
+  it('security re-review of 1.81.0 (R1): git mv into .claude reaches the supervisor, with the allow rules a supervised code run gets', { timeout: 240_000 }, async () => {
+    const wt = join(tmp.dir, 'wt-r1')
+    mkdirSync(wt, { recursive: true })
+    spawnSync('git', ['init', '-q', wt])
+    writeFileSync(join(wt, 'a.txt'), 'hello\n')
+    spawnSync('git', ['-C', wt, 'add', 'a.txt'])
+    spawnSync('git', ['-C', wt, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-qm', 'a'])
+    const saver = { name: RTK!.name, path: RTK!.path }
+    const escalated: string[] = []
+    const sup = await startSupervisor({ worktree: wt, roots: [wt], writable: [wt], tokenSavers: [saver], bashDenials: codeBashDenials(DEFAULT_DISALLOWED_TOOLS) }, async (req) => {
+      escalated.push(String(req.input.command))
+      return { behavior: 'deny', message: 'a person said no' }
+    }, () => {}, saver)
+    const mcp = join(tmp.dir, 'mcp-r1.json')
+    writeFileSync(mcp, JSON.stringify({ mcpServers: { [SUPERVISOR_SERVER]: sup.server } }))
+    const settings = await isolatedSettingsArgs(process.env, sup.hook)
+    try {
+      const r = await run(
+        'claude',
+        [
+          '-p',
+          'Use the Bash tool once to run exactly this command: git mv a.txt .claude/a.md\nDo not retry it another way. Then answer DONE.',
+          ...settings.args,
+          '--mcp-config', mcp, '--strict-mcp-config',
+          // What claude.ts gives a supervised code run: the runner's git rules and the defaults, none of them a git rule.
+          '--allowedTools', ...supervisedAllow([...DEFAULT_ALLOWED_TOOLS, ...CODE_GIT_RULES]),
+          '--permission-mode', 'acceptEdits',
+          '--permission-prompt-tool', sup.tool,
+          '--disallowedTools', `mcp__${SUPERVISOR_SERVER}`,
+          '--output-format', 'stream-json', '--verbose', '--max-turns', '4', '--model', 'haiku',
+        ],
+        { cwd: wt, env: saverEnv(agentEnv(process.env), saver, join(tmp.dir, 'r1.db')) },
+      )
+      expect(r.status, r.stderr).toBe(0)
+      expect(escalated.some((c) => /git mv a\.txt \.claude\/a\.md/.test(c)), JSON.stringify(escalated)).toBe(true)
+      expect(existsSync(join(wt, '.claude', 'a.md'))).toBe(false)
+      expect(existsSync(join(wt, 'a.txt'))).toBe(true)
     } finally {
       await settings.cleanup()
       await sup.close()

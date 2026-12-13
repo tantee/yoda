@@ -55,6 +55,25 @@ describe('give-back causes (1.81.0)', () => {
     expect(redactGiveBack('ssh: connect to host gitlab-01 port 22')).toContain('port 22')
   })
 
+  it('security re-review of 1.81.0 (L1): a host of any suffix, and an scp-style remote with no user', () => {
+    for (const [text, gone] of [
+      ["fatal: unable to access 'https://h/': Failed to connect to gitlab-01.example.xyz port 443 after 2 ms", 'gitlab-01'],
+      ['Failed to connect to gitlab-01 port 443', 'gitlab-01'],
+      ['To gitlab-01:grp/r.git\n ! [rejected] main -> main (fetch first)', 'gitlab-01'],
+      ["fatal: 'gitlab-01:grp/r.git' does not appear to be a git repository", 'gitlab-01'],
+      ['fatal: could not read from gitlab-01.corp.example.xyz', 'gitlab-01'],
+      ['proxy gitlab-01.example.xyz:8443 refused', 'gitlab-01'],
+      ['From gitlab-01:grp/r', 'gitlab-01'],
+      ['ssh: Could not resolve hostname gitlab-01: nodename nor servname provided', 'gitlab-01'],
+    ] as const) {
+      expect(redactGiveBack(text), text).not.toContain(gone)
+    }
+    // File names stay: they say what went wrong.
+    expect(redactGiveBack('hint: To fix this, pull first')).toBe('hint: To fix this, pull first')
+    expect(redactGiveBack('conflict markers left in src/app.test.ts and 503.txt')).toBe('conflict markers left in src/app.test.ts and 503.txt')
+    expect(redactGiveBack('ssh: connect to host gitlab-01 port 22: Connection refused')).toBe('ssh: connect to host [host] port 22: Connection refused')
+  })
+
   it('backs off 1, 2, 5, 10, then 15 minutes', () => {
     expect([1, 2, 3, 4, 5, 6, 50].map(giveBackBackoffMinutes)).toEqual([1, 2, 5, 10, 15, 15, 15])
   })

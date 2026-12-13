@@ -3,6 +3,10 @@ import { existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { findLinksOut, judgeLocally, withLinksOut, startSupervisor, type PromptRequest, type SupervisorScope } from '../src/supervisor.js'
+import { bashRuleMatches } from '@yoda/shared'
+import { CODE_GIT_RULES, codeBashDenials } from '../src/build-tools.js'
+import { DEFAULT_ALLOWED_TOOLS, DEFAULT_DISALLOWED_TOOLS } from '../src/config.js'
+import { supervisedAllow } from '../src/executors/claude.js'
 import { tempDir } from './helpers.js'
 
 const bash = (command: string): PromptRequest => ({ tool_name: 'Bash', input: { command, description: 'x' } })
@@ -436,6 +440,51 @@ describe('the supervisor over its socket (1.80.0)', () => {
     for (const cmd of ['git mv notes.md .claude/agents/x.md', 'git restore .claude/settings.json', 'git checkout -- .CLAUDE/x']) expect(judgeLocally(bash(cmd), scope).verdict, cmd).not.toBe('allow')
     // Without a saver (every hook off) the 1.80 rules stand.
     expect(judgeLocally({ tool_name: 'Write', input: { file_path: join(wt, '.claude/agents/x.md'), content: 'x' } }, { ...scope, tokenSavers: [] }).verdict).toBe('allow')
+  })
+
+  it('security re-review of 1.81.0 (R-M1): the operator\'s Bash deny rules hold when the agent types the wrapper itself', () => {
+    const wt = join(tmp.dir, 'wt-rm1')
+    mkdirSync(wt, { recursive: true })
+    for (const scope of [
+      { worktree: wt, roots: [wt], writable: [wt], tokenSavers: PINNED, bashDenials: ['Bash(git commit:*)'] },
+      { worktree: wt, roots: [wt], writable: [wt], bashDenials: ['Bash(git commit:*)'] },
+    ]) {
+      const cmds = ['git commit -m x', 'command git commit -m x', 'git status && command git commit -m x', ...(scope.tokenSavers ? ['rtk git commit -m x', 'rtk proxy git commit -m x', `${RTK} git commit -m x`, 'command rtk git commit -m x'] : [])]
+      for (const cmd of cmds) {
+        const v = judgeLocally(bash(cmd), scope)
+        expect(v.verdict, cmd).toBe('deny')
+        expect(v.why, cmd).toContain('Bash(git commit:*)')
+      }
+      // What the rule does not name is judged as before.
+      expect(judgeLocally(bash('git status'), scope).verdict).toBe('allow')
+      expect(judgeLocally(bash('git log -1'), scope).verdict).toBe('allow')
+    }
+    // A wildcard rule, on the real command.
+    const wild = { worktree: wt, roots: [wt], writable: [wt], tokenSavers: PINNED, bashDenials: ['Bash(git log * --stat*)'] }
+    expect(judgeLocally(bash('rtk git log -1 --stat'), wild).verdict).toBe('deny')
+    expect(judgeLocally(bash('rtk git log -1'), wild).verdict).toBe('allow')
+  })
+
+  it('security re-review of 1.81.0 (R1, live-style): git mv into .claude reaches the supervisor over its socket and escalates', async () => {
+    const wt = join(tmp.dir, 'wt-r1')
+    mkdirSync(wt, { recursive: true })
+    writeFileSync(join(wt, 'a.txt'), 'x')
+    const escalated: string[] = []
+    const scope = { worktree: wt, roots: [wt], writable: [wt], tokenSavers: PINNED, bashDenials: codeBashDenials(DEFAULT_DISALLOWED_TOOLS) }
+    const sup = await startSupervisor(scope, async (req) => (escalated.push(String(req.input.command)), { behavior: 'deny', message: 'a person said no' }), () => {}, PINNED[0]!)
+    try {
+      for (const command of ['git mv a.txt .claude/a.md', 'git mv a.txt .cLaUdE/agents/a.md', 'rtk git mv a.txt .Claude/a.md', 'git restore -s HEAD~1 a.txt', 'git commit --amend -m x']) {
+        expect(judgeLocally(bash(command), scope).verdict, command).toBe('escalate')
+        expect(await callTool(sup.server, { tool_name: 'Bash', input: { command, description: 'd' }, tool_use_id: `t-${escalated.length}` }), command).toMatchObject({ behavior: 'deny' })
+      }
+      expect(escalated).toEqual(['git mv a.txt .claude/a.md', 'git mv a.txt .cLaUdE/agents/a.md', 'rtk git mv a.txt .Claude/a.md', 'git restore -s HEAD~1 a.txt', 'git commit --amend -m x'])
+      // And none of these is pre-allowed by the rules a supervised code run gets.
+      const allowed = supervisedAllow([...DEFAULT_ALLOWED_TOOLS, ...CODE_GIT_RULES, 'Bash(./mvnw:*)', 'Bash', 'Bash(*)', 'Bash(git:*)', 'Bash(g*)'])
+      expect(allowed).toEqual(['mcp__yoda', 'Bash(./mvnw:*)'])
+      for (const command of escalated) expect(allowed.some((r) => bashRuleMatches(r, command)), command).toBe(false)
+    } finally {
+      await sup.close()
+    }
   })
 
   it('1.81.0: has no hook and rewrites nothing without a pinned token saver', async () => {

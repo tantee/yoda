@@ -42,6 +42,24 @@ export const CODE_GIT_DENIALS = [
   ...['--file', '--template'].flatMap((o) => [`Bash(git commit ${o}:*)`, `Bash(git commit * ${o}*)`]),
 ]
 
+/**
+ * 1.80.0: a code run's git may list branches (`git branch --show-current`, the supervisor allows it): the default
+ * blanket denial gives way to the denials of what changes a branch. A list the operator wrote stays as written.
+ */
+export const CODE_BRANCH_DENIALS = ['-d', '-D', '--delete', '-m', '-M', '--move', '-c', '-C', '--copy', '-f', '--force', '-u', '--set-upstream-to', '--unset-upstream', '--edit-description'].flatMap((o) => [
+  `Bash(git branch ${o}:*)`,
+  `Bash(git branch * ${o}*)`,
+])
+/** A code run's denials: the operator's, with the blanket `git branch` denial narrowed to what changes a branch. */
+export const codeDenials = (disallowed: readonly string[]): string[] =>
+  disallowed.includes('Bash(git branch:*)') ? [...disallowed.filter((t) => t !== 'Bash(git branch:*)'), ...CODE_BRANCH_DENIALS] : [...disallowed]
+/**
+ * The Bash deny rules of a code run, for the supervisor (security re-review of 1.81.0, R-M1): it matches them again on
+ * each command with its wrappers off (`rtk git commit`, `command git commit`).
+ */
+export const codeBashDenials = (disallowed: readonly string[]): string[] =>
+  [...codeDenials(disallowed), ...CODE_GIT_DENIALS].filter((r) => r === 'Bash' || r.startsWith('Bash('))
+
 const rule = (cmd: string) => `Bash(${cmd}:*)`
 
 /** The commands of a dev profile command line, each up to its first placeholder (`{files}`, `{port}`). */

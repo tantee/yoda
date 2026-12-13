@@ -321,7 +321,7 @@ printf '%s\\n' '${JSON.stringify(claudeResult)}'`,
       prompt: 'p',
       mcpConfigPath: '/x',
       timeoutMs: 10_000,
-      code: { allow: ['Bash(git commit:*)'], supervisor, tokenSaver: { name: 'rtk', path: fakeRtk, db: '/run/token-saver.db', hook } },
+      code: { allow: ['Bash(git commit:*)', 'Bash(git mv:*)', 'Bash(git restore:*)', 'Bash(./mvnw:*)'], supervisor, tokenSaver: { name: 'rtk', path: fakeRtk, db: '/run/token-saver.db', hook } },
     })
     // The agent's bare rtk is the pinned one, not the one first on the runner's PATH.
     expect(readFileSync(join(out, 'claude-rtk'), 'utf8').trim()).toBe(fakeRtk)
@@ -332,7 +332,10 @@ printf '%s\\n' '${JSON.stringify(claudeResult)}'`,
     // The runner's hook, and only it; the rules as before (the rewritten call matches none, so it reaches the supervisor).
     expect(settings().hooks).toEqual({ PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: hook, timeout: 10 }] }] })
     expect(settings().disableAllHooks).toBeUndefined()
-    expect(allowedOf()).toEqual(expect.arrayContaining(['Bash(git commit:*)', 'Bash(git status:*)']))
+    // Security re-review of 1.81.0 (R1): supervised, no allow rule lets a git command round the supervisor (the
+    // runner's own, the configured defaults); the build commands stay.
+    expect(allowedOf().filter((r) => r.startsWith('Bash(git'))).toEqual([])
+    expect(allowedOf()).toEqual(expect.arrayContaining(['mcp__yoda', 'Bash(./mvnw:*)']))
     // Security review of 1.81.0 (L3, L5): without disableAllHooks, Claude Code's own folder is denied to the file
     // tools; rtk keeps no tee and reads no filters.toml.
     const deniedOf = () => {
@@ -340,6 +343,10 @@ printf '%s\\n' '${JSON.stringify(claudeResult)}'`,
       return args.slice(args.indexOf('--disallowedTools') + 1)
     }
     expect(deniedOf()).toEqual(expect.arrayContaining(['Write(./.claude/**)', 'Edit(./**/.claude/**)', 'MultiEdit(./.CLAUDE/**)']))
+    // Security re-review (L3): every case spelling, 64 of them (APFS reads them as one folder).
+    expect(deniedOf()).toEqual(expect.arrayContaining(['Write(./.cLaUdE/**)', 'Edit(./**/.clauDE/**)', 'NotebookEdit(./.CLAUDe/**)']))
+    const spellings = deniedOf().filter((r) => /^Write\(\.\/\.claude\/\*\*\)$/i.test(r))
+    expect(new Set(spellings).size).toBe(64)
     expect(agentEnvText).toMatch(/^RTK_TEE=0$/m)
     expect(agentEnvText).toMatch(/^RTK_NO_TOML=1$/m)
 
@@ -348,6 +355,8 @@ printf '%s\\n' '${JSON.stringify(claudeResult)}'`,
     expect(settings()).toMatchObject({ disableAllHooks: true })
     expect(settings().hooks).toBeUndefined()
     expect(deniedOf()).not.toContain('Write(./.claude/**)')
+    // Supervised without a saver: still no git allow rule (R1: the supervisor judges every git call since 1.80).
+    expect(allowedOf().filter((r) => r.startsWith('Bash(git'))).toEqual([])
     expect(readFileSync(join(out, 'claude-rtk'), 'utf8').trim()).toBe(join(bin, 'rtk'))
     expect(readFileSync(join(out, 'claude-env'), 'utf8')).not.toMatch(/^RTK_/m)
     // A saver without a supervisor is not used (nothing would judge the rewritten calls).

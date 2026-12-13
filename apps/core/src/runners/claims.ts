@@ -1,6 +1,7 @@
 import {
   AgentRun,
   GIVE_BACK_STRIKE_AFTER,
+  TRANSIENT_GIVE_BACKS,
   type GiveBackCause,
   AvailableTask,
   MyRun,
@@ -526,9 +527,10 @@ export async function releaseRun(
     const cause = causeOf(input, now)
     const giveBack = cause ? await nextGiveBack(ctx.tx, run.taskId, run.id, rc.runner.id, cause, now) : null
     const repeat = !!giveBack && giveBack.count > 1 && (await updateStreakEvent(ctx, task, giveBack))
-    // Security review of 1.81.0 (M2): a cause that keeps coming back ends as strikes (three of them hand the task to
-    // people), not retries without end.
-    const failed = input.failed || (!!giveBack && giveBack.count > GIVE_BACK_STRIKE_AFTER)
+    // Security review of 1.81.0 (M2): a code-host cause that keeps coming back ends as strikes (three of them hand the
+    // task to people), not retries without end. Security re-review (R2): a machine's own cause (its access, disk,
+    // agent) never strikes the task: that runner is held off longer (nextGiveBack) and its people were told.
+    const failed = input.failed || (!!giveBack && TRANSIENT_GIVE_BACKS.has(giveBack.category) && giveBack.count > GIVE_BACK_STRIKE_AFTER)
     // (L1) The reason as stored and shown: redacted like the cause when there is one.
     const note = giveBack ? `runner_environment: ${giveBack.message}` : input.reason
     const ended = await endRun(ctx, run.id, {

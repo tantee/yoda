@@ -67,6 +67,28 @@ uses no token saver, and core reads the cause of its give-back from its `runner_
     notices), group-writable folders refused, system folders first and `tokenSaverPath`, `.claude/` protected while
     the hook replaces `disableAllHooks`, a pinned path must end in its name, rtk's tee and filter files off, and the
     savings record kept for a kept worktree's follow-up.
+- **Hardened after the re-review.** Every finding has a regression test:
+  - **R1, and 1.80.0 has the same bypass:** a Claude Code allow rule answers before the supervisor is asked. A code
+    run got the runner's git allow rules (`git add`, `commit`, `restore`, `rm`, `mv`, …) and the default
+    `allowedTools` git rules even when supervised, so those commands never reached the runner's policy.
+    - 1.80.0 as released did the same. Its escalations for `git restore -s`, `git commit --amend`, `add -f`/`rm -f`,
+      and `git mv`/`git restore` in a worktree with links out never ran there. Only the git guard (worktree, `.git`,
+      `--output`) held.
+    - 1.81.0 also let `git mv` put a file into `.claude/` while the token saver's hook is on.
+    - Now a supervised code run gets no allow rule that lets a git command through (`Bash`, `Bash(*)` and `Bash(git…)`
+      are dropped). Every git call goes to the supervisor. A real Claude Code test checks that `git mv a.txt
+      .claude/a.md` reaches the supervisor and is escalated.
+  - **M1 (rest):** the supervisor matches the run's Bash deny rules on each command with its wrappers off, so `rtk git
+    commit`, `rtk proxy git commit` and `command git commit` are denied when `Bash(git commit:*)` is. It does this on
+    every supervised run, with or without the token saver. `command git commit` had passed since 1.80.0.
+  - **L1:** hosts of any suffix (`Failed to connect to <name> port 443`, a name with a port, any name of three or more
+    parts that is not a file name), `To`/`From <remote>` lines, and scp-style remotes with no user are redacted.
+  - **L2:** a shared primary group, such as macOS's `staff`, is never trusted. Trusted groups are root's, admin on
+    macOS, and the user's own primary group only when `/etc/group` shows it is private to that user.
+  - **L3:** the file tools' deny rules cover all 64 case spellings of `.claude`. The supervisor compares
+    case-insensitively, and with R1 fixed it now sees every git call.
+  - **R2:** one runner's own cause (access, disk, agent) never strikes the task. After six give-backs, that runner
+    waits an hour between tries, and other runners are not held. Code-host causes still strike from the 7th.
 
 ## 1.80.0 — 2026-12-13
 

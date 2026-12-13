@@ -739,6 +739,28 @@ describe('give-back: why a runner handed a run back, and the retry (1.81.0)', ()
     expect((await (await testDb()).select().from(events).where(eq(events.taskId, implement.id))).filter((e) => e.type === 'run.released' || e.type === 'run.failed')).toHaveLength(1)
   })
 
+  it('security re-review of 1.81.0 (R2): one machine\'s streak never strikes the task; that runner waits an hour, others go on', async () => {
+    const a = await runner(owner)
+    const b = await runner(owner, { name: 'healthy' })
+    const states: string[] = []
+    const waits: number[] = []
+    for (let i = 0; i < 9; i++) {
+      const last = (await runsOf(implement.id)).sort((x, y) => y.startedAt.getTime() - x.startedAt.getTime())[0]
+      if (last?.giveBack?.retryAt) clock = new Date(Date.parse(last.giveBack.retryAt) + 1000)
+      await giveBack(a, { category: 'git_auth', message: 'fatal: Authentication failed', at: at() })
+      const [now] = (await runsOf(implement.id)).sort((x, y) => y.startedAt.getTime() - x.startedAt.getTime())
+      states.push(now!.state)
+      waits.push(Math.round((Date.parse(now!.giveBack!.retryAt!) - clock.getTime()) / 60_000))
+    }
+    expect(states).toEqual(Array(9).fill('released'))
+    expect(waits).toEqual([1, 2, 5, 10, 15, 15, 60, 60, 60])
+    const detail = await getWorkItemDetail(await testDb(), owner, itemId)
+    expect(detail.tasks.find((t) => t.id === implement.id)?.aiStatus).not.toBe('failed')
+    // A is held; the healthy runner takes it.
+    expect(await listed(a)).not.toContain(implement.id)
+    expect(await listed(b)).toContain(implement.id)
+  })
+
   it('security review of 1.81.0 (M3): one machine\'s cause holds off that runner only; the code host\'s holds off every runner', async () => {
     const a = await runner(owner)
     const b = await runner(owner, { name: 'healthy' })

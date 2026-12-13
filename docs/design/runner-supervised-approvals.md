@@ -226,8 +226,9 @@ the binary instead. It never looks in the agent's PATH or a worktree. It takes t
 end in `/rtk`, and refuses it unless:
 
 - it is a regular executable file, owned by root or the runner's user, writable by nobody else: not by everyone, and
-  by its group only when that is the runner user's primary group, wheel, or (macOS) admin, whose members can become
-  root anyway and which owns Homebrew's folders;
+  by its group only when that is wheel or (macOS) admin, whose members can become root anyway and which owns
+  Homebrew's folders, or the runner user's primary group when `/etc/group` shows it is the user's own private
+  group (never a shared one such as macOS's `staff`, security re-review L2);
 - every folder above it is the same;
 - it is outside the work root and the temp folder (where runs and worktrees live);
 - `--version` reads as rtk, and `--help` lists `proxy` and `gain`.
@@ -250,9 +251,19 @@ changes only the heads in rtk's list (`git`, `ls`, `find`, `wc`) and reads the r
 command (`/…/rtk git status`) is not read-only to Claude Code, so it reaches the supervisor's prompt tool. There it
 is judged again by the command underneath. The owner's hooks stay off (`--setting-sources ""`). With the hook the
 settings can no longer say `disableAllHooks`, so the agent's file tools never write `.claude/` (deny rules, and the
-supervisor refuses any case of it), and a Bash command naming `.claude` goes to a person (security review L3). We did not use
+supervisor refuses any case of it; the deny rules list all 64 spellings), and a Bash command naming `.claude` goes to a person (security review L3). We did not use
 instructions to the agent ("prefix rtk") because the agent may ignore them, and a wrong prefix would only cost
 approvals.
+
+**No allow rule goes round the supervisor (security re-review R1).** Claude Code asks the permission prompt tool only
+for a call that no allow or deny rule decides. Since 1.70 a code run got the runner's git allow rules (`git add`,
+`commit`, `restore`, `rm`, `mv`, …), plus the default `allowedTools` git rules, and 1.80.0 kept them when it added the
+supervisor. So in 1.80.0 the policy's escalations for those commands never ran: `git restore -s`, `--amend`, `add -f`,
+and `git mv`/`git restore` with links out. In 1.81 a `git mv` into `.claude/` would not have run either. A supervised
+code run now gets no allow rule that matches a git command (`supervisedAllow` in `executors/claude.ts`), so every git
+call goes to `judgeLocally`. It allows the same everyday git within a millisecond. The supervisor also matches the
+run's Bash deny rules on each command with its wrappers off (`rtk git commit`, `command git commit`; re-review M1),
+with or without the token saver.
 
 **Only what rtk runs unchanged.** The security review of 1.81 (B1) found that `rtk grep` runs ripgrep, where `-L`
 means `--follow`: an allowed `grep x . -L` read through a link out of the worktree. Checked with spy programs on the
@@ -316,8 +327,11 @@ claim failed the same way, and the task page showed only "คืนงานแ�
   off that runner only, so a broken runner never keeps a healthy one off the task (security review M3).
   `release_task` returns `retryAt`, and the runner that gave it back skips the task until then (otherwise its
   10-minute skip).
-- **A cap.** From the 7th give-back of a streak (`GIVE_BACK_STRIKE_AFTER`) each one is a failed run, a strike; three
-  strikes hand the task to people (`runner_failed`), so a cause that never passes never retries without end.
+- **A cap.** From the 7th give-back of a code-host streak (`GIVE_BACK_STRIKE_AFTER`) each one is a failed run, a
+  strike; three strikes hand the task to people (`runner_failed`), so a cause that never passes never retries without
+  end. One machine's own streak (`git_auth`, `disk`, `agent_missing`, `other`) never strikes the task: it is that
+  runner's fault, not the task's. From its 7th give-back that runner waits an hour between tries, while other
+  runners may take the task (security re-review R2).
 - **Notices.** A cause no retry fixes (`git_auth`, `disk`, `agent_missing`, `other`) is a needs-attention notice
   (`action`) to the item's PMs and lead and the one waiting for the round: the task's assignee, or the work item's
   owner for an AI task. It is sent once per streak. A streak 30 minutes old or more sends `work_item_stuck`

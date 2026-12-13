@@ -1,6 +1,7 @@
 import {
   classifyGiveBack,
   GIVE_BACK_BLOCKED_MINUTES,
+  GIVE_BACK_STRIKE_AFTER,
   giveBackBackoffMinutes,
   giveBackBlockedThai,
   giveBackThai,
@@ -22,13 +23,20 @@ import type { WorkCtx } from '../work/context.js'
  * - The cause is kept on the run (`agent_runs.give_back`), redacted again here, with how many runs of the task in a
  *   row gave it back for the same cause (`count`, `since`) and when the task may be claimed again (`retryAt`: 1, 2,
  *   5, 10, then every 15 minutes). Core enforces the wait (claims.ts): for every runner when the code host failed, for
- *   the runner that gave it back when its own machine did. From the 7th give-back of a streak each one is a strike.
+ *   the runner that gave it back when its own machine did. From the 7th give-back of a code-host streak each one is a
+ *   strike; a machine's own streak never strikes the task, and that runner then waits an hour between tries.
  * - The timeline has one entry per cause in a row: the first give-back's `run.released` (or `run.failed`), its
  *   `giveBack` updated with each repeat (count, last time, next retry). A repeat adds no entry.
  * - A cause that does not pass by itself (the runner's credentials, its disk, a missing agent) is a needs-attention
  *   notice to the PMs and the assignee, once per run of causes. After 30 minutes blocked on one cause they hear it once
  *   ("รอบพัฒนาไม่เริ่ม เพราะ GitLab ใช้ไม่ได้"). Both are cleared (marked read) when a run of the task succeeds.
  */
+
+/**
+ * Security re-review of 1.81.0 (R2): past `GIVE_BACK_STRIKE_AFTER` give-backs of one machine's own cause, that runner
+ * waits an hour between tries (a code-host cause strikes the task instead). Other runners are not held.
+ */
+export const GIVE_BACK_MACHINE_HOLD_MINUTES = 60
 
 export type StoredGiveBack = NonNullable<typeof agentRuns.$inferSelect.giveBack>
 
@@ -67,7 +75,7 @@ export async function nextGiveBack(tx: Tx, taskId: string, runId: string, runner
     host: task ? await hostNameOf(tx, task.projectId) : 'GitLab',
     count,
     since: same?.since ?? now.toISOString(),
-    retryAt: new Date(now.getTime() + giveBackBackoffMinutes(count) * 60_000).toISOString(),
+    retryAt: new Date(now.getTime() + (!transient && count > GIVE_BACK_STRIKE_AFTER ? GIVE_BACK_MACHINE_HOLD_MINUTES : giveBackBackoffMinutes(count)) * 60_000).toISOString(),
   }
 }
 

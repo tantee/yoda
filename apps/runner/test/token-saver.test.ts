@@ -1,10 +1,10 @@
 import { spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { RunnerConfig } from '../src/config.js'
-import { describeTokenSaver, findSaver, forgetTokenSavers, readSavings, resolveTokenSaver, saverEnv, saverForRun, tokenSaverFor, untrusted } from '../src/token-saver.js'
+import { describeTokenSaver, findSaver, forgetTokenSavers, readSavings, resolveTokenSaver, saverEnv, saverForRun, tokenSaverFor, trustedGroups, isUserPrivateGroup, untrusted } from '../src/token-saver.js'
 import { TOKEN } from './helpers.js'
 
 // Fixtures outside the temp folder, which a trusted binary is never in (and which is world-writable on Linux).
@@ -112,18 +112,35 @@ describe('resolveTokenSaver (1.81.0)', () => {
 
 describe('the trust rules after the 1.81.0 security review (L2)', () => {
   const gid = process.getgid?.() ?? 0
-  it('refuses a binary or a folder above it writable by a group other than the runner\'s own, root\'s or admin', () => {
+  it('refuses a binary or a folder above it writable by a group other than root\'s, admin or the user\'s own private group', () => {
     const dir = join(base, 'group-dir')
     const file = exe(join(dir, 'bin', 'rtk'))
     expect(untrusted(file, { uid, gid, forbidden: [work] })).toBeNull()
     chmodSync(join(dir, 'bin'), 0o775)
-    // The folder's group is the runner's own primary group here: still trusted.
-    expect(untrusted(file, { uid, gid, forbidden: [work] })).toBeNull()
-    // Seen from a runner whose group is another (and not wheel or admin): refused.
-    expect(untrusted(file, { uid, gid: 4242, forbidden: [work] }) ?? '').toMatch(gid === 0 || (process.platform === 'darwin' && gid === 80) ? /^$/ : /writable by its group/)
+    const folderGid = statSync(join(dir, 'bin')).gid
+    const always = folderGid === 0 || (process.platform === 'darwin' && folderGid === 80)
+    // Security re-review R-L2: the runner's own primary group is trusted only when it is the user's private group;
+    // macOS's staff (every local user's primary group) never is.
+    expect(untrusted(file, { uid, gid: folderGid, privateGroup: false, forbidden: [work] }) ?? '').toMatch(always ? /^$/ : /writable by its group/)
+    expect(untrusted(file, { uid, gid: folderGid, privateGroup: true, forbidden: [work] })).toBeNull()
+    expect(untrusted(file, { uid, gid: 4242, forbidden: [work] }) ?? '').toMatch(always ? /^$/ : /writable by its group/)
     chmodSync(join(dir, 'bin'), 0o755)
     chmodSync(file, 0o775)
-    expect(untrusted(file, { uid, gid: 4242, forbidden: [work] }) ?? '').toMatch(gid === 0 || (process.platform === 'darwin' && gid === 80) ? /^$/ : /writable by its group/)
+    expect(untrusted(file, { uid, gid: 4242, forbidden: [work] }) ?? '').toMatch(always ? /^$/ : /writable by its group/)
+    chmodSync(file, 0o755)
+  })
+
+  it('security re-review (R-L2): a primary group is the user\'s own only when /etc/group names it after the user, alone', () => {
+    const groups = join(base, 'group')
+    writeFileSync(groups, 'staff:*:20:root,alice\nalice:x:1001:\nbob:x:1002:alice\nshared:x:1003:\n')
+    const linux = process.platform !== 'darwin'
+    expect(isUserPrivateGroup(1001, 'alice', groups)).toBe(linux)
+    expect(isUserPrivateGroup(20, 'alice', groups)).toBe(false)
+    expect(isUserPrivateGroup(1002, 'bob', groups)).toBe(false)
+    expect(isUserPrivateGroup(1003, 'alice', groups)).toBe(false)
+    expect(isUserPrivateGroup(1001, 'alice', join(base, 'no-such-file'))).toBe(false)
+    // On macOS the user's primary group (staff, 20) is never trusted.
+    if (process.platform === 'darwin') expect(trustedGroups(20, isUserPrivateGroup(20))).not.toContain(20)
   })
 
   it('takes the binary the operator names (tokenSaverPath), checked the same way, and only one called rtk', () => {
