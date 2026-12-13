@@ -109,7 +109,7 @@ export class FakeCore {
     return run?.state === 'running' ? run : undefined
   }
 
-  private handle(name: string, args: Args): Body {
+  handle(name: string, args: Args): Body {
     const inactive = { error: { code: 'invalid_state', reason: 'run_not_active' } }
     switch (name) {
       case 'list_available_tasks':

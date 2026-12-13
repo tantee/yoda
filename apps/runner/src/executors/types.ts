@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs'
 import { delimiter, isAbsolute, sep } from 'node:path'
-import type { RunUsage } from '@yoda/shared'
+import { TOKEN_SAVERS, type PinnedTokenSaver, type RunUsage } from '@yoda/shared'
 import type { SessionListener } from '../session.js'
 import { canon } from '../supervisor.js'
 
@@ -53,6 +53,12 @@ export type ExecutorInput = {
      * call its rules neither allow nor deny, and waits for the answer.
      */
     supervisor?: { tool: string; server: string }
+    /**
+     * 1.81.0: the token saver the runner pinned (token-saver.ts), with a supervisor only: the agent's bare name finds
+     * it, its variables are set (no telemetry, its savings in `db`), and `hook` (the supervisor's PreToolUse hook)
+     * is the one hook in the agent's isolated settings, which puts the calls the policy allows through it.
+     */
+    tokenSaver?: { name: PinnedTokenSaver['name']; path: string; db: string; hook?: string }
   }
   /** The agent's steps as they happen (the task page's session view); executors without a stream ignore it. */
   onSession?: SessionListener
@@ -176,6 +182,9 @@ export function agentEnv(env: NodeJS.ProcessEnv, executor: 'claude' | 'codex' = 
   // resolves every path from.
   for (const k of ['BASH_ENV', 'ENV', 'CLAUDE_CODE_SHELL_PREFIX', 'CLAUDE_ENV_FILE', 'PROMPT_COMMAND']) delete out[k]
   for (const k of Object.keys(out)) if (k.startsWith('BASH_FUNC_')) delete out[k]
+  // 1.81.0: a token saver's own variables (an owner's RTK_TRUST_PROJECT_FILTERS would apply filters the agent wrote);
+  // the runner sets the ones it wants for its pinned saver (token-saver.ts).
+  for (const spec of Object.values(TOKEN_SAVERS)) for (const k of Object.keys(out)) if (k.startsWith(spec.envPrefix)) delete out[k]
   if (existsSync('/bin/bash')) {
     out.SHELL = '/bin/bash'
     out.CLAUDE_CODE_SHELL = '/bin/bash'

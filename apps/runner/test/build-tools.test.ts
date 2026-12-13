@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { bashRuleMatches } from '@yoda/shared'
 import { CODE_GIT_DENIALS, codeBuildRules, deniedCalls, policyNote, redactCommand } from '../src/build-tools.js'
 
 describe('codeBuildRules (1.70)', () => {
@@ -80,7 +81,13 @@ describe('deniedCalls and policyNote (1.70)', () => {
 
   it('1.70.0 (security review M1): code runs may not read or write outside the worktree with git', () => {
     expect(CODE_GIT_DENIALS).toEqual(
-      expect.arrayContaining(['Bash(git diff --no-index:*)', 'Bash(git diff * --no-index*)', 'Bash(git diff --output:*)', 'Bash(git log * --output*)', 'Bash(git show --output:*)', 'Bash(git commit -F:*)', 'Bash(git commit * --file*)']),
+      expect.arrayContaining(['Bash(git diff --no-index:*)', 'Bash(git diff * --no-index*)', 'Bash(git diff --output:*)', 'Bash(git log * --output*)', 'Bash(git show --output:*)', 'Bash(git commit -F:*)', 'Bash(git commit --file:*)']),
     )
+  })
+
+  it('re-review 2 of 1.81.0: the commit denials judge options, never the message text', () => {
+    const denied = (cmd: string) => CODE_GIT_DENIALS.some((r) => bashRuleMatches(r, cmd))
+    for (const cmd of ["git commit -m 'handle the -t flag'", "git commit -m 'read --file option'", "git commit -m 'add -F support'", "git commit -am 'use --template here'"]) expect(denied(cmd), cmd).toBe(false)
+    for (const cmd of ['git commit -F /etc/passwd', 'git commit --file=/etc/passwd', 'git commit -t x', 'git commit --template x']) expect(denied(cmd), cmd).toBe(true)
   })
 })

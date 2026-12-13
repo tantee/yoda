@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path'
 import { ApiError, runnerInfo, type Fetch } from './api.js'
 import { configWarnings, readConfigFile, resolveConfig, type RunnerConfig } from './config.js'
 import { credentialedGitEnv, credentialHint, scrub, trustedGitConfig } from './git.js'
+import { tokenSaverStatus } from './token-saver.js'
 
 export type Check = { level: 'ok' | 'warn' | 'fail'; what: string; detail: string }
 
@@ -147,6 +148,11 @@ export async function runDoctor(deps: DoctorDeps): Promise<Check[]> {
   const g = run('git', ['--version'])
   out.push(g.status === 0 ? { level: 'ok', what: 'git', detail: firstLine(g.stdout) } : { level: 'fail', what: 'git', detail: 'not found: install git' })
   out.push(...executorChecks(resolved.instances[0]!, deps.env, run))
+  // 1.81.0: the code runs' token saver (rtk), as the runner finds it when it starts.
+  for (const cfg of resolved.instances) {
+    const ts = tokenSaverStatus(cfg)
+    out.push({ level: ts.level, what: resolved.instances.length > 1 ? `[${cfg.name}] tokenSaver` : 'tokenSaver', detail: ts.detail })
+  }
 
   // ls-remote runs in an empty scratch dir with no repository above it, so no repository's config is read.
   const cwd = mkdtempSync(join(tmpdir(), 'yoda-runner-doctor-'))

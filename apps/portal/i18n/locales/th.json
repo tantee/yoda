@@ -1904,6 +1904,10 @@
     "copied": "คัดลอกแล้ว",
     "done": "เสร็จสิ้น",
     "run": {
+      "giveBackRetry": "ลองใหม่ใน {n} นาที",
+      "giveBackRetryNow": "รอรันเนอร์รับงานอีกครั้ง",
+      "giveBackTimes": "{n} ครั้ง",
+      "giveBackAttention": "ต้องมีคนแก้ที่รันเนอร์",
       "chip": "{state} · {name}",
       "held": "รอรันเนอร์กลับมา · {name}",
       "heldSince": "ขาดการติดต่อตั้งแต่ {since} · รอถึง {until}",

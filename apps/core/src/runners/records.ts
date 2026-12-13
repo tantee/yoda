@@ -1,3 +1,4 @@
+import { clearGiveBackNotices } from './give-back.js'
 import type { Me, Runner } from '@yoda/shared'
 import { and, asc, eq, inArray, type SQL, sql } from 'drizzle-orm'
 import { heldThrough } from './hold.js'
@@ -168,8 +169,10 @@ export async function endRun(
     where?: SQL
     payload?: Record<string, unknown>
     /** Also set on the run (e.g. the usage reported with a result). */
-    set?: Partial<Pick<typeof agentRuns.$inferInsert, 'usage'>>
+    set?: Partial<Pick<typeof agentRuns.$inferInsert, 'usage' | 'giveBack'>>
     reopen?: boolean
+    /** 1.81.0: no timeline entry of its own (a repeated give-back updates its streak's entry instead). */
+    noEvent?: boolean
   },
 ): Promise<typeof agentRuns.$inferSelect | null> {
   const [run] = await ctx.tx
@@ -181,9 +184,12 @@ export async function endRun(
   if (!run.taskId) return run
   // Files a step's run handed back through out/ stay only with a result (runner-step-files §3).
   if (opts.state !== 'succeeded') await ctx.tx.delete(attachments).where(eq(attachments.runId, run.id))
+  // 1.81.0 (security review M2): a run of the task succeeded: its give-back notices are done with.
+  else await clearGiveBackNotices(ctx.tx, run.taskId)
   const [task] = await ctx.tx.select().from(tasks).where(eq(tasks.id, run.taskId))
   if (!task) return run
   if (opts.reopen !== false) await reopenTaskAfterRun(ctx.tx, task)
+  if (opts.noEvent) return run
   await recordEvent(ctx, {
     type: opts.event,
     projectId: task.projectId,

@@ -287,11 +287,11 @@ function runnerTools(deps: AppDeps, rc: RunnerCtx): Record<string, ToolDef<z.Any
     }),
     release_task: tool({
       description:
-        'Give the task back without a result. Set failed: true when you tried and could not do it. Ends the run. Returns { released: true }.',
+        'Give the task back without a result. Set failed: true when you tried and could not do it; give cause when the runner could not work it (git fetch, auth, disk). Ends the run. Returns { released: true, retryAt? } (retryAt: the task is not claimable before it).',
       input: ReleaseInput,
       run: async (i) => {
-        await byRun(i.runId, () => agentRelease(deps, rc, i), () => releaseRun(deps, rc, i))
-        return { released: true }
+        const out = await byRun(i.runId, async () => (await agentRelease(deps, rc, i), {}), () => releaseRun(deps, rc, i))
+        return { released: true as const, ...out }
       },
     }),
   }
@@ -354,7 +354,7 @@ function zodReason(err: ZodError): string {
  */
 export function createMcpServer(deps: AppDeps, rc: RunnerCtx, log: FastifyBaseLogger): Server {
   const tools = rc.runner.kind === 'infra' ? infraRunnerTools(deps, rc) : runnerTools(deps, rc)
-  const server = new Server({ name: 'yoda-core', version: '1.80.0' }, { capabilities: { tools: {} } })
+  const server = new Server({ name: 'yoda-core', version: '1.81.0' }, { capabilities: { tools: {} } })
   const listed: Tool[] = Object.entries(tools).map(([name, t]) => ({
     name,
     description: t.description,

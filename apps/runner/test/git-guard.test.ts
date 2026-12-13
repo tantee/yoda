@@ -3,7 +3,11 @@ import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync
 import { basename, join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { installGitGuard } from '../src/git-guard.js'
+import { resolveTokenSaver } from '../src/token-saver.js'
 import { git, isolateGit, makeOrigin, tempDir } from './helpers.js'
+
+/** The real rtk on this machine, if any (pinned as the runner would). */
+const REAL_RTK = resolveTokenSaver({ tokenSaver: 'auto', workRoot: '/nonexistent-yoda-work' }).saver
 
 // The security re-review's bypasses of the prefix rules (N1), run through the wrapper with a real git.
 describe('the code agent\'s git guard (1.70.0, security re-review N1)', () => {
@@ -287,5 +291,40 @@ describe('a code run\'s git guard, pinned to the run\'s repository (1.80.0, secu
     for (const cmd of ['git diff --ext-diff HEAD~1', 'git log --textconv -p -1', 'git show --textc HEAD']) expect(run(cmd).code, cmd).toBe(128)
     expect(run('git diff --text HEAD~1 --stat').code).toBe(0)
     expect(existsSync(marker)).toBe(false)
+  })
+  // 1.81.0: a token saver runs `git` by name, so the agent's git through it is the guard's: pinned to the run's
+  // repository, its hooks, drivers and pager off, -C and --git-dir refused.
+  it('1.81.0: git through a token saver that runs git from the PATH is the guarded git', () => {
+    const saver = join(tmp.dir, 'saver-bin', 'rtk')
+    mkdirSync(join(tmp.dir, 'saver-bin'), { recursive: true })
+    // What rtk does with `rtk git <args>` and `rtk proxy git <args>`: runs `git` from the PATH, extra options added.
+    writeFileSync(saver, '#!/bin/sh\n[ "$1" = proxy ] && shift\n[ "$1" = git ] && shift && exec git --no-pager "$@"\nexec "$@"\n', { mode: 0o755 })
+    for (const cmd of ['git show HEAD', 'git log -p -1', 'git diff', 'proxy git diff HEAD', 'git blame a.txt']) run(`'${saver}' ${cmd}`, join(clone, 'sub'))
+    expect(existsSync(marker)).toBe(false)
+    for (const cmd of ['git -C sub show HEAD', 'git --git-dir=sub log', 'proxy git -C sub show HEAD']) {
+      const r = run(`'${saver}' ${cmd}`)
+      expect(r.code, cmd).toBe(128)
+      expect(r.out, cmd).toContain('run\'s own repository')
+    }
+    expect(run(`'${saver}' git rev-parse --absolute-git-dir`, join(clone, 'sub')).out.trim()).toBe(git(clone, 'rev-parse', '--absolute-git-dir'))
+    expect(existsSync(marker)).toBe(false)
+  })
+
+  it.skipIf(!REAL_RTK)('1.81.0: git through the real rtk is the guarded git (no textconv, no planted repository, no -C)', () => {
+    const rtk = REAL_RTK!.path
+    // The control: rtk with the plain git runs the planted repository's textconv.
+    spawnSync(rtk, ['proxy', 'git', '-C', 'sub', 'show', 'HEAD'], { cwd: clone, env: process.env, encoding: 'utf8' })
+    expect(existsSync(marker)).toBe(true)
+    rmSync(marker)
+    for (const cmd of ['git show HEAD', 'git log -p -1', 'git diff', 'git diff HEAD', 'git status', 'git blame a.txt', 'proxy git show HEAD', 'git log -1']) run(`'${rtk}' ${cmd}`, join(clone, 'sub'))
+    expect(existsSync(marker)).toBe(false)
+    for (const cmd of ['git -C sub show HEAD', 'proxy git -C sub show HEAD', 'proxy git --git-dir=sub log']) {
+      const r = run(`'${rtk}' ${cmd}`)
+      expect(r.code, cmd).not.toBe(0)
+      expect(r.out, cmd).toContain('run\'s own repository')
+    }
+    expect(existsSync(marker)).toBe(false)
+    // It still works, through the guard: rtk's own summary of the run's repository.
+    expect(run(`'${rtk}' proxy git rev-parse --absolute-git-dir`, join(clone, 'sub')).out.trim()).toBe(git(clone, 'rev-parse', '--absolute-git-dir'))
   })
 })

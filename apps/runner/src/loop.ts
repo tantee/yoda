@@ -115,7 +115,9 @@ export async function startLoop(deps: LoopDeps, opts: { once?: boolean } = {}): 
       { runId, alreadyClaimed: true, capability: task.capability, leaseExpiresAt: claim.leaseExpiresAt, holdUntil: claim.holdUntil, resume },
     )
       .then((r) => {
-        if (r.status === 'failed' || r.status === 'environment') skipUntil.set(task.taskId, now() + SKIP_MS)
+        // 1.81.0: a give-back core retries at `retryAt` (its backoff) is tried again then; otherwise `SKIP_MS`.
+        const retryAt = r.status === 'environment' && r.retryAt ? Date.parse(r.retryAt) : NaN
+        if (r.status === 'failed' || r.status === 'environment') skipUntil.set(task.taskId, Number.isFinite(retryAt) ? retryAt : now() + SKIP_MS)
         if (r.status === 'environment' && r.fatal && !fatal.signal.aborted) {
           log(`yoda-runner: stopping: this machine cannot work tasks until fixed (${r.error})`)
           fatal.abort()

@@ -38,6 +38,7 @@ import {
 } from '@yoda/shared'
 import { and, asc, desc, eq, inArray, isNull, lt, or, sql, type SQL } from 'drizzle-orm'
 import { phaseRef } from './phases.js'
+import { giveBackView } from '../runners/give-back.js'
 import { alias } from 'drizzle-orm/pg-core'
 import { forbidden, notFound } from '../auth/plugin.js'
 import { attachmentsByTask } from '../attachments/service.js'
@@ -213,6 +214,7 @@ async function latestRuns(db: Conn, taskIds: string[]): Promise<Map<string, Task
     leaseExpiresAt: agentRuns.leaseExpiresAt,
     holdUntil: agentRuns.holdUntil,
     startedAt: agentRuns.startedAt,
+    giveBack: agentRuns.giveBack,
   }
   const own = await db
     .selectDistinctOn([agentRuns.taskId], { taskId: agentRuns.taskId, agentTaskId: sql<string | null>`null`, ...cols })
@@ -245,6 +247,8 @@ async function latestRuns(db: Conn, taskIds: string[]): Promise<Map<string, Task
         leaseExpiresAt: r.leaseExpiresAt.toISOString(),
         holdUntil: r.holdUntil?.toISOString() ?? null,
         ...(r.agentTaskId ? { agentTaskId: r.agentTaskId } : {}),
+        // 1.81.0: why the runner gave it back, while that is the task's latest run (give-back.ts).
+        ...(r.giveBack && (r.state === 'released' || r.state === 'failed') ? { giveBack: giveBackView(r.giveBack) } : {}),
       },
     ]),
   )

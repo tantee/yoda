@@ -1,5 +1,8 @@
 import {
   AgentRun,
+  GIVE_BACK_STRIKE_AFTER,
+  TRANSIENT_GIVE_BACKS,
+  type GiveBackCause,
   AvailableTask,
   MyRun,
   type ListTasksInput,
@@ -20,6 +23,7 @@ import { lockProject } from '../projects/access.js'
 import { recordEvent, runWork, type WorkCtx, type WorkDeps } from '../work/context.js'
 import { definitionOf, failAiTask, isPmOrAdmin, lockItem, type WorkItemRow } from '../work/engine.js'
 import { endRun, type RunnerRow } from './records.js'
+import { backingOff, causeOf, nextGiveBack, noticeGiveBack, retryAtOf, updateStreakEvent } from './give-back.js'
 import { contactAt, deadAt, holdAt, isHeld, isLive, liveAt } from './hold.js'
 import { checkSafeguards } from './safeguards.js'
 import { aiTitle, sensitiveDefectIds } from '../defects/ai-view.js'
@@ -145,6 +149,8 @@ async function listAvailableWorkflowTasks(deps: RunnerDeps, rc: RunnerCtx, input
         notDecidingRepos(nowOf(deps)),
         // D8: a follow-up waits for the runner holding its session while that one is online, for the window.
         homeAllows(nowOf(deps), blocking),
+        // 1.81.0: a give-back's backoff (give-back.ts).
+        sql`not ${backingOff(nowOf(deps), rc.runner.id)}`,
         sql`exists (
           select 1 from jsonb_array_elements(${workflowTemplates.definition} -> 'steps') s,
             jsonb_array_elements(s -> 'tasks') tt
@@ -273,6 +279,8 @@ export async function claimTask(deps: RunnerDeps, rc: RunnerCtx, taskId: string,
     }
     // D8: within its window a follow-up is for the runner that holds the agent session (while that one is online).
     if (!own && (await waitsForHome(tx, task, runner.id, now))) throw invalidState('waiting_for_home_runner')
+    // 1.81.0: the task's last run was given back for a cause: no runner takes it before its backoff passes.
+    if (!own && (await retryAtOf(tx, task.id, now, runner.id))) throw invalidState('retry_later')
     // A runner's result carries no approve / changes decision: review and approval tasks stay with people.
     if (task.type === 'review' || task.type === 'approval') throw invalidState('needs_decision')
     // Its files need a runner that copies them into in/ (1.30+), unless a person chose to run it text only.
@@ -508,22 +516,37 @@ async function applyStrikes(ctx: WorkCtx, taskId: string): Promise<void> {
 export async function releaseRun(
   deps: RunnerDeps,
   rc: RunnerCtx,
-  input: { runId: string; reason: string; failed: boolean },
-): Promise<void> {
+  input: { runId: string; reason: string; failed: boolean; cause?: GiveBackCause | undefined },
+): Promise<{ retryAt?: string }> {
   const now = nowOf(deps)
-  await runWork(deps, asOwner(rc), async (ctx) => {
+  return runWork(deps, asOwner(rc), async (ctx) => {
     const run = await requireLiveRun(ctx.tx, rc, input.runId, now)
-    await lockRunTask(ctx.tx, run.taskId)
+    const task = await lockRunTask(ctx.tx, run.taskId)
+    // 1.81.0: why the runner gave it back (give-back.ts): kept on the run, one timeline entry per cause in a row,
+    // retried after a backoff, and people told when it needs them.
+    const cause = causeOf(input, now)
+    const giveBack = cause ? await nextGiveBack(ctx.tx, run.taskId, run.id, rc.runner.id, cause, now) : null
+    const repeat = !!giveBack && giveBack.count > 1 && (await updateStreakEvent(ctx, task, giveBack))
+    // Security review of 1.81.0 (M2): a code-host cause that keeps coming back ends as strikes (three of them hand the
+    // task to people), not retries without end. Security re-review (R2): a machine's own cause (its access, disk,
+    // agent) never strikes the task: that runner is held off longer (nextGiveBack) and its people were told.
+    const failed = input.failed || (!!giveBack && TRANSIENT_GIVE_BACKS.has(giveBack.category) && giveBack.count > GIVE_BACK_STRIKE_AFTER)
+    // (L1) The reason as stored and shown: redacted like the cause when there is one.
+    const note = giveBack ? `runner_environment: ${giveBack.message}` : input.reason
     const ended = await endRun(ctx, run.id, {
-      state: input.failed ? 'failed' : 'released',
-      event: input.failed ? 'run.failed' : 'run.released',
-      reason: input.failed ? 'runner_failed' : 'runner_released',
-      error: input.failed ? input.reason : null,
+      state: failed ? 'failed' : 'released',
+      event: failed ? 'run.failed' : 'run.released',
+      reason: failed ? 'runner_failed' : 'runner_released',
+      error: failed ? note : null,
       where: and(eq(agentRuns.runnerId, rc.runner.id), liveAt(now)),
-      payload: { note: input.reason },
+      payload: { note, ...(giveBack ? { giveBack: { ...giveBack, lastAt: giveBack.at } } : {}) },
+      ...(giveBack ? { set: { giveBack } } : {}),
+      noEvent: repeat,
     })
     if (!ended) throw invalidState('run_not_active')
-    if (input.failed) await applyStrikes(ctx, run.taskId)
+    if (failed) await applyStrikes(ctx, run.taskId)
+    if (giveBack) await noticeGiveBack(ctx, task, giveBack, now)
+    return giveBack?.retryAt ? { retryAt: giveBack.retryAt } : {}
   })
 }
 

@@ -1,11 +1,11 @@
 import { randomUUID } from 'node:crypto'
 import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { basename, join, relative } from 'node:path'
-import { ARTIFACT_MAX_BYTES, ARTIFACT_MAX_FILES, artifactFormatOf, artifactMaxFiles, artifactNotes, evidenceContentType, evidenceUrlProblem, redactLog, splitAgentResult, splitDigest, type AgentResult, type PackSession, type RecordConventionInput, type SessionDigest, type RunnerCapability, type RunnerPartialCode, type RunTests, type RunUsage, type StepFile, UI_MOCKUP_CAPTURE_MINUTES } from '@yoda/shared'
+import { classifyGitRemote, giveBackOfErrno, redactGiveBack, type GiveBackCategory, type GiveBackCause, ARTIFACT_MAX_BYTES, ARTIFACT_MAX_FILES, artifactFormatOf, artifactMaxFiles, artifactNotes, evidenceContentType, evidenceUrlProblem, redactLog, splitAgentResult, splitDigest, type AgentResult, type PackSession, type RecordConventionInput, type SessionDigest, type RunnerCapability, type RunnerPartialCode, type RunTests, type RunUsage, type StepFile, UI_MOCKUP_CAPTURE_MINUTES } from '@yoda/shared'
 import { withMcpConfigFile, type RunnerConfig } from './config.js'
 import { McpToolError, type CoreClient, type RunCode } from './core.js'
 import type { Executor, ExecutorInput, ExecutorResult } from './executors/index.js'
-import { changedFiles, commitLeftovers, EnvironmentError, extractAtRef, fileAtRef, defaultBranchCommit, filesAtRef, treeAtRef, filesWithMarkers, finishMerge, hasNewCommits, headCommit, prepareReadOnly, prepareWorkspace, startMerge, type MergeStart, pushBranch, refreshKeptWorkspace, RemoteMoved, releaseWorktree, resolutionDelta, reuseWorkspace, scrub, type Workspace } from './git.js'
+import { changedFiles, commitLeftovers, EnvironmentError, remoteGitFailure, extractAtRef, fileAtRef, defaultBranchCommit, filesAtRef, treeAtRef, filesWithMarkers, finishMerge, hasNewCommits, headCommit, prepareReadOnly, prepareWorkspace, startMerge, type MergeStart, pushBranch, refreshKeptWorkspace, RemoteMoved, releaseWorktree, resolutionDelta, reuseWorkspace, scrub, type Workspace } from './git.js'
 import { dropKept, keepSession, markIdle, takeKept } from './kept.js'
 import { backoffMs, isTransient, retryTransient, sleepFor, type Sleep } from './net.js'
 import { loadRunState, removeRunState, saveRunState } from './runstate.js'
@@ -13,13 +13,14 @@ import { buildAgentPrompt, buildPrompt, followUpPrompt, type UpstreamCheckout } 
 import { contractFiles, detectCodegen, type Codegen } from './codegen.js'
 import { SessionSink, type SinkOptions } from './session.js'
 import { loadDevProfile, touchesUi, type LoadedProfile } from './devprofile.js'
-import { CODE_GIT_RULES, codeBuildRules, policyNote, type BuildHeld } from './build-tools.js'
+import { CODE_GIT_RULES, codeBashDenials, codeBuildRules, policyNote, type BuildHeld } from './build-tools.js'
 import { agentChecksNote, bakeChecks, checkCommands, checkHome, fetchPaths, imageFor, inferChecks, installCheckTool, type CheckTool } from './check-tool.js'
 import { ensureImage } from './sandbox-image.js'
 import { childEnv } from './executors/types.js'
 import { issueRefOf, leftoverCommitMessage, type LeftoverChange } from './commit-message.js'
 import { checksSummary, planChecks, retryPrompt, runChecks, type Check, type ChecksPlan } from './verify.js'
 import { SUPERVISOR_SERVER, startSupervisor, type Escalate, type Supervisor } from './supervisor.js'
+import { readSavings, saverForRun, tokenSaverFor, type TokenSaver } from './token-saver.js'
 import { APPROVAL_POLL_MS, approvalBinding, denialMessage, describeDecision } from './approvals.js'
 import type { McpServerEntry } from './config.js'
 import { resolutionNotes, resolveChecks } from './resolve.js'
@@ -63,7 +64,7 @@ export type WorkResult =
    * This machine could not work the run (see `EnvironmentError`): released with `failed: false` (reason
    * `runner_environment: …`), so it is no strike. `fatal`: no run can succeed here until the runner is fixed.
    */
-  | { status: 'environment'; runId: string; error: string; fatal: boolean }
+  | { status: 'environment'; runId: string; error: string; fatal: boolean; retryAt?: string }
   /** The task was cancelled, reassigned, superseded or done meanwhile: released with `failed: false`. */
   | { status: 'unavailable'; runId: string }
   /** The runner stopped: released with `failed: false`, or `kept` for this runner to continue after a restart. */
@@ -92,6 +93,19 @@ const taskUnavailable = (err: unknown) => err instanceof McpToolError && err.cod
 /** Core's `check_push` refusals (1.47.0): the branch was unlinked, the repo left the agent-write list, the task went away. */
 const pushRefusedByCore = (err: unknown) =>
   err instanceof McpToolError && err.code === 'invalid_state' && ['branch_unlinked', 'import_not_writable', 'task_unavailable'].includes(err.reason ?? '')
+
+/**
+ * The give-back category of a run's failure, or null when it is the run's own failure (a strike). Security review of
+ * 1.81.0 (M2): an `EnvironmentError` (this machine's) with the category the runner read from a structured field, or
+ * else the category of a failed remote git command read from git's own stderr lines (`classifyGitRemote`). Any other
+ * error, whatever its text says (a file named `error: 503.txt`), is the run's.
+ */
+export function giveBackCategoryOf(err: unknown): GiveBackCategory | null {
+  const remote = remoteGitFailure(err)
+  const fromGit = remote?.remote ? classifyGitRemote(remote.remote.stderr) : 'other'
+  if (err instanceof EnvironmentError) return err.category ?? fromGit
+  return fromGit === 'other' ? null : fromGit
+}
 
 /** An error for `release_task`: one line, no clone credentials or runner token, at most 500 chars. */
 export function shortError(err: unknown): string {
@@ -439,6 +453,9 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
   let checkTool: CheckTool | null = null
   /** 1.80.0: the run's supervisor (a code run's permission prompts), its MCP server, and when the agent's time ends. */
   let supervisor: Supervisor | null = null
+  /** 1.81.0: the run's token saver (pinned when the runner started) and the file of its savings. */
+  let saver: TokenSaver | null = null
+  let saverDb: string | null = null
   let mcpExtra: Record<string, McpServerEntry> = {}
   /** 1.80.0: the check image of a code run (by its toolchain), what its engine needs, and why it could not be had. */
   let checkImage: string | null = null
@@ -450,12 +467,14 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
   /** Core 1.47+: the run works on a branch imported into the work item (not a `yoda/…` one). */
   let isImported = false
   /** Gives the run back. Every failure is logged here with its reason (the same text core records). */
-  const release = async (failed: boolean, reason: string) => {
+  const release = async (failed: boolean, reason: string, cause?: GiveBackCause): Promise<string | undefined> => {
     if (failed) log(`run ${runId}: failed: ${reason}`)
     try {
-      await retry(() => core.releaseTask({ runId, failed, reason }))
+      const out = await retry(() => core.releaseTask({ runId, failed, reason, ...(cause ? { cause } : {}) }))
+      return out.retryAt
     } catch (err) {
       if (!runNotActive(err)) log(`run ${runId}: release failed: ${shortError(err)}`)
+      return undefined
     }
   }
   const stopped = (): WorkResult => ({ status: 'stopped', runId })
@@ -533,7 +552,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
     // command (CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR); a command line with a cd in it is shown to the decider whole.
     const binding = approvalBinding({ runId, tool, command, cwd: '.' })
     const deadline = Math.min(agentUntil - 60_000, Date.now() + cfg.approvalWaitMinutes * 60_000)
-    let st = await retry(() => core.requestToolApproval({ runId, requestKey, ...(repoId ? { repoId } : {}), tool, command, normalized: local.normalized, cwd: '.', ...(purpose ? { purpose } : {}), why: local.why, ...(local.outside?.length ? { outside: local.outside } : {}), waitSeconds: Math.max(0, Math.round((deadline - Date.now()) / 1000)) }))
+    let st = await retry(() => core.requestToolApproval({ runId, requestKey, ...(repoId ? { repoId } : {}), tool, command, normalized: local.normalized, cwd: '.', ...(purpose ? { purpose } : {}), why: local.why, ...(local.outside?.length ? { outside: local.outside } : {}), ...(saver ? { tokenSavers: [{ name: saver.name, path: saver.path }] } : {}), waitSeconds: Math.max(0, Math.round((deadline - Date.now()) / 1000)) }))
     if (st.binding !== binding) return { behavior: 'deny', message: 'Not run: the approval core returned is for another call.' }
     if (st.status === 'pending') log(`run ${runId}: waiting for an approval of ${local.normalized.slice(0, 120)} (${local.why})`)
     while (st.status === 'pending') {
@@ -555,7 +574,9 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
     if (!supervisor || decisionsReported || !supervisor.local.size) return
     decisionsReported = true
     const decisions = [...supervisor.local.values()].slice(0, 200)
-    await retry(() => core.reportToolDecisions({ runId, decisions })).catch((err: unknown) => log(`run ${runId}: could not report the supervisor's decisions: ${shortError(err)}`))
+    const saved = saver && saverDb && supervisor.rewritten() ? readSavings(saver, saverDb) : null
+    if (saved) log(`run ${runId}: ${saved.name} saved ~${saved.savedTokens} tokens over ${saved.commands} command(s)`)
+    await retry(() => core.reportToolDecisions({ runId, decisions, ...(saved ? { tokenSaver: saved } : {}) })).catch((err: unknown) => log(`run ${runId}: could not report the supervisor's decisions: ${shortError(err)}`))
   }
   /**
    * Runs the agent; when its session stops on a network or API error, waits for core and resumes the session (up
@@ -632,7 +653,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
       }
       if (write && !writable) throw new Error(`the repository to change (${write.path}) has no default branch`)
       await mkdir(runDir, { recursive: true }).catch((err: unknown) => {
-        throw new EnvironmentError(`cannot create ${runDir}: ${err instanceof Error ? err.message : String(err)}`)
+        throw new EnvironmentError(`cannot create ${runDir}: ${err instanceof Error ? err.message : String(err)}`, false, giveBackOfErrno((err as NodeJS.ErrnoException | null)?.code))
       })
       if (deps.signal?.aborted) {
         await release(false, 'runner_stopped')
@@ -722,7 +743,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
         result = await runAgent(agentInput, false)
       }
       await session?.close()
-      if (result.notStarted) throw new EnvironmentError(result.summary, true)
+      if (result.notStarted) throw new EnvironmentError(result.summary, true, 'agent_missing')
       if (result.sessionLost) return await lost('the agent session is gone')
       if (ended.signal.aborted) {
         log(`run ${runId}: no longer active in core (cancelled or expired); stopping`)
@@ -879,7 +900,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
     } else {
       scratch = join(cfg.workRoot, runId, 'scratch')
       await mkdir(scratch, { recursive: true }).catch((err: unknown) => {
-        throw new EnvironmentError(`cannot create ${scratch}: ${err instanceof Error ? err.message : String(err)}`)
+        throw new EnvironmentError(`cannot create ${scratch}: ${err instanceof Error ? err.message : String(err)}`, false, giveBackOfErrno((err as NodeJS.ErrnoException | null)?.code))
       })
       dir = scratch
     }
@@ -1057,10 +1078,19 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
       extraDirs.push({ path: evidenceDir, writable: true })
       // 1.80.0: the supervisor of the agent's permission prompts (Claude Code; Codex keeps its own approval policy).
       if (cfg.supervise && cfg.executor === 'claude') {
+        // 1.81.0: the token saver pinned when the runner started (token-saver.ts), if its file is still the one it was.
+        saver = saverForRun(tokenSaverFor(cfg), cfg, log)
+        if (saver) {
+          // (The run's own folder: a kept worktree's follow-up has none of its own yet.)
+          await mkdir(join(cfg.workRoot, runId), { recursive: true })
+          saverDb = join(cfg.workRoot, runId, 'token-saver.db')
+          log(`run ${runId}: the agent's git and reads go through ${saver.name} ${saver.version} (${saver.path})`)
+        }
         supervisor = await startSupervisor(
-          { worktree: dir, roots: [dir, ...extraDirs.map((d) => d.path)], writable: [dir, ...extraDirs.filter((d) => d.writable).map((d) => d.path)] },
+          { worktree: dir, roots: [dir, ...extraDirs.map((d) => d.path)], writable: [dir, ...extraDirs.filter((d) => d.writable).map((d) => d.path)], bashDenials: codeBashDenials(cfg.disallowedTools), ...(saver ? { tokenSavers: [{ name: saver.name, path: saver.path }] } : {}) },
           escalateToCore(repo.repoId),
           log,
+          saver ? { name: saver.name, path: saver.path } : null,
         )
         mcpExtra = { [SUPERVISOR_SERVER]: supervisor.server }
       }
@@ -1092,7 +1122,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
       timeoutMs: cfg.maxTurnsMinutes * 60_000,
       signal,
       ...(extraDirs.length ? { extraDirs } : {}),
-      ...(codeAllow.length ? { code: { allow: codeAllow, ...(checkTool ? { pathDirs: [checkTool.bin] } : {}), ...(supervisor ? { supervisor: { tool: supervisor.tool, server: SUPERVISOR_SERVER } } : {}) } } : {}),
+      ...(codeAllow.length ? { code: { allow: codeAllow, ...(checkTool ? { pathDirs: [checkTool.bin] } : {}), ...(supervisor ? { supervisor: { tool: supervisor.tool, server: SUPERVISOR_SERVER } } : {}), ...(supervisor && saver && saverDb ? { tokenSaver: { name: saver.name, path: saver.path, db: saverDb, ...(supervisor.hook ? { hook: supervisor.hook } : {}) } } : {}) } } : {}),
     }
     /** 1.79.0: the runner's fallback commit of what the agent left uncommitted, described from the change itself. */
     const leftoverMessage = (changes: LeftoverChange[]) => leftoverCommitMessage(changes, { issueRef: issueRefOf(repo), summary: result.summary })
@@ -1109,7 +1139,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
     }
     await session?.close()
     for (const d of result.denied ?? []) denied.add(d)
-    if (result.notStarted) throw new EnvironmentError(result.summary, true)
+    if (result.notStarted) throw new EnvironmentError(result.summary, true, 'agent_missing')
     if (result.sessionLost) return await lost('the agent session is gone')
     /** D8: the agent's digest, taken out of its final message (the last one it wrote). */
     let digest: SessionDigest | null = null
@@ -1295,10 +1325,17 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
       return err.result
     }
     const error = shortError(err)
-    if (err instanceof EnvironmentError) {
+    // 1.81.0: a failed remote git command of the code host's (its 5xx, the network, the runner's access) is this
+    // machine's, not the agent's: released without a strike, with its cause, like an `EnvironmentError`. Security
+    // review of 1.81.0 (M2): the category comes from structured fields only (the remote command's own stderr lines,
+    // an errno, an executor that did not start), never from text the agent's files can put in a message.
+    const category = giveBackCategoryOf(err)
+    if (category) {
       log(`run ${runId}: this runner cannot work it: ${error}`)
-      await release(false, `runner_environment: ${error}`.slice(0, 500))
-      return { status: 'environment', runId, error, fatal: err.fatal }
+      const cause: GiveBackCause = { category, message: redactGiveBack(error), at: new Date().toISOString() }
+      const retryAt = await release(false, `runner_environment: ${error}`.slice(0, 500), cause)
+      if (retryAt) log(`run ${runId}: core retries it after ${retryAt}`)
+      return { status: 'environment', runId, error, fatal: err instanceof EnvironmentError && err.fatal, ...(retryAt ? { retryAt } : {}) }
     }
     await release(true, error)
     return { status: 'failed', runId, error }

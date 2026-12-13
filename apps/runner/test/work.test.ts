@@ -1,11 +1,14 @@
 import { execFileSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { RunnerConfig } from '../src/config.js'
 import { McpToolError, type CoreClient } from '../src/core.js'
 import { fakeExecutor, type FakeRun } from '../src/executors/index.js'
-import { heartbeatInterval, NO_CODE_CHANGES, safeStepPath, workTask } from '../src/work.js'
+import { giveBackCategoryOf, heartbeatInterval, NO_CODE_CHANGES, safeStepPath, workTask } from '../src/work.js'
+import { EnvironmentError, GitError } from '../src/git.js'
 import { BRANCH, FakeCore, REPO_ID } from './fake-core.js'
 import { git, isolateGit, makeOrigin, tempDir, TOKEN } from './helpers.js'
 
@@ -449,6 +452,48 @@ describe('workTask', () => {
     expect(release.failed).toBe(false)
     expect(String(release.reason)).toMatch(/^runner_environment: .*group\/demo/)
     expect(ran).toBe(false)
+  })
+
+  it('1.81.0: the code host answering 500 on git fetch: released without a strike, with its cause, redacted; core\'s retryAt is returned', async () => {
+    const server = createServer((_req, res) => ((res.statusCode = 500), res.end('boom')))
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()))
+    const port = (server.address() as AddressInfo).port
+    git(clone, 'remote', 'set-url', 'origin', `http://oauth2:glpat-supersecret123456@127.0.0.1:${port}/group/demo.git`)
+    fake.override.release_task = (args) => {
+      fake.handle('release_task', args)
+      return { body: { released: true, retryAt: '2026-11-25T03:01:00.000Z' } }
+    }
+    try {
+      const res = await workTask({ cfg: cfg(), core, executor: fakeExecutor(commitFile) }, { taskId: TASK_ID })
+      expect(res).toMatchObject({ status: 'environment', retryAt: '2026-11-25T03:01:00.000Z' })
+      const args = fake.named('release_task')[0]!.args as { failed: boolean; cause: { category: string; message: string; at: string } }
+      expect(args.failed).toBe(false)
+      expect(args.cause.category).toBe('upstream_http_5xx')
+      expect(args.cause.message).toContain('500')
+      expect(args.cause.message).not.toMatch(/glpat|supersecret|127\.0\.0\.1/)
+      expect(Number.isNaN(Date.parse(args.cause.at))).toBe(false)
+    } finally {
+      server.close()
+    }
+  })
+
+  it('security review of 1.81.0 (M2): only structured fields make a give-back; text the agent chose is a strike', () => {
+    const http503 = { stderr: "fatal: unable to access 'https://h/a.git/': The requested URL returned error: 503\n" }
+    // The run's own failures, whatever their text: a strike.
+    expect(giveBackCategoryOf(new GitError('conflict markers left in error: 503.txt'))).toBeNull()
+    expect(giveBackCategoryOf(new GitError('files still unmerged: docs/git pull.md'))).toBeNull()
+    expect(giveBackCategoryOf(new GitError("git add failed: fatal: pathspec 'src/pull.ts' did not match"))).toBeNull()
+    expect(giveBackCategoryOf(new Error("fatal: unable to access 'x': The requested URL returned error: 500"))).toBeNull()
+    // A push the code host refused, its remote: lines echoing file names: the run's.
+    expect(giveBackCategoryOf(new GitError('git push failed', { stderr: 'remote: error: 503 service unavailable.txt\nremote: The requested URL returned error: 500\n ! [remote rejected] b -> b (pre-receive hook declined)' }))).toBeNull()
+    // The code host's own failure of a remote command, also wrapped as this machine's.
+    expect(giveBackCategoryOf(new GitError('git fetch failed', http503))).toBe('upstream_http_5xx')
+    const wrapped = new EnvironmentError('git fetch failed', false, null, { cause: new GitError('git fetch failed', http503) })
+    expect(giveBackCategoryOf(wrapped)).toBe('upstream_http_5xx')
+    // This machine's, from a structured field; or `other` (no strike, as before 1.81).
+    expect(giveBackCategoryOf(new EnvironmentError('claude could not be started', true, 'agent_missing'))).toBe('agent_missing')
+    expect(giveBackCategoryOf(new EnvironmentError('cannot create /w/r: ENOSPC', false, 'disk'))).toBe('disk')
+    expect(giveBackCategoryOf(new EnvironmentError('no local clone configured for error: 503'))).toBe('other')
   })
 
   it('releases without a strike when the clone path is gone or origin/main is missing', async () => {

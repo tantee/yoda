@@ -99,6 +99,7 @@ import {
   type ItemAdaptations,
   type NotificationPrefs,
   type RunUsage,
+  type GiveBackCategory,
   type TaskResult,
   type TaskViewData,
   type TaskBriefing,
@@ -2591,6 +2592,12 @@ export const agentRuns = pgTable(
     /** Web searches and page reads of an agent run, counted as they are reserved (D6 per-run limits). */
     webSearches: integer('web_searches').notNull().default(0),
     webFetches: integer('web_fetches').notNull().default(0),
+    /**
+     * 1.81.0: why the runner gave the run back (give-back.ts): the cause it sent (redacted again here), how many
+     * runs of the task in a row gave it back for this cause (`count`, since `since`), and until when the task waits
+     * before it may be claimed again (`retryAt`).
+     */
+    giveBack: jsonb('give_back').$type<{ category: GiveBackCategory; message: string; at: string; count: number; since: string; retryAt: string | null; host?: 'GitLab' | 'GitHub' }>(),
   },
   (t) => [
     check('agent_runs_state_check', sql`${t.state} in (${list(AgentRunState.options)})`),

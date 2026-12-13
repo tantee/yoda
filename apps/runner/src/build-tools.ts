@@ -38,9 +38,29 @@ export const CODE_GIT_DENIALS = [
   'Bash(git diff --no-index:*)',
   'Bash(git diff * --no-index*)',
   ...['diff', 'log', 'show'].flatMap((c) => [`Bash(git ${c} --output:*)`, `Bash(git ${c} * --output*)`]),
-  ...['-F', '-t'].flatMap((o) => [`Bash(git commit ${o}:*)`, `Bash(git commit * ${o} *)`]),
-  ...['--file', '--template'].flatMap((o) => [`Bash(git commit ${o}:*)`, `Bash(git commit * ${o}*)`]),
+  // Re-review 2 of 1.81.0 (note): only the option right after `commit`. A wildcard form (`git commit * -F *`) also
+  // matched a message that mentions the option (`-m 'add -F support'`); the git guard parses the options as git does
+  // and refuses these anywhere, and the supervisor's policy refuses them too.
+  ...['-F', '-t', '--file', '--template'].map((o) => `Bash(git commit ${o}:*)`),
 ]
+
+/**
+ * 1.80.0: a code run's git may list branches (`git branch --show-current`, the supervisor allows it): the default
+ * blanket denial gives way to the denials of what changes a branch. A list the operator wrote stays as written.
+ */
+export const CODE_BRANCH_DENIALS = ['-d', '-D', '--delete', '-m', '-M', '--move', '-c', '-C', '--copy', '-f', '--force', '-u', '--set-upstream-to', '--unset-upstream', '--edit-description'].flatMap((o) => [
+  `Bash(git branch ${o}:*)`,
+  `Bash(git branch * ${o}*)`,
+])
+/** A code run's denials: the operator's, with the blanket `git branch` denial narrowed to what changes a branch. */
+export const codeDenials = (disallowed: readonly string[]): string[] =>
+  disallowed.includes('Bash(git branch:*)') ? [...disallowed.filter((t) => t !== 'Bash(git branch:*)'), ...CODE_BRANCH_DENIALS] : [...disallowed]
+/**
+ * The Bash deny rules of a code run, for the supervisor (security re-review of 1.81.0, R-M1): it matches them again on
+ * each command with its wrappers off (`rtk git commit`, `command git commit`).
+ */
+export const codeBashDenials = (disallowed: readonly string[]): string[] =>
+  [...codeDenials(disallowed), ...CODE_GIT_DENIALS].filter((r) => r === 'Bash' || r.startsWith('Bash('))
 
 const rule = (cmd: string) => `Bash(${cmd}:*)`
 

@@ -4,6 +4,102 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.81.0 — 2026-12-13
+
+**A token saver for runner agents, and why a runner gave a round back.** One migration (`0095_run_give_back`: a
+`give_back` column on `agent_runs`). Upgrade core, the portal and runners. A runner older than 1.81 keeps working: it
+uses no token saver, and core reads the cause of its give-back from its `runner_environment: …` reason. Design:
+[runner supervised approvals](docs/design/runner-supervised-approvals.md), parts F and G.
+
+- **rtk in runner agents, managed by Yoda.** Runner config `tokenSaver`: `"auto"` (default: use rtk when a trusted
+  one is installed), `"rtk"` (the same, and `yoda-runner doctor` warns when there is none) or `"off"`. It applies to
+  supervised Claude Code runs only.
+  - **Found once, pinned by path.** At start the runner looks for `rtk` in the system's package folders
+    (`/opt/homebrew/bin`, `/usr/local/bin`, `/usr/bin`), then on its own PATH, then in `~/.cargo/bin` and
+    `~/.local/bin`; never in the agent's PATH or a worktree. `tokenSaverPath` names the binary instead. It takes the
+    real path, which must end in `/rtk`, and checks the file: a regular executable owned by root or the runner's
+    user, writable only by them, their primary group, wheel or admin, every folder above it the same, and outside
+    the work root and the temp folder. It must answer `--version` as rtk and list `proxy` and `gain`. The file is
+    checked again before each run. The runner status says `tokenSaver: rtk 0.37.1` or `off` and why.
+  - **Rewritten by Yoda's own hook, not the host's.** The per-run settings add one `PreToolUse` hook for `Bash`. The
+    hook asks the run's supervisor, which rewrites a command (`git status` → `<pinned rtk> git status`) only when its
+    own policy allows the command as written and none of the run's Bash deny rules (`disallowedTools`) matches it.
+    Only `git`, `ls`, `find` and `wc` are rewritten: rtk runs them as the same program with the same meaning. The
+    owner's hooks stay off, and with the hook on the agent never writes Claude Code's own `.claude/` files. Claude Code allows read-only commands such
+    as `git status` without a permission prompt, so a rewrite at the prompt would never see them.
+  - **The command underneath is judged.** The supervisor and core unwrap `rtk proxy <cmd>`, and `rtk <cmd>` for
+    `git`, `ls`, `find` and `wc` only, and only for the pinned path, or the bare name `rtk` when the run has a pinned
+    saver (a private folder first on the agent's
+    PATH makes the bare name that binary). Any other rtk is judged by its path, and core sends an unpinned rtk or
+    rtk's own commands to a person. Approvals stay bound to the command the agent wrote. git through rtk is
+    hardened like any other git in the run (a test runs the real rtk against a planted textconv).
+  - **Savings on the timeline.** The run's `code.tool_decisions` entry says how many commands went through rtk and
+    the tokens it saved, read from a per-run rtk database. Telemetry, rtk's tee of failed output and its
+    `filters.toml` files are off, and the agent's `RTK_*` variables are dropped.
+  - A small registry of wrappers (`packages/shared/src/token-savers.ts`) holds rtk only.
+- **Why a runner gave a round back.** On a T-HIS round, GitLab answered 500 to `git fetch`, and the task page only
+  said "คืนงานแล้ว · MacBook Claude" and "รอรันเนอร์ว่าง".
+  - The runner now sends a cause with a give-back it could not work: `git_fetch`, `git_auth`,
+    `upstream_http_5xx`, `disk`, `agent_missing` or `other`, a one-line message with secrets and hosts cut out, and
+    the time. The category comes from structured fields only: git's own stderr lines of a command that talked to the
+    code host (never `remote:` lines or file names), an errno, an agent that did not start. Core redacts the message
+    again (hosts, IP addresses, home folders) and keeps it on the run. A git error of the code host is no longer a
+    strike; any other git error still is.
+  - The task page says it next to "คืนงานแล้ว": "GitLab ตอบ 500 ตอน git fetch · ลองใหม่ใน 2 นาที" (the message in
+    a tooltip). The timeline has one entry per cause in a row, with a count, not one per attempt.
+  - Core retries after 1, 2, 5, 10, then every 15 minutes (`retry_later` before then). The code host's causes hold
+    every runner off; one machine's causes (its access, disk, agent) hold off that runner only, so a healthy runner
+    takes the task at once. From the 7th give-back of a streak each one is a strike, so after three more the task
+    goes back to people.
+  - A cause no retry fixes (the runner's access, its disk, a missing agent) tells the PMs and the one waiting for
+    the round (the assignee, or the work item's owner for an AI task), once. After 30 minutes blocked on one cause
+    they hear "รอบพัฒนาไม่เริ่ม เพราะ GitLab ใช้ไม่ได้", once. The notices carry no runner message. Both are marked
+    read when a run of the task succeeds.
+- **Hardened after a security review of the release.** Every finding has a regression test:
+  - **B1:** `rtk grep` runs ripgrep, whose `-L` follows links out of the worktree. grep (and npx, pip, cat, head,
+    tail, rg, …) is no longer rewritten or unwrapped; `rtk grep` is judged as rtk itself, a person's call.
+  - **M1:** the hook leaves a call any Bash deny rule of the run matches as written, so the operator's
+    `disallowedTools` still apply.
+  - **M2:** give-back categories from structured fields only, a strike from the 7th give-back of a streak, and the
+    notices cleared only by a successful run.
+  - **M3:** a machine's own causes back off that runner only.
+  - **Lows:** more redaction (hosts after "host", IP addresses, home folders; the stored note too; no message in
+    notices), group-writable folders refused, system folders first and `tokenSaverPath`, `.claude/` protected while
+    the hook replaces `disableAllHooks`, a pinned path must end in its name, rtk's tee and filter files off, and the
+    savings record kept for a kept worktree's follow-up.
+- **Hardened after the re-review.** Every finding has a regression test:
+  - **R1, and 1.80.0 has the same bypass:** a Claude Code allow rule answers before the supervisor is asked. A code
+    run got the runner's git allow rules (`git add`, `commit`, `restore`, `rm`, `mv`, …) and the default
+    `allowedTools` git rules even when supervised, so those commands never reached the runner's policy.
+    - 1.80.0 as released did the same. Its escalations for `git restore -s`, `git commit --amend`, `add -f`/`rm -f`,
+      and `git mv`/`git restore` in a worktree with links out never ran there. Only the git guard (worktree, `.git`,
+      `--output`) held.
+    - 1.81.0 also let `git mv` put a file into `.claude/` while the token saver's hook is on.
+    - Now a supervised code run gets no allow rule that lets a git command through (`Bash`, `Bash(*)` and `Bash(git…)`
+      are dropped). Every git call goes to the supervisor. A real Claude Code test checks that `git mv a.txt
+      .claude/a.md` reaches the supervisor and is escalated.
+  - **M1 (rest):** the supervisor matches the run's Bash deny rules on each command with its wrappers off, so `rtk git
+    commit`, `rtk proxy git commit` and `command git commit` are denied when `Bash(git commit:*)` is. It does this on
+    every supervised run, with or without the token saver. `command git commit` had passed since 1.80.0.
+  - **L1:** hosts of any suffix (`Failed to connect to <name> port 443`, a name with a port, any name of three or more
+    parts that is not a file name), `To`/`From <remote>` lines, and scp-style remotes with no user are redacted.
+  - **L2:** a shared primary group, such as macOS's `staff`, is never trusted. Trusted groups are root's, admin on
+    macOS, and the user's own primary group only when `/etc/group` shows it is private to that user.
+  - **L3:** the file tools' deny rules cover all 64 case spellings of `.claude`. The supervisor compares
+    case-insensitively, and with R1 fixed it now sees every git call.
+  - **R2:** one runner's own cause (access, disk, agent) never strikes the task. After six give-backs, that runner
+    waits an hour between tries, and other runners are not held. Code-host causes still strike from the 7th.
+- **Hardened after the second re-review.** No blocking or medium findings. Each fix has a regression test:
+  - **T1:** a supervised run also drops allow rules that start with a wrapper or something that could hide git. That
+    covers `Bash(rtk git:*)`, `Bash(rtk:*)`, `Bash(command:*)`, `Bash(env git:*)`, a variable assignment, an escaped,
+    quoted or patterned first word, and git by path. Build rules such as `Bash(./mvnw:*)` stay.
+  - **T2:** deny rules also match git with its global options removed. With `Bash(git rm:*)` denied, `git --no-pager
+    rm` and `git -P rm` are denied too. This was possible since 1.80.
+  - **L1:** one-word host names before a path (`gitlab-01:grp/r`), before a port, and in `by peer (…)` are redacted.
+  - **Commit messages:** the commit deny rules match only `-F`, `-t`, `--file` and `--template` right after `commit`.
+    So `git commit -m 'add -F support'` is no longer refused. The git guard and the supervisor still refuse those
+    options wherever they appear.
+
 ## 1.80.0 — 2026-12-13
 
 **Runner coding rounds that work: isolated agents, supervised approvals, per-stack checks, every repository in a

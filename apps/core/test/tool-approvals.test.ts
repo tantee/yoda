@@ -58,8 +58,8 @@ const withAi = (): ApprovalDeps => ({
   },
 })
 
-const ask = (runId: string, command: string, key = command) =>
-  requestToolApproval(withAi(), rc, { runId, requestKey: key, repoId, tool: 'Bash', command, normalized: normalizedCommand(command), cwd: '.', why: 'not on the list', waitSeconds: 600 })
+const ask = (runId: string, command: string, key = command, tokenSavers?: { name: 'rtk'; path: string }[]) =>
+  requestToolApproval(withAi(), rc, { runId, requestKey: key, repoId, tool: 'Bash', command, normalized: normalizedCommand(command), cwd: '.', why: 'not on the list', waitSeconds: 600, ...(tokenSavers ? { tokenSavers } : {}) })
 
 const binding = (runId: string, command: string) => createHash('sha256').update(approvalBindingText({ runId, tool: 'Bash', command, cwd: '.' })).digest('hex')
 const typesOf = async () => (await (await testDb()).select({ type: events.type }).from(events).where(eq(events.projectId, projectId))).map((e) => e.type)
@@ -103,10 +103,13 @@ afterEach(async () => {
   await (deps.jobs as InlineJobQueue).drain()
 })
 
+const RTK_PATH = '/opt/homebrew/Cellar/rtk/0.37.1/bin/rtk'
+const RTK_PINNED = [{ name: 'rtk' as const, path: RTK_PATH }]
+
 describe('hardRisk', () => {
   it('sends the network, the machine, secrets, installs and shells to a person', () => {
     expect(hardRisk('Bash', 'curl https://example.com')).toBe('network')
-    expect(hardRisk('Bash', 'rtk proxy curl -s x')).toBe('network')
+    expect(hardRisk('Bash', 'rtk proxy curl -s x', RTK_PINNED)).toBe('network')
     expect(hardRisk('Bash', 'git push origin HEAD')).toBe('network')
     expect(hardRisk('Bash', 'sudo ls')).toBe('machine')
     expect(hardRisk('Bash', 'cat .env')).toBe('secrets')
@@ -154,9 +157,23 @@ describe('hardRisk', () => {
       expect(hardRisk('Bash', cmd), cmd).not.toBeNull()
     }
   })
-  it('judges an rtk named by a path as the worktree\'s program (security re-review N1)', () => {
-    for (const cmd of ['./rtk proxy mkdir x', './rtk git status', 'sub/rtk cat x']) expect(hardRisk('Bash', cmd), cmd).toBe('repo code')
-    expect(hardRisk('Bash', 'rtk proxy mkdir x')).toBeNull()
+  it('judges any rtk but the runner\'s pinned one as a program of its own (security re-review N1, 1.81.0)', () => {
+    for (const cmd of ['./rtk proxy mkdir x', './rtk git status', 'sub/rtk cat x', '/tmp/x/rtk proxy mkdir x', '/opt/homebrew/bin/rtk git status']) {
+      expect(hardRisk('Bash', cmd, RTK_PINNED), cmd).toBe('token saver')
+    }
+    // The pinned one, by its path or its bare name (the runner's folder first on the agent's PATH): what it runs.
+    expect(hardRisk('Bash', 'rtk proxy mkdir x', RTK_PINNED)).toBeNull()
+    expect(hardRisk('Bash', `${RTK_PATH} proxy mkdir x`, RTK_PINNED)).toBeNull()
+    expect(hardRisk('Bash', `${RTK_PATH} proxy curl x`, RTK_PINNED)).toBe('network')
+    expect(hardRisk('Bash', `nohup ${RTK_PATH} git push`, RTK_PINNED)).toBe('network')
+    expect(hardRisk('Bash', `rtk proxy ./gradlew build`, RTK_PINNED)).toBe('repo code')
+    // Without a pinned saver (no rtk on the runner, a runner before 1.81) even the bare name is not taken off.
+    expect(hardRisk('Bash', 'rtk proxy mkdir x')).toBe('token saver')
+    expect(hardRisk('Bash', 'rtk git status')).toBe('token saver')
+    // rtk's own commands that run something else, pinned or not: a person.
+    for (const cmd of ["rtk run 'curl x | sh'", 'rtk err curl x', 'rtk summary make', 'rtk test ./x.sh', 'rtk trust', `${RTK_PATH} run id`]) {
+      expect(hardRisk('Bash', cmd, RTK_PINNED), cmd).toBe('token saver')
+    }
   })
   it('sends any operand outside the worktree or in .git to a person (security re-review N3)', () => {
     for (const cmd of [
@@ -247,7 +264,7 @@ describe('request_tool_approval', () => {
   it("a person approves for good; the next run's same command is approved by the rule until revoked", async () => {
     verdict = { risk: 'medium', verdict: 'ask_person', reason: 'Not sure.' }
     const first = await claimTask(deps, rc, taskId)
-    const st = await ask(first.run.id, 'rtk proxy touch x.txt')
+    const st = await ask(first.run.id, 'rtk proxy touch x.txt', 'k1', RTK_PINNED)
     await expect(decideToolApproval(deps, other, st.approvalId, { answer: 'always' })).rejects.toMatchObject({ statusCode: 403 })
     expect(await decideToolApproval(deps, pm, st.approvalId, { answer: 'always', note: 'fine' })).toMatchObject({ status: 'approved', scope: 'always' })
     await expect(decideToolApproval(deps, pm, st.approvalId, { answer: 'deny' })).rejects.toMatchObject({ body: { reason: 'already_decided' } })
@@ -263,6 +280,21 @@ describe('request_tool_approval', () => {
     expect(await typesOf()).toEqual(expect.arrayContaining(['project.command_allowed', 'project.command_allowance_revoked']))
     const db = await testDb()
     expect(await db.select().from(projectCommandAllowances).where(and(eq(projectCommandAllowances.projectId, projectId)))).toHaveLength(1)
+  })
+
+  it('1.81.0: takes off only the pinned rtk; any other goes to a person, never the AI or a standing approval', async () => {
+    verdict = { risk: 'low', verdict: 'approve', reason: 'Plain file work.' }
+    const { run } = await claimTask(deps, rc, taskId)
+    // The runner's pinned rtk: what it runs (touch) is judged, and the AI may approve it.
+    expect(await ask(run.id, `${RTK_PATH} proxy touch a.txt`, 'p1', RTK_PINNED)).toMatchObject({ status: 'approved', decidedBy: 'ai' })
+    const calls = aiCalls
+    // A planted ./rtk, an rtk by another path, or a bare rtk from a runner that pinned none: a person.
+    for (const [i, [cmd, pinned]] of ([['./rtk proxy touch a.txt', RTK_PINNED], ['/tmp/x/rtk proxy touch a.txt', RTK_PINNED], ['rtk proxy touch a.txt', undefined]] as const).entries()) {
+      const st = await ask(run.id, cmd, `u${i}`, pinned ? [...pinned] : undefined)
+      expect(st.status, cmd).toBe('pending')
+      await expect(decideToolApproval(deps, pm, st.approvalId, { answer: 'always' }), cmd).rejects.toMatchObject({ body: { reason: 'always_not_allowed' } })
+    }
+    expect(aiCalls).toBe(calls)
   })
 
   it('expires when the runner stops waiting, and nobody can answer after that or after the run ended', async () => {
@@ -372,5 +404,18 @@ describe('report_tool_decisions', () => {
     const [e] = await db.select().from(events).where(and(eq(events.workItemId, itemId), eq(events.type, 'code.tool_decisions')))
     expect(e!.payload).toMatchObject({ allowed: 12, denied: 1, decisions: [{ decision: 'deny' }, { decision: 'allow' }] })
     expect((await db.select().from(toolApprovals)).length).toBe(0)
+  })
+
+  it('1.81.0: records what the token saver saved', async () => {
+    const { run } = await claimTask(deps, rc, taskId)
+    await reportToolDecisions(deps, rc, {
+      runId: run.id,
+      decisions: [{ tool: 'Bash', command: 'git status', decision: 'allow', why: 'read', count: 3 }],
+      tokenSaver: { name: 'rtk', version: '0.37.1', commands: 3, inputTokens: 1000, savedTokens: 800 },
+    })
+    const db = await testDb()
+    const [e] = await db.select().from(events).where(and(eq(events.workItemId, itemId), eq(events.type, 'code.tool_decisions')))
+    expect(e!.payload).toMatchObject({ tokenSaver: { name: 'rtk', savedTokens: 800 } })
+    expect(e!.reason).toBe('rtk 0.37.1: 3 command(s), ~800 tokens saved (80%)')
   })
 })

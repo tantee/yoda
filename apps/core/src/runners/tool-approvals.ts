@@ -1,8 +1,11 @@
 import { createHash } from 'node:crypto'
 import {
   approvalBindingText,
+  isTokenSaverName,
   normalizedCommand,
   readCommand,
+  unwrapCommand,
+  type PinnedTokenSaver,
   type DecideToolApprovalInput,
   type Me,
   type ReportToolDecisionsInput,
@@ -99,7 +102,8 @@ const CONTAINERS = new Set(['docker', 'podman', 'nerdctl', 'kubectl', 'helm', 't
 const SECRETS = new Set(['env', 'printenv', 'export', 'set', 'gh', 'glab', 'aws', 'gcloud', 'az', 'vault', 'op', 'pass', 'gpg', 'keychain', 'ssh-add', 'ssh-keygen'])
 const INSTALL = new Set(['brew', 'apt', 'apt-get', 'yum', 'dnf', 'pip', 'pip3', 'pipx', 'npx', 'pnpx', 'bunx', 'uvx', 'gem', 'cargo-install', 'go-install'])
 // (xargs is not one: it runs a command on words from its input, which nobody sees; REPO_CODE sends it to a person.)
-const WRAPPERS = new Set(['rtk', 'proxy', 'command', 'exec', 'nohup', 'time', 'env', 'nice', 'timeout', 'caffeinate'])
+// 1.81.0: a token saver (rtk) is taken off only when it is the one the runner pinned (unwrapCommand, `pinned`).
+const WRAPPERS = new Set(['command', 'exec', 'nohup', 'time', 'env', 'nice', 'timeout', 'caffeinate'])
 /**
  * Security review of PR #161, M3: programs that run code from the worktree (the agent wrote it) or load its config
  * and plugins: build tools, test runners, compilers, linters, formatters, task runners. A person decides them.
@@ -120,19 +124,28 @@ const SECRET_PATH = /(^|[\s/'"=])(\.env(\.[\w-]+)?|\.npmrc|\.pypirc|\.netrc|\.gi
  * containers), touch secrets, or publish. `null` when none applies. Read word by word, wrappers off; a command the
  * reader cannot follow is a person's call too.
  */
-export function hardRisk(tool: string, command: string): string | null {
+export function hardRisk(tool: string, command: string, pinned: readonly PinnedTokenSaver[] = []): string | null {
   if (tool !== 'Bash') return null
   if (SECRET_PATH.test(command)) return 'secrets'
   const read = readCommand(command)
   if (!read.ok) return 'unreadable'
   for (const seg of read.segments) {
     let argv = seg.argv
-    // Wrappers that run another command (and their options): judge what they run.
-    // Security re-review N1: a wrapper only by its bare name; `./rtk` is a program of the worktree (below).
-    while (argv.length > 1 && WRAPPERS.has(argv[0]!)) {
-      argv = argv.slice(1)
-      while (argv.length > 1 && (/^-/.test(argv[0]!) || /^\w+=/.test(argv[0]!) || /^\d+[smhd]?$/.test(argv[0]!))) argv = argv.slice(1)
+    // Wrappers that run another command (and their options): judge what they run. The runner's pinned token saver
+    // (`<pinned> <cmd>`, `<pinned> proxy <cmd>`) is one; `command` too.
+    for (let i = 0; i < 8; i++) {
+      const before = argv.length
+      argv = unwrapCommand(argv, pinned).argv
+      if (argv.length > 1 && WRAPPERS.has(argv[0]!)) {
+        argv = argv.slice(1)
+        while (argv.length > 1 && (/^-/.test(argv[0]!) || /^\w+=/.test(argv[0]!) || /^\d+[smhd]?$/.test(argv[0]!))) argv = argv.slice(1)
+      }
+      if (argv.length === before) break
     }
+    // Security re-review N1, 1.81.0: a token saver that is not the runner's pinned one (`./rtk`, an rtk by another
+    // path, a bare rtk without a pinned one), or one of the saver's own commands (`rtk run`, `rtk err`): it runs
+    // commands of its own, so a person decides.
+    if (isTokenSaverName(argv[0] ?? '')) return 'token saver'
     const name = (argv[0] ?? '').replace(/^.*\//, '')
     const rest = argv.slice(1).join(' ')
     if (NETWORK.has(name)) return 'network'
@@ -255,9 +268,12 @@ export async function requestToolApproval(deps: ApprovalDeps, rc: RunnerCtx, inp
   const now = nowOf(deps)
   const binding = sha256(approvalBindingText({ runId: input.runId, tool: input.tool, command: input.command, cwd: input.cwd }))
   // Security review L2: what is shown, matched and judged comes from the command itself, never from the runner's word.
-  const normalized = input.tool === 'Bash' ? normalizedCommand(input.command) : input.command.replace(/\s+/g, ' ').trim().slice(0, 4000)
+  // 1.81.0: the runner's pinned token saver (its word: the runner is trusted with where its own binary is; an unknown
+  // saver name or a relative path is refused by the input schema).
+  const pinned = input.tokenSavers ?? []
+  const normalized = input.tool === 'Bash' ? normalizedCommand(input.command, pinned) : input.command.replace(/\s+/g, ' ').trim().slice(0, 4000)
   const normalizedHash = commandHash(input.tool, normalized)
-  const hard = hardRisk(input.tool, input.command) ?? (input.tool === 'Bash' && input.outside?.length ? 'outside' : null)
+  const hard = hardRisk(input.tool, input.command, pinned) ?? (input.tool === 'Bash' && input.outside?.length ? 'outside' : null)
   const first = await runWork(deps, asOwner(rc), async (ctx) => {
     const { run, task, item } = await lockLiveRun(ctx.tx, rc, input.runId, now)
     if (!workable(rc, item, task)) throw invalidState('task_unavailable')
@@ -419,16 +435,21 @@ export async function reportToolDecisions(deps: RunnerDeps, rc: RunnerCtx, input
     const [task] = await ctx.tx.select({ id: tasks.id, projectId: tasks.projectId, workItemId: tasks.workItemId }).from(tasks).where(eq(tasks.id, run.taskId))
     if (!task) throw notFound()
     const sum = (d: 'allow' | 'deny') => input.decisions.filter((x) => x.decision === d).reduce((n, x) => n + x.count, 0)
+    // 1.81.0: what the run's token saver saved, as one line a reader sees on the timeline.
+    const saver = input.tokenSaver
+    const pct = saver && saver.inputTokens ? Math.round((saver.savedTokens / saver.inputTokens) * 100) : 0
     await recordEvent(ctx, {
       type: 'code.tool_decisions',
       projectId: task.projectId,
       workItemId: task.workItemId,
       taskId: task.id,
       actorKind: 'system',
+      ...(saver && saver.commands ? { reason: `${saver.name} ${saver.version}: ${saver.commands} command(s), ~${saver.savedTokens} tokens saved (${pct}%)` } : {}),
       payload: {
         runId: run.id,
         allowed: sum('allow'),
         denied: sum('deny'),
+        ...(saver ? { tokenSaver: saver } : {}),
         // Refusals first: they are what a reader looks for.
         decisions: [...input.decisions]
           .sort((a, b) => (a.decision === b.decision ? b.count - a.count : a.decision === 'deny' ? -1 : 1))
@@ -470,8 +491,14 @@ async function mayDecide(db: Conn, me: Me, item: { projectId: string; streamId: 
  * May an approval become a standing one (security review M4): a PM or an admin answers, the call
  * is for one repository, and it is no hard risk (which now includes anything that runs the worktree's code).
  */
+// 1.81.0: the row does not keep the run's pinned token saver, so a call through it is read as stored (the saver taken
+// off by the pinned rule when it was asked): the only hard risk the raw command may show is the saver itself. An
+// unpinned saver was already a hard risk when asked (aiRisk high, HARD_REASON).
 const alwaysPossible = (row: typeof toolApprovals.$inferSelect) =>
-  row.repoId !== null && hardRisk(row.tool, row.command) === null && !(row.aiRisk === 'high' && row.aiReason?.startsWith(HARD_REASON))
+  row.repoId !== null &&
+  hardRisk(row.tool, row.normalized) === null &&
+  (hardRisk(row.tool, row.command) ?? 'token saver') === 'token saver' &&
+  !(row.aiRisk === 'high' && row.aiReason?.startsWith(HARD_REASON))
 /**
  * How a hard risk's row starts its reason. Hard rows never go to the AI, so the reason stays: a hard risk only the
  * runner could see (security re-review 3, S2: a word through a link out) keeps the row from becoming a standing one.

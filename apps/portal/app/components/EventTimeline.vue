@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { EventEntry } from '@yoda/shared'
+import { giveBackLine } from '~/utils/give-back'
 import { guardOf } from '~/utils/guards'
 import { eventDot, relativeDay, timelineDays } from '~/utils/timeline'
 
@@ -16,7 +17,7 @@ const props = defineProps<{
   events: (EventEntry & { seq?: number; workItemId?: string | null; workItemTitle?: string | null })[]
   taskTitles?: Record<string, string>
 }>()
-const { t, te } = useI18n()
+const { t, te, locale } = useI18n()
 const dateOf = (v: unknown) => (typeof v === 'string' ? v : null)
 const { date, dateTime, time } = useDateFormat()
 const days = computed(() => timelineDays(props.events))
@@ -24,6 +25,8 @@ function dayHeading(day: string): string {
   const rel = relativeDay(day)
   return rel ? t(`timeline.${rel}`, { date: date(day) }) : date(day)
 }
+/** 1.81.0: a runner's give-back, one entry per cause in a row, with its count. */
+const giveBackOf = (ev: EventEntry) => giveBackLine(ev.payload.giveBack, t, locale.value)
 const taskTitle = (ev: EventEntry) => (ev.taskId ? props.taskTitles?.[ev.taskId] : undefined)
 </script>
 
@@ -52,6 +55,9 @@ const taskTitle = (ev: EventEntry) => (ev.taskId ? props.taskTitles?.[ev.taskId]
             </div>
             <div v-if="ev.type === 'work_item.approval_waived' && typeof ev.payload.taskKey === 'string'" class="text-medium-emphasis" data-testid="timeline-waived">
               {{ t('events.waivedTask', { task: ev.payload.taskKey }) }}
+            </div>
+            <div v-if="giveBackOf(ev)" class="text-medium-emphasis" data-testid="timeline-give-back">
+              {{ giveBackOf(ev) }}
             </div>
             <GuardNote v-if="guardFor(ev)" :guard="guardFor(ev)!" class="mt-1" />
             <div v-else-if="ev.reason" class="text-medium-emphasis et-reason">{{ te(`events.reason.${ev.reason}`) ? t(`events.reason.${ev.reason}`) : ev.reason }}</div>

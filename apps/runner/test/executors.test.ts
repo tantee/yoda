@@ -302,6 +302,69 @@ printf '%s\\n' '${JSON.stringify(claudeResult)}'`,
     expect(existsSync(args[args.indexOf('--settings') + 1]!)).toBe(false)
   })
 
+  it('1.81.0: a pinned token saver: its bare name finds it, its variables set, and the supervisor\'s hook is the agent\'s one hook', async () => {
+    const fakeRtk = join(tmp.dir, 'pinned', 'rtk')
+    mkdirSync(dirname(fakeRtk), { recursive: true })
+    writeFileSync(fakeRtk, '#!/bin/sh\n', { mode: 0o755 })
+    stub('rtk', 'echo planted')
+    stub('claude', `printf '%s\\n' "$@" > "$STUB_OUT/claude-args"\nenv > "$STUB_OUT/claude-env"\nfor a in "$@"; do case "$a" in */settings.json) cat "$a" > "$STUB_OUT/claude-settings";; esac; done\np=$(command -v rtk); if [ -L "$p" ]; then readlink "$p"; else echo "$p"; fi > "$STUB_OUT/claude-rtk"\ncat > /dev/null\nprintf '%s\\n' '${JSON.stringify(claudeResult)}'`)
+    const supervisor = { tool: 'mcp__yoda_supervisor__approve', server: 'yoda_supervisor' }
+    const ownerEnv = { ...env(), RTK_TRUST_PROJECT_FILTERS: '1', RTK_DB_PATH: '/owner/history.db' }
+    const hook = `'/usr/bin/node' '/tmp/sup/token-saver-hook.mjs' '/tmp/sup/s.sock'`
+    const settings = () => JSON.parse(readFileSync(join(out, 'claude-settings'), 'utf8')) as Record<string, unknown>
+    const allowedOf = () => {
+      const args = readFileSync(join(out, 'claude-args'), 'utf8').split('\n')
+      return args.slice(args.indexOf('--allowedTools') + 1, args.indexOf('--disallowedTools'))
+    }
+    await claudeExecutor(cfg(), { env: ownerEnv }).run({
+      dir: clone,
+      prompt: 'p',
+      mcpConfigPath: '/x',
+      timeoutMs: 10_000,
+      code: { allow: ['Bash(git commit:*)', 'Bash(git mv:*)', 'Bash(git restore:*)', 'Bash(./mvnw:*)'], supervisor, tokenSaver: { name: 'rtk', path: fakeRtk, db: '/run/token-saver.db', hook } },
+    })
+    // The agent's bare rtk is the pinned one, not the one first on the runner's PATH.
+    expect(readFileSync(join(out, 'claude-rtk'), 'utf8').trim()).toBe(fakeRtk)
+    const agentEnvText = readFileSync(join(out, 'claude-env'), 'utf8')
+    expect(agentEnvText).toMatch(/^RTK_TELEMETRY_DISABLED=1$/m)
+    expect(agentEnvText).toMatch(/^RTK_DB_PATH=\/run\/token-saver.db$/m)
+    expect(agentEnvText).not.toMatch(/^RTK_TRUST_PROJECT_FILTERS=/m)
+    // The runner's hook, and only it; the rules as before (the rewritten call matches none, so it reaches the supervisor).
+    expect(settings().hooks).toEqual({ PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: hook, timeout: 10 }] }] })
+    expect(settings().disableAllHooks).toBeUndefined()
+    // Security re-review of 1.81.0 (R1): supervised, no allow rule lets a git command round the supervisor (the
+    // runner's own, the configured defaults); the build commands stay.
+    expect(allowedOf().filter((r) => r.startsWith('Bash(git'))).toEqual([])
+    expect(allowedOf()).toEqual(expect.arrayContaining(['mcp__yoda', 'Bash(./mvnw:*)']))
+    // Security review of 1.81.0 (L3, L5): without disableAllHooks, Claude Code's own folder is denied to the file
+    // tools; rtk keeps no tee and reads no filters.toml.
+    const deniedOf = () => {
+      const args = readFileSync(join(out, 'claude-args'), 'utf8').split('\n')
+      return args.slice(args.indexOf('--disallowedTools') + 1)
+    }
+    expect(deniedOf()).toEqual(expect.arrayContaining(['Write(./.claude/**)', 'Edit(./**/.claude/**)', 'MultiEdit(./.CLAUDE/**)']))
+    // Security re-review (L3): every case spelling, 64 of them (APFS reads them as one folder).
+    expect(deniedOf()).toEqual(expect.arrayContaining(['Write(./.cLaUdE/**)', 'Edit(./**/.clauDE/**)', 'NotebookEdit(./.CLAUDe/**)']))
+    const spellings = deniedOf().filter((r) => /^Write\(\.\/\.claude\/\*\*\)$/i.test(r))
+    expect(new Set(spellings).size).toBe(64)
+    expect(agentEnvText).toMatch(/^RTK_TEE=0$/m)
+    expect(agentEnvText).toMatch(/^RTK_NO_TOML=1$/m)
+
+    // No saver (none found): no hook, the PATH as before, and no rtk variable of the owner's.
+    await claudeExecutor(cfg(), { env: ownerEnv }).run({ dir: clone, prompt: 'p', mcpConfigPath: '/x', timeoutMs: 10_000, code: { allow: ['Bash(git commit:*)'], supervisor } })
+    expect(settings()).toMatchObject({ disableAllHooks: true })
+    expect(settings().hooks).toBeUndefined()
+    expect(deniedOf()).not.toContain('Write(./.claude/**)')
+    // Supervised without a saver: still no git allow rule (R1: the supervisor judges every git call since 1.80).
+    expect(allowedOf().filter((r) => r.startsWith('Bash(git'))).toEqual([])
+    expect(readFileSync(join(out, 'claude-rtk'), 'utf8').trim()).toBe(join(bin, 'rtk'))
+    expect(readFileSync(join(out, 'claude-env'), 'utf8')).not.toMatch(/^RTK_/m)
+    // A saver without a supervisor is not used (nothing would judge the rewritten calls).
+    await claudeExecutor(cfg(), { env: ownerEnv }).run({ dir: clone, prompt: 'p', mcpConfigPath: '/x', timeoutMs: 10_000, code: { allow: ['Bash(git commit:*)'], tokenSaver: { name: 'rtk', path: fakeRtk, db: '/x', hook } } })
+    expect(settings()).toMatchObject({ disableAllHooks: true })
+    expect(readFileSync(join(out, 'claude-rtk'), 'utf8').trim()).toBe(join(bin, 'rtk'))
+  })
+
   it('1.80.0: agentSettings "user" keeps the old behaviour, and a plain run loads the user\'s settings as before', async () => {
     stub('claude', `printf '%s\\n' "$@" > "$STUB_OUT/claude-args"\ncat > /dev/null\nprintf '%s\\n' '${JSON.stringify(claudeResult)}'`)
     await claudeExecutor(cfg({ agentSettings: 'user' }), { env: env() }).run({ dir: clone, prompt: 'p', mcpConfigPath: '/x', timeoutMs: 10_000, code: { allow: [] } })

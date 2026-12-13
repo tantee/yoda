@@ -322,6 +322,20 @@ export const RunnerConfig = z.object({
    */
   agentSettings: z.enum(['isolated', 'user']).default('isolated'),
   /**
+   * 1.81.0: a token saver for the agent of a code run (docs/design/runner-supervised-approvals.md, part F). `auto`
+   * (default): rtk, when a trusted rtk is found when the runner starts (in /opt/homebrew/bin, /usr/local/bin,
+   * /usr/bin, then on its PATH, then ~/.cargo/bin, ~/.local/bin; owned by root or this user, writable by nobody else
+   * than this user, root and the admin group, outside the run folders and the temp folder), else none. `rtk`: the same, said in the log when none is found. `off`: none.
+   * The supervisor puts the git and read commands its policy allowed through the pinned binary (`supervise` on, Claude
+   * Code), and judges every call by what runs underneath.
+   */
+  tokenSaver: z.enum(['auto', 'off', 'rtk']).default('auto'),
+  /**
+   * 1.81.0: the token saver's binary, instead of looking for it (an absolute path ending in `/rtk`). Checked like a
+   * found one; when it fails the check, the runner uses none.
+   */
+  tokenSaverPath: z.string().regex(/^\/[^\0\n]*\/rtk$/, 'an absolute path to rtk').optional(),
+  /**
    * 1.80.0: supervised approvals in code runs (docs/design/runner-supervised-approvals.md). A call Claude Code's rules
    * neither allow nor deny goes to the runner's supervisor (its written policy), then to core (a standing approval,
    * Yoda's AI for low-risk calls, then a person on the task page) while the agent waits. Off: such calls are refused,

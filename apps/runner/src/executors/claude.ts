@@ -1,10 +1,11 @@
 import { delimiter } from 'node:path'
-import { RunUsage } from '@yoda/shared'
+import { RunUsage, TOKEN_SAVERS, bashRuleMatches } from '@yoda/shared'
 import { AGENT_ALLOWED_TOOLS, AGENT_DISALLOWED_TOOLS, AGENT_MOCK_RULES, AGENT_OUT_RULES, RUNNER_ONLY_TOOL_RULES, agentFileTools, agentGitDenials, agentInfraChangeTools, agentKnowledgeTools, agentWebTools, agentWriteRules, type RunnerConfig } from '../config.js'
 import { claudeStream, type ClaudeResultEvent } from '../session.js'
-import { CODE_GIT_DENIALS, deniedCalls } from '../build-tools.js'
+import { CODE_GIT_DENIALS, codeDenials, deniedCalls } from '../build-tools.js'
 import { installGitGuard } from '../git-guard.js'
 import { isolatedSettingsArgs } from '../agent-settings.js'
+import { installSaverLink, saverEnv } from '../token-saver.js'
 import { runProcess } from './process.js'
 import { agentEnv, agentPath, childEnv, notStarted, readMarker, tail, type Executor, type ExecutorOptions } from './types.js'
 
@@ -136,16 +137,42 @@ export const readOnlyRules = (dir: string): string[] => {
  * its final `result` event is the run's result. `stream-json` prints one message per line whatever the user's
  * `verbose` setting (with it on, `json` prints an array of every message instead of the result object).
  */
+export { CODE_BRANCH_DENIALS } from '../build-tools.js'
 /**
- * 1.80.0: a code run's git may list branches (`git branch --show-current`, the supervisor allows it): the default
- * blanket denial gives way to the denials of what changes a branch. A list the operator wrote stays as written.
+ * Security review of 1.81.0 (L3): with the token saver's hook the run's settings no longer turn every hook off, so a
+ * code run's file tools never write Claude Code's own folder (agents and skills with hooks of their own). The
+ * supervisor refuses any case of `.claude` when it is asked; these cover the common spellings without a prompt.
  */
-export const CODE_BRANCH_DENIALS = ['-d', '-D', '--delete', '-m', '-M', '--move', '-c', '-C', '--copy', '-f', '--force', '-u', '--set-upstream-to', '--unset-upstream', '--edit-description'].flatMap((o) => [
-  `Bash(git branch ${o}:*)`,
-  `Bash(git branch * ${o}*)`,
-])
-const codeDenials = (disallowed: readonly string[]): string[] =>
-  disallowed.includes('Bash(git branch:*)') ? [...disallowed.filter((t) => t !== 'Bash(git branch:*)'), ...CODE_BRANCH_DENIALS] : [...disallowed]
+/** Every case spelling of `.claude` (64): a case-insensitive file system (APFS, NTFS) reads them as one folder. */
+export const CLAUDE_DIR_SPELLINGS: string[] = [...'claude'].reduce<string[]>((acc, ch) => acc.flatMap((p) => [p + ch, p + ch.toUpperCase()]), ['.'])
+export const CLAUDE_CONFIG_DENIALS = CLAUDE_DIR_SPELLINGS.flatMap((n) =>
+  ['Write', 'Edit', 'MultiEdit', 'NotebookEdit'].flatMap((t) => [`${t}(./${n}/**)`, `${t}(./**/${n}/**)`]),
+)
+/**
+ * Security re-review of 1.81.0 (R1): a Claude Code allow rule answers before the permission prompt tool, so with the
+ * supervisor on a code run gets no allow rule that lets a git command through: every git call goes to the supervisor's
+ * policy (`judgeLocally`), which allows the same everyday git and escalates or refuses the rest (`git mv` into
+ * `.claude/`, `git restore -s`, `git commit --amend`, `add -f`, a worktree with links out). This was so since 1.80.0.
+ */
+const GIT_CALLS = ['git add -f x', 'git commit --amend', 'git status', 'git diff', 'git log', 'git show', 'git restore -s HEAD x', 'git rm -f x', 'git mv a .claude/a', 'git grep x', 'git blame x', 'git --no-pager rm x']
+const GIT_PROBES = [...GIT_CALLS, ...['rtk', 'rtk proxy', 'command', 'command rtk', 'env', 'exec', 'nohup', 'nice', 'time', 'xargs', 'sudo'].flatMap((w) => GIT_CALLS.map((c) => `${w} ${c}`))]
+/**
+ * Re-review 2 of 1.81.0 (T1): what may run another program by name, so an allow rule that starts with one (`Bash(rtk
+ * git:*)`, `Bash(rtk:*)`, `Bash(command:*)`, `Bash(env git:*)`) could let git round the supervisor. Token savers
+ * included (`unwrapCommand` unwraps them and `command`).
+ */
+const WRAPPERS = new Set(['command', 'builtin', 'env', 'exec', 'eval', 'nohup', 'nice', 'ionice', 'chrt', 'taskset', 'time', 'timeout', 'gtimeout', 'stdbuf', 'unbuffer', 'xargs', 'parallel', 'sudo', 'doas', 'su', 'runuser', 'script', 'watch', 'caffeinate', 'arch', 'chroot', 'flock', 'setsid', 'sh', 'bash', 'zsh', 'dash', 'ksh', 'fish', 'source', '.', 'npx', 'pnpx', 'bunx', 'uvx', 'pipx', ...Object.keys(TOKEN_SAVERS)])
+export const letsGitThrough = (rule: string): boolean => {
+  if (rule === 'Bash' || rule.startsWith('Bash(') === false) return rule === 'Bash'
+  if (GIT_PROBES.some((c) => bashRuleMatches(rule, c))) return true
+  const inner = rule.slice(5, -1).trim()
+  const first = (inner.split(/[\s:]/)[0] ?? '').trim()
+  const name = first.slice(first.lastIndexOf('/') + 1)
+  // Its first word: git or a wrapper (by any path), a variable assignment, an escaped or quoted name, or a pattern.
+  return !first || name === 'git' || WRAPPERS.has(name) || /[=\\'"*?[\]{}$`]/.test(first)
+}
+/** The allow rules of a supervised code run: none that lets a git command round the supervisor. */
+export const supervisedAllow = (allowed: readonly string[]): string[] => allowed.filter((r) => !letsGitThrough(r))
 
 export function claudeExecutor(
   cfg: Pick<RunnerConfig, 'permissionMode' | 'extraArgs' | 'allowedTools' | 'disallowedTools'> & Partial<Pick<RunnerConfig, 'agentExecTools' | 'agentSettings'>>,
@@ -154,17 +181,18 @@ export function claudeExecutor(
   return {
     name: 'claude',
     async run(input) {
+      const saver = input.code?.supervisor ? (input.code.tokenSaver ?? null) : null
       const tools = input.agent
         ? agentTools(cfg, input.agent.exec, input.agent.web, input.agent.knowledge, input.agent.files, input.agent.toolRules, input.agent.write ?? null, input.agent.infraChange ?? false, input.agent.mockup ?? false)
         : input.code
           ? // A code run (1.70.0, security review M1): its git commands, never on .git itself or outside the worktree.
-            { allowed: [...new Set([...cfg.allowedTools, ...input.code.allow])], disallowed: [...codeDenials(cfg.disallowedTools), ...agentGitDenials('.'), ...CODE_GIT_DENIALS], mode: cfg.permissionMode }
+            { allowed: ((all) => (input.code!.supervisor ? supervisedAllow(all) : all))([...new Set([...cfg.allowedTools, ...input.code.allow])]), disallowed: [...codeDenials(cfg.disallowedTools), ...agentGitDenials('.'), ...CODE_GIT_DENIALS, ...(saver ? CLAUDE_CONFIG_DENIALS : [])], mode: cfg.permissionMode }
           : { allowed: cfg.allowedTools, disallowed: cfg.disallowedTools, mode: cfg.permissionMode }
       // A folder added read-only (an upstream checkout, a step's in/) is read-only for Claude too, not by the prompt
       // alone (security review L4): file edits there are denied (an absolute path rule starts with //).
       const readOnly = (input.extraDirs ?? []).filter((d) => !d.writable).flatMap((d) => readOnlyRules(d.path))
       // 1.80.0: the agent's own settings, not this machine's user's (their hooks, rules, plugins, CLAUDE.md).
-      const isolated = (input.agent || input.code) && (cfg.agentSettings ?? 'isolated') === 'isolated' ? await isolatedSettingsArgs(opts.env ?? process.env) : null
+      const isolated = (input.agent || input.code) && (cfg.agentSettings ?? 'isolated') === 'isolated' ? await isolatedSettingsArgs(opts.env ?? process.env, saver?.hook ?? null) : null
       const supervisor = input.code?.supervisor ?? null
       const args = [
         '-p',
@@ -194,6 +222,10 @@ export function claudeExecutor(
       if (input.agent || input.code) env.PATH = agentPath(env.PATH ?? '', [input.dir, ...(input.extraDirs ?? []).map((d) => d.path)])
       // 1.79.0: the run's sandboxed checks (`yoda-check`) come first on the agent's PATH.
       if (input.code?.pathDirs?.length) env.PATH = [...input.code.pathDirs, env.PATH ?? ''].join(delimiter)
+      // 1.81.0: the pinned token saver: its bare name finds it (a folder of the runner's first), no telemetry, its savings
+      // in the run's file.
+      const saverLink = saver ? await installSaverLink(saver) : null
+      if (saver && saverLink) Object.assign(env, saverEnv(env, saver, saver.db), { PATH: [saverLink.dir, env.PATH ?? ''].join(delimiter) })
       // 1.80.0: an approval may wait for a person: the prompt tool's call may last as long as the run.
       if (supervisor) env.MCP_TOOL_TIMEOUT = String(Math.max(60_000, input.timeoutMs))
       // The agent's git works only inside its folders (security re-review N1): prefix rules cannot say so.
@@ -210,6 +242,7 @@ export function claudeExecutor(
       }).finally(async () => {
         await guard?.cleanup()
         await isolated?.cleanup()
+        await saverLink?.cleanup()
       })
       if (p.spawnError) return notStarted('claude', p.spawnError)
       if (p.timedOut) return { ok: false, summary: `claude timed out after ${Math.round(input.timeoutMs / 60_000)} min`, needsHuman: false }

@@ -212,6 +212,141 @@ before the task, not yet worked by a run of this task, is due in this round.
 
 The context pack tells the agent how a later round works.
 
+## F. A token saver (rtk) for the agent, managed by Yoda (1.81.0)
+
+rtk rewrites `git status`, `ls`, `find` and similar into `rtk <cmd>` and prints a shorter output, which saves the
+agent's tokens. Before 1.80 the owner's own RTK hook did that, with the owner's settings, and the runner's rules
+then judged `rtk` instead of the command. 1.80 turned the owner's hooks off. 1.81 brings rtk back under Yoda's
+control. Runner config `tokenSaver`: `auto` (default), `rtk` or `off`; supervised Claude Code runs only.
+
+**Which binary.** `resolveTokenSaver` (`apps/runner/src/token-saver.ts`) runs once at start (memoized per mode and
+work root). It looks first in the system's package folders (`/opt/homebrew/bin`, `/usr/local/bin`, `/usr/bin`), then
+on the runner's own PATH (absolute folders only), then in `~/.cargo/bin` and `~/.local/bin`; `tokenSaverPath` names
+the binary instead. It never looks in the agent's PATH or a worktree. It takes the real path (`realpath`), which must
+end in `/rtk`, and refuses it unless:
+
+- it is a regular executable file, owned by root or the runner's user, writable by nobody else: not by everyone, and
+  by its group only when that is wheel or (macOS) admin, whose members can become root anyway and which owns
+  Homebrew's folders, or the runner user's primary group when `/etc/group` shows it is the user's own private
+  group (never a shared one such as macOS's `staff`, security re-review L2);
+- every folder above it is the same;
+- it is outside the work root and the temp folder (where runs and worktrees live);
+- `--version` reads as rtk, and `--help` lists `proxy` and `gain`.
+
+The path found is pinned. Before each run the runner checks the file again (`saverForRun`). If it changed, the run
+goes on without a saver and the log says why. `yoda-runner start` and `doctor` print `tokenSaver: rtk 0.37.1` or
+`off (…)`.
+
+**Where the rewrite happens: Yoda's hook, not the host's, and not the permission prompt.** We first rewrote at the
+permission prompt (`--permission-prompt-tool` returns `updatedInput`). The live test showed that this never sees
+`git status`. Claude Code allows read-only commands itself, without a prompt, and these are the commands rtk shortens.
+So the per-run settings (`agent-settings.ts`) now add one `PreToolUse` hook for `Bash` and nothing else. The hook is
+a small Node script in the supervisor's 0700 folder. It sends `{kind: "rewrite", command}` over the supervisor's
+socket and returns `hookSpecificOutput.updatedInput` with the answer. The supervisor rewrites only a command that
+its own policy allows as written (`judgeLocally`) and that none of the run's Bash deny rules matches (the operator's
+`disallowedTools` and the built-in ones, as a whole, each command of it, and the rewritten text): the hook runs
+before Claude Code's own deny rules, which would otherwise see only the rewritten text (security review M1). It
+changes only the heads in rtk's list (`git`, `ls`, `find`, `wc`) and reads the result back to check that the segments and operators are the same
+(`rewriteForTokenSaver`). Anything else, or any failure, leaves the command as the agent wrote it. The rewritten
+command (`/…/rtk git status`) is not read-only to Claude Code, so it reaches the supervisor's prompt tool. There it
+is judged again by the command underneath. The owner's hooks stay off (`--setting-sources ""`). With the hook the
+settings can no longer say `disableAllHooks`, so the agent's file tools never write `.claude/` (deny rules, and the
+supervisor refuses any case of it; the deny rules list all 64 spellings), and a Bash command naming `.claude` goes to a person (security review L3). We did not use
+instructions to the agent ("prefix rtk") because the agent may ignore them, and a wrong prefix would only cost
+approvals.
+
+**No allow rule goes round the supervisor (security re-review R1).** Claude Code asks the permission prompt tool only
+for a call that no allow or deny rule decides. Since 1.70 a code run got the runner's git allow rules (`git add`,
+`commit`, `restore`, `rm`, `mv`, …), plus the default `allowedTools` git rules, and 1.80.0 kept them when it added the
+supervisor. So in 1.80.0 the policy's escalations for those commands never ran: `git restore -s`, `--amend`, `add -f`,
+and `git mv`/`git restore` with links out. In 1.81 a `git mv` into `.claude/` would not have run either. A supervised
+code run now gets no allow rule that matches a git command (`supervisedAllow` in `executors/claude.ts`), so every git
+call goes to `judgeLocally`. It allows the same everyday git within a millisecond. The supervisor also matches the
+run's Bash deny rules on each command with its wrappers off (`rtk git commit`, `command git commit`; re-review M1),
+with or without the token saver.
+Re-review 2 (T1, T2): the filter also drops a rule whose first word is a wrapper (`rtk`, `command`, `env`, `xargs`,
+a shell, …), git by any path, a variable assignment, or a quoted, escaped or patterned word. The deny rules are also
+matched on git with its global options removed (`git --no-pager rm`). The commit deny rules name only the option right
+after `commit`, so a message that mentions `-F` is not refused. The git guard parses the options as git does and
+refuses them anywhere.
+
+
+**Only what rtk runs unchanged.** The security review of 1.81 (B1) found that `rtk grep` runs ripgrep, where `-L`
+means `--follow`: an allowed `grep x . -L` read through a link out of the worktree. Checked with spy programs on the
+PATH, rtk 0.37.1 runs `git` (with output options added), `ls` (with `-la`), `wc` and its own `find` walker (which does
+not follow links) as the same program; `grep` (→ `rg`), `npx tsc` (→ `tsc`), `pip` (→ `uv pip`) and `cat`/`head`/
+`tail` (its own reader) are not. So only `git`, `ls`, `find` and `wc` are in the registry's `passthrough` and
+`rewrite`. `rtk proxy <cmd>` runs `<cmd>` as given, with no shell.
+
+**The command underneath is judged.** `unwrapCommand(argv, pinned)` (`packages/shared`) unwraps `rtk <cmd>` (for
+those four) and `rtk proxy <cmd>` only when the head is the pinned path, or the bare name `rtk` with a saver pinned for the run.
+The runner puts a 0700 folder holding an `rtk` link to the pinned binary first on the agent's PATH, so the bare name
+is that binary. Any other `rtk` (`./rtk`, `sub/rtk`, `/tmp/rtk`) is a program named by its path and is judged so
+(the 1.80 N1 fix). Without a pinned saver the bare name is not unwrapped either. Core gets the run's pinned savers
+with each approval request (a path whose last part is not the saver's name is refused). It applies the same rule
+and treats an unpinned saver, or rtk's own commands
+(`rtk gain`, `rtk init`), as a hard risk for a person. Approvals stay bound to the command the agent wrote, and a
+command that went to core is never rewritten. `normalizedCommand` keeps its 1.80 rendering, so standing approvals
+still match.
+
+**git through rtk.** rtk runs `git` from the PATH, which is the run's git guard. So git through rtk gets the same
+pinned repository and hardened settings, and `-C` / `--git-dir` are refused. `git-guard.test.ts` runs the real rtk
+against a planted bare repository with a textconv program. The program runs under plain rtk (the control) and never
+runs through the guard.
+
+**Savings.** The agent's rtk writes to a per-run database (`RTK_DB_PATH` in the run folder), with telemetry, its tee
+of failed output (`RTK_TEE=0`) and every `filters.toml` (`RTK_NO_TOML=1`) off.
+The agent's own `RTK_*` variables are dropped. After the run the runner reads `rtk gain --format json` and adds
+`tokenSaver` to `report_tool_decisions`. Core adds a line to the run's `code.tool_decisions` entry:
+"rtk 0.37.1: 12 command(s), ~8400 tokens saved (71%)".
+
+**A registry.** `TOKEN_SAVERS` (`packages/shared/src/token-savers.ts`) describes a saver: its proxy and
+passthrough words, the commands it rewrites, how to read its version, its environment and its savings command. It
+holds rtk only.
+
+## G. Why a runner gave a round back, and the retry (1.81.0)
+
+On a T-HIS round GitLab answered 500 to `git fetch`. The runner released the run (`runner_environment: …`), another
+claim failed the same way, and the task page showed only "คืนงานแล้ว · MacBook Claude" and "รอรันเนอร์ว่าง".
+
+- **The cause.** When a runner cannot work a run (an `EnvironmentError`, or a failed git command that talked to the
+  code host), it sends `release_task` a `cause`: a category (`git_fetch`, `git_auth`, `upstream_http_5xx`, `disk`,
+  `agent_missing`, `other`), a one-line message with secrets, hosts, IP addresses and home folders cut out
+  (`redactGiveBack`, at most 300 characters), and the time. Such a release is `failed: false`, so it is no strike.
+  The category comes from structured fields only (security review M2): the stderr of a clone, fetch, ls-remote or
+  push, read by `classifyGitRemote` line by line in git's own wording, `remote:` lines skipped; an errno (`ENOSPC`);
+  an executor that did not start. A message the runner built from worktree content (`conflict markers left in
+  error: 503.txt`) is never a give-back: that run fails with a strike as before. Core redacts the message again and
+  stores the reason (`note`) redacted too. For a runner older than 1.81 it reads the cause from the
+  `runner_environment: …` reason with the same line rules.
+- **Kept on the run.** `agent_runs.give_back` holds the cause, `count` and `since` (the streak: for the code host's
+  causes the task's runs in a row given back for the same category; for one machine's causes, that runner's own runs
+  of the task), `retryAt` and the code host's name. The task's latest run carries it to the
+  task page (`TaskRunSummary.giveBack`). There the run chip says it in Thai next to "คืนงานแล้ว" ("GitLab ตอบ 500
+  ตอน git fetch · ลองใหม่ใน 2 นาที"), with the message in a tooltip.
+- **One timeline entry per streak.** The first give-back of a cause records `run.released` with `payload.giveBack`.
+  A repeat records no entry. It updates that entry's `giveBack` instead (count, last time, next retry), and the
+  timeline shows "GitLab ตอบ 500 ตอน git fetch · 4 ครั้ง".
+- **Backoff.** `retryAt` is 1, 2, 5, 10, then every 15 minutes after the give-back. Core refuses a claim before it
+  (`retry_later`) and leaves the task out of the queue (`backingOff`). The code host's causes (`git_fetch`,
+  `upstream_http_5xx`) hold every runner off; one machine's causes (`git_auth`, `disk`, `agent_missing`, `other`) hold
+  off that runner only, so a broken runner never keeps a healthy one off the task (security review M3).
+  `release_task` returns `retryAt`, and the runner that gave it back skips the task until then (otherwise its
+  10-minute skip).
+- **A cap.** From the 7th give-back of a code-host streak (`GIVE_BACK_STRIKE_AFTER`) each one is a failed run, a
+  strike; three strikes hand the task to people (`runner_failed`), so a cause that never passes never retries without
+  end. One machine's own streak (`git_auth`, `disk`, `agent_missing`, `other`) never strikes the task: it is that
+  runner's fault, not the task's. From its 7th give-back that runner waits an hour between tries, while other
+  runners may take the task (security re-review R2).
+- **Notices.** A cause no retry fixes (`git_auth`, `disk`, `agent_missing`, `other`) is a needs-attention notice
+  (`action`) to the item's PMs and lead and the one waiting for the round: the task's assignee, or the work item's
+  owner for an AI task. It is sent once per streak. A streak 30 minutes old or more sends `work_item_stuck`
+  "รอบพัฒนาไม่เริ่ม เพราะ GitLab ใช้ไม่ได้", also once per streak. Notices carry the cause's text, never the runner's
+  message (they may go out by e-mail, LINE or Telegram). When a run of the task succeeds, both are marked read; a
+  retry that merely starts does not clear them.
+
+Agent-task runs (`agentRelease`) do not keep a cause yet. Their release is unchanged.
+
 ## Test plan
 
 Unit and integration tests: `packages/shared/test/tool-approvals.test.ts`, `apps/runner/test/supervisor.test.ts`,
@@ -225,3 +360,9 @@ with a control that shows plain git running its textconv (`git-guard.test.ts`). 
 settings drops (`executors.test.ts`), the AI's narrower brief, `always` and the redaction (`apps/core`), and the
 pinned default image and the error masking. `agent-isolation.e2e.test.ts` runs the real Claude Code when
 `YODA_E2E_CLAUDE=1`.
+
+1.81.0 adds `apps/runner/test/token-saver.test.ts` (pinned and planted rtk, trust rules), the hook and unwrap tests
+in `supervisor.test.ts`, the real rtk through the git guard (`git-guard.test.ts`), `token-saver.e2e.test.ts` (the
+real Claude Code rewriting `git status` through the hook, `YODA_E2E_CLAUDE=1`), and for give-backs
+`packages/shared/test/give-back.test.ts`, `apps/core/test/runners-claims.test.ts` (backoff, claim gate, one timeline
+entry, notices, clearing), `apps/runner/test/work.test.ts` / `loop.test.ts` and the portal's run chip.

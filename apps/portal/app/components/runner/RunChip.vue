@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { TaskRunSummary } from '@yoda/shared'
+import { giveBackEnglish, giveBackThai, type TaskRunSummary } from '@yoda/shared'
 import { computed, onBeforeUnmount, onMounted, ref, useApi, useI18n } from '#imports'
 import StatusChip from '~/components/StatusChip.vue'
 import { formatDateTime } from '~/utils/dates'
@@ -35,6 +35,21 @@ const label = computed(() =>
 const age = computed(() => heartbeatAgeMinutes(props.run.heartbeatAt, now.value))
 const reason = computed(() => (props.run.state === 'failed' && props.run.error ? t('runners.run.failedReason', { reason: props.run.error }) : null))
 const showReason = ref(false)
+
+/**
+ * 1.81.0: why the runner gave the run back ("GitLab ตอบ 500 ตอน git fetch"), how many times in a row, and when core
+ * lets a runner take it again, next to "คืนงานแล้ว". A cause no retry fixes (auth, disk) says it needs a person.
+ */
+const giveBack = computed(() => {
+  const g = props.run.giveBack
+  if (!g) return null
+  const text = locale.value === 'th' ? giveBackThai(g, g.host) : giveBackEnglish(g, g.host)
+  const left = g.retryAt ? Math.ceil((Date.parse(g.retryAt) - now.value.getTime()) / 60_000) : 0
+  const parts = [text]
+  if (g.count > 1) parts.push(t('runners.run.giveBackTimes', { n: g.count }))
+  parts.push(!g.transient ? t('runners.run.giveBackAttention') : left > 0 ? t('runners.run.giveBackRetry', { n: left }) : t('runners.run.giveBackRetryNow'))
+  return { text: parts.join(' · '), message: g.message, transient: g.transient }
+})
 
 const releasing = ref(false)
 const releaseError = ref('')
@@ -75,6 +90,11 @@ async function releaseHold() {
       {{ showReason ? t('runners.run.hideReason') : t('runners.run.showReason') }}
     </v-btn>
     <span v-if="run.state === 'running' && !held" class="text-caption text-medium-emphasis" data-testid="run-heartbeat">{{ t('runners.run.heartbeat', { n: age }) }}</span>
+    <v-tooltip v-if="giveBack" :text="giveBack.message" location="bottom" max-width="420">
+      <template #activator="{ props: tip }">
+        <span v-bind="tip" class="text-caption" :class="giveBack.transient ? 'text-medium-emphasis' : 'text-warning'" data-testid="run-give-back">· {{ giveBack.text }}</span>
+      </template>
+    </v-tooltip>
     <span v-if="run.branch" class="text-caption text-medium-emphasis" data-testid="run-branch">· <code>{{ run.branch }}</code></span>
     <span v-if="reason && showReason" class="d-block w-100 text-caption text-error text-wrap" style="word-break: break-word" data-testid="run-error">{{ reason }}</span>
     <span v-if="held" class="d-flex w-100 align-center flex-wrap ga-1 text-caption text-medium-emphasis" data-testid="run-held">
