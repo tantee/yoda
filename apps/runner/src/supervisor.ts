@@ -3,7 +3,7 @@ import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { createServer, type Server, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, relative, sep } from 'node:path'
-import { normalizedCommand, readCommand, unwrapCommand, type ShellSegment } from '@yoda/shared'
+import { isTokenSaverName, normalizedCommand, readCommand, rewriteForTokenSaver, unwrapCommand, type PinnedTokenSaver, type ShellSegment } from '@yoda/shared'
 import { redactCommand } from './build-tools.js'
 
 /**
@@ -46,6 +46,11 @@ export type SupervisorScope = {
    * moves or restores into its place; with such links present, the git commands that put files in place are refused.
    */
   linksOut?: string[]
+  /**
+   * 1.81.0: the token saver the runner pinned (token-saver.ts). `<pinned> <cmd>` is judged as `<cmd>`; any other
+   * `rtk` is a program of its own, and allowed calls are put through the pinned one (`startSupervisor`).
+   */
+  tokenSavers?: PinnedTokenSaver[]
 }
 
 /** The scope with its links out found; a walk that did not finish fails closed, as if a link out were there. */
@@ -368,20 +373,21 @@ export function judgeLocally(req: PromptRequest, scope: SupervisorScope): LocalV
   }
   if (tool !== 'Bash') return { verdict: 'deny', why: `${tool} is not available to a code run's agent`, normalized: tool }
   const command = typeof req.input.command === 'string' ? req.input.command : ''
-  const normalized = normalizedCommand(command)
+  const pinned = scope.tokenSavers ?? []
+  const normalized = normalizedCommand(command, pinned)
   if (!command.trim()) return { verdict: 'deny', why: 'an empty command', normalized }
   const read = readCommand(command)
   if (!read.ok) return { verdict: 'escalate', why: `the runner's policy does not read ${read.why}`, normalized }
   let escalate: string | null = null
   for (const seg of read.segments) {
-    const v = judgeSegment(seg, scope.worktree, roots, !!scope.linksOut?.length)
+    const v = judgeSegment(seg, scope.worktree, roots, !!scope.linksOut?.length, pinned)
     if (v.verdict === 'deny') return { verdict: 'deny', why: v.why, normalized }
     if (v.verdict === 'escalate' && !escalate) escalate = v.why
   }
   // `&` leaves a process running after the call: a person or the AI decides.
   if (!escalate && read.operators.includes('&')) escalate = 'it leaves a process running in the background'
   if (!escalate) return { verdict: 'allow', why: 'reads, or works with git, inside the worktree', normalized }
-  const outside = outsideWords(read.segments, scope.worktree, roots)
+  const outside = outsideWords(read.segments, scope.worktree, roots, pinned)
   return { verdict: 'escalate', why: escalate, normalized, ...(outside.length ? { outside } : {}) }
 }
 
@@ -391,10 +397,10 @@ export function judgeLocally(req: PromptRequest, scope: SupervisorScope): LocalV
  * (`-t/abs`), a redirect's target. Core reads the words as written and cannot see that `out/evil` goes through a link
  * out of the worktree (`mv x out/evil`); the runner tells it, and a person decides.
  */
-export function outsideWords(segments: ShellSegment[], worktree: string, roots: string[]): string[] {
+export function outsideWords(segments: ShellSegment[], worktree: string, roots: string[], pinned: readonly PinnedTokenSaver[] = []): string[] {
   const out = new Set<string>()
   for (const seg of segments) {
-    const words = [...unwrapCommand(seg.argv).argv.slice(1), ...seg.redirects.filter((r) => !r.target.startsWith('&')).map((r) => r.target)]
+    const words = [...unwrapCommand(seg.argv, pinned).argv.slice(1), ...seg.redirects.filter((r) => !r.target.startsWith('&')).map((r) => r.target)]
     for (const w of words) {
       const values = [w, w.replace(/^(--?[A-Za-z][\w-]*=|[A-Za-z_]+=)/, '')]
       const short = /^-[A-Za-z]+([^A-Za-z].*)$/.exec(w)
@@ -409,8 +415,8 @@ export function outsideWords(segments: ShellSegment[], worktree: string, roots: 
   return [...out]
 }
 
-function judgeSegment(seg: ShellSegment, worktree: string, roots: string[], linksOut = false): Verdict {
-  const { argv, absolute } = unwrapCommand(seg.argv)
+function judgeSegment(seg: ShellSegment, worktree: string, roots: string[], linksOut = false, pinned: readonly PinnedTokenSaver[] = []): Verdict {
+  const { argv, absolute } = unwrapCommand(seg.argv, pinned)
   const name = argv[0] ?? ''
   const base = name.slice(name.lastIndexOf('/') + 1)
   // Redirections: only to /dev/null or between streams. A file, read or written, goes to supervision.
@@ -423,6 +429,8 @@ function judgeSegment(seg: ShellSegment, worktree: string, roots: string[], link
   if (seg.assigns.length) return asked('it sets environment variables for the command')
   // A program named by a path (`./mvnw`, `bin/cat`, `/bin/ls`) is not the command of that name.
   if (name.includes('/')) return asked(`it runs a program by its path (${name})`)
+  // 1.81.0: an rtk that is not the runner's pinned one, or one of rtk's own commands (`rtk run`, `rtk err`, …).
+  if (isTokenSaverName(name)) return asked(`${name} ${argv[1] ?? ''} is not a command the runner's policy decides: run the command itself (\`git status\`), the runner shortens its output`)
   const args = argv.slice(1)
   if (name === 'cd' || name === 'pushd' || name === 'popd') return asked(`${name} moves the shell, and the runner's policy reads every path from the worktree: name paths from the worktree instead`)
   if (name === 'git') return judgeGit(args, worktree, roots, linksOut)
@@ -596,6 +604,50 @@ rl.on('line', async (line) => {
 })
 `
 
+/**
+ * 1.81.0: the token saver's PreToolUse hook (Claude Code runs it before its own permission check, which allows
+ * read-only commands such as `git status` without asking the prompt tool). It sends the Bash command to the runner
+ * and, when the runner's policy allows the call as written, answers with the call through the pinned saver
+ * (`updatedInput`). It never allows or refuses anything itself: the rewritten call goes through the permission check
+ * and the supervisor like any other. Any failure leaves the call as written.
+ */
+export const TOKEN_SAVER_HOOK_SOURCE = String.raw`
+import { createConnection } from 'node:net'
+
+const SOCKET = process.argv[2]
+let raw = ''
+process.stdin.setEncoding('utf8')
+process.stdin.on('data', (d) => { raw += d; if (raw.length > 1_000_000) process.exit(0) })
+process.stdin.on('end', () => {
+  let ev
+  try { ev = JSON.parse(raw) } catch { process.exit(0) }
+  const input = ev && ev.tool_input
+  if (!ev || ev.tool_name !== 'Bash' || !input || typeof input.command !== 'string') process.exit(0)
+  const timer = setTimeout(() => process.exit(0), 5000)
+  let buf = ''
+  const sock = createConnection(SOCKET)
+  sock.setEncoding('utf8')
+  sock.on('connect', () => sock.write(JSON.stringify({ kind: 'rewrite', command: input.command }) + '\n'))
+  sock.on('data', (d) => {
+    buf += d
+    const nl = buf.indexOf('\n')
+    if (nl < 0) return
+    clearTimeout(timer)
+    let a
+    try { a = JSON.parse(buf.slice(0, nl)) } catch { process.exit(0) }
+    if (a && typeof a.command === 'string' && a.command !== input.command) {
+      // (A pipe's write is asynchronous on macOS: exit once it is out.)
+      return process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', updatedInput: { ...input, command: a.command } } }), () => process.exit(0))
+    }
+    process.exit(0)
+  })
+  sock.on('error', () => process.exit(0))
+})
+`
+
+/** A single-quoted shell word. */
+const shWord = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`
+
 /** The MCP server name and tool Claude Code is given (`--permission-prompt-tool`). */
 export const SUPERVISOR_SERVER = 'yoda_supervisor'
 export const SUPERVISOR_TOOL = `mcp__${SUPERVISOR_SERVER}__approve`
@@ -611,6 +663,13 @@ export type Supervisor = {
   tool: string
   /** The runner policy's own decisions (allow / deny), for the run's report. */
   local: DecisionTally
+  /** 1.81.0: how many allowed calls went through the token saver. */
+  rewritten: () => number
+  /**
+   * 1.81.0: with a token saver, the PreToolUse hook command for the agent's settings (agent-settings.ts): it asks the
+   * supervisor to put a Bash call through the pinned saver before Claude Code's own permission check.
+   */
+  hook: string | null
   close: () => Promise<void>
 }
 
@@ -618,13 +677,22 @@ export type Supervisor = {
  * Starts the supervisor of one run: a private folder (0700) with the socket and the MCP program. `escalate` decides
  * what the runner's policy does not (core, then a person); it must answer within the run's time.
  */
-export async function startSupervisor(scope: SupervisorScope, escalate: Escalate, log: (line: string) => void = () => {}): Promise<Supervisor> {
+export async function startSupervisor(
+  scope: SupervisorScope,
+  escalate: Escalate,
+  log: (line: string) => void = () => {},
+  /** 1.81.0: put the Bash calls its policy allows through this pinned token saver (its PreToolUse hook, `hook`). */
+  rewrite: PinnedTokenSaver | null = null,
+): Promise<Supervisor> {
   const dir = await mkdtemp(join(tmpdir(), 'yoda-runner-sup-'))
   await chmod(dir, 0o700)
   const program = join(dir, 'supervisor.mjs')
   await writeFile(program, SUPERVISOR_MCP_SOURCE, { mode: 0o400 })
+  const hookProgram = rewrite ? join(dir, 'token-saver-hook.mjs') : null
+  if (hookProgram) await writeFile(hookProgram, TOKEN_SAVER_HOOK_SOURCE, { mode: 0o400 })
   const socket = join(dir, 's.sock')
   const local: DecisionTally = new Map()
+  let rewritten = 0
   const tally = (tool: string, command: string, decision: 'allow' | 'deny', why: string) => {
     const shown = redactCommand(command.replace(/\s+/g, ' ').trim()).slice(0, 300) || tool
     const key = `${tool}\0${shown}\0${decision}`
@@ -654,6 +722,13 @@ export async function startSupervisor(scope: SupervisorScope, escalate: Escalate
       return { behavior: 'deny', message: `Not run: the approval could not be asked for (${why.slice(0, 200)}). Carry on without it, or say in your summary what you needed.` }
     }
   }
+  /** 1.81.0: the call through the pinned saver when the policy allows it as it is, else null (it runs as written). */
+  const rewriteAllowed = (command: string): string | null => {
+    if (!rewrite || judgeLocally({ tool_name: 'Bash', input: { command } }, scope).verdict !== 'allow') return null
+    const through = rewriteForTokenSaver(command, rewrite)
+    if (through) rewritten++
+    return through
+  }
   const sockets = new Set<Socket>()
   const server: Server = createServer((sock) => {
     sockets.add(sock)
@@ -670,7 +745,12 @@ export async function startSupervisor(scope: SupervisorScope, escalate: Escalate
       buf = ''
       let req: PromptRequest
       try {
-        const raw = JSON.parse(line) as Partial<PromptRequest>
+        const raw = JSON.parse(line) as Partial<PromptRequest> & { kind?: unknown; command?: unknown }
+        // 1.81.0: the token saver's hook: put this call through the saver? Only what the policy allows by itself.
+        if (raw.kind === 'rewrite') {
+          sock.end(`${JSON.stringify({ command: typeof raw.command === 'string' ? rewriteAllowed(raw.command) : null })}\n`)
+          return
+        }
         req = { tool_name: String(raw.tool_name ?? ''), input: raw.input && typeof raw.input === 'object' ? (raw.input as Record<string, unknown>) : {}, ...(typeof raw.tool_use_id === 'string' ? { tool_use_id: raw.tool_use_id } : {}) }
       } catch {
         sock.end(`${JSON.stringify({ behavior: 'deny', message: 'unreadable request' })}\n`)
@@ -692,6 +772,8 @@ export async function startSupervisor(scope: SupervisorScope, escalate: Escalate
     server: { type: 'stdio', command: process.execPath, args: [program, socket] },
     tool: SUPERVISOR_TOOL,
     local,
+    rewritten: () => rewritten,
+    hook: hookProgram ? `${shWord(process.execPath)} ${shWord(hookProgram)} ${shWord(socket)}` : null,
     close: async () => {
       for (const s of sockets) s.destroy()
       await new Promise<void>((res) => server.close(() => res()))

@@ -24,6 +24,7 @@ import { runService } from './service.js'
 import { runSetup, type SetupOptions } from './setup.js'
 import { runUpgrade, UPGRADE_USAGE, type UpgradeDeps } from './upgrade.js'
 import { workTask } from './work.js'
+import { tokenSaverStatus } from './token-saver.js'
 
 import { RUNNER_VERSION } from './version.js'
 
@@ -262,6 +263,8 @@ export async function runCommand(argv: string[], io: CommandIo = defaultIo): Pro
     const resolved = resolveConfig(io.env)
     if (resolved.instances.length === 0) throw new ConfigError(`no Yoda instance configured in ${resolved.path}: run yoda-runner setup`)
     for (const cfg of resolved.instances) warnConfigOnce(cfg, io.stderr)
+    // 1.81.0: the token saver is found (and pinned) once, now.
+    for (const cfg of resolved.instances) log(`yoda-runner: [${cfg.name}] tokenSaver: ${tokenSaverStatus(cfg).detail}`)
     const first = resolved.instances[0]!
     if (first.executor === 'codex' && !first.allowExperimentalCodex) {
       log('yoda-runner: the codex executor is experimental and is not run unattended; set "allowExperimentalCodex": true in the runner config to allow it, or use `yoda-runner work <taskId>`')

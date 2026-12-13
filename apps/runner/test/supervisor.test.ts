@@ -6,6 +6,9 @@ import { findLinksOut, judgeLocally, withLinksOut, startSupervisor, type PromptR
 import { tempDir } from './helpers.js'
 
 const bash = (command: string): PromptRequest => ({ tool_name: 'Bash', input: { command, description: 'x' } })
+/** 1.81.0: the rtk the runner pinned when it started (token-saver.ts). */
+const RTK = '/opt/homebrew/Cellar/rtk/0.37.1/bin/rtk'
+const PINNED = [{ name: 'rtk' as const, path: RTK }]
 
 describe('the runner\'s written policy (1.80.0)', () => {
   const tmp = tempDir()
@@ -19,7 +22,7 @@ describe('the runner\'s written policy (1.80.0)', () => {
     scope = { worktree: wt, roots: [wt, join(tmp.dir, 'run', 'evidence')], writable: [wt, join(tmp.dir, 'run', 'evidence')] }
   })
   afterAll(() => tmp.remove())
-  const verdict = (cmd: string) => judgeLocally(bash(cmd), scope).verdict
+  const verdict = (cmd: string) => judgeLocally(bash(cmd), { ...scope, tokenSavers: PINNED }).verdict
 
   it('allows the live round\'s refused reads and git, judged on what they really run', () => {
     // Every one of these was refused in T-HIS round 8 ("requires approval").
@@ -28,6 +31,8 @@ describe('the runner\'s written policy (1.80.0)', () => {
       'rtk git status --short',
       'rtk proxy git status --short',
       "rtk find src -name 'InsuranceLimitService*'",
+      `${RTK} git status --short`,
+      `'${RTK}' proxy git log -1`,
       'git log --oneline -15',
       'git diff --stat origin/main..HEAD',
       'git add -A && git commit -m "fix(cashier): split the bill between payers"',
@@ -50,7 +55,7 @@ describe('the runner\'s written policy (1.80.0)', () => {
   })
 
   it('refuses pushes, remotes, git config, forcing and deleting branches', () => {
-    for (const cmd of ['git push origin HEAD', 'rtk git push', 'git remote set-url origin x', 'git config user.email x', 'git checkout --force main', 'git branch -D main', 'git -C / status']) {
+    for (const cmd of ['git push origin HEAD', 'rtk git push', `${RTK} git push`, `rtk proxy /usr/bin/git status`, 'git remote set-url origin x', 'git config user.email x', 'git checkout --force main', 'git branch -D main', 'git -C / status']) {
       expect(verdict(cmd), cmd).toBe('deny')
     }
   })
@@ -222,10 +227,24 @@ describe('the runner\'s written policy after the re-review of PR #161', () => {
   const verdict = (cmd: string, sc = scope) => judgeLocally(bash(cmd), sc).verdict
 
   it('N1: an rtk named by a path is the worktree\'s program, not the wrapper', () => {
-    for (const cmd of ['./rtk git status', 'sub/rtk cat x', './rtk proxy cat x', './rtk proxy mkdir x', '/opt/homebrew/bin/rtk git status']) {
-      expect(verdict(cmd), cmd).toBe('escalate')
+    const pinned = { ...scope, tokenSavers: PINNED }
+    // A planted ./rtk or sub/rtk, the real rtk by another path (a link to the pinned file), an rtk in a temp folder.
+    for (const cmd of ['./rtk git status', 'sub/rtk cat x', './rtk proxy cat x', './rtk proxy mkdir x', '/opt/homebrew/bin/rtk git status', '/tmp/x/rtk git status', `${wt}/rtk git status`]) {
+      expect(verdict(cmd, pinned), cmd).toBe('escalate')
+      expect(judgeLocally(bash(cmd), pinned).why, cmd).toContain('by its path')
     }
-    expect(verdict('rtk git status')).toBe('allow')
+    expect(verdict('rtk git status', pinned)).toBe('allow')
+    expect(verdict(`${RTK} git status`, pinned)).toBe('allow')
+  })
+
+  it('1.81.0: without a pinned rtk, rtk is a program of its own; with one, its own commands are too', () => {
+    // No rtk on the runner (tokenSaver off or none found): plain commands as before, rtk to supervision.
+    for (const cmd of ['rtk git status', 'rtk proxy git status', 'rtk ls']) expect(verdict(cmd), cmd).toBe('escalate')
+    for (const cmd of ['git status', 'ls', 'grep -rn x .']) expect(verdict(cmd), cmd).toBe('allow')
+    // rtk's own commands, which run a shell, read with its own reader or change its trust: supervision.
+    for (const cmd of ["rtk run 'git push'", 'rtk err git status', 'rtk read x', 'rtk trust', 'rtk gain', `${RTK} summary ls`]) {
+      expect(verdict(cmd, { ...scope, tokenSavers: PINNED }), cmd).toBe('escalate')
+    }
   })
 
   it('N2, R1: no heredoc runs without a person, as each bash reads them differently', () => {
@@ -299,7 +318,7 @@ describe('the supervisor over its socket (1.80.0)', () => {
 
   /** Calls the supervisor's MCP program as Claude Code would: initialize, then tools/call approve. */
   async function callTool(server: { command: string; args: string[] }, args: Record<string, unknown>): Promise<{ behavior: string; message?: string; updatedInput?: unknown }> {
-    const child = spawn(server.command, server.args, { stdio: ['pipe', 'pipe', 'inherit'] })
+    const child = spawn(server.command, server.args, { stdio: ['pipe', 'pipe', 'ignore'] })
     const lines: string[] = []
     let buf = ''
     const got = new Promise<void>((resolve) => {
@@ -325,11 +344,74 @@ describe('the supervisor over its socket (1.80.0)', () => {
     return JSON.parse(res.result.content[0]!.text)
   }
 
+  /** Runs the supervisor's token-saver hook as Claude Code would: the PreToolUse event on stdin, its answer on stdout. */
+  const runHook = (hook: string, event: unknown) =>
+    new Promise<string>((resolve) => {
+      const child = spawn('/bin/sh', ['-c', hook], { stdio: ['pipe', 'pipe', 'ignore'] })
+      let out = ''
+      child.stdout.on('data', (d) => (out += d))
+      child.on('close', () => resolve(out))
+      child.stdin.end(JSON.stringify(event))
+    })
+  const pre = (command: string) => ({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command, description: 'd' } })
+
+  it('1.81.0: its hook puts the calls its policy allows through the pinned token saver, and nothing else', async () => {
+    const wt = join(tmp.dir, 'wt-saver')
+    mkdirSync(wt, { recursive: true })
+    const asked: string[] = []
+    const sup = await startSupervisor(
+      { worktree: wt, roots: [wt], writable: [wt], tokenSavers: PINNED },
+      async (req) => {
+        asked.push(String(req.input.command))
+        return { behavior: 'allow', updatedInput: req.input }
+      },
+      () => {},
+      PINNED[0]!,
+    )
+    try {
+      const through = async (command: string) => {
+        const out = await runHook(sup.hook!, pre(command))
+        return out ? (JSON.parse(out) as { hookSpecificOutput: { hookEventName: string; updatedInput: { command: string; description: string } } }).hookSpecificOutput : null
+      }
+      expect(await through('git status --short | head -5')).toEqual({ hookEventName: 'PreToolUse', updatedInput: { command: `${RTK} git status --short | head -5`, description: 'd' } })
+      expect((await through('ls -la && cat pom.xml'))?.updatedInput.command).toBe(`${RTK} ls -la && cat pom.xml`)
+      // Allowed but nothing rtk takes, refused, or for core to decide: left as written (no allow or deny of its own).
+      for (const cmd of ['cat pom.xml', 'git push', 'git status ../..', 'mkdir -p src/x && ls src', `${RTK} git status`, './rtk git status', 'git log $(id)']) expect(await through(cmd), cmd).toBeNull()
+      // Not a Bash call, or not JSON: nothing.
+      expect(await runHook(sup.hook!, { tool_name: 'Read', tool_input: { file_path: 'x' } })).toBe('')
+      expect(await runHook(sup.hook!, 'not json')).toBe('')
+      expect(sup.rewritten()).toBe(2)
+      // The hook never escalates: a person is asked only when the call itself reaches the prompt tool.
+      expect(asked).toEqual([])
+      // The rewritten call, when Claude Code asks about it, is judged as what runs underneath.
+      expect(await callTool(sup.server, { tool_name: 'Bash', input: { command: `${RTK} git status --short | head -5` }, tool_use_id: 'h1' })).toMatchObject({ behavior: 'allow' })
+      expect([...sup.local.values()].map((d) => d.command)).toEqual(['git status --short | head -5'])
+    } finally {
+      await sup.close()
+    }
+    // The supervisor gone: the hook leaves the call as written.
+    expect(await runHook(sup.hook!, pre('git status'))).toBe('')
+  })
+
+  it('1.81.0: has no hook and rewrites nothing without a pinned token saver', async () => {
+    const wt = join(tmp.dir, 'wt-plain')
+    mkdirSync(wt, { recursive: true })
+    const sup = await startSupervisor({ worktree: wt, roots: [wt], writable: [wt] }, async () => ({ behavior: 'deny', message: 'no' }))
+    try {
+      expect(sup.hook).toBeNull()
+      const input = { command: 'git status --short', description: 'd' }
+      expect(await callTool(sup.server, { tool_name: 'Bash', input, tool_use_id: 'x1' })).toEqual({ behavior: 'allow', updatedInput: input })
+      expect(sup.rewritten()).toBe(0)
+    } finally {
+      await sup.close()
+    }
+  })
+
   it('answers from its own policy, sends the rest to escalate, and tallies its decisions', async () => {
     const wt = join(tmp.dir, 'wt')
     mkdirSync(wt, { recursive: true })
     const asked: string[] = []
-    const sup = await startSupervisor({ worktree: wt, roots: [wt], writable: [wt] }, async (req, local) => {
+    const sup = await startSupervisor({ worktree: wt, roots: [wt], writable: [wt], tokenSavers: PINNED }, async (req, local) => {
       asked.push(`${req.tool_name}:${local.normalized}:${req.tool_use_id}`)
       return { behavior: 'deny', message: 'a person said no: use yoda-check test' }
     })

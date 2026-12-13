@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { PinnedTokenSaver, TOKEN_SAVERS, TokenSaverName, unwrapTokenSaver } from './token-savers.js'
 
 /**
  * 1.80.0: supervised approvals of a coding agent's commands (docs/design/runner-supervised-approvals.md).
@@ -9,7 +10,8 @@ import { z } from 'zod'
  * policy) and then a person (PM, or the runner's owner) decide. Every decision is recorded on the task.
  *
  * This file holds what the runner and core both need: the reading of a shell command (`readCommand`), the wrappers
- * taken off it (`rtk`, `rtk proxy`), and the contract of the runner's tools.
+ * taken off it (`command`, and the token saver the runner pinned: `rtk`, `rtk proxy`), and the contract of the
+ * runner's tools.
  */
 
 const uuid = z.string().uuid()
@@ -188,24 +190,21 @@ export function readCommand(line: string): ReadCommand {
 }
 
 /**
- * The command a segment really runs, its wrappers taken off: `rtk proxy <cmd>` and `rtk <cmd>` (a token-saving proxy
- * some developers install with a hook that rewrites every command) run `<cmd>`; `command <cmd>` too. `absolute`: the
- * command was named by an absolute path (`/usr/bin/git`), which skips what the runner put first on the PATH (its git
- * guard), so the runner never allows it as the bare name.
+ * The command a segment really runs, its wrappers taken off: `command <cmd>`, and since 1.81.0 a token saver only
+ * when it is the one the runner pinned for the run (`pinned`): `<pinned> proxy <cmd>` and `<pinned> <cmd>` run
+ * `<cmd>` (token-savers.ts). Without a pinned saver, `rtk git status` is the program `rtk`, as `./rtk` always is
+ * (security re-review N1). `absolute`: the command was named by an absolute path (`/usr/bin/git`), which skips what
+ * the runner put first on the PATH (its git guard), so the runner never allows it as the bare name.
  */
-export function unwrapCommand(argv: readonly string[]): { argv: string[]; wrappers: string[]; absolute: boolean } {
+export function unwrapCommand(argv: readonly string[], pinned: readonly PinnedTokenSaver[] = []): { argv: string[]; wrappers: string[]; absolute: boolean } {
   let rest = [...argv]
   const wrappers: string[] = []
   for (let guard = 0; guard < 4 && rest.length; guard++) {
     const head = rest[0]!
-    // Security re-review N1: only the bare name, which the shell looks up on the PATH (the owner's rtk). `./rtk` or
-    // `sub/rtk` is a program of the worktree, judged by its path like any other.
-    if (head === 'rtk' && rest[1] === 'proxy' && rest.length > 2) {
-      wrappers.push('rtk proxy')
-      rest = rest.slice(2)
-    } else if (head === 'rtk' && rest.length > 1 && !rest[1]!.includes('/') && RTK_PASSTHROUGH.has(rest[1]!)) {
-      wrappers.push('rtk')
-      rest = rest.slice(1)
+    const saver = unwrapTokenSaver(rest, pinned)
+    if (saver) {
+      wrappers.push(saver.wrapper)
+      rest = saver.argv
     } else if (head === 'command' && rest.length > 1 && !rest[1]!.startsWith('-')) {
       wrappers.push('command')
       rest = rest.slice(1)
@@ -215,21 +214,51 @@ export function unwrapCommand(argv: readonly string[]): { argv: string[]; wrappe
   return { argv: rest, wrappers, absolute: head.startsWith('/') || head.startsWith('~') }
 }
 
-/** Commands `rtk <cmd>` runs as `<cmd>` (its filters change only the output). */
-const RTK_PASSTHROUGH = new Set(['git', 'ls', 'find', 'grep', 'rg', 'cat', 'head', 'tail', 'wc', 'tree', 'diff', 'npm', 'pnpm', 'yarn', 'npx', 'mvn', 'gradle', 'cargo', 'go', 'pytest', 'python', 'python3', 'node', 'make', 'docker', 'kubectl', 'gh', 'glab', 'curl', 'wget', 'tsc', 'vitest', 'jest', 'eslint', 'prettier', 'ruff', 'pip', 'uv'])
-
 /** A command line as the supervisor shows and binds it: each segment's real command, wrappers off, one line. */
-export function normalizedCommand(line: string): string {
+export function normalizedCommand(line: string, pinned: readonly PinnedTokenSaver[] = []): string {
   const read = readCommand(line)
   if (!read.ok) return line.replace(/\s+/g, ' ').trim().slice(0, 4000)
   const parts: string[] = []
   read.segments.forEach((seg, i) => {
-    const { argv } = unwrapCommand(seg.argv)
+    const { argv } = unwrapCommand(seg.argv, pinned)
+    // (Redirections as 1.80.0 wrote them, `2>'&1'`: a standing approval matches this text's hash.)
     const words = [...seg.assigns, ...argv.map(quoteWord), ...seg.redirects.map((r) => `${r.op}${quoteWord(r.target)}`)]
     parts.push(words.join(' '))
     if (read.operators[i]) parts.push(read.operators[i]!)
   })
   return parts.join(' ').trim().slice(0, 4000)
+}
+
+/** A redirection as the shell reads it back: `2>&1` (an fd target), `>/dev/null`, `>'a file'`. */
+const redirectText = (r: { op: string; target: string }) => (r.op.endsWith('&') && /^&(\d+|-)$/.test(r.target) ? `${r.op}${r.target.slice(1)}` : `${r.op}${quoteWord(r.target)}`)
+
+/**
+ * 1.81.0: a command line the runner's policy allowed, its plain commands put through the pinned token saver (`git
+ * status` → `'/…/rtk' git status`, token-savers.ts `rewrite`). Words, redirections and operators are written back as
+ * the reader read them, and the result is read again: unless it reads as exactly the same commands with only the
+ * saver in front, nothing is rewritten (`null`). Also `null` when no command is one the saver takes.
+ */
+export function rewriteForTokenSaver(line: string, saver: PinnedTokenSaver): string | null {
+  const read = readCommand(line)
+  if (!read.ok || read.operators.length !== read.segments.length - 1) return null
+  const spec = TOKEN_SAVERS[saver.name]
+  let changed = false
+  const segments = read.segments.map((seg) => {
+    const head = seg.argv[0] ?? ''
+    if (seg.assigns.length || !spec.rewrite.has(head)) return seg
+    changed = true
+    return { ...seg, argv: [saver.path, ...seg.argv] }
+  })
+  if (!changed) return null
+  const parts: string[] = []
+  segments.forEach((seg, i) => {
+    parts.push([...seg.assigns, ...seg.argv.map(quoteWord), ...seg.redirects.map(redirectText)].join(' '))
+    if (read.operators[i]) parts.push(read.operators[i]!)
+  })
+  const out = parts.join(' ')
+  const again = readCommand(out)
+  if (!again.ok || JSON.stringify(again.segments) !== JSON.stringify(segments) || JSON.stringify(again.operators) !== JSON.stringify(read.operators)) return null
+  return out
 }
 
 const quoteWord = (w: string) => (/^[A-Za-z0-9_./:=@%+,-]+$/.test(w) ? w : `'${w.replaceAll("'", `'\\''`)}'`)
@@ -272,6 +301,11 @@ export const RequestToolApprovalInput = z.object({
   outside: z.array(z.string().max(500)).max(20).optional(),
   /** How long the agent waits for an answer, in seconds (shown on the task page). */
   waitSeconds: z.number().int().min(0).max(86400).optional(),
+  /**
+   * 1.81.0: the token saver the runner pinned for the run (token-savers.ts). Core takes `<pinned> <cmd>` off only for
+   * it; any other rtk is a person's call. Without it (a runner before 1.81), no rtk is taken off.
+   */
+  tokenSavers: z.array(PinnedTokenSaver).max(4).optional(),
 })
 export type RequestToolApprovalInput = z.input<typeof RequestToolApprovalInput>
 
@@ -307,6 +341,16 @@ export const ReportToolDecisionsInput = z.object({
       }),
     )
     .max(200),
+  /** 1.81.0: what the run's token saver saved (its own count of the commands it filtered), when the runner could read it. */
+  tokenSaver: z
+    .object({
+      name: TokenSaverName,
+      version: z.string().max(40),
+      commands: z.number().int().min(0).max(10_000_000),
+      inputTokens: z.number().int().min(0).max(1e12),
+      savedTokens: z.number().int().min(0).max(1e12),
+    })
+    .optional(),
 })
 export type ReportToolDecisionsInput = z.infer<typeof ReportToolDecisionsInput>
 

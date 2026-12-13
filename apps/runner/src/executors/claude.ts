@@ -5,6 +5,7 @@ import { claudeStream, type ClaudeResultEvent } from '../session.js'
 import { CODE_GIT_DENIALS, deniedCalls } from '../build-tools.js'
 import { installGitGuard } from '../git-guard.js'
 import { isolatedSettingsArgs } from '../agent-settings.js'
+import { installSaverLink, saverEnv } from '../token-saver.js'
 import { runProcess } from './process.js'
 import { agentEnv, agentPath, childEnv, notStarted, readMarker, tail, type Executor, type ExecutorOptions } from './types.js'
 
@@ -154,6 +155,7 @@ export function claudeExecutor(
   return {
     name: 'claude',
     async run(input) {
+      const saver = input.code?.supervisor ? (input.code.tokenSaver ?? null) : null
       const tools = input.agent
         ? agentTools(cfg, input.agent.exec, input.agent.web, input.agent.knowledge, input.agent.files, input.agent.toolRules, input.agent.write ?? null, input.agent.infraChange ?? false, input.agent.mockup ?? false)
         : input.code
@@ -164,7 +166,7 @@ export function claudeExecutor(
       // alone (security review L4): file edits there are denied (an absolute path rule starts with //).
       const readOnly = (input.extraDirs ?? []).filter((d) => !d.writable).flatMap((d) => readOnlyRules(d.path))
       // 1.80.0: the agent's own settings, not this machine's user's (their hooks, rules, plugins, CLAUDE.md).
-      const isolated = (input.agent || input.code) && (cfg.agentSettings ?? 'isolated') === 'isolated' ? await isolatedSettingsArgs(opts.env ?? process.env) : null
+      const isolated = (input.agent || input.code) && (cfg.agentSettings ?? 'isolated') === 'isolated' ? await isolatedSettingsArgs(opts.env ?? process.env, saver?.hook ?? null) : null
       const supervisor = input.code?.supervisor ?? null
       const args = [
         '-p',
@@ -194,6 +196,10 @@ export function claudeExecutor(
       if (input.agent || input.code) env.PATH = agentPath(env.PATH ?? '', [input.dir, ...(input.extraDirs ?? []).map((d) => d.path)])
       // 1.79.0: the run's sandboxed checks (`yoda-check`) come first on the agent's PATH.
       if (input.code?.pathDirs?.length) env.PATH = [...input.code.pathDirs, env.PATH ?? ''].join(delimiter)
+      // 1.81.0: the pinned token saver: its bare name finds it (a folder of the runner's first), no telemetry, its savings
+      // in the run's file.
+      const saverLink = saver ? await installSaverLink(saver) : null
+      if (saver && saverLink) Object.assign(env, saverEnv(env, saver, saver.db), { PATH: [saverLink.dir, env.PATH ?? ''].join(delimiter) })
       // 1.80.0: an approval may wait for a person: the prompt tool's call may last as long as the run.
       if (supervisor) env.MCP_TOOL_TIMEOUT = String(Math.max(60_000, input.timeoutMs))
       // The agent's git works only inside its folders (security re-review N1): prefix rules cannot say so.
@@ -210,6 +216,7 @@ export function claudeExecutor(
       }).finally(async () => {
         await guard?.cleanup()
         await isolated?.cleanup()
+        await saverLink?.cleanup()
       })
       if (p.spawnError) return notStarted('claude', p.spawnError)
       if (p.timedOut) return { ok: false, summary: `claude timed out after ${Math.round(input.timeoutMs / 60_000)} min`, needsHuman: false }
