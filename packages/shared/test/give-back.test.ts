@@ -68,6 +68,18 @@ describe('give-back causes (1.81.0)', () => {
     ] as const) {
       expect(redactGiveBack(text), text).not.toContain(gone)
     }
+    // Re-review 2: one-word names.
+    for (const [text, gone] of [
+      ['gitlab-01 port 22: Connection refused', 'gitlab-01'],
+      ['fatal: repository gitlab-01:grp/r not found', 'gitlab-01'],
+      ["fatal: 'gitlab-01:grp/r' does not appear to be a git repository", 'gitlab-01'],
+      ['Connection reset by peer (gitlab-01)', 'gitlab-01'],
+      ['Connection closed by gitlab-01 port 22', 'gitlab-01'],
+    ] as const) {
+      expect(redactGiveBack(text), text).not.toContain(gone)
+    }
+    expect(redactGiveBack('error: pathspec src/a.ts did not match')).toBe('error: pathspec src/a.ts did not match')
+    expect(redactGiveBack('fatal: Not a git repository: .git/worktrees/x')).toContain('.git/worktrees/x')
     // File names stay: they say what went wrong.
     expect(redactGiveBack('hint: To fix this, pull first')).toBe('hint: To fix this, pull first')
     expect(redactGiveBack('conflict markers left in src/app.test.ts and 503.txt')).toBe('conflict markers left in src/app.test.ts and 503.txt')

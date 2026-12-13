@@ -26,7 +26,11 @@ export function redactGiveBack(text: string): string {
     .replace(/\b(Failed to connect to|Could not resolve(?: proxy| host)?:?|Connection to|connect to(?! host\b)) +'?[^\s',;)]+'?/gi, '$1 [host]')
     .replace(/^(\s*)(To|From) +(?!\[host\])\S+/gm, '$1$2 [host]')
     .replace(/\b[\w-]+(?:\.[\w-]+)*:(?!\/\/)[\w~./-]*\.git\b/g, '[host]:[repo]')
-    .replace(/\b[a-z0-9-]+(?:\.[a-z0-9-]+)+(?=:\d+\b| port \d)/gi, '[host]')
+    .replace(/\b[a-z0-9-]+(?:\.[a-z0-9-]+)*(?=:\d+\b| port \d)/gi, '[host]')
+    // Re-review 2 (L1): a one-word name before a path with no `.git` (`gitlab-01:grp/r`), and in parentheses after
+    // what a connection said (`Connection reset by peer (gitlab-01)`).
+    .replace(/(^|[\s'"(])[a-z][\w.-]*:(?!\/\/)(?=[\w~.-]+\/)/gim, '$1[host]:')
+    .replace(/\b(by peer|closed by|from|to) \((?!\[)[^)\s]+\)/gi, '$1 ([host])')
     .replace(/\b[a-z0-9-]+(?:\.[a-z0-9-]+){2,}\b/gi, (m) => (FILE_EXT.test(m) ? m : '[host]'))
     .replace(/\s+/g, ' ')
     .trim()

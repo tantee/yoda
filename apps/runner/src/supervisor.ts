@@ -394,7 +394,11 @@ export function judgeLocally(req: PromptRequest, scope: SupervisorScope): LocalV
   // `Bash(git commit:*)` rule and come here; each command is matched again with its wrappers off.
   const denials = scope.bashDenials ?? []
   if (denials.length) {
-    const texts = [command, normalized, ...read.segments.flatMap((seg) => [[...seg.assigns, ...seg.argv].join(' '), [...seg.assigns, ...unwrapCommand(seg.argv, pinned).argv].join(' '), unwrapCommand(seg.argv, pinned).argv.join(' ')])]
+    // Re-review 2 (T2): and git without its global options (`git --no-pager rm`, `git -P commit`), which judgeGit allows.
+    const texts = [command, normalized, ...read.segments.flatMap((seg) => {
+      const real = unwrapCommand(seg.argv, pinned).argv
+      return [[...seg.assigns, ...seg.argv].join(' '), [...seg.assigns, ...real].join(' '), real.join(' '), ...(withoutGitGlobals(real) ?? [])]
+    })]
     const rule = denials.find((r) => texts.some((t) => bashRuleMatches(r, t)))
     if (rule) return { verdict: 'deny', why: `the runner's settings deny it (${rule})`, normalized }
   }
@@ -517,6 +521,22 @@ const GIT_SPECS: Record<string, Spec> = {
   restore: { flags: 'SWq', long: ['--staged', '--worktree', '--quiet', '--ours', '--theirs'], values: { '-s': 'text', '--source': 'text' } },
   rm: { flags: 'rqn', long: ['--cached', '--quiet', '--dry-run', '--ignore-unmatch'] },
   mv: { flags: 'knv', long: ['--dry-run', '--verbose'] },
+}
+
+/** Global options of git that take the next word as their value. */
+const GIT_GLOBAL_VALUES = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--exec-path', '--config-env', '--super-prefix', '--list-cmds', '--attr-source'])
+/**
+ * Re-review 2 of 1.81.0 (T2): a git command line as `git <subcommand> …`, its global options before the subcommand
+ * taken off, for matching the run's deny rules; null when it is not git or has none.
+ */
+export function withoutGitGlobals(argv: readonly string[]): string[] | null {
+  const head = argv[0] ?? ''
+  if (head.slice(head.lastIndexOf('/') + 1) !== 'git') return null
+  let i = 1
+  while (i < argv.length && argv[i]!.startsWith('-')) i += GIT_GLOBAL_VALUES.has(argv[i]!) ? 2 : 1
+  if (i === 1) return null
+  const rest = argv.slice(i)
+  return [['git', ...rest].join(' '), [head, ...rest].join(' ')]
 }
 
 /**

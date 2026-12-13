@@ -38,8 +38,10 @@ export const CODE_GIT_DENIALS = [
   'Bash(git diff --no-index:*)',
   'Bash(git diff * --no-index*)',
   ...['diff', 'log', 'show'].flatMap((c) => [`Bash(git ${c} --output:*)`, `Bash(git ${c} * --output*)`]),
-  ...['-F', '-t'].flatMap((o) => [`Bash(git commit ${o}:*)`, `Bash(git commit * ${o} *)`]),
-  ...['--file', '--template'].flatMap((o) => [`Bash(git commit ${o}:*)`, `Bash(git commit * ${o}*)`]),
+  // Re-review 2 of 1.81.0 (note): only the option right after `commit`. A wildcard form (`git commit * -F *`) also
+  // matched a message that mentions the option (`-m 'add -F support'`); the git guard parses the options as git does
+  // and refuses these anywhere, and the supervisor's policy refuses them too.
+  ...['-F', '-t', '--file', '--template'].map((o) => `Bash(git commit ${o}:*)`),
 ]
 
 /**

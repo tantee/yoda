@@ -89,6 +89,16 @@ uses no token saver, and core reads the cause of its give-back from its `runner_
     case-insensitively, and with R1 fixed it now sees every git call.
   - **R2:** one runner's own cause (access, disk, agent) never strikes the task. After six give-backs, that runner
     waits an hour between tries, and other runners are not held. Code-host causes still strike from the 7th.
+- **Hardened after the second re-review.** No blocking or medium findings. Each fix has a regression test:
+  - **T1:** a supervised run also drops allow rules that start with a wrapper or something that could hide git. That
+    covers `Bash(rtk git:*)`, `Bash(rtk:*)`, `Bash(command:*)`, `Bash(env git:*)`, a variable assignment, an escaped,
+    quoted or patterned first word, and git by path. Build rules such as `Bash(./mvnw:*)` stay.
+  - **T2:** deny rules also match git with its global options removed. With `Bash(git rm:*)` denied, `git --no-pager
+    rm` and `git -P rm` are denied too. This was possible since 1.80.
+  - **L1:** one-word host names before a path (`gitlab-01:grp/r`), before a port, and in `by peer (…)` are redacted.
+  - **Commit messages:** the commit deny rules match only `-F`, `-t`, `--file` and `--template` right after `commit`.
+    So `git commit -m 'add -F support'` is no longer refused. The git guard and the supervisor still refuse those
+    options wherever they appear.
 
 ## 1.80.0 — 2026-12-13
 

@@ -1,5 +1,5 @@
 import { delimiter } from 'node:path'
-import { RunUsage, bashRuleMatches } from '@yoda/shared'
+import { RunUsage, TOKEN_SAVERS, bashRuleMatches } from '@yoda/shared'
 import { AGENT_ALLOWED_TOOLS, AGENT_DISALLOWED_TOOLS, AGENT_MOCK_RULES, AGENT_OUT_RULES, RUNNER_ONLY_TOOL_RULES, agentFileTools, agentGitDenials, agentInfraChangeTools, agentKnowledgeTools, agentWebTools, agentWriteRules, type RunnerConfig } from '../config.js'
 import { claudeStream, type ClaudeResultEvent } from '../session.js'
 import { CODE_GIT_DENIALS, codeDenials, deniedCalls } from '../build-tools.js'
@@ -154,8 +154,23 @@ export const CLAUDE_CONFIG_DENIALS = CLAUDE_DIR_SPELLINGS.flatMap((n) =>
  * policy (`judgeLocally`), which allows the same everyday git and escalates or refuses the rest (`git mv` into
  * `.claude/`, `git restore -s`, `git commit --amend`, `add -f`, a worktree with links out). This was so since 1.80.0.
  */
-const GIT_PROBES = ['git add -f x', 'git commit --amend', 'git status', 'git diff', 'git log', 'git show', 'git restore -s HEAD x', 'git rm -f x', 'git mv a .claude/a', 'git grep x', 'git blame x']
-export const letsGitThrough = (rule: string): boolean => /^Bash\(\s*git\b/.test(rule) || GIT_PROBES.some((c) => bashRuleMatches(rule, c))
+const GIT_CALLS = ['git add -f x', 'git commit --amend', 'git status', 'git diff', 'git log', 'git show', 'git restore -s HEAD x', 'git rm -f x', 'git mv a .claude/a', 'git grep x', 'git blame x', 'git --no-pager rm x']
+const GIT_PROBES = [...GIT_CALLS, ...['rtk', 'rtk proxy', 'command', 'command rtk', 'env', 'exec', 'nohup', 'nice', 'time', 'xargs', 'sudo'].flatMap((w) => GIT_CALLS.map((c) => `${w} ${c}`))]
+/**
+ * Re-review 2 of 1.81.0 (T1): what may run another program by name, so an allow rule that starts with one (`Bash(rtk
+ * git:*)`, `Bash(rtk:*)`, `Bash(command:*)`, `Bash(env git:*)`) could let git round the supervisor. Token savers
+ * included (`unwrapCommand` unwraps them and `command`).
+ */
+const WRAPPERS = new Set(['command', 'builtin', 'env', 'exec', 'eval', 'nohup', 'nice', 'ionice', 'chrt', 'taskset', 'time', 'timeout', 'gtimeout', 'stdbuf', 'unbuffer', 'xargs', 'parallel', 'sudo', 'doas', 'su', 'runuser', 'script', 'watch', 'caffeinate', 'arch', 'chroot', 'flock', 'setsid', 'sh', 'bash', 'zsh', 'dash', 'ksh', 'fish', 'source', '.', 'npx', 'pnpx', 'bunx', 'uvx', 'pipx', ...Object.keys(TOKEN_SAVERS)])
+export const letsGitThrough = (rule: string): boolean => {
+  if (rule === 'Bash' || rule.startsWith('Bash(') === false) return rule === 'Bash'
+  if (GIT_PROBES.some((c) => bashRuleMatches(rule, c))) return true
+  const inner = rule.slice(5, -1).trim()
+  const first = (inner.split(/[\s:]/)[0] ?? '').trim()
+  const name = first.slice(first.lastIndexOf('/') + 1)
+  // Its first word: git or a wrapper (by any path), a variable assignment, an escaped or quoted name, or a pattern.
+  return !first || name === 'git' || WRAPPERS.has(name) || /[=\\'"*?[\]{}$`]/.test(first)
+}
 /** The allow rules of a supervised code run: none that lets a git command round the supervisor. */
 export const supervisedAllow = (allowed: readonly string[]): string[] => allowed.filter((r) => !letsGitThrough(r))
 

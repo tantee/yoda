@@ -264,6 +264,12 @@ code run now gets no allow rule that matches a git command (`supervisedAllow` in
 call goes to `judgeLocally`. It allows the same everyday git within a millisecond. The supervisor also matches the
 run's Bash deny rules on each command with its wrappers off (`rtk git commit`, `command git commit`; re-review M1),
 with or without the token saver.
+Re-review 2 (T1, T2): the filter also drops a rule whose first word is a wrapper (`rtk`, `command`, `env`, `xargs`,
+a shell, …), git by any path, a variable assignment, or a quoted, escaped or patterned word. The deny rules are also
+matched on git with its global options removed (`git --no-pager rm`). The commit deny rules name only the option right
+after `commit`, so a message that mentions `-F` is not refused. The git guard parses the options as git does and
+refuses them anywhere.
+
 
 **Only what rtk runs unchanged.** The security review of 1.81 (B1) found that `rtk grep` runs ripgrep, where `-L`
 means `--follow`: an allowed `grep x . -L` read through a link out of the worktree. Checked with spy programs on the

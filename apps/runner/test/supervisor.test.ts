@@ -2,7 +2,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { findLinksOut, judgeLocally, withLinksOut, startSupervisor, type PromptRequest, type SupervisorScope } from '../src/supervisor.js'
+import { findLinksOut, judgeLocally, withLinksOut, withoutGitGlobals, startSupervisor, type PromptRequest, type SupervisorScope } from '../src/supervisor.js'
 import { bashRuleMatches } from '@yoda/shared'
 import { CODE_GIT_RULES, codeBashDenials } from '../src/build-tools.js'
 import { DEFAULT_ALLOWED_TOOLS, DEFAULT_DISALLOWED_TOOLS } from '../src/config.js'
@@ -485,6 +485,24 @@ describe('the supervisor over its socket (1.80.0)', () => {
     } finally {
       await sup.close()
     }
+  })
+
+  it('re-review 2 of 1.81.0 (T1): a wrapper-shaped allow rule never lets git round the supervisor; build rules stay', () => {
+    const wrappers = ['Bash(rtk:*)', 'Bash(rtk git:*)', 'Bash(rtk proxy git:*)', 'Bash(/opt/homebrew/bin/rtk git:*)', 'Bash(command:*)', 'Bash(command git:*)', 'Bash(env git:*)', 'Bash(env:*)', 'Bash(\\git:*)', 'Bash(GIT_PAGER=cat git log:*)', "Bash('git' mv:*)", 'Bash(/usr/bin/git:*)', 'Bash(xargs:*)', 'Bash(sh -c:*)', 'Bash(g*)', 'Bash(*git*)', 'Bash(nohup git:*)', 'Bash(sudo:*)']
+    expect(supervisedAllow([...wrappers, 'mcp__yoda', 'Bash(./mvnw:*)', 'Bash(npm test:*)', 'Bash(yoda-check:*)', 'Bash(make:*)'])).toEqual(['mcp__yoda', 'Bash(./mvnw:*)', 'Bash(npm test:*)', 'Bash(yoda-check:*)', 'Bash(make:*)'])
+  })
+
+  it('re-review 2 of 1.81.0 (T2): a deny rule holds when the agent puts an allowed git global option first', () => {
+    const wt = join(tmp.dir, 'wt-t2')
+    mkdirSync(wt, { recursive: true })
+    const scope = { worktree: wt, roots: [wt], writable: [wt], tokenSavers: PINNED, bashDenials: ['Bash(git rm:*)', 'Bash(git commit:*)'] }
+    for (const cmd of ['git --no-pager rm --cached a.txt', 'git -P commit -m x', 'git --literal-pathspecs rm a.txt', 'git --no-optional-locks commit -m x', 'rtk git --no-pager commit -m x', 'command git -P --no-pager rm a.txt', 'git status && git -P rm a.txt']) {
+      expect(judgeLocally(bash(cmd), scope).verdict, cmd).toBe('deny')
+    }
+    expect(judgeLocally(bash('git --no-pager log -1'), scope).verdict).toBe('allow')
+    expect(withoutGitGlobals(['git', '-c', 'x=y', '--no-pager', 'rm', 'a'])).toEqual(['git rm a', 'git rm a'])
+    expect(withoutGitGlobals(['git', 'rm', 'a'])).toBeNull()
+    expect(withoutGitGlobals(['rm', '-f', 'a'])).toBeNull()
   })
 
   it('1.81.0: has no hook and rewrites nothing without a pinned token saver', async () => {
