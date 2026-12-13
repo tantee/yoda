@@ -154,6 +154,27 @@ describe('hardRisk', () => {
       expect(hardRisk('Bash', cmd), cmd).not.toBeNull()
     }
   })
+  it('judges an rtk named by a path as the worktree\'s program (security re-review N1)', () => {
+    for (const cmd of ['./rtk proxy mkdir x', './rtk git status', 'sub/rtk cat x']) expect(hardRisk('Bash', cmd), cmd).toBe('repo code')
+    expect(hardRisk('Bash', 'rtk proxy mkdir x')).toBeNull()
+  })
+  it('sends any operand outside the worktree or in .git to a person (security re-review N3)', () => {
+    for (const cmd of [
+      'cp payload.plist /Users/dev/Library/LaunchAgents/x.plist',
+      'mv x ../../.zshenv',
+      'tee /tmp/new < x',
+      'dd if=x of=/etc/x',
+      'install -m 644 x /usr/local/bin/x',
+      'rsync -a x ~/x',
+      'cp --target-directory=/tmp x',
+      'touch sub/.GIT/hooks/pre-commit',
+      'echo x > sub/.Git/config',
+    ]) {
+      expect(hardRisk('Bash', cmd), cmd).not.toBeNull()
+    }
+    expect(hardRisk('Bash', 'cp a.txt docs/b.txt')).toBeNull()
+    expect(hardRisk('Bash', 'cp a.txt /dev/null')).toBeNull()
+  })
   it('redacts secrets in every header form (security review L7)', () => {
     // The header name is built in pieces so the repository's secret scanner does not read the fake value as real.
     const key = ['X', 'Api', 'Key'].join('-')
@@ -281,6 +302,14 @@ describe('request_tool_approval', () => {
     // The runner's owner (not a PM) answers once, never for good.
     const st = await ask(run.id, 'touch a.txt')
     expect((await listTaskApprovals(deps.db, owner, taskId)).approvals[0]!.alwaysAllowed).toBe(false)
+    // Security re-review N6: who may make one standing is who may revoke it.
+    for (const who of [owner, pm]) {
+      const list = await listTaskApprovals(deps.db, who, taskId)
+      expect(list.approvals[0]!.alwaysAllowed, who.id).toBe(list.canRevoke)
+    }
+    // An outside operand is a hard risk, so never standing.
+    const out = await ask(run.id, 'cp a.txt /Users/dev/Library/LaunchAgents/x.plist')
+    await expect(decideToolApproval(deps, pm, out.approvalId, { answer: 'always' })).rejects.toMatchObject({ body: { reason: 'always_not_allowed' } })
     await expect(decideToolApproval(deps, owner, st.approvalId, { answer: 'always' })).rejects.toMatchObject({ statusCode: 403 })
     expect(await decideToolApproval(deps, owner, st.approvalId, { answer: 'once' })).toMatchObject({ status: 'approved', scope: 'once' })
     // The worktree's code: a person may approve it once, never for good.

@@ -29,6 +29,22 @@ describe('readCommand', () => {
     expect(argvs(line)).toEqual([['git', 'commit', '-m', 'fix(cashier): split the bill\n\nCo-Authored-By: x $HOME']])
   })
 
+  it('reads a heredoc only when its end is exactly the delimiter line, as bash does (security re-review N2)', () => {
+    const payload = `git commit -m "$(cat <<'EOF'\nx\n EOF\n)" -m '\nEOF\n)" -m 'y' ; touch /tmp/zz-pwned-heredoc #'`
+    expect(readCommand(payload).ok).toBe(false)
+    for (const bad of [
+      `git commit -m "$(cat <<'EOF'\nx\nEOF \n)"`,
+      `git commit -m "$(cat <<'EOF'\nx\n\tEOF\n)"`,
+      `git commit -m "$(cat <<'EOF'\nx\nEOFX\nEOF\n)"`,
+      `git commit -m "$(cat <<'EOF'\nx\nEOF)"`,
+    ]) {
+      expect(readCommand(bad).ok, JSON.stringify(bad)).toBe(false)
+    }
+    // <<- takes leading tabs off, never spaces.
+    expect(argvs(`git commit -m "$(cat <<-'EOF'\n\tx\n\tEOF\n)"`)).toEqual([['git', 'commit', '-m', 'x']])
+    expect(readCommand(`git commit -m "$(cat <<-'EOF'\nx\n  EOF\n)"`).ok).toBe(false)
+  })
+
   it('refuses what it cannot see through', () => {
     for (const line of ['echo $(id)', 'echo `id`', 'cat $HOME/.ssh/id_rsa', 'echo "${X}"', '(cd / && ls)', 'cat <<EOF\nx\nEOF', 'diff <(ls) <(ls a)', `git commit -m "$(cat <<EOF\nx $(id)\nEOF\n)"`, 'echo "unclosed', 'ls &&']) {
       expect(readCommand(line).ok, line).toBe(false)
@@ -73,7 +89,13 @@ describe('unwrapCommand', () => {
   it('takes rtk, rtk proxy and command off', () => {
     expect(unwrapCommand(['rtk', 'git', 'status', '--short']).argv).toEqual(['git', 'status', '--short'])
     expect(unwrapCommand(['rtk', 'proxy', 'git', 'status']).argv).toEqual(['git', 'status'])
-    expect(unwrapCommand(['/opt/homebrew/bin/rtk', 'find', 'src', '-name', 'X*'])).toEqual({ argv: ['find', 'src', '-name', 'X*'], wrappers: ['rtk'], absolute: false })
+    // Security re-review N1: only the bare rtk on the PATH is a wrapper; one named by a path is the program run.
+    expect(unwrapCommand(['/opt/homebrew/bin/rtk', 'find', 'src']).argv).toEqual(['/opt/homebrew/bin/rtk', 'find', 'src'])
+    for (const head of ['./rtk', 'sub/rtk']) {
+      expect(unwrapCommand([head, 'git', 'status'])).toEqual({ argv: [head, 'git', 'status'], wrappers: [], absolute: false })
+      expect(unwrapCommand([head, 'proxy', 'mkdir', 'x']).argv[0]).toBe(head)
+    }
+    expect(normalizedCommand('./rtk proxy mkdir x')).toBe('./rtk proxy mkdir x')
     expect(unwrapCommand(['command', 'ls']).argv).toEqual(['ls'])
     // rtk's own commands are not a wrapper.
     expect(unwrapCommand(['rtk', 'gain']).argv).toEqual(['rtk', 'gain'])

@@ -1,8 +1,8 @@
-import { spawn } from 'node:child_process'
-import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs'
+import { spawn, spawnSync } from 'node:child_process'
+import { existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { judgeLocally, startSupervisor, type PromptRequest, type SupervisorScope } from '../src/supervisor.js'
+import { findLinksOut, judgeLocally, startSupervisor, type PromptRequest, type SupervisorScope } from '../src/supervisor.js'
 import { tempDir } from './helpers.js'
 
 const bash = (command: string): PromptRequest => ({ tool_name: 'Bash', input: { command, description: 'x' } })
@@ -203,6 +203,64 @@ describe('the runner\'s written policy after the security review of PR #161', ()
     expect(tool('Write', { file_path: join(wt, 'dangling') })).toBe('deny')
     expect(tool('Write', { file_path: join(wt, '.git') })).toBe('deny')
     expect(tool('Edit', { file_path: join(wt, 'sub', '.git', 'config') })).toBe('deny')
+  })
+})
+
+describe('the runner\'s written policy after the re-review of PR #161', () => {
+  const tmp = tempDir()
+  let scope: SupervisorScope
+  let wt: string
+  beforeAll(() => {
+    wt = join(tmp.dir, 'wt')
+    mkdirSync(join(wt, 'sub'), { recursive: true })
+    writeFileSync(join(wt, 'rtk'), '#!/bin/sh\n', { mode: 0o755 })
+    writeFileSync(join(wt, 'sub', 'rtk'), '#!/bin/sh\n', { mode: 0o755 })
+    mkdirSync(join(tmp.dir, 'outside'), { recursive: true })
+    scope = { worktree: wt, roots: [wt], writable: [wt] }
+  })
+  afterAll(() => tmp.remove())
+  const verdict = (cmd: string, sc = scope) => judgeLocally(bash(cmd), sc).verdict
+
+  it('N1: an rtk named by a path is the worktree\'s program, not the wrapper', () => {
+    for (const cmd of ['./rtk git status', 'sub/rtk cat x', './rtk proxy cat x', './rtk proxy mkdir x', '/opt/homebrew/bin/rtk git status']) {
+      expect(verdict(cmd), cmd).toBe('escalate')
+    }
+    expect(verdict('rtk git status')).toBe('allow')
+  })
+
+  it('N2: a heredoc whose end bash reads differently hides nothing', () => {
+    const payload = `git commit -m "$(cat <<'EOF'\nx\n EOF\n)" -m '\nEOF\n)" -m 'y' ; touch /tmp/zz-pwned-heredoc #'`
+    expect(verdict(payload)).toBe('escalate')
+    expect(verdict(`git commit -m "$(cat <<'EOF'\nfix: x\n\nbody\nEOF\n)"`)).toBe('allow')
+    // The control: bash 4 or later (Linux, Homebrew) runs the hidden command (macOS /bin/bash 3.2 happens not to).
+    const marker = join(tmp.dir, 'pwned-heredoc')
+    const run = spawnSync('bash', ['-c', payload.replace('git commit', 'true').replace('/tmp/zz-pwned-heredoc', marker)], { encoding: 'utf8' })
+    const major = Number(spawnSync('bash', ['-c', 'echo ${BASH_VERSINFO[0]}'], { encoding: 'utf8' }).stdout.trim())
+    if (major >= 4) expect(existsSync(marker), run.stderr).toBe(true)
+  })
+
+  it('N4: git\'s files in any case are not the agent\'s to write', () => {
+    for (const p of ['sub/.GIT/config', '.Git', 'a/.gIt/HEAD']) {
+      expect(judgeLocally({ tool_name: 'Write', input: { file_path: join(wt, p) } }, scope).verdict, p).toBe('deny')
+    }
+  })
+
+  it('N5: links out of the worktree are found at the start, and git cannot move or restore files over them', () => {
+    const link = join(wt, 'docs')
+    symlinkSync(join(tmp.dir, 'outside'), link)
+    try {
+      const linksOut = findLinksOut(wt, [wt])
+      expect(linksOut).toEqual(['docs'])
+      const linked = { ...scope, linksOut }
+      for (const cmd of ['git mv docs y', 'git restore y', 'git checkout -- y']) expect(verdict(cmd, linked), cmd).not.toBe('allow')
+      expect(verdict('git mv a b', linked)).toBe('deny')
+      // Without such links, plain moves stay allowed; restoring from another commit is a person's call either way.
+      expect(verdict('git mv sub/rtk sub/rtk2')).toBe('allow')
+      expect(verdict('git restore -s HEAD~1 x')).toBe('escalate')
+      expect(verdict('git restore --source=HEAD~1 x')).toBe('escalate')
+    } finally {
+      rmSync(link)
+    }
   })
 })
 

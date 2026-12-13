@@ -61,8 +61,21 @@ runner older than 1.80 keeps working as before: it does not ask core for approva
     scripts, `./x`, `chmod`, `sed`, `awk`, `xargs`, `ln`, `cd`, and redirects outside the worktree or into `.git`.
     The agent's own description of a call is no longer given to the AI. Core recomputes the normalized command
     itself instead of trusting the runner's.
-  - **"Always for this project" is narrower.** Only a PM, the item's lead or an admin can grant it, and only for
-    one repository, and never for a call that runs the worktree's code. A runner's owner approves once.
+  - **"Always for this project" is narrower.** Only a PM or an admin can grant it, the same people who can revoke
+    it. It covers one repository only and never a hard risk: a call that runs the worktree's code, or one that
+    names a place outside the worktree. A runner's owner or the item's lead approves once.
+  - **Re-review fixes.**
+    - Only a bare `rtk` (the owner's, on the PATH) is taken as a wrapper. `./rtk` or `sub/rtk` is the worktree's
+      own program and is judged by its path, in the runner and in core.
+    - The commit heredoc is read only when its end is exactly the delimiter line, as bash reads it. A line that is
+      the delimiter with spaces around it, or starts with it, sends the command to supervision. Before this, such a
+      line could hide a command from the reader.
+    - Core sends any operand naming a place by an absolute path, `~` or `..`, or inside `.git`, to a person
+      (`cp x /Users/…`, `dd of=/…`, `tee ../../x`).
+    - `.git` is matched in any case (`.GIT`), in the file tools' rules and the supervisor.
+    - When the run starts, the supervisor looks for links in the worktree that point out of the run's folders. If
+      any exist, git commands that move or restore files are refused, so a read checked against a plain file
+      cannot follow a link put in its place by a parallel call. `git restore --source` always goes to supervision.
   - **Smaller fixes.**
     - The settings `env` is an explicit allowlist of sign-in, model and proxy variables. `BASH_ENV` and
       `CLAUDE_CODE_SHELL_PREFIX` are dropped from both the settings and the agent's environment.

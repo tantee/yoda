@@ -1,4 +1,4 @@
-import { lstatSync, readlinkSync } from 'node:fs'
+import { lstatSync, readdirSync, readlinkSync, type Dirent } from 'node:fs'
 import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { createServer, type Server, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -30,7 +30,42 @@ export type PromptAnswer = { behavior: 'allow'; updatedInput: Record<string, unk
 export type LocalVerdict = { verdict: 'allow' | 'deny' | 'escalate'; why: string; normalized: string }
 
 /** The run's folders: where the agent may read (`roots`) and write (`writable`). The first root is the worktree. */
-export type SupervisorScope = { worktree: string; roots: string[]; writable: string[] }
+export type SupervisorScope = {
+  worktree: string
+  roots: string[]
+  writable: string[]
+  /**
+   * Security re-review N5: symbolic links in the worktree that point out of the run's folders, found when the run
+   * starts (`linksOut`). A read checked while a path is a plain file could follow a link that a parallel git call
+   * moves or restores into its place; with such links present, the git commands that put files in place are refused.
+   */
+  linksOut?: string[]
+}
+
+/** The worktree's links that point out of the run's folders (at most 50; `.git` and up to 200,000 entries walked). */
+export function findLinksOut(worktree: string, roots: string[]): string[] {
+  const rootsC = [...new Set(roots.map((r) => canon(r)))]
+  const out: string[] = []
+  const stack = [worktree]
+  let seen = 0
+  while (stack.length && out.length < 50 && seen < 200_000) {
+    const d = stack.pop()!
+    let entries: Dirent[]
+    try {
+      entries = readdirSync(d, { withFileTypes: true })
+    } catch {
+      continue
+    }
+    for (const e of entries) {
+      seen++
+      const p = join(d, e.name)
+      if (e.isSymbolicLink()) {
+        if (!inside(canon(p), rootsC)) out.push(relative(worktree, p))
+      } else if (e.isDirectory() && e.name.toLowerCase() !== '.git') stack.push(p)
+    }
+  }
+  return out
+}
 
 type Verdict = { verdict: 'allow' | 'deny' | 'escalate'; why: string }
 const allowed = (why: string): Verdict => ({ verdict: 'allow', why })
@@ -304,7 +339,7 @@ export function judgeLocally(req: PromptRequest, scope: SupervisorScope): LocalV
     const bad = (s: string) => ({ verdict: 'deny' as const, why: OUTSIDE(s), normalized })
     if (!inside(canon(p ?? '.', scope.worktree), where)) return bad(p ?? '.')
     // Security review B1: a `.git` file or folder (the gitdir pointer, a repository's config) is git's, never the agent's.
-    if (FILE_WRITE_TOOLS.has(tool) && p && p.split('/').includes('.git')) return { verdict: 'deny', why: `${p} is git's own: the agent changes the repository with git`, normalized }
+    if (FILE_WRITE_TOOLS.has(tool) && p && p.toLowerCase().split('/').includes('.git')) return { verdict: 'deny', why: `${p} is git's own: the agent changes the repository with git`, normalized }
     // Security review L1: Glob's pattern (and Grep's glob) can name its own folder: `/etc/*`, `~/.ssh/*`, `../../*`.
     for (const k of ['pattern', 'glob']) {
       const pat = tool === 'Grep' && k === 'pattern' ? null : req.input[k]
@@ -323,7 +358,7 @@ export function judgeLocally(req: PromptRequest, scope: SupervisorScope): LocalV
   if (!read.ok) return { verdict: 'escalate', why: `the runner's policy does not read ${read.why}`, normalized }
   let escalate: string | null = null
   for (const seg of read.segments) {
-    const v = judgeSegment(seg, scope.worktree, roots)
+    const v = judgeSegment(seg, scope.worktree, roots, !!scope.linksOut?.length)
     if (v.verdict === 'deny') return { verdict: 'deny', why: v.why, normalized }
     if (v.verdict === 'escalate' && !escalate) escalate = v.why
   }
@@ -332,7 +367,7 @@ export function judgeLocally(req: PromptRequest, scope: SupervisorScope): LocalV
   return escalate ? { verdict: 'escalate', why: escalate, normalized } : { verdict: 'allow', why: 'reads, or works with git, inside the worktree', normalized }
 }
 
-function judgeSegment(seg: ShellSegment, worktree: string, roots: string[]): Verdict {
+function judgeSegment(seg: ShellSegment, worktree: string, roots: string[], linksOut = false): Verdict {
   const { argv, absolute } = unwrapCommand(seg.argv)
   const name = argv[0] ?? ''
   const base = name.slice(name.lastIndexOf('/') + 1)
@@ -348,7 +383,7 @@ function judgeSegment(seg: ShellSegment, worktree: string, roots: string[]): Ver
   if (name.includes('/')) return asked(`it runs a program by its path (${name})`)
   const args = argv.slice(1)
   if (name === 'cd' || name === 'pushd' || name === 'popd') return asked(`${name} moves the shell, and the runner's policy reads every path from the worktree: name paths from the worktree instead`)
-  if (name === 'git') return judgeGit(args, worktree, roots)
+  if (name === 'git') return judgeGit(args, worktree, roots, linksOut)
   // They only print their words (or nothing).
   if (['echo', 'printf', 'true', 'false', 'pwd'].includes(name)) return allowed(`${name} prints its words`)
   if (name === 'yoda-check') return args.length <= 1 && args.every((a) => /^[a-z][a-z0-9-]*$/.test(a)) ? allowed('the runner\'s sandboxed checks') : asked('yoda-check takes one check name')
@@ -416,7 +451,7 @@ const GIT_SPECS: Record<string, Spec> = {
  * review B1); each subcommand is allowed only in its known shape (GIT_SPECS), with no option that writes a file or
  * runs a program on any subcommand (B3). The runner's git guard pins the repository and hardens git's config as well.
  */
-function judgeGit(args: string[], worktree: string, roots: string[]): Verdict {
+function judgeGit(args: string[], worktree: string, roots: string[], linksOut = false): Verdict {
   let i = 0
   while (i < args.length && args[i]!.startsWith('-')) {
     const a = args[i]!
@@ -438,6 +473,10 @@ function judgeGit(args: string[], worktree: string, roots: string[]): Verdict {
     if (opt === 'no-ext-diff' || opt === 'no-textconv') continue
     if (GIT_DANGER.some((d) => (d.startsWith(opt) && opt.length >= 2) || opt.startsWith(d))) return refused(`git ${sub} --${opt} writes a file, runs a program or reads outside the worktree`)
   }
+  // Security re-review N5: a commit's tree can hold a link out of the worktree: restoring from one is a person's call,
+  // and with such links already in the worktree, nothing that moves or restores files runs without one.
+  if (sub === 'restore' && rest.some((a) => /^(-s|--source(=|$)|-[A-Za-z]*s)/.test(a))) return asked('git restore --source can bring back a link that points out of the worktree')
+  if (linksOut && ['mv', 'restore', 'checkout', 'switch', 'reset', 'stash', 'apply', 'am', 'cherry-pick', 'revert', 'merge', 'rebase', 'pull'].includes(sub)) return refused(`git ${sub} is not for the agent in this worktree: it holds links that point out of it, which a moved or restored file could become`)
   if (sub === 'commit' && rest.some((a) => a === '--amend' || a.startsWith('--fixup') || a.startsWith('--squash'))) return asked('git commit --amend rewrites a commit')
   if (sub === 'branch') {
     if (rest.some((a) => BRANCH_DESTROY.test(a))) return refused('deleting, moving or forcing a branch is not for the agent: it works on the run\'s branch')
@@ -550,6 +589,11 @@ export async function startSupervisor(scope: SupervisorScope, escalate: Escalate
     const t = local.get(key)
     if (t) t.count++
     else local.set(key, { tool, command: shown, decision, why: why.slice(0, 300), count: 1 })
+  }
+  if (scope.linksOut === undefined) {
+    const linksOut = findLinksOut(scope.worktree, scope.roots)
+    if (linksOut.length) log(`supervisor: the worktree has links out of the run's folders (${linksOut.slice(0, 5).join(', ')}): moving or restoring files with git is refused`)
+    scope = { ...scope, linksOut }
   }
   const answer = async (req: PromptRequest): Promise<PromptAnswer> => {
     const v = judgeLocally(req, scope)

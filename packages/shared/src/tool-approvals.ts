@@ -33,9 +33,27 @@ export type ReadCommand =
  * is expanded, so it is literal text. Matched at `$(`; returns the text and how many characters it took.
  */
 function literalHeredoc(s: string, at: number): { text: string; length: number } | null {
-  const m = /^\$\(\s*cat\s+<<-?\s*(['"])([A-Za-z_][A-Za-z0-9_]*)\1[ \t]*\n([\s\S]*?)\n[ \t]*\2[ \t]*\n?\s*\)/.exec(s.slice(at))
-  if (!m) return null
-  return { text: m[3]!, length: m[0].length }
+  const head = /^\$\([ \t]*cat[ \t]+<<(-?)[ \t]*(['"])([A-Za-z_][A-Za-z0-9_]*)\2[ \t]*\n/.exec(s.slice(at))
+  if (!head) return null
+  const [, dash, , delim] = head
+  // Security re-review N2: bash ends a heredoc only on a line that is exactly the delimiter (`<<-`: after leading
+  // tabs). A line that is the delimiter with spaces around it, or starts with it, is where a reader and bash could
+  // disagree: refused (the caller escalates).
+  let i = at + head[0].length
+  const lines: string[] = []
+  for (;;) {
+    const nl = s.indexOf('\n', i)
+    if (nl < 0) return null
+    const line = s.slice(i, nl)
+    const body = dash ? line.replace(/^\t+/, '') : line
+    i = nl + 1
+    if (body === delim) break
+    if (line.trim().startsWith(delim!)) return null
+    lines.push(body)
+  }
+  const close = /^[ \t]*\)/.exec(s.slice(i))
+  if (!close) return null
+  return { text: lines.join('\n'), length: i + close[0].length - at }
 }
 
 const OPERATORS = ['&&', '||', ';', '|', '&', '\n']
@@ -216,11 +234,12 @@ export function unwrapCommand(argv: readonly string[]): { argv: string[]; wrappe
   const wrappers: string[] = []
   for (let guard = 0; guard < 4 && rest.length; guard++) {
     const head = rest[0]!
-    const base = head.slice(head.lastIndexOf('/') + 1)
-    if (base === 'rtk' && rest[1] === 'proxy' && rest.length > 2) {
+    // Security re-review N1: only the bare name, which the shell looks up on the PATH (the owner's rtk). `./rtk` or
+    // `sub/rtk` is a program of the worktree, judged by its path like any other.
+    if (head === 'rtk' && rest[1] === 'proxy' && rest.length > 2) {
       wrappers.push('rtk proxy')
       rest = rest.slice(2)
-    } else if (base === 'rtk' && rest.length > 1 && RTK_PASSTHROUGH.has(rest[1]!.slice(rest[1]!.lastIndexOf('/') + 1))) {
+    } else if (head === 'rtk' && rest.length > 1 && !rest[1]!.includes('/') && RTK_PASSTHROUGH.has(rest[1]!)) {
       wrappers.push('rtk')
       rest = rest.slice(1)
     } else if (head === 'command' && rest.length > 1 && !rest[1]!.startsWith('-')) {

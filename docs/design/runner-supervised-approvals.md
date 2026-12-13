@@ -84,6 +84,17 @@ File tools (`Read`, `Edit`, `Write`, …) are allowed inside the run's folders a
 path resolution. The write tools never write under a `.git`. The `Glob` tool's pattern and `Grep`'s glob are
 checked as well (`/etc/*`, `~/…` and `../…` are refused). Anything else goes to core's supervisor.
 
+**Links out of the worktree.** When the run starts, the supervisor looks for links in the worktree that point
+out of the run's folders (`findLinksOut`). It checks each path when the call is made, so a parallel call could
+change the path afterwards and race the check. If any such links exist, the git commands that move or restore files
+(`mv`, `restore`, `checkout`, `reset`, `stash`, …) are refused. `git restore --source` always goes to supervision,
+since another commit's tree can hold such a link. What remains: a call a person approves can still create such a
+link, and a read can still race that call.
+
+**The heredoc.** The reader accepts the commit heredoc only when its end is exactly the delimiter line (with `<<-`,
+after leading tabs only), as bash reads it. It refuses one whose body has a line that starts with the delimiter or
+equals it apart from spaces or tabs. In such a heredoc, the reader and bash would disagree on where it ends.
+
 **The git guard pins the repository.** A code run's guard (`installGitGuard(…, { repo })`) reads the worktree's
 git dir before the agent starts. It runs every git with `GIT_DIR`, `GIT_WORK_TREE` and `GIT_CEILING_DIRECTORIES`
 set, and refuses `-C`, `--git-dir`, `--work-tree` and `--bare`. Every git also gets hardened `-c` settings: no
@@ -109,8 +120,9 @@ The server forwards each request over a 0700 unix socket to the runner process, 
       publishing, shells and interpreter one-liners (`bash -c`, `python -c`), and anything the shell reader cannot
       follow (`$()`, backticks, `$VAR`). The same goes for anything that runs the worktree's code, which the agent
       wrote: a program by its path, an interpreter with a file, build tools, test runners, compilers, linters,
-      formatters, `make`, npm scripts, `chmod`, `sed`, `awk`, `xargs`, `ln`, `cd`, and redirects outside the
-      worktree or into `.git`.
+      formatters, `make`, npm scripts, `chmod`, `sed`, `awk`, `xargs`, `ln`, `cd` (an `rtk` named by a path
+      included: only the bare `rtk` is a wrapper). It also covers any operand or redirect that names a place by an
+      absolute path, `~` or `..`, or inside `.git` (any case), because core does not know where the worktree is.
    3. **Yoda's AI** (`fast` job, 30 s cap) reads the call against a written policy (`SUPERVISOR_POLICY` in
       `apps/core/src/runners/tool-approvals.ts`). It sees the command and the runner's reason, never the agent's own
       description of the call. It may approve **low** risk only: plain file work inside the worktree. It may refuse a call the policy
@@ -118,8 +130,9 @@ The server forwards each request over a 0700 unix socket to the runner process, 
       is down or not configured, a person decides.
    4. **A person on the task page**: the PMs and the item's lead, and the run's owner, get an **action**
       notification. The panel **คำสั่งที่ AI ขอรัน** (*Commands the AI asked to run*) offers **อนุมัติครั้งนี้**
-      (*Approve once*), **อนุมัติถาวรในโครงการนี้** (*Always for this project*: a PM, the lead or an admin only, for
-      the request's repository, not for hard risks; a runner's owner approves once) and
+      (*Approve once*), **อนุมัติถาวรในโครงการนี้** (*Always for this project*: a PM or an admin only, the same
+      people who can revoke it, for the request's repository, not for hard risks; a runner's owner or the item's
+      lead approves once) and
       **ไม่อนุมัติ** (*Refuse*), with an optional note. A PM or admin can take a standing approval back there.
    5. **Nobody in time** (`timeout`): the runner polls every 5 s. It stops at `approvalWaitMinutes` (default 30),
       or a minute before the agent's own time runs out, whichever comes first. It then marks the request expired;

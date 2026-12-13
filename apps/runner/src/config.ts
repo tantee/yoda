@@ -195,7 +195,9 @@ export const agentGitDenials = (dir: string): string[] => {
   const rel = dir.replace(/^\.\//, '').replace(/\/+$/, '')
   // `.` (or ''): the agent's own working directory, a code run's worktree.
   const d = rel === '.' || rel === '' ? '.' : `./${rel}`
-  return ['Write', 'Edit', 'MultiEdit'].flatMap((t) => [`${t}(${d}/.git)`, `${t}(${d}/.git/**)`, `${t}(${d}/**/.git)`, `${t}(${d}/**/.git/**)`])
+  // Security re-review N4: every case of `.git` (macOS file systems ignore case: `.GIT/config` is `.git/config`).
+  const names = ['g', 'G'].flatMap((g) => ['i', 'I'].flatMap((i) => ['t', 'T'].map((t) => `.${g}${i}${t}`)))
+  return ['Write', 'Edit', 'MultiEdit'].flatMap((t) => names.flatMap((n) => [`${t}(${d}/${n})`, `${t}(${d}/${n}/**)`, `${t}(${d}/**/${n})`, `${t}(${d}/**/${n}/**)`]))
 }
 
 /** The knowledge tools a task that hands back knowledge may get on this runner: none the operator denied. */

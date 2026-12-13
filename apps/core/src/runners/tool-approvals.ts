@@ -128,7 +128,8 @@ export function hardRisk(tool: string, command: string): string | null {
   for (const seg of read.segments) {
     let argv = seg.argv
     // Wrappers that run another command (and their options): judge what they run.
-    while (argv.length > 1 && WRAPPERS.has(argv[0]!.replace(/^.*\//, ''))) {
+    // Security re-review N1: a wrapper only by its bare name; `./rtk` is a program of the worktree (below).
+    while (argv.length > 1 && WRAPPERS.has(argv[0]!)) {
       argv = argv.slice(1)
       while (argv.length > 1 && (/^-/.test(argv[0]!) || /^\w+=/.test(argv[0]!) || /^\d+[smhd]?$/.test(argv[0]!))) argv = argv.slice(1)
     }
@@ -146,16 +147,25 @@ export function hardRisk(tool: string, command: string): string | null {
     if (name === 'cd' || name === 'pushd' || name === 'popd') return 'cd'
     // Redirects outside the worktree, or into git's own files.
     for (const r of seg.redirects) {
-      if (r.target.startsWith('&') || r.target === '/dev/null') continue
-      if (/^(\/|~)|(^|\/)\.\.(\/|$)|(^|\/)\.git(\/|$)/.test(r.target)) return 'outside'
+      if (!r.target.startsWith('&') && outsideOperand(r.target)) return 'outside'
     }
     if (name === 'git' && /\b(push|fetch|pull|clone|remote|config|credential|ls-remote|submodule)\b/.test(rest)) return 'network'
     if (['npm', 'pnpm', 'yarn', 'mvn', 'gradle', 'mvnw', 'gradlew', 'cargo', 'go', 'poetry', 'uv'].includes(name) && PUBLISH.test(rest)) return 'publish'
     if (['npm', 'pnpm', 'yarn'].includes(name) && /\b(install|add|i|ci|update|upgrade|dlx|exec)\b/.test(rest)) return 'install'
     if (name === 'rm' && /(^|\s)-\w*r\w*/.test(rest) && /(^|\s)(\/|~|\.\.?(\/)?(\s|$)|\*)/.test(rest)) return 'machine'
     if (REPO_CODE.has(name)) return 'repo code'
+    // Security re-review N3: core does not know where the worktree is, so any operand naming a place by an absolute
+    // path, ~ or .., or inside .git, is a person's call (cp x /Users/…/LaunchAgents, dd of=/…, tee ../../.zshenv).
+    if (argv.slice(1).some(outsideOperand)) return 'outside'
   }
   return null
+}
+
+/** A word that names a place outside the worktree, or git's own files: the value of `--opt=` / `key=` too. */
+function outsideOperand(word: string): boolean {
+  const v = word.replace(/^(--?[A-Za-z][\w-]*=|[A-Za-z_]+=)/, '')
+  if (v === '/dev/null' || v === '-') return false
+  return /^(\/|~)|(^|\/)\.\.(\/|$)/.test(v) || /(^|\/)\.git(\/|$)/i.test(v)
 }
 
 /** The answer the runner reads. */
@@ -427,12 +437,13 @@ async function mayDecide(db: Conn, me: Me, item: { projectId: string; streamId: 
 }
 
 /**
- * May an approval become a standing one (security review M4): a PM or lead of the item or an admin answers, the call
+ * May an approval become a standing one (security review M4): a PM or an admin answers, the call
  * is for one repository, and it is no hard risk (which now includes anything that runs the worktree's code).
  */
 const alwaysPossible = (row: typeof toolApprovals.$inferSelect) => row.repoId !== null && hardRisk(row.tool, row.command) === null
-async function mayDecideAlways(db: Conn, me: Me, item: { projectId: string; streamId: string | null }): Promise<boolean> {
-  return (await isPmOrLead(db, me, item)) || (await isPmOrAdmin(db, me, item.projectId))
+// Security re-review N6: the same people who may revoke one (a PM or an admin), so nobody makes a rule they cannot take back.
+async function mayDecideAlways(db: Conn, me: Me, item: { projectId: string }): Promise<boolean> {
+  return isPmOrAdmin(db, me, item.projectId)
 }
 
 function viewOf(row: typeof toolApprovals.$inferSelect, repoPath: string | null, deciderName: string | null, mayAlways = false): ToolApprovalView {
@@ -516,7 +527,7 @@ export async function decideToolApproval(deps: RunnerDeps, me: Me, approvalId: s
     const [run] = await ctx.tx.select({ state: agentRuns.state }).from(agentRuns).where(eq(agentRuns.id, row.runId))
     if (run?.state !== 'running' || (row.waitUntil && row.waitUntil.getTime() < now.getTime() - 60_000)) throw invalidState('approval_closed')
     const always = input.answer === 'always'
-    // Security review M4: a runner's owner answers once; only a PM, lead or admin makes it standing, and only for one
+    // Security review M4, re-review N6: a runner's owner or a lead answers once; only a PM or admin makes it standing, only for one
     // repository and a call that is no hard risk (running the worktree's code included).
     if (always && !(await mayDecideAlways(ctx.tx, me, item))) throw forbidden()
     if (always && !alwaysPossible(row)) throw invalidState('always_not_allowed')
