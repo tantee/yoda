@@ -36,6 +36,17 @@ export async function setHomeRunner(tx: Tx, taskId: string, workItemId: string, 
 }
 
 /** A runner's question was answered: the parked task's home runner (if any) gets it first, for the window. */
+/** 1.82.0: the same for tasks parked on a command approval a person just answered (by the tasks' ids). */
+export async function startHomeWindowOfTasks(tx: Tx, taskIds: string[]): Promise<void> {
+  if (!taskIds.length) return
+  await tx.execute(sql`
+    update ${tasks} t
+    set home_until = now() + make_interval(mins => coalesce((select rs.affinity_minutes from ${runnerSettings} rs where rs.id = 1), 10))
+    where t.id in (${sql.join(taskIds.map((id) => sql`${id}`), sql`, `)})
+      and t.home_runner_id is not null
+      and coalesce((select rs.affinity_minutes from ${runnerSettings} rs where rs.id = 1), 10) > 0`)
+}
+
 export async function startHomeWindow(tx: Tx, discussionIds: string[]): Promise<void> {
   if (!discussionIds.length) return
   await tx.execute(sql`

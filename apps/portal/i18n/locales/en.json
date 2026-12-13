@@ -529,6 +529,11 @@
       "workItem": "Could not load the work item",
       "project": "Could not load the project",
       "knowledge": "Could not load the knowledge captured during the work"
+    },
+    "parked": {
+      "questionTitle": "The agent stopped and is waiting for an answer:",
+      "answer": "Answer the question",
+      "approval": "The agent stopped and is waiting for an answer on a command: {command}. Answer it in Command approvals below."
     }
   },
   "priority": {
@@ -701,6 +706,7 @@
       "budget_exceeded": "Monthly AI budget reached",
       "ai_failed": "The AI could not produce a draft",
       "runner_failed": "The AI runners could not finish it",
+      "approval_round_ended": "The AI's round was ended (the command it waited for was refused); the task waits for people",
       "ai_unavailable": "AI is not configured",
       "no_ai": "This project does not use AI",
       "reopened": "Work item reopened to an earlier step",
@@ -7974,47 +7980,58 @@
       "not_a_decision": "That entry is not a decision"
     }
   },
-    "toolApprovals": {
-      "title": "Commands the AI asked to run",
-      "waiting": "{n} waiting for an answer",
-      "purpose": "For",
-      "why": "Needs an answer because",
-      "note": "Note for the AI (optional)",
-      "once": "Approve once",
-      "always": "Always for this project",
-      "deny": "Refuse",
-      "until": "The AI waits until about {time}, then carries on without it",
-      "whoDecides": "A PM or lead of the project, an admin or the runner's owner answers.",
-      "risk": {
-        "low": "low risk",
-        "medium": "medium risk",
-        "high": "high risk"
-      },
-      "status": {
-        "pending": "waiting",
-        "approved": "approved",
-        "denied": "refused",
-        "expired": "not answered"
-      },
-      "by": {
-        "rule": "by the project's standing approval",
-        "ai": "by Yoda's AI",
-        "person": "by {name}",
-        "policy": "by Yoda's policy",
-        "timeout": "nobody answered in time"
-      },
-      "forGood": "for good",
-      "more": "{n} more",
-      "fewer": "Fewer",
-      "allowances": "Approved for good in this project",
-      "anyRepo": "any repository",
-      "revoke": "Take back",
-      "errors": {
-        "already_decided": "Someone already answered this one.",
-        "approval_closed": "The AI no longer waits for this answer (its run ended or its time ran out).",
-        "always_not_allowed": "This kind of command (network, secrets, publishing, containers or the machine) can only be approved one at a time."
-      }
+  "toolApprovals": {
+    "title": "Commands the AI asked to run",
+    "waiting": "{n} waiting for an answer",
+    "purpose": "For",
+    "why": "Needs an answer because",
+    "note": "Note for the AI (optional)",
+    "once": "Approve once",
+    "always": "Always for this project",
+    "deny": "Refuse",
+    "until": "The AI waits until about {time}, then carries on without it (a later answer still counts when the AI asks for this command again)",
+    "late": "A late answer still counts: the AI stopped waiting; once approved, this command runs when the AI asks for it again.",
+    "lateAnswered": "answered after the AI stopped waiting",
+    "answerLate": "Answer now",
+    "parkedTitle": "The AI stopped this round for this command",
+    "parkedWhy": "The AI says: {why}",
+    "parkedHelp": "Choose how the AI goes on. It continues where it stopped, in the same session.",
+    "approveResume": "Approve and go on",
+    "alwaysResume": "Always for this project, and go on",
+    "denyResume": "Refuse, go on another way",
+    "endRound": "End this round (people take over)",
+    "whoDecides": "A PM or lead of the project, an admin or the runner's owner answers.",
+    "risk": {
+      "low": "low risk",
+      "medium": "medium risk",
+      "high": "high risk"
     },
+    "status": {
+      "pending": "waiting",
+      "approved": "approved",
+      "denied": "refused",
+      "expired": "not answered"
+    },
+    "by": {
+      "rule": "by the project's standing approval",
+      "ai": "by Yoda's AI",
+      "person": "by {name}",
+      "policy": "by Yoda's policy",
+      "timeout": "nobody answered in time"
+    },
+    "forGood": "for good",
+    "more": "{n} more",
+    "fewer": "Fewer",
+    "allowances": "Approved for good in this project",
+    "anyRepo": "any repository",
+    "revoke": "Take back",
+    "errors": {
+      "already_decided": "Someone already answered this one.",
+      "approval_closed": "The AI no longer waits for this answer (its run ended or its time ran out).",
+      "always_not_allowed": "This kind of command (network, secrets, publishing, containers or the machine) can only be approved one at a time.",
+      "not_parked": "The AI no longer stops its round for this command."
+    }
+  },
   "stepLog": {
     "title": "{kind}: the AI work log",
     "kind": {

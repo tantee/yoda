@@ -4,6 +4,7 @@ import { CallToolRequestSchema, ListToolsRequestSchema, type CallToolResult, typ
 import {
   ArtifactTemplateInput,
   AskHumanInput,
+  AwaitApprovalInput,
   AttachArtifactInput,
   ClaimInput,
   ListStaleInput,
@@ -54,7 +55,7 @@ import { collectorSources, reportSnapshot } from '../infra/collect.js'
 import { infraAssetForRun, infraContextForRun, infraGraphForRun } from '../infra/runs.js'
 import { claimInfraStep, proposeInfraChange, recordInfraVerification, reportInfraStep } from '../infra/changes.js'
 import { attachTaskRunFile, readTaskRunFile } from '../runners/run-files.js'
-import { askHuman, getContextPack, postProgress, projectContextForRunner, searchForRunner, recordConvention, submitResult, writeKnowledge } from '../runners/work.js'
+import { askHuman, awaitApproval, getContextPack, postProgress, projectContextForRunner, searchForRunner, recordConvention, submitResult, writeKnowledge } from '../runners/work.js'
 
 type ToolDef<S extends z.AnyZodObject> = {
   description: string
@@ -231,6 +232,12 @@ function runnerTools(deps: AppDeps, rc: RunnerCtx): Record<string, ToolDef<z.Any
       input: AskHumanInput,
       run: async (i) => ({ discussionId: await askHuman(deps, rc, i) }),
     }),
+    await_approval: tool({
+      description:
+        "Code runs (1.82+): stop the round for a command approval nobody answered in time, when you truly cannot finish without that command. The run ends; a person answers on the task page (approve and go on, refuse and go on, or end the round) and the round resumes in this session. Give runId, and why you cannot go on without it. Your final message must then start with ASKED_HUMAN. Returns { approvalId }.",
+      input: AwaitApprovalInput,
+      run: (i) => awaitApproval(deps, rc, i),
+    }),
     infra_context: tool({
       description:
         "The infrastructure recorded for the run's project (servers, VMs, stacks, services, databases, DNS, certificates, environments), by environment, with drift and out-of-date markers. Read only: it never changes anything. Assets marked not for AI are left out, and assets holding patient data never show where they are. Optionally narrow to one environment (prod, test, preview, dev, shared). Takes the runId. Returns { infraContext }.",
@@ -354,7 +361,7 @@ function zodReason(err: ZodError): string {
  */
 export function createMcpServer(deps: AppDeps, rc: RunnerCtx, log: FastifyBaseLogger): Server {
   const tools = rc.runner.kind === 'infra' ? infraRunnerTools(deps, rc) : runnerTools(deps, rc)
-  const server = new Server({ name: 'yoda-core', version: '1.81.0' }, { capabilities: { tools: {} } })
+  const server = new Server({ name: 'yoda-core', version: '1.82.0' }, { capabilities: { tools: {} } })
   const listed: Tool[] = Object.entries(tools).map(([name, t]) => ({
     name,
     description: t.description,

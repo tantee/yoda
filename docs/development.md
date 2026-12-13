@@ -407,8 +407,11 @@ destructive `git branch`, `git -C`, git by absolute path and paths outside the r
 redirects to files, shell globs and expansions go to supervision. The agent's commands run in bash, without
 `BASH_ENV` or a shell prefix, and its git is pinned to the run's repository with hardened settings.
 Everything else goes to core (`request_tool_approval`): a standing approval of the project, Yoda's AI for a low-risk
-call, or a person on the task page. The agent waits up to `"approvalWaitMinutes"` (default 30, never past the run's
-time limit). Every answer is bound to the exact command, folder and run, and every decision is on the task's
+call, or a person on the task page. The agent waits up to `"approvalWaitMinutes"` (default 15, never past the run's
+time limit). Since 1.82, version probes, small scripts (loops, variables, `$(…)`), the agent's own background output
+and builds run in the sandbox (`yoda-check run <command>`) need no person. A request nobody answered can still be
+answered later, and an agent that cannot go on without it stops the round for it (`await_approval`); the task page
+then shows the command and the buttons to go on. Every answer is bound to the exact command, folder and run, and every decision is on the task's
 timeline. See [runner supervised approvals](design/runner-supervised-approvals.md).
 
 **The token saver (1.81).** `"tokenSaver": "auto"` (the default) gives a supervised Claude Code run a trusted rtk, if

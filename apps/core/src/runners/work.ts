@@ -1,5 +1,6 @@
 import type {
   AskHumanInput,
+  AwaitApprovalInput,
   ContextPack,
   DiscussionOption,
   KnowledgeSearchHit,
@@ -18,7 +19,7 @@ import type {
 } from '@yoda/shared'
 import { codegenConvention } from '@yoda/shared'
 import { RUNNER_REPOS_VERSION, runnerReaches } from '@yoda/shared'
-import { and, asc, eq, isNull, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm'
 import { AiRefused, type AiGateway } from '../ai/gateway.js'
 import { projectContextBlock } from '../ai/project-context.js'
 import { invalidState, notFound } from '../auth/plugin.js'
@@ -33,6 +34,7 @@ import {
   projects,
   runnerSettings,
   tasks,
+  toolApprovals,
   workflowTemplates,
   workItemRepos,
   workItems,
@@ -58,6 +60,7 @@ import { previousAttempts } from './handover.js'
 import { aiTitleOf } from '../defects/ai-view.js'
 import { packFiles } from './run-files.js'
 import { keepsSessions, packSession, recordSession } from './sessions.js'
+import { askPeople, recordDecided, redactCommand } from './tool-approvals.js'
 
 import { baseBranchFor } from '../streams/service.js'
 import { importedBranchOf } from '../imports/service.js'
@@ -580,5 +583,57 @@ export async function askHuman(deps: RunnerDeps, rc: RunnerCtx, input: AskHumanI
       dedupeKey: `runner-ask:${discussionId}`,
     })
     return discussionId
+  })
+}
+
+/**
+ * 1.82.0 (`await_approval`): the agent cannot finish without a call nobody approved in time. The run ends `parked` on
+ * that approval (the run's latest one still unanswered, or `approvalId`); the runner keeps the worktree and session
+ * (D8, as for a question); the task waits (`parkedApprovalId`, runners skip it) until a person answers it on the task
+ * page: approve and go on, refuse and go on, or end the round (`decideToolApproval`). The people who may answer hear
+ * of it. Refused (`no_unanswered_approval`) when the run has no such approval: the agent carries on or asks a question.
+ */
+export async function awaitApproval(deps: RunnerDeps, rc: RunnerCtx, input: AwaitApprovalInput): Promise<{ approvalId: string }> {
+  const now = nowOf(deps)
+  return runWork(deps, asOwner(rc), async (ctx) => {
+    const { tx } = ctx
+    const { run, task, item } = await lockLiveRun(tx, rc, input.runId, now)
+    if (!workable(rc, item, task)) throw invalidState('task_unavailable')
+    const [row] = await tx
+      .select()
+      .from(toolApprovals)
+      .where(and(eq(toolApprovals.runId, run.id), input.approvalId ? eq(toolApprovals.id, input.approvalId) : inArray(toolApprovals.status, ['expired', 'pending'])))
+      .orderBy(desc(toolApprovals.createdAt))
+      .limit(1)
+      .for('update')
+    if (!row || (row.status !== 'expired' && row.status !== 'pending')) throw invalidState('no_unanswered_approval')
+    const [updated] = await tx
+      .update(toolApprovals)
+      .set({
+        // The agent stops waiting for it: a pending one is expired now (a person's answer is then a late one).
+        ...(row.status === 'pending' ? { status: 'expired', decidedBy: 'timeout', decidedAt: now } : {}),
+        awaitedAt: now,
+        awaitWhy: input.why?.trim() ? redactCommand(input.why.trim()).slice(0, 500) : null,
+      })
+      .where(eq(toolApprovals.id, row.id))
+      .returning()
+    if (row.status === 'pending') await recordDecided(ctx, updated!, 'system')
+    // D8: the runner keeps the worktree and the session; the answer goes back to it first.
+    const home = keepsSessions(rc.runner) && (await capabilityOf(tx, item, task)) === 'code-change'
+    if (home) {
+      const [ws] = await tx
+        .select({ runnerId: workSessions.runnerId, sessionId: workSessions.sessionId })
+        .from(workSessions)
+        .where(and(eq(workSessions.workItemId, task.workItemId), eq(workSessions.templateTaskKey, task.templateTaskKey)))
+      const id = ws && ws.runnerId === rc.runner.id ? ws.sessionId : run.id
+      await recordSession(tx, rc, task, (await runCode(tx, item)).branch, { id, kept: true })
+    }
+    await tx
+      .update(tasks)
+      .set({ parkedApprovalId: row.id, state: 'open', updatedAt: sql`now()`, ...(home ? { homeRunnerId: rc.runner.id, homeUntil: null } : {}) })
+      .where(eq(tasks.id, task.id))
+    await endRun(ctx, run.id, { state: 'parked', event: 'run.parked', reason: 'awaiting_approval', payload: { approvalId: row.id }, reopen: false })
+    await askPeople(ctx, updated!, rc.owner.id, true)
+    return { approvalId: row.id }
   })
 }

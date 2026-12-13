@@ -117,7 +117,10 @@ describe('unwrapCommand', () => {
   it('normalizes a command line for binding and display', () => {
     expect(normalizedCommand('rtk git status --short | rtk proxy head -5', pinned)).toBe('git status --short | head -5')
     expect(normalizedCommand(`rtk find src -name 'Insurance*'`, pinned)).toBe(`find src -name 'Insurance*'`)
-    expect(normalizedCommand(`'${RTK}' git log -1 2>&1`, pinned)).toBe(`git log -1 2>&'&1'`)
+    // 1.82.0: `2>&1` reads back as written (it showed as `2>&'&1'` before); the old form stays for older allowances.
+    expect(normalizedCommand(`'${RTK}' git log -1 2>&1`, pinned)).toBe(`git log -1 2>&1`)
+    expect(normalizedCommand(`'${RTK}' git log -1 2>&1`, pinned, true)).toBe(`git log -1 2>&'&1'`)
+    expect(normalizedCommand(`./mvnw -B test 2>&1 >/dev/null | tail -60`, pinned)).toBe(`./mvnw -B test 2>&1 >/dev/null | tail -60`)
   })
 })
 

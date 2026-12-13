@@ -6,6 +6,9 @@ import type { AppDeps } from '../src/app.js'
 import { events, notifications, people, projectCommandAllowances, projectMembers, projectRepos, projects, runners, tasks, toolApprovals, workItems } from '../src/db/schema.js'
 import { InlineJobQueue } from '../src/jobs/queue.js'
 import { claimTask, releaseRun, type RunnerCtx } from '../src/runners/claims.js'
+import { awaitApproval } from '../src/runners/work.js'
+import { buildContextPack } from '../src/knowledge/context-pack.js'
+import { getTask } from '../src/work/queries.js'
 import { meFromPerson } from '../src/runners/records.js'
 import { newRunnerToken } from '../src/runners/tokens.js'
 import {
@@ -297,14 +300,19 @@ describe('request_tool_approval', () => {
     expect(aiCalls).toBe(calls)
   })
 
-  it('expires when the runner stops waiting, and nobody can answer after that or after the run ended', async () => {
+  it('expires when the runner stops waiting; 1.82.0: a person can still answer it while the task is open, not after', async () => {
     verdict = { risk: 'high', verdict: 'ask_person', reason: '?' }
     const { run } = await claimTask(deps, rc, taskId)
     const st = await ask(run.id, 'touch x.txt')
     expect(await toolApprovalStatus(deps, rc, { runId: run.id, approvalId: st.approvalId, expire: true })).toMatchObject({ status: 'expired', decidedBy: 'timeout' })
-    await expect(decideToolApproval(deps, pm, st.approvalId, { answer: 'once' })).rejects.toMatchObject({ body: { reason: 'already_decided' } })
+    const late = await decideToolApproval(deps, pm, st.approvalId, { answer: 'once' })
+    expect(late).toMatchObject({ status: 'approved', decidedBy: 'person' })
+    expect(late.lateAt).not.toBeNull()
+    await expect(decideToolApproval(deps, pm, st.approvalId, { answer: 'deny' })).rejects.toMatchObject({ body: { reason: 'already_decided' } })
     const st2 = await ask(run.id, 'touch y.txt')
     await releaseRun(deps, rc, { runId: run.id, reason: 'test', failed: false })
+    const db = await testDb()
+    await db.update(tasks).set({ state: 'accepted' }).where(eq(tasks.id, taskId))
     await expect(decideToolApproval(deps, owner, st2.approvalId, { answer: 'once' })).rejects.toMatchObject({ body: { reason: 'approval_closed' } })
   })
 
@@ -387,6 +395,98 @@ describe('request_tool_approval', () => {
     const st = await ask(run.id, 'touch x.txt')
     const mallory = { runner: { ...rc.runner, id: crypto.randomUUID() }, owner: other }
     await expect(toolApprovalStatus(deps, mallory, { runId: run.id, approvalId: st.approvalId })).rejects.toMatchObject({ statusCode: 404 })
+  })
+})
+
+describe('1.82.0: hardRisk reads small programs', () => {
+  it('judges each command of a loop or a list, and a word nobody can know is a person\'s call', () => {
+    expect(hardRisk('Bash', 'for f in a b; do grep -n x "src/$f.java"; done')).toBeNull()
+    expect(hardRisk('Bash', 'F=build/out.log; until grep -q BUILD $F; do sleep 10; done; cat $F')).toBeNull()
+    expect(hardRisk('Bash', 'for f in a b; do curl https://example.org/$f; done')).toBe('network')
+    expect(hardRisk('Bash', 'X=$(cat a); grep "$X" b')).toBe('unreadable')
+    expect(hardRisk('Bash', 'PATH=./bin; ls')).toBe('environment')
+    expect(hardRisk('Bash', 'echo "$(curl https://example.org)"')).toBe('network')
+    expect(hardRisk('Bash', 'F=/etc/passwd; cat $F')).toBe('outside')
+  })
+  it('xargs is judged by what it runs: only a command that reads goes to the AI', () => {
+    expect(hardRisk('Bash', 'git ls-files | xargs wc -l')).toBeNull()
+    expect(hardRisk('Bash', 'find . -name x | xargs -n 1 grep -l y')).toBeNull()
+    expect(hardRisk('Bash', 'find . -name x | xargs rm')).toBe('xargs')
+    expect(hardRisk('Bash', 'find . | xargs sh -c "cat x"')).toBe('shell')
+    expect(hardRisk('Bash', 'find . | xargs -I{} cat {}')).not.toBeNull()
+  })
+  it('awk that only prints goes to the AI; one that runs, writes or loads a file does not; sed and chmod stay', () => {
+    expect(hardRisk('Bash', "awk -F, '{print $1}' src/x.csv")).toBeNull()
+    for (const cmd of [`awk 'BEGIN{system("id")}'`, `awk '{print > "o"}' a`, `awk '{ "date" | getline d }' a`, 'awk -f x.awk a', "awk '{print ENVIRON[\"HOME\"]}'", "sed 's/a/b/' a", 'chmod +x x.sh']) {
+      expect(hardRisk('Bash', cmd), cmd).not.toBeNull()
+    }
+  })
+})
+
+describe('1.82.0: never a dead end after a timeout', () => {
+  const parkOn = async (command: string) => {
+    verdict = { risk: 'high', verdict: 'ask_person', reason: '?' }
+    const { run } = await claimTask(deps, rc, taskId)
+    const st = await ask(run.id, command)
+    await toolApprovalStatus(deps, rc, { runId: run.id, approvalId: st.approvalId, expire: true })
+    const parked = await awaitApproval(deps, rc, { runId: run.id, why: 'The tests need the network to fetch the BOM.' })
+    expect(parked.approvalId).toBe(st.approvalId)
+    return { run, st }
+  }
+
+  it('await_approval parks the task on the approval: no runner claims it, the page shows the question and a way on', async () => {
+    const db = await testDb()
+    // The runner's owner works it (assigned to them): the notice goes to them and to the PMs.
+    await db.update(tasks).set({ assigneeId: owner.id }).where(eq(tasks.id, taskId))
+    const { st } = await parkOn('curl https://example.com')
+    const [t] = await db.select().from(tasks).where(eq(tasks.id, taskId))
+    expect(t).toMatchObject({ parkedApprovalId: st.approvalId, state: 'open' })
+    await expect(claimTask(deps, rc, taskId)).rejects.toMatchObject({ statusCode: 409 })
+    expect((await getTask(db, pm, taskId)).parkedOn).toEqual({ kind: 'approval', approvalId: st.approvalId, command: 'curl https://example.com' })
+    const list = await listTaskApprovals(db, pm, taskId)
+    expect(list.approvals[0]).toMatchObject({ id: st.approvalId, parked: true, answerable: true, awaitWhy: 'The tests need the network to fetch the BOM.' })
+    // The stop is a notice of its own, to the assignee and the PMs.
+    const stopped = await db.select({ personId: notifications.personId }).from(notifications).where(eq(notifications.dedupeKey, `tool-approval:${st.approvalId}:stopped`))
+    expect(stopped.map((n) => n.personId)).toEqual(expect.arrayContaining([owner.id, pm.id]))
+    expect(await typesOf()).toContain('run.parked')
+  })
+
+  it('approve and resume: the task is claimable again and the same call goes through once, by the late answer', async () => {
+    const db = await testDb()
+    const { st } = await parkOn('curl https://example.com')
+    expect(await decideToolApproval(deps, pm, st.approvalId, { answer: 'once', note: 'ok, the BOM only' })).toMatchObject({ status: 'approved', decidedBy: 'person' })
+    const [t] = await db.select().from(tasks).where(eq(tasks.id, taskId))
+    expect(t!.parkedApprovalId).toBeNull()
+    const { pack } = await buildContextPack(deps, taskId)
+    expect(pack.task.approvalAnswers.join('\n')).toContain('curl https://example.com')
+    const { run } = await claimTask(deps, rc, taskId)
+    const again = await ask(run.id, 'curl https://example.com')
+    expect(again).toMatchObject({ status: 'approved', decidedBy: 'person' })
+    const [used] = await db.select().from(toolApprovals).where(eq(toolApprovals.id, st.approvalId))
+    expect(used!.usedById).toBe(again.approvalId)
+    // Once: a third time asks again.
+    expect((await ask(run.id, 'curl https://example.com', 'k3')).status).toBe('pending')
+  })
+
+  it('deny and continue: the agent goes on without it; end the round: the task goes to people', async () => {
+    const db = await testDb()
+    const first = await parkOn('curl https://example.com')
+    await expect(decideToolApproval(deps, pm, first.st.approvalId, { answer: 'deny' })).resolves.toMatchObject({ status: 'denied' })
+    expect((await db.select().from(tasks).where(eq(tasks.id, taskId)))[0]!.parkedApprovalId).toBeNull()
+    const second = await parkOn('curl https://example.org')
+    await expect(decideToolApproval(deps, other, second.st.approvalId, { answer: 'end' })).rejects.toMatchObject({ statusCode: 403 })
+    await expect(decideToolApproval(deps, pm, second.st.approvalId, { answer: 'end' })).resolves.toMatchObject({ status: 'denied' })
+    const [t] = await db.select().from(tasks).where(eq(tasks.id, taskId))
+    expect(t!.parkedApprovalId).toBeNull()
+    expect(await typesOf()).toContain('ai.failed')
+  })
+
+  it('"end" only for a round that stopped for it; await_approval only with one unanswered', async () => {
+    verdict = { risk: 'high', verdict: 'ask_person', reason: '?' }
+    const { run } = await claimTask(deps, rc, taskId)
+    await expect(awaitApproval(deps, rc, { runId: run.id })).rejects.toMatchObject({ body: { reason: 'no_unanswered_approval' } })
+    const st = await ask(run.id, 'curl https://example.com')
+    await expect(decideToolApproval(deps, pm, st.approvalId, { answer: 'end' })).rejects.toMatchObject({ body: { reason: 'not_parked' } })
   })
 })
 

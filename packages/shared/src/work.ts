@@ -658,6 +658,17 @@ export const Task = z.object({
   /** Alongside `run` (staff only): the task waits on a runner's question (an undecided parked discussion). */
   parked: z.boolean().optional(),
   /**
+   * 1.82.0 (task detail, staff only): what the parked task waits on, so the page shows it with a way to answer: the
+   * runner's question (a discussion), or a command approval the agent stopped the round for. Null when not parked.
+   */
+  parkedOn: z
+    .discriminatedUnion('kind', [
+      z.object({ kind: z.literal('question'), discussionId: z.string().uuid(), question: z.string() }),
+      z.object({ kind: z.literal('approval'), approvalId: z.string().uuid(), command: z.string() }),
+    ])
+    .nullable()
+    .optional(),
+  /**
    * Alongside `run` (staff only, 1.47.2): why the task waits for a runner, as the runner queue decides it (the
    * task's own reason first, else one per online runner). Absent when it does not wait or no runner is involved.
    */

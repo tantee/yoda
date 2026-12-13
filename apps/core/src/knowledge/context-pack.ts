@@ -1,9 +1,9 @@
 import { ContextPack, type DevProfile, type Me, type PackEntry } from '@yoda/shared'
 import { phaseInputs } from '../work/phases.js'
-import { and, desc, eq, getTableColumns, inArray, isNull, or, sql, type SQL } from 'drizzle-orm'
+import { and, desc, eq, getTableColumns, inArray, isNotNull, isNull, or, sql, type SQL } from 'drizzle-orm'
 import { AiRefused, type AiGateway } from '../ai/gateway.js'
 import type { Db } from '../db/client.js'
-import { attachments, knowledgeEntries, projects, tasks, workflowTemplates, workItems } from '../db/schema.js'
+import { attachments, knowledgeEntries, projects, tasks, toolApprovals, workflowTemplates, workItems } from '../db/schema.js'
 import { tasksWithContext } from '../work/queries.js'
 import { searchKnowledge } from './search.js'
 import { notGitLabDraft } from './service.js'
@@ -149,7 +149,7 @@ export async function buildContextPack(
   const related = hits.filter((h) => !included.has(h.id)).map(toPackEntry)
 
   const pack = ContextPack.parse({
-    task: { id: t.id, title: t.title, instructions: t.instructions, feedback: t.feedback, stepKey: t.stepKey, attempt: t.attempt },
+    task: { id: t.id, title: t.title, instructions: t.instructions, feedback: t.feedback, stepKey: t.stepKey, attempt: t.attempt, approvalAnswers: await lateApprovalAnswers(db, t.id) },
     workItem: { id: item.id, title, description: item.description, priority: item.priority },
     project: { id: project.id, name: project.name, description: project.description, context: projectContext },
     inputs,
@@ -359,6 +359,26 @@ export function renderCode(code: RunCode): string {
   return lines.join('\n') + '\n'
 }
 
+/**
+ * 1.82.0: what a person answered after the agent stopped waiting for its approvals (late answers of the last two days;
+ * an approval already used by a later call is left out). The resumed round reads them first.
+ */
+async function lateApprovalAnswers(db: Db, taskId: string): Promise<string[]> {
+  const rows = await db
+    .select({ normalized: toolApprovals.normalized, status: toolApprovals.status, note: toolApprovals.note, usedById: toolApprovals.usedById })
+    .from(toolApprovals)
+    .where(and(eq(toolApprovals.taskId, taskId), isNotNull(toolApprovals.lateAt)))
+    .orderBy(desc(toolApprovals.lateAt))
+    .limit(10)
+  return rows
+    .filter((r) => !(r.status === 'approved' && r.usedById))
+    .map((r) =>
+      r.status === 'approved'
+        ? `Approved by a person: \`${r.normalized.slice(0, 300)}\`. Run it again exactly as before: it runs now.${r.note ? ` Their note: ${r.note.slice(0, 300)}` : ''}`
+        : `Refused by a person: \`${r.normalized.slice(0, 300)}\`. Carry on without it, another way.${r.note ? ` Their note: ${r.note.slice(0, 300)}` : ''}`,
+    )
+}
+
 /** What a key output input is, after its heading: the test cases are the acceptance checklist (runner D1). */
 const INPUT_LABEL: Record<string, string> = {
   requirements: ' (requirements)',
@@ -384,6 +404,8 @@ export function renderContextPack(pack: ContextPack, code?: RunCode): string {
     '',
   ]
   if (task.feedback) lines.push('## Changes requested', '', fence(task.feedback), '')
+  // 1.82.0: what a person answered to the commands that waited for approval after the agent stopped waiting.
+  if (task.approvalAnswers?.length) lines.push('## Answers to your command approvals', '', fence(task.approvalAnswers.join('\n')), '')
   lines.push('# Work item', '', `**${oneLine(workItem.title)}** (priority: ${workItem.priority})`, '', workItem.description ? fence(workItem.description) : '', '')
   lines.push('# Project', '', `**${oneLine(project.name)}**`, '', project.description, '')
   if (project.context) lines.push('## What Yoda knows about this project (look here before asking)', '', project.context, '')

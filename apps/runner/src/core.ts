@@ -38,6 +38,7 @@ import {
   ToolApprovalState,
   type RequestToolApprovalInput,
   type ToolApprovalStatusInput,
+  type AwaitApprovalInput,
   type ReportToolDecisionsInput,
 } from '@yoda/shared'
 import { z } from 'zod'
@@ -153,6 +154,7 @@ const Outputs = {
   check_push: z.object({ ok: z.literal(true) }),
   request_tool_approval: ToolApprovalState,
   tool_approval_status: ToolApprovalState,
+  await_approval: z.object({ approvalId: z.string() }),
   report_tool_decisions: z.object({ recorded: z.number().int() }),
   submit_result: z.object({ outcome: z.enum(['accepted', 'needs_person', 'already_done', 'task_unavailable', 'repos_pending']) }),
   ask_human: z.object({ discussionId: z.string() }),
@@ -262,6 +264,8 @@ export class CoreClient {
   /** 1.80.0: the supervisor asks core to decide an agent's call (core 1.80+; an older core refuses the unknown tool). */
   requestToolApproval = (input: RequestToolApprovalInput) => this.call('request_tool_approval', input)
   toolApprovalStatus = (input: ToolApprovalStatusInput) => this.call('tool_approval_status', input)
+  /** 1.82.0: park the run on an approval nobody answered in time (core 1.82+). */
+  awaitApproval = (input: AwaitApprovalInput) => this.call('await_approval', input)
   reportToolDecisions = (input: ReportToolDecisionsInput) => this.call('report_tool_decisions', input)
   attachArtifact = (input: AttachArtifactInput) => this.call('attach_artifact', input)
   readAttachment = (input: ReadAttachmentInput) => this.call('read_attachment', input)

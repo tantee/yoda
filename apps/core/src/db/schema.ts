@@ -859,6 +859,11 @@ export const tasks = pgTable(
     /** Set while a runner's question to people is open; the task is not offered to runners meanwhile. */
     parkedDiscussionId: uuid('parked_discussion_id').references((): AnyPgColumn => discussions.id, { onDelete: 'set null' }),
     /**
+     * 1.82.0: the round stopped for a command approval nobody answered in time (`await_approval`): runners skip the task
+     * until a person answers it on the task page. No foreign key (tool_approvals is defined after tasks); cleared then.
+     */
+    parkedApprovalId: uuid('parked_approval_id'),
+    /**
      * A person chose to run this step without its files (no runner that takes files exists): the runner gets the
      * text only, and runners too old for files may take it (docs/design/runner-step-files.md §4).
      */
@@ -5258,6 +5263,13 @@ export const toolApprovals = pgTable(
     waitUntil: timestamp('wait_until', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     decidedAt: timestamp('decided_at', { withTimezone: true }),
+    /** 1.82.0: a person answered after the agent stopped waiting (the request had expired): a late answer. */
+    lateAt: timestamp('late_at', { withTimezone: true }),
+    /** 1.82.0: a late approval counts once: the later request of the same call it approved. */
+    usedById: uuid('used_by_id'),
+    /** 1.82.0: the agent stopped the round for this approval (`await_approval`), and why it cannot go on without it. */
+    awaitedAt: timestamp('awaited_at', { withTimezone: true }),
+    awaitWhy: text('await_why'),
   },
   (t) => [
     uniqueIndex('tool_approvals_request_idx').on(t.runId, t.requestKey),

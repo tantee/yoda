@@ -214,19 +214,32 @@ export function unwrapCommand(argv: readonly string[], pinned: readonly PinnedTo
   return { argv: rest, wrappers, absolute: head.startsWith('/') || head.startsWith('~') }
 }
 
-/** A command line as the supervisor shows and binds it: each segment's real command, wrappers off, one line. */
-export function normalizedCommand(line: string, pinned: readonly PinnedTokenSaver[] = []): string {
+/**
+ * A command line as the supervisor shows and binds it: each segment's real command, wrappers off, one line.
+ * 1.82.0: a stream redirection reads as the shell writes it (`2>&1`); 1.80.0 to 1.81.0 wrote `2>&'&1'` (`legacy`,
+ * which standing approvals made then still match: core looks a call up by both).
+ */
+export function normalizedCommand(line: string, pinned: readonly PinnedTokenSaver[] = [], legacy = false): string {
   const read = readCommand(line)
   if (!read.ok) return line.replace(/\s+/g, ' ').trim().slice(0, 4000)
   const parts: string[] = []
   read.segments.forEach((seg, i) => {
     const { argv } = unwrapCommand(seg.argv, pinned)
-    // (Redirections as 1.80.0 wrote them, `2>'&1'`: a standing approval matches this text's hash.)
-    const words = [...seg.assigns, ...argv.map(quoteWord), ...seg.redirects.map((r) => `${r.op}${quoteWord(r.target)}`)]
+    const words = [...seg.assigns, ...argv.map(quoteWord), ...seg.redirects.map((r) => (legacy ? `${r.op}${quoteWord(r.target)}` : redirectText(r)))]
     parts.push(words.join(' '))
     if (read.operators[i]) parts.push(read.operators[i]!)
   })
   return parts.join(' ').trim().slice(0, 4000)
+}
+
+/** 1.82.0: commands and operators written back as a command line the reader reads the same (`readCommand`). */
+export function renderCommandLine(segments: readonly ShellSegment[], operators: readonly string[]): string {
+  const parts: string[] = []
+  segments.forEach((seg, i) => {
+    parts.push([...seg.assigns, ...seg.argv.map(quoteWord), ...seg.redirects.map(redirectText)].join(' '))
+    if (operators[i]) parts.push(operators[i]!)
+  })
+  return parts.join(' ')
 }
 
 /** A redirection as the shell reads it back: `2>&1` (an fd target), `>/dev/null`, `>'a file'`. */
@@ -292,8 +305,11 @@ export type ToolApprovalStatus = z.infer<typeof ToolApprovalStatus>
 /** Who decided: a project's standing approval (`rule`), Yoda's AI (`ai`), a person, or the runner's own policy. */
 export const ToolApprovalDecider = z.enum(['rule', 'ai', 'person', 'policy', 'timeout'])
 export type ToolApprovalDecider = z.infer<typeof ToolApprovalDecider>
-/** A person's answer: allow this call, allow this exact command in this repository from now on, or refuse it. */
-export const ToolApprovalAnswer = z.enum(['once', 'always', 'deny'])
+/**
+ * A person's answer: allow this call, allow this exact command in this repository from now on, or refuse it. 1.82.0:
+ * `end`, for a round the agent stopped for it (`await_approval`): refuse it and end the round (the task goes to people).
+ */
+export const ToolApprovalAnswer = z.enum(['once', 'always', 'deny', 'end'])
 export type ToolApprovalAnswer = z.infer<typeof ToolApprovalAnswer>
 
 /**
@@ -330,6 +346,19 @@ export const RequestToolApprovalInput = z.object({
   tokenSavers: z.array(PinnedTokenSaver).max(4).optional(),
 })
 export type RequestToolApprovalInput = z.input<typeof RequestToolApprovalInput>
+
+/**
+ * 1.82.0: `await_approval`: the agent cannot finish without a call nobody approved in time. The run ends `parked` on
+ * that approval (its latest expired or pending one, or `approvalId`), the runner keeps the session, and the task page
+ * asks a person: approve and go on, refuse and go on, or end the round. The answer resumes the round in this session.
+ */
+export const AwaitApprovalInput = z.object({
+  runId: uuid,
+  approvalId: uuid.optional(),
+  /** What the agent cannot do without it (shown on the task page). */
+  why: z.string().max(500).optional(),
+})
+export type AwaitApprovalInput = z.infer<typeof AwaitApprovalInput>
 
 /** `tool_approval_status` (runner only): the answer so far. `expire`: the runner stops waiting (its time ran out). */
 export const ToolApprovalStatusInput = z.object({ runId: uuid, approvalId: uuid, expire: z.boolean().optional() })
@@ -406,6 +435,17 @@ export const ToolApprovalView = z.object({
   waitUntil: z.string().nullable(),
   /** May a person approve it for good (not for network, secrets, publishing, containers or root: those stay one by one)? */
   alwaysAllowed: z.boolean(),
+  /**
+   * 1.82.0: may it still be answered? A pending one, or one nobody answered in time while its task is still open (a
+   * late answer: an approval counts when the agent asks for the call again, and resumes a round that stopped for it).
+   */
+  answerable: z.boolean().default(false),
+  /** 1.82.0: the agent stopped the round for it (`await_approval`): answering it resumes or ends the round. */
+  parked: z.boolean().default(false),
+  /** 1.82.0: what the agent said it cannot do without it. */
+  awaitWhy: z.string().nullable().default(null),
+  /** 1.82.0: answered after the agent stopped waiting. */
+  lateAt: z.string().nullable().default(null),
 })
 export type ToolApprovalView = z.infer<typeof ToolApprovalView>
 

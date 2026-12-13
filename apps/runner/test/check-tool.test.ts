@@ -164,6 +164,16 @@ describe('yoda-check', () => {
     expect(spawnSync(bin, ['test', '; rm -rf /'], { cwd: dir }).status).toBe(2)
     expect(spawnSync(bin, ['deploy'], { cwd: dir }).status).toBe(2)
     expect(readFileSync(log, 'utf8').trim().split('\n')).toHaveLength(2)
+    // 1.82.0: `yoda-check run <command>` runs the agent's own command where the checks run, each word as given.
+    expect(tool.run).toBe(true)
+    const own = spawnSync(bin, ['run', 'echo', 'a b', '$HOME;', 'it\'s'], { cwd: dir, encoding: 'utf8' })
+    expect(own.status).toBe(0)
+    expect(own.stdout).toContain("a b $HOME; it's")
+    expect(spawnSync(bin, ['run', 'sh', '-c', 'exit 4'], { cwd: dir }).status).toBe(4)
+    expect(spawnSync(bin, ['run'], { cwd: dir }).status).toBe(2)
+    expect(execFileSync(bin, ['list'], { cwd: dir, encoding: 'utf8' })).toContain('run <command>: your command, in the same sandbox')
+    // Its own commands are not checks: the result note still lists only these two.
+    expect(readFileSync(log, 'utf8').trim().split('\n')).toHaveLength(2)
     const note = (await agentChecksNote(log))!
     expect(note).toContain('- install: ผ่าน / pass')
     expect(note).toContain('- test: ไม่ผ่าน / fail (exit 3)')

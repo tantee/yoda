@@ -175,7 +175,7 @@ export async function runnerQueue(db: Db, me: Me, now = new Date()): Promise<Run
       projectName: projects.name,
       noAi: projects.noAi,
       definition: workflowTemplates.definition,
-      parked: sql<boolean>`(${tasks.parkedDiscussionId} is not null and not exists (select 1 from ${discussions} d where d.id = ${tasks.parkedDiscussionId} and d.state = 'decided'))`,
+      parked: sql<boolean>`((${tasks.parkedDiscussionId} is not null and not exists (select 1 from ${discussions} d where d.id = ${tasks.parkedDiscussionId} and d.state = 'decided')) or ${tasks.parkedApprovalId} is not null)`,
       gaveUp: sql<boolean>`coalesce((select e.type = 'ai.failed' from ${events} e where e.task_id = ${tasks.id} and e.type in ('ai.failed', 'ai.retried') order by e.seq desc limit 1), false)`,
     })
     .from(tasks)

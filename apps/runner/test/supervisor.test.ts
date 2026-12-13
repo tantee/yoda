@@ -2,7 +2,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { findLinksOut, judgeLocally, withLinksOut, withoutGitGlobals, startSupervisor, type PromptRequest, type SupervisorScope } from '../src/supervisor.js'
+import { agentTempDirs, findLinksOut, judgeLocally, sedPrints, withLinksOut, withoutGitGlobals, startSupervisor, type PromptRequest, type SupervisorScope } from '../src/supervisor.js'
 import { bashRuleMatches } from '@yoda/shared'
 import { CODE_GIT_RULES, codeBashDenials } from '../src/build-tools.js'
 import { DEFAULT_ALLOWED_TOOLS, DEFAULT_DISALLOWED_TOOLS } from '../src/config.js'
@@ -540,5 +540,94 @@ describe('the supervisor over its socket (1.80.0)', () => {
     } finally {
       await sup.close()
     }
+  })
+})
+
+describe('1.82.0: the bar a person sees (live T-HIS commands)', () => {
+  const tmp = tempDir()
+  let scope: SupervisorScope
+  let output: string
+  beforeAll(() => {
+    const wt = join(tmp.dir, 'run', 'his-service')
+    mkdirSync(join(wt, 'src'), { recursive: true })
+    writeFileSync(join(wt, 'mvnw'), '#!/bin/sh\n')
+    const temps = agentTempDirs(wt)
+    // Claude Code's own background task output, as it writes it: /tmp/claude-<uid>/<worktree slug>/<session>/tasks/<id>.output
+    output = join(temps[0]!, '5f0c', 'tasks', 'b1x7.output')
+    scope = { worktree: wt, roots: [wt, ...temps], writable: [wt], sandboxRun: true, linksOut: [] }
+  })
+  afterAll(() => tmp.remove())
+  const judge = (cmd: string) => judgeLocally(bash(cmd), { ...scope, tokenSavers: PINNED })
+
+  it('lets the live commands through without a person', () => {
+    for (const cmd of [
+      'node --version ; pnpm --version ; npx --version',
+      `for f in PatientInsuranceServiceTest ProductPriceServiceTest; do p=$(git ls-files "*/$f.java"); echo "== $f"; git diff main...HEAD -- "$p" | grep -E '^[+-]' | sed -E 's/^/  /'; done`,
+      `F=${output}; until grep -q "BUILD" $F; do sleep 10; done; sleep 3; cat $F`,
+      'java -version 2>&1',
+      'command -v node pnpm',
+      'X=$(git rev-parse HEAD); echo "$X"',
+      'if git diff --quiet; then echo clean; else echo dirty; fi',
+    ]) {
+      expect(judge(cmd).verdict, cmd).toBe('allow')
+    }
+  })
+
+  it('runs a project build in the sandbox: the same command, through yoda-check run, with 2>&1 kept', () => {
+    const v = judge(`./mvnw -B -ntp test 2>&1 | grep -E 'Tests run:|FAIL|ERROR|BUILD' | tail -60`)
+    expect(v.verdict).toBe('allow')
+    expect(v.updated).toBe(`yoda-check run ./mvnw -B -ntp test 2>&1 | grep -E 'Tests run:|FAIL|ERROR|BUILD' | tail -60`)
+    for (const cmd of ['./gradlew --version', 'pnpm test -- --run', 'npm run build 2>&1 | tail -20', 'timeout 600 ./mvnw -q test', 'yarn --version']) {
+      const w = judge(cmd)
+      expect(w.verdict, cmd).toBe('allow')
+      expect(w.updated, cmd).toMatch(/^yoda-check run /)
+    }
+  })
+
+  it('without the sandbox a build still goes to supervision', () => {
+    expect(judgeLocally(bash('./mvnw -B test'), { ...scope, sandboxRun: false }).verdict).toBe('escalate')
+  })
+
+  it('still sends the risky variants on, or refuses them', () => {
+    expect(judge('F=/etc/passwd; cat $F').verdict).toBe('deny')
+    for (const cmd of [
+      'for f in a b; do curl https://example.org/$f; done',
+      'p=$(cat x); cat "$p"',
+      'git diff "$(cat x)"',
+      'echo $(curl https://example.org)',
+      'PATH=./bin; git status',
+      'pnpm install',
+      './mvnw deploy',
+      'npm publish',
+      "sed -E 's/a/b/w out' src/a",
+      "sed -i 's/a/b/' src/a",
+      'bash -c "ls"',
+      'git status &',
+      'while true; do sleep 1; done &',
+      'for f in $(ls); do rm $f; done',
+      'git push origin HEAD',
+      'echo `id`',
+      // An unquoted value nobody can know could split into options.
+      'X=$(git rev-parse HEAD); git log -1 $X',
+    ]) {
+      expect(judge(cmd).verdict, cmd).not.toBe('allow')
+    }
+  })
+
+  it('a deny rule wins over the sandbox, and a denied build is not rewritten', () => {
+    const v = judgeLocally(bash('./mvnw -B test'), { ...scope, bashDenials: ['Bash(./mvnw:*)'] })
+    expect(v.verdict).toBe('deny')
+    expect(v.updated).toBeUndefined()
+  })
+
+  it('reads only the agent\'s own temp folder, not another worktree\'s', () => {
+    const other = join(agentTempDirs(join(tmp.dir, 'run', 'other'))[0]!, 's', 'tasks', 'x.output')
+    expect(judge(`cat ${other}`).verdict).not.toBe('allow')
+    expect(agentTempDirs('/w/' + 'x'.repeat(300))).toEqual([])
+  })
+
+  it('reads a sed script as print-only or not', () => {
+    for (const s of ['1,40p', 's/^/  /', 's/a/b/g', '/x/d', 'y/ab/cd/', '/a/,/b/{p}']) expect(sedPrints(s), s).toBe(true)
+    for (const s of ['s/a/b/w out', 'w out', 'r /etc/passwd', 'e id', 's/a/b/e', 'W x']) expect(sedPrints(s), s).toBe(false)
   })
 })

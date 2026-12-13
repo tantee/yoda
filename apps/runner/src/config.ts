@@ -344,9 +344,10 @@ export const RunnerConfig = z.object({
   supervise: z.boolean().default(true),
   /**
    * How long the agent waits for a person to answer one approval (minutes; never past the run's own time). 0: it never
-   * waits for a person (only a standing approval or Yoda's AI can allow a call).
+   * waits for a person (only a standing approval or Yoda's AI can allow a call). 1.82.0: 15 by default (was 30): the
+   * agent then carries on without the call, or stops for the answer (`await_approval`), and a later answer still counts.
    */
-  approvalWaitMinutes: z.number().int().min(0).max(24 * 60).default(30),
+  approvalWaitMinutes: z.number().int().min(0).max(24 * 60).default(15),
   /**
    * 1.80.0: pull the checks' image when a code run starts, so `yoda-check` works at once and a pull failure (a missing
    * credential helper: retried without credentials) is said plainly. `false`: the engine pulls it on first use.

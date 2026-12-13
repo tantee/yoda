@@ -91,6 +91,7 @@ const REASONS: Record<string, string> = {
   already_decided: 'toolApprovals.errors.already_decided',
   approval_closed: 'toolApprovals.errors.approval_closed',
   always_not_allowed: 'toolApprovals.errors.always_not_allowed',
+  not_parked: 'toolApprovals.errors.not_parked',
   // 1.79.0: the order of work across repositories.
   repo_not_planned: 'errors.repos.repo_not_planned',
   repos_waiting: 'errors.repos.repos_waiting',

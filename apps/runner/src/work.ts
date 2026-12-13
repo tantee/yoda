@@ -19,7 +19,7 @@ import { ensureImage } from './sandbox-image.js'
 import { childEnv } from './executors/types.js'
 import { issueRefOf, leftoverCommitMessage, type LeftoverChange } from './commit-message.js'
 import { checksSummary, planChecks, retryPrompt, runChecks, type Check, type ChecksPlan } from './verify.js'
-import { SUPERVISOR_SERVER, startSupervisor, type Escalate, type Supervisor } from './supervisor.js'
+import { SUPERVISOR_SERVER, agentTempDirs, startSupervisor, type Escalate, type Supervisor } from './supervisor.js'
 import { readSavings, saverForRun, tokenSaverFor, type TokenSaver } from './token-saver.js'
 import { APPROVAL_POLL_MS, approvalBinding, denialMessage, describeDecision } from './approvals.js'
 import type { McpServerEntry } from './config.js'
@@ -464,6 +464,8 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
   let sandboxNote: string | null = null
   let agentUntil = 0
   let decisionsReported = false
+  /** 1.82.0: approvals of this run nobody answered in time (the agent may then stop for one: `await_approval`). */
+  let expiredApprovals = 0
   /** Core 1.47+: the run works on a branch imported into the work item (not a `yoda/…` one). */
   let isImported = false
   /** Gives the run back. Every failure is logged here with its reason (the same text core records). */
@@ -566,6 +568,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
       st = await retry(() => core.toolApprovalStatus({ runId, approvalId: id }))
     }
     if (st.binding !== binding) return { behavior: 'deny', message: 'Not run: the approval core returned is for another call.' }
+    if (st.status === 'expired') expiredApprovals++
     log(`run ${runId}: ${describeDecision(st)} for ${local.normalized.slice(0, 120)}`)
     return st.status === 'approved' ? { behavior: 'allow', updatedInput: req.input } : { behavior: 'deny', message: denialMessage(st) }
   }
@@ -1087,7 +1090,15 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
           log(`run ${runId}: the agent's git and reads go through ${saver.name} ${saver.version} (${saver.path})`)
         }
         supervisor = await startSupervisor(
-          { worktree: dir, roots: [dir, ...extraDirs.map((d) => d.path)], writable: [dir, ...extraDirs.filter((d) => d.writable).map((d) => d.path)], bashDenials: codeBashDenials(cfg.disallowedTools), ...(saver ? { tokenSavers: [{ name: saver.name, path: saver.path }] } : {}) },
+          {
+            worktree: dir,
+            // 1.82.0: and Claude Code's folder of the run's background tasks (read only: the agent polls its build's output).
+            roots: [dir, ...extraDirs.map((d) => d.path), ...agentTempDirs(dir)],
+            writable: [dir, ...extraDirs.filter((d) => d.writable).map((d) => d.path)],
+            bashDenials: codeBashDenials(cfg.disallowedTools),
+            ...(saver ? { tokenSavers: [{ name: saver.name, path: saver.path }] } : {}),
+            ...(checkTool?.run ? { sandboxRun: true } : {}),
+          },
           escalateToCore(repo.repoId),
           log,
           saver ? { name: saver.name, path: saver.path } : null,
@@ -1107,7 +1118,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
       },
       dev && evidenceDir ? { profile: dev.profile, source: dev.source, evidencePrefix: `${relative(dir, evidenceDir)}/`, verified: checksPlan.mode !== 'off' && !!dev.profile?.test } : undefined,
       code && (upstream.length || upstreamMissing.length || (codegen && pack.code.repos.length > 1)) ? { upstream, missing: upstreamMissing, codegen } : undefined,
-      code && repo ? { issueRef: issueRefOf(repo), checks: checkTool ? { names: checkTool.names, where: checkTool.where } : null, supervised: !!supervisor } : undefined,
+      code && repo ? { issueRef: issueRefOf(repo), checks: checkTool ? { names: checkTool.names, where: checkTool.where, run: checkTool.run } : null, supervised: !!supervisor } : undefined,
     )
 
     // Again just before the agent: the setup above (the remote's default branch, the checks) takes time a stop can arrive in.
@@ -1151,6 +1162,16 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
     takeDigest()
     if (ended.signal.aborted || result.needsHuman) {
       if (!ended.signal.aborted) await reportDecisions()
+      // 1.82.0: the agent stopped for an approval nobody answered in time but did not park the run itself: park it on
+      // that approval, so the task page asks a person (never "waiting" without a question). Already parked: nothing.
+      if (!ended.signal.aborted && expiredApprovals) {
+        await retry(() => core.awaitApproval({ runId, why: result.summary.slice(0, 500) })).then(
+          (a) => log(`run ${runId}: parked on the approval ${a.approvalId} nobody answered in time`),
+          (err: unknown) => {
+            if (!runNotActive(err)) log(`run ${runId}: could not park the run on its approval: ${shortError(err)}`)
+          },
+        )
+      }
       log(`run ${runId}: waiting for a person`)
       // D8: the answer comes back to this runner, which continues the same session in the same worktree.
       if (result.needsHuman && packSession && workspace && cfg.keepWorktreesGb > 0) keepForFollowUp = true

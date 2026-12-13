@@ -1,4 +1,4 @@
-# Runner coding rounds that work: isolated agents, supervised approvals, per-stack checks (1.80.0)
+# Runner coding rounds that work: isolated agents, supervised approvals, per-stack checks (1.80.0; 1.82.0 part H)
 
 
 ## What went wrong
@@ -147,10 +147,10 @@ The server forwards each request over a 0700 unix socket to the runner process, 
       people who can revoke it, for the request's repository, not for hard risks; a runner's owner or the item's
       lead approves once) and
       **ไม่อนุมัติ** (*Refuse*), with an optional note. A PM or admin can take a standing approval back there.
-   5. **Nobody in time** (`timeout`): the runner polls every 5 s. It stops at `approvalWaitMinutes` (default 30),
-      or a minute before the agent's own time runs out, whichever comes first. It then marks the request expired;
-      a later answer is refused. The agent is told it was not run, carries on without it, and says so in its
-      summary.
+   5. **Nobody in time** (`timeout`): the runner polls every 5 s. It stops at `approvalWaitMinutes` (default 15
+      since 1.82.0, 30 before), or a minute before the agent's own time runs out, whichever comes first. It then
+      marks the request expired. The agent is told it was not run and carries on another way. Since 1.82.0 a person
+      can still answer it, and an agent that cannot go on stops the round for it (part H).
 
 **Bound to the exact call.** Each request carries the run, the tool, where it runs and the exact command. Core stores
 `binding = sha256(run, tool, cwd, command)`. The runner checks that the answer's binding matches the call it asked
@@ -177,7 +177,7 @@ Data: `tool_approvals` (one row per agent tool call, unique `(run_id, request_ke
 (revoked rows are kept). Migration `0094_tool_approvals`.
 
 Runner config: `supervise` (default `true`; `false` keeps the old static lists only) and `approvalWaitMinutes`
-(default 30, 0–1440). Claude Code waits for the prompt tool for up to `MCP_TOOL_TIMEOUT`, which the runner sets to
+(default 15 since 1.82.0, 0–1440). Claude Code waits for the prompt tool for up to `MCP_TOOL_TIMEOUT`, which the runner sets to
 the run's time limit.
 
 ## D. Checks: an image per stack, pinned, with the real reason on failure
@@ -347,6 +347,76 @@ claim failed the same way, and the task page showed only "คืนงานแ�
 
 Agent-task runs (`agentRelease`) do not keep a cause yet. Their release is unchanged.
 
+## H. The bar a person sees, and no dead end after a timeout (1.82.0)
+
+Live T-HIS rounds on 1.81 sent a person harmless commands: `node --version ; pnpm --version ; npx --version`, a `for`
+loop of `git ls-files`, `git diff`, `grep` and `sed`, an `until grep -q BUILD $F; do sleep 10; done` over Claude
+Code's own background output, and `./mvnw -B -ntp test 2>&1 | grep … | tail -60`. Nobody answered in time. The
+agent then asked about it with `ask_human`, the round parked on a discussion, and the task page showed "รอคำตอบ"
+with no question and no button.
+
+**A person sees only real risks.** The network, writes outside the worktree, credentials, destructive git and
+pushing. Everything else is the runner's policy or Yoda's AI:
+
+- **Small programs are read** (`packages/shared/src/shell-script.ts`, `readScript`). Lists, pipes, `for`, `while`,
+  `until` and `if`, variables, `${VAR}` and `$(…)` are flattened into the commands they run, and each is judged.
+  A `for` over known words is unrolled (at most 100). A variable is known only when set alone, first in its list
+  and outside a loop body or `if`. `$(…)` and a variable it cannot know become a marker. A marked word as a path,
+  a command name, a redirect target or a git option sends the call on. Quoted, after `git … --` for a reading git
+  command, or as `echo` text, it is allowed. Unquoted, it could split into options, so it goes on too. Setting
+  a variable that changes how the shell runs things (`PATH`, `IFS`, `BASH_ENV`, `LD_PRELOAD`, `GIT_*`, …), a
+  command in the background, backticks, arithmetic, `${…}` operators, globs, subshells, heredocs, process
+  substitution and `~` are refused by the reader, so they go on to core.
+- **Version and info probes**: `node`, `npm`, `npx`, `pnpm`, `java`, `python`, `docker` and others with only
+  `--version`, `-v`, `-version` or `version`; `command -v`, `type`, `uname`, `arch`, `nproc`, `sw_vers`; `sleep`,
+  `true`, `false`, `pwd`, `echo` and `printf`.
+- **The agent's own temp folder.** Claude Code writes background task output to
+  `/tmp/claude-<uid>/<worktree with every other character as ->/<session>/tasks/<id>.output`
+  (`CLAUDE_CODE_TMPDIR`, `/tmp` and the system temp folder). That folder of this worktree is one of the run's
+  read roots (`agentTempDirs`). Another worktree's is not. A worktree name over 200 characters gets no folder.
+- **Builds and tests run in the sandbox.** `./mvnw`, `./gradlew`, `mvn`, `gradle`, `npm`/`pnpm`/`yarn`/`bun` test,
+  build, lint, run and codegen, a program by its path inside the run's folders, `timeout N <build>` and
+  `sh <file>`: when the run has a sandbox, the supervisor allows the call with Claude Code's `updatedInput`, so
+  the command becomes `yoda-check run <the same command>`. `yoda-check run` (a `run` step baked into the tool)
+  runs the agent's own words, quoted one by one, where the checks run: the worktree mounted, the run's home, no
+  network. Installs, publishing and deploys are never sent there; they keep going to a person. A deny rule wins:
+  a denied build is not rewritten. Without a sandbox, builds go to supervision as before.
+- **sed that only prints** (`sedPrints`): `p`, `d`, `s` with flags `gpiImM` and digits, `y`, addresses, blocks and
+  the other print commands. `w`, `r`, `e`, `W`, `R` and `-i` go on.
+- **Core reads the same way.** `hardRisk` reads programs too, and judges each command. A marked word is
+  `unreadable` and goes to a person; a control variable is `environment`. `xargs` is judged by the command it runs,
+  and only a reading command (`grep`, `cat`, `wc`, …) goes to the AI. An `awk` whose program is inline and has no
+  `system`, `getline`, `>`, `|`, `ENVIRON` or `-f` goes to the AI. `sed` and `chmod` stay hard risks. The AI's
+  brief approves reading and worktree file work, and refuses a build on the host with "run it in the sandbox:
+  yoda-check run <the same command>".
+- **The binding stays.** It is `sha256(run, tool, cwd, command)` of what the agent asked. A standing approval
+  matches the new normalised text or the 1.80/1.81 text (`2>&'&1'`; `2>&1` now reads as written).
+
+**No dead end after a timeout.**
+
+1. **A clear answer.** An expired call tells the agent: not run, carry on another way (builds: `yoda-check`), do not
+   ask about it with `ask_human`. Only if it truly cannot finish, it calls `await_approval` and stops.
+2. **A late answer still counts.** An expired request stays answerable while the task is open
+   (`answerable`). A person's late approval (`late_at`) is used once: the next request in the task for the same
+   tool, folder and command is approved by it (`decidedBy: person`, `used_by_id` set). Late answers not yet used go
+   into the next round's context pack ("Answers to your command approvals").
+3. **`await_approval`** (MCP, runner tool): marks the run's newest unanswered request awaited (`awaited_at`,
+   `await_why`), keeps the session as `ask_human` does (D8), parks the task on it (`tasks.parked_approval_id`), ends
+   the run as `parked` (`awaiting_approval`) and sends a second notice. No runner claims a task parked on an
+   approval. If the agent ends its round with `ASKED_HUMAN` after a request expired without calling it, the runner
+   calls it.
+4. **The task page always shows the way on.** A parked approval is first in the panel, with what the agent said and
+   **อนุมัติและทำต่อ** (*Approve and go on*), **อนุมัติถาวรและทำต่อ**, **ไม่อนุมัติ ให้ทำต่อแบบอื่น** (*Refuse, go on
+   another way*) and **จบรอบนี้** (*End the round*). Approve or refuse unparks the task and sends it back to its
+   home runner, which resumes the session. End refuses and hands the task to people (`approval_round_ended`). A
+   round parked on a question shows the question and **ตอบคำถาม**, which opens the discussion. An expired request
+   has **ตอบตอนนี้** (*Answer now*).
+5. **Notices.** The ask and the stop go to the PMs, the item's lead, the runner's owner and the one waiting for the
+   round (the task's assignee, or the item's owner), with the time the agent waits until.
+
+Data: migration `0096_approval_late_answers` (`tool_approvals.late_at`, `used_by_id`, `awaited_at`, `await_why`;
+`tasks.parked_approval_id`).
+
 ## Test plan
 
 Unit and integration tests: `packages/shared/test/tool-approvals.test.ts`, `apps/runner/test/supervisor.test.ts`,
@@ -366,3 +436,9 @@ in `supervisor.test.ts`, the real rtk through the git guard (`git-guard.test.ts`
 real Claude Code rewriting `git status` through the hook, `YODA_E2E_CLAUDE=1`), and for give-backs
 `packages/shared/test/give-back.test.ts`, `apps/core/test/runners-claims.test.ts` (backoff, claim gate, one timeline
 entry, notices, clearing), `apps/runner/test/work.test.ts` / `loop.test.ts` and the portal's run chip.
+
+1.82.0 adds `packages/shared/test/shell-script.test.ts` (the reader), the live commands and their risky variants in
+`supervisor.test.ts` (the sandbox rewrite with `2>&1` kept, a deny rule winning, the agent's temp folder, sed),
+`yoda-check run` in `check-tool.test.ts`, the timeout message (`approvals.test.ts`), and in
+`apps/core/test/tool-approvals.test.ts` programs, `xargs` and `awk` in `hardRisk`, the late answer used once,
+`await_approval` (park, claim refused, the page's `parkedOn`, the notice), approve, refuse and end.

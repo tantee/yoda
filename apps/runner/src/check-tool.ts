@@ -141,8 +141,14 @@ export function imageFor(cfg: Pick<SandboxConfig, 'verifyImage'>, toolchain: Too
 
 /** One step of a check: a program and its arguments (a container run names its container with `--name`). */
 type Step = { argv: string[] }
-/** One baked check: what the agent sees, the steps the tool runs, and the variables it needs from the runner. */
-export type Baked = { name: CheckName; command: string; fetch: boolean; steps: Step[]; env: Record<string, string>; image: string | null }
+/**
+ * One baked check: what the agent sees, the steps the tool runs, and the variables it needs from the runner. 1.82.0:
+ * `run` is the sandbox itself (`yoda-check run <command>`): its one step holds RUN_SLOT where the agent's command goes.
+ */
+export type Baked = { name: CheckName | 'run'; command: string; fetch: boolean; steps: Step[]; env: Record<string, string>; image: string | null }
+
+/** Where `yoda-check run` puts the agent's command (quoted word by word) in the sandbox's `sh -c`. */
+export const RUN_SLOT = '__YODA_CHECK_RUN__'
 
 /** Variables the container engine's client needs (none secret), passed to the tool as they are on the runner. */
 const ENGINE_ENV = ['DOCKER_HOST', 'DOCKER_CONTEXT', 'DOCKER_CONFIG', 'DOCKER_CERT_PATH', 'DOCKER_TLS_VERIFY', 'CONTAINER_HOST', 'CONTAINER_CONNECTION', 'XDG_RUNTIME_DIR', 'PATH', 'HOME']
@@ -217,15 +223,19 @@ export function bakeChecks(o: {
       for (const k of ENGINE_ENV) if (env[k] !== undefined) keep[k] = env[k]!
       for (const [k, v] of Object.entries(o.engineEnv ?? {})) keep[k] = v
       out.push({ name, command, fetch: !!f, steps: [...fetchSteps, run(name, o.dir, o.gitDirs, false, command)], env: keep, image: o.image })
+      // 1.82.0: the same container for any command of the agent's (`yoda-check run`): no network, only the worktree.
+      if (!out.some((b) => b.name === 'run')) out.push({ name: 'run', command: RUN_SLOT, fetch: false, steps: [run('run', o.dir, o.gitDirs, false, RUN_SLOT)], env: keep, image: o.image })
     } else {
       // Security review L2: the runner's own variables only, not the `verifyEnv` pass-throughs (they may be tokens),
       // and nothing of them written into the tool. On this machine the owner's own home stays (their build settings).
       const keep: Record<string, string> = {}
       for (const [k, v] of Object.entries(checkEnv(env, []))) if (v !== undefined) keep[k] = v
       out.push({ name, command, fetch: false, steps: [{ argv: ['sh', '-c', command] }], env: keep, image: null })
+      if (!out.some((b) => b.name === 'run')) out.push({ name: 'run', command: RUN_SLOT, fetch: false, steps: [{ argv: ['sh', '-c', RUN_SLOT] }], env: keep, image: null })
     }
   }
-  return out
+  // (`run` last: `yoda-check all` and the list of checks leave it out.)
+  return [...out.filter((b) => b.name !== 'run'), ...out.filter((b) => b.name === 'run')]
 }
 
 /**
@@ -315,23 +325,52 @@ function runStep(step, env, errTail) {
   })
 }
 
+const RUN = CHECKS.find((c) => c.name === 'run')
+const NAMED = CHECKS.filter((c) => c.name !== 'run')
+const shq = (w) => (/^[A-Za-z0-9_./:=@%+,-]+$/.test(w) ? w : "'" + w.replaceAll("'", "'\\''") + "'")
+
+/** 1.82.0: yoda-check run <command…>: the agent's own command in the same sandbox as the checks. */
+async function runOwn(words) {
+  if (!RUN) {
+    process.stderr.write('yoda-check: this runner has no sandbox for your own commands.\n')
+    return 2
+  }
+  if (!words.length) {
+    process.stderr.write('yoda-check run takes a command: yoda-check run ./mvnw -B test\n')
+    return 2
+  }
+  const command = words.map(shq).join(' ')
+  const errTail = { text: '' }
+  let exit = 0
+  for (const step of RUN.steps) {
+    exit = await runStep({ argv: step.argv.map((a) => (a === RUN.command ? command : a)) }, RUN.env, errTail)
+    if (exit !== 0) break
+  }
+  if (exit === 124) process.stderr.write('yoda-check run: timed out\n')
+  const why = exit === 0 ? null : explainCheckFailure(exit, errTail.text, RUN.image ?? null)
+  if (why) process.stderr.write('yoda-check run: FAIL (exit ' + exit + '): ' + why + '\n')
+  return exit
+}
+
 async function main() {
   const arg = process.argv[2] ?? ''
+  if (arg === 'run') return runOwn(process.argv.slice(3))
   if (!arg || arg === 'list' || arg === '--help' || arg === '-h') {
-    process.stdout.write('yoda-check: runs this repository\'s checks in the runner\'s sandbox.\nUsage: yoda-check <' + CHECKS.map((c) => c.name).join('|') + '|all>\n')
-    for (const c of CHECKS) process.stdout.write('  ' + c.name + ': ' + c.command + (c.fetch ? ' (after fetching the dependencies of the default branch\'s build files)' : '') + '\n')
-    return CHECKS.length ? 0 : 1
+    process.stdout.write('yoda-check: runs this repository\'s checks in the runner\'s sandbox.\nUsage: yoda-check <' + NAMED.map((c) => c.name).join('|') + '|all>' + (RUN ? ', or yoda-check run <command> for a command of your own' : '') + '\n')
+    for (const c of NAMED) process.stdout.write('  ' + c.name + ': ' + c.command + (c.fetch ? ' (after fetching the dependencies of the default branch\'s build files)' : '') + '\n')
+    if (RUN) process.stdout.write('  run <command>: your command, in the same sandbox (only this worktree, no network)\n')
+    return NAMED.length || RUN ? 0 : 1
   }
   if (process.argv.length > 3) {
     process.stderr.write('yoda-check takes one argument: the check to run (its command is fixed by the runner).\n')
     return 2
   }
-  const wanted = arg === 'all' ? ORDER.filter((n) => CHECKS.some((c) => c.name === n)) : [arg]
+  const wanted = arg === 'all' ? ORDER.filter((n) => NAMED.some((c) => c.name === n)) : [arg]
   let code = 0
   for (const name of wanted) {
-    const c = CHECKS.find((x) => x.name === name)
+    const c = NAMED.find((x) => x.name === name)
     if (!c) {
-      process.stderr.write('yoda-check: no "' + name + '" check for this repository. Known: ' + CHECKS.map((x) => x.name).join(', ') + '\n')
+      process.stderr.write('yoda-check: no "' + name + '" check for this repository. Known: ' + NAMED.map((x) => x.name).join(', ') + (RUN ? ', run <command>' : '') + '\n')
       return 2
     }
     process.stdout.write('yoda-check ' + name + ': ' + c.command + '\n')
@@ -408,7 +447,15 @@ function finish(code) {
 }
 `
 
-export type CheckTool = { bin: string; names: CheckName[]; where: 'container' | 'host'; log: string; cleanup: () => Promise<void> }
+export type CheckTool = {
+  bin: string
+  names: CheckName[]
+  /** 1.82.0: `yoda-check run <command>` (the agent's own command in the same sandbox). */
+  run: boolean
+  where: 'container' | 'host'
+  log: string
+  cleanup: () => Promise<void>
+}
 
 /** Runs `argv` with a time limit; its output, or '' when it fails. */
 function quiet(argv: string[], env: NodeJS.ProcessEnv, timeoutMs = 30_000): Promise<string> {
@@ -461,7 +508,7 @@ export async function installCheckTool(
   baked: Baked[],
   o: { log: string; timeoutMs: number; where: 'container' | 'host'; engine?: string | null; runKey?: string },
 ): Promise<CheckTool | null> {
-  if (!baked.length) return null
+  if (!baked.some((b) => b.name !== 'run')) return null
   // The run's marker (security review M2): held by the runner for the cleanup; the tool puts it on each step's keeper.
   const mark = randomBytes(16).toString('hex')
   const bin = await mkdtemp(join(tmpdir(), 'yoda-runner-check-'))
@@ -474,7 +521,8 @@ export async function installCheckTool(
   await chmod(join(bin, 'yoda-check'), 0o500)
   return {
     bin,
-    names: baked.map((b) => b.name),
+    names: baked.flatMap((b) => (b.name === 'run' ? [] : [b.name])),
+    run: baked.some((b) => b.name === 'run'),
     where: o.where,
     log: o.log,
     cleanup: async () => {

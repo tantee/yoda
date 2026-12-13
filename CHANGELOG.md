@@ -4,6 +4,52 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.82.0 — 2026-12-14
+
+**Runner approvals: a person sees only real risks, and a round never dead-ends after a timeout.** One migration
+(`0096_approval_late_answers`: `late_at`, `used_by_id`, `awaited_at` and `await_why` on `tool_approvals`,
+`parked_approval_id` on `tasks`). Upgrade core, the portal and runners. A 1.80 or 1.81 runner keeps working: its
+requests are judged as before, a standing approval made from its text still matches, and a person can still answer
+its expired requests. Design: [runner supervised approvals](docs/design/runner-supervised-approvals.md), part H.
+
+- **Harmless commands no longer go to a person.** Live T-HIS rounds asked a person about version probes, a loop of
+  `git ls-files`/`git diff`/`grep`/`sed`, a wait on Claude Code's own background output and `./mvnw … test`. The
+  runner's policy now decides these:
+  - **Small programs are read** (`readScript` in `packages/shared`): lists, pipes, `for`/`while`/`until`/`if`,
+    variables, `${VAR}` and `$(…)`, each inner command judged. A value nobody can know (`$(…)`, a variable from
+    outside) is allowed only where it cannot become a path, an option or a command. Setting `PATH`, `IFS`,
+    `BASH_ENV`, `LD_PRELOAD`, `GIT_*` and the like, the background (`&`), backticks, globs, subshells and heredocs
+    still go on.
+  - **Version and info probes** (`node --version`, `java -version`, `command -v`, `uname`, …), `sleep`, `echo` and
+    `printf`.
+  - **The agent's own background output**: the folder Claude Code writes it to for this worktree
+    (`/tmp/claude-<uid>/<worktree>/…/tasks/*.output`) is readable; another worktree's is not.
+  - **Builds and tests run in the sandbox.** `./mvnw`, `./gradlew`, `mvn`, `gradle` and npm/pnpm/yarn/bun test,
+    build, lint, run and codegen are allowed with the command rewritten to `yoda-check run <the same command>`:
+    the worktree, the run's home, no network. `yoda-check run` is new. Installs, publishing and deploys are not
+    sent there, and a Bash deny rule still wins.
+  - **sed that only prints** (no `w`, `r`, `e`, `-i`).
+  - **Core reads the same way.** `hardRisk` reads programs and `xargs`. An `xargs` that runs a reading command and
+    an `awk` that only prints go to Yoda's AI; `sed`, `chmod` and anything with an unknown word go to a person.
+    The AI's brief approves reading and worktree file work and refuses host builds with "yoda-check run <command>".
+  - `2>&1` now reads as written on the task page (it showed as `2>&'&1'`). Standing approvals made with the old
+    text still match.
+- **No dead end after a timeout.**
+  - The agent is told plainly that the call was not run, to carry on another way, and not to ask about it with
+    `ask_human`.
+  - **Late answers.** A request nobody answered in time can still be answered while the task is open (**ตอบตอนนี้**).
+    An approval is used once, when the agent asks for the same call again. Unused late answers go into the next
+    round's context.
+  - **`await_approval`** (runner MCP tool): an agent that truly cannot go on stops the round for the request. The
+    task parks on it, the session is kept, and no runner claims it. The task page shows the command, what the agent
+    said and **อนุมัติและทำต่อ**, **อนุมัติถาวรและทำต่อ**, **ไม่อนุมัติ ให้ทำต่อแบบอื่น** and **จบรอบนี้**. Approve or
+    refuse resumes the session on its home runner; end hands the task to people. A runner whose agent stops with
+    ASKED_HUMAN after a timeout calls it itself.
+  - **A round parked on a question shows it** on the task page with **ตอบคำถาม**, so "รอคำตอบ" is never shown
+    alone.
+- **Notices.** The ask and the stop also go to the one waiting for the round (the task's assignee or the item's
+  owner), with the time the agent waits until. `approvalWaitMinutes` now defaults to 15 (was 30).
+
 ## 1.81.0 — 2026-12-13
 
 **A token saver for runner agents, and why a runner gave a round back.** One migration (`0095_run_give_back`: a
