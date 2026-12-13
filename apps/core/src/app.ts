@@ -46,6 +46,7 @@ import { agentTaskRoutes } from './routes/agent-tasks.js'
 import { notificationRoutes } from './routes/notifications.js'
 import { adminRoutes } from './routes/admin.js'
 import { motivationRoutes } from './routes/motivation.js'
+import { toolApprovalRoutes } from './routes/tool-approvals.js'
 import { meetingRoutes } from './routes/meetings.js'
 import { planningRoutes } from './routes/planning.js'
 import { personalCalendarRoutes } from './routes/personal-calendar.js'
@@ -284,6 +285,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   channelWebhookRoutes(app)
   adminRoutes(app)
   motivationRoutes(app)
+  toolApprovalRoutes(app)
   timesheetRoutes(app)
   staffRoutes(app)
   competencyRoutes(app)

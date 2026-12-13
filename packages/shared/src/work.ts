@@ -886,6 +886,14 @@ export const EventType = z.enum([
    */
   'work_item.repos_waiting', 'work_item.repo_proceed', 'work_item.repo_proceed_cleared', 'code.mr_needs_person',
   /**
+   * 1.80.0 (docs/design/runner-supervised-approvals.md): a code run's agent asked to run something the runner's policy
+   * does not decide (payload `{ approvalId, runId, tool, command, why, aiRisk? }`); it was decided (payload `{ approvalId,
+   * runId, tool, command, status, decidedBy, scope?, aiRisk? }`, the note as the event reason); the runner's own policy's
+   * decisions in a run, once at its end (payload `{ runId, allowed, denied, decisions }`); a person approved a command for
+   * the project's agents for good, or took that back (payload `{ allowanceId, tool, command, repoId }`).
+   */
+  'code.tool_approval_requested', 'code.tool_approval_decided', 'code.tool_decisions', 'project.command_allowed', 'project.command_allowance_revoked',
+  /**
    * The phase coordinator (phase A, docs/design/phase-coordinator-proposal.md): a person paused it on the item (the
    * reason as the event reason) or resumed it; a PM or admin changed a project's coordinator settings (payload
    * `{ before, after }`).

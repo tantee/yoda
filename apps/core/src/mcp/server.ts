@@ -33,6 +33,9 @@ import {
   ReportSnapshotInput,
   KeptSessionsInput,
   CheckPushInput,
+  RequestToolApprovalInput,
+  ToolApprovalStatusInput,
+  ReportToolDecisionsInput,
   codegenByMatches,
 } from '@yoda/shared'
 import type { FastifyBaseLogger } from 'fastify'
@@ -41,6 +44,7 @@ import type { AppDeps } from '../app.js'
 import { HttpError } from '../auth/plugin.js'
 import { claimTask, heartbeat, listAvailableTasks, myRuns, nowOf, releaseRun, type RunnerCtx } from '../runners/claims.js'
 import { keptSessions } from '../runners/sessions.js'
+import { reportToolDecisions, requestToolApproval, toolApprovalStatus } from '../runners/tool-approvals.js'
 import { checkPush, openMergeRequest } from '../runners/merge-requests.js'
 import { agentHeartbeat, agentProgress, agentProjectContext, agentRelease, agentSearch, agentSubmit, claimAgentTask, getAgentContextPack, isAgentRun, isAgentTask } from '../agent-tasks/runs.js'
 import { agentFetchUrl, agentWebSearch } from '../agent-tasks/web.js'
@@ -256,6 +260,24 @@ function runnerTools(deps: AppDeps, rc: RunnerCtx): Record<string, ToolDef<z.Any
         'Runner only (1.47+): right before pushing an imported branch, ask whether the run may still push it (the run is live, the branch is still imported into the item in that repo, and the project still lets the AI write the repo). Refused otherwise; then push nothing. Returns { ok }.',
       input: CheckPushInput,
       run: (i) => checkPush(deps, rc, i),
+    }),
+    request_tool_approval: tool({
+      description:
+        "Runner only (1.80+): the agent of a code run asked to run something the runner's own policy does not decide. Core decides it: a standing approval of the project, Yoda's AI for a low-risk call, or a person on the task page. Idempotent per requestKey (the agent's tool call). Returns { approvalId, status, decidedBy, note, binding }: binding is the sha256 of the run, tool, cwd and exact command; check it before running anything. Poll tool_approval_status while status is pending.",
+      input: RequestToolApprovalInput,
+      run: (i) => requestToolApproval(deps, rc, RequestToolApprovalInput.parse(i)),
+    }),
+    tool_approval_status: tool({
+      description:
+        'Runner only (1.80+): the answer so far to request_tool_approval. expire: true when you stop waiting (your time ran out): a pending one becomes expired and nobody can approve it later. Returns { approvalId, status, decidedBy, note, binding }.',
+      input: ToolApprovalStatusInput,
+      run: (i) => toolApprovalStatus(deps, rc, i),
+    }),
+    report_tool_decisions: tool({
+      description:
+        "Runner only (1.80+): what the runner's own policy allowed and refused in the run (each distinct call with a count), once at its end, for the task's timeline. Returns { ok }.",
+      input: ReportToolDecisionsInput,
+      run: (i) => reportToolDecisions(deps, rc, i),
     }),
     kept_sessions: tool({
       description:

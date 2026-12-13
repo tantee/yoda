@@ -271,6 +271,8 @@ export const RequestToolApprovalInput = z.object({
   purpose: z.string().max(500).optional(),
   /** Why the runner's policy did not decide it. */
   why: z.string().max(500),
+  /** How long the agent waits for an answer, in seconds (shown on the task page). */
+  waitSeconds: z.number().int().min(0).max(86400).optional(),
 })
 export type RequestToolApprovalInput = z.input<typeof RequestToolApprovalInput>
 
@@ -337,18 +339,10 @@ export const ToolApprovalView = z.object({
   decidedAt: z.string().nullable(),
   /** The agent waits for an answer until about this time. */
   waitUntil: z.string().nullable(),
+  /** May a person approve it for good (not for network, secrets, publishing, containers or root: those stay one by one)? */
+  alwaysAllowed: z.boolean(),
 })
 export type ToolApprovalView = z.infer<typeof ToolApprovalView>
-
-export const ToolApprovalList = z.object({
-  approvals: z.array(ToolApprovalView),
-  /** May the viewer answer pending ones (a PM or lead of the project, an admin, or the run's owner)? */
-  canDecide: z.boolean(),
-})
-export type ToolApprovalList = z.infer<typeof ToolApprovalList>
-
-export const DecideToolApprovalInput = z.object({ answer: ToolApprovalAnswer, note: z.string().trim().max(500).optional() })
-export type DecideToolApprovalInput = z.infer<typeof DecideToolApprovalInput>
 
 /** A project's standing approval ("always for this project"): an exact command in one repository. */
 export const ProjectCommandAllowance = z.object({
@@ -360,3 +354,16 @@ export const ProjectCommandAllowance = z.object({
   createdAt: z.string(),
 })
 export type ProjectCommandAllowance = z.infer<typeof ProjectCommandAllowance>
+
+export const ToolApprovalList = z.object({
+  approvals: z.array(ToolApprovalView),
+  /** May the viewer answer pending ones (a PM or lead of the project, an admin, or the run's owner)? */
+  canDecide: z.boolean(),
+  /** The project's standing approvals, and may the viewer take one back (a PM or admin)? */
+  allowances: z.array(ProjectCommandAllowance).default([]),
+  canRevoke: z.boolean().default(false),
+})
+export type ToolApprovalList = z.infer<typeof ToolApprovalList>
+
+export const DecideToolApprovalInput = z.object({ answer: ToolApprovalAnswer, note: z.string().trim().max(500).optional() })
+export type DecideToolApprovalInput = z.infer<typeof DecideToolApprovalInput>
