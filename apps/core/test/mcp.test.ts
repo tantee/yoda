@@ -43,6 +43,7 @@ const TOOLS = [
   'mark_knowledge_checked',
   'get_artifact_template',
   'attach_artifact',
+  'await_approval',
   'read_meeting',
   'read_attachment',
   'infra_context',
