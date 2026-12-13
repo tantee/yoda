@@ -81,7 +81,9 @@ describe('resolveTokenSaver (1.81.0)', () => {
 
   it('finds it on the runner\'s own PATH, never a relative folder of it', () => {
     const file = exe(join(base, 'path-bin', 'rtk'))
-    expect(findSaver('rtk', { PATH: `.:bin:${join(base, 'path-bin')}`, HOME: base })).toBe(join(base, 'path-bin', 'rtk'))
+    // The system's package folders come first (security review of 1.81.0, L2): this machine's own rtk, if it has one.
+    const system = ['/opt/homebrew/bin/rtk', '/usr/local/bin/rtk', '/usr/bin/rtk'].find((p) => existsSync(p))
+    expect(findSaver('rtk', { PATH: `.:bin:${join(base, 'path-bin')}`, HOME: base })).toBe(system ?? join(base, 'path-bin', 'rtk'))
     expect(realpathSync(file)).toBe(file)
     const cwdRtk = exe(join(process.cwd(), 'node_modules', '.yoda-cwd-rtk', 'rtk'))
     try {
@@ -108,11 +110,47 @@ describe('resolveTokenSaver (1.81.0)', () => {
   })
 })
 
+describe('the trust rules after the 1.81.0 security review (L2)', () => {
+  const gid = process.getgid?.() ?? 0
+  it('refuses a binary or a folder above it writable by a group other than the runner\'s own, root\'s or admin', () => {
+    const dir = join(base, 'group-dir')
+    const file = exe(join(dir, 'bin', 'rtk'))
+    expect(untrusted(file, { uid, gid, forbidden: [work] })).toBeNull()
+    chmodSync(join(dir, 'bin'), 0o775)
+    // The folder's group is the runner's own primary group here: still trusted.
+    expect(untrusted(file, { uid, gid, forbidden: [work] })).toBeNull()
+    // Seen from a runner whose group is another (and not wheel or admin): refused.
+    expect(untrusted(file, { uid, gid: 4242, forbidden: [work] }) ?? '').toMatch(gid === 0 || (process.platform === 'darwin' && gid === 80) ? /^$/ : /writable by its group/)
+    chmodSync(join(dir, 'bin'), 0o755)
+    chmodSync(file, 0o775)
+    expect(untrusted(file, { uid, gid: 4242, forbidden: [work] }) ?? '').toMatch(gid === 0 || (process.platform === 'darwin' && gid === 80) ? /^$/ : /writable by its group/)
+  })
+
+  it('takes the binary the operator names (tokenSaverPath), checked the same way, and only one called rtk', () => {
+    const file = exe(join(base, 'named', 'rtk'))
+    let found = 0
+    const deps = { find: () => (found++, null), probe: probe('rtk 0.37.1'), uid }
+    expect(resolveTokenSaver(cfg({ tokenSaverPath: file }), deps)).toEqual({ saver: { name: 'rtk', path: file, version: '0.37.1' } })
+    expect(found).toBe(0)
+    expect(() => cfg({ tokenSaverPath: '/bin/sh' })).toThrow()
+    expect(() => cfg({ tokenSaverPath: 'rtk' })).toThrow()
+    const inWork = exe(join(work, 'run-2', 'rtk'))
+    expect(resolveTokenSaver(cfg({ tokenSaverPath: inWork }), deps).saver).toBeNull()
+    // A link named rtk to another program is judged by its real name.
+    const other = exe(join(base, 'named', 'sh-like'))
+    symlinkSync(other, join(base, 'named', 'link-dir-rtk'))
+    mkdirSync(join(base, 'named2'), { recursive: true })
+    symlinkSync(other, join(base, 'named2', 'rtk'))
+    expect(resolveTokenSaver(cfg({ tokenSaverPath: join(base, 'named2', 'rtk') }), deps)).toMatchObject({ saver: null, why: expect.stringContaining('is not named rtk') })
+  })
+})
+
 describe('saverEnv (1.81.0)', () => {
   it('drops the owner\'s rtk variables, turns telemetry off and records the run\'s savings in its own file', () => {
     const env = { PATH: '/usr/bin', RTK_TRUST_PROJECT_FILTERS: '1', RTK_DB_PATH: '/owner.db', RTK_DISABLED: '1' }
     expect(saverEnv(env, null, null)).toEqual({ PATH: '/usr/bin' })
-    expect(saverEnv(env, { name: 'rtk', path: '/x/rtk' }, '/run/db')).toEqual({ PATH: '/usr/bin', RTK_TELEMETRY_DISABLED: '1', RTK_DB_PATH: '/run/db' })
+    // Security review of 1.81.0 (L5): no tee of failed output under the owner's HOME, no user or project filters.
+    expect(saverEnv(env, { name: 'rtk', path: '/x/rtk' }, '/run/db')).toEqual({ PATH: '/usr/bin', RTK_TELEMETRY_DISABLED: '1', RTK_TEE: '0', RTK_NO_TOML: '1', RTK_DB_PATH: '/run/db' })
   })
 })
 
@@ -131,5 +169,28 @@ describe.skipIf(!realRtk)('with the real rtk on this machine (1.81.0)', () => {
     const saved = readSavings(saver, db)
     expect(saved).toMatchObject({ name: 'rtk', version: saver.version, commands: 1 })
     expect(saved!.inputTokens).toBeGreaterThanOrEqual(saved!.savedTokens)
+  })
+})
+
+const hasRg = spawnSync('rg', ['--version']).status === 0
+describe.skipIf(!realRtk || !hasRg)('security review of 1.81.0, B1, with the real rtk and ripgrep', () => {
+  it('rtk grep follows a link out of the worktree (the control), so grep is never put through rtk', async () => {
+    const { judgeLocally } = await import('../src/supervisor.js')
+    const { rewriteForTokenSaver } = await import('@yoda/shared')
+    const wt = join(base, 'b1-wt')
+    const out = join(base, 'b1-outside')
+    mkdirSync(wt, { recursive: true })
+    mkdirSync(out, { recursive: true })
+    writeFileSync(join(out, 'key.txt'), 'SECRETVALUE=hunter2\n')
+    symlinkSync(out, join(wt, 'out'))
+    // The control: rtk grep runs rg, and rg's -L follows the link.
+    const viaRtk = spawnSync(realRtk!.path, ['grep', 'SECRETVALUE', '.', '-L'], { cwd: wt, encoding: 'utf8' })
+    const plain = spawnSync('grep', ['-r', 'SECRETVALUE', '.', '-L'], { cwd: wt, encoding: 'utf8' })
+    expect(`${viaRtk.stdout}`).toContain('hunter2')
+    expect(`${plain.stdout}`).not.toContain('hunter2')
+    // So the runner never makes one, and the agent's own is a person's call.
+    const pinned = [{ name: 'rtk' as const, path: realRtk!.path }]
+    expect(rewriteForTokenSaver('grep SECRETVALUE . -L', pinned[0]!)).toBeNull()
+    expect(judgeLocally({ tool_name: 'Bash', input: { command: 'rtk grep SECRETVALUE . -L' } }, { worktree: wt, roots: [wt], writable: [wt], tokenSavers: pinned }).verdict).toBe('escalate')
   })
 })

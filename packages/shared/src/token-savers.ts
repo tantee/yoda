@@ -21,7 +21,7 @@ export type TokenSaverName = z.infer<typeof TokenSaverName>
 export const PinnedTokenSaver = z.object({
   name: TokenSaverName,
   path: z.string().min(2).max(1024).regex(/^\/[^\0\n]*$/, 'an absolute path'),
-})
+}).refine((p) => p.path.slice(p.path.lastIndexOf('/') + 1) === p.name, { message: "the path's last part is the saver's name", path: ['path'] })
 export type PinnedTokenSaver = z.infer<typeof PinnedTokenSaver>
 
 export type TokenSaverSpec = {
@@ -42,6 +42,8 @@ export type TokenSaverSpec = {
   identity: readonly string[]
   /** Variables of the saver set for the agent: no telemetry. */
   env: Readonly<Record<string, string>>
+  /** Variables that keep the saver's behaviour Yoda's: no output kept elsewhere, no user or project filters. */
+  isolate: Readonly<Record<string, string>>
   /** The saver's own variables, all dropped from the agent's environment before `env` and `db` are set. */
   envPrefix: string
   /** The variable that puts its savings record in a file of the run's (read back with `gain`). */
@@ -54,12 +56,20 @@ export const TOKEN_SAVERS: Readonly<Record<TokenSaverName, TokenSaverSpec>> = {
   rtk: {
     name: 'rtk',
     proxy: 'proxy',
-    passthrough: new Set(['git', 'ls', 'find', 'grep', 'rg', 'cat', 'head', 'tail', 'wc', 'tree', 'diff', 'npm', 'pnpm', 'yarn', 'npx', 'mvn', 'gradle', 'cargo', 'go', 'pytest', 'python', 'python3', 'node', 'make', 'docker', 'kubectl', 'gh', 'glab', 'curl', 'wget', 'tsc', 'vitest', 'jest', 'eslint', 'prettier', 'ruff', 'pip', 'uv']),
-    // Not cat/head/tail (rtk reads them with its own reader, which may leave lines out), not diff or tree.
-    rewrite: new Set(['git', 'ls', 'grep', 'find', 'wc']),
+    // Security review of 1.81.0 (B1, L4): only commands rtk 0.37.1 runs as the same program with the same meaning,
+    // checked with spies. `rtk grep` runs ripgrep (`-L` there is --follow: reads out of the worktree), `rtk npx tsc`
+    // runs `tsc`, `rtk pip` runs `uv pip`, `rtk cat` / `head` / `tail` use rtk's own reader: none of those is taken
+    // as the command it names; `rtk <them>` is judged as rtk itself (a person's call).
+    // - git: runs the `git` on the PATH (the run's git guard) with output options added;
+    // - ls: runs `ls` (rtk adds `-la`), reading only what it names;
+    // - find: rtk's own walker, which does not follow links;
+    // - wc: runs `wc` with the same operands.
+    passthrough: new Set(['git', 'ls', 'find', 'wc']),
+    rewrite: new Set(['git', 'ls', 'find', 'wc']),
     version: /^rtk (\d+\.\d+\.\d+)\b/,
     identity: ['proxy', 'gain'],
     env: { RTK_TELEMETRY_DISABLED: '1' },
+    isolate: { RTK_TEE: '0', RTK_NO_TOML: '1' },
     envPrefix: 'RTK_',
     dbEnv: 'RTK_DB_PATH',
     gainArgs: ['gain', '--format', 'json'],

@@ -393,6 +393,51 @@ describe('the supervisor over its socket (1.80.0)', () => {
     expect(await runHook(sup.hook!, pre('git status'))).toBe('')
   })
 
+  it('security review of 1.81.0: B1 grep is never put through rtk (ripgrep -L follows links out); M1 a denied call stays as written', async () => {
+    const wt = join(tmp.dir, 'wt-review')
+    const outside = join(tmp.dir, 'outside-review')
+    mkdirSync(wt, { recursive: true })
+    mkdirSync(outside, { recursive: true })
+    writeFileSync(join(outside, 'key.txt'), 'SECRET')
+    symlinkSync(outside, join(wt, 'out'))
+    const scope = withLinksOut({ worktree: wt, roots: [wt], writable: [wt], tokenSavers: PINNED, bashDenials: ['Bash(git commit:*)', 'Bash(find:*)'] })
+    // The agent's own `rtk grep … -L` is rtk itself (a person's call), never the allowed grep.
+    for (const cmd of ['rtk grep x . -L', `${RTK} grep -n SECRET . -L`, 'rtk grep x .', 'rtk npx tsc', 'rtk pip install x', 'rtk cat a']) {
+      expect(judgeLocally(bash(cmd), scope).verdict, cmd).toBe('escalate')
+    }
+    const sup = await startSupervisor(scope, async () => ({ behavior: 'deny', message: 'no' }), () => {}, PINNED[0]!)
+    try {
+      const through = async (command: string) => {
+        const out = await runHook(sup.hook!, pre(command))
+        return out ? (JSON.parse(out) as { hookSpecificOutput: { updatedInput: { command: string } } }).hookSpecificOutput.updatedInput.command : null
+      }
+      // Plain grep -L is allowed (grep's -L does not follow links), and it stays plain grep.
+      expect(judgeLocally(bash('grep x . -L'), scope).verdict).toBe('allow')
+      expect(await through('grep x . -L')).toBeNull()
+      expect(await through('grep -rn SECRET .')).toBeNull()
+      // The operator's rules: never rewritten, so Claude Code's deny still matches.
+      expect(await through('git commit -m x')).toBeNull()
+      expect(await through('git status && find . -name x')).toBeNull()
+      expect(await through('git status')).toBe(`${RTK} git status`)
+      expect(sup.rewritten()).toBe(1)
+    } finally {
+      await sup.close()
+    }
+  })
+
+  it('security review of 1.81.0 (L3): with the hook on, the agent never changes Claude Code\'s own files', () => {
+    const wt = join(tmp.dir, 'wt-claude')
+    mkdirSync(wt, { recursive: true })
+    const scope = { worktree: wt, roots: [wt], writable: [wt], tokenSavers: PINNED }
+    for (const f of ['.claude/agents/x.md', 'sub/.claude/skills/x/SKILL.md', '.Claude/settings.json']) {
+      expect(judgeLocally({ tool_name: 'Write', input: { file_path: join(wt, f), content: 'x' } }, scope).verdict, f).toBe('deny')
+      expect(judgeLocally({ tool_name: 'Edit', input: { file_path: join(wt, f), old_string: 'a', new_string: 'b' } }, scope).verdict, f).toBe('deny')
+    }
+    for (const cmd of ['git mv notes.md .claude/agents/x.md', 'git restore .claude/settings.json', 'git checkout -- .CLAUDE/x']) expect(judgeLocally(bash(cmd), scope).verdict, cmd).not.toBe('allow')
+    // Without a saver (every hook off) the 1.80 rules stand.
+    expect(judgeLocally({ tool_name: 'Write', input: { file_path: join(wt, '.claude/agents/x.md'), content: 'x' } }, { ...scope, tokenSavers: [] }).verdict).toBe('allow')
+  })
+
   it('1.81.0: has no hook and rewrites nothing without a pinned token saver', async () => {
     const wt = join(tmp.dir, 'wt-plain')
     mkdirSync(wt, { recursive: true })

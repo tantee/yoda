@@ -1,11 +1,11 @@
 import { randomUUID } from 'node:crypto'
 import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { basename, join, relative } from 'node:path'
-import { classifyGiveBack, redactGiveBack, type GiveBackCause, ARTIFACT_MAX_BYTES, ARTIFACT_MAX_FILES, artifactFormatOf, artifactMaxFiles, artifactNotes, evidenceContentType, evidenceUrlProblem, redactLog, splitAgentResult, splitDigest, type AgentResult, type PackSession, type RecordConventionInput, type SessionDigest, type RunnerCapability, type RunnerPartialCode, type RunTests, type RunUsage, type StepFile, UI_MOCKUP_CAPTURE_MINUTES } from '@yoda/shared'
+import { classifyGitRemote, giveBackOfErrno, redactGiveBack, type GiveBackCategory, type GiveBackCause, ARTIFACT_MAX_BYTES, ARTIFACT_MAX_FILES, artifactFormatOf, artifactMaxFiles, artifactNotes, evidenceContentType, evidenceUrlProblem, redactLog, splitAgentResult, splitDigest, type AgentResult, type PackSession, type RecordConventionInput, type SessionDigest, type RunnerCapability, type RunnerPartialCode, type RunTests, type RunUsage, type StepFile, UI_MOCKUP_CAPTURE_MINUTES } from '@yoda/shared'
 import { withMcpConfigFile, type RunnerConfig } from './config.js'
 import { McpToolError, type CoreClient, type RunCode } from './core.js'
 import type { Executor, ExecutorInput, ExecutorResult } from './executors/index.js'
-import { changedFiles, commitLeftovers, EnvironmentError, GitError, extractAtRef, fileAtRef, defaultBranchCommit, filesAtRef, treeAtRef, filesWithMarkers, finishMerge, hasNewCommits, headCommit, prepareReadOnly, prepareWorkspace, startMerge, type MergeStart, pushBranch, refreshKeptWorkspace, RemoteMoved, releaseWorktree, resolutionDelta, reuseWorkspace, scrub, type Workspace } from './git.js'
+import { changedFiles, commitLeftovers, EnvironmentError, remoteGitFailure, extractAtRef, fileAtRef, defaultBranchCommit, filesAtRef, treeAtRef, filesWithMarkers, finishMerge, hasNewCommits, headCommit, prepareReadOnly, prepareWorkspace, startMerge, type MergeStart, pushBranch, refreshKeptWorkspace, RemoteMoved, releaseWorktree, resolutionDelta, reuseWorkspace, scrub, type Workspace } from './git.js'
 import { dropKept, keepSession, markIdle, takeKept } from './kept.js'
 import { backoffMs, isTransient, retryTransient, sleepFor, type Sleep } from './net.js'
 import { loadRunState, removeRunState, saveRunState } from './runstate.js'
@@ -13,7 +13,7 @@ import { buildAgentPrompt, buildPrompt, followUpPrompt, type UpstreamCheckout } 
 import { contractFiles, detectCodegen, type Codegen } from './codegen.js'
 import { SessionSink, type SinkOptions } from './session.js'
 import { loadDevProfile, touchesUi, type LoadedProfile } from './devprofile.js'
-import { CODE_GIT_RULES, codeBuildRules, policyNote, type BuildHeld } from './build-tools.js'
+import { CODE_GIT_DENIALS, CODE_GIT_RULES, codeBuildRules, policyNote, type BuildHeld } from './build-tools.js'
 import { agentChecksNote, bakeChecks, checkCommands, checkHome, fetchPaths, imageFor, inferChecks, installCheckTool, type CheckTool } from './check-tool.js'
 import { ensureImage } from './sandbox-image.js'
 import { childEnv } from './executors/types.js'
@@ -93,6 +93,19 @@ const taskUnavailable = (err: unknown) => err instanceof McpToolError && err.cod
 /** Core's `check_push` refusals (1.47.0): the branch was unlinked, the repo left the agent-write list, the task went away. */
 const pushRefusedByCore = (err: unknown) =>
   err instanceof McpToolError && err.code === 'invalid_state' && ['branch_unlinked', 'import_not_writable', 'task_unavailable'].includes(err.reason ?? '')
+
+/**
+ * The give-back category of a run's failure, or null when it is the run's own failure (a strike). Security review of
+ * 1.81.0 (M2): an `EnvironmentError` (this machine's) with the category the runner read from a structured field, or
+ * else the category of a failed remote git command read from git's own stderr lines (`classifyGitRemote`). Any other
+ * error, whatever its text says (a file named `error: 503.txt`), is the run's.
+ */
+export function giveBackCategoryOf(err: unknown): GiveBackCategory | null {
+  const remote = remoteGitFailure(err)
+  const fromGit = remote?.remote ? classifyGitRemote(remote.remote.stderr) : 'other'
+  if (err instanceof EnvironmentError) return err.category ?? fromGit
+  return fromGit === 'other' ? null : fromGit
+}
 
 /** An error for `release_task`: one line, no clone credentials or runner token, at most 500 chars. */
 export function shortError(err: unknown): string {
@@ -640,7 +653,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
       }
       if (write && !writable) throw new Error(`the repository to change (${write.path}) has no default branch`)
       await mkdir(runDir, { recursive: true }).catch((err: unknown) => {
-        throw new EnvironmentError(`cannot create ${runDir}: ${err instanceof Error ? err.message : String(err)}`)
+        throw new EnvironmentError(`cannot create ${runDir}: ${err instanceof Error ? err.message : String(err)}`, false, giveBackOfErrno((err as NodeJS.ErrnoException | null)?.code))
       })
       if (deps.signal?.aborted) {
         await release(false, 'runner_stopped')
@@ -730,7 +743,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
         result = await runAgent(agentInput, false)
       }
       await session?.close()
-      if (result.notStarted) throw new EnvironmentError(result.summary, true)
+      if (result.notStarted) throw new EnvironmentError(result.summary, true, 'agent_missing')
       if (result.sessionLost) return await lost('the agent session is gone')
       if (ended.signal.aborted) {
         log(`run ${runId}: no longer active in core (cancelled or expired); stopping`)
@@ -887,7 +900,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
     } else {
       scratch = join(cfg.workRoot, runId, 'scratch')
       await mkdir(scratch, { recursive: true }).catch((err: unknown) => {
-        throw new EnvironmentError(`cannot create ${scratch}: ${err instanceof Error ? err.message : String(err)}`)
+        throw new EnvironmentError(`cannot create ${scratch}: ${err instanceof Error ? err.message : String(err)}`, false, giveBackOfErrno((err as NodeJS.ErrnoException | null)?.code))
       })
       dir = scratch
     }
@@ -1068,11 +1081,13 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
         // 1.81.0: the token saver pinned when the runner started (token-saver.ts), if its file is still the one it was.
         saver = saverForRun(tokenSaverFor(cfg), cfg, log)
         if (saver) {
+          // (The run's own folder: a kept worktree's follow-up has none of its own yet.)
+          await mkdir(join(cfg.workRoot, runId), { recursive: true })
           saverDb = join(cfg.workRoot, runId, 'token-saver.db')
           log(`run ${runId}: the agent's git and reads go through ${saver.name} ${saver.version} (${saver.path})`)
         }
         supervisor = await startSupervisor(
-          { worktree: dir, roots: [dir, ...extraDirs.map((d) => d.path)], writable: [dir, ...extraDirs.filter((d) => d.writable).map((d) => d.path)], ...(saver ? { tokenSavers: [{ name: saver.name, path: saver.path }] } : {}) },
+          { worktree: dir, roots: [dir, ...extraDirs.map((d) => d.path)], writable: [dir, ...extraDirs.filter((d) => d.writable).map((d) => d.path)], ...(saver ? { tokenSavers: [{ name: saver.name, path: saver.path }], bashDenials: [...cfg.disallowedTools, ...CODE_GIT_DENIALS].filter((r) => r === 'Bash' || r.startsWith('Bash(')) } : {}) },
           escalateToCore(repo.repoId),
           log,
           saver ? { name: saver.name, path: saver.path } : null,
@@ -1124,7 +1139,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
     }
     await session?.close()
     for (const d of result.denied ?? []) denied.add(d)
-    if (result.notStarted) throw new EnvironmentError(result.summary, true)
+    if (result.notStarted) throw new EnvironmentError(result.summary, true, 'agent_missing')
     if (result.sessionLost) return await lost('the agent session is gone')
     /** D8: the agent's digest, taken out of its final message (the last one it wrote). */
     let digest: SessionDigest | null = null
@@ -1310,10 +1325,12 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
       return err.result
     }
     const error = shortError(err)
-    // 1.81.0: a git error of the code host (its 5xx, the network, the runner's access) is this machine's, not the
-    // agent's: released without a strike, with its cause, like an `EnvironmentError`.
-    const category = err instanceof EnvironmentError || err instanceof GitError ? classifyGiveBack(error) : 'other'
-    if (err instanceof EnvironmentError || category !== 'other') {
+    // 1.81.0: a failed remote git command of the code host's (its 5xx, the network, the runner's access) is this
+    // machine's, not the agent's: released without a strike, with its cause, like an `EnvironmentError`. Security
+    // review of 1.81.0 (M2): the category comes from structured fields only (the remote command's own stderr lines,
+    // an errno, an executor that did not start), never from text the agent's files can put in a message.
+    const category = giveBackCategoryOf(err)
+    if (category) {
       log(`run ${runId}: this runner cannot work it: ${error}`)
       const cause: GiveBackCause = { category, message: redactGiveBack(error), at: new Date().toISOString() }
       const retryAt = await release(false, `runner_environment: ${error}`.slice(0, 500), cause)

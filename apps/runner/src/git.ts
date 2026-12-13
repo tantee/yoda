@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, relative } from 'node:path'
 import type { RunnerConfig } from './config.js'
 import type { RunCode } from './core.js'
-import { IMPORT_BRANCH } from '@yoda/shared'
+import { IMPORT_BRANCH, type GiveBackCategory } from '@yoda/shared'
 import { parsePorcelain, type LeftoverChange } from './commit-message.js'
 
 type Repo = RunCode['repos'][number]
@@ -55,9 +55,19 @@ export class PushRefused extends Error {
 /** Strips `user:password@` from URLs, so git errors and `config show` never carry clone credentials. */
 export const scrub = (s: string) => s.replace(/(\/\/)[^/@\s]+@/g, '$1***@')
 
-/** A git command failed (its message has clone credentials removed). */
+/**
+ * A git command failed (its message has clone credentials removed). `remote`: a command that talked to the code host
+ * (clone, fetch, ls-remote, push), with its stderr; only such an error can be the code host's fault (give-backs, M2).
+ */
 export class GitError extends Error {
   override name = 'GitError'
+  constructor(
+    message: string,
+    readonly remote: { stderr: string } | null = null,
+    options?: ErrorOptions,
+  ) {
+    super(message, options)
+  }
 }
 
 /**
@@ -70,9 +80,18 @@ export class EnvironmentError extends Error {
   constructor(
     message: string,
     readonly fatal = false,
+    /** 1.81.0: what kind of failure, when the runner knows it from a structured field (an exit, an errno). */
+    readonly category: GiveBackCategory | null = null,
+    options?: ErrorOptions,
   ) {
-    super(message)
+    super(message, options)
   }
+}
+
+/** The failed remote git command behind an error (itself or one it wraps), or null. */
+export function remoteGitFailure(err: unknown): GitError | null {
+  for (let e: unknown = err, i = 0; e instanceof Error && i < 8; e = e.cause, i++) if (e instanceof GitError && e.remote) return e
+  return null
 }
 
 /**
@@ -222,7 +241,7 @@ async function withCredentialHint(err: unknown, url: string): Promise<unknown> {
   if (!(err instanceof Error)) return err
   const hint = credentialHint(err.message, url, await trustedGitConfig())
   if (!hint) return err
-  return err instanceof EnvironmentError ? new EnvironmentError(`${err.message} (${hint})`, err.fatal) : new GitError(`${err.message} (${hint})`)
+  return err instanceof EnvironmentError ? new EnvironmentError(`${err.message} (${hint})`, err.fatal, err.category, { cause: err }) : new GitError(`${err.message} (${hint})`, err instanceof GitError ? err.remote : null, { cause: err })
 }
 
 /**
@@ -261,7 +280,7 @@ async function git(cwd: string, args: string[], opts: { remote?: boolean; input?
     const child = execFile('git', [...SAFE_GIT_CONFIG, ...args], { cwd, maxBuffer: 16 * 1024 * 1024, env }, (err, stdout, stderr) => {
       const name = args.find((a) => !a.startsWith('-') && !a.includes('=') && !a.startsWith('/')) ?? args[0]
       if (err && typeof err.code === 'number' && opts.okExit?.includes(err.code)) resolve(String(stdout).trim())
-      else if (err) reject(new GitError(scrub(`git ${name} failed: ${String(stderr).trim() || err.message}`)))
+      else if (err) reject(new GitError(scrub(`git ${name} failed: ${String(stderr).trim() || err.message}`), opts.remote ? { stderr: scrub(String(stderr)) } : null))
       else resolve(String(stdout).trim())
     })
     if (opts.input !== undefined) child.stdin?.end(opts.input)
@@ -523,7 +542,7 @@ export async function prepareWorkspace(
   const detach = opts.detach ?? false
   const env = <T>(p: Promise<T>) =>
     p.catch((err: unknown) => {
-      throw err instanceof EnvironmentError ? err : new EnvironmentError(err instanceof Error ? err.message : String(err))
+      throw err instanceof EnvironmentError ? err : new EnvironmentError(err instanceof Error ? err.message : String(err), false, null, { cause: err })
     })
   const clone = await env(ensureClone(cfg, repo))
   const url = await env(originUrl(cfg, repo, clone))
@@ -579,7 +598,7 @@ export async function prepareWorkspace(
     if (!gitDir) throw new EnvironmentError(`the git dir of the worktree ${dir} was not found in the clone`)
   } catch (err) {
     await cleanup()
-    throw err instanceof EnvironmentError ? err : new EnvironmentError(err instanceof Error ? err.message : String(err))
+    throw err instanceof EnvironmentError ? err : new EnvironmentError(err instanceof Error ? err.message : String(err), false, null, { cause: err })
   }
   return { dir, gitDir, clone, remoteUrl: url, fetchedHead: detach ? null : fetchedHead, cleanup }
 }
@@ -595,7 +614,7 @@ export async function prepareReadOnly(cfg: RunnerConfig, repo: Repo, ref: string
   if (!/^[A-Za-z0-9-]+$/.test(opts.runId)) throw new Error('invalid run id')
   const env = <T>(p: Promise<T>) =>
     p.catch((err: unknown) => {
-      throw err instanceof EnvironmentError ? err : new EnvironmentError(err instanceof Error ? err.message : String(err))
+      throw err instanceof EnvironmentError ? err : new EnvironmentError(err instanceof Error ? err.message : String(err), false, null, { cause: err })
     })
   const clone = await env(ensureClone(cfg, repo))
   const url = await env(originUrl(cfg, repo, clone))
@@ -630,7 +649,7 @@ export async function prepareReadOnly(cfg: RunnerConfig, repo: Repo, ref: string
     gitDir = (await worktreeGitDir(clone, dir)) ?? ''
   } catch (err) {
     await cleanup()
-    throw err instanceof EnvironmentError ? err : new EnvironmentError(err instanceof Error ? err.message : String(err))
+    throw err instanceof EnvironmentError ? err : new EnvironmentError(err instanceof Error ? err.message : String(err), false, null, { cause: err })
   }
   return { dir, gitDir, clone, remoteUrl: url, fetchedHead: null, cleanup, at, fellBack }
 }
@@ -683,7 +702,7 @@ export async function refreshKeptWorkspace(ws: Workspace, branch: string): Promi
   const before = await git(ws.clone, ['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${branch}^{commit}`]).catch(() => null)
   await fetchOrigin(ws.clone, ws.remoteUrl).catch(async (err: unknown) => {
     const e = await withCredentialHint(err, ws.remoteUrl)
-    throw e instanceof EnvironmentError ? e : new EnvironmentError(e instanceof Error ? e.message : String(e))
+    throw e instanceof EnvironmentError ? e : new EnvironmentError(e instanceof Error ? e.message : String(e), false, null, { cause: e })
   })
   const remote = await git(ws.clone, ['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${branch}^{commit}`]).catch(() => null)
   ws.fetchedHead = remote || null

@@ -35,6 +35,9 @@ export type LocalVerdict = {
   outside?: string[]
 }
 
+/** A path (or a word holding one) with a `.claude` part, in any case. */
+const claudePath = (p: string): boolean => p.toLowerCase().split(/[/=\\]/).includes('.claude')
+
 /** The run's folders: where the agent may read (`roots`) and write (`writable`). The first root is the worktree. */
 export type SupervisorScope = {
   worktree: string
@@ -51,6 +54,11 @@ export type SupervisorScope = {
    * `rtk` is a program of its own, and allowed calls are put through the pinned one (`startSupervisor`).
    */
   tokenSavers?: PinnedTokenSaver[]
+  /**
+   * Security review of 1.81.0 (M1): the run's Bash deny rules (the operator's `disallowedTools` and the built-in
+   * ones). A call any of them matches is never rewritten through the saver, so Claude Code still denies it.
+   */
+  bashDenials?: string[]
 }
 
 /** The scope with its links out found; a walk that did not finish fails closed, as if a link out were there. */
@@ -361,6 +369,9 @@ export function judgeLocally(req: PromptRequest, scope: SupervisorScope): LocalV
     if (!inside(canon(p ?? '.', scope.worktree), where)) return bad(p ?? '.')
     // Security review B1: a `.git` file or folder (the gitdir pointer, a repository's config) is git's, never the agent's.
     if (FILE_WRITE_TOOLS.has(tool) && p && p.toLowerCase().split('/').includes('.git')) return { verdict: 'deny', why: `${p} is git's own: the agent changes the repository with git`, normalized }
+    // Security review of 1.81.0 (L3): with the token saver's hook, the settings no longer turn every hook off, so the
+    // agent never writes Claude Code's own files (`.claude/`: agents, skills, settings with hooks of their own).
+    if (FILE_WRITE_TOOLS.has(tool) && p && scope.tokenSavers?.length && claudePath(p)) return { verdict: 'deny', why: `${p} is Claude Code's own configuration: a code run never changes it`, normalized }
     // Security review L1: Glob's pattern (and Grep's glob) can name its own folder: `/etc/*`, `~/.ssh/*`, `../../*`.
     for (const k of ['pattern', 'glob']) {
       const pat = tool === 'Grep' && k === 'pattern' ? null : req.input[k]
@@ -379,6 +390,9 @@ export function judgeLocally(req: PromptRequest, scope: SupervisorScope): LocalV
   const read = readCommand(command)
   if (!read.ok) return { verdict: 'escalate', why: `the runner's policy does not read ${read.why}`, normalized }
   let escalate: string | null = null
+  // Security review of 1.81.0 (L3): a command naming `.claude/` (git mv, restore, checkout of such a file) goes to a
+  // person while the hook is on.
+  if (pinned.length && read.segments.some((seg) => [...seg.argv, ...seg.redirects.map((r) => r.target)].some(claudePath))) escalate = "it names Claude Code's own configuration (.claude)"
   for (const seg of read.segments) {
     const v = judgeSegment(seg, scope.worktree, roots, !!scope.linksOut?.length, pinned)
     if (v.verdict === 'deny') return { verdict: 'deny', why: v.why, normalized }
@@ -725,7 +739,7 @@ export async function startSupervisor(
   /** 1.81.0: the call through the pinned saver when the policy allows it as it is, else null (it runs as written). */
   const rewriteAllowed = (command: string): string | null => {
     if (!rewrite || judgeLocally({ tool_name: 'Bash', input: { command } }, scope).verdict !== 'allow') return null
-    const through = rewriteForTokenSaver(command, rewrite)
+    const through = rewriteForTokenSaver(command, rewrite, scope.bashDenials ?? [])
     if (through) rewritten++
     return through
   }

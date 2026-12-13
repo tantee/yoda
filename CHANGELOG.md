@@ -14,37 +14,59 @@ uses no token saver, and core reads the cause of its give-back from its `runner_
 - **rtk in runner agents, managed by Yoda.** Runner config `tokenSaver`: `"auto"` (default: use rtk when a trusted
   one is installed), `"rtk"` (the same, and `yoda-runner doctor` warns when there is none) or `"off"`. It applies to
   supervised Claude Code runs only.
-  - **Found once, pinned by path.** At start the runner looks for `rtk` on its own PATH and in the usual install
-    folders, never in the agent's PATH or a worktree. It takes the real path and checks the file: a regular
-    executable owned by root or the runner's user, not world-writable, every folder above it the same, and outside
+  - **Found once, pinned by path.** At start the runner looks for `rtk` in the system's package folders
+    (`/opt/homebrew/bin`, `/usr/local/bin`, `/usr/bin`), then on its own PATH, then in `~/.cargo/bin` and
+    `~/.local/bin`; never in the agent's PATH or a worktree. `tokenSaverPath` names the binary instead. It takes the
+    real path, which must end in `/rtk`, and checks the file: a regular executable owned by root or the runner's
+    user, writable only by them, their primary group, wheel or admin, every folder above it the same, and outside
     the work root and the temp folder. It must answer `--version` as rtk and list `proxy` and `gain`. The file is
     checked again before each run. The runner status says `tokenSaver: rtk 0.37.1` or `off` and why.
   - **Rewritten by Yoda's own hook, not the host's.** The per-run settings add one `PreToolUse` hook for `Bash`. The
     hook asks the run's supervisor, which rewrites a command (`git status` → `<pinned rtk> git status`) only when its
-    own policy allows the command as written. The owner's hooks stay off. Claude Code allows read-only commands such
+    own policy allows the command as written and none of the run's Bash deny rules (`disallowedTools`) matches it.
+    Only `git`, `ls`, `find` and `wc` are rewritten: rtk runs them as the same program with the same meaning. The
+    owner's hooks stay off, and with the hook on the agent never writes Claude Code's own `.claude/` files. Claude Code allows read-only commands such
     as `git status` without a permission prompt, so a rewrite at the prompt would never see them.
-  - **The command underneath is judged.** The supervisor and core unwrap `rtk <cmd>` and `rtk proxy <cmd>` only for
-    the pinned path, or the bare name `rtk` when the run has a pinned saver (a private folder first on the agent's
+  - **The command underneath is judged.** The supervisor and core unwrap `rtk proxy <cmd>`, and `rtk <cmd>` for
+    `git`, `ls`, `find` and `wc` only, and only for the pinned path, or the bare name `rtk` when the run has a pinned
+    saver (a private folder first on the agent's
     PATH makes the bare name that binary). Any other rtk is judged by its path, and core sends an unpinned rtk or
     rtk's own commands to a person. Approvals stay bound to the command the agent wrote. git through rtk is
     hardened like any other git in the run (a test runs the real rtk against a planted textconv).
   - **Savings on the timeline.** The run's `code.tool_decisions` entry says how many commands went through rtk and
-    the tokens it saved, read from a per-run rtk database. Telemetry is off, and the agent's `RTK_*` variables are
-    dropped.
+    the tokens it saved, read from a per-run rtk database. Telemetry, rtk's tee of failed output and its
+    `filters.toml` files are off, and the agent's `RTK_*` variables are dropped.
   - A small registry of wrappers (`packages/shared/src/token-savers.ts`) holds rtk only.
 - **Why a runner gave a round back.** On a T-HIS round, GitLab answered 500 to `git fetch`, and the task page only
   said "คืนงานแล้ว · MacBook Claude" and "รอรันเนอร์ว่าง".
   - The runner now sends a cause with a give-back it could not work: `git_fetch`, `git_auth`,
     `upstream_http_5xx`, `disk`, `agent_missing` or `other`, a one-line message with secrets and hosts cut out, and
-    the time. Core redacts it again and keeps it on the run. A git error of the code host is no longer a strike.
+    the time. The category comes from structured fields only: git's own stderr lines of a command that talked to the
+    code host (never `remote:` lines or file names), an errno, an agent that did not start. Core redacts the message
+    again (hosts, IP addresses, home folders) and keeps it on the run. A git error of the code host is no longer a
+    strike; any other git error still is.
   - The task page says it next to "คืนงานแล้ว": "GitLab ตอบ 500 ตอน git fetch · ลองใหม่ใน 2 นาที" (the message in
     a tooltip). The timeline has one entry per cause in a row, with a count, not one per attempt.
-  - Core retries after 1, 2, 5, 10, then every 15 minutes. No runner may claim the task before then
-    (`retry_later`), and the runner that gave it back waits for the same time.
+  - Core retries after 1, 2, 5, 10, then every 15 minutes (`retry_later` before then). The code host's causes hold
+    every runner off; one machine's causes (its access, disk, agent) hold off that runner only, so a healthy runner
+    takes the task at once. From the 7th give-back of a streak each one is a strike, so after three more the task
+    goes back to people.
   - A cause no retry fixes (the runner's access, its disk, a missing agent) tells the PMs and the one waiting for
     the round (the assignee, or the work item's owner for an AI task), once. After 30 minutes blocked on one cause
-    they hear "รอบพัฒนาไม่เริ่ม เพราะ GitLab ใช้ไม่ได้", once. Both notices are marked read when a run of the task
-    starts its agent.
+    they hear "รอบพัฒนาไม่เริ่ม เพราะ GitLab ใช้ไม่ได้", once. The notices carry no runner message. Both are marked
+    read when a run of the task succeeds.
+- **Hardened after a security review of the release.** Every finding has a regression test:
+  - **B1:** `rtk grep` runs ripgrep, whose `-L` follows links out of the worktree. grep (and npx, pip, cat, head,
+    tail, rg, …) is no longer rewritten or unwrapped; `rtk grep` is judged as rtk itself, a person's call.
+  - **M1:** the hook leaves a call any Bash deny rule of the run matches as written, so the operator's
+    `disallowedTools` still apply.
+  - **M2:** give-back categories from structured fields only, a strike from the 7th give-back of a streak, and the
+    notices cleared only by a successful run.
+  - **M3:** a machine's own causes back off that runner only.
+  - **Lows:** more redaction (hosts after "host", IP addresses, home folders; the stored note too; no message in
+    notices), group-writable folders refused, system folders first and `tokenSaverPath`, `.claude/` protected while
+    the hook replaces `disableAllHooks`, a pinned path must end in its name, rtk's tee and filter files off, and the
+    savings record kept for a kept worktree's follow-up.
 
 ## 1.80.0 — 2026-12-13
 

@@ -5,7 +5,7 @@ import type { AppDeps } from '../src/app.js'
 import { agentRuns, aiCalls, discussions, events, notifications, people, projectMembers, projects, runners, runnerSettings, tasks, workItems } from '../src/db/schema.js'
 import { claimTask, expireLeases, heartbeat, listAvailableTasks, myRuns, releaseHeldRun, releaseRun, requireLiveRun, type RunnerCtx } from '../src/runners/claims.js'
 import { storeSessionSteps } from '../src/runners/session.js'
-import { postProgress, writeKnowledge, getContextPack } from '../src/runners/work.js'
+import { postProgress, submitResult, writeKnowledge, getContextPack } from '../src/runners/work.js'
 import { meFromPerson, revokeRunner } from '../src/runners/records.js'
 import { newRunnerToken } from '../src/runners/tokens.js'
 import { deliverable } from '../src/routes/stream.js'
@@ -692,7 +692,7 @@ describe('give-back: why a runner handed a run back, and the retry (1.81.0)', ()
     expect(sent[0]!.body).not.toContain('gitlab.example.org')
   })
 
-  it('blocked 30 minutes on one cause: the owner and the PMs hear it once; cleared when a run starts its agent', async () => {
+  it('blocked 30 minutes on one cause: the owner and the PMs hear it once; cleared when a run succeeds, not when a retry starts', async () => {
     const db = await testDb()
     const pm = await person('pm')
     await db.insert(projectMembers).values({ projectId, personId: pm.id, roles: ['PM'] })
@@ -711,10 +711,67 @@ describe('give-back: why a runner handed a run back, and the retry (1.81.0)', ()
     const sent = await notices()
     expect(sent.map((n) => n.personId).sort()).toEqual([pm.id, owner.id].sort())
     expect(sent.every((n) => n.kind === 'work_item_stuck' && n.title.startsWith('รอบพัฒนาไม่เริ่ม เพราะ GitLab ใช้ไม่ได้'))).toBe(true)
-    // The next run starts its agent: the notices are read.
+    // The next run starts its agent: the notices stay (security review M2: a retry that fails again must not hide them).
     clock = new Date(Date.parse((await getTask(db, owner, implement.id)).run!.giveBack!.retryAt!) + 1000)
     const { run } = await claimTask(deps, rc, implement.id)
     await storeSessionSteps(deps, rc, run.id, { events: [{ at: at(), kind: 'text', text: 'hello' }] })
+    expect((await notices()).every((n) => n.readAt === null)).toBe(true)
+    // It succeeds: they are read.
+    await submitResult(deps, rc, { runId: run.id, text: 'Implemented' })
     expect((await notices()).every((n) => n.readAt !== null)).toBe(true)
+  })
+
+  it('security review of 1.81.0 (M2): from the 7th give-back of a streak each one is a strike; three strikes hand the task to people', async () => {
+    const rc = await runner(owner)
+    const states: string[] = []
+    for (let i = 0; i < 9; i++) {
+      const last = (await runsOf(implement.id)).sort((a, b) => b.startedAt.getTime() - a.startedAt.getTime())[0]
+      if (last?.giveBack?.retryAt) clock = new Date(Date.parse(last.giveBack.retryAt) + 1000)
+      await giveBack(rc, http500())
+      const [now] = (await runsOf(implement.id)).sort((a, b) => b.startedAt.getTime() - a.startedAt.getTime())
+      states.push(now!.state)
+    }
+    expect(states.slice(0, 6)).toEqual(Array(6).fill('released'))
+    expect(states.slice(6)).toEqual(['failed', 'failed', 'failed'])
+    const detail = await getWorkItemDetail(await testDb(), owner, itemId)
+    expect(detail.tasks.find((t) => t.id === implement.id)).toMatchObject({ aiStatus: 'failed', aiFailReason: 'runner_failed' })
+    // Still one timeline entry for the streak.
+    expect((await (await testDb()).select().from(events).where(eq(events.taskId, implement.id))).filter((e) => e.type === 'run.released' || e.type === 'run.failed')).toHaveLength(1)
+  })
+
+  it('security review of 1.81.0 (M3): one machine\'s cause holds off that runner only; the code host\'s holds off every runner', async () => {
+    const a = await runner(owner)
+    const b = await runner(owner, { name: 'healthy' })
+    await giveBack(a, { category: 'git_auth', message: 'fatal: Authentication failed', at: at() })
+    // A waits; B takes it at once.
+    expect(await listed(a)).not.toContain(implement.id)
+    await refused(claimTask(deps, a, implement.id), 'retry_later')
+    expect(await listed(b)).toContain(implement.id)
+    const { run } = await claimTask(deps, b, implement.id)
+    // B gives it back for the code host's 5xx: everyone waits, A included.
+    await releaseRun(deps, b, { runId: run.id, failed: false, reason: 'runner_environment: x', cause: http500() })
+    expect(await listed(a)).not.toContain(implement.id)
+    expect(await listed(b)).not.toContain(implement.id)
+    // A's streak is its own: B's run in between does not end it.
+    minutes(2)
+    await giveBack(a, { category: 'git_auth', message: 'fatal: Authentication failed', at: at() })
+    const mine = (await runsOf(implement.id)).filter((r) => r.runnerId === a.runner.id).sort((x, y) => y.startedAt.getTime() - x.startedAt.getTime())
+    expect(mine[0]!.giveBack).toMatchObject({ category: 'git_auth', count: 2, since: WED_10.toISOString() })
+  })
+
+  it('security review of 1.81.0 (L1): the stored note and the notices carry no host, IP address or token', async () => {
+    const db = await testDb()
+    const pm = await person('pm')
+    await db.insert(projectMembers).values({ projectId, personId: pm.id, roles: ['PM'] })
+    const rc = await runner(owner)
+    const { run } = await claimTask(deps, rc, implement.id)
+    // An older runner: only its reason.
+    await releaseRun(deps, rc, { runId: run.id, failed: false, reason: "runner_environment: git fetch failed: fatal: Authentication failed for 'https://oauth2:tok-abc@gitlab.int/lab/a.git/' via 10.1.2.3 in /home/svc-runner/work" })
+    const [ev] = (await db.select().from(events).where(eq(events.taskId, implement.id))).filter((e) => e.type === 'run.released')
+    const text = JSON.stringify(ev!.payload)
+    for (const gone of ['gitlab.int', 'tok-abc', '10.1.2.3', 'svc-runner']) expect(text, gone).not.toContain(gone)
+    const sent = await notices()
+    expect(sent.length).toBeGreaterThan(0)
+    for (const n of sent) for (const gone of ['gitlab.int', 'Authentication failed', '10.1.2.3']) expect(`${n.title} ${n.body}`).not.toContain(gone)
   })
 })

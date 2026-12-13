@@ -46,18 +46,52 @@ export const giveBackBackoffMinutes = (count: number) => GIVE_BACK_BACKOFF_MINUT
 export const GIVE_BACK_BLOCKED_MINUTES = 30
 
 /**
- * The category of a runner's error text (a git command's stderr, an executor that would not start, a full disk).
- * Read before the hosts are cut out; the first rule that matches wins.
+ * The category of a failed git command that talked to the code host (fetch, clone, ls-remote, push), read from git's
+ * own lines of its stderr. Security review of 1.81.0 (M2): never from text the agent can choose. Lines the remote
+ * sent (`remote: …`, which may echo file names) are skipped, and each rule matches a whole line in git's own wording
+ * (after an optional `git <cmd> failed: ` the runner puts in front). Anything else is `other`.
  */
-export function classifyGiveBack(text: string): GiveBackCategory {
-  const s = text.toLowerCase()
-  if (/\b(enospc|edquot)\b|no space left|disk quota|disk is full|read-only file system|\berofs\b/.test(s)) return 'disk'
-  if (/could not be started|is it installed|command not found|executable file not found|spawn \S+ enoent/.test(s)) return 'agent_missing'
-  if (/(returned error|http|status|error|response)[: ]+5\d\d\b|\b5\d\d (internal server error|bad gateway|service unavailable|gateway time-?out)/.test(s)) return 'upstream_http_5xx'
-  if (/authentication failed|could not read (username|password)|terminal prompts disabled|permission denied \(publickey|(returned error|http)[: ]+40[13]\b|access denied|invalid (username|password|credentials|token)|host key verification failed|repository not found/.test(s)) return 'git_auth'
-  if (/\bgit\b.*\b(fetch|clone|ls-remote|pull)\b|could not resolve host|unable to access|connection (refused|reset|timed out)|operation timed out|network is unreachable|early eof|rpc failed|ssl_error|tls|remote end hung up|could not read from remote/.test(s)) return 'git_fetch'
+export function classifyGitRemote(stderr: string): GiveBackCategory {
+  const lines = stderr
+    .split(/\r?\n/)
+    .map((l) => l.trim().replace(/^git [a-z-]+ failed: /, ''))
+    .filter((l) => l && !/^remote:/i.test(l))
+  const any = (re: RegExp) => lines.some((l) => re.test(l))
+  const access = String.raw`^fatal: unable to access '[^'\n]*': `
+  if (any(new RegExp(`${access}The requested URL returned error: 5\\d\\d$`)) || any(/^error: RPC failed; HTTP 5\d\d curl \d+/)) return 'upstream_http_5xx'
+  if (
+    any(new RegExp(`${access}The requested URL returned error: 40[13]$`)) ||
+    any(/^fatal: Authentication failed for '[^'\n]*'$/) ||
+    any(/^fatal: could not read (Username|Password) for '[^'\n]*': (terminal prompts disabled|No such device or address)$/) ||
+    any(/^[^\s:]+: Permission denied \(publickey[^)]*\)\.$/) ||
+    any(/^Host key verification failed\.$/)
+  )
+    return 'git_auth'
+  if (
+    any(new RegExp(`${access}(Could not resolve host: \\S+|Failed to connect to .+|Connection timed out.*|Operation timed out.*|Recv failure: .+|SSL .+|OpenSSL .+|gnutls_handshake\\(\\) failed: .+|Empty reply from server)$`)) ||
+    any(/^ssh: (connect to host \S+ port \d+: .+|Could not resolve hostname \S+: .+)$/) ||
+    any(/^fatal: the remote end hung up unexpectedly$/) ||
+    any(/^fatal: early EOF$/) ||
+    any(/^error: RPC failed; .+$/)
+  )
+    return 'git_fetch'
   return 'other'
 }
+
+/** The category of an error code of the file system (`ENOSPC`, …), or null. */
+export const giveBackOfErrno = (code: unknown): GiveBackCategory | null => (code === 'ENOSPC' || code === 'EDQUOT' || code === 'EROFS' ? 'disk' : null)
+
+/**
+ * The category of an older runner's `runner_environment: …` reason (it sends no cause): only its git lines count.
+ * @deprecated a 1.81 runner sends the category it read from structured fields.
+ */
+export const classifyGiveBack = classifyGitRemote
+
+/**
+ * A runner's give-backs of one cause in a row after which each further one counts as a failed run (a strike), so a
+ * cause that never passes ends with the task back with people instead of retries without end (M2).
+ */
+export const GIVE_BACK_STRIKE_AFTER = 6
 
 /** The code host's name for a message (`GitLab` by default). */
 export type HostName = 'GitLab' | 'GitHub'

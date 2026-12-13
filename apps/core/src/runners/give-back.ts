@@ -21,13 +21,13 @@ import type { WorkCtx } from '../work/context.js'
  *
  * - The cause is kept on the run (`agent_runs.give_back`), redacted again here, with how many runs of the task in a
  *   row gave it back for the same cause (`count`, `since`) and when the task may be claimed again (`retryAt`: 1, 2,
- *   5, 10, then every 15 minutes). Core enforces the wait for every runner (claims.ts), so none re-claims it in a
- *   tight loop.
+ *   5, 10, then every 15 minutes). Core enforces the wait (claims.ts): for every runner when the code host failed, for
+ *   the runner that gave it back when its own machine did. From the 7th give-back of a streak each one is a strike.
  * - The timeline has one entry per cause in a row: the first give-back's `run.released` (or `run.failed`), its
  *   `giveBack` updated with each repeat (count, last time, next retry). A repeat adds no entry.
  * - A cause that does not pass by itself (the runner's credentials, its disk, a missing agent) is a needs-attention
  *   notice to the PMs and the assignee, once per run of causes. After 30 minutes blocked on one cause they hear it once
- *   ("รอบพัฒนาไม่เริ่ม เพราะ GitLab ใช้ไม่ได้"). Both are cleared (marked read) when a run of the task starts its agent.
+ *   ("รอบพัฒนาไม่เริ่ม เพราะ GitLab ใช้ไม่ได้"). Both are cleared (marked read) when a run of the task succeeds.
  */
 
 export type StoredGiveBack = NonNullable<typeof agentRuns.$inferSelect.giveBack>
@@ -45,12 +45,18 @@ export function causeOf(input: { reason: string; cause?: GiveBackCause | undefin
   return { category: classifyGiveBack(text), message: redactGiveBack(text), at: now.toISOString() }
 }
 
-/** The give-back to store on the run: the streak it continues (the task's run before it, same cause) and the backoff. */
-export async function nextGiveBack(tx: Tx, taskId: string, runId: string, cause: GiveBackCause, now: Date): Promise<StoredGiveBack> {
+/**
+ * The give-back to store on the run: the streak it continues and the backoff. Security review of 1.81.0 (M3): a cause
+ * of the code host's (transient: every runner meets it) continues the task's streak (its run before this one); a
+ * cause of this machine's (its access, disk, agent) continues only this runner's own streak on the task, so another
+ * runner's run in between neither ends nor adds to it.
+ */
+export async function nextGiveBack(tx: Tx, taskId: string, runId: string, runnerId: string, cause: GiveBackCause, now: Date): Promise<StoredGiveBack> {
+  const transient = TRANSIENT_GIVE_BACKS.has(cause.category)
   const [prev] = await tx
     .select({ giveBack: agentRuns.giveBack })
     .from(agentRuns)
-    .where(and(eq(agentRuns.taskId, taskId), ne(agentRuns.id, runId)))
+    .where(and(eq(agentRuns.taskId, taskId), ne(agentRuns.id, runId), ...(transient ? [] : [eq(agentRuns.runnerId, runnerId)])))
     .orderBy(desc(agentRuns.startedAt), desc(agentRuns.id))
     .limit(1)
   const same = prev?.giveBack && prev.giveBack.category === cause.category ? prev.giveBack : null
@@ -127,7 +133,9 @@ export async function noticeGiveBack(ctx: WorkCtx, task: { id: string; projectId
         personId,
         kind: 'action',
         title: `รันเนอร์ทำงานนี้ไม่ได้: ${giveBackThai(g, host)} / A runner cannot work this task`,
-        body: `${g.message}\nต้องมีคนแก้ที่เครื่องรันเนอร์หรือสิทธิ์ของมัน / Someone needs to fix the runner or its access.`,
+        // Security review of 1.81.0 (L1): no runner message in a notice (it may go out by e-mail, LINE or Telegram);
+        // the task page has it for staff.
+        body: 'ต้องมีคนแก้ที่เครื่องรันเนอร์หรือสิทธิ์ของมัน ดูรายละเอียดในหน้างาน / Someone needs to fix the runner or its access; the task page has the details.',
         link: `/todo/${task.id}`,
         dedupeKey: `give-back:${task.id}:${g.since}`,
       })
@@ -137,7 +145,7 @@ export async function noticeGiveBack(ctx: WorkCtx, task: { id: string; projectId
         personId,
         kind: 'work_item_stuck',
         title: `${giveBackBlockedThai(g.category, host)} / The round has not started for ${GIVE_BACK_BLOCKED_MINUTES} minutes`,
-        body: `${giveBackThai(g, host)} (${g.count} ครั้ง / times)\n${g.message}`,
+        body: `${giveBackThai(g, host)} (${g.count} ครั้ง / times)`,
         link: `/todo/${task.id}`,
         dedupeKey: `give-back-blocked:${task.id}:${g.since}`,
       })
@@ -145,7 +153,10 @@ export async function noticeGiveBack(ctx: WorkCtx, task: { id: string; projectId
   }
 }
 
-/** A run of the task started its agent: its give-back notices are done with (marked read). */
+/**
+ * A run of the task succeeded: its give-back notices are done with (marked read). Security review of 1.81.0 (M2): not
+ * when a retry merely starts, which would hide a task that keeps failing at the same place.
+ */
 export async function clearGiveBackNotices(tx: Db | Tx, taskId: string): Promise<void> {
   await tx
     .update(notifications)
@@ -153,16 +164,21 @@ export async function clearGiveBackNotices(tx: Db | Tx, taskId: string): Promise
     .where(and(isNull(notifications.readAt), sql`(${like(notifications.dedupeKey, noticeKeys(taskId)[0]!)} or ${like(notifications.dedupeKey, noticeKeys(taskId)[1]!)})`))
 }
 
-/** SQL: the task waits out a give-back's backoff (any run of it with a `retryAt` still ahead). */
-export const backingOff = (now: Date) =>
-  sql<boolean>`exists (select 1 from ${agentRuns} gb where gb.task_id = ${tasks.id} and (gb.give_back ->> 'retryAt')::timestamptz > ${now.toISOString()}::timestamptz)`
+const TRANSIENT_SQL = sql.raw(`(${[...TRANSIENT_GIVE_BACKS].map((c) => `'${c}'`).join(', ')})`)
 
-/** When the task may be claimed again, or null (no give-back's backoff ahead). */
-export async function retryAtOf(tx: Db | Tx, taskId: string, now: Date): Promise<string | null> {
+/**
+ * SQL: the task waits out a give-back's backoff for this runner. Security review of 1.81.0 (M3): a cause of the code
+ * host's holds every runner off; a cause of one machine's (its access, disk, agent) holds off that runner only.
+ */
+export const backingOff = (now: Date, runnerId: string) =>
+  sql<boolean>`exists (select 1 from ${agentRuns} gb where gb.task_id = ${tasks.id} and (gb.give_back ->> 'retryAt')::timestamptz > ${now.toISOString()}::timestamptz and ((gb.give_back ->> 'category') in ${TRANSIENT_SQL} or gb.runner_id = ${runnerId}))`
+
+/** When this runner may claim the task again, or null (no give-back's backoff ahead for it). */
+export async function retryAtOf(tx: Db | Tx, taskId: string, now: Date, runnerId: string): Promise<string | null> {
   const [row] = await tx
     .select({ at: sql<string | null>`max((${agentRuns.giveBack} ->> 'retryAt')::timestamptz)` })
     .from(agentRuns)
-    .where(eq(agentRuns.taskId, taskId))
+    .where(and(eq(agentRuns.taskId, taskId), sql`((${agentRuns.giveBack} ->> 'category') in ${TRANSIENT_SQL} or ${agentRuns.runnerId} = ${runnerId})`))
   const at = row?.at ? new Date(row.at) : null
   return at && at.getTime() > now.getTime() ? at.toISOString() : null
 }

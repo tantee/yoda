@@ -24,8 +24,19 @@ import type { RunnerConfig } from './config.js'
 export type TokenSaver = PinnedTokenSaver & { version: string }
 export type TokenSaverState = { saver: TokenSaver } | { saver: null; why: string }
 
-/** Where a saver is looked for besides the runner's own PATH (a service's PATH is often short). */
-const WELL_KNOWN = (home: string) => ['/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', join(home, '.cargo', 'bin'), join(home, '.local', 'bin')]
+/**
+ * Where a saver is looked for. Security review of 1.81.0 (L2): the system's package folders first, before the runner's
+ * own PATH (a folder an npm or pip package can put an `rtk` in), then the user's tool folders.
+ */
+const SYSTEM_DIRS = ['/opt/homebrew/bin', '/usr/local/bin', '/usr/bin']
+const USER_DIRS = (home: string) => [join(home, '.cargo', 'bin'), join(home, '.local', 'bin')]
+const WELL_KNOWN = (home: string) => [...SYSTEM_DIRS, ...USER_DIRS(home)]
+
+/**
+ * Groups a folder or binary may be writable by (security review of 1.81.0, L2): the runner user's own primary group,
+ * and the groups whose members can become root anyway (wheel; macOS's admin, which owns Homebrew's folders).
+ */
+export const trustedGroups = (gid: number): number[] => [gid, 0, ...(process.platform === 'darwin' ? [80] : [])]
 
 const real = (p: string): string => {
   try {
@@ -41,7 +52,7 @@ const within = (p: string, root: string) => p === root || p.startsWith(root.ends
  * runner's user, not writable by everyone, and so is every folder above it; outside `forbidden` (the run folders, the
  * temp folder).
  */
-export function untrusted(file: string, opts: { uid: number; forbidden: string[] }): string | null {
+export function untrusted(file: string, opts: { uid: number; gid?: number; forbidden: string[] }): string | null {
   if (!isAbsolute(file)) return `${file} is not an absolute path`
   for (const f of opts.forbidden.map(real)) if (within(file, f)) return `${file} is inside ${f}, where runs write`
   let st
@@ -55,18 +66,22 @@ export function untrusted(file: string, opts: { uid: number; forbidden: string[]
   const owned = (s: { uid: number }) => s.uid === 0 || s.uid === opts.uid
   if (!owned(st)) return `${file} belongs to another user (uid ${st.uid})`
   if (st.mode & 0o002) return `${file} is writable by everyone`
+  const groups = trustedGroups(opts.gid ?? process.getgid?.() ?? -1)
+  const groupOk = (s: { mode: number; gid: number }) => !(s.mode & 0o020) || groups.includes(s.gid)
+  if (!groupOk(st)) return `${file} is writable by its group (gid ${st.gid})`
   for (let d = dirname(file); ; d = dirname(d)) {
     const ds = lstatSync(d)
     if (!owned(ds)) return `${d} belongs to another user (uid ${ds.uid})`
     if (ds.mode & 0o002) return `${d} is writable by everyone`
+    if (!groupOk(ds)) return `${d} is writable by its group (gid ${ds.gid})`
     if (d === dirname(d)) break
   }
   return null
 }
 
-/** The first `name` on the runner's PATH (absolute folders only) or in the well-known folders. */
+/** The first `name` in the system's package folders, then on the runner's PATH (absolute folders only), then the user's tool folders. */
 export function findSaver(name: TokenSaverName, env: NodeJS.ProcessEnv): string | null {
-  const dirs = [...(env.PATH ?? '').split(delimiter).filter((d) => d && isAbsolute(d)), ...WELL_KNOWN(env.HOME || homedir())]
+  const dirs = [...SYSTEM_DIRS, ...(env.PATH ?? '').split(delimiter).filter((d) => d && isAbsolute(d)), ...USER_DIRS(env.HOME || homedir())]
   for (const d of new Set(dirs)) {
     const p = join(d, name)
     try {
@@ -82,6 +97,7 @@ export function findSaver(name: TokenSaverName, env: NodeJS.ProcessEnv): string 
 export type ResolveDeps = {
   env?: NodeJS.ProcessEnv
   uid?: number
+  gid?: number
   /** Runs `<path> <args>` (`--version`, `--help`) and returns its output (tests); by default with an empty environment, 5 s at most. */
   probe?: (path: string, args: string[]) => string | null
   find?: (name: TokenSaverName, env: NodeJS.ProcessEnv) => string | null
@@ -98,14 +114,16 @@ const runProbe = (path: string, args: string[]): string | null => {
  * Finds and pins the runner's token saver (`tokenSaver` in the config). Called once, when the runner starts
  * (`tokenSaverFor` keeps the answer); never reads the agent's PATH or a worktree.
  */
-export function resolveTokenSaver(cfg: Pick<RunnerConfig, 'tokenSaver' | 'workRoot'>, deps: ResolveDeps = {}): TokenSaverState {
+export function resolveTokenSaver(cfg: Pick<RunnerConfig, 'tokenSaver' | 'workRoot'> & { tokenSaverPath?: string | undefined }, deps: ResolveDeps = {}): TokenSaverState {
   if (cfg.tokenSaver === 'off') return { saver: null, why: 'off in the runner config' }
   const name: TokenSaverName = 'rtk'
   const env = deps.env ?? process.env
-  const found = (deps.find ?? findSaver)(name, env)
+  // Security review of 1.81.0 (L2): the operator may name the binary (`tokenSaverPath`); it is checked the same way.
+  const found = cfg.tokenSaverPath ?? (deps.find ?? findSaver)(name, env)
   if (!found) return { saver: null, why: `no ${name} on the runner's PATH or in ${WELL_KNOWN('~').join(', ')}` }
   const path = real(found)
-  const why = untrusted(path, { uid: deps.uid ?? process.getuid?.() ?? -1, forbidden: deps.forbidden ?? [cfg.workRoot, tmpdir()] })
+  if (path.slice(path.lastIndexOf('/') + 1) !== name) return { saver: null, why: `${found} is not named ${name}` }
+  const why = untrusted(path, { uid: deps.uid ?? process.getuid?.() ?? -1, gid: deps.gid ?? process.getgid?.() ?? -1, forbidden: deps.forbidden ?? [cfg.workRoot, tmpdir()] })
   if (why) return { saver: null, why: `${found} is not trusted: ${why}` }
   const spec = TOKEN_SAVERS[name]
   const probe = deps.probe ?? runProbe
@@ -117,8 +135,8 @@ export function resolveTokenSaver(cfg: Pick<RunnerConfig, 'tokenSaver' | 'workRo
 
 const resolved = new Map<string, TokenSaverState>()
 /** The runner's token saver, found once per process and config (the runner's start). */
-export function tokenSaverFor(cfg: Pick<RunnerConfig, 'tokenSaver' | 'workRoot'>, deps?: ResolveDeps): TokenSaverState {
-  const key = `${cfg.tokenSaver}\0${cfg.workRoot}`
+export function tokenSaverFor(cfg: Pick<RunnerConfig, 'tokenSaver' | 'workRoot'> & { tokenSaverPath?: string | undefined }, deps?: ResolveDeps): TokenSaverState {
+  const key = `${cfg.tokenSaver}\0${cfg.workRoot}\0${cfg.tokenSaverPath ?? ''}`
   let st = resolved.get(key)
   if (!st) {
     st = resolveTokenSaver(cfg, deps)
@@ -138,7 +156,7 @@ export const describeTokenSaver = (st: TokenSaverState) => (st.saver ? `${st.sav
  */
 export function saverForRun(st: TokenSaverState, cfg: Pick<RunnerConfig, 'workRoot'>, log: (l: string) => void): TokenSaver | null {
   if (!st.saver) return null
-  const why = existsSync(st.saver.path) ? untrusted(st.saver.path, { uid: process.getuid?.() ?? -1, forbidden: [cfg.workRoot, tmpdir()] }) : `${st.saver.path} is gone`
+  const why = existsSync(st.saver.path) ? untrusted(st.saver.path, { uid: process.getuid?.() ?? -1, gid: process.getgid?.() ?? -1, forbidden: [cfg.workRoot, tmpdir()] }) : `${st.saver.path} is gone`
   if (why) {
     log(`token saver: not used in this run: ${why} (restart the runner to find it again)`)
     return null
@@ -156,6 +174,9 @@ export function saverEnv(env: NodeJS.ProcessEnv, saver: PinnedTokenSaver | null,
   if (!saver) return out
   const spec = TOKEN_SAVERS[saver.name]
   Object.assign(out, spec.env)
+  // Security review of 1.81.0 (L5): rtk keeps no raw output of failed commands under the owner's HOME (tee), and reads
+  // no filters.toml of the owner's or the repository's: the agent sees what rtk's built-in filters print.
+  Object.assign(out, spec.isolate)
   if (db) out[spec.dbEnv] = db
   return out
 }
@@ -190,7 +211,7 @@ export function readSavings(saver: TokenSaver, db: string): { name: TokenSaverNa
  * The runner's status line for its token saver: `rtk 0.37.1 (/…/rtk)` when its code runs use one, else `off (why)`.
  * Only a supervised Claude Code run uses it (the supervisor judges and rewrites the calls).
  */
-export function tokenSaverStatus(cfg: Pick<RunnerConfig, 'tokenSaver' | 'workRoot' | 'supervise' | 'executor'>, deps?: ResolveDeps): { level: 'ok' | 'warn'; detail: string } {
+export function tokenSaverStatus(cfg: Pick<RunnerConfig, 'tokenSaver' | 'workRoot' | 'supervise' | 'executor'> & { tokenSaverPath?: string | undefined }, deps?: ResolveDeps): { level: 'ok' | 'warn'; detail: string } {
   if (cfg.tokenSaver !== 'off' && (!cfg.supervise || cfg.executor !== 'claude')) return { level: cfg.tokenSaver === 'rtk' ? 'warn' : 'ok', detail: `off (only a supervised Claude Code run uses one: "supervise": true, "executor": "claude")` }
   const st = tokenSaverFor(cfg, deps)
   return { level: !st.saver && cfg.tokenSaver === 'rtk' ? 'warn' : 'ok', detail: describeTokenSaver(st) }

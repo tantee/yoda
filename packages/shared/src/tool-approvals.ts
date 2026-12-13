@@ -238,9 +238,13 @@ const redirectText = (r: { op: string; target: string }) => (r.op.endsWith('&') 
  * the reader read them, and the result is read again: unless it reads as exactly the same commands with only the
  * saver in front, nothing is rewritten (`null`). Also `null` when no command is one the saver takes.
  */
-export function rewriteForTokenSaver(line: string, saver: PinnedTokenSaver): string | null {
+export function rewriteForTokenSaver(line: string, saver: PinnedTokenSaver, denials: readonly string[] = []): string | null {
   const read = readCommand(line)
   if (!read.ok || read.operators.length !== read.segments.length - 1) return null
+  // Security review of 1.81.0 (M1): the hook runs before Claude Code's deny rules, which would then see the rewritten
+  // text. A call the operator's Bash rules deny (as a whole or any of its commands) is left as written, so they hold.
+  const texts = [line, ...read.segments.map((seg) => [...seg.assigns, ...seg.argv].join(' '))]
+  if (texts.some((t) => denials.some((rule) => bashRuleMatches(rule, t)))) return null
   const spec = TOKEN_SAVERS[saver.name]
   let changed = false
   const segments = read.segments.map((seg) => {
@@ -256,9 +260,27 @@ export function rewriteForTokenSaver(line: string, saver: PinnedTokenSaver): str
     if (read.operators[i]) parts.push(read.operators[i]!)
   })
   const out = parts.join(' ')
+  if (denials.some((rule) => bashRuleMatches(rule, out))) return null
   const again = readCommand(out)
   if (!again.ok || JSON.stringify(again.segments) !== JSON.stringify(segments) || JSON.stringify(again.operators) !== JSON.stringify(read.operators)) return null
   return out
+}
+
+/**
+ * Whether a Claude Code permission rule for Bash matches a command text, read wide (a rule that may match counts):
+ * `Bash` alone matches everything, `Bash(prefix:*)` a command starting with the prefix, `Bash(a * b)` with `*` as any
+ * text, `Bash(exact)` that command. Other tools' rules never match.
+ */
+export function bashRuleMatches(rule: string, command: string): boolean {
+  const text = command.replace(/\s+/g, ' ').trim()
+  if (rule === 'Bash' || rule === 'Bash(*)' || rule === 'Bash()') return true
+  const m = /^Bash\(([\s\S]*)\)$/.exec(rule)
+  if (!m) return false
+  const inner = m[1]!.replace(/\s+/g, ' ').trim()
+  if (inner.endsWith(':*')) return text.startsWith(inner.slice(0, -2).trimEnd())
+  if (!inner.includes('*')) return text === inner
+  const re = new RegExp(`^${inner.split('*').map((p) => p.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`)
+  return re.test(text)
 }
 
 const quoteWord = (w: string) => (/^[A-Za-z0-9_./:=@%+,-]+$/.test(w) ? w : `'${w.replaceAll("'", `'\\''`)}'`)

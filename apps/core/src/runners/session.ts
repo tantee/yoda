@@ -1,4 +1,3 @@
-import { clearGiveBackNotices } from './give-back.js'
 import {
   cleanSessionText,
   clip,
@@ -104,8 +103,6 @@ export async function storeSessionSteps(
       values.push({ runId, seq: last + 1 + take.length, at: now, kind: 'note', text: `session_full:${SESSION_STEPS_MAX}`, tool: null, ok: null })
     }
     const rows = values.length ? await tx.insert(runSessionEvents).values(values).returning() : []
-    // 1.81.0: the agent started: the task's give-back notices are done with (give-back.ts).
-    if (last === 0 && rows.length && run.taskId) await clearGiveBackNotices(tx, run.taskId)
     return { run, rows, full }
   })
   if (stored.rows.length) {

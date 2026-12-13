@@ -145,6 +145,14 @@ export const CODE_BRANCH_DENIALS = ['-d', '-D', '--delete', '-m', '-M', '--move'
   `Bash(git branch ${o}:*)`,
   `Bash(git branch * ${o}*)`,
 ])
+/**
+ * Security review of 1.81.0 (L3): with the token saver's hook the run's settings no longer turn every hook off, so a
+ * code run's file tools never write Claude Code's own folder (agents and skills with hooks of their own). The
+ * supervisor refuses any case of `.claude` when it is asked; these cover the common spellings without a prompt.
+ */
+export const CLAUDE_CONFIG_DENIALS = ['.claude', '.Claude', '.CLAUDE'].flatMap((n) =>
+  ['Write', 'Edit', 'MultiEdit', 'NotebookEdit'].flatMap((t) => [`${t}(./${n}/**)`, `${t}(./**/${n}/**)`]),
+)
 const codeDenials = (disallowed: readonly string[]): string[] =>
   disallowed.includes('Bash(git branch:*)') ? [...disallowed.filter((t) => t !== 'Bash(git branch:*)'), ...CODE_BRANCH_DENIALS] : [...disallowed]
 
@@ -160,7 +168,7 @@ export function claudeExecutor(
         ? agentTools(cfg, input.agent.exec, input.agent.web, input.agent.knowledge, input.agent.files, input.agent.toolRules, input.agent.write ?? null, input.agent.infraChange ?? false, input.agent.mockup ?? false)
         : input.code
           ? // A code run (1.70.0, security review M1): its git commands, never on .git itself or outside the worktree.
-            { allowed: [...new Set([...cfg.allowedTools, ...input.code.allow])], disallowed: [...codeDenials(cfg.disallowedTools), ...agentGitDenials('.'), ...CODE_GIT_DENIALS], mode: cfg.permissionMode }
+            { allowed: [...new Set([...cfg.allowedTools, ...input.code.allow])], disallowed: [...codeDenials(cfg.disallowedTools), ...agentGitDenials('.'), ...CODE_GIT_DENIALS, ...(saver ? CLAUDE_CONFIG_DENIALS : [])], mode: cfg.permissionMode }
           : { allowed: cfg.allowedTools, disallowed: cfg.disallowedTools, mode: cfg.permissionMode }
       // A folder added read-only (an upstream checkout, a step's in/) is read-only for Claude too, not by the prompt
       // alone (security review L4): file edits there are denied (an absolute path rule starts with //).

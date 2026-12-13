@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { PinnedTokenSaver } from '../src/token-savers.js'
-import { normalizedCommand, readCommand, rewriteForTokenSaver, unwrapCommand } from '../src/tool-approvals.js'
+import { bashRuleMatches, normalizedCommand, readCommand, rewriteForTokenSaver, unwrapCommand } from '../src/tool-approvals.js'
+import { PinnedTokenSaver as PinnedSchema } from '../src/token-savers.js'
 
 const argvs = (line: string) => {
   const r = readCommand(line)
@@ -127,13 +128,13 @@ describe('rewriteForTokenSaver (1.81.0)', () => {
   it('puts the pinned rtk before the commands it takes, keeping the rest as the shell reads it', () => {
     expect(rewriteForTokenSaver('git status', saver)).toBe(`${RTK} git status`)
     expect(rewriteForTokenSaver('git status --short | head -50; git log --oneline -15', saver)).toBe(`${RTK} git status --short | head -50 ; ${RTK} git log --oneline -15`)
-    expect(rewriteForTokenSaver(`grep -rn 'a b' src 2>/dev/null`, saver)).toBe(`${RTK} grep -rn 'a b' src 2>/dev/null`)
+    expect(rewriteForTokenSaver(`find src -name 'a b' 2>/dev/null`, saver)).toBe(`${RTK} find src -name 'a b' 2>/dev/null`)
     expect(rewriteForTokenSaver('git diff 2>&1 && ls -la', saver)).toBe(`${RTK} git diff 2>&1 && ${RTK} ls -la`)
     expect(rewriteForTokenSaver(`git commit -m "it's done"`, saver)).toBe(`${RTK} git commit -m 'it'\\''s done'`)
   })
 
   it('reads back as the same commands with only the saver in front', () => {
-    for (const line of ['git status --short | head -50; git log --oneline -15', `grep -rn 'x' . 2>/dev/null | wc -l`, 'git diff 2>&1 && ls -la', `find . -name 'a b'`]) {
+    for (const line of ['git status --short | head -50; git log --oneline -15', `find . -name 'x' 2>/dev/null | wc -l`, 'git diff 2>&1 && ls -la', `find . -name 'a b'`]) {
       const out = rewriteForTokenSaver(line, saver)!
       const a = readCommand(line)
       const b = readCommand(out)
@@ -149,5 +150,52 @@ describe('rewriteForTokenSaver (1.81.0)', () => {
     for (const line of ['echo hi', 'cat a.txt', 'sed -n 1p a', 'yoda-check test', 'FOO=1 git status', 'git status\ngit log', 'git log $(x)', `${RTK} git status`, 'rtk git status', './git status']) {
       expect(rewriteForTokenSaver(line, saver), line).toBeNull()
     }
+  })
+})
+
+describe('the token saver after the 1.81.0 security review', () => {
+  const RTK = '/opt/homebrew/Cellar/rtk/0.37.1/bin/rtk'
+  const saver: PinnedTokenSaver = { name: 'rtk', path: RTK }
+
+  it('B1: never rewrites or unwraps grep (rtk runs ripgrep, where -L follows links out of the worktree)', () => {
+    expect(rewriteForTokenSaver('grep x . -L', saver)).toBeNull()
+    expect(rewriteForTokenSaver('grep -rn x src', saver)).toBeNull()
+    expect(unwrapCommand(['rtk', 'grep', 'x', '.', '-L'], [saver]).argv[0]).toBe('rtk')
+    expect(unwrapCommand([RTK, 'grep', 'x'], [saver]).argv[0]).toBe(RTK)
+    expect(normalizedCommand('rtk grep x . -L', [saver])).toBe('rtk grep x . -L')
+  })
+
+  it('L4: unwraps only what rtk runs as the same program (not npx, pip, cat, head, tail, rg)', () => {
+    for (const cmd of ['npx', 'pip', 'cat', 'head', 'tail', 'rg', 'diff', 'tree', 'node', 'make']) {
+      expect(unwrapCommand(['rtk', cmd, 'x'], [saver]).argv[0], cmd).toBe('rtk')
+    }
+    for (const cmd of ['git', 'ls', 'find', 'wc']) expect(unwrapCommand(['rtk', cmd, 'x'], [saver]).argv[0], cmd).toBe(cmd)
+    // `rtk proxy` runs the command as given (no shell, no other program): still unwrapped.
+    expect(unwrapCommand(['rtk', 'proxy', 'npx', 'tsc'], [saver]).argv).toEqual(['npx', 'tsc'])
+  })
+
+  it('M1: leaves a call any Bash deny rule matches as written (as a whole, any of its commands, or rewritten)', () => {
+    expect(rewriteForTokenSaver('git commit -m x', saver, ['Bash(git commit:*)'])).toBeNull()
+    expect(rewriteForTokenSaver('git status && git add a', saver, ['Bash(git add:*)'])).toBeNull()
+    expect(rewriteForTokenSaver('ls src', saver, ['Bash(ls *)'])).toBeNull()
+    expect(rewriteForTokenSaver('git log -1', saver, ['Bash'])).toBeNull()
+    expect(rewriteForTokenSaver('git status', saver, ['Bash(*rtk*)'])).toBeNull()
+    // Rules for other commands or tools leave the rewrite on.
+    expect(rewriteForTokenSaver('git status', saver, ['Bash(git push:*)', 'Read(./x)', 'mcp__yoda__claim_task'])).toBe(`${RTK} git status`)
+  })
+
+  it('M1: reads Claude Code rule shapes', () => {
+    expect(bashRuleMatches('Bash(git commit:*)', 'git commit -m x')).toBe(true)
+    expect(bashRuleMatches('Bash(git commit:*)', 'git  commit')).toBe(true)
+    expect(bashRuleMatches('Bash(git commit:*)', 'git status')).toBe(false)
+    expect(bashRuleMatches('Bash(git diff * --output*)', 'git diff HEAD --output=x')).toBe(true)
+    expect(bashRuleMatches('Bash(npm test)', 'npm test')).toBe(true)
+    expect(bashRuleMatches('Bash(npm test)', 'npm test x')).toBe(false)
+    expect(bashRuleMatches('Write(./.git)', 'git status')).toBe(false)
+  })
+
+  it('L5: a pinned saver\'s path must end in its name (a runner cannot name /bin/sh as its rtk)', () => {
+    expect(PinnedSchema.safeParse({ name: 'rtk', path: RTK }).success).toBe(true)
+    for (const path of ['/bin/sh', '/usr/bin/env', '/opt/rtk/', '/opt/xrtk', 'rtk']) expect(PinnedSchema.safeParse({ name: 'rtk', path }).success, path).toBe(false)
   })
 })

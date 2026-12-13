@@ -1,3 +1,4 @@
+import { clearGiveBackNotices } from './give-back.js'
 import type { Me, Runner } from '@yoda/shared'
 import { and, asc, eq, inArray, type SQL, sql } from 'drizzle-orm'
 import { heldThrough } from './hold.js'
@@ -183,6 +184,8 @@ export async function endRun(
   if (!run.taskId) return run
   // Files a step's run handed back through out/ stay only with a result (runner-step-files §3).
   if (opts.state !== 'succeeded') await ctx.tx.delete(attachments).where(eq(attachments.runId, run.id))
+  // 1.81.0 (security review M2): a run of the task succeeded: its give-back notices are done with.
+  else await clearGiveBackNotices(ctx.tx, run.taskId)
   const [task] = await ctx.tx.select().from(tasks).where(eq(tasks.id, run.taskId))
   if (!task) return run
   if (opts.reopen !== false) await reopenTaskAfterRun(ctx.tx, task)

@@ -1,16 +1,31 @@
 import { describe, expect, it } from 'vitest'
-import { classifyGiveBack, giveBackBackoffMinutes, giveBackBlockedThai, giveBackThai, redactGiveBack } from '../src/index.js'
+import { classifyGitRemote, giveBackOfErrno, giveBackBackoffMinutes, giveBackBlockedThai, giveBackThai, redactGiveBack } from '../src/index.js'
 
 describe('give-back causes (1.81.0)', () => {
-  it('classifies a runner error', () => {
-    expect(classifyGiveBack("fatal: unable to access 'https://gitlab.example.org/a.git/': The requested URL returned error: 500")).toBe('upstream_http_5xx')
-    expect(classifyGiveBack('error: RPC failed; HTTP 502 curl 22')).toBe('upstream_http_5xx')
-    expect(classifyGiveBack("git fetch origin: fatal: unable to access 'https://h/': Could not resolve host: h")).toBe('git_fetch')
-    expect(classifyGiveBack('fatal: Authentication failed for https://h/a.git')).toBe('git_auth')
-    expect(classifyGiveBack('git@h: Permission denied (publickey).')).toBe('git_auth')
-    expect(classifyGiveBack("cannot create /w/run: ENOSPC: no space left on device")).toBe('disk')
-    expect(classifyGiveBack('claude could not be started: is it installed?')).toBe('agent_missing')
-    expect(classifyGiveBack('the agent printed no JSON result')).toBe('other')
+  it('classifies a failed remote git command by git\'s own lines', () => {
+    expect(classifyGitRemote("git fetch failed: fatal: unable to access 'https://[host]/a.git/': The requested URL returned error: 500")).toBe('upstream_http_5xx')
+    expect(classifyGitRemote('error: RPC failed; HTTP 502 curl 22 The requested URL returned error: 502\nfatal: expected flush after ref listing')).toBe('upstream_http_5xx')
+    expect(classifyGitRemote("fatal: unable to access 'https://h/a.git/': Could not resolve host: h")).toBe('git_fetch')
+    expect(classifyGitRemote('ssh: connect to host h port 22: Connection refused\nfatal: Could not read from remote repository.')).toBe('git_fetch')
+    expect(classifyGitRemote("fatal: Authentication failed for 'https://h/a.git/'")).toBe('git_auth')
+    expect(classifyGitRemote('git@h: Permission denied (publickey).')).toBe('git_auth')
+    expect(classifyGitRemote("fatal: unable to access 'https://h/a.git/': The requested URL returned error: 403")).toBe('git_auth')
+    expect(classifyGitRemote('something else')).toBe('other')
+    expect(giveBackOfErrno('ENOSPC')).toBe('disk')
+    expect(giveBackOfErrno('ENOENT')).toBeNull()
+  })
+
+  it('security review of 1.81.0 (M2): text the agent chose never makes a give-back', () => {
+    for (const text of [
+      'conflict markers left in error: 503.txt',
+      'files still unmerged: docs/git pull.md',
+      "git add failed: fatal: pathspec 'src/pull.ts' did not match any files",
+      'git push failed: remote: error: 503 service unavailable.txt is a secret\nremote: The requested URL returned error: 500\nTo https://h/a.git\n ! [remote rejected] x -> x (pre-receive hook declined)',
+      'remote: fatal: Authentication failed for \'x\'',
+      'the agent printed no JSON result: error 502',
+    ]) {
+      expect(classifyGitRemote(text), text).toBe('other')
+    }
   })
 
   it('redacts secrets and hosts, one line, at most 300 characters', () => {
@@ -22,6 +37,22 @@ describe('give-back causes (1.81.0)', () => {
     expect(redactGiveBack('ssh: git@git.hospital.ac.th: Permission denied')).not.toContain('hospital')
     expect(redactGiveBack('x'.repeat(1000))).toHaveLength(300)
     expect(redactGiveBack('  ')).toBe('runner error')
+  })
+
+  it('security review of 1.81.0 (L1): no host, IP address or home folder is left', () => {
+    for (const [text, gone] of [
+      ["fatal: unable to access 'https://h/': Could not resolve host: gitlab.int", 'gitlab.int'],
+      ['Could not resolve host: gitlab.foo.co.uk', 'gitlab.foo'],
+      ['ssh: connect to host gitlab-01 port 22: Connection refused', 'gitlab-01'],
+      ['Failed to connect to 10.20.30.40 port 443 after 3 ms', '10.20.30.40'],
+      ['Failed to connect to fe80::1:2:3 port 443', 'fe80::1:2:3'],
+      ["open('/Users/somebody/work/x')", 'somebody'],
+      ['cannot write /home/runner7/x', 'runner7'],
+      ['C:\\Users\\someone\\x failed', 'someone'],
+    ] as const) {
+      expect(redactGiveBack(text), text).not.toContain(gone)
+    }
+    expect(redactGiveBack('ssh: connect to host gitlab-01 port 22')).toContain('port 22')
   })
 
   it('backs off 1, 2, 5, 10, then 15 minutes', () => {

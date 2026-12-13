@@ -333,11 +333,21 @@ printf '%s\\n' '${JSON.stringify(claudeResult)}'`,
     expect(settings().hooks).toEqual({ PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: hook, timeout: 10 }] }] })
     expect(settings().disableAllHooks).toBeUndefined()
     expect(allowedOf()).toEqual(expect.arrayContaining(['Bash(git commit:*)', 'Bash(git status:*)']))
+    // Security review of 1.81.0 (L3, L5): without disableAllHooks, Claude Code's own folder is denied to the file
+    // tools; rtk keeps no tee and reads no filters.toml.
+    const deniedOf = () => {
+      const args = readFileSync(join(out, 'claude-args'), 'utf8').split('\n')
+      return args.slice(args.indexOf('--disallowedTools') + 1)
+    }
+    expect(deniedOf()).toEqual(expect.arrayContaining(['Write(./.claude/**)', 'Edit(./**/.claude/**)', 'MultiEdit(./.CLAUDE/**)']))
+    expect(agentEnvText).toMatch(/^RTK_TEE=0$/m)
+    expect(agentEnvText).toMatch(/^RTK_NO_TOML=1$/m)
 
     // No saver (none found): no hook, the PATH as before, and no rtk variable of the owner's.
     await claudeExecutor(cfg(), { env: ownerEnv }).run({ dir: clone, prompt: 'p', mcpConfigPath: '/x', timeoutMs: 10_000, code: { allow: ['Bash(git commit:*)'], supervisor } })
     expect(settings()).toMatchObject({ disableAllHooks: true })
     expect(settings().hooks).toBeUndefined()
+    expect(deniedOf()).not.toContain('Write(./.claude/**)')
     expect(readFileSync(join(out, 'claude-rtk'), 'utf8').trim()).toBe(join(bin, 'rtk'))
     expect(readFileSync(join(out, 'claude-env'), 'utf8')).not.toMatch(/^RTK_/m)
     // A saver without a supervisor is not used (nothing would judge the rewritten calls).
