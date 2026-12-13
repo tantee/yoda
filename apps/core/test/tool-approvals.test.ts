@@ -184,6 +184,12 @@ describe('hardRisk', () => {
     }
     expect(hardRisk('Bash', 'gzip -k notes.txt')).toBeNull()
   })
+  it('knows more extractors, and reads a name that looks like one as one (security re-review 3, S2)', () => {
+    for (const cmd of ['unar a.rar', 'lzma -d a.lzma', 'unlzma a.lzma', 'lzip -d a.lz', 'bsdcpio -i', 'dpkg-deb -x a.deb .', 'rpm2cpio a.rpm', 'cabextract a.cab', 'arj x a.arj', 'lha x a.lzh', 'rar x a.rar', 'hdiutil attach a.dmg', 'zstd --decompress a.zst', 'pigz -d a.gz', 'unsquashfs a.img', 'innoextract setup.exe', 'myunzipper a', 'xar -xf a.pkg', 'pkgutil --expand a.pkg x']) {
+      expect(hardRisk('Bash', cmd), cmd).toBe('archive')
+    }
+    for (const cmd of ['gzip -k notes.txt', 'xz notes.txt', 'grep -rn tar src', 'git status']) expect(hardRisk('Bash', cmd), cmd).toBeNull()
+  })
   it('redacts secrets in every header form (security review L7)', () => {
     // The header name is built in pieces so the repository's secret scanner does not read the fake value as real.
     const key = ['X', 'Api', 'Key'].join('-')
@@ -329,6 +335,19 @@ describe('request_tool_approval', () => {
     // No repository: not for good either.
     const norepo = await requestToolApproval(withAi(), rc, { runId: run.id, requestKey: 'nr', tool: 'Bash', command: 'touch b.txt', normalized: 'touch b.txt', cwd: '.', why: 'x', waitSeconds: 600 })
     await expect(decideToolApproval(deps, pm, norepo.approvalId, { answer: 'always' })).rejects.toMatchObject({ body: { reason: 'always_not_allowed' } })
+  })
+
+  it('a word the runner saw go through a link out is a hard risk: a person decides, never for good (security re-review 3, S2)', async () => {
+    verdict = { risk: 'low', verdict: 'approve', reason: 'Inside the worktree.' }
+    const { run } = await claimTask(deps, rc, taskId)
+    const st = await requestToolApproval(withAi(), rc, { runId: run.id, requestKey: 'lk', repoId, tool: 'Bash', command: 'mv x out/evil', normalized: 'mv x out/evil', cwd: '.', why: 'not on the list', outside: ['out/evil'], waitSeconds: 600 })
+    expect(st.status).toBe('pending')
+    expect(aiCalls).toBe(0)
+    const view = (await listTaskApprovals(deps.db, pm, taskId)).approvals.find((a) => a.id === st.approvalId)!
+    expect(view).toMatchObject({ aiRisk: 'high', alwaysAllowed: false })
+    await expect(decideToolApproval(deps, pm, st.approvalId, { answer: 'always' })).rejects.toMatchObject({ body: { reason: 'always_not_allowed' } })
+    // Without the runner's word, the same command is the AI's call.
+    expect((await requestToolApproval(withAi(), rc, { runId: run.id, requestKey: 'lk2', repoId, tool: 'Bash', command: 'mv x out/evil', normalized: 'mv x out/evil', cwd: '.', why: 'x', waitSeconds: 600 })).status).toBe('approved')
   })
 
   it('another runner cannot read or ask on the run', async () => {

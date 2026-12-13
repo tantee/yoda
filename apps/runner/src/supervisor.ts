@@ -27,7 +27,13 @@ import { redactCommand } from './build-tools.js'
 
 export type PromptRequest = { tool_name: string; input: Record<string, unknown>; tool_use_id?: string }
 export type PromptAnswer = { behavior: 'allow'; updatedInput: Record<string, unknown> } | { behavior: 'deny'; message: string }
-export type LocalVerdict = { verdict: 'allow' | 'deny' | 'escalate'; why: string; normalized: string }
+export type LocalVerdict = {
+  verdict: 'allow' | 'deny' | 'escalate'
+  why: string
+  normalized: string
+  /** An escalated command's words that name a place outside the run's folders, links followed (core makes it a hard risk). */
+  outside?: string[]
+}
 
 /** The run's folders: where the agent may read (`roots`) and write (`writable`). The first root is the worktree. */
 export type SupervisorScope = {
@@ -374,7 +380,33 @@ export function judgeLocally(req: PromptRequest, scope: SupervisorScope): LocalV
   }
   // `&` leaves a process running after the call: a person or the AI decides.
   if (!escalate && read.operators.includes('&')) escalate = 'it leaves a process running in the background'
-  return escalate ? { verdict: 'escalate', why: escalate, normalized } : { verdict: 'allow', why: 'reads, or works with git, inside the worktree', normalized }
+  if (!escalate) return { verdict: 'allow', why: 'reads, or works with git, inside the worktree', normalized }
+  const outside = outsideWords(read.segments, scope.worktree, roots)
+  return { verdict: 'escalate', why: escalate, normalized, ...(outside.length ? { outside } : {}) }
+}
+
+/**
+ * Security re-review 3, S2: the words of an escalated command that name a place outside the run's folders once the
+ * worktree's links are followed: an operand, the value of `--opt=` or `key=`, an attached short option's value
+ * (`-t/abs`), a redirect's target. Core reads the words as written and cannot see that `out/evil` goes through a link
+ * out of the worktree (`mv x out/evil`); the runner tells it, and a person decides.
+ */
+export function outsideWords(segments: ShellSegment[], worktree: string, roots: string[]): string[] {
+  const out = new Set<string>()
+  for (const seg of segments) {
+    const words = [...unwrapCommand(seg.argv).argv.slice(1), ...seg.redirects.filter((r) => !r.target.startsWith('&')).map((r) => r.target)]
+    for (const w of words) {
+      const values = [w, w.replace(/^(--?[A-Za-z][\w-]*=|[A-Za-z_]+=)/, '')]
+      const short = /^-[A-Za-z]+([^A-Za-z].*)$/.exec(w)
+      if (short) values.push(short[1]!.replace(/^=/, ''))
+      for (const v of values) {
+        if (!v || v === '-' || v === '/dev/null' || v.startsWith('-')) continue
+        if (!inside(canon(v, worktree), roots)) out.add(w.slice(0, 500))
+      }
+      if (out.size >= 20) return [...out]
+    }
+  }
+  return [...out]
 }
 
 function judgeSegment(seg: ShellSegment, worktree: string, roots: string[], linksOut = false): Verdict {

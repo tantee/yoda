@@ -1,7 +1,8 @@
-import { existsSync, realpathSync } from 'node:fs'
-import { delimiter, isAbsolute, resolve, sep } from 'node:path'
+import { existsSync } from 'node:fs'
+import { delimiter, isAbsolute, sep } from 'node:path'
 import type { RunUsage } from '@yoda/shared'
 import type { SessionListener } from '../session.js'
+import { canon } from '../supervisor.js'
 
 export type ExecutorInput = {
   /** The worktree the agent works in (its cwd). */
@@ -190,20 +191,16 @@ export function agentEnv(env: NodeJS.ProcessEnv, executor: 'claude' | 'codex' = 
  * name such as `cat` or `rtk` find a program the agent wrote.
  */
 export function agentPath(path: string, folders: string[] = []): string {
-  const real = (p: string) => {
-    try {
-      return realpathSync.native(p)
-    } catch {
-      return resolve(p)
-    }
-  }
+  // Security re-review 3, S1: both sides by the supervisor's `canon`, links followed whether or not the path exists yet
+  // (`/var/…` and `/private/var/…` on macOS; a `node_modules/.bin` the agent could still create is inside).
+  const real = (p: string) => canon(p)
   const roots = folders.map(real)
   return path
     .split(delimiter)
     .filter((d) => d && isAbsolute(d))
     .filter((d) => {
       const c = real(d)
-      return !roots.some((r) => c === r || c.startsWith(r + sep))
+      return !roots.some((r) => r === '/' || c === r || c.startsWith(r + sep))
     })
     .join(delimiter)
 }

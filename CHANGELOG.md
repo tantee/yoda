@@ -81,7 +81,14 @@ runner older than 1.80 keeps working as before: it does not ask core for approva
       cannot follow a link put in its place by a parallel call. `git restore --source` always goes to supervision.
       A walk that is cut off before its end (a very large worktree) counts as if such a link were there.
     - The agent's PATH keeps only absolute folders outside the run's folders. Relative and empty entries are
-      dropped, so a bare `cat` or `rtk` never finds a program the agent wrote.
+      dropped, so a bare `cat` or `rtk` never finds a program the agent wrote. Both sides are compared by their
+      real paths, links followed, even for a folder that does not exist yet (`/var` and `/private/var` on macOS).
+    - More extractors go to a person (`unar`, `lzma -d`, `bsdcpio`, `dpkg-deb -x`, `rpm2cpio`, `cabextract`,
+      `hdiutil`, …), and the list fails closed: a name that looks like an archiver (`*zip`, `*rar`, `*tar`,
+      `*extract*`, `*unpack*`, …) counts as one. A compressor goes to a person when it decompresses.
+    - The runner tells core which words of an escalated command go through a link out of the run's folders
+      (`mv x out/evil`, where `out` points outside). Core cannot see links, so such a call goes to a person and can
+      never become a standing approval.
   - **Smaller fixes.**
     - The settings `env` is an explicit allowlist of sign-in, model and proxy variables. `BASH_ENV` and
       `CLAUDE_CODE_SHELL_PREFIX` are dropped from both the settings and the agent's environment.

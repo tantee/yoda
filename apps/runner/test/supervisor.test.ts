@@ -254,6 +254,19 @@ describe('the runner\'s written policy after the re-review of PR #161', () => {
     expect(verdict('git mv sub/rtk sub/rtk2', withLinksOut(scope))).toBe('allow')
   })
 
+  it('S2: an escalated command tells core which words go through a link out of the worktree', () => {
+    symlinkSync(join(tmp.dir, 'outside'), join(wt, 'out'))
+    try {
+      const v = judgeLocally(bash('mv sub/rtk out/evil'), scope)
+      expect(v).toMatchObject({ verdict: 'escalate', outside: ['out/evil'] })
+      expect(judgeLocally(bash('cp -t./out sub/rtk'), scope).outside).toEqual(['-t./out'])
+      expect(judgeLocally(bash('touch x > out/y'), scope).outside).toEqual(['out/y'])
+      expect(judgeLocally(bash('mv sub/rtk sub/rtk3'), scope).outside).toBeUndefined()
+    } finally {
+      rmSync(join(wt, 'out'))
+    }
+  })
+
   it('N4: git\'s files in any case are not the agent\'s to write', () => {
     for (const p of ['sub/.GIT/config', '.Git', 'a/.gIt/HEAD']) {
       expect(judgeLocally({ tool_name: 'Write', input: { file_path: join(wt, p) } }, scope).verdict, p).toBe('deny')

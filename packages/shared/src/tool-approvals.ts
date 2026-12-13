@@ -264,6 +264,12 @@ export const RequestToolApprovalInput = z.object({
   purpose: z.string().max(500).optional(),
   /** Why the runner's policy did not decide it. */
   why: z.string().max(500),
+  /**
+   * Security re-review 3, S2: the command's words that, with the worktree's links followed, name a place outside the
+   * run's folders (`mv x out/evil`, `out` a link out of the worktree). Core cannot see links: with any, a person decides.
+   * It can only make a call stricter.
+   */
+  outside: z.array(z.string().max(500)).max(20).optional(),
   /** How long the agent waits for an answer, in seconds (shown on the task page). */
   waitSeconds: z.number().int().min(0).max(86400).optional(),
 })

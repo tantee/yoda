@@ -155,7 +155,10 @@ export function hardRisk(tool: string, command: string): string | null {
     if (name === 'rm' && /(^|\s)-\w*r\w*/.test(rest) && /(^|\s)(\/|~|\.\.?(\/)?(\s|$)|\*)/.test(rest)) return 'machine'
     // Security re-review 2, R2: an archive (in the worktree, so the agent's) can hold links, absolute names or ../
     // entries: extracting or syncing one can write anywhere, whatever its operands say.
-    if (ARCHIVE.has(name) || (COMPRESS.has(name) && /(^|\s)-[A-Za-z]*[co]|(^|\s)--(stdout|to-stdout|output)/.test(rest))) return 'archive'
+    // Security re-review 3, S2: the list fails closed: a name that looks like an archiver or an extractor is one.
+    if (isArchiver(name)) return 'archive'
+    // A compressor writes beside its file; decompressing (or writing elsewhere) is an extractor's job.
+    if (COMPRESS.has(name) && (/^un|cat$/.test(name) || /(^|\s)-[A-Za-z]*[cdo]|(^|\s)--(stdout|to-stdout|output|decompress|uncompress)/.test(rest))) return 'archive'
     if (REPO_CODE.has(name)) return 'repo code'
     // Security re-review N3: core does not know where the worktree is, so any operand naming a place by an absolute
     // path, ~ or .., or inside .git, is a person's call (cp x /Users/…/LaunchAgents, dd of=/…, tee ../../.zshenv).
@@ -164,8 +167,24 @@ export function hardRisk(tool: string, command: string): string | null {
   return null
 }
 
-const ARCHIVE = new Set(['tar', 'bsdtar', 'gtar', 'unzip', 'zip', 'cpio', 'pax', '7z', '7za', '7zr', 'jar', 'ar', 'rsync', 'unrar', 'ditto'])
-const COMPRESS = new Set(['gzip', 'gunzip', 'xz', 'unxz', 'zstd', 'unzstd', 'bzip2', 'bunzip2', 'lz4', 'brotli'])
+const ARCHIVE = new Set([
+  'tar', 'bsdtar', 'gtar', 'unzip', 'zip', 'cpio', 'bsdcpio', 'pax', '7z', '7za', '7zr', 'jar', 'ar', 'rsync', 'unrar', 'rar', 'ditto', 'unar', 'lsar',
+  'dpkg', 'dpkg-deb', 'rpm', 'rpm2cpio', 'rpm2archive', 'cabextract', 'arj', 'unarj', 'lha', 'lhasa', 'hdiutil', 'pkgutil', 'xar', 'installer', 'shar', 'unshar',
+  'mksquashfs', 'unsquashfs', 'bsdunzip', 'funzip', 'zipnote', 'zipsplit', 'unace', 'unalz', 'cpio-extract', 'atool', 'aunpack', 'dtrx', 'patool', 'innoextract',
+])
+const COMPRESS = new Set([
+  'gzip', 'gunzip', 'pigz', 'unpigz', 'xz', 'unxz', 'lzma', 'unlzma', 'lzip', 'plzip', 'lunzip', 'zstd', 'unzstd', 'pzstd', 'bzip2', 'bunzip2', 'pbzip2', 'lbzip2',
+  'lz4', 'unlz4', 'lzop', 'brotli', 'compress', 'uncompress', 'lrzip', 'lrunzip', 'zcat', 'xzcat', 'lzcat', 'bzcat', 'zstdcat', 'lz4cat',
+])
+/**
+ * An archiver or extractor: the list, or a name that looks like one (`*zip`, `*rar`, `*tar`, `*cpio`, `*arc`, `*7z`,
+ * `*deb`, `*rpm`, `*cab`, `*squash*`, `*extract*`, `*unpack*`, `*archive*`). A compressor alone is judged by its mode.
+ */
+function isArchiver(name: string): boolean {
+  if (ARCHIVE.has(name)) return true
+  if (COMPRESS.has(name)) return false
+  return /(zip|rar|tar|cpio|arc|7z|deb|rpm|cab|lha|lzh|arj|squash|extract|unpack|archive|xar)/i.test(name)
+}
 
 /**
  * A word that names a place outside the worktree, or git's own files: the word itself, the value of `--opt=` /
@@ -238,7 +257,7 @@ export async function requestToolApproval(deps: ApprovalDeps, rc: RunnerCtx, inp
   // Security review L2: what is shown, matched and judged comes from the command itself, never from the runner's word.
   const normalized = input.tool === 'Bash' ? normalizedCommand(input.command) : input.command.replace(/\s+/g, ' ').trim().slice(0, 4000)
   const normalizedHash = commandHash(input.tool, normalized)
-  const hard = hardRisk(input.tool, input.command)
+  const hard = hardRisk(input.tool, input.command) ?? (input.tool === 'Bash' && input.outside?.length ? 'outside' : null)
   const first = await runWork(deps, asOwner(rc), async (ctx) => {
     const { run, task, item } = await lockLiveRun(ctx.tx, rc, input.runId, now)
     if (!workable(rc, item, task)) throw invalidState('task_unavailable')
@@ -294,7 +313,7 @@ export async function requestToolApproval(deps: ApprovalDeps, rc: RunnerCtx, inp
         decidedAt: allowance ? now : null,
         note: allowance ? "Approved for good by a person for this project's agents." : null,
         aiRisk: hard ? 'high' : null,
-        aiReason: hard ? `Yoda's policy (${hard}): a person decides.` : null,
+        aiReason: hard ? `${HARD_REASON}${hard}): a person decides.` : null,
         waitUntil: input.waitSeconds !== undefined ? new Date(now.getTime() + input.waitSeconds * 1000) : null,
         createdAt: now,
       })
@@ -451,7 +470,13 @@ async function mayDecide(db: Conn, me: Me, item: { projectId: string; streamId: 
  * May an approval become a standing one (security review M4): a PM or an admin answers, the call
  * is for one repository, and it is no hard risk (which now includes anything that runs the worktree's code).
  */
-const alwaysPossible = (row: typeof toolApprovals.$inferSelect) => row.repoId !== null && hardRisk(row.tool, row.command) === null
+const alwaysPossible = (row: typeof toolApprovals.$inferSelect) =>
+  row.repoId !== null && hardRisk(row.tool, row.command) === null && !(row.aiRisk === 'high' && row.aiReason?.startsWith(HARD_REASON))
+/**
+ * How a hard risk's row starts its reason. Hard rows never go to the AI, so the reason stays: a hard risk only the
+ * runner could see (security re-review 3, S2: a word through a link out) keeps the row from becoming a standing one.
+ */
+const HARD_REASON = "Yoda's policy ("
 // Security re-review N6: the same people who may revoke one (a PM or an admin), so nobody makes a rule they cannot take back.
 async function mayDecideAlways(db: Conn, me: Me, item: { projectId: string }): Promise<boolean> {
   return isPmOrAdmin(db, me, item.projectId)

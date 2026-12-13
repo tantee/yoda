@@ -93,7 +93,8 @@ link, and a read can still race that call. The walk is capped; a walk cut off be
 link were there.
 
 **The agent's PATH** keeps only absolute folders outside the run's folders (`agentPath`). Relative and empty
-entries are dropped, so a bare name never finds a program in the worktree.
+entries are dropped, so a bare name never finds a program in the worktree. Both sides are compared by their real
+paths (the supervisor's `canon`), links followed even through a folder that does not exist yet.
 
 **No heredoc.** The reader reads no heredoc, the commit one included: each goes to supervision, and the agent
 commits with `git commit -m … -m …` (prompt rule C4). Bash versions do not agree on where a heredoc inside `$( )`
@@ -129,8 +130,12 @@ The server forwards each request over a 0700 unix socket to the runner process, 
       formatters, `make`, npm scripts, `chmod`, `sed`, `awk`, `xargs`, `ln`, `cd` (an `rtk` named by a path
       included: only the bare `rtk` is a wrapper). It also covers any operand, option value (`--opt=`, `key=` or
       attached, as in `cp -t/abs`) or redirect that names a place by an absolute path, `~` or `..`, or inside `.git`
-      (any case), because core does not know where the worktree is. It covers archive tools too (`tar`, `unzip`,
-      `cpio`, `7z`, `jar`, `rsync`, decompressing to stdout), since an archive's entries can point anywhere.
+      (any case), because core does not know where the worktree is. Core cannot see links either, so the runner
+      sends the words of the call that, links followed, name a place outside the run's folders (`mv x out/evil`
+      with `out` a link out): any such word makes it a hard risk, never a standing approval. It covers archive tools
+      too (`tar`, `unzip`, `cpio`, `7z`, `unar`, `dpkg-deb`, `rsync`, `hdiutil`, …, and any name that looks like an
+      archiver or extractor, so the list fails closed) and a compressor that decompresses, since an archive's
+      entries can point anywhere.
    3. **Yoda's AI** (`fast` job, 30 s cap) reads the call against a written policy (`SUPERVISOR_POLICY` in
       `apps/core/src/runners/tool-approvals.ts`). It sees the command and the runner's reason, never the agent's own
       description of the call. It may approve **low** risk only: plain file work inside the worktree. It may refuse a call the policy
