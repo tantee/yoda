@@ -331,6 +331,11 @@ export const RunnerConfig = z.object({
    * waits for a person (only a standing approval or Yoda's AI can allow a call).
    */
   approvalWaitMinutes: z.number().int().min(0).max(24 * 60).default(30),
+  /**
+   * 1.80.0: pull the checks' image when a code run starts, so `yoda-check` works at once and a pull failure (a missing
+   * credential helper: retried without credentials) is said plainly. `false`: the engine pulls it on first use.
+   */
+  pullCheckImage: z.boolean().default(true),
   /** Claude Code `--allowedTools`: headless runs deny anything not allowed (MCP tools, Bash). */
   allowedTools: z.array(z.string().min(1)).default(DEFAULT_ALLOWED_TOOLS),
   /** Claude Code `--disallowedTools`: denied even when another rule would allow them. */

@@ -984,7 +984,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
       const topFiles = defaultAt.verified ? await filesAtRef(at, atDefault, '').catch(() => [] as string[]) : []
       checkImage = imageFor(cfg, inferChecks(topFiles).toolchain)
       const containerEngine = toolPlan?.mode === 'container' ? toolPlan.engine : checksPlan.mode === 'container' ? checksPlan.engine : null
-      if (containerEngine) {
+      if (containerEngine && cfg.pullCheckImage) {
         const ready = await ensureImage(containerEngine, checkImage, childEnv(process.env))
         if (ready.ok) {
           engineEnv = ready.env

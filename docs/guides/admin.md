@@ -785,6 +785,12 @@ lint, test). The commands are fixed from the dev profile or the default branch's
 runner's checks run: in the sandbox container for most runners, and on the machine only where this switch and
 `"verifySandbox": "none"` already allow it. `"codeBuildTools": "off"` turns `yoda-check` off. See
 [repository order and merge request watch](../design/repo-order-and-mr-watch.md).
+Since 1.80 a runner's coding agent runs with Yoda's settings, not its owner's Claude Code settings or hooks, and asks
+before running anything beyond git and reading in its own worktree. Yoda's AI answers low-risk requests. The rest
+come to the project's PMs, the item's lead and the runner's owner as a notification, and are answered on the task
+page under **คำสั่งที่ AI ขอรัน** (*Commands the AI asked to run*): approve once, always for this project, or
+refuse. The network, secrets, containers, installs and publishing are always approved one at a time. A PM can take
+an "always" approval back on the same panel. See [runner supervised approvals](../design/runner-supervised-approvals.md).
 Installing a runner (`install-runner.sh`, `yoda-runner setup`, `doctor`, the background service): [development
 guide, Runners](../development.md#runners).
 

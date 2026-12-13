@@ -4,6 +4,50 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.80.0 — 2026-12-13
+
+**Runner coding rounds that work: isolated agents, supervised approvals, per-stack checks, every repository in a
+later round.** One migration (`0094_tool_approvals`: two new tables). Upgrade core, the portal and runners. A
+runner older than 1.80 keeps working as before: it does not ask core for approvals. Design:
+[runner supervised approvals](docs/design/runner-supervised-approvals.md).
+
+- **The agent runs with Yoda's settings, not its owner's.** A runner started Claude Code as its owner's user, so it
+  loaded the owner's `~/.claude` settings, hooks (RTK rewrote `git status` into `rtk git status`) and plugins. None of
+  the runner's tool rules then matched, and a headless round stalled on permission prompts. Runs now start with
+  `--setting-sources ""` and a per-run settings file. That file keeps only the owner's sign-in and model settings and
+  turns all hooks off. Runner config `agentSettings` (`"isolated"`, default, or `"user"` for the old behaviour).
+- **Git and reading in the worktree need no approval.** The runner's own policy allows these, with every path inside
+  the run's folders: `git status`, `log`, `diff`, `show`, `add`, `commit`, `restore`, `rm`, `mv`, listing
+  branches, reading commands (`ls`, `find`, `grep`, `cat`, …) and `yoda-check`. It refuses `push`, remote and config
+  changes, `--force`, deleting or moving branches, git by absolute path, and any path outside the worktree. The git
+  guard refuses the same `git branch` options. `rtk`, `rtk proxy` and `command` prefixes are judged by what they run.
+- **Supervised approvals.** What the runner's policy does not decide goes to core
+  (`request_tool_approval`, runner only):
+  - a standing approval of the project for that exact command;
+  - otherwise Yoda's AI, against a written policy (it may approve low risk only, or refuse with a note for the
+    agent);
+  - otherwise a person on the task page: **อนุมัติครั้งนี้** (*Approve once*), **อนุมัติถาวรในโครงการนี้**
+    (*Always for this project*) or **ไม่อนุมัติ** (*Refuse*).
+
+  The network, the machine, containers, secrets, installs, publishing and shell one-liners always go to a person,
+  and are approved one at a time only. The PMs, the item's lead and the run's owner are notified. The agent waits up
+  to `approvalWaitMinutes` (runner config, default 30, never past its own time limit), then goes on without it. Each
+  answer is bound to the exact command, folder and run (`sha256`), and the runner checks that binding before running
+  anything. Every decision is on the task's timeline (`code.tool_approval_requested` / `_decided`, the runner's own
+  counts in `code.tool_decisions`, `project.command_allowed` / `_revoked`). Runner config `supervise` (default on).
+- **Checks use an image that fits the repository, and say why they failed.** Maven or Gradle gets a JDK image
+  (`eclipse-temurin:21-jdk`), Node `node:22-bookworm`, and Go, Rust and Python their own. All are pinned by digest.
+  The runner pulls the image before offering `yoda-check` (runner config `pullCheckImage`, default on). On a missing Docker credential helper (Docker Desktop's
+  `credsStore` outside a login shell), it retries anonymously, since the images are public. A failed check now prints
+  the real cause: helper missing, engine not running, image not found, timeout, out of memory, command missing in the
+  image. It also says whether the fault is the runner's setup or the code. Before, all of these read "exit 127".
+- **A later round works every repository, in order.** When a send-back or failed check opened a new code task after
+  every planned repository had its merge request, the round worked only the first repository and completed. Now each
+  run of the round works the next repository in plan order, pushing to its merge request's branch or changing nothing
+  if the feedback does not concern it. The next repository's run waits until the earlier merge request is green and
+  starts by itself once it is. An attempt reopened only for repositories added to the plan later does not revisit
+  the others.
+
 ## 1.79.2 — 2026-12-13
 
 **The order of work across repositories reads the head pipeline.** One migration (`0093_mr_pipeline_sha`: three

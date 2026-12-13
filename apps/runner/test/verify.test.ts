@@ -38,7 +38,7 @@ afterEach(async () => {
 })
 
 const cfg = (extra: Record<string, unknown> = {}) =>
-  RunnerConfig.parse({ coreUrl: 'https://core.example.invalid', token: TOKEN, executor: 'fake', workRoot, repos: { 'group/demo': { clonePath: clone } }, verify: true, verifySandbox: 'none', ...extra })
+  RunnerConfig.parse({ coreUrl: 'https://core.example.invalid', token: TOKEN, executor: 'fake', pullCheckImage: false, workRoot, repos: { 'group/demo': { clonePath: clone } }, verify: true, verifySandbox: 'none', ...extra })
 const submitted = () => fake.named('submit_result')[0]!.args as { tests: { status: string; profile: string; checks: { name: string; ok: boolean }[]; evidence: string[] }; text: string }
 
 /** Puts a `.yoda/dev.yml` on origin's main (and fetches it into the clone). */
@@ -136,7 +136,7 @@ describe('dev profile and checks (D11, D12)', () => {
   it('verify is off by default: nothing runs, the evidence says why', async () => {
     devYml('test: touch ran.txt\n')
     const res = await workTask(
-      { cfg: RunnerConfig.parse({ coreUrl: 'https://core.example.invalid', token: TOKEN, executor: 'fake', workRoot, repos: { 'group/demo': { clonePath: clone } } }), core, executor: fakeExecutor((i) => (commit(i.dir, 'a.txt'), { ok: true, summary: 'x', needsHuman: false })) },
+      { cfg: RunnerConfig.parse({ coreUrl: 'https://core.example.invalid', token: TOKEN, executor: 'fake', pullCheckImage: false, workRoot, repos: { 'group/demo': { clonePath: clone } } }), core, executor: fakeExecutor((i) => (commit(i.dir, 'a.txt'), { ok: true, summary: 'x', needsHuman: false })) },
       { taskId: TASK_ID },
     )
     expect(res.status).toBe('submitted')
@@ -250,7 +250,7 @@ describe('helpers', () => {
   })
 
   it('planChecks: off by default, none needs the admin, a container needs its engine', async () => {
-    const base = RunnerConfig.parse({ coreUrl: 'https://core.example.invalid', token: TOKEN, executor: 'fake', workRoot })
+    const base = RunnerConfig.parse({ coreUrl: 'https://core.example.invalid', token: TOKEN, executor: 'fake', pullCheckImage: false, workRoot })
     expect(base.verify).toBe(false)
     expect(await planChecks(base, true)).toMatchObject({ mode: 'off' })
     expect(await planChecks({ ...base, verify: true, verifySandbox: 'none' }, false)).toMatchObject({ mode: 'off' })

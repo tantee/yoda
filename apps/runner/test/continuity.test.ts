@@ -37,7 +37,7 @@ afterEach(async () => {
 })
 
 const cfg = (extra: Record<string, unknown> = {}) =>
-  RunnerConfig.parse({ coreUrl: 'https://core.example.invalid', token: TOKEN, executor: 'fake', workRoot, repos: { 'group/demo': { clonePath: clone } }, ...extra })
+  RunnerConfig.parse({ coreUrl: 'https://core.example.invalid', token: TOKEN, executor: 'fake', pullCheckImage: false, workRoot, repos: { 'group/demo': { clonePath: clone } }, ...extra })
 const commit = (dir: string, file: string) => {
   writeFileSync(join(dir, file), 'x\n')
   git(dir, 'add', file)
