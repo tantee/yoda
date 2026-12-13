@@ -7,7 +7,7 @@ import { notify, projectPms } from '../notifications/service.js'
 import { recordEvent, type WorkCtx } from './context.js'
 import { isPmOrLead, lockItem, type WorkItemRow } from './engine.js'
 import { canSeeProject } from './queries.js'
-import { acrossRepos, itemRepoLinks, pendingRepos, plannedRepos, type RepoLinkRow } from './repo-plan.js'
+import { acrossRepos, activeCodeTask, itemRepoLinks, nextRepos, pendingRepos, plannedRepos, type RepoLinkRow } from './repo-plan.js'
 
 /**
  * 1.79.0: the order of work across repositories is enforced (docs/design/repo-order-and-mr-watch.md).
@@ -192,7 +192,13 @@ export async function upstreamWait(db: Conn, item: Pick<WorkItemRow, 'id' | 'par
   if (!acrossRepos(links)) return null
   // A fix run works an earlier repository's merge request (its pipeline failed): that never waits.
   if (opts.codeTaskId && (await fixFocusOf(db, opts.codeTaskId))) return null
-  const pending = await pendingRepos(db, item.id)
+  // 1.80.0: a later round's repositories wait their turn too (the code task: given, else the item's active one).
+  let taskId = opts.codeTaskId
+  if (taskId === undefined) {
+    const full = 'currentStepKey' in item ? (item as WorkItemRow) : (await db.select().from(workItems).where(eq(workItems.id, item.id)))[0]
+    taskId = full ? (await activeCodeTask(db as Tx, full))?.id : null
+  }
+  const pending = await nextRepos(db, item, taskId)
   const next = pending.find((p) => p.defaultBranch) ?? pending[0]
   if (!next) return null
   const planned = plannedRepos(links)

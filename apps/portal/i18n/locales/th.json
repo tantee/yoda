@@ -786,6 +786,9 @@
       "no_ai": "เปลี่ยนการส่งไฟล์ให้ AI"
     },
     "code": {
+      "tool_approval_requested": "AI ขออนุมัติรันคำสั่ง",
+      "tool_approval_decided": "ตัดสินคำขอรันคำสั่งของ AI แล้ว",
+      "tool_decisions": "ผู้ควบคุมของ runner ตัดสินคำสั่งของ AI",
       "issue_synced": "ซิงก์ issue แล้ว",
       "issue_sync_failed": "ซิงก์ issue ไม่สำเร็จ",
       "mr_requested": "AI ขอเปิด merge request / PR",
@@ -844,6 +847,8 @@
       "archived": "เก็บถาวร preset งานของ agent"
     },
     "project": {
+      "command_allowed": "อนุมัติคำสั่งให้ AI ของโครงการใช้ได้ตลอด",
+      "command_allowance_revoked": "ยกเลิกการอนุมัติคำสั่งแบบถาวร",
       "agent_write_changed": "เปลี่ยน repository ที่งานของ runner แก้ได้",
       "infra_policy_changed": "เปลี่ยนนโยบายการเปลี่ยนแปลงโครงสร้างพื้นฐาน",
       "coordinator_changed": "เปลี่ยนการตั้งค่าผู้ประสานงาน AI",
@@ -7965,6 +7970,47 @@
       "not_a_decision": "รายการที่เลือกไม่ใช่ข้อตัดสินใจ"
     }
   },
+    "toolApprovals": {
+      "title": "คำสั่งที่ AI ขอรัน",
+      "waiting": "รอคำตอบ {n} รายการ",
+      "purpose": "เพื่อ",
+      "why": "ต้องถามเพราะ",
+      "note": "หมายเหตุถึง AI (ไม่บังคับ)",
+      "once": "อนุมัติครั้งนี้",
+      "always": "อนุมัติถาวรในโครงการนี้",
+      "deny": "ไม่อนุมัติ",
+      "until": "AI รอถึงราว {time} แล้วจะทำต่อโดยไม่รันคำสั่งนี้",
+      "whoDecides": "PM หรือหัวหน้าสายงานของโครงการ ผู้ดูแลระบบ หรือเจ้าของ runner เป็นผู้ตอบ",
+      "risk": {
+        "low": "เสี่ยงต่ำ",
+        "medium": "เสี่ยงปานกลาง",
+        "high": "เสี่ยงสูง"
+      },
+      "status": {
+        "pending": "รอคำตอบ",
+        "approved": "อนุมัติ",
+        "denied": "ไม่อนุมัติ",
+        "expired": "ไม่มีใครตอบ"
+      },
+      "by": {
+        "rule": "ตามการอนุมัติถาวรของโครงการ",
+        "ai": "โดย AI ของ Yoda",
+        "person": "โดย {name}",
+        "policy": "ตามนโยบายของ Yoda",
+        "timeout": "ไม่มีใครตอบทันเวลา"
+      },
+      "forGood": "ถาวร",
+      "more": "อีก {n} รายการ",
+      "fewer": "ย่อ",
+      "allowances": "คำสั่งที่อนุมัติถาวรในโครงการนี้",
+      "anyRepo": "ทุก repository",
+      "revoke": "ยกเลิก",
+      "errors": {
+        "already_decided": "มีคนตอบรายการนี้แล้ว",
+        "approval_closed": "AI ไม่ได้รอคำตอบนี้แล้ว (งานจบหรือหมดเวลารอ)",
+        "always_not_allowed": "คำสั่งประเภทนี้ (เครือข่าย ความลับ การเผยแพร่ คอนเทนเนอร์ หรือตัวเครื่อง) อนุมัติได้ทีละครั้งเท่านั้น"
+      }
+    },
   "stepLog": {
     "title": "{kind}: บันทึกการทำงานของ AI",
     "kind": {

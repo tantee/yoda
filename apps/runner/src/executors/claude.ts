@@ -4,8 +4,9 @@ import { AGENT_ALLOWED_TOOLS, AGENT_DISALLOWED_TOOLS, AGENT_MOCK_RULES, AGENT_OU
 import { claudeStream, type ClaudeResultEvent } from '../session.js'
 import { CODE_GIT_DENIALS, deniedCalls } from '../build-tools.js'
 import { installGitGuard } from '../git-guard.js'
+import { isolatedSettingsArgs } from '../agent-settings.js'
 import { runProcess } from './process.js'
-import { agentEnv, childEnv, notStarted, readMarker, tail, type Executor, type ExecutorOptions } from './types.js'
+import { agentEnv, agentPath, childEnv, notStarted, readMarker, tail, type Executor, type ExecutorOptions } from './types.js'
 
 type ClaudeResult = ClaudeResultEvent & {
   /** The HTTP status of the API error that ended the session, when one did (Claude Code 2.1+). */
@@ -135,8 +136,19 @@ export const readOnlyRules = (dir: string): string[] => {
  * its final `result` event is the run's result. `stream-json` prints one message per line whatever the user's
  * `verbose` setting (with it on, `json` prints an array of every message instead of the result object).
  */
+/**
+ * 1.80.0: a code run's git may list branches (`git branch --show-current`, the supervisor allows it): the default
+ * blanket denial gives way to the denials of what changes a branch. A list the operator wrote stays as written.
+ */
+export const CODE_BRANCH_DENIALS = ['-d', '-D', '--delete', '-m', '-M', '--move', '-c', '-C', '--copy', '-f', '--force', '-u', '--set-upstream-to', '--unset-upstream', '--edit-description'].flatMap((o) => [
+  `Bash(git branch ${o}:*)`,
+  `Bash(git branch * ${o}*)`,
+])
+const codeDenials = (disallowed: readonly string[]): string[] =>
+  disallowed.includes('Bash(git branch:*)') ? [...disallowed.filter((t) => t !== 'Bash(git branch:*)'), ...CODE_BRANCH_DENIALS] : [...disallowed]
+
 export function claudeExecutor(
-  cfg: Pick<RunnerConfig, 'permissionMode' | 'extraArgs' | 'allowedTools' | 'disallowedTools'> & Partial<Pick<RunnerConfig, 'agentExecTools'>>,
+  cfg: Pick<RunnerConfig, 'permissionMode' | 'extraArgs' | 'allowedTools' | 'disallowedTools'> & Partial<Pick<RunnerConfig, 'agentExecTools' | 'agentSettings'>>,
   opts: ExecutorOptions = {},
 ): Executor {
   return {
@@ -146,11 +158,14 @@ export function claudeExecutor(
         ? agentTools(cfg, input.agent.exec, input.agent.web, input.agent.knowledge, input.agent.files, input.agent.toolRules, input.agent.write ?? null, input.agent.infraChange ?? false, input.agent.mockup ?? false)
         : input.code
           ? // A code run (1.70.0, security review M1): its git commands, never on .git itself or outside the worktree.
-            { allowed: [...new Set([...cfg.allowedTools, ...input.code.allow])], disallowed: [...cfg.disallowedTools, ...agentGitDenials('.'), ...CODE_GIT_DENIALS], mode: cfg.permissionMode }
+            { allowed: [...new Set([...cfg.allowedTools, ...input.code.allow])], disallowed: [...codeDenials(cfg.disallowedTools), ...agentGitDenials('.'), ...CODE_GIT_DENIALS], mode: cfg.permissionMode }
           : { allowed: cfg.allowedTools, disallowed: cfg.disallowedTools, mode: cfg.permissionMode }
       // A folder added read-only (an upstream checkout, a step's in/) is read-only for Claude too, not by the prompt
       // alone (security review L4): file edits there are denied (an absolute path rule starts with //).
       const readOnly = (input.extraDirs ?? []).filter((d) => !d.writable).flatMap((d) => readOnlyRules(d.path))
+      // 1.80.0: the agent's own settings, not this machine's user's (their hooks, rules, plugins, CLAUDE.md).
+      const isolated = (input.agent || input.code) && (cfg.agentSettings ?? 'isolated') === 'isolated' ? await isolatedSettingsArgs(opts.env ?? process.env) : null
+      const supervisor = input.code?.supervisor ?? null
       const args = [
         '-p',
         '--output-format',
@@ -161,21 +176,28 @@ export function claudeExecutor(
         '--strict-mcp-config',
         ...(tools.allowed.length ? ['--allowedTools', ...tools.allowed] : []),
         '--disallowedTools',
-        ...new Set([...tools.disallowed, ...RUNNER_ONLY_TOOL_RULES(), ...readOnly]),
+        // The supervisor's tool is Claude Code's to call, never the agent's (Claude Code still asks it about prompts).
+        ...new Set([...tools.disallowed, ...RUNNER_ONLY_TOOL_RULES(), ...readOnly, ...(supervisor ? [`mcp__${supervisor.server}`] : [])]),
         // A workflow step's in/ and out/ sit next to the worktree, never in it (nothing there is committed).
         ...(input.extraDirs ?? []).flatMap((d) => ['--add-dir', d.path]),
         '--permission-mode',
         tools.mode,
+        ...(supervisor ? ['--permission-prompt-tool', supervisor.tool] : []),
+        ...(isolated?.args ?? []),
         // The session id is the run's, so a run interrupted by the network (or a runner restart) can be resumed.
         ...(input.session ? (input.session.resume ? ['--resume', input.session.id] : ['--session-id', input.session.id]) : []),
         ...cfg.extraArgs,
       ]
       const stream = claudeStream(input.onSession)
       const env = input.agent || input.code ? agentEnv(opts.env ?? process.env) : childEnv(opts.env ?? process.env)
+      // Security re-review 2, R4: nothing on the agent's PATH inside the run's folders, nothing relative.
+      if (input.agent || input.code) env.PATH = agentPath(env.PATH ?? '', [input.dir, ...(input.extraDirs ?? []).map((d) => d.path)])
       // 1.79.0: the run's sandboxed checks (`yoda-check`) come first on the agent's PATH.
       if (input.code?.pathDirs?.length) env.PATH = [...input.code.pathDirs, env.PATH ?? ''].join(delimiter)
+      // 1.80.0: an approval may wait for a person: the prompt tool's call may last as long as the run.
+      if (supervisor) env.MCP_TOOL_TIMEOUT = String(Math.max(60_000, input.timeoutMs))
       // The agent's git works only inside its folders (security re-review N1): prefix rules cannot say so.
-      const guard = input.agent || input.code ? await installGitGuard(env, [input.dir, ...(input.extraDirs ?? []).map((d) => d.path)]) : null
+      const guard = input.agent || input.code ? await installGitGuard(env, [input.dir, ...(input.extraDirs ?? []).map((d) => d.path)], input.code ? { repo: input.dir } : {}) : null
       const p = await runProcess('claude', args, {
         cwd: input.dir,
         env: guard?.env ?? env,
@@ -185,7 +207,10 @@ export function claudeExecutor(
         killGraceMs: opts.killGraceMs,
         onStdoutLine: stream.line,
         keepStdoutTail: true,
-      }).finally(() => guard?.cleanup())
+      }).finally(async () => {
+        await guard?.cleanup()
+        await isolated?.cleanup()
+      })
       if (p.spawnError) return notStarted('claude', p.spawnError)
       if (p.timedOut) return { ok: false, summary: `claude timed out after ${Math.round(input.timeoutMs / 60_000)} min`, needsHuman: false }
       if (p.aborted) return { ok: false, summary: 'claude was stopped', needsHuman: false }

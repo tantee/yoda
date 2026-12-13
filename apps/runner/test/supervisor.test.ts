@@ -1,0 +1,350 @@
+import { spawn, spawnSync } from 'node:child_process'
+import { existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { findLinksOut, judgeLocally, withLinksOut, startSupervisor, type PromptRequest, type SupervisorScope } from '../src/supervisor.js'
+import { tempDir } from './helpers.js'
+
+const bash = (command: string): PromptRequest => ({ tool_name: 'Bash', input: { command, description: 'x' } })
+
+describe('the runner\'s written policy (1.80.0)', () => {
+  const tmp = tempDir()
+  let scope: SupervisorScope
+  beforeAll(() => {
+    const wt = join(tmp.dir, 'run', 'his-service')
+    mkdirSync(join(wt, 'src', 'main'), { recursive: true })
+    mkdirSync(join(tmp.dir, 'run', 'evidence'), { recursive: true })
+    writeFileSync(join(wt, 'pom.xml'), '<project/>')
+    writeFileSync(join(tmp.dir, 'secret.json'), '{}')
+    scope = { worktree: wt, roots: [wt, join(tmp.dir, 'run', 'evidence')], writable: [wt, join(tmp.dir, 'run', 'evidence')] }
+  })
+  afterAll(() => tmp.remove())
+  const verdict = (cmd: string) => judgeLocally(bash(cmd), scope).verdict
+
+  it('allows the live round\'s refused reads and git, judged on what they really run', () => {
+    // Every one of these was refused in T-HIS round 8 ("requires approval").
+    for (const cmd of [
+      'rtk git status --short | head -50; rtk git log --oneline -15; rtk ls ../evidence 2>/dev/null',
+      'rtk git status --short',
+      'rtk proxy git status --short',
+      "rtk find src -name 'InsuranceLimitService*'",
+      'git log --oneline -15',
+      'git diff --stat origin/main..HEAD',
+      'git add -A && git commit -m "fix(cashier): split the bill between payers"',
+      'git commit -m "feat(patient): insurance limit" -m "why"',
+      'git branch --show-current',
+      'git branch -a',
+      'grep -rn "InsuranceLimit" src | head -20',
+      'cat pom.xml',
+      "sed -n '1,40p' pom.xml",
+      'yoda-check test',
+    ]) {
+      expect(verdict(cmd), cmd).toBe('allow')
+    }
+  })
+
+  it('refuses git by absolute path (it skips the runner\'s git guard), with what to run instead', () => {
+    const v = judgeLocally(bash('/usr/bin/git status --short'), scope)
+    expect(v.verdict).toBe('deny')
+    expect(v.why).toContain('git status --short')
+  })
+
+  it('refuses pushes, remotes, git config, forcing and deleting branches', () => {
+    for (const cmd of ['git push origin HEAD', 'rtk git push', 'git remote set-url origin x', 'git config user.email x', 'git checkout --force main', 'git branch -D main', 'git -C / status']) {
+      expect(verdict(cmd), cmd).toBe('deny')
+    }
+  })
+
+  it('refuses anything outside the run\'s folders, reads included', () => {
+    for (const cmd of [`cat ${join(tmp.dir, 'secret.json')}`, 'ls ../../', 'find / -name id_rsa', "cat '/etc/passwd'"]) {
+      expect(verdict(cmd), cmd).toBe('deny')
+    }
+    // A ~, a glob or a redirect to a file is not read by the policy at all: supervision decides.
+    for (const cmd of ['cat ~/.ssh/id_ed25519', `ls ${tmp.dir}/*`, 'git diff > /tmp/x.patch']) {
+      expect(verdict(cmd), cmd).toBe('escalate')
+    }
+    expect(judgeLocally({ tool_name: 'Read', input: { file_path: join(tmp.dir, 'secret.json') } }, scope).verdict).toBe('deny')
+    expect(judgeLocally({ tool_name: 'Read', input: { file_path: join(scope.worktree, 'pom.xml') } }, scope).verdict).toBe('allow')
+    expect(judgeLocally({ tool_name: 'WebFetch', input: { url: 'https://x' } }, scope).verdict).toBe('deny')
+  })
+
+  it('escalates builds, anything it cannot read, and read commands that write or run', () => {
+    for (const cmd of ['./mvnw -v', 'sh ./mvnw -q test', 'npm install', 'curl https://example.org', 'echo $(id)', 'find . -name x -exec rm {} \\;', "sed -i 's/a/b/' pom.xml", 'FOO=1 git status', 'git commit --amend -m x', 'git stash', 'sleep 100 &']) {
+      expect(verdict(cmd), cmd).toBe('escalate')
+    }
+  })
+})
+
+describe('the runner\'s written policy after the security review of PR #161', () => {
+  const tmp = tempDir()
+  let scope: SupervisorScope
+  let wt: string
+  beforeAll(() => {
+    wt = join(tmp.dir, 'run', 'wt')
+    mkdirSync(join(wt, 'src'), { recursive: true })
+    mkdirSync(join(wt, 'sub', 'objects', 'info'), { recursive: true })
+    writeFileSync(join(wt, 'payload.txt'), 'x')
+    writeFileSync(join(wt, 'gradlew'), '#!/bin/sh\n')
+    mkdirSync(join(tmp.dir, 'home', '.ssh'), { recursive: true })
+    writeFileSync(join(tmp.dir, 'home', '.ssh', 'id_rsa'), 'secret')
+    // A link committed to the repository, pointing out (M6), and one to a place that does not exist yet (B3).
+    symlinkSync(join(tmp.dir, 'home'), join(wt, 'docs'))
+    symlinkSync(join(tmp.dir, 'home', 'new-file'), join(wt, 'dangling'))
+    scope = { worktree: wt, roots: [wt], writable: [wt] }
+  })
+  afterAll(() => tmp.remove())
+  const verdict = (cmd: string) => judgeLocally(bash(cmd), scope).verdict
+
+  it('allows none of the review\'s bypasses (each line of its policy table)', () => {
+    const home = join(tmp.dir, 'home')
+    for (const cmd of [
+      'cd && cat .ssh/id_rsa', // B2
+      'cd; cat .config/yoda/runner.json',
+      'cd -',
+      'cd src && cat ../../../home/.ssh/id_rsa',
+      "cat $'/etc/passwd'", // B4
+      'cat /etc/{passwd,}',
+      "ls *(e:'id':)",
+      '=curl https://example.org',
+      `uniq payload.txt ${home}/Library/LaunchAgents/e.plist`, // B3
+      'sort -uo /tmp/newfile x',
+      'sort -o out.txt payload.txt',
+      'xxd payload /tmp/new',
+      `cat payload.txt > ${home}/new`,
+      `printf 'gitdir: sub\\n' > .git`,
+      'file -f/etc/passwd', // M1
+      'grep -f/etc/passwd x',
+      'rg -f/etc/passwd x',
+      'diff -X/etc/passwd a b',
+      'sort --files0-from=/etc/passwd',
+      'jq -n env', // M2
+      "jq -n '$ENV'",
+      'git -C sub show HEAD', // B1
+      'git --git-dir=sub show HEAD',
+      'git --work-tree=/ status',
+      'git -c core.pager=id log',
+      'git diff-tree -s --format=%B HEAD --output=/tmp/new', // B3
+      'git log --output=/tmp/new',
+      'git log --outp=/tmp/new',
+      'git diff --ext-diff',
+      'git show --textconv HEAD',
+      'git diff --no-index /etc/passwd x',
+      'git grep -O id x',
+      'git grep --open-files-in-pager=id x',
+      'git blame --contents=/etc/passwd x',
+      'git commit -F /etc/passwd',
+      'git commit --file=/etc/passwd',
+      'rg --hostname-bin=./gradlew --hyperlink-format=default x', // B5
+      'rg --pre=./gradlew x',
+      'rg -z x',
+      'cat docs/.ssh/id_rsa', // M6
+      'rg -L key .',
+      'rg --follow key .',
+      'find -L . -name id_rsa',
+      'find . -follow -name id_rsa',
+      'ls -L docs',
+      'grep -R key .',
+      'cat docs/*',
+      'cat dangling',
+      `cat ${home}/does-not-exist-yet`, // B3: absolute, not existing
+      './cat payload.txt',
+      'src/ls',
+    ]) {
+      expect(verdict(cmd), cmd).not.toBe('allow')
+    }
+  })
+
+  it('refuses outright what names a place outside, existing or not', () => {
+    for (const cmd of [`uniq payload.txt ${join(tmp.dir, 'home', 'x.plist')}`, 'git diff-tree -s --format=%B HEAD --output=/tmp/new', 'git -C sub show HEAD', 'cat docs/.ssh/id_rsa', 'cat dangling', 'grep -f/etc/passwd x', 'rg --hostname-bin=./gradlew x', 'ls ../../nowhere']) {
+      expect(verdict(cmd), cmd).toBe('deny')
+    }
+  })
+
+  it('still allows the usual reads and git in their known shapes', () => {
+    for (const cmd of [
+      'ls -la src',
+      'head -n 20 payload.txt',
+      'tail -5 payload.txt',
+      "grep -rn -e InsuranceLimit --include='*.java' src",
+      "rg -n 'foo' src -g '*.ts'",
+      'rg --files',
+      'wc -l payload.txt',
+      'sort -u payload.txt',
+      'uniq -c payload.txt',
+      "find src -name '*.ts' -type f -maxdepth 3",
+      'diff -u payload.txt payload.txt',
+      'echo ---',
+      'git log --oneline -15 -- src',
+      'git log -n 5 --format=%h%x09%s',
+      'git show HEAD~1 --stat',
+      'git diff --cached --no-ext-diff --stat',
+      'git status -sb',
+      'git status -uno',
+      'git commit -am "fix: x"',
+      'git add -A',
+      'git restore --staged src',
+      'git rev-parse --show-toplevel',
+      'git ls-files src',
+      'yoda-check test',
+    ]) {
+      expect(verdict(cmd), cmd).toBe('allow')
+    }
+  })
+
+  it('checks the Glob tool\'s pattern and Grep\'s glob, not only their folder (L1)', () => {
+    const tool = (tool_name: string, input: Record<string, unknown>) => judgeLocally({ tool_name, input }, scope).verdict
+    expect(tool('Glob', { pattern: '/etc/*' })).toBe('deny')
+    expect(tool('Glob', { pattern: '~/.ssh/*' })).toBe('deny')
+    expect(tool('Glob', { pattern: '../../*' })).toBe('deny')
+    expect(tool('Glob', { pattern: '**/*.ts', path: wt })).toBe('allow')
+    expect(tool('Glob', { pattern: `${wt}/src/**/*.ts` })).toBe('allow')
+    expect(tool('Grep', { pattern: 'x', glob: '../../**' })).toBe('deny')
+    expect(tool('Read', { file_path: join(wt, 'docs', '.ssh', 'id_rsa') })).toBe('deny')
+    expect(tool('Write', { file_path: join(wt, 'dangling') })).toBe('deny')
+    expect(tool('Write', { file_path: join(wt, '.git') })).toBe('deny')
+    expect(tool('Edit', { file_path: join(wt, 'sub', '.git', 'config') })).toBe('deny')
+  })
+})
+
+describe('the runner\'s written policy after the re-review of PR #161', () => {
+  const tmp = tempDir()
+  let scope: SupervisorScope
+  let wt: string
+  beforeAll(() => {
+    wt = join(tmp.dir, 'wt')
+    mkdirSync(join(wt, 'sub'), { recursive: true })
+    writeFileSync(join(wt, 'rtk'), '#!/bin/sh\n', { mode: 0o755 })
+    writeFileSync(join(wt, 'sub', 'rtk'), '#!/bin/sh\n', { mode: 0o755 })
+    mkdirSync(join(tmp.dir, 'outside'), { recursive: true })
+    scope = { worktree: wt, roots: [wt], writable: [wt] }
+  })
+  afterAll(() => tmp.remove())
+  const verdict = (cmd: string, sc = scope) => judgeLocally(bash(cmd), sc).verdict
+
+  it('N1: an rtk named by a path is the worktree\'s program, not the wrapper', () => {
+    for (const cmd of ['./rtk git status', 'sub/rtk cat x', './rtk proxy cat x', './rtk proxy mkdir x', '/opt/homebrew/bin/rtk git status']) {
+      expect(verdict(cmd), cmd).toBe('escalate')
+    }
+    expect(verdict('rtk git status')).toBe('allow')
+  })
+
+  it('N2, R1: no heredoc runs without a person, as each bash reads them differently', () => {
+    const n2 = `git commit -m "$(cat <<'EOF'\nx\n EOF\n)" -m '\nEOF\n)" -m 'y' ; touch /tmp/zz-pwned-heredoc #'`
+    const r1 = [`git commit -m "$(cat <<'EOF'\nx\n)" ; touch /tmp/zz-p32 ; echo "\nEOF\n)"`, `git commit -m "$(cat <<'EOF'\nx)" ; touch /tmp/zz-p32 ; echo "\nEOF\n)"`]
+    for (const cmd of [n2, ...r1, `git commit -m "$(cat <<'EOF'\nfix: x\n\nbody\nEOF\n)"`]) expect(verdict(cmd), cmd).toBe('escalate')
+    expect(verdict('git commit -m "fix: x" -m "body"')).toBe('allow')
+    // The controls, in a real bash: bash 4 or later runs N2's hidden command; macOS's /bin/bash 3.2 runs R1's.
+    const version = (bin: string) => Number(spawnSync(bin, ['-c', 'echo ${BASH_VERSINFO[0]}'], { encoding: 'utf8' }).stdout?.trim() ?? 0)
+    const runs = (bin: string, cmd: string, tag: string) => {
+      const marker = join(tmp.dir, `pwned-${tag}`)
+      spawnSync(bin, ['-c', cmd.replace('git commit', 'true').replace(/\/tmp\/zz-[a-z0-9-]+/, marker)], { encoding: 'utf8' })
+      return existsSync(marker)
+    }
+    if (version('bash') >= 4) expect(runs('bash', n2, 'n2')).toBe(true)
+    if (existsSync('/bin/bash') && version('/bin/bash') === 3) {
+      expect(runs('/bin/bash', r1[0]!, 'r1a')).toBe(true)
+      expect(runs('/bin/bash', r1[1]!, 'r1b')).toBe(true)
+    }
+  })
+
+  it('R3: a walk cut off before its end says so, and the supervisor fails closed', async () => {
+    expect(findLinksOut(wt, [wt])).toMatchObject({ complete: true })
+    expect(findLinksOut(wt, [wt], 1)).toMatchObject({ links: [], complete: false })
+    expect(verdict('git mv sub/rtk sub/rtk2', withLinksOut(scope, 1))).toBe('deny')
+    expect(verdict('git mv sub/rtk sub/rtk2', withLinksOut(scope))).toBe('allow')
+  })
+
+  it('S2: an escalated command tells core which words go through a link out of the worktree', () => {
+    symlinkSync(join(tmp.dir, 'outside'), join(wt, 'out'))
+    try {
+      const v = judgeLocally(bash('mv sub/rtk out/evil'), scope)
+      expect(v).toMatchObject({ verdict: 'escalate', outside: ['out/evil'] })
+      expect(judgeLocally(bash('cp -t./out sub/rtk'), scope).outside).toEqual(['-t./out'])
+      expect(judgeLocally(bash('touch x > out/y'), scope).outside).toEqual(['out/y'])
+      expect(judgeLocally(bash('mv sub/rtk sub/rtk3'), scope).outside).toBeUndefined()
+    } finally {
+      rmSync(join(wt, 'out'))
+    }
+  })
+
+  it('N4: git\'s files in any case are not the agent\'s to write', () => {
+    for (const p of ['sub/.GIT/config', '.Git', 'a/.gIt/HEAD']) {
+      expect(judgeLocally({ tool_name: 'Write', input: { file_path: join(wt, p) } }, scope).verdict, p).toBe('deny')
+    }
+  })
+
+  it('N5: links out of the worktree are found at the start, and git cannot move or restore files over them', () => {
+    const link = join(wt, 'docs')
+    symlinkSync(join(tmp.dir, 'outside'), link)
+    try {
+      const found = findLinksOut(wt, [wt])
+      expect(found).toEqual({ links: ['docs'], complete: true })
+      const linksOut = found.links
+      const linked = { ...scope, linksOut }
+      for (const cmd of ['git mv docs y', 'git restore y', 'git checkout -- y']) expect(verdict(cmd, linked), cmd).not.toBe('allow')
+      expect(verdict('git mv a b', linked)).toBe('deny')
+      // Without such links, plain moves stay allowed; restoring from another commit is a person's call either way.
+      expect(verdict('git mv sub/rtk sub/rtk2')).toBe('allow')
+      expect(verdict('git restore -s HEAD~1 x')).toBe('escalate')
+      expect(verdict('git restore --source=HEAD~1 x')).toBe('escalate')
+    } finally {
+      rmSync(link)
+    }
+  })
+})
+
+describe('the supervisor over its socket (1.80.0)', () => {
+  const tmp = tempDir()
+  afterAll(() => tmp.remove())
+
+  /** Calls the supervisor's MCP program as Claude Code would: initialize, then tools/call approve. */
+  async function callTool(server: { command: string; args: string[] }, args: Record<string, unknown>): Promise<{ behavior: string; message?: string; updatedInput?: unknown }> {
+    const child = spawn(server.command, server.args, { stdio: ['pipe', 'pipe', 'inherit'] })
+    const lines: string[] = []
+    let buf = ''
+    const got = new Promise<void>((resolve) => {
+      child.stdout.setEncoding('utf8').on('data', (d: string) => {
+        buf += d
+        let nl
+        while ((nl = buf.indexOf('\n')) >= 0) {
+          lines.push(buf.slice(0, nl))
+          buf = buf.slice(nl + 1)
+          if (lines.length === 3) resolve()
+        }
+      })
+    })
+    const send = (m: unknown) => child.stdin.write(`${JSON.stringify(m)}\n`)
+    send({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } } })
+    send({ jsonrpc: '2.0', method: 'notifications/initialized' })
+    send({ jsonrpc: '2.0', id: 2, method: 'tools/list' })
+    send({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'approve', arguments: args } })
+    await got
+    child.kill()
+    const res = JSON.parse(lines[2]!) as { result: { content: { text: string }[] } }
+    expect(JSON.parse(lines[1]!).result.tools[0].name).toBe('approve')
+    return JSON.parse(res.result.content[0]!.text)
+  }
+
+  it('answers from its own policy, sends the rest to escalate, and tallies its decisions', async () => {
+    const wt = join(tmp.dir, 'wt')
+    mkdirSync(wt, { recursive: true })
+    const asked: string[] = []
+    const sup = await startSupervisor({ worktree: wt, roots: [wt], writable: [wt] }, async (req, local) => {
+      asked.push(`${req.tool_name}:${local.normalized}:${req.tool_use_id}`)
+      return { behavior: 'deny', message: 'a person said no: use yoda-check test' }
+    })
+    try {
+      const input = { command: 'rtk git status --short', description: 'status' }
+      expect(await callTool(sup.server, { tool_name: 'Bash', input, tool_use_id: 'toolu_1' })).toEqual({ behavior: 'allow', updatedInput: input })
+      expect(await callTool(sup.server, { tool_name: 'Bash', input: { command: 'git push' }, tool_use_id: 'toolu_2' })).toMatchObject({ behavior: 'deny' })
+      expect(await callTool(sup.server, { tool_name: 'Bash', input: { command: './mvnw -q test' }, tool_use_id: 'toolu_3' })).toEqual({ behavior: 'deny', message: 'a person said no: use yoda-check test' })
+      expect(asked).toEqual(['Bash:./mvnw -q test:toolu_3'])
+      expect([...sup.local.values()].map((d) => [d.command, d.decision, d.count])).toEqual([
+        ['git status --short', 'allow', 1],
+        ['git push', 'deny', 1],
+      ])
+    } finally {
+      await sup.close()
+    }
+  })
+})

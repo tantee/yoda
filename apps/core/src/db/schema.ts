@@ -5206,3 +5206,84 @@ export const mandatorySittings = pgTable(
   },
   (t) => [uniqueIndex('mandatory_sittings_unique_idx').on(t.cycleId, t.staffId)],
 )
+
+/**
+ * 1.80.0: supervised approvals (docs/design/runner-supervised-approvals.md). A code run's agent asked to run something
+ * the runner's own policy does not decide; core decides it: a project's standing approval (`rule`), Yoda's AI for a
+ * low-risk call (`ai`), a person on the task page (`person`), or nobody in time (`timeout`). `binding` is the sha256 of
+ * the run, the tool, where it runs and the exact call: an answer is for that call only. `command` is the call as shown
+ * (secrets cut out); the exact call is never stored. One row per agent tool call (`run_id`, `request_key`).
+ */
+export const toolApprovals = pgTable(
+  'tool_approvals',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    runId: uuid('run_id')
+      .notNull()
+      .references(() => agentRuns.id, { onDelete: 'cascade' }),
+    taskId: uuid('task_id')
+      .notNull()
+      .references(() => tasks.id, { onDelete: 'cascade' }),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    workItemId: uuid('work_item_id')
+      .notNull()
+      .references(() => workItems.id, { onDelete: 'cascade' }),
+    repoId: uuid('repo_id').references(() => projectRepos.id, { onDelete: 'set null' }),
+    requestKey: text('request_key').notNull(),
+    tool: text('tool').notNull(),
+    command: text('command').notNull(),
+    normalized: text('normalized').notNull(),
+    /** sha256 of the normalized command and tool: what a standing approval of the project matches. */
+    normalizedHash: text('normalized_hash').notNull(),
+    cwd: text('cwd').notNull().default('.'),
+    purpose: text('purpose'),
+    why: text('why').notNull(),
+    binding: text('binding').notNull(),
+    status: text('status').notNull().default('pending'),
+    decidedBy: text('decided_by'),
+    deciderId: uuid('decider_id').references(() => people.id),
+    scope: text('scope'),
+    note: text('note'),
+    aiRisk: text('ai_risk'),
+    aiReason: text('ai_reason'),
+    waitUntil: timestamp('wait_until', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    decidedAt: timestamp('decided_at', { withTimezone: true }),
+  },
+  (t) => [
+    uniqueIndex('tool_approvals_request_idx').on(t.runId, t.requestKey),
+    index('tool_approvals_task_idx').on(t.taskId, t.createdAt),
+    check('tool_approvals_status_check', sql`${t.status} in ('pending', 'approved', 'denied', 'expired')`),
+    check('tool_approvals_decided_by_check', sql`${t.decidedBy} is null or ${t.decidedBy} in ('rule', 'ai', 'person', 'policy', 'timeout')`),
+    check('tool_approvals_scope_check', sql`${t.scope} is null or ${t.scope} in ('once', 'always')`),
+  ],
+)
+
+/**
+ * 1.80.0: a project's standing approvals ("always for this project", given by a person on a task's approval): the
+ * exact command (normalized, wrappers off) in one repository, for the agents of the project's code runs. Revoked ones
+ * stay for the record.
+ */
+export const projectCommandAllowances = pgTable(
+  'project_command_allowances',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    repoId: uuid('repo_id').references(() => projectRepos.id, { onDelete: 'cascade' }),
+    tool: text('tool').notNull(),
+    command: text('command').notNull(),
+    normalizedHash: text('normalized_hash').notNull(),
+    fromApprovalId: uuid('from_approval_id').references(() => toolApprovals.id, { onDelete: 'set null' }),
+    createdBy: uuid('created_by')
+      .notNull()
+      .references(() => people.id),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    revokedAt: timestamp('revoked_at', { withTimezone: true }),
+    revokedBy: uuid('revoked_by').references(() => people.id),
+  },
+  (t) => [index('project_command_allowances_match_idx').on(t.projectId, t.normalizedHash)],
+)

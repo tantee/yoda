@@ -7,7 +7,7 @@ import { AGENT_YODA_TOOLS, agentFileTools, agentInfraChangeTools, agentKnowledge
 import { codexStream } from '../session.js'
 import { installGitGuard } from '../git-guard.js'
 import { runProcess } from './process.js'
-import { agentEnv, childEnv, notStarted, readMarker, tail, type Executor, type ExecutorOptions } from './types.js'
+import { agentEnv, agentPath, childEnv, notStarted, readMarker, tail, type Executor, type ExecutorOptions } from './types.js'
 
 /** The env var codex reads the bearer token from (`bearer_token_env_var`), so it never appears in argv. */
 const TOKEN_ENV = 'YODA_RUNNER_TOKEN'
@@ -102,9 +102,11 @@ export function codexExecutor(cfg: Pick<RunnerConfig, 'coreUrl' | 'token' | 'ext
           '-',
         ]
         const env = input.agent || input.code ? agentEnv(opts.env ?? process.env, 'codex') : childEnv(opts.env ?? process.env)
+        // Security re-review 2, R4: nothing on the agent's PATH inside the run's folders, nothing relative.
+        if (input.agent || input.code) env.PATH = agentPath(env.PATH ?? '', [input.dir, ...(input.extraDirs ?? []).map((d) => d.path)])
         // 1.79.0: the run's sandboxed checks (`yoda-check`) come first on the agent's PATH.
         if (input.code?.pathDirs?.length) env.PATH = [...input.code.pathDirs, env.PATH ?? ''].join(delimiter)
-        const guard = input.agent || input.code ? await installGitGuard(env, [input.dir, ...(input.extraDirs ?? []).map((d) => d.path)]) : null
+        const guard = input.agent || input.code ? await installGitGuard(env, [input.dir, ...(input.extraDirs ?? []).map((d) => d.path)], input.code ? { repo: input.dir } : {}) : null
         const p = await runProcess('codex', args, {
           cwd: input.dir,
           // Codex reads the MCP token from this variable; the commands the agent runs never get it (security re-review N3).

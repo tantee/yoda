@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   agentChecksNote,
+  explainCheckFailure,
   bakeChecks,
   checkCommands,
   DEFAULT_VERIFY_IMAGE,
@@ -63,7 +64,12 @@ describe('yoda-check', () => {
     expect(imageFor(sandbox, 'jvm')).toBe(TOOLCHAIN_IMAGE.jvm)
     expect(TOOLCHAIN_IMAGE.jvm).toMatch(/^eclipse-temurin:21-jdk@sha256:[0-9a-f]{64}$/)
     expect(imageFor({ verifyImage: 'registry.example/jdk:17' }, 'jvm')).toBe('registry.example/jdk:17')
-    expect(imageFor(sandbox, 'node')).toBe(DEFAULT_VERIFY_IMAGE)
+    // 1.80.0: the Node default is pinned by digest as well.
+    expect(imageFor(sandbox, 'node')).toMatch(/^node:22-bookworm@sha256:[0-9a-f]{64}$/)
+    // Security review L8: the default never means the bare tag, whatever the toolchain (none, make).
+    expect(imageFor(sandbox, null)).toBe(TOOLCHAIN_IMAGE.node)
+    expect(imageFor(sandbox, 'make')).toBe(TOOLCHAIN_IMAGE.node)
+    expect(imageFor({ verifyImage: 'node:20' }, null)).toBe('node:20')
   })
 
   it('takes only the build files of the default branch for the fetch', () => {
@@ -235,7 +241,7 @@ describe('yoda-check', () => {
     const engine = join(dir, 'engine')
     writeFileSync(engine, `#!/bin/sh\necho "$*" >> "${calls}"\ncase "$1" in run) sleep 30 ;; ps) echo c0ffee ;; esac\n`)
     chmodSync(engine, 0o755)
-    const baked: Baked[] = [{ name: 'test', command: 'mvn test', fetch: false, steps: [{ argv: [engine, 'run', '--init', '--name', 'yoda-agent-check-run1-test', 'img', 'sh', '-c', 'mvn test'] }], env: { PATH: process.env.PATH! } }]
+    const baked: Baked[] = [{ name: 'test', command: 'mvn test', fetch: false, steps: [{ argv: [engine, 'run', '--init', '--name', 'yoda-agent-check-run1-test', 'img', 'sh', '-c', 'mvn test'] }], env: { PATH: process.env.PATH! }, image: 'img' }]
     const log = join(dir, 'agent-checks.log')
     const tool = (await installCheckTool(baked, { log, timeoutMs: 2000, where: 'container', engine, runKey: 'run1' }))!
     expect(spawnSync(join(tool.bin, 'yoda-check'), ['test'], { cwd: dir }).status).toBe(124)
@@ -245,6 +251,35 @@ describe('yoda-check', () => {
     expect(readFileSync(calls, 'utf8')).toContain('ps -aq --filter name=yoda-agent-check-run1-')
     expect(readFileSync(calls, 'utf8')).toContain('rm -f c0ffee')
     await stopAgentChecks({ engine: null, runKey: 'x', mark: 'not-a-mark' })
+  })
+
+  it('1.80.0: a failed step says why, from its error output: the T-HIS round 8 install (a missing credential helper) included', async () => {
+    const dir = temp()
+    const engine = join(dir, 'engine')
+    // The engine's words from the live run, then docker's exit code.
+    writeFileSync(
+      engine,
+      `#!/bin/sh\necho "Unable to find image 'eclipse-temurin:21-jdk@sha256:a23d' locally" >&2\necho 'docker: error getting credentials - err: exec: "docker-credential-osxkeychain": executable file not found in $PATH, out: \`\`' >&2\nexit 127\n`,
+    )
+    chmodSync(engine, 0o755)
+    const baked: Baked[] = [{ name: 'install', command: 'sh ./mvnw -o -q dependency:go-offline', fetch: false, steps: [{ argv: [engine, 'run', '--name', 'yoda-agent-check-run2-install', 'img'] }], env: { PATH: process.env.PATH! }, image: 'eclipse-temurin:21-jdk@sha256:a23d' }]
+    const log = join(dir, 'agent-checks.log')
+    const tool = (await installCheckTool(baked, { log, timeoutMs: 10_000, where: 'container', engine, runKey: 'run2' }))!
+    const r = spawnSync(join(tool.bin, 'yoda-check'), ['install'], { cwd: dir, encoding: 'utf8' })
+    await tool.cleanup()
+    expect(r.status).toBe(127)
+    // The engine's own output still reaches the agent, and the verdict line says what to do.
+    expect(r.stderr).toContain('docker-credential-osxkeychain')
+    expect(r.stdout).toContain('FAIL (exit 127): the container engine could not pull the check image eclipse-temurin:21-jdk@sha256:a23d: its credential helper (docker-credential-osxkeychain) is not installed')
+    expect(await agentChecksNote(log)).toContain("This is the runner's setup, not your code.")
+  })
+
+  it('1.80.0: explains the other failures a check can end with', () => {
+    expect(explainCheckFailure(127, 'sh: 1: ./mvnw: not found\n', 'node:22')).toBe("a command was not found (./mvnw) inside node:22: the image lacks a tool this repository's check needs.")
+    expect(explainCheckFailure(125, 'docker: Error response from daemon: invalid mount', 'img')).toContain('refused to start the check')
+    expect(explainCheckFailure(1, 'Cannot connect to the Docker daemon at unix:///var/run/docker.sock', 'img')).toContain('not running')
+    expect(explainCheckFailure(137, '', 'img')).toContain('out of memory')
+    expect(explainCheckFailure(1, '[ERROR] Tests run: 3, Failures: 1', 'img')).toBeNull()
   })
 
   it('the fetch folder holds the default branch\'s build files as they are there (binary and executable kept), not the branch\'s', async () => {

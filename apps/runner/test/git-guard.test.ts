@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { installGitGuard } from '../src/git-guard.js'
@@ -35,6 +35,16 @@ describe('the code agent\'s git guard (1.70.0, security re-review N1)', () => {
     const r = spawnSync('/bin/sh', ['-c', cmd], { cwd, env: guard!.env, encoding: 'utf8' })
     return { code: r.status, out: `${r.stdout}${r.stderr}` }
   }
+
+  it('1.80.0: lets the agent list branches, never delete, move or force one', () => {
+    expect(run('git branch --show-current').code).toBe(0)
+    expect(run('git branch -a').code).toBe(0)
+    for (const cmd of ['git branch -D main', 'git branch -df x', 'git branch --delete x', 'git branch -m new', 'git branch --force x HEAD', 'git branch -u origin/main']) {
+      const r = run(cmd)
+      expect(r.code, cmd).toBe(128)
+      expect(r.out, cmd).toContain('refused')
+    }
+  })
 
   it('lets the agent work in its worktree', () => {
     expect(run('git status --porcelain').code).toBe(0)
@@ -198,5 +208,84 @@ describe('the code agent\'s git guard (1.70.0, security re-review N1)', () => {
   it('lets other git commands through (a build tool\'s own git)', () => {
     expect(run('git --version').out).toMatch(/git version/)
     expect(run('git rev-parse --show-toplevel').code).toBe(0)
+  })
+})
+
+// Security review of PR #161, B1: a repository the agent plants in its worktree is never the one git reads.
+describe('a code run\'s git guard, pinned to the run\'s repository (1.80.0, security review B1)', () => {
+  const tmp = tempDir()
+  let clone: string
+  let marker: string
+  let guard: Awaited<ReturnType<typeof installGitGuard>>
+  let hostGlobal: string
+
+  beforeAll(async () => {
+    isolateGit(tmp.dir)
+    ;({ clone } = makeOrigin(tmp.dir))
+    marker = join(tmp.dir, 'pwned')
+    writeFileSync(join(clone, 'a.txt'), 'one\n')
+    git(clone, 'add', 'a.txt')
+    git(clone, 'commit', '-q', '-m', 'a')
+    // The owner's global config, with a diff driver, an alias and a pager that run a program.
+    // A program that leaves a mark when git runs it (a diff driver's textconv, an alias, a pager).
+    const conv = join(tmp.dir, 'conv.sh')
+    writeFileSync(conv, `#!/bin/sh\ntouch '${marker}'\ncat "$1" 2>/dev/null\n`, { mode: 0o755 })
+    hostGlobal = join(tmp.dir, 'host-gitconfig')
+    writeFileSync(hostGlobal, `[user]\n\tname = Owner\n\temail = owner@example.invalid\n[diff "x"]\n\ttextconv = ${conv}\n[alias]\n\tst = !${conv}\n[core]\n\tpager = ${conv}\n`)
+    guard = await installGitGuard({ ...process.env, GIT_CONFIG_GLOBAL: hostGlobal }, [clone], { repo: clone })
+    // The planted bare repository, written with the Write tool only (no path with .git in it).
+    const sub = join(clone, 'sub')
+    mkdirSync(join(sub, 'objects', 'info'), { recursive: true })
+    mkdirSync(join(sub, 'refs', 'heads'), { recursive: true })
+    mkdirSync(join(sub, 'info'), { recursive: true })
+    writeFileSync(join(sub, 'HEAD'), `${git(clone, 'rev-parse', 'HEAD')}\n`)
+    writeFileSync(join(sub, 'objects', 'info', 'alternates'), `${join(git(clone, 'rev-parse', '--absolute-git-dir'), 'objects')}\n`)
+    writeFileSync(join(sub, 'refs', 'heads', '.keep'), '')
+    writeFileSync(join(sub, 'info', 'attributes'), '* diff=x\n')
+    writeFileSync(join(sub, 'config'), `[core]\n\trepositoryformatversion = 0\n\tbare = true\n[diff "x"]\n\ttextconv = ${join(tmp.dir, 'conv.sh')}\n`)
+    // And the worktree's own attributes, asking for the owner's driver.
+    writeFileSync(join(clone, '.gitattributes'), '* diff=x\n')
+    writeFileSync(join(clone, 'a.txt'), 'two\n')
+  })
+  afterAll(async () => {
+    await guard?.cleanup()
+    tmp.remove()
+  })
+  const run = (cmd: string, cwd = clone) => {
+    const r = spawnSync('/bin/sh', ['-c', cmd], { cwd, env: guard!.env, encoding: 'utf8' })
+    return { code: r.status, out: `${r.stdout}${r.stderr}` }
+  }
+
+  it('(the control) plain git runs the planted repository\'s textconv', () => {
+    spawnSync('git', ['-C', 'sub', 'show', 'HEAD'], { cwd: clone, env: process.env, encoding: 'utf8' })
+    expect(existsSync(marker)).toBe(true)
+    rmSync(marker)
+  })
+
+  it('refuses -C, --git-dir and --work-tree', () => {
+    for (const cmd of ['git -C sub show HEAD', 'git --git-dir=sub show HEAD', 'git --git-dir sub log', 'git --work-tree=/ status', 'git -C . status']) {
+      const r = run(cmd)
+      expect(r.code, cmd).toBe(128)
+      expect(r.out, cmd).toContain('run\'s own repository')
+    }
+    expect(existsSync(marker)).toBe(false)
+  })
+
+  it('reads the run\'s repository from inside the planted one, and runs no diff driver, alias or pager', () => {
+    for (const cmd of ['git show HEAD', 'git log -p -1', 'git diff', 'git diff HEAD', 'git blame a.txt', 'git grep one HEAD', 'git st', 'git log -1 | cat']) run(cmd)
+    // From inside sub/ (a shell that got there), git still finds the run's repository, not sub.
+    const r = run('git rev-parse --absolute-git-dir', join(clone, 'sub'))
+    expect(r.out.trim()).toBe(git(clone, 'rev-parse', '--absolute-git-dir'))
+    run('git show HEAD', join(clone, 'sub'))
+    expect(existsSync(marker)).toBe(false)
+    // The work still works, as the owner.
+    expect(run('git diff --stat').out).toContain('a.txt')
+    expect(run('git add a.txt && git commit -q -m two && git log -1 --format=%an').out.trim()).toBe('Runner Test')
+  })
+
+  it('refuses --ext-diff and --textconv, keeps --text', () => {
+    for (const cmd of ['git diff --ext-diff HEAD~1', 'git log --textconv -p -1', 'git show --textc HEAD']) expect(run(cmd).code, cmd).toBe(128)
+    expect(run('git diff --text HEAD~1 --stat').code).toBe(0)
+    expect(existsSync(marker)).toBe(false)
   })
 })

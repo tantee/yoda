@@ -740,6 +740,54 @@ describe('an item across repositories without phases', { timeout: 60_000 }, () =
     expect(done.result?.text).toContain(`${WEB}!`)
   })
 
+  it('1.80.0: a later round visits every repository in order, the next once the earlier one is green, then completes', async () => {
+    await planBoth()
+    expect((await run(itemId, { repoId: apiRepo })).outcome).toBe('repos_pending')
+    expect(['accepted', 'already_done']).toContain((await run(itemId, { repoId: webRepo })).outcome)
+    // Review sent it back: a new attempt of the code task, after both merge requests exist.
+    const db = app.deps.db
+    const [round] = await db
+      .insert(tasks)
+      .values({ workItemId: itemId, projectId, stepKey: 'dev', attempt: 2, type: 'ai', role: 'DEV', executor: 'ai', state: 'open', templateTaskKey: 'implement', createdAt: new Date(Date.now() + 1000) })
+      .returning()
+    // The round's first run works the backend (it pushes to its merge request's branch).
+    const one = await run(itemId, { repoId: null, worked: apiRepo })
+    expect(one.pack.code.repos.map((r) => [r.path, r.pending])).toEqual([
+      [API, true],
+      [WEB, true],
+    ])
+    expect(one.outcome).toBe('repos_pending')
+    const [held] = await db.select().from(events).where(and(eq(events.taskId, round!.id), eq(events.type, 'code.repos_pending')))
+    expect(held?.payload).toMatchObject({ worked: API, workedRepoId: apiRepo, pending: [WEB] })
+    // Its push started the backend's pipeline again: the web UI waits for it.
+    const [apiMr] = await db.select().from(mergeRequests).where(and(eq(mergeRequests.workItemId, itemId), eq(mergeRequests.repoId, apiRepo)))
+    await db.update(mergeRequests).set({ ...ci('running') }).where(eq(mergeRequests.id, apiMr!.id))
+    await expect(claimTask(deps(), rc, round!.id)).rejects.toMatchObject({ body: { reason: 'repos_waiting' } })
+    await db.update(mergeRequests).set({ ...ci('success') }).where(eq(mergeRequests.id, apiMr!.id))
+    // Green: the next run works the web UI, and the round is done.
+    const two = await run(itemId, { repoId: null, worked: webRepo })
+    expect(two.pack.code.repos.map((r) => [r.path, r.pending])).toEqual([
+      [WEB, true],
+      [API, false],
+    ])
+    expect(two.outcome).toBe('accepted')
+    expect((await latest(itemId, 'implement'))!.state).toBe('accepted')
+  })
+
+  it('1.80.0: an attempt reopened only for repositories added to the plan later does not revisit the others', async () => {
+    await planBoth()
+    expect((await run(itemId, { repoId: apiRepo })).outcome).toBe('repos_pending')
+    expect(['accepted', 'already_done']).toContain((await run(itemId, { repoId: webRepo })).outcome)
+    const db = app.deps.db
+    const [round] = await db
+      .insert(tasks)
+      .values({ workItemId: itemId, projectId, stepKey: 'dev', attempt: 2, type: 'ai', role: 'DEV', executor: 'ai', state: 'open', templateTaskKey: 'implement', createdAt: new Date(Date.now() + 1000) })
+      .returning()
+    await db.insert(events).values({ projectId, workItemId: itemId, taskId: round!.id, type: 'work_item.code_reopened_for_repos', actorKind: 'system', reason: 'plan', payload: {} })
+    const one = await run(itemId, { repoId: null, worked: apiRepo })
+    expect(one.pack.code.repos.every((r) => !r.pending)).toBe(true)
+  })
+
   describe('the order of work is enforced (1.79.0)', () => {
     const apiMr = async () => (await app.deps.db.select().from(mergeRequests).where(and(eq(mergeRequests.workItemId, itemId), eq(mergeRequests.repoId, apiRepo))))[0]!
     const implementId = async () => (await latest(itemId, 'implement'))!.id
@@ -1222,7 +1270,7 @@ describe('an item across repositories without phases', { timeout: 60_000 }, () =
       expect(await sweepUndecidedRepos(app.deps, 25, 1)).toBe(0)
     })
 
-    it('sent back from testing to its code step: the new code attempt waits for the AI, which plans both; the run works the UI', async () => {
+    it('sent back from testing to its code step: the new code attempt waits for the AI, which plans both; the round works the backend, then the UI', async () => {
       // The code step ran without a plan (backend only) and the item went on to testing.
       await run(itemId, { repoId: apiRepo })
       const db = app.deps.db
@@ -1240,6 +1288,10 @@ describe('an item across repositories without phases', { timeout: 60_000 }, () =
       await planBoth()
       const view = await reposOf(itemId)
       expect(view).toMatchObject({ planned: 2, pending: 1, decision: null })
+      // 1.80.0: the new round visits the backend first (plan order; its merge request is from the earlier round), then the UI.
+      const one = await run(itemId, { repoId: null, worked: apiRepo })
+      expect(one.pack.code.repos[0]).toMatchObject({ path: API, pending: true })
+      expect(one.outcome).toBe('repos_pending')
       const two = await run(itemId, { repoId: webRepo })
       expect(two.pack.code.repos[0]).toMatchObject({ path: WEB, pending: true })
       expect(['accepted', 'already_done']).toContain(two.outcome)

@@ -66,7 +66,7 @@ function fakeEngine(calls: string[][], opts: { failScreen?: string; noEngine?: b
   }
 }
 
-const mockCfg = (extra: Record<string, unknown> = {}) => RunnerConfig.parse({ coreUrl: 'https://core.example.invalid', token: TOKEN, executor: 'fake', workRoot, ...extra })
+const mockCfg = (extra: Record<string, unknown> = {}) => RunnerConfig.parse({ coreUrl: 'https://core.example.invalid', token: TOKEN, executor: 'fake', pullCheckImage: false, workRoot, ...extra })
 
 function writeMock(runDir: string, screens: unknown = { screens: [{ key: 'list', title: 'รายการคำขอ', path: 'list.html' }, { key: 'form', title: 'แบบฟอร์มคำขอ', path: 'form.html?state=error' }], flow: ['list', 'form'] }) {
   mkdirSync(join(runDir, 'mock', 'assets'), { recursive: true })
@@ -287,7 +287,7 @@ describe('workTask: a ui-mockup task', () => {
   afterEach(async () => core.close())
 
   const cfg = () =>
-    RunnerConfig.parse({ coreUrl: 'https://core.example.invalid', token: TOKEN, executor: 'fake', workRoot, repos: { 'group/demo': { clonePath: clone } }, agentTools: { browser: [] } })
+    RunnerConfig.parse({ coreUrl: 'https://core.example.invalid', token: TOKEN, executor: 'fake', pullCheckImage: false, workRoot, repos: { 'group/demo': { clonePath: clone } }, agentTools: { browser: [] } })
 
   it('the agent writes mock/ (read-only repos), the runner renders it, attaches the screens titled, and keeps the folder and session', async () => {
     fake.agent = { presetKey: 'ui-mockup', outputs: ['report', 'artifact'], exec: false, timeoutMinutes: 45, maxCostUsd: 3, artifactFormat: 'png', needs: ['browser'], mockup: { taskId: MOCK_TASK, round: 1, revisionOf: null } }

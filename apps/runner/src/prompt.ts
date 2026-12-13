@@ -29,7 +29,7 @@ export function buildPrompt(
    * 1.79.0: a code run's commits (the issue the commits refer to) and the repository's checks the agent may run with
    * `yoda-check` (in the runner's sandbox container, or on this machine), null when it has none.
    */
-  commit?: { issueRef: string | null; checks: { names: string[]; where: 'container' | 'host' } | null },
+  commit?: { issueRef: string | null; checks: { names: string[]; where: 'container' | 'host' } | null; supervised?: boolean },
 ): string {
   const branch = pack.code.branch
   const rules = [
@@ -181,7 +181,7 @@ export function buildAgentPrompt(pack: { text: string; code: RunCode }, runId: s
  * must be one the runner's policy allows: no heredoc, command substitution, `-F` or editor (refused, so the work was
  * left uncommitted and every commit read "yoda: uncommitted changes from agent run").
  */
-export function commitRules(c: { issueRef: string | null; checks: { names: string[]; where: 'container' | 'host' } | null }): string[] {
+export function commitRules(c: { issueRef: string | null; checks: { names: string[]; where: 'container' | 'host' } | null; supervised?: boolean }): string[] {
   const out = [
     '',
     'Commits (people read them in the merge request; the runner pushes them as they are):',
@@ -190,7 +190,14 @@ export function commitRules(c: { issueRef: string | null; checks: { names: strin
     ` C3. Add a body when the reason is not obvious from the subject${c.issueRef ? `, and end every commit with the line \`Refs: ${c.issueRef}\`` : ''}.`,
     ' C4. Stage with `git add <paths>` and commit with `git commit -m "<subject>" -m "<body>"` (one -m per paragraph). Never use a heredoc (<<), `$(...)`, `-F`/`--file`, `--amend` or an editor: the runner refuses them and your work would be left uncommitted.',
     ' C5. Do not rewrite commits that are already on the branch (an earlier run pushed them).',
+    ' C6. Run commands by their plain name (`git status`, not `/usr/bin/git status` or `rtk git status`): the runner judges each command on what it runs, and its own `git` keeps git inside this worktree.',
   ]
+  if (c.supervised) {
+    out.push(
+      '',
+      "Approvals: reading files and git in this worktree (status, log, diff, show, add, commit, a branch listing) run without asking. Anything else goes to Yoda's supervisor: its AI may allow a low-risk command, otherwise a person on the task page decides while you wait (your call simply takes longer). Stay in the worktree: do not `cd` (name paths from the worktree; your shell returns there after each command), and use the Glob, Grep and Read tools rather than shell globs (`*`), `~`, `$VAR` or redirects into files, which always go to a person. If a call is refused, its message says why: do not try the same thing another way; carry on without it and say in your summary what you could not run. Anything outside this run's folders, pushes, remotes, git config and force are always refused.",
+    )
+  }
   if (c.checks?.names.length) {
     out.push(
       '',

@@ -35,6 +35,7 @@ const cfg = (name: string, maxConcurrent: number) =>
     coreUrl: `https://${name}.example.invalid`,
     token: TOKEN,
     executor: 'fake',
+    pullCheckImage: false,
     workRoot: join(tmp.dir, 'work', name),
     maxConcurrent,
     repos: { 'group/demo': { clonePath: clones.get(name) ?? clone } },

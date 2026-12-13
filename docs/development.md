@@ -312,7 +312,10 @@ could use them to read files or credentials on the runner's machine. They are th
 (`"verify": false`, the result says `not_run`) and, when on, run in a throwaway container:
 
 - `"verifySandbox": "docker"` (default) or `"podman"`, image `"verifyImage"` (default `node:22-bookworm`; it needs the
-  project's toolchain). Only the worktree (read-write) and its git directories (read-only) are mounted, at their own
+  project's toolchain; since 1.80, while it is the default, Maven or Gradle repositories get `eclipse-temurin:21-jdk`
+  and Go, Rust and Python their own image, and Node and everything else `node:22-bookworm`, all pinned by digest, so
+  the default tag itself is never pulled; the images are pulled anonymously when a Docker credential helper is
+  missing; `"pullCheckImage": false` leaves the pull to the engine's first use). Only the worktree (read-write) and its git directories (read-only) are mounted, at their own
   paths: no home directory, SSH agent, credentials or runner config. `HOME` is a temporary folder, the environment is
   `CI=true` plus the names in `"verifyEnv"` (e.g. a registry mirror), all capabilities are dropped, no privilege
   escalation, `"verifyMemory"` (4g), `"verifyCpus"` (2) and 1024 processes. Only `install` has network (for package
@@ -392,6 +395,21 @@ the time held counts neither as runner minutes nor toward an agent task's time l
   **Previous attempts**: how each earlier run ended and why, its progress notes, the knowledge entries the task
   already wrote (writing the same type and title again updates the draft instead of adding a duplicate), and for
   code the hint that the worktree starts from the branch an earlier run pushed.
+
+**The agent's own settings and supervised approvals (1.80).** `"agentSettings": "isolated"` (the default) starts
+Claude Code with `--setting-sources ""` and a per-run settings file that keeps only the owner's sign-in and model
+settings, with every hook off. The owner's `~/.claude` hooks (RTK, for example), permissions, plugins and `CLAUDE.md`
+never reach the agent. `"user"` brings back the old behaviour. With `"supervise": true` (the default), a code run
+answers Claude Code's permission prompts itself (`--permission-prompt-tool`, the runner's `yoda_supervisor` MCP
+server over a 0700 unix socket). Git and reading inside the worktree are allowed at once, in their known shapes only
+(known options, every path resolved inside the run's folders). Pushing, remote and config changes, `--force`,
+destructive `git branch`, `git -C`, git by absolute path and paths outside the run's folders are refused. `cd`,
+redirects to files, shell globs and expansions go to supervision. The agent's commands run in bash, without
+`BASH_ENV` or a shell prefix, and its git is pinned to the run's repository with hardened settings.
+Everything else goes to core (`request_tool_approval`): a standing approval of the project, Yoda's AI for a low-risk
+call, or a person on the task page. The agent waits up to `"approvalWaitMinutes"` (default 30, never past the run's
+time limit). Every answer is bound to the exact command, folder and run, and every decision is on the task's
+timeline. See [runner supervised approvals](design/runner-supervised-approvals.md).
 
 **What the agent may do (Claude Code).** Runs are headless with `--permission-mode` from the config
 (default `acceptEdits`; avoid `bypassPermissions` outside a sandbox) and tool lists from

@@ -62,7 +62,7 @@ import { keepsSessions, packSession, recordSession } from './sessions.js'
 import { baseBranchFor } from '../streams/service.js'
 import { importedBranchOf } from '../imports/service.js'
 import { phaseBaseBranch } from '../work/phases.js'
-import { acrossRepos, holdForRepos, itemRepoLinks, mrListText, pendingRepos, runnerUpgradeNeeded, upstreamFor } from '../work/repo-plan.js'
+import { acrossRepos, holdForRepos, itemRepoLinks, mrListText, nextRepos, pendingRepos, runnerUpgradeNeeded, upstreamFor } from '../work/repo-plan.js'
 import { fixFocusOf } from '../work/repo-order.js'
 export type { RunCode }
 
@@ -137,7 +137,8 @@ async function runCode(
   // 1.47.0: an imported branch is the item's branch; its repo comes first (a runner works one repo per run).
   const imported = await importedBranchOf(db, item.id)
   // 1.67.0: the repositories still waiting for this item's change come first, in the plan's order.
-  const waiting = new Set((await pendingRepos(db, item.id)).map((r) => r.repoId))
+  // 1.80.0: and in a later round, the ones with a merge request this task has not visited yet (roundRepos).
+  const waiting = new Set((await nextRepos(db, item, opts.taskId)).map((r) => r.repoId))
   // 1.79.0: an automatic fix of an earlier repository's merge request (its pipeline failed while the next repository
   // waited for it): that repository is the one this run works, so it alone is marked waiting and comes first.
   const fix = opts.taskId ? await fixFocusOf(db, opts.taskId) : null

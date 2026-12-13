@@ -1,5 +1,8 @@
+import { existsSync } from 'node:fs'
+import { delimiter, isAbsolute, sep } from 'node:path'
 import type { RunUsage } from '@yoda/shared'
 import type { SessionListener } from '../session.js'
+import { canon } from '../supervisor.js'
 
 export type ExecutorInput = {
   /** The worktree the agent works in (its cwd). */
@@ -45,6 +48,11 @@ export type ExecutorInput = {
     allow: string[]
     /** 1.79.0: folders put first on the agent's PATH (the run's `yoda-check`, check-tool.ts). */
     pathDirs?: string[]
+    /**
+     * 1.80.0: the run's supervisor (supervisor.ts): Claude Code asks this MCP tool (in the run's MCP config) about a
+     * call its rules neither allow nor deny, and waits for the answer.
+     */
+    supervisor?: { tool: string; server: string }
   }
   /** The agent's steps as they happen (the task page's session view); executors without a stream ignore it. */
   onSession?: SessionListener
@@ -134,6 +142,10 @@ export const AGENT_GIT_CONFIG: readonly (readonly [string, string])[] = [
   ['core.sshCommand', 'false'],
   ['core.hooksPath', '/dev/null'],
   ['core.fsmonitor', 'false'],
+  // 1.80.0 (security review B1): a bare repository only when named, no pager or editor program.
+  ['safe.bareRepository', 'explicit'],
+  ['core.pager', 'cat'],
+  ['core.editor', 'false'],
   ['commit.gpgSign', 'false'],
   ['tag.gpgSign', 'false'],
   ['remote.origin.pushurl', 'file:///dev/null/yoda-runner-pushes'],
@@ -158,7 +170,39 @@ export function agentEnv(env: NodeJS.ProcessEnv, executor: 'claude' | 'codex' = 
     out[`GIT_CONFIG_VALUE_${i}`] = v
   })
   out.GIT_TERMINAL_PROMPT = '0'
+  // 1.80.0 (security review M5, B2, B4): nothing runs before or around each of the agent's commands (BASH_ENV, ENV,
+  // CLAUDE_CODE_SHELL_PREFIX), its commands run in bash (the shell the supervisor's reader models, not zsh with its
+  // glob qualifiers and =command), and Claude Code returns to the worktree after each one, where the supervisor
+  // resolves every path from.
+  for (const k of ['BASH_ENV', 'ENV', 'CLAUDE_CODE_SHELL_PREFIX', 'CLAUDE_ENV_FILE', 'PROMPT_COMMAND']) delete out[k]
+  for (const k of Object.keys(out)) if (k.startsWith('BASH_FUNC_')) delete out[k]
+  if (existsSync('/bin/bash')) {
+    out.SHELL = '/bin/bash'
+    out.CLAUDE_CODE_SHELL = '/bin/bash'
+  }
+  out.CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR = '1'
+  if (out.PATH !== undefined) out.PATH = agentPath(out.PATH)
   return out
+}
+
+/**
+ * Security re-review 2, R4: the agent's PATH holds only absolute folders outside the run's folders. A relative entry
+ * (`.`, `bin`, `node_modules/.bin`), an empty one (the current folder) or one inside the worktree would let a bare
+ * name such as `cat` or `rtk` find a program the agent wrote.
+ */
+export function agentPath(path: string, folders: string[] = []): string {
+  // Security re-review 3, S1: both sides by the supervisor's `canon`, links followed whether or not the path exists yet
+  // (`/var/…` and `/private/var/…` on macOS; a `node_modules/.bin` the agent could still create is inside).
+  const real = (p: string) => canon(p)
+  const roots = folders.map(real)
+  return path
+    .split(delimiter)
+    .filter((d) => d && isAbsolute(d))
+    .filter((d) => {
+      const c = real(d)
+      return !roots.some((r) => r === '/' || c === r || c.startsWith(r + sep))
+    })
+    .join(delimiter)
 }
 
 /** The result when the executor's command could not be started (`spawnError` from `runProcess`). */

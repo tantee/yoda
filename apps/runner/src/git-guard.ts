@@ -1,7 +1,8 @@
+import { spawnSync } from 'node:child_process'
 import { accessSync, constants, realpathSync, statSync } from 'node:fs'
 import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { delimiter, join } from 'node:path'
+import { delimiter, dirname, join } from 'node:path'
 
 /**
  * 1.70.0 (security re-review N1): the `git` a code run's agent runs. Claude Code's prefix rules allow `git diff:*`,
@@ -22,6 +23,13 @@ import { delimiter, join } from 'node:path'
  * - global options that move git elsewhere (`-C`, `--git-dir`, `--work-tree` outside those folders, `--exec-path`) or
  *   set a config key that runs a program (`-c core.fsmonitor=…`, `alias.*`, `*.textconv`, …).
  *
+ * 1.80.0 (security review of PR #161, B1): a code run's guard is pinned to the run's own repository. git always runs
+ * with GIT_DIR and GIT_WORK_TREE set to the worktree's, a ceiling above it, and `-C`, `--git-dir` and `--work-tree`
+ * refused, so a repository the agent writes into its worktree (a bare one with a textconv driver) is never the one git
+ * reads. Every git it runs gets hardened settings on its command line (no hooks, fsmonitor, pager, editor, credential
+ * helper, ssh or gpg program; bare repositories only when named), `--no-ext-diff --no-textconv` where git takes them,
+ * no system config and, as the global config, a file holding only the owner's name and e-mail.
+ *
  * Other git commands (a build tool's `git clone` of a dependency, say) pass through: the agent's rules never allow
  * them directly. The wrapper holds the real git's path and the allowed folders itself (no environment variable a
  * process could change), and is written per run in a temporary folder.
@@ -33,11 +41,19 @@ import path from 'node:path'
 
 const REAL = __REAL__
 const ROOTS = __ROOTS__
+// 1.80.0: the run's repository ({ gitDir, workTree }), or null (an agent task's folder), and the global config file.
+const PIN = __PIN__
+const GLOBAL = __GLOBAL__
+const HARDEN = ['core.hooksPath=/dev/null', 'core.fsmonitor=false', 'safe.bareRepository=explicit', 'core.pager=cat', 'core.editor=false', 'sequence.editor=false', 'credential.helper=', 'core.sshCommand=false', 'core.askPass=false', 'gpg.program=false', 'protocol.ext.allow=never'].flatMap((kv) => ['-c', kv])
+// Commands that take --no-ext-diff / --no-textconv; git never runs a diff driver for the agent.
+const NO_DRIVERS = { diff: ['--no-ext-diff', '--no-textconv'], log: ['--no-ext-diff', '--no-textconv'], show: ['--no-ext-diff', '--no-textconv'], blame: ['--no-textconv'], grep: ['--no-textconv'] }
+// Commands that make or reach another repository: they run without the pin.
+const UNPINNED = new Set(['clone', 'init', 'ls-remote', 'version', 'help'])
 const GUARDED = new Set(['add', 'commit', 'status', 'diff', 'log', 'show', 'restore', 'rm', 'mv', 'grep', 'blame'])
 // Options that read or write a file, or run a program, refused outright (in any abbreviation git accepts): an agent
 // needs none of them, and checking their paths has proved fragile (git reads some from the repository's top, not the
 // current folder). Everywhere, and per command.
-const FORBIDDEN_LONG = ['no-index', 'output', 'exec-path', 'pathspec-from-file', 'orderfile']
+const FORBIDDEN_LONG = ['no-index', 'output', 'exec-path', 'pathspec-from-file', 'orderfile', 'ext-diff', 'textconv']
 const FORBIDDEN_BY_CMD = {
   commit: ['file', 'template'],
   grep: ['open-files-in-pager', 'file'],
@@ -111,7 +127,7 @@ const checkPath = (v, what) => {
   }
 }
 // Harmless options that are also a prefix of a refused one: git takes an exact name as itself.
-const EXACT_OK = { blame: ['ignore-rev'] }
+const EXACT_OK = { blame: ['ignore-rev'], diff: ['text'], log: ['text'], show: ['text'], grep: ['text'] }
 const forbiddenLong = (cmd, name) =>
   (EXACT_OK[cmd] ?? []).includes(name) ? undefined : [...FORBIDDEN_LONG, ...(FORBIDDEN_BY_CMD[cmd] ?? [])].find((f) => name.length > 0 && f.startsWith(name))
 const textLong = (cmd, name) => (TEXT_LONG[cmd] ?? []).includes(name)
@@ -121,6 +137,8 @@ let i = 0
 while (i < args.length && args[i].startsWith('-')) {
   const a = args[i]
   const takeValue = () => (a.includes('=') ? a.slice(a.indexOf('=') + 1) : args[++i])
+  // 1.80.0: a code run's git works in the run's repository only.
+  if (PIN && (a === '-C' || a.startsWith('--git-dir') || a.startsWith('--work-tree') || a === '--bare')) refuse(a.split('=')[0] + ': git works in the run\'s own repository')
   if (a === '-C') {
     const d = args[++i] ?? ''
     if (d) {
@@ -142,6 +160,16 @@ while (i < args.length && args[i].startsWith('-')) {
   i++
 }
 const cmd = args[i]
+
+// 1.80.0: a code run may list branches; creating one is harmless, but never deleting, moving, copying or forcing one,
+// or pointing one at another upstream (short options may be clustered: -df).
+if (cmd === 'branch') {
+  for (const a of args.slice(i + 1)) {
+    if (a === '--') break
+    if (/^--(delete|move|copy|force|set-upstream-to|unset-upstream|edit-description|track|no-track)(=|$)/.test(a)) refuse(a.split('=')[0])
+    if (/^-[A-Za-z]+$/.test(a) && /[dDmMcCfut]/.test(a.slice(1))) refuse(a)
+  }
+}
 
 if (cmd && GUARDED.has(cmd)) {
   if (!inside(here)) refuse('the folder ' + here + ' is outside the worktree')
@@ -189,7 +217,20 @@ if (cmd && GUARDED.has(cmd)) {
   }
 }
 
-const r = spawnSync(REAL, args, { stdio: 'inherit' })
+const env = { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: GLOBAL }
+delete env.GIT_DIR
+delete env.GIT_WORK_TREE
+delete env.GIT_COMMON_DIR
+delete env.GIT_INDEX_FILE
+delete env.GIT_OBJECT_DIRECTORY
+delete env.GIT_ALTERNATE_OBJECT_DIRECTORIES
+if (PIN && !UNPINNED.has(cmd)) {
+  env.GIT_DIR = PIN.gitDir
+  env.GIT_WORK_TREE = PIN.workTree
+  env.GIT_CEILING_DIRECTORIES = path.dirname(PIN.workTree)
+}
+const run = cmd === undefined ? args : [...args.slice(0, i), ...HARDEN, cmd, ...(NO_DRIVERS[cmd] ?? []), ...args.slice(i + 1)]
+const r = spawnSync(REAL, run, { stdio: 'inherit', env })
 if (r.error) { process.stderr.write('yoda-runner: cannot run git: ' + r.error.message + '\n'); process.exit(127) }
 if (r.signal) process.kill(process.pid, r.signal)
 process.exit(r.status ?? 1)
@@ -230,12 +271,31 @@ const sh = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`
  * runs this runner) and the guard. `roots`: the worktree and the run's other folders. Returns the environment with the
  * folder first on PATH, and a cleanup; null when the PATH has no git (nothing to guard).
  */
-export async function installGitGuard(env: NodeJS.ProcessEnv, roots: string[]): Promise<{ env: NodeJS.ProcessEnv; cleanup: () => Promise<void> } | null> {
+export async function installGitGuard(env: NodeJS.ProcessEnv, roots: string[], opts: { repo?: string } = {}): Promise<{ env: NodeJS.ProcessEnv; cleanup: () => Promise<void> } | null> {
   const real = findGit(env.PATH)
   if (!real) return null
   const bin = await mkdtemp(join(tmpdir(), 'yoda-runner-git-'))
   const guard = join(bin, 'git-guard.mjs')
-  const src = GIT_GUARD_SOURCE.replace('__REAL__', JSON.stringify(real)).replace('__ROOTS__', JSON.stringify([...new Set(roots.map(realOrSelf))]))
+  // 1.80.0: the run's repository, read now, before the agent can change anything in its worktree.
+  let pin: { gitDir: string; workTree: string } | null = null
+  if (opts.repo) {
+    const r = spawnSync(real, ['-c', 'safe.bareRepository=explicit', 'rev-parse', '--absolute-git-dir', '--show-toplevel'], { cwd: opts.repo, env: { ...env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_CEILING_DIRECTORIES: dirname(realOrSelf(opts.repo)) }, encoding: 'utf8' })
+    const [gitDir, workTree] = r.status === 0 ? r.stdout.trim().split('\n') : []
+    if (!gitDir || !workTree) {
+      await rm(bin, { recursive: true, force: true })
+      throw new Error(`the run's repository could not be read at ${opts.repo}: ${(r.stderr ?? '').trim().slice(0, 200)}`)
+    }
+    pin = { gitDir: realOrSelf(gitDir), workTree: realOrSelf(workTree) }
+  }
+  // The owner's name and e-mail, for the agent's commits; nothing else of their global config.
+  const ident = (k: string) => spawnSync(real, ['config', '--get', k], { cwd: bin, env, encoding: 'utf8' }).stdout?.trim() ?? ''
+  const global = join(bin, 'gitconfig')
+  const user = [['name', ident('user.name')], ['email', ident('user.email')]].filter(([, v]) => v && !/[\n"\\]/.test(v!))
+  await writeFile(global, user.length ? `[user]\n${user.map(([k, v]) => `\t${k} = "${v}"\n`).join('')}` : '', { mode: 0o400 })
+  const src = GIT_GUARD_SOURCE.replace('__REAL__', JSON.stringify(real))
+    .replace('__ROOTS__', JSON.stringify([...new Set(roots.map(realOrSelf))]))
+    .replace('__PIN__', JSON.stringify(pin))
+    .replace('__GLOBAL__', JSON.stringify(global))
   await writeFile(guard, src, { mode: 0o500 })
   await writeFile(join(bin, 'git'), `#!/bin/sh\nexec ${sh(process.execPath)} ${sh(guard)} "$@"\n`, { mode: 0o500 })
   await chmod(join(bin, 'git'), 0o500)

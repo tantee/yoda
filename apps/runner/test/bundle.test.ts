@@ -62,7 +62,7 @@ afterAll(async () => {
 describe('the standalone bundle', () => {
   it('connects to a Streamable HTTP server that checks Accept, and polls for tasks', async () => {
     const config = join(tmp.dir, 'config.json')
-    writeFileSync(config, JSON.stringify({ coreUrl: url, token: TOKEN, executor: 'fake', pollSeconds: 5 }), { mode: 0o600 })
+    writeFileSync(config, JSON.stringify({ coreUrl: url, token: TOKEN, executor: 'fake', pullCheckImage: false, pollSeconds: 5 }), { mode: 0o600 })
     child = spawn(process.execPath, [join(tmp.dir, 'yoda-runner.mjs'), 'start'], {
       env: { PATH: process.env.PATH, HOME: tmp.dir, YODA_RUNNER_CONFIG: config },
       stdio: ['ignore', 'pipe', 'pipe'],

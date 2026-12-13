@@ -4,6 +4,114 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.80.0 — 2026-12-13
+
+**Runner coding rounds that work: isolated agents, supervised approvals, per-stack checks, every repository in a
+later round.** One migration (`0094_tool_approvals`: two new tables). Upgrade core, the portal and runners. A
+runner older than 1.80 keeps working as before: it does not ask core for approvals. Design:
+[runner supervised approvals](docs/design/runner-supervised-approvals.md).
+
+- **The agent runs with Yoda's settings, not its owner's.** A runner started Claude Code as its owner's user, so it
+  loaded the owner's `~/.claude` settings, hooks (RTK rewrote `git status` into `rtk git status`) and plugins. None of
+  the runner's tool rules then matched, and a headless round stalled on permission prompts. Runs now start with
+  `--setting-sources ""` and a per-run settings file. That file keeps only the owner's sign-in and model settings and
+  turns all hooks off. Runner config `agentSettings` (`"isolated"`, default, or `"user"` for the old behaviour).
+- **Git and reading in the worktree need no approval.** The runner's own policy allows these, in their known shapes,
+  with every path inside the run's folders: `git status`, `log`, `diff`, `show`, `add`, `commit`, `restore`, `rm`, `mv`, listing
+  branches, reading commands (`ls`, `find`, `grep`, `cat`, …) and `yoda-check`. It refuses `push`, remote and config
+  changes, `--force`, deleting or moving branches, git by absolute path, and any path outside the worktree. The git
+  guard refuses the same `git branch` options. `rtk`, `rtk proxy` and `command` prefixes are judged by what they run.
+- **Supervised approvals.** What the runner's policy does not decide goes to core
+  (`request_tool_approval`, runner only):
+  - a standing approval of the project for that exact command;
+  - otherwise Yoda's AI, against a written policy (it may approve low risk only, or refuse with a note for the
+    agent);
+  - otherwise a person on the task page: **อนุมัติครั้งนี้** (*Approve once*), **อนุมัติถาวรในโครงการนี้**
+    (*Always for this project*) or **ไม่อนุมัติ** (*Refuse*).
+
+  The network, the machine, containers, secrets, installs, publishing and shell one-liners always go to a person,
+  and are approved one at a time only. The PMs, the item's lead and the run's owner are notified. The agent waits up
+  to `approvalWaitMinutes` (runner config, default 30, never past its own time limit), then goes on without it. Each
+  answer is bound to the exact command, folder and run (`sha256`), and the runner checks that binding before running
+  anything. Every decision is on the task's timeline (`code.tool_approval_requested` / `_decided`, the runner's own
+  counts in `code.tool_decisions`, `project.command_allowed` / `_revoked`). Runner config `supervise` (default on).
+- **Hardened after a security review of the release.** Before release, a review found ways past the policy above.
+  Each is now closed and has a regression test:
+  - **Exact command shapes only.** The runner allows a reading command only in a shape it fully reads: known
+    options, values of the right kind (attached short values included), and a bounded number of operands. An unknown
+    option goes to supervision. Options that run a program or write a file (`rg --pre` / `--hostname-bin` / `-z`,
+    `sort -o`, `grep -f`, `find -exec`) and options that follow links out (`-L`, `-R`, `--follow`) are refused.
+    `cd`, redirects to a file and programs named by a path (`./x`) go to supervision. `jq`, `xxd`, `tree` and `awk`
+    are no longer on the list.
+  - **The shell reader refuses what it cannot model.** It refuses `$'…'`, `$"…"`, brace expansion, unquoted globs,
+    zsh glob qualifiers and `=cmd`, a `~` expansion, `!` and control characters (`\r` included). The agent's
+    commands run in bash (`SHELL`, `CLAUDE_CODE_SHELL`), and Claude Code returns to the worktree after each one
+    (`CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR`).
+  - **Every path is pinned inside the run's folders.** Links are resolved and `..` is taken after them. A path that
+    does not exist yet is judged the same way. The `Glob` tool's pattern and `Grep`'s glob are checked too. File
+    tools never write under `.git`.
+  - **git reads only the run's own repository.** A code run's git guard pins `GIT_DIR`, `GIT_WORK_TREE` and a
+    ceiling, and refuses `-C`, `--git-dir` and `--work-tree`. Every git the agent runs gets hardened settings:
+    no hooks, fsmonitor, pager, editor, credential helper, ssh or gpg program, and `safe.bareRepository=explicit`.
+    It also gets `--no-ext-diff --no-textconv`, no system config, and a global config that holds only the owner's
+    name and e-mail. `--output`, `--ext-diff` and `--textconv` are refused on every subcommand. Before this, a bare
+    repository planted in the worktree could run a textconv program on the host.
+  - **The AI approves less.** It never approves anything that runs the worktree's code, and these always go to a
+    person: build tools, test runners, compilers, linters, formatters, interpreters with a file, `make`, npm
+    scripts, `./x`, `chmod`, `sed`, `awk`, `xargs`, `ln`, `cd`, and redirects outside the worktree or into `.git`.
+    The agent's own description of a call is no longer given to the AI. Core recomputes the normalized command
+    itself instead of trusting the runner's.
+  - **"Always for this project" is narrower.** Only a PM or an admin can grant it, the same people who can revoke
+    it. It covers one repository only and never a hard risk: a call that runs the worktree's code, or one that
+    names a place outside the worktree. A runner's owner or the item's lead approves once.
+  - **Re-review fixes.**
+    - Only a bare `rtk` (the owner's, on the PATH) is taken as a wrapper. `./rtk` or `sub/rtk` is the worktree's
+      own program and is judged by its path, in the runner and in core.
+    - No heredoc is read as text, the commit one included, so every heredoc goes to supervision. Commits use
+      `git commit -m … -m …`. Bash versions end a heredoc differently: bash 4 and 5 differ from the reader on a
+      delimiter line with spaces, and macOS's bash 3.2 ends `$( )` at the first `)` in the body. Either could hide
+      a command. A CI step shows both payloads running in a real bash 3.2.
+    - Core sends any operand naming a place by an absolute path, `~` or `..`, or inside `.git`, to a person
+      (`cp x /Users/…`, `dd of=/…`, `tee ../../x`). This includes the value of an attached short option
+      (`cp -t/abs`, `tar -C/abs`, `unzip -d/abs`). Archive tools (`tar`, `unzip`, `cpio`, `7z`, `jar`, `rsync`,
+      decompressing to stdout) always go to a person, since an archive's entries can point anywhere.
+    - `.git` is matched in any case (`.GIT`), in the file tools' rules and the supervisor.
+    - When the run starts, the supervisor looks for links in the worktree that point out of the run's folders. If
+      any exist, git commands that move or restore files are refused, so a read checked against a plain file
+      cannot follow a link put in its place by a parallel call. `git restore --source` always goes to supervision.
+      A walk that is cut off before its end (a very large worktree) counts as if such a link were there.
+    - The agent's PATH keeps only absolute folders outside the run's folders. Relative and empty entries are
+      dropped, so a bare `cat` or `rtk` never finds a program the agent wrote. Both sides are compared by their
+      real paths, links followed, even for a folder that does not exist yet (`/var` and `/private/var` on macOS).
+    - More extractors go to a person (`unar`, `lzma -d`, `bsdcpio`, `dpkg-deb -x`, `rpm2cpio`, `cabextract`,
+      `hdiutil`, …), and the list fails closed: a name that looks like an archiver (`*zip`, `*rar`, `*tar`,
+      `*extract*`, `*unpack*`, …) counts as one. A compressor goes to a person when it decompresses.
+    - The runner tells core which words of an escalated command go through a link out of the run's folders
+      (`mv x out/evil`, where `out` points outside). Core cannot see links, so such a call goes to a person and can
+      never become a standing approval.
+  - **Smaller fixes.**
+    - The settings `env` is an explicit allowlist of sign-in, model and proxy variables. `BASH_ENV` and
+      `CLAUDE_CODE_SHELL_PREFIX` are dropped from both the settings and the agent's environment.
+    - A call without an id gets a fresh approval key.
+    - The purpose, the AI's reason and the notification are redacted. Redaction now also covers credential
+      headers (`X-Api-Key`, `Private-Token`, `Cookie`).
+    - The default check image is never pulled by tag: the default always means a digest-pinned image.
+    - An engine's error line masks `Authorization` headers and URL user info.
+    - It is verified that the agent loads no CLAUDE.md, agents, skills or commands, the repository's or the
+      machine's (an opt-in e2e test, `YODA_E2E_CLAUDE=1`).
+- **Checks use an image that fits the repository, and say why they failed.** Maven or Gradle gets a JDK image
+  (`eclipse-temurin:21-jdk`), Node `node:22-bookworm` (by digest, the default too), and Go, Rust and Python their own. All are pinned by digest.
+  The runner pulls the image before offering `yoda-check` (runner config `pullCheckImage`, default on). On a missing Docker credential helper (Docker Desktop's
+  `credsStore` outside a login shell), it retries anonymously, since the images are public. A failed check now prints
+  the real cause: helper missing, engine not running, image not found, timeout, out of memory, command missing in the
+  image. It also says whether the fault is the runner's setup or the code. Before, all of these read "exit 127".
+- **A later round works every repository, in order.** When a send-back or failed check opened a new code task after
+  every planned repository had its merge request, the round worked only the first repository and completed. Now each
+  run of the round works the next repository in plan order, pushing to its merge request's branch or changing nothing
+  if the feedback does not concern it. The next repository's run waits until the earlier merge request is green and
+  starts by itself once it is. An attempt reopened only for repositories added to the plan later does not revisit
+  the others.
+
 ## 1.79.2 — 2026-12-13
 
 **The order of work across repositories reads the head pipeline.** One migration (`0093_mr_pipeline_sha`: three

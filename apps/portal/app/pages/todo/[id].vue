@@ -461,6 +461,10 @@ useLiveEvents((e) => {
             <AiWorkLog :task-id="task.id" :can-stop="canManage" class="mb-4" @ended="load" />
           </PanelBoundary>
 
+          <PanelBoundary v-if="staff && task.executor === 'ai'" :title="t('task.panelError.status')">
+            <RunnerToolApprovals :task-id="task.id" class="mb-4" />
+          </PanelBoundary>
+
           <PanelBoundary v-if="staff && task.stepFiles" :title="t('task.panelError.files')">
             <RunnerStepFilesNote
               class="mb-4"

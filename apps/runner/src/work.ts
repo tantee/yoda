@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { basename, join, relative } from 'node:path'
 import { ARTIFACT_MAX_BYTES, ARTIFACT_MAX_FILES, artifactFormatOf, artifactMaxFiles, artifactNotes, evidenceContentType, evidenceUrlProblem, redactLog, splitAgentResult, splitDigest, type AgentResult, type PackSession, type RecordConventionInput, type SessionDigest, type RunnerCapability, type RunnerPartialCode, type RunTests, type RunUsage, type StepFile, UI_MOCKUP_CAPTURE_MINUTES } from '@yoda/shared'
@@ -13,9 +14,14 @@ import { contractFiles, detectCodegen, type Codegen } from './codegen.js'
 import { SessionSink, type SinkOptions } from './session.js'
 import { loadDevProfile, touchesUi, type LoadedProfile } from './devprofile.js'
 import { CODE_GIT_RULES, codeBuildRules, policyNote, type BuildHeld } from './build-tools.js'
-import { agentChecksNote, bakeChecks, checkCommands, checkHome, fetchPaths, imageFor, installCheckTool, type CheckTool } from './check-tool.js'
+import { agentChecksNote, bakeChecks, checkCommands, checkHome, fetchPaths, imageFor, inferChecks, installCheckTool, type CheckTool } from './check-tool.js'
+import { ensureImage } from './sandbox-image.js'
+import { childEnv } from './executors/types.js'
 import { issueRefOf, leftoverCommitMessage, type LeftoverChange } from './commit-message.js'
 import { checksSummary, planChecks, retryPrompt, runChecks, type Check, type ChecksPlan } from './verify.js'
+import { SUPERVISOR_SERVER, startSupervisor, type Escalate, type Supervisor } from './supervisor.js'
+import { APPROVAL_POLL_MS, approvalBinding, denialMessage, describeDecision } from './approvals.js'
+import type { McpServerEntry } from './config.js'
 import { resolutionNotes, resolveChecks } from './resolve.js'
 import { captureMockups, captureNote, keepMockup, revisionPrompt, takeMockup, unpackPrototype, type MockupCapture, type RunContainer } from './mockup.js'
 
@@ -431,6 +437,16 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
   let keptBranch = ''
   /** 1.79.0: the agent's `yoda-check` for this run (removed when the run ends, with its home and log). */
   let checkTool: CheckTool | null = null
+  /** 1.80.0: the run's supervisor (a code run's permission prompts), its MCP server, and when the agent's time ends. */
+  let supervisor: Supervisor | null = null
+  let mcpExtra: Record<string, McpServerEntry> = {}
+  /** 1.80.0: the check image of a code run (by its toolchain), what its engine needs, and why it could not be had. */
+  let checkImage: string | null = null
+  let engineEnv: Record<string, string> = {}
+  let imageCleanup: (() => Promise<void>) | null = null
+  let sandboxNote: string | null = null
+  let agentUntil = 0
+  let decisionsReported = false
   /** Core 1.47+: the run works on a branch imported into the work item (not a `yoda/…` one). */
   let isImported = false
   /** Gives the run back. Every failure is logged here with its reason (the same text core records). */
@@ -503,6 +519,45 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
     return false
   }
   /**
+   * 1.80.0: what the supervisor's policy does not decide goes to core (a standing approval, Yoda's AI, a person), and
+   * the agent waits for the answer: at most `approvalWaitMinutes`, never past its own time (a minute is kept for it to
+   * carry on). The answer must be for this exact call (its binding); a timeout is a refusal with the reason.
+   */
+  const escalateToCore = (repoId: string | undefined): Escalate => async (req, local) => {
+    const tool = req.tool_name
+    const command = tool === 'Bash' ? String(req.input.command ?? '') : JSON.stringify({ tool, input: req.input }).slice(0, 8000)
+    const purpose = typeof req.input.description === 'string' ? req.input.description.slice(0, 500) : undefined
+    // Security review L4: without Claude Code's id, a fresh key (one approval answers one call, never a later same one).
+    const requestKey = (req.tool_use_id ?? `call:${randomUUID()}`).slice(0, 200)
+    // The cwd is always the worktree (L3): `cd` is never allowed by the policy, and Claude Code returns there after each
+    // command (CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR); a command line with a cd in it is shown to the decider whole.
+    const binding = approvalBinding({ runId, tool, command, cwd: '.' })
+    const deadline = Math.min(agentUntil - 60_000, Date.now() + cfg.approvalWaitMinutes * 60_000)
+    let st = await retry(() => core.requestToolApproval({ runId, requestKey, ...(repoId ? { repoId } : {}), tool, command, normalized: local.normalized, cwd: '.', ...(purpose ? { purpose } : {}), why: local.why, ...(local.outside?.length ? { outside: local.outside } : {}), waitSeconds: Math.max(0, Math.round((deadline - Date.now()) / 1000)) }))
+    if (st.binding !== binding) return { behavior: 'deny', message: 'Not run: the approval core returned is for another call.' }
+    if (st.status === 'pending') log(`run ${runId}: waiting for an approval of ${local.normalized.slice(0, 120)} (${local.why})`)
+    while (st.status === 'pending') {
+      if (Date.now() >= deadline || signal.aborted) {
+        const id = st.approvalId
+        st = await retry(() => core.toolApprovalStatus({ runId, approvalId: id, expire: true }))
+        break
+      }
+      await sleep(Math.min(APPROVAL_POLL_MS, Math.max(1000, deadline - Date.now())), signal).catch(() => undefined)
+      const id = st.approvalId
+      st = await retry(() => core.toolApprovalStatus({ runId, approvalId: id }))
+    }
+    if (st.binding !== binding) return { behavior: 'deny', message: 'Not run: the approval core returned is for another call.' }
+    log(`run ${runId}: ${describeDecision(st)} for ${local.normalized.slice(0, 120)}`)
+    return st.status === 'approved' ? { behavior: 'allow', updatedInput: req.input } : { behavior: 'deny', message: denialMessage(st) }
+  }
+  /** The runner's own decisions of the run, once, to core (the task records every decision). An older core: skipped. */
+  const reportDecisions = async () => {
+    if (!supervisor || decisionsReported || !supervisor.local.size) return
+    decisionsReported = true
+    const decisions = [...supervisor.local.values()].slice(0, 200)
+    await retry(() => core.reportToolDecisions({ runId, decisions })).catch((err: unknown) => log(`run ${runId}: could not report the supervisor's decisions: ${shortError(err)}`))
+  }
+  /**
    * Runs the agent; when its session stops on a network or API error, waits for core and resumes the session (up
    * to `agentResumes` times). Time spent waiting does not count toward `timeoutMs`.
    */
@@ -514,8 +569,11 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
       const started = Date.now()
       // A follow-up (the runner's failed checks, D12) continues the session with its own message, once.
       const prompt = resume ? (resumes === 0 && followUp ? followUp : RESUME_PROMPT) : input.prompt
-      const result = await withMcpConfigFile(cfg, (mcpConfigPath) =>
-        executor.run({ ...input, onSession: session?.push, prompt, timeoutMs: Math.max(60_000, budget), mcpConfigPath, session: { id: agentSession, resume } }),
+      agentUntil = started + Math.max(60_000, budget)
+      const result = await withMcpConfigFile(
+        cfg,
+        (mcpConfigPath) => executor.run({ ...input, onSession: session?.push, prompt, timeoutMs: Math.max(60_000, budget), mcpConfigPath, session: { id: agentSession, resume } }),
+        mcpExtra,
       )
       budget -= Date.now() - started
       if (!result.retryable || signal.aborted || resumes >= cfg.agentResumes) return result
@@ -925,8 +983,24 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
       // default): `yoda-check test` (check-tool.ts). Commands from the dev profile or the default branch's build files.
       // Its own sandbox plan: the agent's checks do not need the runner's checks after the run (`verify`) to be on.
       const toolPlan = cfg.codeBuildTools === 'off' || !defaultAt.verified ? null : await planChecks({ ...cfg, verify: true }, pack.code.checks?.allowUnsandboxed ?? false)
-      if (toolPlan && toolPlan.mode !== 'off') {
-        const found = checkCommands(dev.profile, await filesAtRef(at, atDefault, '').catch(() => []))
+      // 1.80.0: the check image follows the repository's build (a JDK for Maven or Gradle, Node for a package.json, …),
+      // pinned by digest, and is pulled now, before the agent needs it (sandbox-image.ts).
+      const topFiles = defaultAt.verified ? await filesAtRef(at, atDefault, '').catch(() => [] as string[]) : []
+      checkImage = imageFor(cfg, inferChecks(topFiles).toolchain)
+      const containerEngine = toolPlan?.mode === 'container' ? toolPlan.engine : checksPlan.mode === 'container' ? checksPlan.engine : null
+      if (containerEngine && cfg.pullCheckImage) {
+        const ready = await ensureImage(containerEngine, checkImage, childEnv(process.env))
+        if (ready.ok) {
+          engineEnv = ready.env
+          imageCleanup = ready.cleanup
+          if (ready.pulled) log(`run ${runId}: pulled the check image ${checkImage}${ready.env.DOCKER_CONFIG ? ' (without credentials: the engine\'s credential helper failed)' : ''}`)
+        } else {
+          sandboxNote = `ตรวจโค้ดใน sandbox ไม่ได้: ${ready.why} / The sandbox checks could not run: ${ready.why}. This is the runner's setup; the agent's code was not checked here.`
+          log(`run ${runId}: no sandbox checks: ${ready.why}`)
+        }
+      }
+      if (toolPlan && toolPlan.mode !== 'off' && !sandboxNote) {
+        const found = checkCommands(dev.profile, topFiles)
         // Security review M2: the dependencies come from the default branch's build files (never the agent's), fetched
         // in a folder of their own; the agent's checks run without the network.
         let fetch: { dir: string; command: string; home: string } | null = null
@@ -956,6 +1030,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
           plan: toolPlan,
           sandbox: cfg,
           image: imageFor(cfg, found.toolchain),
+          engineEnv,
           dir,
           gitDirs: [join(workspace.clone, '.git'), workspace.gitDir],
           home: await checkHome(cfg.workRoot, runId),
@@ -977,10 +1052,19 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
       }
       // (Not when resuming after a restart: the agent may have committed before it.)
       startHead = resuming ? null : await headCommit(workspace).catch(() => null)
-      if (checksPlan.mode === 'off' && cfg.verify) log(`run ${runId}: checks skipped: ${checksPlan.why}`)
       evidenceDir = join(cfg.workRoot, runId, 'evidence')
       await mkdir(evidenceDir, { recursive: true })
       extraDirs.push({ path: evidenceDir, writable: true })
+      // 1.80.0: the supervisor of the agent's permission prompts (Claude Code; Codex keeps its own approval policy).
+      if (cfg.supervise && cfg.executor === 'claude') {
+        supervisor = await startSupervisor(
+          { worktree: dir, roots: [dir, ...extraDirs.map((d) => d.path)], writable: [dir, ...extraDirs.filter((d) => d.writable).map((d) => d.path)] },
+          escalateToCore(repo.repoId),
+          log,
+        )
+        mcpExtra = { [SUPERVISOR_SERVER]: supervisor.server }
+      }
+      if (checksPlan.mode === 'off' && cfg.verify) log(`run ${runId}: checks skipped: ${checksPlan.why}`)
     }
     const prompt = buildPrompt(
       pack,
@@ -993,7 +1077,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
       },
       dev && evidenceDir ? { profile: dev.profile, source: dev.source, evidencePrefix: `${relative(dir, evidenceDir)}/`, verified: checksPlan.mode !== 'off' && !!dev.profile?.test } : undefined,
       code && (upstream.length || upstreamMissing.length || (codegen && pack.code.repos.length > 1)) ? { upstream, missing: upstreamMissing, codegen } : undefined,
-      code && repo ? { issueRef: issueRefOf(repo), checks: checkTool ? { names: checkTool.names, where: checkTool.where } : null } : undefined,
+      code && repo ? { issueRef: issueRefOf(repo), checks: checkTool ? { names: checkTool.names, where: checkTool.where } : null, supervised: !!supervisor } : undefined,
     )
 
     // Again just before the agent: the setup above (the remote's default branch, the checks) takes time a stop can arrive in.
@@ -1008,7 +1092,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
       timeoutMs: cfg.maxTurnsMinutes * 60_000,
       signal,
       ...(extraDirs.length ? { extraDirs } : {}),
-      ...(codeAllow.length ? { code: { allow: codeAllow, ...(checkTool ? { pathDirs: [checkTool.bin] } : {}) } } : {}),
+      ...(codeAllow.length ? { code: { allow: codeAllow, ...(checkTool ? { pathDirs: [checkTool.bin] } : {}), ...(supervisor ? { supervisor: { tool: supervisor.tool, server: SUPERVISOR_SERVER } } : {}) } } : {}),
     }
     /** 1.79.0: the runner's fallback commit of what the agent left uncommitted, described from the change itself. */
     const leftoverMessage = (changes: LeftoverChange[]) => leftoverCommitMessage(changes, { issueRef: issueRefOf(repo), summary: result.summary })
@@ -1036,6 +1120,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
     }
     takeDigest()
     if (ended.signal.aborted || result.needsHuman) {
+      if (!ended.signal.aborted) await reportDecisions()
       log(`run ${runId}: waiting for a person`)
       // D8: the answer comes back to this runner, which continues the same session in the same worktree.
       if (result.needsHuman && packSession && workspace && cfg.keepWorktreesGb > 0) keepForFollowUp = true
@@ -1043,6 +1128,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
     }
     if (!result.ok) {
       if (deps.signal?.aborted) return await stopping()
+      await reportDecisions()
       const error = shortError(result.summary || 'executor failed')
       await release(true, error)
       return { status: 'failed', runId, error }
@@ -1060,7 +1146,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
       let checks: Check[] = []
       let retries = 0
       const plan = checksPlan
-      const verify = plan.mode !== 'off' && !!dev.profile?.test
+      const verify = plan.mode !== 'off' && !!dev.profile?.test && !(plan.mode === 'container' && sandboxNote)
       if (plan.mode !== 'off' && verify) {
         for (;;) {
           if (await commitLeftovers(workspace, leftoverMessage)) leftovers = true
@@ -1070,6 +1156,8 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
             files: await changedFiles(workspace, base),
             plan,
             sandbox: cfg,
+            ...(checkImage ? { image: checkImage } : {}),
+            engineEnv,
             gitDirs: [join(workspace.clone, '.git'), workspace.gitDir],
             name: runId.slice(0, 8),
           })
@@ -1091,7 +1179,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
           takeDigest()
         }
       }
-      await writeFile(join(evidenceDir!, 'runner-checks.txt'), verify ? checksSummary(checks) : `The runner did not run the checks: ${plan.mode === 'off' ? plan.why : 'the dev profile has no test command'}.\n`).catch(() => undefined)
+      await writeFile(join(evidenceDir!, 'runner-checks.txt'), verify ? checksSummary(checks) : `The runner did not run the checks: ${plan.mode === 'off' ? plan.why : sandboxNote ?? 'the dev profile has no test command'}.\n`).catch(() => undefined)
       const ui = !!dev.profile?.ui?.length && touchesUi(dev.profile, await changedFiles(workspace, base))
       const evidence = await onRun(() => uploadEvidence(core, runId, evidenceDir!, log))
       tests = {
@@ -1104,6 +1192,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
       if (ui && !evidence.some((f) => /\.(png|jpe?g|webp|webm|mp4)$/i.test(f))) log(`run ${runId}: a UI change without screenshots`)
     }
 
+    await reportDecisions()
     let mrUrl: string | null = null
     let noNewCommits: string | null = null
     if (code && repo && workspace) {
@@ -1190,7 +1279,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
     const policy = code ? policyNote([...denied], leftovers, buildHeld) : null
     const agentChecks = checkTool ? await agentChecksNote(checkTool.log) : null
     if (denied.size) log(`run ${runId}: the tool policy refused the agent ${denied.size} call(s): ${[...denied].slice(0, 5).join('; ')}`)
-    const text = [result.summary.trim() || 'Done.', mrUrl ? `Merge request: ${mrUrl}` : null, noChanges, unchanged, failing, agentChecks, policy, filesNote, note].filter(Boolean).join('\n\n')
+    const text = [result.summary.trim() || 'Done.', mrUrl ? `Merge request: ${mrUrl}` : null, noChanges, unchanged, failing, agentChecks, sandboxNote, policy, filesNote, note].filter(Boolean).join('\n\n')
     const usage: RunUsage | undefined = result.usage
     // D8/D9: the worktree and session stay for a follow-up; core is told which session and gets the digest.
     keepForFollowUp = !!packSession && !!workspace && cfg.keepWorktreesGb > 0
@@ -1217,6 +1306,8 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
     clearInterval(heartbeat)
     await session?.close(0)
     await checkTool?.cleanup().catch(() => undefined)
+    await supervisor?.close().catch(() => undefined)
+    await imageCleanup?.().catch(() => undefined)
     if (kept) {
       // Left for this runner to continue after its restart: worktrees, session and `<runId>.run.json` stay.
       if (workspace) releaseWorktree(workspace)

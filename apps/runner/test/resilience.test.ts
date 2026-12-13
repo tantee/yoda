@@ -36,7 +36,7 @@ afterEach(async () => {
 })
 
 const cfg = (over: Record<string, unknown> = {}) =>
-  RunnerConfig.parse({ coreUrl: 'https://core.example.invalid', token: TOKEN, executor: 'fake', workRoot, repos: { 'group/demo': { clonePath: clone } }, ...over })
+  RunnerConfig.parse({ coreUrl: 'https://core.example.invalid', token: TOKEN, executor: 'fake', pullCheckImage: false, workRoot, repos: { 'group/demo': { clonePath: clone } }, ...over })
 /** No real waiting between retries. */
 const noSleep = async () => undefined
 const originBranches = () => git(origin, 'for-each-ref', '--format=%(refname)', 'refs/heads')

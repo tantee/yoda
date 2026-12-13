@@ -4,6 +4,7 @@ import { runProcess } from './executors/process.js'
 import { childEnv } from './executors/types.js'
 import type { RunnerConfig } from './config.js'
 import { scrub } from './git.js'
+import { DEFAULT_VERIFY_IMAGE, imageFor } from './check-tool.js'
 
 export type Check = RunTests['checks'][number]
 
@@ -103,6 +104,10 @@ export async function runChecks(
     /** Read-only mounts besides the worktree: its git directories. */
     gitDirs?: string[]
     name?: string
+    /** 1.80.0: the image for this repository's toolchain (check-tool.ts `imageFor`); default the runner's `verifyImage`. */
+    image?: string
+    /** 1.80.0: variables the engine's client needs for it (the runner's own docker config, sandbox-image.ts). */
+    engineEnv?: Record<string, string>
   },
 ): Promise<Check[]> {
   const out: Check[] = []
@@ -117,7 +122,7 @@ export async function runChecks(
       const container = `yoda-check-${opts.name ?? 'run'}-${name}`.replace(/[^A-Za-z0-9_.-]/g, '-').slice(0, 120)
       const args = containerArgs({
         name: container,
-        image: sb?.verifyImage ?? 'node:22-bookworm',
+        image: opts.image ?? imageFor({ verifyImage: sb?.verifyImage ?? DEFAULT_VERIFY_IMAGE }, null),
         dir,
         readOnly: opts.gitDirs ?? [],
         network: name === 'install' && (sb?.verifyInstallNetwork ?? true),
@@ -128,8 +133,9 @@ export async function runChecks(
         ...(process.getuid ? { uid: process.getuid(), gid: process.getgid?.() } : {}),
       })
       // The engine's client gets the runner's environment minus Yoda's secrets; the container only what `-e` names.
-      p = await runProcess(opts.plan.engine, args, { cwd: dir, env: childEnv(env), stdin: '', timeoutMs: opts.timeoutMs, signal: opts.signal })
-      if (p.timedOut || p.aborted) await runProcess(opts.plan.engine, ['rm', '-f', container], { cwd: dir, env: childEnv(env), stdin: '', timeoutMs: 30_000 })
+      const engineEnv = { ...childEnv(env), ...(opts.engineEnv ?? {}) }
+      p = await runProcess(opts.plan.engine, args, { cwd: dir, env: engineEnv, stdin: '', timeoutMs: opts.timeoutMs, signal: opts.signal })
+      if (p.timedOut || p.aborted) await runProcess(opts.plan.engine, ['rm', '-f', container], { cwd: dir, env: engineEnv, stdin: '', timeoutMs: 30_000 })
     } else {
       p = await runProcess('sh', ['-c', command], { cwd: dir, env: checkEnv(env, sb?.verifyEnv ?? []), stdin: '', timeoutMs: opts.timeoutMs, signal: opts.signal })
     }

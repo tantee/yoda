@@ -1,0 +1,707 @@
+import { lstatSync, readdirSync, readlinkSync, type Dirent } from 'node:fs'
+import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { createServer, type Server, type Socket } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join, relative, sep } from 'node:path'
+import { normalizedCommand, readCommand, unwrapCommand, type ShellSegment } from '@yoda/shared'
+import { redactCommand } from './build-tools.js'
+
+/**
+ * 1.80.0: the supervisor of a code run's agent (docs/design/runner-supervised-approvals.md).
+ *
+ * Before 1.80 a call Claude Code's rules neither allowed nor denied was refused on the spot ("This command requires
+ * approval"): nobody could answer, in headless mode. With the owner's own Claude Code settings leaking in (a hook that
+ * rewrote every command to `rtk <cmd>`), that refused even `git status`, so the agent could neither see nor commit its
+ * worktree. Now Claude Code asks the runner (`--permission-prompt-tool`), and the runner answers:
+ *
+ * 1. Its own written policy (`judgeLocally`), for what needs no judgement: reading inside the run's folders (`ls`,
+ *    `find`, `grep`, `cat`, …) and git inside the worktree (status, log, diff, show, add, commit, a branch listing),
+ *    each judged on what it really runs (`rtk git status` is `git status`), allowed; anything outside the run's
+ *    folders, a push, a remote, a git config change or a force, refused with the reason.
+ * 2. Everything else goes to core (`escalate`), where a project's standing approval, then Yoda's AI (low-risk calls
+ *    only), then a person decides, while the agent waits (within the run's time).
+ *
+ * Like Orca's supervised workers: a refusal carries its reason and the agent carries on; an approval is for that exact
+ * call; only a person makes a standing one.
+ */
+
+export type PromptRequest = { tool_name: string; input: Record<string, unknown>; tool_use_id?: string }
+export type PromptAnswer = { behavior: 'allow'; updatedInput: Record<string, unknown> } | { behavior: 'deny'; message: string }
+export type LocalVerdict = {
+  verdict: 'allow' | 'deny' | 'escalate'
+  why: string
+  normalized: string
+  /** An escalated command's words that name a place outside the run's folders, links followed (core makes it a hard risk). */
+  outside?: string[]
+}
+
+/** The run's folders: where the agent may read (`roots`) and write (`writable`). The first root is the worktree. */
+export type SupervisorScope = {
+  worktree: string
+  roots: string[]
+  writable: string[]
+  /**
+   * Security re-review N5: symbolic links in the worktree that point out of the run's folders, found when the run
+   * starts (`linksOut`). A read checked while a path is a plain file could follow a link that a parallel git call
+   * moves or restores into its place; with such links present, the git commands that put files in place are refused.
+   */
+  linksOut?: string[]
+}
+
+/** The scope with its links out found; a walk that did not finish fails closed, as if a link out were there. */
+export function withLinksOut(scope: SupervisorScope, maxEntries?: number): SupervisorScope {
+  const found = findLinksOut(scope.worktree, scope.roots, maxEntries)
+  return { ...scope, linksOut: found.complete ? found.links : [...found.links, '(the worktree is too large to check every link)'] }
+}
+
+/**
+ * The worktree's links that point out of the run's folders (at most 50; `.git` skipped, up to `maxEntries` walked).
+ * Security re-review 2, R3: a walk cut off before its end could miss one, so it says so (`complete: false`), and the
+ * supervisor then acts as if there were one.
+ */
+export function findLinksOut(worktree: string, roots: string[], maxEntries = 200_000): { links: string[]; complete: boolean } {
+  const rootsC = [...new Set(roots.map((r) => canon(r)))]
+  const out: string[] = []
+  const stack = [worktree]
+  let seen = 0
+  while (stack.length && out.length < 50 && seen < maxEntries) {
+    const d = stack.pop()!
+    let entries: Dirent[]
+    try {
+      entries = readdirSync(d, { withFileTypes: true })
+    } catch {
+      continue
+    }
+    for (const e of entries) {
+      if (++seen > maxEntries) break
+      const p = join(d, e.name)
+      if (e.isSymbolicLink()) {
+        if (!inside(canon(p), rootsC)) out.push(relative(worktree, p))
+      } else if (e.isDirectory() && e.name.toLowerCase() !== '.git') stack.push(p)
+    }
+  }
+  return { links: out, complete: !stack.length && seen <= maxEntries }
+}
+
+type Verdict = { verdict: 'allow' | 'deny' | 'escalate'; why: string }
+const allowed = (why: string): Verdict => ({ verdict: 'allow', why })
+const refused = (why: string): Verdict => ({ verdict: 'deny', why })
+const asked = (why: string): Verdict => ({ verdict: 'escalate', why })
+
+/**
+ * The real place a path names, as the kernel finds it: each part in turn, a symbolic link replaced by its target
+ * (whether or not the target exists), `..` taken after the link it follows. A path that does not exist resolves the
+ * same way (security review B3: a new file is still a place). A link loop resolves to `/`, outside every root.
+ */
+export const canon = (p: string, from = '/'): string => {
+  const parts = (p.startsWith('/') ? p : `${from}/${p}`).split('/')
+  let cur = '/'
+  let links = 0
+  while (parts.length) {
+    const name = parts.shift()!
+    if (!name || name === '.') continue
+    if (name === '..') {
+      cur = cur === '/' ? '/' : cur.slice(0, cur.lastIndexOf('/')) || '/'
+      continue
+    }
+    const next = cur === '/' ? `/${name}` : `${cur}/${name}`
+    let link: string | null = null
+    try {
+      if (lstatSync(next).isSymbolicLink()) link = readlinkSync(next)
+    } catch {
+      /* does not exist: the rest is taken as written */
+    }
+    if (link !== null) {
+      if (++links > 40) return '/'
+      parts.unshift(...link.split('/'))
+      if (link.startsWith('/')) cur = '/'
+      continue
+    }
+    cur = next
+  }
+  return cur
+}
+const inside = (c: string, roots: string[]) => roots.some((r) => c === r || c.startsWith(r === '/' ? '/' : r + sep))
+const OUTSIDE = (p: string) => `${p} is outside this run's folders: a code run's agent works only in its worktree and the folders the runner added`
+
+/**
+ * A path the agent names, resolved from the worktree: the agent's shell stays there (Claude Code returns to it after
+ * each command, CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR, and `cd` is never allowed), links resolved, existing or not.
+ */
+function checkPath(arg: string, worktree: string, roots: string[]): Verdict | null {
+  if (arg === '' || arg === '-') return null
+  return inside(canon(arg, worktree), roots) ? null : refused(OUTSIDE(arg))
+}
+
+/** A value an option takes: a count, text it matches or prints (never opened), a path, or an optional value written attached (`--color=never`, `-M50%`). */
+type Kind = 'num' | 'text' | 'path' | 'opt'
+/**
+ * The exact shape of a command the policy allows (security review B3, B5, M1): its boolean options (`flags`, clustered
+ * as in `-rn`, and `long`), the options that take a value (attached, `-A3` `--context=3`, or the next word), and its
+ * operands. Any other option, an option's value of the wrong kind, or too many operands is not this shape: the call
+ * goes to supervision. `never`: options that run a program or write a file, refused outright.
+ */
+type Spec = {
+  flags?: string
+  long?: string[]
+  values?: Record<string, Kind>
+  never?: { short?: string; long?: RegExp }
+  /** `-20` for `head -n 20`. */
+  dashNumber?: boolean
+  /** The first operand is a pattern (grep's), unless one of these options gave it. */
+  pattern?: string[]
+  /** Operands: paths (each checked) or text (`echo`'s words). */
+  operands?: 'path' | 'text'
+  max?: number
+}
+const NUM = /^\+?\d+[kKmMgGbBcw]?$/
+
+const SPECS: Record<string, Spec> = {
+  ls: { flags: 'aAlh1rtSdFpicunogsmkT', long: ['--all', '--almost-all', '--human-readable', '--directory', '--classify', '--inode', '--size', '--reverse'], values: { '--color': 'opt', '--sort': 'text', '--time-style': 'text' } },
+  cat: { flags: 'nbsvetTE' },
+  head: { flags: 'qv', values: { '-n': 'num', '-c': 'num', '--lines': 'num', '--bytes': 'num' }, dashNumber: true },
+  tail: { flags: 'qvr', values: { '-n': 'num', '-c': 'num', '--lines': 'num', '--bytes': 'num' }, dashNumber: true },
+  wc: { flags: 'lwcmL', long: ['--lines', '--words', '--bytes', '--chars'] },
+  grep: {
+    flags: 'nivclLwxEFhHosqrIabT',
+    long: ['--line-number', '--ignore-case', '--count', '--files-with-matches', '--files-without-match', '--word-regexp', '--line-regexp', '--recursive', '--only-matching', '--no-filename', '--with-filename', '--fixed-strings', '--extended-regexp', '--invert-match', '--quiet', '--silent', '--text'],
+    values: { '-e': 'text', '-A': 'num', '-B': 'num', '-C': 'num', '-m': 'num', '--regexp': 'text', '--max-count': 'num', '--context': 'num', '--after-context': 'num', '--before-context': 'num', '--include': 'text', '--exclude': 'text', '--exclude-dir': 'text', '--color': 'opt', '--colour': 'opt' },
+    never: { short: 'fRSOd', long: /^--(file|dereference-recursive|exclude-from|devices|directories)(=|$)/ },
+    pattern: ['-e', '--regexp'],
+  },
+  rg: {
+    flags: 'nilcwFSuvoHNqsxU.',
+    long: ['--files', '--hidden', '--no-ignore', '--no-ignore-vcs', '--line-number', '--no-line-number', '--ignore-case', '--count', '--files-with-matches', '--files-without-match', '--fixed-strings', '--smart-case', '--case-sensitive', '--word-regexp', '--line-regexp', '--no-heading', '--heading', '--vimgrep', '--json', '--stats', '--trim', '--column', '--no-filename', '--with-filename', '--invert-match', '--only-matching', '--unrestricted', '--multiline', '--count-matches', '--quiet'],
+    values: { '-e': 'text', '-g': 'text', '-t': 'text', '-T': 'text', '-A': 'num', '-B': 'num', '-C': 'num', '-m': 'num', '-d': 'num', '--regexp': 'text', '--glob': 'text', '--iglob': 'text', '--type': 'text', '--type-not': 'text', '--max-count': 'num', '--max-depth': 'num', '--context': 'num', '--after-context': 'num', '--before-context': 'num', '--color': 'opt', '--sort': 'text', '--sortr': 'text' },
+    // Security review B5: these run a program (--pre, --hostname-bin, -z's decompressors) or follow links out (-L).
+    never: { short: 'zLf', long: /^--(pre|pre-glob|hostname-bin|hyperlink-format|search-zip|follow|file|ignore-file|type-add)(=|$)/ },
+    pattern: ['-e', '--regexp', '--files'],
+  },
+  diff: { flags: 'uqwbBiNatTsy', long: ['--brief', '--ignore-all-space', '--ignore-space-change', '--ignore-blank-lines', '--ignore-case', '--text', '--report-identical-files', '--strip-trailing-cr', '--minimal', '--new-file', '--side-by-side'], values: { '-U': 'num', '-C': 'num', '--unified': 'num', '--label': 'text', '--color': 'opt' }, never: { short: 'rX', long: /^--(recursive|exclude-from|to-file|from-file)(=|$)/ }, max: 2 },
+  cmp: { flags: 'lsb', values: { '-n': 'num' }, max: 2 },
+  comm: { flags: '123i', max: 2 },
+  // Security review B3: sort -o / uniq's second operand write a file; neither is this shape.
+  sort: { flags: 'nrufbdhgiMVRscCz', long: ['--numeric-sort', '--reverse', '--unique', '--ignore-case', '--human-numeric-sort', '--version-sort', '--stable', '--check'], values: { '-k': 'text', '-t': 'text', '--key': 'text', '--field-separator': 'text' }, never: { short: 'oT', long: /^--(output|temporary-directory|compress-program|files0-from)(=|$)/ } },
+  uniq: { flags: 'cdui', values: { '-f': 'num', '-s': 'num', '-w': 'num' }, max: 1 },
+  cut: { flags: 'sn', long: ['--complement', '--only-delimited'], values: { '-b': 'text', '-c': 'text', '-f': 'text', '-d': 'text', '--bytes': 'text', '--characters': 'text', '--fields': 'text', '--delimiter': 'text' } },
+  column: { flags: 'tx', values: { '-s': 'text', '-c': 'num' } },
+  paste: { flags: 's', values: { '-d': 'text' } },
+  nl: { flags: 'p', values: { '-b': 'text', '-n': 'text', '-w': 'num', '-s': 'text', '-v': 'num', '-i': 'num' } },
+  du: { flags: 'shkacxm', long: ['--summarize', '--human-readable', '--apparent-size'], values: { '-d': 'num', '--max-depth': 'num' } },
+  strings: { flags: 'a', values: { '-n': 'num', '-t': 'text' } },
+  od: { flags: 'bcdosvx', values: { '-A': 'text', '-t': 'text', '-N': 'num', '-j': 'num' } },
+  hexdump: { flags: 'Cbcdovx', values: { '-n': 'num', '-s': 'num' } },
+  shasum: { flags: 'bt0U', values: { '-a': 'num' } },
+  md5sum: { flags: 'bt', long: ['--tag'] },
+  sha1sum: { flags: 'bt', long: ['--tag'] },
+  sha256sum: { flags: 'bt', long: ['--tag'] },
+  sha512sum: { flags: 'bt', long: ['--tag'] },
+  file: {},
+  stat: {},
+  realpath: { flags: 'eqms' },
+  readlink: { flags: 'fenmq' },
+  basename: { flags: 'a', values: { '-s': 'text' }, operands: 'text' },
+  dirname: { operands: 'text' },
+  tr: { flags: 'dcsC', operands: 'text', max: 2 },
+  which: { flags: 'as', operands: 'text' },
+}
+for (const n of ['egrep', 'fgrep']) SPECS[n] = SPECS.grep!
+
+const NEVER = (name: string, opt: string) => `${name} ${opt} runs a program, writes a file or follows links out of the run's folders`
+
+/** One command against its shape: every option known, every value of its kind, every path inside the run's folders. */
+function judgeSpec(name: string, spec: Spec, args: string[], worktree: string, roots: string[]): Verdict {
+  const seen = new Set<string>()
+  const operands: string[] = []
+  const value = (opt: string, kind: Kind, v: string): Verdict | null => {
+    seen.add(opt)
+    if (kind === 'num' && !NUM.test(v)) return asked(`${name} ${opt} takes a number`)
+    if (kind === 'path') return checkPath(v, worktree, roots)
+    return null
+  }
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]!
+    if (a === '--') {
+      operands.push(...args.slice(i + 1))
+      break
+    }
+    if (a === '-' || !a.startsWith('-')) {
+      operands.push(a)
+      continue
+    }
+    if (spec.dashNumber && /^-\d+$/.test(a)) continue
+    if (a.startsWith('--')) {
+      const eq = a.indexOf('=')
+      const opt = eq > 0 ? a.slice(0, eq) : a
+      if (spec.never?.long?.test(a)) return refused(NEVER(name, opt))
+      const kind = spec.values?.[opt]
+      if (kind) {
+        if (eq < 0 && kind === 'opt') {
+          seen.add(opt)
+          continue
+        }
+        const v = eq > 0 ? a.slice(eq + 1) : args[++i]
+        if (v === undefined) return asked(`${name} ${opt} without its value`)
+        const bad = value(opt, kind, v)
+        if (bad) return bad
+        continue
+      }
+      if (eq < 0 && spec.long?.includes(opt)) {
+        seen.add(opt)
+        continue
+      }
+      return asked(`${name} ${opt} is not an option the runner's policy knows for ${name}`)
+    }
+    for (let j = 1; j < a.length; j++) {
+      const f = `-${a[j]}`
+      if (spec.never?.short?.includes(a[j]!)) return refused(NEVER(name, f))
+      const kind = spec.values?.[f]
+      if (kind) {
+        let v: string | undefined = a.slice(j + 1)
+        if (!v && kind !== 'opt') v = args[++i]
+        if (v === undefined) return asked(`${name} ${f} without its value`)
+        const bad = value(f, kind, v)
+        if (bad) return bad
+        break
+      }
+      if (!spec.flags?.includes(a[j]!)) return asked(`${name} ${f} is not an option the runner's policy knows for ${name}`)
+      seen.add(f)
+    }
+  }
+  const skip = spec.pattern && !spec.pattern.some((o) => seen.has(o)) ? 1 : 0
+  if (skip && !operands.length) return asked(`${name} without a pattern`)
+  const rest = operands.slice(skip)
+  if (spec.operands !== 'text') {
+    for (const o of rest) {
+      const bad = checkPath(o, worktree, roots)
+      if (bad) return bad
+      // GNU tools read options from `@file` (strings, …).
+      if (o.startsWith('@') && !name.startsWith('git')) return asked(`${name} ${o} (an @file is read as more options)`)
+    }
+  }
+  if (spec.max !== undefined && rest.length > spec.max) return asked(`${name} with more than ${spec.max} operand${spec.max === 1 ? '' : 's'} (an extra one can be a file it writes)`)
+  if (spec.operands === 'text') return allowed(`${name} prints its words`)
+  return allowed(`${name} reads inside the run's folders`)
+}
+
+/** `sed -n '<lines>p' file…` only (a print of lines); any other sed script can write files or run commands. */
+const SED_PRINT = /^(\d+|\$)(,(\d+|\$))?p$/
+function judgeSed(args: string[], worktree: string, roots: string[]): Verdict {
+  if (args[0] !== '-n' || !SED_PRINT.test(args[1] ?? '')) return asked('a sed script other than `sed -n \'<lines>p\' <file>` can write files or run commands')
+  for (const o of args.slice(2)) {
+    if (o.startsWith('-')) return asked(`sed ${o} is not an option the runner's policy knows for sed`)
+    const bad = checkPath(o, worktree, roots)
+    if (bad) return bad
+  }
+  return allowed('prints lines')
+}
+
+/** find: start folders, then an expression of tests only (no -exec, -delete, -fprint, -L or -follow). */
+const FIND_TESTS: Record<string, Kind | 'none'> = {
+  '-name': 'text', '-iname': 'text', '-path': 'text', '-ipath': 'text', '-wholename': 'text', '-iwholename': 'text', '-regex': 'text', '-iregex': 'text',
+  '-type': 'text', '-maxdepth': 'num', '-mindepth': 'num', '-size': 'text', '-mtime': 'text', '-mmin': 'text', '-ctime': 'text', '-cmin': 'text',
+  '-atime': 'text', '-amin': 'text', '-perm': 'text', '-user': 'text', '-group': 'text', '-newer': 'path',
+  '-print': 'none', '-print0': 'none', '-o': 'none', '-a': 'none', '-or': 'none', '-and': 'none', '-not': 'none', '!': 'none', '(': 'none', ')': 'none',
+  '-empty': 'none', '-prune': 'none', '-depth': 'none', '-d': 'none', '-xdev': 'none', '-x': 'none', '-mount': 'none', '-true': 'none', '-false': 'none',
+  '-ls': 'none', '-readable': 'none', '-writable': 'none', '-executable': 'none',
+}
+function judgeFind(args: string[], worktree: string, roots: string[]): Verdict {
+  let i = 0
+  while (i < args.length && (args[i] === '-P' || args[i] === '-E')) i++
+  if (args[i] === '-L' || args[i] === '-H') return refused(`find ${args[i]} follows links out of the run's folders`)
+  for (; i < args.length && !args[i]!.startsWith('-') && !['!', '(', ')'].includes(args[i]!); i++) {
+    const bad = checkPath(args[i]!, worktree, roots)
+    if (bad) return bad
+  }
+  for (; i < args.length; i++) {
+    const a = args[i]!
+    const kind = FIND_TESTS[a]
+    if (/^-(exec|execdir|ok|okdir|delete|fprint|fprint0|fprintf|fls|follow)$/.test(a)) return refused(`find ${a} runs a program, writes a file or follows links`)
+    if (!kind) return asked(`find ${a} is not a test the runner's policy knows for find`)
+    if (kind === 'none') continue
+    const v = args[++i]
+    if (v === undefined) return asked(`find ${a} without its value`)
+    if (kind === 'num' && !NUM.test(v)) return asked(`find ${a} takes a number`)
+    if (kind === 'path') {
+      const bad = checkPath(v, worktree, roots)
+      if (bad) return bad
+    }
+  }
+  return allowed('find lists inside the run\'s folders')
+}
+
+/** A file tool's path (Read, Edit, …) inside the run's folders, else null. */
+const toolPath = (input: Record<string, unknown>) => (['file_path', 'path', 'notebook_path'].map((k) => input[k]).find((v) => typeof v === 'string') as string | undefined) ?? null
+
+const FILE_READ_TOOLS = new Set(['Read', 'Glob', 'Grep', 'LS'])
+const FILE_WRITE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit'])
+
+/**
+ * The runner's own written policy for one call the rules did not decide: `allow`, `deny` (with the reason the agent
+ * reads) or `escalate` (core decides). Pure: the file system is read only to resolve paths.
+ *
+ * Security review (1.80.0, PR #161): it allows only exact command shapes it fully reads (SPECS, git's own table),
+ * every path resolved, links included, inside the run's folders whether or not it exists. Anything else, `cd`, a
+ * redirect to a file, an option it does not know, a shell expansion the reader refuses, goes to supervision.
+ */
+export function judgeLocally(req: PromptRequest, scope: SupervisorScope): LocalVerdict {
+  const roots = [...new Set(scope.roots.map((r) => canon(r)))]
+  const writable = [...new Set(scope.writable.map((r) => canon(r)))]
+  const tool = req.tool_name
+  if (FILE_READ_TOOLS.has(tool) || FILE_WRITE_TOOLS.has(tool)) {
+    const p = toolPath(req.input)
+    const where = FILE_WRITE_TOOLS.has(tool) ? writable : roots
+    const normalized = `${tool} ${p ?? '.'}${typeof req.input.pattern === 'string' ? ` ${req.input.pattern}` : ''}`
+    const bad = (s: string) => ({ verdict: 'deny' as const, why: OUTSIDE(s), normalized })
+    if (!inside(canon(p ?? '.', scope.worktree), where)) return bad(p ?? '.')
+    // Security review B1: a `.git` file or folder (the gitdir pointer, a repository's config) is git's, never the agent's.
+    if (FILE_WRITE_TOOLS.has(tool) && p && p.toLowerCase().split('/').includes('.git')) return { verdict: 'deny', why: `${p} is git's own: the agent changes the repository with git`, normalized }
+    // Security review L1: Glob's pattern (and Grep's glob) can name its own folder: `/etc/*`, `~/.ssh/*`, `../../*`.
+    for (const k of ['pattern', 'glob']) {
+      const pat = tool === 'Grep' && k === 'pattern' ? null : req.input[k]
+      if (typeof pat !== 'string') continue
+      if (pat.startsWith('~') || /(^|\/)\.\.(\/|$)/.test(pat)) return bad(pat)
+      const fixed = pat.slice(0, pat.search(/[*?[{]|$/))
+      if (pat.startsWith('/') && !inside(canon(fixed.slice(0, fixed.lastIndexOf('/') + 1) || '/'), where)) return bad(pat)
+    }
+    return { verdict: 'allow', why: 'inside the run\'s folders', normalized }
+  }
+  if (tool !== 'Bash') return { verdict: 'deny', why: `${tool} is not available to a code run's agent`, normalized: tool }
+  const command = typeof req.input.command === 'string' ? req.input.command : ''
+  const normalized = normalizedCommand(command)
+  if (!command.trim()) return { verdict: 'deny', why: 'an empty command', normalized }
+  const read = readCommand(command)
+  if (!read.ok) return { verdict: 'escalate', why: `the runner's policy does not read ${read.why}`, normalized }
+  let escalate: string | null = null
+  for (const seg of read.segments) {
+    const v = judgeSegment(seg, scope.worktree, roots, !!scope.linksOut?.length)
+    if (v.verdict === 'deny') return { verdict: 'deny', why: v.why, normalized }
+    if (v.verdict === 'escalate' && !escalate) escalate = v.why
+  }
+  // `&` leaves a process running after the call: a person or the AI decides.
+  if (!escalate && read.operators.includes('&')) escalate = 'it leaves a process running in the background'
+  if (!escalate) return { verdict: 'allow', why: 'reads, or works with git, inside the worktree', normalized }
+  const outside = outsideWords(read.segments, scope.worktree, roots)
+  return { verdict: 'escalate', why: escalate, normalized, ...(outside.length ? { outside } : {}) }
+}
+
+/**
+ * Security re-review 3, S2: the words of an escalated command that name a place outside the run's folders once the
+ * worktree's links are followed: an operand, the value of `--opt=` or `key=`, an attached short option's value
+ * (`-t/abs`), a redirect's target. Core reads the words as written and cannot see that `out/evil` goes through a link
+ * out of the worktree (`mv x out/evil`); the runner tells it, and a person decides.
+ */
+export function outsideWords(segments: ShellSegment[], worktree: string, roots: string[]): string[] {
+  const out = new Set<string>()
+  for (const seg of segments) {
+    const words = [...unwrapCommand(seg.argv).argv.slice(1), ...seg.redirects.filter((r) => !r.target.startsWith('&')).map((r) => r.target)]
+    for (const w of words) {
+      const values = [w, w.replace(/^(--?[A-Za-z][\w-]*=|[A-Za-z_]+=)/, '')]
+      const short = /^-[A-Za-z]+([^A-Za-z].*)$/.exec(w)
+      if (short) values.push(short[1]!.replace(/^=/, ''))
+      for (const v of values) {
+        if (!v || v === '-' || v === '/dev/null' || v.startsWith('-')) continue
+        if (!inside(canon(v, worktree), roots)) out.add(w.slice(0, 500))
+      }
+      if (out.size >= 20) return [...out]
+    }
+  }
+  return [...out]
+}
+
+function judgeSegment(seg: ShellSegment, worktree: string, roots: string[], linksOut = false): Verdict {
+  const { argv, absolute } = unwrapCommand(seg.argv)
+  const name = argv[0] ?? ''
+  const base = name.slice(name.lastIndexOf('/') + 1)
+  // Redirections: only to /dev/null or between streams. A file, read or written, goes to supervision.
+  for (const r of seg.redirects) {
+    if (r.target.startsWith('&') || r.target === '/dev/null') continue
+    return asked(`it redirects ${r.op.includes('<') ? 'from' : 'to'} a file (${r.op}${r.target})`)
+  }
+  if (!argv.length) return asked('it only sets variables')
+  if (base === 'git' && absolute) return refused(`run git by name (\`git ${argv.slice(1, 3).join(' ')}\`), not as ${name}: the runner's git, first on the PATH, keeps git inside the worktree`)
+  if (seg.assigns.length) return asked('it sets environment variables for the command')
+  // A program named by a path (`./mvnw`, `bin/cat`, `/bin/ls`) is not the command of that name.
+  if (name.includes('/')) return asked(`it runs a program by its path (${name})`)
+  const args = argv.slice(1)
+  if (name === 'cd' || name === 'pushd' || name === 'popd') return asked(`${name} moves the shell, and the runner's policy reads every path from the worktree: name paths from the worktree instead`)
+  if (name === 'git') return judgeGit(args, worktree, roots, linksOut)
+  // They only print their words (or nothing).
+  if (['echo', 'printf', 'true', 'false', 'pwd'].includes(name)) return allowed(`${name} prints its words`)
+  if (name === 'yoda-check') return args.length <= 1 && args.every((a) => /^[a-z][a-z0-9-]*$/.test(a)) ? allowed('the runner\'s sandboxed checks') : asked('yoda-check takes one check name')
+  if (name === 'sed') return judgeSed(args, worktree, roots)
+  if (name === 'find') return judgeFind(args, worktree, roots)
+  const spec = Object.hasOwn(SPECS, name) ? SPECS[name] : undefined
+  if (spec) return judgeSpec(name, spec, args, worktree, roots)
+  return asked(`${name} is not a command the runner's policy decides`)
+}
+
+// --- git ---------------------------------------------------------------------------------------------------------
+
+/** Never, whoever asks: pushing, the remote, git's config, credentials, rewriting refs. The runner pushes itself. */
+const GIT_NEVER = new Set(['push', 'remote', 'config', 'credential', 'credential-cache', 'credential-store', 'update-ref', 'filter-branch', 'filter-repo', 'replace', 'send-email', 'daemon', 'http-push', 'svn', 'p4', 'submodule', 'worktree', 'symbolic-ref', 'update-index', 'gc', 'prune', 'reflog', 'hook', 'difftool', 'mergetool', 'instaweb', 'upload-pack', 'receive-pack', 'archive', 'bundle', 'fast-import', 'init', 'clone'])
+/**
+ * Long options that write a file, run a program, read a file outside git's own, or move git out of the worktree
+ * (security review B1, B3): refused on every subcommand, written in full or abbreviated (git takes `--out` for `--output`).
+ */
+const GIT_DANGER = ['output', 'ext-diff', 'textconv', 'open-files-in-pager', 'exec', 'upload-pack', 'receive-pack', 'contents', 'ignore-revs-file', 'pathspec-from-file', 'orderfile', 'no-index', 'file', 'template', 'git-dir', 'work-tree', 'exec-path', 'show-signature', 'gpg-sign', 'filters', 'config', 'editor', 'chmod']
+const LOG_DIFF: Spec = {
+  flags: 'pusbwiRzamc',
+  dashNumber: true,
+  long: [
+    '--oneline', '--shortstat', '--numstat', '--name-only', '--name-status', '--graph', '--no-decorate', '--all', '--branches', '--tags', '--remotes', '--abbrev-commit',
+    '--no-abbrev-commit', '--no-merges', '--merges', '--first-parent', '--reverse', '--all-match', '--invert-grep', '--regexp-ignore-case', '--patch', '--no-patch', '--cached',
+    '--staged', '--no-color', '--ignore-all-space', '--ignore-space-change', '--ignore-blank-lines', '--color-words', '--follow', '--minimal', '--check', '--summary',
+    '--no-renames', '--topo-order', '--date-order', '--left-right', '--cherry-pick', '--cherry-mark', '--boundary', '--full-history', '--simplify-by-decoration',
+    '--ancestry-path', '--no-ext-diff', '--no-textconv', '--compact-summary', '--raw', '--full-index', '--histogram', '--patience', '--merge-base', '--exit-code', '--quiet',
+    '--no-relative', '--no-prefix', '--parents', '--children', '--pickaxe-all', '--patch-with-stat', '--cc', '--no-notes', '--source', '--name-only',
+  ],
+  values: {
+    '-n': 'num', '-U': 'num', '-M': 'opt', '-C': 'opt', '-B': 'opt', '-S': 'text', '-G': 'text', '--max-count': 'num', '--skip': 'num', '--since': 'text', '--until': 'text',
+    '--after': 'text', '--before': 'text', '--author': 'text', '--committer': 'text', '--grep': 'text', '--format': 'text', '--pretty': 'opt', '--date': 'text',
+    '--decorate': 'opt', '--stat': 'opt', '--color': 'opt', '--word-diff': 'opt', '--unified': 'num', '--diff-filter': 'text', '--abbrev': 'opt', '--relative': 'opt',
+    '--find-renames': 'opt', '--dirstat': 'opt', '--diff-algorithm': 'text', '--src-prefix': 'text', '--dst-prefix': 'text',
+  },
+}
+const GIT_SPECS: Record<string, Spec> = {
+  status: { flags: 'sbvz', long: ['--short', '--branch', '--long', '--verbose', '--ignored', '--show-stash', '--ahead-behind', '--no-ahead-behind', '--renames', '--no-renames', '--column', '--no-column', '--null'], values: { '-u': 'opt', '--porcelain': 'opt', '--untracked-files': 'opt' } },
+  log: LOG_DIFF,
+  show: LOG_DIFF,
+  diff: LOG_DIFF,
+  blame: { flags: 'wMCeslnfp', long: ['--porcelain', '--line-porcelain', '--show-email', '--show-name', '--show-number', '--root', '--incremental', '--no-textconv'], values: { '-L': 'text' } },
+  grep: {
+    flags: 'niwlLcEFPhHIvqoarz',
+    long: ['--cached', '--untracked', '--line-number', '--ignore-case', '--word-regexp', '--files-with-matches', '--files-without-match', '--count', '--extended-regexp', '--fixed-strings', '--perl-regexp', '--invert-match', '--quiet', '--only-matching', '--full-name', '--no-textconv', '--break', '--heading', '--show-function'],
+    values: { '-e': 'text', '-A': 'num', '-B': 'num', '-C': 'num', '-m': 'num', '--max-depth': 'num', '--max-count': 'num', '--context': 'num', '--after-context': 'num', '--before-context': 'num', '--color': 'opt' },
+    pattern: ['-e'],
+  },
+  'ls-files': { flags: 'cdmosukztv', long: ['--cached', '--deleted', '--modified', '--others', '--ignored', '--stage', '--unmerged', '--exclude-standard', '--error-unmatch', '--full-name', '--directory', '--no-empty-directory'], values: { '--abbrev': 'opt', '-x': 'text', '--exclude': 'text', '--format': 'text' } },
+  'ls-tree': { flags: 'rtdlz', long: ['--name-only', '--name-status', '--full-name', '--full-tree', '--long', '--object-only'], values: { '--abbrev': 'opt', '--format': 'text' } },
+  'rev-parse': { flags: 'q', long: ['--show-toplevel', '--verify', '--git-dir', '--absolute-git-dir', '--git-common-dir', '--is-inside-work-tree', '--is-bare-repository', '--symbolic-full-name', '--show-prefix', '--show-cdup', '--quiet', '--symbolic'], values: { '--short': 'opt', '--abbrev-ref': 'opt' } },
+  describe: { long: ['--tags', '--always', '--long', '--exact-match', '--contains', '--all', '--first-parent'], values: { '--abbrev': 'opt', '--dirty': 'opt', '--match': 'text', '--exclude': 'text' } },
+  'merge-base': { flags: 'a', long: ['--is-ancestor', '--all', '--fork-point', '--octopus', '--independent'] },
+  'show-ref': { flags: 'sq', long: ['--heads', '--tags', '--head', '--verify', '--hash', '--quiet', '--exists'], values: { '--abbrev': 'opt' } },
+  add: { flags: 'AuNvn', long: ['--all', '--update', '--intent-to-add', '--verbose', '--dry-run', '--ignore-removal', '--no-all'] },
+  commit: { flags: 'asqnv', long: ['--all', '--signoff', '--quiet', '--no-verify', '--verbose', '--allow-empty', '--no-edit'], values: { '-m': 'text', '--message': 'text', '--author': 'text', '--date': 'text' } },
+  restore: { flags: 'SWq', long: ['--staged', '--worktree', '--quiet', '--ours', '--theirs'], values: { '-s': 'text', '--source': 'text' } },
+  rm: { flags: 'rqn', long: ['--cached', '--quiet', '--dry-run', '--ignore-unmatch'] },
+  mv: { flags: 'knv', long: ['--dry-run', '--verbose'] },
+}
+
+/**
+ * git inside the worktree. Global options other than --no-pager are refused (-C, --git-dir, --work-tree, -c: security
+ * review B1); each subcommand is allowed only in its known shape (GIT_SPECS), with no option that writes a file or
+ * runs a program on any subcommand (B3). The runner's git guard pins the repository and hardens git's config as well.
+ */
+function judgeGit(args: string[], worktree: string, roots: string[], linksOut = false): Verdict {
+  let i = 0
+  while (i < args.length && args[i]!.startsWith('-')) {
+    const a = args[i]!
+    if (a === '--no-pager' || a === '-P' || a === '--no-optional-locks' || a === '--literal-pathspecs') {
+      i++
+      continue
+    }
+    if (/^(-C|-c|--git-dir|--work-tree|--exec-path|--namespace|--config-env|--bare|--super-prefix)/.test(a)) return refused(`git ${a} is not for the agent: git runs in its worktree, with the runner's settings`)
+    return asked(`git ${a} changes where or how git works`)
+  }
+  const sub = args[i] ?? ''
+  const rest = args.slice(i + 1)
+  if (GIT_NEVER.has(sub)) return refused(`git ${sub} is not for the agent: the runner pushes the branch itself, and the remote and git's settings stay as they are`)
+  for (const a of rest) {
+    if (a === '--') break
+    if (a === '--force' || a.startsWith('--force-') || (a.startsWith('-') && !a.startsWith('--') && sub !== 'branch' && /f/.test(a.slice(1)) && ['add', 'rm', 'mv', 'checkout', 'switch', 'clean', 'reset'].includes(sub))) return refused('git with --force is not for the agent')
+    if (!a.startsWith('--') || a.length < 4) continue
+    const opt = a.slice(2, a.includes('=') ? a.indexOf('=') : undefined)
+    if (opt === 'no-ext-diff' || opt === 'no-textconv') continue
+    if (GIT_DANGER.some((d) => (d.startsWith(opt) && opt.length >= 2) || opt.startsWith(d))) return refused(`git ${sub} --${opt} writes a file, runs a program or reads outside the worktree`)
+  }
+  // Security re-review N5: a commit's tree can hold a link out of the worktree: restoring from one is a person's call,
+  // and with such links already in the worktree, nothing that moves or restores files runs without one.
+  if (sub === 'restore' && rest.some((a) => /^(-s|--source(=|$)|-[A-Za-z]*s)/.test(a))) return asked('git restore --source can bring back a link that points out of the worktree')
+  if (linksOut && ['mv', 'restore', 'checkout', 'switch', 'reset', 'stash', 'apply', 'am', 'cherry-pick', 'revert', 'merge', 'rebase', 'pull'].includes(sub)) return refused(`git ${sub} is not for the agent in this worktree: it holds links that point out of it, which a moved or restored file could become`)
+  if (sub === 'commit' && rest.some((a) => a === '--amend' || a.startsWith('--fixup') || a.startsWith('--squash'))) return asked('git commit --amend rewrites a commit')
+  if (sub === 'branch') {
+    if (rest.some((a) => BRANCH_DESTROY.test(a))) return refused('deleting, moving or forcing a branch is not for the agent: it works on the run\'s branch')
+    if (rest.every((a) => BRANCH_LIST.test(a) || (!a.startsWith('-') && rest.some((o) => /^--(no-)?(contains|merged|points-at)$/.test(o))))) return allowed('lists branches')
+    return asked('git branch that makes a branch')
+  }
+  const spec = Object.hasOwn(GIT_SPECS, sub) ? GIT_SPECS[sub] : undefined
+  if (!spec) return asked(`git ${sub || '(no command)'} is not one the runner's policy decides`)
+  // `git commit -am "msg"`: -m's value is the next word, after a cluster of flags.
+  const v = judgeSpec(`git ${sub}`, spec, rest, worktree, roots)
+  return v.verdict === 'allow' ? allowed(`git ${sub} inside the worktree`) : v
+}
+/** `git branch` options that only list (anything else creates, moves or deletes a branch). */
+const BRANCH_LIST = /^(--show-current|--list|-l|-a|--all|-r|--remotes|-v|-vv|--verbose|--no-color|--color(=.*)?|--column(=.*)?|--no-column|--sort=.*|--format=.*|--contains|--no-contains|--merged|--no-merged|--points-at|--abbrev=.*|--no-abbrev|-i|--ignore-case)$/
+const BRANCH_DESTROY = /^(-d|-D|--delete|-m|-M|--move|-c|-C|--copy|-f|--force|-u|--set-upstream-to(=.*)?|--unset-upstream|--edit-description)$/
+
+/**
+ * The permission prompt tool Claude Code starts (stdio MCP, one tool `approve`): each call goes to the runner over a
+ * private socket, as one JSON line, and the runner's answer comes back as the tool's result. Written per run beside
+ * the socket; it holds nothing but the socket's path. A runner that does not answer (gone) is a refusal.
+ */
+export const SUPERVISOR_MCP_SOURCE = String.raw`
+import { createConnection } from 'node:net'
+import { createInterface } from 'node:readline'
+
+const SOCKET = process.argv[2]
+const send = (m) => process.stdout.write(JSON.stringify(m) + '\n')
+const deny = (message) => ({ behavior: 'deny', message })
+
+function ask(args) {
+  return new Promise((resolve) => {
+    let buf = ''
+    let done = false
+    const finish = (v) => {
+      if (done) return
+      done = true
+      try { sock.destroy() } catch {}
+      resolve(v)
+    }
+    const sock = createConnection(SOCKET)
+    sock.setEncoding('utf8')
+    sock.on('connect', () => sock.write(JSON.stringify(args) + '\n'))
+    sock.on('data', (d) => {
+      buf += d
+      const nl = buf.indexOf('\n')
+      if (nl < 0) return
+      try { finish(JSON.parse(buf.slice(0, nl))) } catch { finish(deny('The runner\'s supervisor gave an answer it could not read: not run.')) }
+    })
+    sock.on('error', () => finish(deny('The runner\'s supervisor is not reachable: not run.')))
+    sock.on('close', () => finish(deny('The runner\'s supervisor closed without an answer: not run.')))
+  })
+}
+
+const rl = createInterface({ input: process.stdin })
+rl.on('line', async (line) => {
+  let m
+  try { m = JSON.parse(line) } catch { return }
+  if (m.method === 'initialize') {
+    return send({ jsonrpc: '2.0', id: m.id, result: { protocolVersion: m.params?.protocolVersion ?? '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'yoda-supervisor', version: '1' } } })
+  }
+  if (m.method === 'tools/list') {
+    return send({ jsonrpc: '2.0', id: m.id, result: { tools: [{
+      name: 'approve',
+      description: 'The runner decides whether a tool call the rules did not decide may run.',
+      inputSchema: { type: 'object', properties: { tool_name: { type: 'string' }, input: { type: 'object' }, tool_use_id: { type: 'string' } }, required: ['tool_name', 'input'] },
+    }] } })
+  }
+  if (m.method === 'tools/call') {
+    const a = (m.params && m.params.arguments) || {}
+    const answer = await ask({ tool_name: String(a.tool_name ?? ''), input: a.input && typeof a.input === 'object' ? a.input : {}, tool_use_id: typeof a.tool_use_id === 'string' ? a.tool_use_id : undefined })
+    return send({ jsonrpc: '2.0', id: m.id, result: { content: [{ type: 'text', text: JSON.stringify(answer) }] } })
+  }
+  if (m.method === 'ping') return send({ jsonrpc: '2.0', id: m.id, result: {} })
+  if (m.id !== undefined && m.id !== null) send({ jsonrpc: '2.0', id: m.id, error: { code: -32601, message: 'method not found' } })
+})
+`
+
+/** The MCP server name and tool Claude Code is given (`--permission-prompt-tool`). */
+export const SUPERVISOR_SERVER = 'yoda_supervisor'
+export const SUPERVISOR_TOOL = `mcp__${SUPERVISOR_SERVER}__approve`
+
+/** What the supervisor decided in a run, per distinct call (reported to core at the end: `report_tool_decisions`). */
+export type DecisionTally = Map<string, { tool: string; command: string; decision: 'allow' | 'deny'; why: string; count: number }>
+
+export type Escalate = (req: PromptRequest, local: LocalVerdict) => Promise<PromptAnswer>
+
+export type Supervisor = {
+  /** The stdio MCP server entry for Claude Code's MCP config. */
+  server: { type: 'stdio'; command: string; args: string[] }
+  tool: string
+  /** The runner policy's own decisions (allow / deny), for the run's report. */
+  local: DecisionTally
+  close: () => Promise<void>
+}
+
+/**
+ * Starts the supervisor of one run: a private folder (0700) with the socket and the MCP program. `escalate` decides
+ * what the runner's policy does not (core, then a person); it must answer within the run's time.
+ */
+export async function startSupervisor(scope: SupervisorScope, escalate: Escalate, log: (line: string) => void = () => {}): Promise<Supervisor> {
+  const dir = await mkdtemp(join(tmpdir(), 'yoda-runner-sup-'))
+  await chmod(dir, 0o700)
+  const program = join(dir, 'supervisor.mjs')
+  await writeFile(program, SUPERVISOR_MCP_SOURCE, { mode: 0o400 })
+  const socket = join(dir, 's.sock')
+  const local: DecisionTally = new Map()
+  const tally = (tool: string, command: string, decision: 'allow' | 'deny', why: string) => {
+    const shown = redactCommand(command.replace(/\s+/g, ' ').trim()).slice(0, 300) || tool
+    const key = `${tool}\0${shown}\0${decision}`
+    const t = local.get(key)
+    if (t) t.count++
+    else local.set(key, { tool, command: shown, decision, why: why.slice(0, 300), count: 1 })
+  }
+  if (scope.linksOut === undefined) {
+    scope = withLinksOut(scope)
+    if (scope.linksOut!.length) log(`supervisor: the worktree has, or may have, links out of the run's folders (${scope.linksOut!.slice(0, 5).join(', ')}): moving or restoring files with git is refused`)
+  }
+  const answer = async (req: PromptRequest): Promise<PromptAnswer> => {
+    const v = judgeLocally(req, scope)
+    if (v.verdict === 'allow') {
+      tally(req.tool_name, v.normalized, 'allow', v.why)
+      return { behavior: 'allow', updatedInput: req.input }
+    }
+    if (v.verdict === 'deny') {
+      tally(req.tool_name, v.normalized, 'deny', v.why)
+      log(`supervisor: refused ${req.tool_name} ${redactCommand(v.normalized).slice(0, 160)}: ${v.why}`)
+      return { behavior: 'deny', message: `Refused by the runner's policy: ${v.why}.` }
+    }
+    try {
+      return await escalate(req, v)
+    } catch (err) {
+      const why = err instanceof Error ? err.message : String(err)
+      return { behavior: 'deny', message: `Not run: the approval could not be asked for (${why.slice(0, 200)}). Carry on without it, or say in your summary what you needed.` }
+    }
+  }
+  const sockets = new Set<Socket>()
+  const server: Server = createServer((sock) => {
+    sockets.add(sock)
+    sock.setEncoding('utf8')
+    let buf = ''
+    sock.on('data', (d: string) => {
+      buf += d
+      const nl = buf.indexOf('\n')
+      if (nl < 0) {
+        if (buf.length > 1_000_000) sock.destroy()
+        return
+      }
+      const line = buf.slice(0, nl)
+      buf = ''
+      let req: PromptRequest
+      try {
+        const raw = JSON.parse(line) as Partial<PromptRequest>
+        req = { tool_name: String(raw.tool_name ?? ''), input: raw.input && typeof raw.input === 'object' ? (raw.input as Record<string, unknown>) : {}, ...(typeof raw.tool_use_id === 'string' ? { tool_use_id: raw.tool_use_id } : {}) }
+      } catch {
+        sock.end(`${JSON.stringify({ behavior: 'deny', message: 'unreadable request' })}\n`)
+        return
+      }
+      void answer(req).then((a) => {
+        if (!sock.destroyed) sock.end(`${JSON.stringify(a)}\n`)
+      })
+    })
+    sock.on('close', () => sockets.delete(sock))
+    sock.on('error', () => sockets.delete(sock))
+  })
+  await new Promise<void>((res, rej) => {
+    server.once('error', rej)
+    server.listen(socket, () => res())
+  })
+  await chmod(socket, 0o600).catch(() => undefined)
+  return {
+    server: { type: 'stdio', command: process.execPath, args: [program, socket] },
+    tool: SUPERVISOR_TOOL,
+    local,
+    close: async () => {
+      for (const s of sockets) s.destroy()
+      await new Promise<void>((res) => server.close(() => res()))
+      await rm(dir, { recursive: true, force: true })
+    },
+  }
+}
+
+/** A path for the task, relative to the worktree when inside it. */
+export const shownCwd = (worktree: string, cwd: string) => {
+  const r = relative(worktree, cwd)
+  return !r ? '.' : r.startsWith('..') ? cwd : r
+}

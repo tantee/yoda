@@ -33,7 +33,7 @@ afterEach(async () => {
 })
 
 const cfg = () =>
-  RunnerConfig.parse({ coreUrl: 'https://core.example.invalid', token: TOKEN, executor: 'fake', workRoot, repos: { 'group/demo': { clonePath: clone } } })
+  RunnerConfig.parse({ coreUrl: 'https://core.example.invalid', token: TOKEN, executor: 'fake', pullCheckImage: false, workRoot, repos: { 'group/demo': { clonePath: clone } } })
 
 const commitFile: FakeRun = ({ dir }) => {
   writeFileSync(join(dir, 'change.txt'), 'hello\n')
@@ -1156,7 +1156,7 @@ describe('workTask (agent task)', () => {
     const failed = await workTask({ cfg: cfg(), core, executor: fakeExecutor(() => ({ ok: false, summary: 'boom', needsHuman: false })) }, { taskId: TASK_ID })
     expect(failed).toMatchObject({ status: 'failed' })
     expect(fake.named('release_task').at(-1)!.args).toMatchObject({ failed: true })
-    const noRepo = RunnerConfig.parse({ coreUrl: 'https://core.example.invalid', token: TOKEN, executor: 'fake', workRoot, repos: {} })
+    const noRepo = RunnerConfig.parse({ coreUrl: 'https://core.example.invalid', token: TOKEN, executor: 'fake', pullCheckImage: false, workRoot, repos: {} })
     const env = await workTask({ cfg: noRepo, core, executor: fakeExecutor(() => ({ ok: true, summary: 'x', needsHuman: false })) }, { taskId: '00000000-0000-4000-8000-0000000000c2' })
     expect(env).toMatchObject({ status: 'environment' })
     expect(fake.named('release_task').at(-1)!.args).toMatchObject({ failed: false })

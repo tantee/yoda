@@ -786,6 +786,9 @@
       "no_ai": "Changed whether a file may be sent to AI"
     },
     "code": {
+      "tool_approval_requested": "The AI asked to run a command that needs approval",
+      "tool_approval_decided": "A command the AI asked to run was decided",
+      "tool_decisions": "The runner's supervisor decided the AI's commands",
       "issue_synced": "Issue synced",
       "issue_sync_failed": "Issue sync failed",
       "mr_requested": "Merge request / PR requested by AI",
@@ -844,6 +847,8 @@
       "archived": "Agent preset archived"
     },
     "project": {
+      "command_allowed": "A command was approved for the project's AI for good",
+      "command_allowance_revoked": "A standing command approval was taken back",
       "agent_write_changed": "Repositories runner tasks may change were updated",
       "infra_policy_changed": "Infrastructure change policy changed",
       "coordinator_changed": "AI coordinator settings changed",
@@ -7965,6 +7970,47 @@
       "not_a_decision": "That entry is not a decision"
     }
   },
+    "toolApprovals": {
+      "title": "Commands the AI asked to run",
+      "waiting": "{n} waiting for an answer",
+      "purpose": "For",
+      "why": "Needs an answer because",
+      "note": "Note for the AI (optional)",
+      "once": "Approve once",
+      "always": "Always for this project",
+      "deny": "Refuse",
+      "until": "The AI waits until about {time}, then carries on without it",
+      "whoDecides": "A PM or lead of the project, an admin or the runner's owner answers.",
+      "risk": {
+        "low": "low risk",
+        "medium": "medium risk",
+        "high": "high risk"
+      },
+      "status": {
+        "pending": "waiting",
+        "approved": "approved",
+        "denied": "refused",
+        "expired": "not answered"
+      },
+      "by": {
+        "rule": "by the project's standing approval",
+        "ai": "by Yoda's AI",
+        "person": "by {name}",
+        "policy": "by Yoda's policy",
+        "timeout": "nobody answered in time"
+      },
+      "forGood": "for good",
+      "more": "{n} more",
+      "fewer": "Fewer",
+      "allowances": "Approved for good in this project",
+      "anyRepo": "any repository",
+      "revoke": "Take back",
+      "errors": {
+        "already_decided": "Someone already answered this one.",
+        "approval_closed": "The AI no longer waits for this answer (its run ended or its time ran out).",
+        "always_not_allowed": "This kind of command (network, secrets, publishing, containers or the machine) can only be approved one at a time."
+      }
+    },
   "stepLog": {
     "title": "{kind}: the AI work log",
     "kind": {
