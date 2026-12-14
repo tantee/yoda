@@ -145,6 +145,8 @@ export class FakeCore {
       }
       case 'check_push':
         return this.live(args) ? { body: { ok: true } } : inactive
+      case 'record_agent_push':
+        return this.live(args) ? { body: { ok: true } } : inactive
       case 'kept_sessions':
         return { body: { drop: this.keptDrop } }
       case 'search_knowledge':

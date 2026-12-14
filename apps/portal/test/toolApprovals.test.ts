@@ -35,6 +35,10 @@ const approval = (o: Partial<ToolApprovalView> = {}): ToolApprovalView => ({
   decidedAt: null,
   waitUntil: '2026-12-13T01:30:00.000Z',
   alwaysAllowed: true,
+  answerable: false,
+  parked: false,
+  awaitWhy: null,
+  lateAt: null,
   ...o,
 })
 
@@ -104,5 +108,34 @@ describe('RunnerToolApprovals', () => {
     await w.find('[data-testid="tool-allowance-revoke"]').trigger('click')
     await flushPromises()
     expect(api).toHaveBeenCalledWith('/command-allowances/55555555-5555-4555-8555-555555555555/revoke', { method: 'POST' })
+  })
+
+  it('1.82.0: a round that stopped for an approval shows what the agent said and the ways on, and reloads the task', async () => {
+    const api = stub(() => ({ approvals: [approval({ status: 'expired', decidedBy: 'timeout', parked: true, answerable: true, awaitWhy: 'The build needs the network.' })], canDecide: true, allowances: [], canRevoke: false }))
+    const w = mountIt()
+    await flushPromises()
+    expect(w.find('[data-testid="tool-approval-parked"]').exists()).toBe(true)
+    expect(w.text()).toContain('The build needs the network.')
+    for (const id of ['resume', 'always', 'deny', 'end']) expect(w.find(`[data-testid="tool-approval-${id}"]`).exists(), id).toBe(true)
+    await w.find('[data-testid="tool-approval-end"]').trigger('click')
+    await flushPromises()
+    expect(api).toHaveBeenCalledWith(`/tool-approvals/${A1}/decide`, { method: 'POST', body: { answer: 'end' } })
+    expect(w.emitted('answered')).toHaveLength(1)
+    await w.find('[data-testid="tool-approval-resume"]').trigger('click')
+    await flushPromises()
+    expect(api).toHaveBeenCalledWith(`/tool-approvals/${A1}/decide`, { method: 'POST', body: { answer: 'once' } })
+  })
+
+  it('1.82.0: one nobody answered in time can still be answered', async () => {
+    const api = stub(() => ({ approvals: [approval({ status: 'expired', decidedBy: 'timeout', answerable: true })], canDecide: true, allowances: [], canRevoke: false }))
+    const w = mountIt()
+    await flushPromises()
+    expect(w.find('[data-testid="tool-approval-parked"]').exists()).toBe(false)
+    expect(w.find('[data-testid="tool-approval-late"]').exists()).toBe(false)
+    await w.find('[data-testid="tool-approval-answer-late"]').trigger('click')
+    await w.find('[data-testid="tool-approval-late-once"]').trigger('click')
+    await flushPromises()
+    expect(api).toHaveBeenCalledWith(`/tool-approvals/${A1}/decide`, { method: 'POST', body: { answer: 'once' } })
+    expect(w.emitted('answered')).toBeUndefined()
   })
 })

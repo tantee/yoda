@@ -59,10 +59,13 @@ export const asOwner = (rc: RunnerCtx) => ({ id: rc.owner.id, kind: 'ai' as cons
 
 const priorityRank = sql`case ${workItems.priority} when 'urgent' then 0 when 'high' then 1 when 'normal' then 2 else 3 end`
 
-/** Not waiting on a runner's question: no parked discussion, or it has been decided. */
-const notParked = or(
-  isNull(tasks.parkedDiscussionId),
-  sql`exists (select 1 from ${discussions} d where d.id = ${tasks.parkedDiscussionId} and d.state = 'decided')`,
+/**
+ * Not waiting on a runner's question: no parked discussion, or it has been decided. 1.82.0: nor on a command approval
+ * the agent stopped for (`parkedApprovalId`, cleared when a person answers it).
+ */
+const notParked = and(
+  or(isNull(tasks.parkedDiscussionId), sql`exists (select 1 from ${discussions} d where d.id = ${tasks.parkedDiscussionId} and d.state = 'decided')`),
+  isNull(tasks.parkedApprovalId),
 )
 
 /** The AI gave up on the task (latest `ai.failed` / `ai.retried` is a failure): it waits for people. */
@@ -249,7 +252,7 @@ export async function claimTask(deps: RunnerDeps, rc: RunnerCtx, taskId: string,
     const [parked] = task.parkedDiscussionId
       ? await tx.select({ state: discussions.state }).from(discussions).where(eq(discussions.id, task.parkedDiscussionId))
       : []
-    const current = item.state === 'active' && !task.supersededAt && task.stepKey === item.currentStepKey && (!parked || parked.state === 'decided')
+    const current = item.state === 'active' && !task.supersededAt && task.stepKey === item.currentStepKey && (!parked || parked.state === 'decided') && !task.parkedApprovalId
     const eligible =
       current &&
       (own

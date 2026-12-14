@@ -29,15 +29,21 @@ export function buildPrompt(
    * 1.79.0: a code run's commits (the issue the commits refer to) and the repository's checks the agent may run with
    * `yoda-check` (in the runner's sandbox container, or on this machine), null when it has none.
    */
-  commit?: { issueRef: string | null; checks: { names: string[]; where: 'container' | 'host' } | null; supervised?: boolean },
+  commit?: { issueRef: string | null; checks: { names: string[]; where: 'container' | 'host'; run?: boolean } | null; supervised?: boolean; push?: { defaultBranch: string } },
 ): string {
   const branch = pack.code.branch
+  // 1.82.0: with the runner's git broker, the agent fetches, pulls and pushes its own branch (the runner's credentials).
+  const push = commit?.push
+  const pushRule = push
+    ? `2. Work freely on \`${branch}\`: commit, amend, rebase, and \`git fetch\` / \`git pull\` (\`git pull origin ${push.defaultBranch}\` brings the default branch in). You may \`git push\` this branch (\`git push origin HEAD\`), a fast-forward or with \`--force-with-lease\` after a rebase; the runner pushes it for you with its own credentials. Never push to ${push.defaultBranch} or another branch, never \`--force\`, delete branches or push tags, and never create, switch or rename branches or change remotes or git's config. Yoda opens the merge request.`
+    : '2. Never push, and never create, switch, rename or reset branches. The runner pushes the branch and Yoda opens the merge request.'
+  const pushReminder = push ? `Commit on \`${branch}\`; push only this branch.` : `Commit on \`${branch}\` and never push.`
   const rules = [
     `You are an automated Yoda runner working one task. Run id: ${runId}`,
     '',
     'Rules:',
     `1. Work only in the current directory. It is a git worktree on branch \`${branch}\`. Commit your changes on the current branch.`,
-    '2. Never push, and never create, switch, rename or reset branches. The runner pushes the branch and Yoda opens the merge request.',
+    pushRule,
     `3. Use the \`yoda\` MCP tools with runId "${runId}". Call post_progress with what you changed (a short note) before you finish.`,
     `4. Look things up before asking: the context's "What Yoda knows about this project" section (repositories, team, approvals, how knowledge is stored), the repository itself and the yoda knowledge tools. Call project_context with runId "${runId}" before asking anyone about repositories, people, conventions or the knowledge format. Where a sensible default exists, take it and state it as an assumption in your summary. Never ask about access, tokens, permissions or tooling. Only if a decision that Yoda cannot know blocks you, call ask_human with runId "${runId}", a short question and the details, then stop working. Your final message must then start with a line that says exactly ${ASKED_HUMAN_MARKER}.`,
     '5. Do not call claim_task, heartbeat, open_merge_request, submit_result or release_task: the runner does that.',
@@ -69,8 +75,8 @@ export function buildPrompt(
     '---',
     '',
     dev
-      ? `Reminder: follow the rules and the definition of done above (tests written and green, evidence in ${dev.evidencePrefix}). Run id: ${runId}. Commit on \`${branch}\` and never push.`
-      : `Reminder: follow the rules above. Run id: ${runId}. Commit on \`${branch}\` and never push.`,
+      ? `Reminder: follow the rules and the definition of done above (tests written and green, evidence in ${dev.evidencePrefix}). Run id: ${runId}. ${pushReminder}`
+      : `Reminder: follow the rules above. Run id: ${runId}. ${pushReminder}`,
     '',
   ]
   return [...rules, pack.text.trimEnd(), ...filesSection, ...after].join('\n')
@@ -181,7 +187,7 @@ export function buildAgentPrompt(pack: { text: string; code: RunCode }, runId: s
  * must be one the runner's policy allows: no heredoc, command substitution, `-F` or editor (refused, so the work was
  * left uncommitted and every commit read "yoda: uncommitted changes from agent run").
  */
-export function commitRules(c: { issueRef: string | null; checks: { names: string[]; where: 'container' | 'host' } | null; supervised?: boolean }): string[] {
+export function commitRules(c: { issueRef: string | null; checks: { names: string[]; where: 'container' | 'host'; run?: boolean } | null; supervised?: boolean }): string[] {
   const out = [
     '',
     'Commits (people read them in the merge request; the runner pushes them as they are):',
@@ -195,13 +201,14 @@ export function commitRules(c: { issueRef: string | null; checks: { names: strin
   if (c.supervised) {
     out.push(
       '',
-      "Approvals: reading files and git in this worktree (status, log, diff, show, add, commit, a branch listing) run without asking. Anything else goes to Yoda's supervisor: its AI may allow a low-risk command, otherwise a person on the task page decides while you wait (your call simply takes longer). Stay in the worktree: do not `cd` (name paths from the worktree; your shell returns there after each command), and use the Glob, Grep and Read tools rather than shell globs (`*`), `~`, `$VAR` or redirects into files, which always go to a person. If a call is refused, its message says why: do not try the same thing another way; carry on without it and say in your summary what you could not run. Anything outside this run's folders, pushes, remotes, git config and force are always refused.",
+      "Approvals: reading files and git in this worktree (status, log, diff, show, add, commit, a branch listing), tool versions (`node --version`, `command -v x`), `sed`/`grep` filters, `sleep`, reading your own background task's output file, and small shell programs of such commands (variables, `$(…)`, `for`/`while`/`until` loops, pipes) run without asking. Anything else goes to Yoda's supervisor: its AI may allow a low-risk command, otherwise a person on the task page decides while you wait (your call simply takes longer). Stay in the worktree: do not `cd` (name paths from the worktree; your shell returns there after each command), and use the Glob, Grep and Read tools rather than shell globs (`*`), `~` or redirects into files. Quote a value your script computes (`\"$p\"`) and pass it after `--` to git (`git diff main...HEAD -- \"$p\"`). If a call is refused, its message says why: do not try the same thing another way; carry on without it and say in your summary what you could not run. Anything outside this run's folders, pushes, remotes, git config and force are always refused.",
+      "If nobody answers an approval in time, the call is not run and you carry on: do it another way, or leave it out and say so in your summary. Do not call ask_human about a command. Only when you truly cannot finish without it, call await_approval with your runId, then stop working; your final message must then start with a line that says exactly ASKED_HUMAN. The round resumes in this session once a person answers it on the task page.",
     )
   }
   if (c.checks?.names.length) {
     out.push(
       '',
-      `Checks: run the repository's ${c.checks.names.join(', ')} with \`yoda-check <${c.checks.names.join('|')}>\` (or \`yoda-check all\`; \`yoda-check list\` shows each command). ${c.checks.where === 'container' ? "It runs in the runner's sandbox container (only this worktree mounted, no network): install fetches the dependencies of the default branch's build files, then everything runs offline, so a dependency you add cannot be fetched here (say so in your summary; the merge request's pipeline resolves it)" : 'It runs on this machine'}, so use it instead of calling the build tool directly. Run install first when the dependencies are missing. Run the tests before every commit that changes code, and report the last result in your summary.`,
+      `Checks: run the repository's ${c.checks.names.join(', ')} with \`yoda-check <${c.checks.names.join('|')}>\` (or \`yoda-check all\`; \`yoda-check list\` shows each command). ${c.checks.where === 'container' ? "It runs in the runner's sandbox container (only this worktree mounted, no network): install fetches the dependencies of the default branch's build files, then everything runs offline, so a dependency you add cannot be fetched here (say so in your summary; the merge request's pipeline resolves it)" : 'It runs on this machine'}, so use it instead of calling the build tool directly.${c.checks.run ? " For a build or test command of your own (one test, other flags), run `yoda-check run <command>` (e.g. `yoda-check run ./mvnw -B -ntp test -Dtest=FooTest 2>&1 | tail -60`): it runs in the same sandbox, and a build tool you call directly (`./mvnw`, `mvn`, `gradle`, `npm test`, `pnpm build`, a script of the repository) is put there for you." : ''} Run install first when the dependencies are missing. Run the tests before every commit that changes code, and report the last result in your summary.`,
     )
   }
   return out

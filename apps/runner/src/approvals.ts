@@ -22,7 +22,8 @@ export function describeDecision(st: Pick<ToolApprovalState, 'status' | 'decided
 export function denialMessage(st: Pick<ToolApprovalState, 'status' | 'decidedBy' | 'note'>): string {
   const note = st.note?.trim() ? ` Their note: ${st.note.trim().slice(0, 500)}` : ''
   if (st.status === 'expired' || st.status === 'pending') {
-    return `Not run: nobody answered the approval in time.${note} Carry on without it (for builds and tests use yoda-check), and say in your summary what you could not run and why it was needed.`
+    // 1.82.0: a clear way on, never a dead end: carry on, or (only if nothing else works) stop for the answer.
+    return `Not approved in time: nobody answered, so it was not run.${note} Continue without it or choose another way (builds and tests: yoda-check). Do not ask about it with ask_human: the request stays on the task page, where a person can still approve it. Only if you truly cannot finish without it, call await_approval with your runId and stop; your final message then starts with ASKED_HUMAN, and the round resumes in this session once a person answers.`
   }
   const by = st.decidedBy ? DECIDER[st.decidedBy] ?? st.decidedBy : 'the supervisor'
   return `Refused by ${by}.${note} Do not try the same thing another way; carry on without it, and say in your summary what you could not run.`

@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process'
 import { delimiter } from 'node:path'
 import { RunUsage, TOKEN_SAVERS, bashRuleMatches } from '@yoda/shared'
 import { AGENT_ALLOWED_TOOLS, AGENT_DISALLOWED_TOOLS, AGENT_MOCK_RULES, AGENT_OUT_RULES, RUNNER_ONLY_TOOL_RULES, agentFileTools, agentGitDenials, agentInfraChangeTools, agentKnowledgeTools, agentWebTools, agentWriteRules, type RunnerConfig } from '../config.js'
@@ -5,6 +6,7 @@ import { claudeStream, type ClaudeResultEvent } from '../session.js'
 import { CODE_GIT_DENIALS, codeDenials, deniedCalls } from '../build-tools.js'
 import { installGitGuard } from '../git-guard.js'
 import { isolatedSettingsArgs } from '../agent-settings.js'
+import { AUTO_GATE_MATCHER } from '../supervisor.js'
 import { installSaverLink, saverEnv } from '../token-saver.js'
 import { runProcess } from './process.js'
 import { agentEnv, agentPath, childEnv, notStarted, readMarker, tail, type Executor, type ExecutorOptions } from './types.js'
@@ -172,7 +174,37 @@ export const letsGitThrough = (rule: string): boolean => {
   return !first || name === 'git' || WRAPPERS.has(name) || /[=\\'"*?[\]{}$`]/.test(first)
 }
 /** The allow rules of a supervised code run: none that lets a git command round the supervisor. */
+/**
+ * Security re-review of PR #163, A1: a code run's agent never uses Claude Code's own web tools, whatever the runner's
+ * lists say: the web goes through core's lookup tools (`mcp__yoda__web_*`, D6: lookups without the project's data,
+ * filtered and logged), when the task allows the web.
+ */
+export const CODE_WEB_DENIALS = ['WebFetch', 'WebSearch']
+
 export const supervisedAllow = (allowed: readonly string[]): string[] => allowed.filter((r) => !letsGitThrough(r))
+
+/**
+ * 1.82.0: does this machine's `claude` take `--permission-mode auto` (its help lists the choice)? Read once per
+ * process; a CLI without it would refuse to start. Whether a session really runs in auto mode (the model, the plan or
+ * an admin's `disableAutoMode` may turn it off) is read from the session's init event afterwards.
+ */
+let autoModeSupport: { ok: boolean; why: string } | null = null
+export function claudeAutoModeSupport(read: () => string = () => spawnSync('claude', ['--help'], { encoding: 'utf8', timeout: 15_000 }).stdout ?? ''): { ok: boolean; why: string } {
+  if (autoModeSupport) return autoModeSupport
+  let help = ''
+  try {
+    help = read()
+  } catch {
+    // not there
+  }
+  const block = /--permission-mode[\s\S]{0,400}?\)/.exec(help)?.[0] ?? ''
+  autoModeSupport = /"auto"/.test(block) ? { ok: true, why: '' } : { ok: false, why: help ? "this runner's claude CLI has no auto permission mode" : "this runner's claude CLI did not answer --help" }
+  return autoModeSupport
+}
+/** For tests: read the CLI again. */
+export const resetClaudeAutoModeSupport = () => {
+  autoModeSupport = null
+}
 
 export function claudeExecutor(
   cfg: Pick<RunnerConfig, 'permissionMode' | 'extraArgs' | 'allowedTools' | 'disallowedTools'> & Partial<Pick<RunnerConfig, 'agentExecTools' | 'agentSettings'>>,
@@ -186,13 +218,18 @@ export function claudeExecutor(
         ? agentTools(cfg, input.agent.exec, input.agent.web, input.agent.knowledge, input.agent.files, input.agent.toolRules, input.agent.write ?? null, input.agent.infraChange ?? false, input.agent.mockup ?? false)
         : input.code
           ? // A code run (1.70.0, security review M1): its git commands, never on .git itself or outside the worktree.
-            { allowed: ((all) => (input.code!.supervisor ? supervisedAllow(all) : all))([...new Set([...cfg.allowedTools, ...input.code.allow])]), disallowed: [...codeDenials(cfg.disallowedTools), ...agentGitDenials('.'), ...CODE_GIT_DENIALS, ...(saver ? CLAUDE_CONFIG_DENIALS : [])], mode: cfg.permissionMode }
+            { allowed: ((all) => (input.code!.supervisor ? supervisedAllow(all) : all))([...new Set([...cfg.allowedTools, ...input.code.allow])]), disallowed: [...codeDenials(cfg.disallowedTools, { push: !!input.code.gitBroker }), ...agentGitDenials('.'), ...CODE_GIT_DENIALS, ...CODE_WEB_DENIALS, ...(saver ? CLAUDE_CONFIG_DENIALS : [])], mode: cfg.permissionMode }
           : { allowed: cfg.allowedTools, disallowed: cfg.disallowedTools, mode: cfg.permissionMode }
       // A folder added read-only (an upstream checkout, a step's in/) is read-only for Claude too, not by the prompt
       // alone (security review L4): file edits there are denied (an absolute path rule starts with //).
       const readOnly = (input.extraDirs ?? []).filter((d) => !d.writable).flatMap((d) => readOnlyRules(d.path))
       // 1.80.0: the agent's own settings, not this machine's user's (their hooks, rules, plugins, CLAUDE.md).
-      const isolated = (input.agent || input.code) && (cfg.agentSettings ?? 'isolated') === 'isolated' ? await isolatedSettingsArgs(opts.env ?? process.env, saver?.hook ?? null) : null
+      // 1.82.0: in auto mode the supervisor's gate is the one hook (it also puts allowed calls through the token saver).
+      const auto = input.code?.supervisor && input.code.autoMode ? input.code.autoMode : null
+      const isolated =
+        (input.agent || input.code) && (cfg.agentSettings ?? 'isolated') === 'isolated'
+          ? await isolatedSettingsArgs(opts.env ?? process.env, auto ? auto.hook : (saver?.hook ?? null), auto ? AUTO_GATE_MATCHER : 'Bash')
+          : null
       const supervisor = input.code?.supervisor ?? null
       const args = [
         '-p',
@@ -209,7 +246,7 @@ export function claudeExecutor(
         // A workflow step's in/ and out/ sit next to the worktree, never in it (nothing there is committed).
         ...(input.extraDirs ?? []).flatMap((d) => ['--add-dir', d.path]),
         '--permission-mode',
-        tools.mode,
+        auto && isolated ? 'auto' : tools.mode,
         ...(supervisor ? ['--permission-prompt-tool', supervisor.tool] : []),
         ...(isolated?.args ?? []),
         // The session id is the run's, so a run interrupted by the network (or a runner restart) can be resumed.
@@ -229,7 +266,7 @@ export function claudeExecutor(
       // 1.80.0: an approval may wait for a person: the prompt tool's call may last as long as the run.
       if (supervisor) env.MCP_TOOL_TIMEOUT = String(Math.max(60_000, input.timeoutMs))
       // The agent's git works only inside its folders (security re-review N1): prefix rules cannot say so.
-      const guard = input.agent || input.code ? await installGitGuard(env, [input.dir, ...(input.extraDirs ?? []).map((d) => d.path)], input.code ? { repo: input.dir } : {}) : null
+      const guard = input.agent || input.code ? await installGitGuard(env, [input.dir, ...(input.extraDirs ?? []).map((d) => d.path)], input.code ? { repo: input.dir, ...(input.code.gitBroker ? { broker: input.code.gitBroker } : {}) } : {}) : null
       const p = await runProcess('claude', args, {
         cwd: input.dir,
         env: guard?.env ?? env,
@@ -272,6 +309,7 @@ export function claudeExecutor(
         summary: ok ? summary : `claude failed (${r.subtype ?? 'error'}): ${summary || tail(p.stderr)}`,
         needsHuman: ok && needsHuman,
         ...(usage ? { usage } : {}),
+        ...(stream.permissionMode ? { permissionMode: stream.permissionMode } : {}),
         ...(!ok && networkFailure(r, p.stderr, p.stdout) ? { retryable: true } : {}),
       }
     },

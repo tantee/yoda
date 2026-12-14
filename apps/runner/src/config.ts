@@ -118,6 +118,8 @@ export const DEFAULT_DISALLOWED_TOOLS = [
   'mcp__yoda__request_tool_approval',
   'mcp__yoda__tool_approval_status',
   'mcp__yoda__report_tool_decisions',
+  // 1.82.0: the runner records the agent's pushes itself.
+  'mcp__yoda__record_agent_push',
 ]
 
 /**
@@ -303,6 +305,14 @@ export const RunnerConfig = z.object({
   keepWorktreesGb: z.number().min(0).max(1000).default(10),
   permissionMode: PermissionMode.default('acceptEdits'),
   /**
+   * 1.82.0: run code tasks' agents in Claude Code auto mode where the CLI and the model support it and the project
+   * allows it (`runnerAutoMode`, on by default). Yoda's rules still come first (a PreToolUse gate: the runner's
+   * policy on every tool, every escalation to Yoda's AI and a person); auto mode decides only Yoda's own tools and
+   * Claude Code's bookkeeping.
+   * `"auto"` (default): when supported; `"off"`: never.
+   */
+  autoMode: z.enum(['auto', 'off']).default('auto'),
+  /**
    * 1.70.0: may the agent of a code run run the repository's build and test commands (its dev profile's commands, and
    * the build tools its default branch shows: `./mvnw`, `mvn`, `./gradlew`, the package manager's install / test / run,
    * `make`, …) besides `allowedTools`? They run code the agent wrote on this machine as the runner's user, outside the
@@ -344,9 +354,10 @@ export const RunnerConfig = z.object({
   supervise: z.boolean().default(true),
   /**
    * How long the agent waits for a person to answer one approval (minutes; never past the run's own time). 0: it never
-   * waits for a person (only a standing approval or Yoda's AI can allow a call).
+   * waits for a person (only a standing approval or Yoda's AI can allow a call). 1.82.0: 15 by default (was 30): the
+   * agent then carries on without the call, or stops for the answer (`await_approval`), and a later answer still counts.
    */
-  approvalWaitMinutes: z.number().int().min(0).max(24 * 60).default(30),
+  approvalWaitMinutes: z.number().int().min(0).max(24 * 60).default(15),
   /**
    * 1.80.0: pull the checks' image when a code run starts, so `yoda-check` works at once and a pull failure (a missing
    * credential helper: retried without credentials) is said plainly. `false`: the engine pulls it on first use.

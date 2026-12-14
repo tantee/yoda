@@ -43,20 +43,33 @@ const OPERATORS = ['&&', '||', ';', '|', '&', '\n']
  * `${…}`/`$VAR`, `<(…)`, subshells and groups, heredocs, globs are kept as text) is refused (`ok: false`), so the
  * caller escalates it instead of judging what it does not understand.
  */
+/** After `>&` / `<&`: a stream (fd digits or `-`) only when the word ends there. */
+export const REDIRECT_FD = /^[ \t]*(\d+|-)(?=$|[ \t\n;&|<>)])/
+/** In double quotes, a `$` before one of these (or at the end) is text in bash; anything else may expand. */
+export const DOLLAR_AS_TEXT = /^(?:$|[ \t\n"\/.,:=+%])/
+
 export function readCommand(line: string): ReadCommand {
   const segments: ShellSegment[] = []
   const operators: string[] = []
   let cur: ShellSegment = { argv: [], redirects: [], assigns: [] }
   let word: string | null = null
   let pendingRedirect: string | null = null
+  /** Where in the current word the first quote or backslash came (an assignment's name is never quoted). */
+  let quotedAt: number | null = null
+  const quoting = () => {
+    quotedAt ??= (word ?? '').length
+  }
+  /** The current word is a variable assignment before the command (`NAME=…`, the name unquoted). */
+  const assigning = () => word !== null && !pendingRedirect && !cur.argv.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(word) && (quotedAt === null || quotedAt > word.indexOf('='))
   const endWord = () => {
     if (word === null) return
     if (pendingRedirect) {
       cur.redirects.push({ op: pendingRedirect, target: word })
       pendingRedirect = null
-    } else if (!cur.argv.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(word)) cur.assigns.push(word)
+    } else if (assigning()) cur.assigns.push(word)
     else cur.argv.push(word)
     word = null
+    quotedAt = null
   }
   const endSegment = (op: string | null) => {
     endWord()
@@ -76,6 +89,7 @@ export function readCommand(line: string): ReadCommand {
         i += 2
         continue
       }
+      quoting()
       word = (word ?? '') + s[i + 1]
       i += 2
       continue
@@ -83,11 +97,13 @@ export function readCommand(line: string): ReadCommand {
     if (c === "'") {
       const end = s.indexOf("'", i + 1)
       if (end < 0) return { ok: false, why: 'an unclosed quote' }
+      quoting()
       word = (word ?? '') + s.slice(i + 1, end)
       i = end + 1
       continue
     }
     if (c === '"') {
+      quoting()
       let j = i + 1
       let text = ''
       for (;;) {
@@ -99,9 +115,9 @@ export function readCommand(line: string): ReadCommand {
           j += 2
           continue
         }
-        if (d === '$') {
-          if (/[A-Za-z_{(0-9@*#?$!-]/.test(s[j + 1] ?? '')) return { ok: false, why: 'a shell expansion ($…)' }
-        }
+        // Security review of PR #163, B2: a $ in double quotes is text only before a character that starts no
+        // expansion (`"$"`, `"a$ b"`); `$[…]` (old arithmetic, whose subscripts run $(…)) and anything else refused.
+        if (d === '$' && !DOLLAR_AS_TEXT.test(s[j + 1] ?? '')) return { ok: false, why: 'a shell expansion ($…)' }
         if (d === '`') return { ok: false, why: 'a command substitution (`…`)' }
         text += d
         j++
@@ -120,7 +136,8 @@ export function readCommand(line: string): ReadCommand {
     // Security review B4: brace expansion ({a,b}, {1..9}) and command groups, globs (*, ?, […], and zsh's ^ and #
     // patterns), tilde and zsh =command expansion: the shell turns them into words this reader cannot see.
     if (c === '{' || c === '}') return { ok: false, why: 'a brace expansion or command group' }
-    if (c === '*' || c === '?' || c === '[' || c === ']') return { ok: false, why: 'a glob (*, ?, […])' }
+    // 1.82.0: an assignment's value is never globbed (`GLOB=src/**/*.graphqls pnpm run codegen`).
+    if ((c === '*' || c === '?' || c === '[' || c === ']') && !assigning()) return { ok: false, why: 'a glob (*, ?, […])' }
     // bash expands ~ at a word's start and after = or : (`--prefix=~/x`, `a:~/b`); HEAD~3 stays.
     if (c === '~' && (word === null || word.endsWith('=') || word.endsWith(':'))) return { ok: false, why: 'a ~ expansion' }
     if (c === '=' && word === null) return { ok: false, why: 'a word starting with = (zsh runs =command expansion)' }
@@ -165,8 +182,10 @@ export function readCommand(line: string): ReadCommand {
       i += op.length
       // `>&1`: the target is the fd itself.
       if (op.endsWith('&')) {
-        const m = /^\s*(\d+|-)/.exec(s.slice(i))
-        if (!m) return { ok: false, why: 'a redirection without a target' }
+        // Security review of PR #163, B1: only a whole word of digits or `-` is a stream (`>&2`, `<&-`); bash reads
+        // any other word (`>&2/../x`, `>&2y`, `>& 2/y`) as a file, the same as `&>word`.
+        const m = REDIRECT_FD.exec(s.slice(i))
+        if (!m) return { ok: false, why: 'a >& or <& redirection to a file' }
         cur.redirects.push({ op: `${fd}${op}`, target: `&${m[1]}` })
         i += m[0].length
         continue
@@ -214,19 +233,32 @@ export function unwrapCommand(argv: readonly string[], pinned: readonly PinnedTo
   return { argv: rest, wrappers, absolute: head.startsWith('/') || head.startsWith('~') }
 }
 
-/** A command line as the supervisor shows and binds it: each segment's real command, wrappers off, one line. */
-export function normalizedCommand(line: string, pinned: readonly PinnedTokenSaver[] = []): string {
+/**
+ * A command line as the supervisor shows and binds it: each segment's real command, wrappers off, one line.
+ * 1.82.0: a stream redirection reads as the shell writes it (`2>&1`); 1.80.0 to 1.81.0 wrote `2>&'&1'` (`legacy`,
+ * which standing approvals made then still match: core looks a call up by both).
+ */
+export function normalizedCommand(line: string, pinned: readonly PinnedTokenSaver[] = [], legacy = false): string {
   const read = readCommand(line)
   if (!read.ok) return line.replace(/\s+/g, ' ').trim().slice(0, 4000)
   const parts: string[] = []
   read.segments.forEach((seg, i) => {
     const { argv } = unwrapCommand(seg.argv, pinned)
-    // (Redirections as 1.80.0 wrote them, `2>'&1'`: a standing approval matches this text's hash.)
-    const words = [...seg.assigns, ...argv.map(quoteWord), ...seg.redirects.map((r) => `${r.op}${quoteWord(r.target)}`)]
+    const words = [...seg.assigns, ...argv.map(quoteWord), ...seg.redirects.map((r) => (legacy ? `${r.op}${quoteWord(r.target)}` : redirectText(r)))]
     parts.push(words.join(' '))
     if (read.operators[i]) parts.push(read.operators[i]!)
   })
   return parts.join(' ').trim().slice(0, 4000)
+}
+
+/** 1.82.0: commands and operators written back as a command line the reader reads the same (`readCommand`). */
+export function renderCommandLine(segments: readonly ShellSegment[], operators: readonly string[]): string {
+  const parts: string[] = []
+  segments.forEach((seg, i) => {
+    parts.push([...seg.assigns, ...seg.argv.map(quoteWord), ...seg.redirects.map(redirectText)].join(' '))
+    if (operators[i]) parts.push(operators[i]!)
+  })
+  return parts.join(' ')
 }
 
 /** A redirection as the shell reads it back: `2>&1` (an fd target), `>/dev/null`, `>'a file'`. */
@@ -292,8 +324,11 @@ export type ToolApprovalStatus = z.infer<typeof ToolApprovalStatus>
 /** Who decided: a project's standing approval (`rule`), Yoda's AI (`ai`), a person, or the runner's own policy. */
 export const ToolApprovalDecider = z.enum(['rule', 'ai', 'person', 'policy', 'timeout'])
 export type ToolApprovalDecider = z.infer<typeof ToolApprovalDecider>
-/** A person's answer: allow this call, allow this exact command in this repository from now on, or refuse it. */
-export const ToolApprovalAnswer = z.enum(['once', 'always', 'deny'])
+/**
+ * A person's answer: allow this call, allow this exact command in this repository from now on, or refuse it. 1.82.0:
+ * `end`, for a round the agent stopped for it (`await_approval`): refuse it and end the round (the task goes to people).
+ */
+export const ToolApprovalAnswer = z.enum(['once', 'always', 'deny', 'end'])
 export type ToolApprovalAnswer = z.infer<typeof ToolApprovalAnswer>
 
 /**
@@ -321,6 +356,11 @@ export const RequestToolApprovalInput = z.object({
    * It can only make a call stricter.
    */
   outside: z.array(z.string().max(500)).max(20).optional(),
+  /**
+   * Security review of PR #163, M2: the worktree has (or may have) links out of the run's folders, made perhaps in the
+   * sandbox. A command that reads names nobody sees (`… | xargs cat`) could follow one: a person decides.
+   */
+  linksOut: z.boolean().optional(),
   /** How long the agent waits for an answer, in seconds (shown on the task page). */
   waitSeconds: z.number().int().min(0).max(86400).optional(),
   /**
@@ -330,6 +370,19 @@ export const RequestToolApprovalInput = z.object({
   tokenSavers: z.array(PinnedTokenSaver).max(4).optional(),
 })
 export type RequestToolApprovalInput = z.input<typeof RequestToolApprovalInput>
+
+/**
+ * 1.82.0: `await_approval`: the agent cannot finish without a call nobody approved in time. The run ends `parked` on
+ * that approval (its latest expired or pending one, or `approvalId`), the runner keeps the session, and the task page
+ * asks a person: approve and go on, refuse and go on, or end the round. The answer resumes the round in this session.
+ */
+export const AwaitApprovalInput = z.object({
+  runId: uuid,
+  approvalId: uuid.optional(),
+  /** What the agent cannot do without it (shown on the task page). */
+  why: z.string().max(500).optional(),
+})
+export type AwaitApprovalInput = z.infer<typeof AwaitApprovalInput>
 
 /** `tool_approval_status` (runner only): the answer so far. `expire`: the runner stops waiting (its time ran out). */
 export const ToolApprovalStatusInput = z.object({ runId: uuid, approvalId: uuid, expire: z.boolean().optional() })
@@ -357,7 +410,7 @@ export const ReportToolDecisionsInput = z.object({
       z.object({
         tool: z.string().min(1).max(80),
         command: z.string().min(1).max(300),
-        decision: z.enum(['allow', 'deny']),
+        decision: z.enum(['allow', 'deny', 'auto']),
         why: z.string().max(300),
         count: z.number().int().min(1).max(100000),
       }),
@@ -373,6 +426,12 @@ export const ReportToolDecisionsInput = z.object({
       savedTokens: z.number().int().min(0).max(1e12),
     })
     .optional(),
+  /**
+   * 1.82.0: Claude Code auto mode for this run: asked for (the runner's and the project's setting), whether the
+   * session ran in it, and why not (the CLI, the model or an admin's setting turned it off; Yoda's AI and people
+   * decided then). Decisions with `decision: 'auto'` are the calls the runner left to it.
+   */
+  autoMode: z.object({ active: z.boolean(), why: z.string().max(300).optional() }).optional(),
 })
 export type ReportToolDecisionsInput = z.infer<typeof ReportToolDecisionsInput>
 
@@ -380,6 +439,9 @@ export type ReportToolDecisionsInput = z.infer<typeof ReportToolDecisionsInput>
 export const approvalBindingText = (i: { runId: string; tool: string; command: string; cwd: string }) => `${i.runId}\0${i.tool}\0${i.cwd}\0${i.command}`
 
 // --- The task page ---------------------------------------------------------------------------------------------------
+
+/** Security review of PR #163, L2: how long a late approval counts (it is used once, then the agent asks again). */
+export const LATE_APPROVAL_HOURS = 24
 
 export const ToolApprovalView = z.object({
   id: uuid,
@@ -406,6 +468,19 @@ export const ToolApprovalView = z.object({
   waitUntil: z.string().nullable(),
   /** May a person approve it for good (not for network, secrets, publishing, containers or root: those stay one by one)? */
   alwaysAllowed: z.boolean(),
+  /**
+   * 1.82.0: may it still be answered? A pending one, or one nobody answered in time while its task is still open (a
+   * late answer: an approval counts when the agent asks for the call again, and resumes a round that stopped for it).
+   */
+  answerable: z.boolean().default(false),
+  /** 1.82.0: the agent stopped the round for it (`await_approval`): answering it resumes or ends the round. */
+  parked: z.boolean().default(false),
+  /** 1.82.0: what the agent said it cannot do without it. */
+  awaitWhy: z.string().nullable().default(null),
+  /** 1.82.0: answered after the agent stopped waiting. */
+  lateAt: z.string().nullable().default(null),
+  /** Security review of PR #163, L2: a late approval the agent's call already used (once). */
+  lateUsed: z.boolean().default(false),
 })
 export type ToolApprovalView = z.infer<typeof ToolApprovalView>
 

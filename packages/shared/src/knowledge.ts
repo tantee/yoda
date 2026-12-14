@@ -250,6 +250,11 @@ export const ContextPack = z.object({
     feedback: z.string().nullable(),
     stepKey: z.string(),
     attempt: z.number().int(),
+    /**
+     * 1.82.0: answers a person gave to the agent's command approvals after the agent stopped waiting ("approved: run it
+     * again" / "refused: …"), for the round that resumes. Absent from older packs.
+     */
+    approvalAnswers: z.array(z.string()).default([]),
   }),
   workItem: z.object({ id: uuid, title: z.string(), description: z.string(), priority: z.string() }),
   /** `context`: what Yoda knows about the project (repos, team, approvals, knowledge model), see core's project-context. */

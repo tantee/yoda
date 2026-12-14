@@ -2,7 +2,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, statSync,
 import { dirname, join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { mcpConfigFile, removeMcpConfigFile, RunnerConfig, withMcpConfigFile } from '../src/config.js'
-import { agentTools, claudeExecutor } from '../src/executors/claude.js'
+import { agentTools, claudeAutoModeSupport, claudeExecutor, resetClaudeAutoModeSupport } from '../src/executors/claude.js'
 import { codexExecutor } from '../src/executors/codex.js'
 import { fakeExecutor } from '../src/executors/fake.js'
 import { childEnv, createExecutor } from '../src/executors/index.js'
@@ -136,6 +136,7 @@ printf '%s\\n' '${JSON.stringify(claudeResult)}'`,
       'mcp__yoda__request_tool_approval',
       'mcp__yoda__tool_approval_status',
       'mcp__yoda__report_tool_decisions',
+      'mcp__yoda__record_agent_push',
       'mcp__yoda__infra_list_sources',
       'mcp__yoda__report_infra_snapshot',
       'mcp__yoda__infra_claim_step',
@@ -363,6 +364,43 @@ printf '%s\\n' '${JSON.stringify(claudeResult)}'`,
     await claudeExecutor(cfg(), { env: ownerEnv }).run({ dir: clone, prompt: 'p', mcpConfigPath: '/x', timeoutMs: 10_000, code: { allow: ['Bash(git commit:*)'], tokenSaver: { name: 'rtk', path: fakeRtk, db: '/x', hook } } })
     expect(settings()).toMatchObject({ disableAllHooks: true })
     expect(readFileSync(join(out, 'claude-rtk'), 'utf8').trim()).toBe(join(bin, 'rtk'))
+  })
+
+  it('1.82.0: auto mode: --permission-mode auto, the supervisor\'s gate as the one hook (every tool), the session\'s mode read back', async () => {
+    const init = JSON.stringify({ type: 'system', subtype: 'init', permissionMode: 'auto' })
+    stub('claude', `printf '%s\\n' "$@" > "$STUB_OUT/claude-args"\nfor a in "$@"; do case "$a" in */settings.json) cat "$a" > "$STUB_OUT/claude-settings";; esac; done\ncat > /dev/null\nprintf '%s\\n' '${init}'\nprintf '%s\\n' '${JSON.stringify(claudeResult)}'`)
+    const supervisor = { tool: 'mcp__yoda_supervisor__approve', server: 'yoda_supervisor' }
+    const gate = `'/usr/bin/node' '/tmp/sup/auto-gate-hook.mjs' '/tmp/sup/s.sock'`
+    const r = await claudeExecutor(cfg(), { env: env() }).run({ dir: clone, prompt: 'p', mcpConfigPath: '/x', timeoutMs: 10_000, code: { allow: [], supervisor, autoMode: { hook: gate } } })
+    const args = readFileSync(join(out, 'claude-args'), 'utf8').trim().split('\n')
+    expect(args[args.indexOf('--permission-mode') + 1]).toBe('auto')
+    expect(args).toContain('--permission-prompt-tool')
+    // Security re-review of PR #163, A1: the gate sees every tool, and Claude Code's own web tools are denied outright.
+    expect(JSON.parse(readFileSync(join(out, 'claude-settings'), 'utf8')).hooks).toEqual({ PreToolUse: [{ matcher: '*', hooks: [{ type: 'command', command: gate, timeout: 10 }] }] })
+    const denied = args.slice(args.indexOf('--disallowedTools') + 1, args.indexOf('--permission-mode'))
+    expect(denied).toEqual(expect.arrayContaining(['WebFetch', 'WebSearch']))
+    expect(r.permissionMode).toBe('auto')
+    // Not without the supervisor (nothing would gate it), nor with the user's own settings (no room for the gate).
+    await claudeExecutor(cfg(), { env: env() }).run({ dir: clone, prompt: 'p', mcpConfigPath: '/x', timeoutMs: 10_000, code: { allow: [], autoMode: { hook: gate } } })
+    const plain = readFileSync(join(out, 'claude-args'), 'utf8').trim().split('\n')
+    expect(plain[plain.indexOf('--permission-mode') + 1]).not.toBe('auto')
+    await claudeExecutor(cfg({ agentSettings: 'user' }), { env: env() }).run({ dir: clone, prompt: 'p', mcpConfigPath: '/x', timeoutMs: 10_000, code: { allow: [], supervisor, autoMode: { hook: gate } } })
+    const user = readFileSync(join(out, 'claude-args'), 'utf8').trim().split('\n')
+    expect(user[user.indexOf('--permission-mode') + 1]).not.toBe('auto')
+  })
+
+  it('1.82.0: auto mode only where the CLI lists it among --permission-mode\'s choices', () => {
+    try {
+      resetClaudeAutoModeSupport()
+      expect(claudeAutoModeSupport(() => '  --permission-mode <mode>   Permission mode\n      (choices: "acceptEdits", "auto",\n      "bypassPermissions", "manual", "dontAsk", "plan")\n')).toEqual({ ok: true, why: '' })
+      resetClaudeAutoModeSupport()
+      expect(claudeAutoModeSupport(() => '  --permission-mode <mode>  (choices: "acceptEdits", "bypassPermissions", "default", "plan")\n  --autocompact <auto|tokens>\n')).toMatchObject({ ok: false })
+      resetClaudeAutoModeSupport()
+      expect(claudeAutoModeSupport(() => '')).toMatchObject({ ok: false, why: expect.stringContaining('did not answer') })
+    } finally {
+      resetClaudeAutoModeSupport()
+      claudeAutoModeSupport(() => '')
+    }
   })
 
   it('1.80.0: agentSettings "user" keeps the old behaviour, and a plain run loads the user\'s settings as before', async () => {

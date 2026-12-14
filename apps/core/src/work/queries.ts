@@ -48,7 +48,7 @@ import { pendingForDecider } from '../proposals/service.js'
 import { defectView } from '../defects/view.js'
 import { sendBackCount } from './send-back.js'
 import { filesState, stepFilesOfTask } from '../runners/step-files.js'
-import { agentRuns, agentTasks, discussions, events, people, projectMembers, projects, proposals, runners, streams, tasks, workflowTemplates, workItems } from '../db/schema.js'
+import { agentRuns, agentTasks, discussions, events, people, projectMembers, projects, proposals, runners, streams, tasks, toolApprovals, workflowTemplates, workItems } from '../db/schema.js'
 import { shaped } from '../response-shape.js'
 
 type Conn = Db | Tx
@@ -176,24 +176,34 @@ async function aiStates(db: Conn, items: { row: TaskRow; def: WorkflowTemplateDe
   return out
 }
 
+type ParkedOn = NonNullable<Task['parkedOn']>
+
 /**
- * Tasks waiting on a runner's question: parked on a discussion that has not been decided (as claims see it).
- * Staff only, like runs.
+ * Tasks waiting on a runner's question: parked on a discussion that has not been decided (as claims see it), or
+ * (1.82.0) on a command approval the agent stopped the round for. Staff only, like runs. What each waits on.
  */
-async function parkedTasks(db: Conn, taskIds: string[]): Promise<Set<string>> {
-  if (!taskIds.length) return new Set()
+async function parkedTasks(db: Conn, taskIds: string[]): Promise<Map<string, ParkedOn>> {
+  const out = new Map<string, ParkedOn>()
+  if (!taskIds.length) return out
   const rows = await db
-    .select({ id: tasks.id })
+    .select({ id: tasks.id, discussionId: discussions.id, question: discussions.question, approvalId: toolApprovals.id, command: toolApprovals.normalized })
     .from(tasks)
     .leftJoin(discussions, eq(discussions.id, tasks.parkedDiscussionId))
+    .leftJoin(toolApprovals, eq(toolApprovals.id, tasks.parkedApprovalId))
     .where(
       and(
         inArray(tasks.id, taskIds),
-        sql`${tasks.parkedDiscussionId} is not null`,
-        or(isNull(discussions.state), sql`${discussions.state} <> 'decided'`),
+        or(
+          and(sql`${tasks.parkedDiscussionId} is not null`, or(isNull(discussions.state), sql`${discussions.state} <> 'decided'`)),
+          sql`${tasks.parkedApprovalId} is not null`,
+        ),
       ),
     )
-  return new Set(rows.map((r) => r.id))
+  for (const r of rows) {
+    if (r.approvalId) out.set(r.id, { kind: 'approval', approvalId: r.approvalId, command: r.command ?? '' })
+    else if (r.discussionId) out.set(r.id, { kind: 'question', discussionId: r.discussionId, question: r.question ?? '' })
+  }
+  return out
 }
 
 /**
@@ -807,7 +817,7 @@ export async function getTask(db: Conn, me: Me, id: string): Promise<TaskWithCon
   const [tpl] = row ? await db.select({ definition: workflowTemplates.definition }).from(workItems).innerJoin(workflowTemplates, eq(workflowTemplates.id, workItems.templateId)).where(eq(workItems.id, row.workItemId)) : []
   const stepFiles = row && tpl ? await taskFilesState(db, row, tpl.definition as WorkflowTemplateDef) : null
   const reasons = mayWaitForRunner(t, runs.get(t.id)) ? await waitReasonsOf(db, me, t.workItemId, [t.id]) : new Map<string, WaitReason[]>()
-  return { ...t, run: runs.get(t.id) ?? null, parked: parked.has(t.id), stepFiles, ...(reasons.has(t.id) ? { waitReasons: reasons.get(t.id) } : {}) }
+  return { ...t, run: runs.get(t.id) ?? null, parked: parked.has(t.id), parkedOn: parked.get(t.id) ?? null, stepFiles, ...(reasons.has(t.id) ? { waitReasons: reasons.get(t.id) } : {}) }
 }
 
 export async function getTodo(db: Conn, me: Me): Promise<Todo> {

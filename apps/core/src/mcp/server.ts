@@ -4,6 +4,7 @@ import { CallToolRequestSchema, ListToolsRequestSchema, type CallToolResult, typ
 import {
   ArtifactTemplateInput,
   AskHumanInput,
+  AwaitApprovalInput,
   AttachArtifactInput,
   ClaimInput,
   ListStaleInput,
@@ -33,6 +34,7 @@ import {
   ReportSnapshotInput,
   KeptSessionsInput,
   CheckPushInput,
+  RecordAgentPushInput,
   RequestToolApprovalInput,
   ToolApprovalStatusInput,
   ReportToolDecisionsInput,
@@ -45,7 +47,7 @@ import { HttpError } from '../auth/plugin.js'
 import { claimTask, heartbeat, listAvailableTasks, myRuns, nowOf, releaseRun, type RunnerCtx } from '../runners/claims.js'
 import { keptSessions } from '../runners/sessions.js'
 import { reportToolDecisions, requestToolApproval, toolApprovalStatus } from '../runners/tool-approvals.js'
-import { checkPush, openMergeRequest } from '../runners/merge-requests.js'
+import { checkPush, openMergeRequest, recordAgentPush } from '../runners/merge-requests.js'
 import { agentHeartbeat, agentProgress, agentProjectContext, agentRelease, agentSearch, agentSubmit, claimAgentTask, getAgentContextPack, isAgentRun, isAgentTask } from '../agent-tasks/runs.js'
 import { agentFetchUrl, agentWebSearch } from '../agent-tasks/web.js'
 import { agentArtifactTemplate, agentAttachArtifact, agentReadAttachment, agentReadMeeting } from '../agent-tasks/artifact-tools.js'
@@ -54,7 +56,7 @@ import { collectorSources, reportSnapshot } from '../infra/collect.js'
 import { infraAssetForRun, infraContextForRun, infraGraphForRun } from '../infra/runs.js'
 import { claimInfraStep, proposeInfraChange, recordInfraVerification, reportInfraStep } from '../infra/changes.js'
 import { attachTaskRunFile, readTaskRunFile } from '../runners/run-files.js'
-import { askHuman, getContextPack, postProgress, projectContextForRunner, searchForRunner, recordConvention, submitResult, writeKnowledge } from '../runners/work.js'
+import { askHuman, awaitApproval, getContextPack, postProgress, projectContextForRunner, searchForRunner, recordConvention, submitResult, writeKnowledge } from '../runners/work.js'
 
 type ToolDef<S extends z.AnyZodObject> = {
   description: string
@@ -231,6 +233,12 @@ function runnerTools(deps: AppDeps, rc: RunnerCtx): Record<string, ToolDef<z.Any
       input: AskHumanInput,
       run: async (i) => ({ discussionId: await askHuman(deps, rc, i) }),
     }),
+    await_approval: tool({
+      description:
+        "Code runs (1.82+): stop the round for a command approval nobody answered in time, when you truly cannot finish without that command. The run ends; a person answers on the task page (approve and go on, refuse and go on, or end the round) and the round resumes in this session. Give runId, and why you cannot go on without it. Your final message must then start with ASKED_HUMAN. Returns { approvalId }.",
+      input: AwaitApprovalInput,
+      run: (i) => awaitApproval(deps, rc, i),
+    }),
     infra_context: tool({
       description:
         "The infrastructure recorded for the run's project (servers, VMs, stacks, services, databases, DNS, certificates, environments), by environment, with drift and out-of-date markers. Read only: it never changes anything. Assets marked not for AI are left out, and assets holding patient data never show where they are. Optionally narrow to one environment (prod, test, preview, dev, shared). Takes the runId. Returns { infraContext }.",
@@ -260,6 +268,12 @@ function runnerTools(deps: AppDeps, rc: RunnerCtx): Record<string, ToolDef<z.Any
         'Runner only (1.47+): right before pushing an imported branch, ask whether the run may still push it (the run is live, the branch is still imported into the item in that repo, and the project still lets the AI write the repo). Refused otherwise; then push nothing. Returns { ok }.',
       input: CheckPushInput,
       run: (i) => checkPush(deps, rc, i),
+    }),
+    record_agent_push: tool({
+      description:
+        "Runner only (1.82+): the agent pushed its own task branch through the runner (fast-forward or --force-with-lease, the runner's credentials). Records code.agent_pushed on the timeline. Returns { ok }.",
+      input: RecordAgentPushInput,
+      run: (i) => recordAgentPush(deps, rc, RecordAgentPushInput.parse(i)),
     }),
     request_tool_approval: tool({
       description:
@@ -354,7 +368,7 @@ function zodReason(err: ZodError): string {
  */
 export function createMcpServer(deps: AppDeps, rc: RunnerCtx, log: FastifyBaseLogger): Server {
   const tools = rc.runner.kind === 'infra' ? infraRunnerTools(deps, rc) : runnerTools(deps, rc)
-  const server = new Server({ name: 'yoda-core', version: '1.81.1' }, { capabilities: { tools: {} } })
+  const server = new Server({ name: 'yoda-core', version: '1.82.0' }, { capabilities: { tools: {} } })
   const listed: Tool[] = Object.entries(tools).map(([name, t]) => ({
     name,
     description: t.description,

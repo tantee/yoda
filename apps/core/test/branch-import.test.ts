@@ -11,7 +11,7 @@ import { createItemFromBranch, hostRepoKey, importBranch, importStartSteps, IMPO
 import { InlineJobQueue } from '../src/jobs/queue.js'
 import { mergeGate } from '../src/releases/gate.js'
 import { claimTask, type RunnerCtx } from '../src/runners/claims.js'
-import { checkPush, openMergeRequest } from '../src/runners/merge-requests.js'
+import { checkPush, openMergeRequest, recordAgentPush } from '../src/runners/merge-requests.js'
 import { meFromPerson } from '../src/runners/records.js'
 import { newRunnerToken } from '../src/runners/tokens.js'
 import { getContextPack } from '../src/runners/work.js'
@@ -472,6 +472,23 @@ describe('a runner continues the imported branch', () => {
     const { run } = await claimTask(deps, rc, impl.id)
     await expect(checkPush(deps, rc, { runId: run.id, repoId, branch: `yoda/${w.slice(0, 8)}-export` })).resolves.toEqual({ ok: true })
     await expect(checkPush(deps, rc, { runId: run.id, repoId, branch: 'feature/export' })).rejects.toMatchObject({ statusCode: 409, body: { reason: 'branch_unlinked' } })
+  })
+
+  it('1.82.0: an agent\'s push of its own branch is recorded on the timeline; another branch is refused', async () => {
+    const w = await item()
+    const impl = await implementOf(w)
+    const rc = await runner('1.82.0')
+    const { run } = await claimTask(deps, rc, impl.id)
+    const branch = `yoda/${w.slice(0, 8)}-export`
+    await expect(recordAgentPush(deps, rc, { runId: run.id, repoId, branch, sha: 'b'.repeat(40), before: null, forced: false })).resolves.toEqual({ ok: true })
+    await expect(recordAgentPush(deps, rc, { runId: run.id, repoId, branch, sha: 'c'.repeat(40), before: 'b'.repeat(40), forced: true })).resolves.toEqual({ ok: true })
+    await expect(recordAgentPush(deps, rc, { runId: run.id, repoId, branch: 'main', sha: 'd'.repeat(40), before: null, forced: false })).rejects.toMatchObject({ statusCode: 409, body: { reason: 'branch_unlinked' } })
+    const d = await db()
+    const evs = await d.select().from(events).where(and(eq(events.type, 'code.agent_pushed'), eq(events.workItemId, w)))
+    expect(evs.map((e) => e.payload)).toEqual([
+      expect.objectContaining({ runId: run.id, branch, sha: 'b'.repeat(40), before: null, forced: false }),
+      expect.objectContaining({ runId: run.id, branch, sha: 'c'.repeat(40), before: 'b'.repeat(40), forced: true }),
+    ])
   })
 
   it('whoever wrote the imported branch cannot be its independent reviewer', async () => {

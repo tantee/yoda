@@ -6,6 +6,10 @@ import type { ToolApprovalAnswer, ToolApprovalList, ToolApprovalView } from '@yo
  * not decide, and who decided it (a standing approval, Yoda's AI, a person, or nobody in time). A PM or lead, an admin
  * or the run's owner answers a pending one while the agent waits: approve once, always for this project, or refuse.
  * A PM or admin takes a standing approval back. Nothing shows for a task without approvals.
+ *
+ * 1.82.0: never a dead end. One nobody answered in time can still be answered (a late answer counts when the agent asks
+ * for the call again). When the agent stopped its round for one (`parked`), it comes first, with what the agent said
+ * and three ways on: approve and go on, refuse and go on another way, or end the round.
  */
 const props = defineProps<{ taskId: string }>()
 const { t, locale } = useI18n()
@@ -26,18 +30,25 @@ async function load() {
   }
 }
 
-const pending = computed(() => list.value?.approvals.filter((a) => a.status === 'pending') ?? [])
-const decided = computed(() => list.value?.approvals.filter((a) => a.status !== 'pending') ?? [])
+const pending = computed(() => list.value?.approvals.filter((a) => a.status === 'pending' || a.parked) ?? [])
+const decided = computed(() => list.value?.approvals.filter((a) => a.status !== 'pending' && !a.parked) ?? [])
+/** 1.82.0: a late answer is opened per row ("Answer now"), so the list stays short. */
+const answering = reactive<Record<string, boolean>>({})
 const shownDecided = computed(() => (showAll.value ? decided.value : decided.value.slice(0, 5)))
 const statusColor = (a: ToolApprovalView) => ({ pending: 'warning', approved: 'success', denied: 'error', expired: undefined })[a.status]
 const riskColor = (r: ToolApprovalView['aiRisk']) => (r === 'low' ? 'success' : r === 'medium' ? 'warning' : 'error')
 const when = (iso: string | null) => (iso ? new Date(iso).toLocaleTimeString(locale.value === 'th' ? 'th-TH' : 'en-GB', { hour: '2-digit', minute: '2-digit' }) : '')
+
+const emit = defineEmits<{ answered: [] }>()
 
 async function decide(a: ToolApprovalView, answer: ToolApprovalAnswer) {
   error.value = ''
   busy.value = a.id
   try {
     await api(`/tool-approvals/${a.id}/decide`, { method: 'POST', body: { answer, ...(notes[a.id]?.trim() ? { note: notes[a.id]!.trim() } : {}) } })
+    answering[a.id] = false
+    // A round that stopped for it goes on (or ends): the page's task state changes too.
+    if (a.parked) emit('answered')
     await load()
   } catch (e) {
     error.value = t(errorKey(e))
@@ -88,8 +99,12 @@ useLiveEvents((e) => {
     </div>
     <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mt-2">{{ error }}</v-alert>
 
-    <div v-for="a in pending" :key="a.id" class="approvals__item approvals__item--pending mt-2" data-testid="tool-approval-pending">
+    <div v-for="a in pending" :key="a.id" class="approvals__item approvals__item--pending mt-2" :data-testid="a.parked ? 'tool-approval-parked' : 'tool-approval-pending'">
+      <p v-if="a.parked" class="mb-1 font-weight-medium" data-testid="tool-approval-parked-title">
+        <v-icon icon="mdi-pause-circle-outline" size="16" color="warning" aria-hidden="true" /> {{ t('toolApprovals.parkedTitle') }}
+      </p>
       <code class="approvals__cmd">{{ a.normalized }}</code>
+      <p v-if="a.parked && a.awaitWhy" class="mb-0">{{ t('toolApprovals.parkedWhy', { why: a.awaitWhy }) }}</p>
       <p v-if="a.purpose" class="mb-0">{{ t('toolApprovals.purpose') }}: {{ a.purpose }}</p>
       <p class="mb-0 text-medium-emphasis">
         {{ t('toolApprovals.why') }}: {{ a.why }}<span v-if="a.repoPath"> · {{ a.repoPath }}</span>
@@ -97,8 +112,18 @@ useLiveEvents((e) => {
       <p v-if="a.aiReason" class="mb-0">
         <v-chip v-if="a.aiRisk" size="x-small" variant="tonal" :color="riskColor(a.aiRisk)" class="mr-1">{{ t(`toolApprovals.risk.${a.aiRisk}`) }}</v-chip>{{ a.aiReason }}
       </p>
-      <p v-if="a.waitUntil" class="mb-0 text-caption text-medium-emphasis">{{ t('toolApprovals.until', { time: when(a.waitUntil) }) }}</p>
-      <template v-if="list.canDecide">
+      <p v-if="a.parked" class="mb-0 text-caption text-medium-emphasis">{{ t('toolApprovals.parkedHelp') }}</p>
+      <p v-else-if="a.waitUntil" class="mb-0 text-caption text-medium-emphasis">{{ t('toolApprovals.until', { time: when(a.waitUntil) }) }}</p>
+      <template v-if="list.canDecide && a.parked">
+        <v-text-field v-model="notes[a.id]" density="compact" hide-details variant="outlined" class="mt-2" :label="t('toolApprovals.note')" maxlength="500" />
+        <div class="d-flex flex-wrap ga-2 mt-2">
+          <v-btn size="small" color="success" variant="flat" :loading="busy === a.id" data-testid="tool-approval-resume" @click="decide(a, 'once')">{{ t('toolApprovals.approveResume') }}</v-btn>
+          <v-btn v-if="a.alwaysAllowed" size="small" color="success" variant="outlined" :disabled="busy === a.id" data-testid="tool-approval-always" @click="decide(a, 'always')">{{ t('toolApprovals.alwaysResume') }}</v-btn>
+          <v-btn size="small" color="warning" variant="outlined" :disabled="busy === a.id" data-testid="tool-approval-deny" @click="decide(a, 'deny')">{{ t('toolApprovals.denyResume') }}</v-btn>
+          <v-btn size="small" color="error" variant="text" :disabled="busy === a.id" data-testid="tool-approval-end" @click="decide(a, 'end')">{{ t('toolApprovals.endRound') }}</v-btn>
+        </div>
+      </template>
+      <template v-else-if="list.canDecide">
         <v-text-field v-model="notes[a.id]" density="compact" hide-details variant="outlined" class="mt-2" :label="t('toolApprovals.note')" maxlength="500" />
         <div class="d-flex flex-wrap ga-2 mt-2">
           <v-btn size="small" color="success" variant="flat" :loading="busy === a.id" data-testid="tool-approval-once" @click="decide(a, 'once')">{{ t('toolApprovals.once') }}</v-btn>
@@ -114,8 +139,18 @@ useLiveEvents((e) => {
         <v-chip size="x-small" variant="tonal" :color="statusColor(a)">{{ t(`toolApprovals.status.${a.status}`) }}</v-chip>
         <code class="approvals__cmd approvals__cmd--inline">{{ a.normalized }}</code>
         <span class="text-medium-emphasis">
-          {{ a.decidedBy ? t(`toolApprovals.by.${a.decidedBy}`, { name: a.deciderName ?? '' }) : '' }}<template v-if="a.scope === 'always'"> · {{ t('toolApprovals.forGood') }}</template><template v-if="a.note"> · {{ a.note }}</template>
+          {{ a.decidedBy ? t(`toolApprovals.by.${a.decidedBy}`, { name: a.deciderName ?? '' }) : '' }}<template v-if="a.scope === 'always'"> · {{ t('toolApprovals.forGood') }}</template><template v-if="a.lateAt"> · {{ t('toolApprovals.lateAnswered') }}<template v-if="a.lateUsed"> · {{ t('toolApprovals.lateUsed') }}</template></template><template v-if="a.note"> · {{ a.note }}</template>
         </span>
+        <v-btn v-if="a.answerable && list.canDecide && !answering[a.id]" size="x-small" variant="text" color="primary" data-testid="tool-approval-answer-late" @click="answering[a.id] = true">{{ t('toolApprovals.answerLate') }}</v-btn>
+        <div v-if="a.answerable && list.canDecide && answering[a.id]" class="approvals__item mt-1" data-testid="tool-approval-late">
+          <p class="mb-0 text-caption text-medium-emphasis">{{ t('toolApprovals.late') }}</p>
+          <v-text-field v-model="notes[a.id]" density="compact" hide-details variant="outlined" class="mt-1" :label="t('toolApprovals.note')" maxlength="500" />
+          <div class="d-flex flex-wrap ga-2 mt-1">
+            <v-btn size="small" color="success" variant="flat" :loading="busy === a.id" data-testid="tool-approval-late-once" @click="decide(a, 'once')">{{ t('toolApprovals.once') }}</v-btn>
+            <v-btn v-if="a.alwaysAllowed" size="small" color="success" variant="outlined" :disabled="busy === a.id" @click="decide(a, 'always')">{{ t('toolApprovals.always') }}</v-btn>
+            <v-btn size="small" color="error" variant="outlined" :disabled="busy === a.id" data-testid="tool-approval-late-deny" @click="decide(a, 'deny')">{{ t('toolApprovals.deny') }}</v-btn>
+          </div>
+        </div>
       </li>
     </ul>
     <v-btn v-if="decided.length > 5" size="x-small" variant="text" class="mt-1" @click="showAll = !showAll">{{ showAll ? t('toolApprovals.fewer') : t('toolApprovals.more', { n: decided.length - 5 }) }}</v-btn>

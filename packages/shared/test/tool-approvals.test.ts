@@ -117,7 +117,10 @@ describe('unwrapCommand', () => {
   it('normalizes a command line for binding and display', () => {
     expect(normalizedCommand('rtk git status --short | rtk proxy head -5', pinned)).toBe('git status --short | head -5')
     expect(normalizedCommand(`rtk find src -name 'Insurance*'`, pinned)).toBe(`find src -name 'Insurance*'`)
-    expect(normalizedCommand(`'${RTK}' git log -1 2>&1`, pinned)).toBe(`git log -1 2>&'&1'`)
+    // 1.82.0: `2>&1` reads back as written (it showed as `2>&'&1'` before); the old form stays for older allowances.
+    expect(normalizedCommand(`'${RTK}' git log -1 2>&1`, pinned)).toBe(`git log -1 2>&1`)
+    expect(normalizedCommand(`'${RTK}' git log -1 2>&1`, pinned, true)).toBe(`git log -1 2>&'&1'`)
+    expect(normalizedCommand(`./mvnw -B test 2>&1 >/dev/null | tail -60`, pinned)).toBe(`./mvnw -B test 2>&1 >/dev/null | tail -60`)
   })
 })
 
@@ -197,5 +200,45 @@ describe('the token saver after the 1.81.0 security review', () => {
   it('L5: a pinned saver\'s path must end in its name (a runner cannot name /bin/sh as its rtk)', () => {
     expect(PinnedSchema.safeParse({ name: 'rtk', path: RTK }).success).toBe(true)
     for (const path of ['/bin/sh', '/usr/bin/env', '/opt/rtk/', '/opt/xrtk', 'rtk']) expect(PinnedSchema.safeParse({ name: 'rtk', path }).success, path).toBe(false)
+  })
+})
+
+describe('live 1.80/1.81: 2>&1 became 2>&\'&1\' (only in what was shown; what runs is the agent\'s own command or an equivalent)', async () => {
+  const { spawnSync } = await import('node:child_process')
+  const { mkdtempSync, writeFileSync, chmodSync, rmSync } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const bashRun = (line: string, cwd: string, path: string) => {
+    const r = spawnSync('/bin/bash', ['-c', line], { cwd, encoding: 'utf8', env: { PATH: path } })
+    return { status: r.status, stdout: r.stdout, stderr: r.stderr.replace(/^.*?(ls|No such)/gm, '$1') }
+  }
+  const LINES = ['ls nope 2>&1 | cat', 'ls nope >&2', 'ls nope &>/dev/null; echo rc=$?', 'ls nope 2>/dev/null; echo done', 'ls . 2>&1 >/dev/null | cat', 'ls nope 2>&1 >&2 | wc -l']
+
+  it('the shown command, and the token saver\'s rewrite, run the same as the agent\'s line in bash', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'yoda-redirects-'))
+    try {
+      const rtk = join(dir, 'rtk')
+      writeFileSync(rtk, '#!/bin/sh\nexec "$@"\n')
+      chmodSync(rtk, 0o755)
+      const path = `/usr/bin:/bin`
+      for (const line of LINES.filter((l) => !l.includes('$?'))) {
+        const shown = normalizedCommand(line, [])
+        expect(shown, line).not.toContain("'&")
+        expect(bashRun(shown, dir, path), line).toEqual(bashRun(line, dir, path))
+        const through = rewriteForTokenSaver(line, { name: 'rtk', path: rtk })!
+        expect(through, line).toBeTruthy()
+        expect(bashRun(through, dir, path), line).toEqual(bashRun(line, dir, path))
+      }
+      // `&>` and an exit status.
+      expect(normalizedCommand('ls nope &>/dev/null', [])).toBe('ls nope &>/dev/null')
+      expect(normalizedCommand('ls nope 2>/dev/null', [])).toBe('ls nope 2>/dev/null')
+      expect(normalizedCommand('ls nope >&2', [])).toBe('ls nope >&2')
+      // A here-string is not read (it goes to supervision): nothing rewrites it, and it is shown as written.
+      expect(readCommand('cat <<< hello').ok).toBe(false)
+      expect(rewriteForTokenSaver('wc -l <<< "a b"', { name: 'rtk', path: rtk })).toBeNull()
+      expect(normalizedCommand('wc -l <<< "a b"', [])).toBe('wc -l <<< "a b"')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })

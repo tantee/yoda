@@ -59,6 +59,17 @@ export type ExecutorInput = {
      * is the one hook in the agent's isolated settings, which puts the calls the policy allows through it.
      */
     tokenSaver?: { name: PinnedTokenSaver['name']; path: string; db: string; hook?: string }
+    /**
+     * 1.82.0: the runner's git broker (git-broker.ts): the git guard sends the agent's fetch, pull and push of its task
+     * branch there, and `git push` is no longer denied outright.
+     */
+    gitBroker?: { socket: string; branch: string; defaultBranch: string }
+    /**
+     * 1.82.0: run in Claude Code auto mode, with the supervisor's gate (`hook`, AUTO_GATE_HOOK_SOURCE) as the
+     * PreToolUse hook on every tool: Yoda's rules first, every escalation to the supervisor; the classifier only
+     * for Yoda's own tools and Claude Code's bookkeeping.
+     */
+    autoMode?: { hook: string }
   }
   /** The agent's steps as they happen (the task page's session view); executors without a stream ignore it. */
   onSession?: SessionListener
@@ -84,6 +95,8 @@ export type ExecutorResult = {
   retryable?: boolean
   /** A resume found no such session (the agent's transcript is gone): the run cannot be continued here. */
   sessionLost?: boolean
+  /** 1.82.0: the permission mode the agent's session ran in, as Claude Code reported it (`auto` when auto mode took). */
+  permissionMode?: string
   /** 1.70.0: tool calls the permission policy refused the agent (a Bash command, or a tool's name). */
   denied?: string[]
 }

@@ -144,3 +144,12 @@ describe('SessionSink', () => {
     expect(s.dropped).toBe(2)
   })
 })
+
+describe('1.82.0: the permission mode a session started in', () => {
+  it('reads it from the init event', () => {
+    const s = claudeStream()
+    expect(s.permissionMode).toBeNull()
+    s.line(JSON.stringify({ type: 'system', subtype: 'init', permissionMode: 'auto', session_id: 'x' }))
+    expect(s.permissionMode).toBe('auto')
+  })
+})

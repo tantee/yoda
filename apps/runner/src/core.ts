@@ -34,10 +34,12 @@ import {
   type RecordConventionInput,
   type KeptSessionsInput,
   type CheckPushInput,
+  type RecordAgentPushInput,
   PackSession,
   ToolApprovalState,
   type RequestToolApprovalInput,
   type ToolApprovalStatusInput,
+  type AwaitApprovalInput,
   type ReportToolDecisionsInput,
 } from '@yoda/shared'
 import { z } from 'zod'
@@ -90,6 +92,8 @@ export const RunCode = z.object({
   imported: z.object({ repoId: z.string(), branch: z.string() }).nullable().optional(),
   /** Core 1.42+: whether an admin allows checks outside a sandbox, and the preview hosts a dev profile's url may use. */
   checks: z.object({ allowUnsandboxed: z.boolean(), previewHosts: z.array(z.string()) }).optional(),
+  /** 1.82.0: the project lets its code tasks' agents run in Claude Code auto mode (absent from an older core: on). */
+  autoMode: z.boolean().optional(),
 })
 export type RunCode = z.infer<typeof RunCode>
 
@@ -151,8 +155,10 @@ const Outputs = {
   open_merge_request: z.object({ mrIid: z.number().int(), url: z.string() }),
   kept_sessions: z.object({ drop: z.array(z.string()) }),
   check_push: z.object({ ok: z.literal(true) }),
+  record_agent_push: z.object({ ok: z.literal(true) }),
   request_tool_approval: ToolApprovalState,
   tool_approval_status: ToolApprovalState,
+  await_approval: z.object({ approvalId: z.string() }),
   report_tool_decisions: z.object({ recorded: z.number().int() }),
   submit_result: z.object({ outcome: z.enum(['accepted', 'needs_person', 'already_done', 'task_unavailable', 'repos_pending']) }),
   ask_human: z.object({ discussionId: z.string() }),
@@ -259,9 +265,12 @@ export class CoreClient {
   keptSessions = (input: KeptSessionsInput) => this.call('kept_sessions', input)
   /** 1.47.0: may the run still push this imported branch (core 1.47+)? Refused (an McpToolError) when not. */
   checkPush = (input: CheckPushInput) => this.call('check_push', input)
+  recordAgentPush = (input: RecordAgentPushInput) => this.call('record_agent_push', input)
   /** 1.80.0: the supervisor asks core to decide an agent's call (core 1.80+; an older core refuses the unknown tool). */
   requestToolApproval = (input: RequestToolApprovalInput) => this.call('request_tool_approval', input)
   toolApprovalStatus = (input: ToolApprovalStatusInput) => this.call('tool_approval_status', input)
+  /** 1.82.0: park the run on an approval nobody answered in time (core 1.82+). */
+  awaitApproval = (input: AwaitApprovalInput) => this.call('await_approval', input)
   reportToolDecisions = (input: ReportToolDecisionsInput) => this.call('report_tool_decisions', input)
   attachArtifact = (input: AttachArtifactInput) => this.call('attach_artifact', input)
   readAttachment = (input: ReadAttachmentInput) => this.call('read_attachment', input)

@@ -407,8 +407,11 @@ destructive `git branch`, `git -C`, git by absolute path and paths outside the r
 redirects to files, shell globs and expansions go to supervision. The agent's commands run in bash, without
 `BASH_ENV` or a shell prefix, and its git is pinned to the run's repository with hardened settings.
 Everything else goes to core (`request_tool_approval`): a standing approval of the project, Yoda's AI for a low-risk
-call, or a person on the task page. The agent waits up to `"approvalWaitMinutes"` (default 30, never past the run's
-time limit). Every answer is bound to the exact command, folder and run, and every decision is on the task's
+call, or a person on the task page. The agent waits up to `"approvalWaitMinutes"` (default 15, never past the run's
+time limit). Since 1.82, version probes, small scripts (loops, variables, `$(…)`), the agent's own background output
+and builds run in the sandbox (`yoda-check run <command>`) need no person. A request nobody answered can still be
+answered later, and an agent that cannot go on without it stops the round for it (`await_approval`); the task page
+then shows the command and the buttons to go on. Every answer is bound to the exact command, folder and run, and every decision is on the task's
 timeline. See [runner supervised approvals](design/runner-supervised-approvals.md).
 
 **The token saver (1.81).** `"tokenSaver": "auto"` (the default) gives a supervised Claude Code run a trusted rtk, if
@@ -418,6 +421,20 @@ world-writable, pinned by its real path. Yoda's own `PreToolUse` hook asks the s
 keeps the run's git guard. `"rtk"` warns in `doctor` when none is found; `"off"` turns it off. The run's savings are
 added to its `code.tool_decisions` timeline entry. Design: part F of
 [runner supervised approvals](design/runner-supervised-approvals.md).
+
+**Claude Code auto mode (1.82).** `"autoMode": "auto"` (the default) runs a supervised code run's agent with
+`--permission-mode auto` when the runner's `claude` lists it, the agent uses the runner's own settings
+(`agentSettings: "isolated"`) and the project allows it (**auto mode ของ Claude Code** on the project's settings, on by
+default). Yoda's rules come first: a `PreToolUse` gate hook on every tool asks the supervisor. The supervisor allows or
+refuses as its policy does, and sends every escalation to Yoda's AI and then a person, as without auto mode. Only Yoda's
+own tools and Claude Code's bookkeeping tools are left to Claude Code's classifier. `WebFetch` and `WebSearch` are denied
+in every code run. When the CLI, the model, the plan or an admin's `disableAutoMode` keeps auto mode off,
+the run goes on as before, and the timeline says so. `"off"` never uses it. Design: part H of
+[runner supervised approvals](design/runner-supervised-approvals.md).
+
+**The agent's git (1.82).** A supervised code run's agent fetches, pulls (the default branch too) and pushes its own
+task branch, a fast-forward or `--force-with-lease`. The run's git guard hands these to the runner, which uses its
+own credentials; the agent never holds a token. Each push is on the timeline.
 
 **What the agent may do (Claude Code).** Runs are headless with `--permission-mode` from the config
 (default `acceptEdits`; avoid `bypassPermissions` outside a sandbox) and tool lists from

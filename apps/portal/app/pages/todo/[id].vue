@@ -461,8 +461,18 @@ useLiveEvents((e) => {
             <AiWorkLog :task-id="task.id" :can-stop="canManage" class="mb-4" @ended="load" />
           </PanelBoundary>
 
+          <!-- 1.82.0: a round stopped for a person never shows only "waiting": the question, and the way to answer it. -->
+          <v-alert v-if="staff && task.parkedOn?.kind === 'question'" type="warning" variant="tonal" class="mb-4" data-testid="parked-question">
+            <p class="mb-1 font-weight-medium">{{ t('task.parked.questionTitle') }}</p>
+            <p class="mb-2" style="white-space: pre-wrap">{{ task.parkedOn.question }}</p>
+            <v-btn size="small" color="primary" variant="flat" :to="`/discussions/${task.parkedOn.discussionId}`" data-testid="parked-question-answer">{{ t('task.parked.answer') }}</v-btn>
+          </v-alert>
+          <v-alert v-else-if="staff && task.parkedOn?.kind === 'approval'" type="warning" variant="tonal" class="mb-4" data-testid="parked-approval">
+            {{ t('task.parked.approval', { command: task.parkedOn.command }) }}
+          </v-alert>
+
           <PanelBoundary v-if="staff && task.executor === 'ai'" :title="t('task.panelError.status')">
-            <RunnerToolApprovals :task-id="task.id" class="mb-4" />
+            <RunnerToolApprovals :task-id="task.id" class="mb-4" @answered="load" />
           </PanelBoundary>
 
           <PanelBoundary v-if="staff && task.stepFiles" :title="t('task.panelError.files')">

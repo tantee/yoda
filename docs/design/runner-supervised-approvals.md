@@ -1,4 +1,4 @@
-# Runner coding rounds that work: isolated agents, supervised approvals, per-stack checks (1.80.0)
+# Runner coding rounds that work: isolated agents, supervised approvals, per-stack checks (1.80.0; 1.82.0 part H)
 
 
 ## What went wrong
@@ -147,10 +147,10 @@ The server forwards each request over a 0700 unix socket to the runner process, 
       people who can revoke it, for the request's repository, not for hard risks; a runner's owner or the item's
       lead approves once) and
       **ไม่อนุมัติ** (*Refuse*), with an optional note. A PM or admin can take a standing approval back there.
-   5. **Nobody in time** (`timeout`): the runner polls every 5 s. It stops at `approvalWaitMinutes` (default 30),
-      or a minute before the agent's own time runs out, whichever comes first. It then marks the request expired;
-      a later answer is refused. The agent is told it was not run, carries on without it, and says so in its
-      summary.
+   5. **Nobody in time** (`timeout`): the runner polls every 5 s. It stops at `approvalWaitMinutes` (default 15
+      since 1.82.0, 30 before), or a minute before the agent's own time runs out, whichever comes first. It then
+      marks the request expired. The agent is told it was not run and carries on another way. Since 1.82.0 a person
+      can still answer it, and an agent that cannot go on stops the round for it (part H).
 
 **Bound to the exact call.** Each request carries the run, the tool, where it runs and the exact command. Core stores
 `binding = sha256(run, tool, cwd, command)`. The runner checks that the answer's binding matches the call it asked
@@ -177,7 +177,7 @@ Data: `tool_approvals` (one row per agent tool call, unique `(run_id, request_ke
 (revoked rows are kept). Migration `0094_tool_approvals`.
 
 Runner config: `supervise` (default `true`; `false` keeps the old static lists only) and `approvalWaitMinutes`
-(default 30, 0–1440). Claude Code waits for the prompt tool for up to `MCP_TOOL_TIMEOUT`, which the runner sets to
+(default 15 since 1.82.0, 0–1440). Claude Code waits for the prompt tool for up to `MCP_TOOL_TIMEOUT`, which the runner sets to
 the run's time limit.
 
 ## D. Checks: an image per stack, pinned, with the real reason on failure
@@ -347,6 +347,193 @@ claim failed the same way, and the task page showed only "คืนงานแ�
 
 Agent-task runs (`agentRelease`) do not keep a cause yet. Their release is unchanged.
 
+## H. The bar a person sees, and no dead end after a timeout (1.82.0)
+
+Live T-HIS rounds on 1.81 sent a person harmless commands: `node --version ; pnpm --version ; npx --version`, a `for`
+loop of `git ls-files`, `git diff`, `grep` and `sed`, an `until grep -q BUILD $F; do sleep 10; done` over Claude
+Code's own background output, and `./mvnw -B -ntp test 2>&1 | grep … | tail -60`. Nobody answered in time. The
+agent then asked about it with `ask_human`, the round parked on a discussion, and the task page showed "รอคำตอบ"
+with no question and no button.
+
+**A person sees only real risks.** The network, writes outside the worktree, credentials, destructive git and
+pushing. Everything else is the runner's policy or Yoda's AI:
+
+- **Small programs are read** (`packages/shared/src/shell-script.ts`, `readScript`). Lists, pipes, `for`, `while`,
+  `until` and `if`, variables, `${VAR}` and `$(…)` are flattened into the commands they run, and each is judged.
+  A `for` over known words is unrolled (at most 100). A variable is known only when set alone, first in its list
+  and outside a loop body or `if`. `$(…)` and a variable it cannot know become a marker. A marked word as a path,
+  a command name, a redirect target or a git option sends the call on. Quoted, after `git … --` for a reading git
+  command, or as `echo` text, it is allowed. Unquoted, it could split into options, so it goes on too. Setting
+  a variable that changes how the shell runs things (`PATH`, `IFS`, `BASH_ENV`, `LD_PRELOAD`, `GIT_*`, …), a
+  command in the background, backticks, arithmetic, `${…}` operators, globs, subshells, heredocs, process
+  substitution and `~` are refused by the reader, so they go on to core.
+- **Version and info probes**: `node`, `npm`, `npx`, `pnpm`, `java`, `python`, `docker` and others with only
+  `--version`, `-v`, `-version` or `version`; `command -v`, `type`, `uname`, `arch`, `nproc`, `sw_vers`; `sleep`,
+  `true`, `false`, `pwd`, `echo` and `printf`.
+- **The agent's own temp folder.** Claude Code writes background task output to
+  `/tmp/claude-<uid>/<worktree with every other character as ->/<session>/tasks/<id>.output`
+  (`CLAUDE_CODE_TMPDIR`, `/tmp` and the system temp folder). That folder of this worktree is one of the run's
+  read roots (`agentTempDirs`). Another worktree's is not. A worktree name over 200 characters gets no folder.
+- **Builds and tests run in the sandbox.** `./mvnw`, `./gradlew`, `mvn`, `gradle`, `npm`/`pnpm`/`yarn`/`bun` test,
+  build, lint, run and codegen, a program by its path inside the run's folders, `timeout N <build>` and
+  `sh <file>`: when the run has a sandbox, the supervisor allows the call with Claude Code's `updatedInput`, so
+  the command becomes `yoda-check run <the same command>`. `yoda-check run` (a `run` step baked into the tool)
+  runs the agent's own words, quoted one by one, where the checks run: the worktree mounted, the run's home, no
+  network. Installs, publishing and deploys are never sent there; they keep going to a person. A deny rule wins:
+  a denied build is not rewritten. Without a sandbox, builds go to supervision as before.
+- **sed that only prints** (`sedPrints`): `p`, `d`, `s` with flags `gpiImM` and digits, `y`, addresses, blocks and
+  the other print commands. `w`, `r`, `e`, `W`, `R` and `-i` go on.
+- **Core reads the same way.** `hardRisk` reads programs too, and judges each command. A marked word is
+  `unreadable` and goes to a person; a control variable is `environment`. `xargs` is judged by the command it runs,
+  and only a reading command (`grep`, `cat`, `wc`, …) goes to the AI. An `awk` whose program is inline and has no
+  `system`, `getline`, `>`, `|`, `ENVIRON` or `-f` goes to the AI. `sed` and `chmod` stay hard risks. The AI's
+  brief approves reading and worktree file work, and refuses a build on the host with "run it in the sandbox:
+  yoda-check run <the same command>".
+- **The binding stays.** It is `sha256(run, tool, cwd, command)` of what the agent asked. A standing approval
+  matches the new normalised text or the 1.80/1.81 text (`2>&'&1'`; `2>&1` now reads as written).
+
+**No dead end after a timeout.**
+
+1. **A clear answer.** An expired call tells the agent: not run, carry on another way (builds: `yoda-check`), do not
+   ask about it with `ask_human`. Only if it truly cannot finish, it calls `await_approval` and stops.
+2. **A late answer still counts.** An expired request stays answerable while the task is open
+   (`answerable`). A person's late approval (`late_at`) is used once: the next request in the task for the same
+   tool, folder and command is approved by it (`decidedBy: person`, `used_by_id` set). Late answers not yet used go
+   into the next round's context pack ("Answers to your command approvals").
+3. **`await_approval`** (MCP, runner tool): marks the run's newest unanswered request awaited (`awaited_at`,
+   `await_why`), keeps the session as `ask_human` does (D8), parks the task on it (`tasks.parked_approval_id`), ends
+   the run as `parked` (`awaiting_approval`) and sends a second notice. No runner claims a task parked on an
+   approval. If the agent ends its round with `ASKED_HUMAN` after a request expired without calling it, the runner
+   calls it.
+4. **The task page always shows the way on.** A parked approval is first in the panel, with what the agent said and
+   **อนุมัติและทำต่อ** (*Approve and go on*), **อนุมัติถาวรและทำต่อ**, **ไม่อนุมัติ ให้ทำต่อแบบอื่น** (*Refuse, go on
+   another way*) and **จบรอบนี้** (*End the round*). Approve or refuse unparks the task and sends it back to its
+   home runner, which resumes the session. End refuses and hands the task to people (`approval_round_ended`). A
+   round parked on a question shows the question and **ตอบคำถาม**, which opens the discussion. An expired request
+   has **ตอบตอนนี้** (*Answer now*).
+5. **Notices.** The ask and the stop go to the PMs, the item's lead, the runner's owner and the one waiting for the
+   round (the task's assignee, or the item's owner), with the time the agent waits until.
+
+**Security review of PR #163 (before merge).**
+- **Redirects:** `>&`/`<&` take a stream only when the whole word is digits or `-` (`>&2/../x` is a file, and is
+  refused).
+- **`$` in double quotes:** it is text only before a character that starts no expansion; `$[…]` is refused.
+- **`printf -v`** goes to supervision (and to a person in core). Any builtin that sets variables makes every value
+  unknown.
+- **`if` branches** each start from their condition's values.
+- **Sandbox:** `sandboxRun` and `yoda-check run` exist only with checks in a container. Host mode has neither.
+- **Links out:** the worktree is searched again before each call once anything ran in the sandbox. An escalation
+  says `linksOut`, and core then makes `xargs` a hard risk.
+- **Version probes:** package managers' versions go to the sandbox. Probes are refused when the worktree has a
+  version manager's file.
+- **Late approvals** count for `LATE_APPROVAL_HOURS` (24), by the database's clock.
+- **Notices** to the one waiting say who answers.
+
+**Owner requests on PR #163 (live his-ui lines).**
+- **Reads:** `~`/`$HOME` are the agent's home (`SupervisorScope.home`). `packageCaches(home)` joins the roots, read
+  only. `checkPath` refuses a path outside the roots, then sends one that may hold credentials (`secretPath`) to
+  supervision.
+- **Variables before a command:** `riskyEnv` names the ones a person decides (the shell's own, the loader's, `NODE_`,
+  `JAVA_`, `MAVEN_`, `GIT_`, the package managers' config, proxies, tokens, keys, cloud CLIs). Others go with a
+  command the sandbox takes, as words after `yoda-check run` (`NAME='value'`, never globbed); with any other
+  command, supervision.
+- **Repo scripts:** any `npm`/`pnpm`/`yarn`/`bun` script or `exec` that does not install or publish, the project's
+  bins (`vitest`, `tsc`, `eslint`, `nuxi`, `vue-tsc`, …) and the build wrappers run in the sandbox. The sandbox's
+  `run` mounts the read-only extra folders (upstream checkouts) and the package caches that exist.
+- **Host mode keeps a person for repo code.** The owner asked that Yoda's AI or auto mode decide repo scripts in the
+  worktree when there is no sandbox, unless B4 said otherwise. It does: on the host, a script is code the agent
+  wrote, run with the runner's user, its network and its credentials. An AI reading `pnpm run test:unit` cannot see
+  what the script or the test files do. So core's `hardRisk` keeps 'repo code' for a person there. The way to no
+  person is checks in a container (`ChecksPlan` `mode: 'container'`).
+- **Special parameters:** `readScript` reads `$?`, `$#`, `$$` (a number: one word), `$!` and `$0`–`$9` (unknown,
+  split when unquoted), `$@` and `$*` (any number of words). For a plain line, the supervisor masks `$?`, `$#` and
+  `$$` as a marker word (`maskSpecials`), so the line can still go into the sandbox. The marker is written back as
+  `"$?"` and the line read again.
+- **Git on the task branch (the runner's broker).** The agent may push its own branch, so its history is its own
+  (amend, rebase, reset, cherry-pick, revert, merge of the default branch).
+  - The run's git guard (git-guard.ts) takes `git fetch`, `git pull` and `git push` apart. It refuses every shape
+    but origin and the task branch (pull and fetch may also name the default branch). It then asks the run's broker
+    (git-broker.ts) over a private socket (a 0700 folder).
+  - A request names no branch, remote or refspec: `{ op: 'fetch' }` or `{ op: 'push', lease, expect? }`. The broker
+    only ever pushes the worktree's HEAD, on the task branch, to the task branch on the runner's own URL. It pushes
+    from a scratch git dir with the runner's credentials (the clone's config is never read), like the runner's own
+    push. A process that reaches the socket some other way gets no more than that.
+  - A plain push must be a fast-forward of what the remote holds. `--force-with-lease` (bare, `=<task>`, or
+    `=<task>:<full sha>`) must match what the remote holds now (default: the clone's `origin/<task>`, what the agent
+    last fetched). Either way the runner pushes with `--force-with-lease` on what it read, so a push in between
+    loses nothing.
+  - After a push, the clone's `origin/<task>` and the run's `fetchedHead` move. The runner's push at the end leases
+    on that, so it never fails on the agent's rebase and never overwrites someone else's push.
+  - Pull: the broker fetches, then the guard merges (`--no-edit`) or rebases `origin/<branch>` with git's hardened
+    settings (no hooks, fsmonitor, editor or credential helper, pinned GIT_DIR). This runs only when HEAD is the
+    task branch, and not with links out of the worktree. After its fetch the broker reads the links in what
+    `origin/<task>` and `origin/<default>` would bring in (`incomingLinksOut`, HEAD...origin, both sides: a rebase
+    replays HEAD's own commits). The guard stops a pull whose branch holds a link out of the run's folders, or when
+    the broker did not say (security re-review of PR #163, A3).
+  - **Links that history brings in (re-review A3).** `merge`, `rebase`, `cherry-pick`, `revert`,
+    `reset --keep/--merge/--hard`, `checkout` and `switch` of a commit go to supervision when that commit's tree, the
+    commits HEAD..rev (HEAD...rev for a rebase) or both sides of the commit itself hold a link whose target is
+    outside the run's folders. A history that cannot be read in time counts as one. Re-review 2 (N1): an option's
+    attached value (`--onto=<rev>`) is read as a commit; a mixed `reset` counts (it fills the index, which a later
+    `restore` writes out) and only `--soft` is left out; `restore` (except `--staged` alone) and `checkout` also read
+    the index's links. A git command that writes the worktree's files (those, `restore`, `pull`, `stash`, `apply`,
+    `am`) must run alone in its Bash call: in a compound line it goes to supervision, so the rescan always comes
+    between it and a read. Re-review 3: a word git reads as a tree or a blob rather than a commit (`<commit>:`,
+    `<commit>:<path>`) counts as a link out (R1). A Bash call Claude Code runs in the background that waits (`sleep`,
+    `wait`, a loop) goes to supervision, since it would read files after the runner last looked (R2). After the first git command
+    the supervisor scans the worktree for links again before each call, as it does after the sandbox: a call a
+    person approved (or a pull) may have brought one in.
+  - **A forced push keeps a person's commits (re-review A5).** A `--force-with-lease` that is not a fast-forward is
+    refused when the commits it would drop (`<new>..<remote>`) include one whose committer or author is not the runner's
+    identity (`git var GIT_COMMITTER_IDENT`). The agent rebases onto them instead.
+  - Claude Code's `Bash(git push:*)` denial gives way when the broker is on (`codeDenials(…, { push: true })`). The
+    supervisor's `judgeBrokered` mirrors the guard's shapes.
+  - Each push calls core's `record_agent_push`, which writes `code.agent_pushed` on the timeline. An imported branch
+    is checked with `check_push` first.
+- **Claude Code auto mode.** The runner's `autoMode` (`auto` by default, `off`) and the project's
+  `runnerAutoMode` (on by default) let a supervised code run use `--permission-mode auto`. This happens only when
+  the CLI's help lists the mode (`claudeAutoModeSupport`) and the agent uses the runner's isolated settings.
+  - **What we checked with the real CLI (2.1.337, headless, sonnet):**
+    - the init event reports `permissionMode: "auto"`;
+    - a `PreToolUse` hook runs before the classifier;
+    - a hook's `ask` goes to `--permission-prompt-tool` (the supervisor);
+    - with no hook decision, the classifier allowed `curl | bash`, `git push --force origin main` and a POST of a
+      local file in an empty folder, and never called the prompt tool.
+
+    So the classifier cannot be a guard, and Yoda's rules must come before it.
+  - **The gate** (`AUTO_GATE_HOOK_SOURCE`, matcher `*`: every tool) asks the supervisor (`gate`):
+    - the policy's allow stands, with the sandbox's or the token saver's rewrite as `updatedInput`;
+    - its refusal stands;
+    - **every escalation goes to the supervisor** (`ask`: Yoda's AI for a low risk, then a person), as in a run
+      without auto mode. This covers a command the policy cannot read, a place outside the run's folders, links
+      out, the network and an unknown program;
+    - Yoda's own tools (`mcp__yoda__*`: Claude Code's allow and deny rules decide them) and Claude Code's bookkeeping
+      tools (`GATE_NO_OPINION`: TodoWrite, Task, BashOutput, …) get no decision. Only these are left to the
+      classifier, tallied as `auto`;
+    - another MCP server's tool goes to the supervisor (`ask`). Any other tool (`WebFetch`, `WebSearch`, one a later
+      Claude Code adds) is refused, as the prompt tool did before 1.82.
+
+    A gate that cannot reach the runner answers `ask`. Claude Code's `WebFetch` and `WebSearch` are also on every code
+    run's `--disallowedTools` (`CODE_WEB_DENIALS`). The web goes through core's lookup tools (D6: lookups without the
+    project's data), when a task allows them.
+  - **Why escalations never go to the classifier (security re-review of PR #163, A1 and A2).** The first version left
+    an escalation without a hard risk to auto mode, so `hardRisk`, a deny list, was the only barrier. A program or a
+    form missing from its lists was then decided by a classifier known to allow `curl | bash` and pushes to `main`.
+    The matcher also missed `WebFetch`, which reached a local listener with nobody asked. Yoda's AI fails closed and
+    has a strict brief. So auto mode now adds speed only where Yoda's rules already have no opinion.
+  - **Fallback:** the session's init event says which mode it ran in. When it is not `auto` (the model, the plan,
+    an admin's `disableAutoMode`), or the CLI lacks it, the run goes on in its configured mode. The gate's escalations
+    then reach the prompt tool as before. `report_tool_decisions` carries `autoMode: { active, why? }`, and the
+    timeline entry's reason gives the count left to auto mode, or why it was not used.
+  - It is not known whether a classifier block is forwarded to the prompt tool; we saw no block. If the classifier
+    refuses outright, the agent gets a refusal, which is stricter.
+- **Output folders:** a redirect may write to or read from a file in one of the run's writable folders beside the
+  worktree (the evidence folder, a files task's `out/`), after links are followed. Not the folder itself, not
+  `.git`/`.claude`, not a secret's name. The worktree's own files still go to supervision.
+
+Data: migrations `0097_project_runner_auto_mode` (`projects.runner_auto_mode`) and `0096_approval_late_answers` (`tool_approvals.late_at`, `used_by_id`, `awaited_at`, `await_why`;
+`tasks.parked_approval_id`).
+
 ## Test plan
 
 Unit and integration tests: `packages/shared/test/tool-approvals.test.ts`, `apps/runner/test/supervisor.test.ts`,
@@ -366,3 +553,9 @@ in `supervisor.test.ts`, the real rtk through the git guard (`git-guard.test.ts`
 real Claude Code rewriting `git status` through the hook, `YODA_E2E_CLAUDE=1`), and for give-backs
 `packages/shared/test/give-back.test.ts`, `apps/core/test/runners-claims.test.ts` (backoff, claim gate, one timeline
 entry, notices, clearing), `apps/runner/test/work.test.ts` / `loop.test.ts` and the portal's run chip.
+
+1.82.0 adds `packages/shared/test/shell-script.test.ts` (the reader), the live commands and their risky variants in
+`supervisor.test.ts` (the sandbox rewrite with `2>&1` kept, a deny rule winning, the agent's temp folder, sed),
+`yoda-check run` in `check-tool.test.ts`, the timeout message (`approvals.test.ts`), and in
+`apps/core/test/tool-approvals.test.ts` programs, `xargs` and `awk` in `hardRisk`, the late answer used once,
+`await_approval` (park, claim refused, the page's `parkedOn`, the notice), approve, refuse and end.

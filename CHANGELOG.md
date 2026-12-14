@@ -4,6 +4,109 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.82.0 — 2026-12-14
+
+**Runner approvals: a person sees only real risks, and a round never dead-ends after a timeout.** Two migrations
+(`0096_approval_late_answers`: `late_at`, `used_by_id`, `awaited_at` and `await_why` on `tool_approvals`,
+`parked_approval_id` on `tasks`; `0097_project_runner_auto_mode`: `runner_auto_mode` on `projects`). Upgrade core, the portal and runners. A 1.80 or 1.81 runner keeps working: its
+requests are judged as before, a standing approval made from its text still matches, and a person can still answer
+its expired requests. Design: [runner supervised approvals](docs/design/runner-supervised-approvals.md), part H.
+
+- **Harmless commands no longer go to a person.** Live T-HIS rounds asked a person about version probes, a loop of
+  `git ls-files`/`git diff`/`grep`/`sed`, a wait on Claude Code's own background output and `./mvnw … test`. The
+  runner's policy now decides these:
+  - **Small programs are read** (`readScript` in `packages/shared`): lists, pipes, `for`/`while`/`until`/`if`,
+    variables, `${VAR}` and `$(…)`, each inner command judged. A value nobody can know (`$(…)`, a variable from
+    outside) is allowed only where it cannot become a path, an option or a command. Setting `PATH`, `IFS`,
+    `BASH_ENV`, `LD_PRELOAD`, `GIT_*` and the like, the background (`&`), backticks, globs, subshells and heredocs
+    still go on.
+  - **Version and info probes** (`node --version`, `java -version`, `command -v`, `uname`, …), `sleep`, `echo` and
+    `printf`.
+  - **The agent's own background output**: the folder Claude Code writes it to for this worktree
+    (`/tmp/claude-<uid>/<worktree>/…/tasks/*.output`) is readable; another worktree's is not.
+  - **Builds and tests run in the sandbox.** `./mvnw`, `./gradlew`, `mvn`, `gradle` and npm/pnpm/yarn/bun test,
+    build, lint, run and codegen are allowed with the command rewritten to `yoda-check run <the same command>`:
+    the worktree, the run's home, no network. `yoda-check run` is new. Installs, publishing and deploys are not
+    sent there, and a Bash deny rule still wins.
+  - **sed that only prints** (no `w`, `r`, `e`, `-i`).
+  - **Core reads the same way.** `hardRisk` reads programs and `xargs`. An `xargs` that runs a reading command and
+    an `awk` that only prints go to Yoda's AI; `sed`, `chmod` and anything with an unknown word go to a person.
+    The AI's brief approves reading and worktree file work and refuses host builds with "yoda-check run <command>".
+  - `2>&1` now reads as written on the task page (it showed as `2>&'&1'`). Standing approvals made with the old
+    text still match.
+  - **Reads beside the worktree.** `~` and `$HOME` read as the agent's home. Read-only commands (`sed -n`, `cat`,
+    `head`, `tail`, `grep`, `ls`, `find` without `-exec`/`-delete`, `wc`) pass on the worktree, the upstream
+    checkouts and the package caches (`~/.m2/repository`, the pnpm, npm, yarn and Gradle caches). Credential files
+    anywhere (`settings.xml`, `.npmrc`, `gradle.properties`, `.git-credentials`, `~/.ssh`, `.env`, cloud CLI
+    configs, the runner's own) and the rest of the home stay with supervision.
+  - **The project's scripts and bins run in the sandbox** (checks in a container): `pnpm run test:unit`, `npm test`,
+    `pnpm build`, `pnpm exec vitest`, `npx nuxi typecheck`, `vue-tsc`, `./mvnw`. Plain variables in front go with
+    them (`GLOB=… pnpm run codegen`); a variable that changes what runs, where it looks, the network or
+    credentials (`PATH`, `NODE_OPTIONS`, `GIT_*`, `npm_config_*`, proxies, tokens, …) goes to supervision. The
+    sandbox mounts the upstream checkouts and package caches read only.
+  - **The agent works freely on its own task branch.** `git fetch`, `git pull` (the default branch into the task
+    branch too, merge or `--rebase`), `merge`, `rebase`, `reset`, `cherry-pick`, `revert`, `commit --amend`, and
+    `git push` of the task branch, a fast-forward or `--force-with-lease`. The run's git guard sends fetch, pull and
+    push to the runner, which does the network part with its own credentials. The agent never holds a token.
+    Pushing to the default branch or any other branch, `--force`, a `+` refspec, deleting branches, tags, `--all`,
+    `--mirror`, other remotes and git's config stay refused. Each push is on the timeline ("AI push branch ของงานนี้",
+    `code.agent_pushed`). The runner's own push at the end uses a lease on the commit it last saw, so a rebase the
+    agent did not push still goes.
+  - **Claude Code auto mode.** Runner config `autoMode` (`"auto"`, the default, or `"off"`) and the project setting
+    **auto mode ของ Claude Code** (`runnerAutoMode`, on by default; migration `0097_project_runner_auto_mode`). A
+    supervised code run uses `--permission-mode auto` when the runner's `claude` supports it. Yoda's rules come
+    first: a `PreToolUse` gate on every tool allows or refuses as the runner's policy does, and every call it would
+    escalate goes to Yoda's supervisor (its AI for a low risk, then a person), never to Claude Code's classifier.
+    The classifier decides only what the gate has no opinion on: Yoda's own tools and Claude Code's bookkeeping
+    (todo lists, subagents). Claude Code's `WebFetch` and `WebSearch` are denied in every code run, and another MCP
+    server's tool goes to the supervisor. The timeline entry of the run's decisions says how many calls auto mode
+    decided, or why it was not used (the CLI, the model or an admin's setting).
+  - **Git that brings in a link out of the run's folders goes to a person.** Before a merge, rebase, cherry-pick,
+    revert, `reset --keep/--merge/--hard`, checkout or switch, the runner reads the links in the commits it brings
+    in (an option's value such as `--onto=<rev>` too). A mixed reset is checked too, and a `git restore` or
+    `git checkout -- <path>` reads the index first. A `git pull` whose origin commit holds such a link stops before
+    the merge. A git command that writes the worktree's files runs alone in its call, and after the first git
+    command the worktree is scanned for links again before each call. A tree named instead of a commit
+    (`<commit>:`) and a background call that waits before it reads go to supervision.
+  - **A forced push keeps a person's commits.** `--force-with-lease` on the task branch is refused when it would
+    drop a commit whose committer or author is not the runner's identity: the agent rebases onto it instead.
+  - **`$?`, `$#`, `$$`** (and `$!`, `$0`–`$9`, `$@`, `$*` as unknown values) are read, not refused. A redirect may
+    write to and read from the run's own evidence or output folder (`> ../evidence/typecheck-output.txt`), links
+    followed.
+- **No dead end after a timeout.**
+  - The agent is told plainly that the call was not run, to carry on another way, and not to ask about it with
+    `ask_human`.
+  - **Late answers.** A request nobody answered in time can still be answered while the task is open (**ตอบตอนนี้**).
+    An approval is used once, when the agent asks for the same call again. Unused late answers go into the next
+    round's context.
+  - **`await_approval`** (runner MCP tool): an agent that truly cannot go on stops the round for the request. The
+    task parks on it, the session is kept, and no runner claims it. The task page shows the command, what the agent
+    said and **อนุมัติและทำต่อ**, **อนุมัติถาวรและทำต่อ**, **ไม่อนุมัติ ให้ทำต่อแบบอื่น** and **จบรอบนี้**. Approve or
+    refuse resumes the session on its home runner; end hands the task to people. A runner whose agent stops with
+    ASKED_HUMAN after a timeout calls it itself.
+  - **A round parked on a question shows it** on the task page with **ตอบคำถาม**, so "รอคำตอบ" is never shown
+    alone.
+- **Notices.** The ask and the stop also go to the one waiting for the round (the task's assignee or the item's
+  owner), with the time the agent waits until. `approvalWaitMinutes` now defaults to 15 (was 30).
+- **Security review before merge.** Fixed before release:
+  - `>&word` / `<&word` count as a stream only when the whole word is digits or `-`. A word like `>&2/../x` is a
+    file write, and both readers refuse it (this was in the reader since 1.80).
+  - `$[…]` and any other `$` form the readers do not know are refused inside double quotes. An arithmetic subscript
+    could run `$(…)`.
+  - `printf -v` (it sets `PATH`, `HOME` or a variable that was already judged) goes to a person. After any builtin
+    that sets variables, no value is known.
+  - Each `if` branch starts from what its own condition saw.
+  - A runner whose checks run on this machine has no `yoda-check run`, and nothing is put into a sandbox there; only
+    a container is a sandbox.
+  - After a command in the sandbox, the worktree is searched for links out again. Core is told about them, and
+    `xargs` then goes to a person.
+  - `npm`, `npx`, `pnpm` and `yarn` versions run in the sandbox: a package manager can download the version that a
+    worktree file names. With a version manager's file in the worktree (`.tool-versions`, mise, `.nvmrc`, Volta, …),
+    no version probe runs on this machine.
+  - A late approval counts for 24 hours, and the page shows when it was used.
+  - `awk -e` goes to a person.
+  - Every `yoda-check` call is in the runner's log.
+  - The one waiting for the round is told when someone else answers.
 ## 1.81.1 — 2026-12-14
 
 **A topic's summary keeps its padding.** Upgrade the portal; nothing else changes.

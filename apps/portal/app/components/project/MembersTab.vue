@@ -393,6 +393,23 @@ async function remove() {
             <p v-else class="mb-0 text-body-2">{{ t('projects.agentExec.switch') }}: {{ project.agentExec ? t('projects.web.on') : t('projects.web.off') }}</p>
             <span class="d-block text-caption text-medium-emphasis">{{ t('projects.agentExec.help') }}</span>
           </div>
+          <div class="text-body-2 font-weight-medium">{{ t('projects.runnerAutoMode.label') }}</div>
+          <div data-testid="runner-auto-mode-setting">
+            <v-switch
+              v-if="canManage"
+              :model-value="project.runnerAutoMode"
+              :disabled="project.noAi"
+              :label="t('projects.runnerAutoMode.switch')"
+              color="primary"
+              density="compact"
+              hide-details
+              inset
+              data-testid="runner-auto-mode-switch"
+              @update:model-value="(v: boolean | null) => patchWeb({ runnerAutoMode: !!v })"
+            />
+            <p v-else class="mb-0 text-body-2">{{ t('projects.runnerAutoMode.switch') }}: {{ project.runnerAutoMode ? t('projects.web.on') : t('projects.web.off') }}</p>
+            <span class="d-block text-caption text-medium-emphasis">{{ t('projects.runnerAutoMode.help') }}</span>
+          </div>
           <div class="text-body-2 font-weight-medium">{{ t('projects.agentWrite.label') }}</div>
           <div data-testid="agent-write-setting">
             <v-select

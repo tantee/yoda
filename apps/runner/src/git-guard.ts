@@ -37,6 +37,7 @@ import { delimiter, dirname, join } from 'node:path'
 export const GIT_GUARD_SOURCE = String.raw`
 import { existsSync, realpathSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
+import { createConnection } from 'node:net'
 import path from 'node:path'
 
 const REAL = __REAL__
@@ -44,6 +45,8 @@ const ROOTS = __ROOTS__
 // 1.80.0: the run's repository ({ gitDir, workTree }), or null (an agent task's folder), and the global config file.
 const PIN = __PIN__
 const GLOBAL = __GLOBAL__
+// 1.82.0: the runner's git broker ({ socket, branch, defaultBranch }), or null: fetch, pull and push of the task branch.
+const BROKER = __BROKER__
 const HARDEN = ['core.hooksPath=/dev/null', 'core.fsmonitor=false', 'safe.bareRepository=explicit', 'core.pager=cat', 'core.editor=false', 'sequence.editor=false', 'credential.helper=', 'core.sshCommand=false', 'core.askPass=false', 'gpg.program=false', 'protocol.ext.allow=never'].flatMap((kv) => ['-c', kv])
 // Commands that take --no-ext-diff / --no-textconv; git never runs a diff driver for the agent.
 const NO_DRIVERS = { diff: ['--no-ext-diff', '--no-textconv'], log: ['--no-ext-diff', '--no-textconv'], show: ['--no-ext-diff', '--no-textconv'], blame: ['--no-textconv'], grep: ['--no-textconv'] }
@@ -229,6 +232,115 @@ if (PIN && !UNPINNED.has(cmd)) {
   env.GIT_WORK_TREE = PIN.workTree
   env.GIT_CEILING_DIRECTORIES = path.dirname(PIN.workTree)
 }
+// 1.82.0: the network, through the runner (its credentials, never the agent's): only the task branch.
+if (BROKER && PIN && (cmd === 'fetch' || cmd === 'pull' || cmd === 'push')) {
+  const TASK = BROKER.branch
+  const DEF = BROKER.defaultBranch
+  const rest = args.slice(i + 1)
+  const isBranch = (r, b) => r === b || r === 'refs/heads/' + b
+  const fail = (m) => {
+    process.stderr.write('yoda-runner: git ' + cmd + ': ' + m + '\n')
+    process.exit(1)
+  }
+  const ask = (req) => new Promise((resolve) => {
+    let buf = ''
+    let done = false
+    const finish = (v) => {
+      if (done) return
+      done = true
+      try { sock.destroy() } catch {}
+      resolve(v)
+    }
+    const sock = createConnection(BROKER.socket)
+    sock.setEncoding('utf8')
+    sock.on('connect', () => sock.write(JSON.stringify(req) + '\n'))
+    sock.on('data', (d) => {
+      buf += d
+      const nl = buf.indexOf('\n')
+      if (nl < 0) return
+      try { finish(JSON.parse(buf.slice(0, nl))) } catch { finish({ ok: false, message: 'the runner gave an answer git could not read' }) }
+    })
+    sock.on('error', () => finish({ ok: false, message: 'the runner is not reachable' }))
+    sock.on('close', () => finish({ ok: false, message: 'the runner closed without an answer' }))
+  })
+  const head = () => spawnSync(REAL, [...HARDEN, 'symbolic-ref', '--quiet', 'HEAD'], { env, encoding: 'utf8' }).stdout.trim()
+  const pos = []
+  if (cmd === 'fetch') {
+    for (const a of rest) {
+      if (['-q', '--quiet', '-v', '--verbose', '-p', '--prune', '--no-tags', '--all', '--no-recurse-submodules'].includes(a)) continue
+      if (a.startsWith('-')) refuse(a + ': the runner fetches the origin\'s branches itself')
+      pos.push(a)
+    }
+    if (pos.length && pos[0] !== 'origin') refuse('only origin, through the runner')
+    for (const r of pos.slice(1)) if (!isBranch(r, TASK) && !isBranch(r, DEF)) refuse(r + ': only ' + TASK + ' or ' + DEF)
+    const a = await ask({ op: 'fetch' })
+    if (!a.ok) fail(a.message)
+    process.exit(0)
+  }
+  if (cmd === 'pull') {
+    let rebase = false
+    let ff = null
+    for (const a of rest) {
+      if (a === '--rebase' || a === '-r' || a === '--rebase=true') rebase = true
+      else if (a === '--no-rebase' || a === '--rebase=false') rebase = false
+      else if (a === '--ff-only' || a === '--no-ff' || a === '--ff') ff = a
+      else if (['--no-edit', '-q', '--quiet', '-v', '--verbose', '--no-tags', '--stat', '--no-stat', '-n'].includes(a)) continue
+      else if (a.startsWith('-')) refuse(a + ': git pull takes --rebase, --no-rebase, --ff-only, --no-ff or --no-edit here')
+      else pos.push(a)
+    }
+    if (pos.length > 2 || (pos.length && pos[0] !== 'origin')) refuse('git pull [origin [' + TASK + ' | ' + DEF + ']]')
+    const b = pos[1] ? pos[1].replace(/^refs\/heads\//, '') : TASK
+    if (b !== TASK && b !== DEF) refuse(pos[1] + ': only ' + TASK + ' or ' + DEF)
+    if (head() !== 'refs/heads/' + TASK) fail('HEAD is not on ' + TASK)
+    const a = await ask({ op: 'fetch' })
+    if (!a.ok) fail(a.message)
+    // Security re-review of PR #163, A3: the runner looked at what the pull would bring in.
+    const out = a.linksOut && Array.isArray(a.linksOut[b]) ? a.linksOut[b] : null
+    if (!out) fail('the runner did not say what origin/' + b + ' would bring in')
+    if (out.length) fail('origin/' + b + ' holds links that point out of the run\'s folders (' + out.slice(0, 3).join(', ') + '): a person decides that merge')
+    const ref = 'refs/remotes/origin/' + b
+    if (spawnSync(REAL, [...HARDEN, 'rev-parse', '--verify', '--quiet', ref], { env }).status !== 0) fail('the origin has no branch ' + b + ' (name one: git pull origin ' + DEF + ')')
+    const r = spawnSync(REAL, [...HARDEN, ...(rebase ? ['rebase', ref] : ['merge', '--no-edit', ...(ff ? [ff] : []), ref])], { stdio: 'inherit', env })
+    process.exit(r.status ?? 1)
+  }
+  // push: HEAD to the task branch on origin, a fast-forward or --force-with-lease; nothing else.
+  let lease = false
+  let expect
+  for (const a of rest) {
+    if (['-q', '--quiet', '-v', '--verbose', '-u', '--set-upstream', '--no-verify', '--force-if-includes', '--progress', '--no-progress'].includes(a)) continue
+    if (a === '--force-with-lease') {
+      lease = true
+      continue
+    }
+    if (a.startsWith('--force-with-lease=')) {
+      const v = a.slice('--force-with-lease='.length)
+      const c = v.indexOf(':')
+      if (!isBranch(c < 0 ? v : v.slice(0, c), TASK)) refuse(a + ': a lease only on ' + TASK)
+      if (c >= 0) {
+        const e = v.slice(c + 1)
+        if (e === '') expect = null
+        else if (/^[0-9a-f]{40,64}$/.test(e)) expect = e
+        else refuse(a + ': give the lease as the full commit id')
+      }
+      lease = true
+      continue
+    }
+    if (a.startsWith('-')) refuse('git push ' + a + ': the agent pushes only its own branch, a fast-forward or --force-with-lease (no --force, --delete, --tags, --all or --mirror)')
+    pos.push(a)
+  }
+  if (pos.length && pos[0] !== 'origin') refuse('only origin, through the runner')
+  if (pos.length > 2) refuse('one refspec: HEAD or ' + TASK)
+  const spec = pos[1] ?? 'HEAD'
+  if (spec.startsWith('+')) refuse(spec + ': a + refspec is a plain force push (use --force-with-lease)')
+  const c = spec.indexOf(':')
+  const src = c < 0 ? spec : spec.slice(0, c)
+  const dst = c < 0 ? spec : spec.slice(c + 1)
+  if (!(src === 'HEAD' || isBranch(src, TASK)) || !((c < 0 && dst === 'HEAD') || isBranch(dst, TASK))) refuse(spec + ': only HEAD to ' + TASK)
+  const a = await ask(expect === undefined ? { op: 'push', lease } : { op: 'push', lease, expect })
+  if (!a.ok) fail(a.message)
+  if (a.message) process.stderr.write('To origin (through the runner)\n   ' + a.message + '\n')
+  process.exit(0)
+}
 const run = cmd === undefined ? args : [...args.slice(0, i), ...HARDEN, cmd, ...(NO_DRIVERS[cmd] ?? []), ...args.slice(i + 1)]
 const r = spawnSync(REAL, run, { stdio: 'inherit', env })
 if (r.error) { process.stderr.write('yoda-runner: cannot run git: ' + r.error.message + '\n'); process.exit(127) }
@@ -271,7 +383,7 @@ const sh = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`
  * runs this runner) and the guard. `roots`: the worktree and the run's other folders. Returns the environment with the
  * folder first on PATH, and a cleanup; null when the PATH has no git (nothing to guard).
  */
-export async function installGitGuard(env: NodeJS.ProcessEnv, roots: string[], opts: { repo?: string } = {}): Promise<{ env: NodeJS.ProcessEnv; cleanup: () => Promise<void> } | null> {
+export async function installGitGuard(env: NodeJS.ProcessEnv, roots: string[], opts: { repo?: string; broker?: { socket: string; branch: string; defaultBranch: string } } = {}): Promise<{ env: NodeJS.ProcessEnv; cleanup: () => Promise<void> } | null> {
   const real = findGit(env.PATH)
   if (!real) return null
   const bin = await mkdtemp(join(tmpdir(), 'yoda-runner-git-'))
@@ -296,6 +408,7 @@ export async function installGitGuard(env: NodeJS.ProcessEnv, roots: string[], o
     .replace('__ROOTS__', JSON.stringify([...new Set(roots.map(realOrSelf))]))
     .replace('__PIN__', JSON.stringify(pin))
     .replace('__GLOBAL__', JSON.stringify(global))
+    .replace('__BROKER__', JSON.stringify(opts.broker && pin ? opts.broker : null))
   await writeFile(guard, src, { mode: 0o500 })
   await writeFile(join(bin, 'git'), `#!/bin/sh\nexec ${sh(process.execPath)} ${sh(guard)} "$@"\n`, { mode: 0o500 })
   await chmod(join(bin, 'git'), 0o500)

@@ -1,9 +1,25 @@
-import { lstatSync, readdirSync, readlinkSync, type Dirent } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { lstatSync, readdirSync, readFileSync, readlinkSync, type Dirent } from 'node:fs'
 import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { createServer, type Server, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, relative, sep } from 'node:path'
-import { bashRuleMatches, isTokenSaverName, normalizedCommand, readCommand, rewriteForTokenSaver, unwrapCommand, type PinnedTokenSaver, type ShellSegment } from '@yoda/shared'
+import {
+  bashRuleMatches,
+  controlsShell,
+  DYN_QUOTED,
+  DYN_UNQUOTED,
+  isDynamic,
+  isTokenSaverName,
+  normalizedCommand,
+  readCommand,
+  readScript,
+  renderCommandLine,
+  rewriteForTokenSaver,
+  unwrapCommand,
+  type PinnedTokenSaver,
+  type ShellSegment,
+} from '@yoda/shared'
 import { redactCommand } from './build-tools.js'
 
 /**
@@ -31,8 +47,15 @@ export type LocalVerdict = {
   verdict: 'allow' | 'deny' | 'escalate'
   why: string
   normalized: string
+  /**
+   * 1.82.0: the command as it runs instead (an allowed call only): a build or test put into the runner's sandbox,
+   * `./mvnw -B test 2>&1 | tail -60` → `yoda-check run ./mvnw -B test 2>&1 | tail -60`.
+   */
+  updated?: string
   /** An escalated command's words that name a place outside the run's folders, links followed (core makes it a hard risk). */
   outside?: string[]
+  /** Security review of PR #163, M2: the worktree has (or may have) links out of the run's folders (core is stricter). */
+  linksOut?: boolean
 }
 
 /** A path (or a word holding one) with a `.claude` part, in any case. */
@@ -59,6 +82,48 @@ export type SupervisorScope = {
    * ones). A call any of them matches is never rewritten through the saver, so Claude Code still denies it.
    */
   bashDenials?: string[]
+  /**
+   * 1.82.0: `yoda-check run <command>` is on the agent's PATH (the run's checks: in the sandbox container, or on this
+   * machine where the runner's checks run there). Builds, tests and the repository's own scripts are then put into it
+   * instead of going to a person.
+   */
+  sandboxRun?: boolean
+  /** 1.82.0: the home `~` and `$HOME` name for the agent (judged as that folder; unknown without it). */
+  home?: string
+  /** 1.82.0: the runner's git broker is on: the agent fetches, pulls and pushes its own task branch (`judgeBrokered`). */
+  gitBroker?: { branch: string; defaultBranch: string }
+}
+
+/**
+ * 1.82.0: the package caches a build reads (Maven's repository, Gradle's caches, the npm, pnpm and Yarn stores):
+ * read-only roots. Only the caches themselves: Maven's settings.xml and Gradle's gradle.properties sit beside them.
+ */
+export function packageCaches(home: string): string[] {
+  return [
+    ['.m2', 'repository'],
+    ['.gradle', 'caches'],
+    ['.gradle', 'wrapper', 'dists'],
+    ['.npm', '_cacache'],
+    ['Library', 'pnpm', 'store'],
+    ['.local', 'share', 'pnpm', 'store'],
+    ['.pnpm-store'],
+    ['Library', 'Caches', 'Yarn'],
+    ['.cache', 'yarn'],
+  ].map((p) => join(home, ...p))
+}
+
+/**
+ * 1.82.0: Claude Code's own folder for the run's background tasks (`/tmp/claude-<uid>/<the worktree, - for each other
+ * character>/<session>/tasks/<id>.output`): the agent polls its own build's output there. Read only, like the worktree.
+ */
+export function agentTempDirs(worktree: string, env: NodeJS.ProcessEnv = process.env): string[] {
+  const uid = typeof process.getuid === 'function' ? process.getuid() : null
+  if (uid === null) return []
+  const slug = worktree.replace(/[^A-Za-z0-9]/g, '-')
+  // (Claude Code shortens a longer name with a hash: such a folder is not found, and its reads go to supervision.)
+  if (slug.length > 200) return []
+  const bases = [env.CLAUDE_CODE_TMPDIR, '/tmp', tmpdir()].filter((b): b is string => !!b && b.startsWith('/'))
+  return [...new Set(bases.map((b) => join(b, `claude-${uid}`, slug)))]
 }
 
 /** The scope with its links out found; a walk that did not finish fails closed, as if a link out were there. */
@@ -96,7 +161,102 @@ export function findLinksOut(worktree: string, roots: string[], maxEntries = 200
   return { links: out, complete: !stack.length && seen <= maxEntries }
 }
 
-type Verdict = { verdict: 'allow' | 'deny' | 'escalate'; why: string }
+/** git for the supervisor's own reads of the worktree's history: no hooks, fsmonitor, pager, textconv or system config. */
+const READ_GIT = ['core.hooksPath=/dev/null', 'core.fsmonitor=false', 'core.pager=cat', 'safe.bareRepository=explicit', 'core.attributesFile=/dev/null'].flatMap((kv) => ['-c', kv])
+const readGit = (worktree: string, args: string[]): string | null => {
+  const env: NodeJS.ProcessEnv = {}
+  for (const [k, v] of Object.entries(process.env)) if (!k.startsWith('GIT_')) env[k] = v
+  const r = spawnSync('git', [...READ_GIT, ...args], { cwd: worktree, env: { ...env, GIT_CONFIG_NOSYSTEM: '1', GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' }, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, timeout: 15_000 })
+  return r.status === 0 && typeof r.stdout === 'string' ? r.stdout : null
+}
+
+/**
+ * Security re-review of PR #163, A3: the links out of the run's folders that a git command bringing in `revs` could
+ * put in the worktree (merge, rebase, cherry-pick, revert, reset, checkout, pull). It reads every link (mode 120000)
+ * in each commit's tree, in the commits HEAD..rev brings (with `both`, HEAD...rev: a rebase replays HEAD's own commits
+ * too), and on both sides of the commit itself (a revert brings back what it removed). `complete: false`: the history could not
+ * be read in time, and the caller acts as if a link out were there.
+ */
+export function incomingLinksOut(worktree: string, roots: string[], revs: string[], opts: { both?: boolean; index?: boolean } = {}): { links: string[]; complete: boolean } {
+  const rootsC = [...new Set(roots.map((r) => canon(r)))]
+  const blobs = new Map<string, string>()
+  const take = (mode: string, sha: string, path: string) => {
+    if (mode === '120000' && /^[0-9a-f]{40,64}$/.test(sha) && !/^0+$/.test(sha)) blobs.set(`${sha}\0${path}`, path)
+  }
+  const raw = (out: string) => {
+    const parts = out.split('\0')
+    for (let i = 0; i < parts.length; i++) {
+      const m = /^:(\d{6}) (\d{6}) ([0-9a-f]+) ([0-9a-f]+) [A-Z]\d*$/.exec(parts[i]!.trim())
+      if (!m) continue
+      const path = parts[++i] ?? ''
+      take(m[1]!, m[3]!, path)
+      take(m[2]!, m[4]!, path)
+    }
+  }
+  // Re-review 2 of PR #163, N1: and the index, which `git restore <path>` and `git checkout -- <path>` write from.
+  if (opts.index) {
+    const staged = readGit(worktree, ['ls-files', '-s', '-z'])
+    if (staged === null) return { links: ['(the index could not be read)'], complete: false }
+    for (const e of staged.split('\0')) {
+      const m = /^(\d{6}) ([0-9a-f]+) \d\t(.*)$/s.exec(e)
+      if (m) take(m[1]!, m[2]!, m[3]!)
+    }
+  }
+  for (const rev of revs) {
+    const sha = readGit(worktree, ['rev-parse', '--verify', '--quiet', '--end-of-options', `${rev}^{commit}`])?.trim()
+    // Re-review 3 of PR #163, R1: a word git reads as some other object (a tree, `<commit>:`, or a blob) is not
+    // skipped: what it brings is not read here, so it counts as a link out.
+    if (!sha && readGit(worktree, ['rev-parse', '--verify', '--quiet', '--end-of-options', rev])?.trim()) return { links: [`(${rev} is not a commit)`], complete: false }
+    if (!sha) continue
+    const tree = readGit(worktree, ['ls-tree', '-r', '-z', '--full-tree', sha])
+    const range = readGit(worktree, ['log', '-z', '--raw', '--no-abbrev', '--no-renames', '--format=', '-m', `HEAD${opts.both ? '...' : '..'}${sha}`])
+    const own = readGit(worktree, ['show', '-z', '--raw', '--no-abbrev', '--no-renames', '--format=', '-m', sha])
+    if (tree === null || range === null || own === null) return { links: [`(the history of ${rev} could not be read)`], complete: false }
+    for (const e of tree.split('\0')) {
+      const m = /^(\d{6}) blob ([0-9a-f]+)\t(.*)$/s.exec(e)
+      if (m) take(m[1]!, m[2]!, m[3]!)
+    }
+    raw(range)
+    raw(own)
+  }
+  const out = new Set<string>()
+  for (const [key, path] of blobs) {
+    if (out.size >= 50) break
+    const target = readGit(worktree, ['cat-file', 'blob', key.slice(0, key.indexOf('\0'))])
+    if (target === null) return { links: [...out, `(the link ${path} could not be read)`], complete: false }
+    const at = target.startsWith('/') ? target : join(worktree, path, '..', target)
+    if (!inside(canon(at), rootsC)) out.add(path)
+  }
+  return { links: [...out], complete: true }
+}
+
+/** The commits a git command that moves the tree names: its words that are not options or paths (`a..b` in parts). */
+const gitRevWords = (sub: string, rest: string[]): string[] => {
+  const words: string[] = []
+  for (const a of rest) {
+    if (a === '--') break
+    // Re-review 2 of PR #163, N1: an option's attached value (`--onto=<rev>`) can name a commit too.
+    const w = a.startsWith('-') ? (a.includes('=') ? a.slice(a.indexOf('=') + 1) : '') : a
+    if (w) words.push(...w.split(/\.\.\.?/).filter(Boolean))
+  }
+  // `git rebase` and `git merge` with no commit named take the branch's upstream.
+  if (!words.length && (sub === 'rebase' || sub === 'merge')) words.push('@{upstream}')
+  return words
+}
+/** The git commands that bring a commit's files into the worktree (A3). */
+const GIT_BRINGS_TREE = new Set(['merge', 'rebase', 'cherry-pick', 'revert', 'reset', 'checkout', 'switch'])
+/** The git commands that write files from a commit, the index or a patch into the worktree (re-review 2, N1). */
+const GIT_MOVES_TREE = new Set([...GIT_BRINGS_TREE, 'restore', 'pull', 'stash', 'apply', 'am'])
+/** The git subcommand of a command, its wrappers and git's own global options off; null when it is not git. */
+const gitSub = (argv: string[], pinned: readonly PinnedTokenSaver[]): string | null => {
+  const real = unwrapCommand(argv, pinned).argv
+  if ((real[0] ?? '').split('/').pop() !== 'git') return null
+  let i = 1
+  while (i < real.length && real[i]!.startsWith('-')) i++
+  return real[i] ?? ''
+}
+
+type Verdict = { verdict: 'allow' | 'deny' | 'escalate' | 'sandbox'; why: string }
 const allowed = (why: string): Verdict => ({ verdict: 'allow', why })
 const refused = (why: string): Verdict => ({ verdict: 'deny', why })
 const asked = (why: string): Verdict => ({ verdict: 'escalate', why })
@@ -143,7 +303,25 @@ const OUTSIDE = (p: string) => `${p} is outside this run's folders: a code run's
  */
 function checkPath(arg: string, worktree: string, roots: string[]): Verdict | null {
   if (arg === '' || arg === '-') return null
-  return inside(canon(arg, worktree), roots) ? null : refused(OUTSIDE(arg))
+  // 1.82.0: a value the script computes ($(…), a variable from outside): the place it names is not known.
+  if (isDynamic(arg)) return asked(`it names a path the runner's policy cannot know (${shownWord(arg)})`)
+  const real = canon(arg, worktree)
+  if (!inside(real, roots)) return refused(OUTSIDE(arg))
+  // 1.82.0: a credential file inside the run's folders (the worktree's .env or .npmrc) is a person's call.
+  return secretPath(arg) || secretPath(real) ? asked(`${arg} may hold credentials`) : null
+}
+
+/**
+ * 1.82.0: files and folders that hold credentials (the agent never reads them without a person): .env files, npm,
+ * PyPI, netrc and git credentials, keys and .ssh, cloud and cluster CLIs' folders, Docker's config, Maven's
+ * settings.xml, Gradle's gradle.properties in its home, keychains, and the runner's own config.
+ */
+const SECRET_PART = /^(\.env(\..*)?|\.npmrc|\.yarnrc(\.yml)?|\.pypirc|\.netrc|_netrc|\.git-credentials|\.ssh|\.aws|\.azure|\.kube|\.gnupg|\.docker|\.terraform\.d|id_(rsa|dsa|ecdsa|ed25519)[^/]*|.*\.(pem|key|p12|pfx|jks|keystore|keychain|keychain-db)|credentials(\.json)?|secrets?\.(ya?ml|json|env)|keychains)$/i
+export function secretPath(p: string): boolean {
+  const parts = p.split('/')
+  if (parts.some((x) => SECRET_PART.test(x))) return true
+  const j = parts.join('/').toLowerCase()
+  return /(^|\/)\.m2\/settings(-security)?\.xml$|(^|\/)\.gradle\/gradle\.properties$|(^|\/)\.config\/(yoda-runner|gcloud|gh|glab-cli|hub|op|doctl)(\/|$)/.test(j)
 }
 
 /** A value an option takes: a count, text it matches or prints (never opened), a path, or an optional value written attached (`--color=never`, `-M50%`). */
@@ -238,6 +416,8 @@ function judgeSpec(name: string, spec: Spec, args: string[], worktree: string, r
       operands.push(...args.slice(i + 1))
       break
     }
+    // 1.82.0: a word that starts with a value the script computes could be read as an option (`-f/etc/x`).
+    if (a.startsWith(DYN_QUOTED) || a.startsWith(DYN_UNQUOTED)) return asked(`${name} ${shownWord(a)}: a value the runner's policy cannot know could be read as an option (put it after \`-e\` or \`--\`)`)
     if (a === '-' || !a.startsWith('-')) {
       operands.push(a)
       continue
@@ -297,16 +477,148 @@ function judgeSpec(name: string, spec: Spec, args: string[], worktree: string, r
   return allowed(`${name} reads inside the run's folders`)
 }
 
-/** `sed -n '<lines>p' file…` only (a print of lines); any other sed script can write files or run commands. */
-const SED_PRINT = /^(\d+|\$)(,(\d+|\$))?p$/
+/**
+ * sed as a filter that prints (1.82.0): `sed -n '<lines>p' <file>`, and `… | sed -E 's/a/b/g'`. Options that only
+ * change how it reads (`-n`, `-E`/`-r`, `-s`, `-u`, `-z`, `-e`), and a script of commands that only print or edit the
+ * text it reads (`sedPrints`). Writing in place (`-i`), a script file (`-f`) and the commands that write a file or
+ * run one (`w`, `W`, `r`, `R`, `e`, `s///w`, `s///e`) go to supervision.
+ */
 function judgeSed(args: string[], worktree: string, roots: string[]): Verdict {
-  if (args[0] !== '-n' || !SED_PRINT.test(args[1] ?? '')) return asked('a sed script other than `sed -n \'<lines>p\' <file>` can write files or run commands')
-  for (const o of args.slice(2)) {
-    if (o.startsWith('-')) return asked(`sed ${o} is not an option the runner's policy knows for sed`)
+  const scripts: string[] = []
+  const files: string[] = []
+  let fromE = false
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]!
+    if (a === '--') {
+      files.push(...args.slice(i + 1))
+      break
+    }
+    if (/^-[nErsuz]+$/.test(a) || ['--quiet', '--silent', '--regexp-extended', '--separate', '--unbuffered', '--null-data', '--posix', '--sandbox'].includes(a)) continue
+    const e = /^-[nErsuz]*e(.*)$/.exec(a) ?? (a.startsWith('--expression=') ? [a, a.slice(13)] : null)
+    if (e || a === '--expression') {
+      const v = e?.[1] ? e[1] : args[++i]
+      if (v === undefined) return asked('sed -e without its script')
+      scripts.push(v)
+      fromE = true
+      continue
+    }
+    if (a.startsWith('-') && a !== '-') return asked(/^-[^-]*[if]|^--(in-place|file)/.test(a) ? `sed ${a} writes files in place or reads a script file` : `sed ${a} is not an option the runner's policy knows for sed`)
+    if (!fromE && !scripts.length) scripts.push(a)
+    else files.push(a)
+  }
+  if (!scripts.length) return asked('sed without a script')
+  for (const sc of scripts) {
+    if (isDynamic(sc)) return asked('a sed script the runner\'s policy cannot know')
+    if (!sedPrints(sc)) return asked('a sed script with a command that may write a file or run a program (w, r, e, a, i, c …): only printing and s/…/…/ edits run without a person')
+  }
+  for (const o of files) {
     const bad = checkPath(o, worktree, roots)
     if (bad) return bad
   }
-  return allowed('prints lines')
+  return allowed('sed prints the text it reads')
+}
+
+/**
+ * Whether a sed script only prints or edits the text it reads: addresses (a line, `$`, `/re/`, ranges, `first~step`),
+ * `!`, `{ }`, and the commands `p P d D q Q n N g G h H x z = l`, `s/re/text/` with the flags `g p i I m M` and a
+ * number, `y/abc/xyz/`. No `w`, `W`, `r`, `R`, `e`, `F`, `v`, labels or text commands. Anything it does not read
+ * whole is not such a script.
+ */
+export function sedPrints(script: string): boolean {
+  const s = script
+  let i = 0
+  const ws = () => {
+    while (i < s.length && ' \t'.includes(s[i]!)) i++
+  }
+  /** Reads up to the next unescaped `delim`; false when there is none. */
+  const part = (delim: string): boolean => {
+    for (; i < s.length; i++) {
+      if (s[i] === '\\') {
+        i++
+        continue
+      }
+      if (s[i] === '\n') return false
+      if (s[i] === delim) {
+        i++
+        return true
+      }
+    }
+    return false
+  }
+  const addr = (): boolean => {
+    if (/\d/.test(s[i] ?? '')) {
+      while (/\d/.test(s[i] ?? '')) i++
+      if (s[i] === '~') {
+        i++
+        while (/\d/.test(s[i] ?? '')) i++
+      }
+      return true
+    }
+    if (s[i] === '$') {
+      i++
+      return true
+    }
+    if (s[i] === '/' || s[i] === '\\') {
+      let d = '/'
+      if (s[i] === '\\') {
+        d = s[i + 1] ?? ''
+        if (!d || d === '\n' || d === '\\') return false
+        i++
+      }
+      i++
+      if (!part(d)) return false
+      while (s[i] === 'I' || s[i] === 'M') i++
+      return true
+    }
+    return true
+  }
+  for (let guard = 0; guard < 200; guard++) {
+    while (i < s.length && ' \t\n;'.includes(s[i]!)) i++
+    if (i >= s.length) return true
+    if (s[i] === '#') {
+      while (i < s.length && s[i] !== '\n') i++
+      continue
+    }
+    if (s[i] === '}') {
+      i++
+      continue
+    }
+    if (!addr()) return false
+    ws()
+    if (s[i] === ',') {
+      i++
+      ws()
+      if (s[i] === '+' || s[i] === '~') {
+        i++
+        if (!/\d/.test(s[i] ?? '')) return false
+        while (/\d/.test(s[i] ?? '')) i++
+      } else if (!addr()) return false
+      ws()
+    }
+    if (s[i] === '!') {
+      i++
+      ws()
+    }
+    const c = s[i] ?? ''
+    i++
+    if (c === '{') continue
+    if ('pPdDnNgGhHxz=l'.includes(c) && c) {
+      // (l takes an optional line length)
+      if (c === 'l') while (/\d/.test(s[i] ?? '')) i++
+    } else if (c === 'q' || c === 'Q') {
+      ws()
+      while (/\d/.test(s[i] ?? '')) i++
+    } else if (c === 's' || c === 'y') {
+      const d = s[i] ?? ''
+      if (!d || d === '\n' || d === '\\' || d === ' ') return false
+      i++
+      if (!part(d) || !part(d)) return false
+      if (c === 's') while (/[gpiImM0-9]/.test(s[i] ?? '')) i++
+    } else return false
+    ws()
+    if (i < s.length && !';\n}'.includes(s[i]!)) return false
+  }
+  return false
 }
 
 /** find: start folders, then an expression of tests only (no -exec, -delete, -fprint, -L or -follow). */
@@ -387,15 +699,33 @@ export function judgeLocally(req: PromptRequest, scope: SupervisorScope): LocalV
   const pinned = scope.tokenSavers ?? []
   const normalized = normalizedCommand(command, pinned)
   if (!command.trim()) return { verdict: 'deny', why: 'an empty command', normalized }
-  const read = readCommand(command)
-  if (!read.ok) return { verdict: 'escalate', why: `the runner's policy does not read ${read.why}`, normalized }
+  // 1.82.0: `$?`, `$#` and `$$` (numbers) are read as a marker word, put back when the line is written again.
+  const read = readCommand(maskSpecials(command))
+  // 1.82.0: a small program (variables, $(…), loops, an if) is read by readScript, and every command in it is judged.
+  let segments: ShellSegment[]
+  let background: boolean
+  let flat = false
+  if (read.ok && !read.segments.some((seg) => !seg.argv.length || SHELL_WORDS.has(seg.argv[0]!))) {
+    segments = read.segments
+    background = read.operators.includes('&')
+  } else {
+    const script = readScript(command, scope.home ? { HOME: scope.home } : {})
+    if (!script.ok) return { verdict: 'escalate', why: `the runner's policy does not read ${script.why}`, normalized }
+    const control = script.assigned.find(controlsShell)
+    if (control) return { verdict: 'escalate', why: `it sets ${control}, which changes what the shell or the programs it starts do`, normalized }
+    segments = script.commands
+    background = script.background
+    flat = true
+    // Only variables set: nothing runs.
+    if (!segments.length && !background) return { verdict: 'allow', why: 'it only sets variables', normalized }
+  }
   // Security re-review of 1.81.0 (R-M1): the operator's Bash deny rules hold on the real command too. Claude Code
   // matches them on the text as typed, so `rtk git commit`, `rtk proxy git commit` and `command git commit` pass a
   // `Bash(git commit:*)` rule and come here; each command is matched again with its wrappers off.
   const denials = scope.bashDenials ?? []
   if (denials.length) {
     // Re-review 2 (T2): and git without its global options (`git --no-pager rm`, `git -P commit`), which judgeGit allows.
-    const texts = [command, normalized, ...read.segments.flatMap((seg) => {
+    const texts = [command, normalized, ...segments.flatMap((seg) => {
       const real = unwrapCommand(seg.argv, pinned).argv
       return [[...seg.assigns, ...seg.argv].join(' '), [...seg.assigns, ...real].join(' '), real.join(' '), ...(withoutGitGlobals(real) ?? [])]
     })]
@@ -405,17 +735,135 @@ export function judgeLocally(req: PromptRequest, scope: SupervisorScope): LocalV
   let escalate: string | null = null
   // Security review of 1.81.0 (L3): a command naming `.claude/` (git mv, restore, checkout of such a file) goes to a
   // person while the hook is on.
-  if (pinned.length && read.segments.some((seg) => [...seg.argv, ...seg.redirects.map((r) => r.target)].some(claudePath))) escalate = "it names Claude Code's own configuration (.claude)"
-  for (const seg of read.segments) {
-    const v = judgeSegment(seg, scope.worktree, roots, !!scope.linksOut?.length, pinned)
+  if (pinned.length && segments.some((seg) => [...seg.argv, ...seg.redirects.map((r) => r.target)].some(claudePath))) escalate = "it names Claude Code's own configuration (.claude)"
+  const boxed = new Set<number>()
+  // 1.82.0: the run's own output folders (evidence, a files task's out/), beside the worktree: a redirect may write there.
+  const outputs = writable.filter((w) => w !== canon(scope.worktree))
+  // Re-review 3 of PR #163, R2: a call Claude Code runs in the background (`run_in_background`) that waits (sleep, wait,
+  // a loop) would read its files later, after the runner last looked at the worktree (relook): a person's call.
+  if (req.input.run_in_background === true && (flat || segments.some((seg) => ['sleep', 'wait'].includes(unwrapCommand(seg.argv, pinned).argv[0] ?? '')))) {
+    escalate ??= 'it runs in the background and waits, so it would read files after the runner last looked at the worktree'
+  }
+  // Re-review 2 of PR #163, N1: a git command that writes files into the worktree runs alone in its call, so the
+  // worktree is looked at again (relook) before anything reads what it wrote.
+  const mover = segments.length > 1 ? segments.map((seg) => gitSub(seg.argv, pinned)).find((sub) => sub !== null && GIT_MOVES_TREE.has(sub)) : undefined
+  if (mover !== undefined) escalate ??= `git ${mover} changes the worktree's files: run it on its own line, so the runner looks at the worktree before the next command`
+  for (const [n, seg] of segments.entries()) {
+    const v = judgeSegment(seg, scope.worktree, roots, !!scope.linksOut?.length, pinned, !!scope.sandboxRun, outputs, scope.gitBroker)
     if (v.verdict === 'deny') return { verdict: 'deny', why: v.why, normalized }
-    if (v.verdict === 'escalate' && !escalate) escalate = v.why
+    if (v.verdict === 'sandbox') {
+      // In a program (a loop, an if, a $(…)) a build is not put into the sandbox: the agent runs it on its own line.
+      if (flat) escalate ??= `${v.why}, inside a loop, an if or a $(…): run it on its own line (it then runs in the runner's sandbox)`
+      else boxed.add(n)
+    } else if (v.verdict === 'escalate') escalate ??= v.why
   }
   // `&` leaves a process running after the call: a person or the AI decides.
-  if (!escalate && read.operators.includes('&')) escalate = 'it leaves a process running in the background'
+  if (!escalate && background) escalate = 'it leaves a process running in the background'
+  if (!escalate && boxed.size && read.ok) {
+    // 1.82.0: builds, tests and the repository's scripts run in the runner's sandbox (no network, only the worktree).
+    const updated = sandboxed(read.segments, read.operators, boxed, pinned)
+    if (updated && !denials.some((r) => bashRuleMatches(r, updated))) return { verdict: 'allow', why: "runs in the runner's sandbox (yoda-check run)", normalized, updated }
+    escalate = 'a build or test the runner could not put into its sandbox as written'
+  }
   if (!escalate) return { verdict: 'allow', why: 'reads, or works with git, inside the worktree', normalized }
-  const outside = outsideWords(read.segments, scope.worktree, roots, pinned)
+  const outside = outsideWords(segments, scope.worktree, roots, pinned)
   return { verdict: 'escalate', why: escalate, normalized, ...(outside.length ? { outside } : {}) }
+}
+
+/** Shell words that start a construct: a command line with one is read as a program (readScript). */
+const SHELL_WORDS = new Set(['for', 'while', 'until', 'if', 'then', 'elif', 'else', 'fi', 'do', 'done', 'case', 'esac', 'function', 'select'])
+
+/** A word for a message, its unknown parts shown as `$…`. */
+const shownWord = (w: string) => w.replaceAll(DYN_QUOTED, '$…').replaceAll(DYN_UNQUOTED, '$…').slice(0, 80)
+
+/**
+ * 1.82.0: the command line with the chosen commands put into the runner's sandbox (`yoda-check run <command>`), their
+ * wrappers off, written back as read; null unless it reads back as the same commands and operators.
+ */
+export function sandboxed(segments: ShellSegment[], operators: string[], which: Set<number>, pinned: readonly PinnedTokenSaver[] = []): string | null {
+  const out = sandboxedText(segments, operators, which, pinned)
+  if (out === null) return null
+  // The special parameters' markers are put back (`"$?"`), and the line must read back the same.
+  const line = unmaskSpecials(out)
+  const again = readCommand(maskSpecials(line))
+  const next = segments.map((seg, n) => (which.has(n) ? { ...seg, assigns: [], argv: ['yoda-check', 'run', ...seg.assigns, ...unwrapCommand(seg.argv, pinned).argv] } : seg))
+  if (!again.ok || JSON.stringify(again.segments) !== JSON.stringify(next) || JSON.stringify(again.operators) !== JSON.stringify(operators)) return null
+  return line
+}
+
+/**
+ * 1.82.0: `$?`, `$#` and `$$` always expand to a number (never empty, never split, never an option or a path out of
+ * the worktree), so readCommand reads each as a marker word (`0yodaspecialq0`) and the policy judges it as text. The
+ * markers go back when the line is written again (`unmaskSpecials`). In single quotes, or escaped, they stay text. A
+ * line that already has a marker's text is not masked (it is then refused like any other $).
+ */
+const SPECIAL_MARK: Record<string, string> = { '?': 'q', '#': 'n', $: 'p' }
+export function maskSpecials(line: string): string {
+  if (/0yodaspecial/.test(line)) return line
+  let out = ''
+  let dq = false
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i]!
+    if (c === '\\') {
+      out += c + (line[i + 1] ?? '')
+      i++
+    } else if (c === "'" && !dq) {
+      const end = line.indexOf("'", i + 1)
+      if (end < 0) return out + line.slice(i)
+      out += line.slice(i, end + 1)
+      i = end
+    } else if (c === '"') {
+      dq = !dq
+      out += c
+    } else if (c === '$' && line[i + 1] !== undefined && SPECIAL_MARK[line[i + 1]!]) {
+      out += `0yodaspecial${SPECIAL_MARK[line[i + 1]!]}0`
+      i++
+    } else out += c
+  }
+  return out
+}
+
+/** The markers written back as the parameters: `"$?"` outside single quotes, `'"$?"'` inside them. */
+export function unmaskSpecials(line: string): string {
+  const back: Record<string, string> = { q: '?', n: '#', p: '$' }
+  let out = ''
+  let sq = false
+  let dq = false
+  for (let i = 0; i < line.length; i++) {
+    const m = /^0yodaspecial([qnp])0/.exec(line.slice(i))
+    if (m) {
+      const p = `$${back[m[1]!]}`
+      out += sq ? `'"${p}"'` : dq ? p : `"${p}"`
+      i += m[0].length - 1
+      continue
+    }
+    const c = line[i]!
+    if (c === '\\' && !sq) {
+      out += c + (line[i + 1] ?? '')
+      i++
+      continue
+    }
+    if (c === "'" && !dq) sq = !sq
+    else if (c === '"' && !sq) dq = !dq
+    out += c
+  }
+  return out
+}
+
+/** A redirect's file in one of the run's output folders (links followed), not git's, Claude Code's or a secret. */
+function outputFile(target: string, worktree: string, outputs: string[]): boolean {
+  if (!outputs.length || isDynamic(target) || target.includes('0yodaspecial')) return false
+  const parts = target.toLowerCase().split('/')
+  if (parts.includes('.git') || parts.includes('.claude')) return false
+  const real = canon(target, worktree)
+  return inside(real, outputs) && !outputs.includes(real) && !secretPath(target) && !secretPath(real)
+}
+
+function sandboxedText(segments: ShellSegment[], operators: string[], which: Set<number>, pinned: readonly PinnedTokenSaver[]): string | null {
+  if (operators.length !== segments.length - 1) return null
+  // (A segment's variables go in as words: yoda-check run sets them for the command in the sandbox.)
+  const next = segments.map((seg, n) => (which.has(n) ? { ...seg, assigns: [], argv: ['yoda-check', 'run', ...seg.assigns, ...unwrapCommand(seg.argv, pinned).argv] } : seg))
+  return renderCommandLine(next, operators)
 }
 
 /**
@@ -442,33 +890,183 @@ export function outsideWords(segments: ShellSegment[], worktree: string, roots: 
   return [...out]
 }
 
-function judgeSegment(seg: ShellSegment, worktree: string, roots: string[], linksOut = false, pinned: readonly PinnedTokenSaver[] = []): Verdict {
+/**
+ * 1.82.0: a variable set before a command that changes what runs or where it looks (PATH, the loader's, NODE_OPTIONS,
+ * HOME, git's, the package managers' config), the network (proxies) or credentials (tokens, keys, cloud CLIs).
+ */
+export function riskyEnv(name: string): boolean {
+  return (
+    controlsShell(name) ||
+    /^(GIT_|NPM_CONFIG_|YARN_|PNPM_|COREPACK_|BUN_|AWS_|AZURE_|GOOGLE_|GCLOUD_|CLOUDSDK_|CLAUDE|ANTHROPIC|DOCKER_|KUBE|SSH_|GPG_|GNUPG|SSL_|NODE_|JAVA_|MAVEN_|GRADLE_|LD_|DYLD_)/i.test(name) ||
+    /(PROXY|TOKEN|SECRET|PASSWORD|PASSWD|API_?KEY|CREDENTIAL|AUTH|_KEY$|REGISTRY|CERT)/i.test(name)
+  )
+}
+
+function judgeSegment(seg: ShellSegment, worktree: string, roots: string[], linksOut = false, pinned: readonly PinnedTokenSaver[] = [], sandbox = false, outputs: string[] = [], broker?: SupervisorScope['gitBroker']): Verdict {
   const { argv, absolute } = unwrapCommand(seg.argv, pinned)
   const name = argv[0] ?? ''
   const base = name.slice(name.lastIndexOf('/') + 1)
   // Redirections: only to /dev/null or between streams. A file, read or written, goes to supervision.
   for (const r of seg.redirects) {
+    if (isDynamic(r.target)) return asked(`it redirects to or from a place the runner's policy cannot know (${shownWord(r.target)})`)
     if (r.target.startsWith('&') || r.target === '/dev/null') continue
+    if (outputFile(r.target, worktree, outputs)) continue
     return asked(`it redirects ${r.op.includes('<') ? 'from' : 'to'} a file (${r.op}${r.target})`)
   }
   if (!argv.length) return asked('it only sets variables')
+  if (isDynamic(name)) return asked(`it runs a command the runner's policy cannot know (${shownWord(name)})`)
   if (base === 'git' && absolute) return refused(`run git by name (\`git ${argv.slice(1, 3).join(' ')}\`), not as ${name}: the runner's git, first on the PATH, keeps git inside the worktree`)
-  if (seg.assigns.length) return asked('it sets environment variables for the command')
-  // A program named by a path (`./mvnw`, `bin/cat`, `/bin/ls`) is not the command of that name.
-  if (name.includes('/')) return asked(`it runs a program by its path (${name})`)
+  if (seg.assigns.length) {
+    // 1.82.0: plain variables before a command the sandbox runs go with it (`GLOB=… pnpm run codegen`); one that
+    // changes what runs, where it looks, the network or credentials, or a value nobody can know, is a person's call.
+    const risky = seg.assigns.find((a) => isDynamic(a) || riskyEnv(a.slice(0, a.indexOf('='))))
+    if (risky) return asked(`it sets ${risky.slice(0, risky.indexOf('=')) || shownWord(risky)} for the command`)
+    const v = judgeSegment({ ...seg, assigns: [] }, worktree, roots, linksOut, pinned, sandbox, outputs, broker)
+    return v.verdict === 'sandbox' ? v : asked('it sets environment variables for the command')
+  }
+  const args = argv.slice(1)
+  // A program named by a path (`./mvnw`, `bin/cat`, `/bin/ls`) is not the command of that name. 1.82.0: one in the
+  // worktree (the repository's own wrapper or script) runs in the runner's sandbox.
+  if (name.includes('/')) return sandbox && inSandbox(argv, worktree, roots) ? { verdict: 'sandbox', why: `${name} runs the repository's code` } : asked(`it runs a program by its path (${name})`)
   // 1.81.0: an rtk that is not the runner's pinned one, or one of rtk's own commands (`rtk run`, `rtk err`, …).
   if (isTokenSaverName(name)) return asked(`${name} ${argv[1] ?? ''} is not a command the runner's policy decides: run the command itself (\`git status\`), the runner shortens its output`)
-  const args = argv.slice(1)
   if (name === 'cd' || name === 'pushd' || name === 'popd') return asked(`${name} moves the shell, and the runner's policy reads every path from the worktree: name paths from the worktree instead`)
-  if (name === 'git') return judgeGit(args, worktree, roots, linksOut)
-  // They only print their words (or nothing).
-  if (['echo', 'printf', 'true', 'false', 'pwd'].includes(name)) return allowed(`${name} prints its words`)
-  if (name === 'yoda-check') return args.length <= 1 && args.every((a) => /^[a-z][a-z0-9-]*$/.test(a)) ? allowed('the runner\'s sandboxed checks') : asked('yoda-check takes one check name')
+  if (name === 'git') return judgeGit(args, worktree, roots, linksOut, broker)
+  // Security review of PR #163, B3: `printf -v NAME` sets a variable (PATH, HOME, one the policy already judged)
+  // without the reader seeing it. printf is allowed only when its first word is its format (or `--`).
+  if (name === 'printf' && args.length && (isDynamic(args[0]!) || (args[0]!.startsWith('-') && args[0] !== '--'))) return asked('printf with an option (printf -v sets a variable)')
+  // They only print their words (or nothing): any value, known or not.
+  if (['echo', 'printf', 'true', 'false', 'pwd', ':'].includes(name)) return allowed(`${name} prints its words`)
+  // 1.82.0: a loop's own commands, a wait, and what a tool is and where (a version, `command -v`, `type`, the machine).
+  if ((name === 'break' || name === 'continue') && args.length <= 1 && args.every((a) => /^\d+$/.test(a))) return allowed(`${name} ends a loop's round`)
+  if (name === 'sleep' && args.length >= 1 && args.length <= 4 && args.every((a) => /^\d+(\.\d+)?[smhd]?$/.test(a))) return allowed('sleep waits')
+  if (VERSION_PROBES[name] && args.length === 1 && VERSION_PROBES[name]!.includes(args[0]!)) {
+    const pinning = versionFilesIn(worktree)
+    if (!pinning) return allowed(`${name} ${args[0]} prints its version`)
+    return sandbox ? { verdict: 'sandbox', why: `the worktree's ${pinning} picks which ${name} runs` } : asked(`the worktree's ${pinning} picks which ${name} runs (a version manager's shim)`)
+  }
+  if (name === 'command' && /^-[vV]+$/.test(args[0] ?? '') && args.length > 1 && args.slice(1).every(plainName)) return allowed('command -v says where a command is')
+  if (name === 'type' && args.length && args.every((a) => /^-[atpP]+$/.test(a) || plainName(a)) && args.some(plainName)) return allowed('type says what a command is')
+  if (name === 'uname' && args.every((a) => /^-[asrmnpvoi]+$/.test(a) || /^--(all|kernel-name|kernel-release|machine|nodename|processor|operating-system)$/.test(a))) return allowed('uname prints the machine')
+  if ((name === 'arch' || name === 'nproc' || name === 'sw_vers') && (!args.length || (name === 'sw_vers' && args.length === 1 && /^--?(productName|productVersion|buildVersion)$/.test(args[0]!)))) return allowed(`${name} prints the machine`)
+  if (name === 'yoda-check') {
+    if (args.length <= 1 && args.every((a) => /^[a-z][a-z0-9-]*$/.test(a))) return allowed('the runner\'s sandboxed checks')
+    // 1.82.0: any command in the sandbox (no network, only the worktree mounted): what `yoda-check test` runs already.
+    if (args[0] === 'run' && args.length > 1 && sandbox && !args.some(isDynamic)) return allowed('yoda-check run runs it in the runner\'s sandbox')
+    return asked(sandbox ? 'yoda-check takes one check name, or run and a command' : 'yoda-check takes one check name')
+  }
   if (name === 'sed') return judgeSed(args, worktree, roots)
   if (name === 'find') return judgeFind(args, worktree, roots)
+  // An unquoted value the script computes: the shell splits and globs it into words nobody can know.
+  const split = args.find((a) => a.includes(DYN_UNQUOTED))
+  if (split) return asked(`${name} gets ${shownWord(split)} unquoted: the shell splits it into words the runner's policy cannot know (quote it: "$x")`)
   const spec = Object.hasOwn(SPECS, name) ? SPECS[name] : undefined
   if (spec) return judgeSpec(name, spec, args, worktree, roots)
+  if (sandbox && inSandbox(argv, worktree, roots)) return { verdict: 'sandbox', why: `${name} runs the repository's code or build` }
   return asked(`${name} is not a command the runner's policy decides`)
+}
+
+/** A command name, as written by name (no path, option or unknown value). */
+const plainName = (a: string) => /^[A-Za-z0-9_.+-]+$/.test(a) && !a.startsWith('-')
+
+/**
+ * 1.82.0: the version flags of tools that print their version without reading the worktree (no project config, no
+ * wrapper of the repository's). mvn, gradle, yarn, cargo, rustc, go and dotnet read the worktree's files (`.mvn/
+ * jvm.config`, `.yarnrc.yml`'s yarnPath, `rust-toolchain.toml`, go.mod's toolchain, global.json): they run in the
+ * sandbox instead.
+ */
+/**
+ * Security review of PR #163, M3: not every `--version` only prints a version. A package manager can switch itself to
+ * the version a worktree file names and download it (pnpm's `packageManager`, corepack, Volta), so npm, npx, pnpm,
+ * yarn, bun and corepack are not here: their version runs in the sandbox (`inSandbox`) or goes to supervision. A
+ * version manager's shim (asdf, mise, pyenv, Volta) picks the binary from worktree files too, and asdf and mise take a
+ * path: with such a file in the worktree (`versionFilesIn`), no probe is allowed on this machine.
+ */
+/** Files in the worktree's root by which a version manager (asdf, mise, pyenv, nodenv, rbenv, Volta, …) picks a binary. */
+const VERSION_FILES = ['.tool-versions', '.mise.toml', 'mise.toml', '.mise.local.toml', '.config/mise.toml', '.rtx.toml', '.python-version', '.node-version', '.nvmrc', '.ruby-version', '.java-version', '.sdkmanrc', '.perl-version', '.php-version']
+
+/** The first version manager's file in the worktree's root (a `volta` key in package.json counts), or null. */
+function versionFilesIn(worktree: string): string | null {
+  for (const f of VERSION_FILES) {
+    try {
+      lstatSync(join(worktree, f))
+      return f
+    } catch {
+      // not there
+    }
+  }
+  try {
+    if (/"volta"\s*:/.test(readFileSync(join(worktree, 'package.json'), 'utf8'))) return 'package.json (volta)'
+  } catch {
+    // none
+  }
+  return null
+}
+
+const VERSION_PROBES: Record<string, string[]> = {
+  node: ['--version', '-v'],
+  java: ['--version', '-version'],
+  javac: ['--version', '-version'],
+  python: ['--version', '-V'],
+  python3: ['--version', '-V'],
+  pip: ['--version', '-V'],
+  pip3: ['--version', '-V'],
+  ruby: ['--version'],
+  perl: ['--version', '-v'],
+  php: ['--version', '-v'],
+  gcc: ['--version'],
+  clang: ['--version'],
+  make: ['--version'],
+  cmake: ['--version'],
+  jq: ['--version'],
+  bash: ['--version'],
+  docker: ['--version', '-v'],
+  podman: ['--version', '-v'],
+  rg: ['--version', '-V'],
+  sed: ['--version'],
+  grep: ['--version', '-V'],
+}
+
+/**
+ * Programs that build, test or run the repository's code: the agent wrote that code, so on this machine they are a
+ * person's call. In the runner's sandbox (no network, only the worktree mounted, its own home) they are what
+ * `yoda-check test` runs already. Installs and publishing stay as designed (`yoda-check install`; a person).
+ */
+const SANDBOX_TOOLS = new Set([
+  'mvn', 'mvnw', 'gradle', 'gradlew', 'ant', 'sbt', 'lein', 'bazel', 'make', 'gmake', 'cmake', 'ninja', 'just', 'rake',
+  'npm', 'pnpm', 'yarn', 'bun', 'deno', 'npx', 'pnpx', 'bunx', 'node', 'tsc', 'tsx', 'ts-node', 'jest', 'vitest', 'mocha', 'karma', 'playwright', 'cypress',
+  'eslint', 'prettier', 'biome', 'oxlint', 'stylelint', 'nuxi', 'nuxt', 'vue-tsc', 'webpack', 'vite', 'rollup', 'esbuild', 'babel', 'swc', 'turbo', 'nx', 'lerna', 'gulp', 'grunt',
+  'python', 'python3', 'pytest', 'tox', 'nox', 'ruff', 'black', 'isort', 'flake8', 'mypy', 'pylint',
+  'go', 'cargo', 'rustc', 'java', 'javac', 'kotlinc', 'groovy', 'scala', 'dotnet', 'swift', 'ruby', 'perl', 'php', 'rubocop', 'gcc', 'clang', 'cc', 'c++',
+  'sh', 'bash', 'timeout',
+])
+/** A package manager's own commands that install, publish or change settings (not a script of the repository). */
+const PM_OWN = /^(install|i|ci|add|update|upgrade|up|remove|rm|uninstall|un|unlink|link|ln|publish|unpublish|login|logout|adduser|token|deploy|release|version|config|set|get|owner|access|team|dist-tag|star|profile|org|hook|whoami|init|create|self-update|setup|env|store|cache|audit|outdated|view|info|search|fund|doctor|ping|pack|prune|dedupe|rebuild|import|patch|patch-commit|server|dlx|x|global|bin|root|prefix)$/
+const PUBLISH_WORD = /^(deploy|release|publish|upload|login|logout|adduser|token|uploadArchives)$|^(release|deploy|publish|nexus|sonatype)[:-]|:(deploy|release|publish)$/
+
+/**
+ * 1.82.0: may this command run in the runner's sandbox (`yoda-check run`)? A build, test or script of the repository:
+ * a program by its path inside the run's folders, or a tool of SANDBOX_TOOLS that does not install or publish.
+ */
+function inSandbox(argv: string[], worktree: string, roots: string[]): boolean {
+  if (argv.some(isDynamic)) return false
+  const name = argv[0] ?? ''
+  const base = name.slice(name.lastIndexOf('/') + 1)
+  const args = argv.slice(1)
+  if (name.includes('/')) return checkPath(name, worktree, roots) === null && !args.some((a) => PUBLISH_WORD.test(a))
+  if (!SANDBOX_TOOLS.has(base)) return false
+  if (base === 'timeout') {
+    let i = 0
+    while (i < args.length && args[i]!.startsWith('-')) i++
+    return /^\d+(\.\d+)?[smhd]?$/.test(args[i] ?? '') && args.length > i + 1 && inSandbox(args.slice(i + 1), worktree, roots)
+  }
+  if (base === 'sh' || base === 'bash') return !!args[0] && !args[0].startsWith('-') && checkPath(args[0], worktree, roots) === null
+  if (['npm', 'pnpm', 'yarn', 'bun'].includes(base)) {
+    const sub = args.find((a) => !a.startsWith('-'))
+    return sub ? !PM_OWN.test(sub) : args.length === 1 && /^(--version|-v)$/.test(args[0]!)
+  }
+  if (['npx', 'pnpx', 'bunx'].includes(base)) return args.length > 0 && !args.some((a) => /^(-p|--package)(=|$)/.test(a))
+  return !args.some((a) => PUBLISH_WORD.test(a))
 }
 
 // --- git ---------------------------------------------------------------------------------------------------------
@@ -517,7 +1115,13 @@ const GIT_SPECS: Record<string, Spec> = {
   'merge-base': { flags: 'a', long: ['--is-ancestor', '--all', '--fork-point', '--octopus', '--independent'] },
   'show-ref': { flags: 'sq', long: ['--heads', '--tags', '--head', '--verify', '--hash', '--quiet', '--exists'], values: { '--abbrev': 'opt' } },
   add: { flags: 'AuNvn', long: ['--all', '--update', '--intent-to-add', '--verbose', '--dry-run', '--ignore-removal', '--no-all'] },
-  commit: { flags: 'asqnv', long: ['--all', '--signoff', '--quiet', '--no-verify', '--verbose', '--allow-empty', '--no-edit'], values: { '-m': 'text', '--message': 'text', '--author': 'text', '--date': 'text' } },
+  commit: { flags: 'asqnv', long: ['--all', '--signoff', '--quiet', '--no-verify', '--verbose', '--allow-empty', '--no-edit', '--amend', '--reset-author'], values: { '-m': 'text', '--message': 'text', '--author': 'text', '--date': 'text', '--fixup': 'text', '--squash': 'text' } },
+  // 1.82.0: the task branch's own history. No merge strategy (`-s` runs a git-merge-<name> program), no -i or --exec.
+  merge: { flags: 'qn', long: ['--no-edit', '--ff-only', '--no-ff', '--ff', '--abort', '--continue', '--quit', '--no-commit', '--commit', '--squash', '--stat', '--no-stat', '--quiet', '--no-verify', '--no-progress'], values: { '-m': 'text', '--message': 'text' } },
+  rebase: { flags: 'q', long: ['--abort', '--continue', '--skip', '--quit', '--keep-base', '--quiet', '--no-verify', '--committer-date-is-author-date', '--reset-author-date', '--no-autosquash', '--no-autostash', '--no-update-refs', '--empty=drop', '--empty=keep'], values: { '--onto': 'text' } },
+  reset: { flags: 'qN', long: ['--soft', '--mixed', '--hard', '--keep', '--merge', '--quiet'] },
+  'cherry-pick': { flags: 'nxs', long: ['--abort', '--continue', '--skip', '--quit', '--no-commit', '--signoff', '--ff', '--allow-empty', '--keep-redundant-commits'], values: { '-m': 'num', '--mainline': 'num' } },
+  revert: { flags: 'ns', long: ['--abort', '--continue', '--skip', '--quit', '--no-commit', '--no-edit', '--signoff'], values: { '-m': 'num', '--mainline': 'num' } },
   restore: { flags: 'SWq', long: ['--staged', '--worktree', '--quiet', '--ours', '--theirs'], values: { '-s': 'text', '--source': 'text' } },
   rm: { flags: 'rqn', long: ['--cached', '--quiet', '--dry-run', '--ignore-unmatch'] },
   mv: { flags: 'knv', long: ['--dry-run', '--verbose'] },
@@ -544,7 +1148,8 @@ export function withoutGitGlobals(argv: readonly string[]): string[] | null {
  * review B1); each subcommand is allowed only in its known shape (GIT_SPECS), with no option that writes a file or
  * runs a program on any subcommand (B3). The runner's git guard pins the repository and hardens git's config as well.
  */
-function judgeGit(args: string[], worktree: string, roots: string[], linksOut = false): Verdict {
+function judgeGit(args: string[], worktree: string, roots: string[], linksOut = false, broker?: SupervisorScope['gitBroker']): Verdict {
+  if (args.length === 1 && (args[0] === '--version' || args[0] === 'version')) return allowed('git --version prints its version')
   let i = 0
   while (i < args.length && args[i]!.startsWith('-')) {
     const a = args[i]!
@@ -556,7 +1161,22 @@ function judgeGit(args: string[], worktree: string, roots: string[], linksOut = 
     return asked(`git ${a} changes where or how git works`)
   }
   const sub = args[i] ?? ''
-  const rest = args.slice(i + 1)
+  let rest = args.slice(i + 1)
+  if (isDynamic(sub)) return asked(`git ${shownWord(sub)}: a git command the runner's policy cannot know`)
+  // 1.82.0: a value the script computes, before `--`, could be read as an option (`--output=…`): a person's call.
+  // After `--` it is a pathspec, which git keeps inside the repository: a read-only command may take it.
+  const dash = rest.indexOf('--')
+  const unknown = rest.findIndex(isDynamic)
+  if (unknown >= 0 && (dash < 0 || unknown < dash)) return asked(`git ${sub} ${shownWord(rest[unknown]!)}: a value the runner's policy cannot know, before \`--\` (git could read it as an option)`)
+  if (unknown >= 0) {
+    if (!GIT_PATHSPEC_READ.has(sub)) return asked(`git ${sub} with a path the runner's policy cannot know (only reading git commands take one after \`--\`)`)
+    rest = rest.map((a, n) => (n > dash && isDynamic(a) ? '.' : a))
+  }
+  // 1.82.0: the network through the runner's broker, only for the task branch (the git guard takes it apart again).
+  if (sub === 'fetch' || sub === 'pull' || sub === 'push') {
+    if (!broker) return sub === 'push' ? refused('git push is not for the agent on this runner: the runner pushes the branch itself') : asked(`git ${sub} reaches the network`)
+    return judgeBrokered(sub, rest, broker, linksOut)
+  }
   if (GIT_NEVER.has(sub)) return refused(`git ${sub} is not for the agent: the runner pushes the branch itself, and the remote and git's settings stay as they are`)
   for (const a of rest) {
     if (a === '--') break
@@ -570,7 +1190,19 @@ function judgeGit(args: string[], worktree: string, roots: string[], linksOut = 
   // and with such links already in the worktree, nothing that moves or restores files runs without one.
   if (sub === 'restore' && rest.some((a) => /^(-s|--source(=|$)|-[A-Za-z]*s)/.test(a))) return asked('git restore --source can bring back a link that points out of the worktree')
   if (linksOut && ['mv', 'restore', 'checkout', 'switch', 'reset', 'stash', 'apply', 'am', 'cherry-pick', 'revert', 'merge', 'rebase', 'pull'].includes(sub)) return refused(`git ${sub} is not for the agent in this worktree: it holds links that point out of it, which a moved or restored file could become`)
-  if (sub === 'commit' && rest.some((a) => a === '--amend' || a.startsWith('--fixup') || a.startsWith('--squash'))) return asked('git commit --amend rewrites a commit')
+  // Security re-review of PR #163, A3: a commit brought in (merge, rebase, cherry-pick, revert, reset, checkout) can
+  // hold a link out of the run's folders, which a read checked while the path was a plain file would then follow.
+  // (`git reset --soft` leaves the index and the worktree as they are; a mixed reset fills the index, which a later
+  // `git restore` writes out: re-review 2, N1. A restore or a checkout of paths writes from the index.)
+  const stagedOnly = sub === 'restore' && rest.some((a) => a === '--staged' || /^-[A-Za-z]*S/.test(a)) && !rest.some((a) => a === '--worktree' || /^-[A-Za-z]*W/.test(a))
+  if ((GIT_BRINGS_TREE.has(sub) && !(sub === 'reset' && rest.includes('--soft'))) || (sub === 'restore' && !stagedOnly)) {
+    const revs = sub === 'restore' ? [] : gitRevWords(sub, rest)
+    const index = sub === 'restore' || sub === 'checkout'
+    const inc = revs.length || index ? incomingLinksOut(worktree, roots, revs, { both: sub === 'rebase', index }) : null
+    if (inc?.links.length) return asked(`git ${sub} would bring in links that point out of the run's folders (${inc.links.slice(0, 3).join(', ')})`)
+  }
+  // 1.82.0: the agent edits its own branch's history (amend, rebase, reset, cherry-pick, revert): it is pushed only to
+  // that branch, with a lease. An interactive rebase or one that runs commands (-i, -x/--exec) is not among them.
   if (sub === 'branch') {
     if (rest.some((a) => BRANCH_DESTROY.test(a))) return refused('deleting, moving or forcing a branch is not for the agent: it works on the run\'s branch')
     if (rest.every((a) => BRANCH_LIST.test(a) || (!a.startsWith('-') && rest.some((o) => /^--(no-)?(contains|merged|points-at)$/.test(o))))) return allowed('lists branches')
@@ -582,6 +1214,53 @@ function judgeGit(args: string[], worktree: string, roots: string[], linksOut = 
   const v = judgeSpec(`git ${sub}`, spec, rest, worktree, roots)
   return v.verdict === 'allow' ? allowed(`git ${sub} inside the worktree`) : v
 }
+/**
+ * 1.82.0: `git fetch`, `git pull` and `git push` as the git guard takes them to the runner's broker (git-guard.ts):
+ * origin only; fetch and pull of the task branch or the default branch; push of HEAD to the task branch, a
+ * fast-forward or `--force-with-lease` (no --force, + refspec, --delete, --tags, --all, --mirror, other branch).
+ */
+function judgeBrokered(sub: 'fetch' | 'pull' | 'push', rest: string[], b: { branch: string; defaultBranch: string }, linksOut: boolean): Verdict {
+  const isBranch = (r: string, name: string) => r === name || r === `refs/heads/${name}`
+  const pos: string[] = []
+  if (sub === 'fetch' || sub === 'pull') {
+    const flags = sub === 'fetch' ? ['-q', '--quiet', '-v', '--verbose', '-p', '--prune', '--no-tags', '--all', '--no-recurse-submodules'] : ['--rebase', '-r', '--rebase=true', '--no-rebase', '--rebase=false', '--ff-only', '--no-ff', '--ff', '--no-edit', '-q', '--quiet', '-v', '--verbose', '--no-tags', '--stat', '--no-stat', '-n']
+    for (const a of rest) {
+      if (flags.includes(a)) continue
+      if (a.startsWith('-')) return refused(`git ${sub} ${a}: the runner ${sub === 'fetch' ? 'fetches' : 'pulls'} only with plain options`)
+      pos.push(a)
+    }
+    if (pos.length && pos[0] !== 'origin') return refused(`git ${sub} ${pos[0]}: only origin, through the runner`)
+    if (pos.length > (sub === 'pull' ? 2 : 3)) return refused(`git ${sub}: one branch at most`)
+    const other = pos.slice(1).find((r) => !isBranch(r, b.branch) && !isBranch(r, b.defaultBranch))
+    if (other) return refused(`git ${sub} origin ${other}: only ${b.branch} or ${b.defaultBranch}`)
+    if (sub === 'pull' && linksOut) return refused('git pull is not for the agent in this worktree: it holds links that point out of it, which a merged file could become')
+    return allowed(sub === 'fetch' ? 'git fetch through the runner' : `git pull of ${pos[1] ?? b.branch} into ${b.branch}, through the runner`)
+  }
+  for (const a of rest) {
+    if (['-q', '--quiet', '-v', '--verbose', '-u', '--set-upstream', '--no-verify', '--force-if-includes', '--progress', '--no-progress', '--force-with-lease'].includes(a)) continue
+    if (a.startsWith('--force-with-lease=')) {
+      const v = a.slice('--force-with-lease='.length)
+      const c = v.indexOf(':')
+      if (!isBranch(c < 0 ? v : v.slice(0, c), b.branch)) return refused(`git push ${a}: a lease only on ${b.branch}`)
+      if (c >= 0 && v.slice(c + 1) !== '' && !/^[0-9a-f]{40,64}$/.test(v.slice(c + 1))) return refused(`git push ${a}: give the lease as the full commit id`)
+      continue
+    }
+    if (a.startsWith('-')) return refused(`git push ${a}: the agent pushes only its own branch, a fast-forward or --force-with-lease (no --force, --delete, --tags, --all or --mirror)`)
+    pos.push(a)
+  }
+  if (pos.length && pos[0] !== 'origin') return refused(`git push ${pos[0]}: only origin, through the runner`)
+  if (pos.length > 2) return refused('git push: one refspec, HEAD or the task branch')
+  const spec = pos[1] ?? 'HEAD'
+  if (spec.startsWith('+')) return refused(`git push ${spec}: a + refspec is a plain force push (use --force-with-lease)`)
+  const c = spec.indexOf(':')
+  const src = c < 0 ? spec : spec.slice(0, c)
+  const dst = c < 0 ? spec : spec.slice(c + 1)
+  if (!(src === 'HEAD' || isBranch(src, b.branch)) || !((c < 0 && dst === 'HEAD') || isBranch(dst, b.branch))) return refused(`git push ${spec}: only HEAD to ${b.branch}, never ${b.defaultBranch} or another branch`)
+  return allowed(`git push of ${b.branch} through the runner`)
+}
+
+/** Git commands that only read, where a pathspec after `--` may be a value the script computes (git keeps it inside the repository). */
+const GIT_PATHSPEC_READ = new Set(['diff', 'log', 'show', 'ls-files', 'ls-tree', 'grep', 'status', 'blame'])
 /** `git branch` options that only list (anything else creates, moves or deletes a branch). */
 const BRANCH_LIST = /^(--show-current|--list|-l|-a|--all|-r|--remotes|-v|-vv|--verbose|--no-color|--color(=.*)?|--column(=.*)?|--no-column|--sort=.*|--format=.*|--contains|--no-contains|--merged|--no-merged|--points-at|--abbrev=.*|--no-abbrev|-i|--ignore-case)$/
 const BRANCH_DESTROY = /^(-d|-D|--delete|-m|-M|--move|-c|-C|--copy|-f|--force|-u|--set-upstream-to(=.*)?|--unset-upstream|--edit-description)$/
@@ -688,6 +1367,63 @@ process.stdin.on('end', () => {
 })
 `
 
+/**
+ * 1.82.0: the PreToolUse hook of a run in Claude Code auto mode (agent-settings.ts). It runs before Claude Code's own
+ * permission check and its auto-mode classifier (checked with Claude Code 2.1.337: a hook's "ask" goes to the
+ * permission prompt tool, the supervisor; with no decision, the classifier decides and allowed even `git push --force`
+ * and `curl | bash` in a test). So Yoda's rules come first, here: the runner's policy allows (with its rewrite) or
+ * refuses, every escalation goes to the supervisor ("ask": core's AI, a person), and only Yoda's own tools and Claude
+ * Code's bookkeeping are left to auto mode (`gate` in startSupervisor). No answer from the runner: "ask".
+ */
+export const AUTO_GATE_HOOK_SOURCE = String.raw`
+import { createConnection } from 'node:net'
+
+const SOCKET = process.argv[2]
+const out = (decision, reason, updatedInput) =>
+  process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: decision, permissionDecisionReason: reason, ...(updatedInput ? { updatedInput } : {}) } }), () => process.exit(0))
+const ask = () => out('ask', 'The runner supervises this call.')
+let raw = ''
+process.stdin.setEncoding('utf8')
+process.stdin.on('data', (d) => { raw += d; if (raw.length > 1_000_000) ask() })
+process.stdin.on('end', () => {
+  let ev
+  try { ev = JSON.parse(raw) } catch { return ask() }
+  if (!ev || typeof ev.tool_name !== 'string' || !ev.tool_input || typeof ev.tool_input !== 'object') return ask()
+  const timer = setTimeout(ask, 8000)
+  let buf = ''
+  const sock = createConnection(SOCKET)
+  sock.setEncoding('utf8')
+  sock.on('connect', () => sock.write(JSON.stringify({ kind: 'gate', tool_name: ev.tool_name, input: ev.tool_input }) + '\n'))
+  sock.on('data', (d) => {
+    buf += d
+    const nl = buf.indexOf('\n')
+    if (nl < 0) return
+    clearTimeout(timer)
+    let a
+    try { a = JSON.parse(buf.slice(0, nl)) } catch { return ask() }
+    if (!a || a.decision === null) process.exit(0)
+    if (a.decision === 'allow' || a.decision === 'deny' || a.decision === 'ask') return out(a.decision, String(a.reason ?? ''), a.decision === 'allow' && a.updatedInput && typeof a.updatedInput === 'object' ? a.updatedInput : undefined)
+    ask()
+  })
+  sock.on('error', () => { clearTimeout(timer); ask() })
+})
+`
+
+/**
+ * The tools the auto-mode gate sees: every one (security re-review of PR #163, A1: WebFetch outside the matcher was
+ * left to the classifier, which let it reach the network).
+ */
+export const AUTO_GATE_MATCHER = '*'
+
+/**
+ * Claude Code's own bookkeeping tools, which touch neither the shell, the files nor the network: the gate leaves them
+ * to Claude Code. (A subagent's own calls go through the gate again.)
+ */
+export const GATE_NO_OPINION = new Set(['TodoWrite', 'Task', 'Agent', 'BashOutput', 'KillBash', 'KillShell', 'TaskOutput', 'ExitPlanMode', 'ToolSearch'])
+
+/** What the auto-mode gate answers the hook: a decision, or null (Claude Code's auto mode decides). */
+export type GateAnswer = { decision: 'allow' | 'deny' | 'ask' | null; reason?: string; updatedInput?: Record<string, unknown> }
+
 /** A single-quoted shell word. */
 const shWord = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`
 
@@ -696,7 +1432,7 @@ export const SUPERVISOR_SERVER = 'yoda_supervisor'
 export const SUPERVISOR_TOOL = `mcp__${SUPERVISOR_SERVER}__approve`
 
 /** What the supervisor decided in a run, per distinct call (reported to core at the end: `report_tool_decisions`). */
-export type DecisionTally = Map<string, { tool: string; command: string; decision: 'allow' | 'deny'; why: string; count: number }>
+export type DecisionTally = Map<string, { tool: string; command: string; decision: 'allow' | 'deny' | 'auto'; why: string; count: number }>
 
 export type Escalate = (req: PromptRequest, local: LocalVerdict) => Promise<PromptAnswer>
 
@@ -713,6 +1449,11 @@ export type Supervisor = {
    * supervisor to put a Bash call through the pinned saver before Claude Code's own permission check.
    */
   hook: string | null
+  /** The answer to one prompt request, as over the socket (the tests ask it directly). */
+  answer: (req: PromptRequest) => Promise<PromptAnswer>
+  /** 1.82.0: in auto mode, the PreToolUse gate hook's command (replaces `hook`), and its answer (the tests ask it). */
+  autoHook: string | null
+  gate: (req: PromptRequest) => GateAnswer
   close: () => Promise<void>
 }
 
@@ -726,6 +1467,8 @@ export async function startSupervisor(
   log: (line: string) => void = () => {},
   /** 1.81.0: put the Bash calls its policy allows through this pinned token saver (its PreToolUse hook, `hook`). */
   rewrite: PinnedTokenSaver | null = null,
+  /** 1.82.0: the agent runs in Claude Code auto mode: write the gate hook (`autoHook`). */
+  opts: { auto?: boolean } = {},
 ): Promise<Supervisor> {
   const dir = await mkdtemp(join(tmpdir(), 'yoda-runner-sup-'))
   await chmod(dir, 0o700)
@@ -733,10 +1476,12 @@ export async function startSupervisor(
   await writeFile(program, SUPERVISOR_MCP_SOURCE, { mode: 0o400 })
   const hookProgram = rewrite ? join(dir, 'token-saver-hook.mjs') : null
   if (hookProgram) await writeFile(hookProgram, TOKEN_SAVER_HOOK_SOURCE, { mode: 0o400 })
+  const gateProgram = opts.auto ? join(dir, 'auto-gate-hook.mjs') : null
+  if (gateProgram) await writeFile(gateProgram, AUTO_GATE_HOOK_SOURCE, { mode: 0o400 })
   const socket = join(dir, 's.sock')
   const local: DecisionTally = new Map()
   let rewritten = 0
-  const tally = (tool: string, command: string, decision: 'allow' | 'deny', why: string) => {
+  const tally = (tool: string, command: string, decision: 'allow' | 'deny' | 'auto', why: string) => {
     const shown = redactCommand(command.replace(/\s+/g, ' ').trim()).slice(0, 300) || tool
     const key = `${tool}\0${shown}\0${decision}`
     const t = local.get(key)
@@ -747,10 +1492,69 @@ export async function startSupervisor(
     scope = withLinksOut(scope)
     if (scope.linksOut!.length) log(`supervisor: the worktree has, or may have, links out of the run's folders (${scope.linksOut!.slice(0, 5).join(', ')}): moving or restoring files with git is refused`)
   }
-  const answer = async (req: PromptRequest): Promise<PromptAnswer> => {
+  // Security review of PR #163, M2: a command in the sandbox (`yoda-check …`) can make links out of the worktree (the
+  // worktree is mounted there): from the first one on, the worktree is looked at again before each call.
+  let sandboxUsed = false
+  // Security re-review of PR #163, A3: and from the first git command on (a merge, rebase, pull or checkout can bring a
+  // link in), the same.
+  let gitUsed = false
+  const relook = (req: PromptRequest) => {
+    const was = sandboxUsed || gitUsed
+    if (req.tool_name === 'Bash' && typeof req.input.command === 'string' && /(^|[^A-Za-z0-9_.-])git([^A-Za-z0-9_.-]|$)/.test(req.input.command)) gitUsed = true
+    if (!was) return
+    const before = scope.linksOut?.length ?? 0
+    scope = withLinksOut({ ...scope, linksOut: undefined })
+    if (scope.linksOut!.length && !before) log(`supervisor: the worktree now has, or may have, links out of the run's folders (${scope.linksOut!.slice(0, 5).join(', ')}): moving or restoring files with git is refused`)
+  }
+  /**
+   * 1.82.0: auto mode's gate (AUTO_GATE_HOOK_SOURCE), on every tool (security re-review of PR #163, A1 and A2). Yoda's
+   * rules first: the policy's allow (with the sandbox's or the token saver's rewrite) and refusal stand, and everything
+   * it would escalate goes to the supervisor ("ask": Yoda's AI for a low risk, then a person), as without auto mode.
+   * Claude Code's classifier decides only what the gate has no opinion on: Yoda's own tools (Claude Code's allow and
+   * deny rules decide them) and Claude Code's bookkeeping tools (GATE_NO_OPINION). Another MCP server's tool goes to
+   * the supervisor; any other tool (WebFetch, WebSearch, one a later Claude Code adds) is refused.
+   */
+  const gate = (req: PromptRequest): GateAnswer => {
+    if (req.tool_name.startsWith('mcp__yoda__') || GATE_NO_OPINION.has(req.tool_name)) {
+      tally(req.tool_name, req.tool_name, 'auto', 'not a shell, file or network tool: Claude Code decides')
+      return { decision: null }
+    }
+    if (req.tool_name.startsWith('mcp__')) return { decision: 'ask', reason: `The runner supervises it (${req.tool_name} is not one of Yoda's tools).` }
+    relook(req)
     const v = judgeLocally(req, scope)
     if (v.verdict === 'allow') {
       tally(req.tool_name, v.normalized, 'allow', v.why)
+      const boxed = req.tool_name === 'Bash' && (!!v.updated || /(^|[\s;&|(])yoda-check(\s|$)/.test(v.normalized))
+      if (boxed) sandboxUsed = true
+      if (v.updated) {
+        log(`supervisor: runs ${redactCommand(v.normalized).slice(0, 160)} in the runner's sandbox`)
+        return { decision: 'allow', reason: v.why, updatedInput: { ...req.input, command: v.updated } }
+      }
+      if (boxed) log(`supervisor: runs ${redactCommand(v.normalized).slice(0, 160)} (yoda-check)`)
+      const through = req.tool_name === 'Bash' && rewrite && typeof req.input.command === 'string' ? rewriteForTokenSaver(req.input.command, rewrite, scope.bashDenials ?? []) : null
+      if (through) rewritten++
+      return { decision: 'allow', reason: v.why, ...(through ? { updatedInput: { ...req.input, command: through } } : {}) }
+    }
+    if (v.verdict === 'deny') {
+      tally(req.tool_name, v.normalized, 'deny', v.why)
+      log(`supervisor: refused ${req.tool_name} ${redactCommand(v.normalized).slice(0, 160)}: ${v.why}`)
+      return { decision: 'deny', reason: `Refused by the runner's policy: ${v.why}.` }
+    }
+    return { decision: 'ask', reason: `The runner supervises it (${v.why}).` }
+  }
+  const answer = async (req: PromptRequest): Promise<PromptAnswer> => {
+    relook(req)
+    const v = judgeLocally(req, scope)
+    if (v.verdict === 'allow') {
+      tally(req.tool_name, v.normalized, 'allow', v.why)
+      const boxed = req.tool_name === 'Bash' && (!!v.updated || /(^|[\s;&|(])yoda-check(\s|$)/.test(v.normalized))
+      if (boxed) sandboxUsed = true
+      // Security review of PR #163, L3: every command that runs in the sandbox is in the runner's log.
+      if (v.updated) {
+        log(`supervisor: runs ${redactCommand(v.normalized).slice(0, 160)} in the runner's sandbox`)
+        return { behavior: 'allow', updatedInput: { ...req.input, command: v.updated } }
+      }
+      if (boxed) log(`supervisor: runs ${redactCommand(v.normalized).slice(0, 160)} (yoda-check)`)
       return { behavior: 'allow', updatedInput: req.input }
     }
     if (v.verdict === 'deny') {
@@ -759,7 +1563,7 @@ export async function startSupervisor(
       return { behavior: 'deny', message: `Refused by the runner's policy: ${v.why}.` }
     }
     try {
-      return await escalate(req, v)
+      return await escalate(req, scope.linksOut?.length ? { ...v, linksOut: true } : v)
     } catch (err) {
       const why = err instanceof Error ? err.message : String(err)
       return { behavior: 'deny', message: `Not run: the approval could not be asked for (${why.slice(0, 200)}). Carry on without it, or say in your summary what you needed.` }
@@ -767,7 +1571,9 @@ export async function startSupervisor(
   }
   /** 1.81.0: the call through the pinned saver when the policy allows it as it is, else null (it runs as written). */
   const rewriteAllowed = (command: string): string | null => {
-    if (!rewrite || judgeLocally({ tool_name: 'Bash', input: { command } }, scope).verdict !== 'allow') return null
+    const v = rewrite ? judgeLocally({ tool_name: 'Bash', input: { command } }, scope) : null
+    // (A call put into the sandbox is rewritten at the permission prompt instead.)
+    if (!rewrite || v?.verdict !== 'allow' || v.updated) return null
     const through = rewriteForTokenSaver(command, rewrite, scope.bashDenials ?? [])
     if (through) rewritten++
     return through
@@ -789,6 +1595,11 @@ export async function startSupervisor(
       let req: PromptRequest
       try {
         const raw = JSON.parse(line) as Partial<PromptRequest> & { kind?: unknown; command?: unknown }
+        // 1.82.0: auto mode's gate hook.
+        if (raw.kind === 'gate') {
+          sock.end(`${JSON.stringify(gate({ tool_name: String(raw.tool_name ?? ''), input: raw.input && typeof raw.input === 'object' ? (raw.input as Record<string, unknown>) : {} }))}\n`)
+          return
+        }
         // 1.81.0: the token saver's hook: put this call through the saver? Only what the policy allows by itself.
         if (raw.kind === 'rewrite') {
           sock.end(`${JSON.stringify({ command: typeof raw.command === 'string' ? rewriteAllowed(raw.command) : null })}\n`)
@@ -816,7 +1627,10 @@ export async function startSupervisor(
     tool: SUPERVISOR_TOOL,
     local,
     rewritten: () => rewritten,
+    answer,
     hook: hookProgram ? `${shWord(process.execPath)} ${shWord(hookProgram)} ${shWord(socket)}` : null,
+    autoHook: gateProgram ? `${shWord(process.execPath)} ${shWord(gateProgram)} ${shWord(socket)}` : null,
+    gate,
     close: async () => {
       for (const s of sockets) s.destroy()
       await new Promise<void>((res) => server.close(() => res()))

@@ -1,6 +1,10 @@
 import { randomUUID } from 'node:crypto'
+import { existsSync } from 'node:fs'
 import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { homedir } from 'node:os'
 import { basename, join, relative } from 'node:path'
+import { startGitBroker, type GitBroker } from './git-broker.js'
+import { claudeAutoModeSupport } from './executors/claude.js'
 import { classifyGitRemote, giveBackOfErrno, redactGiveBack, type GiveBackCategory, type GiveBackCause, ARTIFACT_MAX_BYTES, ARTIFACT_MAX_FILES, artifactFormatOf, artifactMaxFiles, artifactNotes, evidenceContentType, evidenceUrlProblem, redactLog, splitAgentResult, splitDigest, type AgentResult, type PackSession, type RecordConventionInput, type SessionDigest, type RunnerCapability, type RunnerPartialCode, type RunTests, type RunUsage, type StepFile, UI_MOCKUP_CAPTURE_MINUTES } from '@yoda/shared'
 import { withMcpConfigFile, type RunnerConfig } from './config.js'
 import { McpToolError, type CoreClient, type RunCode } from './core.js'
@@ -19,7 +23,7 @@ import { ensureImage } from './sandbox-image.js'
 import { childEnv } from './executors/types.js'
 import { issueRefOf, leftoverCommitMessage, type LeftoverChange } from './commit-message.js'
 import { checksSummary, planChecks, retryPrompt, runChecks, type Check, type ChecksPlan } from './verify.js'
-import { SUPERVISOR_SERVER, startSupervisor, type Escalate, type Supervisor } from './supervisor.js'
+import { SUPERVISOR_SERVER, agentTempDirs, incomingLinksOut, packageCaches, startSupervisor, type Escalate, type Supervisor } from './supervisor.js'
 import { readSavings, saverForRun, tokenSaverFor, type TokenSaver } from './token-saver.js'
 import { APPROVAL_POLL_MS, approvalBinding, denialMessage, describeDecision } from './approvals.js'
 import type { McpServerEntry } from './config.js'
@@ -453,6 +457,11 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
   let checkTool: CheckTool | null = null
   /** 1.80.0: the run's supervisor (a code run's permission prompts), its MCP server, and when the agent's time ends. */
   let supervisor: Supervisor | null = null
+  /** 1.82.0: the agent's fetch, pull and push of its task branch, by the runner (git-broker.ts). */
+  let gitBroker: GitBroker | null = null
+  /** 1.82.0: Claude Code auto mode for this run: asked for and possible (`ok`), or why not; then whether it took. */
+  let autoMode: { ok: boolean; why: string } | null = null
+  let autoActive: { active: boolean; why?: string } | null = null
   /** 1.81.0: the run's token saver (pinned when the runner started) and the file of its savings. */
   let saver: TokenSaver | null = null
   let saverDb: string | null = null
@@ -464,6 +473,8 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
   let sandboxNote: string | null = null
   let agentUntil = 0
   let decisionsReported = false
+  /** 1.82.0: approvals of this run nobody answered in time (the agent may then stop for one: `await_approval`). */
+  let expiredApprovals = 0
   /** Core 1.47+: the run works on a branch imported into the work item (not a `yoda/…` one). */
   let isImported = false
   /** Gives the run back. Every failure is logged here with its reason (the same text core records). */
@@ -552,7 +563,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
     // command (CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR); a command line with a cd in it is shown to the decider whole.
     const binding = approvalBinding({ runId, tool, command, cwd: '.' })
     const deadline = Math.min(agentUntil - 60_000, Date.now() + cfg.approvalWaitMinutes * 60_000)
-    let st = await retry(() => core.requestToolApproval({ runId, requestKey, ...(repoId ? { repoId } : {}), tool, command, normalized: local.normalized, cwd: '.', ...(purpose ? { purpose } : {}), why: local.why, ...(local.outside?.length ? { outside: local.outside } : {}), ...(saver ? { tokenSavers: [{ name: saver.name, path: saver.path }] } : {}), waitSeconds: Math.max(0, Math.round((deadline - Date.now()) / 1000)) }))
+    let st = await retry(() => core.requestToolApproval({ runId, requestKey, ...(repoId ? { repoId } : {}), tool, command, normalized: local.normalized, cwd: '.', ...(purpose ? { purpose } : {}), why: local.why, ...(local.outside?.length ? { outside: local.outside } : {}), ...(local.linksOut ? { linksOut: true } : {}), ...(saver ? { tokenSavers: [{ name: saver.name, path: saver.path }] } : {}), waitSeconds: Math.max(0, Math.round((deadline - Date.now()) / 1000)) }))
     if (st.binding !== binding) return { behavior: 'deny', message: 'Not run: the approval core returned is for another call.' }
     if (st.status === 'pending') log(`run ${runId}: waiting for an approval of ${local.normalized.slice(0, 120)} (${local.why})`)
     while (st.status === 'pending') {
@@ -566,17 +577,20 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
       st = await retry(() => core.toolApprovalStatus({ runId, approvalId: id }))
     }
     if (st.binding !== binding) return { behavior: 'deny', message: 'Not run: the approval core returned is for another call.' }
+    if (st.status === 'expired') expiredApprovals++
     log(`run ${runId}: ${describeDecision(st)} for ${local.normalized.slice(0, 120)}`)
     return st.status === 'approved' ? { behavior: 'allow', updatedInput: req.input } : { behavior: 'deny', message: denialMessage(st) }
   }
   /** The runner's own decisions of the run, once, to core (the task records every decision). An older core: skipped. */
   const reportDecisions = async () => {
-    if (!supervisor || decisionsReported || !supervisor.local.size) return
+    // 1.82.0: asked-for auto mode is reported even with no decisions (the timeline says why it was not used).
+    const auto = autoActive ?? (autoMode ? { active: false, ...(autoMode.why ? { why: autoMode.why } : {}) } : null)
+    if (!supervisor || decisionsReported || (!supervisor.local.size && !auto)) return
     decisionsReported = true
     const decisions = [...supervisor.local.values()].slice(0, 200)
     const saved = saver && saverDb && supervisor.rewritten() ? readSavings(saver, saverDb) : null
     if (saved) log(`run ${runId}: ${saved.name} saved ~${saved.savedTokens} tokens over ${saved.commands} command(s)`)
-    await retry(() => core.reportToolDecisions({ runId, decisions, ...(saved ? { tokenSaver: saved } : {}) })).catch((err: unknown) => log(`run ${runId}: could not report the supervisor's decisions: ${shortError(err)}`))
+    await retry(() => core.reportToolDecisions({ runId, decisions, ...(saved ? { tokenSaver: saved } : {}), ...(auto ? { autoMode: auto } : {}) })).catch((err: unknown) => log(`run ${runId}: could not report the supervisor's decisions: ${shortError(err)}`))
   }
   /**
    * Runs the agent; when its session stops on a network or API error, waits for core and resumes the session (up
@@ -1058,6 +1072,8 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
           runKey: runId.slice(0, 8),
           fetch,
           ...(process.getuid ? { uid: process.getuid(), gid: process.getgid?.() } : {}),
+          // 1.82.0: the round's other checkouts and the package caches, read-only, for the agent's own commands.
+          runReadOnly: [...extraDirs.filter((d) => !d.writable).map((d) => d.path), ...packageCaches(process.env.HOME || homedir()).filter((p) => existsSync(p))],
         })
         checkTool = await installCheckTool(baked, {
           log: join(cfg.workRoot, runId, 'agent-checks.log'),
@@ -1086,11 +1102,49 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
           saverDb = join(cfg.workRoot, runId, 'token-saver.db')
           log(`run ${runId}: the agent's git and reads go through ${saver.name} ${saver.version} (${saver.path})`)
         }
+        const agentHome = process.env.HOME || homedir()
+        // 1.82.0: and Claude Code's folder of the run's background tasks (read only: the agent polls its build's output).
+        // 1.82.0: and the package caches a build reads (read only), with ~ and $HOME read as the agent's home.
+        const roots = [dir, ...extraDirs.map((d) => d.path), ...agentTempDirs(dir), ...packageCaches(agentHome)]
+        // 1.82.0: the agent fetches, pulls and pushes its own task branch, through the runner (its credentials).
+        if (repo.defaultBranch && pack.code.branch !== repo.defaultBranch) {
+          const ws = workspace
+          const branch = pack.code.branch
+          gitBroker = await startGitBroker({
+            ws,
+            branch,
+            defaultBranch: repo.defaultBranch,
+            imported: isImported,
+            lock: (fn) => withRepoLock(lockKey, fn),
+            ...(isImported ? { beforePush: () => core.checkPush({ runId, repoId: repo.repoId, branch }).then(() => undefined) } : {}),
+            pushed: (p) => core.recordAgentPush({ runId, repoId: repo.repoId, branch, ...p }).then(() => undefined),
+            // (A pull may rebase: HEAD's own commits are replayed too.)
+            incomingLinks: (rev) => incomingLinksOut(dir, roots, [rev], { both: true }).links,
+            log: (line) => log(`run ${runId}: ${line}`),
+          })
+        }
+        // 1.82.0: Claude Code auto mode (the runner's `autoMode`, the project's `runnerAutoMode`): only with the runner's
+        // own settings (the gate is their one hook), and only where the CLI takes it.
+        if (cfg.autoMode !== 'off' && pack.code.autoMode !== false) {
+          autoMode = (cfg.agentSettings ?? 'isolated') !== 'isolated' ? { ok: false, why: 'the runner loads its user\'s own Claude Code settings (agentSettings)' } : claudeAutoModeSupport()
+          if (!autoMode.ok) log(`run ${runId}: Claude Code auto mode not used: ${autoMode.why}`)
+        }
         supervisor = await startSupervisor(
-          { worktree: dir, roots: [dir, ...extraDirs.map((d) => d.path)], writable: [dir, ...extraDirs.filter((d) => d.writable).map((d) => d.path)], bashDenials: codeBashDenials(cfg.disallowedTools), ...(saver ? { tokenSavers: [{ name: saver.name, path: saver.path }] } : {}) },
+          {
+            worktree: dir,
+            roots,
+            home: agentHome,
+            writable: [dir, ...extraDirs.filter((d) => d.writable).map((d) => d.path)],
+            bashDenials: codeBashDenials(cfg.disallowedTools, { push: !!gitBroker }),
+            ...(gitBroker && repo.defaultBranch ? { gitBroker: { branch: pack.code.branch, defaultBranch: repo.defaultBranch } } : {}),
+            ...(saver ? { tokenSavers: [{ name: saver.name, path: saver.path }] } : {}),
+            // Security review of PR #163, B4: only a real sandbox (a container) takes the agent's own commands.
+            ...(checkTool?.run && checkTool.where === 'container' ? { sandboxRun: true } : {}),
+          },
           escalateToCore(repo.repoId),
           log,
           saver ? { name: saver.name, path: saver.path } : null,
+          { auto: !!autoMode?.ok },
         )
         mcpExtra = { [SUPERVISOR_SERVER]: supervisor.server }
       }
@@ -1107,7 +1161,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
       },
       dev && evidenceDir ? { profile: dev.profile, source: dev.source, evidencePrefix: `${relative(dir, evidenceDir)}/`, verified: checksPlan.mode !== 'off' && !!dev.profile?.test } : undefined,
       code && (upstream.length || upstreamMissing.length || (codegen && pack.code.repos.length > 1)) ? { upstream, missing: upstreamMissing, codegen } : undefined,
-      code && repo ? { issueRef: issueRefOf(repo), checks: checkTool ? { names: checkTool.names, where: checkTool.where } : null, supervised: !!supervisor } : undefined,
+      code && repo ? { issueRef: issueRefOf(repo), checks: checkTool ? { names: checkTool.names, where: checkTool.where, run: checkTool.run && checkTool.where === 'container' } : null, supervised: !!supervisor, ...(gitBroker && repo.defaultBranch ? { push: { defaultBranch: repo.defaultBranch } } : {}) } : undefined,
     )
 
     // Again just before the agent: the setup above (the remote's default branch, the checks) takes time a stop can arrive in.
@@ -1122,7 +1176,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
       timeoutMs: cfg.maxTurnsMinutes * 60_000,
       signal,
       ...(extraDirs.length ? { extraDirs } : {}),
-      ...(codeAllow.length ? { code: { allow: codeAllow, ...(checkTool ? { pathDirs: [checkTool.bin] } : {}), ...(supervisor ? { supervisor: { tool: supervisor.tool, server: SUPERVISOR_SERVER } } : {}), ...(supervisor && saver && saverDb ? { tokenSaver: { name: saver.name, path: saver.path, db: saverDb, ...(supervisor.hook ? { hook: supervisor.hook } : {}) } } : {}) } } : {}),
+      ...(codeAllow.length ? { code: { allow: codeAllow, ...(checkTool ? { pathDirs: [checkTool.bin] } : {}), ...(supervisor ? { supervisor: { tool: supervisor.tool, server: SUPERVISOR_SERVER } } : {}), ...(supervisor && saver && saverDb ? { tokenSaver: { name: saver.name, path: saver.path, db: saverDb, ...(supervisor.hook ? { hook: supervisor.hook } : {}) } } : {}), ...(gitBroker && repo?.defaultBranch ? { gitBroker: { socket: gitBroker.socket, branch: pack.code.branch, defaultBranch: repo.defaultBranch } } : {}), ...(supervisor?.autoHook ? { autoMode: { hook: supervisor.autoHook } } : {}) } } : {}),
     }
     /** 1.79.0: the runner's fallback commit of what the agent left uncommitted, described from the change itself. */
     const leftoverMessage = (changes: LeftoverChange[]) => leftoverCommitMessage(changes, { issueRef: issueRefOf(repo), summary: result.summary })
@@ -1138,6 +1192,12 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
       result = await runAgent(agentInput, false)
     }
     await session?.close()
+    // 1.82.0: did the session run in auto mode? The model, the plan or an admin's setting can turn it off (it then
+    // starts in another mode, and Yoda's AI and people decide as before).
+    if (autoMode?.ok && result.permissionMode) {
+      autoActive = result.permissionMode === 'auto' ? { active: true } : { active: false, why: `the session started in ${result.permissionMode} mode (the model, the plan or an admin's setting)` }
+      if (!autoActive.active) log(`run ${runId}: Claude Code auto mode not used: ${autoActive.why}`)
+    }
     for (const d of result.denied ?? []) denied.add(d)
     if (result.notStarted) throw new EnvironmentError(result.summary, true, 'agent_missing')
     if (result.sessionLost) return await lost('the agent session is gone')
@@ -1151,6 +1211,16 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
     takeDigest()
     if (ended.signal.aborted || result.needsHuman) {
       if (!ended.signal.aborted) await reportDecisions()
+      // 1.82.0: the agent stopped for an approval nobody answered in time but did not park the run itself: park it on
+      // that approval, so the task page asks a person (never "waiting" without a question). Already parked: nothing.
+      if (!ended.signal.aborted && expiredApprovals) {
+        await retry(() => core.awaitApproval({ runId, why: result.summary.slice(0, 500) })).then(
+          (a) => log(`run ${runId}: parked on the approval ${a.approvalId} nobody answered in time`),
+          (err: unknown) => {
+            if (!runNotActive(err)) log(`run ${runId}: could not park the run on its approval: ${shortError(err)}`)
+          },
+        )
+      }
       log(`run ${runId}: waiting for a person`)
       // D8: the answer comes back to this runner, which continues the same session in the same worktree.
       if (result.needsHuman && packSession && workspace && cfg.keepWorktreesGb > 0) keepForFollowUp = true
@@ -1344,6 +1414,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
     await session?.close(0)
     await checkTool?.cleanup().catch(() => undefined)
     await supervisor?.close().catch(() => undefined)
+    await gitBroker?.close().catch(() => undefined)
     await imageCleanup?.().catch(() => undefined)
     if (kept) {
       // Left for this runner to continue after its restart: worktrees, session and `<runId>.run.json` stay.
