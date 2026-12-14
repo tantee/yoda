@@ -646,6 +646,16 @@
     "pending": "Pending"
   },
   "events": {
+    "handoff": {
+      "issued": "Code agent code issued",
+      "started": "Started in a code agent",
+      "progress": "Progress from a code agent",
+      "repos_pending": "Handed back; repositories still waiting",
+      "handed_back": "Handed back from a code agent",
+      "released": "Released from a code agent",
+      "revoked": "Code agent access revoked",
+      "expired": "Code agent access expired"
+    },
     "system": "System",
     "work_item": {
       "created": "Work item created",
@@ -703,6 +713,8 @@
       "weekly_summary_outcome": "Weekly summary run finished"
     },
     "task": {
+      "outside_marked": "Marked to be done outside Yoda",
+      "outside_cleared": "Back to Yoda",
       "created": "Task created",
       "proposed": "Assignee proposed",
       "assigned": "Task assigned",
