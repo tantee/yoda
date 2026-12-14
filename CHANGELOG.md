@@ -96,6 +96,14 @@ its expired requests. Design: [runner supervised approvals](docs/design/runner-s
   - `awk -e` goes to a person.
   - Every `yoda-check` call is in the runner's log.
   - The one waiting for the round is told when someone else answers.
+## 1.81.1 — 2026-12-14
+
+**A topic's summary keeps its padding.** Upgrade the portal; nothing else changes.
+
+- **The summary box on a topic page has inner padding again.** A summary written by a person ("เขียนโดยบุคคล")
+  showed its text, from the heading "บริบท" on, flush against the box's border, because Vuetify's `.v-card` padding
+  overrode the card's own. It now has the same 16px padding as the other cards. The AI-written summary and the edit
+  form were already padded and are unchanged. A portal test now refuses `card-body` on a `<v-card>` tag.
 
 ## 1.81.0 — 2026-12-13
 

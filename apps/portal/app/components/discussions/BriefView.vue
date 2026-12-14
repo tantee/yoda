@@ -71,14 +71,17 @@ const editable = computed(() => props.canEdit && undecided.value && brief.value?
           <p class="pre mb-0">{{ brief.recommendation }}</p>
         </div>
       </AiDraft>
-      <v-card v-else class="card-body">
-        <template v-if="brief.context">
-          <h3 class="brief-sub">{{ t('discussions.brief.context') }}</h3>
-          <MarkdownView :source="brief.context" class="brief-reading" />
-        </template>
-        <div v-if="brief.recommendation" class="brief-rec" data-testid="brief-recommendation">
-          <h3 class="brief-sub">{{ t('discussions.brief.recommendation') }}<template v-if="recommendedTitle">: {{ recommendedTitle }}</template></h3>
-          <p class="pre mb-0">{{ brief.recommendation }}</p>
+      <!-- The padding sits on an inner div: on the v-card itself, Vuetify's `.v-card { padding: 0 }` wins over `.card-body`. -->
+      <v-card v-else data-testid="brief-person">
+        <div class="card-body">
+          <template v-if="brief.context">
+            <h3 class="brief-sub">{{ t('discussions.brief.context') }}</h3>
+            <MarkdownView :source="brief.context" class="brief-reading" />
+          </template>
+          <div v-if="brief.recommendation" class="brief-rec" data-testid="brief-recommendation">
+            <h3 class="brief-sub">{{ t('discussions.brief.recommendation') }}<template v-if="recommendedTitle">: {{ recommendedTitle }}</template></h3>
+            <p class="pre mb-0">{{ brief.recommendation }}</p>
+          </div>
         </div>
       </v-card>
     </template>
@@ -90,6 +93,8 @@ const editable = computed(() => props.canEdit && undecided.value && brief.value?
 .brief-title { margin: 0; font-size: 1rem; font-weight: 600; }
 .brief-sub { margin: 0 0 4px; font-size: .875rem; font-weight: 600; }
 .brief-reading { max-width: 720px; }
+/* The last block's bottom margin would stack on the card's padding. */
+.brief-reading :deep(> :last-child) { margin-bottom: 0; }
 .brief-rec { margin-top: 12px; }
 .brief-rec:first-child { margin-top: 0; }
 .brief-state { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 12px 16px; }
