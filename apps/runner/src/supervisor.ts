@@ -87,6 +87,26 @@ export type SupervisorScope = {
    * instead of going to a person.
    */
   sandboxRun?: boolean
+  /** 1.82.0: the home `~` and `$HOME` name for the agent (judged as that folder; unknown without it). */
+  home?: string
+}
+
+/**
+ * 1.82.0: the package caches a build reads (Maven's repository, Gradle's caches, the npm, pnpm and Yarn stores):
+ * read-only roots. Only the caches themselves: Maven's settings.xml and Gradle's gradle.properties sit beside them.
+ */
+export function packageCaches(home: string): string[] {
+  return [
+    ['.m2', 'repository'],
+    ['.gradle', 'caches'],
+    ['.gradle', 'wrapper', 'dists'],
+    ['.npm', '_cacache'],
+    ['Library', 'pnpm', 'store'],
+    ['.local', 'share', 'pnpm', 'store'],
+    ['.pnpm-store'],
+    ['Library', 'Caches', 'Yarn'],
+    ['.cache', 'yarn'],
+  ].map((p) => join(home, ...p))
 }
 
 /**
@@ -187,7 +207,23 @@ function checkPath(arg: string, worktree: string, roots: string[]): Verdict | nu
   if (arg === '' || arg === '-') return null
   // 1.82.0: a value the script computes ($(…), a variable from outside): the place it names is not known.
   if (isDynamic(arg)) return asked(`it names a path the runner's policy cannot know (${shownWord(arg)})`)
-  return inside(canon(arg, worktree), roots) ? null : refused(OUTSIDE(arg))
+  const real = canon(arg, worktree)
+  if (!inside(real, roots)) return refused(OUTSIDE(arg))
+  // 1.82.0: a credential file inside the run's folders (the worktree's .env or .npmrc) is a person's call.
+  return secretPath(arg) || secretPath(real) ? asked(`${arg} may hold credentials`) : null
+}
+
+/**
+ * 1.82.0: files and folders that hold credentials (the agent never reads them without a person): .env files, npm,
+ * PyPI, netrc and git credentials, keys and .ssh, cloud and cluster CLIs' folders, Docker's config, Maven's
+ * settings.xml, Gradle's gradle.properties in its home, keychains, and the runner's own config.
+ */
+const SECRET_PART = /^(\.env(\..*)?|\.npmrc|\.yarnrc(\.yml)?|\.pypirc|\.netrc|_netrc|\.git-credentials|\.ssh|\.aws|\.azure|\.kube|\.gnupg|\.docker|\.terraform\.d|id_(rsa|dsa|ecdsa|ed25519)[^/]*|.*\.(pem|key|p12|pfx|jks|keystore|keychain|keychain-db)|credentials(\.json)?|secrets?\.(ya?ml|json|env)|keychains)$/i
+export function secretPath(p: string): boolean {
+  const parts = p.split('/')
+  if (parts.some((x) => SECRET_PART.test(x))) return true
+  const j = parts.join('/').toLowerCase()
+  return /(^|\/)\.m2\/settings(-security)?\.xml$|(^|\/)\.gradle\/gradle\.properties$|(^|\/)\.config\/(yoda-runner|gcloud|gh|glab-cli|hub|op|doctl)(\/|$)/.test(j)
 }
 
 /** A value an option takes: a count, text it matches or prints (never opened), a path, or an optional value written attached (`--color=never`, `-M50%`). */
@@ -574,7 +610,7 @@ export function judgeLocally(req: PromptRequest, scope: SupervisorScope): LocalV
     segments = read.segments
     background = read.operators.includes('&')
   } else {
-    const script = readScript(command)
+    const script = readScript(command, scope.home ? { HOME: scope.home } : {})
     if (!script.ok) return { verdict: 'escalate', why: `the runner's policy does not read ${script.why}`, normalized }
     const control = script.assigned.find(controlsShell)
     if (control) return { verdict: 'escalate', why: `it sets ${control}, which changes what the shell or the programs it starts do`, normalized }

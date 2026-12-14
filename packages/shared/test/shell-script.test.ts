@@ -50,9 +50,17 @@ describe('readScript (1.82.0)', () => {
   it('marks the background, and refuses what it does not read', () => {
     const bg = readScript('sleep 100 &')
     expect(bg.ok && bg.background).toBe(true)
-    for (const line of ['echo `id`', 'echo $((1+2))', 'echo ${a:-x}', '(cd x; ls)', 'cat <<EOF\nx\nEOF', 'cat <(ls)', 'ls *.java', 'f() { ls; }', 'echo $1', 'case x in a) ls;; esac', '[[ -f x ]]', 'cat ~/.ssh/id_rsa']) {
+    for (const line of ['echo `id`', 'echo $((1+2))', 'echo ${a:-x}', '(cd x; ls)', 'cat <<EOF\nx\nEOF', 'cat <(ls)', 'ls *.java', 'f() { ls; }', 'echo $1', 'case x in a) ls;; esac', '[[ -f x ]]', 'cat ~other/x', 'echo a=~/x']) {
       expect(readScript(line).ok, line).toBe(false)
     }
+  })
+
+  it('reads ~ at a word\'s start as $HOME: the home given, else unknown', () => {
+    const r = readScript('cat ~/.ssh/id_rsa; ls ~')
+    expect(r.ok && isDynamic(r.commands[0]!.argv[1]!)).toBe(true)
+    const known = readScript('ls ~/.m2/repository ~', { HOME: '/Users/a' })
+    expect(known.ok && known.commands[0]!.argv).toEqual(['ls', '/Users/a/.m2/repository', '/Users/a'])
+    expect(readScript("ls '~/x'", { HOME: '/Users/a' }).ok && readScript("ls '~/x'", { HOME: '/Users/a' })).toMatchObject({ commands: [{ argv: ['ls', '~/x'] }] })
   })
 
   it('knows the variables that change how the shell runs things', () => {

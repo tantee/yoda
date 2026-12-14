@@ -352,6 +352,13 @@ class Parser {
       if (c === '`') this.fail('a command substitution (`…`)')
       if (c === '{' || c === '}') this.fail('a brace expansion or command group')
       if (c === '*' || c === '?' || c === '[' || c === ']') this.fail('a glob (*, ?, […])')
+      // 1.82.0: `~` and `~/…` at a word's start are $HOME (judged as the home the caller knows, else unknown); `~user`,
+      // and `~` after `=` or `:`, are not read.
+      if (c === '~' && !parts.length && (this.i + 1 >= this.s.length || '/ \t\n;&|<>)'.includes(this.peek(1)))) {
+        parts.push({ k: 'var', name: 'HOME', quoted: true })
+        this.i++
+        continue
+      }
       if (c === '~' && (!parts.length || lastText().endsWith('=') || lastText().endsWith(':'))) this.fail('a ~ expansion')
       if (c === '=' && !parts.length) this.fail('a word starting with = (zsh runs =command expansion)')
       if (c === '!' || (c === '^' && !parts.length)) this.fail(`a ${c} (a pattern or history expansion in some shells)`)

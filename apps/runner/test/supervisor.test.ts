@@ -2,7 +2,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { agentTempDirs, findLinksOut, judgeLocally, sedPrints, withLinksOut, withoutGitGlobals, startSupervisor, type PromptRequest, type SupervisorScope } from '../src/supervisor.js'
+import { agentTempDirs, findLinksOut, judgeLocally, packageCaches, sedPrints, withLinksOut, withoutGitGlobals, startSupervisor, type PromptRequest, type SupervisorScope } from '../src/supervisor.js'
 import { bashRuleMatches } from '@yoda/shared'
 import { CODE_GIT_RULES, codeBashDenials } from '../src/build-tools.js'
 import { DEFAULT_ALLOWED_TOOLS, DEFAULT_DISALLOWED_TOOLS } from '../src/config.js'
@@ -759,5 +759,62 @@ describe('live 1.80/1.81: 2>&1 runs as the agent wrote it', () => {
     } finally {
       await sup.close()
     }
+  })
+})
+
+describe('1.82.0: read-only commands on sibling repositories and package caches, never credentials', () => {
+  const tmp = tempDir()
+  let scope: SupervisorScope
+  let home: string
+  beforeAll(() => {
+    home = join(tmp.dir, 'home')
+    const run = join(tmp.dir, 'run')
+    const wt = join(run, 'tnh-his-his-ui')
+    const up = join(run, 'tnh-his-his-service')
+    for (const d of [wt, up, join(home, '.m2', 'repository', 'org', 'rama'), join(home, '.ssh'), join(home, '.gradle'), join(home, '.config', 'yoda-runner'), join(home, 'Documents')]) mkdirSync(d, { recursive: true })
+    writeFileSync(join(up, 'pom.xml'), '<project/>')
+    writeFileSync(join(wt, '.env'), 'TOKEN=x')
+    writeFileSync(join(wt, '.npmrc'), '//r/:_authToken=x')
+    for (const f of ['.m2/settings.xml', '.ssh/id_rsa', '.npmrc', '.gradle/gradle.properties', '.config/yoda-runner/config.json', 'Documents/a.txt']) writeFileSync(join(home, f), 'x')
+    scope = { worktree: wt, roots: [wt, up, ...packageCaches(home)], writable: [wt], home, linksOut: [] }
+  })
+  afterAll(() => tmp.remove())
+  const judge = (cmd: string) => judgeLocally(bash(cmd), { ...scope, tokenSavers: PINNED })
+
+  it('allows the his-ui line and other reads of the caches and the upstream checkout', () => {
+    for (const cmd of [
+      'sed -n 44,52p ../tnh-his-his-service/pom.xml; ls ~/.m2/repository/org/rama/ 2>&1',
+      'ls $HOME/.m2/repository/org/rama',
+      'ls "$HOME/.m2/repository/org/rama"',
+      'find ~/.m2/repository/org/rama -name "*.pom"',
+      'cat ../tnh-his-his-service/pom.xml | head -20',
+    ]) {
+      expect(judge(cmd).verdict, cmd).toBe('allow')
+    }
+  })
+
+  it('keeps credentials and the rest of the home out', () => {
+    for (const cmd of [
+      'cat ~/.m2/settings.xml',
+      'cat ~/.m2/repository/../settings.xml',
+      'cat ~/.ssh/id_rsa',
+      'cat ~/.npmrc',
+      'cat $HOME/.gradle/gradle.properties',
+      'cat ~/.config/yoda-runner/config.json',
+      'cat ~/Documents/a.txt',
+      'ls ~',
+      'cat .env',
+      'cat .npmrc',
+      'ls ~other/x',
+      'HOME=/etc; cat ~/passwd',
+      'printf -v HOME %s /etc; cat ~/passwd',
+      'find ~/.m2/repository -name x -exec rm {} \;',
+      'find ~/.m2/repository -delete',
+      'touch ~/.m2/repository/x',
+      'echo x > ~/.m2/repository/x',
+    ]) {
+      expect(judge(cmd).verdict, cmd).not.toBe('allow')
+    }
+    expect(judgeLocally(bash('ls ~/.m2/repository'), { ...scope, home: undefined }).verdict).not.toBe('allow')
   })
 })
