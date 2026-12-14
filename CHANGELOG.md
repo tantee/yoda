@@ -4,6 +4,71 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.85.0 — 2026-12-14
+
+**Work outside Yoda, and a code step in your own code agent (ทำในโค้ดเอเจนต์).** One migration
+(`0100_task_handoffs`: the `task_handoffs` table and `work_items.outside_tasks`). Upgrade core, the portal and the
+runner package (the CLI ships in it). Nothing changes for a step nobody marks. Design:
+[code agent handoff](docs/design/code-agent-handoff.md) (decisions D1-D19).
+
+- **Any step can be marked "done outside Yoda".** `PUT /tasks/:id/outside` (`mode`: `outside` or `code_agent`,
+  an optional reason) by a planner, the assignee, or a member picking up an unassigned task. Runners never claim a
+  marked step (`claimTask` refuses with `done_outside`), any live run of it is released, and the task becomes a
+  person's task. `DELETE` gives it back: an AI step returns to the runners. Every mark and clear is on the timeline.
+- **The expected result (D14).** `GET /tasks/:id/outside` says what the step must deliver, derived from its template
+  task: for a code step, every planned repository's branch and merge request or a reason for no change; for a form,
+  a file template or a decision, those. The task page shows it under **ผลที่ต้องส่ง**.
+- **A code step in your own agent.** The assignee of a marked code step gets a one-time code (8 characters,
+  15 minutes, stored as a hash) and a command. `yoda-runner take <code> --url <core> --agent claude|codex|cursor|orca`
+  trades it for a token scoped to that one task (`yoda_ht_…`, hash only in core; 8 hours idle, 7 days at most; ends
+  when the task moves to someone else, is revoked, released or handed back), makes a work folder with a git worktree
+  per repository on the item's branch (from an earlier round's commits when there are some), writes `AGENTS.md`,
+  `CLAUDE.md` and `.yoda/` (the context pack, earlier rounds and review feedback, each repository's dev profile
+  commands, the expected result, the hand-back template), connects the agent to `/mcp` through
+  `yoda-runner mcp-header` (the token never sits in the folder) and starts the agent. With `--agent orca` the folder
+  becomes an Orca folder workspace and an agent starts there with the first prompt.
+- **The handoff's MCP tools.** A handoff token on `/mcp` gets its own tools, bound to the task: `get_handoff`,
+  `project_context`, `search_knowledge`, `post_progress`, `ask_human`, `write_knowledge` (facts and documents, at
+  most 10, as drafts) and `draft_hand_back`. They stop working when the handoff ends.
+- **Hand back.** `yoda-runner hand-back` refuses uncommitted work and planned repositories without commits (unless
+  `--no-change <folder>=<reason>`), runs the dev profile's typecheck, lint and tests on the developer's machine
+  (failing checks need a confirmation and are shown on the task), pushes with the developer's own git access, and
+  sends the head commits. Core checks each branch is at that commit on the code host, opens the merge requests as for
+  a runner, records "no change" repositories, submits the task as the developer, and keeps the session's digest for
+  the next round. Check output and the digest are redacted as runner logs are.
+- **The task page card.** **ทำนอก Yoda / ทำในโค้ดเอเจนต์**: mark, take, back to Yoda, the agent choice, the one-time
+  command with copy, the handoff's state, last contact and expiry, and **ยกเลิกสิทธิ์** (revoke).
+- **Not for no-AI projects or sensitive items (D10, D18).** A code step of a project with `noAi`, or of an item with a
+  sensitive defect, cannot go to a code agent; the card says why.
+- **Security review (before release).**
+  - **Who may mark (D19):** a member picks up only an unassigned task of their own role, never a review, approval or
+    OWNER task. Only planners (re)assign; a reassignment drops the previous person's draft, and an OWNER task goes
+    only to an independent owner.
+  - **Dev profile commands are the developer's to approve.** `hand-back` shows the commands from Yoda and asks
+    before running them on the developer's machine, again whenever they change (remembered per repository in
+    `~/.config/yoda/approved-checks.json`; `--yes` does not answer it).
+  - **The CLI trusts less.** A handoff id is never a path, a `.yoda/handoff.json` counts only in the work folder
+    `take` made, folders, refs and clone addresses from the server are checked (https only, `--` before git
+    arguments), and `--dir` refuses a folder inside a repository or with other files.
+  - **Limits and wording.** At most 50 progress notes and 10 questions per handoff. Checks show on the task as
+    *reported by the developer's machine*, and a code host that cannot read a branch head is named on the result.
+    The agent's first prompt is constant (the title stays in the files), the token ends when the person is no longer
+    staff, and failed codes across all addresses are logged as a warning (never refused, so bogus codes cannot
+    lock developers out). With Codex, the CLI says the token is in the agent's environment.
+  - **Re-review.** A dev profile command is printable ASCII on one line, with runs of at most four spaces (a
+    carriage return, an escape, a bidi override or long padding could make the approval prompt show another
+    command; a multi-line or non-ASCII `.yoda/dev.yml` command is now a profile problem, so put the script in the
+    repository). The CLI shows such a command escaped, with its length, and never offers it for approval, and shows a
+    command longer than 120 characters whole between two rules with its length. A profile saved before 1.85.0 still
+    reads: a command it holds that the rule refuses (Thai text, a tab, aligned spaces) is left out of runs and
+    hand-backs, never failing a run, and the project's **Dev profile** marks it with what to fix. Such a
+    check is also named where it would have run (*lint was skipped: the stored command needs a fix…*) in the
+    bundle, the `hand-back` output and the task's checks, so a shorter list is never read as a passing one. A repository path from the server is checked like the folders. On a sensitive defect, an AI session
+    no longer gets the extracted text of the earlier steps' files either, only the withheld marker.
+- Not in this release: the brief and pasted results for non-code steps (§14, next), automatic mode on agent hosts,
+  per-project handoff settings (the limits above are fixed for now), and the team language from the language
+  settings (1.84.0): the files are written for a Thai team with the agent working in English.
+
 ## 1.84.1 — 2026-12-14
 
 **Runner approvals: harmless commands from the first live 1.82 rounds no longer go to a person.** No migration.

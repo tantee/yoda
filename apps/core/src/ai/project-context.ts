@@ -1,6 +1,6 @@
 import { liveWorkflows } from '../workflow/catalog.js'
 import { infraSummary } from '../infra/ai.js'
-import { aiIntakeOn, isExtensionOnlyTemplate, type WorkflowTemplateDef } from '@yoda/shared'
+import { aiIntakeOn, isExtensionOnlyTemplate, runnableDevProfile, type WorkflowTemplateDef } from '@yoda/shared'
 import { and, asc, desc, eq, inArray, isNull, or, sql } from 'drizzle-orm'
 import type { Db, Tx } from '../db/client.js'
 import {
@@ -164,7 +164,7 @@ export async function loadProjectContext(
     defaultBranch: r.defaultBranch,
     connection: r.connectionName ? { name: r.connectionName, type: r.connectionType!, enabled: r.enabled!, lastTestOk: r.lastTestOk } : null,
     role: r.role ?? null,
-    codegen: r.devProfile?.codegen ?? null,
+    codegen: runnableDevProfile(r.devProfile)?.codegen ?? null,
   }))
   const repoRunners = runnerRows.filter((r) => r.capabilities.some((c) => REPO_CAPABILITIES.includes(c)))
 

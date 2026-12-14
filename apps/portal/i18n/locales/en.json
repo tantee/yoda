@@ -646,6 +646,17 @@
     "pending": "Pending"
   },
   "events": {
+    "handoff": {
+      "asked": "A code agent asked the team",
+      "issued": "Code agent code issued",
+      "started": "Started in a code agent",
+      "progress": "Progress from a code agent",
+      "repos_pending": "Handed back; repositories still waiting",
+      "handed_back": "Handed back from a code agent",
+      "released": "Released from a code agent",
+      "revoked": "Code agent access revoked",
+      "expired": "Code agent access expired"
+    },
     "system": "System",
     "work_item": {
       "created": "Work item created",
@@ -703,6 +714,8 @@
       "weekly_summary_outcome": "Weekly summary run finished"
     },
     "task": {
+      "outside_marked": "Marked to be done outside Yoda",
+      "outside_cleared": "Back to Yoda",
       "created": "Task created",
       "proposed": "Assignee proposed",
       "assigned": "Task assigned",
@@ -6091,7 +6104,13 @@
     "placeholders": "Use {files} for the changed files and {port} for the port. Never real patient data in the seed.",
     "save": "Save",
     "clear": "Clear",
-    "saved": "Dev profile saved"
+    "saved": "Dev profile saved",
+    "needsFix": "Saved before 1.85.0, these commands are left out of runs and code-agent hand-backs until fixed: {commands}. A command must be printable ASCII on one line with no run of more than four spaces; put anything longer in a script in the repository.",
+    "toFix": "{n} command(s) to fix: left out of runs",
+    "problem": {
+      "not_plain_ascii": "Use printable ASCII on one line (no Thai text, tabs or hidden characters); put the rest in a script in the repository.",
+      "long_space_run": "No run of more than four spaces."
+    }
   },
   "shared": {
     "name": "Shared work",
@@ -10143,7 +10162,11 @@
     "repinCheck": "Check what changes",
     "repinCommit": "Commit {commit}",
     "repinScripts": "This version has scripts or hooks: they run on every runner. Read them before pinning.",
-    "repinFiles": {"added": "Added", "changed": "Changed", "removed": "Removed"},
+    "repinFiles": {
+      "added": "Added",
+      "changed": "Changed",
+      "removed": "Removed"
+    },
     "reviewTitle": "Review {name} before switching it on",
     "reviewText": "This was imported from a runner's machine. Read every file: once switched on and published, every run gets it.",
     "reviewNoText": "Not shown (not a text file, or too large).",
@@ -10258,6 +10281,57 @@
       "memoryOrg": "The organisation's memory",
       "memoryTo": "The picked memory belongs to",
       "go": "Import {n} items"
+    }
+  },
+  "outside": {
+    "title": "Done outside Yoda",
+    "titleCode": "In a code agent",
+    "offer": "This step can be done outside Yoda (your own tool or agent) and its result handed back to this task. Runners skip a marked step.",
+    "offerCode": "Work this code step in your own code agent (Claude Code, Codex, Cursor, Orca) instead of a runner, and hand it back with yoda-runner hand-back.",
+    "reasonLabel": "Reason (optional)",
+    "mark": "Do outside Yoda",
+    "markCode": "Do in a code agent",
+    "marked": "{by} marked this step to be done outside Yoda. Done by: {who}",
+    "markedCode": "{by} marked this step for a code agent. Done by: {who}",
+    "nobody": "nobody yet",
+    "take": "Take it",
+    "clear": "Back to Yoda",
+    "expected": "Expected result",
+    "agentLabel": "Agent",
+    "issue": "Open in code agent",
+    "issueAgain": "New code",
+    "runThis": "Run this in your terminal before {time} (works once)",
+    "codeOnce": "The code {code} shows once. Whoever has it can take the task as you: do not pass it on.",
+    "copy": "Copy",
+    "copied": "Copied",
+    "lastSeen": "last seen {time}",
+    "until": "valid until {time}",
+    "revoke": "Revoke",
+    "agent": {
+      "claude-code": "Claude Code",
+      "codex": "Codex",
+      "cursor": "Cursor",
+      "orca": "Orca",
+      "other": "Other"
+    },
+    "state": {
+      "issued": "Waiting for the code",
+      "open": "Working",
+      "handed_back": "Handed back",
+      "released": "Released",
+      "revoked": "Revoked",
+      "expired": "Expired"
+    },
+    "reason": {
+      "no_ai": "This project does not use AI, so its code cannot go to a code agent",
+      "sensitive": "This item holds sensitive data, so it cannot go to a code agent",
+      "not_active": "This task is not open",
+      "not_code": "This step is not a code step",
+      "not_marked": "This task is not marked for a code agent",
+      "not_outside": "This task is not marked as done outside Yoda",
+      "not_live": "That handoff has already ended",
+      "task_unavailable": "This task is no longer yours",
+      "checks_failing": "Checks failed"
     }
   }
 }

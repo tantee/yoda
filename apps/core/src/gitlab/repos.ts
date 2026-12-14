@@ -1,5 +1,5 @@
 import { importedView } from '../imports/service.js'
-import type { Repo, WorkItemCode } from '@yoda/shared'
+import { devProfileNeedsFix, type Repo, type WorkItemCode } from '@yoda/shared'
 import { and, asc, eq, isNotNull } from 'drizzle-orm'
 import type { Db, Tx } from '../db/client.js'
 import { codeHostConnections, mergeRequests, projectRepos, tasks, workItemRepos, workItems } from '../db/schema.js'
@@ -29,6 +29,7 @@ export function toRepo(r: typeof projectRepos.$inferSelect, conn: ConnRef): Repo
     defaultBranch: r.defaultBranch,
     connection: conn?.id ? { id: conn.id, slug: conn.slug, name: conn.name, type: conn.type as 'gitlab' | 'github' } : null,
     devProfile: r.devProfile ?? null,
+    devProfileNeedsFix: devProfileNeedsFix(r.devProfile),
     role: r.role ?? null,
     createdAt: r.createdAt.toISOString(),
   }

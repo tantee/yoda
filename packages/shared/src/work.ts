@@ -1064,6 +1064,14 @@ export const EventType = z.enum([
    * payload `{ taskKey, step, note }`): the merge gate counts it as waived, never as done.
    */
   'code.branch_imported', 'code.branch_unlinked', 'code.push_held', 'work_item.approval_waived',
+  /**
+   * 1.85.0 work outside Yoda (docs/design/code-agent-handoff.md): a task was marked to be done outside (payload
+   * `{ mode, assigneeId, templateTaskKey }`) or given back (`{ mode, toAi }`); a handoff's life (payload `{ handoffId,
+   * personId?, agentKind? }`): issued (a one-time code), started (the code redeemed), progress from the agent
+   * (`{ note }`), repos_pending at hand-back, handed back, released by the developer, revoked (reason), expired.
+   */
+  'task.outside_marked', 'task.outside_cleared',
+  'handoff.issued', 'handoff.started', 'handoff.progress', 'handoff.repos_pending', 'handoff.handed_back', 'handoff.released', 'handoff.revoked', 'handoff.expired', 'handoff.asked',
 ])
 export type EventType = z.infer<typeof EventType>
 

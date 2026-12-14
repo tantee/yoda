@@ -21,6 +21,7 @@ import {
   workItems,
 } from '../src/db/schema.js'
 import { runMrEffect } from '../src/gitlab/effects.js'
+import { listProjectRepos } from '../src/gitlab/repos.js'
 import { InlineJobQueue } from '../src/jobs/queue.js'
 import { claimTask, listAvailableTasks, type RunnerCtx } from '../src/runners/claims.js'
 import { meFromPerson } from '../src/runners/records.js'
@@ -120,6 +121,22 @@ describe('failing checks (D12)', () => {
     await db.insert(runnerSettings).values({ id: 1, allowUnsandboxedChecks: true }).onConflictDoUpdate({ target: runnerSettings.id, set: { allowUnsandboxedChecks: true } })
     await db.insert(projectTestEnvironments).values({ projectId, url: 'https://booking-test.example.test/app' })
     expect((await getContextPack(deps, rc, runId)).code.checks).toEqual({ allowUnsandboxed: true, previewHosts: ['booking-test.example.test'] })
+  })
+
+  it('F1: a profile stored before 1.85.0 (Thai text, a tab, aligned spaces) never fails the pack; those commands are left out and named', async () => {
+    const db = await testDb()
+    const old = { install: 'pnpm i', test: 'pnpm test -- -t "\u0e17\u0e14\u0e2a\u0e2d\u0e1a"', lint: 'eslint\t.', typecheck: 'tsc     --noEmit', ui: ['apps/web/**'] }
+    await db.update(projectRepos).set({ devProfile: old }).where(eq(projectRepos.id, repoId))
+    const runId = await claim()
+    const pack = await getContextPack(deps, rc, runId)
+    expect(pack.code.repos[0]!.devProfile).toEqual({ install: 'pnpm i', ui: ['apps/web/**'] })
+    const [repo] = await listProjectRepos(db, projectId)
+    expect(repo!.devProfile).toEqual(old)
+    expect(repo!.devProfileNeedsFix).toEqual([
+      { command: 'test', problem: 'not_plain_ascii' },
+      { command: 'lint', problem: 'not_plain_ascii' },
+      { command: 'typecheck', problem: 'long_space_run' },
+    ])
   })
 
   it('a failing result is not accepted: the task waits for people and is not offered to runners again', async () => {

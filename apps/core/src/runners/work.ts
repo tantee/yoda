@@ -18,7 +18,7 @@ import type {
   PackSession,
   RecordConventionInput,
 } from '@yoda/shared'
-import { codegenConvention } from '@yoda/shared'
+import { codegenConvention, runnableDevProfile } from '@yoda/shared'
 import { RUNNER_REPOS_VERSION, runnerReaches } from '@yoda/shared'
 import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm'
 import { AiRefused, type AiGateway } from '../ai/gateway.js'
@@ -101,7 +101,7 @@ async function capabilityOf(tx: Tx, item: WorkItemRow, task: { stepKey: string; 
   return def?.steps.find((s) => s.key === task.stepKey)?.tasks.find((t) => t.key === task.templateTaskKey)?.capability ?? null
 }
 
-async function runCode(
+export async function runCode(
   db: RunnerDeps['db'] | Tx,
   item: Pick<WorkItemRow, 'id' | 'title' | 'projectId' | 'streamId' | 'featureFlag' | 'parentId'>,
   opts: { /** 1.79.0: the run's task: a fix of an earlier repository's merge request works that repository first. */ taskId?: string } = {},
@@ -159,6 +159,8 @@ async function runCode(
     const base = (await phaseBaseBranch(db, item, r.repoId)) ?? baseBranch
     repos.push({
       ...r,
+      // Security re-review 3 (F1): a command stored before 1.85.0 that the rule refuses is left out, never failing the run.
+      devProfile: runnableDevProfile(r.devProfile),
       scope: r.scope as 'change' | 'no_change' | null,
       host: hostOf(r.webUrl),
       ...(base ? { baseBranch: base } : {}),

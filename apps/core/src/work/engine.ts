@@ -162,7 +162,7 @@ export async function isStreamLead(tx: Db | Tx, me: Me, item: { projectId: strin
  * (admins too) and must not be the item's requester, creator or owner. 403 `owner_role_required` /
  * `owner_not_independent`.
  */
-function requireOwnerApprover(item: WorkItemRow, roles: string[] | null, personId: string): void {
+export function requireOwnerApprover(item: WorkItemRow, roles: string[] | null, personId: string): void {
   if (!roles?.includes('OWNER')) throw new HttpError(403, { error: 'forbidden', reason: 'owner_role_required' })
   if (ownerFloorBarred(item).includes(personId)) throw new HttpError(403, { error: 'forbidden', reason: 'owner_not_independent' })
 }

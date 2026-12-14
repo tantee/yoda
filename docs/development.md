@@ -723,6 +723,14 @@ as its own OS user. Revoke the token if in doubt.
 the variable from its environment); `--with-token` prints the real token instead, so do not paste that
 output anywhere shared. Save it as an MCP config file and start `claude --mcp-config <file>`.
 
+**Your own code agent on a task (1.85).** A developer does not need a runner to work a code step in their own
+agent: the task page's **ทำในโค้ดเอเจนต์** card issues a one-time code, and `yoda-runner take <code> --url <core>
+--agent claude|codex|cursor|orca|none` trades it for a task-scoped token (`yoda_ht_…`, kept in `~/.config/yoda`
+or `$YODA_HOME`, 0600), makes `~/yoda-work/<key>-…` (`$YODA_WORK_ROOT`) with a worktree per repository, writes
+`AGENTS.md`, `CLAUDE.md`, `.yoda/` and a `.mcp.json` whose `headersHelper` is `yoda-runner mcp-header <id>`, and
+starts the agent. `sync`, `status`, `hand-back` and `release` work from inside the folder. These commands use no
+runner config or runner token. Design: [code agent handoff](design/code-agent-handoff.md).
+
 **Codex (experimental, untested).** `"executor": "codex"` runs `codex exec` with the yoda MCP server
 configured through `-c` overrides and the token in the child environment only. The agent gets the same
 yoda tools as Claude's defaults (`mcp_servers.yoda.enabled_tools`: the yoda tools minus those

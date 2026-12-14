@@ -65,6 +65,7 @@ import { runSessionRoutes } from './routes/run-sessions.js'
 import { statusRoutes } from './routes/status.js'
 import { shellRoutes } from './routes/shell.js'
 import { mcpRoutes } from './routes/mcp.js'
+import { handoffRoutes } from './routes/handoffs.js'
 import { notificationChannelRoutes } from './routes/notification-channels.js'
 import { channelWebhookRoutes } from './routes/channel-webhooks.js'
 import { publicConfigRoutes } from './routes/public-config.js'
@@ -309,6 +310,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   statusRoutes(app)
   shellRoutes(app)
   if (deps.config.mcpEnabled) mcpRoutes(app)
+  handoffRoutes(app)
   extensionRoutes(app)
   testEnvironmentRoutes(app)
   infraRoutes(app)

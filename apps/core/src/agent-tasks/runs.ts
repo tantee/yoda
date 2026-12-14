@@ -49,7 +49,7 @@ import { ownerMayWrite, recordWriteRefused, writeAllowed, writeRunner } from './
 import { infraChangeBrief, infraPlanSubmitted } from '../infra/changes.js'
 import { reviewSubmitted } from '../coordinator/review.js'
 import { RESOLVE_RUNNER_VERSION, resolutionSubmitted, resolvePackInfo } from '../conflicts/service.js'
-import { applySkipReason, floorApprovalKeys, renderStepFiles, type Me, type StepFile, type StepFileLeftOut } from '@yoda/shared'
+import { applySkipReason, floorApprovalKeys, runnableDevProfile, renderStepFiles, type Me, type StepFile, type StepFileLeftOut } from '@yoda/shared'
 
 /** May this runner plan infra changes (its agent gets `propose_infra_change`, runner 1.29+)? */
 const infraPlanRunner = (runner: { version: string | null }): boolean => !!runner.version && !olderVersion(runner.version, INFRA_CHANGE_RUNNER_VERSION)
@@ -434,7 +434,7 @@ export async function getAgentContextPack(
     // A conflict resolution runs the repository's checks in the runner's sandbox (D12): the same policy and profile as a code run.
     const [settings] = await deps.db.select({ allow: runnerSettings.allowUnsandboxedChecks }).from(runnerSettings).where(eq(runnerSettings.id, 1))
     const profiles = await deps.db.select({ id: projectRepos.id, devProfile: projectRepos.devProfile }).from(projectRepos).where(inArray(projectRepos.id, a.repoIds.length ? a.repoIds : ['00000000-0000-0000-0000-000000000000']))
-    code.repos = code.repos.map((r) => ({ ...r, devProfile: profiles.find((p) => p.id === r.repoId)?.devProfile ?? null }))
+    code.repos = code.repos.map((r) => ({ ...r, devProfile: runnableDevProfile(profiles.find((p) => p.id === r.repoId)?.devProfile) }))
     code.checks = { allowUnsandboxed: settings?.allow ?? false, previewHosts: [] }
   }
   return {
