@@ -1,0 +1,127 @@
+// @vitest-environment happy-dom
+import type { OutsideView } from '@yoda/shared'
+import { flushPromises, mount } from '@vue/test-utils'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { computed, onMounted, ref, watch } from 'vue'
+import { createVuetify } from 'vuetify'
+import * as components from 'vuetify/components'
+import * as directives from 'vuetify/directives'
+import OutsideWork from '../app/components/task/OutsideWork.vue'
+import { useI18n } from './support/imports'
+
+/** 1.85.0: the task page's "do outside Yoda / in a code agent" card. */
+
+globalThis.ResizeObserver ??= class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+} as never
+
+const view = (o: Partial<OutsideView> = {}): OutsideView => ({
+  taskId: 't1',
+  templateTaskKey: 'code',
+  mark: null,
+  expected: {
+    schema: 'yoda-expected/1',
+    kind: 'code',
+    outputs: [{ kind: 'repos', repos: [{ repoId: 'r1', path: 'his/ward', planned: true }] }],
+    checks: [{ th: 'ทุก repository ในแผนมี merge request', en: 'Every planned repository has a merge request' }],
+    doneWhen: null,
+    language: { team: 'th', work: 'en' },
+  },
+  blocked: null,
+  canMark: true,
+  canTake: false,
+  canIssue: false,
+  handoff: null,
+  ...o,
+})
+
+function mountWith(responses: Record<string, unknown>) {
+  const api = vi.fn(async (url: string, opts?: { method?: string }) => {
+    const key = `${opts?.method ?? 'GET'} ${url}`
+    if (!(key in responses)) throw new Error(`unexpected ${key}`)
+    const r = responses[key]
+    return typeof r === 'function' ? (r as () => unknown)() : r
+  })
+  vi.stubGlobal('useApi', () => api)
+  vi.stubGlobal('errorKey', () => 'errors.generic')
+  for (const [k, fn] of Object.entries({ ref, computed, watch, onMounted, useI18n })) vi.stubGlobal(k, fn)
+  const w = mount(OutsideWork as never, {
+    props: { taskId: 't1' },
+    global: { plugins: [createVuetify({ components, directives })] },
+    attachTo: document.body,
+  })
+  return { w, api }
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+  document.body.innerHTML = ''
+})
+
+describe('OutsideWork', () => {
+  it('offers a code step to a code agent, and marks it with the reason', async () => {
+    let current = view()
+    const { w, api } = mountWith({
+      'GET /tasks/t1/outside': () => current,
+      'PUT /tasks/t1/outside': () => {
+        current = view({ mark: { mode: 'code_agent', by: 'p1', at: '2026-12-14T10:00:00Z', reason: 'big refactor', source: 'portal', assigneeId: 'p1', byName: 'Dev One', assigneeName: 'Dev One' }, canIssue: true })
+        return current
+      },
+    })
+    await flushPromises()
+    expect(w.text()).toContain('outside.titleCode')
+    await w.get('[data-testid="outside-reason"] input').setValue('big refactor')
+    await w.get('[data-testid="outside-mark"]').trigger('click')
+    await flushPromises()
+    expect(api).toHaveBeenCalledWith('/tasks/t1/outside', { method: 'PUT', body: { mode: 'code_agent', reason: 'big refactor' } })
+    expect(w.emitted('changed')).toHaveLength(1)
+    expect(w.get('[data-testid="outside-marked"]').text()).toContain('outside.markedCode(by=Dev One,who=Dev One)')
+    expect(w.get('[data-testid="outside-expected"]').text()).toContain('ทุก repository ในแผนมี merge request')
+  })
+
+  it('shows the one-time command once, and the live handoff with revoke', async () => {
+    const mark = { mode: 'code_agent' as const, by: 'p1', at: '2026-12-14T10:00:00Z', reason: null, source: 'portal' as const, assigneeId: 'p1', byName: 'Dev One', assigneeName: 'Dev One' }
+    let current = view({ mark, canIssue: true })
+    const handoff = { id: 'h1', kind: 'code' as const, state: 'issued' as const, personId: 'p1', personName: 'Dev One', agentKind: 'orca' as const, createdAt: '2026-12-14T10:00:00Z', startedAt: null, lastSeenAt: null, idleExpiresAt: null, absoluteExpiresAt: null, codeExpiresAt: '2026-12-14T10:15:00Z', handedBackAt: null, revokeReason: null, summary: null }
+    const { w, api } = mountWith({
+      'GET /tasks/t1/outside': () => current,
+      'POST /tasks/t1/handoffs': () => {
+        current = view({ mark, canIssue: true, handoff })
+        return { handoffId: 'h1', code: 'ABCD-2345', codeExpiresAt: '2026-12-14T10:15:00Z', command: 'yoda-runner take ABCD-2345 --url https://yoda.example.invalid/api --agent orca' }
+      },
+      'POST /handoffs/h1/revoke': () => {
+        current = view({ mark, canIssue: true, handoff: { ...handoff, state: 'revoked' } })
+        return undefined
+      },
+    })
+    await flushPromises()
+    expect(w.find('[data-testid="outside-issued"]').exists()).toBe(false)
+    await w.get('[data-testid="outside-issue"]').trigger('click')
+    await flushPromises()
+    expect(api).toHaveBeenCalledWith('/tasks/t1/handoffs', { method: 'POST', body: { agentKind: 'claude-code' } })
+    expect(w.get('[data-testid="outside-command"]').text()).toBe('yoda-runner take ABCD-2345 --url https://yoda.example.invalid/api --agent orca')
+    expect(w.get('[data-testid="outside-handoff"]').attributes('data-state')).toBe('issued')
+    // Issuing a code is not a change to the task itself.
+    expect(w.emitted('changed')).toBeUndefined()
+
+    await w.get('[data-testid="outside-revoke"]').trigger('click')
+    await flushPromises()
+    expect(w.find('[data-testid="outside-issued"]').exists()).toBe(false)
+    expect(w.get('[data-testid="outside-handoff"]').attributes('data-state')).toBe('revoked')
+    expect(w.find('[data-testid="outside-revoke"]').exists()).toBe(false)
+  })
+
+  it('says why a no-AI project cannot hand code to an agent, and stays hidden when nothing applies', async () => {
+    const { w } = mountWith({ 'GET /tasks/t1/outside': view({ blocked: 'no_ai', canMark: false }) })
+    await flushPromises()
+    expect(w.get('[data-testid="outside-blocked"]').text()).toBe('outside.reason.no_ai')
+    expect(w.find('[data-testid="outside-mark"]').exists()).toBe(false)
+    w.unmount()
+
+    const hidden = mountWith({ 'GET /tasks/t1/outside': view({ blocked: 'not_active', canMark: false }) })
+    await flushPromises()
+    expect(hidden.w.find('[data-testid="outside-work"]').exists()).toBe(false)
+  })
+})

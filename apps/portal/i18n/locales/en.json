@@ -10259,5 +10259,56 @@
       "memoryTo": "The picked memory belongs to",
       "go": "Import {n} items"
     }
+  },
+  "outside": {
+    "title": "Done outside Yoda",
+    "titleCode": "In a code agent",
+    "offer": "This step can be done outside Yoda (your own tool or agent) and its result handed back to this task. Runners skip a marked step.",
+    "offerCode": "Work this code step in your own code agent (Claude Code, Codex, Cursor, Orca) instead of a runner, and hand it back with yoda-runner hand-back.",
+    "reasonLabel": "Reason (optional)",
+    "mark": "Do outside Yoda",
+    "markCode": "Do in a code agent",
+    "marked": "{by} marked this step to be done outside Yoda. Done by: {who}",
+    "markedCode": "{by} marked this step for a code agent. Done by: {who}",
+    "nobody": "nobody yet",
+    "take": "Take it",
+    "clear": "Back to Yoda",
+    "expected": "Expected result",
+    "agentLabel": "Agent",
+    "issue": "Open in code agent",
+    "issueAgain": "New code",
+    "runThis": "Run this in your terminal before {time} (works once)",
+    "codeOnce": "The code {code} shows once. Whoever has it can take the task as you: do not pass it on.",
+    "copy": "Copy",
+    "copied": "Copied",
+    "lastSeen": "last seen {time}",
+    "until": "valid until {time}",
+    "revoke": "Revoke",
+    "agent": {
+      "claude-code": "Claude Code",
+      "codex": "Codex",
+      "cursor": "Cursor",
+      "orca": "Orca",
+      "other": "Other"
+    },
+    "state": {
+      "issued": "Waiting for the code",
+      "open": "Working",
+      "handed_back": "Handed back",
+      "released": "Released",
+      "revoked": "Revoked",
+      "expired": "Expired"
+    },
+    "reason": {
+      "no_ai": "This project does not use AI, so its code cannot go to a code agent",
+      "sensitive": "This item holds sensitive data, so it cannot go to a code agent",
+      "not_active": "This task is not open",
+      "not_code": "This step is not a code step",
+      "not_marked": "This task is not marked for a code agent",
+      "not_outside": "This task is not marked as done outside Yoda",
+      "not_live": "That handoff has already ended",
+      "task_unavailable": "This task is no longer yours",
+      "checks_failing": "Checks failed"
+    }
   }
 }
