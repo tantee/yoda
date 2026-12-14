@@ -37,6 +37,9 @@ function mcpServer(): Server {
         return text({ outcome: 'accepted' })
       case 'release_task':
         return text({ released: true })
+      // 1.83.1: core 1.80.0 to 1.83.0 answered { ok: true } (and from 1.83.1 also { recorded }).
+      case 'report_tool_decisions':
+        return text((args as { decisions?: unknown[] })?.decisions?.length ? { ok: true, recorded: 1 } : { ok: true })
       default:
         return text({ code: 'unknown_tool' }, true)
     }
@@ -80,6 +83,16 @@ describe('CoreClient', () => {
       expect(await core.submitResult({ runId: RUN_ID, text: 'done' })).toEqual({ outcome: 'accepted' })
       expect(await core.releaseTask({ runId: RUN_ID, reason: 'stop', failed: false })).toEqual({ released: true })
       expect(calls.find((c) => c.name === 'submit_result')?.args).toEqual({ runId: RUN_ID, text: 'done' })
+    } finally {
+      await core.close()
+    }
+  })
+
+  it("1.83.1: reads core's report_tool_decisions answer, an older core's { ok: true } too", async () => {
+    const core = await connectCore(cfg())
+    try {
+      expect(await core.reportToolDecisions({ runId: RUN_ID, decisions: [] })).toEqual({ ok: true })
+      expect(await core.reportToolDecisions({ runId: RUN_ID, decisions: [{ tool: 'Bash', command: 'git status', decision: 'allow', why: 'read', count: 2 }] })).toEqual({ ok: true, recorded: 1 })
     } finally {
       await core.close()
     }

@@ -8,6 +8,7 @@ import {
   type DecideToolApprovalInput,
   type Me,
   type ReportToolDecisionsInput,
+  type ReportToolDecisionsResult,
   RequestToolApprovalInput,
   type ToolApprovalList,
   type ToolApprovalState,
@@ -376,7 +377,7 @@ export async function toolApprovalStatus(deps: RunnerDeps, rc: RunnerCtx, input:
 }
 
 /** `report_tool_decisions` (runner only): the runner's own decisions of the run, as one timeline entry. */
-export async function reportToolDecisions(deps: RunnerDeps, rc: RunnerCtx, input: ReportToolDecisionsInput): Promise<{ ok: true }> {
+export async function reportToolDecisions(deps: RunnerDeps, rc: RunnerCtx, input: ReportToolDecisionsInput): Promise<ReportToolDecisionsResult> {
   const now = nowOf(deps)
   return runWork(deps, asOwner(rc), async (ctx) => {
     const run = await requireLiveRun(ctx.tx, rc, input.runId, now)
@@ -412,7 +413,8 @@ export async function reportToolDecisions(deps: RunnerDeps, rc: RunnerCtx, input
           .map((d) => ({ ...d, command: redactCommand(d.command) })),
       },
     })
-    return { ok: true as const }
+    // 1.83.1: and `recorded`, which runners 1.80.0 to 1.83.0 expect (ReportToolDecisionsResult).
+    return { ok: true as const, recorded: input.decisions.length }
   })
 }
 

@@ -7,7 +7,7 @@ as a GitHub Release, and the version without the `v` is the image tag a host run
 ## 1.83.1 — 2026-12-14
 
 **Runner approvals: harmless commands from the first live 1.82 rounds no longer go to a person.** No migration.
-Upgrade runners (core and the portal are unchanged apart from the version).
+Upgrade runners and core (the portal is unchanged apart from the version).
 
 - **Reads with globs.** `grep -n "discountByCategory\|Discount.*Category\|calculateAmountDue"
   src/test/java/org/softstone/service/accounting/*.java | head` asked a person ("does not read a glob"). The runner
@@ -37,6 +37,11 @@ Upgrade runners (core and the portal are unchanged apart from the version).
   file (`e`, `s///e`, `w`, `W`, `s///w`, `r`, `R`). Adding text (`a`, `i`, `c`) is read as text to the end of its line,
   in any sed. With BSD's `-i ''`, the next word must be a worktree path too (GNU would read it as a file). A backup
   suffix with a folder in it (`-i'/tmp/*'`) still goes to a person. `perl -pi -e` is unchanged.
+- **"could not report the supervisor's decisions: bad_response".** Every supervised run ended with this line in the
+  runner's log: core (1.80.0 to 1.83.0) answered `report_tool_decisions` with `{ ok: true }`, the runner expected
+  `{ recorded }`. The timeline entry was recorded all the same. Both sides now use one schema
+  (`ReportToolDecisionsResult`): core answers `{ ok: true, recorded }` (so older runners read it too) and the runner
+  accepts an older core's `{ ok: true }`. Core and the runner each test the shape.
 
 ## 1.83.0 — 2026-12-14
 
