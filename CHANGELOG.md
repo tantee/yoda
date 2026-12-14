@@ -4,6 +4,15 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.81.1 — 2026-12-14
+
+**A topic's summary keeps its padding.** Upgrade the portal; nothing else changes.
+
+- **The summary box on a topic page has inner padding again.** A summary written by a person ("เขียนโดยบุคคล")
+  showed its text, from the heading "บริบท" on, flush against the box's border, because Vuetify's `.v-card` padding
+  overrode the card's own. It now has the same 16px padding as the other cards. The AI-written summary and the edit
+  form were already padded and are unchanged. A portal test now refuses `card-body` on a `<v-card>` tag.
+
 ## 1.81.0 — 2026-12-13
 
 **A token saver for runner agents, and why a runner gave a round back.** One migration (`0095_run_give_back`: a
