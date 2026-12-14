@@ -24,7 +24,7 @@ import { notify, projectPms } from '../notifications/service.js'
 import { recordEvent, runWork, type WorkCtx } from '../work/context.js'
 import { failAiTask, isPmOrAdmin, isPmOrLead } from '../work/engine.js'
 import { requireTaskVisible } from '../work/queries.js'
-import { toTeamLanguage, type TranslateDeps } from '../ai/language.js'
+import { clipVisibly, toTeamLanguage, type TranslateDeps } from '../ai/language.js'
 import { translationWithheld } from '../defects/ai-view.js'
 import { asOwner, lockRunTask, nowOf, requireLiveRun, workable, type RunnerCtx, type RunnerDeps } from './claims.js'
 import { startHomeWindowOfTasks } from './sessions.js'
@@ -264,8 +264,8 @@ export async function requestToolApproval(deps: ApprovalDeps, rc: RunnerCtx, inp
         normalized: redactCommand(normalized).slice(0, 4000),
         normalizedHash,
         cwd: input.cwd,
-        purpose: input.purpose ? redactCommand(input.purpose).slice(0, 500) : null,
-        why: redactCommand(input.why).slice(0, 500),
+        purpose: input.purpose ? clipVisibly(redactCommand(input.purpose), 500) : null,
+        why: clipVisibly(redactCommand(input.why), 500),
         binding,
         status: allowance || late ? 'approved' : 'pending',
         decidedBy: late ? 'person' : allowance ? 'rule' : null,
@@ -350,7 +350,7 @@ async function aiTriage(deps: ApprovalDeps, row: typeof toolApprovals.$inferSele
       maxOutputTokens: 400,
       signal: AbortSignal.timeout(30_000),
     })
-    return { risk: object.risk, verdict: object.verdict, reason: object.reason.trim().slice(0, 500) }
+    return { risk: object.risk, verdict: object.verdict, reason: clipVisibly(object.reason.trim(), 500) }
   } catch {
     return null
   }
@@ -544,18 +544,20 @@ export async function translateApprovalTexts(deps: TranslateDeps, approvalId: st
     .where(eq(toolApprovals.id, approvalId))
   if (!hit || (await translationWithheld(deps.db, hit.a.workItemId))) return
   const a = hit.a
+  const hard = a.aiRisk === 'high' && !!a.aiReason?.startsWith(HARD_REASON)
   const done: NonNullable<typeof a.shown> = {}
   await Promise.all(
     APPROVAL_TEXTS.map(async (f) => {
       const text = a[f]
       if (!text || a.shown?.[f]?.from === text) return
+      // A hard-rule call never goes to Yoda's AI: its agent's purpose does not go to the translator either.
+      if (f === 'purpose' && hard) return
       const to = await toTeamLanguage(deps, {
         projectId: a.projectId,
         feature: 'tool-approval',
         taskId: a.taskId,
         text,
         keepOriginal: false,
-        max: 500,
         actor: hit.runnerId ? `runner:${hit.runnerId}` : null,
         runId: a.runId,
       })

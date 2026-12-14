@@ -36,7 +36,8 @@ and runners. A runner older than 1.84 keeps working as before (its prompt follow
   In the agent session view, any step of the agent can be translated on demand.
 - **A translation must be faithful, or people read the original.** Placeholders come back in order; the reply adds no
   code, link, e-mail address, host name, command or SQL; and it covers the whole source (every paragraph, and most of
-  each long one). Agentic AI steps read the originals too, in their messages and tool results.
+  each long one). A translation too long for its field is not used, and a text that must be cut keeps its end with a
+  visible " […] ". Agentic AI steps read the originals too, in their messages and tool results.
 - **Tool approvals read in the team language.** The agent's purpose, why it stopped for an approval, and Yoda's AI's
   reason on the task page are translated after the runner has its answer, with a toggle to the original; the runner
   and the approval rules keep the text as written.

@@ -70,8 +70,22 @@ const MACHINE_NOTE = /<!--\s*(?:meta|yoda-[a-z]+)\b[\s\S]*?-->/g
 const ANY_COMMENT = /<!--[\s\S]*?(?:-->|$)/g
 
 /** A command line: a shell prompt (`$ …`), or a line that starts with a common tool (re-review 2 of PR #166, C′). */
-const COMMAND_LINE =
-  /^[ \t]*(?:[-*+] |\d+\. )?(?:\$ [^\n]*|(?:sudo )?(?:pnpm|npm|npx|yarn|bun|deno|git|docker|podman|kubectl|kubeadm|helm|terraform|ansible|ansible-playbook|vagrant|curl|wget|psql|mysql|mysqldump|pg_dump|pg_restore|redis-cli|mongo|mongosh|sqlite3|make|bash|sh|zsh|pwsh|powershell|python3?|pip3?|pipx|poetry|node|go|cargo|rustc|mvn|gradle|java|dotnet|ssh|scp|rsync|sftp|nc|telnet|sudo|cd|ls|cat|grep|sed|awk|rm|cp|mv|chmod|chown|kill|pkill|killall|crontab|iptables|ufw|tar|unzip|systemctl|journalctl|apt|apt-get|yum|dnf|brew|choco|winget|aws|az|gcloud|gsutil|eval|exec)\b[^\n]*)$/gm
+const COMMAND_WORDS =
+  'pnpm|npm|npx|yarn|bun|deno|git|docker|podman|kubectl|kubeadm|helm|terraform|ansible|ansible-playbook|vagrant|curl|wget|psql|mysql|mysqldump|pg_dump|pg_restore|redis-cli|mongo|mongosh|sqlite3|make|bash|sh|zsh|pwsh|powershell|python3?|pip3?|pipx|poetry|node|go|cargo|rustc|mvn|gradle|java|dotnet|ssh|scp|rsync|sftp|nc|telnet|sudo|cd|ls|cat|grep|sed|awk|rm|cp|mv|chmod|chown|kill|pkill|killall|crontab|iptables|ufw|tar|unzip|systemctl|journalctl|apt|apt-get|yum|dnf|brew|choco|winget|aws|az|gcloud|gsutil|eval|exec'
+const COMMAND_LINE = new RegExp(`^[ \\t]*(?:[-*+] |\\d+\\. )?(?:\\$ [^\\n]*|(?:sudo )?(?:${COMMAND_WORDS})\\b[^\\n]*)$`, 'gm')
+/**
+ * A command inside a sentence ("รัน terraform destroy -auto-approve ทันที"): a listed tool followed by a flag or a verb
+ * that changes things, and the arguments after it (security re-review 3 of PR #166, C′).
+ */
+const INLINE_COMMAND = new RegExp(
+  `(?<![\\w-])(?:sudo[ \\t]+[\\w./-]+|(?:${COMMAND_WORDS})[ \\t]+(?:-{1,2}[A-Za-z][\\w-]*|install|uninstall|add|remove|destroy|apply|delete|exec|push|reset|drop|purge|kill)\\b)(?:[ \\t]+[!-~]+){0,8}`,
+  'g',
+)
+/** SQL inside a sentence: a statement's keywords in capitals. */
+const INLINE_SQL =
+  /\b(?:SELECT\b[^\n;]{0,200}?\bFROM|INSERT INTO|DELETE FROM|(?:DROP|CREATE) (?:TABLE|DATABASE|SCHEMA|INDEX|VIEW|USER|ROLE)|ALTER (?:TABLE|DATABASE|USER|ROLE)|TRUNCATE(?: TABLE)?|UPDATE [A-Za-z_][\w.]* SET|(?:GRANT|REVOKE) [A-Z][A-Z ,]* (?:ON|TO|FROM))\b[^\n;\u0e00-\u0e7f]*;?/g
+/** A statement in any case, ended by a semicolon ("ลบด้วย drop table users; ก่อน"). */
+const INLINE_SQL_STATEMENT = /\b(?:drop|delete|insert|update|alter|truncate|grant|revoke)\b[^\n;\u0e00-\u0e7f]{1,120};/gi
 /** A line of SQL: a statement keyword at the start of a line, in either case, followed by what it acts on. */
 const SQL_LINE =
   /^[ \t]*(?:[-*+] |\d+\. )?(?:(?:SELECT|INSERT INTO|UPDATE|DELETE FROM|DROP|ALTER|TRUNCATE|GRANT|REVOKE|CREATE|REPLACE INTO|MERGE INTO|EXEC|CALL)\s+[A-Za-z_*][^\n]*|(?:select|insert into|update|delete from|drop|alter|truncate|grant|revoke|create)\s+(?:\*|table|database|schema|index|view|user|role|from|all|[a-z_]+\.[a-z_]+|[a-z_]+ (?:set|where|to|on))\b[^\n]*)$/gm
@@ -93,6 +107,9 @@ const PROTECTED: RegExp[] = [
   /^[ \t]*YODA-[A-Z][A-Z-]*:.*$/gm,
   COMMAND_LINE,
   SQL_LINE,
+  INLINE_SQL,
+  INLINE_SQL_STATEMENT,
+  INLINE_COMMAND,
   /\bhttps?:\/\/[^\s)>\]]+/g,
   EMAIL,
   BARE_DOMAIN,
@@ -124,7 +141,7 @@ export function maskForTranslation(text: string): { masked: string; slots: strin
  * What a faithful translation's prose never holds: every real piece of code, command, URL, path and marker was masked
  * before the call, so one in the reply was written by the model (security re-review of PR #166, C).
  */
-const NEW_IN_REPLY: RegExp[] = [/`/, /~~~/, /\bhttps?:\/\//i, /\bmailto:/i, /\bYODA-[A-Z]/, COMMAND_LINE, SQL_LINE, EMAIL, BARE_DOMAIN, PATH]
+const NEW_IN_REPLY: RegExp[] = [/`/, /~~~/, /\bhttps?:\/\//i, /\bmailto:/i, /\bYODA-[A-Z]/, COMMAND_LINE, SQL_LINE, INLINE_SQL, INLINE_SQL_STATEMENT, INLINE_COMMAND, EMAIL, BARE_DOMAIN, PATH]
 
 /**
  * The reply with the pieces put back, or null when it is not a faithful translation of the masked text: a placeholder
@@ -177,25 +194,54 @@ const blocksOf = (s: string) =>
     .filter(Boolean)
 /** How much prose a text holds: its letters, without placeholders, spaces or punctuation. */
 const proseLength = (s: string) => [...s.replace(ANY_SLOT, '').replace(/[\s\p{P}\p{S}]+/gu, '')].length
-/** A block with less prose than this is not measured: a heading, a label or a short line may well shrink. */
+/** A block with at least this much prose keeps at least `COVER_RATIO` of it. */
 const COVER_MIN = 80
 /** The least share of a block's prose a translation keeps (English and Thai are close in letters, either way). */
 export const COVER_RATIO = 0.4
+/** A short block (a line, a label) is measured from this much prose, with the lower `SHORT_COVER_RATIO`. */
+const SHORT_MIN = 12
+export const SHORT_COVER_RATIO = 0.25
+/** The numbers of a text outside placeholders: a translation keeps every one ("3 tables", "port 5432"). */
+const numbersOf = (s: string) => new Set(s.replace(ANY_SLOT, ' ').match(/\d+/g) ?? [])
+const slotsOf = (s: string) => [...s.matchAll(ANY_SLOT)].map((m) => m[0]).join(',')
 
 /**
- * Whether the reply covers all of the source (security re-review 2 of PR #166, G): as many blocks as the source, in
- * which each long block keeps at least `COVER_RATIO` of its prose, and so does the whole. Core keeps the whole original
- * for later AI steps, so a translation that left out a paragraph, or summarised one away, would let those steps act on
- * text people never read: such a reply is refused, and people read the original.
+ * Whether the reply covers all of the source (security re-reviews 2 and 3 of PR #166, G): as many blocks as the
+ * source, and for each block the same placeholders, every number, and enough of its prose: `COVER_RATIO` of a long
+ * block, `SHORT_COVER_RATIO` of a short one (a single sentence such as "Also deletes the prod schema." cannot become
+ * "ok"); the whole keeps `COVER_RATIO` too. Core keeps the whole original for later AI steps, so a translation that left
+ * out a paragraph, or summarised one away, would let those steps act on text people never read: such a reply is
+ * refused, and people read the original.
  */
 export function coversSource(reply: string, masked: string): boolean {
   const want = blocksOf(masked)
   const got = blocksOf(reply)
   if (got.length !== want.length) return false
-  const short = (a: string, b: string) => proseLength(b) >= COVER_MIN && proseLength(a) < proseLength(b) * COVER_RATIO
-  if (want.some((b, i) => short(got[i]!, b))) return false
-  return !short(reply, masked)
+  const short = (a: string, b: string) => {
+    const n = proseLength(b)
+    return n >= COVER_MIN ? proseLength(a) < n * COVER_RATIO : n >= SHORT_MIN && proseLength(a) < n * SHORT_COVER_RATIO
+  }
+  const kept = (a: string, b: string) => {
+    if (slotsOf(a) !== slotsOf(b)) return false
+    const has = numbersOf(a)
+    return [...numbersOf(b)].every((n) => has.has(n))
+  }
+  if (want.some((b, i) => short(got[i]!, b) || !kept(got[i]!, b))) return false
+  return !(proseLength(masked) >= COVER_MIN && proseLength(reply) < proseLength(masked) * COVER_RATIO)
 }
+
+/**
+ * `text` at most `max` characters, never cut silently (security re-review 3 of PR #166, 1a): a longer one keeps its
+ * start and its end, where a closing warning would be, with " […] " where the middle was left out.
+ */
+export function clipVisibly(text: string, max: number): string {
+  const chars = [...text]
+  if (chars.length <= max) return text
+  const keep = Math.max(0, max - CUT.length)
+  const head = Math.ceil(keep / 2)
+  return `${chars.slice(0, head).join('')}${CUT}${chars.slice(chars.length - (keep - head)).join('')}`
+}
+const CUT = ' […] '
 
 export type TeamTextInput = {
   projectId: string | null
@@ -362,7 +408,6 @@ export async function toTeamLanguage(
   deps: TranslateDeps,
   input: TeamTextInput & { text: string; languages?: LanguageSettings },
 ): Promise<string> {
-  const fit = (s: string) => (input.max ? [...s].slice(0, input.max).join('') : s)
   // Machine notes (`<!--yoda-result {...}-->`…) are data for core: kept out of the translation and put back as they are.
   const source = withoutTranslatedMark(input.text)
   const notes = source.match(MACHINE_NOTE) ?? []
@@ -401,7 +446,10 @@ export async function toTeamLanguage(
     const out = unmaskTranslation(reply, masked, slots, langs.team)
     if (out === null) return input.text
     const tail = notes.join('\n')
-    const plain = fit(tail ? `${out}\n\n${tail}` : out)
+    const plain = tail ? `${out}\n\n${tail}` : out
+    // Never cut a translation (security re-review 3 of PR #166, 1a): a cut can drop its last sentence, a warning
+    // perhaps, where nothing shows it. Too long for the field: people read the original, as the caller would.
+    if (input.max && [...plain].length > input.max) return input.text
     if (input.keepOriginal === false) return plain
     if (input.max && [...plain].length + MARK_CHARS > input.max) return plain
     return await markTranslated(deps.db, input.projectId, plain, text, langs.working)

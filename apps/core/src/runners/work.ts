@@ -1,3 +1,4 @@
+import { clipVisibly } from '../ai/language.js'
 import type {
   AskHumanInput,
   AwaitApprovalInput,
@@ -677,7 +678,7 @@ export async function awaitApproval(deps: RunnerDeps, rc: RunnerCtx, input: Awai
         // The agent stops waiting for it: a pending one is expired now (a person's answer is then a late one).
         ...(row.status === 'pending' ? { status: 'expired', decidedBy: 'timeout', decidedAt: now } : {}),
         awaitedAt: now,
-        awaitWhy: input.why?.trim() ? redactCommand(input.why.trim()).slice(0, 500) : null,
+        awaitWhy: input.why?.trim() ? clipVisibly(redactCommand(input.why.trim()), 500) : null,
       })
       .where(eq(toolApprovals.id, row.id))
       .returning()

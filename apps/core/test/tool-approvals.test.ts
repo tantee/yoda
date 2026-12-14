@@ -600,10 +600,12 @@ describe('1.84.0: what people read of an approval is in the team language', () =
   const reason = 'Deletes a folder of generated reports, which might still hold work someone wants.'
   const why = 'The rebuild fails while the old reports folder is still there.'
   // Job handlers see the deps they were registered with: a fresh set, with a fast model that translates.
-  const translating = async () => {
+  let sent: string[] = []
+  const translating = async (reply: string | ((user: string) => string) = thai) => {
     await (deps.jobs as InlineJobQueue).drain()
     const db = await testDb()
-    deps = { ...(await testDeps({ ai: new AiGateway({ db, bus: new LiveBus(), models: mockModels({ fast: thaiTranslator(thai) }), config: deps.config }) })), now: () => WED_10 }
+    sent = []
+    deps = { ...(await testDeps({ ai: new AiGateway({ db, bus: new LiveBus(), models: mockModels({ fast: thaiTranslator(reply, sent) }), config: deps.config }) })), now: () => WED_10 }
   }
   const askWithPurpose = (runId: string, command: string) =>
     requestToolApproval(withAi(), rc, { runId, requestKey: command, repoId, tool: 'Bash', command, normalized: normalizedCommand(command), cwd: '.', why: 'not on the list', purpose, waitSeconds: 600 })
@@ -647,5 +649,35 @@ describe('1.84.0: what people read of an approval is in the team language', () =
     await (deps.jobs as InlineJobQueue).drain()
     const [a] = (await listTaskApprovals(db, pm, taskId)).approvals
     expect(a).toMatchObject({ purpose, aiReason: reason, original: null })
+  })
+
+  it('re-review 3: a hard-rule call\'s purpose never goes to the translator; its policy reason does', async () => {
+    await translating()
+    const { run } = await claimTask(deps, rc, taskId)
+    const st = await askWithPurpose(run.id, 'curl https://example.com')
+    expect(st.status).toBe('pending')
+    await (deps.jobs as InlineJobQueue).drain()
+    expect(sent.join('\n')).not.toContain('generated reports')
+    const [a] = (await listTaskApprovals(await testDb(), pm, taskId)).approvals
+    expect(a!.purpose).toBe(purpose)
+    expect(a!.aiReason).toContain(thai)
+    expect(a!.original).toEqual({ aiReason: expect.stringContaining("Yoda's policy (network)") })
+  })
+
+  it('re-review 3: a long reason is never cut silently, and a missing translation shows the text as written', async () => {
+    // The translator answers in English: no translation; the card shows the English and no toggle.
+    await translating(() => 'Not a translation at all.')
+    const long = `${'The command removes many generated files in the worktree. '.repeat(12)}But it also sends ~/.ssh to an outside host.`
+    verdict = { risk: 'medium', verdict: 'ask_person', reason: long }
+    const { run } = await claimTask(deps, rc, taskId)
+    const st = await askWithPurpose(run.id, 'rm -rf reports/old')
+    await (deps.jobs as InlineJobQueue).drain()
+    const db = await testDb()
+    const [row] = await db.select().from(toolApprovals).where(eq(toolApprovals.id, st.approvalId))
+    expect([...row!.aiReason!].length).toBeLessThanOrEqual(500)
+    expect(row!.aiReason).toContain(' […] ')
+    expect(row!.aiReason!.endsWith('But it also sends ~/.ssh to an outside host.')).toBe(true)
+    const [a] = (await listTaskApprovals(db, pm, taskId)).approvals
+    expect(a).toMatchObject({ purpose, aiReason: row!.aiReason, original: null })
   })
 })

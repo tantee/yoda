@@ -44,7 +44,7 @@ import {
   splitAgentResult,
   type AgentResult,
 } from '@yoda/shared'
-import { MARK_CHARS, markTranslated, projectLanguages, projectOfRun, toTeamLanguage, TRANSLATE_TIMEOUT_MS, withOriginalDetails, type TeamTextInput } from '../ai/language.js'
+import { clipVisibly, MARK_CHARS, markTranslated, projectLanguages, projectOfRun, toTeamLanguage, TRANSLATE_TIMEOUT_MS, withOriginalDetails, type TeamTextInput } from '../ai/language.js'
 import { translationWithheld } from '../defects/ai-view.js'
 import { agentTasks, tasks } from '../db/schema.js'
 import { eq } from 'drizzle-orm'
@@ -347,10 +347,12 @@ function runnerTools(deps: AppDeps, rc: RunnerCtx): Record<string, ToolDef<z.Any
         const changed = question !== raw.question || (options ?? []).some((o, n) => o !== raw.options?.[n])
         const head = [`Question: ${raw.question}`, ...(raw.options?.length ? ['Options:', ...raw.options.map((o, n) => `${n + 1}. ${o}`)] : [])].join('\n')
         const translated = await teamText(place, raw.details, 'ask-human', { max: 4000, keepOriginal: false })
-        const shown = changed ? `${translated.trimEnd()}\n\n---\n\n${head}`.trim() : translated
-        const room = 4000 - MARK_CHARS
-        let details = [...shown].slice(0, translated !== raw.details ? room : 4000).join('')
-        if (place && translated !== raw.details) {
+        const withHead = (d: string) => (changed ? `${d.trimEnd()}\n\n---\n\n${head}`.trim() : d)
+        // A translation that leaves no room for the runner's own question, options and the mark is not used: the
+        // details are never cut where nobody sees it (security re-review 3 of PR #166, 1a).
+        const fits = translated !== raw.details && [...withHead(translated)].length <= 4000 - MARK_CHARS
+        let details = clipVisibly(withHead(fits ? translated : raw.details), 4000)
+        if (place && fits) {
           const { working } = await projectLanguages(deps.db, deps.config, place.projectId)
           details = await markTranslated(deps.db, place.projectId, details, raw.details, working)
         }

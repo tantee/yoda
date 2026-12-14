@@ -86,7 +86,7 @@ export function scriptedModel(modelId: string, turns: Turn[]) {
 
 /**
  * A reply shaped like a translation of `user`: per paragraph, `thai` (repeated to about half the paragraph's prose, so
- * the coverage check passes) and the paragraph's placeholders in order.
+ * the coverage check passes), the paragraph's numbers, and its placeholders in order.
  */
 export function translateLike(thai: string, user: string): string {
   const prose = (s: string) => s.replace(/⟦\d+⟧/g, '').replace(/[\s\p{P}\p{S}]+/gu, '').length
@@ -95,7 +95,8 @@ export function translateLike(thai: string, user: string): string {
     .filter((b) => b.trim())
     .map((b) => {
       const times = Math.max(1, Math.ceil((prose(b) * 0.5) / prose(thai)))
-      return [...Array<string>(times).fill(thai), ...new Set(b.match(/⟦\d+⟧/g) ?? [])].join(' ')
+      const numbers = [...new Set(b.replace(/⟦\d+⟧/g, ' ').match(/\d+/g) ?? [])]
+      return [...Array<string>(times).fill(thai), ...numbers, ...new Set(b.match(/⟦\d+⟧/g) ?? [])].join(' ')
     })
     .join('\n\n')
 }

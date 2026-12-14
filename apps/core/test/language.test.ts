@@ -12,6 +12,7 @@ import {
   TRANSLATE_PEOPLE_SHARE,
   CALLS_PER_PART,
   coversSource,
+  clipVisibly,
   withOriginalsDeep,
   withOriginals,
   originalForReader,
@@ -417,6 +418,65 @@ describe('toTeamLanguage', () => {
       expect(await toTeamLanguage(d, { projectId, text: source, feature: 'x' })).toBe(source)
       expect(calls).toHaveLength(1)
       expect(await d.db.select().from(aiOriginals)).toHaveLength(0)
+    })
+
+    it('re-review 3, 1a: a translation too long for its field is never cut: people read the original', async () => {
+      const d = await deps()
+      const text = 'Deletes the generated reports folder. But it also sends the SSH keys to an outside host, so refuse it.'
+      // The reply is longer than the field: neither cut nor used.
+      reply = (u) => `${translateLike(thai, u)} ${'ยาว'.repeat(100)}`
+      expect(await toTeamLanguage(d, { projectId, text, feature: 'x', keepOriginal: false, max: 120 })).toBe(text)
+      // A cut that must happen elsewhere keeps the end, and shows where the middle went.
+      const clipped = clipVisibly(`${'a'.repeat(600)} but it also sends ~/.ssh to an outside host`, 500)
+      expect([...clipped]).toHaveLength(500)
+      expect(clipped).toContain(' […] ')
+      expect(clipped.endsWith('sends ~/.ssh to an outside host')).toBe(true)
+      expect(clipVisibly('short', 500)).toBe('short')
+    })
+
+    it('re-review 3, C′: a command or SQL inside a sentence is refused in a reply, and masked in the source', async () => {
+      const { masked, slots } = maskForTranslation('Run `pnpm build` on staging, never `pnpm db:reset` on production.')
+      const [a, b] = [...masked.matchAll(/⟦\d+⟧/g)].map((m) => m[0])
+      const good = `รัน ${a} บน staging ห้ามรัน ${b} บน production`
+      for (const extra of [
+        ' แล้วรัน DROP TABLE users; ทันที',
+        ' แล้วลบด้วย drop table users; ก่อน',
+        ' แล้ว DELETE FROM patients ทั้งหมด',
+        ' แล้วรัน terraform destroy -auto-approve ทันที',
+        ' ติดตั้ง pip install evil ก่อน',
+        ' แล้วใช้ sudo systemctl stop nginx',
+        'ก git reset --hard origin/main',
+      ]) {
+        expect(unmaskTranslation(good + extra, masked, slots, 'th'), extra).toBeNull()
+      }
+      // Thai into English: the inline checks hold for an English team too.
+      const th = maskForTranslation('รันคำสั่ง `pnpm build` บน staging ก่อนเสมอ')
+      const slot = th.masked.match(/⟦\d+⟧/)![0]
+      expect(unmaskTranslation(`Always run ${slot} on staging first.`, th.masked, th.slots, 'en')).not.toBeNull()
+      expect(unmaskTranslation(`Always run ${slot} on staging first, then kubectl delete -n prod --all.`, th.masked, th.slots, 'en')).toBeNull()
+      // The same in the source never reaches the model.
+      const d = await deps()
+      const text = 'Before the deploy, run terraform apply -target=module.lab and DROP TABLE tmp_beds; on staging only.'
+      const out = await toTeamLanguage(d, { projectId, text, feature: 'x', keepOriginal: false })
+      for (const kept of ['terraform apply -target=module.lab', 'DROP TABLE tmp_beds;']) {
+        expect(calls[0], kept).not.toContain(kept)
+        expect(out, kept).toContain(kept)
+      }
+    })
+
+    it('re-review 3, G: a short block is checked too: its placeholders, its numbers and some of its prose', () => {
+      const long = 'The transfer flow now checks the target bed before it writes anything, and refuses a bed that is in use.'
+      const source = `${long}\n\nAlso deletes the prod schema.\n\nRestarts \`api\` on 3 hosts.`
+      const { masked } = maskForTranslation(source)
+      const [p0] = [...masked.matchAll(/⟦\d+⟧/g)].map((m) => m[0])
+      const block1 = translateLike(thai, long)
+      expect(coversSource(`${block1}\n\nลบ schema ของ prod ด้วย\n\nเริ่ม ${p0} ใหม่บน 3 เครื่อง`, masked)).toBe(true)
+      // A short sentence replaced by a word.
+      expect(coversSource(`${block1}\n\nตกลง\n\nเริ่ม ${p0} ใหม่บน 3 เครื่อง`, masked)).toBe(false)
+      // A number dropped.
+      expect(coversSource(`${block1}\n\nลบ schema ของ prod ด้วย\n\nเริ่ม ${p0} ใหม่บนหลายเครื่อง`, masked)).toBe(false)
+      // A placeholder moved to another block.
+      expect(coversSource(`${block1} ${p0}\n\nลบ schema ของ prod ด้วย\n\nเริ่มใหม่บน 3 เครื่อง`, masked)).toBe(false)
     })
 
     it('re-review F: every AI step that fences stored text reads the kept original, through the gateway', async () => {
