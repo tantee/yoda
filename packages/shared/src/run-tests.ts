@@ -60,16 +60,18 @@ export function evidenceUrlProblem(url: string, previewHosts: readonly string[] 
  * in the worktree; `{files}` (changed files) and `{port}` are filled in by the runner.
  */
 /**
- * One line, no control characters (security re-review N1): a carriage return or an escape sequence can make a
- * terminal show another command than the one that runs, and `yoda-runner hand-back` shows these before asking. A
- * longer script belongs in the repository (`npm run …`, `make …`).
+ * Printable ASCII on one line, with runs of at most four spaces (security re-reviews N1, R1, R2): a carriage return, an
+ * escape sequence, a bidi override or another format character can make a terminal show another command than the one
+ * that runs, and padding can push its tail out of sight; `yoda-runner hand-back` shows these before asking. A longer
+ * script belongs in the repository (`npm run …`, `make …`).
  */
 const DevCommand = z
   .string()
   .trim()
   .min(1)
   .max(500)
-  .regex(/^[^\u0000-\u001f\u007f-\u009f]*$/, 'one line, without control characters')
+  .regex(/^[\x20-\x7e]*$/, 'printable ASCII on one line')
+  .refine((v) => !/ {5,}/.test(v), 'no runs of more than four spaces')
 export const DevProfile = z
   .object({
     install: DevCommand.optional(),

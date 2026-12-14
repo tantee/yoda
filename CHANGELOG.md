@@ -55,10 +55,10 @@ runner package (the CLI ships in it). Nothing changes for a step nobody marks. D
     The agent's first prompt is constant (the title stays in the files), the token ends when the person is no longer
     staff, and failed codes across all addresses are logged as a warning (never refused, so bogus codes cannot
     lock developers out). With Codex, the CLI says the token is in the agent's environment.
-  - **Re-review.** A dev profile command is one line without control characters (a carriage return or an escape
-    could make the approval prompt show another command; a multi-line `.yoda/dev.yml` command is now a profile
-    problem, so put the script in the repository). The CLI shows such a command escaped and never offers it for
-    approval. A repository path from the server is checked like the folders. On a sensitive defect, an AI session
+  - **Re-review.** A dev profile command is printable ASCII on one line, with runs of at most four spaces (a
+    carriage return, an escape, a bidi override or long padding could make the approval prompt show another
+    command; a multi-line or non-ASCII `.yoda/dev.yml` command is now a profile problem, so put the script in the
+    repository). The CLI shows such a command escaped, with its length, and never offers it for approval. A repository path from the server is checked like the folders. On a sensitive defect, an AI session
     no longer gets the extracted text of the earlier steps' files either, only the withheld marker.
 - Not in this release: the brief and pasted results for non-code steps (§14, next), automatic mode on agent hosts,
   per-project handoff settings (the limits above are fixed for now), and the team language from the language

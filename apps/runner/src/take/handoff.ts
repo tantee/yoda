@@ -225,12 +225,21 @@ const SAFE_KEY = /^[A-Za-z0-9-]{1,40}$/
 const SAFE_BRANCH = /^[A-Za-z0-9_][A-Za-z0-9._/-]{0,199}$/
 /** A repository path such as `group/sub/name` (re-review N3): it names a clone folder and keys the approval file. */
 const SAFE_REPO_PATH = /^[A-Za-z0-9_][A-Za-z0-9._-]*(\/[A-Za-z0-9_][A-Za-z0-9._-]*)*$/
-/** C0 and C1 controls and DEL: a carriage return or an escape sequence can make a terminal show another command. */
-const CONTROL = /[\u0000-\u001f\u007f-\u009f]/
+/**
+ * What a dev profile command may hold to be shown as it runs (re-reviews N1, R1, R2): printable ASCII and runs of at most
+ * four spaces. Anything else (a carriage return, an escape sequence, a bidi override or isolate, a zero-width or other
+ * format character, a line separator, or a long run of spaces) can make a terminal show another command, or push its
+ * tail out of sight.
+ */
+const UNSAFE = /[^\x20-\x7e]| {5,}/
 
-/** Shows a command from Yoda with its control characters visible (re-review N1). */
+/** Shows a command from Yoda so that what runs is what is seen: escaped, with its length, when it is not plain. */
 export function visibleCommand(cmd: string): string {
-  return CONTROL.test(cmd) ? JSON.stringify(cmd).replace(/[\u007f-\u009f]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`) : cmd
+  if (!UNSAFE.test(cmd)) return cmd
+  const shown = JSON.stringify(cmd)
+    .replace(/[^\x20-\x7e]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`)
+    .replace(/ {5,}/g, (run) => `[${run.length} spaces]`)
+  return `${shown} (${cmd.length} characters)`
 }
 
 function checkBundle(b: HandoffBundle): void {
@@ -486,10 +495,10 @@ async function approveChecks(io: HandoffIo, changed: HandoffState['repos']): Pro
     .map((r) => ({ r, cmds: checksOf(r), hash: createHash('sha256').update(JSON.stringify(checksOf(r))).digest('hex') }))
     .filter((x) => x.cmds.length && approved[x.r.path] !== x.hash)
   // Checked on every run, approved before or not: an approval given by an older CLI showed the command raw.
-  const hidden = changed.map((r) => ({ r, cmds: checksOf(r) })).flatMap(({ r, cmds }) => cmds.filter(([, cmd]) => CONTROL.test(cmd)).map(([name, cmd]) => `  ${r.path} ${name}: ${visibleCommand(cmd)}\n`))
+  const hidden = changed.map((r) => ({ r, cmds: checksOf(r) })).flatMap(({ r, cmds }) => cmds.filter(([, cmd]) => UNSAFE.test(cmd)).map(([name, cmd]) => `  ${r.path} ${name}: ${visibleCommand(cmd)}\n`))
   if (hidden.length) {
-    // A command with control characters could look like another one on screen: never offered for approval (N1).
-    io.stderr(`\nThe project's dev profile has commands with control characters, which can hide what runs. Ask a PM to fix them in Yoda; nothing was run:\n${hidden.join('')}`)
+    // A command that is not plain could look like another one on screen: never offered for approval (N1, R1, R2).
+    io.stderr(`\nThe project's dev profile has commands with characters other than printable ASCII, or long runs of spaces, which can hide what runs. Ask a PM to fix them in Yoda; nothing was run:\n${hidden.join('')}`)
     return false
   }
   if (!ask.length) return true
