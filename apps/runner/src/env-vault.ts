@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process'
-import { chmodSync, closeSync, constants, existsSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, readSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync, writeSync } from 'node:fs'
+import { chmodSync, closeSync, constants, existsSync, fchmodSync, fstatSync, ftruncateSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, readSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync, writeSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
 import { isEnvFileName, MASK, maskEnvText } from './env-mask.js'
 
@@ -219,6 +219,61 @@ function unsafeParent(e: VaultEntry): string | null {
   return null
 }
 
+/**
+ * Re-review 3 of PR #170, L2: the real file written back so that a folder swapped for a link at any moment gets no
+ * real value through it. The new file is made empty (a .env name, created new), and is checked to be the file the
+ * path now names inside the recorded folder before the real text goes in, again before it is moved over the masked
+ * copy, and once more after. A check that fails empties the file through its descriptor (wherever it is by then) and
+ * keeps the vault copy. What is left is the instant between the last check and the move.
+ */
+/** Tests only: called at each step of `putBack`, to swap a folder at that moment. */
+let raceAt: ((step: 'opened' | 'written' | 'moved') => void) | null = null
+export const setRestoreRace = (fn: typeof raceAt): void => {
+  raceAt = fn
+}
+
+function putBack(e: VaultEntry, data: Buffer): void {
+  const tmp = join(dirname(e.path), `${TEMP_PREFIX}${process.pid}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`)
+  const mode = e.mode & 0o7777
+  const fd = openSync(tmp, 'wx', mode)
+  const mine = fstatSync(fd)
+  const here = (p: string): string | null => {
+    const why = unsafeParent(e)
+    if (why) return why
+    const st = lstatOrNull(p)
+    return st && st.dev === mine.dev && st.ino === mine.ino ? null : `${p} is not the file the runner wrote`
+  }
+  let placed = false
+  try {
+    raceAt?.('opened')
+    let why = here(tmp)
+    if (why) throw new Error(why)
+    writeSync(fd, data)
+    fsyncSync(fd)
+    fchmodSync(fd, mode)
+    raceAt?.('written')
+    why = here(tmp)
+    if (why) throw new Error(why)
+    renameSync(tmp, e.path)
+    placed = true
+    raceAt?.('moved')
+    why = here(e.path)
+    if (why) throw new Error(why)
+  } catch (err) {
+    // Wherever the new file went, it no longer holds the real text; one still beside the masked copy is removed.
+    try {
+      ftruncateSync(fd, 0)
+      fsyncSync(fd)
+    } catch {
+      // (the descriptor is still open: this does not fail in practice)
+    }
+    if (!placed) rmSync(tmp, { force: true })
+    throw err
+  } finally {
+    closeSync(fd)
+  }
+}
+
 /** Temporary files a crash left beside a .env file (their content may be real): removed once the folder is checked. */
 function removeTemps(dir: string): void {
   let names: string[]
@@ -263,7 +318,7 @@ export function restoreVault(runDir: string): string[] {
         if (st && st.isDirectory()) throw new Error(`${e.path} is now a folder`)
         if (st) unlinkSync(e.path)
         symlinkSync(e.link, e.path)
-      } else writeWhole(e.path, readFileSync(e.stored), e.mode & 0o7777)
+      } else putBack(e, readFileSync(e.stored))
       if (e.tracked && e.root) gitIn(e.root, ['update-index', '--no-skip-worktree', '--', relative(e.root, e.path)])
       rmSync(e.stored, { force: true })
     } catch (err) {
@@ -406,5 +461,15 @@ export function maskedEnvLikelyCause(output: string, names: readonly string[]): 
 }
 
 /** The task page's note when a check failed and a masked .env file is a likely cause. */
+/**
+ * Re-review 3 of PR #170, L1: a repository that commits a .env file (in its index, or in any commit it holds). Its
+ * values sit in git's objects, which the run's checks can read: masking the file on disk does not hide them. Shown on
+ * the task page, in the team's language and English, as the other notes are.
+ */
+export const committedEnvNote = (paths: readonly string[]): string => {
+  const list = paths.slice(0, 5).join(', ') + (paths.length > 5 ? ` (+${paths.length - 5})` : '')
+  return `repository นี้ commit ไฟล์ .env ไว้ (${list}) ค่าในไฟล์อยู่ในประวัติของ git ซึ่งการตรวจของงานอ่านได้: ควรเปลี่ยนค่าเหล่านั้น (rotate) และลบไฟล์ออกจาก repository / This repository commits .env values (${list}): they are in git's history, which the run's checks can read. Rotate them and remove the file from the repository.`
+}
+
 export const CHECK_ENV_NOTE =
   'การตรวจอาจต้องใช้ค่าใน "ค่าสำหรับการตรวจ" (Environment for checks) ในโปรไฟล์การพัฒนาของ repository: ไฟล์ .env ถูกปิดค่าไว้ระหว่างที่ runner ทำงาน / A check may need a value in Environment for checks (the repository\'s dev profile): .env files are masked while the runner works.'

@@ -1,13 +1,13 @@
 import { spawnSync } from 'node:child_process'
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { CHECK_ENV_NOTE, envFilesForSwap, envValue, maskedEnvLikelyCause, restoreAllVaults, swapInEnvFiles, TEMP_PREFIX, vaultRoot, withCheckValues } from '../src/env-vault.js'
+import { CHECK_ENV_NOTE, committedEnvNote, envFilesForSwap, envValue, maskedEnvLikelyCause, restoreAllVaults, setRestoreRace, swapInEnvFiles, TEMP_PREFIX, vaultRoot, withCheckValues } from '../src/env-vault.js'
 import { isEnvFileName } from '../src/env-mask.js'
 import { DevProfile } from '@yoda/shared'
 import { loadDevProfile } from '../src/devprofile.js'
 import { commitLeftovers } from '../src/git.js'
-import { envFreeOf, gitEnvAnywhere, judgeLocally } from '../src/supervisor.js'
+import { committedEnv, envFreeOf, gitEnvAnywhere, judgeLocally } from '../src/supervisor.js'
 import { git, isolateGit, tempDir } from './helpers.js'
 
 /** A fake secret (never a real one): what must never reach the agent, its sandbox or the checks. */
@@ -111,6 +111,11 @@ describe("the owner's decision on the re-review of PR #170: every .env file mask
     const scope = { worktree: wt, roots: [wt], writable: [wt], linksOut: [], sandboxRun: true }
     for (const cmd of ['yoda-check run git show HEAD:cfg/.env', 'yoda-check run sh -c "git log -p"']) expect(judgeLocally({ tool_name: 'Bash', input: { command: cmd } }, scope).verdict, cmd).not.toBe('allow')
     expect(gitEnvAnywhere(wt)).toContain('cfg/.env')
+    // Re-review 3, L1: the task page is told, in Thai and English, to rotate and remove it.
+    expect(committedEnv(wt)).toEqual(['cfg/.env'])
+    expect(committedEnv(repo())).toEqual([])
+    expect(committedEnvNote(['cfg/.env'])).toMatch(/cfg\/\.env.*Rotate them and remove the file from the repository/)
+    expect(committedEnvNote(['cfg/.env'])).toContain('ควรเปลี่ยนค่า')
     expect(swap.restore()).toEqual([])
     expect(readFileSync(join(wt, 'cfg', '.env'), 'utf8')).toBe(REAL)
     expect(git(wt, 'ls-files', '-v', 'cfg/.env')).toBe('H cfg/.env')
@@ -144,6 +149,31 @@ describe("the owner's decision on the re-review of PR #170: every .env file mask
     mkdirSync(join(wt2, 'apps', 'api'))
     expect(swap2.restore().join('\n')).toContain('is not the folder it was')
     expect(existsSync(join(wt2, 'apps', 'api', '.env.local'))).toBe(false)
+  })
+
+  it('L2: a folder swapped for a link while the real file is written back gets no real text, at any step', () => {
+    for (const step of ['opened', 'written', 'moved'] as const) {
+      const wt = repo()
+      const vault = root()
+      const cache = join(tmp.dir, `cache-${step}${n}`)
+      mkdirSync(cache)
+      const swap = swapInEnvFiles({ dirs: [{ dir: wt }], root: vault, runId: `run-l2-${step}` })
+      setRestoreRace((at) => {
+        if (at !== step || !existsSync(join(wt, 'apps', 'api', '.env.local'))) return
+        renameSync(join(wt, 'apps', 'api'), join(wt, 'apps', 'a2'))
+        symlinkSync(cache, join(wt, 'apps', 'api'))
+      })
+      try {
+        expect(swap.restore().join('\n'), step).toContain('apps/api')
+      } finally {
+        setRestoreRace(null)
+      }
+      // Nothing real in the linked folder, nor in the folder moved away; the real file waits in the vault.
+      const holds = (d: string) => readdirSync(d).some((f) => readFileSync(join(d, f), 'utf8').includes(SECRET))
+      expect(holds(cache), step).toBe(false)
+      expect(holds(join(wt, 'apps', 'a2')), step).toBe(false)
+      expect(readdirSync(join(vault, `run-l2-${step}`)).some((f) => f !== 'manifest.json' && readFileSync(join(vault, `run-l2-${step}`, f), 'utf8') === REAL), step).toBe(true)
+    }
   })
 
   it('V3: a folder the agent removed keeps its real file in the vault; the copy goes only with the whole worktree', () => {
@@ -192,12 +222,31 @@ describe("the owner's decision on the re-review of PR #170: every .env file mask
     expect(readdirSync(join(wt, 'apps')).filter((f) => f.startsWith(TEMP_PREFIX))).toEqual([])
   })
 
-  it("the runner's vault is never named by the agent", () => {
+  it("the runner's vault is never named by the agent; L3: text that only mentions the name is not refused", () => {
     const wt = repo()
-    const scope = { worktree: wt, roots: [wt], writable: [wt], linksOut: [] }
-    expect(judgeLocally({ tool_name: 'Read', input: { file_path: `${tmp.dir}/work.env-vault/run-1/0` } }, scope).verdict).toBe('deny')
-    expect(judgeLocally({ tool_name: 'Bash', input: { command: `cat ${tmp.dir}/work.env-vault/run-1/0` } }, scope).verdict).toBe('deny')
+    const vault = join(tmp.dir, `work${n}.env-vault`)
+    mkdirSync(join(vault, 'run-1'), { recursive: true })
+    writeFileSync(join(vault, 'run-1', '0'), REAL)
+    symlinkSync(vault, join(wt, 'v'))
+    const vaultWhy = (r: { verdict: string; why: string }) => r.verdict === 'deny' && r.why.includes("runner's vault")
+    for (const scope of [{ worktree: wt, roots: [wt], writable: [wt], linksOut: [] }, { worktree: wt, roots: [wt], writable: [wt], linksOut: [], vault }]) {
+      for (const req of [
+        { tool_name: 'Read', input: { file_path: join(vault, 'run-1', '0') } },
+        { tool_name: 'Grep', input: { pattern: 'KEY', path: vault } },
+        { tool_name: 'Bash', input: { command: `cat ${vault}/run-1/0` } },
+        { tool_name: 'Bash', input: { command: `ls ../${basename(vault)}` } },
+      ]) expect(vaultWhy(judgeLocally(req, scope)), `${JSON.stringify(req)} ${scope.vault ? 'known' : 'unknown'}`).toBe(true)
+      for (const req of [
+        { tool_name: 'Write', input: { file_path: join(wt, 'docs.md'), content: 'Real files wait in `<workRoot>.env-vault/<runId>/`.' } },
+        { tool_name: 'Edit', input: { file_path: join(wt, 'docs.md'), old_string: 'a', new_string: 'the .env-vault folder' } },
+        { tool_name: 'Grep', input: { pattern: '.env-vault', path: wt } },
+        { tool_name: 'Bash', input: { command: "rg '.env-vault' docs" } },
+      ]) expect(vaultWhy(judgeLocally(req, scope)), `${JSON.stringify(req)} ${scope.vault ? 'known' : 'unknown'}`).toBe(false)
+    }
+    // A link in the worktree that resolves into the vault is the vault (known vault).
+    expect(vaultWhy(judgeLocally({ tool_name: 'Read', input: { file_path: join(wt, 'v', 'run-1', '0') } }, { worktree: wt, roots: [wt], writable: [wt], linksOut: [], vault }))).toBe(true)
   })
+
 
   it('a .env that is a link: the masked copy in its place, the link back after', () => {
     const wt = repo()

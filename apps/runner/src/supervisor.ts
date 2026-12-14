@@ -126,6 +126,11 @@ export type SupervisorScope = {
   /** Re-review of PR #170 (R1, R2): the run's .env files masked on disk for the run (env-vault.ts): no real values. */
   maskedEnv?: string[]
   /**
+   * Re-review 3 of PR #170, L3: the runner's vault of real .env files (`<workRoot>.env-vault`). A path that resolves
+   * into it, or a command naming it, is refused; text that only mentions the name is not.
+   */
+  vault?: string
+  /**
    * 1.87.0: the agent runs the supervisor's PreToolUse hook (the agent's settings have hooks on), so it never changes
    * Claude Code's own folder (`.claude`), as with the token saver's hook since 1.81.0.
    */
@@ -424,17 +429,26 @@ const envPaths = (out: string | null): string[] | null =>
 
 /** V2: a .env file the repository tracks or once tracked (any git could print it), or null. */
 export function gitEnvAnywhere(worktree: string): string | null {
+  const found = committedEnv(worktree)
+  if (typeof found === 'string') return found
+  return found.length ? `the repository holds ${found[0]}, a .env file whose values are never shown` : null
+}
+
+/**
+ * Re-review 3 of PR #170, L1: the .env paths a repository commits (its index, or any commit it holds), or why they
+ * could not be read. Not a git repository: none.
+ */
+export function committedEnv(worktree: string): string[] | string {
   try {
     lstatSync(join(worktree, '.git'))
   } catch {
-    return null
+    return []
   }
   const tracked = envPaths(readGit(worktree, ['ls-files', '-z', '--cached']))
   if (tracked === null) return 'the runner could not read which files git tracks'
   const history = envInHistory(worktree)
   if (history === null) return "the runner could not read the repository's history"
-  const found = [...tracked, ...history]
-  return found.length ? `the repository holds ${found[0]}, a .env file whose values are never shown` : null
+  return [...new Set([...tracked, ...history])]
 }
 
 /**
@@ -1159,6 +1173,39 @@ export function envFreeOf(scope: SupervisorScope): boolean {
   return readRootsOf(scope).every((r) => r === mask || !envFileUnder(r, 20_000, true, masked))
 }
 
+/** Re-review 3 of PR #170, L3: the path fields of the file tools (a Write's or Edit's content is text, not a path). */
+const PATH_FIELDS = ['file_path', 'path', 'notebook_path']
+/** A word naming a folder that ends in `.env-vault` (`/w/work.env-vault/r1`, `../work.env-vault`), not the bare name. */
+const VAULT_WORD = /(?:^|[^\w.-])((?:[^\s'"`;&|()<>=]*\/)?[\w.-]+\.env-vault)(?=$|[\/\s'"`;&|()<>*?[{])/i
+
+/**
+ * Security re-review 2 of PR #170 and re-review 3, L3: how a call reaches the runner's vault of real .env files, or
+ * null. A file tool's path (as given, and resolved through links) into the vault; a Bash command (and Monitor's)
+ * naming the vault's folder by its path or by its name (`work.env-vault`), or any folder ending in `.env-vault` when
+ * the vault is not known. A Write or Edit whose content, or a search whose pattern, only mentions the name is not.
+ */
+export function vaultNamed(req: PromptRequest, scope: SupervisorScope): string | null {
+  const vault = scope.vault ? canon(scope.vault) : null
+  const inVault = (p: string): boolean => {
+    const at = p.startsWith('/') ? p : `${scope.worktree}/${p}`
+    // canon resolves links, so a link in the worktree that points into the vault counts too.
+    const q = canon(at)
+    const named = (x: string) => x.split('/').some((seg) => /.\.env-vault$/i.test(seg))
+    return vault ? q === vault || q.startsWith(`${vault}/`) || named(at) : named(q) || named(at)
+  }
+  for (const f of PATH_FIELDS) {
+    const v = req.input[f]
+    if (typeof v === 'string' && inVault(v)) return v
+  }
+  const command = req.input.command
+  if (typeof command === 'string') {
+    if (vault && (command.includes(vault) || command.includes(basename(vault)))) return basename(vault)
+    const m = VAULT_WORD.exec(command)
+    if (m && inVault(m[1]!)) return m[1]!
+  }
+  return null
+}
+
 /** Re-review 3 of PR #169, L1: how deep the judgment is (a line judged again after a rewrite keeps the markers). */
 let judging = 0
 export function judgeLocally(req: PromptRequest, scope: SupervisorScope): LocalVerdict {
@@ -1173,8 +1220,9 @@ export function judgeLocally(req: PromptRequest, scope: SupervisorScope): LocalV
 
 function judgeLocallyOnce(req: PromptRequest, scope: SupervisorScope): LocalVerdict {
   // Security re-review 2 of PR #170: the runner's vault of real .env files (`<workRoot>.env-vault`) is never the
-  // agent's, whatever the tool or the way it is named.
-  if (/\.env-vault\b/i.test(JSON.stringify(req.input))) return { verdict: 'deny', why: "the runner's vault of real .env files is never read or written by the agent", normalized: req.tool_name }
+  // agent's, whatever the tool. Re-review 3, L3: only a path into it or a command naming it, not text mentioning it.
+  const vault = vaultNamed(req, scope)
+  if (vault) return { verdict: 'deny', why: `the runner's vault of real .env files is never read or written by the agent (${vault})`, normalized: req.tool_name }
   // 1.87.0: Claude Code's Monitor runs a shell command in the background and streams its output: judged as that
   // command run in the background (Bash with run_in_background). Its WebSocket source reaches the network: refused.
   if (req.tool_name === 'Monitor') {

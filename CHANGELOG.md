@@ -66,13 +66,21 @@ to a person).
 - **Security re-review 2.** The runner puts a real .env file back only through the folders it took it from: when a
   folder on the way became a link, another folder or left the work root, the file stays in the vault and the runner
   logs where (it is never written through the link). A .env git tracks is masked too and hidden from git until the run
-  ends (`skip-worktree`), and in the sandbox a `yoda-check run` that runs git goes to a person while the repository
-  has a .env in git. A .env whose folder the agent removed keeps its vault copy until the worktree itself is gone. A
+  ends (`skip-worktree`). In the sandbox a `yoda-check run` that names git goes to a person while the repository has a
+  .env in git, but this is a speed bump, not a guarantee: any script a check runs can read git's objects. So when a
+  run finds a .env in the repository's index or history, the task page says the values are committed and should be
+  changed and the file removed from the repository, and the dev profile says so too. A .env whose folder the agent removed keeps its vault copy until the worktree itself is gone. A
   .env that is a link is never read through the link while swapping. Import blanks short secrets and secret-ish names
   (`PW`, `PIN`, `OTP`, `SEED`, `SIGN`, `ENCRYPT`, `HMAC`, and any value mixing letters and digits under a name that is
   not plainly a setting), and sends no value at all from a real .env committed by mistake, only its names. Environment
   for checks values are written in single quotes (a value with a single quote and `$`, a backquote, a backslash or a
   double quote is refused), and the runner's temporary files are .env-named and removed at the next start.
+- **Security re-review 3.** Putting a real .env back checks, right before the real text goes in, before the move and
+  after it, that the new file is where it should be in the same folder; if not, the file is emptied and the real one
+  stays in the vault. The vault refusal takes only a path that resolves into the vault or a command naming it: a
+  Write, an Edit or a search that mentions `.env-vault` is no longer refused. Import's secret names count only as a
+  whole part of a name (`SIGNUP_ENABLED`, `DESIGN_SYSTEM`, `ASSIGNEE_GROUP` are settings), and a URL, a version, a
+  release or an id's value (`API_BASE`, `SENTRY_RELEASE`, `BUILD_ID`) is not taken for a secret.
 - **Environment for checks.** A repository's dev profile has a new field for values a build needs while .env files
   are masked (name and value; visible to the AI, so never a secret). A PM or admin sets it in the dev profile dialog;
   the runner writes the values over the masked copy. When a check fails and a masked value is a likely cause, the

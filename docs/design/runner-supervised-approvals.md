@@ -693,8 +693,10 @@ and refuses `ws` (the network). Core reads a Monitor escalation as a shell comma
     manifest is written) hides the mask from `status`, `diff` and `add`; restore writes the real file back and clears
     the bit. Its contents stay in git objects, so in the sandbox a `yoda-check run` whose command runs git goes to a
     person while the repository has a .env in the index or history (`gitEnvAnywhere`), and any tool call naming
-    `.env-vault` is refused. Residual: test code a check runs could still read the git objects of such a file; the
-    remedy is to remove it from the repository and change the secret.
+    `.env-vault` is refused. The git rule is a speed bump, not a boundary: it stops the literal `git show`, not a
+    script, an interpreter or a test that reads `.git/objects`. Test code a check runs can read the git objects of
+    such a file; the remedy is to remove it from the repository and change the secret, which the task page and the
+    dev profile say (re-review 3, L1, below).
   - *Lows.* A vault copy whose folder was removed is kept until the work root itself is gone (V3). The swap opens a
     .env with `O_NOFOLLOW`, checks it is a regular file and caps its size; a link is stored as a link and its target
     never read (V4). Import treats `PW`, `PIN`, `OTP`, `TOTP`, `SEED`, `SIGN`, `ENCRYPT`, `CIPHER` and `HMAC` names as
@@ -703,6 +705,24 @@ and refuses `ws` (the network). Core reads a Monitor escalation as a shell comma
     only when they hold a single quote and nothing a shell expands; otherwise refused by the schema and dropped by the
     merge), and the swap's temporary file is named `.env.yoda-tmp-…`, so the mask covers it and the next swap or
     restore removes a stale one (V6).
+- **Security re-review 3 of PR #170.**
+  - *Committed .env values (L1).* When a run finds a .env in a repository's index or any commit it holds
+    (`committedEnv`), the task page gets a note in Thai and English: the values are in git's history, which the run's
+    checks can read; change them and remove the file. The dev profile's notice says the same, and Import's real-file
+    warning names the files it finds. The `yoda-check run` git rule stays as a speed bump.
+  - *The restore window (L2).* `putBack` creates the new file empty and checks it (the folders as in V1, and that the
+    path names the very file it holds open: device and inode) before the real text goes in, before the rename, and
+    after it. A failed check empties the file through its descriptor, wherever it is by then, and keeps the vault
+    copy. Node has no `openat`, so the instant between the last check and the rename is what is left; at restore the
+    agent and the check containers are already stopped.
+  - *The vault refusal (L3).* `SupervisorScope.vault` is the vault's path. Refused: a file tool's path (`file_path`,
+    `path`, `notebook_path`) that resolves, links included, into it, and a command naming its path or folder name
+    (`work.env-vault`); without a known vault, any folder named `*.env-vault`. Not refused: a Write's or Edit's text
+    and a search pattern that only mention the name.
+  - *Import's secret test (L4).* Long secret words count anywhere in a name (`PASSWORD`, `SECRET`, `TOKEN`, `APIKEY`,
+    `PRIVATE`, `CREDENTIAL`, …); short ones only as a whole part of it (`KEY`, `PW`, `PIN`, `OTP`, `AUTH`, `SIGN`,
+    `SIGNING`, `SEED`, `SESSION`, …) and not under a plain setting's name. The letters-and-digits rule skips URLs
+    (credentials and token parameters are caught first), versions, releases and names ending in `_ID`.
 - **Environment for checks.** Values a build needs come from the repository's dev profile in Yoda, `checkEnv` (name
   and one-line value, at most 50), which a PM or admin sets on the project's dev profile dialog. The dialog says the
   values are visible to the AI. The runner writes them over the masked copy's lines (a name the file lacks is added

@@ -107,6 +107,11 @@ describe('importRows and mergeCheckEnv', () => {
     expect(JSON.stringify(rows)).not.toContain('Zq7Xw2Vt9Ks4')
   })
 
+  it('L4: plain settings are not secret for a word inside their name, a URL, a version or an id', () => {
+    for (const [n, v] of [['SIGNUP_ENABLED', 'true'], ['DESIGN_SYSTEM', 'v2'], ['ASSIGNEE_GROUP', 'devs'], ['API_BASE', 'https://example.test/v1'], ['BUILD_ID', 'abc12345'], ['SENTRY_RELEASE', 'release-2024'], ['APP_VERSION_TAG', 'v1.20.3-rc1'], ['AUTHOR_NAME', 'Clinic Team'], ['SESSION_TIMEOUT', '30m']]) expect(secretLooking(n!, v!), n).toBe(false)
+    for (const [n, v] of [['JWT_SIGNING_KEY', 'x'], ['SIGNING_SECRET', 'x'], ['OAUTH_CLIENT_SECRET', 'x'], ['STRIPE_APIKEY', 'x'], ['PUBKEY', 'x'], ['SESSION', 'x'], ['ApiAuth', 'x'], ['API_BASE', 'https://u:p@example.test/v1'], ['BUILD_ID', 'not-a-real-secret-Zq7Xw2Vt9Ks4']]) expect(secretLooking(n!, v!), n).toBe(true)
+  })
+
   it("V6: merge drops a value that cannot be written in quotes safely", () => {
     expect(mergeCheckEnv([], [{ name: 'A', value: "'$(id)'" }, { name: 'B', value: '$(id)' }, { name: 'C', value: "it's" }])).toEqual([
       { name: 'B', value: '$(id)' },

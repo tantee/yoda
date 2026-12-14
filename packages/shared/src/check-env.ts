@@ -73,9 +73,20 @@ function closingQuote(body: string, q: string): number {
 }
 
 /** A name that says it holds a secret. */
-const SECRET_NAME = /(PASSWORD|PASSWD|PWD|PASS\b|PASSPHRASE|SECRET|TOKEN|(^|_)KEY($|_)|KEYS?$|APIKEY|PRIVATE|CREDENTIAL|DSN|AUTH|SIGN|SALT|COOKIE|SESSION|CERT|BEARER|WEBHOOK|SEED|ENCRYPT|CIPHER|HMAC|(^|_)(PW|PIN|OTP|TOTP)($|_))/i
 /** A name of a plainly non-secret setting: a mode, a port, a host, a flag, a level, a time zone. */
 const PLAIN_NAME = /^(NODE_ENV|APP_ENV|RAILS_ENV|RACK_ENV|FLASK_ENV|DJANGO_SETTINGS_MODULE|SPRING_PROFILES_ACTIVE|ENV|ENVIRONMENT|MODE|DEBUG|TZ|LANG|LOCALE|LOG_LEVEL|LOGLEVEL|PORT|HOST|HOSTNAME|[A-Z0-9_]*_(PORT|HOST|HOSTNAME|ENV|MODE|LEVEL|TIMEOUT|LIMIT|COUNT|SIZE|TTL|ENABLED|DISABLED|DEBUG|LOCALE|REGION|ZONE|URL|URI|PATH|DIR|NAME|VERSION)|(ENABLE|DISABLE|FEATURE|FF|USE|ALLOW)_[A-Z0-9_]*)$/i
+/**
+ * A secret's name. Re-review 3 of PR #170, L4: words that are secrets wherever they appear (`DB_PASSWORD`,
+ * `GITHUB_TOKEN`, `APISECRET`), and short words that count only as a whole part of the name (`DB_PW`, `ADMIN_PIN`,
+ * `JWT_SIGNING`: not `SIGNUP_ENABLED`, `DESIGN_SYSTEM`, `ASSIGNEE_GROUP` or `PINNED`) and not in a plain setting's name.
+ */
+const SECRET_WORD = /(PASSWORD|PASSWD|PASSPHRASE|SECRET|TOKEN|APIKEY|PRIVATE|CREDENTIAL|BEARER|WEBHOOK|ENCRYPT|CIPHER|HMAC|COOKIE)/i
+const SECRET_PART = /^(KEYS?|PWD|PASS|PW|PIN|OTP|TOTP|DSN|AUTH|OAUTH|SIGN|SIGNING|SIGNATURE|SALT|SESSION|CERT|SEED|CREDS?)$/i
+const nameParts = (name: string): string[] => name.split(/[^A-Za-z0-9]+|(?<=[a-z])(?=[A-Z])/).filter(Boolean)
+const secretName = (name: string): boolean => SECRET_WORD.test(name) || /[A-Z]KEYS?$/i.test(name) || (!PLAIN_NAME.test(name) && nameParts(name).some((p) => SECRET_PART.test(p)))
+
+/** A value that is plainly a setting: a URL (credentials and token parameters are caught first), a version, a release. */
+const SETTING_VALUE = /^([a-z][a-z0-9+.-]*:\/\/\S+|v?\d+(\.\d+)+([-+][\w.-]+)?|(v|release|rel|build|r)[-_.]?\d[\w.-]*)$/i
 
 /** A value with credentials or that looks random (a key, a token, a hash). */
 export function secretValue(value: string): boolean {
@@ -93,11 +104,13 @@ export function secretValue(value: string): boolean {
 
 /** A setting that looks secret: by its name or its value. A plainly non-secret name with a plain value is not. */
 export function secretLooking(name: string, value: string): boolean {
-  if (SECRET_NAME.test(name)) return true
+  if (secretName(name)) return true
   if (secretValue(value)) return true
   // Security re-review 2 of PR #170, V5: short secrets (`Zq7Xw2Vt9Ks4`, `Hello123World`): 8 or more characters with
   // letters and digits, under a name that is not plainly a setting.
-  if (!PLAIN_NAME.test(name) && value.trim().length >= 8 && /[A-Za-z]/.test(value) && /\d/.test(value)) return true
+  // Re-review 3, L4: not a setting's value either: a URL without credentials (those are caught above), a version or a
+  // release (`v1.2.3`, `release-2024`), nor any value under an id's name (`BUILD_ID`).
+  if (!PLAIN_NAME.test(name) && !SETTING_VALUE.test(value.trim()) && !/(^|_)IDS?$/i.test(name) && value.trim().length >= 8 && /[A-Za-z]/.test(value) && /\d/.test(value)) return true
   if (/[\r\n]/.test(value)) return true
   return false
 }

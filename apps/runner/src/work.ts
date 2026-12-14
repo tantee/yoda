@@ -17,14 +17,14 @@ import { buildAgentPrompt, buildPrompt, followUpPrompt, type UpstreamCheckout } 
 import { contractFiles, detectCodegen, type Codegen } from './codegen.js'
 import { SessionSink, type SinkOptions } from './session.js'
 import { loadDevProfile, settingsProfile, touchesUi, type LoadedProfile } from './devprofile.js'
-import { CHECK_ENV_NOTE, maskedEnvLikelyCause, swapInEnvFiles, vaultRoot, type EnvSwap } from './env-vault.js'
+import { CHECK_ENV_NOTE, committedEnvNote, maskedEnvLikelyCause, swapInEnvFiles, vaultRoot, type EnvSwap } from './env-vault.js'
 import { CODE_GIT_RULES, codeBashDenials, codeBuildRules, policyNote, type BuildHeld } from './build-tools.js'
 import { agentChecksNote, bakeChecks, checkCommands, checkHome, fetchPaths, imageFor, inferChecks, installCheckTool, type CheckTool } from './check-tool.js'
 import { ensureImage } from './sandbox-image.js'
 import { childEnv } from './executors/types.js'
 import { issueRefOf, leftoverCommitMessage, type LeftoverChange } from './commit-message.js'
 import { checksSummary, planChecks, retryPrompt, runChecks, type Check, type ChecksPlan } from './verify.js'
-import { SUPERVISOR_SERVER, agentTempDirs, incomingLinksOut, packageCaches, startSupervisor, type Escalate, type Supervisor } from './supervisor.js'
+import { SUPERVISOR_SERVER, agentTempDirs, committedEnv, incomingLinksOut, packageCaches, startSupervisor, type Escalate, type Supervisor } from './supervisor.js'
 import { readSavings, saverForRun, tokenSaverFor, type TokenSaver } from './token-saver.js'
 import { prepareBaseline, type BaselineRun } from './baseline.js'
 import { APPROVAL_POLL_MS, approvalBinding, denialMessage, describeDecision } from './approvals.js'
@@ -470,6 +470,24 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
     if (swap.tracked.length) log(`run ${runId}: .env file(s) git tracks are masked too, hidden from git until the run ends (git that could print them from the history asks a person): ${swap.tracked.map((p) => relative(cfg.workRoot, p)).join(', ')}`)
     return swap
   }
+  /**
+   * Re-review 3 of PR #170, L1: a repository of the run that commits a .env file (index or history) gets a note on the
+   * task page, once a run: masking does not hide values git holds, and \`yoda-check run\`'s git rule is only a speed bump.
+   */
+  let committedNoted = false
+  const noteCommittedEnv = async (dirs: readonly string[]) => {
+    if (committedNoted) return
+    const found = [...new Set(dirs.flatMap((d) => {
+      const c = committedEnv(d)
+      return typeof c === 'string' ? [] : c.map((p) => (dirs.length > 1 ? relative(cfg.workRoot, join(d, p)) : p))
+    }))]
+    if (!found.length) return
+    committedNoted = true
+    log(`run ${runId}: the repository commits .env file(s) (${found.join(', ')}): the task page says to rotate and remove them`)
+    await onRun(() => core.postProgress({ runId, note: committedEnvNote(found) })).catch((err: unknown) => {
+      if (err instanceof Stop) throw err
+    })
+  }
   /** 1.82.0: the agent's fetch, pull and push of its task branch, by the runner (git-broker.ts). */
   let gitBroker: GitBroker | null = null
   /** 1.82.0: Claude Code auto mode for this run: asked for and possible (`ok`), or why not; then whether it took. */
@@ -690,6 +708,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
         throw new EnvironmentError(`cannot create ${runDir}: ${err instanceof Error ? err.message : String(err)}`, false, giveBackOfErrno((err as NodeJS.ErrnoException | null)?.code))
       })
       envSwap = maskEnvFiles(agentSpaces.map(({ key, ws }) => ({ dir: ws.dir, values: pack.code.repos.find((r) => r.path === key)?.devProfile?.checkEnv ?? [] })))
+      await noteCommittedEnv(agentSpaces.map(({ ws }) => ws.dir))
       if (deps.signal?.aborted) {
         await release(false, 'runner_stopped')
         return stopped()
@@ -1017,6 +1036,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
       // Before anything of the run's runs (codegen, the checks, the agent): its .env files masked, the project's
       // environment for checks (Yoda's settings only) written over the worktree's.
       envSwap = maskEnvFiles([{ dir, values: repo.devProfile?.checkEnv ?? [] }, ...agentSpaces.map(({ ws }) => ({ dir: ws.dir }))])
+      await noteCommittedEnv([dir])
       // From the default branch, as the dev profile (security review L3): not the run's (imported or AI) branch.
       const atDefault = defaultAt.ref
       const at = workspace
@@ -1171,6 +1191,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
             ...(checkTool?.names.includes('install') ? { installCheck: true } : {}),
             // The run's .env files on disk are masked copies (env-vault.ts): not counted as real ones (envFree).
             ...(envSwap?.masked.length ? { maskedEnv: envSwap.masked } : {}),
+            vault: vaultRoot(cfg.workRoot),
           },
           escalateToCore(repo.repoId),
           log,
