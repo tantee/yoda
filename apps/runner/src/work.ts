@@ -558,7 +558,8 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
    */
   const escalateToCore = (repoId: string | undefined): Escalate => async (req, local) => {
     const tool = req.tool_name
-    const command = tool === 'Bash' ? String(req.input.command ?? '') : JSON.stringify({ tool, input: req.input }).slice(0, 8000)
+    // (1.87.0: Monitor runs a shell command too.)
+    const command = tool === 'Bash' || tool === 'Monitor' ? String(req.input.command ?? '').slice(0, 8000) : JSON.stringify({ tool, input: req.input }).slice(0, 8000)
     const purpose = typeof req.input.description === 'string' ? req.input.description.slice(0, 500) : undefined
     // Security review L4: without Claude Code's id, a fresh key (one approval answers one call, never a later same one).
     const requestKey = (req.tool_use_id ?? `call:${randomUUID()}`).slice(0, 200)
@@ -566,7 +567,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
     // command (CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR); a command line with a cd in it is shown to the decider whole.
     const binding = approvalBinding({ runId, tool, command, cwd: '.' })
     const deadline = Math.min(agentUntil - 60_000, Date.now() + cfg.approvalWaitMinutes * 60_000)
-    let st = await retry(() => core.requestToolApproval({ runId, requestKey, ...(repoId ? { repoId } : {}), tool, command, normalized: local.normalized, cwd: '.', ...(purpose ? { purpose } : {}), why: local.why, ...(local.outside?.length ? { outside: local.outside } : {}), ...(local.linksOut ? { linksOut: true } : {}), ...(saver ? { tokenSavers: [{ name: saver.name, path: saver.path }] } : {}), waitSeconds: Math.max(0, Math.round((deadline - Date.now()) / 1000)) }))
+    let st = await retry(() => core.requestToolApproval({ runId, requestKey, ...(repoId ? { repoId } : {}), tool, command, normalized: local.normalized, cwd: '.', ...(purpose ? { purpose } : {}), why: local.why, ...(local.outside?.length ? { outside: local.outside } : {}), ...(local.linksOut ? { linksOut: true } : {}), ...(local.worktree && local.readRoots ? { worktree: local.worktree, readRoots: local.readRoots.slice(0, 60) } : {}), ...(saver ? { tokenSavers: [{ name: saver.name, path: saver.path }] } : {}), waitSeconds: Math.max(0, Math.round((deadline - Date.now()) / 1000)) }))
     if (st.binding !== binding) return { behavior: 'deny', message: 'Not run: the approval core returned is for another call.' }
     if (st.status === 'pending') log(`run ${runId}: waiting for an approval of ${local.normalized.slice(0, 120)} (${local.why})`)
     while (st.status === 'pending') {
@@ -1145,6 +1146,8 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
             ...(saver ? { tokenSavers: [{ name: saver.name, path: saver.path }] } : {}),
             // Security review of PR #163, B4: only a real sandbox (a container) takes the agent's own commands.
             ...(checkTool?.run && checkTool.where === 'container' ? { sandboxRun: true } : {}),
+            // 1.87.0: a bare `pnpm install --frozen-lockfile` / `npm ci` runs as the install check.
+            ...(checkTool?.names.includes('install') ? { installCheck: true } : {}),
           },
           escalateToCore(repo.repoId),
           log,
@@ -1181,7 +1184,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
       timeoutMs: cfg.maxTurnsMinutes * 60_000,
       signal,
       ...(extraDirs.length ? { extraDirs } : {}),
-      ...(codeAllow.length ? { code: { allow: codeAllow, ...(checkTool ? { pathDirs: [checkTool.bin] } : {}), ...(supervisor ? { supervisor: { tool: supervisor.tool, server: SUPERVISOR_SERVER } } : {}), ...(supervisor && saver && saverDb ? { tokenSaver: { name: saver.name, path: saver.path, db: saverDb, ...(supervisor.hook ? { hook: supervisor.hook } : {}) } } : {}), ...(gitBroker && repo?.defaultBranch ? { gitBroker: { socket: gitBroker.socket, branch: pack.code.branch, defaultBranch: repo.defaultBranch } } : {}), ...(supervisor?.autoHook ? { autoMode: { hook: supervisor.autoHook } } : {}) } } : {}),
+      ...(codeAllow.length ? { code: { allow: codeAllow, ...(checkTool ? { pathDirs: [checkTool.bin] } : {}), ...(supervisor ? { supervisor: { tool: supervisor.tool, server: SUPERVISOR_SERVER, ...(supervisor.hook ? { hook: supervisor.hook } : {}) } } : {}), ...(supervisor && saver && saverDb ? { tokenSaver: { name: saver.name, path: saver.path, db: saverDb, ...(supervisor.hook ? { hook: supervisor.hook } : {}) } } : {}), ...(gitBroker && repo?.defaultBranch ? { gitBroker: { socket: gitBroker.socket, branch: pack.code.branch, defaultBranch: repo.defaultBranch } } : {}), ...(supervisor?.autoHook ? { autoMode: { hook: supervisor.autoHook } } : {}) } } : {}),
     }
     /** 1.79.0: the runner's fallback commit of what the agent left uncommitted, described from the change itself. */
     const leftoverMessage = (changes: LeftoverChange[]) => leftoverCommitMessage(changes, { issueRef: issueRefOf(repo), summary: result.summary })

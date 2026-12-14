@@ -6,7 +6,7 @@ import { claudeStream, type ClaudeResultEvent } from '../session.js'
 import { CODE_GIT_DENIALS, codeDenials, deniedCalls } from '../build-tools.js'
 import { installGitGuard } from '../git-guard.js'
 import { isolatedSettingsArgs } from '../agent-settings.js'
-import { AUTO_GATE_MATCHER, checkAgentSed } from '../supervisor.js'
+import { AUTO_GATE_MATCHER, PRE_TOOL_MATCHER, checkAgentSed } from '../supervisor.js'
 import { installSaverLink, saverEnv } from '../token-saver.js'
 import { runProcess } from './process.js'
 import { agentEnv, agentPath, childEnv, notStarted, readMarker, tail, type Executor, type ExecutorOptions } from './types.js'
@@ -180,6 +180,13 @@ export const letsGitThrough = (rule: string): boolean => {
  * filtered and logged), when the task allows the web.
  */
 export const CODE_WEB_DENIALS = ['WebFetch', 'WebSearch']
+/**
+ * 1.87.0: a code run's agent never reads a .env file itself (absolute patterns: the worktree, sibling checkouts,
+ * anywhere). The supervisor's hook puts Read and Grep of one onto its masked copy before this rule is checked, and
+ * Claude Code leaves files these rules deny out of a Grep through a folder. If the hook does not answer, the read is
+ * refused instead of reading the secrets.
+ */
+export const ENV_READ_DENIALS = ['Read(//**/.env)', 'Read(//**/.env.*)']
 
 export const supervisedAllow = (allowed: readonly string[]): string[] => allowed.filter((r) => !letsGitThrough(r))
 
@@ -214,11 +221,13 @@ export function claudeExecutor(
     name: 'claude',
     async run(input) {
       const saver = input.code?.supervisor ? (input.code.tokenSaver ?? null) : null
+      // 1.87.0: the supervisor's PreToolUse hook outside auto mode (masked .env reads, the token saver).
+      const preHook = input.code?.supervisor ? (input.code.supervisor.hook ?? saver?.hook ?? null) : null
       const tools = input.agent
         ? agentTools(cfg, input.agent.exec, input.agent.web, input.agent.knowledge, input.agent.files, input.agent.toolRules, input.agent.write ?? null, input.agent.infraChange ?? false, input.agent.mockup ?? false)
         : input.code
           ? // A code run (1.70.0, security review M1): its git commands, never on .git itself or outside the worktree.
-            { allowed: ((all) => (input.code!.supervisor ? supervisedAllow(all) : all))([...new Set([...cfg.allowedTools, ...input.code.allow])]), disallowed: [...codeDenials(cfg.disallowedTools, { push: !!input.code.gitBroker }), ...agentGitDenials('.'), ...CODE_GIT_DENIALS, ...CODE_WEB_DENIALS, ...(saver ? CLAUDE_CONFIG_DENIALS : [])], mode: cfg.permissionMode }
+            { allowed: ((all) => (input.code!.supervisor ? supervisedAllow(all) : all))([...new Set([...cfg.allowedTools, ...input.code.allow])]), disallowed: [...codeDenials(cfg.disallowedTools, { push: !!input.code.gitBroker }), ...agentGitDenials('.'), ...CODE_GIT_DENIALS, ...CODE_WEB_DENIALS, ...ENV_READ_DENIALS, ...(saver || preHook || input.code.autoMode ? CLAUDE_CONFIG_DENIALS : [])], mode: cfg.permissionMode }
           : { allowed: cfg.allowedTools, disallowed: cfg.disallowedTools, mode: cfg.permissionMode }
       // A folder added read-only (an upstream checkout, a step's in/) is read-only for Claude too, not by the prompt
       // alone (security review L4): file edits there are denied (an absolute path rule starts with //).
@@ -228,7 +237,7 @@ export function claudeExecutor(
       const auto = input.code?.supervisor && input.code.autoMode ? input.code.autoMode : null
       const isolated =
         (input.agent || input.code) && (cfg.agentSettings ?? 'isolated') === 'isolated'
-          ? await isolatedSettingsArgs(opts.env ?? process.env, auto ? auto.hook : (saver?.hook ?? null), auto ? AUTO_GATE_MATCHER : 'Bash')
+          ? await isolatedSettingsArgs(opts.env ?? process.env, auto ? auto.hook : preHook, auto ? AUTO_GATE_MATCHER : PRE_TOOL_MATCHER)
           : null
       const baseline = input.baseline ?? null
       const supervisor = input.code?.supervisor ?? null

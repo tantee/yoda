@@ -60,7 +60,7 @@ const SECRET_PATH = /(^|[\s/'"=])(\.env(\.[\w-]+)?|\.npmrc|\.pypirc|\.netrc|\.gi
  * reader cannot follow is a person's call too.
  */
 export function hardRisk(tool: string, command: string, pinned: readonly PinnedTokenSaver[] = [], linksOut = false): string | null {
-  if (tool !== 'Bash') return null
+  if (tool !== 'Bash' && tool !== 'Monitor') return null
   if (SECRET_PATH.test(command)) return 'secrets'
   // 1.82.0: a small program (variables, $(…), loops, an if) is read too, and each of its commands judged; a value it
   // computes ($(…), a variable from outside) is not known to anyone, so a word holding one is a person's call.
@@ -169,4 +169,63 @@ function outsideOperand(word: string): boolean {
   const short = /^-[A-Za-z]+([^A-Za-z].*)$/.exec(word)
   if (short) values.push(short[1]!.replace(/^=/, ''))
   return values.some((v) => v !== '/dev/null' && v !== '-' && (/^(\/|~)|(^|\/)\.\.(\/|$)/.test(v) || /(^|\/)\.git(\/|$)/i.test(v)))
+}
+
+/**
+ * 1.87.0: what a person must see in a command the reader cannot follow (`hardRisk` says "unreadable": a `$(…)`, a
+ * variable from outside, a heredoc, a loop it gives up on). The owner's decision: unreadable alone no longer goes to a
+ * person; Yoda's AI judges it (low risk only), unless this finds a visible hard-risk signal anywhere in the text, a
+ * heredoc's body and quoted strings included. It reads the text, not the commands, and fails towards a person:
+ *
+ * - the network: a URL, a network tool, a language's network or process API (`subprocess`, `os.system`, `urllib`,
+ *   `child_process`, `socket`, `fetch(`), git that reaches a remote or rewrites history, a pipe into a shell;
+ * - secrets and credential paths; installs and publishing; sudo and the machine; containers; eval, source, `bash -c`;
+ * - deleting recursively (`rm -r`, `rmtree`) or a delete, move, copy or redirect whose target is a value nobody knows;
+ * - a path outside the worktree and the read roots (absolute, `~`, or `..` out of them), git's own files.
+ *
+ * `worktree` and `roots` are the runner's (absolute, links resolved). Null: nothing visible, the AI may judge it.
+ */
+export function visibleRisk(text: string, worktree: string, roots: readonly string[]): string | null {
+  if (SECRET_PATH.test(text) || /\$\{?(HOME|USER|SSH_|AWS_|GITHUB_|GITLAB_|NPM_TOKEN)|\bENVIRON\b|process\.env|os\.environ|getenv/.test(text)) return 'secrets'
+  if (/\b[a-z][a-z0-9+.-]*:\/\/|\b(curl|wget|ssh|scp|sftp|rsync|ncat|netcat|telnet|ftp|socat|httpie|ping|nslookup|dig)\b/i.test(text)) return 'network'
+  if (/\b(subprocess|os\.(system|popen|exec\w*|spawn\w*|fork|kill)|pty\.|child_process|execSync|spawnSync|execFile|Runtime\.getRuntime|ProcessBuilder|socket|urllib|requests|httpx|aiohttp|http\.client|fetch\s*\(|XMLHttpRequest|WebSocket|net\.connect|__import__|importlib|ctypes)\b/.test(text)) return 'network'
+  if (/\bgit\b[^\n;|&]*\b(push|fetch|pull|clone|remote|config|credential|ls-remote|submodule|reset\s+--hard|clean|filter-branch|filter-repo|update-ref|reflog\s+expire|gc\b|rebase|checkout|switch|restore|stash|branch\s+-[dDmM]|tag\s+-d)/.test(text)) return 'git'
+  if (/--force\b|\s-f\s+origin\b/.test(text)) return 'git'
+  if (/\|\s*(sudo\s+)?(ba|z|da|k|fi)?sh\b|\beval\b|\bexec\s*\(|(^|[\s;&|(`])\.\s+\S|\b(ba|z|da|k|fi)?sh\s+-c\b|\b(python3?|node|ruby|perl|php|deno|bun)\s+(-\w+\s+)*(-c|-e|--eval)\b/.test(text)) return 'shell'
+  if (/\b(sudo|doas|launchctl|systemctl|shutdown|reboot|killall|pkill|crontab|osascript|diskutil|mkfs\w*|dd|chown|chmod|mount|umount|mkfifo)\b/.test(text)) return 'machine'
+  if (/\b(docker|podman|nerdctl|kubectl|helm|terraform|ansible|ansible-playbook|vagrant)\b/.test(text)) return 'containers'
+  if (/\b(brew|apt|apt-get|yum|dnf|pip3?|pipx|npx|pnpx|bunx|uvx|gem|cargo\s+install|go\s+install|npm\s+(i|install|ci|add|update|publish|exec)|pnpm\s+(i|install|add|update|publish|dlx|exec)|yarn\s+(add|install|publish|dlx))\b/.test(text)) return 'install'
+  if (PUBLISH.test(text) && /\b(npm|pnpm|yarn|mvn|gradle|mvnw|gradlew|cargo|poetry|uv|twine)\b/.test(text)) return 'publish'
+  // A command word at the start of a command (not inside a word or a call such as open(…)).
+  const at = (names: string) => new RegExp(`(^|[;&|(\`{}\\n!]|\\$\\(|\\b(then|do|else|elif|if|while|until|time|xargs|nohup|command|env)\\s)\\s*(\\w+=\\S*\\s+)*(${names})(?=$|[\\s;&|)])`, 'm').test(text)
+  if (at('env|printenv|export|set|gh|glab|aws|gcloud|az|vault|op|pass|gpg|keychain|ssh-add|ssh-keygen|security')) return 'secrets'
+  if (at('su|kill|service|open|defaults|host|http|nc')) return 'machine'
+  if (at('(ba|z|da|k|fi)?sh|source|exec|\\.')) return 'shell'
+  // Deleting recursively, or deleting, moving, copying, linking or writing into a place nobody knows.
+  if (/\brm\s+(-\w*\s+)*-\w*[rR]|\brm\s+--recursive|\b(rmtree|rmdir|unlink|shred|truncate)\b|\brm\s+-\w*\s*[*/~]|\brm\s+[*/~]/.test(text)) return 'delete'
+  if (/\b(rm|mv|cp|ln|tee|install|touch|mkdir)\b[^\n;|&]*[$`]|>{1,2}\s*["']?([$`~]|\/(?!dev\/(null|stdout|stderr)\b))/.test(text)) return 'outside'
+  // Paths: absolute, ~ or .. outside the worktree and its read roots; git's own files anywhere.
+  if (/(^|[\s'"=/])\.git(\/|\s|$|['"])/.test(text)) return 'git'
+  const inside = (p: string) => {
+    const n = posixNormalize(p)
+    return [worktree, ...roots].some((r) => n === r || n.startsWith(r.endsWith('/') ? r : `${r}/`))
+  }
+  for (const m of text.matchAll(/(^|[\s'"=(:,<>[{])(~[^\s'"`;|&)<>,\]}]*|\.\.(\/[^\s'"`;|&)<>,\]}]*)?|\/[^\s'"`;|&)<>,\]}]+)/g)) {
+    const p = m[2]!
+    if (p.startsWith('~')) return 'outside'
+    if (['/dev/null', '/dev/stdout', '/dev/stderr', '/dev/stdin'].includes(p) || /^\/dev\/fd\/\d+$/.test(p)) continue
+    if (!inside(p.startsWith('/') ? p : `${worktree}/${p}`)) return 'outside'
+  }
+  return null
+}
+
+/** A POSIX path with `.` and `..` folded (no file system: the runner already resolved its roots). */
+function posixNormalize(p: string): string {
+  const out: string[] = []
+  for (const part of p.split('/')) {
+    if (!part || part === '.') continue
+    if (part === '..') out.pop()
+    else out.push(part)
+  }
+  return `/${out.join('/')}`
 }

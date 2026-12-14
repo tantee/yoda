@@ -347,7 +347,8 @@ printf '%s\\n' '${JSON.stringify(claudeResult)}'`,
     expect(agentEnvText).toMatch(/^RTK_DB_PATH=\/run\/token-saver.db$/m)
     expect(agentEnvText).not.toMatch(/^RTK_TRUST_PROJECT_FILTERS=/m)
     // The runner's hook, and only it; the rules as before (the rewritten call matches none, so it reaches the supervisor).
-    expect(settings().hooks).toEqual({ PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: hook, timeout: 10 }] }] })
+    // (1.87.0: on Read and Grep too, for masked .env reads.)
+    expect(settings().hooks).toEqual({ PreToolUse: [{ matcher: 'Bash|Read|Grep', hooks: [{ type: 'command', command: hook, timeout: 10 }] }] })
     expect(settings().disableAllHooks).toBeUndefined()
     // Security re-review of 1.81.0 (R1): supervised, no allow rule lets a git command round the supervisor (the
     // runner's own, the configured defaults); the build commands stay.
@@ -375,6 +376,13 @@ printf '%s\\n' '${JSON.stringify(claudeResult)}'`,
     // Supervised without a saver: still no git allow rule (R1: the supervisor judges every git call since 1.80).
     expect(allowedOf().filter((r) => r.startsWith('Bash(git'))).toEqual([])
     expect(readFileSync(join(out, 'claude-rtk'), 'utf8').trim()).toBe(join(bin, 'rtk'))
+    expect(readFileSync(join(out, 'claude-env'), 'utf8')).not.toMatch(/^RTK_/m)
+    // 1.87.0: the supervisor's own hook, without a saver: on Bash, Read and Grep, Claude Code's folder denied, and the
+    // agent never reads a .env file itself (the hook puts it onto its masked copy).
+    const preHook = `'/usr/bin/node' '/tmp/sup/pre-tool-hook.mjs' '/tmp/sup/s.sock'`
+    await claudeExecutor(cfg(), { env: ownerEnv }).run({ dir: clone, prompt: 'p', mcpConfigPath: '/x', timeoutMs: 10_000, code: { allow: ['Bash(git commit:*)'], supervisor: { ...supervisor, hook: preHook } } })
+    expect(settings().hooks).toEqual({ PreToolUse: [{ matcher: 'Bash|Read|Grep', hooks: [{ type: 'command', command: preHook, timeout: 10 }] }] })
+    expect(deniedOf()).toEqual(expect.arrayContaining(['Read(//**/.env)', 'Read(//**/.env.*)', 'Write(./.claude/**)']))
     expect(readFileSync(join(out, 'claude-env'), 'utf8')).not.toMatch(/^RTK_/m)
     // A saver without a supervisor is not used (nothing would judge the rewritten calls).
     await claudeExecutor(cfg(), { env: ownerEnv }).run({ dir: clone, prompt: 'p', mcpConfigPath: '/x', timeoutMs: 10_000, code: { allow: ['Bash(git commit:*)'], tokenSaver: { name: 'rtk', path: fakeRtk, db: '/x', hook } } })

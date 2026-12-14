@@ -368,6 +368,13 @@ export const RequestToolApprovalInput = z.object({
    * it; any other rtk is a person's call. Without it (a runner before 1.81), no rtk is taken off.
    */
   tokenSavers: z.array(PinnedTokenSaver).max(4).optional(),
+  /**
+   * 1.87.0: the worktree and the run's read roots (absolute, links resolved): a command the reader cannot follow goes
+   * to Yoda's AI unless a visible hard risk is in its text (`visibleRisk`), a path outside these among them. Without
+   * them (a runner before 1.85), such a command goes to a person, as before.
+   */
+  worktree: z.string().min(1).max(1000).optional(),
+  readRoots: z.array(z.string().min(1).max(1000)).max(60).optional(),
 })
 export type RequestToolApprovalInput = z.input<typeof RequestToolApprovalInput>
 

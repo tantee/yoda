@@ -3,7 +3,7 @@ import { accessSync, constants as fsConstants, lstatSync, readdirSync, readFileS
 import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { createServer, type Server, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
-import { delimiter, isAbsolute, join, relative, sep } from 'node:path'
+import { basename, delimiter, isAbsolute, join, relative, sep } from 'node:path'
 import {
   bashRuleMatches,
   controlsShell,
@@ -24,6 +24,7 @@ import {
   type ShellSegment,
 } from '@yoda/shared'
 import { redactCommand } from './build-tools.js'
+import { envFileUnder, isEnvFileName, isEnvTemplateName, maskedCopyPath, regularFile, writeMaskedCopy } from './env-mask.js'
 import { agentEnv } from './executors/types.js'
 
 /**
@@ -60,6 +61,18 @@ export type LocalVerdict = {
   outside?: string[]
   /** Security review of PR #163, M2: the worktree has (or may have) links out of the run's folders (core is stricter). */
   linksOut?: boolean
+  /**
+   * 1.87.0: an allowed read of a .env file, put onto its masked copy (env-mask.ts): the copies to write before the call
+   * runs (`plain`: a template, copied as it is). `updated` (Bash) or `updatedInput` (Read, Grep) reads the copies.
+   */
+  masks?: { from: string; to: string; plain?: boolean }[]
+  /** 1.87.0: a Read or Grep call as it runs instead (onto a masked copy). */
+  updatedInput?: Record<string, unknown>
+  /** 1.87.0: an escalated call names, or searches through, a .env file (the PreToolUse hook sends it to the supervisor). */
+  envFile?: boolean
+  /** 1.87.0: for core, with an escalation: the worktree and the read roots (a command it cannot read goes to the AI). */
+  worktree?: string
+  readRoots?: string[]
 }
 
 /** A path (or a word holding one) with a `.claude` part, in any case. */
@@ -92,12 +105,27 @@ export type SupervisorScope = {
    * instead of going to a person.
    */
   sandboxRun?: boolean
+  /**
+   * 1.87.0: `yoda-check install` is on the agent's PATH (the run's checks include install): a bare install of the
+   * lockfile's dependencies (`pnpm install --frozen-lockfile`, `npm ci`, `yarn install --immutable`) runs as it.
+   */
+  installCheck?: boolean
   /** 1.82.0: the home `~` and `$HOME` name for the agent (judged as that folder; unknown without it). */
   home?: string
   /** 1.82.0: the runner's git broker is on: the agent fetches, pulls and pushes its own task branch (`judgeBrokered`). */
   gitBroker?: { branch: string; defaultBranch: string }
   /** 1.84.1: the run's id: Claude Code's folder of the run's background tasks is found by it (`agentTaskDirs`). */
   runId?: string
+  /**
+   * 1.87.0: the run's private folder (0700) of masked .env copies (env-mask.ts): a read of a .env file reads its copy
+   * there. A read root. Without it, a .env file is a person's call, as before.
+   */
+  maskDir?: string
+  /**
+   * 1.87.0: the agent runs the supervisor's PreToolUse hook (the agent's settings have hooks on), so it never changes
+   * Claude Code's own folder (`.claude`), as with the token saver's hook since 1.81.0.
+   */
+  hooked?: boolean
 }
 
 /**
@@ -504,7 +532,8 @@ function checkPath(arg: string, worktree: string, roots: string[]): Verdict | nu
 const SECRET_PART = /^(\.env(\..*)?|\.npmrc|\.yarnrc(\.yml)?|\.pypirc|\.netrc|_netrc|\.git-credentials|\.ssh|\.aws|\.azure|\.kube|\.gnupg|\.docker|\.terraform\.d|id_(rsa|dsa|ecdsa|ed25519)[^/]*|.*\.(pem|key|p12|pfx|jks|keystore|keychain|keychain-db)|credentials(\.json)?|secrets?\.(ya?ml|json|env)|keychains)$/i
 export function secretPath(p: string): boolean {
   const parts = p.split('/')
-  if (parts.some((x) => SECRET_PART.test(x))) return true
+  // 1.87.0: `.env.example` and `.env.sample` are templates, read as they are (the owner's decision).
+  if (parts.some((x) => SECRET_PART.test(x) && !isEnvTemplateName(x))) return true
   const j = parts.join('/').toLowerCase()
   return /(^|\/)\.m2\/settings(-security)?\.xml$|(^|\/)\.gradle\/gradle\.properties$|(^|\/)\.config\/(yoda-runner|gcloud|gh|glab-cli|hub|op|doctl)(\/|$)/.test(j)
 }
@@ -539,11 +568,12 @@ const SPECS: Record<string, Spec> = {
   // Security review of PR #169, S6: not -a or -l (they print every process's command line, tokens included).
   pgrep: { flags: 'fxinoqvc', operands: 'text', max: 1 },
   head: { flags: 'qv', values: { '-n': 'num', '-c': 'num', '--lines': 'num', '--bytes': 'num' }, dashNumber: true },
-  tail: { flags: 'qvr', values: { '-n': 'num', '-c': 'num', '--lines': 'num', '--bytes': 'num' }, dashNumber: true },
+  // 1.87.0: -f / -F follow a file (what Monitor runs): reading only.
+  tail: { flags: 'qvrfF', values: { '-n': 'num', '-c': 'num', '--lines': 'num', '--bytes': 'num' }, dashNumber: true },
   wc: { flags: 'lwcmL', long: ['--lines', '--words', '--bytes', '--chars'] },
   grep: {
     flags: 'nivclLwxEFhHosqrIabT',
-    long: ['--line-number', '--ignore-case', '--count', '--files-with-matches', '--files-without-match', '--word-regexp', '--line-regexp', '--recursive', '--only-matching', '--no-filename', '--with-filename', '--fixed-strings', '--extended-regexp', '--invert-match', '--quiet', '--silent', '--text'],
+    long: ['--line-number', '--ignore-case', '--count', '--files-with-matches', '--files-without-match', '--word-regexp', '--line-regexp', '--recursive', '--only-matching', '--no-filename', '--with-filename', '--fixed-strings', '--extended-regexp', '--invert-match', '--quiet', '--silent', '--text', '--line-buffered'],
     values: { '-e': 'text', '-A': 'num', '-B': 'num', '-C': 'num', '-m': 'num', '--regexp': 'text', '--max-count': 'num', '--context': 'num', '--after-context': 'num', '--before-context': 'num', '--include': 'text', '--exclude': 'text', '--exclude-dir': 'text', '--color': 'opt', '--colour': 'opt' },
     never: { short: 'fRSOd', long: /^--(file|dereference-recursive|exclude-from|devices|directories)(=|$)/ },
     pattern: ['-e', '--regexp'],
@@ -916,6 +946,41 @@ export function sedPrints(script: string): boolean {
   return false
 }
 
+/**
+ * 1.87.0: awk as a filter that prints (`awk -F= '{print $1}' .env`): only `-F` and `-v`, the program inline, and no
+ * part of it that runs a program, reads or writes another file or the environment (`system`, `getline`, a pipe, a
+ * redirect, `close`, `fflush`, `ENVIRON`, `PROCINFO`, `@include`). A `>` anywhere (a comparison too) is a person's call.
+ */
+function judgeAwk(args: string[], worktree: string, roots: string[], globbed: Set<number> = new Set()): Verdict {
+  let program: string | null = null
+  const files: string[] = []
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]!
+    if (program === null && a === '--') continue
+    // Re-review of PR #169, N2: the program and an option's value never come from a glob.
+    if (program === null && globbed.has(i)) return asked('an awk program from a glob')
+    if (program === null && (a === '-F' || a === '-v')) {
+      if (globbed.has(i + 1)) return asked(`awk ${a} with a value from a glob`)
+      if (args[++i] === undefined) return asked(`awk ${a} without its value`)
+      continue
+    }
+    if (program === null && /^-[Fv]./.test(a)) continue
+    if (program === null && a.startsWith('-') && a !== '-') return asked(`awk ${a} is not an option the runner's policy knows for awk`)
+    if (program === null) program = a
+    else files.push(a)
+  }
+  if (program === null) return asked('awk without a program')
+  if (isDynamic(program)) return asked("an awk program the runner's policy cannot know")
+  if (/system|getline|close|fflush|ENVIRON|PROCINFO|[|>@`]/.test(program)) return asked('an awk program that may run a program, read the environment or write a file (system, getline, |, >, …)')
+  for (const f of files) {
+    // `name=value` operands set a variable; any other is a file.
+    if (/^[A-Za-z_]\w*=/.test(f)) continue
+    const bad = checkPath(f, worktree, roots)
+    if (bad) return bad
+  }
+  return allowed('awk prints the text it reads')
+}
+
 /** find: start folders, then an expression of tests only (no -exec, -delete, -fprint, -L or -follow). */
 const FIND_TESTS: Record<string, Kind | 'none'> = {
   '-name': 'text', '-iname': 'text', '-path': 'text', '-ipath': 'text', '-wholename': 'text', '-iwholename': 'text', '-regex': 'text', '-iregex': 'text',
@@ -964,6 +1029,14 @@ const FILE_WRITE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit'])
  * every path resolved, links included, inside the run's folders whether or not it exists. Anything else, `cd`, a
  * redirect to a file, an option it does not know, a shell expansion the reader refuses, goes to supervision.
  */
+/**
+ * The run's read roots, links resolved. 1.84.1: and Claude Code's folder of the run's background tasks, found by the
+ * run's id once it is there. 1.87.0: and the run's folder of masked .env copies.
+ */
+export function readRootsOf(scope: SupervisorScope): string[] {
+  return [...new Set([...scope.roots, ...(scope.runId ? agentTaskDirs(scope.runId) : []), ...(scope.maskDir ? [scope.maskDir] : [])].map((r) => canon(r)))]
+}
+
 /** Re-review 3 of PR #169, L1: how deep the judgment is (a line judged again after a rewrite keeps the markers). */
 let judging = 0
 export function judgeLocally(req: PromptRequest, scope: SupervisorScope): LocalVerdict {
@@ -977,8 +1050,15 @@ export function judgeLocally(req: PromptRequest, scope: SupervisorScope): LocalV
 }
 
 function judgeLocallyOnce(req: PromptRequest, scope: SupervisorScope): LocalVerdict {
-  // 1.84.1: and Claude Code's folder of the run's background tasks, found by the run's id once it is there.
-  const roots = [...new Set([...scope.roots, ...(scope.runId ? agentTaskDirs(scope.runId) : [])].map((r) => canon(r)))]
+  // 1.87.0: Claude Code's Monitor runs a shell command in the background and streams its output: judged as that
+  // command run in the background (Bash with run_in_background). Its WebSocket source reaches the network: refused.
+  if (req.tool_name === 'Monitor') {
+    const command = req.input.command
+    if (req.input.ws !== undefined || typeof command !== 'string') return { verdict: 'deny', why: 'Monitor without a command (a WebSocket reaches the network)', normalized: 'Monitor' }
+    const v = judgeLocally({ tool_name: 'Bash', input: { ...req.input, run_in_background: true } }, scope)
+    return v
+  }
+  const roots = readRootsOf(scope)
   const writable = [...new Set(scope.writable.map((r) => canon(r)))]
   const tool = req.tool_name
   if (FILE_READ_TOOLS.has(tool) || FILE_WRITE_TOOLS.has(tool)) {
@@ -991,7 +1071,7 @@ function judgeLocallyOnce(req: PromptRequest, scope: SupervisorScope): LocalVerd
     if (FILE_WRITE_TOOLS.has(tool) && p && p.toLowerCase().split('/').includes('.git')) return { verdict: 'deny', why: `${p} is git's own: the agent changes the repository with git`, normalized }
     // Security review of 1.81.0 (L3): with the token saver's hook, the settings no longer turn every hook off, so the
     // agent never writes Claude Code's own files (`.claude/`: agents, skills, settings with hooks of their own).
-    if (FILE_WRITE_TOOLS.has(tool) && p && scope.tokenSavers?.length && claudePath(p)) return { verdict: 'deny', why: `${p} is Claude Code's own configuration: a code run never changes it`, normalized }
+    if (FILE_WRITE_TOOLS.has(tool) && p && (scope.tokenSavers?.length || scope.hooked) && claudePath(p)) return { verdict: 'deny', why: `${p} is Claude Code's own configuration: a code run never changes it`, normalized }
     // Security review L1: Glob's pattern (and Grep's glob) can name its own folder: `/etc/*`, `~/.ssh/*`, `../../*`.
     for (const k of ['pattern', 'glob']) {
       const pat = tool === 'Grep' && k === 'pattern' ? null : req.input[k]
@@ -999,6 +1079,21 @@ function judgeLocallyOnce(req: PromptRequest, scope: SupervisorScope): LocalVerd
       if (pat.startsWith('~') || /(^|\/)\.\.(\/|$)/.test(pat)) return bad(pat)
       const fixed = pat.slice(0, pat.search(/[*?[{]|$/))
       if (pat.startsWith('/') && !inside(canon(fixed.slice(0, fixed.lastIndexOf('/') + 1) || '/'), where)) return bad(pat)
+    }
+    // 1.87.0: Read or Grep of a .env file (links followed) reads its masked copy; a template, a plain copy (the agent's
+    // Claude Code denies reading `.env.*` itself, so that a search through a folder never reads one).
+    if ((tool === 'Read' || tool === 'Grep') && p) {
+      const real = canon(p, scope.worktree)
+      const name = basename(real)
+      const env = isEnvFileName(name)
+      if (env || isEnvTemplateName(name)) {
+        if (scope.maskDir && regularFile(real)) {
+          const key = ['file_path', 'path'].find((k) => req.input[k] === p)!
+          const to = maskedCopyPath(scope.maskDir, real)
+          return { verdict: 'allow', why: env ? 'reads the .env file with its values masked' : 'reads a .env template', normalized, masks: [{ from: real, to, ...(env ? {} : { plain: true }) }], updatedInput: { ...req.input, [key]: to } }
+        }
+        if (env) return { verdict: 'escalate', why: `${p} may hold credentials`, normalized, envFile: true }
+      }
     }
     return { verdict: 'allow', why: 'inside the run\'s folders', normalized }
   }
@@ -1042,10 +1137,37 @@ function judgeLocallyOnce(req: PromptRequest, scope: SupervisorScope): LocalVerd
     const rule = denials.find((r) => texts.some((t) => bashRuleMatches(r, t)))
     if (rule) return { verdict: 'deny', why: `the runner's settings deny it (${rule})`, normalized }
   }
+  // 1.87.0: a read of a .env file (cat, grep, head, tail, sed, awk, … on it, or `< .env`) reads its masked copy, and
+  // a recursive search (grep -r, rg) leaves .env files out. The line so rewritten is judged again, as a whole.
+  let envFile = segments.some(namesEnvFile(scope.worktree, roots))
+  if (scope.maskDir && read.ok && !flat) {
+    const m = maskEnvReads(read.segments, read.operators, scope.worktree, roots, scope.maskDir, pinned)
+    if (m) {
+      envFile = true
+      const again = judgeLocally({ tool_name: 'Bash', input: { ...req.input, command: m.line } }, { ...scope, roots: [...scope.roots, scope.maskDir], maskDir: undefined })
+      if (again.verdict === 'allow') return { verdict: 'allow', why: m.masks.length ? 'reads the .env file with its values masked' : 'searches without the .env files', normalized, updated: again.updated ?? m.line, masks: m.masks }
+    }
+  }
+  // 1.87.0: a bare install of the lockfile's dependencies is the repository's install check (`yoda-check install`, in
+  // the runner's sandbox), the way a build tool goes to `yoda-check run`. The line so rewritten is judged again.
+  if (scope.installCheck && read.ok && !flat && read.operators.length === read.segments.length - 1) {
+    let changed = false
+    const next = read.segments.map((seg) => {
+      if (seg.assigns.length || !bareInstall(unwrapCommand(seg.argv, pinned).argv)) return seg
+      changed = true
+      return { ...seg, argv: ['yoda-check', 'install'] }
+    })
+    if (changed) {
+      const line = unmaskSpecials(renderCommandLine(next, read.operators))
+      const again = judgeLocally({ tool_name: 'Bash', input: { ...req.input, command: line } }, { ...scope, installCheck: false })
+      if (again.verdict === 'allow') return { verdict: 'allow', why: "installs the lockfile's dependencies with the repository's install check (yoda-check install, in the runner's sandbox)", normalized, updated: again.updated ?? line, ...(again.masks ? { masks: again.masks } : {}) }
+    }
+  }
+  const env = envFile ? { envFile: true } : {}
   let escalate: string | null = null
   // Security review of 1.81.0 (L3): a command naming `.claude/` (git mv, restore, checkout of such a file) goes to a
   // person while the hook is on.
-  if (pinned.length && segments.some((seg) => [...seg.argv, ...seg.redirects.map((r) => r.target)].some(claudePath))) escalate = "it names Claude Code's own configuration (.claude)"
+  if ((pinned.length || scope.hooked) && segments.some((seg) => [...seg.argv, ...seg.redirects.map((r) => r.target)].some(claudePath))) escalate = "it names Claude Code's own configuration (.claude)"
   const boxed = new Set<number>()
   // 1.82.0: the run's own output folders (evidence, a files task's out/), beside the worktree: a redirect may write there.
   const outputs = writable.filter((w) => w !== canon(scope.worktree))
@@ -1062,7 +1184,7 @@ function judgeLocallyOnce(req: PromptRequest, scope: SupervisorScope): LocalVerd
   if (mover !== undefined) escalate ??= `git ${mover} changes the worktree's files: run it on its own line, so the runner looks at the worktree before the next command`
   for (const [n, seg] of segments.entries()) {
     const v = judgeSegment(seg, scope.worktree, roots, !!scope.linksOut?.length, pinned, !!scope.sandboxRun, outputs, scope.gitBroker)
-    if (v.verdict === 'deny') return { verdict: 'deny', why: v.why, normalized }
+    if (v.verdict === 'deny') return { verdict: 'deny', why: v.why, normalized, ...env }
     if (v.verdict === 'sandbox') {
       // In a program (a loop, an if, a $(…)) a build is not put into the sandbox: the agent runs it on its own line.
       if (flat) escalate ??= `${v.why}, inside a loop, an if or a $(…): run it on its own line (it then runs in the runner's sandbox)`
@@ -1079,7 +1201,101 @@ function judgeLocallyOnce(req: PromptRequest, scope: SupervisorScope): LocalVerd
   }
   if (!escalate) return { verdict: 'allow', why: 'reads, or works with git, inside the worktree', normalized }
   const outside = outsideWords(segments, scope.worktree, roots, pinned)
-  return { verdict: 'escalate', why: escalate, normalized, ...(outside.length ? { outside } : {}) }
+  return { verdict: 'escalate', why: escalate, normalized, ...(outside.length ? { outside } : {}), ...env }
+}
+
+/** 1.87.0: the commands whose file operands a masked .env copy can stand in for (they only read and print). */
+const MASK_READERS = new Set(['cat', 'head', 'tail', 'grep', 'egrep', 'fgrep', 'rg', 'sed', 'awk', 'cut', 'sort', 'uniq', 'wc', 'nl'])
+/** Options of theirs whose value is the next word (never a file the command reads). */
+const MASK_VALUES: Record<string, string[]> = { awk: ['-F', '-v'], sed: ['-e', '--expression'] }
+/** Programs whose first operand is a pattern or a program, unless an option gave it. */
+const MASK_FIRST: Record<string, string[]> = { grep: ['-e', '--regexp'], egrep: ['-e', '--regexp'], fgrep: ['-e', '--regexp'], rg: ['-e', '--regexp', '--files'], awk: [], sed: ['-e', '--expression'] }
+
+/** A word (or a redirect's file) of a segment that names a .env file, existing or not, links followed. */
+function namesEnvFile(worktree: string, roots: string[]) {
+  const env = (w: string) => !isDynamic(w) && !w.startsWith('-') && (isEnvFileName(basename(w)) || (inside(canon(w, worktree), roots) && isEnvFileName(basename(canon(w, worktree)))))
+  return (seg: ShellSegment) => [...seg.argv.slice(1), ...seg.redirects.filter((r) => !r.target.startsWith('&')).map((r) => r.target)].some(env)
+}
+
+/**
+ * 1.87.0: the command line with each .env file a reader reads (an operand, `< .env`) put onto its masked copy, and
+ * `--exclude` (grep -r) or `--iglob '!…'` (rg) of .env files added to a recursive search of a folder that has one.
+ * Null when nothing changes. Only .env files that are regular files now, inside the run's folders, are masked: any
+ * other (missing, a folder, outside) keeps the policy's rule. What the line reads is decided by judging it again.
+ */
+export function maskEnvReads(segments: ShellSegment[], operators: string[], worktree: string, roots: string[], maskDir: string, pinned: readonly PinnedTokenSaver[] = []): { line: string; masks: { from: string; to: string }[] } | null {
+  if (operators.length !== segments.length - 1) return null
+  const masks: { from: string; to: string }[] = []
+  let changed = false
+  const copyOf = (w: string): string | null => {
+    if (isDynamic(w) || w.includes('0yodaspecial')) return null
+    const real = canon(w, worktree)
+    if (!inside(real, roots) || !isEnvFileName(basename(real)) || !regularFile(real)) return null
+    const to = maskedCopyPath(maskDir, real)
+    if (!masks.some((m) => m.from === real)) masks.push({ from: real, to })
+    return to
+  }
+  const next = segments.map((seg) => {
+    const { argv } = unwrapCommand(seg.argv, pinned)
+    const lead = seg.argv.length - argv.length
+    const name = argv[0] ?? ''
+    if (!MASK_READERS.has(name) || JSON.stringify(seg.argv.slice(lead)) !== JSON.stringify(argv)) return seg
+    const words = [...argv]
+    const values = [...(MASK_VALUES[name] ?? []), ...Object.keys((Object.hasOwn(SPECS, name) ? SPECS[name]!.values : undefined) ?? {})]
+    const first = MASK_FIRST[name]
+    let firstOpen = !!first && !argv.some((a) => first.some((o) => a === o || a.startsWith(`${o}=`) || (o.length === 2 && a.startsWith(o) && !a.startsWith('--'))))
+    let options = true
+    let recursive = name === 'rg'
+    const operands: number[] = []
+    for (let i = 1; i < words.length; i++) {
+      const a = words[i]!
+      if (options && a === '--') {
+        options = false
+        continue
+      }
+      if (options && a.startsWith('-') && a !== '-') {
+        if (/^-[A-Za-z]*[rR]/.test(a) && !a.startsWith('--') && name !== 'rg' && name !== 'sort' && name !== 'tail') recursive = true
+        if (a === '--recursive') recursive = true
+        if (values.includes(a)) i++
+        continue
+      }
+      if (firstOpen) {
+        firstOpen = false
+        continue
+      }
+      operands.push(i)
+      const to = copyOf(a)
+      if (to) {
+        words[i] = to
+        changed = true
+      }
+    }
+    if (recursive && ['grep', 'egrep', 'fgrep', 'rg'].includes(name)) {
+      const dirs = operands.length ? operands.map((i) => argv[i]!) : ['.']
+      const reaches = dirs.some((d) => {
+        if (isDynamic(d)) return true
+        const real = canon(d, worktree)
+        try {
+          return lstatSync(real).isDirectory() && envFileUnder(real)
+        } catch {
+          return false
+        }
+      })
+      if (reaches) {
+        words.splice(1, 0, ...(name === 'rg' ? ['--iglob', '!.env', '--iglob', '!.env.*'] : ['--exclude=.[eE][nN][vV]', '--exclude=.[eE][nN][vV].*']))
+        changed = true
+      }
+    }
+    const redirects = seg.redirects.map((r) => {
+      const to = r.op === '<' ? copyOf(r.target) : null
+      if (!to) return r
+      changed = true
+      return { ...r, target: to }
+    })
+    return { ...seg, argv: [...seg.argv.slice(0, lead), ...words], redirects }
+  })
+  if (!changed) return null
+  return { line: unmaskSpecials(renderCommandLine(next, operators)), masks }
 }
 
 /** Shell words that start a construct: a command line with one is read as a program (readScript). */
@@ -1230,6 +1446,8 @@ function judgeSegment(seg: ShellSegment & { globbed?: number[] }, worktree: stri
     if (isDynamic(r.target)) return asked(`it redirects to or from a place the runner's policy cannot know (${shownWord(r.target)})`)
     if (r.target.startsWith('&') || r.target === '/dev/null') continue
     if (outputFile(r.target, worktree, outputs)) continue
+    // 1.87.0: reading a file in (`< file`) is a read like any other: inside the run's folders, not a credential file.
+    if (r.op === '<' && !checkPath(r.target, worktree, roots)) continue
     return asked(`it redirects ${r.op.includes('<') ? 'from' : 'to'} a file (${r.op}${r.target})`)
   }
   if (!argv.length) return asked('it only sets variables')
@@ -1285,6 +1503,7 @@ function judgeSegment(seg: ShellSegment & { globbed?: number[] }, worktree: stri
   // 1.84.1: the shell's tests (`[ -s f ]`, `[[ … ]]`, `test`) only look at files and compare words.
   if (name === '[' || name === '[[' || name === 'test') return judgeTest(name, args, worktree, roots)
   if (name === 'sed') return judgeSed(args, worktree, roots, new Set([...globbed].map((n) => n - 1)))
+  if (name === 'awk') return judgeAwk(args, worktree, roots, new Set([...globbed].map((n) => n - 1)))
   if (name === 'find') return judgeFind(args, worktree, roots)
   // An unquoted value the script computes: the shell splits and globs it into words nobody can know.
   const split = args.find((a) => a.includes(DYN_UNQUOTED))
@@ -1447,6 +1666,24 @@ const SANDBOX_TOOLS = new Set([
   'go', 'cargo', 'rustc', 'java', 'javac', 'kotlinc', 'groovy', 'scala', 'dotnet', 'swift', 'ruby', 'perl', 'php', 'rubocop', 'gcc', 'clang', 'cc', 'c++',
   'sh', 'bash', 'timeout',
 ])
+/**
+ * 1.87.0: an install of exactly the lockfile's dependencies, nothing named, no script or registry of its own:
+ * `pnpm install|i`, `npm ci`, `yarn install` with `--frozen-lockfile` or `--immutable` (or a bare `yarn`), `bun install
+ * --frozen-lockfile`, with flags that only say how (offline, quiet, no audit).
+ */
+const INSTALL_FLAGS = new Set(['--frozen-lockfile', '--immutable', '--offline', '--prefer-offline', '--silent', '--quiet', '-s', '--no-audit', '--no-fund', '--non-interactive', '--no-progress', '--reporter=silent', '--reporter=append-only', '--reporter=ndjson', '--loglevel=error', '--loglevel=warn', '--prefer-frozen-lockfile'])
+export function bareInstall(argv: string[]): boolean {
+  const [pm, sub, ...rest] = argv
+  const flags = sub !== undefined && sub.startsWith('-') ? [sub, ...rest] : rest
+  if (!flags.every((f) => INSTALL_FLAGS.has(f))) return false
+  const frozen = flags.includes('--frozen-lockfile') || flags.includes('--immutable')
+  if (pm === 'pnpm') return sub === 'install' || sub === 'i'
+  if (pm === 'npm') return sub === 'ci'
+  if (pm === 'yarn') return (sub === 'install' || sub === undefined || sub.startsWith('-')) && frozen
+  if (pm === 'bun') return sub === 'install' && frozen
+  return false
+}
+
 /** A package manager's own commands that install, publish or change settings (not a script of the repository). */
 const PM_OWN = /^(install|i|ci|add|update|upgrade|up|remove|rm|uninstall|un|unlink|link|ln|publish|unpublish|login|logout|adduser|token|deploy|release|version|config|set|get|owner|access|team|dist-tag|star|profile|org|hook|whoami|init|create|self-update|setup|env|store|cache|audit|outdated|view|info|search|fund|doctor|ping|pack|prune|dedupe|rebuild|import|patch|patch-commit|server|dlx|x|global|bin|root|prefix)$/
 const PUBLISH_WORD = /^(deploy|release|publish|upload|login|logout|adduser|token|uploadArchives)$|^(release|deploy|publish|nexus|sonatype)[:-]|:(deploy|release|publish)$/
@@ -1733,46 +1970,56 @@ rl.on('line', async (line) => {
 })
 `
 
+/** 1.87.0: the tools the PreToolUse hook sees outside auto mode (agent-settings.ts matcher). */
+export const PRE_TOOL_NAMES = ['Bash', 'Read', 'Grep']
+export const PRE_TOOL_MATCHER = PRE_TOOL_NAMES.join('|')
+
 /**
- * 1.81.0: the token saver's PreToolUse hook (Claude Code runs it before its own permission check, which allows
- * read-only commands such as `git status` without asking the prompt tool). It sends the Bash command to the runner
- * and, when the runner's policy allows the call as written, answers with the call through the pinned saver
- * (`updatedInput`). It never allows or refuses anything itself: the rewritten call goes through the permission check
- * and the supervisor like any other. Any failure leaves the call as written.
+ * The PreToolUse hook outside auto mode (1.81.0 for the token saver, 1.87.0 always). Claude Code runs it before its
+ * own permission check, which allows reads in the worktree (`cat`, Read, Grep) without asking the prompt tool. It sends
+ * the call to the runner (`pre` in startSupervisor) and answers with the call as it runs instead (`updatedInput`: a
+ * .env file's masked copy, the token saver), or "ask" (the supervisor decides: a call that names a .env file the
+ * policy did not allow). It never allows or refuses anything itself. If the runner does not answer, a call that names
+ * a .env file is "ask", and any other runs as written (Claude Code's own rules, and its denial of reading .env files,
+ * still hold).
  */
-export const TOKEN_SAVER_HOOK_SOURCE = String.raw`
+export const PRE_TOOL_HOOK_SOURCE = String.raw`
 import { createConnection } from 'node:net'
 
 const SOCKET = process.argv[2]
+const write = (o) => process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', ...o } }), () => process.exit(0))
 let raw = ''
+let input = null
+const fallback = () => (input && /\.env/i.test(JSON.stringify(input)) ? write({ permissionDecision: 'ask', permissionDecisionReason: 'The runner supervises this call.' }) : process.exit(0))
 process.stdin.setEncoding('utf8')
 process.stdin.on('data', (d) => { raw += d; if (raw.length > 1_000_000) process.exit(0) })
 process.stdin.on('end', () => {
   let ev
   try { ev = JSON.parse(raw) } catch { process.exit(0) }
-  const input = ev && ev.tool_input
-  if (!ev || ev.tool_name !== 'Bash' || !input || typeof input.command !== 'string') process.exit(0)
-  const timer = setTimeout(() => process.exit(0), 5000)
+  if (!ev || typeof ev.tool_name !== 'string' || !ev.tool_input || typeof ev.tool_input !== 'object') process.exit(0)
+  input = ev.tool_input
+  const timer = setTimeout(fallback, 5000)
   let buf = ''
   const sock = createConnection(SOCKET)
   sock.setEncoding('utf8')
-  sock.on('connect', () => sock.write(JSON.stringify({ kind: 'rewrite', command: input.command }) + '\n'))
+  sock.on('connect', () => sock.write(JSON.stringify({ kind: 'pre', tool_name: ev.tool_name, input }) + '\n'))
   sock.on('data', (d) => {
     buf += d
     const nl = buf.indexOf('\n')
     if (nl < 0) return
     clearTimeout(timer)
     let a
-    try { a = JSON.parse(buf.slice(0, nl)) } catch { process.exit(0) }
-    if (a && typeof a.command === 'string' && a.command !== input.command) {
-      // (A pipe's write is asynchronous on macOS: exit once it is out.)
-      return process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', updatedInput: { ...input, command: a.command } } }), () => process.exit(0))
-    }
+    try { a = JSON.parse(buf.slice(0, nl)) } catch { return fallback() }
+    if (a && a.decision === 'ask') return write({ permissionDecision: 'ask', permissionDecisionReason: String(a.reason ?? '') })
+    // (A pipe's write is asynchronous on macOS: exit once it is out.)
+    if (a && a.updatedInput && typeof a.updatedInput === 'object') return write({ updatedInput: a.updatedInput })
     process.exit(0)
   })
-  sock.on('error', () => process.exit(0))
+  sock.on('error', () => { clearTimeout(timer); fallback() })
 })
 `
+/** 1.81.0's name for it. */
+export const TOKEN_SAVER_HOOK_SOURCE = PRE_TOOL_HOOK_SOURCE
 
 /**
  * 1.82.0: the PreToolUse hook of a run in Claude Code auto mode (agent-settings.ts). It runs before Claude Code's own
@@ -1881,10 +2128,16 @@ export async function startSupervisor(
   await chmod(dir, 0o700)
   const program = join(dir, 'supervisor.mjs')
   await writeFile(program, SUPERVISOR_MCP_SOURCE, { mode: 0o400 })
-  const hookProgram = rewrite ? join(dir, 'token-saver-hook.mjs') : null
-  if (hookProgram) await writeFile(hookProgram, TOKEN_SAVER_HOOK_SOURCE, { mode: 0o400 })
+  // 1.87.0: the PreToolUse hook is always there (outside auto mode, where the gate is the hook): it puts .env reads onto
+  // their masked copies (and, with a token saver, allowed calls through it).
+  const hookProgram = opts.auto ? null : join(dir, 'pre-tool-hook.mjs')
+  if (hookProgram) await writeFile(hookProgram, PRE_TOOL_HOOK_SOURCE, { mode: 0o400 })
   const gateProgram = opts.auto ? join(dir, 'auto-gate-hook.mjs') : null
   if (gateProgram) await writeFile(gateProgram, AUTO_GATE_HOOK_SOURCE, { mode: 0o400 })
+  // 1.87.0: the run's masked .env copies, in a private folder of their own (a read root, never writable).
+  const maskDir = scope.maskDir ?? (await mkdtemp(join(tmpdir(), 'yoda-runner-env-')))
+  await chmod(maskDir, 0o700)
+  scope = { ...scope, maskDir, hooked: true }
   const socket = join(dir, 's.sock')
   const local: DecisionTally = new Map()
   let rewritten = 0
@@ -1894,6 +2147,11 @@ export async function startSupervisor(
     const t = local.get(key)
     if (t) t.count++
     else local.set(key, { tool, command: shown, decision, why: why.slice(0, 300), count: 1 })
+  }
+  /** 1.87.0: writes the masked copies an allowed call reads, before it runs. */
+  const writeMasks = (v: LocalVerdict) => {
+    for (const m of v.masks ?? []) writeMaskedCopy(m.from, m.to, !!m.plain)
+    if (v.masks?.length) log(`supervisor: ${redactCommand(v.normalized).slice(0, 160)} reads ${v.masks.map((m) => basename(m.from)).join(', ')} with ${v.masks.every((m) => m.plain) ? 'nothing' : 'the values'} masked`)
   }
   if (scope.linksOut === undefined) {
     scope = withLinksOut(scope)
@@ -1931,6 +2189,10 @@ export async function startSupervisor(
     const v = judgeLocally(req, scope)
     if (v.verdict === 'allow') {
       tally(req.tool_name, v.normalized, 'allow', v.why)
+      if (v.masks) {
+        writeMasks(v)
+        return { decision: 'allow', reason: v.why, updatedInput: v.updatedInput ?? { ...req.input, command: v.updated } }
+      }
       const boxed = req.tool_name === 'Bash' && (!!v.updated || /(^|[\s;&|(])yoda-check(\s|$)/.test(v.normalized))
       if (boxed) sandboxUsed = true
       if (v.updated) {
@@ -1954,6 +2216,10 @@ export async function startSupervisor(
     const v = judgeLocally(req, scope)
     if (v.verdict === 'allow') {
       tally(req.tool_name, v.normalized, 'allow', v.why)
+      if (v.masks) {
+        writeMasks(v)
+        return { behavior: 'allow', updatedInput: v.updatedInput ?? { ...req.input, command: v.updated } }
+      }
       const boxed = req.tool_name === 'Bash' && (!!v.updated || /(^|[\s;&|(])yoda-check(\s|$)/.test(v.normalized))
       if (boxed) sandboxUsed = true
       // Security review of PR #163, L3: every command that runs in the sandbox is in the runner's log.
@@ -1970,20 +2236,32 @@ export async function startSupervisor(
       return { behavior: 'deny', message: `Refused by the runner's policy: ${v.why}.` }
     }
     try {
-      return await escalate(req, scope.linksOut?.length ? { ...v, linksOut: true } : v)
+      return await escalate(req, { ...v, ...(scope.linksOut?.length ? { linksOut: true } : {}), worktree: canon(scope.worktree), readRoots: readRootsOf(scope) })
     } catch (err) {
       const why = err instanceof Error ? err.message : String(err)
       return { behavior: 'deny', message: `Not run: the approval could not be asked for (${why.slice(0, 200)}). Carry on without it, or say in your summary what you needed.` }
     }
   }
-  /** 1.81.0: the call through the pinned saver when the policy allows it as it is, else null (it runs as written). */
-  const rewriteAllowed = (command: string): string | null => {
-    const v = rewrite ? judgeLocally({ tool_name: 'Bash', input: { command } }, scope) : null
+  /**
+   * The PreToolUse hook's answer (PRE_TOOL_HOOK_SOURCE), before Claude Code's own permission check (which lets reads
+   * in the worktree run without asking the prompt tool). 1.87.0: a read of a .env file goes onto its masked copy; an
+   * escalated call that names a .env file goes to the supervisor ("ask"), never to Claude Code's own allow list.
+   * 1.81.0: with a token saver, a call the policy allows as it is goes through it. Nothing else is decided here.
+   */
+  const pre = (req: PromptRequest): GateAnswer => {
+    if (!PRE_TOOL_NAMES.includes(req.tool_name)) return { decision: null }
+    const v = judgeLocally(req, scope)
+    if (v.verdict === 'allow' && v.masks) {
+      writeMasks(v)
+      return { decision: null, updatedInput: v.updatedInput ?? { ...req.input, command: v.updated } }
+    }
+    if (v.verdict !== 'allow' && v.envFile) return { decision: 'ask', reason: `The runner supervises it (${v.why}).` }
     // (A call put into the sandbox is rewritten at the permission prompt instead.)
-    if (!rewrite || v?.verdict !== 'allow' || v.updated) return null
-    const through = rewriteForTokenSaver(command, rewrite, scope.bashDenials ?? [])
-    if (through) rewritten++
-    return through
+    if (req.tool_name !== 'Bash' || !rewrite || v.verdict !== 'allow' || v.updated || typeof req.input.command !== 'string') return { decision: null }
+    const through = rewriteForTokenSaver(req.input.command, rewrite, scope.bashDenials ?? [])
+    if (!through) return { decision: null }
+    rewritten++
+    return { decision: null, updatedInput: { ...req.input, command: through } }
   }
   const sockets = new Set<Socket>()
   const server: Server = createServer((sock) => {
@@ -2007,9 +2285,9 @@ export async function startSupervisor(
           sock.end(`${JSON.stringify(gate({ tool_name: String(raw.tool_name ?? ''), input: raw.input && typeof raw.input === 'object' ? (raw.input as Record<string, unknown>) : {} }))}\n`)
           return
         }
-        // 1.81.0: the token saver's hook: put this call through the saver? Only what the policy allows by itself.
-        if (raw.kind === 'rewrite') {
-          sock.end(`${JSON.stringify({ command: typeof raw.command === 'string' ? rewriteAllowed(raw.command) : null })}\n`)
+        // The PreToolUse hook (1.81.0 the token saver's, 1.87.0 masked .env reads).
+        if (raw.kind === 'pre') {
+          sock.end(`${JSON.stringify(pre({ tool_name: String(raw.tool_name ?? ''), input: raw.input && typeof raw.input === 'object' ? (raw.input as Record<string, unknown>) : {} }))}\n`)
           return
         }
         req = { tool_name: String(raw.tool_name ?? ''), input: raw.input && typeof raw.input === 'object' ? (raw.input as Record<string, unknown>) : {}, ...(typeof raw.tool_use_id === 'string' ? { tool_use_id: raw.tool_use_id } : {}) }
@@ -2042,6 +2320,7 @@ export async function startSupervisor(
       for (const s of sockets) s.destroy()
       await new Promise<void>((res) => server.close(() => res()))
       await rm(dir, { recursive: true, force: true })
+      await rm(maskDir, { recursive: true, force: true })
     },
   }
 }

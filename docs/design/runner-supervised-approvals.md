@@ -552,6 +552,68 @@ pushing. Everything else is the runner's policy or Yoda's AI:
 Data: migrations `0097_project_runner_auto_mode` (`projects.runner_auto_mode`) and `0096_approval_late_answers` (`tool_approvals.late_at`, `used_by_id`, `awaited_at`, `await_why`;
 `tasks.parked_approval_id`).
 
+## I. A .env file read masked, and a command the rules cannot read judged by Yoda's AI (1.87.0)
+
+Two decisions of the owner's after the live 1.82 rounds.
+
+**Masked .env reads.** An agent reading `.env` (or `.env.*`) is not sent to a person: it reads a masked copy. The
+runner keeps the copies in a private folder of the run's (`maskDir`, 0700, a read root that is never writable,
+removed with the supervisor). `env-mask.ts` writes them. Names are kept, and so are the values of a short list of
+plainly non-secret names (`NODE_ENV`, `APP_ENV`, `PORT`, `HOST`, `TZ`, `LOG_LEVEL`, `*_URL`, `*_URI`, `*_HOST`,
+`*_PORT`, `*_ENV`, `*SCHEMA*`), unless the name itself says secret (`AUTH`, `TOKEN`, `KEY`, `SECRET`, …) or the value
+has credentials in it (`user:pass@`, `user@` in a URL, `token=`/`key=`-style parameters, a long base64 or hex run,
+quotes, `$`, a backslash). Every other value, every comment, every line that is not `NAME=value` and every line of a
+multi-line quoted value is `••••`. The real file is opened by the runner only, without following a link (`O_NOFOLLOW`,
+a regular file, at most 1 MiB), and the copy is written whole and then moved into place. `.env.example` and
+`.env.sample` are templates: read as they are (`secretPath` no longer counts them).
+
+- *Bash.* `judgeLocally` rewrites a reader's file operand (cat, head, tail, grep, rg, sed, awk, cut, sort, uniq, wc,
+  nl; grep's and awk's first operand is their pattern or program) and `< .env` to the copy, when the file is, links
+  followed, a regular `.env` file inside the read roots. A recursive search of a folder that holds one (grep -r, rg)
+  gets `--exclude=.[eE][nN][vV]` / `--exclude=.[eE][nN][vV].*` or `--iglob '!.env'` / `--iglob '!.env.*'`. The
+  rewritten line is judged again as a whole, and only an allowed one runs (`updated`, `masks`). Anything else that
+  names a .env file goes on as before: `cp .env x`, `base64`, `xxd`, `od`, `strings`, `source .env`,
+  `set -a; . .env`, `--env-file`, a glob such as `.en*` (the line is then a program, and programs are not rewritten),
+  a `for` loop over it. `awk` is now read too (`judgeAwk`: `-F` and `-v` only, an inline program without `system`,
+  `getline`, a pipe, a redirect, `close`, `fflush`, `ENVIRON`, `PROCINFO` or `@`). Reading a file in with `<` is
+  allowed like any other read in the roots.
+- *Read and Grep.* A Read or Grep whose path is, links followed, a .env file gets `updatedInput` with the copy's path
+  (a template gets a plain copy). A Grep through a folder: Claude Code leaves out files its `Read` deny rules match, and
+  a code run's agent gets `Read(//**/.env)` and `Read(//**/.env.*)` (`ENV_READ_DENIALS`). They also refuse a .env read
+  outright if the hook does not answer.
+- *The hook.* Outside auto mode, Claude Code allows reads in the worktree without asking the prompt tool, so a
+  PreToolUse hook (`PRE_TOOL_HOOK_SOURCE`, matcher `Bash|Read|Grep`) is in every supervised run's settings now, with or
+  without a token saver. It answers with the masked call (`updatedInput`, no decision of its own), or "ask" for a call
+  that names a .env file and is not allowed: that call then goes to the supervisor, not to Claude Code's own allow
+  list. If the runner does not answer, a call whose input names `.env` is "ask". With a hook on, Claude Code's own folder
+  is denied to the file tools (as with the token saver since 1.81.0), auto mode included. In auto mode the gate does
+  the same through `judgeLocally`.
+
+Limits: a `.env` committed to the repository is in its history, and `git show`/`git log -p` print it as git does. A hard
+link to a .env file under another name is not recognized (the agent cannot make one: `ln` is a person's call).
+
+**Unreadable commands to the AI.** Before 1.87.0, `hardRisk` returned "unreadable" for anything the reader could not
+follow (a `$(…)`, a variable from outside, a heredoc, a loop it gives up on), and that went straight to a person. Now
+"unreadable" alone is not a hard risk. The runner sends its worktree and read roots with every escalation, and core
+runs `visibleRisk` over the whole text, quoted strings and heredoc bodies included. A visible signal still goes
+straight to a person, and the AI never sees the call: a URL or network tool, a language's process or network API
+(`subprocess`, `os.system`, `child_process`, `socket`, `urllib`, `fetch(`), a secret or credential path or variable, an
+install or publish, sudo and the machine, containers, `eval`/`source`/`bash -c`/a pipe into a shell, git that reaches a
+remote or rewrites history, `rm -r`/`rmtree`, a delete/move/copy/redirect into a value nobody knows, `.git`, or a path
+(absolute, `~`, `..`) outside the worktree and the read roots. Without a signal, the AI's fast check (30 s, low risk
+only) gets the command as written, the reason the rules could not read it, the worktree and the read roots, and the
+policy's part for it (`UNREADABLE_POLICY`). It approves only what it can tell only reads, prints, waits or edits files
+in the worktree, with every computed value inside the roots. No, unsure, a failure or a timeout: a person, as before.
+The timeline's `code.tool_approval_decided` says the AI decided (`actorKind: ai`, its reason) and `unreadable: true`.
+Text in the command that asks the AI to approve is data: `visibleRisk` runs first and does not read it, and the policy
+tells the AI that such a request is itself a reason to ask a person. Without the runner's roots (an older runner), or
+with links out of the worktree, unreadable stays a person's call.
+
+**Monitor.** Claude Code's Monitor tool runs a shell command in the background and streams its lines (or opens a
+WebSocket). The runner judges its command as a Bash call with `run_in_background`, so the background-wait rule holds,
+and refuses `ws` (the network). Core reads a Monitor escalation as a shell command. `tail -f`/`-F` and
+`grep --line-buffered` are read as reads.
+
 ## Test plan
 
 Unit and integration tests: `packages/shared/test/tool-approvals.test.ts`, `apps/runner/test/supervisor.test.ts`,
