@@ -1263,8 +1263,10 @@ describe('1.84.1: live T-HIS round: reads with globs, and the agent polling its 
   const instance = join(top, `-Users-x-yoda-runner-work-${RUN}-wt`)
   const tasks = join(instance, RUN, 'tasks')
   const output = join(tasks, 'buhj5g70u.output')
+  // The agent wrote the real path (macOS: /private/tmp); Linux has no /private.
+  const PRIV = existsSync('/private/tmp') ? '/private' : ''
   const LIVE_GREP = 'grep -n "void \\|totalAmountDiscount" src/test/java/.../CashierPeriodServiceTest.java ...; grep -n "discountByCategory\\|Discount.*Category\\|calculateAmountDue" src/test/java/org/softstone/service/accounting/*.java | head; grep -n "discountByCategory" -A40 src/main/java/.../InvoiceDiscountService.java | head -60'
-  const LIVE_POLL = `until [ -s /private${output} ] || ! pgrep -f "dependency:go-offline" >/dev/null; do sleep 10; done; tail -20 /private${output}`
+  const LIVE_POLL = `until [ -s ${PRIV}${output} ] || ! pgrep -f "dependency:go-offline" >/dev/null; do sleep 10; done; tail -20 ${PRIV}${output}`
   beforeAll(() => {
     wt = join(tmp.dir, 'wt')
     const acc = join(wt, 'src/test/java/org/softstone/service/accounting')
@@ -1328,11 +1330,11 @@ describe('1.84.1: live T-HIS round: reads with globs, and the agent polling its 
 
   it('a background wait that reads only the run\'s own task output runs without a person; R2 holds for anything else', () => {
     const bg = (command: string, s: Partial<SupervisorScope> = {}) => judgeLocally({ tool_name: 'Bash', input: { command, run_in_background: true } }, { ...scope, ...s })
-    const LIVE_WAIT = `f=/private${output}; until grep -q "exited\\|BUILD" "$f"; do sleep 5; done; cat "$f"`
+    const LIVE_WAIT = `f=${PRIV}${output}; until grep -q "exited\\|BUILD" "$f"; do sleep 5; done; cat "$f"`
     expect(bg(LIVE_WAIT)).toMatchObject({ verdict: 'allow' })
-    expect(bg(`until [ -s /private${output} ]; do sleep 5; done; tail -20 /private${output}`)).toMatchObject({ verdict: 'allow' })
+    expect(bg(`until [ -s ${PRIV}${output} ]; do sleep 5; done; tail -20 ${PRIV}${output}`)).toMatchObject({ verdict: 'allow' })
     // A read of the worktree (or anywhere else), another run's folder, or no run id: R2 as before.
-    for (const cmd of [`f=/private${output}; until grep -q BUILD "$f"; do sleep 5; done; cat leak`, `sleep 30; cat src/x.java`, `until grep -q BUILD /private${output}; do sleep 5; done; grep -n x src/*.java`, `sleep 5; cat /private${output} > out.txt`]) {
+    for (const cmd of [`f=${PRIV}${output}; until grep -q BUILD "$f"; do sleep 5; done; cat leak`, `sleep 30; cat src/x.java`, `until grep -q BUILD ${PRIV}${output}; do sleep 5; done; grep -n x src/*.java`, `sleep 5; cat ${PRIV}${output} > out.txt`]) {
       expect(bg(cmd).verdict, cmd).toBe('escalate')
     }
     expect(bg(LIVE_WAIT, { runId: undefined }).verdict).not.toBe('allow')
@@ -1377,10 +1379,10 @@ describe('1.84.1: live T-HIS round: reads with globs, and the agent polling its 
     }
     expect(expandGlob('.*', wt, [wt])).toBeNull()
     // S4: grep's pattern given by an option leaves a worktree file where the policy saw the pattern.
-    for (const cmd of [`sleep 5; grep -eP ${wt}/a.txt /private${output}`, `sleep 5; grep --regexp=P ${wt}/a.txt /private${output}`, `sleep 5; grep -f ${wt}/a.txt /private${output}`, `sleep 5; grep -ie P ${wt}/a.txt /private${output}`]) {
+    for (const cmd of [`sleep 5; grep -eP ${wt}/a.txt ${PRIV}${output}`, `sleep 5; grep --regexp=P ${wt}/a.txt ${PRIV}${output}`, `sleep 5; grep -f ${wt}/a.txt ${PRIV}${output}`, `sleep 5; grep -ie P ${wt}/a.txt ${PRIV}${output}`]) {
       expect(bg(cmd).verdict, cmd).not.toBe('allow')
     }
-    expect(bg(`sleep 5; grep -q BUILD /private${output}`).verdict).toBe('allow')
+    expect(bg(`sleep 5; grep -q BUILD ${PRIV}${output}`).verdict).toBe('allow')
     // S5: a match that starts with `-` would be an option.
     writeFileSync(join(wt, 'dash', '-e'), '')
     writeFileSync(join(wt, 'dash', '1p'), '')
