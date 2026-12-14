@@ -231,6 +231,10 @@ export const TaskRunSummary = z.object({
   agentTaskId: uuid.optional(),
   /** 1.81.0: the run was given back with a cause (give-back.ts): what, how many times in a row, when it is retried. */
   giveBack: GiveBackView.optional(),
+  /** 1.83.0: the agent baseline the run worked with (its revision, and the org's and project's revision numbers). */
+  baseline: z
+    .object({ revision: z.string(), org: z.number().int().nullable(), project: z.number().int().nullable(), entries: z.number().int(), memory: z.number().int() })
+    .optional(),
 })
 export type TaskRunSummary = z.infer<typeof TaskRunSummary>
 
@@ -387,6 +391,11 @@ export const WriteKnowledgeInput = RunRef.extend({
   sources: KnowledgeSources.optional(),
   /** A confirmed entry this draft would replace: people see both side by side and confirm the new version. */
   supersedes: uuid.optional(),
+  /**
+   * 1.83.0 (agent baseline, shared memory): where a `memory` entry belongs. `project` and `org` entries are shared
+   * with every runner's agent once a person confirms them; the default stays the run's work item. Only for `memory`.
+   */
+  scope: z.enum(['work_item', 'project', 'org']).optional(),
 })
 export type WriteKnowledgeInput = z.infer<typeof WriteKnowledgeInput>
 

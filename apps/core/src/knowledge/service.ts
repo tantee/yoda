@@ -23,6 +23,7 @@ import type { JobRun } from '../jobs/queue.js'
 import { canSeeProject } from '../work/queries.js'
 import { recordEvent, runWork, type WorkCtx, type WorkDeps } from '../work/context.js'
 import { chunkText } from './chunk.js'
+import { assertMemoryEditor, assertNotOwnDraft, isSharedMemory, screenMemory } from './memory-gate.js'
 import { dueExpr, normPath } from './due.js'
 
 type Conn = Db | Tx
@@ -249,9 +250,14 @@ export async function createEntry(ctx: WorkCtx, me: Me | null, input: CreateInpu
     workItemId = input.workItemId
   }
   await assertWritable(tx, me, projectId)
-
   const sourceKind = input.sourceKind ?? 'person'
   const status = input.status ?? (sourceKind === 'ai' ? 'draft' : 'confirmed')
+  // 1.83.0: shared memory has one gate, whatever writes it (memory-gate.ts). An AI's draft (a runner's
+  // `write_knowledge`) may come from any member's run; anything a person writes, or that is confirmed, needs the PM.
+  if (isSharedMemory({ type: input.type, projectId, workItemId })) {
+    if (sourceKind !== 'ai' || status !== 'draft') await assertMemoryEditor(tx, me, { type: input.type, projectId, workItemId })
+    screenMemory(input.title, input.body ?? '')
+  }
   const [row] = await tx
     .insert(knowledgeEntries)
     .values({
@@ -322,6 +328,7 @@ async function lockCurrent(ctx: WorkCtx, me: Me | null, id: string): Promise<Ent
   if (!row) throw notFound()
   if (me && !(await canRead(ctx.tx, me, row))) throw notFound()
   await assertWritable(ctx.tx, me, row.projectId)
+  await assertMemoryEditor(ctx.tx, me, row)
   if (row.supersededAt) throw invalidState()
   return row
 }
@@ -398,6 +405,7 @@ async function insertNextVersion(
   changes: VersionChanges,
   event: 'knowledge.updated' | 'knowledge.confirmed',
 ): Promise<string> {
+  if (isSharedMemory(old)) screenMemory(changes.title ?? old.title, changes.body ?? old.body)
   await ctx.tx.update(knowledgeEntries).set({ supersededAt: new Date() }).where(eq(knowledgeEntries.id, old.id))
   const { id: _id, createdAt: _c, supersededAt: _s, createdBy: _b, checkedAt: _k, dueAt: _d, dueReason: _r, ...rest } = old
   const byPerson = ctx.actorKind === 'person' && (changes.status ?? old.status) === 'confirmed'
@@ -440,6 +448,7 @@ export async function updateEntry(ctx: WorkCtx, me: Me | null, id: string, patch
   if (patch.body !== undefined) changes.body = patch.body
   if (patch.noAi !== undefined) changes.noAi = patch.noAi
   if (me) changes.status = 'confirmed'
+  if (old.status === 'draft' && changes.status === 'confirmed') assertNotOwnDraft(me, old)
   const newId = await insertNextVersion(ctx, old, changes, 'knowledge.updated')
   if (old.status === 'draft' && changes.status === 'confirmed') await settleCaptures(ctx, old.id, 'confirmed', { entryId: newId, me })
   return newId
@@ -474,6 +483,7 @@ export async function discardDraft(ctx: WorkCtx, me: Me | null, id: string): Pro
 export async function confirmEntry(ctx: WorkCtx, me: Me | null, id: string): Promise<string> {
   const old = await lockCurrent(ctx, me, id)
   if (old.status !== 'draft') throw invalidState()
+  assertNotOwnDraft(me, old)
   if (old.supersedesId) return acceptLocked(ctx, me, old, {})
   const newId = await insertNextVersion(ctx, old, { status: 'confirmed' }, 'knowledge.confirmed')
   await settleCaptures(ctx, old.id, 'confirmed', { entryId: newId, me })
@@ -493,6 +503,7 @@ async function lockTarget(ctx: WorkCtx, me: Me | null, draft: EntryRow): Promise
     .for('update')
   if (!live) throw invalidState()
   await assertWritable(ctx.tx, me, live.projectId)
+  await assertMemoryEditor(ctx.tx, me, live)
   return live
 }
 
@@ -502,6 +513,7 @@ async function retireProposal(ctx: WorkCtx, draft: EntryRow): Promise<void> {
 }
 
 async function acceptLocked(ctx: WorkCtx, me: Me | null, draft: EntryRow, edits: KnowledgeAcceptVersion): Promise<string> {
+  assertNotOwnDraft(me, draft)
   const target = await lockTarget(ctx, me, draft)
   const id = await insertNextVersion(
     ctx,

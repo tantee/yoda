@@ -230,6 +230,7 @@ export function claudeExecutor(
         (input.agent || input.code) && (cfg.agentSettings ?? 'isolated') === 'isolated'
           ? await isolatedSettingsArgs(opts.env ?? process.env, auto ? auto.hook : (saver?.hook ?? null), auto ? AUTO_GATE_MATCHER : 'Bash')
           : null
+      const baseline = input.baseline ?? null
       const supervisor = input.code?.supervisor ?? null
       const args = [
         '-p',
@@ -242,19 +243,25 @@ export function claudeExecutor(
         ...(tools.allowed.length ? ['--allowedTools', ...tools.allowed] : []),
         '--disallowedTools',
         // The supervisor's tool is Claude Code's to call, never the agent's (Claude Code still asks it about prompts).
-        ...new Set([...tools.disallowed, ...RUNNER_ONLY_TOOL_RULES(), ...readOnly, ...(supervisor ? [`mcp__${supervisor.server}`] : [])]),
+        // The baseline's cache is read-only to the agent (the files are 0400 too).
+        ...new Set([...tools.disallowed, ...RUNNER_ONLY_TOOL_RULES(), ...readOnly, ...(isolated && baseline ? readOnlyRules(baseline.dir) : []), ...(supervisor ? [`mcp__${supervisor.server}`] : [])]),
         // A workflow step's in/ and out/ sit next to the worktree, never in it (nothing there is committed).
         ...(input.extraDirs ?? []).flatMap((d) => ['--add-dir', d.path]),
         '--permission-mode',
         auto && isolated ? 'auto' : tools.mode,
         ...(supervisor ? ['--permission-prompt-tool', supervisor.tool] : []),
         ...(isolated?.args ?? []),
+        // 1.83.0: the agent baseline (instructions, skills, agents, plugins), only on top of the isolated settings.
+        ...(isolated && baseline ? baseline.args : []),
         // The session id is the run's, so a run interrupted by the network (or a runner restart) can be resumed.
         ...(input.session ? (input.session.resume ? ['--resume', input.session.id] : ['--session-id', input.session.id]) : []),
         ...cfg.extraArgs,
       ]
       const stream = claudeStream(input.onSession)
       const env = input.agent || input.code ? agentEnv(opts.env ?? process.env) : childEnv(opts.env ?? process.env)
+      // 1.83.0: Claude Code's own auto-memory is off for an isolated agent: it would write into the host user's
+      // ~/.claude/projects. Shared memory goes through Yoda instead (write_knowledge, type memory, reviewed by people).
+      if (isolated) env.CLAUDE_CODE_DISABLE_AUTO_MEMORY = '1'
       // Security re-review 2, R4: nothing on the agent's PATH inside the run's folders, nothing relative.
       if (input.agent || input.code) env.PATH = agentPath(env.PATH ?? '', [input.dir, ...(input.extraDirs ?? []).map((d) => d.path)])
       // 1.79.0: the run's sandboxed checks (`yoda-check`) come first on the agent's PATH.

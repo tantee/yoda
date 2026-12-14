@@ -95,6 +95,11 @@ async function releaseHold() {
         <span v-bind="tip" class="text-caption" :class="giveBack.transient ? 'text-medium-emphasis' : 'text-warning'" data-testid="run-give-back">· {{ giveBack.text }}</span>
       </template>
     </v-tooltip>
+    <v-tooltip v-if="run.baseline" :text="t('runners.run.baselineTip', { org: run.baseline.org ?? '-', project: run.baseline.project ?? '-', entries: run.baseline.entries, memory: run.baseline.memory })" location="bottom" max-width="420">
+      <template #activator="{ props: tip }">
+        <span v-bind="tip" class="text-caption text-medium-emphasis" data-testid="run-baseline">· {{ t('runners.run.baseline', { rev: run.baseline.revision.slice(0, 8) }) }}</span>
+      </template>
+    </v-tooltip>
     <span v-if="run.branch" class="text-caption text-medium-emphasis" data-testid="run-branch">· <code>{{ run.branch }}</code></span>
     <span v-if="reason && showReason" class="d-block w-100 text-caption text-error text-wrap" style="word-break: break-word" data-testid="run-error">{{ reason }}</span>
     <span v-if="held" class="d-flex w-100 align-center flex-wrap ga-1 text-caption text-medium-emphasis" data-testid="run-held">

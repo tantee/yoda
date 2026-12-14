@@ -71,6 +71,11 @@ export type ExecutorInput = {
      */
     autoMode?: { hook: string }
   }
+  /**
+   * 1.83.0: the run's agent baseline (baseline.ts): Claude Code arguments that load it (`--append-system-prompt-file`,
+   * `--plugin-dir`) and its read-only cache folder. Only with isolated settings; other executors ignore it.
+   */
+  baseline?: { args: string[]; dir: string }
   /** The agent's steps as they happen (the task page's session view); executors without a stream ignore it. */
   onSession?: SessionListener
   /**

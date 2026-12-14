@@ -207,6 +207,12 @@ import {
   AssessmentActorRole,
   ExamMode,
   ResultOutcome,
+  BaselineKind,
+  SetupScanState,
+  type BaselineFile,
+  type BaselineSource,
+  type BuiltinHook,
+  type ScanItem,
 } from '@yoda/shared'
 
 const list = (values: readonly string[]) => sql.raw(values.map((v) => `'${v}'`).join(', '))
@@ -2605,6 +2611,9 @@ export const agentRuns = pgTable(
      * before it may be claimed again (`retryAt`).
      */
     giveBack: jsonb('give_back').$type<{ category: GiveBackCategory; message: string; at: string; count: number; since: string; retryAt: string | null; host?: 'GitLab' | 'GitHub' }>(),
+    /** 1.83.0: the agent baseline revision (SHA-256 of its manifest) the run was given, and how it was built. */
+    baselineRevision: text('baseline_revision'),
+    baselineInfo: jsonb('baseline_info').$type<{ org: number | null; project: number | null; entries: number; memory: number }>(),
   },
   (t) => [
     check('agent_runs_state_check', sql`${t.state} in (${list(AgentRunState.options)})`),
@@ -5307,4 +5316,105 @@ export const projectCommandAllowances = pgTable(
     revokedBy: uuid('revoked_by').references(() => people.id),
   },
   (t) => [index('project_command_allowances_match_idx').on(t.projectId, t.normalizedHash)],
+)
+
+/**
+ * 1.83.0: the agent baseline (docs/design/runner-agent-baseline.md). An item is one instructions text, skill, agent or
+ * plugin of the organisation (`project_id` null) or of a project. Its files are content-addressed blobs. Publishing
+ * a scope snapshots its items into a revision; a run gets the org's and its project's latest revisions.
+ */
+export const agentBaselineItems = pgTable(
+  'agent_baseline_items',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    projectId: uuid('project_id').references(() => projects.id, { onDelete: 'cascade' }),
+    kind: text('kind').notNull(),
+    name: text('name').notNull(),
+    description: text('description').notNull().default(''),
+    enabled: boolean('enabled').notNull().default(true),
+    source: jsonb('source').$type<BaselineSource>().notNull(),
+    files: jsonb('files').$type<BaselineFile[]>().notNull().default(sql`'[]'::jsonb`),
+    disabledParts: jsonb('disabled_parts').$type<string[]>().notNull().default(sql`'[]'::jsonb`),
+    keepLsp: boolean('keep_lsp').notNull().default(false),
+    hasScripts: boolean('has_scripts').notNull().default(false),
+    version: integer('version').notNull().default(1),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedBy: uuid('updated_by').references(() => people.id),
+  },
+  (t) => [
+    check('agent_baseline_items_kind_check', sql`${t.kind} in (${list(BaselineKind.options)})`),
+    uniqueIndex('agent_baseline_items_org_name_idx').on(t.kind, t.name).where(sql`${t.projectId} is null`),
+    uniqueIndex('agent_baseline_items_project_name_idx').on(t.projectId, t.kind, t.name).where(sql`${t.projectId} is not null`),
+  ],
+)
+
+/** File contents of baseline items, by SHA-256 (shared by items and revisions; never changed). */
+export const agentBaselineBlobs = pgTable('agent_baseline_blobs', {
+  sha256: text('sha256').primaryKey(),
+  content: bytea('content').notNull(),
+  size: integer('size').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+})
+
+/** A scope's settings that are not items: its built-in hooks (org) and the org items a project switched off. */
+export const agentBaselineScopes = pgTable(
+  'agent_baseline_scopes',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    projectId: uuid('project_id').references(() => projects.id, { onDelete: 'cascade' }),
+    hooks: jsonb('hooks').$type<Partial<Record<BuiltinHook, boolean>>>().notNull().default(sql`'{}'::jsonb`),
+    disabledOrgItems: jsonb('disabled_org_items').$type<string[]>().notNull().default(sql`'[]'::jsonb`),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedBy: uuid('updated_by').references(() => people.id),
+  },
+  (t) => [
+    uniqueIndex('agent_baseline_scopes_scope_idx').on(sql`(coalesce(${t.projectId}, '00000000-0000-0000-0000-000000000000'::uuid))`),
+  ],
+)
+
+export type BaselineSnapshot = {
+  /** `hasScripts` since the security review of PR #164 (L5): an org item with scripts is never shadowed by a project's. */
+  items: { id: string; kind: BaselineKind; name: string; files: BaselineFile[]; disabledParts: string[]; keepLsp: boolean; hasScripts?: boolean }[]
+  hooks: Partial<Record<BuiltinHook, boolean>>
+  disabledOrgItems: string[]
+}
+
+/** A published revision of a scope: an immutable snapshot of its enabled items, hooks and switches. */
+export const agentBaselineRevisions = pgTable(
+  'agent_baseline_revisions',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    projectId: uuid('project_id').references(() => projects.id, { onDelete: 'cascade' }),
+    n: integer('n').notNull(),
+    snapshot: jsonb('snapshot').$type<BaselineSnapshot>().notNull(),
+    note: text('note').notNull().default(''),
+    publishedBy: uuid('published_by').references(() => people.id),
+    publishedAt: timestamp('published_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('agent_baseline_revisions_org_n_idx').on(t.n).where(sql`${t.projectId} is null`),
+    uniqueIndex('agent_baseline_revisions_project_n_idx').on(t.projectId, t.n).where(sql`${t.projectId} is not null`),
+  ],
+)
+
+/** An import from a runner's machine (design 2.2): a list of what it has, the admin's picks, what was made. */
+export const setupScans = pgTable(
+  'setup_scans',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    runnerId: uuid('runner_id')
+      .notNull()
+      .references(() => runners.id, { onDelete: 'cascade' }),
+    state: text('state').notNull().default('requested'),
+    items: jsonb('items').$type<ScanItem[]>().notNull().default(sql`'[]'::jsonb`),
+    picks: jsonb('picks').$type<string[]>().notNull().default(sql`'[]'::jsonb`),
+    memoryProjectId: uuid('memory_project_id').references(() => projects.id, { onDelete: 'set null' }),
+    error: text('error'),
+    result: jsonb('result').$type<{ items: number; memoryDrafts: number; refused: { key: string; why: string }[] }>(),
+    requestedBy: uuid('requested_by').references(() => people.id),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [check('setup_scans_state_check', sql`${t.state} in (${list(SetupScanState.options)})`), index('setup_scans_runner_idx').on(t.runnerId, t.state)],
 )

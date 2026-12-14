@@ -46,7 +46,7 @@ export const YODA_TOOLS = [
 ] as const
 
 /** Core's tools the runner calls itself and its agent never may (1.67+): a convention it detected (codegen). */
-export const RUNNER_OWN_TOOLS = ['record_convention', 'request_tool_approval', 'tool_approval_status', 'report_tool_decisions'] as const
+export const RUNNER_OWN_TOOLS = ['record_convention', 'request_tool_approval', 'tool_approval_status', 'report_tool_decisions', 'get_agent_baseline', 'setup_scan_poll', 'report_setup_scan'] as const
 
 /**
  * Claude Code rules for core tools only the runner itself calls (its convention note, the infra collector): denied to
@@ -340,6 +340,18 @@ export const RunnerConfig = z.object({
    * Code), and judges every call by what runs underneath.
    */
   tokenSaver: z.enum(['auto', 'off', 'rtk']).default('auto'),
+  /**
+   * 1.83.0: the agent baseline (docs/design/runner-agent-baseline.md): the instructions, shared memory, skills, agents
+   * and plugins Yoda keeps for the organisation and the project, given to a Claude Code agent with isolated settings.
+   * Checked against its hashes and cached read-only beside the work root. Off: the agent gets none of it.
+   */
+  agentBaseline: z.boolean().default(true),
+  /**
+   * 1.83.0: an admin may ask this runner to list its host's Claude Code setup (names, sources and sizes, never a
+   * secret) and to upload picked text (instructions, local skills, memory files), for the org baseline. Off (the
+   * default): such a request is refused. `yoda-runner baseline scan` shows the same list here.
+   */
+  allowSetupScan: z.boolean().default(false),
   /**
    * 1.81.0: the token saver's binary, instead of looking for it (an absolute path ending in `/rtk`). Checked like a
    * found one; when it fails the check, the runner uses none.

@@ -224,6 +224,18 @@ describe('RunChip give-back (1.81.0)', () => {
   })
 })
 
+describe('RunChip agent baseline (1.83.0)', () => {
+  const run = { state: 'running' as const, runnerName: 'MacBook Claude', heartbeatAt: new Date().toISOString(), branch: null }
+  it('names the baseline revision the run worked with', async () => {
+    const html = await render(RunChip, { run: { ...run, baseline: { revision: 'ab12cd34ef'.padEnd(64, '0'), org: 3, project: null, entries: 12, memory: 2 } } })
+    expect(html).toContain('data-testid="run-baseline"')
+    expect(html).toContain('runners.run.baseline(rev=ab12cd34)')
+  })
+  it('shows none without one', async () => {
+    expect(await render(RunChip, { run })).not.toContain('run-baseline')
+  })
+})
+
 describe('RunChip held for its silent runner', () => {
   const now = Date.now()
   const iso = (ms: number) => new Date(now + ms).toISOString()

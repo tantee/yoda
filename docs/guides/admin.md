@@ -791,6 +791,20 @@ come to the project's PMs, the item's lead and the runner's owner as a notificat
 page under **คำสั่งที่ AI ขอรัน** (*Commands the AI asked to run*): approve once, always for this project, or
 refuse. The network, secrets, containers, installs and publishing are always approved one at a time. A PM can take
 an "always" approval back on the same panel. See [runner supervised approvals](../design/runner-supervised-approvals.md).
+Since 1.83 every runner's agent gets the same **agent baseline** (*ชุดตั้งค่าเอเจนต์*, **Admin → Agent baseline**):
+organisation instructions, skills, agents and plugins that Yoda keeps and publishes in revisions. **Start from the
+recommended set** fetches the Nuxt, Vue, Vitest and Vuetify skills, superpowers, frontend-design and the language
+server plugins from GitHub, each pinned to a commit and cleaned (no hooks, MCP servers or frontmatter that
+pre-approves tools). Nothing changes on runners until you **Publish**; **History** republishes an earlier revision.
+**Import from a runner's machine** lists a runner's own Claude Code setup (names and sources only) when its owner set
+`"allowSetupScan": true`; picked skills from GitHub are fetched by core, picked local text is uploaded through the
+secret and personal-data filter, and memory notes become drafts; imported items land switched off until you read
+them and switch them on. Fetching from GitHub, re-pinning (check what changes first, then pin that commit), the
+recommended set and a scan's picks ask you to sign in again if your sign-in is older than 10 minutes. **Shared memory** lists the notes runner agents shared
+with `write_knowledge` (department-wide ones for you, project ones for the project's PMs): nothing reaches other
+runs until a person confirms it. A project's PMs edit the project's own instructions and switch organisation items
+off on the project's **Agent baseline** tab. Each run's timeline shows the revision it worked with. See
+[a central agent setup](../design/runner-agent-baseline.md).
 Installing a runner (`install-runner.sh`, `yoda-runner setup`, `doctor`, the background service): [development
 guide, Runners](../development.md#runners).
 

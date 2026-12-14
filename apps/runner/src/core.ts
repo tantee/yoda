@@ -41,6 +41,10 @@ import {
   type ToolApprovalStatusInput,
   type AwaitApprovalInput,
   type ReportToolDecisionsInput,
+  AgentBaselineBody,
+  PackBaseline,
+  SetupScanPollBody,
+  type ReportSetupScanInput,
 } from '@yoda/shared'
 import { z } from 'zod'
 import { mcpUrl, type RunnerConfig } from './config.js'
@@ -145,7 +149,12 @@ const Outputs = {
     filesLeftOut: z.array(StepFileLeftOut).default([]),
     /** A code run's agent session (core 1.44+, D8): continue it when this runner keeps it, else start one under this id. */
     session: PackSession.optional(),
+    /** 1.83.0: the run's agent baseline revision (absent from an older core; null: none). */
+    baseline: PackBaseline.nullable().optional(),
   }),
+  get_agent_baseline: z.union([AgentBaselineBody, z.object({ revision: z.null() })]),
+  setup_scan_poll: SetupScanPollBody,
+  report_setup_scan: z.object({ state: z.string() }),
   search_knowledge: z.object({ hits: z.array(KnowledgeSearchHit) }),
   write_knowledge: Entry,
   record_convention: Entry,
@@ -272,6 +281,11 @@ export class CoreClient {
   /** 1.82.0: park the run on an approval nobody answered in time (core 1.82+). */
   awaitApproval = (input: AwaitApprovalInput) => this.call('await_approval', input)
   reportToolDecisions = (input: ReportToolDecisionsInput) => this.call('report_tool_decisions', input)
+  /** 1.83.0: the run's agent baseline, every file's content (core 1.83+). */
+  getAgentBaseline = (input: RunRef) => this.call('get_agent_baseline', input)
+  /** 1.83.0: an admin's request to list this host's Claude Code setup (core 1.83+; an older core refuses the unknown tool). */
+  setupScanPoll = () => this.call('setup_scan_poll', {})
+  reportSetupScan = (input: ReportSetupScanInput) => this.call('report_setup_scan', input)
   attachArtifact = (input: AttachArtifactInput) => this.call('attach_artifact', input)
   readAttachment = (input: ReadAttachmentInput) => this.call('read_attachment', input)
   infraListSources = (input: Partial<ListSourcesInput> = {}) => this.call('infra_list_sources', input)

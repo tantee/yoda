@@ -27,7 +27,8 @@
       "people": "People",
       "ai": "AI budget",
       "settings": "System settings",
-      "browsers": "Connected browsers"
+      "browsers": "Connected browsers",
+      "agentBaseline": "Agent baseline"
     },
     "runners": "Runners",
     "agendas": "Meetings",
@@ -98,7 +99,8 @@
       "releases": "Releases",
       "time": "Time",
       "calendar": "Calendar",
-      "bot": "Project bot"
+      "bot": "Project bot",
+      "baseline": "Agent baseline"
     },
     "list": {
       "active": "Active",
@@ -1920,6 +1922,8 @@
       "giveBackRetryNow": "waiting for a runner to take it again",
       "giveBackTimes": "{n} times",
       "giveBackAttention": "needs someone to fix the runner",
+      "baseline": "baseline {rev}",
+      "baselineTip": "Agent baseline: org revision {org}, project revision {project}; {entries} skill(s), agent(s) and plugin(s), {memory} memory note(s)",
       "chip": "{state} · {name}",
       "held": "Waiting for runner · {name}",
       "heldSince": "Silent since {since} · waiting until {until}",
@@ -10076,6 +10080,153 @@
           "pending": "Waiting for verification"
         }
       }
+    }
+  },
+  "baseline": {
+    "title": "Agent baseline (Claude box)",
+    "intro": "What every runner's Claude agent gets: shared instructions, shared memory, skills, agents, plugins and Yoda's own hooks. Changes take effect when you publish; runs claimed afterwards get the new revision. Every file is checked against its hash, and nothing here can give the agent more permissions.",
+    "tabs": {
+      "orgScope": "Organisation",
+      "import": "Import from a runner's machine",
+      "instructions": "Instructions",
+      "items": "Skills, agents and plugins",
+      "org": "Organisation items",
+      "memory": "Shared memory",
+      "hooks": "Hooks",
+      "history": "History",
+      "preview": "What the agent gets"
+    },
+    "revision": "Revision {n}",
+    "noRevision": "Never published",
+    "unpublished": "Unpublished changes",
+    "publish": "Publish",
+    "publishText": "Publishes a new revision of the items enabled now. Runs claimed after this get it; running ones keep theirs.",
+    "note": "Short note (optional)",
+    "published": "Published",
+    "saved": "Saved (not published yet)",
+    "removed": "Removed (not published yet)",
+    "imported": "Fetched and pinned (not published yet)",
+    "repinned": "Pinned to the new commit (not published yet)",
+    "toReview": "to review",
+    "overrides": "Project items standing in for org items of the same name: {items}",
+    "repinCheck": "Check what changes",
+    "repinCommit": "Commit {commit}",
+    "repinScripts": "This version has scripts or hooks: they run on every runner. Read them before pinning.",
+    "repinFiles": {"added": "Added", "changed": "Changed", "removed": "Removed"},
+    "reviewTitle": "Review {name} before switching it on",
+    "reviewText": "This was imported from a runner's machine. Read every file: once switched on and published, every run gets it.",
+    "reviewNoText": "Not shown (not a text file, or too large).",
+    "reviewEnable": "Switch on",
+    "recommended": "Start from the recommended set ({n} items)",
+    "recommendedDone": "{added} added, {failed} failed (not published yet)",
+    "instructionsIntroOrg": "Instructions for the agents of every project, in Markdown. No passwords, tokens or patient data: text with them is refused.",
+    "instructionsIntroProject": "This project's own instructions, added after the organisation's.",
+    "enabled": "Enabled",
+    "noInstructions": "No instructions yet",
+    "addInstructions": "Add instructions",
+    "addSkill": "Add a skill (text)",
+    "addAgent": "Add an agent (text)",
+    "importGit": "Fetch from GitHub",
+    "kind": {
+      "instructions": "instructions",
+      "skill": "skill",
+      "agent": "agent",
+      "plugin": "plugin"
+    },
+    "files": "{n} files",
+    "hasScripts": "has scripts",
+    "parts": "Plugin parts",
+    "repin": "Pin a new commit",
+    "keepLsp": "Use this plugin's language servers (runs a program on the runner's host)",
+    "partsIntro": "Switch off the parts you do not want. A plugin's hooks and MCP servers are always removed.",
+    "noItems": "No skills, agents or plugins yet",
+    "orgItemsIntro": "The organisation's items this project gets. Switch off any that do not fit the project.",
+    "noOrgItems": "The organisation has no items yet",
+    "hooksIntro": "Only hooks Yoda has reviewed; there are no free-form hook commands.",
+    "hook": {
+      "tokenSaver": "Token saver (rtk) in code runs"
+    },
+    "items": "{n} items",
+    "rollback": "Use this revision again",
+    "previewIntro": "What the next run gets from the published revisions, with the confirmed shared memory.",
+    "previewCounts": "{entries} items · {memory} memory notes",
+    "previewNone": "Nothing for the agent yet",
+    "edit": "Edit {name}",
+    "add": {
+      "instructions": "Add instructions",
+      "skill": "Add a skill",
+      "agent": "Add an agent",
+      "plugin": "Add a plugin"
+    },
+    "name": "Name",
+    "nameHint": "Lower-case letters, digits, dot, underscore or hyphen",
+    "description": "Description",
+    "text": "Text (Markdown)",
+    "markdown": "Markdown file (frontmatter with name and description)",
+    "filterNote": "allowed-tools, hooks and permissionMode are removed from the frontmatter; text with a secret or personal data is refused.",
+    "kindLabel": "Kind",
+    "repo": "GitHub repository (owner/name)",
+    "ref": "Branch, tag or commit",
+    "marketplace": "A plugin in this repository's marketplace",
+    "pluginName": "Plugin name",
+    "path": "Folder or file in the repository",
+    "gitNote": "Yoda fetches it once and pins the commit. Runners get the same files from Yoda and never install from the internet.",
+    "fetchPin": "Fetch and pin",
+    "removeTitle": "Delete {name}",
+    "removeText": "It is left out of the next published revision. Earlier revisions keep it in the history.",
+    "source": {
+      "runner": "Imported from a runner's machine",
+      "upload": "Written in Yoda"
+    },
+    "flag": {
+      "secret": "secret",
+      "personal": "personal data",
+      "injection": "steers the agent"
+    },
+    "line": "line {n}",
+    "memory": {
+      "intro": "Notes agents proposed while working (write_knowledge, type memory) or that were imported. A person confirms each before every runner's agent gets it. Secrets and patient data are refused when proposed; wording that steers the agent is flagged for the reviewer.",
+      "drafts": "To review",
+      "confirmed": "Confirmed",
+      "noDrafts": "Nothing to review",
+      "none": "No shared memory yet",
+      "fromImport": "imported",
+      "fromRun": "from a runner's run",
+      "fromPerson": "from a person",
+      "proposal": "proposes a change to an existing note",
+      "confirm": "Confirm",
+      "remove": "Remove",
+      "title": "Title",
+      "body": "Text"
+    },
+    "import": {
+      "intro": "Ask a runner to list the Claude Code setup on its host (names, sources and sizes; never a secret). The runner must have allowSetupScan on. Pick what you want: Yoda fetches what has a public source itself, and the runner sends only the picked text, after the filter.",
+      "runner": "Runner",
+      "scan": "Scan",
+      "waiting": "Waiting for {name} (within one poll)",
+      "refused": "{name} does not allow scans (allowSetupScan is off)",
+      "fetching": "Waiting for {name} to send the picked text",
+      "done": "Imported: {items} items (not published yet), {memory} memory notes to review",
+      "landOff": "Imported items are switched off: read each one, then switch it on.",
+      "kind": {
+        "instructions": "Instructions (CLAUDE.md)",
+        "skill": "Skills",
+        "plugin": "Plugins",
+        "agent": "Agents",
+        "memory": "Memory",
+        "mcp": "MCP servers",
+        "hook": "Hooks",
+        "marketplace": "Marketplaces",
+        "setting": "Settings"
+      },
+      "advice": {
+        "include": "recommended",
+        "exclude": "not recommended",
+        "credential": "needs an account"
+      },
+      "memoryOrg": "The organisation's memory",
+      "memoryTo": "The picked memory belongs to",
+      "go": "Import {n} items"
     }
   }
 }

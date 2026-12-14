@@ -225,6 +225,8 @@ async function latestRuns(db: Conn, taskIds: string[]): Promise<Map<string, Task
     holdUntil: agentRuns.holdUntil,
     startedAt: agentRuns.startedAt,
     giveBack: agentRuns.giveBack,
+    baselineRevision: agentRuns.baselineRevision,
+    baselineInfo: agentRuns.baselineInfo,
   }
   const own = await db
     .selectDistinctOn([agentRuns.taskId], { taskId: agentRuns.taskId, agentTaskId: sql<string | null>`null`, ...cols })
@@ -259,6 +261,8 @@ async function latestRuns(db: Conn, taskIds: string[]): Promise<Map<string, Task
         ...(r.agentTaskId ? { agentTaskId: r.agentTaskId } : {}),
         // 1.81.0: why the runner gave it back, while that is the task's latest run (give-back.ts).
         ...(r.giveBack && (r.state === 'released' || r.state === 'failed') ? { giveBack: giveBackView(r.giveBack) } : {}),
+        // 1.83.0: the agent baseline it worked with (agent-baseline/effective.ts).
+        ...(r.baselineRevision && r.baselineInfo ? { baseline: { revision: r.baselineRevision, ...r.baselineInfo } } : {}),
       },
     ]),
   )

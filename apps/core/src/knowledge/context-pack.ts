@@ -27,7 +27,7 @@ export const SYSTEM_ME: Me = { id: '00000000-0000-0000-0000-000000000000', usern
 
 /** SQL conditions that keep anything flagged "do not send to AI" out of a prompt (built on use: knowledge/service may
  * still be loading when this module is first imported through the runner modules). */
-const sendable = (): SQL[] => [
+export const sendable = (): SQL[] => [
   notGitLabDraft(),
   sql`not ${pendingVersion()}`,
   sql`not ${knowledgeEntries.noAi}`,

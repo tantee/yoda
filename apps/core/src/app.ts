@@ -26,6 +26,8 @@ import { attachmentRoutes } from './routes/attachments.js'
 import { fileTemplateRoutes } from './routes/file-templates.js'
 import { workflowRoutes } from './routes/workflows.js'
 import type { Storage } from './storage/s3.js'
+import type { SourceDeps } from './agent-baseline/source.js'
+import { agentBaselineRoutes } from './routes/agent-baseline.js'
 import { peopleRoutes } from './routes/people.js'
 import { projectRoutes } from './routes/projects.js'
 import { meRoutes } from './routes/me.js'
@@ -103,6 +105,8 @@ export type AppDeps = {
   settings?: SettingsStore
   /** The settings tests' outbound rules (`safeOutbound`); server.ts allows loopback outside production (dev fakes). */
   outbound?: OutboundPolicy
+  /** 1.83.0: where the agent baseline fetches skills and plugins (GitHub); tests inject a fake. */
+  baselineSource?: SourceDeps
   /** Replaces `https://api.github.com` for GitHub connections; tests point it at a fake GitHub. */
   githubApiUrl?: string
   /** The Anthropic API base for the AI settings test; tests point it at a fake. */
@@ -278,6 +282,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   streamReleaseRoutes(app)
   branchImportRoutes(app)
   agentTaskRoutes(app)
+  agentBaselineRoutes(app)
   fileTemplateRoutes(app)
   workflowRoutes(app)
   notificationRoutes(app)

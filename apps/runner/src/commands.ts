@@ -1,3 +1,4 @@
+import { scanHost } from './setup-scan.js'
 import type { Fetch } from './api.js'
 import {
   ConfigError,
@@ -49,6 +50,7 @@ Work:
 
 Other:
   mcp-config [--with-token]      Print the Claude Code MCP config for core (the token only with --with-token)
+  baseline scan                  List this host's Claude Code setup an admin could import (names only, nothing sent)
   config show                    Print the runner config (tokens masked)
   version                        Print the runner's version
 
@@ -192,6 +194,14 @@ export async function runCommand(argv: string[], io: CommandIo = defaultIo): Pro
 
   if (cmd === 'service') {
     return runService(rest[0], rest.slice(1), { platform: io.platform ?? process.platform, env: io.env, say: log })
+  }
+
+  if (cmd === 'baseline' && rest[0] === 'scan') {
+    // 1.83.0: what an admin's import would list from this host (names, sources, sizes; never a secret). Nothing is sent.
+    const items = scanHost(io.env as NodeJS.ProcessEnv)
+    for (const i of items) io.stdout(`${i.advice.padEnd(10)} ${i.kind.padEnd(12)} ${i.name}${i.source ? `  [${i.source}]` : ''}${i.why ? `  — ${i.why}` : ''}\n`)
+    log(`yoda-runner: ${items.length} item(s). An admin imports them from the portal (ชุดตั้งค่าเอเจนต์ → นำเข้าจากเครื่อง runner) when allowSetupScan is on.`)
+    return 0
   }
 
   if (cmd === 'mcp-config') {

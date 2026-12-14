@@ -4,6 +4,57 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.83.0 — 2026-12-14
+
+**A central agent setup (baseline) for every runner, with shared memory.** One migration (`0098_agent_baseline`: the
+baseline's items, files, scopes, revisions and setup scans, and the baseline a run worked with on `agent_runs`).
+Upgrade core, the portal and runners. A runner older than 1.83 keeps working without a baseline; a 1.83 runner on an
+older core does too. Design: [a central agent setup](docs/design/runner-agent-baseline.md).
+
+- **One agent setup, kept in Yoda.** **Admin → Agent baseline** (*ชุดตั้งค่าเอเจนต์*) holds the organisation's
+  instructions, skills, agents and plugins; a project's PMs add the project's own instructions, skills and agents and
+  switch organisation items off on the project's **Agent baseline** tab. Changes go live when published, as a numbered
+  revision; **History** republishes an earlier one. *What the agent gets* shows the effective setup of a project.
+- **The recommended set in one click.** The Nuxt, Nuxt UI, Nuxt modules, Vue, VueUse, Vite, Vitest, pnpm and Vuetify
+  skills, superpowers (TDD, debugging, verification, review and plans; its session-level skills off), frontend-design,
+  and the TypeScript, Java and Python language servers. Core fetches each from GitHub pinned to a commit (an admin
+  re-pins by hand) and keeps a cleaned copy: no hooks, MCP servers, settings, or frontmatter that pre-approves tools.
+  Language servers run only on a plugin an admin marked to keep them.
+- **Every runner gets the same bytes.** The context pack names the run's revision; the runner fetches it once, checks
+  every file against its SHA-256, caches it read-only beside its work root and checks it again before each run.
+  Claude Code loads it with `--append-system-prompt-file` and `--plugin-dir`, on top of 1.80's isolation: the supervisor
+  still decides every command, and the agent cannot write to the baseline. Runner config `agentBaseline` (default
+  on) turns it off on a machine. The task's run line shows the revision it worked with.
+- **Shared memory.** Claude Code's own auto-memory is off for runner agents. An agent shares what it learnt with
+  `write_knowledge({ type: 'memory', scope: 'project' | 'org' })`: a draft that a PM (project) or an admin (org)
+  confirms on the **Shared memory** tab before other runs get it. Text with a secret, a Thai national ID, a phone or
+  hospital number or an e-mail address is refused, and wording that tries to steer the agent is flagged for the
+  reviewer. A sensitive work item shares no memory.
+- **Import from a runner's machine.** With `"allowSetupScan": true` in its config (default off), an admin lists a
+  runner's own Claude Code setup (names and sources only, never credentials, hook commands or env values), picks
+  items, and core fetches the public ones from GitHub; picked local text is uploaded through the same filter, and
+  memory notes become drafts. `yoda-runner baseline scan` prints the list on the machine.
+- **Built-in hooks.** The token saver (1.81) can be switched off for every runner from the baseline.
+- **Guarded before release** (a security review of this change). Agents' `search_knowledge` returns shared memory only
+  once a person confirmed it. Only a project's PMs (an admin for department-wide notes) write, edit or confirm shared
+  memory, also through **Knowledge**; every path that writes it runs the filter, a run cannot propose a new version of
+  it, and the person whose runner wrote a draft does not confirm it (an admin may). A run shares at most 10 notes, a
+  runner 20 a day. Frontmatter is read as YAML and re-written from an allowlist (unreadable frontmatter refuses the
+  item); plugins keep an allowlist of files and `plugin.json` keys (no monitors). Importing from GitHub, re-pinning
+  (now: check what changes, then pin exactly that commit), the recommended set, a scan's picks and keeping language
+  servers need a sign-in within the last 10 minutes. Items imported from a runner land switched off, for an admin to
+  read first; a runner uploads only files it listed (by SHA-256) and reads no path core names. A remote scan no longer
+  runs `claude mcp list` (it starts every stdio MCP server). A project item no longer stands in for an organisation
+  item with scripts, and *What the agent gets* lists the project items that do stand in for one. The runner rebuilds
+  its arguments from the cached revision's manifest, not from its cache index. The filter reads through spacing,
+  line breaks (blank ones too), full-width forms and Thai digits, and knows `pass`/`pwd` and look-alike spellings,
+  landlines, `HN-` numbers and dates of birth written with month names. A plugin's manifest points commands, agents and
+  skills only at their own folders, and every Markdown file of a skill or plugin has its frontmatter cleaned. An agent
+  task (a knowledge refresh) shares no memory. Switching on an item with scripts, or one imported from a runner, needs
+  a recent sign-in. Re-pinning a marketplace plugin kept in another repository works.
+- Not yet: MCP servers in the baseline (they will go through the runner's supervisor), a weekly "update available"
+  check for pinned items, and adopting a repository's `CLAUDE.md`.
+
 ## 1.82.0 — 2026-12-14
 
 **Runner approvals: a person sees only real risks, and a round never dead-ends after a timeout.** Two migrations

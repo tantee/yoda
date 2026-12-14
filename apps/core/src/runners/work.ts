@@ -45,6 +45,7 @@ import { workItemShortId } from '../gitlab/webhook.js'
 import { buildContextPack, PACK_MAX_CHARS, renderCode, renderContextPack, type RunCode } from '../knowledge/context-pack.js'
 import { searchKnowledge } from '../knowledge/search.js'
 import { createAiEntryOnce, createEntry, proposeVersion } from '../knowledge/service.js'
+import { screenMemory } from '../knowledge/memory-gate.js'
 import { notify } from '../notifications/service.js'
 import { runWork, recordEvent, type WorkCtx } from '../work/context.js'
 import { lockItem, submitRunnerResult, submitTask, type WorkItemRow } from '../work/engine.js'
@@ -57,7 +58,7 @@ export { workable }
 import { endRun } from './records.js'
 import { contactAt, liveAt } from './hold.js'
 import { previousAttempts } from './handover.js'
-import { aiTitleOf } from '../defects/ai-view.js'
+import { aiTitleOf, sensitiveDefectIds } from '../defects/ai-view.js'
 import { packFiles } from './run-files.js'
 import { keepsSessions, packSession, recordSession } from './sessions.js'
 import { askPeople, recordDecided, redactCommand } from './tool-approvals.js'
@@ -309,14 +310,65 @@ async function writeDraft(
   })
 }
 
+/** Security review of PR #164 (L2): shared memory drafts a run, and a runner in a day, may write. */
+export const MEMORY_PER_RUN = 10
+export const MEMORY_PER_RUNNER_DAY = 20
+
+async function assertMemoryQuota(tx: Tx, rc: RunnerCtx, taskId: string, now: Date): Promise<void> {
+  const k = knowledgeEntries
+  const since = new Date(now.getTime() - 24 * 3600_000).toISOString()
+  const [row] = await tx
+    .select({
+      task: sql<number>`count(*) filter (where ${k.sourceRef} = ${taskId})::int`,
+      day: sql<number>`count(*)::int`,
+    })
+    .from(k)
+    .where(
+      and(
+        eq(k.type, 'memory'),
+        eq(k.sourceKind, 'ai'),
+        isNull(k.workItemId),
+        sql`${k.createdAt} > ${since}`,
+        sql`${k.sourceRef} in (select r.task_id::text from agent_runs r where r.runner_id = ${rc.runner.id} and r.started_at > ${since} and r.task_id is not null)`,
+      ),
+    )
+  if ((row?.task ?? 0) >= MEMORY_PER_RUN) throw invalidState(`memory_refused: at most ${MEMORY_PER_RUN} memory entries per run`)
+  if ((row?.day ?? 0) >= MEMORY_PER_RUNNER_DAY) throw invalidState(`memory_refused: at most ${MEMORY_PER_RUNNER_DAY} memory entries per runner a day`)
+}
+
 /** Writes a draft knowledge entry on a live run's work item. */
 export async function writeKnowledge(deps: RunnerDeps, rc: RunnerCtx, input: WriteKnowledgeInput): Promise<string> {
   const now = nowOf(deps)
   return runWork(deps, asOwner(rc), async (ctx) => {
     const { item, task } = await lockLiveRun(ctx.tx, rc, input.runId, now)
     if (!workable(rc, item, task)) throw invalidState('task_unavailable')
+    const shared = input.type === 'memory' && (input.scope === 'project' || input.scope === 'org')
+    // 1.83.0: shared memory is screened before anyone sees it (secrets and personal data are refused).
+    if (input.type === 'memory') screenMemory(input.title, input.body)
+    if (shared && (await sensitiveDefectIds(ctx.tx, [item.id])).has(item.id)) throw invalidState('memory_refused: a sensitive work item shares no memory')
+    if (shared) await assertMemoryQuota(ctx.tx, rc, task.id, now)
     if (input.supersedes) {
+      // Security review of PR #164 (M3): a proposal is of its entry's type, and shared memory is changed by people
+      // (the review page), never by a run's proposal: a run writes a new memory draft instead.
+      const [target] = await ctx.tx.select({ type: knowledgeEntries.type }).from(knowledgeEntries).where(eq(knowledgeEntries.id, input.supersedes))
+      if (target && target.type !== input.type) throw invalidState('type_mismatch')
+      if (target?.type === 'memory') throw invalidState('memory_refused: shared memory is changed by people; write a new memory entry')
       return proposeVersion(ctx, rc.owner, { targetId: input.supersedes, projectId: task.projectId, title: input.title, body: input.body, sources: input.sources, sourceRef: task.id })
+    }
+    if (shared) {
+      // A draft a person confirms before other runners get it (D8). An org entry is a department draft: the runner's
+      // owner need not be an admin to propose it (core writes it as the system), an admin confirms it.
+      const org = input.scope === 'org'
+      return createAiEntryOnce(ctx, org ? null : rc.owner, {
+        scope: org ? 'department' : 'project',
+        ...(org ? {} : { projectId: task.projectId }),
+        type: 'memory',
+        title: input.title,
+        body: input.body,
+        sources: input.sources,
+        noAi: false,
+        sourceRef: task.id,
+      })
     }
     // Once per task and title: a retried run does not post the same entry twice (see `createAiEntryOnce`).
     return createAiEntryOnce(ctx, rc.owner, {

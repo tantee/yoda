@@ -105,6 +105,8 @@ export function navGroupsFor(me: Me, hr: HrNav = null): NavGroup[] {
         item('admin.settings', '/admin/settings', 'mdi-cog-outline'),
         // Yoda Tester grants: everyone's connected browsers.
         item('admin.browsers', '/admin/browsers', 'mdi-monitor-cellphone'),
+        // 1.83.0: the agent baseline every runner's Claude agent gets.
+        item('admin.agentBaseline', '/admin/agent-baseline', 'mdi-robot-happy-outline'),
       ],
     })
   }

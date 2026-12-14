@@ -24,7 +24,7 @@ const statusError = ref('')
 const knowledgeTotal = ref<number | null>(null)
 /** Bumped by the overdue KPI: the work items tab turns its overdue filter on. */
 const overdueRequest = ref(0)
-const TABS = ['status', 'items', 'calendar', 'streams', 'releases', 'overview', 'repos', 'appUrls', 'infra', 'knowledge', 'ai', 'bot', 'time'] as const
+const TABS = ['status', 'items', 'calendar', 'streams', 'releases', 'overview', 'repos', 'appUrls', 'infra', 'knowledge', 'ai', 'bot', 'time', 'baseline'] as const
 // Only staff reach project pages (a staff path), so the status tab is the default.
 const tab = ref<string>(TABS.includes(route.query.tab as never) ? (route.query.tab as string) : 'status')
 const statusTab = ref<{ onLive: (e: LiveEvent) => void } | null>(null)
@@ -222,6 +222,7 @@ useLiveEvents((e) => {
             <v-tab value="ai" data-testid="tab-ai">{{ t('projects.tabs.ai') }}</v-tab>
             <v-tab value="bot" data-testid="tab-bot">{{ t('projects.tabs.bot') }}</v-tab>
             <v-tab v-if="canManage" value="time" data-testid="tab-time">{{ t('projects.tabs.time') }}</v-tab>
+            <v-tab v-if="canManage" value="baseline" data-testid="tab-baseline">{{ t('projects.tabs.baseline') }}</v-tab>
           </v-tabs>
         </template>
       </PageHeader>
@@ -293,6 +294,10 @@ useLiveEvents((e) => {
         </v-window-item>
         <v-window-item v-if="canManage" value="time">
           <TimesheetProjectTab v-if="tab === 'time'" :project-id="id" />
+        </v-window-item>
+        <v-window-item v-if="canManage" value="baseline">
+          <!-- 1.83.0: the project's part of the agent baseline (its PM): instructions, memory, org items on or off. -->
+          <BaselineScope v-if="tab === 'baseline'" :project-id="id" :can-edit="canManage" :is-admin="!!me?.isAdmin" />
         </v-window-item>
       </v-window>
 

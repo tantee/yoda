@@ -2,6 +2,7 @@ import type { AvailableTask, MyRun } from '@yoda/shared'
 import { McpToolError } from './core.js'
 import { shortError, workTask, type WorkDeps, type WorkResult } from './work.js'
 import { sweepKept } from './kept.js'
+import { setupScanTick } from './setup-scan.js'
 
 export type LoopDeps = Omit<WorkDeps, 'signal'> & {
   /** Aborted on SIGINT / SIGTERM (see `stopOnSignals`): polling stops and running work is released. */
@@ -158,9 +159,24 @@ export async function startLoop(deps: LoopDeps, opts: { once?: boolean } = {}): 
     }
   }
 
+  /** 1.83.0: an admin's request for this host's Claude Code setup (setup-scan.ts), checked beside each poll. */
+  let scanOn = true
+  let scanBusy = false
+  const scanTick = () => {
+    if (!scanOn || scanBusy) return
+    scanBusy = true
+    setupScanTick(deps.cfg, deps.core, log)
+      .then((known) => {
+        if (!known) scanOn = false
+      })
+      .catch((err: unknown) => log(`yoda-runner: setup scan: ${shortError(err)}`))
+      .finally(() => (scanBusy = false))
+  }
+
   /** One poll; returns an exit code to stop with, or null to keep going. */
   const poll = async (): Promise<number | null> => {
     if (!reclaimed) await reclaim()
+    scanTick()
     if (active.size >= max || (slots && slots.free <= 0)) return null
     // Agent tasks too (core offers them only to runners with the `agent` capability): with the repos this machine has.
     // `files`: this runner copies a step's files and templates into in/ (1.30+), so core offers steps that have them.
