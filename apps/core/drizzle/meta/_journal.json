@@ -694,6 +694,13 @@
       "when": 1797232508966,
       "tag": "0098_agent_baseline",
       "breakpoints": true
+    },
+    {
+      "idx": 99,
+      "version": "7",
+      "when": 1797234950536,
+      "tag": "0099_language_settings",
+      "breakpoints": true
     }
   ]
 }

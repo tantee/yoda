@@ -7,7 +7,7 @@ as a GitHub Release, and the version without the `v` is the image tag a host run
 ## 1.84.0 — 2026-12-14
 
 **Language settings: the AI works in English, people read their team's language.** One migration
-(`0096_language_settings`: a `language` column on `projects`, the `ai_translations` cache, the `ai_originals` table
+(`0099_language_settings`: a `language` column on `projects`, the `ai_translations` cache, the `ai_originals` table
 and the `ai_translation_log`). Upgrade core, the portal
 and runners. A runner older than 1.84 keeps working as before (its prompt follows the goal's language). Design:
 [language settings](docs/design/language-settings.md).
