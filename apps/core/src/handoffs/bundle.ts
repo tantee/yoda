@@ -3,11 +3,14 @@ import { and, eq } from 'drizzle-orm'
 import { AiRefused } from '../ai/gateway.js'
 import { invalidState, notFound } from '../auth/plugin.js'
 import { tasks, workItems, workSessions } from '../db/schema.js'
-import { sensitiveDefectIds } from '../defects/ai-view.js'
+import { aiTitle, sensitiveDefectIds } from '../defects/ai-view.js'
 import { workItemShortId } from '../gitlab/webhook.js'
 import { buildContextPack, PACK_MAX_CHARS, renderContextPack, type RunCode } from '../knowledge/context-pack.js'
 import { runCode } from '../runners/work.js'
 import { coreUrlOf, type HandoffCtx, type HandoffDeps } from './service.js'
+
+/** The agent's first message: the same for every task, so nothing a requester wrote reaches a command line. */
+export const HANDOFF_PROMPT = 'Read AGENTS.md, then the files in .yoda/. Then plan the work with me before you change code.'
 
 const NO_RUN = '00000000-0000-0000-0000-000000000000'
 
@@ -133,7 +136,10 @@ export async function handoffBundle(deps: HandoffDeps, hc: HandoffCtx): Promise<
     .select({ digest: workSessions.digest })
     .from(workSessions)
     .where(and(eq(workSessions.workItemId, item.id), eq(workSessions.templateTaskKey, task.templateTaskKey)))
-  const sensitive = (await sensitiveDefectIds(db, [item.id])).size > 0
+  const sensitiveIds = await sensitiveDefectIds(db, [item.id])
+  const sensitive = sensitiveIds.size > 0
+  // What an agent reads never names a sensitive item by its own words (security review M2; refused today anyway).
+  const title = aiTitle(item, sensitiveIds, 'en')
   const digest = !sensitive && ws?.digest ? renderDigest(ws.digest) : ''
   const anyPlanned = code.repos.some((r) => r.scope === 'change')
   const listed: Omit<HandoffRepo, 'folder'>[] = code.repos
@@ -164,7 +170,7 @@ export async function handoffBundle(deps: HandoffDeps, hc: HandoffCtx): Promise<
     ...(digest ? ['## Where the last session left off', '', '```text', digest, '```', ''] : ['No digest of an earlier session.', '']),
   ].join('\n')
   const files: HandoffFile[] = [
-    { path: 'AGENTS.md', content: agentsText({ title: item.title, key, branch: code.branch, folders: repos.map((r) => folders.get(r.repoId)!), teamLang: contract.language.team, workLang: contract.language.work }) },
+    { path: 'AGENTS.md', content: agentsText({ title, key, branch: code.branch, folders: repos.map((r) => folders.get(r.repoId)!), teamLang: contract.language.team, workLang: contract.language.work }) },
     { path: 'CLAUDE.md', content: '@AGENTS.md\n' },
     { path: '.yoda/CONTEXT.md', content: context },
     { path: '.yoda/ROUNDS.md', content: rounds },
@@ -181,12 +187,13 @@ export async function handoffBundle(deps: HandoffDeps, hc: HandoffCtx): Promise<
     taskId: task.id,
     workItemId: item.id,
     workItemKey: key,
-    title: item.title,
+    title,
     kind: 'code',
     branch: code.branch,
     repos,
     files,
-    prompt: `Read AGENTS.md, then the files in .yoda/. Then plan the work for Yoda task ${key} ("${item.title}") with me before you change code.`,
+    // A constant first prompt (security review L7): the title stays in the files, never on a command line.
+    prompt: HANDOFF_PROMPT,
     expected: contract,
     portalUrl: deps.config.portalUrl.replace(/\/+$/, ''),
     mcpUrl: `${coreUrlOf(deps.config)}/mcp`,

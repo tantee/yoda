@@ -291,3 +291,6 @@ export const HandoffDraftInput = z.object({ summary: z.string().trim().min(10).m
 export type HandoffDraftInput = z.infer<typeof HandoffDraftInput>
 /** At most this many knowledge drafts per handoff. */
 export const HANDOFF_KNOWLEDGE_MAX = 10
+/** At most this many progress notes and questions to the team per handoff (security review L5). */
+export const HANDOFF_PROGRESS_MAX = 50
+export const HANDOFF_QUESTIONS_MAX = 10

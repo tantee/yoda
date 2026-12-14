@@ -1,5 +1,6 @@
 import { execFile, spawn } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, normalize, relative, resolve, sep } from 'node:path'
 import { createInterface } from 'node:readline/promises'
@@ -95,7 +96,11 @@ function writePrivate(path: string, content: string): void {
   chmodSync(path, 0o600)
 }
 
+const HANDOFF_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+
 function loadState(io: HandoffIo, id: string): HandoffState {
+  // A marker or flag names a file under the state folder: an id only, never a path (security review L2).
+  if (!HANDOFF_ID.test(id)) throw new CliError(`Not a handoff id: ${id.slice(0, 80)}`)
   const p = statePath(io, id)
   if (!existsSync(p)) throw new CliError(`ไม่พบสิทธิ์ของงานนี้บนเครื่องนี้ (handoff ${id}): run \`yoda-runner take <code>\` again with a new code from the task page`)
   return JSON.parse(readFileSync(p, 'utf8')) as HandoffState
@@ -106,7 +111,13 @@ function currentHandoff(io: HandoffIo, flags: Flags): HandoffState {
   if (typeof flags.handoff === 'string') return loadState(io, flags.handoff)
   for (let dir = resolve(io.cwd); ; dir = dirname(dir)) {
     const marker = join(dir, '.yoda', 'handoff.json')
-    if (existsSync(marker)) return loadState(io, (JSON.parse(readFileSync(marker, 'utf8')) as FolderMarker).handoffId)
+    if (existsSync(marker)) {
+      const id = String((JSON.parse(readFileSync(marker, 'utf8')) as Partial<FolderMarker>).handoffId ?? '')
+      const state = loadState(io, id)
+      // Only the work folder `take` made counts: a marker a repository carries is not this handoff's (L2).
+      if (resolve(state.folder) !== dir) throw new CliError(`${marker} is not the work folder of handoff ${id} (${state.folder}).`)
+      return state
+    }
     if (dirname(dir) === dir) break
   }
   throw new CliError('Not in a Yoda work folder (no .yoda/handoff.json above this directory). cd into the folder `take` made, or pass --handoff <id>.')
@@ -207,6 +218,35 @@ const HELP = `Work a Yoda task in your own code agent (ทำในโค้ด�
 `
 
 // ---------------------------------------------------------------------------------------------------------------
+// What the server sends is checked again here (security review L3): names become paths, refs and git arguments.
+
+const SAFE_FOLDER = /^[A-Za-z0-9_-][A-Za-z0-9._-]{0,99}$/
+const SAFE_KEY = /^[A-Za-z0-9-]{1,40}$/
+const SAFE_BRANCH = /^[A-Za-z0-9_][A-Za-z0-9._/-]{0,199}$/
+
+function checkBundle(b: HandoffBundle): void {
+  const bad = (what: string, v: unknown) => new CliError(`Yoda sent an unsafe ${what} (${String(v).slice(0, 80)}); not taking this task.`)
+  if (!SAFE_KEY.test(b.workItemKey)) throw bad('work item key', b.workItemKey)
+  const ref = (v: string | null | undefined) => !v || (SAFE_BRANCH.test(v) && !v.includes('..') && !v.endsWith('/') && !v.endsWith('.lock') && !v.includes('//'))
+  if (!b.branch || !ref(b.branch)) throw bad('branch', b.branch)
+  for (const r of b.repos) {
+    if (!SAFE_FOLDER.test(r.folder) || r.folder === '.yoda') throw bad('folder', r.folder)
+    if (!ref(r.baseBranch) || !ref(r.defaultBranch)) throw bad('base branch', r.baseBranch ?? r.defaultBranch)
+    if (r.cloneUrl !== null && !/^https:\/\/[^\s]+$/.test(r.cloneUrl)) throw bad('clone address', r.cloneUrl)
+  }
+}
+
+/** A `--dir` must be a new or empty folder, or this handoff's own, and never inside a repository (L10). */
+async function checkWorkFolder(io: HandoffIo, folder: string): Promise<void> {
+  if (!existsSync(folder)) return
+  const own = existsSync(join(folder, '.yoda', 'handoff.json'))
+  if (!own && readdirSync(folder).length) throw new CliError(`${folder} is not empty: give --dir a new or empty folder.`)
+  if ((await io.run('git', ['rev-parse', '--is-inside-work-tree'], { cwd: folder })).stdout.trim() === 'true') {
+    throw new CliError(`${folder} is inside a git repository: the work folder must be outside it (its AGENTS.md and CLAUDE.md would be overwritten).`)
+  }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
 // Git
 
 async function git(io: HandoffIo, cwd: string, ...args: string[]): Promise<string> {
@@ -268,7 +308,9 @@ async function take(io: HandoffIo, args: string[], flags: Flags): Promise<number
 
   const redeemed = await call<HandoffRedeemed>(io, coreUrl, 'POST', '/handoff/redeem', { body: { code } })
   const b = await call<HandoffBundle>(io, coreUrl, 'GET', '/handoff/bundle', { token: redeemed.token })
-  const folder = resolve(String(flags.dir ?? join(io.workRoot, `${b.workItemKey}-${b.branch.replace(/^yoda\/[0-9a-f]+-/, '').slice(0, 40)}`)))
+  checkBundle(b)
+  const folder = resolve(String(flags.dir ?? join(io.workRoot, `${b.workItemKey}-${b.branch.replace(/^yoda\/[0-9a-f]+-/, '').replace(/[^A-Za-z0-9._-]/g, '-').slice(0, 40)}`)))
+  await checkWorkFolder(io, folder)
   mkdirSync(folder, { recursive: true })
 
   // Clones: --clone, then repos.json, else a fresh clone under the work root with the developer's own git access.
@@ -286,7 +328,7 @@ async function take(io: HandoffIo, args: string[], flags: Flags): Promise<number
       if (!existsSync(join(clone, '.git'))) {
         io.stdout(`Cloning ${r.path}…\n`)
         mkdirSync(dirname(clone), { recursive: true })
-        await git(io, dirname(clone), 'clone', '--quiet', r.cloneUrl, clone)
+        await git(io, dirname(clone), 'clone', '--quiet', '--', r.cloneUrl, clone)
       }
     }
     known[r.path] = clone
@@ -340,7 +382,8 @@ async function launch(io: HandoffIo, agent: Agent, folder: string, b: HandoffBun
     return 0
   }
   if (agent === 'codex') {
-    // Codex reads the token from an environment variable of its own process only.
+    // Codex reads the token from an environment variable, which every command the agent runs inherits (review L1).
+    io.stderr('Note: Codex gets this task\'s Yoda token in its environment; the commands it runs can read it. Hand back yourself, after a look at the result.\n')
     const code = await io.interactive(
       'codex',
       ['-c', `mcp_servers.yoda.url=${JSON.stringify(b.mcpUrl)}`, '-c', 'mcp_servers.yoda.bearer_token_env_var="YODA_HANDOFF_TOKEN"', b.prompt],
@@ -411,17 +454,40 @@ function tail(text: string, lines = 60): string {
   return text.split('\n').slice(-lines).join('\n').slice(-6000)
 }
 
+function checksOf(r: HandoffState['repos'][number]): [string, string][] {
+  const p = r.devProfile ?? {}
+  const picks: [string, unknown][] = [
+    ['typecheck', p.typecheck],
+    ['lint', p.lint],
+    [p.testChanged ? 'testChanged' : 'test', p.testChanged ?? p.test],
+  ]
+  return picks.filter((x): x is [string, string] => typeof x[1] === 'string' && !!x[1].trim())
+}
+
+const approvedPath = (io: HandoffIo) => join(io.stateDir, 'approved-checks.json')
+
+/**
+ * The dev profile's commands come from Yoda (a PM sets them) and run here, unsandboxed, as the developer (security
+ * review M3): show them and ask before the first run, and again whenever they change. `--yes` does not answer this.
+ */
+async function approveChecks(io: HandoffIo, changed: HandoffState['repos']): Promise<boolean> {
+  const approved = existsSync(approvedPath(io)) ? (JSON.parse(readFileSync(approvedPath(io), 'utf8')) as Record<string, string>) : {}
+  const ask = changed
+    .map((r) => ({ r, cmds: checksOf(r), hash: createHash('sha256').update(JSON.stringify(checksOf(r))).digest('hex') }))
+    .filter((x) => x.cmds.length && approved[x.r.path] !== x.hash)
+  if (!ask.length) return true
+  io.stdout('\nThese commands come from the project\'s dev profile in Yoda and run on this machine with your access:\n')
+  for (const { r, cmds } of ask) for (const [name, cmd] of cmds) io.stdout(`  ${r.path} ${name}: ${cmd}\n`)
+  if (!(await io.confirm('Run them?'))) return false
+  for (const x of ask) approved[x.r.path] = x.hash
+  writePrivate(approvedPath(io), `${JSON.stringify(approved, null, 2)}\n`)
+  return true
+}
+
 async function runChecks(io: HandoffIo, s: HandoffState, changed: HandoffState['repos']): Promise<HandBackCheck[]> {
   const out: HandBackCheck[] = []
   for (const r of changed) {
-    const p = r.devProfile ?? {}
-    const picks: [string, unknown][] = [
-      ['typecheck', p.typecheck],
-      ['lint', p.lint],
-      [p.testChanged ? 'testChanged' : 'test', p.testChanged ?? p.test],
-    ]
-    for (const [name, cmd] of picks) {
-      if (typeof cmd !== 'string' || !cmd.trim()) continue
+    for (const [name, cmd] of checksOf(r)) {
       io.stdout(`  ${r.folder}: ${name} (${cmd}) … `)
       const res = await io.run('sh', ['-c', cmd], { cwd: join(s.folder, r.folder), timeoutMs: 30 * 60_000 })
       io.stdout(res.code === 0 ? 'ok\n' : `failed (exit ${res.code})\n`)
@@ -464,6 +530,10 @@ async function handBack(io: HandoffIo, flags: Flags): Promise<number> {
 
   let checks: HandBackCheck[] = []
   if (!flags['skip-checks']) {
+    if (!(await approveChecks(io, changed))) {
+      io.stderr('Not handed back: the checks were not approved. Run them yourself and hand back with --skip-checks, or ask the PM about the dev profile.\n')
+      return 1
+    }
     io.stdout('Running the dev profile checks:\n')
     checks = await runChecks(io, s, changed)
   }

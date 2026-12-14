@@ -647,6 +647,7 @@
   },
   "events": {
     "handoff": {
+      "asked": "A code agent asked the team",
       "issued": "Code agent code issued",
       "started": "Started in a code agent",
       "progress": "Progress from a code agent",

@@ -40,6 +40,21 @@ runner package (the CLI ships in it). Nothing changes for a step nobody marks. D
   command with copy, the handoff's state, last contact and expiry, and **ยกเลิกสิทธิ์** (revoke).
 - **Not for no-AI projects or sensitive items (D10, D18).** A code step of a project with `noAi`, or of an item with a
   sensitive defect, cannot go to a code agent; the card says why.
+- **Security review (before release).**
+  - **Who may mark (D19):** a member picks up only an unassigned task of their own role, never a review, approval or
+    OWNER task. Only planners (re)assign; a reassignment drops the previous person's draft, and an OWNER task goes
+    only to an independent owner.
+  - **Dev profile commands are the developer's to approve.** `hand-back` shows the commands from Yoda and asks
+    before running them on the developer's machine, again whenever they change (remembered per repository in
+    `~/.config/yoda/approved-checks.json`; `--yes` does not answer it).
+  - **The CLI trusts less.** A handoff id is never a path, a `.yoda/handoff.json` counts only in the work folder
+    `take` made, folders, refs and clone addresses from the server are checked (https only, `--` before git
+    arguments), and `--dir` refuses a folder inside a repository or with other files.
+  - **Limits and wording.** At most 50 progress notes and 10 questions per handoff. Checks show on the task as
+    *reported by the developer's machine*, and a code host that cannot read a branch head is named on the result.
+    The agent's first prompt is constant (the title stays in the files), the token ends when the person is no longer
+    staff, and failed codes are also limited across all addresses. With Codex, the CLI says the token is in the
+    agent's environment.
 - Not in this release: the brief and pasted results for non-code steps (§14, next), automatic mode on agent hosts,
   per-project handoff settings (the limits above are fixed for now), and the team language from the language
   settings (#166): the files are written for a Thai team with the agent working in English.

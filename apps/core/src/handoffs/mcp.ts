@@ -1,5 +1,7 @@
 import {
   HANDOFF_KNOWLEDGE_MAX,
+  HANDOFF_PROGRESS_MAX,
+  HANDOFF_QUESTIONS_MAX,
   HandoffAskInput,
   HandoffDraftInput,
   HandoffKnowledgeInput,
@@ -14,7 +16,7 @@ import { z } from 'zod'
 import type { AiGateway } from '../ai/gateway.js'
 import { projectContextBlock } from '../ai/project-context.js'
 import { invalidState, notFound } from '../auth/plugin.js'
-import { discussions, taskHandoffs, tasks, workflowTemplates, workItems } from '../db/schema.js'
+import { discussions, events, taskHandoffs, tasks, workflowTemplates, workItems } from '../db/schema.js'
 import { raiseFromRunnerTask } from '../discussions/service.js'
 import { searchKnowledge } from '../knowledge/search.js'
 import { createAiEntryOnce, createEntry } from '../knowledge/service.js'
@@ -26,6 +28,16 @@ import { handoffBundle } from './bundle.js'
 import type { HandoffCtx, HandoffDeps } from './service.js'
 
 const NOTE_EXCERPT = 300
+
+/** Refuses a note or question past the handoff's limit (L5): the handoff row is locked, so two calls cannot both pass. */
+async function underCap(ctx: WorkCtx, handoffId: string, type: 'handoff.progress' | 'handoff.asked', max: number): Promise<void> {
+  await ctx.tx.select({ id: taskHandoffs.id }).from(taskHandoffs).where(eq(taskHandoffs.id, handoffId)).for('update')
+  const [row] = await ctx.tx
+    .select({ n: sql<number>`count(*)::int` })
+    .from(events)
+    .where(and(eq(events.type, type), sql`${events.payload}->>'handoffId' = ${handoffId}`))
+  if ((row?.n ?? 0) >= max) throw invalidState(type === 'handoff.progress' ? 'progress_limit' : 'question_limit')
+}
 
 /** Runs `fn` as the developer's agent on the handoff's task, locked, while the handoff is still open. */
 async function onTask<T>(deps: HandoffDeps, hc: HandoffCtx, fn: (ctx: WorkCtx, task: typeof tasks.$inferSelect) => Promise<T>): Promise<T> {
@@ -91,6 +103,7 @@ export function handoffTools(deps: HandoffDeps & { ai?: Pick<AiGateway, 'embed'>
       input: HandoffProgressInput,
       run: async (i) =>
         onTask(deps, hc, async (ctx, task) => {
+          await underCap(ctx, h.id, 'handoff.progress', HANDOFF_PROGRESS_MAX)
           const entryId = await createEntry(ctx, hc.me, {
             scope: 'work_item',
             projectId: task.projectId,
@@ -119,6 +132,7 @@ export function handoffTools(deps: HandoffDeps & { ai?: Pick<AiGateway, 'embed'>
       input: HandoffAskInput,
       run: async (i) =>
         onTask(deps, hc, async (ctx, task) => {
+          await underCap(ctx, h.id, 'handoff.asked', HANDOFF_QUESTIONS_MAX)
           const [item] = await ctx.tx.select({ priority: workItems.priority }).from(workItems).where(eq(workItems.id, task.workItemId))
           const options: DiscussionOption[] = (i.options ?? [])
             .map((o) => o.trim().slice(0, 200))
@@ -131,6 +145,7 @@ export function handoffTools(deps: HandoffDeps & { ai?: Pick<AiGateway, 'embed'>
             options,
             requestBrief: options.length === 0,
           })
+          await recordEvent(ctx, { type: 'handoff.asked', projectId: task.projectId, workItemId: task.workItemId, taskId: task.id, payload: { handoffId: h.id, discussionId } })
           return { discussionId }
         }),
     }),

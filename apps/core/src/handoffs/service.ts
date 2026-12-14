@@ -33,7 +33,8 @@ import { redactDigest } from '../runners/sessions.js'
 import { openMrFromRead, readMrTarget, runnerBranchPattern, type MrDeps } from '../runners/merge-requests.js'
 import { hostForRepo, repoRef } from '../code-hosts/connections.js'
 import { recordEvent, runWork, type WorkCtx } from '../work/context.js'
-import { definitionOf, isPmOrLead, lockItem, memberRoles, submitTask, type WorkItemRow } from '../work/engine.js'
+import { definitionOf, isPmOrLead, lockItem, memberRoles, requireOwnerApprover, submitTask, type WorkItemRow } from '../work/engine.js'
+import { dropTaskDrafts } from '../work/drafts.js'
 import { canSeeProject } from '../work/queries.js'
 import { itemRepoLinks, mrListText, putRepoScope } from '../work/repo-plan.js'
 import { codeHash, newHandoffCode, newHandoffToken, sha256 } from './tokens.js'
@@ -80,6 +81,13 @@ function blockedFor(p: Place, mode: OutsideMark['mode']): string | null {
     if (p.sensitive) return 'sensitive'
   }
   return null
+}
+
+/** May a non-planner member pick this unassigned task up for themselves (D19, security review M1)? */
+function mayPickUp(p: Place, roles: string[] | null): boolean {
+  if (!roles || p.task.assigneeId !== null) return false
+  if (isDecision(p) || p.task.role === 'OWNER') return false
+  return roles.includes(p.task.role)
 }
 
 export function markOf(item: Pick<WorkItemRow, 'outsideTasks'>, templateTaskKey: string): OutsideMark | null {
@@ -177,16 +185,21 @@ export async function markOutside(deps: HandoffDeps, me: Me, taskId: string, inp
     const p = await lockPlace(ctx.tx, taskId)
     if (!(await canSeeProject(ctx.tx, me, p.task.projectId))) throw notFound()
     const planner = await isPmOrLead(ctx.tx, me, p.item)
-    const own = p.task.assigneeId === me.id
-    if (!planner && !own) {
-      // A member may pick up an unassigned task for themselves (รับไปทำ).
-      const roles = await memberRoles(ctx.tx, p.task.projectId, me.id)
-      if (!roles || p.task.assigneeId !== null || (input.assigneeId && input.assigneeId !== me.id)) throw forbidden()
+    const roles = await memberRoles(ctx.tx, p.task.projectId, me.id)
+    if (!planner) {
+      // D19: the assignee marks their own task; a member may only pick up an unassigned task of their own role, never
+      // a review, approval or OWNER task (no self-review), and never name someone else. Only planners (re)assign.
+      if (input.assigneeId && input.assigneeId !== me.id) throw forbidden()
+      if (p.task.assigneeId !== me.id && !mayPickUp(p, roles)) throw forbidden()
     }
     const blocked = blockedFor(p, input.mode)
     if (blocked) throw invalidState(blocked)
     const assigneeId = input.assigneeId ?? p.task.assigneeId ?? (planner ? null : me.id)
-    if (assigneeId && !(await memberRoles(ctx.tx, p.task.projectId, assigneeId))) throw notMember()
+    if (assigneeId) {
+      const theirs = await memberRoles(ctx.tx, p.task.projectId, assigneeId)
+      if (!theirs) throw notMember()
+      if (p.task.role === 'OWNER') requireOwnerApprover(p.item, theirs, assigneeId)
+    }
     const mark: OutsideMark = { mode: input.mode, by: me.id, at: new Date().toISOString(), reason: input.reason?.trim() || null, source: 'person', assigneeId }
     await ctx.tx
       .update(workItems)
@@ -194,6 +207,8 @@ export async function markOutside(deps: HandoffDeps, me: Me, taskId: string, inp
       .where(eq(workItems.id, p.item.id))
     await releaseRuns(ctx, p.task.id)
     const changed = p.task.assigneeId !== assigneeId
+    // The person it was taken from loses their unsent work on it (as assignTask).
+    if (changed) await dropTaskDrafts(ctx.tx, [p.task.id], assigneeId)
     if (changed) {
       const live = await liveHandoff(ctx.tx, p.task.id)
       if (live && live.personId !== assigneeId) await endHandoff(ctx, live, 'revoked', { by: me.id, reason: 'reassigned' })
@@ -302,8 +317,8 @@ export async function outsideView(deps: HandoffDeps, me: Me, taskId: string): Pr
     mark: mark ? { ...mark, byName: await personName(db, mark.by), assigneeName: await personName(db, task.assigneeId) } : null,
     expected: await contractOf(db, p),
     blocked,
-    canMark: !blocked && (planner || task.assigneeId === me.id || (!!roles && task.assigneeId === null)),
-    canTake: !!mark && !blocked && !!roles && task.assigneeId === null,
+    canMark: !blocked && (planner || task.assigneeId === me.id || mayPickUp(p, roles)),
+    canTake: !!mark && !blocked && mayPickUp(p, roles),
     canIssue: !!mark && mark.mode === 'code_agent' && !blocked && task.assigneeId === me.id,
     handoff: shown ? handoffView(shown as HandoffRow, await personName(db, shown.personId)) : null,
   }
@@ -424,6 +439,9 @@ async function stillHolds(tx: Tx | Db, h: HandoffRow): Promise<boolean> {
   if (blockedFor(p, 'code_agent')) return false
   if (markOf(item, task.templateTaskKey)?.mode !== 'code_agent') return false
   if (task.assigneeId !== h.personId) return false
+  // Someone who is no longer staff loses the token at once, even while still a project member (security review L9).
+  const [person] = await tx.select().from(people).where(eq(people.id, h.personId))
+  if (!person || !meFromPerson(person).isStaff) return false
   return !!(await memberRoles(tx, task.projectId, h.personId))
 }
 
@@ -486,13 +504,16 @@ export async function releaseHandoff(deps: HandoffDeps, hc: HandoffCtx): Promise
 
 const cut = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}…` : s)
 
-function handBackText(input: HandBackInput, agentKind: string | null, mrs: string): string {
+export function handBackText(input: HandBackInput, agentKind: string | null, mrs: string, unverified: string[]): string {
   const lines = [input.summary.trim(), '']
   if (input.checks.length) {
-    lines.push('## Checks', '')
-    for (const c of input.checks) lines.push(`- ${c.exitCode === 0 ? '✅' : '❌'} ${c.name}: \`${cut(c.command, 200)}\` (exit ${c.exitCode ?? '?'}${c.sandboxed ? ', sandbox' : ', host'})`)
+    // What the developer's machine says it ran (security review L1): Yoda ran none of it.
+    lines.push('## Checks (รายงานจากเครื่องของผู้พัฒนา / reported by the developer\'s machine, not run by Yoda)', '')
+    for (const c of input.checks) lines.push(`- ${c.exitCode === 0 ? 'reported pass' : 'reported FAIL'} ${c.name}: \`${cut(c.command, 200)}\` (exit ${c.exitCode ?? '?'}${c.sandboxed ? ', sandbox' : ', host'})`)
+    if (input.confirmFailing) lines.push('', '_ผู้พัฒนายืนยันส่งคืนทั้งที่การตรวจไม่ผ่าน / handed back with failing checks, confirmed_')
     lines.push('')
   }
+  if (unverified.length) lines.push(`⚠ ยังไม่ได้ยืนยัน commit บน code host / head not verified on the code host: ${unverified.join(', ')}`, '')
   for (const r of input.repos) if ('noChange' in r) lines.push(`YODA-NO-CHANGE: ${r.noChange}`)
   if (mrs) lines.push('', mrs)
   lines.push('', `_ทำในโค้ดเอเจนต์ (${agentKind ?? 'other'}) แล้วส่งงานคืนด้วย yoda-runner hand-back_`)
@@ -526,6 +547,7 @@ export async function handBack(deps: HandoffDeps, hc: HandoffCtx, input: HandBac
     return { item: p.item, task: p.task, targets }
   })
   // 2. Each branch is on the host at the head the CLI pushed.
+  const unverified: string[] = []
   for (const t of plan.targets) {
     const host = await hostForRepo(deps, t.target.repo)
     if (!host) throw new HttpError(422, { error: 'gitlab_not_connected' })
@@ -533,6 +555,9 @@ export async function handBack(deps: HandoffDeps, hc: HandoffCtx, input: HandBac
       const head = await host.branchHead(repoRef(t.target.repo), t.branch).catch(() => null)
       if (!head) throw new HttpError(409, { error: 'invalid_state', reason: 'branch_not_pushed', repos: [t.target.repo.pathWithNamespace] })
       if (head.toLowerCase() !== t.headSha.toLowerCase()) throw new HttpError(409, { error: 'invalid_state', reason: 'head_mismatch', repos: [t.target.repo.pathWithNamespace] })
+    } else {
+      // A host that cannot read a branch head (security review L4): said on the task, never silently.
+      unverified.push(t.target.repo.pathWithNamespace)
     }
   }
   // 3. Repositories that need no change.
@@ -559,7 +584,7 @@ export async function handBack(deps: HandoffDeps, hc: HandoffCtx, input: HandBac
     const item = await lockItem(ctx.tx, task.workItemId)
     const [locked] = await ctx.tx.select().from(taskHandoffs).where(eq(taskHandoffs.id, h.id)).for('update')
     if (locked?.state !== 'open') throw invalidState('not_live')
-    const text = handBackText(input, h.agentKind, await mrListText(ctx.tx, item.id))
+    const text = handBackText(input, h.agentKind, await mrListText(ctx.tx, item.id), unverified)
     let outcome: HandBackResult['outcome'] = 'submitted'
     if (ACTIVE.has(task.state) && task.assigneeId === me.id && !task.supersededAt) {
       try {

@@ -2,14 +2,15 @@ import type { Me } from '@yoda/shared'
 import { and, eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { AppDeps } from '../src/app.js'
-import { agentRuns, events, knowledgeEntries, mergeRequests, people, projectMembers, projectRepos, projects, runners, taskHandoffs, tasks, workItemRepos, workItems, workSessions } from '../src/db/schema.js'
+import { agentRuns, events, taskDrafts, knowledgeEntries, mergeRequests, people, projectMembers, projectRepos, projects, runners, taskHandoffs, tasks, workItemRepos, workItems, workSessions } from '../src/db/schema.js'
 import { GitLabClient } from '../src/gitlab/client.js'
-import { handoffBundle } from '../src/handoffs/bundle.js'
+import { HANDOFF_PROMPT, handoffBundle } from '../src/handoffs/bundle.js'
 import { handoffTools } from '../src/handoffs/mcp.js'
 import {
   authenticateHandoff,
   clearOutside,
   handBack,
+  handBackText,
   issueHandoff,
   markOutside,
   outsideView,
@@ -26,6 +27,7 @@ import { runWork } from '../src/work/context.js'
 import { assignTask } from '../src/work/engine.js'
 import { latestTemplate } from '../src/workflow/seed.js'
 import { FakeGitLab, startFakeGitLab } from './fake-gitlab.js'
+import { handoffLimits } from '../src/routes/handoffs.js'
 import { resetDb, testDb, testDeps } from './helpers.js'
 
 const GL_PROJECT = 42
@@ -327,3 +329,94 @@ describe('hand back', () => {
     expect(fake.mergeRequests.get(GL_PROJECT) ?? []).toEqual([])
   })
 })
+
+describe('security review (1.85.0)', () => {
+  async function addTask(o: { type: 'ai' | 'human' | 'review' | 'approval'; role: string; key: string }): Promise<string> {
+    const db = await testDb()
+    const [t] = await db
+      .insert(tasks)
+      .values({ workItemId: itemId, projectId, stepKey: 'dev', attempt: 1, type: o.type, role: o.role, executor: o.type === 'ai' ? 'ai' : 'human', state: 'open', templateTaskKey: o.key })
+      .returning()
+    return t!.id
+  }
+
+  it('M1: a member picks up only an unassigned task of their own role, never a review or approval; only planners reassign', async () => {
+    const db = await testDb()
+    const qc = await person('qc')
+    await db.insert(projectMembers).values({ projectId, personId: qc.id, roles: ['QC'] })
+    // Not their role.
+    await rejects(markOutside(deps, qc, implementId, { mode: 'code_agent' }), 403, 'forbidden')
+    expect(await outsideView(deps, qc, implementId)).toMatchObject({ canMark: false, canTake: false })
+    // A review of the item: no self-pickup, even with the role (no self-review).
+    const review = await addTask({ type: 'review', role: 'DEV', key: 'review-code' })
+    await rejects(markOutside(deps, dev, review, { mode: 'outside' }), 403, 'forbidden')
+    expect(await outsideView(deps, dev, review)).toMatchObject({ canMark: false })
+    // The planner may give it to someone.
+    expect((await markOutside(deps, pm, review, { mode: 'outside', assigneeId: other.id })).mark).toMatchObject({ assigneeId: other.id })
+
+    // The assignee cannot hand the task to someone else.
+    await markOutside(deps, dev, implementId, { mode: 'code_agent' })
+    await rejects(markOutside(deps, dev, implementId, { mode: 'code_agent', assigneeId: other.id }), 403, 'forbidden')
+    expect((await taskRow()).assigneeId).toBe(dev.id)
+    // A planner reassigning drops the previous person's unsent draft.
+    await db.insert(taskDrafts).values({ taskId: implementId, personId: dev.id, text: 'half done' })
+    await markOutside(deps, pm, implementId, { mode: 'code_agent', assigneeId: other.id })
+    expect((await taskRow()).assigneeId).toBe(other.id)
+    expect(await db.select().from(taskDrafts).where(eq(taskDrafts.taskId, implementId))).toEqual([])
+  })
+
+  it('M1: an OWNER task goes only to an independent owner', async () => {
+    const db = await testDb()
+    const owner = await person('owner')
+    await db.insert(projectMembers).values({ projectId, personId: owner.id, roles: ['OWNER'] })
+    const approve = await addTask({ type: 'approval', role: 'OWNER', key: 'approve-release' })
+    await rejects(markOutside(deps, owner, approve, { mode: 'outside' }), 403, 'forbidden')
+    await rejects(markOutside(deps, pm, approve, { mode: 'outside', assigneeId: dev.id }), 403, 'forbidden', 'owner_role_required')
+    // The PM drives the item (its owner): not independent.
+    await db.update(projectMembers).set({ roles: ['PM', 'OWNER'] }).where(and(eq(projectMembers.projectId, projectId), eq(projectMembers.personId, pm.id)))
+    await rejects(markOutside(deps, pm, approve, { mode: 'outside', assigneeId: pm.id }), 403, 'forbidden', 'owner_not_independent')
+    expect((await markOutside(deps, pm, approve, { mode: 'outside', assigneeId: owner.id })).mark).toMatchObject({ assigneeId: owner.id })
+  })
+
+  it('L5: at most 50 progress notes and 10 questions per handoff', async () => {
+    const { hc } = await started()
+    const tools = handoffTools(deps, hc)
+    for (let i = 0; i < 50; i++) await tools.post_progress.run({ note: `step ${i}` })
+    await rejects(tools.post_progress.run({ note: 'one too many' }), 409, 'invalid_state', 'progress_limit')
+    for (let i = 0; i < 10; i++) await tools.ask_human.run({ question: `Q${i}?`, details: 'details' })
+    await rejects(tools.ask_human.run({ question: 'Q11?', details: 'details' }), 409, 'invalid_state', 'question_limit')
+    expect((await eventTypes()).filter((t) => t === 'handoff.asked')).toHaveLength(10)
+  })
+
+  it('L9: the token ends when the person is no longer staff; failed codes are also limited across addresses', async () => {
+    const { token, handoffId } = await started()
+    const db = await testDb()
+    await db.update(people).set({ lastSeenStaff: false }).where(eq(people.id, dev.id))
+    expect(await authenticateHandoff(deps, `Bearer ${token}`)).toBeNull()
+    expect(await handoffRow(handoffId)).toMatchObject({ state: 'revoked' })
+
+    const limits = handoffLimits()
+    for (let i = 0; i < 200; i++) limits.allFailures.take('all')
+    expect(limits.allFailures.check('all').ok).toBe(false)
+  })
+
+  it('L1, L4, L7: checks read as reported by the machine, an unverified head is said, and the first prompt is constant', async () => {
+    const text = handBackText(
+      { repos: [{ repoId, branch, headSha: SHA }], summary: 'Fixed the parser.', checks: [{ repoId, name: 'test', command: 'pnpm test', exitCode: 0, output: '', sandboxed: false }], confirmFailing: true },
+      'claude-code',
+      '',
+      ['lab/report'],
+    )
+    expect(text).toContain("reported by the developer's machine, not run by Yoda")
+    expect(text).toContain('reported pass test')
+    expect(text).not.toContain('✅')
+    expect(text).toContain('handed back with failing checks, confirmed')
+    expect(text).toContain('head not verified on the code host: lab/report')
+
+    const { hc } = await started()
+    const b = await handoffBundle(deps, hc)
+    expect(b.prompt).toBe(HANDOFF_PROMPT)
+    expect(b.prompt).not.toContain('Fix lab report')
+  })
+})
+

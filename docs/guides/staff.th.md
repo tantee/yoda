@@ -748,7 +748,8 @@ runner ที่แก้โค้ดตรวจงานของตัวเ�
   `--clone group/repo=<path>`
 - **ระหว่างทำงาน** เอเจนต์อ่านงาน (`get_handoff`) ค้นความรู้ของโครงการ บันทึกความคืบหน้าลงงาน ถามทีม และร่างสรุปส่งคืนได้
   `yoda-runner sync` ดึงคำตอบและความเห็นรีวิวใหม่ `yoda-runner status` แสดงสถานะแต่ละ repository การ push ใช้สิทธิ์ git ของคุณ ไม่ใช่ของ Yoda
-- **ส่งคืน** commit งาน เขียนสรุปใน `.yoda/HANDBACK.md` (หรือให้เอเจนต์ร่าง) แล้วรัน `yoda-runner hand-back` คำสั่งจะรันการตรวจตาม
+- **ส่งคืน** commit งาน เขียนสรุปใน `.yoda/HANDBACK.md` (หรือให้เอเจนต์ร่าง) แล้วรัน `yoda-runner hand-back` ครั้งแรก (และทุกครั้งที่คำสั่งเปลี่ยน)
+  จะแสดงคำสั่งตรวจจาก dev profile และถามก่อนรันบนเครื่องคุณ คำสั่งจะรันการตรวจตาม
   dev profile ของแต่ละ repository (typecheck, lint, test) push branch แล้ว Yoda เปิด merge request และส่งงานเข้ารีวิวในนามคุณ
   ถ้าการตรวจไม่ผ่านต้องยืนยันก่อน และผลจะแสดงที่งาน repository ในแผนที่ไม่ต้องแก้ ต้องระบุ `--no-change <folder>="<เหตุผล>"`
   `yoda-runner release` คืนงานโดยไม่มีผล

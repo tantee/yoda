@@ -855,7 +855,8 @@ runner, and handed back to Yoda with the same result: a branch, a merge request 
   the task, ask the team a question and draft the hand-back summary. `yoda-runner sync` fetches new answers and
   review comments; `yoda-runner status` shows each repository's state. Your git access pushes, never Yoda's.
 - **Hand back.** Commit, write the summary in `.yoda/HANDBACK.md` (or let the agent draft it), then
-  `yoda-runner hand-back`. It runs each repository's dev profile checks (typecheck, lint, tests), pushes the branch,
+  `yoda-runner hand-back`. The first time (and whenever they change) it shows the dev profile's commands and asks
+  before running them on your machine. It runs each repository's dev profile checks (typecheck, lint, tests), pushes the branch,
   and Yoda opens the merge requests and submits the task for review as from you. Failing checks need your
   confirmation and show on the task. A repository in the plan with nothing to change needs
   `--no-change <folder>="<reason>"`. `yoda-runner release` gives the task back without a result.
