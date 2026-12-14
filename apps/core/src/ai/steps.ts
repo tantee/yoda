@@ -512,7 +512,7 @@ export function stepRules(p: Pick<StepProfile<unknown>, 'kind' | 'output' | 'que
   return [
     '',
     `How you work (an agentic step: you prepare this ${what} step by step, like a careful colleague, and quality comes first):`,
-    `- First call update_plan with 3-${PLAN_MAX_ITEMS} short items in the language of the work; the last item is the self-check against the done criteria. Mark items in_progress and done as you go, and change the plan when what you find changes the approach.`,
+    `- First call update_plan with 3-${PLAN_MAX_ITEMS} short items for the people who follow the step, in the language they read (the team language when the rules above name one, else the language of the work); the last item is the self-check against the done criteria. Mark items in_progress and done as you go, and change the plan when what you find changes the approach.`,
     '- Gather before you write: use your tools for what the context does not already hold' +
       [has('past_decisions') ? ' (earlier decisions' : ' (knowledge', has('related_items') ? ', related work items and topics' : '', has('read_file') ? ', the code' : '', has('web_search') ? ', outside facts' : '', ')'].join('') +
       '. Do not look up what the context already answers. Read each result before relying on it; when a search finds nothing, try other words once, then move on.',

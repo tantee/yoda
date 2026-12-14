@@ -25,6 +25,7 @@ import {
 /** Binary columns (sealed secrets, small images). */
 const bytea = customType<{ data: Buffer; driverData: Buffer }>({ dataType: () => 'bytea' })
 import {
+  type ProjectLanguage,
   AccountType,
   AttendeeRole,
   MeetingResponse,
@@ -278,6 +279,8 @@ export const projects = pgTable(
     /** Agentic steps for the project (1.63.0, its PM): `{}` = the department's; only off or lower (ProjectStepAgent). */
     stepAgent: jsonb('step_agent').$type<Partial<ProjectStepAgent>>().notNull().default(sql`'{}'::jsonb`),
     /** The phase coordinator (phase A): on per project, off by default (D4), and its caps per item (null = the department's). */
+    /** 1.84.0 language settings: the project's working, team and commit language; each null or missing = the department's. */
+    language: jsonb('language').$type<ProjectLanguage>().notNull().default(sql`'{}'::jsonb`),
     coordinator: jsonb('coordinator').$type<ProjectCoordinator>().notNull().default(sql`'{"enabled":false,"capUsd":null,"capRunnerMinutes":null}'::jsonb`),
     createdBy: uuid('created_by').references(() => people.id),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -1406,6 +1409,17 @@ export const aiCalls = pgTable(
     index('ai_calls_work_item_idx').on(t.workItemId),
   ],
 )
+
+/**
+ * 1.84.0: translations of text a runner or an AI step wrote in the working language into the team language, cached by
+ * the hash of the source text and the target language, so a text read again (a retry, a re-render) costs nothing.
+ */
+export const aiTranslations = pgTable('ai_translations', {
+  hash: text('hash').primaryKey(),
+  lang: text('lang').notNull(),
+  text: text('text').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+})
 
 /**
  * A failed or refused AI gateway call (1.40), for the admin's error log: the feature that called, the stable error

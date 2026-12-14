@@ -3,11 +3,17 @@ import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { HttpError, notFound, requireStaff } from '../auth/plugin.js'
 import { authenticateRunner } from '../runners/records.js'
+import { and, eq } from 'drizzle-orm'
+import { toTeamLanguage } from '../ai/language.js'
+import { runSessionEvents } from '../db/schema.js'
 import { getRunSession, listAgentTaskRuns, listTaskRuns, storeSessionSteps, visibleRun } from '../runners/session.js'
 
 const IdParams = z.object({ id: z.string().uuid() })
 const AfterQuery = z.object({ after: z.coerce.number().int().min(0).default(0) })
 const PING_MS = 25_000
+const TranslateBody = z.object({ seq: z.number().int().min(1) })
+/** Session steps a person may read in the team language: the agent's words, errors and its result. */
+const TRANSLATABLE = new Set(['text', 'result', 'error'])
 /** A batch of at most 100 steps of at most 4000 characters (UTF-8, plus JSON escapes). */
 const BODY_LIMIT = 2 * 1024 * 1024
 
@@ -47,6 +53,24 @@ export function runSessionRoutes(app: FastifyInstance): void {
     const { id } = IdParams.parse(request.params)
     const { after } = AfterQuery.parse(request.query)
     return getRunSession(app.deps.db, request.me, id, after)
+  })
+
+  /**
+   * 1.84.0: one step of the session (the agent's words or its result, in the working language) in the team language,
+   * on demand: a cached fast-model call billed to the project. `translated: false` when it needed none.
+   */
+  app.post('/runs/:id/session/translate', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    const { seq } = TranslateBody.parse(request.body)
+    const { place } = await visibleRun(app.deps.db, request.me, id)
+    const [step] = await app.deps.db
+      .select({ kind: runSessionEvents.kind, text: runSessionEvents.text })
+      .from(runSessionEvents)
+      .where(and(eq(runSessionEvents.runId, id), eq(runSessionEvents.seq, seq)))
+    if (!step || !TRANSLATABLE.has(step.kind) || !step.text.trim()) throw notFound()
+    const text = await toTeamLanguage(app.deps, { projectId: place.projectId, text: step.text, feature: 'session', keepOriginal: false })
+    return { text, translated: text !== step.text }
   })
 
   /** Server-sent events: `event: session` with `{ runId, events }` for each batch the runner sends. */

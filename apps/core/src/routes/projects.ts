@@ -32,6 +32,7 @@ const toProject = (row: ProjectRow): Project =>
     aiBudgetUsd: row.aiBudgetUsd === null ? null : Number(row.aiBudgetUsd),
     aiIntake: row.aiIntake,
     webEnabled: row.webEnabled,
+    language: row.language ?? {},
     webBlockedDomains: row.webBlockedDomains,
     webAllowedDomains: row.webAllowedDomains,
     knowledgeReviewDays: row.knowledgeReviewDays,
@@ -297,6 +298,11 @@ export function projectRoutes(app: FastifyInstance): void {
       if (patch.noAi !== undefined) set.noAi = patch.noAi
       // Web lookup (D6): the PM or an admin.
       if (patch.webEnabled !== undefined) set.webEnabled = patch.webEnabled
+      // 1.84.0 language settings: the PM or an admin; each field null = the department's (a field left out is kept).
+      if (patch.language !== undefined) {
+        const [cur] = await tx.select({ language: projects.language }).from(projects).where(eq(projects.id, id))
+        set.language = Object.fromEntries(Object.entries({ ...(cur?.language ?? {}), ...patch.language }).filter(([, v]) => v !== null && v !== undefined))
+      }
       // Aliases (chat project resolution): the PM or an admin. An alias that is (or closely matches) another
       // project's name or alias would send people's requests to the wrong project: refused (409 alias_taken,
       // naming only the alias given, not the other project).

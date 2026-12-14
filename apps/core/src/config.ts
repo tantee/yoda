@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs'
-import { AI_MODEL_SPEC_RE, AiPresetId, SETTINGS, type AiProviderEntry, type ChatAudience, type TelegramDeliveryMode } from '@yoda/shared'
+import { AI_MODEL_SPEC_RE, AiPresetId, SETTINGS, type AiProviderEntry, type ChatAudience, type TelegramDeliveryMode, type WorkLanguage } from '@yoda/shared'
 import { z } from 'zod'
 
 export type Config = {
@@ -35,6 +35,10 @@ export type Config = {
   webSearchPriceUsd?: number
   webBlockedDomains?: string[]
   webAllowedDomains?: string[]
+  /** 1.84.0 language settings (System settings → AI → Language, no env variables); unset reads as the registry default. */
+  aiWorkingLanguage?: WorkLanguage
+  aiTeamLanguage?: WorkLanguage
+  aiCommitLanguage?: WorkLanguage
   aiModelDraft: string
   aiModelFast: string
   aiEmbeddingModel?: string
@@ -294,6 +298,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     telegramDeliveryMode: e.TELEGRAM_DELIVERY_MODE,
     ...CHAT_DEFAULTS,
     ...WEB_DEFAULTS,
+    ...LANGUAGE_DEFAULTS,
     devSkipSetup: e.YODA_DEV_SKIP_SETUP === 'true',
     trustedProxyHops: e.YODA_TRUSTED_PROXY_HOPS,
     extensionDirs: e.YODA_EXTENSION_DIRS.split(',').map((s) => s.trim()).filter(Boolean),
@@ -310,6 +315,13 @@ export const WEB_DEFAULTS = {
   webSearchBackend: SETTINGS['web.searchBackend'].default!,
   webBlockedDomains: SETTINGS['web.blockedDomains'].default!,
   webAllowedDomains: SETTINGS['web.allowedDomains'].default!,
+}
+
+/** The language settings' registry defaults (1.84.0): no env variable either. */
+export const LANGUAGE_DEFAULTS = {
+  aiWorkingLanguage: SETTINGS['ai.workingLanguage'].default!,
+  aiTeamLanguage: SETTINGS['ai.teamLanguage'].default!,
+  aiCommitLanguage: SETTINGS['ai.commitLanguage'].default!,
 }
 
 /** The chat settings' registry defaults: they have no env variable, so an env-only Config starts from these. */

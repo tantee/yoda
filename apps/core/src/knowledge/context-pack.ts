@@ -1,4 +1,4 @@
-import { ContextPack, LATE_APPROVAL_HOURS, type DevProfile, type Me, type PackEntry } from '@yoda/shared'
+import { ContextPack, forModel, LATE_APPROVAL_HOURS, type DevProfile, type Me, type PackEntry } from '@yoda/shared'
 import { phaseInputs } from '../work/phases.js'
 import { and, desc, eq, getTableColumns, gt, inArray, isNotNull, isNull, or, sql, type SQL } from 'drizzle-orm'
 import { AiRefused, type AiGateway } from '../ai/gateway.js'
@@ -174,7 +174,8 @@ const oneLine = (s: string) => s.replace(/\s*[\r\n]+\s*/g, ' ').trim()
  * Stored text inside a `~~~text` fence, so it can never pose as a heading of the pack. Every `~` followed by
  * another gets a backslash, so no run of tildes in the text can close the fence.
  */
-export const fence = (text: string) => `~~~text\n${text.replace(/~(?=~)/g, '~\\')}\n~~~`
+/** A fenced block of stored text; a translated text gives the model its working-language original (1.84.0). */
+export const fence = (text: string) => `~~~text\n${forModel(text).replace(/~(?=~)/g, '~\\')}\n~~~`
 
 const blockOf = (e: PackEntry) => `### ${draft(e)}${oneLine(e.title)}\n\n${fence(e.text.trimEnd())}`
 /** Characters one entry adds to the rendered document (block plus its line break). */

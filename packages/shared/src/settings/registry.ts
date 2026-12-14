@@ -4,6 +4,7 @@ import { AiPresetId } from './ai-presets.js'
 import { AiProviderList } from './ai-providers.js'
 import { WebDomainList, WebSearchBackend } from '../web.js'
 import { adminConsoleBase } from '../people.js'
+import { WorkLanguage } from '../language.js'
 
 /**
  * The settings registry (installer proposal §5.1, inventory §9): one declaration per setting, shared by core and
@@ -15,6 +16,7 @@ export const SettingCategory = z.enum([
   'general',
   'signin',
   'ai',
+  'language',
   'web',
   'gitlab',
   'email',
@@ -202,6 +204,11 @@ const DEFS = [
   def('ai.modelFast', modelId, { category: 'ai', envName: 'AI_MODEL_FAST', test: 'ai' }, { apply: 'reconnect', default: 'anthropic:claude-haiku-5-5' }),
   def('ai.embeddingModel', modelId, { category: 'ai', envName: 'AI_EMBEDDING_MODEL', test: 'ai' }, { apply: 'reconnect' }),
   def('ai.workers', int(1, 32), { category: 'ai', envName: 'AI_WORKERS' }, { apply: 'restart', default: 2 }),
+  // 1.84.0 (docs/design/language-settings.md): the AI works in one language and writes what people read in another;
+  // a project may override each (`projects.language`).
+  def('ai.workingLanguage', WorkLanguage, { category: 'language' }, { default: 'en' }),
+  def('ai.teamLanguage', WorkLanguage, { category: 'language' }, { default: 'th' }),
+  def('ai.commitLanguage', WorkLanguage, { category: 'language' }, { default: 'en' }),
   def('work.dailyTaskCap', int(1, 1000), { category: 'general', envName: 'DAILY_TASK_CAP' }, { default: 8 }),
 
   // Web lookup for staff-facing AI (agent tasks D6, 1.20.0): on by default for the whole department; searches go

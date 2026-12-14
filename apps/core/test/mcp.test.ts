@@ -7,13 +7,17 @@ import { request } from 'node:http'
 import { Writable } from 'node:stream'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { buildApp, LOGGER_OPTIONS, type AppDeps } from '../src/app.js'
-import { knowledgeEntries, people, projectMembers, projectRepos, projects, runners, tasks, workItems } from '../src/db/schema.js'
+import { discussions, knowledgeEntries, people, projectMembers, projectRepos, projects, runners, tasks, workItems } from '../src/db/schema.js'
 import { InlineJobQueue } from '../src/jobs/queue.js'
 import { createMcpServer } from '../src/mcp/server.js'
 import { meFromPerson } from '../src/runners/records.js'
 import { newRunnerToken } from '../src/runners/tokens.js'
 import { latestTemplate } from '../src/workflow/seed.js'
-import { resetDb, testDb, testDeps } from './helpers.js'
+import { mockModels, resetDb, testDb, testDeps } from './helpers.js'
+import { textStream } from './ai-mocks.js'
+import { MockLanguageModelV4 } from 'ai/test'
+import { needsTranslation, splitOriginal } from '@yoda/shared'
+import { AiGateway } from '../src/ai/gateway.js'
 import { login, makeApp } from './support.js'
 
 const TOOLS = [
@@ -184,7 +188,7 @@ describe('MCP server', () => {
     // The web tools are for agent tasks only (D6).
     expect(await call(client, 'web_search', { runId, query: 'vitest fake timers' })).toEqual({ isError: true, body: { code: 'invalid_state', reason: 'web_off' } })
     const pack = await ok(client, 'get_context_pack', { runId })
-    expect(Object.keys(pack).sort()).toEqual(['baseline', 'capability', 'code', 'files', 'filesLeftOut', 'text'])
+    expect(Object.keys(pack).sort()).toEqual(['baseline', 'capability', 'code', 'files', 'filesLeftOut', 'language', 'text'])
     expect(pack.baseline).toBeNull() // 1.83.0: no agent baseline published
     expect(pack.files).toEqual([])
     expect(pack.capability).toBe('code-change')
@@ -200,6 +204,48 @@ describe('MCP server', () => {
     expect(row!.state).toBe('accepted')
     // The run is over: further calls on it are refused, as tool errors.
     expect(await call(client, 'heartbeat', { runId })).toEqual({ isError: true, body: { code: 'invalid_state', reason: 'run_not_active' } })
+  })
+
+  it('1.84.0: sends the run\'s languages, and no untranslated English reaches the Thai team', async () => {
+    // The fast model "translates" into Thai; anything it is not asked to translate stays as written.
+    const thai = 'ข้อความภาษาไทยจากการแปล'
+    const fast = new MockLanguageModelV4({ modelId: 'claude-haiku-5-5', doStream: async () => ({ stream: textStream(thai) }) })
+    const deps = app.deps as AppDeps
+    deps.ai = new AiGateway({ db: deps.db, bus: deps.bus, models: mockModels({ fast }), config: deps.config })
+    const client = await connect((await addRunner('r1')).token)
+    const runId = (await ok(client, 'claim_task', { taskId })).runId as string
+    const pack = await ok(client, 'get_context_pack', { runId })
+    expect(pack.language).toEqual({ working: 'en', team: 'th', commit: 'en' })
+    await ok(client, 'post_progress', { runId, note: 'Added the occupied bed check and two tests.' })
+    await ok(client, 'post_progress', { runId, note: 'เพิ่มการตรวจเตียงแล้ว' })
+    const db = await testDb()
+    const notes = await db.select({ body: knowledgeEntries.body }).from(knowledgeEntries).where(eq(knowledgeEntries.type, 'progress'))
+    expect(notes.map((n) => n.body).sort()).toEqual([thai, 'เพิ่มการตรวจเตียงแล้ว'].sort())
+    await ok(client, 'submit_result', { runId, text: 'Transfers into an occupied bed are now refused before the update.', usage: { model: 'fake-model' } })
+    const [row] = await db.select().from(tasks).where(eq(tasks.id, taskId))
+    const result = (row!.result as { text: string }).text
+    expect(splitOriginal(result)).toEqual({ text: thai, original: { lang: 'en', text: 'Transfers into an occupied bed are now refused before the update.' } })
+    for (const text of [...notes.map((n) => n.body), splitOriginal(result).text]) expect(needsTranslation(text, 'th'), text).toBe(false)
+  })
+
+  it('1.84.0: a runner question reaches people in the team language', async () => {
+    const thai = 'เตียงที่รอทำความสะอาดนับว่าว่างไหม'
+    const fast = new MockLanguageModelV4({ modelId: 'claude-haiku-5-5', doStream: async () => ({ stream: textStream(thai) }) })
+    const deps = app.deps as AppDeps
+    deps.ai = new AiGateway({ db: deps.db, bus: deps.bus, models: mockModels({ fast }), config: deps.config })
+    const client = await connect((await addRunner('r1')).token)
+    const runId = (await ok(client, 'claim_task', { taskId })).runId as string
+    const { discussionId } = (await ok(client, 'ask_human', {
+      runId,
+      question: 'Should a bed waiting for cleaning count as free?',
+      details: 'The requirement does not say what happens to a bed that housekeeping has not released yet.',
+      options: ['Count it as free', 'Wait for housekeeping'],
+    })) as { discussionId: string }
+    const db = await testDb()
+    const [d] = await db.select().from(discussions).where(eq(discussions.id, discussionId))
+    expect(d!.question).toBe(thai)
+    expect(splitOriginal(d!.details).text).toBe(thai)
+    for (const text of [d!.question, splitOriginal(d!.details).text]) expect(needsTranslation(text, 'th')).toBe(false)
   })
 
   describe('project_context', () => {

@@ -15,7 +15,7 @@ export const SETTINGS_PAGES: SettingsPage[] = [
   { id: 'general', icon: 'mdi-domain', categories: ['general'] },
   { id: 'network', icon: 'mdi-shield-lock-outline', categories: ['network'] },
   { id: 'signin', icon: 'mdi-login', categories: ['signin'] },
-  { id: 'ai', icon: 'mdi-robot-outline', categories: ['ai', 'web'] },
+  { id: 'ai', icon: 'mdi-robot-outline', categories: ['ai', 'language', 'web'] },
   { id: 'gitlab', icon: 'mdi-source-branch', categories: ['gitlab'] },
   { id: 'channels', icon: 'mdi-bell-cog-outline', categories: ['email', 'line', 'telegram'] },
   { id: 'runners', icon: 'mdi-server-network-outline', categories: ['runners'] },

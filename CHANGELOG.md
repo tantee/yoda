@@ -4,6 +4,35 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.84.0 — 2026-12-14
+
+**Language settings: the AI works in English, people read their team's language.** One migration
+(`0096_language_settings`: a `language` column on `projects` and the `ai_translations` cache). Upgrade core, the portal
+and runners. A runner older than 1.84 keeps working as before (its prompt follows the goal's language). Design:
+[language settings](docs/design/language-settings.md).
+
+- **Three settings** in System settings → AI → **ภาษา**: the AI's working language (default English), the team
+  language for what people read (default Thai) and the commit-message language (default English). A project overrides
+  each on its Members and settings tab (PM or admin); "ตามหน่วยงาน" follows the department.
+- **The AI works in the working language.** The drafter, the weekly summary, agent-result mapping, light agent tasks,
+  decision briefs, knowledge capture, the closing summary, topic actions and decision records carry one working-language
+  rule and one team-language rule, instead of "write in the language of the work item". The agent reads Thai
+  requirements as written and quotes them. Runners get the run's languages with the context pack and tell the agent to
+  work in English, write what people read in the team language, and commit in the commit language.
+- **What people read is in the team language.** It is asked for directly in the same call where possible. Runner text
+  that still arrives in another language (progress notes, `ask_human` questions, details and options, file titles,
+  knowledge, an agent task's report and summary, a code run's final summary) is translated at the MCP boundary. This
+  is one cached fast-model call billed to the project, only when the prose is not already in the team language. Code,
+  identifiers, commands, paths and log lines are never translated. A merge request description is translated too, with
+  the agent's original in a closed section.
+- **The original stays one click away.** A translated text keeps its original in a `yoda-original` note. The portal
+  shows it under the text behind "แปลโดย AI · ดูต้นฉบับ", and the next AI step reads the original, so hand-offs between
+  AI steps stay in English. In the agent session view, any step of the agent can be translated on demand.
+- **Knowledge is stored in the team language** (people confirm the text the AI reads). Entries made from a translated
+  runner text also carry the English original.
+- **Budget.** Translations count against the project's AI budget (`ai_calls` feature `translate:<where>`). On a sample
+  round, English working text was 34% fewer tokens than the same text in Thai (design §5).
+
 ## 1.83.0 — 2026-12-14
 
 **A central agent setup (baseline) for every runner, with shared memory.** One migration (`0098_agent_baseline`: the

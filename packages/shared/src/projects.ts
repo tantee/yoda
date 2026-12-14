@@ -3,6 +3,7 @@ import { PROJECT_STEP_AGENT_EMPTY, ProjectStepAgent } from './step-agent.js'
 import { z } from 'zod'
 import { InfraAiDetail } from './infra.js'
 import { WebDomainList } from './web.js'
+import { ProjectLanguage } from './language.js'
 
 /**
  * Project roles. `OPS` runs infrastructure (infra changes, incidents); `OWNER` is the owner of a system or its data,
@@ -60,6 +61,8 @@ export const Project = z.object({
   aiIntake: z.boolean().nullable().default(null),
   /** May the project's AI (secretary, agent tasks) search the web and read pages (D6)? On by default. */
   webEnabled: z.boolean().default(true),
+  /** 1.84.0: the project's working, team and commit language; each null or missing = the department's. */
+  language: ProjectLanguage.default({}),
   /** Domains never fetched for this project, on top of the department's list. */
   webBlockedDomains: z.array(z.string()).default([]),
   /** When set, only these domains are fetched for this project (and search results outside them dropped). */
@@ -164,6 +167,7 @@ export const ProjectPatch = z
     aiBudgetUsd: AiBudgetUsd.nullable(),
     aiIntake: z.boolean().nullable(),
     webEnabled: z.boolean(),
+    language: ProjectLanguage,
     webBlockedDomains: WebDomainList,
     webAllowedDomains: WebDomainList,
     knowledgeReviewDays: z.number().int().min(7).max(730),

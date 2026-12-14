@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, useI18n } from '#imports'
+import { ref, useApi, useI18n } from '#imports'
 import { toolIcon, toolName, type SessionRow } from '~/utils/runSession'
 
 /**
@@ -7,8 +7,33 @@ import { toolIcon, toolName, type SessionRow } from '~/utils/runSession'
  * summary; open: the result excerpt), errors, progress notes and the final result. `live` marks the last open
  * tool call as running.
  */
-defineProps<{ rows: SessionRow[]; live?: boolean }>()
+const props = defineProps<{ rows: SessionRow[]; live?: boolean; runId?: string }>()
 const { t } = useI18n()
+const api = useApi()
+/**
+ * 1.84.0: the agent works in the working language; a person may read any of its steps in the team language
+ * (translated on demand and cached, the original still shown).
+ */
+const translated = ref<Record<string, string | null>>({})
+const translating = ref<Record<string, boolean>>({})
+const translatable = (r: SessionRow) => !!props.runId && (r.type === 'text' || r.type === 'result' || r.type === 'error') && r.key.startsWith('s')
+async function translate(r: SessionRow) {
+  if (!props.runId || translating.value[r.key]) return
+  if (r.key in translated.value) {
+    const { [r.key]: _gone, ...rest } = translated.value
+    translated.value = rest
+    return
+  }
+  translating.value = { ...translating.value, [r.key]: true }
+  try {
+    const out = await api<{ text: string; translated: boolean }>(`/runs/${props.runId}/session/translate`, { method: 'POST', body: { seq: Number(r.key.slice(1)) } })
+    translated.value = { ...translated.value, [r.key]: out.translated ? out.text : null }
+  } catch {
+    translated.value = { ...translated.value, [r.key]: null }
+  } finally {
+    translating.value = { ...translating.value, [r.key]: false }
+  }
+}
 const open = ref<Record<string, boolean>>({})
 const toggle = (key: string) => { open.value = { ...open.value, [key]: !open.value[key] } }
 const time = (at: string) => {
@@ -59,12 +84,29 @@ const time = (at: string) => {
         <p v-else class="session-note text-medium-emphasis">
           {{ r.text.startsWith('session_full:') ? t('runners.session.full') : r.text }}
         </p>
+        <template v-if="translatable(r)">
+          <p v-if="translated[r.key]" class="session-text session-translation" data-testid="session-translation">{{ translated[r.key] }}</p>
+          <button
+            type="button"
+            class="session-translate text-caption"
+            :aria-pressed="r.key in translated"
+            :disabled="translating[r.key]"
+            data-testid="session-translate"
+            @click="translate(r)"
+          >
+            <v-icon icon="mdi-translate" size="12" aria-hidden="true" />
+            {{ translating[r.key] ? t('runners.session.translating') : r.key in translated ? (translated[r.key] ? t('runners.session.hideTranslation') : t('runners.session.noTranslation')) : t('runners.session.translate') }}
+          </button>
+        </template>
       </div>
     </li>
   </ol>
 </template>
 
 <style scoped>
+.session-translation { margin-top: 4px; padding-left: 8px; border-left: 2px solid rgba(var(--v-theme-primary), 0.4); }
+.session-translate { display: inline-flex; align-items: center; gap: 4px; margin-top: 2px; padding: 0; border: 0; background: none; color: rgba(var(--v-theme-on-surface), 0.6); cursor: pointer; }
+.session-translate:hover, .session-translate:focus-visible { color: rgb(var(--v-theme-primary)); }
 .session-steps { list-style: none; margin: 0; padding: 0; }
 .session-step {
   display: grid;

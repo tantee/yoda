@@ -41,7 +41,10 @@ import {
   codegenByMatches,
   GetBaselineInput,
   ReportSetupScanInput,
+  splitAgentResult,
+  type AgentResult,
 } from '@yoda/shared'
+import { projectLanguages, projectOfRun, toTeamLanguage, withOriginalDetails, type TeamTextInput } from '../ai/language.js'
 import type { FastifyBaseLogger } from 'fastify'
 import { z, ZodError } from 'zod'
 import type { AppDeps } from '../app.js'
@@ -79,6 +82,24 @@ function runnerTools(deps: AppDeps, rc: RunnerCtx): Record<string, ToolDef<z.Any
   /** Agent tasks' runs take their own path (docs/design/agent-tasks-proposal.md); the rest is the workflow's. */
   const byRun = async <A, W>(runId: string, agent: () => Promise<A>, workflow: () => Promise<W>): Promise<A | W> =>
     (await isAgentRun(deps, runId)) ? agent() : workflow()
+  /**
+   * 1.84.0: text a person reads, in the team language. Runners work in the working language; what they write for
+   * people is asked in the team language, and anything that still arrives in another one is translated here, outside
+   * the run's transaction (a cached fast-model call, billed to the project), the original kept behind it.
+   */
+  const teamText = async (runId: string, text: string, feature: string, opts: Pick<TeamTextInput, 'max' | 'keepOriginal'> = {}) =>
+    toTeamLanguage(deps, { projectId: await projectOfRun(deps.db, runId), text, feature, ...opts })
+  /** An agent task's result with its summary, report and open points in the team language. */
+  const agentResultForTeam = async (i: SubmitInput): Promise<AgentResult> => {
+    const r = i.agent ?? splitAgentResult(i.text, { withPatch: true })
+    return {
+      ...r,
+      summary: await teamText(i.runId, r.summary, 'agent-result', { max: 2000, keepOriginal: false }),
+      report: await teamText(i.runId, r.report, 'agent-result', { max: 50000 }),
+      partial: r.partial ? await teamText(i.runId, r.partial, 'agent-result', { max: 500, keepOriginal: false }) : r.partial,
+      ...(r.missing ? { missing: await Promise.all(r.missing.map((m) => teamText(i.runId, m, 'agent-result', { max: 200, keepOriginal: false }))) } : {}),
+    }
+  }
   return {
     list_available_tasks: tool({
       description:
@@ -109,15 +130,17 @@ function runnerTools(deps: AppDeps, rc: RunnerCtx): Record<string, ToolDef<z.Any
     }),
     get_context_pack: tool({
       description:
-        'Get everything known about the run\'s task: the task, the work item, knowledge and the code (repos, issues, the branch to push). Returns { text, code, capability, files, filesLeftOut }: files are the step\'s real files the runner copies into in/. Read text first. When done, report with post_progress and finish with submit_result (or ask_human / release_task).',
+        'Get everything known about the run\'s task: the task, the work item, knowledge and the code (repos, issues, the branch to push). Returns { text, code, capability, files, filesLeftOut, language }: language is the working, team and commit language of the run; files are the step\'s real files the runner copies into in/. Read text first. When done, report with post_progress and finish with submit_result (or ask_human / release_task).',
       input: RunRef,
       run: async (i) => {
+        // 1.84.0: the run's languages (the runner tells its agent to work in one and write for people in the other).
+        const language = await projectLanguages(deps.db, deps.config, await projectOfRun(deps.db, i.runId))
         const pack = await byRun(
           i.runId,
-          () => getAgentContextPack(deps, rc, i.runId),
+          async () => ({ ...(await getAgentContextPack(deps, rc, i.runId)), language }),
           async () => {
             const { text, code, capability, files, filesLeftOut, session } = await getContextPack(deps, rc, i.runId)
-            return { text, code, capability, files, filesLeftOut, ...(session ? { session } : {}) }
+            return { text, code, capability, files, filesLeftOut, language, ...(session ? { session } : {}) }
           },
         )
         // 1.83.0: the agent baseline the run gets (a runner before 1.83 ignores it). Never fails the pack.
@@ -140,6 +163,7 @@ function runnerTools(deps: AppDeps, rc: RunnerCtx): Record<string, ToolDef<z.Any
       description: "The runner's own tool (never an agent's): the list of the runner host's Claude Code setup (names, sources, never secrets), the picked text, or a refusal. Returns { state }.",
       input: ReportSetupScanInput,
       run: async (i) => runWork(deps, asOwner(rc), (ctx) => reportScan(ctx, rc, i)),
+      },
     }),
     project_context: tool({
       description:
@@ -175,7 +199,15 @@ function runnerTools(deps: AppDeps, rc: RunnerCtx): Record<string, ToolDef<z.Any
       description:
         'Save a fact, memory, document or progress note on the run\'s work item (or project), as a draft for people to confirm. Give sources for what it rests on: { repo, path, commit } for files of a linked repository, { url } for web pages, { knowledgeId } for other entries; a push that changes a cited file marks it for review. With supersedes (the id of a current entry) it is a proposed new version of that entry: the full corrected text, which people compare side by side and confirm. Agent tasks may write only when they hand back knowledge (refresh). Returns { entryId }.',
       input: WriteKnowledgeInput,
-      run: async (i) => ({ entryId: await byRun(i.runId, () => agentWriteKnowledge(deps, rc, i), () => writeKnowledge(deps, rc, i)) }),
+      // 1.84.0: knowledge is stored in the team language (docs/design/language-settings.md §4).
+      run: async (raw) => {
+        const i = {
+          ...raw,
+          title: await teamText(raw.runId, raw.title, 'knowledge', { max: 200, keepOriginal: false }),
+          body: await teamText(raw.runId, raw.body, 'knowledge', { max: 20000 }),
+        }
+        return { entryId: await byRun(i.runId, () => agentWriteKnowledge(deps, rc, i), () => writeKnowledge(deps, rc, i)) }
+      },
     }),
     record_convention: tool({
       description:
@@ -214,10 +246,13 @@ function runnerTools(deps: AppDeps, rc: RunnerCtx): Record<string, ToolDef<z.Any
     }),
     attach_artifact: tool({
       description:
-        'Hand back one file (agent tasks that hand back files, and workflow steps that fill a template): text formats as content, others as contentBase64 (at most 20 MB, 10 files per task), with a short Thai title. previewOf names an earlier file of this run that this PDF renders. It lands as a draft people keep or discard. The runner attaches the files you write in out/ itself; use this only for a file you cannot write there. Returns { attachmentId }.',
+        'Hand back one file (agent tasks that hand back files, and workflow steps that fill a template): text formats as content, others as contentBase64 (at most 20 MB, 10 files per task), with a short title in the team language (language.team of the context pack). previewOf names an earlier file of this run that this PDF renders. It lands as a draft people keep or discard. The runner attaches the files you write in out/ itself; use this only for a file you cannot write there. Returns { attachmentId }.',
       input: AttachArtifactInput,
       // A workflow step's run hands back the filled template (runner-step-files §3); refused when its step names none.
-      run: (i) => byRun(i.runId, () => agentAttachArtifact(deps, rc, i), () => attachTaskRunFile(deps, rc, i)),
+      run: async (raw) => {
+        const i = raw.title ? { ...raw, title: await teamText(raw.runId, raw.title, 'artifact-title', { max: 200, keepOriginal: false }) } : raw
+        return byRun(i.runId, () => agentAttachArtifact(deps, rc, i), () => attachTaskRunFile(deps, rc, i))
+      },
     }),
     read_meeting: tool({
       description:
@@ -238,25 +273,46 @@ function runnerTools(deps: AppDeps, rc: RunnerCtx): Record<string, ToolDef<z.Any
       description: 'Post a short progress note on the run (also extends its lease). Returns { entryId }.',
       input: ProgressInput,
       // An agent run's note is an event only; its id stands in for the entry id.
-      run: async (i) => ({ entryId: await byRun(i.runId, () => agentProgress(deps, rc, i), () => postProgress(deps, rc, i)) }),
+      run: async (raw) => {
+        const i = { ...raw, note: await teamText(raw.runId, raw.note, 'progress', { max: 4000, keepOriginal: false }) }
+        return { entryId: await byRun(i.runId, () => agentProgress(deps, rc, i), () => postProgress(deps, rc, i)) }
+      },
     }),
     open_merge_request: tool({
       description:
         'After pushing your branch (never the default branch), ask core to open the merge request into the repo\'s default branch. Returns { mrIid, url }. An agent task may only when it has repo write on that repo, from its own yoda/agent-* branch; any other agent run is refused (read_only_task) and logged.',
       input: OpenMrInput,
-      run: (i) => openMergeRequest(deps, rc, i),
+      // 1.84.0: the description is for the team (in its language); the agent's own words follow in a closed section.
+      run: async (i) => {
+        const projectId = await projectOfRun(deps.db, i.runId)
+        const team = await toTeamLanguage(deps, { projectId, text: i.description, feature: 'mr-description', keepOriginal: false })
+        return openMergeRequest(deps, rc, { ...i, description: team === i.description ? i.description : withOriginalDetails(team, i.description, 20000) })
+      },
     }),
     submit_result: tool({
       description:
         'Finish the run with your result: what you did, and the merge request when there is one (an agent task: the report, with an optional structured agent part, and the branch the runner pushed for a write task). Report model usage when known. Returns { outcome }.',
       input: SubmitInput,
-      run: (i) => byRun(i.runId, () => agentSubmit(deps, rc, i), () => submitResult(deps, rc, i)),
+      run: (i) =>
+        byRun(
+          i.runId,
+          async () => agentSubmit(deps, rc, { ...i, agent: await agentResultForTeam(i) }),
+          async () => submitResult(deps, rc, { ...i, text: await teamText(i.runId, i.text, 'runner-result', { max: 50000 }) }),
+        ),
     }),
     ask_human: tool({
       description:
         'Stop and ask a person when you cannot go on without a decision. Give up to 5 options when you have them. Ends the run. Returns { discussionId }.',
       input: AskHumanInput,
-      run: async (i) => ({ discussionId: await askHuman(deps, rc, i) }),
+      run: async (raw) => {
+        const i = {
+          ...raw,
+          question: await teamText(raw.runId, raw.question, 'ask-human', { max: 500, keepOriginal: false }),
+          details: await teamText(raw.runId, raw.details, 'ask-human', { max: 4000 }),
+          ...(raw.options ? { options: await Promise.all(raw.options.map((o) => teamText(raw.runId, o, 'ask-human', { max: 200, keepOriginal: false }))) } : {}),
+        }
+        return { discussionId: await askHuman(deps, rc, i) }
+      },
     }),
     await_approval: tool({
       description:
@@ -284,7 +340,7 @@ function runnerTools(deps: AppDeps, rc: RunnerCtx): Record<string, ToolDef<z.Any
     }),
     propose_infra_change: tool({
       description:
-        "Infra change tasks only: record the plan of the change you prepared (you never apply it). Give a one-line summary (Thai first), each field from → to, every affected asset (kind and the name infra_context shows: only the change's scope), the dry run you ran with its output, the expected downtime, how to roll it back, the checks that prove it worked, the routine action it is if any, and for a direct test-environment change the infra-control-panel action (instance, templateId, images, reseed). Never a secret value. Call again to replace the plan. People approve it before anything is applied. Returns { changeId, affectedAssets }.",
+        "Infra change tasks only: record the plan of the change you prepared (you never apply it). Give a one-line summary (in the team language), each field from → to, every affected asset (kind and the name infra_context shows: only the change's scope), the dry run you ran with its output, the expected downtime, how to roll it back, the checks that prove it worked, the routine action it is if any, and for a direct test-environment change the infra-control-panel action (instance, templateId, images, reseed). Never a secret value. Call again to replace the plan. People approve it before anything is applied. Returns { changeId, affectedAssets }.",
       input: ProposeInfraChangeInput,
       run: (i) => proposeInfraChange(deps, rc, i),
     }),
@@ -393,7 +449,7 @@ function zodReason(err: ZodError): string {
  */
 export function createMcpServer(deps: AppDeps, rc: RunnerCtx, log: FastifyBaseLogger): Server {
   const tools = rc.runner.kind === 'infra' ? infraRunnerTools(deps, rc) : runnerTools(deps, rc)
-  const server = new Server({ name: 'yoda-core', version: '1.83.0' }, { capabilities: { tools: {} } })
+  const server = new Server({ name: 'yoda-core', version: '1.84.0' }, { capabilities: { tools: {} } })
   const listed: Tool[] = Object.entries(tools).map(([name, t]) => ({
     name,
     description: t.description,
