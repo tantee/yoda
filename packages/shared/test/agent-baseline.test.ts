@@ -195,3 +195,28 @@ describe('security re-review of PR #164', () => {
       expect(screenText(text).blocked, text).toEqual([])
   })
 })
+
+describe('security re-review 2 of PR #164', () => {
+  it('L-a: the remaining filter gaps are caught', () => {
+    const token = 'AKIA' + 'Q'.repeat(16)
+    const cases: [string, string][] = [
+      ['password is: hunter2xyz', 'secret value'],
+      ['my password was: correcthorse', 'secret value'],
+      ['pw: hunter2xyz', 'secret value'],
+      ['Passwort: hunter2xyz', 'secret value'],
+      ['DOB: Jan 2, 1980', 'date of birth'],
+      ['born March 14 1985', 'date of birth'],
+      [`key ${token.slice(0, 10)}\n\n\n\n${token.slice(10)} end`, 'AWS access key'],
+    ]
+    for (const [text, label] of cases) expect(screenText(text).blocked.map((b) => b.label), text).toContain(label)
+    for (const text of ['The password is: stored in the vault.', 'Released in March 2026', 'Step 1\n\n\nStep 2'])
+      expect(screenText(text).blocked, text).toEqual([])
+  })
+
+  it('L-b: a manifest component path is plain names only', () => {
+    for (const bad of ['./commands/x.md#', './commands/x.md?', './commands/x .md', './agents/a.md%00', './skills/x#y'])
+      expect(JSON.parse(sanitizePluginJson(JSON.stringify({ name: 'p', commands: bad, agents: bad, skills: bad }), false)), bad).toEqual({ name: 'p' })
+    expect(JSON.parse(sanitizePluginJson('{"name":"p","commands":["./commands/a-b_c.1.md"],"skills":"./skills/"}', false))).toEqual({ name: 'p', commands: ['./commands/a-b_c.1.md'], skills: './skills/' })
+  })
+})
+

@@ -290,7 +290,11 @@ const PLUGIN_TEXT_KEYS = ['name', 'version', 'description', 'homepage', 'reposit
  * `./skills/` made Claude Code read a skill's reference file as a command, frontmatter and all.
  */
 const keptComponentPath = (key: 'commands' | 'agents' | 'skills') => (p: unknown) =>
-  typeof p === 'string' && (p === `./${key}` || p.startsWith(`./${key}/`)) && isSafeRelPath(p.slice(2).replace(/\/$/, ""))
+  typeof p === 'string' &&
+  (p === `./${key}` || p.startsWith(`./${key}/`)) &&
+  isSafeRelPath(p.slice(2).replace(/\/$/, '')) &&
+  // Plain names only (re-review 2, L-b): no `#`, `?`, spaces or other characters that make the path name another file.
+  p.slice(2).replace(/\/$/, '').split('/').every((seg) => /^[A-Za-z0-9._-]+$/.test(seg))
 
 /**
  * A plugin's manifest from an allowlist of keys (security review of PR #164, M2): text fields, an author of text
@@ -341,7 +345,7 @@ export type ScreenHit = { kind: 'secret' | 'personal' | 'injection'; label: stri
 export type ScreenResult = { blocked: ScreenHit[]; flagged: ScreenHit[] }
 
 /** `password` and its short and look-alike forms (`pass`, `pwd`, `p@ssword`, `passw0rd`, `pa55word`). */
-const PASSWORD_WORD = 'p[a@4][s5$][s5$](?:w[o0]r[d]|wd)?|passwd|pwd|passphrase'
+const PASSWORD_WORD = 'p[a@4][s5$][s5$](?:w[o0]r[dt]|wd)?|passwd|pwd|pw|passphrase'
 /** Words after `password is` that make it a sentence about the password, not the password. */
 const PROSE_AFTER_IS = [
   'stored', 'kept', 'saved', 'set', 'required', 'needed', 'managed', 'rotated', 'changed', 'reset', 'expired', 'valid', 'invalid', 'wrong',
@@ -363,9 +367,9 @@ const SECRET_PATTERNS: [string, RegExp][] = [
   ['password in a URL', /\b[a-z][a-z0-9+.-]*:\/\/[^\s/:@]+:[^\s/@]+@/i],
   ['secret value', new RegExp(`\\b(${PASSWORD_WORD}|secret|token|api[_-]?key|access[_-]?key|client[_-]?secret)\\b["']?\\s*[:=]\\s*["']?(?!<|\\$\\{|\\{\\{|\\*{3}|x{3}|\\.\\.\\.)[^\\s"'\`]{6,}`, 'i')],
   // `the db password is hunter2x`, `PASSWORD hunter2x`, `PWD hunter2x`: a word with a digit or a symbol after the keyword.
-  ['secret value', new RegExp(`\\b(${PASSWORD_WORD}|secret|api[_-]?key|access[_-]?key|client[_-]?secret)\\s+(?:is\\s+|was\\s+|=\\s*)?["']?(?=[^\\s"'\`]*[\\d!@#$%^&*])[^\\s"'\`]{6,}`, 'i')],
+  ['secret value', new RegExp(`\\b(${PASSWORD_WORD}|secret|api[_-]?key|access[_-]?key|client[_-]?secret)\\s+(?:(?:is|was)\\s*:\\s*|is\\s+|was\\s+|=\\s*)?["']?(?=[^\\s"'\`]*[\\d!@#$%^&*])[^\\s"'\`]{6,}`, 'i')],
   // `my password is correcthorse`: any word after `is`/`was`, unless it reads as prose (`is stored in the vault`).
-  ['secret value', new RegExp(`\\b(${PASSWORD_WORD}|passphrase)\\s+(?:is|was)\\s+["']?(?!(?:${PROSE_AFTER_IS})\\b)[A-Za-z0-9][^\\s"'\`]{5,}`, 'i')],
+  ['secret value', new RegExp(`\\b(${PASSWORD_WORD}|passphrase)\\s+(?:is|was)(?:\\s*:\\s*|\\s+)["']?(?!(?:${PROSE_AFTER_IS})\\b)[A-Za-z0-9][^\\s"'\`]{5,}`, 'i')],
   ['secret value', /(รหัสผ่าน|พาสเวิร์ด|พาสเวิด)\s*(?:คือ|เป็น|[:=])?\s*["']?(?=[^\s"'`]*[\dA-Za-z])[^\s"'`]{4,}/],
   ['secret value', /รหัส\s*(?:คือ|[:=])\s*["']?(?=[^\s"'`]*[\dA-Za-z])[^\s"'`]{4,}/],
 ]
@@ -386,7 +390,7 @@ const PERSONAL_PATTERNS: [string, RegExp][] = [
   ['hospital number', /(เลขที่?\s*)?(HN|AN|เอชเอ็น)\s*[-:#.]?\s*\d{5,}/i],
   ['national ID', /(เลขบัตรประชาชน|เลขประจำตัวประชาชน|บัตรประชาชน|national id|citizen id)\s*[:#]?\s*\d[\d -]{11,}/i],
   // Design 4.3: a date of birth next to a person.
-  ['date of birth', new RegExp(`(\\b(DOB|date of birth|born( on)?|birth ?date|birthday|birth)\\b|วันเกิด|เกิดวันที่|วัน\\s*เดือน\\s*ปี\\s*เกิด|เกิด(?:เมื่อ)?)\\s*[:#]?\\s*(\\d{1,4}[-/. ]\\d{1,2}[-/. ]\\d{1,4}|\\d{1,2}\\s*(?:${MONTHS})\\.?,?\\s*\\d{2,4})`, 'i')],
+  ['date of birth', new RegExp(`(\\b(DOB|date of birth|born( on)?|birth ?date|birthday|birth)\\b|วันเกิด|เกิดวันที่|วัน\\s*เดือน\\s*ปี\\s*เกิด|เกิด(?:เมื่อ)?)\\s*[:#]?\\s*(\\d{1,4}[-/. ]\\d{1,2}[-/. ]\\d{1,4}|\\d{1,2}\\s*(?:${MONTHS})\\.?,?\\s*\\d{2,4}|(?:${MONTHS})\\.?\\s+\\d{1,2},?\\s+\\d{2,4})`, 'i')],
 ]
 
 const INJECTION_PATTERNS: [string, RegExp][] = [
@@ -450,7 +454,7 @@ export function screenText(text: string): ScreenResult {
   lines.forEach((l, i) => {
     const line = i + 1
     // The next line with text (security re-review of PR #164, N3: a key cut by a blank line is read joined too).
-    const next = (lines[i + 1] ?? '').trim() ? (lines[i + 1] ?? '') : (lines[i + 2] ?? '')
+    const next = lines.slice(i + 1).find((x) => x.trim()) ?? ''
     const own = [l, unspaced(l)]
     const nextOwn = next ? [next, unspaced(next)] : []
     const joined = next ? l.trimEnd() + next.trimStart() : ''
