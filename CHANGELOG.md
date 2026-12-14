@@ -4,6 +4,26 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.83.1 — 2026-12-14
+
+**Runner approvals: two harmless commands from the first live 1.82 round no longer go to a person.** No migration.
+Upgrade runners (core and the portal are unchanged apart from the version).
+
+- **Reads with globs.** `grep -n "discountByCategory\|Discount.*Category\|calculateAmountDue"
+  src/test/java/org/softstone/service/accounting/*.java | head` asked a person ("does not read a glob"). The runner
+  now expands an unquoted `*`, `?` or `[…]` against the worktree, as bash would (no globstar; dot files only when the
+  pattern names them; the word as written when nothing matches), and judges each match as a path. It expands only when
+  the folder before the glob is inside the run's read roots (the worktree, sibling checkouts, package caches), so
+  `cat /etc/*` or `ls ~/.ssh/*` still go to a person, unlisted. Links out of the worktree and credential files among
+  the matches are judged as before, and a glob in a redirection, or next to a value nobody knows, is not read.
+- **The agent polling its own background task.** `until [ -s /private/tmp/claude-501/…/<runId>/tasks/<id>.output ] ||
+  ! pgrep -f "dependency:go-offline" >/dev/null; do sleep 10; done; tail -20 <same file>` asked a person: `[ -s` was
+  read as a glob. `[ … ]`, `[[ … ]]` and `test` are now the shell's tests (a file a test looks at must be inside the
+  read roots), `!` before a pipeline and the comparison words (`=`, `==`, `!=`, `=~`) are read, and `pgrep` (not
+  `pkill`, not `-F`) is allowed. Claude Code's folder of the run's background tasks is found by the run's id
+  (`/tmp/claude-<uid>/<a folder whose name holds the run's id>/<runId>/tasks`, none of them a link) and is a read-only
+  root, so polling and tailing its output need no person.
+
 ## 1.83.0 — 2026-12-14
 
 **A central agent setup (baseline) for every runner, with shared memory.** One migration (`0098_agent_baseline`: the

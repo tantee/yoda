@@ -531,6 +531,15 @@ pushing. Everything else is the runner's policy or Yoda's AI:
   worktree (the evidence folder, a files task's `out/`), after links are followed. Not the folder itself, not
   `.git`/`.claude`, not a secret's name. The worktree's own files still go to supervision.
 
+- **1.83.1, from the first live 1.82 round.** Globs: `readScript` takes a `glob` expander; the runner's
+  (`expandGlob`) expands an unquoted `*`, `?` or `[…]` against the worktree as bash would, only when the folder before
+  the glob is inside the read roots, and each match is judged as a path (links followed, credentials to a person).
+  Without an expander (core's `hardRisk`) a glob is still unreadable. `[ … ]`, `[[ … ]]` (neither split nor globbed)
+  and `test` are the shell's tests, their file operands judged as paths; `! cmd` and the comparison words are read;
+  `pgrep` lists processes. Claude Code's folder of the run's background tasks is found by the run's id
+  (`agentTaskDirs`: `/tmp/claude-<uid>/<…runId…>/<runId>/tasks`, each folder checked with lstat, none a link) and is a
+  read-only root.
+
 Data: migrations `0097_project_runner_auto_mode` (`projects.runner_auto_mode`) and `0096_approval_late_answers` (`tool_approvals.late_at`, `used_by_id`, `awaited_at`, `await_why`;
 `tasks.parked_approval_id`).
 

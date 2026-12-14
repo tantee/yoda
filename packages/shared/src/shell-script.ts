@@ -48,7 +48,7 @@ export type ReadScript =
     }
   | { ok: false; why: string }
 
-type Part = { k: 'lit'; text: string; quoted: boolean } | { k: 'var'; name: string; quoted: boolean } | { k: 'sub'; list: List; quoted: boolean }
+type Part = { k: 'lit'; text: string; quoted: boolean } | { k: 'var'; name: string; quoted: boolean } | { k: 'sub'; list: List; quoted: boolean } | { k: 'glob'; text: string }
 type Word = Part[]
 type Redirect = { op: string; fd: string | null; target: Word | null }
 type Simple = { t: 'simple'; assigns: { name: string; value: Word }[]; words: Word[]; redirects: Redirect[] }
@@ -80,7 +80,8 @@ class Parser {
   i = 0
   depth = 0
   structured = false
-  constructor(readonly s: string) {}
+  /** 1.83.1: the caller expands globs (`readScript`'s `glob`): an unquoted `*`, `?` or `[…]` is kept as a pattern. */
+  constructor(readonly s: string, readonly globs = false) {}
 
   fail(why: string): never {
     throw new Refused(why)
@@ -165,6 +166,12 @@ class Parser {
   }
 
   pipeline(): Command[] {
+    // 1.83.1: `! cmd` only turns the pipeline's exit status around: the same commands run.
+    this.blanks()
+    if (this.keyword() === '!') {
+      this.i++
+      this.blanks()
+    }
     const cmds = [this.command()]
     for (;;) {
       this.blanks()
@@ -184,6 +191,7 @@ class Parser {
     if (kw === 'for') cmd = this.forLoop()
     else if (kw === 'while' || kw === 'until') cmd = this.loop(kw)
     else if (kw === 'if') cmd = this.ifThen()
+    else if (kw === '[[') return this.testCommand()
     else if (kw) this.fail(`a shell construct the runner's policy does not read (${kw})`)
     else return this.simple()
     this.blanks()
@@ -263,6 +271,33 @@ class Parser {
     this.expect('fi')
     this.depth--
     return { t: 'if', branches, otherwise }
+  }
+
+  /**
+   * 1.83.1: `[[ … ]]`, the shell's test: its words are neither split nor globbed. Read as the command `[[` with its
+   * words up to `]]`; `&&`, `||`, `(`, `<` and `>` inside it are not read.
+   */
+  testCommand(): Simple {
+    this.i += 2
+    const words: Word[] = [[{ k: 'lit', text: '[[', quoted: false }]]
+    for (;;) {
+      this.blanks()
+      if (this.s.startsWith(']]', this.i) && /^(?:[\s;&|)]|$)/.test(this.s.slice(this.i + 2, this.i + 3))) {
+        this.i += 2
+        words.push([{ k: 'lit', text: ']]', quoted: false }])
+        break
+      }
+      const c = this.peek()
+      if (this.eof || ';&|<>()\n'.includes(c)) this.fail('a [[ … ]] the runner\'s policy does not read')
+      if (c === '!' && /^(?:[ \t]|$)/.test(this.peek(1))) {
+        this.i++
+        words.push([{ k: 'lit', text: '!', quoted: false }])
+        continue
+      }
+      words.push(this.word(true))
+    }
+    if (words.length > 40) this.fail('a [[ … ]] too long')
+    return { t: 'simple', assigns: [], words, redirects: [] }
   }
 
   simple(): Simple {
@@ -352,7 +387,19 @@ class Parser {
       }
       if (c === '`') this.fail('a command substitution (`…`)')
       if (c === '{' || c === '}') this.fail('a brace expansion or command group')
-      if ((c === '*' || c === '?' || c === '[' || c === ']') && !assignment) this.fail('a glob (*, ?, […])')
+      if ((c === '*' || c === '?' || c === '[' || c === ']') && !assignment) {
+        // 1.83.1: `[` and `]` alone are words (the test command `[ -s f ]`): the shell globs nothing there.
+        const alone = !parts.length && (c === '[' || c === ']') && /^(?:[\s;&|<>)]|$)/.test(this.peek(1))
+        if (alone) {
+          lit(c, false)
+          this.i++
+          continue
+        }
+        if (!this.globs) this.fail('a glob (*, ?, […])')
+        parts.push({ k: 'glob', text: c })
+        this.i++
+        continue
+      }
       // 1.82.0: `~` and `~/…` at a word's start are $HOME (judged as the home the caller knows, else unknown); `~user`,
       // and `~` after `=` or `:`, are not read.
       if (c === '~' && !parts.length && (this.i + 1 >= this.s.length || '/ \t\n;&|<>)'.includes(this.peek(1)))) {
@@ -361,7 +408,20 @@ class Parser {
         continue
       }
       if (c === '~' && (!parts.length || lastText().endsWith('=') || lastText().endsWith(':'))) this.fail('a ~ expansion')
+      // 1.83.1: a test's comparison alone (`[ "$a" = b ]`, `[[ $a == b ]]`, `!=`, `=~`): a word, not an expansion.
+      const op = !parts.length ? /^(==|=~|!=|=)(?=[ \t\n;&|<>)]|$)/.exec(this.s.slice(this.i)) : null
+      if (op) {
+        lit(op[1]!, false)
+        this.i += op[1]!.length
+        continue
+      }
       if (c === '=' && !parts.length) this.fail('a word starting with = (zsh runs =command expansion)')
+      // 1.83.1: a `!` word alone (`[ ! -s f ]`): no pattern or history expansion there.
+      if (c === '!' && !parts.length && /^(?:[ \t]|$)/.test(this.peek(1))) {
+        lit(c, false)
+        this.i++
+        continue
+      }
       if (c === '!' || (c === '^' && !parts.length)) this.fail(`a ${c} (a pattern or history expansion in some shells)`)
       if (c === '\r' || (c < ' ' && c !== '\t')) this.fail('a control character')
       lit(c, false)
@@ -453,11 +513,31 @@ class Flattener {
   out: FlatCommand[] = []
   background = false
   assigned = new Set<string>()
+  constructor(readonly glob: ((pattern: string) => string[] | null) | null = null) {}
+
+  /**
+   * 1.83.1: a command word as the shell makes it, globs expanded by the caller (`readScript`'s `glob`): the matches,
+   * or the word itself when nothing matches (bash's default). A glob with a variable or a `$(…)` in it is not read.
+   */
+  words(w: Word, env: Env, where: FlatCommand['where']): string[] {
+    if (!w.some((p) => p.k === 'glob')) return [this.word(w, env, where, true)]
+    if (!this.glob || w.some((p) => p.k !== 'lit' && p.k !== 'glob')) throw new Refused('a glob (*, ?, […]) with a value the runner\'s policy cannot know')
+    let pattern = ''
+    let text = ''
+    for (const p of w) {
+      if (p.k === 'glob') pattern += p.text
+      else if (p.k === 'lit') pattern += p.quoted ? p.text.replace(/[*?[\]\\]/g, '\\$&') : p.text
+      if (p.k === 'glob' || p.k === 'lit') text += p.text
+    }
+    const found = this.glob(pattern)
+    if (found === null) throw new Refused(`a glob the runner's policy does not expand (${text.slice(0, 80)})`)
+    return found.length ? found : [text]
+  }
 
   word(w: Word, env: Env, where: FlatCommand['where'], split: boolean): string {
     let text = ''
     for (const p of w) {
-      if (p.k === 'lit') text += p.text
+      if (p.k === 'lit' || p.k === 'glob') text += p.text
       else if (p.k === 'var') {
         const v = env.has(p.name) ? env.get(p.name)! : null
         if (v === null) text += p.quoted || !split ? DYN_QUOTED : DYN_UNQUOTED
@@ -492,6 +572,7 @@ class Flattener {
   command(cmd: Command, env: Env, where: FlatCommand['where'], sure: boolean) {
     const inner: FlatCommand['where'] = where === 'substitution' ? 'substitution' : 'loop'
     if (cmd.t === 'simple') {
+      if (cmd.redirects.some((r) => r.target?.some((p) => p.k === 'glob'))) throw new Refused('a glob in a redirection')
       const redirects = cmd.redirects.map((r) => ({ op: r.op, target: r.target ? this.word(r.target, env, where, true) : `&${r.fd}` }))
       if (!cmd.words.length) {
         for (const a of cmd.assigns) {
@@ -504,7 +585,9 @@ class Flattener {
         return
       }
       const assigns = cmd.assigns.map((a) => `${a.name}=${this.word(a.value, env, where, false)}`)
-      const argv = cmd.words.map((w) => this.word(w, env, where, true))
+      // (`[[ … ]]` splits and globs nothing.)
+      const test = cmd.words[0]?.length === 1 && cmd.words[0][0]!.k === 'lit' && cmd.words[0][0]!.text === '[[' && !cmd.words[0][0]!.quoted
+      const argv = test ? cmd.words.map((w) => this.word(w, env, where, false)) : cmd.words.flatMap((w) => this.words(w, env, where))
       this.push({ argv, assigns, redirects, where })
       // Security review of PR #163, B3: a builtin that can set a variable (`printf -v`, `read`, `export`, …) or a
       // command nobody can name: from here on no variable is known.
@@ -514,7 +597,7 @@ class Flattener {
     const sets = new Set<string>()
     collectAssigned(cmd, sets)
     if (cmd.t === 'for') {
-      const items = cmd.items.map((w) => this.word(w, env, where, true))
+      const items = cmd.items.flatMap((w) => this.words(w, env, where))
       for (const n of sets) env.set(n, null)
       if (items.length > MAX_ITEMS || items.some(isDynamic)) {
         env.set(cmd.name, null)
@@ -594,8 +677,13 @@ function collectAssigned(cmd: Command, into: Set<string>) {
  * with the reason, as `readCommand` does. `env` holds variables whose values the caller knows (none by default: a
  * variable the program does not set itself is unknown).
  */
-export function readScript(line: string, env: Record<string, string> = {}): ReadScript {
-  const p = new Parser(line)
+export function readScript(
+  line: string,
+  env: Record<string, string> = {},
+  /** 1.83.1: expands an unquoted glob (a pattern, `\` before a literal character): its matches, or null to refuse it. */
+  opts: { glob?: (pattern: string) => string[] | null } = {},
+): ReadScript {
+  const p = new Parser(line, !!opts.glob)
   let list: List
   try {
     list = p.list([], false)
@@ -606,7 +694,7 @@ export function readScript(line: string, env: Record<string, string> = {}): Read
     if (err instanceof Refused) return { ok: false, why: err.message }
     throw err
   }
-  const f = new Flattener()
+  const f = new Flattener(opts.glob ?? null)
   try {
     f.list(list, new Map(Object.entries(env)), 'top')
   } catch (err) {

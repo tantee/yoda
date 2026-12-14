@@ -1140,6 +1140,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
             worktree: dir,
             roots,
             home: agentHome,
+            runId,
             writable: [dir, ...extraDirs.filter((d) => d.writable).map((d) => d.path)],
             bashDenials: codeBashDenials(cfg.disallowedTools, { push: !!gitBroker }),
             ...(gitBroker && repo.defaultBranch ? { gitBroker: { branch: pack.code.branch, defaultBranch: repo.defaultBranch } } : {}),

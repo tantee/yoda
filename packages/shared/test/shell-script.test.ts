@@ -50,7 +50,7 @@ describe('readScript (1.82.0)', () => {
   it('marks the background, and refuses what it does not read', () => {
     const bg = readScript('sleep 100 &')
     expect(bg.ok && bg.background).toBe(true)
-    for (const line of ['echo `id`', 'echo $((1+2))', 'echo ${a:-x}', '(cd x; ls)', 'cat <<EOF\nx\nEOF', 'cat <(ls)', 'ls *.java', 'f() { ls; }', 'echo $-', 'case x in a) ls;; esac', '[[ -f x ]]', 'cat ~other/x', 'echo a=~/x']) {
+    for (const line of ['echo `id`', 'echo $((1+2))', 'echo ${a:-x}', '(cd x; ls)', 'cat <<EOF\nx\nEOF', 'cat <(ls)', 'ls *.java', 'f() { ls; }', 'echo $-', 'case x in a) ls;; esac', '[[ -f x && -s y ]]', 'cat ~other/x', 'echo a=~/x']) {
       expect(readScript(line).ok, line).toBe(false)
     }
   })
@@ -111,5 +111,42 @@ describe('security review of PR #163', () => {
     // A condition's own value is seen by its body.
     const r = readScript('if F=README; then cat "$F"; fi')
     expect(r.ok && r.commands.find((c) => c.argv[0] === 'cat')!.argv[1]).toBe('README')
+  })
+})
+
+describe('1.83.1: globs, tests and !', () => {
+  const argv = (line: string, glob?: (p: string) => string[] | null) => {
+    const r = readScript(line, {}, glob ? { glob } : {})
+    return r.ok ? r.commands.map((c) => c.argv) : r.why
+  }
+  it('a glob goes to the caller, which expands it; without one it is refused as before', () => {
+    const seen: string[] = []
+    const glob = (p: string) => (seen.push(p), p === 'src/*.java' ? ['src/A.java', 'src/B.java'] : [])
+    expect(argv('grep -n x src/*.java | head', glob)).toEqual([['grep', '-n', 'x', 'src/A.java', 'src/B.java'], ['head']])
+    // No match: the word as written.
+    expect(argv('cat src/*.kt', glob)).toEqual([['cat', 'src/*.kt']])
+    // A quoted part is escaped in the pattern; a quoted glob alone is not one.
+    expect(argv('cat "my dir"/*.txt', glob)).toEqual([['cat', 'my dir/*.txt']])
+    expect(seen).toContain('my dir/*.txt')
+    expect(argv('cat "a*"/x?', glob)).toEqual([['cat', 'a*/x?']])
+    expect(seen).toContain('a\\*/x?')
+    expect(argv('grep "a*b" f', glob)).toEqual([['grep', 'a*b', 'f']])
+    expect(argv('cat src/*.java')).toBe('a glob (*, ?, […])')
+    expect(argv('cat src/*.java', () => null)).toMatch(/does not expand/)
+    expect(argv('cat "$D"/*.java', glob)).toMatch(/cannot know/)
+    expect(argv('cat x > out/*.txt', glob)).toBe('a glob in a redirection')
+    expect(argv('for f in src/*.java; do wc -l "$f"; done', glob)).toEqual([['wc', '-l', 'src/A.java'], ['wc', '-l', 'src/B.java']])
+  })
+  it('[ … ], [[ … ]], test, ! and comparisons are read as words', () => {
+    expect(argv('[ -s out.txt ] && echo y')).toEqual([['[', '-s', 'out.txt', ']'], ['echo', 'y']])
+    expect(argv('[ ! -s a ] || [ "$x" = y ]')).toEqual([['[', '!', '-s', 'a', ']'], ['[', '\u0001', '=', 'y', ']']])
+    expect(argv('[[ -s a && -f b ]]')).toMatch(/\[\[/)
+    expect(argv('[[ $f == *.java ]]')).toEqual([['[[', '\u0001', '==', '*.java', ']]']])
+    expect(argv('[[ ! -s a ]]; echo')).toEqual([['[[', '!', '-s', 'a', ']]'], ['echo']])
+    expect(argv('! pgrep -f mvn >/dev/null')).toEqual([['pgrep', '-f', 'mvn']])
+    expect(argv('until [ -s f ] || ! pgrep -f "x" >/dev/null; do sleep 10; done; tail -20 f')).toEqual([['[', '-s', 'f', ']'], ['pgrep', '-f', 'x'], ['sleep', '10'], ['tail', '-20', 'f']])
+    // Still refused: a history-like !, a =command word.
+    expect(argv('echo !x')).toMatch(/!/)
+    expect(argv('=ls')).toMatch(/=/)
   })
 })

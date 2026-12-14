@@ -1,8 +1,9 @@
 import { spawn, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { AUTO_GATE_MATCHER, agentTempDirs, findLinksOut, incomingLinksOut, judgeLocally, packageCaches, sedPrints, withLinksOut, withoutGitGlobals, startSupervisor, type PromptRequest, type SupervisorScope } from '../src/supervisor.js'
+import { AUTO_GATE_MATCHER, agentTaskDirs, agentTempDirs, expandGlob, findLinksOut, incomingLinksOut, judgeLocally, packageCaches, sedPrints, withLinksOut, withoutGitGlobals, startSupervisor, type PromptRequest, type SupervisorScope } from '../src/supervisor.js'
 import { bashRuleMatches } from '@yoda/shared'
 import { CODE_GIT_RULES, codeBashDenials } from '../src/build-tools.js'
 import { DEFAULT_ALLOWED_TOOLS, DEFAULT_DISALLOWED_TOOLS } from '../src/config.js'
@@ -1249,3 +1250,102 @@ describe('re-review 2 of PR #163 (L2): a subagent\'s calls go through the auto-m
     }
   })
 })
+
+describe('1.83.1: live T-HIS round: reads with globs, and the agent polling its own background task', () => {
+  const tmp = tempDir()
+  let wt: string
+  let scope: SupervisorScope
+  const RUN = `0f3c2a1e-${Date.now().toString(16)}-4bcd-9f00-abcdef123456`
+  const uid = process.getuid!()
+  // Claude Code's folder of the run's background tasks, named after a path that holds the run's id.
+  const top = join('/tmp', `claude-${uid}`)
+  const instance = join(top, `-Users-x-yoda-runner-work-${RUN}-wt`)
+  const tasks = join(instance, RUN, 'tasks')
+  const output = join(tasks, 'buhj5g70u.output')
+  const LIVE_GREP = 'grep -n "void \\|totalAmountDiscount" src/test/java/.../CashierPeriodServiceTest.java ...; grep -n "discountByCategory\\|Discount.*Category\\|calculateAmountDue" src/test/java/org/softstone/service/accounting/*.java | head; grep -n "discountByCategory" -A40 src/main/java/.../InvoiceDiscountService.java | head -60'
+  const LIVE_POLL = `until [ -s /private${output} ] || ! pgrep -f "dependency:go-offline" >/dev/null; do sleep 10; done; tail -20 /private${output}`
+  beforeAll(() => {
+    wt = join(tmp.dir, 'wt')
+    const acc = join(wt, 'src/test/java/org/softstone/service/accounting')
+    mkdirSync(acc, { recursive: true })
+    for (const f of ['CashierPeriodServiceTest.java', 'InvoiceDiscountServiceTest.java', '.Hidden.java']) writeFileSync(join(acc, f), 'class X {}\n')
+    mkdirSync(join(wt, 'src/main/java/org/softstone/service'), { recursive: true })
+    writeFileSync(join(wt, '.env'), 'TOKEN=x\n')
+    writeFileSync(join(wt, '.env.local'), 'TOKEN=x\n')
+    symlinkSync('/etc/hosts', join(wt, 'out.txt'))
+    mkdirSync(tasks, { recursive: true })
+    writeFileSync(output, 'BUILD SUCCESS\n')
+    scope = { worktree: wt, roots: [wt], writable: [wt], linksOut: [], runId: RUN }
+  })
+  afterAll(() => {
+    rmSync(instance, { recursive: true, force: true })
+    tmp.remove()
+  })
+  const judge = (command: string, s: Partial<SupervisorScope> = {}) => judgeLocally(bash(command), { ...scope, ...s })
+
+  it('the live grep line with a glob runs without a person', () => {
+    expect(judge(LIVE_GREP)).toMatchObject({ verdict: 'allow' })
+    expect(expandGlob('src/test/java/org/softstone/service/accounting/*.java', wt, [wt])).toEqual([
+      'src/test/java/org/softstone/service/accounting/CashierPeriodServiceTest.java',
+      'src/test/java/org/softstone/service/accounting/InvoiceDiscountServiceTest.java',
+    ])
+    // No match: the word stays as written (bash's default), judged as a path.
+    expect(expandGlob('src/*.kt', wt, [wt])).toEqual([])
+    expect(judge('grep -n x src/*.kt')).toMatchObject({ verdict: 'allow' })
+    for (const cmd of ['ls src/*/java', 'wc -l src/test/java/org/softstone/service/accounting/Cashier?eriod*.java', 'head -5 src/test/java/org/softstone/service/accounting/[CI]*.java', 'cat "src/test/java/org/softstone/service/accounting/"*Test.java']) {
+      expect(judge(cmd).verdict, cmd).toBe('allow')
+    }
+  })
+
+  it('globs keep the checks: outside the roots, links out, credentials, redirects', () => {
+    // A glob whose folder is outside the run's roots is not expanded (not even listed): a person's call.
+    for (const cmd of ['cat /etc/*', 'ls ~/.ssh/*', 'grep -r x ../*', 'cat /private/tmp/*/x']) expect(judge(cmd).verdict, cmd).not.toBe('allow')
+    expect(expandGlob('/etc/*', wt, [wt])).toBeNull()
+    // A match that is a link out of the worktree, or a credential file, is judged like the path itself.
+    expect(judge('cat out.*')).toMatchObject({ verdict: 'deny' })
+    expect(judge('cat .env*')).toMatchObject({ verdict: 'escalate' })
+    // `*` skips dot files, as bash does: `.env` is not read by `cat *`.
+    expect(expandGlob('*', wt, [wt])).not.toContain('.env')
+    // Quoted, it is not a glob; in a redirection, or with a value nobody knows, it is not read.
+    expect(judge('grep -n "a*b" src/x.java')).toMatchObject({ verdict: 'allow' })
+    expect(judge('cat src/x > out/*.txt').verdict).toBe('escalate')
+    expect(judge('cat "$D"/*.java').verdict).toBe('escalate')
+  })
+
+  it('the live poll of the agent\'s own background task runs without a person', () => {
+    expect(agentTaskDirs(RUN)).toContain(join(canonTmp(), `claude-${uid}`, `-Users-x-yoda-runner-work-${RUN}-wt`, RUN, 'tasks'))
+    expect(judge(LIVE_POLL)).toMatchObject({ verdict: 'allow' })
+    for (const cmd of [`tail -20 ${output}`, `[ -s ${output} ]`, `[[ -s ${output} ]]`, `test -s ${output}`, `[ ! -s ${output} ]`, 'pgrep -f "dependency:go-offline"', 'pgrep -lf java', `! pgrep -f mvn >/dev/null`]) {
+      expect(judge(cmd).verdict, cmd).toBe('allow')
+    }
+    // Another run's task folder, or this one without the run's id, is not a root.
+    expect(judge(LIVE_POLL, { runId: undefined }).verdict).toBe('deny')
+    expect(agentTaskDirs('0f3c2a1e-other-run-id')).toEqual([])
+  })
+
+  it('tests and pgrep stay read-only and inside the roots', () => {
+    for (const cmd of ['[ -s /etc/passwd ]', '[[ -f ~/.ssh/id_rsa ]]', 'test -e /etc/hosts', `[ ${output} -nt /etc/passwd ]`]) expect(judge(cmd).verdict, cmd).not.toBe('allow')
+    expect(judge('[ -s .env ]').verdict).toBe('escalate')
+    expect(judge('[ -s a.txt').verdict).toBe('escalate')
+    expect(judge('[[ a == *.java ]]').verdict).toBe('allow')
+    for (const cmd of ['pgrep -F pids.txt', 'pkill -f mvn', 'pgrep -f a b']) expect(judge(cmd).verdict, cmd).not.toBe('allow')
+  })
+
+  it('a task folder that is a link is not a root', () => {
+    const RUN2 = `1a2b3c4d-${Date.now().toString(16)}-4bcd-9f00-abcdef123456`
+    const elsewhere = join(tmp.dir, 'elsewhere')
+    mkdirSync(join(elsewhere, RUN2, 'tasks'), { recursive: true })
+    const linked = join(top, `-x-${RUN2}`)
+    symlinkSync(elsewhere, linked)
+    try {
+      expect(agentTaskDirs(RUN2)).toEqual([])
+    } finally {
+      rmSync(linked)
+    }
+  })
+})
+
+/** The real /tmp (macOS: /private/tmp). */
+function canonTmp(): string {
+  return existsSync('/private/tmp') ? '/private/tmp' : '/tmp'
+}

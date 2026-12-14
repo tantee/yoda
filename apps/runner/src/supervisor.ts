@@ -92,6 +92,8 @@ export type SupervisorScope = {
   home?: string
   /** 1.82.0: the runner's git broker is on: the agent fetches, pulls and pushes its own task branch (`judgeBrokered`). */
   gitBroker?: { branch: string; defaultBranch: string }
+  /** 1.83.1: the run's id: Claude Code's folder of the run's background tasks is found by it (`agentTaskDirs`). */
+  runId?: string
 }
 
 /**
@@ -124,6 +126,143 @@ export function agentTempDirs(worktree: string, env: NodeJS.ProcessEnv = process
   if (slug.length > 200) return []
   const bases = [env.CLAUDE_CODE_TMPDIR, '/tmp', tmpdir()].filter((b): b is string => !!b && b.startsWith('/'))
   return [...new Set(bases.map((b) => join(b, `claude-${uid}`, slug)))]
+}
+
+/**
+ * 1.83.1: Claude Code's folder of this run's background tasks, found by the run's id (the session's id): under
+ * `/tmp/claude-<uid>/`, a folder whose name holds the run's id (the agent's working folder, written with dashes), then
+ * `<runId>/tasks`. Live, Claude Code named the first folder after a path `agentTempDirs` did not guess. None of the
+ * three may be a link (each is checked with lstat), so the root stays where it is named; read only, like the worktree.
+ */
+export function agentTaskDirs(runId: string, env: NodeJS.ProcessEnv = process.env): string[] {
+  const uid = typeof process.getuid === 'function' ? process.getuid() : null
+  if (uid === null || !/^[A-Za-z0-9-]{8,}$/.test(runId)) return []
+  const realDir = (p: string) => {
+    try {
+      const st = lstatSync(p)
+      return st.isDirectory() && !st.isSymbolicLink()
+    } catch {
+      return false
+    }
+  }
+  const out = new Set<string>()
+  const bases = [env.CLAUDE_CODE_TMPDIR, '/tmp', '/private/tmp', tmpdir()].filter((b): b is string => !!b && b.startsWith('/'))
+  for (const b of new Set(bases.map((x) => canon(x)))) {
+    const top = join(b, `claude-${uid}`)
+    if (!realDir(top)) continue
+    let entries: string[]
+    try {
+      entries = readdirSync(top)
+    } catch {
+      continue
+    }
+    for (const e of entries) {
+      if (!e.includes(runId)) continue
+      const tasks = join(top, e, runId, 'tasks')
+      if (realDir(join(top, e)) && realDir(join(top, e, runId)) && realDir(tasks)) out.add(tasks)
+    }
+  }
+  return [...out]
+}
+
+/**
+ * 1.83.1: an unquoted glob in a command, expanded as bash would against the worktree (`*`, `?`, `[…]`; no globstar:
+ * `**` is `*`; names starting with a dot only when the pattern's part does). Only when the part before the first glob
+ * names a place inside the run's read roots, and within limits; null otherwise (the command goes to supervision).
+ * Each match is then judged as a path like any other word (links followed, credentials kept for a person).
+ */
+export function expandGlob(pattern: string, worktree: string, roots: string[]): string[] | null {
+  const rootsC = [...new Set(roots.map((r) => canon(r)))]
+  const parts = pattern.split('/')
+  const isGlob = (seg: string) => /(^|[^\\])[*?[]/.test(seg)
+  const unescape = (seg: string) => seg.replace(/\\(.)/g, '$1')
+  const first = parts.findIndex(isGlob)
+  if (first < 0) return [unescape(pattern)]
+  const fixed = parts.slice(0, first).map(unescape).join('/')
+  const absolute = pattern.startsWith('/')
+  const fixedReal = canon(absolute ? fixed || '/' : fixed || '.', worktree)
+  if (!inside(fixedReal, rootsC)) return null
+  let found: { shown: string; real: string }[] = [{ shown: fixed, real: absolute ? fixed || '/' : join(worktree, fixed) }]
+  let visited = 0
+  for (let n = first; n < parts.length; n++) {
+    const seg = parts[n]!
+    const last = n === parts.length - 1
+    const next: typeof found = []
+    if (seg === '') {
+      // A trailing slash: directories only.
+      for (const f of found) next.push({ shown: `${f.shown}/`, real: f.real })
+      found = next
+      continue
+    }
+    if (!isGlob(seg)) {
+      const name = unescape(seg)
+      for (const f of found) {
+        const real = join(f.real, name)
+        try {
+          lstatSync(real)
+          next.push({ shown: f.shown ? `${f.shown}/${name}` : name, real })
+        } catch {
+          // not there
+        }
+      }
+      found = next
+      continue
+    }
+    const re = globSegment(seg)
+    if (!re) return null
+    for (const f of found) {
+      let entries: Dirent[]
+      try {
+        entries = readdirSync(f.real, { withFileTypes: true })
+      } catch {
+        continue
+      }
+      for (const e of entries) {
+        if (++visited > 20_000) return null
+        if (e.name.startsWith('.') && !unescape(seg).startsWith('.')) continue
+        if (!re.test(e.name)) continue
+        if (!last && !e.isDirectory() && !e.isSymbolicLink()) continue
+        next.push({ shown: f.shown === '' ? e.name : f.shown === '/' ? `/${e.name}` : `${f.shown}/${e.name}`, real: join(f.real, e.name) })
+        if (next.length > 500) return null
+      }
+    }
+    found = next
+  }
+  return found.map((f) => f.shown).sort()
+}
+
+/** One part of a glob as a regular expression over a name, or null for a form it does not read. */
+function globSegment(seg: string): RegExp | null {
+  let re = ''
+  for (let i = 0; i < seg.length; i++) {
+    const c = seg[i]!
+    if (c === '\\') {
+      const d = seg[++i]
+      if (d === undefined) return null
+      re += d.replace(/[.*+?^${}()|[\]\\/-]/g, '\\$&')
+    } else if (c === '*') re += '[^/]*'
+    else if (c === '?') re += '[^/]'
+    else if (c === '[') {
+      let j = i + 1
+      if (seg[j] === '!' || seg[j] === '^') j++
+      if (seg[j] === ']') j++
+      while (j < seg.length && seg[j] !== ']') j++
+      if (j >= seg.length) {
+        re += '\\['
+        continue
+      }
+      let body = seg.slice(i + 1, j)
+      if (body.startsWith('!') || body.startsWith('^')) body = `^${body.slice(1)}`
+      if (/\[[:=.]/.test(body)) return null
+      re += `[${body.replace(/\\/g, '\\\\')}]`
+      i = j
+    } else re += c.replace(/[.*+?^${}()|[\]\\/-]/g, '\\$&')
+  }
+  try {
+    return new RegExp(`^${re}$`, 's')
+  } catch {
+    return null
+  }
 }
 
 /** The scope with its links out found; a walk that did not finish fails closed, as if a link out were there. */
@@ -350,6 +489,8 @@ const NUM = /^\+?\d+[kKmMgGbBcw]?$/
 const SPECS: Record<string, Spec> = {
   ls: { flags: 'aAlh1rtSdFpicunogsmkT', long: ['--all', '--almost-all', '--human-readable', '--directory', '--classify', '--inode', '--size', '--reverse'], values: { '--color': 'opt', '--sort': 'text', '--time-style': 'text' } },
   cat: { flags: 'nbsvetTE' },
+  // 1.83.1: pgrep lists processes by name or command line (pkill, its sibling, is not here; -F reads a file).
+  pgrep: { flags: 'flaxinoqvc', operands: 'text', max: 1 },
   head: { flags: 'qv', values: { '-n': 'num', '-c': 'num', '--lines': 'num', '--bytes': 'num' }, dashNumber: true },
   tail: { flags: 'qvr', values: { '-n': 'num', '-c': 'num', '--lines': 'num', '--bytes': 'num' }, dashNumber: true },
   wc: { flags: 'lwcmL', long: ['--lines', '--words', '--bytes', '--chars'] },
@@ -670,7 +811,8 @@ const FILE_WRITE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit'])
  * redirect to a file, an option it does not know, a shell expansion the reader refuses, goes to supervision.
  */
 export function judgeLocally(req: PromptRequest, scope: SupervisorScope): LocalVerdict {
-  const roots = [...new Set(scope.roots.map((r) => canon(r)))]
+  // 1.83.1: and Claude Code's folder of the run's background tasks, found by the run's id once it is there.
+  const roots = [...new Set([...scope.roots, ...(scope.runId ? agentTaskDirs(scope.runId) : [])].map((r) => canon(r)))]
   const writable = [...new Set(scope.writable.map((r) => canon(r)))]
   const tool = req.tool_name
   if (FILE_READ_TOOLS.has(tool) || FILE_WRITE_TOOLS.has(tool)) {
@@ -709,7 +851,8 @@ export function judgeLocally(req: PromptRequest, scope: SupervisorScope): LocalV
     segments = read.segments
     background = read.operators.includes('&')
   } else {
-    const script = readScript(command, scope.home ? { HOME: scope.home } : {})
+    // 1.83.1: an unquoted glob is expanded against the worktree, and each match judged as a path.
+    const script = readScript(command, scope.home ? { HOME: scope.home } : {}, { glob: (pattern) => expandGlob(pattern, scope.worktree, roots) })
     if (!script.ok) return { verdict: 'escalate', why: `the runner's policy does not read ${script.why}`, normalized }
     const control = script.assigned.find(controlsShell)
     if (control) return { verdict: 'escalate', why: `it sets ${control}, which changes what the shell or the programs it starts do`, normalized }
@@ -955,6 +1098,8 @@ function judgeSegment(seg: ShellSegment, worktree: string, roots: string[], link
     if (args[0] === 'run' && args.length > 1 && sandbox && !args.some(isDynamic)) return allowed('yoda-check run runs it in the runner\'s sandbox')
     return asked(sandbox ? 'yoda-check takes one check name, or run and a command' : 'yoda-check takes one check name')
   }
+  // 1.83.1: the shell's tests (`[ -s f ]`, `[[ … ]]`, `test`) only look at files and compare words.
+  if (name === '[' || name === '[[' || name === 'test') return judgeTest(name, args, worktree, roots)
   if (name === 'sed') return judgeSed(args, worktree, roots)
   if (name === 'find') return judgeFind(args, worktree, roots)
   // An unquoted value the script computes: the shell splits and globs it into words nobody can know.
@@ -964,6 +1109,32 @@ function judgeSegment(seg: ShellSegment, worktree: string, roots: string[], link
   if (spec) return judgeSpec(name, spec, args, worktree, roots)
   if (sandbox && inSandbox(argv, worktree, roots)) return { verdict: 'sandbox', why: `${name} runs the repository's code or build` }
   return asked(`${name} is not a command the runner's policy decides`)
+}
+
+/** The file tests of `test`, `[` and `[[`: the word after one names a file (looked at, never read or run). */
+const TEST_FILE_OPS = new Set(['-a', '-b', '-c', '-d', '-e', '-f', '-g', '-h', '-k', '-p', '-r', '-s', '-u', '-w', '-x', '-G', '-L', '-N', '-O', '-S'])
+
+/**
+ * 1.83.1: `test`, `[ … ]` and `[[ … ]]`: true or false from files and words, nothing run or written. A file a test
+ * looks at is judged as a path (inside the run's read roots, links followed); `-nt`, `-ot` and `-ef` take two.
+ * `-t` (a terminal) and `-v` (a variable) are left out of the file tests.
+ */
+function judgeTest(name: string, args: string[], worktree: string, roots: string[]): Verdict {
+  const end = name === '[' ? ']' : name === '[[' ? ']]' : null
+  if (end && args[args.length - 1] !== end) return asked(`${name} without its ${end}`)
+  const words = end ? args.slice(0, -1) : args
+  if (words.length > 40) return asked(`${name} with too many words`)
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i]!
+    const file = (TEST_FILE_OPS.has(w) && i + 1 < words.length) || ((w === '-nt' || w === '-ot' || w === '-ef') && i > 0)
+    if (!file) continue
+    const paths = w.startsWith('-n') || w.startsWith('-o') || w === '-ef' ? [words[i - 1]!, words[i + 1] ?? ''] : [words[i + 1]!]
+    for (const p of paths) {
+      const bad = checkPath(p, worktree, roots)
+      if (bad) return bad
+    }
+  }
+  return allowed(`${name} tests files and words`)
 }
 
 /** A command name, as written by name (no path, option or unknown value). */
