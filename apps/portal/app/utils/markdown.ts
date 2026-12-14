@@ -1,5 +1,5 @@
 import MarkdownIt from 'markdown-it'
-import { stripMachineNotes, withoutOriginal } from '@yoda/shared'
+import { stripMachineNotes } from '@yoda/shared'
 import { headingSlug, type KnowledgeHeading } from './knowledgeView'
 
 // `html: false` escapes any raw HTML in the source, so the output is safe to bind with v-html.
@@ -46,8 +46,8 @@ md.core.ruler.after('inline', 'task_lists', (state) => {
  * a note a model put where the server did not look, is stripped here too, so a raw note never shows.
  */
 export function renderMarkdown(src: string): string {
-  // 1.84.0: a translation's original (`<!--yoda-original …-->`) is shown by MarkdownView's toggle, never as text.
-  return md.render(stripMachineNotes(withoutOriginal(src ?? '')))
+  // 1.84.0: the mark of a translated text goes with the notes; MarkdownView shows the original core kept behind a toggle.
+  return md.render(stripMachineNotes(src ?? ''))
 }
 
 /**
@@ -56,7 +56,7 @@ export function renderMarkdown(src: string): string {
  */
 export function renderMarkdownDoc(src: string): { html: string; headings: KnowledgeHeading[] } {
   const env = {}
-  const tokens = md.parse(stripMachineNotes(withoutOriginal(src ?? '')), env)
+  const tokens = md.parse(stripMachineNotes(src ?? ''), env)
   const taken = new Set<string>()
   const headings: KnowledgeHeading[] = []
   tokens.forEach((tok, i) => {

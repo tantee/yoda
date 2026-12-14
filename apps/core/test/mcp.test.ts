@@ -1,22 +1,22 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
-import { eq } from 'drizzle-orm'
+import { eq, like } from 'drizzle-orm'
 import Fastify, { type FastifyBaseLogger, type FastifyInstance } from 'fastify'
 import { request } from 'node:http'
 import { Writable } from 'node:stream'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { buildApp, LOGGER_OPTIONS, type AppDeps } from '../src/app.js'
-import { discussions, knowledgeEntries, people, projectMembers, projectRepos, projects, runners, tasks, workItems } from '../src/db/schema.js'
+import { aiCalls, defectReports, discussions, knowledgeEntries, people, projectMembers, projectRepos, projects, runners, tasks, workItems } from '../src/db/schema.js'
 import { InlineJobQueue } from '../src/jobs/queue.js'
 import { createMcpServer } from '../src/mcp/server.js'
 import { meFromPerson } from '../src/runners/records.js'
 import { newRunnerToken } from '../src/runners/tokens.js'
 import { latestTemplate } from '../src/workflow/seed.js'
 import { mockModels, resetDb, testDb, testDeps } from './helpers.js'
-import { textStream } from './ai-mocks.js'
-import { MockLanguageModelV4 } from 'ai/test'
-import { needsTranslation, splitOriginal } from '@yoda/shared'
+import { thaiTranslator } from './ai-mocks.js'
+import { needsTranslation, TRANSLATED_MARK, withoutTranslatedMark } from '@yoda/shared'
+import { originalsForModel } from '../src/ai/language.js'
 import { AiGateway } from '../src/ai/gateway.js'
 import { login, makeApp } from './support.js'
 
@@ -206,12 +206,17 @@ describe('MCP server', () => {
     expect(await call(client, 'heartbeat', { runId })).toEqual({ isError: true, body: { code: 'invalid_state', reason: 'run_not_active' } })
   })
 
-  it('1.84.0: sends the run\'s languages, and no untranslated English reaches the Thai team', async () => {
-    // The fast model "translates" into Thai; anything it is not asked to translate stays as written.
-    const thai = 'ข้อความภาษาไทยจากการแปล'
-    const fast = new MockLanguageModelV4({ modelId: 'claude-haiku-5-5', doStream: async () => ({ stream: textStream(thai) }) })
+  /** A Thai fast model on the app (it copies back the placeholders it is given); its prompts land in `calls`. */
+  const thaiAi = (thai: string, calls: string[] = []) => {
     const deps = app.deps as AppDeps
-    deps.ai = new AiGateway({ db: deps.db, bus: deps.bus, models: mockModels({ fast }), config: deps.config })
+    deps.ai = new AiGateway({ db: deps.db, bus: deps.bus, models: mockModels({ fast: thaiTranslator(thai, calls) }), config: deps.config })
+    return calls
+  }
+  const translateCalls = async () => (await (await testDb()).select().from(aiCalls).where(like(aiCalls.feature, 'translate:%'))).length
+
+  it('1.84.0: sends the run\'s languages, and no untranslated English reaches the Thai team', async () => {
+    const thai = 'ข้อความภาษาไทยจากการแปล'
+    thaiAi(thai)
     const client = await connect((await addRunner('r1')).token)
     const runId = (await ok(client, 'claim_task', { taskId })).runId as string
     const pack = await ok(client, 'get_context_pack', { runId })
@@ -221,31 +226,78 @@ describe('MCP server', () => {
     const db = await testDb()
     const notes = await db.select({ body: knowledgeEntries.body }).from(knowledgeEntries).where(eq(knowledgeEntries.type, 'progress'))
     expect(notes.map((n) => n.body).sort()).toEqual([thai, 'เพิ่มการตรวจเตียงแล้ว'].sort())
-    await ok(client, 'submit_result', { runId, text: 'Transfers into an occupied bed are now refused before the update.', usage: { model: 'fake-model' } })
+    const english = 'Transfers into an occupied bed are now refused before the update.'
+    await ok(client, 'submit_result', { runId, text: english, usage: { model: 'fake-model' } })
     const [row] = await db.select().from(tasks).where(eq(tasks.id, taskId))
     const result = (row!.result as { text: string }).text
-    expect(splitOriginal(result)).toEqual({ text: thai, original: { lang: 'en', text: 'Transfers into an occupied bed are now refused before the update.' } })
-    for (const text of [...notes.map((n) => n.body), splitOriginal(result).text]) expect(needsTranslation(text, 'th'), text).toBe(false)
+    expect(result).toBe(`${thai}\n\n${TRANSLATED_MARK}`)
+    expect(await originalsForModel(db, projectId, [result])).toEqual([english])
+    for (const text of [...notes.map((n) => n.body), withoutTranslatedMark(result)]) expect(needsTranslation(text, 'th'), text).toBe(false)
   })
 
-  it('1.84.0: a runner question reaches people in the team language', async () => {
+  it('1.84.0: a runner question reaches people in the team language, the runner\'s own words in view', async () => {
     const thai = 'เตียงที่รอทำความสะอาดนับว่าว่างไหม'
-    const fast = new MockLanguageModelV4({ modelId: 'claude-haiku-5-5', doStream: async () => ({ stream: textStream(thai) }) })
-    const deps = app.deps as AppDeps
-    deps.ai = new AiGateway({ db: deps.db, bus: deps.bus, models: mockModels({ fast }), config: deps.config })
+    thaiAi(thai)
     const client = await connect((await addRunner('r1')).token)
     const runId = (await ok(client, 'claim_task', { taskId })).runId as string
-    const { discussionId } = (await ok(client, 'ask_human', {
-      runId,
+    const asked = {
       question: 'Should a bed waiting for cleaning count as free?',
       details: 'The requirement does not say what happens to a bed that housekeeping has not released yet.',
       options: ['Count it as free', 'Wait for housekeeping'],
-    })) as { discussionId: string }
+    }
+    const { discussionId } = (await ok(client, 'ask_human', { runId, ...asked })) as { discussionId: string }
     const db = await testDb()
     const [d] = await db.select().from(discussions).where(eq(discussions.id, discussionId))
     expect(d!.question).toBe(thai)
-    expect(splitOriginal(d!.details).text).toBe(thai)
-    for (const text of [d!.question, splitOriginal(d!.details).text]) expect(needsTranslation(text, 'th')).toBe(false)
+    expect(withoutTranslatedMark(d!.details)).toBe(thai)
+    for (const text of [d!.question, withoutTranslatedMark(d!.details)]) expect(needsTranslation(text, 'th')).toBe(false)
+    // Security review of PR #166, finding 4: the original question and options are kept with the details' original.
+    const [original] = await originalsForModel(db, projectId, [d!.details])
+    for (const words of [asked.question, ...asked.options, asked.details]) expect(original).toContain(words)
+  })
+
+  describe('security review of PR #166', () => {
+    it('finding 2: no translation for a run that is not this runner\'s own live run', async () => {
+      const calls = thaiAi('ข้อความ')
+      const mine = await connect((await addRunner('r1')).token)
+      const runId = (await ok(mine, 'claim_task', { taskId })).runId as string
+      const other = await connect((await addRunner('r2')).token)
+      const long = 'Please decide which of these approaches the team prefers for the transfer check.'
+      for (const id of [runId, crypto.randomUUID()]) {
+        expect((await call(other, 'ask_human', { runId: id, question: long, details: long, options: [long, long] })).isError).toBe(true)
+        expect((await call(other, 'post_progress', { runId: id, note: long })).isError).toBe(true)
+        expect((await call(other, 'submit_result', { runId: id, text: long })).isError).toBe(true)
+        expect((await call(other, 'write_knowledge', { runId: id, type: 'fact', title: long, body: long })).isError).toBe(true)
+      }
+      expect(calls).toHaveLength(0)
+      expect(await translateCalls()).toBe(0)
+    })
+
+    it('finding 4: the runner\'s own text is what core parses; the translation is only what people read', async () => {
+      const calls = thaiAi('แก้แล้ว')
+      const client = await connect((await addRunner('r1')).token)
+      const runId = (await ok(client, 'claim_task', { taskId })).runId as string
+      const text = 'Nothing to change in this repository.\n\nYODA-NO-CHANGE: the fix lives in lab/lab-api only'
+      await ok(client, 'submit_result', { runId, text, usage: { model: 'fake-model' } })
+      // The marker line never went to the model, and comes back exactly as written.
+      expect(calls[0]).not.toContain('YODA-NO-CHANGE')
+      const [row] = await (await testDb()).select().from(tasks).where(eq(tasks.id, taskId))
+      expect((row!.result as { text: string }).text).toContain('YODA-NO-CHANGE: the fix lives in lab/lab-api only')
+    })
+
+    it('finding 6: a sensitive defect\'s run is never sent to the translator', async () => {
+      const calls = thaiAi('ข้อความ')
+      const db = await testDb()
+      const [t] = await db.select().from(tasks).where(eq(tasks.id, taskId))
+      await db.insert(defectReports).values({ workItemId: t!.workItemId, kind: 'defect', severity: 'major', steps: [], pageUrl: 'https://app.example.org/', backendBuilds: [], client: {} as never, capturedAt: new Date(), reportedBy: ownerId, sensitive: true })
+      const client = await connect((await addRunner('r1')).token)
+      const runId = (await ok(client, 'claim_task', { taskId })).runId as string
+      const note = 'Patient HN 1234567 hit the transfer bug on ward 5 this morning.'
+      await ok(client, 'post_progress', { runId, note })
+      expect(calls).toHaveLength(0)
+      const notes = await db.select({ body: knowledgeEntries.body }).from(knowledgeEntries).where(eq(knowledgeEntries.type, 'progress'))
+      expect(notes.map((n) => n.body)).toEqual([note])
+    })
   })
 
   describe('project_context', () => {

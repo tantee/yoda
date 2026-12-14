@@ -1411,15 +1411,38 @@ export const aiCalls = pgTable(
 )
 
 /**
- * 1.84.0: translations of text a runner or an AI step wrote in the working language into the team language, cached by
- * the hash of the source text and the target language, so a text read again (a retry, a re-render) costs nothing.
+ * 1.84.0: translations of text a runner or an AI step wrote in the working language into the team language, cached per
+ * project by the hash of the masked source text, the target language and the prompt version, so a text read again (a
+ * retry, a re-render) costs nothing. `state` makes it single-flight: `pending` while one call translates it, `failed`
+ * (no usable translation) for an hour, so a text the model cannot translate is not paid for again and again.
  */
 export const aiTranslations = pgTable('ai_translations', {
   hash: text('hash').primaryKey(),
   lang: text('lang').notNull(),
-  text: text('text').notNull(),
+  /** The translation (with the code placeholders of the masked source); null while pending or after a failure. */
+  text: text('text'),
+  state: text('state').$type<'pending' | 'done' | 'failed'>().notNull().default('done'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 })
+
+/**
+ * 1.84.0: the original a stored translation was made from, kept by core only (never in the text, which people and
+ * agents can write). `key` binds it to the project and the exact text shown (`sha256(project, normalized text)`), so a
+ * person's edit to the text, or the same text in another project, finds nothing and the shown text is what counts.
+ */
+export const aiOriginals = pgTable(
+  'ai_originals',
+  {
+    key: text('key').primaryKey(),
+    /** `sha256(normalized text)`: the portal's lookup, then checked against the reader's projects. */
+    textHash: text('text_hash').notNull(),
+    projectId: uuid('project_id').references(() => projects.id, { onDelete: 'cascade' }),
+    lang: text('lang').notNull(),
+    original: text('original').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('ai_originals_text_hash_idx').on(t.textHash)],
+)
 
 /**
  * A failed or refused AI gateway call (1.40), for the admin's error log: the feature that called, the stable error

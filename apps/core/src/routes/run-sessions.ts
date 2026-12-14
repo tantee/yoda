@@ -4,7 +4,10 @@ import { z } from 'zod'
 import { HttpError, notFound, requireStaff } from '../auth/plugin.js'
 import { authenticateRunner } from '../runners/records.js'
 import { and, eq } from 'drizzle-orm'
-import { toTeamLanguage } from '../ai/language.js'
+import { originalForReader, toTeamLanguage } from '../ai/language.js'
+import { translationWithheld } from '../defects/ai-view.js'
+import { RateLimiter } from '../settings/rate-limit.js'
+import { canSeeProject } from '../work/queries.js'
 import { runSessionEvents } from '../db/schema.js'
 import { getRunSession, listAgentTaskRuns, listTaskRuns, storeSessionSteps, visibleRun } from '../runners/session.js'
 
@@ -12,6 +15,13 @@ const IdParams = z.object({ id: z.string().uuid() })
 const AfterQuery = z.object({ after: z.coerce.number().int().min(0).default(0) })
 const PING_MS = 25_000
 const TranslateBody = z.object({ seq: z.number().int().min(1) })
+const OriginalBody = z.object({ text: z.string().min(1).max(60000) })
+/** On-demand translations one person may ask for, and one run may get (security review of PR #166, finding 3). */
+const TRANSLATE_PER_PERSON = [
+  { max: 20, windowMs: 60_000 },
+  { max: 200, windowMs: 3_600_000 },
+]
+const TRANSLATE_PER_RUN = [{ max: 100, windowMs: 3_600_000 }]
 /** Session steps a person may read in the team language: the agent's words, errors and its result. */
 const TRANSLATABLE = new Set(['text', 'result', 'error'])
 /** A batch of at most 100 steps of at most 4000 characters (UTF-8, plus JSON escapes). */
@@ -23,6 +33,8 @@ const BODY_LIMIT = 2 * 1024 * 1024
  */
 export function runSessionRoutes(app: FastifyInstance): void {
   const open = new Set<() => void>()
+  const perPerson = new RateLimiter(TRANSLATE_PER_PERSON)
+  const perRun = new RateLimiter(TRANSLATE_PER_RUN)
   app.addHook('preClose', async () => {
     for (const cleanup of [...open]) cleanup()
   })
@@ -69,8 +81,24 @@ export function runSessionRoutes(app: FastifyInstance): void {
       .from(runSessionEvents)
       .where(and(eq(runSessionEvents.runId, id), eq(runSessionEvents.seq, seq)))
     if (!step || !TRANSLATABLE.has(step.kind) || !step.text.trim()) throw notFound()
-    const text = await toTeamLanguage(app.deps, { projectId: place.projectId, text: step.text, feature: 'session', keepOriginal: false })
+    // A sensitive or production-site defect's run: its words stay out of core's AI (finding 6).
+    if (await translationWithheld(app.deps.db, place.workItemId)) return { text: step.text, translated: false }
+    // Limited per person and per run, on top of the cache, the single flight and the daily cap (finding 3).
+    for (const r of [perPerson.take(request.me.id), perRun.take(id)]) {
+      if (!r.ok) throw new HttpError(429, { error: 'rate_limited', retryAfter: r.retryAfter })
+    }
+    const text = await toTeamLanguage(app.deps, { projectId: place.projectId, taskId: place.taskId, text: step.text, feature: 'session', keepOriginal: false })
     return { text, translated: text !== step.text }
+  })
+
+  /**
+   * 1.84.0: the original of a text core translated (the portal's "show original" toggle). Only one core kept for this
+   * exact text, in a project the reader can see; `{ original: null }` for any other (a forged mark, an edited text).
+   */
+  app.post('/translations/original', async (request) => {
+    const { text } = OriginalBody.parse(request.body)
+    const me = request.me
+    return { original: await originalForReader(app.deps.db, me, text, (projectId) => canSeeProject(app.deps.db, me, projectId)) }
   })
 
   /** Server-sent events: `event: session` with `{ runId, events }` for each batch the runner sends. */

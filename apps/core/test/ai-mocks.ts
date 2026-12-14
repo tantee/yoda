@@ -83,3 +83,25 @@ export function scriptedModel(modelId: string, turns: Turn[]) {
     doStream: async () => ({ stream: turnStream(turns[Math.min(n++, turns.length - 1)]!) }),
   })
 }
+
+/**
+ * 1.84.0: a fast model that "translates" into `thai`, copying back every placeholder (`⟦n⟧`) of the masked text it was
+ * given, as the translation prompt asks. `calls` gets each prompt's user text; `delayMs` makes it slow.
+ */
+export function thaiTranslator(thai: string | ((user: string) => string), calls: string[] = [], delayMs = 0): MockLanguageModelV4 {
+  return new MockLanguageModelV4({
+    modelId: 'claude-haiku-5-5',
+    doStream: async ({ prompt }) => {
+      const user = prompt
+        .filter((m) => m.role === 'user')
+        .flatMap((m) => (Array.isArray(m.content) ? m.content : []))
+        .map((p) => ('text' in p ? p.text : ''))
+        .join('\n')
+      calls.push(user)
+      if (delayMs) await new Promise((r) => setTimeout(r, delayMs))
+      const slots = [...new Set(user.match(/⟦\d+⟧/g) ?? [])]
+      const text = typeof thai === 'function' ? thai(user) : [thai, ...slots].join(' ')
+      return { stream: textStream(text, 200, 150) }
+    },
+  })
+}

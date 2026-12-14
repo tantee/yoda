@@ -93,43 +93,27 @@ export function needsTranslation(text: string, team: WorkLanguage, minWords = 3)
   return hasThai(prose)
 }
 
-// --- The English original behind a translation ----------------------------------------------------------------
-
-/** A translated text keeps its original in a machine note the portal shows behind a toggle (never sent to a model). */
-export const ORIGINAL_NOTE = 'yoda-original'
-
-/** The translated text with its original appended as a `<!--yoda-original {...}-->` note. */
-export function withOriginal(translated: string, original: string, lang: WorkLanguage): string {
-  // JSON has no `>` outside strings, so escaping every `>` keeps a `-->` in the text from ending the note.
-  const body = JSON.stringify({ lang, text: original }).replace(/>/g, '\\u003e')
-  return `${translated.trimEnd()}\n\n<!--${ORIGINAL_NOTE} ${body}-->`
-}
-
-/** A text split from its original note: the shown text, and the original when there is one. */
-export function splitOriginal(text: string): { text: string; original: { lang: WorkLanguage; text: string } | null } {
-  const at = text.lastIndexOf(`<!--${ORIGINAL_NOTE} `)
-  if (at < 0) return { text, original: null }
-  const end = text.indexOf('-->', at)
-  const body = text.slice(at + ORIGINAL_NOTE.length + 5, end < 0 ? undefined : end)
-  const shown = (text.slice(0, at) + (end < 0 ? '' : text.slice(end + 3))).trimEnd()
-  try {
-    const v = JSON.parse(body) as { lang?: unknown; text?: unknown }
-    const lang = WorkLanguage.safeParse(v.lang)
-    if (typeof v.text === 'string' && lang.success) return { text: shown, original: { lang: lang.data, text: v.text } }
-  } catch {
-    // a broken note is dropped, never shown
-  }
-  return { text: shown, original: null }
-}
-
-/** The text without its original (for a model, a notification or an excerpt). */
-export const withoutOriginal = (text: string): string => splitOriginal(text).text
+// --- The original behind a translation -----------------------------------------------------------------------
 
 /**
- * What a model reads of a stored text: the original a translation was made from (it is in the working language,
- * and an AI-to-AI hand-off stays in it), else the text itself.
+ * The mark core appends to a text it translated (security review of PR #166, finding 1). It carries no data: the
+ * original is kept by core alone (`ai_originals`), bound to the project and to the exact text shown, so a mark written
+ * by a person or an agent, or a text a person edited after, finds no original and the shown text is all there is.
  */
-export function forModel(text: string): string {
-  const s = splitOriginal(text)
-  return s.original ? s.original.text : s.text
+export const TRANSLATED_MARK = '<!--yoda-translated-->'
+
+export const hasTranslatedMark = (text: string): boolean => text.includes(TRANSLATED_MARK)
+
+/** The text without the mark (for a model, a notification, an excerpt or a place outside Yoda). */
+export const withoutTranslatedMark = (text: string): string => (hasTranslatedMark(text) ? text.split(TRANSLATED_MARK).join('').trimEnd() : text)
+
+/**
+ * The shown text an original is bound to: HTML comments (machine notes, the mark) dropped and white space collapsed,
+ * so storing the text with its notes, or rendering it, does not change it; any edit to the words does.
+ */
+export function shownText(text: string): string {
+  return text
+    .replace(/<!--[\s\S]*?(?:-->|$)/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
 }

@@ -1,4 +1,5 @@
-import { ContextPack, forModel, LATE_APPROVAL_HOURS, type DevProfile, type Me, type PackEntry } from '@yoda/shared'
+import { ContextPack, LATE_APPROVAL_HOURS, withoutTranslatedMark, type DevProfile, type Me, type PackEntry } from '@yoda/shared'
+import { originalsForModel } from '../ai/language.js'
 import { phaseInputs } from '../work/phases.js'
 import { and, desc, eq, getTableColumns, gt, inArray, isNotNull, isNull, or, sql, type SQL } from 'drizzle-orm'
 import { AiRefused, type AiGateway } from '../ai/gateway.js'
@@ -114,9 +115,12 @@ export async function buildContextPack(
     : []
   const textOf = new Map(texts.map((x) => [x.id, x.text ?? '']))
   const withheld = (await sensitiveDefectIds(db, [t.workItemId])).has(t.workItemId)
-  const inputs = t.inputs.map((i) => {
+  // 1.84.0: a result core translated is read in the original it kept for that exact text (an AI-to-AI hand-off stays
+  // in the working language); any other text, an edited one too, as shown (security review of PR #166, finding 1).
+  const resultTexts = await originalsForModel(db, t.projectId, t.inputs.map((i) => i.result.text))
+  const inputs = t.inputs.map((i, n) => {
     // A sensitive defect: the earlier steps' notes may repeat the report's data.
-    const parts = [withheld ? '[withheld: sensitive defect report]' : i.result.text.trim()]
+    const parts = [withheld ? '[withheld: sensitive defect report]' : resultTexts[n]!.trim()]
     for (const a of i.attachments) {
       const text = a.noAi ? '' : textOf.get(a.id)?.trim()
       if (text) parts.push(`File ${oneLine(a.fileName)}:\n${text}`)
@@ -147,17 +151,23 @@ export async function buildContextPack(
     deps.ai,
   )
   const related = hits.filter((h) => !included.has(h.id)).map(toPackEntry)
+  const lists = [documents, decisions, progress, memory, related]
+  const originals = await originalsForModel(db, t.projectId, lists.flat().map((e) => e.text))
+  const [docs, decs, prog, mem, rel] = (() => {
+    let n = 0
+    return lists.map((l) => l.map((e) => ({ ...e, text: originals[n++]! })))
+  })()
 
   const pack = ContextPack.parse({
     task: { id: t.id, title: t.title, instructions: t.instructions, feedback: t.feedback, stepKey: t.stepKey, attempt: t.attempt, approvalAnswers: await lateApprovalAnswers(db, t.id) },
     workItem: { id: item.id, title, description: item.description, priority: item.priority },
     project: { id: project.id, name: project.name, description: project.description, context: projectContext },
     inputs,
-    documents,
-    decisions,
-    progress,
-    memory,
-    related,
+    documents: docs,
+    decisions: decs,
+    progress: prog,
+    memory: mem,
+    related: rel,
   })
   return fit(pack, opts.maxChars ?? PACK_MAX_CHARS)
 }
@@ -174,8 +184,8 @@ const oneLine = (s: string) => s.replace(/\s*[\r\n]+\s*/g, ' ').trim()
  * Stored text inside a `~~~text` fence, so it can never pose as a heading of the pack. Every `~` followed by
  * another gets a backslash, so no run of tildes in the text can close the fence.
  */
-/** A fenced block of stored text; a translated text gives the model its working-language original (1.84.0). */
-export const fence = (text: string) => `~~~text\n${forModel(text).replace(/~(?=~)/g, '~\\')}\n~~~`
+/** A fenced block of stored text, as shown (1.84.0: without a translation's mark; the pack reads originals itself). */
+export const fence = (text: string) => `~~~text\n${withoutTranslatedMark(text).replace(/~(?=~)/g, '~\\')}\n~~~`
 
 const blockOf = (e: PackEntry) => `### ${draft(e)}${oneLine(e.title)}\n\n${fence(e.text.trimEnd())}`
 /** Characters one entry adds to the rendered document (block plus its line break). */

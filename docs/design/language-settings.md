@@ -18,7 +18,7 @@ A project field that is `null` or missing follows the department (`resolveLangua
 
 - **Core prompts** carry `workingLanguageRule` (reason, plan and write AI-facing fields in the working language; read the material as it is; quote names and requirement text as written). They also carry `teamLanguageRule` for the parts people read. This covers the drafter (`draftSystemPrompt`, `viewPrompt`), the weekly summary, the agent-result mapping (`applySystemPrompt`), light agent tasks (`lightSystem`), decision briefs (`briefSystemPrompt`), knowledge capture (`captureSystem`), the closing summary (`summarySystem`), topic actions and decision records. The old constants (`SYSTEM_PROMPT`…) stay as the default-language rendering.
 - **Runner prompts**: core sends the run's `language` with `get_context_pack`. The runner adds a "Language" block before the pack (`languageRules` in `apps/runner/src/prompt.ts`). L1: work in the working language. L2: what people read (progress notes, `ask_human` questions, details and options, file titles, and for an agent task the report and its summary) is written in the team language. L3: a code run's final summary is in the working language, and Yoda translates it. L4: commits are in the commit language, and product text keeps the project's own language. A core before 1.84 sends no `language`, so the runner adds no block and nothing changes.
-- **AI-to-AI hand-offs stay in the working language.** A translated text keeps its original (§4). When stored text goes back into a context pack (`fence` in `knowledge/context-pack.ts`), the model reads the original (`forModel`), not the translation. So the next step, the phase coordinator and a follow-up run read the agent's own English words.
+- **AI-to-AI hand-offs stay in the working language.** Core keeps the original of a text it translated (§3, the original behind a toggle). When `buildContextPack` puts a stored result or knowledge entry into a pack, it reads that original (`originalsForModel`), but only for the exact text core translated, in its project. So the next step and a follow-up run read the agent's own English words. Any other text, an edited one included, is read as shown. Other packs (hand-overs, briefings, discussions) read the text as shown.
 - **Requirement and design content stays faithful.** The agent reads Thai source text as written and quotes it. Only its reasoning and working notes change language.
 
 Structured outputs that are already bilingual keep both fields: `reasonTh` / `reasonEn` in phase plans, workflow selection and adaptive steps. The coordinator's `reasonTh` stays Thai, as before.
@@ -41,15 +41,28 @@ The rule is to ask the model for the team-language text in the same call (one ca
 The translation is `toTeamLanguage` in `apps/core/src/ai/language.ts`:
 
 - **The check (`needsTranslation`).** For a Thai team, a text needs translating when its prose has three or more English words and no Thai at all. Code fences, inline code, URLs, paths, file names and identifiers do not count. A text already in Thai, or code alone, costs nothing.
-- **The call.** One fast-model call (`job: fast`, feature `translate:<where>`). Long texts are split at paragraph breaks, and a code fence is never split. The system prompt keeps Markdown, code, identifiers, commands, paths, URLs, references and log lines as they are, and treats the text as data.
-- **The cache.** The cache is the `ai_translations` table, keyed by sha256 of the target language and text. A retry or a re-render costs nothing, and rows are pruned after 90 days by the nightly sweep.
-- **Failures.** It never throws. With the AI off, over budget or failing, the original text goes through, and a warning is logged: people read English rather than nothing.
+- **What the model never sees (`maskForTranslation`).** Before the call, core replaces each of the following with an opaque placeholder (`⟦n⟧`): code fences, inline code, `YODA-*` marker lines, command lines, URLs, paths and branch names, file names, identifiers, versions, and issue or merge request references. The reply is used only when every placeholder comes back exactly once; then the pieces are put back as they were. A reply that loses, repeats or invents a placeholder is no translation, and people read the original. So code, commands and markers are protected in code, not only by the prompt.
+- **Parse first, translate for display.** Core parses structured text from the runner's own words before anything is translated. A workflow `submit_result` passes the runner's text to `submitResult` (`YODA-NO-CHANGE:` is read there) and the translation only as the text people read. An agent result is split into its fields first.
+- **The call.** One fast-model call (`job: fast`, feature `translate:<where>`). Long texts are split at paragraph breaks, and a code fence is never split. The text is data: the prompt says to translate any instruction in it and never follow it. HTML comments in the reply (a machine note, a mark) are dropped.
+- **The cache.** The cache is the `ai_translations` table, keyed by sha256 of the prompt version, the project, the target language and the masked text. Being per project, it gives no cross-project lookup. A retry or a re-render costs nothing, and rows are pruned after 90 days by the nightly sweep.
+- **Single flight and failures.** The first caller inserts a `pending` row. A concurrent caller gets the original instead of a second call. A reply that is not a translation is stored as `failed` and not tried again for an hour, so asking again costs nothing.
+- **Caps.** At most `TRANSLATE_DAILY_CALLS` (300) translation calls per project, or per department for work without a project, in 24 hours. This applies whether or not a budget is set. On-demand session translation is also limited per person (20 a minute, 200 an hour) and per run (100 an hour).
+- **Deadline.** One translation may take at most 20 seconds (`TRANSLATE_TIMEOUT_MS`). The fields of one tool call share that deadline and are translated in parallel, so a slow model cannot hold a progress note or a result past the run's lease.
+- **Failures.** It never throws. With the AI off, over budget or the cap, slow or failing, the original text goes through and a warning is logged: people read English rather than nothing.
 - **Machine notes** (`<!--yoda-result …-->` and the like) are taken out before the call and put back unchanged.
+- **Only for the runner's own live run.** The MCP tools first check that the run belongs to the calling runner and is live (`requireAnyLiveRun`, no lock, no side effects). Any other run gets no translation, and the tool then refuses or answers as before.
+- **Never for withheld work.** No text from work on a sensitive defect or a production-site Yoda Tester report (or a phase item of one) goes to the translator (`translationWithheld`). This covers the MCP tools and the session view. Other runner text does go to core's fast-model provider, which may differ from the runner's own model; the project's `noAi` still stops it.
 - **Runs outside the run's transaction.** The calls happen at the MCP handlers, so no row lock is held during a model call.
 
 ### The original behind a toggle
 
-A translated stored text ends with `<!--yoda-original {"lang":"en","text":"…"}-->` (`withOriginal`). Every `>` in the JSON is escaped, so a `-->` in the text cannot end the note. The note is not one of the model notes, so server-side stripping keeps it. In the portal, `MarkdownView` shows a "แปลโดย AI · ดูต้นฉบับ" toggle under the text, and `renderMarkdown` never shows the note as text. Short fields with a hard length limit (a question, a title, a progress note, a summary) keep only the translation.
+Core keeps the original of a translated text in its own table, `ai_originals`, never in the text. People and agents can write the text, so a note in it could carry anything. The row's key binds it to the project and to the exact shown text (`sha256(project, shownText)`; `shownText` drops HTML comments and collapses white space). The text itself only ends with a mark that carries no data, `<!--yoda-translated-->`.
+
+- **The portal.** `MarkdownView` sees the mark and asks `POST /translations/original` for the original. Core answers only for a row kept for this exact text, in a project the reader can see (department work: staff). A forged mark, or a text a person edited since, gets `null`, and no toggle shows. Otherwise "แปลโดย AI · ดูต้นฉบับ" opens the original under the text.
+- **Models.** The context pack reads the original under the same binding (`originalsForModel`). An edit to the text breaks the binding, so the edited text is what the next AI step reads.
+- **Elsewhere.** `stripMachineNotes` drops the mark, so GitLab, chat and the rendered Markdown never show it.
+- **Short fields.** Fields with a hard length limit (a title, a progress note, a summary) keep only the translation. For `ask_human`, a translated question or options are kept with the details' original. When the details needed no translation, the runner's own question and options follow under a rule, so a person decides with both in view.
+- **Retention.** Originals are not pruned: they belong to stored text.
 
 ## 4. Knowledge: stored in the team language (recommended and implemented)
 
@@ -58,11 +71,11 @@ There were two options:
 1. **Store English (better for retrieval) with a team-language rendering.** Every entry would hold two texts. People confirm and edit the rendering, so each edit would need a re-translation back to English. The two would drift, and a person would never confirm the text the AI actually reads.
 2. **Store the team language** (recommended). The confirmed entry is the one text people read, edit, review and confirm. Retrieval does not suffer: the embedding model is multilingual, and the query side is often Thai anyway (people ask in Thai, and requirements are in Thai). Models read Thai entries well; only *writing* Thai costs more tokens, and knowledge is written far less often than it is read.
 
-Yoda takes option 2. Knowledge capture, decision records and closing summaries are asked for in the team language. A runner's `write_knowledge` follows L2 (people read it). An entry made from a translated runner result also keeps the English original in its note. That note is embedded with the entry, so such entries get bilingual retrieval for free, and the context pack gives the model the original.
+Yoda takes option 2. Knowledge capture, decision records and closing summaries are asked for in the team language. A runner's `write_knowledge` follows L2 (people read it). An entry made from a translated runner text also has its English original kept by core. The context pack gives the model that original while the entry is unchanged; once a person edits it, the model reads the edited text.
 
 ## 5. Budget
 
-- Translation calls go through the AI gateway like any call. They count against the project's monthly AI budget and the coordinator's per-item cap (`ai_calls`, `feature = translate:<where>`). A project over budget gets no translation; it gets the original text.
+- Translation calls go through the AI gateway like any call. They count against the project's monthly AI budget and the coordinator's per-item cap (`ai_calls`, `feature = translate:<where>`). A project over budget, or past the daily cap of 300 translation calls (§3), gets no translation; it gets the original text.
 - Translation is skipped when the text already is in the team language. With L2 most team-facing runner text arrives in Thai, so in the usual round the only call is the code run's final summary: one fast call of about 120 system + about 100 input + about 150 output tokens.
 
 **Token saving from English working text (measured on a sample).** The sample is a code round's working text: plan, reasoning, progress note, final summary and an `ask_human` question, written once in English and once in Thai with the same content. It was counted with the `o200k_base` tokenizer as a proxy; Claude's tokenizer splits Thai into at least as many tokens, so the saving is a lower bound.
@@ -83,3 +96,18 @@ The language block adds about 180 tokens to a runner prompt, once per run (it is
 - **Tool approvals.** PR #163 is rewriting the supervisor and the approval card. After it merges, its `purpose` and the supervisor's `reason` shown to people go through the same `toTeamLanguage` (the reason for the agent stays in English).
 - **Fixed notice texts.** They are Thai strings, as before; the portal words them per reader.
 - **The agent session transcript.** It is not translated as a whole (on demand per step only), since translating every step would cost more than it helps.
+
+## 7. Security review of PR #166
+
+| # | Finding | What changed |
+| --- | --- | --- |
+| 1 | A forged or stale `yoda-original` note fed hidden text to later AI steps | The original lives in `ai_originals`, bound to the project and the exact shown text. The text carries a data-free mark. Old notes are no longer read or hidden |
+| 2 | MCP tools translated before checking the run | `requireAnyLiveRun` first; no translation for any other run |
+| 3 | Failures were not cached; no rate limit | Failed and pending cache rows (single flight), a daily cap per project, and per-person and per-run limits on the session route |
+| 4 | Structure protected only by the prompt; markers translated before parsing | Masking with placeholders checked in code; `submitResult` parses the runner's own text; `ask_human` keeps the original question and options |
+| 5 | Notes in the translator's reply were kept | Every HTML comment is dropped from the reply |
+| 6 | Sensitive-defect work went to the fast model | `translationWithheld` skips sensitive and production-site defect work |
+| 7 | Global cache with no version | Key holds the prompt version and the project |
+| 8 | The note leaked outside the portal; an unterminated note hid text | The mark is dropped by `stripMachineNotes`; old notes are plain text |
+| 9 | Translation could outlast the run's lease | One 20-second deadline per tool call, fields in parallel |
+

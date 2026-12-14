@@ -7,7 +7,8 @@ as a GitHub Release, and the version without the `v` is the image tag a host run
 ## 1.84.0 — 2026-12-14
 
 **Language settings: the AI works in English, people read their team's language.** One migration
-(`0096_language_settings`: a `language` column on `projects` and the `ai_translations` cache). Upgrade core, the portal
+(`0096_language_settings`: a `language` column on `projects`, the `ai_translations` cache and the `ai_originals`
+table). Upgrade core, the portal
 and runners. A runner older than 1.84 keeps working as before (its prompt follows the goal's language). Design:
 [language settings](docs/design/language-settings.md).
 
@@ -23,15 +24,21 @@ and runners. A runner older than 1.84 keeps working as before (its prompt follow
   that still arrives in another language (progress notes, `ask_human` questions, details and options, file titles,
   knowledge, an agent task's report and summary, a code run's final summary) is translated at the MCP boundary. This
   is one cached fast-model call billed to the project, only when the prose is not already in the team language. Code,
-  identifiers, commands, paths and log lines are never translated. A merge request description is translated too, with
-  the agent's original in a closed section.
-- **The original stays one click away.** A translated text keeps its original in a `yoda-original` note. The portal
-  shows it under the text behind "แปลโดย AI · ดูต้นฉบับ", and the next AI step reads the original, so hand-offs between
-  AI steps stay in English. In the agent session view, any step of the agent can be translated on demand.
-- **Knowledge is stored in the team language** (people confirm the text the AI reads). Entries made from a translated
-  runner text also carry the English original.
-- **Budget.** Translations count against the project's AI budget (`ai_calls` feature `translate:<where>`). On a sample
-  round, English working text was 34% fewer tokens than the same text in Thai (design §5).
+  identifiers, commands, paths, markers and log lines are replaced by placeholders before the call, so the model never
+  sees them, and they come back exactly as written. Core parses markers such as `YODA-NO-CHANGE:` from the runner's own
+  text, never from a translation. A merge request description is translated too, with the agent's original in a closed
+  section. Only the calling runner's own live run is translated, and never work on a sensitive or production-site
+  defect.
+- **The original stays one click away.** Core keeps the original of a translated text in its own table, bound to the
+  project and the exact text; the text carries only a data-free mark. The portal shows the original under the text
+  behind "แปลโดย AI · ดูต้นฉบับ", and the next step's context pack reads it, so hand-offs between AI steps stay in
+  English. A text a person edits, or a mark someone writes, has no original: people and the AI read the text as it is.
+  In the agent session view, any step of the agent can be translated on demand.
+- **Knowledge is stored in the team language** (people confirm the text the AI reads).
+- **Budget.** Translations count against the project's AI budget (`ai_calls` feature `translate:<where>`), with at most
+  300 translation calls per project a day even without a budget. A failed translation is not retried for an hour,
+  concurrent requests make one call, and on-demand session translation is rate limited. On a sample round, English
+  working text was 34% fewer tokens than the same text in Thai (design §5).
 
 ## 1.83.0 — 2026-12-14
 

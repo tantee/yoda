@@ -30,12 +30,16 @@ export function useRoute() {
   return testRoute
 }
 
-/** `useApi` stand-in: records the calls a component makes. */
+/** `useApi` stand-in: records the calls a component makes, and answers them with `setApiResponder`'s function. */
 export const apiCalls: { url: string; opts?: unknown }[] = []
+let apiResponder: ((url: string, opts?: unknown) => unknown) | null = null
+export function setApiResponder(fn: ((url: string, opts?: unknown) => unknown) | null): void {
+  apiResponder = fn
+}
 export function useApi() {
   return async (url: string, opts?: unknown) => {
     apiCalls.push({ url, opts })
-    return undefined
+    return apiResponder ? apiResponder(url, opts) : undefined
   }
 }
 

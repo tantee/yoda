@@ -44,12 +44,15 @@ import {
   splitAgentResult,
   type AgentResult,
 } from '@yoda/shared'
-import { projectLanguages, projectOfRun, toTeamLanguage, withOriginalDetails, type TeamTextInput } from '../ai/language.js'
+import { projectLanguages, projectOfRun, toTeamLanguage, TRANSLATE_TIMEOUT_MS, withOriginalDetails, type TeamTextInput } from '../ai/language.js'
+import { translationWithheld } from '../defects/ai-view.js'
+import { agentTasks, tasks } from '../db/schema.js'
+import { eq } from 'drizzle-orm'
 import type { FastifyBaseLogger } from 'fastify'
 import { z, ZodError } from 'zod'
 import type { AppDeps } from '../app.js'
 import { HttpError } from '../auth/plugin.js'
-import { asOwner, claimTask, heartbeat, listAvailableTasks, myRuns, nowOf, releaseRun, type RunnerCtx } from '../runners/claims.js'
+import { asOwner, claimTask, heartbeat, listAvailableTasks, myRuns, nowOf, releaseRun, requireAnyLiveRun, type RunnerCtx } from '../runners/claims.js'
 import { runWork } from '../work/context.js'
 import { keptSessions } from '../runners/sessions.js'
 import { reportToolDecisions, requestToolApproval, toolApprovalStatus } from '../runners/tool-approvals.js'
@@ -83,22 +86,42 @@ function runnerTools(deps: AppDeps, rc: RunnerCtx): Record<string, ToolDef<z.Any
   const byRun = async <A, W>(runId: string, agent: () => Promise<A>, workflow: () => Promise<W>): Promise<A | W> =>
     (await isAgentRun(deps, runId)) ? agent() : workflow()
   /**
-   * 1.84.0: text a person reads, in the team language. Runners work in the working language; what they write for
+   * 1.84.0: where a run's text for people is translated. Runners work in the working language; what they write for
    * people is asked in the team language, and anything that still arrives in another one is translated here, outside
-   * the run's transaction (a cached fast-model call, billed to the project), the original kept behind it.
+   * the run's transaction (a cached fast-model call, billed to the project). Only once the run is checked as this
+   * runner's own live run (security review of PR #166, finding 2): any other run gets no translation, and the tool
+   * itself then refuses or answers as before. Work on a sensitive or production-site defect is never sent (finding 6).
+   * One deadline for all the fields of a call, so a slow model cannot hold the call past the run's lease (finding 9).
    */
-  const teamText = async (runId: string, text: string, feature: string, opts: Pick<TeamTextInput, 'max' | 'keepOriginal'> = {}) =>
-    toTeamLanguage(deps, { projectId: await projectOfRun(deps.db, runId), text, feature, ...opts })
-  /** An agent task's result with its summary, report and open points in the team language. */
+  type TextPlace = { projectId: string | null; taskId: string | null; signal: AbortSignal }
+  const textPlace = async (runId: string): Promise<TextPlace | null> => {
+    let run: Awaited<ReturnType<typeof requireAnyLiveRun>>
+    try {
+      run = await requireAnyLiveRun(deps.db, rc, runId, nowOf(deps))
+    } catch {
+      return null
+    }
+    const [row] = run.taskId
+      ? await deps.db.select({ projectId: tasks.projectId, workItemId: tasks.workItemId }).from(tasks).where(eq(tasks.id, run.taskId))
+      : run.agentTaskId
+        ? await deps.db.select({ projectId: agentTasks.projectId, workItemId: agentTasks.workItemId }).from(agentTasks).where(eq(agentTasks.id, run.agentTaskId))
+        : []
+    if (!row || (await translationWithheld(deps.db, row.workItemId))) return null
+    return { projectId: row.projectId, taskId: run.taskId, signal: AbortSignal.timeout(TRANSLATE_TIMEOUT_MS) }
+  }
+  const teamText = async (place: TextPlace | null, text: string, feature: string, opts: Pick<TeamTextInput, 'max' | 'keepOriginal' | 'original'> = {}) =>
+    place ? toTeamLanguage(deps, { projectId: place.projectId, taskId: place.taskId, signal: place.signal, text, feature, ...opts }) : text
+  /** An agent task's result (parsed from the runner's own text first) with its summary, report and open points in the team language. */
   const agentResultForTeam = async (i: SubmitInput): Promise<AgentResult> => {
     const r = i.agent ?? splitAgentResult(i.text, { withPatch: true })
-    return {
-      ...r,
-      summary: await teamText(i.runId, r.summary, 'agent-result', { max: 2000, keepOriginal: false }),
-      report: await teamText(i.runId, r.report, 'agent-result', { max: 50000 }),
-      partial: r.partial ? await teamText(i.runId, r.partial, 'agent-result', { max: 500, keepOriginal: false }) : r.partial,
-      ...(r.missing ? { missing: await Promise.all(r.missing.map((m) => teamText(i.runId, m, 'agent-result', { max: 200, keepOriginal: false }))) } : {}),
-    }
+    const place = await textPlace(i.runId)
+    const [summary, report, partial, missing] = await Promise.all([
+      teamText(place, r.summary, 'agent-result', { max: 2000, keepOriginal: false }),
+      teamText(place, r.report, 'agent-result', { max: 50000 }),
+      r.partial ? teamText(place, r.partial, 'agent-result', { max: 500, keepOriginal: false }) : r.partial,
+      r.missing ? Promise.all(r.missing.map((m) => teamText(place, m, 'agent-result', { max: 200, keepOriginal: false }))) : undefined,
+    ])
+    return { ...r, summary, report, partial, ...(missing ? { missing } : {}) }
   }
   return {
     list_available_tasks: tool({
@@ -133,14 +156,18 @@ function runnerTools(deps: AppDeps, rc: RunnerCtx): Record<string, ToolDef<z.Any
         'Get everything known about the run\'s task: the task, the work item, knowledge and the code (repos, issues, the branch to push). Returns { text, code, capability, files, filesLeftOut, language }: language is the working, team and commit language of the run; files are the step\'s real files the runner copies into in/. Read text first. When done, report with post_progress and finish with submit_result (or ask_human / release_task).',
       input: RunRef,
       run: async (i) => {
-        // 1.84.0: the run's languages (the runner tells its agent to work in one and write for people in the other).
-        const language = await projectLanguages(deps.db, deps.config, await projectOfRun(deps.db, i.runId))
+        // 1.84.0: the run's languages (the runner tells its agent to work in one and write for people in the other),
+        // read once the pack call has checked the run is this runner's (security review of PR #166, finding 2).
+        const language = async () => projectLanguages(deps.db, deps.config, await projectOfRun(deps.db, i.runId))
         const pack = await byRun(
           i.runId,
-          async () => ({ ...(await getAgentContextPack(deps, rc, i.runId)), language }),
+          async () => {
+            const pack = await getAgentContextPack(deps, rc, i.runId)
+            return { ...pack, language: await language() }
+          },
           async () => {
             const { text, code, capability, files, filesLeftOut, session } = await getContextPack(deps, rc, i.runId)
-            return { text, code, capability, files, filesLeftOut, language, ...(session ? { session } : {}) }
+            return { text, code, capability, files, filesLeftOut, language: await language(), ...(session ? { session } : {}) }
           },
         )
         // 1.83.0: the agent baseline the run gets (a runner before 1.83 ignores it). Never fails the pack.
@@ -201,11 +228,12 @@ function runnerTools(deps: AppDeps, rc: RunnerCtx): Record<string, ToolDef<z.Any
       input: WriteKnowledgeInput,
       // 1.84.0: knowledge is stored in the team language (docs/design/language-settings.md §4).
       run: async (raw) => {
-        const i = {
-          ...raw,
-          title: await teamText(raw.runId, raw.title, 'knowledge', { max: 200, keepOriginal: false }),
-          body: await teamText(raw.runId, raw.body, 'knowledge', { max: 20000 }),
-        }
+        const place = await textPlace(raw.runId)
+        const [title, body] = await Promise.all([
+          teamText(place, raw.title, 'knowledge', { max: 200, keepOriginal: false }),
+          teamText(place, raw.body, 'knowledge', { max: 20000 }),
+        ])
+        const i = { ...raw, title, body }
         return { entryId: await byRun(i.runId, () => agentWriteKnowledge(deps, rc, i), () => writeKnowledge(deps, rc, i)) }
       },
     }),
@@ -250,7 +278,7 @@ function runnerTools(deps: AppDeps, rc: RunnerCtx): Record<string, ToolDef<z.Any
       input: AttachArtifactInput,
       // A workflow step's run hands back the filled template (runner-step-files §3); refused when its step names none.
       run: async (raw) => {
-        const i = raw.title ? { ...raw, title: await teamText(raw.runId, raw.title, 'artifact-title', { max: 200, keepOriginal: false }) } : raw
+        const i = raw.title ? { ...raw, title: await teamText(await textPlace(raw.runId), raw.title, 'artifact-title', { max: 200, keepOriginal: false }) } : raw
         return byRun(i.runId, () => agentAttachArtifact(deps, rc, i), () => attachTaskRunFile(deps, rc, i))
       },
     }),
@@ -274,7 +302,7 @@ function runnerTools(deps: AppDeps, rc: RunnerCtx): Record<string, ToolDef<z.Any
       input: ProgressInput,
       // An agent run's note is an event only; its id stands in for the entry id.
       run: async (raw) => {
-        const i = { ...raw, note: await teamText(raw.runId, raw.note, 'progress', { max: 4000, keepOriginal: false }) }
+        const i = { ...raw, note: await teamText(await textPlace(raw.runId), raw.note, 'progress', { max: 4000, keepOriginal: false }) }
         return { entryId: await byRun(i.runId, () => agentProgress(deps, rc, i), () => postProgress(deps, rc, i)) }
       },
     }),
@@ -284,8 +312,7 @@ function runnerTools(deps: AppDeps, rc: RunnerCtx): Record<string, ToolDef<z.Any
       input: OpenMrInput,
       // 1.84.0: the description is for the team (in its language); the agent's own words follow in a closed section.
       run: async (i) => {
-        const projectId = await projectOfRun(deps.db, i.runId)
-        const team = await toTeamLanguage(deps, { projectId, text: i.description, feature: 'mr-description', keepOriginal: false })
+        const team = await teamText(await textPlace(i.runId), i.description, 'mr-description', { keepOriginal: false })
         return openMergeRequest(deps, rc, { ...i, description: team === i.description ? i.description : withOriginalDetails(team, i.description, 20000) })
       },
     }),
@@ -297,7 +324,8 @@ function runnerTools(deps: AppDeps, rc: RunnerCtx): Record<string, ToolDef<z.Any
         byRun(
           i.runId,
           async () => agentSubmit(deps, rc, { ...i, agent: await agentResultForTeam(i) }),
-          async () => submitResult(deps, rc, { ...i, text: await teamText(i.runId, i.text, 'runner-result', { max: 50000 }) }),
+          // The runner's own text is what core parses (`YODA-NO-CHANGE:`); the translation is only what people read.
+          async () => submitResult(deps, rc, i, { display: await teamText(await textPlace(i.runId), i.text, 'runner-result', { max: 50000 }) }),
         ),
     }),
     ask_human: tool({
@@ -305,12 +333,20 @@ function runnerTools(deps: AppDeps, rc: RunnerCtx): Record<string, ToolDef<z.Any
         'Stop and ask a person when you cannot go on without a decision. Give up to 5 options when you have them. Ends the run. Returns { discussionId }.',
       input: AskHumanInput,
       run: async (raw) => {
-        const i = {
-          ...raw,
-          question: await teamText(raw.runId, raw.question, 'ask-human', { max: 500, keepOriginal: false }),
-          details: await teamText(raw.runId, raw.details, 'ask-human', { max: 4000 }),
-          ...(raw.options ? { options: await Promise.all(raw.options.map((o) => teamText(raw.runId, o, 'ask-human', { max: 200, keepOriginal: false }))) } : {}),
-        }
+        const place = await textPlace(raw.runId)
+        const [question, options] = await Promise.all([
+          teamText(place, raw.question, 'ask-human', { max: 500, keepOriginal: false }),
+          raw.options ? Promise.all(raw.options.map((o) => teamText(place, o, 'ask-human', { max: 200, keepOriginal: false }))) : undefined,
+        ])
+        // The question and options are short fields with no room for a toggle: when either was translated, the details
+        // keep the runner's own question and options with their original, so a person decides with both in view
+        // (security review of PR #166, finding 4).
+        const changed = question !== raw.question || (options ?? []).some((o, n) => o !== raw.options?.[n])
+        const head = [`Question: ${raw.question}`, ...(raw.options?.length ? ['Options:', ...raw.options.map((o, n) => `${n + 1}. ${o}`)] : [])].join('\n')
+        let details = await teamText(place, raw.details, 'ask-human', { max: 4000, ...(changed ? { original: `${head}\n\n${raw.details}`.trim() } : {}) })
+        // Details already in the team language (or empty) still show the runner's own question and options.
+        if (changed && details === raw.details) details = [...`${raw.details.trimEnd()}\n\n---\n\n${head}`.trim()].slice(0, 4000).join('')
+        const i = { ...raw, question, details, ...(options ? { options } : {}) }
         return { discussionId: await askHuman(deps, rc, i) }
       },
     }),

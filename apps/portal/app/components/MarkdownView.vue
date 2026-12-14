@@ -1,24 +1,41 @@
 <script setup lang="ts">
-import { splitOriginal } from '@yoda/shared'
-import { computed, ref, useI18n } from '#imports'
+import { hasTranslatedMark, type WorkLanguage } from '@yoda/shared'
+import { computed, ref, useApi, useI18n, watch } from '#imports'
 import { renderMarkdown } from '~/utils/markdown'
 
 const props = defineProps<{ source: string }>()
 const { t } = useI18n()
-// 1.84.0: a text Yoda translated into the team language keeps its original behind a toggle.
-const parts = computed(() => splitOriginal(props.source ?? ''))
+const api = useApi()
+// 1.84.0: a text core translated carries a mark (no data); core gives the original it kept for this exact text, in a
+// project the reader can see. A forged mark, or a text edited since, gets none: no toggle.
+const original = ref<{ lang: WorkLanguage; text: string } | null>(null)
 const showOriginal = ref(false)
+watch(
+  () => props.source,
+  async (src) => {
+    original.value = null
+    showOriginal.value = false
+    if (!src || !hasTranslatedMark(src)) return
+    try {
+      const r = await api<{ original: { lang: WorkLanguage; text: string } | null }>('/translations/original', { method: 'POST', body: { text: src } })
+      if (props.source === src) original.value = r.original
+    } catch {
+      // no toggle: the translation is what people read
+    }
+  },
+  { immediate: true },
+)
 // markdown-it runs with html disabled, so this is the one place v-html is allowed.
-const html = computed(() => renderMarkdown(parts.value.text))
-const originalHtml = computed(() => (parts.value.original ? renderMarkdown(parts.value.original.text) : ''))
-const originalLang = computed(() => (parts.value.original?.lang === 'th' ? t('settings.option.th') : t('settings.option.en')))
+const html = computed(() => renderMarkdown(props.source ?? ''))
+const originalHtml = computed(() => (original.value ? renderMarkdown(original.value.text) : ''))
+const originalLang = computed(() => (original.value?.lang === 'th' ? t('settings.option.th') : t('settings.option.en')))
 </script>
 
 <template>
   <div>
     <!-- eslint-disable-next-line vue/no-v-html -->
     <div class="markdown-view" data-testid="markdown" v-html="html" />
-    <div v-if="parts.original" class="markdown-original" data-testid="markdown-original">
+    <div v-if="original" class="markdown-original" data-testid="markdown-original">
       <v-btn
         size="x-small"
         variant="text"
