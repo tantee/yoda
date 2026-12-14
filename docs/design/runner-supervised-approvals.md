@@ -531,6 +531,24 @@ pushing. Everything else is the runner's policy or Yoda's AI:
   worktree (the evidence folder, a files task's `out/`), after links are followed. Not the folder itself, not
   `.git`/`.claude`, not a secret's name. The worktree's own files still go to supervision.
 
+- **1.84.1, from the first live 1.82 round.** Globs: `readScript` takes a `glob` expander; the runner's
+  (`expandGlob`) expands an unquoted `*`, `?` or `[…]` against the worktree as bash would, only when the folder before
+  the glob is inside the read roots, and each match is judged as a path (links followed, credentials to a person).
+  Without an expander (core's `hardRisk`) a glob is still unreadable. `[ … ]`, `[[ … ]]` (neither split nor globbed)
+  and `test` are the shell's tests, their file operands judged as paths; `! cmd` and the comparison words are read;
+  `pgrep` lists processes. Claude Code's folder of the run's background tasks is found by the run's id
+  (`agentTaskDirs`: `/tmp/claude-<uid>/<…runId…>/<runId>/tasks`, each folder checked with lstat, none a link) and is a
+  read-only root. A background call that waits (re-review 3, R2) is allowed when it only waits, prints, tests and
+  reads files in that folder (`readsOnlyTaskOutput`: every file word inside it, links followed, grep's pattern the only
+  other word): no worktree link can reach it.
+  `judgeSed` takes `-i` (GNU and BSD forms) when every file, links followed, is in the worktree and not `.git/`,
+  `.claude/`, `.husky/`, `.githooks/` or a credential file, the script is inline and `sedPrints` (which now reads
+  `a`, `i`, `c` text to the end of its line). Security review of PR #169: `-i` is read as the runner's sed reads it
+  (`sedFlavor`: BSD takes the next word as the suffix, GNU never; unknown is a person's call) and each file must exist;
+  arithmetic tests take plain integers only and `-v`/`=~` are a person's; a glob segment that could match `.` or `..`,
+  a glob with no match (but an option's value) and a match starting with `-` are not read, and the agent's shell has
+  `LC_COLLATE=C`; a background wait's grep has its pattern as its first plain word; `pgrep` without `-a`/`-l`.
+
 Data: migrations `0097_project_runner_auto_mode` (`projects.runner_auto_mode`) and `0096_approval_late_answers` (`tool_approvals.late_at`, `used_by_id`, `awaited_at`, `await_why`;
 `tasks.parked_approval_id`).
 

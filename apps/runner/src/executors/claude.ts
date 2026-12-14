@@ -6,7 +6,7 @@ import { claudeStream, type ClaudeResultEvent } from '../session.js'
 import { CODE_GIT_DENIALS, codeDenials, deniedCalls } from '../build-tools.js'
 import { installGitGuard } from '../git-guard.js'
 import { isolatedSettingsArgs } from '../agent-settings.js'
-import { AUTO_GATE_MATCHER } from '../supervisor.js'
+import { AUTO_GATE_MATCHER, checkAgentSed } from '../supervisor.js'
 import { installSaverLink, saverEnv } from '../token-saver.js'
 import { runProcess } from './process.js'
 import { agentEnv, agentPath, childEnv, notStarted, readMarker, tail, type Executor, type ExecutorOptions } from './types.js'
@@ -274,6 +274,8 @@ export function claudeExecutor(
       if (supervisor) env.MCP_TOOL_TIMEOUT = String(Math.max(60_000, input.timeoutMs))
       // The agent's git works only inside its folders (security re-review N1): prefix rules cannot say so.
       const guard = input.agent || input.code ? await installGitGuard(env, [input.dir, ...(input.extraDirs ?? []).map((d) => d.path)], input.code ? { repo: input.dir, ...(input.code.gitBroker ? { broker: input.code.gitBroker } : {}) } : {}) : null
+      // Re-review 2 of PR #169, R2: sed -i is read as the sed on exactly this PATH reads it.
+      if (input.code) checkAgentSed((guard?.env ?? env).PATH ?? '')
       const p = await runProcess('claude', args, {
         cwd: input.dir,
         env: guard?.env ?? env,

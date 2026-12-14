@@ -1,8 +1,10 @@
 import { spawn, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { AUTO_GATE_MATCHER, agentTempDirs, findLinksOut, incomingLinksOut, judgeLocally, packageCaches, sedPrints, withLinksOut, withoutGitGlobals, startSupervisor, type PromptRequest, type SupervisorScope } from '../src/supervisor.js'
+import { agentEnv } from '../src/executors/types.js'
+import { AUTO_GATE_MATCHER, agentSed, checkAgentSed, sedFlavor, setSedFlavor, agentTaskDirs, agentTempDirs, expandGlob, findLinksOut, incomingLinksOut, judgeLocally, packageCaches, sedPrints, withLinksOut, withoutGitGlobals, startSupervisor, type PromptRequest, type SupervisorScope } from '../src/supervisor.js'
 import { bashRuleMatches } from '@yoda/shared'
 import { CODE_GIT_RULES, codeBashDenials } from '../src/build-tools.js'
 import { DEFAULT_ALLOWED_TOOLS, DEFAULT_DISALLOWED_TOOLS } from '../src/config.js'
@@ -78,7 +80,7 @@ describe('the runner\'s written policy (1.80.0)', () => {
   })
 
   it('escalates builds, anything it cannot read, and read commands that write or run', () => {
-    for (const cmd of ['./mvnw -v', 'sh ./mvnw -q test', 'npm install', 'curl https://example.org', 'echo $(id)', 'find . -name x -exec rm {} \\;', "sed -i 's/a/b/' pom.xml", 'FOO=1 git status', 'git stash', 'sleep 100 &']) {
+    for (const cmd of ['./mvnw -v', 'sh ./mvnw -q test', 'npm install', 'curl https://example.org', 'echo $(id)', 'find . -name x -exec rm {} \\;', "sed -i 's/a/b/w /tmp/x' pom.xml", 'FOO=1 git status', 'git stash', 'sleep 100 &']) {
       expect(verdict(cmd), cmd).toBe('escalate')
     }
   })
@@ -600,7 +602,7 @@ describe('1.82.0: the bar a person sees (live T-HIS commands)', () => {
       './mvnw deploy',
       'npm publish',
       "sed -E 's/a/b/w out' src/a",
-      "sed -i 's/a/b/' src/a",
+      "sed -i 's/a/b/' ../src/a",
       'bash -c "ls"',
       'git status &',
       'while true; do sleep 1; done &',
@@ -627,7 +629,7 @@ describe('1.82.0: the bar a person sees (live T-HIS commands)', () => {
   })
 
   it('reads a sed script as print-only or not', () => {
-    for (const s of ['1,40p', 's/^/  /', 's/a/b/g', '/x/d', 'y/ab/cd/', '/a/,/b/{p}']) expect(sedPrints(s), s).toBe(true)
+    for (const s of ['1,40p', 's/^/  /', 's/a/b/g', '/x/d', 'y/ab/cd/', '/a/,/b/{p}', '33a\\ <x/>', '1i\\\ntext', '$a text; w /tmp/x']) expect(sedPrints(s), s).toBe(true)
     for (const s of ['s/a/b/w out', 'w out', 'r /etc/passwd', 'e id', 's/a/b/e', 'W x']) expect(sedPrints(s), s).toBe(false)
   })
 })
@@ -1249,3 +1251,305 @@ describe('re-review 2 of PR #163 (L2): a subagent\'s calls go through the auto-m
     }
   })
 })
+
+describe('1.84.1: live T-HIS round: reads with globs, and the agent polling its own background task', () => {
+  const tmp = tempDir()
+  let wt: string
+  let scope: SupervisorScope
+  const RUN = `0f3c2a1e-${Date.now().toString(16)}-4bcd-9f00-abcdef123456`
+  const uid = process.getuid!()
+  // Claude Code's folder of the run's background tasks, named after a path that holds the run's id.
+  const top = join('/tmp', `claude-${uid}`)
+  const instance = join(top, `-Users-x-yoda-runner-work-${RUN}-wt`)
+  const tasks = join(instance, RUN, 'tasks')
+  const output = join(tasks, 'buhj5g70u.output')
+  // The agent wrote the real path (macOS: /private/tmp); Linux has no /private.
+  const PRIV = existsSync('/private/tmp') ? '/private' : ''
+  const LIVE_GREP = 'grep -n "void \\|totalAmountDiscount" src/test/java/.../CashierPeriodServiceTest.java ...; grep -n "discountByCategory\\|Discount.*Category\\|calculateAmountDue" src/test/java/org/softstone/service/accounting/*.java | head; grep -n "discountByCategory" -A40 src/main/java/.../InvoiceDiscountService.java | head -60'
+  const LIVE_POLL = `until [ -s ${PRIV}${output} ] || ! pgrep -f "dependency:go-offline" >/dev/null; do sleep 10; done; tail -20 ${PRIV}${output}`
+  beforeAll(() => {
+    wt = join(tmp.dir, 'wt')
+    const acc = join(wt, 'src/test/java/org/softstone/service/accounting')
+    mkdirSync(acc, { recursive: true })
+    for (const f of ['CashierPeriodServiceTest.java', 'InvoiceDiscountServiceTest.java', '.Hidden.java']) writeFileSync(join(acc, f), 'class X {}\n')
+    mkdirSync(join(wt, 'src/main/java/org/softstone/service'), { recursive: true })
+    writeFileSync(join(wt, '.env'), 'TOKEN=x\n')
+    writeFileSync(join(wt, '.env.local'), 'TOKEN=x\n')
+    symlinkSync('/etc/hosts', join(wt, 'out.txt'))
+    mkdirSync(tasks, { recursive: true })
+    writeFileSync(output, 'BUILD SUCCESS\n')
+    scope = { worktree: wt, roots: [wt], writable: [wt], linksOut: [], runId: RUN }
+  })
+  afterAll(() => {
+    rmSync(instance, { recursive: true, force: true })
+    tmp.remove()
+  })
+  const judge = (command: string, s: Partial<SupervisorScope> = {}) => judgeLocally(bash(command), { ...scope, ...s })
+
+  it('the live grep line with a glob runs without a person', () => {
+    expect(judge(LIVE_GREP)).toMatchObject({ verdict: 'allow' })
+    expect(expandGlob('src/test/java/org/softstone/service/accounting/*.java', wt, [wt])).toEqual([
+      'src/test/java/org/softstone/service/accounting/CashierPeriodServiceTest.java',
+      'src/test/java/org/softstone/service/accounting/InvoiceDiscountServiceTest.java',
+    ])
+    // No match (security review of PR #169, S3): the shell keeps the word as written, and its matching may differ
+    // from the policy's: not read. An option's value (`--include=*.java`) names no file and stays as written.
+    expect(expandGlob('src/*.kt', wt, [wt])).toBeNull()
+    expect(judge('grep -n x src/*.kt')).toMatchObject({ verdict: 'escalate' })
+    expect(expandGlob('--include=*.kt', wt, [wt])).toEqual([])
+    for (const cmd of ['ls src/*/java', 'wc -l src/test/java/org/softstone/service/accounting/Cashier?eriod*.java', 'head -5 src/test/java/org/softstone/service/accounting/[CI]*.java', 'cat "src/test/java/org/softstone/service/accounting/"*Test.java']) {
+      expect(judge(cmd).verdict, cmd).toBe('allow')
+    }
+  })
+
+  it('globs keep the checks: outside the roots, links out, credentials, redirects', () => {
+    // A glob whose folder is outside the run's roots is not expanded (not even listed): a person's call.
+    for (const cmd of ['cat /etc/*', 'ls ~/.ssh/*', 'grep -r x ../*', 'cat /private/tmp/*/x']) expect(judge(cmd).verdict, cmd).not.toBe('allow')
+    expect(expandGlob('/etc/*', wt, [wt])).toBeNull()
+    // A match that is a link out of the worktree, or a credential file, is judged like the path itself.
+    expect(judge('cat out.*')).toMatchObject({ verdict: 'deny' })
+    expect(judge('cat .env*')).toMatchObject({ verdict: 'escalate' })
+    // `*` skips dot files, as bash does: `.env` is not read by `cat *`.
+    expect(expandGlob('*', wt, [wt])).not.toContain('.env')
+    // Quoted, it is not a glob; in a redirection, or with a value nobody knows, it is not read.
+    expect(judge('grep -n "a*b" src/x.java')).toMatchObject({ verdict: 'allow' })
+    expect(judge('cat src/x > out/*.txt').verdict).toBe('escalate')
+    expect(judge('cat "$D"/*.java').verdict).toBe('escalate')
+  })
+
+  it('the live poll of the agent\'s own background task runs without a person', () => {
+    expect(agentTaskDirs(RUN)).toContain(join(canonTmp(), `claude-${uid}`, `-Users-x-yoda-runner-work-${RUN}-wt`, RUN, 'tasks'))
+    expect(judge(LIVE_POLL)).toMatchObject({ verdict: 'allow' })
+    for (const cmd of [`tail -20 ${output}`, `[ -s ${output} ]`, `[[ -s ${output} ]]`, `test -s ${output}`, `[ ! -s ${output} ]`, 'pgrep -f "dependency:go-offline"', 'pgrep -f java', `! pgrep -f mvn >/dev/null`]) {
+      expect(judge(cmd).verdict, cmd).toBe('allow')
+    }
+    // Another run's task folder, or this one without the run's id, is not a root.
+    expect(judge(LIVE_POLL, { runId: undefined }).verdict).toBe('deny')
+    expect(agentTaskDirs('0f3c2a1e-other-run-id')).toEqual([])
+  })
+
+  it('a background wait that reads only the run\'s own task output runs without a person; R2 holds for anything else', () => {
+    const bg = (command: string, s: Partial<SupervisorScope> = {}) => judgeLocally({ tool_name: 'Bash', input: { command, run_in_background: true } }, { ...scope, ...s })
+    const LIVE_WAIT = `f=${PRIV}${output}; until grep -q "exited\\|BUILD" "$f"; do sleep 5; done; cat "$f"`
+    expect(bg(LIVE_WAIT)).toMatchObject({ verdict: 'allow' })
+    expect(bg(`until [ -s ${PRIV}${output} ]; do sleep 5; done; tail -20 ${PRIV}${output}`)).toMatchObject({ verdict: 'allow' })
+    // A read of the worktree (or anywhere else), another run's folder, or no run id: R2 as before.
+    for (const cmd of [`f=${PRIV}${output}; until grep -q BUILD "$f"; do sleep 5; done; cat leak`, `sleep 30; cat src/x.java`, `until grep -q BUILD ${PRIV}${output}; do sleep 5; done; grep -n x src/*.java`, `sleep 5; cat ${PRIV}${output} > out.txt`]) {
+      expect(bg(cmd).verdict, cmd).toBe('escalate')
+    }
+    expect(bg(LIVE_WAIT, { runId: undefined }).verdict).not.toBe('allow')
+  })
+
+  it('round 10: grep -r with --include=*.java on a sibling checkout, and a glob into it, run without a person', () => {
+    const sibling = join(tmp.dir, 'tnh-his-his-service')
+    const cashier = join(sibling, 'src/main/java/org/softstone/service/accounting/cashier')
+    mkdirSync(cashier, { recursive: true })
+    writeFileSync(join(cashier, 'CashierPeriodService.java'), 'class C {}\n')
+    const LIVE = 'grep -rn "amountDiscount\\|discount" ../tnh-his-his-service/src/main/java --include=*.java -il | grep -i "cashier\\|period\\|payment" ; grep -n "amountDiscount\\|Discount" ../tnh-his-his-service/src/main/java/*/*/*/*/cashier/*.java 2>/dev/null | head'
+    const s = { roots: [wt, sibling] }
+    expect(judge(LIVE, s)).toMatchObject({ verdict: 'allow' })
+    expect(expandGlob('../tnh-his-his-service/src/main/java/*/*/*/*/cashier/*.java', wt, [wt, sibling])).toEqual(['../tnh-his-his-service/src/main/java/org/softstone/service/accounting/cashier/CashierPeriodService.java'])
+    // A filename pattern an option takes is data, not a path to read.
+    for (const cmd of ['grep -rn x . --include=*.java --exclude=*.min.js --exclude-dir=node_modules', 'find src -name "*.java"', 'find . -iname "*.JAVA" -path "*/test/*"']) expect(judge(cmd, s).verdict, cmd).toBe('allow')
+    // Unquoted with no match, the shell keeps it or not (S3): not read.
+    expect(judge('find . -iname *.JAVA', s).verdict).toBe('escalate')
+    // Not a read root: as before.
+    expect(judge(LIVE).verdict).not.toBe('allow')
+  })
+
+  it('tests and pgrep stay read-only and inside the roots', () => {
+    for (const cmd of ['[ -s /etc/passwd ]', '[[ -f ~/.ssh/id_rsa ]]', 'test -e /etc/hosts', `[ ${output} -nt /etc/passwd ]`]) expect(judge(cmd).verdict, cmd).not.toBe('allow')
+    expect(judge('[ -s .env ]').verdict).toBe('escalate')
+    expect(judge('[ -s a.txt').verdict).toBe('escalate')
+    expect(judge('[[ a == *.java ]]').verdict).toBe('allow')
+    for (const cmd of ['pgrep -F pids.txt', 'pkill -f mvn', 'pgrep -f a b', 'pgrep -af .', 'pgrep -lf java', 'pgrep -a java']) expect(judge(cmd).verdict, cmd).not.toBe('allow')
+  })
+
+  it('security review of PR #169: every payload of the report goes to a person or is refused', () => {
+    mkdirSync(join(wt, 'dash'), { recursive: true })
+    const bg = (command: string) => judgeLocally({ tool_name: 'Bash', input: { command, run_in_background: true } }, scope)
+    // S1: arithmetic operands (and -v's name) run a $(…).
+    for (const cmd of ["[[ 1 -eq 'a[$(touch /tmp/zz)]' ]]", "[[ 'a[$(id)]' -gt 0 ]]", "[ -v 'a[$(id)]' ]", "test -v 'a[$(id)]'", "[[ -v 'a[$(id)]' ]]", '[[ "$X" -eq 1 ]]', '[[ a =~ b ]]', '[ 1 -eq ]']) {
+      expect(judge(cmd).verdict, cmd).not.toBe('allow')
+    }
+    for (const cmd of ['[[ 1 -eq 2 ]]', '[ 10 -gt -1 ]', 'test 3 -le 4']) expect(judge(cmd).verdict, cmd).toBe('allow')
+    // S3: `.*` and `.?` match `..` in bash before 5.2.
+    for (const cmd of ['cat .*/home/notes.txt', 'cat .*/outside/notes.txt', 'cat .?/home/notes.txt', 'cat src/.*/.*/home/x', 'grep -r x .*/home', '[ -f .*/home/notes.txt ] && echo y', 'grep -r -i token .*/']) {
+      expect(judge(cmd).verdict, cmd).not.toBe('allow')
+    }
+    expect(expandGlob('.*', wt, [wt])).toBeNull()
+    // S4: grep's pattern given by an option leaves a worktree file where the policy saw the pattern.
+    for (const cmd of [`sleep 5; grep -eP ${wt}/a.txt ${PRIV}${output}`, `sleep 5; grep --regexp=P ${wt}/a.txt ${PRIV}${output}`, `sleep 5; grep -f ${wt}/a.txt ${PRIV}${output}`, `sleep 5; grep -ie P ${wt}/a.txt ${PRIV}${output}`]) {
+      expect(bg(cmd).verdict, cmd).not.toBe('allow')
+    }
+    expect(bg(`sleep 5; grep -q BUILD ${PRIV}${output}`).verdict).toBe('allow')
+    // S5: a match that starts with `-` would be an option.
+    writeFileSync(join(wt, 'dash', '-e'), '')
+    writeFileSync(join(wt, 'dash', '1p'), '')
+    expect(expandGlob('dash/*', wt, [wt])).toEqual(['dash/-e', 'dash/1p'])
+    writeFileSync(join(wt, '-e'), '')
+    try {
+      expect(expandGlob('*', wt, [wt])).toBeNull()
+      expect(judge('sed -n *').verdict).not.toBe('allow')
+    } finally {
+      rmSync(join(wt, '-e'))
+    }
+    // S6: pgrep never lists command lines.
+    for (const cmd of ['pgrep -af .', 'pgrep -l -f java', 'pgrep -a node']) expect(judge(cmd).verdict, cmd).not.toBe('allow')
+  })
+
+  it('security re-review of PR #169: N1 to N4', () => {
+    // N1: a test's operator from a value nobody knows (bash picks `-v` after expansion and runs `a[$(…)]`).
+    for (const cmd of ["x=$(echo -v); [ \"$x\" 'a[$(id)]' ]", "x=$(echo -v); test $x 'a[$(id)]'", "[ \"$(echo -v)\" 'a[$(id)]' ]", "[ \"$1\" 'a[$(id)]' ]", "[ -\"$1\" 'a[$(id)]' ]", 'test "$1" = x', '[[ "$1" == x ]]', '[ -n "$1" -a "$2" ]']) {
+      expect(judge(cmd).verdict, cmd).not.toBe('allow')
+    }
+    for (const cmd of ['[ -n "$1" ]', 'test -z "$1"', '[[ -n "$1" ]]', '[ -s a.txt ]']) expect(judge(cmd).verdict, cmd).toBe('allow')
+    // N2: matches the shell orders differently (outside ASCII, a newline) are not read.
+    const g = join(wt, 'n2')
+    mkdirSync(g, { recursive: true })
+    for (const f of ['a\u{1F600}', 'a\uFF01\ne sh pwn.sh', 'f2', 'pwn.sh']) writeFileSync(join(g, f), 'x\n')
+    expect(expandGlob('n2/*', wt, [wt])).toBeNull()
+    expect(judge('sed -n n2/*').verdict).not.toBe('allow')
+    rmSync(join(g, 'a\u{1F600}'))
+    expect(expandGlob('n2/*', wt, [wt])).toBeNull()
+    rmSync(join(g, 'a\uFF01\ne sh pwn.sh'))
+    // Byte order, as bash with LC_COLLATE=C.
+    writeFileSync(join(g, 'B'), '')
+    writeFileSync(join(g, '_a'), '')
+    expect(expandGlob('n2/*', wt, [wt])).toEqual(['n2/B', 'n2/_a', 'n2/f2', 'n2/pwn.sh'])
+    // A glob never fills a script, a pattern, a command, a test's word, or find's words.
+    writeFileSync(join(g, '1p'), '')
+    for (const cmd of ['sed -n n2/*', 'sed n2/* n2/f2', 'sed -n -e n2/* n2/f2', 'grep n2/*', 'grep -i n2/*', 'egrep -- n2/*', 'find n2/* -name x', 'find . -name n2/*', 'n2/* x', '[ -s n2/* ]', 'test -f n2/*', 'for f in n2/*; do sed -n "$f" n2/f2; done', 'for f in n2/*; do grep "$f" n2/f2; done', 'for f in n2/*; do g="$f"; sed -n "$g" n2/f2; done', 'for f in n2/*; do [ "$f" ]; done']) {
+      expect(judge(cmd).verdict, cmd).not.toBe('allow')
+    }
+    for (const cmd of ['sed -n 1p n2/*', 'sed -n -e 1p n2/*', 'grep -n x n2/*', 'grep -r -e x n2/*', 'cat n2/*', 'wc -l n2/*', 'for f in n2/*; do cat "$f"; done', 'grep -r --include=*.java x .']) {
+      expect(judge(cmd).verdict, cmd).toBe('allow')
+    }
+    setSedFlavor('bsd')
+    try {
+      expect(judge("sed -i '' n2/*").verdict).not.toBe('allow')
+      expect(judge('sed -i n2/* 1d n2/f2').verdict).not.toBe('allow')
+    } finally {
+      setSedFlavor(null)
+    }
+    // N3: the sed on the agent's PATH (absolute folders only), not the runner's.
+    const bin = join(tmp.dir, 'n3bin')
+    mkdirSync(bin, { recursive: true })
+    writeFileSync(join(bin, 'sed'), '#!/bin/sh\necho "sed (GNU sed) 4.9"\n', { mode: 0o755 })
+    expect(agentSed(`relbin:${join(tmp.dir, 'missing')}:${bin}`)).toBe(join(bin, 'sed'))
+    expect(agentSed('relbin:.')).toBeNull()
+    // N4: LC_ALL's language stays, category by category; only the collation is C.
+    const env = agentEnv({ PATH: '/usr/bin:/bin', LC_ALL: 'C.UTF-8' })
+    expect(env.LC_ALL).toBeUndefined()
+    expect(env).toMatchObject({ LANG: 'C.UTF-8', LC_CTYPE: 'C.UTF-8', LC_COLLATE: 'C' })
+    expect(agentEnv({ PATH: '/usr/bin:/bin', LANG: 'th_TH.UTF-8' })).toMatchObject({ LANG: 'th_TH.UTF-8', LC_COLLATE: 'C' })
+  })
+
+  it('security re-review 2 of PR #169: R1 to R3', () => {
+    // R1: an unquoted operand of -n/-z is split into more test words (`x -a -v a[$(…)]` in the file).
+    for (const cmd of ['[ -n $(cat a.txt) ]', '[ -z $(cat a.txt) ]', 'test -n $(cat a.txt)', 'x=$(cat a.txt); [ -n $x ]', 'for x in $(cat a.txt); do :; done; [ -n $x ]', '[[ -n $(cat a.txt) ]]', '[[ -z $x ]]', 'x="a b"; [ -n $x ]']) {
+      expect(judge(cmd).verdict, cmd).not.toBe('allow')
+    }
+    for (const cmd of ['[ -n "$(cat a.txt)" ]', 'test -z "$1"', '[[ -n "$x" ]]', 'x=$(cat a.txt); [ -n "$x" ]']) expect(judge(cmd).verdict, cmd).toBe('allow')
+    // R3: $?, $#, $$ and $! are numbers.
+    for (const cmd of ['[ $? -eq 0 ]', '[ "$?" -eq 0 ]', '[ $# -eq 0 ]', '[[ $$ -gt 1 ]]', 'grep -q x a.txt; if [ $? -ne 0 ]; then echo no; fi']) {
+      expect(judge(cmd).verdict, cmd).toBe('allow')
+    }
+    // The marker text, written by the agent, is not a number.
+    for (const cmd of ['[ 0yodaspecialq0 -eq 0 ]', "[ 0yodaspecialq0 -eq 'a[$(id)]' ]", 'echo 0yodaspecialq0']) expect(judge(cmd).verdict, cmd).not.toBe('allow')
+    // Re-review 3, L1: marker text joined from known values is not a marker (each judgment has its own random part),
+    // and `$!` is not a number (empty with no background job, it shifts the test's words).
+    for (const cmd of ['a=0yoda; b=specialq0; [ 1 -eq "$a$b" ]', 'a=0yodaspec; b=ialq0; [[ 1 -eq $a$b ]]', "[ 'a[$(id)]' $! -eq 1 ]", "test 'a[$(id)]' $! -eq 1", "[ $! -n 'a[$(id)]' ]", '[ $! -gt 0 ]', '[ "$!" -gt 0 ]']) {
+      expect(judge(cmd).verdict, cmd).not.toBe('allow')
+    }
+    // A marker word of one judgment is nothing in the next.
+    const first = judge('[ $? -eq 0 ] && cat a.txt')
+    expect(first.verdict).toBe('allow')
+    expect(judge('[ $? -eq 0 ] && cat a.txt').verdict).toBe('allow')
+    // R2: a PATH whose sed is not the probed one makes -i a person's call.
+    const bin = join(tmp.dir, 'r2bin')
+    mkdirSync(bin, { recursive: true })
+    writeFileSync(join(bin, 'sed'), '#!/bin/sh\necho "sed (GNU sed) 4.9"\n', { mode: 0o755 })
+    try {
+      setSedFlavor(null)
+      const before = sedFlavor()
+      checkAgentSed(process.env.PATH ?? '')
+      expect(sedFlavor()).toBe(before)
+      checkAgentSed(`${bin}:${process.env.PATH ?? ''}`)
+      expect(sedFlavor()).toBe('unknown')
+      expect(judge("sed -i '' 1d a.txt").verdict).not.toBe('allow')
+    } finally {
+      setSedFlavor(null)
+    }
+  })
+
+  it('a task folder that is a link is not a root', () => {
+    const RUN2 = `1a2b3c4d-${Date.now().toString(16)}-4bcd-9f00-abcdef123456`
+    const elsewhere = join(tmp.dir, 'elsewhere')
+    mkdirSync(join(elsewhere, RUN2, 'tasks'), { recursive: true })
+    const linked = join(top, `-x-${RUN2}`)
+    symlinkSync(elsewhere, linked)
+    try {
+      expect(agentTaskDirs(RUN2)).toEqual([])
+    } finally {
+      rmSync(linked)
+    }
+  })
+
+  it("sed -i edits the worktree's own files (the live line and round 10's pom.xml edit), read as this machine's sed reads -i", () => {
+    const LIVE_SED = "sed -i '' 's/suggestPaymentLines, ..., cashierPeriodTotals,/...\\n  payerDueLines,/' tests/unit/multiplePayer.test.mjs && grep -n payerDueLines tests/unit/multiplePayer.test.mjs"
+    const POM = "sed -i '' '33a\\ <dependency><groupId>commons-io</groupId><artifactId>commons-io</artifactId><version>2.20.0</version></dependency>' pom.xml && sed -n 30,40p pom.xml"
+    for (const f of ['tests/unit/multiplePayer.test.mjs', 'pom.xml', 'src/a.ts', 'src/b.ts', 'notes.txt']) {
+      mkdirSync(join(wt, f, '..'), { recursive: true })
+      writeFileSync(join(wt, f), 'a\n')
+    }
+    mkdirSync(join(wt, '.git'), { recursive: true })
+    // Never allowed, whichever sed.
+    const never = [
+      // Commands that run a program or write elsewhere.
+      "sed -i.bak 's/x/y/e' src/a.ts",
+      "sed -i.bak 'w /tmp/x' src/a.ts",
+      "sed -i.bak 's/x/y/w /tmp/x' src/a.ts",
+      "sed -i.bak '1e id' src/a.ts",
+      "sed -i.bak 'r /etc/passwd' src/a.ts",
+      "sed -i.bak 'W out' src/a.ts",
+      // A script file.
+      'sed -i.bak -f script.sed src/a.ts',
+      // A file outside the worktree, through a link out, git's, a hook's, Claude Code's, a credential file, or no file.
+      "sed -i.bak 's/a/b/' ../other/a.ts",
+      "sed -i.bak 's/a/b/' /etc/hosts",
+      "sed -i.bak 's/a/b/' out.txt",
+      "sed -i.bak 's/a/b/' .git/config",
+      "sed -i.bak 's/a/b/' .git/hooks/pre-commit",
+      "sed -i.bak 's/a/b/' .husky/pre-commit",
+      "sed -i.bak 's/a/b/' .claude/settings.json",
+      "sed -i.bak 's/a/b/' .env",
+      "sed -i.bak 's/a/b/' src/missing.ts",
+      "sed -i.bak 's/a/b/'",
+      'sed -i.bak "s/a/b/" "$F"',
+      "sed -i'/tmp/*' 's/a/b/' src/a.ts",
+      // Security review of PR #169, S2: BSD sed takes the script as the suffix and runs `w/../X`.
+      "sed -i 's.a.b.' 'w/../tmp/zz169' notes.txt",
+      "sed -i 's.a.b.' 'w/../Users/x/.zprofile' notes.txt",
+    ]
+    try {
+      setSedFlavor('bsd')
+      for (const cmd of [LIVE_SED, POM, "sed -i .bak 's/a/b/' src/a.ts", "sed -i.bak -e 's/a/b/' -e '/x/d' src/a.ts", "sed -n -i '' '1,5p' src/a.ts"]) expect(judge(cmd), cmd).toMatchObject({ verdict: 'allow' })
+      for (const cmd of [...never, "sed -i 's/a/b/g' src/a.ts", "sed --in-place 's/a/b/' src/a.ts"]) expect(judge(cmd).verdict, `bsd: ${cmd}`).not.toBe('allow')
+      setSedFlavor('gnu')
+      for (const cmd of ["sed -i 's/a/b/g' src/a.ts", "sed -i.bak -e 's/a/b/' -e '/x/d' src/a.ts", "sed --in-place=.orig -E 's/(a)/\\1b/' src/a.ts src/b.ts", "sed -ni '1,5p' src/a.ts"]) expect(judge(cmd), cmd).toMatchObject({ verdict: 'allow' })
+      // GNU reads `-i ''` as no suffix, '' as the script and the next word as a file.
+      for (const cmd of [...never, "sed -i '' /tmp/p src/a.ts", "sed -i '' 's/a/b/' src/a.ts"]) expect(judge(cmd).verdict, `gnu: ${cmd}`).not.toBe('allow')
+      setSedFlavor('unknown')
+      expect(judge("sed -i.bak 's/a/b/' src/a.ts").verdict).toBe('escalate')
+      expect(judge("sed -n '1p' src/a.ts").verdict).toBe('allow')
+    } finally {
+      setSedFlavor(null)
+    }
+  })
+})
+
+/** The real /tmp (macOS: /private/tmp). */
+function canonTmp(): string {
+  return existsSync('/private/tmp') ? '/private/tmp' : '/tmp'
+}

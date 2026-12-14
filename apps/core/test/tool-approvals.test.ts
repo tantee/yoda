@@ -1,7 +1,8 @@
-import { approvalBindingText, normalizedCommand, type Me } from '@yoda/shared'
+import { approvalBindingText, normalizedCommand, ReportToolDecisionsResult, type Me } from '@yoda/shared'
 import { createHash } from 'node:crypto'
 import { and, eq, sql } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { z } from 'zod'
 import type { AppDeps } from '../src/app.js'
 import { events, notifications, people, projectCommandAllowances, projectMembers, projectRepos, projects, runners, tasks, toolApprovals, workItems } from '../src/db/schema.js'
 import { InlineJobQueue } from '../src/jobs/queue.js'
@@ -545,6 +546,13 @@ describe('1.82.0: never a dead end after a timeout', () => {
 })
 
 describe('report_tool_decisions', () => {
+  it('1.84.1: answers in the shape every runner reads (the shared schema, and 1.80.0 to 1.84.0 runners\' { recorded })', async () => {
+    const { run } = await claimTask(deps, rc, taskId)
+    const answer = await reportToolDecisions(deps, rc, { runId: run.id, decisions: [{ tool: 'Bash', command: 'git status', decision: 'allow', why: 'read', count: 3 }] })
+    expect(ReportToolDecisionsResult.parse(answer)).toEqual({ ok: true, recorded: 1 })
+    expect(z.object({ recorded: z.number().int() }).safeParse(answer).success).toBe(true)
+  })
+
   it('records one timeline entry, refusals first, secrets cut out', async () => {
     const { run } = await claimTask(deps, rc, taskId)
     await reportToolDecisions(deps, rc, {

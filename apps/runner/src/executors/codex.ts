@@ -7,6 +7,7 @@ import { AGENT_YODA_TOOLS, agentFileTools, agentInfraChangeTools, agentKnowledge
 import { codexStream } from '../session.js'
 import { installGitGuard } from '../git-guard.js'
 import { runProcess } from './process.js'
+import { checkAgentSed } from '../supervisor.js'
 import { agentEnv, agentPath, childEnv, notStarted, readMarker, tail, type Executor, type ExecutorOptions } from './types.js'
 
 /** The env var codex reads the bearer token from (`bearer_token_env_var`), so it never appears in argv. */
@@ -107,6 +108,8 @@ export function codexExecutor(cfg: Pick<RunnerConfig, 'coreUrl' | 'token' | 'ext
         // 1.79.0: the run's sandboxed checks (`yoda-check`) come first on the agent's PATH.
         if (input.code?.pathDirs?.length) env.PATH = [...input.code.pathDirs, env.PATH ?? ''].join(delimiter)
         const guard = input.agent || input.code ? await installGitGuard(env, [input.dir, ...(input.extraDirs ?? []).map((d) => d.path)], input.code ? { repo: input.dir, ...(input.code.gitBroker ? { broker: input.code.gitBroker } : {}) } : {}) : null
+        // Re-review 2 of PR #169, R2: sed -i is read as the sed on exactly this PATH reads it.
+        if (input.code) checkAgentSed((guard?.env ?? env).PATH ?? '')
         const p = await runProcess('codex', args, {
           cwd: input.dir,
           // Codex reads the MCP token from this variable; the commands the agent runs never get it (security re-review N3).

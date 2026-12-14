@@ -434,6 +434,14 @@ export const ReportToolDecisionsInput = z.object({
   autoMode: z.object({ active: z.boolean(), why: z.string().max(300).optional() }).optional(),
 })
 export type ReportToolDecisionsInput = z.infer<typeof ReportToolDecisionsInput>
+/**
+ * 1.84.1: `report_tool_decisions`' answer, one schema for both sides. Core 1.80.0 to 1.84.0 answered `{ ok: true }`
+ * while the runner expected `{ recorded }`, so every run ended with "could not report the supervisor's decisions:
+ * bad_response" (the timeline entry was recorded all the same). Core now answers both (`recorded`: how many distinct
+ * calls), so a runner of 1.80.0 to 1.84.0 reads it, and the runner accepts an older core's `{ ok: true }`.
+ */
+export const ReportToolDecisionsResult = z.object({ ok: z.literal(true), recorded: z.number().int().optional() })
+export type ReportToolDecisionsResult = z.infer<typeof ReportToolDecisionsResult>
 
 /** The binding of an approval: the call, where it runs and the run (sha256 hex, computed by core and the runner alike). */
 export const approvalBindingText = (i: { runId: string; tool: string; command: string; cwd: string }) => `${i.runId}\0${i.tool}\0${i.cwd}\0${i.command}`

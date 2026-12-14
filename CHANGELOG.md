@@ -4,6 +4,66 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.84.1 — 2026-12-14
+
+**Runner approvals: harmless commands from the first live 1.82 rounds no longer go to a person.** No migration.
+Upgrade runners and core (the portal is unchanged apart from the version).
+
+- **Reads with globs.** `grep -n "discountByCategory\|Discount.*Category\|calculateAmountDue"
+  src/test/java/org/softstone/service/accounting/*.java | head` asked a person ("does not read a glob"). The runner
+  now expands an unquoted `*`, `?` or `[…]` against the worktree, as bash would (no globstar; dot files only when the
+  pattern names them; the word as written when nothing matches), and judges each match as a path. It expands only when
+  the folder before the glob is inside the run's read roots (the worktree, sibling checkouts, package caches), so
+  `cat /etc/*` or `ls ~/.ssh/*` still go to a person, unlisted. Links out of the worktree and credential files among
+  the matches are judged as before, and a glob in a redirection, or next to a value nobody knows, is not read. A
+  filename pattern an option takes (`--include=*.java`, `--exclude-dir=…`, `find -name "*.java"`) is data, and a glob
+  into a sibling checkout (`../tnh-his-his-service/src/main/java/*/*/*/*/cashier/*.java`) expands like one in the
+  worktree.
+- **The agent polling its own background task.** `until [ -s /private/tmp/claude-501/…/<runId>/tasks/<id>.output ] ||
+  ! pgrep -f "dependency:go-offline" >/dev/null; do sleep 10; done; tail -20 <same file>` asked a person: `[ -s` was
+  read as a glob. `[ … ]`, `[[ … ]]` and `test` are now the shell's tests (a file a test looks at must be inside the
+  read roots), `!` before a pipeline and the comparison words (`=`, `==`, `!=`, `=~`) are read, and `pgrep` (not
+  `pkill`, not `-F`) is allowed. Claude Code's folder of the run's background tasks is found by the run's id
+  (`/tmp/claude-<uid>/<a folder whose name holds the run's id>/<runId>/tasks`, none of them a link) and is a read-only
+  root, so polling and tailing its output need no person. A wait in the background (`f=…/tasks/<id>.output; until
+  grep -q "exited\|BUILD" "$f"; do sleep 5; done; cat "$f"`) runs too when all it reads is that folder: nothing there
+  is in the worktree. A background wait that reads the worktree or anywhere else still goes to a person.
+- **sed -i in the worktree.** `sed -i '' 's/…/…\n  payerDueLines,/' tests/unit/multiplePayer.test.mjs` and `sed -i ''
+  '33a\ <dependency>…</dependency>' pom.xml` asked a person ("sed -i writes files in place"). Editing the worktree's
+  own files is what the Edit tool already does, so `sed -i` runs without a person (GNU and BSD forms: `-i`, `-i ''`,
+  `-i .bak`, `-i.bak`, `--in-place[=.bak]`) when every file, links followed, is in the worktree and is not git's
+  (`.git/`), a hook's (`.husky/`, `.githooks/`), Claude Code's (`.claude/`) or a credential file (`.env`), the script
+  is inline (`-e` or the first word, never `-f`), and it has no command that runs a program or reads or writes another
+  file (`e`, `s///e`, `w`, `W`, `s///w`, `r`, `R`). Adding text (`a`, `i`, `c`) is read as text to the end of its line,
+  in any sed. With BSD's `-i ''`, the next word must be a worktree path too (GNU would read it as a file). A backup
+  suffix with a folder in it (`-i'/tmp/*'`) still goes to a person. `perl -pi -e` is unchanged.
+- **Security review of this release** (fixed before it shipped). `[[ … -eq … ]]` and the other arithmetic tests,
+  and `-v`, take only plain integers (bash evaluates their operands as arithmetic, where `a[$(…)]` runs a command);
+  `-v`, `=~`, `-t`, `-R`, `<` and `>` in a test go to a person. `sed -i` is read the way the runner's own sed reads it
+  (asked once: `sed --version`): BSD's bare `-i` takes the next word as the suffix, GNU's never does, and when the
+  runner cannot tell, `-i` goes to a person; every file must exist in the worktree. A glob segment that could match
+  `.` or `..` (`.*`, `.?`: bash before 5.2 matches them), a glob that matches nothing (except an option's value such
+  as `--include=*.java`) and a match that starts with `-` are not read; the agent's shell sorts matches in byte order
+  (`LC_COLLATE=C`, no `LC_ALL`). A background wait's grep takes its pattern only as its first plain word (no `-e`,
+  `-f` or long options). `pgrep` without `-a` and `-l` (they print every process's command line).
+- **Security re-review.** In `[`, `[[` and `test`, a word that is not a plain literal (`"$x"`, `$(…)`, `"$1"`,
+  `-"$x"`) goes to a person, except the one word after `-n` or `-z`: `[` picks its operator after expansion, so
+  `x=$(echo -v); [ "$x" 'a[$(…)]' ]` ran a command. A glob's matches fill only file operands, after a literal script
+  or pattern: never the command, a test's word, sed's script or BSD suffix, the first plain word of grep, awk and
+  the like, or any word of find (the runner sorted matches by UTF-16 and the shell by bytes, so `sed -n *` could
+  take another file as its script); a `for f in *` loop's name counts as the glob. A match with a control character
+  or outside ASCII is not read, and matches are sorted by UTF-8 bytes. `sed -i` is read as the sed on the agent's
+  PATH reads it, not the runner's. The agent's shell keeps the host's language (`LC_ALL`'s value moves to `LANG`
+  and each `LC_*`); only `LC_COLLATE` is `C`. Re-review 2: the word after `-n`/`-z` is taken only quoted (`"$x"`,
+  `"$(…)"`) or literal (`[ -n $(cat f) ]` split into `-a -v a[$(…)]`); `$?`, `$#`, `$$` and `$!` are numbers again
+  (`[ $? -eq 0 ]`); the sed on the executor's own PATH for the agent must be the one probed, or `-i` goes to a person.
+  Re-review 3: the words standing for `$?`, `$#` and `$$` carry a random part new at each judgment, so no command
+  text or known values joined can pass for one; `$!` is not read as a number (empty with no background job).
+- **"could not report the supervisor's decisions: bad_response".** Every supervised run ended with this line in the
+  runner's log: core (1.80.0 to 1.84.0) answered `report_tool_decisions` with `{ ok: true }`, the runner expected
+  `{ recorded }`. The timeline entry was recorded all the same. Both sides now use one schema
+  (`ReportToolDecisionsResult`): core answers `{ ok: true, recorded }` (so older runners read it too) and the runner
+  accepts an older core's `{ ok: true }`. Core and the runner each test the shape.
 ## 1.84.0 — 2026-12-14
 
 **Language settings: the AI works in English, people read their team's language.** One migration

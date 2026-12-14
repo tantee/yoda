@@ -1,15 +1,18 @@
 import { spawnSync } from 'node:child_process'
-import { lstatSync, readdirSync, readFileSync, readlinkSync, type Dirent } from 'node:fs'
+import { accessSync, constants as fsConstants, lstatSync, readdirSync, readFileSync, readlinkSync, type Dirent } from 'node:fs'
 import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { createServer, type Server, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
-import { join, relative, sep } from 'node:path'
+import { delimiter, isAbsolute, join, relative, sep } from 'node:path'
 import {
   bashRuleMatches,
   controlsShell,
   DYN_QUOTED,
   DYN_UNQUOTED,
   isDynamic,
+  newSpecialToken,
+  specialWord,
+  specialWordAt,
   isTokenSaverName,
   normalizedCommand,
   readCommand,
@@ -21,6 +24,7 @@ import {
   type ShellSegment,
 } from '@yoda/shared'
 import { redactCommand } from './build-tools.js'
+import { agentEnv } from './executors/types.js'
 
 /**
  * 1.80.0: the supervisor of a code run's agent (docs/design/runner-supervised-approvals.md).
@@ -92,6 +96,8 @@ export type SupervisorScope = {
   home?: string
   /** 1.82.0: the runner's git broker is on: the agent fetches, pulls and pushes its own task branch (`judgeBrokered`). */
   gitBroker?: { branch: string; defaultBranch: string }
+  /** 1.84.1: the run's id: Claude Code's folder of the run's background tasks is found by it (`agentTaskDirs`). */
+  runId?: string
 }
 
 /**
@@ -124,6 +130,185 @@ export function agentTempDirs(worktree: string, env: NodeJS.ProcessEnv = process
   if (slug.length > 200) return []
   const bases = [env.CLAUDE_CODE_TMPDIR, '/tmp', tmpdir()].filter((b): b is string => !!b && b.startsWith('/'))
   return [...new Set(bases.map((b) => join(b, `claude-${uid}`, slug)))]
+}
+
+/**
+ * 1.84.1: Claude Code's folder of this run's background tasks, found by the run's id (the session's id): under
+ * `/tmp/claude-<uid>/`, a folder whose name holds the run's id (the agent's working folder, written with dashes), then
+ * `<runId>/tasks`. Live, Claude Code named the first folder after a path `agentTempDirs` did not guess. None of the
+ * three may be a link (each is checked with lstat), so the root stays where it is named; read only, like the worktree.
+ */
+export function agentTaskDirs(runId: string, env: NodeJS.ProcessEnv = process.env): string[] {
+  const uid = typeof process.getuid === 'function' ? process.getuid() : null
+  if (uid === null || !/^[A-Za-z0-9-]{8,}$/.test(runId)) return []
+  const realDir = (p: string) => {
+    try {
+      const st = lstatSync(p)
+      return st.isDirectory() && !st.isSymbolicLink()
+    } catch {
+      return false
+    }
+  }
+  const out = new Set<string>()
+  const bases = [env.CLAUDE_CODE_TMPDIR, '/tmp', '/private/tmp', tmpdir()].filter((b): b is string => !!b && b.startsWith('/'))
+  for (const b of new Set(bases.map((x) => canon(x)))) {
+    const top = join(b, `claude-${uid}`)
+    if (!realDir(top)) continue
+    let entries: string[]
+    try {
+      entries = readdirSync(top)
+    } catch {
+      continue
+    }
+    for (const e of entries) {
+      if (!e.includes(runId)) continue
+      const tasks = join(top, e, runId, 'tasks')
+      if (realDir(join(top, e)) && realDir(join(top, e, runId)) && realDir(tasks)) out.add(tasks)
+    }
+  }
+  return [...out]
+}
+
+/** N2: programs whose first word that is not an option is a script or pattern (or, for find, an expression follows). */
+const SCRIPT_FIRST = new Set(['sed', 'gsed', 'awk', 'gawk', 'mawk', 'nawk', 'grep', 'egrep', 'fgrep', 'rg', 'ugrep', 'ag', 'find', 'jq', 'yq', 'perl', 'python', 'python3', 'node', 'ruby', 'xargs'])
+
+/**
+ * Security re-review of PR #169, N2: why a glob's matches (`globbed`, positions in `argv`) are where the shell's
+ * order of them could change what the command does, or null. Only file operands after the program's script or
+ * pattern, fixed by a literal word, take them.
+ */
+function globMisplaced(name: string, argv: string[], globbed: Set<number>): string | null {
+  if ([...globbed].some((n) => n <= 0)) return 'a glob names the command (the shell may order its matches differently)'
+  if (name === '[' || name === '[[' || name === 'test') return `${name} with a word from a glob: its matches could be read as the test's operators`
+  if (name === 'find') return 'find with a glob: its matches could be read as a start folder or part of the expression'
+  if (!SCRIPT_FIRST.has(name)) return null
+  let first = -1
+  for (let n = 1; n < argv.length; n++) {
+    const a = argv[n]!
+    if (globbed.has(n)) break
+    if (a === '--') {
+      first = n + 1 < argv.length && !globbed.has(n + 1) ? n + 1 : -1
+      break
+    }
+    if (!a.startsWith('-') || a === '-') {
+      first = n
+      break
+    }
+  }
+  if (first < 0 || [...globbed].some((n) => n <= first)) return `${name} with a glob before its script or pattern: the shell's order of the matches decides which one is read as the script`
+  return null
+}
+
+/**
+ * 1.84.1: an unquoted glob in a command, expanded as bash would against the worktree (`*`, `?`, `[…]`; no globstar:
+ * `**` is `*`; names starting with a dot only when the pattern's part does). Only when the part before the first glob
+ * names a place inside the run's read roots, and within limits; null otherwise (the command goes to supervision).
+ * Each match is then judged as a path like any other word (links followed, credentials kept for a person).
+ */
+export function expandGlob(pattern: string, worktree: string, roots: string[]): string[] | null {
+  const rootsC = [...new Set(roots.map((r) => canon(r)))]
+  const parts = pattern.split('/')
+  const isGlob = (seg: string) => /(^|[^\\])[*?[]/.test(seg)
+  const unescape = (seg: string) => seg.replace(/\\(.)/g, '$1')
+  const first = parts.findIndex(isGlob)
+  if (first < 0) return [unescape(pattern)]
+  const fixed = parts.slice(0, first).map(unescape).join('/')
+  const absolute = pattern.startsWith('/')
+  const fixedReal = canon(absolute ? fixed || '/' : fixed || '.', worktree)
+  if (!inside(fixedReal, rootsC)) return null
+  let found: { shown: string; real: string }[] = [{ shown: fixed, real: absolute ? fixed || '/' : join(worktree, fixed) }]
+  let visited = 0
+  for (let n = first; n < parts.length; n++) {
+    const seg = parts[n]!
+    const last = n === parts.length - 1
+    const next: typeof found = []
+    if (seg === '') {
+      // A trailing slash: directories only.
+      for (const f of found) next.push({ shown: `${f.shown}/`, real: f.real })
+      found = next
+      continue
+    }
+    if (!isGlob(seg)) {
+      const name = unescape(seg)
+      for (const f of found) {
+        const real = join(f.real, name)
+        try {
+          lstatSync(real)
+          next.push({ shown: f.shown ? `${f.shown}/${name}` : name, real })
+        } catch {
+          // not there
+        }
+      }
+      found = next
+      continue
+    }
+    const re = globSegment(seg)
+    if (!re) return null
+    // Security review of PR #169, S3: bash before 5.2 (macOS's 3.2, Ubuntu up to 22.04) matches `.*` and `.?` against
+    // `.` and `..` (no globskipdots); a newer one does not. A segment that could match either is not read.
+    if (unescape(seg).startsWith('.') && (re.test('.') || re.test('..'))) return null
+    for (const f of found) {
+      let entries: Dirent[]
+      try {
+        entries = readdirSync(f.real, { withFileTypes: true })
+      } catch {
+        continue
+      }
+      for (const e of entries) {
+        if (++visited > 20_000) return null
+        if (e.name.startsWith('.') && !unescape(seg).startsWith('.')) continue
+        if (!re.test(e.name)) continue
+        if (!last && !e.isDirectory() && !e.isSymbolicLink()) continue
+        next.push({ shown: f.shown === '' ? e.name : f.shown === '/' ? `/${e.name}` : `${f.shown}/${e.name}`, real: join(f.real, e.name) })
+        if (next.length > 500) return null
+      }
+    }
+    found = next
+  }
+  // N2: the shell (LC_COLLATE=C) orders by UTF-8 bytes, not UTF-16 code units; and a name with a control character
+  // (a newline) or outside ASCII is not read at all.
+  if (found.some((f) => /[^\x20-\x7e]/.test(f.shown))) return null
+  const out = found.map((f) => f.shown).sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)))
+  // S5: a match that starts with `-` would be read as an option (and the shell's order may differ from this one).
+  if (out.some((m) => m.startsWith('-'))) return null
+  // S3: no match keeps the word as written for the shell, whose matching may differ (nocaseglob, extglob, an old
+  // bash): not read, unless the word is an option's value (`--include=*.java`), which names no file.
+  if (!out.length && !pattern.startsWith('-')) return null
+  return out
+}
+
+/** One part of a glob as a regular expression over a name, or null for a form it does not read. */
+function globSegment(seg: string): RegExp | null {
+  let re = ''
+  for (let i = 0; i < seg.length; i++) {
+    const c = seg[i]!
+    if (c === '\\') {
+      const d = seg[++i]
+      if (d === undefined) return null
+      re += d.replace(/[.*+?^${}()|[\]\\/-]/g, '\\$&')
+    } else if (c === '*') re += '[^/]*'
+    else if (c === '?') re += '[^/]'
+    else if (c === '[') {
+      let j = i + 1
+      if (seg[j] === '!' || seg[j] === '^') j++
+      if (seg[j] === ']') j++
+      while (j < seg.length && seg[j] !== ']') j++
+      if (j >= seg.length) {
+        re += '\\['
+        continue
+      }
+      let body = seg.slice(i + 1, j)
+      if (body.startsWith('!') || body.startsWith('^')) body = `^${body.slice(1)}`
+      if (/\[[:=.]/.test(body)) return null
+      re += `[${body.replace(/\\/g, '\\\\')}]`
+      i = j
+    } else re += c.replace(/[.*+?^${}()|[\]\\/-]/g, '\\$&')
+  }
+  try {
+    return new RegExp(`^${re}$`, 's')
+  } catch {
+    return null
+  }
 }
 
 /** The scope with its links out found; a walk that did not finish fails closed, as if a link out were there. */
@@ -350,6 +535,9 @@ const NUM = /^\+?\d+[kKmMgGbBcw]?$/
 const SPECS: Record<string, Spec> = {
   ls: { flags: 'aAlh1rtSdFpicunogsmkT', long: ['--all', '--almost-all', '--human-readable', '--directory', '--classify', '--inode', '--size', '--reverse'], values: { '--color': 'opt', '--sort': 'text', '--time-style': 'text' } },
   cat: { flags: 'nbsvetTE' },
+  // 1.84.1: pgrep lists processes by name or command line (pkill, its sibling, is not here; -F reads a file).
+  // Security review of PR #169, S6: not -a or -l (they print every process's command line, tokens included).
+  pgrep: { flags: 'fxinoqvc', operands: 'text', max: 1 },
   head: { flags: 'qv', values: { '-n': 'num', '-c': 'num', '--lines': 'num', '--bytes': 'num' }, dashNumber: true },
   tail: { flags: 'qvr', values: { '-n': 'num', '-c': 'num', '--lines': 'num', '--bytes': 'num' }, dashNumber: true },
   wc: { flags: 'lwcmL', long: ['--lines', '--words', '--bytes', '--chars'] },
@@ -480,13 +668,72 @@ function judgeSpec(name: string, spec: Spec, args: string[], worktree: string, r
 /**
  * sed as a filter that prints (1.82.0): `sed -n '<lines>p' <file>`, and `… | sed -E 's/a/b/g'`. Options that only
  * change how it reads (`-n`, `-E`/`-r`, `-s`, `-u`, `-z`, `-e`), and a script of commands that only print or edit the
- * text it reads (`sedPrints`). Writing in place (`-i`), a script file (`-f`) and the commands that write a file or
- * run one (`w`, `W`, `r`, `R`, `e`, `s///w`, `s///e`) go to supervision.
+ * text it reads (`sedPrints`). A script file (`-f`) and the commands that write a file or run one (`w`, `W`, `r`, `R`,
+ * `e`, `s///w`, `s///e`) go to supervision. 1.84.1: writing in place (`-i`) the worktree's own files, like the Edit
+ * tool, and adding text (`a`, `i`, `c`).
  */
-function judgeSed(args: string[], worktree: string, roots: string[]): Verdict {
+/**
+ * Security review of PR #169, S2: which sed the agent runs, for `-i`. BSD sed (macOS) always takes the word after a
+ * bare `-i` as the backup suffix (`-i ''`, `-i .bak`); GNU sed takes a suffix only attached (`-i.bak`) and the next word
+ * is the script. Read the other way, a script passes as the suffix and a file operand (`w/../X`) as the script. So the
+ * runner asks the sed on its PATH once (`sed --version`: GNU says so) and reads `-i` that way; when it cannot tell, `-i`
+ * is a person's call.
+ */
+let sedFlavorCache: 'gnu' | 'bsd' | 'unknown' | null = null
+/**
+ * Security re-review of PR #169, N3: the sed the agent's shell finds, on the agent's PATH, not the
+ * runner's own (`agentEnv`'s PATH): the first executable `sed` in an absolute folder, or null.
+ */
+export function agentSed(path = agentEnv(process.env).PATH ?? ''): string | null {
+  for (const dir of path.split(delimiter)) {
+    if (!dir || !isAbsolute(dir)) continue
+    const f = join(dir, 'sed')
+    try {
+      accessSync(f, fsConstants.X_OK)
+      if (lstatSync(canon(f)).isFile()) return f
+    } catch {
+      // not here
+    }
+  }
+  return null
+}
+/**
+ * Re-review 2 of PR #169, R2: the executor's own PATH for the agent (the run's folders taken out, the sandbox's and
+ * the token saver's folders put first, git's guard). When the sed found there is not the one probed, `-i` is a
+ * person's call for as long as the runner runs.
+ */
+export function checkAgentSed(path: string): void {
+  const probed = agentSed()
+  const sed = agentSed(path)
+  if (!sed || !probed || canon(sed) !== canon(probed)) sedFlavorCache = 'unknown'
+}
+export function sedFlavor(): 'gnu' | 'bsd' | 'unknown' {
+  if (sedFlavorCache) return sedFlavorCache
+  try {
+    const sed = agentSed()
+    if (!sed) return (sedFlavorCache = 'unknown')
+    const r = spawnSync(sed, ['--version'], { encoding: 'utf8', timeout: 5000 })
+    if (r.status === 0 && /^(sed \(GNU sed\)|This is not GNU sed)/m.test(r.stdout ?? '')) sedFlavorCache = 'gnu'
+    else if (r.status !== 0 && !r.error && ['darwin', 'freebsd', 'openbsd', 'netbsd'].includes(process.platform) && /usage: sed|illegal option|unknown option/i.test(r.stderr ?? '')) sedFlavorCache = 'bsd'
+    else sedFlavorCache = 'unknown'
+  } catch {
+    sedFlavorCache = 'unknown'
+  }
+  return sedFlavorCache
+}
+/** For tests: read `-i` as this sed does (null: ask the PATH's sed again). */
+export const setSedFlavor = (f: 'gnu' | 'bsd' | 'unknown' | null) => {
+  sedFlavorCache = f
+}
+
+function judgeSed(args: string[], worktree: string, roots: string[], globbed: Set<number> = new Set()): Verdict {
   const scripts: string[] = []
   const files: string[] = []
   let fromE = false
+  // 1.84.1: editing in place, read as the runner's own sed reads it (S2): GNU `-i`, `-i.bak`, `--in-place[=.bak]`;
+  // BSD `-i ''`, `-i .bak`, `-i.bak`.
+  let inPlace = false
+  const suffix = (x: string) => /^[\w.~-]*$/.test(x)
   for (let i = 0; i < args.length; i++) {
     const a = args[i]!
     if (a === '--') {
@@ -494,8 +741,26 @@ function judgeSed(args: string[], worktree: string, roots: string[]): Verdict {
       break
     }
     if (/^-[nErsuz]+$/.test(a) || ['--quiet', '--silent', '--regexp-extended', '--separate', '--unbuffered', '--null-data', '--posix', '--sandbox'].includes(a)) continue
+    const ip = /^-[nErsuz]*i(.*)$/.exec(a) ?? (a === '--in-place' ? [a, ''] : a.startsWith('--in-place=') ? [a, a.slice(11)] : null)
+    if (ip) {
+      const flavor = sedFlavor()
+      if (flavor === 'unknown') return asked("sed -i: the runner cannot tell how this machine's sed reads -i")
+      if (flavor === 'bsd' && a.startsWith('--')) return asked(`sed ${a} is GNU's; this machine's sed is BSD`)
+      let sfx = ip[1]!
+      // BSD: a bare -i takes the next word as the suffix, whatever it is.
+      if (flavor === 'bsd' && !sfx) {
+        if (args[i + 1] === undefined) return asked('sed -i without its backup suffix (BSD sed)')
+        if (globbed.has(i + 1)) return asked('sed -i with a backup suffix from a glob')
+        sfx = args[++i]!
+      }
+      // A backup suffix with no folder in it (`-i'bak/*'` would write the backup elsewhere).
+      if (!suffix(sfx)) return asked(`sed -i ${sfx}: a backup suffix with a folder in it writes elsewhere`)
+      inPlace = true
+      continue
+    }
     const e = /^-[nErsuz]*e(.*)$/.exec(a) ?? (a.startsWith('--expression=') ? [a, a.slice(13)] : null)
     if (e || a === '--expression') {
+      if (!e?.[1] && globbed.has(i + 1)) return asked('a sed script from a glob')
       const v = e?.[1] ? e[1] : args[++i]
       if (v === undefined) return asked('sed -e without its script')
       scripts.push(v)
@@ -503,13 +768,37 @@ function judgeSed(args: string[], worktree: string, roots: string[]): Verdict {
       continue
     }
     if (a.startsWith('-') && a !== '-') return asked(/^-[^-]*[if]|^--(in-place|file)/.test(a) ? `sed ${a} writes files in place or reads a script file` : `sed ${a} is not an option the runner's policy knows for sed`)
-    if (!fromE && !scripts.length) scripts.push(a)
-    else files.push(a)
+    if (!fromE && !scripts.length) {
+      if (globbed.has(i)) return asked('a sed script from a glob')
+      scripts.push(a)
+    } else files.push(a)
   }
   if (!scripts.length) return asked('sed without a script')
   for (const sc of scripts) {
     if (isDynamic(sc)) return asked('a sed script the runner\'s policy cannot know')
-    if (!sedPrints(sc)) return asked('a sed script with a command that may write a file or run a program (w, r, e, a, i, c …): only printing and s/…/…/ edits run without a person')
+    if (!sedPrints(sc)) return asked('a sed script with a command that may write a file or run a program (w, W, r, R, e, s///w, s///e): only printing, adding text and s/…/…/ edits run without a person')
+  }
+  if (inPlace) {
+    // 1.84.1: what the Edit tool already does: change files in the worktree. Each file (links followed) is in the
+    // worktree, and not git's, Claude Code's, a hook's or a credential file.
+    if (!files.length) return asked('sed -i without a file')
+    for (const o of files) {
+      if (isDynamic(o)) return asked(`sed -i on a file the runner's policy cannot know (${shownWord(o)})`)
+      const real = canon(o, worktree)
+      if (!inside(real, [canon(worktree)])) return asked(`sed -i changes ${o}, outside the worktree`)
+      // S2: and a file that is there (a word that is no file may be read as something else).
+      const isFile = (() => {
+        try {
+          return lstatSync(real).isFile()
+        } catch {
+          return false
+        }
+      })()
+      if (!isFile) return asked(`sed -i changes ${o}, which is not a file in the worktree`)
+      const parts = [...o.toLowerCase().split('/'), ...relative(canon(worktree), real).toLowerCase().split('/')]
+      if (parts.some((x) => ['.git', '.claude', '.husky', '.githooks', '.mcp.json'].includes(x)) || secretPath(o) || secretPath(real)) return asked(`sed -i changes ${o}, which is git's, Claude Code's, a hook's or may hold credentials`)
+    }
+    return allowed('sed -i edits files in the worktree')
   }
   for (const o of files) {
     const bad = checkPath(o, worktree, roots)
@@ -602,6 +891,12 @@ export function sedPrints(script: string): boolean {
     const c = s[i] ?? ''
     i++
     if (c === '{') continue
+    if ((c === 'a' || c === 'i' || c === 'c') && i <= s.length) {
+      // 1.84.1: text to add (`a\ text`, `a text`, GNU and BSD): everything to the end of the line (a backslash-newline
+      // goes on) is text, never a command; it only ends up in the output.
+      for (; i < s.length && s[i] !== '\n'; i++) if (s[i] === '\\') i++
+      continue
+    }
     if ('pPdDnNgGhHxz=l'.includes(c) && c) {
       // (l takes an optional line length)
       if (c === 'l') while (/\d/.test(s[i] ?? '')) i++
@@ -669,8 +964,21 @@ const FILE_WRITE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit'])
  * every path resolved, links included, inside the run's folders whether or not it exists. Anything else, `cd`, a
  * redirect to a file, an option it does not know, a shell expansion the reader refuses, goes to supervision.
  */
+/** Re-review 3 of PR #169, L1: how deep the judgment is (a line judged again after a rewrite keeps the markers). */
+let judging = 0
 export function judgeLocally(req: PromptRequest, scope: SupervisorScope): LocalVerdict {
-  const roots = [...new Set(scope.roots.map((r) => canon(r)))]
+  if (judging === 0) newSpecialToken()
+  judging++
+  try {
+    return judgeLocallyOnce(req, scope)
+  } finally {
+    judging--
+  }
+}
+
+function judgeLocallyOnce(req: PromptRequest, scope: SupervisorScope): LocalVerdict {
+  // 1.84.1: and Claude Code's folder of the run's background tasks, found by the run's id once it is there.
+  const roots = [...new Set([...scope.roots, ...(scope.runId ? agentTaskDirs(scope.runId) : [])].map((r) => canon(r)))]
   const writable = [...new Set(scope.writable.map((r) => canon(r)))]
   const tool = req.tool_name
   if (FILE_READ_TOOLS.has(tool) || FILE_WRITE_TOOLS.has(tool)) {
@@ -699,6 +1007,7 @@ export function judgeLocally(req: PromptRequest, scope: SupervisorScope): LocalV
   const pinned = scope.tokenSavers ?? []
   const normalized = normalizedCommand(command, pinned)
   if (!command.trim()) return { verdict: 'deny', why: 'an empty command', normalized }
+  if (MARKER_TEXT.test(command)) return { verdict: 'escalate', why: "it holds the text the runner's policy uses for $?, $# and $$", normalized }
   // 1.82.0: `$?`, `$#` and `$$` (numbers) are read as a marker word, put back when the line is written again.
   const read = readCommand(maskSpecials(command))
   // 1.82.0: a small program (variables, $(…), loops, an if) is read by readScript, and every command in it is judged.
@@ -709,7 +1018,8 @@ export function judgeLocally(req: PromptRequest, scope: SupervisorScope): LocalV
     segments = read.segments
     background = read.operators.includes('&')
   } else {
-    const script = readScript(command, scope.home ? { HOME: scope.home } : {})
+    // 1.84.1: an unquoted glob is expanded against the worktree, and each match judged as a path.
+    const script = readScript(command, scope.home ? { HOME: scope.home } : {}, { glob: (pattern) => expandGlob(pattern, scope.worktree, roots) })
     if (!script.ok) return { verdict: 'escalate', why: `the runner's policy does not read ${script.why}`, normalized }
     const control = script.assigned.find(controlsShell)
     if (control) return { verdict: 'escalate', why: `it sets ${control}, which changes what the shell or the programs it starts do`, normalized }
@@ -741,7 +1051,9 @@ export function judgeLocally(req: PromptRequest, scope: SupervisorScope): LocalV
   const outputs = writable.filter((w) => w !== canon(scope.worktree))
   // Re-review 3 of PR #163, R2: a call Claude Code runs in the background (`run_in_background`) that waits (sleep, wait,
   // a loop) would read its files later, after the runner last looked at the worktree (relook): a person's call.
-  if (req.input.run_in_background === true && (flat || segments.some((seg) => ['sleep', 'wait'].includes(unwrapCommand(seg.argv, pinned).argv[0] ?? '')))) {
+  // 1.84.1: unless all it reads is Claude Code's folder of the run's background tasks (no worktree link reaches it).
+  const taskDirs = scope.runId ? agentTaskDirs(scope.runId).map((d) => canon(d)) : []
+  if (req.input.run_in_background === true && (flat || segments.some((seg) => ['sleep', 'wait'].includes(unwrapCommand(seg.argv, pinned).argv[0] ?? ''))) && !readsOnlyTaskOutput(segments, taskDirs, scope.worktree, pinned)) {
     escalate ??= 'it runs in the background and waits, so it would read files after the runner last looked at the worktree'
   }
   // Re-review 2 of PR #163, N1: a git command that writes files into the worktree runs alone in its call, so the
@@ -798,6 +1110,12 @@ export function sandboxed(segments: ShellSegment[], operators: string[], which: 
  * line that already has a marker's text is not masked (it is then refused like any other $).
  */
 const SPECIAL_MARK: Record<string, string> = { '?': 'q', '#': 'n', $: 'p' }
+const isSpecialWord = (x: string) => {
+  const m = specialWordAt().exec(x)
+  return !!m && m[0] === x
+}
+/** The marker words, written by the agent itself: not a number (re-review 2, R3). */
+const MARKER_TEXT = /0yodaspecial/
 export function maskSpecials(line: string): string {
   if (/0yodaspecial/.test(line)) return line
   let out = ''
@@ -816,7 +1134,7 @@ export function maskSpecials(line: string): string {
       dq = !dq
       out += c
     } else if (c === '$' && line[i + 1] !== undefined && SPECIAL_MARK[line[i + 1]!]) {
-      out += `0yodaspecial${SPECIAL_MARK[line[i + 1]!]}0`
+      out += specialWord(SPECIAL_MARK[line[i + 1]!]!)
       i++
     } else out += c
   }
@@ -829,8 +1147,9 @@ export function unmaskSpecials(line: string): string {
   let out = ''
   let sq = false
   let dq = false
+  const marker = specialWordAt()
   for (let i = 0; i < line.length; i++) {
-    const m = /^0yodaspecial([qnp])0/.exec(line.slice(i))
+    const m = marker.exec(line.slice(i))
     if (m) {
       const p = `$${back[m[1]!]}`
       out += sq ? `'"${p}"'` : dq ? p : `"${p}"`
@@ -902,7 +1221,7 @@ export function riskyEnv(name: string): boolean {
   )
 }
 
-function judgeSegment(seg: ShellSegment, worktree: string, roots: string[], linksOut = false, pinned: readonly PinnedTokenSaver[] = [], sandbox = false, outputs: string[] = [], broker?: SupervisorScope['gitBroker']): Verdict {
+function judgeSegment(seg: ShellSegment & { globbed?: number[] }, worktree: string, roots: string[], linksOut = false, pinned: readonly PinnedTokenSaver[] = [], sandbox = false, outputs: string[] = [], broker?: SupervisorScope['gitBroker']): Verdict {
   const { argv, absolute } = unwrapCommand(seg.argv, pinned)
   const name = argv[0] ?? ''
   const base = name.slice(name.lastIndexOf('/') + 1)
@@ -915,6 +1234,14 @@ function judgeSegment(seg: ShellSegment, worktree: string, roots: string[], link
   }
   if (!argv.length) return asked('it only sets variables')
   if (isDynamic(name)) return asked(`it runs a command the runner's policy cannot know (${shownWord(name)})`)
+  // Security re-review of PR #169, N2: the shell may order a glob's matches differently from the runner, so a match
+  // may fill only a file operand: never the command, a wrapper's word, a test's word, or the script or pattern of a
+  // program that reads one (sed, awk, grep, find, …).
+  const globbed = new Set((seg.globbed ?? []).map((n) => n - (seg.argv.length - argv.length)))
+  if (globbed.size) {
+    const g = globMisplaced(name, argv, globbed)
+    if (g) return asked(g)
+  }
   if (base === 'git' && absolute) return refused(`run git by name (\`git ${argv.slice(1, 3).join(' ')}\`), not as ${name}: the runner's git, first on the PATH, keeps git inside the worktree`)
   if (seg.assigns.length) {
     // 1.82.0: plain variables before a command the sandbox runs go with it (`GLOB=… pnpm run codegen`); one that
@@ -955,7 +1282,9 @@ function judgeSegment(seg: ShellSegment, worktree: string, roots: string[], link
     if (args[0] === 'run' && args.length > 1 && sandbox && !args.some(isDynamic)) return allowed('yoda-check run runs it in the runner\'s sandbox')
     return asked(sandbox ? 'yoda-check takes one check name, or run and a command' : 'yoda-check takes one check name')
   }
-  if (name === 'sed') return judgeSed(args, worktree, roots)
+  // 1.84.1: the shell's tests (`[ -s f ]`, `[[ … ]]`, `test`) only look at files and compare words.
+  if (name === '[' || name === '[[' || name === 'test') return judgeTest(name, args, worktree, roots)
+  if (name === 'sed') return judgeSed(args, worktree, roots, new Set([...globbed].map((n) => n - 1)))
   if (name === 'find') return judgeFind(args, worktree, roots)
   // An unquoted value the script computes: the shell splits and globs it into words nobody can know.
   const split = args.find((a) => a.includes(DYN_UNQUOTED))
@@ -964,6 +1293,84 @@ function judgeSegment(seg: ShellSegment, worktree: string, roots: string[], link
   if (spec) return judgeSpec(name, spec, args, worktree, roots)
   if (sandbox && inSandbox(argv, worktree, roots)) return { verdict: 'sandbox', why: `${name} runs the repository's code or build` }
   return asked(`${name} is not a command the runner's policy decides`)
+}
+
+/**
+ * 1.84.1: a background wait that reads only files in Claude Code's folder of the run's background tasks
+ * (`agentTaskDirs`): its commands only wait, print, test or read, each file it names is in that folder (links
+ * followed), and grep's pattern is the only other word. Nothing it reads is in the worktree, so no link brought in later
+ * reaches it.
+ */
+function readsOnlyTaskOutput(segments: ShellSegment[], taskDirs: string[], worktree: string, pinned: readonly PinnedTokenSaver[]): boolean {
+  if (!taskDirs.length) return false
+  const inTasks = (w: string) => !isDynamic(w) && w.startsWith('/') && inside(canon(w, worktree), taskDirs)
+  for (const seg of segments) {
+    if (seg.assigns.length || seg.redirects.some((r) => !r.target.startsWith('&') && r.target !== '/dev/null')) return false
+    const [name = '', ...args] = unwrapCommand(seg.argv, pinned).argv
+    if (['sleep', 'wait', 'true', 'false', ':', 'echo'].includes(name)) continue
+    if (!['grep', 'cat', 'tail', 'head', 'wc', 'test', '[', '[['].includes(name)) return false
+    // Security review of PR #169, S4: grep's pattern only as its first plain word: with `-e…`, `--regexp=…` or
+    // `-f…` (or any long option) that word would be a file, read later.
+    if (name === 'grep' && args.some((a) => a.startsWith('--') || /^-[^-]*[ef]/.test(a))) return false
+    let patternSeen = name !== 'grep'
+    for (const a of args) {
+      if (a.startsWith('-') && a !== '-') continue
+      if ((name === '[' && a === ']') || (name === '[[' && a === ']]') || a === '!') continue
+      if (!patternSeen) {
+        patternSeen = true
+        continue
+      }
+      if (!inTasks(a)) return false
+    }
+  }
+  return true
+}
+
+/** The file tests of `test`, `[` and `[[`: the word after one names a file (looked at, never read or run). */
+const TEST_ARITH = new Set(['-eq', '-ne', '-lt', '-le', '-gt', '-ge'])
+const TEST_FILE_OPS = new Set(['-a', '-b', '-c', '-d', '-e', '-f', '-g', '-h', '-k', '-p', '-r', '-s', '-u', '-w', '-x', '-G', '-L', '-N', '-O', '-S'])
+
+/**
+ * 1.84.1: `test`, `[ … ]` and `[[ … ]]`: true or false from files and words, nothing run or written. A file a test
+ * looks at is judged as a path (inside the run's read roots, links followed); `-nt`, `-ot` and `-ef` take two.
+ * `-t` (a terminal) and `-v` (a variable) are left out of the file tests.
+ */
+function judgeTest(name: string, args: string[], worktree: string, roots: string[]): Verdict {
+  const end = name === '[' ? ']' : name === '[[' ? ']]' : null
+  if (end && args[args.length - 1] !== end) return asked(`${name} without its ${end}`)
+  const words = end ? args.slice(0, -1) : args
+  if (words.length > 40) return asked(`${name} with too many words`)
+  // Security re-review of PR #169, N1: `[` and `test` pick their operators after expansion, so a value nobody knows
+  // (`"$x"`, `$(…)`, `"$1"`, `-"$x"`) can be `-v` or `-eq` and run `a[$(…)]` as arithmetic. Every word is a plain
+  // literal, except the one word after `-n` or `-z` (in `[[`, or as the whole of a two-word `[`/`test`).
+  for (let i = 0; i < words.length; i++) {
+    if (!isDynamic(words[i]!)) continue
+    // Re-review 2, R1: and only a quoted one (`"$x"`, `"$(…)"`): an unquoted value is split into more test words
+    // (`[ -n $(cat f) ]` with `x -a -v a[$(…)]` in f).
+    const unary = i > 0 && (words[i - 1] === '-n' || words[i - 1] === '-z') && (name === '[[' || (words.length === 2 && i === 1)) && !words[i]!.includes(DYN_UNQUOTED)
+    if (!unary) return asked(`${name} with ${shownWord(words[i]!)}: a value the runner's policy cannot know may be read as the test's operator`)
+  }
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i]!
+    // Security review of PR #169, S1: bash reads the operands of the arithmetic tests (and `-v`'s name) as arithmetic,
+    // where an array subscript runs a command (`[[ 1 -eq 'a[$(id)]' ]]`): those take plain integers only, `-v` and
+    // `=~` are a person's call (and `-t`, `-R`, `<`, `>`).
+    if (TEST_ARITH.has(w)) {
+      // R3: `$?`, `$#`, `$$` and `$!` (their marker words) are numbers too.
+      const ok = (x: string | undefined) => x !== undefined && (/^-?\d{1,18}$/.test(x) || isSpecialWord(x))
+      if (!ok(words[i - 1]) || !ok(words[i + 1])) return asked(`${name} ${w} compares numbers: only plain integers run without a person (bash evaluates its operands as arithmetic)`)
+      continue
+    }
+    if (['-v', '-t', '-R', '=~', '<', '>'].includes(w)) return asked(`${name} ${w} is not a test the runner's policy decides`)
+    const file = (TEST_FILE_OPS.has(w) && i + 1 < words.length) || ((w === '-nt' || w === '-ot' || w === '-ef') && i > 0)
+    if (!file) continue
+    const paths = w.startsWith('-n') || w.startsWith('-o') || w === '-ef' ? [words[i - 1]!, words[i + 1] ?? ''] : [words[i + 1]!]
+    for (const p of paths) {
+      const bad = checkPath(p, worktree, roots)
+      if (bad) return bad
+    }
+  }
+  return allowed(`${name} tests files and words`)
 }
 
 /** A command name, as written by name (no path, option or unknown value). */
