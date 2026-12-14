@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { agentEnv } from '../src/executors/types.js'
-import { AUTO_GATE_MATCHER, agentSed, setSedFlavor, agentTaskDirs, agentTempDirs, expandGlob, findLinksOut, incomingLinksOut, judgeLocally, packageCaches, sedPrints, withLinksOut, withoutGitGlobals, startSupervisor, type PromptRequest, type SupervisorScope } from '../src/supervisor.js'
+import { AUTO_GATE_MATCHER, agentSed, checkAgentSed, sedFlavor, setSedFlavor, agentTaskDirs, agentTempDirs, expandGlob, findLinksOut, incomingLinksOut, judgeLocally, packageCaches, sedPrints, withLinksOut, withoutGitGlobals, startSupervisor, type PromptRequest, type SupervisorScope } from '../src/supervisor.js'
 import { bashRuleMatches } from '@yoda/shared'
 import { CODE_GIT_RULES, codeBashDenials } from '../src/build-tools.js'
 import { DEFAULT_ALLOWED_TOOLS, DEFAULT_DISALLOWED_TOOLS } from '../src/config.js'
@@ -1441,6 +1441,35 @@ describe('1.84.1: live T-HIS round: reads with globs, and the agent polling its 
     expect(env.LC_ALL).toBeUndefined()
     expect(env).toMatchObject({ LANG: 'C.UTF-8', LC_CTYPE: 'C.UTF-8', LC_COLLATE: 'C' })
     expect(agentEnv({ PATH: '/usr/bin:/bin', LANG: 'th_TH.UTF-8' })).toMatchObject({ LANG: 'th_TH.UTF-8', LC_COLLATE: 'C' })
+  })
+
+  it('security re-review 2 of PR #169: R1 to R3', () => {
+    // R1: an unquoted operand of -n/-z is split into more test words (`x -a -v a[$(…)]` in the file).
+    for (const cmd of ['[ -n $(cat a.txt) ]', '[ -z $(cat a.txt) ]', 'test -n $(cat a.txt)', 'x=$(cat a.txt); [ -n $x ]', 'for x in $(cat a.txt); do :; done; [ -n $x ]', '[[ -n $(cat a.txt) ]]', '[[ -z $x ]]', 'x="a b"; [ -n $x ]']) {
+      expect(judge(cmd).verdict, cmd).not.toBe('allow')
+    }
+    for (const cmd of ['[ -n "$(cat a.txt)" ]', 'test -z "$1"', '[[ -n "$x" ]]', 'x=$(cat a.txt); [ -n "$x" ]']) expect(judge(cmd).verdict, cmd).toBe('allow')
+    // R3: $?, $#, $$ and $! are numbers.
+    for (const cmd of ['[ $? -eq 0 ]', '[ "$?" -eq 0 ]', '[ $# -eq 0 ]', '[[ $$ -gt 1 ]]', '[ $! -gt 0 ]', 'grep -q x a.txt; if [ $? -ne 0 ]; then echo no; fi']) {
+      expect(judge(cmd).verdict, cmd).toBe('allow')
+    }
+    // The marker text, written by the agent, is not a number.
+    for (const cmd of ['[ 0yodaspecialq0 -eq 0 ]', "[ 0yodaspecialq0 -eq 'a[$(id)]' ]", 'echo 0yodaspecialq0']) expect(judge(cmd).verdict, cmd).not.toBe('allow')
+    // R2: a PATH whose sed is not the probed one makes -i a person's call.
+    const bin = join(tmp.dir, 'r2bin')
+    mkdirSync(bin, { recursive: true })
+    writeFileSync(join(bin, 'sed'), '#!/bin/sh\necho "sed (GNU sed) 4.9"\n', { mode: 0o755 })
+    try {
+      setSedFlavor(null)
+      const before = sedFlavor()
+      checkAgentSed(process.env.PATH ?? '')
+      expect(sedFlavor()).toBe(before)
+      checkAgentSed(`${bin}:${process.env.PATH ?? ''}`)
+      expect(sedFlavor()).toBe('unknown')
+      expect(judge("sed -i '' 1d a.txt").verdict).not.toBe('allow')
+    } finally {
+      setSedFlavor(null)
+    }
   })
 
   it('a task folder that is a link is not a root', () => {

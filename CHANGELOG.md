@@ -54,7 +54,9 @@ Upgrade runners and core (the portal is unchanged apart from the version).
   take another file as its script); a `for f in *` loop's name counts as the glob. A match with a control character
   or outside ASCII is not read, and matches are sorted by UTF-8 bytes. `sed -i` is read as the sed on the agent's
   PATH reads it, not the runner's. The agent's shell keeps the host's language (`LC_ALL`'s value moves to `LANG`
-  and each `LC_*`); only `LC_COLLATE` is `C`.
+  and each `LC_*`); only `LC_COLLATE` is `C`. Re-review 2: the word after `-n`/`-z` is taken only quoted (`"$x"`,
+  `"$(…)"`) or literal (`[ -n $(cat f) ]` split into `-a -v a[$(…)]`); `$?`, `$#`, `$$` and `$!` are numbers again
+  (`[ $? -eq 0 ]`); the sed on the executor's own PATH for the agent must be the one probed, or `-i` goes to a person.
 - **"could not report the supervisor's decisions: bad_response".** Every supervised run ended with this line in the
   runner's log: core (1.80.0 to 1.84.0) answered `report_tool_decisions` with `{ ok: true }`, the runner expected
   `{ recorded }`. The timeline entry was recorded all the same. Both sides now use one schema

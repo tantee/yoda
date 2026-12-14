@@ -694,6 +694,16 @@ export function agentSed(path = agentEnv(process.env).PATH ?? ''): string | null
   }
   return null
 }
+/**
+ * Re-review 2 of PR #169, R2: the executor's own PATH for the agent (the run's folders taken out, the sandbox's and
+ * the token saver's folders put first, git's guard). When the sed found there is not the one probed, `-i` is a
+ * person's call for as long as the runner runs.
+ */
+export function checkAgentSed(path: string): void {
+  const probed = agentSed()
+  const sed = agentSed(path)
+  if (!sed || !probed || canon(sed) !== canon(probed)) sedFlavorCache = 'unknown'
+}
 export function sedFlavor(): 'gnu' | 'bsd' | 'unknown' {
   if (sedFlavorCache) return sedFlavorCache
   try {
@@ -982,6 +992,7 @@ export function judgeLocally(req: PromptRequest, scope: SupervisorScope): LocalV
   const pinned = scope.tokenSavers ?? []
   const normalized = normalizedCommand(command, pinned)
   if (!command.trim()) return { verdict: 'deny', why: 'an empty command', normalized }
+  if (MARKER_TEXT.test(command)) return { verdict: 'escalate', why: "it holds the text the runner's policy uses for $?, $# and $$", normalized }
   // 1.82.0: `$?`, `$#` and `$$` (numbers) are read as a marker word, put back when the line is written again.
   const read = readCommand(maskSpecials(command))
   // 1.82.0: a small program (variables, $(…), loops, an if) is read by readScript, and every command in it is judged.
@@ -1084,6 +1095,8 @@ export function sandboxed(segments: ShellSegment[], operators: string[], which: 
  * line that already has a marker's text is not masked (it is then refused like any other $).
  */
 const SPECIAL_MARK: Record<string, string> = { '?': 'q', '#': 'n', $: 'p' }
+/** The marker words, written by the agent itself: not a number (re-review 2, R3). */
+const MARKER_TEXT = /0yodaspecial/
 export function maskSpecials(line: string): string {
   if (/0yodaspecial/.test(line)) return line
   let out = ''
@@ -1111,12 +1124,12 @@ export function maskSpecials(line: string): string {
 
 /** The markers written back as the parameters: `"$?"` outside single quotes, `'"$?"'` inside them. */
 export function unmaskSpecials(line: string): string {
-  const back: Record<string, string> = { q: '?', n: '#', p: '$' }
+  const back: Record<string, string> = { q: '?', n: '#', p: '$', b: '!' }
   let out = ''
   let sq = false
   let dq = false
   for (let i = 0; i < line.length; i++) {
-    const m = /^0yodaspecial([qnp])0/.exec(line.slice(i))
+    const m = /^0yodaspecial([qnpb])0/.exec(line.slice(i))
     if (m) {
       const p = `$${back[m[1]!]}`
       out += sq ? `'"${p}"'` : dq ? p : `"${p}"`
@@ -1312,7 +1325,9 @@ function judgeTest(name: string, args: string[], worktree: string, roots: string
   // literal, except the one word after `-n` or `-z` (in `[[`, or as the whole of a two-word `[`/`test`).
   for (let i = 0; i < words.length; i++) {
     if (!isDynamic(words[i]!)) continue
-    const unary = i > 0 && (words[i - 1] === '-n' || words[i - 1] === '-z') && (name === '[[' || (words.length === 2 && i === 1))
+    // Re-review 2, R1: and only a quoted one (`"$x"`, `"$(…)"`): an unquoted value is split into more test words
+    // (`[ -n $(cat f) ]` with `x -a -v a[$(…)]` in f).
+    const unary = i > 0 && (words[i - 1] === '-n' || words[i - 1] === '-z') && (name === '[[' || (words.length === 2 && i === 1)) && !words[i]!.includes(DYN_UNQUOTED)
     if (!unary) return asked(`${name} with ${shownWord(words[i]!)}: a value the runner's policy cannot know may be read as the test's operator`)
   }
   for (let i = 0; i < words.length; i++) {
@@ -1321,7 +1336,8 @@ function judgeTest(name: string, args: string[], worktree: string, roots: string
     // where an array subscript runs a command (`[[ 1 -eq 'a[$(id)]' ]]`): those take plain integers only, `-v` and
     // `=~` are a person's call (and `-t`, `-R`, `<`, `>`).
     if (TEST_ARITH.has(w)) {
-      const ok = (x: string | undefined) => x !== undefined && /^-?\d{1,18}$/.test(x)
+      // R3: `$?`, `$#`, `$$` and `$!` (their marker words) are numbers too.
+      const ok = (x: string | undefined) => x !== undefined && (/^-?\d{1,18}$/.test(x) || /^0yodaspecial[qnpb]0$/.test(x))
       if (!ok(words[i - 1]) || !ok(words[i + 1])) return asked(`${name} ${w} compares numbers: only plain integers run without a person (bash evaluates its operands as arithmetic)`)
       continue
     }

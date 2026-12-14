@@ -509,6 +509,9 @@ class Parser {
   }
 }
 
+/** R3: the marker words of the special parameters that are always a number (as the runner's `maskSpecials`). */
+const SPECIAL_WORD: Record<string, string> = { '?': '0yodaspecialq0', '#': '0yodaspecialn0', $: '0yodaspecialp0', '!': '0yodaspecialb0' }
+
 /** A variable's value: its text, or null when the reader cannot know it. */
 type Env = Map<string, string | null>
 /** An unquoted value the shell leaves as one word, unglobbed. */
@@ -553,6 +556,13 @@ class Flattener {
     for (const p of w) {
       if (p.k === 'lit' || p.k === 'glob') text += p.text
       else if (p.k === 'var') {
+        // Security re-review 2 of PR #169, R3: `$?`, `$#`, `$$` and `$!` are always a plain number: the same marker word
+        // the one-line reader uses (`0yodaspecialq0`), which the policy reads as a number in a test.
+        const special = SPECIAL_WORD[p.name]
+        if (special && !env.has(p.name)) {
+          text += special
+          continue
+        }
         const v = env.has(p.name) ? env.get(p.name)! : null
         if (v !== null && this.globVars.has(p.name)) this.usedGlobVar = true
         if (v === null) text += p.quoted || !split ? DYN_QUOTED : DYN_UNQUOTED
@@ -609,7 +619,9 @@ class Flattener {
       for (const w of cmd.words) {
         if (test) {
           this.usedGlobVar = false
-          argv.push(this.word(w, env, where, false))
+          // Re-review 2, R1: `[[` splits nothing, but an unquoted value is marked as such (DYN_UNQUOTED) all the same,
+          // so the policy reads `[[`, `[` and `test` alike.
+          argv.push(this.word(w, env, where, true))
           if (this.usedGlobVar) globbed.push(argv.length - 1)
           continue
         }

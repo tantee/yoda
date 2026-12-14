@@ -141,7 +141,9 @@ describe('1.84.1: globs, tests and !', () => {
     expect(argv('[ -s out.txt ] && echo y')).toEqual([['[', '-s', 'out.txt', ']'], ['echo', 'y']])
     expect(argv('[ ! -s a ] || [ "$x" = y ]')).toEqual([['[', '!', '-s', 'a', ']'], ['[', '\u0001', '=', 'y', ']']])
     expect(argv('[[ -s a && -f b ]]')).toMatch(/\[\[/)
-    expect(argv('[[ $f == *.java ]]')).toEqual([['[[', '\u0001', '==', '*.java', ']]']])
+    // Re-review 2 of PR #169, R1: `[[` splits nothing, but an unquoted value is marked unquoted, as in `[`.
+    expect(argv('[[ $f == *.java ]]')).toEqual([['[[', '\u0002', '==', '*.java', ']]']])
+    expect(argv('[[ "$f" == *.java ]]')).toEqual([['[[', '\u0001', '==', '*.java', ']]']])
     expect(argv('[[ ! -s a ]]; echo')).toEqual([['[[', '!', '-s', 'a', ']]'], ['echo']])
     expect(argv('! pgrep -f mvn >/dev/null')).toEqual([['pgrep', '-f', 'mvn']])
     expect(argv('until [ -s f ] || ! pgrep -f "x" >/dev/null; do sleep 10; done; tail -20 f')).toEqual([['[', '-s', 'f', ']'], ['pgrep', '-f', 'x'], ['sleep', '10'], ['tail', '-20', 'f']])
