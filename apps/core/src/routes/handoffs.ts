@@ -1,0 +1,130 @@
+import { HandBackInput, HandoffIssueInput, HandoffRedeemInput, OutsideMarkInput } from '@yoda/shared'
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
+import { z } from 'zod'
+import { HttpError, notFound, requireStaff } from '../auth/plugin.js'
+import { handoffBundle } from '../handoffs/bundle.js'
+import {
+  authenticateHandoff,
+  clearOutside,
+  handBack,
+  issueHandoff,
+  markOutside,
+  outsideView,
+  redeemHandoff,
+  releaseHandoff,
+  revokeHandoff,
+  type HandoffCtx,
+} from '../handoffs/service.js'
+import { takeLimit } from '../local/http.js'
+import { RateLimiter } from '../settings/rate-limit.js'
+
+const IdParams = z.object({ id: z.string().uuid() })
+const MIN = 60_000
+/** The CLI's version header (the same name as the runner's). */
+const CLI_VERSION_HEADER = 'x-yoda-runner-version'
+
+/** Redeem limits per client address: calls, and failed codes (checked first, counted only when a code fails). */
+export function handoffLimits(now: () => number = Date.now) {
+  return {
+    calls: new RateLimiter([{ max: 20, windowMs: MIN }], now),
+    failures: new RateLimiter([{ max: 10, windowMs: 15 * MIN }], now),
+  }
+}
+
+/**
+ * Work outside Yoda (docs/design/code-agent-handoff.md): the task page's panel and mark (Keycloak, staff), and the
+ * CLI's `/handoff/*` calls (a handoff token, never a Keycloak or runner token).
+ */
+export function handoffRoutes(app: FastifyInstance, limits = handoffLimits()): void {
+  const deps = () => app.deps
+
+  app.get('/tasks/:id/outside', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    return outsideView(deps(), request.me, id)
+  })
+
+  app.put('/tasks/:id/outside', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    return markOutside(deps(), request.me, id, OutsideMarkInput.parse(request.body))
+  })
+
+  app.delete('/tasks/:id/outside', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    return clearOutside(deps(), request.me, id)
+  })
+
+  app.post('/tasks/:id/handoffs', async (request, reply) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    const { agentKind } = HandoffIssueInput.parse(request.body)
+    reply.header('cache-control', 'no-store')
+    return reply.status(201).send(await issueHandoff(deps(), request.me, id, agentKind))
+  })
+
+  app.post('/handoffs/:id/revoke', async (request, reply) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    await revokeHandoff(deps(), request.me, id)
+    return reply.code(204).send()
+  })
+
+  // --- The CLI (`yoda-runner take`, `hand-back`): public to the Keycloak hook, authenticated by the code or token.
+
+  async function handoffOf(request: FastifyRequest): Promise<HandoffCtx> {
+    if (!app.deps.config.mcpEnabled) throw notFound()
+    const hc = await authenticateHandoff(deps(), request.headers.authorization)
+    if (!hc) throw new HttpError(401, { error: 'unauthorized' })
+    return hc
+  }
+  const noStore = (reply: FastifyReply) => reply.header('cache-control', 'no-store')
+
+  // The one-time code is the credential: rate limited per address; a wrong, used or expired code answers 401.
+  app.post('/handoff/redeem', { config: { public: true } }, async (request, reply) => {
+    if (!app.deps.config.mcpEnabled) throw notFound()
+    takeLimit(limits.calls, request.ip, reply)
+    const failed = limits.failures.check(request.ip)
+    if (!failed.ok) {
+      reply.header('retry-after', String(failed.retryAfter))
+      throw new HttpError(429, { error: 'rate_limited', retryAfter: failed.retryAfter })
+    }
+    const { code } = HandoffRedeemInput.parse(request.body)
+    const version = request.headers[CLI_VERSION_HEADER]
+    const out = await redeemHandoff(deps(), code, { ip: request.ip ?? null, version: typeof version === 'string' ? version : null })
+    if (!out) {
+      limits.failures.take(request.ip)
+      throw new HttpError(401, { error: 'invalid_code' })
+    }
+    request.log.info({ handoffId: out.handoffId }, 'handoff started')
+    noStore(reply)
+    return out
+  })
+
+  app.get('/handoff/bundle', { config: { public: true } }, async (request, reply) => {
+    const hc = await handoffOf(request)
+    noStore(reply)
+    return handoffBundle(deps(), hc)
+  })
+
+  /** Keeps the token alive (authenticating renews the idle limit) and tells the CLI where things stand. */
+  app.post('/handoff/heartbeat', { config: { public: true } }, async (request, reply) => {
+    const hc = await handoffOf(request)
+    noStore(reply)
+    return { handoffId: hc.handoff.id, state: hc.handoff.state, draft: hc.handoff.draft ?? null }
+  })
+
+  app.post('/handoff/hand-back', { config: { public: true }, bodyLimit: 1024 * 1024 }, async (request, reply) => {
+    const hc = await handoffOf(request)
+    const input = HandBackInput.parse(request.body)
+    noStore(reply)
+    return handBack(deps(), hc, input)
+  })
+
+  app.post('/handoff/release', { config: { public: true } }, async (request, reply) => {
+    const hc = await handoffOf(request)
+    await releaseHandoff(deps(), hc)
+    return reply.code(204).send()
+  })
+}

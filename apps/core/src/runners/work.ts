@@ -101,7 +101,7 @@ async function capabilityOf(tx: Tx, item: WorkItemRow, task: { stepKey: string; 
   return def?.steps.find((s) => s.key === task.stepKey)?.tasks.find((t) => t.key === task.templateTaskKey)?.capability ?? null
 }
 
-async function runCode(
+export async function runCode(
   db: RunnerDeps['db'] | Tx,
   item: Pick<WorkItemRow, 'id' | 'title' | 'projectId' | 'streamId' | 'featureFlag' | 'parentId'>,
   opts: { /** 1.79.0: the run's task: a fix of an earlier repository's merge request works that repository first. */ taskId?: string } = {},

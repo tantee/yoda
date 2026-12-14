@@ -157,6 +157,9 @@ import {
   type DepartmentCoordinator,
   type CoordinatorParams,
   type SendBackState,
+  type OutsideTasks,
+  type ExpectedResult,
+  type HandBackInput,
   type DevProfile,
   type AgendaItemOption,
   type Deck,
@@ -410,6 +413,11 @@ export const workItems = pgTable(
     adaptations: jsonb('adaptations').$type<ItemAdaptations>().notNull().default(sql`'{"added":[],"skipped":[],"autoSkipped":[]}'::jsonb`),
     /** Large projects D14: the item was sent back from `from` to `to` and returns to `from` once `to` is done. */
     sendBack: jsonb('send_back').$type<SendBackState>(),
+    /**
+     * Work outside Yoda (code-agent-handoff §14, D13): per template task key, the mark that the task is done outside
+     * (by hand or with any AI tool; `code_agent` for a code task taken to a code agent), for every attempt.
+     */
+    outsideTasks: jsonb('outside_tasks').$type<OutsideTasks>().notNull().default(sql`'{}'::jsonb`),
     /** Large projects D1: the stream (สายงาน) of the item, null for "General". */
     streamId: uuid('stream_id').references((): AnyPgColumn => streams.id, { onDelete: 'set null' }),
     /** §4.4: the feature flag the change hides behind. */
@@ -2330,6 +2338,72 @@ export const workSessions = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [unique('work_sessions_item_task_unique').on(t.workItemId, t.templateTaskKey), index('work_sessions_runner_idx').on(t.runnerId)],
+)
+
+/**
+ * Work taken outside Yoda (code-agent-handoff §8.1, §14.4): one row each time a person takes a marked task out. A
+ * code handoff (`channel: cli`) has a one-time code and a task-scoped token (hashes only); it holds the task while
+ * `issued` or `open` (one per task) and ends `handed_back`, `released`, `revoked` or `expired`.
+ */
+export const taskHandoffs = pgTable(
+  'task_handoffs',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    taskId: uuid('task_id')
+      .notNull()
+      .references(() => tasks.id, { onDelete: 'cascade' }),
+    workItemId: uuid('work_item_id')
+      .notNull()
+      .references(() => workItems.id, { onDelete: 'cascade' }),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    personId: uuid('person_id')
+      .notNull()
+      .references(() => people.id, { onDelete: 'cascade' }),
+    kind: text('kind').notNull(),
+    channel: text('channel').notNull(),
+    state: text('state').notNull(),
+    agentKind: text('agent_kind'),
+    contract: jsonb('contract').$type<ExpectedResult>().notNull(),
+    codeHash: text('code_hash').unique(),
+    codeExpiresAt: timestamp('code_expires_at', { withTimezone: true }),
+    codeUsedAt: timestamp('code_used_at', { withTimezone: true }),
+    tokenHash: text('token_hash').unique(),
+    tokenPrefix: text('token_prefix'),
+    idleExpiresAt: timestamp('idle_expires_at', { withTimezone: true }),
+    absoluteExpiresAt: timestamp('absolute_expires_at', { withTimezone: true }),
+    revokedAt: timestamp('revoked_at', { withTimezone: true }),
+    revokedBy: uuid('revoked_by').references(() => people.id, { onDelete: 'set null' }),
+    revokeReason: text('revoke_reason'),
+    /** The branch and, per repository, the base and the handed-back head. */
+    repos: jsonb('repos').$type<{ repoId: string; branch: string; headSha?: string; noChange?: string }[]>().notNull().default(sql`'[]'::jsonb`),
+    /** The agent's draft of the hand-back (`draft_hand_back`): the summary and the digest. */
+    draft: jsonb('draft').$type<{ summary: string; digest?: HandBackInput['digest'] }>(),
+    /** What was handed back (summary, checks), kept for the audit. */
+    bundle: jsonb('bundle').$type<Pick<HandBackInput, 'summary' | 'checks'>>(),
+    knowledgeWrites: integer('knowledge_writes').notNull().default(0),
+    startedAt: timestamp('started_at', { withTimezone: true }),
+    lastSeenAt: timestamp('last_seen_at', { withTimezone: true }),
+    lastIp: text('last_ip'),
+    cliVersion: text('cli_version'),
+    handedBackAt: timestamp('handed_back_at', { withTimezone: true }),
+    createdBy: uuid('created_by')
+      .notNull()
+      .references(() => people.id),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('task_handoffs_kind_check', sql`${t.kind} in ('code', 'form', 'files', 'decision', 'text')`),
+    check('task_handoffs_channel_check', sql`${t.channel} in ('cli', 'brief')`),
+    check('task_handoffs_state_check', sql`${t.state} in ('issued', 'open', 'handed_back', 'released', 'revoked', 'expired')`),
+    uniqueIndex('task_handoffs_one_live')
+      .on(t.taskId)
+      .where(sql`${t.state} in ('issued', 'open')`),
+    index('task_handoffs_person_idx').on(t.personId, t.state),
+    index('task_handoffs_item_idx').on(t.workItemId),
+  ],
 )
 
 /**

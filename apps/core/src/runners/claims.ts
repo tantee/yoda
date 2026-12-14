@@ -266,6 +266,8 @@ export async function claimTask(deps: RunnerDeps, rc: RunnerCtx, taskId: string,
           runner.capabilities.includes(tt.capability) &&
           !(await gaveUp(tx, task.id)))
     if (!eligible) throw invalidState('task_unavailable')
+    // 1.85.0: work marked to be done outside Yoda is a person's, even for their own runner.
+    if (Object.hasOwn(item.outsideTasks ?? {}, task.templateTaskKey)) throw invalidState('done_outside')
     // Coordinator phase B: nobody takes work of a held phase (it waits for a person's answer or a resume).
     if (!own && (await isHeldPhase(tx, item.id))) throw invalidState('phase_on_hold')
     if (!own && (await isManualPhase(tx, item.id))) throw invalidState('phase_taken_over')
@@ -354,6 +356,8 @@ export function workable(rc: RunnerCtx, item: WorkItemRow, task: TaskRow): { ai:
     task.stepKey === item.currentStepKey &&
     (task.state === 'open' || task.state === 'in_progress')
   if (!current) return null
+  // 1.85.0: a task marked to be done outside Yoda (a code agent, by hand) is no runner's, not even its owner's.
+  if (Object.hasOwn(item.outsideTasks ?? {}, task.templateTaskKey)) return null
   if (task.executor === 'ai' && task.assigneeId === null) return { ai: true }
   if (task.assigneeId === rc.owner.id) {
     // Claims refuse these already; a result has no decision to give them.

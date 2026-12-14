@@ -138,28 +138,66 @@ export async function openMergeRequest(deps: MrDeps, rc: RunnerCtx, input: OpenM
     const def = await definitionOf(ctx.tx, item)
     const tt = def.steps.find((s) => s.key === task.stepKey)?.tasks.find((t) => t.key === task.templateTaskKey)
     if (tt?.capability !== 'code-change') throw invalidState('not_code_change')
-    const [link] = await ctx.tx
-      .select({ repo: projectRepos, issueIid: workItemRepos.issueIid, importedBranch: workItemRepos.importedBranch })
-      .from(workItemRepos)
-      .innerJoin(projectRepos, eq(projectRepos.id, workItemRepos.repoId))
-      .where(and(eq(workItemRepos.workItemId, item.id), eq(workItemRepos.repoId, input.repoId)))
-    if (!link) throw repoNotFound()
-    return {
-      runId: run.id,
-      taskId: task.id,
-      workItemId: item.id,
-      repo: link.repo,
-      issueIid: link.issueIid,
-      baseBranch: await baseBranchFor(ctx.tx, item),
-      // 1.47.0: the branch imported into the item, in this repo (the only other branch a run may open a merge request from).
-      imported: link.importedBranch,
-      // 1.67.0: the work item's merge requests in its other repositories (its phases' too), linked both ways.
-      related: await relatedMrs(ctx.tx, item, link.repo.id),
-      topId: item.parentId ?? item.id,
-      across: (await ctx.tx.select({ repoId: workItemRepos.repoId }).from(workItemRepos).where(eq(workItemRepos.workItemId, item.parentId ?? item.id))).length > 1,
-    }
+    return { ...(await readMrTarget(ctx.tx, item, task.id, input.repoId)), by: { runId: run.id, runnerId: rc.runner.id } }
   })
   if ('mrIid' in read) return read
+  return openMrFromRead(deps, asOwner(rc), read, input)
+}
+
+/** What opening a merge request needs to know about the task, its work item and the repository. */
+export type MrTarget = {
+  taskId: string
+  workItemId: string
+  repo: typeof projectRepos.$inferSelect
+  issueIid: number | null
+  baseBranch: string | null
+  imported: string | null
+  related: RelatedMr[]
+  topId: string
+  across: boolean
+}
+
+/** Who opens it: a runner's run, or a handoff (code-agent-handoff §4.4). Recorded on `code.mr_requested`. */
+export type MrOpener = { runId: string; runnerId: string; handoffId?: never } | { handoffId: string; runId?: never; runnerId?: never }
+
+/** Reads the merge request's target for a task of `item` in `repoId` (404 when the repository is not linked to it). */
+export async function readMrTarget(
+  tx: Tx,
+  item: { id: string; parentId: string | null; streamId: string | null },
+  taskId: string,
+  repoId: string,
+): Promise<MrTarget> {
+  const [link] = await tx
+    .select({ repo: projectRepos, issueIid: workItemRepos.issueIid, importedBranch: workItemRepos.importedBranch })
+    .from(workItemRepos)
+    .innerJoin(projectRepos, eq(projectRepos.id, workItemRepos.repoId))
+    .where(and(eq(workItemRepos.workItemId, item.id), eq(workItemRepos.repoId, repoId)))
+  if (!link) throw repoNotFound()
+  return {
+    taskId,
+    workItemId: item.id,
+    repo: link.repo,
+    issueIid: link.issueIid,
+    baseBranch: await baseBranchFor(tx, item),
+    // 1.47.0: the branch imported into the item, in this repo (the only other branch a run may open a merge request from).
+    imported: link.importedBranch,
+    // 1.67.0: the work item's merge requests in its other repositories (its phases' too), linked both ways.
+    related: await relatedMrs(tx, item, link.repo.id),
+    topId: item.parentId ?? item.id,
+    across: (await tx.select({ repoId: workItemRepos.repoId }).from(workItemRepos).where(eq(workItemRepos.workItemId, item.parentId ?? item.id))).length > 1,
+  }
+}
+
+/**
+ * Opens the merge request in the code host from what `readMrTarget` read (outside any transaction), then records it
+ * in a short one, as `actor` (see `openMergeRequest`).
+ */
+export async function openMrFromRead(
+  deps: MrDeps,
+  actor: { id: string; kind: 'ai' | 'person' },
+  read: MrTarget & { by: MrOpener },
+  input: { sourceBranch: string; title: string; description: string; draft?: boolean },
+): Promise<{ mrIid: number; url: string }> {
   const { repo } = read
   // The repo's own connection (its GitLab and token).
   const host = await hostForRepo(deps, repo)
@@ -194,7 +232,7 @@ export async function openMergeRequest(deps: MrDeps, rc: RunnerCtx, input: OpenM
   }
 
   let first = false
-  const out = await runWork(deps, asOwner(rc), async (ctx) => {
+  const out = await runWork(deps, actor, async (ctx) => {
     const { tx } = ctx
     const task = await lockRunTask(tx, read.taskId)
     await upsertMergeRequest(ctx, {
@@ -222,7 +260,8 @@ export async function openMergeRequest(deps: MrDeps, rc: RunnerCtx, input: OpenM
     // §4.3: the branch it merges into, for the health chips until the host is asked.
     if (!mr.targetBranch && target) await tx.update(mergeRequests).set({ targetBranch: target }).where(eq(mergeRequests.id, mr.id))
     // The run's branch is a record; it is kept even when the run ended while GitLab answered.
-    await tx.update(agentRuns).set({ branch: input.sourceBranch }).where(eq(agentRuns.id, read.runId))
+    if (read.by.runId) await tx.update(agentRuns).set({ branch: input.sourceBranch }).where(eq(agentRuns.id, read.by.runId))
+    const byKey = read.by.runId ? sql`${events.payload}->>'runId' = ${read.by.runId}` : sql`${events.payload}->>'handoffId' = ${read.by.handoffId!}`
     const [seen] = await tx
       .select({ id: events.id })
       .from(events)
@@ -230,7 +269,7 @@ export async function openMergeRequest(deps: MrDeps, rc: RunnerCtx, input: OpenM
         and(
           eq(events.type, 'code.mr_requested'),
           eq(events.taskId, task.id),
-          sql`${events.payload}->>'runId' = ${read.runId}`,
+          byKey,
           sql`${events.payload}->>'mergeRequestId' = ${mr.id}`,
         ),
       )
@@ -243,8 +282,7 @@ export async function openMergeRequest(deps: MrDeps, rc: RunnerCtx, input: OpenM
         workItemId: task.workItemId,
         taskId: task.id,
         payload: {
-          runId: read.runId,
-          runnerId: rc.runner.id,
+          ...(read.by.runId ? { runId: read.by.runId, runnerId: read.by.runnerId } : { handoffId: read.by.handoffId }),
           mergeRequestId: mr.id,
           repoId: repo.id,
           path: repo.pathWithNamespace,
