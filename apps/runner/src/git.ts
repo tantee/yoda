@@ -1020,9 +1020,15 @@ export async function headCommit(ws: Pick<Workspace, 'dir' | 'gitDir'>): Promise
  * Commits whatever the agent left uncommitted (`git add -A`, so .gitignore applies) on the current branch.
  * Returns whether it made a commit. The push guard still checks the branch afterwards.
  */
+const LEFTOVER_ENV_OUT = [':(exclude,icase,glob)**/.env', ':(exclude,icase,glob)**/.env.*']
+const LEFTOVER_ENV_TEMPLATES = [':(icase,glob)**/.env.example', ':(icase,glob)**/.env.sample']
 export async function commitLeftovers(ws: Pick<Workspace, 'dir' | 'gitDir'>, message: string | ((changes: LeftoverChange[]) => string)): Promise<boolean> {
   if (!(await inWorktree(ws, ['status', '--porcelain']))) return false
-  await inWorktree(ws, ['add', '-A'])
+  // 1.87.0: never a .env file (the run's are masked copies on disk; a real one is never pushed): templates only.
+  await inWorktree(ws, ['add', '-A', '--', '.', ...LEFTOVER_ENV_OUT])
+  // (One at a time: git refuses a pathspec that matches nothing.)
+  for (const t of LEFTOVER_ENV_TEMPLATES) await inWorktree(ws, ['add', '-A', '--', t]).catch(() => undefined)
+  if (!(await inWorktree(ws, ['diff', '--cached', '--name-only']))) return false
   // 1.79.0: the message may be made from what is staged (commit-message.ts), after .gitignore applied.
   const text = typeof message === 'string' ? message : message(parsePorcelain(await inWorktree(ws, ['status', '--porcelain', '--untracked-files=no'])))
   await inWorktree(ws, ['commit', '--quiet', '--no-verify', '-m', text])

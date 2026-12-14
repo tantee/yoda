@@ -123,6 +123,8 @@ export type SupervisorScope = {
    * there. A read root. Without it, a .env file is a person's call, as before.
    */
   maskDir?: string
+  /** Re-review of PR #170 (R1, R2): the run's .env files masked on disk for the run (env-vault.ts): no real values. */
+  maskedEnv?: string[]
   /**
    * 1.87.0: the agent runs the supervisor's PreToolUse hook (the agent's settings have hooks on), so it never changes
    * Claude Code's own folder (`.claude`), as with the token saver's hook since 1.81.0.
@@ -1132,11 +1134,14 @@ export function readRootsOf(scope: SupervisorScope): string[] {
 
 /**
  * Re-review of PR #170, R5: no .env file in the worktree or the read roots, node_modules included (the run's folder
- * of masked copies is not counted: its files hold no values). Past the scan's cap there may be one.
+ * of masked copies, and the files the runner masked on disk for the run, are not counted: they hold no values). Past
+ * the scan's cap there may be one.
  */
 export function envFreeOf(scope: SupervisorScope): boolean {
   const mask = scope.maskDir ? canon(scope.maskDir) : null
-  return readRootsOf(scope).every((r) => r === mask || !envFileUnder(r, 20_000, true))
+  // The owner's decision (R1, R2): a .env file the runner masked on disk for the run holds no real value.
+  const masked = new Set((scope.maskedEnv ?? []).map((p) => canon(p)))
+  return readRootsOf(scope).every((r) => r === mask || !envFileUnder(r, 20_000, true, masked))
 }
 
 /** Re-review 3 of PR #169, L1: how deep the judgment is (a line judged again after a rewrite keeps the markers). */

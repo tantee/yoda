@@ -167,7 +167,7 @@ export function writeMaskedCopy(real: string, to: string, plain = false): void {
  * skipped (`nodeModules`: searched too). Past `cap` entries the answer is yes: the search then excludes .env files
  * whether or not there is one.
  */
-export function envFileUnder(dir: string, cap = 20_000, nodeModules = false): boolean {
+export function envFileUnder(dir: string, cap = 20_000, nodeModules = false, except?: ReadonlySet<string>): boolean {
   const stack = [dir]
   let seen = 0
   while (stack.length) {
@@ -180,7 +180,8 @@ export function envFileUnder(dir: string, cap = 20_000, nodeModules = false): bo
     }
     for (const e of entries) {
       if (++seen > cap) return true
-      if (ENV_NAME.test(e.name)) return true
+      // (`except`: the files the runner masked are not counted, nor templates.)
+      if (ENV_NAME.test(e.name) && !(except && (except.has(join(d, e.name)) || ENV_TEMPLATE.test(e.name)))) return true
       if (e.isDirectory() && e.name !== '.git' && (nodeModules || e.name !== 'node_modules')) stack.push(join(d, e.name))
     }
   }

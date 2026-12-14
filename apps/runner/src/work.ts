@@ -17,6 +17,7 @@ import { buildAgentPrompt, buildPrompt, followUpPrompt, type UpstreamCheckout } 
 import { contractFiles, detectCodegen, type Codegen } from './codegen.js'
 import { SessionSink, type SinkOptions } from './session.js'
 import { loadDevProfile, settingsProfile, touchesUi, type LoadedProfile } from './devprofile.js'
+import { CHECK_ENV_NOTE, maskedEnvLikelyCause, swapInEnvFiles, vaultRoot, type EnvSwap } from './env-vault.js'
 import { CODE_GIT_RULES, codeBashDenials, codeBuildRules, policyNote, type BuildHeld } from './build-tools.js'
 import { agentChecksNote, bakeChecks, checkCommands, checkHome, fetchPaths, imageFor, inferChecks, installCheckTool, type CheckTool } from './check-tool.js'
 import { ensureImage } from './sandbox-image.js'
@@ -458,6 +459,17 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
   let checkTool: CheckTool | null = null
   /** 1.80.0: the run's supervisor (a code run's permission prompts), its MCP server, and when the agent's time ends. */
   let supervisor: Supervisor | null = null
+  /**
+   * The owner's decision on the re-review of PR #170 (R1, R2): every .env file of the run's folders is its masked copy
+   * for the whole run (env-vault.ts); the real ones are put back in \`finally\`, on exit, or at the next start.
+   */
+  let envSwap: EnvSwap | null = null
+  const maskEnvFiles = (groups: { dir: string; values?: readonly { name: string; value: string }[] }[]) => {
+    const swap = swapInEnvFiles({ dirs: groups, root: vaultRoot(cfg.workRoot), runId })
+    if (swap.masked.length) log(`run ${runId}: ${swap.masked.length} .env file(s) masked for the run; the real ones wait in the runner's vault until it ends`)
+    if (swap.tracked.length) log(`run ${runId}: .env file(s) git tracks are left as they are (reads masked, git that prints them asks a person): ${swap.tracked.map((p) => relative(cfg.workRoot, p)).join(', ')}`)
+    return swap
+  }
   /** 1.82.0: the agent's fetch, pull and push of its task branch, by the runner (git-broker.ts). */
   let gitBroker: GitBroker | null = null
   /** 1.82.0: Claude Code auto mode for this run: asked for and possible (`ok`), or why not; then whether it took. */
@@ -677,6 +689,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
       await mkdir(runDir, { recursive: true }).catch((err: unknown) => {
         throw new EnvironmentError(`cannot create ${runDir}: ${err instanceof Error ? err.message : String(err)}`, false, giveBackOfErrno((err as NodeJS.ErrnoException | null)?.code))
       })
+      envSwap = maskEnvFiles(agentSpaces.map(({ key, ws }) => ({ dir: ws.dir, values: pack.code.repos.find((r) => r.path === key)?.devProfile?.checkEnv ?? [] })))
       if (deps.signal?.aborted) {
         await release(false, 'runner_stopped')
         return stopped()
@@ -1001,6 +1014,9 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
           }
         }
       }
+      // Before anything of the run's runs (codegen, the checks, the agent): its .env files masked, the project's
+      // environment for checks (Yoda's settings only) written over the worktree's.
+      envSwap = maskEnvFiles([{ dir, values: repo.devProfile?.checkEnv ?? [] }, ...agentSpaces.map(({ ws }) => ({ dir: ws.dir }))])
       // From the default branch, as the dev profile (security review L3): not the run's (imported or AI) branch.
       const atDefault = defaultAt.ref
       const at = workspace
@@ -1153,6 +1169,8 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
             ...(checkTool?.run && checkTool.where === 'container' ? { sandboxRun: true } : {}),
             // 1.87.0: a bare `pnpm install --frozen-lockfile` / `npm ci` runs as the install check.
             ...(checkTool?.names.includes('install') ? { installCheck: true } : {}),
+            // The run's .env files on disk are masked copies (env-vault.ts): not counted as real ones (envFree).
+            ...(envSwap?.masked.length ? { maskedEnv: envSwap.masked } : {}),
           },
           escalateToCore(repo.repoId),
           log,
@@ -1303,6 +1321,14 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
         evidence,
       }
       if (ui && !evidence.some((f) => /\.(png|jpe?g|webp|webm|mp4)$/i.test(f))) log(`run ${runId}: a UI change without screenshots`)
+      // 1.87.0: a failed check whose output points at a masked .env file: the task page says where a value goes.
+      const swapped = envSwap
+      if (tests.status === 'failing' && swapped?.masked.length && checks.some((c) => !c.ok && maskedEnvLikelyCause(c.output, swapped.names))) {
+        log(`run ${runId}: a failed check may need a value in the environment for checks`)
+        await onRun(() => core.postProgress({ runId, note: CHECK_ENV_NOTE })).catch((err: unknown) => {
+          if (err instanceof Stop) throw err
+        })
+      }
     }
 
     await reportDecisions()
@@ -1426,6 +1452,8 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
     clearInterval(heartbeat)
     await session?.close(0)
     await checkTool?.cleanup().catch(() => undefined)
+    // The real .env files back (before a kept worktree is recorded or a worktree removed).
+    for (const p of envSwap?.restore() ?? []) log(`run ${runId}: could not put back the real .env file ${p}; the runner tries again at its next start`)
     await supervisor?.close().catch(() => undefined)
     await gitBroker?.close().catch(() => undefined)
     await imageCleanup?.().catch(() => undefined)

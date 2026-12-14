@@ -658,18 +658,37 @@ and refuses `ws` (the network). Core reads a Monitor escalation as a shell comma
   looks for the means instead (`envReachRisk`): an interpreter or awk run at all, a glob or listing that takes in
   dotfiles (`.??*`, `.[d-f]*`, `{.,}*`, dotglob, zsh's `*(D)`, `ls -a`, `find`), xargs, `printf`, character codes, a
   variable set to a dot and a few letters. Such an unreadable command is a person's call. The runner sends
-  `envFree: true` only when it found no .env file in the worktree or the read roots (node_modules included, the
-  masked copies not counted); without it core assumes one. The cost: with a .env file present, heredoc edits in
-  python or node go to a person again. Still partial: hiding the .env files from every AI-approved command, as the
-  sandbox does, would close it, and is left for later.
+  `envFree: true` only when it found no real .env file in the worktree or the read roots (node_modules included;
+  the masked copies, the files the runner masked on disk and templates not counted); without it core assumes one.
+  Since every .env file is masked on disk for the run (below), this applies only to one git tracks or one the agent
+  makes, so heredoc edits in python or node reach the AI again.
 - **Notes about approvals (R6).** The words-to-the-AI rule skips the body of a heredoc that `cat` writes to a file in
   the folder (`cat > a.md <<'EOF'`). The list stays partial; the AI's own policy is the guard for what it misses.
 - **The window before the mounts (R7).** `yoda-check run` looks for .env files right before each container starts.
   The container's shell then runs a check first: every .env file it can see under the scanned folders (not in .git or
   node_modules, as the scan looks) must be a mount point in `/proc/self/mountinfo`; one that is not, or a .env file
   with no find or mount table to check it, stops the command (exit 125).
-- **Not yet (R1, R2).** Profile checks run agent-written tests with the real .env files, and a .env moved into
-  node_modules is not masked in the sandbox: both wait on the owner's decision about masking the profile checks too.
+- **Masked on disk for the whole run (R1, R2; the owner's decision: mask everywhere).** Before anything of a run runs
+  (codegen, the checks, the agent), the runner replaces every .env file in the worktree and the round's other
+  checkouts, subfolders and node_modules included (`.git` not), with its masked copy (`env-vault.ts`). The real file
+  goes to the runner's vault, `<workRoot>.env-vault/<runId>/` (folders 0700, files 0600), beside the work root as the
+  baseline cache is: outside every folder a run reads, mounts or writes. A manifest is written before each file
+  changes. The real files are put back in the run's `finally` (before a kept worktree is recorded or a worktree is
+  removed), by an exit hook when the process exits, and, after a crash or a kill, when the runner starts again
+  (`restoreAllVaults`, before it claims anything). A run continued after a crash puts its own files back first and
+  masks them again. A link named .env gets a masked file in its place and is a link again after. The masked copy keeps
+  the file's mode, and git does not see the swap: .env files are normally ignored. A .env git tracks is left as it is
+  (masked reads and the git rules hold for it), and so is a template. So the agent's own commands, `yoda-check run`,
+  and the profile's checks (install, test, build, codegen) read masked values only: an agent-written test that writes
+  `.env` into a file (R1) or a .env moved into node_modules (R2) holds `••••`. The runner's own leftover commit never
+  takes a .env file (templates do go in). In host mode the vault is the same user's: a check that runs agent code on
+  this machine could reach it as it could reach the rest of the user's files; container mode is the sandbox.
+- **Environment for checks.** Values a build needs come from the repository's dev profile in Yoda, `checkEnv` (name
+  and one-line value, at most 50), which a PM or admin sets on the project's dev profile dialog. The dialog says the
+  values are visible to the AI. The runner writes them over the masked copy's lines (a name the file lacks is added
+  under `# Yoda: environment for checks`). A `.yoda/dev.yml` cannot set them, and nothing is taken from the real file.
+  When a check fails and its output points at the mask (`••••`, a masked name, or words such as "is not set" or
+  "environment variable"), the task page says that a check may need a value in Environment for checks.
 
 ## Test plan
 

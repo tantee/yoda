@@ -54,9 +54,20 @@ to a person).
   options known to print none. With a .env file in the worktree or a read root, a command the rules cannot read that
   runs an interpreter (a heredoc, `-c`, stdin, a script), globs or lists dotfiles (`.??*`, `{.,}*`, dotglob, `ls -a`,
   `find`) or computes text (`printf`, `chr(`, `fromCharCode`) goes to a person, not the AI: these could name a .env
-  file nobody wrote out. Words to the AI in a heredoc that `cat` writes to a file in the worktree are no longer a
+  file nobody wrote out. Since .env files are now masked on disk, this applies only to one git tracks or one the
+  agent makes. Words to the AI in a heredoc that `cat` writes to a file in the worktree are no longer a
   sign. `yoda-check run` looks for .env files again right before each container starts, and the container's shell
   checks that every .env file it can see is a masked mount before the command runs.
+- **Every .env file masked for the whole run.** Before a run starts, the runner replaces each .env file in the
+  worktree and the round's other checkouts (subfolders and node_modules included) with its masked copy, keeps the
+  real file in its own vault beside the work root (0600), and puts it back when the run ends, when the runner exits,
+  or at its next start after a crash. The agent, `yoda-check run` and the repository's checks (install, test, build,
+  codegen) see only masked values; git sees no change; a .env git tracks is left as it is. The runner never commits a
+  .env file with its leftovers.
+- **Environment for checks.** A repository's dev profile has a new field for values a build needs while .env files
+  are masked (name and value; visible to the AI, so never a secret). A PM or admin sets it in the dev profile dialog;
+  the runner writes the values over the masked copy. When a check fails and a masked value is a likely cause, the
+  task page says so.
 - **Monitor.** Claude Code's Monitor tool, refused before, runs its command as a Bash call in the background (the
   background-wait rule holds); its WebSocket source is refused. `tail -f` and `grep --line-buffered` are reads.
 

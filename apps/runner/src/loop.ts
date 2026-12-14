@@ -2,6 +2,7 @@ import type { AvailableTask, MyRun } from '@yoda/shared'
 import { McpToolError } from './core.js'
 import { shortError, workTask, type WorkDeps, type WorkResult } from './work.js'
 import { sweepKept } from './kept.js'
+import { restoreAllVaults, vaultRoot } from './env-vault.js'
 import { setupScanTick } from './setup-scan.js'
 
 export type LoopDeps = Omit<WorkDeps, 'signal'> & {
@@ -102,6 +103,11 @@ export async function startLoop(deps: LoopDeps, opts: { once?: boolean } = {}): 
   const fatal = new AbortController()
   const sleepSignal = signal ? AbortSignal.any([signal, fatal.signal]) : fatal.signal
   let exit = 0
+
+  // The owner's decision on the re-review of PR #170: real .env files a crash or a kill left in the vault, put back
+  // before any run starts.
+  const restored = restoreAllVaults(vaultRoot(deps.cfg.workRoot), log)
+  if (restored) log(`yoda-runner: put back ${restored} real .env file(s) an earlier run left masked`)
 
   const slots = deps.slots
   const startWork = (

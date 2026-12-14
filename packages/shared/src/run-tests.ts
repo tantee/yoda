@@ -110,6 +110,22 @@ function devProfileWith<C extends z.ZodTypeAny>(cmd: C) {
       codegen: cmd.optional(),
       /** Paths (globs) of the user interface: a change there asks for screenshots as evidence. */
       ui: z.array(z.string().trim().min(1).max(200)).max(20).optional(),
+      /**
+       * 1.87.0: environment for checks. A runner masks every .env file for the whole run; values a build needs are
+       * set here (a PM or admin, in Yoda only: a `.yoda/dev.yml` cannot set them) and written over the masked copies.
+       * The agent sees them: never a secret.
+       */
+      checkEnv: z
+        .array(
+          z
+            .object({
+              name: z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/, 'a variable name').max(100),
+              value: z.string().max(2000).refine((v) => !/[\r\n\0]/.test(v), 'one line'),
+            })
+            .strict(),
+        )
+        .max(50)
+        .optional(),
     })
     .strict()
 }
