@@ -1,4 +1,4 @@
-import { renderDigest, type ExpectedResult, type HandoffBundle, type HandoffFile, type HandoffRepo } from '@yoda/shared'
+import { renderDigest, runnableDevProfile, type ExpectedResult, type HandoffBundle, type HandoffFile, type HandoffRepo } from '@yoda/shared'
 import { and, eq } from 'drizzle-orm'
 import { AiRefused } from '../ai/gateway.js'
 import { invalidState, notFound } from '../auth/plugin.js'
@@ -61,7 +61,7 @@ function reposText(code: RunCode, repos: HandoffRepo[], folders: Map<string, str
     lines.push(`- In the plan: ${r.planned ? 'yes' : 'no'}${r.scopeReason ? ` (${r.scopeReason})` : ''}`)
     if (r.role) lines.push(`- Role: ${r.role}`)
     lines.push(`- Starts from: \`${r.baseBranch ?? r.defaultBranch ?? '(the default branch)'}\``)
-    const profile = r.devProfile ?? {}
+    const profile = runnableDevProfile(r.devProfile) ?? {}
     const cmds = Object.entries(profile).filter(([, v]) => typeof v === 'string')
     if (cmds.length) {
       lines.push('- Dev profile (run these before handing back):')
@@ -154,7 +154,8 @@ export async function handoffBundle(deps: HandoffDeps, hc: HandoffCtx): Promise<
       planned: anyPlanned ? r.scope === 'change' : !!r.defaultBranch,
       role: r.role ?? null,
       scopeReason: r.scopeReason ?? null,
-      devProfile: (r.devProfile as Record<string, unknown> | null | undefined) ?? null,
+      // F1: commands the 1.85.0 rule refuses are left out (the project's dev profile page asks for a fix).
+      devProfile: runnableDevProfile(r.devProfile) as Record<string, unknown> | null,
     }))
   const taken = new Set<string>()
   const repos: HandoffRepo[] = listed.map((r) => ({ ...r, folder: repoFolder(r.path, taken) }))

@@ -1,4 +1,4 @@
-import { DevProfile, type RunTests } from '@yoda/shared'
+import { type DevProfile, devProfileNeedsFix, type RunTests, runnableDevProfile, StoredDevProfile } from '@yoda/shared'
 import { parse } from 'yaml'
 import { fileAtRef, filesAtRef, type Workspace } from './git.js'
 
@@ -12,7 +12,7 @@ export type LoadedProfile = { profile: DevProfile | null; source: RunTests['prof
  * `origin/main`), never the worktree's copy, which the agent could change before the runner runs its commands; else the
  * project's setting from core; else none. A file that does not parse or validate is reported and the setting is used.
  */
-export async function loadDevProfile(ws: Pick<Workspace, 'dir' | 'gitDir'>, base: string, fromSettings: DevProfile | null | undefined): Promise<LoadedProfile> {
+export async function loadDevProfile(ws: Pick<Workspace, 'dir' | 'gitDir'>, base: string, fromSettings: StoredDevProfile | null | undefined): Promise<LoadedProfile> {
   // One `ls-tree` finds which of the files exist, so a repository without a profile costs one git call.
   const present = new Set(await filesAtRef(ws, base, '.yoda'))
   for (const path of DEV_PROFILE_FILES) {
@@ -20,8 +20,8 @@ export async function loadDevProfile(ws: Pick<Workspace, 'dir' | 'gitDir'>, base
     const text = await fileAtRef(ws, base, path)
     if (text === null) continue
     try {
-      const parsed = DevProfile.safeParse(path.endsWith('.json') ? JSON.parse(text) : parse(text))
-      if (parsed.success) return { profile: parsed.data, source: 'repo' }
+      const parsed = StoredDevProfile.safeParse(path.endsWith('.json') ? JSON.parse(text) : parse(text))
+      if (parsed.success) return usable(parsed.data, 'repo', path)
       return { ...fallback(fromSettings), problem: `${path}: ${parsed.error.issues.map((i) => `${i.path.join('.') || '(root)'} ${i.message}`).join('; ')}` }
     } catch (err) {
       return { ...fallback(fromSettings), problem: `${path}: ${err instanceof Error ? err.message : String(err)}` }
@@ -30,8 +30,23 @@ export async function loadDevProfile(ws: Pick<Workspace, 'dir' | 'gitDir'>, base
   return fallback(fromSettings)
 }
 
-const fallback = (fromSettings: DevProfile | null | undefined): LoadedProfile =>
-  fromSettings ? { profile: fromSettings, source: 'settings' } : { profile: null, source: 'none' }
+/**
+ * A profile as read, without the commands the 1.85.0 rule refuses (security re-review 3, F1): one stored before it may
+ * hold Thai text, a tab or aligned spaces. Such a command is left out and named; the run goes on with the rest.
+ */
+function usable(p: StoredDevProfile, source: 'repo' | 'settings', where: string): LoadedProfile {
+  const fix = devProfileNeedsFix(p)
+  const profile = runnableDevProfile(p) as DevProfile
+  if (!fix.length) return { profile, source }
+  const named = fix.map((f) => `${f.command} (${f.problem === 'not_plain_ascii' ? 'not printable ASCII on one line' : 'a run of more than four spaces'})`).join(', ')
+  return { profile, source, problem: `${where}: left out until fixed: ${named}` }
+}
+
+/** The project's setting from core, as `loadDevProfile` reads it when the repository has no profile of its own. */
+export const settingsProfile = (fromSettings: StoredDevProfile | null | undefined): LoadedProfile =>
+  fromSettings ? usable(fromSettings, 'settings', 'the project setting') : { profile: null, source: 'none' }
+
+const fallback = settingsProfile
 
 /** Does a changed file fall under one of the profile's UI paths (`dir/**`, `*.vue`, a prefix)? */
 export function touchesUi(profile: DevProfile | null, files: string[]): boolean {

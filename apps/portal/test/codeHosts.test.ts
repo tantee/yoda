@@ -8,6 +8,7 @@ import { errorKey } from '../app/utils/errors'
 import { createVuetify } from 'vuetify'
 import * as components from 'vuetify/components'
 import * as directives from 'vuetify/directives'
+import DevProfileDialog from '../app/components/project/DevProfileDialog.vue'
 import ReposTab from '../app/components/project/ReposTab.vue'
 import CodeHosts from '../app/components/settings/CodeHosts.vue'
 import { codeHostSlug, generateSecret, hostState, linkInput } from '../app/utils/codeHosts'
@@ -202,5 +203,50 @@ describe('Project › Repository tab', () => {
     await w.get('[data-testid="repo-link"]').trigger('click')
     await flushPromises()
     expect(api).toHaveBeenCalledWith(`/projects/${PROJECT}/repos`, { method: 'POST', body: { url: 'https://code.example.com/team/api' } })
+  })
+})
+
+describe('dev profile stored before 1.85.0 (security re-review 3, F1)', () => {
+  const OLD_PROJECT = '00000000-0000-4000-8000-0000000000aa'
+  const old: Repo = {
+    id: '00000000-0000-4000-8000-0000000000cc',
+    projectId: OLD_PROJECT,
+    externalId: 43,
+    gitlabProjectId: 43,
+    pathWithNamespace: 'team/old',
+    webUrl: 'https://code.example.com/team/old',
+    defaultBranch: 'main',
+    connection: null,
+    devProfile: { install: 'pnpm i', test: 'pnpm test -- -t "\u0e17\u0e14\u0e2a\u0e2d\u0e1a"', typecheck: 'tsc     --noEmit' },
+    devProfileNeedsFix: [
+      { command: 'test', problem: 'not_plain_ascii' },
+      { command: 'typecheck', problem: 'long_space_run' },
+    ],
+    role: null,
+    createdAt: '2026-12-01T00:00:00.000Z',
+  }
+
+  it('the repository list marks the profile, and its page names the commands left out and says why beside each', async () => {
+    stubApi((url) => {
+      if (url.endsWith('/repos')) return [old]
+      if (url.endsWith('/code-hosts')) return []
+      return {}
+    })
+    const list = mountIt(ReposTab, { projectId: OLD_PROJECT, canManage: true, canImport: false })
+    await flushPromises()
+    expect(list.get('[data-testid="repo-dev-profile-needs-fix"]').attributes('title')).toBe('devProfile.toFix(n=2)')
+    list.unmount()
+
+    const page = mount(DevProfileDialog as never, {
+      props: { projectId: OLD_PROJECT, repo: old, modelValue: false },
+      global: { plugins: [createVuetify({ components, directives })], stubs: { AppDialog: { template: '<div><slot /><slot name="actions" /></div>' } } },
+      attachTo: document.body,
+    })
+    await page.setProps({ modelValue: true })
+    await flushPromises()
+    expect(page.get('[data-testid="dev-profile-needs-fix"]').text()).toBe('devProfile.needsFix(commands=devProfile.test, devProfile.typecheck)')
+    expect(page.get('[data-testid="dev-profile-test"]').text()).toContain('devProfile.problem.not_plain_ascii')
+    expect(page.get('[data-testid="dev-profile-typecheck"]').text()).toContain('devProfile.problem.long_space_run')
+    expect(page.get('[data-testid="dev-profile-install"]').text()).not.toContain('devProfile.problem')
   })
 })

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { DevProfile, evidenceUrlProblem, isLoopbackHost } from '../src/index.js'
+import { DevProfile, devProfileNeedsFix, evidenceUrlProblem, isLoopbackHost, runnableDevProfile, StoredDevProfile } from '../src/index.js'
 
 // Large projects D13: screenshots only on a loopback or the project's preview address.
 describe('evidence url', () => {
@@ -50,5 +50,14 @@ describe('evidence url', () => {
     ]
     for (const lint of refused) expect(DevProfile.safeParse({ lint }).success, JSON.stringify(lint)).toBe(false)
     expect(DevProfile.safeParse({ lint: 'npm run lint -- --max-warnings 0 && echo "ok    done"' }).success).toBe(true)
+  })
+
+  it('F1: a profile stored before 1.85.0 still reads; its refused commands are named and left out of what runs', () => {
+    const old = { install: 'pnpm i', test: 'pnpm test -- -t "\u0e17\u0e14\u0e2a\u0e2d\u0e1a"', lint: 'eslint\t.', typecheck: 'tsc     --noEmit', ui: ['apps/web/**'] }
+    expect(DevProfile.safeParse(old).success).toBe(false)
+    expect(StoredDevProfile.safeParse(old).success).toBe(true)
+    expect(devProfileNeedsFix(old).map((x) => x.command)).toEqual(['test', 'lint', 'typecheck'])
+    expect(runnableDevProfile(old)).toEqual({ install: 'pnpm i', ui: ['apps/web/**'] })
+    expect(runnableDevProfile(null)).toBeNull()
   })
 })

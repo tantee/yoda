@@ -58,7 +58,10 @@ runner package (the CLI ships in it). Nothing changes for a step nobody marks. D
   - **Re-review.** A dev profile command is printable ASCII on one line, with runs of at most four spaces (a
     carriage return, an escape, a bidi override or long padding could make the approval prompt show another
     command; a multi-line or non-ASCII `.yoda/dev.yml` command is now a profile problem, so put the script in the
-    repository). The CLI shows such a command escaped, with its length, and never offers it for approval. A repository path from the server is checked like the folders. On a sensitive defect, an AI session
+    repository). The CLI shows such a command escaped, with its length, and never offers it for approval, and shows a
+    command longer than 120 characters whole between two rules with its length. A profile saved before 1.85.0 still
+    reads: a command it holds that the rule refuses (Thai text, a tab, aligned spaces) is left out of runs and
+    hand-backs, never failing a run, and the project's **Dev profile** marks it with what to fix. A repository path from the server is checked like the folders. On a sensitive defect, an AI session
     no longer gets the extracted text of the earlier steps' files either, only the withheld marker.
 - Not in this release: the brief and pasted results for non-code steps (§14, next), automatic mode on agent hosts,
   per-project handoff settings (the limits above are fixed for now), and the team language from the language

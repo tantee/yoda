@@ -16,7 +16,7 @@ import { loadRunState, removeRunState, saveRunState } from './runstate.js'
 import { buildAgentPrompt, buildPrompt, followUpPrompt, type UpstreamCheckout } from './prompt.js'
 import { contractFiles, detectCodegen, type Codegen } from './codegen.js'
 import { SessionSink, type SinkOptions } from './session.js'
-import { loadDevProfile, touchesUi, type LoadedProfile } from './devprofile.js'
+import { loadDevProfile, settingsProfile, touchesUi, type LoadedProfile } from './devprofile.js'
 import { CODE_GIT_RULES, codeBashDenials, codeBuildRules, policyNote, type BuildHeld } from './build-tools.js'
 import { agentChecksNote, bakeChecks, checkCommands, checkHome, fetchPaths, imageFor, inferChecks, installCheckTool, type CheckTool } from './check-tool.js'
 import { ensureImage } from './sandbox-image.js'
@@ -971,10 +971,8 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
       if (!defaultAt.verified) log(`run ${runId}: the default branch's commit could not be confirmed with the remote, so this run uses the project's dev profile settings only and the agent gets no build commands or yoda-check (${shortError(defaultAt.why)})`)
       dev = defaultAt.verified
         ? await loadDevProfile(workspace, defaultAt.ref, repo.devProfile)
-        : repo.devProfile
-          ? { profile: repo.devProfile, source: 'settings' }
-          : { profile: null, source: 'none' }
-      if (dev.problem) log(`run ${runId}: dev profile ignored: ${dev.problem}`)
+        : settingsProfile(repo.devProfile)
+      if (dev.problem) log(`run ${runId}: dev profile: ${dev.problem}`)
       // D13: screenshots only on a loopback or the project's preview address, never production: another url is dropped.
       const url = dev.profile?.url
       if (dev.profile && url && evidenceUrlProblem(url, pack.code.checks?.previewHosts ?? [])) {

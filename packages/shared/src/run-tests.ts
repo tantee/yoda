@@ -59,43 +59,86 @@ export function evidenceUrlProblem(url: string, previewHosts: readonly string[] 
  * the app for screenshots. From `.yoda/dev.yml` on the default branch, else the project's repo settings. Commands run
  * in the worktree; `{files}` (changed files) and `{port}` are filled in by the runner.
  */
+/** A command as stored before 1.85.0 (and still read so): any text of up to 500 characters. */
+const StoredDevCommand = z.string().trim().min(1).max(500)
+
 /**
- * Printable ASCII on one line, with runs of at most four spaces (security re-reviews N1, R1, R2): a carriage return, an
- * escape sequence, a bidi override or another format character can make a terminal show another command than the one
- * that runs, and padding can push its tail out of sight; `yoda-runner hand-back` shows these before asking. A longer
- * script belongs in the repository (`npm run …`, `make …`).
+ * What keeps a command from being written, run or offered since 1.85.0 (security re-reviews N1, R1, R2): it must be
+ * printable ASCII on one line, with runs of at most four spaces. A carriage return, an escape sequence, a bidi override
+ * or another format character can make a terminal show another command than the one that runs, and padding can push
+ * its tail out of sight; `yoda-runner hand-back` shows these before asking. A longer script belongs in the repository
+ * (`npm run …`, `make …`).
  */
-const DevCommand = z
-  .string()
-  .trim()
-  .min(1)
-  .max(500)
-  .regex(/^[\x20-\x7e]*$/, 'printable ASCII on one line')
-  .refine((v) => !/ {5,}/.test(v), 'no runs of more than four spaces')
-export const DevProfile = z
-  .object({
-    install: DevCommand.optional(),
-    test: DevCommand.optional(),
-    testChanged: DevCommand.optional(),
-    lint: DevCommand.optional(),
-    typecheck: DevCommand.optional(),
-    coverage: DevCommand.optional(),
-    start: DevCommand.optional(),
-    /** Where the started app answers: a loopback address (or the project's preview host, checked by core and the runner). */
-    url: z
-      .string()
-      .trim()
-      .max(300)
-      .refine((v) => evidenceUrlProblem(v, ['*']) !== 'not_a_url', 'an http(s) address without a user or password')
-      .optional(),
-    seed: DevCommand.optional(),
-    /**
-     * 1.67.0: how the repo regenerates code from another repository's contract (e.g. GraphQL types from a backend's
-     * schema): run after the upstream repository's change is checked out beside the worktree.
-     */
-    codegen: DevCommand.optional(),
-    /** Paths (globs) of the user interface: a change there asks for screenshots as evidence. */
-    ui: z.array(z.string().trim().min(1).max(200)).max(20).optional(),
+export type DevCommandProblem = 'not_plain_ascii' | 'long_space_run'
+export function devCommandProblem(cmd: string): DevCommandProblem | null {
+  if (!/^[\x20-\x7e]*$/.test(cmd)) return 'not_plain_ascii'
+  if (/ {5,}/.test(cmd)) return 'long_space_run'
+  return null
+}
+
+const DevCommand = StoredDevCommand.superRefine((v, ctx) => {
+  const problem = devCommandProblem(v)
+  if (problem) ctx.addIssue({ code: z.ZodIssueCode.custom, message: problem === 'not_plain_ascii' ? 'printable ASCII on one line' : 'no runs of more than four spaces' })
+})
+
+/** The commands of a dev profile (every field but `url` and `ui`). */
+export const DEV_PROFILE_COMMANDS = ['install', 'test', 'testChanged', 'lint', 'typecheck', 'coverage', 'start', 'seed', 'codegen'] as const
+export type DevProfileCommand = (typeof DEV_PROFILE_COMMANDS)[number]
+
+function devProfileWith<C extends z.ZodTypeAny>(cmd: C) {
+  return z
+    .object({
+      install: cmd.optional(),
+      test: cmd.optional(),
+      testChanged: cmd.optional(),
+      lint: cmd.optional(),
+      typecheck: cmd.optional(),
+      coverage: cmd.optional(),
+      start: cmd.optional(),
+      /** Where the started app answers: a loopback address (or the project's preview host, checked by core and the runner). */
+      url: z
+        .string()
+        .trim()
+        .max(300)
+        .refine((v) => evidenceUrlProblem(v, ['*']) !== 'not_a_url', 'an http(s) address without a user or password')
+        .optional(),
+      seed: cmd.optional(),
+      /**
+       * 1.67.0: how the repo regenerates code from another repository's contract (e.g. GraphQL types from a backend's
+       * schema): run after the upstream repository's change is checked out beside the worktree.
+       */
+      codegen: cmd.optional(),
+      /** Paths (globs) of the user interface: a change there asks for screenshots as evidence. */
+      ui: z.array(z.string().trim().min(1).max(200)).max(20).optional(),
+    })
+    .strict()
+}
+
+/** A dev profile as written (the settings page, `.yoda/dev.yml`): every command passes `devCommandProblem`. */
+export const DevProfile = devProfileWith(DevCommand)
+/**
+ * A dev profile as read (security re-review 3, F1): one stored before 1.85.0 may hold a command the rule above now
+ * refuses (Thai text, a tab, aligned spaces). Reading it never fails; `runnableDevProfile` leaves such a command out
+ * of what runs, and `devProfileNeedsFix` names it on the project's dev profile page.
+ */
+export const StoredDevProfile = devProfileWith(StoredDevCommand)
+export type StoredDevProfile = z.infer<typeof StoredDevProfile>
+
+/** The commands of a stored profile that the 1.85.0 rule refuses, with why. */
+export function devProfileNeedsFix(p: StoredDevProfile | null | undefined): { command: DevProfileCommand; problem: DevCommandProblem }[] {
+  if (!p) return []
+  return DEV_PROFILE_COMMANDS.flatMap((command) => {
+    const v = p[command]
+    const problem = typeof v === 'string' ? devCommandProblem(v) : null
+    return problem ? [{ command, problem }] : []
   })
-  .strict()
+}
+
+/** A stored profile without the commands that need a fix: what a runner runs and a developer is offered. */
+export function runnableDevProfile(p: StoredDevProfile | null | undefined): DevProfile | null {
+  if (!p) return null
+  const out: Record<string, unknown> = { ...p }
+  for (const { command } of devProfileNeedsFix(p)) delete out[command]
+  return out as DevProfile
+}
 export type DevProfile = z.infer<typeof DevProfile>

@@ -6104,7 +6104,13 @@
     "placeholders": "Use {files} for the changed files and {port} for the port. Never real patient data in the seed.",
     "save": "Save",
     "clear": "Clear",
-    "saved": "Dev profile saved"
+    "saved": "Dev profile saved",
+    "needsFix": "Saved before 1.85.0, these commands are left out of runs and code-agent hand-backs until fixed: {commands}. A command must be printable ASCII on one line with no run of more than four spaces; put anything longer in a script in the repository.",
+    "toFix": "{n} command(s) to fix: left out of runs",
+    "problem": {
+      "not_plain_ascii": "Use printable ASCII on one line (no Thai text, tabs or hidden characters); put the rest in a script in the repository.",
+      "long_space_run": "No run of more than four spaces."
+    }
   },
   "shared": {
     "name": "Shared work",
@@ -10156,7 +10162,11 @@
     "repinCheck": "Check what changes",
     "repinCommit": "Commit {commit}",
     "repinScripts": "This version has scripts or hooks: they run on every runner. Read them before pinning.",
-    "repinFiles": {"added": "Added", "changed": "Changed", "removed": "Removed"},
+    "repinFiles": {
+      "added": "Added",
+      "changed": "Changed",
+      "removed": "Removed"
+    },
     "reviewTitle": "Review {name} before switching it on",
     "reviewText": "This was imported from a runner's machine. Read every file: once switched on and published, every run gets it.",
     "reviewNoText": "Not shown (not a text file, or too large).",

@@ -242,6 +242,21 @@ export function visibleCommand(cmd: string): string {
   return `${shown} (${cmd.length} characters)`
 }
 
+/** Past this length a command is shown in a bounded block rather than on its line (security re-review 3, F2). */
+const LONG_COMMAND = 120
+
+/**
+ * One command as the approval prompt shows it: on its line when short; when long, its length and the whole command
+ * wrapped at 72 columns between two rules, numbered, so padding cannot push its tail out of sight (F2).
+ */
+export function shownForApproval(path: string, name: string, cmd: string): string {
+  const shown = visibleCommand(cmd)
+  if (shown.length <= LONG_COMMAND) return `  ${path} ${name}: ${shown}\n`
+  const lines = shown.match(/.{1,72}/g) ?? []
+  const rule = `    ${'-'.repeat(76)}\n`
+  return `  ${path} ${name}: a long command (${cmd.length} characters, ${lines.length} lines), all of it between the rules:\n${rule}${lines.map((l, i) => `    ${String(i + 1).padStart(2)}| ${l}\n`).join('')}${rule}`
+}
+
 function checkBundle(b: HandoffBundle): void {
   const bad = (what: string, v: unknown) => new CliError(`Yoda sent an unsafe ${what} (${String(v).slice(0, 80)}); not taking this task.`)
   if (!SAFE_KEY.test(b.workItemKey)) throw bad('work item key', b.workItemKey)
@@ -503,7 +518,7 @@ async function approveChecks(io: HandoffIo, changed: HandoffState['repos']): Pro
   }
   if (!ask.length) return true
   io.stdout('\nThese commands come from the project\'s dev profile in Yoda and run on this machine with your access:\n')
-  for (const { r, cmds } of ask) for (const [name, cmd] of cmds) io.stdout(`  ${r.path} ${name}: ${visibleCommand(cmd)}\n`)
+  for (const { r, cmds } of ask) for (const [name, cmd] of cmds) io.stdout(shownForApproval(r.path, name, cmd))
   if (!(await io.confirm('Run them?'))) return false
   for (const x of ask) approved[x.r.path] = x.hash
   writePrivate(approvedPath(io), `${JSON.stringify(approved, null, 2)}\n`)

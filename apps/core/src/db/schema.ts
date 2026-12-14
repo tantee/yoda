@@ -160,7 +160,7 @@ import {
   type OutsideTasks,
   type ExpectedResult,
   type HandBackInput,
-  type DevProfile,
+  type StoredDevProfile,
   type AgendaItemOption,
   type Deck,
   TimeCategory,
@@ -1571,7 +1571,7 @@ export const projectRepos = pgTable(
     /** GitHub App repos: the installation whose token reaches it (null for GitLab and token connections). */
     installationId: bigint('installation_id', { mode: 'number' }),
     /** Large projects D11: the repo's dev profile from the project settings (a `.yoda/dev.yml` in the repo wins). */
-    devProfile: jsonb('dev_profile').$type<DevProfile>(),
+    devProfile: jsonb('dev_profile').$type<StoredDevProfile>(),
     /** 1.67.0: what the repository is in the project (a person's words), read when a change is planned across repos. */
     role: text('role'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),

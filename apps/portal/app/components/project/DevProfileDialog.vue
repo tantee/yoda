@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { DevProfile, Repo } from '@yoda/shared'
+import { devCommandProblem, type DevProfile, type Repo } from '@yoda/shared'
 
 /**
  * A repository's dev profile (โปรไฟล์การพัฒนา, D11): the commands a runner uses to install, test and check the code.
@@ -28,6 +28,15 @@ watch(open, (v) => {
   ui.value = (p.ui ?? []).join('\n')
   error.value = ''
 })
+
+/** A command the 1.85.0 rule refuses (stored before it, or typed now): said beside the field (security re-review 3, F1). */
+function problemOf(f: Field): string[] {
+  const v = form.value[f].trim()
+  if (f === 'url' || !v) return []
+  const problem = devCommandProblem(v)
+  return problem ? [t(`devProfile.problem.${problem}`)] : []
+}
+const needsFix = computed(() => props.repo?.devProfileNeedsFix ?? [])
 
 function profile(): DevProfile | null {
   const out: DevProfile = {}
@@ -60,12 +69,16 @@ async function save(clear = false) {
   <AppDialog v-model="open" :title="t('devProfile.title')" size="editor" :busy="busy" data-testid="dev-profile-dialog">
     <p class="text-body-2 mb-1">{{ t('devProfile.hint') }}</p>
     <p class="text-caption text-medium-emphasis mb-4">{{ t('devProfile.placeholders', { files: '{files}', port: '{port}' }) }}</p>
+    <v-alert v-if="needsFix.length" type="warning" variant="tonal" density="compact" class="mb-4" data-testid="dev-profile-needs-fix">
+      {{ t('devProfile.needsFix', { commands: needsFix.map(x => t(`devProfile.${x.command}`)).join(', ') }) }}
+    </v-alert>
     <v-text-field
       v-for="f in FIELDS"
       :key="f"
       v-model="form[f]"
       :label="t(`devProfile.${f}`)"
       maxlength="500"
+      :error-messages="problemOf(f)"
       class="dev-profile__cmd"
       :data-testid="`dev-profile-${f}`"
     />

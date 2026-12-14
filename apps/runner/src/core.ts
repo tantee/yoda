@@ -4,7 +4,7 @@ import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js'
 import {
   AvailableTask,
   CollectorSource,
-  DevProfile,
+  StoredDevProfile,
   InfraStepClaim,
   SnapshotResult,
   type RecordInfraVerificationInput,
@@ -68,7 +68,8 @@ export const RunCode = z.object({
       host: z.string().nullable().optional(),
       connection: z.string().nullable().optional(),
       /** The repo's dev profile from the project settings (core 1.42+, D11). */
-      devProfile: DevProfile.nullable().optional(),
+      /** Read leniently (security re-review 3, F1): a profile stored before 1.85.0 never fails the run. */
+      devProfile: StoredDevProfile.nullable().optional(),
       /** Core 1.67+: its role in the project, whether this item still needs work in it, and the plan's word on it. */
       role: z.string().nullable().optional(),
       pending: z.boolean().optional(),

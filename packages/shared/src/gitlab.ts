@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { MrHealth } from './streams.js'
-import { DevProfile } from './run-tests.js'
+import { DEV_PROFILE_COMMANDS, DevProfile, StoredDevProfile } from './run-tests.js'
 import { ImportedBranch } from './branch-import.js'
 
 const uuid = z.string().uuid()
@@ -19,7 +19,12 @@ export const Repo = z.object({
   /** The code host connection the repo was linked through (null only before the 1.9.0 backfill ran). */
   connection: z.object({ id: uuid, slug: z.string(), name: z.string(), type: z.enum(['gitlab', 'github']) }).nullable(),
   /** D11: the dev profile set in Yoda (a `.yoda/dev.yml` in the repository wins); null when none. */
-  devProfile: DevProfile.nullable().default(null),
+  devProfile: StoredDevProfile.nullable().default(null),
+  /**
+   * Security re-review 3 (F1): commands stored before 1.85.0 that the rule now refuses (Thai text, a tab, aligned
+   * spaces). They are left out of what runs and is offered until a PM fixes them.
+   */
+  devProfileNeedsFix: z.array(z.object({ command: z.enum(DEV_PROFILE_COMMANDS), problem: z.enum(['not_plain_ascii', 'long_space_run']) })).default([]),
   /**
    * 1.67.0: what the repository is in the project, in a person's words (e.g. "GraphQL backend: the schema source" or
    * "web UI: runs codegen against the backend's schema"). Planning reads it to tell which repositories a change needs

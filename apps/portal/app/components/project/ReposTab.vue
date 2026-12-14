@@ -198,7 +198,7 @@ onMounted(() => {
             :title="t('devProfile.hint')"
             data-testid="repo-dev-profile"
             @click="editProfile(r)"
-          >{{ t('devProfile.title') }}<span class="text-caption text-medium-emphasis ml-1">· {{ r.devProfile ? Object.keys(r.devProfile).length : t('devProfile.none') }}</span></v-btn>
+          >{{ t('devProfile.title') }}<span class="text-caption text-medium-emphasis ml-1">· {{ r.devProfile ? Object.keys(r.devProfile).length : t('devProfile.none') }}</span><v-icon v-if="r.devProfileNeedsFix?.length" icon="mdi-alert" color="warning" size="small" class="ml-1" :title="t('devProfile.toFix', { n: r.devProfileNeedsFix.length })" data-testid="repo-dev-profile-needs-fix" /></v-btn>
           <v-btn v-if="canManage" variant="text" color="error" size="small" prepend-icon="mdi-link-off" data-testid="repo-unlink" @click="unlink(r)">{{ t('gitlab.repos.unlink') }}</v-btn>
         </li>
       </ul>
