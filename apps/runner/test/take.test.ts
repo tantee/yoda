@@ -1,0 +1,263 @@
+import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { defaultIo, type HandoffIo, runHandoffCommand } from '../src/take/handoff.js'
+import { git, isolateGit, makeOrigin, tempDir } from './helpers.js'
+
+const TOKEN = 'yoda_ht_TESTONLYnotarealtoken000000000000000000000' // DEV ONLY: test placeholder
+const HANDOFF = '11111111-2222-4333-8444-555555555555'
+const CORE = 'http://core.test/api'
+
+type Call = { method: string; path: string; auth: string | null; body: unknown }
+
+function fakeCore(o: { cloneUrl: string; files?: { path: string; content: string }[]; devProfile?: Record<string, unknown> | null; planned?: boolean }) {
+  const calls: Call[] = []
+  const bundle = () => ({
+    handoffId: HANDOFF,
+    taskId: 'task-1',
+    workItemId: 'wi-1',
+    workItemKey: 'T-HIS-7',
+    title: 'Fix the ward list',
+    kind: 'code',
+    branch: 'yoda/abc123-fix-ward-list',
+    repos: [
+      {
+        repoId: 'repo-1',
+        path: 'his/ward',
+        webUrl: 'https://git.example.invalid/his/ward',
+        cloneUrl: o.cloneUrl,
+        defaultBranch: 'main',
+        baseBranch: 'main',
+        planned: o.planned ?? true,
+        role: 'primary',
+        scopeReason: null,
+        devProfile: o.devProfile === undefined ? { typecheck: 'true' } : o.devProfile,
+        folder: 'ward',
+      },
+    ],
+    files: o.files ?? [
+      { path: 'AGENTS.md', content: '# T-HIS-7\n' },
+      { path: 'CLAUDE.md', content: '@AGENTS.md\n' },
+      { path: '.yoda/CONTEXT.md', content: 'context\n' },
+      { path: '.yoda/HANDBACK.md', content: '<!-- template -->\n\n## What changed and why\n\n\n## How it was tested\n\n' },
+    ],
+    prompt: 'Read AGENTS.md',
+    expected: { schema: 'yoda-expected/1' },
+    portalUrl: 'https://yoda.example.invalid',
+    mcpUrl: `${CORE}/mcp`,
+    idleExpiresAt: '2026-12-14T20:00:00.000Z',
+    absoluteExpiresAt: '2026-12-21T12:00:00.000Z',
+  })
+  const respond = (status: number, body?: unknown) => new Response(body === undefined ? null : JSON.stringify(body), { status })
+  const fakeFetch = (async (url: string, init: RequestInit) => {
+    const path = url.slice(CORE.length)
+    const headers = init.headers as Record<string, string>
+    const call = { method: init.method ?? 'GET', path, auth: headers.authorization ?? null, body: init.body ? JSON.parse(String(init.body)) : null }
+    calls.push(call)
+    if (path === '/handoff/redeem') return (call.body as { code: string }).code.toUpperCase().replace(/[^A-Z0-9]/g, '') === 'ABCD2345' ? respond(200, { token: TOKEN, handoffId: HANDOFF }) : respond(401, { reason: 'invalid_code' })
+    if (call.auth !== `Bearer ${TOKEN}`) return respond(401, { reason: 'unauthorized' })
+    if (path === '/handoff/bundle') return respond(200, bundle())
+    if (path === '/handoff/heartbeat') return respond(200, { state: 'open', draft: null })
+    if (path === '/handoff/hand-back') return respond(200, { outcome: 'submitted', mergeRequests: [{ repoId: 'repo-1', path: 'his/ward', url: 'https://git.example.invalid/his/ward/-/merge_requests/9', mrIid: 9 }] })
+    if (path === '/handoff/release') return respond(204)
+    return respond(404, { error: 'not_found' })
+  }) as unknown as typeof globalThis.fetch
+  return { calls, fetch: fakeFetch }
+}
+
+let root: { dir: string; remove(): void }
+let out: string
+let err: string
+let runs: { cmd: string; args: string[] }[]
+
+function io(fetch: typeof globalThis.fetch, cwd: string, extra: Partial<HandoffIo> = {}): HandoffIo {
+  const base = defaultIo()
+  return {
+    ...base,
+    stdout: (s) => {
+      out += s
+    },
+    stderr: (s) => {
+      err += s
+    },
+    stateDir: join(root.dir, 'state'),
+    workRoot: join(root.dir, 'work'),
+    cwd,
+    env: { ...process.env, YODA_RUNNER_SELF: 'yoda-runner' },
+    fetch,
+    run: (cmd, args, o) => {
+      runs.push({ cmd, args })
+      return base.run(cmd, args, { ...o, env: o.env ?? process.env })
+    },
+    interactive: async (cmd, args) => {
+      runs.push({ cmd, args })
+      return 0
+    },
+    confirm: async () => false,
+    ...extra,
+  }
+}
+
+beforeEach(() => {
+  root = tempDir('yoda-take-')
+  isolateGit(root.dir)
+  out = ''
+  err = ''
+  runs = []
+})
+afterEach(() => root.remove())
+
+async function takeIt(extra: Partial<Parameters<typeof fakeCore>[0]> = {}, agent = 'none') {
+  const { origin, clone } = makeOrigin(root.dir)
+  const core = fakeCore({ cloneUrl: origin, ...extra })
+  const code = await runHandoffCommand(['take', 'abcd-2345', '--url', CORE, '--agent', agent, '--clone', `his/ward=${clone}`], io(core.fetch, root.dir))
+  const folder = join(root.dir, 'work', 'T-HIS-7-fix-ward-list')
+  return { origin, clone, core, code, folder, wt: join(folder, 'ward') }
+}
+
+describe('yoda-runner take', () => {
+  it('trades the code for the token, makes a worktree on the branch and writes the context, keeping the token out of the folder', async () => {
+    const { code, folder, wt, core, clone } = await takeIt()
+    expect(err).toBe('')
+    expect(code).toBe(0)
+    expect(core.calls.map((c) => c.path)).toEqual(['/handoff/redeem', '/handoff/bundle'])
+    expect(core.calls[0]!.body).toEqual({ code: 'abcd-2345' })
+    expect(git(wt, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('yoda/abc123-fix-ward-list')
+    expect(git(wt, 'rev-parse', 'HEAD')).toBe(git(clone, 'rev-parse', 'origin/main'))
+    expect(readFileSync(join(folder, 'AGENTS.md'), 'utf8')).toBe('# T-HIS-7\n')
+    expect(readFileSync(join(folder, '.yoda/CONTEXT.md'), 'utf8')).toBe('context\n')
+
+    const state = join(root.dir, 'state', 'handoffs', `${HANDOFF}.json`)
+    expect(statSync(state).mode & 0o777).toBe(0o600)
+    expect(JSON.parse(readFileSync(state, 'utf8')).token).toBe(TOKEN)
+    const mcp = JSON.parse(readFileSync(join(folder, '.mcp.json'), 'utf8'))
+    expect(mcp.mcpServers.yoda).toEqual({ type: 'http', url: `${CORE}/mcp`, headersHelper: `yoda-runner mcp-header ${HANDOFF}` })
+    for (const f of ['.mcp.json', '.yoda/handoff.json', 'AGENTS.md']) expect(readFileSync(join(folder, f), 'utf8')).not.toContain(TOKEN)
+    // The work folder's own files never show as changes in the repository.
+    expect(git(wt, 'status', '--porcelain')).toBe('')
+
+    out = ''
+    expect(await runHandoffCommand(['mcp-header', HANDOFF], io(core.fetch, folder))).toBe(0)
+    expect(JSON.parse(out)).toEqual({ Authorization: `Bearer ${TOKEN}` })
+  })
+
+  it('says what to do with a wrong code, and refuses bundle files outside the folder', async () => {
+    const { origin } = makeOrigin(root.dir)
+    const bad = fakeCore({ cloneUrl: origin })
+    expect(await runHandoffCommand(['take', 'ZZZZ9999', '--url', CORE, '--agent', 'none'], io(bad.fetch, root.dir))).toBe(1)
+    expect(err).toContain('the code is wrong, used or expired')
+
+    err = ''
+    const evil = fakeCore({ cloneUrl: origin, files: [{ path: '../escape.md', content: 'x' }] })
+    expect(await runHandoffCommand(['take', 'ABCD2345', '--url', CORE, '--agent', 'none'], io(evil.fetch, root.dir))).toBe(1)
+    expect(err).toContain('outside the work folder')
+    expect(existsSync(join(root.dir, 'work', 'escape.md'))).toBe(false)
+  })
+
+  it('starts from an earlier round on the item branch, and launches Orca with the first prompt', async () => {
+    const { origin, clone } = makeOrigin(root.dir)
+    git(clone, 'checkout', '-q', '-b', 'yoda/abc123-fix-ward-list')
+    writeFileSync(join(clone, 'round1.txt'), 'one\n')
+    git(clone, 'add', '.')
+    git(clone, 'commit', '-q', '-m', 'round 1')
+    git(clone, 'push', '-q', 'origin', 'HEAD')
+    const round1 = git(clone, 'rev-parse', 'HEAD')
+    git(clone, 'checkout', '-q', 'main')
+
+    const core = fakeCore({ cloneUrl: origin })
+    const fakeOrca: HandoffIo['run'] = async (cmd, args, o) => {
+      runs.push({ cmd, args })
+      if (cmd === 'orca') return { code: 0, stdout: '{}', stderr: '' }
+      return defaultIo().run(cmd, args, o)
+    }
+    const code = await runHandoffCommand(['take', 'ABCD2345', '--url', CORE, '--agent', 'orca', '--clone', `his/ward=${clone}`], io(core.fetch, root.dir, { run: fakeOrca }))
+    expect(err).toBe('')
+    expect(code).toBe(0)
+    const folder = join(root.dir, 'work', 'T-HIS-7-fix-ward-list')
+    expect(git(join(folder, 'ward'), 'rev-parse', 'HEAD')).toBe(round1)
+    const orca = runs.filter((r) => r.cmd === 'orca').map((r) => r.args)
+    expect(orca[0]).toEqual(['repo', 'add', '--path', folder, '--kind', 'folder', '--json'])
+    expect(orca[1]).toEqual(['agent', 'launch', '--agent', 'claude', '--worktree', `path:${folder}`, '--prompt', 'Read AGENTS.md', '--focus', '--json'])
+  })
+})
+
+describe('yoda-runner hand-back', () => {
+  function commit(wt: string) {
+    writeFileSync(join(wt, 'ward.ts'), 'export const ward = 1\n')
+    git(wt, 'add', 'ward.ts')
+    git(wt, 'commit', '-q', '-m', 'fix the ward list')
+  }
+  const summarise = (folder: string) =>
+    writeFileSync(join(folder, '.yoda/HANDBACK.md'), '## What changed and why\n\nThe ward list sorts by bed.\n\n## How it was tested\n\nUnit tests.\n')
+
+  it('runs the checks, pushes the branch with the developer git access and hands back with the head', async () => {
+    const { folder, wt, core, origin } = await takeIt()
+    commit(wt)
+
+    // The untouched template is not a summary.
+    expect(await runHandoffCommand(['hand-back'], io(core.fetch, wt))).toBe(1)
+    expect(err).toContain('HANDBACK.md')
+
+    err = ''
+    summarise(folder)
+    expect(await runHandoffCommand(['hand-back'], io(core.fetch, wt))).toBe(0)
+    expect(err).toBe('')
+    const head = git(wt, 'rev-parse', 'HEAD')
+    expect(git(origin, 'rev-parse', 'refs/heads/yoda/abc123-fix-ward-list')).toBe(head)
+    const sent = core.calls.find((c) => c.path === '/handoff/hand-back')!
+    expect(sent.auth).toBe(`Bearer ${TOKEN}`)
+    expect(sent.body).toMatchObject({
+      repos: [{ repoId: 'repo-1', branch: 'yoda/abc123-fix-ward-list', headSha: head }],
+      summary: expect.stringContaining('sorts by bed'),
+      checks: [{ repoId: 'repo-1', name: 'typecheck', command: 'true', exitCode: 0, sandboxed: false }],
+      confirmFailing: false,
+    })
+    expect(out).toContain('merge_requests/9')
+    // The token is gone from the machine; the folder stays.
+    expect(existsSync(join(root.dir, 'state', 'handoffs', `${HANDOFF}.json`))).toBe(false)
+    expect(existsSync(join(folder, 'AGENTS.md'))).toBe(true)
+  })
+
+  it('stops on uncommitted changes, on a planned repository without commits, and on failing checks unless confirmed', async () => {
+    const { folder, wt, core, origin } = await takeIt({ devProfile: { typecheck: 'echo broken; exit 3' } })
+    summarise(folder)
+
+    expect(await runHandoffCommand(['hand-back'], io(core.fetch, wt))).toBe(1)
+    expect(err).toContain('--no-change ward=')
+
+    err = ''
+    writeFileSync(join(wt, 'dirty.ts'), 'x\n')
+    expect(await runHandoffCommand(['hand-back'], io(core.fetch, wt))).toBe(1)
+    expect(err).toContain('uncommitted')
+
+    git(wt, 'add', 'dirty.ts')
+    git(wt, 'commit', '-q', '-m', 'wip')
+    err = ''
+    expect(await runHandoffCommand(['hand-back'], io(core.fetch, wt))).toBe(1)
+    expect(err).toContain('--yes')
+    expect(core.calls.some((c) => c.path === '/handoff/hand-back')).toBe(false)
+    expect(git(origin, 'branch', '--list', 'yoda/*')).toBe('')
+
+    err = ''
+    expect(await runHandoffCommand(['hand-back', '--yes'], io(core.fetch, wt))).toBe(0)
+    const sent = core.calls.find((c) => c.path === '/handoff/hand-back')!.body as { confirmFailing: boolean; checks: { exitCode: number; output: string }[] }
+    expect(sent.confirmFailing).toBe(true)
+    expect(sent.checks[0]).toMatchObject({ exitCode: 3, output: expect.stringContaining('broken') })
+  })
+
+  it('hands back a planned repository as no change with a reason', async () => {
+    const { folder, core } = await takeIt()
+    summarise(folder)
+    expect(await runHandoffCommand(['hand-back', '--no-change', 'ward=only docs were wrong'], io(core.fetch, folder))).toBe(0)
+    expect((core.calls.find((c) => c.path === '/handoff/hand-back')!.body as { repos: unknown }).repos).toEqual([{ repoId: 'repo-1', noChange: 'only docs were wrong' }])
+  })
+
+  it('release ends the token and the folder stops working', async () => {
+    const again = await takeIt()
+    expect(await runHandoffCommand(['release'], io(again.core.fetch, again.wt))).toBe(0)
+    expect(again.core.calls.at(-1)!.path).toBe('/handoff/release')
+    expect(existsSync(join(root.dir, 'state', 'handoffs', `${HANDOFF}.json`))).toBe(false)
+    expect(await runHandoffCommand(['status'], io(again.core.fetch, again.wt))).toBe(1)
+    expect(err).toContain('take <code>')
+  })
+})
