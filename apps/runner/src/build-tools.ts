@@ -53,14 +53,18 @@ export const CODE_BRANCH_DENIALS = ['-d', '-D', '--delete', '-m', '-M', '--move'
   `Bash(git branch * ${o}*)`,
 ])
 /** A code run's denials: the operator's, with the blanket `git branch` denial narrowed to what changes a branch. */
-export const codeDenials = (disallowed: readonly string[]): string[] =>
-  disallowed.includes('Bash(git branch:*)') ? [...disallowed.filter((t) => t !== 'Bash(git branch:*)'), ...CODE_BRANCH_DENIALS] : [...disallowed]
+export const codeDenials = (disallowed: readonly string[], opts: { push?: boolean } = {}): string[] => {
+  // 1.82.0: with the runner's git broker, the agent pushes its task branch (the git guard and the supervisor take the
+  // push apart: only that branch, a fast-forward or --force-with-lease), so the blanket push denial gives way.
+  const out = opts.push ? disallowed.filter((t) => t !== 'Bash(git push:*)') : [...disallowed]
+  return out.includes('Bash(git branch:*)') ? [...out.filter((t) => t !== 'Bash(git branch:*)'), ...CODE_BRANCH_DENIALS] : out
+}
 /**
  * The Bash deny rules of a code run, for the supervisor (security re-review of 1.81.0, R-M1): it matches them again on
  * each command with its wrappers off (`rtk git commit`, `command git commit`).
  */
-export const codeBashDenials = (disallowed: readonly string[]): string[] =>
-  [...codeDenials(disallowed), ...CODE_GIT_DENIALS].filter((r) => r === 'Bash' || r.startsWith('Bash('))
+export const codeBashDenials = (disallowed: readonly string[], opts: { push?: boolean } = {}): string[] =>
+  [...codeDenials(disallowed, opts), ...CODE_GIT_DENIALS].filter((r) => r === 'Bash' || r.startsWith('Bash('))
 
 const rule = (cmd: string) => `Bash(${cmd}:*)`
 

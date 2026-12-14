@@ -6,9 +6,9 @@ as a GitHub Release, and the version without the `v` is the image tag a host run
 
 ## 1.82.0 — 2026-12-14
 
-**Runner approvals: a person sees only real risks, and a round never dead-ends after a timeout.** One migration
+**Runner approvals: a person sees only real risks, and a round never dead-ends after a timeout.** Two migrations
 (`0096_approval_late_answers`: `late_at`, `used_by_id`, `awaited_at` and `await_why` on `tool_approvals`,
-`parked_approval_id` on `tasks`). Upgrade core, the portal and runners. A 1.80 or 1.81 runner keeps working: its
+`parked_approval_id` on `tasks`; `0097_project_runner_auto_mode`: `runner_auto_mode` on `projects`). Upgrade core, the portal and runners. A 1.80 or 1.81 runner keeps working: its
 requests are judged as before, a standing approval made from its text still matches, and a person can still answer
 its expired requests. Design: [runner supervised approvals](docs/design/runner-supervised-approvals.md), part H.
 
@@ -44,6 +44,21 @@ its expired requests. Design: [runner supervised approvals](docs/design/runner-s
     them (`GLOB=… pnpm run codegen`); a variable that changes what runs, where it looks, the network or
     credentials (`PATH`, `NODE_OPTIONS`, `GIT_*`, `npm_config_*`, proxies, tokens, …) goes to supervision. The
     sandbox mounts the upstream checkouts and package caches read only.
+  - **The agent works freely on its own task branch.** `git fetch`, `git pull` (the default branch into the task
+    branch too, merge or `--rebase`), `merge`, `rebase`, `reset`, `cherry-pick`, `revert`, `commit --amend`, and
+    `git push` of the task branch, a fast-forward or `--force-with-lease`. The run's git guard sends fetch, pull and
+    push to the runner, which does the network part with its own credentials. The agent never holds a token.
+    Pushing to the default branch or any other branch, `--force`, a `+` refspec, deleting branches, tags, `--all`,
+    `--mirror`, other remotes and git's config stay refused. Each push is on the timeline ("AI push branch ของงานนี้",
+    `code.agent_pushed`). The runner's own push at the end uses a lease on the commit it last saw, so a rebase the
+    agent did not push still goes.
+  - **Claude Code auto mode.** Runner config `autoMode` (`"auto"`, the default, or `"off"`) and the project setting
+    **auto mode ของ Claude Code** (`runnerAutoMode`, on by default; migration `0097_project_runner_auto_mode`). A
+    supervised code run uses `--permission-mode auto` when the runner's `claude` supports it. Yoda's rules come
+    first: a `PreToolUse` gate allows or refuses as the runner's policy does, and a hard risk goes to the
+    supervisor and a person. Only what Yoda's AI would otherwise decide is left to Claude Code. The timeline entry
+    of the run's decisions says how many calls auto mode decided, or why it was not used (the CLI, the model or an
+    admin's setting), and then Yoda's AI and people decide as before.
   - **`$?`, `$#`, `$$`** (and `$!`, `$0`–`$9`, `$@`, `$*` as unknown values) are read, not refused. A redirect may
     write to and read from the run's own evidence or output folder (`> ../evidence/typecheck-output.txt`), links
     followed.

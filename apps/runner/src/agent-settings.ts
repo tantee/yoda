@@ -51,13 +51,13 @@ export function readUserSettings(env: NodeJS.ProcessEnv = process.env): Record<s
  * 1.81.0: `hook`, the runner's own token-saver hook (supervisor.ts), is the one hook the agent runs: it asks the
  * runner to put an allowed Bash call through the pinned token saver before Claude Code's permission check.
  */
-export function agentSettings(user: Record<string, unknown>, hook: string | null = null): Record<string, unknown> {
+export function agentSettings(user: Record<string, unknown>, hook: string | null = null, matcher = 'Bash'): Record<string, unknown> {
   const out: Record<string, unknown> = {}
   for (const k of KEEP) if (user[k] !== undefined) out[k] = user[k]
   const env = user.env && typeof user.env === 'object' && !Array.isArray(user.env) ? (user.env as Record<string, unknown>) : {}
   const keptEnv = Object.fromEntries(Object.entries(env).filter(([k, v]) => typeof v === 'string' && keepEnv(k)))
   if (Object.keys(keptEnv).length) out.env = keptEnv
-  if (hook) out.hooks = { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: hook, timeout: 10 }] }] }
+  if (hook) out.hooks = { PreToolUse: [{ matcher, hooks: [{ type: 'command', command: hook, timeout: 10 }] }] }
   else out.disableAllHooks = true
   // Nothing of the user's: no permission rules (the runner's flags are the policy), no co-author lines it did not ask for.
   out.includeCoAuthoredBy = false
@@ -68,10 +68,10 @@ export function agentSettings(user: Record<string, unknown>, hook: string | null
  * Writes the agent's settings for one run (a private folder, file 0600: an apiKeyHelper or provider variables may be
  * in it) and returns the Claude Code arguments that load them and nothing else, with a cleanup.
  */
-export async function isolatedSettingsArgs(env: NodeJS.ProcessEnv = process.env, hook: string | null = null): Promise<{ args: string[]; cleanup: () => Promise<void> }> {
+export async function isolatedSettingsArgs(env: NodeJS.ProcessEnv = process.env, hook: string | null = null, matcher = 'Bash'): Promise<{ args: string[]; cleanup: () => Promise<void> }> {
   const dir = await mkdtemp(join(tmpdir(), 'yoda-runner-settings-'))
   await chmod(dir, 0o700)
   const file = join(dir, 'settings.json')
-  await writeFile(file, JSON.stringify(agentSettings(readUserSettings(env), hook)), { mode: 0o600 })
+  await writeFile(file, JSON.stringify(agentSettings(readUserSettings(env), hook, matcher)), { mode: 0o600 })
   return { args: ['--setting-sources', '', '--settings', file], cleanup: () => rm(dir, { recursive: true, force: true }) }
 }

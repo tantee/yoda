@@ -194,6 +194,11 @@
       "off": "Off",
       "help": "Knowledge not checked within the review period, or whose cited files changed, is marked \"may be out of date\". On by default in auto-assign projects; off in propose projects until turned on. Up to 10 entries a day; people confirm every change."
     },
+    "runnerAutoMode": {
+      "label": "Claude Code auto mode",
+      "switch": "Code tasks' agents use Claude Code auto mode where the runner supports it",
+      "help": "Yoda's own rules still come first (the worktree, pushes, the network, secrets). Auto mode then decides what would otherwise go to Yoda's AI, and anything risky still goes to a person. Off: Yoda's AI or a person decides those."
+    },
     "agentExec": {
       "label": "Runner commands",
       "switch": "Agent tasks may run commands (tests, scripts)",
@@ -798,6 +803,7 @@
       "issue_synced": "Issue synced",
       "issue_sync_failed": "Issue sync failed",
       "mr_requested": "Merge request / PR requested by AI",
+      "agent_pushed": "The AI pushed its branch",
       "mr_opened": "Merge request / PR opened",
       "mr_merged": "Merge request / PR merged",
       "mr_closed": "Merge request / PR closed without merging",

@@ -31,6 +31,7 @@ const TOOLS = [
   'submit_result',
   'kept_sessions',
   'check_push',
+  'record_agent_push',
   'request_tool_approval',
   'tool_approval_status',
   'report_tool_decisions',

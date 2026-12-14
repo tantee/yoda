@@ -300,6 +300,8 @@ export type RunCode = {
    * dev profile's app address may use for screenshots (the project's test environment).
    */
   checks?: { allowUnsandboxed: boolean; previewHosts: string[] }
+  /** 1.82.0: the project's `runnerAutoMode`: the agent runs in Claude Code auto mode where the runner supports it. */
+  autoMode?: boolean
 }
 
 /** The `# Code` section of a runner's pack: where to work and which issue the merge request closes. */

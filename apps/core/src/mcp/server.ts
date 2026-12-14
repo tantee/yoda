@@ -34,6 +34,7 @@ import {
   ReportSnapshotInput,
   KeptSessionsInput,
   CheckPushInput,
+  RecordAgentPushInput,
   RequestToolApprovalInput,
   ToolApprovalStatusInput,
   ReportToolDecisionsInput,
@@ -46,7 +47,7 @@ import { HttpError } from '../auth/plugin.js'
 import { claimTask, heartbeat, listAvailableTasks, myRuns, nowOf, releaseRun, type RunnerCtx } from '../runners/claims.js'
 import { keptSessions } from '../runners/sessions.js'
 import { reportToolDecisions, requestToolApproval, toolApprovalStatus } from '../runners/tool-approvals.js'
-import { checkPush, openMergeRequest } from '../runners/merge-requests.js'
+import { checkPush, openMergeRequest, recordAgentPush } from '../runners/merge-requests.js'
 import { agentHeartbeat, agentProgress, agentProjectContext, agentRelease, agentSearch, agentSubmit, claimAgentTask, getAgentContextPack, isAgentRun, isAgentTask } from '../agent-tasks/runs.js'
 import { agentFetchUrl, agentWebSearch } from '../agent-tasks/web.js'
 import { agentArtifactTemplate, agentAttachArtifact, agentReadAttachment, agentReadMeeting } from '../agent-tasks/artifact-tools.js'
@@ -267,6 +268,12 @@ function runnerTools(deps: AppDeps, rc: RunnerCtx): Record<string, ToolDef<z.Any
         'Runner only (1.47+): right before pushing an imported branch, ask whether the run may still push it (the run is live, the branch is still imported into the item in that repo, and the project still lets the AI write the repo). Refused otherwise; then push nothing. Returns { ok }.',
       input: CheckPushInput,
       run: (i) => checkPush(deps, rc, i),
+    }),
+    record_agent_push: tool({
+      description:
+        "Runner only (1.82+): the agent pushed its own task branch through the runner (fast-forward or --force-with-lease, the runner's credentials). Records code.agent_pushed on the timeline. Returns { ok }.",
+      input: RecordAgentPushInput,
+      run: (i) => recordAgentPush(deps, rc, RecordAgentPushInput.parse(i)),
     }),
     request_tool_approval: tool({
       description:

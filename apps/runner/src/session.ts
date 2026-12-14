@@ -94,6 +94,8 @@ type Block = { type?: string; text?: string; name?: string; id?: string; input?:
 export function claudeStream(emit: SessionListener = () => undefined) {
   const tools = new Map<string, string>()
   let result: ClaudeResultEvent | null = null
+  /** 1.82.0: the permission mode the session started in (its `system`/`init` event). */
+  let permissionMode: string | null = null
   return {
     line(raw: string): void {
       const s = raw.trim()
@@ -105,6 +107,10 @@ export function claudeStream(emit: SessionListener = () => undefined) {
         return
       }
       if (!e || typeof e !== 'object') return
+      if (e.type === 'system' && e.subtype === 'init' && typeof (e as { permissionMode?: unknown }).permissionMode === 'string') {
+        permissionMode = (e as { permissionMode: string }).permissionMode
+        return
+      }
       if (e.type === 'result') {
         result = e as ClaudeResultEvent
         const ok = e.subtype === 'success' && !e.is_error
@@ -131,6 +137,9 @@ export function claudeStream(emit: SessionListener = () => undefined) {
     },
     get result(): ClaudeResultEvent | null {
       return result
+    },
+    get permissionMode(): string | null {
+      return permissionMode
     },
   }
 }

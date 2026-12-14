@@ -517,6 +517,18 @@ export type ProgressInput = z.infer<typeof ProgressInput>
  */
 export const CheckPushInput = RunRef.extend({ repoId: uuid, branch: z.string().min(1).max(255) })
 export type CheckPushInput = z.infer<typeof CheckPushInput>
+/**
+ * 1.82.0: the agent pushed its own task branch through the runner (`git push`, fast-forward or `--force-with-lease`):
+ * the commit the branch is at now, where it was (null: a new branch) and whether history was replaced.
+ */
+export const RecordAgentPushInput = RunRef.extend({
+  repoId: uuid,
+  branch: z.string().min(1).max(255),
+  sha: z.string().regex(/^[0-9a-f]{40,64}$/),
+  before: z.string().regex(/^[0-9a-f]{40,64}$/).nullable(),
+  forced: z.boolean(),
+})
+export type RecordAgentPushInput = z.infer<typeof RecordAgentPushInput>
 
 export const OpenMrInput = RunRef.extend({
   repoId: uuid,

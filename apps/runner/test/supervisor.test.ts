@@ -78,7 +78,7 @@ describe('the runner\'s written policy (1.80.0)', () => {
   })
 
   it('escalates builds, anything it cannot read, and read commands that write or run', () => {
-    for (const cmd of ['./mvnw -v', 'sh ./mvnw -q test', 'npm install', 'curl https://example.org', 'echo $(id)', 'find . -name x -exec rm {} \\;', "sed -i 's/a/b/' pom.xml", 'FOO=1 git status', 'git commit --amend -m x', 'git stash', 'sleep 100 &']) {
+    for (const cmd of ['./mvnw -v', 'sh ./mvnw -q test', 'npm install', 'curl https://example.org', 'echo $(id)', 'find . -name x -exec rm {} \\;', "sed -i 's/a/b/' pom.xml", 'FOO=1 git status', 'git stash', 'sleep 100 &']) {
       expect(verdict(cmd), cmd).toBe('escalate')
     }
   })
@@ -473,11 +473,11 @@ describe('the supervisor over its socket (1.80.0)', () => {
     const scope = { worktree: wt, roots: [wt], writable: [wt], tokenSavers: PINNED, bashDenials: codeBashDenials(DEFAULT_DISALLOWED_TOOLS) }
     const sup = await startSupervisor(scope, async (req) => (escalated.push(String(req.input.command)), { behavior: 'deny', message: 'a person said no' }), () => {}, PINNED[0]!)
     try {
-      for (const command of ['git mv a.txt .claude/a.md', 'git mv a.txt .cLaUdE/agents/a.md', 'rtk git mv a.txt .Claude/a.md', 'git restore -s HEAD~1 a.txt', 'git commit --amend -m x']) {
+      for (const command of ['git mv a.txt .claude/a.md', 'git mv a.txt .cLaUdE/agents/a.md', 'rtk git mv a.txt .Claude/a.md', 'git restore -s HEAD~1 a.txt']) {
         expect(judgeLocally(bash(command), scope).verdict, command).toBe('escalate')
         expect(await callTool(sup.server, { tool_name: 'Bash', input: { command, description: 'd' }, tool_use_id: `t-${escalated.length}` }), command).toMatchObject({ behavior: 'deny' })
       }
-      expect(escalated).toEqual(['git mv a.txt .claude/a.md', 'git mv a.txt .cLaUdE/agents/a.md', 'rtk git mv a.txt .Claude/a.md', 'git restore -s HEAD~1 a.txt', 'git commit --amend -m x'])
+      expect(escalated).toEqual(['git mv a.txt .claude/a.md', 'git mv a.txt .cLaUdE/agents/a.md', 'rtk git mv a.txt .Claude/a.md', 'git restore -s HEAD~1 a.txt'])
       // And none of these is pre-allowed by the rules a supervised code run gets.
       const allowed = supervisedAllow([...DEFAULT_ALLOWED_TOOLS, ...CODE_GIT_RULES, 'Bash(./mvnw:*)', 'Bash', 'Bash(*)', 'Bash(git:*)', 'Bash(g*)'])
       expect(allowed).toEqual(['mcp__yoda', 'Bash(./mvnw:*)'])
@@ -953,6 +953,103 @@ describe('1.82.0: $? and the run\'s evidence folder', () => {
       expect(v.verdict, line).toBe('allow')
       expect(v.updated, line).toContain('yoda-check run')
       expect(run(v.updated!), line).toBe(run(line))
+    }
+  })
+})
+
+describe('1.82.0: git on the task branch with the runner\'s broker', () => {
+  const tmp = tempDir()
+  let scope: SupervisorScope
+  const B = 'yoda/abcd1234-x'
+  beforeAll(() => {
+    const wt = join(tmp.dir, 'wt')
+    mkdirSync(wt, { recursive: true })
+    scope = { worktree: wt, roots: [wt], writable: [wt], linksOut: [], gitBroker: { branch: B, defaultBranch: 'main' } }
+  })
+  afterAll(() => tmp.remove())
+  const judge = (cmd: string, s: Partial<SupervisorScope> = {}) => judgeLocally(bash(cmd), { ...scope, ...s }).verdict
+
+  it('allows fetch, pull, push of the task branch, and local history edits', () => {
+    for (const cmd of [
+      'git fetch', 'git fetch origin', 'git fetch --prune origin main', 'git pull', 'git pull origin main', 'git pull --rebase origin main', 'git pull --no-rebase --no-edit origin main', 'git pull --ff-only',
+      'git push', 'git push -u origin HEAD', `git push origin ${B}`, `git push origin HEAD:${B}`, `git push origin HEAD:refs/heads/${B}`, 'git push --force-with-lease', `git push --force-with-lease=${B} origin HEAD`, `git push --force-with-lease=${B}:${'a'.repeat(40)} origin HEAD`,
+      'git merge origin/main', 'git merge --no-edit origin/main', 'git merge --abort', 'git rebase origin/main', 'git rebase --continue', 'git rebase --abort', 'git rebase --onto origin/main HEAD~2',
+      'git reset --soft HEAD~1', 'git reset HEAD~1', 'git commit --amend --no-edit', 'git commit --amend -m "better"', 'git commit --fixup HEAD~1', 'git cherry-pick abc123', 'git revert --no-edit HEAD',
+    ]) {
+      expect(judge(cmd), cmd).toBe('allow')
+    }
+  })
+
+  it('refuses pushing elsewhere, plain force, deletes, tags, remotes and config', () => {
+    for (const cmd of [
+      'git push --force', 'git push -f origin HEAD', 'git push origin main', 'git push origin HEAD:main', 'git push origin HEAD:other', `git push origin +HEAD:${B}`, `git push origin :${B}`,
+      `git push --delete origin ${B}`, 'git push -d origin x', 'git push --tags', 'git push origin --all', 'git push --mirror', 'git push --force-with-lease=main origin HEAD', 'git push upstream HEAD',
+      'git push https://example.invalid/x.git HEAD', 'git push -o ci.skip', 'git fetch upstream', 'git fetch origin refs/tags/v1', 'git fetch --upload-pack=x', 'git pull origin other', 'git pull --rebase=interactive',
+      'git remote add x https://example.invalid', 'git config core.hooksPath x', 'git rebase -i HEAD~3', 'git rebase -x "make" origin/main', 'git rebase --exec make origin/main', 'git merge -s ours x', 'git tag v1',
+    ]) {
+      expect(judge(cmd), cmd).not.toBe('allow')
+    }
+    // Without the broker, a push is refused and fetch or pull go to supervision, as before.
+    expect(judge('git push', { gitBroker: undefined })).toBe('deny')
+    expect(judge('git pull origin main', { gitBroker: undefined })).toBe('escalate')
+    // Links out of the worktree: a pull (which brings files in) is refused.
+    expect(judge('git pull origin main', { linksOut: ['x'] })).toBe('deny')
+  })
+})
+
+describe('1.82.0: Claude Code auto mode: Yoda\'s rules first, then the classifier', () => {
+  const tmp = tempDir()
+  let wt: string
+  beforeAll(() => {
+    wt = join(tmp.dir, 'wt')
+    mkdirSync(wt, { recursive: true })
+    writeFileSync(join(wt, 'a.txt'), 'a')
+  })
+  afterAll(() => tmp.remove())
+
+  it('the gate allows and refuses as the policy does, sends hard risks to the supervisor, and leaves only the rest to auto mode', async () => {
+    const escalated: string[] = []
+    const sup = await startSupervisor({ worktree: wt, roots: [wt], writable: [wt], sandboxRun: true, linksOut: [] }, async (req) => (escalated.push(String(req.input.command)), { behavior: 'deny', message: 'no' }), () => {}, null, { auto: true })
+    try {
+      expect(sup.autoHook).toContain('auto-gate-hook.mjs')
+      expect(sup.gate(bash('git status'))).toMatchObject({ decision: 'allow' })
+      expect(sup.gate(bash('./mvnw -B test 2>&1 | tail -5'))).toEqual({ decision: 'allow', reason: expect.any(String), updatedInput: { command: 'yoda-check run ./mvnw -B test 2>&1 | tail -5', description: 'x' } })
+      expect(sup.gate(bash('cat /etc/passwd'))).toMatchObject({ decision: 'deny' })
+      expect(sup.gate({ tool_name: 'Write', input: { file_path: '/etc/x', content: 'x' } })).toMatchObject({ decision: 'deny' })
+      for (const cmd of ['curl -s https://example.com', 'npm install left-pad', 'env', 'git push origin main', 'docker run x', 'cat .env', 'mv a.txt ../x.txt', 'bash -c "echo hi"', 'kill 1']) {
+        expect(sup.gate(bash(cmd)).decision, cmd).not.toBe(null)
+        expect(sup.gate(bash(cmd)).decision, cmd).not.toBe('allow')
+      }
+      for (const cmd of ['mkdir -p out/x', 'cp a.txt b.txt', 'jq .scripts package.json', 'touch b.txt']) expect(sup.gate(bash(cmd)), cmd).toEqual({ decision: null })
+      // What it left to auto mode is tallied as such (the run's report: the timeline).
+      expect([...sup.local.values()].filter((d) => d.decision === 'auto').map((d) => d.command)).toEqual(['mkdir -p out/x', 'cp a.txt b.txt', 'jq .scripts package.json', 'touch b.txt'])
+      expect(escalated).toEqual([])
+    } finally {
+      await sup.close()
+    }
+  })
+
+  it('the hook program answers Claude Code over the socket, and asks when the runner does not answer', async () => {
+    const sup = await startSupervisor({ worktree: wt, roots: [wt], writable: [wt], linksOut: [] }, async () => ({ behavior: 'deny', message: 'no' }), () => {}, null, { auto: true })
+    const [node, program, socket] = sup.autoHook!.split(' ').map((w) => w.replace(/^'|'$/g, ''))
+    const hook = (ev: unknown, sock = socket!) =>
+      new Promise<unknown>((resolve) => {
+        const p = spawn(node!, [program!, sock])
+        let out = ''
+        p.stdout.on('data', (d) => (out += d))
+        p.on('close', () => resolve(out ? JSON.parse(out).hookSpecificOutput : null))
+        p.stdin.end(JSON.stringify(ev))
+      })
+    try {
+      const ev = (command: string) => ({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command }, permission_mode: 'auto' })
+      expect(await hook(ev('git status'))).toMatchObject({ hookEventName: 'PreToolUse', permissionDecision: 'allow' })
+      expect(await hook(ev('cat /etc/passwd'))).toMatchObject({ permissionDecision: 'deny', permissionDecisionReason: expect.stringContaining("runner's policy") })
+      expect(await hook(ev('curl https://example.com'))).toMatchObject({ permissionDecision: 'ask' })
+      expect(await hook(ev('mkdir -p out/x'))).toBeNull()
+      expect(await hook(ev('git status'), join(tmp.dir, 'gone.sock'))).toMatchObject({ permissionDecision: 'ask' })
+      expect(await hook('not an event')).toMatchObject({ permissionDecision: 'ask' })
+    } finally {
+      await sup.close()
     }
   })
 })

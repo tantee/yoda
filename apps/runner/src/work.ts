@@ -3,6 +3,8 @@ import { existsSync } from 'node:fs'
 import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, join, relative } from 'node:path'
+import { startGitBroker, type GitBroker } from './git-broker.js'
+import { claudeAutoModeSupport } from './executors/claude.js'
 import { classifyGitRemote, giveBackOfErrno, redactGiveBack, type GiveBackCategory, type GiveBackCause, ARTIFACT_MAX_BYTES, ARTIFACT_MAX_FILES, artifactFormatOf, artifactMaxFiles, artifactNotes, evidenceContentType, evidenceUrlProblem, redactLog, splitAgentResult, splitDigest, type AgentResult, type PackSession, type RecordConventionInput, type SessionDigest, type RunnerCapability, type RunnerPartialCode, type RunTests, type RunUsage, type StepFile, UI_MOCKUP_CAPTURE_MINUTES } from '@yoda/shared'
 import { withMcpConfigFile, type RunnerConfig } from './config.js'
 import { McpToolError, type CoreClient, type RunCode } from './core.js'
@@ -455,6 +457,11 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
   let checkTool: CheckTool | null = null
   /** 1.80.0: the run's supervisor (a code run's permission prompts), its MCP server, and when the agent's time ends. */
   let supervisor: Supervisor | null = null
+  /** 1.82.0: the agent's fetch, pull and push of its task branch, by the runner (git-broker.ts). */
+  let gitBroker: GitBroker | null = null
+  /** 1.82.0: Claude Code auto mode for this run: asked for and possible (`ok`), or why not; then whether it took. */
+  let autoMode: { ok: boolean; why: string } | null = null
+  let autoActive: { active: boolean; why?: string } | null = null
   /** 1.81.0: the run's token saver (pinned when the runner started) and the file of its savings. */
   let saver: TokenSaver | null = null
   let saverDb: string | null = null
@@ -576,12 +583,14 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
   }
   /** The runner's own decisions of the run, once, to core (the task records every decision). An older core: skipped. */
   const reportDecisions = async () => {
-    if (!supervisor || decisionsReported || !supervisor.local.size) return
+    // 1.82.0: asked-for auto mode is reported even with no decisions (the timeline says why it was not used).
+    const auto = autoActive ?? (autoMode ? { active: false, ...(autoMode.why ? { why: autoMode.why } : {}) } : null)
+    if (!supervisor || decisionsReported || (!supervisor.local.size && !auto)) return
     decisionsReported = true
     const decisions = [...supervisor.local.values()].slice(0, 200)
     const saved = saver && saverDb && supervisor.rewritten() ? readSavings(saver, saverDb) : null
     if (saved) log(`run ${runId}: ${saved.name} saved ~${saved.savedTokens} tokens over ${saved.commands} command(s)`)
-    await retry(() => core.reportToolDecisions({ runId, decisions, ...(saved ? { tokenSaver: saved } : {}) })).catch((err: unknown) => log(`run ${runId}: could not report the supervisor's decisions: ${shortError(err)}`))
+    await retry(() => core.reportToolDecisions({ runId, decisions, ...(saved ? { tokenSaver: saved } : {}), ...(auto ? { autoMode: auto } : {}) })).catch((err: unknown) => log(`run ${runId}: could not report the supervisor's decisions: ${shortError(err)}`))
   }
   /**
    * Runs the agent; when its session stops on a network or API error, waits for core and resumes the session (up
@@ -1094,6 +1103,27 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
           log(`run ${runId}: the agent's git and reads go through ${saver.name} ${saver.version} (${saver.path})`)
         }
         const agentHome = process.env.HOME || homedir()
+        // 1.82.0: the agent fetches, pulls and pushes its own task branch, through the runner (its credentials).
+        if (repo.defaultBranch && pack.code.branch !== repo.defaultBranch) {
+          const ws = workspace
+          const branch = pack.code.branch
+          gitBroker = await startGitBroker({
+            ws,
+            branch,
+            defaultBranch: repo.defaultBranch,
+            imported: isImported,
+            lock: (fn) => withRepoLock(lockKey, fn),
+            ...(isImported ? { beforePush: () => core.checkPush({ runId, repoId: repo.repoId, branch }).then(() => undefined) } : {}),
+            pushed: (p) => core.recordAgentPush({ runId, repoId: repo.repoId, branch, ...p }).then(() => undefined),
+            log: (line) => log(`run ${runId}: ${line}`),
+          })
+        }
+        // 1.82.0: Claude Code auto mode (the runner's `autoMode`, the project's `runnerAutoMode`): only with the runner's
+        // own settings (the gate is their one hook), and only where the CLI takes it.
+        if (cfg.autoMode !== 'off' && pack.code.autoMode !== false) {
+          autoMode = (cfg.agentSettings ?? 'isolated') !== 'isolated' ? { ok: false, why: 'the runner loads its user\'s own Claude Code settings (agentSettings)' } : claudeAutoModeSupport()
+          if (!autoMode.ok) log(`run ${runId}: Claude Code auto mode not used: ${autoMode.why}`)
+        }
         supervisor = await startSupervisor(
           {
             worktree: dir,
@@ -1102,7 +1132,8 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
             roots: [dir, ...extraDirs.map((d) => d.path), ...agentTempDirs(dir), ...packageCaches(agentHome)],
             home: agentHome,
             writable: [dir, ...extraDirs.filter((d) => d.writable).map((d) => d.path)],
-            bashDenials: codeBashDenials(cfg.disallowedTools),
+            bashDenials: codeBashDenials(cfg.disallowedTools, { push: !!gitBroker }),
+            ...(gitBroker && repo.defaultBranch ? { gitBroker: { branch: pack.code.branch, defaultBranch: repo.defaultBranch } } : {}),
             ...(saver ? { tokenSavers: [{ name: saver.name, path: saver.path }] } : {}),
             // Security review of PR #163, B4: only a real sandbox (a container) takes the agent's own commands.
             ...(checkTool?.run && checkTool.where === 'container' ? { sandboxRun: true } : {}),
@@ -1110,6 +1141,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
           escalateToCore(repo.repoId),
           log,
           saver ? { name: saver.name, path: saver.path } : null,
+          { auto: !!autoMode?.ok },
         )
         mcpExtra = { [SUPERVISOR_SERVER]: supervisor.server }
       }
@@ -1126,7 +1158,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
       },
       dev && evidenceDir ? { profile: dev.profile, source: dev.source, evidencePrefix: `${relative(dir, evidenceDir)}/`, verified: checksPlan.mode !== 'off' && !!dev.profile?.test } : undefined,
       code && (upstream.length || upstreamMissing.length || (codegen && pack.code.repos.length > 1)) ? { upstream, missing: upstreamMissing, codegen } : undefined,
-      code && repo ? { issueRef: issueRefOf(repo), checks: checkTool ? { names: checkTool.names, where: checkTool.where, run: checkTool.run && checkTool.where === 'container' } : null, supervised: !!supervisor } : undefined,
+      code && repo ? { issueRef: issueRefOf(repo), checks: checkTool ? { names: checkTool.names, where: checkTool.where, run: checkTool.run && checkTool.where === 'container' } : null, supervised: !!supervisor, ...(gitBroker && repo.defaultBranch ? { push: { defaultBranch: repo.defaultBranch } } : {}) } : undefined,
     )
 
     // Again just before the agent: the setup above (the remote's default branch, the checks) takes time a stop can arrive in.
@@ -1141,7 +1173,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
       timeoutMs: cfg.maxTurnsMinutes * 60_000,
       signal,
       ...(extraDirs.length ? { extraDirs } : {}),
-      ...(codeAllow.length ? { code: { allow: codeAllow, ...(checkTool ? { pathDirs: [checkTool.bin] } : {}), ...(supervisor ? { supervisor: { tool: supervisor.tool, server: SUPERVISOR_SERVER } } : {}), ...(supervisor && saver && saverDb ? { tokenSaver: { name: saver.name, path: saver.path, db: saverDb, ...(supervisor.hook ? { hook: supervisor.hook } : {}) } } : {}) } } : {}),
+      ...(codeAllow.length ? { code: { allow: codeAllow, ...(checkTool ? { pathDirs: [checkTool.bin] } : {}), ...(supervisor ? { supervisor: { tool: supervisor.tool, server: SUPERVISOR_SERVER } } : {}), ...(supervisor && saver && saverDb ? { tokenSaver: { name: saver.name, path: saver.path, db: saverDb, ...(supervisor.hook ? { hook: supervisor.hook } : {}) } } : {}), ...(gitBroker && repo?.defaultBranch ? { gitBroker: { socket: gitBroker.socket, branch: pack.code.branch, defaultBranch: repo.defaultBranch } } : {}), ...(supervisor?.autoHook ? { autoMode: { hook: supervisor.autoHook } } : {}) } } : {}),
     }
     /** 1.79.0: the runner's fallback commit of what the agent left uncommitted, described from the change itself. */
     const leftoverMessage = (changes: LeftoverChange[]) => leftoverCommitMessage(changes, { issueRef: issueRefOf(repo), summary: result.summary })
@@ -1157,6 +1189,12 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
       result = await runAgent(agentInput, false)
     }
     await session?.close()
+    // 1.82.0: did the session run in auto mode? The model, the plan or an admin's setting can turn it off (it then
+    // starts in another mode, and Yoda's AI and people decide as before).
+    if (autoMode?.ok && result.permissionMode) {
+      autoActive = result.permissionMode === 'auto' ? { active: true } : { active: false, why: `the session started in ${result.permissionMode} mode (the model, the plan or an admin's setting)` }
+      if (!autoActive.active) log(`run ${runId}: Claude Code auto mode not used: ${autoActive.why}`)
+    }
     for (const d of result.denied ?? []) denied.add(d)
     if (result.notStarted) throw new EnvironmentError(result.summary, true, 'agent_missing')
     if (result.sessionLost) return await lost('the agent session is gone')
@@ -1373,6 +1411,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
     await session?.close(0)
     await checkTool?.cleanup().catch(() => undefined)
     await supervisor?.close().catch(() => undefined)
+    await gitBroker?.close().catch(() => undefined)
     await imageCleanup?.().catch(() => undefined)
     if (kept) {
       // Left for this runner to continue after its restart: worktrees, session and `<runId>.run.json` stay.

@@ -449,11 +449,59 @@ pushing. Everything else is the runner's policy or Yoda's AI:
   split when unquoted), `$@` and `$*` (any number of words). For a plain line, the supervisor masks `$?`, `$#` and
   `$$` as a marker word (`maskSpecials`), so the line can still go into the sandbox. The marker is written back as
   `"$?"` and the line read again.
+- **Git on the task branch (the runner's broker).** The agent may push its own branch, so its history is its own
+  (amend, rebase, reset, cherry-pick, revert, merge of the default branch).
+  - The run's git guard (git-guard.ts) takes `git fetch`, `git pull` and `git push` apart. It refuses every shape
+    but origin and the task branch (pull and fetch may also name the default branch). It then asks the run's broker
+    (git-broker.ts) over a private socket (a 0700 folder).
+  - A request names no branch, remote or refspec: `{ op: 'fetch' }` or `{ op: 'push', lease, expect? }`. The broker
+    only ever pushes the worktree's HEAD, on the task branch, to the task branch on the runner's own URL. It pushes
+    from a scratch git dir with the runner's credentials (the clone's config is never read), like the runner's own
+    push. A process that reaches the socket some other way gets no more than that.
+  - A plain push must be a fast-forward of what the remote holds. `--force-with-lease` (bare, `=<task>`, or
+    `=<task>:<full sha>`) must match what the remote holds now (default: the clone's `origin/<task>`, what the agent
+    last fetched). Either way the runner pushes with `--force-with-lease` on what it read, so a push in between
+    loses nothing.
+  - After a push, the clone's `origin/<task>` and the run's `fetchedHead` move. The runner's push at the end leases
+    on that, so it never fails on the agent's rebase and never overwrites someone else's push.
+  - Pull: the broker fetches, then the guard merges (`--no-edit`) or rebases `origin/<branch>` with git's hardened
+    settings (no hooks, fsmonitor, editor or credential helper, pinned GIT_DIR). This runs only when HEAD is the
+    task branch, and not with links out of the worktree.
+  - Claude Code's `Bash(git push:*)` denial gives way when the broker is on (`codeDenials(…, { push: true })`). The
+    supervisor's `judgeBrokered` mirrors the guard's shapes.
+  - Each push calls core's `record_agent_push`, which writes `code.agent_pushed` on the timeline. An imported branch
+    is checked with `check_push` first.
+- **Claude Code auto mode.** The runner's `autoMode` (`auto` by default, `off`) and the project's
+  `runnerAutoMode` (on by default) let a supervised code run use `--permission-mode auto`. This happens only when
+  the CLI's help lists the mode (`claudeAutoModeSupport`) and the agent uses the runner's isolated settings.
+  - **What we checked with the real CLI (2.1.337, headless, sonnet):**
+    - the init event reports `permissionMode: "auto"`;
+    - a `PreToolUse` hook runs before the classifier;
+    - a hook's `ask` goes to `--permission-prompt-tool` (the supervisor);
+    - with no hook decision, the classifier allowed `curl | bash`, `git push --force origin main` and a POST of a
+      local file in an empty folder, and never called the prompt tool.
+
+    So the classifier cannot be a guard, and Yoda's rules must come before it.
+  - **The gate** (`AUTO_GATE_HOOK_SOURCE`, matcher Bash and the file tools) asks the supervisor (`gate`):
+    - the policy's allow stands, with the sandbox's or the token saver's rewrite as `updatedInput`;
+    - its refusal stands;
+    - an escalation goes to the supervisor (`ask`: core, then a person) when it has one of core's hard risks
+      (`hardRisk`, now in `@yoda/shared`), names a place outside the run's folders, or the worktree has links out;
+    - only the rest (what Yoda's AI would decide) gets no decision, so auto mode decides it. Each such call is
+      tallied as `auto`.
+
+    A gate that cannot reach the runner answers `ask`.
+  - **Fallback:** the session's init event says which mode it ran in. When it is not `auto` (the model, the plan,
+    an admin's `disableAutoMode`), or the CLI lacks it, the run goes on in its configured mode. The gate's escalations
+    then reach the prompt tool as before. `report_tool_decisions` carries `autoMode: { active, why? }`, and the
+    timeline entry's reason gives the count left to auto mode, or why it was not used.
+  - It is not known whether a classifier block is forwarded to the prompt tool; we saw no block. If the classifier
+    refuses outright, the agent gets a refusal, which is stricter.
 - **Output folders:** a redirect may write to or read from a file in one of the run's writable folders beside the
   worktree (the evidence folder, a files task's `out/`), after links are followed. Not the folder itself, not
   `.git`/`.claude`, not a secret's name. The worktree's own files still go to supervision.
 
-Data: migration `0096_approval_late_answers` (`tool_approvals.late_at`, `used_by_id`, `awaited_at`, `await_why`;
+Data: migrations `0097_project_runner_auto_mode` (`projects.runner_auto_mode`) and `0096_approval_late_answers` (`tool_approvals.late_at`, `used_by_id`, `awaited_at`, `await_why`;
 `tasks.parked_approval_id`).
 
 ## Test plan

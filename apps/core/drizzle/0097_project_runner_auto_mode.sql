@@ -1,0 +1,1 @@
+ALTER TABLE "projects" ADD COLUMN "runner_auto_mode" boolean DEFAULT true NOT NULL;

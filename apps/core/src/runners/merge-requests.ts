@@ -1,4 +1,4 @@
-import type { CheckPushInput, OpenMrInput } from '@yoda/shared'
+import type { CheckPushInput, OpenMrInput, RecordAgentPushInput } from '@yoda/shared'
 import { and, asc, desc, eq, inArray, ne, sql } from 'drizzle-orm'
 import { gitlabNotConnected, gitlabUnavailable, invalidBranch, invalidState, repoNotFound } from '../auth/plugin.js'
 import type { Tx } from '../db/client.js'
@@ -79,6 +79,32 @@ export async function checkPush(deps: RunnerDeps, rc: RunnerCtx, input: CheckPus
     }
     if (link.importedBranch !== input.branch) throw invalidState('branch_unlinked')
     if (!(await writableRepo(ctx.tx, item.projectId, input.repoId))) throw invalidState('import_not_writable')
+    return { ok: true as const }
+  })
+}
+
+/**
+ * 1.82.0: the agent of a live run pushed its own task branch through the runner (the runner checked the refspec and
+ * pushed with its own credentials). Recorded on the timeline as `code.agent_pushed`; the branch must be the item's
+ * own (or its imported one), as for `check_push`.
+ */
+export async function recordAgentPush(deps: RunnerDeps, rc: RunnerCtx, input: RecordAgentPushInput): Promise<{ ok: true }> {
+  const now = nowOf(deps)
+  return runWork(deps, asOwner(rc), async (ctx) => {
+    const { task, item } = await lockLiveRun(ctx.tx, rc, input.runId, now)
+    const [link] = await ctx.tx
+      .select({ importedBranch: workItemRepos.importedBranch })
+      .from(workItemRepos)
+      .where(and(eq(workItemRepos.workItemId, item.id), eq(workItemRepos.repoId, input.repoId)))
+    if (!link) throw repoNotFound()
+    if (link.importedBranch === null ? !runnerBranchPattern(item.id).test(input.branch) : link.importedBranch !== input.branch) throw invalidState('branch_unlinked')
+    await recordEvent(ctx, {
+      type: 'code.agent_pushed',
+      projectId: task.projectId,
+      workItemId: task.workItemId,
+      taskId: task.id,
+      payload: { runId: input.runId, runnerId: rc.runner.id, repoId: input.repoId, branch: input.branch, sha: input.sha, before: input.before, forced: input.forced },
+    })
     return { ok: true as const }
   })
 }

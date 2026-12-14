@@ -134,6 +134,7 @@ async function runCode(
   // The branch name reaches GitLab and the agent: a sensitive defect's is made from the neutral title.
   const [settings] = await db.select({ allow: runnerSettings.allowUnsandboxedChecks }).from(runnerSettings).where(eq(runnerSettings.id, 1))
   const testEnv = await getTestEnvironment(db, item.projectId)
+  const [project] = await db.select({ runnerAutoMode: projects.runnerAutoMode }).from(projects).where(eq(projects.id, item.projectId))
   const previewHost = testEnv ? hostnameOf(testEnv.url) : null
   // D3: a stream-mode item starts from and merges into its stream branch.
   const baseBranch = await baseBranchFor(db, item)
@@ -177,6 +178,7 @@ async function runCode(
     ...(useImport ? { imported: { repoId: useImport.repoId, branch: useImport.branch } } : {}),
     ...(item.featureFlag ? { featureFlag: item.featureFlag } : {}),
     checks: { allowUnsandboxed: settings?.allow ?? false, previewHosts: previewHost ? [previewHost] : [] },
+    autoMode: project?.runnerAutoMode ?? true,
   }
 }
 

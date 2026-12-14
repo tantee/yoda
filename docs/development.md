@@ -422,6 +422,19 @@ keeps the run's git guard. `"rtk"` warns in `doctor` when none is found; `"off"`
 added to its `code.tool_decisions` timeline entry. Design: part F of
 [runner supervised approvals](design/runner-supervised-approvals.md).
 
+**Claude Code auto mode (1.82).** `"autoMode": "auto"` (the default) runs a supervised code run's agent with
+`--permission-mode auto` when the runner's `claude` lists it, the agent uses the runner's own settings
+(`agentSettings: "isolated"`) and the project allows it (**auto mode ของ Claude Code** on the project's settings, on by
+default). Yoda's rules come first: a `PreToolUse` gate hook asks the supervisor, which allows or refuses as its policy
+does and sends hard risks to the supervisor and a person. Only the rest, what Yoda's AI would otherwise decide, is left
+to Claude Code's classifier. When the CLI, the model, the plan or an admin's `disableAutoMode` keeps auto mode off,
+the run goes on as before, and the timeline says so. `"off"` never uses it. Design: part H of
+[runner supervised approvals](design/runner-supervised-approvals.md).
+
+**The agent's git (1.82).** A supervised code run's agent fetches, pulls (the default branch too) and pushes its own
+task branch, a fast-forward or `--force-with-lease`. The run's git guard hands these to the runner, which uses its
+own credentials; the agent never holds a token. Each push is on the timeline.
+
 **What the agent may do (Claude Code).** Runs are headless with `--permission-mode` from the config
 (default `acceptEdits`; avoid `bypassPermissions` outside a sandbox) and tool lists from
 `allowedTools` / `disallowedTools`. The defaults allow the `yoda` MCP tools and `git add` / `commit` /

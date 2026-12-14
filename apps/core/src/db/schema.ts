@@ -253,6 +253,8 @@ export const projects = pgTable(
     runnerMinutesBudget: integer('runner_minutes_budget').default(600),
     /** May agent tasks run commands on the runner (D5); the ceiling for every preset (D3). */
     agentExec: boolean('agent_exec').notNull().default(true),
+    /** 1.82.0: runner agents of this project's code tasks run in Claude Code auto mode where the runner supports it. */
+    runnerAutoMode: boolean('runner_auto_mode').notNull().default(true),
     /** Linked repos (`project_repos.id`) agent tasks may write (phase 5, §6.1): a `yoda/agent-*` branch and an MR. None by default. */
     agentWriteRepoIds: uuid('agent_write_repo_ids').array().notNull().default(sql`'{}'::uuid[]`),
     /** How much of the project's infrastructure its AI sees (infra assets D6). */

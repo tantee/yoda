@@ -951,6 +951,8 @@ export const EventType = z.enum([
    */
   'code.review_comments_sent', 'code.auto_fix', 'code.auto_fix_skipped',
   'run.claimed', 'run.progress', 'run.succeeded', 'run.failed', 'run.expired', 'run.parked', 'run.released', 'code.mr_requested',
+  /** 1.82.0: the agent pushed its task branch through the runner (payload `{ runId, repoId, branch, sha, before, forced }`). */
+  'code.agent_pushed',
   /** The weekly AI summary was written (payload `{ week, entryId, version }`) or skipped (`reason`, payload `{ week }`). */
   'status.weekly_summary', 'status.weekly_summary_skipped',
   /** Live-only (never stored in `events`): how a weekly summary run ended (payload `WeeklySummaryOutcome`). */

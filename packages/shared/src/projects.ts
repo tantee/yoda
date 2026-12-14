@@ -75,6 +75,8 @@ export const Project = z.object({
   runnerMinutesBudget: z.number().int().nullable().default(600),
   /** May agent tasks run commands (tests, scripts) on the runner (D5)? On by default; the ceiling for every preset (D3). */
   agentExec: z.boolean().default(true),
+  /** 1.82.0: runner agents of code tasks run in Claude Code auto mode where the runner supports it (Yoda's hard rules first). */
+  runnerAutoMode: z.boolean().default(true),
   /**
    * Linked repositories agent tasks may write (phase 5, §6.1): a `yoda/agent-*` branch and a merge request, never the
    * default branch. Set by the PM or an admin; none by default.
@@ -168,6 +170,7 @@ export const ProjectPatch = z
     knowledgeRefresh: z.boolean().nullable(),
     runnerMinutesBudget: RunnerMinutesBudget.nullable(),
     agentExec: z.boolean(),
+    runnerAutoMode: z.boolean(),
     agentWriteRepoIds: z.array(z.string().uuid()).max(20),
     infraAiDetail: InfraAiDetail,
     aliases: ProjectAliases,

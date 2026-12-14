@@ -787,16 +787,78 @@ export async function pushBranch(
   if (head === null) throw new PushRefused('detached_head')
   if (head !== `refs/heads/${branch}`) throw new PushRefused('head_not_on_branch', head)
   const sha = await inWorktree(ws, ['rev-parse', '--verify', 'HEAD^{commit}'])
+  let lease: string | null = null
   if (opts.expect !== undefined) {
     const found = await remoteHead(ws, branch)
-    if ((found ?? null) !== (opts.expect ?? null) && found !== sha) throw new RemoteMoved(branch, opts.expect, found)
+    if (found === sha) return
+    if ((found ?? null) !== (opts.expect ?? null)) throw new RemoteMoved(branch, opts.expect, found)
+    // 1.82.0: the agent may rebase or amend its own branch: the push replaces what the runner last saw there, and
+    // only that (`--force-with-lease`), never someone else's push since.
+    lease = opts.expect ?? ''
   }
+  await pushCommit(ws, branch, sha, lease)
+}
+
+/** Pushes `sha` to the branch from a scratch git dir with the runner's credentials; `lease`: what the remote must hold ('' none). */
+async function pushCommit(ws: Pick<Workspace, 'clone' | 'remoteUrl'>, branch: string, sha: string, lease: string | null): Promise<void> {
   // From a scratch git dir to the runner's own URL: the clone's config (which a task's commands could edit) is not read.
-  await withScratchGitDir(ws.clone, (gitDir, cwd) =>
-    git(cwd, ['--git-dir', gitDir, 'push', '--quiet', '--no-verify', '--', ws.remoteUrl, `${sha}:refs/heads/${branch}`], { remote: true }),
-  ).catch(async (err: unknown) => {
+  const args = ['push', '--quiet', '--no-verify', ...(lease === null ? [] : [`--force-with-lease=refs/heads/${branch}:${lease}`]), '--', ws.remoteUrl, `${sha}:refs/heads/${branch}`]
+  await withScratchGitDir(ws.clone, (gitDir, cwd) => git(cwd, ['--git-dir', gitDir, ...args], { remote: true })).catch(async (err: unknown) => {
     throw await withCredentialHint(err, ws.remoteUrl)
   })
+}
+
+/** 1.82.0: the agent's `git fetch` / `git pull`: the runner fetches the origin's branches into the clone, with its credentials. */
+export async function agentFetch(ws: Pick<Workspace, 'clone' | 'remoteUrl'>): Promise<void> {
+  await fetchOrigin(ws.clone, ws.remoteUrl).catch(async (err: unknown) => {
+    throw await withCredentialHint(err, ws.remoteUrl)
+  })
+}
+
+/** Why the runner did not push the agent's branch (the agent reads it). */
+export class AgentPushRefused extends Error {}
+
+/**
+ * 1.82.0: the agent's `git push` of its own task branch, by the runner with its own credentials (the agent never sees
+ * a token). Only the run's branch, only from HEAD on that branch; a fast-forward, or with `lease` the remote must
+ * still be at `expect` (default: the clone's origin/<branch>, what the agent last fetched). Updates the clone's
+ * origin/<branch> and `ws.fetchedHead`, so the runner's own push at the end builds on it.
+ */
+export async function agentPush(
+  ws: Workspace,
+  branch: string,
+  defaultBranch: string,
+  opts: { imported?: boolean; lease: boolean; expect?: string | null },
+): Promise<{ sha: string; before: string | null; forced: boolean }> {
+  checkRunnerBranch(branch, defaultBranch, opts.imported)
+  const head = await inWorktree(ws, ['symbolic-ref', '--quiet', 'HEAD']).catch(() => null)
+  if (head !== `refs/heads/${branch}`) throw new AgentPushRefused(`HEAD is not on ${branch}${head ? ` (${head})` : ' (detached: finish the rebase or merge first)'}`)
+  const sha = await inWorktree(ws, ['rev-parse', '--verify', 'HEAD^{commit}'])
+  const before = await remoteHead(ws, branch)
+  if (before === sha) return { sha, before, forced: false }
+  let lease: string
+  let forced = false
+  if (opts.lease) {
+    const expect = opts.expect !== undefined ? opts.expect : await git(ws.clone, ['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${branch}^{commit}`]).catch(() => null)
+    if ((expect || null) !== before) throw new AgentPushRefused(`the remote's ${branch} is at ${before?.slice(0, 12) ?? 'nothing'}, not ${expect ? expect.slice(0, 12) : 'nothing'} (stale info): git fetch, then look at what is there`)
+    lease = before ?? ''
+    forced = before !== null && !(await isAncestor(ws, before, sha))
+  } else {
+    if (before !== null && !(await isAncestor(ws, before, sha))) throw new AgentPushRefused(`the remote's ${branch} (${before.slice(0, 12)}) is not in your history: git pull (or rebase), or push with --force-with-lease`)
+    lease = before ?? ''
+  }
+  await pushCommit(ws, branch, sha, lease)
+  await git(ws.clone, ['update-ref', `refs/remotes/origin/${branch}`, sha])
+  ws.fetchedHead = sha
+  return { sha, before, forced }
+}
+
+/** Is `a` an ancestor of `b` (fetching the origin first when `a` is not in the clone)? */
+async function isAncestor(ws: Pick<Workspace, 'clone' | 'remoteUrl'>, a: string, b: string): Promise<boolean> {
+  const present = () => git(ws.clone, ['cat-file', '-e', `${a}^{commit}`]).then(() => true, () => false)
+  if (!(await present())) await fetchOrigin(ws.clone, ws.remoteUrl).catch(() => undefined)
+  if (!(await present())) return false
+  return git(ws.clone, ['merge-base', '--is-ancestor', a, b]).then(() => true, () => false)
 }
 
 /** The commit `refs/heads/<branch>` is at on the runner's remote now (`git ls-remote`), or null when it has no such branch. */

@@ -194,6 +194,11 @@
       "off": "ปิด",
       "help": "ความรู้ที่ไม่ได้ตรวจภายในรอบทบทวน หรือไฟล์ที่อ้างถึงเปลี่ยนไป จะขึ้นว่า \"อาจล้าสมัย\" เปิดเป็นค่าตั้งต้นในโครงการแบบมอบหมายอัตโนมัติ ส่วนโครงการแบบเสนอต้องเปิดเอง ไม่เกินวันละ 10 รายการ และทุกการเปลี่ยนแปลงต้องมีคนยืนยัน"
     },
+    "runnerAutoMode": {
+      "label": "auto mode ของ Claude Code",
+      "switch": "agent ของงานเขียนโค้ดใช้ auto mode ของ Claude Code เมื่อ runner รองรับ",
+      "help": "กฎของ Yoda ยังมาก่อนเสมอ (worktree, การ push, เครือข่าย, ความลับ) จากนั้น auto mode ตัดสินสิ่งที่ปกติส่งให้ AI ของ Yoda และสิ่งที่เสี่ยงยังส่งให้คนตัดสิน ถ้าปิด AI ของ Yoda หรือคนจะตัดสินแทน"
+    },
     "agentExec": {
       "label": "คำสั่งของ runner",
       "switch": "งานของ agent รันคำสั่งได้ (ชุดทดสอบ, สคริปต์)",
@@ -798,6 +803,7 @@
       "issue_synced": "ซิงก์ issue แล้ว",
       "issue_sync_failed": "ซิงก์ issue ไม่สำเร็จ",
       "mr_requested": "AI ขอเปิด merge request / PR",
+      "agent_pushed": "AI push branch ของงานนี้",
       "mr_opened": "เปิด merge request / PR แล้ว",
       "mr_merged": "merge แล้ว",
       "mr_closed": "ปิด merge request / PR โดยไม่ merge",

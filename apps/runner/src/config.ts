@@ -118,6 +118,8 @@ export const DEFAULT_DISALLOWED_TOOLS = [
   'mcp__yoda__request_tool_approval',
   'mcp__yoda__tool_approval_status',
   'mcp__yoda__report_tool_decisions',
+  // 1.82.0: the runner records the agent's pushes itself.
+  'mcp__yoda__record_agent_push',
 ]
 
 /**
@@ -302,6 +304,13 @@ export const RunnerConfig = z.object({
    */
   keepWorktreesGb: z.number().min(0).max(1000).default(10),
   permissionMode: PermissionMode.default('acceptEdits'),
+  /**
+   * 1.82.0: run code tasks' agents in Claude Code auto mode where the CLI and the model support it and the project
+   * allows it (`runnerAutoMode`, on by default). Yoda's rules still come first (a PreToolUse gate: the runner's
+   * policy, hard risks to the supervisor and a person); auto mode decides only what Yoda's AI would otherwise decide.
+   * `"auto"` (default): when supported; `"off"`: never.
+   */
+  autoMode: z.enum(['auto', 'off']).default('auto'),
   /**
    * 1.70.0: may the agent of a code run run the repository's build and test commands (its dev profile's commands, and
    * the build tools its default branch shows: `./mvnw`, `mvn`, `./gradlew`, the package manager's install / test / run,

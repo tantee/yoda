@@ -29,15 +29,21 @@ export function buildPrompt(
    * 1.79.0: a code run's commits (the issue the commits refer to) and the repository's checks the agent may run with
    * `yoda-check` (in the runner's sandbox container, or on this machine), null when it has none.
    */
-  commit?: { issueRef: string | null; checks: { names: string[]; where: 'container' | 'host'; run?: boolean } | null; supervised?: boolean },
+  commit?: { issueRef: string | null; checks: { names: string[]; where: 'container' | 'host'; run?: boolean } | null; supervised?: boolean; push?: { defaultBranch: string } },
 ): string {
   const branch = pack.code.branch
+  // 1.82.0: with the runner's git broker, the agent fetches, pulls and pushes its own branch (the runner's credentials).
+  const push = commit?.push
+  const pushRule = push
+    ? `2. Work freely on \`${branch}\`: commit, amend, rebase, and \`git fetch\` / \`git pull\` (\`git pull origin ${push.defaultBranch}\` brings the default branch in). You may \`git push\` this branch (\`git push origin HEAD\`), a fast-forward or with \`--force-with-lease\` after a rebase; the runner pushes it for you with its own credentials. Never push to ${push.defaultBranch} or another branch, never \`--force\`, delete branches or push tags, and never create, switch or rename branches or change remotes or git's config. Yoda opens the merge request.`
+    : '2. Never push, and never create, switch, rename or reset branches. The runner pushes the branch and Yoda opens the merge request.'
+  const pushReminder = push ? `Commit on \`${branch}\`; push only this branch.` : `Commit on \`${branch}\` and never push.`
   const rules = [
     `You are an automated Yoda runner working one task. Run id: ${runId}`,
     '',
     'Rules:',
     `1. Work only in the current directory. It is a git worktree on branch \`${branch}\`. Commit your changes on the current branch.`,
-    '2. Never push, and never create, switch, rename or reset branches. The runner pushes the branch and Yoda opens the merge request.',
+    pushRule,
     `3. Use the \`yoda\` MCP tools with runId "${runId}". Call post_progress with what you changed (a short note) before you finish.`,
     `4. Look things up before asking: the context's "What Yoda knows about this project" section (repositories, team, approvals, how knowledge is stored), the repository itself and the yoda knowledge tools. Call project_context with runId "${runId}" before asking anyone about repositories, people, conventions or the knowledge format. Where a sensible default exists, take it and state it as an assumption in your summary. Never ask about access, tokens, permissions or tooling. Only if a decision that Yoda cannot know blocks you, call ask_human with runId "${runId}", a short question and the details, then stop working. Your final message must then start with a line that says exactly ${ASKED_HUMAN_MARKER}.`,
     '5. Do not call claim_task, heartbeat, open_merge_request, submit_result or release_task: the runner does that.',
@@ -69,8 +75,8 @@ export function buildPrompt(
     '---',
     '',
     dev
-      ? `Reminder: follow the rules and the definition of done above (tests written and green, evidence in ${dev.evidencePrefix}). Run id: ${runId}. Commit on \`${branch}\` and never push.`
-      : `Reminder: follow the rules above. Run id: ${runId}. Commit on \`${branch}\` and never push.`,
+      ? `Reminder: follow the rules and the definition of done above (tests written and green, evidence in ${dev.evidencePrefix}). Run id: ${runId}. ${pushReminder}`
+      : `Reminder: follow the rules above. Run id: ${runId}. ${pushReminder}`,
     '',
   ]
   return [...rules, pack.text.trimEnd(), ...filesSection, ...after].join('\n')

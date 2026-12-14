@@ -680,6 +680,13 @@
       "when": 1797202742301,
       "tag": "0096_approval_late_answers",
       "breakpoints": true
+    },
+    {
+      "idx": 97,
+      "version": "7",
+      "when": 1797214639664,
+      "tag": "0097_project_runner_auto_mode",
+      "breakpoints": true
     }
   ]
 }

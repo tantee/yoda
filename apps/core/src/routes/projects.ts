@@ -39,6 +39,7 @@ const toProject = (row: ProjectRow): Project =>
     releaseBranches: row.releaseBranches,
     runnerMinutesBudget: row.runnerMinutesBudget,
     agentExec: row.agentExec,
+    runnerAutoMode: row.runnerAutoMode,
     agentWriteRepoIds: row.agentWriteRepoIds,
     infraAiDetail: row.infraAiDetail as 'full' | 'summary',
     aliases: row.aliases,
@@ -315,6 +316,8 @@ export function projectRoutes(app: FastifyInstance): void {
       if (patch.runnerMinutesBudget !== undefined) set.runnerMinutesBudget = patch.runnerMinutesBudget
       // Agent tasks may run commands (D5): the PM or an admin; the ceiling for every preset (D3).
       if (patch.agentExec !== undefined) set.agentExec = patch.agentExec
+      // 1.82.0: Claude Code auto mode for the runner agents of code tasks: the PM or an admin.
+      if (patch.runnerAutoMode !== undefined) set.runnerAutoMode = patch.runnerAutoMode
       // Repos agent tasks may write (phase 5, §6.1): the PM or an admin; linked repos only; recorded for the audit.
       if (patch.agentWriteRepoIds !== undefined) {
         const ids = [...new Set(patch.agentWriteRepoIds)]

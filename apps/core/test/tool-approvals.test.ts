@@ -568,4 +568,24 @@ describe('report_tool_decisions', () => {
     expect(e!.payload).toMatchObject({ tokenSaver: { name: 'rtk', savedTokens: 800 } })
     expect(e!.reason).toBe('rtk 0.37.1: 3 command(s), ~800 tokens saved (80%)')
   })
+
+  it('1.82.0: Claude Code auto mode: how many calls were left to it, or why it was not used', async () => {
+    const { run } = await claimTask(deps, rc, taskId)
+    await reportToolDecisions(deps, rc, {
+      runId: run.id,
+      decisions: [
+        { tool: 'Bash', command: 'git status', decision: 'allow', why: 'read', count: 2 },
+        { tool: 'Bash', command: 'mkdir -p out', decision: 'auto', why: 'mkdir', count: 3 },
+      ],
+      autoMode: { active: true },
+    })
+    const db = await testDb()
+    const [e] = await db.select().from(events).where(and(eq(events.workItemId, itemId), eq(events.type, 'code.tool_decisions')))
+    expect(e!.payload).toMatchObject({ allowed: 2, denied: 0, auto: 3, autoMode: { active: true } })
+    expect(e!.reason).toBe("Claude Code auto mode: 3 call(s) left to it after Yoda's rules")
+    await db.delete(events).where(eq(events.id, e!.id))
+    await reportToolDecisions(deps, rc, { runId: run.id, decisions: [], autoMode: { active: false, why: "this runner's claude CLI has no auto permission mode" } })
+    const [f] = await db.select().from(events).where(and(eq(events.workItemId, itemId), eq(events.type, 'code.tool_decisions')))
+    expect(f!.reason).toBe("Claude Code auto mode not used (this runner's claude CLI has no auto permission mode): Yoda's AI and people decided")
+  })
 })

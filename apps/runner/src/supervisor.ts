@@ -8,6 +8,7 @@ import {
   controlsShell,
   DYN_QUOTED,
   DYN_UNQUOTED,
+  hardRisk,
   isDynamic,
   isTokenSaverName,
   normalizedCommand,
@@ -89,6 +90,8 @@ export type SupervisorScope = {
   sandboxRun?: boolean
   /** 1.82.0: the home `~` and `$HOME` name for the agent (judged as that folder; unknown without it). */
   home?: string
+  /** 1.82.0: the runner's git broker is on: the agent fetches, pulls and pushes its own task branch (`judgeBrokered`). */
+  gitBroker?: { branch: string; defaultBranch: string }
 }
 
 /**
@@ -642,7 +645,7 @@ export function judgeLocally(req: PromptRequest, scope: SupervisorScope): LocalV
   // 1.82.0: the run's own output folders (evidence, a files task's out/), beside the worktree: a redirect may write there.
   const outputs = writable.filter((w) => w !== canon(scope.worktree))
   for (const [n, seg] of segments.entries()) {
-    const v = judgeSegment(seg, scope.worktree, roots, !!scope.linksOut?.length, pinned, !!scope.sandboxRun, outputs)
+    const v = judgeSegment(seg, scope.worktree, roots, !!scope.linksOut?.length, pinned, !!scope.sandboxRun, outputs, scope.gitBroker)
     if (v.verdict === 'deny') return { verdict: 'deny', why: v.why, normalized }
     if (v.verdict === 'sandbox') {
       // In a program (a loop, an if, a $(…)) a build is not put into the sandbox: the agent runs it on its own line.
@@ -795,7 +798,7 @@ export function riskyEnv(name: string): boolean {
   )
 }
 
-function judgeSegment(seg: ShellSegment, worktree: string, roots: string[], linksOut = false, pinned: readonly PinnedTokenSaver[] = [], sandbox = false, outputs: string[] = []): Verdict {
+function judgeSegment(seg: ShellSegment, worktree: string, roots: string[], linksOut = false, pinned: readonly PinnedTokenSaver[] = [], sandbox = false, outputs: string[] = [], broker?: SupervisorScope['gitBroker']): Verdict {
   const { argv, absolute } = unwrapCommand(seg.argv, pinned)
   const name = argv[0] ?? ''
   const base = name.slice(name.lastIndexOf('/') + 1)
@@ -814,7 +817,7 @@ function judgeSegment(seg: ShellSegment, worktree: string, roots: string[], link
     // changes what runs, where it looks, the network or credentials, or a value nobody can know, is a person's call.
     const risky = seg.assigns.find((a) => isDynamic(a) || riskyEnv(a.slice(0, a.indexOf('='))))
     if (risky) return asked(`it sets ${risky.slice(0, risky.indexOf('=')) || shownWord(risky)} for the command`)
-    const v = judgeSegment({ ...seg, assigns: [] }, worktree, roots, linksOut, pinned, sandbox, outputs)
+    const v = judgeSegment({ ...seg, assigns: [] }, worktree, roots, linksOut, pinned, sandbox, outputs, broker)
     return v.verdict === 'sandbox' ? v : asked('it sets environment variables for the command')
   }
   const args = argv.slice(1)
@@ -824,7 +827,7 @@ function judgeSegment(seg: ShellSegment, worktree: string, roots: string[], link
   // 1.81.0: an rtk that is not the runner's pinned one, or one of rtk's own commands (`rtk run`, `rtk err`, …).
   if (isTokenSaverName(name)) return asked(`${name} ${argv[1] ?? ''} is not a command the runner's policy decides: run the command itself (\`git status\`), the runner shortens its output`)
   if (name === 'cd' || name === 'pushd' || name === 'popd') return asked(`${name} moves the shell, and the runner's policy reads every path from the worktree: name paths from the worktree instead`)
-  if (name === 'git') return judgeGit(args, worktree, roots, linksOut)
+  if (name === 'git') return judgeGit(args, worktree, roots, linksOut, broker)
   // Security review of PR #163, B3: `printf -v NAME` sets a variable (PATH, HOME, one the policy already judged)
   // without the reader seeing it. printf is allowed only when its first word is its format (or `--`).
   if (name === 'printf' && args.length && (isDynamic(args[0]!) || (args[0]!.startsWith('-') && args[0] !== '--'))) return asked('printf with an option (printf -v sets a variable)')
@@ -1008,7 +1011,13 @@ const GIT_SPECS: Record<string, Spec> = {
   'merge-base': { flags: 'a', long: ['--is-ancestor', '--all', '--fork-point', '--octopus', '--independent'] },
   'show-ref': { flags: 'sq', long: ['--heads', '--tags', '--head', '--verify', '--hash', '--quiet', '--exists'], values: { '--abbrev': 'opt' } },
   add: { flags: 'AuNvn', long: ['--all', '--update', '--intent-to-add', '--verbose', '--dry-run', '--ignore-removal', '--no-all'] },
-  commit: { flags: 'asqnv', long: ['--all', '--signoff', '--quiet', '--no-verify', '--verbose', '--allow-empty', '--no-edit'], values: { '-m': 'text', '--message': 'text', '--author': 'text', '--date': 'text' } },
+  commit: { flags: 'asqnv', long: ['--all', '--signoff', '--quiet', '--no-verify', '--verbose', '--allow-empty', '--no-edit', '--amend', '--reset-author'], values: { '-m': 'text', '--message': 'text', '--author': 'text', '--date': 'text', '--fixup': 'text', '--squash': 'text' } },
+  // 1.82.0: the task branch's own history. No merge strategy (`-s` runs a git-merge-<name> program), no -i or --exec.
+  merge: { flags: 'qn', long: ['--no-edit', '--ff-only', '--no-ff', '--ff', '--abort', '--continue', '--quit', '--no-commit', '--commit', '--squash', '--stat', '--no-stat', '--quiet', '--no-verify', '--no-progress'], values: { '-m': 'text', '--message': 'text' } },
+  rebase: { flags: 'q', long: ['--abort', '--continue', '--skip', '--quit', '--keep-base', '--quiet', '--no-verify', '--committer-date-is-author-date', '--reset-author-date', '--no-autosquash', '--no-autostash', '--no-update-refs', '--empty=drop', '--empty=keep'], values: { '--onto': 'text' } },
+  reset: { flags: 'qN', long: ['--soft', '--mixed', '--hard', '--keep', '--merge', '--quiet'] },
+  'cherry-pick': { flags: 'nxs', long: ['--abort', '--continue', '--skip', '--quit', '--no-commit', '--signoff', '--ff', '--allow-empty', '--keep-redundant-commits'], values: { '-m': 'num', '--mainline': 'num' } },
+  revert: { flags: 'ns', long: ['--abort', '--continue', '--skip', '--quit', '--no-commit', '--no-edit', '--signoff'], values: { '-m': 'num', '--mainline': 'num' } },
   restore: { flags: 'SWq', long: ['--staged', '--worktree', '--quiet', '--ours', '--theirs'], values: { '-s': 'text', '--source': 'text' } },
   rm: { flags: 'rqn', long: ['--cached', '--quiet', '--dry-run', '--ignore-unmatch'] },
   mv: { flags: 'knv', long: ['--dry-run', '--verbose'] },
@@ -1035,7 +1044,7 @@ export function withoutGitGlobals(argv: readonly string[]): string[] | null {
  * review B1); each subcommand is allowed only in its known shape (GIT_SPECS), with no option that writes a file or
  * runs a program on any subcommand (B3). The runner's git guard pins the repository and hardens git's config as well.
  */
-function judgeGit(args: string[], worktree: string, roots: string[], linksOut = false): Verdict {
+function judgeGit(args: string[], worktree: string, roots: string[], linksOut = false, broker?: SupervisorScope['gitBroker']): Verdict {
   if (args.length === 1 && (args[0] === '--version' || args[0] === 'version')) return allowed('git --version prints its version')
   let i = 0
   while (i < args.length && args[i]!.startsWith('-')) {
@@ -1059,6 +1068,11 @@ function judgeGit(args: string[], worktree: string, roots: string[], linksOut = 
     if (!GIT_PATHSPEC_READ.has(sub)) return asked(`git ${sub} with a path the runner's policy cannot know (only reading git commands take one after \`--\`)`)
     rest = rest.map((a, n) => (n > dash && isDynamic(a) ? '.' : a))
   }
+  // 1.82.0: the network through the runner's broker, only for the task branch (the git guard takes it apart again).
+  if (sub === 'fetch' || sub === 'pull' || sub === 'push') {
+    if (!broker) return sub === 'push' ? refused('git push is not for the agent on this runner: the runner pushes the branch itself') : asked(`git ${sub} reaches the network`)
+    return judgeBrokered(sub, rest, broker, linksOut)
+  }
   if (GIT_NEVER.has(sub)) return refused(`git ${sub} is not for the agent: the runner pushes the branch itself, and the remote and git's settings stay as they are`)
   for (const a of rest) {
     if (a === '--') break
@@ -1072,7 +1086,8 @@ function judgeGit(args: string[], worktree: string, roots: string[], linksOut = 
   // and with such links already in the worktree, nothing that moves or restores files runs without one.
   if (sub === 'restore' && rest.some((a) => /^(-s|--source(=|$)|-[A-Za-z]*s)/.test(a))) return asked('git restore --source can bring back a link that points out of the worktree')
   if (linksOut && ['mv', 'restore', 'checkout', 'switch', 'reset', 'stash', 'apply', 'am', 'cherry-pick', 'revert', 'merge', 'rebase', 'pull'].includes(sub)) return refused(`git ${sub} is not for the agent in this worktree: it holds links that point out of it, which a moved or restored file could become`)
-  if (sub === 'commit' && rest.some((a) => a === '--amend' || a.startsWith('--fixup') || a.startsWith('--squash'))) return asked('git commit --amend rewrites a commit')
+  // 1.82.0: the agent edits its own branch's history (amend, rebase, reset, cherry-pick, revert): it is pushed only to
+  // that branch, with a lease. An interactive rebase or one that runs commands (-i, -x/--exec) is not among them.
   if (sub === 'branch') {
     if (rest.some((a) => BRANCH_DESTROY.test(a))) return refused('deleting, moving or forcing a branch is not for the agent: it works on the run\'s branch')
     if (rest.every((a) => BRANCH_LIST.test(a) || (!a.startsWith('-') && rest.some((o) => /^--(no-)?(contains|merged|points-at)$/.test(o))))) return allowed('lists branches')
@@ -1084,6 +1099,51 @@ function judgeGit(args: string[], worktree: string, roots: string[], linksOut = 
   const v = judgeSpec(`git ${sub}`, spec, rest, worktree, roots)
   return v.verdict === 'allow' ? allowed(`git ${sub} inside the worktree`) : v
 }
+/**
+ * 1.82.0: `git fetch`, `git pull` and `git push` as the git guard takes them to the runner's broker (git-guard.ts):
+ * origin only; fetch and pull of the task branch or the default branch; push of HEAD to the task branch, a
+ * fast-forward or `--force-with-lease` (no --force, + refspec, --delete, --tags, --all, --mirror, other branch).
+ */
+function judgeBrokered(sub: 'fetch' | 'pull' | 'push', rest: string[], b: { branch: string; defaultBranch: string }, linksOut: boolean): Verdict {
+  const isBranch = (r: string, name: string) => r === name || r === `refs/heads/${name}`
+  const pos: string[] = []
+  if (sub === 'fetch' || sub === 'pull') {
+    const flags = sub === 'fetch' ? ['-q', '--quiet', '-v', '--verbose', '-p', '--prune', '--no-tags', '--all', '--no-recurse-submodules'] : ['--rebase', '-r', '--rebase=true', '--no-rebase', '--rebase=false', '--ff-only', '--no-ff', '--ff', '--no-edit', '-q', '--quiet', '-v', '--verbose', '--no-tags', '--stat', '--no-stat', '-n']
+    for (const a of rest) {
+      if (flags.includes(a)) continue
+      if (a.startsWith('-')) return refused(`git ${sub} ${a}: the runner ${sub === 'fetch' ? 'fetches' : 'pulls'} only with plain options`)
+      pos.push(a)
+    }
+    if (pos.length && pos[0] !== 'origin') return refused(`git ${sub} ${pos[0]}: only origin, through the runner`)
+    if (pos.length > (sub === 'pull' ? 2 : 3)) return refused(`git ${sub}: one branch at most`)
+    const other = pos.slice(1).find((r) => !isBranch(r, b.branch) && !isBranch(r, b.defaultBranch))
+    if (other) return refused(`git ${sub} origin ${other}: only ${b.branch} or ${b.defaultBranch}`)
+    if (sub === 'pull' && linksOut) return refused('git pull is not for the agent in this worktree: it holds links that point out of it, which a merged file could become')
+    return allowed(sub === 'fetch' ? 'git fetch through the runner' : `git pull of ${pos[1] ?? b.branch} into ${b.branch}, through the runner`)
+  }
+  for (const a of rest) {
+    if (['-q', '--quiet', '-v', '--verbose', '-u', '--set-upstream', '--no-verify', '--force-if-includes', '--progress', '--no-progress', '--force-with-lease'].includes(a)) continue
+    if (a.startsWith('--force-with-lease=')) {
+      const v = a.slice('--force-with-lease='.length)
+      const c = v.indexOf(':')
+      if (!isBranch(c < 0 ? v : v.slice(0, c), b.branch)) return refused(`git push ${a}: a lease only on ${b.branch}`)
+      if (c >= 0 && v.slice(c + 1) !== '' && !/^[0-9a-f]{40,64}$/.test(v.slice(c + 1))) return refused(`git push ${a}: give the lease as the full commit id`)
+      continue
+    }
+    if (a.startsWith('-')) return refused(`git push ${a}: the agent pushes only its own branch, a fast-forward or --force-with-lease (no --force, --delete, --tags, --all or --mirror)`)
+    pos.push(a)
+  }
+  if (pos.length && pos[0] !== 'origin') return refused(`git push ${pos[0]}: only origin, through the runner`)
+  if (pos.length > 2) return refused('git push: one refspec, HEAD or the task branch')
+  const spec = pos[1] ?? 'HEAD'
+  if (spec.startsWith('+')) return refused(`git push ${spec}: a + refspec is a plain force push (use --force-with-lease)`)
+  const c = spec.indexOf(':')
+  const src = c < 0 ? spec : spec.slice(0, c)
+  const dst = c < 0 ? spec : spec.slice(c + 1)
+  if (!(src === 'HEAD' || isBranch(src, b.branch)) || !((c < 0 && dst === 'HEAD') || isBranch(dst, b.branch))) return refused(`git push ${spec}: only HEAD to ${b.branch}, never ${b.defaultBranch} or another branch`)
+  return allowed(`git push of ${b.branch} through the runner`)
+}
+
 /** Git commands that only read, where a pathspec after `--` may be a value the script computes (git keeps it inside the repository). */
 const GIT_PATHSPEC_READ = new Set(['diff', 'log', 'show', 'ls-files', 'ls-tree', 'grep', 'status', 'blame'])
 /** `git branch` options that only list (anything else creates, moves or deletes a branch). */
@@ -1192,6 +1252,54 @@ process.stdin.on('end', () => {
 })
 `
 
+/**
+ * 1.82.0: the PreToolUse hook of a run in Claude Code auto mode (agent-settings.ts). It runs before Claude Code's own
+ * permission check and its auto-mode classifier (checked with Claude Code 2.1.337: a hook's "ask" goes to the
+ * permission prompt tool, the supervisor; with no decision, the classifier decides and allowed even `git push --force`
+ * and `curl | bash` in a test). So Yoda's rules come first, here: the runner's policy allows (with its rewrite) or
+ * refuses, a call with a hard risk goes to the supervisor ("ask": core, a person), and only the rest is left to auto
+ * mode. No answer from the runner: "ask".
+ */
+export const AUTO_GATE_HOOK_SOURCE = String.raw`
+import { createConnection } from 'node:net'
+
+const SOCKET = process.argv[2]
+const out = (decision, reason, updatedInput) =>
+  process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: decision, permissionDecisionReason: reason, ...(updatedInput ? { updatedInput } : {}) } }), () => process.exit(0))
+const ask = () => out('ask', 'The runner supervises this call.')
+let raw = ''
+process.stdin.setEncoding('utf8')
+process.stdin.on('data', (d) => { raw += d; if (raw.length > 1_000_000) ask() })
+process.stdin.on('end', () => {
+  let ev
+  try { ev = JSON.parse(raw) } catch { return ask() }
+  if (!ev || typeof ev.tool_name !== 'string' || !ev.tool_input || typeof ev.tool_input !== 'object') return ask()
+  const timer = setTimeout(ask, 8000)
+  let buf = ''
+  const sock = createConnection(SOCKET)
+  sock.setEncoding('utf8')
+  sock.on('connect', () => sock.write(JSON.stringify({ kind: 'gate', tool_name: ev.tool_name, input: ev.tool_input }) + '\n'))
+  sock.on('data', (d) => {
+    buf += d
+    const nl = buf.indexOf('\n')
+    if (nl < 0) return
+    clearTimeout(timer)
+    let a
+    try { a = JSON.parse(buf.slice(0, nl)) } catch { return ask() }
+    if (!a || a.decision === null) process.exit(0)
+    if (a.decision === 'allow' || a.decision === 'deny' || a.decision === 'ask') return out(a.decision, String(a.reason ?? ''), a.decision === 'allow' && a.updatedInput && typeof a.updatedInput === 'object' ? a.updatedInput : undefined)
+    ask()
+  })
+  sock.on('error', () => { clearTimeout(timer); ask() })
+})
+`
+
+/** The tools the auto-mode gate sees: the shell and the file tools (the runner's policy judges both). */
+export const AUTO_GATE_MATCHER = 'Bash|Read|Write|Edit|MultiEdit|NotebookEdit|Glob|Grep|LS'
+
+/** What the auto-mode gate answers the hook: a decision, or null (Claude Code's auto mode decides). */
+export type GateAnswer = { decision: 'allow' | 'deny' | 'ask' | null; reason?: string; updatedInput?: Record<string, unknown> }
+
 /** A single-quoted shell word. */
 const shWord = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`
 
@@ -1200,7 +1308,7 @@ export const SUPERVISOR_SERVER = 'yoda_supervisor'
 export const SUPERVISOR_TOOL = `mcp__${SUPERVISOR_SERVER}__approve`
 
 /** What the supervisor decided in a run, per distinct call (reported to core at the end: `report_tool_decisions`). */
-export type DecisionTally = Map<string, { tool: string; command: string; decision: 'allow' | 'deny'; why: string; count: number }>
+export type DecisionTally = Map<string, { tool: string; command: string; decision: 'allow' | 'deny' | 'auto'; why: string; count: number }>
 
 export type Escalate = (req: PromptRequest, local: LocalVerdict) => Promise<PromptAnswer>
 
@@ -1219,6 +1327,9 @@ export type Supervisor = {
   hook: string | null
   /** The answer to one prompt request, as over the socket (the tests ask it directly). */
   answer: (req: PromptRequest) => Promise<PromptAnswer>
+  /** 1.82.0: in auto mode, the PreToolUse gate hook's command (replaces `hook`), and its answer (the tests ask it). */
+  autoHook: string | null
+  gate: (req: PromptRequest) => GateAnswer
   close: () => Promise<void>
 }
 
@@ -1232,6 +1343,8 @@ export async function startSupervisor(
   log: (line: string) => void = () => {},
   /** 1.81.0: put the Bash calls its policy allows through this pinned token saver (its PreToolUse hook, `hook`). */
   rewrite: PinnedTokenSaver | null = null,
+  /** 1.82.0: the agent runs in Claude Code auto mode: write the gate hook (`autoHook`). */
+  opts: { auto?: boolean } = {},
 ): Promise<Supervisor> {
   const dir = await mkdtemp(join(tmpdir(), 'yoda-runner-sup-'))
   await chmod(dir, 0o700)
@@ -1239,10 +1352,12 @@ export async function startSupervisor(
   await writeFile(program, SUPERVISOR_MCP_SOURCE, { mode: 0o400 })
   const hookProgram = rewrite ? join(dir, 'token-saver-hook.mjs') : null
   if (hookProgram) await writeFile(hookProgram, TOKEN_SAVER_HOOK_SOURCE, { mode: 0o400 })
+  const gateProgram = opts.auto ? join(dir, 'auto-gate-hook.mjs') : null
+  if (gateProgram) await writeFile(gateProgram, AUTO_GATE_HOOK_SOURCE, { mode: 0o400 })
   const socket = join(dir, 's.sock')
   const local: DecisionTally = new Map()
   let rewritten = 0
-  const tally = (tool: string, command: string, decision: 'allow' | 'deny', why: string) => {
+  const tally = (tool: string, command: string, decision: 'allow' | 'deny' | 'auto', why: string) => {
     const shown = redactCommand(command.replace(/\s+/g, ' ').trim()).slice(0, 300) || tool
     const key = `${tool}\0${shown}\0${decision}`
     const t = local.get(key)
@@ -1256,12 +1371,50 @@ export async function startSupervisor(
   // Security review of PR #163, M2: a command in the sandbox (`yoda-check …`) can make links out of the worktree (the
   // worktree is mounted there): from the first one on, the worktree is looked at again before each call.
   let sandboxUsed = false
-  const answer = async (req: PromptRequest): Promise<PromptAnswer> => {
-    if (sandboxUsed) {
-      const before = scope.linksOut?.length ?? 0
-      scope = withLinksOut({ ...scope, linksOut: undefined })
-      if (scope.linksOut!.length && !before) log(`supervisor: the worktree now has, or may have, links out of the run's folders (${scope.linksOut!.slice(0, 5).join(', ')}): moving or restoring files with git is refused`)
+  const relook = () => {
+    if (!sandboxUsed) return
+    const before = scope.linksOut?.length ?? 0
+    scope = withLinksOut({ ...scope, linksOut: undefined })
+    if (scope.linksOut!.length && !before) log(`supervisor: the worktree now has, or may have, links out of the run's folders (${scope.linksOut!.slice(0, 5).join(', ')}): moving or restoring files with git is refused`)
+  }
+  /**
+   * 1.82.0: auto mode's gate (AUTO_GATE_HOOK_SOURCE). Yoda's rules first: the policy's allow (with the sandbox's or the
+   * token saver's rewrite) and refusal stand; what it would escalate goes to the supervisor ("ask") when it has a hard
+   * risk (core's `hardRisk`: network, secrets, pushing, installs, the worktree's code on this machine, …), names a place
+   * outside the run's folders, or the worktree has links out. Only the rest, what Yoda's AI would decide, is left to
+   * Claude Code's auto mode (tallied as `auto`).
+   */
+  const gate = (req: PromptRequest): GateAnswer => {
+    relook()
+    const v = judgeLocally(req, scope)
+    if (v.verdict === 'allow') {
+      tally(req.tool_name, v.normalized, 'allow', v.why)
+      const boxed = req.tool_name === 'Bash' && (!!v.updated || /(^|[\s;&|(])yoda-check(\s|$)/.test(v.normalized))
+      if (boxed) sandboxUsed = true
+      if (v.updated) {
+        log(`supervisor: runs ${redactCommand(v.normalized).slice(0, 160)} in the runner's sandbox`)
+        return { decision: 'allow', reason: v.why, updatedInput: { ...req.input, command: v.updated } }
+      }
+      if (boxed) log(`supervisor: runs ${redactCommand(v.normalized).slice(0, 160)} (yoda-check)`)
+      const through = req.tool_name === 'Bash' && rewrite && typeof req.input.command === 'string' ? rewriteForTokenSaver(req.input.command, rewrite, scope.bashDenials ?? []) : null
+      if (through) rewritten++
+      return { decision: 'allow', reason: v.why, ...(through ? { updatedInput: { ...req.input, command: through } } : {}) }
     }
+    if (v.verdict === 'deny') {
+      tally(req.tool_name, v.normalized, 'deny', v.why)
+      log(`supervisor: refused ${req.tool_name} ${redactCommand(v.normalized).slice(0, 160)}: ${v.why}`)
+      return { decision: 'deny', reason: `Refused by the runner's policy: ${v.why}.` }
+    }
+    const command = typeof req.input.command === 'string' ? req.input.command : ''
+    const hard =
+      req.tool_name !== 'Bash' ? `${req.tool_name} outside the runner's policy` : (hardRisk('Bash', command, scope.tokenSavers ?? [], !!scope.linksOut?.length) ?? (v.outside?.length ? 'outside the run\'s folders' : scope.linksOut?.length ? 'links out of the worktree' : null))
+    if (hard) return { decision: 'ask', reason: `The runner supervises it (${hard}).` }
+    tally(req.tool_name, v.normalized, 'auto', v.why)
+    log(`supervisor: left ${redactCommand(v.normalized).slice(0, 160)} to Claude Code's auto mode (${v.why})`)
+    return { decision: null }
+  }
+  const answer = async (req: PromptRequest): Promise<PromptAnswer> => {
+    relook()
     const v = judgeLocally(req, scope)
     if (v.verdict === 'allow') {
       tally(req.tool_name, v.normalized, 'allow', v.why)
@@ -1313,6 +1466,11 @@ export async function startSupervisor(
       let req: PromptRequest
       try {
         const raw = JSON.parse(line) as Partial<PromptRequest> & { kind?: unknown; command?: unknown }
+        // 1.82.0: auto mode's gate hook.
+        if (raw.kind === 'gate') {
+          sock.end(`${JSON.stringify(gate({ tool_name: String(raw.tool_name ?? ''), input: raw.input && typeof raw.input === 'object' ? (raw.input as Record<string, unknown>) : {} }))}\n`)
+          return
+        }
         // 1.81.0: the token saver's hook: put this call through the saver? Only what the policy allows by itself.
         if (raw.kind === 'rewrite') {
           sock.end(`${JSON.stringify({ command: typeof raw.command === 'string' ? rewriteAllowed(raw.command) : null })}\n`)
@@ -1342,6 +1500,8 @@ export async function startSupervisor(
     rewritten: () => rewritten,
     answer,
     hook: hookProgram ? `${shWord(process.execPath)} ${shWord(hookProgram)} ${shWord(socket)}` : null,
+    autoHook: gateProgram ? `${shWord(process.execPath)} ${shWord(gateProgram)} ${shWord(socket)}` : null,
+    gate,
     close: async () => {
       for (const s of sockets) s.destroy()
       await new Promise<void>((res) => server.close(() => res()))

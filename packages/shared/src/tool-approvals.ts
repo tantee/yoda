@@ -410,7 +410,7 @@ export const ReportToolDecisionsInput = z.object({
       z.object({
         tool: z.string().min(1).max(80),
         command: z.string().min(1).max(300),
-        decision: z.enum(['allow', 'deny']),
+        decision: z.enum(['allow', 'deny', 'auto']),
         why: z.string().max(300),
         count: z.number().int().min(1).max(100000),
       }),
@@ -426,6 +426,12 @@ export const ReportToolDecisionsInput = z.object({
       savedTokens: z.number().int().min(0).max(1e12),
     })
     .optional(),
+  /**
+   * 1.82.0: Claude Code auto mode for this run: asked for (the runner's and the project's setting), whether the
+   * session ran in it, and why not (the CLI, the model or an admin's setting turned it off; Yoda's AI and people
+   * decided then). Decisions with `decision: 'auto'` are the calls the runner left to it.
+   */
+  autoMode: z.object({ active: z.boolean(), why: z.string().max(300).optional() }).optional(),
 })
 export type ReportToolDecisionsInput = z.infer<typeof ReportToolDecisionsInput>
 
