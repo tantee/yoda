@@ -10,6 +10,9 @@ import {
   DYN_QUOTED,
   DYN_UNQUOTED,
   isDynamic,
+  newSpecialToken,
+  specialWord,
+  specialWordAt,
   isTokenSaverName,
   normalizedCommand,
   readCommand,
@@ -961,7 +964,19 @@ const FILE_WRITE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit'])
  * every path resolved, links included, inside the run's folders whether or not it exists. Anything else, `cd`, a
  * redirect to a file, an option it does not know, a shell expansion the reader refuses, goes to supervision.
  */
+/** Re-review 3 of PR #169, L1: how deep the judgment is (a line judged again after a rewrite keeps the markers). */
+let judging = 0
 export function judgeLocally(req: PromptRequest, scope: SupervisorScope): LocalVerdict {
+  if (judging === 0) newSpecialToken()
+  judging++
+  try {
+    return judgeLocallyOnce(req, scope)
+  } finally {
+    judging--
+  }
+}
+
+function judgeLocallyOnce(req: PromptRequest, scope: SupervisorScope): LocalVerdict {
   // 1.84.1: and Claude Code's folder of the run's background tasks, found by the run's id once it is there.
   const roots = [...new Set([...scope.roots, ...(scope.runId ? agentTaskDirs(scope.runId) : [])].map((r) => canon(r)))]
   const writable = [...new Set(scope.writable.map((r) => canon(r)))]
@@ -1095,6 +1110,10 @@ export function sandboxed(segments: ShellSegment[], operators: string[], which: 
  * line that already has a marker's text is not masked (it is then refused like any other $).
  */
 const SPECIAL_MARK: Record<string, string> = { '?': 'q', '#': 'n', $: 'p' }
+const isSpecialWord = (x: string) => {
+  const m = specialWordAt().exec(x)
+  return !!m && m[0] === x
+}
 /** The marker words, written by the agent itself: not a number (re-review 2, R3). */
 const MARKER_TEXT = /0yodaspecial/
 export function maskSpecials(line: string): string {
@@ -1115,7 +1134,7 @@ export function maskSpecials(line: string): string {
       dq = !dq
       out += c
     } else if (c === '$' && line[i + 1] !== undefined && SPECIAL_MARK[line[i + 1]!]) {
-      out += `0yodaspecial${SPECIAL_MARK[line[i + 1]!]}0`
+      out += specialWord(SPECIAL_MARK[line[i + 1]!]!)
       i++
     } else out += c
   }
@@ -1124,12 +1143,13 @@ export function maskSpecials(line: string): string {
 
 /** The markers written back as the parameters: `"$?"` outside single quotes, `'"$?"'` inside them. */
 export function unmaskSpecials(line: string): string {
-  const back: Record<string, string> = { q: '?', n: '#', p: '$', b: '!' }
+  const back: Record<string, string> = { q: '?', n: '#', p: '$' }
   let out = ''
   let sq = false
   let dq = false
+  const marker = specialWordAt()
   for (let i = 0; i < line.length; i++) {
-    const m = /^0yodaspecial([qnpb])0/.exec(line.slice(i))
+    const m = marker.exec(line.slice(i))
     if (m) {
       const p = `$${back[m[1]!]}`
       out += sq ? `'"${p}"'` : dq ? p : `"${p}"`
@@ -1337,7 +1357,7 @@ function judgeTest(name: string, args: string[], worktree: string, roots: string
     // `=~` are a person's call (and `-t`, `-R`, `<`, `>`).
     if (TEST_ARITH.has(w)) {
       // R3: `$?`, `$#`, `$$` and `$!` (their marker words) are numbers too.
-      const ok = (x: string | undefined) => x !== undefined && (/^-?\d{1,18}$/.test(x) || /^0yodaspecial[qnpb]0$/.test(x))
+      const ok = (x: string | undefined) => x !== undefined && (/^-?\d{1,18}$/.test(x) || isSpecialWord(x))
       if (!ok(words[i - 1]) || !ok(words[i + 1])) return asked(`${name} ${w} compares numbers: only plain integers run without a person (bash evaluates its operands as arithmetic)`)
       continue
     }

@@ -1450,11 +1450,20 @@ describe('1.84.1: live T-HIS round: reads with globs, and the agent polling its 
     }
     for (const cmd of ['[ -n "$(cat a.txt)" ]', 'test -z "$1"', '[[ -n "$x" ]]', 'x=$(cat a.txt); [ -n "$x" ]']) expect(judge(cmd).verdict, cmd).toBe('allow')
     // R3: $?, $#, $$ and $! are numbers.
-    for (const cmd of ['[ $? -eq 0 ]', '[ "$?" -eq 0 ]', '[ $# -eq 0 ]', '[[ $$ -gt 1 ]]', '[ $! -gt 0 ]', 'grep -q x a.txt; if [ $? -ne 0 ]; then echo no; fi']) {
+    for (const cmd of ['[ $? -eq 0 ]', '[ "$?" -eq 0 ]', '[ $# -eq 0 ]', '[[ $$ -gt 1 ]]', 'grep -q x a.txt; if [ $? -ne 0 ]; then echo no; fi']) {
       expect(judge(cmd).verdict, cmd).toBe('allow')
     }
     // The marker text, written by the agent, is not a number.
     for (const cmd of ['[ 0yodaspecialq0 -eq 0 ]', "[ 0yodaspecialq0 -eq 'a[$(id)]' ]", 'echo 0yodaspecialq0']) expect(judge(cmd).verdict, cmd).not.toBe('allow')
+    // Re-review 3, L1: marker text joined from known values is not a marker (each judgment has its own random part),
+    // and `$!` is not a number (empty with no background job, it shifts the test's words).
+    for (const cmd of ['a=0yoda; b=specialq0; [ 1 -eq "$a$b" ]', 'a=0yodaspec; b=ialq0; [[ 1 -eq $a$b ]]', "[ 'a[$(id)]' $! -eq 1 ]", "test 'a[$(id)]' $! -eq 1", "[ $! -n 'a[$(id)]' ]", '[ $! -gt 0 ]', '[ "$!" -gt 0 ]']) {
+      expect(judge(cmd).verdict, cmd).not.toBe('allow')
+    }
+    // A marker word of one judgment is nothing in the next.
+    const first = judge('[ $? -eq 0 ] && cat a.txt')
+    expect(first.verdict).toBe('allow')
+    expect(judge('[ $? -eq 0 ] && cat a.txt').verdict).toBe('allow')
     // R2: a PATH whose sed is not the probed one makes -i a person's call.
     const bin = join(tmp.dir, 'r2bin')
     mkdirSync(bin, { recursive: true })

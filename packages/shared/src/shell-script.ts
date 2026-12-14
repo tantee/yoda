@@ -509,8 +509,26 @@ class Parser {
   }
 }
 
-/** R3: the marker words of the special parameters that are always a number (as the runner's `maskSpecials`). */
-const SPECIAL_WORD: Record<string, string> = { '?': '0yodaspecialq0', '#': '0yodaspecialn0', $: '0yodaspecialp0', '!': '0yodaspecialb0' }
+/**
+ * R3: the marker words of the special parameters that are always a number (`$?`, `$#`, `$$`; as the runner's
+ * `maskSpecials`). Re-review 3 of PR #169, L1: with a random part, new for each judgment (`newSpecialToken`), so no
+ * text in a command, nor known values joined, can be one. `$!` is not one: with no background job it is empty.
+ */
+const SPECIAL_LETTER: Record<string, string> = { '?': 'q', '#': 'n', $: 'p' }
+const freshToken = () => {
+  const a = new Uint8Array(8)
+  globalThis.crypto.getRandomValues(a)
+  return `yodaspecial${[...a].map((b) => b.toString(16).padStart(2, '0')).join('')}`
+}
+let specialToken = freshToken()
+/** A new random part for the marker words (the runner's supervisor, at each judgment). */
+export function newSpecialToken(): void {
+  specialToken = freshToken()
+}
+/** The marker word of `$?` (`q`), `$#` (`n`) or `$$` (`p`) for this judgment. */
+export const specialWord = (letter: string): string => `0${specialToken}${letter}0`
+/** Matches a marker word of this judgment at the start of a text; group 1 is its letter. */
+export const specialWordAt = (): RegExp => new RegExp(`^0${specialToken}([qnp])0`)
 
 /** A variable's value: its text, or null when the reader cannot know it. */
 type Env = Map<string, string | null>
@@ -557,10 +575,10 @@ class Flattener {
       if (p.k === 'lit' || p.k === 'glob') text += p.text
       else if (p.k === 'var') {
         // Security re-review 2 of PR #169, R3: `$?`, `$#`, `$$` and `$!` are always a plain number: the same marker word
-        // the one-line reader uses (`0yodaspecialq0`), which the policy reads as a number in a test.
-        const special = SPECIAL_WORD[p.name]
+        // the one-line reader uses (`specialWord`), which the policy reads as a number in a test.
+        const special = SPECIAL_LETTER[p.name]
         if (special && !env.has(p.name)) {
-          text += special
+          text += specialWord(special)
           continue
         }
         const v = env.has(p.name) ? env.get(p.name)! : null

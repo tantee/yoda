@@ -57,6 +57,8 @@ Upgrade runners and core (the portal is unchanged apart from the version).
   and each `LC_*`); only `LC_COLLATE` is `C`. Re-review 2: the word after `-n`/`-z` is taken only quoted (`"$x"`,
   `"$(…)"`) or literal (`[ -n $(cat f) ]` split into `-a -v a[$(…)]`); `$?`, `$#`, `$$` and `$!` are numbers again
   (`[ $? -eq 0 ]`); the sed on the executor's own PATH for the agent must be the one probed, or `-i` goes to a person.
+  Re-review 3: the words standing for `$?`, `$#` and `$$` carry a random part new at each judgment, so no command
+  text or known values joined can pass for one; `$!` is not read as a number (empty with no background job).
 - **"could not report the supervisor's decisions: bad_response".** Every supervised run ended with this line in the
   runner's log: core (1.80.0 to 1.84.0) answered `report_tool_decisions` with `{ ok: true }`, the runner expected
   `{ recorded }`. The timeline entry was recorded all the same. Both sides now use one schema
