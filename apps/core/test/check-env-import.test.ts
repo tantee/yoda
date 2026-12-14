@@ -52,7 +52,7 @@ describe('checkEnvImport', () => {
     expect(by.JWT_SECRET).toMatchObject({ value: '', secret: true, checked: false })
     expect(by.LOG_LEVEL).toMatchObject({ status: 'changed', current: 'warn', checked: false })
     expect(by.API_KEY).toMatchObject({ value: '', secret: true, fromReal: true, checked: false })
-    expect(by.FEATURE_X).toMatchObject({ fromReal: true, checked: false })
+    expect(by.FEATURE_X).toMatchObject({ value: '', fromReal: true, checked: false })
     expect(JSON.stringify(out)).not.toContain(SECRET)
   })
 

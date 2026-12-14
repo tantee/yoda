@@ -422,6 +422,21 @@ function envInHistory(worktree: string): string[] | null {
 const envPaths = (out: string | null): string[] | null =>
   out === null ? null : out.split('\0').filter((p) => p && isEnvFileName(p.slice(p.lastIndexOf('/') + 1)) && !isEnvTemplateName(p.slice(p.lastIndexOf('/') + 1)))
 
+/** V2: a .env file the repository tracks or once tracked (any git could print it), or null. */
+export function gitEnvAnywhere(worktree: string): string | null {
+  try {
+    lstatSync(join(worktree, '.git'))
+  } catch {
+    return null
+  }
+  const tracked = envPaths(readGit(worktree, ['ls-files', '-z', '--cached']))
+  if (tracked === null) return 'the runner could not read which files git tracks'
+  const history = envInHistory(worktree)
+  if (history === null) return "the runner could not read the repository's history"
+  const found = [...tracked, ...history]
+  return found.length ? `the repository holds ${found[0]}, a .env file whose values are never shown` : null
+}
+
 /**
  * Security review of PR #170, M1: why a git command could print a .env file's contents (from the index, a commit or
  * history) or stage one, or null. `git show :.env`, `HEAD:.env`, a pathspec naming one; with a .env file tracked or
@@ -1157,6 +1172,9 @@ export function judgeLocally(req: PromptRequest, scope: SupervisorScope): LocalV
 }
 
 function judgeLocallyOnce(req: PromptRequest, scope: SupervisorScope): LocalVerdict {
+  // Security re-review 2 of PR #170: the runner's vault of real .env files (`<workRoot>.env-vault`) is never the
+  // agent's, whatever the tool or the way it is named.
+  if (/\.env-vault\b/i.test(JSON.stringify(req.input))) return { verdict: 'deny', why: "the runner's vault of real .env files is never read or written by the agent", normalized: req.tool_name }
   // 1.87.0: Claude Code's Monitor runs a shell command in the background and streams its output: judged as that
   // command run in the background (Bash with run_in_background). Its WebSocket source reaches the network: refused.
   if (req.tool_name === 'Monitor') {
@@ -1698,6 +1716,12 @@ function judgeSegment(seg: ShellSegment & { globbed?: number[] }, worktree: stri
   if (name === 'yoda-check') {
     if (args.length <= 1 && args.every((a) => /^[a-z][a-z0-9-]*$/.test(a))) return allowed('the runner\'s sandboxed checks')
     // 1.82.0: any command in the sandbox (no network, only the worktree mounted): what `yoda-check test` runs already.
+    // Security re-review 2 of PR #170, V2: the sandbox mounts git's own folders; with a .env file git tracks or once
+    // tracked, git there could print it from the history (`git show HEAD:.env`), as on this machine: a person.
+    if (args[0] === 'run' && args.slice(1).some((a) => /(^|[\s/;&|(`'"])git($|[\s;&|)`'"])/.test(a))) {
+      const why = gitEnvAnywhere(worktree)
+      if (why) return asked(`yoda-check run with git: ${why}`)
+    }
     if (args[0] === 'run' && args.length > 1 && sandbox && !args.some(isDynamic)) return allowed('yoda-check run runs it in the runner\'s sandbox')
     return asked(sandbox ? 'yoda-check takes one check name, or run and a command' : 'yoda-check takes one check name')
   }

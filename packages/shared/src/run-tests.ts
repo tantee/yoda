@@ -120,7 +120,13 @@ function devProfileWith<C extends z.ZodTypeAny>(cmd: C) {
           z
             .object({
               name: z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/, 'a variable name').max(100),
-              value: z.string().max(2000).refine((v) => !/[\r\n\0]/.test(v), 'one line'),
+              value: z
+                .string()
+                .max(2000)
+                .refine((v) => !/[\r\n\0]/.test(v), 'one line')
+                // Security re-review 2 of PR #170, V6: written in single quotes; a value with one and `$`, a backquote, a
+                // backslash or a double quote cannot be written so that a shell sourcing the file runs nothing.
+                .refine((v) => !(v.includes("'") && /[$`\\"]/.test(v)), 'no single quote together with $, ` , \\ or "'),
             })
             .strict(),
         )

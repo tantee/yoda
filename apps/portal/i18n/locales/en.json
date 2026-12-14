@@ -6116,7 +6116,7 @@
       "read": "Read",
       "files": "Read from: {files}",
       "none": "No settings found.",
-      "realFiles": "The repository contains a real .env file ({files}). Its values are not taken in unless you tick them; a secret in it should be removed from the repository and changed.",
+      "realFiles": "The repository contains a real .env file ({files}). Only its names are offered, with no values: type the value a check needs. A secret in it should be removed from the repository and changed.",
       "secretPlaceholder": "looks secret: left blank",
       "secretNote": "Looks secret. Whatever you enter here will be visible to the AI agent.",
       "fromReal": "From a real .env file in the repository.",

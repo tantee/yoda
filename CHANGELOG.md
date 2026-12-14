@@ -62,8 +62,17 @@ to a person).
   worktree and the round's other checkouts (subfolders and node_modules included) with its masked copy, keeps the
   real file in its own vault beside the work root (0600), and puts it back when the run ends, when the runner exits,
   or at its next start after a crash. The agent, `yoda-check run` and the repository's checks (install, test, build,
-  codegen) see only masked values; git sees no change; a .env git tracks is left as it is. The runner never commits a
-  .env file with its leftovers.
+  codegen) see only masked values; git sees no change. The runner never commits a .env file with its leftovers.
+- **Security re-review 2.** The runner puts a real .env file back only through the folders it took it from: when a
+  folder on the way became a link, another folder or left the work root, the file stays in the vault and the runner
+  logs where (it is never written through the link). A .env git tracks is masked too and hidden from git until the run
+  ends (`skip-worktree`), and in the sandbox a `yoda-check run` that runs git goes to a person while the repository
+  has a .env in git. A .env whose folder the agent removed keeps its vault copy until the worktree itself is gone. A
+  .env that is a link is never read through the link while swapping. Import blanks short secrets and secret-ish names
+  (`PW`, `PIN`, `OTP`, `SEED`, `SIGN`, `ENCRYPT`, `HMAC`, and any value mixing letters and digits under a name that is
+  not plainly a setting), and sends no value at all from a real .env committed by mistake, only its names. Environment
+  for checks values are written in single quotes (a value with a single quote and `$`, a backquote, a backslash or a
+  double quote is refused), and the runner's temporary files are .env-named and removed at the next start.
 - **Environment for checks.** A repository's dev profile has a new field for values a build needs while .env files
   are masked (name and value; visible to the AI, so never a secret). A PM or admin sets it in the dev profile dialog;
   the runner writes the values over the masked copy. When a check fails and a masked value is a likely cause, the

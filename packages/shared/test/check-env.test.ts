@@ -93,8 +93,25 @@ describe('importRows and mergeCheckEnv', () => {
     // The example's value stays; the real file is named as a source and the row is no longer ticked.
     expect(by.NODE_ENV).toMatchObject({ value: 'development', fromReal: true, checked: false, sources: ['.env.example', 'apps/api/.env'] })
     expect(by.API_KEY).toMatchObject({ value: '', secret: true, fromReal: true, checked: false })
-    expect(by.EXTRA).toMatchObject({ value: '1', fromReal: true, checked: false })
+    // Security re-review 2 of #170, V5: a value only a real file has is never sent, secret-looking or not.
+    expect(by.EXTRA).toMatchObject({ value: '', fromReal: true, checked: false })
     expect(JSON.stringify(rows)).not.toContain('Zq7Xw2Vt9Ks4')
+  })
+
+  it('V5: short secrets and secret-ish names are secret; a real file sends no value at all', () => {
+    for (const [n, v] of [['DB_PW', 'hunter22'], ['ADMIN_PIN', '884213'], ['JWT_SIGNING', 'correct-horse-battery'], ['APP_SEED', 'Hello123World'], ['ENCRYPTION', 'Zq7Xw2Vt9Ks4'], ['HMAC_KEY_ID', 'abc'], ['SMTP_OTP', '123456'], ['BILLING_REF', 'ab12cd34ef']]) expect(secretLooking(n!, v!), n).toBe(true)
+    for (const [n, v] of [['NODE_ENV', 'production'], ['PORT', '3000'], ['PINNED', 'yes']]) expect(secretLooking(n!, v!), n).toBe(false)
+    const real = { source: '.env', real: true, entries: parseEnvText('SERVICE_NAME=billing\nOPAQUE=Zq7Xw2Vt9Ks4\n') }
+    const rows = importRows([real], [])
+    expect(rows.every((r) => r.value === '' && !r.checked)).toBe(true)
+    expect(JSON.stringify(rows)).not.toContain('Zq7Xw2Vt9Ks4')
+  })
+
+  it("V6: merge drops a value that cannot be written in quotes safely", () => {
+    expect(mergeCheckEnv([], [{ name: 'A', value: "'$(id)'" }, { name: 'B', value: '$(id)' }, { name: 'C', value: "it's" }])).toEqual([
+      { name: 'B', value: '$(id)' },
+      { name: 'C', value: "it's" },
+    ])
   })
 
   it('merge keeps what is set, sets ticked names in place and adds new ones', () => {

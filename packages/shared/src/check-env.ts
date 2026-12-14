@@ -73,7 +73,7 @@ function closingQuote(body: string, q: string): number {
 }
 
 /** A name that says it holds a secret. */
-const SECRET_NAME = /(PASSWORD|PASSWD|PWD|PASS\b|PASSPHRASE|SECRET|TOKEN|(^|_)KEY($|_)|KEYS?$|APIKEY|PRIVATE|CREDENTIAL|DSN|AUTH|SIGNATURE|SALT|COOKIE|SESSION|CERT|BEARER|WEBHOOK)/i
+const SECRET_NAME = /(PASSWORD|PASSWD|PWD|PASS\b|PASSPHRASE|SECRET|TOKEN|(^|_)KEY($|_)|KEYS?$|APIKEY|PRIVATE|CREDENTIAL|DSN|AUTH|SIGN|SALT|COOKIE|SESSION|CERT|BEARER|WEBHOOK|SEED|ENCRYPT|CIPHER|HMAC|(^|_)(PW|PIN|OTP|TOTP)($|_))/i
 /** A name of a plainly non-secret setting: a mode, a port, a host, a flag, a level, a time zone. */
 const PLAIN_NAME = /^(NODE_ENV|APP_ENV|RAILS_ENV|RACK_ENV|FLASK_ENV|DJANGO_SETTINGS_MODULE|SPRING_PROFILES_ACTIVE|ENV|ENVIRONMENT|MODE|DEBUG|TZ|LANG|LOCALE|LOG_LEVEL|LOGLEVEL|PORT|HOST|HOSTNAME|[A-Z0-9_]*_(PORT|HOST|HOSTNAME|ENV|MODE|LEVEL|TIMEOUT|LIMIT|COUNT|SIZE|TTL|ENABLED|DISABLED|DEBUG|LOCALE|REGION|ZONE|URL|URI|PATH|DIR|NAME|VERSION)|(ENABLE|DISABLE|FEATURE|FF|USE|ALLOW)_[A-Z0-9_]*)$/i
 
@@ -95,6 +95,9 @@ export function secretValue(value: string): boolean {
 export function secretLooking(name: string, value: string): boolean {
   if (SECRET_NAME.test(name)) return true
   if (secretValue(value)) return true
+  // Security re-review 2 of PR #170, V5: short secrets (`Zq7Xw2Vt9Ks4`, `Hello123World`): 8 or more characters with
+  // letters and digits, under a name that is not plainly a setting.
+  if (!PLAIN_NAME.test(name) && value.trim().length >= 8 && /[A-Za-z]/.test(value) && /\d/.test(value)) return true
   if (/[\r\n]/.test(value)) return true
   return false
 }
@@ -104,7 +107,7 @@ export const plainSetting = (name: string, value: string): boolean => !secretLoo
 
 export const CheckEnvImportRow = z.object({
   name: z.string(),
-  /** Blank when it looks secret (the value never leaves core then), or for a name with no value in the file. */
+  /** Blank when it looks secret or comes from a real .env file (the value never leaves core then), or has none. */
   value: z.string(),
   /** Ticked to start with. */
   checked: z.boolean(),
@@ -152,7 +155,8 @@ export function importRows(found: readonly { source: string; real: boolean; entr
         continue
       }
       const secret = secretLooking(e.name, e.value)
-      const value = secret ? '' : e.value
+      // V5: a real .env file committed by mistake gives names only; no value of it leaves core.
+      const value = secret || f.real ? '' : e.value
       const current = set.has(e.name) ? set.get(e.name)! : null
       // (A secret-looking one is not compared: its value is not shown.)
       const status = current === null ? 'new' : secret || current === value ? 'same' : 'changed'
@@ -175,7 +179,8 @@ export function importRows(found: readonly { source: string; real: boolean; entr
 export function mergeCheckEnv(existing: readonly EnvEntry[], ticked: readonly EnvEntry[]): EnvEntry[] {
   const out = existing.map((e) => ({ ...e }))
   for (const t of ticked) {
-    if (!NAME.test(t.name) || /[\r\n\0]/.test(t.value)) continue
+    // V6: one line, and never a single quote with `$`, a backquote, a backslash or a double quote (the schema's rule).
+    if (!NAME.test(t.name) || /[\r\n\0]/.test(t.value) || (t.value.includes("'") && /[$`\\"]/.test(t.value))) continue
     const at = out.findIndex((e) => e.name === t.name)
     if (at >= 0) out[at] = { name: t.name, value: t.value }
     else out.push({ name: t.name, value: t.value })

@@ -677,12 +677,32 @@ and refuses `ws` (the network). Core reads a Monitor escalation as a shell comma
   removed), by an exit hook when the process exits, and, after a crash or a kill, when the runner starts again
   (`restoreAllVaults`, before it claims anything). A run continued after a crash puts its own files back first and
   masks them again. A link named .env gets a masked file in its place and is a link again after. The masked copy keeps
-  the file's mode, and git does not see the swap: .env files are normally ignored. A .env git tracks is left as it is
-  (masked reads and the git rules hold for it), and so is a template. So the agent's own commands, `yoda-check run`,
+  the file's mode, and git does not see the swap: .env files are normally ignored. A template is left as it is; a .env git
+  tracks is masked too (re-review 2, V2, below). So the agent's own commands, `yoda-check run`,
   and the profile's checks (install, test, build, codegen) read masked values only: an agent-written test that writes
   `.env` into a file (R1) or a .env moved into node_modules (R2) holds `••••`. The runner's own leftover commit never
   takes a .env file (templates do go in). In host mode the vault is the same user's: a check that runs agent code on
   this machine could reach it as it could reach the rest of the user's files; container mode is the sandbox.
+- **Security re-review 2 of PR #170.**
+  - *Restore through links (V1).* Each vault entry records the work root, its parent's real path and the parent's
+    device and inode. Restore lstats every step from the root to the parent: a missing step, a link or a non-folder
+    refuses, and so does a parent whose real path, device or inode changed (a folder replaced by another). A refused
+    entry stays in the vault and is listed (`did not put back … stays in …`); nothing is written through a link, so
+    a real .env never lands in a package cache or another folder the agent linked in.
+  - *Tracked .env files (V2).* A .env git tracks is masked as well, and `git update-index --skip-worktree` (after the
+    manifest is written) hides the mask from `status`, `diff` and `add`; restore writes the real file back and clears
+    the bit. Its contents stay in git objects, so in the sandbox a `yoda-check run` whose command runs git goes to a
+    person while the repository has a .env in the index or history (`gitEnvAnywhere`), and any tool call naming
+    `.env-vault` is refused. Residual: test code a check runs could still read the git objects of such a file; the
+    remedy is to remove it from the repository and change the secret.
+  - *Lows.* A vault copy whose folder was removed is kept until the work root itself is gone (V3). The swap opens a
+    .env with `O_NOFOLLOW`, checks it is a regular file and caps its size; a link is stored as a link and its target
+    never read (V4). Import treats `PW`, `PIN`, `OTP`, `TOTP`, `SEED`, `SIGN`, `ENCRYPT`, `CIPHER` and `HMAC` names as
+    secret, and a value of 8 or more characters mixing letters and digits under a name that is not plainly a setting;
+    rows from a real .env carry no value at all (V5). Values for checks are written in single quotes (in double quotes
+    only when they hold a single quote and nothing a shell expands; otherwise refused by the schema and dropped by the
+    merge), and the swap's temporary file is named `.env.yoda-tmp-…`, so the mask covers it and the next swap or
+    restore removes a stale one (V6).
 - **Environment for checks.** Values a build needs come from the repository's dev profile in Yoda, `checkEnv` (name
   and one-line value, at most 50), which a PM or admin sets on the project's dev profile dialog. The dialog says the
   values are visible to the AI. The runner writes them over the masked copy's lines (a name the file lacks is added

@@ -1,12 +1,13 @@
 import { spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { CHECK_ENV_NOTE, envFilesForSwap, maskedEnvLikelyCause, restoreAllVaults, swapInEnvFiles, vaultRoot, withCheckValues } from '../src/env-vault.js'
+import { CHECK_ENV_NOTE, envFilesForSwap, envValue, maskedEnvLikelyCause, restoreAllVaults, swapInEnvFiles, TEMP_PREFIX, vaultRoot, withCheckValues } from '../src/env-vault.js'
+import { isEnvFileName } from '../src/env-mask.js'
 import { DevProfile } from '@yoda/shared'
 import { loadDevProfile } from '../src/devprofile.js'
 import { commitLeftovers } from '../src/git.js'
-import { envFreeOf } from '../src/supervisor.js'
+import { envFreeOf, gitEnvAnywhere, judgeLocally } from '../src/supervisor.js'
 import { git, isolateGit, tempDir } from './helpers.js'
 
 /** A fake secret (never a real one): what must never reach the agent, its sandbox or the checks. */
@@ -93,19 +94,109 @@ describe("the owner's decision on the re-review of PR #170: every .env file mask
     expect(readFileSync(join(wt, 'apps', 'api', '.env.local'), 'utf8')).toBe(REAL)
   })
 
-  it('a .env git tracks is left as it is', () => {
+  it('V2: a .env git tracks is masked too, hidden from git until it is back; git in the sandbox asks a person', () => {
     const wt = repo()
-    writeFileSync(join(wt, 'tracked'), '')
     mkdirSync(join(wt, 'cfg'))
     writeFileSync(join(wt, 'cfg', '.env'), REAL)
     git(wt, 'add', '-f', 'cfg/.env')
     git(wt, 'commit', '-qm', 'tracked env')
     const swap = swapInEnvFiles({ dirs: [{ dir: wt }], root: root(), runId: 'run-tracked' })
     expect(swap.tracked).toEqual([join(wt, 'cfg', '.env')])
-    expect(swap.masked).not.toContain(join(wt, 'cfg', '.env'))
-    expect(readFileSync(join(wt, 'cfg', '.env'), 'utf8')).toBe(REAL)
+    expect(swap.masked).toContain(join(wt, 'cfg', '.env'))
+    expect(readFileSync(join(wt, 'cfg', '.env'), 'utf8')).not.toContain(SECRET)
+    // git sees no change, so nothing commits the mask.
     expect(git(wt, 'status', '--porcelain', '--untracked-files=no')).toBe('')
+    expect(git(wt, 'diff')).toBe('')
+    // In the sandbox, git could still print it from the history: a person's call.
+    const scope = { worktree: wt, roots: [wt], writable: [wt], linksOut: [], sandboxRun: true }
+    for (const cmd of ['yoda-check run git show HEAD:cfg/.env', 'yoda-check run sh -c "git log -p"']) expect(judgeLocally({ tool_name: 'Bash', input: { command: cmd } }, scope).verdict, cmd).not.toBe('allow')
+    expect(gitEnvAnywhere(wt)).toContain('cfg/.env')
+    expect(swap.restore()).toEqual([])
+    expect(readFileSync(join(wt, 'cfg', '.env'), 'utf8')).toBe(REAL)
+    expect(git(wt, 'ls-files', '-v', 'cfg/.env')).toBe('H cfg/.env')
+  })
+
+  it("V1: a folder the agent replaced by a link gets nothing written through it; the real file stays in the vault", () => {
+    const wt = repo()
+    const vault = root()
+    const cache = join(tmp.dir, `cache${n}`)
+    mkdirSync(cache)
+    const swap = swapInEnvFiles({ dirs: [{ dir: wt }], root: vault, runId: 'run-v1' })
+    // The agent, in the sandbox: mv apps/api apps/a2 && ln -s <cache> apps/api
+    renameSync(join(wt, 'apps', 'api'), join(wt, 'apps', 'a2'))
+    symlinkSync(cache, join(wt, 'apps', 'api'))
+    const left = swap.restore()
+    expect(left.length).toBe(1)
+    expect(left[0]).toContain('is now a link')
+    expect(existsSync(join(cache, '.env.local'))).toBe(false)
+    expect(readdirSync(cache)).toEqual([])
+    // The others went back; the refused one is kept for the next start, which refuses it again.
+    expect(readFileSync(join(wt, '.env'), 'utf8')).toBe(REAL)
+    expect(readdirSync(join(vault, 'run-v1')).length).toBeGreaterThan(1)
+    const lines: string[] = []
+    restoreAllVaults(vault, (l) => lines.push(l))
+    expect(lines.join('\n')).toContain('is now a link')
+    expect(readdirSync(cache)).toEqual([])
+    // A different folder at the same path (same name, not the same folder) is refused too.
+    const wt2 = repo()
+    const swap2 = swapInEnvFiles({ dirs: [{ dir: wt2 }], root: root(), runId: 'run-v1b' })
+    renameSync(join(wt2, 'apps', 'api'), join(wt2, 'apps', 'a2'))
+    mkdirSync(join(wt2, 'apps', 'api'))
+    expect(swap2.restore().join('\n')).toContain('is not the folder it was')
+    expect(existsSync(join(wt2, 'apps', 'api', '.env.local'))).toBe(false)
+  })
+
+  it('V3: a folder the agent removed keeps its real file in the vault; the copy goes only with the whole worktree', () => {
+    const wt = repo()
+    const vault = root()
+    const swap = swapInEnvFiles({ dirs: [{ dir: wt }], root: vault, runId: 'run-v3' })
+    rmSync(join(wt, 'apps', 'api'), { recursive: true, force: true })
+    expect(swap.restore().join('\n')).toContain(join(wt, 'apps', 'api', '.env.local'))
+    const kept = readdirSync(join(vault, 'run-v3')).filter((f) => f !== 'manifest.json')
+    expect(kept.length).toBe(1)
+    expect(readFileSync(join(vault, 'run-v3', kept[0]!), 'utf8')).toBe(REAL)
+    // The runner removes the worktree: the next start drops the copy.
+    rmSync(wt, { recursive: true, force: true })
+    restoreAllVaults(vault)
+    expect(existsSync(join(vault, 'run-v3'))).toBe(false)
+  })
+
+  it('V4: a .env that is a link is never read through it (a device or another file): masked empty, the link back after', () => {
+    const wt = repo()
+    const other = join(tmp.dir, `other${n}.conf`)
+    writeFileSync(other, 'PORT=1\nSERVICE_NAME=billing\n')
+    symlinkSync('/dev/zero', join(wt, 'apps', '.env.zero'))
+    symlinkSync(other, join(wt, 'apps', '.env.other'))
+    const started = Date.now()
+    const swap = swapInEnvFiles({ dirs: [{ dir: wt }], root: root(), runId: 'run-v4' })
+    expect(Date.now() - started).toBeLessThan(10_000)
+    for (const p of [join(wt, 'apps', '.env.zero'), join(wt, 'apps', '.env.other')]) {
+      expect(lstatSync(p).isSymbolicLink(), p).toBe(false)
+      expect(readFileSync(p, 'utf8'), p).toBe('')
+    }
     swap.restore()
+    expect(readlinkSync(join(wt, 'apps', '.env.zero'))).toBe('/dev/zero')
+    expect(readlinkSync(join(wt, 'apps', '.env.other'))).toBe(other)
+  })
+
+  it('V6: values in single quotes; a temporary file is a .env name, removed at the next swap', () => {
+    expect(withCheckValues('A=••••\n', [{ name: 'A', value: '$(id)' }, { name: 'B', value: 'x`id`' }, { name: 'C', value: "it's" }, { name: 'D', value: "'$(id)'" }])).toBe("A='$(id)'\n# Yoda: environment for checks\nB='x`id`'\nC=\"it's\"\n")
+    expect(envValue("a'b$c")).toBeNull()
+    expect(DevProfile.safeParse({ checkEnv: [{ name: 'D', value: "'$(id)'" }] }).success).toBe(false)
+    expect(isEnvFileName(`${TEMP_PREFIX}123-abc`)).toBe(true)
+    const wt = repo()
+    writeFileSync(join(wt, 'apps', `${TEMP_PREFIX}9-x`), REAL)
+    const swap = swapInEnvFiles({ dirs: [{ dir: wt }], root: root(), runId: 'run-v6' })
+    expect(existsSync(join(wt, 'apps', `${TEMP_PREFIX}9-x`))).toBe(false)
+    swap.restore()
+    expect(readdirSync(join(wt, 'apps')).filter((f) => f.startsWith(TEMP_PREFIX))).toEqual([])
+  })
+
+  it("the runner's vault is never named by the agent", () => {
+    const wt = repo()
+    const scope = { worktree: wt, roots: [wt], writable: [wt], linksOut: [] }
+    expect(judgeLocally({ tool_name: 'Read', input: { file_path: `${tmp.dir}/work.env-vault/run-1/0` } }, scope).verdict).toBe('deny')
+    expect(judgeLocally({ tool_name: 'Bash', input: { command: `cat ${tmp.dir}/work.env-vault/run-1/0` } }, scope).verdict).toBe('deny')
   })
 
   it('a .env that is a link: the masked copy in its place, the link back after', () => {
@@ -198,7 +289,7 @@ describe("the owner's decision on the re-review of PR #170: every .env file mask
   })
 
   it('values for checks, the finder, and when a failed check points at the mask', () => {
-    expect(withCheckValues('A=••••\nexport B=••••\n', [{ name: 'B', value: 'x y' }, { name: 'C', value: '1' }])).toBe('A=••••\nexport B="x y"\n# Yoda: environment for checks\nC=1\n')
+    expect(withCheckValues('A=••••\nexport B=••••\n', [{ name: 'B', value: 'x y' }, { name: 'C', value: '1' }])).toBe('A=••••\nexport B=\'x y\'\n# Yoda: environment for checks\nC=1\n')
     expect(withCheckValues('A=••••\n', [{ name: 'BAD NAME', value: '1' }, { name: 'D', value: 'a\nb' }])).toBe('A=••••\n')
     const wt = repo()
     expect(envFilesForSwap(wt).length).toBe(3)

@@ -467,7 +467,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
   const maskEnvFiles = (groups: { dir: string; values?: readonly { name: string; value: string }[] }[]) => {
     const swap = swapInEnvFiles({ dirs: groups, root: vaultRoot(cfg.workRoot), runId })
     if (swap.masked.length) log(`run ${runId}: ${swap.masked.length} .env file(s) masked for the run; the real ones wait in the runner's vault until it ends`)
-    if (swap.tracked.length) log(`run ${runId}: .env file(s) git tracks are left as they are (reads masked, git that prints them asks a person): ${swap.tracked.map((p) => relative(cfg.workRoot, p)).join(', ')}`)
+    if (swap.tracked.length) log(`run ${runId}: .env file(s) git tracks are masked too, hidden from git until the run ends (git that could print them from the history asks a person): ${swap.tracked.map((p) => relative(cfg.workRoot, p)).join(', ')}`)
     return swap
   }
   /** 1.82.0: the agent's fetch, pull and push of its task branch, by the runner (git-broker.ts). */
