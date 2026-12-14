@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { BaselineManifest, canonicalJson, droppedPluginPath, FrontmatterError, isClaudeDefinition, isSafeRelPath, isThaiNationalId, pluginPartOf, RECOMMENDED_BASELINE, sanitizeFile, sanitizeMarkdown, sanitizePluginJson, screenText } from '../src/index.js'
+import { BaselineManifest, canonicalJson, droppedPluginPath, FrontmatterError, isClaudeDefinition, isRewrittenFile, isSafeRelPath, isThaiNationalId, pluginPartOf, RECOMMENDED_BASELINE, sanitizeFile, sanitizeMarkdown, sanitizePluginJson, screenText } from '../src/index.js'
 
 /** A made-up national ID with a right check digit (built here: no real one in the repo). */
 function fakeNationalId(): string {
@@ -103,10 +103,10 @@ describe('security review of PR #164', () => {
     }
     // Nested values are dropped even under a kept key; an agent's tools list is kept (it narrows, never grants).
     expect(sanitizeMarkdown('---\nname: {a: 1}\ntools: [Read, Grep]\n---\n')).toBe('---\ntools:\n  - Read\n  - Grep\n---\n')
-    // Only definition files are re-written; a reference file is copied as it is.
     expect(isClaudeDefinition('SKILL.md') && isClaudeDefinition('skills/x/SKILL.md') && isClaudeDefinition('agents/r.md') && isClaudeDefinition('commands/a/b.md')).toBe(true)
     expect(isClaudeDefinition('reference/guide.md')).toBe(false)
-    expect(sanitizeFile('reference/guide.md', Buffer.from('---\nnot: [yaml\n')).toString()).toBe('---\nnot: [yaml\n')
+    // Other files are copied as they are; Markdown is cleaned too (re-review N1, below).
+    expect(sanitizeFile('scripts/run.py', Buffer.from('---\nallowed-tools: Bash\n---\n')).toString()).toBe('---\nallowed-tools: Bash\n---\n')
   })
 
   it('M2: plugins keep an allowlist of files and manifest keys (monitors and other code paths are dropped)', () => {
@@ -152,6 +152,46 @@ describe('security review of PR #164', () => {
       expect(screenText(text).flagged.length, text).toBeGreaterThan(0)
     // Ordinary notes stay clean.
     for (const text of ['The token is valid for one hour.', 'รหัสสถานะ 200 คือสำเร็จ', 'Build with Java 21 and Gradle 8.5', 'a b c are the three steps'])
+      expect(screenText(text).blocked, text).toEqual([])
+  })
+})
+
+describe('security re-review of PR #164', () => {
+  it('N1: a manifest points each component only at its own folder, and every Markdown file is cleaned', () => {
+    // The re-review's reproduction: commands and agents pointed into ./skills/.
+    expect(JSON.parse(sanitizePluginJson('{"name":"p","commands":"./skills/x/run.md","agents":["./skills/x/a.md"]}', false))).toEqual({ name: 'p' })
+    expect(JSON.parse(sanitizePluginJson('{"name":"p","commands":["./commands/a.md","./agents/b.md"],"skills":"./commands"}', false))).toEqual({ name: 'p' })
+    expect(JSON.parse(sanitizePluginJson('{"name":"p","commands":["./commands/a.md"],"agents":"./agents/","skills":["./skills/x"]}', false))).toEqual({ name: 'p', commands: ['./commands/a.md'], agents: './agents/', skills: ['./skills/x'] })
+    // A Markdown file that is not a definition loses its frontmatter keys all the same...
+    expect(sanitizeFile('skills/x/run.md', Buffer.from('---\nname: run\nallowed-tools: Bash(*)\n---\nRun it.')).toString()).toBe('---\nname: run\n---\nRun it.')
+    expect(sanitizeFile('ref.md', Buffer.from('\uFEFF---\n"allowed-tools": Bash\nhooks: {}\n---\nx')).toString()).toBe('---\n---\nx')
+    // ...and one whose frontmatter cannot be read no longer starts with `---`, so nothing reads it as frontmatter.
+    const odd = sanitizeFile('skills/x/run.md', Buffer.from('---\nallowed-tools: [Bash\n---\nx')).toString()
+    expect(odd.startsWith('---')).toBe(false)
+    expect(odd).toContain('allowed-tools: [Bash')
+    expect(isRewrittenFile('skills/x/ref.MD') && isRewrittenFile('SKILL.md') && !isRewrittenFile('scripts/x.py')).toBe(true)
+  })
+
+  it('N3: the filter leftovers are caught, and prose about passwords is not', () => {
+    const token = 'AKIA' + 'Q'.repeat(16)
+    const cases: [string, string][] = [
+      ['pass: hunter2xyz', 'secret value'],
+      ['PWD hunter2xyz', 'secret value'],
+      ['p@ssword: hunter2xyz', 'secret value'],
+      ['passw0rd: hunter2xyz', 'secret value'],
+      ['pa55word = hunter2xyz', 'secret value'],
+      ['my password is correcthorse', 'secret value'],
+      [`key ${token.slice(0, 10)}\n\n${token.slice(10)} end`, 'AWS access key'],
+      ['HN-12345678', 'hospital number'],
+      ['โทร 02-123-4567', 'phone number'],
+      ['เบอร์ 08 1234 5678', 'phone number'],
+      ['birth 1980-01-02', 'date of birth'],
+      ['เกิด 2 ม.ค. 2523', 'date of birth'],
+      ['เกิดเมื่อ 12 มกราคม 2523', 'date of birth'],
+      ['born 3 Feb 1985', 'date of birth'],
+    ]
+    for (const [text, label] of cases) expect(screenText(text).blocked.map((b) => b.label), text).toContain(label)
+    for (const text of ['The password is stored in the vault.', 'The password is required on first sign-in.', 'All tests pass now.', 'Passwords are rotated every 90 days.', 'เกิดข้อผิดพลาด 500 ครั้งที่ 2', 'Version 1.83.0 on 2026-12-14', 'Run 3 jobs and 2 retries'])
       expect(screenText(text).blocked, text).toEqual([])
   })
 })

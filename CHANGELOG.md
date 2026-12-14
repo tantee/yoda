@@ -47,7 +47,11 @@ older core does too. Design: [a central agent setup](docs/design/runner-agent-ba
   runs `claude mcp list` (it starts every stdio MCP server). A project item no longer stands in for an organisation
   item with scripts, and *What the agent gets* lists the project items that do stand in for one. The runner rebuilds
   its arguments from the cached revision's manifest, not from its cache index. The filter reads through spacing,
-  line breaks, full-width forms and Thai digits.
+  line breaks (blank ones too), full-width forms and Thai digits, and knows `pass`/`pwd` and look-alike spellings,
+  landlines, `HN-` numbers and dates of birth written with month names. A plugin's manifest points commands, agents and
+  skills only at their own folders, and every Markdown file of a skill or plugin has its frontmatter cleaned. An agent
+  task (a knowledge refresh) shares no memory. Switching on an item with scripts, or one imported from a runner, needs
+  a recent sign-in. Re-pinning a marketplace plugin kept in another repository works.
 - Not yet: MCP servers in the baseline (they will go through the runner's supervisor), a weekly "update available"
   check for pinned items, and adopting a repository's `CLAUDE.md`.
 

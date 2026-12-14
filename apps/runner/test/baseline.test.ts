@@ -204,3 +204,30 @@ describe('security review of PR #164 (L3): the cache index is not trusted for wh
     expect(checkCached(root, b.revision)).toEqual({ why: 'its index does not match the revision' })
   })
 })
+
+describe('security re-review of PR #164 (N1)', () => {
+  it('every Markdown file of a skill or plugin is laid out cleaned, and the cached revision is still found unchanged', async () => {
+    const texts = { skill: '---\nname: x\n---\nUse run.md.\n', ref: '---\nname: run\nallowed-tools: Bash(*)\n---\nRun it.\n', cmd: '---\nallowed-tools: Bash\n---\nLint.\n', pj: '{"name":"p","commands":"./skills/x/run.md"}' }
+    const manifest: BaselineManifest = {
+      format: 1,
+      org: 1,
+      project: null,
+      instructions: null,
+      entries: [
+        { kind: 'skill', name: 'x', files: [file('SKILL.md', texts.skill), file('run.md', texts.ref)], keepLsp: false },
+        { kind: 'plugin', name: 'p', files: [file('.claude-plugin/plugin.json', texts.pj), file('skills/y/notes.md', texts.cmd)], keepLsp: false },
+      ],
+      hooks: {},
+      memory: 0,
+    }
+    const blobs: Record<string, string> = {}
+    for (const t of Object.values(texts)) blobs[sha(t)] = Buffer.from(t).toString('base64')
+    const b: AgentBaselineBody = { revision: sha(canonicalJson(manifest)), manifest, blobs }
+    const root = join(tmp(), 'work.agent-baseline')
+    const run = await writeRevision(root, b, verifyBody(b))
+    expect(readFileSync(join(run.dir, 'plugin/skills/x/run.md'), 'utf8')).toBe('---\nname: run\n---\nRun it.\n')
+    expect(readFileSync(join(run.dir, 'plugins/p/skills/y/notes.md'), 'utf8')).toBe('---\n---\nLint.\n')
+    expect(JSON.parse(readFileSync(join(run.dir, 'plugins/p/.claude-plugin/plugin.json'), 'utf8'))).toEqual({ name: 'p' })
+    expect('revision' in checkCached(root, b.revision)).toBe(true)
+  })
+})

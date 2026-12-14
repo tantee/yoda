@@ -395,3 +395,58 @@ describe('security review of PR #164', () => {
     await expect(tx((t) => createTextItem(t, dev, projectId, { kind: 'skill', name: 'tdd', description: '', enabled: true, text: 'Do nothing.' }))).rejects.toMatchObject({ body: { reason: 'shadows_org_item' } })
   })
 })
+
+describe('security re-review of PR #164', () => {
+  it('N2: switching on an item with scripts, or one imported from a runner, needs a recent sign-in', async () => {
+    const gh = fakeGithub({ 'skills/tdd/SKILL.md': '---\nname: tdd\n---\nRun it.', 'skills/tdd/scripts/run.py': 'print(1)' })
+    const scripted = await tx((t) => importFromGit(t, gh, admin, { kind: 'skill', repo: 'org/skills', ref: 'HEAD', path: 'skills/tdd', marketplace: false, disabledParts: [], keepLsp: false }))
+    const off = await tx((t) => updateItem(t, admin, scripted.id, { version: scripted.version, enabled: false }))
+    const plain = await tx((t) => createTextItem(t, admin, null, { kind: 'agent', name: 'r', description: '', enabled: false, text: 'Review.' }))
+    const app = await buildApp({ ...deps, config: { ...deps.config, bootstrapAdmins: ['boss'] }, baselineSource: gh })
+    const token = async (agoS: number) => `Bearer ${await signToken({ sub: 'sub-boss', preferred_username: 'boss', name: 'boss', email: 'boss@example.org', groups: ['/it-dev'], auth_time: Math.floor(Date.now() / 1000) - agoS })}`
+    const patch = async (id: string, version: number, agoS: number) => app.inject({ method: 'PATCH', url: `/agent-baseline/items/${id}`, headers: { authorization: await token(agoS) }, payload: { enabled: true, version } })
+    const stale = await patch(off.id, off.version, 11 * 60)
+    expect([stale.statusCode, stale.json()]).toEqual([401, { error: 'reauth_required' }])
+    expect((await patch(off.id, off.version, 30)).statusCode).toBe(200)
+    // A text item without scripts is switched on as before.
+    expect((await patch(plain.id, plain.version, 11 * 60)).statusCode).toBe(200)
+    await app.close()
+  })
+
+  it('a marketplace plugin from another repository is re-pinned through the marketplace\'s commit', async () => {
+    const M1 = 'a'.repeat(40)
+    const M2 = 'b'.repeat(40)
+    const P1 = 'd'.repeat(40)
+    const P2 = 'e'.repeat(40)
+    const market = JSON.stringify({ plugins: [{ name: 'lint', source: { source: 'github', repo: 'other/lint-plugin' } }] })
+    const state = { heads: { 'mk/market': M1, 'other/lint-plugin': P1 } as Record<string, string> }
+    const trees: Record<string, Record<string, string>> = {
+      [`mk/market@${M1}`]: { '.claude-plugin/marketplace.json': market },
+      [`mk/market@${M2}`]: { '.claude-plugin/marketplace.json': market },
+      [`other/lint-plugin@${P1}`]: { '.claude-plugin/plugin.json': '{"name":"lint"}', 'commands/lint.md': 'One.' },
+      [`other/lint-plugin@${P2}`]: { '.claude-plugin/plugin.json': '{"name":"lint"}', 'commands/lint.md': 'Two.' },
+    }
+    const gh: SourceDeps = {
+      githubApiUrl: 'https://api.github.invalid',
+      codeloadUrl: 'https://codeload.github.invalid',
+      fetch: (async (url: string) => {
+        const c = /\/repos\/([^/]+\/[^/]+)\/commits\/(.+)$/.exec(String(url))
+        if (c) {
+          const [repo, ref] = [c[1]!, decodeURIComponent(c[2]!)]
+          if (/^[0-9a-f]{40}$/.test(ref)) return trees[`${repo}@${ref}`] ? new Response(ref) : new Response('', { status: 422 })
+          return new Response(state.heads[repo]!)
+        }
+        const t = /\.invalid\/([^/]+\/[^/]+)\/tar\.gz\/([0-9a-f]{40})$/.exec(String(url))
+        const files = t && trees[`${t[1]}@${t[2]}`]
+        return files ? new Response(tarGz(files)) : new Response('', { status: 404 })
+      }) as typeof fetch,
+    }
+    const item = await tx((t) => importFromGit(t, gh, admin, { kind: 'plugin', repo: 'mk/market', ref: 'HEAD', path: 'lint', marketplace: true, disabledParts: [], keepLsp: false }))
+    expect(item.source).toMatchObject({ repo: 'other/lint-plugin', commit: P1, marketplace: 'mk/market' })
+    state.heads = { 'mk/market': M2, 'other/lint-plugin': P2 }
+    const preview = await tx((t) => previewRepin(t, gh, admin, item.id, 'HEAD'))
+    expect(preview).toMatchObject({ commit: M2, changed: ['commands/lint.md'] })
+    const out = await tx((t) => repin(t, gh, admin, item.id, preview.commit, preview.digest))
+    expect(out.source).toMatchObject({ repo: 'other/lint-plugin', commit: P2, marketplace: 'mk/market' })
+  })
+})

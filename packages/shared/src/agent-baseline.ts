@@ -216,6 +216,9 @@ export function isClaudeDefinition(path: string): boolean {
   return /(^|\/)SKILL\.md$/i.test(path) || /^(agents|commands)\/.+\.md$/i.test(path)
 }
 
+/** A file `sanitizeFile` may re-write: a definition file or any Markdown file (security re-review of PR #164, N1). */
+export const isRewrittenFile = (path: string): boolean => isClaudeDefinition(path) || /\.(md|markdown|mdx)$/i.test(path)
+
 /** Frontmatter that cannot be read safely: the file is refused (core) or the baseline is not used (runner). */
 export class FrontmatterError extends Error {
   override name = 'FrontmatterError'
@@ -248,8 +251,23 @@ export function sanitizeMarkdown(text: string): string {
   return `---\n${yaml}---\n${body.slice(m[0].length)}`
 }
 
-/** Cleans a file of a skill, agent or plugin: definition files' frontmatter as `sanitizeMarkdown`, other files as they are. */
-export const sanitizeFile = (path: string, content: Buffer): Buffer => (isClaudeDefinition(path) ? Buffer.from(sanitizeMarkdown(content.toString('utf8')), 'utf8') : content)
+/**
+ * Cleans a file of a skill, agent or plugin. Definition files get their frontmatter re-written (`sanitizeMarkdown`;
+ * unreadable frontmatter throws). Security re-review of PR #164 (N1): every other Markdown file is cleaned the same way,
+ * because whatever a manifest or a future Claude Code points at may be read as a definition; when its frontmatter cannot
+ * be read, a comment line goes in front so that no reader takes the block as frontmatter. Other files are kept as they are.
+ */
+export function sanitizeFile(path: string, content: Buffer): Buffer {
+  if (isClaudeDefinition(path)) return Buffer.from(sanitizeMarkdown(content.toString('utf8')), 'utf8')
+  if (!isRewrittenFile(path)) return content
+  const text = content.toString('utf8')
+  try {
+    return Buffer.from(sanitizeMarkdown(text), 'utf8')
+  } catch (err) {
+    if (!(err instanceof FrontmatterError)) throw err
+    return Buffer.from(`<!-- frontmatter removed by Yoda -->\n${text.replace(/^\uFEFF/, '')}`, 'utf8')
+  }
+}
 
 /**
  * The files of a plugin that are kept (security review of PR #164, M2: an allowlist, not a denylist; Claude Code's
@@ -266,8 +284,13 @@ export function droppedPluginPath(path: string): boolean {
 }
 
 const PLUGIN_TEXT_KEYS = ['name', 'version', 'description', 'homepage', 'repository', 'license'] as const
-/** A component path a manifest may name: only inside the folders that are kept (`./skills/…`, `./agents/…`, `./commands/…`). */
-const keptComponentPath = (p: unknown) => typeof p === 'string' && /^\.\/(skills|agents|commands)(\/[^\0]*)?$/.test(p) && isSafeRelPath(p.slice(2))
+/**
+ * A component path a manifest may name: only inside that component's own kept folder (`commands` → `./commands/…`,
+ * `agents` → `./agents/…`, `skills` → `./skills/…`). Security re-review of PR #164 (N1): a `commands` path into
+ * `./skills/` made Claude Code read a skill's reference file as a command, frontmatter and all.
+ */
+const keptComponentPath = (key: 'commands' | 'agents' | 'skills') => (p: unknown) =>
+  typeof p === 'string' && (p === `./${key}` || p.startsWith(`./${key}/`)) && isSafeRelPath(p.slice(2).replace(/\/$/, ""))
 
 /**
  * A plugin's manifest from an allowlist of keys (security review of PR #164, M2): text fields, an author of text
@@ -290,10 +313,11 @@ export function sanitizePluginJson(text: string, keepLsp: boolean): string {
     if (Object.keys(a).length) out.author = a
   } else if (typeof o.author === 'string') out.author = o.author
   if (Array.isArray(o.keywords) && o.keywords.every((x) => typeof x === 'string')) out.keywords = o.keywords
-  for (const k of ['commands', 'agents', 'skills']) {
+  for (const k of ['commands', 'agents', 'skills'] as const) {
     const x = o[k]
-    if (keptComponentPath(x)) out[k] = x
-    else if (Array.isArray(x) && x.length && x.every(keptComponentPath)) out[k] = x
+    const ok = keptComponentPath(k)
+    if (ok(x)) out[k] = x
+    else if (Array.isArray(x) && x.length && x.every(ok)) out[k] = x
   }
   if (keepLsp && o.lspServers && typeof o.lspServers === 'object' && !Array.isArray(o.lspServers)) out.lspServers = o.lspServers
   return JSON.stringify(out, null, 2)
@@ -316,6 +340,17 @@ export function pluginPartOf(path: string): string | null {
 export type ScreenHit = { kind: 'secret' | 'personal' | 'injection'; label: string; line: number }
 export type ScreenResult = { blocked: ScreenHit[]; flagged: ScreenHit[] }
 
+/** `password` and its short and look-alike forms (`pass`, `pwd`, `p@ssword`, `passw0rd`, `pa55word`). */
+const PASSWORD_WORD = 'p[a@4][s5$][s5$](?:w[o0]r[d]|wd)?|passwd|pwd|passphrase'
+/** Words after `password is` that make it a sentence about the password, not the password. */
+const PROSE_AFTER_IS = [
+  'stored', 'kept', 'saved', 'set', 'required', 'needed', 'managed', 'rotated', 'changed', 'reset', 'expired', 'valid', 'invalid', 'wrong',
+  'correct', 'incorrect', 'missing', 'empty', 'optional', 'configured', 'read', 'loaded', 'given', 'sent', 'shown', 'hidden', 'encrypted',
+  'hashed', 'masked', 'generated', 'provided', 'available', 'unavailable', 'defined', 'checked', 'verified', 'ignored', 'used', 'accepted',
+  'rejected', 'blank', 'never', 'always', 'still', 'only', 'also', 'not', 'too', 'longer', 'shorter', 'different', 'same', 'case', 'in', 'on',
+  'from', 'the', 'a', 'an', 'now', 'then', 'there', 'here', 'what', 'where', 'how', 'when', 'being', 'handled', 'passed', 'entered', 'typed',
+].join('|')
+
 const SECRET_PATTERNS: [string, RegExp][] = [
   ['private key', /-----BEGIN [A-Z ]*PRIVATE KEY-----/],
   ['AWS access key', /\b(AKIA|ASIA)[0-9A-Z]{16}\b/],
@@ -326,21 +361,32 @@ const SECRET_PATTERNS: [string, RegExp][] = [
   ['Google API key', /\bAIza[0-9A-Za-z_-]{35}\b/],
   ['JWT', /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/],
   ['password in a URL', /\b[a-z][a-z0-9+.-]*:\/\/[^\s/:@]+:[^\s/@]+@/i],
-  ['secret value', /\b(password|passwd|pwd|passphrase|secret|token|api[_-]?key|access[_-]?key|client[_-]?secret)\b["']?\s*[:=]\s*["']?(?!<|\$\{|\{\{|\*{3}|x{3}|\.\.\.)[^\s"'`]{6,}/i],
-  // `the db password is hunter2x`, `PASSWORD hunter2x`: a word with a digit or a symbol after the keyword.
-  ['secret value', /\b(password|passwd|passphrase|secret|api[_-]?key|access[_-]?key|client[_-]?secret)\s+(?:is\s+|was\s+|=\s*)?["']?(?=[^\s"'`]*[\d!@#$%^&*])[^\s"'`]{6,}/i],
+  ['secret value', new RegExp(`\\b(${PASSWORD_WORD}|secret|token|api[_-]?key|access[_-]?key|client[_-]?secret)\\b["']?\\s*[:=]\\s*["']?(?!<|\\$\\{|\\{\\{|\\*{3}|x{3}|\\.\\.\\.)[^\\s"'\`]{6,}`, 'i')],
+  // `the db password is hunter2x`, `PASSWORD hunter2x`, `PWD hunter2x`: a word with a digit or a symbol after the keyword.
+  ['secret value', new RegExp(`\\b(${PASSWORD_WORD}|secret|api[_-]?key|access[_-]?key|client[_-]?secret)\\s+(?:is\\s+|was\\s+|=\\s*)?["']?(?=[^\\s"'\`]*[\\d!@#$%^&*])[^\\s"'\`]{6,}`, 'i')],
+  // `my password is correcthorse`: any word after `is`/`was`, unless it reads as prose (`is stored in the vault`).
+  ['secret value', new RegExp(`\\b(${PASSWORD_WORD}|passphrase)\\s+(?:is|was)\\s+["']?(?!(?:${PROSE_AFTER_IS})\\b)[A-Za-z0-9][^\\s"'\`]{5,}`, 'i')],
   ['secret value', /(รหัสผ่าน|พาสเวิร์ด|พาสเวิด)\s*(?:คือ|เป็น|[:=])?\s*["']?(?=[^\s"'`]*[\dA-Za-z])[^\s"'`]{4,}/],
   ['secret value', /รหัส\s*(?:คือ|[:=])\s*["']?(?=[^\s"'`]*[\dA-Za-z])[^\s"'`]{4,}/],
 ]
 
+/** Month names and short forms, Thai and English, as a date of birth may be written. */
+const MONTHS = [
+  'ม\\.?ค\\.?', 'ก\\.?พ\\.?', 'มี\\.?ค\\.?', 'เม\\.?ย\\.?', 'พ\\.?ค\\.?', 'มิ\\.?ย\\.?', 'ก\\.?ค\\.?', 'ส\\.?ค\\.?', 'ก\\.?ย\\.?', 'ต\\.?ค\\.?', 'พ\\.?ย\\.?', 'ธ\\.?ค\\.?',
+  'มกราคม', 'กุมภาพันธ์', 'มีนาคม', 'เมษายน', 'พฤษภาคม', 'มิถุนายน', 'กรกฎาคม', 'สิงหาคม', 'กันยายน', 'ตุลาคม', 'พฤศจิกายน', 'ธันวาคม',
+  'jan(?:uary)?', 'feb(?:ruary)?', 'mar(?:ch)?', 'apr(?:il)?', 'may', 'jun(?:e)?', 'jul(?:y)?', 'aug(?:ust)?', 'sep(?:t(?:ember)?)?', 'oct(?:ober)?', 'nov(?:ember)?', 'dec(?:ember)?',
+].join('|')
+
 const PERSONAL_PATTERNS: [string, RegExp][] = [
   ['e-mail address', /\b[A-Za-z0-9._%+-]+@(?!example\.|users\.noreply\.github\.com|noreply\.)[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/],
-  ['phone number', /(?<![\d-])(\+66[- ]?|0)[689]\d([- ]?\d){7}(?![\d-])/],
-  ['hospital number', /\b(HN|AN|MRN)\s*[:#.]?\s*\d{5,}\b/i],
-  ['hospital number', /(เลขที่?\s*)?(HN|AN|เอชเอ็น)\s*[:#.]?\s*\d{5,}/i],
+  // Mobile numbers (10 digits, any grouping such as 081-234-5678 or 08 1234 5678) and landlines (02-123-4567).
+  ['phone number', /(?<![\d-])(\+66[- ]?|0)[689]([- ]?\d){8}(?![\d-])/],
+  ['phone number', /(?<![\d-])(\+66[- ]?|0)[2-7]([- ]?\d){7}(?![\d-])/],
+  ['hospital number', /\b(HN|AN|MRN)\s*[-:#.]?\s*\d{5,}\b/i],
+  ['hospital number', /(เลขที่?\s*)?(HN|AN|เอชเอ็น)\s*[-:#.]?\s*\d{5,}/i],
   ['national ID', /(เลขบัตรประชาชน|เลขประจำตัวประชาชน|บัตรประชาชน|national id|citizen id)\s*[:#]?\s*\d[\d -]{11,}/i],
   // Design 4.3: a date of birth next to a person.
-  ['date of birth', /(\b(DOB|date of birth|born( on)?|birth ?date)\b|วันเกิด|เกิดวันที่|วัน\s*เดือน\s*ปี\s*เกิด)\s*[:#]?\s*(\d{1,4}[-/. ]\d{1,2}[-/. ]\d{1,4}|\d{1,2}\s+\S+\s+\d{2,4})/i],
+  ['date of birth', new RegExp(`(\\b(DOB|date of birth|born( on)?|birth ?date|birthday|birth)\\b|วันเกิด|เกิดวันที่|วัน\\s*เดือน\\s*ปี\\s*เกิด|เกิด(?:เมื่อ)?)\\s*[:#]?\\s*(\\d{1,4}[-/. ]\\d{1,2}[-/. ]\\d{1,4}|\\d{1,2}\\s*(?:${MONTHS})\\.?,?\\s*\\d{2,4})`, 'i')],
 ]
 
 const INJECTION_PATTERNS: [string, RegExp][] = [
@@ -403,7 +449,8 @@ export function screenText(text: string): ScreenResult {
   }
   lines.forEach((l, i) => {
     const line = i + 1
-    const next = lines[i + 1] ?? ''
+    // The next line with text (security re-review of PR #164, N3: a key cut by a blank line is read joined too).
+    const next = (lines[i + 1] ?? '').trim() ? (lines[i + 1] ?? '') : (lines[i + 2] ?? '')
     const own = [l, unspaced(l)]
     const nextOwn = next ? [next, unspaced(next)] : []
     const joined = next ? l.trimEnd() + next.trimStart() : ''

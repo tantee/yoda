@@ -17,7 +17,7 @@ import { z } from 'zod'
 import type { FastifyRequest } from 'fastify'
 import { recentlyAuthenticated } from './admin-settings.js'
 import { forbidden, HttpError, notFound, requireAdmin, requireStaff } from '../auth/plugin.js'
-import { knowledgeEntries, runners } from '../db/schema.js'
+import { agentBaselineItems, knowledgeEntries, runners } from '../db/schema.js'
 import { effectiveBaseline } from '../agent-baseline/effective.js'
 import { listScans, getScan, pickScan, requestScan } from '../agent-baseline/scans.js'
 import {
@@ -107,8 +107,16 @@ export function agentBaselineRoutes(app: FastifyInstance): void {
     requireStaff(request)
     const { id } = IdParams.parse(request.params)
     const patch = BaselineItemPatch.parse(request.body)
-    if (patch.keepLsp) requireStepUp(request)
-    return db().transaction((tx) => updateItem(tx, request.me, id, patch))
+    return db().transaction(async (tx) => {
+      if (patch.keepLsp) requireStepUp(request)
+      else if (patch.enabled === true) {
+        // Security re-review of PR #164 (N2): switching on an item with scripts, or one imported from a runner (it
+        // lands off), is when it is approved for every runner: a recent sign-in, like the pick and the pin.
+        const [row] = await tx.select({ hasScripts: agentBaselineItems.hasScripts, source: agentBaselineItems.source }).from(agentBaselineItems).where(eq(agentBaselineItems.id, id))
+        if (row && (row.hasScripts || row.source.type === 'runner')) requireStepUp(request)
+      }
+      return updateItem(tx, request.me, id, patch)
+    })
   })
 
   app.delete('/agent-baseline/items/:id', async (request, reply) => {

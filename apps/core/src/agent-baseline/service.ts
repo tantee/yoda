@@ -376,7 +376,9 @@ export async function previewRepin(tx: Tx, src: SourceDeps, me: Me, id: string, 
   const old = new Map(row.files.map((f) => [f.path, f.sha256]))
   const now = new Map(files.map((f) => [f.path, f.sha256]))
   return {
-    commit: (fetched.source as { commit: string }).commit,
+    // A marketplace plugin is re-pinned through its marketplace: the commit to pin is the marketplace's (for a plugin in
+    // another repository it differs from the plugin's own commit, which the item's source records).
+    commit: fetched.marketplaceCommit ?? (fetched.source as { commit: string }).commit,
     digest: filesDigest(files),
     hasScripts: hasScripts(files),
     added: [...now.keys()].filter((p) => !old.has(p)).sort(),
@@ -408,15 +410,17 @@ const frontmatterField = (text: string, key: string): string | null => {
   return m ? m[1]!.trim().replace(/^["'>|-]+\s*/, '').replace(/["']$/, '').slice(0, 300) : null
 }
 
-async function fetchItem(src: SourceDeps, input: BaselineGitImport): Promise<{ files: FetchedFile[]; source: BaselineSource; name: string; description: string }> {
+async function fetchItem(src: SourceDeps, input: BaselineGitImport): Promise<{ files: FetchedFile[]; source: BaselineSource; name: string; description: string; marketplaceCommit?: string }> {
   if (input.kind === 'plugin') {
     let repo = input.repo
     let path = input.path
     let commit: string
     let entry: Record<string, unknown> | null = null
     let marketplace: string | undefined
+    let marketplaceCommit: string | undefined
     if (input.marketplace) {
       const mCommit = await resolveCommit(src, input.repo, input.ref)
+      marketplaceCommit = mCommit
       const found = await marketplacePlugin(src, input.repo, mCommit, input.path)
       marketplace = input.repo
       entry = found.entry
@@ -441,7 +445,7 @@ async function fetchItem(src: SourceDeps, input: BaselineGitImport): Promise<{ f
     manifest.name = name
     const cleaned = Buffer.from(sanitizePluginJson(JSON.stringify(manifest), true), 'utf8')
     const out = [...files.filter((f) => f.path !== '.claude-plugin/plugin.json'), { path: '.claude-plugin/plugin.json', content: cleaned }]
-    return { files: out, source: { type: 'git', repo, commit, path, ...(marketplace ? { marketplace } : {}) }, name, description: typeof manifest.description === 'string' ? manifest.description.slice(0, 1000) : '' }
+    return { files: out, source: { type: 'git', repo, commit, path, ...(marketplace ? { marketplace } : {}) }, name, description: typeof manifest.description === 'string' ? manifest.description.slice(0, 1000) : '', ...(marketplaceCommit ? { marketplaceCommit } : {}) }
   }
   const commit = await resolveCommit(src, input.repo, input.ref)
   const raw = await fetchTree(src, input.repo, commit, input.path)

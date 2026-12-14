@@ -7,7 +7,7 @@ import {
   BaselineManifest,
   canonicalJson,
   droppedPluginPath,
-  isClaudeDefinition,
+  isRewrittenFile,
   isSafeRelPath,
   sanitizeFile,
   sanitizeMarkdown,
@@ -133,14 +133,14 @@ export function layoutPaths(manifest: BaselineManifest): Map<string, string | nu
   const skills = manifest.entries.filter((e) => e.kind === 'skill')
   const agents = manifest.entries.filter((e) => e.kind === 'agent')
   if (skills.length || agents.length) out.set('plugin/.claude-plugin/plugin.json', null)
-  for (const s of skills) for (const f of s.files) out.set(`plugin/skills/${s.name}/${f.path}`, isClaudeDefinition(f.path) ? null : f.sha256)
+  for (const s of skills) for (const f of s.files) out.set(`plugin/skills/${s.name}/${f.path}`, isRewrittenFile(f.path) ? null : f.sha256)
   for (const a of agents) for (const f of a.files) out.set(`plugin/agents/${f.path.split('/').pop()}`, /\.md$/i.test(f.path) ? null : f.sha256)
   for (const p of manifest.entries.filter((e) => e.kind === 'plugin')) {
     let hasManifest = false
     for (const f of p.files) {
       if (droppedPluginPath(f.path)) continue
       if (f.path === '.claude-plugin/plugin.json') hasManifest = true
-      out.set(`plugins/${p.name}/${f.path}`, f.path === '.claude-plugin/plugin.json' || isClaudeDefinition(f.path) ? null : f.sha256)
+      out.set(`plugins/${p.name}/${f.path}`, f.path === '.claude-plugin/plugin.json' || isRewrittenFile(f.path) ? null : f.sha256)
     }
     if (!hasManifest) out.set(`plugins/${p.name}/.claude-plugin/plugin.json`, null)
   }

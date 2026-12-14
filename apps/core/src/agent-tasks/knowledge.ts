@@ -81,8 +81,14 @@ export async function agentWriteKnowledge(deps: RunnerDeps, rc: RunnerCtx, input
     const { task } = await lockLiveAgentRun(ctx.tx, rc, input.runId, now)
     requireKnowledgeOutput(task)
     if (task.state !== 'running') throw invalidState('task_unavailable')
+    // Security re-review of PR #164 (N2): shared memory (a project's or the department's, put into every run's system
+    // prompt) is written only by a code round's `write_knowledge`, under its per-run quota and sensitive-item check;
+    // an agent task (a knowledge refresh) neither writes it nor proposes a version of it.
+    if (input.type === 'memory' && !task.workItemId) throw invalidState('memory_refused: an agent task does not share memory')
     if (input.supersedes) {
       const target = await taskEntry(ctx.tx, task, input.supersedes)
+      if (target.type !== input.type) throw invalidState('type_mismatch')
+      if (target.type === 'memory') throw invalidState('memory_refused: shared memory is changed by people; write a new memory entry')
       return proposeVersion(ctx, rc.owner, { targetId: target.id, projectId: task.projectId, title: input.title, body: input.body, sources: input.sources, sourceRef: task.id })
     }
     // Once per task and title: a retried run does not post the same entry twice (see `createAiEntryOnce`).

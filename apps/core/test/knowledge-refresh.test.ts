@@ -283,6 +283,15 @@ describe('knowledge refresh', () => {
     expect(await entryRow(confirmed)).toMatchObject({ lineageId: (await entryRow(b)).lineageId, version: 2, body: 'CSV only.' })
   })
 
+  it('security re-review of PR #164 (N2): a refresh run shares no memory and proposes no version of another type', async () => {
+    const a = await entry('Report columns', 200)
+    const { runId } = await refreshRun()
+    await expect(agentWriteKnowledge(deps, rc, { runId, type: 'memory', title: 'Build', body: 'Java 21.' })).rejects.toMatchObject({ body: { reason: 'memory_refused: an agent task does not share memory' } })
+    await expect(agentWriteKnowledge(deps, rc, { runId, type: 'memory', title: 'Build', body: 'Java 21.', supersedes: a })).rejects.toMatchObject({ body: { reason: 'memory_refused: an agent task does not share memory' } })
+    await refused(agentWriteKnowledge(deps, rc, { runId, type: 'document', title: 'Report columns', body: 'x', supersedes: a }), 'type_mismatch')
+    expect(await deps.db.select().from(knowledgeEntries).where(eq(knowledgeEntries.type, 'memory'))).toEqual([])
+  })
+
   it('agent tasks that do not hand back knowledge may not write it', async () => {
     const templateId = (await latestTemplate(deps.db, 'bug-fix'))!.id
     const [w] = await deps.db.insert(workItems).values({ projectId, templateId, title: 'Bug', ownerId: dev.id, currentStepKey: 'dev' }).returning()
