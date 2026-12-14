@@ -32,6 +32,8 @@ import { flushBatch } from '../channel-chat/service.js'
 import { checkWorkItem, sweepProject } from '../test-env/service.js'
 import { scheduleKnowledgeRefresh } from '../agent-tasks/refresh.js'
 import { purgeAiFailures } from '../ai/failures.js'
+import { pruneTranslations } from '../ai/language.js'
+import { translateApprovalTexts } from '../runners/tool-approvals.js'
 import { runLightAgentTask } from '../agent-tasks/light.js'
 import { queueDueImports, runImport } from '../infra/collect.js'
 import { infraReminders } from '../infra/alerts.js'
@@ -64,6 +66,8 @@ export async function registerJobHandlers(deps: Pick<AppDeps, 'db' | 'ai' | 'bus
   })
   await deps.jobs.work('task-briefing', (run) => runBriefing(deps, run.id, run))
   await deps.jobs.work('agent-light-run', (run) => runLightAgentTask(deps, run.id, run))
+  // 1.84.0: what people read of a tool approval, in the team language.
+  await deps.jobs.work('approval-translate', (run) => translateApprovalTexts(deps, run.id))
   // 1.50.0: an `auto-assign` project drafts the apply of a runner's result at once (and schedules a low-risk one).
   await deps.jobs.work('agent-apply-auto', (run) => autoApplyAfterSubmit(deps, run.id))
   await deps.jobs.work('secretary-chat', (run) => secretaryChat(deps, run))
@@ -193,5 +197,7 @@ export async function registerJobHandlers(deps: Pick<AppDeps, 'db' | 'ai' | 'bus
     // The AI failure log keeps 30 days (1.40).
     const failures = await purgeAiFailures(deps.db)
     if (failures) console.info(`defect-orphan-sweep: removed ${failures} old AI failure log rows`)
+    // 1.84.0: cached translations keep 90 days (one is cheap to make again).
+    await pruneTranslations(deps.db)
   })
 }

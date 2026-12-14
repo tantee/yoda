@@ -1,14 +1,60 @@
 <script setup lang="ts">
+import { hasTranslatedMark, type WorkLanguage } from '@yoda/shared'
+import { computed, ref, useApi, useI18n, useMe, watch } from '#imports'
 import { renderMarkdown } from '~/utils/markdown'
 
 const props = defineProps<{ source: string }>()
+const { t } = useI18n()
+const api = useApi()
+const { me } = useMe()
+// 1.84.0: a text core translated carries a mark (the id of the original core kept); core gives staff that original
+// when it was kept for this exact text, in a project they see. A forged or copied mark, or an edited text: no toggle.
+const original = ref<{ lang: WorkLanguage; text: string } | null>(null)
+const showOriginal = ref(false)
+watch(
+  () => props.source,
+  async (src) => {
+    original.value = null
+    showOriginal.value = false
+    if (!src || !hasTranslatedMark(src) || !me.value?.isStaff) return
+    try {
+      const r = await api<{ original: { lang: WorkLanguage; text: string } | null }>('/translations/original', { method: 'POST', body: { text: src } })
+      if (props.source === src) original.value = r.original
+    } catch {
+      // no toggle: the translation is what people read
+    }
+  },
+  { immediate: true },
+)
 // markdown-it runs with html disabled, so this is the one place v-html is allowed.
-const html = computed(() => renderMarkdown(props.source))
+const html = computed(() => renderMarkdown(props.source ?? ''))
+const originalHtml = computed(() => (original.value ? renderMarkdown(original.value.text) : ''))
+const originalLang = computed(() => (original.value?.lang === 'th' ? t('settings.option.th') : t('settings.option.en')))
 </script>
 
 <template>
-  <!-- eslint-disable-next-line vue/no-v-html -->
-  <div class="markdown-view" data-testid="markdown" v-html="html" />
+  <div>
+    <!-- eslint-disable-next-line vue/no-v-html -->
+    <div class="markdown-view" data-testid="markdown" v-html="html" />
+    <div v-if="original" class="markdown-original" data-testid="markdown-original">
+      <v-btn
+        size="x-small"
+        variant="text"
+        density="comfortable"
+        :prepend-icon="showOriginal ? 'mdi-chevron-up' : 'mdi-translate'"
+        :aria-expanded="showOriginal"
+        data-testid="markdown-original-toggle"
+        @click="showOriginal = !showOriginal"
+      >
+        {{ showOriginal ? t('common.original.hide') : `${t('common.original.translated')} · ${t('common.original.show')}` }}
+      </v-btn>
+      <div v-if="showOriginal" class="mt-1 pl-3 markdown-original-text" :aria-label="t('common.original.label', { lang: originalLang })">
+        <div class="text-caption text-medium-emphasis mb-1">{{ t('common.original.label', { lang: originalLang }) }}</div>
+        <!-- eslint-disable-next-line vue/no-v-html -->
+        <div class="markdown-view" data-testid="markdown-original-text" v-html="originalHtml" />
+      </div>
+    </div>
+  </div>
 </template>
 
 <style scoped>
@@ -37,4 +83,5 @@ const html = computed(() => renderMarkdown(props.source))
 .markdown-view :deep(table) { border-collapse: collapse; }
 .markdown-view :deep(th),
 .markdown-view :deep(td) { border: 1px solid rgba(128, 128, 128, 0.4); padding: 0.25rem 0.5rem; }
+.markdown-original-text { border-left: 2px solid rgba(128, 128, 128, 0.3); }
 </style>

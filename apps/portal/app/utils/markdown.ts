@@ -46,6 +46,7 @@ md.core.ruler.after('inline', 'task_lists', (state) => {
  * a note a model put where the server did not look, is stripped here too, so a raw note never shows.
  */
 export function renderMarkdown(src: string): string {
+  // 1.84.0: the mark of a translated text goes with the notes; MarkdownView shows the original core kept behind a toggle.
   return md.render(stripMachineNotes(src ?? ''))
 }
 

@@ -7,6 +7,12 @@
     "subRequester": "Requests to the IT department"
   },
   "common": {
+    "original": {
+      "show": "Show original",
+      "hide": "Hide original",
+      "label": "Original ({lang})",
+      "translated": "Translated by AI"
+    },
     "comingSoon": "Coming soon",
     "save": "Save",
     "cancel": "Cancel",
@@ -69,6 +75,14 @@
     }
   },
   "projects": {
+    "language": {
+      "label": "Language",
+      "team": "Team language (what people read)",
+      "working": "AI working language",
+      "commit": "Commit message language",
+      "department": "Department default",
+      "help": "The AI thinks and hands work to other AI steps in the working language; results, questions, notices, knowledge and merge request descriptions are written in the team language (text that arrives in another language is translated, with the original one click away). Code, commands and paths are never translated."
+    },
     "title": "Projects",
     "create": "Create project",
     "empty": "No projects yet",
@@ -1974,6 +1988,10 @@
       "replaces": "Pairing replaces this runner's token: a machine still using the old one stops working."
     },
     "session": {
+      "translate": "Translate to the team language",
+      "translating": "Translating…",
+      "hideTranslation": "Hide translation",
+      "noTranslation": "No translation needed",
       "open": "Agent session",
       "title": "Agent session",
       "runs": "Runs",
@@ -2491,6 +2509,7 @@
       "calendar": "Working hours and holidays"
     },
     "category": {
+      "language": "Language",
       "general": "General",
       "signin": "Sign-in (OIDC)",
       "ai": "AI providers and models",
@@ -2946,6 +2965,18 @@
         }
       },
       "ai": {
+        "workingLanguage": {
+          "label": "AI working language",
+          "help": "The language of prompts, agent instructions and hand-offs between AI steps. English works better and uses fewer tokens; the AI still reads Thai text as it is."
+        },
+        "teamLanguage": {
+          "label": "Team language",
+          "help": "The language of what people read: results on the task page, runner questions, approval requests, notices, knowledge drafts and merge request descriptions. Text that arrives in another language is translated (counted in the AI budget)."
+        },
+        "commitLanguage": {
+          "label": "Commit message language",
+          "help": "The language runners write commit messages in; usually English."
+        },
         "anthropicApiKey": {
           "label": "Anthropic API key"
         },

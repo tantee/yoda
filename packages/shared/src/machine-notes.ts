@@ -1,3 +1,5 @@
+import { withoutTranslatedMark } from './language.js'
+
 /**
  * Machine notes models end their output with (1.47.1): the drafter's `<!--meta {...}-->` (and, for a task that
  * feeds a form, `<!--yoda-view {...}-->`, 1.56) and an agent's `<!--yoda-result {...}-->`. They are parsed and removed before anything is stored or shown; since Markdown is
@@ -104,6 +106,8 @@ export function machineNotes(text: string, name: NoteName): Record<string, unkno
 
 /** The text without any machine note (complete, fenced or cut off), trailing blank lines trimmed. */
 export function stripMachineNotes(text: string): string {
+  // 1.84.0: the mark of a translated text (no data; the portal looks the original up by it) goes with the notes.
+  text = withoutTranslatedMark(text)
   if (!ANY_NOTE.test(text)) return text
   let out = text
   for (const n of scanNotes(text).reverse()) {

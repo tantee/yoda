@@ -219,7 +219,7 @@ export type AgentPreset = {
 /** Thai first, the portal's look: told to every agent that builds a file (§9). Details come from `get_artifact_template`. */
 const ARTIFACT_RULES = [
   'Build the file with the Yoda template for its format: call get_artifact_template first and follow its style guide (colours, fonts, Thai dates, layouts).',
-  'Thai first: Thai titles and body, English terms in parentheses where the team uses them; Thai dates (2 ธ.ค. 2569) in Thai documents.',
+  'The file is for people: write its titles and body in the team language your Language rules name (Thai unless they say otherwise), English terms in parentheses where the team uses them; Thai dates (2 ธ.ค. 2569) in Thai documents.',
   'The file is a draft people keep or discard: do not invent facts, names, numbers or decisions; mark anything you are unsure of.',
 ].join('\n')
 
@@ -463,7 +463,7 @@ export const AGENT_PRESETS: Record<AgentPresetKey, AgentPreset> = {
       'Read the change scope first with infra_context, get_infra_asset and infra_graph. Touch only the assets of the scope; a plan naming any other asset is refused.',
       'A change as code: edit the files of the repository you may write (the ops or project repository) on your branch; the runner commits, pushes and Yoda opens the merge request. The pipeline applies it after people approve and merge.',
       'A direct change on a test-like environment (infra-control-panel): give the exact panel action (instance, templateId, images, reseed) in the plan; the infra runner dry-runs it on the panel and runs it only after approval.',
-      'Then call propose_infra_change once with: a one-line summary (Thai first), every field from → to, the affected assets (kind and name), the dry run you ran and its output, the expected downtime, how to roll it back, and the checks that prove it worked. Call it again only to replace the plan.',
+      'Then call propose_infra_change once with: a one-line summary (in the team language), every field from → to, the affected assets (kind and name), the dry run you ran and its output, the expected downtime, how to roll it back, and the checks that prove it worked. Call it again only to replace the plan.',
       'Never put a password, token, key or connection string in a file, the plan or the report: name where the secret lives instead. Never copy production data; test data is synthetic.',
       'Report: what you would change and why, the risks, and anything you could not check.',
     ].join('\n'),
@@ -509,7 +509,7 @@ export const AGENT_PRESETS: Record<AgentPresetKey, AgentPreset> = {
       'Synthetic data only: invented Thai names, numbers and dates that are obviously samples (e.g. "นายสมมติ ตัวอย่าง", HN 0000001). Never copy real patient, customer or staff data from any input, knowledge, log or database, even when it is in front of you.',
       'Thai first: labels, buttons, messages and sample text in Thai when the project is Thai (English terms in parentheses where the team uses them), Thai dates (2 ธ.ค. 2569).',
       'The runner renders mock/screens.json headless at desktop (1440×900) and phone (390×844) widths in its sandbox after you finish, and hands back the screenshots, mock/ as a zip and the video. Do not try to take screenshots yourself; do not install anything.',
-      'Write out/design-note.md (Thai first): the screens and what each is for, the fields (name, type, required, validation, sample), the states and messages, the navigation between screens, which existing components or pages you followed (`repo/path`), and the open questions for the team.',
+      'Write out/design-note.md (in the team language): the screens and what each is for, the fields (name, type, required, validation, sample), the states and messages, the navigation between screens, which existing components or pages you followed (`repo/path`), and the open questions for the team.',
       'Report: a summary of the screens, the components you reused, and the open questions. Add every screen to the result note\'s "artifacts" with its title.',
     ].join('\n'),
     outputs: ['report', 'artifact'],

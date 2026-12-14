@@ -154,7 +154,7 @@ onBeforeUnmount(() => {
       <template v-else>
         <p v-if="olderRunner" class="session__empty text-body-2 text-medium-emphasis" data-testid="session-older">{{ t('runners.session.olderRunner') }}</p>
         <p v-else-if="!rows.length" class="session__empty text-body-2 text-medium-emphasis">{{ t('runners.session.empty') }}</p>
-        <RunnerSessionSteps :rows="rows" :live="live" />
+        <RunnerSessionSteps :rows="rows" :live="live" :run-id="runId" />
         <p v-if="full" class="session__empty text-caption text-medium-emphasis">{{ t('runners.session.full') }}</p>
       </template>
     </div>

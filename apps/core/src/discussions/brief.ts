@@ -1,3 +1,5 @@
+import { DEFAULT_LANGUAGES, languageName, teamLanguageRule, workingLanguageRule, type LanguageSettings } from '@yoda/shared'
+import { projectLanguages } from '../ai/language.js'
 import type { DiscussionBrief, DiscussionOption, PackEntry } from '@yoda/shared'
 import { eq, sql } from 'drizzle-orm'
 import { z } from 'zod'
@@ -108,9 +110,10 @@ export function briefOutputFor(people: number) {
 export const BriefOutput = briefOutputFor(0)
 export type BriefOutput = z.infer<typeof BriefOutput>
 
-export const BRIEF_SYSTEM_PROMPT = [
+export const briefSystemPrompt = (l: LanguageSettings = DEFAULT_LANGUAGES) => [
   "You are the department's meeting assistant. Prepare a decision brief for the question below so the team can decide quickly.",
-  'Write in the language of the question: Thai if the question is Thai, otherwise English.',
+  workingLanguageRule(l),
+  teamLanguageRule(l, 'The brief (context, options, pros and cons, recommendation)'),
   'Use only the provided context. Do not invent facts, systems, people or requirements that are not in it.',
   'The context may be only the question and a few details, with no discussion yet: that is enough. Base the options on the question, the details and common professional practice, state your assumptions in the context, and say what would help decide.',
   'Content marked [UNVERIFIED DRAFT] has not been confirmed by the team: treat it as unconfirmed.',
@@ -118,6 +121,8 @@ export const BRIEF_SYSTEM_PROMPT = [
   'When people already proposed options (P1, P2, …), theirs are kept exactly as written and shown first: do not repeat, rename or merge them. Add only your own options that differ from theirs, keyed a, b, … (none when theirs already cover the realistic choices, as long as there are at least 2 options in all), and weigh their options in the context and recommendation.',
   'Recommend one option (recommendedKey: one of yours, or a person\'s P1, P2, …) and explain why; use null when the context is not enough to recommend one, and say what is missing.',
 ].join('\n')
+
+export const BRIEF_SYSTEM_PROMPT = briefSystemPrompt()
 
 /** Cuts `text` to `max` characters, the last ones being the marker. */
 function clip(text: string, max: number): string {
@@ -338,9 +343,10 @@ export async function runBrief(
     const { prompt, billing } = await buildBriefPrompt(deps, d)
     const people = peopleOptions(d.brief as DiscussionBrief | null)
     // 1.63.0: the brief is an agentic step (it gathers, checks and revises); one call is the fallback.
+    const langs = await projectLanguages(deps.db, deps.config, d.projectId)
     const start = await decideStep(deps, 'brief', d.projectId, billing)
     if (start.kind === 'loop') {
-      const end = await runStep(deps, briefProfile(d, prompt, billing, people), start.limits, run)
+      const end = await runStep(deps, briefProfile(d, prompt, billing, people, langs), start.limits, run)
       if (await settleStep(deps, id, end, people)) return
     } else {
       await recordFallback(deps.db, 'brief', { discussionId: id }, d.projectId, start.reason)
@@ -349,7 +355,7 @@ export async function runBrief(
       feature: 'brief',
       job: 'draft',
       billing,
-      system: BRIEF_SYSTEM_PROMPT,
+      system: briefSystemPrompt(langs),
       prompt,
       schema: briefOutputFor(people.length),
       maxOutputTokens: BRIEF_MAX_OUTPUT_TOKENS,
@@ -403,7 +409,7 @@ export function checkBrief(input: unknown, people: number): { value: BriefOutput
   return { value: v, problems }
 }
 
-function briefProfile(d: DiscussionRow, prompt: string, billing: BillingTarget, people: DiscussionOption[]): StepProfile<BriefOutput> {
+function briefProfile(d: DiscussionRow, prompt: string, billing: BillingTarget, people: DiscussionOption[], langs: LanguageSettings): StepProfile<BriefOutput> {
   return {
     kind: 'brief',
     subject: { discussionId: d.id },
@@ -412,7 +418,7 @@ function briefProfile(d: DiscussionRow, prompt: string, billing: BillingTarget, 
     billing,
     feature: 'brief',
     system: [
-      BRIEF_SYSTEM_PROMPT.replace('Use only the provided context.', 'Use the provided context and what your tools find (cite it).'),
+      briefSystemPrompt(langs).replace('Use only the provided context.', 'Use the provided context and what your tools find (cite it).'),
       'Hand the brief in with the submit_result tool (never as text, unless a limit tells you to).',
     ].join('\n'),
     prompt,

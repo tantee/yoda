@@ -145,3 +145,18 @@ export async function redactToolOutput(db: Conn, me: Me, output: unknown): Promi
   }
   return walk(output)
 }
+
+/**
+ * 1.84.0 (security review of PR #166, finding 6): whether text from work on this item (a runner's notes, results,
+ * questions, its session) must stay out of core's translation calls: a sensitive defect, or a production-site report,
+ * or a phase item of one. The runner may have read the real data on its own machine; people read its words as written.
+ */
+export async function translationWithheld(db: Conn, workItemId: string | null | undefined): Promise<boolean> {
+  if (!workItemId) return false
+  const owner = (await reportOwners(db, [workItemId])).get(workItemId) ?? workItemId
+  const rows = await db
+    .select({ sensitive: defectReports.sensitive, production: defectReports.productionSite })
+    .from(defectReports)
+    .where(inArray(defectReports.workItemId, [...new Set([workItemId, owner])]))
+  return rows.some((d) => d.sensitive || d.production)
+}

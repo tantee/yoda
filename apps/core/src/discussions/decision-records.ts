@@ -1,3 +1,4 @@
+import { projectLanguages } from '../ai/language.js'
 import type {
   DecisionRecordConfirm,
   DecisionRecordKind,
@@ -246,7 +247,9 @@ export async function draftDecisionRecord(deps: RecordDeps, run: JobRun): Promis
   if (!deps.ai.available('draft')) return markQueued(db, ids, 'skipped', 'ai_unavailable')
   if ((await captureCallsToday(db, d.projectId)) >= CAPTURE_DAILY_CALLS) return markQueued(db, ids, 'skipped', 'daily_limit')
 
-  const { sources, material, lang } = await recordMaterial(db, d)
+  // 1.84.0: the record is knowledge people read, written in the team language (docs/design/language-settings.md §5).
+  const { sources, material } = await recordMaterial(db, d)
+  const lang = (await projectLanguages(db, deps.config, d.projectId)).team
   const past = kind === 'decision' ? await pastDecisions(deps, d, { forAi: true }) : []
   const prompt = [
     `# ${kind === 'decision' ? 'Decided topic' : 'Undecided topic'}`,

@@ -39,6 +39,7 @@ const approval = (o: Partial<ToolApprovalView> = {}): ToolApprovalView => ({
   parked: false,
   awaitWhy: null,
   lateAt: null,
+  original: null,
   ...o,
 })
 
@@ -137,5 +138,32 @@ describe('RunnerToolApprovals', () => {
     await flushPromises()
     expect(api).toHaveBeenCalledWith(`/tool-approvals/${A1}/decide`, { method: 'POST', body: { answer: 'once' } })
     expect(w.emitted('answered')).toBeUndefined()
+  })
+
+  it('1.84.0: texts core translated show in the team language, with the original one click away', async () => {
+    const thai = 'ไม่แน่ใจว่าสคริปต์ทำอะไร'
+    stub(() => ({
+      approvals: [approval({ purpose: 'พิมพ์ไฟล์', aiReason: thai, original: { purpose: 'Print the file', aiReason: 'Not sure what the script does.' } })],
+      canDecide: true,
+      allowances: [],
+      canRevoke: false,
+    }))
+    const w = mountIt()
+    await flushPromises()
+    expect(w.text()).toContain(thai)
+    expect(w.text()).not.toContain('Not sure what the script does.')
+    const toggle = w.find('[data-testid="tool-approval-original"] a')
+    await toggle.trigger('click')
+    expect(w.text()).toContain('Not sure what the script does.')
+    expect(w.text()).toContain('Print the file')
+    await toggle.trigger('click')
+    expect(w.text()).toContain(thai)
+  })
+
+  it('1.84.0: an approval nobody translated has no toggle', async () => {
+    stub(() => ({ approvals: [approval()], canDecide: true, allowances: [], canRevoke: false }))
+    const w = mountIt()
+    await flushPromises()
+    expect(w.find('[data-testid="tool-approval-original"]').exists()).toBe(false)
   })
 })

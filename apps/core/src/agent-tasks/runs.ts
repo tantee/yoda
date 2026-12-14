@@ -599,7 +599,7 @@ export async function agentBrief(
       '',
       `- Format: **${file}**${a.needs.length ? ` (this runner has the tools: ${a.needs.join(', ')})` : ''}. Call the yoda get_artifact_template tool (format ${file}) first and follow its style guide and starting files.`,
       '- Write every file you hand back in the `out/` folder of your working directory (create it); nothing anywhere else. Yoda attaches the files in `out/` to the task as drafts when you finish.',
-      '- List them in the result note: `"artifacts": [{"file": "out/name.ext", "title": "a short Thai title"}]`; a PDF render of a docx, pptx or xlsx adds `"previewOf": "out/the-original.ext"`.',
+      '- List them in the result note: `"artifacts": [{"file": "out/name.ext", "title": "a short title in the team language"}]`; a PDF render of a docx, pptx or xlsx adds `"previewOf": "out/the-original.ext"`.',
       '- At most 10 files, 20 MB each. The report is a short note on what the file contains and what is left open, not a copy of it.',
       '',
     )

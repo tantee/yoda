@@ -4,6 +4,51 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.84.0 — 2026-12-14
+
+**Language settings: the AI works in English, people read their team's language.** One migration
+(`0099_language_settings`: a `language` column on `projects`, the `ai_translations` cache, the `ai_originals` table,
+the `ai_translation_log` and a `shown` column on `tool_approvals`). Upgrade core, the portal
+and runners. A runner older than 1.84 keeps working as before (its prompt follows the goal's language). Design:
+[language settings](docs/design/language-settings.md).
+
+- **Three settings** in System settings → AI → **ภาษา**: the AI's working language (default English), the team
+  language for what people read (default Thai) and the commit-message language (default English). A project overrides
+  each on its Members and settings tab (PM or admin); "ตามหน่วยงาน" follows the department.
+- **The AI works in the working language.** The drafter, the weekly summary, agent-result mapping, light agent tasks,
+  decision briefs, knowledge capture, the closing summary, topic actions and decision records carry one working-language
+  rule and one team-language rule, instead of "write in the language of the work item". The agent reads Thai
+  requirements as written and quotes them. Runners get the run's languages with the context pack and tell the agent to
+  work in English, write what people read in the team language, and commit in the commit language.
+- **What people read is in the team language.** It is asked for directly in the same call where possible. Runner text
+  that still arrives in another language (progress notes, `ask_human` questions, details and options, file titles,
+  knowledge, an agent task's report and summary, a code run's final summary) is translated at the MCP boundary. This
+  is one cached fast-model call billed to the project, only when the prose is not already in the team language. Code,
+  identifiers, commands, paths, markers and log lines are replaced by placeholders before the call, so the model never
+  sees them, and they come back exactly as written. Core parses markers such as `YODA-NO-CHANGE:` from the runner's own
+  text, never from a translation. A merge request description is translated too, with the agent's original in a closed
+  section. Only the calling runner's own live run is translated, and never work on a sensitive or production-site
+  defect.
+- **The original stays one click away.** Core keeps the original of a translated text in its own table, insert-only,
+  bound to the project and the exact text; the text carries only a mark with the original's id. The portal shows the original under the text
+  behind "แปลโดย AI · ดูต้นฉบับ", and the next step's context pack reads it, so hand-offs between AI steps stay in
+  English. A text a person edits, or a mark someone writes, has no original: people and the AI read the text as it is.
+  In the agent session view, any step of the agent can be translated on demand.
+- **A translation must be faithful, or people read the original.** Placeholders come back in order; the reply adds no
+  code, link, e-mail address, host name, command or SQL; and it covers the whole source (every paragraph, and most of
+  each long one). A translation too long for its field is not used, and a text that must be cut keeps its end with a
+  visible " […] ". Agentic AI steps read the originals too, in their messages and tool results.
+- **Tool approvals read in the team language.** The agent's purpose, why it stopped for an approval, and Yoda's AI's
+  reason on the task page are translated after the runner has its answer, with a toggle to the original; the runner
+  and the approval rules keep the text as written.
+- **Knowledge is stored in the team language** (people confirm the text the AI reads).
+- **Budget.** Translations count against the project's AI budget (`ai_calls` feature `translate:<where>`), with at most
+  600 translation calls per project a day even without a budget, two reserved per part before each call (the call
+  and its retry), at most 200 of them for one person or runner and 200 for all people together, so runners' writes
+  keep the rest. A failed translation is not retried for an hour, concurrent requests make one call, and
+  on-demand session translation is rate limited; the counts live in the database. On a sample round, English
+  working text was 34% fewer tokens than the same text in Thai (design §5).
+
 ## 1.83.0 — 2026-12-14
 
 **A central agent setup (baseline) for every runner, with shared memory.** One migration (`0098_agent_baseline`: the
