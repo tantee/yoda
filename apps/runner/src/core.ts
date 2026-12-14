@@ -46,6 +46,7 @@ import {
   PackBaseline,
   SetupScanPollBody,
   type ReportSetupScanInput,
+  WorkLanguage,
 } from '@yoda/shared'
 import { z } from 'zod'
 import { mcpUrl, type RunnerConfig } from './config.js'
@@ -152,6 +153,8 @@ const Outputs = {
     session: PackSession.optional(),
     /** 1.83.0: the run's agent baseline revision (absent from an older core; null: none). */
     baseline: PackBaseline.nullable().optional(),
+    /** Core 1.84+: the run's working, team and commit language; absent from older cores (the prompt then follows the goal's language). */
+    language: z.object({ working: WorkLanguage, team: WorkLanguage, commit: WorkLanguage }).optional(),
   }),
   get_agent_baseline: z.union([AgentBaselineBody, z.object({ revision: z.null() })]),
   setup_scan_poll: SetupScanPollBody,
@@ -169,7 +172,7 @@ const Outputs = {
   request_tool_approval: ToolApprovalState,
   tool_approval_status: ToolApprovalState,
   await_approval: z.object({ approvalId: z.string() }),
-  // 1.83.1: the shared schema (core up to 1.83.0 answered `{ ok: true }` only).
+  // 1.84.1: the shared schema (core up to 1.84.0 answered `{ ok: true }` only).
   report_tool_decisions: ReportToolDecisionsResult,
   submit_result: z.object({ outcome: z.enum(['accepted', 'needs_person', 'already_done', 'task_unavailable', 'repos_pending']) }),
   ask_human: z.object({ discussionId: z.string() }),

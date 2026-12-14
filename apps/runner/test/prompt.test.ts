@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildPrompt } from '../src/prompt.js'
+import { buildAgentPrompt, buildPrompt } from '../src/prompt.js'
 import { TOKEN } from './helpers.js'
 
 const RUN_ID = '00000000-0000-4000-8000-000000000001'
@@ -70,5 +70,42 @@ describe('buildPrompt with step files', () => {
 
   it('has no files section without files', () => {
     expect(buildPrompt(pack, RUN_ID)).not.toContain('Files for this step')
+  })
+})
+
+describe('language rules (core 1.84+)', () => {
+  const language = { working: 'en', team: 'th', commit: 'en' } as const
+
+  it('a code run works in English, writes for people in Thai, commits in English, and its summary is English', () => {
+    const p = buildPrompt({ ...pack, language }, RUN_ID)
+    expect(p).toContain('Your working language is English')
+    expect(p).toContain('What people read is written in Thai (technical terms may stay in English): post_progress notes, ask_human questions')
+    expect(p).toContain('Commit messages are in English.')
+    expect(p).toContain('Your final summary is in English: Yoda translates it for the team')
+    expect(p).toMatch(/posted as the task result \(write it in English: Yoda translates it for the team\)/)
+    // The rules come before the pack (stored text from people never comes first).
+    expect(p.indexOf('Language:')).toBeLessThan(p.indexOf(pack.text))
+  })
+
+  it('a project that commits in Thai and reads English', () => {
+    const p = buildPrompt({ ...pack, language: { working: 'en', team: 'en', commit: 'th' } }, RUN_ID)
+    expect(p).toContain('What people read is written in English:')
+    expect(p).toContain('Commit messages are in Thai.')
+  })
+
+  it('an agent task writes its report and summary in the team language', () => {
+    const p = buildAgentPrompt({ ...pack, language }, RUN_ID, { exec: false, withPatch: false, repoDirs: [], files: 'docx' })
+    expect(p).toContain('Your final message is the report people read, in Markdown, in Thai (technical terms may stay in English), and so is the summary of the result line.')
+    expect(p).toContain('and your report and its summary')
+    expect(p).toContain('"title": "<short Thai title>"')
+    expect(p).not.toContain('Commit messages are in')
+  })
+
+  it('an older core sends no language: the prompt follows the goal, as before', () => {
+    const p = buildPrompt(pack, RUN_ID)
+    expect(p).not.toContain('Language:')
+    const a = buildAgentPrompt(pack, RUN_ID, { exec: false, withPatch: false, repoDirs: [] })
+    expect(a).toContain('in the language of the goal (Thai or English)')
+    expect(a).not.toContain('Your working language')
   })
 })

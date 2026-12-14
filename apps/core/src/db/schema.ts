@@ -25,6 +25,7 @@ import {
 /** Binary columns (sealed secrets, small images). */
 const bytea = customType<{ data: Buffer; driverData: Buffer }>({ dataType: () => 'bytea' })
 import {
+  type ProjectLanguage,
   AccountType,
   AttendeeRole,
   MeetingResponse,
@@ -278,6 +279,8 @@ export const projects = pgTable(
     /** Agentic steps for the project (1.63.0, its PM): `{}` = the department's; only off or lower (ProjectStepAgent). */
     stepAgent: jsonb('step_agent').$type<Partial<ProjectStepAgent>>().notNull().default(sql`'{}'::jsonb`),
     /** The phase coordinator (phase A): on per project, off by default (D4), and its caps per item (null = the department's). */
+    /** 1.84.0 language settings: the project's working, team and commit language; each null or missing = the department's. */
+    language: jsonb('language').$type<ProjectLanguage>().notNull().default(sql`'{}'::jsonb`),
     coordinator: jsonb('coordinator').$type<ProjectCoordinator>().notNull().default(sql`'{"enabled":false,"capUsd":null,"capRunnerMinutes":null}'::jsonb`),
     createdBy: uuid('created_by').references(() => people.id),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -1405,6 +1408,57 @@ export const aiCalls = pgTable(
     index('ai_calls_task_created_idx').on(t.taskId, t.createdAt),
     index('ai_calls_work_item_idx').on(t.workItemId),
   ],
+)
+
+/**
+ * 1.84.0: translations of text a runner or an AI step wrote in the working language into the team language, cached per
+ * project by the hash of the masked source text, the target language and the prompt version, so a text read again (a
+ * retry, a re-render) costs nothing. `state` makes it single-flight: `pending` while one call translates it, `failed`
+ * (no usable translation) for an hour, so a text the model cannot translate is not paid for again and again.
+ */
+export const aiTranslations = pgTable('ai_translations', {
+  hash: text('hash').primaryKey(),
+  lang: text('lang').notNull(),
+  /** The translation (with the code placeholders of the masked source); null while pending or after a failure. */
+  text: text('text'),
+  state: text('state').$type<'pending' | 'done' | 'failed'>().notNull().default('done'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+})
+
+/**
+ * 1.84.0: the original a stored translation was made from, kept by core only (never in the text, which people and
+ * agents can write). Insert-only, one row per translation, under a random id the text's mark carries
+ * (`<!--yoda-translated:ID-->`). A reader checks the row's project and `textHash` (the exact text shown) too, so a
+ * copied or forged id, or a text edited since, finds nothing, and no later write can change an original.
+ */
+export const aiOriginals = pgTable('ai_originals', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  /** `sha256(shownText)` of the text the mark ends. */
+  textHash: text('text_hash').notNull(),
+  projectId: uuid('project_id').references(() => projects.id, { onDelete: 'cascade' }),
+  lang: text('lang').notNull(),
+  original: text('original').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+})
+
+/**
+ * 1.84.0: what translation used, in the database so every core process counts the same (security re-review of PR
+ * #166, B and E). `call`: model calls reserved before they are made (`parts` of a text), for the daily cap per project
+ * and the share per actor. `request`: on-demand translations, for the per-person and per-run rate limits; `lookup`: reads of an original. Kept two days.
+ */
+export const aiTranslationLog = pgTable(
+  'ai_translation_log',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    projectId: uuid('project_id').references(() => projects.id, { onDelete: 'cascade' }),
+    /** Who it is for: `person:<id>` (on demand) or `runner:<id>` (a runner's text). */
+    actor: text('actor'),
+    runId: uuid('run_id'),
+    kind: text('kind').$type<'call' | 'request' | 'lookup'>().notNull(),
+    parts: integer('parts').notNull().default(1),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('ai_translation_log_project_idx').on(t.projectId, t.kind, t.createdAt), index('ai_translation_log_actor_idx').on(t.actor, t.kind, t.createdAt)],
 )
 
 /**
@@ -5281,6 +5335,12 @@ export const toolApprovals = pgTable(
     /** 1.82.0: the agent stopped the round for this approval (`await_approval`), and why it cannot go on without it. */
     awaitedAt: timestamp('awaited_at', { withTimezone: true }),
     awaitWhy: text('await_why'),
+    /**
+     * 1.84.0: team-language translations of purpose, aiReason, note and awaitWhy for people (the job
+     * `approval-translate`), each with the text it translates: used only while the column still holds that text.
+     * The columns above stay as written: the runner and the approval rules read those.
+     */
+    shown: jsonb('shown').$type<Partial<Record<'purpose' | 'aiReason' | 'note' | 'awaitWhy', { from: string; to: string }>>>(),
   },
   (t) => [
     uniqueIndex('tool_approvals_request_idx').on(t.runId, t.requestKey),

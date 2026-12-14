@@ -1,3 +1,4 @@
+import { clipVisibly } from '../ai/language.js'
 import type {
   AskHumanInput,
   AwaitApprovalInput,
@@ -455,7 +456,17 @@ export type SubmitOutcome = 'accepted' | 'needs_person' | 'already_done' | 'task
  * was taken over, cancelled or superseded the run is `released`. Reported cost is logged to `ai_calls` (job
  * `runner`), so it counts toward the project's monthly budget, whatever the outcome.
  */
-export async function submitResult(deps: RunnerDeps, rc: RunnerCtx, input: SubmitInput): Promise<{ outcome: SubmitOutcome }> {
+export async function submitResult(
+  deps: RunnerDeps,
+  rc: RunnerCtx,
+  input: SubmitInput,
+  /**
+   * 1.84.0: the text people read (the result in the team language). Markers such as `YODA-NO-CHANGE:` are parsed from
+   * the runner's own `input.text`, never from a translation (security review of PR #166, finding 4).
+   */
+  opts: { display?: string } = {},
+): Promise<{ outcome: SubmitOutcome }> {
+  const display = opts.display ?? input.text
   const now = nowOf(deps)
   return runWork(deps, asOwner(rc), async (ctx) => {
     const { tx } = ctx
@@ -491,11 +502,11 @@ export async function submitResult(deps: RunnerDeps, rc: RunnerCtx, input: Submi
       outcome = 'needs_person'
     } else if (how?.ai) {
       const across = code && acrossRepos(await itemRepoLinks(tx, item.id))
-      const text = across ? `${input.text}\n\n${await mrListText(tx, item.id)}`.slice(0, 50000) : input.text
+      const text = across ? `${display}\n\n${await mrListText(tx, item.id)}`.slice(0, 50000) : display
       const done = await submitRunnerResult(ctx, task.id, text, { model: input.usage?.model ?? null, runId: run.id, ...(input.tests ? { tests: input.tests } : {}) })
       outcome = done || 'task_unavailable'
     } else if (how) {
-      await submitTask(ctx, rc.owner, task.id, { text: input.text, attachmentIds: [] })
+      await submitTask(ctx, rc.owner, task.id, { text: display, attachmentIds: [] })
       outcome = 'accepted'
     } else {
       outcome = task.state === 'accepted' ? 'already_done' : 'task_unavailable'
@@ -667,11 +678,13 @@ export async function awaitApproval(deps: RunnerDeps, rc: RunnerCtx, input: Awai
         // The agent stops waiting for it: a pending one is expired now (a person's answer is then a late one).
         ...(row.status === 'pending' ? { status: 'expired', decidedBy: 'timeout', decidedAt: now } : {}),
         awaitedAt: now,
-        awaitWhy: input.why?.trim() ? redactCommand(input.why.trim()).slice(0, 500) : null,
+        awaitWhy: input.why?.trim() ? clipVisibly(redactCommand(input.why.trim()), 500) : null,
       })
       .where(eq(toolApprovals.id, row.id))
       .returning()
     if (row.status === 'pending') await recordDecided(ctx, updated!, 'system')
+    // 1.84.0: the agent's why, in the team language for the people who answer (off the runner's path).
+    if (updated!.awaitWhy) ctx.jobs.push({ name: 'approval-translate', id: row.id })
     // D8: the runner keeps the worktree and the session; the answer goes back to it first.
     const home = keepsSessions(rc.runner) && (await capabilityOf(tx, item, task)) === 'code-change'
     if (home) {

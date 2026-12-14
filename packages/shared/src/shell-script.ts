@@ -80,7 +80,7 @@ class Parser {
   i = 0
   depth = 0
   structured = false
-  /** 1.83.1: the caller expands globs (`readScript`'s `glob`): an unquoted `*`, `?` or `[…]` is kept as a pattern. */
+  /** 1.84.1: the caller expands globs (`readScript`'s `glob`): an unquoted `*`, `?` or `[…]` is kept as a pattern. */
   constructor(readonly s: string, readonly globs = false) {}
 
   fail(why: string): never {
@@ -166,7 +166,7 @@ class Parser {
   }
 
   pipeline(): Command[] {
-    // 1.83.1: `! cmd` only turns the pipeline's exit status around: the same commands run.
+    // 1.84.1: `! cmd` only turns the pipeline's exit status around: the same commands run.
     this.blanks()
     if (this.keyword() === '!') {
       this.i++
@@ -274,7 +274,7 @@ class Parser {
   }
 
   /**
-   * 1.83.1: `[[ … ]]`, the shell's test: its words are neither split nor globbed. Read as the command `[[` with its
+   * 1.84.1: `[[ … ]]`, the shell's test: its words are neither split nor globbed. Read as the command `[[` with its
    * words up to `]]`; `&&`, `||`, `(`, `<` and `>` inside it are not read.
    */
   testCommand(): Simple {
@@ -388,7 +388,7 @@ class Parser {
       if (c === '`') this.fail('a command substitution (`…`)')
       if (c === '{' || c === '}') this.fail('a brace expansion or command group')
       if ((c === '*' || c === '?' || c === '[' || c === ']') && !assignment) {
-        // 1.83.1: `[` and `]` alone are words (the test command `[ -s f ]`): the shell globs nothing there.
+        // 1.84.1: `[` and `]` alone are words (the test command `[ -s f ]`): the shell globs nothing there.
         const alone = !parts.length && (c === '[' || c === ']') && /^(?:[\s;&|<>)]|$)/.test(this.peek(1))
         if (alone) {
           lit(c, false)
@@ -408,7 +408,7 @@ class Parser {
         continue
       }
       if (c === '~' && (!parts.length || lastText().endsWith('=') || lastText().endsWith(':'))) this.fail('a ~ expansion')
-      // 1.83.1: a test's comparison alone (`[ "$a" = b ]`, `[[ $a == b ]]`, `!=`, `=~`): a word, not an expansion.
+      // 1.84.1: a test's comparison alone (`[ "$a" = b ]`, `[[ $a == b ]]`, `!=`, `=~`): a word, not an expansion.
       const op = !parts.length ? /^(==|=~|!=|=)(?=[ \t\n;&|<>)]|$)/.exec(this.s.slice(this.i)) : null
       if (op) {
         lit(op[1]!, false)
@@ -416,7 +416,7 @@ class Parser {
         continue
       }
       if (c === '=' && !parts.length) this.fail('a word starting with = (zsh runs =command expansion)')
-      // 1.83.1: a `!` word alone (`[ ! -s f ]`): no pattern or history expansion there.
+      // 1.84.1: a `!` word alone (`[ ! -s f ]`): no pattern or history expansion there.
       if (c === '!' && !parts.length && /^(?:[ \t]|$)/.test(this.peek(1))) {
         lit(c, false)
         this.i++
@@ -516,7 +516,7 @@ class Flattener {
   constructor(readonly glob: ((pattern: string) => string[] | null) | null = null) {}
 
   /**
-   * 1.83.1: a command word as the shell makes it, globs expanded by the caller (`readScript`'s `glob`): the matches,
+   * 1.84.1: a command word as the shell makes it, globs expanded by the caller (`readScript`'s `glob`): the matches,
    * or the word itself when nothing matches (bash's default). A glob with a variable or a `$(…)` in it is not read.
    */
   words(w: Word, env: Env, where: FlatCommand['where']): string[] {
@@ -680,7 +680,7 @@ function collectAssigned(cmd: Command, into: Set<string>) {
 export function readScript(
   line: string,
   env: Record<string, string> = {},
-  /** 1.83.1: expands an unquoted glob (a pattern, `\` before a literal character): its matches, or null to refuse it. */
+  /** 1.84.1: expands an unquoted glob (a pattern, `\` before a literal character): its matches, or null to refuse it. */
   opts: { glob?: (pattern: string) => string[] | null } = {},
 ): ReadScript {
   const p = new Parser(line, !!opts.glob)

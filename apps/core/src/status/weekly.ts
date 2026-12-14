@@ -2,7 +2,8 @@ import { and, asc, desc, eq, gte, isNull, lt, ne, sql, type SQL } from 'drizzle-
 import type { WeeklySummaryOutcome, WeeklySummaryReason } from '@yoda/shared'
 import type { AppDeps } from '../app.js'
 import { AiFailed, AiRefused, errorSummary } from '../ai/gateway.js'
-import { WEEKLY_SUMMARY_SYSTEM } from '../ai/prompts.js'
+import { weeklySummarySystem } from '../ai/prompts.js'
+import { projectLanguages } from '../ai/language.js'
 import type { Db, Tx } from '../db/client.js'
 import { discussions, events, knowledgeEntries, people, projects, tasks, workItems } from '../db/schema.js'
 import type { JobRun } from '../jobs/queue.js'
@@ -307,7 +308,7 @@ async function summarize(
       feature: 'weekly-status',
       job: 'fast',
       projectId,
-      system: WEEKLY_SUMMARY_SYSTEM,
+      system: weeklySummarySystem(await projectLanguages(db, deps.config, projectId)),
       prompt: `Project: ${oneLine(project.name)}\nWeek: ${week}\n\n${material}`,
       maxOutputTokens: WEEKLY_MAX_OUTPUT_TOKENS,
       signal: run?.signal,

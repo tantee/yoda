@@ -34,6 +34,10 @@ const pending = computed(() => list.value?.approvals.filter((a) => a.status === 
 const decided = computed(() => list.value?.approvals.filter((a) => a.status !== 'pending' && !a.parked) ?? [])
 /** 1.82.0: a late answer is opened per row ("Answer now"), so the list stays short. */
 const answering = reactive<Record<string, boolean>>({})
+// 1.84.0: an approval's texts core translated, or the texts as the agent and Yoda's AI wrote them.
+const originals = reactive<Record<string, boolean>>({})
+type ApprovalText = 'purpose' | 'aiReason' | 'note' | 'awaitWhy'
+const txt = (a: ToolApprovalView, f: ApprovalText) => (originals[a.id] ? (a.original?.[f] ?? a[f]) : a[f])
 const shownDecided = computed(() => (showAll.value ? decided.value : decided.value.slice(0, 5)))
 const statusColor = (a: ToolApprovalView) => ({ pending: 'warning', approved: 'success', denied: 'error', expired: undefined })[a.status]
 const riskColor = (r: ToolApprovalView['aiRisk']) => (r === 'low' ? 'success' : r === 'medium' ? 'warning' : 'error')
@@ -104,13 +108,17 @@ useLiveEvents((e) => {
         <v-icon icon="mdi-pause-circle-outline" size="16" color="warning" aria-hidden="true" /> {{ t('toolApprovals.parkedTitle') }}
       </p>
       <code class="approvals__cmd">{{ a.normalized }}</code>
-      <p v-if="a.parked && a.awaitWhy" class="mb-0">{{ t('toolApprovals.parkedWhy', { why: a.awaitWhy }) }}</p>
-      <p v-if="a.purpose" class="mb-0">{{ t('toolApprovals.purpose') }}: {{ a.purpose }}</p>
+      <p v-if="a.parked && a.awaitWhy" class="mb-0">{{ t('toolApprovals.parkedWhy', { why: txt(a, 'awaitWhy') }) }}</p>
+      <p v-if="a.purpose" class="mb-0">{{ t('toolApprovals.purpose') }}: {{ txt(a, 'purpose') }}</p>
       <p class="mb-0 text-medium-emphasis">
         {{ t('toolApprovals.why') }}: {{ a.why }}<span v-if="a.repoPath"> · {{ a.repoPath }}</span>
       </p>
       <p v-if="a.aiReason" class="mb-0">
-        <v-chip v-if="a.aiRisk" size="x-small" variant="tonal" :color="riskColor(a.aiRisk)" class="mr-1">{{ t(`toolApprovals.risk.${a.aiRisk}`) }}</v-chip>{{ a.aiReason }}
+        <v-chip v-if="a.aiRisk" size="x-small" variant="tonal" :color="riskColor(a.aiRisk)" class="mr-1">{{ t(`toolApprovals.risk.${a.aiRisk}`) }}</v-chip>{{ txt(a, 'aiReason') }}
+      </p>
+      <p v-if="a.original" class="mb-0 text-caption text-medium-emphasis" data-testid="tool-approval-original">
+        {{ t('common.original.translated') }} ·
+        <a href="#" @click.prevent="originals[a.id] = !originals[a.id]">{{ t(originals[a.id] ? 'common.original.hide' : 'common.original.show') }}</a>
       </p>
       <p v-if="a.parked" class="mb-0 text-caption text-medium-emphasis">{{ t('toolApprovals.parkedHelp') }}</p>
       <p v-else-if="a.waitUntil" class="mb-0 text-caption text-medium-emphasis">{{ t('toolApprovals.until', { time: when(a.waitUntil) }) }}</p>
@@ -139,7 +147,7 @@ useLiveEvents((e) => {
         <v-chip size="x-small" variant="tonal" :color="statusColor(a)">{{ t(`toolApprovals.status.${a.status}`) }}</v-chip>
         <code class="approvals__cmd approvals__cmd--inline">{{ a.normalized }}</code>
         <span class="text-medium-emphasis">
-          {{ a.decidedBy ? t(`toolApprovals.by.${a.decidedBy}`, { name: a.deciderName ?? '' }) : '' }}<template v-if="a.scope === 'always'"> · {{ t('toolApprovals.forGood') }}</template><template v-if="a.lateAt"> · {{ t('toolApprovals.lateAnswered') }}<template v-if="a.lateUsed"> · {{ t('toolApprovals.lateUsed') }}</template></template><template v-if="a.note"> · {{ a.note }}</template>
+          {{ a.decidedBy ? t(`toolApprovals.by.${a.decidedBy}`, { name: a.deciderName ?? '' }) : '' }}<template v-if="a.scope === 'always'"> · {{ t('toolApprovals.forGood') }}</template><template v-if="a.lateAt"> · {{ t('toolApprovals.lateAnswered') }}<template v-if="a.lateUsed"> · {{ t('toolApprovals.lateUsed') }}</template></template><template v-if="a.note"> · {{ txt(a, 'note') }}</template><template v-if="a.original"> · <a href="#" @click.prevent="originals[a.id] = !originals[a.id]">{{ t(originals[a.id] ? 'common.original.hide' : 'common.original.show') }}</a></template>
         </span>
         <v-btn v-if="a.answerable && list.canDecide && !answering[a.id]" size="x-small" variant="text" color="primary" data-testid="tool-approval-answer-late" @click="answering[a.id] = true">{{ t('toolApprovals.answerLate') }}</v-btn>
         <div v-if="a.answerable && list.canDecide && answering[a.id]" class="approvals__item mt-1" data-testid="tool-approval-late">

@@ -1251,7 +1251,7 @@ describe('re-review 2 of PR #163 (L2): a subagent\'s calls go through the auto-m
   })
 })
 
-describe('1.83.1: live T-HIS round: reads with globs, and the agent polling its own background task', () => {
+describe('1.84.1: live T-HIS round: reads with globs, and the agent polling its own background task', () => {
   const tmp = tempDir()
   let wt: string
   let scope: SupervisorScope

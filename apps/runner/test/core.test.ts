@@ -37,7 +37,7 @@ function mcpServer(): Server {
         return text({ outcome: 'accepted' })
       case 'release_task':
         return text({ released: true })
-      // 1.83.1: core 1.80.0 to 1.83.0 answered { ok: true } (and from 1.83.1 also { recorded }).
+      // 1.84.1: core 1.80.0 to 1.84.0 answered { ok: true } (and from 1.84.1 also { recorded }).
       case 'report_tool_decisions':
         return text((args as { decisions?: unknown[] })?.decisions?.length ? { ok: true, recorded: 1 } : { ok: true })
       default:
@@ -88,7 +88,7 @@ describe('CoreClient', () => {
     }
   })
 
-  it("1.83.1: reads core's report_tool_decisions answer, an older core's { ok: true } too", async () => {
+  it("1.84.1: reads core's report_tool_decisions answer, an older core's { ok: true } too", async () => {
     const core = await connectCore(cfg())
     try {
       expect(await core.reportToolDecisions({ runId: RUN_ID, decisions: [] })).toEqual({ ok: true })

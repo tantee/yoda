@@ -92,7 +92,7 @@ export type SupervisorScope = {
   home?: string
   /** 1.82.0: the runner's git broker is on: the agent fetches, pulls and pushes its own task branch (`judgeBrokered`). */
   gitBroker?: { branch: string; defaultBranch: string }
-  /** 1.83.1: the run's id: Claude Code's folder of the run's background tasks is found by it (`agentTaskDirs`). */
+  /** 1.84.1: the run's id: Claude Code's folder of the run's background tasks is found by it (`agentTaskDirs`). */
   runId?: string
 }
 
@@ -129,7 +129,7 @@ export function agentTempDirs(worktree: string, env: NodeJS.ProcessEnv = process
 }
 
 /**
- * 1.83.1: Claude Code's folder of this run's background tasks, found by the run's id (the session's id): under
+ * 1.84.1: Claude Code's folder of this run's background tasks, found by the run's id (the session's id): under
  * `/tmp/claude-<uid>/`, a folder whose name holds the run's id (the agent's working folder, written with dashes), then
  * `<runId>/tasks`. Live, Claude Code named the first folder after a path `agentTempDirs` did not guess. None of the
  * three may be a link (each is checked with lstat), so the root stays where it is named; read only, like the worktree.
@@ -166,7 +166,7 @@ export function agentTaskDirs(runId: string, env: NodeJS.ProcessEnv = process.en
 }
 
 /**
- * 1.83.1: an unquoted glob in a command, expanded as bash would against the worktree (`*`, `?`, `[…]`; no globstar:
+ * 1.84.1: an unquoted glob in a command, expanded as bash would against the worktree (`*`, `?`, `[…]`; no globstar:
  * `**` is `*`; names starting with a dot only when the pattern's part does). Only when the part before the first glob
  * names a place inside the run's read roots, and within limits; null otherwise (the command goes to supervision).
  * Each match is then judged as a path like any other word (links followed, credentials kept for a person).
@@ -489,7 +489,7 @@ const NUM = /^\+?\d+[kKmMgGbBcw]?$/
 const SPECS: Record<string, Spec> = {
   ls: { flags: 'aAlh1rtSdFpicunogsmkT', long: ['--all', '--almost-all', '--human-readable', '--directory', '--classify', '--inode', '--size', '--reverse'], values: { '--color': 'opt', '--sort': 'text', '--time-style': 'text' } },
   cat: { flags: 'nbsvetTE' },
-  // 1.83.1: pgrep lists processes by name or command line (pkill, its sibling, is not here; -F reads a file).
+  // 1.84.1: pgrep lists processes by name or command line (pkill, its sibling, is not here; -F reads a file).
   pgrep: { flags: 'flaxinoqvc', operands: 'text', max: 1 },
   head: { flags: 'qv', values: { '-n': 'num', '-c': 'num', '--lines': 'num', '--bytes': 'num' }, dashNumber: true },
   tail: { flags: 'qvr', values: { '-n': 'num', '-c': 'num', '--lines': 'num', '--bytes': 'num' }, dashNumber: true },
@@ -622,14 +622,14 @@ function judgeSpec(name: string, spec: Spec, args: string[], worktree: string, r
  * sed as a filter that prints (1.82.0): `sed -n '<lines>p' <file>`, and `… | sed -E 's/a/b/g'`. Options that only
  * change how it reads (`-n`, `-E`/`-r`, `-s`, `-u`, `-z`, `-e`), and a script of commands that only print or edit the
  * text it reads (`sedPrints`). A script file (`-f`) and the commands that write a file or run one (`w`, `W`, `r`, `R`,
- * `e`, `s///w`, `s///e`) go to supervision. 1.83.1: writing in place (`-i`) the worktree's own files, like the Edit
+ * `e`, `s///w`, `s///e`) go to supervision. 1.84.1: writing in place (`-i`) the worktree's own files, like the Edit
  * tool, and adding text (`a`, `i`, `c`).
  */
 function judgeSed(args: string[], worktree: string, roots: string[]): Verdict {
   const scripts: string[] = []
   const files: string[] = []
   let fromE = false
-  // 1.83.1: editing in place (`-i`, `-i ''`, `-i.bak`, `--in-place[=.bak]`), GNU and BSD.
+  // 1.84.1: editing in place (`-i`, `-i ''`, `-i.bak`, `--in-place[=.bak]`), GNU and BSD.
   let inPlace = false
   // BSD's `-i ''`: GNU would read '' as the script and the next word as a file, so that word must be one too.
   let ambiguous = false
@@ -671,7 +671,7 @@ function judgeSed(args: string[], worktree: string, roots: string[]): Verdict {
     if (!sedPrints(sc)) return asked('a sed script with a command that may write a file or run a program (w, W, r, R, e, s///w, s///e): only printing, adding text and s/…/…/ edits run without a person')
   }
   if (inPlace) {
-    // 1.83.1: what the Edit tool already does: change files in the worktree. Each file (links followed) is in the
+    // 1.84.1: what the Edit tool already does: change files in the worktree. Each file (links followed) is in the
     // worktree, and not git's, Claude Code's, a hook's or a credential file.
     if (!files.length) return asked('sed -i without a file')
     for (const o of [...files, ...(ambiguous ? scripts.slice(0, 1) : [])]) {
@@ -775,7 +775,7 @@ export function sedPrints(script: string): boolean {
     i++
     if (c === '{') continue
     if ((c === 'a' || c === 'i' || c === 'c') && i <= s.length) {
-      // 1.83.1: text to add (`a\ text`, `a text`, GNU and BSD): everything to the end of the line (a backslash-newline
+      // 1.84.1: text to add (`a\ text`, `a text`, GNU and BSD): everything to the end of the line (a backslash-newline
       // goes on) is text, never a command; it only ends up in the output.
       for (; i < s.length && s[i] !== '\n'; i++) if (s[i] === '\\') i++
       continue
@@ -848,7 +848,7 @@ const FILE_WRITE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit'])
  * redirect to a file, an option it does not know, a shell expansion the reader refuses, goes to supervision.
  */
 export function judgeLocally(req: PromptRequest, scope: SupervisorScope): LocalVerdict {
-  // 1.83.1: and Claude Code's folder of the run's background tasks, found by the run's id once it is there.
+  // 1.84.1: and Claude Code's folder of the run's background tasks, found by the run's id once it is there.
   const roots = [...new Set([...scope.roots, ...(scope.runId ? agentTaskDirs(scope.runId) : [])].map((r) => canon(r)))]
   const writable = [...new Set(scope.writable.map((r) => canon(r)))]
   const tool = req.tool_name
@@ -888,7 +888,7 @@ export function judgeLocally(req: PromptRequest, scope: SupervisorScope): LocalV
     segments = read.segments
     background = read.operators.includes('&')
   } else {
-    // 1.83.1: an unquoted glob is expanded against the worktree, and each match judged as a path.
+    // 1.84.1: an unquoted glob is expanded against the worktree, and each match judged as a path.
     const script = readScript(command, scope.home ? { HOME: scope.home } : {}, { glob: (pattern) => expandGlob(pattern, scope.worktree, roots) })
     if (!script.ok) return { verdict: 'escalate', why: `the runner's policy does not read ${script.why}`, normalized }
     const control = script.assigned.find(controlsShell)
@@ -921,7 +921,7 @@ export function judgeLocally(req: PromptRequest, scope: SupervisorScope): LocalV
   const outputs = writable.filter((w) => w !== canon(scope.worktree))
   // Re-review 3 of PR #163, R2: a call Claude Code runs in the background (`run_in_background`) that waits (sleep, wait,
   // a loop) would read its files later, after the runner last looked at the worktree (relook): a person's call.
-  // 1.83.1: unless all it reads is Claude Code's folder of the run's background tasks (no worktree link reaches it).
+  // 1.84.1: unless all it reads is Claude Code's folder of the run's background tasks (no worktree link reaches it).
   const taskDirs = scope.runId ? agentTaskDirs(scope.runId).map((d) => canon(d)) : []
   if (req.input.run_in_background === true && (flat || segments.some((seg) => ['sleep', 'wait'].includes(unwrapCommand(seg.argv, pinned).argv[0] ?? ''))) && !readsOnlyTaskOutput(segments, taskDirs, scope.worktree, pinned)) {
     escalate ??= 'it runs in the background and waits, so it would read files after the runner last looked at the worktree'
@@ -1137,7 +1137,7 @@ function judgeSegment(seg: ShellSegment, worktree: string, roots: string[], link
     if (args[0] === 'run' && args.length > 1 && sandbox && !args.some(isDynamic)) return allowed('yoda-check run runs it in the runner\'s sandbox')
     return asked(sandbox ? 'yoda-check takes one check name, or run and a command' : 'yoda-check takes one check name')
   }
-  // 1.83.1: the shell's tests (`[ -s f ]`, `[[ … ]]`, `test`) only look at files and compare words.
+  // 1.84.1: the shell's tests (`[ -s f ]`, `[[ … ]]`, `test`) only look at files and compare words.
   if (name === '[' || name === '[[' || name === 'test') return judgeTest(name, args, worktree, roots)
   if (name === 'sed') return judgeSed(args, worktree, roots)
   if (name === 'find') return judgeFind(args, worktree, roots)
@@ -1151,7 +1151,7 @@ function judgeSegment(seg: ShellSegment, worktree: string, roots: string[], link
 }
 
 /**
- * 1.83.1: a background wait that reads only files in Claude Code's folder of the run's background tasks
+ * 1.84.1: a background wait that reads only files in Claude Code's folder of the run's background tasks
  * (`agentTaskDirs`): its commands only wait, print, test or read, each file it names is in that folder (links
  * followed), and grep's pattern is the only other word. Nothing it reads is in the worktree, so no link brought in later
  * reaches it.
@@ -1182,7 +1182,7 @@ function readsOnlyTaskOutput(segments: ShellSegment[], taskDirs: string[], workt
 const TEST_FILE_OPS = new Set(['-a', '-b', '-c', '-d', '-e', '-f', '-g', '-h', '-k', '-p', '-r', '-s', '-u', '-w', '-x', '-G', '-L', '-N', '-O', '-S'])
 
 /**
- * 1.83.1: `test`, `[ … ]` and `[[ … ]]`: true or false from files and words, nothing run or written. A file a test
+ * 1.84.1: `test`, `[ … ]` and `[[ … ]]`: true or false from files and words, nothing run or written. A file a test
  * looks at is judged as a path (inside the run's read roots, links followed); `-nt`, `-ot` and `-ef` take two.
  * `-t` (a terminal) and `-v` (a variable) are left out of the file tests.
  */

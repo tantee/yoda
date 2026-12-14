@@ -110,7 +110,7 @@ describe('CRX3 packer and verifier', () => {
     expect(bad.stderr).toContain(`has ID ${id}, expected ${other}`)
     expect(run('verify', join(dir, 'in.zip')).status).toBe(1)
     expect(run('nonsense').status).toBe(2)
-  })
+  }, 30_000) // It runs the CLI several times: about 3 s here, over 5 s on a busy CI runner.
 })
 
 /** The 16-byte crx_id in a CRX made by packCrx3 (the first 16 bytes of SHA-256 over the key). */

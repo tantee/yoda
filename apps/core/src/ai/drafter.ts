@@ -6,7 +6,8 @@ import { buildContextPack, renderContextPack } from '../knowledge/context-pack.j
 import { runWork } from '../work/context.js'
 import { draftView, draftViewData, failAiTask, submitAiResult, taskDefinition } from '../work/engine.js'
 import { AiFailed, AiRefused, errorSummary } from './gateway.js'
-import { SYSTEM_PROMPT, viewPrompt } from './prompts.js'
+import { draftSystemPrompt, viewPrompt } from './prompts.js'
+import { projectLanguages } from './language.js'
 import { decideStep, recordFallback, resumeStep, runnerOutcome, runStep, stepLimits, type StepEnd, type StepProfile } from './steps.js'
 
 /** Upper bound for one draft: long documents fit, a runaway generation does not run up the bill. */
@@ -100,12 +101,13 @@ const awaitsAi = (task: TaskRow | undefined): task is TaskRow => !!task && task.
 async function oneCallDraft(deps: DrafterDeps, task: TaskRow, run: { signal?: AbortSignal }): Promise<void> {
   const view = await producedView(deps, task)
   const { pack, overBudget } = await buildContextPack(deps, task.id)
+  const langs = await projectLanguages(deps.db, deps.config, task.projectId)
   const { text: raw, model } = await deps.ai.generateText({
     feature: 'drafter',
     job: 'draft',
     projectId: task.projectId,
     taskId: task.id,
-    system: view ? SYSTEM_PROMPT + viewPrompt(view) : SYSTEM_PROMPT,
+    system: view ? draftSystemPrompt(langs) + viewPrompt(view, langs) : draftSystemPrompt(langs),
     prompt: renderContextPack(pack),
     maxOutputTokens: DRAFT_MAX_OUTPUT_TOKENS,
     signal: run.signal,
@@ -224,6 +226,7 @@ export async function draftProfile(deps: DrafterDeps, task: TaskRow): Promise<{ 
   const { pack, overBudget } = await buildContextPack(deps, task.id)
   const facing = requesterFacing(def, task)
   const design = own?.produces === 'design' || own?.view === 'design'
+  const langs = await projectLanguages(deps.db, deps.config, task.projectId)
   return {
     overBudget,
     profile: {
@@ -233,7 +236,7 @@ export async function draftProfile(deps: DrafterDeps, task: TaskRow): Promise<{ 
       workItemId: task.workItemId,
       billing: { projectId: task.projectId },
       feature: 'drafter',
-      system: [SYSTEM_PROMPT, view ? viewPrompt(view) : '', ...LOOP_DRAFT_RULES, doneRules(checklist), design ? DESIGN_REPOS_RULE : ''].filter(Boolean).join('\n'),
+      system: [draftSystemPrompt(langs), view ? viewPrompt(view, langs) : '', ...LOOP_DRAFT_RULES, doneRules(checklist), design ? DESIGN_REPOS_RULE : ''].filter(Boolean).join('\n'),
       prompt: renderContextPack(pack),
       requesterFacing: facing,
       maxOutputTokens: DRAFT_MAX_OUTPUT_TOKENS,

@@ -340,6 +340,8 @@ async function remove() {
             <span class="d-block text-caption text-medium-emphasis">{{ project.noAi ? t('projects.web.noAi') : t('projects.web.help') }}</span>
             <v-alert v-if="webError" type="error" variant="tonal" density="compact" class="mt-2" data-testid="web-error">{{ webError }}</v-alert>
           </div>
+          <div class="text-body-2 font-weight-medium">{{ t('projects.language.label') }}</div>
+          <ProjectLanguageSetting :project="project" :can-manage="canManage" @changed="emit('changed')" />
           <div class="text-body-2 font-weight-medium">{{ t('projects.refresh.label') }}</div>
           <div data-testid="refresh-setting">
             <template v-if="canManage">

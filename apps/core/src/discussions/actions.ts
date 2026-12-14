@@ -1,3 +1,4 @@
+import { projectLanguages } from '../ai/language.js'
 import {
   ACTION_CREATE_PER_HOUR,
   ACTION_DAILY_RUNS,
@@ -601,7 +602,8 @@ export async function runActionProposals(deps: ActionDeps, discussionId: string,
       .orderBy(desc(agendas.meetingAt))
     const withNotes = items.find((i) => i.item.notes.trim()) ?? items[0] ?? null
     if (d.state !== 'decided' && !withNotes?.item.notes.trim()) return
-    const lang: 'th' | 'en' = isThai(`${d.question}\n${d.details}`) ? 'th' : 'en'
+    // 1.84.0: people read the proposed actions in the team language (no longer the topic's own language).
+    const lang: 'th' | 'en' = (await projectLanguages(db, deps.config, d.projectId)).team
     // People: the project's members, the meetings' attendees and chairs, the raiser.
     const ids = new Set<string>([d.raisedBy, ...items.flatMap((i) => [...(i.chair ? [i.chair] : []), ...i.attendees])])
     if (d.projectId) for (const m of await db.select({ id: projectMembers.personId }).from(projectMembers).where(eq(projectMembers.projectId, d.projectId))) ids.add(m.id)

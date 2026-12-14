@@ -3,12 +3,17 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { eq } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { agentRuns, people, projectMembers, projects, runners, runSessionEvents, tasks, workItems } from '../src/db/schema.js'
+import { agentRuns, defectReports, people, projectMembers, projects, runners, runSessionEvents, tasks, workItems } from '../src/db/schema.js'
 import { InlineJobQueue } from '../src/jobs/queue.js'
 import { newRunnerToken } from '../src/runners/tokens.js'
 import { pruneSessions, SESSION_STEPS_MAX } from '../src/runners/session.js'
 import { latestTemplate } from '../src/workflow/seed.js'
-import { resetDb, testDb } from './helpers.js'
+import { mockModels, resetDb, testDb } from './helpers.js'
+import { thaiTranslator } from './ai-mocks.js'
+import { AiGateway } from '../src/ai/gateway.js'
+import { toTeamLanguage } from '../src/ai/language.js'
+import type { AppDeps } from '../src/app.js'
+import { TRANSLATED_MARK } from '@yoda/shared'
 import { auth, login, makeApp, type Who } from './support.js'
 
 let app: FastifyInstance
@@ -193,5 +198,58 @@ describe('run sessions', () => {
     await db.update(agentRuns).set({ state: 'succeeded', endedAt: new Date(Date.now() - 100 * 86_400_000) }).where(eq(agentRuns.id, runId))
     expect(await pruneSessions(db, new Date())).toBe(1)
     expect(await db.select().from(runSessionEvents)).toEqual([])
+  })
+
+  describe('security review of PR #166', () => {
+    const useThai = (calls: string[] = []) => {
+      const deps = app.deps as AppDeps
+      deps.ai = new AiGateway({ db: deps.db, bus: deps.bus, models: mockModels({ fast: thaiTranslator('กำลังอ่านโค้ด', calls) }), config: deps.config })
+      return calls
+    }
+    const translate = (runId: string, seq: number, who: Who = dev) =>
+      app.inject({ method: 'POST', url: `/runs/${runId}/session/translate`, headers: auth(who), payload: { seq } })
+
+    it('finding 3: on-demand translation is rate limited per person, on top of the cache', async () => {
+      const calls = useThai()
+      const r1 = await addRunner('r1')
+      const runId = await claim(r1.token)
+      await post(r1.token, runId, [step({ text: 'Reading the transfer service before the change' })])
+      const codes: number[] = []
+      for (let n = 0; n < 21; n++) codes.push((await translate(runId, 1)).statusCode)
+      expect(codes.slice(0, 20).every((c) => c === 200)).toBe(true)
+      expect(codes[20]).toBe(429)
+      expect(calls).toHaveLength(1)
+    })
+
+    it('finding 6: a sensitive defect\'s session is never sent to the translator', async () => {
+      const calls = useThai()
+      const db = await testDb()
+      await db.insert(defectReports).values({ workItemId, kind: 'defect', severity: 'major', steps: [], pageUrl: 'https://app.example.org/', backendBuilds: [], client: {} as never, capturedAt: new Date(), reportedBy: ownerId, sensitive: true })
+      const r1 = await addRunner('r1')
+      const runId = await claim(r1.token)
+      await post(r1.token, runId, [step({ text: 'Patient HN 1234567 was moved to ward 5 by mistake' })])
+      expect((await translate(runId, 1)).json()).toMatchObject({ text: expect.stringContaining('was moved to ward 5 by mistake'), translated: false })
+      expect(calls).toHaveLength(0)
+    })
+
+    it('finding 1: the portal gets an original only for the exact text, in a project the reader sees', async () => {
+      useThai()
+      const english = 'Refused the transfer of a bed that is still in use.'
+      const out = await toTeamLanguage(app.deps as AppDeps, { projectId, text: english, feature: 'x' })
+      expect(out).toContain(TRANSLATED_MARK)
+      const ask = (text: string, who: Who = dev) => app.inject({ method: 'POST', url: '/translations/original', headers: auth(who), payload: { text } })
+      expect((await ask(out)).json()).toEqual({ original: { lang: 'en', text: english } })
+      expect((await ask(out.replace('กำลัง', 'ได้'))).json()).toEqual({ original: null })
+      expect((await ask(`ข้อความ\n\n${TRANSLATED_MARK}`)).json()).toEqual({ original: null })
+      const outsider = await login(app, 'outsider', { staff: true })
+      expect((await ask(out, outsider)).json()).toEqual({ original: null })
+      // Re-review D: staff only; a person who is not staff gets 403, even with a member row in the project.
+      const requester = await login(app, 'req')
+      const db = await testDb()
+      const [req] = await db.select().from(people).where(eq(people.username, 'req'))
+      await db.insert(projectMembers).values({ projectId, personId: req!.id, roles: ['DEV'] })
+      expect((await ask(out, requester)).statusCode).toBe(403)
+      expect((await app.inject({ method: 'POST', url: '/translations/original', payload: { text: out } })).statusCode).toBe(401)
+    })
   })
 })

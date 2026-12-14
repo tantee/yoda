@@ -1,6 +1,7 @@
 import { asSchema, embedMany, isStepCount, Output, streamText, type LanguageModel, type ModelMessage, type ToolSet } from 'ai'
 import { AiErrorClass, minReasoning, USAGE_FEATURES, type AiUsage, type ChatStopReason, type ProjectAiUsage, type ReasoningLevel, type WebSearchResult } from '@yoda/shared'
 import { providerErrorClass, recordAiFailure } from './failures.js'
+import { withOriginals, withOriginalsDeep } from './language.js'
 import { cleanThinking, jsonInstruction, parseObject } from './json-output.js'
 import { and, eq, gte, inArray, isNull, sql, type SQL } from 'drizzle-orm'
 import type { ZodType, ZodTypeDef } from 'zod'
@@ -417,7 +418,38 @@ export class AiGateway {
    * transient provider error.
    */
   generateText(input: Parameters<AiGateway['generateTextCall']>[0] & CallSite): Promise<{ text: string; model: string }> {
-    return this.tracked(input, input.job, input.projectId, () => this.retryOnce(input.signal, (extraRoom) => this.generateTextCall(input, { extraRoom })))
+    return this.tracked(input, input.job, input.projectId, async () => {
+      const resolved = await this.readOriginals(input, input.projectId)
+      return this.retryOnce(input.signal, (extraRoom) => this.generateTextCall(resolved, { extraRoom }))
+    })
+  }
+
+  /**
+   * 1.84.0: the prompt as the model reads it: fenced stored texts core translated, in the originals it kept for them
+   * in this project (security re-review of PR #166, F). Every other translation mark is dropped.
+   */
+  private async readOriginals<T extends { system: string; prompt: string }>(input: T, projectId: string | null): Promise<T> {
+    const system = await withOriginals(this.deps.db, projectId, input.system)
+    const prompt = await withOriginals(this.deps.db, projectId, input.prompt)
+    return system === input.system && prompt === input.prompt ? input : { ...input, system, prompt }
+  }
+
+  /**
+   * 1.84.0: an agentic run reads originals too (security re-review 2 of PR #166, F′): the system prompt and the
+   * messages it is given, and every tool result as the tool returns it, through `withOriginalsDeep`.
+   */
+  private async chatOriginals<T extends { system: string; messages: ModelMessage[]; tools: ToolSet }>(input: T, projectId: string | null): Promise<T> {
+    const db = this.deps.db
+    const system = await withOriginals(db, projectId, input.system)
+    const messages = await withOriginalsDeep(db, projectId, input.messages)
+    const tools: ToolSet = {}
+    for (const [name, t] of Object.entries(input.tools)) {
+      const execute = t.execute
+      tools[name] = execute
+        ? ({ ...t, execute: async (args: unknown, options: unknown) => withOriginalsDeep(db, projectId, await (execute as (a: unknown, o: unknown) => unknown)(args, options)) } as typeof t)
+        : t
+    }
+    return { ...input, system, messages, tools }
   }
 
   /** Runs `call`, and once more when the first attempt failed in a way a retry may fix (retryableAiFailure). */
@@ -531,9 +563,10 @@ export class AiGateway {
    * the AI failure log gets the final failure, with a message that says what happened (never the model's text).
    */
   generateObject<T>(input: Parameters<AiGateway['generateObjectCall']>[0] & { schema: ZodType<T, ZodTypeDef, unknown> } & CallSite): Promise<{ object: T; model: string }> {
-    return this.tracked(input, input.job, billedProject(input.billing), () =>
-      this.retryOnce(input.signal, (extraRoom) => this.generateObjectCall<T>(input, { extraRoom })),
-    )
+    return this.tracked(input, input.job, billedProject(input.billing), async () => {
+      const resolved = await this.readOriginals(input, billedProject(input.billing))
+      return this.retryOnce(input.signal, (extraRoom) => this.generateObjectCall<T>(resolved, { extraRoom }))
+    })
   }
 
   private async generateObjectCall<T>(
@@ -653,7 +686,7 @@ export class AiGateway {
   chat(input: Parameters<AiGateway['chatCall']>[0] & CallSite): ReturnType<AiGateway['chatCall']> {
     const projectId = billedProject(input.billing)
     return this.tracked(input, input.job, projectId, async () => {
-      const out = await this.chatCall(input)
+      const out = await this.chatCall(await this.chatOriginals(input, projectId))
       // A run that ended without its answer (but returns what it has) is a failure all the same: in the log.
       if (out.failure) {
         const spec = this.deps.models.ids[input.job]

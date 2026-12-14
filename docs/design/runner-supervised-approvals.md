@@ -531,7 +531,7 @@ pushing. Everything else is the runner's policy or Yoda's AI:
   worktree (the evidence folder, a files task's `out/`), after links are followed. Not the folder itself, not
   `.git`/`.claude`, not a secret's name. The worktree's own files still go to supervision.
 
-- **1.83.1, from the first live 1.82 round.** Globs: `readScript` takes a `glob` expander; the runner's
+- **1.84.1, from the first live 1.82 round.** Globs: `readScript` takes a `glob` expander; the runner's
   (`expandGlob`) expands an unquoted `*`, `?` or `[…]` against the worktree as bash would, only when the folder before
   the glob is inside the read roots, and each match is judged as a path (links followed, credentials to a person).
   Without an expander (core's `hardRisk`) a glob is still unreadable. `[ … ]`, `[[ … ]]` (neither split nor globbed)

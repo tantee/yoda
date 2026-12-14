@@ -435,10 +435,10 @@ export const ReportToolDecisionsInput = z.object({
 })
 export type ReportToolDecisionsInput = z.infer<typeof ReportToolDecisionsInput>
 /**
- * 1.83.1: `report_tool_decisions`' answer, one schema for both sides. Core 1.80.0 to 1.83.0 answered `{ ok: true }`
+ * 1.84.1: `report_tool_decisions`' answer, one schema for both sides. Core 1.80.0 to 1.84.0 answered `{ ok: true }`
  * while the runner expected `{ recorded }`, so every run ended with "could not report the supervisor's decisions:
  * bad_response" (the timeline entry was recorded all the same). Core now answers both (`recorded`: how many distinct
- * calls), so a runner of 1.80.0 to 1.83.0 reads it, and the runner accepts an older core's `{ ok: true }`.
+ * calls), so a runner of 1.80.0 to 1.84.0 reads it, and the runner accepts an older core's `{ ok: true }`.
  */
 export const ReportToolDecisionsResult = z.object({ ok: z.literal(true), recorded: z.number().int().optional() })
 export type ReportToolDecisionsResult = z.infer<typeof ReportToolDecisionsResult>
@@ -450,6 +450,10 @@ export const approvalBindingText = (i: { runId: string; tool: string; command: s
 
 /** Security review of PR #163, L2: how long a late approval counts (it is used once, then the agent asks again). */
 export const LATE_APPROVAL_HOURS = 24
+
+/** 1.84.0: the texts of an approval people read, by field. */
+export const ApprovalTexts = z.object({ purpose: z.string(), aiReason: z.string(), note: z.string(), awaitWhy: z.string() }).partial()
+export type ApprovalTexts = z.infer<typeof ApprovalTexts>
 
 export const ToolApprovalView = z.object({
   id: uuid,
@@ -489,6 +493,11 @@ export const ToolApprovalView = z.object({
   lateAt: z.string().nullable().default(null),
   /** Security review of PR #163, L2: a late approval the agent's call already used (once). */
   lateUsed: z.boolean().default(false),
+  /**
+   * 1.84.0: `purpose`, `aiReason`, `note` and `awaitWhy` above are in the team language when core translated them;
+   * these are the texts as the agent and Yoda's AI wrote them (only the translated ones), for the "original" toggle.
+   */
+  original: ApprovalTexts.nullable().default(null),
 })
 export type ToolApprovalView = z.infer<typeof ToolApprovalView>
 

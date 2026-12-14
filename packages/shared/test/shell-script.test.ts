@@ -114,7 +114,7 @@ describe('security review of PR #163', () => {
   })
 })
 
-describe('1.83.1: globs, tests and !', () => {
+describe('1.84.1: globs, tests and !', () => {
   const argv = (line: string, glob?: (p: string) => string[] | null) => {
     const r = readScript(line, {}, glob ? { glob } : {})
     return r.ok ? r.commands.map((c) => c.argv) : r.why
