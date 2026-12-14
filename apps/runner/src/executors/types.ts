@@ -209,8 +209,14 @@ export function agentEnv(env: NodeJS.ProcessEnv, executor: 'claude' | 'codex' = 
   }
   out.CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR = '1'
   // Security review of PR #169, S5: the shell sorts a glob's matches by the locale's collation; byte order is the
-  // supervisor's (expandGlob). LC_ALL would override it, so it goes.
+  // supervisor's (expandGlob). LC_ALL would override it, so it goes. Re-review N4: what LC_ALL set (UTF-8 text, a
+  // host's language) stays, category by category: only the collation changes.
+  const all = out.LC_ALL
   delete out.LC_ALL
+  if (all) {
+    out.LANG = all
+    for (const k of ['LC_CTYPE', 'LC_NUMERIC', 'LC_TIME', 'LC_MONETARY', 'LC_MESSAGES']) out[k] = all
+  }
   out.LC_COLLATE = 'C'
   if (out.PATH !== undefined) out.PATH = agentPath(out.PATH)
   return out

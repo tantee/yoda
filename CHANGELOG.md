@@ -46,6 +46,15 @@ Upgrade runners and core (the portal is unchanged apart from the version).
   as `--include=*.java`) and a match that starts with `-` are not read; the agent's shell sorts matches in byte order
   (`LC_COLLATE=C`, no `LC_ALL`). A background wait's grep takes its pattern only as its first plain word (no `-e`,
   `-f` or long options). `pgrep` without `-a` and `-l` (they print every process's command line).
+- **Security re-review.** In `[`, `[[` and `test`, a word that is not a plain literal (`"$x"`, `$(…)`, `"$1"`,
+  `-"$x"`) goes to a person, except the one word after `-n` or `-z`: `[` picks its operator after expansion, so
+  `x=$(echo -v); [ "$x" 'a[$(…)]' ]` ran a command. A glob's matches fill only file operands, after a literal script
+  or pattern: never the command, a test's word, sed's script or BSD suffix, the first plain word of grep, awk and
+  the like, or any word of find (the runner sorted matches by UTF-16 and the shell by bytes, so `sed -n *` could
+  take another file as its script); a `for f in *` loop's name counts as the glob. A match with a control character
+  or outside ASCII is not read, and matches are sorted by UTF-8 bytes. `sed -i` is read as the sed on the agent's
+  PATH reads it, not the runner's. The agent's shell keeps the host's language (`LC_ALL`'s value moves to `LANG`
+  and each `LC_*`); only `LC_COLLATE` is `C`.
 - **"could not report the supervisor's decisions: bad_response".** Every supervised run ended with this line in the
   runner's log: core (1.80.0 to 1.84.0) answered `report_tool_decisions` with `{ ok: true }`, the runner expected
   `{ recorded }`. The timeline entry was recorded all the same. Both sides now use one schema

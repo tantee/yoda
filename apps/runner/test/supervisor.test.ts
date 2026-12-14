@@ -3,7 +3,8 @@ import { existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { AUTO_GATE_MATCHER, setSedFlavor, agentTaskDirs, agentTempDirs, expandGlob, findLinksOut, incomingLinksOut, judgeLocally, packageCaches, sedPrints, withLinksOut, withoutGitGlobals, startSupervisor, type PromptRequest, type SupervisorScope } from '../src/supervisor.js'
+import { agentEnv } from '../src/executors/types.js'
+import { AUTO_GATE_MATCHER, agentSed, setSedFlavor, agentTaskDirs, agentTempDirs, expandGlob, findLinksOut, incomingLinksOut, judgeLocally, packageCaches, sedPrints, withLinksOut, withoutGitGlobals, startSupervisor, type PromptRequest, type SupervisorScope } from '../src/supervisor.js'
 import { bashRuleMatches } from '@yoda/shared'
 import { CODE_GIT_RULES, codeBashDenials } from '../src/build-tools.js'
 import { DEFAULT_ALLOWED_TOOLS, DEFAULT_DISALLOWED_TOOLS } from '../src/config.js'
@@ -1393,6 +1394,53 @@ describe('1.84.1: live T-HIS round: reads with globs, and the agent polling its 
     }
     // S6: pgrep never lists command lines.
     for (const cmd of ['pgrep -af .', 'pgrep -l -f java', 'pgrep -a node']) expect(judge(cmd).verdict, cmd).not.toBe('allow')
+  })
+
+  it('security re-review of PR #169: N1 to N4', () => {
+    // N1: a test's operator from a value nobody knows (bash picks `-v` after expansion and runs `a[$(…)]`).
+    for (const cmd of ["x=$(echo -v); [ \"$x\" 'a[$(id)]' ]", "x=$(echo -v); test $x 'a[$(id)]'", "[ \"$(echo -v)\" 'a[$(id)]' ]", "[ \"$1\" 'a[$(id)]' ]", "[ -\"$1\" 'a[$(id)]' ]", 'test "$1" = x', '[[ "$1" == x ]]', '[ -n "$1" -a "$2" ]']) {
+      expect(judge(cmd).verdict, cmd).not.toBe('allow')
+    }
+    for (const cmd of ['[ -n "$1" ]', 'test -z "$1"', '[[ -n "$1" ]]', '[ -s a.txt ]']) expect(judge(cmd).verdict, cmd).toBe('allow')
+    // N2: matches the shell orders differently (outside ASCII, a newline) are not read.
+    const g = join(wt, 'n2')
+    mkdirSync(g, { recursive: true })
+    for (const f of ['a\u{1F600}', 'a\uFF01\ne sh pwn.sh', 'f2', 'pwn.sh']) writeFileSync(join(g, f), 'x\n')
+    expect(expandGlob('n2/*', wt, [wt])).toBeNull()
+    expect(judge('sed -n n2/*').verdict).not.toBe('allow')
+    rmSync(join(g, 'a\u{1F600}'))
+    expect(expandGlob('n2/*', wt, [wt])).toBeNull()
+    rmSync(join(g, 'a\uFF01\ne sh pwn.sh'))
+    // Byte order, as bash with LC_COLLATE=C.
+    writeFileSync(join(g, 'B'), '')
+    writeFileSync(join(g, '_a'), '')
+    expect(expandGlob('n2/*', wt, [wt])).toEqual(['n2/B', 'n2/_a', 'n2/f2', 'n2/pwn.sh'])
+    // A glob never fills a script, a pattern, a command, a test's word, or find's words.
+    writeFileSync(join(g, '1p'), '')
+    for (const cmd of ['sed -n n2/*', 'sed n2/* n2/f2', 'sed -n -e n2/* n2/f2', 'grep n2/*', 'grep -i n2/*', 'egrep -- n2/*', 'find n2/* -name x', 'find . -name n2/*', 'n2/* x', '[ -s n2/* ]', 'test -f n2/*', 'for f in n2/*; do sed -n "$f" n2/f2; done', 'for f in n2/*; do grep "$f" n2/f2; done', 'for f in n2/*; do g="$f"; sed -n "$g" n2/f2; done', 'for f in n2/*; do [ "$f" ]; done']) {
+      expect(judge(cmd).verdict, cmd).not.toBe('allow')
+    }
+    for (const cmd of ['sed -n 1p n2/*', 'sed -n -e 1p n2/*', 'grep -n x n2/*', 'grep -r -e x n2/*', 'cat n2/*', 'wc -l n2/*', 'for f in n2/*; do cat "$f"; done', 'grep -r --include=*.java x .']) {
+      expect(judge(cmd).verdict, cmd).toBe('allow')
+    }
+    setSedFlavor('bsd')
+    try {
+      expect(judge("sed -i '' n2/*").verdict).not.toBe('allow')
+      expect(judge('sed -i n2/* 1d n2/f2').verdict).not.toBe('allow')
+    } finally {
+      setSedFlavor(null)
+    }
+    // N3: the sed on the agent's PATH (absolute folders only), not the runner's.
+    const bin = join(tmp.dir, 'n3bin')
+    mkdirSync(bin, { recursive: true })
+    writeFileSync(join(bin, 'sed'), '#!/bin/sh\necho "sed (GNU sed) 4.9"\n', { mode: 0o755 })
+    expect(agentSed(`relbin:${join(tmp.dir, 'missing')}:${bin}`)).toBe(join(bin, 'sed'))
+    expect(agentSed('relbin:.')).toBeNull()
+    // N4: LC_ALL's language stays, category by category; only the collation is C.
+    const env = agentEnv({ PATH: '/usr/bin:/bin', LC_ALL: 'C.UTF-8' })
+    expect(env.LC_ALL).toBeUndefined()
+    expect(env).toMatchObject({ LANG: 'C.UTF-8', LC_CTYPE: 'C.UTF-8', LC_COLLATE: 'C' })
+    expect(agentEnv({ PATH: '/usr/bin:/bin', LANG: 'th_TH.UTF-8' })).toMatchObject({ LANG: 'th_TH.UTF-8', LC_COLLATE: 'C' })
   })
 
   it('a task folder that is a link is not a root', () => {

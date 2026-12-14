@@ -33,6 +33,11 @@ export const isDynamic = (w: string): boolean => w.includes(DYN_QUOTED) || w.inc
 export type FlatCommand = ShellSegment & {
   /** Where it runs: the script's own level, inside a loop or an if, or inside a `$(…)`. */
   where: 'top' | 'loop' | 'substitution'
+  /**
+   * Security re-review of PR #169, N2: the positions in `argv` filled by a glob's matches. The shell's order of the
+   * matches may differ from the reader's, so the judge lets them fill only file operands.
+   */
+  globbed?: number[]
 }
 
 export type ReadScript =
@@ -513,6 +518,14 @@ class Flattener {
   out: FlatCommand[] = []
   background = false
   assigned = new Set<string>()
+  /** Whether the last glob `words` expanded had matches (no match leaves the word as written). */
+  matched = false
+  /**
+   * N2: variables that held a glob's match (a `for f in *` loop's name, and what is set from it), and whether the word
+   * being made used one. Kept for the rest of the line: a word made from one fills a glob's place.
+   */
+  globVars = new Set<string>()
+  usedGlobVar = false
   constructor(readonly glob: ((pattern: string) => string[] | null) | null = null) {}
 
   /**
@@ -531,6 +544,7 @@ class Flattener {
     }
     const found = this.glob(pattern)
     if (found === null) throw new Refused(`a glob the runner's policy does not expand (${text.slice(0, 80)})`)
+    this.matched = found.length > 0
     return found.length ? found : [text]
   }
 
@@ -540,6 +554,7 @@ class Flattener {
       if (p.k === 'lit' || p.k === 'glob') text += p.text
       else if (p.k === 'var') {
         const v = env.has(p.name) ? env.get(p.name)! : null
+        if (v !== null && this.globVars.has(p.name)) this.usedGlobVar = true
         if (v === null) text += p.quoted || !split ? DYN_QUOTED : DYN_UNQUOTED
         // An unquoted known value the shell would split or glob (spaces, *, an empty one): its words are not known.
         else if (!p.quoted && split && !PLAIN.test(v)) text += DYN_UNQUOTED
@@ -577,7 +592,9 @@ class Flattener {
       if (!cmd.words.length) {
         for (const a of cmd.assigns) {
           // A value is never split or globbed.
+          this.usedGlobVar = false
           const v = this.word(a.value, env, where, false)
+          if (this.usedGlobVar) this.globVars.add(a.name)
           this.assigned.add(a.name)
           env.set(a.name, sure && !isDynamic(v) ? v : null)
         }
@@ -587,8 +604,21 @@ class Flattener {
       const assigns = cmd.assigns.map((a) => `${a.name}=${this.word(a.value, env, where, false)}`)
       // (`[[ … ]]` splits and globs nothing.)
       const test = cmd.words[0]?.length === 1 && cmd.words[0][0]!.k === 'lit' && cmd.words[0][0]!.text === '[[' && !cmd.words[0][0]!.quoted
-      const argv = test ? cmd.words.map((w) => this.word(w, env, where, false)) : cmd.words.flatMap((w) => this.words(w, env, where))
-      this.push({ argv, assigns, redirects, where })
+      const argv: string[] = []
+      const globbed: number[] = []
+      for (const w of cmd.words) {
+        if (test) {
+          this.usedGlobVar = false
+          argv.push(this.word(w, env, where, false))
+          if (this.usedGlobVar) globbed.push(argv.length - 1)
+          continue
+        }
+        this.usedGlobVar = false
+        const ws = this.words(w, env, where)
+        if ((w.some((p) => p.k === 'glob') && this.matched) || this.usedGlobVar) for (let n = 0; n < ws.length; n++) globbed.push(argv.length + n)
+        argv.push(...ws)
+      }
+      this.push({ argv, assigns, redirects, where, ...(globbed.length ? { globbed } : {}) })
       // Security review of PR #163, B3: a builtin that can set a variable (`printf -v`, `read`, `export`, …) or a
       // command nobody can name: from here on no variable is known.
       if (setsVariables(argv)) for (const k of env.keys()) env.set(k, null)
@@ -597,7 +627,14 @@ class Flattener {
     const sets = new Set<string>()
     collectAssigned(cmd, sets)
     if (cmd.t === 'for') {
-      const items = cmd.items.flatMap((w) => this.words(w, env, where))
+      let fromGlob = false
+      const items = cmd.items.flatMap((w) => {
+        this.usedGlobVar = false
+        const ws = this.words(w, env, where)
+        if ((w.some((p) => p.k === 'glob') && this.matched) || this.usedGlobVar) fromGlob = true
+        return ws
+      })
+      if (fromGlob) this.globVars.add(cmd.name)
       for (const n of sets) env.set(n, null)
       if (items.length > MAX_ITEMS || items.some(isDynamic)) {
         env.set(cmd.name, null)

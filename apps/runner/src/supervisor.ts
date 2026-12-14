@@ -1,9 +1,9 @@
 import { spawnSync } from 'node:child_process'
-import { lstatSync, readdirSync, readFileSync, readlinkSync, type Dirent } from 'node:fs'
+import { accessSync, constants as fsConstants, lstatSync, readdirSync, readFileSync, readlinkSync, type Dirent } from 'node:fs'
 import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { createServer, type Server, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
-import { join, relative, sep } from 'node:path'
+import { delimiter, isAbsolute, join, relative, sep } from 'node:path'
 import {
   bashRuleMatches,
   controlsShell,
@@ -21,6 +21,7 @@ import {
   type ShellSegment,
 } from '@yoda/shared'
 import { redactCommand } from './build-tools.js'
+import { agentEnv } from './executors/types.js'
 
 /**
  * 1.80.0: the supervisor of a code run's agent (docs/design/runner-supervised-approvals.md).
@@ -165,6 +166,36 @@ export function agentTaskDirs(runId: string, env: NodeJS.ProcessEnv = process.en
   return [...out]
 }
 
+/** N2: programs whose first word that is not an option is a script or pattern (or, for find, an expression follows). */
+const SCRIPT_FIRST = new Set(['sed', 'gsed', 'awk', 'gawk', 'mawk', 'nawk', 'grep', 'egrep', 'fgrep', 'rg', 'ugrep', 'ag', 'find', 'jq', 'yq', 'perl', 'python', 'python3', 'node', 'ruby', 'xargs'])
+
+/**
+ * Security re-review of PR #169, N2: why a glob's matches (`globbed`, positions in `argv`) are where the shell's
+ * order of them could change what the command does, or null. Only file operands after the program's script or
+ * pattern, fixed by a literal word, take them.
+ */
+function globMisplaced(name: string, argv: string[], globbed: Set<number>): string | null {
+  if ([...globbed].some((n) => n <= 0)) return 'a glob names the command (the shell may order its matches differently)'
+  if (name === '[' || name === '[[' || name === 'test') return `${name} with a word from a glob: its matches could be read as the test's operators`
+  if (name === 'find') return 'find with a glob: its matches could be read as a start folder or part of the expression'
+  if (!SCRIPT_FIRST.has(name)) return null
+  let first = -1
+  for (let n = 1; n < argv.length; n++) {
+    const a = argv[n]!
+    if (globbed.has(n)) break
+    if (a === '--') {
+      first = n + 1 < argv.length && !globbed.has(n + 1) ? n + 1 : -1
+      break
+    }
+    if (!a.startsWith('-') || a === '-') {
+      first = n
+      break
+    }
+  }
+  if (first < 0 || [...globbed].some((n) => n <= first)) return `${name} with a glob before its script or pattern: the shell's order of the matches decides which one is read as the script`
+  return null
+}
+
 /**
  * 1.84.1: an unquoted glob in a command, expanded as bash would against the worktree (`*`, `?`, `[…]`; no globstar:
  * `**` is `*`; names starting with a dot only when the pattern's part does). Only when the part before the first glob
@@ -231,7 +262,10 @@ export function expandGlob(pattern: string, worktree: string, roots: string[]): 
     }
     found = next
   }
-  const out = found.map((f) => f.shown).sort()
+  // N2: the shell (LC_COLLATE=C) orders by UTF-8 bytes, not UTF-16 code units; and a name with a control character
+  // (a newline) or outside ASCII is not read at all.
+  if (found.some((f) => /[^\x20-\x7e]/.test(f.shown))) return null
+  const out = found.map((f) => f.shown).sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)))
   // S5: a match that starts with `-` would be read as an option (and the shell's order may differ from this one).
   if (out.some((m) => m.startsWith('-'))) return null
   // S3: no match keeps the word as written for the shell, whose matching may differ (nocaseglob, extglob, an old
@@ -643,11 +677,30 @@ function judgeSpec(name: string, spec: Spec, args: string[], worktree: string, r
  * is a person's call.
  */
 let sedFlavorCache: 'gnu' | 'bsd' | 'unknown' | null = null
+/**
+ * Security re-review of PR #169, N3: the sed the agent's shell finds, on the agent's PATH, not the
+ * runner's own (`agentEnv`'s PATH): the first executable `sed` in an absolute folder, or null.
+ */
+export function agentSed(path = agentEnv(process.env).PATH ?? ''): string | null {
+  for (const dir of path.split(delimiter)) {
+    if (!dir || !isAbsolute(dir)) continue
+    const f = join(dir, 'sed')
+    try {
+      accessSync(f, fsConstants.X_OK)
+      if (lstatSync(canon(f)).isFile()) return f
+    } catch {
+      // not here
+    }
+  }
+  return null
+}
 export function sedFlavor(): 'gnu' | 'bsd' | 'unknown' {
   if (sedFlavorCache) return sedFlavorCache
   try {
-    const r = spawnSync('sed', ['--version'], { encoding: 'utf8', timeout: 5000 })
-    if (r.status === 0 && /GNU sed/.test(r.stdout ?? '')) sedFlavorCache = 'gnu'
+    const sed = agentSed()
+    if (!sed) return (sedFlavorCache = 'unknown')
+    const r = spawnSync(sed, ['--version'], { encoding: 'utf8', timeout: 5000 })
+    if (r.status === 0 && /^(sed \(GNU sed\)|This is not GNU sed)/m.test(r.stdout ?? '')) sedFlavorCache = 'gnu'
     else if (r.status !== 0 && !r.error && ['darwin', 'freebsd', 'openbsd', 'netbsd'].includes(process.platform) && /usage: sed|illegal option|unknown option/i.test(r.stderr ?? '')) sedFlavorCache = 'bsd'
     else sedFlavorCache = 'unknown'
   } catch {
@@ -660,7 +713,7 @@ export const setSedFlavor = (f: 'gnu' | 'bsd' | 'unknown' | null) => {
   sedFlavorCache = f
 }
 
-function judgeSed(args: string[], worktree: string, roots: string[]): Verdict {
+function judgeSed(args: string[], worktree: string, roots: string[], globbed: Set<number> = new Set()): Verdict {
   const scripts: string[] = []
   const files: string[] = []
   let fromE = false
@@ -684,6 +737,7 @@ function judgeSed(args: string[], worktree: string, roots: string[]): Verdict {
       // BSD: a bare -i takes the next word as the suffix, whatever it is.
       if (flavor === 'bsd' && !sfx) {
         if (args[i + 1] === undefined) return asked('sed -i without its backup suffix (BSD sed)')
+        if (globbed.has(i + 1)) return asked('sed -i with a backup suffix from a glob')
         sfx = args[++i]!
       }
       // A backup suffix with no folder in it (`-i'bak/*'` would write the backup elsewhere).
@@ -693,6 +747,7 @@ function judgeSed(args: string[], worktree: string, roots: string[]): Verdict {
     }
     const e = /^-[nErsuz]*e(.*)$/.exec(a) ?? (a.startsWith('--expression=') ? [a, a.slice(13)] : null)
     if (e || a === '--expression') {
+      if (!e?.[1] && globbed.has(i + 1)) return asked('a sed script from a glob')
       const v = e?.[1] ? e[1] : args[++i]
       if (v === undefined) return asked('sed -e without its script')
       scripts.push(v)
@@ -700,8 +755,10 @@ function judgeSed(args: string[], worktree: string, roots: string[]): Verdict {
       continue
     }
     if (a.startsWith('-') && a !== '-') return asked(/^-[^-]*[if]|^--(in-place|file)/.test(a) ? `sed ${a} writes files in place or reads a script file` : `sed ${a} is not an option the runner's policy knows for sed`)
-    if (!fromE && !scripts.length) scripts.push(a)
-    else files.push(a)
+    if (!fromE && !scripts.length) {
+      if (globbed.has(i)) return asked('a sed script from a glob')
+      scripts.push(a)
+    } else files.push(a)
   }
   if (!scripts.length) return asked('sed without a script')
   for (const sc of scripts) {
@@ -1131,7 +1188,7 @@ export function riskyEnv(name: string): boolean {
   )
 }
 
-function judgeSegment(seg: ShellSegment, worktree: string, roots: string[], linksOut = false, pinned: readonly PinnedTokenSaver[] = [], sandbox = false, outputs: string[] = [], broker?: SupervisorScope['gitBroker']): Verdict {
+function judgeSegment(seg: ShellSegment & { globbed?: number[] }, worktree: string, roots: string[], linksOut = false, pinned: readonly PinnedTokenSaver[] = [], sandbox = false, outputs: string[] = [], broker?: SupervisorScope['gitBroker']): Verdict {
   const { argv, absolute } = unwrapCommand(seg.argv, pinned)
   const name = argv[0] ?? ''
   const base = name.slice(name.lastIndexOf('/') + 1)
@@ -1144,6 +1201,14 @@ function judgeSegment(seg: ShellSegment, worktree: string, roots: string[], link
   }
   if (!argv.length) return asked('it only sets variables')
   if (isDynamic(name)) return asked(`it runs a command the runner's policy cannot know (${shownWord(name)})`)
+  // Security re-review of PR #169, N2: the shell may order a glob's matches differently from the runner, so a match
+  // may fill only a file operand: never the command, a wrapper's word, a test's word, or the script or pattern of a
+  // program that reads one (sed, awk, grep, find, …).
+  const globbed = new Set((seg.globbed ?? []).map((n) => n - (seg.argv.length - argv.length)))
+  if (globbed.size) {
+    const g = globMisplaced(name, argv, globbed)
+    if (g) return asked(g)
+  }
   if (base === 'git' && absolute) return refused(`run git by name (\`git ${argv.slice(1, 3).join(' ')}\`), not as ${name}: the runner's git, first on the PATH, keeps git inside the worktree`)
   if (seg.assigns.length) {
     // 1.82.0: plain variables before a command the sandbox runs go with it (`GLOB=… pnpm run codegen`); one that
@@ -1186,7 +1251,7 @@ function judgeSegment(seg: ShellSegment, worktree: string, roots: string[], link
   }
   // 1.84.1: the shell's tests (`[ -s f ]`, `[[ … ]]`, `test`) only look at files and compare words.
   if (name === '[' || name === '[[' || name === 'test') return judgeTest(name, args, worktree, roots)
-  if (name === 'sed') return judgeSed(args, worktree, roots)
+  if (name === 'sed') return judgeSed(args, worktree, roots, new Set([...globbed].map((n) => n - 1)))
   if (name === 'find') return judgeFind(args, worktree, roots)
   // An unquoted value the script computes: the shell splits and globs it into words nobody can know.
   const split = args.find((a) => a.includes(DYN_UNQUOTED))
@@ -1242,6 +1307,14 @@ function judgeTest(name: string, args: string[], worktree: string, roots: string
   if (end && args[args.length - 1] !== end) return asked(`${name} without its ${end}`)
   const words = end ? args.slice(0, -1) : args
   if (words.length > 40) return asked(`${name} with too many words`)
+  // Security re-review of PR #169, N1: `[` and `test` pick their operators after expansion, so a value nobody knows
+  // (`"$x"`, `$(…)`, `"$1"`, `-"$x"`) can be `-v` or `-eq` and run `a[$(…)]` as arithmetic. Every word is a plain
+  // literal, except the one word after `-n` or `-z` (in `[[`, or as the whole of a two-word `[`/`test`).
+  for (let i = 0; i < words.length; i++) {
+    if (!isDynamic(words[i]!)) continue
+    const unary = i > 0 && (words[i - 1] === '-n' || words[i - 1] === '-z') && (name === '[[' || (words.length === 2 && i === 1))
+    if (!unary) return asked(`${name} with ${shownWord(words[i]!)}: a value the runner's policy cannot know may be read as the test's operator`)
+  }
   for (let i = 0; i < words.length; i++) {
     const w = words[i]!
     // Security review of PR #169, S1: bash reads the operands of the arithmetic tests (and `-v`'s name) as arithmetic,
