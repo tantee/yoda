@@ -48,6 +48,15 @@ to a person).
   than core takes is refused, never cut. `visibleRisk` also finds a command named by a value, text built from escapes,
   a .env file named in pieces, an interpreter's dynamic loading, process or network use, and words to the AI. Monitor
   takes only its known fields; a shown value never keeps its comment.
+- **Security re-review.** git that prints contents also goes to a person when a .env file is in any commit the
+  repository holds (an earlier commit, another branch, a stash): `git log -p`, `git show HEAD~1`, `git diff other`.
+  `-U<n>`, `--unified`, `-W` and `-S`/`-G` count as printing changes, and a names-only `git diff`/`show` may carry only
+  options known to print none. With a .env file in the worktree or a read root, a command the rules cannot read that
+  runs an interpreter (a heredoc, `-c`, stdin, a script), globs or lists dotfiles (`.??*`, `{.,}*`, dotglob, `ls -a`,
+  `find`) or computes text (`printf`, `chr(`, `fromCharCode`) goes to a person, not the AI: these could name a .env
+  file nobody wrote out. Words to the AI in a heredoc that `cat` writes to a file in the worktree are no longer a
+  sign. `yoda-check run` looks for .env files again right before each container starts, and the container's shell
+  checks that every .env file it can see is a masked mount before the command runs.
 - **Monitor.** Claude Code's Monitor tool, refused before, runs its command as a Bash call in the background (the
   background-wait rule holds); its WebSocket source is refused. `tail -f` and `grep --line-buffered` are reads.
 

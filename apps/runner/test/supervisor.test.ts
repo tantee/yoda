@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { agentEnv } from '../src/executors/types.js'
-import { AUTO_GATE_MATCHER, ENV_GLOB_OUT, PRE_TOOL_HOOK_SOURCE, globCouldMatchEnv, agentSed, bareInstall, checkAgentSed, sedFlavor, setSedFlavor, agentTaskDirs, agentTempDirs, expandGlob, findLinksOut, incomingLinksOut, judgeLocally, packageCaches, sedPrints, withLinksOut, withoutGitGlobals, startSupervisor, type PromptRequest, type SupervisorScope } from '../src/supervisor.js'
+import { AUTO_GATE_MATCHER, ENV_GLOB_OUT, PRE_TOOL_HOOK_SOURCE, globCouldMatchEnv, gitEnvRead, envFreeOf, agentSed, bareInstall, checkAgentSed, sedFlavor, setSedFlavor, agentTaskDirs, agentTempDirs, expandGlob, findLinksOut, incomingLinksOut, judgeLocally, packageCaches, sedPrints, withLinksOut, withoutGitGlobals, startSupervisor, type PromptRequest, type SupervisorScope } from '../src/supervisor.js'
 import { bashRuleMatches } from '@yoda/shared'
 import { maskEnvText, maskedCopyPath, plainValue } from '../src/env-mask.js'
 import { CODE_GIT_RULES, codeBashDenials } from '../src/build-tools.js'
@@ -1850,6 +1850,64 @@ describe('security review of PR #170: grep includes, git, the Grep tool, Monitor
       expect(judge(cmd, c).verdict, cmd).not.toBe('allow')
     }
     for (const cmd of ['git show', 'git grep KEY', 'git log -p -1', 'git add src/a.ts', 'git diff']) expect(judge(cmd, c).verdict, cmd).toBe('allow')
+  })
+
+  it('re-review R3: a .env in an earlier commit or on another branch counts as one git can print', () => {
+    // hist: a .env committed, then taken out of the index and ignored; branchy: a .env only on the branch other.
+    const hist = join(tmp.dir, 'hist')
+    const branchy = join(tmp.dir, 'branchy')
+    for (const d of [hist, branchy]) {
+      mkdirSync(join(d, 'src'), { recursive: true })
+      git(d, 'init', '-q', '-b', 'main')
+      writeFileSync(join(d, 'src', 'a.ts'), 'const KEY = 1\n')
+    }
+    writeFileSync(join(hist, '.env'), `API_KEY=${SECRET}\n`)
+    git(hist, 'add', '-A')
+    git(hist, 'commit', '-qm', 'one')
+    git(hist, 'rm', '-q', '--cached', '.env')
+    writeFileSync(join(hist, '.gitignore'), '.env\n')
+    git(hist, 'add', '.gitignore')
+    git(hist, 'commit', '-qm', 'two')
+    git(branchy, 'add', 'src')
+    git(branchy, 'commit', '-qm', 'one')
+    git(branchy, 'checkout', '-q', '-b', 'other')
+    writeFileSync(join(branchy, '.env'), `API_KEY=${SECRET}\n`)
+    git(branchy, 'add', '.env')
+    git(branchy, 'commit', '-qm', 'env')
+    git(branchy, 'checkout', '-q', 'main')
+    const h = { worktree: hist, roots: [hist], writable: [hist] }
+    for (const cmd of ['git log -p', 'git log -p --all', 'git log -G KEY -p', 'git log -S KEY', 'git show HEAD~1', 'git diff HEAD~1', 'git grep KEY HEAD~1', 'git whatchanged -p']) {
+      expect(judge(cmd, h).verdict, cmd).not.toBe('allow')
+    }
+    const b = { worktree: branchy, roots: [branchy], writable: [branchy] }
+    for (const cmd of ['git diff other', 'git diff main other', 'git log -p other', 'git show other', 'git grep KEY other', 'git log -p --all']) {
+      expect(judge(cmd, b).verdict, cmd).not.toBe('allow')
+    }
+    // Names and messages only stay the agent's.
+    for (const cmd of ['git log --oneline -3', 'git log --stat -2', 'git diff --stat HEAD~1', 'git status']) expect(judge(cmd, h).verdict, cmd).toBe('allow')
+    expect(gitEnvRead('show', ['HEAD'], clean)).toBeNull()
+  })
+
+  it('re-review R4: -U<n>, --unified and -W print a patch; a names-only diff allows only options known to print none', () => {
+    for (const cmd of ['git log -U1', 'git log --unified=0 -1', 'git log -W -1', 'git log --function-context -1', 'git log --word-diff -1', 'git diff --stat -U1', 'git show --stat -U3', 'git show --stat --unified=2', 'git diff --stat --word-diff', 'git diff --name-only --ext-diff', 'git diff --stat --some-new-option']) {
+      expect(judge(cmd).verdict, cmd).not.toBe('allow')
+    }
+    for (const cmd of ['git diff --stat', 'git show --stat', 'git diff --cached --name-only', 'git show --stat --oneline HEAD', 'git diff --name-status -M HEAD']) expect(judge(cmd).verdict, cmd).toBe('allow')
+  })
+
+  it('re-review R5: envFree only when no .env file is in the worktree or a read root, node_modules included', () => {
+    const free = join(tmp.dir, 'free')
+    const mask = join(tmp.dir, 'free-mask')
+    mkdirSync(join(free, 'node_modules', 'pkg'), { recursive: true })
+    mkdirSync(mask, { recursive: true })
+    writeFileSync(join(free, 'a.ts'), 'x\n')
+    // The run's folder of masked copies does not count.
+    writeFileSync(join(mask, '.env'), 'API_KEY=\u2022\u2022\u2022\u2022\n')
+    const s = { worktree: free, roots: [free], writable: [free], linksOut: [], maskDir: mask }
+    expect(envFreeOf(s)).toBe(true)
+    expect(envFreeOf({ ...s, roots: [free, clean] })).toBe(false)
+    writeFileSync(join(free, 'node_modules', 'pkg', '.env'), `API_KEY=${SECRET}\n`)
+    expect(envFreeOf(s)).toBe(false)
   })
 
   it('L1: a Grep through a folder holding a .env leaves it out; a glob or type that could name one goes to a person', () => {

@@ -375,6 +375,12 @@ export const RequestToolApprovalInput = z.object({
    */
   worktree: z.string().min(1).max(1000).optional(),
   readRoots: z.array(z.string().min(1).max(1000)).max(60).optional(),
+  /**
+   * Re-review of PR #170, R5: the runner found no .env file in the worktree or the read roots (node_modules included).
+   * Without it, there may be one: a command the reader cannot follow that could reach one by a computed name
+   * (`envReachRisk`) goes to a person.
+   */
+  envFree: z.literal(true).optional(),
 })
 export type RequestToolApprovalInput = z.input<typeof RequestToolApprovalInput>
 

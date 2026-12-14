@@ -73,6 +73,8 @@ export type LocalVerdict = {
   /** 1.87.0: for core, with an escalation: the worktree and the read roots (a command it cannot read goes to the AI). */
   worktree?: string
   readRoots?: string[]
+  /** Re-review of PR #170, R5: for core, no .env file in the worktree or the read roots (`envFreeOf`). */
+  envFree?: boolean
 }
 
 /** A path (or a word holding one) with a `.claude` part, in any case. */
@@ -384,12 +386,35 @@ const readGit = (worktree: string, args: string[]): string | null => {
 }
 
 /** Git commands that print files' contents (from the index, a commit or history). */
-const GIT_CONTENT = new Set(['show', 'diff', 'grep', 'blame', 'annotate', 'cat-file', 'archive', 'format-patch', 'whatchanged', 'difftool', 'range-diff'])
-/** git log's options that print changes (the content of the files a commit touched). */
-const GIT_LOG_PATCH = /^(-p|-u|-[A-Za-z]*[puL]|--patch|--patch-with-stat|--patch-with-raw|--cc|-c|--word-diff.*|--color-words.*|-L.*|--full-diff|--binary|-G.*|--pickaxe-regex)$/
+const GIT_CONTENT = new Set(['show', 'diff', 'grep', 'blame', 'annotate', 'cat-file', 'archive', 'format-patch', 'whatchanged', 'difftool', 'range-diff', 'fast-export', 'merge-tree', 'unpack-file'])
+/**
+ * git log's options that print changes (the content of the files a commit touched), or search it (`-S`, `-G`: an
+ * oracle on a value). Re-review of PR #170, R4: `-U<n>`/`--unified`, `-W`/`--function-context` and the merge diffs too.
+ */
+const GIT_LOG_PATCH = /^(-[A-Za-z]*[puLUWSGm].*|-c|--patch.*|--cc|--dd|--word-diff.*|--color-words.*|--full-diff|--binary|--pickaxe.*|--unified.*|--function-context|--inter-hunk-context.*|--ext-diff|--textconv|--diff-merges.*|--remerge-diff|--find-object.*)$/
 
 /** git's options that print names and counts only. */
 const GIT_STAT_ONLY = /^(--stat.*|--shortstat|--numstat|--name-only|--name-status|--summary|--dirstat.*|--compact-summary|-s|--no-patch)$/
+/**
+ * Re-review of PR #170, R4: the options a names-and-counts `git diff`/`show`/`stash show` may have besides them, each
+ * known to print no file's contents. Any other option (`-U1`, `-p`, `--word-diff`, one git adds later) prints them.
+ */
+const GIT_NO_CONTENT = /^(--|--cached|--staged|--no-color|--color(=\w+)?|--no-renames|--find-renames(=\d+%?)?|-M\d*%?|-z|--no-ext-diff|--no-textconv|--relative(=.*)?|--no-relative|--abbrev(=\d+)?|--no-abbrev|--oneline|--quiet|--exit-code|--ignore-submodules(=\w+)?|--diff-filter=[A-Za-z*]+|--format=.*|--pretty(=.*)?|--no-notes|--date=.*)$/
+
+/** Re-review of PR #170, R3: the .env paths in any commit the repository holds (branches, tags, stashes, the reflog), by the refs' state. */
+const historyEnv = new Map<string, { key: string; paths: string[] | null }>()
+function envInHistory(worktree: string): string[] | null {
+  const key = readGit(worktree, ['for-each-ref', '--format=%(objectname)'])
+  const head = readGit(worktree, ['rev-parse', '-q', '--verify', 'HEAD']) ?? ''
+  if (key === null) return null
+  const k = `${key}\n${head}`
+  const known = historyEnv.get(worktree)
+  if (known && known.key === k) return known.paths
+  const refs = key.trim() || head.trim()
+  const paths = refs ? envPaths(readGit(worktree, ['log', '--all', '--reflog', '--no-renames', '--format=', '--name-only', '-z', '-m'])) : []
+  historyEnv.set(worktree, { key: k, paths })
+  return paths
+}
 
 /** The .env files (not templates) among git's paths. */
 const envPaths = (out: string | null): string[] | null =>
@@ -412,7 +437,8 @@ export function gitEnvRead(sub: string, rest: string[], worktree: string): strin
   const logPatch = sub === 'log' && rest.some((a) => a !== '--' && GIT_LOG_PATCH.test(a))
   const stashShow = sub === 'stash' && rest[0] === 'show'
   // Names and counts only (`--stat`, `--name-only`): no file's contents.
-  const statOnly = (sub === 'diff' || sub === 'show' || stashShow) && rest.some((a) => GIT_STAT_ONLY.test(a)) && !rest.some((a) => /^(-p|-u|--patch.*|-[A-Za-z]*[pu])$/.test(a))
+  // Re-review of PR #170, R4: every option is one known to print no contents (`--stat -U1` prints a patch).
+  const statOnly = (sub === 'diff' || sub === 'show' || stashShow) && rest.some((a) => GIT_STAT_ONLY.test(a)) && rest.every((a) => !a.startsWith('-') || GIT_STAT_ONLY.test(a) || GIT_NO_CONTENT.test(a))
   // Not a repository (no .git here): git reads nothing.
   const repo = (() => {
     try {
@@ -427,8 +453,12 @@ export function gitEnvRead(sub: string, rest: string[], worktree: string): strin
     const tracked = envPaths(readGit(worktree, ['ls-files', '-z', '--cached']))
     const head = envPaths(readGit(worktree, ['ls-tree', '-r', '-z', '--name-only', 'HEAD']) ?? '')
     if (tracked === null) return `git ${sub}: the runner could not read which files git tracks`
-    const found = [...tracked, ...(head ?? [])]
-    if (found.length) return `git ${sub} can print ${found[0]}, a .env file git tracks, whose values are never shown`
+    // Re-review of PR #170, R3: a .env in an earlier commit or on another branch (`git log -p`, `git show HEAD~1`,
+    // `git diff other`) is printed as well as one in the index or HEAD.
+    const history = envInHistory(worktree)
+    if (history === null) return `git ${sub}: the runner could not read the repository's history`
+    const found = [...tracked, ...(head ?? []), ...history]
+    if (found.length) return `git ${sub} can print ${found[0]}, a .env file git tracks or once tracked, whose values are never shown`
   }
   const stages = (sub === 'add' && rest.some((a) => a === '-A' || a === '--all' || a === '.' || a === ':/' || (!a.startsWith('-') && (/[*?[]/.test(a) || isDirIn(worktree, a))))) || (sub === 'stash' && rest.some((a) => /^(-u|--include-untracked|-a|--all|-[A-Za-z]*[ua])$/.test(a)))
   if (repo && stages) {
@@ -1098,6 +1128,15 @@ const FILE_WRITE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit'])
  */
 export function readRootsOf(scope: SupervisorScope): string[] {
   return [...new Set([...scope.roots, ...(scope.runId ? agentTaskDirs(scope.runId) : []), ...(scope.maskDir ? [scope.maskDir] : [])].map((r) => canon(r)))]
+}
+
+/**
+ * Re-review of PR #170, R5: no .env file in the worktree or the read roots, node_modules included (the run's folder
+ * of masked copies is not counted: its files hold no values). Past the scan's cap there may be one.
+ */
+export function envFreeOf(scope: SupervisorScope): boolean {
+  const mask = scope.maskDir ? canon(scope.maskDir) : null
+  return readRootsOf(scope).every((r) => r === mask || !envFileUnder(r, 20_000, true))
 }
 
 /** Re-review 3 of PR #169, L1: how deep the judgment is (a line judged again after a rewrite keeps the markers). */
@@ -2401,7 +2440,7 @@ export async function startSupervisor(
       return { behavior: 'deny', message: `Refused by the runner's policy: ${v.why}.` }
     }
     try {
-      return await escalate(req, { ...v, ...(scope.linksOut?.length ? { linksOut: true } : {}), worktree: canon(scope.worktree), readRoots: readRootsOf(scope) })
+      return await escalate(req, { ...v, ...(scope.linksOut?.length ? { linksOut: true } : {}), worktree: canon(scope.worktree), readRoots: readRootsOf(scope), ...(envFreeOf(scope) ? { envFree: true } : {}) })
     } catch (err) {
       const why = err instanceof Error ? err.message : String(err)
       return { behavior: 'deny', message: `Not run: the approval could not be asked for (${why.slice(0, 200)}). Carry on without it, or say in your summary what you needed.` }

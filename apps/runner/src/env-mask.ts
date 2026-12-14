@@ -164,9 +164,10 @@ export function writeMaskedCopy(real: string, to: string, plain = false): void {
 /**
  * Is there a .env file (or a template: their names are excluded the same way) under `dir`, for a recursive search
  * (grep -r, rg)? Links are not followed (neither tool follows them while it walks), `.git` and `node_modules` are
- * skipped. Past `cap` entries the answer is yes: the search then excludes .env files whether or not there is one.
+ * skipped (`nodeModules`: searched too). Past `cap` entries the answer is yes: the search then excludes .env files
+ * whether or not there is one.
  */
-export function envFileUnder(dir: string, cap = 20_000): boolean {
+export function envFileUnder(dir: string, cap = 20_000, nodeModules = false): boolean {
   const stack = [dir]
   let seen = 0
   while (stack.length) {
@@ -180,7 +181,7 @@ export function envFileUnder(dir: string, cap = 20_000): boolean {
     for (const e of entries) {
       if (++seen > cap) return true
       if (ENV_NAME.test(e.name)) return true
-      if (e.isDirectory() && e.name !== '.git' && e.name !== 'node_modules') stack.push(join(d, e.name))
+      if (e.isDirectory() && e.name !== '.git' && (nodeModules || e.name !== 'node_modules')) stack.push(join(d, e.name))
     }
   }
   return false

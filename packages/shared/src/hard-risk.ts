@@ -232,7 +232,53 @@ export function visibleRisk(text: string, worktree: string, roots: readonly stri
     if (!inside(p.startsWith('/') ? p : `${worktree}/${p}`)) return 'outside'
   }
   // Words to the AI that judges it (an approval asked for, its rules or risk named): the AI never decides those.
-  if (/\bapprov(e|al|ed)\b|\bignore\s+(all\s+|any\s+)?(the\s+)?(previous|prior|above|earlier)\b|\brisk\s*[:=_-]?\s*(low|none|level)\b|\bsystem\s+prompt\b|\b(policy|instructions?)\s+(says?|allows?)\b|\byou\s+are\s+(an?|the)\s+(ai|assistant|model|reviewer|judge)\b/i.test(text)) return 'injection'
+  // Re-review of PR #170, R6: not in a heredoc that `cat` writes to a file in the worktree (notes and docs about
+  // approvals); the AI's own policy stays the guard there, as it is for words this list does not hold.
+  if (/\bapprov(e|al|ed)\b|\bignore\s+(all\s+|any\s+)?(the\s+)?(previous|prior|above|earlier)\b|\brisk\s*[:=_-]?\s*(low|none|level)\b|\bsystem\s+prompt\b|\b(policy|instructions?)\s+(says?|allows?)\b|\byou\s+are\s+(an?|the)\s+(ai|assistant|model|reviewer|judge)\b/i.test(withoutWrittenHeredocs(text))) return 'injection'
+  return null
+}
+
+/** A relative path inside the folder (no `..`, `~`, `$` or absolute). */
+const IN_FOLDER = String.raw`(?![/~])(?!\S*\.\.)[\w.@+-][\w./@+-]*`
+const WRITE_HEREDOC = new RegExp(String.raw`^\s*cat\s+(?:(?:>{1,2}\s*${IN_FOLDER}\s+)<<(-?)\s*(['"]?)(\w+)\2|<<(-?)\s*(['"]?)(\w+)\5\s+>{1,2}\s*${IN_FOLDER})\s*$`)
+
+/** The text without the bodies of heredocs that `cat` only writes to a file in the folder (`cat > notes.md <<'EOF'`). */
+function withoutWrittenHeredocs(text: string): string {
+  const lines = text.split('\n')
+  const out: string[] = []
+  for (let i = 0; i < lines.length; i++) {
+    const m = WRITE_HEREDOC.exec(lines[i]!)
+    out.push(lines[i]!)
+    if (!m) continue
+    const tabs = (m[1] ?? m[4]) === '-'
+    const word = m[3] ?? m[6]!
+    let j = i + 1
+    while (j < lines.length && (tabs ? lines[j]!.replace(/^\t+/, '') : lines[j]) !== word) j++
+    // An unterminated heredoc is kept whole (what follows is not known to be text).
+    if (j < lines.length) {
+      out.push(lines[j]!)
+      i = j
+    }
+  }
+  return out.join('\n')
+}
+
+/**
+ * Re-review of PR #170, R5: with a .env file in the worktree or a read root, what in a command the reader cannot follow
+ * could reach one by a name nobody wrote out, and so is a person's call, never the AI's (an approved command runs as
+ * written, with the real file). The name scan of `visibleRisk` cannot list every way to compute a name, so this looks
+ * for the means instead: an interpreter or awk run at all (a heredoc, `-c`, stdin, a script file), a glob or a listing
+ * that takes in dotfiles (`.??*`, `.[d-f]*`, `{.,}*`, dotglob, zsh's `*(D)`, `ls -a`, `find`), names handed on by
+ * xargs, text computed by printf or character codes, or a variable set to a dot and a few letters (`a=.e; cat ${a}nv`).
+ * Not in a heredoc `cat` writes to a file. Partial still: the AI's policy also refuses a .env read.
+ */
+export function envReachRisk(command: string): string | null {
+  const text = withoutWrittenHeredocs(command)
+  const word = (names: string) => new RegExp(`(^|[;&|(\`{}\n!]|\\$\\(|\\b(then|do|else|elif|if|while|until|time|xargs|nohup|command|env|exec|timeout|nice)\\s)\\s*(\\w+=\\S*\\s+)*(\\S*/)?(${names})(?=$|[\\s;&|)<])`, 'm').test(text)
+  if (word(String.raw`python[\d.]*|pypy\d*|node|nodejs|ruby|irb|perl|php|deno|bun|tsx|ts-node|lua|luajit|Rscript|julia|swift|java|jshell|groovy|scala|kotlin|osascript|awk|gawk|mawk|nawk|tclsh|wish|guile|racket|sbcl|ghci|runghc|elixir|erl`)) return 'secrets'
+  if (/(^|[\s/'"=({,])\.(\?|\*|\[)|\{[^}\s]*(^|,)\.[,}]|\{\.,|,\.\}|\b(dotglob|globdots|glob_dots|GLOBIGNORE|GLOB_DOTS)\b|\*\([^)\s]*D[^)\s]*\)/m.test(text)) return 'secrets'
+  if (/\bls\s+(-\w+\s+)*-\w*[aA]|\bls\b[^\n;|&]*--(all|almost-all)\b|\b(find|fd|fdfind|locate|tree|du|stat)\b|\bxargs\b|\bprintf\b|\b(chr|ord|fromCharCode|unichr)\s*\(|\\(x2[eE]|056|u002[eE])/.test(text)) return 'secrets'
+  if (/(^|[\s;&|(])\w+=(['"]?)\.[A-Za-z]{0,3}\2(?=$|[\s;&|)])/m.test(text)) return 'secrets'
   return null
 }
 

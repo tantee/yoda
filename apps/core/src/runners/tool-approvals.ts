@@ -3,6 +3,7 @@ import {
   ACTIVE_TASK_STATES,
   hardRisk,
   visibleRisk,
+  envReachRisk,
   approvalBindingText,
   LATE_APPROVAL_HOURS,
   normalizedCommand,
@@ -221,7 +222,9 @@ export async function requestToolApproval(deps: ApprovalDeps, rc: RunnerCtx, inp
   // its text (visibleRisk). Never with links out of the worktree, or from a runner that does not send its roots.
   let unreadable = false
   if (hard === 'unreadable' && input.worktree && input.readRoots && !input.linksOut && !input.outside?.length) {
-    const seen = visibleRisk(input.command, input.worktree, input.readRoots)
+    // Re-review of PR #170, R5: with a .env file there (or not known to be absent), the means of naming one by
+    // computed text (an interpreter, a dotfile glob, a listing) are a person's call too.
+    const seen = visibleRisk(input.command, input.worktree, input.readRoots) ?? (input.envFree ? null : envReachRisk(input.command))
     if (seen) hard = seen
     else {
       hard = null

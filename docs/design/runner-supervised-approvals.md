@@ -644,6 +644,33 @@ and refuses `ws` (the network). Core reads a Monitor escalation as a shell comma
   glob or type could name one goes to a person); Monitor takes only `command`, `description` and `timeout_ms`; a
   shown value never keeps its comment.
 
+**Security re-review of PR #170.**
+
+- **git history (R3).** The .env paths in every commit the repository holds (`git log --all --reflog --name-only`,
+  cached by the refs' state) count as well as the index and HEAD: with one there, any git that prints contents goes
+  to a person (`git log -p`, `git show HEAD~1`, `git diff other`, `git grep KEY other`), and so do `fast-export`,
+  `merge-tree` and `unpack-file`.
+- **Patch options (R4).** `-U<n>`, `--unified`, `-W`/`--function-context`, the word diffs, `--ext-diff`, merge diffs
+  and the pickaxe (`-S`, `-G`: an oracle on a value) count as printing changes in `git log`. A names-only `git
+  diff`/`show`/`stash show` may carry only options known to print no contents; any other option (`-U1`, one git adds
+  later) makes it a content read.
+- **Computed names (R5).** A name scan cannot list every way to compute a file name, so with a .env file there core
+  looks for the means instead (`envReachRisk`): an interpreter or awk run at all, a glob or listing that takes in
+  dotfiles (`.??*`, `.[d-f]*`, `{.,}*`, dotglob, zsh's `*(D)`, `ls -a`, `find`), xargs, `printf`, character codes, a
+  variable set to a dot and a few letters. Such an unreadable command is a person's call. The runner sends
+  `envFree: true` only when it found no .env file in the worktree or the read roots (node_modules included, the
+  masked copies not counted); without it core assumes one. The cost: with a .env file present, heredoc edits in
+  python or node go to a person again. Still partial: hiding the .env files from every AI-approved command, as the
+  sandbox does, would close it, and is left for later.
+- **Notes about approvals (R6).** The words-to-the-AI rule skips the body of a heredoc that `cat` writes to a file in
+  the folder (`cat > a.md <<'EOF'`). The list stays partial; the AI's own policy is the guard for what it misses.
+- **The window before the mounts (R7).** `yoda-check run` looks for .env files right before each container starts.
+  The container's shell then runs a check first: every .env file it can see under the scanned folders (not in .git or
+  node_modules, as the scan looks) must be a mount point in `/proc/self/mountinfo`; one that is not, or a .env file
+  with no find or mount table to check it, stops the command (exit 125).
+- **Not yet (R1, R2).** Profile checks run agent-written tests with the real .env files, and a .env moved into
+  node_modules is not masked in the sandbox: both wait on the owner's decision about masking the profile checks too.
+
 ## Test plan
 
 Unit and integration tests: `packages/shared/test/tool-approvals.test.ts`, `apps/runner/test/supervisor.test.ts`,

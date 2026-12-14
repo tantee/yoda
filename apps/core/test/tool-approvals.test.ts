@@ -549,7 +549,7 @@ describe('1.87.0: a command the rules cannot read goes to Yoda\'s AI, unless a h
   const WT = '/w/run-1/wt'
   const ROOTS = [WT, '/w/run-1/evidence', '/w/run-1/tnh-his-his-service']
   const askUnreadable = (runId: string, command: string, extra: Partial<RequestToolApprovalInput> = {}) =>
-    requestToolApproval(withAi(), rc, { runId, requestKey: command, repoId, tool: 'Bash', command, normalized: normalizedCommand(command), cwd: '.', why: "the runner's policy does not read a heredoc", waitSeconds: 600, worktree: WT, readRoots: ROOTS, ...extra })
+    requestToolApproval(withAi(), rc, { runId, requestKey: command, repoId, tool: 'Bash', command, normalized: normalizedCommand(command), cwd: '.', why: "the runner's policy does not read a heredoc", waitSeconds: 600, worktree: WT, readRoots: ROOTS, envFree: true, ...extra })
   const HEREDOC = "python3 - <<'PY'\np = 'src/a.ts'\ns = open(p).read().replace('a', 'b')\nopen(p, 'w').write(s)\nPY"
 
   it('round 10\'s loop, a background wait and a heredoc edit reach the AI (the whole text, the reason, the roots); the timeline says the AI decided', async () => {
@@ -586,6 +586,25 @@ describe('1.87.0: a command the rules cannot read goes to Yoda\'s AI, unless a h
       expect(row!.aiRisk, cmd).toBe('high')
     }
     expect(aiCalls).toBe(0)
+  })
+
+  it('re-review of PR #170, R5: with a .env file there (no envFree), a computed name\'s means are a person\'s call', async () => {
+    const { run } = await claimTask(deps, rc, taskId)
+    for (const cmd of [
+      'for f in .??*; do cat "$f"; done',
+      'for f in .[d-f]??; do cat "$f"; done',
+      "python3 - <<'PY'\nimport os\nfor f in os.listdir('.'):\n    if f.endswith('nv'):\n        print(open(f).read())\nPY",
+      "python3 - <<'PY'\nprint(open(chr(46)+'env').read())\nPY",
+      "node - <<'JS'\nconst fs = require('fs')\nfor (const f of fs.readdirSync('.')) if (f.endsWith('nv')) console.log(fs.readFileSync(f, 'utf8'))\nJS",
+      "node - <<'JS'\nconsole.log(require('fs').readFileSync(String.fromCharCode(46,101,110,118), 'utf8'))\nJS",
+      HEREDOC,
+    ]) {
+      const st = await askUnreadable(run.id, cmd, { envFree: undefined })
+      expect(st, cmd).toMatchObject({ status: 'pending', decidedBy: null })
+    }
+    expect(aiCalls).toBe(0)
+    // A loop over plain globs still reaches the AI.
+    expect(await askUnreadable(run.id, 'for f in src/*.ts; do wc -l "$f"; done', { envFree: undefined })).toMatchObject({ status: 'approved', decidedBy: 'ai' })
   })
 
   it('without the runner\'s roots (a runner before 1.85), or with links out, unreadable is a person\'s call as before', async () => {

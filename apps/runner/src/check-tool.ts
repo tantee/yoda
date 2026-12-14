@@ -463,6 +463,26 @@ const RUN = CHECKS.find((c) => c.name === 'run')
 const NAMED = CHECKS.filter((c) => c.name !== 'run')
 const shq = (w) => (/^[A-Za-z0-9_./:=@%+,-]+$/.test(w) ? w : "'" + w.replaceAll("'", "'\\''") + "'")
 
+/**
+ * Re-review of PR #170, R7: what the container's shell runs first. Every .env file it can see under the scanned folders
+ * (as the scan on the runner looks: not in .git or node_modules) must be a mount point, so a folder renamed between the
+ * scan and the start leaves no real file in reach: the command is not run (exit 125). No find, or a .env file and no
+ * mount table to check it against: not run.
+ */
+function envGuard(dirs) {
+  const q = (w) => "'" + w.replaceAll("'", "'\\''") + "'"
+  const not = (why) => "{ echo " + q('yoda-check run: not run: ' + why) + " >&2; exit 125; }"
+  return [
+    'command -v find >/dev/null 2>&1 || ' + not('the sandbox has no find to check that the .env files are masked'),
+    'find ' + (dirs.length ? dirs.map(q).join(' ') : '.') + " \\( -name .git -o -name node_modules \\) -prune -o \\( -iname .env -o -iname '.env.*' \\) ! -iname .env.example ! -iname .env.sample -print | { yoda_m=; while IFS= read -r yoda_f; do",
+    '  if [ -z "$yoda_m" ]; then [ -r /proc/self/mountinfo ] || ' + not('the sandbox cannot check that the .env files are masked') + '; yoda_m=" "; while read -r _ _ _ _ yoda_p _; do yoda_m="$yoda_m$yoda_p "; done < /proc/self/mountinfo; fi',
+    '  case "$yoda_m" in *" $yoda_f "*) ;; *) echo "yoda-check run: not run: $yoda_f is not masked" >&2; exit 125;; esac',
+    'done; } || exit 125',
+    'unset yoda_m yoda_p yoda_f',
+    '',
+  ].join('\n')
+}
+
 /** 1.82.0: yoda-check run <command…>: the agent's own command in the same sandbox as the checks. */
 async function runOwn(words) {
   if (!RUN) {
@@ -482,23 +502,24 @@ async function runOwn(words) {
       return m ? m[1] + '=' + shq(m[2]) : shq(w)
     })
     .join(' ')
-  // B1: each .env file in the folders the sandbox mounts, its masked copy mounted over it (an empty file for one that
-  // came after the tool was installed). One that is a link or no plain file, or too many files to look at: not run.
-  const found = envFiles(RUN.envScan || [])
-  if (found === null) {
-    process.stderr.write('yoda-check run: not run: the worktree has too many files to find every .env file in it\n')
-    return 2
-  }
-  const odd = found.find((f) => !f.file || /[:,]/.test(f.path))
-  if (odd) {
-    process.stderr.write('yoda-check run: not run: ' + odd.path + ' is a link, not a plain file, or has a ":" in its path\n')
-    return 2
-  }
-  const mounts = found.flatMap((f) => ['-v', ((RUN.envMasks || {})[f.path] || '/dev/null') + ':' + f.path + ':ro'])
   const errTail = { text: '' }
   let exit = 0
   for (const step of RUN.steps) {
-    const argv = step.argv.map((a) => (a === RUN.command ? command : a))
+    // B1: each .env file in the folders the sandbox mounts, its masked copy mounted over it (an empty file for one that
+    // came after the tool was installed). One that is a link or no plain file, or too many files to look at: not run.
+    // Re-review of PR #170, R7: looked for right before each container starts, and checked again inside it (below).
+    const found = envFiles(RUN.envScan || [])
+    if (found === null) {
+      process.stderr.write('yoda-check run: not run: the worktree has too many files to find every .env file in it\n')
+      return 2
+    }
+    const odd = found.find((f) => !f.file || /[:,\s\\]/.test(f.path))
+    if (odd) {
+      process.stderr.write('yoda-check run: not run: ' + odd.path + ' is a link, not a plain file, or has a ":", "," or space in its path\n')
+      return 2
+    }
+    const mounts = found.flatMap((f) => ['-v', ((RUN.envMasks || {})[f.path] || '/dev/null') + ':' + f.path + ':ro'])
+    const argv = step.argv.map((a) => (a === RUN.command ? envGuard(RUN.envScan || []) + command : a))
     const w = argv.indexOf('-w')
     if (w > 0) argv.splice(w, 0, ...mounts)
     else if (mounts.length) {
