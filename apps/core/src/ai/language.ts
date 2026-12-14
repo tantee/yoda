@@ -42,9 +42,12 @@ const PART_CHARS = 6000
 export const MAX_TRANSLATE_CHARS = 30000
 /**
  * Translation calls one project (or the department, for work without one) may make in 24 hours, budget or not: past
- * it people read the original (security review of PR #166, finding 3). A round makes a handful.
+ * it people read the original (security review of PR #166, finding 3). A round makes a handful. Each part of a text
+ * reserves two, as the gateway may try a call twice (security re-review 2 of PR #166, B′).
  */
-export const TRANSLATE_DAILY_CALLS = 300
+export const TRANSLATE_DAILY_CALLS = 600
+/** Calls reserved per part: the call, and the gateway's one retry. */
+export const CALLS_PER_PART = 2
 /** How long one translation may take, all its parts together, before people get the original (finding 9). */
 export const TRANSLATE_TIMEOUT_MS = 20_000
 /** A failed translation is not tried again for this long; a pending one older than `PENDING_MS` is taken over. */
@@ -66,6 +69,19 @@ const MACHINE_NOTE = /<!--\s*(?:meta|yoda-[a-z]+)\b[\s\S]*?-->/g
 /** Any HTML comment, a cut-off one too: never kept from the translator's reply (finding 5). */
 const ANY_COMMENT = /<!--[\s\S]*?(?:-->|$)/g
 
+/** A command line: a shell prompt (`$ …`), or a line that starts with a common tool (re-review 2 of PR #166, C′). */
+const COMMAND_LINE =
+  /^[ \t]*(?:[-*+] |\d+\. )?(?:\$ [^\n]*|(?:sudo )?(?:pnpm|npm|npx|yarn|bun|deno|git|docker|podman|kubectl|kubeadm|helm|terraform|ansible|ansible-playbook|vagrant|curl|wget|psql|mysql|mysqldump|pg_dump|pg_restore|redis-cli|mongo|mongosh|sqlite3|make|bash|sh|zsh|pwsh|powershell|python3?|pip3?|pipx|poetry|node|go|cargo|rustc|mvn|gradle|java|dotnet|ssh|scp|rsync|sftp|nc|telnet|sudo|cd|ls|cat|grep|sed|awk|rm|cp|mv|chmod|chown|kill|pkill|killall|crontab|iptables|ufw|tar|unzip|systemctl|journalctl|apt|apt-get|yum|dnf|brew|choco|winget|aws|az|gcloud|gsutil|eval|exec)\b[^\n]*)$/gm
+/** A line of SQL: a statement keyword at the start of a line, in either case, followed by what it acts on. */
+const SQL_LINE =
+  /^[ \t]*(?:[-*+] |\d+\. )?(?:(?:SELECT|INSERT INTO|UPDATE|DELETE FROM|DROP|ALTER|TRUNCATE|GRANT|REVOKE|CREATE|REPLACE INTO|MERGE INTO|EXEC|CALL)\s+[A-Za-z_*][^\n]*|(?:select|insert into|update|delete from|drop|alter|truncate|grant|revoke|create)\s+(?:\*|table|database|schema|index|view|user|role|from|all|[a-z_]+\.[a-z_]+|[a-z_]+ (?:set|where|to|on))\b[^\n]*)$/gm
+/** An e-mail address: the portal's Markdown links it (`mailto:`). */
+const EMAIL = /\b[\w.%+-]+@[\w-]+(?:\.[\w-]+)+\b/g
+/** A host name without a scheme, under a common top-level domain: the portal's Markdown may link it too. */
+const BARE_DOMAIN = /\b(?:www\.)?(?:[a-z0-9-]+\.)+(?:com|net|org|io|dev|app|ai|co|th|info|biz|xyz|me|cloud|site|online|tech|ru|cn|top|link|click|sh|ly|gg|to)\b(?![\w-])/gi
+
+/** A path, a branch name or anything else with a slash in it. */
+const PATH = /(?<![\w\u0e00-\u0e7f])(?:~|\.{1,2})?[\w.@+-]*\/[\w.@+/-]+/g
 /**
  * What never goes to the translator (finding 4): code fences, inline code, URLs, `YODA-*` marker lines, command lines,
  * paths and branch names, file names, identifiers, versions and issue or merge request references. Each becomes an
@@ -75,9 +91,12 @@ const PROTECTED: RegExp[] = [
   /(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:\n\1[^\n]*|$)/g,
   /`[^`\n]+`/g,
   /^[ \t]*YODA-[A-Z][A-Z-]*:.*$/gm,
-  /^[ \t]*(?:[-*+] |\d+\. )?(?:\$ )?(?:pnpm|npm|npx|yarn|git|docker|kubectl|helm|curl|wget|psql|make|bash|sh|python3?|node|go|mvn|gradle|java|ssh|scp|sudo|cd|ls|cat|grep|sed|rm|cp|mv|chmod|systemctl|journalctl)\b[^\n]*$/gm,
+  COMMAND_LINE,
+  SQL_LINE,
   /\bhttps?:\/\/[^\s)>\]]+/g,
-  /(?<![\w\u0e00-\u0e7f])(?:~|\.{1,2})?[\w.@+-]*\/[\w.@+/-]+/g,
+  EMAIL,
+  BARE_DOMAIN,
+  PATH,
   /\b[\w-]+\.(?:ts|js|mjs|cjs|vue|java|kt|py|go|rb|md|json|ya?ml|toml|sql|sh|xml|html|css|scss|env|lock|png|pdf|docx|xlsx|pptx|csv|log)\b/gi,
   /\b[A-Za-z_][A-Za-z0-9]*(?:[_.][A-Za-z0-9]+|[a-z0-9][A-Z][A-Za-z0-9]*)+\b/g,
   /\b[A-Z][A-Z0-9]*_[A-Z0-9_]+\b/g,
@@ -105,7 +124,7 @@ export function maskForTranslation(text: string): { masked: string; slots: strin
  * What a faithful translation's prose never holds: every real piece of code, command, URL, path and marker was masked
  * before the call, so one in the reply was written by the model (security re-review of PR #166, C).
  */
-const NEW_IN_REPLY: RegExp[] = [/`/, /~~~/, /\bhttps?:\/\//i, /\bYODA-[A-Z]/, PROTECTED[3]!, PROTECTED[5]!]
+const NEW_IN_REPLY: RegExp[] = [/`/, /~~~/, /\bhttps?:\/\//i, /\bmailto:/i, /\bYODA-[A-Z]/, COMMAND_LINE, SQL_LINE, EMAIL, BARE_DOMAIN, PATH]
 
 /**
  * The reply with the pieces put back, or null when it is not a faithful translation of the masked text: a placeholder
@@ -113,17 +132,69 @@ const NEW_IN_REPLY: RegExp[] = [/`/, /~~~/, /\bhttps?:\/\//i, /\bYODA-[A-Z]/, PR
  * cannot become the reverse), or code, a command, a URL, a path or a marker the source did not have. A protected
  * piece may hold an earlier placeholder: only those left in `masked` must come back.
  */
-export function unmaskTranslation(reply: string, masked: string, slots: string[]): string | null {
+export function unmaskTranslation(reply: string, masked: string, slots: string[], team?: WorkLanguage): string | null {
   const order = (s: string) => [...s.matchAll(ANY_SLOT)].map((m) => Number(m[1]))
   const want = order(masked)
   const got = order(reply)
   if (got.length !== want.length || got.some((n, i) => n !== want[i])) return null
   const prose = reply.replace(ANY_SLOT, ' ')
   if (NEW_IN_REPLY.some((re) => new RegExp(re.source, re.flags.replace('g', '')).test(prose))) return null
+  if (team === 'th' && newLatinLine(reply, masked)) return null
+  if (!coversSource(reply, masked)) return null
   let out = reply
   // Later slots were made from text that may hold earlier ones: put them back from the last to the first.
   for (let n = slots.length - 1; n >= 0; n--) out = out.replace(SLOT(n), () => slots[n]!)
   return out
+}
+
+/** A line's words for comparison: no placeholders, Markdown marks or punctuation, in lower case. */
+const lineWords = (line: string) =>
+  line
+    .replace(ANY_SLOT, ' ')
+    .replace(/[\p{P}\p{S}]+/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase()
+
+/**
+ * For a Thai team: a reply line with Latin words and no Thai that the source does not have word for word. A translation
+ * turns prose into Thai and keeps code as placeholders, so such a line (a command, SQL, an address the check above does
+ * not list) was written by the model (security re-review 2 of PR #166, C′).
+ */
+function newLatinLine(reply: string, masked: string): boolean {
+  const source = new Set(masked.split('\n').map(lineWords))
+  return reply.split('\n').some((line) => {
+    const words = lineWords(line)
+    return /[a-z]{2}/.test(words) && !hasThai(words) && !source.has(words)
+  })
+}
+
+/** Blocks of Markdown: paragraphs, list groups and the like, split at blank lines. */
+const blocksOf = (s: string) =>
+  s
+    .split(/\n[ \t]*\n/)
+    .map((b) => b.trim())
+    .filter(Boolean)
+/** How much prose a text holds: its letters, without placeholders, spaces or punctuation. */
+const proseLength = (s: string) => [...s.replace(ANY_SLOT, '').replace(/[\s\p{P}\p{S}]+/gu, '')].length
+/** A block with less prose than this is not measured: a heading, a label or a short line may well shrink. */
+const COVER_MIN = 80
+/** The least share of a block's prose a translation keeps (English and Thai are close in letters, either way). */
+export const COVER_RATIO = 0.4
+
+/**
+ * Whether the reply covers all of the source (security re-review 2 of PR #166, G): as many blocks as the source, in
+ * which each long block keeps at least `COVER_RATIO` of its prose, and so does the whole. Core keeps the whole original
+ * for later AI steps, so a translation that left out a paragraph, or summarised one away, would let those steps act on
+ * text people never read: such a reply is refused, and people read the original.
+ */
+export function coversSource(reply: string, masked: string): boolean {
+  const want = blocksOf(masked)
+  const got = blocksOf(reply)
+  if (got.length !== want.length) return false
+  const short = (a: string, b: string) => proseLength(b) >= COVER_MIN && proseLength(a) < proseLength(b) * COVER_RATIO
+  if (want.some((b, i) => short(got[i]!, b))) return false
+  return !short(reply, masked)
 }
 
 export type TeamTextInput = {
@@ -176,7 +247,12 @@ function inLanguage(text: string, team: WorkLanguage): boolean {
 }
 
 /** Calls one actor (a person, a runner) may reserve of its project's daily cap (security re-review of PR #166, B). */
-export const TRANSLATE_ACTOR_SHARE = 100
+export const TRANSLATE_ACTOR_SHARE = 200
+/**
+ * Calls all people together may reserve for on-demand translations (a session step): a third of the cap, so what
+ * runners write for people (results, progress, questions) always has the rest (security re-review 2 of PR #166, B′).
+ */
+export const TRANSLATE_PEOPLE_SHARE = 200
 
 const since = (ms: number) => sql`now() - make_interval(secs => ${ms / 1000})`
 const projectIs = (projectId: string | null) => (projectId ? eq(aiTranslationLog.projectId, projectId) : isNull(aiTranslationLog.projectId))
@@ -198,6 +274,7 @@ async function reserveCalls(db: Db, projectId: string | null, actor: string | nu
     }
     if ((await used(sql`true`)) + parts > TRANSLATE_DAILY_CALLS) return false
     if (actor && (await used(eq(aiTranslationLog.actor, actor))) + parts > TRANSLATE_ACTOR_SHARE) return false
+    if (actor?.startsWith('person:') && (await used(sql`${aiTranslationLog.actor} like 'person:%'`)) + parts > TRANSLATE_PEOPLE_SHARE) return false
     await tx.insert(aiTranslationLog).values({ projectId, actor, runId, kind: 'call', parts })
     return true
   })
@@ -302,7 +379,7 @@ export async function toTeamLanguage(
     let reply: string
     if (cached === 'claimed') {
       // Reserved before any call; none left: the claim is given back (not cached as failed) and people read the original.
-      if (!(await reserveCalls(deps.db, input.projectId, input.actor ?? null, input.runId ?? null, splitForTranslation(masked).length))) {
+      if (!(await reserveCalls(deps.db, input.projectId, input.actor ?? null, input.runId ?? null, splitForTranslation(masked).length * CALLS_PER_PART))) {
         await deps.db.delete(aiTranslations).where(and(eq(aiTranslations.hash, hash), eq(aiTranslations.state, 'pending')))
         return input.text
       }
@@ -311,7 +388,7 @@ export async function toTeamLanguage(
         made = await translateParts(deps, input, masked, langs.team, signal)
       } finally {
         // A reply that is not a translation (an echo, a refusal, a lost placeholder) is cached as failed for an hour.
-        const ok = made !== null && inLanguage(made, langs.team) && unmaskTranslation(made, masked, slots) !== null
+        const ok = made !== null && inLanguage(made, langs.team) && unmaskTranslation(made, masked, slots, langs.team) !== null
         await deps.db
           .update(aiTranslations)
           .set(ok ? { state: 'done', text: made } : { state: 'failed', text: null, createdAt: new Date() })
@@ -321,7 +398,7 @@ export async function toTeamLanguage(
       if (made === null) return input.text
       reply = made
     } else reply = cached.text
-    const out = unmaskTranslation(reply, masked, slots)
+    const out = unmaskTranslation(reply, masked, slots, langs.team)
     if (out === null) return input.text
     const tail = notes.join('\n')
     const plain = fit(tail ? `${out}\n\n${tail}` : out)
@@ -405,6 +482,39 @@ export async function withOriginals(db: Db | Tx, projectId: string | null, promp
   })
   return withoutTranslatedMark(out)
 }
+
+/**
+ * `withOriginals` for structured input (security re-review 2 of PR #166, F′): every string in arrays and plain objects,
+ * such as an agentic run's messages and its tool results. A fenced text is resolved as in a prompt; a string that is
+ * itself one marked text (a tool's field) is replaced by its original when it is bound to this project and this exact
+ * text. Every other mark is dropped. Anything else (bytes, URLs, class instances) is passed as it is.
+ */
+export async function withOriginalsDeep<T>(db: Db | Tx, projectId: string | null, value: T): Promise<T> {
+  const marker = `<!--${TRANSLATED_MARK}`
+  const strings: string[] = []
+  const collect = (v: unknown): void => {
+    if (typeof v === 'string') {
+      if (v.includes(marker)) strings.push(v)
+    } else if (Array.isArray(v)) v.forEach(collect)
+    else if (isPlain(v)) Object.values(v).forEach(collect)
+  }
+  collect(value)
+  if (!strings.length) return value
+  const rows = await originalRows(db, strings.flatMap((t) => translatedMarkId(t) ?? []))
+  const swap = async (t: string): Promise<string> => {
+    if (t.includes('~~~text\n')) return withOriginals(db, projectId, t)
+    return boundOriginal(rows, projectId, t)?.original ?? withoutTranslatedMark(t)
+  }
+  const walk = async (v: unknown): Promise<unknown> => {
+    if (typeof v === 'string') return v.includes(marker) ? swap(v) : v
+    if (Array.isArray(v)) return Promise.all(v.map(walk))
+    if (isPlain(v)) return Object.fromEntries(await Promise.all(Object.entries(v).map(async ([k, x]) => [k, await walk(x)] as const)))
+    return v
+  }
+  return (await walk(value)) as T
+}
+const isPlain = (v: unknown): v is Record<string, unknown> =>
+  typeof v === 'object' && v !== null && (Object.getPrototypeOf(v) === Object.prototype || Object.getPrototypeOf(v) === null)
 
 /**
  * The original of a marked text, for a reader (the portal's toggle): the row under the mark's id, kept for this exact

@@ -34,10 +34,14 @@ and runners. A runner older than 1.84 keeps working as before (its prompt follow
   behind "แปลโดย AI · ดูต้นฉบับ", and the next step's context pack reads it, so hand-offs between AI steps stay in
   English. A text a person edits, or a mark someone writes, has no original: people and the AI read the text as it is.
   In the agent session view, any step of the agent can be translated on demand.
+- **A translation must be faithful, or people read the original.** Placeholders come back in order; the reply adds no
+  code, link, e-mail address, host name, command or SQL; and it covers the whole source (every paragraph, and most of
+  each long one). Agentic AI steps read the originals too, in their messages and tool results.
 - **Knowledge is stored in the team language** (people confirm the text the AI reads).
 - **Budget.** Translations count against the project's AI budget (`ai_calls` feature `translate:<where>`), with at most
-  300 translation calls per project a day even without a budget, reserved before each call, and at most 100 of them
-  for one person or runner. A failed translation is not retried for an hour, concurrent requests make one call, and
+  600 translation calls per project a day even without a budget, two reserved per part before each call (the call
+  and its retry), at most 200 of them for one person or runner and 200 for all people together, so runners' writes
+  keep the rest. A failed translation is not retried for an hour, concurrent requests make one call, and
   on-demand session translation is rate limited; the counts live in the database. On a sample round, English
   working text was 34% fewer tokens than the same text in Thai (design §5).
 

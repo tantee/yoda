@@ -230,7 +230,8 @@ describe('MCP server', () => {
     await ok(client, 'submit_result', { runId, text: english, usage: { model: 'fake-model' } })
     const [row] = await db.select().from(tasks).where(eq(tasks.id, taskId))
     const result = (row!.result as { text: string }).text
-    expect(withoutTranslatedMark(result)).toBe(thai)
+    // The mock repeats its sentence to cover a longer source (re-review 2, G).
+    expect(withoutTranslatedMark(result)).toMatch(new RegExp(`^${thai}( ${thai})*$`))
     expect(translatedMarkId(result)).toEqual(expect.any(String))
     expect(await originalsForModel(db, projectId, [result])).toEqual([english])
     for (const text of [...notes.map((n) => n.body), withoutTranslatedMark(result)]) expect(needsTranslation(text, 'th'), text).toBe(false)
@@ -250,7 +251,7 @@ describe('MCP server', () => {
     const db = await testDb()
     const [d] = await db.select().from(discussions).where(eq(discussions.id, discussionId))
     expect(d!.question).toBe(thai)
-    expect(withoutTranslatedMark(d!.details).startsWith(`${thai}\n\n---\n\n`)).toBe(true)
+    expect(withoutTranslatedMark(d!.details)).toMatch(new RegExp(`^${thai}( ${thai})*\n\n---\n\n`))
     for (const text of [d!.question, withoutTranslatedMark(d!.details)]) expect(needsTranslation(text, 'th')).toBe(false)
     // Security review of PR #166, finding 4: the runner's own question and options are in view in the details; the
     // details' kept original is the runner's details alone (re-review A: nothing else becomes an original).

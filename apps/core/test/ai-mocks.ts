@@ -85,6 +85,22 @@ export function scriptedModel(modelId: string, turns: Turn[]) {
 }
 
 /**
+ * A reply shaped like a translation of `user`: per paragraph, `thai` (repeated to about half the paragraph's prose, so
+ * the coverage check passes) and the paragraph's placeholders in order.
+ */
+export function translateLike(thai: string, user: string): string {
+  const prose = (s: string) => s.replace(/⟦\d+⟧/g, '').replace(/[\s\p{P}\p{S}]+/gu, '').length
+  return user
+    .split(/\n[ \t]*\n/)
+    .filter((b) => b.trim())
+    .map((b) => {
+      const times = Math.max(1, Math.ceil((prose(b) * 0.5) / prose(thai)))
+      return [...Array<string>(times).fill(thai), ...new Set(b.match(/⟦\d+⟧/g) ?? [])].join(' ')
+    })
+    .join('\n\n')
+}
+
+/**
  * 1.84.0: a fast model that "translates" into `thai`, copying back every placeholder (`⟦n⟧`) of the masked text it was
  * given, as the translation prompt asks. `calls` gets each prompt's user text; `delayMs` makes it slow.
  */
@@ -99,8 +115,7 @@ export function thaiTranslator(thai: string | ((user: string) => string), calls:
         .join('\n')
       calls.push(user)
       if (delayMs) await new Promise((r) => setTimeout(r, delayMs))
-      const slots = [...new Set(user.match(/⟦\d+⟧/g) ?? [])]
-      const text = typeof thai === 'function' ? thai(user) : [thai, ...slots].join(' ')
+      const text = typeof thai === 'function' ? thai(user) : translateLike(thai, user)
       return { stream: textStream(text, 200, 150) }
     },
   })

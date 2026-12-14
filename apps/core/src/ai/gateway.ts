@@ -1,7 +1,7 @@
 import { asSchema, embedMany, isStepCount, Output, streamText, type LanguageModel, type ModelMessage, type ToolSet } from 'ai'
 import { AiErrorClass, minReasoning, USAGE_FEATURES, type AiUsage, type ChatStopReason, type ProjectAiUsage, type ReasoningLevel, type WebSearchResult } from '@yoda/shared'
 import { providerErrorClass, recordAiFailure } from './failures.js'
-import { withOriginals } from './language.js'
+import { withOriginals, withOriginalsDeep } from './language.js'
 import { cleanThinking, jsonInstruction, parseObject } from './json-output.js'
 import { and, eq, gte, inArray, isNull, sql, type SQL } from 'drizzle-orm'
 import type { ZodType, ZodTypeDef } from 'zod'
@@ -434,6 +434,24 @@ export class AiGateway {
     return system === input.system && prompt === input.prompt ? input : { ...input, system, prompt }
   }
 
+  /**
+   * 1.84.0: an agentic run reads originals too (security re-review 2 of PR #166, F′): the system prompt and the
+   * messages it is given, and every tool result as the tool returns it, through `withOriginalsDeep`.
+   */
+  private async chatOriginals<T extends { system: string; messages: ModelMessage[]; tools: ToolSet }>(input: T, projectId: string | null): Promise<T> {
+    const db = this.deps.db
+    const system = await withOriginals(db, projectId, input.system)
+    const messages = await withOriginalsDeep(db, projectId, input.messages)
+    const tools: ToolSet = {}
+    for (const [name, t] of Object.entries(input.tools)) {
+      const execute = t.execute
+      tools[name] = execute
+        ? ({ ...t, execute: async (args: unknown, options: unknown) => withOriginalsDeep(db, projectId, await (execute as (a: unknown, o: unknown) => unknown)(args, options)) } as typeof t)
+        : t
+    }
+    return { ...input, system, messages, tools }
+  }
+
   /** Runs `call`, and once more when the first attempt failed in a way a retry may fix (retryableAiFailure). */
   private async retryOnce<T>(signal: AbortSignal | undefined, call: (extraRoom: boolean) => Promise<T>): Promise<T> {
     let first: AiFailed | null = null
@@ -668,7 +686,7 @@ export class AiGateway {
   chat(input: Parameters<AiGateway['chatCall']>[0] & CallSite): ReturnType<AiGateway['chatCall']> {
     const projectId = billedProject(input.billing)
     return this.tracked(input, input.job, projectId, async () => {
-      const out = await this.chatCall(input)
+      const out = await this.chatCall(await this.chatOriginals(input, projectId))
       // A run that ended without its answer (but returns what it has) is a failure all the same: in the log.
       if (out.failure) {
         const spec = this.deps.models.ids[input.job]
