@@ -76,7 +76,8 @@ export function maskEnvText(text: string): string {
     const v = value.trim()
     if ((v[0] === '"' || v[0] === "'") && !closes(v.slice(1), v[0])) open = v[0]
     if (!v) out.push(`${lead}${exp}${name}${eq.trimEnd()}`)
-    else if (!open && PLAIN_NAME.test(name) && !SECRET_NAME.test(name) && plainValue(stripComment(v))) out.push(line)
+    // Security review of PR #170, L3: a shown value without its comment (`PORT=3000 # old db pass: …`).
+    else if (!open && PLAIN_NAME.test(name) && !SECRET_NAME.test(name) && plainValue(stripComment(v)) && !/[#\s]/.test(stripComment(v).replace(/^(["'])[\s\S]*\1$/, 'x'))) out.push(`${lead}${exp}${name}=${stripComment(v)}`)
     else out.push(`${lead}${exp}${name}=${MASK}`)
   }
   return out.join('\n')
@@ -92,7 +93,16 @@ function closes(rest: string, q: string): boolean {
 }
 
 /** An unquoted value without its trailing ` # comment`. */
-const stripComment = (v: string) => (v[0] === '"' || v[0] === "'" ? v : v.replace(/\s+#.*$/, ''))
+const stripComment = (v: string) => {
+  const q = v[0]
+  if (q !== '"' && q !== "'") return v.replace(/\s+#.*$/, '')
+  // A quoted value: up to its closing quote (what follows is a comment or nothing).
+  for (let i = 1; i < v.length; i++) {
+    if (v[i] === '\\' && q === '"') i++
+    else if (v[i] === q) return v.slice(0, i + 1)
+  }
+  return v
+}
 
 /** The masked copy's path for a real file: a folder per file (by its path's hash), the name without its dot. */
 export function maskedCopyPath(maskDir: string, real: string): string {
@@ -174,4 +184,29 @@ export function envFileUnder(dir: string, cap = 20_000): boolean {
     }
   }
   return false
+}
+
+/**
+ * Security review of PR #170, B1: the .env files (not templates) under `dir` that are plain files, as the sandbox sees
+ * them: links are not followed, `.git` and `node_modules` are skipped. Null past `cap` entries.
+ */
+export function envFilesUnder(dir: string, cap = 50_000): string[] | null {
+  const out: string[] = []
+  const stack = [dir]
+  let seen = 0
+  while (stack.length) {
+    const d = stack.pop()!
+    let entries
+    try {
+      entries = readdirSync(d, { withFileTypes: true })
+    } catch {
+      continue
+    }
+    for (const e of entries) {
+      if (++seen > cap) return null
+      if (e.isFile() && isEnvFileName(e.name)) out.push(join(d, e.name))
+      else if (e.isDirectory() && e.name !== '.git' && e.name !== 'node_modules') stack.push(join(d, e.name))
+    }
+  }
+  return out
 }

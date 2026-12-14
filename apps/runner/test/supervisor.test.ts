@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { agentEnv } from '../src/executors/types.js'
-import { AUTO_GATE_MATCHER, PRE_TOOL_HOOK_SOURCE, agentSed, bareInstall, checkAgentSed, sedFlavor, setSedFlavor, agentTaskDirs, agentTempDirs, expandGlob, findLinksOut, incomingLinksOut, judgeLocally, packageCaches, sedPrints, withLinksOut, withoutGitGlobals, startSupervisor, type PromptRequest, type SupervisorScope } from '../src/supervisor.js'
+import { AUTO_GATE_MATCHER, ENV_GLOB_OUT, PRE_TOOL_HOOK_SOURCE, globCouldMatchEnv, agentSed, bareInstall, checkAgentSed, sedFlavor, setSedFlavor, agentTaskDirs, agentTempDirs, expandGlob, findLinksOut, incomingLinksOut, judgeLocally, packageCaches, sedPrints, withLinksOut, withoutGitGlobals, startSupervisor, type PromptRequest, type SupervisorScope } from '../src/supervisor.js'
 import { bashRuleMatches } from '@yoda/shared'
 import { maskEnvText, maskedCopyPath, plainValue } from '../src/env-mask.js'
 import { CODE_GIT_RULES, codeBashDenials } from '../src/build-tools.js'
@@ -1798,5 +1798,83 @@ describe('1.87.0: Monitor, and what core gets with an escalation', () => {
     } finally {
       await sup.close()
     }
+  })
+})
+
+describe('security review of PR #170: grep includes, git, the Grep tool, Monitor, shown values', () => {
+  const tmp = tempDir()
+  let wt: string
+  let clean: string
+  let scope: SupervisorScope
+  const SECRET = 'not-a-real-secret-Zq7Xw2Vt9Ks4'
+  beforeAll(() => {
+    isolateGit(tmp.dir)
+    wt = join(tmp.dir, 'wt')
+    clean = join(tmp.dir, 'clean')
+    for (const d of [wt, clean, join(wt, 'src'), join(clean, 'src')]) mkdirSync(d, { recursive: true })
+    // wt: a repository that tracks a .env file; clean: one with a .env git does not ignore, not yet staged.
+    for (const d of [wt, clean]) {
+      git(d, 'init', '-q', '-b', 'main')
+      writeFileSync(join(d, 'src', 'a.ts'), 'const KEY = 1\n')
+    }
+    writeFileSync(join(wt, '.env'), `API_KEY=${SECRET}\n`)
+    git(wt, 'add', '-A')
+    git(wt, 'commit', '-qm', 'init')
+    git(clean, 'add', 'src')
+    git(clean, 'commit', '-qm', 'init')
+    writeFileSync(join(clean, '.env'), `API_KEY=${SECRET}\n`)
+    scope = { worktree: wt, roots: [wt], writable: [wt], linksOut: [], maskDir: join(tmp.dir, 'mask') }
+  })
+  afterAll(() => tmp.remove())
+  const judge = (command: string, s: Partial<SupervisorScope> = {}) => judgeLocally(bash(command), { ...scope, ...s })
+
+  it('B2: a grep or rg whose include or glob could name a .env file goes to a person', () => {
+    for (const cmd of ['grep -r KEY . --include=.env', 'grep -r --include=.env KEY .', "grep -r KEY --include='.env' .", 'grep -r --include .env KEY .', 'grep -rn KEY --include=* .', 'grep -r KEY --include=.e* .', 'egrep -r KEY --include=*env* .', 'rg KEY -g .env', 'rg KEY -g.env', 'rg KEY --glob=.env*', 'rg KEY --iglob .ENV', "rg KEY -g 'src/**'", 'rg KEY --type-add web:.env -t web', 'rg KEY -t dotenv']) {
+      expect(judge(cmd, { worktree: clean, roots: [clean], writable: [clean] }).verdict, cmd).not.toBe('allow')
+    }
+    for (const cmd of ['grep -r --include=*.ts KEY src', "rg KEY -g '*.ts' src", "rg KEY -g '!.env' src"]) expect(judge(cmd, { worktree: clean, roots: [clean], writable: [clean] }).verdict, cmd).toBe('allow')
+    expect(globCouldMatchEnv('*.java')).toBe(false)
+    expect(globCouldMatchEnv('.[eE]nv')).toBe(true)
+  })
+
+  it('M1: git that prints or stages a .env file goes to a person', () => {
+    // A tracked .env: any git that prints contents.
+    for (const cmd of ['git show :.env', 'git show HEAD:.env', 'git show', 'git grep --cached KEY', 'git grep KEY', 'git log -p', 'git log -p -1', 'git diff HEAD~0', 'git cat-file -p HEAD:.env', 'git blame .env', 'git stash show -p']) {
+      expect(judge(cmd).verdict, cmd).not.toBe('allow')
+    }
+    expect(judge('git log --oneline -3').verdict).toBe('allow')
+    expect(judge('git status').verdict).toBe('allow')
+    // Not tracked: naming one still goes to a person; staging every file would stage it.
+    const c = { worktree: clean, roots: [clean], writable: [clean] }
+    for (const cmd of ['git show :.env', 'git show HEAD:apps/.env.local', 'git add -A && git show :.env', 'git add .', 'git add --all', 'git add src .', 'git stash -u', 'git grep --untracked KEY', 'git grep --no-index KEY', "git log -p -- ':(glob)**'"]) {
+      expect(judge(cmd, c).verdict, cmd).not.toBe('allow')
+    }
+    for (const cmd of ['git show', 'git grep KEY', 'git log -p -1', 'git add src/a.ts', 'git diff']) expect(judge(cmd, c).verdict, cmd).toBe('allow')
+  })
+
+  it('L1: a Grep through a folder holding a .env leaves it out; a glob or type that could name one goes to a person', () => {
+    const grep = (input: Record<string, unknown>) => judgeLocally({ tool_name: 'Grep', input }, scope)
+    expect(grep({ pattern: 'KEY', path: '.' })).toMatchObject({ verdict: 'allow', updatedInput: { pattern: 'KEY', path: '.', glob: ENV_GLOB_OUT } })
+    expect(grep({ pattern: 'KEY' })).toMatchObject({ verdict: 'allow', updatedInput: { glob: ENV_GLOB_OUT } })
+    for (const glob of ['.env*', '*', '.env', '**/*']) expect(grep({ pattern: 'KEY', path: '.', glob }).verdict, glob).toBe('escalate')
+    expect(grep({ pattern: 'KEY', path: '.', type: 'env' }).verdict).toBe('escalate')
+    expect(grep({ pattern: 'KEY', path: '.', glob: '*.ts' })).toMatchObject({ verdict: 'allow' })
+    // A folder without one is searched as asked.
+    expect(grep({ pattern: 'KEY', path: 'src' }).updatedInput).toBeUndefined()
+  })
+
+  it('L2: Monitor with a field besides command, description and timeout_ms is refused', () => {
+    const mon = (input: Record<string, unknown>) => judgeLocally({ tool_name: 'Monitor', input }, scope)
+    expect(mon({ command: 'true', url: 'http://127.0.0.1:9', description: 'x', timeout_ms: 1000 }).verdict).toBe('deny')
+    expect(mon({ command: 'true', file: '/etc/hosts', description: 'x', timeout_ms: 1000 }).verdict).toBe('deny')
+    expect(mon({ ws: { url: 'ws://127.0.0.1:9' }, description: 'x', timeout_ms: 1000 }).verdict).toBe('deny')
+    expect(mon({ command: 'tail -f src/a.ts', description: 'x', timeout_ms: 1000 }).verdict).not.toBe('deny')
+  })
+
+  it('L3: a shown value never keeps its comment', () => {
+    expect(maskEnvText('PORT=3000 # old db pass: hunter2')).toBe('PORT=3000')
+    expect(maskEnvText('NODE_ENV="production" # pass hunter2')).toBe('NODE_ENV="production"')
+    expect(maskEnvText('PORT=3000#hunter2')).toBe('PORT=••••')
+    expect(maskEnvText('NODE_ENV=dev and more')).toBe('NODE_ENV=••••')
   })
 })

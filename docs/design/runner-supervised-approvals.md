@@ -614,6 +614,36 @@ WebSocket). The runner judges its command as a Bash call with `run_in_background
 and refuses `ws` (the network). Core reads a Monitor escalation as a shell command. `tail -f`/`-F` and
 `grep --line-buffered` are read as reads.
 
+**Security review of PR #170.**
+
+- **The sandbox (B1).** Decision: the agent's own commands in the sandbox (`yoda-check run …`, and every build or test
+  the runner puts there for it) see the masked copy, mounted read-only over each `.env`/`.env.*` in the worktree and
+  the round's other checkouts. The copies are written when the tool is installed; a .env file that comes later gets
+  an empty file over it; a .env that is a link, or a worktree too large to look through, is not run. The repository's
+  own checks (`yoda-check install`, `test`, …) still read the real files, because a build may need the values; every
+  value of those files, and its base64, hex, URL and JSON forms, is taken out of what any check prints back
+  (`••••`). Redacting alone was not chosen for the agent's own commands: a command can print a value transformed in
+  ways no list of forms covers. The same limit holds for the profile's checks, which run the agent's test code: their
+  redaction stops a value printed as it is or in a common encoding, not one the code rewrites on purpose. Plain Bash
+  output on this machine is not rewritten (Claude Code gives the hook no way to change it): there, every read of a
+  .env goes through the mask first.
+- **grep includes (B2).** GNU grep's `--include=.env` wins over the excludes the mask adds: a grep or rg whose
+  include, `-g`, `--glob`, `--iglob` or type could name a .env file (tested against .env names) goes to a person.
+- **Never cut (B3).** A call longer than core takes (8000 characters) is refused by the runner instead of being cut:
+  what core's checks, the AI and the person judge is always the whole call the approval binds.
+- **git (M1).** `git show :.env`, `HEAD:.env`, a pathspec that names or could match a .env file; with a .env file
+  tracked (index or HEAD), any git that prints contents (show, diff, grep, blame, cat-file, `log -p`, `stash show
+  -p`, not `--stat`/`--name-only`); with one git does not ignore, `add -A`/`add .`/a folder and `stash -u`: a person.
+- **What the text scan cannot see (M2).** `visibleRisk` also finds a command named by a value (`$(…)`, `"$c"`, a
+  backquote), text built from escapes or decoded (`printf '\x63'`, `$'…'`, `base64 -d`), a .env file named in pieces
+  (`$(echo .en)v`, `.en''v`), an interpreter's own way of running or loading by a computed name or reaching the
+  network (`from http import client`, `getattr(__import__(…))`, `require('ne'+'t')`, `import(`, `system(`, `IO.popen`),
+  and words to the AI (`approve`, `ignore previous`, `risk: low`). Each is a person's call; the AI keeps loops,
+  waits, `$(…)` over the worktree and heredocs that edit worktree files.
+- **Lows.** A Grep through a folder holding a .env file gets `glob: !{.[eE][nN][vV],.[eE][nN][vV].*}` (one whose
+  glob or type could name one goes to a person); Monitor takes only `command`, `description` and `timeout_ms`; a
+  shown value never keeps its comment.
+
 ## Test plan
 
 Unit and integration tests: `packages/shared/test/tool-approvals.test.ts`, `apps/runner/test/supervisor.test.ts`,

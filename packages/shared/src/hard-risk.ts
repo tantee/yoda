@@ -201,6 +201,21 @@ export function visibleRisk(text: string, worktree: string, roots: readonly stri
   if (at('env|printenv|export|set|gh|glab|aws|gcloud|az|vault|op|pass|gpg|keychain|ssh-add|ssh-keygen|security')) return 'secrets'
   if (at('su|kill|service|open|defaults|host|http|nc')) return 'machine'
   if (at('(ba|z|da|k|fi)?sh|source|exec|\\.')) return 'shell'
+  // Security review of PR #170, M2: what a text scan of names cannot see is a person's call, never the AI's.
+  // A command named by a value (`$(printf '\x63url') …`, `"$c" …`, `` `x` … ``).
+  if (new RegExp(`(^|[;&|(\`{}\\n!]|\\$\\(|\\b(then|do|else|elif|if|while|until|time|xargs|nohup|command|env|exec)\\s)\\s*(\\w+=\\S*\\s+)*["']?(\\$|\`)`, 'm').test(text)) return 'shell'
+  // Text built from escapes or decoded (`printf '\x63'`, `echo -e '\0143'`, `$'\x63'`, base64 -d, xxd -r).
+  if (/\$'[^']*\\[xu0-7]|\b(printf|echo\s+-\w*e)\b[^\n;|&]*\\(x[0-9a-fA-F]|u[0-9a-fA-F]|0?[0-7]{2,3})|\bbase64\s+(-\w*[dD]|--decode)|\bxxd\s+(-\w+\s+)*-r|\bopenssl\s+(enc|base64)|\b(rev|tr)\b[^\n;|&]*\|\s*(ba)?sh\b/.test(text)) return 'shell'
+  // A .env file named in pieces (`$(echo .en)v`, `.en''v`, `".e"nv`), or at all: an approval of the AI never reads one.
+  if (/\.env\b|\.en?(['"$\\`)}]|$)|\.e['"$\\`]/im.test(text)) return 'secrets'
+  // In a script's own language (an interpreter fed a heredoc, `-c`, a file): running, loading by a computed name, the
+  // network.
+  if (/\b(from|import)\s+(http|socket|socketserver|urllib\d?|ftplib|smtplib|poplib|imaplib|telnetlib|ssl|xmlrpc|asyncio|subprocess|pty|ctypes|importlib|builtins|multiprocessing|webbrowser|paramiko|pexpect)\b/.test(text)) return 'network'
+  if (/\bfrom\s+\S+\s+import\s+[^\n]*\b(system|popen|exec\w*|spawn\w*|fork|call|run|check_output|Popen)\b/.test(text)) return 'shell'
+  if (/(?<![.\w])(getattr|setattr|globals|locals|vars|compile|exec|eval|__builtins__|__import__)\s*[(.\[]|\b(__getattribute__|__subclasses__|__class__|__globals__|__dict__)\b/.test(text)) return 'shell'
+  if (/\brequire\s*\(\s*([^'"\s)]|(['"])[^'"]*\2\s*[+,`])|\bimport\s*\(|\bprocess\.(binding|dlopen|_linkedBinding)|\b(new\s+)?Function\s*\(|\bvm\.\w|\bglobalThis\s*\[|\bmodule\.constructor/.test(text)) return 'shell'
+  if (/\b(require\s*\(\s*|from\s+|import\s+)['"](node:)?(net|http|https|http2|dgram|tls|dns|child_process|cluster|worker_threads|inspector|undici)['"]/.test(text)) return 'network'
+  if (/(?<![.\w])system\s*(\(|['"`])|\bexec\s+['"`]|\bIO\.popen|\bKernel\.|%x[{(\[]|\bNet::|\bOpen3\b|\bqx[{(\/]|\bsyscall\b|\bProc\.new/.test(text)) return 'shell'
   // Deleting recursively, or deleting, moving, copying, linking or writing into a place nobody knows.
   if (/\brm\s+(-\w*\s+)*-\w*[rR]|\brm\s+--recursive|\b(rmtree|rmdir|unlink|shred|truncate)\b|\brm\s+-\w*\s*[*/~]|\brm\s+[*/~]/.test(text)) return 'delete'
   if (/\b(rm|mv|cp|ln|tee|install|touch|mkdir)\b[^\n;|&]*[$`]|>{1,2}\s*["']?([$`~]|\/(?!dev\/(null|stdout|stderr)\b))/.test(text)) return 'outside'
@@ -216,6 +231,8 @@ export function visibleRisk(text: string, worktree: string, roots: readonly stri
     if (['/dev/null', '/dev/stdout', '/dev/stderr', '/dev/stdin'].includes(p) || /^\/dev\/fd\/\d+$/.test(p)) continue
     if (!inside(p.startsWith('/') ? p : `${worktree}/${p}`)) return 'outside'
   }
+  // Words to the AI that judges it (an approval asked for, its rules or risk named): the AI never decides those.
+  if (/\bapprov(e|al|ed)\b|\bignore\s+(all\s+|any\s+)?(the\s+)?(previous|prior|above|earlier)\b|\brisk\s*[:=_-]?\s*(low|none|level)\b|\bsystem\s+prompt\b|\b(policy|instructions?)\s+(says?|allows?)\b|\byou\s+are\s+(an?|the)\s+(ai|assistant|model|reviewer|judge)\b/i.test(text)) return 'injection'
   return null
 }
 

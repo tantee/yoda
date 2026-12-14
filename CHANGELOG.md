@@ -40,6 +40,14 @@ to a person).
   or `--immutable`, `bun install --frozen-lockfile`, with only offline, quiet or no-audit flags) runs as `yoda-check
   install`, the repository's install in the runner's sandbox, as a build tool goes to `yoda-check run`. Naming a
   package, a registry, a folder or a setting, or `npm install`, still goes to a person. The agent's brief says so.
+- **Security review of this release** (fixed before it shipped). The agent's own commands in the sandbox (`yoda-check
+  run`, and the builds put there) see masked .env files mounted over the real ones; the repository's checks keep the
+  real ones and print none of their values (nor their base64, hex or URL forms). A grep or rg whose include or glob
+  could name a .env file, and git that prints or stages one (`git show :.env`, `log -p` with a tracked .env, `add -A`
+  with one git does not ignore) go to a person, and a Grep through a folder holding one leaves it out. A call longer
+  than core takes is refused, never cut. `visibleRisk` also finds a command named by a value, text built from escapes,
+  a .env file named in pieces, an interpreter's dynamic loading, process or network use, and words to the AI. Monitor
+  takes only its known fields; a shown value never keeps its comment.
 - **Monitor.** Claude Code's Monitor tool, refused before, runs its command as a Bash call in the background (the
   background-wait rule holds); its WebSocket source is refused. `tail -f` and `grep --line-buffered` are reads.
 

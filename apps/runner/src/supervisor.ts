@@ -383,6 +383,69 @@ const readGit = (worktree: string, args: string[]): string | null => {
   return r.status === 0 && typeof r.stdout === 'string' ? r.stdout : null
 }
 
+/** Git commands that print files' contents (from the index, a commit or history). */
+const GIT_CONTENT = new Set(['show', 'diff', 'grep', 'blame', 'annotate', 'cat-file', 'archive', 'format-patch', 'whatchanged', 'difftool', 'range-diff'])
+/** git log's options that print changes (the content of the files a commit touched). */
+const GIT_LOG_PATCH = /^(-p|-u|-[A-Za-z]*[puL]|--patch|--patch-with-stat|--patch-with-raw|--cc|-c|--word-diff.*|--color-words.*|-L.*|--full-diff|--binary|-G.*|--pickaxe-regex)$/
+
+/** git's options that print names and counts only. */
+const GIT_STAT_ONLY = /^(--stat.*|--shortstat|--numstat|--name-only|--name-status|--summary|--dirstat.*|--compact-summary|-s|--no-patch)$/
+
+/** The .env files (not templates) among git's paths. */
+const envPaths = (out: string | null): string[] | null =>
+  out === null ? null : out.split('\0').filter((p) => p && isEnvFileName(p.slice(p.lastIndexOf('/') + 1)) && !isEnvTemplateName(p.slice(p.lastIndexOf('/') + 1)))
+
+/**
+ * Security review of PR #170, M1: why a git command could print a .env file's contents (from the index, a commit or
+ * history) or stage one, or null. `git show :.env`, `HEAD:.env`, a pathspec naming one; with a .env file tracked or
+ * staged, any command that prints contents (`show`, `diff`, `grep`, `log -p`); with one in the worktree that git does
+ * not ignore, `add -A`/`add .` and `stash -u`, which would stage it. A git that cannot be read counts as a .env there.
+ */
+export function gitEnvRead(sub: string, rest: string[], worktree: string): string | null {
+  // A path in a revision (`HEAD:.env`, `:0:.env`) or a pathspec that names a .env file, or could match one.
+  for (const a of rest) {
+    const path = a.includes(':') && !a.startsWith('-') ? a.slice(a.lastIndexOf(':') + 1) : a.startsWith('-') ? '' : a
+    const base = path.slice(path.lastIndexOf('/') + 1)
+    if (base && isEnvFileName(base) && !isEnvTemplateName(base)) return `git ${sub} ${a} names a .env file, whose values are never shown`
+    if (a.startsWith(':(') || (base && /[*?[]/.test(base) && globCouldMatchEnv(base))) return `git ${sub} ${a}: a pathspec that could name a .env file`
+  }
+  const logPatch = sub === 'log' && rest.some((a) => a !== '--' && GIT_LOG_PATCH.test(a))
+  const stashShow = sub === 'stash' && rest[0] === 'show'
+  // Names and counts only (`--stat`, `--name-only`): no file's contents.
+  const statOnly = (sub === 'diff' || sub === 'show' || stashShow) && rest.some((a) => GIT_STAT_ONLY.test(a)) && !rest.some((a) => /^(-p|-u|--patch.*|-[A-Za-z]*[pu])$/.test(a))
+  // Not a repository (no .git here): git reads nothing.
+  const repo = (() => {
+    try {
+      lstatSync(join(worktree, '.git'))
+      return true
+    } catch {
+      return false
+    }
+  })()
+  if ((GIT_CONTENT.has(sub) || logPatch || stashShow || sub === 'notes') && !statOnly && repo) {
+    if (sub === 'grep' && rest.some((a) => a === '--untracked' || a === '--no-index' || a === '--no-exclude-standard')) return `git grep ${rest.find((a) => a.startsWith('--'))} searches files git does not track, .env files among them`
+    const tracked = envPaths(readGit(worktree, ['ls-files', '-z', '--cached']))
+    const head = envPaths(readGit(worktree, ['ls-tree', '-r', '-z', '--name-only', 'HEAD']) ?? '')
+    if (tracked === null) return `git ${sub}: the runner could not read which files git tracks`
+    const found = [...tracked, ...(head ?? [])]
+    if (found.length) return `git ${sub} can print ${found[0]}, a .env file git tracks, whose values are never shown`
+  }
+  const stages = (sub === 'add' && rest.some((a) => a === '-A' || a === '--all' || a === '.' || a === ':/' || (!a.startsWith('-') && (/[*?[]/.test(a) || isDirIn(worktree, a))))) || (sub === 'stash' && rest.some((a) => /^(-u|--include-untracked|-a|--all|-[A-Za-z]*[ua])$/.test(a)))
+  if (repo && stages) {
+    const loose = envPaths(readGit(worktree, ['ls-files', '-z', '--others', '--exclude-standard']))
+    if (loose === null) return `git ${sub}: the runner could not read which files git would add`
+    if (loose.length) return `git ${sub} would stage ${loose[0]}, a .env file git does not ignore: add files by name`
+  }
+  return null
+}
+const isDirIn = (worktree: string, p: string): boolean => {
+  try {
+    return lstatSync(join(worktree, p)).isDirectory()
+  } catch {
+    return false
+  }
+}
+
 /**
  * Security re-review of PR #163, A3: the links out of the run's folders that a git command bringing in `revs` could
  * put in the worktree (merge, rebase, cherry-pick, revert, reset, checkout, pull). It reads every link (mode 120000)
@@ -1055,6 +1118,10 @@ function judgeLocallyOnce(req: PromptRequest, scope: SupervisorScope): LocalVerd
   if (req.tool_name === 'Monitor') {
     const command = req.input.command
     if (req.input.ws !== undefined || typeof command !== 'string') return { verdict: 'deny', why: 'Monitor without a command (a WebSocket reaches the network)', normalized: 'Monitor' }
+    // Security review of PR #170, L2: only the fields Monitor has today besides its sources (a new source, a URL or a
+    // file, is not let through as if only the command mattered).
+    const extra = Object.keys(req.input).find((k) => !['command', 'description', 'timeout_ms'].includes(k))
+    if (extra) return { verdict: 'deny', why: `Monitor with ${extra}: only a command is decided (with its description and timeout_ms)`, normalized: 'Monitor' }
     const v = judgeLocally({ tool_name: 'Bash', input: { ...req.input, run_in_background: true } }, scope)
     return v
   }
@@ -1093,6 +1160,25 @@ function judgeLocallyOnce(req: PromptRequest, scope: SupervisorScope): LocalVerd
           return { verdict: 'allow', why: env ? 'reads the .env file with its values masked' : 'reads a .env template', normalized, masks: [{ from: real, to, ...(env ? {} : { plain: true }) }], updatedInput: { ...req.input, [key]: to } }
         }
         if (env) return { verdict: 'escalate', why: `${p} may hold credentials`, normalized, envFile: true }
+      }
+    }
+    // Security review of PR #170, L1: a Grep through a folder that holds a .env file. A glob or type that could name
+    // one is a person's call; without one, the search leaves .env files out itself (besides Claude Code's denials).
+    if (tool === 'Grep') {
+      const dir = canon(p ?? '.', scope.worktree)
+      const folder = (() => {
+        try {
+          return lstatSync(dir).isDirectory()
+        } catch {
+          return false
+        }
+      })()
+      if (folder && envFileUnder(dir)) {
+        const glob = req.input.glob
+        const type = req.input.type
+        if (typeof type === 'string' && /env/i.test(type)) return { verdict: 'escalate', why: `Grep type ${type} could search .env files, whose values are never shown`, normalized, envFile: true }
+        if (typeof glob === 'string' && glob && globCouldMatchEnv(glob)) return { verdict: 'escalate', why: `Grep glob ${glob} could search .env files, whose values are never shown`, normalized, envFile: true }
+        if (glob === undefined || glob === '') return { verdict: 'allow', why: 'searches the run\'s folders without the .env files', normalized, updatedInput: { ...req.input, glob: ENV_GLOB_OUT } }
       }
     }
     return { verdict: 'allow', why: 'inside the run\'s folders', normalized }
@@ -1296,6 +1382,77 @@ export function maskEnvReads(segments: ShellSegment[], operators: string[], work
   })
   if (!changed) return null
   return { line: unmaskSpecials(renderCommandLine(next, operators)), masks }
+}
+
+/** L1: the glob a Grep through a folder holding a .env file gets (rg: everything but .env files, any case). */
+export const ENV_GLOB_OUT = '!{.[eE][nN][vV],.[eE][nN][vV].*}'
+
+/** B2: the names a .env file goes by, as a file-name glob is tested against them. */
+const ENV_NAMES = ['.env', '.env.local', '.env.production', '.ENV', '.env.x']
+
+/**
+ * B2: whether a file-name glob (`*.java`, `.env*`, `src/**`) could match a .env file, by its last part; case is
+ * ignored (rg's --iglob, a case-insensitive file system). A form it does not read counts as one that could.
+ */
+export function globCouldMatchEnv(glob: string): boolean {
+  let g = glob
+  if (g.startsWith('!')) return false
+  g = g.slice(g.lastIndexOf('/') + 1)
+  if (!g || g.includes('**')) return true
+  let re = ''
+  for (let i = 0; i < g.length; i++) {
+    const c = g[i]!
+    if (c === '*') re += '.*'
+    else if (c === '?') re += '.'
+    else if (c === '\\') re += (g[++i] ?? '').replace(/[.*+?^${}()|[\]\\/-]/g, '\\$&')
+    else if (c === '[') {
+      const end = g.indexOf(']', i + 2)
+      if (end < 0) return true
+      let cls = g.slice(i + 1, end)
+      if (cls.startsWith('!')) cls = `^${cls.slice(1)}`
+      re += `[${cls.replace(/\\/g, '\\\\')}]`
+      i = end
+    } else if (c === '{') {
+      const end = g.indexOf('}', i)
+      if (end < 0) return true
+      re += `(${g.slice(i + 1, end).split(',').map((x) => x.replace(/[.*+?^${}()|[\]\\/-]/g, '\\$&').replaceAll('\\*', '.*').replaceAll('\\?', '.')).join('|')})`
+      i = end
+    } else re += c.replace(/[.*+?^${}()|[\]\\/-]/g, '\\$&')
+  }
+  let rx: RegExp
+  try {
+    rx = new RegExp(`^${re}$`, 'i')
+  } catch {
+    return true
+  }
+  return ENV_NAMES.some((n) => rx.test(n))
+}
+
+/** B2: the include or glob option of a grep or rg that could name a .env file (as written), or null. */
+function envInclude(name: string, args: string[]): string | null {
+  const rg = name === 'rg'
+  const long = rg ? ['--glob', '--iglob'] : ['--include']
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]!
+    if (a === '--') break
+    if (rg && (a === '--type-add' || a.startsWith('--type-add='))) return a
+    if (rg && (a === '-t' || a === '--type' || a.startsWith('--type=') || /^-t./.test(a))) {
+      const v = a === '-t' || a === '--type' ? args[i + 1] ?? '' : a.startsWith('--type=') ? a.slice(7) : a.slice(2)
+      if (/env/i.test(v) || isDynamic(v)) return `${a} ${v}`.trim()
+      continue
+    }
+    let v: string | null = null
+    for (const l of long) {
+      if (a === l) v = args[i + 1] ?? ''
+      else if (a.startsWith(`${l}=`)) v = a.slice(l.length + 1)
+    }
+    if (rg && v === null) {
+      if (a === '-g') v = args[i + 1] ?? ''
+      else if (/^-g./.test(a)) v = a.slice(2)
+    }
+    if (v !== null && (isDynamic(v) || globCouldMatchEnv(v))) return `${a}${a.includes('=') || /^-g./.test(a) ? '' : ` ${v}`}`
+  }
+  return null
 }
 
 /** Shell words that start a construct: a command line with one is read as a program (readScript). */
@@ -1508,6 +1665,12 @@ function judgeSegment(seg: ShellSegment & { globbed?: number[] }, worktree: stri
   // An unquoted value the script computes: the shell splits and globs it into words nobody can know.
   const split = args.find((a) => a.includes(DYN_UNQUOTED))
   if (split) return asked(`${name} gets ${shownWord(split)} unquoted: the shell splits it into words the runner's policy cannot know (quote it: "$x")`)
+  // Security review of PR #170, B2: GNU grep's `--include=.env` (and rg's `-g`) beats the excludes the mask puts in
+  // front: a search that names files which could be .env files is a person's call.
+  if (['grep', 'egrep', 'fgrep', 'rg', 'ugrep'].includes(name)) {
+    const inc = envInclude(name, args)
+    if (inc) return asked(`${name} ${inc}: it could search .env files, whose values are never shown`)
+  }
   const spec = Object.hasOwn(SPECS, name) ? SPECS[name] : undefined
   if (spec) return judgeSpec(name, spec, args, worktree, roots)
   if (sandbox && inSandbox(argv, worktree, roots)) return { verdict: 'sandbox', why: `${name} runs the repository's code or build` }
@@ -1822,6 +1985,8 @@ function judgeGit(args: string[], worktree: string, roots: string[], linksOut = 
     return judgeBrokered(sub, rest, broker, linksOut)
   }
   if (GIT_NEVER.has(sub)) return refused(`git ${sub} is not for the agent: the runner pushes the branch itself, and the remote and git's settings stay as they are`)
+  const envRead = gitEnvRead(sub, rest, worktree)
+  if (envRead) return asked(envRead)
   for (const a of rest) {
     if (a === '--') break
     if (a === '--force' || a.startsWith('--force-') || (a.startsWith('-') && !a.startsWith('--') && sub !== 'branch' && /f/.test(a.slice(1)) && ['add', 'rm', 'mv', 'checkout', 'switch', 'clean', 'reset'].includes(sub))) return refused('git with --force is not for the agent')

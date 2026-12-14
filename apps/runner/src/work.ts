@@ -559,7 +559,9 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
   const escalateToCore = (repoId: string | undefined): Escalate => async (req, local) => {
     const tool = req.tool_name
     // (1.87.0: Monitor runs a shell command too.)
-    const command = tool === 'Bash' || tool === 'Monitor' ? String(req.input.command ?? '').slice(0, 8000) : JSON.stringify({ tool, input: req.input }).slice(0, 8000)
+    const text = escalatedText(req)
+    if ('deny' in text) return { behavior: 'deny', message: text.deny }
+    const command = text.command
     const purpose = typeof req.input.description === 'string' ? req.input.description.slice(0, 500) : undefined
     // Security review L4: without Claude Code's id, a fresh key (one approval answers one call, never a later same one).
     const requestKey = (req.tool_use_id ?? `call:${randomUUID()}`).slice(0, 200)
@@ -1078,6 +1080,9 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
           ...(process.getuid ? { uid: process.getuid(), gid: process.getgid?.() } : {}),
           // 1.82.0: the round's other checkouts and the package caches, read-only, for the agent's own commands.
           runReadOnly: [...extraDirs.filter((d) => !d.writable).map((d) => d.path), ...packageCaches(process.env.HOME || homedir()).filter((p) => existsSync(p))],
+          // Security review of PR #170, B1: the folders whose .env files the sandbox hides from the agent's commands and
+          // whose values no check's output shows.
+          envScan: [dir, ...extraDirs.filter((d) => !d.writable).map((d) => d.path)],
         })
         checkTool = await installCheckTool(baked, {
           log: join(cfg.workRoot, runId, 'agent-checks.log'),
@@ -1453,4 +1458,19 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
     const notKept = [continued, packSession && !keepForFollowUp ? agentSession : null].filter((id): id is string => !!id && !(keepForFollowUp && id === agentSession))
     if (!kept && notKept.length) await core.keptSessions({ kept: [], dropped: [...new Set(notKept)] }).catch(() => undefined)
   }
+}
+
+/** Security review of PR #170, B3: the longest call sent to core (its schema's limit). */
+export const MAX_ESCALATED = 8000
+
+/**
+ * B3: the text of a call core decides: a shell command as written (Bash, Monitor), any other call as its JSON. Never
+ * cut: core's checks, Yoda's AI and the person on the task page judge the whole call the approval binds, so a longer
+ * one is refused here (it is not sent, and not run).
+ */
+export function escalatedText(req: { tool_name: string; input: Record<string, unknown> }): { command: string } | { deny: string } {
+  const tool = req.tool_name
+  const command = tool === 'Bash' || tool === 'Monitor' ? String(req.input.command ?? '') : JSON.stringify({ tool, input: req.input })
+  if (command.length > MAX_ESCALATED) return { deny: `Not run: this call is ${command.length} characters, and a call longer than ${MAX_ESCALATED} cannot be shown whole to whoever decides it. Split it into shorter calls (long text goes into a file with the Write tool, inside the worktree).` }
+  return { command }
 }
