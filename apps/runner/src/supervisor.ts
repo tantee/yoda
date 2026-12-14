@@ -884,7 +884,9 @@ export function judgeLocally(req: PromptRequest, scope: SupervisorScope): LocalV
   const outputs = writable.filter((w) => w !== canon(scope.worktree))
   // Re-review 3 of PR #163, R2: a call Claude Code runs in the background (`run_in_background`) that waits (sleep, wait,
   // a loop) would read its files later, after the runner last looked at the worktree (relook): a person's call.
-  if (req.input.run_in_background === true && (flat || segments.some((seg) => ['sleep', 'wait'].includes(unwrapCommand(seg.argv, pinned).argv[0] ?? '')))) {
+  // 1.83.1: unless all it reads is Claude Code's folder of the run's background tasks (no worktree link reaches it).
+  const taskDirs = scope.runId ? agentTaskDirs(scope.runId).map((d) => canon(d)) : []
+  if (req.input.run_in_background === true && (flat || segments.some((seg) => ['sleep', 'wait'].includes(unwrapCommand(seg.argv, pinned).argv[0] ?? ''))) && !readsOnlyTaskOutput(segments, taskDirs, scope.worktree, pinned)) {
     escalate ??= 'it runs in the background and waits, so it would read files after the runner last looked at the worktree'
   }
   // Re-review 2 of PR #163, N1: a git command that writes files into the worktree runs alone in its call, so the
@@ -1109,6 +1111,34 @@ function judgeSegment(seg: ShellSegment, worktree: string, roots: string[], link
   if (spec) return judgeSpec(name, spec, args, worktree, roots)
   if (sandbox && inSandbox(argv, worktree, roots)) return { verdict: 'sandbox', why: `${name} runs the repository's code or build` }
   return asked(`${name} is not a command the runner's policy decides`)
+}
+
+/**
+ * 1.83.1: a background wait that reads only files in Claude Code's folder of the run's background tasks
+ * (`agentTaskDirs`): its commands only wait, print, test or read, each file it names is in that folder (links
+ * followed), and grep's pattern is the only other word. Nothing it reads is in the worktree, so no link brought in later
+ * reaches it.
+ */
+function readsOnlyTaskOutput(segments: ShellSegment[], taskDirs: string[], worktree: string, pinned: readonly PinnedTokenSaver[]): boolean {
+  if (!taskDirs.length) return false
+  const inTasks = (w: string) => !isDynamic(w) && w.startsWith('/') && inside(canon(w, worktree), taskDirs)
+  for (const seg of segments) {
+    if (seg.assigns.length || seg.redirects.some((r) => !r.target.startsWith('&') && r.target !== '/dev/null')) return false
+    const [name = '', ...args] = unwrapCommand(seg.argv, pinned).argv
+    if (['sleep', 'wait', 'true', 'false', ':', 'echo'].includes(name)) continue
+    if (!['grep', 'cat', 'tail', 'head', 'wc', 'test', '[', '[['].includes(name)) return false
+    let patternSeen = name !== 'grep'
+    for (const a of args) {
+      if (a.startsWith('-') && a !== '-') continue
+      if ((name === '[' && a === ']') || (name === '[[' && a === ']]') || a === '!') continue
+      if (!patternSeen) {
+        patternSeen = true
+        continue
+      }
+      if (!inTasks(a)) return false
+    }
+  }
+  return true
 }
 
 /** The file tests of `test`, `[` and `[[`: the word after one names a file (looked at, never read or run). */

@@ -1323,6 +1323,18 @@ describe('1.83.1: live T-HIS round: reads with globs, and the agent polling its 
     expect(agentTaskDirs('0f3c2a1e-other-run-id')).toEqual([])
   })
 
+  it('a background wait that reads only the run\'s own task output runs without a person; R2 holds for anything else', () => {
+    const bg = (command: string, s: Partial<SupervisorScope> = {}) => judgeLocally({ tool_name: 'Bash', input: { command, run_in_background: true } }, { ...scope, ...s })
+    const LIVE_WAIT = `f=/private${output}; until grep -q "exited\\|BUILD" "$f"; do sleep 5; done; cat "$f"`
+    expect(bg(LIVE_WAIT)).toMatchObject({ verdict: 'allow' })
+    expect(bg(`until [ -s /private${output} ]; do sleep 5; done; tail -20 /private${output}`)).toMatchObject({ verdict: 'allow' })
+    // A read of the worktree (or anywhere else), another run's folder, or no run id: R2 as before.
+    for (const cmd of [`f=/private${output}; until grep -q BUILD "$f"; do sleep 5; done; cat leak`, `sleep 30; cat src/x.java`, `until grep -q BUILD /private${output}; do sleep 5; done; grep -n x src/*.java`, `sleep 5; cat /private${output} > out.txt`]) {
+      expect(bg(cmd).verdict, cmd).toBe('escalate')
+    }
+    expect(bg(LIVE_WAIT, { runId: undefined }).verdict).not.toBe('allow')
+  })
+
   it('tests and pgrep stay read-only and inside the roots', () => {
     for (const cmd of ['[ -s /etc/passwd ]', '[[ -f ~/.ssh/id_rsa ]]', 'test -e /etc/hosts', `[ ${output} -nt /etc/passwd ]`]) expect(judge(cmd).verdict, cmd).not.toBe('allow')
     expect(judge('[ -s .env ]').verdict).toBe('escalate')

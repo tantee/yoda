@@ -22,7 +22,9 @@ Upgrade runners (core and the portal are unchanged apart from the version).
   read roots), `!` before a pipeline and the comparison words (`=`, `==`, `!=`, `=~`) are read, and `pgrep` (not
   `pkill`, not `-F`) is allowed. Claude Code's folder of the run's background tasks is found by the run's id
   (`/tmp/claude-<uid>/<a folder whose name holds the run's id>/<runId>/tasks`, none of them a link) and is a read-only
-  root, so polling and tailing its output need no person.
+  root, so polling and tailing its output need no person. A wait in the background (`f=…/tasks/<id>.output; until
+  grep -q "exited\|BUILD" "$f"; do sleep 5; done; cat "$f"`) runs too when all it reads is that folder: nothing there
+  is in the worktree. A background wait that reads the worktree or anywhere else still goes to a person.
 
 ## 1.83.0 — 2026-12-14
 

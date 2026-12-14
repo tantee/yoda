@@ -538,7 +538,9 @@ pushing. Everything else is the runner's policy or Yoda's AI:
   and `test` are the shell's tests, their file operands judged as paths; `! cmd` and the comparison words are read;
   `pgrep` lists processes. Claude Code's folder of the run's background tasks is found by the run's id
   (`agentTaskDirs`: `/tmp/claude-<uid>/<…runId…>/<runId>/tasks`, each folder checked with lstat, none a link) and is a
-  read-only root.
+  read-only root. A background call that waits (re-review 3, R2) is allowed when it only waits, prints, tests and
+  reads files in that folder (`readsOnlyTaskOutput`: every file word inside it, links followed, grep's pattern the only
+  other word): no worktree link can reach it.
 
 Data: migrations `0097_project_runner_auto_mode` (`projects.runner_auto_mode`) and `0096_approval_late_answers` (`tool_approvals.late_at`, `used_by_id`, `awaited_at`, `await_why`;
 `tasks.parked_approval_id`).
