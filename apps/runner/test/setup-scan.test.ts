@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -91,5 +91,63 @@ describe('setupScanTick', () => {
     const { McpToolError } = await import('../src/core.js')
     const old = { setupScanPoll: async () => Promise.reject(new McpToolError('unknown_tool', 'no such tool')), reportSetupScan: async () => ({}) as never }
     expect(await setupScanTick({ allowSetupScan: true }, old as never, () => undefined, env)).toBe(false)
+  })
+})
+
+describe('security review of PR #164', () => {
+  it('M4: a pick is a key this machine lists; core never names a path to read', () => {
+    const env = fakeHome()
+    const slug = env.HOME.replace(/\//g, '-')
+    writeFileSync(join(env.HOME, '.zsh_history'), 'export TOKEN=never')
+    writeFileSync(join(env.HOME, '.claude', 'notes.md'), 'not included by CLAUDE.md')
+    mkdirSync(join(env.HOME, '.claude', 'projects', `${slug}-x`, 'memory', '.hidden'), { recursive: true })
+    const up = readPicks(
+      [
+        'skill:../..',
+        'skill:../../.ssh',
+        'instructions:.zsh_history',
+        'instructions:../.zsh_history',
+        'instructions:notes.md',
+        'instructions:settings.json',
+        'instructions:.credentials.json',
+        'memory:..',
+        'memory:../..',
+        `memory:${slug}-x/memory/.hidden`,
+        'hook:rtk',
+        'setting:permissions',
+        'skill:vue', // listed, but core fetches it from GitHub itself
+      ],
+      env,
+    )
+    expect(up).toEqual([])
+    // A listed item still uploads; its files are the ones whose hashes the list gave core.
+    const listed = scanHost(env, () => '').find((i) => i.key === 'skill:rama-nuxt')!
+    const [skill] = readPicks(['skill:rama-nuxt'], env)
+    expect(skill!.files.map((f) => f.path)).toEqual(listed.fileHashes.map((h) => h.path))
+  })
+
+  it('M4: a skill with one blocked file is not uploaded in part', () => {
+    const env = fakeHome()
+    writeFileSync(join(env.HOME, '.claude', 'skills', 'rama-nuxt', 'ref.md'), `key: ${'AKIA' + 'Q'.repeat(16)}`)
+    expect(readPicks(['skill:rama-nuxt'], env)).toEqual([])
+  })
+
+  it('L6: a scan an admin asks for does not run `claude mcp list` (it would start every stdio MCP server)', async () => {
+    const env = fakeHome()
+    const bin = join(env.HOME, 'bin')
+    const marker = join(env.HOME, 'claude-was-run')
+    mkdirSync(bin)
+    writeFileSync(join(bin, 'claude'), `#!/bin/sh\ntouch ${JSON.stringify(marker)}\necho 'local: /bin/thing - ✓ Connected'\n`, { mode: 0o755 })
+    const sent: { items?: { kind: string }[] }[] = []
+    const core = {
+      setupScanPoll: async () => ({ scan: { id: '00000000-0000-4000-8000-000000000001', phase: 'list', picks: [] } }) as never,
+      reportSetupScan: async (b: unknown) => {
+        sent.push(b as never)
+        return {} as never
+      },
+    }
+    await setupScanTick({ allowSetupScan: true }, core, () => undefined, { ...env, PATH: `${bin}:${env.PATH}` })
+    expect(existsSync(marker)).toBe(false)
+    expect(sent[0]!.items!.some((i) => i.kind === 'mcp')).toBe(false)
   })
 })

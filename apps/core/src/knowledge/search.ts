@@ -53,6 +53,9 @@ export async function searchKnowledge(
       sql`not exists (select 1 from projects p where p.id = ${knowledgeEntries.projectId} and p.no_ai)`,
       notGitLabDraft(),
       sql`not ${pendingVersion()}`,
+      // Security review of PR #164 (B1): shared memory reaches an AI only once a person confirmed it (D8); a run's
+      // draft, its own project's or the department's, is never a hit for another run.
+      sql`(${knowledgeEntries.type} <> 'memory' or ${knowledgeEntries.status} = 'confirmed')`,
     )
   }
   const cand = sql`cand as (

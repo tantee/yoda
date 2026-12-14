@@ -35,6 +35,19 @@ older core does too. Design: [a central agent setup](docs/design/runner-agent-ba
   items, and core fetches the public ones from GitHub; picked local text is uploaded through the same filter, and
   memory notes become drafts. `yoda-runner baseline scan` prints the list on the machine.
 - **Built-in hooks.** The token saver (1.81) can be switched off for every runner from the baseline.
+- **Guarded before release** (a security review of this change). Agents' `search_knowledge` returns shared memory only
+  once a person confirmed it. Only a project's PMs (an admin for department-wide notes) write, edit or confirm shared
+  memory, also through **Knowledge**; every path that writes it runs the filter, a run cannot propose a new version of
+  it, and the person whose runner wrote a draft does not confirm it (an admin may). A run shares at most 10 notes, a
+  runner 20 a day. Frontmatter is read as YAML and re-written from an allowlist (unreadable frontmatter refuses the
+  item); plugins keep an allowlist of files and `plugin.json` keys (no monitors). Importing from GitHub, re-pinning
+  (now: check what changes, then pin exactly that commit), the recommended set, a scan's picks and keeping language
+  servers need a sign-in within the last 10 minutes. Items imported from a runner land switched off, for an admin to
+  read first; a runner uploads only files it listed (by SHA-256) and reads no path core names. A remote scan no longer
+  runs `claude mcp list` (it starts every stdio MCP server). A project item no longer stands in for an organisation
+  item with scripts, and *What the agent gets* lists the project items that do stand in for one. The runner rebuilds
+  its arguments from the cached revision's manifest, not from its cache index. The filter reads through spacing,
+  line breaks, full-width forms and Thai digits.
 - Not yet: MCP servers in the baseline (they will go through the runner's supervisor), a weekly "update available"
   check for pinned items, and adopting a repository's `CLAUDE.md`.
 

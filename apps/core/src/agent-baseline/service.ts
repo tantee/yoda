@@ -4,6 +4,8 @@ import {
   BUILTIN_HOOKS,
   isReadOnlyContent,
   sanitizeMarkdown,
+  sanitizeFile,
+  FrontmatterError,
   sanitizePluginJson,
   droppedPluginPath,
   screenText,
@@ -89,7 +91,22 @@ const toItem = (r: ItemRow): BaselineItem => ({
   updatedBy: r.updatedBy,
 })
 
-const hasScripts = (files: { path: string }[]) => files.some((f) => !isReadOnlyContent(f.path))
+// Security review of PR #164 (M2): a hook or monitor config is code even though it is JSON (they are dropped anyway).
+const hasScripts = (files: { path: string }[]) => files.some((f) => !isReadOnlyContent(f.path) || /^(hooks|monitors)\//i.test(f.path))
+
+/**
+ * An item's files cleaned for Claude Code: an agent's Markdown and the definition files of a skill or plugin get their
+ * frontmatter re-written from the allowlist (`sanitizeMarkdown`); frontmatter that cannot be read refuses the item.
+ */
+function cleanFiles(kind: BaselineKind, files: FetchedFile[]): FetchedFile[] {
+  if (kind === 'instructions') return files
+  try {
+    return files.map((f) => ({ ...f, content: kind === 'agent' && /\.md$/i.test(f.path) ? Buffer.from(sanitizeMarkdown(f.content.toString('utf8')), 'utf8') : sanitizeFile(f.path, f.content) }))
+  } catch (err) {
+    if (err instanceof FrontmatterError) throw new HttpError(422, { error: 'import_refused', reason: `frontmatter: ${err.message}` })
+    throw err
+  }
+}
 
 /** The file a text item keeps its text in. */
 export const textFileOf = (kind: BaselineKind, name: string) => (kind === 'instructions' ? 'CLAUDE.md' : kind === 'skill' ? 'SKILL.md' : `${name}.md`)
@@ -106,8 +123,7 @@ function textFiles(kind: BaselineKind, name: string, text: string, projectId: st
   const limit = kind === 'instructions' ? (projectId ? BASELINE_LIMITS.projectInstructionsBytes : BASELINE_LIMITS.orgInstructionsBytes) : BASELINE_LIMITS.fileBytes
   if (Buffer.byteLength(text, 'utf8') > limit) throw new HttpError(413, { error: 'too_large', reason: `at most ${limit} bytes` })
   assertCleanText(text, name)
-  const clean = kind === 'instructions' ? text : sanitizeMarkdown(text)
-  return [{ path: textFileOf(kind, name), content: Buffer.from(clean, 'utf8') }]
+  return cleanFiles(kind, [{ path: textFileOf(kind, name), content: Buffer.from(text, 'utf8') }])
 }
 
 async function hooksOf(db: Conn, projectId: string | null): Promise<{ hooks: Record<BuiltinHook, boolean>; disabledOrgItems: string[] }> {
@@ -126,7 +142,7 @@ async function snapshotOf(db: Conn, projectId: string | null): Promise<BaselineS
   const rows = await db.select().from(agentBaselineItems).where(and(scopeIs(agentBaselineItems.projectId, projectId), eq(agentBaselineItems.enabled, true))).orderBy(agentBaselineItems.kind, agentBaselineItems.name)
   const { hooks, disabledOrgItems } = await hooksOf(db, projectId)
   return {
-    items: rows.map((r) => ({ id: r.id, kind: r.kind as BaselineKind, name: r.name, files: r.files, disabledParts: r.disabledParts, keepLsp: r.keepLsp })),
+    items: rows.map((r) => ({ id: r.id, kind: r.kind as BaselineKind, name: r.name, files: r.files, disabledParts: r.disabledParts, keepLsp: r.keepLsp, hasScripts: r.hasScripts })),
     hooks: projectId === null ? hooks : {},
     disabledOrgItems: projectId === null ? [] : [...disabledOrgItems].sort(),
   }
@@ -189,6 +205,15 @@ export async function createTextItem(tx: Tx, me: Me, projectId: string | null, i
   await assertScopeEditor(tx, me, projectId)
   if (input.kind === 'plugin') throw invalidState('plugin_from_git')
   if (input.text === undefined) throw new HttpError(400, { error: 'bad_request', reason: 'text' })
+  if (projectId !== null) {
+    // Security review of PR #164 (L5): a project's text item may stand in for an org item of the same name, but not
+    // for one that has scripts (the admin approved that code; a PM's text would replace it unseen).
+    const [org] = await tx
+      .select({ hasScripts: agentBaselineItems.hasScripts })
+      .from(agentBaselineItems)
+      .where(and(isNull(agentBaselineItems.projectId), eq(agentBaselineItems.kind, input.kind), eq(agentBaselineItems.name, input.name)))
+    if (org?.hasScripts) throw invalidState('shadows_org_item')
+  }
   const files = await putBlobs(tx, textFiles(input.kind, input.name, input.text, projectId))
   return insertItem(tx, me, projectId, { kind: input.kind, name: input.name, description: input.description, enabled: input.enabled, source: { type: 'upload' }, files })
 }
@@ -307,8 +332,20 @@ export async function importFromGit(tx: Tx, src: SourceDeps, me: Me, input: Base
   })
 }
 
-/** Moves an item fetched from GitHub to another commit (the admin saw the new commit's files first). */
-export async function repin(tx: Tx, src: SourceDeps, me: Me, id: string, ref: string): Promise<BaselineItem> {
+/** A fingerprint of an item's cleaned files (path and SHA-256, sorted): what the admin saw is what is pinned. */
+export const filesDigest = (files: { path: string; sha256: string }[]) =>
+  sha256([...files].map((f) => `${f.path}\0${f.sha256}`).sort().join('\n'))
+
+export type RepinPreview = {
+  commit: string
+  digest: string
+  hasScripts: boolean
+  added: string[]
+  removed: string[]
+  changed: string[]
+}
+
+async function fetchRepin(tx: Tx, src: SourceDeps, me: Me, id: string, ref: string) {
   const row = await lockItemRow(tx, id)
   await assertScopeEditor(tx, me, row.projectId)
   if (row.source.type !== 'git') throw invalidState('not_from_git')
@@ -323,17 +360,43 @@ export async function repin(tx: Tx, src: SourceDeps, me: Me, id: string, ref: st
     disabledParts: row.disabledParts,
     keepLsp: row.keepLsp,
   }
-  let fetched
   try {
-    fetched = await fetchItem(src, input)
+    const fetched = await fetchItem(src, input)
+    const files = fetched.files.map((f) => ({ path: f.path, sha256: sha256(f.content) }))
+    return { row, fetched, files }
   } catch (err) {
     if (err instanceof SourceError) throw new HttpError(422, { error: 'import_refused', reason: err.message })
     throw err
   }
-  const files = await putBlobs(tx, fetched.files)
+}
+
+/** What re-pinning to `ref` would change (security review of PR #164, L4: the admin sees it, then pins exactly that). */
+export async function previewRepin(tx: Tx, src: SourceDeps, me: Me, id: string, ref: string): Promise<RepinPreview> {
+  const { row, fetched, files } = await fetchRepin(tx, src, me, id, ref)
+  const old = new Map(row.files.map((f) => [f.path, f.sha256]))
+  const now = new Map(files.map((f) => [f.path, f.sha256]))
+  return {
+    commit: (fetched.source as { commit: string }).commit,
+    digest: filesDigest(files),
+    hasScripts: hasScripts(files),
+    added: [...now.keys()].filter((p) => !old.has(p)).sort(),
+    removed: [...old.keys()].filter((p) => !now.has(p)).sort(),
+    changed: [...now].filter(([p, h]) => old.has(p) && old.get(p) !== h).map(([p]) => p).sort(),
+  }
+}
+
+/**
+ * Moves an item fetched from GitHub to the commit an admin previewed: `commit` is that 40-hex commit and `digest` the
+ * preview's fingerprint of its files; anything else is refused (409), so nothing the admin did not see is pinned.
+ */
+export async function repin(tx: Tx, src: SourceDeps, me: Me, id: string, commit: string, digest: string): Promise<BaselineItem> {
+  if (!/^[0-9a-f]{40}$/.test(commit)) throw new HttpError(400, { error: 'bad_request', reason: 'commit' })
+  const { row, fetched, files } = await fetchRepin(tx, src, me, id, commit)
+  if (filesDigest(files) !== digest) throw new HttpError(409, { error: 'version_conflict', reason: 'the files are not the ones previewed' })
+  const stored = await putBlobs(tx, fetched.files)
   const [out] = await tx
     .update(agentBaselineItems)
-    .set({ source: fetched.source, files, hasScripts: hasScripts(files), version: row.version + 1, updatedAt: new Date(), updatedBy: me.id })
+    .set({ source: fetched.source, files: stored, hasScripts: hasScripts(stored), version: row.version + 1, updatedAt: new Date(), updatedBy: me.id })
     .where(eq(agentBaselineItems.id, id))
     .returning()
   return toItem(out!)
@@ -364,7 +427,7 @@ async function fetchItem(src: SourceDeps, input: BaselineGitImport): Promise<{ f
       commit = await resolveCommit(src, repo, input.ref)
     }
     const raw = await fetchTree(src, repo, commit, path)
-    const files = raw.filter((f) => !droppedPluginPath(f.path)).map((f) => (/\.md$/i.test(f.path) ? { ...f, content: Buffer.from(sanitizeMarkdown(f.content.toString('utf8')), 'utf8') } : f))
+    const files = cleanFiles('plugin', raw.filter((f) => !droppedPluginPath(f.path)))
     const manifestFile = files.find((f) => f.path === '.claude-plugin/plugin.json')
     let manifest: Record<string, unknown> = {}
     try {
@@ -385,22 +448,22 @@ async function fetchItem(src: SourceDeps, input: BaselineGitImport): Promise<{ f
   if (input.kind === 'skill') {
     const skill = raw.find((f) => f.path === 'SKILL.md')
     if (!skill) throw new SourceError('not_found', `${input.repo}/${input.path} has no SKILL.md`)
-    const files = raw.map((f) => (/\.md$/i.test(f.path) ? { ...f, content: Buffer.from(sanitizeMarkdown(f.content.toString('utf8')), 'utf8') } : f))
+    const files = cleanFiles('skill', raw)
     const text = skill.content.toString('utf8')
     const name = input.name ?? frontmatterField(text, 'name') ?? input.path.split('/').pop() ?? 'skill'
     return { files, source: { type: 'git', repo: input.repo, commit, path: input.path }, name, description: frontmatterField(text, 'description') ?? '' }
   }
   // An agent: one Markdown file.
   if (raw.length !== 1 || !/\.md$/i.test(input.path)) throw new SourceError('not_found', `${input.repo}/${input.path} is not one agent file`)
-  const text = sanitizeMarkdown(raw[0]!.content.toString('utf8'))
+  const text = cleanFiles('agent', [{ path: 'agent.md', content: raw[0]!.content }])[0]!.content.toString('utf8')
   const name = input.name ?? frontmatterField(text, 'name') ?? input.path.split('/').pop()!.replace(/\.md$/i, '')
   return { files: [{ path: `${name}.md`, content: Buffer.from(text, 'utf8') }], source: { type: 'git', repo: input.repo, commit, path: input.path }, name, description: frontmatterField(text, 'description') ?? '' }
 }
 
 /** Creates an org item from files a runner uploaded (the import, design 2.2), cleaned like a fetched one. */
 export async function itemFromUpload(tx: Tx, me: Me, v: { kind: 'instructions' | 'skill' | 'agent'; name: string; description: string; files: FetchedFile[]; source: BaselineSource }): Promise<BaselineItem> {
-  const files = v.files.map((f) => (/\.md$/i.test(f.path) && v.kind !== 'instructions' ? { ...f, content: Buffer.from(sanitizeMarkdown(f.content.toString('utf8')), 'utf8') } : f))
-  const stored = await putBlobs(tx, files)
-  return insertItem(tx, me, null, { kind: v.kind, name: v.name, description: v.description, enabled: true, source: v.source, files: stored })
+  const stored = await putBlobs(tx, cleanFiles(v.kind, v.files))
+  // Security review of PR #164 (M5): an import lands switched off; an admin reads its text and flags before turning it on.
+  return insertItem(tx, me, null, { kind: v.kind, name: v.name, description: v.description, enabled: false, source: v.source, files: stored })
 }
 

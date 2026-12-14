@@ -798,7 +798,9 @@ server plugins from GitHub, each pinned to a commit and cleaned (no hooks, MCP s
 pre-approves tools). Nothing changes on runners until you **Publish**; **History** republishes an earlier revision.
 **Import from a runner's machine** lists a runner's own Claude Code setup (names and sources only) when its owner set
 `"allowSetupScan": true`; picked skills from GitHub are fetched by core, picked local text is uploaded through the
-secret and personal-data filter, and memory notes become drafts. **Shared memory** lists the notes runner agents shared
+secret and personal-data filter, and memory notes become drafts; imported items land switched off until you read
+them and switch them on. Fetching from GitHub, re-pinning (check what changes first, then pin that commit), the
+recommended set and a scan's picks ask you to sign in again if your sign-in is older than 10 minutes. **Shared memory** lists the notes runner agents shared
 with `write_knowledge` (department-wide ones for you, project ones for the project's PMs): nothing reaches other
 runs until a person confirms it. A project's PMs edit the project's own instructions and switch organisation items
 off on the project's **Agent baseline** tab. Each run's timeline shows the revision it worked with. See

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { BaselineItem, BaselineManifest, BaselineScopeView } from '@yoda/shared'
-import { RECOMMENDED_BASELINE } from '@yoda/shared'
+import { RECOMMENDED_BASELINE, screenText } from '@yoda/shared'
 import { bytes, KIND_ICON, pluginParts, sourceLabel, toggledParts } from '~/utils/agent-baseline'
 
 /**
@@ -20,6 +20,8 @@ const tab = ref('instructions')
 const error = ref('')
 const notice = ref('')
 const busy = ref(false)
+/** Fetching code from GitHub, re-pinning, the recommended set and keeping language servers need a recent sign-in. */
+const reauth = ref(false)
 
 async function load() {
   try {
@@ -41,7 +43,11 @@ async function act(fn: () => Promise<unknown>, done?: string) {
     if (done) notice.value = done
     await load()
   } catch (e) {
-    const body = (e as { data?: { reason?: string } }).data
+    const body = (e as { data?: { error?: string; reason?: string } }).data
+    if (body?.error === 'reauth_required') {
+      reauth.value = true
+      return
+    }
     error.value = body?.reason ? `${t(errorKey(e))} (${body.reason})` : t(errorKey(e))
   } finally {
     busy.value = false
@@ -70,7 +76,25 @@ function saveEditor() {
   }, t('baseline.saved'))
 }
 
-const setEnabled = (i: BaselineItem, enabled: boolean) => act(() => api(`/agent-baseline/items/${i.id}`, { method: 'PATCH', body: { enabled, version: i.version } }))
+const patchEnabled = (i: BaselineItem, enabled: boolean) => act(() => api(`/agent-baseline/items/${i.id}`, { method: 'PATCH', body: { enabled, version: i.version } }))
+/** An item imported from a runner's machine is read before it is switched on (it lands off). */
+const review = ref<{ item: BaselineItem; files: { path: string; size: number; text: string | null; flags: string[] }[] } | null>(null)
+async function setEnabled(i: BaselineItem, enabled: boolean) {
+  if (!enabled || i.source.type !== 'runner') return patchEnabled(i, enabled)
+  try {
+    const r = await api<{ files: { path: string; size: number; text: string | null }[] }>(`/agent-baseline/items/${i.id}`)
+    review.value = {
+      item: i,
+      files: r.files.map((f) => {
+        const s = f.text === null ? null : screenText(f.text)
+        return { ...f, flags: s ? [...s.blocked, ...s.flagged].map((b) => `${b.label} (${t('baseline.line', { n: b.line })})`) : [] }
+      }),
+    }
+  } catch (e) {
+    error.value = t(errorKey(e))
+  }
+}
+const doEnableReviewed = () => review.value && act(async () => { await api(`/agent-baseline/items/${review.value!.item.id}`, { method: 'PATCH', body: { enabled: true, version: review.value!.item.version } }); review.value = null })
 const setPart = (i: BaselineItem, part: string, on: boolean) => act(() => api(`/agent-baseline/items/${i.id}`, { method: 'PATCH', body: { disabledParts: toggledParts(i.disabledParts, part, on), version: i.version } }))
 const setLsp = (i: BaselineItem, keepLsp: boolean) => act(() => api(`/agent-baseline/items/${i.id}`, { method: 'PATCH', body: { keepLsp, version: i.version } }))
 const remove = ref<BaselineItem | null>(null)
@@ -83,7 +107,21 @@ const git = ref({ kind: 'skill' as 'skill' | 'agent' | 'plugin', repo: '', ref: 
 const doGit = () => act(async () => { await api('/agent-baseline/import-git', { method: 'POST', body: { ...git.value, disabledParts: [] } }); gitOpen.value = false }, t('baseline.imported'))
 const repinFor = ref<BaselineItem | null>(null)
 const repinRef = ref('HEAD')
-const doRepin = () => repinFor.value && act(async () => { await api(`/agent-baseline/items/${repinFor.value!.id}/repin`, { method: 'POST', body: { ref: repinRef.value } }); repinFor.value = null }, t('baseline.repinned'))
+/** Re-pinning is two steps: what the ref would change, then pinning exactly that commit and those files. */
+const repinPreview = ref<{ commit: string; digest: string; hasScripts: boolean; added: string[]; removed: string[]; changed: string[] } | null>(null)
+function openRepin(i: BaselineItem) {
+  repinFor.value = i
+  repinRef.value = 'HEAD'
+  repinPreview.value = null
+}
+const doRepinPreview = () => repinFor.value && act(async () => {
+  repinPreview.value = await api<NonNullable<typeof repinPreview.value>>(`/agent-baseline/items/${repinFor.value!.id}/repin/preview`, { method: 'POST', body: { ref: repinRef.value } })
+})
+const doRepin = () => repinFor.value && repinPreview.value && act(async () => {
+  await api(`/agent-baseline/items/${repinFor.value!.id}/repin`, { method: 'POST', body: { commit: repinPreview.value!.commit, digest: repinPreview.value!.digest } })
+  repinFor.value = null
+  repinPreview.value = null
+}, t('baseline.repinned'))
 const recommended = () => act(async () => {
   const r = await api<{ added: string[]; failed: { name: string; why: string }[] }>('/agent-baseline/recommended', { method: 'POST' })
   notice.value = t('baseline.recommendedDone', { added: r.added.length, failed: r.failed.length })
@@ -105,7 +143,7 @@ const doPublish = () => act(async () => { await api('/agent-baseline/publish', {
 const republish = (id: string) => act(() => api(`/agent-baseline/revisions/${id}/republish`, { method: 'POST', body: props.projectId ? { projectId: props.projectId } : {} }), t('baseline.published'))
 
 // ---- preview: what a run gets now ----
-const preview = ref<{ revision: string | null; manifest: BaselineManifest | null; instructions: string } | null>(null)
+const preview = ref<{ revision: string | null; manifest: BaselineManifest | null; instructions: string; overrides?: string[] } | null>(null)
 watch(tab, async (v) => {
   if (v === 'preview') preview.value = await api<NonNullable<typeof preview.value>>(`/agent-baseline/effective${q.value}`).catch(() => null)
 })
@@ -166,9 +204,10 @@ watch(tab, async (v) => {
               <v-card-subtitle>{{ sourceLabel(i, t) }} · {{ t('baseline.files', { n: i.files.length }) }} · {{ bytes(i.files.reduce((n, f) => n + f.size, 0)) }}</v-card-subtitle>
               <template #append>
                 <v-chip v-if="i.hasScripts" size="x-small" color="warning" variant="tonal" class="mr-2">{{ t('baseline.hasScripts') }}</v-chip>
+                <v-chip v-if="i.source.type === 'runner' && !i.enabled" size="x-small" color="info" variant="tonal" class="mr-2" :data-testid="`baseline-to-review-${i.name}`">{{ t('baseline.toReview') }}</v-chip>
                 <v-switch v-if="canEdit" :model-value="i.enabled" hide-details inset density="compact" color="primary" :aria-label="t('baseline.enabled')" @update:model-value="(v) => setEnabled(i, !!v)" />
                 <v-btn v-if="i.kind === 'plugin'" :icon="expanded === i.id ? 'mdi-chevron-up' : 'mdi-chevron-down'" variant="text" size="small" :aria-label="t('baseline.parts')" @click="expanded = expanded === i.id ? null : i.id" />
-                <v-btn v-if="canEdit && i.source.type === 'git' && isAdmin" icon="mdi-source-commit" variant="text" size="small" :aria-label="t('baseline.repin')" @click="repinFor = i; repinRef = 'HEAD'" />
+                <v-btn v-if="canEdit && i.source.type === 'git' && isAdmin" icon="mdi-source-commit" variant="text" size="small" :aria-label="t('baseline.repin')" @click="openRepin(i)" />
                 <v-btn v-if="canEdit && i.source.type !== 'git' && i.files.length === 1" icon="mdi-pencil-outline" variant="text" size="small" :aria-label="t('common.edit')" @click="openEditor(i)" />
                 <v-btn v-if="canEdit" icon="mdi-delete-outline" variant="text" size="small" :aria-label="t('common.delete')" @click="remove = i" />
               </template>
@@ -220,6 +259,7 @@ watch(tab, async (v) => {
           <template v-if="preview?.manifest">
             <div class="text-caption mb-2" data-testid="baseline-preview-revision">{{ preview.revision?.slice(0, 12) }} · {{ t('baseline.previewCounts', { entries: preview.manifest.entries.length, memory: preview.manifest.memory }) }}</div>
             <v-chip v-for="e in preview.manifest.entries" :key="`${e.kind}:${e.name}`" size="small" class="mr-1 mb-1" :prepend-icon="KIND_ICON[e.kind]">{{ e.name }}</v-chip>
+            <v-alert v-if="preview.overrides?.length" type="info" variant="tonal" density="compact" class="mt-2" data-testid="baseline-preview-overrides">{{ t('baseline.overrides', { items: preview.overrides.join(', ') }) }}</v-alert>
             <pre class="preview mt-3" data-testid="baseline-preview-text">{{ preview.instructions }}</pre>
           </template>
           <EmptyState v-else :title="t('baseline.previewNone')" icon="mdi-eye-off-outline" />
@@ -256,12 +296,38 @@ watch(tab, async (v) => {
 
     <AppDialog :model-value="!!repinFor" :title="t('baseline.repin')" size="confirm" @update:model-value="(v) => !v && (repinFor = null)">
       <p class="text-body-2 mb-3">{{ repinFor ? sourceLabel(repinFor, t) : '' }}</p>
-      <v-text-field v-model="repinRef" :label="t('baseline.ref')" />
+      <v-text-field v-model="repinRef" :label="t('baseline.ref')" :disabled="!!repinPreview" />
+      <template v-if="repinPreview">
+        <p class="text-body-2" data-testid="baseline-repin-commit">{{ t('baseline.repinCommit', { commit: repinPreview.commit.slice(0, 12) }) }}</p>
+        <v-alert v-if="repinPreview.hasScripts" type="warning" variant="tonal" density="compact" class="my-2" data-testid="baseline-repin-scripts">{{ t('baseline.repinScripts') }}</v-alert>
+        <div v-for="k in (['added', 'changed', 'removed'] as const)" :key="k" class="text-caption">
+          <strong>{{ t(`baseline.repinFiles.${k}`) }}:</strong> {{ repinPreview[k].length ? repinPreview[k].join(', ') : '—' }}
+        </div>
+      </template>
       <template #actions>
         <v-btn variant="text" @click="repinFor = null">{{ t('common.cancel') }}</v-btn>
-        <v-btn color="primary" :loading="busy" @click="doRepin">{{ t('baseline.fetchPin') }}</v-btn>
+        <v-btn v-if="!repinPreview" color="primary" :loading="busy" data-testid="baseline-repin-preview" @click="doRepinPreview">{{ t('baseline.repinCheck') }}</v-btn>
+        <v-btn v-else color="primary" :loading="busy" data-testid="baseline-repin-ok" @click="doRepin">{{ t('baseline.fetchPin') }}</v-btn>
       </template>
     </AppDialog>
+
+    <AppDialog :model-value="!!review" :title="t('baseline.reviewTitle', { name: review?.item.name ?? '' })" size="editor" @update:model-value="(v) => !v && (review = null)">
+      <template v-if="review">
+        <p class="text-body-2 mb-3">{{ t('baseline.reviewText') }}</p>
+        <div v-for="f in review.files" :key="f.path" class="mb-3" :data-testid="`baseline-review-file-${f.path}`">
+          <div class="text-caption font-weight-medium">{{ f.path }} · {{ bytes(f.size) }}</div>
+          <v-alert v-for="fl in f.flags" :key="fl" type="warning" variant="tonal" density="compact" class="my-1">{{ fl }}</v-alert>
+          <pre v-if="f.text !== null" class="preview">{{ f.text }}</pre>
+          <p v-else class="text-caption text-medium-emphasis">{{ t('baseline.reviewNoText') }}</p>
+        </div>
+      </template>
+      <template #actions>
+        <v-btn variant="text" @click="review = null">{{ t('common.cancel') }}</v-btn>
+        <v-btn color="primary" :loading="busy" data-testid="baseline-review-enable" @click="doEnableReviewed">{{ t('baseline.reviewEnable') }}</v-btn>
+      </template>
+    </AppDialog>
+
+    <SettingsReauthDialog v-model="reauth" :stash="null" />
 
     <AppDialog v-model="publishOpen" :title="t('baseline.publish')" size="form">
       <p class="text-body-2 mb-3">{{ t('baseline.publishText') }}</p>

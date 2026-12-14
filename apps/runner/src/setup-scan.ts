@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, join, relative } from 'node:path'
@@ -87,19 +88,50 @@ function includes(text: string, base: string, env: Env): string[] {
   return [...text.matchAll(/^@(\S+)\s*$/gm)].map((m) => (m[1]!.startsWith('~/') ? join(env.HOME || homedir(), m[1]!.slice(2)) : join(base, m[1]!)))
 }
 
-/** Lists the host's setup (metadata only). */
+type UploadFile = { path: string; text: string }
+type Listed = Omit<ScanItem, 'fileHashes'> & Partial<Pick<ScanItem, 'fileHashes'>>
+type Scanned = { items: Listed[]; readers: Map<string, () => UploadFile[]> }
+
+/**
+ * Files never read for an upload, whatever is asked (security review of PR #164, M4): Claude Code's history and
+ * settings, its credentials and account file, and any dot-file.
+ */
+const NEVER_READ = /^(\..*|history\.jsonl|settings(\.[\w-]+)?\.json|\.credentials\.json|\.claude\.json)$/i
+const readable = (p: string) => !NEVER_READ.test(basename(p))
+const sha256 = (t: string) => createHash('sha256').update(t, 'utf8').digest('hex')
+
+/** An instructions file as it is uploaded: without its `@` lines (each include is an item of its own). */
+const instructionsText = (p: string) => readFileSync(p, 'utf8').replace(/^@\S+\s*$/gm, '').trim()
+
+/**
+ * Lists the host's setup (names, sources, sizes), each uploadable item with the hashes of the files it would upload.
+ * `mcpList` gives `claude mcp list`'s output: the local `yoda-runner baseline scan` runs it; a scan an admin asks for
+ * does not (security review of PR #164, L6: its health check starts every stdio MCP server on this machine).
+ */
 export function scanHost(env: Env = process.env, mcpList: () => string = () => claudeMcpList(env)): ScanItem[] {
+  const { items, readers } = scanLocal(env, mcpList)
+  return items.map((i) => {
+    const read = readers.get(i.key)
+    return { ...i, fileHashes: read && i.uploadable ? read().map((f) => ({ path: f.path, sha256: sha256(f.text) })).slice(0, 400) : [] }
+  })
+}
+
+function scanLocal(env: Env, mcpList: () => string): Scanned {
   const dir = configDir(env)
-  const items: ScanItem[] = []
+  const items: Listed[] = []
+  const readers = new Map<string, () => UploadFile[]>()
   const claudeMd = join(dir, 'CLAUDE.md')
   if (existsSync(claudeMd)) {
     const text = readFileSync(claudeMd, 'utf8')
-    items.push({ key: 'instructions:CLAUDE.md', kind: 'instructions', name: 'CLAUDE.md', description: 'global instructions (its @ includes are listed apart)', source: 'local', git: null, advice: 'include', why: 'review it: drop personal and Yoda-handled parts (design 8.1)', uploadable: true, files: 1, bytes: Buffer.byteLength(text) })
+    readers.set('instructions:CLAUDE.md', () => [{ path: 'CLAUDE.md', text: instructionsText(claudeMd) }])
+    items.push({ key: 'instructions:CLAUDE.md', kind: 'instructions', name: 'CLAUDE.md', description: 'global instructions (its @ includes are listed apart)', source: 'local', git: null, advice: 'include', why: 'review it: drop personal and Yoda-handled parts (design 8.1)', uploadable: true, files: 1, bytes: Buffer.byteLength(text), fileHashes: [] })
     for (const inc of includes(text, dir, env)) {
-      if (!existsSync(inc)) continue
+      if (!existsSync(inc) || !readable(inc)) continue
       const name = basename(inc)
+      if (items.some((i) => i.key === `instructions:${name}`)) continue
+      readers.set(`instructions:${name}`, () => [{ path: name, text: instructionsText(inc) }])
       const rtk = /rtk/i.test(name)
-      items.push({ key: `instructions:${name}`, kind: 'instructions', name, description: 'included by CLAUDE.md', source: 'local', git: null, advice: rtk ? 'exclude' : 'include', why: rtk ? 'Yoda’s token-saver hook does this (1.81)' : '', uploadable: true, files: 1, bytes: statSync(inc).size })
+      items.push({ key: `instructions:${name}`, kind: 'instructions', name, description: 'included by CLAUDE.md', source: 'local', git: null, advice: rtk ? 'exclude' : 'include', why: rtk ? 'Yoda’s token-saver hook does this (1.81)' : '', uploadable: true, files: 1, bytes: statSync(inc).size, fileHashes: [] })
     }
   }
 
@@ -130,7 +162,15 @@ export function scanHost(env: Env = process.env, mcpList: () => string = () => c
       uploadable: !repo,
       files: files.length,
       bytes: sizeOf(files),
+      fileHashes: [],
     })
+    if (!repo) {
+      readers.set(`skill:${name}`, () =>
+        mdFiles(real, 200)
+          .filter((f) => /\.(md|txt|json|ya?ml)$/i.test(f) && readable(f) && statSync(f).size <= 200_000)
+          .map((f) => ({ path: relative(real, f), text: readFileSync(f, 'utf8') })),
+      )
+    }
   }
 
   // Plugins: installed ones, by name@marketplace, with the marketplace's repository.
@@ -183,7 +223,7 @@ export function scanHost(env: Env = process.env, mcpList: () => string = () => c
   // Memory: one item per folder with notes.
   const projects = join(dir, 'projects')
   const home = (env.HOME || homedir()).replace(/\//g, '-')
-  for (const folder of existsSync(projects) ? readdirSync(projects) : []) {
+  for (const folder of existsSync(projects) ? readdirSync(projects).filter((f) => !f.startsWith('.')) : []) {
     const mem = join(projects, folder, 'memory')
     let files: string[]
     try {
@@ -194,7 +234,8 @@ export function scanHost(env: Env = process.env, mcpList: () => string = () => c
     }
     if (!files.length) continue
     const name = folder.startsWith(home) ? folder.slice(home.length).replace(/^-+/, '') || folder : folder
-    items.push({ key: `memory:${folder}`, kind: 'memory', name, description: `${files.length} note(s)`, source: 'auto-memory', git: null, ...memoryAdvice(name), uploadable: true, files: files.length, bytes: sizeOf(files) })
+    items.push({ key: `memory:${folder}`, kind: 'memory', name, description: `${files.length} note(s)`, source: 'auto-memory', git: null, ...memoryAdvice(name), uploadable: true, files: files.length, bytes: sizeOf(files), fileHashes: [] })
+    readers.set(`memory:${folder}`, () => files.filter(readable).slice(0, 200).map((f) => ({ path: basename(f), text: readFileSync(f, 'utf8').slice(0, 20_000) })))
   }
 
   // MCP servers: names and transport only (`claude mcp list`), never their headers or env.
@@ -209,9 +250,9 @@ export function scanHost(env: Env = process.env, mcpList: () => string = () => c
       where = '?'
     }
     const http = /^https?:\/\//.test(target) || m[4] === 'HTTP' || m[4] === 'SSE'
-    items.push({ key: `mcp:${m[1]}`, kind: 'mcp', name: m[1]!.slice(0, 200), description: `${http ? 'remote' : 'stdio'}: ${where}`, source: where, git: null, advice: http || /auth/i.test(m[5] ?? '') ? 'credential' : 'exclude', why: http ? 'remote servers need an account: not on runners in v1 (D4)' : 'MCP servers are not part of the baseline yet', uploadable: false, files: 0, bytes: 0 })
+    items.push({ key: `mcp:${m[1]}`, kind: 'mcp', name: m[1]!.slice(0, 200), description: `${http ? 'remote' : 'stdio'}: ${where}`, source: where, git: null, advice: http || /auth/i.test(m[5] ?? '') ? 'credential' : 'exclude', why: http ? 'remote servers need an account: not on runners in v1 (D4)' : 'MCP servers are not part of the baseline yet', uploadable: false, files: 0, bytes: 0, fileHashes: [] })
   }
-  return items
+  return { items, readers }
 }
 
 function claudeMcpList(env: Env): string {
@@ -219,42 +260,23 @@ function claudeMcpList(env: Env): string {
   return r.status === 0 ? r.stdout : ''
 }
 
-/** The picked text items' files, each without the files the filter blocks (they are never uploaded). */
+/**
+ * The picked text items' files, each without the files the filter blocks (they are never uploaded). Security review of
+ * PR #164 (M4): a pick is only a key of what this machine lists now (scanned again here, without `claude mcp list`),
+ * and the files are the ones that listing names: core's picks never choose a path.
+ */
 export function readPicks(picks: string[], env: Env = process.env): NonNullable<ReportSetupScanInput['uploads']> {
-  const dir = configDir(env)
+  const { items, readers } = scanLocal(env, () => '')
+  const uploadable = new Set(items.filter((i) => i.uploadable).map((i) => i.key))
   const out: NonNullable<ReportSetupScanInput['uploads']> = []
   const clean = (text: string) => !screenText(text).blocked.length
-  for (const key of picks) {
-    const [kind, ...rest] = key.split(':')
-    const name = rest.join(':')
-    if (kind === 'instructions') {
-      const p = name === 'CLAUDE.md' ? join(dir, 'CLAUDE.md') : join(dir, name)
-      const found = existsSync(p) ? p : join(dirname(dir), name)
-      if (!existsSync(found) || basename(found) !== name) continue
-      // The CLAUDE.md without its @ lines: each include is an item of its own.
-      const text = readFileSync(found, 'utf8').replace(/^@\S+\s*$/gm, '').trim()
-      if (text && clean(text)) out.push({ key, files: [{ path: name, text }] })
-    } else if (kind === 'skill') {
-      let real: string
-      try {
-        real = realpathSync(join(dir, 'skills', name))
-      } catch {
-        continue
-      }
-      const files = mdFiles(real, 200)
-        .filter((f) => /\.(md|txt|json|ya?ml)$/i.test(f) && statSync(f).size <= 200_000)
-        .map((f) => ({ path: relative(real, f), text: readFileSync(f, 'utf8') }))
-      if (files.length && files.every((f) => clean(f.text))) out.push({ key, files })
-    } else if (kind === 'memory') {
-      const mem = join(dir, 'projects', name, 'memory')
-      if (!/^[^/]+$/.test(name) || !existsSync(mem)) continue
-      const files = readdirSync(mem)
-        .filter((f) => f.endsWith('.md') && f !== 'MEMORY.md')
-        .map((f) => ({ path: f, text: readFileSync(join(mem, f), 'utf8').slice(0, 20_000) }))
-        .filter((f) => clean(f.text))
-        .slice(0, 200)
-      if (files.length) out.push({ key, files })
-    }
+  for (const key of new Set(picks)) {
+    const read = readers.get(key)
+    if (!read || !uploadable.has(key)) continue
+    const files = read().filter((f) => f.text.trim())
+    // A skill goes whole or not at all (a part of one would not work); memory notes and instructions one by one.
+    const kept = key.startsWith('skill:') ? (files.every((f) => clean(f.text)) ? files : []) : files.filter((f) => clean(f.text))
+    if (kept.length) out.push({ key, files: kept })
   }
   return out
 }
@@ -279,7 +301,7 @@ export async function setupScanTick(cfg: Pick<RunnerConfig, 'allowSetupScan'>, c
   }
   try {
     if (scan.phase === 'list') {
-      const items = scanHost(env)
+      const items = scanHost(env, () => '')
       log(`yoda-runner: listed this host’s Claude Code setup for an admin (${items.length} item(s), names only)`)
       await core.reportSetupScan({ scanId: scan.id, refused: false, items })
     } else {

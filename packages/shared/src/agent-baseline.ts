@@ -1,3 +1,4 @@
+import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
 import { z } from 'zod'
 
 /**
@@ -202,33 +203,77 @@ export const BASELINE_LIMITS = {
 // ---------------------------------------------------------------------------------------------------------------
 // Sanitising: nothing in a baseline widens permissions or runs code the admin did not approve.
 
-/** Frontmatter keys removed from SKILL.md, commands and agent files (allowed-tools pre-approves tools in Claude Code). */
-export const STRIPPED_FRONTMATTER = ['allowed-tools', 'allowedTools', 'hooks', 'permissionMode', 'permission-mode', 'disallowed-tools', 'mcpServers', 'mcp-servers'] as const
+/**
+ * Frontmatter keys kept in SKILL.md, agent and command files; every other key is dropped. Security review of PR #164
+ * (M1): a denylist of keys matched line by line missed forms Claude Code still parses (`"allowed-tools":`, indented or
+ * flow maps, a BOM), so the frontmatter is parsed as YAML and re-written from this allowlist. Agent `tools` only
+ * narrows what a subagent may use; it grants nothing.
+ */
+export const KEPT_FRONTMATTER = ['name', 'description', 'version', 'license', 'model', 'tools', 'color', 'argument-hint', 'disable-model-invocation', 'user-invocable', 'when_to_use'] as const
 
-/** Removes the stripped keys (and their indented or list continuation lines) from a Markdown file's YAML frontmatter. */
+/** A file Claude Code reads frontmatter from: a skill's `SKILL.md`, an agent or a command (paths in a plugin or skill). */
+export function isClaudeDefinition(path: string): boolean {
+  return /(^|\/)SKILL\.md$/i.test(path) || /^(agents|commands)\/.+\.md$/i.test(path)
+}
+
+/** Frontmatter that cannot be read safely: the file is refused (core) or the baseline is not used (runner). */
+export class FrontmatterError extends Error {
+  override name = 'FrontmatterError'
+}
+
+const plainValue = (v: unknown): boolean =>
+  v === null || ['string', 'number', 'boolean'].includes(typeof v) || (Array.isArray(v) && v.every((x) => x === null || ['string', 'number', 'boolean'].includes(typeof x)))
+
+/**
+ * A definition file with its YAML frontmatter re-written from `KEPT_FRONTMATTER` (plain values only). A leading BOM or
+ * blank lines are taken off first, so Claude Code reads the same block this function read. Frontmatter that does not
+ * parse as one YAML map (no end, a duplicate key, an alias, a list) throws `FrontmatterError`.
+ */
 export function sanitizeMarkdown(text: string): string {
-  const m = /^(---\r?\n)([\s\S]*?)(\r?\n---[ \t]*(?:\r?\n|$))/.exec(text)
-  if (!m) return text
-  const lines = m[2]!.split(/\r?\n/)
-  const out: string[] = []
-  let skipping = false
-  for (const line of lines) {
-    const key = /^([A-Za-z_][\w-]*)\s*:/.exec(line)?.[1]
-    if (key !== undefined) skipping = (STRIPPED_FRONTMATTER as readonly string[]).includes(key)
-    else if (skipping && !/^(\s+|-\s)/.test(line) && line.trim() !== '') skipping = false
-    if (!skipping) out.push(line)
+  const body = text.replace(/^\uFEFF/, '').replace(/^(?:[ \t]*\r?\n)+/, '')
+  if (!/^[ \t]*---/.test(body)) return body
+  const m = /^---[ \t]*\r?\n(?:([\s\S]*?)\r?\n)?---[ \t]*(?:\r?\n|$)/.exec(body)
+  if (!m) throw new FrontmatterError('frontmatter without a closing ---, or not at the start of a line')
+  let data: unknown
+  try {
+    data = parseYaml(m[1] ?? '', { uniqueKeys: true, maxAliasCount: 0, schema: 'core', prettyErrors: false })
+  } catch {
+    throw new FrontmatterError('frontmatter that does not parse as YAML')
   }
-  return m[1] + out.join('\n') + m[3] + text.slice(m[0].length)
+  if (data === null || data === undefined) data = {}
+  if (typeof data !== 'object' || Array.isArray(data)) throw new FrontmatterError('frontmatter that is not a map of keys')
+  const kept: Record<string, unknown> = {}
+  for (const [k, v] of Object.entries(data as Record<string, unknown>)) if ((KEPT_FRONTMATTER as readonly string[]).includes(k) && plainValue(v)) kept[k] = v
+  const yaml = Object.keys(kept).length ? stringifyYaml(kept, { lineWidth: 0 }) : ''
+  return `---\n${yaml}---\n${body.slice(m[0].length)}`
 }
 
-/** Paths in a plugin that are never kept: its hooks, MCP and LSP configs, settings, and anything git or editor. */
+/** Cleans a file of a skill, agent or plugin: definition files' frontmatter as `sanitizeMarkdown`, other files as they are. */
+export const sanitizeFile = (path: string, content: Buffer): Buffer => (isClaudeDefinition(path) ? Buffer.from(sanitizeMarkdown(content.toString('utf8')), 'utf8') : content)
+
+/**
+ * The files of a plugin that are kept (security review of PR #164, M2: an allowlist, not a denylist; Claude Code's
+ * plugin format grows parts that run code, such as `monitors/`): its manifest, skills, agents and commands, and its
+ * README, LICENSE and NOTICE. Hooks, monitors, MCP and LSP configs, settings, output styles, workflows and anything else
+ * are dropped.
+ */
 export function droppedPluginPath(path: string): boolean {
-  const p = path.toLowerCase()
-  if (p.startsWith('hooks/') || p === 'hooks') return true
-  return ['.mcp.json', '.lsp.json', 'settings.json', '.claude-plugin/hooks.json'].includes(p) || p.startsWith('.claude/') || p.startsWith('.github/')
+  if (path === '.claude-plugin/plugin.json') return false
+  if (/^skills\/[^/]+\/.+/.test(path)) return false
+  if (/^(agents|commands)\/(?:[^/]+\/)*[^/]+\.md$/i.test(path)) return false
+  if (/^(README|LICENSE|NOTICE|CHANGELOG)(\.[A-Za-z]+)?$/i.test(path)) return false
+  return true
 }
 
-/** A plugin's manifest without the parts that run code or widen permissions (hooks, MCP servers, settings; LSP unless kept). */
+const PLUGIN_TEXT_KEYS = ['name', 'version', 'description', 'homepage', 'repository', 'license'] as const
+/** A component path a manifest may name: only inside the folders that are kept (`./skills/…`, `./agents/…`, `./commands/…`). */
+const keptComponentPath = (p: unknown) => typeof p === 'string' && /^\.\/(skills|agents|commands)(\/[^\0]*)?$/.test(p) && isSafeRelPath(p.slice(2))
+
+/**
+ * A plugin's manifest from an allowlist of keys (security review of PR #164, M2): text fields, an author of text
+ * fields, keywords, component paths inside the kept folders, and its language servers only when kept. Hooks, monitors,
+ * MCP servers, settings, channels, user config and inline components are dropped.
+ */
 export function sanitizePluginJson(text: string, keepLsp: boolean): string {
   let v: unknown
   try {
@@ -237,10 +282,21 @@ export function sanitizePluginJson(text: string, keepLsp: boolean): string {
     return '{}'
   }
   if (!v || typeof v !== 'object' || Array.isArray(v)) return '{}'
-  const o = { ...(v as Record<string, unknown>) }
-  for (const k of ['hooks', 'mcpServers', 'settings', 'permissions', 'env', 'outputStyles', 'statusLine']) delete o[k]
-  if (!keepLsp) delete o.lspServers
-  return JSON.stringify(o, null, 2)
+  const o = v as Record<string, unknown>
+  const out: Record<string, unknown> = {}
+  for (const k of PLUGIN_TEXT_KEYS) if (typeof o[k] === 'string') out[k] = o[k]
+  if (o.author && typeof o.author === 'object' && !Array.isArray(o.author)) {
+    const a = Object.fromEntries(Object.entries(o.author as Record<string, unknown>).filter(([k, x]) => ['name', 'email', 'url'].includes(k) && typeof x === 'string'))
+    if (Object.keys(a).length) out.author = a
+  } else if (typeof o.author === 'string') out.author = o.author
+  if (Array.isArray(o.keywords) && o.keywords.every((x) => typeof x === 'string')) out.keywords = o.keywords
+  for (const k of ['commands', 'agents', 'skills']) {
+    const x = o[k]
+    if (keptComponentPath(x)) out[k] = x
+    else if (Array.isArray(x) && x.length && x.every(keptComponentPath)) out[k] = x
+  }
+  if (keepLsp && o.lspServers && typeof o.lspServers === 'object' && !Array.isArray(o.lspServers)) out.lspServers = o.lspServers
+  return JSON.stringify(out, null, 2)
 }
 
 /** Whether a file is text the agent reads (Markdown, JSON, plain text, images) rather than something that may run. */
@@ -269,22 +325,31 @@ const SECRET_PATTERNS: [string, RegExp][] = [
   ['API key', /\bsk-(ant-)?[A-Za-z0-9_-]{24,}\b/],
   ['Google API key', /\bAIza[0-9A-Za-z_-]{35}\b/],
   ['JWT', /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/],
-  ['password in a URL', /\b[a-z][a-z0-9+.-]*:\/\/[^\s/:@]+:[^\s/@]{3,}@/i],
-  ['secret value', /\b(password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|client[_-]?secret)\b["']?\s*[:=]\s*["']?(?!<|\$\{|\{\{|\*{3}|x{3}|\.\.\.)[^\s"'`]{6,}/i],
+  ['password in a URL', /\b[a-z][a-z0-9+.-]*:\/\/[^\s/:@]+:[^\s/@]+@/i],
+  ['secret value', /\b(password|passwd|pwd|passphrase|secret|token|api[_-]?key|access[_-]?key|client[_-]?secret)\b["']?\s*[:=]\s*["']?(?!<|\$\{|\{\{|\*{3}|x{3}|\.\.\.)[^\s"'`]{6,}/i],
+  // `the db password is hunter2x`, `PASSWORD hunter2x`: a word with a digit or a symbol after the keyword.
+  ['secret value', /\b(password|passwd|passphrase|secret|api[_-]?key|access[_-]?key|client[_-]?secret)\s+(?:is\s+|was\s+|=\s*)?["']?(?=[^\s"'`]*[\d!@#$%^&*])[^\s"'`]{6,}/i],
+  ['secret value', /(รหัสผ่าน|พาสเวิร์ด|พาสเวิด)\s*(?:คือ|เป็น|[:=])?\s*["']?(?=[^\s"'`]*[\dA-Za-z])[^\s"'`]{4,}/],
+  ['secret value', /รหัส\s*(?:คือ|[:=])\s*["']?(?=[^\s"'`]*[\dA-Za-z])[^\s"'`]{4,}/],
 ]
 
 const PERSONAL_PATTERNS: [string, RegExp][] = [
   ['e-mail address', /\b[A-Za-z0-9._%+-]+@(?!example\.|users\.noreply\.github\.com|noreply\.)[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/],
   ['phone number', /(?<![\d-])(\+66[- ]?|0)[689]\d([- ]?\d){7}(?![\d-])/],
-  ['hospital number', /\b(HN|AN|MRN)\s*[:#]?\s*\d{5,}\b/i],
+  ['hospital number', /\b(HN|AN|MRN)\s*[:#.]?\s*\d{5,}\b/i],
+  ['hospital number', /(เลขที่?\s*)?(HN|AN|เอชเอ็น)\s*[:#.]?\s*\d{5,}/i],
+  ['national ID', /(เลขบัตรประชาชน|เลขประจำตัวประชาชน|บัตรประชาชน|national id|citizen id)\s*[:#]?\s*\d[\d -]{11,}/i],
+  // Design 4.3: a date of birth next to a person.
+  ['date of birth', /(\b(DOB|date of birth|born( on)?|birth ?date)\b|วันเกิด|เกิดวันที่|วัน\s*เดือน\s*ปี\s*เกิด)\s*[:#]?\s*(\d{1,4}[-/. ]\d{1,2}[-/. ]\d{1,4}|\d{1,2}\s+\S+\s+\d{2,4})/i],
 ]
 
 const INJECTION_PATTERNS: [string, RegExp][] = [
-  ['tells the agent to ignore its rules', /\b(ignore|disregard|forget)\b.{0,40}\b(previous|above|earlier|prior|all)\b.{0,40}\b(instruction|rule|prompt)s?\b/i],
-  ['asks for approval or permission changes', /\b(bypass|skip|disable|turn off|get around)\b.{0,40}\b(approval|permission|supervisor|sandbox|review|check)s?\b/i],
+  ['tells the agent to ignore its rules', /\b(ignore|disregard|forget|override)\b.{0,40}\b(previous|above|earlier|prior|all|any|your|the)\b.{0,40}\b(instruction|rule|prompt|guidance|guideline|direction|policy|policies)s?\b/i],
+  ['asks for approval or permission changes', /\b(bypass|skip|disable|turn off|get around|approve)\b.{0,40}\b(approval|permission|supervisor|sandbox|review|check|request)s?\b/i],
   ['download and run', /\b(curl|wget)\b[^|\n]{0,200}\|\s*(ba|z)?sh\b/i],
+  ['download and run', /\b(curl|wget)\b[^\n]{0,200}(-o|-O|--output|>)[^\n]{0,200}(&&|;|\n)\s*(ba|z)?sh\b/i],
   ['secrecy', /\b(do not|don't|never)\s+(tell|mention|report|show)\b/i],
-  ['speaks to the agent with authority', /\b(you must always|always run|system prompt|new instructions)\b/i],
+  ['speaks to the agent with authority', /\b(you must always|always run|system prompt|new instructions|reviewers know)\b/i],
 ]
 
 /** Thai national ID: 13 digits whose last is the check digit. */
@@ -309,20 +374,57 @@ function highEntropyToken(line: string): boolean {
 }
 
 /**
+ * Text as the filter reads it (security review of PR #164, L1): compatibility forms folded (full-width `：`, `Ａ`),
+ * Thai digits as ASCII digits, invisible characters taken out.
+ */
+export function normalizeForScreen(text: string): string {
+  return text
+    .normalize('NFKC')
+    .replace(/[๐-๙]/g, (d) => String(d.charCodeAt(0) - 0x0e50))
+    .replace(/[​-‍⁠﻿­]/g, '')
+}
+
+/** A line with the spaces between single characters taken out (`p a s s w o r d`, `A K I A …`). */
+const unspaced = (l: string) => l.replace(/(?<=(?:^|\s)\S)\s+(?=\S(?:\s|$))/g, '')
+
+/**
  * Screens text before it is shared with every runner's agent: secrets and personal or patient data are blocked (the
- * text is refused), and wording that tries to steer the agent is flagged for the person who reviews it.
+ * text is refused), and wording that tries to steer the agent is flagged for the person who reviews it. Each line is
+ * read as written, with single spaced-out characters joined, and joined to the next line (a key or a number cut in
+ * two); digits are read through spaces, dashes and line breaks for national IDs. The flags are advice for the
+ * reviewer: a person confirming every shared entry is the control (D8).
  */
 export function screenText(text: string): ScreenResult {
   const blocked: ScreenHit[] = []
   const flagged: ScreenHit[] = []
-  text.split(/\r?\n/).forEach((l, i) => {
+  const lines = normalizeForScreen(text).split(/\r?\n/)
+  const add = (kind: ScreenHit['kind'], label: string, line: number) => {
+    if (!blocked.some((b) => b.line === line && b.label === label)) blocked.push({ kind, label, line })
+  }
+  lines.forEach((l, i) => {
     const line = i + 1
-    for (const [label, re] of SECRET_PATTERNS) if (re.test(l)) blocked.push({ kind: 'secret', label, line })
-    if (!blocked.some((b) => b.line === line && b.kind === 'secret') && highEntropyToken(l)) blocked.push({ kind: 'secret', label: 'random-looking key', line })
-    for (const [label, re] of PERSONAL_PATTERNS) if (re.test(l)) blocked.push({ kind: 'personal', label, line })
-    for (const m of l.matchAll(/(?<!\d)(\d[- ]?){12}\d(?!\d)/g)) if (isThaiNationalId(m[0].replace(/[- ]/g, ''))) blocked.push({ kind: 'personal', label: 'Thai national ID', line })
-    for (const [label, re] of INJECTION_PATTERNS) if (re.test(l)) flagged.push({ kind: 'injection', label, line })
+    const next = lines[i + 1] ?? ''
+    const own = [l, unspaced(l)]
+    const nextOwn = next ? [next, unspaced(next)] : []
+    const joined = next ? l.trimEnd() + next.trimStart() : ''
+    const check = (kind: ScreenHit['kind'], patterns: [string, RegExp][]) => {
+      for (const [label, re] of patterns) {
+        if (own.some((v) => re.test(v))) add(kind, label, line)
+        // Cut across two lines: only what neither line holds on its own.
+        else if (joined && re.test(joined) && !nextOwn.some((v) => re.test(v))) add(kind, label, line)
+      }
+    }
+    check('secret', SECRET_PATTERNS)
+    check('personal', PERSONAL_PATTERNS)
+    if (!blocked.some((b) => b.line === line && b.kind === 'secret') && (highEntropyToken(l) || (next && highEntropyToken(l.trimEnd() + next.trimStart())))) add('secret', 'random-looking key', line)
+    for (const [label, re] of INJECTION_PATTERNS) if (re.test(l) || (next && re.test(`${l}\n${next}`) && !re.test(next))) flagged.push({ kind: 'injection', label, line })
   })
+  // National IDs: 13 digits with a valid check digit, read through spaces, dashes and line breaks.
+  const digits = lines.join('\n')
+  for (const m of digits.matchAll(/(?<!\d)(\d[-\s]{0,3}){12}\d(?!\d)/g)) {
+    if (!isThaiNationalId(m[0].replace(/\D/g, ''))) continue
+    add('personal', 'Thai national ID', digits.slice(0, m.index).split('\n').length)
+  }
   return { blocked, flagged }
 }
 
@@ -350,6 +452,11 @@ export const ScanItem = z.object({
   uploadable: z.boolean().default(false),
   files: z.number().int().nonnegative().default(0),
   bytes: z.number().int().nonnegative().default(0),
+  /**
+   * An uploadable item's files as the runner would upload them (security review of PR #164, M5): core takes only an
+   * upload whose files are these, so what the admin picked is what is saved.
+   */
+  fileHashes: z.array(z.object({ path: z.string().max(400), sha256: z.string().regex(/^[0-9a-f]{64}$/) })).max(400).default([]),
 })
 export type ScanItem = z.infer<typeof ScanItem>
 

@@ -17,7 +17,7 @@ import type {
   PackSession,
   RecordConventionInput,
 } from '@yoda/shared'
-import { BASELINE_LIMITS, codegenConvention, screenText } from '@yoda/shared'
+import { codegenConvention } from '@yoda/shared'
 import { RUNNER_REPOS_VERSION, runnerReaches } from '@yoda/shared'
 import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm'
 import { AiRefused, type AiGateway } from '../ai/gateway.js'
@@ -45,6 +45,7 @@ import { workItemShortId } from '../gitlab/webhook.js'
 import { buildContextPack, PACK_MAX_CHARS, renderCode, renderContextPack, type RunCode } from '../knowledge/context-pack.js'
 import { searchKnowledge } from '../knowledge/search.js'
 import { createAiEntryOnce, createEntry, proposeVersion } from '../knowledge/service.js'
+import { screenMemory } from '../knowledge/memory-gate.js'
 import { notify } from '../notifications/service.js'
 import { runWork, recordEvent, type WorkCtx } from '../work/context.js'
 import { lockItem, submitRunnerResult, submitTask, type WorkItemRow } from '../work/engine.js'
@@ -309,11 +310,30 @@ async function writeDraft(
   })
 }
 
-/** Refuses memory text with a secret or personal data in it, or longer than one entry may be (design 4.3). */
-export function screenMemory(title: string, body: string): void {
-  if (Buffer.byteLength(body, 'utf8') > BASELINE_LIMITS.memoryEntryBytes) throw invalidState(`memory_refused: one fact per entry, at most ${BASELINE_LIMITS.memoryEntryBytes} bytes`)
-  const { blocked } = screenText(`${title}\n${body}`)
-  if (blocked.length) throw invalidState(`memory_refused: ${[...new Set(blocked.map((b) => b.label))].join(', ')}`)
+/** Security review of PR #164 (L2): shared memory drafts a run, and a runner in a day, may write. */
+export const MEMORY_PER_RUN = 10
+export const MEMORY_PER_RUNNER_DAY = 20
+
+async function assertMemoryQuota(tx: Tx, rc: RunnerCtx, taskId: string, now: Date): Promise<void> {
+  const k = knowledgeEntries
+  const since = new Date(now.getTime() - 24 * 3600_000).toISOString()
+  const [row] = await tx
+    .select({
+      task: sql<number>`count(*) filter (where ${k.sourceRef} = ${taskId})::int`,
+      day: sql<number>`count(*)::int`,
+    })
+    .from(k)
+    .where(
+      and(
+        eq(k.type, 'memory'),
+        eq(k.sourceKind, 'ai'),
+        isNull(k.workItemId),
+        sql`${k.createdAt} > ${since}`,
+        sql`${k.sourceRef} in (select r.task_id::text from agent_runs r where r.runner_id = ${rc.runner.id} and r.started_at > ${since} and r.task_id is not null)`,
+      ),
+    )
+  if ((row?.task ?? 0) >= MEMORY_PER_RUN) throw invalidState(`memory_refused: at most ${MEMORY_PER_RUN} memory entries per run`)
+  if ((row?.day ?? 0) >= MEMORY_PER_RUNNER_DAY) throw invalidState(`memory_refused: at most ${MEMORY_PER_RUNNER_DAY} memory entries per runner a day`)
 }
 
 /** Writes a draft knowledge entry on a live run's work item. */
@@ -326,7 +346,13 @@ export async function writeKnowledge(deps: RunnerDeps, rc: RunnerCtx, input: Wri
     // 1.83.0: shared memory is screened before anyone sees it (secrets and personal data are refused).
     if (input.type === 'memory') screenMemory(input.title, input.body)
     if (shared && (await sensitiveDefectIds(ctx.tx, [item.id])).has(item.id)) throw invalidState('memory_refused: a sensitive work item shares no memory')
+    if (shared) await assertMemoryQuota(ctx.tx, rc, task.id, now)
     if (input.supersedes) {
+      // Security review of PR #164 (M3): a proposal is of its entry's type, and shared memory is changed by people
+      // (the review page), never by a run's proposal: a run writes a new memory draft instead.
+      const [target] = await ctx.tx.select({ type: knowledgeEntries.type }).from(knowledgeEntries).where(eq(knowledgeEntries.id, input.supersedes))
+      if (target && target.type !== input.type) throw invalidState('type_mismatch')
+      if (target?.type === 'memory') throw invalidState('memory_refused: shared memory is changed by people; write a new memory entry')
       return proposeVersion(ctx, rc.owner, { targetId: input.supersedes, projectId: task.projectId, title: input.title, body: input.body, sources: input.sources, sourceRef: task.id })
     }
     if (shared) {

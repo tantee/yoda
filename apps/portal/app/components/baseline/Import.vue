@@ -19,6 +19,8 @@ const picks = ref<string[]>([])
 const memoryProjectId = ref<string | null>(null)
 const busy = ref(false)
 const error = ref('')
+/** A scan's picks may bring code onto every runner: they need a recent sign-in. */
+const reauth = ref(false)
 let timer: ReturnType<typeof setTimeout> | null = null
 
 onMounted(async () => {
@@ -65,7 +67,8 @@ async function importPicks() {
     follow(s)
     if (s.state === 'done') emit('imported')
   } catch (e) {
-    error.value = t(errorKey(e))
+    if ((e as { data?: { error?: string } }).data?.error === 'reauth_required') reauth.value = true
+    else error.value = t(errorKey(e))
   } finally {
     busy.value = false
   }
@@ -89,6 +92,7 @@ const pickedMemory = computed(() => !!scan.value?.items.some((i) => i.kind === '
       <v-alert v-else-if="scan.state === 'fetching'" type="info" variant="tonal" density="compact" class="mb-3">{{ t('baseline.import.fetching', { name: scan.runnerName }) }}</v-alert>
       <v-alert v-else-if="scan.state === 'done' && scan.result" type="success" variant="tonal" density="compact" class="mb-3" data-testid="baseline-import-done">
         {{ t('baseline.import.done', { items: scan.result.items, memory: scan.result.memoryDrafts }) }}
+        <div v-if="scan.result.items" class="text-caption" data-testid="baseline-import-off">{{ t('baseline.import.landOff') }}</div>
         <div v-for="r in scan.result.refused" :key="r.key" class="text-caption">{{ r.key }}: {{ r.why }}</div>
       </v-alert>
       <template v-if="scan.state === 'listed'">
@@ -117,5 +121,6 @@ const pickedMemory = computed(() => !!scan.value?.items.some((i) => i.kind === '
         <v-btn color="primary" :disabled="!picks.length" :loading="busy" data-testid="baseline-import-go" @click="importPicks">{{ t('baseline.import.go', { n: picks.length }) }}</v-btn>
       </template>
     </template>
+    <SettingsReauthDialog v-model="reauth" :stash="null" />
   </div>
 </template>

@@ -14,6 +14,8 @@ import {
 import { and, desc, eq, isNull } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
+import type { FastifyRequest } from 'fastify'
+import { recentlyAuthenticated } from './admin-settings.js'
 import { forbidden, HttpError, notFound, requireAdmin, requireStaff } from '../auth/plugin.js'
 import { knowledgeEntries, runners } from '../db/schema.js'
 import { effectiveBaseline } from '../agent-baseline/effective.js'
@@ -26,6 +28,7 @@ import {
   itemText,
   publish,
   republish,
+  previewRepin,
   repin,
   scopeView,
   setHooks,
@@ -46,7 +49,17 @@ const IdParams = z.object({ id: z.string().uuid() })
 const ScopeQuery = z.object({ projectId: z.string().uuid().optional() })
 const ItemCreate = BaselineItemInput.extend({ projectId: z.string().uuid().nullable().default(null) })
 const PublishBody = BaselinePublishInput.extend({ projectId: z.string().uuid().nullable().default(null) })
-const RepinBody = z.object({ ref: z.string().min(1).max(200).regex(/^[A-Za-z0-9._/-]+$/) })
+const RepinPreviewBody = z.object({ ref: z.string().min(1).max(200).regex(/^[A-Za-z0-9._/-]+$/) })
+const RepinBody = z.object({ commit: z.string().regex(/^[0-9a-f]{40}$/), digest: z.string().regex(/^[0-9a-f]{64}$/) })
+
+/**
+ * Security review of PR #164 (L4): what brings code onto every runner (a fetch from GitHub, a re-pin, the recommended
+ * set, a scan's picks, keeping a plugin's language servers) needs a sign-in within the last few minutes, like the
+ * other sensitive settings (401 `reauth_required`: the portal signs in again).
+ */
+function requireStepUp(request: FastifyRequest): void {
+  if (!recentlyAuthenticated(request)) throw new HttpError(401, { error: 'reauth_required' })
+}
 const ScanCreate = z.object({ runnerId: z.string().uuid() })
 const MemoryQuery = z.object({ projectId: z.string().uuid().optional(), status: z.enum(['draft', 'confirmed']).optional() })
 
@@ -73,8 +86,8 @@ export function agentBaselineRoutes(app: FastifyInstance): void {
     const { projectId = null } = ScopeQuery.parse(request.query)
     await canRead(request.me, projectId)
     const eff = await effectiveBaseline(db(), projectId)
-    if (!eff) return { revision: null, manifest: null, instructions: '' }
-    return { revision: eff.revision, manifest: eff.manifest, instructions: eff.instructions?.toString('utf8') ?? '' }
+    if (!eff) return { revision: null, manifest: null, instructions: '', overrides: [] }
+    return { revision: eff.revision, manifest: eff.manifest, instructions: eff.instructions?.toString('utf8') ?? '', overrides: eff.overrides }
   })
 
   app.post('/agent-baseline/items', async (request, reply) => {
@@ -94,6 +107,7 @@ export function agentBaselineRoutes(app: FastifyInstance): void {
     requireStaff(request)
     const { id } = IdParams.parse(request.params)
     const patch = BaselineItemPatch.parse(request.body)
+    if (patch.keepLsp) requireStepUp(request)
     return db().transaction((tx) => updateItem(tx, request.me, id, patch))
   })
 
@@ -106,21 +120,31 @@ export function agentBaselineRoutes(app: FastifyInstance): void {
 
   app.post('/agent-baseline/import-git', async (request, reply) => {
     requireAdmin(request)
+    requireStepUp(request)
     const body = BaselineGitImport.parse(request.body)
     const item = await db().transaction((tx) => importFromGit(tx, src(), request.me, body))
     return reply.status(201).send(item)
   })
 
-  app.post('/agent-baseline/items/:id/repin', async (request) => {
+  app.post('/agent-baseline/items/:id/repin/preview', async (request) => {
     requireAdmin(request)
     const { id } = IdParams.parse(request.params)
-    const { ref } = RepinBody.parse(request.body)
-    return db().transaction((tx) => repin(tx, src(), request.me, id, ref))
+    const { ref } = RepinPreviewBody.parse(request.body)
+    return db().transaction((tx) => previewRepin(tx, src(), request.me, id, ref))
+  })
+
+  app.post('/agent-baseline/items/:id/repin', async (request) => {
+    requireAdmin(request)
+    requireStepUp(request)
+    const { id } = IdParams.parse(request.params)
+    const { commit, digest } = RepinBody.parse(request.body)
+    return db().transaction((tx) => repin(tx, src(), request.me, id, commit, digest))
   })
 
   /** เริ่มจากชุดแนะนำ: the starting baseline the owner approved (design section 8); names already there are skipped. */
   app.post('/agent-baseline/recommended', async (request) => {
     requireAdmin(request)
+    requireStepUp(request)
     const me = request.me
     const view = await scopeView(db(), null)
     const has = new Set(view.items.map((i) => `${i.kind}:${i.name}`))
@@ -244,6 +268,7 @@ export function agentBaselineRoutes(app: FastifyInstance): void {
 
   app.post('/agent-baseline/scans/:id/picks', async (request) => {
     requireAdmin(request)
+    requireStepUp(request)
     const { id } = IdParams.parse(request.params)
     const body = SetupScanPick.parse(request.body)
     return db().transaction((tx) => pickScan(tx, src(), request.me, id, body.picks, body.memoryProjectId))

@@ -1,4 +1,4 @@
-import { BaselineName, screenText, type Me, type ReportSetupScanInput, type ScanItem, type SetupScan } from '@yoda/shared'
+import { BASELINE_LIMITS, BaselineName, screenText, type Me, type ReportSetupScanInput, type ScanItem, type SetupScan } from '@yoda/shared'
 import { and, asc, desc, eq, inArray } from 'drizzle-orm'
 import { forbidden, invalidState, notFound } from '../auth/plugin.js'
 import type { Db, Tx } from '../db/client.js'
@@ -7,7 +7,18 @@ import { createEntry } from '../knowledge/service.js'
 import type { WorkCtx } from '../work/context.js'
 import type { RunnerCtx } from '../runners/claims.js'
 import { importFromGit, itemFromUpload } from './service.js'
-import type { SourceDeps } from './source.js'
+import { sha256, type SourceDeps } from './source.js'
+
+/** Text cut to at most `max` UTF-8 bytes, never inside a character. */
+function cutBytes(text: string, max: number): string {
+  if (Buffer.byteLength(text, 'utf8') <= max) return text
+  let out = ''
+  for (const ch of text) {
+    if (Buffer.byteLength(out + ch, 'utf8') > max) break
+    out += ch
+  }
+  return out.trimEnd()
+}
 
 /**
  * 1.83.0: importing from a runner's machine (design 2.2, D6). An admin asks a runner to list what its host's Claude
@@ -95,7 +106,15 @@ export async function reportScan(ctx: WorkCtx, rc: RunnerCtx, input: ReportSetup
   }
   if (row.state === 'requested') {
     // Advice the runner gave is kept, but nothing that needs a credential is ever pickable (D4).
-    const items: ScanItem[] = (input.items ?? []).map((i) => (i.advice === 'credential' ? { ...i, uploadable: false, git: null } : i))
+    // Security review of PR #164 (M5): what the admin is shown as an item's source is core's own word for where core
+    // would fetch it from, never the runner's free text.
+    const items: ScanItem[] = (input.items ?? []).map((i) =>
+      i.advice === 'credential'
+        ? { ...i, uploadable: false, git: null, fileHashes: [] }
+        : i.git
+          ? { ...i, uploadable: false, fileHashes: [], source: `github:${i.git.repo}${i.git.path ? `/${i.git.path}` : ''}${i.git.commit ? `@${i.git.commit.slice(0, 12)}` : ''}` }
+          : i,
+    )
     await done({ state: 'listed', items })
     return { state: 'listed' }
   }
@@ -106,6 +125,13 @@ export async function reportScan(ctx: WorkCtx, rc: RunnerCtx, input: ReportSetup
   for (const up of input.uploads ?? []) {
     const item = byKey.get(up.key)
     if (!item || !row.picks.includes(up.key) || !item.uploadable) continue
+    // Security review of PR #164 (M5): only the files the runner listed, byte for byte (their SHA-256 in phase 1).
+    const listed = new Set(item.fileHashes.map((h) => `${h.path}\0${h.sha256}`))
+    const unlisted = up.files.filter((f) => !listed.has(`${f.path}\0${sha256(f.text)}`))
+    if (unlisted.length) {
+      result.refused.push({ key: up.key, why: `not the files listed: ${unlisted.slice(0, 3).map((f) => f.path).join(', ')}` })
+      continue
+    }
     const blocked = up.files.flatMap((f) => screenText(f.text).blocked.map((b) => `${f.path}: ${b.label} (line ${b.line})`))
     if (blocked.length) {
       result.refused.push({ key: up.key, why: blocked.slice(0, 5).join('; ') })
@@ -115,20 +141,24 @@ export async function reportScan(ctx: WorkCtx, rc: RunnerCtx, input: ReportSetup
       if (item.kind === 'memory') {
         for (const f of up.files) {
           const fm = splitFrontmatter(f.text)
-          const body = fm.body.trim()
+          const body = cutBytes(fm.body.trim(), BASELINE_LIMITS.memoryEntryBytes)
           if (!body) continue
-          await createEntry(ctx, null, {
+          // One note the memory gate refuses (memory-gate.ts) does not take the others with it.
+          const saved = await ctx.tx.transaction(async (sp) => createEntry({ ...ctx, tx: sp }, null, {
             scope: row.memoryProjectId ? 'project' : 'department',
             ...(row.memoryProjectId ? { projectId: row.memoryProjectId } : {}),
             type: 'memory',
             title: (fm.description ?? fm.name ?? f.path.replace(/\.md$/i, '')).slice(0, 200),
-            body: body.slice(0, 2000),
+            body,
             noAi: false,
             status: 'draft',
             sourceKind: 'upload',
             sourceRef: `scan:${row.id}`,
+          })).then(() => true, (err: unknown) => {
+            result.refused.push({ key: `${up.key}/${f.path}`, why: err instanceof Error ? err.message.slice(0, 200) : 'not saved' })
+            return false
           })
-          result.memoryDrafts++
+          if (saved) result.memoryDrafts++
         }
       } else if (item.kind === 'instructions' || item.kind === 'skill' || item.kind === 'agent') {
         const files = up.files.map((f) => ({ path: f.path, content: Buffer.from(f.text, 'utf8') }))

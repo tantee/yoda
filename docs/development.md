@@ -448,7 +448,8 @@ auto-memory is off (`CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`). An agent shares what i
 `write_knowledge({ type: 'memory', scope: 'project' | 'org' })`: a draft a person confirms, refused when it holds a
 secret or personal data. The baseline's token-saver switch turns 1.81's hook off for every runner. MCP servers are
 not part of the baseline yet. `"allowSetupScan": true` (default off) lets an admin list this machine's Claude Code
-setup from the portal; `yoda-runner baseline scan` prints the same list locally. Neither reads
+setup from the portal (without `claude mcp list`, which would start every stdio MCP server; the local
+`yoda-runner baseline scan` does run it and prints the same list). Neither reads
 `.credentials.json`, `~/.claude.json` or any hook command, header or env value. Design:
 [a central agent setup](design/runner-agent-baseline.md).
 

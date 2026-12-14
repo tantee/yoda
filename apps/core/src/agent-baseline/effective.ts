@@ -17,7 +17,8 @@ import { sha256 } from './source.js'
 
 type Conn = Db | Tx
 
-export type Effective = { revision: string; manifest: BaselineManifest; instructions: Buffer | null }
+/** `overrides`: `kind:name` of the org items a project item of the same name stands in for (shown in the preview). */
+export type Effective = { revision: string; manifest: BaselineManifest; instructions: Buffer | null; overrides: string[] }
 
 const MEMORY_HEADING = '## บันทึกจากรอบก่อน (notes from earlier rounds)'
 
@@ -70,16 +71,27 @@ export async function effectiveBaseline(db: Conn, projectId: string | null): Pro
   if (orgText.length) sections.push(`## Organisation\n\n${orgText.join('\n\n')}`)
   if (projText.length) sections.push(`## Project\n\n${projText.join('\n\n')}`)
   if (memory.text) sections.push(memory.text)
-  const entries: ManifestEntry[] = items
+  const withScope = items
     .filter((i) => i.kind !== 'instructions')
     .map((i) => {
       // A plugin's switched-off parts are left out of what the runner gets.
       const parts = new Set(i.disabledParts)
       const files = i.files.filter((f) => !isDisabled(f.path, parts))
-      return { kind: i.kind as ManifestEntry['kind'], name: i.name, files, keepLsp: i.keepLsp }
+      return { kind: i.kind as ManifestEntry['kind'], name: i.name, files, keepLsp: i.keepLsp, scope: i.scope, hasScripts: !!i.hasScripts }
     })
-    // Two items of the same kind and name (an org one and a project one): the project's wins.
-    .filter((e, n, all) => all.findLastIndex((x) => x.kind === e.kind && x.name === e.name) === n)
+    // Two items of the same kind and name (an org one and a project one): the project's wins, unless the org's has
+    // scripts (security review of PR #164, L5: then the org's stays and the project's is left out).
+    .filter((e, n, all) => {
+      const same = all.map((x, k) => ({ x, k })).filter(({ x }) => x.kind === e.kind && x.name === e.name)
+      if (same.length === 1) return true
+      const locked = same.find(({ x }) => x.scope === 'org' && x.hasScripts)
+      return locked ? locked.k === n : same[same.length - 1]!.k === n
+    })
+  const overrides = items
+    .filter((i) => i.kind !== 'instructions' && i.scope === 'project' && withScope.some((e) => e.scope === 'project' && e.kind === i.kind && e.name === i.name) && items.some((o) => o.scope === 'org' && o.kind === i.kind && o.name === i.name))
+    .map((i) => `${i.kind}:${i.name}`)
+  const entries: ManifestEntry[] = withScope
+    .map(({ scope: _s, hasScripts: _h, ...e }) => e)
     .sort((a, b) => (a.kind + a.name < b.kind + b.name ? -1 : 1))
   if (!sections.length && !entries.length && !org && !proj) return null
 
@@ -95,7 +107,7 @@ export async function effectiveBaseline(db: Conn, projectId: string | null): Pro
     hooks: { 'token-saver': orgSnap.hooks['token-saver'] ?? true },
     memory: memory.count,
   }
-  return { revision: sha256(canonicalJson(manifest)), manifest, instructions }
+  return { revision: sha256(canonicalJson(manifest)), manifest, instructions, overrides }
 }
 
 const isDisabled = (path: string, parts: Set<string>) => {

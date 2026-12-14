@@ -4,12 +4,14 @@ import { chmod, mkdir, readdir, rename, rm, stat, writeFile } from 'node:fs/prom
 import { dirname, join } from 'node:path'
 import {
   AgentBaselineBody,
+  BaselineManifest,
   canonicalJson,
   droppedPluginPath,
+  isClaudeDefinition,
   isSafeRelPath,
+  sanitizeFile,
   sanitizeMarkdown,
   sanitizePluginJson,
-  type BaselineManifest,
   type BuiltinHook,
   type PackBaseline,
 } from '@yoda/shared'
@@ -46,7 +48,13 @@ export type BaselineRun = {
   summary: string
 }
 
-const Index = z.object({ revision: z.string().regex(REV), files: z.record(z.string()), hooks: z.record(z.boolean()), args: z.array(z.string()), summary: z.string() })
+/**
+ * The cache index: the laid-out files' hashes and the revision's manifest. Security review of PR #164 (L3): nothing in
+ * it is trusted as it is: the manifest must hash to the revision (the folder's name), the files must be the ones the
+ * manifest lays out (those copied as they are with the manifest's own hash), and Claude Code's arguments, the hooks
+ * and the summary are rebuilt from the manifest, never read from the index.
+ */
+const Index = z.object({ revision: z.string().regex(REV), files: z.record(z.string()), manifest: BaselineManifest })
 
 /** The cache folder: beside the work root (`<workRoot>.agent-baseline`), outside it and the temp folder. */
 export const baselineCacheRoot = (cfg: Pick<RunnerConfig, 'workRoot'>) => `${cfg.workRoot.replace(/\/+$/, '')}.agent-baseline`
@@ -72,7 +80,7 @@ export function layout(manifest: BaselineManifest, blobs: Map<string, Buffer>, r
   const plugins = manifest.entries.filter((e) => e.kind === 'plugin')
   if (skills.length || agents.length) {
     put('plugin/.claude-plugin/plugin.json', Buffer.from(JSON.stringify({ name: 'yoda-baseline', version: `0.0.0-${revision.slice(0, 12)}`, description: "Your organisation's skills and agents, from Yoda" }, null, 2)))
-    for (const s of skills) for (const f of s.files) put(`plugin/skills/${s.name}/${f.path}`, md(f.path, blob(f.sha256)))
+    for (const s of skills) for (const f of s.files) put(`plugin/skills/${s.name}/${f.path}`, sanitizeFile(f.path, blob(f.sha256)))
     for (const a of agents) for (const f of a.files) put(`plugin/agents/${f.path.split('/').pop()}`, md(f.path, blob(f.sha256)))
   }
   for (const p of plugins) {
@@ -82,10 +90,19 @@ export function layout(manifest: BaselineManifest, blobs: Map<string, Buffer>, r
       if (f.path === '.claude-plugin/plugin.json') {
         hasManifest = true
         put(`plugins/${p.name}/${f.path}`, Buffer.from(sanitizePluginJson(blob(f.sha256).toString('utf8'), p.keepLsp)))
-      } else put(`plugins/${p.name}/${f.path}`, md(f.path, blob(f.sha256)))
+      } else put(`plugins/${p.name}/${f.path}`, sanitizeFile(f.path, blob(f.sha256)))
     }
     if (!hasManifest) put(`plugins/${p.name}/.claude-plugin/plugin.json`, Buffer.from(JSON.stringify({ name: p.name })))
   }
+  const summary = summaryOf(manifest, revision)
+  return { files, summary, args: (dir) => argsFor(manifest, dir) }
+}
+
+/** A line for the log and the run's timeline. */
+export function summaryOf(manifest: BaselineManifest, revision: string): string {
+  const skills = manifest.entries.filter((e) => e.kind === 'skill')
+  const agents = manifest.entries.filter((e) => e.kind === 'agent')
+  const plugins = manifest.entries.filter((e) => e.kind === 'plugin')
   const parts = [
     manifest.instructions ? 'instructions' : null,
     skills.length ? `${skills.length} skill(s)` : null,
@@ -93,16 +110,41 @@ export function layout(manifest: BaselineManifest, blobs: Map<string, Buffer>, r
     plugins.length ? `${plugins.length} plugin(s): ${plugins.map((p) => p.name).join(', ')}` : null,
     manifest.memory ? `${manifest.memory} memory note(s)` : null,
   ].filter(Boolean)
-  const summary = `baseline ${revision.slice(0, 12)} (org r${manifest.org ?? '-'}, project r${manifest.project ?? '-'}): ${parts.join(', ') || 'empty'}`
-  return {
-    files,
-    summary,
-    args: (dir) => [
-      ...(manifest.instructions ? ['--append-system-prompt-file', join(dir, 'instructions.md')] : []),
-      ...(skills.length || agents.length ? ['--plugin-dir', join(dir, 'plugin')] : []),
-      ...plugins.map((p) => ['--plugin-dir', join(dir, 'plugins', p.name)]).flat(),
-    ],
+  return `baseline ${revision.slice(0, 12)} (org r${manifest.org ?? '-'}, project r${manifest.project ?? '-'}): ${parts.join(', ') || 'empty'}`
+}
+
+/** Claude Code's arguments for a revision laid out in `dir`: only its instructions file and plugin folders. */
+export function argsFor(manifest: BaselineManifest, dir: string): string[] {
+  const has = (k: string) => manifest.entries.some((e) => e.kind === k)
+  return [
+    ...(manifest.instructions ? ['--append-system-prompt-file', join(dir, 'instructions.md')] : []),
+    ...(has('skill') || has('agent') ? ['--plugin-dir', join(dir, 'plugin')] : []),
+    ...manifest.entries.filter((e) => e.kind === 'plugin').flatMap((p) => ['--plugin-dir', join(dir, 'plugins', p.name)]),
+  ]
+}
+
+/**
+ * The paths `layout` writes for a manifest, each with the manifest's hash when the file is copied as it is (null when
+ * it is re-written: a plugin manifest, a definition file's frontmatter).
+ */
+export function layoutPaths(manifest: BaselineManifest): Map<string, string | null> {
+  const out = new Map<string, string | null>()
+  if (manifest.instructions) out.set('instructions.md', manifest.instructions.sha256)
+  const skills = manifest.entries.filter((e) => e.kind === 'skill')
+  const agents = manifest.entries.filter((e) => e.kind === 'agent')
+  if (skills.length || agents.length) out.set('plugin/.claude-plugin/plugin.json', null)
+  for (const s of skills) for (const f of s.files) out.set(`plugin/skills/${s.name}/${f.path}`, isClaudeDefinition(f.path) ? null : f.sha256)
+  for (const a of agents) for (const f of a.files) out.set(`plugin/agents/${f.path.split('/').pop()}`, /\.md$/i.test(f.path) ? null : f.sha256)
+  for (const p of manifest.entries.filter((e) => e.kind === 'plugin')) {
+    let hasManifest = false
+    for (const f of p.files) {
+      if (droppedPluginPath(f.path)) continue
+      if (f.path === '.claude-plugin/plugin.json') hasManifest = true
+      out.set(`plugins/${p.name}/${f.path}`, f.path === '.claude-plugin/plugin.json' || isClaudeDefinition(f.path) ? null : f.sha256)
+    }
+    if (!hasManifest) out.set(`plugins/${p.name}/.claude-plugin/plugin.json`, null)
   }
+  return out
 }
 
 /** Checks a body from core: the revision is the manifest's hash and every file's content matches its hash. */
@@ -131,8 +173,13 @@ export function checkCached(root: string, revision: string): BaselineRun | { why
   } catch {
     return { why: 'not cached' }
   }
-  if (idx.revision !== revision) return { why: 'its index names another revision' }
+  if (idx.revision !== revision || sha256(canonicalJson(idx.manifest)) !== revision) return { why: 'its index names another revision' }
+  const expected = layoutPaths(idx.manifest)
+  const listed = Object.keys(idx.files)
+  if (listed.length !== expected.size || listed.some((p) => !expected.has(p))) return { why: 'its index does not match the revision' }
   for (const [path, hash] of Object.entries(idx.files)) {
+    const want = expected.get(path)
+    if (want && want !== hash) return { why: `${path} does not match the revision` }
     let b: Buffer
     try {
       b = readFileSync(join(dir, path))
@@ -143,8 +190,8 @@ export function checkCached(root: string, revision: string): BaselineRun | { why
   }
   // Nothing more than what the index lists (a file added to a plugin folder would be loaded too).
   const count = (d: string): number => readdirSync(d, { withFileTypes: true }).reduce((n, e) => n + (e.isDirectory() ? count(join(d, e.name)) : e.name === INDEX && d === dir ? 0 : 1), 0)
-  if (count(dir) !== Object.keys(idx.files).length) return { why: 'a file was added since it was cached' }
-  return { revision, dir, args: idx.args, hooks: idx.hooks as Partial<Record<BuiltinHook, boolean>>, summary: idx.summary }
+  if (count(dir) !== listed.length) return { why: 'a file was added since it was cached' }
+  return { revision, dir, args: argsFor(idx.manifest, dir), hooks: idx.manifest.hooks as Partial<Record<BuiltinHook, boolean>>, summary: summaryOf(idx.manifest, revision) }
 }
 
 async function makeReadOnly(dir: string): Promise<void> {
@@ -167,7 +214,7 @@ export async function writeRevision(root: string, body: AgentBaselineBody, blobs
   await chmod(root, 0o700)
   const final = join(root, body.revision)
   const tmp = join(root, `.tmp-${randomBytes(6).toString('hex')}`)
-  const { files, args, summary } = layout(body.manifest, blobs, body.revision)
+  const { files } = layout(body.manifest, blobs, body.revision)
   try {
     const index: Record<string, string> = {}
     for (const [path, content] of files) {
@@ -177,8 +224,7 @@ export async function writeRevision(root: string, body: AgentBaselineBody, blobs
       index[path] = sha256(content)
     }
     await mkdir(tmp, { recursive: true, mode: 0o700 })
-    const runArgs = args(final)
-    await writeFile(join(tmp, INDEX), JSON.stringify({ revision: body.revision, files: index, hooks: body.manifest.hooks, args: runArgs, summary }), { mode: 0o600 })
+    await writeFile(join(tmp, INDEX), JSON.stringify({ revision: body.revision, files: index, manifest: body.manifest }), { mode: 0o600 })
     await makeReadOnly(tmp)
     if (existsSync(final)) {
       // Another run cached it meanwhile, or a damaged copy is there: a good one is kept, a bad one replaced.

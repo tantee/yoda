@@ -5374,7 +5374,8 @@ export const agentBaselineScopes = pgTable(
 )
 
 export type BaselineSnapshot = {
-  items: { id: string; kind: BaselineKind; name: string; files: BaselineFile[]; disabledParts: string[]; keepLsp: boolean }[]
+  /** `hasScripts` since the security review of PR #164 (L5): an org item with scripts is never shadowed by a project's. */
+  items: { id: string; kind: BaselineKind; name: string; files: BaselineFile[]; disabledParts: string[]; keepLsp: boolean; hasScripts?: boolean }[]
   hooks: Partial<Record<BuiltinHook, boolean>>
   disabledOrgItems: string[]
 }
