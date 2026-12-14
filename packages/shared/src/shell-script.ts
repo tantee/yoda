@@ -1,4 +1,4 @@
-import type { ShellSegment } from './tool-approvals.js'
+import { DOLLAR_AS_TEXT, REDIRECT_FD, type ShellSegment } from './tool-approvals.js'
 
 /**
  * 1.82.0 (docs/design/runner-supervised-approvals.md, part H): a reader for the small shell programs a coding agent
@@ -284,8 +284,9 @@ class Parser {
         if (r[2] === '<(' || r[2] === '>(') this.fail('a process substitution')
         this.i += r[0].length
         if (r[2]!.endsWith('&')) {
-          const fd = /^\s*(\d+|-)/.exec(this.s.slice(this.i))
-          if (!fd) this.fail('a redirection without a target')
+          // Security review of PR #163, B1: a stream only when the whole word is digits or `-`; any other is a file.
+          const fd = REDIRECT_FD.exec(this.s.slice(this.i))
+          if (!fd) this.fail('a >& or <& redirection to a file')
           this.i += fd[0].length
           cmd.redirects.push({ op: `${r[1]}${r[2]}`, fd: fd[1]!, target: null })
         } else cmd.redirects.push({ op: `${r[1]}${r[2]}`, fd: null, target: this.target() })
@@ -385,7 +386,8 @@ class Parser {
           any = true
           continue
         }
-        if (/[0-9@*#?$!-]/.test(n)) this.fail('a shell expansion ($…)')
+        // Security review of PR #163, B2: `$[…]` and any other $ form this reader does not read are refused.
+        if (!DOLLAR_AS_TEXT.test(n)) this.fail('a shell expansion ($…)')
       }
       if (d === '`') this.fail('a command substitution (`…`)')
       pushLit(parts, d, true)
@@ -487,6 +489,9 @@ class Flattener {
       const assigns = cmd.assigns.map((a) => `${a.name}=${this.word(a.value, env, where, false)}`)
       const argv = cmd.words.map((w) => this.word(w, env, where, true))
       this.push({ argv, assigns, redirects, where })
+      // Security review of PR #163, B3: a builtin that can set a variable (`printf -v`, `read`, `export`, …) or a
+      // command nobody can name: from here on no variable is known.
+      if (setsVariables(argv)) for (const k of env.keys()) env.set(k, null)
       return
     }
     const sets = new Set<string>()
@@ -506,12 +511,24 @@ class Flattener {
       }
       this.assigned.add(cmd.name)
     } else if (cmd.t === 'if') {
+      // Security review of PR #163, M1: each branch starts from what its condition saw, never from another branch's
+      // body; an elif's condition runs after the conditions before it (they failed), not after their bodies.
       for (const n of sets) env.set(n, null)
+      const conds = new Map(env)
+      const paths: Env[] = [conds]
       for (const b of cmd.branches) {
-        this.list(b.cond, env, inner)
-        this.list(b.body, env, inner)
+        this.list(b.cond, conds, inner)
+        const body = new Map(conds)
+        this.list(b.body, body, inner)
+        paths.push(body)
       }
-      if (cmd.otherwise) this.list(cmd.otherwise, env, inner)
+      if (cmd.otherwise) {
+        const other = new Map(conds)
+        this.list(cmd.otherwise, other, inner)
+        paths.push(other)
+      }
+      // What any path made unknown (a builtin that sets variables) stays unknown after the if, as `sets` below.
+      for (const path of paths) for (const [k, v] of path) if (v === null) env.set(k, null)
     } else {
       // Any number of rounds: what the loop sets is not known in it, nor after it.
       for (const n of sets) env.set(n, null)
@@ -523,6 +540,16 @@ class Flattener {
       this.assigned.add(n)
     }
   }
+}
+
+/** Builtins that set variables besides `NAME=value` (bash 3.2 and later). */
+const SETTERS = new Set(['read', 'export', 'declare', 'typeset', 'local', 'readonly', 'getopts', 'mapfile', 'readarray', 'let', 'eval', 'source', '.', 'unset', 'set', 'shopt', 'enable', 'builtin', 'command', 'exec'])
+
+/** Whether a command can set variables the reader does not see: a setter, `printf` with an option, an unknown name. */
+function setsVariables(argv: readonly string[]): boolean {
+  const name = argv[0] ?? ''
+  if (isDynamic(name) || SETTERS.has(name)) return true
+  return name === 'printf' && argv.length > 1 && (isDynamic(argv[1]!) || (argv[1]!.startsWith('-') && argv[1] !== '--'))
 }
 
 /** The variables a construct sets on their own (`NAME=value`) or loops over, at any depth outside substitutions. */

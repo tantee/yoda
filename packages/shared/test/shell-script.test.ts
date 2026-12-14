@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { controlsShell, DYN_QUOTED, DYN_UNQUOTED, isDynamic, readScript } from '../src/shell-script.js'
+import { readCommand } from '../src/tool-approvals.js'
 
 const argvs = (line: string) => {
   const r = readScript(line)
@@ -57,5 +58,50 @@ describe('readScript (1.82.0)', () => {
   it('knows the variables that change how the shell runs things', () => {
     for (const v of ['PATH', 'IFS', 'BASH_ENV', 'LD_PRELOAD', 'DYLD_INSERT_LIBRARIES', 'GIT_DIR']) expect(controlsShell(v), v).toBe(true)
     expect(controlsShell('F')).toBe(false)
+  })
+})
+
+describe('security review of PR #163', () => {
+  it('B1: >& or <& to a word that is not a whole fd is a file, refused by both readers', () => {
+    for (const line of ['echo x >&2/../y', 'echo x >&2y', 'true >&-/x', 'echo x >& 2/y', 'echo x <&2y', 'echo hello >&2/../../../../../../../tmp/zz-pwn', 'true >&-/../../x', 'echo x 2>&1/y']) {
+      expect(readCommand(line).ok, line).toBe(false)
+      expect(readScript(line).ok, line).toBe(false)
+    }
+    for (const line of ['echo x 2>&1', 'echo x >&2', 'echo x 2>&-', 'echo x >& 2', 'echo x 2>&1 | tail -5', 'echo x >&2;echo y']) {
+      expect(readCommand(line).ok, line).toBe(true)
+      expect(readScript(line).ok, line).toBe(true)
+    }
+  })
+
+  it('B2: $[…] and any $ form the readers do not know are refused in double quotes', () => {
+    for (const line of ['echo "$[x]"', 'echo "$[1]"', 'echo "$["', 'echo "a$[b]"', `x='a[$(touch /tmp/p)]'; echo "$[x]"`, 'echo "$[a[\\$(touch /tmp/p)]]"', 'echo "$\'x\'"', 'echo "$~"']) {
+      expect(readCommand(line).ok, line).toBe(false)
+      expect(readScript(line).ok, line).toBe(false)
+    }
+    for (const line of ['echo "cost: $"', 'echo "a$ b"', 'echo "$/x"']) {
+      expect(readCommand(line).ok, line).toBe(true)
+      expect(readScript(line).ok, line).toBe(true)
+    }
+  })
+
+  it('B3: after printf -v (or any builtin that sets variables) no variable is known', () => {
+    for (const line of ['F=README; printf -v F %s /etc/passwd; cat "$F"', 'F=README; printf -vF %s /etc/passwd; cat "$F"', 'F=README; read F; cat "$F"', 'F=README; if true; then printf -v F x; fi; cat "$F"']) {
+      const r = readScript(line)
+      expect(r.ok, line).toBe(true)
+      if (r.ok) expect(isDynamic(r.commands.at(-1)!.argv[1]!), line).toBe(true)
+    }
+    const kept = readScript('F=README; printf %s x; cat "$F"')
+    expect(kept.ok && kept.commands.at(-1)!.argv[1]).toBe('README')
+  })
+
+  it('M1: an if\'s branches never see each other\'s values', () => {
+    for (const line of ['F=/etc/passwd; if false; then F=README; else cat "$F"; fi', 'F=/etc/passwd; if false; then F=README; elif cat "$F"; then :; fi']) {
+      const r = readScript(line)
+      expect(r.ok, line).toBe(true)
+      if (r.ok) expect(isDynamic(r.commands.find((c) => c.argv[0] === 'cat')!.argv[1]!), line).toBe(true)
+    }
+    // A condition's own value is seen by its body.
+    const r = readScript('if F=README; then cat "$F"; fi')
+    expect(r.ok && r.commands.find((c) => c.argv[0] === 'cat')!.argv[1]).toBe('README')
   })
 })

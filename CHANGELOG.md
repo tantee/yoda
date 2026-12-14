@@ -49,6 +49,25 @@ its expired requests. Design: [runner supervised approvals](docs/design/runner-s
     alone.
 - **Notices.** The ask and the stop also go to the one waiting for the round (the task's assignee or the item's
   owner), with the time the agent waits until. `approvalWaitMinutes` now defaults to 15 (was 30).
+- **Security review before merge.** Fixed before release:
+  - `>&word` / `<&word` count as a stream only when the whole word is digits or `-`. A word like `>&2/../x` is a
+    file write, and both readers refuse it (this was in the reader since 1.80).
+  - `$[…]` and any other `$` form the readers do not know are refused inside double quotes. An arithmetic subscript
+    could run `$(…)`.
+  - `printf -v` (it sets `PATH`, `HOME` or a variable that was already judged) goes to a person. After any builtin
+    that sets variables, no value is known.
+  - Each `if` branch starts from what its own condition saw.
+  - A runner whose checks run on this machine has no `yoda-check run`, and nothing is put into a sandbox there; only
+    a container is a sandbox.
+  - After a command in the sandbox, the worktree is searched for links out again. Core is told about them, and
+    `xargs` then goes to a person.
+  - `npm`, `npx`, `pnpm` and `yarn` versions run in the sandbox: a package manager can download the version that a
+    worktree file names. With a version manager's file in the worktree (`.tool-versions`, mise, `.nvmrc`, Volta, …),
+    no version probe runs on this machine.
+  - A late approval counts for 24 hours, and the page shows when it was used.
+  - `awk -e` goes to a person.
+  - Every `yoda-check` call is in the runner's log.
+  - The one waiting for the round is told when someone else answers.
 
 ## 1.81.0 — 2026-12-13
 

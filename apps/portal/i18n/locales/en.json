@@ -8030,7 +8030,8 @@
       "approval_closed": "The AI no longer waits for this answer (its run ended or its time ran out).",
       "always_not_allowed": "This kind of command (network, secrets, publishing, containers or the machine) can only be approved one at a time.",
       "not_parked": "The AI no longer stops its round for this command."
-    }
+    },
+    "lateUsed": "the agent used it"
   },
   "stepLog": {
     "title": "{kind}: the AI work log",

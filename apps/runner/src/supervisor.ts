@@ -1,4 +1,4 @@
-import { lstatSync, readdirSync, readlinkSync, type Dirent } from 'node:fs'
+import { lstatSync, readdirSync, readFileSync, readlinkSync, type Dirent } from 'node:fs'
 import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { createServer, type Server, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -53,6 +53,8 @@ export type LocalVerdict = {
   updated?: string
   /** An escalated command's words that name a place outside the run's folders, links followed (core makes it a hard risk). */
   outside?: string[]
+  /** Security review of PR #163, M2: the worktree has (or may have) links out of the run's folders (core is stricter). */
+  linksOut?: boolean
 }
 
 /** A path (or a word holding one) with a `.claude` part, in any case. */
@@ -687,12 +689,19 @@ function judgeSegment(seg: ShellSegment, worktree: string, roots: string[], link
   if (isTokenSaverName(name)) return asked(`${name} ${argv[1] ?? ''} is not a command the runner's policy decides: run the command itself (\`git status\`), the runner shortens its output`)
   if (name === 'cd' || name === 'pushd' || name === 'popd') return asked(`${name} moves the shell, and the runner's policy reads every path from the worktree: name paths from the worktree instead`)
   if (name === 'git') return judgeGit(args, worktree, roots, linksOut)
+  // Security review of PR #163, B3: `printf -v NAME` sets a variable (PATH, HOME, one the policy already judged)
+  // without the reader seeing it. printf is allowed only when its first word is its format (or `--`).
+  if (name === 'printf' && args.length && (isDynamic(args[0]!) || (args[0]!.startsWith('-') && args[0] !== '--'))) return asked('printf with an option (printf -v sets a variable)')
   // They only print their words (or nothing): any value, known or not.
   if (['echo', 'printf', 'true', 'false', 'pwd', ':'].includes(name)) return allowed(`${name} prints its words`)
   // 1.82.0: a loop's own commands, a wait, and what a tool is and where (a version, `command -v`, `type`, the machine).
   if ((name === 'break' || name === 'continue') && args.length <= 1 && args.every((a) => /^\d+$/.test(a))) return allowed(`${name} ends a loop's round`)
   if (name === 'sleep' && args.length >= 1 && args.length <= 4 && args.every((a) => /^\d+(\.\d+)?[smhd]?$/.test(a))) return allowed('sleep waits')
-  if (VERSION_PROBES[name] && args.length === 1 && VERSION_PROBES[name]!.includes(args[0]!)) return allowed(`${name} ${args[0]} prints its version`)
+  if (VERSION_PROBES[name] && args.length === 1 && VERSION_PROBES[name]!.includes(args[0]!)) {
+    const pinning = versionFilesIn(worktree)
+    if (!pinning) return allowed(`${name} ${args[0]} prints its version`)
+    return sandbox ? { verdict: 'sandbox', why: `the worktree's ${pinning} picks which ${name} runs` } : asked(`the worktree's ${pinning} picks which ${name} runs (a version manager's shim)`)
+  }
   if (name === 'command' && /^-[vV]+$/.test(args[0] ?? '') && args.length > 1 && args.slice(1).every(plainName)) return allowed('command -v says where a command is')
   if (name === 'type' && args.length && args.every((a) => /^-[atpP]+$/.test(a) || plainName(a)) && args.some(plainName)) return allowed('type says what a command is')
   if (name === 'uname' && args.every((a) => /^-[asrmnpvoi]+$/.test(a) || /^--(all|kernel-name|kernel-release|machine|nodename|processor|operating-system)$/.test(a))) return allowed('uname prints the machine')
@@ -723,12 +732,36 @@ const plainName = (a: string) => /^[A-Za-z0-9_.+-]+$/.test(a) && !a.startsWith('
  * jvm.config`, `.yarnrc.yml`'s yarnPath, `rust-toolchain.toml`, go.mod's toolchain, global.json): they run in the
  * sandbox instead.
  */
+/**
+ * Security review of PR #163, M3: not every `--version` only prints a version. A package manager can switch itself to
+ * the version a worktree file names and download it (pnpm's `packageManager`, corepack, Volta), so npm, npx, pnpm,
+ * yarn, bun and corepack are not here: their version runs in the sandbox (`inSandbox`) or goes to supervision. A
+ * version manager's shim (asdf, mise, pyenv, Volta) picks the binary from worktree files too, and asdf and mise take a
+ * path: with such a file in the worktree (`versionFilesIn`), no probe is allowed on this machine.
+ */
+/** Files in the worktree's root by which a version manager (asdf, mise, pyenv, nodenv, rbenv, Volta, …) picks a binary. */
+const VERSION_FILES = ['.tool-versions', '.mise.toml', 'mise.toml', '.mise.local.toml', '.config/mise.toml', '.rtx.toml', '.python-version', '.node-version', '.nvmrc', '.ruby-version', '.java-version', '.sdkmanrc', '.perl-version', '.php-version']
+
+/** The first version manager's file in the worktree's root (a `volta` key in package.json counts), or null. */
+function versionFilesIn(worktree: string): string | null {
+  for (const f of VERSION_FILES) {
+    try {
+      lstatSync(join(worktree, f))
+      return f
+    } catch {
+      // not there
+    }
+  }
+  try {
+    if (/"volta"\s*:/.test(readFileSync(join(worktree, 'package.json'), 'utf8'))) return 'package.json (volta)'
+  } catch {
+    // none
+  }
+  return null
+}
+
 const VERSION_PROBES: Record<string, string[]> = {
   node: ['--version', '-v'],
-  npm: ['--version', '-v'],
-  npx: ['--version', '-v'],
-  pnpm: ['--version', '-v'],
-  corepack: ['--version', '-v'],
   java: ['--version', '-version'],
   javac: ['--version', '-version'],
   python: ['--version', '-V'],
@@ -1048,6 +1081,8 @@ export type Supervisor = {
    * supervisor to put a Bash call through the pinned saver before Claude Code's own permission check.
    */
   hook: string | null
+  /** The answer to one prompt request, as over the socket (the tests ask it directly). */
+  answer: (req: PromptRequest) => Promise<PromptAnswer>
   close: () => Promise<void>
 }
 
@@ -1082,14 +1117,26 @@ export async function startSupervisor(
     scope = withLinksOut(scope)
     if (scope.linksOut!.length) log(`supervisor: the worktree has, or may have, links out of the run's folders (${scope.linksOut!.slice(0, 5).join(', ')}): moving or restoring files with git is refused`)
   }
+  // Security review of PR #163, M2: a command in the sandbox (`yoda-check …`) can make links out of the worktree (the
+  // worktree is mounted there): from the first one on, the worktree is looked at again before each call.
+  let sandboxUsed = false
   const answer = async (req: PromptRequest): Promise<PromptAnswer> => {
+    if (sandboxUsed) {
+      const before = scope.linksOut?.length ?? 0
+      scope = withLinksOut({ ...scope, linksOut: undefined })
+      if (scope.linksOut!.length && !before) log(`supervisor: the worktree now has, or may have, links out of the run's folders (${scope.linksOut!.slice(0, 5).join(', ')}): moving or restoring files with git is refused`)
+    }
     const v = judgeLocally(req, scope)
     if (v.verdict === 'allow') {
       tally(req.tool_name, v.normalized, 'allow', v.why)
+      const boxed = req.tool_name === 'Bash' && (!!v.updated || /(^|[\s;&|(])yoda-check(\s|$)/.test(v.normalized))
+      if (boxed) sandboxUsed = true
+      // Security review of PR #163, L3: every command that runs in the sandbox is in the runner's log.
       if (v.updated) {
         log(`supervisor: runs ${redactCommand(v.normalized).slice(0, 160)} in the runner's sandbox`)
         return { behavior: 'allow', updatedInput: { ...req.input, command: v.updated } }
       }
+      if (boxed) log(`supervisor: runs ${redactCommand(v.normalized).slice(0, 160)} (yoda-check)`)
       return { behavior: 'allow', updatedInput: req.input }
     }
     if (v.verdict === 'deny') {
@@ -1098,7 +1145,7 @@ export async function startSupervisor(
       return { behavior: 'deny', message: `Refused by the runner's policy: ${v.why}.` }
     }
     try {
-      return await escalate(req, v)
+      return await escalate(req, scope.linksOut?.length ? { ...v, linksOut: true } : v)
     } catch (err) {
       const why = err instanceof Error ? err.message : String(err)
       return { behavior: 'deny', message: `Not run: the approval could not be asked for (${why.slice(0, 200)}). Carry on without it, or say in your summary what you needed.` }
@@ -1157,6 +1204,7 @@ export async function startSupervisor(
     tool: SUPERVISOR_TOOL,
     local,
     rewritten: () => rewritten,
+    answer,
     hook: hookProgram ? `${shWord(process.execPath)} ${shWord(hookProgram)} ${shWord(socket)}` : null,
     close: async () => {
       for (const s of sockets) s.destroy()

@@ -231,7 +231,8 @@ export function bakeChecks(o: {
       const keep: Record<string, string> = {}
       for (const [k, v] of Object.entries(checkEnv(env, []))) if (v !== undefined) keep[k] = v
       out.push({ name, command, fetch: false, steps: [{ argv: ['sh', '-c', command] }], env: keep, image: null })
-      if (!out.some((b) => b.name === 'run')) out.push({ name: 'run', command: RUN_SLOT, fetch: false, steps: [{ argv: ['sh', '-c', RUN_SLOT] }], env: keep, image: null })
+      // Security review of PR #163, B4: no `run` here. On this machine it would be any command of the agent's on the
+      // host (the network, the owner's secrets); host mode trusts only the repository's fixed check commands.
     }
   }
   // (`run` last: `yoda-check all` and the list of checks leave it out.)

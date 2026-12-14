@@ -5,6 +5,7 @@ import {
   controlsShell,
   isDynamic,
   isTokenSaverName,
+  LATE_APPROVAL_HOURS,
   normalizedCommand,
   readCommand,
   readScript,
@@ -20,7 +21,7 @@ import {
   type ToolApprovalStatusInput,
   type ToolApprovalView,
 } from '@yoda/shared'
-import { and, desc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm'
+import { and, desc, eq, gt, inArray, isNotNull, isNull, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import type { AiGateway } from '../ai/gateway.js'
 import { forbidden, invalidState, notFound } from '../auth/plugin.js'
@@ -142,7 +143,7 @@ function awkPrintsOnly(args: readonly string[]): boolean {
   let i = 0
   while (i < args.length && args[i]!.startsWith('-') && args[i] !== '--') {
     const a = args[i]!
-    if (/^-(f|E|i|l)|^--(file|exec|include|load|source)/.test(a)) return false
+    if (/^-(f|E|e|i|l)|^--(file|exec|include|load|source)/.test(a)) return false
     i += /^-[Fv]$/.test(a) ? 2 : 1
   }
   if (args[i] === '--') i++
@@ -158,7 +159,7 @@ const SECRET_PATH = /(^|[\s/'"=])(\.env(\.[\w-]+)?|\.npmrc|\.pypirc|\.netrc|\.gi
  * containers), touch secrets, or publish. `null` when none applies. Read word by word, wrappers off; a command the
  * reader cannot follow is a person's call too.
  */
-export function hardRisk(tool: string, command: string, pinned: readonly PinnedTokenSaver[] = []): string | null {
+export function hardRisk(tool: string, command: string, pinned: readonly PinnedTokenSaver[] = [], linksOut = false): string | null {
   if (tool !== 'Bash') return null
   if (SECRET_PATH.test(command)) return 'secrets'
   // 1.82.0: a small program (variables, $(…), loops, an if) is read too, and each of its commands judged; a value it
@@ -173,6 +174,8 @@ export function hardRisk(tool: string, command: string, pinned: readonly PinnedT
     segments = script.commands
   }
   for (const seg of segments) {
+    // Security review of PR #163, B3: `printf -v NAME` sets a variable (PATH, HOME) the reader never sees.
+    if (seg.argv[0] === 'printf' && seg.argv.length > 1 && (isDynamic(seg.argv[1]!) || (seg.argv[1]!.startsWith('-') && seg.argv[1] !== '--'))) return 'environment'
     const printOnly = ['echo', 'printf'].includes(seg.argv[0] ?? '')
     if ([...(printOnly ? seg.argv.slice(0, 1) : seg.argv), ...seg.assigns, ...seg.redirects.map((r) => r.target)].some(isDynamic)) return 'unreadable'
     let argv = seg.argv
@@ -227,6 +230,8 @@ export function hardRisk(tool: string, command: string, pinned: readonly PinnedT
     if (COMPRESS.has(name) && (/^un|cat$/.test(name) || /(^|\s)-[A-Za-z]*[cdo]|(^|\s)--(stdout|to-stdout|output|decompress|uncompress)/.test(rest))) return 'archive'
     if (REPO_CODE.has(name)) return 'repo code'
     if (viaXargs && !XARGS_READ.has(name)) return 'xargs'
+    // Security review of PR #163, M2: with links out of the worktree, the names xargs reads may follow one.
+    if (viaXargs && linksOut) return 'links out'
     if ((name === 'awk' || name === 'gawk' || name === 'mawk' || name === 'nawk') && !awkPrintsOnly(argv.slice(1))) return 'repo code'
     // Security re-review N3: core does not know where the worktree is, so any operand naming a place by an absolute
     // path, ~ or .., or inside .git, is a person's call (cp x /Users/…/LaunchAgents, dd of=/…, tee ../../.zshenv).
@@ -314,7 +319,8 @@ export async function askPeople(ctx: WorkCtx, row: typeof toolApprovals.$inferSe
     .innerJoin(workItems, eq(workItems.id, tasks.workItemId))
     .where(eq(tasks.id, row.taskId))
   const waiting = t?.assigneeId ?? t?.itemOwnerId ?? null
-  const ids = new Set([...(await projectPms(ctx, row.projectId, row.workItemId)), ownerId, ...(waiting ? [waiting] : [])])
+  const deciders = new Set([...(await projectPms(ctx, row.projectId, row.workItemId)), ownerId])
+  const ids = new Set([...deciders, ...(waiting ? [waiting] : [])])
   const until = row.waitUntil ? new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Bangkok', hour: '2-digit', minute: '2-digit' }).format(row.waitUntil) : null
   for (const personId of ids) {
     await notify(ctx, {
@@ -325,6 +331,8 @@ export async function askPeople(ctx: WorkCtx, row: typeof toolApprovals.$inferSe
         shown(row.normalized),
         redactCommand(row.aiReason ?? row.why),
         ...(stopped && row.awaitWhy ? [row.awaitWhy] : []),
+        // Security review of PR #163, L4: the one waiting for the round may not be one who answers: told, not asked.
+        ...(deciders.has(personId) ? [] : ['เพื่อทราบ: PM หัวหน้าสายงาน หรือเจ้าของ runner เป็นผู้ตอบ / For your information: a PM, the lead or the runner\'s owner answers it.']),
         stopped
           ? 'รอบนี้หยุดรอคำตอบ: อนุมัติแล้วทำต่อ, ไม่อนุมัติแล้วทำต่อ หรือจบรอบ ที่หน้างาน / The round waits: approve and go on, refuse and go on, or end the round on the task page.'
           : `${until ? `AI รอถึง ${until} น. / The AI waits until ${until} (Bangkok). ` : ''}ตอบช้ากว่านั้นได้ งานจะใช้คำตอบในรอบถัดไป / A later answer still counts.`,
@@ -351,7 +359,7 @@ export async function requestToolApproval(deps: ApprovalDeps, rc: RunnerCtx, inp
   // 1.82.0: standing approvals made by 1.80 and 1.81 hashed `2>&1` as `2>&'&1'`: both are looked up.
   const hashes = [...new Set([normalizedHash, input.tool === 'Bash' ? commandHash(input.tool, normalizedCommand(input.command, pinned, true)) : normalizedHash])]
   const shownCommand = redactCommand(input.command).slice(0, 8000)
-  const hard = hardRisk(input.tool, input.command, pinned) ?? (input.tool === 'Bash' && input.outside?.length ? 'outside' : null)
+  const hard = hardRisk(input.tool, input.command, pinned, !!input.linksOut) ?? (input.tool === 'Bash' && input.outside?.length ? 'outside' : null)
   const first = await runWork(deps, asOwner(rc), async (ctx) => {
     const { run, task, item } = await lockLiveRun(ctx.tx, rc, input.runId, now)
     if (!workable(rc, item, task)) throw invalidState('task_unavailable')
@@ -374,6 +382,8 @@ export async function requestToolApproval(deps: ApprovalDeps, rc: RunnerCtx, inp
           eq(toolApprovals.command, shownCommand),
           eq(toolApprovals.status, 'approved'),
           isNotNull(toolApprovals.lateAt),
+          // Security review of PR #163, L2: a late answer counts for a day, then the agent asks again.
+          gt(toolApprovals.lateAt, sql`now() - make_interval(hours => ${LATE_APPROVAL_HOURS})`),
           isNull(toolApprovals.usedById),
         ),
       )
@@ -647,6 +657,7 @@ function viewOf(
     parked: task.parkedId === row.id,
     awaitWhy: row.awaitWhy,
     lateAt: row.lateAt?.toISOString() ?? null,
+    lateUsed: !!row.usedById,
   }
 }
 
@@ -735,7 +746,8 @@ export async function decideToolApproval(deps: RunnerDeps, me: Me, approvalId: s
         decidedAt: now,
         scope: refused ? null : always ? 'always' : 'once',
         note: input.note?.trim() || null,
-        lateAt: live ? null : now,
+        // (The database's clock: a late answer counts for LATE_APPROVAL_HOURS, read the same way where it is used.)
+        lateAt: live ? null : sql`now()`,
       })
       .where(eq(toolApprovals.id, row.id))
       .returning()

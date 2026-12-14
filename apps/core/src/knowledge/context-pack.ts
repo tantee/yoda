@@ -1,6 +1,6 @@
-import { ContextPack, type DevProfile, type Me, type PackEntry } from '@yoda/shared'
+import { ContextPack, LATE_APPROVAL_HOURS, type DevProfile, type Me, type PackEntry } from '@yoda/shared'
 import { phaseInputs } from '../work/phases.js'
-import { and, desc, eq, getTableColumns, inArray, isNotNull, isNull, or, sql, type SQL } from 'drizzle-orm'
+import { and, desc, eq, getTableColumns, gt, inArray, isNotNull, isNull, or, sql, type SQL } from 'drizzle-orm'
 import { AiRefused, type AiGateway } from '../ai/gateway.js'
 import type { Db } from '../db/client.js'
 import { attachments, knowledgeEntries, projects, tasks, toolApprovals, workflowTemplates, workItems } from '../db/schema.js'
@@ -367,7 +367,7 @@ async function lateApprovalAnswers(db: Db, taskId: string): Promise<string[]> {
   const rows = await db
     .select({ normalized: toolApprovals.normalized, status: toolApprovals.status, note: toolApprovals.note, usedById: toolApprovals.usedById })
     .from(toolApprovals)
-    .where(and(eq(toolApprovals.taskId, taskId), isNotNull(toolApprovals.lateAt)))
+    .where(and(eq(toolApprovals.taskId, taskId), isNotNull(toolApprovals.lateAt), gt(toolApprovals.lateAt, sql`now() - make_interval(hours => ${LATE_APPROVAL_HOURS})`)))
     .orderBy(desc(toolApprovals.lateAt))
     .limit(10)
   return rows

@@ -43,6 +43,11 @@ const OPERATORS = ['&&', '||', ';', '|', '&', '\n']
  * `${…}`/`$VAR`, `<(…)`, subshells and groups, heredocs, globs are kept as text) is refused (`ok: false`), so the
  * caller escalates it instead of judging what it does not understand.
  */
+/** After `>&` / `<&`: a stream (fd digits or `-`) only when the word ends there. */
+export const REDIRECT_FD = /^[ \t]*(\d+|-)(?=$|[ \t\n;&|<>)])/
+/** In double quotes, a `$` before one of these (or at the end) is text in bash; anything else may expand. */
+export const DOLLAR_AS_TEXT = /^(?:$|[ \t\n"\/.,:=+%])/
+
 export function readCommand(line: string): ReadCommand {
   const segments: ShellSegment[] = []
   const operators: string[] = []
@@ -99,9 +104,9 @@ export function readCommand(line: string): ReadCommand {
           j += 2
           continue
         }
-        if (d === '$') {
-          if (/[A-Za-z_{(0-9@*#?$!-]/.test(s[j + 1] ?? '')) return { ok: false, why: 'a shell expansion ($…)' }
-        }
+        // Security review of PR #163, B2: a $ in double quotes is text only before a character that starts no
+        // expansion (`"$"`, `"a$ b"`); `$[…]` (old arithmetic, whose subscripts run $(…)) and anything else refused.
+        if (d === '$' && !DOLLAR_AS_TEXT.test(s[j + 1] ?? '')) return { ok: false, why: 'a shell expansion ($…)' }
         if (d === '`') return { ok: false, why: 'a command substitution (`…`)' }
         text += d
         j++
@@ -165,8 +170,10 @@ export function readCommand(line: string): ReadCommand {
       i += op.length
       // `>&1`: the target is the fd itself.
       if (op.endsWith('&')) {
-        const m = /^\s*(\d+|-)/.exec(s.slice(i))
-        if (!m) return { ok: false, why: 'a redirection without a target' }
+        // Security review of PR #163, B1: only a whole word of digits or `-` is a stream (`>&2`, `<&-`); bash reads
+        // any other word (`>&2/../x`, `>&2y`, `>& 2/y`) as a file, the same as `&>word`.
+        const m = REDIRECT_FD.exec(s.slice(i))
+        if (!m) return { ok: false, why: 'a >& or <& redirection to a file' }
         cur.redirects.push({ op: `${fd}${op}`, target: `&${m[1]}` })
         i += m[0].length
         continue
@@ -337,6 +344,11 @@ export const RequestToolApprovalInput = z.object({
    * It can only make a call stricter.
    */
   outside: z.array(z.string().max(500)).max(20).optional(),
+  /**
+   * Security review of PR #163, M2: the worktree has (or may have) links out of the run's folders, made perhaps in the
+   * sandbox. A command that reads names nobody sees (`… | xargs cat`) could follow one: a person decides.
+   */
+  linksOut: z.boolean().optional(),
   /** How long the agent waits for an answer, in seconds (shown on the task page). */
   waitSeconds: z.number().int().min(0).max(86400).optional(),
   /**
@@ -410,6 +422,9 @@ export const approvalBindingText = (i: { runId: string; tool: string; command: s
 
 // --- The task page ---------------------------------------------------------------------------------------------------
 
+/** Security review of PR #163, L2: how long a late approval counts (it is used once, then the agent asks again). */
+export const LATE_APPROVAL_HOURS = 24
+
 export const ToolApprovalView = z.object({
   id: uuid,
   runId: uuid,
@@ -446,6 +461,8 @@ export const ToolApprovalView = z.object({
   awaitWhy: z.string().nullable().default(null),
   /** 1.82.0: answered after the agent stopped waiting. */
   lateAt: z.string().nullable().default(null),
+  /** Security review of PR #163, L2: a late approval the agent's call already used (once). */
+  lateUsed: z.boolean().default(false),
 })
 export type ToolApprovalView = z.infer<typeof ToolApprovalView>
 

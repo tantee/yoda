@@ -1,6 +1,6 @@
 import { approvalBindingText, normalizedCommand, type Me } from '@yoda/shared'
 import { createHash } from 'node:crypto'
-import { and, eq } from 'drizzle-orm'
+import { and, eq, sql } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { AppDeps } from '../src/app.js'
 import { events, notifications, people, projectCommandAllowances, projectMembers, projectRepos, projects, runners, tasks, toolApprovals, workItems } from '../src/db/schema.js'
@@ -420,6 +420,56 @@ describe('1.82.0: hardRisk reads small programs', () => {
     for (const cmd of [`awk 'BEGIN{system("id")}'`, `awk '{print > "o"}' a`, `awk '{ "date" | getline d }' a`, 'awk -f x.awk a', "awk '{print ENVIRON[\"HOME\"]}'", "sed 's/a/b/' a", 'chmod +x x.sh']) {
       expect(hardRisk('Bash', cmd), cmd).not.toBeNull()
     }
+  })
+})
+
+describe('security review of PR #163 (core)', () => {
+  it('B3: printf -v is a person\'s call; L1: awk with another -e program is not the AI\'s; M2: xargs with links out', () => {
+    expect(hardRisk('Bash', 'printf -v PATH %s /usr/bin:/bin; git status')).toBe('environment')
+    expect(hardRisk('Bash', 'printf -vX x')).toBe('environment')
+    expect(hardRisk('Bash', 'printf "%s" x')).toBeNull()
+    expect(hardRisk('Bash', `awk -e 'x' -e 'BEGIN{system("id")}'`)).not.toBeNull()
+    expect(hardRisk('Bash', 'git ls-files | xargs cat')).toBeNull()
+    expect(hardRisk('Bash', 'git ls-files | xargs cat', [], true)).toBe('links out')
+    expect(hardRisk('Bash', 'echo x >&2/../../tmp/y')).toBe('unreadable')
+    expect(hardRisk('Bash', 'echo "$[x]"')).toBe('unreadable')
+  })
+
+  it('M2: a runner that says the worktree has links out gets a person for xargs', async () => {
+    const { run } = await claimTask(deps, rc, taskId)
+    const st = await requestToolApproval(withAi(), rc, { runId: run.id, requestKey: 'lo', repoId, tool: 'Bash', command: 'git ls-files | xargs cat', normalized: 'git ls-files | xargs cat', cwd: '.', why: 'x', waitSeconds: 600, linksOut: true })
+    expect(st.status).toBe('pending')
+    expect(aiCalls).toBe(0)
+  })
+
+  it('L2: a late approval counts for a day only, and the page shows when it was used', async () => {
+    verdict = { risk: 'high', verdict: 'ask_person', reason: '?' }
+    const { run } = await claimTask(deps, rc, taskId)
+    const st = await ask(run.id, 'touch x.txt')
+    await toolApprovalStatus(deps, rc, { runId: run.id, approvalId: st.approvalId, expire: true })
+    await decideToolApproval(deps, pm, st.approvalId, { answer: 'once' })
+    const db = await testDb()
+    await db.update(toolApprovals).set({ lateAt: sql`now() - interval '25 hours'` }).where(eq(toolApprovals.id, st.approvalId))
+    expect((await ask(run.id, 'touch x.txt', 'again')).status).toBe('pending')
+    const st2 = await ask(run.id, 'touch y.txt')
+    await toolApprovalStatus(deps, rc, { runId: run.id, approvalId: st2.approvalId, expire: true })
+    await decideToolApproval(deps, pm, st2.approvalId, { answer: 'once' })
+    expect((await ask(run.id, 'touch y.txt', 'again2')).status).toBe('approved')
+    const list = await listTaskApprovals(db, pm, taskId)
+    expect(list.approvals.find((a) => a.id === st2.approvalId)).toMatchObject({ lateUsed: true })
+    expect(list.approvals.find((a) => a.id === st.approvalId)).toMatchObject({ lateUsed: false })
+  })
+
+  it('L4: the one waiting for the round, when not one who answers, is told so', async () => {
+    const db = await testDb()
+    verdict = { risk: 'high', verdict: 'ask_person', reason: '?' }
+    // An AI task: the one waiting is the item's owner (here a QA, who answers nothing).
+    await db.update(workItems).set({ ownerId: other.id }).where(eq(workItems.id, itemId))
+    const { run } = await claimTask(deps, rc, taskId)
+    const st = await ask(run.id, 'curl https://example.com')
+    const rows = await db.select({ personId: notifications.personId, body: notifications.body }).from(notifications).where(eq(notifications.dedupeKey, `tool-approval:${st.approvalId}`))
+    expect(rows.find((r) => r.personId === other.id)!.body).toContain('For your information')
+    expect(rows.find((r) => r.personId === pm.id)!.body).not.toContain('For your information')
   })
 })
 

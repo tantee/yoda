@@ -164,14 +164,11 @@ describe('yoda-check', () => {
     expect(spawnSync(bin, ['test', '; rm -rf /'], { cwd: dir }).status).toBe(2)
     expect(spawnSync(bin, ['deploy'], { cwd: dir }).status).toBe(2)
     expect(readFileSync(log, 'utf8').trim().split('\n')).toHaveLength(2)
-    // 1.82.0: `yoda-check run <command>` runs the agent's own command where the checks run, each word as given.
-    expect(tool.run).toBe(true)
-    const own = spawnSync(bin, ['run', 'echo', 'a b', '$HOME;', 'it\'s'], { cwd: dir, encoding: 'utf8' })
-    expect(own.status).toBe(0)
-    expect(own.stdout).toContain("a b $HOME; it's")
-    expect(spawnSync(bin, ['run', 'sh', '-c', 'exit 4'], { cwd: dir }).status).toBe(4)
-    expect(spawnSync(bin, ['run'], { cwd: dir }).status).toBe(2)
-    expect(execFileSync(bin, ['list'], { cwd: dir, encoding: 'utf8' })).toContain('run <command>: your command, in the same sandbox')
+    // Security review of PR #163, B4: on this machine there is no `yoda-check run` (it would run anything on the host).
+    expect(tool.run).toBe(false)
+    expect(baked.some((b) => b.name === 'run')).toBe(false)
+    expect(spawnSync(bin, ['run', 'echo', 'x'], { cwd: dir }).status).toBe(2)
+    expect(execFileSync(bin, ['list'], { cwd: dir, encoding: 'utf8' })).not.toContain('run <command>')
     // Its own commands are not checks: the result note still lists only these two.
     expect(readFileSync(log, 'utf8').trim().split('\n')).toHaveLength(2)
     const note = (await agentChecksNote(log))!
@@ -181,6 +178,27 @@ describe('yoda-check', () => {
     expect(existsSync(tool.bin)).toBe(false)
     expect(await agentChecksNote(join(dir, 'missing.log'))).toBeNull()
     expect(await installCheckTool([], { log, timeoutMs: 1, where: 'host' })).toBeNull()
+  })
+
+  it('1.82.0: `yoda-check run <command>` only with a container; it passes the agent\'s words one by one', async () => {
+    const dir = temp()
+    const log = join(dir, 'agent-checks.log')
+    const baked = bakeChecks({ commands: { test: 'true' }, plan: { mode: 'container', engine: 'docker' }, sandbox, image: 'x', dir, gitDirs: [], home: dir, runKey: 'k', env: { PATH: process.env.PATH } })
+    const run = baked.find((b) => b.name === 'run')!
+    expect(run.steps[0]!.argv.join(' ')).toContain('--network none')
+    expect(baked.at(-1)!.name).toBe('run')
+    // The container's `sh -c <slot>` stood in for by this machine's sh, to check how the words reach it.
+    run.steps = [{ argv: ['sh', '-c', run.command] }]
+    const tool = (await installCheckTool(baked, { log, timeoutMs: 60_000, where: 'container' }))!
+    expect(tool.run).toBe(true)
+    const bin = join(tool.bin, 'yoda-check')
+    const own = spawnSync(bin, ['run', 'echo', 'a b', '$HOME;', "it's"], { cwd: dir, encoding: 'utf8' })
+    expect(own.status).toBe(0)
+    expect(own.stdout).toContain("a b $HOME; it's")
+    expect(spawnSync(bin, ['run', 'sh', '-c', 'exit 4'], { cwd: dir }).status).toBe(4)
+    expect(spawnSync(bin, ['run'], { cwd: dir }).status).toBe(2)
+    expect(execFileSync(bin, ['list'], { cwd: dir, encoding: 'utf8' })).toContain('run <command>: your command, in the same sandbox')
+    await tool.cleanup()
   })
 
   it('a timeout or a stop ends the whole process group on this machine, and the cleanup ends what a kill left', async () => {

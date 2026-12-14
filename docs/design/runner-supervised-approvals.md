@@ -414,6 +414,21 @@ pushing. Everything else is the runner's policy or Yoda's AI:
 5. **Notices.** The ask and the stop go to the PMs, the item's lead, the runner's owner and the one waiting for the
    round (the task's assignee, or the item's owner), with the time the agent waits until.
 
+**Security review of PR #163 (before merge).**
+- **Redirects:** `>&`/`<&` take a stream only when the whole word is digits or `-` (`>&2/../x` is a file, and is
+  refused).
+- **`$` in double quotes:** it is text only before a character that starts no expansion; `$[…]` is refused.
+- **`printf -v`** goes to supervision (and to a person in core). Any builtin that sets variables makes every value
+  unknown.
+- **`if` branches** each start from their condition's values.
+- **Sandbox:** `sandboxRun` and `yoda-check run` exist only with checks in a container. Host mode has neither.
+- **Links out:** the worktree is searched again before each call once anything ran in the sandbox. An escalation
+  says `linksOut`, and core then makes `xargs` a hard risk.
+- **Version probes:** package managers' versions go to the sandbox. Probes are refused when the worktree has a
+  version manager's file.
+- **Late approvals** count for `LATE_APPROVAL_HOURS` (24), by the database's clock.
+- **Notices** to the one waiting say who answers.
+
 Data: migration `0096_approval_late_answers` (`tool_approvals.late_at`, `used_by_id`, `awaited_at`, `await_why`;
 `tasks.parked_approval_id`).
 

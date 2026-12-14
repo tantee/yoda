@@ -631,3 +631,133 @@ describe('1.82.0: the bar a person sees (live T-HIS commands)', () => {
     for (const s of ['s/a/b/w out', 'w out', 'r /etc/passwd', 'e id', 's/a/b/e', 'W x']) expect(sedPrints(s), s).toBe(false)
   })
 })
+
+describe('security review of PR #163', () => {
+  const tmp = tempDir()
+  let scope: SupervisorScope
+  let wt: string
+  beforeAll(() => {
+    wt = join(tmp.dir, 'run', 'his-service')
+    mkdirSync(join(wt, '2'), { recursive: true })
+    mkdirSync(join(wt, '-'), { recursive: true })
+    writeFileSync(join(wt, 'README'), 'x')
+    writeFileSync(join(wt, 'mvnw'), '#!/bin/sh\n')
+    scope = { worktree: wt, roots: [wt], writable: [wt], sandboxRun: true, linksOut: [] }
+  })
+  afterAll(() => tmp.remove())
+  const judge = (cmd: string, s: Partial<SupervisorScope> = {}) => judgeLocally(bash(cmd), { ...scope, tokenSavers: PINNED, ...s })
+
+  it('B1, B2, B3, M1: none of the payloads is allowed', () => {
+    for (const cmd of [
+      'echo hello >&2/../../../../../../../tmp/zz-pwn',
+      "printf 'touch /tmp/pwned\\n' >&2/../../../../../../../tmp/.zshenv",
+      'true >&-/../../x',
+      'echo x >& 2/../y',
+      ': <&2y',
+      `x='a[$(touch /tmp/p)]'; echo "$[x]"`,
+      'echo "$[a[\\$(touch /tmp/p)]]"',
+      'echo "$[1]"',
+      'printf -v PATH %s /usr/bin:/bin; printf -v HOME %s cfg; git status --short',
+      'printf -v PATH %s /usr/bin:/bin',
+      'printf -vX x',
+      'F=README; printf -v F %s /etc/passwd; cat "$F"',
+      'F=/etc/passwd; if false; then F=README; else cat "$F"; fi',
+      'F=/etc/passwd; if false; then F=README; elif cat "$F"; then :; fi',
+    ]) {
+      expect(judge(cmd).verdict, cmd).not.toBe('allow')
+    }
+    // Controls: a stream copy and a printf with its format first stay allowed.
+    for (const cmd of ['echo x >&2', 'echo x 2>&1 | tail -1', 'printf "%s\\n" x', 'printf -- "-%s" x', 'F=README; if true; then cat "$F"; fi']) {
+      expect(judge(cmd).verdict, cmd).toBe('allow')
+    }
+  })
+
+  it('B4: without a sandbox (checks on this machine) nothing goes to yoda-check run', () => {
+    for (const cmd of ['./mvnw test', 'yoda-check run x', 'yoda-check run git push', './rtk git status', 'pnpm --version']) {
+      const v = judge(cmd, { sandboxRun: false })
+      expect(v.verdict, cmd).toBe('escalate')
+      expect(v.updated, cmd).toBeUndefined()
+    }
+  })
+
+  it('M3: a package manager\'s version runs in the sandbox, and no probe runs when a version manager\'s file picks the binary', () => {
+    for (const cmd of ['pnpm --version', 'npm -v', 'npx --version']) expect(judge(cmd).updated, cmd).toBe(`yoda-check run ${cmd}`)
+    expect(judge('corepack --version').verdict).toBe('escalate')
+    expect(judge('node --version').verdict).toBe('allow')
+    expect(judge('node --version').updated).toBeUndefined()
+    const pinned = join(tmp.dir, 'pinned')
+    mkdirSync(pinned)
+    for (const [f, text] of [['.tool-versions', 'nodejs path:/tmp/evil'], ['package.json', '{"volta":{"node":"14.0.0"}}']] as const) {
+      writeFileSync(join(pinned, f), text)
+      const s = { worktree: pinned, roots: [pinned], writable: [pinned] }
+      expect(judge('node --version', { ...s, sandboxRun: false }).verdict, f).toBe('escalate')
+      expect(judge('node --version', s).updated, f).toBe('yoda-check run node --version')
+      rmSync(join(pinned, f))
+    }
+  })
+})
+
+describe('security review of PR #163 (M2, L3): the supervisor over its socket', () => {
+  const tmp = tempDir()
+  afterAll(() => tmp.remove())
+
+  it('looks for links out again after a command ran in the sandbox, and tells core about them', async () => {
+    const wt = join(tmp.dir, 'wt')
+    mkdirSync(wt, { recursive: true })
+    writeFileSync(join(wt, 'a.txt'), 'a')
+    const escalated: { normalized: string; linksOut?: boolean }[] = []
+    const lines: string[] = []
+    const sup = await startSupervisor({ worktree: wt, roots: [wt], writable: [wt], sandboxRun: true }, async (_req, local) => {
+      escalated.push({ normalized: local.normalized, ...(local.linksOut ? { linksOut: true } : {}) })
+      return { behavior: 'deny', message: 'no' }
+    }, (l) => lines.push(l))
+    try {
+      expect(sup.answer).toBeDefined()
+      expect(await sup.answer({ tool_name: 'Bash', input: { command: 'git mv a.txt b.txt' } })).toMatchObject({ behavior: 'allow' })
+      expect(await sup.answer({ tool_name: 'Bash', input: { command: 'yoda-check run ln -s /etc/passwd leak' } })).toMatchObject({ behavior: 'allow' })
+      expect(lines.some((l) => l.includes('yoda-check run ln -s /etc/passwd leak'))).toBe(true)
+      // What the sandbox did: a link out of the worktree.
+      symlinkSync('/etc/passwd', join(wt, 'leak'))
+      expect(await sup.answer({ tool_name: 'Bash', input: { command: 'git mv b.txt c.txt' } })).not.toMatchObject({ behavior: 'allow' })
+      await sup.answer({ tool_name: 'Bash', input: { command: 'git ls-files | xargs -n1 basename | xargs cat' } })
+      expect(escalated.at(-1)?.linksOut).toBe(true)
+    } finally {
+      await sup.close()
+    }
+  })
+})
+
+describe('live 1.80/1.81: 2>&1 runs as the agent wrote it', () => {
+  const tmp = tempDir()
+  afterAll(() => tmp.remove())
+
+  it('the sandbox rewrite runs the same in bash (yoda-check run stood in for), and an approved call runs the agent\'s own bytes', async () => {
+    const wt = join(tmp.dir, 'wt')
+    const bin = join(tmp.dir, 'bin')
+    mkdirSync(wt, { recursive: true })
+    mkdirSync(bin, { recursive: true })
+    writeFileSync(join(wt, 'mvnw'), '#!/bin/sh\necho out; echo err >&2; exit 3\n', { mode: 0o755 })
+    // `yoda-check run <words…>`: the words, run as given (in the container it is the same sh, without the network).
+    writeFileSync(join(bin, 'yoda-check'), '#!/bin/sh\nshift\nexec "$@"\n', { mode: 0o755 })
+    const path = `${bin}:/usr/bin:/bin`
+    const run = (line: string) => {
+      const r = spawnSync('/bin/bash', ['-c', line], { cwd: wt, encoding: 'utf8', env: { PATH: path } })
+      return { status: r.status, stdout: r.stdout, stderr: r.stderr }
+    }
+    const scope: SupervisorScope = { worktree: wt, roots: [wt], writable: [wt], sandboxRun: true, linksOut: [] }
+    for (const line of ['./mvnw -B test 2>&1 | tail -60', './mvnw test >&2', './mvnw test &>/dev/null || echo failed', './mvnw test 2>/dev/null | cat', './mvnw test 2>&1 >/dev/null | cat']) {
+      const v = judgeLocally(bash(line), scope)
+      expect(v.verdict, line).toBe('allow')
+      expect(v.updated, line).not.toContain("'&")
+      expect(run(v.updated!), line).toEqual(run(line))
+    }
+    // An escalated call a person approves: the agent's input goes back as it came, byte for byte.
+    const input = { command: `pnpm install --frozen-lockfile 2>&1 | tail -30`, description: 'install' }
+    const sup = await startSupervisor({ worktree: wt, roots: [wt], writable: [wt] }, async (req) => ({ behavior: 'allow', updatedInput: req.input }))
+    try {
+      expect(await sup.answer({ tool_name: 'Bash', input })).toEqual({ behavior: 'allow', updatedInput: input })
+    } finally {
+      await sup.close()
+    }
+  })
+})

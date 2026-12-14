@@ -554,7 +554,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
     // command (CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR); a command line with a cd in it is shown to the decider whole.
     const binding = approvalBinding({ runId, tool, command, cwd: '.' })
     const deadline = Math.min(agentUntil - 60_000, Date.now() + cfg.approvalWaitMinutes * 60_000)
-    let st = await retry(() => core.requestToolApproval({ runId, requestKey, ...(repoId ? { repoId } : {}), tool, command, normalized: local.normalized, cwd: '.', ...(purpose ? { purpose } : {}), why: local.why, ...(local.outside?.length ? { outside: local.outside } : {}), ...(saver ? { tokenSavers: [{ name: saver.name, path: saver.path }] } : {}), waitSeconds: Math.max(0, Math.round((deadline - Date.now()) / 1000)) }))
+    let st = await retry(() => core.requestToolApproval({ runId, requestKey, ...(repoId ? { repoId } : {}), tool, command, normalized: local.normalized, cwd: '.', ...(purpose ? { purpose } : {}), why: local.why, ...(local.outside?.length ? { outside: local.outside } : {}), ...(local.linksOut ? { linksOut: true } : {}), ...(saver ? { tokenSavers: [{ name: saver.name, path: saver.path }] } : {}), waitSeconds: Math.max(0, Math.round((deadline - Date.now()) / 1000)) }))
     if (st.binding !== binding) return { behavior: 'deny', message: 'Not run: the approval core returned is for another call.' }
     if (st.status === 'pending') log(`run ${runId}: waiting for an approval of ${local.normalized.slice(0, 120)} (${local.why})`)
     while (st.status === 'pending') {
@@ -1097,7 +1097,8 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
             writable: [dir, ...extraDirs.filter((d) => d.writable).map((d) => d.path)],
             bashDenials: codeBashDenials(cfg.disallowedTools),
             ...(saver ? { tokenSavers: [{ name: saver.name, path: saver.path }] } : {}),
-            ...(checkTool?.run ? { sandboxRun: true } : {}),
+            // Security review of PR #163, B4: only a real sandbox (a container) takes the agent's own commands.
+            ...(checkTool?.run && checkTool.where === 'container' ? { sandboxRun: true } : {}),
           },
           escalateToCore(repo.repoId),
           log,
@@ -1118,7 +1119,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
       },
       dev && evidenceDir ? { profile: dev.profile, source: dev.source, evidencePrefix: `${relative(dir, evidenceDir)}/`, verified: checksPlan.mode !== 'off' && !!dev.profile?.test } : undefined,
       code && (upstream.length || upstreamMissing.length || (codegen && pack.code.repos.length > 1)) ? { upstream, missing: upstreamMissing, codegen } : undefined,
-      code && repo ? { issueRef: issueRefOf(repo), checks: checkTool ? { names: checkTool.names, where: checkTool.where, run: checkTool.run } : null, supervised: !!supervisor } : undefined,
+      code && repo ? { issueRef: issueRefOf(repo), checks: checkTool ? { names: checkTool.names, where: checkTool.where, run: checkTool.run && checkTool.where === 'container' } : null, supervised: !!supervisor } : undefined,
     )
 
     // Again just before the agent: the setup above (the remote's default branch, the checks) takes time a stop can arrive in.

@@ -139,7 +139,7 @@ useLiveEvents((e) => {
         <v-chip size="x-small" variant="tonal" :color="statusColor(a)">{{ t(`toolApprovals.status.${a.status}`) }}</v-chip>
         <code class="approvals__cmd approvals__cmd--inline">{{ a.normalized }}</code>
         <span class="text-medium-emphasis">
-          {{ a.decidedBy ? t(`toolApprovals.by.${a.decidedBy}`, { name: a.deciderName ?? '' }) : '' }}<template v-if="a.scope === 'always'"> · {{ t('toolApprovals.forGood') }}</template><template v-if="a.lateAt"> · {{ t('toolApprovals.lateAnswered') }}</template><template v-if="a.note"> · {{ a.note }}</template>
+          {{ a.decidedBy ? t(`toolApprovals.by.${a.decidedBy}`, { name: a.deciderName ?? '' }) : '' }}<template v-if="a.scope === 'always'"> · {{ t('toolApprovals.forGood') }}</template><template v-if="a.lateAt"> · {{ t('toolApprovals.lateAnswered') }}<template v-if="a.lateUsed"> · {{ t('toolApprovals.lateUsed') }}</template></template><template v-if="a.note"> · {{ a.note }}</template>
         </span>
         <v-btn v-if="a.answerable && list.canDecide && !answering[a.id]" size="x-small" variant="text" color="primary" data-testid="tool-approval-answer-late" @click="answering[a.id] = true">{{ t('toolApprovals.answerLate') }}</v-btn>
         <div v-if="a.answerable && list.canDecide && answering[a.id]" class="approvals__item mt-1" data-testid="tool-approval-late">
