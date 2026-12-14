@@ -835,6 +835,34 @@ repository it needs is untouched.
   issue reference. The runner commits leftovers only, with a message built from the changed files. The agent may run
   the repository's build and tests with `yoda-check` (`yoda-check list`), in the same sandbox as the runner's checks.
 
+### Work in your own code agent (1.85)
+
+A code step can be done in your own code agent (Claude Code, Codex, Cursor, Orca) on your machine instead of a
+runner, and handed back to Yoda with the same result: a branch, a merge request per repository and the summary.
+
+- **Mark the step.** On the task page, the card **ทำในโค้ดเอเจนต์** (*Do in a code agent*) marks the code step,
+  with an optional reason. Runners then skip it, and it is yours (or **รับงานนี้** takes it when nobody holds it).
+  **กลับไปทำใน Yoda** removes the mark and gives the step back to the runners. A project that does not use AI, or an
+  item with sensitive data, cannot go to a code agent; the card says so.
+- **Open it in your agent.** Pick the agent and press **เปิดในโค้ดเอเจนต์**. The card shows a command with a one-time
+  code once (15 minutes):
+  `yoda-runner take ABCD-2345 --url https://yoda.example.org/api --agent claude`. Run it in your terminal: it makes a
+  work folder (`~/yoda-work/<key>-…`) with a git worktree per repository on the item's branch, writes `AGENTS.md`
+  and `.yoda/` (the task, earlier rounds and review comments, each repository's commands, the expected result),
+  connects the agent to Yoda's MCP tools and starts it. `--agent orca` adds the folder to Orca and starts an agent
+  there; `--agent none` only prepares the folder. Pass `--clone group/repo=<path>` to use a clone you already have.
+- **While you work.** The agent can read the task (`get_handoff`), search the project's knowledge, post progress to
+  the task, ask the team a question and draft the hand-back summary. `yoda-runner sync` fetches new answers and
+  review comments; `yoda-runner status` shows each repository's state. Your git access pushes, never Yoda's.
+- **Hand back.** Commit, write the summary in `.yoda/HANDBACK.md` (or let the agent draft it), then
+  `yoda-runner hand-back`. It runs each repository's dev profile checks (typecheck, lint, tests), pushes the branch,
+  and Yoda opens the merge requests and submits the task for review as from you. Failing checks need your
+  confirmation and show on the task. A repository in the plan with nothing to change needs
+  `--no-change <folder>="<reason>"`. `yoda-runner release` gives the task back without a result.
+- **The token.** The code becomes a token for this one task, kept only on your machine (`~/.config/yoda`, mode
+  0600). It ends when you hand back or release, after 8 idle hours or 7 days, or when the task moves to someone else;
+  the card's **ยกเลิกสิทธิ์** (*Revoke*) ends it at once.
+
 ### The AI coordinator: watching phases (1.57)
 
 The **AI coordinator** (ผู้ประสานงาน AI) keeps an eye on an item's phases the way a lead engineer would, so nobody has

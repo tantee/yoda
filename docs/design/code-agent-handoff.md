@@ -1,9 +1,9 @@
 # Hand a task to a developer's own code agent (proposal)
 
-Status: **D1-D12 approved as recommended. The owner then widened the scope: any task can be done outside Yoda (§14,
-new decisions D13-D19, waiting for answers).** The code handoff (phase 1, with Orca at CLI level from phase 3) is being
-built on the general model of §14. Main was at 1.81.1 when this was written. PRs #163 (1.82.0, runner approvals and the git broker), #164 (1.83.0, the central agent baseline) and
-#166 (1.84.0, language settings) were still in review; this design builds on all three as they stand in those PRs.
+Status: **D1-D19 approved as recommended. The manual code handoff (phase 1, with Orca at CLI level) ships in 1.85.0
+(PR #167); the non-code parts of §14 (the brief, pasted results) come next.** Main was at 1.81.1 when this was
+written; PRs #163 (1.82.0, runner approvals and the git broker), #164 (1.83.0, the central agent baseline) and #166
+(1.84.0, language settings) were still in review. See §15 for where 1.85.0 differs from the text below.
 
 Owner's request: *"a complicated task may need a powerful AI agent or bot to do. Make a feature so that development I
 do by hand (or automatically if possible) runs in a code agent like Orca, so our team can complete the task more
@@ -721,3 +721,28 @@ result*).
    - **วางผลงาน** with the check;
    - the mark on every task page.
 3. **MCP `submit_handoff` for any task**, so an agent with a token can hand back a form task too.
+
+## 15. As built in 1.85.0
+
+Where the first build differs from the design above, and why:
+
+- **The CLI is `yoda-runner`, not a new `@yoda/cli` package.** `yoda-runner take | sync | status | hand-back |
+  release | mcp-header` ship in the runner package a developer may already have, with no runner config or token
+  involved. Read `yoda take` and `yoda hand-back` above as `yoda-runner take` and `yoda-runner hand-back`. There is no
+  `yoda login`: every take starts from a one-time code. A separate `yoda` binary can wrap these later.
+- **No `agent_runs` row for a handoff.** A handoff shows through its own record (`task_handoffs`), the task page card
+  and the `handoff.*` events. Making `agent_runs.runner_id` optional touched too much of the runner code that #163
+  and #164 also change. The session digest is still kept in `work_sessions` (`handoff:<id>`, no runner), so the next
+  round (a runner's or a person's) continues from it.
+- **Fixed limits, no settings page yet.** The code lives 15 minutes; the token 8 hours idle and 7 days at most
+  (§8.3's per-project settings and the admin list wait for a later phase).
+- **Files written:** `AGENTS.md`, `CLAUDE.md` (`@AGENTS.md`), `.yoda/CONTEXT.md`, `ROUNDS.md`, `REPOS.md`,
+  `EXPECTED.md`, `HANDBACK.md` and `.yoda/handoff.json` (no token), plus `.mcp.json` whose `headersHelper` runs
+  `yoda-runner mcp-header <id>`, so the token stays in `~/.config/yoda/handoffs/<id>.json` (0600). They are excluded
+  from each worktree through `.git/info/exclude`.
+- **Checks run on the host, not in `yoda-check`.** `hand-back` runs the dev profile's typecheck, lint and
+  testChanged (or test) in the worktree and sends the last 60 lines of each, marked `sandboxed: false`.
+- **Language:** until the language settings (#166) merge, the files are written for a Thai team with the agent
+  working in English (`DEFAULT_OUTSIDE_LANGUAGE`).
+- **Not yet:** the `yoda://` link handler, automatic mode (agent hosts), and the non-code brief and pasted results
+  (§14.3-§14.5).
