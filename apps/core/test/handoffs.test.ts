@@ -401,6 +401,27 @@ describe('security review (1.85.0)', () => {
     expect(limits.allFailuresAlert.take('all').ok).toBe(true)
   })
 
+  it('G1: a check the stored dev profile leaves out is named in the bundle and on the task', async () => {
+    const db = await testDb()
+    await db.update(projectRepos).set({ devProfile: { test: 'pnpm test', lint: 'eslint\t .' } }).where(eq(projectRepos.id, repoId))
+    const { hc } = await started()
+    const b = await handoffBundle(deps, hc)
+    expect(b.repos[0]).toMatchObject({ devProfile: { test: 'pnpm test' }, devProfileLeftOut: ['lint'] })
+    expect(JSON.stringify(b.files)).toContain("lint was skipped: the stored command needs a fix on the project's dev profile page")
+    fake.pushBranch(GL_PROJECT, branch)
+    fake.branchShas.set(branch, SHA)
+    fake.stubs.push({ method: 'GET', path: /\/api\/v4\/projects\/42\/repository\/branches\//, status: 200, body: { name: branch, commit: { id: SHA } } })
+    await handBack(deps, hc, {
+      repos: [{ repoId, branch, headSha: SHA }],
+      summary: 'Fixed the parser.',
+      checks: [{ repoId, name: 'test', command: 'pnpm test', exitCode: 0, output: 'ok', sandboxed: false }],
+      confirmFailing: false,
+    })
+    // The task's text, or the item's progress entry when the merge request accepted the task first.
+    const entries = await db.select({ body: knowledgeEntries.body }).from(knowledgeEntries).where(eq(knowledgeEntries.workItemId, itemId))
+    expect(JSON.stringify([await taskRow(), entries])).toContain("lint was skipped (lab/report): the stored command needs a fix on the project's dev profile page")
+  })
+
   it('L1, L4, L7: checks read as reported by the machine, an unverified head is said, and the first prompt is constant', async () => {
     const text = handBackText(
       { repos: [{ repoId, branch, headSha: SHA }], summary: 'Fixed the parser.', checks: [{ repoId, name: 'test', command: 'pnpm test', exitCode: 0, output: '', sandboxed: false }], confirmFailing: true },

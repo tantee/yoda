@@ -192,6 +192,12 @@ export type HandoffRepo = {
   role: string | null
   scopeReason: string | null
   devProfile: Record<string, unknown> | null
+  /**
+   * Dev profile commands left out of `devProfile` because the stored value needs a fix (security re-reviews F1, G1):
+   * named at hand-back and on the task, so a shorter list of checks is never read as a passing one. Absent from an
+   * older core.
+   */
+  devProfileLeftOut?: string[]
   /** The worktree's folder in the work folder (the path's last part, made unique). */
   folder: string
 }
@@ -294,3 +300,8 @@ export const HANDOFF_KNOWLEDGE_MAX = 10
 /** At most this many progress notes and questions to the team per handoff (security review L5). */
 export const HANDOFF_PROGRESS_MAX = 50
 export const HANDOFF_QUESTIONS_MAX = 10
+
+/** How a left-out dev profile command is said at hand-back and on the task (security re-review 4, G1). */
+export function skippedCheckLine(command: string, path?: string): string {
+  return `${command} was skipped${path ? ` (${path})` : ''}: the stored command needs a fix on the project's dev profile page`
+}

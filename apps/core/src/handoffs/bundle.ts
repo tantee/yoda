@@ -1,4 +1,4 @@
-import { renderDigest, runnableDevProfile, type ExpectedResult, type HandoffBundle, type HandoffFile, type HandoffRepo } from '@yoda/shared'
+import { renderDigest, runnableDevProfile, skippedCheckLine, type ExpectedResult, type HandoffBundle, type HandoffFile, type HandoffRepo } from '@yoda/shared'
 import { and, eq } from 'drizzle-orm'
 import { AiRefused } from '../ai/gateway.js'
 import { invalidState, notFound } from '../auth/plugin.js'
@@ -7,7 +7,7 @@ import { aiTitle, sensitiveDefectIds } from '../defects/ai-view.js'
 import { workItemShortId } from '../gitlab/webhook.js'
 import { buildContextPack, PACK_MAX_CHARS, renderContextPack, type RunCode } from '../knowledge/context-pack.js'
 import { runCode } from '../runners/work.js'
-import { coreUrlOf, type HandoffCtx, type HandoffDeps } from './service.js'
+import { coreUrlOf, leftOutChecks, type HandoffCtx, type HandoffDeps } from './service.js'
 
 /** The agent's first message: the same for every task, so nothing a requester wrote reaches a command line. */
 export const HANDOFF_PROMPT = 'Read AGENTS.md, then the files in .yoda/. Then plan the work with me before you change code.'
@@ -67,6 +67,7 @@ function reposText(code: RunCode, repos: HandoffRepo[], folders: Map<string, str
       lines.push('- Dev profile (run these before handing back):')
       for (const [k, v] of cmds) lines.push(`  - ${k}: \`${v as string}\``)
     }
+    for (const command of r.devProfileLeftOut ?? []) lines.push(`- ${skippedCheckLine(command)}`)
     lines.push('')
   }
   if (code.upstream?.length) {
@@ -142,6 +143,8 @@ export async function handoffBundle(deps: HandoffDeps, hc: HandoffCtx): Promise<
   const title = aiTitle(item, sensitiveIds, 'en')
   const digest = !sensitive && ws?.digest ? renderDigest(ws.digest) : ''
   const anyPlanned = code.repos.some((r) => r.scope === 'change')
+  // The pack's profiles are already the runnable part (F1); what was left out is read from the stored profiles (G1).
+  const leftOut = await leftOutChecks(db, code.repos.map((r) => r.repoId))
   const listed: Omit<HandoffRepo, 'folder'>[] = code.repos
     .filter((r) => r.scope !== 'no_change')
     .map((r) => ({
@@ -156,6 +159,7 @@ export async function handoffBundle(deps: HandoffDeps, hc: HandoffCtx): Promise<
       scopeReason: r.scopeReason ?? null,
       // F1: commands the 1.85.0 rule refuses are left out (the project's dev profile page asks for a fix).
       devProfile: runnableDevProfile(r.devProfile) as Record<string, unknown> | null,
+      devProfileLeftOut: leftOut.get(r.repoId) ?? [],
     }))
   const taken = new Set<string>()
   const repos: HandoffRepo[] = listed.map((r) => ({ ...r, folder: repoFolder(r.path, taken) }))

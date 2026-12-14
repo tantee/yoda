@@ -4,7 +4,7 @@ import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, wr
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, normalize, relative, resolve, sep } from 'node:path'
 import { createInterface } from 'node:readline/promises'
-import type { HandBackCheck, HandBackInput, HandBackRepo, HandBackResult, HandoffBundle, HandoffRedeemed } from '@yoda/shared'
+import { skippedCheckLine, type HandBackCheck, type HandBackInput, type HandBackRepo, type HandBackResult, type HandoffBundle, type HandoffRedeemed } from '@yoda/shared'
 import { RUNNER_VERSION, RUNNER_VERSION_HEADER } from '../version.js'
 
 /**
@@ -81,7 +81,7 @@ type HandoffState = {
   folder: string
   branch: string
   agent: Agent
-  repos: { repoId: string; path: string; folder: string; planned: boolean; base: string | null; devProfile: Record<string, unknown> | null }[]
+  repos: { repoId: string; path: string; folder: string; planned: boolean; base: string | null; devProfile: Record<string, unknown> | null; devProfileLeftOut?: string[] }[]
   takenAt: string
 }
 
@@ -382,7 +382,7 @@ async function take(io: HandoffIo, args: string[], flags: Flags): Promise<number
       mkdirSync(dirname(exclude), { recursive: true })
       writeFileSync(exclude, now + excludeLine())
     }
-    repos.push({ repoId: r.repoId, path: r.path, folder: r.folder, planned: r.planned, base: r.baseBranch ?? r.defaultBranch, devProfile: r.devProfile })
+    repos.push({ repoId: r.repoId, path: r.path, folder: r.folder, planned: r.planned, base: r.baseBranch ?? r.defaultBranch, devProfile: r.devProfile, devProfileLeftOut: r.devProfileLeftOut ?? [] })
   }
   writePrivate(reposPath(io), `${JSON.stringify(known, null, 2)}\n`)
 
@@ -570,6 +570,8 @@ async function handBack(io: HandoffIo, flags: Flags): Promise<number> {
   if (!changed.length && !repos.length) throw new CliError('Nothing to hand back: no repository has commits.')
 
   let checks: HandBackCheck[] = []
+  // G1: a check the stored dev profile left out is said, here and on the task, never silently missing.
+  for (const r of changed) for (const command of r.devProfileLeftOut ?? []) io.stdout(`⚠ ${skippedCheckLine(command, r.path)}\n`)
   if (!flags['skip-checks']) {
     if (!(await approveChecks(io, changed))) {
       io.stderr('Not handed back: the checks were not approved. Run them yourself and hand back with --skip-checks, or ask the PM about the dev profile.\n')

@@ -377,6 +377,15 @@ describe('security review (1.85.0): what the CLI trusts', () => {
     expect(visibleCommand('npm run lint')).toBe('npm run lint')
   })
 
+  it('G1: a check the stored dev profile left out is named at hand-back, not silently missing', async () => {
+    const { folder, wt, core } = await takeIt({ devProfile: { typecheck: 'true' }, repo: { devProfileLeftOut: ['lint', 'test'] } })
+    commit(wt)
+    summarise(folder)
+    expect(await runHandoffCommand(['hand-back'], io(core.fetch, wt))).toBe(0)
+    expect(out).toContain("lint was skipped (his/ward): the stored command needs a fix on the project's dev profile page")
+    expect(out).toContain('test was skipped (his/ward)')
+  })
+
   it('L2: a handoff id is never a path, and a marker inside a repository is not the work folder', async () => {
     const { wt, core } = await takeIt()
     expect(await runHandoffCommand(['status', '--handoff', '../../etc/x'], io(core.fetch, wt))).toBe(1)

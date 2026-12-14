@@ -1,4 +1,5 @@
 import {
+  devProfileNeedsFix,
   expectedResultFor,
   HANDOFF_ABSOLUTE_DAYS,
   HANDOFF_CODE_MINUTES,
@@ -6,6 +7,7 @@ import {
   HANDOFF_TOKEN_RE,
   inferTaskView,
   redactLog,
+  skippedCheckLine,
   type AgentKind,
   type ExpectedResult,
   type HandBackInput,
@@ -23,7 +25,7 @@ import {
 import { and, desc, eq, inArray, sql } from 'drizzle-orm'
 import { forbidden, HttpError, invalidState, notFound, notMember } from '../auth/plugin.js'
 import type { Db, Tx } from '../db/client.js'
-import { agentRuns, mergeRequests, people, projects, tasks, taskHandoffs, workItems, workSessions } from '../db/schema.js'
+import { agentRuns, mergeRequests, people, projectRepos, projects, tasks, taskHandoffs, workItems, workSessions } from '../db/schema.js'
 import { sensitiveDefectIds } from '../defects/ai-view.js'
 import { createEntry } from '../knowledge/service.js'
 import { notify } from '../notifications/service.js'
@@ -504,12 +506,24 @@ export async function releaseHandoff(deps: HandoffDeps, hc: HandoffCtx): Promise
 
 const cut = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}…` : s)
 
-export function handBackText(input: HandBackInput, agentKind: string | null, mrs: string, unverified: string[]): string {
+/**
+ * Dev profile commands left out per repository because the stored value needs a fix (security re-review 4, G1): named
+ * in the bundle and on the task, so a shorter list of checks is never read as a passing one.
+ */
+export async function leftOutChecks(db: Db | Tx, repoIds: string[]): Promise<Map<string, string[]>> {
+  if (!repoIds.length) return new Map()
+  const rows = await db.select({ id: projectRepos.id, devProfile: projectRepos.devProfile }).from(projectRepos).where(inArray(projectRepos.id, repoIds))
+  return new Map(rows.map((r) => [r.id, devProfileNeedsFix(r.devProfile).map((f) => f.command)]))
+}
+
+export function handBackText(input: HandBackInput, agentKind: string | null, mrs: string, unverified: string[], skipped: { path: string; command: string }[] = []): string {
   const lines = [input.summary.trim(), '']
-  if (input.checks.length) {
+  if (input.checks.length || skipped.length) {
     // What the developer's machine says it ran (security review L1): Yoda ran none of it.
     lines.push('## Checks (รายงานจากเครื่องของผู้พัฒนา / reported by the developer\'s machine, not run by Yoda)', '')
     for (const c of input.checks) lines.push(`- ${c.exitCode === 0 ? 'reported pass' : 'reported FAIL'} ${c.name}: \`${cut(c.command, 200)}\` (exit ${c.exitCode ?? '?'}${c.sandboxed ? ', sandbox' : ', host'})`)
+    if (!input.checks.length) lines.push('- none ran')
+    for (const s of skipped) lines.push(`- ⚠ ${skippedCheckLine(s.command, s.path)}`)
     if (input.confirmFailing) lines.push('', '_ผู้พัฒนายืนยันส่งคืนทั้งที่การตรวจไม่ผ่าน / handed back with failing checks, confirmed_')
     lines.push('')
   }
@@ -584,7 +598,10 @@ export async function handBack(deps: HandoffDeps, hc: HandoffCtx, input: HandBac
     const item = await lockItem(ctx.tx, task.workItemId)
     const [locked] = await ctx.tx.select().from(taskHandoffs).where(eq(taskHandoffs.id, h.id)).for('update')
     if (locked?.state !== 'open') throw invalidState('not_live')
-    const text = handBackText(input, h.agentKind, await mrListText(ctx.tx, item.id), unverified)
+    // G1: the checks a stored dev profile left out, for every repository handed back with commits.
+    const leftOut = await leftOutChecks(ctx.tx, plan.targets.map((t) => t.repoId))
+    const skipped = plan.targets.flatMap((t) => (leftOut.get(t.repoId) ?? []).map((command) => ({ path: t.target.repo.pathWithNamespace, command })))
+    const text = handBackText(input, h.agentKind, await mrListText(ctx.tx, item.id), unverified, skipped)
     let outcome: HandBackResult['outcome'] = 'submitted'
     if (ACTIVE.has(task.state) && task.assigneeId === me.id && !task.supersededAt) {
       try {
