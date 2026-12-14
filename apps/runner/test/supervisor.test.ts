@@ -1335,6 +1335,21 @@ describe('1.83.1: live T-HIS round: reads with globs, and the agent polling its 
     expect(bg(LIVE_WAIT, { runId: undefined }).verdict).not.toBe('allow')
   })
 
+  it('round 10: grep -r with --include=*.java on a sibling checkout, and a glob into it, run without a person', () => {
+    const sibling = join(tmp.dir, 'tnh-his-his-service')
+    const cashier = join(sibling, 'src/main/java/org/softstone/service/accounting/cashier')
+    mkdirSync(cashier, { recursive: true })
+    writeFileSync(join(cashier, 'CashierPeriodService.java'), 'class C {}\n')
+    const LIVE = 'grep -rn "amountDiscount\\|discount" ../tnh-his-his-service/src/main/java --include=*.java -il | grep -i "cashier\\|period\\|payment" ; grep -n "amountDiscount\\|Discount" ../tnh-his-his-service/src/main/java/*/*/*/*/cashier/*.java 2>/dev/null | head'
+    const s = { roots: [wt, sibling] }
+    expect(judge(LIVE, s)).toMatchObject({ verdict: 'allow' })
+    expect(expandGlob('../tnh-his-his-service/src/main/java/*/*/*/*/cashier/*.java', wt, [wt, sibling])).toEqual(['../tnh-his-his-service/src/main/java/org/softstone/service/accounting/cashier/CashierPeriodService.java'])
+    // A filename pattern an option takes is data, not a path to read.
+    for (const cmd of ['grep -rn x . --include=*.java --exclude=*.min.js --exclude-dir=node_modules', 'find src -name "*.java"', 'find . -iname *.JAVA -path "*/test/*"']) expect(judge(cmd, s).verdict, cmd).toBe('allow')
+    // Not a read root: as before.
+    expect(judge(LIVE).verdict).not.toBe('allow')
+  })
+
   it('tests and pgrep stay read-only and inside the roots', () => {
     for (const cmd of ['[ -s /etc/passwd ]', '[[ -f ~/.ssh/id_rsa ]]', 'test -e /etc/hosts', `[ ${output} -nt /etc/passwd ]`]) expect(judge(cmd).verdict, cmd).not.toBe('allow')
     expect(judge('[ -s .env ]').verdict).toBe('escalate')

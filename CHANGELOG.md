@@ -15,7 +15,10 @@ Upgrade runners (core and the portal are unchanged apart from the version).
   pattern names them; the word as written when nothing matches), and judges each match as a path. It expands only when
   the folder before the glob is inside the run's read roots (the worktree, sibling checkouts, package caches), so
   `cat /etc/*` or `ls ~/.ssh/*` still go to a person, unlisted. Links out of the worktree and credential files among
-  the matches are judged as before, and a glob in a redirection, or next to a value nobody knows, is not read.
+  the matches are judged as before, and a glob in a redirection, or next to a value nobody knows, is not read. A
+  filename pattern an option takes (`--include=*.java`, `--exclude-dir=…`, `find -name "*.java"`) is data, and a glob
+  into a sibling checkout (`../tnh-his-his-service/src/main/java/*/*/*/*/cashier/*.java`) expands like one in the
+  worktree.
 - **The agent polling its own background task.** `until [ -s /private/tmp/claude-501/…/<runId>/tasks/<id>.output ] ||
   ! pgrep -f "dependency:go-offline" >/dev/null; do sleep 10; done; tail -20 <same file>` asked a person: `[ -s` was
   read as a glob. `[ … ]`, `[[ … ]]` and `test` are now the shell's tests (a file a test looks at must be inside the
