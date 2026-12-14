@@ -66,7 +66,8 @@ export type ExecutorInput = {
     gitBroker?: { socket: string; branch: string; defaultBranch: string }
     /**
      * 1.82.0: run in Claude Code auto mode, with the supervisor's gate (`hook`, AUTO_GATE_HOOK_SOURCE) as the
-     * PreToolUse hook: Yoda's rules first, the classifier only for what Yoda's AI would otherwise decide.
+     * PreToolUse hook on every tool: Yoda's rules first, every escalation to the supervisor; the classifier only
+     * for Yoda's own tools and Claude Code's bookkeeping.
      */
     autoMode?: { hook: string }
   }

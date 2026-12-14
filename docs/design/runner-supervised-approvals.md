@@ -466,7 +466,19 @@ pushing. Everything else is the runner's policy or Yoda's AI:
     on that, so it never fails on the agent's rebase and never overwrites someone else's push.
   - Pull: the broker fetches, then the guard merges (`--no-edit`) or rebases `origin/<branch>` with git's hardened
     settings (no hooks, fsmonitor, editor or credential helper, pinned GIT_DIR). This runs only when HEAD is the
-    task branch, and not with links out of the worktree.
+    task branch, and not with links out of the worktree. After its fetch the broker reads the links in what
+    `origin/<task>` and `origin/<default>` would bring in (`incomingLinksOut`, HEAD...origin, both sides: a rebase
+    replays HEAD's own commits). The guard stops a pull whose branch holds a link out of the run's folders, or when
+    the broker did not say (security re-review of PR #163, A3).
+  - **Links that history brings in (re-review A3).** `merge`, `rebase`, `cherry-pick`, `revert`,
+    `reset --keep/--merge/--hard`, `checkout` and `switch` of a commit go to supervision when that commit's tree, the
+    commits HEAD..rev (HEAD...rev for a rebase) or both sides of the commit itself hold a link whose target is
+    outside the run's folders. A history that cannot be read in time counts as one. After the first git command
+    the supervisor scans the worktree for links again before each call, as it does after the sandbox: a call a
+    person approved (or a pull) may have brought one in.
+  - **A forced push keeps a person's commits (re-review A5).** A `--force-with-lease` that is not a fast-forward is
+    refused when the commits it would drop (`<new>..<remote>`) include one whose committer is not the runner's
+    identity (`git var GIT_COMMITTER_IDENT`). The agent rebases onto them instead.
   - Claude Code's `Bash(git push:*)` denial gives way when the broker is on (`codeDenials(…, { push: true })`). The
     supervisor's `judgeBrokered` mirrors the guard's shapes.
   - Each push calls core's `record_agent_push`, which writes `code.agent_pushed` on the timeline. An imported branch
@@ -482,15 +494,26 @@ pushing. Everything else is the runner's policy or Yoda's AI:
       local file in an empty folder, and never called the prompt tool.
 
     So the classifier cannot be a guard, and Yoda's rules must come before it.
-  - **The gate** (`AUTO_GATE_HOOK_SOURCE`, matcher Bash and the file tools) asks the supervisor (`gate`):
+  - **The gate** (`AUTO_GATE_HOOK_SOURCE`, matcher `*`: every tool) asks the supervisor (`gate`):
     - the policy's allow stands, with the sandbox's or the token saver's rewrite as `updatedInput`;
     - its refusal stands;
-    - an escalation goes to the supervisor (`ask`: core, then a person) when it has one of core's hard risks
-      (`hardRisk`, now in `@yoda/shared`), names a place outside the run's folders, or the worktree has links out;
-    - only the rest (what Yoda's AI would decide) gets no decision, so auto mode decides it. Each such call is
-      tallied as `auto`.
+    - **every escalation goes to the supervisor** (`ask`: Yoda's AI for a low risk, then a person), as in a run
+      without auto mode. This covers a command the policy cannot read, a place outside the run's folders, links
+      out, the network and an unknown program;
+    - Yoda's own tools (`mcp__yoda__*`: Claude Code's allow and deny rules decide them) and Claude Code's bookkeeping
+      tools (`GATE_NO_OPINION`: TodoWrite, Task, BashOutput, …) get no decision. Only these are left to the
+      classifier, tallied as `auto`;
+    - another MCP server's tool goes to the supervisor (`ask`). Any other tool (`WebFetch`, `WebSearch`, one a later
+      Claude Code adds) is refused, as the prompt tool did before 1.82.
 
-    A gate that cannot reach the runner answers `ask`.
+    A gate that cannot reach the runner answers `ask`. Claude Code's `WebFetch` and `WebSearch` are also on every code
+    run's `--disallowedTools` (`CODE_WEB_DENIALS`). The web goes through core's lookup tools (D6: lookups without the
+    project's data), when a task allows them.
+  - **Why escalations never go to the classifier (security re-review of PR #163, A1 and A2).** The first version left
+    an escalation without a hard risk to auto mode, so `hardRisk`, a deny list, was the only barrier. A program or a
+    form missing from its lists was then decided by a classifier known to allow `curl | bash` and pushes to `main`.
+    The matcher also missed `WebFetch`, which reached a local listener with nobody asked. Yoda's AI fails closed and
+    has a strict brief. So auto mode now adds speed only where Yoda's rules already have no opinion.
   - **Fallback:** the session's init event says which mode it ran in. When it is not `auto` (the model, the plan,
     an admin's `disableAutoMode`), or the CLI lacks it, the run goes on in its configured mode. The gate's escalations
     then reach the prompt tool as before. `report_tool_decisions` carries `autoMode: { active, why? }`, and the

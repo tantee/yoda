@@ -174,6 +174,13 @@ export const letsGitThrough = (rule: string): boolean => {
   return !first || name === 'git' || WRAPPERS.has(name) || /[=\\'"*?[\]{}$`]/.test(first)
 }
 /** The allow rules of a supervised code run: none that lets a git command round the supervisor. */
+/**
+ * Security re-review of PR #163, A1: a code run's agent never uses Claude Code's own web tools, whatever the runner's
+ * lists say: the web goes through core's lookup tools (`mcp__yoda__web_*`, D6: lookups without the project's data,
+ * filtered and logged), when the task allows the web.
+ */
+export const CODE_WEB_DENIALS = ['WebFetch', 'WebSearch']
+
 export const supervisedAllow = (allowed: readonly string[]): string[] => allowed.filter((r) => !letsGitThrough(r))
 
 /**
@@ -211,7 +218,7 @@ export function claudeExecutor(
         ? agentTools(cfg, input.agent.exec, input.agent.web, input.agent.knowledge, input.agent.files, input.agent.toolRules, input.agent.write ?? null, input.agent.infraChange ?? false, input.agent.mockup ?? false)
         : input.code
           ? // A code run (1.70.0, security review M1): its git commands, never on .git itself or outside the worktree.
-            { allowed: ((all) => (input.code!.supervisor ? supervisedAllow(all) : all))([...new Set([...cfg.allowedTools, ...input.code.allow])]), disallowed: [...codeDenials(cfg.disallowedTools, { push: !!input.code.gitBroker }), ...agentGitDenials('.'), ...CODE_GIT_DENIALS, ...(saver ? CLAUDE_CONFIG_DENIALS : [])], mode: cfg.permissionMode }
+            { allowed: ((all) => (input.code!.supervisor ? supervisedAllow(all) : all))([...new Set([...cfg.allowedTools, ...input.code.allow])]), disallowed: [...codeDenials(cfg.disallowedTools, { push: !!input.code.gitBroker }), ...agentGitDenials('.'), ...CODE_GIT_DENIALS, ...CODE_WEB_DENIALS, ...(saver ? CLAUDE_CONFIG_DENIALS : [])], mode: cfg.permissionMode }
           : { allowed: cfg.allowedTools, disallowed: cfg.disallowedTools, mode: cfg.permissionMode }
       // A folder added read-only (an upstream checkout, a step's in/) is read-only for Claude too, not by the prompt
       // alone (security review L4): file edits there are denied (an absolute path rule starts with //).

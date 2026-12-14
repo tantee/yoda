@@ -307,7 +307,8 @@ export const RunnerConfig = z.object({
   /**
    * 1.82.0: run code tasks' agents in Claude Code auto mode where the CLI and the model support it and the project
    * allows it (`runnerAutoMode`, on by default). Yoda's rules still come first (a PreToolUse gate: the runner's
-   * policy, hard risks to the supervisor and a person); auto mode decides only what Yoda's AI would otherwise decide.
+   * policy on every tool, every escalation to Yoda's AI and a person); auto mode decides only Yoda's own tools and
+   * Claude Code's bookkeeping.
    * `"auto"` (default): when supported; `"off"`: never.
    */
   autoMode: z.enum(['auto', 'off']).default('auto'),

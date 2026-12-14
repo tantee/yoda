@@ -23,7 +23,7 @@ import { ensureImage } from './sandbox-image.js'
 import { childEnv } from './executors/types.js'
 import { issueRefOf, leftoverCommitMessage, type LeftoverChange } from './commit-message.js'
 import { checksSummary, planChecks, retryPrompt, runChecks, type Check, type ChecksPlan } from './verify.js'
-import { SUPERVISOR_SERVER, agentTempDirs, packageCaches, startSupervisor, type Escalate, type Supervisor } from './supervisor.js'
+import { SUPERVISOR_SERVER, agentTempDirs, incomingLinksOut, packageCaches, startSupervisor, type Escalate, type Supervisor } from './supervisor.js'
 import { readSavings, saverForRun, tokenSaverFor, type TokenSaver } from './token-saver.js'
 import { APPROVAL_POLL_MS, approvalBinding, denialMessage, describeDecision } from './approvals.js'
 import type { McpServerEntry } from './config.js'
@@ -1103,6 +1103,9 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
           log(`run ${runId}: the agent's git and reads go through ${saver.name} ${saver.version} (${saver.path})`)
         }
         const agentHome = process.env.HOME || homedir()
+        // 1.82.0: and Claude Code's folder of the run's background tasks (read only: the agent polls its build's output).
+        // 1.82.0: and the package caches a build reads (read only), with ~ and $HOME read as the agent's home.
+        const roots = [dir, ...extraDirs.map((d) => d.path), ...agentTempDirs(dir), ...packageCaches(agentHome)]
         // 1.82.0: the agent fetches, pulls and pushes its own task branch, through the runner (its credentials).
         if (repo.defaultBranch && pack.code.branch !== repo.defaultBranch) {
           const ws = workspace
@@ -1115,6 +1118,8 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
             lock: (fn) => withRepoLock(lockKey, fn),
             ...(isImported ? { beforePush: () => core.checkPush({ runId, repoId: repo.repoId, branch }).then(() => undefined) } : {}),
             pushed: (p) => core.recordAgentPush({ runId, repoId: repo.repoId, branch, ...p }).then(() => undefined),
+            // (A pull may rebase: HEAD's own commits are replayed too.)
+            incomingLinks: (rev) => incomingLinksOut(dir, roots, [rev], { both: true }).links,
             log: (line) => log(`run ${runId}: ${line}`),
           })
         }
@@ -1127,9 +1132,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
         supervisor = await startSupervisor(
           {
             worktree: dir,
-            // 1.82.0: and Claude Code's folder of the run's background tasks (read only: the agent polls its build's output).
-            // 1.82.0: and the package caches a build reads (read only), with ~ and $HOME read as the agent's home.
-            roots: [dir, ...extraDirs.map((d) => d.path), ...agentTempDirs(dir), ...packageCaches(agentHome)],
+            roots,
             home: agentHome,
             writable: [dir, ...extraDirs.filter((d) => d.writable).map((d) => d.path)],
             bashDenials: codeBashDenials(cfg.disallowedTools, { push: !!gitBroker }),

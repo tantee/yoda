@@ -843,6 +843,15 @@ export async function agentPush(
     if ((expect || null) !== before) throw new AgentPushRefused(`the remote's ${branch} is at ${before?.slice(0, 12) ?? 'nothing'}, not ${expect ? expect.slice(0, 12) : 'nothing'} (stale info): git fetch, then look at what is there`)
     lease = before ?? ''
     forced = before !== null && !(await isAncestor(ws, before, sha))
+    // Security re-review of PR #163, A5: a forced update drops only the runner's (and its agents') own commits. One a
+    // person pushed to the branch stays: the agent rebases onto it instead.
+    if (forced && before) {
+      const me = (/<([^>]*)>/.exec(await git(ws.clone, ['var', 'GIT_COMMITTER_IDENT']).catch(() => ''))?.[1] ?? '').trim().toLowerCase()
+      const dropped = (await git(ws.clone, ['log', '--format=%ce', `${sha}..${before}`]).catch(() => null))?.split('\n').map((l) => l.trim().toLowerCase()).filter(Boolean)
+      if (!dropped) throw new AgentPushRefused(`the commits the push would drop from ${branch} could not be read: git pull --rebase origin ${branch}, then push`)
+      const others = [...new Set(dropped.filter((e) => !me || e !== me))]
+      if (others.length) throw new AgentPushRefused(`the push would drop ${dropped.length === 1 ? 'a commit' : 'commits'} on ${branch} by ${others.slice(0, 3).join(', ')}: a person's commits stay. Rebase onto them (git pull --rebase origin ${branch}), then push`)
+    }
   } else {
     if (before !== null && !(await isAncestor(ws, before, sha))) throw new AgentPushRefused(`the remote's ${branch} (${before.slice(0, 12)}) is not in your history: git pull (or rebase), or push with --force-with-lease`)
     lease = before ?? ''

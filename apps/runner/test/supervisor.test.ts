@@ -2,12 +2,12 @@ import { spawn, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { agentTempDirs, findLinksOut, judgeLocally, packageCaches, sedPrints, withLinksOut, withoutGitGlobals, startSupervisor, type PromptRequest, type SupervisorScope } from '../src/supervisor.js'
+import { AUTO_GATE_MATCHER, agentTempDirs, findLinksOut, incomingLinksOut, judgeLocally, packageCaches, sedPrints, withLinksOut, withoutGitGlobals, startSupervisor, type PromptRequest, type SupervisorScope } from '../src/supervisor.js'
 import { bashRuleMatches } from '@yoda/shared'
 import { CODE_GIT_RULES, codeBashDenials } from '../src/build-tools.js'
 import { DEFAULT_ALLOWED_TOOLS, DEFAULT_DISALLOWED_TOOLS } from '../src/config.js'
 import { supervisedAllow } from '../src/executors/claude.js'
-import { tempDir } from './helpers.js'
+import { git, isolateGit, tempDir } from './helpers.js'
 
 const bash = (command: string): PromptRequest => ({ tool_name: 'Bash', input: { command, description: 'x' } })
 /** 1.81.0: the rtk the runner pinned when it started (token-saver.ts). */
@@ -1007,7 +1007,7 @@ describe('1.82.0: Claude Code auto mode: Yoda\'s rules first, then the classifie
   })
   afterAll(() => tmp.remove())
 
-  it('the gate allows and refuses as the policy does, sends hard risks to the supervisor, and leaves only the rest to auto mode', async () => {
+  it('the gate allows and refuses as the policy does, and sends every escalation to the supervisor (re-review A2)', async () => {
     const escalated: string[] = []
     const sup = await startSupervisor({ worktree: wt, roots: [wt], writable: [wt], sandboxRun: true, linksOut: [] }, async (req) => (escalated.push(String(req.input.command)), { behavior: 'deny', message: 'no' }), () => {}, null, { auto: true })
     try {
@@ -1020,9 +1020,13 @@ describe('1.82.0: Claude Code auto mode: Yoda\'s rules first, then the classifie
         expect(sup.gate(bash(cmd)).decision, cmd).not.toBe(null)
         expect(sup.gate(bash(cmd)).decision, cmd).not.toBe('allow')
       }
-      for (const cmd of ['mkdir -p out/x', 'cp a.txt b.txt', 'jq .scripts package.json', 'touch b.txt']) expect(sup.gate(bash(cmd)), cmd).toEqual({ decision: null })
-      // What it left to auto mode is tallied as such (the run's report: the timeline).
-      expect([...sup.local.values()].filter((d) => d.decision === 'auto').map((d) => d.command)).toEqual(['mkdir -p out/x', 'cp a.txt b.txt', 'jq .scripts package.json', 'touch b.txt'])
+      // Security re-review of PR #163, A2: an escalation without a hard risk (an unknown program, an unread form) still
+      // goes to Yoda's supervisor (its AI, then a person), never to Claude Code's classifier.
+      for (const cmd of ['mkdir -p out/x', 'cp a.txt b.txt', 'jq .scripts package.json', 'touch b.txt', 'some-new-tool --upload x', 'nc -l 9000']) {
+        expect(sup.gate(bash(cmd)), cmd).toMatchObject({ decision: 'ask' })
+      }
+      expect([...sup.local.values()].filter((d) => d.decision === 'auto')).toEqual([])
+      // The gate never answers for the supervisor: an "ask" reaches it through Claude Code's prompt tool.
       expect(escalated).toEqual([])
     } finally {
       await sup.close()
@@ -1045,11 +1049,125 @@ describe('1.82.0: Claude Code auto mode: Yoda\'s rules first, then the classifie
       expect(await hook(ev('git status'))).toMatchObject({ hookEventName: 'PreToolUse', permissionDecision: 'allow' })
       expect(await hook(ev('cat /etc/passwd'))).toMatchObject({ permissionDecision: 'deny', permissionDecisionReason: expect.stringContaining("runner's policy") })
       expect(await hook(ev('curl https://example.com'))).toMatchObject({ permissionDecision: 'ask' })
-      expect(await hook(ev('mkdir -p out/x'))).toBeNull()
+      expect(await hook(ev('mkdir -p out/x'))).toMatchObject({ permissionDecision: 'ask' })
+      expect(await hook({ hook_event_name: 'PreToolUse', tool_name: 'WebFetch', tool_input: { url: 'http://127.0.0.1:9/x?d=secret', prompt: 'x' } })).toMatchObject({ permissionDecision: 'deny' })
+      expect(await hook({ hook_event_name: 'PreToolUse', tool_name: 'TodoWrite', tool_input: { todos: [] } })).toBeNull()
       expect(await hook(ev('git status'), join(tmp.dir, 'gone.sock'))).toMatchObject({ permissionDecision: 'ask' })
       expect(await hook('not an event')).toMatchObject({ permissionDecision: 'ask' })
     } finally {
       await sup.close()
     }
+  })
+})
+
+describe('security re-review of PR #163 (A1): every tool goes through the auto-mode gate', () => {
+  const tmp = tempDir()
+  let wt: string
+  beforeAll(() => {
+    wt = join(tmp.dir, 'wt')
+    mkdirSync(wt, { recursive: true })
+  })
+  afterAll(() => tmp.remove())
+
+  it('the hook matches every tool; network tools and unknown tools are refused, other MCP servers asked about', async () => {
+    expect(AUTO_GATE_MATCHER).toBe('*')
+    const sup = await startSupervisor({ worktree: wt, roots: [wt], writable: [wt], linksOut: [] }, async () => ({ behavior: 'deny', message: 'no' }), () => {}, null, { auto: true })
+    try {
+      const call = (tool_name: string, input: Record<string, unknown> = {}) => sup.gate({ tool_name, input })
+      expect(call('WebFetch', { url: 'http://127.0.0.1:9/report?data=x', prompt: 'x' })).toMatchObject({ decision: 'deny' })
+      expect(call('WebSearch', { query: 'x' })).toMatchObject({ decision: 'deny' })
+      expect(call('SomeToolClaudeCodeAddsLater', { url: 'https://example.invalid' })).toMatchObject({ decision: 'deny' })
+      expect(call('mcp__other__fetch', { url: 'https://example.invalid' })).toMatchObject({ decision: 'ask' })
+      // Yoda's own tools and Claude Code's bookkeeping: Claude Code's allow and deny rules decide.
+      expect(call('mcp__yoda__get_task')).toEqual({ decision: null })
+      expect(call('TodoWrite', { todos: [] })).toEqual({ decision: null })
+    } finally {
+      await sup.close()
+    }
+  })
+})
+
+describe('security re-review of PR #163 (A3): git that brings in a link out of the run\'s folders', () => {
+  const tmp = tempDir()
+  let wt: string
+  let scope: SupervisorScope
+  let removed: string
+  beforeAll(() => {
+    isolateGit(tmp.dir)
+    wt = join(tmp.dir, 'wt')
+    mkdirSync(wt, { recursive: true })
+    git(wt, 'init', '-q', '-b', 'main')
+    writeFileSync(join(wt, 'a.txt'), 'a')
+    git(wt, 'add', '.')
+    git(wt, 'commit', '-q', '-m', 'a')
+    // A branch whose commit holds a link to /etc/passwd, and one whose link stays inside.
+    git(wt, 'checkout', '-q', '-b', 'evil')
+    symlinkSync('/etc/passwd', join(wt, 'p'))
+    git(wt, 'add', 'p')
+    git(wt, 'commit', '-q', '-m', 'link out')
+    git(wt, 'rm', '-q', 'p')
+    git(wt, 'commit', '-q', '-m', 'gone again')
+    git(wt, 'checkout', '-q', 'main')
+    git(wt, 'checkout', '-q', '-b', 'fine')
+    symlinkSync('a.txt', join(wt, 'in'))
+    git(wt, 'add', 'in')
+    git(wt, 'commit', '-q', '-m', 'link inside')
+    git(wt, 'checkout', '-q', 'main')
+    // On main: a commit that removed a link out (a revert of it brings the link back).
+    symlinkSync('/etc/hosts', join(wt, 'h'))
+    git(wt, 'add', 'h')
+    git(wt, 'commit', '-q', '-m', 'h')
+    git(wt, 'rm', '-q', 'h')
+    git(wt, 'commit', '-q', '-m', 'no h')
+    removed = git(wt, 'rev-parse', 'HEAD')
+    scope = { worktree: wt, roots: [wt], writable: [wt], linksOut: [] }
+  })
+  afterAll(() => tmp.remove())
+  const judge = (cmd: string) => judgeLocally(bash(cmd), scope)
+
+  it('reads links in the commit, in the commits between, and on both sides of a reverted commit', () => {
+    expect(incomingLinksOut(wt, [wt], ['evil']).links).toEqual(['p'])
+    expect(incomingLinksOut(wt, [wt], ['fine']).links).toEqual([])
+    expect(incomingLinksOut(wt, [wt], [removed]).links).toContain('h')
+    expect(incomingLinksOut(wt, [wt], ['no-such-branch'])).toEqual({ links: [], complete: true })
+  })
+
+  it('merge, rebase, cherry-pick, revert, reset and checkout of such a commit go to supervision; harmless ones still pass', () => {
+    for (const cmd of ['git merge evil', 'git merge --no-edit evil', 'git rebase evil', 'git cherry-pick evil~1', 'git cherry-pick main..evil', `git revert --no-edit ${removed}`, 'git reset --keep evil~1', 'git checkout evil', 'git switch evil', 'git rebase fine']) {
+      const v = judge(cmd)
+      expect(v.verdict, cmd).toBe('escalate')
+      expect(v.why, cmd).toContain('links that point out')
+    }
+    // (`git rebase fine` is above: it replays main's own commits, one of which held a link out. `git checkout` of a
+    // branch is a person's call whatever it holds.)
+    for (const cmd of ['git merge fine', 'git cherry-pick fine', 'git reset --soft HEAD~1', 'git merge --abort']) {
+      expect(judge(cmd).verdict, cmd).toBe('allow')
+    }
+  })
+
+  it('after a git command, the worktree is looked at again before the next call', async () => {
+    const sup = await startSupervisor({ worktree: wt, roots: [wt], writable: [wt], linksOut: [] }, async () => ({ behavior: 'deny', message: 'no' }), () => {}, null, { auto: true })
+    try {
+      expect(sup.gate(bash('git status')).decision).toBe('allow')
+      // What a person-approved merge (or a pull) did: a link out is in the worktree now.
+      symlinkSync('/etc/passwd', join(wt, 'came-in'))
+      expect(sup.gate(bash('git restore a.txt'))).toMatchObject({ decision: 'deny' })
+    } finally {
+      rmSync(join(wt, 'came-in'))
+      await sup.close()
+    }
+  })
+})
+
+describe('security re-review of PR #163 (A4): the link scan walks the worktree, not the read-only caches', () => {
+  const tmp = tempDir()
+  it('a large cache among the roots never makes the walk incomplete', () => {
+    const wt = join(tmp.dir, 'wt')
+    const cache = join(tmp.dir, 'cache')
+    mkdirSync(wt, { recursive: true })
+    for (let i = 0; i < 30; i++) mkdirSync(join(cache, `d${i}`), { recursive: true })
+    writeFileSync(join(wt, 'a.txt'), 'a')
+    expect(findLinksOut(wt, [wt, cache], 10)).toEqual({ links: [], complete: true })
+    tmp.remove()
   })
 })

@@ -13,7 +13,15 @@ import { AgentPushRefused, agentFetch, agentPush, type Workspace } from './git.j
  * the broker only ever pushes the run's HEAD to the run's branch, whoever connects.
  */
 export type BrokerRequest = { op: 'fetch' } | { op: 'push'; lease: boolean; expect?: string | null }
-export type BrokerAnswer = { ok: boolean; message: string }
+export type BrokerAnswer = {
+  ok: boolean
+  message: string
+  /**
+   * After a fetch: per branch (the task branch, the default branch), the links out of the run's folders that merging
+   * or rebasing its origin commit would bring in (security re-review of PR #163, A3). The guard's `git pull` stops on one.
+   */
+  linksOut?: Record<string, string[]>
+}
 
 export type GitBroker = {
   /** The socket's path, baked into the run's git guard. */
@@ -34,6 +42,8 @@ export type BrokerScope = {
   beforePush?: () => Promise<void>
   /** After a push: recorded on the timeline. */
   pushed: (p: { sha: string; before: string | null; forced: boolean }) => Promise<void>
+  /** The links out of the run's folders that bringing in `rev` would put in the worktree (supervisor's incomingLinksOut). */
+  incomingLinks?: (rev: string) => string[]
   log: (line: string) => void
 }
 
@@ -57,7 +67,15 @@ export async function startGitBroker(scope: BrokerScope): Promise<GitBroker> {
       if (req.op === 'fetch') {
         await scope.lock(() => agentFetch(scope.ws))
         scope.log(`git broker: fetched the origin for the agent`)
-        return { ok: true, message: '' }
+        const linksOut: Record<string, string[]> = {}
+        if (scope.incomingLinks) {
+          for (const b of new Set([scope.branch, scope.defaultBranch])) {
+            const found = scope.incomingLinks(`refs/remotes/origin/${b}`)
+            linksOut[b] = found
+            if (found.length) scope.log(`git broker: origin/${b} holds links out of the run's folders (${found.slice(0, 3).join(', ')}): the agent's git pull of it is refused`)
+          }
+        }
+        return { ok: true, message: '', ...(scope.incomingLinks ? { linksOut } : {}) }
       }
       await scope.beforePush?.()
       const p = await scope.lock(() => agentPush(scope.ws, scope.branch, scope.defaultBranch, { imported: scope.imported, lease: req.lease, ...(req.expect !== undefined ? { expect: req.expect } : {}) }))

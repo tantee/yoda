@@ -425,9 +425,10 @@ added to its `code.tool_decisions` timeline entry. Design: part F of
 **Claude Code auto mode (1.82).** `"autoMode": "auto"` (the default) runs a supervised code run's agent with
 `--permission-mode auto` when the runner's `claude` lists it, the agent uses the runner's own settings
 (`agentSettings: "isolated"`) and the project allows it (**auto mode ของ Claude Code** on the project's settings, on by
-default). Yoda's rules come first: a `PreToolUse` gate hook asks the supervisor, which allows or refuses as its policy
-does and sends hard risks to the supervisor and a person. Only the rest, what Yoda's AI would otherwise decide, is left
-to Claude Code's classifier. When the CLI, the model, the plan or an admin's `disableAutoMode` keeps auto mode off,
+default). Yoda's rules come first: a `PreToolUse` gate hook on every tool asks the supervisor. The supervisor allows or
+refuses as its policy does, and sends every escalation to Yoda's AI and then a person, as without auto mode. Only Yoda's
+own tools and Claude Code's bookkeeping tools are left to Claude Code's classifier. `WebFetch` and `WebSearch` are denied
+in every code run. When the CLI, the model, the plan or an admin's `disableAutoMode` keeps auto mode off,
 the run goes on as before, and the timeline says so. `"off"` never uses it. Design: part H of
 [runner supervised approvals](design/runner-supervised-approvals.md).
 

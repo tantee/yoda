@@ -5,8 +5,8 @@ import { isTokenSaverName, type PinnedTokenSaver } from './token-savers.js'
 /**
  * Hard risks: what Yoda's AI never decides, a person does (network, secrets, publishing, containers, root, the machine,
  * code from the worktree run on this machine, anything the reader cannot follow). Core's `requestToolApproval` uses it
- * (1.80.0); since 1.82.0 the runner's auto-mode gate too: a call with a hard risk is never left to Claude Code's auto
- * mode classifier, it goes to the supervisor and a person.
+ * (1.80.0). Shared since 1.82.0 (the runner's auto-mode gate first used it; it now sends every escalation to the
+ * supervisor).
  */
 const NETWORK = new Set(['curl', 'wget', 'ssh', 'scp', 'sftp', 'rsync', 'nc', 'ncat', 'netcat', 'telnet', 'ftp', 'socat', 'http', 'httpie', 'ping', 'dig', 'nslookup', 'host'])
 const MACHINE = new Set(['sudo', 'su', 'doas', 'launchctl', 'systemctl', 'service', 'shutdown', 'reboot', 'kill', 'killall', 'pkill', 'crontab', 'osascript', 'open', 'defaults', 'security', 'chown', 'mount', 'umount', 'diskutil'])

@@ -1,5 +1,5 @@
-import { spawn } from 'node:child_process'
-import { writeFileSync } from 'node:fs'
+import { execFileSync, spawn } from 'node:child_process'
+import { symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { RunnerConfig } from '../src/config.js'
@@ -7,6 +7,7 @@ import type { RunCode } from '../src/core.js'
 import { startGitBroker, type GitBroker } from '../src/git-broker.js'
 import { installGitGuard } from '../src/git-guard.js'
 import { prepareWorkspace, pushBranch, type Workspace } from '../src/git.js'
+import { incomingLinksOut } from '../src/supervisor.js'
 import { git, isolateGit, makeOrigin, tempDir, TOKEN } from './helpers.js'
 
 const BRANCH = 'yoda/abcd1234-x'
@@ -44,14 +45,16 @@ const commit = async (name: string) => {
   expect((await agent('add', name)).status).toBe(0)
   expect((await agent('commit', '-q', '-m', `add ${name}`)).status).toBe(0)
 }
-/** Someone else pushes to a branch of the origin. */
-const elsewhere = (b: string, name: string) => {
+/** Someone else pushes to a branch of the origin (as `email`: a person; a link to `link` instead of a file). */
+const elsewhere = (b: string, name: string, opts: { email?: string; link?: string } = {}) => {
   const other = join(tmp.dir, `other-${name}`)
   git(tmp.dir, 'clone', '-q', origin, other)
   if (b !== 'main') git(other, 'checkout', '-q', b)
-  writeFileSync(join(other, name), `${name}\n`)
+  if (opts.link) symlinkSync(opts.link, join(other, name))
+  else writeFileSync(join(other, name), `${name}\n`)
   git(other, 'add', name)
-  git(other, 'commit', '-q', '-m', `add ${name}`)
+  const who = opts.email ? { GIT_AUTHOR_EMAIL: opts.email, GIT_COMMITTER_EMAIL: opts.email, GIT_AUTHOR_NAME: 'A Person', GIT_COMMITTER_NAME: 'A Person' } : {}
+  execFileSync('git', ['commit', '-q', '-m', `add ${name}`], { cwd: other, env: { ...process.env, ...who }, stdio: 'ignore' })
   git(other, 'push', '-q', 'origin', b)
 }
 
@@ -60,7 +63,7 @@ beforeAll(async () => {
   ;({ origin, clone } = makeOrigin(tmp.dir))
   const cfg = RunnerConfig.parse({ coreUrl: 'http://core.invalid', token: TOKEN, workRoot: join(tmp.dir, 'work'), repos: { 'group/demo': { clonePath: clone } } })
   ws = await prepareWorkspace(cfg, repo, BRANCH, { runId: '00000000-0000-4000-8000-000000000001' })
-  broker = await startGitBroker({ ws, branch: BRANCH, defaultBranch: 'main', lock: (fn) => fn(), pushed: async (p) => void pushed.push(p), log: () => {} })
+  broker = await startGitBroker({ ws, branch: BRANCH, defaultBranch: 'main', lock: (fn) => fn(), pushed: async (p) => void pushed.push(p), incomingLinks: (rev) => incomingLinksOut(ws.dir, [ws.dir], [rev], { both: true }).links, log: () => {} })
   guard = await installGitGuard(process.env, [ws.dir], { repo: ws.dir, broker: { socket: broker.socket, branch: BRANCH, defaultBranch: 'main' } })
 })
 afterAll(async () => {
@@ -173,5 +176,37 @@ describe('1.82.0: the agent fetches, pulls and pushes its own task branch throug
     expect((await agent('commit', '-q', '--amend', '-m', 'last')).status).toBe(0)
     await pushBranch(ws, BRANCH, 'main', { expect: ws.fetchedHead ?? null })
     expect(remote(BRANCH)).toBe(head())
+  })
+
+  it("security re-review of PR #163, A5: a forced push never drops a person's commits on the task branch", async () => {
+    expect((await agent('fetch')).status).toBe(0)
+    elsewhere(BRANCH, 'person.txt', { email: 'person@example.org' })
+    const theirs = remote(BRANCH)
+    await commit('mine.txt')
+    expect((await agent('fetch')).status).toBe(0)
+    const forced = await agent('push', '--force-with-lease')
+    expect(forced.status).toBe(1)
+    expect(forced.out).toContain('person@example.org')
+    expect(forced.out).toContain("a person's commits stay")
+    expect(remote(BRANCH)).toBe(theirs)
+    // Rebased onto the person's commit, the push is a fast-forward.
+    expect((await agent('pull', '--rebase', 'origin', BRANCH)).status).toBe(0)
+    expect((await agent('push')).status).toBe(0)
+    expect(git(ws.dir, 'log', '--format=%ce', '-3')).toContain('person@example.org')
+  })
+
+  it('security re-review of PR #163, A3: a pull that would bring in a link out of the run\'s folders stops before the merge', async () => {
+    elsewhere('main', 'passwd-link', { link: '/etc/passwd' })
+    const before = head()
+    const pulled = await agent('pull', '--no-rebase', 'origin', 'main')
+    expect(pulled.status).toBe(1)
+    expect(pulled.out).toContain('links that point out')
+    expect(head()).toBe(before)
+    expect(git(ws.dir, 'ls-files')).not.toContain('passwd-link')
+    const fetched = await broker.handle({ op: 'fetch' })
+    expect(fetched.linksOut?.main).toEqual(['passwd-link'])
+    expect(fetched.linksOut?.[BRANCH]).toEqual([])
+    // A link that stays inside the worktree is not one.
+    expect(incomingLinksOut(ws.dir, [ws.dir], ['refs/remotes/origin/' + BRANCH]).links).toEqual([])
   })
 })

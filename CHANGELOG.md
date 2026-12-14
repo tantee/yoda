@@ -55,10 +55,18 @@ its expired requests. Design: [runner supervised approvals](docs/design/runner-s
   - **Claude Code auto mode.** Runner config `autoMode` (`"auto"`, the default, or `"off"`) and the project setting
     **auto mode ของ Claude Code** (`runnerAutoMode`, on by default; migration `0097_project_runner_auto_mode`). A
     supervised code run uses `--permission-mode auto` when the runner's `claude` supports it. Yoda's rules come
-    first: a `PreToolUse` gate allows or refuses as the runner's policy does, and a hard risk goes to the
-    supervisor and a person. Only what Yoda's AI would otherwise decide is left to Claude Code. The timeline entry
-    of the run's decisions says how many calls auto mode decided, or why it was not used (the CLI, the model or an
-    admin's setting), and then Yoda's AI and people decide as before.
+    first: a `PreToolUse` gate on every tool allows or refuses as the runner's policy does, and every call it would
+    escalate goes to Yoda's supervisor (its AI for a low risk, then a person), never to Claude Code's classifier.
+    The classifier decides only what the gate has no opinion on: Yoda's own tools and Claude Code's bookkeeping
+    (todo lists, subagents). Claude Code's `WebFetch` and `WebSearch` are denied in every code run, and another MCP
+    server's tool goes to the supervisor. The timeline entry of the run's decisions says how many calls auto mode
+    decided, or why it was not used (the CLI, the model or an admin's setting).
+  - **Git that brings in a link out of the run's folders goes to a person.** Before a merge, rebase, cherry-pick,
+    revert, `reset --keep/--merge/--hard`, checkout or switch, the runner reads the links in the commits it brings
+    in. A `git pull` whose origin commit holds such a link stops before the merge. After the first git command, the
+    worktree is scanned for links again before each call.
+  - **A forced push keeps a person's commits.** `--force-with-lease` on the task branch is refused when it would
+    drop a commit whose committer is not the runner's identity: the agent rebases onto it instead.
   - **`$?`, `$#`, `$$`** (and `$!`, `$0`–`$9`, `$@`, `$*` as unknown values) are read, not refused. A redirect may
     write to and read from the run's own evidence or output folder (`> ../evidence/typecheck-output.txt`), links
     followed.

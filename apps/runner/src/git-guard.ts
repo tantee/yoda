@@ -294,6 +294,10 @@ if (BROKER && PIN && (cmd === 'fetch' || cmd === 'pull' || cmd === 'push')) {
     if (head() !== 'refs/heads/' + TASK) fail('HEAD is not on ' + TASK)
     const a = await ask({ op: 'fetch' })
     if (!a.ok) fail(a.message)
+    // Security re-review of PR #163, A3: the runner looked at what the pull would bring in.
+    const out = a.linksOut && Array.isArray(a.linksOut[b]) ? a.linksOut[b] : null
+    if (!out) fail('the runner did not say what origin/' + b + ' would bring in')
+    if (out.length) fail('origin/' + b + ' holds links that point out of the run\'s folders (' + out.slice(0, 3).join(', ') + '): a person decides that merge')
     const ref = 'refs/remotes/origin/' + b
     if (spawnSync(REAL, [...HARDEN, 'rev-parse', '--verify', '--quiet', ref], { env }).status !== 0) fail('the origin has no branch ' + b + ' (name one: git pull origin ' + DEF + ')')
     const r = spawnSync(REAL, [...HARDEN, ...(rebase ? ['rebase', ref] : ['merge', '--no-edit', ...(ff ? [ff] : []), ref])], { stdio: 'inherit', env })

@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process'
 import { lstatSync, readdirSync, readFileSync, readlinkSync, type Dirent } from 'node:fs'
 import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { createServer, type Server, type Socket } from 'node:net'
@@ -8,7 +9,6 @@ import {
   controlsShell,
   DYN_QUOTED,
   DYN_UNQUOTED,
-  hardRisk,
   isDynamic,
   isTokenSaverName,
   normalizedCommand,
@@ -160,6 +160,78 @@ export function findLinksOut(worktree: string, roots: string[], maxEntries = 200
   }
   return { links: out, complete: !stack.length && seen <= maxEntries }
 }
+
+/** git for the supervisor's own reads of the worktree's history: no hooks, fsmonitor, pager, textconv or system config. */
+const READ_GIT = ['core.hooksPath=/dev/null', 'core.fsmonitor=false', 'core.pager=cat', 'safe.bareRepository=explicit', 'core.attributesFile=/dev/null'].flatMap((kv) => ['-c', kv])
+const readGit = (worktree: string, args: string[]): string | null => {
+  const env: NodeJS.ProcessEnv = {}
+  for (const [k, v] of Object.entries(process.env)) if (!k.startsWith('GIT_')) env[k] = v
+  const r = spawnSync('git', [...READ_GIT, ...args], { cwd: worktree, env: { ...env, GIT_CONFIG_NOSYSTEM: '1', GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' }, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, timeout: 15_000 })
+  return r.status === 0 && typeof r.stdout === 'string' ? r.stdout : null
+}
+
+/**
+ * Security re-review of PR #163, A3: the links out of the run's folders that a git command bringing in `revs` could
+ * put in the worktree (merge, rebase, cherry-pick, revert, reset, checkout, pull). It reads every link (mode 120000)
+ * in each commit's tree, in the commits HEAD..rev brings (with `both`, HEAD...rev: a rebase replays HEAD's own commits
+ * too), and on both sides of the commit itself (a revert brings back what it removed). `complete: false`: the history could not
+ * be read in time, and the caller acts as if a link out were there.
+ */
+export function incomingLinksOut(worktree: string, roots: string[], revs: string[], opts: { both?: boolean } = {}): { links: string[]; complete: boolean } {
+  const rootsC = [...new Set(roots.map((r) => canon(r)))]
+  const blobs = new Map<string, string>()
+  const take = (mode: string, sha: string, path: string) => {
+    if (mode === '120000' && /^[0-9a-f]{40,64}$/.test(sha) && !/^0+$/.test(sha)) blobs.set(`${sha}\0${path}`, path)
+  }
+  const raw = (out: string) => {
+    const parts = out.split('\0')
+    for (let i = 0; i < parts.length; i++) {
+      const m = /^:(\d{6}) (\d{6}) ([0-9a-f]+) ([0-9a-f]+) [A-Z]\d*$/.exec(parts[i]!.trim())
+      if (!m) continue
+      const path = parts[++i] ?? ''
+      take(m[1]!, m[3]!, path)
+      take(m[2]!, m[4]!, path)
+    }
+  }
+  for (const rev of revs) {
+    const sha = readGit(worktree, ['rev-parse', '--verify', '--quiet', '--end-of-options', `${rev}^{commit}`])?.trim()
+    if (!sha) continue
+    const tree = readGit(worktree, ['ls-tree', '-r', '-z', '--full-tree', sha])
+    const range = readGit(worktree, ['log', '-z', '--raw', '--no-abbrev', '--no-renames', '--format=', '-m', `HEAD${opts.both ? '...' : '..'}${sha}`])
+    const own = readGit(worktree, ['show', '-z', '--raw', '--no-abbrev', '--no-renames', '--format=', '-m', sha])
+    if (tree === null || range === null || own === null) return { links: [`(the history of ${rev} could not be read)`], complete: false }
+    for (const e of tree.split('\0')) {
+      const m = /^(\d{6}) blob ([0-9a-f]+)\t(.*)$/s.exec(e)
+      if (m) take(m[1]!, m[2]!, m[3]!)
+    }
+    raw(range)
+    raw(own)
+  }
+  const out = new Set<string>()
+  for (const [key, path] of blobs) {
+    if (out.size >= 50) break
+    const target = readGit(worktree, ['cat-file', 'blob', key.slice(0, key.indexOf('\0'))])
+    if (target === null) return { links: [...out, `(the link ${path} could not be read)`], complete: false }
+    const at = target.startsWith('/') ? target : join(worktree, path, '..', target)
+    if (!inside(canon(at), rootsC)) out.add(path)
+  }
+  return { links: [...out], complete: true }
+}
+
+/** The commits a git command that moves the tree names: its words that are not options or paths (`a..b` in parts). */
+const gitRevWords = (sub: string, rest: string[]): string[] => {
+  const words: string[] = []
+  for (const a of rest) {
+    if (a === '--') break
+    if (a.startsWith('-')) continue
+    words.push(...a.split(/\.\.\.?/).filter(Boolean))
+  }
+  // `git rebase` and `git merge` with no commit named take the branch's upstream.
+  if (!words.length && (sub === 'rebase' || sub === 'merge')) words.push('@{upstream}')
+  return words
+}
+/** The git commands that bring a commit's files into the worktree (A3). */
+const GIT_BRINGS_TREE = new Set(['merge', 'rebase', 'cherry-pick', 'revert', 'reset', 'checkout', 'switch'])
 
 type Verdict = { verdict: 'allow' | 'deny' | 'escalate' | 'sandbox'; why: string }
 const allowed = (why: string): Verdict => ({ verdict: 'allow', why })
@@ -1086,6 +1158,14 @@ function judgeGit(args: string[], worktree: string, roots: string[], linksOut = 
   // and with such links already in the worktree, nothing that moves or restores files runs without one.
   if (sub === 'restore' && rest.some((a) => /^(-s|--source(=|$)|-[A-Za-z]*s)/.test(a))) return asked('git restore --source can bring back a link that points out of the worktree')
   if (linksOut && ['mv', 'restore', 'checkout', 'switch', 'reset', 'stash', 'apply', 'am', 'cherry-pick', 'revert', 'merge', 'rebase', 'pull'].includes(sub)) return refused(`git ${sub} is not for the agent in this worktree: it holds links that point out of it, which a moved or restored file could become`)
+  // Security re-review of PR #163, A3: a commit brought in (merge, rebase, cherry-pick, revert, reset, checkout) can
+  // hold a link out of the run's folders, which a read checked while the path was a plain file would then follow.
+  // (`git reset` without --keep, --merge or --hard leaves the worktree as it is.)
+  if (GIT_BRINGS_TREE.has(sub) && (sub !== 'reset' || rest.some((a) => ['--keep', '--merge', '--hard'].includes(a)))) {
+    const revs = gitRevWords(sub, rest)
+    const inc = revs.length ? incomingLinksOut(worktree, roots, revs, { both: sub === 'rebase' }) : null
+    if (inc?.links.length) return asked(`git ${sub} would bring in links that point out of the run's folders (${inc.links.slice(0, 3).join(', ')})`)
+  }
   // 1.82.0: the agent edits its own branch's history (amend, rebase, reset, cherry-pick, revert): it is pushed only to
   // that branch, with a lease. An interactive rebase or one that runs commands (-i, -x/--exec) is not among them.
   if (sub === 'branch') {
@@ -1257,8 +1337,8 @@ process.stdin.on('end', () => {
  * permission check and its auto-mode classifier (checked with Claude Code 2.1.337: a hook's "ask" goes to the
  * permission prompt tool, the supervisor; with no decision, the classifier decides and allowed even `git push --force`
  * and `curl | bash` in a test). So Yoda's rules come first, here: the runner's policy allows (with its rewrite) or
- * refuses, a call with a hard risk goes to the supervisor ("ask": core, a person), and only the rest is left to auto
- * mode. No answer from the runner: "ask".
+ * refuses, every escalation goes to the supervisor ("ask": core's AI, a person), and only Yoda's own tools and Claude
+ * Code's bookkeeping are left to auto mode (`gate` in startSupervisor). No answer from the runner: "ask".
  */
 export const AUTO_GATE_HOOK_SOURCE = String.raw`
 import { createConnection } from 'node:net'
@@ -1294,8 +1374,17 @@ process.stdin.on('end', () => {
 })
 `
 
-/** The tools the auto-mode gate sees: the shell and the file tools (the runner's policy judges both). */
-export const AUTO_GATE_MATCHER = 'Bash|Read|Write|Edit|MultiEdit|NotebookEdit|Glob|Grep|LS'
+/**
+ * The tools the auto-mode gate sees: every one (security re-review of PR #163, A1: WebFetch outside the matcher was
+ * left to the classifier, which let it reach the network).
+ */
+export const AUTO_GATE_MATCHER = '*'
+
+/**
+ * Claude Code's own bookkeeping tools, which touch neither the shell, the files nor the network: the gate leaves them
+ * to Claude Code. (A subagent's own calls go through the gate again.)
+ */
+export const GATE_NO_OPINION = new Set(['TodoWrite', 'Task', 'Agent', 'BashOutput', 'KillBash', 'KillShell', 'TaskOutput', 'ExitPlanMode', 'ToolSearch'])
 
 /** What the auto-mode gate answers the hook: a decision, or null (Claude Code's auto mode decides). */
 export type GateAnswer = { decision: 'allow' | 'deny' | 'ask' | null; reason?: string; updatedInput?: Record<string, unknown> }
@@ -1371,21 +1460,32 @@ export async function startSupervisor(
   // Security review of PR #163, M2: a command in the sandbox (`yoda-check …`) can make links out of the worktree (the
   // worktree is mounted there): from the first one on, the worktree is looked at again before each call.
   let sandboxUsed = false
-  const relook = () => {
-    if (!sandboxUsed) return
+  // Security re-review of PR #163, A3: and from the first git command on (a merge, rebase, pull or checkout can bring a
+  // link in), the same.
+  let gitUsed = false
+  const relook = (req: PromptRequest) => {
+    const was = sandboxUsed || gitUsed
+    if (req.tool_name === 'Bash' && typeof req.input.command === 'string' && /(^|[^A-Za-z0-9_.-])git([^A-Za-z0-9_.-]|$)/.test(req.input.command)) gitUsed = true
+    if (!was) return
     const before = scope.linksOut?.length ?? 0
     scope = withLinksOut({ ...scope, linksOut: undefined })
     if (scope.linksOut!.length && !before) log(`supervisor: the worktree now has, or may have, links out of the run's folders (${scope.linksOut!.slice(0, 5).join(', ')}): moving or restoring files with git is refused`)
   }
   /**
-   * 1.82.0: auto mode's gate (AUTO_GATE_HOOK_SOURCE). Yoda's rules first: the policy's allow (with the sandbox's or the
-   * token saver's rewrite) and refusal stand; what it would escalate goes to the supervisor ("ask") when it has a hard
-   * risk (core's `hardRisk`: network, secrets, pushing, installs, the worktree's code on this machine, …), names a place
-   * outside the run's folders, or the worktree has links out. Only the rest, what Yoda's AI would decide, is left to
-   * Claude Code's auto mode (tallied as `auto`).
+   * 1.82.0: auto mode's gate (AUTO_GATE_HOOK_SOURCE), on every tool (security re-review of PR #163, A1 and A2). Yoda's
+   * rules first: the policy's allow (with the sandbox's or the token saver's rewrite) and refusal stand, and everything
+   * it would escalate goes to the supervisor ("ask": Yoda's AI for a low risk, then a person), as without auto mode.
+   * Claude Code's classifier decides only what the gate has no opinion on: Yoda's own tools (Claude Code's allow and
+   * deny rules decide them) and Claude Code's bookkeeping tools (GATE_NO_OPINION). Another MCP server's tool goes to
+   * the supervisor; any other tool (WebFetch, WebSearch, one a later Claude Code adds) is refused.
    */
   const gate = (req: PromptRequest): GateAnswer => {
-    relook()
+    if (req.tool_name.startsWith('mcp__yoda__') || GATE_NO_OPINION.has(req.tool_name)) {
+      tally(req.tool_name, req.tool_name, 'auto', 'not a shell, file or network tool: Claude Code decides')
+      return { decision: null }
+    }
+    if (req.tool_name.startsWith('mcp__')) return { decision: 'ask', reason: `The runner supervises it (${req.tool_name} is not one of Yoda's tools).` }
+    relook(req)
     const v = judgeLocally(req, scope)
     if (v.verdict === 'allow') {
       tally(req.tool_name, v.normalized, 'allow', v.why)
@@ -1405,16 +1505,10 @@ export async function startSupervisor(
       log(`supervisor: refused ${req.tool_name} ${redactCommand(v.normalized).slice(0, 160)}: ${v.why}`)
       return { decision: 'deny', reason: `Refused by the runner's policy: ${v.why}.` }
     }
-    const command = typeof req.input.command === 'string' ? req.input.command : ''
-    const hard =
-      req.tool_name !== 'Bash' ? `${req.tool_name} outside the runner's policy` : (hardRisk('Bash', command, scope.tokenSavers ?? [], !!scope.linksOut?.length) ?? (v.outside?.length ? 'outside the run\'s folders' : scope.linksOut?.length ? 'links out of the worktree' : null))
-    if (hard) return { decision: 'ask', reason: `The runner supervises it (${hard}).` }
-    tally(req.tool_name, v.normalized, 'auto', v.why)
-    log(`supervisor: left ${redactCommand(v.normalized).slice(0, 160)} to Claude Code's auto mode (${v.why})`)
-    return { decision: null }
+    return { decision: 'ask', reason: `The runner supervises it (${v.why}).` }
   }
   const answer = async (req: PromptRequest): Promise<PromptAnswer> => {
-    relook()
+    relook(req)
     const v = judgeLocally(req, scope)
     if (v.verdict === 'allow') {
       tally(req.tool_name, v.normalized, 'allow', v.why)

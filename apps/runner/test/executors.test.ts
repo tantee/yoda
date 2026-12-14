@@ -366,7 +366,7 @@ printf '%s\\n' '${JSON.stringify(claudeResult)}'`,
     expect(readFileSync(join(out, 'claude-rtk'), 'utf8').trim()).toBe(join(bin, 'rtk'))
   })
 
-  it('1.82.0: auto mode: --permission-mode auto, the supervisor\'s gate as the one hook (shell and file tools), the session\'s mode read back', async () => {
+  it('1.82.0: auto mode: --permission-mode auto, the supervisor\'s gate as the one hook (every tool), the session\'s mode read back', async () => {
     const init = JSON.stringify({ type: 'system', subtype: 'init', permissionMode: 'auto' })
     stub('claude', `printf '%s\\n' "$@" > "$STUB_OUT/claude-args"\nfor a in "$@"; do case "$a" in */settings.json) cat "$a" > "$STUB_OUT/claude-settings";; esac; done\ncat > /dev/null\nprintf '%s\\n' '${init}'\nprintf '%s\\n' '${JSON.stringify(claudeResult)}'`)
     const supervisor = { tool: 'mcp__yoda_supervisor__approve', server: 'yoda_supervisor' }
@@ -375,7 +375,10 @@ printf '%s\\n' '${JSON.stringify(claudeResult)}'`,
     const args = readFileSync(join(out, 'claude-args'), 'utf8').trim().split('\n')
     expect(args[args.indexOf('--permission-mode') + 1]).toBe('auto')
     expect(args).toContain('--permission-prompt-tool')
-    expect(JSON.parse(readFileSync(join(out, 'claude-settings'), 'utf8')).hooks).toEqual({ PreToolUse: [{ matcher: 'Bash|Read|Write|Edit|MultiEdit|NotebookEdit|Glob|Grep|LS', hooks: [{ type: 'command', command: gate, timeout: 10 }] }] })
+    // Security re-review of PR #163, A1: the gate sees every tool, and Claude Code's own web tools are denied outright.
+    expect(JSON.parse(readFileSync(join(out, 'claude-settings'), 'utf8')).hooks).toEqual({ PreToolUse: [{ matcher: '*', hooks: [{ type: 'command', command: gate, timeout: 10 }] }] })
+    const denied = args.slice(args.indexOf('--disallowedTools') + 1, args.indexOf('--permission-mode'))
+    expect(denied).toEqual(expect.arrayContaining(['WebFetch', 'WebSearch']))
     expect(r.permissionMode).toBe('auto')
     // Not without the supervisor (nothing would gate it), nor with the user's own settings (no room for the gate).
     await claudeExecutor(cfg(), { env: env() }).run({ dir: clone, prompt: 'p', mcpConfigPath: '/x', timeoutMs: 10_000, code: { allow: [], autoMode: { hook: gate } } })
