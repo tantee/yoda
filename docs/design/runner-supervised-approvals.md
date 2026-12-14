@@ -429,6 +429,30 @@ pushing. Everything else is the runner's policy or Yoda's AI:
 - **Late approvals** count for `LATE_APPROVAL_HOURS` (24), by the database's clock.
 - **Notices** to the one waiting say who answers.
 
+**Owner requests on PR #163 (live his-ui lines).**
+- **Reads:** `~`/`$HOME` are the agent's home (`SupervisorScope.home`). `packageCaches(home)` joins the roots, read
+  only. `checkPath` refuses a path outside the roots, then sends one that may hold credentials (`secretPath`) to
+  supervision.
+- **Variables before a command:** `riskyEnv` names the ones a person decides (the shell's own, the loader's, `NODE_`,
+  `JAVA_`, `MAVEN_`, `GIT_`, the package managers' config, proxies, tokens, keys, cloud CLIs). Others go with a
+  command the sandbox takes, as words after `yoda-check run` (`NAME='value'`, never globbed); with any other
+  command, supervision.
+- **Repo scripts:** any `npm`/`pnpm`/`yarn`/`bun` script or `exec` that does not install or publish, the project's
+  bins (`vitest`, `tsc`, `eslint`, `nuxi`, `vue-tsc`, …) and the build wrappers run in the sandbox. The sandbox's
+  `run` mounts the read-only extra folders (upstream checkouts) and the package caches that exist.
+- **Host mode keeps a person for repo code.** The owner asked that Yoda's AI or auto mode decide repo scripts in the
+  worktree when there is no sandbox, unless B4 said otherwise. It does: on the host, a script is code the agent
+  wrote, run with the runner's user, its network and its credentials. An AI reading `pnpm run test:unit` cannot see
+  what the script or the test files do. So core's `hardRisk` keeps 'repo code' for a person there. The way to no
+  person is checks in a container (`ChecksPlan` `mode: 'container'`).
+- **Special parameters:** `readScript` reads `$?`, `$#`, `$$` (a number: one word), `$!` and `$0`–`$9` (unknown,
+  split when unquoted), `$@` and `$*` (any number of words). For a plain line, the supervisor masks `$?`, `$#` and
+  `$$` as a marker word (`maskSpecials`), so the line can still go into the sandbox. The marker is written back as
+  `"$?"` and the line read again.
+- **Output folders:** a redirect may write to or read from a file in one of the run's writable folders beside the
+  worktree (the evidence folder, a files task's `out/`), after links are followed. Not the folder itself, not
+  `.git`/`.claude`, not a secret's name. The worktree's own files still go to supervision.
+
 Data: migration `0096_approval_late_answers` (`tool_approvals.late_at`, `used_by_id`, `awaited_at`, `await_why`;
 `tasks.parked_approval_id`).
 

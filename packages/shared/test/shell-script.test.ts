@@ -50,7 +50,7 @@ describe('readScript (1.82.0)', () => {
   it('marks the background, and refuses what it does not read', () => {
     const bg = readScript('sleep 100 &')
     expect(bg.ok && bg.background).toBe(true)
-    for (const line of ['echo `id`', 'echo $((1+2))', 'echo ${a:-x}', '(cd x; ls)', 'cat <<EOF\nx\nEOF', 'cat <(ls)', 'ls *.java', 'f() { ls; }', 'echo $1', 'case x in a) ls;; esac', '[[ -f x ]]', 'cat ~other/x', 'echo a=~/x']) {
+    for (const line of ['echo `id`', 'echo $((1+2))', 'echo ${a:-x}', '(cd x; ls)', 'cat <<EOF\nx\nEOF', 'cat <(ls)', 'ls *.java', 'f() { ls; }', 'echo $-', 'case x in a) ls;; esac', '[[ -f x ]]', 'cat ~other/x', 'echo a=~/x']) {
       expect(readScript(line).ok, line).toBe(false)
     }
   })

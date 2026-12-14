@@ -601,7 +601,8 @@ export function judgeLocally(req: PromptRequest, scope: SupervisorScope): LocalV
   const pinned = scope.tokenSavers ?? []
   const normalized = normalizedCommand(command, pinned)
   if (!command.trim()) return { verdict: 'deny', why: 'an empty command', normalized }
-  const read = readCommand(command)
+  // 1.82.0: `$?`, `$#` and `$$` (numbers) are read as a marker word, put back when the line is written again.
+  const read = readCommand(maskSpecials(command))
   // 1.82.0: a small program (variables, $(…), loops, an if) is read by readScript, and every command in it is judged.
   let segments: ShellSegment[]
   let background: boolean
@@ -638,8 +639,10 @@ export function judgeLocally(req: PromptRequest, scope: SupervisorScope): LocalV
   // person while the hook is on.
   if (pinned.length && segments.some((seg) => [...seg.argv, ...seg.redirects.map((r) => r.target)].some(claudePath))) escalate = "it names Claude Code's own configuration (.claude)"
   const boxed = new Set<number>()
+  // 1.82.0: the run's own output folders (evidence, a files task's out/), beside the worktree: a redirect may write there.
+  const outputs = writable.filter((w) => w !== canon(scope.worktree))
   for (const [n, seg] of segments.entries()) {
-    const v = judgeSegment(seg, scope.worktree, roots, !!scope.linksOut?.length, pinned, !!scope.sandboxRun)
+    const v = judgeSegment(seg, scope.worktree, roots, !!scope.linksOut?.length, pinned, !!scope.sandboxRun, outputs)
     if (v.verdict === 'deny') return { verdict: 'deny', why: v.why, normalized }
     if (v.verdict === 'sandbox') {
       // In a program (a loop, an if, a $(…)) a build is not put into the sandbox: the agent runs it on its own line.
@@ -671,12 +674,89 @@ const shownWord = (w: string) => w.replaceAll(DYN_QUOTED, '$…').replaceAll(DYN
  * wrappers off, written back as read; null unless it reads back as the same commands and operators.
  */
 export function sandboxed(segments: ShellSegment[], operators: string[], which: Set<number>, pinned: readonly PinnedTokenSaver[] = []): string | null {
-  if (operators.length !== segments.length - 1) return null
-  const next = segments.map((seg, n) => (which.has(n) ? { ...seg, argv: ['yoda-check', 'run', ...unwrapCommand(seg.argv, pinned).argv] } : seg))
-  const out = renderCommandLine(next, operators)
-  const again = readCommand(out)
+  const out = sandboxedText(segments, operators, which, pinned)
+  if (out === null) return null
+  // The special parameters' markers are put back (`"$?"`), and the line must read back the same.
+  const line = unmaskSpecials(out)
+  const again = readCommand(maskSpecials(line))
+  const next = segments.map((seg, n) => (which.has(n) ? { ...seg, assigns: [], argv: ['yoda-check', 'run', ...seg.assigns, ...unwrapCommand(seg.argv, pinned).argv] } : seg))
   if (!again.ok || JSON.stringify(again.segments) !== JSON.stringify(next) || JSON.stringify(again.operators) !== JSON.stringify(operators)) return null
+  return line
+}
+
+/**
+ * 1.82.0: `$?`, `$#` and `$$` always expand to a number (never empty, never split, never an option or a path out of
+ * the worktree), so readCommand reads each as a marker word (`0yodaspecialq0`) and the policy judges it as text. The
+ * markers go back when the line is written again (`unmaskSpecials`). In single quotes, or escaped, they stay text. A
+ * line that already has a marker's text is not masked (it is then refused like any other $).
+ */
+const SPECIAL_MARK: Record<string, string> = { '?': 'q', '#': 'n', $: 'p' }
+export function maskSpecials(line: string): string {
+  if (/0yodaspecial/.test(line)) return line
+  let out = ''
+  let dq = false
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i]!
+    if (c === '\\') {
+      out += c + (line[i + 1] ?? '')
+      i++
+    } else if (c === "'" && !dq) {
+      const end = line.indexOf("'", i + 1)
+      if (end < 0) return out + line.slice(i)
+      out += line.slice(i, end + 1)
+      i = end
+    } else if (c === '"') {
+      dq = !dq
+      out += c
+    } else if (c === '$' && line[i + 1] !== undefined && SPECIAL_MARK[line[i + 1]!]) {
+      out += `0yodaspecial${SPECIAL_MARK[line[i + 1]!]}0`
+      i++
+    } else out += c
+  }
   return out
+}
+
+/** The markers written back as the parameters: `"$?"` outside single quotes, `'"$?"'` inside them. */
+export function unmaskSpecials(line: string): string {
+  const back: Record<string, string> = { q: '?', n: '#', p: '$' }
+  let out = ''
+  let sq = false
+  let dq = false
+  for (let i = 0; i < line.length; i++) {
+    const m = /^0yodaspecial([qnp])0/.exec(line.slice(i))
+    if (m) {
+      const p = `$${back[m[1]!]}`
+      out += sq ? `'"${p}"'` : dq ? p : `"${p}"`
+      i += m[0].length - 1
+      continue
+    }
+    const c = line[i]!
+    if (c === '\\' && !sq) {
+      out += c + (line[i + 1] ?? '')
+      i++
+      continue
+    }
+    if (c === "'" && !dq) sq = !sq
+    else if (c === '"' && !sq) dq = !dq
+    out += c
+  }
+  return out
+}
+
+/** A redirect's file in one of the run's output folders (links followed), not git's, Claude Code's or a secret. */
+function outputFile(target: string, worktree: string, outputs: string[]): boolean {
+  if (!outputs.length || isDynamic(target) || target.includes('0yodaspecial')) return false
+  const parts = target.toLowerCase().split('/')
+  if (parts.includes('.git') || parts.includes('.claude')) return false
+  const real = canon(target, worktree)
+  return inside(real, outputs) && !outputs.includes(real) && !secretPath(target) && !secretPath(real)
+}
+
+function sandboxedText(segments: ShellSegment[], operators: string[], which: Set<number>, pinned: readonly PinnedTokenSaver[]): string | null {
+  if (operators.length !== segments.length - 1) return null
+  // (A segment's variables go in as words: yoda-check run sets them for the command in the sandbox.)
+  const next = segments.map((seg, n) => (which.has(n) ? { ...seg, assigns: [], argv: ['yoda-check', 'run', ...seg.assigns, ...unwrapCommand(seg.argv, pinned).argv] } : seg))
+  return renderCommandLine(next, operators)
 }
 
 /**
@@ -703,7 +783,19 @@ export function outsideWords(segments: ShellSegment[], worktree: string, roots: 
   return [...out]
 }
 
-function judgeSegment(seg: ShellSegment, worktree: string, roots: string[], linksOut = false, pinned: readonly PinnedTokenSaver[] = [], sandbox = false): Verdict {
+/**
+ * 1.82.0: a variable set before a command that changes what runs or where it looks (PATH, the loader's, NODE_OPTIONS,
+ * HOME, git's, the package managers' config), the network (proxies) or credentials (tokens, keys, cloud CLIs).
+ */
+export function riskyEnv(name: string): boolean {
+  return (
+    controlsShell(name) ||
+    /^(GIT_|NPM_CONFIG_|YARN_|PNPM_|COREPACK_|BUN_|AWS_|AZURE_|GOOGLE_|GCLOUD_|CLOUDSDK_|CLAUDE|ANTHROPIC|DOCKER_|KUBE|SSH_|GPG_|GNUPG|SSL_|NODE_|JAVA_|MAVEN_|GRADLE_|LD_|DYLD_)/i.test(name) ||
+    /(PROXY|TOKEN|SECRET|PASSWORD|PASSWD|API_?KEY|CREDENTIAL|AUTH|_KEY$|REGISTRY|CERT)/i.test(name)
+  )
+}
+
+function judgeSegment(seg: ShellSegment, worktree: string, roots: string[], linksOut = false, pinned: readonly PinnedTokenSaver[] = [], sandbox = false, outputs: string[] = []): Verdict {
   const { argv, absolute } = unwrapCommand(seg.argv, pinned)
   const name = argv[0] ?? ''
   const base = name.slice(name.lastIndexOf('/') + 1)
@@ -711,12 +803,20 @@ function judgeSegment(seg: ShellSegment, worktree: string, roots: string[], link
   for (const r of seg.redirects) {
     if (isDynamic(r.target)) return asked(`it redirects to or from a place the runner's policy cannot know (${shownWord(r.target)})`)
     if (r.target.startsWith('&') || r.target === '/dev/null') continue
+    if (outputFile(r.target, worktree, outputs)) continue
     return asked(`it redirects ${r.op.includes('<') ? 'from' : 'to'} a file (${r.op}${r.target})`)
   }
   if (!argv.length) return asked('it only sets variables')
   if (isDynamic(name)) return asked(`it runs a command the runner's policy cannot know (${shownWord(name)})`)
   if (base === 'git' && absolute) return refused(`run git by name (\`git ${argv.slice(1, 3).join(' ')}\`), not as ${name}: the runner's git, first on the PATH, keeps git inside the worktree`)
-  if (seg.assigns.length) return asked('it sets environment variables for the command')
+  if (seg.assigns.length) {
+    // 1.82.0: plain variables before a command the sandbox runs go with it (`GLOB=… pnpm run codegen`); one that
+    // changes what runs, where it looks, the network or credentials, or a value nobody can know, is a person's call.
+    const risky = seg.assigns.find((a) => isDynamic(a) || riskyEnv(a.slice(0, a.indexOf('='))))
+    if (risky) return asked(`it sets ${risky.slice(0, risky.indexOf('=')) || shownWord(risky)} for the command`)
+    const v = judgeSegment({ ...seg, assigns: [] }, worktree, roots, linksOut, pinned, sandbox, outputs)
+    return v.verdict === 'sandbox' ? v : asked('it sets environment variables for the command')
+  }
   const args = argv.slice(1)
   // A program named by a path (`./mvnw`, `bin/cat`, `/bin/ls`) is not the command of that name. 1.82.0: one in the
   // worktree (the repository's own wrapper or script) runs in the runner's sandbox.
@@ -828,7 +928,7 @@ const VERSION_PROBES: Record<string, string[]> = {
 const SANDBOX_TOOLS = new Set([
   'mvn', 'mvnw', 'gradle', 'gradlew', 'ant', 'sbt', 'lein', 'bazel', 'make', 'gmake', 'cmake', 'ninja', 'just', 'rake',
   'npm', 'pnpm', 'yarn', 'bun', 'deno', 'npx', 'pnpx', 'bunx', 'node', 'tsc', 'tsx', 'ts-node', 'jest', 'vitest', 'mocha', 'karma', 'playwright', 'cypress',
-  'eslint', 'prettier', 'biome', 'oxlint', 'stylelint', 'webpack', 'vite', 'rollup', 'esbuild', 'babel', 'swc', 'turbo', 'nx', 'lerna', 'gulp', 'grunt',
+  'eslint', 'prettier', 'biome', 'oxlint', 'stylelint', 'nuxi', 'nuxt', 'vue-tsc', 'webpack', 'vite', 'rollup', 'esbuild', 'babel', 'swc', 'turbo', 'nx', 'lerna', 'gulp', 'grunt',
   'python', 'python3', 'pytest', 'tox', 'nox', 'ruff', 'black', 'isort', 'flake8', 'mypy', 'pylint',
   'go', 'cargo', 'rustc', 'java', 'javac', 'kotlinc', 'groovy', 'scala', 'dotnet', 'swift', 'ruby', 'perl', 'php', 'rubocop', 'gcc', 'clang', 'cc', 'c++',
   'sh', 'bash', 'timeout',

@@ -54,14 +54,22 @@ export function readCommand(line: string): ReadCommand {
   let cur: ShellSegment = { argv: [], redirects: [], assigns: [] }
   let word: string | null = null
   let pendingRedirect: string | null = null
+  /** Where in the current word the first quote or backslash came (an assignment's name is never quoted). */
+  let quotedAt: number | null = null
+  const quoting = () => {
+    quotedAt ??= (word ?? '').length
+  }
+  /** The current word is a variable assignment before the command (`NAME=…`, the name unquoted). */
+  const assigning = () => word !== null && !pendingRedirect && !cur.argv.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(word) && (quotedAt === null || quotedAt > word.indexOf('='))
   const endWord = () => {
     if (word === null) return
     if (pendingRedirect) {
       cur.redirects.push({ op: pendingRedirect, target: word })
       pendingRedirect = null
-    } else if (!cur.argv.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(word)) cur.assigns.push(word)
+    } else if (assigning()) cur.assigns.push(word)
     else cur.argv.push(word)
     word = null
+    quotedAt = null
   }
   const endSegment = (op: string | null) => {
     endWord()
@@ -81,6 +89,7 @@ export function readCommand(line: string): ReadCommand {
         i += 2
         continue
       }
+      quoting()
       word = (word ?? '') + s[i + 1]
       i += 2
       continue
@@ -88,11 +97,13 @@ export function readCommand(line: string): ReadCommand {
     if (c === "'") {
       const end = s.indexOf("'", i + 1)
       if (end < 0) return { ok: false, why: 'an unclosed quote' }
+      quoting()
       word = (word ?? '') + s.slice(i + 1, end)
       i = end + 1
       continue
     }
     if (c === '"') {
+      quoting()
       let j = i + 1
       let text = ''
       for (;;) {
@@ -125,7 +136,8 @@ export function readCommand(line: string): ReadCommand {
     // Security review B4: brace expansion ({a,b}, {1..9}) and command groups, globs (*, ?, […], and zsh's ^ and #
     // patterns), tilde and zsh =command expansion: the shell turns them into words this reader cannot see.
     if (c === '{' || c === '}') return { ok: false, why: 'a brace expansion or command group' }
-    if (c === '*' || c === '?' || c === '[' || c === ']') return { ok: false, why: 'a glob (*, ?, […])' }
+    // 1.82.0: an assignment's value is never globbed (`GLOB=src/**/*.graphqls pnpm run codegen`).
+    if ((c === '*' || c === '?' || c === '[' || c === ']') && !assigning()) return { ok: false, why: 'a glob (*, ?, […])' }
     // bash expands ~ at a word's start and after = or : (`--prefix=~/x`, `a:~/b`); HEAD~3 stays.
     if (c === '~' && (word === null || word.endsWith('=') || word.endsWith(':'))) return { ok: false, why: 'a ~ expansion' }
     if (c === '=' && word === null) return { ok: false, why: 'a word starting with = (zsh runs =command expansion)' }

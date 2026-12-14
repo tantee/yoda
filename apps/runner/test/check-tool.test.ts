@@ -183,9 +183,12 @@ describe('yoda-check', () => {
   it('1.82.0: `yoda-check run <command>` only with a container; it passes the agent\'s words one by one', async () => {
     const dir = temp()
     const log = join(dir, 'agent-checks.log')
-    const baked = bakeChecks({ commands: { test: 'true' }, plan: { mode: 'container', engine: 'docker' }, sandbox, image: 'x', dir, gitDirs: [], home: dir, runKey: 'k', env: { PATH: process.env.PATH } })
+    const baked = bakeChecks({ commands: { test: 'true' }, plan: { mode: 'container', engine: 'docker' }, sandbox, image: 'x', dir, gitDirs: [], home: dir, runKey: 'k', env: { PATH: process.env.PATH }, runReadOnly: ['/up/his-service'] })
     const run = baked.find((b) => b.name === 'run')!
     expect(run.steps[0]!.argv.join(' ')).toContain('--network none')
+    // The upstream checkouts and package caches, read only, for the agent's own commands.
+    expect(run.steps[0]!.argv.join(' ')).toContain('/up/his-service:/up/his-service:ro')
+    expect(baked.find((b) => b.name === 'test')!.steps.at(-1)!.argv.join(' ')).not.toContain('/up/his-service')
     expect(baked.at(-1)!.name).toBe('run')
     // The container's `sh -c <slot>` stood in for by this machine's sh, to check how the words reach it.
     run.steps = [{ argv: ['sh', '-c', run.command] }]
@@ -196,6 +199,9 @@ describe('yoda-check', () => {
     expect(own.status).toBe(0)
     expect(own.stdout).toContain("a b $HOME; it's")
     expect(spawnSync(bin, ['run', 'sh', '-c', 'exit 4'], { cwd: dir }).status).toBe(4)
+    // A leading NAME=value is set for the command (its value never globbed or split); a later one is a word.
+    const env = spawnSync(bin, ['run', 'G=a/**/*.x y', 'sh', '-c', 'echo "$G"; echo "$0"', 'H=1'], { cwd: dir, encoding: 'utf8' })
+    expect(env.stdout).toContain('a/**/*.x y\nH=1')
     expect(spawnSync(bin, ['run'], { cwd: dir }).status).toBe(2)
     expect(execFileSync(bin, ['list'], { cwd: dir, encoding: 'utf8' })).toContain('run <command>: your command, in the same sandbox')
     await tool.cleanup()

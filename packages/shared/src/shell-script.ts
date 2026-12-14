@@ -11,7 +11,7 @@ import { DOLLAR_AS_TEXT, REDIRECT_FD, type ShellSegment } from './tool-approvals
  * It reads variables (`NAME=value`, `$NAME`, `${NAME}`), command substitution (`$(…)`), `for … in …; do …; done`,
  * `while`/`until … do … done` and `if … then … elif … else … fi`, on top of what `readCommand` reads (words, quotes,
  * pipes, `;`, `&&`, `||`, `&`, redirections). Everything else `readCommand` refuses stays refused: backticks,
- * arithmetic, `${…}` operators, positional and special parameters, globs, brace expansion, subshells and groups,
+ * arithmetic, `${…}` operators, globs, brace expansion, subshells and groups,
  * heredocs, process substitution, `~`, `!`, `case`, functions.
  *
  * `readScript` turns the program into the plain commands it can run (`FlatCommand`): each variable whose value is known
@@ -292,7 +292,8 @@ class Parser {
         } else cmd.redirects.push({ op: `${r[1]}${r[2]}`, fd: null, target: this.target() })
         continue
       }
-      const w = this.word()
+      // 1.82.0: an assignment's value is never globbed (`GLOB=src/**/*.graphqls pnpm run codegen`).
+      const w = this.word(!cmd.words.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(this.s.slice(this.i)))
       const first = w[0]
       const assign = !cmd.words.length && first?.k === 'lit' && !first.quoted ? /^([A-Za-z_][A-Za-z0-9_]*)=/.exec(first.text) : null
       if (assign && first?.k === 'lit') {
@@ -311,7 +312,7 @@ class Parser {
     return w
   }
 
-  word(): Word {
+  word(assignment = false): Word {
     const parts: Word = []
     const start = this.i
     const lit = (text: string, quoted: boolean) => pushLit(parts, text, quoted)
@@ -351,7 +352,7 @@ class Parser {
       }
       if (c === '`') this.fail('a command substitution (`…`)')
       if (c === '{' || c === '}') this.fail('a brace expansion or command group')
-      if (c === '*' || c === '?' || c === '[' || c === ']') this.fail('a glob (*, ?, […])')
+      if ((c === '*' || c === '?' || c === '[' || c === ']') && !assignment) this.fail('a glob (*, ?, […])')
       // 1.82.0: `~` and `~/…` at a word's start are $HOME (judged as the home the caller knows, else unknown); `~user`,
       // and `~` after `=` or `:`, are not read.
       if (c === '~' && !parts.length && (this.i + 1 >= this.s.length || '/ \t\n;&|<>)'.includes(this.peek(1)))) {
@@ -388,7 +389,7 @@ class Parser {
       }
       if (d === '$') {
         const n = this.peek(1)
-        if (/[A-Za-z_{(]/.test(n)) {
+        if (/[A-Za-z_{(?#$!@*0-9]/.test(n)) {
           parts.push(this.dollar(true))
           any = true
           continue
@@ -429,6 +430,15 @@ class Parser {
     if (plain) {
       this.i += plain[0].length
       return { k: 'var', name: plain[1]!, quoted }
+    }
+    // 1.82.0: the special and positional parameters ($?, $#, $$, $!, $0–$9, $@, $*) are values nobody knows, never
+    // code: read like a variable from the environment. "$@" and $* may be any number of words, quoted or not.
+    const special = /^\$([?#$!@*0-9])/.exec(rest)
+    if (special) {
+      this.i += 2
+      // ($?, $# and $$ are always a number: one word, never split or globbed.)
+      const c = special[1]!
+      return { k: 'var', name: c, quoted: '?#$'.includes(c) || (quoted && !'@*'.includes(c)) }
     }
     return this.fail('a shell expansion ($…)')
   }

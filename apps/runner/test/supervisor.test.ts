@@ -818,3 +818,141 @@ describe('1.82.0: read-only commands on sibling repositories and package caches,
     expect(judgeLocally(bash('ls ~/.m2/repository'), { ...scope, home: undefined }).verdict).not.toBe('allow')
   })
 })
+
+describe('1.82.0: variables before a project script run in the sandbox with it', () => {
+  const tmp = tempDir()
+  let scope: SupervisorScope
+  const LINE = "NUXT_PUBLIC_WS_GRAPHQL=../tnh-his-his-service/src/main/resources/graphql/**/*.graphqls,.codegen/rama/graphql/**/*.graphqls pnpm run codegen 2>&1 | grep -E 'Unknown|Error:' | sort -u | head"
+  beforeAll(() => {
+    const wt = join(tmp.dir, 'run', 'tnh-his-his-ui')
+    const up = join(tmp.dir, 'run', 'tnh-his-his-service')
+    mkdirSync(wt, { recursive: true })
+    mkdirSync(up, { recursive: true })
+    writeFileSync(join(wt, 'package.json'), '{"scripts":{"codegen":"graphql-codegen"}}')
+    scope = { worktree: wt, roots: [wt, up], writable: [wt], sandboxRun: true, linksOut: [] }
+  })
+  afterAll(() => tmp.remove())
+  const judge = (cmd: string, s: Partial<SupervisorScope> = {}) => judgeLocally(bash(cmd), { ...scope, tokenSavers: PINNED, ...s })
+
+  it('runs the his-ui codegen line in the sandbox, the variable passed in', () => {
+    const v = judge(LINE)
+    expect(v.verdict).toBe('allow')
+    expect(v.updated).toBe("yoda-check run 'NUXT_PUBLIC_WS_GRAPHQL=../tnh-his-his-service/src/main/resources/graphql/**/*.graphqls,.codegen/rama/graphql/**/*.graphqls' pnpm run codegen 2>&1 | grep -E 'Unknown|Error:' | sort -u | head")
+    expect(judge('CI=true ./mvnw -B test').updated).toBe('yoda-check run CI=true ./mvnw -B test')
+  })
+
+  it('sends the risky variables, unknown values and host mode on', () => {
+    for (const cmd of [
+      'PATH=./bin pnpm run codegen',
+      'NODE_OPTIONS=--require=./x.js pnpm run codegen',
+      'npm_config_registry=https://evil pnpm run codegen',
+      'HTTPS_PROXY=http://x pnpm run build',
+      'GITHUB_TOKEN=x pnpm run build',
+      'LD_PRELOAD=./x.so ./mvnw test',
+      'GIT_DIR=/tmp/x pnpm test',
+      'HOME=/tmp pnpm test',
+      'X=$(cat a) pnpm run codegen',
+      'FOO=1 git status',
+      'FOO=1 cat README',
+      "'FOO=1' pnpm run codegen",
+    ]) {
+      expect(judge(cmd).verdict, cmd).toBe('escalate')
+    }
+    expect(judge(LINE, { sandboxRun: false }).verdict).toBe('escalate')
+  })
+})
+
+describe('1.82.0: the project\'s own scripts and bins run in the sandbox', () => {
+  const tmp = tempDir()
+  let scope: SupervisorScope
+  beforeAll(() => {
+    const wt = join(tmp.dir, 'run', 'tnh-his-his-ui')
+    mkdirSync(wt, { recursive: true })
+    writeFileSync(join(wt, 'package.json'), '{"scripts":{"test:unit":"vitest run","lint:fix":"eslint --fix ."}}')
+    scope = { worktree: wt, roots: [wt], writable: [wt], sandboxRun: true, linksOut: [] }
+  })
+  afterAll(() => tmp.remove())
+  const judge = (cmd: string, s: Partial<SupervisorScope> = {}) => judgeLocally(bash(cmd), { ...scope, tokenSavers: PINNED, ...s })
+
+  it('runs the his-ui unit-test line in the sandbox', () => {
+    const v = judge('pnpm run test:unit 2>&1 | tail -15')
+    expect(v.verdict).toBe('allow')
+    expect(v.updated).toBe('yoda-check run pnpm run test:unit 2>&1 | tail -15')
+  })
+
+  it('runs every test, build, lint, typecheck, codegen, generate and check script, and the project\'s bins', () => {
+    for (const cmd of [
+      'pnpm run test', 'pnpm test', 'npm test', 'npm run test:e2e', 'pnpm run build', 'pnpm build', 'pnpm run lint:fix', 'npm run lint',
+      'pnpm run typecheck', 'pnpm run codegen', 'pnpm run generate', 'pnpm run check', 'yarn test:unit',
+      'pnpm exec vitest run', 'pnpm exec tsc --noEmit', 'npm exec -- eslint .', 'pnpm exec nuxi typecheck', 'pnpm vitest run', 'npx vitest run', 'npx nuxi typecheck',
+      'vitest run', 'tsc --noEmit', 'eslint .', 'nuxi typecheck', 'vue-tsc --noEmit',
+    ]) {
+      const v = judge(cmd)
+      expect(v.verdict, cmd).toBe('allow')
+      expect(v.updated, cmd).toBe(`yoda-check run ${cmd}`)
+    }
+  })
+
+  it('keeps installs, downloads and host mode with a person', () => {
+    for (const cmd of ['pnpm install', 'pnpm add left-pad', 'pnpm dlx create-x', 'npx -p evil x', 'pnpm publish']) {
+      expect(judge(cmd).verdict, cmd).not.toBe('allow')
+    }
+    expect(judge('pnpm run test:unit 2>&1 | tail -15', { sandboxRun: false }).verdict).toBe('escalate')
+  })
+})
+
+describe('1.82.0: $? and the run\'s evidence folder', () => {
+  const tmp = tempDir()
+  let scope: SupervisorScope
+  let wt: string
+  let ev: string
+  const LINE = 'pnpm run typecheck > ../evidence/typecheck-output.txt 2>&1; echo exit $?; grep -c "error TS" ../evidence/typecheck-output.txt; grep "error TS" ../evidence/typecheck-output.txt | grep -E "..." | head -40'
+  beforeAll(() => {
+    wt = join(tmp.dir, 'run', 'tnh-his-his-ui')
+    ev = join(tmp.dir, 'run', 'evidence')
+    mkdirSync(wt, { recursive: true })
+    mkdirSync(ev, { recursive: true })
+    mkdirSync(join(tmp.dir, 'run', 'other'), { recursive: true })
+    symlinkSync(tmp.dir, join(ev, 'up'))
+    scope = { worktree: wt, roots: [wt, ev], writable: [wt, ev], sandboxRun: true, linksOut: [] }
+  })
+  afterAll(() => tmp.remove())
+  const judge = (cmd: string, s: Partial<SupervisorScope> = {}) => judgeLocally(bash(cmd), { ...scope, tokenSavers: PINNED, ...s })
+
+  it('runs the his-ui typecheck line: the build in the sandbox, its output into the evidence folder, $? read', () => {
+    const v = judge(LINE)
+    expect(v.verdict).toBe('allow')
+    expect(v.updated).toBe(`yoda-check run pnpm run typecheck >../evidence/typecheck-output.txt 2>&1 ; echo exit "$?" ; grep -c 'error TS' ../evidence/typecheck-output.txt ; grep 'error TS' ../evidence/typecheck-output.txt | grep -E ... | head -40`)
+  })
+
+  it('reads the special parameters as values nobody knows', () => {
+    for (const cmd of ['echo $? $# $$', 'echo "code: $?"', "echo '$?'", 'echo $! $0 $1 "$@" $*', 'true; if true; then echo "ok $?"; fi', 'for f in a b; do echo "$f $?"; done']) {
+      expect(judge(cmd).verdict, cmd).toBe('allow')
+    }
+    for (const cmd of ['cat $1', 'rm -rf "$1"/x', '$0 -c id', 'cat "$@"', 'git $1', 'X=$? git status']) {
+      expect(judge(cmd).verdict, cmd).not.toBe('allow')
+    }
+  })
+
+  it('writes and reads only in the run\'s own output folders', () => {
+    expect(judge('echo hi > ../evidence/notes.txt').verdict).toBe('allow')
+    expect(judge('echo hi >> ../evidence/notes.txt; cat < ../evidence/notes.txt').verdict).toBe('allow')
+    for (const cmd of ['echo hi > ../other/x', 'echo hi > ../evidence/up/x', 'echo hi > ../evidence', 'echo hi > ../evidence/.git/x', 'echo hi > ../evidence/.env', 'echo hi > out.txt', 'echo hi > ../evidence/$x', 'echo hi > /tmp/x']) {
+      expect(judge(cmd).verdict, cmd).not.toBe('allow')
+    }
+  })
+
+  it('a rewritten line with $? runs the same in bash (yoda-check run stood in for)', () => {
+    const bin = join(tmp.dir, 'bin')
+    mkdirSync(bin, { recursive: true })
+    writeFileSync(join(wt, 'tc'), '#!/bin/sh\necho "x.ts: error TS2322: no"; exit 2\n', { mode: 0o755 })
+    writeFileSync(join(bin, 'yoda-check'), '#!/bin/sh\nshift\nexec "$@"\n', { mode: 0o755 })
+    const run = (line: string) => spawnSync('/bin/bash', ['-c', line], { cwd: wt, encoding: 'utf8', env: { PATH: `${bin}:/usr/bin:/bin` } }).stdout
+    for (const line of ['./tc > ../evidence/o.txt 2>&1; echo exit $?; grep -c "error TS" ../evidence/o.txt', "./tc >/dev/null; echo 'code $?' \"is $?\" $# pid-$$ | wc -w"]) {
+      const v = judge(line)
+      expect(v.verdict, line).toBe('allow')
+      expect(v.updated, line).toContain('yoda-check run')
+      expect(run(v.updated!), line).toBe(run(line))
+    }
+  })
+})

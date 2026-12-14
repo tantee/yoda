@@ -182,6 +182,8 @@ export function bakeChecks(o: {
   engineEnv?: Record<string, string>
   uid?: number
   gid?: number
+  /** 1.82.0: folders `yoda-check run` reads besides the worktree (the round's other checkouts, package caches), read-only. */
+  runReadOnly?: string[]
 }): Baked[] {
   const env = o.env ?? process.env
   const out: Baked[] = []
@@ -224,7 +226,7 @@ export function bakeChecks(o: {
       for (const [k, v] of Object.entries(o.engineEnv ?? {})) keep[k] = v
       out.push({ name, command, fetch: !!f, steps: [...fetchSteps, run(name, o.dir, o.gitDirs, false, command)], env: keep, image: o.image })
       // 1.82.0: the same container for any command of the agent's (`yoda-check run`): no network, only the worktree.
-      if (!out.some((b) => b.name === 'run')) out.push({ name: 'run', command: RUN_SLOT, fetch: false, steps: [run('run', o.dir, o.gitDirs, false, RUN_SLOT)], env: keep, image: o.image })
+      if (!out.some((b) => b.name === 'run')) out.push({ name: 'run', command: RUN_SLOT, fetch: false, steps: [run('run', o.dir, [...o.gitDirs, ...(o.runReadOnly ?? [])], false, RUN_SLOT)], env: keep, image: o.image })
     } else {
       // Security review L2: the runner's own variables only, not the `verifyEnv` pass-throughs (they may be tokens),
       // and nothing of them written into the tool. On this machine the owner's own home stays (their build settings).
@@ -340,7 +342,15 @@ async function runOwn(words) {
     process.stderr.write('yoda-check run takes a command: yoda-check run ./mvnw -B test\n')
     return 2
   }
-  const command = words.map(shq).join(' ')
+  // 1.82.0: leading NAME=value words set variables for the command (the name unquoted, the value quoted).
+  let lead = true
+  const command = words
+    .map((w) => {
+      const m = lead ? /^([A-Za-z_][A-Za-z0-9_]*)=([\s\S]*)$/.exec(w) : null
+      if (!m) lead = false
+      return m ? m[1] + '=' + shq(m[2]) : shq(w)
+    })
+    .join(' ')
   const errTail = { text: '' }
   let exit = 0
   for (const step of RUN.steps) {

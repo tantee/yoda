@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { existsSync } from 'node:fs'
 import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, join, relative } from 'node:path'
@@ -1062,6 +1063,8 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
           runKey: runId.slice(0, 8),
           fetch,
           ...(process.getuid ? { uid: process.getuid(), gid: process.getgid?.() } : {}),
+          // 1.82.0: the round's other checkouts and the package caches, read-only, for the agent's own commands.
+          runReadOnly: [...extraDirs.filter((d) => !d.writable).map((d) => d.path), ...packageCaches(process.env.HOME || homedir()).filter((p) => existsSync(p))],
         })
         checkTool = await installCheckTool(baked, {
           log: join(cfg.workRoot, runId, 'agent-checks.log'),

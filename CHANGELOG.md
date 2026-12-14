@@ -34,6 +34,19 @@ its expired requests. Design: [runner supervised approvals](docs/design/runner-s
     The AI's brief approves reading and worktree file work and refuses host builds with "yoda-check run <command>".
   - `2>&1` now reads as written on the task page (it showed as `2>&'&1'`). Standing approvals made with the old
     text still match.
+  - **Reads beside the worktree.** `~` and `$HOME` read as the agent's home. Read-only commands (`sed -n`, `cat`,
+    `head`, `tail`, `grep`, `ls`, `find` without `-exec`/`-delete`, `wc`) pass on the worktree, the upstream
+    checkouts and the package caches (`~/.m2/repository`, the pnpm, npm, yarn and Gradle caches). Credential files
+    anywhere (`settings.xml`, `.npmrc`, `gradle.properties`, `.git-credentials`, `~/.ssh`, `.env`, cloud CLI
+    configs, the runner's own) and the rest of the home stay with supervision.
+  - **The project's scripts and bins run in the sandbox** (checks in a container): `pnpm run test:unit`, `npm test`,
+    `pnpm build`, `pnpm exec vitest`, `npx nuxi typecheck`, `vue-tsc`, `./mvnw`. Plain variables in front go with
+    them (`GLOB=… pnpm run codegen`); a variable that changes what runs, where it looks, the network or
+    credentials (`PATH`, `NODE_OPTIONS`, `GIT_*`, `npm_config_*`, proxies, tokens, …) goes to supervision. The
+    sandbox mounts the upstream checkouts and package caches read only.
+  - **`$?`, `$#`, `$$`** (and `$!`, `$0`–`$9`, `$@`, `$*` as unknown values) are read, not refused. A redirect may
+    write to and read from the run's own evidence or output folder (`> ../evidence/typecheck-output.txt`), links
+    followed.
 - **No dead end after a timeout.**
   - The agent is told plainly that the call was not run, to carry on another way, and not to ask about it with
     `ask_human`.
