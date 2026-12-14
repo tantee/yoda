@@ -198,6 +198,13 @@ describe('the gimmick stays on its own surfaces', () => {
       }
     }
     expect(sites).toEqual({
+      // 1.83.0: the agent baseline's tabs and lists stay plain
+      "app/components/baseline/Scope.vue t('baseline.noInstructions')": 'none',
+      "app/components/baseline/Scope.vue t('baseline.noItems')": 'none',
+      "app/components/baseline/Scope.vue t('baseline.noOrgItems')": 'none',
+      "app/components/baseline/Scope.vue t('baseline.noRevision')": 'none',
+      "app/components/baseline/Scope.vue t('baseline.previewNone')": 'none',
+      "app/components/baseline/Memory.vue t(status === 'draft' ? 'baseline.memory.noDrafts' : 'baseline.memory.none')": 'none',
       // whole-page states: opted in
       'app/pages/todo/index.vue todo-empty': 'empty',
       'app/pages/requests/index.vue requests-empty': 'empty',
@@ -300,6 +307,8 @@ describe('the gimmick stays on its own surfaces', () => {
     }
     expect(sites).toEqual({
       // whole-page loads: a caption in fun mode
+      'app/components/baseline/Scope.vue SkeletonList': 'quiet',
+      'app/components/baseline/Memory.vue SkeletonList': 'quiet',
       'app/pages/todo/index.vue SkeletonList': 'caption',
       'app/components/meetings/CalendarView.vue SkeletonList': 'quiet',
       'app/pages/timesheet/index.vue SkeletonList': 'caption',

@@ -17,7 +17,7 @@ import type {
   PackSession,
   RecordConventionInput,
 } from '@yoda/shared'
-import { codegenConvention } from '@yoda/shared'
+import { BASELINE_LIMITS, codegenConvention, screenText } from '@yoda/shared'
 import { RUNNER_REPOS_VERSION, runnerReaches } from '@yoda/shared'
 import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm'
 import { AiRefused, type AiGateway } from '../ai/gateway.js'
@@ -57,7 +57,7 @@ export { workable }
 import { endRun } from './records.js'
 import { contactAt, liveAt } from './hold.js'
 import { previousAttempts } from './handover.js'
-import { aiTitleOf } from '../defects/ai-view.js'
+import { aiTitleOf, sensitiveDefectIds } from '../defects/ai-view.js'
 import { packFiles } from './run-files.js'
 import { keepsSessions, packSession, recordSession } from './sessions.js'
 import { askPeople, recordDecided, redactCommand } from './tool-approvals.js'
@@ -309,14 +309,40 @@ async function writeDraft(
   })
 }
 
+/** Refuses memory text with a secret or personal data in it, or longer than one entry may be (design 4.3). */
+export function screenMemory(title: string, body: string): void {
+  if (Buffer.byteLength(body, 'utf8') > BASELINE_LIMITS.memoryEntryBytes) throw invalidState(`memory_refused: one fact per entry, at most ${BASELINE_LIMITS.memoryEntryBytes} bytes`)
+  const { blocked } = screenText(`${title}\n${body}`)
+  if (blocked.length) throw invalidState(`memory_refused: ${[...new Set(blocked.map((b) => b.label))].join(', ')}`)
+}
+
 /** Writes a draft knowledge entry on a live run's work item. */
 export async function writeKnowledge(deps: RunnerDeps, rc: RunnerCtx, input: WriteKnowledgeInput): Promise<string> {
   const now = nowOf(deps)
   return runWork(deps, asOwner(rc), async (ctx) => {
     const { item, task } = await lockLiveRun(ctx.tx, rc, input.runId, now)
     if (!workable(rc, item, task)) throw invalidState('task_unavailable')
+    const shared = input.type === 'memory' && (input.scope === 'project' || input.scope === 'org')
+    // 1.83.0: shared memory is screened before anyone sees it (secrets and personal data are refused).
+    if (input.type === 'memory') screenMemory(input.title, input.body)
+    if (shared && (await sensitiveDefectIds(ctx.tx, [item.id])).has(item.id)) throw invalidState('memory_refused: a sensitive work item shares no memory')
     if (input.supersedes) {
       return proposeVersion(ctx, rc.owner, { targetId: input.supersedes, projectId: task.projectId, title: input.title, body: input.body, sources: input.sources, sourceRef: task.id })
+    }
+    if (shared) {
+      // A draft a person confirms before other runners get it (D8). An org entry is a department draft: the runner's
+      // owner need not be an admin to propose it (core writes it as the system), an admin confirms it.
+      const org = input.scope === 'org'
+      return createAiEntryOnce(ctx, org ? null : rc.owner, {
+        scope: org ? 'department' : 'project',
+        ...(org ? {} : { projectId: task.projectId }),
+        type: 'memory',
+        title: input.title,
+        body: input.body,
+        sources: input.sources,
+        noAi: false,
+        sourceRef: task.id,
+      })
     }
     // Once per task and title: a retried run does not post the same entry twice (see `createAiEntryOnce`).
     return createAiEntryOnce(ctx, rc.owner, {

@@ -25,6 +25,7 @@ import { issueRefOf, leftoverCommitMessage, type LeftoverChange } from './commit
 import { checksSummary, planChecks, retryPrompt, runChecks, type Check, type ChecksPlan } from './verify.js'
 import { SUPERVISOR_SERVER, agentTempDirs, incomingLinksOut, packageCaches, startSupervisor, type Escalate, type Supervisor } from './supervisor.js'
 import { readSavings, saverForRun, tokenSaverFor, type TokenSaver } from './token-saver.js'
+import { prepareBaseline, type BaselineRun } from './baseline.js'
 import { APPROVAL_POLL_MS, approvalBinding, denialMessage, describeDecision } from './approvals.js'
 import type { McpServerEntry } from './config.js'
 import { resolutionNotes, resolveChecks } from './resolve.js'
@@ -464,6 +465,8 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
   let autoActive: { active: boolean; why?: string } | null = null
   /** 1.81.0: the run's token saver (pinned when the runner started) and the file of its savings. */
   let saver: TokenSaver | null = null
+  /** 1.83.0: the run's agent baseline, once the context pack named it. */
+  let baseline: BaselineRun | null = null
   let saverDb: string | null = null
   let mcpExtra: Record<string, McpServerEntry> = {}
   /** 1.80.0: the check image of a code run (by its toolchain), what its engine needs, and why it could not be had. */
@@ -607,7 +610,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
       agentUntil = started + Math.max(60_000, budget)
       const result = await withMcpConfigFile(
         cfg,
-        (mcpConfigPath) => executor.run({ ...input, onSession: session?.push, prompt, timeoutMs: Math.max(60_000, budget), mcpConfigPath, session: { id: agentSession, resume } }),
+        (mcpConfigPath) => executor.run({ ...input, onSession: session?.push, prompt, timeoutMs: Math.max(60_000, budget), mcpConfigPath, session: { id: agentSession, resume }, ...(baseline ? { baseline: { args: baseline.args, dir: baseline.dir } } : {}) }),
         mcpExtra,
       )
       budget -= Date.now() - started
@@ -632,6 +635,8 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
       return await lost('core could not be reached before the hold passed')
     }
     const pack = await onRun(() => core.getContextPack({ runId }))
+    // 1.83.0: the agent baseline (baseline.ts): checked and cached; null when there is none or it cannot be used.
+    baseline = await prepareBaseline(cfg, pack, runId, (id) => onRun(() => core.getAgentBaseline({ runId: id })), log)
     if ((pack.capability ?? target.capability) === 'agent') {
       // An agent task: read-only worktrees of every repository, the agent profile, a report back. Nothing is pushed.
       const agent = pack.agent ?? { presetKey: 'custom', outputs: ['report'], exec: false, web: false, timeoutMinutes: 30, maxCostUsd: 2, artifactFormat: null, needs: [] as string[], inputs: [] as { id: string; fileName: string }[], agendaId: null, write: null, files: undefined as StepFile[] | undefined }
@@ -1095,7 +1100,8 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
       // 1.80.0: the supervisor of the agent's permission prompts (Claude Code; Codex keeps its own approval policy).
       if (cfg.supervise && cfg.executor === 'claude') {
         // 1.81.0: the token saver pinned when the runner started (token-saver.ts), if its file is still the one it was.
-        saver = saverForRun(tokenSaverFor(cfg), cfg, log)
+        // 1.83.0: the org baseline may switch Yoda's token-saver hook off.
+        saver = baseline?.hooks['token-saver'] === false ? null : saverForRun(tokenSaverFor(cfg), cfg, log)
         if (saver) {
           // (The run's own folder: a kept worktree's follow-up has none of its own yet.)
           await mkdir(join(cfg.workRoot, runId), { recursive: true })

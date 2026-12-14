@@ -39,12 +39,15 @@ import {
   ToolApprovalStatusInput,
   ReportToolDecisionsInput,
   codegenByMatches,
+  GetBaselineInput,
+  ReportSetupScanInput,
 } from '@yoda/shared'
 import type { FastifyBaseLogger } from 'fastify'
 import { z, ZodError } from 'zod'
 import type { AppDeps } from '../app.js'
 import { HttpError } from '../auth/plugin.js'
-import { claimTask, heartbeat, listAvailableTasks, myRuns, nowOf, releaseRun, type RunnerCtx } from '../runners/claims.js'
+import { asOwner, claimTask, heartbeat, listAvailableTasks, myRuns, nowOf, releaseRun, type RunnerCtx } from '../runners/claims.js'
+import { runWork } from '../work/context.js'
 import { keptSessions } from '../runners/sessions.js'
 import { reportToolDecisions, requestToolApproval, toolApprovalStatus } from '../runners/tool-approvals.js'
 import { checkPush, openMergeRequest, recordAgentPush } from '../runners/merge-requests.js'
@@ -52,6 +55,8 @@ import { agentHeartbeat, agentProgress, agentProjectContext, agentRelease, agent
 import { agentFetchUrl, agentWebSearch } from '../agent-tasks/web.js'
 import { agentArtifactTemplate, agentAttachArtifact, agentReadAttachment, agentReadMeeting } from '../agent-tasks/artifact-tools.js'
 import { agentListStale, agentMarkChecked, agentWriteKnowledge } from '../agent-tasks/knowledge.js'
+import { agentBaselineFor, packBaseline } from '../agent-baseline/effective.js'
+import { pollScan, reportScan } from '../agent-baseline/scans.js'
 import { collectorSources, reportSnapshot } from '../infra/collect.js'
 import { infraAssetForRun, infraContextForRun, infraGraphForRun } from '../infra/runs.js'
 import { claimInfraStep, proposeInfraChange, recordInfraVerification, reportInfraStep } from '../infra/changes.js'
@@ -106,15 +111,35 @@ function runnerTools(deps: AppDeps, rc: RunnerCtx): Record<string, ToolDef<z.Any
       description:
         'Get everything known about the run\'s task: the task, the work item, knowledge and the code (repos, issues, the branch to push). Returns { text, code, capability, files, filesLeftOut }: files are the step\'s real files the runner copies into in/. Read text first. When done, report with post_progress and finish with submit_result (or ask_human / release_task).',
       input: RunRef,
-      run: async (i) =>
-        byRun(
+      run: async (i) => {
+        const pack = await byRun(
           i.runId,
           () => getAgentContextPack(deps, rc, i.runId),
           async () => {
             const { text, code, capability, files, filesLeftOut, session } = await getContextPack(deps, rc, i.runId)
             return { text, code, capability, files, filesLeftOut, ...(session ? { session } : {}) }
           },
-        ),
+        )
+        // 1.83.0: the agent baseline the run gets (a runner before 1.83 ignores it). Never fails the pack.
+        const baseline = await packBaseline(deps.db, rc, i.runId).catch(() => null)
+        return { ...(pack as object), baseline }
+      },
+    }),
+    get_agent_baseline: tool({
+      description:
+        "The runner's own tool (never an agent's): the run's agent baseline (docs/design/runner-agent-baseline.md): its manifest and every file's content (base64) by SHA-256. The runner checks each hash and caches it read-only. Returns { revision, manifest, blobs } or { revision: null }.",
+      input: GetBaselineInput,
+      run: async (i) => (await agentBaselineFor(deps.db, rc, i.runId)) ?? { revision: null },
+    }),
+    setup_scan_poll: tool({
+      description: "The runner's own tool (never an agent's): an admin's request to list this runner's Claude Code setup, or to upload the picked text. Returns { scan } (null: none).",
+      input: z.object({}),
+      run: async () => pollScan(deps.db, rc),
+    }),
+    report_setup_scan: tool({
+      description: "The runner's own tool (never an agent's): the list of the runner host's Claude Code setup (names, sources, never secrets), the picked text, or a refusal. Returns { state }.",
+      input: ReportSetupScanInput,
+      run: async (i) => runWork(deps, asOwner(rc), (ctx) => reportScan(ctx, rc, i)),
     }),
     project_context: tool({
       description:
@@ -368,7 +393,7 @@ function zodReason(err: ZodError): string {
  */
 export function createMcpServer(deps: AppDeps, rc: RunnerCtx, log: FastifyBaseLogger): Server {
   const tools = rc.runner.kind === 'infra' ? infraRunnerTools(deps, rc) : runnerTools(deps, rc)
-  const server = new Server({ name: 'yoda-core', version: '1.82.0' }, { capabilities: { tools: {} } })
+  const server = new Server({ name: 'yoda-core', version: '1.83.0' }, { capabilities: { tools: {} } })
   const listed: Tool[] = Object.entries(tools).map(([name, t]) => ({
     name,
     description: t.description,

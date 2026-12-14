@@ -436,6 +436,22 @@ the run goes on as before, and the timeline says so. `"off"` never uses it. Desi
 task branch, a fast-forward or `--force-with-lease`. The run's git guard hands these to the runner, which uses its
 own credentials; the agent never holds a token. Each push is on the timeline.
 
+**The agent baseline (1.83).** With `"agentBaseline": true` (the default) an isolated Claude Code run (a code round
+or an agent task, `"agentSettings": "isolated"`) gets the org's and its project's published baseline: the context
+pack names its revision (`baseline`), and the runner fetches it once with `get_agent_baseline`, checks the
+manifest's SHA-256 against the revision and every file against the manifest, and caches it read-only beside the work
+root (`<workRoot>.agent-baseline/<revision>`, the newest five kept). Each run checks the cached files again; a file
+that changed means the run goes on without the baseline, and the log says why. Claude Code loads it with
+`--append-system-prompt-file` (instructions and confirmed shared memory) and one `--plugin-dir` per plugin (the
+org's skills and agents are one `yoda-baseline` plugin); the agent may not write there, and Claude Code's own
+auto-memory is off (`CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`). An agent shares what it learnt with
+`write_knowledge({ type: 'memory', scope: 'project' | 'org' })`: a draft a person confirms, refused when it holds a
+secret or personal data. The baseline's token-saver switch turns 1.81's hook off for every runner. MCP servers are
+not part of the baseline yet. `"allowSetupScan": true` (default off) lets an admin list this machine's Claude Code
+setup from the portal; `yoda-runner baseline scan` prints the same list locally. Neither reads
+`.credentials.json`, `~/.claude.json` or any hook command, header or env value. Design:
+[a central agent setup](design/runner-agent-baseline.md).
+
 **What the agent may do (Claude Code).** Runs are headless with `--permission-mode` from the config
 (default `acceptEdits`; avoid `bypassPermissions` outside a sandbox) and tool lists from
 `allowedTools` / `disallowedTools`. The defaults allow the `yoda` MCP tools and `git add` / `commit` /

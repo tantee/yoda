@@ -6,6 +6,7 @@ import { ApiError, runnerInfo, type Fetch } from './api.js'
 import { configWarnings, readConfigFile, resolveConfig, type RunnerConfig } from './config.js'
 import { credentialedGitEnv, credentialHint, scrub, trustedGitConfig } from './git.js'
 import { tokenSaverStatus } from './token-saver.js'
+import { baselineCacheRoot, cacheRootProblem } from './baseline.js'
 
 export type Check = { level: 'ok' | 'warn' | 'fail'; what: string; detail: string }
 
@@ -152,6 +153,13 @@ export async function runDoctor(deps: DoctorDeps): Promise<Check[]> {
   for (const cfg of resolved.instances) {
     const ts = tokenSaverStatus(cfg)
     out.push({ level: ts.level, what: resolved.instances.length > 1 ? `[${cfg.name}] tokenSaver` : 'tokenSaver', detail: ts.detail })
+    // 1.83.0: the agent baseline's cache, and whether an admin may list this host's setup.
+    const root = baselineCacheRoot(cfg)
+    const problem = cfg.agentBaseline ? cacheRootProblem(root, cfg.workRoot, tmpdir()) : null
+    const what = resolved.instances.length > 1 ? `[${cfg.name}] agentBaseline` : 'agentBaseline'
+    if (!cfg.agentBaseline) out.push({ level: 'ok', what, detail: 'off' })
+    else if (cfg.executor !== 'claude' || (cfg.agentSettings ?? 'isolated') !== 'isolated') out.push({ level: 'warn', what, detail: 'not used: it needs the claude executor with agentSettings "isolated"' })
+    else out.push({ level: problem ? 'fail' : 'ok', what, detail: problem ?? `on (cache ${root}); allowSetupScan ${cfg.allowSetupScan ? 'on' : 'off'}` })
   }
 
   // ls-remote runs in an empty scratch dir with no repository above it, so no repository's config is read.

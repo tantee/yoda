@@ -50,6 +50,9 @@ const TOOLS = [
   'infra_context',
   'get_infra_asset',
   'infra_graph',
+  'get_agent_baseline',
+  'setup_scan_poll',
+  'report_setup_scan',
 ]
 
 let app: FastifyInstance
@@ -181,7 +184,8 @@ describe('MCP server', () => {
     // The web tools are for agent tasks only (D6).
     expect(await call(client, 'web_search', { runId, query: 'vitest fake timers' })).toEqual({ isError: true, body: { code: 'invalid_state', reason: 'web_off' } })
     const pack = await ok(client, 'get_context_pack', { runId })
-    expect(Object.keys(pack).sort()).toEqual(['capability', 'code', 'files', 'filesLeftOut', 'text'])
+    expect(Object.keys(pack).sort()).toEqual(['baseline', 'capability', 'code', 'files', 'filesLeftOut', 'text'])
+    expect(pack.baseline).toBeNull() // 1.83.0: no agent baseline published
     expect(pack.files).toEqual([])
     expect(pack.capability).toBe('code-change')
     expect(pack.code).toMatchObject({ repos: [], branch: expect.stringMatching(/^yoda\/[0-9a-f]{8}-fix-lab-report$/) })

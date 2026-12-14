@@ -1,7 +1,10 @@
-# A central agent setup for every runner (proposal, for 1.83.0 or later)
+# A central agent setup for every runner (built in 1.83.0)
 
-Status: **proposal, step 1**. Nothing here is built yet. The owner's answers to the open decisions (section 9) come
-first.
+Status: **built in 1.83.0** (step 2, PR #164). The owner answered "all recommended" to D1-D12 (section 9). Not built
+yet, and left for later: MCP servers in the baseline and their tools through the runner's supervisor (D4, D5, after
+1.82's approval changes), the weekly "update available" check for pinned items (D10; an admin re-pins by hand), and
+adopting a repository's `CLAUDE.md` into project instructions (D12). Plain text-only runs (no isolation) get no
+baseline yet (D9).
 
 ## Why
 

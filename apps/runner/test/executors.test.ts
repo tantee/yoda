@@ -137,6 +137,9 @@ printf '%s\\n' '${JSON.stringify(claudeResult)}'`,
       'mcp__yoda__tool_approval_status',
       'mcp__yoda__report_tool_decisions',
       'mcp__yoda__record_agent_push',
+      'mcp__yoda__get_agent_baseline',
+      'mcp__yoda__setup_scan_poll',
+      'mcp__yoda__report_setup_scan',
       'mcp__yoda__infra_list_sources',
       'mcp__yoda__report_infra_snapshot',
       'mcp__yoda__infra_claim_step',
@@ -301,6 +304,19 @@ printf '%s\\n' '${JSON.stringify(claudeResult)}'`,
     expect(denied).not.toContain('Bash(git branch:*)')
     // The settings file is gone after the run.
     expect(existsSync(args[args.indexOf('--settings') + 1]!)).toBe(false)
+  })
+
+  it('1.83.0: a code run loads the agent baseline read-only, with auto-memory off; a plain run does not', async () => {
+    stub('claude', `printf '%s\\n' "$@" > "$STUB_OUT/claude-args"\nenv > "$STUB_OUT/claude-env"\ncat > /dev/null\nprintf '%s\\n' '${JSON.stringify(claudeResult)}'`)
+    const baseline = { dir: '/cache/rev', args: ['--append-system-prompt-file', '/cache/rev/instructions.md', '--plugin-dir', '/cache/rev/plugin'] }
+    await claudeExecutor(cfg(), { env: env() }).run({ dir: clone, prompt: 'p', mcpConfigPath: '/x', timeoutMs: 10_000, code: { allow: [] }, baseline })
+    const args = readFileSync(join(out, 'claude-args'), 'utf8').split('\n')
+    expect(args[args.indexOf('--append-system-prompt-file') + 1]).toBe('/cache/rev/instructions.md')
+    expect(args[args.indexOf('--plugin-dir') + 1]).toBe('/cache/rev/plugin')
+    expect(args).toEqual(expect.arrayContaining(['Write(//cache/rev/**)', 'Edit(//cache/rev/**)']))
+    expect(readFileSync(join(out, 'claude-env'), 'utf8')).toMatch(/^CLAUDE_CODE_DISABLE_AUTO_MEMORY=1$/m)
+    await claudeExecutor(cfg(), { env: env() }).run({ dir: clone, prompt: 'p', mcpConfigPath: '/x', timeoutMs: 10_000, baseline })
+    expect(readFileSync(join(out, 'claude-args'), 'utf8')).not.toContain('--plugin-dir')
   })
 
   it('1.81.0: a pinned token saver: its bare name finds it, its variables set, and the supervisor\'s hook is the agent\'s one hook', async () => {
