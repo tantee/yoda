@@ -689,6 +689,18 @@ and refuses `ws` (the network). Core reads a Monitor escalation as a shell comma
   under `# Yoda: environment for checks`). A `.yoda/dev.yml` cannot set them, and nothing is taken from the real file.
   When a check fails and its output points at the mask (`••••`, a masked name, or words such as "is not set" or
   "environment variable"), the task page says that a check may need a value in Environment for checks.
+- **Import for Environment for checks.** `GET /projects/:id/repos/:repoId/check-env-import` (a PM or admin) reads the
+  repository's committed example files at its default branch through the code host (`listDir`, `readFile`; at most 40
+  folders and 20 files of 64 KiB): `.env.example`, `.env.sample`, `.env.template`, `.env.dist` at the root, in common
+  folders (`config`, `backend`, `frontend`, `server`, `client`, `api`, `web`, `app`, `docker`, `deploy`, `src`) and one
+  level under `apps/`, `packages/` and `services/`; a real .env file there is read too, to warn. `parseEnvText` takes
+  comments, quotes, `export` and multi-line values; `secretLooking` (a name such as PASSWORD, SECRET, TOKEN, KEY,
+  PRIVATE, CREDENTIAL, DSN, AUTH, or a value with `user:pass@`, a token parameter, a key prefix or a long random-looking
+  run) blanks the value in core, so it never reaches the browser. `importRows` ticks only plainly non-secret new
+  settings (modes, ports, hosts, flags, levels) from example files, and marks new, changed and already-set names.
+  A pasted .env text is read by the same code in the browser and sent nowhere. The person ticks and adds rows
+  (`mergeCheckEnv`: what is set stays unless ticked) and saves the profile. The runner's files are never read for it,
+  and the AI is not involved.
 
 ## Test plan
 

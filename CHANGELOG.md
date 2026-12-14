@@ -68,6 +68,13 @@ to a person).
   are masked (name and value; visible to the AI, so never a secret). A PM or admin sets it in the dev profile dialog;
   the runner writes the values over the masked copy. When a check fails and a masked value is a likely cause, the
   task page says so.
+- **Import for Environment for checks.** The dev profile dialog offers an Import: from the repository's committed
+  example files (`.env.example`, `.env.sample`, `.env.template`, `.env.dist`, at the root, common folders and one level
+  under `apps/`, `packages/` and `services/`, read through the code host) or from a pasted .env text, read in the
+  browser only. It is a preview: each name with its value and a tick box, merged with what is already set (new names
+  and changes are marked; a change starts unticked). Values that look secret start unticked and blank, and say the
+  value would be visible to the AI; a real .env committed by mistake is warned about and none of its rows start
+  ticked. Nothing is stored until the profile is saved, and nothing goes to the AI.
 - **Monitor.** Claude Code's Monitor tool, refused before, runs its command as a Bash call in the background (the
   background-wait rule holds); its WebSocket source is refused. `tail -f` and `grep --line-buffered` are reads.
 

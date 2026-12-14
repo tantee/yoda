@@ -35,6 +35,7 @@ import { canSeeProject, getWorkItemDetail } from '../work/queries.js'
 import { createWorkItem, isPmOrAdmin, lockItem } from '../work/engine.js'
 import { canManageProject } from '../projects/access.js'
 import { checkEvidenceUrl } from '../test-env/service.js'
+import { checkEnvImport } from '../projects/check-env-import.js'
 import { lockProject } from '../projects/access.js'
 
 const IdParams = z.object({ id: z.string().uuid() })
@@ -235,6 +236,23 @@ export function gitlabRoutes(app: FastifyInstance): void {
       .returning({ id: projectRepos.id })
     if (!row) throw notFound()
     return (await listProjectRepos(db(), id)).find((r) => r.id === repoId)
+  })
+
+  /**
+   * 1.87.0: Import for the environment for checks (a PM or admin): a preview from the repository's committed example
+   * files, secret-looking values blanked. Nothing is stored here, and nothing goes to the AI.
+   */
+  app.get('/projects/:id/repos/:repoId/check-env-import', async (request) => {
+    requireStaff(request)
+    const { id, repoId } = RepoParams.parse(request.params)
+    const me = request.me
+    if (!(await canSeeProject(db(), me, id))) throw notFound()
+    if (!(await canManageProject(db(), me, id))) throw forbidden()
+    const [repo] = await db().select().from(projectRepos).where(and(eq(projectRepos.id, repoId), eq(projectRepos.projectId, id)))
+    if (!repo) throw notFound()
+    const host = await hostForRepo(app.deps, repo)
+    if (!host) throw gitlabNotConnected()
+    return checkEnvImport(host, repoRef(repo), repo.defaultBranch, repo.devProfile?.checkEnv ?? [])
   })
 
   /** 1.67.0: the repository's role in the project (a PM or admin), read when a change is planned across repositories. */

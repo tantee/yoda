@@ -6107,6 +6107,30 @@
     "checkEnvHint": "Every .env file is masked while a runner works (••••). Values a build or test needs go here; the runner writes them over the masked .env.",
     "checkEnvNotice": "These values are visible to the AI agent and on the task page. Never put a password, token, key or patient data here.",
     "checkEnvInvalid": "Line {line}: write NAME=value (letters, digits and _ in the name).",
+    "import": {
+      "open": "Import from the repository or a .env text",
+      "fromRepo": "Read the repository’s example files",
+      "paste": "Paste a .env text",
+      "pasteLabel": ".env text",
+      "pasteHint": "Read in this browser only: nothing is sent or stored until you save.",
+      "read": "Read",
+      "files": "Read from: {files}",
+      "none": "No settings found.",
+      "realFiles": "The repository contains a real .env file ({files}). Its values are not taken in unless you tick them; a secret in it should be removed from the repository and changed.",
+      "secretPlaceholder": "looks secret: left blank",
+      "secretNote": "Looks secret. Whatever you enter here will be visible to the AI agent.",
+      "fromReal": "From a real .env file in the repository.",
+      "apply": "Add the ticked settings to the list",
+      "status": {
+        "new": "new",
+        "same": "already set",
+        "changed": "would change {current}"
+      },
+      "problem": {
+        "no_default_branch": "The repository has no default branch to read.",
+        "host_unavailable": "The repository could not be read now. Try again later, or paste a .env text."
+      }
+    },
     "save": "Save",
     "clear": "Clear",
     "saved": "Dev profile saved",
