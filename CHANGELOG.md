@@ -4,6 +4,41 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.86.0 — 2026-12-14
+
+**Any task outside Yoda: the brief and วางผลงาน.** No migration. Upgrade core and the portal. Builds on 1.85.0's mark
+and expected result. Design: [code agent handoff](docs/design/code-agent-handoff.md) §14 (D13-D19).
+
+- **The brief (สรุปงานสำหรับทำนอก Yoda).** On a task marked **ทำนอก Yoda**, its assignee or a planner gets a Markdown
+  brief to copy or download (`POST /tasks/:id/outside/brief`, never stored). It holds the task and its context pack,
+  the expected result and the done-when, how to hand it back, and a `yoda-result` template. For a form, the template
+  starts from the same fields the task page would show (stories from the requirements, the questions asked, the test
+  cases to run...), with a short guide to each field. It ends with an instruction for a chat AI: fill the template,
+  write people's text in the team language, do not invent facts.
+- **"Do not send to AI" projects get a brief for a person only (D18).** It carries the banner ห้ามส่งข้อความนี้ให้ AI,
+  has no AI instruction and no knowledge, and the page asks the person to promise before copying or downloading it.
+  A sensitive item gets the minimal pack; the report and its files stay in Yoda.
+- **วางผลงาน (paste the result).** The assignee pastes the filled result: the whole chat answer, the `yoda-result`
+  block, the JSON alone, or plain Markdown for a text task (D15). Yoda checks it against the expected result
+  (`POST /tasks/:id/outside/result`). It shows what is **still missing**: not JSON, a result made for another task,
+  fields that do not fit the form (with where, e.g. `data.stories[0].ac`). Missing parts block, and nothing is kept.
+  The form's own checks ("every story has two or more acceptance criteria") warn; the result is kept with a reason,
+  and the reason goes on the timeline (D17). A kept result goes into the person's draft: the form fills from it, and
+  they check it and submit the task in Yoda as usual.
+- **Decisions stay in Yoda (D16).** A review or approval can be prepared outside (its text and form), but approving or
+  asking for changes is pressed in Yoda by the person. A code step is handed back with `yoda-runner hand-back`.
+- **Per task kind:** the forms of intake, requirements, questions, design, test cases, code review, verify, deploy
+  and acceptance are read by their own schema; text tasks take Markdown; a step's file template is a note to attach
+  the filled file on the task page.
+- Each paste that is kept is a `task_handoffs` row (`channel: brief`, the contract and the text, for the audit) and a
+  `task.outside_result` event (`channel: paste`, the warnings and the reason).
+- **Security review (before release).** A sensitive item's brief names it by its neutral title only and leaves its
+  description out, also in the person-only brief. A pasted review or approval never ticks what the reviewer attests
+  (the code review checklist, design verdicts, an approval reason): those arrive unticked, with a note. The paste is
+  read in one pass over its lines, so a paste of many unclosed fences cannot hold a core worker.
+- Not in this release: MCP `submit_handoff` for an agent to hand back a form task with a token (§14.8 step 3), and
+  uploading files inside a pasted bundle (attach them on the task page).
+
 ## 1.85.0 — 2026-12-14
 
 **Work outside Yoda, and a code step in your own code agent (ทำในโค้ดเอเจนต์).** One migration

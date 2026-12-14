@@ -33,6 +33,8 @@ const view = (o: Partial<OutsideView> = {}): OutsideView => ({
   canMark: true,
   canTake: false,
   canIssue: false,
+  canBrief: false,
+  canPaste: false,
   handoff: null,
   ...o,
 })
