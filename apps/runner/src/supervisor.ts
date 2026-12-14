@@ -621,13 +621,19 @@ function judgeSpec(name: string, spec: Spec, args: string[], worktree: string, r
 /**
  * sed as a filter that prints (1.82.0): `sed -n '<lines>p' <file>`, and `… | sed -E 's/a/b/g'`. Options that only
  * change how it reads (`-n`, `-E`/`-r`, `-s`, `-u`, `-z`, `-e`), and a script of commands that only print or edit the
- * text it reads (`sedPrints`). Writing in place (`-i`), a script file (`-f`) and the commands that write a file or
- * run one (`w`, `W`, `r`, `R`, `e`, `s///w`, `s///e`) go to supervision.
+ * text it reads (`sedPrints`). A script file (`-f`) and the commands that write a file or run one (`w`, `W`, `r`, `R`,
+ * `e`, `s///w`, `s///e`) go to supervision. 1.83.1: writing in place (`-i`) the worktree's own files, like the Edit
+ * tool, and adding text (`a`, `i`, `c`).
  */
 function judgeSed(args: string[], worktree: string, roots: string[]): Verdict {
   const scripts: string[] = []
   const files: string[] = []
   let fromE = false
+  // 1.83.1: editing in place (`-i`, `-i ''`, `-i.bak`, `--in-place[=.bak]`), GNU and BSD.
+  let inPlace = false
+  // BSD's `-i ''`: GNU would read '' as the script and the next word as a file, so that word must be one too.
+  let ambiguous = false
+  const suffix = (x: string) => /^[\w.~-]*$/.test(x)
   for (let i = 0; i < args.length; i++) {
     const a = args[i]!
     if (a === '--') {
@@ -635,6 +641,18 @@ function judgeSed(args: string[], worktree: string, roots: string[]): Verdict {
       break
     }
     if (/^-[nErsuz]+$/.test(a) || ['--quiet', '--silent', '--regexp-extended', '--separate', '--unbuffered', '--null-data', '--posix', '--sandbox'].includes(a)) continue
+    const ip = /^-[nErsuz]*i(.*)$/.exec(a) ?? (a === '--in-place' ? [a, ''] : a.startsWith('--in-place=') ? [a, a.slice(11)] : null)
+    if (ip) {
+      // A backup suffix with no folder in it (`-i'bak/*'` would write the backup elsewhere).
+      if (!suffix(ip[1]!)) return asked(`sed ${a}: a backup suffix with a folder in it writes elsewhere`)
+      inPlace = true
+      const next = args[i + 1]
+      if (!ip[1] && a.startsWith('-i') && next !== undefined && (next === '' || /^\.[\w.~-]*$/.test(next))) {
+        ambiguous = next === ''
+        i++
+      }
+      continue
+    }
     const e = /^-[nErsuz]*e(.*)$/.exec(a) ?? (a.startsWith('--expression=') ? [a, a.slice(13)] : null)
     if (e || a === '--expression') {
       const v = e?.[1] ? e[1] : args[++i]
@@ -650,7 +668,20 @@ function judgeSed(args: string[], worktree: string, roots: string[]): Verdict {
   if (!scripts.length) return asked('sed without a script')
   for (const sc of scripts) {
     if (isDynamic(sc)) return asked('a sed script the runner\'s policy cannot know')
-    if (!sedPrints(sc)) return asked('a sed script with a command that may write a file or run a program (w, r, e, a, i, c …): only printing and s/…/…/ edits run without a person')
+    if (!sedPrints(sc)) return asked('a sed script with a command that may write a file or run a program (w, W, r, R, e, s///w, s///e): only printing, adding text and s/…/…/ edits run without a person')
+  }
+  if (inPlace) {
+    // 1.83.1: what the Edit tool already does: change files in the worktree. Each file (links followed) is in the
+    // worktree, and not git's, Claude Code's, a hook's or a credential file.
+    if (!files.length) return asked('sed -i without a file')
+    for (const o of [...files, ...(ambiguous ? scripts.slice(0, 1) : [])]) {
+      if (isDynamic(o)) return asked(`sed -i on a file the runner's policy cannot know (${shownWord(o)})`)
+      const real = canon(o, worktree)
+      if (!inside(real, [canon(worktree)])) return asked(`sed -i changes ${o}, outside the worktree`)
+      const parts = [...o.toLowerCase().split('/'), ...relative(canon(worktree), real).toLowerCase().split('/')]
+      if (parts.some((x) => ['.git', '.claude', '.husky', '.githooks'].includes(x)) || secretPath(o) || secretPath(real)) return asked(`sed -i changes ${o}, which is git's, Claude Code's, a hook's or may hold credentials`)
+    }
+    return allowed('sed -i edits files in the worktree')
   }
   for (const o of files) {
     const bad = checkPath(o, worktree, roots)
@@ -743,6 +774,12 @@ export function sedPrints(script: string): boolean {
     const c = s[i] ?? ''
     i++
     if (c === '{') continue
+    if ((c === 'a' || c === 'i' || c === 'c') && i <= s.length) {
+      // 1.83.1: text to add (`a\ text`, `a text`, GNU and BSD): everything to the end of the line (a backslash-newline
+      // goes on) is text, never a command; it only ends up in the output.
+      for (; i < s.length && s[i] !== '\n'; i++) if (s[i] === '\\') i++
+      continue
+    }
     if ('pPdDnNgGhHxz=l'.includes(c) && c) {
       // (l takes an optional line length)
       if (c === 'l') while (/\d/.test(s[i] ?? '')) i++

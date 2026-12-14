@@ -541,6 +541,9 @@ pushing. Everything else is the runner's policy or Yoda's AI:
   read-only root. A background call that waits (re-review 3, R2) is allowed when it only waits, prints, tests and
   reads files in that folder (`readsOnlyTaskOutput`: every file word inside it, links followed, grep's pattern the only
   other word): no worktree link can reach it.
+  `judgeSed` takes `-i` (GNU and BSD forms) when every file, links followed, is in the worktree and not `.git/`,
+  `.claude/`, `.husky/`, `.githooks/` or a credential file, the script is inline and `sedPrints` (which now reads
+  `a`, `i`, `c` text to the end of its line); with BSD's `-i ''` the next word is checked as a worktree file too.
 
 Data: migrations `0097_project_runner_auto_mode` (`projects.runner_auto_mode`) and `0096_approval_late_answers` (`tool_approvals.late_at`, `used_by_id`, `awaited_at`, `await_why`;
 `tasks.parked_approval_id`).

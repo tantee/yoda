@@ -6,7 +6,7 @@ as a GitHub Release, and the version without the `v` is the image tag a host run
 
 ## 1.83.1 — 2026-12-14
 
-**Runner approvals: two harmless commands from the first live 1.82 round no longer go to a person.** No migration.
+**Runner approvals: harmless commands from the first live 1.82 rounds no longer go to a person.** No migration.
 Upgrade runners (core and the portal are unchanged apart from the version).
 
 - **Reads with globs.** `grep -n "discountByCategory\|Discount.*Category\|calculateAmountDue"
@@ -28,6 +28,15 @@ Upgrade runners (core and the portal are unchanged apart from the version).
   root, so polling and tailing its output need no person. A wait in the background (`f=…/tasks/<id>.output; until
   grep -q "exited\|BUILD" "$f"; do sleep 5; done; cat "$f"`) runs too when all it reads is that folder: nothing there
   is in the worktree. A background wait that reads the worktree or anywhere else still goes to a person.
+- **sed -i in the worktree.** `sed -i '' 's/…/…\n  payerDueLines,/' tests/unit/multiplePayer.test.mjs` and `sed -i ''
+  '33a\ <dependency>…</dependency>' pom.xml` asked a person ("sed -i writes files in place"). Editing the worktree's
+  own files is what the Edit tool already does, so `sed -i` runs without a person (GNU and BSD forms: `-i`, `-i ''`,
+  `-i .bak`, `-i.bak`, `--in-place[=.bak]`) when every file, links followed, is in the worktree and is not git's
+  (`.git/`), a hook's (`.husky/`, `.githooks/`), Claude Code's (`.claude/`) or a credential file (`.env`), the script
+  is inline (`-e` or the first word, never `-f`), and it has no command that runs a program or reads or writes another
+  file (`e`, `s///e`, `w`, `W`, `s///w`, `r`, `R`). Adding text (`a`, `i`, `c`) is read as text to the end of its line,
+  in any sed. With BSD's `-i ''`, the next word must be a worktree path too (GNU would read it as a file). A backup
+  suffix with a folder in it (`-i'/tmp/*'`) still goes to a person. `perl -pi -e` is unchanged.
 
 ## 1.83.0 — 2026-12-14
 

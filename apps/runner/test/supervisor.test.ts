@@ -79,7 +79,7 @@ describe('the runner\'s written policy (1.80.0)', () => {
   })
 
   it('escalates builds, anything it cannot read, and read commands that write or run', () => {
-    for (const cmd of ['./mvnw -v', 'sh ./mvnw -q test', 'npm install', 'curl https://example.org', 'echo $(id)', 'find . -name x -exec rm {} \\;', "sed -i 's/a/b/' pom.xml", 'FOO=1 git status', 'git stash', 'sleep 100 &']) {
+    for (const cmd of ['./mvnw -v', 'sh ./mvnw -q test', 'npm install', 'curl https://example.org', 'echo $(id)', 'find . -name x -exec rm {} \\;', "sed -i 's/a/b/w /tmp/x' pom.xml", 'FOO=1 git status', 'git stash', 'sleep 100 &']) {
       expect(verdict(cmd), cmd).toBe('escalate')
     }
   })
@@ -601,7 +601,7 @@ describe('1.82.0: the bar a person sees (live T-HIS commands)', () => {
       './mvnw deploy',
       'npm publish',
       "sed -E 's/a/b/w out' src/a",
-      "sed -i 's/a/b/' src/a",
+      "sed -i 's/a/b/' ../src/a",
       'bash -c "ls"',
       'git status &',
       'while true; do sleep 1; done &',
@@ -628,7 +628,7 @@ describe('1.82.0: the bar a person sees (live T-HIS commands)', () => {
   })
 
   it('reads a sed script as print-only or not', () => {
-    for (const s of ['1,40p', 's/^/  /', 's/a/b/g', '/x/d', 'y/ab/cd/', '/a/,/b/{p}']) expect(sedPrints(s), s).toBe(true)
+    for (const s of ['1,40p', 's/^/  /', 's/a/b/g', '/x/d', 'y/ab/cd/', '/a/,/b/{p}', '33a\\ <x/>', '1i\\\ntext', '$a text; w /tmp/x']) expect(sedPrints(s), s).toBe(true)
     for (const s of ['s/a/b/w out', 'w out', 'r /etc/passwd', 'e id', 's/a/b/e', 'W x']) expect(sedPrints(s), s).toBe(false)
   })
 })
@@ -1369,6 +1369,47 @@ describe('1.83.1: live T-HIS round: reads with globs, and the agent polling its 
     } finally {
       rmSync(linked)
     }
+  })
+
+  it("sed -i edits the worktree's own files (the live line and round 10's pom.xml edit), and nothing else", () => {
+    const LIVE_SED = "sed -i '' 's/suggestPaymentLines, ..., cashierPeriodTotals,/...\\n  payerDueLines,/' tests/unit/multiplePayer.test.mjs && grep -n payerDueLines tests/unit/multiplePayer.test.mjs"
+    const POM = "sed -i '' '33a\\ <dependency><groupId>commons-io</groupId><artifactId>commons-io</artifactId><version>2.20.0</version></dependency>' pom.xml && sed -n 30,40p pom.xml"
+    for (const cmd of [
+      LIVE_SED,
+      POM,
+      "sed -i 's/a/b/g' src/a.ts",
+      "sed -i.bak -e 's/a/b/' -e '/x/d' src/a.ts",
+      "sed -i .bak 's/a/b/' src/a.ts",
+      "sed --in-place=.orig -E 's/(a)/\\1b/' src/a.ts src/b.ts",
+      "sed -ni '1,5p' src/a.ts",
+    ]) expect(judge(cmd), cmd).toMatchObject({ verdict: 'allow' })
+    mkdirSync(join(wt, '.git'), { recursive: true })
+    for (const cmd of [
+      // Commands that run a program or write elsewhere.
+      "sed -i 's/x/y/e' src/a.ts",
+      "sed -i 'w /tmp/x' src/a.ts",
+      "sed -i 's/x/y/w /tmp/x' src/a.ts",
+      "sed -i '1e id' src/a.ts",
+      "sed -i 'r /etc/passwd' src/a.ts",
+      "sed -i 'W out' src/a.ts",
+      // A script file.
+      'sed -i -f script.sed src/a.ts',
+      // A file outside the worktree, through a link out, or git's, a hook's, Claude Code's, a credential file.
+      "sed -i 's/a/b/' ../other/a.ts",
+      "sed -i 's/a/b/' /etc/hosts",
+      "sed -i 's/a/b/' out.txt",
+      "sed -i 's/a/b/' .git/config",
+      "sed -i 's/a/b/' .git/hooks/pre-commit",
+      "sed -i 's/a/b/' .husky/pre-commit",
+      "sed -i 's/a/b/' .claude/settings.json",
+      "sed -i 's/a/b/' .env",
+      // No file, a file nobody can know, a backup suffix with a folder in it.
+      "sed -i 's/a/b/'",
+      'sed -i "s/a/b/" "$F"',
+      "sed -i'/tmp/*' 's/a/b/' src/a.ts",
+      // BSD's -i '': GNU reads '' as the script and the next word as a file, which must be in the worktree too.
+      "sed -i '' /tmp/p src/a.ts",
+    ]) expect(judge(cmd).verdict, cmd).not.toBe('allow')
   })
 })
 
