@@ -4,6 +4,7 @@ import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { DevProfile } from '@yoda/shared'
+import { envFilesUnder, maskedCopyPath, writeMaskedCopy } from './env-mask.js'
 import { containerArgs, fillCommand, checkEnv, type ChecksPlan, type SandboxConfig } from './verify.js'
 
 /**
@@ -145,7 +146,21 @@ type Step = { argv: string[] }
  * One baked check: what the agent sees, the steps the tool runs, and the variables it needs from the runner. 1.82.0:
  * `run` is the sandbox itself (`yoda-check run <command>`): its one step holds RUN_SLOT where the agent's command goes.
  */
-export type Baked = { name: CheckName | 'run'; command: string; fetch: boolean; steps: Step[]; env: Record<string, string>; image: string | null }
+export type Baked = {
+  name: CheckName | 'run'
+  command: string
+  fetch: boolean
+  steps: Step[]
+  env: Record<string, string>
+  image: string | null
+  /**
+   * Security review of PR #170, B1: the folders whose .env files the tool looks for at each call (the worktree, the
+   * round's other checkouts). `run` mounts each one's masked copy over it (`envMasks`, written when the tool is
+   * installed; an empty file for one that came later); every check's output has their values taken out.
+   */
+  envScan?: string[]
+  envMasks?: Record<string, string>
+}
 
 /** Where `yoda-check run` puts the agent's command (quoted word by word) in the sandbox's `sh -c`. */
 export const RUN_SLOT = '__YODA_CHECK_RUN__'
@@ -184,6 +199,8 @@ export function bakeChecks(o: {
   gid?: number
   /** 1.82.0: folders `yoda-check run` reads besides the worktree (the round's other checkouts, package caches), read-only. */
   runReadOnly?: string[]
+  /** B1: the folders that may hold the owner's .env files (the worktree, the round's other checkouts). */
+  envScan?: string[]
 }): Baked[] {
   const env = o.env ?? process.env
   const out: Baked[] = []
@@ -224,15 +241,16 @@ export function bakeChecks(o: {
       const keep: Record<string, string> = {}
       for (const k of ENGINE_ENV) if (env[k] !== undefined) keep[k] = env[k]!
       for (const [k, v] of Object.entries(o.engineEnv ?? {})) keep[k] = v
-      out.push({ name, command, fetch: !!f, steps: [...fetchSteps, run(name, o.dir, o.gitDirs, false, command)], env: keep, image: o.image })
+      const scan = { envScan: o.envScan ?? [o.dir] }
+      out.push({ name, command, fetch: !!f, steps: [...fetchSteps, run(name, o.dir, o.gitDirs, false, command)], env: keep, image: o.image, ...scan })
       // 1.82.0: the same container for any command of the agent's (`yoda-check run`): no network, only the worktree.
-      if (!out.some((b) => b.name === 'run')) out.push({ name: 'run', command: RUN_SLOT, fetch: false, steps: [run('run', o.dir, [...o.gitDirs, ...(o.runReadOnly ?? [])], false, RUN_SLOT)], env: keep, image: o.image })
+      if (!out.some((b) => b.name === 'run')) out.push({ name: 'run', command: RUN_SLOT, fetch: false, steps: [run('run', o.dir, [...o.gitDirs, ...(o.runReadOnly ?? [])], false, RUN_SLOT)], env: keep, image: o.image, ...scan })
     } else {
       // Security review L2: the runner's own variables only, not the `verifyEnv` pass-throughs (they may be tokens),
       // and nothing of them written into the tool. On this machine the owner's own home stays (their build settings).
       const keep: Record<string, string> = {}
       for (const [k, v] of Object.entries(checkEnv(env, []))) if (v !== undefined) keep[k] = v
-      out.push({ name, command, fetch: false, steps: [{ argv: ['sh', '-c', command] }], env: keep, image: null })
+      out.push({ name, command, fetch: false, steps: [{ argv: ['sh', '-c', command] }], env: keep, image: null, envScan: o.envScan ?? [o.dir] })
       // Security review of PR #163, B4: no `run` here. On this machine it would be any command of the agent's on the
       // host (the network, the owner's secrets); host mode trusts only the repository's fixed check commands.
     }
@@ -253,8 +271,110 @@ export function bakeChecks(o: {
 export const CHECK_TOOL_SOURCE = String.raw`
 import { spawn, spawnSync } from 'node:child_process'
 const explainCheckFailure = ${'$'}{EXPLAIN}
-import { appendFileSync, readFileSync } from 'node:fs'
+import { appendFileSync, readdirSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
+
+// Security review of PR #170, B1: the owner's .env files. The agent's own commands (run) see masked copies mounted over
+// them; every check's output has their values taken out (a profile's build may need the real values).
+const ENV_NAME = /^\.env(\.[^/]+)?$/i
+const ENV_TEMPLATE = /^\.env\.(example|sample)$/i
+function envFiles(dirs) {
+  const out = []
+  let seen = 0
+  for (const dir of dirs) {
+    const stack = [dir]
+    while (stack.length) {
+      const d = stack.pop()
+      let entries
+      try {
+        entries = readdirSync(d, { withFileTypes: true })
+      } catch {
+        continue
+      }
+      for (const e of entries) {
+        if (++seen > 50000) return null
+        const path = d + '/' + e.name
+        if (ENV_NAME.test(e.name) && !ENV_TEMPLATE.test(e.name)) out.push({ path, file: e.isFile() })
+        else if (e.isDirectory() && e.name !== '.git' && e.name !== 'node_modules') stack.push(path)
+      }
+    }
+  }
+  return out
+}
+const MASKED = '\u2022\u2022\u2022\u2022'
+const PLAIN = /^(true|false|null|none|yes|no|on|off|\d{1,5})$/i
+/** The values in the .env files (and their base64, hex and URL forms), longest first. */
+function secretValues(files) {
+  const vals = new Set()
+  const add = (v) => {
+    v = v.trim()
+    if (v.length < 4 || PLAIN.test(v)) return
+    const b = Buffer.from(v)
+    for (const x of [v, b.toString('base64'), b.toString('base64').replace(/=+$/, ''), b.toString('base64url'), b.toString('hex'), encodeURIComponent(v), JSON.stringify(v).slice(1, -1)]) if (x.length >= 4) vals.add(x)
+  }
+  for (const f of files) {
+    if (!f.file) continue
+    let text
+    try {
+      text = readFileSync(f.path, 'utf8')
+    } catch {
+      continue
+    }
+    let open = null
+    for (const line of text.split('\n')) {
+      if (open) {
+        const end = line.indexOf(open)
+        add(end >= 0 ? line.slice(0, end) : line)
+        if (end >= 0) open = null
+        continue
+      }
+      const m = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_.-]*)\s*[=:]\s*(.*)$/.exec(line)
+      if (!m) {
+        add(line)
+        continue
+      }
+      let v = m[2].trim()
+      const q = v[0]
+      if (q === '"' || q === "'") {
+        const end = v.indexOf(q, 1)
+        if (end < 0) open = q
+        v = end > 0 ? v.slice(1, end) : v.slice(1)
+      } else v = v.replace(/\s+#.*$/, '')
+      // A plainly non-secret setting (the mode, a port, a URL without credentials) stays readable in the output.
+      if (/^(NODE_ENV|APP_ENV|RAILS_ENV|ENV|PORT|HOST|HOSTNAME|TZ|LANG|LOG_LEVEL|DEBUG)$/i.test(m[1]) && /^[A-Za-z0-9_.:-]{1,40}$/.test(v)) continue
+      if (/_URL$/i.test(m[1]) && /^https?:\/\/[A-Za-z0-9_.:-]+(\/[A-Za-z0-9_./-]*)?$/.test(v)) continue
+      add(v)
+      // A value's parts (a URL's password, a DSN's): each long run that looks like a key or password.
+      for (const part of v.split(/[^A-Za-z0-9_+/=-]+/)) if (part.length >= 16 || (part.length >= 6 && /\d/.test(part) && /[A-Za-z]/.test(part))) add(part)
+    }
+  }
+  return [...vals].sort((a, b) => b.length - a.length)
+}
+function redactor(secrets, write) {
+  if (!secrets.length) return { push: (d) => write(d.toString()), end: () => {}, clean: (t) => t }
+  const keep = secrets[0].length - 1
+  const clean = (t) => {
+    for (const x of secrets) if (t.includes(x)) t = t.split(x).join(MASKED)
+    return t
+  }
+  let buf = ''
+  return {
+    clean,
+    push(d) {
+      const t = clean(buf + d.toString())
+      // A value never holds a newline: all up to the last one goes; else all but what could start a value.
+      const cut = Math.max(t.lastIndexOf('\n') + 1, t.length - keep)
+      if (cut > 0) write(t.slice(0, cut))
+      buf = t.slice(Math.max(cut, 0))
+    },
+    end() {
+      if (buf) write(clean(buf))
+      buf = ''
+    },
+  }
+}
+let SECRETS = null
+const secrets = (check) => (SECRETS ??= secretValues(envFiles(check.envScan || []) || []))
 
 const { checks: CHECKS, log: LOG, timeoutMs: TIMEOUT_MS, mark: MARK } = JSON.parse(readFileSync(new URL('./yoda-check.json', import.meta.url), 'utf8'))
 const ORDER = ['install', 'typecheck', 'lint', 'test']
@@ -276,7 +396,7 @@ for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP']) {
   })
 }
 
-function runStep(step, env, errTail) {
+function runStep(step, env, errTail, hidden = []) {
   return new Promise((resolve) => {
     const argv = step.argv.slice()
     const at = argv.indexOf('--name')
@@ -286,6 +406,12 @@ function runStep(step, env, errTail) {
     let settled = false
     let timedOut = false
     let child
+    const out = redactor(hidden, (t) => process.stdout.write(t))
+    const err = redactor(hidden, (t) => {
+      process.stderr.write(t)
+      errTail.text = (errTail.text + t).slice(-4000)
+    })
+    let closed = null
     const done = (code) => {
       if (settled) return
       settled = true
@@ -296,7 +422,12 @@ function runStep(step, env, errTail) {
       else if (c && c.group) {
         try { process.kill(-c.child.pid, 'SIGKILL') } catch {}
       }
-      resolve(code)
+      // What the step printed last, its values taken out, before the result.
+      Promise.race([closed ?? Promise.resolve(), new Promise((r) => setTimeout(r, 2000))]).then(() => {
+        out.end()
+        err.end()
+        resolve(code)
+      })
     }
     const timer = setTimeout(() => {
       timedOut = true
@@ -305,12 +436,12 @@ function runStep(step, env, errTail) {
     try {
       // Under the keeper, the leader of the step's own group (security review M2, 1.79.1): its command line carries the
       // run's marker, which is how the run's cleanup knows a group this tool started.
-      child = spawn(process.execPath, [KEEPER, 'yoda-check-keeper:' + MARK, ...argv], { stdio: ['inherit', 'inherit', 'pipe', 'ipc'], env, detached: group })
-      // The error output goes on to the agent, and its end is kept to say why a step failed (1.80.0).
-      child.stderr.on('data', (d) => {
-        process.stderr.write(d)
-        errTail.text = (errTail.text + d.toString()).slice(-4000)
-      })
+      child = spawn(process.execPath, [KEEPER, 'yoda-check-keeper:' + MARK, ...argv], { stdio: ['inherit', 'pipe', 'pipe', 'ipc'], env, detached: group })
+      closed = new Promise((r) => child.on('close', r))
+      // The output goes on to the agent without the .env files' values (B1); the error output's end is kept to say
+      // why a step failed (1.80.0).
+      child.stdout.on('data', (d) => out.push(d))
+      child.stderr.on('data', (d) => err.push(d))
     } catch (e) {
       process.stderr.write('yoda-check: could not start: ' + e.message + '\n')
       return done(127)
@@ -331,6 +462,26 @@ function runStep(step, env, errTail) {
 const RUN = CHECKS.find((c) => c.name === 'run')
 const NAMED = CHECKS.filter((c) => c.name !== 'run')
 const shq = (w) => (/^[A-Za-z0-9_./:=@%+,-]+$/.test(w) ? w : "'" + w.replaceAll("'", "'\\''") + "'")
+
+/**
+ * Re-review of PR #170, R7: what the container's shell runs first. Every .env file it can see under the scanned folders
+ * (as the scan on the runner looks: not in .git or node_modules) must be a mount point, so a folder renamed between the
+ * scan and the start leaves no real file in reach: the command is not run (exit 125). No find, or a .env file and no
+ * mount table to check it against: not run.
+ */
+function envGuard(dirs) {
+  const q = (w) => "'" + w.replaceAll("'", "'\\''") + "'"
+  const not = (why) => "{ echo " + q('yoda-check run: not run: ' + why) + " >&2; exit 125; }"
+  return [
+    'command -v find >/dev/null 2>&1 || ' + not('the sandbox has no find to check that the .env files are masked'),
+    'find ' + (dirs.length ? dirs.map(q).join(' ') : '.') + " \\( -name .git -o -name node_modules \\) -prune -o \\( -iname .env -o -iname '.env.*' \\) ! -iname .env.example ! -iname .env.sample -print | { yoda_m=; while IFS= read -r yoda_f; do",
+    '  if [ -z "$yoda_m" ]; then [ -r /proc/self/mountinfo ] || ' + not('the sandbox cannot check that the .env files are masked') + '; yoda_m=" "; while read -r _ _ _ _ yoda_p _; do yoda_m="$yoda_m$yoda_p "; done < /proc/self/mountinfo; fi',
+    '  case "$yoda_m" in *" $yoda_f "*) ;; *) echo "yoda-check run: not run: $yoda_f is not masked" >&2; exit 125;; esac',
+    'done; } || exit 125',
+    'unset yoda_m yoda_p yoda_f',
+    '',
+  ].join('\n')
+}
 
 /** 1.82.0: yoda-check run <command…>: the agent's own command in the same sandbox as the checks. */
 async function runOwn(words) {
@@ -354,7 +505,28 @@ async function runOwn(words) {
   const errTail = { text: '' }
   let exit = 0
   for (const step of RUN.steps) {
-    exit = await runStep({ argv: step.argv.map((a) => (a === RUN.command ? command : a)) }, RUN.env, errTail)
+    // B1: each .env file in the folders the sandbox mounts, its masked copy mounted over it (an empty file for one that
+    // came after the tool was installed). One that is a link or no plain file, or too many files to look at: not run.
+    // Re-review of PR #170, R7: looked for right before each container starts, and checked again inside it (below).
+    const found = envFiles(RUN.envScan || [])
+    if (found === null) {
+      process.stderr.write('yoda-check run: not run: the worktree has too many files to find every .env file in it\n')
+      return 2
+    }
+    const odd = found.find((f) => !f.file || /[:,\s\\]/.test(f.path))
+    if (odd) {
+      process.stderr.write('yoda-check run: not run: ' + odd.path + ' is a link, not a plain file, or has a ":", "," or space in its path\n')
+      return 2
+    }
+    const mounts = found.flatMap((f) => ['-v', ((RUN.envMasks || {})[f.path] || '/dev/null') + ':' + f.path + ':ro'])
+    const argv = step.argv.map((a) => (a === RUN.command ? envGuard(RUN.envScan || []) + command : a))
+    const w = argv.indexOf('-w')
+    if (w > 0) argv.splice(w, 0, ...mounts)
+    else if (mounts.length) {
+      process.stderr.write('yoda-check run: not run: the sandbox cannot hide the .env files\n')
+      return 2
+    }
+    exit = await runStep({ argv }, RUN.env, errTail, secrets(RUN))
     if (exit !== 0) break
   }
   if (exit === 124) process.stderr.write('yoda-check run: timed out\n')
@@ -368,7 +540,7 @@ async function main() {
   if (arg === 'run') return runOwn(process.argv.slice(3))
   if (!arg || arg === 'list' || arg === '--help' || arg === '-h') {
     process.stdout.write('yoda-check: runs this repository\'s checks in the runner\'s sandbox.\nUsage: yoda-check <' + NAMED.map((c) => c.name).join('|') + '|all>' + (RUN ? ', or yoda-check run <command> for a command of your own' : '') + '\n')
-    for (const c of NAMED) process.stdout.write('  ' + c.name + ': ' + c.command + (c.fetch ? ' (after fetching the dependencies of the default branch\'s build files)' : '') + '\n')
+    for (const c of NAMED) process.stdout.write('  ' + c.name + ': ' + redactor(secrets(c), () => {}).clean(c.command) + (c.fetch ? ' (after fetching the dependencies of the default branch\'s build files)' : '') + '\n')
     if (RUN) process.stdout.write('  run <command>: your command, in the same sandbox (only this worktree, no network)\n')
     return NAMED.length || RUN ? 0 : 1
   }
@@ -384,14 +556,14 @@ async function main() {
       process.stderr.write('yoda-check: no "' + name + '" check for this repository. Known: ' + NAMED.map((x) => x.name).join(', ') + (RUN ? ', run <command>' : '') + '\n')
       return 2
     }
-    process.stdout.write('yoda-check ' + name + ': ' + c.command + '\n')
+    process.stdout.write(redactor(secrets(c), () => {}).clean('yoda-check ' + name + ': ' + c.command + '\n'))
     const started = Date.now()
     let exit = 0
     const errTail = { text: '' }
     for (const [i, step] of c.steps.entries()) {
       if (c.fetch && i === 0) process.stdout.write('yoda-check ' + name + ': fetching the dependencies of the default branch\'s build files\n')
       errTail.text = ''
-      exit = await runStep(step, c.env, errTail)
+      exit = await runStep(step, c.env, errTail, secrets(c))
       if (exit === 124) process.stderr.write('yoda-check: ' + name + ' timed out\n')
       if (exit !== 0) break
     }
@@ -407,7 +579,8 @@ async function main() {
   }
   return code
 }
-main().then((code) => process.exit(code))
+// Everything written reaches the agent before the tool ends (a pipe is written asynchronously on some systems).
+main().then((code) => process.stdout.write('', () => process.stderr.write('', () => process.exit(code))))
 `
 
 /** The tool's source with the failure explainer in it (one function, shared with the runner). */
@@ -524,6 +697,24 @@ export async function installCheckTool(
   const mark = randomBytes(16).toString('hex')
   const bin = await mkdtemp(join(tmpdir(), 'yoda-runner-check-'))
   const tool = join(bin, 'yoda-check.mjs')
+  // B1: each .env file the agent's own commands could see in the sandbox gets a masked copy, mounted over it.
+  const run = baked.find((b) => b.name === 'run')
+  if (run) {
+    const masks: Record<string, string> = {}
+    for (const dir of run.envScan ?? []) {
+      const found = envFilesUnder(dir)
+      for (const real of found ?? []) {
+        const to = maskedCopyPath(join(bin, 'env'), real)
+        try {
+          writeMaskedCopy(real, to)
+          masks[real] = to
+        } catch {
+          // Not readable as a plain file: the tool mounts an empty one over it.
+        }
+      }
+    }
+    run.envMasks = masks
+  }
   await writeFile(join(bin, 'yoda-check.json'), JSON.stringify({ checks: baked, log: o.log, timeoutMs: o.timeoutMs, mark }), { mode: 0o400 })
   await writeFile(tool, checkToolSource(), { mode: 0o500 })
   // Not executable: only `yoda-check` (the runner's node) starts it.

@@ -21,7 +21,11 @@ export async function loadDevProfile(ws: Pick<Workspace, 'dir' | 'gitDir'>, base
     if (text === null) continue
     try {
       const parsed = StoredDevProfile.safeParse(path.endsWith('.json') ? JSON.parse(text) : parse(text))
-      if (parsed.success) return usable(parsed.data, 'repo', path)
+      if (parsed.success) {
+        // 1.87.0: the environment for checks is set in Yoda only, never by the repository.
+        const { checkEnv: _fromRepo, ...profile } = parsed.data
+        return usable(profile, 'repo', path)
+      }
       return { ...fallback(fromSettings), problem: `${path}: ${parsed.error.issues.map((i) => `${i.path.join('.') || '(root)'} ${i.message}`).join('; ')}` }
     } catch (err) {
       return { ...fallback(fromSettings), problem: `${path}: ${err instanceof Error ? err.message : String(err)}` }

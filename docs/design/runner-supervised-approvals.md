@@ -552,6 +552,196 @@ pushing. Everything else is the runner's policy or Yoda's AI:
 Data: migrations `0097_project_runner_auto_mode` (`projects.runner_auto_mode`) and `0096_approval_late_answers` (`tool_approvals.late_at`, `used_by_id`, `awaited_at`, `await_why`;
 `tasks.parked_approval_id`).
 
+## I. A .env file read masked, and a command the rules cannot read judged by Yoda's AI (1.87.0)
+
+Two decisions of the owner's after the live 1.82 rounds.
+
+**Masked .env reads.** An agent reading `.env` (or `.env.*`) is not sent to a person: it reads a masked copy. The
+runner keeps the copies in a private folder of the run's (`maskDir`, 0700, a read root that is never writable,
+removed with the supervisor). `env-mask.ts` writes them. Names are kept, and so are the values of a short list of
+plainly non-secret names (`NODE_ENV`, `APP_ENV`, `PORT`, `HOST`, `TZ`, `LOG_LEVEL`, `*_URL`, `*_URI`, `*_HOST`,
+`*_PORT`, `*_ENV`, `*SCHEMA*`), unless the name itself says secret (`AUTH`, `TOKEN`, `KEY`, `SECRET`, …) or the value
+has credentials in it (`user:pass@`, `user@` in a URL, `token=`/`key=`-style parameters, a long base64 or hex run,
+quotes, `$`, a backslash). Every other value, every comment, every line that is not `NAME=value` and every line of a
+multi-line quoted value is `••••`. The real file is opened by the runner only, without following a link (`O_NOFOLLOW`,
+a regular file, at most 1 MiB), and the copy is written whole and then moved into place. `.env.example` and
+`.env.sample` are templates: read as they are (`secretPath` no longer counts them).
+
+- *Bash.* `judgeLocally` rewrites a reader's file operand (cat, head, tail, grep, rg, sed, awk, cut, sort, uniq, wc,
+  nl; grep's and awk's first operand is their pattern or program) and `< .env` to the copy, when the file is, links
+  followed, a regular `.env` file inside the read roots. A recursive search of a folder that holds one (grep -r, rg)
+  gets `--exclude=.[eE][nN][vV]` / `--exclude=.[eE][nN][vV].*` or `--iglob '!.env'` / `--iglob '!.env.*'`. The
+  rewritten line is judged again as a whole, and only an allowed one runs (`updated`, `masks`). Anything else that
+  names a .env file goes on as before: `cp .env x`, `base64`, `xxd`, `od`, `strings`, `source .env`,
+  `set -a; . .env`, `--env-file`, a glob such as `.en*` (the line is then a program, and programs are not rewritten),
+  a `for` loop over it. `awk` is now read too (`judgeAwk`: `-F` and `-v` only, an inline program without `system`,
+  `getline`, a pipe, a redirect, `close`, `fflush`, `ENVIRON`, `PROCINFO` or `@`). Reading a file in with `<` is
+  allowed like any other read in the roots.
+- *Read and Grep.* A Read or Grep whose path is, links followed, a .env file gets `updatedInput` with the copy's path
+  (a template gets a plain copy). A Grep through a folder: Claude Code leaves out files its `Read` deny rules match, and
+  a code run's agent gets `Read(//**/.env)` and `Read(//**/.env.*)` (`ENV_READ_DENIALS`). They also refuse a .env read
+  outright if the hook does not answer.
+- *The hook.* Outside auto mode, Claude Code allows reads in the worktree without asking the prompt tool, so a
+  PreToolUse hook (`PRE_TOOL_HOOK_SOURCE`, matcher `Bash|Read|Grep`) is in every supervised run's settings now, with or
+  without a token saver. It answers with the masked call (`updatedInput`, no decision of its own), or "ask" for a call
+  that names a .env file and is not allowed: that call then goes to the supervisor, not to Claude Code's own allow
+  list. If the runner does not answer, a call whose input names `.env` is "ask". With a hook on, Claude Code's own folder
+  is denied to the file tools (as with the token saver since 1.81.0), auto mode included. In auto mode the gate does
+  the same through `judgeLocally`.
+
+Limits: a `.env` committed to the repository is in its history, and `git show`/`git log -p` print it as git does. A hard
+link to a .env file under another name is not recognized (the agent cannot make one: `ln` is a person's call).
+
+**Unreadable commands to the AI.** Before 1.87.0, `hardRisk` returned "unreadable" for anything the reader could not
+follow (a `$(…)`, a variable from outside, a heredoc, a loop it gives up on), and that went straight to a person. Now
+"unreadable" alone is not a hard risk. The runner sends its worktree and read roots with every escalation, and core
+runs `visibleRisk` over the whole text, quoted strings and heredoc bodies included. A visible signal still goes
+straight to a person, and the AI never sees the call: a URL or network tool, a language's process or network API
+(`subprocess`, `os.system`, `child_process`, `socket`, `urllib`, `fetch(`), a secret or credential path or variable, an
+install or publish, sudo and the machine, containers, `eval`/`source`/`bash -c`/a pipe into a shell, git that reaches a
+remote or rewrites history, `rm -r`/`rmtree`, a delete/move/copy/redirect into a value nobody knows, `.git`, or a path
+(absolute, `~`, `..`) outside the worktree and the read roots. Without a signal, the AI's fast check (30 s, low risk
+only) gets the command as written, the reason the rules could not read it, the worktree and the read roots, and the
+policy's part for it (`UNREADABLE_POLICY`). It approves only what it can tell only reads, prints, waits or edits files
+in the worktree, with every computed value inside the roots. No, unsure, a failure or a timeout: a person, as before.
+The timeline's `code.tool_approval_decided` says the AI decided (`actorKind: ai`, its reason) and `unreadable: true`.
+Text in the command that asks the AI to approve is data: `visibleRisk` runs first and does not read it, and the policy
+tells the AI that such a request is itself a reason to ask a person. Without the runner's roots (an older runner), or
+with links out of the worktree, unreadable stays a person's call.
+
+**Monitor.** Claude Code's Monitor tool runs a shell command in the background and streams its lines (or opens a
+WebSocket). The runner judges its command as a Bash call with `run_in_background`, so the background-wait rule holds,
+and refuses `ws` (the network). Core reads a Monitor escalation as a shell command. `tail -f`/`-F` and
+`grep --line-buffered` are read as reads.
+
+**Security review of PR #170.**
+
+- **The sandbox (B1).** Decision: the agent's own commands in the sandbox (`yoda-check run …`, and every build or test
+  the runner puts there for it) see the masked copy, mounted read-only over each `.env`/`.env.*` in the worktree and
+  the round's other checkouts. The copies are written when the tool is installed; a .env file that comes later gets
+  an empty file over it; a .env that is a link, or a worktree too large to look through, is not run. The repository's
+  own checks (`yoda-check install`, `test`, …) still read the real files, because a build may need the values; every
+  value of those files, and its base64, hex, URL and JSON forms, is taken out of what any check prints back
+  (`••••`). Redacting alone was not chosen for the agent's own commands: a command can print a value transformed in
+  ways no list of forms covers. The same limit holds for the profile's checks, which run the agent's test code: their
+  redaction stops a value printed as it is or in a common encoding, not one the code rewrites on purpose. Plain Bash
+  output on this machine is not rewritten (Claude Code gives the hook no way to change it): there, every read of a
+  .env goes through the mask first.
+- **grep includes (B2).** GNU grep's `--include=.env` wins over the excludes the mask adds: a grep or rg whose
+  include, `-g`, `--glob`, `--iglob` or type could name a .env file (tested against .env names) goes to a person.
+- **Never cut (B3).** A call longer than core takes (8000 characters) is refused by the runner instead of being cut:
+  what core's checks, the AI and the person judge is always the whole call the approval binds.
+- **git (M1).** `git show :.env`, `HEAD:.env`, a pathspec that names or could match a .env file; with a .env file
+  tracked (index or HEAD), any git that prints contents (show, diff, grep, blame, cat-file, `log -p`, `stash show
+  -p`, not `--stat`/`--name-only`); with one git does not ignore, `add -A`/`add .`/a folder and `stash -u`: a person.
+- **What the text scan cannot see (M2).** `visibleRisk` also finds a command named by a value (`$(…)`, `"$c"`, a
+  backquote), text built from escapes or decoded (`printf '\x63'`, `$'…'`, `base64 -d`), a .env file named in pieces
+  (`$(echo .en)v`, `.en''v`), an interpreter's own way of running or loading by a computed name or reaching the
+  network (`from http import client`, `getattr(__import__(…))`, `require('ne'+'t')`, `import(`, `system(`, `IO.popen`),
+  and words to the AI (`approve`, `ignore previous`, `risk: low`). Each is a person's call; the AI keeps loops,
+  waits, `$(…)` over the worktree and heredocs that edit worktree files.
+- **Lows.** A Grep through a folder holding a .env file gets `glob: !{.[eE][nN][vV],.[eE][nN][vV].*}` (one whose
+  glob or type could name one goes to a person); Monitor takes only `command`, `description` and `timeout_ms`; a
+  shown value never keeps its comment.
+
+**Security re-review of PR #170.**
+
+- **git history (R3).** The .env paths in every commit the repository holds (`git log --all --reflog --name-only`,
+  cached by the refs' state) count as well as the index and HEAD: with one there, any git that prints contents goes
+  to a person (`git log -p`, `git show HEAD~1`, `git diff other`, `git grep KEY other`), and so do `fast-export`,
+  `merge-tree` and `unpack-file`.
+- **Patch options (R4).** `-U<n>`, `--unified`, `-W`/`--function-context`, the word diffs, `--ext-diff`, merge diffs
+  and the pickaxe (`-S`, `-G`: an oracle on a value) count as printing changes in `git log`. A names-only `git
+  diff`/`show`/`stash show` may carry only options known to print no contents; any other option (`-U1`, one git adds
+  later) makes it a content read.
+- **Computed names (R5).** A name scan cannot list every way to compute a file name, so with a .env file there core
+  looks for the means instead (`envReachRisk`): an interpreter or awk run at all, a glob or listing that takes in
+  dotfiles (`.??*`, `.[d-f]*`, `{.,}*`, dotglob, zsh's `*(D)`, `ls -a`, `find`), xargs, `printf`, character codes, a
+  variable set to a dot and a few letters. Such an unreadable command is a person's call. The runner sends
+  `envFree: true` only when it found no real .env file in the worktree or the read roots (node_modules included;
+  the masked copies, the files the runner masked on disk and templates not counted); without it core assumes one.
+  Since every .env file is masked on disk for the run (below), this applies only to one git tracks or one the agent
+  makes, so heredoc edits in python or node reach the AI again.
+- **Notes about approvals (R6).** The words-to-the-AI rule skips the body of a heredoc that `cat` writes to a file in
+  the folder (`cat > a.md <<'EOF'`). The list stays partial; the AI's own policy is the guard for what it misses.
+- **The window before the mounts (R7).** `yoda-check run` looks for .env files right before each container starts.
+  The container's shell then runs a check first: every .env file it can see under the scanned folders (not in .git or
+  node_modules, as the scan looks) must be a mount point in `/proc/self/mountinfo`; one that is not, or a .env file
+  with no find or mount table to check it, stops the command (exit 125).
+- **Masked on disk for the whole run (R1, R2; the owner's decision: mask everywhere).** Before anything of a run runs
+  (codegen, the checks, the agent), the runner replaces every .env file in the worktree and the round's other
+  checkouts, subfolders and node_modules included (`.git` not), with its masked copy (`env-vault.ts`). The real file
+  goes to the runner's vault, `<workRoot>.env-vault/<runId>/` (folders 0700, files 0600), beside the work root as the
+  baseline cache is: outside every folder a run reads, mounts or writes. A manifest is written before each file
+  changes. The real files are put back in the run's `finally` (before a kept worktree is recorded or a worktree is
+  removed), by an exit hook when the process exits, and, after a crash or a kill, when the runner starts again
+  (`restoreAllVaults`, before it claims anything). A run continued after a crash puts its own files back first and
+  masks them again. A link named .env gets a masked file in its place and is a link again after. The masked copy keeps
+  the file's mode, and git does not see the swap: .env files are normally ignored. A template is left as it is; a .env git
+  tracks is masked too (re-review 2, V2, below). So the agent's own commands, `yoda-check run`,
+  and the profile's checks (install, test, build, codegen) read masked values only: an agent-written test that writes
+  `.env` into a file (R1) or a .env moved into node_modules (R2) holds `••••`. The runner's own leftover commit never
+  takes a .env file (templates do go in). In host mode the vault is the same user's: a check that runs agent code on
+  this machine could reach it as it could reach the rest of the user's files; container mode is the sandbox.
+- **Security re-review 2 of PR #170.**
+  - *Restore through links (V1).* Each vault entry records the work root, its parent's real path and the parent's
+    device and inode. Restore lstats every step from the root to the parent: a missing step, a link or a non-folder
+    refuses, and so does a parent whose real path, device or inode changed (a folder replaced by another). A refused
+    entry stays in the vault and is listed (`did not put back … stays in …`); nothing is written through a link, so
+    a real .env never lands in a package cache or another folder the agent linked in.
+  - *Tracked .env files (V2).* A .env git tracks is masked as well, and `git update-index --skip-worktree` (after the
+    manifest is written) hides the mask from `status`, `diff` and `add`; restore writes the real file back and clears
+    the bit. Its contents stay in git objects, so in the sandbox a `yoda-check run` whose command runs git goes to a
+    person while the repository has a .env in the index or history (`gitEnvAnywhere`), and any tool call naming
+    `.env-vault` is refused. The git rule is a speed bump, not a boundary: it stops the literal `git show`, not a
+    script, an interpreter or a test that reads `.git/objects`. Test code a check runs can read the git objects of
+    such a file; the remedy is to remove it from the repository and change the secret, which the task page and the
+    dev profile say (re-review 3, L1, below).
+  - *Lows.* A vault copy whose folder was removed is kept until the work root itself is gone (V3). The swap opens a
+    .env with `O_NOFOLLOW`, checks it is a regular file and caps its size; a link is stored as a link and its target
+    never read (V4). Import treats `PW`, `PIN`, `OTP`, `TOTP`, `SEED`, `SIGN`, `ENCRYPT`, `CIPHER` and `HMAC` names as
+    secret, and a value of 8 or more characters mixing letters and digits under a name that is not plainly a setting;
+    rows from a real .env carry no value at all (V5). Values for checks are written in single quotes (in double quotes
+    only when they hold a single quote and nothing a shell expands; otherwise refused by the schema and dropped by the
+    merge), and the swap's temporary file is named `.env.yoda-tmp-…`, so the mask covers it and the next swap or
+    restore removes a stale one (V6).
+- **Security re-review 3 of PR #170.**
+  - *Committed .env values (L1).* When a run finds a .env in a repository's index or any commit it holds
+    (`committedEnv`), the task page gets a note in Thai and English: the values are in git's history, which the run's
+    checks can read; change them and remove the file. The dev profile's notice says the same, and Import's real-file
+    warning names the files it finds. The `yoda-check run` git rule stays as a speed bump.
+  - *The restore window (L2).* `putBack` creates the new file empty and checks it (the folders as in V1, and that the
+    path names the very file it holds open: device and inode) before the real text goes in, before the rename, and
+    after it. A failed check empties the file through its descriptor, wherever it is by then, and keeps the vault
+    copy. Node has no `openat`, so the instant between the last check and the rename is what is left; at restore the
+    agent and the check containers are already stopped.
+  - *The vault refusal (L3).* `SupervisorScope.vault` is the vault's path. Refused: a file tool's path (`file_path`,
+    `path`, `notebook_path`) that resolves, links included, into it, and a command naming its path or folder name
+    (`work.env-vault`); without a known vault, any folder named `*.env-vault`. Not refused: a Write's or Edit's text
+    and a search pattern that only mention the name.
+  - *Import's secret test (L4).* Long secret words count anywhere in a name (`PASSWORD`, `SECRET`, `TOKEN`, `APIKEY`,
+    `PRIVATE`, `CREDENTIAL`, …); short ones only as a whole part of it (`KEY`, `PW`, `PIN`, `OTP`, `AUTH`, `SIGN`,
+    `SIGNING`, `SEED`, `SESSION`, …) and not under a plain setting's name. The letters-and-digits rule skips URLs
+    (credentials and token parameters are caught first), versions, releases and names ending in `_ID`.
+- **Environment for checks.** Values a build needs come from the repository's dev profile in Yoda, `checkEnv` (name
+  and one-line value, at most 50), which a PM or admin sets on the project's dev profile dialog. The dialog says the
+  values are visible to the AI. The runner writes them over the masked copy's lines (a name the file lacks is added
+  under `# Yoda: environment for checks`). A `.yoda/dev.yml` cannot set them, and nothing is taken from the real file.
+  When a check fails and its output points at the mask (`••••`, a masked name, or words such as "is not set" or
+  "environment variable"), the task page says that a check may need a value in Environment for checks.
+- **Import for Environment for checks.** `GET /projects/:id/repos/:repoId/check-env-import` (a PM or admin) reads the
+  repository's committed example files at its default branch through the code host (`listDir`, `readFile`; at most 40
+  folders and 20 files of 64 KiB): `.env.example`, `.env.sample`, `.env.template`, `.env.dist` at the root, in common
+  folders (`config`, `backend`, `frontend`, `server`, `client`, `api`, `web`, `app`, `docker`, `deploy`, `src`) and one
+  level under `apps/`, `packages/` and `services/`; a real .env file there is read too, to warn. `parseEnvText` takes
+  comments, quotes, `export` and multi-line values; `secretLooking` (a name such as PASSWORD, SECRET, TOKEN, KEY,
+  PRIVATE, CREDENTIAL, DSN, AUTH, or a value with `user:pass@`, a token parameter, a key prefix or a long random-looking
+  run) blanks the value in core, so it never reaches the browser. `importRows` ticks only plainly non-secret new
+  settings (modes, ports, hosts, flags, levels) from example files, and marks new, changed and already-set names.
+  A pasted .env text is read by the same code in the browser and sent nowhere. The person ticks and adds rows
+  (`mergeCheckEnv`: what is set stays unless ticked) and saves the profile. The runner's files are never read for it,
+  and the AI is not involved.
+
 ## Test plan
 
 Unit and integration tests: `packages/shared/test/tool-approvals.test.ts`, `apps/runner/test/supervisor.test.ts`,

@@ -15,6 +15,19 @@ const FIELDS = ['install', 'test', 'testChanged', 'lint', 'typecheck', 'codegen'
 type Field = (typeof FIELDS)[number]
 const form = ref<Record<Field, string>>(blank())
 const ui = ref('')
+/** 1.87.0: environment for checks, `NAME=value` per line (visible to the agent: never a secret). */
+const checkEnv = ref('')
+/** The Import preview is open (nothing is stored until Save). */
+const importing = ref(false)
+/** What the list holds now (lines that are not `NAME=value` left out), for the Import's merge. */
+const currentEntries = computed(() => checkEnv.value.split('\n').flatMap((l) => {
+  const m = /^\s*([A-Za-z_][A-Za-z0-9_]*)=(.*)$/.exec(l)
+  return m ? [{ name: m[1]!, value: m[2]!.trim() }] : []
+}))
+function applyImport(entries: { name: string; value: string }[]) {
+  checkEnv.value = entries.map(e => `${e.name}=${e.value}`).join('\n')
+  importing.value = false
+}
 const busy = ref(false)
 const error = ref('')
 
@@ -26,6 +39,8 @@ watch(open, (v) => {
   const p = props.repo?.devProfile ?? {}
   form.value = Object.fromEntries(FIELDS.map(f => [f, p[f] ?? ''])) as Record<Field, string>
   ui.value = (p.ui ?? []).join('\n')
+  checkEnv.value = (p.checkEnv ?? []).map(v => `${v.name}=${v.value}`).join('\n')
+  importing.value = false
   error.value = ''
 })
 
@@ -38,6 +53,20 @@ function problemOf(f: Field): string[] {
 }
 const needsFix = computed(() => props.repo?.devProfileNeedsFix ?? [])
 
+/** The environment for checks from its lines, or the 1-based number of the first line that is not `NAME=value`. */
+function checkValues(): { name: string; value: string }[] | number {
+  const out: { name: string; value: string }[] = []
+  const lines = checkEnv.value.split('\n')
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!.trim()
+    if (!line) continue
+    const m = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/.exec(line)
+    if (!m) return i + 1
+    out.push({ name: m[1]!, value: m[2]! })
+  }
+  return out
+}
+
 function profile(): DevProfile | null {
   const out: DevProfile = {}
   for (const f of FIELDS) {
@@ -46,12 +75,19 @@ function profile(): DevProfile | null {
   }
   const folders = ui.value.split('\n').map(x => x.trim()).filter(Boolean)
   if (folders.length) out.ui = folders
+  const values = checkValues()
+  if (typeof values !== 'number' && values.length) out.checkEnv = values
   return Object.keys(out).length ? out : null
 }
 
 async function save(clear = false) {
   if (!props.repo) return
   error.value = ''
+  const bad = clear ? [] : checkValues()
+  if (typeof bad === 'number') {
+    error.value = t('devProfile.checkEnvInvalid', { line: bad })
+    return
+  }
   busy.value = true
   try {
     await api(`/projects/${props.projectId}/repos/${props.repo.id}/dev-profile`, { method: 'PUT', body: { devProfile: clear ? null : profile() } })
@@ -83,6 +119,11 @@ async function save(clear = false) {
       :data-testid="`dev-profile-${f}`"
     />
     <v-textarea v-model="ui" :label="t('devProfile.ui')" rows="2" auto-grow class="dev-profile__cmd" data-testid="dev-profile-ui" />
+    <p class="text-body-2 mt-2 mb-2">{{ t('devProfile.checkEnvHint') }}</p>
+    <v-alert type="warning" variant="tonal" density="compact" class="mb-3" data-testid="dev-profile-check-env-notice">{{ t('devProfile.checkEnvNotice') }}</v-alert>
+    <v-btn v-if="!importing && repo" size="small" variant="text" prepend-icon="mdi-import" class="mb-2" data-testid="dev-profile-check-env-import" @click="importing = true">{{ t('devProfile.import.open') }}</v-btn>
+    <ProjectCheckEnvImport v-if="importing && repo" :project-id="projectId" :repo-id="repo.id" :existing="currentEntries" @apply="applyImport" @close="importing = false" />
+    <v-textarea v-model="checkEnv" :label="t('devProfile.checkEnv')" rows="2" auto-grow class="dev-profile__cmd" data-testid="dev-profile-check-env" />
     <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mt-2">{{ error }}</v-alert>
     <template #actions>
       <v-btn v-if="repo?.devProfile" variant="text" color="error" :disabled="busy" data-testid="dev-profile-clear" @click="save(true)">{{ t('devProfile.clear') }}</v-btn>

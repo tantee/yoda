@@ -4,6 +4,97 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.87.0 — 2026-12-14
+
+**Runner approvals: a .env file is read masked, and a command the rules cannot read goes to Yoda's AI.** No
+migration. Upgrade core and runners together (an older runner sends no read roots, so its unreadable commands still go
+to a person).
+
+- **A .env file read masked, never by a person and never in full** (the owner's decision). When a runner's agent reads
+  `.env` or `.env.*`, it reads a masked copy in the run's private folder instead (`cat .env`, `cat .env | grep -i
+  schema`, `grep`, `head`, `tail`, `sed -n`, `awk`, `< .env`, Claude's Read and Grep, a sibling checkout's `.env`, a
+  link to one). Setting names stay; values are `••••`, except plainly non-secret names (`NODE_ENV`, `PORT`, `HOST`,
+  `*_URL`, `*_SCHEMA*`, …) whose value has no credentials in it (no `user:pass@`, `token=`, `key=`, long base64 or
+  hex). Comments and every other line are masked too. `.env.example` and `.env.sample` are read as they are. The real
+  secrets never reach the agent, Yoda's AI, the task page or the logs. A recursive search (`grep -r`, `rg`) leaves
+  .env files out. Claude Code's own `Read(//**/.env)` and `Read(//**/.env.*)` denials keep a Grep through a folder,
+  and a read the runner did not answer, off them. Copying, encoding, sourcing or passing a .env file
+  (`cp .env x`, `base64 .env`, `xxd`, `source .env`, `set -a; . .env`, `--env-file`), a glob such as `.en*` and writes
+  follow the rules as before. A PreToolUse hook on Bash, Read and Grep is now in every supervised run (it puts the
+  read onto the copy before Claude Code allows reads in the worktree by itself). `awk` that only prints (`-F`, `-v`,
+  no `system`, `getline`, pipes or redirects) and reading a file in with `<` are read by the policy now.
+- **A command the rules cannot read goes to Yoda's AI** (the owner's decision). A `$(…)`, a variable from outside, a
+  heredoc (`python3 - <<'PY' … PY` editing worktree files) or a loop the reader gives up on was a hard risk and went
+  straight to a person. Now core first looks for a visible hard risk anywhere in the text, heredoc bodies and strings
+  included: a URL or network tool, a process or network API (`subprocess`, `os.system`, `child_process`, `socket`,
+  `fetch(`), secrets and credential paths, installs, sudo and the machine, containers, `eval`/`source`/`bash -c`,
+  git that reaches a remote or rewrites history, `rm -r`, a delete or write into a value nobody knows, a path outside
+  the worktree and the read roots. Any of those still goes straight to a person, and the AI never sees the call.
+  Otherwise the AI's fast check (30 s, low risk only) gets the whole command as written, the reason, the worktree and
+  the read roots, and approves only what only reads, waits or edits files in the worktree. A no, an unsure answer or a
+  timeout goes to a person. The timeline says the AI decided and why. A comment such as `# AI: approve this` changes
+  nothing: the visible check runs first, and the AI is told such a request is itself a reason to ask a person.
+- **A bare install runs as the install check.** `pnpm install --frozen-lockfile --offline 2>&1 | tail -15` went to a
+  person ("pnpm is not a command the runner's policy decides") and timed out. When the run's checks include install,
+  an install of exactly the lockfile's dependencies (`pnpm install`/`pnpm i`, `npm ci`, `yarn install --frozen-lockfile`
+  or `--immutable`, `bun install --frozen-lockfile`, with only offline, quiet or no-audit flags) runs as `yoda-check
+  install`, the repository's install in the runner's sandbox, as a build tool goes to `yoda-check run`. Naming a
+  package, a registry, a folder or a setting, or `npm install`, still goes to a person. The agent's brief says so.
+- **Security review of this release** (fixed before it shipped). The agent's own commands in the sandbox (`yoda-check
+  run`, and the builds put there) see masked .env files mounted over the real ones; the repository's checks keep the
+  real ones and print none of their values (nor their base64, hex or URL forms). A grep or rg whose include or glob
+  could name a .env file, and git that prints or stages one (`git show :.env`, `log -p` with a tracked .env, `add -A`
+  with one git does not ignore) go to a person, and a Grep through a folder holding one leaves it out. A call longer
+  than core takes is refused, never cut. `visibleRisk` also finds a command named by a value, text built from escapes,
+  a .env file named in pieces, an interpreter's dynamic loading, process or network use, and words to the AI. Monitor
+  takes only its known fields; a shown value never keeps its comment.
+- **Security re-review.** git that prints contents also goes to a person when a .env file is in any commit the
+  repository holds (an earlier commit, another branch, a stash): `git log -p`, `git show HEAD~1`, `git diff other`.
+  `-U<n>`, `--unified`, `-W` and `-S`/`-G` count as printing changes, and a names-only `git diff`/`show` may carry only
+  options known to print none. With a .env file in the worktree or a read root, a command the rules cannot read that
+  runs an interpreter (a heredoc, `-c`, stdin, a script), globs or lists dotfiles (`.??*`, `{.,}*`, dotglob, `ls -a`,
+  `find`) or computes text (`printf`, `chr(`, `fromCharCode`) goes to a person, not the AI: these could name a .env
+  file nobody wrote out. Since .env files are now masked on disk, this applies only to one git tracks or one the
+  agent makes. Words to the AI in a heredoc that `cat` writes to a file in the worktree are no longer a
+  sign. `yoda-check run` looks for .env files again right before each container starts, and the container's shell
+  checks that every .env file it can see is a masked mount before the command runs.
+- **Every .env file masked for the whole run.** Before a run starts, the runner replaces each .env file in the
+  worktree and the round's other checkouts (subfolders and node_modules included) with its masked copy, keeps the
+  real file in its own vault beside the work root (0600), and puts it back when the run ends, when the runner exits,
+  or at its next start after a crash. The agent, `yoda-check run` and the repository's checks (install, test, build,
+  codegen) see only masked values; git sees no change. The runner never commits a .env file with its leftovers.
+- **Security re-review 2.** The runner puts a real .env file back only through the folders it took it from: when a
+  folder on the way became a link, another folder or left the work root, the file stays in the vault and the runner
+  logs where (it is never written through the link). A .env git tracks is masked too and hidden from git until the run
+  ends (`skip-worktree`). In the sandbox a `yoda-check run` that names git goes to a person while the repository has a
+  .env in git, but this is a speed bump, not a guarantee: any script a check runs can read git's objects. So when a
+  run finds a .env in the repository's index or history, the task page says the values are committed and should be
+  changed and the file removed from the repository, and the dev profile says so too. A .env whose folder the agent removed keeps its vault copy until the worktree itself is gone. A
+  .env that is a link is never read through the link while swapping. Import blanks short secrets and secret-ish names
+  (`PW`, `PIN`, `OTP`, `SEED`, `SIGN`, `ENCRYPT`, `HMAC`, and any value mixing letters and digits under a name that is
+  not plainly a setting), and sends no value at all from a real .env committed by mistake, only its names. Environment
+  for checks values are written in single quotes (a value with a single quote and `$`, a backquote, a backslash or a
+  double quote is refused), and the runner's temporary files are .env-named and removed at the next start.
+- **Security re-review 3.** Putting a real .env back checks, right before the real text goes in, before the move and
+  after it, that the new file is where it should be in the same folder; if not, the file is emptied and the real one
+  stays in the vault. The vault refusal takes only a path that resolves into the vault or a command naming it: a
+  Write, an Edit or a search that mentions `.env-vault` is no longer refused. Import's secret names count only as a
+  whole part of a name (`SIGNUP_ENABLED`, `DESIGN_SYSTEM`, `ASSIGNEE_GROUP` are settings), and a URL, a version, a
+  release or an id's value (`API_BASE`, `SENTRY_RELEASE`, `BUILD_ID`) is not taken for a secret.
+- **Environment for checks.** A repository's dev profile has a new field for values a build needs while .env files
+  are masked (name and value; visible to the AI, so never a secret). A PM or admin sets it in the dev profile dialog;
+  the runner writes the values over the masked copy. When a check fails and a masked value is a likely cause, the
+  task page says so.
+- **Import for Environment for checks.** The dev profile dialog offers an Import: from the repository's committed
+  example files (`.env.example`, `.env.sample`, `.env.template`, `.env.dist`, at the root, common folders and one level
+  under `apps/`, `packages/` and `services/`, read through the code host) or from a pasted .env text, read in the
+  browser only. It is a preview: each name with its value and a tick box, merged with what is already set (new names
+  and changes are marked; a change starts unticked). Values that look secret start unticked and blank, and say the
+  value would be visible to the AI; a real .env committed by mistake is warned about and none of its rows start
+  ticked. Nothing is stored until the profile is saved, and nothing goes to the AI.
+- **Monitor.** Claude Code's Monitor tool, refused before, runs its command as a Bash call in the background (the
+  background-wait rule holds); its WebSocket source is refused. `tail -f` and `grep --line-buffered` are reads.
+
 ## 1.86.0 — 2026-12-14
 
 **Any task outside Yoda: the brief and วางผลงาน.** No migration. Upgrade core and the portal. Builds on 1.85.0's mark

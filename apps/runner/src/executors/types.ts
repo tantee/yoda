@@ -52,7 +52,15 @@ export type ExecutorInput = {
      * 1.80.0: the run's supervisor (supervisor.ts): Claude Code asks this MCP tool (in the run's MCP config) about a
      * call its rules neither allow nor deny, and waits for the answer.
      */
-    supervisor?: { tool: string; server: string }
+    supervisor?: {
+      tool: string
+      server: string
+      /**
+       * 1.87.0: the supervisor's PreToolUse hook (PRE_TOOL_HOOK_SOURCE) outside auto mode, on Bash, Read and Grep: a
+       * .env file is read through its masked copy (and with a token saver, allowed calls go through it).
+       */
+      hook?: string
+    }
     /**
      * 1.81.0: the token saver the runner pinned (token-saver.ts), with a supervisor only: the agent's bare name finds
      * it, its variables are set (no telemetry, its savings in `db`), and `hook` (the supervisor's PreToolUse hook)

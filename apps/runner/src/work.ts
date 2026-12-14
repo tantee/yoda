@@ -17,13 +17,14 @@ import { buildAgentPrompt, buildPrompt, followUpPrompt, type UpstreamCheckout } 
 import { contractFiles, detectCodegen, type Codegen } from './codegen.js'
 import { SessionSink, type SinkOptions } from './session.js'
 import { loadDevProfile, settingsProfile, touchesUi, type LoadedProfile } from './devprofile.js'
+import { CHECK_ENV_NOTE, committedEnvNote, maskedEnvLikelyCause, swapInEnvFiles, vaultRoot, type EnvSwap } from './env-vault.js'
 import { CODE_GIT_RULES, codeBashDenials, codeBuildRules, policyNote, type BuildHeld } from './build-tools.js'
 import { agentChecksNote, bakeChecks, checkCommands, checkHome, fetchPaths, imageFor, inferChecks, installCheckTool, type CheckTool } from './check-tool.js'
 import { ensureImage } from './sandbox-image.js'
 import { childEnv } from './executors/types.js'
 import { issueRefOf, leftoverCommitMessage, type LeftoverChange } from './commit-message.js'
 import { checksSummary, planChecks, retryPrompt, runChecks, type Check, type ChecksPlan } from './verify.js'
-import { SUPERVISOR_SERVER, agentTempDirs, incomingLinksOut, packageCaches, startSupervisor, type Escalate, type Supervisor } from './supervisor.js'
+import { SUPERVISOR_SERVER, agentTempDirs, committedEnv, incomingLinksOut, packageCaches, startSupervisor, type Escalate, type Supervisor } from './supervisor.js'
 import { readSavings, saverForRun, tokenSaverFor, type TokenSaver } from './token-saver.js'
 import { prepareBaseline, type BaselineRun } from './baseline.js'
 import { APPROVAL_POLL_MS, approvalBinding, denialMessage, describeDecision } from './approvals.js'
@@ -458,6 +459,35 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
   let checkTool: CheckTool | null = null
   /** 1.80.0: the run's supervisor (a code run's permission prompts), its MCP server, and when the agent's time ends. */
   let supervisor: Supervisor | null = null
+  /**
+   * The owner's decision on the re-review of PR #170 (R1, R2): every .env file of the run's folders is its masked copy
+   * for the whole run (env-vault.ts); the real ones are put back in \`finally\`, on exit, or at the next start.
+   */
+  let envSwap: EnvSwap | null = null
+  const maskEnvFiles = (groups: { dir: string; values?: readonly { name: string; value: string }[] }[]) => {
+    const swap = swapInEnvFiles({ dirs: groups, root: vaultRoot(cfg.workRoot), runId })
+    if (swap.masked.length) log(`run ${runId}: ${swap.masked.length} .env file(s) masked for the run; the real ones wait in the runner's vault until it ends`)
+    if (swap.tracked.length) log(`run ${runId}: .env file(s) git tracks are masked too, hidden from git until the run ends (git that could print them from the history asks a person): ${swap.tracked.map((p) => relative(cfg.workRoot, p)).join(', ')}`)
+    return swap
+  }
+  /**
+   * Re-review 3 of PR #170, L1: a repository of the run that commits a .env file (index or history) gets a note on the
+   * task page, once a run: masking does not hide values git holds, and \`yoda-check run\`'s git rule is only a speed bump.
+   */
+  let committedNoted = false
+  const noteCommittedEnv = async (dirs: readonly string[]) => {
+    if (committedNoted) return
+    const found = [...new Set(dirs.flatMap((d) => {
+      const c = committedEnv(d)
+      return typeof c === 'string' ? [] : c.map((p) => (dirs.length > 1 ? relative(cfg.workRoot, join(d, p)) : p))
+    }))]
+    if (!found.length) return
+    committedNoted = true
+    log(`run ${runId}: the repository commits .env file(s) (${found.join(', ')}): the task page says to rotate and remove them`)
+    await onRun(() => core.postProgress({ runId, note: committedEnvNote(found) })).catch((err: unknown) => {
+      if (err instanceof Stop) throw err
+    })
+  }
   /** 1.82.0: the agent's fetch, pull and push of its task branch, by the runner (git-broker.ts). */
   let gitBroker: GitBroker | null = null
   /** 1.82.0: Claude Code auto mode for this run: asked for and possible (`ok`), or why not; then whether it took. */
@@ -558,7 +588,10 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
    */
   const escalateToCore = (repoId: string | undefined): Escalate => async (req, local) => {
     const tool = req.tool_name
-    const command = tool === 'Bash' ? String(req.input.command ?? '') : JSON.stringify({ tool, input: req.input }).slice(0, 8000)
+    // (1.87.0: Monitor runs a shell command too.)
+    const text = escalatedText(req)
+    if ('deny' in text) return { behavior: 'deny', message: text.deny }
+    const command = text.command
     const purpose = typeof req.input.description === 'string' ? req.input.description.slice(0, 500) : undefined
     // Security review L4: without Claude Code's id, a fresh key (one approval answers one call, never a later same one).
     const requestKey = (req.tool_use_id ?? `call:${randomUUID()}`).slice(0, 200)
@@ -566,7 +599,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
     // command (CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR); a command line with a cd in it is shown to the decider whole.
     const binding = approvalBinding({ runId, tool, command, cwd: '.' })
     const deadline = Math.min(agentUntil - 60_000, Date.now() + cfg.approvalWaitMinutes * 60_000)
-    let st = await retry(() => core.requestToolApproval({ runId, requestKey, ...(repoId ? { repoId } : {}), tool, command, normalized: local.normalized, cwd: '.', ...(purpose ? { purpose } : {}), why: local.why, ...(local.outside?.length ? { outside: local.outside } : {}), ...(local.linksOut ? { linksOut: true } : {}), ...(saver ? { tokenSavers: [{ name: saver.name, path: saver.path }] } : {}), waitSeconds: Math.max(0, Math.round((deadline - Date.now()) / 1000)) }))
+    let st = await retry(() => core.requestToolApproval({ runId, requestKey, ...(repoId ? { repoId } : {}), tool, command, normalized: local.normalized, cwd: '.', ...(purpose ? { purpose } : {}), why: local.why, ...(local.outside?.length ? { outside: local.outside } : {}), ...(local.linksOut ? { linksOut: true } : {}), ...(local.worktree && local.readRoots ? { worktree: local.worktree, readRoots: local.readRoots.slice(0, 60) } : {}), ...(local.envFree ? { envFree: true as const } : {}), ...(saver ? { tokenSavers: [{ name: saver.name, path: saver.path }] } : {}), waitSeconds: Math.max(0, Math.round((deadline - Date.now()) / 1000)) }))
     if (st.binding !== binding) return { behavior: 'deny', message: 'Not run: the approval core returned is for another call.' }
     if (st.status === 'pending') log(`run ${runId}: waiting for an approval of ${local.normalized.slice(0, 120)} (${local.why})`)
     while (st.status === 'pending') {
@@ -674,6 +707,8 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
       await mkdir(runDir, { recursive: true }).catch((err: unknown) => {
         throw new EnvironmentError(`cannot create ${runDir}: ${err instanceof Error ? err.message : String(err)}`, false, giveBackOfErrno((err as NodeJS.ErrnoException | null)?.code))
       })
+      envSwap = maskEnvFiles(agentSpaces.map(({ key, ws }) => ({ dir: ws.dir, values: pack.code.repos.find((r) => r.path === key)?.devProfile?.checkEnv ?? [] })))
+      await noteCommittedEnv(agentSpaces.map(({ ws }) => ws.dir))
       if (deps.signal?.aborted) {
         await release(false, 'runner_stopped')
         return stopped()
@@ -998,6 +1033,10 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
           }
         }
       }
+      // Before anything of the run's runs (codegen, the checks, the agent): its .env files masked, the project's
+      // environment for checks (Yoda's settings only) written over the worktree's.
+      envSwap = maskEnvFiles([{ dir, values: repo.devProfile?.checkEnv ?? [] }, ...agentSpaces.map(({ ws }) => ({ dir: ws.dir }))])
+      await noteCommittedEnv([dir])
       // From the default branch, as the dev profile (security review L3): not the run's (imported or AI) branch.
       const atDefault = defaultAt.ref
       const at = workspace
@@ -1077,6 +1116,9 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
           ...(process.getuid ? { uid: process.getuid(), gid: process.getgid?.() } : {}),
           // 1.82.0: the round's other checkouts and the package caches, read-only, for the agent's own commands.
           runReadOnly: [...extraDirs.filter((d) => !d.writable).map((d) => d.path), ...packageCaches(process.env.HOME || homedir()).filter((p) => existsSync(p))],
+          // Security review of PR #170, B1: the folders whose .env files the sandbox hides from the agent's commands and
+          // whose values no check's output shows.
+          envScan: [dir, ...extraDirs.filter((d) => !d.writable).map((d) => d.path)],
         })
         checkTool = await installCheckTool(baked, {
           log: join(cfg.workRoot, runId, 'agent-checks.log'),
@@ -1145,6 +1187,11 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
             ...(saver ? { tokenSavers: [{ name: saver.name, path: saver.path }] } : {}),
             // Security review of PR #163, B4: only a real sandbox (a container) takes the agent's own commands.
             ...(checkTool?.run && checkTool.where === 'container' ? { sandboxRun: true } : {}),
+            // 1.87.0: a bare `pnpm install --frozen-lockfile` / `npm ci` runs as the install check.
+            ...(checkTool?.names.includes('install') ? { installCheck: true } : {}),
+            // The run's .env files on disk are masked copies (env-vault.ts): not counted as real ones (envFree).
+            ...(envSwap?.masked.length ? { maskedEnv: envSwap.masked } : {}),
+            vault: vaultRoot(cfg.workRoot),
           },
           escalateToCore(repo.repoId),
           log,
@@ -1181,7 +1228,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
       timeoutMs: cfg.maxTurnsMinutes * 60_000,
       signal,
       ...(extraDirs.length ? { extraDirs } : {}),
-      ...(codeAllow.length ? { code: { allow: codeAllow, ...(checkTool ? { pathDirs: [checkTool.bin] } : {}), ...(supervisor ? { supervisor: { tool: supervisor.tool, server: SUPERVISOR_SERVER } } : {}), ...(supervisor && saver && saverDb ? { tokenSaver: { name: saver.name, path: saver.path, db: saverDb, ...(supervisor.hook ? { hook: supervisor.hook } : {}) } } : {}), ...(gitBroker && repo?.defaultBranch ? { gitBroker: { socket: gitBroker.socket, branch: pack.code.branch, defaultBranch: repo.defaultBranch } } : {}), ...(supervisor?.autoHook ? { autoMode: { hook: supervisor.autoHook } } : {}) } } : {}),
+      ...(codeAllow.length ? { code: { allow: codeAllow, ...(checkTool ? { pathDirs: [checkTool.bin] } : {}), ...(supervisor ? { supervisor: { tool: supervisor.tool, server: SUPERVISOR_SERVER, ...(supervisor.hook ? { hook: supervisor.hook } : {}) } } : {}), ...(supervisor && saver && saverDb ? { tokenSaver: { name: saver.name, path: saver.path, db: saverDb, ...(supervisor.hook ? { hook: supervisor.hook } : {}) } } : {}), ...(gitBroker && repo?.defaultBranch ? { gitBroker: { socket: gitBroker.socket, branch: pack.code.branch, defaultBranch: repo.defaultBranch } } : {}), ...(supervisor?.autoHook ? { autoMode: { hook: supervisor.autoHook } } : {}) } } : {}),
     }
     /** 1.79.0: the runner's fallback commit of what the agent left uncommitted, described from the change itself. */
     const leftoverMessage = (changes: LeftoverChange[]) => leftoverCommitMessage(changes, { issueRef: issueRefOf(repo), summary: result.summary })
@@ -1295,6 +1342,14 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
         evidence,
       }
       if (ui && !evidence.some((f) => /\.(png|jpe?g|webp|webm|mp4)$/i.test(f))) log(`run ${runId}: a UI change without screenshots`)
+      // 1.87.0: a failed check whose output points at a masked .env file: the task page says where a value goes.
+      const swapped = envSwap
+      if (tests.status === 'failing' && swapped?.masked.length && checks.some((c) => !c.ok && maskedEnvLikelyCause(c.output, swapped.names))) {
+        log(`run ${runId}: a failed check may need a value in the environment for checks`)
+        await onRun(() => core.postProgress({ runId, note: CHECK_ENV_NOTE })).catch((err: unknown) => {
+          if (err instanceof Stop) throw err
+        })
+      }
     }
 
     await reportDecisions()
@@ -1418,6 +1473,8 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
     clearInterval(heartbeat)
     await session?.close(0)
     await checkTool?.cleanup().catch(() => undefined)
+    // The real .env files back (before a kept worktree is recorded or a worktree removed).
+    for (const p of envSwap?.restore() ?? []) log(`run ${runId}: could not put back the real .env file ${p}; the runner tries again at its next start`)
     await supervisor?.close().catch(() => undefined)
     await gitBroker?.close().catch(() => undefined)
     await imageCleanup?.().catch(() => undefined)
@@ -1450,4 +1507,19 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
     const notKept = [continued, packSession && !keepForFollowUp ? agentSession : null].filter((id): id is string => !!id && !(keepForFollowUp && id === agentSession))
     if (!kept && notKept.length) await core.keptSessions({ kept: [], dropped: [...new Set(notKept)] }).catch(() => undefined)
   }
+}
+
+/** Security review of PR #170, B3: the longest call sent to core (its schema's limit). */
+export const MAX_ESCALATED = 8000
+
+/**
+ * B3: the text of a call core decides: a shell command as written (Bash, Monitor), any other call as its JSON. Never
+ * cut: core's checks, Yoda's AI and the person on the task page judge the whole call the approval binds, so a longer
+ * one is refused here (it is not sent, and not run).
+ */
+export function escalatedText(req: { tool_name: string; input: Record<string, unknown> }): { command: string } | { deny: string } {
+  const tool = req.tool_name
+  const command = tool === 'Bash' || tool === 'Monitor' ? String(req.input.command ?? '') : JSON.stringify({ tool, input: req.input })
+  if (command.length > MAX_ESCALATED) return { deny: `Not run: this call is ${command.length} characters, and a call longer than ${MAX_ESCALATED} cannot be shown whole to whoever decides it. Split it into shorter calls (long text goes into a file with the Write tool, inside the worktree).` }
+  return { command }
 }

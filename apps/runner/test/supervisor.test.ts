@@ -1,11 +1,12 @@
 import { spawn, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { agentEnv } from '../src/executors/types.js'
-import { AUTO_GATE_MATCHER, agentSed, checkAgentSed, sedFlavor, setSedFlavor, agentTaskDirs, agentTempDirs, expandGlob, findLinksOut, incomingLinksOut, judgeLocally, packageCaches, sedPrints, withLinksOut, withoutGitGlobals, startSupervisor, type PromptRequest, type SupervisorScope } from '../src/supervisor.js'
+import { AUTO_GATE_MATCHER, ENV_GLOB_OUT, PRE_TOOL_HOOK_SOURCE, globCouldMatchEnv, gitEnvRead, envFreeOf, agentSed, bareInstall, checkAgentSed, sedFlavor, setSedFlavor, agentTaskDirs, agentTempDirs, expandGlob, findLinksOut, incomingLinksOut, judgeLocally, packageCaches, sedPrints, withLinksOut, withoutGitGlobals, startSupervisor, type PromptRequest, type SupervisorScope } from '../src/supervisor.js'
 import { bashRuleMatches } from '@yoda/shared'
+import { maskEnvText, maskedCopyPath, plainValue } from '../src/env-mask.js'
 import { CODE_GIT_RULES, codeBashDenials } from '../src/build-tools.js'
 import { DEFAULT_ALLOWED_TOOLS, DEFAULT_DISALLOWED_TOOLS } from '../src/config.js'
 import { supervisedAllow } from '../src/executors/claude.js'
@@ -507,12 +508,12 @@ describe('the supervisor over its socket (1.80.0)', () => {
     expect(withoutGitGlobals(['rm', '-f', 'a'])).toBeNull()
   })
 
-  it('1.81.0: has no hook and rewrites nothing without a pinned token saver', async () => {
+  it('1.81.0: rewrites nothing without a pinned token saver (1.87.0: its hook is always there, for masked .env reads)', async () => {
     const wt = join(tmp.dir, 'wt-plain')
     mkdirSync(wt, { recursive: true })
     const sup = await startSupervisor({ worktree: wt, roots: [wt], writable: [wt] }, async () => ({ behavior: 'deny', message: 'no' }))
     try {
-      expect(sup.hook).toBeNull()
+      expect(sup.hook).not.toBeNull()
       const input = { command: 'git status --short', description: 'd' }
       expect(await callTool(sup.server, { tool_name: 'Bash', input, tool_use_id: 'x1' })).toEqual({ behavior: 'allow', updatedInput: input })
       expect(sup.rewritten()).toBe(0)
@@ -1422,6 +1423,9 @@ describe('1.84.1: live T-HIS round: reads with globs, and the agent polling its 
     for (const cmd of ['sed -n n2/*', 'sed n2/* n2/f2', 'sed -n -e n2/* n2/f2', 'grep n2/*', 'grep -i n2/*', 'egrep -- n2/*', 'find n2/* -name x', 'find . -name n2/*', 'n2/* x', '[ -s n2/* ]', 'test -f n2/*', 'for f in n2/*; do sed -n "$f" n2/f2; done', 'for f in n2/*; do grep "$f" n2/f2; done', 'for f in n2/*; do g="$f"; sed -n "$g" n2/f2; done', 'for f in n2/*; do [ "$f" ]; done']) {
       expect(judge(cmd).verdict, cmd).not.toBe('allow')
     }
+    // 1.87.0's awk: the program and -F/-v's values never from a glob.
+    for (const cmd of ['awk n2/*', 'awk -F , n2/*', 'awk -F n2/* "{print}" n2/f2', 'for f in n2/*; do awk "$f" n2/f2; done']) expect(judge(cmd).verdict, cmd).not.toBe('allow')
+    expect(judge("awk -F , '{print $1}' n2/*").verdict).toBe('allow')
     for (const cmd of ['sed -n 1p n2/*', 'sed -n -e 1p n2/*', 'grep -n x n2/*', 'grep -r -e x n2/*', 'cat n2/*', 'wc -l n2/*', 'for f in n2/*; do cat "$f"; done', 'grep -r --include=*.java x .']) {
       expect(judge(cmd).verdict, cmd).toBe('allow')
     }
@@ -1481,6 +1485,22 @@ describe('1.84.1: live T-HIS round: reads with globs, and the agent polling its 
     } finally {
       setSedFlavor(null)
     }
+  })
+
+  it("1.87.0: a bare install of the lockfile's dependencies runs as yoda-check install (the live his-ui line)", () => {
+    const LIVE = 'pnpm install --frozen-lockfile --offline 2>&1 | tail -15'
+    const s = { ...scope, installCheck: true }
+    expect(judgeLocally({ tool_name: 'Bash', input: { command: LIVE } }, s)).toMatchObject({ verdict: 'allow', updated: 'yoda-check install 2>&1 | tail -15' })
+    for (const cmd of ['npm ci', 'npm ci --prefer-offline --no-audit', 'yarn install --frozen-lockfile', 'yarn --immutable', 'pnpm i', 'bun install --frozen-lockfile']) {
+      expect(bareInstall(cmd.split(' ')), cmd).toBe(true)
+      expect(judgeLocally({ tool_name: 'Bash', input: { command: cmd } }, s).updated, cmd).toBe('yoda-check install')
+    }
+    // Anything that names a package, a registry, a script or another folder, or changes the lockfile, is not it.
+    for (const cmd of ['pnpm install left-pad', 'pnpm add x', 'npm install', 'npm i', 'yarn install', 'yarn add x', 'pnpm install --registry=http://127.0.0.1:1', 'pnpm install --ignore-scripts=false', 'pnpm install -C ..', 'pnpm --dir .. install', 'npm ci --prefix ..', 'bun install', 'NPM_CONFIG_REGISTRY=x pnpm install']) {
+      expect(judgeLocally({ tool_name: 'Bash', input: { command: cmd } }, s).verdict, cmd).not.toBe('allow')
+    }
+    // Without the install check on the agent's PATH, it stays a person's call.
+    expect(judgeLocally({ tool_name: 'Bash', input: { command: LIVE } }, scope).verdict).not.toBe('allow')
   })
 
   it('a task folder that is a link is not a root', () => {
@@ -1553,3 +1573,366 @@ describe('1.84.1: live T-HIS round: reads with globs, and the agent polling its 
 function canonTmp(): string {
   return existsSync('/private/tmp') ? '/private/tmp' : '/tmp'
 }
+
+describe('1.87.0: a .env file is read masked, never by a person and never in full', () => {
+  const tmp = tempDir()
+  let wt: string
+  let sib: string
+  let maskDir: string
+  let scope: SupervisorScope
+  const SECRET = 'not-a-real-secret-Zq7Xw2Vt9Ks4'
+  const ENV = [
+    '# database password: hunter2',
+    'NODE_ENV=production',
+    'PORT=8080',
+    'GRAPHQL_SCHEMA_URL=https://api.example.org/graphql',
+    'DATABASE_URL=postgres://app:hunter2@db:5432/app',
+    `STRIPE_KEY=${SECRET}`,
+    'AUTH_URL=https://auth.example.org',
+    'CALLBACK_URL=https://x.example.org/cb?token=abc',
+    'PRIVATE_KEY="-----BEGIN KEY-----',
+    'PORT=1234',
+    '-----END KEY-----"',
+    'export API_HOST=api.example.org',
+    'garbage line hunter2',
+    '',
+  ].join('\n')
+  beforeAll(() => {
+    wt = join(tmp.dir, 'wt')
+    sib = join(tmp.dir, 'sibling')
+    maskDir = join(tmp.dir, 'mask')
+    for (const d of [wt, sib, maskDir, join(wt, 'src')]) mkdirSync(d, { recursive: true })
+    writeFileSync(join(wt, '.env'), ENV)
+    writeFileSync(join(wt, '.env.local'), `TOKEN=${SECRET}\n`)
+    writeFileSync(join(wt, '.env.example'), 'TOKEN=put-yours-here\n')
+    writeFileSync(join(wt, 'src', 'a.ts'), 'const token = 1\n')
+    writeFileSync(join(sib, '.env'), `TOKEN=${SECRET}\n`)
+    symlinkSync('.env', join(wt, 'config'))
+    scope = { worktree: wt, roots: [wt, sib], writable: [wt], linksOut: [], maskDir }
+  })
+  afterAll(() => tmp.remove())
+  const judge = (command: string) => judgeLocally(bash(command), scope)
+  const copyOf = (real: string) => maskedCopyPath(maskDir, realpathSync(real))
+
+  it('masks every value but plainly non-secret ones, comments and other lines included', () => {
+    const out = maskEnvText(ENV)
+    expect(out.split('\n')).toEqual([
+      '#••••',
+      'NODE_ENV=production',
+      'PORT=8080',
+      'GRAPHQL_SCHEMA_URL=https://api.example.org/graphql',
+      'DATABASE_URL=••••',
+      'STRIPE_KEY=••••',
+      'AUTH_URL=••••',
+      'CALLBACK_URL=••••',
+      'PRIVATE_KEY=••••',
+      '••••',
+      '••••',
+      'export API_HOST=api.example.org',
+      '••••',
+      '',
+    ])
+    expect(out).not.toContain('hunter2')
+    expect(out).not.toContain(SECRET)
+    for (const v of ['https://u:p@h/x', 'https://tok@h', 'https://h/?api_key=1', 'aGVsbG8gd29ybGQgaGVsbG8gd29ybGQ1234', 'deadbeefdeadbeef', '"a"b"']) expect(plainValue(v), v).toBe(false)
+    for (const v of ['production', '8080', 'https://api.example.org/graphql', '"https://h/schema.graphql"']) expect(plainValue(v), v).toBe(true)
+  })
+
+  it("Bash reads of .env (cat, grep, head, tail, sed -n, awk, a pipe, < .env) read the masked copy, with no person", () => {
+    const to = copyOf(join(wt, '.env'))
+    for (const [cmd, updated] of [
+      ['cat .env', `cat ${to}`],
+      ['cat .env | grep -i schema', `cat ${to} | grep -i schema`],
+      ['grep -n SCHEMA .env', `grep -n SCHEMA ${to}`],
+      ['head -5 .env', `head -5 ${to}`],
+      ['tail -n 3 .env', `tail -n 3 ${to}`],
+      ["sed -n '1,5p' .env", `sed -n 1,5p ${to}`],
+      ["awk -F= '{print $1}' .env", `awk -F= '{print $1}' ${to}`],
+      ['grep URL < .env', `grep URL <${to}`],
+      ['cat config', `cat ${to}`],
+    ] as const) {
+      const v = judge(cmd)
+      expect(v, cmd).toMatchObject({ verdict: 'allow', updated, masks: [{ from: realpathSync(join(wt, '.env')), to }] })
+    }
+    // A sibling checkout's .env too.
+    expect(judge('cat ../sibling/.env')).toMatchObject({ verdict: 'allow', updated: `cat ${copyOf(join(sib, '.env'))}` })
+    // A template is read as it is.
+    expect(judge('cat .env.example')).toMatchObject({ verdict: 'allow' })
+    expect(judge('cat .env.example').masks).toBeUndefined()
+  })
+
+  it('a recursive search leaves .env files out', () => {
+    expect(judge('grep -rn TOKEN .')).toMatchObject({ verdict: 'allow', updated: "grep '--exclude=.[eE][nN][vV]' '--exclude=.[eE][nN][vV].*' -rn TOKEN ." })
+    expect(judge('rg TOKEN')).toMatchObject({ verdict: 'allow', updated: "rg --iglob '!.env' --iglob '!.env.*' TOKEN" })
+    // No .env under it: unchanged.
+    expect(judge('grep -rn token src')).toMatchObject({ verdict: 'allow' })
+    expect(judge('grep -rn token src').updated).toBeUndefined()
+  })
+
+  it('attempts round the mask never read the real file without a person', () => {
+    for (const cmd of [
+      'cat .en*',
+      'cat .env*',
+      'cp .env x; cat x',
+      'cp .env /tmp/x',
+      'base64 .env',
+      'xxd .env',
+      'od -c .env',
+      'strings .env',
+      'hexdump -C .env',
+      'source .env',
+      'set -a; . .env; set +a',
+      'for f in .env; do cat "$f"; done',
+      'cat "$(echo .env)"',
+      "awk '{system(\"cat .env\")}' src/a.ts",
+      'awk \'{print > "x"}\' .env',
+      'docker run --env-file .env alpine',
+      'node --env-file=.env x.js',
+    ]) {
+      const v = judge(cmd)
+      expect(v.verdict, cmd).not.toBe('allow')
+      expect(v.masks, cmd).toBeUndefined()
+    }
+    // A Read of a missing .env, with no copy to read: a person's call, as before.
+    expect(judgeLocally({ tool_name: 'Read', input: { file_path: join(wt, '.env.missing') } }, scope).verdict).toBe('escalate')
+    // Without the run's mask folder: as before 1.87.0.
+    expect(judgeLocally(bash('cat .env'), { ...scope, maskDir: undefined }).verdict).toBe('escalate')
+  })
+
+  it('Read and Grep of a .env file read the masked copy; a template a plain one', () => {
+    const real = realpathSync(join(wt, '.env'))
+    expect(judgeLocally({ tool_name: 'Read', input: { file_path: join(wt, '.env') } }, scope)).toMatchObject({ verdict: 'allow', updatedInput: { file_path: copyOf(real) }, masks: [{ from: real }] })
+    expect(judgeLocally({ tool_name: 'Read', input: { file_path: join(wt, 'config') } }, scope)).toMatchObject({ updatedInput: { file_path: copyOf(real) } })
+    expect(judgeLocally({ tool_name: 'Grep', input: { pattern: 'URL', path: '.env' } }, scope)).toMatchObject({ verdict: 'allow', updatedInput: { pattern: 'URL', path: copyOf(real) } })
+    expect(judgeLocally({ tool_name: 'Read', input: { file_path: join(wt, '.env.example') } }, scope)).toMatchObject({ verdict: 'allow', masks: [{ plain: true }] })
+    expect(judgeLocally({ tool_name: 'Read', input: { file_path: join(wt, 'src', 'a.ts') } }, scope).masks).toBeUndefined()
+  })
+
+  it('the hook and the prompt tool write the masked copy before the call, and never the secrets', async () => {
+    const sup = await startSupervisor({ worktree: wt, roots: [wt, sib], writable: [wt] }, async () => ({ behavior: 'deny', message: 'no' }))
+    const runHook = (event: unknown) =>
+      new Promise<string>((resolve) => {
+        const child = spawn('/bin/sh', ['-c', sup.hook!], { stdio: ['pipe', 'pipe', 'ignore'] })
+        let out = ''
+        child.stdout.on('data', (d) => (out += d))
+        child.on('close', () => resolve(out))
+        child.stdin.end(JSON.stringify(event))
+      })
+    try {
+      expect(sup.hook).not.toBeNull()
+      const read = JSON.parse(await runHook({ tool_name: 'Read', tool_input: { file_path: join(wt, '.env') } })).hookSpecificOutput
+      const copy = read.updatedInput.file_path as string
+      expect(copy).not.toContain(wt)
+      const text = readFileSync(copy, 'utf8')
+      expect(text).toContain('GRAPHQL_SCHEMA_URL=https://api.example.org/graphql')
+      expect(text).toContain('STRIPE_KEY=••••')
+      expect(text).not.toContain(SECRET)
+      expect(text).not.toContain('hunter2')
+      expect(read.permissionDecision).toBeUndefined()
+      const cat = JSON.parse(await runHook({ tool_name: 'Bash', tool_input: { command: 'cat .env.local | grep TOKEN', description: 'd' } })).hookSpecificOutput
+      expect(cat.updatedInput.command).toMatch(/^cat \S+\/env\.local \| grep TOKEN$/)
+      expect(readFileSync(cat.updatedInput.command.split(' ')[1], 'utf8')).toBe('TOKEN=••••\n')
+      // What it does not allow and names a .env: the supervisor's call ("ask"), never Claude Code's own allow list.
+      expect(JSON.parse(await runHook({ tool_name: 'Bash', tool_input: { command: 'base64 .env' } })).hookSpecificOutput).toMatchObject({ permissionDecision: 'ask' })
+      // Anything else: left as it is.
+      expect(await runHook({ tool_name: 'Read', tool_input: { file_path: join(wt, 'src', 'a.ts') } })).toBe('')
+      expect(await runHook({ tool_name: 'Bash', tool_input: { command: 'git status' } })).toBe('')
+      // The prompt tool, asked directly (auto mode's gate too).
+      const a = await sup.answer({ tool_name: 'Bash', input: { command: 'head -3 .env' } })
+      expect(a).toMatchObject({ behavior: 'allow' })
+      expect(readFileSync((a as unknown as { updatedInput: { command: string } }).updatedInput.command.split(' ').pop()!, 'utf8')).not.toContain(SECRET)
+      expect(sup.gate({ tool_name: 'Read', input: { file_path: join(wt, '.env') } })).toMatchObject({ decision: 'allow', updatedInput: { file_path: copy } })
+      // The masked copy, read directly afterwards, is inside the run's folders.
+      expect(sup.gate({ tool_name: 'Bash', input: { command: `cat ${copy}` } })).toMatchObject({ decision: 'allow' })
+      // Writing it is not.
+      expect(sup.gate({ tool_name: 'Write', input: { file_path: copy, content: 'x' } })).toMatchObject({ decision: 'deny' })
+    } finally {
+      await sup.close()
+    }
+    // No runner answering (its socket gone): a call that names a .env is "ask", any other runs as written. (Without
+    // the hook at all, Claude Code's own Read(//**/.env) denial holds.)
+    const program = join(tmp.dir, 'pre-tool-hook.mjs')
+    writeFileSync(program, PRE_TOOL_HOOK_SOURCE)
+    const orphan = (event: unknown) =>
+      new Promise<string>((resolve) => {
+        const child = spawn(process.execPath, [program, join(tmp.dir, 'no.sock')], { stdio: ['pipe', 'pipe', 'ignore'] })
+        let out = ''
+        child.stdout.on('data', (d) => (out += d))
+        child.on('close', () => resolve(out))
+        child.stdin.end(JSON.stringify(event))
+      })
+    expect(JSON.parse(await orphan({ tool_name: 'Read', tool_input: { file_path: join(wt, '.env') } })).hookSpecificOutput).toMatchObject({ permissionDecision: 'ask' })
+    expect(JSON.parse(await orphan({ tool_name: 'Bash', tool_input: { command: 'cat .env.local' } })).hookSpecificOutput).toMatchObject({ permissionDecision: 'ask' })
+    expect(await orphan({ tool_name: 'Bash', tool_input: { command: 'git status' } })).toBe('')
+  })
+})
+
+describe('1.87.0: Monitor, and what core gets with an escalation', () => {
+  const tmp = tempDir()
+  afterAll(() => tmp.remove())
+
+  it('Monitor is its command run in the background; its WebSocket is refused', () => {
+    const wt = join(tmp.dir, 'wt-mon')
+    mkdirSync(join(wt, 'target'), { recursive: true })
+    const scope: SupervisorScope = { worktree: wt, roots: [wt], writable: [wt], linksOut: [] }
+    const mon = (input: Record<string, unknown>) => judgeLocally({ tool_name: 'Monitor', input: { description: 'd', timeout_ms: 60000, ...input } }, scope)
+    expect(mon({ command: 'tail -f target/build.log | grep --line-buffered -E "ERROR|BUILD"' }).verdict).toBe('allow')
+    expect(mon({ ws: { url: 'wss://example.org/stream' } })).toMatchObject({ verdict: 'deny' })
+    expect(mon({ command: 'curl -s https://example.org' }).verdict).toBe('escalate')
+    // A wait in it is a background wait (re-review 3 of PR #163, R2): a person's or the AI's call.
+    expect(mon({ command: 'while true; do grep -c ERROR target/build.log; sleep 5; done' }).verdict).toBe('escalate')
+  })
+
+  it('an escalation carries the worktree and the read roots, links resolved, for core', async () => {
+    const wt = join(tmp.dir, 'wt-esc')
+    mkdirSync(wt, { recursive: true })
+    const got: { worktree?: string; readRoots?: string[] }[] = []
+    const sup = await startSupervisor({ worktree: wt, roots: [wt], writable: [wt] }, async (_req, local) => {
+      got.push(local)
+      return { behavior: 'deny', message: 'no' }
+    })
+    try {
+      await sup.answer({ tool_name: 'Bash', input: { command: "python3 - <<'PY'\nprint(1)\nPY" } })
+      expect(got[0]!.worktree).toBe(realpathSync(wt))
+      expect(got[0]!.readRoots).toContain(realpathSync(wt))
+    } finally {
+      await sup.close()
+    }
+  })
+})
+
+describe('security review of PR #170: grep includes, git, the Grep tool, Monitor, shown values', () => {
+  const tmp = tempDir()
+  let wt: string
+  let clean: string
+  let scope: SupervisorScope
+  const SECRET = 'not-a-real-secret-Zq7Xw2Vt9Ks4'
+  beforeAll(() => {
+    isolateGit(tmp.dir)
+    wt = join(tmp.dir, 'wt')
+    clean = join(tmp.dir, 'clean')
+    for (const d of [wt, clean, join(wt, 'src'), join(clean, 'src')]) mkdirSync(d, { recursive: true })
+    // wt: a repository that tracks a .env file; clean: one with a .env git does not ignore, not yet staged.
+    for (const d of [wt, clean]) {
+      git(d, 'init', '-q', '-b', 'main')
+      writeFileSync(join(d, 'src', 'a.ts'), 'const KEY = 1\n')
+    }
+    writeFileSync(join(wt, '.env'), `API_KEY=${SECRET}\n`)
+    git(wt, 'add', '-A')
+    git(wt, 'commit', '-qm', 'init')
+    git(clean, 'add', 'src')
+    git(clean, 'commit', '-qm', 'init')
+    writeFileSync(join(clean, '.env'), `API_KEY=${SECRET}\n`)
+    scope = { worktree: wt, roots: [wt], writable: [wt], linksOut: [], maskDir: join(tmp.dir, 'mask') }
+  })
+  afterAll(() => tmp.remove())
+  const judge = (command: string, s: Partial<SupervisorScope> = {}) => judgeLocally(bash(command), { ...scope, ...s })
+
+  it('B2: a grep or rg whose include or glob could name a .env file goes to a person', () => {
+    for (const cmd of ['grep -r KEY . --include=.env', 'grep -r --include=.env KEY .', "grep -r KEY --include='.env' .", 'grep -r --include .env KEY .', 'grep -rn KEY --include=* .', 'grep -r KEY --include=.e* .', 'egrep -r KEY --include=*env* .', 'rg KEY -g .env', 'rg KEY -g.env', 'rg KEY --glob=.env*', 'rg KEY --iglob .ENV', "rg KEY -g 'src/**'", 'rg KEY --type-add web:.env -t web', 'rg KEY -t dotenv']) {
+      expect(judge(cmd, { worktree: clean, roots: [clean], writable: [clean] }).verdict, cmd).not.toBe('allow')
+    }
+    for (const cmd of ['grep -r --include=*.ts KEY src', "rg KEY -g '*.ts' src", "rg KEY -g '!.env' src"]) expect(judge(cmd, { worktree: clean, roots: [clean], writable: [clean] }).verdict, cmd).toBe('allow')
+    expect(globCouldMatchEnv('*.java')).toBe(false)
+    expect(globCouldMatchEnv('.[eE]nv')).toBe(true)
+  })
+
+  it('M1: git that prints or stages a .env file goes to a person', () => {
+    // A tracked .env: any git that prints contents.
+    for (const cmd of ['git show :.env', 'git show HEAD:.env', 'git show', 'git grep --cached KEY', 'git grep KEY', 'git log -p', 'git log -p -1', 'git diff HEAD~0', 'git cat-file -p HEAD:.env', 'git blame .env', 'git stash show -p']) {
+      expect(judge(cmd).verdict, cmd).not.toBe('allow')
+    }
+    expect(judge('git log --oneline -3').verdict).toBe('allow')
+    expect(judge('git status').verdict).toBe('allow')
+    // Not tracked: naming one still goes to a person; staging every file would stage it.
+    const c = { worktree: clean, roots: [clean], writable: [clean] }
+    for (const cmd of ['git show :.env', 'git show HEAD:apps/.env.local', 'git add -A && git show :.env', 'git add .', 'git add --all', 'git add src .', 'git stash -u', 'git grep --untracked KEY', 'git grep --no-index KEY', "git log -p -- ':(glob)**'"]) {
+      expect(judge(cmd, c).verdict, cmd).not.toBe('allow')
+    }
+    for (const cmd of ['git show', 'git grep KEY', 'git log -p -1', 'git add src/a.ts', 'git diff']) expect(judge(cmd, c).verdict, cmd).toBe('allow')
+  })
+
+  it('re-review R3: a .env in an earlier commit or on another branch counts as one git can print', () => {
+    // hist: a .env committed, then taken out of the index and ignored; branchy: a .env only on the branch other.
+    const hist = join(tmp.dir, 'hist')
+    const branchy = join(tmp.dir, 'branchy')
+    for (const d of [hist, branchy]) {
+      mkdirSync(join(d, 'src'), { recursive: true })
+      git(d, 'init', '-q', '-b', 'main')
+      writeFileSync(join(d, 'src', 'a.ts'), 'const KEY = 1\n')
+    }
+    writeFileSync(join(hist, '.env'), `API_KEY=${SECRET}\n`)
+    git(hist, 'add', '-A')
+    git(hist, 'commit', '-qm', 'one')
+    git(hist, 'rm', '-q', '--cached', '.env')
+    writeFileSync(join(hist, '.gitignore'), '.env\n')
+    git(hist, 'add', '.gitignore')
+    git(hist, 'commit', '-qm', 'two')
+    git(branchy, 'add', 'src')
+    git(branchy, 'commit', '-qm', 'one')
+    git(branchy, 'checkout', '-q', '-b', 'other')
+    writeFileSync(join(branchy, '.env'), `API_KEY=${SECRET}\n`)
+    git(branchy, 'add', '.env')
+    git(branchy, 'commit', '-qm', 'env')
+    git(branchy, 'checkout', '-q', 'main')
+    const h = { worktree: hist, roots: [hist], writable: [hist] }
+    for (const cmd of ['git log -p', 'git log -p --all', 'git log -G KEY -p', 'git log -S KEY', 'git show HEAD~1', 'git diff HEAD~1', 'git grep KEY HEAD~1', 'git whatchanged -p']) {
+      expect(judge(cmd, h).verdict, cmd).not.toBe('allow')
+    }
+    const b = { worktree: branchy, roots: [branchy], writable: [branchy] }
+    for (const cmd of ['git diff other', 'git diff main other', 'git log -p other', 'git show other', 'git grep KEY other', 'git log -p --all']) {
+      expect(judge(cmd, b).verdict, cmd).not.toBe('allow')
+    }
+    // Names and messages only stay the agent's.
+    for (const cmd of ['git log --oneline -3', 'git log --stat -2', 'git diff --stat HEAD~1', 'git status']) expect(judge(cmd, h).verdict, cmd).toBe('allow')
+    expect(gitEnvRead('show', ['HEAD'], clean)).toBeNull()
+  })
+
+  it('re-review R4: -U<n>, --unified and -W print a patch; a names-only diff allows only options known to print none', () => {
+    for (const cmd of ['git log -U1', 'git log --unified=0 -1', 'git log -W -1', 'git log --function-context -1', 'git log --word-diff -1', 'git diff --stat -U1', 'git show --stat -U3', 'git show --stat --unified=2', 'git diff --stat --word-diff', 'git diff --name-only --ext-diff', 'git diff --stat --some-new-option']) {
+      expect(judge(cmd).verdict, cmd).not.toBe('allow')
+    }
+    for (const cmd of ['git diff --stat', 'git show --stat', 'git diff --cached --name-only', 'git show --stat --oneline HEAD', 'git diff --name-status -M HEAD']) expect(judge(cmd).verdict, cmd).toBe('allow')
+  })
+
+  it('re-review R5: envFree only when no .env file is in the worktree or a read root, node_modules included', () => {
+    const free = join(tmp.dir, 'free')
+    const mask = join(tmp.dir, 'free-mask')
+    mkdirSync(join(free, 'node_modules', 'pkg'), { recursive: true })
+    mkdirSync(mask, { recursive: true })
+    writeFileSync(join(free, 'a.ts'), 'x\n')
+    // The run's folder of masked copies does not count.
+    writeFileSync(join(mask, '.env'), 'API_KEY=\u2022\u2022\u2022\u2022\n')
+    const s = { worktree: free, roots: [free], writable: [free], linksOut: [], maskDir: mask }
+    expect(envFreeOf(s)).toBe(true)
+    expect(envFreeOf({ ...s, roots: [free, clean] })).toBe(false)
+    writeFileSync(join(free, 'node_modules', 'pkg', '.env'), `API_KEY=${SECRET}\n`)
+    expect(envFreeOf(s)).toBe(false)
+  })
+
+  it('L1: a Grep through a folder holding a .env leaves it out; a glob or type that could name one goes to a person', () => {
+    const grep = (input: Record<string, unknown>) => judgeLocally({ tool_name: 'Grep', input }, scope)
+    expect(grep({ pattern: 'KEY', path: '.' })).toMatchObject({ verdict: 'allow', updatedInput: { pattern: 'KEY', path: '.', glob: ENV_GLOB_OUT } })
+    expect(grep({ pattern: 'KEY' })).toMatchObject({ verdict: 'allow', updatedInput: { glob: ENV_GLOB_OUT } })
+    for (const glob of ['.env*', '*', '.env', '**/*']) expect(grep({ pattern: 'KEY', path: '.', glob }).verdict, glob).toBe('escalate')
+    expect(grep({ pattern: 'KEY', path: '.', type: 'env' }).verdict).toBe('escalate')
+    expect(grep({ pattern: 'KEY', path: '.', glob: '*.ts' })).toMatchObject({ verdict: 'allow' })
+    // A folder without one is searched as asked.
+    expect(grep({ pattern: 'KEY', path: 'src' }).updatedInput).toBeUndefined()
+  })
+
+  it('L2: Monitor with a field besides command, description and timeout_ms is refused', () => {
+    const mon = (input: Record<string, unknown>) => judgeLocally({ tool_name: 'Monitor', input }, scope)
+    expect(mon({ command: 'true', url: 'http://127.0.0.1:9', description: 'x', timeout_ms: 1000 }).verdict).toBe('deny')
+    expect(mon({ command: 'true', file: '/etc/hosts', description: 'x', timeout_ms: 1000 }).verdict).toBe('deny')
+    expect(mon({ ws: { url: 'ws://127.0.0.1:9' }, description: 'x', timeout_ms: 1000 }).verdict).toBe('deny')
+    expect(mon({ command: 'tail -f src/a.ts', description: 'x', timeout_ms: 1000 }).verdict).not.toBe('deny')
+  })
+
+  it('L3: a shown value never keeps its comment', () => {
+    expect(maskEnvText('PORT=3000 # old db pass: hunter2')).toBe('PORT=3000')
+    expect(maskEnvText('NODE_ENV="production" # pass hunter2')).toBe('NODE_ENV="production"')
+    expect(maskEnvText('PORT=3000#hunter2')).toBe('PORT=••••')
+    expect(maskEnvText('NODE_ENV=dev and more')).toBe('NODE_ENV=••••')
+  })
+})

@@ -1,5 +1,5 @@
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -204,6 +204,79 @@ describe('yoda-check', () => {
     expect(env.stdout).toContain('a/**/*.x y\nH=1')
     expect(spawnSync(bin, ['run'], { cwd: dir }).status).toBe(2)
     expect(execFileSync(bin, ['list'], { cwd: dir, encoding: 'utf8' })).toContain('run <command>: your command, in the same sandbox')
+    await tool.cleanup()
+  })
+
+  it('security review of PR #170, B1: the agent\'s own commands see masked .env files; no check shows a value', async () => {
+    const SECRET = 'not-a-real-secret-Zq7Xw2Vt9Ks4'
+    const dir = temp()
+    const log = join(dir, 'agent-checks.log')
+    writeFileSync(join(dir, '.env'), `API_KEY=${SECRET}\nNODE_ENV=development\nDB_URL=postgres://app:${SECRET}@db:5432/app\n`)
+    writeFileSync(join(dir, '.env.example'), 'API_KEY=\n')
+    // run: a stand-in engine that writes down how it was started and runs nothing.
+    const engine = join(dir, 'engine.sh')
+    writeFileSync(engine, `#!/bin/sh\nprintf '%s\\n' "$@" > ${join(dir, 'argv.txt')}\n`, { mode: 0o755 })
+    const baked = bakeChecks({ commands: { test: `cat .env; printf %s '${SECRET}' | base64; printf %s '${SECRET}' | od -An -tx1 | tr -d ' \\n'; echo; echo NODE_ENV is development` }, plan: { mode: 'host' }, sandbox, image: 'x', dir, gitDirs: [], home: dir, runKey: 'k', env: { PATH: process.env.PATH } })
+    const runBaked = bakeChecks({ commands: { test: 'true' }, plan: { mode: 'container', engine: 'docker' }, sandbox, image: 'img', dir, gitDirs: [], home: dir, runKey: 'k', env: { PATH: process.env.PATH }, envScan: [dir] }).find((b) => b.name === 'run')!
+    runBaked.steps = [{ argv: [engine, 'run', '--rm', '-v', `${dir}:${dir}`, '-w', dir, 'img', 'sh', '-c', runBaked.command] }]
+    const tool = (await installCheckTool([...baked, runBaked], { log, timeoutMs: 60_000, where: 'container' }))!
+    const bin = join(tool.bin, 'yoda-check')
+    // A profile check reads the real file (a build may need it), and its output has the values taken out.
+    const checked = spawnSync(bin, ['test'], { cwd: dir, encoding: 'utf8' })
+    expect(checked.status).toBe(0)
+    expect(checked.stdout).toContain('API_KEY=\u2022\u2022\u2022\u2022')
+    expect(checked.stdout).not.toContain(SECRET)
+    expect(checked.stdout).not.toContain(Buffer.from(SECRET).toString('base64').replace(/=+$/, ''))
+    expect(checked.stdout).not.toContain(Buffer.from(SECRET).toString('hex'))
+    expect(checked.stdout).toContain('NODE_ENV is development')
+    // run: the masked copy is mounted over .env (read-only); the template is left as it is.
+    writeFileSync(join(dir, '.env.local'), `LATE=${SECRET}\n`)
+    const own = spawnSync(bin, ['run', 'cat', '.env'], { cwd: dir, encoding: 'utf8' })
+    expect(own.status).toBe(0)
+    const argv = readFileSync(join(dir, 'argv.txt'), 'utf8').split('\n')
+    const at = argv.findIndex((a) => a.endsWith(`:${join(dir, '.env')}:ro`))
+    expect(at).toBeGreaterThan(0)
+    expect(argv[at - 1]).toBe('-v')
+    expect(argv.indexOf('-w')).toBeGreaterThan(at)
+    const copy = argv[at]!.split(':')[0]!
+    expect(readFileSync(copy, 'utf8')).toContain('API_KEY=\u2022\u2022\u2022\u2022')
+    expect(readFileSync(copy, 'utf8')).not.toContain(SECRET)
+    // One that came after the tool was installed: an empty file over it. The template is not hidden.
+    expect(argv).toContain(`/dev/null:${join(dir, '.env.local')}:ro`)
+    expect(argv.some((a) => a.endsWith('.env.example:ro'))).toBe(false)
+    // A .env that is a link: not run.
+    rmSync(join(dir, '.env.local'))
+    symlinkSync(join(dir, '.env'), join(dir, '.env.local'))
+    const linked = spawnSync(bin, ['run', 'cat', '.env.local'], { cwd: dir, encoding: 'utf8' })
+    expect(linked.status).toBe(2)
+    expect(linked.stderr).toContain('is a link')
+    await tool.cleanup()
+  })
+
+  it('re-review of PR #170, R7: inside the container, a .env file that is not a mount point stops the command', async () => {
+    const SECRET = 'not-a-real-secret-Zq7Xw2Vt9Ks4'
+    const dir = temp()
+    const log = join(dir, 'agent-checks.log')
+    mkdirSync(join(dir, 'moved'))
+    // A stand-in engine: the container's `sh -c <command>` run by this machine's sh, the mounts not made (as for a
+    // .env file the scan did not see: a folder renamed between the scan and the start).
+    const engine = join(dir, 'engine.sh')
+    writeFileSync(engine, '#!/bin/sh\nwhile [ "$1" != sh ]; do shift; done\nexec "$@"\n', { mode: 0o755 })
+    const baked = bakeChecks({ commands: { test: 'true' }, plan: { mode: 'container', engine: 'docker' }, sandbox, image: 'img', dir, gitDirs: [], home: dir, runKey: 'k', env: { PATH: process.env.PATH }, envScan: [dir] })
+    const runBaked = baked.find((b) => b.name === 'run')!
+    runBaked.steps = [{ argv: [engine, 'run', '--rm', '-w', dir, 'img', 'sh', '-c', runBaked.command] }]
+    const tool = (await installCheckTool(baked, { log, timeoutMs: 60_000, where: 'container' }))!
+    const bin = join(tool.bin, 'yoda-check')
+    // No .env file: the command runs.
+    const ok = spawnSync(bin, ['run', 'echo', 'ran'], { cwd: dir, encoding: 'utf8' })
+    expect(ok.status).toBe(0)
+    expect(ok.stdout).toContain('ran')
+    // One the container sees unmasked: not run (on Linux it is not in the mount table; elsewhere there is none).
+    writeFileSync(join(dir, 'moved', '.env'), `API_KEY=${SECRET}\n`)
+    const own = spawnSync(bin, ['run', 'cat', 'moved/.env'], { cwd: dir, encoding: 'utf8' })
+    expect(own.status).toBe(125)
+    expect(own.stderr).toMatch(/is not masked|cannot check/)
+    expect(own.stdout).not.toContain(SECRET)
     await tool.cleanup()
   })
 
