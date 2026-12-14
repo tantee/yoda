@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto'
-import { hasThai, hasTranslatedMark, needsTranslation, proseOf, resolveLanguages, shownText, languageName, TRANSLATED_MARK, withoutTranslatedMark, type LanguageSettings, type Me, type ProjectLanguage, type WorkLanguage } from '@yoda/shared'
-import { and, eq, gt, inArray, isNull, like, sql } from 'drizzle-orm'
+import { hasThai, needsTranslation, proseOf, resolveLanguages, shownText, languageName, TRANSLATED_MARK, translatedMark, translatedMarkId, withoutTranslatedMark, type LanguageSettings, type Me, type ProjectLanguage, type WorkLanguage } from '@yoda/shared'
+import { and, eq, gt, inArray, isNull, sql, type SQL } from 'drizzle-orm'
 import type { Config } from '../config.js'
 import type { Db, Tx } from '../db/client.js'
-import { agentRuns, agentTasks, aiCalls, aiOriginals, aiTranslations, projects, tasks } from '../db/schema.js'
+import { agentRuns, agentTasks, aiOriginals, aiTranslationLog, aiTranslations, projects, tasks } from '../db/schema.js'
 import type { AiGateway } from './gateway.js'
 
 /**
@@ -102,18 +102,24 @@ export function maskForTranslation(text: string): { masked: string; slots: strin
 }
 
 /**
- * The reply with the pieces put back, or null when a placeholder of the masked text is missing or repeated, or one
- * it never had appears. A protected piece may hold an earlier placeholder: only those left in `masked` must come back.
+ * What a faithful translation's prose never holds: every real piece of code, command, URL, path and marker was masked
+ * before the call, so one in the reply was written by the model (security re-review of PR #166, C).
+ */
+const NEW_IN_REPLY: RegExp[] = [/`/, /~~~/, /\bhttps?:\/\//i, /\bYODA-[A-Z]/, PROTECTED[3]!, PROTECTED[5]!]
+
+/**
+ * The reply with the pieces put back, or null when it is not a faithful translation of the masked text: a placeholder
+ * missing, repeated, unknown or out of order (a translation keeps code where the source had it: "run ⟦1⟧, never ⟦2⟧"
+ * cannot become the reverse), or code, a command, a URL, a path or a marker the source did not have. A protected
+ * piece may hold an earlier placeholder: only those left in `masked` must come back.
  */
 export function unmaskTranslation(reply: string, masked: string, slots: string[]): string | null {
-  const count = (s: string) => {
-    const seen = new Map<number, number>()
-    for (const m of s.matchAll(ANY_SLOT)) seen.set(Number(m[1]), (seen.get(Number(m[1])) ?? 0) + 1)
-    return seen
-  }
-  const want = count(masked)
-  const got = count(reply)
-  if (got.size !== want.size || [...got].some(([n, c]) => c !== 1 || !want.has(n))) return null
+  const order = (s: string) => [...s.matchAll(ANY_SLOT)].map((m) => Number(m[1]))
+  const want = order(masked)
+  const got = order(reply)
+  if (got.length !== want.length || got.some((n, i) => n !== want[i])) return null
+  const prose = reply.replace(ANY_SLOT, ' ')
+  if (NEW_IN_REPLY.some((re) => new RegExp(re.source, re.flags.replace('g', '')).test(prose))) return null
   let out = reply
   // Later slots were made from text that may hold earlier ones: put them back from the last to the first.
   for (let n = slots.length - 1; n >= 0; n--) out = out.replace(SLOT(n), () => slots[n]!)
@@ -129,8 +135,10 @@ export type TeamTextInput = {
   keepOriginal?: boolean
   /** The field's length limit in characters: the text is cut to it (the mark and the original then left out). */
   max?: number
-  /** The original to keep when it is more than this text (a question asked with its options): defaults to the text. */
-  original?: string
+  /** Who the translation is for, for the share of the daily cap: `person:<id>` or `runner:<id>`. */
+  actor?: string | null
+  /** The run it is about, logged with the reservation. */
+  runId?: string | null
   /** Aborts the translation (people then read the original); a timeout of `TRANSLATE_TIMEOUT_MS` applies anyway. */
   signal?: AbortSignal
 }
@@ -140,8 +148,6 @@ export type TranslateDeps = { db: Db; config: Config; ai: Pick<AiGateway, 'gener
 const sha = (s: string) => createHash('sha256').update(s).digest('hex')
 /** The cache key: per project (no cross-project lookup), per language and prompt version, of the masked text. */
 const translationKey = (projectId: string | null, lang: WorkLanguage, masked: string) => sha(`v${TRANSLATE_VERSION}\n${projectId ?? '-'}\n${lang}\n${masked}`)
-/** The key an original is kept under: the project and the exact text shown. */
-const originalKey = (projectId: string | null, shown: string) => sha(`${projectId ?? '-'}\n${shown}`)
 
 /** Paragraph-aligned parts of at most `max` characters (a code fence is never split). */
 export function splitForTranslation(text: string, max = PART_CHARS): string[] {
@@ -169,19 +175,68 @@ function inLanguage(text: string, team: WorkLanguage): boolean {
   return team === 'th' ? hasThai(prose) : !hasThai(prose) && prose.trim().length > 0
 }
 
-/** Translation calls billed to the project (or the department) in the last 24 hours. */
-async function translationsToday(db: Db, projectId: string | null): Promise<number> {
-  const [row] = await db
-    .select({ n: sql<number>`count(*)::int` })
-    .from(aiCalls)
-    .where(
-      and(
-        projectId ? eq(aiCalls.projectId, projectId) : isNull(aiCalls.projectId),
-        like(aiCalls.feature, 'translate:%'),
-        gt(aiCalls.createdAt, sql`now() - interval '24 hours'`),
-      ),
-    )
-  return row?.n ?? 0
+/** Calls one actor (a person, a runner) may reserve of its project's daily cap (security re-review of PR #166, B). */
+export const TRANSLATE_ACTOR_SHARE = 100
+
+const since = (ms: number) => sql`now() - make_interval(secs => ${ms / 1000})`
+const projectIs = (projectId: string | null) => (projectId ? eq(aiTranslationLog.projectId, projectId) : isNull(aiTranslationLog.projectId))
+
+/**
+ * Reserves `parts` model calls of the project's daily cap, and of the actor's share of it, before they are made
+ * (security re-review of PR #166, B): under a lock per project, so a burst of concurrent texts cannot all pass a check
+ * made before any of them was counted. A reservation counts even when the call then fails. False: none left.
+ */
+async function reserveCalls(db: Db, projectId: string | null, actor: string | null, runId: string | null, parts: number): Promise<boolean> {
+  return db.transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`yoda-translate:${projectId ?? '-'}`}))`)
+    const used = async (who: SQL) => {
+      const [r] = await tx
+        .select({ n: sql<number>`coalesce(sum(${aiTranslationLog.parts}), 0)::int` })
+        .from(aiTranslationLog)
+        .where(and(projectIs(projectId), who, eq(aiTranslationLog.kind, 'call'), gt(aiTranslationLog.createdAt, since(DAY_MS))))
+      return r?.n ?? 0
+    }
+    if ((await used(sql`true`)) + parts > TRANSLATE_DAILY_CALLS) return false
+    if (actor && (await used(eq(aiTranslationLog.actor, actor))) + parts > TRANSLATE_ACTOR_SHARE) return false
+    await tx.insert(aiTranslationLog).values({ projectId, actor, runId, kind: 'call', parts })
+    return true
+  })
+}
+const DAY_MS = 24 * 3_600_000
+
+export type RequestLimit = { max: number; windowMs: number }
+/** On-demand translations of a session step: per person, and per run. */
+export const TRANSLATE_REQUEST_LIMITS = { person: [{ max: 20, windowMs: 60_000 }, { max: 200, windowMs: 3_600_000 }], run: [{ max: 100, windowMs: 3_600_000 }] }
+/** Look-ups of an original (each marked text a page shows asks once). */
+export const ORIGINAL_LOOKUP_LIMITS = [{ max: 300, windowMs: 60_000 }, { max: 3000, windowMs: 3_600_000 }]
+
+/**
+ * Counts one request in the database, so every core process and a restart see the same limits (security re-review of
+ * PR #166, E). Checked under a lock per actor. Returns the seconds to wait when a limit is reached (nothing recorded).
+ */
+export async function takeRequest(
+  db: Db,
+  r: { kind: 'request' | 'lookup'; actor: string; limits: RequestLimit[]; runId?: string | null; runLimits?: RequestLimit[]; projectId?: string | null },
+): Promise<{ ok: true } | { ok: false; retryAfter: number }> {
+  return db.transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`yoda-translate-req:${r.actor}`}))`)
+    const checks: [SQL, RequestLimit][] = [
+      ...r.limits.map((l): [SQL, RequestLimit] => [eq(aiTranslationLog.actor, r.actor), l]),
+      ...(r.runId ? (r.runLimits ?? []).map((l): [SQL, RequestLimit] => [eq(aiTranslationLog.runId, r.runId!), l]) : []),
+    ]
+    for (const [who, l] of checks) {
+      const [row] = await tx
+        .select({ n: sql<number>`count(*)::int`, oldest: sql<string | null>`min(${aiTranslationLog.createdAt})` })
+        .from(aiTranslationLog)
+        .where(and(who, eq(aiTranslationLog.kind, r.kind), gt(aiTranslationLog.createdAt, since(l.windowMs))))
+      if ((row?.n ?? 0) >= l.max) {
+        const oldest = row?.oldest ? new Date(row.oldest).getTime() : Date.now()
+        return { ok: false as const, retryAfter: Math.max(1, Math.ceil((oldest + l.windowMs - Date.now()) / 1000)) }
+      }
+    }
+    await tx.insert(aiTranslationLog).values({ projectId: r.projectId ?? null, actor: r.actor, runId: r.runId ?? null, kind: r.kind, parts: 1 })
+    return { ok: true as const }
+  })
 }
 
 /**
@@ -205,14 +260,17 @@ async function cachedOrClaim(db: Db, hash: string, lang: WorkLanguage): Promise<
   return taken ? 'claimed' : null
 }
 
-/** Keeps the original of the text shown, bound to the project and that exact text (finding 1). */
-async function rememberOriginal(db: Db, projectId: string | null, shown: string, original: string, lang: WorkLanguage): Promise<void> {
-  const s = shownText(shown)
-  await db
-    .insert(aiOriginals)
-    .values({ key: originalKey(projectId, s), textHash: sha(s), projectId, lang, original })
-    .onConflictDoUpdate({ target: aiOriginals.key, set: { original, lang, createdAt: new Date() } })
+/**
+ * Keeps `original` as the original of `shown` and returns `shown` with its mark. Insert-only, under a new random id
+ * (security re-review of PR #166, A): no later call, whatever text it brings, can change an original already kept.
+ */
+export async function markTranslated(db: Db, projectId: string | null, shown: string, original: string, lang: WorkLanguage): Promise<string> {
+  const plain = withoutTranslatedMark(shown)
+  const [row] = await db.insert(aiOriginals).values({ textHash: sha(shownText(plain)), projectId, lang, original }).returning({ id: aiOriginals.id })
+  return `${plain}\n\n${translatedMark(row!.id)}`
 }
+/** Characters a mark adds (`\n\n` and the mark). */
+export const MARK_CHARS = 2 + translatedMark('00000000-0000-0000-0000-000000000000').length
 
 /**
  * Text a person will read, in the team language. Text already in it (or code only) comes back unchanged; otherwise
@@ -243,9 +301,14 @@ export async function toTeamLanguage(
     if (cached === null) return input.text
     let reply: string
     if (cached === 'claimed') {
+      // Reserved before any call; none left: the claim is given back (not cached as failed) and people read the original.
+      if (!(await reserveCalls(deps.db, input.projectId, input.actor ?? null, input.runId ?? null, splitForTranslation(masked).length))) {
+        await deps.db.delete(aiTranslations).where(and(eq(aiTranslations.hash, hash), eq(aiTranslations.state, 'pending')))
+        return input.text
+      }
       let made: string | null = null
       try {
-        if ((await translationsToday(deps.db, input.projectId)) < TRANSLATE_DAILY_CALLS) made = await translateParts(deps, input, masked, langs.team, signal)
+        made = await translateParts(deps, input, masked, langs.team, signal)
       } finally {
         // A reply that is not a translation (an echo, a refusal, a lost placeholder) is cached as failed for an hour.
         const ok = made !== null && inLanguage(made, langs.team) && unmaskTranslation(made, masked, slots) !== null
@@ -263,10 +326,8 @@ export async function toTeamLanguage(
     const tail = notes.join('\n')
     const plain = fit(tail ? `${out}\n\n${tail}` : out)
     if (input.keepOriginal === false) return plain
-    const marked = `${plain}\n\n${TRANSLATED_MARK}`
-    if (input.max && [...marked].length > input.max) return plain
-    await rememberOriginal(deps.db, input.projectId, plain, input.original ?? text, langs.working)
-    return marked
+    if (input.max && [...plain].length + MARK_CHARS > input.max) return plain
+    return await markTranslated(deps.db, input.projectId, plain, text, langs.working)
   } catch (err) {
     console.warn(`translate: ${input.feature} kept in the original language (${err instanceof Error ? err.message : String(err)})`)
     return input.text
@@ -294,40 +355,76 @@ async function translateParts(deps: TranslateDeps, input: TeamTextInput, masked:
   return parts.join('\n\n')
 }
 
-/**
- * What a model reads of stored texts (finding 1): for each text core translated and marked, the original it kept for
- * that project and that exact text; any other text (unmarked, a forged mark, edited since) is read as shown, without
- * the mark. Returns the texts in order.
- */
-export async function originalsForModel(db: Db | Tx, projectId: string | null, texts: readonly string[]): Promise<string[]> {
-  const marked = texts.filter(hasTranslatedMark)
-  if (!marked.length) return [...texts]
-  const keys = new Map(marked.map((t) => [t, originalKey(projectId, shownText(t))]))
-  const rows = await db.select({ key: aiOriginals.key, original: aiOriginals.original }).from(aiOriginals).where(inArray(aiOriginals.key, [...new Set(keys.values())]))
-  const byKey = new Map(rows.map((r) => [r.key, r.original]))
-  return texts.map((t) => {
-    const k = keys.get(t)
-    return (k && byKey.get(k)) ?? withoutTranslatedMark(t)
-  })
+type OriginalRow = typeof aiOriginals.$inferSelect
+
+/** The kept originals of these ids, as a map. */
+async function originalRows(db: Db | Tx, ids: string[]): Promise<Map<string, OriginalRow>> {
+  if (!ids.length) return new Map()
+  const rows = await db.select().from(aiOriginals).where(inArray(aiOriginals.id, [...new Set(ids)]))
+  return new Map(rows.map((r) => [r.id, r]))
+}
+
+/** The kept original of a marked text: its row, when it was kept for this project and this exact text. */
+const boundOriginal = (rows: Map<string, OriginalRow>, projectId: string | null, text: string): OriginalRow | null => {
+  const id = translatedMarkId(text)
+  const row = id ? rows.get(id) : undefined
+  if (!row || row.projectId !== projectId || row.textHash !== sha(shownText(withoutTranslatedMark(text)))) return null
+  return row
 }
 
 /**
- * The original of a marked text, for a reader (the portal's toggle): only one kept for this exact text, in a project
- * the reader can see (department work: staff). Null otherwise, so a forged or edited text shows no toggle.
+ * What a model reads of stored texts (finding 1): for each text core translated and marked, the original it kept
+ * under the mark's id, for that project and that exact text; any other text (unmarked, a forged or copied mark, edited
+ * since) is read as shown, without the mark. Returns the texts in order.
+ */
+export async function originalsForModel(db: Db | Tx, projectId: string | null, texts: readonly string[]): Promise<string[]> {
+  const ids = texts.flatMap((t) => translatedMarkId(t) ?? [])
+  if (!ids.length) return texts.map(withoutTranslatedMark)
+  const rows = await originalRows(db, ids)
+  return texts.map((t) => boundOriginal(rows, projectId, t)?.original ?? withoutTranslatedMark(t))
+}
+
+/** The fenced stored text `fence()` writes (`~~~text` … `~~~`, every `~~` escaped as `~\~`). */
+const FENCED = /~~~text\n([\s\S]*?)\n~~~/g
+const unescapeFence = (s: string) => s.replace(/~\\(?=~)/g, '~')
+const escapeFence = (s: string) => s.replace(/~(?=~)/g, '~\\')
+
+/**
+ * A prompt as the model reads it (security re-review of PR #166, F): each fenced stored text that ends with a mark core
+ * made for this project and this exact text is replaced by its kept original, so every AI step that fences stored
+ * text (briefings, capture, decks, decisions, the weekly summary, hand-overs, agent tasks) reads the working language.
+ * Every other mark is dropped. The AI gateway applies it to every prompt.
+ */
+export async function withOriginals(db: Db | Tx, projectId: string | null, prompt: string): Promise<string> {
+  if (!prompt.includes(`<!--${TRANSLATED_MARK}`)) return prompt
+  const ids = [...prompt.matchAll(FENCED)].flatMap((m) => translatedMarkId(m[1]!) ?? [])
+  const rows = await originalRows(db, ids)
+  const out = prompt.replace(FENCED, (_whole, body: string) => {
+    const row = translatedMarkId(body) ? boundOriginal(rows, projectId, unescapeFence(body)) : null
+    return row ? `~~~text\n${escapeFence(row.original)}\n~~~` : `~~~text\n${withoutTranslatedMark(body)}\n~~~`
+  })
+  return withoutTranslatedMark(out)
+}
+
+/**
+ * The original of a marked text, for a reader (the portal's toggle): the row under the mark's id, kept for this exact
+ * text, in a project the reader sees as staff (department work: any staff). Null otherwise, so a forged, copied or
+ * edited text shows no toggle.
  */
 export async function originalForReader(
   db: Db,
   me: Me,
   text: string,
-  canSee: (projectId: string) => Promise<boolean>,
+  staffSees: (projectId: string) => Promise<boolean>,
 ): Promise<{ lang: WorkLanguage; text: string } | null> {
-  if (!hasTranslatedMark(text)) return null
-  const rows = await db.select().from(aiOriginals).where(eq(aiOriginals.textHash, sha(shownText(text)))).limit(20)
-  for (const r of rows) {
-    const ok = r.projectId ? await canSee(r.projectId) : me.isStaff
-    if (ok) return { lang: r.lang as WorkLanguage, text: r.original }
-  }
-  return null
+  if (!me.isStaff) return null
+  const id = translatedMarkId(text)
+  if (!id) return null
+  const rows = await originalRows(db, [id])
+  const row = rows.get(id)
+  if (!row || row.textHash !== sha(shownText(withoutTranslatedMark(text)))) return null
+  if (row.projectId ? !(await staffSees(row.projectId)) : false) return null
+  return { lang: row.lang as WorkLanguage, text: row.original }
 }
 
 /** Translates the named string fields of `obj` that need it (null or missing fields are left alone). */
@@ -355,7 +452,8 @@ export function withOriginalDetails(translated: string, original: string, max: n
   return out.length <= max ? out : translated.slice(0, max)
 }
 
-/** Old cache rows go after 90 days (a translation is cheap to make again). */
+/** Old cache rows go after 90 days (a translation is cheap to make again); the usage log after two days. */
 export async function pruneTranslations(db: Db): Promise<void> {
   await db.delete(aiTranslations).where(sql`${aiTranslations.createdAt} < now() - interval '90 days'`)
+  await db.delete(aiTranslationLog).where(sql`${aiTranslationLog.createdAt} < now() - interval '2 days'`)
 }

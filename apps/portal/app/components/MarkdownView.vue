@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import { hasTranslatedMark, type WorkLanguage } from '@yoda/shared'
-import { computed, ref, useApi, useI18n, watch } from '#imports'
+import { computed, ref, useApi, useI18n, useMe, watch } from '#imports'
 import { renderMarkdown } from '~/utils/markdown'
 
 const props = defineProps<{ source: string }>()
 const { t } = useI18n()
 const api = useApi()
-// 1.84.0: a text core translated carries a mark (no data); core gives the original it kept for this exact text, in a
-// project the reader can see. A forged mark, or a text edited since, gets none: no toggle.
+const { me } = useMe()
+// 1.84.0: a text core translated carries a mark (the id of the original core kept); core gives staff that original
+// when it was kept for this exact text, in a project they see. A forged or copied mark, or an edited text: no toggle.
 const original = ref<{ lang: WorkLanguage; text: string } | null>(null)
 const showOriginal = ref(false)
 watch(
@@ -15,7 +16,7 @@ watch(
   async (src) => {
     original.value = null
     showOriginal.value = false
-    if (!src || !hasTranslatedMark(src)) return
+    if (!src || !hasTranslatedMark(src) || !me.value?.isStaff) return
     try {
       const r = await api<{ original: { lang: WorkLanguage; text: string } | null }>('/translations/original', { method: 'POST', body: { text: src } })
       if (props.source === src) original.value = r.original

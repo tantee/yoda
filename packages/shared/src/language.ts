@@ -96,16 +96,28 @@ export function needsTranslation(text: string, team: WorkLanguage, minWords = 3)
 // --- The original behind a translation -----------------------------------------------------------------------
 
 /**
- * The mark core appends to a text it translated (security review of PR #166, finding 1). It carries no data: the
- * original is kept by core alone (`ai_originals`), bound to the project and to the exact text shown, so a mark written
- * by a person or an agent, or a text a person edited after, finds no original and the shown text is all there is.
+ * The mark core appends to a text it translated (security reviews of PR #166, finding 1 and A):
+ * `<!--yoda-translated:ID-->`. It carries only the random id of core's `ai_originals` row. A reader checks that row's
+ * project and the hash of the text shown too, so a mark written by a person or an agent, an id copied onto other text,
+ * or a text edited after, finds no original and the shown text is all there is.
  */
-export const TRANSLATED_MARK = '<!--yoda-translated-->'
+export const TRANSLATED_MARK = 'yoda-translated'
+const MARK = /<!--yoda-translated(?::([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}))?-->/g
 
-export const hasTranslatedMark = (text: string): boolean => text.includes(TRANSLATED_MARK)
+/** The mark for the original kept under `id`. */
+export const translatedMark = (id: string): string => `<!--${TRANSLATED_MARK}:${id}-->`
 
-/** The text without the mark (for a model, a notification, an excerpt or a place outside Yoda). */
-export const withoutTranslatedMark = (text: string): string => (hasTranslatedMark(text) ? text.split(TRANSLATED_MARK).join('').trimEnd() : text)
+export const hasTranslatedMark = (text: string): boolean => text.includes(`<!--${TRANSLATED_MARK}`) && new RegExp(MARK.source).test(text)
+
+/** The id of the last mark in the text (the one core appended at its end), or null. */
+export function translatedMarkId(text: string): string | null {
+  let id: string | null = null
+  for (const m of text.matchAll(MARK)) id = m[1] ?? null
+  return id
+}
+
+/** The text without any mark (for a model, a notification, an excerpt or a place outside Yoda). */
+export const withoutTranslatedMark = (text: string): string => (text.includes(`<!--${TRANSLATED_MARK}`) ? text.replace(MARK, '').trimEnd() : text)
 
 /**
  * The shown text an original is bound to: HTML comments (machine notes, the mark) dropped and white space collapsed,

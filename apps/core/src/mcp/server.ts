@@ -44,7 +44,7 @@ import {
   splitAgentResult,
   type AgentResult,
 } from '@yoda/shared'
-import { projectLanguages, projectOfRun, toTeamLanguage, TRANSLATE_TIMEOUT_MS, withOriginalDetails, type TeamTextInput } from '../ai/language.js'
+import { MARK_CHARS, markTranslated, projectLanguages, projectOfRun, toTeamLanguage, TRANSLATE_TIMEOUT_MS, withOriginalDetails, type TeamTextInput } from '../ai/language.js'
 import { translationWithheld } from '../defects/ai-view.js'
 import { agentTasks, tasks } from '../db/schema.js'
 import { eq } from 'drizzle-orm'
@@ -93,7 +93,7 @@ function runnerTools(deps: AppDeps, rc: RunnerCtx): Record<string, ToolDef<z.Any
    * itself then refuses or answers as before. Work on a sensitive or production-site defect is never sent (finding 6).
    * One deadline for all the fields of a call, so a slow model cannot hold the call past the run's lease (finding 9).
    */
-  type TextPlace = { projectId: string | null; taskId: string | null; signal: AbortSignal }
+  type TextPlace = { projectId: string | null; taskId: string | null; runId: string; signal: AbortSignal }
   const textPlace = async (runId: string): Promise<TextPlace | null> => {
     let run: Awaited<ReturnType<typeof requireAnyLiveRun>>
     try {
@@ -107,10 +107,13 @@ function runnerTools(deps: AppDeps, rc: RunnerCtx): Record<string, ToolDef<z.Any
         ? await deps.db.select({ projectId: agentTasks.projectId, workItemId: agentTasks.workItemId }).from(agentTasks).where(eq(agentTasks.id, run.agentTaskId))
         : []
     if (!row || (await translationWithheld(deps.db, row.workItemId))) return null
-    return { projectId: row.projectId, taskId: run.taskId, signal: AbortSignal.timeout(TRANSLATE_TIMEOUT_MS) }
+    return { projectId: row.projectId, taskId: run.taskId, runId: run.id, signal: AbortSignal.timeout(TRANSLATE_TIMEOUT_MS) }
   }
-  const teamText = async (place: TextPlace | null, text: string, feature: string, opts: Pick<TeamTextInput, 'max' | 'keepOriginal' | 'original'> = {}) =>
-    place ? toTeamLanguage(deps, { projectId: place.projectId, taskId: place.taskId, signal: place.signal, text, feature, ...opts }) : text
+  // The runner's share of its project's daily translation cap (security re-review of PR #166, B).
+  const teamText = async (place: TextPlace | null, text: string, feature: string, opts: Pick<TeamTextInput, 'max' | 'keepOriginal'> = {}) =>
+    place
+      ? toTeamLanguage(deps, { projectId: place.projectId, taskId: place.taskId, runId: place.runId, actor: `runner:${rc.runner.id}`, signal: place.signal, text, feature, ...opts })
+      : text
   /** An agent task's result (parsed from the runner's own text first) with its summary, report and open points in the team language. */
   const agentResultForTeam = async (i: SubmitInput): Promise<AgentResult> => {
     const r = i.agent ?? splitAgentResult(i.text, { withPatch: true })
@@ -338,14 +341,20 @@ function runnerTools(deps: AppDeps, rc: RunnerCtx): Record<string, ToolDef<z.Any
           teamText(place, raw.question, 'ask-human', { max: 500, keepOriginal: false }),
           raw.options ? Promise.all(raw.options.map((o) => teamText(place, o, 'ask-human', { max: 200, keepOriginal: false }))) : undefined,
         ])
-        // The question and options are short fields with no room for a toggle: when either was translated, the details
-        // keep the runner's own question and options with their original, so a person decides with both in view
-        // (security review of PR #166, finding 4).
+        // The question and options are short fields with no room for a toggle: when either was translated, the
+        // runner's own question and options are shown in the details, under a rule (security review of PR #166,
+        // finding 4). They stay in the discussion's own text, never in core's originals: nothing a runner sends becomes
+        // the kept original of another text (security re-review, A). The details' original is the runner's details.
         const changed = question !== raw.question || (options ?? []).some((o, n) => o !== raw.options?.[n])
         const head = [`Question: ${raw.question}`, ...(raw.options?.length ? ['Options:', ...raw.options.map((o, n) => `${n + 1}. ${o}`)] : [])].join('\n')
-        let details = await teamText(place, raw.details, 'ask-human', { max: 4000, ...(changed ? { original: `${head}\n\n${raw.details}`.trim() } : {}) })
-        // Details already in the team language (or empty) still show the runner's own question and options.
-        if (changed && details === raw.details) details = [...`${raw.details.trimEnd()}\n\n---\n\n${head}`.trim()].slice(0, 4000).join('')
+        const translated = await teamText(place, raw.details, 'ask-human', { max: 4000, keepOriginal: false })
+        const shown = changed ? `${translated.trimEnd()}\n\n---\n\n${head}`.trim() : translated
+        const room = 4000 - MARK_CHARS
+        let details = [...shown].slice(0, translated !== raw.details ? room : 4000).join('')
+        if (place && translated !== raw.details) {
+          const { working } = await projectLanguages(deps.db, deps.config, place.projectId)
+          details = await markTranslated(deps.db, place.projectId, details, raw.details, working)
+        }
         const i = { ...raw, question, details, ...(options ? { options } : {}) }
         return { discussionId: await askHuman(deps, rc, i) }
       },

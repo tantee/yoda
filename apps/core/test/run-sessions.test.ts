@@ -243,6 +243,12 @@ describe('run sessions', () => {
       expect((await ask(`ข้อความ\n\n${TRANSLATED_MARK}`)).json()).toEqual({ original: null })
       const outsider = await login(app, 'outsider', { staff: true })
       expect((await ask(out, outsider)).json()).toEqual({ original: null })
+      // Re-review D: staff only; a person who is not staff gets 403, even with a member row in the project.
+      const requester = await login(app, 'req')
+      const db = await testDb()
+      const [req] = await db.select().from(people).where(eq(people.username, 'req'))
+      await db.insert(projectMembers).values({ projectId, personId: req!.id, roles: ['DEV'] })
+      expect((await ask(out, requester)).statusCode).toBe(403)
       expect((await app.inject({ method: 'POST', url: '/translations/original', payload: { text: out } })).statusCode).toBe(401)
     })
   })

@@ -1427,21 +1427,38 @@ export const aiTranslations = pgTable('ai_translations', {
 
 /**
  * 1.84.0: the original a stored translation was made from, kept by core only (never in the text, which people and
- * agents can write). `key` binds it to the project and the exact text shown (`sha256(project, normalized text)`), so a
- * person's edit to the text, or the same text in another project, finds nothing and the shown text is what counts.
+ * agents can write). Insert-only, one row per translation, under a random id the text's mark carries
+ * (`<!--yoda-translated:ID-->`). A reader checks the row's project and `textHash` (the exact text shown) too, so a
+ * copied or forged id, or a text edited since, finds nothing, and no later write can change an original.
  */
-export const aiOriginals = pgTable(
-  'ai_originals',
+export const aiOriginals = pgTable('ai_originals', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  /** `sha256(shownText)` of the text the mark ends. */
+  textHash: text('text_hash').notNull(),
+  projectId: uuid('project_id').references(() => projects.id, { onDelete: 'cascade' }),
+  lang: text('lang').notNull(),
+  original: text('original').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+})
+
+/**
+ * 1.84.0: what translation used, in the database so every core process counts the same (security re-review of PR
+ * #166, B and E). `call`: model calls reserved before they are made (`parts` of a text), for the daily cap per project
+ * and the share per actor. `request`: on-demand translations, for the per-person and per-run rate limits; `lookup`: reads of an original. Kept two days.
+ */
+export const aiTranslationLog = pgTable(
+  'ai_translation_log',
   {
-    key: text('key').primaryKey(),
-    /** `sha256(normalized text)`: the portal's lookup, then checked against the reader's projects. */
-    textHash: text('text_hash').notNull(),
+    id: uuid('id').primaryKey().defaultRandom(),
     projectId: uuid('project_id').references(() => projects.id, { onDelete: 'cascade' }),
-    lang: text('lang').notNull(),
-    original: text('original').notNull(),
+    /** Who it is for: `person:<id>` (on demand) or `runner:<id>` (a runner's text). */
+    actor: text('actor'),
+    runId: uuid('run_id'),
+    kind: text('kind').$type<'call' | 'request' | 'lookup'>().notNull(),
+    parts: integer('parts').notNull().default(1),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [index('ai_originals_text_hash_idx').on(t.textHash)],
+  (t) => [index('ai_translation_log_project_idx').on(t.projectId, t.kind, t.createdAt), index('ai_translation_log_actor_idx').on(t.actor, t.kind, t.createdAt)],
 )
 
 /**

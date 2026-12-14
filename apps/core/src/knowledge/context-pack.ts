@@ -184,8 +184,11 @@ const oneLine = (s: string) => s.replace(/\s*[\r\n]+\s*/g, ' ').trim()
  * Stored text inside a `~~~text` fence, so it can never pose as a heading of the pack. Every `~` followed by
  * another gets a backslash, so no run of tildes in the text can close the fence.
  */
-/** A fenced block of stored text, as shown (1.84.0: without a translation's mark; the pack reads originals itself). */
-export const fence = (text: string) => `~~~text\n${withoutTranslatedMark(text).replace(/~(?=~)/g, '~\\')}\n~~~`
+/**
+ * A fenced block of stored text, as shown. 1.84.0: a translation's mark stays in it; the AI gateway gives the model the
+ * original core kept for that exact text in its place (`withOriginals`), and drops every other mark.
+ */
+export const fence = (text: string) => `~~~text\n${text.replace(/~(?=~)/g, '~\\')}\n~~~`
 
 const blockOf = (e: PackEntry) => `### ${draft(e)}${oneLine(e.title)}\n\n${fence(e.text.trimEnd())}`
 /** Characters one entry adds to the rendered document (block plus its line break). */
@@ -433,6 +436,7 @@ export function renderContextPack(pack: ContextPack, code?: RunCode): string {
     ...section('Working memory', pack.memory),
     ...section('Related knowledge', pack.related),
   )
-  const md = lines.join('\n').trimEnd() + '\n'
+  // The pack's stored texts were read in their kept originals (buildContextPack); a runner gets no mark at all.
+  const md = withoutTranslatedMark(lines.join('\n')).trimEnd() + '\n'
   return code ? `${md}\n${renderCode(code)}` : md
 }
