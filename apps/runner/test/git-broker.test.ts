@@ -46,14 +46,14 @@ const commit = async (name: string) => {
   expect((await agent('commit', '-q', '-m', `add ${name}`)).status).toBe(0)
 }
 /** Someone else pushes to a branch of the origin (as `email`: a person; a link to `link` instead of a file). */
-const elsewhere = (b: string, name: string, opts: { email?: string; link?: string } = {}) => {
+const elsewhere = (b: string, name: string, opts: { email?: string; authorOnly?: boolean; link?: string } = {}) => {
   const other = join(tmp.dir, `other-${name}`)
   git(tmp.dir, 'clone', '-q', origin, other)
   if (b !== 'main') git(other, 'checkout', '-q', b)
   if (opts.link) symlinkSync(opts.link, join(other, name))
   else writeFileSync(join(other, name), `${name}\n`)
   git(other, 'add', name)
-  const who = opts.email ? { GIT_AUTHOR_EMAIL: opts.email, GIT_COMMITTER_EMAIL: opts.email, GIT_AUTHOR_NAME: 'A Person', GIT_COMMITTER_NAME: 'A Person' } : {}
+  const who = opts.email ? { GIT_AUTHOR_EMAIL: opts.email, GIT_AUTHOR_NAME: 'A Person', ...(opts.authorOnly ? {} : { GIT_COMMITTER_EMAIL: opts.email, GIT_COMMITTER_NAME: 'A Person' }) } : {}
   execFileSync('git', ['commit', '-q', '-m', `add ${name}`], { cwd: other, env: { ...process.env, ...who }, stdio: 'ignore' })
   git(other, 'push', '-q', 'origin', b)
 }
@@ -193,6 +193,20 @@ describe('1.82.0: the agent fetches, pulls and pushes its own task branch throug
     expect((await agent('pull', '--rebase', 'origin', BRANCH)).status).toBe(0)
     expect((await agent('push')).status).toBe(0)
     expect(git(ws.dir, 'log', '--format=%ce', '-3')).toContain('person@example.org')
+  })
+
+  it("re-review 2 (L1): a person's change committed under the runner's identity is still a person's", async () => {
+    expect((await agent('fetch')).status).toBe(0)
+    elsewhere(BRANCH, 'authored.txt', { email: 'author@example.org', authorOnly: true })
+    const theirs = remote(BRANCH)
+    await commit('mine2.txt')
+    expect((await agent('fetch')).status).toBe(0)
+    const forced = await agent('push', '--force-with-lease')
+    expect(forced.status).toBe(1)
+    expect(forced.out).toContain('author@example.org')
+    expect(remote(BRANCH)).toBe(theirs)
+    expect((await agent('pull', '--rebase', 'origin', BRANCH)).status).toBe(0)
+    expect((await agent('push')).status).toBe(0)
   })
 
   it('security re-review of PR #163, A3: a pull that would bring in a link out of the run\'s folders stops before the merge', async () => {

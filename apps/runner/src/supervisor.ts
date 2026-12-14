@@ -177,7 +177,7 @@ const readGit = (worktree: string, args: string[]): string | null => {
  * too), and on both sides of the commit itself (a revert brings back what it removed). `complete: false`: the history could not
  * be read in time, and the caller acts as if a link out were there.
  */
-export function incomingLinksOut(worktree: string, roots: string[], revs: string[], opts: { both?: boolean } = {}): { links: string[]; complete: boolean } {
+export function incomingLinksOut(worktree: string, roots: string[], revs: string[], opts: { both?: boolean; index?: boolean } = {}): { links: string[]; complete: boolean } {
   const rootsC = [...new Set(roots.map((r) => canon(r)))]
   const blobs = new Map<string, string>()
   const take = (mode: string, sha: string, path: string) => {
@@ -191,6 +191,15 @@ export function incomingLinksOut(worktree: string, roots: string[], revs: string
       const path = parts[++i] ?? ''
       take(m[1]!, m[3]!, path)
       take(m[2]!, m[4]!, path)
+    }
+  }
+  // Re-review 2 of PR #163, N1: and the index, which `git restore <path>` and `git checkout -- <path>` write from.
+  if (opts.index) {
+    const staged = readGit(worktree, ['ls-files', '-s', '-z'])
+    if (staged === null) return { links: ['(the index could not be read)'], complete: false }
+    for (const e of staged.split('\0')) {
+      const m = /^(\d{6}) ([0-9a-f]+) \d\t(.*)$/s.exec(e)
+      if (m) take(m[1]!, m[2]!, m[3]!)
     }
   }
   for (const rev of revs) {
@@ -223,8 +232,9 @@ const gitRevWords = (sub: string, rest: string[]): string[] => {
   const words: string[] = []
   for (const a of rest) {
     if (a === '--') break
-    if (a.startsWith('-')) continue
-    words.push(...a.split(/\.\.\.?/).filter(Boolean))
+    // Re-review 2 of PR #163, N1: an option's attached value (`--onto=<rev>`) can name a commit too.
+    const w = a.startsWith('-') ? (a.includes('=') ? a.slice(a.indexOf('=') + 1) : '') : a
+    if (w) words.push(...w.split(/\.\.\.?/).filter(Boolean))
   }
   // `git rebase` and `git merge` with no commit named take the branch's upstream.
   if (!words.length && (sub === 'rebase' || sub === 'merge')) words.push('@{upstream}')
@@ -232,6 +242,16 @@ const gitRevWords = (sub: string, rest: string[]): string[] => {
 }
 /** The git commands that bring a commit's files into the worktree (A3). */
 const GIT_BRINGS_TREE = new Set(['merge', 'rebase', 'cherry-pick', 'revert', 'reset', 'checkout', 'switch'])
+/** The git commands that write files from a commit, the index or a patch into the worktree (re-review 2, N1). */
+const GIT_MOVES_TREE = new Set([...GIT_BRINGS_TREE, 'restore', 'pull', 'stash', 'apply', 'am'])
+/** The git subcommand of a command, its wrappers and git's own global options off; null when it is not git. */
+const gitSub = (argv: string[], pinned: readonly PinnedTokenSaver[]): string | null => {
+  const real = unwrapCommand(argv, pinned).argv
+  if ((real[0] ?? '').split('/').pop() !== 'git') return null
+  let i = 1
+  while (i < real.length && real[i]!.startsWith('-')) i++
+  return real[i] ?? ''
+}
 
 type Verdict = { verdict: 'allow' | 'deny' | 'escalate' | 'sandbox'; why: string }
 const allowed = (why: string): Verdict => ({ verdict: 'allow', why })
@@ -716,6 +736,10 @@ export function judgeLocally(req: PromptRequest, scope: SupervisorScope): LocalV
   const boxed = new Set<number>()
   // 1.82.0: the run's own output folders (evidence, a files task's out/), beside the worktree: a redirect may write there.
   const outputs = writable.filter((w) => w !== canon(scope.worktree))
+  // Re-review 2 of PR #163, N1: a git command that writes files into the worktree runs alone in its call, so the
+  // worktree is looked at again (relook) before anything reads what it wrote.
+  const mover = segments.length > 1 ? segments.map((seg) => gitSub(seg.argv, pinned)).find((sub) => sub !== null && GIT_MOVES_TREE.has(sub)) : undefined
+  if (mover !== undefined) escalate ??= `git ${mover} changes the worktree's files: run it on its own line, so the runner looks at the worktree before the next command`
   for (const [n, seg] of segments.entries()) {
     const v = judgeSegment(seg, scope.worktree, roots, !!scope.linksOut?.length, pinned, !!scope.sandboxRun, outputs, scope.gitBroker)
     if (v.verdict === 'deny') return { verdict: 'deny', why: v.why, normalized }
@@ -1160,10 +1184,13 @@ function judgeGit(args: string[], worktree: string, roots: string[], linksOut = 
   if (linksOut && ['mv', 'restore', 'checkout', 'switch', 'reset', 'stash', 'apply', 'am', 'cherry-pick', 'revert', 'merge', 'rebase', 'pull'].includes(sub)) return refused(`git ${sub} is not for the agent in this worktree: it holds links that point out of it, which a moved or restored file could become`)
   // Security re-review of PR #163, A3: a commit brought in (merge, rebase, cherry-pick, revert, reset, checkout) can
   // hold a link out of the run's folders, which a read checked while the path was a plain file would then follow.
-  // (`git reset` without --keep, --merge or --hard leaves the worktree as it is.)
-  if (GIT_BRINGS_TREE.has(sub) && (sub !== 'reset' || rest.some((a) => ['--keep', '--merge', '--hard'].includes(a)))) {
-    const revs = gitRevWords(sub, rest)
-    const inc = revs.length ? incomingLinksOut(worktree, roots, revs, { both: sub === 'rebase' }) : null
+  // (`git reset --soft` leaves the index and the worktree as they are; a mixed reset fills the index, which a later
+  // `git restore` writes out: re-review 2, N1. A restore or a checkout of paths writes from the index.)
+  const stagedOnly = sub === 'restore' && rest.some((a) => a === '--staged' || /^-[A-Za-z]*S/.test(a)) && !rest.some((a) => a === '--worktree' || /^-[A-Za-z]*W/.test(a))
+  if ((GIT_BRINGS_TREE.has(sub) && !(sub === 'reset' && rest.includes('--soft'))) || (sub === 'restore' && !stagedOnly)) {
+    const revs = sub === 'restore' ? [] : gitRevWords(sub, rest)
+    const index = sub === 'restore' || sub === 'checkout'
+    const inc = revs.length || index ? incomingLinksOut(worktree, roots, revs, { both: sub === 'rebase', index }) : null
     if (inc?.links.length) return asked(`git ${sub} would bring in links that point out of the run's folders (${inc.links.slice(0, 3).join(', ')})`)
   }
   // 1.82.0: the agent edits its own branch's history (amend, rebase, reset, cherry-pick, revert): it is pushed only to

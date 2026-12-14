@@ -63,10 +63,12 @@ its expired requests. Design: [runner supervised approvals](docs/design/runner-s
     decided, or why it was not used (the CLI, the model or an admin's setting).
   - **Git that brings in a link out of the run's folders goes to a person.** Before a merge, rebase, cherry-pick,
     revert, `reset --keep/--merge/--hard`, checkout or switch, the runner reads the links in the commits it brings
-    in. A `git pull` whose origin commit holds such a link stops before the merge. After the first git command, the
-    worktree is scanned for links again before each call.
+    in (an option's value such as `--onto=<rev>` too). A mixed reset is checked too, and a `git restore` or
+    `git checkout -- <path>` reads the index first. A `git pull` whose origin commit holds such a link stops before
+    the merge. A git command that writes the worktree's files runs alone in its call, and after the first git
+    command the worktree is scanned for links again before each call.
   - **A forced push keeps a person's commits.** `--force-with-lease` on the task branch is refused when it would
-    drop a commit whose committer is not the runner's identity: the agent rebases onto it instead.
+    drop a commit whose committer or author is not the runner's identity: the agent rebases onto it instead.
   - **`$?`, `$#`, `$$`** (and `$!`, `$0`–`$9`, `$@`, `$*` as unknown values) are read, not refused. A redirect may
     write to and read from the run's own evidence or output folder (`> ../evidence/typecheck-output.txt`), links
     followed.

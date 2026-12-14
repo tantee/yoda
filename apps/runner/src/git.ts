@@ -847,10 +847,11 @@ export async function agentPush(
     // person pushed to the branch stays: the agent rebases onto it instead.
     if (forced && before) {
       const me = (/<([^>]*)>/.exec(await git(ws.clone, ['var', 'GIT_COMMITTER_IDENT']).catch(() => ''))?.[1] ?? '').trim().toLowerCase()
-      const dropped = (await git(ws.clone, ['log', '--format=%ce', `${sha}..${before}`]).catch(() => null))?.split('\n').map((l) => l.trim().toLowerCase()).filter(Boolean)
+      // (Re-review 2, L1: the author too: a person's change re-committed by the runner's identity is still theirs.)
+      const dropped = (await git(ws.clone, ['log', '--format=%ce%n%ae', `${sha}..${before}`]).catch(() => null))?.split('\n').map((l) => l.trim().toLowerCase()).filter(Boolean)
       if (!dropped) throw new AgentPushRefused(`the commits the push would drop from ${branch} could not be read: git pull --rebase origin ${branch}, then push`)
       const others = [...new Set(dropped.filter((e) => !me || e !== me))]
-      if (others.length) throw new AgentPushRefused(`the push would drop ${dropped.length === 1 ? 'a commit' : 'commits'} on ${branch} by ${others.slice(0, 3).join(', ')}: a person's commits stay. Rebase onto them (git pull --rebase origin ${branch}), then push`)
+      if (others.length) throw new AgentPushRefused(`the push would drop commits on ${branch} by ${others.slice(0, 3).join(', ')}: a person's commits stay. Rebase onto them (git pull --rebase origin ${branch}), then push`)
     }
   } else {
     if (before !== null && !(await isAncestor(ws, before, sha))) throw new AgentPushRefused(`the remote's ${branch} (${before.slice(0, 12)}) is not in your history: git pull (or rebase), or push with --force-with-lease`)

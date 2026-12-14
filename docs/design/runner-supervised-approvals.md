@@ -473,11 +473,16 @@ pushing. Everything else is the runner's policy or Yoda's AI:
   - **Links that history brings in (re-review A3).** `merge`, `rebase`, `cherry-pick`, `revert`,
     `reset --keep/--merge/--hard`, `checkout` and `switch` of a commit go to supervision when that commit's tree, the
     commits HEAD..rev (HEAD...rev for a rebase) or both sides of the commit itself hold a link whose target is
-    outside the run's folders. A history that cannot be read in time counts as one. After the first git command
+    outside the run's folders. A history that cannot be read in time counts as one. Re-review 2 (N1): an option's
+    attached value (`--onto=<rev>`) is read as a commit; a mixed `reset` counts (it fills the index, which a later
+    `restore` writes out) and only `--soft` is left out; `restore` (except `--staged` alone) and `checkout` also read
+    the index's links. A git command that writes the worktree's files (those, `restore`, `pull`, `stash`, `apply`,
+    `am`) must run alone in its Bash call: in a compound line it goes to supervision, so the rescan always comes
+    between it and a read. After the first git command
     the supervisor scans the worktree for links again before each call, as it does after the sandbox: a call a
     person approved (or a pull) may have brought one in.
   - **A forced push keeps a person's commits (re-review A5).** A `--force-with-lease` that is not a fast-forward is
-    refused when the commits it would drop (`<new>..<remote>`) include one whose committer is not the runner's
+    refused when the commits it would drop (`<new>..<remote>`) include one whose committer or author is not the runner's
     identity (`git var GIT_COMMITTER_IDENT`). The agent rebases onto them instead.
   - Claude Code's `Bash(git push:*)` denial gives way when the broker is on (`codeDenials(…, { push: true })`). The
     supervisor's `judgeBrokered` mirrors the guard's shapes.
