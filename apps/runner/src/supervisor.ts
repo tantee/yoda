@@ -204,6 +204,9 @@ export function incomingLinksOut(worktree: string, roots: string[], revs: string
   }
   for (const rev of revs) {
     const sha = readGit(worktree, ['rev-parse', '--verify', '--quiet', '--end-of-options', `${rev}^{commit}`])?.trim()
+    // Re-review 3 of PR #163, R1: a word git reads as some other object (a tree, `<commit>:`, or a blob) is not
+    // skipped: what it brings is not read here, so it counts as a link out.
+    if (!sha && readGit(worktree, ['rev-parse', '--verify', '--quiet', '--end-of-options', rev])?.trim()) return { links: [`(${rev} is not a commit)`], complete: false }
     if (!sha) continue
     const tree = readGit(worktree, ['ls-tree', '-r', '-z', '--full-tree', sha])
     const range = readGit(worktree, ['log', '-z', '--raw', '--no-abbrev', '--no-renames', '--format=', '-m', `HEAD${opts.both ? '...' : '..'}${sha}`])
@@ -736,6 +739,11 @@ export function judgeLocally(req: PromptRequest, scope: SupervisorScope): LocalV
   const boxed = new Set<number>()
   // 1.82.0: the run's own output folders (evidence, a files task's out/), beside the worktree: a redirect may write there.
   const outputs = writable.filter((w) => w !== canon(scope.worktree))
+  // Re-review 3 of PR #163, R2: a call Claude Code runs in the background (`run_in_background`) that waits (sleep, wait,
+  // a loop) would read its files later, after the runner last looked at the worktree (relook): a person's call.
+  if (req.input.run_in_background === true && (flat || segments.some((seg) => ['sleep', 'wait'].includes(unwrapCommand(seg.argv, pinned).argv[0] ?? '')))) {
+    escalate ??= 'it runs in the background and waits, so it would read files after the runner last looked at the worktree'
+  }
   // Re-review 2 of PR #163, N1: a git command that writes files into the worktree runs alone in its call, so the
   // worktree is looked at again (relook) before anything reads what it wrote.
   const mover = segments.length > 1 ? segments.map((seg) => gitSub(seg.argv, pinned)).find((sub) => sub !== null && GIT_MOVES_TREE.has(sub)) : undefined

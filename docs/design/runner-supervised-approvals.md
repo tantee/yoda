@@ -478,7 +478,9 @@ pushing. Everything else is the runner's policy or Yoda's AI:
     `restore` writes out) and only `--soft` is left out; `restore` (except `--staged` alone) and `checkout` also read
     the index's links. A git command that writes the worktree's files (those, `restore`, `pull`, `stash`, `apply`,
     `am`) must run alone in its Bash call: in a compound line it goes to supervision, so the rescan always comes
-    between it and a read. After the first git command
+    between it and a read. Re-review 3: a word git reads as a tree or a blob rather than a commit (`<commit>:`,
+    `<commit>:<path>`) counts as a link out (R1). A Bash call Claude Code runs in the background that waits (`sleep`,
+    `wait`, a loop) goes to supervision, since it would read files after the runner last looked (R2). After the first git command
     the supervisor scans the worktree for links again before each call, as it does after the sandbox: a call a
     person approved (or a pull) may have brought one in.
   - **A forced push keeps a person's commits (re-review A5).** A `--force-with-lease` that is not a fast-forward is

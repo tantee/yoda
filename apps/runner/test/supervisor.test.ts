@@ -1171,6 +1171,28 @@ describe('security re-review of PR #163 (A3): git that brings in a link out of t
     for (const cmd of ['git merge fine', 'git add a.txt && git commit -q -m x', 'git status && git log -1']) expect(judge(cmd).verdict, cmd).toBe('allow')
   })
 
+  it('re-review 3 (R1): a word git reads as a tree or a blob, not a commit, goes to supervision', () => {
+    for (const cmd of ['git reset evil: -- p', 'git reset evil~1: -- p', 'git reset evil~1:p', 'git checkout evil: -- p']) {
+      const v = judge(cmd)
+      expect(v.verdict, cmd).toBe('escalate')
+      expect(v.why, cmd).toContain('not a commit')
+    }
+    expect(incomingLinksOut(wt, [wt], ['fine:'])).toMatchObject({ complete: false })
+    expect(judge('git reset fine -- a.txt').verdict).toBe('allow')
+  })
+
+  it('re-review 3 (R2): a background call that waits and reads later goes to supervision', () => {
+    const bg = (command: string, run_in_background = true) => judgeLocally({ tool_name: 'Bash', input: { command, run_in_background } }, scope)
+    for (const cmd of ['sleep 30; cat leak', 'sleep 30 && cat a.txt', 'wait; cat a.txt', 'for i in 1 2 3; do cat a.txt; done', 'while true; do cat a.txt; sleep 1; done']) {
+      const v = bg(cmd)
+      expect(v.verdict, cmd).toBe('escalate')
+      expect(v.why, cmd).toContain('in the background and waits')
+    }
+    // In the foreground, or in the background without waiting, as before.
+    expect(bg('sleep 30; cat a.txt', false).verdict).toBe('allow')
+    expect(bg('cat a.txt').verdict).toBe('allow')
+  })
+
   it('after a git command, the worktree is looked at again before the next call', async () => {
     const sup = await startSupervisor({ worktree: wt, roots: [wt], writable: [wt], linksOut: [] }, async () => ({ behavior: 'deny', message: 'no' }), () => {}, null, { auto: true })
     try {

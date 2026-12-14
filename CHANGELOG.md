@@ -66,7 +66,8 @@ its expired requests. Design: [runner supervised approvals](docs/design/runner-s
     in (an option's value such as `--onto=<rev>` too). A mixed reset is checked too, and a `git restore` or
     `git checkout -- <path>` reads the index first. A `git pull` whose origin commit holds such a link stops before
     the merge. A git command that writes the worktree's files runs alone in its call, and after the first git
-    command the worktree is scanned for links again before each call.
+    command the worktree is scanned for links again before each call. A tree named instead of a commit
+    (`<commit>:`) and a background call that waits before it reads go to supervision.
   - **A forced push keeps a person's commits.** `--force-with-lease` on the task branch is refused when it would
     drop a commit whose committer or author is not the runner's identity: the agent rebases onto it instead.
   - **`$?`, `$#`, `$$`** (and `$!`, `$0`–`$9`, `$@`, `$*` as unknown values) are read, not refused. A redirect may
