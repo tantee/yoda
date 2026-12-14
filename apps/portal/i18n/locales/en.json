@@ -714,6 +714,7 @@
       "weekly_summary_outcome": "Weekly summary run finished"
     },
     "task": {
+      "outside_result": "Result pasted from outside Yoda",
       "outside_marked": "Marked to be done outside Yoda",
       "outside_cleared": "Back to Yoda",
       "created": "Task created",
@@ -10284,6 +10285,20 @@
     }
   },
   "outside": {
+    "brief": "Brief for working outside Yoda",
+    "briefHow": "Copy or download the brief (the context, the expected result and the result template), do the work outside Yoda, then paste the result back here.",
+    "download": "Download .md",
+    "noAiBrief": "This project does not use AI: do not give this text to any AI",
+    "noAiPromise": "I will do this myself and not give this text to an AI",
+    "sensitiveBrief": "This item holds sensitive data: the brief has only what is needed; the report and its files stay in Yoda.",
+    "paste": "Paste the result",
+    "pasteLabel": "Paste the finished result (the whole answer, or just the yoda-result block)",
+    "pasteCheck": "Check the result",
+    "pasteApplied": "The result is in the form. Check it, then submit the task.",
+    "missing": "Still missing",
+    "warnings": "Worth checking",
+    "keepReason": "Why use this result as it is",
+    "keepAnyway": "Use this result",
     "title": "Done outside Yoda",
     "titleCode": "In a code agent",
     "offer": "This step can be done outside Yoda (your own tool or agent) and its result handed back to this task. Runners skip a marked step.",

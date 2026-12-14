@@ -1,7 +1,7 @@
 # Hand a task to a developer's own code agent (proposal)
 
 Status: **D1-D19 approved as recommended. The manual code handoff (phase 1, with Orca at CLI level) ships in 1.85.0
-(PR #167); the non-code parts of §14 (the brief, pasted results) come next.** Main was at 1.81.1 when this was
+(PR #167); the non-code parts of §14 (the brief, pasted results) in 1.86.0.** Main was at 1.81.1 when this was
 written; PRs #163 (1.82.0, runner approvals and the git broker), #164 (1.83.0, the central agent baseline) and #166
 (1.84.0, language settings) were still in review. See §15 for where 1.85.0 differs from the text below.
 
@@ -746,3 +746,17 @@ Where the first build differs from the design above, and why:
   working in English (`DEFAULT_OUTSIDE_LANGUAGE`).
 - **Not yet:** the `yoda://` link handler, automatic mode (agent hosts), and the non-code brief and pasted results
   (§14.3-§14.5).
+
+### 15.1 As built in 1.86.0 (§14, non-code tasks)
+
+- **The brief is `POST`, with the page's form start as the template seed.** The task page already knows how a form
+  starts (the questions asked, the test cases to run, the stories from the requirements); it sends that as `seed`, so
+  the brief's `yoda-result` template matches the form the person will see. Core validates it and builds the rest.
+- **A pasted result goes into the person's draft, not straight to submit.** The form fills from it, the person checks
+  it and submits in Yoda; the submit path and its checks are unchanged. This is "Yoda reads it into the form" of
+  §14.3.
+- **Three levels in the check:** blocking (nothing kept), warnings (the form's own checks, D17: kept with a reason,
+  on the timeline) and notes (decide in Yoda, attach the file; no reason needed).
+- **No `check` column:** a kept paste is a `task_handoffs` row (`channel: brief`, `state: handed_back`, the contract
+  and the text in `bundle`) plus the `task.outside_result` event with the warnings and the reason.
+- **Not yet:** MCP `submit_handoff` for any task (§14.8 step 3) and files inside a pasted bundle.

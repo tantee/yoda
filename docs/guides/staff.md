@@ -864,6 +864,23 @@ runner, and handed back to Yoda with the same result: a branch, a merge request 
   0600). It ends when you hand back or release, after 8 idle hours or 7 days, or when the task moves to someone else;
   the card's **ยกเลิกสิทธิ์** (*Revoke*) ends it at once.
 
+### Any task outside Yoda: the brief and วางผลงาน (1.86)
+
+Any step, not only code, can be done outside Yoda by hand or with any AI tool, and its result pasted back.
+
+- **Mark it.** The card **ทำนอก Yoda** on the task page marks the step (a planner on any task, the assignee on their
+  own). It shows **ผลที่ต้องส่ง**, what the step must deliver.
+- **Take the brief.** **สรุปงานสำหรับทำนอก Yoda** gives a Markdown brief to copy or download: the task, its context,
+  the expected result and a `yoda-result` template that starts from the form's own fields. Give it to a chat AI
+  (ChatGPT, Claude, Gemini) or work from it yourself. In a project that does not use AI, the brief is for you only:
+  promise not to give it to an AI before you copy it.
+- **Paste the result.** **วางผลงาน**: paste the whole answer (or only the `yoda-result` block; for a text task, plain
+  Markdown) and press **ตรวจผลงาน**. Yoda lists what is still missing. Form checks that are not met can be accepted
+  with a reason, which goes on the timeline. The result then fills the form: check it, attach files, and submit as
+  usual.
+- **Decisions are yours in Yoda.** A review or approval can be prepared outside, but you approve or ask for changes
+  here yourself.
+
 ### The AI coordinator: watching phases (1.57)
 
 The **AI coordinator** (ผู้ประสานงาน AI) keeps an eye on an item's phases the way a lead engineer would, so nobody has

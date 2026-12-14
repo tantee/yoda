@@ -1,8 +1,9 @@
-import { HandBackInput, HandoffIssueInput, HandoffRedeemInput, OutsideMarkInput } from '@yoda/shared'
+import { HandBackInput, HandoffIssueInput, HandoffRedeemInput, OutsideBriefInput, OutsideMarkInput, OutsideResultInput } from '@yoda/shared'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { z } from 'zod'
 import { HttpError, notFound, requireStaff } from '../auth/plugin.js'
 import { handoffBundle } from '../handoffs/bundle.js'
+import { outsideBrief, pasteResult } from '../handoffs/outside.js'
 import {
   authenticateHandoff,
   clearOutside,
@@ -62,6 +63,21 @@ export function handoffRoutes(app: FastifyInstance, limits = handoffLimits()): v
     requireStaff(request)
     const { id } = IdParams.parse(request.params)
     return clearOutside(deps(), request.me, id)
+  })
+
+  /** 1.86: the brief to work a task outside Yoda (§14.5); built on request, never stored. */
+  app.post('/tasks/:id/outside/brief', async (request, reply) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    reply.header('cache-control', 'no-store')
+    return outsideBrief(deps(), request.me, id, OutsideBriefInput.parse(request.body ?? {}))
+  })
+
+  /** 1.86: วางผลงาน, a pasted result checked against the expected result and put in the assignee's draft (§14.3). */
+  app.post('/tasks/:id/outside/result', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    return pasteResult(deps(), request.me, id, OutsideResultInput.parse(request.body))
   })
 
   app.post('/tasks/:id/handoffs', async (request, reply) => {

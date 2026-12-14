@@ -59,9 +59,9 @@ export function coreUrlOf(config: { portalUrl: string; runnerCoreUrl?: string })
 // ---------------------------------------------------------------------------------------------------------------
 // Reading a task's place
 
-type Place = { task: TaskRow; item: WorkItemRow; tt: TemplateTask | null; noAi: boolean; sensitive: boolean }
+export type Place = { task: TaskRow; item: WorkItemRow; tt: TemplateTask | null; noAi: boolean; sensitive: boolean }
 
-async function placeOf(tx: Tx | Db, task: TaskRow, item: WorkItemRow): Promise<Place> {
+export async function placeOf(tx: Tx | Db, task: TaskRow, item: WorkItemRow): Promise<Place> {
   const def = await definitionOf(tx as Tx, item)
   const tt = def.steps.find((s) => s.key === task.stepKey)?.tasks.find((t) => t.key === task.templateTaskKey) ?? null
   const [project] = await tx.select({ noAi: projects.noAi }).from(projects).where(eq(projects.id, task.projectId))
@@ -72,7 +72,7 @@ async function placeOf(tx: Tx | Db, task: TaskRow, item: WorkItemRow): Promise<P
 const isCode = (p: Place) => p.tt?.capability === 'code-change'
 const isDecision = (p: Place) => p.task.type === 'review' || p.task.type === 'approval'
 /** Is the task still the current work of its item? */
-const current = (p: Place) => p.item.state === 'active' && !p.task.supersededAt && p.task.stepKey === p.item.currentStepKey && ACTIVE.has(p.task.state)
+export const current = (p: Place) => p.item.state === 'active' && !p.task.supersededAt && p.task.stepKey === p.item.currentStepKey && ACTIVE.has(p.task.state)
 
 /** Why the task cannot be taken out in `mode` (null: it can). D10/D18: code to an agent never for no_ai or sensitive work. */
 function blockedFor(p: Place, mode: OutsideMark['mode']): string | null {
@@ -97,7 +97,7 @@ export function markOf(item: Pick<WorkItemRow, 'outsideTasks'>, templateTaskKey:
 }
 
 /** The task's expected result (§14.2), from its template task and the item's repositories. */
-async function contractOf(tx: Tx | Db, p: Place): Promise<ExpectedResult> {
+export async function contractOf(tx: Tx | Db, p: Place): Promise<ExpectedResult> {
   const links = isCode(p) ? await itemRepoLinks(tx, p.item.id) : []
   const anyPlanned = links.some((l) => l.scope === 'change')
   const repos = links
@@ -110,7 +110,7 @@ async function contractOf(tx: Tx | Db, p: Place): Promise<ExpectedResult> {
   )
 }
 
-async function lockPlace(tx: Tx, taskId: string): Promise<Place> {
+export async function lockPlace(tx: Tx, taskId: string): Promise<Place> {
   const task = await lockRunTask(tx, taskId)
   const item = await lockItem(tx, task.workItemId)
   return placeOf(tx, task, item)
@@ -165,7 +165,7 @@ async function revokeLive(ctx: WorkCtx, taskId: string, reason: string, by: stri
 // ---------------------------------------------------------------------------------------------------------------
 // The mark (§3, §14.4)
 
-async function personName(tx: Tx | Db, id: string | null): Promise<string | null> {
+export async function personName(tx: Tx | Db, id: string | null): Promise<string | null> {
   if (!id) return null
   const [p] = await tx.select({ name: people.displayName }).from(people).where(eq(people.id, id))
   return p?.name ?? null
@@ -322,6 +322,8 @@ export async function outsideView(deps: HandoffDeps, me: Me, taskId: string): Pr
     canMark: !blocked && (planner || task.assigneeId === me.id || mayPickUp(p, roles)),
     canTake: !!mark && !blocked && mayPickUp(p, roles),
     canIssue: !!mark && mark.mode === 'code_agent' && !blocked && task.assigneeId === me.id,
+    canBrief: mark?.mode === 'outside' && current(p) && (planner || task.assigneeId === me.id),
+    canPaste: mark?.mode === 'outside' && current(p) && task.assigneeId === me.id && !isCode(p),
     handoff: shown ? handoffView(shown as HandoffRow, await personName(db, shown.personId)) : null,
   }
 }

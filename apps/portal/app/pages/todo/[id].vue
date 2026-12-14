@@ -229,6 +229,12 @@ watch(() => [task.value?.id, task.value?.state, isAssignee.value, staff.value], 
 watch([viewData, text, ticked], () => {
   if (armed) draft.schedule()
 }, { deep: true })
+/** วางผลงาน (1.86) put a result made outside Yoda in the draft: fill the form from it. */
+function takePasted() {
+  text.value = ''
+  resetWork()
+  void setUpWork()
+}
 function resetWork() {
   draft.reset()
   setUpFor = ''
@@ -485,7 +491,7 @@ useLiveEvents((e) => {
             />
           </PanelBoundary>
 
-          <TaskOutsideWork v-if="staff && active" :key="task.id" :task-id="task.id" @changed="load" />
+          <TaskOutsideWork v-if="staff && active" :key="task.id" :task-id="task.id" :seed="isAssignee && workable ? initialViewData(task, false, viewStart()) : null" @changed="load" @pasted="takePasted" />
           <v-alert v-if="staff && task.gate && active" type="info" variant="tonal" density="compact" class="mb-4" data-testid="task-gate">{{ t('testEnv.gateHint') }}</v-alert>
 
           <TaskProgress

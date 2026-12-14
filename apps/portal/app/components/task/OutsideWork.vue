@@ -1,13 +1,13 @@
 <script setup lang="ts">
-import type { AgentKind, HandoffIssued, OutsideView } from '@yoda/shared'
+import type { AgentKind, HandoffIssued, OutsideView, TaskViewData } from '@yoda/shared'
 
 /**
  * Work outside Yoda (docs/design/code-agent-handoff.md §6, §14): mark a step as done outside, show what it must
  * deliver, and for a code step open it in the developer's own code agent with a one-time code. The code is shown
  * once; the token it becomes never reaches the portal.
  */
-const props = defineProps<{ taskId: string }>()
-const emit = defineEmits<{ changed: [] }>()
+const props = defineProps<{ taskId: string; seed?: TaskViewData | null }>()
+const emit = defineEmits<{ changed: []; pasted: [] }>()
 const { t, te, locale } = useI18n()
 const api = useApi()
 
@@ -91,6 +91,11 @@ async function copy() {
 
 const time = (iso: string | null) => (iso ? new Date(iso).toLocaleString(th.value ? 'th-TH' : 'en-GB', { dateStyle: 'medium', timeStyle: 'short' }) : '')
 
+async function onPasted() {
+  await load()
+  emit('pasted')
+}
+
 onMounted(load)
 watch(() => props.taskId, load)
 </script>
@@ -135,6 +140,9 @@ watch(() => props.taskId, load)
           <li v-for="(c, i) in view.expected.checks" :key="i">{{ th ? c.th : c.en }}</li>
         </ul>
       </div>
+
+      <!-- Any other task (§14): the brief, and วางผลงาน. -->
+      <TaskOutsideResult v-if="view.canBrief || view.canPaste" :task-id="taskId" :can-brief="view.canBrief" :can-paste="view.canPaste" :seed="seed" @pasted="onPasted" />
 
       <!-- Open in the code agent: one-time code and command. -->
       <div v-if="view.canIssue" class="mb-3">

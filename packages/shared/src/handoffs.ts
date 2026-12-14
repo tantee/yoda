@@ -278,6 +278,10 @@ export type OutsideView = {
   canMark: boolean
   canTake: boolean
   canIssue: boolean
+  /** 1.86: the brief for working outside (a task marked `outside`; its assignee or a planner). */
+  canBrief: boolean
+  /** 1.86: วางผลงาน, paste a result into the draft (the assignee of a task marked `outside`). */
+  canPaste: boolean
   handoff: HandoffView | null
 }
 

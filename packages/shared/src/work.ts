@@ -1071,7 +1071,7 @@ export const EventType = z.enum([
    * (`{ note }`), repos_pending at hand-back, handed back, released by the developer, revoked (reason), expired.
    */
   'task.outside_marked', 'task.outside_cleared',
-  'handoff.issued', 'handoff.started', 'handoff.progress', 'handoff.repos_pending', 'handoff.handed_back', 'handoff.released', 'handoff.revoked', 'handoff.expired', 'handoff.asked',
+  'handoff.issued', 'handoff.started', 'handoff.progress', 'handoff.repos_pending', 'handoff.handed_back', 'handoff.released', 'handoff.revoked', 'handoff.expired', 'handoff.asked', 'task.outside_result',
 ])
 export type EventType = z.infer<typeof EventType>
 
