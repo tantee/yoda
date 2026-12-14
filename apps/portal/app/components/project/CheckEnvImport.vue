@@ -69,7 +69,7 @@ function apply() {
       <p v-if="files.length" class="text-caption text-medium-emphasis mb-1">{{ t('devProfile.import.files', { files: files.join(', ') }) }}</p>
       <p v-if="!rows.length" class="text-body-2 mb-2" data-testid="check-env-import-none">{{ t('devProfile.import.none') }}</p>
       <div v-for="r in rows" :key="r.name" class="check-env-import__row" :data-testid="`check-env-row-${r.name}`">
-        <v-checkbox-btn v-model="r.checked" density="compact" :data-testid="`check-env-tick-${r.name}`" />
+        <v-checkbox-btn v-model="r.checked" density="compact" class="check-env-import__tick" :data-testid="`check-env-tick-${r.name}`" />
         <code class="check-env-import__name">{{ r.name }}</code>
         <v-text-field v-model="r.value" density="compact" hide-details variant="outlined" class="dev-profile__cmd check-env-import__value" :placeholder="r.secret ? t('devProfile.import.secretPlaceholder') : ''" :data-testid="`check-env-value-${r.name}`" />
         <v-chip size="x-small" :color="r.status === 'new' ? 'primary' : r.status === 'changed' ? 'warning' : undefined" variant="tonal" :data-testid="`check-env-status-${r.name}`">
@@ -88,6 +88,7 @@ function apply() {
 <style scoped>
 .check-env-import { border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); border-radius: 6px; padding: 8px 12px; margin-bottom: 12px; }
 .check-env-import__row { display: grid; grid-template-columns: auto minmax(8rem, 12rem) 1fr auto; align-items: center; gap: 8px; padding: 2px 0; }
+.check-env-import__tick { flex: none; }
 .check-env-import__name { font-size: .8125rem; overflow-wrap: anywhere; }
 .check-env-import__note { grid-column: 2 / -1; color: rgb(var(--v-theme-warning)); }
 </style>

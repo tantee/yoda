@@ -32,7 +32,7 @@ function setup(repo: Partial<Repo>, answer: (url: string) => unknown = () => ({}
   for (const [k, v] of Object.entries({ ref, watch, computed, useI18n, errorKey })) vi.stubGlobal(k, v)
   const w = mount(DevProfileDialog as never, {
     props: { projectId: 'p1', repo: { id: 'r1', devProfile: null, ...repo } as Repo, modelValue: false },
-    global: { plugins: [createVuetify({ components, directives })], stubs: { AppDialog }, components: { CheckEnvImport } },
+    global: { plugins: [createVuetify({ components, directives })], stubs: { AppDialog }, components: { ProjectCheckEnvImport: CheckEnvImport } },
     attachTo: document.body,
   })
   return { api, w }

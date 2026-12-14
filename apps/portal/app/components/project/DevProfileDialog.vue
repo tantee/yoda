@@ -122,7 +122,7 @@ async function save(clear = false) {
     <p class="text-body-2 mt-2 mb-2">{{ t('devProfile.checkEnvHint') }}</p>
     <v-alert type="warning" variant="tonal" density="compact" class="mb-3" data-testid="dev-profile-check-env-notice">{{ t('devProfile.checkEnvNotice') }}</v-alert>
     <v-btn v-if="!importing && repo" size="small" variant="text" prepend-icon="mdi-import" class="mb-2" data-testid="dev-profile-check-env-import" @click="importing = true">{{ t('devProfile.import.open') }}</v-btn>
-    <CheckEnvImport v-if="importing && repo" :project-id="projectId" :repo-id="repo.id" :existing="currentEntries" @apply="applyImport" @close="importing = false" />
+    <ProjectCheckEnvImport v-if="importing && repo" :project-id="projectId" :repo-id="repo.id" :existing="currentEntries" @apply="applyImport" @close="importing = false" />
     <v-textarea v-model="checkEnv" :label="t('devProfile.checkEnv')" rows="2" auto-grow class="dev-profile__cmd" data-testid="dev-profile-check-env" />
     <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mt-2">{{ error }}</v-alert>
     <template #actions>
