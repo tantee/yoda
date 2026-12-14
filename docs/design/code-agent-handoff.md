@@ -1,7 +1,8 @@
 # Hand a task to a developer's own code agent (proposal)
 
-Status: **draft, waiting for the owner's decisions (D1-D12, §12).** Nothing is built yet. Main was at 1.81.1 when this
-was written. PRs #163 (1.82.0, runner approvals and the git broker), #164 (1.83.0, the central agent baseline) and
+Status: **D1-D12 approved as recommended. The owner then widened the scope: any task can be done outside Yoda (§14,
+new decisions D13-D19, waiting for answers).** The code handoff (phase 1, with Orca at CLI level from phase 3) is being
+built on the general model of §14. Main was at 1.81.1 when this was written. PRs #163 (1.82.0, runner approvals and the git broker), #164 (1.83.0, the central agent baseline) and
 #166 (1.84.0, language settings) were still in review; this design builds on all three as they stand in those PRs.
 
 Owner's request: *"a complicated task may need a powerful AI agent or bot to do. Make a feature so that development I
@@ -356,6 +357,9 @@ can use on day one, and B and C reuse its bundle, tools and hand-back path.
 
 ### 8.1 Tables and columns
 
+> **Superseded by §14.4** for the general model: the mark is per task (`work_items.outside_tasks`) and the table is
+> `task_handoffs` with a `kind`. The code case below keeps its columns.
+
 **`work_items`**, the mark (a phase is a child item, so this covers phases too):
 
 - `code_agent_mode`: `manual` | `auto` | null;
@@ -582,3 +586,138 @@ Each phase is its own release. Phase 1 is useful on its own.
 - Yoda proxying the developer's model calls or billing their own subscription. The handoff counts as a person's work;
   only Yoda's own AI calls (translation, review) count against the AI budgets.
 - Infra tasks. They keep their own runners and approvals.
+
+## 14. Any task outside Yoda (owner extension)
+
+Owner's extension: *every kind of task, not only code, gets the option to be done outside Yoda, by a person by hand or
+with any AI tool. Examples: intake, requirements, design, test cases, test runs, security review, deploy, close-out,
+documents, meeting outputs. Yoda states the expected result and the way to hand it back.*
+
+The code handoff (§1-§11) becomes one case of a general model: **ทำนอก Yoda** (*do outside Yoda*). The code case keeps
+its name in the UI (**ทำในโค้ดเอเจนต์**) because it has its own tools: worktrees, a token and `yoda take`.
+
+### 14.1 The model
+
+```mermaid
+flowchart TD
+  T[Any task: intake, requirements, design, test cases, test run,<br/>security review, deploy, close-out, document, code] --> K[Marked ทำนอก Yoda<br/>by a planner, or the assignee on their own task]
+  K --> C[Yoda derives the expected result<br/>from the template task: outputs, checks, language]
+  C --> B{How the work leaves Yoda}
+  B -->|code| Y[yoda take: worktrees + bundle + token]
+  B -->|any other task| R[Brief: copy or download<br/>Markdown with the context and the result template]
+  Y --> W1[Developer + code agent]
+  R --> W2[A person by hand, or any chat AI]
+  W1 --> H1[yoda hand-back / MCP submit_handoff]
+  W2 --> H2[Task page: form, upload,<br/>or paste / upload the result bundle]
+  H1 --> V[Yoda checks it against the expected result<br/>shows what is missing]
+  H2 --> V
+  V -->|missing parts| F[Back to the worker with the list]
+  V -->|complete| N[The workflow continues as if its own step produced it:<br/>reviews, knowledge capture, next step]
+```
+
+### 14.2 The expected result (a contract per task)
+
+Core derives the contract from the template task. There is no new template editor; the template already says what a
+task produces:
+
+| The template task has | Contract kind | Outputs | Checks Yoda runs |
+|---|---|---|---|
+| `capability: code-change` | `code` | per planned repository: a pushed branch and its merge request, or `YODA-NO-CHANGE: <reason>`; a summary | the branch exists at the given sha; every planned repository is covered (`repos_pending`); the dev profile's checks reported as evidence |
+| a task view with a form (`requirements`, `intake`, `questions`, `design`, `test-cases`, `verify`, `code-review`, `deploy`, `acceptance`) | `form` | the view's fields as `result.data` (the view's own schema: stories with acceptance criteria, test cases as rows, the design's sections, the deploy checklist...) plus text | the view's schema; required parts non-empty (e.g. every story has acceptance criteria, every test case has steps and an expected result, every deploy check is ticked or has a reason) |
+| step file templates (`templates/<file>`, runner-step-files.md) | `files` (with any kind above) | the named files in the template's format (e.g. `.docx`, `.xlsx`, `.md`) | each file present, of the right type, within the size limit |
+| `type: review` or `approval` | `decision` | approve or ask for changes, with the reason | a reason when not approving |
+| anything else (`text` view) | `text` | Markdown text and attachments | not empty |
+
+Every contract also names:
+
+- **the language**, from the language settings (#166): people's text in the team language, code and identifiers as
+  they are;
+- **the done-when** of the task and the step;
+- **how to hand it back** (§14.3).
+
+The contract is a JSON document (`ExpectedResult`, in `packages/shared`). The task page shows it as **ผลที่ต้องส่ง**
+(*the expected result*), and the brief and the bundle carry it.
+
+### 14.3 Hand-back channels
+
+| Channel | For | How |
+|---|---|---|
+| **The task page** | a person | the task's own form and uploads, as today. Nothing new except the **ผลที่ต้องส่ง** panel and the check before submit. |
+| **Paste or upload a result bundle** | a person who worked in any chat AI (ChatGPT, Claude.ai, Gemini) or offline | **วางผลงาน** (*paste the result*) on the task page. The bundle is the brief's result template, filled in: Markdown with one fenced `yoda-result` JSON block, or that JSON alone. Yoda reads it into the form, shows what is missing, and the person submits. |
+| **`yoda hand-back` / MCP `submit_handoff`** | an agent with a handoff token | the code case (§4.4), and later any task through the same MCP tool with the bundle's JSON |
+
+The bundle is plain text so that it survives a copy and paste through a chat window. The `yoda-result` block holds
+`{ "schema": "yoda-result/1", "taskId": …, "kind": …, "data": …, "text": …, "files": [names] }`. Files are uploaded
+beside it.
+
+### 14.4 Data model (general)
+
+- **The mark:** `work_items.outside_tasks jsonb`: per template task key, `{ mode: 'outside' | 'code_agent', by, at,
+  reason, source: 'person' | 'ai_suggested' | 'rounds_limit', assigneeId }`. It covers every attempt of that task
+  on the item (and a phase is a child item), like `manual_at` covers a phase. A marked task is a person's task
+  (`executor = 'human'`), so runners never take it. Marking a code task is §3's mark.
+- **`task_handoffs`** (was `code_handoffs` in §8.1): one row each time a person takes a task out.
+  - `kind`: `code` | `form` | `files` | `decision` | `text`;
+  - `contract jsonb`: the expected result at the time it was taken;
+  - `channel`: `cli` (token) | `brief` (no token);
+  - the token and code columns only for `cli`;
+  - `bundle jsonb`: the result bundle handed back, kept for the audit;
+  - `check jsonb`: what the check found.
+- **The brief** is built on request and never stored: the context pack (as the assignee sees it), the contract, the
+  result template and the hand-back instructions.
+
+### 14.5 The brief for non-code tasks
+
+**สรุปงานสำหรับทำนอก Yoda** (*brief for working outside Yoda*): **คัดลอก** (*copy*) or **ดาวน์โหลด .md**. It holds:
+
+- the task, the work item, the requester's words and the done-when;
+- the inputs the task's step reads (earlier steps' results, attachments' names and text the pack allows);
+- project knowledge;
+- the expected result and an empty `yoda-result` template;
+- a short instruction for a chat AI: *answer in the template, in <team language>, do not invent facts, list what you
+  could not do*.
+
+What it leaves out:
+
+- **"Do not send to AI" projects (`no_ai`):** the brief is **for a person only**. It has no AI instruction, and it
+  carries a banner ห้ามส่งข้อความนี้ให้ AI (*do not give this text to an AI*). The person confirms the rule before
+  copying. Files and entries marked `noAi` are left out, as in every AI path.
+- **Sensitive items** (production-site defects, sensitive reports): the minimal pack, as for a runner. The report
+  text and the attachments stay in Yoda.
+- **Secrets:** never. The brief goes through the same filter as the context pack.
+
+### 14.6 After the hand-back
+
+Yoda checks the result against the contract and shows **ยังขาด** (*still missing*) per part. A complete result is
+submitted through the normal `submitTask` path as the assignee. From there everything is as if Yoda's own step had
+produced it:
+
+- the reviews and approvals that follow;
+- knowledge capture from the result;
+- the next step.
+
+The task's timeline shows **ทำนอก Yoda** with the channel and, for a bundle, *ผ่านการวางผลงาน* (*through a pasted
+result*).
+
+### 14.7 New decisions for the owner
+
+| # | Decision | Recommended |
+|---|---|---|
+| D13 | Where the mark lives | **On the work item, per template task** (`outside_tasks`), so later attempts of the task stay outside until a person gives it back |
+| D14 | Where the contract comes from | **Derived from the template task** (capability, task view, step file templates, review or approval type). No new template editor now; an override per template task can come later |
+| D15 | The result bundle's format | **Markdown with one fenced `yoda-result` JSON block** (people can read it, Yoda can parse it, and it survives a chat window); plain JSON also accepted |
+| D16 | Reviews, approvals and acceptance done outside | **The work may be prepared outside, but the decision is submitted by the person in Yoda.** No token or pasted bundle can approve |
+| D17 | How strict the check is | **The schema and the required parts block the submit. Quality hints (e.g. "story 3 has no acceptance criteria") warn, and a person may submit anyway with a reason**, recorded on the timeline |
+| D18 | "Do not send to AI" and sensitive work | **`no_ai` projects: the brief is for a person only**, with the banner and a confirmation, and no AI instruction. **Sensitive items: the minimal pack.** Code handoffs stay refused for both (D10) |
+| D19 | Who may mark a non-code task | **Planners on any task; the assignee on their own task.** The AI may suggest it (as in §3) only for code tasks for now |
+
+### 14.8 Build order
+
+1. **The code handoff on the general model** (this PR): `work_items.outside_tasks`, `task_handoffs` with
+   `kind = 'code'`, the contract type, `yoda take` and `yoda hand-back`, and Orca at CLI level.
+2. **Non-code tasks (after D13-D19):**
+   - the **ผลที่ต้องส่ง** panel;
+   - the brief (copy and download);
+   - **วางผลงาน** with the check;
+   - the mark on every task page.
+3. **MCP `submit_handoff` for any task**, so an agent with a token can hand back a form task too.
