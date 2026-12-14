@@ -692,6 +692,7 @@ export const CATEGORY_ICONS: Record<SettingCategory, string> = {
   general: 'mdi-domain',
   signin: 'mdi-login',
   ai: 'mdi-robot-outline',
+  language: 'mdi-translate',
   web: 'mdi-web',
   gitlab: 'mdi-source-branch',
   email: 'mdi-email-outline',
