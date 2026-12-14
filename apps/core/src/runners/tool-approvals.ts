@@ -24,6 +24,8 @@ import { notify, projectPms } from '../notifications/service.js'
 import { recordEvent, runWork, type WorkCtx } from '../work/context.js'
 import { failAiTask, isPmOrAdmin, isPmOrLead } from '../work/engine.js'
 import { requireTaskVisible } from '../work/queries.js'
+import { toTeamLanguage, type TranslateDeps } from '../ai/language.js'
+import { translationWithheld } from '../defects/ai-view.js'
 import { asOwner, lockRunTask, nowOf, requireLiveRun, workable, type RunnerCtx, type RunnerDeps } from './claims.js'
 import { startHomeWindowOfTasks } from './sessions.js'
 import { lockLiveRun } from './work.js'
@@ -277,6 +279,8 @@ export async function requestToolApproval(deps: ApprovalDeps, rc: RunnerCtx, inp
         createdAt: now,
       })
       .returning()
+    // 1.84.0: what people read of it (the agent's purpose, a policy reason) in the team language, off the runner's path.
+    ctx.jobs.push({ name: 'approval-translate', id: row!.id })
     await recordEvent(ctx, {
       type: 'code.tool_approval_requested',
       projectId: row!.projectId,
@@ -313,6 +317,7 @@ export async function requestToolApproval(deps: ApprovalDeps, rc: RunnerCtx, inp
     const [updated] = Object.keys(set).length ? await ctx.tx.update(toolApprovals).set(set).where(eq(toolApprovals.id, row.id)).returning() : [row]
     if (updated!.status === 'pending') await askPeople(ctx, updated!, rc.owner.id)
     else await recordDecided(ctx, updated!, 'ai')
+    if (verdict) ctx.jobs.push({ name: 'approval-translate', id: row.id })
     return stateOf(updated!)
   })
 }
@@ -480,14 +485,11 @@ function viewOf(
     normalized: row.normalized,
     cwd: row.cwd,
     repoPath,
-    purpose: row.purpose,
     why: row.why,
     status: row.status as ToolApprovalView['status'],
     decidedBy: row.decidedBy as ToolApprovalView['decidedBy'],
     deciderName,
     aiRisk: row.aiRisk as ToolApprovalView['aiRisk'],
-    aiReason: row.aiReason,
-    note: row.note,
     scope: row.scope as ToolApprovalView['scope'],
     createdAt: row.createdAt.toISOString(),
     decidedAt: row.decidedAt?.toISOString() ?? null,
@@ -495,10 +497,76 @@ function viewOf(
     alwaysAllowed: mayAlways && alwaysPossible(row),
     answerable: row.status === 'pending' || (row.status === 'expired' && task.open),
     parked: task.parkedId === row.id,
-    awaitWhy: row.awaitWhy,
     lateAt: row.lateAt?.toISOString() ?? null,
     lateUsed: !!row.usedById,
+    ...teamTexts(row),
   }
+}
+
+const APPROVAL_TEXTS = ['purpose', 'aiReason', 'note', 'awaitWhy'] as const
+
+/**
+ * 1.84.0: an approval's texts as people read them: each one core translated (and that still holds the text it
+ * translated), in the team language, with the texts as written in `original`.
+ */
+function teamTexts(row: typeof toolApprovals.$inferSelect): Pick<ToolApprovalView, 'purpose' | 'aiReason' | 'note' | 'awaitWhy' | 'original'> {
+  const out: Pick<ToolApprovalView, 'purpose' | 'aiReason' | 'note' | 'awaitWhy' | 'original'> = {
+    purpose: row.purpose,
+    aiReason: row.aiReason,
+    note: row.note,
+    awaitWhy: row.awaitWhy,
+    original: null,
+  }
+  const original: NonNullable<ToolApprovalView['original']> = {}
+  for (const f of APPROVAL_TEXTS) {
+    const t = row.shown?.[f]
+    const text = row[f]
+    if (!t || !text || t.from !== text) continue
+    out[f] = t.to
+    original[f] = text
+  }
+  if (Object.keys(original).length) out.original = original
+  return out
+}
+
+/**
+ * 1.84.0 (job `approval-translate`): the team-language translation of what people read of an approval (the agent's
+ * purpose and why it waits, Yoda's AI's reason and note), kept next to the texts as written (`shown`). Runs after the
+ * runner has its answer, so a translation never holds an approval up; billed to the run's runner (its share of the
+ * project's daily cap). Never for withheld work (a sensitive or production-site defect). Never throws.
+ */
+export async function translateApprovalTexts(deps: TranslateDeps, approvalId: string): Promise<void> {
+  if (!deps.ai?.available('fast')) return
+  const [hit] = await deps.db
+    .select({ a: toolApprovals, runnerId: agentRuns.runnerId })
+    .from(toolApprovals)
+    .innerJoin(agentRuns, eq(agentRuns.id, toolApprovals.runId))
+    .where(eq(toolApprovals.id, approvalId))
+  if (!hit || (await translationWithheld(deps.db, hit.a.workItemId))) return
+  const a = hit.a
+  const done: NonNullable<typeof a.shown> = {}
+  await Promise.all(
+    APPROVAL_TEXTS.map(async (f) => {
+      const text = a[f]
+      if (!text || a.shown?.[f]?.from === text) return
+      const to = await toTeamLanguage(deps, {
+        projectId: a.projectId,
+        feature: 'tool-approval',
+        taskId: a.taskId,
+        text,
+        keepOriginal: false,
+        max: 500,
+        actor: hit.runnerId ? `runner:${hit.runnerId}` : null,
+        runId: a.runId,
+      })
+      if (to !== text) done[f] = { from: text, to }
+    }),
+  )
+  if (!Object.keys(done).length) return
+  await deps.db
+    .update(toolApprovals)
+    .set({ shown: sql`coalesce(${toolApprovals.shown}, '{}'::jsonb) || ${JSON.stringify(done)}::jsonb` })
+    .where(eq(toolApprovals.id, a.id))
 }
 
 /** GET /tasks/:id/tool-approvals: the task's approvals (newest first, at most 100) and the project's standing ones. */

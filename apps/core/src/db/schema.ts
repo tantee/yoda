@@ -5335,6 +5335,12 @@ export const toolApprovals = pgTable(
     /** 1.82.0: the agent stopped the round for this approval (`await_approval`), and why it cannot go on without it. */
     awaitedAt: timestamp('awaited_at', { withTimezone: true }),
     awaitWhy: text('await_why'),
+    /**
+     * 1.84.0: team-language translations of purpose, aiReason, note and awaitWhy for people (the job
+     * `approval-translate`), each with the text it translates: used only while the column still holds that text.
+     * The columns above stay as written: the runner and the approval rules read those.
+     */
+    shown: jsonb('shown').$type<Partial<Record<'purpose' | 'aiReason' | 'note' | 'awaitWhy', { from: string; to: string }>>>(),
   },
   (t) => [
     uniqueIndex('tool_approvals_request_idx').on(t.runId, t.requestKey),

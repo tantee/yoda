@@ -34,6 +34,7 @@ The rule is to ask the model for the team-language text in the same call (one ca
 | Runner progress notes, `ask_human` question, details and options, file titles | Asked for in the team language (L2). Translated at the MCP boundary if they are not |
 | A code run's final summary (the task result) | Written in English (L3), translated once in core, with the original kept |
 | Merge request description | Translated at `open_merge_request`. The agent's original follows in a closed `<details>` section (GitLab and GitHub show no machine note) |
+| Tool approvals on the task page (the agent's purpose and why it stopped, Yoda's AI's reason and note) | Translated by the `approval-translate` job after the runner has its answer, kept beside the English (`tool_approvals.shown`), with a toggle to the original. The runner and the approval rules read the English |
 | Notices quoting runner text (the "AI ของคุณมีคำถาม" notice body) | They quote the already-translated question |
 | Agent session view (the agent's own steps) | Stays in the working language. Any step can be translated on demand ("แปลเป็นภาษาของทีม"), cached |
 | Secretary chat answers | Unchanged: the chat replies in the language the person writes in |
@@ -62,6 +63,7 @@ Core keeps the original of a translated text in its own table, `ai_originals`, n
 - **Models.** The gateway and the context pack read the original under the same check. An edit to the text breaks it, so the edited text is what the next AI step reads.
 - **Elsewhere.** `stripMachineNotes` drops the mark, so GitLab, chat and the rendered Markdown never show it.
 - **Short fields.** Fields with a hard length limit (a title, a progress note, a summary, a question, an option) keep only the translation. For `ask_human`, when the question or options were translated, the runner's own question and options are shown in the details under a rule. They stay in the discussion's text and never become an original: the details' original is the runner's details alone.
+- **Tool approvals.** What people read of an approval on the task page goes through the same `toTeamLanguage`: the agent's `purpose`, why it stopped for the approval (`await_approval`), and Yoda's AI's reason and note. A job (`approval-translate`) translates them after the runner has its answer, so a translation never holds an approval up. The translations are kept beside the texts as written (`tool_approvals.shown`, each with the text it translates), and the card has a toggle to the original. The columns themselves stay in English: the runner, the agent and the approval rules read those. Work on a sensitive or production-site defect is never translated. The notice that asks a person keeps its bilingual wording; its quoted reason stays as written.
 - **Retention.** Originals are not pruned: they belong to stored text.
 
 ## 4. Knowledge: stored in the team language (recommended and implemented)
@@ -93,7 +95,6 @@ The language block adds about 180 tokens to a runner prompt, once per run (it is
 
 ## 6. Not in this change
 
-- **Tool approvals.** PR #163 is rewriting the supervisor and the approval card. After it merges, its `purpose` and the supervisor's `reason` shown to people go through the same `toTeamLanguage` (the reason for the agent stays in English).
 - **Fixed notice texts.** They are Thai strings, as before; the portal words them per reader.
 - **The agent session transcript.** It is not translated as a whole (on demand per step only), since translating every step would cost more than it helps.
 

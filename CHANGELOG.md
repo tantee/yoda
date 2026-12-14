@@ -7,8 +7,8 @@ as a GitHub Release, and the version without the `v` is the image tag a host run
 ## 1.84.0 — 2026-12-14
 
 **Language settings: the AI works in English, people read their team's language.** One migration
-(`0099_language_settings`: a `language` column on `projects`, the `ai_translations` cache, the `ai_originals` table
-and the `ai_translation_log`). Upgrade core, the portal
+(`0099_language_settings`: a `language` column on `projects`, the `ai_translations` cache, the `ai_originals` table,
+the `ai_translation_log` and a `shown` column on `tool_approvals`). Upgrade core, the portal
 and runners. A runner older than 1.84 keeps working as before (its prompt follows the goal's language). Design:
 [language settings](docs/design/language-settings.md).
 
@@ -37,6 +37,9 @@ and runners. A runner older than 1.84 keeps working as before (its prompt follow
 - **A translation must be faithful, or people read the original.** Placeholders come back in order; the reply adds no
   code, link, e-mail address, host name, command or SQL; and it covers the whole source (every paragraph, and most of
   each long one). Agentic AI steps read the originals too, in their messages and tool results.
+- **Tool approvals read in the team language.** The agent's purpose, why it stopped for an approval, and Yoda's AI's
+  reason on the task page are translated after the runner has its answer, with a toggle to the original; the runner
+  and the approval rules keep the text as written.
 - **Knowledge is stored in the team language** (people confirm the text the AI reads).
 - **Budget.** Translations count against the project's AI budget (`ai_calls` feature `translate:<where>`), with at most
   600 translation calls per project a day even without a budget, two reserved per part before each call (the call

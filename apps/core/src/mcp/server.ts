@@ -193,7 +193,6 @@ function runnerTools(deps: AppDeps, rc: RunnerCtx): Record<string, ToolDef<z.Any
       description: "The runner's own tool (never an agent's): the list of the runner host's Claude Code setup (names, sources, never secrets), the picked text, or a refusal. Returns { state }.",
       input: ReportSetupScanInput,
       run: async (i) => runWork(deps, asOwner(rc), (ctx) => reportScan(ctx, rc, i)),
-      },
     }),
     project_context: tool({
       description:

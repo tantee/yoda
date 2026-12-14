@@ -682,6 +682,8 @@ export async function awaitApproval(deps: RunnerDeps, rc: RunnerCtx, input: Awai
       .where(eq(toolApprovals.id, row.id))
       .returning()
     if (row.status === 'pending') await recordDecided(ctx, updated!, 'system')
+    // 1.84.0: the agent's why, in the team language for the people who answer (off the runner's path).
+    if (updated!.awaitWhy) ctx.jobs.push({ name: 'approval-translate', id: row.id })
     // D8: the runner keeps the worktree and the session; the answer goes back to it first.
     const home = keepsSessions(rc.runner) && (await capabilityOf(tx, item, task)) === 'code-change'
     if (home) {

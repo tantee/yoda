@@ -443,6 +443,10 @@ export const approvalBindingText = (i: { runId: string; tool: string; command: s
 /** Security review of PR #163, L2: how long a late approval counts (it is used once, then the agent asks again). */
 export const LATE_APPROVAL_HOURS = 24
 
+/** 1.84.0: the texts of an approval people read, by field. */
+export const ApprovalTexts = z.object({ purpose: z.string(), aiReason: z.string(), note: z.string(), awaitWhy: z.string() }).partial()
+export type ApprovalTexts = z.infer<typeof ApprovalTexts>
+
 export const ToolApprovalView = z.object({
   id: uuid,
   runId: uuid,
@@ -481,6 +485,11 @@ export const ToolApprovalView = z.object({
   lateAt: z.string().nullable().default(null),
   /** Security review of PR #163, L2: a late approval the agent's call already used (once). */
   lateUsed: z.boolean().default(false),
+  /**
+   * 1.84.0: `purpose`, `aiReason`, `note` and `awaitWhy` above are in the team language when core translated them;
+   * these are the texts as the agent and Yoda's AI wrote them (only the translated ones), for the "original" toggle.
+   */
+  original: ApprovalTexts.nullable().default(null),
 })
 export type ToolApprovalView = z.infer<typeof ToolApprovalView>
 

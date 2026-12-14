@@ -1,5 +1,5 @@
 {
-  "id": "5362dd99-274f-4550-8f3b-3c297671b6d9",
+  "id": "b4bcc34e-cf7b-4057-a9a0-37a90cb47033",
   "prevId": "870a258f-1dd7-45e3-9c1c-510dfe381538",
   "version": "7",
   "dialect": "postgresql",
@@ -25326,6 +25326,12 @@
         "await_why": {
           "name": "await_why",
           "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "shown": {
+          "name": "shown",
+          "type": "jsonb",
           "primaryKey": false,
           "notNull": false
         }
