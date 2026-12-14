@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { AUTO_GATE_MATCHER, agentTaskDirs, agentTempDirs, expandGlob, findLinksOut, incomingLinksOut, judgeLocally, packageCaches, sedPrints, withLinksOut, withoutGitGlobals, startSupervisor, type PromptRequest, type SupervisorScope } from '../src/supervisor.js'
+import { AUTO_GATE_MATCHER, setSedFlavor, agentTaskDirs, agentTempDirs, expandGlob, findLinksOut, incomingLinksOut, judgeLocally, packageCaches, sedPrints, withLinksOut, withoutGitGlobals, startSupervisor, type PromptRequest, type SupervisorScope } from '../src/supervisor.js'
 import { bashRuleMatches } from '@yoda/shared'
 import { CODE_GIT_RULES, codeBashDenials } from '../src/build-tools.js'
 import { DEFAULT_ALLOWED_TOOLS, DEFAULT_DISALLOWED_TOOLS } from '../src/config.js'
@@ -1289,9 +1289,11 @@ describe('1.84.1: live T-HIS round: reads with globs, and the agent polling its 
       'src/test/java/org/softstone/service/accounting/CashierPeriodServiceTest.java',
       'src/test/java/org/softstone/service/accounting/InvoiceDiscountServiceTest.java',
     ])
-    // No match: the word stays as written (bash's default), judged as a path.
-    expect(expandGlob('src/*.kt', wt, [wt])).toEqual([])
-    expect(judge('grep -n x src/*.kt')).toMatchObject({ verdict: 'allow' })
+    // No match (security review of PR #169, S3): the shell keeps the word as written, and its matching may differ
+    // from the policy's: not read. An option's value (`--include=*.java`) names no file and stays as written.
+    expect(expandGlob('src/*.kt', wt, [wt])).toBeNull()
+    expect(judge('grep -n x src/*.kt')).toMatchObject({ verdict: 'escalate' })
+    expect(expandGlob('--include=*.kt', wt, [wt])).toEqual([])
     for (const cmd of ['ls src/*/java', 'wc -l src/test/java/org/softstone/service/accounting/Cashier?eriod*.java', 'head -5 src/test/java/org/softstone/service/accounting/[CI]*.java', 'cat "src/test/java/org/softstone/service/accounting/"*Test.java']) {
       expect(judge(cmd).verdict, cmd).toBe('allow')
     }
@@ -1315,7 +1317,7 @@ describe('1.84.1: live T-HIS round: reads with globs, and the agent polling its 
   it('the live poll of the agent\'s own background task runs without a person', () => {
     expect(agentTaskDirs(RUN)).toContain(join(canonTmp(), `claude-${uid}`, `-Users-x-yoda-runner-work-${RUN}-wt`, RUN, 'tasks'))
     expect(judge(LIVE_POLL)).toMatchObject({ verdict: 'allow' })
-    for (const cmd of [`tail -20 ${output}`, `[ -s ${output} ]`, `[[ -s ${output} ]]`, `test -s ${output}`, `[ ! -s ${output} ]`, 'pgrep -f "dependency:go-offline"', 'pgrep -lf java', `! pgrep -f mvn >/dev/null`]) {
+    for (const cmd of [`tail -20 ${output}`, `[ -s ${output} ]`, `[[ -s ${output} ]]`, `test -s ${output}`, `[ ! -s ${output} ]`, 'pgrep -f "dependency:go-offline"', 'pgrep -f java', `! pgrep -f mvn >/dev/null`]) {
       expect(judge(cmd).verdict, cmd).toBe('allow')
     }
     // Another run's task folder, or this one without the run's id, is not a root.
@@ -1345,7 +1347,9 @@ describe('1.84.1: live T-HIS round: reads with globs, and the agent polling its 
     expect(judge(LIVE, s)).toMatchObject({ verdict: 'allow' })
     expect(expandGlob('../tnh-his-his-service/src/main/java/*/*/*/*/cashier/*.java', wt, [wt, sibling])).toEqual(['../tnh-his-his-service/src/main/java/org/softstone/service/accounting/cashier/CashierPeriodService.java'])
     // A filename pattern an option takes is data, not a path to read.
-    for (const cmd of ['grep -rn x . --include=*.java --exclude=*.min.js --exclude-dir=node_modules', 'find src -name "*.java"', 'find . -iname *.JAVA -path "*/test/*"']) expect(judge(cmd, s).verdict, cmd).toBe('allow')
+    for (const cmd of ['grep -rn x . --include=*.java --exclude=*.min.js --exclude-dir=node_modules', 'find src -name "*.java"', 'find . -iname "*.JAVA" -path "*/test/*"']) expect(judge(cmd, s).verdict, cmd).toBe('allow')
+    // Unquoted with no match, the shell keeps it or not (S3): not read.
+    expect(judge('find . -iname *.JAVA', s).verdict).toBe('escalate')
     // Not a read root: as before.
     expect(judge(LIVE).verdict).not.toBe('allow')
   })
@@ -1355,7 +1359,40 @@ describe('1.84.1: live T-HIS round: reads with globs, and the agent polling its 
     expect(judge('[ -s .env ]').verdict).toBe('escalate')
     expect(judge('[ -s a.txt').verdict).toBe('escalate')
     expect(judge('[[ a == *.java ]]').verdict).toBe('allow')
-    for (const cmd of ['pgrep -F pids.txt', 'pkill -f mvn', 'pgrep -f a b']) expect(judge(cmd).verdict, cmd).not.toBe('allow')
+    for (const cmd of ['pgrep -F pids.txt', 'pkill -f mvn', 'pgrep -f a b', 'pgrep -af .', 'pgrep -lf java', 'pgrep -a java']) expect(judge(cmd).verdict, cmd).not.toBe('allow')
+  })
+
+  it('security review of PR #169: every payload of the report goes to a person or is refused', () => {
+    mkdirSync(join(wt, 'dash'), { recursive: true })
+    const bg = (command: string) => judgeLocally({ tool_name: 'Bash', input: { command, run_in_background: true } }, scope)
+    // S1: arithmetic operands (and -v's name) run a $(…).
+    for (const cmd of ["[[ 1 -eq 'a[$(touch /tmp/zz)]' ]]", "[[ 'a[$(id)]' -gt 0 ]]", "[ -v 'a[$(id)]' ]", "test -v 'a[$(id)]'", "[[ -v 'a[$(id)]' ]]", '[[ "$X" -eq 1 ]]', '[[ a =~ b ]]', '[ 1 -eq ]']) {
+      expect(judge(cmd).verdict, cmd).not.toBe('allow')
+    }
+    for (const cmd of ['[[ 1 -eq 2 ]]', '[ 10 -gt -1 ]', 'test 3 -le 4']) expect(judge(cmd).verdict, cmd).toBe('allow')
+    // S3: `.*` and `.?` match `..` in bash before 5.2.
+    for (const cmd of ['cat .*/home/notes.txt', 'cat .*/outside/notes.txt', 'cat .?/home/notes.txt', 'cat src/.*/.*/home/x', 'grep -r x .*/home', '[ -f .*/home/notes.txt ] && echo y', 'grep -r -i token .*/']) {
+      expect(judge(cmd).verdict, cmd).not.toBe('allow')
+    }
+    expect(expandGlob('.*', wt, [wt])).toBeNull()
+    // S4: grep's pattern given by an option leaves a worktree file where the policy saw the pattern.
+    for (const cmd of [`sleep 5; grep -eP ${wt}/a.txt /private${output}`, `sleep 5; grep --regexp=P ${wt}/a.txt /private${output}`, `sleep 5; grep -f ${wt}/a.txt /private${output}`, `sleep 5; grep -ie P ${wt}/a.txt /private${output}`]) {
+      expect(bg(cmd).verdict, cmd).not.toBe('allow')
+    }
+    expect(bg(`sleep 5; grep -q BUILD /private${output}`).verdict).toBe('allow')
+    // S5: a match that starts with `-` would be an option.
+    writeFileSync(join(wt, 'dash', '-e'), '')
+    writeFileSync(join(wt, 'dash', '1p'), '')
+    expect(expandGlob('dash/*', wt, [wt])).toEqual(['dash/-e', 'dash/1p'])
+    writeFileSync(join(wt, '-e'), '')
+    try {
+      expect(expandGlob('*', wt, [wt])).toBeNull()
+      expect(judge('sed -n *').verdict).not.toBe('allow')
+    } finally {
+      rmSync(join(wt, '-e'))
+    }
+    // S6: pgrep never lists command lines.
+    for (const cmd of ['pgrep -af .', 'pgrep -l -f java', 'pgrep -a node']) expect(judge(cmd).verdict, cmd).not.toBe('allow')
   })
 
   it('a task folder that is a link is not a root', () => {
@@ -1371,45 +1408,56 @@ describe('1.84.1: live T-HIS round: reads with globs, and the agent polling its 
     }
   })
 
-  it("sed -i edits the worktree's own files (the live line and round 10's pom.xml edit), and nothing else", () => {
+  it("sed -i edits the worktree's own files (the live line and round 10's pom.xml edit), read as this machine's sed reads -i", () => {
     const LIVE_SED = "sed -i '' 's/suggestPaymentLines, ..., cashierPeriodTotals,/...\\n  payerDueLines,/' tests/unit/multiplePayer.test.mjs && grep -n payerDueLines tests/unit/multiplePayer.test.mjs"
     const POM = "sed -i '' '33a\\ <dependency><groupId>commons-io</groupId><artifactId>commons-io</artifactId><version>2.20.0</version></dependency>' pom.xml && sed -n 30,40p pom.xml"
-    for (const cmd of [
-      LIVE_SED,
-      POM,
-      "sed -i 's/a/b/g' src/a.ts",
-      "sed -i.bak -e 's/a/b/' -e '/x/d' src/a.ts",
-      "sed -i .bak 's/a/b/' src/a.ts",
-      "sed --in-place=.orig -E 's/(a)/\\1b/' src/a.ts src/b.ts",
-      "sed -ni '1,5p' src/a.ts",
-    ]) expect(judge(cmd), cmd).toMatchObject({ verdict: 'allow' })
+    for (const f of ['tests/unit/multiplePayer.test.mjs', 'pom.xml', 'src/a.ts', 'src/b.ts', 'notes.txt']) {
+      mkdirSync(join(wt, f, '..'), { recursive: true })
+      writeFileSync(join(wt, f), 'a\n')
+    }
     mkdirSync(join(wt, '.git'), { recursive: true })
-    for (const cmd of [
+    // Never allowed, whichever sed.
+    const never = [
       // Commands that run a program or write elsewhere.
-      "sed -i 's/x/y/e' src/a.ts",
-      "sed -i 'w /tmp/x' src/a.ts",
-      "sed -i 's/x/y/w /tmp/x' src/a.ts",
-      "sed -i '1e id' src/a.ts",
-      "sed -i 'r /etc/passwd' src/a.ts",
-      "sed -i 'W out' src/a.ts",
+      "sed -i.bak 's/x/y/e' src/a.ts",
+      "sed -i.bak 'w /tmp/x' src/a.ts",
+      "sed -i.bak 's/x/y/w /tmp/x' src/a.ts",
+      "sed -i.bak '1e id' src/a.ts",
+      "sed -i.bak 'r /etc/passwd' src/a.ts",
+      "sed -i.bak 'W out' src/a.ts",
       // A script file.
-      'sed -i -f script.sed src/a.ts',
-      // A file outside the worktree, through a link out, or git's, a hook's, Claude Code's, a credential file.
-      "sed -i 's/a/b/' ../other/a.ts",
-      "sed -i 's/a/b/' /etc/hosts",
-      "sed -i 's/a/b/' out.txt",
-      "sed -i 's/a/b/' .git/config",
-      "sed -i 's/a/b/' .git/hooks/pre-commit",
-      "sed -i 's/a/b/' .husky/pre-commit",
-      "sed -i 's/a/b/' .claude/settings.json",
-      "sed -i 's/a/b/' .env",
-      // No file, a file nobody can know, a backup suffix with a folder in it.
-      "sed -i 's/a/b/'",
-      'sed -i "s/a/b/" "$F"',
+      'sed -i.bak -f script.sed src/a.ts',
+      // A file outside the worktree, through a link out, git's, a hook's, Claude Code's, a credential file, or no file.
+      "sed -i.bak 's/a/b/' ../other/a.ts",
+      "sed -i.bak 's/a/b/' /etc/hosts",
+      "sed -i.bak 's/a/b/' out.txt",
+      "sed -i.bak 's/a/b/' .git/config",
+      "sed -i.bak 's/a/b/' .git/hooks/pre-commit",
+      "sed -i.bak 's/a/b/' .husky/pre-commit",
+      "sed -i.bak 's/a/b/' .claude/settings.json",
+      "sed -i.bak 's/a/b/' .env",
+      "sed -i.bak 's/a/b/' src/missing.ts",
+      "sed -i.bak 's/a/b/'",
+      'sed -i.bak "s/a/b/" "$F"',
       "sed -i'/tmp/*' 's/a/b/' src/a.ts",
-      // BSD's -i '': GNU reads '' as the script and the next word as a file, which must be in the worktree too.
-      "sed -i '' /tmp/p src/a.ts",
-    ]) expect(judge(cmd).verdict, cmd).not.toBe('allow')
+      // Security review of PR #169, S2: BSD sed takes the script as the suffix and runs `w/../X`.
+      "sed -i 's.a.b.' 'w/../tmp/zz169' notes.txt",
+      "sed -i 's.a.b.' 'w/../Users/x/.zprofile' notes.txt",
+    ]
+    try {
+      setSedFlavor('bsd')
+      for (const cmd of [LIVE_SED, POM, "sed -i .bak 's/a/b/' src/a.ts", "sed -i.bak -e 's/a/b/' -e '/x/d' src/a.ts", "sed -n -i '' '1,5p' src/a.ts"]) expect(judge(cmd), cmd).toMatchObject({ verdict: 'allow' })
+      for (const cmd of [...never, "sed -i 's/a/b/g' src/a.ts", "sed --in-place 's/a/b/' src/a.ts"]) expect(judge(cmd).verdict, `bsd: ${cmd}`).not.toBe('allow')
+      setSedFlavor('gnu')
+      for (const cmd of ["sed -i 's/a/b/g' src/a.ts", "sed -i.bak -e 's/a/b/' -e '/x/d' src/a.ts", "sed --in-place=.orig -E 's/(a)/\\1b/' src/a.ts src/b.ts", "sed -ni '1,5p' src/a.ts"]) expect(judge(cmd), cmd).toMatchObject({ verdict: 'allow' })
+      // GNU reads `-i ''` as no suffix, '' as the script and the next word as a file.
+      for (const cmd of [...never, "sed -i '' /tmp/p src/a.ts", "sed -i '' 's/a/b/' src/a.ts"]) expect(judge(cmd).verdict, `gnu: ${cmd}`).not.toBe('allow')
+      setSedFlavor('unknown')
+      expect(judge("sed -i.bak 's/a/b/' src/a.ts").verdict).toBe('escalate')
+      expect(judge("sed -n '1p' src/a.ts").verdict).toBe('allow')
+    } finally {
+      setSedFlavor(null)
+    }
   })
 })
 

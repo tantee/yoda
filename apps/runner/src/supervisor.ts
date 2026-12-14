@@ -210,6 +210,9 @@ export function expandGlob(pattern: string, worktree: string, roots: string[]): 
     }
     const re = globSegment(seg)
     if (!re) return null
+    // Security review of PR #169, S3: bash before 5.2 (macOS's 3.2, Ubuntu up to 22.04) matches `.*` and `.?` against
+    // `.` and `..` (no globskipdots); a newer one does not. A segment that could match either is not read.
+    if (unescape(seg).startsWith('.') && (re.test('.') || re.test('..'))) return null
     for (const f of found) {
       let entries: Dirent[]
       try {
@@ -228,7 +231,13 @@ export function expandGlob(pattern: string, worktree: string, roots: string[]): 
     }
     found = next
   }
-  return found.map((f) => f.shown).sort()
+  const out = found.map((f) => f.shown).sort()
+  // S5: a match that starts with `-` would be read as an option (and the shell's order may differ from this one).
+  if (out.some((m) => m.startsWith('-'))) return null
+  // S3: no match keeps the word as written for the shell, whose matching may differ (nocaseglob, extglob, an old
+  // bash): not read, unless the word is an option's value (`--include=*.java`), which names no file.
+  if (!out.length && !pattern.startsWith('-')) return null
+  return out
 }
 
 /** One part of a glob as a regular expression over a name, or null for a form it does not read. */
@@ -490,7 +499,8 @@ const SPECS: Record<string, Spec> = {
   ls: { flags: 'aAlh1rtSdFpicunogsmkT', long: ['--all', '--almost-all', '--human-readable', '--directory', '--classify', '--inode', '--size', '--reverse'], values: { '--color': 'opt', '--sort': 'text', '--time-style': 'text' } },
   cat: { flags: 'nbsvetTE' },
   // 1.84.1: pgrep lists processes by name or command line (pkill, its sibling, is not here; -F reads a file).
-  pgrep: { flags: 'flaxinoqvc', operands: 'text', max: 1 },
+  // Security review of PR #169, S6: not -a or -l (they print every process's command line, tokens included).
+  pgrep: { flags: 'fxinoqvc', operands: 'text', max: 1 },
   head: { flags: 'qv', values: { '-n': 'num', '-c': 'num', '--lines': 'num', '--bytes': 'num' }, dashNumber: true },
   tail: { flags: 'qvr', values: { '-n': 'num', '-c': 'num', '--lines': 'num', '--bytes': 'num' }, dashNumber: true },
   wc: { flags: 'lwcmL', long: ['--lines', '--words', '--bytes', '--chars'] },
@@ -625,14 +635,38 @@ function judgeSpec(name: string, spec: Spec, args: string[], worktree: string, r
  * `e`, `s///w`, `s///e`) go to supervision. 1.84.1: writing in place (`-i`) the worktree's own files, like the Edit
  * tool, and adding text (`a`, `i`, `c`).
  */
+/**
+ * Security review of PR #169, S2: which sed the agent runs, for `-i`. BSD sed (macOS) always takes the word after a
+ * bare `-i` as the backup suffix (`-i ''`, `-i .bak`); GNU sed takes a suffix only attached (`-i.bak`) and the next word
+ * is the script. Read the other way, a script passes as the suffix and a file operand (`w/../X`) as the script. So the
+ * runner asks the sed on its PATH once (`sed --version`: GNU says so) and reads `-i` that way; when it cannot tell, `-i`
+ * is a person's call.
+ */
+let sedFlavorCache: 'gnu' | 'bsd' | 'unknown' | null = null
+export function sedFlavor(): 'gnu' | 'bsd' | 'unknown' {
+  if (sedFlavorCache) return sedFlavorCache
+  try {
+    const r = spawnSync('sed', ['--version'], { encoding: 'utf8', timeout: 5000 })
+    if (r.status === 0 && /GNU sed/.test(r.stdout ?? '')) sedFlavorCache = 'gnu'
+    else if (r.status !== 0 && !r.error && ['darwin', 'freebsd', 'openbsd', 'netbsd'].includes(process.platform) && /usage: sed|illegal option|unknown option/i.test(r.stderr ?? '')) sedFlavorCache = 'bsd'
+    else sedFlavorCache = 'unknown'
+  } catch {
+    sedFlavorCache = 'unknown'
+  }
+  return sedFlavorCache
+}
+/** For tests: read `-i` as this sed does (null: ask the PATH's sed again). */
+export const setSedFlavor = (f: 'gnu' | 'bsd' | 'unknown' | null) => {
+  sedFlavorCache = f
+}
+
 function judgeSed(args: string[], worktree: string, roots: string[]): Verdict {
   const scripts: string[] = []
   const files: string[] = []
   let fromE = false
-  // 1.84.1: editing in place (`-i`, `-i ''`, `-i.bak`, `--in-place[=.bak]`), GNU and BSD.
+  // 1.84.1: editing in place, read as the runner's own sed reads it (S2): GNU `-i`, `-i.bak`, `--in-place[=.bak]`;
+  // BSD `-i ''`, `-i .bak`, `-i.bak`.
   let inPlace = false
-  // BSD's `-i ''`: GNU would read '' as the script and the next word as a file, so that word must be one too.
-  let ambiguous = false
   const suffix = (x: string) => /^[\w.~-]*$/.test(x)
   for (let i = 0; i < args.length; i++) {
     const a = args[i]!
@@ -643,14 +677,18 @@ function judgeSed(args: string[], worktree: string, roots: string[]): Verdict {
     if (/^-[nErsuz]+$/.test(a) || ['--quiet', '--silent', '--regexp-extended', '--separate', '--unbuffered', '--null-data', '--posix', '--sandbox'].includes(a)) continue
     const ip = /^-[nErsuz]*i(.*)$/.exec(a) ?? (a === '--in-place' ? [a, ''] : a.startsWith('--in-place=') ? [a, a.slice(11)] : null)
     if (ip) {
-      // A backup suffix with no folder in it (`-i'bak/*'` would write the backup elsewhere).
-      if (!suffix(ip[1]!)) return asked(`sed ${a}: a backup suffix with a folder in it writes elsewhere`)
-      inPlace = true
-      const next = args[i + 1]
-      if (!ip[1] && a.startsWith('-i') && next !== undefined && (next === '' || /^\.[\w.~-]*$/.test(next))) {
-        ambiguous = next === ''
-        i++
+      const flavor = sedFlavor()
+      if (flavor === 'unknown') return asked("sed -i: the runner cannot tell how this machine's sed reads -i")
+      if (flavor === 'bsd' && a.startsWith('--')) return asked(`sed ${a} is GNU's; this machine's sed is BSD`)
+      let sfx = ip[1]!
+      // BSD: a bare -i takes the next word as the suffix, whatever it is.
+      if (flavor === 'bsd' && !sfx) {
+        if (args[i + 1] === undefined) return asked('sed -i without its backup suffix (BSD sed)')
+        sfx = args[++i]!
       }
+      // A backup suffix with no folder in it (`-i'bak/*'` would write the backup elsewhere).
+      if (!suffix(sfx)) return asked(`sed -i ${sfx}: a backup suffix with a folder in it writes elsewhere`)
+      inPlace = true
       continue
     }
     const e = /^-[nErsuz]*e(.*)$/.exec(a) ?? (a.startsWith('--expression=') ? [a, a.slice(13)] : null)
@@ -674,12 +712,21 @@ function judgeSed(args: string[], worktree: string, roots: string[]): Verdict {
     // 1.84.1: what the Edit tool already does: change files in the worktree. Each file (links followed) is in the
     // worktree, and not git's, Claude Code's, a hook's or a credential file.
     if (!files.length) return asked('sed -i without a file')
-    for (const o of [...files, ...(ambiguous ? scripts.slice(0, 1) : [])]) {
+    for (const o of files) {
       if (isDynamic(o)) return asked(`sed -i on a file the runner's policy cannot know (${shownWord(o)})`)
       const real = canon(o, worktree)
       if (!inside(real, [canon(worktree)])) return asked(`sed -i changes ${o}, outside the worktree`)
+      // S2: and a file that is there (a word that is no file may be read as something else).
+      const isFile = (() => {
+        try {
+          return lstatSync(real).isFile()
+        } catch {
+          return false
+        }
+      })()
+      if (!isFile) return asked(`sed -i changes ${o}, which is not a file in the worktree`)
       const parts = [...o.toLowerCase().split('/'), ...relative(canon(worktree), real).toLowerCase().split('/')]
-      if (parts.some((x) => ['.git', '.claude', '.husky', '.githooks'].includes(x)) || secretPath(o) || secretPath(real)) return asked(`sed -i changes ${o}, which is git's, Claude Code's, a hook's or may hold credentials`)
+      if (parts.some((x) => ['.git', '.claude', '.husky', '.githooks', '.mcp.json'].includes(x)) || secretPath(o) || secretPath(real)) return asked(`sed -i changes ${o}, which is git's, Claude Code's, a hook's or may hold credentials`)
     }
     return allowed('sed -i edits files in the worktree')
   }
@@ -1164,6 +1211,9 @@ function readsOnlyTaskOutput(segments: ShellSegment[], taskDirs: string[], workt
     const [name = '', ...args] = unwrapCommand(seg.argv, pinned).argv
     if (['sleep', 'wait', 'true', 'false', ':', 'echo'].includes(name)) continue
     if (!['grep', 'cat', 'tail', 'head', 'wc', 'test', '[', '[['].includes(name)) return false
+    // Security review of PR #169, S4: grep's pattern only as its first plain word: with `-e…`, `--regexp=…` or
+    // `-f…` (or any long option) that word would be a file, read later.
+    if (name === 'grep' && args.some((a) => a.startsWith('--') || /^-[^-]*[ef]/.test(a))) return false
     let patternSeen = name !== 'grep'
     for (const a of args) {
       if (a.startsWith('-') && a !== '-') continue
@@ -1179,6 +1229,7 @@ function readsOnlyTaskOutput(segments: ShellSegment[], taskDirs: string[], workt
 }
 
 /** The file tests of `test`, `[` and `[[`: the word after one names a file (looked at, never read or run). */
+const TEST_ARITH = new Set(['-eq', '-ne', '-lt', '-le', '-gt', '-ge'])
 const TEST_FILE_OPS = new Set(['-a', '-b', '-c', '-d', '-e', '-f', '-g', '-h', '-k', '-p', '-r', '-s', '-u', '-w', '-x', '-G', '-L', '-N', '-O', '-S'])
 
 /**
@@ -1193,6 +1244,15 @@ function judgeTest(name: string, args: string[], worktree: string, roots: string
   if (words.length > 40) return asked(`${name} with too many words`)
   for (let i = 0; i < words.length; i++) {
     const w = words[i]!
+    // Security review of PR #169, S1: bash reads the operands of the arithmetic tests (and `-v`'s name) as arithmetic,
+    // where an array subscript runs a command (`[[ 1 -eq 'a[$(id)]' ]]`): those take plain integers only, `-v` and
+    // `=~` are a person's call (and `-t`, `-R`, `<`, `>`).
+    if (TEST_ARITH.has(w)) {
+      const ok = (x: string | undefined) => x !== undefined && /^-?\d{1,18}$/.test(x)
+      if (!ok(words[i - 1]) || !ok(words[i + 1])) return asked(`${name} ${w} compares numbers: only plain integers run without a person (bash evaluates its operands as arithmetic)`)
+      continue
+    }
+    if (['-v', '-t', '-R', '=~', '<', '>'].includes(w)) return asked(`${name} ${w} is not a test the runner's policy decides`)
     const file = (TEST_FILE_OPS.has(w) && i + 1 < words.length) || ((w === '-nt' || w === '-ot' || w === '-ef') && i > 0)
     if (!file) continue
     const paths = w.startsWith('-n') || w.startsWith('-o') || w === '-ef' ? [words[i - 1]!, words[i + 1] ?? ''] : [words[i + 1]!]

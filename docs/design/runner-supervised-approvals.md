@@ -543,7 +543,11 @@ pushing. Everything else is the runner's policy or Yoda's AI:
   other word): no worktree link can reach it.
   `judgeSed` takes `-i` (GNU and BSD forms) when every file, links followed, is in the worktree and not `.git/`,
   `.claude/`, `.husky/`, `.githooks/` or a credential file, the script is inline and `sedPrints` (which now reads
-  `a`, `i`, `c` text to the end of its line); with BSD's `-i ''` the next word is checked as a worktree file too.
+  `a`, `i`, `c` text to the end of its line). Security review of PR #169: `-i` is read as the runner's sed reads it
+  (`sedFlavor`: BSD takes the next word as the suffix, GNU never; unknown is a person's call) and each file must exist;
+  arithmetic tests take plain integers only and `-v`/`=~` are a person's; a glob segment that could match `.` or `..`,
+  a glob with no match (but an option's value) and a match starting with `-` are not read, and the agent's shell has
+  `LC_COLLATE=C`; a background wait's grep has its pattern as its first plain word; `pgrep` without `-a`/`-l`.
 
 Data: migrations `0097_project_runner_auto_mode` (`projects.runner_auto_mode`) and `0096_approval_late_answers` (`tool_approvals.late_at`, `used_by_id`, `awaited_at`, `await_why`;
 `tasks.parked_approval_id`).

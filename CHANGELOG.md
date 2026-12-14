@@ -37,6 +37,15 @@ Upgrade runners and core (the portal is unchanged apart from the version).
   file (`e`, `s///e`, `w`, `W`, `s///w`, `r`, `R`). Adding text (`a`, `i`, `c`) is read as text to the end of its line,
   in any sed. With BSD's `-i ''`, the next word must be a worktree path too (GNU would read it as a file). A backup
   suffix with a folder in it (`-i'/tmp/*'`) still goes to a person. `perl -pi -e` is unchanged.
+- **Security review of this release** (fixed before it shipped). `[[ … -eq … ]]` and the other arithmetic tests,
+  and `-v`, take only plain integers (bash evaluates their operands as arithmetic, where `a[$(…)]` runs a command);
+  `-v`, `=~`, `-t`, `-R`, `<` and `>` in a test go to a person. `sed -i` is read the way the runner's own sed reads it
+  (asked once: `sed --version`): BSD's bare `-i` takes the next word as the suffix, GNU's never does, and when the
+  runner cannot tell, `-i` goes to a person; every file must exist in the worktree. A glob segment that could match
+  `.` or `..` (`.*`, `.?`: bash before 5.2 matches them), a glob that matches nothing (except an option's value such
+  as `--include=*.java`) and a match that starts with `-` are not read; the agent's shell sorts matches in byte order
+  (`LC_COLLATE=C`, no `LC_ALL`). A background wait's grep takes its pattern only as its first plain word (no `-e`,
+  `-f` or long options). `pgrep` without `-a` and `-l` (they print every process's command line).
 - **"could not report the supervisor's decisions: bad_response".** Every supervised run ended with this line in the
   runner's log: core (1.80.0 to 1.84.0) answered `report_tool_decisions` with `{ ok: true }`, the runner expected
   `{ recorded }`. The timeline entry was recorded all the same. Both sides now use one schema

@@ -208,6 +208,10 @@ export function agentEnv(env: NodeJS.ProcessEnv, executor: 'claude' | 'codex' = 
     out.CLAUDE_CODE_SHELL = '/bin/bash'
   }
   out.CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR = '1'
+  // Security review of PR #169, S5: the shell sorts a glob's matches by the locale's collation; byte order is the
+  // supervisor's (expandGlob). LC_ALL would override it, so it goes.
+  delete out.LC_ALL
+  out.LC_COLLATE = 'C'
   if (out.PATH !== undefined) out.PATH = agentPath(out.PATH)
   return out
 }
