@@ -32,6 +32,10 @@ and expected result. Design: [code agent handoff](docs/design/code-agent-handoff
   the filled file on the task page.
 - Each paste that is kept is a `task_handoffs` row (`channel: brief`, the contract and the text, for the audit) and a
   `task.outside_result` event (`channel: paste`, the warnings and the reason).
+- **Security review (before release).** A sensitive item's brief names it by its neutral title only and leaves its
+  description out, also in the person-only brief. A pasted review or approval never ticks what the reviewer attests
+  (the code review checklist, design verdicts, an approval reason): those arrive unticked, with a note. The paste is
+  read in one pass over its lines, so a paste of many unclosed fences cannot hold a core worker.
 - Not in this release: MCP `submit_handoff` for an agent to hand back a form task with a token (§14.8 step 3), and
   uploading files inside a pasted bundle (attach them on the task page).
 

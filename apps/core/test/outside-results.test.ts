@@ -2,7 +2,7 @@ import type { Me } from '@yoda/shared'
 import { and, eq } from 'drizzle-orm'
 import { beforeEach, describe, expect, it } from 'vitest'
 import type { AppDeps } from '../src/app.js'
-import { events, people, projectMembers, projects, taskDrafts, taskHandoffs, tasks, workItems } from '../src/db/schema.js'
+import { defectReports, events, people, projectMembers, projects, taskDrafts, taskHandoffs, tasks, workItems } from '../src/db/schema.js'
 import { outsideBrief, pasteResult } from '../src/handoffs/outside.js'
 import { markOutside, outsideView } from '../src/handoffs/service.js'
 import { meFromPerson } from '../src/runners/records.js'
@@ -164,3 +164,37 @@ describe('วางผลงาน (§14.3, D17)', () => {
     await expect(pasteResult(deps, ba, id, { bundle: 'x' })).rejects.toMatchObject({ statusCode: 409, body: { reason: 'not_active' } })
   })
 })
+
+describe('security review (1.86.0)', () => {
+  it('M2: the brief of a sensitive item carries neither its title nor its description', async () => {
+    const db = await testDb()
+    const id = await taskAt('ba', 'clarify-requirements', 'human')
+    const [t] = await db.select().from(tasks).where(eq(tasks.id, id))
+    await db.update(workItems).set({ title: 'Patient Somchai fell in ward 7', description: 'HN 1234567 details' }).where(eq(workItems.id, t!.workItemId))
+    await db.insert(defectReports).values({
+      workItemId: t!.workItemId,
+      kind: 'defect',
+      severity: 'major',
+      steps: [],
+      pageUrl: 'https://app.example.org/',
+      backendBuilds: [],
+      client: {} as never,
+      capturedAt: new Date(),
+      reportedBy: pm.id,
+      sensitive: true,
+    })
+    await markOutside(deps, pm, id, { mode: 'outside' })
+    const b = await outsideBrief(deps, ba, id, { seed: null })
+    expect(b.sensitive).toBe(true)
+    expect(b.markdown).not.toContain('Somchai')
+    expect(b.markdown).not.toContain('HN 1234567')
+
+    // The person-only brief of a no-AI project too.
+    await db.update(projects).set({ noAi: true }).where(eq(projects.id, projectId))
+    const person = await outsideBrief(deps, ba, id, { seed: null })
+    expect(person.personOnly).toBe(true)
+    expect(person.markdown).not.toContain('Somchai')
+    expect(person.markdown).not.toContain('HN 1234567')
+  })
+})
+

@@ -69,20 +69,45 @@ export type OutsideResultOutcome = ResultCheck & {
 
 const issue = (key: string, th: string, en: string, path?: string): ResultIssue => ({ key, th, en, ...(path ? { path } : {}) })
 
-const BLOCK = /```+[ \t]*yoda-result[^\n]*\n([\s\S]*?)\n[ \t]*```+/
-const JSON_BLOCK = /```+[ \t]*json[^\n]*\n([\s\S]*?)\n[ \t]*```+/g
+const OPEN_FENCE = /^[ \t]*```+[ \t]*([A-Za-z-]*)/
+const CLOSE_FENCE = /^[ \t]*```+[ \t]*$/
 
 /**
  * The `yoda-result` JSON in a pasted text: the fenced `yoda-result` block, else a fenced `json` block holding
- * `"schema": "yoda-result/1"`, else the whole text when it is JSON. Null when there is none.
+ * `"schema": "yoda-result/1"`, else the whole text when it is JSON. Null when there is none. One pass over the
+ * lines (security review L6: no regex that rescans the paste from every opening fence).
  */
 export function extractResultJson(raw: string): string | null {
-  const text = raw.replace(/\r\n?/g, '\n')
-  const fenced = BLOCK.exec(text)
-  if (fenced) return fenced[1]!.trim()
-  for (const m of text.matchAll(JSON_BLOCK)) if (m[1]!.includes(YODA_RESULT_SCHEMA)) return m[1]!.trim()
-  const t = text.trim()
+  const lines = raw.replace(/\r\n?/g, '\n').split('\n')
+  let json: string | null = null
+  let open: { lang: string; from: number } | null = null
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!
+    if (open) {
+      if (!CLOSE_FENCE.test(line)) continue
+      const body = lines.slice(open.from, i).join('\n').trim()
+      if (open.lang === 'yoda-result') return body
+      if (open.lang === 'json' && json === null && body.includes(YODA_RESULT_SCHEMA)) json = body
+      open = null
+      continue
+    }
+    const m = OPEN_FENCE.exec(line)
+    if (m) open = { lang: m[1]!.toLowerCase(), from: i + 1 }
+  }
+  if (json !== null) return json
+  const t = raw.trim()
   return t.startsWith('{') && t.endsWith('}') ? t : null
+}
+
+/**
+ * A decision's form without what the reviewer attests (security review L8): a pasted result, often an AI's, never
+ * ticks the code review checklist or a design verdict for the person; their comments and notes stay.
+ */
+function withoutAttestations(d: TaskViewData): TaskViewData {
+  if (d.view === 'code-review' && d.checks.length) return { ...d, checks: [] }
+  if (d.view === 'design' && d.sections.some((x) => x.verdict !== null)) return { ...d, sections: d.sections.map((x) => ({ ...x, verdict: null })) }
+  if (d.view === 'approval' && d.reason !== null) return { ...d, reason: null }
+  return d
 }
 
 /** The path of a zod issue as people read it (`stories[0].ac[1].text`). */
@@ -147,7 +172,8 @@ export function checkResult(expected: ExpectedResult, raw: string, o: { taskId: 
       } else if (o.view && d.data.view !== o.view) {
         blocking.push(issue('wrong_view', `แบบฟอร์มไม่ตรงกับงานนี้ (ต้องเป็น ${o.view})`, `The form is for another kind of task (expected ${o.view})`, 'data.view'))
       } else {
-        data = d.data
+        data = expected.kind === 'decision' ? withoutAttestations(d.data) : d.data
+        if (data !== d.data) notes.push(issue('attestations_cleared', 'ช่องที่ผู้ตรวจต้องยืนยันเอง (เช่น รายการตรวจ) ไม่ได้ติ๊กจากผลงานที่วาง', 'What the reviewer attests (the checklist) is left unticked from a pasted result'))
         // D17: what the form itself checks warns; a person may go on with a reason.
         for (const c of viewChecks(data)) if (!c.done) warnings.push(issue(`check:${c.key}`, c.label.th, c.label.en))
       }

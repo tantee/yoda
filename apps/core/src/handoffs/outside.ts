@@ -15,6 +15,7 @@ import {
 import { and, eq } from 'drizzle-orm'
 import { forbidden, invalidState, notFound } from '../auth/plugin.js'
 import { taskDrafts, taskHandoffs, tasks, workItems } from '../db/schema.js'
+import { aiTitle } from '../defects/ai-view.js'
 import { workItemShortId } from '../gitlab/webhook.js'
 import { buildContextPack, PACK_MAX_CHARS, renderContextPack } from '../knowledge/context-pack.js'
 import { recordEvent, runWork } from '../work/context.js'
@@ -69,12 +70,14 @@ export async function outsideBrief(deps: HandoffDeps, me: Me, taskId: string, in
   const key = workItemShortId(p.item.id)
   const personOnly = p.noAi
   const sensitive = p.sensitive
+  // A sensitive item is named by its neutral title only: the brief leaves Yoda (security review M2).
+  const title = aiTitle(p.item, new Set(sensitive ? [p.item.id] : []), expected.language.team === 'th' ? 'th' : 'en')
 
   let context: string
   if (personOnly) {
     // No AI path at all: the task's own words and the earlier steps' results, as the assignee sees them on the page.
     const [t] = await tasksWithContext(deps.db, eq(tasks.id, p.task.id), [])
-    const parts = [`## ${t!.title.th}`, '', t!.instructions.th || '(ไม่มีคำอธิบาย)', '', `งาน / Work item: ${p.item.title}`]
+    const parts = [`## ${t!.title.th}`, '', t!.instructions.th || '(ไม่มีคำอธิบาย)', '', `งาน / Work item: ${title}`]
     if (p.item.description?.trim() && !sensitive) parts.push('', p.item.description.trim())
     for (const i of t!.inputs) {
       parts.push('', `### จากขั้นก่อน / From an earlier step: ${i.title.th}`, '', sensitive ? '[อยู่ใน Yoda / kept in Yoda: sensitive]' : i.result.text.trim() || '(ว่าง)')
@@ -82,12 +85,13 @@ export async function outsideBrief(deps: HandoffDeps, me: Me, taskId: string, in
     context = parts.join('\n')
   } else {
     const { pack } = await buildContextPack(deps, p.task.id, { me, maxChars: PACK_MAX_CHARS })
-    context = renderContextPack(pack)
+    // A sensitive item's own description stays in Yoda too, whatever was typed into it (M2).
+    context = renderContextPack(sensitive ? { ...pack, workItem: { ...pack.workItem, description: '' } } : pack)
   }
 
   const lang = expected.language.team
   const md = [
-    `# ${key}: ${p.item.title}`,
+    `# ${key}: ${title}`,
     '',
     'สรุปงานสำหรับทำนอก Yoda / Brief for working outside Yoda',
     '',

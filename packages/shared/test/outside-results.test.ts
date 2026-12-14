@@ -93,3 +93,27 @@ describe('checkResult per task kind', () => {
     expect(checkResult(text, '```yoda-result\n{ not json }\n```', { taskId: TASK, view: 'text' }).blocking.map((b) => b.key)).toEqual(['bad_json'])
   })
 })
+
+describe('security review (1.86.0)', () => {
+  it('L6: a paste of thousands of unclosed fences is read in linear time', () => {
+    const evil = '```yoda-result\n'.repeat(12000)
+    const t0 = performance.now()
+    expect(extractResultJson(evil)).toBeNull()
+    expect(extractResultJson('```json\n'.repeat(12000) + 'x')).toBeNull()
+    expect(performance.now() - t0).toBeLessThan(500)
+    // Fences still read as before: the first yoda-result block wins over an earlier json one.
+    expect(extractResultJson('```json\n{"schema":"yoda-result/1","a":1}\n```\n```yoda-result\n{"b":2}\n```')).toBe('{"b":2}')
+  })
+
+  it('L8: a pasted decision never ticks what the reviewer attests', () => {
+    const review = expectedResultFor({ type: 'review', view: 'code-review' })
+    const r = checkResult(review, fence(bundle({ text: 'Looks fine', data: { view: 'code-review', version: 1, checks: ['design', 'tests', 'noPatientData', 'pipeline'], comments: [{ file: 'a.ts', line: 3, text: 'rename' }] } })), { taskId: TASK, view: 'code-review' })
+    expect(r.ok).toBe(true)
+    expect(r.data).toMatchObject({ view: 'code-review', checks: [], comments: [{ text: 'rename' }] })
+    expect(r.notes.map((n) => n.key)).toEqual(['attestations_cleared', 'decide_in_yoda'])
+    const design = expectedResultFor({ type: 'approval', view: 'design' })
+    const d = checkResult(design, fence(bundle({ data: { view: 'design', version: 1, sections: [{ key: 'overview', verdict: 'ok', comment: 'fine' }] } })), { taskId: TASK, view: 'design' })
+    expect(d.data).toMatchObject({ sections: [{ key: 'overview', verdict: null, comment: 'fine' }] })
+  })
+})
+
