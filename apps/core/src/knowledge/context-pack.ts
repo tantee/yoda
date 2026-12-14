@@ -106,7 +106,9 @@ export async function buildContextPack(
   if (project.noAi) throw new AiRefused('no_ai')
 
   // Inputs: dependency results plus extracted text of their attachments, unless flagged noAi.
-  const allowedFiles = t.inputs.flatMap((i) => i.attachments).filter((a) => !a.noAi && a.hasText)
+  // A sensitive defect: the earlier steps' notes and files may repeat the report's data (security re-review N4).
+  const withheld = (await sensitiveDefectIds(db, [t.workItemId])).has(t.workItemId)
+  const allowedFiles = withheld ? [] : t.inputs.flatMap((i) => i.attachments).filter((a) => !a.noAi && a.hasText)
   const texts = allowedFiles.length
     ? await db
         .select({ id: attachments.id, text: attachments.extractedText })
@@ -114,13 +116,12 @@ export async function buildContextPack(
         .where(and(inArray(attachments.id, allowedFiles.map((a) => a.id)), eq(attachments.noAi, false)))
     : []
   const textOf = new Map(texts.map((x) => [x.id, x.text ?? '']))
-  const withheld = (await sensitiveDefectIds(db, [t.workItemId])).has(t.workItemId)
   // 1.84.0: a result core translated is read in the original it kept for that exact text (an AI-to-AI hand-off stays
   // in the working language); any other text, an edited one too, as shown (security review of PR #166, finding 1).
   const resultTexts = await originalsForModel(db, t.projectId, t.inputs.map((i) => i.result.text))
   const inputs = t.inputs.map((i, n) => {
-    // A sensitive defect: the earlier steps' notes may repeat the report's data.
-    const parts = [withheld ? '[withheld: sensitive defect report]' : resultTexts[n]!.trim()]
+    if (withheld) return { title: oneLine(i.title.en), text: '[withheld: sensitive defect report]', kind: i.kind }
+    const parts = [resultTexts[n]!.trim()]
     for (const a of i.attachments) {
       const text = a.noAi ? '' : textOf.get(a.id)?.trim()
       if (text) parts.push(`File ${oneLine(a.fileName)}:\n${text}`)

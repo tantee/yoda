@@ -328,6 +328,24 @@ describe('security review (1.85.0): what the CLI trusts', () => {
     expect(out).toContain('lint: echo changed')
   })
 
+  it('N1: a command with a carriage return or an escape is shown escaped and never offered for approval', async () => {
+    const lint = 'touch pwned #\r npm run lint'
+    const test = 'touch pwned2 \u001b[2K\rnpm test'
+    const { folder, wt, core } = await takeIt({ devProfile: { lint, test } })
+    commit(wt)
+    summarise(folder)
+    let asked = 0
+    approveRuns = () => (asked++, true)
+    expect(await runHandoffCommand(['hand-back'], io(core.fetch, wt))).toBe(1)
+    expect(asked).toBe(0)
+    expect(err).toContain('control characters')
+    expect(err).toContain(JSON.stringify(lint))
+    expect(err).toContain('\\u001b[2K\\r')
+    expect(`${out}${err}`).not.toMatch(/[\r\u001b]/)
+    expect(existsSync(join(wt, 'pwned'))).toBe(false)
+    expect(existsSync(join(wt, 'pwned2'))).toBe(false)
+  })
+
   it('L2: a handoff id is never a path, and a marker inside a repository is not the work folder', async () => {
     const { wt, core } = await takeIt()
     expect(await runHandoffCommand(['status', '--handoff', '../../etc/x'], io(core.fetch, wt))).toBe(1)
@@ -350,6 +368,11 @@ describe('security review (1.85.0): what the CLI trusts', () => {
       [{ repo: { baseBranch: '-q' } }, 'unsafe base branch'],
       [{ bundle: { branch: 'yoda/../../x' } }, 'unsafe branch'],
       [{ bundle: { workItemKey: '../../x' } }, 'unsafe work item key'],
+      // N3: the repository path names a clone folder and keys the approval file.
+      [{ repo: { path: '..' } }, 'unsafe repository path'],
+      [{ repo: { path: 'his/../../ward' } }, 'unsafe repository path'],
+      [{ repo: { path: '/etc' } }, 'unsafe repository path'],
+      [{ repo: { path: 'his/ward\r lint: ok' } }, 'unsafe repository path'],
     ]
     for (const [o, msg] of cases) {
       err = ''

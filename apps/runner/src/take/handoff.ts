@@ -223,6 +223,15 @@ const HELP = `Work a Yoda task in your own code agent (ทำในโค้ด�
 const SAFE_FOLDER = /^[A-Za-z0-9_-][A-Za-z0-9._-]{0,99}$/
 const SAFE_KEY = /^[A-Za-z0-9-]{1,40}$/
 const SAFE_BRANCH = /^[A-Za-z0-9_][A-Za-z0-9._/-]{0,199}$/
+/** A repository path such as `group/sub/name` (re-review N3): it names a clone folder and keys the approval file. */
+const SAFE_REPO_PATH = /^[A-Za-z0-9_][A-Za-z0-9._-]*(\/[A-Za-z0-9_][A-Za-z0-9._-]*)*$/
+/** C0 and C1 controls and DEL: a carriage return or an escape sequence can make a terminal show another command. */
+const CONTROL = /[\u0000-\u001f\u007f-\u009f]/
+
+/** Shows a command from Yoda with its control characters visible (re-review N1). */
+export function visibleCommand(cmd: string): string {
+  return CONTROL.test(cmd) ? JSON.stringify(cmd).replace(/[\u007f-\u009f]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`) : cmd
+}
 
 function checkBundle(b: HandoffBundle): void {
   const bad = (what: string, v: unknown) => new CliError(`Yoda sent an unsafe ${what} (${String(v).slice(0, 80)}); not taking this task.`)
@@ -230,6 +239,7 @@ function checkBundle(b: HandoffBundle): void {
   const ref = (v: string | null | undefined) => !v || (SAFE_BRANCH.test(v) && !v.includes('..') && !v.endsWith('/') && !v.endsWith('.lock') && !v.includes('//'))
   if (!b.branch || !ref(b.branch)) throw bad('branch', b.branch)
   for (const r of b.repos) {
+    if (r.path.length > 255 || !SAFE_REPO_PATH.test(r.path) || r.path.split('/').some((seg) => seg === '.' || seg === '..')) throw bad('repository path', r.path)
     if (!SAFE_FOLDER.test(r.folder) || r.folder === '.yoda') throw bad('folder', r.folder)
     if (!ref(r.baseBranch) || !ref(r.defaultBranch)) throw bad('base branch', r.baseBranch ?? r.defaultBranch)
     if (r.cloneUrl !== null && !/^https:\/\/[^\s]+$/.test(r.cloneUrl)) throw bad('clone address', r.cloneUrl)
@@ -475,9 +485,16 @@ async function approveChecks(io: HandoffIo, changed: HandoffState['repos']): Pro
   const ask = changed
     .map((r) => ({ r, cmds: checksOf(r), hash: createHash('sha256').update(JSON.stringify(checksOf(r))).digest('hex') }))
     .filter((x) => x.cmds.length && approved[x.r.path] !== x.hash)
+  // Checked on every run, approved before or not: an approval given by an older CLI showed the command raw.
+  const hidden = changed.map((r) => ({ r, cmds: checksOf(r) })).flatMap(({ r, cmds }) => cmds.filter(([, cmd]) => CONTROL.test(cmd)).map(([name, cmd]) => `  ${r.path} ${name}: ${visibleCommand(cmd)}\n`))
+  if (hidden.length) {
+    // A command with control characters could look like another one on screen: never offered for approval (N1).
+    io.stderr(`\nThe project's dev profile has commands with control characters, which can hide what runs. Ask a PM to fix them in Yoda; nothing was run:\n${hidden.join('')}`)
+    return false
+  }
   if (!ask.length) return true
   io.stdout('\nThese commands come from the project\'s dev profile in Yoda and run on this machine with your access:\n')
-  for (const { r, cmds } of ask) for (const [name, cmd] of cmds) io.stdout(`  ${r.path} ${name}: ${cmd}\n`)
+  for (const { r, cmds } of ask) for (const [name, cmd] of cmds) io.stdout(`  ${r.path} ${name}: ${visibleCommand(cmd)}\n`)
   if (!(await io.confirm('Run them?'))) return false
   for (const x of ask) approved[x.r.path] = x.hash
   writePrivate(approvedPath(io), `${JSON.stringify(approved, null, 2)}\n`)
@@ -488,7 +505,7 @@ async function runChecks(io: HandoffIo, s: HandoffState, changed: HandoffState['
   const out: HandBackCheck[] = []
   for (const r of changed) {
     for (const [name, cmd] of checksOf(r)) {
-      io.stdout(`  ${r.folder}: ${name} (${cmd}) … `)
+      io.stdout(`  ${r.folder}: ${name} (${visibleCommand(cmd)}) … `)
       const res = await io.run('sh', ['-c', cmd], { cwd: join(s.folder, r.folder), timeoutMs: 30 * 60_000 })
       io.stdout(res.code === 0 ? 'ok\n' : `failed (exit ${res.code})\n`)
       out.push({ repoId: r.repoId, name, command: cmd.slice(0, 500), exitCode: res.code, output: tail(`${res.stdout}\n${res.stderr}`), sandboxed: false })

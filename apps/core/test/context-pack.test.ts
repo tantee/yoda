@@ -4,7 +4,7 @@ import type { Me, TaskResult } from '@yoda/shared'
 import type { AppDeps } from '../src/app.js'
 import type { Db } from '../src/db/client.js'
 import { AiRefused } from '../src/ai/gateway.js'
-import { attachments, knowledgeEntries, people, projectMembers, projects, proposals, tasks } from '../src/db/schema.js'
+import { attachments, defectReports, knowledgeEntries, people, projectMembers, projects, proposals, tasks } from '../src/db/schema.js'
 import { decideProposal } from '../src/proposals/service.js'
 import { buildContextPack, renderContextPack } from '../src/knowledge/context-pack.js'
 import { InlineJobQueue } from '../src/jobs/queue.js'
@@ -197,6 +197,17 @@ describe('context packs', () => {
     expect(JSON.stringify(pack) + md).not.toMatch(/SECRET|HIDDEN-INPUT/)
     expect(md).toContain('OPEN-ATT-TEXT')
     expect(md).toContain('VISIBLE-DOC')
+  })
+
+  it('N4: a sensitive defect withholds the earlier steps\' attachment text too, not only their notes', async () => {
+    const s = await setup()
+    const { implementId, review } = await toReview(s)
+    await attachment(s, { taskId: implementId, fileName: 'triage-log.txt', extractedText: 'PATIENT-HN-123456' })
+    await db.insert(defectReports).values({ workItemId: s.wi, kind: 'defect', severity: 'major', steps: [], pageUrl: 'https://app.example.org/', backendBuilds: [], client: {} as never, capturedAt: new Date(), reportedBy: s.pm.id, sensitive: true })
+    const { pack } = await buildContextPack(deps, review.id)
+    const md = renderContextPack(pack)
+    expect(JSON.stringify(pack) + md).not.toMatch(/PATIENT-HN|triage-log/)
+    expect(md).toContain('[withheld: sensitive defect report]')
   })
 
   it('related search also drops noAi entries (own flag and attachment) and entries already included', async () => {

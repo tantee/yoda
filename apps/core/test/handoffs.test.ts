@@ -388,7 +388,7 @@ describe('security review (1.85.0)', () => {
     expect((await eventTypes()).filter((t) => t === 'handoff.asked')).toHaveLength(10)
   })
 
-  it('L9: the token ends when the person is no longer staff; failed codes are also limited across addresses', async () => {
+  it('L9: the token ends when the person is no longer staff; failed codes across addresses are watched (N2: never refused)', async () => {
     const { token, handoffId } = await started()
     const db = await testDb()
     await db.update(people).set({ lastSeenStaff: false }).where(eq(people.id, dev.id))
@@ -396,8 +396,9 @@ describe('security review (1.85.0)', () => {
     expect(await handoffRow(handoffId)).toMatchObject({ state: 'revoked' })
 
     const limits = handoffLimits()
-    for (let i = 0; i < 200; i++) limits.allFailures.take('all')
+    for (let i = 0; i < 2000; i++) limits.allFailures.take('all')
     expect(limits.allFailures.check('all').ok).toBe(false)
+    expect(limits.allFailuresAlert.take('all').ok).toBe(true)
   })
 
   it('L1, L4, L7: checks read as reported by the machine, an unverified head is said, and the first prompt is constant', async () => {

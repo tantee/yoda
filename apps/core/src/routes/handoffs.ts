@@ -28,8 +28,14 @@ export function handoffLimits(now: () => number = Date.now) {
   return {
     calls: new RateLimiter([{ max: 20, windowMs: MIN }], now),
     failures: new RateLimiter([{ max: 10, windowMs: 15 * MIN }], now),
-    /** Failed codes from every address together (security review L9): guessing from many addresses still stops. */
-    allFailures: new RateLimiter([{ max: 200, windowMs: 15 * MIN }], now),
+    /**
+     * Failed codes from every address together (security review L9): watched, never refused (re-review N2). A refusal
+     * here would let anyone lock every developer out of `take` with bogus codes from a few addresses. A code is 8 of
+     * 31 characters (~8.5 × 10^11) and lives 15 minutes, so guessing needs far more than this ceiling; past it the
+     * log warns, once a window.
+     */
+    allFailures: new RateLimiter([{ max: 2000, windowMs: 15 * MIN }], now),
+    allFailuresAlert: new RateLimiter([{ max: 1, windowMs: 15 * MIN }], now),
   }
 }
 
@@ -87,7 +93,7 @@ export function handoffRoutes(app: FastifyInstance, limits = handoffLimits()): v
   app.post('/handoff/redeem', { config: { public: true } }, async (request, reply) => {
     if (!app.deps.config.mcpEnabled) throw notFound()
     takeLimit(limits.calls, request.ip, reply)
-    const failed = [limits.failures.check(request.ip), limits.allFailures.check('all')].find((x) => !x.ok) ?? { ok: true as const, retryAfter: 0 }
+    const failed = limits.failures.check(request.ip)
     if (!failed.ok) {
       reply.header('retry-after', String(failed.retryAfter))
       throw new HttpError(429, { error: 'rate_limited', retryAfter: failed.retryAfter })
@@ -97,7 +103,7 @@ export function handoffRoutes(app: FastifyInstance, limits = handoffLimits()): v
     const out = await redeemHandoff(deps(), code, { ip: request.ip ?? null, version: typeof version === 'string' ? version : null })
     if (!out) {
       limits.failures.take(request.ip)
-      limits.allFailures.take('all')
+      if (!limits.allFailures.take('all').ok && limits.allFailuresAlert.take('all').ok) request.log.warn('handoff codes: many failed codes across addresses (possible guessing)')
       throw new HttpError(401, { error: 'invalid_code' })
     }
     request.log.info({ handoffId: out.handoffId }, 'handoff started')

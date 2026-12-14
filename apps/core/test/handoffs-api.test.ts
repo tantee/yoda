@@ -60,6 +60,14 @@ async function startHandoff(): Promise<string> {
 }
 
 describe('handoff routes', () => {
+  it('N2: bogus codes from many addresses never lock a real code out (the global count only warns)', async () => {
+    for (let i = 0; i < 205; i++) {
+      const r = await app.inject({ method: 'POST', url: '/handoff/redeem', payload: { code: 'ABCD-EFGH' }, remoteAddress: `10.0.${i >> 8}.${i & 255}` })
+      expect(r.statusCode).toBe(401)
+    }
+    await startHandoff()
+  })
+
   it('the task page panel: mark, issue, and what the developer may do', async () => {
     const before = await app.inject({ url: `/tasks/${taskId}/outside`, headers: auth(dev) })
     expect(before.json()).toMatchObject({ mark: null, canMark: true, canIssue: false, expected: { kind: 'code' } })

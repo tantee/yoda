@@ -59,7 +59,17 @@ export function evidenceUrlProblem(url: string, previewHosts: readonly string[] 
  * the app for screenshots. From `.yoda/dev.yml` on the default branch, else the project's repo settings. Commands run
  * in the worktree; `{files}` (changed files) and `{port}` are filled in by the runner.
  */
-const DevCommand = z.string().trim().min(1).max(500)
+/**
+ * One line, no control characters (security re-review N1): a carriage return or an escape sequence can make a
+ * terminal show another command than the one that runs, and `yoda-runner hand-back` shows these before asking. A
+ * longer script belongs in the repository (`npm run …`, `make …`).
+ */
+const DevCommand = z
+  .string()
+  .trim()
+  .min(1)
+  .max(500)
+  .regex(/^[^\u0000-\u001f\u007f-\u009f]*$/, 'one line, without control characters')
 export const DevProfile = z
   .object({
     install: DevCommand.optional(),

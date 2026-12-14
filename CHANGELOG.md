@@ -53,11 +53,16 @@ runner package (the CLI ships in it). Nothing changes for a step nobody marks. D
   - **Limits and wording.** At most 50 progress notes and 10 questions per handoff. Checks show on the task as
     *reported by the developer's machine*, and a code host that cannot read a branch head is named on the result.
     The agent's first prompt is constant (the title stays in the files), the token ends when the person is no longer
-    staff, and failed codes are also limited across all addresses. With Codex, the CLI says the token is in the
-    agent's environment.
+    staff, and failed codes across all addresses are logged as a warning (never refused, so bogus codes cannot
+    lock developers out). With Codex, the CLI says the token is in the agent's environment.
+  - **Re-review.** A dev profile command is one line without control characters (a carriage return or an escape
+    could make the approval prompt show another command; a multi-line `.yoda/dev.yml` command is now a profile
+    problem, so put the script in the repository). The CLI shows such a command escaped and never offers it for
+    approval. A repository path from the server is checked like the folders. On a sensitive defect, an AI session
+    no longer gets the extracted text of the earlier steps' files either, only the withheld marker.
 - Not in this release: the brief and pasted results for non-code steps (§14, next), automatic mode on agent hosts,
   per-project handoff settings (the limits above are fixed for now), and the team language from the language
-  settings (#166): the files are written for a Thai team with the agent working in English.
+  settings (1.84.0): the files are written for a Thai team with the agent working in English.
 
 ## 1.84.1 — 2026-12-14
 
