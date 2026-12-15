@@ -991,7 +991,9 @@ Keycloak; with your organisation's Keycloak it shows a short note, and the feder
   in with an ID waits for an HR admin's approval (Admin → People → Staff directory, like a record that leads
   people), the HR admins are told, and the hold stays until an HR admin checks the attribute and presses **Resume
   automatic links** (in the HR log). A system admin alone therefore cannot link accounts to HR records by pointing
-  the directory elsewhere.
+  the directory elsewhere from Yoda. A change made in the Keycloak admin console instead (the mapper's LDAP attribute,
+  or the provider's URL) is not seen by Yoda and pauses nothing: keep master-realm and `yoda`-realm console accounts
+  for the people who run Keycloak, as above.
 - **Internal CA:** when the directory's certificate comes from your organisation's own CA, upload its root (and
   intermediate) as PEM. The card shows its subject, expiry and SHA-256 fingerprint, and **Remove** takes it away.
   Keycloak reads trusted certificates only when it starts, so the card then says a restart is needed: **Restart
