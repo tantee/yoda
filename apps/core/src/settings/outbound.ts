@@ -75,7 +75,27 @@ const BLOCKED_HOSTS = new Set([
   'backup',
   'migrate',
   'runner',
+  // 1.88.0: the built-in Keycloak's side of compose (security review of 1.88.0, L1).
+  'keycloak',
+  'proxy',
+  'caddy',
+  'init',
 ])
+
+/**
+ * Docker's container names for the compose services (`<project>-keycloak-1`, `<project>_postgres_1`): compose's DNS
+ * answers them as well as the service names.
+ */
+const CONTAINER_NAME = /^[a-z0-9][a-z0-9_.-]*[-_](postgres|rustfs|core|portal|backup|migrate|runner|keycloak|proxy|caddy|init)[-_]\d+$/
+
+/** A host name as the guard compares it: lowercase, without the root's trailing dot. */
+export const normalHost = (host: string): string => host.trim().toLowerCase().replace(/\.+$/, '')
+
+/** A name core never connects to: cloud metadata, a compose service, or a compose container. */
+export const blockedHostName = (host: string): boolean => {
+  const h = normalHost(host)
+  return BLOCKED_HOSTS.has(h) || CONTAINER_NAME.test(h)
+}
 
 function v4Octets(ip: string): number[] {
   return ip.split('.').map(Number)
@@ -230,7 +250,7 @@ export type ResolvedTarget = {
 
 /** Resolves a host once and checks every address; the caller connects to `address` (or each of `addresses`). */
 export async function resolveOutbound(rawHost: string, policy: OutboundPolicy = {}, timeoutMs = 5_000): Promise<ResolvedTarget> {
-  let host = rawHost.trim().toLowerCase().replace(/\.$/, '')
+  let host = normalHost(rawHost)
   if (host.startsWith('[') && host.endsWith(']')) host = host.slice(1, -1)
   if (!host) throw new OutboundError('invalid_url')
   // Decimal, octal and hex IPv4 forms (2852039166, 0251.0376.0251.0376, 0xa9fea9fe) as the URL parser reads them,
@@ -244,7 +264,7 @@ export async function resolveOutbound(rawHost: string, policy: OutboundPolicy = 
   }
   const literal = isIP(host)
   if (!literal) {
-    if (BLOCKED_HOSTS.has(host)) throw new OutboundError('blocked_host')
+    if (blockedHostName(host)) throw new OutboundError('blocked_host')
     if ((host === 'localhost' || host.endsWith('.localhost')) && !policy.allowLoopback) throw new OutboundError('blocked_host')
   }
   let addrs: { address: string; family: number }[]
@@ -425,7 +445,7 @@ class NextAddress extends Error {
 }
 
 /** The compose services core sits next to (§8.5); their addresses are blocked as well as their names. */
-export const COMPOSE_SERVICES = ['postgres', 'rustfs', 'core', 'portal', 'backup', 'migrate', 'runner'] as const
+export const COMPOSE_SERVICES = ['postgres', 'rustfs', 'core', 'portal', 'backup', 'migrate', 'runner', 'keycloak', 'proxy'] as const
 
 /**
  * Core's own interface addresses and what the compose service names resolve to now, for

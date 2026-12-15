@@ -2804,7 +2804,8 @@
         "directory_disable": "turned the directory off",
         "directory_enable": "turned the directory on",
         "directory_keep_users": "removed the directory, keeping its users",
-        "directory_remove_users": "removed the directory and its users"
+        "directory_remove_users": "removed the directory and its users",
+        "directory_employee_id": "Changed the directory employee ID source"
       }
     },
     "channels": {
@@ -3660,7 +3661,7 @@
       "restartCommand": "Or on the server, in the Yoda folder:",
       "restart": "Restart Keycloak now",
       "restartTitle": "Restart the built-in Keycloak?",
-      "restartText": "Sign-in pauses for about a minute while Keycloak starts again. People already signed in stay signed in.",
+      "restartText": "Sign-in pauses for about a minute while Keycloak starts again. People already signed in stay signed in. Keycloak can be restarted from here once every 10 minutes.",
       "restartRequested": "Restart requested at {at}. Keycloak is back in about a minute; then press Test connection.",
       "offTitle": "Turn off",
       "disable": "Turn off for now",
@@ -3699,8 +3700,25 @@
         "ca_too_many": "At most five certificates.",
         "truststore_unavailable": "This install has no truststore for Keycloak yet: deploy this release again.",
         "rate_limited": "Too many tries. Wait a minute.",
-        "failed": "Keycloak could not do it. Check the values and try again."
-      }
+        "failed": "Keycloak could not do it. Check the values and try again.",
+        "staff_group_exists": "Keycloak already has a group with this name that the directory did not import (or it is the built-in staff group): Yoda does not take it over. Rename one of them, or use another AD group.",
+        "staff_group_invalid": "The AD group's name cannot be used as a Keycloak group (no / and no spaces at either end).",
+        "cleartext_bind": "The connection is not encrypted (ldap:// without StartTLS).",
+        "claim_links_held": "Automatic employee-ID links are paused until an HR admin resumes them.",
+        "employee_id_confirm": "Confirm the change of the employee ID source.",
+        "restart_not_needed": "Nothing waits for a Keycloak restart.",
+        "restart_cooldown": "Keycloak was asked to restart a moment ago. Try again in {minutes} minutes, or use the command below.",
+        "restart_busy": "Another restart request is in progress. Try again in a minute."
+      },
+      "cleartext": "ldap:// without StartTLS sends the bind password and every directory password across the network unencrypted. Use ldaps:// or turn on StartTLS unless this network is fully trusted.",
+      "employeeIdSafe": "Choose an attribute that is unique per person and that users cannot change themselves in the directory (employeeID or employeeNumber in AD): Yoda links each person to the HR record with the same employee ID.",
+      "claimsHeld": "Automatic employee-ID links are paused since {at}: each one waits for an HR admin until an HR admin resumes them (Admin → People → Staff directory).",
+      "employeeConfirmTitle": "Change where the employee ID comes from?",
+      "employeeConfirm": "Change and pause automatic links",
+      "employeeConfirmTo": "employee_id will come from the LDAP attribute {attr} on this directory.",
+      "employeeConfirmOff": "employee_id will no longer come from the directory.",
+      "employeeConfirmLinks": "{n} HR records are linked by the employee ID now (or wait for an HR admin): check them after the change.",
+      "employeeConfirmHold": "After saving, Yoda links nobody by the employee ID on its own: each link waits for an HR admin until an HR admin resumes automatic links. The HR admins are told."
     }
   },
   "boot": {
@@ -9141,6 +9159,8 @@
         "import": "CSV import",
         "module": "Switched the module",
         "link_hold": "Held a link for approval",
+        "claim_links_hold": "Held automatic employee-ID links (directory change)",
+        "claim_links_resume": "Resumed automatic employee-ID links",
         "link_reject": "Rejected a link",
         "catalogue_create": "Added to the catalogue",
         "catalogue_update": "Changed the catalogue",
@@ -10310,6 +10330,11 @@
           "pending": "Waiting for verification"
         }
       }
+    },
+    "claimHold": {
+      "text": "Automatic links by employee ID are paused since {at}: {by} changed where the directory's employee ID comes from (attribute {attr} on {host}). Each claim waits for your approval in this list. Check that the attribute is unique and that users cannot change it, then resume.",
+      "resume": "Resume automatic links",
+      "failed": "Could not resume automatic links. Try again."
     }
   },
   "baseline": {

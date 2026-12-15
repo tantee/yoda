@@ -9,9 +9,10 @@ import type {
   DirectoryTestResult,
   DirectoryView,
 } from '@yoda/shared'
-import { OutboundError, resolveOutbound, type OutboundPolicy } from '../settings/outbound.js'
+import { normalHost, OutboundError, resolveOutbound, type OutboundPolicy } from '../settings/outbound.js'
 import type { SettingActor, SettingsStore } from '../settings/store.js'
 import { DEFAULT_STAFF_GROUP, KeycloakAdmin, KeycloakError } from './admin.js'
+import type { DirectoryState } from './directory-state.js'
 import type { Truststore } from './truststore.js'
 
 /**
@@ -26,27 +27,30 @@ import type { Truststore } from './truststore.js'
  * - Edit mode is always READ_ONLY (Yoda never writes to the directory) and imports are on, so users and their
  *   attributes are in Keycloak; passwords stay in the directory.
  * - Tests go through Keycloak's own `testLDAPConnection`, after core's outbound rules check the host as for any
- *   settings test (§8.5): private addresses are the normal case; metadata, link-local, loopback (outside dev) and
- *   compose service names are refused.
+ *   settings test (§8.5): private addresses are the normal case; metadata, link-local, loopback (outside dev),
+ *   compose service and container names and their addresses are refused. The check runs again before a sync and
+ *   when the provider is turned on. Keycloak resolves the name again itself when it connects (core cannot pin the
+ *   address for it), so a name whose answer changes between the two is not caught: the admin's own DNS is trusted.
  * - Staff by AD group: a `group-ldap-mapper` imports that one group (by its RDN), and the staff group setting becomes
- *   its Keycloak path. Employee ID: a `user-attribute-ldap-mapper` fills `employee_id` (1.73), read only and always
+ *   its Keycloak path. A top-level Keycloak group of that name that this mapper did not import (no
+ *   `yoda.directory.group` attribute naming the DN) is never taken over. Employee ID: a `user-attribute-ldap-mapper` fills `employee_id` (1.73), read only and always
  *   read from the directory.
  * - Keycloak does not say when a users DN does not exist (a sync finds nobody): a group-mapper sync does, so a
  *   short-lived mapper (`yoda-dn-check`) looks at the users DN after a save that changed it.
- * - The last manual sync's counts are kept in the realm attribute `yoda.directory.lastSync`.
+ * - The last manual sync's counts, and the hold on employee-ID links after a change of their source (M2), are in
+ *   Yoda's database (directory-state.ts), not in realm attributes.
  */
 
 export const PROVIDER_NAME = 'yoda-directory'
 export const STAFF_MAPPER = 'yoda-staff-group'
 export const EMPLOYEE_MAPPER = 'employee_id'
 export const DN_CHECK_MAPPER = 'yoda-dn-check'
-export const LAST_SYNC_ATTR = 'yoda.directory.lastSync'
+/** On the Keycloak group the staff mapper imported: the AD group's DN (so a same-named local group is never taken). */
+export const GROUP_MARK_ATTR = 'yoda.directory.group'
 const STORAGE_TYPE = 'org.keycloak.storage.UserStorageProvider'
 const MAPPER_TYPE = 'org.keycloak.storage.ldap.mappers.LDAPStorageMapper'
 /** What Keycloak returns for a secret it keeps, and accepts back as "unchanged". */
 export const SECRET_MASK = '**********'
-/** Compose names Keycloak itself could reach that settings tests never may (besides outbound.ts's list). */
-const EXTRA_BLOCKED_HOSTS = new Set(['keycloak', 'proxy', 'init', 'caddy'])
 
 type Config = Record<string, string[]>
 export type Component = { id: string; name: string; providerId: string; providerType: string; parentId?: string; config: Config }
@@ -89,11 +93,11 @@ export function splitDn(dn: string): { attr: string; value: string; parent: stri
   const eq = rdn.indexOf('=')
   if (eq < 1 || !parent || rdn.includes('+')) return null
   const attr = rdn.slice(0, eq).trim()
-  // DN escapes: \, \+ \" \\ \< \> \; \= and \XX hex.
+  // DN escapes: \, \+ \" \\ \< \> \; \= and \XX hex, a run of which is UTF-8 (a Thai name written in hex).
   const value = rdn
     .slice(eq + 1)
     .trim()
-    .replace(/\\([0-9A-Fa-f]{2})|\\(.)/g, (_m, hex: string | undefined, ch: string | undefined) => (hex ? String.fromCharCode(parseInt(hex, 16)) : ch!))
+    .replace(/(?:\\[0-9A-Fa-f]{2})+|\\(.)/g, (m: string, ch: string | undefined) => (ch !== undefined ? ch : Buffer.from(m.replace(/\\/g, ''), 'hex').toString('utf8')))
   if (!/^[A-Za-z][A-Za-z0-9-]*$/.test(attr) || !value) return null
   return { attr, value, parent }
 }
@@ -143,7 +147,22 @@ export function providerConfig(f: DirectoryForm, enabled: boolean): Config {
     validatePasswordPolicy: false,
     allowKerberosAuthentication: false,
     useKerberosForPasswordAuthentication: false,
+    // Never kept from a provider made in the console (security review of 1.88.0, L2): it logs the bind in clear.
+    connectionTrace: false,
   })
+}
+
+/** The keys Yoda always enforces on the provider, also when it only turns it on or off. */
+const ENFORCED: Config = cfg({ editMode: 'READ_ONLY', syncRegistrations: false, connectionTrace: false })
+
+/** The host and port of an LDAP URL, for the audit log (never a password: the URL has no user part). */
+export function urlTarget(connectionUrl: string): string {
+  try {
+    const u = new URL(connectionUrl.replace(/^ldap(s?):/i, 'http$1:'))
+    return `${/^ldaps:/i.test(connectionUrl) ? 'ldaps' : 'ldap'}://${u.hostname}:${u.port || (/^ldaps:/i.test(connectionUrl) ? '636' : '389')}`
+  } catch {
+    return ''
+  }
 }
 
 /** The group mapper for one AD group (its RDN value as the Keycloak group name, under the realm's top level). */
@@ -207,6 +226,8 @@ export type DirectoryDeps = {
   truststore: Truststore
   /** The staff group in effect (config, after env). */
   staffGroup: () => string
+  /** What Yoda keeps in its own database (last sync, employee-ID link hold). */
+  state: DirectoryState
   now?: () => Date
 }
 
@@ -245,24 +266,17 @@ export class Directory {
     return r.data
   }
 
-  private async lastSync(attrs: Record<string, string> | undefined): Promise<DirectorySyncResult | null> {
-    try {
-      const v = attrs?.[LAST_SYNC_ATTR]
-      return v ? (JSON.parse(v) as DirectorySyncResult) : null
-    } catch {
-      return null
-    }
-  }
-
   async view(): Promise<DirectoryView> {
     const base = {
       available: true,
       staffGroup: this.d.staffGroup(),
       staffGroupLocked: this.d.store.fromEnv('oidc.staffGroup'),
       ca: this.d.truststore.view(),
+      employeeIdLinks: await this.d.state.employeeIdLinks(),
+      claimLinksHeldSince: (await this.d.state.claimLinksHeld())?.since ?? null,
     }
+    const lastSync = await this.d.state.lastSync()
     try {
-      const realm = await this.realm()
       const { ours, others } = await this.providers()
       let provider: DirectoryProvider | null = null
       if (ours) {
@@ -283,7 +297,7 @@ export class Directory {
         error: null,
         provider,
         otherProviders: others.map((o) => o.name),
-        lastSync: await this.lastSync(realm.attributes),
+        lastSync,
         defaultGroups: (await this.defaultGroups()).map((g) => g.path),
       }
     } catch (err) {
@@ -299,11 +313,11 @@ export class Directory {
     } catch {
       throw new DirectoryError('host_unknown')
     }
-    if (EXTRA_BLOCKED_HOSTS.has(host.toLowerCase())) throw new DirectoryError('blocked_address')
+    host = normalHost(host.replace(/^\[|\]$/g, ''))
     try {
       await resolveOutbound(host, this.d.policy)
     } catch (err) {
-      if (err instanceof OutboundError) throw new DirectoryError(err.code === 'dns_failed' ? 'host_unknown' : err.code === 'invalid_url' ? 'host_unknown' : 'blocked_address')
+      if (err instanceof OutboundError) throw new DirectoryError(err.code === 'dns_failed' || err.code === 'invalid_url' ? 'host_unknown' : 'blocked_address')
       throw err
     }
   }
@@ -370,14 +384,29 @@ export class Directory {
    * returns warnings for what was saved but needs the admin: `users_dn_not_found`, `staff_group_not_found`,
    * `staff_group_locked`, `staff_group_reset`.
    */
-  async save(body: DirectorySaveBody, actor: SettingActor): Promise<{ warnings: string[]; created: boolean; changed: string[] }> {
+  async save(
+    body: DirectorySaveBody,
+    actor: SettingActor,
+  ): Promise<{ warnings: string[]; created: boolean; changed: string[]; employeeId: { from: string; to: string; links: number } | null }> {
     const { ours } = await this.providers()
+    const prevMappers = ours ? await this.mappers(ours.id) : []
+    const prevForm = ours ? formOf(ours, prevMappers) : null
+    // Where employee_id comes from links people to HR records (security review of 1.88.0, M2): a change of the
+    // attribute, or of the server while it is on, is the admin's deliberate act and holds automatic links after.
+    const prevAttr = prevForm?.employeeIdAttribute ?? ''
+    const sameServer = !prevForm || prevForm.connectionUrl.replace(/\/$/, '').toLowerCase() === body.connectionUrl.replace(/\/$/, '').toLowerCase()
+    const employeeChange = prevAttr !== body.employeeIdAttribute || (!!body.employeeIdAttribute && !sameServer)
+    const links = employeeChange ? await this.d.state.employeeIdLinks() : 0
+    if (employeeChange && (prevAttr || body.employeeIdAttribute) && !body.confirmEmployeeIdChange) throw new DirectoryError('employee_id_confirm', 409)
+    // The staff group: a name Keycloak paths can hold, and never a local group this mapper did not import (L3).
+    const prevStaff = prevMappers.find((m) => m.name === STAFF_MAPPER)
+    if (body.staffGroupDn) await this.checkStaffGroup(body.staffGroupDn, staffOf(prevStaff))
     const t = await this.test({ ...body, action: 'bind' }, ours)
     if (!t.ok) throw new DirectoryError(t.code ?? 'failed')
     const realm = await this.realm()
     const warnings: string[] = []
     const changed: string[] = []
-    const prevForm = ours ? formOf(ours, await this.mappers(ours.id)) : null
+    if (/^ldap:/i.test(body.connectionUrl) && !body.startTls) warnings.push('cleartext_bind')
     const config = providerConfig(body, ours ? one(ours.config, 'enabled') !== 'false' : true)
     let id: string
     if (ours) {
@@ -445,6 +474,7 @@ export class Directory {
       }
       const path = `/${splitDn(body.staffGroupDn)!.value}`
       const found = mapperId ? await this.syncMapper(id, mapperId) : 0
+      if (found >= 1) await this.markStaffGroup(path, body.staffGroupDn)
       if (found < 1) warnings.push('staff_group_not_found')
       else if (before !== path) {
         if (locked) warnings.push('staff_group_locked')
@@ -468,7 +498,46 @@ export class Directory {
       changed.push('staffGroupMapper')
       if (path && before === path) warnings.push(...(await this.resetStaffGroup(actor)))
     }
-    return { warnings, created: !ours, changed }
+    let employeeId: { from: string; to: string; links: number } | null = null
+    if (employeeChange && (prevAttr || body.employeeIdAttribute)) {
+      employeeId = { from: prevAttr, to: body.employeeIdAttribute, links }
+      changed.push('employeeIdSource')
+      if (body.employeeIdAttribute) {
+        await this.d.state.holdClaimLinks({ from: prevAttr, to: body.employeeIdAttribute, host: urlTarget(body.connectionUrl), links }, actor)
+        warnings.push('claim_links_held')
+      }
+    }
+    return { warnings, created: !ours, changed, employeeId }
+  }
+
+  /**
+   * The AD group's Keycloak name: no `/` (a path separator), never the built-in default or the staff group in effect,
+   * and no existing top-level group unless this mapper imported it (its GROUP_MARK_ATTR names the same DN).
+   */
+  private async checkStaffGroup(dn: string, prev: { dn: string; path: string } | null): Promise<void> {
+    const p = splitDn(dn)
+    if (!p) throw new DirectoryError('staff_group_not_found')
+    if (p.value.includes('/') || p.value.trim() !== p.value || !p.value.trim()) throw new DirectoryError('staff_group_invalid')
+    const path = `/${p.value}`
+    const r = await this.kc.request<{ id: string; attributes?: Record<string, string[]> }>('GET', `/group-by-path/${encodeURIComponent(p.value)}`, undefined, { allow: [404] })
+    if (r.status === 404 || !r.data?.id) {
+      if (path === DEFAULT_STAFF_GROUP) throw new DirectoryError('staff_group_exists')
+      return
+    }
+    const g = await this.kc.request<{ attributes?: Record<string, string[]> }>('GET', `/groups/${encodeURIComponent(r.data.id)}`)
+    const mark = g.data?.attributes?.[GROUP_MARK_ATTR]?.[0]
+    const ours = mark !== undefined ? mark.toLowerCase() === dn.toLowerCase() : !!prev && prev.path === path && prev.dn.toLowerCase() === dn.toLowerCase()
+    if (!ours || path === DEFAULT_STAFF_GROUP) throw new DirectoryError('staff_group_exists')
+  }
+
+  /** Marks the group the staff mapper imported with the AD group's DN. */
+  private async markStaffGroup(path: string, dn: string): Promise<void> {
+    const r = await this.kc.request<{ id: string }>('GET', `/group-by-path/${encodeURIComponent(path.slice(1))}`, undefined, { allow: [404] })
+    if (r.status === 404 || !r.data?.id) return
+    const id = encodeURIComponent(r.data.id)
+    const g = await this.kc.request<Record<string, unknown> & { attributes?: Record<string, string[]> }>('GET', `/groups/${id}`)
+    if (g.data?.attributes?.[GROUP_MARK_ATTR]?.[0] === dn) return
+    await this.kc.request('PUT', `/groups/${id}`, { ...g.data, attributes: { ...(g.data?.attributes ?? {}), [GROUP_MARK_ATTR]: [dn] } })
   }
 
   /** The staff group was the AD group: back to the built-in default (its members were the directory's). */
@@ -530,6 +599,8 @@ export class Directory {
   async sync(kind: 'full' | 'changed'): Promise<DirectorySyncResult> {
     const { ours } = await this.providers()
     if (!ours) throw new DirectoryError('not_configured', 409)
+    // The saved name may resolve elsewhere now (L1): checked again before Keycloak connects.
+    await this.checkHost(one(ours.config, 'connectionUrl') ?? '')
     const r = await this.kc.request<SyncRep & { errorMessage?: string }>(
       'POST',
       `/user-storage/${encodeURIComponent(ours.id)}/sync?action=${kind === 'full' ? 'triggerFullSync' : 'triggerChangedUsersSync'}`,
@@ -547,8 +618,7 @@ export class Directory {
       failed: r.data?.failed ?? 0,
       code: r.status >= 400 ? testCode(r.data?.errorMessage) : r.data?.ignored ? 'sync_running' : null,
     }
-    const realm = await this.realm()
-    await this.kc.request('PUT', '', { attributes: { ...(realm.attributes ?? {}), [LAST_SYNC_ATTR]: JSON.stringify(result) } })
+    await this.d.state.setLastSync(result)
     return result
   }
 
@@ -558,19 +628,16 @@ export class Directory {
     if (!ours) throw new DirectoryError('not_configured', 409)
     const id = encodeURIComponent(ours.id)
     if (mode === 'disable' || mode === 'enable') {
-      await this.kc.request('PUT', `/components/${id}`, { ...ours, config: { ...ours.config, enabled: [String(mode === 'enable')] } })
+      if (mode === 'enable') await this.checkHost(one(ours.config, 'connectionUrl') ?? '')
+      // Read only and no connection trace, whatever the console set since (L2).
+      await this.kc.request('PUT', `/components/${id}`, { ...ours, config: { ...ours.config, ...ENFORCED, enabled: [String(mode === 'enable')] } })
       return { warnings: [] }
     }
     const staff = staffOf((await this.mappers(ours.id)).find((m) => m.name === STAFF_MAPPER))
     if (mode === 'keep_users') await this.kc.request('POST', `/user-storage/${id}/unlink-users`)
     else await this.kc.request('POST', `/user-storage/${id}/remove-imported-users`)
     await this.kc.request('DELETE', `/components/${id}`, undefined, { allow: [404] })
-    const realm = await this.realm()
-    if (realm.attributes?.[LAST_SYNC_ATTR] !== undefined) {
-      const attrs = { ...realm.attributes }
-      delete attrs[LAST_SYNC_ATTR]
-      await this.kc.request('PUT', '', { attributes: attrs })
-    }
+    await this.d.state.setLastSync(null)
     return { warnings: staff && this.d.staffGroup() === staff.path ? await this.resetStaffGroup(actor) : [] }
   }
 }

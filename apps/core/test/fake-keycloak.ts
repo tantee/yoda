@@ -10,7 +10,7 @@ import type { FetchLike } from '../src/keycloak/admin.js'
  */
 export type FakeKeycloak = ReturnType<typeof fakeKeycloak>
 
-type Group = { id: string; name: string; path: string; parent: string | null }
+type Group = { id: string; name: string; path: string; parent: string | null; attributes?: Record<string, string[]> }
 type User = { id: string; username: string; email?: string; firstName?: string; lastName?: string; password?: string; groups: Set<string>; federationLink?: string; attributes?: Record<string, string[]> }
 type Component = { id: string; name: string; providerId: string; providerType: string; parentId: string; config: Record<string, string[]> }
 /** The simulated directory: hosts that answer, the bind account, the DNs that exist, its users and groups. */
@@ -126,6 +126,17 @@ export function fakeKeycloak(opts: { secret?: string; base?: string } = {}) {
       const want = r.slice('/group-by-path'.length)
       const g = [...groups.values()].find((x) => x.path === want)
       return g ? json(200, g) : json(404, { error: 'Group path does not exist' })
+    }
+    const one = /^\/groups\/([^/]+)$/.exec(r)
+    if (one && method === 'GET') {
+      const g = groups.get(one[1]!)
+      return g ? json(200, g) : json(404)
+    }
+    if (one && method === 'PUT') {
+      const g = groups.get(one[1]!)
+      if (!g) return json(404)
+      groups.set(g.id, { ...g, attributes: body.attributes ?? g.attributes })
+      return json(204)
     }
     const child = /^\/groups\/([^/]+)\/children$/.exec(r)
     if ((r === '/groups' || child) && method === 'POST') {

@@ -11,7 +11,8 @@ import {
 } from '@yoda/shared'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { HttpError, requireAdmin } from '../auth/plugin.js'
-import { Directory, DirectoryError } from '../keycloak/directory.js'
+import { Directory, DirectoryError, urlTarget } from '../keycloak/directory.js'
+import { dbDirectoryState } from '../keycloak/directory-state.js'
 import { KeycloakError } from '../keycloak/admin.js'
 import { RESTART_COMMAND, Truststore, TruststoreError } from '../keycloak/truststore.js'
 import { RateLimiter } from '../settings/rate-limit.js'
@@ -20,7 +21,7 @@ import { actorOf, applyError, recentlyAuthenticated } from './admin-settings.js'
 /**
  * System settings → Sign-in → Directory (AD/LDAP) for the built-in Keycloak (docs/operations.md, section 4c;
  * keycloak/directory.ts). Admins only. Saving, turning it off and changing the CA need a recent sign-in, like the
- * other sign-in settings and secrets (8.6). Every change and test is in the settings audit log with names, codes
+ * other sign-in settings and secrets (8.6), and so does the Keycloak restart. Every change and test is in the settings audit log with names, codes
  * and counts only, never the bind password. With an organisation's own Keycloak the view says so and the rest is
  * 409 (the directory is set up there).
  */
@@ -43,7 +44,14 @@ export function keycloakDirectoryRoutes(app: FastifyInstance): void {
     const kc = app.deps.keycloak
     const store = app.deps.settings
     if (!kc || !store) throw unavailable()
-    return new Directory({ admin: kc.admin, store, policy: app.deps.outbound ?? {}, truststore: truststore(), staffGroup: () => app.deps.config.staffGroup })
+    return new Directory({
+      admin: kc.admin,
+      store,
+      policy: app.deps.outbound ?? {},
+      truststore: truststore(),
+      staffGroup: () => app.deps.config.staffGroup,
+      state: dbDirectoryState(app.deps),
+    })
   }
 
   function limit(l: RateLimiter, request: FastifyRequest, reply: FastifyReply) {
@@ -61,7 +69,11 @@ export function keycloakDirectoryRoutes(app: FastifyInstance): void {
   /** A failure as the API's answer: a directory code is 422 `directory_failed` with the code as its reason. */
   function answer(err: unknown): never {
     if (err instanceof DirectoryError) throw err.status === 409 ? new HttpError(409, { error: 'invalid_state', reason: err.code }) : failed(err.code)
-    if (err instanceof TruststoreError) throw err.code === 'unavailable' ? new HttpError(409, { error: 'invalid_state', reason: 'truststore_unavailable' }) : failed(`ca_${err.code}`)
+    if (err instanceof TruststoreError) {
+      if (err.code === 'unavailable') throw new HttpError(409, { error: 'invalid_state', reason: 'truststore_unavailable' })
+      if (err.code.startsWith('restart_')) throw new HttpError(409, { error: 'invalid_state', reason: err.code, ...(err.retryAfter ? { retryAfter: err.retryAfter } : {}) })
+      throw failed(`ca_${err.code}`)
+    }
     if (err instanceof KeycloakError) throw failed(err.code === 'unreachable' ? 'keycloak_unreachable' : `keycloak_${err.code}`)
     applyError(err)
   }
@@ -83,6 +95,8 @@ export function keycloakDirectoryRoutes(app: FastifyInstance): void {
         staffGroupLocked: false,
         defaultGroups: [],
         ca: { available: false, certs: [], restart: 'none', changedAt: null, requestedAt: null, command: RESTART_COMMAND },
+        employeeIdLinks: 0,
+        claimLinksHeldSince: null,
       }
     }
     return directory().view()
@@ -94,7 +108,7 @@ export function keycloakDirectoryRoutes(app: FastifyInstance): void {
     limit(testLimit, request, reply)
     const body = DirectoryTestBody.parse(request.body)
     const r = await d.test(body).catch(answer)
-    await app.deps.settings!.recordTest('signin', `directory.${body.action}`, r.ok ? 'ok' : (r.code ?? 'failed'), actorOf(request))
+    await app.deps.settings!.recordTest('signin', `directory.${body.action}`, r.ok ? 'ok' : (r.code ?? 'failed'), actorOf(request), { target: urlTarget(body.connectionUrl), bindDn: body.bindDn })
     return r
   })
 
@@ -104,11 +118,17 @@ export function keycloakDirectoryRoutes(app: FastifyInstance): void {
     limit(changeLimit, request, reply)
     const body = DirectorySaveBody.parse(request.body)
     needReauth(request)
+    // Where the bind password and every directory password go: in the log, never the password (L4).
+    const target = { target: urlTarget(body.connectionUrl), bindDn: body.bindDn }
     let r: Awaited<ReturnType<Directory['save']>>
     try {
       r = await d.save(body, actorOf(request))
     } catch (err) {
-      await audit(request, 'directory.save', { vendor: body.vendor }, err instanceof DirectoryError ? err.code : err instanceof KeycloakError ? `keycloak_${err.code}` : 'failed')
+      await audit(request, 'directory.save', { vendor: body.vendor, ...target }, err instanceof DirectoryError ? err.code : err instanceof KeycloakError ? `keycloak_${err.code}` : 'failed')
+      // The change of the employee-ID source needs the admin's confirmation, with what it puts in question (M2).
+      if (err instanceof DirectoryError && err.code === 'employee_id_confirm') {
+        throw new HttpError(409, { error: 'invalid_state', reason: 'employee_id_confirm', count: (await d.view()).employeeIdLinks })
+      }
       answer(err)
     }
     await audit(
@@ -118,6 +138,7 @@ export function keycloakDirectoryRoutes(app: FastifyInstance): void {
         created: r.created,
         changed: r.changed,
         vendor: body.vendor,
+        ...target,
         startTls: body.startTls,
         scope: body.searchScope,
         changedSyncMinutes: body.changedSyncMinutes,
@@ -128,6 +149,7 @@ export function keycloakDirectoryRoutes(app: FastifyInstance): void {
       },
       'ok',
     )
+    if (r.employeeId) await audit(request, 'directory.employee_id', { ...r.employeeId, target: target.target, held: !!r.employeeId.to }, 'ok')
     return { view: await d.view(), warnings: r.warnings }
   })
 
@@ -183,14 +205,22 @@ export function keycloakDirectoryRoutes(app: FastifyInstance): void {
     return d.view()
   })
 
-  /** Asks the keycloak container to restart (sign-in pauses for about a minute); see ops/keycloak/start.sh. */
+  /**
+   * Asks the keycloak container to restart (sign-in pauses for about a minute); see ops/keycloak/start.sh. A recent
+   * sign-in, only while a CA change waits for it, and once per 10 minutes whoever asks (Truststore.requestRestart).
+   */
   app.post('/admin/keycloak/directory/restart', async (request, reply): Promise<DirectoryView> => {
     requireAdmin(request)
     const d = directory()
     limit(changeLimit, request, reply)
+    needReauth(request)
     try {
       truststore().requestRestart()
     } catch (err) {
+      if (err instanceof TruststoreError) {
+        await audit(request, 'directory.restart', {}, err.code)
+        if (err.retryAfter) reply.header('retry-after', String(err.retryAfter))
+      }
       answer(err)
     }
     await audit(request, 'directory.restart', {}, 'requested')

@@ -217,6 +217,8 @@ import {
   type BaselineSource,
   type BuiltinHook,
   type ScanItem,
+  type ClaimLinksHeld,
+  type DirectorySyncResult,
 } from '@yoda/shared'
 
 const list = (values: readonly string[]) => sql.raw(values.map((v) => `'${v}'`).join(', '))
@@ -1536,6 +1538,13 @@ export const departmentSettings = pgTable(
      * audited and sent to the HR admins (D7).
      */
     hrAiDraft: text('hr_ai_draft'),
+    /**
+     * 1.88.0 (security review M2): automatic links by the directory's `employee_id` held for an HR admin since an
+     * admin changed where the claim comes from; null = links as usual. Cleared by an HR admin.
+     */
+    claimLinksHeld: jsonb('claim_links_held').$type<ClaimLinksHeld>(),
+    /** 1.88.0: the built-in Keycloak directory's last manual sync (System settings → Sign-in → Directory). */
+    directoryLastSync: jsonb('directory_last_sync').$type<DirectorySyncResult>(),
     /** Phase 3 (1.75.0): the fewest approved skills a team plan chooses per competency a track needs (HR admins). */
     hrPlanMinSkills: integer('hr_plan_min_skills').notNull().default(2),
     /** Phase 4 (1.76.0): fiscal years after leaving that evidence files and free text are kept (D17; HR admins). */

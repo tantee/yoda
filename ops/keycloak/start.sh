@@ -32,7 +32,7 @@ if [[ -d $trust ]]; then
   (
     while sleep 5; do
       req=$(cat "$trust/restart-request" 2> /dev/null || true)
-      if [[ $req =~ ^[0-9]{1,12}$ ]] && ((req > started)); then
+      if [[ $req =~ ^[0-9]{1,12}$ ]] && ((10#$req > started)); then
         echo "keycloak: restarting for Yoda's truststore change (restart-request $req)" >&2
         kill -TERM 1
         exit 0

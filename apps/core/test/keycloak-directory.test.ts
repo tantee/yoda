@@ -1,12 +1,14 @@
 import { randomUUID } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, readdirSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { FastifyInstance } from 'fastify'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { buildApp } from '../src/app.js'
-import { settingsAudit } from '../src/db/schema.js'
+import { eq } from 'drizzle-orm'
+import { hrAudit, people, settingsAudit, staffProfiles } from '../src/db/schema.js'
+import { claimLinksHeld } from '../src/keycloak/directory-state.js'
 import { KeycloakAdmin } from '../src/keycloak/admin.js'
 import { DN_CHECK_MAPPER, EMPLOYEE_MAPPER, filterValue, PROVIDER_NAME, splitDn, STAFF_MAPPER, staffMapperConfig, testCode } from '../src/keycloak/directory.js'
 import { KeycloakSync } from '../src/keycloak/sync.js'
@@ -171,6 +173,16 @@ describe('tests through Keycloak\'s testLDAPConnection', () => {
     expect(kc.state.calls.filter((c) => c.includes('testLDAPConnection'))).toHaveLength(1)
   })
 
+  it('a trailing dot, another case or a compose container name is the same service (security review of 1.88.0, L1)', async () => {
+    await boot()
+    for (const url of ['ldap://keycloak.:9000', 'ldap://KEYCLOAK:389', 'ldap://proxy.:389', 'ldap://yoda-keycloak-1:389', 'ldap://yoda-postgres-1.:389']) {
+      const r = await test({ ...FORM, action: 'connection', connectionUrl: url })
+      expect(r.json().ok, url).not.toBe(true)
+      if (r.statusCode === 200) expect(r.json().code, url).toBe('blocked_address')
+    }
+    expect(kc.state.calls.filter((c) => c.includes('testLDAPConnection'))).toHaveLength(0)
+  })
+
   it('refuses a malformed URL and StartTLS on ldaps://', async () => {
     await boot()
     expect((await test({ ...FORM, action: 'connection', connectionUrl: 'https://dc01.example.org' })).statusCode).toBe(400)
@@ -253,7 +265,14 @@ describe('save', () => {
 
   it('employee ID: a read-only mapper to employee_id, always read from the directory; removed when cleared', async () => {
     await boot()
-    await save({ ...FORM, bindPassword: BIND_PW, employeeIdAttribute: 'employeeID' })
+    // Where employee_id comes from links HR records (M2): the admin confirms the change, told what it affects.
+    const unconfirmed = await save({ ...FORM, bindPassword: BIND_PW, employeeIdAttribute: 'employeeID' })
+    expect(unconfirmed.statusCode).toBe(409)
+    expect(unconfirmed.json()).toMatchObject({ error: 'invalid_state', reason: 'employee_id_confirm', count: 0 })
+    expect(kc.provider()).toBeUndefined()
+    const res = await save({ ...FORM, bindPassword: BIND_PW, employeeIdAttribute: 'employeeID', confirmEmployeeIdChange: true })
+    expect(res.json(), JSON.stringify(res.json())).toHaveProperty('warnings', ['claim_links_held'])
+    expect(res.json().view.claimLinksHeldSince).toEqual(expect.any(String))
     const m = kc.providerMappers().find((x) => x.name === EMPLOYEE_MAPPER)!
     expect(m).toMatchObject({ providerId: 'user-attribute-ldap-mapper' })
     expect(m.config).toMatchObject({ 'user.model.attribute': ['employee_id'], 'ldap.attribute': ['employeeID'], 'read.only': ['true'], 'always.read.value.from.ldap': ['true'] })
@@ -261,8 +280,16 @@ describe('save', () => {
     expect(r).toMatchObject({ ok: true, kind: 'full', added: 2 })
     expect([...kc.state.users.values()].find((u) => u.username === 'somchai')!.attributes).toEqual({ employee_id: ['E1001'] })
     expect((await get()).json().provider.employeeIdAttribute).toBe('employeeID')
-    await save({ ...FORM, employeeIdAttribute: '' })
+    expect((await save({ ...FORM, employeeIdAttribute: '' })).json()).toMatchObject({ reason: 'employee_id_confirm' })
+    await save({ ...FORM, employeeIdAttribute: '', confirmEmployeeIdChange: true })
     expect(kc.providerMappers().find((x) => x.name === EMPLOYEE_MAPPER)).toBeUndefined()
+    // Audited with the attributes, never a password; the hold is in the HR log.
+    const rows = (await store.auditPage({ category: 'signin', limit: 50 })).rows.filter((r) => r.action === 'directory.employee_id')
+    expect(rows.map((r) => r.newValue)).toEqual([
+      expect.objectContaining({ from: 'employeeID', to: '', links: 0, held: false }),
+      expect.objectContaining({ from: '', to: 'employeeID', target: 'ldaps://dc01.example.org:636', held: true }),
+    ])
+    expect(JSON.stringify(rows)).not.toContain(BIND_PW)
   })
 
   it('staff by AD group: the group mapper, the staff group follows, and the default group is removed on request', async () => {
@@ -307,11 +334,28 @@ describe('save', () => {
       providerId: 'ldap',
       providerType: 'org.keycloak.storage.UserStorageProvider',
       parentId: 'realm-0000-placeholder',
-      config: { vendor: ['ad'], connectionUrl: ['ldaps://dc01.example.org:636'], bindDn: [FORM.bindDn], bindCredential: [BIND_PW], usersDn: [FORM.usersDn], usernameLDAPAttribute: ['sAMAccountName'], editMode: ['READ_ONLY'], kerberosRealm: ['EXAMPLE.ORG'] },
+      config: {
+        vendor: ['ad'],
+        connectionUrl: ['ldaps://dc01.example.org:636'],
+        bindDn: [FORM.bindDn],
+        bindCredential: [BIND_PW],
+        usersDn: [FORM.usersDn],
+        usernameLDAPAttribute: ['sAMAccountName'],
+        editMode: ['WRITABLE'],
+        connectionTrace: ['true'],
+        kerberosRealm: ['EXAMPLE.ORG'],
+      },
     })
     expect((await get()).json().provider).toMatchObject({ id: 'console-made', vendor: 'ad', bindPasswordSet: true })
     expect((await save({ ...FORM })).statusCode).toBe(200)
-    expect(kc.state.components.get('console-made')!.config).toMatchObject({ kerberosRealm: ['EXAMPLE.ORG'], bindCredential: [BIND_PW], changedSyncPeriod: ['3600'] })
+    // Its own keys stay; read only and no connection trace (it logs the bind in clear) are Yoda's (L2).
+    expect(kc.state.components.get('console-made')!.config).toMatchObject({ kerberosRealm: ['EXAMPLE.ORG'], bindCredential: [BIND_PW], changedSyncPeriod: ['3600'], editMode: ['READ_ONLY'], connectionTrace: ['false'] })
+    // Changed in the console again, then turned off and on: read only again.
+    const c = kc.state.components.get('console-made')!
+    kc.state.components.set('console-made', { ...c, config: { ...c.config, editMode: ['WRITABLE'], connectionTrace: ['true'] } })
+    await post('state', { mode: 'disable' })
+    await post('state', { mode: 'enable' })
+    expect(kc.state.components.get('console-made')!.config).toMatchObject({ editMode: ['READ_ONLY'], connectionTrace: ['false'], enabled: ['true'] })
   })
 })
 
@@ -423,5 +467,115 @@ describe('internal CA for the directory (the keycloak-truststore volume)', () =>
     expect(() => t.replace(root)).toThrow(/unavailable/)
     expect(existsSync(t.dir!)).toBe(false)
     writeFileSync(join(work, 'x'), '')
+  })
+})
+
+describe('security review of 1.88.0', () => {
+  let pem = ''
+  const reviewCa = () => (pem ||= makeCa(mkdtempSync(join(tmpdir(), 'yoda-ca-')), 'Review Root CA'))
+
+  it('M1: a restart needs a recent sign-in, a change waiting for it, and 10 minutes since the last, whoever asks', async () => {
+    await boot()
+    // Nothing waits for a restart: refused, and nothing is written.
+    expect((await post('restart')).json()).toMatchObject({ error: 'invalid_state', reason: 'restart_not_needed' })
+    expect(existsSync(join(trustDir, 'restart-request'))).toBe(false)
+    await post('ca', { pem: reviewCa() })
+    // An old sign-in cannot restart Keycloak.
+    const old = await signIn('boss', 3600)
+    expect((await post('restart', {}, old)).json()).toMatchObject({ error: 'reauth_required' })
+    expect((await post('restart')).json().ca.restart).toBe('requested')
+    // Another change at once: the cooldown holds for every admin, with when to try again.
+    await post('ca', { pem: reviewCa() })
+    const again = await post('restart', {}, await signIn('boss'))
+    expect(again.statusCode).toBe(409)
+    expect(again.json()).toMatchObject({ reason: 'restart_cooldown', retryAfter: expect.any(Number) })
+    expect(Number(again.headers['retry-after'])).toBeGreaterThan(500)
+    const rows = (await store.auditPage({ category: 'signin', limit: 50 })).rows.filter((r) => r.action === 'directory.restart')
+    expect(rows.map((r) => r.result)).toEqual(['restart_cooldown', 'requested', 'restart_not_needed'])
+  })
+
+  it('M1: one request at a time (a lock file), and a stale lock does not block for ever', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'yoda-trust-'))
+    let now = new Date('2026-12-15T08:00:00Z')
+    const t = new Truststore(dir, () => now)
+    t.replace(reviewCa())
+    writeFileSync(join(dir, 'restart.lock'), '')
+    expect(() => t.requestRestart()).toThrow(/restart_busy/)
+    utimesSync(join(dir, 'restart.lock'), new Date(now.getTime() - 120_000), new Date(now.getTime() - 120_000))
+    t.requestRestart()
+    expect(existsSync(join(dir, 'restart.lock'))).toBe(false)
+    now = new Date(now.getTime() + 11 * 60_000)
+    t.replace(reviewCa())
+    t.requestRestart()
+    expect(t.view().restart).toBe('requested')
+    // Temporary files are never left in certs/ (Keycloak reads it).
+    expect(readdirSync(join(dir, 'certs')).every((f) => f.endsWith('.pem'))).toBe(true)
+  })
+
+  it('M2: a change of the employee-ID source is confirmed with the links it affects, audited, and holds claim links', async () => {
+    await boot()
+    await save({ ...FORM, bindPassword: BIND_PW })
+    // One record linked by the claim already.
+    const db = await testDb()
+    const [p] = await db.insert(people).values({ keycloakSub: 'sub-somchai', username: 'somchai', displayName: 'somchai' }).returning()
+    await db.insert(staffProfiles).values({ employeeId: 'E1001', displayName: 'สมชาย', personId: p!.id, linkSource: 'claim' })
+    expect((await get()).json()).toMatchObject({ employeeIdLinks: 1, claimLinksHeldSince: null })
+    expect((await save({ ...FORM, employeeIdAttribute: 'employeeID' })).json()).toMatchObject({ reason: 'employee_id_confirm', count: 1 })
+    const ok = await save({ ...FORM, employeeIdAttribute: 'employeeID', confirmEmployeeIdChange: true })
+    expect(ok.json().warnings).toContain('claim_links_held')
+    const held = await claimLinksHeld({ db })
+    expect(held).toMatchObject({ from: '', to: 'employeeID', host: 'ldaps://dc01.example.org:636', byName: 'boss' })
+    const hrRows = await db.select().from(hrAudit).where(eq(hrAudit.action, 'claim_links_hold'))
+    expect(hrRows[0]!.before).toMatchObject({ attribute: null, links: 1 })
+    // The same attribute again: no confirmation, no new hold. A new server with it on: a change again.
+    expect((await save({ ...FORM, employeeIdAttribute: 'employeeID' })).statusCode).toBe(200)
+    expect((await save({ ...FORM, connectionUrl: 'ldaps://DC01.example.org:636', employeeIdAttribute: 'employeeID' })).statusCode).toBe(200)
+    ADDRESSES['dc02.example.org'] = '10.20.0.12'
+    kc.state.ldap.hosts.add('dc02.example.org')
+    expect((await save({ ...FORM, connectionUrl: 'ldaps://dc02.example.org:636', bindPassword: BIND_PW, employeeIdAttribute: 'employeeID' })).json()).toMatchObject({ reason: 'employee_id_confirm' })
+  })
+
+  it('L3: the AD group never takes over a local group, the default staff group, or a name with a slash', async () => {
+    await boot()
+    // A local group of the same name, made in Keycloak.
+    await app.deps.keycloak!.admin.ensureGroup('/Yoda Staff')
+    const r = await save({ ...FORM, bindPassword: BIND_PW, staffGroupDn: 'CN=Yoda Staff,OU=Groups,DC=example,DC=org' })
+    expect(r.json()).toMatchObject({ error: 'directory_failed', reason: 'staff_group_exists' })
+    expect(kc.provider()).toBeUndefined()
+    expect((await save({ ...FORM, bindPassword: BIND_PW, staffGroupDn: 'CN=yoda-staff,OU=Groups,DC=example,DC=org' })).json()).toMatchObject({ reason: 'staff_group_exists' })
+    expect((await save({ ...FORM, bindPassword: BIND_PW, staffGroupDn: 'CN=a/b,OU=Groups,DC=example,DC=org' })).json()).toMatchObject({ reason: 'staff_group_invalid' })
+    // A Thai name written in hex is read as UTF-8.
+    expect(splitDn('CN=\\E0\\B8\\9A\\E0\\B8\\B8\\E0\\B8\\84,OU=G,DC=x')).toMatchObject({ value: 'บุค' })
+  })
+
+  it('L3: a group the mapper imported is marked, so saving again keeps it', async () => {
+    await boot()
+    const dn = 'CN=Yoda Staff,OU=Groups,DC=example,DC=org'
+    expect((await save({ ...FORM, bindPassword: BIND_PW, staffGroupDn: dn })).statusCode).toBe(200)
+    const g = [...kc.state.groups.values()].find((x) => x.path === '/Yoda Staff')!
+    expect(g.attributes).toEqual({ 'yoda.directory.group': [dn] })
+    expect((await save({ ...FORM, staffGroupDn: dn, changedSyncMinutes: 15 })).statusCode).toBe(200)
+  })
+
+  it('L4 and L5: the target and bind DN are in the audit log (never the password); ldap:// without StartTLS warns', async () => {
+    await boot()
+    await test({ ...FORM, action: 'bind', bindPassword: BIND_PW })
+    const r = await save({ ...FORM, connectionUrl: 'ldap://dc01.example.org', bindPassword: BIND_PW })
+    expect(r.json().warnings).toEqual(['cleartext_bind'])
+    const rows = (await store.auditPage({ category: 'signin', limit: 50 })).rows
+    expect(rows.find((x) => x.action === 'directory.save')!.newValue).toMatchObject({ target: 'ldap://dc01.example.org:389', bindDn: FORM.bindDn, warnings: ['cleartext_bind'] })
+    expect(rows.find((x) => x.action === 'test')!.newValue).toMatchObject({ test: 'directory.bind', target: 'ldaps://dc01.example.org:636', bindDn: FORM.bindDn })
+    expect(JSON.stringify(rows)).not.toContain(BIND_PW)
+  })
+
+  it('L7: the last sync is in Yoda\'s database; realm attributes are never written by the directory', async () => {
+    await boot()
+    await save({ ...FORM, bindPassword: BIND_PW })
+    const puts = () => kc.state.calls.filter((c) => /^PUT \S*\/admin\/realms\/yoda$/.test(c))
+    const before = puts().length
+    await post('sync', { kind: 'full' })
+    expect(puts()).toHaveLength(before)
+    expect(kc.state.realm.attributes).not.toHaveProperty('yoda.directory.lastSync')
+    expect((await get()).json().lastSync).toMatchObject({ kind: 'full', ok: true })
   })
 })

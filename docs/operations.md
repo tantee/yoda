@@ -959,27 +959,46 @@ Keycloak; with your organisation's Keycloak it shows a short note, and the feder
   (`OU=Staff,DC=example,DC=org`), the username attribute (`sAMAccountName` for AD, `uid` for most LDAP), the search
   scope, an optional LDAP filter (in parentheses) and how often Keycloak fetches changed users. Edit mode is always
   **READ_ONLY**: Yoda never writes to the directory, and passwords stay there (Keycloak checks them at sign-in).
+  `ldap://` without StartTLS works but the card warns: the bind password and every person's directory password then
+  cross the network unencrypted. Use it only on a network you trust completely.
 - **The bind password** is write-only: Keycloak keeps it (Yoda keeps no copy), the card shows only that it is set,
-  and leaving the box empty keeps it. Changing the URL or the bind DN asks for it again. Saving, turning off and the
-  CA need a recent sign-in (re-authentication), like other sign-in settings.
+  and leaving the box empty keeps it. Changing the URL or the bind DN asks for it again. Saving, turning off, the CA
+  and the Keycloak restart need a recent sign-in (re-authentication), like other sign-in settings.
 - **Test connection** and **Test sign-in** run Keycloak's own check from inside Keycloak and say what failed, in
   Thai: the host does not answer, the certificate is not trusted, the bind DN or password is wrong. The addresses go
-  through core's outbound checks (Yoda's own services are refused; a private address such as a domain controller on
-  the LAN is the normal case). A users DN that does not exist shows as a warning after **Save**.
+  through core's outbound checks: Yoda's own services, by compose name, container name or address, are refused; a
+  private address such as a domain controller on the LAN is the normal case. Core checks the name again before every
+  sync from the card and when the connection is turned on, but Keycloak looks the name up again itself when it
+  connects (and for its own periodic syncs), so the check trusts your DNS: use a name your organisation controls,
+  or the controller's address. A users DN that does not exist shows as a warning after **Save**. The audit log
+  records the server (`ldaps://host:port`) and the bind DN of every save and test, never the password.
 - **Sync all users** and **Sync changed users** show Keycloak's counts (added, updated, removed, failed), and the
   card keeps the last result and time. Keycloak also fetches changed users by itself at the interval chosen.
 - **Staff by AD group (optional):** the DN of an AD group (typed: Keycloak cannot search the directory's groups).
   Yoda adds a group mapper that brings that group into Keycloak, sets **Staff group** to its path (for example
   `/Yoda Staff`) and offers to remove the realm's default group, so only the group's members are staff. Without it,
-  everyone from the directory joins the default group (staff) like other new accounts.
+  everyone from the directory joins the default group (staff) like other new accounts. Yoda refuses an AD group whose
+  name is already a Keycloak group it did not import (a local group, or the built-in `/yoda-staff`), so the
+  directory never fills a local group's membership; rename one of them. The group it imports carries the attribute
+  `yoda.directory.group` (the AD group's DN).
 - **Employee ID (optional):** the LDAP attribute that holds the ID (`employeeID` by default). Yoda adds a read-only
-  mapper to `employee_id`, always read from LDAP, which links people to their staff records (section 8g).
+  mapper to `employee_id`, always read from LDAP, which links people to their staff records (section 8g). **Choose an
+  attribute that is unique per person and that people cannot change themselves in the directory** (`employeeID` or
+  `employeeNumber` in AD, not one of the "Personal Information" attributes users may edit): whoever carries an ID
+  is linked to that HR record. Because of that, a change of where the ID comes from (turning it on or off, another
+  attribute, or another server while it is on) is confirmed in a dialog that says how many HR records are linked by
+  the ID today, and is in the audit log. After such a change, Yoda **pauses automatic links**: each person who signs
+  in with an ID waits for an HR admin's approval (Admin → People → Staff directory, like a record that leads
+  people), the HR admins are told, and the hold stays until an HR admin checks the attribute and presses **Resume
+  automatic links** (in the HR log). A system admin alone therefore cannot link accounts to HR records by pointing
+  the directory elsewhere.
 - **Internal CA:** when the directory's certificate comes from your organisation's own CA, upload its root (and
   intermediate) as PEM. The card shows its subject, expiry and SHA-256 fingerprint, and **Remove** takes it away.
   Keycloak reads trusted certificates only when it starts, so the card then says a restart is needed: **Restart
   Keycloak now** asks Keycloak to restart itself (sign-in pauses for about a minute; people already signed in stay
-  signed in),
-  or run the command it shows on the server, in the Yoda folder:
+  signed in). The button needs a recent sign-in, works only while a CA change waits for a restart, and at most once
+  every 10 minutes whoever asks, so no session can keep sign-in down. Or run the command it shows on the server, in
+  the Yoda folder:
 
   ```bash
   docker compose --env-file .env --env-file release.env -f docker-compose.yml -f docker-compose.prod.yml restart keycloak
@@ -987,7 +1006,10 @@ Keycloak; with your organisation's Keycloak it shows a short note, and the feder
 
   The certificates are kept in the `keycloak-truststore` volume (`KC_TRUSTSTORE_PATHS`, alongside Java's public
   CAs); a file under `proxy/` is not read by Keycloak. The backups do not include that volume: on a new host, upload
-  the CA again.
+  the CA again. **Keycloak trusts it for all its outgoing TLS**, not only the directory: identity brokering to other
+  providers, back-channel calls and email (SMTP with TLS) too. Keycloak has no per-connection truststore for LDAP, so
+  this cannot be narrowed; upload only your organisation's own CA, ideally one with name constraints for your
+  internal domains, and remove it when the directory no longer needs it.
 - **Turn off:** **Disable** keeps everything but stops the directory's accounts from signing in until it is turned
   on again. **Remove** deletes the connection; choose to keep the imported accounts (they become plain Keycloak
   accounts without a password, so they cannot sign in until an admin sets one) or to remove them as well. Removing

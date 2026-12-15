@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { DirectorySaveResult, DirectorySyncResult, DirectoryTestResult, DirectoryView } from '@yoda/shared'
 import { computed, onMounted, reactive, ref, useApi, useDateFormat, useI18n, watch } from '#imports'
-import { EMPLOYEE_ID_DEFAULT, SYNC_CHOICES, directoryBody, directoryCodeKey, directoryDirty, directoryFailure, directoryForm, directoryIssue, isLdaps, switchVendor } from '~/utils/directory'
+import { EMPLOYEE_ID_DEFAULT, SYNC_CHOICES, directoryBody, directoryCodeKey, directoryDirty, directoryFailure, directoryForm, directoryIssue, employeeIdSourceChange, isCleartext, isLdaps, switchVendor } from '~/utils/directory'
 import ConfirmDialog from '../ConfirmDialog.vue'
 
 /**
@@ -29,6 +29,8 @@ const restartOpen = ref(false)
 const offOpen = ref(false)
 const offMode = ref<'keep_users' | 'remove_users'>('keep_users')
 const caRemoveOpen = ref(false)
+/** The employee-ID source change waiting for the admin's confirmation, with the links it puts in question (M2). */
+const employeeConfirm = ref<{ links: number } | null>(null)
 
 async function load() {
   loadFailed.value = false
@@ -72,7 +74,12 @@ function fail(e: unknown) {
     emit('reauth')
     return
   }
-  notice.value = { type: 'error', text: t(directoryCodeKey(f.code)) }
+  // The server saw a change of the employee-ID source this form did not (another admin meanwhile): confirm it.
+  if (f.code === 'employee_id_confirm') {
+    employeeConfirm.value = { links: f.count ?? view.value?.employeeIdLinks ?? 0 }
+    return
+  }
+  notice.value = { type: 'error', text: t(directoryCodeKey(f.code), { minutes: Math.max(1, Math.ceil((f.retryAfter ?? 60) / 60)) }) }
 }
 
 async function runTest(action: 'connection' | 'bind') {
@@ -100,18 +107,24 @@ function showWarnings(r: DirectorySaveResult, okKey: string) {
   emit('saved')
 }
 
-async function save() {
+async function save(confirmed = false) {
   if (issue.value) return
+  if (!confirmed && employeeIdSourceChange(form, view.value)) {
+    employeeConfirm.value = { links: view.value?.employeeIdLinks ?? 0 }
+    return
+  }
   busy.value = 'save'
   notice.value = null
   try {
-    showWarnings(await api<DirectorySaveResult>('/admin/keycloak/directory', { method: 'PUT', body: directoryBody(form) }), 'settings.directory.saved')
+    showWarnings(await api<DirectorySaveResult>('/admin/keycloak/directory', { method: 'PUT', body: directoryBody(form, confirmed) }), 'settings.directory.saved')
+    employeeConfirm.value = null
   } catch (e) {
     fail(e)
   } finally {
     busy.value = null
   }
 }
+const employeeTo = computed(() => form.employeeIdAttribute.trim())
 
 async function sync(kind: 'full' | 'changed') {
   busy.value = `sync-${kind}`
@@ -216,6 +229,7 @@ const lastSyncLine = computed(() => {
           <div class="dir-grid">
             <v-text-field v-model="form.connectionUrl" :label="t('settings.directory.url')" placeholder="ldaps://dc01.example.org:636" prepend-inner-icon="mdi-server-network" spellcheck="false" autocomplete="off" :hint="t('settings.directory.urlHelp')" persistent-hint data-testid="directory-url" />
             <v-switch v-model="form.startTls" :disabled="ldaps" :label="t('settings.directory.startTls')" color="primary" inset hide-details="auto" :hint="ldaps ? t('settings.directory.startTlsLdaps') : t('settings.directory.startTlsHelp')" persistent-hint data-testid="directory-starttls" />
+            <v-alert v-if="isCleartext(form) && form.connectionUrl.trim()" type="warning" variant="tonal" density="compact" class="dir-wide" data-testid="directory-cleartext">{{ t('settings.directory.cleartext') }}</v-alert>
             <v-text-field v-model="form.bindDn" :label="t('settings.directory.bindDn')" placeholder="CN=yoda-bind,OU=Service Accounts,DC=example,DC=org" spellcheck="false" autocomplete="off" :hint="t('settings.directory.bindDnHelp')" persistent-hint data-testid="directory-bind-dn" />
             <v-text-field
               v-model="form.bindPassword"
@@ -271,6 +285,10 @@ const lastSyncLine = computed(() => {
           <v-switch v-model="optionalEmployee" :label="t('settings.directory.employeeId')" color="primary" inset hide-details density="compact" class="mt-3" data-testid="directory-employee-toggle" />
           <div v-if="optionalEmployee" class="dir-optional" data-testid="directory-employee">
             <v-text-field v-model="form.employeeIdAttribute" :label="t('settings.directory.employeeIdAttribute')" spellcheck="false" autocomplete="off" :hint="t('settings.directory.employeeIdHelp')" persistent-hint data-testid="directory-employee-attr" />
+            <p class="setting-meta mt-2 mb-0"><v-icon icon="mdi-shield-alert-outline" size="x-small" aria-hidden="true" /> {{ t('settings.directory.employeeIdSafe') }}</p>
+            <v-alert v-if="view.claimLinksHeldSince" type="info" variant="tonal" density="compact" class="mt-3" data-testid="directory-claims-held">
+              {{ t('settings.directory.claimsHeld', { at: dateTime(view.claimLinksHeldSince) }) }}
+            </v-alert>
           </div>
 
           <div class="d-flex flex-wrap align-center ga-3 mt-5">
@@ -350,6 +368,24 @@ const lastSyncLine = computed(() => {
       </template>
     </div>
 
+    <ConfirmDialog
+      :model-value="!!employeeConfirm"
+      :title="t('settings.directory.employeeConfirmTitle')"
+      :confirm-label="t('settings.directory.employeeConfirm')"
+      :busy="busy === 'save'"
+      confirm-testid="directory-employee-confirm"
+      @update:model-value="(v: boolean) => { if (!v) employeeConfirm = null }"
+      @confirm="save(true)"
+    >
+      <p class="mb-2" data-testid="directory-employee-change">
+        {{ employeeTo ? t('settings.directory.employeeConfirmTo', { attr: employeeTo }) : t('settings.directory.employeeConfirmOff') }}
+      </p>
+      <v-alert type="warning" variant="tonal" density="compact" class="mb-2" data-testid="directory-employee-links">
+        {{ t('settings.directory.employeeConfirmLinks', { n: employeeConfirm?.links ?? 0 }) }}
+      </v-alert>
+      <p v-if="employeeTo" class="text-body-2 mb-2">{{ t('settings.directory.employeeConfirmHold') }}</p>
+      <p class="text-body-2 mb-0">{{ t('settings.directory.employeeIdSafe') }}</p>
+    </ConfirmDialog>
     <ConfirmDialog
       v-model="restartOpen"
       :title="t('settings.directory.restartTitle')"

@@ -88,6 +88,12 @@ export const DirectorySaveBody = DirectoryForm.extend({
   bindPassword: BindPassword.optional(),
   /** Take the staff group out of the realm's default groups, so only the AD group's members are staff. */
   removeDefaultGroup: z.boolean().default(false),
+  /**
+   * The admin saw and confirmed a change to where `employee_id` comes from (the attribute, or the server while the
+   * attribute is on): it links people to HR staff records, so core refuses the change without it (security review of
+   * 1.88.0, M2) and holds automatic links for an HR admin afterwards.
+   */
+  confirmEmployeeIdChange: z.boolean().default(false),
 }).refine(startTlsOnlyOnLdap, STARTTLS_MESSAGE)
 export type DirectorySaveBody = z.infer<typeof DirectorySaveBody>
 
@@ -118,6 +124,9 @@ export const DIRECTORY_ERROR_CODES = [
   'keycloak_unreachable',
   'bind_password_required',
   'staff_group_locked',
+  'staff_group_exists',
+  'staff_group_invalid',
+  'employee_id_confirm',
   'failed',
 ] as const
 export type DirectoryErrorCode = (typeof DIRECTORY_ERROR_CODES)[number]
@@ -197,13 +206,41 @@ export const DirectoryView = z.object({
   staffGroupLocked: z.boolean(),
   defaultGroups: z.array(z.string()),
   ca: DirectoryCaView,
+  /**
+   * HR staff records linked to their person from the directory's `employee_id` (automatic claim links, and claims
+   * waiting for an HR admin): what a change of the attribute or server puts in question (M2).
+   */
+  employeeIdLinks: z.number().int().default(0),
+  /** Automatic employee-ID links are held for an HR admin since this time (after such a change), or null. */
+  claimLinksHeldSince: z.string().nullable().default(null),
 })
 export type DirectoryView = z.infer<typeof DirectoryView>
+
+/**
+ * Automatic links by the directory's `employee_id` held for an HR admin (security review of 1.88.0, M2): set when an
+ * admin changes where the claim comes from; every claim then waits for an HR admin until one resumes them.
+ */
+export const ClaimLinksHeld = z.object({
+  since: z.string(),
+  /** The LDAP attribute before and after ('' = none), and the directory host after. */
+  from: z.string(),
+  to: z.string(),
+  host: z.string(),
+  byName: z.string().nullable(),
+})
+export type ClaimLinksHeld = z.infer<typeof ClaimLinksHeld>
+
+/** GET /hr/claim-links (HR readers). */
+export const ClaimLinksState = z.object({ held: ClaimLinksHeld.nullable() })
+export type ClaimLinksState = z.infer<typeof ClaimLinksState>
 
 /** PUT /admin/keycloak/directory's answer: the view, and what to tell the admin. */
 export const DirectorySaveResult = z.object({
   view: DirectoryView,
-  /** Saved, but: `users_dn_not_found`, `staff_group_not_found`, `staff_group_locked`. */
+  /**
+   * Saved, but: `users_dn_not_found`, `staff_group_not_found`, `staff_group_locked`, `staff_group_reset`,
+   * `cleartext_bind` (ldap:// without StartTLS), `claim_links_held`.
+   */
   warnings: z.array(z.string()),
 })
 export type DirectorySaveResult = z.infer<typeof DirectorySaveResult>

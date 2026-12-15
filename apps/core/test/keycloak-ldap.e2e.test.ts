@@ -1,9 +1,10 @@
 import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import type { DirectorySaveBody } from '@yoda/shared'
+import type { DirectorySaveBody, DirectorySyncResult } from '@yoda/shared'
 import { KeycloakAdmin } from '../src/keycloak/admin.js'
 import { Directory, DN_CHECK_MAPPER, PROVIDER_NAME } from '../src/keycloak/directory.js'
+import type { DirectoryState } from '../src/keycloak/directory-state.js'
 import { Truststore } from '../src/keycloak/truststore.js'
 import type { SettingActor, SettingsStore } from '../src/settings/store.js'
 
@@ -30,12 +31,27 @@ const admin = on ? new KeycloakAdmin(env.E2E_KC_URL!, env.E2E_KC_SECRET!, { time
 const truststore = new Truststore(env.E2E_TRUST_DIR ?? null)
 // ldap.test lives on the containers' network only; core's outbound check sees it as a private address, as a hospital's
 // directory would be. The connection itself is Keycloak's.
+// What core keeps in its database (directory-state.ts), in memory here.
+const held: { change: unknown[] } = { change: [] }
+let lastSync: DirectorySyncResult | null = null
+const memoryState: DirectoryState = {
+  lastSync: async () => lastSync,
+  setLastSync: async (v) => {
+    lastSync = v
+  },
+  employeeIdLinks: async () => 0,
+  claimLinksHeld: async () => null,
+  holdClaimLinks: async (c) => {
+    held.change.push(c)
+  },
+}
 const dir = new Directory({
   admin,
   store,
   policy: { lookup: async (h) => (h === 'ldap.test' || h === 'nohost.test' ? [{ address: '10.99.0.10', family: 4 }] : Promise.reject(new Error('ENOTFOUND'))) },
   truststore,
   staffGroup: () => staffGroup,
+  state: memoryState,
 })
 
 const FORM: DirectorySaveBody = {
@@ -51,6 +67,7 @@ const FORM: DirectorySaveBody = {
   staffGroupDn: '',
   employeeIdAttribute: '',
   removeDefaultGroup: false,
+  confirmEmployeeIdChange: true,
 }
 
 async function token(username: string, password: string): Promise<Record<string, unknown> | null> {
@@ -98,21 +115,30 @@ describe.skipIf(!on)('the directory against a real Keycloak and OpenLDAP', { tim
     expect(await t({ action: 'connection', connectionUrl: 'ldaps://ldap.test:636' })).toMatchObject({ ok: false, code: 'tls_untrusted' })
     expect(await t({ action: 'bind', bindPassword: env.E2E_BIND_PW!, startTls: true })).toMatchObject({ ok: false, code: 'tls_untrusted' })
     expect(await t({ action: 'connection', connectionUrl: 'ldap://keycloak:389' })).toMatchObject({ ok: false, code: 'blocked_address' })
+    expect(await t({ action: 'connection', connectionUrl: 'ldap://KEYCLOAK.:9000' })).toMatchObject({ ok: false, code: 'blocked_address' })
 
     // Save with a users DN that is not there: saved, with the warning; the check leaves nothing behind.
     const bad = await dir.save({ ...FORM, bindPassword: env.E2E_BIND_PW!, usersDn: 'ou=Nobody,dc=example,dc=org' }, actor)
-    expect(bad.warnings).toEqual(['users_dn_not_found'])
+    expect(bad.warnings).toEqual(['cleartext_bind', 'users_dn_not_found'])
     let view = await dir.view()
     expect(view.provider).toMatchObject({ usersDn: 'ou=Nobody,dc=example,dc=org', bindPasswordSet: true, enabled: true })
     const comps = (await admin.request<{ name: string; providerId: string; config: Record<string, string[]> }[]>('GET', '/components?type=org.keycloak.storage.UserStorageProvider')).data!
     expect(comps.map((c) => c.name)).toEqual([PROVIDER_NAME])
     expect(comps[0]!.config.editMode).toEqual(['READ_ONLY'])
+    expect(comps[0]!.config.connectionTrace).toEqual(['false'])
     expect(comps[0]!.config.bindCredential).toEqual(['**********'])
 
-    // Fixed, with employee ID and staff by group, the old default group removed.
+    // Fixed, with employee ID and staff by group, the old default group removed. Turning the employee ID on needs
+    // the admin's confirmation, and holds automatic links for an HR admin.
+    await expect(dir.save({ ...FORM, employeeIdAttribute: 'employeeNumber', confirmEmployeeIdChange: false }, actor)).rejects.toThrow(/employee_id_confirm/)
     const good = await dir.save({ ...FORM, staffGroupDn: 'cn=yoda-staff-ad,ou=Groups,dc=example,dc=org', employeeIdAttribute: 'employeeNumber', removeDefaultGroup: true, changedSyncMinutes: 30 }, actor)
-    expect(good.warnings).toEqual([])
+    expect(good.warnings).toEqual(['cleartext_bind', 'claim_links_held'])
+    expect(held.change).toEqual([{ from: '', to: 'employeeNumber', host: 'ldap://ldap.test:389', links: 0 }])
     expect(staffGroup).toBe('/yoda-staff-ad')
+    const imported = (await admin.request<{ id: string }>('GET', '/group-by-path/yoda-staff-ad')).data!
+    expect((await admin.request<{ attributes?: Record<string, string[]> }>('GET', `/groups/${imported.id}`)).data!.attributes).toMatchObject({
+      'yoda.directory.group': ['cn=yoda-staff-ad,ou=Groups,dc=example,dc=org'],
+    })
     view = await dir.view()
     expect(view.provider).toMatchObject({ staffGroupPath: '/yoda-staff-ad', employeeIdAttribute: 'employeeNumber', changedSyncMinutes: 30 })
     expect(view.defaultGroups).toEqual([])
@@ -155,7 +181,9 @@ describe.skipIf(!on)('the directory against a real Keycloak and OpenLDAP', { tim
     // Moving to ldaps:// needs the password again (8.6), then works.
     await expect(dir.save({ ...FORM, connectionUrl: 'ldaps://ldap.test:636', staffGroupDn: 'cn=yoda-staff-ad,ou=Groups,dc=example,dc=org', employeeIdAttribute: 'employeeNumber' }, actor)).rejects.toThrow(/bind_password_required/)
     const tls = await dir.save({ ...FORM, connectionUrl: 'ldaps://ldap.test:636', bindPassword: env.E2E_BIND_PW!, staffGroupDn: 'cn=yoda-staff-ad,ou=Groups,dc=example,dc=org', employeeIdAttribute: 'employeeNumber' }, actor)
-    expect(tls.warnings).toEqual([])
+    // A new server with the employee ID on is a change of its source too: held again.
+    expect(tls.warnings).toEqual(['claim_links_held'])
+    expect(held.change).toHaveLength(2)
     expect(await token('alice', env.E2E_USER_PW!)).toMatchObject({ employee_id: 'E1001' })
 
     // Off: disabled, nobody from the directory signs in; on again; removed with its users.

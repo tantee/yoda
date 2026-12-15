@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { OrgUnit, StaffProfile, UnlinkedPerson } from '@yoda/shared'
+import type { ClaimLinksState, OrgUnit, StaffProfile, UnlinkedPerson } from '@yoda/shared'
 import { useDisplay } from 'vuetify'
 import { datedFileName, staffRows, type EmploymentFilter } from '~/utils/staff'
 import { bangkokToday } from '~/utils/status'
@@ -22,6 +22,10 @@ const { downloadPath } = useUpload()
 const list = ref<StaffProfile[]>([])
 const units = ref<OrgUnit[]>([])
 const unlinked = ref<UnlinkedPerson[]>([])
+/** Automatic employee-ID links held after a change of the directory's source (1.88.0, M2); an HR admin resumes. */
+const claimLinks = ref<ClaimLinksState>({ held: null })
+const resuming = ref(false)
+const resumeError = ref('')
 const loaded = ref(false)
 const loadFailure = ref<unknown>(null)
 const q = ref('')
@@ -31,10 +35,11 @@ const employment = ref<EmploymentFilter>('active')
 async function load() {
   loadFailure.value = null
   try {
-    ;[list.value, units.value, unlinked.value] = await Promise.all([
+    ;[list.value, units.value, unlinked.value, claimLinks.value] = await Promise.all([
       api<StaffProfile[]>('/hr/staff'),
       api<OrgUnit[]>('/hr/units'),
       api<UnlinkedPerson[]>('/hr/unlinked'),
+      api<ClaimLinksState>('/hr/claim-links').catch(() => ({ held: null })),
     ])
     loaded.value = true
   } catch (e) {
@@ -43,6 +48,19 @@ async function load() {
 }
 onMounted(load)
 defineExpose({ load })
+
+async function resumeClaims() {
+  resuming.value = true
+  resumeError.value = ''
+  try {
+    claimLinks.value = await api<ClaimLinksState>('/hr/claim-links/resume', { method: 'POST', body: { reason: '' } })
+    await load()
+  } catch {
+    resumeError.value = t('staff.claimHold.failed')
+  } finally {
+    resuming.value = false
+  }
+}
 
 const rows = computed(() => staffRows(list.value, q.value, unitId.value, employment.value))
 const unitItems = computed(() => units.value.map(u => ({ value: u.id, title: `${locale.value === 'en' && u.nameEn ? u.nameEn : u.nameTh} (${u.code})` })))
@@ -96,6 +114,11 @@ const unitLabel = (p: StaffProfile) => (p.unit ? (locale.value === 'en' && p.uni
       </div>
     </div>
     <v-alert v-if="exportError" type="error" variant="tonal" density="compact" class="mb-3" data-testid="action-error">{{ exportError }}</v-alert>
+    <v-alert v-if="claimLinks.held" type="warning" variant="tonal" density="compact" class="mb-3" data-testid="staff-claims-held">
+      <div>{{ t('staff.claimHold.text', { at: date(claimLinks.held.since), by: claimLinks.held.byName ?? '–', attr: claimLinks.held.to || '–', host: claimLinks.held.host }) }}</div>
+      <div v-if="resumeError" class="text-error mt-1">{{ resumeError }}</div>
+      <v-btn v-if="hrAdmin" variant="flat" color="warning" size="small" class="mt-2" prepend-icon="mdi-link-variant" :loading="resuming" data-testid="staff-claims-resume" @click="resumeClaims">{{ t('staff.claimHold.resume') }}</v-btn>
+    </v-alert>
     <p class="text-caption text-medium-emphasis mb-3"><v-icon icon="mdi-eye-outline" size="x-small" aria-hidden="true" /> {{ t('staff.auditNote') }}</p>
 
     <ErrorState v-if="loadFailure" :error="loadFailure" data-testid="staff-error" @retry="load" />

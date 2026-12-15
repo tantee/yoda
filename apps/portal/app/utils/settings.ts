@@ -684,7 +684,7 @@ export type AuditLine = {
 /** Workflow editor rows (source `workflows`), one verb each. */
 const WORKFLOW_ACTIONS = ['created', 'cloned', 'draft_saved', 'draft_discarded', 'deleted', 'published', 'archived', 'restored', 'base_adopted', 'base_dismissed', 'exported', 'imported', 'items_moved', 'policy_set'].map(a => `workflow.${a}`)
 /** The built-in Keycloak's directory (routes/keycloak-directory.ts in core). */
-const DIRECTORY_ACTIONS = ['save', 'sync', 'ca', 'ca_remove', 'restart', 'disable', 'enable', 'keep_users', 'remove_users'].map(a => `directory.${a}`)
+const DIRECTORY_ACTIONS = ['save', 'sync', 'ca', 'ca_remove', 'restart', 'disable', 'enable', 'keep_users', 'remove_users', 'employee_id'].map(a => `directory.${a}`)
 const ACTIONS = new Set(['set', 'clear', 'import', 'derived', 'test', 'setup.completed', 'channel_chat.rate_limited', 'channel_chat.push_quota', ...WORKFLOW_ACTIONS, ...DIRECTORY_ACTIONS])
 
 /** One audit row as display parts; secrets show fingerprints only. */

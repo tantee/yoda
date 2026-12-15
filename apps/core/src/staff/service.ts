@@ -425,16 +425,25 @@ export async function linkByClaim(deps: WorkDeps, me: Me, claim: string | null):
       .limit(1)
     // A record with a certification this person recorded or verified waits too (M1-ter, G1).
     const certifier = !leads && (await certifiedBy(tx, me.id, row.id))
-    if (leads || certifier) {
+    // 1.88.0 (M2): an admin changed where the claim comes from; every claim waits until an HR admin resumes links.
+    const [dept] = !leads && !certifier ? await tx.select({ held: departmentSettings.claimLinksHeld }).from(departmentSettings).where(eq(departmentSettings.id, 1)) : []
+    const held = !!dept?.held
+    if (leads || certifier || held) {
       await tx.update(staffProfiles).set({ pendingPersonId: me.id, version: sql`${staffProfiles.version} + 1`, updatedAt: sql`now()` }).where(eq(staffProfiles.id, row.id))
-      const why = leads ? 'the record leads people' : 'the person recorded or verified one of its certifications'
+      const why = leads
+        ? 'the record leads people'
+        : certifier
+          ? 'the person recorded or verified one of its certifications'
+          : "the directory's employee_id source changed and automatic links are held"
       await audit(tx, { actorId: null, action: 'link_hold', ...subject, reason: `directory employee_id claim: ${why}, held for an HR admin`, after: { pendingPersonId: me.id } })
       await notifyHrAdmins(ctx, {
         kind: 'action',
         title: `รอยืนยันการผูกบัญชี: ${who} → ${row.employeeId}`,
         body: leads
           ? `บัญชีนี้เข้าสู่ระบบด้วยรหัสพนักงาน ${row.employeeId} (${row.displayName}) ซึ่งมีผู้ใต้บังคับบัญชาอยู่ จึงยังไม่ผูกให้อัตโนมัติ ตรวจสอบแล้วอนุมัติหรือปฏิเสธในทะเบียนบุคลากร`
-          : `บัญชีนี้เข้าสู่ระบบด้วยรหัสพนักงาน ${row.employeeId} (${row.displayName}) ซึ่งเจ้าของบัญชีเป็นผู้บันทึกหรือยืนยันการรับรองของระเบียนนี้เอง จึงยังไม่ผูกให้อัตโนมัติ ให้ผู้ดูแลฝ่ายบุคคลคนอื่นตรวจสอบแล้วอนุมัติพร้อมเหตุผล หรือปฏิเสธ`,
+          : held
+            ? `บัญชีนี้เข้าสู่ระบบด้วยรหัสพนักงาน ${row.employeeId} (${row.displayName}) หลังผู้ดูแลระบบเปลี่ยนแหล่งรหัสพนักงานของไดเรกทอรี จึงยังไม่ผูกให้อัตโนมัติ ตรวจสอบแล้วอนุมัติหรือปฏิเสธในทะเบียนบุคลากร`
+            : `บัญชีนี้เข้าสู่ระบบด้วยรหัสพนักงาน ${row.employeeId} (${row.displayName}) ซึ่งเจ้าของบัญชีเป็นผู้บันทึกหรือยืนยันการรับรองของระเบียนนี้เอง จึงยังไม่ผูกให้อัตโนมัติ ให้ผู้ดูแลฝ่ายบุคคลคนอื่นตรวจสอบแล้วอนุมัติพร้อมเหตุผล หรือปฏิเสธ`,
         link: '/admin/people?tab=directory',
         dedupeKey: `hr-claim-hold:${row.id}:${me.id}`,
       })

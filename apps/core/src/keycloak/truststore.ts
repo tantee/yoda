@@ -1,6 +1,6 @@
 import { X509Certificate } from 'node:crypto'
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { basename, join } from 'node:path'
 import type { DirectoryCaView, DirectoryCert } from '@yoda/shared'
 
 /**
@@ -19,13 +19,24 @@ import type { DirectoryCaView, DirectoryCert } from '@yoda/shared'
 export const CA_PREFIX = 'yoda-directory-ca-'
 /** How long a restart counts as in progress after the request (Keycloak takes about a minute). */
 const RESTART_WINDOW_MS = 3 * 60_000
+/**
+ * The fewest minutes between two restart requests, whoever asks (security review of 1.88.0, M1): no session, however
+ * many admins or tokens, can keep sign-in down. A request is only taken while a change waits for one.
+ */
+export const RESTART_COOLDOWN_MS = 10 * 60_000
+/** A lock left by a process that died while asking is stale after this. */
+const LOCK_STALE_MS = 60_000
 /** The command for the host, in the install folder (docs/operations.md, section 3: the `dc` alias). */
 export const RESTART_COMMAND = 'docker compose --env-file .env --env-file release.env -f docker-compose.yml -f docker-compose.prod.yml restart keycloak'
 
 type State = { changedAt?: string; requestedAt?: string; confirmedAt?: string }
 
 export class TruststoreError extends Error {
-  constructor(readonly code: 'unavailable' | 'not_pem' | 'private_key' | 'not_ca' | 'expired' | 'too_many') {
+  constructor(
+    readonly code: 'unavailable' | 'not_pem' | 'private_key' | 'not_ca' | 'expired' | 'too_many' | 'restart_not_needed' | 'restart_cooldown' | 'restart_busy',
+    /** For restart_cooldown: seconds until a request is taken again. */
+    readonly retryAfter?: number,
+  ) {
     super(`truststore: ${code}`)
     this.name = 'TruststoreError'
   }
@@ -100,8 +111,9 @@ export class Truststore {
     }
   }
 
+  /** Written beside the volume's root (never inside certs/, which Keycloak reads), then renamed into place. */
   private writeAtomic(file: string, text: string, mode: number): void {
-    const tmp = `${file}.tmp`
+    const tmp = this.path(`.${basename(file)}.tmp`)
     writeFileSync(tmp, text, { mode })
     chmodSync(tmp, mode)
     renameSync(tmp, file)
@@ -165,11 +177,31 @@ export class Truststore {
     return true
   }
 
-  /** Asks the keycloak container to restart (ops/keycloak/start.sh watches the file every 5 s). */
+  /**
+   * Asks the keycloak container to restart (ops/keycloak/start.sh watches the file every 5 s). Taken only while a
+   * change waits for a restart (`needed`), at most once per RESTART_COOLDOWN_MS across every session, and by one caller
+   * at a time (an exclusive lock file, so two requests never both pass the checks).
+   */
   requestRestart(): void {
-    const now = this.now()
-    this.writeAtomic(this.path('restart-request'), `${Math.floor(now.getTime() / 1000)}\n`, 0o644)
-    this.saveState({ requestedAt: now.toISOString() })
+    const lock = this.path('restart.lock')
+    try {
+      if (existsSync(lock) && this.now().getTime() - statSync(lock).mtimeMs > LOCK_STALE_MS) rmSync(lock, { force: true })
+      closeSync(openSync(lock, 'wx', 0o600))
+    } catch {
+      throw new TruststoreError('restart_busy')
+    }
+    try {
+      const now = this.now()
+      const last = Date.parse(this.state().requestedAt ?? '')
+      if (Number.isFinite(last) && now.getTime() - last < RESTART_COOLDOWN_MS) {
+        throw new TruststoreError('restart_cooldown', Math.ceil((last + RESTART_COOLDOWN_MS - now.getTime()) / 1000))
+      }
+      if (this.view().restart !== 'needed') throw new TruststoreError('restart_not_needed')
+      this.writeAtomic(this.path('restart-request'), `${Math.floor(now.getTime() / 1000)}\n`, 0o644)
+      this.saveState({ requestedAt: now.toISOString() })
+    } finally {
+      rmSync(lock, { force: true })
+    }
   }
 
   /** A TLS test passed: Keycloak trusts what is there now. */

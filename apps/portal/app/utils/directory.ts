@@ -42,13 +42,30 @@ export function switchVendor(f: DirectoryFormState, vendor: DirectoryVendor): vo
 
 export const isLdaps = (url: string) => /^ldaps:\/\//i.test(url.trim())
 
+/** ldap:// without StartTLS: the bind and every directory password cross the network in clear. */
+export const isCleartext = (f: Pick<DirectoryFormState, 'connectionUrl' | 'startTls'>) => /^ldap:\/\//i.test(f.connectionUrl.trim()) && !f.startTls
+
+const sameUrl = (a: string, b: string) => a.trim().replace(/\/$/, '').toLowerCase() === b.trim().replace(/\/$/, '').toLowerCase()
+
+/**
+ * Saving changes where `employee_id` comes from (the attribute, or the server while it is on): it links people to HR
+ * records, so the admin confirms it first (core refuses it otherwise; security review of 1.88.0, M2).
+ */
+export function employeeIdSourceChange(f: DirectoryFormState, view: DirectoryView | null): boolean {
+  const before = view?.provider?.employeeIdAttribute ?? ''
+  const after = f.employeeIdAttribute.trim()
+  if (before !== after) return true
+  return !!after && !!view?.provider && !sameUrl(view.provider.connectionUrl, f.connectionUrl)
+}
+
 /** What the form sends to save (the password only when typed: empty keeps the one Keycloak has). */
-export function directoryBody(f: DirectoryFormState): DirectorySaveBody {
+export function directoryBody(f: DirectoryFormState, confirmEmployeeIdChange = false): DirectorySaveBody {
   const { bindPassword, ...rest } = f
   return {
     ...rest,
     connectionUrl: f.connectionUrl.trim(),
     startTls: isLdaps(f.connectionUrl) ? false : f.startTls,
+    confirmEmployeeIdChange,
     ...(bindPassword ? { bindPassword } : {}),
   }
 }
@@ -75,6 +92,8 @@ const CODES = new Set([
   'host_unknown', 'connect_failed', 'tls_untrusted', 'bind_failed', 'users_dn_not_found', 'staff_group_not_found', 'blocked_address',
   'keycloak_unreachable', 'bind_password_required', 'staff_group_locked', 'staff_group_reset', 'sync_running', 'not_configured',
   'ca_not_pem', 'ca_private_key', 'ca_not_ca', 'ca_expired', 'ca_too_many', 'truststore_unavailable', 'rate_limited',
+  'staff_group_exists', 'staff_group_invalid', 'cleartext_bind', 'claim_links_held', 'employee_id_confirm',
+  'restart_not_needed', 'restart_cooldown', 'restart_busy',
 ])
 
 /** The message key for a directory code (`settings.directory.code.<code>`), the generic one for anything else. */
@@ -82,10 +101,12 @@ export const directoryCodeKey = (code: string | null | undefined): string =>
   code && CODES.has(code) ? `settings.directory.code.${code}` : 'settings.directory.code.failed'
 
 /** A failed call as { reauth } or the code to explain. */
-export function directoryFailure(e: unknown): { reauth: boolean; code: string } {
-  const data = (e as { data?: { error?: string; reason?: string } })?.data
+export function directoryFailure(e: unknown): { reauth: boolean; code: string; count?: number; retryAfter?: number } {
+  const data = (e as { data?: { error?: string; reason?: string; count?: number; retryAfter?: number } })?.data
   if (data?.error === 'reauth_required') return { reauth: true, code: 'reauth' }
-  if (data?.error === 'directory_failed' || data?.error === 'invalid_state') return { reauth: false, code: data.reason ?? 'failed' }
+  if (data?.error === 'directory_failed' || data?.error === 'invalid_state') {
+    return { reauth: false, code: data.reason ?? 'failed', ...(data.count !== undefined ? { count: data.count } : {}), ...(data.retryAfter ? { retryAfter: data.retryAfter } : {}) }
+  }
   if (data?.error === 'rate_limited') return { reauth: false, code: 'rate_limited' }
   return { reauth: false, code: 'failed' }
 }

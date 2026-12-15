@@ -1,7 +1,7 @@
 import type { DirectoryView } from '@yoda/shared'
 import { describe, expect, it } from 'vitest'
 import DirectoryLdap from '../app/components/settings/DirectoryLdap.vue'
-import { directoryBody, directoryCodeKey, directoryDirty, directoryFailure, directoryForm, directoryIssue, switchVendor } from '../app/utils/directory'
+import { directoryBody, directoryCodeKey, directoryDirty, directoryFailure, directoryForm, directoryIssue, employeeIdSourceChange, isCleartext, switchVendor } from '../app/utils/directory'
 import en from '../i18n/locales/en.json'
 import th from '../i18n/locales/th.json'
 import { render } from './support/render'
@@ -9,7 +9,7 @@ import { render } from './support/render'
 // System settings → Sign-in → Directory (AD/LDAP): the form helpers and the card's states. Placeholder values only.
 
 const CA = { available: true, certs: [], restart: 'none' as const, changedAt: null, requestedAt: null, command: 'docker compose restart keycloak' }
-const EMPTY: DirectoryView = { available: true, reachable: true, error: null, provider: null, otherProviders: [], lastSync: null, staffGroup: '/yoda-staff', staffGroupLocked: false, defaultGroups: ['/yoda-staff'], ca: CA }
+const EMPTY: DirectoryView = { available: true, reachable: true, error: null, provider: null, otherProviders: [], lastSync: null, staffGroup: '/yoda-staff', staffGroupLocked: false, defaultGroups: ['/yoda-staff'], ca: CA, employeeIdLinks: 0, claimLinksHeldSince: null }
 const SET: DirectoryView = {
   ...EMPTY,
   provider: {
@@ -56,7 +56,10 @@ describe('directory form helpers', () => {
   })
 
   it('every code has a message in Thai and English; unknown codes get the generic one', () => {
-    const codes = ['host_unknown', 'connect_failed', 'tls_untrusted', 'bind_failed', 'users_dn_not_found', 'staff_group_not_found', 'blocked_address', 'bind_password_required', 'ca_not_ca', 'rate_limited']
+    const codes = [
+      'host_unknown', 'connect_failed', 'tls_untrusted', 'bind_failed', 'users_dn_not_found', 'staff_group_not_found', 'blocked_address', 'bind_password_required', 'ca_not_ca', 'rate_limited',
+      'staff_group_exists', 'staff_group_invalid', 'cleartext_bind', 'claim_links_held', 'employee_id_confirm', 'restart_not_needed', 'restart_cooldown', 'restart_busy',
+    ]
     for (const c of codes) {
       const key = directoryCodeKey(c).split('.').pop()!
       expect(key).toBe(c)
@@ -66,6 +69,32 @@ describe('directory form helpers', () => {
     expect(directoryCodeKey('weird')).toBe('settings.directory.code.failed')
     expect(directoryFailure({ data: { error: 'reauth_required' } })).toEqual({ reauth: true, code: 'reauth' })
     expect(directoryFailure({ data: { error: 'directory_failed', reason: 'bind_failed' } })).toEqual({ reauth: false, code: 'bind_failed' })
+    expect(directoryFailure({ data: { error: 'invalid_state', reason: 'employee_id_confirm', count: 3 } })).toEqual({ reauth: false, code: 'employee_id_confirm', count: 3 })
+    expect(directoryFailure({ data: { error: 'invalid_state', reason: 'restart_cooldown', retryAfter: 420 } })).toEqual({ reauth: false, code: 'restart_cooldown', retryAfter: 420 })
+  })
+
+  it('a change of the employee-ID source (attribute, or server while it is on) is confirmed; the body says so (M2)', () => {
+    const f = directoryForm(SET)
+    expect(employeeIdSourceChange(f, SET)).toBe(false)
+    expect(directoryBody(f).confirmEmployeeIdChange).toBe(false)
+    f.connectionUrl = 'ldaps://DC01.example.org:636/'
+    expect(employeeIdSourceChange(f, SET)).toBe(false)
+    f.connectionUrl = 'ldaps://dc02.example.org:636'
+    expect(employeeIdSourceChange(f, SET)).toBe(true)
+    const g = directoryForm(SET)
+    g.employeeIdAttribute = 'employeeNumber'
+    expect(employeeIdSourceChange(g, SET)).toBe(true)
+    g.employeeIdAttribute = ''
+    expect(employeeIdSourceChange(g, SET)).toBe(true)
+    expect(directoryBody(g, true).confirmEmployeeIdChange).toBe(true)
+    // A new connection without the employee ID changes nothing there.
+    expect(employeeIdSourceChange(directoryForm(EMPTY), EMPTY)).toBe(false)
+  })
+
+  it('ldap:// without StartTLS is cleartext (L5)', () => {
+    expect(isCleartext({ connectionUrl: 'ldap://dc01.example.org', startTls: false })).toBe(true)
+    expect(isCleartext({ connectionUrl: 'LDAP://dc01.example.org', startTls: true })).toBe(false)
+    expect(isCleartext({ connectionUrl: 'ldaps://dc01.example.org', startTls: false })).toBe(false)
   })
 })
 
@@ -100,6 +129,16 @@ describe('DirectoryLdap card', () => {
     expect(html).toContain('data-testid="directory-disable"')
     expect(html).toContain('data-testid="directory-staff"')
     expect(html).toContain('data-testid="directory-employee"')
+  })
+
+  it('cleartext ldap:// warns; employee-ID links held say since when; the attribute must be safe', async () => {
+    const html = await render(DirectoryLdap, {
+      initial: { ...SET, provider: { ...SET.provider!, connectionUrl: 'ldap://dc01.example.org:389' }, claimLinksHeldSince: '2026-12-15T03:00:00Z' },
+    })
+    expect(html).toContain('data-testid="directory-cleartext"')
+    expect(html).toContain('data-testid="directory-claims-held"')
+    expect(html).toContain('settings.directory.employeeIdSafe')
+    expect(await render(DirectoryLdap, { initial: SET })).not.toContain('directory-cleartext')
   })
 
   it('Keycloak not answering: says so, no form', async () => {

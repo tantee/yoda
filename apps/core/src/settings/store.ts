@@ -598,8 +598,9 @@ export class SettingsStore {
   }
 
   /** A test run (§5.4): who, which action, the result code; never a value. */
-  async recordTest(category: SettingCategory, action: string, result: string, actor: SettingActor): Promise<void> {
-    await this.db.insert(settingsAudit).values({ ...this.auditActor(actor), action: 'test', key: null, newValue: { test: action, category }, result })
+  /** `detail`: what the test reached (a host, an account name), never a secret. */
+  async recordTest(category: SettingCategory, action: string, result: string, actor: SettingActor, detail?: Record<string, string>): Promise<void> {
+    await this.db.insert(settingsAudit).values({ ...this.auditActor(actor), action: 'test', key: null, newValue: { ...detail, test: action, category }, result })
   }
 
   /** The audit log, newest first, `limit` rows before `cursor` (an id). Secret rows carry fingerprints only. */

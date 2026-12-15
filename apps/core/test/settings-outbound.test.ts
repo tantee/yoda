@@ -233,3 +233,15 @@ describe('safeFetch', () => {
     expect(String(err.message)).not.toContain('127.0.0.1')
   })
 })
+
+describe('compose names (security review of 1.88.0, L1)', () => {
+  it('blocks the built-in Keycloak side and Docker container names, with a trailing dot or in another case', async () => {
+    const lookup = async () => [{ address: '10.1.2.3', family: 4 }]
+    for (const host of ['keycloak', 'KEYCLOAK.', 'proxy..', 'caddy', 'init', 'yoda-keycloak-1', 'yoda_postgres_1', 'eagleray-proxy-12.']) {
+      await expect(resolveOutbound(host, { lookup }), host).rejects.toMatchObject({ code: 'blocked_host' })
+    }
+    for (const host of ['keycloak.example.org', 'proxy1.example.org', 'dc01.example.org']) {
+      await expect(resolveOutbound(host, { lookup }), host).resolves.toMatchObject({ address: '10.1.2.3' })
+    }
+  })
+})

@@ -11,7 +11,7 @@ import MockShell from '../task-views/MockShell.vue'
 const route = useRoute()
 const view = computed(() => String(route.params.view ?? 'connected'))
 const CA = { available: true, certs: [], restart: 'none' as const, changedAt: null, requestedAt: null, command: 'docker compose --env-file .env --env-file release.env -f docker-compose.yml -f docker-compose.prod.yml restart keycloak' }
-const NEW: DirectoryView = { available: true, reachable: true, error: null, provider: null, otherProviders: [], lastSync: null, staffGroup: '/yoda-staff', staffGroupLocked: false, defaultGroups: ['/yoda-staff'], ca: CA }
+const NEW: DirectoryView = { available: true, reachable: true, error: null, provider: null, otherProviders: [], lastSync: null, staffGroup: '/yoda-staff', staffGroupLocked: false, defaultGroups: ['/yoda-staff'], ca: CA, employeeIdLinks: 0, claimLinksHeldSince: null }
 const CONNECTED: DirectoryView = {
   ...NEW,
   provider: {
