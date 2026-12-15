@@ -1,4 +1,4 @@
-import { AI_PRESETS, AI_PRESET_IDS, inferPreset, type SettingView } from '@yoda/shared'
+import { AI_MODEL_SPEC_RE, AI_PRESETS, AI_PRESET_IDS, inferPreset, type SettingView } from '@yoda/shared'
 import { describe, expect, it } from 'vitest'
 import type { AiModelInfo, AiProviderEntry, AiProviderView } from '@yoda/shared'
 import {
@@ -199,6 +199,25 @@ describe('per-role provider and model', () => {
     expect(roleProviders(SAVED, 'draft').map(e => e.id)).toEqual(['anthropic', 'custom'])
     expect(modelAfterProviderChange('anthropic', 'draft', 'gpt-x')).toBe('claude-opus-5-5')
     expect(modelAfterProviderChange('openrouter', 'fast', 'vendor/a', [{ id: 'vendor/a' }])).toBe('vendor/a')
+  })
+
+  it('a self-hosted server: a role moving there gets a model it lists, slash-and-dot ids kept whole (1.87.1)', () => {
+    const nim: AiModelInfo[] = [{ id: 'nvidia/nv-embedqa-e5-v5' }, { id: 'qwen/qwen3.5-35b-a3b' }]
+    expect(modelAfterProviderChange('vllm', 'fast', 'claude-haiku-5-5', nim)).toBe('qwen/qwen3.5-35b-a3b')
+    expect(modelAfterProviderChange('vllm', 'draft', '', nim)).toBe('qwen/qwen3.5-35b-a3b')
+    expect(modelAfterProviderChange('vllm', 'embed', '', nim)).toBe('nvidia/nv-embedqa-e5-v5')
+    // A listed suggestion first; Ollama's untagged names match `:latest`.
+    expect(modelAfterProviderChange('vllm', 'fast', '', [{ id: 'aaa/chat' }, { id: 'Qwen/Qwen3-32B' }])).toBe('Qwen/Qwen3-32B')
+    expect(modelAfterProviderChange('ollama', 'embed', '', [{ id: 'bge-m3:latest' }])).toBe('bge-m3')
+    // No list, or a cloud catalog (aliases it does not list): the suggestion as before.
+    expect(modelAfterProviderChange('vllm', 'fast', '', [])).toBe('typhoon-ai/typhoon2.5-qwen3-30b-a3b')
+    expect(modelAfterProviderChange('openrouter', 'draft', '', [{ id: 'aaa/model' }])).toBe('~anthropic/claude-sonnet-latest')
+    // The role value and the picker keep `qwen/qwen3.5-35b-a3b` whole (only the first colon splits).
+    expect(roleValue('nim', 'qwen/qwen3.5-35b-a3b')).toBe('nim:qwen/qwen3.5-35b-a3b')
+    expect(roleParts('nim:qwen/qwen3.5-35b-a3b')).toEqual({ provider: 'nim', model: 'qwen/qwen3.5-35b-a3b' })
+    expect(AI_MODEL_SPEC_RE.test('nim:qwen/qwen3.5-35b-a3b')).toBe(true)
+    expect(modelListed(nim, 'qwen/qwen3.5-35b-a3b')).toBe(true)
+    expect(searchModels(nim, 'qwen3.5').map(m => m.id)).toEqual(['qwen/qwen3.5-35b-a3b'])
   })
 })
 

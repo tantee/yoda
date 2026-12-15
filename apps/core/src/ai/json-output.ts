@@ -35,15 +35,32 @@ export function jsonObjectCandidates(text: string): string[] {
   return out
 }
 
-/** A text answer without `<think>…</think>` blocks (some models put their thinking in the answer text). */
-export function cleanThinking(text: string): string {
-  return /<think(?:ing)?>/i.test(text) ? text.replace(/<think(?:ing)?>[\s\S]*?(?:<\/think(?:ing)?>|$)/gi, '').trim() : text
+const THINK_BLOCK = /<think(?:ing)?>[\s\S]*?(?:<\/think(?:ing)?>|$)/gi
+const THINK_OPEN = /<think(?:ing)?>/i
+const THINK_CLOSE = /<\/think(?:ing)?>/i
+
+/**
+ * The text without its thinking: `<think>…</think>` blocks (an unclosed one runs to the end), and thinking before a
+ * lone `</think>` (1.87.1). Qwen3's and Qwen3.5's chat templates open the `<think>` block in the prompt, so a server
+ * that does not split the reasoning out (vLLM without `--reasoning-parser`) returns the thinking, then `</think>`, then
+ * the answer, with no opening tag.
+ */
+function stripThinking(text: string): string {
+  let t = text
+  const close = THINK_CLOSE.exec(t)
+  const open = THINK_OPEN.exec(t)
+  if (close && (!open || close.index < open.index)) t = t.slice(close.index + close[0].length)
+  return t.replace(THINK_BLOCK, '')
 }
 
-/** The text without `<think>…</think>` blocks (an unclosed one runs to the end) and with code fences unwrapped. */
+/** A text answer without its thinking (some models put their thinking in the answer text; see stripThinking). */
+export function cleanThinking(text: string): string {
+  return /<\/?think(?:ing)?>/i.test(text) ? stripThinking(text).trim() : text
+}
+
+/** The text without its thinking (see stripThinking) and with code fences unwrapped. */
 export function cleanModelText(text: string): string {
-  return text
-    .replace(/<think(?:ing)?>[\s\S]*?(?:<\/think(?:ing)?>|$)/gi, '')
+  return stripThinking(text)
     .replace(/```[a-zA-Z]*\s*\n?([\s\S]*?)```/g, '$1')
     .trim()
 }

@@ -880,7 +880,10 @@ export class AiGateway {
         else if (part.type === 'tool-error') emit({ type: 'tool-result', id: part.toolCallId, name: part.toolName, ok: false, output: null })
         else if (part.type === 'finish-step') emit({ type: 'step-end', finishReason: part.finishReason })
       }
-      text = await result.text
+      // A model that thinks in the answer text (`<think>` blocks, or Qwen's lone `</think>`): the reply kept is the
+      // answer only (1.87.1). The live stream still shows what came; a server that splits the reasoning out
+      // (vLLM's `--reasoning-parser`) sends it as reasoning instead.
+      text = cleanThinking(await result.text)
       const usage = await result.totalUsage
       const steps = await result.steps
       if (streamError) throw streamError
@@ -891,7 +894,7 @@ export class AiGateway {
       // What the model wrote before its last step ("let me check…"), kept in case no answer comes.
       earlierText = steps
         .slice(0, -1)
-        .map((st) => st.text.trim())
+        .map((st) => cleanThinking(st.text).trim())
         .filter(Boolean)
         .join('\n\n')
       servedModel = steps.at(-1)?.response.modelId ?? null
@@ -1068,7 +1071,7 @@ export class AiGateway {
       const steps = await result.steps
       if (streamError) throw streamError
       const last = steps.at(-1)
-      return { text: last?.text ?? '', inputTokens, outputTokens, summary: last ? summarizeStep(last) : null, error: null }
+      return { text: cleanThinking(last?.text ?? ''), inputTokens, outputTokens, summary: last ? summarizeStep(last) : null, error: null }
     } catch (err) {
       return { text: '', inputTokens, outputTokens, summary: null, error: errorSummary(streamError ?? err) }
     }

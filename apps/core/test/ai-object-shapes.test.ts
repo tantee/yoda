@@ -125,6 +125,12 @@ describe('structured output: the shapes providers return', () => {
     expect(r.ok).toBe(true)
   })
 
+  it('Qwen3 / Qwen3.5 thinking with only a closing </think> (the template opened it): the draft in the thinking is skipped', async () => {
+    const draft = JSON.stringify({ ...GOOD, recommendation: 'ร่างแรก ยังไม่ใช่คำตอบ' })
+    const r = await run([{ text: `Okay, let me draft it first:\n${draft}\nNo, refine it.\n</think>\n\n${JSON_TEXT}` }])
+    expect(r.ok && r.object.recommendation).toBe(GOOD.recommendation)
+  })
+
   it('the answer only in the reasoning field parses', async () => {
     const r = await run([{ reasoning: `Let me write it.\n${JSON_TEXT}`, reasoningTokens: 400 }])
     expect(r.ok).toBe(true)

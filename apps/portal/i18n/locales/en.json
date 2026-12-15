@@ -2633,6 +2633,8 @@
       "passed": "Passed",
       "passedWarnings": "Passed, with warnings",
       "modelsUnlistedReason": "Could not list the models ({reason}); the other steps still ran",
+      "modelNotFoundUnchosen": "The provider does not have {model}. No role uses this provider yet, so the test tried that model; choose a model for Fast jobs or Drafting",
+      "modelTriedNoRole": "No role uses this provider yet, so the test tried {model}. Choose a model for Fast jobs or Drafting",
       "failed": "Failed",
       "seconds": "{s} s",
       "code": {

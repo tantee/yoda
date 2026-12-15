@@ -26,6 +26,7 @@ import {
   checkPlatformError,
   registerWebhook,
   checkMessage,
+  checkModelNote,
   draftChanges,
   enumOptions,
   fieldKind,
@@ -410,6 +411,22 @@ describe('test result codes', () => {
     expect(checkDetails({ id: 'models', ok: true, ms: 1, warning: true, code: 'model_not_listed', detail: { models: 2, ids: ['a', 'b'], missing: ['c'] } })).toEqual(['models: 2', 'missing: c'])
     for (const key of ['settings.test.modelsUnlistedReason', 'settings.test.passedWarnings']) expect(hasText(key), key).toBe(true)
   })
+  it('a model the provider test tried with no role choosing it: the failure says so, a pass gets a note (1.87.1)', () => {
+    const t = (key: string, named?: Record<string, string>) => `${key}${named && Object.keys(named).length ? JSON.stringify(named) : ''}`
+    const model = 'typhoon-ai/typhoon2.5-qwen3-30b-a3b'
+    expect(checkMessage({ code: 'model_not_found', detail: { model, source: 'preset' } }, t)).toBe(`settings.test.modelNotFoundUnchosen{"model":"${model}"}`)
+    expect(checkMessage({ code: 'model_not_found', detail: { model: 'qwen/qwen3.5-35b-a3b', source: 'listed' } }, t)).toBe('settings.test.modelNotFoundUnchosen{"model":"qwen/qwen3.5-35b-a3b"}')
+    // A role's own model, or the whole-card check (no source): the plain wording.
+    expect(checkMessage({ code: 'model_not_found', detail: { model, source: 'role' } }, t)).toBe('settings.test.code.model_not_found')
+    expect(checkMessage({ code: 'model_not_found', detail: { priced: true } }, t)).toBe('settings.test.code.model_not_found')
+    const passed = { id: 'completion', ok: true, ms: 1, detail: { model: 'qwen/qwen3.5-35b-a3b', source: 'listed' } }
+    expect(checkModelNote(passed)).toEqual({ key: 'settings.test.modelTriedNoRole', named: { model: 'qwen/qwen3.5-35b-a3b' } })
+    expect(checkModelNote({ ...passed, detail: { model: 'x', source: 'role' } })).toBeNull()
+    expect(checkModelNote({ ...passed, ok: false, code: 'model_not_found' })).toBeNull()
+    // The model is shown; the source is worded, not shown raw.
+    expect(checkDetails(passed)).toEqual(['model: qwen/qwen3.5-35b-a3b'])
+    for (const key of ['settings.test.modelNotFoundUnchosen', 'settings.test.modelTriedNoRole']) expect(hasText(key), key).toBe(true)
+  })
   it('every code core can return is known and has th and en text', () => {
     const core = ['settings/tests.ts', 'settings/outbound.ts', 'local/oidc-change.ts', 'routes/setup-wizard.ts'].map(f => readFileSync(new URL(`../../core/src/${f}`, import.meta.url), 'utf8')).join('\n')
     const found = new Set<string>()
@@ -708,6 +725,16 @@ describe('TestResult, ApplyHint, RestartBanner', () => {
     const clean = await render(TestResult, { result: { ...result, checks: [result.checks[1]!] } })
     expect(clean).toContain('settings.test.passed')
     expect(clean).not.toContain('passedWarnings')
+  })
+  it('a completion that tried a model no role chose shows which, and the note to choose one (1.87.1)', async () => {
+    const tried = { id: 'completion', ok: true, ms: 900, detail: { model: 'qwen/qwen3.5-35b-a3b', source: 'listed' } }
+    const html = await render(TestResult, { result: { action: 'ai' as const, ok: true, checks: [tried] } })
+    expect(html).toContain('model: qwen/qwen3.5-35b-a3b')
+    expect(html).toContain('settings.test.modelTriedNoRole(model=qwen/qwen3.5-35b-a3b)')
+    expect(html).not.toContain('source:')
+    const failed = await render(TestResult, { result: { action: 'ai' as const, ok: false, checks: [{ ...tried, ok: false, code: 'model_not_found', detail: { model: 'typhoon-ai/typhoon2.5-qwen3-30b-a3b', source: 'preset' } }] } })
+    expect(failed).toContain('settings.test.modelNotFoundUnchosen(model=typhoon-ai/typhoon2.5-qwen3-30b-a3b)')
+    expect(failed).not.toContain('modelTriedNoRole')
   })
   it('apply hints and the restart banner', async () => {
     expect(await render(ApplyHint, { mode: 'reconnect' })).toContain('settings.apply.reconnect')

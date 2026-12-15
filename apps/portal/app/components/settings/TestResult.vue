@@ -2,7 +2,7 @@
 import type { SettingsTestResult } from '@yoda/shared'
 import { useI18n } from '#imports'
 import { computed } from 'vue'
-import { checkDetails, checkHintKey, checkLabelKey, checkMessage, checkPlatformError } from '~/utils/settings'
+import { checkDetails, checkHintKey, checkLabelKey, checkMessage, checkModelNote, checkPlatformError } from '~/utils/settings'
 
 /**
  * The result of a test button (proposal §5.2, 8.5): pass or fail, then each check with its time and, on failure,
@@ -44,6 +44,9 @@ const label = (id: string) => props.names?.[id] ?? t(checkLabelKey(id))
           <span v-if="!c.ok || c.warning"> · <span data-testid="test-code">{{ message(c) }}</span></span>
           <span v-for="d in checkDetails(c)" :key="d" class="setting-code ml-1">{{ d }}</span>
           <span v-if="checkPlatformError(c)" class="test-result__error" data-testid="test-platform-error">{{ t('settings.test.platformError', { message: checkPlatformError(c) }) }}</span>
+          <span v-if="checkModelNote(c)" class="test-result__hint" data-testid="test-model-note">
+            <v-icon icon="mdi-information-outline" size="14" aria-hidden="true" />{{ t(checkModelNote(c)!.key, checkModelNote(c)!.named) }}
+          </span>
           <span v-if="checkHintKey(c)" class="test-result__hint" :data-hint="c.detail?.hint" data-testid="test-hint">
             <v-icon icon="mdi-lightbulb-on-outline" size="14" aria-hidden="true" />{{ t(checkHintKey(c)!) }}
           </span>

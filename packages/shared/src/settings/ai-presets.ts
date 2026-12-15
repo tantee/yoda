@@ -256,6 +256,16 @@ export function splitModelId(id: string): { provider: string; model: string } {
   return { provider: id.slice(0, i), model: id.slice(i + 1) }
 }
 
+/**
+ * A model id that looks like an embedding (or reranking, speech, image) model rather than a chat model (1.87.1): the
+ * provider test picks a chat model from a server's list with it when no role on that provider chose one. A guess
+ * from the name only (`BAAI/bge-m3`, `text-embedding-3-small`, `nvidia/nv-embedqa-e5-v5`, `intfloat/e5-large`).
+ */
+export function looksLikeEmbeddingModel(model: string): boolean {
+  const name = model.trim().toLowerCase().split('/').at(-1)!
+  return /embed|rerank|(?:^|[-_.:])(?:bge|e5|gte|minilm|mpnet|whisper|tts|clip|dall-e)(?:$|[-_.:])/.test(name)
+}
+
 export const isAiProviderSlot = (s: string): s is AiProviderSlot => (AI_PROVIDER_SLOTS as readonly string[]).includes(s)
 
 /**

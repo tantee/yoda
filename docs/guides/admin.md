@@ -114,10 +114,13 @@ setting.
   another cloud type writes that provider's address, and the saved key is cleared, so a key is never sent to
   another provider: enter the new provider's key in the same save.
 - **Test connection** on each card lists the provider's models (they then show in the model lists), asks one tiny
-  question with the model it serves (or the type's suggestion), and makes one embedding when it serves the
+  question with the model a role chose on it (fast, then draft), and makes one embedding when it serves the
   embedding role, which must come back 1024 wide. It costs a few tokens. A model list that cannot be read (a
   catalog over 16 MB, an error from the provider) is a warning, not a failure: the other steps still run, and the
-  result reads *Passed, with warnings*. A configured model the list does not show is a warning too. It goes through the same address checks as
+  result reads *Passed, with warnings*. A configured model the list does not show is a warning too. When no role
+  uses the provider yet (since 1.87.1), the question goes to a model the server lists: the type's suggestion when it
+  is listed, else the first listed model that is not an embedding model; the type's suggestion only when there is no
+  list. The result names the model it tried and asks you to choose a model for a role. It goes through the same address checks as
   the other tests: hospital addresses (10/8, 172.16/12, 192.168/16) are allowed, the server itself and cloud
   metadata addresses are not. The **Test** button under the cards checks every provider in use without spending
   tokens.
