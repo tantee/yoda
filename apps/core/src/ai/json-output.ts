@@ -35,17 +35,73 @@ export function jsonObjectCandidates(text: string): string[] {
   return out
 }
 
-/** A text answer without `<think>…</think>` blocks (some models put their thinking in the answer text). */
-export function cleanThinking(text: string): string {
-  return /<think(?:ing)?>/i.test(text) ? text.replace(/<think(?:ing)?>[\s\S]*?(?:<\/think(?:ing)?>|$)/gi, '').trim() : text
+const THINK_BLOCK = /<think(?:ing)?>[\s\S]*?(?:<\/think(?:ing)?>|$)/gi
+const THINK_OPEN = /<think(?:ing)?>/i
+const THINK_CLOSE = /<\/think(?:ing)?>/i
+
+/**
+ * How a reply's thinking is read. `loneClose`: the model may think in its answer text without an opening tag (1.87.1):
+ * Qwen3's and Qwen3.5's chat templates open the `<think>` block in the prompt, so a server that does not split the
+ * reasoning out (vLLM without `--reasoning-parser`) returns the thinking, then `</think>`, then the answer. Only for
+ * OpenAI-compatible self-hosted providers and Qwen-family models (`thinksInText`); elsewhere a lone `</think>` is text.
+ */
+export type ThinkingOptions = { loneClose?: boolean }
+
+/** Whether a job's model may think in its answer text without an opening tag (see ThinkingOptions). */
+export function thinksInText(endpoint: { type: string; selfHostedType: boolean } | null | undefined, model: string): boolean {
+  if (/qwen|qwq/i.test(model)) return true
+  return !!endpoint && endpoint.selfHostedType && endpoint.type !== 'anthropic'
 }
 
-/** The text without `<think>…</think>` blocks (an unclosed one runs to the end) and with code fences unwrapped. */
-export function cleanModelText(text: string): string {
-  return text
-    .replace(/<think(?:ing)?>[\s\S]*?(?:<\/think(?:ing)?>|$)/gi, '')
+/**
+ * Where the answer starts after thinking that ends with a lone `</think>`, else null. Only when the thinking comes
+ * first (security review of PR #171, M1): the tag is the first think tag, on a line of its own (or the reply starts
+ * with it), and what comes before it does not start like an answer (a `{`, a `[`, a backtick) nor holds a code fence.
+ * A tag quoted inside a sentence, a JSON string or code is text, and so is a tag after an answer that starts the reply.
+ */
+function loneCloseEnd(text: string): number | null {
+  const close = THINK_CLOSE.exec(text)
+  if (!close) return null
+  const open = THINK_OPEN.exec(text)
+  if (open && open.index < close.index) return null
+  const before = text.slice(0, close.index)
+  const lineStart = before.lastIndexOf('\n') + 1
+  if (before.slice(lineStart).trim()) return null
+  const after = text.slice(close.index + close[0].length)
+  const lineEnd = after.indexOf('\n')
+  if ((lineEnd === -1 ? after : after.slice(0, lineEnd)).trim()) return null
+  const head = before.trimStart()
+  if (/^[{[`]/.test(head) || before.includes('```')) return null
+  return close.index + close[0].length
+}
+
+/** The text without its thinking: `<think>…</think>` blocks (an unclosed one runs to the end), and see ThinkingOptions. */
+function stripThinking(text: string, opts: ThinkingOptions = {}): string {
+  const end = opts.loneClose ? loneCloseEnd(text) : null
+  return (end === null ? text : text.slice(end)).replace(THINK_BLOCK, '')
+}
+
+/** A text answer without its thinking (some models put their thinking in the answer text; see stripThinking). */
+export function cleanThinking(text: string, opts: ThinkingOptions = {}): string {
+  const tagged = opts.loneClose ? /<\/?think(?:ing)?>/i.test(text) : THINK_OPEN.test(text)
+  return tagged ? stripThinking(text, opts).trim() : text
+}
+
+/** The text without its thinking (see stripThinking) and with code fences unwrapped. */
+export function cleanModelText(text: string, opts: ThinkingOptions = {}): string {
+  return stripThinking(text, opts)
     .replace(/```[a-zA-Z]*\s*\n?([\s\S]*?)```/g, '$1')
     .trim()
+}
+
+/**
+ * Text cut off at the output limit while the model was still thinking (security review of PR #171, L3): a model that
+ * thinks in its text (see ThinkingOptions) with no closing tag yet, and no answer start (`{`, a fence) at the top.
+ * Any JSON in it is a draft from the thinking, never the answer.
+ */
+export function onlyThinking(text: string, opts: ThinkingOptions = {}): boolean {
+  if (!opts.loneClose || !text.trim() || THINK_CLOSE.test(text)) return false
+  return !/^\s*(?:[{[]|```)/.test(text)
 }
 
 function parseJson(text: string): unknown {
@@ -56,9 +112,14 @@ function parseJson(text: string): unknown {
   }
 }
 
-/** The JSON values found in `text`: the whole (cleaned) text first, then each `{…}` in it. */
-export function jsonValues(text: string): unknown[] {
-  const cleaned = cleanModelText(text)
+/**
+ * The JSON values found in `text`: the whole reply as it came when it is JSON (security review of PR #171, M1: a
+ * think tag inside a JSON string is the answer's text), else the whole cleaned text, then each `{…}` in it.
+ */
+export function jsonValues(text: string, opts: ThinkingOptions = {}): unknown[] {
+  const raw = parseJson(text.trim())
+  if (raw !== undefined && typeof raw === 'object' && raw !== null) return [raw]
+  const cleaned = cleanModelText(text, opts)
   const whole = parseJson(cleaned)
   const values: unknown[] = whole !== undefined && typeof whole === 'object' && whole !== null ? [whole] : []
   for (const c of jsonObjectCandidates(cleaned)) {
@@ -91,10 +152,11 @@ function issuesOf(error: unknown): string {
  * The first JSON object in the answer `text`, else in `reasoning`, that fits `schema`. A failure says why (no text,
  * no JSON, or the first object's schema problems).
  */
-export function parseObject<T>(schema: ZodType<T, ZodTypeDef, unknown>, text: string, reasoning = ''): ObjectParse<T> {
+export function parseObject<T>(schema: ZodType<T, ZodTypeDef, unknown>, text: string, reasoning = '', opts: ThinkingOptions = {}): ObjectParse<T> {
   let firstIssue: string | null = null
   for (const [from, source] of [['text', text], ['reasoning', reasoning]] as const) {
-    for (const v of jsonValues(source)) {
+    // A thinking field never has an answer after a lone tag: it is read as it is.
+    for (const v of jsonValues(source, from === 'text' ? opts : {})) {
       const r = schema.safeParse(v)
       if (r.success) return { ok: true, object: r.data, from }
       firstIssue ??= issuesOf(r.error)

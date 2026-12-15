@@ -33,7 +33,7 @@ type Seen = { method: string; path: string; auth: string | undefined; body: Reco
  * A fake provider that speaks both the Anthropic and the OpenAI-compatible API: models lists, a chat completion,
  * and embeddings of `dims` dimensions. `noKey` answers without checking a key (Ollama).
  */
-async function fakeProvider(opts: { dims?: number; key?: string; models?: string[]; modelsBody?: string; modelsStatus?: number } = {}) {
+async function fakeProvider(opts: { dims?: number; key?: string; models?: string[]; modelsBody?: string; modelsStatus?: number; serves?: string[] } = {}) {
   const seen: Seen[] = []
   const read = (req: IncomingMessage) =>
     new Promise<string>((r) => {
@@ -58,6 +58,10 @@ async function fakeProvider(opts: { dims?: number; key?: string; models?: string
         return res.end(opts.modelsBody)
       }
       return send(200, { data: (opts.models ?? ['qwen3:8b', 'bge-m3']).map((id) => ({ id })) })
+    }
+    // `serves`: the only models the server runs (vLLM, NVIDIA NIM); any other answers 404 like theirs do.
+    if (url.endsWith('/chat/completions') && opts.serves && !opts.serves.includes(String(seen.at(-1)!.body?.model))) {
+      return send(404, { object: 'error', message: 'The model does not exist.', type: 'NotFoundError', code: 404 })
     }
     if (url.endsWith('/chat/completions')) return send(200, { choices: [{ message: { role: 'assistant', content: 'ok' } }] })
     if (url.endsWith('/v1/messages')) return send(200, { content: [{ type: 'text', text: 'ok' }] })
@@ -128,18 +132,91 @@ describe('AI provider test (one provider in depth)', () => {
         ok: true,
         checks: [
           { id: 'models', ok: true, detail: { models: 2 } },
-          // No fast/draft role on this slot: the preset's first fast suggestion.
-          { id: 'completion', ok: true, detail: { model: 'qwen3.5:9b' } },
+          // No fast/draft role on this slot: the first preset suggestion the server lists (1.87.1).
+          { id: 'completion', ok: true, detail: { model: 'qwen3:8b', source: 'listed' } },
           { id: 'embedding', ok: true, detail: { model: 'bge-m3', dimensions: 1024 } },
         ],
       })
       const chat = ollama.seen.find((s) => s.path === '/v1/chat/completions')!
-      expect(chat.body).toMatchObject({ model: 'qwen3.5:9b', max_tokens: 16 })
+      expect(chat.body).toMatchObject({ model: 'qwen3:8b', max_tokens: 16 })
       expect(ollama.seen.every((s) => s.auth === undefined)).toBe(true)
       // Ollama documents `dimensions` on /v1/embeddings.
       expect(ollama.seen.find((s) => s.path === '/v1/embeddings')!.body).toMatchObject({ model: 'bge-m3', input: 'ping', dimensions: 1024 })
     } finally {
       await ollama.close()
+    }
+  })
+
+  it('vLLM on a NIM server with one model and no role: the test completes with the listed model, not the preset default', async () => {
+    const MODEL = 'qwen/qwen3.5-35b-a3b'
+    const nim = await fakeProvider({ key: VLLM_KEY, models: [MODEL], serves: [MODEL] })
+    try {
+      await boot()
+      await store.set('ai.customPreset', 'vllm', system)
+      await store.set('ai.customBaseUrl', `${nim.url}/v1`, system)
+      await store.set('ai.customApiKey', VLLM_KEY, system)
+      const res = await testAi({ provider: 'custom' })
+      expect(res.json()).toEqual({
+        action: 'ai',
+        ok: true,
+        checks: [
+          { id: 'models', ok: true, ms: expect.any(Number), detail: { models: 1 } },
+          { id: 'completion', ok: true, ms: expect.any(Number), detail: { model: MODEL, source: 'listed' } },
+        ],
+      })
+      expect(nim.seen.filter((s) => s.path === '/v1/chat/completions').map((s) => s.body?.model)).toEqual([MODEL])
+    } finally {
+      await nim.close()
+    }
+  })
+
+  it('an embedding model listed first is skipped; with no list the preset default is tried and a 404 says no role chose it', async () => {
+    const served = ['BAAI/bge-m3', 'qwen/qwen3.5-35b-a3b']
+    const listed = await fakeProvider({ key: VLLM_KEY, models: served, serves: served })
+    const unlisted = await fakeProvider({ key: VLLM_KEY, modelsStatus: 502, serves: ['qwen/qwen3.5-35b-a3b'] })
+    try {
+      await boot()
+      await store.set('ai.customPreset', 'vllm', system)
+      await store.set('ai.customBaseUrl', `${listed.url}/v1`, system)
+      await store.set('ai.customApiKey', VLLM_KEY, system)
+      const first = (await testAi({ provider: 'custom' })).json()
+      expect(first, JSON.stringify(first)).toMatchObject({ checks: [{ id: 'models' }, { id: 'completion', ok: true, detail: { model: 'qwen/qwen3.5-35b-a3b', source: 'listed' } }] })
+
+      // A new address: the key is entered again (a secret is bound to its endpoint).
+      await store.set('ai.customBaseUrl', `${unlisted.url}/v1`, system)
+      await store.set('ai.customApiKey', VLLM_KEY, system)
+      expect((await testAi({ provider: 'custom' })).json()).toMatchObject({
+        ok: false,
+        checks: [
+          { id: 'models', ok: true, warning: true, code: 'models_unlisted' },
+          { id: 'completion', ok: false, code: 'model_not_found', detail: { model: 'typhoon-ai/typhoon2.5-qwen3-30b-a3b', source: 'preset' } },
+        ],
+      })
+    } finally {
+      await listed.close()
+      await unlisted.close()
+    }
+  })
+
+  it('a role model the server does not run fails as model_not_found from the role, ids with a slash and dots accepted', async () => {
+    const nim = await fakeProvider({ key: VLLM_KEY, models: ['qwen/qwen3.5-35b-a3b'], serves: ['qwen/qwen3.5-35b-a3b'] })
+    try {
+      await boot()
+      await store.set('ai.customPreset', 'vllm', system)
+      await store.set('ai.customBaseUrl', `${nim.url}/v1`, system)
+      await store.set('ai.customApiKey', VLLM_KEY, system)
+      await store.set('ai.modelFast', 'custom:qwen/qwen3.5-35b-a3b', system)
+      expect((await testAi({ provider: 'custom' })).json().checks[1]).toMatchObject({ id: 'completion', ok: true, detail: { model: 'qwen/qwen3.5-35b-a3b', source: 'role' } })
+      await store.set('ai.modelFast', 'custom:qwen/qwen3.6-27b', system)
+      expect((await testAi({ provider: 'custom' })).json()).toMatchObject({
+        ok: false,
+        checks: [
+          { id: 'models', ok: true, warning: true, code: 'model_not_listed', detail: { missing: ['qwen/qwen3.6-27b'] } },
+          { id: 'completion', ok: false, code: 'model_not_found', detail: { model: 'qwen/qwen3.6-27b', source: 'role' } },
+        ],
+      })
+    } finally {
+      await nim.close()
     }
   })
 

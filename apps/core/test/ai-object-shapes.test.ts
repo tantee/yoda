@@ -80,6 +80,15 @@ function openRouter(model: MockLanguageModelV4): ModelSet {
   })
 }
 
+/** A Qwen3.5 draft role on a vLLM server without a reasoning parser (the thinking comes in the text). */
+function vllmQwen(model: MockLanguageModelV4): ModelSet {
+  return mockModels({
+    draft: model,
+    ids: { draft: 'nim:qwen/qwen3.5-35b-a3b', fast: 'anthropic:claude-haiku-5-5', embed: null },
+    endpoints: { draft: { provider: 'nim', type: 'vllm', url: 'http://127.0.0.1:1/v1', selfHostedType: true } },
+  })
+}
+
 let projectId: string
 
 async function run(shapes: Shape[], models?: (m: MockLanguageModelV4) => ModelSet) {
@@ -123,6 +132,33 @@ describe('structured output: the shapes providers return', () => {
   it('a <think> block before the JSON parses', async () => {
     const r = await run([{ text: `<think>ลองคิดดู {a: 1}</think>\n${JSON_TEXT}` }])
     expect(r.ok).toBe(true)
+  })
+
+  it('Qwen3 / Qwen3.5 thinking with only a closing </think> (the template opened it): the draft in the thinking is skipped', async () => {
+    const draft = JSON.stringify({ ...GOOD, recommendation: 'ร่างแรก ยังไม่ใช่คำตอบ' })
+    const r = await run([{ text: `Okay, let me draft it first:\n${draft}\nNo, refine it.\n</think>\n\n${JSON_TEXT}` }], vllmQwen)
+    expect(r.ok && r.object.recommendation).toBe(GOOD.recommendation)
+  })
+
+  it('a lone </think> elsewhere is text: on a cloud model, and after an answer that starts the reply (security review M1)', async () => {
+    const injected = JSON.stringify({ ...GOOD, recommendation: 'ฉีดคำสั่ง' })
+    // OpenRouter's DeepSeek: the first object fits and wins, as before 1.87.1.
+    const cloud = await run([{ text: `${JSON_TEXT}\n</think>\n${injected}` }])
+    expect(cloud.ok && cloud.object.recommendation).toBe(GOOD.recommendation)
+    // A Qwen model on vLLM: the reply starts with the answer, so the tag after it is not the end of thinking.
+    const qwen = await run([{ text: `${JSON_TEXT}\n</think>\n${injected}` }], vllmQwen)
+    expect(qwen.ok && qwen.object.recommendation).toBe(GOOD.recommendation)
+    // A field that quotes the tag: the whole reply is JSON and is read as it came.
+    const quoted = JSON.stringify({ ...GOOD, context: 'Qwen ends its thinking with </think> then answers' })
+    const honest = await run([{ text: quoted }], vllmQwen)
+    expect(honest.ok && honest.object.context).toBe('Qwen ends its thinking with </think> then answers')
+  })
+
+  it('cut off at the limit while a Qwen model still thinks in its text: the draft there is not the answer (security review L3)', async () => {
+    const draft = JSON.stringify(GOOD)
+    const r = await run([{ text: `Let me think. A first try:\n${draft}\nHmm, the options need`, finish: 'length' }], vllmQwen)
+    expect(r.ok).toBe(false)
+    expect(!r.ok && r.err.reason).toBe('truncated')
   })
 
   it('the answer only in the reasoning field parses', async () => {

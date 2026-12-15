@@ -594,7 +594,25 @@ export function checkMessage(c: Pick<SettingsTestCheck, 'code' | 'detail'>, t: (
     const r = testCodeMessage(reason)
     return t('settings.test.modelsUnlistedReason', { reason: t(r.key, r.named ?? {}) })
   }
+  const unchosen = unchosenModel(c)
+  if (c.code === 'model_not_found' && unchosen) return t('settings.test.modelNotFoundUnchosen', { model: unchosen })
   return t(m.key, m.named ?? {})
+}
+
+/**
+ * The model a provider test tried although no role chose it (1.87.1: core sends `detail.source` `listed` or `preset`
+ * with `detail.model`), else null. A role's own model (`role`) and checks without a source give null.
+ */
+export function unchosenModel(c: Pick<SettingsTestCheck, 'detail'>): string | null {
+  const source = c.detail?.source
+  const model = c.detail?.model
+  return (source === 'listed' || source === 'preset') && typeof model === 'string' && model ? model : null
+}
+
+/** The note under a passed completion check that tried a model no role chose: which one, and to choose one. */
+export function checkModelNote(c: SettingsTestCheck): { key: string; named: Record<string, string> } | null {
+  const model = c.ok ? unchosenModel(c) : null
+  return model ? { key: 'settings.test.modelTriedNoRole', named: { model } } : null
 }
 
 const KNOWN_CHECKS = new Set(['discovery', 'jwks', 'client', 'connect', 'send', 'bot', 'webhook', 'register', 'delete_webhook', 'user', 'scopes', 'models', 'completion', 'embedding', 'model_draft', 'model_fast', 'model_embed', 'config', 'bucket', 'state', 'token', 'id_token', 'access_token', 'admin', 'staff', 'db', 'pgvector', 'queue', 'realm'])
@@ -608,7 +626,7 @@ export function checkLabelKey(id: string): string {
 /** Longest detail shown: some facts come from a third party (a bot's last error), so they are cut short. */
 export const DETAIL_MAX = 200
 
-const OWN_LINE = new Set(['ids', 'reason', 'hint', 'error', 'lastError'])
+const OWN_LINE = new Set(['ids', 'reason', 'hint', 'error', 'lastError', 'source'])
 
 /** The webhook hints core sends (`detail.hint`): the likely cause of a failed delivery, worded with a fix. */
 export const WEBHOOK_HINTS = ['unreachable', 'cert_untrusted', 'secret_mismatch', 'https_required', 'line_inactive'] as const
@@ -631,7 +649,8 @@ export function checkDetails(c: SettingsTestCheck): string[] {
   if (!c.detail) return []
   return Object.entries(c.detail)
     // `ids` (the AI models list) fills the model pickers instead; `reason` is worded in the check's message; a
-    // platform's error and the hint have their own lines (checkPlatformError, checkHintKey).
+    // platform's error and the hint have their own lines (checkPlatformError, checkHintKey); `source` (where a tested
+    // model came from) is worded in the message or the model note (checkModelNote).
     .filter(([k, v]) => v !== null && v !== '' && !OWN_LINE.has(k))
     .map(([k, v]) => {
       const text = `${k}: ${Array.isArray(v) ? v.join(', ') : String(v)}`

@@ -5,6 +5,7 @@ import {
   REASONING_LEVELS,
   providerIdFor,
   providerSpec,
+  looksLikeEmbeddingModel,
   splitModelId,
   type AiModelInfo,
   type AiProviderEntry,
@@ -176,10 +177,29 @@ export function suggestedModels(type: AiProviderType, role: AiRole): string[] {
   return [...providerSpec(type).models[role]]
 }
 
-/** The model to fill in when a role moves to another provider: the current one if listed there, else the first suggestion. */
+/**
+ * The model to fill in when a role moves to another provider: the current one if listed there, else the first
+ * suggestion. A self-hosted server (Ollama, vLLM) serves only what it lists (1.87.1): there the first suggestion it
+ * lists, else its first listed model that suits the role (an embedding model for embeddings, any other for chat).
+ */
 export function modelAfterProviderChange(type: AiProviderType, role: AiRole, current: string, listed: readonly AiModelInfo[] = []): string {
   if (current && listed.some(m => m.id === current)) return current
-  return suggestedModels(type, role)[0] ?? ''
+  const suggested = suggestedModels(type, role)
+  if (providerSpec(type).selfHosted && listed.length) {
+    const ids = listed.map(m => m.id)
+    const fits = (id: string) => looksLikeEmbeddingModel(id) === (role === 'embed')
+    const pick = suggested.find(m => modelListed(listed, m)) ?? ids.find(fits)
+    if (pick) return pick
+  }
+  return suggested[0] ?? ''
+}
+
+/**
+ * The model modelAfterProviderChange filled in came from the server's list, not from the type's suggestions nor the
+ * role's current value (security review of PR #171, L2): the server chose it, so the page says so.
+ */
+export function filledFromList(type: AiProviderType, role: AiRole, current: string, filled: string): boolean {
+  return !!filled && filled !== current && !suggestedModels(type, role).includes(filled)
 }
 
 /** Providers a role can pick: every listed one, but not Anthropic types for embeddings (no embeddings API). */

@@ -4,6 +4,42 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.87.1 — 2026-12-15
+
+**The AI provider test completes with a model the server has.** No migration.
+
+- **A provider no role uses yet is tested with a model it lists.** *Settings > AI providers > Test* on a new provider
+  (say a vLLM provider for an NVIDIA NIM server that serves only `qwen/qwen3.5-35b-a3b`) listed the models, then sent
+  its test question to the type's first suggestion (`typhoon-ai/typhoon2.5-qwen3-30b-a3b`). The server answered 404
+  and the page said *The provider does not have this model* (ไม่พบโมเดลนี้ที่ผู้ให้บริการ) although the provider works.
+  Now, when no role (fast or draft) on the provider chose a chat model, the test uses the server's list: the type's
+  first suggestion that is listed. On a self-hosted type (Ollama, vLLM) or one with no suggestion (*Other*), it next
+  tries the first listed model that does not look like an embedding model (`bge`, `e5`, `gte`, `*embed*`, rerankers,
+  speech). A cloud type keeps its suggestion: the first model in a cloud catalog may be any model, a costly one too.
+  The suggestion is also tried when there is no list.
+- **The result says which model was tried.** The completion check shows the model (`model: …`), and, when no role
+  chose it, a note to choose a model for *Fast jobs* or *Drafting* (งานเร็ว / ร่างงาน). A 404 for a model no role
+  chose says so: the provider does not have that model, the test tried it because no role uses the provider yet.
+- **A role moving to a self-hosted server gets a model it lists.** Choosing an Ollama or vLLM provider for a role
+  fills in the first suggestion the server lists, else its first listed model that suits the role (an embedding model
+  for *Embeddings*), and says the model came from the server's list, so check it before saving. Cloud providers keep
+  the suggestion (they answer to aliases they do not list). Ids with a slash
+  and dots (`qwen/qwen3.5-35b-a3b`) are kept whole in the role value, the picker and the search, as before.
+- **Thinking before a lone `</think>` is not part of the answer, where models think in their text.** Qwen3's and
+  Qwen3.5's chat templates open the `<think>` block in the prompt, so a server that does not split the reasoning out
+  (vLLM without `--reasoning-parser`) replies with the thinking, `</think>`, then the answer. Yoda's structured output
+  (briefs, plans, summaries) could read a draft object from the thinking; text answers kept the thinking. For an
+  OpenAI-compatible self-hosted provider or a Qwen-family model, everything before a lone `</think>` is now dropped,
+  but only when the thinking comes first: the tag is on a line of its own, it is the first think tag, and the reply
+  does not start like an answer (`{`, `[`, a backtick) or hold a code fence before it. A tag quoted in a sentence, in
+  code or in a JSON string is text, so is one on any other provider, and structured output reads the whole reply
+  first when it is JSON (a field that quotes `<think>` or `</think>` no longer fails). An injected tag after an answer
+  cannot make a later object win. A structured answer cut off at the limit while a Qwen-style model still thinks in
+  its text is *truncated* (retried with more room), never a JSON draft from the thinking. An agentic reply (the
+  assistant, agentic steps) keeps the answer only, too; its live stream still shows the thinking as it comes.
+  `reasoning_content` (vLLM with a reasoning parser, DeepSeek, OpenRouter) was already read as reasoning, apart from
+  the answer: for a Qwen3.5 model on vLLM, `--reasoning-parser qwen3` remains the better setup.
+
 ## 1.87.0 — 2026-12-14
 
 **Runner approvals: a .env file is read masked, and a command the rules cannot read goes to Yoda's AI.** No

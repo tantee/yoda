@@ -1,5 +1,6 @@
 import {
   AI_EMBEDDING_DIMENSIONS,
+  looksLikeEmbeddingModel,
   providerSpec,
   settingDef,
   type AiModelInfo,
@@ -526,6 +527,36 @@ const isListed = (ids: Set<string>, model: string) => ids.has(model) || (!model.
 
 const ROLE_KEYS = { draft: 'ai.modelDraft', fast: 'ai.modelFast', embed: 'ai.embeddingModel' } as const
 
+/** Where the provider test's chat model came from: a role's choice, the server's list, or the type's suggestion. */
+export type TestModelSource = 'role' | 'listed' | 'preset'
+
+/**
+ * The chat model a provider test completes with (1.87.1). A role's model on this provider (fast, then draft) when
+ * one chose it. Else the type's first suggestion the server lists. A self-hosted server (or a type with no
+ * suggestion, such as `other`) serves only what it lists, so there the first listed id that does not look like an
+ * embedding model comes next: a server that runs one model (a vLLM or NIM server) is tested with that model and not
+ * with a suggestion it never loaded. A cloud type keeps its suggestion (security review of PR #171, L1: its list's
+ * first model may be any model, a costly one included). The type's suggestion when there is nothing else.
+ */
+export function testChatModel(
+  roleChoice: string | null,
+  suggestions: readonly string[],
+  listed: Set<string> | null,
+  selfHosted: boolean,
+): { model: string; source: TestModelSource } | null {
+  if (roleChoice) return { model: roleChoice, source: 'role' }
+  if (listed && listed.size) {
+    const suggested = suggestions.find((m) => isListed(listed, m))
+    if (suggested) return { model: suggested, source: 'listed' }
+    if (selfHosted || !suggestions.length) {
+      const chat = [...listed].find((m) => !looksLikeEmbeddingModel(m))
+      if (chat) return { model: chat, source: 'listed' }
+    }
+  }
+  const preset = suggestions[0]
+  return preset ? { model: preset, source: 'preset' } : null
+}
+
 /**
  * The AI test. Without a provider: the free checks of every provider in use (its models list) and of each role's
  * model. With one (`ctx.provider`, its id): that provider in depth: its models, one tiny completion with the role
@@ -602,7 +633,9 @@ async function aiProvider(ctx: TestContext, p: ResolvedAiProvider): Promise<Sett
     const { provider, model } = parseModelId(v)
     return provider === p.id ? model : null
   }
-  const chatModel = roleModel('fast') ?? roleModel('draft') ?? spec.models.fast[0] ?? spec.models.draft[0] ?? null
+  const suggestions = [...new Set([...spec.models.fast, ...spec.models.draft])]
+  // Filled by the models check: the server's list, when it gave one.
+  let listedIds: Set<string> | null = null
   const embedModel = roleModel('embed')
   const headers = providerHeaders(p)
 
@@ -611,6 +644,7 @@ async function aiProvider(ctx: TestContext, p: ResolvedAiProvider): Promise<Sett
       const r = await tryListModels(ctx, p, !ctx.draftEndpoint?.has(p.id))
       if (!r.ok) return unlisted(r.code)
       const listed = r.ids
+      listedIds = listed
       if (!listed) return { ok: true, detail: { models: null } }
       const detail: SettingsTestCheck['detail'] = { models: listed.size }
       // The role models this provider serves, checked against the list when it has one. A name the list does not
@@ -625,7 +659,11 @@ async function aiProvider(ctx: TestContext, p: ResolvedAiProvider): Promise<Sett
   if (!checks[0]!.ok) return checks
   checks.push(
     await check('completion', async () => {
-      if (!chatModel) fail('no_model')
+      const chosen = testChatModel(roleModel('fast') ?? roleModel('draft'), suggestions, listedIds, spec.selfHosted)
+      if (!chosen) fail('no_model')
+      const { model: chatModel, source } = chosen!
+      // Which model was tried, and whether a role chose it (the page words a missing model accordingly).
+      const tried = { model: chatModel.slice(0, 120), source }
       const body = anthropic
         ? { model: chatModel, max_tokens: 16, messages: [{ role: 'user', content: 'Reply with: ok' }] }
         : { model: chatModel, [spec.tokenParam]: 16, messages: [{ role: 'user', content: 'Reply with: ok' }] }
@@ -637,11 +675,12 @@ async function aiProvider(ctx: TestContext, p: ResolvedAiProvider): Promise<Sett
         // A self-hosted server may load the model into memory first.
         timeoutMs: 60_000,
       })
-      if (res.status === 404) fail('model_not_found')
-      expectOk(res)
+      if (res.status === 404) fail('model_not_found', tried)
+      if (res.status === 401 || res.status === 403) fail('auth_rejected', tried)
+      if (res.status < 200 || res.status >= 300) fail(`http_${res.status}`, tried)
       const r = json(res) as { content?: unknown; choices?: unknown } | null
-      if (!Array.isArray(anthropic ? r?.content : r?.choices)) fail('invalid_response')
-      return { ok: true, detail: { model: chatModel!.slice(0, 120) } }
+      if (!Array.isArray(anthropic ? r?.content : r?.choices)) fail('invalid_response', tried)
+      return { ok: true, detail: tried }
     }),
   )
   if (embedModel) {
