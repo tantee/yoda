@@ -6,6 +6,7 @@ import AuditPanel from '~/components/settings/AuditPanel.vue'
 import BuiltinKeycloak from '~/components/settings/BuiltinKeycloak.vue'
 import CategorySection from '~/components/settings/CategorySection.vue'
 import CopyField from '~/components/settings/CopyField.vue'
+import DirectoryLdap from '~/components/settings/DirectoryLdap.vue'
 import ProxyHttps from '~/components/settings/ProxyHttps.vue'
 import ReauthDialog from '~/components/settings/ReauthDialog.vue'
 import CodeHosts from '~/components/settings/CodeHosts.vue'
@@ -334,6 +335,8 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
                 <p class="setting-meta mt-4"><NuxtLink to="/runners" class="text-primary">{{ t('settings.runners.link') }}</NuxtLink></p>
               </template>
             </CategorySection>
+            <!-- The built-in Keycloak's directory (AD/LDAP): its own card under Sign-in. -->
+            <DirectoryLdap v-if="c === 'signin' && catView(c)" class="mb-4" @reauth="reauthOpen = true" @saved="auditRefresh++" />
           </template>
           <v-alert v-if="channelError" type="error" variant="tonal" density="compact" class="mb-4" data-testid="channels-error">{{ channelError }}</v-alert>
 

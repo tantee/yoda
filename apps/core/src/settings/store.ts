@@ -10,7 +10,7 @@ import {
   type SettingValue,
   type SettingWriteSource,
 } from '@yoda/shared'
-import { and, desc, eq, inArray, isNotNull, isNull, lt, ne, or, sql } from 'drizzle-orm'
+import { and, desc, eq, inArray, isNotNull, isNull, like, lt, ne, or, sql } from 'drizzle-orm'
 import { ZodError } from 'zod'
 import type { Db, Tx } from '../db/client.js'
 import { settings, settingsAudit, setupState } from '../db/schema.js'
@@ -611,7 +611,8 @@ export class SettingsStore {
       where.push(
         or(
           inArray(settingsAudit.key, keys as SettingKey[]),
-          and(eq(settingsAudit.action, 'test'), sql`${settingsAudit.newValue}->>'category' = ${q.category}`),
+          // Tests, and the built-in Keycloak's directory (routes/keycloak-directory.ts), say their category in the row.
+          and(or(eq(settingsAudit.action, 'test'), like(settingsAudit.action, 'directory.%'))!, sql`${settingsAudit.newValue}->>'category' = ${q.category}`),
         )!,
       )
     }

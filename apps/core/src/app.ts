@@ -59,6 +59,7 @@ import { staffPlanningRoutes } from './routes/staff-planning.js'
 import { staffPortfolioRoutes } from './routes/staff-portfolio.js'
 import { staffAssessmentRoutes } from './routes/staff-assessment.js'
 import { adminSettingsRoutes } from './routes/admin-settings.js'
+import { keycloakDirectoryRoutes } from './routes/keycloak-directory.js'
 import { gitlabRoutes } from './routes/gitlab.js'
 import { runnerRoutes } from './routes/runners.js'
 import { runSessionRoutes } from './routes/run-sessions.js'
@@ -302,6 +303,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   planningRoutes(app)
   personalCalendarRoutes(app)
   adminSettingsRoutes(app)
+  keycloakDirectoryRoutes(app)
   gitlabRoutes(app)
   codeHostRoutes(app)
   await githubRoutes(app)

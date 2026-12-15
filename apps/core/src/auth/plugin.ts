@@ -72,6 +72,7 @@ export class HttpError extends Error {
         | 'self_link'
         | 'extraction_busy'
         | 'own_application'
+        | 'directory_failed'
       /** The alias an `alias_taken` error is about. */
       alias?: string
       /** Machine-readable detail for some errors (runner claims: why `invalid_state`; a setting's lock reason). */

@@ -4,17 +4,51 @@ import type { FetchLike } from '../src/keycloak/admin.js'
 /**
  * An in-memory Keycloak admin API (the subset keycloak/admin.ts uses), behind a `fetch`: the client-credentials
  * token of `yoda-core`, the realm, groups by path, default groups, clients and their mappers, users and the user
- * profile, and the discovery document. Placeholder values only; never a real Keycloak.
+ * profile, and the discovery document; and for the directory (keycloak/directory.ts) components (an LDAP provider and
+ * its mappers), testLDAPConnection, user-storage and mapper syncs against a small simulated directory (`state.ldap`),
+ * as the real one answers them (Keycloak 26.8). Placeholder values only; never a real Keycloak or directory.
  */
 export type FakeKeycloak = ReturnType<typeof fakeKeycloak>
 
 type Group = { id: string; name: string; path: string; parent: string | null }
-type User = { id: string; username: string; email?: string; firstName?: string; lastName?: string; password?: string; groups: Set<string> }
+type User = { id: string; username: string; email?: string; firstName?: string; lastName?: string; password?: string; groups: Set<string>; federationLink?: string; attributes?: Record<string, string[]> }
+type Component = { id: string; name: string; providerId: string; providerType: string; parentId: string; config: Record<string, string[]> }
+/** The simulated directory: hosts that answer, the bind account, the DNs that exist, its users and groups. */
+export type FakeLdap = {
+  hosts: Set<string>
+  /** Hosts that refuse the connection (SocketReset). */
+  refusing: Set<string>
+  /** TLS (ldaps:// or StartTLS) fails the handshake until the CA is trusted. */
+  tlsTrusted: boolean
+  bindDn: string
+  bindPassword: string
+  /** DNs that exist (lower case). */
+  entries: Set<string>
+  users: { username: string; dn: string; employeeID?: string }[]
+  groups: { dn: string; cn: string; members: string[] }[]
+}
+const STORAGE = 'org.keycloak.storage.UserStorageProvider'
+const MAPPER = 'org.keycloak.storage.ldap.mappers.LDAPStorageMapper'
+const MASK = '**********'
 
 export function fakeKeycloak(opts: { secret?: string; base?: string } = {}) {
   const base = opts.base ?? 'http://keycloak:8080/auth'
   const secret = opts.secret ?? 'CoreClientSecret0123456789abcdef'
-  const realm: Record<string, unknown> & { attributes: Record<string, string> } = { realm: 'yoda', attributes: {} }
+  const realm: Record<string, unknown> & { attributes: Record<string, string> } = { id: 'realm-0000-placeholder', realm: 'yoda', attributes: {} }
+  const components = new Map<string, Component>()
+  const ldap: FakeLdap = {
+    hosts: new Set(['dc01.example.org']),
+    refusing: new Set(['closed.example.org']),
+    tlsTrusted: true,
+    bindDn: 'CN=yoda-bind,OU=Services,DC=example,DC=org',
+    bindPassword: 'BindPassword-placeholder',
+    entries: new Set(['ou=staff,dc=example,dc=org', 'ou=groups,dc=example,dc=org', 'cn=yoda staff,ou=groups,dc=example,dc=org']),
+    users: [
+      { username: 'somchai', dn: 'CN=somchai,OU=Staff,DC=example,DC=org', employeeID: 'E1001' },
+      { username: 'malee', dn: 'CN=malee,OU=Staff,DC=example,DC=org', employeeID: 'E1002' },
+    ],
+    groups: [{ dn: 'CN=Yoda Staff,OU=Groups,DC=example,DC=org', cn: 'Yoda Staff', members: ['CN=somchai,OU=Staff,DC=example,DC=org'] }],
+  }
   const groups = new Map<string, Group>()
   const defaults = new Set<string>()
   const clients = new Map<string, Record<string, unknown> & { id: string; clientId: string }>()
@@ -32,7 +66,32 @@ export function fakeKeycloak(opts: { secret?: string; base?: string } = {}) {
   const tokens = new Set<string>()
   const calls: string[] = []
   let down = false
-  const state = { realm, groups, defaults, clients, mappers, users, profile, calls }
+  const state = { realm, groups, defaults, clients, mappers, users, profile, calls, components, ldap }
+  const masked = (c: Component) => ({ ...c, config: { ...c.config, ...(c.config.bindCredential ? { bindCredential: [MASK] } : {}) } })
+  const hostOf = (url: string) => new URL(url.replace(/^ldaps?:/i, 'http:')).hostname.toLowerCase()
+  const ldapError = (m: string) => json(400, { errorMessage: m })
+  /** Connecting as Keycloak does: unknown host, refused, TLS; then (when asked) the bind. */
+  const connect = (c: { connectionUrl: string; startTls?: string; bindDn?: string; bindCredential?: string }, bind: boolean): Response | null => {
+    const host = hostOf(c.connectionUrl)
+    if (ldap.refusing.has(host)) return ldapError('SocketReset')
+    if (!ldap.hosts.has(host)) return ldapError('UnknownHost')
+    if ((/^ldaps:/i.test(c.connectionUrl) || c.startTls === 'true') && !ldap.tlsTrusted) return ldapError('SSLHandshakeFailed')
+    if (bind && ((c.bindDn ?? '').toLowerCase() !== ldap.bindDn.toLowerCase() || c.bindCredential !== ldap.bindPassword)) return ldapError('AuthenticationFailure')
+    return null
+  }
+  const providerConf = (p: Component) => Object.fromEntries(Object.entries(p.config).map(([k, v]) => [k, v[0]])) as Record<string, string> & { connectionUrl: string }
+  const defaultMappers = (parentId: string) => {
+    const p = components.get(parentId)!
+    for (const [name, attr, ldapAttr] of [
+      ['username', 'username', providerConf(p).usernameLDAPAttribute!],
+      ['first name', 'firstName', 'givenName'],
+      ['last name', 'lastName', 'sn'],
+      ['email', 'email', 'mail'],
+    ] as const) {
+      const id = randomUUID()
+      components.set(id, { id, name, providerId: 'user-attribute-ldap-mapper', providerType: MAPPER, parentId, config: { 'user.model.attribute': [attr], 'ldap.attribute': [ldapAttr] } })
+    }
+  }
 
   const json = (status: number, body?: unknown, headers: Record<string, string> = {}) =>
     new Response(body === undefined ? null : JSON.stringify(body), { status, headers: { 'content-type': 'application/json', ...headers } })
@@ -146,6 +205,106 @@ export function fakeKeycloak(opts: { secret?: string; base?: string } = {}) {
       users.delete(del[1]!)
       return json(204)
     }
+    if (r === '/default-groups' && method === 'GET') return json(200, [...defaults].map((id) => groups.get(id)).filter(Boolean))
+    const dgd = /^\/default-groups\/([^/]+)$/.exec(r)
+    if (dgd && method === 'DELETE') {
+      defaults.delete(dgd[1]!)
+      return json(204)
+    }
+    if (r === '/testLDAPConnection' && method === 'POST') {
+      const stored = body.componentId ? components.get(body.componentId) : undefined
+      const credential = body.bindCredential === MASK ? stored?.config.bindCredential?.[0] : body.bindCredential
+      const err = connect({ ...body, bindCredential: credential }, body.action === 'testAuthentication')
+      return err ?? json(204)
+    }
+    if (r === '/components' && method === 'GET') {
+      const type = u.searchParams.get('type')
+      const parent = u.searchParams.get('parent')
+      return json(200, [...components.values()].filter((c) => (!type || c.providerType === type) && (!parent || c.parentId === parent)).map(masked))
+    }
+    if (r === '/components' && method === 'POST') {
+      const id = randomUUID()
+      components.set(id, { ...body, id })
+      if (body.providerId === 'ldap') defaultMappers(id)
+      return json(201, undefined, { location: `${base}/admin/realms/yoda/components/${id}` })
+    }
+    const comp = /^\/components\/([^/]+)$/.exec(r)
+    if (comp) {
+      const cur = components.get(comp[1]!)
+      if (!cur) return json(404, { error: 'Could not find component' })
+      if (method === 'GET') return json(200, masked(cur))
+      if (method === 'PUT') {
+        const config = { ...body.config }
+        if (config.bindCredential?.[0] === MASK) config.bindCredential = cur.config.bindCredential
+        components.set(cur.id, { ...cur, ...body, id: cur.id, config })
+        return json(204)
+      }
+      if (method === 'DELETE') {
+        for (const c of [...components.values()]) if (c.parentId === cur.id) components.delete(c.id)
+        components.delete(cur.id)
+        if (cur.providerType === STORAGE) for (const x of [...users.values()]) if (x.federationLink === cur.id) users.delete(x.id)
+        return json(204)
+      }
+    }
+    const us = /^\/user-storage\/([^/]+)\/(sync|remove-imported-users|unlink-users)$/.exec(r)
+    if (us && method === 'POST') {
+      const p = components.get(us[1]!)
+      if (!p) return json(404)
+      if (us[2] === 'remove-imported-users') {
+        for (const x of [...users.values()]) if (x.federationLink === p.id) users.delete(x.id)
+        return json(204)
+      }
+      if (us[2] === 'unlink-users') {
+        for (const x of users.values()) if (x.federationLink === p.id) delete x.federationLink
+        return json(204)
+      }
+      const c = providerConf(p)
+      const err = connect(c, true)
+      if (err) return err
+      let added = 0
+      let updated = 0
+      // A users DN that does not exist: Keycloak logs it and finds nobody.
+      if (ldap.entries.has(c.usersDn!.toLowerCase())) {
+        const employee = [...components.values()].find((m) => m.parentId === p.id && m.config['user.model.attribute']?.[0] === 'employee_id')
+        for (const lu of ldap.users.filter((x) => x.dn.toLowerCase().endsWith(`,${c.usersDn!.toLowerCase()}`))) {
+          const attrs: Record<string, string[]> = employee && lu.employeeID ? { employee_id: [lu.employeeID] } : {}
+          const existing = [...users.values()].find((x) => x.username === lu.username)
+          if (existing) {
+            existing.attributes = attrs
+            updated++
+          } else {
+            const id = randomUUID()
+            users.set(id, { id, username: lu.username, groups: new Set([...defaults]), federationLink: p.id, attributes: attrs })
+            added++
+          }
+        }
+      }
+      return json(200, { ignored: false, added, updated: u.searchParams.get('action') === 'triggerChangedUsersSync' ? 0 : updated, removed: 0, failed: 0, status: `${added} imported users, ${updated} updated users` })
+    }
+    const ms = /^\/user-storage\/([^/]+)\/mappers\/([^/]+)\/sync$/.exec(r)
+    if (ms && method === 'POST') {
+      const m = components.get(ms[2]!)
+      const p = components.get(ms[1]!)
+      if (!m || !p) return json(404)
+      const err = connect(providerConf(p), true)
+      if (err) return err
+      const dn = m.config['groups.dn']![0]!.toLowerCase()
+      if (!ldap.entries.has(dn)) return json(400, { errorMessage: 'UnknownError' })
+      const f = /^\(([^=]+)=(.*)\)$/.exec(m.config['groups.ldap.filter']?.[0] ?? '')
+      const want = f ? f[2]!.replace(/\\([0-9a-f]{2})/gi, (_x, h: string) => String.fromCharCode(parseInt(h, 16))) : null
+      let added = 0
+      let updated = 0
+      for (const g of ldap.groups.filter((x) => x.dn.toLowerCase().endsWith(`,${dn}`) && (!want || x.cn === want))) {
+        const path = `/${g.cn}`
+        if ([...groups.values()].some((x) => x.path === path)) updated++
+        else {
+          const id = randomUUID()
+          groups.set(id, { id, name: g.cn, path, parent: null })
+          added++
+        }
+      }
+      return json(200, { ignored: false, added, updated, removed: 0, failed: 0, status: `${added} imported groups, ${updated} updated groups, 0 removed groups` })
+    }
     return json(404, { error: `fake: no route ${method} ${r}` })
   }
 
@@ -162,5 +321,11 @@ export function fakeKeycloak(opts: { secret?: string; base?: string } = {}) {
     groupPaths: (ids: Iterable<string>) => [...ids].map((id) => groups.get(id)?.path),
     portalClient: () => [...clients.values()].find((c) => c.clientId === 'yoda-portal'),
     portalMappers: () => mappers.get([...clients.values()].find((c) => c.clientId === 'yoda-portal')?.id ?? '') ?? [],
+    /** The LDAP provider and its mappers (by name), unmasked. */
+    provider: () => [...components.values()].find((c) => c.providerType === STORAGE),
+    providerMappers: () => {
+      const p = [...components.values()].find((c) => c.providerType === STORAGE)
+      return [...components.values()].filter((c) => c.parentId === p?.id)
+    },
   }
 }

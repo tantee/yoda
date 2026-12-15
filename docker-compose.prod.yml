@@ -39,12 +39,15 @@ services:
       # realm's first admin and core's client secret, and fills its own volume (keycloak-bootstrap).
       YODA_KEYCLOAK_ENABLED: ${YODA_KEYCLOAK_ENABLED:-}
       YODA_KEYCLOAK_STATE_DIR: /var/lib/yoda-keycloak
+      # The built-in Keycloak's extra trust (the directory's internal CA, section 4c): init gives it to core's user.
+      YODA_KEYCLOAK_TRUSTSTORE_DIR: /var/lib/yoda-keycloak-truststore
     volumes:
       - yoda-bootstrap:/var/lib/yoda
       # Read-only, only to refuse when a database exists but its password is unknown (§3.3).
       - pgdata:/probe/pgdata:ro
       - proxy-state:/var/lib/yoda-proxy
       - keycloak-bootstrap:/var/lib/yoda-keycloak
+      - keycloak-truststore:/var/lib/yoda-keycloak-truststore
     restart: 'no'
 
   # Runs the database migrations once, before core starts; the only container that migrates in production.
@@ -98,6 +101,9 @@ services:
       # Never the proxy's own volumes (proxy-data holds the internal CA's private key).
       - proxy-state:/var/lib/yoda-proxy
       - proxy-admin:/run/yoda-proxy
+      # The built-in Keycloak's directory (section 4c): core writes the organisation's internal CA (certificates only)
+      # there and asks Keycloak to restart; Keycloak mounts it read-only.
+      - keycloak-truststore:/var/lib/yoda-keycloak-truststore
     environment:
       # Every setting the UI can edit is passed with an empty default: empty counts as unset, so it is editable in System
       # settings (and at /recovery) unless .env sets it. Only bootstrap-only values (§8) have a default or a fixed
@@ -130,6 +136,7 @@ services:
       YODA_KEYCLOAK_ENABLED: ${YODA_KEYCLOAK_ENABLED:-}
       YODA_KEYCLOAK_URL: http://keycloak:8080/auth
       YODA_KEYCLOAK_CLIENT_SECRET_FILE: /var/lib/yoda/core/keycloak-client-secret
+      YODA_KEYCLOAK_TRUSTSTORE_DIR: /var/lib/yoda-keycloak-truststore
       # Optional: unset until sign-in is set up (setup mode refuses every token with `not_configured`).
       OIDC_ISSUER: ${OIDC_ISSUER:-}
       OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
@@ -277,6 +284,11 @@ services:
       # password is the generated keycloak/admin-password.
       KC_BOOTSTRAP_ADMIN_USERNAME: yoda-admin
       YODA_KEYCLOAK_STATE_DIR: /var/lib/yoda-keycloak
+      # The directory's internal CA (System settings → Sign-in → Directory): what core writes into the
+      # keycloak-truststore volume, trusted with Java's own CAs for ldaps:// and StartTLS. Keycloak reads it at start;
+      # start.sh restarts it when core asks (restart-request), or run `dc restart keycloak`.
+      KC_TRUSTSTORE_PATHS: /opt/yoda-truststore/certs
+      YODA_KEYCLOAK_TRUSTSTORE_DIR: /opt/yoda-truststore
       # The Yoda login theme's playful touches (infra/keycloak/themes): off with false.
       YODA_LOGIN_FUN_MODE: ${YODA_LOGIN_FUN_MODE:-true}
       # The Yoda themes' revision (deploy.sh pins a checksum of infra/keycloak/themes in release.env): a new value
@@ -284,6 +296,7 @@ services:
       YODA_THEME_REV: ${YODA_KEYCLOAK_THEME_REV:-dev}
     volumes: !override
       - keycloak-bootstrap:/var/lib/yoda-keycloak:ro
+      - keycloak-truststore:/opt/yoda-truststore:ro
       - ./ops/keycloak:/opt/yoda:ro
       - ./infra/keycloak/themes:/opt/keycloak/themes:ro
     healthcheck:
@@ -474,3 +487,5 @@ volumes:
   yoda-bootstrap:
   # The built-in Keycloak's copy of its values (init writes it again from yoda-bootstrap on every deploy).
   keycloak-bootstrap:
+  # The built-in Keycloak's extra trust: the directory's internal CA, written by core (public certificates only).
+  keycloak-truststore:

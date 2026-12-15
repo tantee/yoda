@@ -1360,8 +1360,10 @@ short:
 - **Add a user:** **People → Add user in Keycloak** (or realm **yoda** → **Users → Add user**), then
   **Credentials → Set password** (temporary, so they choose their own). New users join the staff group by themselves; take someone out of it if they should only file
   requests. Make people Yoda admins here in **People**, as usual.
-- **Connect AD or LDAP later:** realm **yoda** → **User federation → Add LDAP provider** (read-only), then
-  synchronise. Passwords then stay in AD.
+- **Connect AD or LDAP:** **System settings → Sign-in → Directory (AD/LDAP)**: the connection, **Test
+  connection** and **Test sign-in**, **Save**, then **Sync all users**. Passwords stay in AD. Optional: staff by an
+  AD group, the employee ID from the directory, and your organisation's CA (with a Keycloak restart). The admin
+  console (realm **yoda** → **User federation**) still works for anything the card does not cover.
 - **Password policy, lockouts, email:** **Realm settings** (Yoda sets a 12-character minimum and brute-force
   protection once; your changes are kept).
 - **System settings → Sign-in** shows that sign-in uses the built-in Keycloak. Changing the public name in

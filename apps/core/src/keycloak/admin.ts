@@ -214,6 +214,24 @@ export class KeycloakAdmin {
     return j
   }
 
+  /**
+   * One admin API call for core's other Keycloak modules (keycloak/directory.ts): `path` is under /admin/realms/yoda;
+   * the JSON body (null when empty) and the Location header. Statuses in `allow` come back instead of throwing.
+   */
+  async request<T = unknown>(method: string, path: string, body?: unknown, opts: { allow?: number[] } = {}): Promise<{ status: number; data: T | null; location: string | null }> {
+    const res = await this.call(method, path, body, opts)
+    const text = await res.text().catch(() => '')
+    let data: T | null = null
+    if (text) {
+      try {
+        data = JSON.parse(text) as T
+      } catch {
+        if (res.ok) throw new KeycloakError('invalid_response')
+      }
+    }
+    return { status: res.status, data, location: res.headers.get('location') }
+  }
+
   /** The realm's discovery document, fetched inside the compose network (the issuer in it follows the frontend URL). */
   async discovery(): Promise<{ issuer: string; jwks_uri?: string }> {
     const res = await this.send(`${this.baseUrl}/realms/${REALM}/.well-known/openid-configuration`, { method: 'GET' })

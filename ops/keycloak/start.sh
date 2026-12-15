@@ -20,4 +20,24 @@ export KC_DB_PASSWORD KC_BOOTSTRAP_ADMIN_PASSWORD
 mkdir -p /opt/keycloak/data/import
 cp "$dir/yoda-realm.json" /opt/keycloak/data/import/yoda-realm.json
 chmod 600 /opt/keycloak/data/import/yoda-realm.json
+# The organisation's internal CA (System settings → Sign-in → Directory, docs/operations.md section 4c): core writes
+# it into the keycloak-truststore volume, mounted read-only here, whose certs/ folder is KC_TRUSTSTORE_PATHS. Keycloak
+# reads its truststore at start only, so core asks for a restart by writing the time of the request (Unix seconds)
+# into restart-request. A request newer than this start stops Keycloak gracefully (SIGTERM to PID 1, which kc.sh
+# passes on to Keycloak); the container's restart policy (unless-stopped) starts it again with the new truststore.
+# A request written before this start is already served by it.
+trust=${YODA_KEYCLOAK_TRUSTSTORE_DIR:-/opt/yoda-truststore}
+if [[ -d $trust ]]; then
+  started=$(date +%s)
+  (
+    while sleep 5; do
+      req=$(cat "$trust/restart-request" 2> /dev/null || true)
+      if [[ $req =~ ^[0-9]{1,12}$ ]] && ((req > started)); then
+        echo "keycloak: restarting for Yoda's truststore change (restart-request $req)" >&2
+        kill -TERM 1
+        exit 0
+      fi
+    done
+  ) &
+fi
 exec /opt/keycloak/bin/kc.sh start --import-realm "$@"

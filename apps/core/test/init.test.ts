@@ -15,7 +15,7 @@ let logs: string[]
 
 const mode = (p: string) => statSync(join(dir, p)).mode & 0o777
 const read = (p: string) => readFileSync(join(dir, p), 'utf8')
-const run = (env: NodeJS.ProcessEnv = {}, extra: { keycloakDir?: string } = {}) =>
+const run = (env: NodeJS.ProcessEnv = {}, extra: { keycloakDir?: string; keycloakTruststoreDir?: string } = {}) =>
   runInit({ dir, pgdata, env, ...extra, chown: (p, uid, gid) => owners.set(p.replace(`${dir}/`, '').replace(/\.tmp$/, ''), `${uid}:${gid}`), log: (l) => logs.push(l) })
 
 beforeEach(() => {
@@ -234,6 +234,21 @@ describe('init (bootstrap volume)', () => {
     expect(all).not.toContain(read('core/master-key'))
     expect(all).not.toContain(read('postgres-password'))
     expect(logs.join('\n')).not.toContain(read('keycloak/admin-password'))
+  })
+
+  it('the keycloak-truststore volume: certs/ for core\'s user, readable by Keycloak; what core wrote stays', () => {
+    const ts = join(root, 'trust')
+    run({}, { keycloakTruststoreDir: ts })
+    expect(statSync(ts).mode & 0o777).toBe(0o755)
+    expect(statSync(join(ts, 'certs')).mode & 0o777).toBe(0o755)
+    expect(owners.get(ts)).toBe(`${CORE_UID}:${CORE_UID}`)
+    expect(owners.get(join(ts, 'certs'))).toBe(`${CORE_UID}:${CORE_UID}`)
+    writeFileSync(join(ts, 'certs', 'yoda-directory-ca-1.pem'), 'kept')
+    run({}, { keycloakTruststoreDir: ts })
+    expect(readFileSync(join(ts, 'certs', 'yoda-directory-ca-1.pem'), 'utf8')).toBe('kept')
+    rmSync(join(ts, 'certs'), { recursive: true })
+    symlinkSync('/etc', join(ts, 'certs'))
+    expect(() => run({}, { keycloakTruststoreDir: ts })).toThrow(InitRefusedError)
   })
 
   it('keeps the Keycloak values on later runs, and rewrites its volume from them', () => {

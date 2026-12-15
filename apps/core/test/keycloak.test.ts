@@ -231,6 +231,7 @@ describe('built-in Keycloak config', () => {
     expect(loadConfig({ ...base, YODA_KEYCLOAK_ENABLED: 'true', YODA_KEYCLOAK_URL: '', YODA_KEYCLOAK_CLIENT_SECRET_FILE: '' }).keycloak).toEqual({
       url: 'http://keycloak:8080/auth',
       clientSecretFile: '/var/lib/yoda/core/keycloak-client-secret',
+      truststoreDir: '/var/lib/yoda-keycloak-truststore',
     })
   })
 

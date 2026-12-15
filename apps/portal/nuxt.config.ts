@@ -22,6 +22,13 @@ export default defineNuxtConfig({
     (_options, nuxt) => {
       if (!nuxt.options.dev) return
       nuxt.hook('pages:extend', (pages) => {
+        // 1.88: System settings → Sign-in → Directory (AD/LDAP) with sample values.
+        pages.push({
+          name: 'mockup-directory',
+          path: '/_mockups/directory/:view?',
+          file: fileURLToPath(new URL('./app/mockups/directory/DirectoryMockup.vue', import.meta.url)),
+          meta: { layout: false },
+        })
         pages.push({
           name: 'mockup-task-views',
           path: '/_mockups/task-views/:view?',

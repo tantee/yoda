@@ -135,7 +135,7 @@ export type Config = {
    * The built-in Keycloak (YODA_KEYCLOAK_ENABLED=true; docs/operations.md, section 4c): where core reaches it inside
    * compose, and the file holding core's `yoda-core` client secret. Unset: there is none.
    */
-  keycloak?: { url: string; clientSecretFile: string }
+  keycloak?: { url: string; clientSecretFile: string; truststoreDir?: string }
   /** Yoda Reporter file directories (YODA_EXTENSION_DIRS), searched in order. */
   extensionDirs?: string[]
   /** Tests only (never from the environment): another official extension ID than OFFICIAL_EXTENSION_ID, or null. */
@@ -229,6 +229,8 @@ export const envSchema = z.object({
   YODA_KEYCLOAK_ENABLED: z.string().default('false'),
   YODA_KEYCLOAK_URL: emptyUnset(z.string().url().default('http://keycloak:8080/auth')),
   YODA_KEYCLOAK_CLIENT_SECRET_FILE: emptyUnset(z.string().min(1).default('/var/lib/yoda/core/keycloak-client-secret')),
+  // The keycloak-truststore volume: core writes the directory's internal CA there, Keycloak trusts it (section 4c).
+  YODA_KEYCLOAK_TRUSTSTORE_DIR: emptyUnset(z.string().min(1).default('/var/lib/yoda-keycloak-truststore')),
   // Yoda Reporter: where core finds the release zip and CRX it serves; the first directory holding the file wins.
   YODA_EXTENSION_DIRS: emptyUnset(z.string().default('/srv/yoda-extension,/app/extension')),
   YODA_SETTINGS_IMPORT: z.preprocess((v) => (v === '' ? undefined : v), z.enum(['true', 'false']).default('true')),
@@ -304,7 +306,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     extensionDirs: e.YODA_EXTENSION_DIRS.split(',').map((s) => s.trim()).filter(Boolean),
     ...(e.YODA_PROXY_ENABLED?.trim() === 'true' ? { proxy: proxyConfig(e) } : {}),
     ...(e.YODA_KEYCLOAK_ENABLED?.trim() === 'true'
-      ? { keycloak: { url: e.YODA_KEYCLOAK_URL.replace(/\/+$/, ''), clientSecretFile: e.YODA_KEYCLOAK_CLIENT_SECRET_FILE } }
+      ? { keycloak: { url: e.YODA_KEYCLOAK_URL.replace(/\/+$/, ''), clientSecretFile: e.YODA_KEYCLOAK_CLIENT_SECRET_FILE, truststoreDir: e.YODA_KEYCLOAK_TRUSTSTORE_DIR } }
       : {}),
   }
 }
