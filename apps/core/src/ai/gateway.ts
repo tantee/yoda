@@ -2,7 +2,7 @@ import { asSchema, embedMany, isStepCount, Output, streamText, type LanguageMode
 import { AiErrorClass, minReasoning, USAGE_FEATURES, type AiUsage, type ChatStopReason, type ProjectAiUsage, type ReasoningLevel, type WebSearchResult } from '@yoda/shared'
 import { providerErrorClass, recordAiFailure } from './failures.js'
 import { withOriginals, withOriginalsDeep } from './language.js'
-import { cleanThinking, jsonInstruction, parseObject } from './json-output.js'
+import { cleanThinking, jsonInstruction, onlyThinking, parseObject, thinksInText, type ThinkingOptions } from './json-output.js'
 import { and, eq, gte, inArray, isNull, sql, type SQL } from 'drizzle-orm'
 import type { ZodType, ZodTypeDef } from 'zod'
 import type { Config } from '../config.js'
@@ -518,7 +518,7 @@ export class AiGateway {
           streamError = error
         },
       })
-      text = cleanThinking(await result.text)
+      text = cleanThinking(await result.text, this.thinkingIn(input.job))
       reasoningLength = ((await result.reasoningText) ?? '').length
       const usage = await result.totalUsage
       finishReason = await result.finishReason
@@ -642,7 +642,11 @@ export class AiGateway {
     }
     if (input.signal?.aborted) return this.abort(logInput, provider, model, inTok, outTok)
     // Past this point errors (e.g. DB failures while logging) are not provider errors.
-    const parsed = parseObject(input.schema, text, reasoningText)
+    const thinkingOpts = this.thinkingIn(input.job)
+    // Cut off while still thinking in the text (no closing tag yet): any JSON there is a draft (security review L3).
+    const parsed = finishReason === 'length' && onlyThinking(text, thinkingOpts)
+      ? ({ ok: false, problem: 'no_json', detail: 'cut off while thinking in the answer text' } as const)
+      : parseObject(input.schema, text, reasoningText, thinkingOpts)
     if (!parsed.ok) {
       // Cut off at the limit: whatever came is unusable. Billed even though unusable: keep tokens and cost.
       const reason = finishReason === 'length' ? 'truncated' : parsed.problem === 'empty' ? 'empty_output' : 'invalid_output'
@@ -763,6 +767,7 @@ export class AiGateway {
     const level = this.reasoningFor(input.job, input.reasoning)
     const runModel = level !== 'off' ? (models.reasoningModels?.[input.job] ?? lm) : lm
     const showReasoning = models.reasoningShown?.[input.job] !== false
+    const thinkingOpts = this.thinkingIn(input.job)
     const emit = (e: ChatEvent) => {
       try {
         input.onEvent?.(e)
@@ -883,7 +888,7 @@ export class AiGateway {
       // A model that thinks in the answer text (`<think>` blocks, or Qwen's lone `</think>`): the reply kept is the
       // answer only (1.87.1). The live stream still shows what came; a server that splits the reasoning out
       // (vLLM's `--reasoning-parser`) sends it as reasoning instead.
-      text = cleanThinking(await result.text)
+      text = cleanThinking(await result.text, thinkingOpts)
       const usage = await result.totalUsage
       const steps = await result.steps
       if (streamError) throw streamError
@@ -894,7 +899,7 @@ export class AiGateway {
       // What the model wrote before its last step ("let me check…"), kept in case no answer comes.
       earlierText = steps
         .slice(0, -1)
-        .map((st) => cleanThinking(st.text).trim())
+        .map((st) => cleanThinking(st.text, thinkingOpts).trim())
         .filter(Boolean)
         .join('\n\n')
       servedModel = steps.at(-1)?.response.modelId ?? null
@@ -977,6 +982,7 @@ export class AiGateway {
         signal: input.signal,
         emit,
         stepNumber: () => started++,
+        thinking: thinkingOpts,
       })
       if (input.signal?.aborted) {
         return this.abort(logInput, provider, model, inTok + extra.inputTokens, outTok + extra.outputTokens, { durationMs: Date.now() - startedAt, steps: started, stopReason: stop })
@@ -1037,6 +1043,7 @@ export class AiGateway {
     signal?: AbortSignal
     emit: (e: ChatEvent) => void
     stepNumber: () => number
+    thinking: ThinkingOptions
   }): Promise<{ text: string; inputTokens: number; outputTokens: number; summary: StepSummary | null; error: string | null }> {
     let inputTokens = 0
     let outputTokens = 0
@@ -1071,10 +1078,16 @@ export class AiGateway {
       const steps = await result.steps
       if (streamError) throw streamError
       const last = steps.at(-1)
-      return { text: cleanThinking(last?.text ?? ''), inputTokens, outputTokens, summary: last ? summarizeStep(last) : null, error: null }
+      return { text: cleanThinking(last?.text ?? '', a.thinking), inputTokens, outputTokens, summary: last ? summarizeStep(last) : null, error: null }
     } catch (err) {
       return { text: '', inputTokens, outputTokens, summary: null, error: errorSummary(streamError ?? err) }
     }
+  }
+
+  /** How `job`'s replies carry thinking in their text (see ThinkingOptions in json-output.ts). */
+  private thinkingIn(job: 'fast' | 'draft'): ThinkingOptions {
+    const spec = this.deps.models.ids[job]
+    return { loneClose: !!spec && thinksInText(this.deps.models.endpoints?.[job], parseModelId(spec).model) }
   }
 
   /** The reasoning level a call on `job` gets: the wish, capped by the provider's setting; off where unsupported. */

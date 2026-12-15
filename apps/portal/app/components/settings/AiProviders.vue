@@ -10,6 +10,7 @@ import {
   ROLE_KEYS,
   draftProviders,
   keyDraftKey,
+  filledFromList,
   modelAfterProviderChange,
   newProvider,
   renamedId,
@@ -160,6 +161,8 @@ onMounted(() => {
 })
 
 // Roles.
+/** A role's value filled in from its server's model list (the server chose it): the page says so until it changes. */
+const listFilled = reactive<Partial<Record<AiRole, string | null>>>({})
 const roles = computed(() => Object.fromEntries(ROLES.map(r => [r, roleParts(props.draft.values[ROLE_KEYS[r]])])) as Record<AiRole, ReturnType<typeof roleParts>>)
 function pickRoleProvider(role: AiRole, provider: string | null) {
   if (provider === 'off' || !provider) {
@@ -169,6 +172,7 @@ function pickRoleProvider(role: AiRole, provider: string | null) {
   const e = list.value.find(x => x.id === provider)
   if (!e) return
   const model = modelAfterProviderChange(e.type, role, roles.value[role].model, catalogs[provider]?.models ?? [])
+  listFilled[role] = filledFromList(e.type, role, roles.value[role].model, model) ? `${provider}:${model}` : null
   emit('value', ROLE_KEYS[role], roleValue(provider, model))
   if (canList(provider) && !catalogs[provider]) void loadList(provider, false)
 }
@@ -317,6 +321,9 @@ const savedEmbed = computed(() => !!view(ROLE_KEYS.embed)?.value)
           @update:model-value="(m: string) => pickRoleModel(role, m)"
           @load="(refresh: boolean) => roles[role].provider && loadList(roles[role].provider!, refresh)"
         />
+        <p v-if="listFilled[role] && listFilled[role] === draft.values[ROLE_KEYS[role]]" class="ai-role__note text-caption text-medium-emphasis mb-0" data-testid="ai-role-filled-from-list">
+          <v-icon icon="mdi-information-outline" size="14" aria-hidden="true" /> {{ t('settings.aiProviders.filledFromList') }}
+        </p>
         <p v-if="roleNote(role)" class="ai-role__note text-caption text-warning mb-0" data-testid="ai-role-not-ready">
           <v-icon icon="mdi-alert-outline" size="14" aria-hidden="true" /> {{ roleNote(role) }}
         </p>

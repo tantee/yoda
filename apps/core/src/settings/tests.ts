@@ -532,21 +532,26 @@ export type TestModelSource = 'role' | 'listed' | 'preset'
 
 /**
  * The chat model a provider test completes with (1.87.1). A role's model on this provider (fast, then draft) when
- * one chose it. Else a model the server listed: the type's first suggestion it lists, else its first listed id that
- * does not look like an embedding model, so a server that serves one model (a vLLM or NIM server) is tested with that
- * model and not with a suggestion it never loaded. The type's suggestion only when there is no list to pick from.
+ * one chose it. Else the type's first suggestion the server lists. A self-hosted server (or a type with no
+ * suggestion, such as `other`) serves only what it lists, so there the first listed id that does not look like an
+ * embedding model comes next: a server that runs one model (a vLLM or NIM server) is tested with that model and not
+ * with a suggestion it never loaded. A cloud type keeps its suggestion (security review of PR #171, L1: its list's
+ * first model may be any model, a costly one included). The type's suggestion when there is nothing else.
  */
 export function testChatModel(
   roleChoice: string | null,
   suggestions: readonly string[],
   listed: Set<string> | null,
+  selfHosted: boolean,
 ): { model: string; source: TestModelSource } | null {
   if (roleChoice) return { model: roleChoice, source: 'role' }
   if (listed && listed.size) {
     const suggested = suggestions.find((m) => isListed(listed, m))
     if (suggested) return { model: suggested, source: 'listed' }
-    const chat = [...listed].find((m) => !looksLikeEmbeddingModel(m))
-    if (chat) return { model: chat, source: 'listed' }
+    if (selfHosted || !suggestions.length) {
+      const chat = [...listed].find((m) => !looksLikeEmbeddingModel(m))
+      if (chat) return { model: chat, source: 'listed' }
+    }
   }
   const preset = suggestions[0]
   return preset ? { model: preset, source: 'preset' } : null
@@ -654,7 +659,7 @@ async function aiProvider(ctx: TestContext, p: ResolvedAiProvider): Promise<Sett
   if (!checks[0]!.ok) return checks
   checks.push(
     await check('completion', async () => {
-      const chosen = testChatModel(roleModel('fast') ?? roleModel('draft'), suggestions, listedIds)
+      const chosen = testChatModel(roleModel('fast') ?? roleModel('draft'), suggestions, listedIds, spec.selfHosted)
       if (!chosen) fail('no_model')
       const { model: chatModel, source } = chosen!
       // Which model was tried, and whether a role chose it (the page words a missing model accordingly).

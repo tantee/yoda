@@ -3524,6 +3524,7 @@
       "reasoningHeavy": "This model thinks at length before it answers: replies are slower and use more tokens. Yoda gives its thinking room on top of the answer; for the chat a faster model often suits better.",
       "context": "{n} context",
       "modelRequired": "Pick a model for this job (use the list button, or type a model ID)",
+      "filledFromList": "Filled in from this server's model list: check it is the model you want before saving",
       "reasoning": "Most reasoning (thinking) allowed",
       "reasoningHelp": "The most this provider's models may think before answering (Anthropic extended/adaptive thinking, OpenAI reasoning effort). The level used is set in the department's and project's assistant settings. Off never asks for it.",
       "reasoningNone": "Yoda does not set reasoning for this provider type, so this has no effect."

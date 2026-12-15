@@ -425,7 +425,7 @@ describe('test result codes', () => {
     expect(checkModelNote({ ...passed, ok: false, code: 'model_not_found' })).toBeNull()
     // The model is shown; the source is worded, not shown raw.
     expect(checkDetails(passed)).toEqual(['model: qwen/qwen3.5-35b-a3b'])
-    for (const key of ['settings.test.modelNotFoundUnchosen', 'settings.test.modelTriedNoRole']) expect(hasText(key), key).toBe(true)
+    for (const key of ['settings.test.modelNotFoundUnchosen', 'settings.test.modelTriedNoRole', 'settings.aiProviders.filledFromList']) expect(hasText(key), key).toBe(true)
   })
   it('every code core can return is known and has th and en text', () => {
     const core = ['settings/tests.ts', 'settings/outbound.ts', 'local/oidc-change.ts', 'routes/setup-wizard.ts'].map(f => readFileSync(new URL(`../../core/src/${f}`, import.meta.url), 'utf8')).join('\n')

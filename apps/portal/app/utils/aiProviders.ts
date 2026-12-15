@@ -194,6 +194,14 @@ export function modelAfterProviderChange(type: AiProviderType, role: AiRole, cur
   return suggested[0] ?? ''
 }
 
+/**
+ * The model modelAfterProviderChange filled in came from the server's list, not from the type's suggestions nor the
+ * role's current value (security review of PR #171, L2): the server chose it, so the page says so.
+ */
+export function filledFromList(type: AiProviderType, role: AiRole, current: string, filled: string): boolean {
+  return !!filled && filled !== current && !suggestedModels(type, role).includes(filled)
+}
+
 /** Providers a role can pick: every listed one, but not Anthropic types for embeddings (no embeddings API). */
 export function roleProviders(list: readonly AiProviderEntry[], role: AiRole): AiProviderEntry[] {
   return list.filter(e => role !== 'embed' || providerSpec(e.type).api !== 'anthropic')

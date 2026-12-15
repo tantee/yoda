@@ -7,6 +7,7 @@ import {
   draftProviders,
   formatContext,
   keyDraftKey,
+  filledFromList,
   modelAfterProviderChange,
   modelListed,
   newProvider,
@@ -218,6 +219,13 @@ describe('per-role provider and model', () => {
     expect(AI_MODEL_SPEC_RE.test('nim:qwen/qwen3.5-35b-a3b')).toBe(true)
     expect(modelListed(nim, 'qwen/qwen3.5-35b-a3b')).toBe(true)
     expect(searchModels(nim, 'qwen3.5').map(m => m.id)).toEqual(['qwen/qwen3.5-35b-a3b'])
+  })
+
+  it('a model the server chose is flagged so the page says so; a suggestion or the kept value is not (security review L2)', () => {
+    expect(filledFromList('vllm', 'fast', 'claude-haiku-5-5', 'qwen/qwen3.5-35b-a3b')).toBe(true)
+    expect(filledFromList('vllm', 'fast', '', 'Qwen/Qwen3-32B')).toBe(false)
+    expect(filledFromList('vllm', 'fast', 'qwen/qwen3.5-35b-a3b', 'qwen/qwen3.5-35b-a3b')).toBe(false)
+    expect(filledFromList('vllm', 'fast', '', '')).toBe(false)
   })
 })
 
