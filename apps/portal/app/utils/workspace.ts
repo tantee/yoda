@@ -1,0 +1,166 @@
+import { shown, type WorkspaceModel, type WsChange, type WsKind, type WsOp, type WsStory } from '@yoda/shared'
+
+/**
+ * The requirements workspace's screen helpers (1.89.0, docs/design/requirements-workspace.md §8): the story map's grid,
+ * the requirement tree, and the visual editor's form turned into operations (people change the model the same way
+ * the AI does).
+ */
+
+export type MapColumn = { activity: string; step: string | null; activityTitle: string; stepTitle: string | null }
+export type MapRow = { slice: string | null; title: string; stories: WsStory[][] }
+export type StoryMap = { columns: MapColumn[]; rows: MapRow[]; unplaced: WsStory[] }
+
+/**
+ * The story map (§8.2): activities (and their steps) across, release slices down; a story sits in its activity's step
+ * (or the activity's own column when it has no step) and its slice's row. Stories with no activity are listed apart;
+ * stories with no slice go in a last row ("ยังไม่แบ่งรุ่น") when there are slices.
+ */
+export function storyMap(m: WorkspaceModel): StoryMap {
+  const columns: MapColumn[] = []
+  for (const a of m.activities) {
+    if (!a.steps.length) columns.push({ activity: a.id, step: null, activityTitle: shown(a.title), stepTitle: null })
+    for (const s of a.steps) columns.push({ activity: a.id, step: s.id, activityTitle: shown(a.title), stepTitle: shown(s.title) })
+  }
+  const col = (s: WsStory): number => {
+    if (!s.activity) return -1
+    const exact = columns.findIndex((c) => c.activity === s.activity && c.step === s.step)
+    return exact >= 0 ? exact : columns.findIndex((c) => c.activity === s.activity)
+  }
+  const sliceIds = new Set(m.slices.map((x) => x.id))
+  const rowKeys: (string | null)[] = m.slices.length ? [...m.slices.map((x) => x.id), null] : [null]
+  const rows: MapRow[] = rowKeys.map((k) => ({
+    slice: k,
+    title: k ? shown(m.slices.find((x) => x.id === k)!.title) : '',
+    stories: columns.map(() => []),
+  }))
+  const unplaced: WsStory[] = []
+  for (const s of m.stories) {
+    const c = col(s)
+    if (c < 0) {
+      unplaced.push(s)
+      continue
+    }
+    const r = s.slice && sliceIds.has(s.slice) ? rowKeys.indexOf(s.slice) : rowKeys.length - 1
+    rows[r]!.stories[c]!.push(s)
+  }
+  // The "no slice" row only when it holds something (or there are no slices at all).
+  const shownRows = rows.filter((r, i) => i < rows.length - 1 || !m.slices.length || r.stories.some((x) => x.length))
+  return { columns, rows: shownRows, unplaced }
+}
+
+export type ReqTreeNode = { id: string; kind: WsKind | 'criterion'; title: string; children: ReqTreeNode[] }
+
+/** The requirement tree (§8.2): goal → feature → story → criteria and rules; what hangs on nothing goes last. */
+export function requirementTree(m: WorkspaceModel): ReqTreeNode[] {
+  const rulesOf = (storyId: string) => m.rules.filter((r) => r.stories.includes(storyId)).map((r): ReqTreeNode => ({ id: r.id, kind: 'rule', title: shown(r.title), children: [] }))
+  const storyNode = (s: WsStory): ReqTreeNode => ({
+    id: s.id,
+    kind: 'story',
+    title: shown(s.title) || shown(s.want),
+    children: [...s.ac.map((c): ReqTreeNode => ({ id: c.id, kind: 'criterion', title: shown(c.text), children: [] })), ...rulesOf(s.id)],
+  })
+  const featureNode = (f: WorkspaceModel['features'][number]): ReqTreeNode => ({
+    id: f.id,
+    kind: 'feature',
+    title: shown(f.title),
+    children: m.stories.filter((s) => s.feature === f.id).map(storyNode),
+  })
+  const goalIds = new Set(m.goals.map((g) => g.id))
+  const featureIds = new Set(m.features.map((f) => f.id))
+  const out: ReqTreeNode[] = m.goals.map((g) => ({ id: g.id, kind: 'goal', title: shown(g.title), children: m.features.filter((f) => f.goal === g.id).map(featureNode) }))
+  out.push(...m.features.filter((f) => !f.goal || !goalIds.has(f.goal)).map(featureNode))
+  out.push(...m.stories.filter((s) => !s.feature || !featureIds.has(s.feature)).map(storyNode))
+  const ruled = new Set(m.stories.map((s) => s.id))
+  out.push(...m.rules.filter((r) => !r.stories.some((x) => ruled.has(x))).map((r): ReqTreeNode => ({ id: r.id, kind: 'rule', title: shown(r.title), children: [] })))
+  return out
+}
+
+/** The editor's form of an element: plain strings, as a person writes them. */
+export type ElementForm = Record<string, unknown>
+
+/** The editor's starting form for an element (team-language texts). */
+export function formOf(el: Record<string, unknown>): ElementForm {
+  const out: ElementForm = {}
+  for (const [k, v] of Object.entries(el)) {
+    if (k === 'id') continue
+    if (v && typeof v === 'object' && !Array.isArray(v) && 'team' in v) out[k] = shown(v as { team: string; en: string | null })
+    else if (k === 'ac' && Array.isArray(v)) out.ac = (v as { id: string; text: { team: string; en: string | null } }[]).map((c) => ({ id: c.id, text: shown(c.text) }))
+    else if (k === 'steps' && Array.isArray(v)) out.steps = (v as { id: string; title: { team: string; en: string | null } }[]).map((c) => ({ id: c.id, title: shown(c.title) }))
+    else if (k === 'nodes' || k === 'edges') continue
+    else out[k] = v
+  }
+  return out
+}
+
+/** Only the fields the person changed (an unchanged text keeps its English for the AI). */
+export function changedFields(before: ElementForm, after: ElementForm): ElementForm {
+  const out: ElementForm = {}
+  for (const [k, v] of Object.entries(after)) {
+    const norm = (x: unknown) => JSON.stringify(typeof x === 'string' ? x.trim() : x ?? null)
+    if (norm(v) !== norm(before[k])) out[k] = typeof v === 'string' ? v.trim() : v
+  }
+  return out
+}
+
+/** The editor's save as operations: an add for a new element, else an update with what changed (none: nothing). */
+export function editOps(kind: WsKind, id: string | null, before: ElementForm, after: ElementForm): WsOp[] {
+  const cleaned = Object.fromEntries(Object.entries(after).map(([k, v]) => [k, typeof v === 'string' ? v.trim() : v]).filter(([k, v]) => !(k === 'ac' || k === 'steps') || Array.isArray(v)))
+  if (Array.isArray(cleaned.ac)) cleaned.ac = (cleaned.ac as { id?: string; text: string }[]).filter((c) => c.text.trim())
+  if (Array.isArray(cleaned.steps)) cleaned.steps = (cleaned.steps as { id?: string; title: string }[]).filter((c) => c.title.trim())
+  if (!id) return [{ op: 'add', kind, fields: Object.fromEntries(Object.entries(cleaned).filter(([, v]) => v !== '' && v !== null && v !== undefined)) }]
+  const fields = changedFields(before, cleaned)
+  return Object.keys(fields).length ? [{ op: 'update', id, fields }] : []
+}
+
+/** The colour class of an element under the change marks (new / changed in the version looked at). */
+export const changeClass = (changes: Map<string, WsChange> | null | undefined, id: string): string | null => {
+  const c = changes?.get(id)
+  return c === 'added' ? 'ws-new' : c === 'changed' ? 'ws-changed' : null
+}
+
+/** The fields the editor shows per kind (the others are kept as they are). */
+export const EDIT_FIELDS: Record<WsKind, string[]> = {
+  goal: ['title', 'detail'],
+  actor: ['title', 'detail', 'system'],
+  feature: ['title', 'detail', 'goal'],
+  story: ['title', 'role', 'want', 'so', 'ac', 'priority', 'feature', 'activity', 'step', 'slice', 'detail'],
+  rule: ['title', 'detail', 'stories'],
+  useCase: ['title', 'detail', 'actors', 'stories'],
+  flow: ['title', 'detail', 'stories'],
+  nfr: ['title', 'detail', 'category'],
+  question: ['title', 'to', 'answer', 'blocks', 'detail'],
+  outOfScope: ['title', 'detail'],
+  term: ['title', 'detail'],
+  activity: ['title', 'steps', 'detail'],
+  slice: ['title', 'detail'],
+}
+
+/** Why the chat is closed, as an i18n key (null: open). */
+export function chatClosedKey(ai: { available: boolean; reason: string | null; turnsLeft: number }): string | null {
+  if (ai.available) return ai.turnsLeft > 0 ? null : 'workspace.chat.closed.limit'
+  switch (ai.reason) {
+    case 'no_ai':
+      return 'workspace.chat.closed.noAi'
+    case 'sensitive':
+    case 'restricted':
+      return 'workspace.chat.closed.restricted'
+    case 'not_editor':
+      return 'workspace.chat.closed.readOnly'
+    default:
+      return 'workspace.chat.closed.unavailable'
+  }
+}
+
+/** The message for a failed turn or edit (the core's reason), as an i18n key. */
+export function workspaceErrorKey(reason: string | undefined, status?: number): string {
+  if (reason === 'turn_running') return 'workspace.error.turnRunning'
+  if (reason === 'turn_limit' || status === 429) return 'workspace.error.turnLimit'
+  if (reason === 'changed_since') return 'workspace.error.changedSince'
+  if (reason === 'ops_refused') return 'workspace.error.opsRefused'
+  if (reason === 'not_agreed') return 'workspace.error.notAgreed'
+  if (reason === 'task_changed') return 'workspace.error.taskChanged'
+  if (reason === 'no_ai' || reason === 'sensitive' || reason === 'restricted') return 'workspace.chat.closed.noAi'
+  if (reason === 'budget_exceeded') return 'workspace.error.budget'
+  if (reason === 'no_new_answers') return 'workspace.error.noNewAnswers'
+  return 'workspace.error.failed'
+}

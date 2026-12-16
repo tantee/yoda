@@ -94,7 +94,8 @@
             "draft-requirements",
             "answer-questions"
           ],
-          "produces": "requirements"
+          "produces": "requirements",
+          "workspace": "requirements"
         },
         {
           "key": "signoff-scope",

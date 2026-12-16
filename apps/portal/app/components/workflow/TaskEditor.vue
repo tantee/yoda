@@ -202,6 +202,20 @@ function commitKey() {
       @update:model-value="(v: boolean | null) => { const n = { ...task }; if (v) n.gate = 'test-deployment'; else delete n.gate; emit('update', n) }"
     />
     <v-switch
+      v-if="(task.type === 'human' && task.role !== 'REQUESTER') || task.workspace"
+      :model-value="!!task.workspace"
+      :label="t('workflowEditor.workspace')"
+      :hint="t('workflowEditor.workspaceHint')"
+      persistent-hint
+      :readonly="readonly"
+      color="primary"
+      inset
+      density="compact"
+      data-testid="task-workspace"
+      class="mb-2"
+      @update:model-value="(v: boolean | null) => { const n = { ...task }; if (v) n.workspace = 'requirements'; else delete n.workspace; emit('update', n) }"
+    />
+    <v-switch
       v-if="task.type === 'approval'"
       :model-value="!!task.heldByBlockingDefects"
       :label="t('workflowEditor.held')"

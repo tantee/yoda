@@ -1,0 +1,970 @@
+import { z } from 'zod'
+import type { QuestionsData, RequirementsData } from './task-views.js'
+
+/**
+ * The requirements workspace (1.89.0, docs/design/requirements-workspace.md, phase 1): a structured requirement model
+ * that the BA and the AI change through operations, kept as versions. Every picture (story map, tree, flows, use cases)
+ * and the SRS are drawn from the model by code; the AI never writes the markup.
+ */
+
+// ---------------------------------------------------------------------------------------------------------------
+// Text: the AI writes English (`en`), people read the team language (`team`, D11)
+
+/**
+ * A text of the model. `team` is what people read; `en` is the AI's English original (null: a person wrote it in the
+ * team language, and the AI reads it as written).
+ */
+export const WsText = z.object({ team: z.string().max(2000), en: z.string().max(2000).nullable() })
+export type WsText = z.infer<typeof WsText>
+
+/** What people read of a text (its English when no translation came back). */
+export const shown = (t: WsText | null | undefined): string => (t ? t.team || t.en || '' : '')
+/** What the AI reads of a text. */
+export const forAi = (t: WsText | null | undefined): string => (t ? t.en ?? t.team : '')
+
+// ---------------------------------------------------------------------------------------------------------------
+// Elements
+
+/** Limits per version (§5.1). Stories stop at 50 so the hand-off fits `RequirementsData` (50 stories). */
+export const WS_LIMITS = {
+  goals: 20,
+  actors: 30,
+  features: 30,
+  stories: 50,
+  criteria: 20,
+  rules: 60,
+  useCases: 40,
+  flows: 30,
+  flowNodes: 40,
+  flowEdges: 60,
+  nfrs: 40,
+  questions: 50,
+  outOfScope: 50,
+  terms: 80,
+  activities: 12,
+  steps: 12,
+  slices: 6,
+} as const
+
+export const WS_KINDS = ['goal', 'actor', 'feature', 'story', 'rule', 'useCase', 'flow', 'nfr', 'question', 'outOfScope', 'term', 'activity', 'slice'] as const
+export const WsKind = z.enum(WS_KINDS)
+export type WsKind = z.infer<typeof WsKind>
+
+/** Each kind's id prefix and the model collection it lives in. */
+export const WS_KIND_INFO: Record<WsKind, { prefix: string; list: WsListKey }> = {
+  goal: { prefix: 'G', list: 'goals' },
+  actor: { prefix: 'A', list: 'actors' },
+  feature: { prefix: 'F', list: 'features' },
+  story: { prefix: 'US', list: 'stories' },
+  rule: { prefix: 'BR', list: 'rules' },
+  useCase: { prefix: 'UC', list: 'useCases' },
+  flow: { prefix: 'FL', list: 'flows' },
+  nfr: { prefix: 'NFR', list: 'nfrs' },
+  question: { prefix: 'Q', list: 'questions' },
+  outOfScope: { prefix: 'OS', list: 'outOfScope' },
+  term: { prefix: 'T', list: 'terms' },
+  activity: { prefix: 'ACT', list: 'activities' },
+  slice: { prefix: 'SL', list: 'slices' },
+}
+
+const id = z.string().min(1).max(24)
+const ids = (max: number) => z.array(id).max(max).default([])
+
+const base = { id, title: WsText, detail: WsText.nullable().default(null) }
+
+export const PRIORITIES = ['must', 'should', 'could', 'wont'] as const
+export const NFR_CATEGORIES = ['performance', 'security', 'availability', 'usability', 'accessibility', 'privacy', 'compatibility', 'other'] as const
+export const FLOW_NODE_TYPES = ['start', 'step', 'decision', 'end'] as const
+
+export const WsGoal = z.object(base)
+export const WsActor = z.object({ ...base, system: z.boolean().default(false) })
+export const WsFeature = z.object({ ...base, goal: id.nullable().default(null) })
+export const WsCriterion = z.object({ id: z.string().min(1).max(20), text: WsText })
+export const WsStory = z.object({
+  ...base,
+  role: WsText,
+  want: WsText,
+  so: WsText,
+  ac: z.array(WsCriterion).max(WS_LIMITS.criteria).default([]),
+  priority: z.enum(PRIORITIES).default('should'),
+  feature: id.nullable().default(null),
+  activity: id.nullable().default(null),
+  step: z.string().max(24).nullable().default(null),
+  slice: id.nullable().default(null),
+})
+export const WsRule = z.object({ ...base, stories: ids(50) })
+export const WsUseCase = z.object({ ...base, actors: ids(10), stories: ids(50), flow: id.nullable().default(null) })
+export const WsFlowNode = z.object({
+  id: z.string().regex(/^[A-Za-z][A-Za-z0-9_]{0,11}$/),
+  type: z.enum(FLOW_NODE_TYPES),
+  label: WsText,
+  lane: id.nullable().default(null),
+})
+export const WsFlowEdge = z.object({ from: z.string().max(12), to: z.string().max(12), label: WsText.nullable().default(null) })
+export const WsFlow = z.object({
+  ...base,
+  nodes: z.array(WsFlowNode).max(WS_LIMITS.flowNodes).default([]),
+  edges: z.array(WsFlowEdge).max(WS_LIMITS.flowEdges).default([]),
+  stories: ids(50),
+})
+export const WsNfr = z.object({ ...base, category: z.enum(NFR_CATEGORIES).default('other') })
+export const WsQuestion = z.object({
+  ...base,
+  to: z.enum(['requester', 'team']).default('requester'),
+  answer: WsText.nullable().default(null),
+  blocks: ids(20),
+})
+export const WsPlain = z.object(base)
+export const WsActivity = z.object({ ...base, steps: z.array(z.object({ id: z.string().max(24), title: WsText })).max(WS_LIMITS.steps).default([]) })
+
+export type WsGoal = z.infer<typeof WsGoal>
+export type WsActor = z.infer<typeof WsActor>
+export type WsFeature = z.infer<typeof WsFeature>
+export type WsStory = z.infer<typeof WsStory>
+export type WsRule = z.infer<typeof WsRule>
+export type WsUseCase = z.infer<typeof WsUseCase>
+export type WsFlowNode = z.infer<typeof WsFlowNode>
+export type WsFlow = z.infer<typeof WsFlow>
+export type WsNfr = z.infer<typeof WsNfr>
+export type WsQuestion = z.infer<typeof WsQuestion>
+export type WsPlain = z.infer<typeof WsPlain>
+export type WsActivity = z.infer<typeof WsActivity>
+
+export const WorkspaceModel = z.object({
+  version: z.literal(1),
+  /** The next number of each id prefix (ids are never reused in a workspace). */
+  seq: z.record(z.string(), z.number().int().min(0)).default({}),
+  goals: z.array(WsGoal).max(WS_LIMITS.goals).default([]),
+  actors: z.array(WsActor).max(WS_LIMITS.actors).default([]),
+  features: z.array(WsFeature).max(WS_LIMITS.features).default([]),
+  stories: z.array(WsStory).max(WS_LIMITS.stories).default([]),
+  rules: z.array(WsRule).max(WS_LIMITS.rules).default([]),
+  useCases: z.array(WsUseCase).max(WS_LIMITS.useCases).default([]),
+  flows: z.array(WsFlow).max(WS_LIMITS.flows).default([]),
+  nfrs: z.array(WsNfr).max(WS_LIMITS.nfrs).default([]),
+  questions: z.array(WsQuestion).max(WS_LIMITS.questions).default([]),
+  outOfScope: z.array(WsPlain).max(WS_LIMITS.outOfScope).default([]),
+  terms: z.array(WsPlain).max(WS_LIMITS.terms).default([]),
+  activities: z.array(WsActivity).max(WS_LIMITS.activities).default([]),
+  slices: z.array(WsPlain).max(WS_LIMITS.slices).default([]),
+})
+export type WorkspaceModel = z.infer<typeof WorkspaceModel>
+export type WsListKey = Exclude<keyof WorkspaceModel, 'version' | 'seq'>
+export const WS_LISTS = Object.values(WS_KIND_INFO).map((k) => k.list) as WsListKey[]
+
+/** Any element of the model. */
+export type WsElement = WorkspaceModel[WsListKey][number]
+
+export const emptyModel = (): WorkspaceModel => WorkspaceModel.parse({ version: 1 })
+
+/** The kind of an element id (`US-3` → story), or null. */
+export function kindOfId(elementId: string): WsKind | null {
+  const prefix = elementId.replace(/-\d+$/, '')
+  return (Object.entries(WS_KIND_INFO).find(([, v]) => v.prefix === prefix)?.[0] as WsKind | undefined) ?? null
+}
+
+/** Every element with its kind, in model order. */
+export function allElements(m: WorkspaceModel): { kind: WsKind; el: WsElement }[] {
+  return (Object.entries(WS_KIND_INFO) as [WsKind, { list: WsListKey }][]).flatMap(([kind, { list }]) => (m[list] as WsElement[]).map((el) => ({ kind, el })))
+}
+
+export function findElement(m: WorkspaceModel, elementId: string): { kind: WsKind; el: WsElement } | null {
+  const kind = kindOfId(elementId)
+  if (!kind) return null
+  const el = (m[WS_KIND_INFO[kind].list] as WsElement[]).find((e) => e.id === elementId)
+  return el ? { kind, el } : null
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Operations (§6.1): the only way the model changes, for the AI and for people alike
+
+/** Fields as the AI or a person writes them: plain strings (wrapped into `WsText` by code). */
+const str = (max: number) => z.string().trim().max(max)
+const optStr = (max: number) => z.string().trim().max(max).nullable().optional()
+const refs = (max: number) => z.array(z.string().max(24)).max(max).optional()
+
+/** The fields an operation may set, per kind (all optional on update; `title` required on add). */
+export const WS_FIELD_INPUT = {
+  goal: z.object({ title: str(300), detail: optStr(1000) }),
+  actor: z.object({ title: str(200), detail: optStr(1000), system: z.boolean().optional() }),
+  feature: z.object({ title: str(300), detail: optStr(1000), goal: z.string().max(24).nullable().optional() }),
+  story: z.object({
+    title: str(300),
+    detail: optStr(1000),
+    role: str(500).optional(),
+    want: str(1000).optional(),
+    so: str(1000).optional(),
+    /** The criteria in order; an entry with an `id` keeps it, one without gets the next number. */
+    ac: z.array(z.object({ id: z.string().max(20).optional(), text: str(1000) })).max(WS_LIMITS.criteria).optional(),
+    priority: z.enum(PRIORITIES).optional(),
+    feature: z.string().max(24).nullable().optional(),
+    activity: z.string().max(24).nullable().optional(),
+    step: z.string().max(24).nullable().optional(),
+    slice: z.string().max(24).nullable().optional(),
+  }),
+  rule: z.object({ title: str(500), detail: optStr(1000), stories: refs(50) }),
+  useCase: z.object({ title: str(300), detail: optStr(1000), actors: refs(10), stories: refs(50), flow: z.string().max(24).nullable().optional() }),
+  flow: z.object({
+    title: str(300),
+    detail: optStr(1000),
+    nodes: z
+      .array(z.object({ id: z.string().max(12), type: z.enum(FLOW_NODE_TYPES), label: str(200), lane: z.string().max(24).nullable().optional() }))
+      .max(WS_LIMITS.flowNodes)
+      .optional(),
+    edges: z.array(z.object({ from: z.string().max(12), to: z.string().max(12), label: optStr(100) })).max(WS_LIMITS.flowEdges).optional(),
+    stories: refs(50),
+  }),
+  nfr: z.object({ title: str(500), detail: optStr(1000), category: z.enum(NFR_CATEGORIES).optional() }),
+  question: z.object({
+    title: str(1000),
+    detail: optStr(1000),
+    to: z.enum(['requester', 'team']).optional(),
+    answer: optStr(2000),
+    blocks: refs(20),
+  }),
+  outOfScope: z.object({ title: str(1000), detail: optStr(1000) }),
+  term: z.object({ title: str(200), detail: optStr(1000) }),
+  activity: z.object({
+    title: str(200),
+    detail: optStr(1000),
+    /** The activity's steps (story map columns) in order; an entry with an `id` keeps it. */
+    steps: z.array(z.object({ id: z.string().max(24).optional(), title: str(200) })).max(WS_LIMITS.steps).optional(),
+  }),
+  slice: z.object({ title: str(200), detail: optStr(1000) }),
+} satisfies Record<WsKind, z.ZodTypeAny>
+
+export const WsOp = z.discriminatedUnion('op', [
+  z.object({
+    op: z.literal('add'),
+    kind: WsKind,
+    fields: z.record(z.string(), z.unknown()),
+    /** A name (`$s1`) later operations of the same batch use for the new element before Yoda gives it its id. */
+    as: z.string().regex(/^\$[A-Za-z0-9_]{1,20}$/).optional(),
+  }),
+  z.object({ op: z.literal('update'), id: z.string().max(24), fields: z.record(z.string(), z.unknown()) }),
+  z.object({ op: z.literal('remove'), id: z.string().max(24), reason: z.string().max(500).optional() }),
+  z.object({
+    op: z.literal('move'),
+    id: z.string().max(24),
+    to: z.object({ activity: z.string().max(24).nullable().optional(), step: z.string().max(24).nullable().optional(), slice: z.string().max(24).nullable().optional(), index: z.number().int().min(0).max(200).optional() }),
+  }),
+])
+export type WsOp = z.infer<typeof WsOp>
+export const WS_OPS_MAX = 60
+
+/** Who writes the operations: the AI writes English, a person the team language (D11). */
+export type WsAuthor = 'ai' | 'person'
+
+export type ApplyResult = {
+  model: WorkspaceModel
+  /** The ids each operation touched (added, changed, removed), in order. */
+  touched: string[]
+  /** Operations refused, with why (the others still apply). */
+  problems: string[]
+  /** The texts the AI wrote in this batch: translated into the team language before the version is kept. */
+  texts: WsText[]
+}
+
+const textOf = (s: string, author: WsAuthor): WsText => (author === 'ai' ? { team: s, en: s } : { team: s, en: null })
+
+/** A text set by an operation: unchanged wording keeps its translation. */
+function setText(prev: WsText | null | undefined, s: string, author: WsAuthor, texts: WsText[]): WsText {
+  if (prev && (author === 'ai' ? prev.en === s : prev.team === s)) return prev
+  const t = textOf(s, author)
+  if (author === 'ai') texts.push(t)
+  return t
+}
+
+function nextId(m: WorkspaceModel, kind: WsKind): string {
+  const prefix = WS_KIND_INFO[kind].prefix
+  const n = (m.seq[prefix] ?? 0) + 1
+  m.seq[prefix] = n
+  return `${prefix}-${n}`
+}
+
+class OpError extends Error {}
+
+/** Turns an operation's fields into the element (new, or the existing one changed). */
+function build(m: WorkspaceModel, kind: WsKind, raw: Record<string, unknown>, prev: WsElement | null, newId: string, author: WsAuthor, texts: WsText[]): WsElement {
+  const schema = prev ? (WS_FIELD_INPUT[kind] as z.AnyZodObject).partial() : WS_FIELD_INPUT[kind]
+  const parsed = schema.safeParse(raw)
+  if (!parsed.success) throw new OpError(parsed.error.issues.slice(0, 3).map((i) => `${i.path.join('.') || 'fields'}: ${i.message}`).join('; '))
+  const f = parsed.data as Record<string, unknown>
+  const p = (prev ?? {}) as Record<string, unknown>
+  const tx = (key: string, fallback: string | null = null): WsText | null => {
+    if (f[key] === undefined) return (p[key] as WsText | null | undefined) ?? (fallback === null ? null : textOf(fallback, author))
+    if (f[key] === null || f[key] === '') return null
+    return setText(p[key] as WsText | undefined, f[key] as string, author, texts)
+  }
+  const pick = <T>(key: string, dflt: T): T => (f[key] !== undefined ? (f[key] as T) : p[key] !== undefined ? (p[key] as T) : dflt)
+  const title = tx('title')
+  if (!title || !shown(title).trim()) throw new OpError('title is empty')
+  const common = { id: newId, title, detail: tx('detail') }
+  const refList = (key: string, allowed: WsKind[]): string[] => {
+    const list = [...new Set(pick<string[]>(key, []))]
+    for (const r of list) {
+      const k = kindOfId(r)
+      if (!k || !allowed.includes(k) || !findElement(m, r)) throw new OpError(`${key}: ${r} does not exist`)
+    }
+    return list
+  }
+  const ref = (key: string, allowed: WsKind): string | null => {
+    const v = pick<string | null>(key, null)
+    if (v === null || v === '') return null
+    if (kindOfId(v) !== allowed || !findElement(m, v)) throw new OpError(`${key}: ${v} does not exist`)
+    return v
+  }
+  switch (kind) {
+    case 'goal':
+    case 'outOfScope':
+    case 'term':
+    case 'slice':
+      return common
+    case 'actor':
+      return { ...common, system: pick('system', false) }
+    case 'feature':
+      return { ...common, goal: ref('goal', 'goal') }
+    case 'nfr':
+      return { ...common, category: pick('category', 'other') }
+    case 'rule':
+      return { ...common, stories: refList('stories', ['story']) }
+    case 'question': {
+      return { ...common, to: pick('to', 'requester'), answer: tx('answer'), blocks: refList('blocks', [...WS_KINDS]) }
+    }
+    case 'useCase':
+      return { ...common, actors: refList('actors', ['actor']), stories: refList('stories', ['story']), flow: ref('flow', 'flow') }
+    case 'activity': {
+      const prevSteps = (p.steps as WsActivity['steps'] | undefined) ?? []
+      const input = f.steps as { id?: string; title: string }[] | undefined
+      let steps = prevSteps
+      if (input) {
+        let n = Math.max(0, ...prevSteps.map((s) => Number(s.id.split('.').pop()) || 0))
+        steps = input.map((s) => {
+          const old = s.id ? prevSteps.find((x) => x.id === s.id) : undefined
+          return { id: old?.id ?? `${newId}.${++n}`, title: setText(old?.title, s.title, author, texts) }
+        })
+      }
+      return { ...common, steps }
+    }
+    case 'story': {
+      const prevAc = (p.ac as WsStory['ac'] | undefined) ?? []
+      const input = f.ac as { id?: string; text: string }[] | undefined
+      let ac = prevAc
+      if (input) {
+        const num = newId.replace(/^US-/, '')
+        let n = Math.max(0, ...prevAc.map((c) => Number(c.id.split('.').pop()) || 0))
+        ac = input
+          .filter((c) => c.text.trim())
+          .map((c) => {
+            const old = c.id ? prevAc.find((x) => x.id === c.id) : undefined
+            return { id: old?.id ?? `AC-${num}.${++n}`, text: setText(old?.text, c.text, author, texts) }
+          })
+      }
+      const activity = ref('activity', 'activity')
+      const step = pick<string | null>('step', null)
+      if (step && !(m.activities.find((a) => a.id === activity)?.steps ?? []).some((s) => s.id === step)) throw new OpError(`step: ${step} is not a step of ${activity ?? 'no activity'}`)
+      return {
+        ...common,
+        role: tx('role', '') ?? textOf('', author),
+        want: tx('want', '') ?? textOf('', author),
+        so: tx('so', '') ?? textOf('', author),
+        ac,
+        priority: pick('priority', 'should'),
+        feature: ref('feature', 'feature'),
+        activity,
+        step: activity ? step : null,
+        slice: ref('slice', 'slice'),
+      }
+    }
+    case 'flow': {
+      const prevNodes = (p.nodes as WsFlowNode[] | undefined) ?? []
+      const inNodes = f.nodes as { id: string; type: WsFlowNode['type']; label: string; lane?: string | null }[] | undefined
+      const nodes = inNodes
+        ? inNodes.map((x) => {
+            const old = prevNodes.find((o) => o.id === x.id)
+            if (x.lane && (kindOfId(x.lane) !== 'actor' || !findElement(m, x.lane))) throw new OpError(`nodes.${x.id}.lane: ${x.lane} does not exist`)
+            if (!/^[A-Za-z][A-Za-z0-9_]{0,11}$/.test(x.id)) throw new OpError(`nodes: the id "${x.id}" is not a short name (letters, digits, _)`)
+            return { id: x.id, type: x.type, label: setText(old?.label, x.label, author, texts), lane: x.lane ?? null }
+          })
+        : prevNodes
+      if (new Set(nodes.map((x) => x.id)).size !== nodes.length) throw new OpError('nodes: two nodes have the same id')
+      const prevEdges = (p.edges as WsFlow['edges'] | undefined) ?? []
+      const inEdges = f.edges as { from: string; to: string; label?: string | null }[] | undefined
+      const edges = inEdges
+        ? inEdges.map((e) => {
+            const old = prevEdges.find((o) => o.from === e.from && o.to === e.to)
+            return { from: e.from, to: e.to, label: e.label ? setText(old?.label ?? undefined, e.label, author, texts) : null }
+          })
+        : prevEdges
+      const known = new Set(nodes.map((x) => x.id))
+      for (const e of edges) if (!known.has(e.from) || !known.has(e.to)) throw new OpError(`edges: ${e.from} → ${e.to} points to a node that does not exist`)
+      return { ...common, nodes, edges, stories: refList('stories', ['story']) }
+    }
+  }
+}
+
+/** Clears every reference to `gone` (ids in lists and single references). */
+function dropRefs(m: WorkspaceModel, gone: string): void {
+  const kind = kindOfId(gone)
+  for (const s of m.stories) {
+    if (s.feature === gone) s.feature = null
+    if (s.activity === gone) Object.assign(s, { activity: null, step: null })
+    if (s.slice === gone) s.slice = null
+  }
+  for (const f of m.features) if (f.goal === gone) f.goal = null
+  for (const r of m.rules) r.stories = r.stories.filter((x) => x !== gone)
+  for (const u of m.useCases) {
+    u.actors = u.actors.filter((x) => x !== gone)
+    u.stories = u.stories.filter((x) => x !== gone)
+    if (u.flow === gone) u.flow = null
+  }
+  for (const f of m.flows) {
+    f.stories = f.stories.filter((x) => x !== gone)
+    if (kind === 'actor') for (const n of f.nodes) if (n.lane === gone) n.lane = null
+  }
+  for (const q of m.questions) q.blocks = q.blocks.filter((x) => x !== gone)
+}
+
+/**
+ * Applies operations to a copy of the model. Each operation is checked on its own (schema, references, limits): one
+ * that fails is skipped with the reason and the rest still apply. The caller keeps the result as one version.
+ */
+export function applyOps(model: WorkspaceModel, ops: readonly WsOp[], author: WsAuthor): ApplyResult {
+  const m = structuredClone(model)
+  const touched: string[] = []
+  const problems: string[] = []
+  const texts: WsText[] = []
+  /** `$name` → the id Yoda gave the element added `as` it in this batch. */
+  const names = new Map<string, string>()
+  const swap = <T>(v: T): T =>
+    JSON.parse(JSON.stringify(v), (_k, x) => (typeof x === 'string' && x.startsWith('$') && names.has(x) ? names.get(x) : x)) as T
+  ops.slice(0, WS_OPS_MAX).forEach((raw, i) => {
+    const op = swap(raw)
+    const label = `operation ${i + 1} (${op.op}${'id' in op ? ` ${op.id}` : ` ${op.kind}`})`
+    try {
+      if (op.op === 'add') {
+        const { list } = WS_KIND_INFO[op.kind]
+        const arr = m[list] as WsElement[]
+        if (arr.length >= WS_LIMITS[list]) throw new OpError(`the version already has ${WS_LIMITS[list]} ${list}, the most it may hold`)
+        const seqBefore = { ...m.seq }
+        const newId = nextId(m, op.kind)
+        let el: WsElement
+        try {
+          el = build(m, op.kind, op.fields, null, newId, author, texts)
+        } catch (e) {
+          m.seq = seqBefore
+          throw e
+        }
+        arr.push(el)
+        if (op.as) names.set(op.as, newId)
+        touched.push(newId)
+        return
+      }
+      const found = findElement(m, op.id)
+      if (!found) throw new OpError(`${op.id} does not exist`)
+      const arr = m[WS_KIND_INFO[found.kind].list] as WsElement[]
+      const at = arr.findIndex((e) => e.id === op.id)
+      if (op.op === 'remove') {
+        arr.splice(at, 1)
+        dropRefs(m, op.id)
+        touched.push(op.id)
+        return
+      }
+      if (op.op === 'update') {
+        arr[at] = build(m, found.kind, op.fields, found.el, op.id, author, texts)
+        touched.push(op.id)
+        return
+      }
+      // move: a story on the map (activity, step, release slice), or any element's place in its list.
+      if (found.kind === 'story') {
+        const s = found.el as WsStory
+        const to = op.to
+        const activity = to.activity !== undefined ? to.activity : s.activity
+        if (activity && !m.activities.some((a) => a.id === activity)) throw new OpError(`activity ${activity} does not exist`)
+        const step = to.step !== undefined ? to.step : activity === s.activity ? s.step : null
+        if (step && !(m.activities.find((a) => a.id === activity)?.steps ?? []).some((x) => x.id === step)) throw new OpError(`step ${step} is not a step of ${activity}`)
+        const slice = to.slice !== undefined ? to.slice : s.slice
+        if (slice && !m.slices.some((x) => x.id === slice)) throw new OpError(`slice ${slice} does not exist`)
+        arr[at] = { ...s, activity: activity ?? null, step: activity ? (step ?? null) : null, slice: slice ?? null }
+      }
+      if (op.to.index !== undefined) {
+        const [el] = arr.splice(at, 1)
+        arr.splice(Math.min(op.to.index, arr.length), 0, el!)
+      }
+      touched.push(op.id)
+    } catch (e) {
+      if (!(e instanceof OpError)) throw e
+      problems.push(`${label}: ${e.message}`)
+    }
+  })
+  if (ops.length > WS_OPS_MAX) problems.push(`only the first ${WS_OPS_MAX} operations were applied`)
+  return { model: WorkspaceModel.parse(m), touched: [...new Set(touched)], problems, texts }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Diff (§6.4)
+
+export type WsChange = 'added' | 'removed' | 'changed'
+export type WsDiffEntry = {
+  id: string
+  kind: WsKind
+  change: WsChange
+  /** What people read as the element's name (the newer one when changed). */
+  title: string
+  /** The old title, when the title changed. */
+  before: string | null
+  /** The fields that changed. */
+  fields: string[]
+}
+
+const stable = (v: unknown): string => JSON.stringify(v, (_k, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => a.localeCompare(b))) : x))
+
+/** What changed from `a` to `b`, element by element, in `b`'s order (removed ones last). */
+export function diffModels(a: WorkspaceModel, b: WorkspaceModel): WsDiffEntry[] {
+  const before = new Map(allElements(a).map((x) => [x.el.id, x]))
+  const after = allElements(b)
+  const out: WsDiffEntry[] = []
+  for (const { kind, el } of after) {
+    const old = before.get(el.id)
+    if (!old) {
+      out.push({ id: el.id, kind, change: 'added', title: shown(el.title), before: null, fields: [] })
+      continue
+    }
+    const o = old.el as Record<string, unknown>
+    const n = el as Record<string, unknown>
+    const fields = [...new Set([...Object.keys(o), ...Object.keys(n)])].filter((k) => k !== 'id' && stable(o[k]) !== stable(n[k]))
+    if (fields.length) out.push({ id: el.id, kind, change: 'changed', title: shown(el.title), before: fields.includes('title') ? shown(old.el.title) : null, fields })
+  }
+  const now = new Set(after.map((x) => x.el.id))
+  for (const { kind, el } of allElements(a)) if (!now.has(el.id)) out.push({ id: el.id, kind, change: 'removed', title: shown(el.title), before: null, fields: [] })
+  return out
+}
+
+/** The change of each element id (for colouring the pictures). */
+export const changeMap = (diff: readonly WsDiffEntry[]): Map<string, WsChange> => new Map(diff.map((d) => [d.id, d.change]))
+
+// ---------------------------------------------------------------------------------------------------------------
+// The self-check (§6.2) and completeness (§5.2)
+
+/** What a version still lacks, in words the AI (and a person) can act on. Each problem names its element first. */
+export function checkModel(m: WorkspaceModel): string[] {
+  const out: string[] = []
+  for (const s of m.stories) {
+    if (!s.ac.length) out.push(`${s.id}: the story has no acceptance criteria`)
+    if (!shown(s.want).trim()) out.push(`${s.id}: the story does not say what the user wants`)
+    if (m.activities.length && !s.activity) out.push(`${s.id}: the story is not placed on the story map (no activity)`)
+    if (m.slices.length && !s.slice) out.push(`${s.id}: the story has no release slice`)
+  }
+  for (const r of m.rules) if (!r.stories.length) out.push(`${r.id}: no story follows this rule`)
+  for (const u of m.useCases) if (!u.actors.length) out.push(`${u.id}: the use case has no actor`)
+  for (const f of m.flows) {
+    const starts = f.nodes.filter((n) => n.type === 'start')
+    if (!starts.length) out.push(`${f.id}: the flow has no start`)
+    if (!f.nodes.some((n) => n.type === 'end')) out.push(`${f.id}: the flow has no end`)
+    const next = new Map<string, string[]>()
+    for (const e of f.edges) next.set(e.from, [...(next.get(e.from) ?? []), e.to])
+    for (const n of f.nodes) if (n.type !== 'end' && !next.get(n.id)?.length) out.push(`${f.id}: "${shown(n.label)}" (${n.id}) leads nowhere`)
+    for (const n of f.nodes) if (n.type === 'decision' && (next.get(n.id)?.length ?? 0) < 2) out.push(`${f.id}: the decision "${shown(n.label)}" (${n.id}) needs at least two ways out`)
+    const seen = new Set(starts.map((n) => n.id))
+    const queue = [...seen]
+    while (queue.length) for (const to of next.get(queue.shift()!) ?? []) if (!seen.has(to)) (seen.add(to), queue.push(to))
+    if (starts.length) for (const n of f.nodes) if (!seen.has(n.id)) out.push(`${f.id}: "${shown(n.label)}" (${n.id}) cannot be reached from the start`)
+  }
+  for (const q of m.questions) if (q.answer && !shown(q.answer).trim()) out.push(`${q.id}: the answer is empty`)
+  return out
+}
+
+export type WsCompleteness = { key: 'criteria' | 'map' | 'drawn' | 'answered'; done: number; total: number }[]
+
+/** The small bars over the model: stories with criteria, on the map, drawn in a flow or use case; questions answered. */
+export function completeness(m: WorkspaceModel): WsCompleteness {
+  const drawn = new Set([...m.flows.flatMap((f) => f.stories), ...m.useCases.flatMap((u) => u.stories), ...m.rules.flatMap((r) => r.stories)])
+  const n = m.stories.length
+  return [
+    { key: 'criteria', done: m.stories.filter((s) => s.ac.length > 0).length, total: n },
+    { key: 'map', done: m.stories.filter((s) => s.activity && (s.slice || !m.slices.length)).length, total: n },
+    { key: 'drawn', done: m.stories.filter((s) => drawn.has(s.id)).length, total: n },
+    { key: 'answered', done: m.questions.filter((q) => q.answer && shown(q.answer).trim()).length, total: m.questions.length },
+  ]
+}
+
+export const openQuestions = (m: WorkspaceModel): WsQuestion[] => m.questions.filter((q) => !q.answer || !shown(q.answer).trim())
+
+// ---------------------------------------------------------------------------------------------------------------
+// Seeding version 1 from the draft and the requester's answers (D13)
+
+/** Version 1: the stories, out of scope and questions of the AI draft (its form fields) and the requester's answers. */
+export function seedModel(input: { requirements?: RequirementsData | null; answers?: QuestionsData | null }): WorkspaceModel {
+  const m = emptyModel()
+  const t = (s: string): WsText => ({ team: s, en: null })
+  const req = input.requirements
+  for (const s of (req?.stories ?? []).slice(0, WS_LIMITS.stories)) {
+    const sid = nextId(m, 'story')
+    const num = sid.replace(/^US-/, '')
+    m.stories.push(
+      WsStory.parse({
+        id: sid,
+        title: t((s.want || s.role || sid).slice(0, 300)),
+        role: t(s.role),
+        want: t(s.want),
+        so: t(s.so),
+        ac: s.ac.filter((c) => c.text.trim()).slice(0, WS_LIMITS.criteria).map((c, i) => ({ id: `AC-${num}.${i + 1}`, text: t(c.text) })),
+      }),
+    )
+  }
+  for (const o of (req?.outOfScope ?? []).filter((x) => x.trim()).slice(0, WS_LIMITS.outOfScope)) m.outOfScope.push({ id: nextId(m, 'outOfScope'), title: t(o), detail: null })
+  const answers = input.answers?.answers ?? []
+  const asked = [...(req?.openQuestions ?? []).filter((x) => x.trim()), ...answers.map((a) => a.question).filter((q) => !(req?.openQuestions ?? []).includes(q))]
+  for (const q of asked.slice(0, WS_LIMITS.questions)) {
+    const a = answers.find((x) => x.question === q)
+    const answer = a ? answerText(a) : ''
+    m.questions.push(WsQuestion.parse({ id: nextId(m, 'question'), title: t(q.slice(0, 1000)), answer: answer ? t(answer) : null }))
+  }
+  return WorkspaceModel.parse(m)
+}
+
+/** What the model keeps of a requester's answer. */
+const answerText = (a: { answer: string; teamDecides: boolean }): string => (a.teamDecides ? 'ผู้ขอให้ทีมตัดสิน (the requester leaves it to the team)' : a.answer.trim())
+
+/**
+ * The requester's answers (the questions task) the model does not have yet, as operations: a question of the model
+ * with the same wording gets the answer; a question the model never had comes in with its answer.
+ */
+export function answerOps(m: WorkspaceModel, answers: QuestionsData | null | undefined): WsOp[] {
+  const ops: WsOp[] = []
+  let room = WS_LIMITS.questions - m.questions.length
+  for (const a of answers?.answers ?? []) {
+    const text = answerText(a)
+    if (!text) continue
+    const q = m.questions.find((x) => shown(x.title).trim() === a.question.trim())
+    if (q) {
+      if (shown(q.answer).trim() !== text) ops.push({ op: 'update', id: q.id, fields: { answer: text.slice(0, 2000) } })
+    } else if (room-- > 0) {
+      ops.push({ op: 'add', kind: 'question', fields: { title: a.question.slice(0, 1000), answer: text.slice(0, 2000) } })
+    }
+  }
+  return ops.slice(0, WS_OPS_MAX)
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The hand-off (§9.2): today's requirements form, from the model
+
+export function toRequirementsData(m: WorkspaceModel): RequirementsData {
+  return {
+    view: 'requirements',
+    version: 1,
+    stories: m.stories.slice(0, 50).map((s) => ({
+      id: s.id,
+      role: shown(s.role).slice(0, 1000),
+      want: (shown(s.want) || shown(s.title)).slice(0, 2000),
+      so: shown(s.so).slice(0, 2000),
+      ac: s.ac.slice(0, 30).map((c) => ({ id: c.id, text: shown(c.text).slice(0, 2000) })),
+    })),
+    outOfScope: m.outOfScope.slice(0, 50).map((o) => shown(o.title).slice(0, 1000)),
+    openQuestions: openQuestions(m).slice(0, 50).map((q) => shown(q.title).slice(0, 2000)),
+  }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Mermaid, generated by code (D3)
+
+/** A label safe inside a quoted Mermaid label: no quotes, brackets that close it, markup or line breaks. */
+export function mermaidLabel(s: string, max = 80): string {
+  const one = s.replace(/\s+/g, ' ').trim()
+  const cut = one.length > max ? `${one.slice(0, max - 1)}…` : one
+  return cut
+    .replace(/&/g, '&amp;')
+    .replace(/#/g, '#35;')
+    .replace(/"/g, '#quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/[`|]/g, ' ')
+}
+
+const mid = (s: string) => s.replace(/[^A-Za-z0-9_]/g, '_')
+const DIFF_CLASSES = ['classDef added fill:#E5F3EA,stroke:#2F8A4F,stroke-width:2px', 'classDef changed fill:#FCF0D7,stroke:#B07800,stroke-width:2px']
+
+const LANE_COLOURS = ['#E8F0FB,stroke:#1F5FBF', '#EEF1F5,stroke:#5B6B82', '#E6F4F1,stroke:#1F7A6B', '#F3ECFA,stroke:#6B4FA0', '#FDF0E8,stroke:#A0522D', '#EAF2E3,stroke:#4F7A28']
+
+/**
+ * A flow as a Mermaid flowchart, top down. Lanes (who does a step) are told by colour and by the actor's name before
+ * the step (Mermaid's subgraphs scatter a flow that crosses lanes); changed nodes coloured when `changes` is given.
+ */
+export function flowMermaid(m: WorkspaceModel, flowId: string, changes?: Map<string, WsChange>, lang: 'team' | 'en' = 'team'): string {
+  const f = m.flows.find((x) => x.id === flowId)
+  if (!f) return ''
+  const label = (t: WsText) => mermaidLabel(lang === 'en' ? forAi(t) : shown(t))
+  const lanes = [...new Set(f.nodes.map((n) => n.lane).filter((l): l is string => !!l && m.actors.some((a) => a.id === l)))]
+  const laned = lanes.length > 1
+  const node = (n: WsFlowNode) => {
+    const actor = laned && n.lane ? m.actors.find((a) => a.id === n.lane) : null
+    const l = actor ? mermaidLabel(`${lang === 'en' ? forAi(actor.title) : shown(actor.title)}: ${lang === 'en' ? forAi(n.label) : shown(n.label)}`, 100) : label(n.label)
+    const name = `n_${mid(n.id)}`
+    const cls = actor ? `:::lane${lanes.indexOf(actor.id)}` : ''
+    if (n.type === 'start' || n.type === 'end') return `${name}(["${l}"])${cls}`
+    if (n.type === 'decision') return `${name}{"${l}"}${cls}`
+    return `${name}["${l}"]${cls}`
+  }
+  const lines = ['flowchart TD']
+  if (laned) lines.push(...lanes.map((_, i) => `  classDef lane${i} fill:${LANE_COLOURS[i % LANE_COLOURS.length]}`))
+  for (const n of f.nodes) lines.push(`  ${node(n)}`)
+  for (const e of f.edges) lines.push(`  n_${mid(e.from)} -->${e.label && shown(e.label).trim() ? `|"${label(e.label)}"|` : ''} n_${mid(e.to)}`)
+  if (changes?.get(f.id) === 'added') lines.push(...DIFF_CLASSES, ...f.nodes.map((n) => `  class n_${mid(n.id)} added`))
+  else if (changes?.get(f.id) === 'changed') lines.push(...DIFF_CLASSES)
+  return lines.join('\n')
+}
+
+/** The use cases as a Mermaid flowchart: actors on the left, the system's use cases inside its box. */
+export function useCaseMermaid(m: WorkspaceModel, changes?: Map<string, WsChange>, systemName = 'System', lang: 'team' | 'en' = 'team'): string {
+  if (!m.useCases.length) return ''
+  const label = (t: WsText) => mermaidLabel(lang === 'en' ? forAi(t) : shown(t))
+  const used = new Set(m.useCases.flatMap((u) => u.actors))
+  const lines = ['flowchart LR', '  classDef actor fill:#FFFFFF,stroke:#0B2545,color:#0B2545', '  classDef uc fill:#E8F0FB,stroke:#1F5FBF,color:#1A2433', ...DIFF_CLASSES]
+  for (const a of m.actors.filter((x) => used.has(x.id))) lines.push(`  a_${mid(a.id)}["${a.system ? '⚙' : '👤'} ${label(a.title)}"]:::actor`)
+  lines.push(`  subgraph sys["${mermaidLabel(systemName)}"]`)
+  for (const u of m.useCases) lines.push(`    u_${mid(u.id)}(["${label(u.title)}"]):::uc`)
+  lines.push('  end')
+  for (const u of m.useCases) for (const a of u.actors) lines.push(`  a_${mid(a)} --- u_${mid(u.id)}`)
+  for (const [elementId, c] of changes ?? []) {
+    const k = kindOfId(elementId)
+    if (c === 'removed' || (k !== 'useCase' && k !== 'actor')) continue
+    if (k === 'actor' && !used.has(elementId)) continue
+    lines.push(`  class ${k === 'actor' ? 'a' : 'u'}_${mid(elementId)} ${c}`)
+  }
+  return lines.join('\n')
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The SRS, by template from an agreed version (D12)
+
+export type SrsOptions = {
+  lang: 'th' | 'en'
+  title: string
+  versionN: number
+  agreedAt: string | null
+  /** The AI's short introduction (purpose and background), when it wrote one. */
+  intro?: string | null
+  systemName?: string
+}
+
+const H = {
+  th: {
+    title: 'ข้อกำหนดความต้องการซอฟต์แวร์',
+    meta: (n: number, at: string | null) => `ข้อกำหนดฉบับ ${n}${at ? ` · ยืนยันเมื่อ ${at.slice(0, 10)}` : ' · ร่าง (ยังไม่ยืนยัน)'}`,
+    intro: '1. บทนำและเป้าหมาย',
+    actors: '2. ผู้ใช้และกรณีใช้งาน',
+    reqs: '3. ความต้องการ',
+    unsliced: 'ยังไม่ได้จัดรุ่น',
+    asA: 'ในฐานะ',
+    want: 'ฉันต้องการ',
+    so: 'เพื่อ',
+    priority: 'ความสำคัญ',
+    rules: '4. กฎทางธุรกิจ',
+    flows: '5. ลำดับงาน (flow)',
+    nfr: '6. ความต้องการด้านคุณภาพ',
+    out: '7. สิ่งที่ไม่อยู่ในขอบเขต',
+    open: '8. เรื่องที่ยังเปิดอยู่',
+    answered: 'คำถามที่ตอบแล้ว',
+    glossary: '9. คำศัพท์',
+    none: 'ไม่มี',
+    stories: 'stories',
+  },
+  en: {
+    title: 'Software requirements specification',
+    meta: (n: number, at: string | null) => `Requirements version ${n}${at ? ` · agreed ${at.slice(0, 10)}` : ' · draft (not agreed)'}`,
+    intro: '1. Introduction and goals',
+    actors: '2. Users and use cases',
+    reqs: '3. Requirements',
+    unsliced: 'Not in a release yet',
+    asA: 'As',
+    want: 'I want',
+    so: 'so that',
+    priority: 'Priority',
+    rules: '4. Business rules',
+    flows: '5. Flows',
+    nfr: '6. Quality requirements',
+    out: '7. Out of scope',
+    open: '8. Open questions',
+    answered: 'Answered questions',
+    glossary: '9. Glossary',
+    none: 'None',
+    stories: 'stories',
+  },
+}
+
+/** The SRS as Markdown, in the team language, with Mermaid diagrams. Every requirement comes from the model. */
+export function srsMarkdown(m: WorkspaceModel, o: SrsOptions): string {
+  const h = H[o.lang]
+  const out: string[] = [`# ${h.title}: ${o.title}`, '', `_${h.meta(o.versionN, o.agreedAt)}_`, '', `## ${h.intro}`, '']
+  if (o.intro?.trim()) out.push(o.intro.trim(), '')
+  for (const g of m.goals) out.push(`- **${g.id}** ${shown(g.title)}${g.detail ? ` — ${shown(g.detail)}` : ''}`)
+  if (m.goals.length) out.push('')
+  out.push(`## ${h.actors}`, '')
+  for (const a of m.actors) out.push(`- **${shown(a.title)}**${a.detail ? `: ${shown(a.detail)}` : ''}`)
+  if (m.actors.length) out.push('')
+  const uc = useCaseMermaid(m, undefined, o.systemName ?? o.title)
+  if (uc) out.push('```mermaid', uc, '```', '')
+  for (const u of m.useCases) out.push(`- **${u.id}** ${shown(u.title)}${u.stories.length ? ` (${u.stories.join(', ')})` : ''}`)
+  if (m.useCases.length) out.push('')
+  out.push(`## ${h.reqs}`, '')
+  const groups: { title: string; stories: WsStory[] }[] = [
+    ...m.slices.map((sl) => ({ title: shown(sl.title), stories: m.stories.filter((s) => s.slice === sl.id) })),
+    { title: m.slices.length ? h.unsliced : '', stories: m.stories.filter((s) => !s.slice || !m.slices.some((x) => x.id === s.slice)) },
+  ].filter((g) => g.stories.length)
+  for (const g of groups) {
+    if (g.title) out.push(`### ${g.title}`, '')
+    for (const s of g.stories) {
+      const sentence = [shown(s.role) && `${h.asA} ${shown(s.role)}`, shown(s.want) && `${h.want} ${shown(s.want)}`, shown(s.so) && `${h.so} ${shown(s.so)}`].filter(Boolean).join(' ')
+      out.push(`**${s.id} ${shown(s.title)}** · ${h.priority}: ${s.priority.toUpperCase()}`, '')
+      if (sentence) out.push(sentence, '')
+      for (const c of s.ac) out.push(`- ${c.id} ${shown(c.text)}`)
+      out.push('')
+    }
+  }
+  out.push(`## ${h.rules}`, '')
+  if (!m.rules.length) out.push(h.none, '')
+  for (const r of m.rules) out.push(`- **${r.id}** ${shown(r.title)}${r.stories.length ? ` (${r.stories.join(', ')})` : ''}`)
+  if (m.rules.length) out.push('')
+  out.push(`## ${h.flows}`, '')
+  if (!m.flows.length) out.push(h.none, '')
+  for (const f of m.flows) {
+    out.push(`### ${f.id} ${shown(f.title)}`, '')
+    if (f.detail) out.push(shown(f.detail), '')
+    out.push('```mermaid', flowMermaid(m, f.id), '```', '')
+  }
+  out.push(`## ${h.nfr}`, '')
+  if (!m.nfrs.length) out.push(h.none, '')
+  for (const n of m.nfrs) out.push(`- **${n.id}** (${n.category}) ${shown(n.title)}${n.detail ? ` — ${shown(n.detail)}` : ''}`)
+  if (m.nfrs.length) out.push('')
+  out.push(`## ${h.out}`, '')
+  if (!m.outOfScope.length) out.push(h.none, '')
+  for (const x of m.outOfScope) out.push(`- ${shown(x.title)}`)
+  if (m.outOfScope.length) out.push('')
+  out.push(`## ${h.open}`, '')
+  const open = openQuestions(m)
+  if (!open.length) out.push(h.none, '')
+  for (const q of open) out.push(`- **${q.id}** ${shown(q.title)}`)
+  if (open.length) out.push('')
+  const answered = m.questions.filter((q) => !open.includes(q))
+  if (answered.length) {
+    out.push(`### ${h.answered}`, '')
+    for (const q of answered) out.push(`- **${q.id}** ${shown(q.title)} → ${shown(q.answer)}`)
+    out.push('')
+  }
+  if (m.terms.length) {
+    out.push(`## ${h.glossary}`, '')
+    for (const t of m.terms) out.push(`- **${shown(t.title)}**: ${shown(t.detail)}`)
+    out.push('')
+  }
+  return out.join('\n').trimEnd() + '\n'
+}
+
+/** The checks before generating (§4.5). */
+export type SrsCheck = { key: 'agreed' | 'criteria' | 'drawn' | 'questions'; ok: boolean; count: number; total: number }
+
+export function srsChecks(m: WorkspaceModel, agreed: boolean): SrsCheck[] {
+  const c = completeness(m)
+  const get = (k: WsCompleteness[number]['key']) => c.find((x) => x.key === k)!
+  const open = openQuestions(m).length
+  return [
+    { key: 'agreed', ok: agreed, count: agreed ? 1 : 0, total: 1 },
+    { key: 'criteria', ok: get('criteria').done === get('criteria').total, count: get('criteria').done, total: get('criteria').total },
+    { key: 'drawn', ok: get('drawn').done === get('drawn').total, count: get('drawn').done, total: get('drawn').total },
+    { key: 'questions', ok: open === 0, count: open, total: m.questions.length },
+  ]
+}
+
+/** Ids the AI's prose mentions that the model does not have (it may not add a requirement in prose, §9.1). */
+export function unknownIdsIn(text: string, m: WorkspaceModel): string[] {
+  const known = new Set(allElements(m).flatMap(({ el }) => [el.id, ...('ac' in el ? (el as WsStory).ac.map((c) => c.id) : [])]))
+  const found = [...text.matchAll(/\b(?:G|A|F|US|BR|UC|FL|NFR|Q|OS|T|ACT|SL|AC)-\d+(?:\.\d+)?\b/g)].map((x) => x[0])
+  return [...new Set(found.filter((x) => !known.has(x)))]
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// API shapes
+
+export const WORKSPACE_KINDS = ['requirements'] as const
+export const WorkspaceKind = z.enum(WORKSPACE_KINDS)
+export type WorkspaceKind = z.infer<typeof WorkspaceKind>
+
+/** AI turns a workspace may take a day, and a person across all workspaces (D14). */
+export const WORKSPACE_DAILY_TURNS = 60
+export const WORKSPACE_PERSON_DAILY_TURNS = 120
+/** Edits by the same person within this long fold into one version (§3.1). */
+export const WORKSPACE_FOLD_MS = 60_000
+
+export const WsVersionSource = z.enum(['seed', 'chat', 'edit', 'restore'])
+export type WsVersionSource = z.infer<typeof WsVersionSource>
+
+export const WorkspaceVersionSummary = z.object({
+  n: z.number().int(),
+  summary: z.string(),
+  source: WsVersionSource,
+  authorKind: z.enum(['person', 'ai', 'system']),
+  authorName: z.string().nullable(),
+  agreedAt: z.string().nullable(),
+  /** Elements added, changed, removed against the version before. */
+  added: z.number().int(),
+  changed: z.number().int(),
+  removed: z.number().int(),
+  createdAt: z.string(),
+})
+export type WorkspaceVersionSummary = z.infer<typeof WorkspaceVersionSummary>
+
+export const WorkspaceMessage = z.object({
+  id: z.string().uuid(),
+  authorKind: z.enum(['person', 'ai']),
+  authorName: z.string().nullable(),
+  text: z.string(),
+  /** The version the AI's turn made (null: nothing changed). */
+  versionN: z.number().int().nullable(),
+  /** The AI's steps, as on ถาม AI. */
+  steps: z.array(z.object({ kind: z.string(), label: z.string(), status: z.string() })).default([]),
+  createdAt: z.string(),
+})
+export type WorkspaceMessage = z.infer<typeof WorkspaceMessage>
+
+export const WorkspaceView = z.object({
+  id: z.string().uuid(),
+  kind: WorkspaceKind,
+  workItemId: z.string().uuid(),
+  workItemTitle: z.string(),
+  projectId: z.string().uuid(),
+  projectName: z.string(),
+  taskId: z.string().uuid().nullable(),
+  /** The task is open and assigned to the viewer: they may hand the document in. */
+  canHandOff: z.boolean(),
+  headN: z.number().int(),
+  agreedN: z.number().int().nullable(),
+  model: WorkspaceModel,
+  versions: z.array(WorkspaceVersionSummary),
+  messages: z.array(WorkspaceMessage),
+  canEdit: z.boolean(),
+  /** The chat is offered: AI allowed on the project and the item, and the viewer may edit. */
+  ai: z.object({ available: z.boolean(), reason: z.string().nullable(), turnsLeft: z.number().int(), busy: z.boolean() }),
+  teamLang: z.enum(['th', 'en']),
+  /** The requester's questions task of the item (the newest), and how many of its answers the model lacks. */
+  questionsTask: z.object({ id: z.string().uuid(), state: z.string(), newAnswers: z.number().int() }).nullable().default(null),
+})
+export type WorkspaceView = z.infer<typeof WorkspaceView>
+
+export const WorkspaceOpsInput = z.object({ base: z.number().int().min(1), ops: z.array(WsOp).min(1).max(WS_OPS_MAX) })
+export type WorkspaceOpsInput = z.infer<typeof WorkspaceOpsInput>
+export const WorkspaceVersionInput = z.object({ n: z.number().int().min(1) })
+export const WorkspaceMessageInput = z.object({ text: z.string().trim().min(1).max(4000) })
+export type WorkspaceMessageInput = z.infer<typeof WorkspaceMessageInput>
+export const WorkspaceDocumentInput = z.object({ n: z.number().int().min(1), intro: z.boolean().default(true) })
+
+export const WorkspaceDocument = z.object({
+  n: z.number().int(),
+  markdown: z.string(),
+  checks: z.array(z.object({ key: z.string(), ok: z.boolean(), count: z.number().int(), total: z.number().int() })),
+  /** The AI wrote the introduction (false: template only). */
+  aiIntro: z.boolean(),
+})
+export type WorkspaceDocument = z.infer<typeof WorkspaceDocument>
+
+/** What the hand-off records on the task's result (`TaskResult.workspace`). */
+export const WorkspaceRef = z.object({ workspaceId: z.string().uuid(), versionN: z.number().int().min(1) })
+export type WorkspaceRef = z.infer<typeof WorkspaceRef>

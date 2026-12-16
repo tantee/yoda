@@ -1,0 +1,361 @@
+import type { FastifyInstance } from 'fastify'
+import type { Task, WorkItemDetail, WorkspaceDocument, WorkspaceView } from '@yoda/shared'
+import { MockLanguageModelV4 } from 'ai/test'
+import { and, eq } from 'drizzle-orm'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { AiGateway } from '../src/ai/gateway.js'
+import { aiStepRuns, events, projects, tasks, workspaceMessages, workspaces, workspaceVersions } from '../src/db/schema.js'
+import { InlineJobQueue } from '../src/jobs/queue.js'
+import { LiveBus } from '../src/live/bus.js'
+import { bangkokDay } from '../src/work/briefing.js'
+import { turnStream } from './ai-mocks.js'
+import { mockModels, resetDb, testConfig, testDb } from './helpers.js'
+import { acceptStepAdvance, auth, login, makeApp, type Who } from './support.js'
+
+/**
+ * The requirements workspace (1.89.0, docs/design/requirements-workspace.md phase 1): opened on the BA's task and
+ * seeded from the draft and the answers; every edit or AI turn is a version; compare, restore, agree; the AI turn works
+ * in steps and changes the model through operations only; the SRS of an agreed version is handed in as the result.
+ */
+
+type Turn = { text?: string; toolCalls?: { name: string; input: unknown }[] }
+
+/** A model that plays queued turns while it is offered tools, and answers `oneCall` without tools. */
+function scripted(modelId: string) {
+  const state = { turns: [] as Turn[], fallback: { text: 'done' } as Turn, oneCall: '{}', calls: 0, tools: [] as string[][], prompts: [] as string[] }
+  const model = new MockLanguageModelV4({
+    modelId,
+    doStream: async (opts) => {
+      state.calls++
+      state.prompts.push(JSON.stringify(opts.prompt))
+      const names = (opts.tools ?? []).map((t) => t.name)
+      state.tools.push(names)
+      if (!names.length) return { stream: turnStream({ text: state.oneCall }) }
+      return { stream: turnStream(state.turns.shift() ?? state.fallback) }
+    },
+  })
+  return { model, state }
+}
+const toolCall = (name: string, input: unknown): Turn => ({ toolCalls: [{ name, input }] })
+const PLAN = toolCall('update_plan', { items: [{ text: 'ดูข้อกำหนด', status: 'in_progress' }, { text: 'ตรวจ', status: 'pending' }] })
+
+let app: FastifyInstance
+let queue: InlineJobQueue
+let admin: Who
+let pm: Who
+let ba: Who
+let dev: Who
+let outsider: Who
+let nurse: Who
+let draft: ReturnType<typeof scripted>
+let fast: ReturnType<typeof scripted>
+
+const call = (who: Who, method: 'GET' | 'POST' | 'PATCH' | 'PUT', url: string, payload?: unknown) => app.inject({ method, url, headers: auth(who), payload: payload as object | undefined })
+
+async function boot() {
+  const db = await testDb()
+  draft = scripted('claude-opus-5-5')
+  fast = scripted('claude-haiku-5-5')
+  const bus = new LiveBus()
+  queue = new InlineJobQueue({
+    ignore: ['draft-task', 'secretary-chat', 'secretary-event', 'discussion-brief', 'gitlab-issue-sync', 'gitlab-mr-effect', 'gitlab-mr-reconcile', 'phase-plan', 'step-suggest', 'topic-actions', 'task-briefing'] as never,
+  })
+  const config = testConfig()
+  app = await makeApp({ ai: new AiGateway({ db, bus, models: mockModels({ draft: draft.model, fast: fast.model }), config }), jobs: queue, bus, config })
+  admin = await login(app, 'boss', { staff: true })
+  pm = await login(app, 'pm', { staff: true })
+  ba = await login(app, 'ba', { staff: true })
+  dev = await login(app, 'dev', { staff: true })
+  outsider = await login(app, 'outsider', { staff: true })
+  nurse = await login(app, 'nurse1')
+}
+
+async function project(): Promise<string> {
+  const { id } = (await call(admin, 'POST', '/projects', { name: 'นัดผู้ป่วยนอก', description: 'ระบบนัด' })).json() as { id: string }
+  for (const [who, roles] of [[pm, ['PM']], [ba, ['BA']], [dev, ['DEV']]] as [Who, string[]][]) {
+    expect((await call(admin, 'PUT', `/projects/${id}/members/${who.id}`, { roles })).statusCode).toBe(200)
+  }
+  return id
+}
+
+const detail = async (id: string): Promise<WorkItemDetail> => (await call(pm, 'GET', `/work-items/${id}`)).json()
+const latest = async (id: string, key: string): Promise<Task | undefined> => (await detail(id)).tasks.filter((t) => t.templateTaskKey === key).at(-1)
+
+async function drive(id: string, key: string, who: Who, result: Record<string, unknown> = { text: 'ok' }): Promise<void> {
+  const t = (await latest(id, key))!
+  if (t.assigneeId !== who.id) expect((await call(pm, 'POST', `/tasks/${t.id}/assign`, { personId: who.id })).statusCode).toBe(200)
+  const res = await call(who, 'POST', `/tasks/${t.id}/submit`, result)
+  expect(res.statusCode, `${key}: ${res.body}`).toBe(200)
+  await acceptStepAdvance(app, pm, id)
+}
+const approve = { text: '', decision: 'approve' }
+
+const DRAFT_DATA = {
+  view: 'requirements',
+  version: 1,
+  stories: [{ id: 'US-1', role: 'ผู้ป่วย', want: 'เลื่อนนัดเอง', so: 'ไม่ต้องโทรหาคลินิก', ac: [{ id: 'AC-1.1', text: 'เลื่อนได้ไม่เกิน 2 ครั้ง' }] }],
+  outOfScope: ['ชำระเงินออนไลน์'],
+  openQuestions: ['นับวันหยุดไหม'],
+}
+
+/** A new feature at the BA's clarify task (assigned to the BA), its draft carrying the requirements form. */
+async function atClarify(p: string): Promise<{ itemId: string; taskId: string }> {
+  const res = await call(pm, 'POST', `/projects/${p}/work-items`, { title: 'นัดตรวจติดตามออนไลน์', description: 'ให้ผู้ป่วยเลื่อนนัดเอง', templateKey: 'new-feature', requesterId: nurse.id })
+  expect(res.statusCode, res.body).toBe(201)
+  const itemId = (res.json() as WorkItemDetail).id
+  await drive(itemId, 'accept-intake', pm, approve)
+  await drive(itemId, 'draft-requirements', ba, { text: 'ข้อกำหนด\n\n## คำถาม\n1. นับวันหยุดไหม' })
+  // The AI draft's form fields (the drafter's view JSON, §7.3 of task views).
+  const db = await testDb()
+  const d = (await latest(itemId, 'draft-requirements'))!
+  await db.update(tasks).set({ result: { text: 'ข้อกำหนด', attachmentIds: [], data: DRAFT_DATA } as never }).where(eq(tasks.id, d.id))
+  await drive(itemId, 'answer-questions', nurse, { text: 'ไม่นับ', data: { view: 'questions', version: 1, answers: [{ question: 'นับวันหยุดไหม', answer: 'ไม่นับ', teamDecides: false }] } })
+  const t = (await latest(itemId, 'clarify-requirements'))!
+  if (t.assigneeId !== ba.id) expect((await call(pm, 'POST', `/tasks/${t.id}/assign`, { personId: ba.id })).statusCode).toBe(200)
+  return { itemId, taskId: t.id }
+}
+
+async function open(who: Who, taskId: string): Promise<WorkspaceView> {
+  const res = await call(who, 'POST', `/tasks/${taskId}/workspace`)
+  expect(res.statusCode, res.body).toBe(200)
+  return (await call(who, 'GET', `/workspaces/${(res.json() as { id: string }).id}`)).json()
+}
+
+describe('requirements workspace', () => {
+  beforeEach(async () => {
+    await resetDb(await testDb())
+    await boot()
+  }, 60_000)
+  afterEach(async () => {
+    await queue.drain()
+    await app.close()
+  })
+
+  it("the BA's task offers it; opening seeds version 1 from the draft and the answers; only staff who see the project", async () => {
+    const p = await project()
+    const { taskId } = await atClarify(p)
+    const task = (await call(ba, 'GET', `/tasks/${taskId}`)).json() as Task
+    expect(task.workspace).toBe('requirements')
+
+    const ws = await open(ba, taskId)
+    expect(ws).toMatchObject({ headN: 1, agreedN: null, canEdit: true, canHandOff: true, teamLang: 'th', taskId })
+    expect(ws.model.stories).toMatchObject([{ id: 'US-1', want: { team: 'เลื่อนนัดเอง', en: null }, ac: [{ id: 'AC-1.1' }] }])
+    expect(ws.model.questions).toMatchObject([{ id: 'Q-1', answer: { team: 'ไม่นับ' } }])
+    expect(ws.versions).toMatchObject([{ n: 1, source: 'seed', authorKind: 'system', added: 3 }])
+    // Opening again is the same workspace; a developer of the project reads it but may not change it.
+    expect((await open(pm, taskId)).id).toBe(ws.id)
+    const asDev = await open(dev, taskId)
+    expect(asDev).toMatchObject({ canEdit: false, canHandOff: false, ai: { available: false, reason: 'not_editor' } })
+    expect((await call(dev, 'POST', `/workspaces/${ws.id}/ops`, { base: 1, ops: [{ op: 'remove', id: 'US-1' }] })).statusCode).toBe(403)
+    // Staff outside the project and requesters never see it.
+    expect((await call(outsider, 'POST', `/tasks/${taskId}/workspace`)).statusCode).toBe(404)
+    expect((await call(outsider, 'GET', `/workspaces/${ws.id}`)).statusCode).toBe(404)
+    expect((await call(nurse, 'GET', `/workspaces/${ws.id}`)).statusCode).toBe(403)
+    // A task whose template does not ask for it.
+    const draftTask = (await latest(ws.workItemId, 'draft-requirements'))!
+    expect((await call(ba, 'POST', `/tasks/${draftTask.id}/workspace`)).json()).toMatchObject({ error: 'invalid_state', reason: 'no_workspace' })
+    const db = await testDb()
+    expect(await db.select({ type: events.type }).from(events).where(eq(events.type, 'workspace.opened'))).toHaveLength(1)
+
+    // The open questions link to the requester's questions task; answers the model lacks come in as a version.
+    const qTask = (await latest(ws.workItemId, 'answer-questions'))!
+    expect(ws.questionsTask).toEqual({ id: qTask.id, state: 'accepted', newAnswers: 0 })
+    expect((await call(ba, 'POST', `/workspaces/${ws.id}/answers`)).json()).toMatchObject({ reason: 'no_new_answers' })
+    const answers = [
+      { question: 'นับวันหยุดไหม', answer: 'ไม่นับวันหยุดราชการ', teamDecides: false },
+      { question: 'แจ้งเตือนทางไหน', answer: 'SMS', teamDecides: false },
+    ]
+    await db.update(tasks).set({ result: { text: 'ตอบ', attachmentIds: [], data: { view: 'questions', version: 1, answers } } as never }).where(eq(tasks.id, qTask.id))
+    expect(((await call(ba, 'GET', `/workspaces/${ws.id}`)).json() as WorkspaceView).questionsTask).toMatchObject({ newAnswers: 2 })
+    const got = (await call(ba, 'POST', `/workspaces/${ws.id}/answers`)).json() as WorkspaceView
+    expect(got.versions.at(-1)).toMatchObject({ n: 2, summary: 'คำตอบจากผู้ขอ 2 ข้อ', changed: 1, added: 1 })
+    expect(got.model.questions.map((q) => [q.id, q.answer?.team])).toEqual([
+      ['Q-1', 'ไม่นับวันหยุดราชการ'],
+      ['Q-2', 'SMS'],
+    ])
+    expect(got.questionsTask).toMatchObject({ newAnswers: 0 })
+  }, 60_000)
+
+  it('every edit is a version; edits of the same minute fold; a clash with a newer change is refused; compare and restore', async () => {
+    const p = await project()
+    const { taskId } = await atClarify(p)
+    const ws = await open(ba, taskId)
+    const edit = (who: Who, base: number, ops: unknown[]) => call(who, 'POST', `/workspaces/${ws.id}/ops`, { base, ops })
+
+    let res = await edit(ba, 1, [{ op: 'add', kind: 'rule', fields: { title: 'เลื่อนได้ไม่เกิน 2 ครั้ง', stories: ['US-1'] } }])
+    expect(res.statusCode, res.body).toBe(200)
+    expect(res.json()).toMatchObject({ n: 2, problems: [], workspace: { headN: 2 } })
+    // The same person a moment later: folded into version 2.
+    res = await edit(ba, 2, [{ op: 'update', id: 'US-1', fields: { priority: 'must' } }])
+    expect(res.json()).toMatchObject({ n: 2, workspace: { headN: 2 } })
+    let view = res.json().workspace as WorkspaceView
+    expect(view.versions.at(-1)).toMatchObject({ n: 2, source: 'edit', authorName: 'ba', added: 1, changed: 1 })
+    expect(view.model.rules[0]!.title).toEqual({ team: 'เลื่อนได้ไม่เกิน 2 ครั้ง', en: null })
+
+    // The PM changes US-1 (a new version: another person); the BA's edit made on version 2 of US-1 is refused…
+    expect((await edit(pm, 2, [{ op: 'update', id: 'US-1', fields: { title: 'เลื่อนนัดด้วยตัวเอง' } }])).json()).toMatchObject({ n: 3 })
+    res = await edit(ba, 2, [{ op: 'update', id: 'US-1', fields: { priority: 'could' } }])
+    expect(res.statusCode).toBe(409)
+    expect(res.json()).toMatchObject({ reason: 'changed_since', ids: ['US-1'], version: 3 })
+    // …while one on another element goes on top.
+    expect((await edit(ba, 2, [{ op: 'update', id: 'OS-1', fields: { title: 'ชำระเงิน' } }])).json()).toMatchObject({ n: 4 })
+    // Refused operations come back with why; nothing applied is a 422.
+    res = await edit(ba, 4, [{ op: 'remove', id: 'US-9' }])
+    expect(res.statusCode).toBe(422)
+    expect(res.json()).toMatchObject({ reason: 'ops_refused', missing: [expect.stringContaining('US-9 does not exist')] })
+
+    const diff = (await call(dev, 'GET', `/workspaces/${ws.id}/diff?from=1&to=4`)).json() as { changes: { id: string; change: string }[] }
+    expect(diff.changes.map((c) => [c.id, c.change])).toEqual([
+      ['US-1', 'changed'],
+      ['BR-1', 'added'],
+      ['OS-1', 'changed'],
+    ])
+    view = (await call(ba, 'POST', `/workspaces/${ws.id}/restore`, { n: 1 })).json()
+    expect(view).toMatchObject({ headN: 5, versions: expect.arrayContaining([expect.objectContaining({ n: 5, source: 'restore', summary: 'กลับไปใช้ฉบับ 1', removed: 1, changed: 2 })]) })
+    expect(view.model.rules).toEqual([])
+    expect((await call(dev, 'GET', `/workspaces/${ws.id}/versions/4`)).json().model.rules).toHaveLength(1)
+  }, 60_000)
+
+  it('an agreed version is never folded into; the hand-off needs an agreed version and submits the SRS with the requirements form', async () => {
+    const p = await project()
+    const { itemId, taskId } = await atClarify(p)
+    const ws = await open(ba, taskId)
+    await call(ba, 'POST', `/workspaces/${ws.id}/ops`, { base: 1, ops: [{ op: 'update', id: 'US-1', fields: { priority: 'must' } }] })
+    expect((await call(dev, 'POST', `/workspaces/${ws.id}/agree`, { n: 2 })).statusCode).toBe(403)
+    expect((await call(ba, 'POST', `/workspaces/${ws.id}/handoff`, { n: 2 })).json()).toMatchObject({ reason: 'not_agreed' })
+    expect((await call(ba, 'POST', `/workspaces/${ws.id}/agree`, { n: 2 })).json()).toMatchObject({ agreedN: 2 })
+    // A further edit of the same minute makes version 3: version 2 stays as it was agreed.
+    const after = (await call(ba, 'POST', `/workspaces/${ws.id}/ops`, { base: 2, ops: [{ op: 'update', id: 'US-1', fields: { priority: 'should' } }] })).json()
+    expect(after).toMatchObject({ n: 3 })
+
+    const doc = (await call(ba, 'POST', `/workspaces/${ws.id}/document`, { n: 2, intro: false })).json() as WorkspaceDocument
+    expect(doc.aiIntro).toBe(false)
+    expect(doc.markdown).toContain('# ข้อกำหนดความต้องการซอฟต์แวร์: นัดตรวจติดตามออนไลน์')
+    expect(doc.markdown).toContain('**US-1 เลื่อนนัดเอง** · ความสำคัญ: MUST')
+    expect(doc.checks).toContainEqual({ key: 'agreed', ok: true, count: 1, total: 1 })
+
+    // Someone else may not hand in the BA's task; an introduction naming an id the model lacks is left out.
+    expect((await call(pm, 'POST', `/workspaces/${ws.id}/handoff`, { n: 2 })).statusCode).toBe(403)
+    const res = await call(ba, 'POST', `/workspaces/${ws.id}/handoff`, { n: 2, intro: 'ระบบนี้มี US-9 ด้วย' })
+    expect(res.statusCode, res.body).toBe(200)
+    const db = await testDb()
+    const [t] = await db.select().from(tasks).where(eq(tasks.id, taskId))
+    expect(t!.state).toBe('accepted')
+    const result = t!.result as { text: string; data: unknown; workspace: unknown }
+    expect(result.workspace).toEqual({ workspaceId: ws.id, versionN: 2 })
+    expect(result.text).toContain('ข้อกำหนดฉบับ 2 · ยืนยันเมื่อ')
+    expect(result.text).not.toContain('US-9')
+    expect(result.data).toMatchObject({ view: 'requirements', stories: [{ id: 'US-1', want: 'เลื่อนนัดเอง', ac: [{ id: 'AC-1.1' }] }], outOfScope: ['ชำระเงินออนไลน์'], openQuestions: [] })
+    // The requester's sign-off is next.
+    await acceptStepAdvance(app, pm, itemId)
+    expect((await latest(itemId, 'signoff-scope'))!.state).toBe('open')
+    // A client may never set the workspace reference itself.
+    const signoff = (await latest(itemId, 'signoff-scope'))!
+    expect((await call(nurse, 'POST', `/tasks/${signoff.id}/submit`, { ...approve, workspace: { workspaceId: ws.id, versionN: 2 } })).statusCode).toBe(200)
+    const [s] = await db.select().from(tasks).where(eq(tasks.id, signoff.id))
+    expect((s!.result as { workspace?: unknown }).workspace).toBeUndefined()
+  }, 60_000)
+
+  it('a chat turn works in steps, changes the model through operations, is checked by code, and makes one version', async () => {
+    const p = await project()
+    const { taskId } = await atClarify(p)
+    const ws = await open(ba, taskId)
+    draft.state.turns = [
+      PLAN,
+      toolCall('apply_ops', {
+        ops: [
+          { op: 'add', kind: 'actor', fields: { title: 'Patient' }, as: '$p' },
+          { op: 'add', kind: 'rule', fields: { title: 'At most two reschedules, three days ahead' } },
+          { op: 'update', id: 'US-1', fields: { ac: [{ id: 'AC-1.1', text: 'At most twice' }, { text: 'At least three days before' }] } },
+          { op: 'remove', id: 'US-9' },
+        ],
+      }),
+      // The self-check finds the rule no story follows (a problem this turn made); the AI links it and hands in again.
+      toolCall('submit_result', { reply: 'Added the rule and a criterion.', summary: 'Rule BR-1' }),
+      toolCall('apply_ops', { ops: [{ op: 'update', id: 'BR-1', fields: { stories: ['US-1'] } }] }),
+      toolCall('submit_result', { reply: 'Added the rule BR-1 for US-1 and a criterion.', summary: 'Rule BR-1, AC-1.2' }),
+    ]
+    const res = await call(ba, 'POST', `/workspaces/${ws.id}/messages`, { text: 'เลื่อนได้ไม่เกิน 2 ครั้ง ก่อนวันนัด 3 วัน' })
+    expect(res.statusCode, res.body).toBe(200)
+    const view = res.json() as WorkspaceView
+    expect(view.headN).toBe(2)
+    expect(view.versions.at(-1)).toMatchObject({ n: 2, source: 'chat', authorKind: 'ai', authorName: 'ba', added: 2, changed: 1 })
+    expect(view.model.rules).toMatchObject([{ id: 'BR-1', stories: ['US-1'], title: { en: 'At most two reschedules, three days ahead' } }])
+    expect(view.model.stories[0]!.ac.map((c) => c.id)).toEqual(['AC-1.1', 'AC-1.2'])
+    // The person's message, then the AI's reply with its steps and the version it made.
+    expect(view.messages.map((m) => [m.authorKind, m.versionN])).toEqual([
+      ['person', null],
+      ['ai', 2],
+    ])
+    expect(view.messages[1]!.text).toContain('BR-1')
+    expect(view.messages[1]!.steps.map((s) => s.kind)).toEqual(expect.arrayContaining(['workspace', 'check']))
+    expect(view.ai).toMatchObject({ available: true, busy: false, turnsLeft: 59 })
+    // The workspace's own tools beside the step's lookups; never a runner or a free question.
+    expect(draft.state.tools[0]).toEqual(expect.arrayContaining(['read_model', 'apply_ops', 'add_question', 'search_knowledge', 'submit_result']))
+    expect(draft.state.tools[0]).not.toContain('ask_runner')
+    expect(draft.state.tools[0]).not.toContain('ask_question')
+    // The refused operation came back to the AI with why; the second round saw the check's problem.
+    expect(draft.state.prompts.join('\n')).toContain('US-9 does not exist')
+    expect(draft.state.prompts.join('\n')).toContain('BR-1: no story follows this rule')
+    const db = await testDb()
+    const [run] = await db.select().from(aiStepRuns).where(eq(aiStepRuns.kind, 'workspace'))
+    expect(run).toMatchObject({ state: 'done', workItemId: ws.workItemId })
+    expect((await db.select().from(workspaces).where(eq(workspaces.id, ws.id)))[0]!.turnStartedAt).toBeNull()
+  }, 60_000)
+
+  it('add_question looks knowledge up first; a question no lookup answers is recorded', async () => {
+    const p = await project()
+    const { taskId } = await atClarify(p)
+    const ws = await open(ba, taskId)
+    draft.state.turns = [
+      toolCall('add_question', { question: 'Which clinic phone number is shown?', to: 'requester', blocks: ['US-1'] }),
+      toolCall('submit_result', { reply: 'Asked the requester which number.', summary: 'Q-2' }),
+    ]
+    const view = (await call(ba, 'POST', `/workspaces/${ws.id}/messages`, { text: 'ถ้าเกินกำหนดให้โทรหาคลินิก' })).json() as WorkspaceView
+    expect(view.model.questions.map((q) => [q.id, q.blocks])).toEqual([
+      ['Q-1', []],
+      ['Q-2', ['US-1']],
+    ])
+  }, 60_000)
+
+  it('the daily limit, one turn at a time, and no AI for a "no AI" project; the visual editor still works there', async () => {
+    const p = await project()
+    const { taskId } = await atClarify(p)
+    const ws = await open(ba, taskId)
+    const db = await testDb()
+    // A turn already running (another tab): refused until it ends or goes stale.
+    await db.update(workspaces).set({ turnStartedAt: new Date() }).where(eq(workspaces.id, ws.id))
+    expect((await call(ba, 'POST', `/workspaces/${ws.id}/messages`, { text: 'x' })).json()).toMatchObject({ reason: 'turn_running' })
+    await db.update(workspaces).set({ turnStartedAt: new Date(Date.now() - 11 * 60_000) }).where(eq(workspaces.id, ws.id))
+    // Sixty turns today on this workspace: the sixty-first is refused before any model call.
+    await db.insert(workspaceMessages).values(Array.from({ length: 60 }, () => ({ workspaceId: ws.id, authorKind: 'person', personId: pm.id, text: 'x', askedAi: true, day: bangkokDay() })))
+    const before = draft.state.calls
+    const res = await call(ba, 'POST', `/workspaces/${ws.id}/messages`, { text: 'x' })
+    expect(res.statusCode).toBe(429)
+    expect(res.json()).toMatchObject({ reason: 'turn_limit' })
+    expect(draft.state.calls).toBe(before)
+    expect((await call(ba, 'GET', `/workspaces/${ws.id}`)).json()).toMatchObject({ ai: { turnsLeft: 0 } })
+
+    await db.update(projects).set({ noAi: true }).where(eq(projects.id, p))
+    const view = (await call(ba, 'GET', `/workspaces/${ws.id}`)).json() as WorkspaceView
+    expect(view.ai).toMatchObject({ available: false, reason: 'no_ai' })
+    expect((await call(ba, 'POST', `/workspaces/${ws.id}/messages`, { text: 'x' })).json()).toMatchObject({ reason: 'no_ai' })
+    expect((await call(ba, 'POST', `/workspaces/${ws.id}/ops`, { base: 1, ops: [{ op: 'add', kind: 'slice', fields: { title: 'รุ่นแรก' } }] })).statusCode).toBe(200)
+    // The document is still made, by template only.
+    expect((await call(ba, 'POST', `/workspaces/${ws.id}/document`, { n: 2 })).json()).toMatchObject({ aiIntro: false })
+    expect(await db.select().from(workspaceVersions).where(and(eq(workspaceVersions.workspaceId, ws.id), eq(workspaceVersions.n, 2)))).toHaveLength(1)
+  }, 60_000)
+
+  it('the one-call path when the loop is switched off: the answer brings its operations', async () => {
+    const p = await project()
+    const { taskId } = await atClarify(p)
+    const ws = await open(ba, taskId)
+    expect((await call(pm, 'PATCH', `/projects/${p}`, { stepAgent: { draft: { enabled: false } } })).statusCode).toBe(200)
+    draft.state.oneCall = JSON.stringify({ reply: 'Added a slice.', summary: 'First release', ops: [{ op: 'add', kind: 'slice', fields: { title: 'First release' } }] })
+    const view = (await call(ba, 'POST', `/workspaces/${ws.id}/messages`, { text: 'แบ่งรุ่นแรก' })).json() as WorkspaceView
+    expect(view.model.slices).toMatchObject([{ id: 'SL-1', title: { en: 'First release' } }])
+    expect(view.messages.at(-1)).toMatchObject({ authorKind: 'ai', versionN: 2, steps: [] })
+    const db = await testDb()
+    expect(await db.select({ state: aiStepRuns.state, fallback: aiStepRuns.fallback }).from(aiStepRuns).where(eq(aiStepRuns.kind, 'workspace'))).toEqual([{ state: 'fell_back', fallback: 'switched_off' }])
+  }, 60_000)
+})

@@ -1,0 +1,214 @@
+<script setup lang="ts">
+import { StepProgress, type ChatStep, type WorkspaceDocument, type WorkspaceModel, type WorkspaceView, type WsDiffEntry, type WsOp } from '@yoda/shared'
+import { workspaceErrorKey } from '~/utils/workspace'
+
+/**
+ * The requirements workspace (1.89.0, docs/design/requirements-workspace.md): reads core and wires the screen's
+ * events to it. Staff only; opened from the BA's task (เปิดพื้นที่ทำงานข้อกำหนด).
+ */
+definePageMeta({ crumbs: [{ key: 'nav.projects', to: '/projects' }] })
+const { t } = useI18n()
+const route = useRoute()
+const api = useApi()
+const id = route.params.id as string
+
+const view = ref<WorkspaceView | null>(null)
+const loadFailure = ref<unknown>(null)
+const viewing = ref(0)
+const oldModel = ref<WorkspaceModel | null>(null)
+const diff = ref<WsDiffEntry[] | null>(null)
+const chat = reactive({ busy: false, working: [] as ChatStep[], error: '' })
+const saving = ref(false)
+const editError = ref('')
+const doc = reactive({ open: false, loading: false, value: null as WorkspaceDocument | null, busy: false, error: '' })
+
+useBreadcrumb(() =>
+  view.value
+    ? [
+        { label: view.value.projectName, to: `/projects/${view.value.projectId}` },
+        { label: view.value.workItemTitle, to: `/work-items/${view.value.workItemId}` },
+        { label: t('workspace.crumb') },
+      ]
+    : [],
+)
+
+const model = computed(() => (view.value && viewing.value !== view.value.headN ? oldModel.value ?? view.value.model : view.value?.model) ?? null)
+const reasonOf = (e: unknown) => {
+  const x = e as { data?: { reason?: string }; statusCode?: number; status?: number }
+  return { reason: x.data?.reason, status: x.statusCode ?? x.status }
+}
+const messageOf = (e: unknown) => {
+  const r = reasonOf(e)
+  return t(workspaceErrorKey(r.reason, r.status))
+}
+
+async function loadDiff(n: number) {
+  diff.value = null
+  if (n <= 1) return void (diff.value = [])
+  try {
+    const r = await api<{ changes: WsDiffEntry[] }>(`/workspaces/${id}/diff`, { query: { from: n - 1, to: n } })
+    if (viewing.value === n) diff.value = r.changes
+  } catch {
+    if (viewing.value === n) diff.value = []
+  }
+}
+/** A fresh view from core; the screen follows the newest version unless an older one is being looked at (or `jump`). */
+function take(v: WorkspaceView, jump = false) {
+  const follow = jump || !view.value || viewing.value === view.value.headN
+  view.value = v
+  if (follow) {
+    viewing.value = v.headN
+    void loadDiff(v.headN)
+  }
+}
+async function load() {
+  loadFailure.value = null
+  try {
+    take(await api<WorkspaceView>(`/workspaces/${id}`))
+  } catch (e) {
+    loadFailure.value = e
+  }
+}
+await load()
+
+async function pick(n: number) {
+  if (!view.value) return
+  viewing.value = n
+  oldModel.value = null
+  void loadDiff(n)
+  if (n !== view.value.headN) {
+    try {
+      const r = await api<{ n: number; model: WorkspaceModel }>(`/workspaces/${id}/versions/${n}`)
+      if (viewing.value === n) oldModel.value = r.model
+    } catch {
+      viewing.value = view.value.headN
+    }
+  }
+}
+
+/** The steps of this person's turn, live (core sends a workspace turn's progress to the person who asked). */
+let following: string | null = null
+useLiveEvents((e) => {
+  if (e.type !== 'ai_step.progress' || !chat.busy || !view.value) return
+  const p = StepProgress.safeParse(e.payload)
+  if (!p.success || p.data.kind !== 'workspace' || p.data.workItemId !== view.value.workItemId) return
+  if (p.data.state === 'running' && !following) following = p.data.runId
+  if (p.data.runId !== following) return
+  chat.working = p.data.steps
+})
+
+async function send(text: string) {
+  if (!view.value) return
+  chat.busy = true
+  chat.error = ''
+  chat.working = []
+  following = null
+  // The person's message shows at once; core's answer brings the real list.
+  view.value = { ...view.value, messages: [...view.value.messages, { id: crypto.randomUUID(), authorKind: 'person', authorName: null, text, versionN: null, steps: [], createdAt: new Date().toISOString() }] }
+  try {
+    const v = await api<WorkspaceView>(`/workspaces/${id}/messages`, { method: 'POST', body: { text } })
+    take(v, true)
+  } catch (e) {
+    chat.error = messageOf(e)
+    await load()
+  } finally {
+    chat.busy = false
+  }
+}
+
+async function edit(ops: WsOp[], done: (ok: boolean) => void) {
+  if (!view.value) return
+  saving.value = true
+  editError.value = ''
+  try {
+    const r = await api<{ n: number | null; problems: string[]; workspace: WorkspaceView }>(`/workspaces/${id}/ops`, { method: 'POST', body: { base: view.value.headN, ops } })
+    take(r.workspace, true)
+    done(true)
+  } catch (e) {
+    editError.value = messageOf(e)
+    if (reasonOf(e).reason === 'changed_since') await load()
+    done(false)
+  } finally {
+    saving.value = false
+  }
+}
+
+async function act(path: string, body?: object) {
+  saving.value = true
+  try {
+    const v = await api<WorkspaceView>(`/workspaces/${id}/${path}`, { method: 'POST', body: body ?? {} })
+    take(v, true)
+  } catch (e) {
+    chat.error = messageOf(e)
+  } finally {
+    saving.value = false
+  }
+}
+
+async function makeDocument() {
+  if (!view.value) return
+  doc.open = true
+  doc.loading = true
+  doc.error = ''
+  doc.value = null
+  try {
+    doc.value = await api<WorkspaceDocument>(`/workspaces/${id}/document`, { method: 'POST', body: { n: view.value.agreedN ?? view.value.headN, intro: true } })
+  } catch (e) {
+    doc.error = messageOf(e)
+  } finally {
+    doc.loading = false
+  }
+}
+async function handoff() {
+  if (!view.value || !doc.value) return
+  doc.busy = true
+  doc.error = ''
+  try {
+    await api(`/workspaces/${id}/handoff`, { method: 'POST', body: { n: doc.value.n } })
+    const taskId = view.value.taskId
+    doc.open = false
+    await navigateTo(taskId ? `/todo/${taskId}` : `/work-items/${view.value.workItemId}`)
+  } catch (e) {
+    doc.error = messageOf(e)
+  } finally {
+    doc.busy = false
+  }
+}
+function download() {
+  if (!doc.value || !view.value) return
+  const blob = new Blob([doc.value.markdown], { type: 'text/markdown;charset=utf-8' })
+  const a = document.createElement('a')
+  a.href = URL.createObjectURL(blob)
+  a.download = `SRS-${view.value.workItemTitle.replace(/[^\p{L}\p{N}]+/gu, '-').slice(0, 60)}-v${doc.value.n}.md`
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000)
+}
+</script>
+
+<template>
+  <div>
+    <ErrorState v-if="loadFailure && !view" :error="loadFailure" data-testid="load-error" @retry="load" />
+    <SkeletonDetail v-else-if="!view || !model" />
+    <WorkspaceScreen
+      v-else
+      :view="view"
+      :viewing="viewing"
+      :model="model"
+      :diff="diff"
+      :chat="chat"
+      :saving="saving"
+      :edit-error="editError"
+      :doc="doc"
+      @send="send"
+      @view="pick"
+      @restore="(n: number) => act('restore', { n })"
+      @agree="(n: number) => act('agree', { n })"
+      @edit="edit"
+      @import-answers="act('answers')"
+      @document="makeDocument"
+      @close-document="doc.open = false"
+      @handoff="handoff"
+      @download="download"
+    />
+  </div>
+</template>

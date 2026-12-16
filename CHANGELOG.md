@@ -4,6 +4,57 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.89.0 — 2026-12-17
+
+**The requirements workspace: the BA gathers the requirement with the AI and sees it as a story map and diagrams.**
+Phase 1 of [the requirements and design workspace](https://github.com/tantee/yoda/pull/173) (approved 2026-12-16).
+Migration `0102_requirements_workspace` (three new tables; the step-run kind `workspace`).
+
+- **A workspace on the BA's task.** The built-in *New feature* and *Software change* workflows turn it on for
+  *Clarify requirements* (ทำข้อกำหนดให้ชัดเจน); a workflow editor turns it on for any team member's human task with the
+  switch **Requirements workspace** (`workspace: "requirements"` on the template task). Work items started before
+  this release keep their workflow version. The task page's card **เปิดพื้นที่ทำงาน** opens it; the first time, code
+  makes version 1 from the AI draft's stories, out of scope and questions and the requester's answers (no AI call).
+- **One model, changed only by operations.** Goals, actors, features, stories with acceptance criteria, business
+  rules, use cases, flows, quality requirements, questions, out of scope, terms, activities and release slices, each
+  with a stable id (`US-7`, `BR-4`) that code gives and never reuses. The AI and people change it the same way: add,
+  update, remove and move operations, checked by code; a refused operation comes back with why. Limits per version
+  (50 stories, so the hand-off fits the requirements form; 60 rules; 30 flows of 40 steps; 50 questions; 60
+  operations a change).
+- **Versions, compare and restore.** Every change is a version with who made it and what it changed (added, changed,
+  removed). A person's edits within a minute fold into one version. An edit made on an older version is refused only
+  when it touches what changed since (*changed_since*). **กลับไปใช้ฉบับ N** makes a new version equal to an older one;
+  **ยืนยันฉบับนี้** agrees a version, which never changes again.
+- **The chat turn works in steps.** A turn is an agentic step (kind `workspace`, its steps live to the person who
+  asked): it reads the task's context and the model, looks things up (knowledge, decisions, related items), and changes
+  the model with `apply_ops`. `add_question` looks knowledge up first and asks only what nothing answers. Before it
+  answers, code checks the result (every story has criteria, every rule a story, a use case an actor, a flow a start,
+  an end and no dead end); a problem the turn made goes back to it (up to two rounds). The AI works in English; its
+  texts and its reply are translated into the team language before people read them. One turn at a time per
+  workspace; 60 turns a day per workspace and 120 per person; the department's step limits and AI budget apply, and
+  the one-call path answers when the step loop is off. No runner is asked in phase 1.
+- **Story map, tree, completeness, open questions.** The story map lays stories by the users' activities and steps
+  across and release slices down. The tree shows goal → feature → story → criteria and rules, then actors, quality,
+  out of scope and terms. A small chart counts stories with criteria, on the map, drawn somewhere, and questions
+  answered. *Open questions* links the requester's questions task; its answers the model does not have yet come in as
+  a version with **นำคำตอบใหม่เข้า** (`POST /workspaces/:id/answers`).
+- **Flow and use case diagrams.** Mermaid text made by code from the model (labels escaped), drawn in the browser
+  with Mermaid 12 in strict mode (loaded only when a diagram is shown); a flow's lanes are told by colour and the
+  actor's name. New and changed parts of the version looked at are coloured.
+- **The SRS and the hand-off.** **สร้างเอกสาร SRS** makes the document from the agreed version by template (Thai or
+  English headings, the diagrams included); the AI writes only a short introduction, dropped if it names an id the
+  model does not have. Checks before handing in: agreed, criteria, drawn, open questions. **ส่งเป็นผลงาน** submits the
+  task with the SRS as its text, the requirements form (`RequirementsData`) derived from the model, and a
+  `workspace` reference (set by core only), so the requester's sign-off, test cases and later steps read it as
+  before.
+- **Without AI.** In a project that sends nothing to AI (or a sensitive or restricted item) there is no chat: the
+  visual editor (every element's fields, a flow's steps and connections) is the way to work, with the same versions.
+- **Phone.** The chat and the requirement are two tabs; the story map scrolls sideways.
+- **API.** `POST /tasks/:id/workspace`; `GET /workspaces/:id`, `/versions/:n`, `/diff?from&to`; `POST
+  /workspaces/:id/ops`, `/restore`, `/agree`, `/messages`, `/answers`, `/document`, `/handoff`. Staff who see the
+  project only (requesters get 403, staff outside it 404). Events `workspace.opened`, `workspace.version_created`,
+  `workspace.agreed`, `workspace.handed_off`.
+
 ## 1.88.0 — 2026-12-15
 
 **AD or LDAP for the built-in Keycloak, from System settings.** Migration `0101_directory_claim_hold` (two columns on

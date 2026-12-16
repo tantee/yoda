@@ -360,6 +360,7 @@ describe('the gimmick stays on its own surfaces', () => {
       'app/pages/releases/[id].vue SkeletonDetail': 'caption',
       'app/pages/conflict-resolutions/[id].vue SkeletonDetail': 'caption',
       'app/pages/work-items/[id].vue SkeletonDetail': 'caption',
+      'app/pages/workspaces/[id].vue SkeletonDetail': 'caption',
       'app/pages/discussions/index.vue SkeletonList': 'caption',
       'app/pages/discussions/[id].vue SkeletonDetail': 'caption',
       'app/pages/agendas/index.vue SkeletonList': 'caption',

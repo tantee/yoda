@@ -81,6 +81,13 @@ export default defineNuxtConfig({
           file: fileURLToPath(new URL('./app/mockups/topic-agenda/TopicAgendaMockup.vue', import.meta.url)),
           meta: { layout: false },
         })
+        // docs/design/requirements-workspace.md, phase 1 as built: the real workspace screen with sample data.
+        pages.push({
+          name: 'mockup-workspace',
+          path: '/_mockups/workspace/:view?',
+          file: fileURLToPath(new URL('./app/mockups/workspace/WorkspaceMockup.vue', import.meta.url)),
+          meta: { layout: false },
+        })
         pages.push({
           name: 'mockup-project-bots',
           path: '/_mockups/project-bots/:view?',

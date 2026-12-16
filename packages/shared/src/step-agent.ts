@@ -15,7 +15,7 @@ export const StepKind = z.enum(STEP_KINDS)
 export type StepKind = z.infer<typeof StepKind>
 
 /** Every kind of run in the work log: the step kinds, and ถาม AI (a switch only; it runs on the secretary's limits). */
-export const STEP_RUN_KINDS = [...STEP_KINDS, 'ask'] as const
+export const STEP_RUN_KINDS = [...STEP_KINDS, 'ask', 'workspace'] as const
 export const StepRunKind = z.enum(STEP_RUN_KINDS)
 export type StepRunKind = z.infer<typeof StepRunKind>
 

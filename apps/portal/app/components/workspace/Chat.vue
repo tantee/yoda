@@ -1,0 +1,144 @@
+<script setup lang="ts">
+import { computed, nextTick, ref, useDateFormat, useI18n, watch } from '#imports'
+import type { ChatStep, WorkspaceMessage, WorkspaceView } from '@yoda/shared'
+import { chatClosedKey } from '~/utils/workspace'
+
+/**
+ * The workspace chat (§8.1): the BA says what they learnt; the AI looks things up first, changes the requirement as a
+ * new version and says what it did. Its steps show live while it works; each reply links the version it made. Closed
+ * (with why) for a "no AI" project, a sensitive item, a reader, or when today's turns are used.
+ */
+const props = defineProps<{
+  messages: WorkspaceMessage[]
+  ai: WorkspaceView['ai']
+  busy: boolean
+  /** The steps of the turn being worked on (live). */
+  working: ChatStep[]
+  error: string
+}>()
+const emit = defineEmits<{ send: [text: string]; version: [n: number] }>()
+const { t } = useI18n()
+const { dateTime } = useDateFormat()
+const text = ref('')
+const list = ref<HTMLElement | null>(null)
+const opened = ref<Set<string>>(new Set())
+const closedKey = computed(() => chatClosedKey(props.ai))
+const lastStep = computed(() => props.working.at(-1)?.label ?? null)
+const suggestions = computed(() => [t('workspace.chat.suggest1'), t('workspace.chat.suggest2'), t('workspace.chat.suggest3')])
+
+function send(s = text.value) {
+  const v = s.trim()
+  if (!v || props.busy || closedKey.value) return
+  emit('send', v)
+  text.value = ''
+}
+function toggle(id: string) {
+  const next = new Set(opened.value)
+  if (next.has(id)) next.delete(id)
+  else next.add(id)
+  opened.value = next
+}
+watch(
+  () => [props.messages.length, props.busy],
+  async () => {
+    await nextTick()
+    list.value?.scrollTo({ top: list.value.scrollHeight })
+  },
+  { immediate: true },
+)
+</script>
+
+<template>
+  <section class="ws-chat" :aria-label="t('workspace.chat.title')" data-testid="ws-chat">
+    <header class="ws-chat__head">
+      <v-icon icon="mdi-creation-outline" color="ai" size="18" aria-hidden="true" />
+      <h2 class="text-subtitle-2">{{ t('workspace.chat.title') }}</h2>
+      <v-chip v-if="!closedKey" size="x-small" color="ai" variant="tonal" class="ml-auto">{{ t('workspace.chat.stepwise') }}</v-chip>
+    </header>
+    <div ref="list" class="ws-chat__list" aria-live="polite">
+      <p v-if="!messages.length" class="text-body-2 text-medium-emphasis">{{ closedKey ? t('workspace.chat.emptyClosed') : t('workspace.chat.empty') }}</p>
+      <div v-for="m in messages" :key="m.id" class="ws-msg" :class="`ws-msg--${m.authorKind}`" data-testid="ws-message">
+        <div class="ws-msg__meta text-caption">
+          <template v-if="m.authorKind === 'ai'"><v-icon icon="mdi-creation-outline" size="12" color="ai" aria-hidden="true" /> AI</template>
+          <template v-else>{{ m.authorName ?? '' }}</template>
+          · {{ dateTime(m.createdAt) }}
+        </div>
+        <div class="ws-msg__body text-body-2">{{ m.text }}</div>
+        <div v-if="m.authorKind === 'ai' && (m.steps.length || m.versionN)" class="ws-msg__foot">
+          <button v-if="m.steps.length" type="button" class="ws-msg__steps text-caption" :aria-expanded="opened.has(m.id)" @click="toggle(m.id)">
+            <v-icon icon="mdi-format-list-checks" size="14" aria-hidden="true" />{{ t('workspace.chat.steps', { n: m.steps.length }) }}
+          </button>
+          <v-btn v-if="m.versionN" size="x-small" variant="tonal" color="primary" prepend-icon="mdi-source-branch" data-testid="ws-message-version" @click="emit('version', m.versionN)">
+            {{ t('workspace.chat.madeVersion', { n: m.versionN }) }}
+          </v-btn>
+        </div>
+        <ul v-if="opened.has(m.id)" class="ws-msg__step-list text-caption">
+          <li v-for="(s, i) in m.steps" :key="i"><v-icon icon="mdi-check" size="12" color="success" aria-hidden="true" /> {{ s.label }}</li>
+        </ul>
+      </div>
+      <div v-if="busy" class="ws-msg ws-msg--ai ws-msg--working" data-testid="ws-working">
+        <div class="ws-msg__meta text-caption"><v-icon icon="mdi-creation-outline" size="12" color="ai" aria-hidden="true" /> AI · {{ t('workspace.chat.working') }}</div>
+        <ul class="ws-msg__step-list text-caption">
+          <li v-for="(s, i) in working" :key="i">
+            <v-icon :icon="s.status === 'running' ? 'mdi-dots-horizontal' : 'mdi-check'" size="12" :color="s.status === 'running' ? 'ai' : 'success'" aria-hidden="true" /> {{ s.label }}
+          </li>
+          <li v-if="!working.length"><v-progress-circular indeterminate size="10" width="2" color="ai" class="mr-1" />{{ t('workspace.chat.thinking') }}</li>
+        </ul>
+        <span class="sr-only">{{ lastStep ?? t('workspace.chat.thinking') }}</span>
+      </div>
+    </div>
+    <footer class="ws-chat__foot">
+      <v-alert v-if="error" type="warning" variant="tonal" density="compact" class="mb-2" data-testid="ws-chat-error">{{ error }}</v-alert>
+      <v-alert v-if="closedKey" type="info" variant="tonal" density="compact" data-testid="ws-chat-closed">{{ t(closedKey) }}</v-alert>
+      <template v-else>
+        <div v-if="!messages.length" class="ws-chat__suggest">
+          <v-chip v-for="s in suggestions" :key="s" size="small" variant="outlined" :disabled="busy" @click="send(s)">{{ s }}</v-chip>
+        </div>
+        <form class="ws-chat__form" @submit.prevent="send()">
+          <v-textarea
+            v-model="text"
+            :placeholder="t('workspace.chat.placeholder')"
+            :aria-label="t('workspace.chat.placeholder')"
+            rows="2"
+            auto-grow
+            max-rows="6"
+            density="compact"
+            hide-details
+            maxlength="4000"
+            :disabled="busy"
+            data-testid="ws-input"
+            @keydown.enter.exact.prevent="send()"
+          />
+          <v-btn type="submit" icon="mdi-send" color="primary" variant="flat" size="small" :loading="busy" :disabled="!text.trim()" :aria-label="t('workspace.chat.send')" data-testid="ws-send" />
+        </form>
+        <p class="ws-chat__note text-caption text-medium-emphasis">
+          <span>{{ t('workspace.chat.lookupFirst') }}</span>
+          <span data-testid="ws-turns-left">{{ t('workspace.chat.turnsLeft', { n: ai.turnsLeft }) }}</span>
+        </p>
+      </template>
+    </footer>
+  </section>
+</template>
+
+<style scoped>
+.ws-chat { display: flex; flex-direction: column; min-height: 0; height: 100%; background: rgb(var(--v-theme-surface)); }
+.ws-chat__head { display: flex; align-items: center; gap: 8px; padding: 14px 16px; border-bottom: 1px solid rgb(var(--v-theme-on-surface), 0.08); }
+.ws-chat__head h2 { margin: 0; }
+.ws-chat__list { flex: 1; overflow-y: auto; padding: 12px 16px; display: flex; flex-direction: column; gap: 12px; min-height: 0; }
+.ws-msg { max-width: 92%; }
+.ws-msg--person { align-self: flex-end; }
+.ws-msg--person .ws-msg__meta { text-align: right; }
+.ws-msg__meta { color: rgb(var(--v-theme-on-surface), 0.6); margin-bottom: 4px; display: flex; align-items: center; gap: 4px; }
+.ws-msg--person .ws-msg__meta { justify-content: flex-end; }
+.ws-msg__body { white-space: pre-wrap; padding: 10px 12px; border-radius: 10px; border: 1px solid rgb(var(--v-theme-on-surface), 0.1); }
+.ws-msg--person .ws-msg__body { background: rgb(var(--v-theme-primary-soft)); border-color: transparent; }
+.ws-msg__foot { display: flex; align-items: center; gap: 8px; margin-top: 6px; flex-wrap: wrap; }
+.ws-msg__steps { display: inline-flex; align-items: center; gap: 4px; color: rgb(var(--v-theme-on-surface), 0.7); background: none; border: 0; cursor: pointer; padding: 0; }
+.ws-msg__step-list { list-style: none; padding: 8px 10px; margin: 6px 0 0; border: 1px dashed rgb(var(--v-theme-on-surface), 0.15); border-radius: 8px; display: grid; gap: 4px; }
+.ws-msg--working .ws-msg__step-list { margin-top: 0; }
+.ws-chat__foot { padding: 12px 16px; border-top: 1px solid rgb(var(--v-theme-on-surface), 0.08); }
+.ws-chat__suggest { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.ws-chat__form { display: flex; align-items: flex-end; gap: 8px; }
+.ws-chat__note { display: flex; justify-content: space-between; gap: 8px; margin: 6px 0 0; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+</style>
