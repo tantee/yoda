@@ -16,6 +16,8 @@ const CODES: Record<string, string> = {
   result_too_long: 'errors.resultTooLong',
   // 1.77.0: the file extraction queue is full (503) or the person already has one waiting (429): try again shortly.
   extraction_busy: 'errors.extractionBusy',
+  // 1.90.0: too many requests filed or questions asked in a short time.
+  rate_limited: 'errors.rateLimited',
 }
 
 /** Some errors are told apart by their `reason` (a 409 `invalid_state`, a 400 `bad_request`). */
@@ -120,6 +122,11 @@ const REASONS: Record<string, string> = {
   phase_taken_over: 'coordinator.errors.phaseTakenOver',
   not_taken_over: 'coordinator.errors.notTakenOver',
   not_member: 'coordinator.errors.notMember',
+  // Request triage (phase A).
+  triage_required: 'inbox.errors.triageRequired',
+  no_requester: 'inbox.errors.noRequester',
+  defer_date: 'inbox.errors.deferDate',
+  other_project: 'inbox.errors.otherProject',
 }
 
 export function errorKey(e: unknown): string {

@@ -14,7 +14,8 @@ import { createEntry, notGitLabDraft } from '../knowledge/service.js'
 import { searchKnowledge } from '../knowledge/search.js'
 import { createProposal, supersedePending } from '../proposals/service.js'
 import type { WorkCtx } from '../work/context.js'
-import { lockItem, memberRoles } from '../work/engine.js'
+import { isPmOrAdmin, lockItem, memberRoles } from '../work/engine.js'
+import { fileRequest, triageOn } from '../requests/service.js'
 import { canSeeProject, getMyAnswers, getMyRequests, getTodo, getWorkItemDetail, listTemplates, listWorkItems } from '../work/queries.js'
 import { latestTemplate } from '../workflow/seed.js'
 import { projectContextBlock } from '../ai/project-context.js'
@@ -350,6 +351,24 @@ function staffTools(deps: ToolDeps, me: Me, pending: PendingAction[], scope: Too
         }
         if (input.requesterId) await requirePerson(db, input.requesterId)
         const payload = WorkItemCreate.parse({ ...input, projectId: undefined })
+        // Request triage (1.90.0, D2): a member who is not the project's PM files a request into its inbox instead.
+        if ((await triageOn(db, input.projectId)) && !(await isPmOrAdmin(db, me, input.projectId))) {
+          pending.push(async (ctx) => {
+            if (!(await memberRoles(ctx.tx, input.projectId, me.id))) throw notFound()
+            const filed = await fileRequest(ctx, {
+              projectId: input.projectId,
+              title: payload.title,
+              summary: payload.description,
+              priority: payload.priority,
+              templateKey: payload.templateKey,
+              source: 'chat',
+              requesterId: input.requesterId ?? me.id,
+              filedBy: me.id,
+            })
+            return { type: 'request_filed', requestId: filed.id, number: filed.number, title: payload.title }
+          })
+          return { status: 'prepared', note: "The request is filed into the project's request inbox with your reply; the project's PM triages it before any work item is created." }
+        }
         pending.push(async (ctx) => {
           if (!me.isAdmin && !(await memberRoles(ctx.tx, input.projectId, me.id))) throw notFound()
           const choiceId = await recordChoice(ctx.tx, {

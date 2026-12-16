@@ -13,6 +13,7 @@ import {
   type WorkItemCreate,
   type WorkItemPatch,
   type WorkItemIntake,
+  type RequestSource,
   adaptDefinition,
   ItemAdaptations,
   NO_ADAPTATIONS,
@@ -52,11 +53,13 @@ import {
   projectMembers,
   projects,
   proposals,
+  requests,
   runners,
   streams,
   tasks,
   workItems,
 } from '../db/schema.js'
+import { recordConvertedRequest } from '../requests/service.js'
 import { createProposal, supersedePending } from '../proposals/service.js'
 import { confirmEntry, createEntry } from '../knowledge/service.js'
 import { withdrawItemDiscussions } from '../discussions/service.js'
@@ -226,6 +229,13 @@ export async function createWorkItem(
      * (`work_item.step_skipped`, reason `imported`). The caller checks it is one `importStartSteps` allows.
      */
     startStep?: string
+    /**
+     * Request triage (1.90.0): the request this item is made from, and the person whose triage counts as its intake
+     * step (D15; null keeps the intake step for a person). Without it, `requestSource` records a request already
+     * converted (D7, D5, D2: an incident, a Tester defect, a PM's own work), in a project with triage on.
+     */
+    request?: { id: string; triagedBy: string | null }
+    requestSource?: RequestSource
   } = {},
 ): Promise<string> {
   const { tx } = ctx
@@ -266,6 +276,8 @@ export async function createWorkItem(
       requesterId,
       intake: opts.intake ?? null,
       requestType: opts.floor?.type ?? null,
+      requestId: opts.request?.id ?? null,
+      triagedBy: opts.request?.triagedBy ?? null,
       createdBy: opts.system ? null : me.id,
     })
     .returning({ id: workItems.id })
@@ -278,6 +290,21 @@ export async function createWorkItem(
     if (repos.length) await tx.insert(workItemRepos).values(repos.map((r) => ({ workItemId, repoId: r.id })))
   }
   await recordEvent(ctx, { type: 'work_item.created', projectId, workItemId, taskId: null })
+  if (!opts.request && opts.requestSource) {
+    await recordConvertedRequest(ctx, {
+      projectId,
+      workItemId,
+      title: input.title,
+      summary: input.description,
+      requestType: opts.floor?.type ?? null,
+      priority: input.priority,
+      templateKey: input.templateKey,
+      source: opts.requestSource,
+      requesterId: requesterId ?? (opts.system ? null : me.id),
+      filedBy: opts.system ? null : me.id,
+      convertedBy: opts.system || ctx.actorKind !== 'person' || opts.requestSource === 'tester' ? 'auto' : 'person',
+    })
+  }
   if (input.suggestionId) await settleSuggestion(tx, input.suggestionId, { projectId, workItemId, chosenKey: input.templateKey, by: opts.system ? null : me.id })
   await startWorkItem(ctx, workItemId, opts.startStep)
   return workItemId
@@ -467,7 +494,17 @@ export async function progressWorkItem(ctx: WorkCtx, workItemId: string): Promis
       // filed as an incident or a staff member chose the workflow; a PM reviews it in the next step.
       const fastTrack =
         !!status.def.fastTrack && step.key === status.def.steps[0]!.key && (item.requestType === 'incident' || item.createdBy !== null)
-      if (next && !fastTrack) {
+      // Request triage (D15): a triaged request's intake step leaves at once, in every project mode: the triage was the
+      // PM's decision (a reopen to it, a later attempt, is decided again as usual).
+      // Only when the triage did the whole step: a QC's or an owner's task done by them goes through the usual checks.
+      const triaged =
+        !!item.triagedBy &&
+        triageIntakeStep(status.def) === step.key &&
+        step.tasks.every((t) => {
+          const last = lastAttempt.get(t.key)
+          return !last || (last.attempt === 1 && last.assigneeId === item.triagedBy)
+        })
+      if (next && !fastTrack && !triaged) {
         const autonomy = await projectAutonomy(tx, item.projectId)
         const guard = autonomy === 'auto-assign' ? await checkAdvanceGuards(tx, item, step, next) : null
         if (autonomy === 'propose' || guard) {
@@ -524,6 +561,16 @@ export async function progressWorkItem(ctx: WorkCtx, workItemId: string): Promis
           payload: { step: step.key, to: next.key, rule },
         })
         await tx.update(workItems).set({ currentStepKey: next.key, updatedAt: sql`now()` }).where(eq(workItems.id, item.id))
+        continue
+      }
+    }
+
+    // Request triage (D15): the person who triaged the request accepted its intake (first attempt only: a reopen to
+    // the intake step is the PM's again). Never an approval a policy floor counts (a data or system owner's).
+    if (item.triagedBy && triageIntakeStep(status.def) === step.key && step.tasks.every((t) => !lastAttempt.has(t.key))) {
+      const keys = await triageTaskKeys(tx, item, status.def, step)
+      if (keys.length) {
+        await completeIntakeByTriage(ctx, item, step, keys)
         continue
       }
     }
@@ -677,6 +724,66 @@ async function completeIntakeByAi(ctx: WorkCtx, item: WorkItemRow, def: Workflow
     payload: { step: step.key, sessionId: intake.sessionId, confirmedBy: intake.confirmedBy },
   })
   await notifyIntakeByAi(ctx, { projectId: item.projectId, workItemId: item.id, title: item.title })
+}
+
+/**
+ * The step a request's triage stands for (D15): the workflow's intake step, else a first step that only holds PM or QC
+ * approvals (the defect workflow's `triage`). Null: no such step (an incident's acknowledge, a release).
+ */
+export function triageIntakeStep(def: WorkflowTemplateDef): string | null {
+  if (def.intake?.step) return def.intake.step
+  const first = def.steps[0]
+  if (first && first.tasks.length && first.tasks.every((t) => t.type === 'approval' && (t.role === 'PM' || t.role === 'QC'))) return first.key
+  return null
+}
+
+/**
+ * The intake step's tasks the triage stands for: the PM's (the triager decided as PM or admin), and a QC's only when
+ * the triager is a QC of the project themself. Never an approval a policy floor counts (a data or system owner's).
+ */
+async function triageTaskKeys(tx: Tx, item: WorkItemRow, def: WorkflowTemplateDef, step: StepStatus['step']): Promise<string[]> {
+  if (!item.triagedBy) return []
+  const floorKeys = floorApprovalKeys(def)
+  const roles = (await memberRoles(tx, item.projectId, item.triagedBy)) ?? []
+  return step.tasks.filter((t) => !floorKeys.has(t.key) && (t.role === 'PM' || (t.role === 'QC' && roles.includes('QC')))).map((t) => t.key)
+}
+
+/**
+ * The intake step's tasks in `keys`, accepted by the person who triaged the request (D15), with the request as their
+ * result; the step's other tasks (a QC's, an owner's) stay open and the step waits for them. The timeline says so.
+ */
+async function completeIntakeByTriage(ctx: WorkCtx, item: WorkItemRow, step: StepStatus['step'], keys: string[]): Promise<void> {
+  const [req] = item.requestId ? await ctx.tx.select({ number: requests.number }).from(requests).where(eq(requests.id, item.requestId)) : []
+  const label = req ? `R-${req.number}` : ''
+  const text = [`รับเรื่องจากการคัดแยกคำขอ ${label}`.trim(), `Accepted in request triage ${label}`.trim(), '', item.intake?.text ?? item.description].join('\n').trim()
+  for (const t of step.tasks.filter((x) => keys.includes(x.key))) {
+    const [row] = await ctx.tx
+      .insert(tasks)
+      .values({
+        workItemId: item.id,
+        projectId: item.projectId,
+        stepKey: step.key,
+        templateTaskKey: t.key,
+        attempt: 1,
+        type: t.type,
+        role: t.role,
+        executor: 'human',
+        state: 'accepted',
+        assigneeId: item.triagedBy,
+        result: { text, ...(t.type === 'approval' || t.type === 'review' ? { decision: 'approve' as const } : {}), attachmentIds: [] },
+      })
+      .returning({ id: tasks.id })
+    const base = { projectId: item.projectId, workItemId: item.id, taskId: row!.id }
+    await recordEvent(ctx, { type: 'task.created', ...base, reason: 'triage' })
+    await recordEvent(ctx, { type: 'task.accepted', ...base, reason: 'triage', payload: { triage: true, requestId: item.requestId } })
+  }
+  await recordEvent(ctx, {
+    type: 'work_item.intake_by_triage',
+    projectId: item.projectId,
+    workItemId: item.id,
+    taskId: null,
+    payload: { step: step.key, requestId: item.requestId, triagedBy: item.triagedBy },
+  })
 }
 
 async function projectAutonomy(tx: Tx, projectId: string): Promise<string> {

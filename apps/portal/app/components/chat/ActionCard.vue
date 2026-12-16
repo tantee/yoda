@@ -83,6 +83,16 @@ const stateLabel = computed(() => {
         </v-btn>
       </div>
     </template>
+    <template v-else-if="card.type === 'request_filed'">
+      <div class="action-card__row">
+        <span class="action-card__icon action-card__icon--info"><v-icon icon="mdi-inbox-arrow-down-outline" size="18" aria-hidden="true" /></span>
+        <div class="action-card__main">
+          <div class="action-card__kind">{{ t('chat.card.requestFiled', { number: card.number }) }}</div>
+          <div class="action-card__title">{{ card.title }}</div>
+        </div>
+        <v-btn to="/requests" size="small" variant="tonal" color="primary" data-testid="action-card-open">{{ t('chat.card.openRequest') }}</v-btn>
+      </div>
+    </template>
     <template v-else-if="card.type === 'knowledge_saved'">
       <div class="action-card__row">
         <span class="action-card__icon action-card__icon--info"><v-icon icon="mdi-lightbulb-outline" size="18" aria-hidden="true" /></span>

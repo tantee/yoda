@@ -5,6 +5,8 @@ import { eq } from 'drizzle-orm'
 import { notFound, requireSignedIn } from '../auth/plugin.js'
 import { workflowTemplates, workItems } from '../db/schema.js'
 import { runWork } from '../work/context.js'
+import { answerRequest, myOpenRequests, withdrawRequest } from '../requests/service.js'
+import { RequestAnswer } from '@yoda/shared'
 import { getMyAnswers, getMyPendingRequests, getMyRequestDetail, getMyRequests, listTemplates } from '../work/queries.js'
 import { projectWorkflows } from '../workflow/select.js'
 import { switchWorkflow } from '../workflow/switch.js'
@@ -24,6 +26,34 @@ export function requestRoutes(app: FastifyInstance): void {
   app.get('/me/requests/pending', async (request) => {
     requireSignedIn(request)
     return getMyPendingRequests(db(), request.me)
+  })
+
+  /**
+   * Request triage (1.90.0): the caller's requests that wait in a team's inbox (or were closed there lately). Only the
+   * plain state, the reason written for them and the team's open question: never the team's notes or priority (D10).
+   */
+  app.get('/me/requests/open', async (request) => {
+    requireSignedIn(request)
+    return myOpenRequests(db(), request.me)
+  })
+
+  /** The requester answers the team's question (§12.2). */
+  app.post('/me/requests/open/:id/answer', async (request) => {
+    requireSignedIn(request)
+    const { id } = IdParams.parse(request.params)
+    const { text } = RequestAnswer.parse(request.body)
+    const me = request.me
+    await runWork(app.deps, { id: me.id, kind: 'person' }, (ctx) => answerRequest(ctx, me, id, text))
+    return myOpenRequests(db(), me)
+  })
+
+  /** The requester takes their request back while the team has not decided it. */
+  app.post('/me/requests/open/:id/withdraw', async (request) => {
+    requireSignedIn(request)
+    const { id } = IdParams.parse(request.params)
+    const me = request.me
+    await runWork(app.deps, { id: me.id, kind: 'person' }, (ctx) => withdrawRequest(ctx, me, id))
+    return myOpenRequests(db(), me)
   })
 
   /** One of the caller's own requests with its plain-language timeline; 404 for anyone else's (staff too). */

@@ -924,6 +924,8 @@ export async function getMyPendingRequests(db: Conn, me: Me): Promise<MyPendingR
       and(
         eq(proposals.kind, 'create_work_item'),
         eq(proposals.onBehalfOf, me.id),
+        // 1.90.0: a declined proposal moved into the request inbox shows there (GET /me/requests/open), not twice.
+        sql`not exists (select 1 from requests r where r.source_ref->>'proposalId' = ${proposals.id}::text)`,
         or(
           eq(proposals.state, 'pending'),
           and(eq(proposals.state, 'rejected'), sql`${proposals.decidedAt} > now() - make_interval(days => ${DECLINED_REQUEST_DAYS})`),

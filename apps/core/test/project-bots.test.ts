@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { Conversation, Message, MyProjectBot, ProjectBotView } from '@yoda/shared'
 import { MockLanguageModelV4 } from 'ai/test'
-import { and, eq } from 'drizzle-orm'
+import { and, eq, inArray } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -359,6 +359,8 @@ describe('project bots: the web chat', () => {
   it('the intake in a bot chat files into the bot project only, and reads only its defect reports', async () => {
     await enable()
     expect((await call(admin, 'PUT', `/projects/${otherProjectId}/members/${dev.id}`, { roles: ['DEV'] })).statusCode).toBe(200)
+    // Request triage (1.90) off: the developer creates the items directly.
+    await db().update(projectsTable).set({ triage: { enabled: false } }).where(inArray(projectsTable.id, [projectId, otherProjectId]))
     const item = async (p: string, title: string) => { const r = await call(dev, 'POST', `/projects/${p}/work-items`, { title, templateKey: 'bug-fix' }); expect(r.json()).toMatchObject({ id: expect.any(String) }); return r.json().id as string }
     const report = (workItemId: string, actual: string) => ({
       workItemId, kind: 'defect', severity: 'major', steps: [], actual, pageUrl: 'https://app.example.org/', backendBuilds: [], client: {} as never, capturedAt: new Date(), reportedBy: dev.id, sensitive: false,

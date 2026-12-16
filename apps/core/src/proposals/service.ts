@@ -305,6 +305,7 @@ async function decideProposalInner(ctx: WorkCtx, me: Me, id: string, decision: P
       const workItemId = await createWorkItem(ctx, creator, target, input, {
         ...(intake.success ? { intake: { ...intake.data, completeByAi: false } } : {}),
         floor: { type: requestType },
+        requestSource: typeof payload.agentTaskId === 'string' ? 'agent' : 'chat',
       })
       if (p.onBehalfOf) await linkIntakeUploads(tx, p.onBehalfOf, payload.attachmentIds, target, workItemId)
       // The workflow choice it carried (intake, or the secretary's proposal) is settled by the deciding PM.

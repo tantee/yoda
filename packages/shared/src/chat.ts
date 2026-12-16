@@ -80,6 +80,8 @@ export type AuthorKind = z.infer<typeof AuthorKind>
 export const ActionCard = z.discriminatedUnion('type', [
   z.object({ type: z.literal('work_item_created'), workItemId: uuid, title: z.string() }),
   z.object({ type: z.literal('proposal'), proposalId: uuid }),
+  /** Request triage (1.90.0): a request filed into a team's inbox (R-<number>); the team triages it before any work. */
+  z.object({ type: z.literal('request_filed'), requestId: uuid, number: z.number().int(), title: z.string() }),
   z.object({ type: z.literal('knowledge_saved'), entryId: uuid, title: z.string() }),
   z.object({ type: z.literal('link'), label: z.string(), to: z.string() }),
   /** An agent task started or proposed from the chat (its live card: confirm, progress, result). */

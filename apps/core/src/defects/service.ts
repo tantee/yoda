@@ -101,7 +101,8 @@ export async function createDefect(
       ownerId: me.id,
       requesterId: me.id,
     },
-    { allowExtensionOnly: true },
+    // Request triage (1.90.0): a Tester defect still starts at once (phase A); it is recorded as a converted request.
+    { allowExtensionOnly: true, requestSource: 'tester' },
   )
 
   await tx.insert(defectReports).values({

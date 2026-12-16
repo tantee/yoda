@@ -70,6 +70,8 @@ export async function recordEvent(
     projectId: string
     workItemId: string | null
     taskId: string | null
+    /** Request triage (1.90.0): the request a `request.*` event is about. */
+    requestId?: string | null
     reason?: string | null
     /** Defaults to the context's actor kind. */
     actorKind?: ActorKind
@@ -80,6 +82,7 @@ export async function recordEvent(
     projectId: e.projectId,
     workItemId: e.workItemId,
     taskId: e.taskId,
+    requestId: e.requestId ?? null,
     type: e.type,
     actorId: ctx.actorId,
     actorKind: e.actorKind ?? ctx.actorKind,

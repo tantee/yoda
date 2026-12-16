@@ -71,10 +71,23 @@ page have an allergy field?"
 - **In progress**: what the team is working on, with the current step, your contact in the IT team and the
   expected date.
 - **Finished**: completed requests.
-- **Sent** (*ส่งเรื่องแล้ว*): requests you sent through the chat that the team has not taken on yet. Each row says
-  **Waiting for the team** (*รอทีมรับเรื่อง*) and has no link until the team creates the work. If the team declines
-  one, the row says **The team declined this** for 30 days; ask again in the chat with more details if you still need
+- **Sent** (*ส่งเรื่องแล้ว*): requests you sent that the team has not taken on yet. Since 1.90 the team first
+  looks at each request (it may sort it, set its priority, or ask you something) before it becomes work. Each row has
+  a number such as **R-1042** and says where it stands:
+  - **Received** (*ได้รับแล้ว*) or **Considering** (*กำลังพิจารณา*): the team has it.
+  - **Needs your answer** (*รอคำตอบจากคุณ*): the team's question shows under the row. Press **Answer**, type your
+    reply and press **Send**. The request goes back to the team.
+  - **Later** (*เลื่อนไปก่อน*): the team will look again on the date shown, with the reason.
+  - **Kept for later** (*เก็บไว้ก่อน*): a good idea with no date yet; the reason is shown.
+  - **Not taken on** (*ไม่รับดำเนินการ*): the team's reason is shown for 30 days. Ask again in the chat with more
+    details if you still need it.
+  - When the team takes it on, it moves to **In progress** and you are told.
+
+  **Withdraw** (*ถอนคำขอ*) on a row tells the team you no longer need it, as long as it has not become work.
+  A request a team member filed for you says who filed it (*Filed for you by …*); ask them, or the team, to withdraw
   it.
+
+![My requests on a phone: a request waiting for your answer](../images/requester-open-requests-mobile.webp)
 
 Open a request to see its progress bar, what you need to do, the full history and the contact person.
 **Open chat** talks to the assistant about this request.

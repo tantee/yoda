@@ -7,7 +7,7 @@ import { applyDueResults, applyResult, autoApplyAfterSubmit, closeApply, draftAp
 import { agentBrief } from '../src/agent-tasks/runs.js'
 import { createAgentTask, decideAgentTask, getAgentTask } from '../src/agent-tasks/service.js'
 import { AiGateway } from '../src/ai/gateway.js'
-import { agentTasks, defectReports, discussionResponses, discussions, events, notifications, people, projectMembers, projectRepos, projects, proposals, tasks, workItemRepos, workItems } from '../src/db/schema.js'
+import { agentTasks, defectReports, discussionResponses, discussions, events, notifications, people, projectMembers, projectRepos, projects, proposals, requests, tasks, workItemRepos, workItems } from '../src/db/schema.js'
 import { InlineJobQueue } from '../src/jobs/queue.js'
 import { meFromPerson } from '../src/runners/records.js'
 import { latestTemplate } from '../src/workflow/seed.js'
@@ -184,8 +184,11 @@ describe('draft and apply by a person', () => {
     await applyResult(deps, ba, id, { actions: draft.actions })
     const [resp] = await deps.db.select().from(discussionResponses).where(eq(discussionResponses.discussionId, q!.id))
     expect(resp).toMatchObject({ authorId: ba.id, kind: 'opinion', text: 'ops-cron-01, per ops/cron/README.' })
-    const [prop] = await deps.db.select().from(proposals).where(eq(proposals.kind, 'create_work_item'))
-    expect(prop).toMatchObject({ projectId, workItemId: itemId, state: 'pending', onBehalfOf: ba.id, payload: { title: 'Alert when the export fails', templateKey: 'quick-task', agentTaskId: id } })
+    // Request triage (1.90): the follow-up waits in the project's inbox, not as a proposal.
+    expect(await deps.db.select().from(proposals).where(eq(proposals.kind, 'create_work_item'))).toHaveLength(0)
+    const [req] = await deps.db.select().from(requests)
+    expect(req).toMatchObject({ projectId, state: 'new', source: 'agent', filedBy: null, title: 'Alert when the export fails', templateKey: 'quick-task' })
+    expect(req!.sourceRef).toMatchObject({ agentTaskId: id, fromWorkItemId: itemId })
     await expect(applyResult(deps, ba, id, { actions: [{ kind: 'send_back', toStep: 'do', reason: 'x' }, { kind: 'task_result', taskId: doTaskId, text: 'x', attachmentIds: [] }] })).rejects.toThrow()
   })
 

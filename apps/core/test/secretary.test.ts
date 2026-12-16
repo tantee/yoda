@@ -4,7 +4,7 @@ import { and, eq, sql } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { AiGateway } from '../src/ai/gateway.js'
-import { projectMembers, aiCalls, departmentSettings, intakeSessions, discussions, events, knowledgeEntries, mergeRequests, messages, projectRepos, proposals, workItemRepos, workItems } from '../src/db/schema.js'
+import { projectMembers, projects, requestRequesters, requests, aiCalls, departmentSettings, intakeSessions, discussions, events, knowledgeEntries, mergeRequests, messages, projectRepos, proposals, workItemRepos, workItems } from '../src/db/schema.js'
 import { postMessage } from '../src/chat/service.js'
 import { runWork } from '../src/work/context.js'
 import { InlineJobQueue } from '../src/jobs/queue.js'
@@ -130,8 +130,34 @@ describe('secretary chat: staff', () => {
     expect(JSON.stringify(system)).toContain('ระบบแล็บ')
   })
 
-  it('propose_work_item (a project thread) creates one pending proposal on behalf of the person with a proposal card, no work item', async () => {
+  it('propose_work_item for a member (triage on, 1.90) files a request with a request_filed card: no proposal, no work item', async () => {
     const p = await project('ระบบแล็บ', [[pm, ['PM']], [dev, ['DEV']]])
+    play(
+      {
+        toolCalls: [
+          {
+            name: 'propose_work_item',
+            input: { projectId: p, title: 'แก้รายงานช้า', description: 'หน้ารายงานโหลดนาน', templateKey: 'bug-fix', priority: 'high' },
+          },
+        ],
+      },
+      { text: 'ส่งคำขอให้ทีมแล้ว' },
+    )
+    const c = await projectThread(dev, p)
+    await say(dev, c.id, '@ai ช่วยเปิดงานแก้รายงานช้าให้หน่อย')
+    const db = await testDb()
+    expect(await db.select().from(proposals)).toHaveLength(0)
+    expect(await db.select().from(workItems)).toHaveLength(0)
+    const [r] = await db.select().from(requests)
+    expect(r).toMatchObject({ projectId: p, title: 'แก้รายงานช้า', templateKey: 'bug-fix', priority: 'high', state: 'new', filedBy: null })
+    expect(await db.select().from(requestRequesters)).toMatchObject([{ requestId: r!.id, personId: dev.id, role: 'original' }])
+    const msgs = await thread(dev, c.id)
+    expect(msgs.at(-1)!.actions).toEqual([{ type: 'request_filed', requestId: r!.id, number: r!.number, title: 'แก้รายงานช้า' }])
+  })
+
+  it('propose_work_item (a project thread, triage off) creates one pending proposal on behalf of the person with a proposal card, no work item', async () => {
+    const p = await project('ระบบแล็บ', [[pm, ['PM']], [dev, ['DEV']]])
+    await (await testDb()).update(projects).set({ triage: { enabled: false } }).where(eq(projects.id, p))
     play(
       {
         toolCalls: [
@@ -313,8 +339,9 @@ describe('secretary chat: staff', () => {
     expect((await thread(dev, c.id)).at(-1)!.actions).toEqual([{ type: 'proposal', proposalId: rows[1]!.id }])
   })
 
-  it('propose_work_item with a requester (staff, project thread): accepted; the proposal lists the requester name', async () => {
+  it('propose_work_item with a requester (staff, project thread, triage off): accepted; the proposal lists the requester name', async () => {
     const p = await project('ระบบแล็บ', [[pm, ['PM']], [dev, ['DEV']]])
+    await (await testDb()).update(projects).set({ triage: { enabled: false } }).where(eq(projects.id, p))
     play(
       {
         toolCalls: [

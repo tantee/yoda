@@ -13,8 +13,9 @@ import { postMessage } from '../src/chat/service.js'
 import { runWork } from '../src/work/context.js'
 import { splitText } from '../src/channel-chat/platform.js'
 import { markerText, plainText } from '../src/channel-chat/render.js'
-import { aiCalls, attachments, channelChatBatches, channelLinks, personalEntries, departmentSettings, intakeSessions, messages, notificationChannelSettings, projects as projectsTable, proposals, settingsAudit } from '../src/db/schema.js'
+import { aiCalls, attachments, channelChatBatches, channelLinks, personalEntries, departmentSettings, intakeSessions, messages, notificationChannelSettings, projects as projectsTable, proposals, requestRequesters, requests, settingsAudit } from '../src/db/schema.js'
 import { InlineJobQueue } from '../src/jobs/queue.js'
+import { ensureSharedSpace } from '../src/projects/shared-space.js'
 import { LiveBus } from '../src/live/bus.js'
 import { turnStream } from './ai-mocks.js'
 import { FakeLine, lineSignature, startFakeLine } from './fake-line.js'
@@ -623,7 +624,9 @@ describe('chat from LINE / Telegram: intake buttons', () => {
     expect(tg.messages.at(-1)!.text).toBe('ต้องการสิทธิ์ระดับไหนครับ')
   })
 
-  it('LINE: the summary is sent as text with confirm / edit postbacks; confirm creates the request and says so', async () => {
+  it('LINE: the summary is sent as text with confirm / edit postbacks; confirm files the request and says so', async () => {
+    // The request has no project: it waits in the shared space's inbox (1.90), which a started install always has.
+    await ensureSharedSpace(db())
     await link(nurse, 'line', LINE_USER)
     play(...askWho)
     await lineWebhook([lineText('ขอสิทธิ์เข้าระบบห้องยา')])
@@ -642,14 +645,17 @@ describe('chat from LINE / Telegram: intake buttons', () => {
     const postback = (data: string, id: string) => ({ type: 'postback', webhookEventId: id, timestamp: Date.now(), replyToken: `reply-${++seq}`, source: { type: 'user', userId: LINE_USER }, postback: { data } })
     await lineWebhook([postback(`yoda:i:${s!.id}:${s!.version}:c`, 'ev-confirm')])
     await settle()
-    const [prop] = await db().select().from(proposals)
-    expect(prop).toMatchObject({ kind: 'create_work_item', onBehalfOf: nurse.id, summary: 'ขอสิทธิ์ดูระบบห้องยา' })
+    // Request triage (1.90): the request waits in the team's inbox (source line), not as a proposal.
+    expect(await db().select().from(proposals)).toHaveLength(0)
+    const [req] = await db().select().from(requests)
+    expect(req).toMatchObject({ source: 'line', state: 'new', filedBy: null })
+    expect(await db().select().from(requestRequesters)).toMatchObject([{ requestId: req!.id, personId: nurse.id }])
     expect(line.sent.at(-1)!.text).toContain('ส่งคำขอถึงทีมแล้ว')
     expect((await history(nurse)).at(-1)).toMatchObject({ authorKind: 'system', text: '[[intake.sent]]', source: 'line' })
     // Pressing it again (an old message): nothing more is created.
     await lineWebhook([postback(`yoda:i:${s!.id}:${s!.version}:c`, 'ev-confirm-2')])
     await settle()
-    expect(await db().select().from(proposals)).toHaveLength(1)
+    expect(await db().select().from(requests)).toHaveLength(1)
     expect(line.sent.at(-1)!.text).toContain('This summary was changed or already sent')
   })
 

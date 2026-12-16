@@ -1,6 +1,6 @@
 import { liveWorkflows } from '../workflow/catalog.js'
 import { infraSummary } from '../infra/ai.js'
-import { aiIntakeOn, isExtensionOnlyTemplate, runnableDevProfile, type WorkflowTemplateDef } from '@yoda/shared'
+import { ProjectTriage, aiIntakeOn, isExtensionOnlyTemplate, runnableDevProfile, type WorkflowTemplateDef } from '@yoda/shared'
 import { and, asc, desc, eq, inArray, isNull, or, sql } from 'drizzle-orm'
 import type { Db, Tx } from '../db/client.js'
 import {
@@ -31,6 +31,8 @@ export type ProjectContext = {
   name: string
   autonomy: string
   aiIntake: boolean
+  /** Request triage (1.90.0): requests wait in the project's request inbox until triaged. */
+  triage: boolean
   repos: {
     path: string
     webUrl: string
@@ -188,6 +190,7 @@ export async function loadProjectContext(
     name: p.name,
     autonomy: p.autonomy,
     aiIntake: aiIntakeOn(p),
+    triage: ProjectTriage.parse(p.triage ?? {}).enabled,
     repos,
     members: opts.withPeople ? memberRows.map((m) => ({ name: m.name, roles: m.roles })) : null,
     approvals,
@@ -218,6 +221,7 @@ export const KNOWLEDGE_MODEL = [
 export function renderProjectContext(c: ProjectContext): string {
   const lines = [
     `Project "${oneLine(c.name)}": mode ${MODE[c.autonomy] ?? c.autonomy}; AI intake ${c.aiIntake ? 'on (the AI may accept a complete, confident request itself)' : 'off (a PM accepts each request)'}.`,
+    ...(c.triage ? ['Request triage is on: new requests wait in the project\'s request inbox (คำขอ) until its PM triages them; only the PM starts work directly.'] : []),
   ]
   if (c.repos.length) {
     lines.push(`Linked repositories (${c.repos.length}):`)

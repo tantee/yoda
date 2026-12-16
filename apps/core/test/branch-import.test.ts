@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AppDeps } from '../src/app.js'
 import type { CodeHost } from '../src/code-hosts/host.js'
 import { HostError } from '../src/code-hosts/host.js'
-import { agentRuns, events, knowledgeEntries, mergeRequests, people, projectMembers, projectRepos, projects, reviewComments, runners, tasks, workItemRepos, workItems } from '../src/db/schema.js'
+import { agentRuns, events, knowledgeEntries, mergeRequests, people, projectMembers, projectRepos, projects, requests, reviewComments, runners, tasks, workItemRepos, workItems } from '../src/db/schema.js'
 import { upsertMergeRequest } from '../src/gitlab/webhook.js'
 import { workItemCode } from '../src/gitlab/repos.js'
 import { createItemFromBranch, hostRepoKey, importBranch, importStartSteps, IMPORT_SUMMARY_TITLE, parseChangeRequestUrl, previewImport, summarizeImport, unlinkBranch, untrustedBlock } from '../src/imports/service.js'
@@ -308,6 +308,10 @@ describe('importing into a work item', () => {
   })
 
   it('creates a new work item from a merge request, as far as it may go without passing a required approval', async () => {
+    // M3 (1.90 review): with triage on, a DEV who is not the PM cannot start work by importing a branch.
+    await expect(createItemFromBranch(deps as never, dev, projectId, { source: byUrl, headSha: H1, templateKey: 'bug-fix', priority: 'normal' })).rejects.toMatchObject({ statusCode: 409, body: { reason: 'triage_required' } })
+    expect(await (await db()).select().from(workItems)).toEqual([])
+    await (await db()).update(projects).set({ triage: { enabled: false } }).where(eq(projects.id, projectId))
     // bug-fix's code step comes after the PM's accept-bug: a DEV's item starts before it; passing it needs a PM.
     await expect(createItemFromBranch(deps as never, dev, projectId, { source: byUrl, headSha: H1, templateKey: 'bug-fix', priority: 'normal', startStep: 'dev' })).rejects.toMatchObject({ statusCode: 403, body: { reason: 'waiver_needs_pm' } })
     const id = await createItemFromBranch(deps as never, dev, projectId, { source: byUrl, headSha: H1, templateKey: 'bug-fix', priority: 'normal' })
@@ -327,6 +331,8 @@ describe('importing into a work item', () => {
     const id = await createItemFromBranch(deps as never, pm, projectId, { source: byUrl, headSha: H1, templateKey: 'bug-fix', priority: 'normal', startStep: 'dev', waiveReason: 'Bug confirmed in the incident call' })
     const d = await db()
     expect((await d.select().from(workItems).where(eq(workItems.id, id)))[0]!.currentStepKey).toBe('dev')
+    // The PM's import is recorded as a converted request (M3 of the 1.90 review).
+    expect(await d.select().from(requests).where(eq(requests.workItemId, id))).toMatchObject([{ state: 'converted', source: 'manual', convertedBy: 'person' }])
     const waived = await d.select().from(events).where(and(eq(events.workItemId, id), eq(events.type, 'work_item.approval_waived')))
     expect(waived).toEqual([expect.objectContaining({ actorId: pm.id, payload: { taskKey: 'accept-bug', step: 'intake', note: 'Bug confirmed in the incident call' } })])
     expect(await d.select().from(tasks).where(and(eq(tasks.workItemId, id), eq(tasks.templateTaskKey, 'accept-bug')))).toHaveLength(0)
@@ -371,6 +377,8 @@ describe('over HTTP', () => {
       const call = (who: Who, method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, payload?: unknown) => app.inject({ method, url, headers: auth(who), payload: payload as object | undefined })
       const { id: pid } = (await call(boss, 'POST', '/projects', { name: 'HTTP' })).json() as { id: string }
       expect((await call(boss, 'PUT', `/projects/${pid}/members/${devWho.id}`, { roles: ['DEV'] })).statusCode).toBe(200)
+      // Request triage (1.90) off: the developer creates the item directly.
+      await (await db()).update(projects).set({ triage: { enabled: false } }).where(eq(projects.id, pid))
       const [repo] = await (await db()).insert(projectRepos).values({ projectId: pid, externalId: 7, pathWithNamespace: 'lab/app', webUrl: WEB, defaultBranch: 'main' }).returning()
       const created = await call(devWho, 'POST', `/projects/${pid}/work-items`, { title: 'Export', templateKey: 'bug-fix' })
       expect(created.statusCode, created.body).toBe(201)

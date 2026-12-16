@@ -2,7 +2,7 @@ import type { FastifyInstance } from 'fastify'
 import type { LiveEvent, Repo, Task, TaskWithContext, WorkItemCode, WorkItemDetail } from '@yoda/shared'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { events, workItemRepos } from '../src/db/schema.js'
+import { events, projects, requests, workItemRepos } from '../src/db/schema.js'
 import { GitLabClient, GitLabError } from '../src/gitlab/client.js'
 import { hostFailure } from '../src/routes/gitlab.js'
 import { OutboundError } from '../src/settings/outbound.js'
@@ -113,7 +113,24 @@ afterEach(async () => {
 })
 
 describe('import a gitlab issue', () => {
-  beforeEach(() => setup())
+  beforeEach(async () => {
+    await setup()
+    // Request triage (1.90) off: the developer imports directly (the next test turns it on).
+    await app.deps.db.update(projects).set({ triage: { enabled: false } }).where(eq(projects.id, projectId))
+  })
+
+  it('M3 (1.90 review): with triage on, a member who is not the PM cannot start work by importing an issue; the PM can', async () => {
+    await app.deps.db.update(projects).set({ triage: { enabled: true } }).where(eq(projects.id, projectId))
+    const seeded = fake.seedIssue(11, { title: 'ปัญหา', description: ORIGINAL })
+    const denied = await importIssue(dev, { repoId: repoA.id, issueIid: seeded.iid })
+    expect(denied.statusCode).toBe(409)
+    expect(denied.json()).toMatchObject({ error: 'invalid_state', reason: 'triage_required' })
+    expect(await app.deps.db.select().from(workItemRepos)).toEqual([])
+    const res = await importIssue(pm, { repoId: repoA.id, issueIid: seeded.iid })
+    expect(res.statusCode).toBe(201)
+    const [r] = await app.deps.db.select().from(requests).where(eq(requests.workItemId, (res.json() as WorkItemDetail).id))
+    expect(r).toMatchObject({ state: 'converted', source: 'gitlab', convertedBy: 'person' })
+  })
 
   it('creates a bug-fix item linked to the issue; the next sync keeps the original body above the section', async () => {
     const seeded = fake.seedIssue(11, { title: '  รายงานแล็บว่าง  ', description: ORIGINAL })

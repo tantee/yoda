@@ -33,6 +33,7 @@ import { queueHealth } from '../streams/health.js'
 import { baseBranchFor } from '../streams/service.js'
 import { recordEvent, runWork, type WorkCtx, type WorkDeps } from '../work/context.js'
 import { createWorkItem, definitionOf, jumpToStepForImport, lockItem, memberRoles, reopenWorkItem } from '../work/engine.js'
+import { requireDirectStart } from '../requests/service.js'
 import { canSeeProject } from '../work/queries.js'
 import { latestTemplate } from '../workflow/seed.js'
 
@@ -637,8 +638,10 @@ export async function createItemFromBranch(deps: ImportDeps, me: Me, projectId: 
   const workItemId = await runWork(deps, { id: me.id, kind: 'person' }, async (ctx) => {
     // Exclusive: two imports of the same branch serialize here (the second sees the first's link).
     await lockProject(ctx.tx, projectId)
+    // D2: an import starts work, so with triage on only a PM (or an admin) imports; it is recorded as a converted request.
+    await requireDirectStart(ctx.tx, me, projectId)
     // Only the imported repo is linked: the item's code is that branch.
-    const id = await createWorkItem(ctx, me, projectId, create, { repos: [], floor: { signals: true }, startStep })
+    const id = await createWorkItem(ctx, me, projectId, create, { repos: [], floor: { signals: true }, startStep, requestSource: 'manual' })
     await recordWaivers(ctx, projectId, id, waives, input.waiveReason ?? '')
     mergeRequestId = await recordImport(ctx, me, id, r, pipeline, startStep, scope, identities)
     return id

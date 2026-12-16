@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { KnowledgeEntry, LiveEvent, MoveWorkItemsResult, Person, ProjectBotView, ProjectDetail, ProjectStatus, WorkflowTemplateSummary, WorkItem } from '@yoda/shared'
+import type { KnowledgeEntry, LiveEvent, MoveWorkItemsResult, Person, ProjectBotView, ProjectDetail, ProjectStatus, RequestInbox, WorkflowTemplateSummary, WorkItem } from '@yoda/shared'
 import { debounceMax } from '~/utils/status'
 import { projectName, SHARED_SPACE_ICON } from '~/utils/projects'
 
@@ -24,7 +24,7 @@ const statusError = ref('')
 const knowledgeTotal = ref<number | null>(null)
 /** Bumped by the overdue KPI: the work items tab turns its overdue filter on. */
 const overdueRequest = ref(0)
-const TABS = ['status', 'items', 'calendar', 'streams', 'releases', 'overview', 'repos', 'appUrls', 'infra', 'knowledge', 'ai', 'bot', 'time', 'baseline'] as const
+const TABS = ['status', 'items', 'requests', 'calendar', 'streams', 'releases', 'overview', 'repos', 'appUrls', 'infra', 'knowledge', 'ai', 'bot', 'time', 'baseline'] as const
 // Only staff reach project pages (a staff path), so the status tab is the default.
 const tab = ref<string>(TABS.includes(route.query.tab as never) ? (route.query.tab as string) : 'status')
 const statusTab = ref<{ onLive: (e: LiveEvent) => void } | null>(null)
@@ -34,6 +34,31 @@ const isMember = computed(() => !!project.value?.members.some(m => m.personId ==
 const canCreate = computed(() => (isMember.value || !!me.value?.isAdmin) && project.value?.status !== 'archived')
 const isPm = computed(() => !!project.value?.members.some(m => m.personId === me.value?.id && m.roles.includes('PM')))
 const canManage = computed(() => !!me.value?.isAdmin || isPm.value)
+/** Request triage (D2): with it on, only PMs and admins create work directly; other members file a request. */
+const triageOn = computed(() => project.value?.triage?.enabled !== false)
+// The shared space stays open: every staff member creates its items directly.
+const asRequest = computed(() => triageOn.value && !canManage.value && project.value?.kind !== 'shared')
+const inboxOpen = ref<number | null>(null)
+// The shared space's inbox is for admins and PMs (security review of 1.90.0, B1): its tab shows only when it loads.
+const inboxShown = ref(true)
+async function loadInboxCount() {
+  try {
+    const r = await api<RequestInbox>(`/projects/${id}/requests`, { query: { state: 'open' } })
+    inboxOpen.value = r.triage.enabled || r.requests.length ? r.requests.length : null
+    inboxShown.value = true
+  } catch (e) {
+    inboxOpen.value = null // an older core without the inbox
+    const err = e as { statusCode?: number; status?: number; response?: { status?: number } }
+    if ((err?.statusCode ?? err?.status ?? err?.response?.status) === 404) {
+      inboxShown.value = false
+      if (tab.value === 'requests') tab.value = 'status'
+    }
+  }
+}
+function onFiled() {
+  tab.value = 'requests'
+  loadInboxCount()
+}
 /** PMs and DEVs (and admins) add and change the project's infrastructure assets. */
 const canEditInfra = computed(() => !!me.value?.isAdmin || !!project.value?.members.some(m => m.personId === me.value?.id && (m.roles.includes('PM') || m.roles.includes('DEV'))))
 const infraPeople = ref<Person[]>([])
@@ -140,6 +165,7 @@ onMounted(() => {
   loadItems()
   loadStatus()
   loadKnowledgeTotal()
+  loadInboxCount()
 })
 
 const QUIET = ['run.heartbeat', 'message.created', 'notification.created', 'status.weekly_summary_outcome']
@@ -149,6 +175,7 @@ useLiveEvents((e) => {
   statusTab.value?.onLive(e)
   if (!QUIET.includes(e.type)) loadStatusSoon()
   if (e.type.startsWith('knowledge.')) loadKnowledgeTotal()
+  if (e.type.startsWith('request.')) loadInboxCount()
 }, () => {
   loadItemsSoon()
   loadStatusSoon()
@@ -205,6 +232,9 @@ useLiveEvents((e) => {
             <v-tab value="items" data-testid="tab-items">
               {{ t('projects.tabs.items') }}<span v-if="activeItems !== null" class="count-pill ml-2">{{ activeItems }}</span>
             </v-tab>
+            <v-tab v-if="inboxShown" value="requests" data-testid="tab-requests">
+              {{ t('projects.tabs.requests') }}<span v-if="inboxOpen" class="count-pill ml-2" data-testid="tab-requests-count">{{ inboxOpen }}</span>
+            </v-tab>
             <template v-if="!shared">
               <v-tab value="calendar" data-testid="tab-calendar">{{ t('projects.tabs.calendar') }}</v-tab>
               <v-tab value="streams" data-testid="tab-streams">{{ t('projects.tabs.streams') }}</v-tab>
@@ -260,6 +290,9 @@ useLiveEvents((e) => {
             @retry="loadItems"
           />
         </v-window-item>
+        <v-window-item value="requests">
+          <ProjectRequestsTab v-if="tab === 'requests'" :project-id="id" :templates="templates" :items="workItems" @changed="loadItems(); loadInboxCount()" />
+        </v-window-item>
         <v-window-item value="calendar">
           <MeetingsCalendarView v-if="tab === 'calendar' && !shared" scope="project" :project-id="id" />
         </v-window-item>
@@ -309,7 +342,9 @@ useLiveEvents((e) => {
         :members="project.members"
         :default-owner-id="isMember ? me?.id : (project.members.find(m => m.roles.includes('PM')) ?? project.members[0])?.personId"
         :owner-required="!isMember"
+        :as-request="asRequest"
         @created="onCreated"
+        @filed="onFiled"
       />
     </template>
   </div>

@@ -9,6 +9,7 @@ import { runBriefing } from '../work/briefing.js'
 import { runBrief } from '../discussions/brief.js'
 import { runDeck } from '../discussions/decks.js'
 import { notifyOverdueActions, runActionProposals } from '../discussions/actions.js'
+import { returnDueDeferred } from '../requests/service.js'
 import { draftDecisionRecord } from '../discussions/decision-records.js'
 import { runMrEffect } from '../gitlab/effects.js'
 import { reconcileMergeRequests } from '../gitlab/reconcile.js'
@@ -117,6 +118,10 @@ export async function registerJobHandlers(deps: Pick<AppDeps, 'db' | 'ai' | 'bus
   await deps.jobs.work('topic-actions-overdue', async () => {
     const n = await notifyOverdueActions(deps)
     if (n) console.info(`topic-actions-overdue: ${n} overdue action(s)`)
+  })
+  await deps.jobs.work('request-deferred-due', async () => {
+    const n = await returnDueDeferred(deps)
+    if (n) console.info(`request-deferred-due: ${n} request(s) back in the inbox`)
   })
   await deps.jobs.work('gitlab-issue-sync', (run) => syncIssues(deps, run))
   await deps.jobs.work('gitlab-mr-effect', (run) => runMrEffect(deps, run))
