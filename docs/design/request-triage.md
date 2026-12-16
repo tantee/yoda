@@ -1,7 +1,8 @@
 # Request triage: a request inbox before work is created (proposal)
 
-Status: **proposal, waiting for the owner's decisions (§16)**. Nothing is built. Main was at 1.87.1 when it was
-written.
+Status: **approved 2026-12-16**: the owner approved every §16 recommendation (D1–D17) as written and the phase
+order in §15. Phase A (the inbox) is being built; phase B starts after phase A is reviewed and released. Main was at
+1.87.1 when it was written.
 
 Owner request: "Not every requirement that comes in should create a task immediately. People should be able to
 categorize, prioritize, and merge or consolidate requests before real tasks are created."
@@ -573,7 +574,9 @@ triaged"; B and C make triage fast; D keeps it honest.
 
 ## 16. Decisions for the owner
 
-| # | Decision | Options | Recommended |
+**Decided 2026-12-16: the recommended option of every row (D1–D17), as written.**
+
+| # | Decision | Options | Recommended (approved) |
 |---|---|---|---|
 | D1 | Triage on by default? | (a) on for every project after migration; (b) on only for new projects; (c) off until a PM turns it on | **(a)**: the request is "nothing becomes work until triaged". Auto-assign projects keep moving because the AI triages within the rules. |
 | D2 | Staff filing work in their own project | (a) PMs (and admins) may start work at once (**เริ่มงานเลย**), other members file requests; (b) everyone files requests; (c) staff create directly as today | **(a)**: a PM starting work is triage; others still go through the inbox. |
