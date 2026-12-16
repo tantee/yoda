@@ -1,5 +1,5 @@
 {
-  "id": "bb371558-33b5-4f05-a42b-680d77f48eef",
+  "id": "756804b9-7427-49bb-86e9-d9869ea71fc5",
   "prevId": "344908c0-bf17-4431-9440-9868c5daa56e",
   "version": "7",
   "dialect": "postgresql",
@@ -28216,6 +28216,13 @@
           "primaryKey": false,
           "notNull": false
         },
+        "purpose": {
+          "name": "purpose",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'chat'"
+        },
         "version_n": {
           "name": "version_n",
           "type": "integer",
@@ -28329,6 +28336,10 @@
         "workspace_messages_author_check": {
           "name": "workspace_messages_author_check",
           "value": "\"workspace_messages\".\"author_kind\" in ('person', 'ai')"
+        },
+        "workspace_messages_purpose_check": {
+          "name": "workspace_messages_purpose_check",
+          "value": "\"workspace_messages\".\"purpose\" in ('chat', 'intro')"
         }
       },
       "isRLSEnabled": false
@@ -28433,6 +28444,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "intro": {
+          "name": "intro",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -28518,7 +28535,7 @@
       "checkConstraints": {
         "workspace_versions_source_check": {
           "name": "workspace_versions_source_check",
-          "value": "\"workspace_versions\".\"source\" in ('seed', 'chat', 'edit', 'restore')"
+          "value": "\"workspace_versions\".\"source\" in ('seed', 'chat', 'edit', 'restore', 'answers')"
         },
         "workspace_versions_author_check": {
           "name": "workspace_versions_author_check",
@@ -28602,7 +28619,23 @@
           "default": "now()"
         }
       },
-      "indexes": {},
+      "indexes": {
+        "workspaces_project_idx": {
+          "name": "workspaces_project_idx",
+          "columns": [
+            {
+              "expression": "project_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
       "foreignKeys": {
         "workspaces_project_id_projects_id_fk": {
           "name": "workspaces_project_id_projects_id_fk",

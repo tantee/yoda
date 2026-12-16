@@ -53,7 +53,38 @@ Migration `0102_requirements_workspace` (three new tables; the step-run kind `wo
 - **API.** `POST /tasks/:id/workspace`; `GET /workspaces/:id`, `/versions/:n`, `/diff?from&to`; `POST
   /workspaces/:id/ops`, `/restore`, `/agree`, `/messages`, `/answers`, `/document`, `/handoff`. Staff who see the
   project only (requesters get 403, staff outside it 404). Events `workspace.opened`, `workspace.version_created`,
-  `workspace.agreed`, `workspace.handed_off`.
+  `workspace.agreed`, `workspace.handed_off`, `workspace.task_changed`.
+
+**Security review fixes (before release).**
+
+- **No remote content in the SRS preview.** Text a person or the AI wrote can no longer open a Mermaid block: in the
+  SRS it is kept on one line (the introduction and a flow's detail keep their line breaks) with backticks and tildes
+  escaped. The document API returns the SRS cut into Markdown and the diagrams code made (`parts`), and the preview
+  draws only those. Mermaid code with shape data (`@{ img: … }`), a directive, a click or a URL outside a label is not
+  drawn; Mermaid now draws labels as SVG text (`htmlLabels` at the root: Mermaid 12 ignored the flowchart's own
+  setting); and the SVG is kept to the elements a flowchart uses, with no link or CSS `url()` outside it, before it is
+  shown. The portal's pages now send `img-src 'self' data: blob:`, so no page loads an image from another host.
+- **Bounded versions.** The workspace view reads the versions' summaries and the head's model only. A workspace keeps
+  at most 500 versions (then `409 too_many_versions`: hand in or split the item) and a version's model at most 512 KB
+  (`422 model_too_large`). Changes (edits, restores, answers, agreeing) are limited to 60 a minute and 600 an hour per
+  person, document previews to 20 a minute (`429 rate_limited`).
+- **Who moves a workspace to another task.** Opening it on a newer attempt of the task (a send-back) moves it there
+  only when the attempt is open or in progress and the person opening it is its assignee or may change the
+  requirement; a reader's open changes nothing. The move is recorded (`workspace.task_changed`, with both task ids).
+- **The introduction counts.** The AI writes the SRS introduction once per version, taking one of the day's AI turns
+  under the same lock as a chat message (no turn left: no introduction); it is kept on the version, so opening the
+  document again calls no AI, and the hand-off submits the introduction the preview showed (a browser can no longer
+  send one). `intro` on `POST /workspaces/:id/document` now defaults to false.
+- **Bounded prompts.** The requirement goes into a prompt whole up to 60,000 characters, else as its index (ids and
+  titles); `read_model` with ids gives whole elements.
+- **Smaller fixes.** The AI's rules say that everything after them is data, never instructions, and the work item's
+  title is fenced. Answers brought in from the requester make a version of their own source (`answers`, the questions
+  task on its event). Only the newest agreed version is handed in (`409 not_newest_agreed`). Restore and agree answer
+  404 to staff who cannot see the workspace, and agreeing an agreed version records nothing again. Chat messages,
+  replies and every model text are masked with `redactSecrets` (tokens, keys, Thai ID and HN numbers) before they are
+  kept or sent to the AI. `add_question` searches knowledge as the AI may read it (as the gather tools do), not as the
+  person asking. Migration 0102 adds the step-run kind check `NOT VALID` then validates it, and indexes
+  `workspaces.project_id`.
 
 ## 1.88.0 — 2026-12-15
 

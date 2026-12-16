@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { redactSecrets } from './run-session.js'
 import type { QuestionsData, RequirementsData } from './task-views.js'
 
 /**
@@ -267,8 +268,12 @@ export type ApplyResult = {
 
 const textOf = (s: string, author: WsAuthor): WsText => (author === 'ai' ? { team: s, en: s } : { team: s, en: null })
 
-/** A text set by an operation: unchanged wording keeps its translation. */
-function setText(prev: WsText | null | undefined, s: string, author: WsAuthor, texts: WsText[]): WsText {
+/**
+ * A text set by an operation: unchanged wording keeps its translation. Secrets and personal identifiers are masked
+ * first (`redactSecrets`): the model goes to the AI and into the SRS (security review of #176, L5).
+ */
+function setText(prev: WsText | null | undefined, raw: string, author: WsAuthor, texts: WsText[]): WsText {
+  const s = redactSecrets(raw)
   if (prev && (author === 'ai' ? prev.en === s : prev.team === s)) return prev
   const t = textOf(s, author)
   if (author === 'ai') texts.push(t)
@@ -596,7 +601,7 @@ export const openQuestions = (m: WorkspaceModel): WsQuestion[] => m.questions.fi
 /** Version 1: the stories, out of scope and questions of the AI draft (its form fields) and the requester's answers. */
 export function seedModel(input: { requirements?: RequirementsData | null; answers?: QuestionsData | null }): WorkspaceModel {
   const m = emptyModel()
-  const t = (s: string): WsText => ({ team: s, en: null })
+  const t = (s: string): WsText => ({ team: redactSecrets(s), en: null })
   const req = input.requirements
   for (const s of (req?.stories ?? []).slice(0, WS_LIMITS.stories)) {
     const sid = nextId(m, 'story')
@@ -636,9 +641,10 @@ export function answerOps(m: WorkspaceModel, answers: QuestionsData | null | und
   for (const a of answers?.answers ?? []) {
     const text = answerText(a)
     if (!text) continue
-    const q = m.questions.find((x) => shown(x.title).trim() === a.question.trim())
+    // The model's texts are masked (`redactSecrets`): compare masked with masked.
+    const q = m.questions.find((x) => shown(x.title).trim() === redactSecrets(a.question).trim())
     if (q) {
-      if (shown(q.answer).trim() !== text) ops.push({ op: 'update', id: q.id, fields: { answer: text.slice(0, 2000) } })
+      if (shown(q.answer).trim() !== redactSecrets(text).trim()) ops.push({ op: 'update', id: q.id, fields: { answer: text.slice(0, 2000) } })
     } else if (room-- > 0) {
       ops.push({ op: 'add', kind: 'question', fields: { title: a.question.slice(0, 1000), answer: text.slice(0, 2000) } })
     }
@@ -792,71 +798,115 @@ const H = {
   },
 }
 
-/** The SRS as Markdown, in the team language, with Mermaid diagrams. Every requirement comes from the model. */
-export function srsMarkdown(m: WorkspaceModel, o: SrsOptions): string {
+/**
+ * Model text in the SRS's Markdown: on one line, with the characters that open code (backticks, tildes) or escape them
+ * escaped, so no text a person or the AI wrote can start a fence (a Mermaid block of its own) or end one.
+ */
+export function srsInline(s: string): string {
+  return s.replace(/\s+/g, ' ').trim().replace(/[\\`~]/g, (c) => `\\${c}`)
+}
+/** As `srsInline`, keeping the line breaks (the introduction, a flow's detail). */
+export function srsBlock(s: string): string {
+  return s
+    .split(/\r?\n/)
+    .map((l) => l.trim().replace(/[\\`~]/g, (c) => `\\${c}`))
+    .join('\n')
+    .trim()
+}
+
+/** The SRS cut at its diagrams: Markdown, and Mermaid made by code from the model (the only diagrams drawn). */
+export type SrsPart = { kind: 'md'; text: string } | { kind: 'mermaid'; code: string }
+
+/** The SRS as parts (the preview draws only these diagrams; nothing in the Markdown is taken as one). */
+export function srsParts(m: WorkspaceModel, o: SrsOptions): SrsPart[] {
+  const sh = (t: WsText | null | undefined) => (t ? srsInline(shown(t)) : '')
   const h = H[o.lang]
-  const out: string[] = [`# ${h.title}: ${o.title}`, '', `_${h.meta(o.versionN, o.agreedAt)}_`, '', `## ${h.intro}`, '']
-  if (o.intro?.trim()) out.push(o.intro.trim(), '')
-  for (const g of m.goals) out.push(`- **${g.id}** ${shown(g.title)}${g.detail ? ` — ${shown(g.detail)}` : ''}`)
+  const out: (string | { mermaid: string })[] = [`# ${h.title}: ${srsInline(o.title)}`, '', `_${h.meta(o.versionN, o.agreedAt)}_`, '', `## ${h.intro}`, '']
+  if (o.intro?.trim()) out.push(srsBlock(o.intro), '')
+  for (const g of m.goals) out.push(`- **${g.id}** ${sh(g.title)}${g.detail ? ` — ${sh(g.detail)}` : ''}`)
   if (m.goals.length) out.push('')
   out.push(`## ${h.actors}`, '')
-  for (const a of m.actors) out.push(`- **${shown(a.title)}**${a.detail ? `: ${shown(a.detail)}` : ''}`)
+  for (const a of m.actors) out.push(`- **${sh(a.title)}**${a.detail ? `: ${sh(a.detail)}` : ''}`)
   if (m.actors.length) out.push('')
   const uc = useCaseMermaid(m, undefined, o.systemName ?? o.title)
-  if (uc) out.push('```mermaid', uc, '```', '')
-  for (const u of m.useCases) out.push(`- **${u.id}** ${shown(u.title)}${u.stories.length ? ` (${u.stories.join(', ')})` : ''}`)
+  if (uc) out.push({ mermaid: uc }, '')
+  for (const u of m.useCases) out.push(`- **${u.id}** ${sh(u.title)}${u.stories.length ? ` (${u.stories.join(', ')})` : ''}`)
   if (m.useCases.length) out.push('')
   out.push(`## ${h.reqs}`, '')
   const groups: { title: string; stories: WsStory[] }[] = [
-    ...m.slices.map((sl) => ({ title: shown(sl.title), stories: m.stories.filter((s) => s.slice === sl.id) })),
+    ...m.slices.map((sl) => ({ title: sh(sl.title), stories: m.stories.filter((s) => s.slice === sl.id) })),
     { title: m.slices.length ? h.unsliced : '', stories: m.stories.filter((s) => !s.slice || !m.slices.some((x) => x.id === s.slice)) },
   ].filter((g) => g.stories.length)
   for (const g of groups) {
     if (g.title) out.push(`### ${g.title}`, '')
     for (const s of g.stories) {
-      const sentence = [shown(s.role) && `${h.asA} ${shown(s.role)}`, shown(s.want) && `${h.want} ${shown(s.want)}`, shown(s.so) && `${h.so} ${shown(s.so)}`].filter(Boolean).join(' ')
-      out.push(`**${s.id} ${shown(s.title)}** · ${h.priority}: ${s.priority.toUpperCase()}`, '')
+      const sentence = [sh(s.role) && `${h.asA} ${sh(s.role)}`, sh(s.want) && `${h.want} ${sh(s.want)}`, sh(s.so) && `${h.so} ${sh(s.so)}`].filter(Boolean).join(' ')
+      out.push(`**${s.id} ${sh(s.title)}** · ${h.priority}: ${s.priority.toUpperCase()}`, '')
       if (sentence) out.push(sentence, '')
-      for (const c of s.ac) out.push(`- ${c.id} ${shown(c.text)}`)
+      for (const c of s.ac) out.push(`- ${c.id} ${sh(c.text)}`)
       out.push('')
     }
   }
   out.push(`## ${h.rules}`, '')
   if (!m.rules.length) out.push(h.none, '')
-  for (const r of m.rules) out.push(`- **${r.id}** ${shown(r.title)}${r.stories.length ? ` (${r.stories.join(', ')})` : ''}`)
+  for (const r of m.rules) out.push(`- **${r.id}** ${sh(r.title)}${r.stories.length ? ` (${r.stories.join(', ')})` : ''}`)
   if (m.rules.length) out.push('')
   out.push(`## ${h.flows}`, '')
   if (!m.flows.length) out.push(h.none, '')
   for (const f of m.flows) {
-    out.push(`### ${f.id} ${shown(f.title)}`, '')
-    if (f.detail) out.push(shown(f.detail), '')
-    out.push('```mermaid', flowMermaid(m, f.id), '```', '')
+    out.push(`### ${f.id} ${sh(f.title)}`, '')
+    if (f.detail) out.push(srsBlock(shown(f.detail)), '')
+    out.push({ mermaid: flowMermaid(m, f.id) }, '')
   }
   out.push(`## ${h.nfr}`, '')
   if (!m.nfrs.length) out.push(h.none, '')
-  for (const n of m.nfrs) out.push(`- **${n.id}** (${n.category}) ${shown(n.title)}${n.detail ? ` — ${shown(n.detail)}` : ''}`)
+  for (const n of m.nfrs) out.push(`- **${n.id}** (${n.category}) ${sh(n.title)}${n.detail ? ` — ${sh(n.detail)}` : ''}`)
   if (m.nfrs.length) out.push('')
   out.push(`## ${h.out}`, '')
   if (!m.outOfScope.length) out.push(h.none, '')
-  for (const x of m.outOfScope) out.push(`- ${shown(x.title)}`)
+  for (const x of m.outOfScope) out.push(`- ${sh(x.title)}`)
   if (m.outOfScope.length) out.push('')
   out.push(`## ${h.open}`, '')
   const open = openQuestions(m)
   if (!open.length) out.push(h.none, '')
-  for (const q of open) out.push(`- **${q.id}** ${shown(q.title)}`)
+  for (const q of open) out.push(`- **${q.id}** ${sh(q.title)}`)
   if (open.length) out.push('')
   const answered = m.questions.filter((q) => !open.includes(q))
   if (answered.length) {
     out.push(`### ${h.answered}`, '')
-    for (const q of answered) out.push(`- **${q.id}** ${shown(q.title)} → ${shown(q.answer)}`)
+    for (const q of answered) out.push(`- **${q.id}** ${sh(q.title)} → ${sh(q.answer)}`)
     out.push('')
   }
   if (m.terms.length) {
     out.push(`## ${h.glossary}`, '')
-    for (const t of m.terms) out.push(`- **${shown(t.title)}**: ${shown(t.detail)}`)
+    for (const t of m.terms) out.push(`- **${sh(t.title)}**: ${sh(t.detail)}`)
     out.push('')
   }
-  return out.join('\n').trimEnd() + '\n'
+  const parts: SrsPart[] = []
+  let md: string[] = []
+  const flush = () => {
+    if (md.length) parts.push({ kind: 'md', text: md.join('\n') })
+    md = []
+  }
+  for (const x of out) {
+    if (typeof x === 'string') md.push(x)
+    else {
+      flush()
+      parts.push({ kind: 'mermaid', code: x.mermaid })
+    }
+  }
+  flush()
+  return parts
+}
+
+/** The SRS as Markdown, in the team language, with Mermaid diagrams. Every requirement comes from the model. */
+export function srsMarkdown(m: WorkspaceModel, o: SrsOptions): string {
+  return (
+    srsParts(m, o)
+      .map((p) => (p.kind === 'md' ? p.text : ['```mermaid', p.code, '```'].join('\n')))
+      .join('\n')
+      .trimEnd() + '\n'
+  )
 }
 
 /** The checks before generating (§4.5). */
@@ -894,7 +944,13 @@ export const WORKSPACE_PERSON_DAILY_TURNS = 120
 /** Edits by the same person within this long fold into one version (§3.1). */
 export const WORKSPACE_FOLD_MS = 60_000
 
-export const WsVersionSource = z.enum(['seed', 'chat', 'edit', 'restore'])
+/** Versions a workspace keeps (each change is one; at the cap a change is refused: hand in or split the item). */
+export const WORKSPACE_VERSIONS_MAX = 500
+/** The largest model a version may hold (its JSON, bytes). */
+export const WORKSPACE_MODEL_MAX_BYTES = 512 * 1024
+
+/** Where a version came from: `answers` is the requester's answers brought in (§13 phase 1). */
+export const WsVersionSource = z.enum(['seed', 'chat', 'edit', 'restore', 'answers'])
 export type WsVersionSource = z.infer<typeof WsVersionSource>
 
 export const WorkspaceVersionSummary = z.object({
@@ -954,11 +1010,15 @@ export type WorkspaceOpsInput = z.infer<typeof WorkspaceOpsInput>
 export const WorkspaceVersionInput = z.object({ n: z.number().int().min(1) })
 export const WorkspaceMessageInput = z.object({ text: z.string().trim().min(1).max(4000) })
 export type WorkspaceMessageInput = z.infer<typeof WorkspaceMessageInput>
-export const WorkspaceDocumentInput = z.object({ n: z.number().int().min(1), intro: z.boolean().default(true) })
+/** `intro`: the AI may write the introduction when the version has none yet (one of the day's turns). */
+export const WorkspaceDocumentInput = z.object({ n: z.number().int().min(1), intro: z.boolean().default(false) })
 
 export const WorkspaceDocument = z.object({
   n: z.number().int(),
+  /** The SRS as Markdown with its Mermaid fences (the download). */
   markdown: z.string(),
+  /** The same SRS cut at its diagrams (the preview draws only these, made by code from the model). */
+  parts: z.array(z.discriminatedUnion('kind', [z.object({ kind: z.literal('md'), text: z.string() }), z.object({ kind: z.literal('mermaid'), code: z.string() })])),
   checks: z.array(z.object({ key: z.string(), ok: z.boolean(), count: z.number().int(), total: z.number().int() })),
   /** The AI wrote the introduction (false: template only). */
   aiIntro: z.boolean(),

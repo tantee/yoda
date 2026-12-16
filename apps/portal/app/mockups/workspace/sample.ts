@@ -1,4 +1,4 @@
-import { applyOps, diffModels, emptyModel, srsChecks, srsMarkdown, type WorkspaceDocument, type WorkspaceModel, type WorkspaceView, type WsOp } from '@yoda/shared'
+import { applyOps, diffModels, emptyModel, srsChecks, srsMarkdown, srsParts, type WorkspaceDocument, type WorkspaceModel, type WorkspaceView, type WsOp } from '@yoda/shared'
 
 /**
  * Sample data for the requirements workspace screenshots (1.89.0): an OPD follow-up booking requirement built with the
@@ -128,9 +128,11 @@ export function sampleView(o: { noAi?: boolean } = {}): WorkspaceView {
 }
 
 export function sampleDocument(): WorkspaceDocument {
+  const o = { lang: 'th', title: 'นัดตรวจติดตามผู้ป่วยนอกออนไลน์', versionN: 5, agreedAt: new Date().toISOString(), systemName: 'OPD Digital', intro: 'ระบบนี้ให้ผู้ป่วยนอกดู เลื่อน และยกเลิกนัดตรวจติดตามได้เอง ตามนโยบายเลื่อนนัด (KB-118) เพื่อลดผู้ป่วยที่ไม่มาตามนัด (G-1)' } as const
   return {
     n: 5,
-    markdown: srsMarkdown(v6, { lang: 'th', title: 'นัดตรวจติดตามผู้ป่วยนอกออนไลน์', versionN: 5, agreedAt: new Date().toISOString(), systemName: 'OPD Digital', intro: 'ระบบนี้ให้ผู้ป่วยนอกดู เลื่อน และยกเลิกนัดตรวจติดตามได้เอง ตามนโยบายเลื่อนนัด (KB-118) เพื่อลดผู้ป่วยที่ไม่มาตามนัด (G-1)' }),
+    markdown: srsMarkdown(v6, o),
+    parts: srsParts(v6, o),
     checks: srsChecks(v6, true),
     aiIntro: true,
   }

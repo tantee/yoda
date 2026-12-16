@@ -2444,7 +2444,7 @@ export const workspaces = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [check('workspaces_kind_check', sql`${t.kind} in ('requirements')`), unique('workspaces_item_kind').on(t.workItemId, t.kind)],
+  (t) => [check('workspaces_kind_check', sql`${t.kind} in ('requirements')`), unique('workspaces_item_kind').on(t.workItemId, t.kind), index('workspaces_project_idx').on(t.projectId)],
 )
 
 export const workspaceVersions = pgTable(
@@ -2469,12 +2469,14 @@ export const workspaceVersions = pgTable(
     removed: integer('removed').notNull().default(0),
     agreedAt: timestamp('agreed_at', { withTimezone: true }),
     agreedBy: uuid('agreed_by').references(() => people.id, { onDelete: 'set null' }),
+    /** The AI's introduction to the SRS of this version (written once, shown in the preview and handed in). */
+    intro: text('intro'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
     unique('workspace_versions_n').on(t.workspaceId, t.n),
-    check('workspace_versions_source_check', sql`${t.source} in ('seed', 'chat', 'edit', 'restore')`),
+    check('workspace_versions_source_check', sql`${t.source} in ('seed', 'chat', 'edit', 'restore', 'answers')`),
     check('workspace_versions_author_check', sql`${t.authorKind} in ('person', 'ai', 'system')`),
   ],
 )
@@ -2493,12 +2495,15 @@ export const workspaceMessages = pgTable(
     /** A person's message that asked the AI for a turn (counted against the daily limits, Bangkok day). */
     askedAi: boolean('asked_ai').notNull().default(false),
     day: date('day'),
+    /** `chat`: shown in the chat; `intro`: the AI's SRS introduction, a counted turn that is not a message. */
+    purpose: text('purpose').notNull().default('chat'),
     versionN: integer('version_n'),
     aiRunId: uuid('ai_run_id').references(() => aiStepRuns.id, { onDelete: 'set null' }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
     check('workspace_messages_author_check', sql`${t.authorKind} in ('person', 'ai')`),
+    check('workspace_messages_purpose_check', sql`${t.purpose} in ('chat', 'intro')`),
     index('workspace_messages_ws_idx').on(t.workspaceId, t.createdAt),
     index('workspace_messages_turns_idx').on(t.personId, t.day).where(sql`${t.askedAi}`),
   ],

@@ -6,10 +6,12 @@ CREATE TABLE "workspace_messages" (
 	"text" text NOT NULL,
 	"asked_ai" boolean DEFAULT false NOT NULL,
 	"day" date,
+	"purpose" text DEFAULT 'chat' NOT NULL,
 	"version_n" integer,
 	"ai_run_id" uuid,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
-	CONSTRAINT "workspace_messages_author_check" CHECK ("workspace_messages"."author_kind" in ('person', 'ai'))
+	CONSTRAINT "workspace_messages_author_check" CHECK ("workspace_messages"."author_kind" in ('person', 'ai')),
+	CONSTRAINT "workspace_messages_purpose_check" CHECK ("workspace_messages"."purpose" in ('chat', 'intro'))
 );
 --> statement-breakpoint
 CREATE TABLE "workspace_versions" (
@@ -28,10 +30,11 @@ CREATE TABLE "workspace_versions" (
 	"removed" integer DEFAULT 0 NOT NULL,
 	"agreed_at" timestamp with time zone,
 	"agreed_by" uuid,
+	"intro" text,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "workspace_versions_n" UNIQUE("workspace_id","n"),
-	CONSTRAINT "workspace_versions_source_check" CHECK ("workspace_versions"."source" in ('seed', 'chat', 'edit', 'restore')),
+	CONSTRAINT "workspace_versions_source_check" CHECK ("workspace_versions"."source" in ('seed', 'chat', 'edit', 'restore', 'answers')),
 	CONSTRAINT "workspace_versions_author_check" CHECK ("workspace_versions"."author_kind" in ('person', 'ai', 'system'))
 );
 --> statement-breakpoint
@@ -65,4 +68,6 @@ ALTER TABLE "workspaces" ADD CONSTRAINT "workspaces_task_id_tasks_id_fk" FOREIGN
 ALTER TABLE "workspaces" ADD CONSTRAINT "workspaces_created_by_people_id_fk" FOREIGN KEY ("created_by") REFERENCES "public"."people"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 CREATE INDEX "workspace_messages_ws_idx" ON "workspace_messages" USING btree ("workspace_id","created_at");--> statement-breakpoint
 CREATE INDEX "workspace_messages_turns_idx" ON "workspace_messages" USING btree ("person_id","day") WHERE "workspace_messages"."asked_ai";--> statement-breakpoint
-ALTER TABLE "ai_step_runs" ADD CONSTRAINT "ai_step_runs_kind_check" CHECK ("ai_step_runs"."kind" in ('draft', 'brief', 'phase_plan', 'deck', 'replan', 'ask', 'workspace'));
+CREATE INDEX "workspaces_project_idx" ON "workspaces" USING btree ("project_id");--> statement-breakpoint
+ALTER TABLE "ai_step_runs" ADD CONSTRAINT "ai_step_runs_kind_check" CHECK ("ai_step_runs"."kind" in ('draft', 'brief', 'phase_plan', 'deck', 'replan', 'ask', 'workspace')) NOT VALID;--> statement-breakpoint
+ALTER TABLE "ai_step_runs" VALIDATE CONSTRAINT "ai_step_runs_kind_check";

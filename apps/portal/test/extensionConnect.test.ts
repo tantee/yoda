@@ -113,11 +113,15 @@ describe('stashConnectQuery / connectQuery (the 1.31.1 "connection cancelled" re
 describe('the approve page', () => {
   it('nuxt.config.ts has the frame-ancestors rule for /extension/**', () => {
     const cfg = readFileSync(new URL('../nuxt.config.ts', import.meta.url), 'utf8')
-    expect(cfg).toMatch(/'\/extension\/\*\*':\s*\{\s*headers:\s*\{[^}]*'Content-Security-Policy':\s*"frame-ancestors 'none'"[^}]*'X-Frame-Options':\s*'DENY'/)
+    expect(cfg).toMatch(/'\/extension\/\*\*':\s*\{\s*headers:\s*\{[^}]*'Content-Security-Policy':\s*"frame-ancestors 'none'(?:; [^"]*)?"[^}]*'X-Frame-Options':\s*'DENY'/)
   })
   it('every path refuses framing, not only /extension (case variants included)', () => {
     const cfg = readFileSync(new URL('../nuxt.config.ts', import.meta.url), 'utf8')
-    expect(cfg).toMatch(/'\/\*\*':\s*\{\s*headers:\s*\{[^}]*"frame-ancestors 'none'"[^}]*'X-Frame-Options':\s*'DENY'/)
+    expect(cfg).toMatch(/'\/\*\*':\s*\{\s*headers:\s*\{[^}]*"frame-ancestors 'none'(?:; [^"]*)?"[^}]*'X-Frame-Options':\s*'DENY'/)
+  })
+  it('no page loads an image from another host (security review of #176, B1)', () => {
+    const cfg = readFileSync(new URL('../nuxt.config.ts', import.meta.url), 'utf8')
+    expect(cfg).toMatch(/'\/\*\*':\s*\{\s*headers:\s*\{\s*'Content-Security-Policy':\s*"frame-ancestors 'none'; img-src 'self' data: blob:"/)
   })
   it('/extension/connect is not behind the staff guard: a requester gets the page and its own message', () => {
     expect(isStaffPath('/extension/connect')).toBe(false)

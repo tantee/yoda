@@ -63,7 +63,7 @@ const ITEMS_MAX = 8
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}…` : s)
 
 /** Is the project's data allowed to reach the AI? (noAi projects never run a step; checked again per tool.) */
-async function projectOk(db: Db, projectId: string): Promise<boolean> {
+export async function projectOk(db: Db, projectId: string): Promise<boolean> {
   const [p] = await db.select({ noAi: projects.noAi }).from(projects).where(eq(projects.id, projectId))
   return !!p && !p.noAi
 }

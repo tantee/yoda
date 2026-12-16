@@ -96,6 +96,10 @@ describe('chat and errors', () => {
     expect(workspaceErrorKey(undefined, 429)).toBe('workspace.error.turnLimit')
     expect(workspaceErrorKey('changed_since')).toBe('workspace.error.changedSince')
     expect(workspaceErrorKey('whatever')).toBe('workspace.error.failed')
+    expect(workspaceErrorKey('rate_limited', 429)).toBe('workspace.error.tooFast')
+    expect(workspaceErrorKey('too_many_versions', 409)).toBe('workspace.error.tooManyVersions')
+    expect(workspaceErrorKey('model_too_large', 422)).toBe('workspace.error.tooLarge')
+    expect(workspaceErrorKey('not_newest_agreed', 409)).toBe('workspace.error.notNewestAgreed')
   })
 })
 

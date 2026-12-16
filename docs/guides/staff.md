@@ -908,6 +908,8 @@ switch **Requirements workspace** (พื้นที่ทำงานข้อ
   introduction; the rest comes from the requirement, with its diagrams). Its checks say what is still open.
   **ส่งเป็นผลงาน** hands it in as the task's result; the requirements form (stories, criteria, out of scope, open
   questions) goes with it, so the requester's sign-off, test cases and later steps work as before.
+  The introduction takes one of the day's AI turns; it is written once per version and kept with it (opening the
+  document again calls no AI). Only the newest agreed version can be handed in.
 
 ### The AI coordinator: watching phases (1.57)
 

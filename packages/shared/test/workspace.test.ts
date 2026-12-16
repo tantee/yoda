@@ -14,6 +14,7 @@ import {
   shown,
   srsChecks,
   srsMarkdown,
+  srsParts,
   toRequirementsData,
   unknownIdsIn,
   useCaseMermaid,
@@ -299,5 +300,41 @@ describe('Mermaid and the SRS', () => {
 
   it('finds ids in prose that the model does not have', () => {
     expect(unknownIdsIn('As US-1 and AC-1.1 say, and US-7 adds', sample())).toEqual(['US-7'])
+  })
+
+  it('keeps model text from opening a fence or a diagram in the SRS (security review B1)', () => {
+    const inject = 'x\n```mermaid\nflowchart TD\nA@{ img: "https://evil.example/p.png" }\n```'
+    const m = applyOps(
+      sample(),
+      [
+        { op: 'update', id: 'US-1', fields: { title: inject, ac: [{ id: 'AC-1.1', text: inject }] } },
+        { op: 'add', kind: 'question', fields: { title: 'Which clinic?', answer: `~~~mermaid\n${inject}` } },
+      ],
+      'person',
+    ).model
+    const o = { lang: 'en', title: 'T ```mermaid', versionN: 2, agreedAt: null, intro: `Intro\n${inject}` } as const
+    const md = srsMarkdown(m, o)
+    // Only the diagrams made by code open a fence: one for the use cases and one per flow.
+    expect(md.match(/^```mermaid$/gm)).toHaveLength(2)
+    expect(md.match(/^\s*(```|~~~)/gm)).toHaveLength(4)
+    expect(md).toContain('\\`\\`\\`mermaid')
+    const parts = srsParts(m, o)
+    expect(parts.filter((p) => p.kind === 'mermaid').map((p) => (p.kind === 'mermaid' ? p.code.split('\n')[0] : ''))).toEqual(['flowchart LR', 'flowchart TD'])
+    expect(parts.filter((p) => p.kind === 'mermaid').every((p) => p.kind === 'mermaid' && !p.code.includes('evil.example'))).toBe(true)
+    // The Markdown joined from the parts is the download.
+    expect(parts.map((p) => (p.kind === 'md' ? p.text : `\`\`\`mermaid\n${p.code}\n\`\`\``)).join('\n').trimEnd() + '\n').toBe(md)
+  })
+
+  it('masks secrets and identifiers in the texts people and the AI write (security review L5)', () => {
+    // Built at run time so the repo's secret scan does not take the fake token for a real one.
+    const token = ['glpat', 'abcdefghijklmnopqrst'].join('-')
+    const r = applyOps(emptyModel(), [{ op: 'add', kind: 'goal', fields: { title: `Use token ${token} for HN 1234567` } }], 'person')
+    expect(shown(r.model.goals[0]!.title)).not.toContain(token)
+    expect(shown(r.model.goals[0]!.title)).not.toContain('1234567')
+    // A masked answer already in the model is not taken as new each time.
+    const answers = { view: 'questions' as const, version: 1 as const, answers: [{ question: 'Card for HN 1234567?', answer: 'Yes, HN 1234567', teamDecides: false }] }
+    const seeded = seedModel({ answers })
+    expect(shown(seeded.questions[0]!.title)).not.toContain('1234567')
+    expect(answerOps(seeded, answers)).toEqual([])
   })
 })

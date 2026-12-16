@@ -975,7 +975,8 @@
       "opened": "Requirements workspace opened",
       "version_created": "New requirements version",
       "agreed": "Requirements version agreed",
-      "handed_off": "SRS handed in from the requirements workspace"
+      "handed_off": "SRS handed in from the requirements workspace",
+      "task_changed": "Requirements workspace moved to a newer attempt of the task"
     }
   },
   "knowledge": {
@@ -10808,6 +10809,10 @@
       "taskChanged": "The task has moved on (handed in, or given to someone else).",
       "budget": "This month's AI budget is used.",
       "noNewAnswers": "No new answers.",
+      "tooFast": "Too many changes in a short time. Wait a minute and try again.",
+      "tooManyVersions": "This workspace has reached its version limit. Hand in the document or split the work item.",
+      "tooLarge": "The requirement is too large to keep as one version. Split the work item.",
+      "notNewestAgreed": "Hand in the newest agreed version.",
       "failed": "That did not work. Try again."
     }
   }

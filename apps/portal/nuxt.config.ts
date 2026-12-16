@@ -109,8 +109,10 @@ export default defineNuxtConfig({
   // Never framed (clickjacking an Approve on the extension page): every path, so a case variant such as
   // /EXTENSION/connect (Vue Router ignores case, Nitro does not) is covered too; the portal is never embedded.
   routeRules: {
-    '/**': { headers: { 'Content-Security-Policy': "frame-ancestors 'none'", 'X-Frame-Options': 'DENY' } },
-    '/extension/**': { headers: { 'Content-Security-Policy': "frame-ancestors 'none'", 'X-Frame-Options': 'DENY' } },
+    // img-src: no image from another host is ever loaded (Markdown images are off, diagrams are cleaned; security
+    // review of #176, B1). The portal's own pictures are same-origin, blob: (attachments) or data: (QR codes).
+    '/**': { headers: { 'Content-Security-Policy': "frame-ancestors 'none'; img-src 'self' data: blob:", 'X-Frame-Options': 'DENY' } },
+    '/extension/**': { headers: { 'Content-Security-Policy': "frame-ancestors 'none'; img-src 'self' data: blob:", 'X-Frame-Options': 'DENY' } },
   },
   css: ['~/assets/fonts.css', '@mdi/font/css/materialdesignicons.css', 'vuetify/styles', '~/assets/main.css'],
   build: { transpile: ['vuetify'] },

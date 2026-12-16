@@ -18,20 +18,11 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ 'update:modelValue': [boolean]; handoff: []; download: [] }>()
 const { t } = useI18n()
-/** The Markdown cut at its Mermaid blocks, so each diagram is drawn. */
-const parts = computed(() => {
-  const src = props.doc?.markdown ?? ''
-  const out: { kind: 'md' | 'mermaid'; text: string }[] = []
-  const re = /```mermaid\n([\s\S]*?)```/g
-  let last = 0
-  for (let m = re.exec(src); m; m = re.exec(src)) {
-    if (m.index > last) out.push({ kind: 'md', text: src.slice(last, m.index) })
-    out.push({ kind: 'mermaid', text: m[1]! })
-    last = m.index + m[0].length
-  }
-  if (last < src.length) out.push({ kind: 'md', text: src.slice(last) })
-  return out
-})
+/**
+ * The SRS as the server cut it: Markdown, and the diagrams it made by code from the model. Nothing in the Markdown is
+ * ever drawn as a diagram (model text that looks like a Mermaid fence stays text).
+ */
+const parts = computed(() => props.doc?.parts ?? [])
 </script>
 
 <template>
@@ -48,7 +39,7 @@ const parts = computed(() => {
       <article class="ws-doc">
         <template v-for="(p, i) in parts" :key="i">
           <MarkdownView v-if="p.kind === 'md'" :source="p.text" />
-          <WorkspaceMermaid v-else :code="p.text" :label="t('workspace.diagram.title')" class="my-3" />
+          <WorkspaceMermaid v-else :code="p.code" :label="t('workspace.diagram.title')" class="my-3" />
         </template>
       </article>
     </template>

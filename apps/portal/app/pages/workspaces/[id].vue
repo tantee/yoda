@@ -34,8 +34,8 @@ useBreadcrumb(() =>
 
 const model = computed(() => (view.value && viewing.value !== view.value.headN ? oldModel.value ?? view.value.model : view.value?.model) ?? null)
 const reasonOf = (e: unknown) => {
-  const x = e as { data?: { reason?: string }; statusCode?: number; status?: number }
-  return { reason: x.data?.reason, status: x.statusCode ?? x.status }
+  const x = e as { data?: { reason?: string; error?: string }; statusCode?: number; status?: number }
+  return { reason: x.data?.reason ?? (x.data?.error === 'rate_limited' ? 'rate_limited' : undefined), status: x.statusCode ?? x.status }
 }
 const messageOf = (e: unknown) => {
   const r = reasonOf(e)

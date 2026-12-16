@@ -154,6 +154,10 @@ export function chatClosedKey(ai: { available: boolean; reason: string | null; t
 /** The message for a failed turn or edit (the core's reason), as an i18n key. */
 export function workspaceErrorKey(reason: string | undefined, status?: number): string {
   if (reason === 'turn_running') return 'workspace.error.turnRunning'
+  if (reason === 'rate_limited') return 'workspace.error.tooFast'
+  if (reason === 'too_many_versions') return 'workspace.error.tooManyVersions'
+  if (reason === 'model_too_large') return 'workspace.error.tooLarge'
+  if (reason === 'not_newest_agreed') return 'workspace.error.notNewestAgreed'
   if (reason === 'turn_limit' || status === 429) return 'workspace.error.turnLimit'
   if (reason === 'changed_since') return 'workspace.error.changedSince'
   if (reason === 'ops_refused') return 'workspace.error.opsRefused'

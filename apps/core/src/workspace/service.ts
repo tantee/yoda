@@ -4,11 +4,14 @@ import {
   diffModels,
   emptyModel,
   QuestionsData,
+  redactSecrets,
   RequirementsData,
 
   seedModel,
   WORKSPACE_DAILY_TURNS,
   WORKSPACE_FOLD_MS,
+  WORKSPACE_MODEL_MAX_BYTES,
+  WORKSPACE_VERSIONS_MAX,
   WORKSPACE_PERSON_DAILY_TURNS,
   WorkspaceModel,
   type Me,
@@ -148,7 +151,22 @@ async function names(db: Conn, ids: (string | null)[]): Promise<Map<string, stri
   return new Map(rows.map((r) => [r.id, r.name]))
 }
 
-function summaryOf(v: VersionRow, who: Map<string, string>): WorkspaceVersionSummary {
+/** The columns of a version the history shows (never its model: a workspace may have hundreds of versions). */
+const summaryColumns = {
+  n: workspaceVersions.n,
+  summary: workspaceVersions.summary,
+  source: workspaceVersions.source,
+  authorKind: workspaceVersions.authorKind,
+  authorId: workspaceVersions.authorId,
+  agreedAt: workspaceVersions.agreedAt,
+  added: workspaceVersions.added,
+  changed: workspaceVersions.changed,
+  removed: workspaceVersions.removed,
+  createdAt: workspaceVersions.createdAt,
+}
+type SummaryRow = Pick<VersionRow, keyof typeof summaryColumns>
+
+function summaryOf(v: SummaryRow, who: Map<string, string>): WorkspaceVersionSummary {
   return {
     n: v.n,
     summary: v.summary,
@@ -169,7 +187,7 @@ async function messagesOf(db: Conn, workspaceId: string): Promise<WorkspaceMessa
     .select({ m: workspaceMessages, steps: aiStepRuns.steps })
     .from(workspaceMessages)
     .leftJoin(aiStepRuns, eq(aiStepRuns.id, workspaceMessages.aiRunId))
-    .where(eq(workspaceMessages.workspaceId, workspaceId))
+    .where(and(eq(workspaceMessages.workspaceId, workspaceId), eq(workspaceMessages.purpose, 'chat')))
     .orderBy(desc(workspaceMessages.createdAt), desc(workspaceMessages.id))
     .limit(200)
   const who = await names(db, rows.map((r) => r.m.personId))
@@ -190,8 +208,8 @@ export async function workspaceView(deps: Pick<WorkspaceDeps, 'db' | 'ai' | 'con
   const ws = await visibleWorkspace(db, me, id)
   const [item] = await db.select({ title: workItems.title }).from(workItems).where(eq(workItems.id, ws.workItemId))
   const [project] = await db.select({ name: projects.name }).from(projects).where(eq(projects.id, ws.projectId))
-  const versions = await db.select().from(workspaceVersions).where(eq(workspaceVersions.workspaceId, ws.id)).orderBy(asc(workspaceVersions.n))
-  const head = versions.find((v) => v.n === ws.headN) ?? versions.at(-1)
+  const versions = await db.select(summaryColumns).from(workspaceVersions).where(eq(workspaceVersions.workspaceId, ws.id)).orderBy(asc(workspaceVersions.n))
+  const [head] = await db.select({ model: workspaceVersions.model }).from(workspaceVersions).where(and(eq(workspaceVersions.workspaceId, ws.id), eq(workspaceVersions.n, ws.headN)))
   const who = await names(db, versions.map((v) => v.authorId))
   const canEdit = await canEditWorkspace(db, me, ws)
   const blocked = await aiBlocked(db, ws, deps.ai)
@@ -259,6 +277,19 @@ async function latestData<V extends 'requirements' | 'questions'>(tx: Tx, workIt
 }
 
 /**
+ * Does opening the workspace on `task` move it there (security review of #176, M2): only a newer, live attempt of the
+ * task (a send-back), opened by its assignee or by someone who may change the requirement. An older or closed attempt
+ * never takes it back, and a viewer's open changes nothing.
+ */
+async function takesOver(tx: Tx, me: Me, ws: WorkspaceRow, task: typeof tasks.$inferSelect): Promise<boolean> {
+  if (task.supersededAt || (task.state !== 'open' && task.state !== 'in_progress')) return false
+  if (task.assigneeId !== me.id && !(await canEditWorkspace(tx, me, ws))) return false
+  if (!ws.taskId) return true
+  const [current] = await tx.select({ createdAt: tasks.createdAt }).from(tasks).where(eq(tasks.id, ws.taskId))
+  return !current || current.createdAt.getTime() < task.createdAt.getTime()
+}
+
+/**
  * `POST /tasks/:id/workspace`: the workspace of the task's work item (created on first open, version 1 seeded by code
  * from the AI draft's fields and the requester's answers). Staff who see the project; only a task whose template asks
  * for the workspace.
@@ -275,8 +306,10 @@ export async function openWorkspace(deps: WorkDeps, me: Me, taskId: string): Pro
     if (!kind) throw invalidState('no_workspace')
     const [existing] = await tx.select().from(workspaces).where(and(eq(workspaces.workItemId, item.id), eq(workspaces.kind, kind)))
     if (existing) {
-      // A newer attempt of the task (a send-back) takes the workspace over; an older one never takes it back.
-      if (existing.taskId !== task.id && !task.supersededAt) await tx.update(workspaces).set({ taskId: task.id, updatedAt: sql`now()` }).where(eq(workspaces.id, existing.id))
+      if (existing.taskId !== task.id && (await takesOver(tx, me, existing, task))) {
+        await tx.update(workspaces).set({ taskId: task.id, updatedAt: sql`now()` }).where(eq(workspaces.id, existing.id))
+        await recordEvent(ctx, { type: 'workspace.task_changed', projectId: item.projectId, workItemId: item.id, taskId: task.id, payload: { workspaceId: existing.id, from: existing.taskId, to: task.id } })
+      }
       return { id: existing.id }
     }
     const model = seedModel({ requirements: await latestData(tx, item.id, 'requirements'), answers: await latestData(tx, item.id, 'questions') })
@@ -320,6 +353,8 @@ export type NewVersion = {
   aiRunId?: string | null
   /** Fold into the head when it is the same person's edit of the last minute (§3.1). */
   fold?: boolean
+  /** The requester's questions task whose answers came in (source `answers`), recorded on the event. */
+  questionsTaskId?: string | null
 }
 
 /**
@@ -331,6 +366,7 @@ export async function putVersion(ctx: WorkCtx, ws: WorkspaceRow, v: NewVersion, 
   const head = await versionOf(tx, ws.id, ws.headN)
   const headModel = WorkspaceModel.parse(head.model)
   if (!diffModels(headModel, v.model).length) return null
+  if (Buffer.byteLength(JSON.stringify(v.model)) > WORKSPACE_MODEL_MAX_BYTES) throw unprocessable('model_too_large')
   const folds =
     v.fold &&
     head.n > 1 &&
@@ -356,6 +392,7 @@ export async function putVersion(ctx: WorkCtx, ws: WorkspaceRow, v: NewVersion, 
       .where(eq(workspaceVersions.id, head.id))
   } else {
     n = ws.headN + 1
+    if (n > WORKSPACE_VERSIONS_MAX) throw new HttpError(409, { error: 'invalid_state', reason: 'too_many_versions' })
     await tx.insert(workspaceVersions).values({
       workspaceId: ws.id,
       n,
@@ -376,7 +413,7 @@ export async function putVersion(ctx: WorkCtx, ws: WorkspaceRow, v: NewVersion, 
     workItemId: ws.workItemId,
     taskId: ws.taskId,
     actorKind: v.authorKind === 'system' ? 'system' : v.authorKind,
-    payload: { workspaceId: ws.id, n, source: v.source, summary },
+    payload: { workspaceId: ws.id, n, source: v.source, summary, ...(v.questionsTaskId ? { questionsTaskId: v.questionsTaskId } : {}) },
   })
   return n
 }
@@ -430,12 +467,13 @@ export async function importAnswers(deps: WorkDeps, me: Me, id: string): Promise
     if (!ops.length) throw invalidState('no_new_answers')
     const r = applyOps(WorkspaceModel.parse(head.model), ops, 'person')
     const summary = lang === 'th' ? `คำตอบจากผู้ขอ ${r.touched.length} ข้อ` : `${r.touched.length} answers from the requester`
-    return { n: await putVersion(ctx, ws, { model: r.model, ops, source: 'edit', authorKind: 'person', authorId: me.id, summary }, lang) }
+    return { n: await putVersion(ctx, ws, { model: r.model, ops, source: 'answers', authorKind: 'person', authorId: me.id, summary, questionsTaskId: qt?.id ?? null }, lang) }
   })
 }
 
 /** `POST /workspaces/:id/restore`: a new version equal to version `n` (nothing is deleted). */
 export async function restoreVersion(deps: WorkDeps, me: Me, id: string, n: number): Promise<{ n: number | null }> {
+  await visibleWorkspace(deps.db, me, id)
   return runWork(deps, { id: me.id, kind: 'person' }, async (ctx) => {
     const ws = await lockWorkspace(ctx.tx, id)
     await requireEdit(ctx.tx, me, ws)
@@ -451,12 +489,14 @@ export async function restoreVersion(deps: WorkDeps, me: Me, id: string, n: numb
  * the next change makes a new version. The newest agreed version is the one the document and the next step use.
  */
 export async function agreeVersion(deps: WorkDeps, me: Me, id: string, n: number): Promise<void> {
+  await visibleWorkspace(deps.db, me, id)
   await runWork(deps, { id: me.id, kind: 'person' }, async (ctx) => {
     const ws = await lockWorkspace(ctx.tx, id)
     await requireEdit(ctx.tx, me, ws)
     const v = await versionOf(ctx.tx, ws.id, n)
-    if (!v.agreedAt) await ctx.tx.update(workspaceVersions).set({ agreedAt: sql`now()`, agreedBy: me.id }).where(eq(workspaceVersions.id, v.id))
     if ((ws.agreedN ?? 0) < n) await ctx.tx.update(workspaces).set({ agreedN: n, updatedAt: sql`now()` }).where(eq(workspaces.id, ws.id))
+    if (v.agreedAt) return
+    await ctx.tx.update(workspaceVersions).set({ agreedAt: sql`now()`, agreedBy: me.id }).where(eq(workspaceVersions.id, v.id))
     await recordEvent(ctx, { type: 'workspace.agreed', projectId: ws.projectId, workItemId: ws.workItemId, taskId: ws.taskId, payload: { workspaceId: ws.id, n } })
   })
 }
@@ -478,8 +518,22 @@ export async function startTurn(db: Db, me: Me, ws: WorkspaceRow, text: string):
     if (turnBusy(row)) throw invalidState('turn_running')
     if ((await turnsLeft(tx, ws.id, me.id, day)) <= 0) throw new HttpError(429, { error: 'rate_limited', reason: 'turn_limit' })
     await tx.update(workspaces).set({ turnStartedAt: sql`now()` }).where(eq(workspaces.id, ws.id))
-    const [m] = await tx.insert(workspaceMessages).values({ workspaceId: ws.id, authorKind: 'person', personId: me.id, text, askedAi: true, day }).returning({ id: workspaceMessages.id })
+    const [m] = await tx.insert(workspaceMessages).values({ workspaceId: ws.id, authorKind: 'person', personId: me.id, text: redactSecrets(text), askedAi: true, day }).returning({ id: workspaceMessages.id })
     return { messageId: m!.id }
+  })
+}
+
+/**
+ * Takes one of today's AI turns for the SRS introduction (security review of #176, M3): counted as a chat turn is,
+ * under the same lock, recorded as a message that is not shown in the chat. False when no turn is left.
+ */
+export async function takeIntroTurn(db: Db, me: Me, ws: WorkspaceRow): Promise<boolean> {
+  const day = bangkokDay()
+  return db.transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`workspace-turn:person:${me.id}`}, 0))`)
+    if ((await turnsLeft(tx, ws.id, me.id, day)) <= 0) return false
+    await tx.insert(workspaceMessages).values({ workspaceId: ws.id, authorKind: 'person', personId: me.id, text: '', askedAi: true, day, purpose: 'intro' })
+    return true
   })
 }
 
@@ -492,7 +546,7 @@ export async function recentChat(db: Conn, workspaceId: string, max = 12): Promi
   const rows = await db
     .select({ authorKind: workspaceMessages.authorKind, text: workspaceMessages.text })
     .from(workspaceMessages)
-    .where(and(eq(workspaceMessages.workspaceId, workspaceId), gte(workspaceMessages.createdAt, sql`now() - interval '30 days'`)))
+    .where(and(eq(workspaceMessages.workspaceId, workspaceId), eq(workspaceMessages.purpose, 'chat'), gte(workspaceMessages.createdAt, sql`now() - interval '30 days'`)))
     .orderBy(desc(workspaceMessages.createdAt))
     .limit(max)
   return rows.reverse()

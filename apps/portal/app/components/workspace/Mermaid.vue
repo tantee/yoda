@@ -1,9 +1,12 @@
 <script setup lang="ts">
 import { onBeforeUnmount, ref, useI18n, watch } from '#imports'
+import { cleanDiagramSvg, mermaidCodeSafe } from '~/utils/diagramSafety'
 
 /**
  * A Mermaid diagram (requirements workspace D3): the text is made by code from the model (labels escaped there), and
  * drawn here with Mermaid in strict mode (no HTML labels, no click handlers), loaded only when a diagram is shown.
+ * Code with shape data, a directive or a link is not drawn, and the SVG is cleaned of anything that could fetch (an
+ * image, a foreign object, a link or CSS url outside the SVG) before it is shown.
  * The text stays readable below for screen readers and when drawing fails.
  */
 const props = defineProps<{ code: string; label: string }>()
@@ -22,6 +25,8 @@ function mermaid(): Promise<MermaidApi> {
     api.initialize({
       startOnLoad: false,
       securityLevel: 'strict',
+      // Mermaid 12 reads htmlLabels at the root (the flowchart's own setting is ignored): SVG text, no foreignObject.
+      htmlLabels: false,
       theme: 'base',
       fontFamily: '"IBM Plex Sans Thai", "IBM Plex Sans", sans-serif',
       flowchart: { htmlLabels: false, curve: 'basis' },
@@ -38,9 +43,10 @@ watch(
     const mine = ++seq
     failed.value = false
     try {
+      if (!mermaidCodeSafe(code)) throw new Error('unsafe diagram')
       const api = await mermaid()
       const r = await api.render(`ws-mermaid-${Math.random().toString(36).slice(2)}`, code)
-      if (alive && mine === seq) svg.value = r.svg
+      if (alive && mine === seq) svg.value = cleanDiagramSvg(r.svg)
     } catch {
       if (alive && mine === seq) {
         svg.value = ''
@@ -54,7 +60,7 @@ watch(
 
 <template>
   <figure class="ws-mermaid" :aria-label="label" data-testid="ws-mermaid">
-    <!-- Mermaid's own SVG (strict mode, labels escaped by code): the one place v-html is allowed here. -->
+    <!-- Mermaid's SVG (strict mode, labels escaped by code, cleaned by cleanDiagramSvg): the one place v-html is allowed here. -->
     <!-- eslint-disable-next-line vue/no-v-html -->
     <div v-if="svg" class="ws-mermaid__svg" role="img" :aria-label="label" v-html="svg" />
     <v-alert v-else-if="failed" type="warning" variant="tonal" density="compact">{{ t('workspace.diagram.failed') }}</v-alert>
