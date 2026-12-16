@@ -1,6 +1,8 @@
 # Requirements and design workspace: คุยกับ AI แล้วเห็นความต้องการเป็นภาพ ก่อนเป็นเอกสาร (proposal)
 
-Status: **draft, waiting for the owner's decisions (§15)**. Nothing is built yet. Based on main at 1.87.1.
+Status: **approved 2026-12-16: the owner approved every §15 recommendation (D1–D15) and the phase order in §13 as
+written.** Phase 1 (the BA workspace core) is built next as its own release; phase 2 starts after phase 1 is reviewed
+and released. Based on main at 1.87.1.
 
 Owner request: requirements analysis (วิเคราะห์ความต้องการ, the BA step) goes back and forth: people think and
 rethink. The BA should work out the requirement by chatting with the AI, which gathers and drafts it. A workspace
@@ -557,9 +559,9 @@ Each phase has its own PR with tests, and the mockup pages for its screens are d
 - End to end on the local stack: a `new-feature` item from intake through BA workspace, sign-off, design workspace,
   to an implement task whose step files hold the model and the screens.
 
-## 15. Decisions for the owner
+## 15. Decisions (decided 2026-12-16)
 
-Each has a recommended option, marked **(rec)**.
+The owner chose the recommended option, marked **(rec)**, for every decision below.
 
 | # | Decision | Options |
 | --- | --- | --- |
