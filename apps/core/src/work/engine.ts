@@ -1091,7 +1091,9 @@ export async function submitTask(
     // The person's own words, not the text composed from a reason chip: asking for changes says what to change.
     if (result.decision === 'changes' && !result.text.trim()) throw commentRequired()
   }
-  if (result.data) result = await withViewText(tx, item, task, result, lang, await myDraftData(tx, taskId, me.id))
+  // 1.89.0: the workspace hand-off (core only, never a client) brings the SRS as the text and the requirements as data.
+  if (result.workspace) result = await workspaceResult(tx, item, task, result)
+  else if (result.data) result = await withViewText(tx, item, task, result, lang, await myDraftData(tx, taskId, me.id))
   if (decides && result.decision === 'approve') await requireNoBlockingDefects(tx, item, task)
   const base = { projectId: task.projectId, workItemId: task.workItemId, taskId }
   // confidence / missing are the AI drafter's own note; a person's submission never carries them.
@@ -1160,6 +1162,16 @@ export async function submitTask(
  */
 /** The longest result text stored (a person's submit is refused over it; an AI draft is cut). */
 const RESULT_MAX = 50000
+
+/** The workspace hand-off's result: its data only when the task's form takes it, the text within the result limit. */
+async function workspaceResult(tx: Tx, item: WorkItemRow, task: TaskRow, result: TaskResult): Promise<TaskResult> {
+  const def = task.templateId ? await templateById(tx, task.templateId) : await definitionOf(tx, item)
+  const tt = def ? findTemplateTask(def, task.stepKey, task.templateTaskKey) : undefined
+  if (!tt?.workspace) throw new HttpError(422, { error: 'view_mismatch' })
+  if (result.text.length > RESULT_MAX) throw new HttpError(422, { error: 'result_too_long' })
+  const { data, ...rest } = result
+  return data && !viewMisfit(tt, data.view) ? { ...rest, data } : rest
+}
 
 async function withViewText(tx: Tx, item: WorkItemRow, task: TaskRow, result: TaskResult, lang: ViewLang, previous: TaskViewData | null): Promise<TaskResult> {
   const data = result.data!

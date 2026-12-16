@@ -219,6 +219,8 @@ import {
   type ScanItem,
   type ClaimLinksHeld,
   type DirectorySyncResult,
+  type WorkspaceModel,
+  type WsOp,
 } from '@yoda/shared'
 
 const list = (values: readonly string[]) => sql.raw(values.map((v) => `'${v}'`).join(', '))
@@ -2414,6 +2416,96 @@ export const taskHandoffs = pgTable(
       .where(sql`${t.state} in ('issued', 'open')`),
     index('task_handoffs_person_idx').on(t.personId, t.state),
     index('task_handoffs_item_idx').on(t.workItemId),
+  ],
+)
+
+/**
+ * The requirements workspace (1.89.0, docs/design/requirements-workspace.md): one per work item and kind. Its versions
+ * are whole model snapshots (small, tens of KB), so compare and restore need no replay.
+ */
+export const workspaces = pgTable(
+  'workspaces',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    workItemId: uuid('work_item_id')
+      .notNull()
+      .references(() => workItems.id, { onDelete: 'cascade' }),
+    kind: text('kind').notNull(),
+    /** The person's task it was last opened on (a newer attempt takes it over). */
+    taskId: uuid('task_id').references(() => tasks.id, { onDelete: 'set null' }),
+    headN: integer('head_n').notNull().default(1),
+    agreedN: integer('agreed_n'),
+    /** An AI turn is running since (one at a time per workspace); null: none. */
+    turnStartedAt: timestamp('turn_started_at', { withTimezone: true }),
+    createdBy: uuid('created_by').references(() => people.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [check('workspaces_kind_check', sql`${t.kind} in ('requirements')`), unique('workspaces_item_kind').on(t.workItemId, t.kind), index('workspaces_project_idx').on(t.projectId)],
+)
+
+export const workspaceVersions = pgTable(
+  'workspace_versions',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    workspaceId: uuid('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    n: integer('n').notNull(),
+    model: jsonb('model').$type<WorkspaceModel>().notNull(),
+    /** The operations from the version before (none for a seed or a restore). */
+    ops: jsonb('ops').$type<WsOp[]>().notNull().default(sql`'[]'::jsonb`),
+    /** One line in the team language. */
+    summary: text('summary').notNull().default(''),
+    source: text('source').notNull(),
+    authorKind: text('author_kind').notNull(),
+    authorId: uuid('author_id').references(() => people.id, { onDelete: 'set null' }),
+    aiRunId: uuid('ai_run_id').references(() => aiStepRuns.id, { onDelete: 'set null' }),
+    added: integer('added').notNull().default(0),
+    changed: integer('changed').notNull().default(0),
+    removed: integer('removed').notNull().default(0),
+    agreedAt: timestamp('agreed_at', { withTimezone: true }),
+    agreedBy: uuid('agreed_by').references(() => people.id, { onDelete: 'set null' }),
+    /** The AI's introduction to the SRS of this version (written once, shown in the preview and handed in). */
+    intro: text('intro'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    unique('workspace_versions_n').on(t.workspaceId, t.n),
+    check('workspace_versions_source_check', sql`${t.source} in ('seed', 'chat', 'edit', 'restore', 'answers')`),
+    check('workspace_versions_author_check', sql`${t.authorKind} in ('person', 'ai', 'system')`),
+  ],
+)
+
+export const workspaceMessages = pgTable(
+  'workspace_messages',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    workspaceId: uuid('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    authorKind: text('author_kind').notNull(),
+    /** The person who wrote it, or for whom the AI answered. */
+    personId: uuid('person_id').references(() => people.id, { onDelete: 'set null' }),
+    text: text('text').notNull(),
+    /** A person's message that asked the AI for a turn (counted against the daily limits, Bangkok day). */
+    askedAi: boolean('asked_ai').notNull().default(false),
+    day: date('day'),
+    /** `chat`: shown in the chat; `intro`: the AI's SRS introduction, a counted turn that is not a message. */
+    purpose: text('purpose').notNull().default('chat'),
+    versionN: integer('version_n'),
+    aiRunId: uuid('ai_run_id').references(() => aiStepRuns.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('workspace_messages_author_check', sql`${t.authorKind} in ('person', 'ai')`),
+    check('workspace_messages_purpose_check', sql`${t.purpose} in ('chat', 'intro')`),
+    index('workspace_messages_ws_idx').on(t.workspaceId, t.createdAt),
+    index('workspace_messages_turns_idx').on(t.personId, t.day).where(sql`${t.askedAi}`),
   ],
 )
 

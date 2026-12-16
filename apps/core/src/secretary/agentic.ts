@@ -181,6 +181,10 @@ const KINDS: Record<string, { kind: string; generic: string }> = {
   past_decisions: { kind: 'knowledge', generic: 'ดูการตัดสินใจที่ผ่านมา' },
   related_items: { kind: 'work', generic: 'ค้นงานที่เกี่ยวข้อง' },
   read_item: { kind: 'work', generic: 'อ่านงานที่เกี่ยวข้อง' },
+  // The requirements workspace (1.89.0).
+  read_model: { kind: 'workspace', generic: 'อ่านข้อกำหนดฉบับปัจจุบัน' },
+  apply_ops: { kind: 'workspace', generic: 'ปรับข้อกำหนด' },
+  add_question: { kind: 'workspace', generic: 'ตั้งคำถามค้าง' },
   related_discussions: { kind: 'discussion', generic: 'ค้นประเด็นหารือที่เกี่ยวข้อง' },
   ask_runner: { kind: 'runner', generic: 'ขอให้ runner ช่วย' },
   ask_question: { kind: 'question', generic: 'ตั้งคำถาม' },
@@ -227,6 +231,12 @@ export function stepLabel(name: string, input: unknown, generic = false): { kind
         return `ขอให้ runner ช่วย: ${str(i.goal, 60)}`
       case 'ask_question':
         return `ตั้งคำถาม: ${str(i.question, 60)}`
+      case 'add_question':
+        return `ตั้งคำถามค้าง: ${str(i.question, 60)}`
+      case 'apply_ops': {
+        const n = Array.isArray(i.ops) ? i.ops.length : 0
+        return `ปรับข้อกำหนด ${n} จุด`
+      }
       default:
         return k.generic
     }

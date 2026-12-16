@@ -881,6 +881,38 @@ Any step, not only code, can be done outside Yoda by hand or with any AI tool, a
 - **Decisions are yours in Yoda.** A review or approval can be prepared outside, but you approve or ask for changes
   here yourself.
 
+### The requirements workspace (1.89)
+
+The BA's task *Clarify requirements* (ทำข้อกำหนดให้ชัดเจน) in the built-in *New feature* and *Software change*
+workflows opens a workspace for the requirement. A workflow editor turns it on for any team member's task with the
+switch **Requirements workspace** (พื้นที่ทำงานข้อกำหนด). Work items started earlier keep their workflow version.
+
+- **Open it.** The task page's card **เปิดพื้นที่ทำงาน** opens it (the first time, Yoda makes version 1 from the AI
+  draft's stories and the requester's answers). Staff who see the project can read it; the project's BA, PM and SA,
+  and the task's assignee, can change it.
+- **Talk with the AI.** Say what you learnt from the requester or what to change. The AI looks up the project's
+  knowledge first and asks only what nothing answers (an open question for the requester or the team). It changes the
+  requirement and checks its own work (every story has criteria, every rule a story, a flow has a start, an end and no
+  dead end). Each turn is a new version, and its steps show as it works. 60 turns a day per workspace, 120 per person.
+- **See it.** *Story map* (the users' activities across, release slices down), *Structure* (goal → feature → story →
+  criteria and rules, actors, quality, out of scope, terms), *Diagrams* (each flow and the use cases, drawn from the
+  requirement), *Open questions* and *History*. New and changed parts of the version you look at are green and amber,
+  and a small chart shows what is still thin.
+- **Change it yourself.** Click any card to edit it, or use **+**. This is the whole way of working in a project that
+  sends nothing to AI: there is no chat there.
+- **Versions.** Every change is a version. Pick one in *History* to see it and what changed; **กลับไปใช้ฉบับ N**
+  makes a new version equal to it. **ยืนยันฉบับนี้** agrees a version: it never changes again. A workspace keeps 500
+  versions; when it is full, the oldest ones go, those not agreed first (never version 1, the newest, the newest
+  agreed one or one handed in).
+- **The requester's answers.** *Open questions* links the requester's questions task; answers the requirement does
+  not have yet come in with **นำคำตอบใหม่เข้า**.
+- **The SRS.** **สร้างเอกสาร SRS** makes the document from the agreed version (the AI writes only a short
+  introduction; the rest comes from the requirement, with its diagrams). Its checks say what is still open.
+  **ส่งเป็นผลงาน** hands it in as the task's result; the requirements form (stories, criteria, out of scope, open
+  questions) goes with it, so the requester's sign-off, test cases and later steps work as before.
+  The introduction takes one of the day's AI turns; it is written once per version and kept with it (opening the
+  document again calls no AI). Only the newest agreed version can be handed in.
+
 ### The AI coordinator: watching phases (1.57)
 
 The **AI coordinator** (ผู้ประสานงาน AI) keeps an eye on an item's phases the way a lead engineer would, so nobody has

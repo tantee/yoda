@@ -970,7 +970,15 @@
       "resolution_manual": "Conflict resolved by hand on the host",
       "resolution_failed": "AI conflict resolution failed"
     },
-    "waivedTask": "Approval: {task}"
+    "waivedTask": "Approval: {task}",
+    "workspace": {
+      "opened": "Requirements workspace opened",
+      "version_created": "New requirements version",
+      "agreed": "Requirements version agreed",
+      "handed_off": "SRS handed in from the requirements workspace",
+      "task_changed": "Requirements workspace moved to a newer attempt of the task",
+      "versions_pruned": "Old requirements versions pruned"
+    }
   },
   "knowledge": {
     "search": "Search knowledge",
@@ -5909,7 +5917,8 @@
       "repeat_needs_code": "Step {step} repeats per phase but has no code change task.",
       "repeat_twice": "Only one step may repeat per phase ({step}).",
       "repeat_optional": "Step {step} repeats per phase and cannot be optional.",
-      "repeat_defect": "A defect workflow cannot repeat a step per phase ({step})."
+      "repeat_defect": "A defect workflow cannot repeat a step per phase ({step}).",
+      "workspace_not_staff_human": "Task {task}: the requirements workspace is for a team member's human task only (not AI, an approval or the requester)"
     },
     "policy": {
       "title": "Department workflow policy",
@@ -5969,7 +5978,9 @@
       "approval": "The evidence, then approve or not",
       "deploy": "A timed runbook, links and rollback",
       "acceptance": "The requester ticks what was delivered"
-    }
+    },
+    "workspace": "Requirements workspace",
+    "workspaceHint": "Open the requirements workspace (AI chat, story map, diagrams, versions and the SRS) for whoever does this task"
   },
   "workflowReport": {
     "open": "Overview",
@@ -10552,6 +10563,258 @@
       "not_live": "That handoff has already ended",
       "task_unavailable": "This task is no longer yours",
       "checks_failing": "Checks failed"
+    }
+  },
+  "workspace": {
+    "crumb": "Requirements workspace",
+    "title": "Requirements: {title}",
+    "version": "Version {n}",
+    "versionDraft": "Version {n} · latest",
+    "versionViewing": "Viewing version {n}",
+    "agreedLatest": "Last agreed: version {n}",
+    "noAiChip": "No AI in this project",
+    "agree": "Agree this version",
+    "makeDoc": "Make the SRS",
+    "oldVersion": "Viewing version {n} (the latest is {head}). Only the latest can be changed.",
+    "backToLatest": "Back to the latest",
+    "pane": {
+      "chat": "AI chat",
+      "visual": "Requirements"
+    },
+    "tab": {
+      "map": "Story map",
+      "tree": "Structure",
+      "diagrams": "Diagrams",
+      "questions": "Open questions",
+      "history": "History"
+    },
+    "taskCard": {
+      "title": "Requirements workspace",
+      "hint": "Talk with the AI and see the requirement as a story map and diagrams. Every change is a version you can go back to; the SRS it makes is handed in as this task's result.",
+      "open": "Open the workspace",
+      "failed": "The workspace did not open. Try again."
+    },
+    "chat": {
+      "title": "Gather the requirement with the AI",
+      "stepwise": "Works step by step",
+      "empty": "Tell it what you learnt from the requester or what to change. The AI looks up the project's knowledge first, then changes the requirement as a new version.",
+      "emptyClosed": "No messages yet",
+      "placeholder": "Type a requirement or a change…",
+      "send": "Send",
+      "suggest1": "Arrange the stories on the story map",
+      "suggest2": "Draw the main flow of this work",
+      "suggest3": "Look for conflicts and what is missing",
+      "lookupFirst": "The AI looks up the project's knowledge first and asks only what nothing answers",
+      "turnsLeft": "{n} turns left today",
+      "steps": "{n} steps",
+      "madeVersion": "Version {n}",
+      "working": "working",
+      "thinking": "Thinking…",
+      "closed": {
+        "noAi": "This project sends nothing to AI, so there is no chat. Change any part of the requirement yourself; every change is a version.",
+        "restricted": "This work holds data that is not sent to AI. Change the requirement yourself on the right.",
+        "readOnly": "You can read it only. The project's BA, PM and SA, and this task's assignee, can change it.",
+        "unavailable": "AI is not available. Change the requirement yourself on the right.",
+        "limit": "Today's AI turns are used. Change it yourself on the right."
+      }
+    },
+    "map": {
+      "title": "Story map",
+      "addStory": "Add a story",
+      "more": "Add more",
+      "addActivity": "Add an activity",
+      "addSlice": "Add a release slice",
+      "noActivities": "No user activities yet. Ask the AI to arrange the stories, or add activities yourself.",
+      "noSlice": "No slice yet",
+      "allStories": "All stories",
+      "storyCount": "{n} stories",
+      "hasQuestion": "Question {ids}",
+      "unplaced": "Not on the map yet ({n})",
+      "noStories": "No stories yet"
+    },
+    "legend": {
+      "new": "New in this version",
+      "changed": "Changed in this version",
+      "newShort": "New",
+      "changedShort": "Changed"
+    },
+    "completeness": {
+      "title": "Completeness",
+      "criteria": "Stories with criteria",
+      "map": "On the story map",
+      "drawn": "In a flow, use case or rule",
+      "answered": "Questions answered"
+    },
+    "tree": {
+      "title": "Requirement tree",
+      "add": "Add",
+      "empty": "No requirements yet"
+    },
+    "questions": {
+      "title": "Open questions ({n})",
+      "add": "Add a question",
+      "none": "No open questions",
+      "task": "The requester's questions task",
+      "taskState": {
+        "answered": "answered",
+        "waiting": "waiting for the requester"
+      },
+      "import": "Bring in new answers ({n})",
+      "blocks": "Waiting: {ids}",
+      "answered": "Answered ({n})",
+      "to": {
+        "requester": "For the requester",
+        "team": "For the team"
+      }
+    },
+    "diagram": {
+      "title": "Diagrams",
+      "add": "Add",
+      "pick": "Diagram",
+      "useCases": "All use cases ({n})",
+      "flowLabel": "Flow: {title}",
+      "useCaseLabel": "Use case diagram",
+      "editFlow": "Edit the flow",
+      "viewFlow": "Details",
+      "noNodes": "This flow has no steps yet. Ask the AI to draw it, or add steps yourself.",
+      "empty": "No diagrams yet. Ask the AI to draw a flow or use cases, or add one yourself.",
+      "failed": "The diagram could not be drawn. Its text is below.",
+      "asText": "As text (Mermaid)"
+    },
+    "history": {
+      "title": "Versions",
+      "agreed": "Agreed",
+      "latest": "Latest",
+      "byAi": "AI (asked by {name})",
+      "system": "Yoda",
+      "added": "{n} added",
+      "changed": "{n} changed",
+      "removed": "{n} removed",
+      "diffTitle": "What changed from version {from} to {to}",
+      "firstTitle": "The first version",
+      "noChange": "Nothing changed",
+      "restore": "Go back to version {n}",
+      "agree": "Agree version {n}",
+      "was": "was: {title}"
+    },
+    "change": {
+      "added": "Added",
+      "changed": "Changed",
+      "removed": "Removed"
+    },
+    "edit": {
+      "new": "New {kind}",
+      "newId": "new",
+      "addAc": "Add a criterion",
+      "addStep": "Add a step",
+      "nodes": "Steps of the flow",
+      "edges": "Connections",
+      "nodeType": "Type",
+      "nodeLabel": "Text",
+      "lane": "Who (lane)",
+      "addNode": "Add a step",
+      "addEdge": "Add a connection",
+      "from": "From",
+      "to": "To",
+      "edgeLabel": "Condition",
+      "remove": "Remove",
+      "removeRow": "Remove"
+    },
+    "node": {
+      "start": "Start",
+      "step": "Step",
+      "decision": "Decision",
+      "end": "End"
+    },
+    "priority": {
+      "must": "Must",
+      "should": "Should",
+      "could": "Could",
+      "wont": "Won't (this time)"
+    },
+    "category": {
+      "performance": "Performance",
+      "security": "Security",
+      "availability": "Availability",
+      "usability": "Usability",
+      "accessibility": "Accessibility",
+      "privacy": "Privacy",
+      "compatibility": "Compatibility",
+      "other": "Other"
+    },
+    "field": {
+      "title": "Title",
+      "detail": "Detail",
+      "role": "As a (user)",
+      "want": "I want",
+      "so": "So that",
+      "ac": "Acceptance criteria",
+      "priority": "Priority",
+      "feature": "Feature",
+      "activity": "Activity (story map column)",
+      "step": "Activity step",
+      "slice": "Release slice",
+      "goal": "Goal",
+      "stories": "Related stories",
+      "actors": "Related actors",
+      "blocks": "Waiting on this answer",
+      "system": "Another system (not a person)",
+      "category": "Category",
+      "to": "Who answers",
+      "answer": "Answer",
+      "steps": "Steps",
+      "nodes": "Boxes in the diagram",
+      "edges": "Connections",
+      "flow": "Flow"
+    },
+    "kind": {
+      "goal": "Goal",
+      "actor": "Actor",
+      "feature": "Feature",
+      "story": "Story",
+      "rule": "Business rule",
+      "useCase": "Use case",
+      "flow": "Flow",
+      "nfr": "Non-functional requirement",
+      "question": "Question",
+      "outOfScope": "Out of scope",
+      "term": "Term",
+      "activity": "Activity",
+      "slice": "Release slice"
+    },
+    "kindPlural": {
+      "actor": "Actors",
+      "nfr": "Non-functional requirements",
+      "outOfScope": "Out of scope",
+      "term": "Terms"
+    },
+    "doc": {
+      "title": "SRS · version {n}",
+      "aiIntro": "The AI wrote the introduction; the rest is made from the requirement.",
+      "download": "Download (.md)",
+      "handoff": "Hand in as the result",
+      "agreeFirst": "Agree the version first to hand it in",
+      "check": {
+        "agreed": "This version is agreed",
+        "criteria": "Stories with criteria {count}/{total}",
+        "drawn": "Stories in a diagram or rule {count}/{total}",
+        "questions": "{count} open questions"
+      }
+    },
+    "error": {
+      "turnRunning": "The AI is still on the last turn. Wait a moment.",
+      "turnLimit": "Today's AI turns are used.",
+      "changedSince": "Someone changed this first. The latest version is loaded; try again.",
+      "opsRefused": "That change could not be made. Check the fields.",
+      "notAgreed": "Agree the version before handing it in.",
+      "taskChanged": "The task has moved on (handed in, or given to someone else).",
+      "budget": "This month's AI budget is used.",
+      "noNewAnswers": "No new answers.",
+      "tooFast": "Too many changes in a short time. Wait a minute and try again.",
+      "tooManyVersions": "This workspace is full and no old version can be pruned (they are agreed or handed in). Hand in the document or split the work item.",
+      "tooLarge": "The requirement is too large to keep as one version. Split the work item.",
+      "notNewestAgreed": "Hand in the newest agreed version.",
+      "failed": "That did not work. Try again."
     }
   }
 }

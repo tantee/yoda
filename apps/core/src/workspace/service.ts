@@ -1,0 +1,605 @@
+import {
+  answerOps,
+  applyOps,
+  diffModels,
+  emptyModel,
+  QuestionsData,
+  redactSecretsInProse,
+  RequirementsData,
+
+  seedModel,
+  WORKSPACE_DAILY_TURNS,
+  WORKSPACE_FOLD_MS,
+  WORKSPACE_MODEL_MAX_BYTES,
+  WORKSPACE_VERSIONS_MAX,
+  WORKSPACE_PERSON_DAILY_TURNS,
+  WorkspaceModel,
+  type Me,
+  type WorkspaceKind,
+  type WorkspaceMessage,
+  type WorkspaceView,
+  type WorkspaceVersionSummary,
+  type WsDiffEntry,
+  type WsOp,
+  type WsVersionSource,
+} from '@yoda/shared'
+import { and, asc, desc, eq, gte, inArray, lt, notInArray, sql } from 'drizzle-orm'
+import { forbidden, HttpError, invalidState, notFound } from '../auth/plugin.js'
+import type { Db, Tx } from '../db/client.js'
+import { aiStepRuns, people, projects, tasks, workItems, workspaceMessages, workspaces, workspaceVersions } from '../db/schema.js'
+import { sensitiveDefectIds } from '../defects/ai-view.js'
+import { restrictedRequest } from '../knowledge/capture.js'
+import { recordEvent, runWork, type WorkCtx, type WorkDeps } from '../work/context.js'
+import { definitionOf, lockItem, memberRoles, taskDefinition } from '../work/engine.js'
+import { staffSeesProject } from '../work/queries.js'
+import { bangkokDay } from '../work/briefing.js'
+import { projectLanguages } from '../ai/language.js'
+import type { AiGateway } from '../ai/gateway.js'
+
+/**
+ * The requirements workspace (1.89.0, docs/design/requirements-workspace.md, phase 1): opening a workspace on a task,
+ * its versions (every change is one), compare, restore and agree, and who may do what (§11).
+ */
+
+type Conn = Db | Tx
+export type WorkspaceRow = typeof workspaces.$inferSelect
+type VersionRow = typeof workspaceVersions.$inferSelect
+
+export type WorkspaceDeps = WorkDeps & { ai: Pick<AiGateway, 'available'> & Partial<AiGateway> }
+
+/** An AI turn older than this is taken as lost (a crash): the next message may start one. */
+export const TURN_STALE_MS = 10 * 60_000
+/** Roles that may change the requirement besides the task's assignee (§11). */
+const EDIT_ROLES = ['BA', 'PM', 'SA']
+
+const unprocessable = (reason: string, missing?: string[]) => new HttpError(422, { error: 'bad_request', reason, ...(missing ? { missing } : {}) })
+
+// ---------------------------------------------------------------------------------------------------------------
+// Reading
+
+export async function workspaceRow(db: Conn, id: string): Promise<WorkspaceRow> {
+  const [row] = await db.select().from(workspaces).where(eq(workspaces.id, id))
+  if (!row) throw notFound()
+  return row
+}
+
+/** 404 unless `me` is staff who can see the workspace's project (requesters never see a workspace in phase 1). */
+export async function visibleWorkspace(db: Conn, me: Me, id: string): Promise<WorkspaceRow> {
+  if (!me.isStaff) throw notFound()
+  const [row] = await db.select().from(workspaces).where(eq(workspaces.id, id))
+  if (!row || !(await staffSeesProject(db, me, row.projectId))) throw notFound()
+  return row
+}
+
+export async function versionOf(db: Conn, workspaceId: string, n: number): Promise<VersionRow> {
+  const [v] = await db.select().from(workspaceVersions).where(and(eq(workspaceVersions.workspaceId, workspaceId), eq(workspaceVersions.n, n)))
+  if (!v) throw notFound()
+  return v
+}
+
+/** The task the workspace is worked on, when it is still the person's current work. */
+async function liveTask(db: Conn, ws: WorkspaceRow) {
+  if (!ws.taskId) return null
+  const [t] = await db.select().from(tasks).where(eq(tasks.id, ws.taskId))
+  if (!t || t.supersededAt || (t.state !== 'open' && t.state !== 'in_progress')) return null
+  return t
+}
+
+/** May `me` change the requirement: an admin, a BA / PM / SA of the project, or the assignee of its task (§11). */
+export async function canEditWorkspace(db: Conn, me: Me, ws: WorkspaceRow): Promise<boolean> {
+  if (!me.isStaff) return false
+  if (me.isAdmin) return true
+  const roles = (await memberRoles(db, ws.projectId, me.id)) ?? []
+  if (roles.some((r) => EDIT_ROLES.includes(r))) return true
+  const t = await liveTask(db, ws)
+  return !!t && t.assigneeId === me.id
+}
+
+async function requireEdit(db: Conn, me: Me, ws: WorkspaceRow): Promise<void> {
+  if (!(await canEditWorkspace(db, me, ws))) throw forbidden()
+}
+
+/** Why the AI may not work on this workspace (null: it may): a "no AI" project, a sensitive or restricted item. */
+export async function aiBlocked(db: Conn, ws: WorkspaceRow, ai: Pick<AiGateway, 'available'>): Promise<string | null> {
+  const [p] = await db.select({ noAi: projects.noAi }).from(projects).where(eq(projects.id, ws.projectId))
+  if (p?.noAi) return 'no_ai'
+  const [item] = await db.select().from(workItems).where(eq(workItems.id, ws.workItemId))
+  if (!item) return 'no_ai'
+  if ((await sensitiveDefectIds(db, [item.id])).has(item.id)) return 'sensitive'
+  const def = await db.transaction((tx) => definitionOf(tx, item))
+  if (restrictedRequest(item, def)) return 'restricted'
+  if (!ai.available('draft')) return 'ai_unavailable'
+  return null
+}
+
+/**
+ * The requester's questions task of the item (the newest attempt of a template task with the questions view) and its
+ * accepted answers: the open questions link to it, and its answers come into the model as a version (§13 phase 1).
+ */
+async function questionsTaskOf(db: Conn, ws: WorkspaceRow): Promise<{ id: string; state: string; answers: QuestionsData | null } | null> {
+  const [item] = await db.select().from(workItems).where(eq(workItems.id, ws.workItemId))
+  if (!item) return null
+  const def = await db.transaction((tx) => definitionOf(tx, item))
+  const keys = def.steps.flatMap((s) => s.tasks.filter((t) => t.view === 'questions').map((t) => t.key))
+  if (!keys.length) return null
+  const [t] = await db
+    .select({ id: tasks.id, state: tasks.state, result: tasks.result })
+    .from(tasks)
+    .where(and(eq(tasks.workItemId, ws.workItemId), inArray(tasks.templateTaskKey, keys), sql`${tasks.supersededAt} is null`))
+    .orderBy(desc(tasks.createdAt))
+    .limit(1)
+  if (!t) return null
+  const parsed = t.state === 'accepted' ? QuestionsData.safeParse((t.result as { data?: unknown } | null)?.data) : null
+  return { id: t.id, state: t.state, answers: parsed?.success ? parsed.data : null }
+}
+
+/** AI turns left today: the workspace's and the person's limits, whichever is lower (D14). */
+export async function turnsLeft(db: Conn, workspaceId: string, personId: string, day = bangkokDay()): Promise<number> {
+  const count = async (cond: ReturnType<typeof eq>) =>
+    (await db.select({ n: sql<number>`count(*)::int` }).from(workspaceMessages).where(and(cond, eq(workspaceMessages.askedAi, true), eq(workspaceMessages.day, day))))[0]?.n ?? 0
+  const ws = await count(eq(workspaceMessages.workspaceId, workspaceId))
+  const person = await count(eq(workspaceMessages.personId, personId))
+  return Math.max(0, Math.min(WORKSPACE_DAILY_TURNS - ws, WORKSPACE_PERSON_DAILY_TURNS - person))
+}
+
+const turnBusy = (ws: WorkspaceRow, now = Date.now()) => !!ws.turnStartedAt && now - ws.turnStartedAt.getTime() < TURN_STALE_MS
+
+async function names(db: Conn, ids: (string | null)[]): Promise<Map<string, string>> {
+  const set = [...new Set(ids.filter((x): x is string => !!x))]
+  if (!set.length) return new Map()
+  const rows = await db.select({ id: people.id, name: people.displayName }).from(people).where(inArray(people.id, set))
+  return new Map(rows.map((r) => [r.id, r.name]))
+}
+
+/** The columns of a version the history shows (never its model: a workspace may have hundreds of versions). */
+const summaryColumns = {
+  n: workspaceVersions.n,
+  summary: workspaceVersions.summary,
+  source: workspaceVersions.source,
+  authorKind: workspaceVersions.authorKind,
+  authorId: workspaceVersions.authorId,
+  agreedAt: workspaceVersions.agreedAt,
+  added: workspaceVersions.added,
+  changed: workspaceVersions.changed,
+  removed: workspaceVersions.removed,
+  createdAt: workspaceVersions.createdAt,
+}
+type SummaryRow = Pick<VersionRow, keyof typeof summaryColumns>
+
+function summaryOf(v: SummaryRow, who: Map<string, string>): WorkspaceVersionSummary {
+  return {
+    n: v.n,
+    summary: v.summary,
+    source: v.source as WsVersionSource,
+    authorKind: v.authorKind as WorkspaceVersionSummary['authorKind'],
+    authorName: v.authorId ? (who.get(v.authorId) ?? null) : null,
+    agreedAt: v.agreedAt?.toISOString() ?? null,
+    added: v.added,
+    changed: v.changed,
+    removed: v.removed,
+    createdAt: v.createdAt.toISOString(),
+  }
+}
+
+/** The messages of the chat, oldest first (the last 200), with the AI's steps. */
+async function messagesOf(db: Conn, workspaceId: string): Promise<WorkspaceMessage[]> {
+  const rows = await db
+    .select({ m: workspaceMessages, steps: aiStepRuns.steps })
+    .from(workspaceMessages)
+    .leftJoin(aiStepRuns, eq(aiStepRuns.id, workspaceMessages.aiRunId))
+    .where(and(eq(workspaceMessages.workspaceId, workspaceId), eq(workspaceMessages.purpose, 'chat')))
+    .orderBy(desc(workspaceMessages.createdAt), desc(workspaceMessages.id))
+    .limit(200)
+  const who = await names(db, rows.map((r) => r.m.personId))
+  return rows.reverse().map(({ m, steps }) => ({
+    id: m.id,
+    authorKind: m.authorKind as 'person' | 'ai',
+    authorName: m.authorKind === 'person' && m.personId ? (who.get(m.personId) ?? null) : null,
+    text: m.text,
+    versionN: m.versionN,
+    steps: m.authorKind === 'ai' ? (steps ?? []).map((s) => ({ kind: s.kind, label: s.label, status: s.status })) : [],
+    createdAt: m.createdAt.toISOString(),
+  }))
+}
+
+/** `GET /workspaces/:id`: the head version, the history, the chat and what the viewer may do. */
+export async function workspaceView(deps: Pick<WorkspaceDeps, 'db' | 'ai' | 'config'>, me: Me, id: string): Promise<WorkspaceView> {
+  const { db } = deps
+  const ws = await visibleWorkspace(db, me, id)
+  const [item] = await db.select({ title: workItems.title }).from(workItems).where(eq(workItems.id, ws.workItemId))
+  const [project] = await db.select({ name: projects.name }).from(projects).where(eq(projects.id, ws.projectId))
+  const versions = await db.select(summaryColumns).from(workspaceVersions).where(eq(workspaceVersions.workspaceId, ws.id)).orderBy(asc(workspaceVersions.n))
+  const [head] = await db.select({ model: workspaceVersions.model }).from(workspaceVersions).where(and(eq(workspaceVersions.workspaceId, ws.id), eq(workspaceVersions.n, ws.headN)))
+  const who = await names(db, versions.map((v) => v.authorId))
+  const canEdit = await canEditWorkspace(db, me, ws)
+  const blocked = await aiBlocked(db, ws, deps.ai)
+  const task = await liveTask(db, ws)
+  const langs = await projectLanguages(db, deps.config, ws.projectId)
+  const qt = await questionsTaskOf(db, ws)
+  return {
+    id: ws.id,
+    kind: ws.kind as WorkspaceKind,
+    workItemId: ws.workItemId,
+    workItemTitle: item?.title ?? '',
+    projectId: ws.projectId,
+    projectName: project?.name ?? '',
+    taskId: ws.taskId,
+    canHandOff: !!task && task.assigneeId === me.id,
+    headN: ws.headN,
+    agreedN: ws.agreedN,
+    model: head ? WorkspaceModel.parse(head.model) : emptyModel(),
+    versions: versions.map((v) => summaryOf(v, who)),
+    messages: await messagesOf(db, ws.id),
+    canEdit,
+    ai: {
+      available: canEdit && !blocked,
+      reason: !canEdit ? 'not_editor' : blocked,
+      turnsLeft: canEdit ? await turnsLeft(db, ws.id, me.id) : 0,
+      busy: turnBusy(ws),
+    },
+    teamLang: langs.team,
+    questionsTask: qt ? { id: qt.id, state: qt.state, newAnswers: head ? answerOps(WorkspaceModel.parse(head.model), qt.answers).length : 0 } : null,
+  }
+}
+
+/** `GET /workspaces/:id/versions/:n`. */
+export async function workspaceVersion(db: Db, me: Me, id: string, n: number): Promise<{ n: number; model: WorkspaceModel }> {
+  const ws = await visibleWorkspace(db, me, id)
+  const v = await versionOf(db, ws.id, n)
+  return { n, model: WorkspaceModel.parse(v.model) }
+}
+
+/** `GET /workspaces/:id/diff?from=&to=`: what changed between two versions. */
+export async function workspaceDiff(db: Db, me: Me, id: string, from: number, to: number): Promise<{ from: number; to: number; changes: WsDiffEntry[] }> {
+  const ws = await visibleWorkspace(db, me, id)
+  const a = await versionOf(db, ws.id, from)
+  const b = await versionOf(db, ws.id, to)
+  return { from, to, changes: diffModels(WorkspaceModel.parse(a.model), WorkspaceModel.parse(b.model)) }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Opening (seeding version 1)
+
+/** The newest accepted result of the item with this view's fields (the BA step's draft, the requester's answers). */
+async function latestData<V extends 'requirements' | 'questions'>(tx: Tx, workItemId: string, view: V) {
+  const rows = await tx
+    .select({ result: tasks.result })
+    .from(tasks)
+    .where(and(eq(tasks.workItemId, workItemId), eq(tasks.state, 'accepted')))
+    .orderBy(desc(tasks.updatedAt))
+  for (const r of rows) {
+    const d = (r.result as { data?: { view?: string } } | null)?.data
+    if (d?.view !== view) continue
+    const parsed = (view === 'requirements' ? RequirementsData : QuestionsData).safeParse(d)
+    if (parsed.success) return parsed.data as V extends 'requirements' ? RequirementsData : QuestionsData
+  }
+  return null
+}
+
+/**
+ * Does opening the workspace on `task` move it there (security review of #176, M2): only a newer, live attempt of the
+ * task (a send-back), opened by its assignee or by someone who may change the requirement. An older or closed attempt
+ * never takes it back, and a viewer's open changes nothing.
+ */
+async function takesOver(tx: Tx, me: Me, ws: WorkspaceRow, task: typeof tasks.$inferSelect): Promise<boolean> {
+  if (task.supersededAt || (task.state !== 'open' && task.state !== 'in_progress')) return false
+  if (task.assigneeId !== me.id && !(await canEditWorkspace(tx, me, ws))) return false
+  if (!ws.taskId) return true
+  const [current] = await tx.select({ createdAt: tasks.createdAt }).from(tasks).where(eq(tasks.id, ws.taskId))
+  return !current || current.createdAt.getTime() < task.createdAt.getTime()
+}
+
+/**
+ * `POST /tasks/:id/workspace`: the workspace of the task's work item (created on first open, version 1 seeded by code
+ * from the AI draft's fields and the requester's answers). Staff who see the project; only a task whose template asks
+ * for the workspace.
+ */
+export async function openWorkspace(deps: WorkDeps, me: Me, taskId: string): Promise<{ id: string }> {
+  if (!me.isStaff) throw notFound()
+  return runWork(deps, { id: me.id, kind: 'person' }, async (ctx) => {
+    const { tx } = ctx
+    const [task] = await tx.select().from(tasks).where(eq(tasks.id, taskId))
+    if (!task || !(await staffSeesProject(tx, me, task.projectId))) throw notFound()
+    const item = await lockItem(tx, task.workItemId)
+    const def = await taskDefinition(tx, task, item)
+    const kind = def?.steps.find((s) => s.key === task.stepKey)?.tasks.find((t) => t.key === task.templateTaskKey)?.workspace
+    if (!kind) throw invalidState('no_workspace')
+    const [existing] = await tx.select().from(workspaces).where(and(eq(workspaces.workItemId, item.id), eq(workspaces.kind, kind)))
+    if (existing) {
+      if (existing.taskId !== task.id && (await takesOver(tx, me, existing, task))) {
+        await tx.update(workspaces).set({ taskId: task.id, updatedAt: sql`now()` }).where(eq(workspaces.id, existing.id))
+        await recordEvent(ctx, { type: 'workspace.task_changed', projectId: item.projectId, workItemId: item.id, taskId: task.id, payload: { workspaceId: existing.id, from: existing.taskId, to: task.id } })
+      }
+      return { id: existing.id }
+    }
+    const model = seedModel({ requirements: await latestData(tx, item.id, 'requirements'), answers: await latestData(tx, item.id, 'questions') })
+    const [ws] = await tx.insert(workspaces).values({ projectId: item.projectId, workItemId: item.id, kind, taskId: task.id, headN: 1, createdBy: me.id }).returning()
+    const counts = diffModels(emptyModel(), model)
+    await tx.insert(workspaceVersions).values({
+      workspaceId: ws!.id,
+      n: 1,
+      model,
+      summary: 'ฉบับแรก: จากร่างข้อกำหนดและคำตอบของผู้ขอ',
+      source: 'seed',
+      authorKind: 'system',
+      added: counts.length,
+    })
+    await recordEvent(ctx, { type: 'workspace.opened', projectId: item.projectId, workItemId: item.id, taskId: task.id, payload: { workspaceId: ws!.id, taskId: task.id } })
+    return { id: ws!.id }
+  })
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Making versions
+
+/** A one-line summary of a change, in the team language (built by code from the diff). */
+export function changeSummary(changes: readonly WsDiffEntry[], lang: 'th' | 'en' = 'th'): string {
+  const words = lang === 'th' ? { added: 'เพิ่ม', changed: 'แก้', removed: 'ลบ', none: 'ไม่มีการเปลี่ยนแปลง' } : { added: 'added', changed: 'changed', removed: 'removed', none: 'no change' }
+  const part = (c: WsDiffEntry['change']) => {
+    const list = changes.filter((x) => x.change === c).map((x) => x.id)
+    if (!list.length) return null
+    return `${words[c]} ${list.slice(0, 4).join(', ')}${list.length > 4 ? ` +${list.length - 4}` : ''}`
+  }
+  return [part('added'), part('changed'), part('removed')].filter(Boolean).join(' · ') || words.none
+}
+
+export type NewVersion = {
+  model: WorkspaceModel
+  ops: WsOp[]
+  source: WsVersionSource
+  authorKind: 'person' | 'ai' | 'system'
+  authorId: string | null
+  summary: string | null
+  aiRunId?: string | null
+  /** Fold into the head when it is the same person's edit of the last minute (§3.1). */
+  fold?: boolean
+  /** The requester's questions task whose answers came in (source `answers`), recorded on the event. */
+  questionsTaskId?: string | null
+}
+
+/**
+ * Keeps a new version as the head (the workspace row must be locked). Returns its number, or null when nothing
+ * changed. A fold replaces the head instead when the same person edited it in the last minute and it is not agreed.
+ */
+export async function putVersion(ctx: WorkCtx, ws: WorkspaceRow, v: NewVersion, lang: 'th' | 'en' = 'th'): Promise<number | null> {
+  const { tx } = ctx
+  const head = await versionOf(tx, ws.id, ws.headN)
+  const headModel = WorkspaceModel.parse(head.model)
+  if (!diffModels(headModel, v.model).length) return null
+  if (Buffer.byteLength(JSON.stringify(v.model)) > WORKSPACE_MODEL_MAX_BYTES) throw unprocessable('model_too_large')
+  const folds =
+    v.fold &&
+    head.n > 1 &&
+    head.source === 'edit' &&
+    v.source === 'edit' &&
+    head.authorId === v.authorId &&
+    !head.agreedAt &&
+    Date.now() - head.updatedAt.getTime() < WORKSPACE_FOLD_MS
+  const base = folds ? WorkspaceModel.parse((await versionBefore(tx, ws.id, head.n)).model) : headModel
+  const changes = diffModels(base, v.model)
+  const counts = {
+    added: changes.filter((c) => c.change === 'added').length,
+    changed: changes.filter((c) => c.change === 'changed').length,
+    removed: changes.filter((c) => c.change === 'removed').length,
+  }
+  const summary = (v.summary?.trim() || changeSummary(changes, lang)).slice(0, 300)
+  let n: number
+  if (folds) {
+    n = head.n
+    await tx
+      .update(workspaceVersions)
+      // The introduction was written for the model before this change: it is written again on the next preview.
+      .set({ model: v.model, ops: [...(head.ops ?? []), ...v.ops].slice(-200), summary, ...counts, intro: null, updatedAt: sql`now()` })
+      .where(eq(workspaceVersions.id, head.id))
+  } else {
+    n = ws.headN + 1
+    await makeRoom(ctx, ws)
+    await tx.insert(workspaceVersions).values({
+      workspaceId: ws.id,
+      n,
+      model: v.model,
+      ops: v.ops,
+      summary,
+      source: v.source,
+      authorKind: v.authorKind,
+      authorId: v.authorId,
+      aiRunId: v.aiRunId ?? null,
+      ...counts,
+    })
+    await tx.update(workspaces).set({ headN: n, updatedAt: sql`now()` }).where(eq(workspaces.id, ws.id))
+  }
+  await recordEvent(ctx, {
+    type: 'workspace.version_created',
+    projectId: ws.projectId,
+    workItemId: ws.workItemId,
+    taskId: ws.taskId,
+    actorKind: v.authorKind === 'system' ? 'system' : v.authorKind,
+    payload: { workspaceId: ws.id, n, source: v.source, summary, ...(v.questionsTaskId ? { questionsTaskId: v.questionsTaskId } : {}) },
+  })
+  return n
+}
+
+/** The newest version before `n` (numbers have gaps once old versions are pruned). */
+async function versionBefore(db: Conn, workspaceId: string, n: number): Promise<VersionRow> {
+  const [v] = await db
+    .select()
+    .from(workspaceVersions)
+    .where(and(eq(workspaceVersions.workspaceId, workspaceId), lt(workspaceVersions.n, n)))
+    .orderBy(desc(workspaceVersions.n))
+    .limit(1)
+  if (!v) throw notFound()
+  return v
+}
+
+/** Versions pruned at once when a workspace is full. */
+export const WORKSPACE_PRUNE_BATCH = 50
+
+/**
+ * Makes room for a new version when the workspace keeps `WORKSPACE_VERSIONS_MAX` (security re-review of #176, L-2):
+ * the oldest versions go, not agreed ones first, never version 1, the head, the newest agreed one or one handed in.
+ * Messages that linked a pruned version lose the link. Recorded as `workspace.versions_pruned`. Refused
+ * (`too_many_versions`) only when nothing may go.
+ */
+async function makeRoom(ctx: WorkCtx, ws: WorkspaceRow): Promise<void> {
+  const { tx } = ctx
+  const [{ count } = { count: 0 }] = await tx.select({ count: sql<number>`count(*)::int` }).from(workspaceVersions).where(eq(workspaceVersions.workspaceId, ws.id))
+  if (count < WORKSPACE_VERSIONS_MAX) return
+  const handed = await tx
+    .select({ n: sql<number>`(${tasks.result}->'workspace'->>'versionN')::int` })
+    .from(tasks)
+    .where(sql`${tasks.result}->'workspace'->>'workspaceId' = ${ws.id}`)
+  const keep = [1, ws.headN, ...(ws.agreedN ? [ws.agreedN] : []), ...handed.map((h) => h.n).filter((x) => Number.isInteger(x))]
+  const gone = await tx
+    .select({ id: workspaceVersions.id, n: workspaceVersions.n })
+    .from(workspaceVersions)
+    .where(and(eq(workspaceVersions.workspaceId, ws.id), notInArray(workspaceVersions.n, keep)))
+    .orderBy(sql`${workspaceVersions.agreedAt} is not null`, asc(workspaceVersions.n))
+    .limit(Math.max(WORKSPACE_PRUNE_BATCH, count - WORKSPACE_VERSIONS_MAX + 1))
+  if (!gone.length) throw new HttpError(409, { error: 'invalid_state', reason: 'too_many_versions' })
+  const ns = gone.map((g) => g.n)
+  await tx.update(workspaceMessages).set({ versionN: null }).where(and(eq(workspaceMessages.workspaceId, ws.id), inArray(workspaceMessages.versionN, ns)))
+  await tx.delete(workspaceVersions).where(inArray(workspaceVersions.id, gone.map((g) => g.id)))
+  await recordEvent(ctx, {
+    type: 'workspace.versions_pruned',
+    projectId: ws.projectId,
+    workItemId: ws.workItemId,
+    taskId: ws.taskId,
+    payload: { workspaceId: ws.id, count: ns.length, from: Math.min(...ns), to: Math.max(...ns) },
+  })
+}
+
+async function lockWorkspace(tx: Tx, id: string): Promise<WorkspaceRow> {
+  const [row] = await tx.select().from(workspaces).where(eq(workspaces.id, id)).for('update')
+  if (!row) throw notFound()
+  return row
+}
+
+async function teamLang(deps: WorkDeps, projectId: string): Promise<'th' | 'en'> {
+  return (await projectLanguages(deps.db, deps.config, projectId)).team
+}
+
+/**
+ * `POST /workspaces/:id/ops`: a person's edit (the same operations the AI uses). Made against `base`: when the head
+ * moved meanwhile, operations on other elements apply on top; one on an element that changed since is refused
+ * (409 `conflict`, with the ids) so the person can look again.
+ */
+export async function editWorkspace(deps: WorkDeps, me: Me, id: string, input: { base: number; ops: WsOp[] }): Promise<{ n: number | null; problems: string[] }> {
+  const lang = await teamLang(deps, (await visibleWorkspace(deps.db, me, id)).projectId)
+  return runWork(deps, { id: me.id, kind: 'person' }, async (ctx) => {
+    const ws = await lockWorkspace(ctx.tx, id)
+    await requireEdit(ctx.tx, me, ws)
+    if (input.base > ws.headN) throw unprocessable('unknown_version')
+    if (input.base < ws.headN) {
+      const baseV = await versionOf(ctx.tx, ws.id, input.base)
+      const headV = await versionOf(ctx.tx, ws.id, ws.headN)
+      const moved = new Set(diffModels(WorkspaceModel.parse(baseV.model), WorkspaceModel.parse(headV.model)).map((c) => c.id))
+      const clash = input.ops.map((o) => ('id' in o ? o.id : null)).filter((x): x is string => !!x && moved.has(x))
+      if (clash.length) throw new HttpError(409, { error: 'invalid_state', reason: 'changed_since', ids: [...new Set(clash)], version: ws.headN })
+    }
+    const head = await versionOf(ctx.tx, ws.id, ws.headN)
+    const r = applyOps(WorkspaceModel.parse(head.model), input.ops, 'person')
+    if (!r.touched.length) throw unprocessable('ops_refused', r.problems)
+    const n = await putVersion(ctx, ws, { model: r.model, ops: input.ops, source: 'edit', authorKind: 'person', authorId: me.id, summary: null, fold: true }, lang)
+    return { n, problems: r.problems }
+  })
+}
+
+/** `POST /workspaces/:id/answers`: the requester's answers the model lacks come in as a version (one person's edit). */
+export async function importAnswers(deps: WorkDeps, me: Me, id: string): Promise<{ n: number | null }> {
+  const ws0 = await visibleWorkspace(deps.db, me, id)
+  const qt = await questionsTaskOf(deps.db, ws0)
+  const lang = await teamLang(deps, ws0.projectId)
+  return runWork(deps, { id: me.id, kind: 'person' }, async (ctx) => {
+    const ws = await lockWorkspace(ctx.tx, id)
+    await requireEdit(ctx.tx, me, ws)
+    const head = await versionOf(ctx.tx, ws.id, ws.headN)
+    const ops = answerOps(WorkspaceModel.parse(head.model), qt?.answers)
+    if (!ops.length) throw invalidState('no_new_answers')
+    const r = applyOps(WorkspaceModel.parse(head.model), ops, 'person')
+    const summary = lang === 'th' ? `คำตอบจากผู้ขอ ${r.touched.length} ข้อ` : `${r.touched.length} answers from the requester`
+    return { n: await putVersion(ctx, ws, { model: r.model, ops, source: 'answers', authorKind: 'person', authorId: me.id, summary, questionsTaskId: qt?.id ?? null }, lang) }
+  })
+}
+
+/** `POST /workspaces/:id/restore`: a new version equal to version `n` (nothing is deleted). */
+export async function restoreVersion(deps: WorkDeps, me: Me, id: string, n: number): Promise<{ n: number | null }> {
+  await visibleWorkspace(deps.db, me, id)
+  return runWork(deps, { id: me.id, kind: 'person' }, async (ctx) => {
+    const ws = await lockWorkspace(ctx.tx, id)
+    await requireEdit(ctx.tx, me, ws)
+    const v = await versionOf(ctx.tx, ws.id, n)
+    const lang = await teamLang(deps, ws.projectId)
+    const summary = lang === 'th' ? `กลับไปใช้ฉบับ ${n}` : `Back to version ${n}`
+    return { n: await putVersion(ctx, ws, { model: WorkspaceModel.parse(v.model), ops: [], source: 'restore', authorKind: 'person', authorId: me.id, summary }) }
+  })
+}
+
+/**
+ * `POST /workspaces/:id/agree`: marks version `n` agreed (ยืนยันฉบับนี้). Versions never change, so it stays as it is;
+ * the next change makes a new version. The newest agreed version is the one the document and the next step use.
+ */
+export async function agreeVersion(deps: WorkDeps, me: Me, id: string, n: number): Promise<void> {
+  await visibleWorkspace(deps.db, me, id)
+  await runWork(deps, { id: me.id, kind: 'person' }, async (ctx) => {
+    const ws = await lockWorkspace(ctx.tx, id)
+    await requireEdit(ctx.tx, me, ws)
+    const v = await versionOf(ctx.tx, ws.id, n)
+    if ((ws.agreedN ?? 0) < n) await ctx.tx.update(workspaces).set({ agreedN: n, updatedAt: sql`now()` }).where(eq(workspaces.id, ws.id))
+    if (v.agreedAt) return
+    await ctx.tx.update(workspaceVersions).set({ agreedAt: sql`now()`, agreedBy: me.id }).where(eq(workspaceVersions.id, v.id))
+    await recordEvent(ctx, { type: 'workspace.agreed', projectId: ws.projectId, workItemId: ws.workItemId, taskId: ws.taskId, payload: { workspaceId: ws.id, n } })
+  })
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The chat's bookkeeping (the turn itself is in turn.ts)
+
+/**
+ * Takes one of today's AI turns and the workspace's turn slot before the model is called: advisory locks on the person
+ * and the workspace serialize parallel messages; refused with 429 (`turn_limit`) or 409 (`turn_running`). Records the
+ * person's message. A taken turn counts even when the call fails (it may have been billed).
+ */
+export async function startTurn(db: Db, me: Me, ws: WorkspaceRow, text: string): Promise<{ messageId: string }> {
+  const day = bangkokDay()
+  return db.transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`workspace-turn:person:${me.id}`}, 0))`)
+    const [row] = await tx.select().from(workspaces).where(eq(workspaces.id, ws.id)).for('update')
+    if (!row) throw notFound()
+    if (turnBusy(row)) throw invalidState('turn_running')
+    if ((await turnsLeft(tx, ws.id, me.id, day)) <= 0) throw new HttpError(429, { error: 'rate_limited', reason: 'turn_limit' })
+    await tx.update(workspaces).set({ turnStartedAt: sql`now()` }).where(eq(workspaces.id, ws.id))
+    const [m] = await tx.insert(workspaceMessages).values({ workspaceId: ws.id, authorKind: 'person', personId: me.id, text: redactSecretsInProse(text), askedAi: true, day }).returning({ id: workspaceMessages.id })
+    return { messageId: m!.id }
+  })
+}
+
+/**
+ * Takes one of today's AI turns for the SRS introduction (security review of #176, M3): counted as a chat turn is,
+ * under the same lock, recorded as a message that is not shown in the chat. False when no turn is left.
+ */
+export async function takeIntroTurn(db: Db, me: Me, ws: WorkspaceRow): Promise<boolean> {
+  const day = bangkokDay()
+  return db.transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`workspace-turn:person:${me.id}`}, 0))`)
+    if ((await turnsLeft(tx, ws.id, me.id, day)) <= 0) return false
+    await tx.insert(workspaceMessages).values({ workspaceId: ws.id, authorKind: 'person', personId: me.id, text: '', askedAi: true, day, purpose: 'intro' })
+    return true
+  })
+}
+
+export async function endTurn(db: Db, workspaceId: string): Promise<void> {
+  await db.update(workspaces).set({ turnStartedAt: null }).where(eq(workspaces.id, workspaceId))
+}
+
+/** The chat so far, for the AI's prompt: the last turns, oldest first. */
+export async function recentChat(db: Conn, workspaceId: string, max = 12): Promise<{ authorKind: string; text: string }[]> {
+  const rows = await db
+    .select({ authorKind: workspaceMessages.authorKind, text: workspaceMessages.text })
+    .from(workspaceMessages)
+    .where(and(eq(workspaceMessages.workspaceId, workspaceId), eq(workspaceMessages.purpose, 'chat'), gte(workspaceMessages.createdAt, sql`now() - interval '30 days'`)))
+    .orderBy(desc(workspaceMessages.createdAt))
+    .limit(max)
+  return rows.reverse()
+}
+
+export { requireEdit, lockWorkspace }

@@ -459,7 +459,7 @@ export type StepCite = (s: { kind: 'knowledge' | 'item' | 'project'; title: stri
 
 /** What a step makes, in the words of its prompts. */
 export function stepWhat(kind: StepRunKind): string {
-  return ({ draft: 'draft', brief: 'decision brief', phase_plan: 'phase plan', deck: 'deck', replan: 're-plan', ask: 'answer' } as const)[kind]
+  return ({ draft: 'draft', brief: 'decision brief', phase_plan: 'phase plan', deck: 'deck', replan: 're-plan', ask: 'answer', workspace: 'requirement change' } as const)[kind]
 }
 
 /** What a run ends with. */

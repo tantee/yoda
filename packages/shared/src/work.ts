@@ -10,6 +10,7 @@ import { StepFilesState } from './agent-tasks.js'
 import { RunTests } from './run-tests.js'
 import { WaitReason } from './runner-queue.js'
 import { TaskViewData, TaskViewKey, TestCaseMark, viewMisfit } from './task-views.js'
+import { WorkspaceKind, WorkspaceRef } from './workspace.js'
 
 export { ActorKind }
 
@@ -165,6 +166,11 @@ export const TemplateTask = z.object({
    * with `agent.preset: "ui-mockup"` instead.
    */
   uiMockup: z.boolean().optional(),
+  /**
+   * 1.89.0 (docs/design/requirements-workspace.md): a person's task worked in the requirements workspace: its page
+   * offers "เปิดพื้นที่ทำงานข้อกำหนด", and the hand-off submits the SRS made from the agreed version.
+   */
+  workspace: WorkspaceKind.optional(),
   /** May be skipped by its rules (`skipWhen`, any holds): accepted at once with a note, its dependents go on. */
   optional: z.boolean().optional(),
   skipWhen: z.array(SkipRule).max(5).optional(),
@@ -479,6 +485,7 @@ export function workflowProblems(
       }
       if (task.skipWhen?.length && !task.optional) err('skip_not_optional', `task ${task.key} has skip rules but is not optional`, at)
       if (task.capture === 'code' && task.capability !== 'code-change') err('capture_code_not_code', `task ${task.key}: only a code-change task may capture code knowledge`, at)
+      if (task.workspace && (task.type !== 'human' || task.role === 'REQUESTER')) err('workspace_not_staff_human', `task ${task.key}: only a staff human task may be worked in the workspace`, at)
       if (task.capture && task.capture !== 'code' && task.type === 'ai') err('capture_on_ai', `task ${task.key}: knowledge is captured when people accept work (a review, approval or human task), not on an ai task`, at)
       earlierInStep.add(task.key)
     })
@@ -598,11 +605,13 @@ export const TaskResult = z.object({
    * it (plus the person's own text), so readers of `text` are unchanged. Absent for text-only results.
    */
   data: TaskViewData.optional(),
+  /** 1.89.0: the requirements workspace version the result was made from (set by the hand-off only, never a client). */
+  workspace: WorkspaceRef.optional(),
 })
 export type TaskResult = z.infer<typeof TaskResult>
 
 /** POST /tasks/:id/submit: a result, and the language the view's fields are written in as text (default Thai). */
-export const TaskSubmit = TaskResult.extend({
+export const TaskSubmit = TaskResult.omit({ workspace: true }).extend({
   lang: z.enum(['th', 'en']).optional(),
   /** With an approval: ทำได้ดี for the people whose work it approves (requester: ขอบคุณทีม). Never stored in the result. */
   kudos: KudosInput.optional(),
@@ -653,6 +662,8 @@ export const Task = z.object({
   gate: TaskGate.nullable().optional(),
   /** 1.52: the template task offers "ให้ runner ออกแบบหน้าจอ" (`TemplateTask.uiMockup`). Staff views only. */
   uiMockup: z.boolean().optional(),
+  /** 1.89.0: the task is worked in the requirements workspace (`TemplateTask.workspace`). Staff views only. */
+  workspace: WorkspaceKind.optional(),
   /** Work item detail and task detail (staff only): the task's latest runner run, null when none. Absent elsewhere. */
   run: TaskRunSummary.nullable().optional(),
   /** Alongside `run` (staff only): the task waits on a runner's question (an undecided parked discussion). */
@@ -973,6 +984,12 @@ export const EventType = z.enum([
   'chat.progress',
   /** Live-only (never stored in `events`): an agentic step's progress (payload `StepProgress`, 1.63.0). */
   'ai_step.progress',
+  /**
+   * 1.89.0, the requirements workspace: opened on a task (payload `{ workspaceId, taskId }`); a version was made
+   * (payload `{ workspaceId, n, source, summary }`, never the model); a version was agreed (payload `{ workspaceId, n }`);
+   * the SRS was handed in from a version (payload `{ workspaceId, n }`).
+   */
+  'workspace.opened', 'workspace.version_created', 'workspace.agreed', 'workspace.handed_off', 'workspace.task_changed', 'workspace.versions_pruned',
   /**
    * Agent tasks (payload `{ agentTaskId, … }`): created by a person, cancelled, a run's result submitted, kept or
    * discarded by a person, failed (three failed runs, or the timeout) or expired (no runner took it).

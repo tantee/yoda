@@ -81,6 +81,13 @@ export default defineNuxtConfig({
           file: fileURLToPath(new URL('./app/mockups/topic-agenda/TopicAgendaMockup.vue', import.meta.url)),
           meta: { layout: false },
         })
+        // docs/design/requirements-workspace.md, phase 1 as built: the real workspace screen with sample data.
+        pages.push({
+          name: 'mockup-workspace',
+          path: '/_mockups/workspace/:view?',
+          file: fileURLToPath(new URL('./app/mockups/workspace/WorkspaceMockup.vue', import.meta.url)),
+          meta: { layout: false },
+        })
         pages.push({
           name: 'mockup-project-bots',
           path: '/_mockups/project-bots/:view?',
@@ -102,8 +109,11 @@ export default defineNuxtConfig({
   // Never framed (clickjacking an Approve on the extension page): every path, so a case variant such as
   // /EXTENSION/connect (Vue Router ignores case, Nitro does not) is covered too; the portal is never embedded.
   routeRules: {
-    '/**': { headers: { 'Content-Security-Policy': "frame-ancestors 'none'", 'X-Frame-Options': 'DENY' } },
-    '/extension/**': { headers: { 'Content-Security-Policy': "frame-ancestors 'none'", 'X-Frame-Options': 'DENY' } },
+    // img-src: no image from another host is ever loaded (Markdown images are off, diagrams are cleaned; security
+    // review of #176, B1). The portal's own pictures are same-origin, blob: (attachments) or data: (QR codes).
+    // font-src: the fonts are self-hosted (assets/fonts.css); no style can fetch a font from elsewhere.
+    '/**': { headers: { 'Content-Security-Policy': "frame-ancestors 'none'; img-src 'self' data: blob:; font-src 'self' data:", 'X-Frame-Options': 'DENY' } },
+    '/extension/**': { headers: { 'Content-Security-Policy': "frame-ancestors 'none'; img-src 'self' data: blob:; font-src 'self' data:", 'X-Frame-Options': 'DENY' } },
   },
   css: ['~/assets/fonts.css', '@mdi/font/css/materialdesignicons.css', 'vuetify/styles', '~/assets/main.css'],
   build: { transpile: ['vuetify'] },
