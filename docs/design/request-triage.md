@@ -568,13 +568,26 @@ follow how often people press the buttons. All calls go through the gateway, so 
 | **C. Consolidate** | Merge and undo, split, co-requesters on work items (`work_item_requesters`), convert many / into phases, the board view, bulk actions, the cross-project `/inbox`, GitLab bulk import to the inbox, saved views | – |
 | **D. Service levels** | Triage SLAs with business hours and holidays, breach notices, aging badges, the deferred wake-up, the parked digest, the daily summary for requesters, reports | – |
 
+**Changes to phase A while it was built (2026-12-16):**
+
+- **Yoda Tester defects stay direct in phase A** (the coordinator's answer on D5). Every defect still becomes a work
+  item at once, as today, and is recorded as a converted request with source `tester`, so reports and later merges
+  see it. Defects are keyed by work item throughout Yoda Tester's contract, so the inbox for minor and major defects
+  moves to **phase C**, together with an extension update. That update must keep working with older Yoda servers
+  (an extension talking to a server without the inbox files defects as today).
+- **The deferred request returns on its date** in phase A: a daily job puts a deferred request whose date has come
+  back in the inbox as *triaging* and tells the triagers. Without it, *Defer until* would only be a label. Phase D
+  keeps the rest of the wake-up (reminders to the requester, the parked digest).
+
 Each phase is a release on its own, with the usual guides (`docs/guides/staff.md`, `requester.md` and the Thai
 versions) updated in the same release. Phase A alone already answers the request "nothing becomes work before it is
 triaged"; B and C make triage fast; D keeps it honest.
 
 ## 16. Decisions for the owner
 
-**Decided 2026-12-16: the recommended option of every row (D1–D17), as written.**
+**Decided 2026-12-16: the recommended option of every row (D1–D17), as written.** D5 is applied in two steps: in phase A
+every Tester defect stays direct and is recorded as a converted request; option (a)'s inbox for minor and major
+defects ships in phase C with the extension update (§15).
 
 | # | Decision | Options | Recommended (approved) |
 |---|---|---|---|
