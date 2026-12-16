@@ -989,7 +989,7 @@ export const EventType = z.enum([
    * (payload `{ workspaceId, n, source, summary }`, never the model); a version was agreed (payload `{ workspaceId, n }`);
    * the SRS was handed in from a version (payload `{ workspaceId, n }`).
    */
-  'workspace.opened', 'workspace.version_created', 'workspace.agreed', 'workspace.handed_off', 'workspace.task_changed',
+  'workspace.opened', 'workspace.version_created', 'workspace.agreed', 'workspace.handed_off', 'workspace.task_changed', 'workspace.versions_pruned',
   /**
    * Agent tasks (payload `{ agentTaskId, … }`): created by a person, cancelled, a run's result submitted, kept or
    * discarded by a person, failed (three failed runs, or the timeout) or expired (no runner took it).

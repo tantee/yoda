@@ -40,4 +40,16 @@ describe('diagram safety', () => {
     expect(out).toContain('marker-end="url(#arrow)"')
     expect(out).toMatch(/<rect width="5" height="5"\s*\/?>/)
   })
+  it('sees through CSS escapes (security re-review L-3)', () => {
+    const svg = String.raw`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10">
+<style>.a{background:\75 rl(http://127.0.0.1:9/a.png)} @\69mport "http://127.0.0.1:9/b.css"; @font-face{src:url(http://127.0.0.1:9/f.woff)}</style>
+<rect width="5" height="5" style="background:u\72l(http://127.0.0.1:9/c)"/>
+<rect width="6" height="6" style="fill:image-set('http://127.0.0.1:9/d.png' 1x)"/>
+<text>Patient</text>
+</svg>`
+    const out = cleanDiagramSvg(svg)
+    expect(out).not.toContain('127.0.0.1')
+    expect(out).not.toContain('\\')
+    expect(out).toMatch(/<text[^>]*>Patient<\/text>/)
+  })
 })

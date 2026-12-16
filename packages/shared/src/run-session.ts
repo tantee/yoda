@@ -130,6 +130,27 @@ export function redactSecrets(text: string): string {
   return out
 }
 
+/** A value that looks like a secret rather than a word: letters and digits together (6+), or one long run (16+). */
+const secretLike = (v: string) => (v.length >= 6 && /[A-Za-z]/.test(v) && /\d/.test(v)) || v.length >= 16
+
+/** `redactSecrets`'s rules for written prose: `NAME: value` masks the value only when it looks like a secret. */
+const PROSE_RULES: [RegExp, string | ((...m: string[]) => string)][] = RULES.map(([re, to]) =>
+  re.source.includes(SECRET_NAME)
+    ? [re, (m: string, q: string, name: string, sep: string, vq: string) => (secretLike(m.slice(q.length * 2 + name.length + sep.length + vq.length)) ? `${q}${name}${q}${sep}${vq}${R}` : m)]
+    : [re, to],
+)
+
+/**
+ * As `redactSecrets`, for prose people write (requirements, a requirement chat): "Password: at least 12 characters"
+ * or "Token: expires after 15 minutes" keep their words, while `PASSWORD=s3cr3tValue`, token shapes, keys, credentials
+ * in URLs, Thai ID and HN numbers are masked as always (security re-review of #176, L-4).
+ */
+export function redactSecretsInProse(text: string): string {
+  let out = text
+  for (const [re, to] of PROSE_RULES) out = out.replace(re, to as string)
+  return out
+}
+
 /** Every value of a `name=value` list (cookies, a query or fragment), with the names kept. */
 const maskPairs = (list: string) => list.replace(/([^=;&\s"'<>]+)=([^;&\s"'<>]*)/g, (_m, k) => `${k}=${R}`)
 

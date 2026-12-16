@@ -1,11 +1,12 @@
 import type { FastifyInstance } from 'fastify'
 import { applyOps, emptyModel, WORKSPACE_VERSIONS_MAX, type Task, type WorkItemDetail, type WorkspaceDocument, type WorkspaceView } from '@yoda/shared'
 import { MockLanguageModelV4 } from 'ai/test'
-import { and, eq } from 'drizzle-orm'
+import { and, eq, sql } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { AiGateway } from '../src/ai/gateway.js'
 import { aiStepRuns, events, knowledgeEntries, projects, tasks, workspaceMessages, workspaces, workspaceVersions } from '../src/db/schema.js'
 import { modelForPrompt } from '../src/workspace/turn.js'
+import { WORKSPACE_PRUNE_BATCH } from '../src/workspace/service.js'
 import { InlineJobQueue } from '../src/jobs/queue.js'
 import { LiveBus } from '../src/live/bus.js'
 import { bangkokDay } from '../src/work/briefing.js'
@@ -391,26 +392,74 @@ describe('requirements workspace', () => {
       expect(doc.markdown.match(/^```mermaid$/gm)).toHaveLength(1)
     }, 60_000)
 
-    it('M1: the history carries no models; the version cap and the change rate are enforced', async () => {
+    it('M1: the history carries no models; the change rate is limited', async () => {
       const p = await project()
       const { taskId } = await atClarify(p)
       const ws = await open(ba, taskId)
       const view = (await call(ba, 'GET', `/workspaces/${ws.id}`)).json() as WorkspaceView
       expect(Object.keys(view.versions[0]!)).not.toContain('model')
-      // At the cap, a change is refused (hand in or split the item).
-      const db = await testDb()
-      await db.update(workspaceVersions).set({ n: WORKSPACE_VERSIONS_MAX }).where(eq(workspaceVersions.workspaceId, ws.id))
-      await db.update(workspaces).set({ headN: WORKSPACE_VERSIONS_MAX }).where(eq(workspaces.id, ws.id))
-      const res = await call(ba, 'POST', `/workspaces/${ws.id}/ops`, { base: WORKSPACE_VERSIONS_MAX, ops: [{ op: 'add', kind: 'slice', fields: { title: 'รุ่นแรก' } }] })
-      expect(res.statusCode).toBe(409)
-      expect(res.json()).toMatchObject({ reason: 'too_many_versions' })
       // Sixty changes a minute per person; the sixty-first waits.
-      for (let i = 0; i < 59; i++) await call(ba, 'POST', `/workspaces/${ws.id}/agree`, { n: WORKSPACE_VERSIONS_MAX })
-      const limited = await call(ba, 'POST', `/workspaces/${ws.id}/agree`, { n: WORKSPACE_VERSIONS_MAX })
+      for (let i = 0; i < 60; i++) await call(ba, 'POST', `/workspaces/${ws.id}/agree`, { n: 1 })
+      const limited = await call(ba, 'POST', `/workspaces/${ws.id}/agree`, { n: 1 })
       expect(limited.statusCode).toBe(429)
       expect(limited.json()).toMatchObject({ error: 'rate_limited' })
       expect(limited.headers['retry-after']).toBeDefined()
+      // A restore has its own, lower limit.
+      for (let i = 0; i < 10; i++) await call(pm, 'POST', `/workspaces/${ws.id}/restore`, { n: 1 })
+      expect((await call(pm, 'POST', `/workspaces/${ws.id}/restore`, { n: 1 })).statusCode).toBe(429)
     }, 120_000)
+
+    it('L-2: a full workspace prunes its oldest versions instead of refusing a change', async () => {
+      const p = await project()
+      const { taskId } = await atClarify(p)
+      const ws = await open(ba, taskId)
+      const db = await testDb()
+      // Versions 2 … 500 (copies of version 1); version 3 is agreed; a chat message links version 2.
+      await db.execute(sql`insert into workspace_versions (workspace_id, n, model, source, author_kind, summary)
+        select workspace_id, g, model, 'edit', 'person', 'v' || g from workspace_versions, generate_series(2, ${WORKSPACE_VERSIONS_MAX}) g
+        where workspace_id = ${ws.id} and n = 1`)
+      await db.update(workspaceVersions).set({ agreedAt: new Date() }).where(and(eq(workspaceVersions.workspaceId, ws.id), eq(workspaceVersions.n, 3)))
+      await db.update(workspaces).set({ headN: WORKSPACE_VERSIONS_MAX, agreedN: 3 }).where(eq(workspaces.id, ws.id))
+      await db.insert(workspaceMessages).values({ workspaceId: ws.id, authorKind: 'ai', personId: ba.id, text: 'made v2', versionN: 2 })
+
+      const res = await call(ba, 'POST', `/workspaces/${ws.id}/ops`, { base: WORKSPACE_VERSIONS_MAX, ops: [{ op: 'add', kind: 'slice', fields: { title: 'รุ่นแรก' } }] })
+      expect(res.statusCode, res.body).toBe(200)
+      expect(res.json()).toMatchObject({ n: WORKSPACE_VERSIONS_MAX + 1 })
+      const left = (await db.select({ n: workspaceVersions.n }).from(workspaceVersions).where(eq(workspaceVersions.workspaceId, ws.id))).map((r) => r.n)
+      expect(left).toHaveLength(WORKSPACE_VERSIONS_MAX - WORKSPACE_PRUNE_BATCH + 1)
+      // Version 1, the agreed one and the head stay; the oldest others went.
+      expect(left).toEqual(expect.arrayContaining([1, 3, WORKSPACE_VERSIONS_MAX, WORKSPACE_VERSIONS_MAX + 1]))
+      expect(left).not.toContain(2)
+      // 2 and 4 … 52 (version 3 is agreed and stays).
+      expect(left).not.toContain(52)
+      expect(left).toContain(53)
+      const [pruned] = await db.select({ payload: events.payload }).from(events).where(eq(events.type, 'workspace.versions_pruned'))
+      expect(pruned!.payload).toEqual({ workspaceId: ws.id, count: WORKSPACE_PRUNE_BATCH, from: 2, to: 52 })
+      const view = (await call(ba, 'GET', `/workspaces/${ws.id}`)).json() as WorkspaceView
+      expect(view.messages.find((m) => m.text === 'made v2')!.versionN).toBeNull()
+      // An edit that folds into the head after the pruning compares with the version before it (a gap below).
+      expect((await call(ba, 'POST', `/workspaces/${ws.id}/ops`, { base: WORKSPACE_VERSIONS_MAX + 1, ops: [{ op: 'add', kind: 'slice', fields: { title: 'รุ่นสอง' } }] })).json()).toMatchObject({ n: WORKSPACE_VERSIONS_MAX + 1 })
+    }, 120_000)
+
+    it('L-5: an edit folded into a version drops the introduction written for it', async () => {
+      const p = await project()
+      const { taskId } = await atClarify(p)
+      const ws = await open(ba, taskId)
+      await call(ba, 'POST', `/workspaces/${ws.id}/ops`, { base: 1, ops: [{ op: 'update', id: 'US-1', fields: { priority: 'must' } }] })
+      draft.state.oneCall = JSON.stringify({ intro: 'Patients move their own follow-up appointments.' })
+      expect((await call(ba, 'POST', `/workspaces/${ws.id}/document`, { n: 2, intro: true })).json()).toMatchObject({ aiIntro: true })
+      const db = await testDb()
+      const intro = async () => (await db.select({ intro: workspaceVersions.intro }).from(workspaceVersions).where(and(eq(workspaceVersions.workspaceId, ws.id), eq(workspaceVersions.n, 2))))[0]!.intro
+      const written = await intro()
+      expect(written).toBeTruthy()
+      // The same person a moment later: folded into version 2, whose introduction no longer fits.
+      expect((await call(ba, 'POST', `/workspaces/${ws.id}/ops`, { base: 2, ops: [{ op: 'remove', id: 'OS-1' }] })).json()).toMatchObject({ n: 2 })
+      expect(await intro()).toBeNull()
+      await call(ba, 'POST', `/workspaces/${ws.id}/agree`, { n: 2 })
+      expect((await call(ba, 'POST', `/workspaces/${ws.id}/handoff`, { n: 2 })).statusCode).toBe(200)
+      const [t] = await db.select().from(tasks).where(eq(tasks.id, taskId))
+      expect((t!.result as { text: string }).text).not.toContain(written!)
+    }, 60_000)
 
     it('M2: only an editor or the assignee moves the workspace to a newer live task, and it is recorded', async () => {
       const p = await project()

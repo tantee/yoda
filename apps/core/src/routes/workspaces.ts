@@ -21,6 +21,11 @@ export function workspaceRoutes(app: FastifyInstance): void {
     { max: 600, windowMs: 3_600_000 },
   ])
   const documentLimit = new RateLimiter([{ max: 20, windowMs: 60_000 }])
+  // A restore has no use for bursts (security re-review L-2): 10 a minute, 30 an hour, on top of the change limit.
+  const restoreLimit = new RateLimiter([
+    { max: 10, windowMs: 60_000 },
+    { max: 30, windowMs: 3_600_000 },
+  ])
   const limit = (limiter: RateLimiter, request: FastifyRequest, reply: FastifyReply) => {
     const r = limiter.take(request.me.id)
     if (!r.ok) {
@@ -65,6 +70,7 @@ export function workspaceRoutes(app: FastifyInstance): void {
   app.post('/workspaces/:id/restore', async (request, reply) => {
     requireStaff(request)
     limit(writeLimit, request, reply)
+    limit(restoreLimit, request, reply)
     const { id } = IdParams.parse(request.params)
     await restoreVersion(deps(), request.me, id, WorkspaceVersionInput.parse(request.body).n)
     return workspaceView(deps(), request.me, id)

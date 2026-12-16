@@ -111,8 +111,9 @@ export default defineNuxtConfig({
   routeRules: {
     // img-src: no image from another host is ever loaded (Markdown images are off, diagrams are cleaned; security
     // review of #176, B1). The portal's own pictures are same-origin, blob: (attachments) or data: (QR codes).
-    '/**': { headers: { 'Content-Security-Policy': "frame-ancestors 'none'; img-src 'self' data: blob:", 'X-Frame-Options': 'DENY' } },
-    '/extension/**': { headers: { 'Content-Security-Policy': "frame-ancestors 'none'; img-src 'self' data: blob:", 'X-Frame-Options': 'DENY' } },
+    // font-src: the fonts are self-hosted (assets/fonts.css); no style can fetch a font from elsewhere.
+    '/**': { headers: { 'Content-Security-Policy': "frame-ancestors 'none'; img-src 'self' data: blob:; font-src 'self' data:", 'X-Frame-Options': 'DENY' } },
+    '/extension/**': { headers: { 'Content-Security-Policy': "frame-ancestors 'none'; img-src 'self' data: blob:; font-src 'self' data:", 'X-Frame-Options': 'DENY' } },
   },
   css: ['~/assets/fonts.css', '@mdi/font/css/materialdesignicons.css', 'vuetify/styles', '~/assets/main.css'],
   build: { transpile: ['vuetify'] },

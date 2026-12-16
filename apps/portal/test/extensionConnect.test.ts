@@ -121,7 +121,7 @@ describe('the approve page', () => {
   })
   it('no page loads an image from another host (security review of #176, B1)', () => {
     const cfg = readFileSync(new URL('../nuxt.config.ts', import.meta.url), 'utf8')
-    expect(cfg).toMatch(/'\/\*\*':\s*\{\s*headers:\s*\{\s*'Content-Security-Policy':\s*"frame-ancestors 'none'; img-src 'self' data: blob:"/)
+    expect(cfg).toMatch(/'\/\*\*':\s*\{\s*headers:\s*\{\s*'Content-Security-Policy':\s*"frame-ancestors 'none'; img-src 'self' data: blob:; font-src 'self' data:"/)
   })
   it('/extension/connect is not behind the staff guard: a requester gets the page and its own message', () => {
     expect(isStaffPath('/extension/connect')).toBe(false)

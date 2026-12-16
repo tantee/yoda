@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { renderToString } from '@vue/test-utils'
-import { applyOps, emptyModel, NFR_CATEGORIES, PRIORITIES, WS_KINDS, FLOW_NODE_TYPES, type WsOp } from '@yoda/shared'
+import { applyOps, emptyModel, srsMarkdown, NFR_CATEGORIES, PRIORITIES, WS_KINDS, FLOW_NODE_TYPES, type WsOp } from '@yoda/shared'
 import { describe, expect, it } from 'vitest'
 import { defineComponent, h } from 'vue'
 import { createVuetify } from 'vuetify'
@@ -10,6 +10,7 @@ import History from '../app/components/workspace/History.vue'
 import Questions from '../app/components/workspace/Questions.vue'
 import StoryMap from '../app/components/workspace/StoryMap.vue'
 import { diff7, sampleView, v6, v7 } from '../app/mockups/workspace/sample'
+import { renderMarkdown } from '../app/utils/markdown'
 import { chatClosedKey, EDIT_FIELDS, editOps, formOf, requirementTree, storyMap, workspaceErrorKey } from '../app/utils/workspace'
 
 // The requirements workspace (1.89.0): docs/design/requirements-workspace.md phase 1.
@@ -163,5 +164,27 @@ describe('words', () => {
     ]
     const missing = [...keys, ...dynamic].flatMap((k) => (['th', 'en'] as const).filter((l) => typeof lookup(LOCALES[l], k) !== 'string').map((l) => `${l}: ${k}`))
     expect(missing).toEqual([])
+  })
+})
+
+describe('links in the SRS (security re-review L-6)', () => {
+  it('model text makes no link, even rendered with links on, and reads the same', () => {
+    const m = applyOps(
+      v7,
+      [
+        { op: 'update', id: 'US-1', fields: { title: 'See [the design](https://attacker.example/d?c=secret) and <https://attacker.example/x>' } },
+        { op: 'add', kind: 'rule', fields: { title: 'Mock-up at https://attacker.example/m?d=1, www.attacker.com/p, attacker.com/q or mail me@attacker.com' } },
+      ],
+      'ai',
+    ).model
+    const md = srsMarkdown(m, { lang: 'en', title: 'Visit evil.example.com', versionN: 7, agreedAt: null, intro: 'Read more at http://attacker.example/i' })
+    for (const html of [renderMarkdown(md), renderMarkdown(md, { links: false })]) {
+      expect(html).not.toMatch(/<a\b/)
+      expect(html).toContain('https://attacker.example/m?d=1')
+      expect(html).toContain('[the design](https://attacker.example/d?c=secret)')
+    }
+    // A link in text people write elsewhere still works by default; off when asked.
+    expect(renderMarkdown('see https://example.org')).toContain('<a href="https://example.org"')
+    expect(renderMarkdown('see https://example.org and [x](https://example.org)', { links: false })).not.toMatch(/<a\b/)
   })
 })

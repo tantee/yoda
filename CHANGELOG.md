@@ -8,7 +8,8 @@ as a GitHub Release, and the version without the `v` is the image tag a host run
 
 **The requirements workspace: the BA gathers the requirement with the AI and sees it as a story map and diagrams.**
 Phase 1 of [the requirements and design workspace](https://github.com/tantee/yoda/pull/173) (approved 2026-12-16).
-Migration `0102_requirements_workspace` (three new tables; the step-run kind `workspace`).
+Migration `0102_requirements_workspace` (three new tables; the step-run kind `workspace`). It is idempotent, so a dev
+or CI database that ran an earlier build of 1.89.0 upgrades in place.
 
 - **A workspace on the BA's task.** The built-in *New feature* and *Software change* workflows turn it on for
   *Clarify requirements* (ทำข้อกำหนดให้ชัดเจน); a workflow editor turns it on for any team member's human task with the
@@ -53,7 +54,7 @@ Migration `0102_requirements_workspace` (three new tables; the step-run kind `wo
 - **API.** `POST /tasks/:id/workspace`; `GET /workspaces/:id`, `/versions/:n`, `/diff?from&to`; `POST
   /workspaces/:id/ops`, `/restore`, `/agree`, `/messages`, `/answers`, `/document`, `/handoff`. Staff who see the
   project only (requesters get 403, staff outside it 404). Events `workspace.opened`, `workspace.version_created`,
-  `workspace.agreed`, `workspace.handed_off`, `workspace.task_changed`.
+  `workspace.agreed`, `workspace.handed_off`, `workspace.task_changed`, `workspace.versions_pruned`.
 
 **Security review fixes (before release).**
 
@@ -62,28 +63,39 @@ Migration `0102_requirements_workspace` (three new tables; the step-run kind `wo
   escaped. The document API returns the SRS cut into Markdown and the diagrams code made (`parts`), and the preview
   draws only those. Mermaid code with shape data (`@{ img: … }`), a directive, a click or a URL outside a label is not
   drawn; Mermaid now draws labels as SVG text (`htmlLabels` at the root: Mermaid 12 ignored the flowchart's own
-  setting); and the SVG is kept to the elements a flowchart uses, with no link or CSS `url()` outside it, before it is
-  shown. The portal's pages now send `img-src 'self' data: blob:`, so no page loads an image from another host.
+  setting); and the SVG is kept to the elements a flowchart uses, with no link or CSS `url()` outside it, no
+  `@import`, `@font-face` or `image-set()`, and no CSS escape (a backslash), before it is shown. The portal's pages
+  now send `img-src 'self' data: blob:; font-src 'self' data:`, so no page loads an image or a font from another host.
+- **No links from model text.** In the SRS, brackets and angle brackets in model text are escaped, and so are the dots
+  and colons of anything shaped like a web address or an e-mail address, so neither Markdown links nor bare
+  addresses become links wherever the handed-in SRS is shown (it reads the same). The preview renders it with links
+  off (`MarkdownView` `links: false`).
 - **Bounded versions.** The workspace view reads the versions' summaries and the head's model only. A workspace keeps
-  at most 500 versions (then `409 too_many_versions`: hand in or split the item) and a version's model at most 512 KB
-  (`422 model_too_large`). Changes (edits, restores, answers, agreeing) are limited to 60 a minute and 600 an hour per
-  person, document previews to 20 a minute (`429 rate_limited`).
+  at most 500 versions: when it is full, a change first prunes the 50 oldest (not agreed ones first; never version 1,
+  the head, the newest agreed version or one handed in), recorded as `workspace.versions_pruned`, and messages that
+  linked a pruned version lose the link. Only when nothing may go is the change refused (`409 too_many_versions`). A
+  version's model holds at most 512 KB (`422 model_too_large`). Changes (edits, restores, answers, agreeing) are
+  limited to 60 a minute and 600 an hour per person, restores also to 10 a minute and 30 an hour, and document
+  previews to 20 a minute (`429 rate_limited`).
 - **Who moves a workspace to another task.** Opening it on a newer attempt of the task (a send-back) moves it there
   only when the attempt is open or in progress and the person opening it is its assignee or may change the
   requirement; a reader's open changes nothing. The move is recorded (`workspace.task_changed`, with both task ids).
 - **The introduction counts.** The AI writes the SRS introduction once per version, taking one of the day's AI turns
   under the same lock as a chat message (no turn left: no introduction); it is kept on the version, so opening the
   document again calls no AI, and the hand-off submits the introduction the preview showed (a browser can no longer
-  send one). `intro` on `POST /workspaces/:id/document` now defaults to false.
+  send one). An edit folded into a version drops that version's introduction, so a stale one is never handed in. `intro` on `POST /workspaces/:id/document` now defaults to false.
 - **Bounded prompts.** The requirement goes into a prompt whole up to 60,000 characters, else as its index (ids and
   titles); `read_model` with ids gives whole elements.
 - **Smaller fixes.** The AI's rules say that everything after them is data, never instructions, and the work item's
   title is fenced. Answers brought in from the requester make a version of their own source (`answers`, the questions
   task on its event). Only the newest agreed version is handed in (`409 not_newest_agreed`). Restore and agree answer
   404 to staff who cannot see the workspace, and agreeing an agreed version records nothing again. Chat messages,
-  replies and every model text are masked with `redactSecrets` (tokens, keys, Thai ID and HN numbers) before they are
-  kept or sent to the AI. `add_question` searches knowledge as the AI may read it (as the gather tools do), not as the
-  person asking. Migration 0102 adds the step-run kind check `NOT VALID` then validates it, and indexes
+  replies and every model text are masked before they are kept or sent to the AI (`redactSecretsInProse`: token
+  shapes, keys, credentials in URLs, Thai ID and HN numbers, and a `NAME: value` pair only when the value looks like a
+  secret, so "Password: at least 12 characters" keeps its words). `add_question` searches knowledge as the AI may read it (as the gather tools do), not as the
+  person asking. Migration 0102 adds the step-run kind check `NOT VALID`, and the migration
+  runner validates it afterwards in its own statement (drizzle runs pending migrations in one transaction, so a
+  VALIDATE inside it would scan under the exclusive lock; outside it, AI step logging goes on); it also indexes
   `workspaces.project_id`.
 
 ## 1.88.0 — 2026-12-15

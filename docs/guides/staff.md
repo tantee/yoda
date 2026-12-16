@@ -901,7 +901,9 @@ switch **Requirements workspace** (พื้นที่ทำงานข้อ
 - **Change it yourself.** Click any card to edit it, or use **+**. This is the whole way of working in a project that
   sends nothing to AI: there is no chat there.
 - **Versions.** Every change is a version. Pick one in *History* to see it and what changed; **กลับไปใช้ฉบับ N**
-  makes a new version equal to it (nothing is lost). **ยืนยันฉบับนี้** agrees a version: it never changes again.
+  makes a new version equal to it. **ยืนยันฉบับนี้** agrees a version: it never changes again. A workspace keeps 500
+  versions; when it is full, the oldest ones go, those not agreed first (never version 1, the newest, the newest
+  agreed one or one handed in).
 - **The requester's answers.** *Open questions* links the requester's questions task; answers the requirement does
   not have yet come in with **นำคำตอบใหม่เข้า**.
 - **The SRS.** **สร้างเอกสาร SRS** makes the document from the agreed version (the AI writes only a short

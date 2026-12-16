@@ -3,7 +3,8 @@ import { hasTranslatedMark, type WorkLanguage } from '@yoda/shared'
 import { computed, ref, useApi, useI18n, useMe, watch } from '#imports'
 import { renderMarkdown } from '~/utils/markdown'
 
-const props = defineProps<{ source: string }>()
+/** `links: false`: no link is made (Markdown links and bare addresses stay text), for documents others wrote. */
+const props = withDefaults(defineProps<{ source: string; links?: boolean }>(), { links: true })
 const { t } = useI18n()
 const api = useApi()
 const { me } = useMe()
@@ -27,8 +28,8 @@ watch(
   { immediate: true },
 )
 // markdown-it runs with html disabled, so this is the one place v-html is allowed.
-const html = computed(() => renderMarkdown(props.source ?? ''))
-const originalHtml = computed(() => (original.value ? renderMarkdown(original.value.text) : ''))
+const html = computed(() => renderMarkdown(props.source ?? '', { links: props.links }))
+const originalHtml = computed(() => (original.value ? renderMarkdown(original.value.text, { links: props.links }) : ''))
 const originalLang = computed(() => (original.value?.lang === 'th' ? t('settings.option.th') : t('settings.option.en')))
 </script>
 

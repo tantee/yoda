@@ -38,7 +38,7 @@ const parts = computed(() => props.doc?.parts ?? [])
       <p v-if="doc.aiIntro" class="text-caption text-medium-emphasis mb-2"><v-icon icon="mdi-creation-outline" size="14" color="ai" aria-hidden="true" /> {{ t('workspace.doc.aiIntro') }}</p>
       <article class="ws-doc">
         <template v-for="(p, i) in parts" :key="i">
-          <MarkdownView v-if="p.kind === 'md'" :source="p.text" />
+          <MarkdownView v-if="p.kind === 'md'" :source="p.text" :links="false" />
           <WorkspaceMermaid v-else :code="p.code" :label="t('workspace.diagram.title')" class="my-3" />
         </template>
       </article>

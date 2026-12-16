@@ -19,6 +19,8 @@ import {
   unknownIdsIn,
   useCaseMermaid,
   WS_LIMITS,
+  redactSecrets,
+  redactSecretsInProse,
   type WorkspaceModel,
   type WsOp,
 } from '../src/index.js'
@@ -336,5 +338,19 @@ describe('Mermaid and the SRS', () => {
     const seeded = seedModel({ answers })
     expect(shown(seeded.questions[0]!.title)).not.toContain('1234567')
     expect(answerOps(seeded, answers)).toEqual([])
+  })
+
+  it('keeps ordinary requirement wording while masking what looks like a secret (security re-review L-4)', () => {
+    const keep = ['Password: at least 12 characters, one digit', 'Token: expires after 15 minutes', 'API key: shown once, then hidden', 'Session key: none']
+    for (const k of keep) expect(redactSecretsInProse(k)).toBe(k)
+    // The full filter (logs, run steps) still masks these.
+    expect(redactSecrets('Password: at least 12 characters')).toContain('[redacted]')
+    const token = ['glpat', 'abcdefghijklmnopqrst'].join('-')
+    for (const secret of ['PASSWORD=s3cr3tValue', `api_key: ${['9f8e7d', '6c5b4a'].join('')}`, `token ${token}`, 'DB_PASS=correcthorsebatterystaple']) {
+      expect(redactSecretsInProse(secret)).toContain('[redacted]')
+    }
+    expect(redactSecretsInProse('HN 1234567 and 1-2345-67890-12-3')).toBe('HN [redacted] and [id redacted]')
+    const m = applyOps(emptyModel(), [{ op: 'add', kind: 'rule', fields: { title: 'Password: at least 12 characters' } }], 'person').model
+    expect(shown(m.rules[0]!.title)).toBe('Password: at least 12 characters')
   })
 })

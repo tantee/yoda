@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { redactSecrets } from './run-session.js'
+import { redactSecretsInProse } from './run-session.js'
 import type { QuestionsData, RequirementsData } from './task-views.js'
 
 /**
@@ -270,10 +270,10 @@ const textOf = (s: string, author: WsAuthor): WsText => (author === 'ai' ? { tea
 
 /**
  * A text set by an operation: unchanged wording keeps its translation. Secrets and personal identifiers are masked
- * first (`redactSecrets`): the model goes to the AI and into the SRS (security review of #176, L5).
+ * first (`redactSecretsInProse`, which keeps wording such as "Password: 12 characters"): the model goes to the AI and into the SRS (security review of #176, L5).
  */
 function setText(prev: WsText | null | undefined, raw: string, author: WsAuthor, texts: WsText[]): WsText {
-  const s = redactSecrets(raw)
+  const s = redactSecretsInProse(raw)
   if (prev && (author === 'ai' ? prev.en === s : prev.team === s)) return prev
   const t = textOf(s, author)
   if (author === 'ai') texts.push(t)
@@ -601,7 +601,7 @@ export const openQuestions = (m: WorkspaceModel): WsQuestion[] => m.questions.fi
 /** Version 1: the stories, out of scope and questions of the AI draft (its form fields) and the requester's answers. */
 export function seedModel(input: { requirements?: RequirementsData | null; answers?: QuestionsData | null }): WorkspaceModel {
   const m = emptyModel()
-  const t = (s: string): WsText => ({ team: redactSecrets(s), en: null })
+  const t = (s: string): WsText => ({ team: redactSecretsInProse(s), en: null })
   const req = input.requirements
   for (const s of (req?.stories ?? []).slice(0, WS_LIMITS.stories)) {
     const sid = nextId(m, 'story')
@@ -641,10 +641,10 @@ export function answerOps(m: WorkspaceModel, answers: QuestionsData | null | und
   for (const a of answers?.answers ?? []) {
     const text = answerText(a)
     if (!text) continue
-    // The model's texts are masked (`redactSecrets`): compare masked with masked.
-    const q = m.questions.find((x) => shown(x.title).trim() === redactSecrets(a.question).trim())
+    // The model's texts are masked (`redactSecretsInProse`): compare masked with masked.
+    const q = m.questions.find((x) => shown(x.title).trim() === redactSecretsInProse(a.question).trim())
     if (q) {
-      if (shown(q.answer).trim() !== redactSecrets(text).trim()) ops.push({ op: 'update', id: q.id, fields: { answer: text.slice(0, 2000) } })
+      if (shown(q.answer).trim() !== redactSecretsInProse(text).trim()) ops.push({ op: 'update', id: q.id, fields: { answer: text.slice(0, 2000) } })
     } else if (room-- > 0) {
       ops.push({ op: 'add', kind: 'question', fields: { title: a.question.slice(0, 1000), answer: text.slice(0, 2000) } })
     }
@@ -799,17 +799,26 @@ const H = {
 }
 
 /**
- * Model text in the SRS's Markdown: on one line, with the characters that open code (backticks, tildes) or escape them
- * escaped, so no text a person or the AI wrote can start a fence (a Mermaid block of its own) or end one.
+ * Model text as SRS Markdown that cannot be code, a diagram or a link (security reviews of #176, B1 and L-6): the
+ * characters that open code (backticks, tildes) or a link (brackets, angle brackets) or escape them are escaped, and
+ * so are the dots and colons of anything shaped like a web address, so Markdown's linkify finds no link. Escapes
+ * render as the plain character, so the text reads the same.
  */
+function srsEscape(line: string): string {
+  return line
+    .replace(/[\\`~[\]<>]/g, (c) => `\\${c}`)
+    .replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+|\b(?:[\p{L}\p{N}_-]+\.)+[a-z]{2,}\b\S*|\b[^\s@]+@[^\s@]+\.[a-z]{2,}\b/giu, (url) => url.replace(/[.:@]/g, (c) => `\\${c}`))
+}
+
+/** Model text in the SRS on one line (a title, a criterion, an answer): see `srsEscape`. */
 export function srsInline(s: string): string {
-  return s.replace(/\s+/g, ' ').trim().replace(/[\\`~]/g, (c) => `\\${c}`)
+  return srsEscape(s.replace(/\s+/g, ' ').trim())
 }
 /** As `srsInline`, keeping the line breaks (the introduction, a flow's detail). */
 export function srsBlock(s: string): string {
   return s
     .split(/\r?\n/)
-    .map((l) => l.trim().replace(/[\\`~]/g, (c) => `\\${c}`))
+    .map((l) => srsEscape(l.trim()))
     .join('\n')
     .trim()
 }

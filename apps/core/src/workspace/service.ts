@@ -4,7 +4,7 @@ import {
   diffModels,
   emptyModel,
   QuestionsData,
-  redactSecrets,
+  redactSecretsInProse,
   RequirementsData,
 
   seedModel,
@@ -23,7 +23,7 @@ import {
   type WsOp,
   type WsVersionSource,
 } from '@yoda/shared'
-import { and, asc, desc, eq, gte, inArray, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, gte, inArray, lt, notInArray, sql } from 'drizzle-orm'
 import { forbidden, HttpError, invalidState, notFound } from '../auth/plugin.js'
 import type { Db, Tx } from '../db/client.js'
 import { aiStepRuns, people, projects, tasks, workItems, workspaceMessages, workspaces, workspaceVersions } from '../db/schema.js'
@@ -375,7 +375,7 @@ export async function putVersion(ctx: WorkCtx, ws: WorkspaceRow, v: NewVersion, 
     head.authorId === v.authorId &&
     !head.agreedAt &&
     Date.now() - head.updatedAt.getTime() < WORKSPACE_FOLD_MS
-  const base = folds ? WorkspaceModel.parse((await versionOf(tx, ws.id, head.n - 1)).model) : headModel
+  const base = folds ? WorkspaceModel.parse((await versionBefore(tx, ws.id, head.n)).model) : headModel
   const changes = diffModels(base, v.model)
   const counts = {
     added: changes.filter((c) => c.change === 'added').length,
@@ -388,11 +388,12 @@ export async function putVersion(ctx: WorkCtx, ws: WorkspaceRow, v: NewVersion, 
     n = head.n
     await tx
       .update(workspaceVersions)
-      .set({ model: v.model, ops: [...(head.ops ?? []), ...v.ops].slice(-200), summary, ...counts, updatedAt: sql`now()` })
+      // The introduction was written for the model before this change: it is written again on the next preview.
+      .set({ model: v.model, ops: [...(head.ops ?? []), ...v.ops].slice(-200), summary, ...counts, intro: null, updatedAt: sql`now()` })
       .where(eq(workspaceVersions.id, head.id))
   } else {
     n = ws.headN + 1
-    if (n > WORKSPACE_VERSIONS_MAX) throw new HttpError(409, { error: 'invalid_state', reason: 'too_many_versions' })
+    await makeRoom(ctx, ws)
     await tx.insert(workspaceVersions).values({
       workspaceId: ws.id,
       n,
@@ -416,6 +417,55 @@ export async function putVersion(ctx: WorkCtx, ws: WorkspaceRow, v: NewVersion, 
     payload: { workspaceId: ws.id, n, source: v.source, summary, ...(v.questionsTaskId ? { questionsTaskId: v.questionsTaskId } : {}) },
   })
   return n
+}
+
+/** The newest version before `n` (numbers have gaps once old versions are pruned). */
+async function versionBefore(db: Conn, workspaceId: string, n: number): Promise<VersionRow> {
+  const [v] = await db
+    .select()
+    .from(workspaceVersions)
+    .where(and(eq(workspaceVersions.workspaceId, workspaceId), lt(workspaceVersions.n, n)))
+    .orderBy(desc(workspaceVersions.n))
+    .limit(1)
+  if (!v) throw notFound()
+  return v
+}
+
+/** Versions pruned at once when a workspace is full. */
+export const WORKSPACE_PRUNE_BATCH = 50
+
+/**
+ * Makes room for a new version when the workspace keeps `WORKSPACE_VERSIONS_MAX` (security re-review of #176, L-2):
+ * the oldest versions go, not agreed ones first, never version 1, the head, the newest agreed one or one handed in.
+ * Messages that linked a pruned version lose the link. Recorded as `workspace.versions_pruned`. Refused
+ * (`too_many_versions`) only when nothing may go.
+ */
+async function makeRoom(ctx: WorkCtx, ws: WorkspaceRow): Promise<void> {
+  const { tx } = ctx
+  const [{ count } = { count: 0 }] = await tx.select({ count: sql<number>`count(*)::int` }).from(workspaceVersions).where(eq(workspaceVersions.workspaceId, ws.id))
+  if (count < WORKSPACE_VERSIONS_MAX) return
+  const handed = await tx
+    .select({ n: sql<number>`(${tasks.result}->'workspace'->>'versionN')::int` })
+    .from(tasks)
+    .where(sql`${tasks.result}->'workspace'->>'workspaceId' = ${ws.id}`)
+  const keep = [1, ws.headN, ...(ws.agreedN ? [ws.agreedN] : []), ...handed.map((h) => h.n).filter((x) => Number.isInteger(x))]
+  const gone = await tx
+    .select({ id: workspaceVersions.id, n: workspaceVersions.n })
+    .from(workspaceVersions)
+    .where(and(eq(workspaceVersions.workspaceId, ws.id), notInArray(workspaceVersions.n, keep)))
+    .orderBy(sql`${workspaceVersions.agreedAt} is not null`, asc(workspaceVersions.n))
+    .limit(Math.max(WORKSPACE_PRUNE_BATCH, count - WORKSPACE_VERSIONS_MAX + 1))
+  if (!gone.length) throw new HttpError(409, { error: 'invalid_state', reason: 'too_many_versions' })
+  const ns = gone.map((g) => g.n)
+  await tx.update(workspaceMessages).set({ versionN: null }).where(and(eq(workspaceMessages.workspaceId, ws.id), inArray(workspaceMessages.versionN, ns)))
+  await tx.delete(workspaceVersions).where(inArray(workspaceVersions.id, gone.map((g) => g.id)))
+  await recordEvent(ctx, {
+    type: 'workspace.versions_pruned',
+    projectId: ws.projectId,
+    workItemId: ws.workItemId,
+    taskId: ws.taskId,
+    payload: { workspaceId: ws.id, count: ns.length, from: Math.min(...ns), to: Math.max(...ns) },
+  })
 }
 
 async function lockWorkspace(tx: Tx, id: string): Promise<WorkspaceRow> {
@@ -518,7 +568,7 @@ export async function startTurn(db: Db, me: Me, ws: WorkspaceRow, text: string):
     if (turnBusy(row)) throw invalidState('turn_running')
     if ((await turnsLeft(tx, ws.id, me.id, day)) <= 0) throw new HttpError(429, { error: 'rate_limited', reason: 'turn_limit' })
     await tx.update(workspaces).set({ turnStartedAt: sql`now()` }).where(eq(workspaces.id, ws.id))
-    const [m] = await tx.insert(workspaceMessages).values({ workspaceId: ws.id, authorKind: 'person', personId: me.id, text: redactSecrets(text), askedAi: true, day }).returning({ id: workspaceMessages.id })
+    const [m] = await tx.insert(workspaceMessages).values({ workspaceId: ws.id, authorKind: 'person', personId: me.id, text: redactSecretsInProse(text), askedAi: true, day }).returning({ id: workspaceMessages.id })
     return { messageId: m!.id }
   })
 }

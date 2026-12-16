@@ -4,7 +4,7 @@ import {
   diffModels,
   forAi,
   needsTranslation,
-  redactSecrets,
+  redactSecretsInProse,
   WorkspaceModel,
   WS_LIMITS,
   WsOp,
@@ -172,7 +172,7 @@ export async function postMessage(deps: TurnDeps, me: Me, id: string, text: stri
   const blocked = await aiBlocked(db, ws, deps.ai)
   if (blocked) throw turnError(blocked)
   // Secrets and identifiers never reach the AI or the chat's history (security review of #176, L5).
-  const clean = redactSecrets(text)
+  const clean = redactSecretsInProse(text)
   await startTurn(db, me, ws, clean)
   try {
     await runTurn(deps, me, ws, clean, opts)
@@ -328,7 +328,7 @@ async function runTurn(deps: TurnDeps, me: Me, ws: WorkspaceRow, message: string
   await translateTexts(deps, ws.projectId, texts, `person:${me.id}`, runId)
   const langs = await projectLanguages(db, deps.config, ws.projectId)
   const team = async (s: string, max: number) => (s.trim() ? (await toTeamLanguage(deps, { projectId: ws.projectId, feature: 'workspace', keepOriginal: false, actor: `person:${me.id}`, runId, languages: langs, text: s, max })).slice(0, max) : s)
-  const reply = redactSecrets(await team(out.reply, 4000))
+  const reply = redactSecretsInProse(await team(out.reply, 4000))
   const summary = changed ? await team(out.summary, 300) : ''
   await runWork(deps, { id: me.id, kind: 'ai' }, async (ctx) => {
     const locked = await lockWorkspace(ctx.tx, ws.id)

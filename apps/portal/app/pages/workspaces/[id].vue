@@ -44,9 +44,11 @@ const messageOf = (e: unknown) => {
 
 async function loadDiff(n: number) {
   diff.value = null
-  if (n <= 1) return void (diff.value = [])
+  // The version before it in the history (numbers have gaps once old versions are pruned).
+  const prev = view.value?.versions.filter(v => v.n < n).at(-1)?.n
+  if (n <= 1 || !prev) return void (diff.value = [])
   try {
-    const r = await api<{ changes: WsDiffEntry[] }>(`/workspaces/${id}/diff`, { query: { from: n - 1, to: n } })
+    const r = await api<{ changes: WsDiffEntry[] }>(`/workspaces/${id}/diff`, { query: { from: prev, to: n } })
     if (viewing.value === n) diff.value = r.changes
   } catch {
     if (viewing.value === n) diff.value = []

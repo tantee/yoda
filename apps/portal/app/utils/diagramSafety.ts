@@ -21,8 +21,12 @@ const ELEMENTS = new Set(
   ],
 )
 const LINK_ATTRS = new Set(['href', 'xlink:href', 'src'])
-/** A CSS `url(…)` that points anywhere but at an element of the same SVG, an `@import`, or a script URL. */
-const OUTSIDE = /url\(\s*['"]?\s*(?!#)|@import|javascript:/i
+/**
+ * A CSS `url(…)` that points anywhere but at an element of the same SVG, an `@import`, a font or an image set, a script
+ * URL, or any backslash: CSS decodes escapes before it reads a token (`\75 rl(` is `url(`, `@\69mport` is
+ * `@import`), and Mermaid's own CSS has none (security re-review of #176, L-3).
+ */
+const OUTSIDE = /url\(\s*['"]?\s*(?!#)|@import|@font-face|image-set\(|javascript:|expression\(|\\/i
 
 /**
  * Mermaid's SVG made safe to bind with v-html. Parsed as XML (Mermaid serializes it as HTML: `&nbsp;` is the one
