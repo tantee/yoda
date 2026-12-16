@@ -4,6 +4,52 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.88.0 — 2026-12-15
+
+**AD or LDAP for the built-in Keycloak, from System settings.** Migration `0101_directory_claim_hold` (two columns on
+`department_settings`, and two HR log actions). A new volume, `keycloak-truststore` (compose creates it on the next
+deploy), holds the directory's internal CA for Keycloak; deploy this release to get it.
+
+- **System settings → Sign-in → Directory (AD/LDAP)** connects the built-in realm to Active Directory or another
+  LDAP directory without the admin console: vendor, connection URL (`ldaps://`, or `ldap://` with StartTLS), bind DN
+  and password, users DN, username attribute (`sAMAccountName` for AD), search scope, an optional LDAP filter and the
+  changed-users sync interval. Edit mode is always read-only. With an organisation's own Keycloak the card says to
+  connect the directory there.
+- **The bind password is kept in Keycloak only** (Yoda keeps no copy): write-only, shown as set, and a new URL or bind
+  DN asks for it again. Saving, turning off, the CA and the Keycloak restart need a recent sign-in.
+- **Test connection** and **Test sign-in** run Keycloak's own check and say what failed, in Thai and English: the
+  host does not answer, the certificate is not trusted, the bind DN or password is wrong; a users DN that does not
+  exist is a warning after saving. Core's outbound checks apply (Yoda's own services refused; private addresses are
+  the normal case).
+- **Sync all users** and **Sync changed users** with Keycloak's counts, and the last result and time.
+- **Staff by AD group** (optional): a group mapper for the AD group, the staff group set to its path, and an offer to
+  remove the realm's default group. **Employee ID** (optional): a read-only mapper from the LDAP attribute
+  (`employeeID`) to `employee_id`, always read from LDAP, so staff records link (1.73). Changing where the ID comes
+  from (the attribute, or the server while it is on) is confirmed with how many HR records are linked by it, audited,
+  and **pauses automatic links**: each claim waits for an HR admin until an HR admin resumes them (Admin → People).
+- **Internal CA:** upload a PEM root or intermediate; the card shows its subject, expiry and fingerprint, and
+  removes it. Keycloak reads it at start (`KC_TRUSTSTORE_PATHS`; it then trusts it for all its outgoing TLS), so the
+  card says when a restart is needed and restarts Keycloak on request (only while a change waits, at most once per
+  10 minutes for everyone), or shows the one command to run.
+- **Turn off:** disable for now, or remove the connection keeping the imported accounts (unlinked, no password) or
+  removing them; the staff group returns to the default when it was the AD group.
+- Every change and test is in the audit log (category Sign-in) with the server and bind DN, without secrets. The
+  admin console route stays (docs/operations.md, section 4c).
+- Hardening from the security review and its re-review: core's outbound checks also refuse the built-in Keycloak's
+  and the proxy's compose names, this install's own container names (from Docker's DNS, refreshed every few minutes;
+  a real `ldap-proxy-1` stays allowed; the compose project is read from core's own volume mounts, so this
+  works where Docker's DNS gives no reverse answer) and names with a trailing dot, and run again before a sync and when the
+  connection is turned on; the provider never keeps a console-set `connectionTrace` or a writable edit mode; the AD
+  group never takes over a same-named local Keycloak group in any case, and a directory that answers with another
+  group removes the mapper (`staff_group_mismatch`); a Thai group name in hex reads as UTF-8; `ldap://` without
+  StartTLS warns; the last sync is kept in Yoda's database instead of realm attributes. The claim-link hold is
+  written before any change in Keycloak, so a save that fails halfway stays held, and an employee-ID mapper or
+  server changed in the admin console, or one Yoda never recorded (a console-made provider, including one from
+  before this release: held once at its first view), is held too at the next view or sync, recorded in the same
+  transaction as the hold. A save from Yoda that stopped halfway is named as Yoda's in the HR log.
+- CI runs a real Keycloak against a local OpenLDAP container (`keycloak-ldap` job): TLS through an uploaded test CA,
+  the restart, sync, the group and employee ID mappers, a directory sign-in, and turning off.
+
 ## 1.87.1 — 2026-12-15
 
 **The AI provider test completes with a model the server has.** No migration.

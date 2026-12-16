@@ -1,4 +1,4 @@
-import { lookup as dnsLookup } from 'node:dns/promises'
+import { lookup as dnsLookup, reverse as dnsReverse } from 'node:dns/promises'
 import http from 'node:http'
 import https from 'node:https'
 import { isIP, isIPv4 } from 'node:net'
@@ -52,6 +52,8 @@ export type OutboundPolicy = {
    * at boot (`internalAddresses`). Best effort: a container that restarts later may get another address.
    */
   blockedAddresses?: ReadonlySet<string>
+  /** This install's container names (`internalNames`), refused by name as the services are. */
+  blockedNames?: ReadonlySet<string>
   /**
    * Public addresses only (the AI's `fetch_url`, D6): the private ranges a hospital runs its own systems on
    * (10/8, 172.16/12, 192.168/16, fc00::/7) are refused too.
@@ -75,7 +77,25 @@ const BLOCKED_HOSTS = new Set([
   'backup',
   'migrate',
   'runner',
+  // 1.88.0: the built-in Keycloak's side of compose (security review of 1.88.0, L1).
+  'keycloak',
+  'proxy',
+  'caddy',
+  'init',
 ])
+
+/** A host name as the guard compares it: lowercase, without the root's trailing dot. */
+export const normalHost = (host: string): string => host.trim().toLowerCase().replace(/\.+$/, '')
+
+/**
+ * A name core never connects to: cloud metadata, a compose service, or (with `names`, from `internalNames`) the
+ * container names of this install's own services, as Docker's DNS answers them (`yoda-keycloak-1`). Only this
+ * install's names: a real host such as `ldap-proxy-1` or `gitlab-runner-1` stays allowed (security re-review R3).
+ */
+export const blockedHostName = (host: string, names?: ReadonlySet<string>): boolean => {
+  const h = normalHost(host)
+  return BLOCKED_HOSTS.has(h) || !!names?.has(h)
+}
 
 function v4Octets(ip: string): number[] {
   return ip.split('.').map(Number)
@@ -230,7 +250,7 @@ export type ResolvedTarget = {
 
 /** Resolves a host once and checks every address; the caller connects to `address` (or each of `addresses`). */
 export async function resolveOutbound(rawHost: string, policy: OutboundPolicy = {}, timeoutMs = 5_000): Promise<ResolvedTarget> {
-  let host = rawHost.trim().toLowerCase().replace(/\.$/, '')
+  let host = normalHost(rawHost)
   if (host.startsWith('[') && host.endsWith(']')) host = host.slice(1, -1)
   if (!host) throw new OutboundError('invalid_url')
   // Decimal, octal and hex IPv4 forms (2852039166, 0251.0376.0251.0376, 0xa9fea9fe) as the URL parser reads them,
@@ -244,7 +264,7 @@ export async function resolveOutbound(rawHost: string, policy: OutboundPolicy = 
   }
   const literal = isIP(host)
   if (!literal) {
-    if (BLOCKED_HOSTS.has(host)) throw new OutboundError('blocked_host')
+    if (blockedHostName(host, policy.blockedNames)) throw new OutboundError('blocked_host')
     if ((host === 'localhost' || host.endsWith('.localhost')) && !policy.allowLoopback) throw new OutboundError('blocked_host')
   }
   let addrs: { address: string; family: number }[]
@@ -425,7 +445,7 @@ class NextAddress extends Error {
 }
 
 /** The compose services core sits next to (§8.5); their addresses are blocked as well as their names. */
-export const COMPOSE_SERVICES = ['postgres', 'rustfs', 'core', 'portal', 'backup', 'migrate', 'runner'] as const
+export const COMPOSE_SERVICES = ['postgres', 'rustfs', 'core', 'portal', 'backup', 'migrate', 'runner', 'keycloak', 'proxy'] as const
 
 /**
  * Core's own interface addresses and what the compose service names resolve to now, for
@@ -447,5 +467,84 @@ export async function internalAddresses(
       }
     }),
   )
+  return out
+}
+
+/**
+ * This install's container names: Docker's DNS answers a reverse lookup of a service's address with its container
+ * name and network (`yoda-keycloak-1.yoda_default`); both forms are returned, lower case. Best effort, like
+ * `internalAddresses`.
+ */
+export async function internalNames(
+  lookup: (host: string) => Promise<{ address: string }[]> = (h) => dnsLookup(h, { all: true, verbatim: true }),
+  reverse: (ip: string) => Promise<string[]> = dnsReverse,
+): Promise<Set<string>> {
+  const out = new Set<string>()
+  await Promise.all(
+    COMPOSE_SERVICES.map(async (name) => {
+      try {
+        for (const a of await withTimeout(lookup(name), 2_000)) {
+          for (const n of await withTimeout(reverse(a.address), 2_000)) {
+            const full = normalHost(n)
+            if (!full) continue
+            out.add(full)
+            out.add(full.split('.')[0]!)
+          }
+        }
+      } catch {
+        // Not in compose, the service is not up, or no reverse answer.
+      }
+    }),
+  )
+  return out
+}
+
+/**
+ * Keeps a policy's internal addresses and names current (a service that started after core, such as Keycloak, or
+ * one that got a new address): looked up again every `everyMs`, adding to the sets in place. Returns a stop.
+ */
+export function refreshInternal(policy: { blockedAddresses: Set<string>; blockedNames: Set<string> }, everyMs = 5 * 60_000): () => void {
+  const t = setInterval(() => {
+    void (async () => {
+      for (const a of await internalAddresses()) policy.blockedAddresses.add(a)
+      for (const n of await internalNames()) policy.blockedNames.add(n)
+    })().catch(() => {})
+  }, everyMs)
+  t.unref()
+  return () => clearInterval(t)
+}
+
+/** Every service of the shipped docker-compose.prod.yml (a test keeps the list in step with the file). */
+export const SHIPPED_SERVICES = ['init', 'migrate', 'core', 'rustfs', 'postgres', 'keycloak', 'mailpit', 'portal', 'proxy', 'backup', 'runner'] as const
+
+/**
+ * The compose project core runs in, read from its own mounts (`/proc/self/mountinfo`): compose names a volume
+ * `<project>_<volume>`, and Docker keeps it under `volumes/<name>/_data`. Undefined outside compose.
+ */
+export function composeProject(mountinfo: string): string | undefined {
+  const m = /\/volumes\/([a-z0-9][a-z0-9_.-]*?)_(?:yoda-bootstrap|keycloak-truststore|proxy-state|proxy-admin)\/_data(?:\s|$)/m.exec(mountinfo)
+  return m?.[1]
+}
+
+/**
+ * The names compose gives this install's containers, from its project name alone (no DNS): the service names,
+ * `<project>-<service>-N` (and compose v1's `<project>_<service>_N`) for the first few replicas, each also as
+ * `<name>.<project>_default`. The fallback for a Docker engine whose DNS does not answer reverse lookups (re-review
+ * 2, N1), so the name list is never empty in compose.
+ */
+export function projectNames(project: string | undefined, replicas = 3): Set<string> {
+  const out = new Set<string>(SHIPPED_SERVICES)
+  const p = normalHost(project ?? '')
+  if (!/^[a-z0-9][a-z0-9_.-]*$/.test(p)) return out
+  const net = `${p}_default`
+  for (const svc of SHIPPED_SERVICES) {
+    out.add(`${svc}.${net}`)
+    for (let n = 1; n <= replicas; n++) {
+      for (const name of [`${p}-${svc}-${n}`, `${p}_${svc}_${n}`]) {
+        out.add(name)
+        out.add(`${name}.${net}`)
+      }
+    }
+  }
   return out
 }

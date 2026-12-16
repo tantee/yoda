@@ -10,7 +10,7 @@ import {
   type SettingValue,
   type SettingWriteSource,
 } from '@yoda/shared'
-import { and, desc, eq, inArray, isNotNull, isNull, lt, ne, or, sql } from 'drizzle-orm'
+import { and, desc, eq, inArray, isNotNull, isNull, like, lt, ne, or, sql } from 'drizzle-orm'
 import { ZodError } from 'zod'
 import type { Db, Tx } from '../db/client.js'
 import { settings, settingsAudit, setupState } from '../db/schema.js'
@@ -598,8 +598,9 @@ export class SettingsStore {
   }
 
   /** A test run (§5.4): who, which action, the result code; never a value. */
-  async recordTest(category: SettingCategory, action: string, result: string, actor: SettingActor): Promise<void> {
-    await this.db.insert(settingsAudit).values({ ...this.auditActor(actor), action: 'test', key: null, newValue: { test: action, category }, result })
+  /** `detail`: what the test reached (a host, an account name), never a secret. */
+  async recordTest(category: SettingCategory, action: string, result: string, actor: SettingActor, detail?: Record<string, string>): Promise<void> {
+    await this.db.insert(settingsAudit).values({ ...this.auditActor(actor), action: 'test', key: null, newValue: { ...detail, test: action, category }, result })
   }
 
   /** The audit log, newest first, `limit` rows before `cursor` (an id). Secret rows carry fingerprints only. */
@@ -611,7 +612,8 @@ export class SettingsStore {
       where.push(
         or(
           inArray(settingsAudit.key, keys as SettingKey[]),
-          and(eq(settingsAudit.action, 'test'), sql`${settingsAudit.newValue}->>'category' = ${q.category}`),
+          // Tests, and the built-in Keycloak's directory (routes/keycloak-directory.ts), say their category in the row.
+          and(or(eq(settingsAudit.action, 'test'), like(settingsAudit.action, 'directory.%'))!, sql`${settingsAudit.newValue}->>'category' = ${q.category}`),
         )!,
       )
     }

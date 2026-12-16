@@ -68,6 +68,8 @@ export type InitOptions = {
   proxyStateDir?: string
   /** The built-in Keycloak's volume (keycloak-bootstrap); filled only with YODA_KEYCLOAK_ENABLED=true. */
   keycloakDir?: string
+  /** The keycloak-truststore volume (the directory's internal CA), given to core's user; absent = skipped. */
+  keycloakTruststoreDir?: string
 }
 
 /** The keycloak image's user (uid 1000, group root, as its files are). */
@@ -329,6 +331,7 @@ export function runInit(opts: InitOptions): { generated: string[]; fromEnv: stri
   writeValue(join(dir, 'bootstrap.env'), lines.join('\n'), 0o640, (p) => chown(p, 0, BOOTSTRAP_GID))
   log('init: bootstrap volume ready')
   if (opts.proxyStateDir) prepareProxyState(opts.proxyStateDir, chown)
+  if (opts.keycloakTruststoreDir) prepareKeycloakTruststore(opts.keycloakTruststoreDir, chown)
   if (keycloak && opts.keycloakDir) {
     writeKeycloakDir(opts.keycloakDir, {
       dbPassword: values['keycloak/db-password']!,
@@ -381,6 +384,24 @@ export function prepareProxyState(path: string, chown: (path: string, uid: numbe
   chown(path, CORE_UID, CORE_UID)
 }
 
+/**
+ * The built-in Keycloak's truststore volume (keycloak-truststore, docs/operations.md section 4c): core's user writes
+ * the directory's internal CA into `certs/` (KC_TRUSTSTORE_PATHS) and the restart request, Keycloak reads them
+ * (read-only). Made on every run, also without the built-in Keycloak (the folder is simply empty), so Keycloak always
+ * finds `certs/`. 0755: Keycloak reads as its own user; the files hold public certificates only.
+ */
+export function prepareKeycloakTruststore(path: string, chown: (path: string, uid: number, gid: number) => void = defaultChown): void {
+  checkDir(path, path)
+  mkdirSync(path, { recursive: true })
+  chmodSync(path, 0o755)
+  chown(path, CORE_UID, CORE_UID)
+  const certs = join(path, 'certs')
+  checkDir(certs, 'certs/')
+  mkdirSync(certs, { recursive: true })
+  chmodSync(certs, 0o755)
+  chown(certs, CORE_UID, CORE_UID)
+}
+
 // Entry: `node dist/init.js` (the compose `init` service, as root).
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   try {
@@ -390,6 +411,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
       env: process.env,
       ...(process.env.YODA_PROXY_STATE_DIR ? { proxyStateDir: process.env.YODA_PROXY_STATE_DIR } : {}),
       ...(process.env.YODA_KEYCLOAK_STATE_DIR ? { keycloakDir: process.env.YODA_KEYCLOAK_STATE_DIR } : {}),
+      ...(process.env.YODA_KEYCLOAK_TRUSTSTORE_DIR ? { keycloakTruststoreDir: process.env.YODA_KEYCLOAK_TRUSTSTORE_DIR } : {}),
     })
   } catch (err) {
     console.error(err instanceof InitRefusedError ? err.message : `init: failed (${(err as { code?: string }).code ?? (err as Error).name})`)

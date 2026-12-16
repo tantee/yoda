@@ -683,7 +683,7 @@ export function adminSettingsRoutes(app: FastifyInstance): void {
         source: r.source,
         action: r.action,
         key: r.key,
-        category: known ? settingDef(r.key as SettingKey).category : r.action === 'test' && testCategory.success ? testCategory.data : null,
+        category: known ? settingDef(r.key as SettingKey).category : (r.action === 'test' || r.action.startsWith('directory.')) && testCategory.success ? testCategory.data : null,
         // Secrets: fingerprints only, even if a value were ever in the row.
         oldValue: secret ? null : (r.oldValue ?? null),
         newValue: secret ? null : (r.newValue ?? null),

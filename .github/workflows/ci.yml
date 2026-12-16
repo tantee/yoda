@@ -91,9 +91,23 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+  # The built-in Keycloak's directory (System settings → Sign-in → Directory) against the pinned Keycloak image and a
+  # throwaway OpenLDAP with a test CA, both local containers (.github/scripts/keycloak-ldap-e2e.sh): tests and their
+  # errors, save, syncs, staff by group, employee ID, the internal CA and the restart Yoda asks for, a directory sign-in.
+  keycloak-ldap:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with: { node-version-file: .nvmrc, cache: pnpm }
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: sh .github/scripts/keycloak-ldap-e2e.sh
+
   build:
     if: github.event_name == 'push'
-    needs: [secrets, test, extension]
+    needs: [secrets, test, extension, keycloak-ldap]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

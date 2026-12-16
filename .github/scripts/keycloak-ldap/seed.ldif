@@ -1,0 +1,48 @@
+# Placeholder test entries only (.github/scripts/keycloak-ldap-e2e.sh); start.sh fills in the password hashes.
+dn: dc=example,dc=org
+objectClass: dcObject
+objectClass: organization
+o: Example
+dc: example
+
+dn: ou=People,dc=example,dc=org
+objectClass: organizationalUnit
+ou: People
+
+dn: ou=Groups,dc=example,dc=org
+objectClass: organizationalUnit
+ou: Groups
+
+dn: ou=Services,dc=example,dc=org
+objectClass: organizationalUnit
+ou: Services
+
+dn: cn=yoda-bind,ou=Services,dc=example,dc=org
+objectClass: person
+cn: yoda-bind
+sn: Service
+userPassword: @BINDPW@
+
+dn: uid=alice,ou=People,dc=example,dc=org
+objectClass: inetOrgPerson
+uid: alice
+cn: Alice Example
+givenName: Alice
+sn: Example
+mail: alice@example.org
+employeeNumber: E1001
+userPassword: @USERPW@
+
+dn: uid=bob,ou=People,dc=example,dc=org
+objectClass: inetOrgPerson
+uid: bob
+cn: Bob Example
+givenName: Bob
+sn: Example
+employeeNumber: E1002
+userPassword: @USERPW@
+
+dn: cn=yoda-staff-ad,ou=Groups,dc=example,dc=org
+objectClass: groupOfNames
+cn: yoda-staff-ad
+member: uid=alice,ou=People,dc=example,dc=org

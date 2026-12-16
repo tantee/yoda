@@ -530,7 +530,7 @@ describe('docker-compose.prod.yml bootstrap volume (installer proposal §3.2, sp
     const init = s.init!
     expect(init.command).toEqual(['node', 'dist/init.js'])
     expect(init.user).toBe('0:0')
-    expect(init.volumes).toEqual([mount, 'pgdata:/probe/pgdata:ro', 'proxy-state:/var/lib/yoda-proxy', 'keycloak-bootstrap:/var/lib/yoda-keycloak'])
+    expect(init.volumes).toEqual([mount, 'pgdata:/probe/pgdata:ro', 'proxy-state:/var/lib/yoda-proxy', 'keycloak-bootstrap:/var/lib/yoda-keycloak', 'keycloak-truststore:/var/lib/yoda-keycloak-truststore'])
     expect(init.environment?.YODA_PROXY_STATE_DIR).toBe('/var/lib/yoda-proxy')
     expect((init as { restart?: string }).restart).toBe('no')
     // Every value is optional: env overrides generation, never required.

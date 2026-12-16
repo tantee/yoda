@@ -47,6 +47,8 @@ export const HrAuditAction = z.enum([
   'line_revoke',
   'link_hold',
   'link_reject',
+  'claim_links_hold',
+  'claim_links_resume',
   'grant',
   'revoke',
   'unit_create',

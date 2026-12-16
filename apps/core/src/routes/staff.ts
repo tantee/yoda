@@ -18,6 +18,7 @@ import {
   SupervisorChange,
   type HrGrantKind,
   type Me,
+  ClaimLinksState,
 } from '@yoda/shared'
 import { and, asc, desc, eq, isNull, ne, or, sql } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
@@ -68,8 +69,10 @@ import {
   unlinkedStaff,
   versionConflict,
 } from '../staff/service.js'
+import { claimLinksHeld, resumeClaimLinks } from '../keycloak/directory-state.js'
 
 const IdParams = z.object({ id: z.string().uuid() })
+const ClaimLinksResume = z.object({ reason: z.string().trim().max(500).default('') })
 const AuditQuery = z.object({ staffId: z.string().uuid().optional(), limit: z.coerce.number().int().min(1).max(500).default(200) })
 const selfGrant = () => new HttpError(403, { error: 'self_grant' })
 /**
@@ -289,6 +292,22 @@ export function staffRoutes(app: FastifyInstance): void {
       return r!
     })
     return detailOf(db(), row, true)
+  })
+
+  /** Whether automatic employee-ID links are held after a directory change (1.88.0, security review M2). */
+  app.get('/hr/claim-links', async (request) => {
+    const a = await hrGate(db(), request.me)
+    requireHrReader(a)
+    return ClaimLinksState.parse({ held: await claimLinksHeld(app.deps) })
+  })
+
+  /** An HR admin resumes automatic employee-ID links (audited); the claims held meanwhile stay for an answer each. */
+  app.post('/hr/claim-links/resume', async (request) => {
+    const a = await hrGate(db(), request.me)
+    requireHrAdmin(a)
+    const { reason } = ClaimLinksResume.parse(request.body ?? {})
+    if (!(await resumeClaimLinks(app.deps, request.me.id, reason))) throw invalidState('not_held')
+    return ClaimLinksState.parse({ held: null })
   })
 
   /** An HR admin's answer to a claim link held because the record leads people (M2). */

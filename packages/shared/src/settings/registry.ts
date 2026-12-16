@@ -347,6 +347,8 @@ const DEFS = [
   def('keycloak.enabled', bool, { category: 'signin', envName: 'YODA_KEYCLOAK_ENABLED' }, { ...boot, default: false }),
   def('keycloak.url', url, { category: 'signin', envName: 'YODA_KEYCLOAK_URL' }, { ...boot, default: 'http://keycloak:8080/auth' }),
   def('keycloak.clientSecretFile', text, { category: 'signin', envName: 'YODA_KEYCLOAK_CLIENT_SECRET_FILE' }, { ...boot, default: '/var/lib/yoda/core/keycloak-client-secret' }),
+  // The keycloak-truststore volume: core writes the directory's internal CA there (System settings → Sign-in → Directory).
+  def('keycloak.truststoreDir', text, { category: 'signin', envName: 'YODA_KEYCLOAK_TRUSTSTORE_DIR' }, { ...boot, default: '/var/lib/yoda-keycloak-truststore' }),
   // The addresses that may open Keycloak's admin console and master realm through the proxy (Caddy client_ip ranges).
   def('keycloak.adminAllow', text, { category: 'signin', envName: 'YODA_KEYCLOAK_ADMIN_ALLOW' }, { ...boot, scope: 'compose', default: 'private_ranges' }),
   // A checksum of the Yoda themes deploy.sh pins in release.env: a change recreates Keycloak and cache-busts the CSS.

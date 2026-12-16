@@ -6,6 +6,7 @@ import { hrAudit, hrGrants, notifications, people, reportingLines, staffProfiles
 import { bangkokDate } from '../src/status/health.js'
 import { addDays } from '../src/timesheet/service.js'
 import { notifyIfBootstrapReopens } from '../src/staff/service.js'
+import { dbDirectoryState } from '../src/keycloak/directory-state.js'
 import { runWork } from '../src/work/context.js'
 import { resetDb, testDb, linkOwnRecord } from './helpers.js'
 import { signToken } from './jwt.js'
@@ -397,6 +398,29 @@ describe('staff directory (phase 1)', () => {
     expect((await call(hr, 'POST', `/hr/staff/${lead2.id}/pending-link`, { approve: true, version: h2.version + 1 })).json()).toMatchObject({ reason: 'no_pending_link' })
     const actions = (await ok<HrAuditEntry[]>(hr, 'GET', `/hr/audit?staffId=${lead2.id}`)).map((e) => e.action)
     expect(actions).toEqual(expect.arrayContaining(['link_hold', 'link_reject']))
+  })
+
+  it('after a change of the directory employee-ID source, every claim waits for an HR admin until one resumes links (1.88.0, M2)', async () => {
+    await setUp()
+    await ok(hr, 'POST', '/hr/staff', { employeeId: '000702', name: 'ใหม่ ผูกรอ' }, 201)
+    expect(await ok(viewer, 'GET', '/hr/claim-links')).toEqual({ held: null })
+    await dbDirectoryState(app.deps).holdClaimLinks({ from: '', to: 'employeeID', host: 'ldaps://dc01.example.org:636', links: 0 }, { personId: null, label: 'admin-placeholder', source: 'ui' })
+    expect((await ok<{ held: unknown }>(viewer, 'GET', '/hr/claim-links')).held).toMatchObject({ to: 'employeeID', host: 'ldaps://dc01.example.org:636' })
+    const titles = (await (await testDb()).select().from(notifications).where(eq(notifications.personId, hr.id))).map((n) => n.title)
+    expect(titles).toContain('แหล่งรหัสพนักงานจากไดเรกทอรีเปลี่ยน: พักการผูกบัญชีอัตโนมัติ')
+    const token = await signToken({ sub: 'newcomer', preferred_username: 'newcomer', name: 'newcomer', groups: ['/it-dev'], employee_id: '000702' })
+    const newcomer: Who = { token, id: (await app.inject({ url: '/me', headers: { authorization: `Bearer ${token}` } })).json().id }
+    // Not linked: held for an HR admin, as for a record that leads people.
+    expect((await ok<HrMe>(newcomer, 'GET', '/hr/me')).enrolled).toBe(false)
+    const rec = (await ok<StaffProfile[]>(hr, 'GET', '/hr/staff')).find((p) => p.employeeId === '000702')!
+    expect(rec.pendingLink).toMatchObject({ username: 'newcomer' })
+    // A viewer cannot resume, nor a system admin who is not an HR admin; an HR admin does, audited.
+    expect((await call(viewer, 'POST', '/hr/claim-links/resume', { reason: 'x' })).statusCode).toBe(403)
+    expect([403, 404]).toContain((await call(boss, 'POST', '/hr/claim-links/resume', { reason: 'x' })).statusCode)
+    expect(await ok(hr, 'POST', '/hr/claim-links/resume', { reason: 'ตรวจแหล่งรหัสพนักงานแล้ว' })).toEqual({ held: null })
+    expect((await call(hr, 'POST', '/hr/claim-links/resume', {})).json()).toMatchObject({ reason: 'not_held' })
+    const actions = (await (await testDb()).select().from(hrAudit)).map((r) => r.action)
+    expect(actions).toEqual(expect.arrayContaining(['claim_links_hold', 'claim_links_resume', 'link_hold']))
   })
 
   it('hr_audit is append-only: UPDATE, DELETE and TRUNCATE are refused, with no setting to escape; an account it names cannot be deleted', async () => {
