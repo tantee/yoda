@@ -8,9 +8,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { buildApp } from '../src/app.js'
 import { eq } from 'drizzle-orm'
 import { hrAudit, people, settingsAudit, staffProfiles } from '../src/db/schema.js'
-import { claimLinksHeld, resumeClaimLinks } from '../src/keycloak/directory-state.js'
+import { claimLinksHeld, dbDirectoryState, resumeClaimLinks } from '../src/keycloak/directory-state.js'
 import { KeycloakAdmin } from '../src/keycloak/admin.js'
-import { DN_CHECK_MAPPER, EMPLOYEE_MAPPER, filterValue, PROVIDER_NAME, splitDn, STAFF_MAPPER, staffMapperConfig, testCode } from '../src/keycloak/directory.js'
+import { Directory, DN_CHECK_MAPPER, EMPLOYEE_MAPPER, filterValue, PROVIDER_NAME, splitDn, STAFF_MAPPER, staffMapperConfig, testCode } from '../src/keycloak/directory.js'
 import { KeycloakSync } from '../src/keycloak/sync.js'
 import { parseCaPem, Truststore, TruststoreError } from '../src/keycloak/truststore.js'
 import { masterKey, type MasterKeyLoad } from '../src/settings/crypto.js'
@@ -598,6 +598,80 @@ describe('security review of 1.88.0', () => {
     const r = await save({ ...FORM, staffGroupDn: 'CN=Staff Two,OU=Groups,DC=example,DC=org' })
     expect(r.json()).toMatchObject({ reason: 'staff_group_mismatch' })
     expect(kc.providerMappers().map((m) => m.name)).not.toContain(STAFF_MAPPER)
+  })
+
+  const hrResume = async () => {
+    const db = await testDb()
+    const [hr] = await db.insert(people).values({ keycloakSub: `sub-hr-${randomUUID().slice(0, 6)}`, username: `hr-${randomUUID().slice(0, 6)}`, displayName: 'hr' }).returning()
+    return resumeClaimLinks({ db } as never, hr!.id, 'checked the source')
+  }
+  const holdReasons = async () => (await (await testDb()).select().from(hrAudit).where(eq(hrAudit.action, 'claim_links_hold'))).map((r) => r.reason ?? '')
+
+  it('N2 (re-review 2): a hold that fails records no new source, so the drift is seen again', async () => {
+    await boot()
+    await save({ ...FORM, bindPassword: BIND_PW, employeeIdAttribute: 'employeeID', confirmEmployeeIdChange: true })
+    await hrResume()
+    kc.providerMappers().find((m) => m.name === EMPLOYEE_MAPPER)!.config['ldap.attribute'] = ['employeeNumber']
+    const real = dbDirectoryState(app.deps)
+    const broken = { ...real, holdClaimLinks: async () => Promise.reject(new Error('database down')) }
+    const dir = new Directory({ admin: app.deps.keycloak!.admin, store, policy: { lookup }, truststore: new Truststore(trustDir), staffGroup: () => String(store.get('oidc.staffGroup') ?? ''), state: broken })
+    await expect(dir.sync('full')).rejects.toThrow(/database down/)
+    expect(await real.employeeIdSource()).toMatchObject({ attribute: 'employeeID' })
+    expect(await claimLinksHeld({ db: await testDb() })).toBeNull()
+    // With the database back, the next view holds.
+    expect((await get()).json().claimLinksHeldSince).toEqual(expect.any(String))
+    expect(await real.employeeIdSource()).toMatchObject({ attribute: 'employeeNumber' })
+  })
+
+  it('N3 (re-review 2): a provider removed here and made again in the console with an employee-ID mapper is held', async () => {
+    await boot()
+    await save({ ...FORM, bindPassword: BIND_PW, employeeIdAttribute: 'employeeID', confirmEmployeeIdChange: true })
+    await hrResume()
+    expect((await post('state', { mode: 'keep_users' })).statusCode).toBe(200)
+    kc.state.components.set('console-made', {
+      id: 'console-made',
+      name: 'ldap',
+      providerId: 'ldap',
+      providerType: 'org.keycloak.storage.UserStorageProvider',
+      parentId: 'realm-0000-placeholder',
+      config: { vendor: ['ad'], connectionUrl: ['ldaps://dc01.example.org:636'], bindDn: [FORM.bindDn], bindCredential: [BIND_PW], usersDn: [FORM.usersDn], usernameLDAPAttribute: ['sAMAccountName'] },
+    })
+    kc.state.components.set('console-employee', {
+      id: 'console-employee',
+      name: 'employee',
+      providerId: 'user-attribute-ldap-mapper',
+      providerType: 'org.keycloak.storage.ldap.mappers.LDAPStorageMapper',
+      parentId: 'console-made',
+      config: { 'user.model.attribute': ['employee_id'], 'ldap.attribute': ['description'] },
+    })
+    expect((await get()).json().claimLinksHeldSince).toEqual(expect.any(String))
+    expect(await claimLinksHeld({ db: await testDb() })).toMatchObject({ from: '', to: 'description', byName: 'Keycloak admin console' })
+    expect(await holdReasons()).toContainEqual(expect.stringContaining('set up in the Keycloak admin console'))
+  })
+
+  it('N4 (re-review 2): a Yoda save that did not complete is never blamed on the console', async () => {
+    await boot()
+    await save({ ...FORM, bindPassword: BIND_PW, employeeIdAttribute: 'employeeID', confirmEmployeeIdChange: true })
+    await hrResume()
+    ADDRESSES['dc02.example.org'] = '10.20.0.12'
+    kc.state.ldap.hosts.add('dc02.example.org')
+    const dc02 = { ...FORM, connectionUrl: 'ldaps://dc02.example.org:636', bindPassword: BIND_PW, employeeIdAttribute: 'employeeID', confirmEmployeeIdChange: true }
+    // Failed after Keycloak moved (R1's case): the next view confirms the source; after a resume nothing holds again.
+    kc.failOn((method, path) => method === 'POST' && /\/mappers\/[^/]+\/sync/.test(path))
+    expect((await save(dc02)).statusCode).toBe(422)
+    kc.failOn(null)
+    await get()
+    await hrResume()
+    expect((await get()).json().claimLinksHeldSince).toBeNull()
+    // Failed before Keycloak changed: the next view holds, naming Yoda's unfinished save.
+    const id = kc.provider()!.id
+    kc.failOn((method, path) => method === 'PUT' && path.endsWith(`/components/${id}`))
+    expect((await save({ ...dc02, connectionUrl: 'ldaps://dc01.example.org:636' })).statusCode).toBe(422)
+    kc.failOn(null)
+    await hrResume()
+    expect((await get()).json().claimLinksHeldSince).toEqual(expect.any(String))
+    expect(await claimLinksHeld({ db: await testDb() })).toMatchObject({ byName: 'Yoda (a directory save that did not complete)' })
+    expect(await holdReasons()).not.toContainEqual(expect.stringContaining('admin console'))
   })
 
   it('L3: the AD group never takes over a local group, the default staff group, or a name with a slash', async () => {

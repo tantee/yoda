@@ -154,6 +154,7 @@ export function providerConfig(f: DirectoryForm, enabled: boolean): Config {
 
 /** Who changed the provider when the change was not made from Yoda (the drift check). */
 const CONSOLE_ACTOR: SettingActor = { personId: null, label: 'Keycloak admin console', source: 'ui' }
+const UNFINISHED_ACTOR: SettingActor = { personId: null, label: 'Yoda (a directory save that did not complete)', source: 'ui' }
 
 /** The keys Yoda always enforces on the provider, also when it only turns it on or off. */
 const ENFORCED: Config = cfg({ editMode: 'READ_ONLY', syncRegistrations: false, connectionTrace: false })
@@ -417,7 +418,10 @@ export class Directory {
     // halfway (a directory that stalls a search until core times out) leaves links held, never unheld. Only an HR
     // admin releases it.
     if (employeeChange && body.employeeIdAttribute) {
-      await this.d.state.holdClaimLinks({ from: prevAttr, to: body.employeeIdAttribute, host: urlTarget(body.connectionUrl), links }, actor)
+      // The source this save sets, recorded with the hold as pending: a save that stops halfway is then named as
+      // Yoda's in the HR log at the next view, not as a console change (re-review 2, N4).
+      const target = urlTarget(body.connectionUrl)
+      await this.d.state.holdClaimLinks({ from: prevAttr, to: body.employeeIdAttribute, host: target, links }, actor, undefined, { attribute: body.employeeIdAttribute, target, pending: true })
     }
     const config = providerConfig(body, ours ? one(ours.config, 'enabled') !== 'false' : true)
     let id: string
@@ -544,16 +548,28 @@ export class Directory {
     const now = { attribute: formOf(ours, mappers).employeeIdAttribute, target: urlTarget(one(ours.config, 'connectionUrl') ?? '') }
     const saved = await this.d.state.employeeIdSource()
     const current = now.attribute ? now : null
-    if (!saved) {
-      // First sight (a provider made in the console and adopted, or one from before this check): recorded only.
-      if (current) await this.d.state.setEmployeeIdSource(current)
+    const same = !!saved && !!current && saved.attribute === current.attribute && saved.target.toLowerCase() === current.target.toLowerCase()
+    if (same) {
+      // A Yoda save that stopped after Keycloak took the change: its hold stands; the source is now confirmed.
+      if (saved.pending) await this.d.state.setEmployeeIdSource(current)
       return false
     }
-    if (current && saved.attribute === current.attribute && saved.target.toLowerCase() === current.target.toLowerCase()) return false
-    await this.d.state.setEmployeeIdSource(current)
-    if (!current) return false
+    if (!saved && !current) return false
+    if (!current) {
+      // The mapper is gone: nothing reads an ID any more, so nothing to hold.
+      await this.d.state.setEmployeeIdSource(null)
+      return false
+    }
+    // Held first, with the new source in the same transaction (N2): a hold that fails leaves the drift to be seen
+    // again. A mapper Yoda never recorded (a provider removed here and made again in the console) is a change too
+    // (N3), and a Yoda save that did not complete is named as such (N4).
+    const [actor, why] = !saved
+      ? [CONSOLE_ACTOR, 'set up in the Keycloak admin console, not from Yoda']
+      : saved.pending
+        ? [UNFINISHED_ACTOR, 'left by a save from Yoda that did not complete']
+        : [CONSOLE_ACTOR, 'changed in the Keycloak admin console, not from Yoda']
     const links = await this.d.state.employeeIdLinks()
-    await this.d.state.holdClaimLinks({ from: saved.attribute, to: current.attribute, host: current.target, links }, CONSOLE_ACTOR, 'changed in the Keycloak admin console, not from Yoda')
+    await this.d.state.holdClaimLinks({ from: saved?.attribute ?? '', to: current.attribute, host: current.target, links }, actor, why, current)
     return true
   }
 

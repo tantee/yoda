@@ -513,3 +513,38 @@ export function refreshInternal(policy: { blockedAddresses: Set<string>; blocked
   t.unref()
   return () => clearInterval(t)
 }
+
+/** Every service of the shipped docker-compose.prod.yml (a test keeps the list in step with the file). */
+export const SHIPPED_SERVICES = ['init', 'migrate', 'core', 'rustfs', 'postgres', 'keycloak', 'mailpit', 'portal', 'proxy', 'backup', 'runner'] as const
+
+/**
+ * The compose project core runs in, read from its own mounts (`/proc/self/mountinfo`): compose names a volume
+ * `<project>_<volume>`, and Docker keeps it under `volumes/<name>/_data`. Undefined outside compose.
+ */
+export function composeProject(mountinfo: string): string | undefined {
+  const m = /\/volumes\/([a-z0-9][a-z0-9_.-]*?)_(?:yoda-bootstrap|keycloak-truststore|proxy-state|proxy-admin)\/_data(?:\s|$)/m.exec(mountinfo)
+  return m?.[1]
+}
+
+/**
+ * The names compose gives this install's containers, from its project name alone (no DNS): the service names,
+ * `<project>-<service>-N` (and compose v1's `<project>_<service>_N`) for the first few replicas, each also as
+ * `<name>.<project>_default`. The fallback for a Docker engine whose DNS does not answer reverse lookups (re-review
+ * 2, N1), so the name list is never empty in compose.
+ */
+export function projectNames(project: string | undefined, replicas = 3): Set<string> {
+  const out = new Set<string>(SHIPPED_SERVICES)
+  const p = normalHost(project ?? '')
+  if (!/^[a-z0-9][a-z0-9_.-]*$/.test(p)) return out
+  const net = `${p}_default`
+  for (const svc of SHIPPED_SERVICES) {
+    out.add(`${svc}.${net}`)
+    for (let n = 1; n <= replicas; n++) {
+      for (const name of [`${p}-${svc}-${n}`, `${p}_${svc}_${n}`]) {
+        out.add(name)
+        out.add(`${name}.${net}`)
+      }
+    }
+  }
+  return out
+}

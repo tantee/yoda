@@ -966,8 +966,9 @@ Keycloak; with your organisation's Keycloak it shows a short note, and the feder
   and the Keycloak restart need a recent sign-in (re-authentication), like other sign-in settings.
 - **Test connection** and **Test sign-in** run Keycloak's own check from inside Keycloak and say what failed, in
   Thai: the host does not answer, the certificate is not trusted, the bind DN or password is wrong. The addresses go
-  through core's outbound checks: Yoda's own services, by compose name, this install's container names (looked up
-  from Docker's DNS when core starts and every few minutes after) or address, are refused, while another host whose
+  through core's outbound checks: Yoda's own services, by compose name, this install's container names (`<project>-<service>-N`,
+  with the compose project read from core's own volume mounts, plus what Docker's DNS answers when core starts and
+  every few minutes after) or address, are refused, while another host whose
   name only looks like a container's (`ldap-proxy-1`) is allowed; a
   private address such as a domain controller on the LAN is the normal case. Core checks the name again before every
   sync from the card and when the connection is turned on, but Keycloak looks the name up again itself when it
@@ -999,8 +1000,10 @@ Keycloak; with your organisation's Keycloak it shows a short note, and the feder
   source. A system admin alone therefore cannot link accounts to HR records by pointing the directory elsewhere from
   Yoda. Yoda also remembers the attribute and server it last saw: a change made in the Keycloak admin console (the
   mapper's LDAP attribute, or the provider's URL) pauses links the same way, with the HR log naming the console,
-  the next time the card is opened or a sync runs from it. Links made between the console change and that moment
-  are not undone: keep master-realm and `yoda`-realm console accounts for the people who run Keycloak, as above.
+  the next time the card is opened or a sync runs from it. So does an employee-ID mapper Yoda never recorded (a
+  provider made in the console, also one made before 1.88.0: its first view after the upgrade pauses links once),
+  and a save from Yoda that stopped before Keycloak took it is named as such in the HR log, not as the console.
+  Links made between the console change and that moment are not undone: keep master-realm and `yoda`-realm console accounts for the people who run Keycloak, as above.
 - **Internal CA:** when the directory's certificate comes from your organisation's own CA, upload its root (and
   intermediate) as PEM. The card shows its subject, expiry and SHA-256 fingerprint, and **Remove** takes it away.
   Keycloak reads trusted certificates only when it starts, so the card then says a restart is needed: **Restart

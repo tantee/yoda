@@ -37,13 +37,16 @@ deploy), holds the directory's internal CA for Keycloak; deploy this release to 
   admin console route stays (docs/operations.md, section 4c).
 - Hardening from the security review and its re-review: core's outbound checks also refuse the built-in Keycloak's
   and the proxy's compose names, this install's own container names (from Docker's DNS, refreshed every few minutes;
-  a real `ldap-proxy-1` stays allowed) and names with a trailing dot, and run again before a sync and when the
+  a real `ldap-proxy-1` stays allowed; the compose project is read from core's own volume mounts, so this
+  works where Docker's DNS gives no reverse answer) and names with a trailing dot, and run again before a sync and when the
   connection is turned on; the provider never keeps a console-set `connectionTrace` or a writable edit mode; the AD
   group never takes over a same-named local Keycloak group in any case, and a directory that answers with another
   group removes the mapper (`staff_group_mismatch`); a Thai group name in hex reads as UTF-8; `ldap://` without
   StartTLS warns; the last sync is kept in Yoda's database instead of realm attributes. The claim-link hold is
   written before any change in Keycloak, so a save that fails halfway stays held, and an employee-ID mapper or
-  server changed in the admin console is held too at the next view or sync.
+  server changed in the admin console, or one Yoda never recorded (a console-made provider, including one from
+  before this release: held once at its first view), is held too at the next view or sync, recorded in the same
+  transaction as the hold. A save from Yoda that stopped halfway is named as Yoda's in the HR log.
 - CI runs a real Keycloak against a local OpenLDAP container (`keycloak-ldap` job): TLS through an uploaded test CA,
   the restart, sync, the group and employee ID mappers, a directory sign-in, and turning off.
 

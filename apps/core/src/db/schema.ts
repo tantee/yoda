@@ -1546,7 +1546,7 @@ export const departmentSettings = pgTable(
     /** 1.88.0: the built-in Keycloak directory's last manual sync (System settings → Sign-in → Directory). */
     directoryLastSync: jsonb('directory_last_sync').$type<DirectorySyncResult>(),
     /** 1.88.0: the employee-ID attribute and server Yoda saved last; a different one in Keycloak holds claim links. */
-    directoryEmployeeSource: jsonb('directory_employee_source').$type<{ attribute: string; target: string }>(),
+    directoryEmployeeSource: jsonb('directory_employee_source').$type<{ attribute: string; target: string; pending?: boolean }>(),
     /** Phase 3 (1.75.0): the fewest approved skills a team plan chooses per competency a track needs (HR admins). */
     hrPlanMinSkills: integer('hr_plan_min_skills').notNull().default(2),
     /** Phase 4 (1.76.0): fiscal years after leaving that evidence files and free text are kept (D17; HR admins). */

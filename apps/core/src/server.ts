@@ -1,6 +1,7 @@
 // First: drops empty AI base URLs before the AI SDK is imported (env-preload.ts).
 import { ensureLegacyConnection } from './code-hosts/connections.js'
 import './env-preload.js'
+import { readFileSync } from 'node:fs'
 import { buildApp } from './app.js'
 import { applyBootstrapFile, loadConfig } from './config.js'
 import { createDb, pgClient } from './db/client.js'
@@ -15,7 +16,7 @@ import { ensureSharedSpace, syncSharedSpace } from './projects/shared-space.js'
 import { takeMasterKeySetup } from './settings/crypto.js'
 import { LiveSettings } from './settings/live.js'
 import { SettingsStore } from './settings/store.js'
-import { internalAddresses, internalNames, refreshInternal } from './settings/outbound.js'
+import { composeProject, internalAddresses, internalNames, projectNames, refreshInternal } from './settings/outbound.js'
 import { keycloakMismatch } from './routes/public-config.js'
 import { issueSetupToken, setupTokenFile } from './local/setup-token.js'
 import { caddyAdmin } from './proxy/caddy.js'
@@ -55,9 +56,22 @@ if (settings.recovery) console.warn(`settings: recovery state (master key ${sett
 // every change, here or on another instance (NOTIFY), without a restart. Bootstrap-only values stay from env.
 // Settings tests and the live GitLab client reach loopback only with YODA_OUTBOUND_ALLOW_LOOPBACK=true (dev: the
 // fakes on 127.0.0.1), and never core's own addresses or the compose services' (looked up once, best effort).
-// The container names of this install's services are refused by name too (only these: not any `*-proxy-1`), and
-// both lists are looked up again every few minutes, so a service that started after core is covered.
-const [blockedAddresses, blockedNames] = await Promise.all([internalAddresses(), internalNames()])
+// The container names of this install's services are refused by name too (only these: not any `*-proxy-1`): from
+// the compose project (read from core's own volume mounts, no DNS needed; `yoda`, the usual one, as well) and from
+// Docker's reverse DNS where it answers. Both lists are looked up again every few minutes, so a service that
+// started after core is covered.
+const project = (() => {
+  try {
+    return composeProject(readFileSync('/proc/self/mountinfo', 'utf8'))
+  } catch {
+    return undefined
+  }
+})()
+const [blockedAddresses, ptrNames] = await Promise.all([internalAddresses(), internalNames()])
+const blockedNames = new Set([...projectNames('yoda'), ...projectNames(project), ...ptrNames])
+if (!project && !ptrNames.size && blockedAddresses.size > 2) {
+  console.warn('outbound: the compose project was not found and reverse DNS gives no names: container names other than yoda-<service>-N are refused by address only')
+}
 const outbound = { allowLoopback: settings.get('security.outboundAllowLoopback') === true, blockedAddresses, blockedNames }
 refreshInternal(outbound)
 const live = new LiveSettings({ store: settings, base: config, client: pgClient(db), outbound })

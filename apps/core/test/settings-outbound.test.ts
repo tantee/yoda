@@ -1,7 +1,9 @@
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { addressBlocked, internalAddresses, internalNames, OutboundError, resolveOutbound, safeFetch, type OutboundPolicy } from '../src/settings/outbound.js'
+import { addressBlocked, composeProject, internalAddresses, internalNames, OutboundError, projectNames, SHIPPED_SERVICES, resolveOutbound, safeFetch, type OutboundPolicy } from '../src/settings/outbound.js'
 
 /** A resolver that answers from a table (no real DNS); counts lookups to show DNS is resolved once. */
 function table(entries: Record<string, string[]>) {
@@ -274,5 +276,40 @@ describe('compose names (security review of 1.88.0, L1; re-review R3)', () => {
       throw new Error('ENOTFOUND')
     })
     expect(names.size).toBe(0)
+  })
+
+  it('N1 (re-review 2): with no reverse DNS, the project name still blocks this install\'s container names', async () => {
+    const names = new Set([
+      ...projectNames('Yoda'),
+      ...(await internalNames(
+        async () => [{ address: '172.20.0.5' }],
+        async () => Promise.reject(Object.assign(new Error('NXDOMAIN'), { code: 'ENOTFOUND' })),
+      )),
+    ])
+    const lookup = async () => [{ address: '10.1.2.3', family: 4 }]
+    for (const host of ['yoda-keycloak-1', 'yoda_postgres_1', 'yoda-proxy-1.yoda_default', 'mailpit', 'yoda-runner-2']) {
+      await expect(resolveOutbound(host, { lookup, blockedNames: names }), host).rejects.toMatchObject({ code: 'blocked_host' })
+    }
+    for (const host of ['ldap-proxy-1', 'gitlab-runner-1', 'other-keycloak-1']) {
+      await expect(resolveOutbound(host, { lookup, blockedNames: names }), host).resolves.toMatchObject({ address: '10.1.2.3' })
+    }
+    // No project name: the service names alone, never an empty list.
+    expect(projectNames(undefined)).toEqual(new Set(SHIPPED_SERVICES))
+    expect(projectNames('bad name!')).toEqual(new Set(SHIPPED_SERVICES))
+  })
+
+  it('N1: the service list follows docker-compose.prod.yml; the project is read from core\'s own volume mounts', () => {
+    const compose = readFileSync(fileURLToPath(new URL('../../../docker-compose.prod.yml', import.meta.url)), 'utf8')
+    const block = /^services:\n([\s\S]*?)^\S/m.exec(compose)![1]!
+    expect([...block.matchAll(/^  ([a-z][a-z0-9-]*):$/gm)].map((m) => m[1]).sort()).toEqual([...SHIPPED_SERVICES].sort())
+    // Core mounts yoda-bootstrap, which composeProject reads.
+    const core = /^  core:\n([\s\S]*?)(?=^  \S)/m.exec(compose)![1]!
+    expect(core).toMatch(/^\s+- yoda-bootstrap:\/var\/lib\/yoda$/m)
+    // /proc/self/mountinfo as Docker writes it: /var/lib/docker on the root file system, or a disk of its own.
+    const line = (root: string) => `1234 1200 8:1 ${root} /var/lib/yoda rw,relatime master:1 - ext4 /dev/sda1 rw`
+    expect(composeProject(['', line('/var/lib/docker/volumes/hospital-yoda_yoda-bootstrap/_data')].join('\n'))).toBe('hospital-yoda')
+    expect(composeProject(line('/volumes/yoda_keycloak-truststore/_data'))).toBe('yoda')
+    expect(composeProject(line('/var/lib/docker/volumes/my_proj_proxy-state/_data'))).toBe('my_proj')
+    expect(composeProject('25 1 0:23 / /proc rw - proc proc rw')).toBeUndefined()
   })
 })

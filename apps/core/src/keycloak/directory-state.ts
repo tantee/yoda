@@ -19,14 +19,18 @@ export type DirectoryState = {
   /** Staff records linked by the claim, or waiting for an HR admin on one. */
   employeeIdLinks(): Promise<number>
   claimLinksHeld(): Promise<ClaimLinksHeld | null>
-  /** Holds automatic links, audits it in the HR log and tells the HR admins. */
-  holdClaimLinks(change: { from: string; to: string; host: string; links: number }, actor: SettingActor, why?: string): Promise<void>
+  /**
+   * Holds automatic links, audits it in the HR log and tells the HR admins. With `source`, records it as the
+   * employee-ID source in the same transaction: a hold that fails records nothing (re-review 2, N2).
+   */
+  holdClaimLinks(change: { from: string; to: string; host: string; links: number }, actor: SettingActor, why?: string, source?: EmployeeIdSource | null): Promise<void>
   /** The employee-ID attribute and server Yoda saved last (the drift check), or null when it is off. */
   employeeIdSource(): Promise<EmployeeIdSource | null>
   setEmployeeIdSource(v: EmployeeIdSource | null): Promise<void>
 }
 
-export type EmployeeIdSource = { attribute: string; target: string }
+/** `pending`: written by a Yoda save before it changes Keycloak, cleared when the save completes (N4). */
+export type EmployeeIdSource = { attribute: string; target: string; pending?: boolean }
 
 const row = async (deps: WorkDeps) => {
   const [r] = await deps.db
@@ -67,14 +71,14 @@ export function dbDirectoryState(deps: WorkDeps): DirectoryState {
     async setEmployeeIdSource(v) {
       await put(deps, { directoryEmployeeSource: v })
     },
-    async holdClaimLinks(change, actor, why) {
+    async holdClaimLinks(change, actor, why, source) {
       const actorId = actor.personId ?? null
       await runWork(deps, { id: actorId, kind: actorId ? 'person' : 'system' }, async (ctx) => {
         const held: ClaimLinksHeld = { since: new Date().toISOString(), from: change.from, to: change.to, host: change.host, byName: actor.label || null }
         await ctx.tx
           .insert(departmentSettings)
-          .values({ id: 1, claimLinksHeld: held })
-          .onConflictDoUpdate({ target: departmentSettings.id, set: { claimLinksHeld: held } })
+          .values({ id: 1, claimLinksHeld: held, ...(source !== undefined ? { directoryEmployeeSource: source } : {}) })
+          .onConflictDoUpdate({ target: departmentSettings.id, set: { claimLinksHeld: held, ...(source !== undefined ? { directoryEmployeeSource: source } : {}) } })
         await audit(ctx.tx, {
           actorId,
           action: 'claim_links_hold',

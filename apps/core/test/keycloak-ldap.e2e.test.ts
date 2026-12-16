@@ -42,8 +42,9 @@ const memoryState: DirectoryState = {
   },
   employeeIdLinks: async () => 0,
   claimLinksHeld: async () => null,
-  holdClaimLinks: async (c) => {
+  holdClaimLinks: async (c, _actor, _why, s) => {
     held.change.push(c)
+    if (s !== undefined) source = s
   },
   employeeIdSource: async () => source,
   setEmployeeIdSource: async (v) => {
