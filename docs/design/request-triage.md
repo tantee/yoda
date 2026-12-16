@@ -134,8 +134,8 @@ until the result is converted, and a rejected request can be reopened by a PM wi
 
 - **Per project:** a new **คำขอ** tab on the project page, the project's inbox.
 - **Across projects:** a new menu item **กล่องคำขอ** (`/inbox`) for anyone who triages somewhere. It shows every
-  project the person triages, the shared space (งานส่วนกลาง), and for administrators the **unassigned** requests
-  (no project matched, D11).
+  project the person triages, and the shared space's inbox (งานส่วนกลาง: the **unassigned** requests, no project
+  matched, D11) for the people who may read it (§14.3).
 - The name avoids today's `/requests`, which is the requester's **My requests** and stays theirs.
 
 ### 4.3 What happens at each source
@@ -509,7 +509,7 @@ Changes to existing tables:
 | Action | Requester | Project member | Triager (D4) | PM / admin |
 |---|---|---|---|---|
 | See own requests; withdraw; answer questions | ✓ | ✓ | ✓ | ✓ |
-| See the project's inbox (read, to find duplicates) | – | ✓ | ✓ | ✓ |
+| See the project's inbox (read, to find duplicates); team notes are for triagers | – | ✓ (not the shared space's) | ✓ | ✓ |
 | File a request in any active project | ✓ | ✓ | ✓ | ✓ |
 | Join (me-too) a request | via chat (§8.2) | ✓ | ✓ | ✓ |
 | Set category, labels, impact, urgency; ask for information; merge; split; mark ready | – | – | ✓ | ✓ |
@@ -520,7 +520,12 @@ Changes to existing tables:
   triagers and the requester, never in another project's duplicate search, and never shown to a requester in §8.2.
 - **Moving a request between projects** needs triage rights in both, or an admin. Its requesters are told the new
   project's name only.
-- **Unassigned** requests (no project matched) are triaged by administrators and PMs of the shared space (D11).
+- **Unassigned** requests (no project matched, held in the shared space's inbox, including those the 1.90 migration
+  moves) are read and triaged only by administrators, the shared space's PMs and BAs, and the PM of any project, as
+  the project-less proposals were before (D11; security review of #175, B1). Every staff member is a member of the
+  shared space, so membership alone grants nothing here: other staff get 404, and the shared space's timeline leaves
+  those requests' events out for them. The requester still sees their own on My requests. Creating work directly in
+  the shared space stays open to every staff member (D2 applies to projects); only its inbox is restricted.
 
 ### 14.4 Migration of open requests
 
@@ -601,7 +606,7 @@ defects ships in phase C with the extension update (§15).
 | D8 | Me-too in the chat | (a) offer to join a likely-same request, showing only the team's title and state, never in `noAi` or restricted projects; (b) only tell the triager; (c) off | **(a)** |
 | D9 | Accepting the delivery with co-requesters | (a) the primary requester accepts; others are told and can comment; (b) every requester must accept; (c) any one of them | **(a)** |
 | D10 | What requesters see | (a) state, decide-by date, reason, co-requester count; no priority; (b) also the priority | **(a)**: priority invites negotiation the team cannot run in a chat |
-| D11 | Triage SLA defaults and unassigned requests | (a) urgent 2 h, high 1 day, normal 3 days, low 5 days (business), PMs may tighten; unassigned requests to admins and shared-space PMs; (b) no SLA | **(a)** |
+| D11 | Triage SLA defaults and unassigned requests | (a) urgent 2 h, high 1 day, normal 3 days, low 5 days (business), PMs may tighten; unassigned requests to admins and shared-space PMs (read and triaged by admins, shared-space PMs and BAs, and project PMs only: B1); (b) no SLA | **(a)** |
 | D12 | GitLab / GitHub issues | (a) single import stays direct; add bulk **import to inbox**; (b) a webhook files every new issue as a request; (c) as today | **(a)**: (b) can come later per repository |
 | D13 | Auto-assign skip rules | (a) today's intake and workflow gates plus no duplicate, not an "always review" category, under the waiting cap, budget guard; (b) today's gates only | **(a)** |
 | D14 | Labels | (a) department labels (admin) and project labels (PM); the AI picks only existing ones and suggests new ones apart; (b) project labels only; (c) free tags | **(a)** |
