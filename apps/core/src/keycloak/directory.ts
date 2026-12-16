@@ -152,6 +152,9 @@ export function providerConfig(f: DirectoryForm, enabled: boolean): Config {
   })
 }
 
+/** Who changed the provider when the change was not made from Yoda (the drift check). */
+const CONSOLE_ACTOR: SettingActor = { personId: null, label: 'Keycloak admin console', source: 'ui' }
+
 /** The keys Yoda always enforces on the provider, also when it only turns it on or off. */
 const ENFORCED: Config = cfg({ editMode: 'READ_ONLY', syncRegistrations: false, connectionTrace: false })
 
@@ -281,6 +284,7 @@ export class Directory {
       let provider: DirectoryProvider | null = null
       if (ours) {
         const mappers = await this.mappers(ours.id)
+        if (await this.drift(ours, mappers)) base.claimLinksHeldSince = (await this.d.state.claimLinksHeld())?.since ?? base.claimLinksHeldSince
         const at = Number(one(ours.config, 'lastSync') ?? 0)
         provider = {
           ...formOf(ours, mappers),
@@ -390,6 +394,8 @@ export class Directory {
   ): Promise<{ warnings: string[]; created: boolean; changed: string[]; employeeId: { from: string; to: string; links: number } | null }> {
     const { ours } = await this.providers()
     const prevMappers = ours ? await this.mappers(ours.id) : []
+    // A console change since Yoda's last save is held first, as any other (R4).
+    if (ours) await this.drift(ours, prevMappers)
     const prevForm = ours ? formOf(ours, prevMappers) : null
     // Where employee_id comes from links people to HR records (security review of 1.88.0, M2): a change of the
     // attribute, or of the server while it is on, is the admin's deliberate act and holds automatic links after.
@@ -407,6 +413,12 @@ export class Directory {
     const warnings: string[] = []
     const changed: string[] = []
     if (/^ldap:/i.test(body.connectionUrl) && !body.startTls) warnings.push('cleartext_bind')
+    // The hold is written first, before Keycloak changes anything (security re-review R1): a save that fails
+    // halfway (a directory that stalls a search until core times out) leaves links held, never unheld. Only an HR
+    // admin releases it.
+    if (employeeChange && body.employeeIdAttribute) {
+      await this.d.state.holdClaimLinks({ from: prevAttr, to: body.employeeIdAttribute, host: urlTarget(body.connectionUrl), links }, actor)
+    }
     const config = providerConfig(body, ours ? one(ours.config, 'enabled') !== 'false' : true)
     let id: string
     if (ours) {
@@ -472,9 +484,23 @@ export class Directory {
       } else if (Object.entries(conf).some(([k, v]) => one(staff.config, k) !== v[0])) {
         await this.kc.request('PUT', `/components/${encodeURIComponent(staff.id)}`, { ...staff, config: { ...staff.config, ...conf } })
       }
-      const path = `/${splitDn(body.staffGroupDn)!.value}`
+      const typed = splitDn(body.staffGroupDn)!.value
       const found = mapperId ? await this.syncMapper(id, mapperId) : 0
-      if (found >= 1) await this.markStaffGroup(path, body.staffGroupDn)
+      let path = `/${typed}`
+      if (found >= 1) {
+        // What the sync imported, read back (R2): exactly one top-level group named as the DN says, in any case
+        // (LDAP compares cn without case), new or already marked by this mapper. A directory that answers with
+        // another group, or several, gets the mapper removed: it never fills a group the admin did not name.
+        const named = await this.topGroupsNamed(typed)
+        const g = found === 1 && named.length === 1 ? named[0]! : null
+        const mark = g ? (await this.groupAttrs(g.id))[GROUP_MARK_ATTR]?.[0] : undefined
+        if (!g || (mark !== undefined && mark.toLowerCase() !== body.staffGroupDn.toLowerCase())) {
+          if (mapperId) await this.kc.request('DELETE', `/components/${encodeURIComponent(mapperId)}`, undefined, { allow: [404] })
+          throw new DirectoryError('staff_group_mismatch')
+        }
+        path = g.path
+        await this.markStaffGroup(g.id, body.staffGroupDn)
+      }
       if (found < 1) warnings.push('staff_group_not_found')
       else if (before !== path) {
         if (locked) warnings.push('staff_group_locked')
@@ -485,7 +511,7 @@ export class Directory {
       }
       if (body.removeDefaultGroup && found >= 1) {
         for (const g of await this.defaultGroups()) {
-          if (g.path === path) continue
+          if (g.path.toLowerCase() === path.toLowerCase()) continue
           if (g.path === before || g.path === DEFAULT_STAFF_GROUP) {
             await this.kc.request('DELETE', `/default-groups/${encodeURIComponent(g.id)}`, undefined, { allow: [404] })
             changed.push('defaultGroup')
@@ -496,45 +522,74 @@ export class Directory {
       const path = staffOf(staff)?.path
       await this.kc.request('DELETE', `/components/${encodeURIComponent(staff.id)}`, undefined, { allow: [404] })
       changed.push('staffGroupMapper')
-      if (path && before === path) warnings.push(...(await this.resetStaffGroup(actor)))
+      if (path && before.toLowerCase() === path.toLowerCase()) warnings.push(...(await this.resetStaffGroup(actor)))
     }
     let employeeId: { from: string; to: string; links: number } | null = null
     if (employeeChange && (prevAttr || body.employeeIdAttribute)) {
       employeeId = { from: prevAttr, to: body.employeeIdAttribute, links }
       changed.push('employeeIdSource')
-      if (body.employeeIdAttribute) {
-        await this.d.state.holdClaimLinks({ from: prevAttr, to: body.employeeIdAttribute, host: urlTarget(body.connectionUrl), links }, actor)
-        warnings.push('claim_links_held')
-      }
+      if (body.employeeIdAttribute) warnings.push('claim_links_held')
     }
+    // What Yoda saved last, for the drift check (R4).
+    await this.d.state.setEmployeeIdSource(body.employeeIdAttribute ? { attribute: body.employeeIdAttribute, target: urlTarget(body.connectionUrl) } : null)
     return { warnings, created: !ours, changed, employeeId }
   }
 
   /**
-   * The AD group's Keycloak name: no `/` (a path separator), never the built-in default or the staff group in effect,
-   * and no existing top-level group unless this mapper imported it (its GROUP_MARK_ATTR names the same DN).
+   * The employee-ID source as Keycloak has it now, against the one Yoda saved last (security re-review R4): a change
+   * made in the admin console (the mapper's attribute, the provider's server) holds automatic links as a change from
+   * here does, within one view or sync. True when it held them now.
+   */
+  private async drift(ours: Component, mappers: Component[]): Promise<boolean> {
+    const now = { attribute: formOf(ours, mappers).employeeIdAttribute, target: urlTarget(one(ours.config, 'connectionUrl') ?? '') }
+    const saved = await this.d.state.employeeIdSource()
+    const current = now.attribute ? now : null
+    if (!saved) {
+      // First sight (a provider made in the console and adopted, or one from before this check): recorded only.
+      if (current) await this.d.state.setEmployeeIdSource(current)
+      return false
+    }
+    if (current && saved.attribute === current.attribute && saved.target.toLowerCase() === current.target.toLowerCase()) return false
+    await this.d.state.setEmployeeIdSource(current)
+    if (!current) return false
+    const links = await this.d.state.employeeIdLinks()
+    await this.d.state.holdClaimLinks({ from: saved.attribute, to: current.attribute, host: current.target, links }, CONSOLE_ACTOR, 'changed in the Keycloak admin console, not from Yoda')
+    return true
+  }
+
+  /**
+   * The AD group's Keycloak name: no `/` (a path separator), never the built-in default, and no existing top-level
+   * group of that name in any case (LDAP and the directory's cn ignore case) unless this mapper imported it: its
+   * GROUP_MARK_ATTR names the same DN.
    */
   private async checkStaffGroup(dn: string, prev: { dn: string; path: string } | null): Promise<void> {
     const p = splitDn(dn)
     if (!p) throw new DirectoryError('staff_group_not_found')
     if (p.value.includes('/') || p.value.trim() !== p.value || !p.value.trim()) throw new DirectoryError('staff_group_invalid')
-    const path = `/${p.value}`
-    const r = await this.kc.request<{ id: string; attributes?: Record<string, string[]> }>('GET', `/group-by-path/${encodeURIComponent(p.value)}`, undefined, { allow: [404] })
-    if (r.status === 404 || !r.data?.id) {
-      if (path === DEFAULT_STAFF_GROUP) throw new DirectoryError('staff_group_exists')
-      return
+    if (`/${p.value}`.toLowerCase() === DEFAULT_STAFF_GROUP.toLowerCase()) throw new DirectoryError('staff_group_exists')
+    for (const g of await this.topGroupsNamed(p.value)) {
+      if (g.path.toLowerCase() === DEFAULT_STAFF_GROUP.toLowerCase()) throw new DirectoryError('staff_group_exists')
+      const mark = (await this.groupAttrs(g.id))[GROUP_MARK_ATTR]?.[0]
+      const ours = mark !== undefined ? mark.toLowerCase() === dn.toLowerCase() : !!prev && prev.path.toLowerCase() === g.path.toLowerCase() && prev.dn.toLowerCase() === dn.toLowerCase()
+      if (!ours) throw new DirectoryError('staff_group_exists')
     }
-    const g = await this.kc.request<{ attributes?: Record<string, string[]> }>('GET', `/groups/${encodeURIComponent(r.data.id)}`)
-    const mark = g.data?.attributes?.[GROUP_MARK_ATTR]?.[0]
-    const ours = mark !== undefined ? mark.toLowerCase() === dn.toLowerCase() : !!prev && prev.path === path && prev.dn.toLowerCase() === dn.toLowerCase()
-    if (!ours || path === DEFAULT_STAFF_GROUP) throw new DirectoryError('staff_group_exists')
+  }
+
+  /** The realm's top-level groups named `name`, compared without case (Keycloak's search is a substring match). */
+  private async topGroupsNamed(name: string): Promise<{ id: string; path: string }[]> {
+    const r = await this.kc.request<{ id: string; name: string; path?: string }[]>('GET', `/groups?search=${encodeURIComponent(name)}&max=500`)
+    const want = name.toLowerCase()
+    return (r.data ?? []).filter((g) => g.name.toLowerCase() === want && (g.path ?? `/${g.name}`).toLowerCase() === `/${want}`).map((g) => ({ id: g.id, path: g.path ?? `/${g.name}` }))
+  }
+
+  private async groupAttrs(id: string): Promise<Record<string, string[]>> {
+    const g = await this.kc.request<{ attributes?: Record<string, string[]> }>('GET', `/groups/${encodeURIComponent(id)}`, undefined, { allow: [404] })
+    return g.data?.attributes ?? {}
   }
 
   /** Marks the group the staff mapper imported with the AD group's DN. */
-  private async markStaffGroup(path: string, dn: string): Promise<void> {
-    const r = await this.kc.request<{ id: string }>('GET', `/group-by-path/${encodeURIComponent(path.slice(1))}`, undefined, { allow: [404] })
-    if (r.status === 404 || !r.data?.id) return
-    const id = encodeURIComponent(r.data.id)
+  private async markStaffGroup(groupId: string, dn: string): Promise<void> {
+    const id = encodeURIComponent(groupId)
     const g = await this.kc.request<Record<string, unknown> & { attributes?: Record<string, string[]> }>('GET', `/groups/${id}`)
     if (g.data?.attributes?.[GROUP_MARK_ATTR]?.[0] === dn) return
     await this.kc.request('PUT', `/groups/${id}`, { ...g.data, attributes: { ...(g.data?.attributes ?? {}), [GROUP_MARK_ATTR]: [dn] } })
@@ -601,6 +656,7 @@ export class Directory {
     if (!ours) throw new DirectoryError('not_configured', 409)
     // The saved name may resolve elsewhere now (L1): checked again before Keycloak connects.
     await this.checkHost(one(ours.config, 'connectionUrl') ?? '')
+    await this.drift(ours, await this.mappers(ours.id))
     const r = await this.kc.request<SyncRep & { errorMessage?: string }>(
       'POST',
       `/user-storage/${encodeURIComponent(ours.id)}/sync?action=${kind === 'full' ? 'triggerFullSync' : 'triggerChangedUsersSync'}`,
@@ -638,6 +694,7 @@ export class Directory {
     else await this.kc.request('POST', `/user-storage/${id}/remove-imported-users`)
     await this.kc.request('DELETE', `/components/${id}`, undefined, { allow: [404] })
     await this.d.state.setLastSync(null)
-    return { warnings: staff && this.d.staffGroup() === staff.path ? await this.resetStaffGroup(actor) : [] }
+    await this.d.state.setEmployeeIdSource(null)
+    return { warnings: staff && this.d.staffGroup().toLowerCase() === staff.path.toLowerCase() ? await this.resetStaffGroup(actor) : [] }
   }
 }

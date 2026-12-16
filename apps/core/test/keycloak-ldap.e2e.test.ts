@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 import type { DirectorySaveBody, DirectorySyncResult } from '@yoda/shared'
 import { KeycloakAdmin } from '../src/keycloak/admin.js'
 import { Directory, DN_CHECK_MAPPER, PROVIDER_NAME } from '../src/keycloak/directory.js'
-import type { DirectoryState } from '../src/keycloak/directory-state.js'
+import type { DirectoryState, EmployeeIdSource } from '../src/keycloak/directory-state.js'
 import { Truststore } from '../src/keycloak/truststore.js'
 import type { SettingActor, SettingsStore } from '../src/settings/store.js'
 
@@ -34,6 +34,7 @@ const truststore = new Truststore(env.E2E_TRUST_DIR ?? null)
 // What core keeps in its database (directory-state.ts), in memory here.
 const held: { change: unknown[] } = { change: [] }
 let lastSync: DirectorySyncResult | null = null
+let source: EmployeeIdSource | null = null
 const memoryState: DirectoryState = {
   lastSync: async () => lastSync,
   setLastSync: async (v) => {
@@ -43,6 +44,10 @@ const memoryState: DirectoryState = {
   claimLinksHeld: async () => null,
   holdClaimLinks: async (c) => {
     held.change.push(c)
+  },
+  employeeIdSource: async () => source,
+  setEmployeeIdSource: async (v) => {
+    source = v
   },
 }
 const dir = new Directory({

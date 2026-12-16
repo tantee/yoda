@@ -26,6 +26,8 @@ export type FakeLdap = {
   entries: Set<string>
   users: { username: string; dn: string; employeeID?: string }[]
   groups: { dn: string; cn: string; members: string[] }[]
+  /** A directory that answers a group search with every group under the DN, whatever the filter (a hostile one). */
+  ignoreGroupFilter?: boolean
 }
 const STORAGE = 'org.keycloak.storage.UserStorageProvider'
 const MAPPER = 'org.keycloak.storage.ldap.mappers.LDAPStorageMapper'
@@ -66,6 +68,8 @@ export function fakeKeycloak(opts: { secret?: string; base?: string } = {}) {
   const tokens = new Set<string>()
   const calls: string[] = []
   let down = false
+  /** A request this returns true for fails as a network error (a directory that stalls until core times out). */
+  let failOn: ((method: string, path: string) => boolean) | null = null
   const state = { realm, groups, defaults, clients, mappers, users, profile, calls, components, ldap }
   const masked = (c: Component) => ({ ...c, config: { ...c.config, ...(c.config.bindCredential ? { bindCredential: [MASK] } : {}) } })
   const hostOf = (url: string) => new URL(url.replace(/^ldaps?:/i, 'http:')).hostname.toLowerCase()
@@ -102,6 +106,7 @@ export function fakeKeycloak(opts: { secret?: string; base?: string } = {}) {
     const method = init?.method ?? 'GET'
     const path = decodeURIComponent(u.pathname.replace(new URL(base).pathname, ''))
     calls.push(`${method} ${path}`)
+    if (failOn?.(method, path)) throw new TypeError('fetch failed')
     if (path === '/realms/yoda/protocol/openid-connect/token' && method === 'POST') {
       const p = new URLSearchParams(String(init?.body ?? ''))
       if (p.get('client_id') !== 'yoda-core' || p.get('client_secret') !== secret) return json(401, { error: 'unauthorized_client' })
@@ -126,6 +131,11 @@ export function fakeKeycloak(opts: { secret?: string; base?: string } = {}) {
       const want = r.slice('/group-by-path'.length)
       const g = [...groups.values()].find((x) => x.path === want)
       return g ? json(200, g) : json(404, { error: 'Group path does not exist' })
+    }
+    if (r === '/groups' && method === 'GET') {
+      // Keycloak 26: top-level groups whose name contains the search, without case.
+      const q = (u.searchParams.get('search') ?? '').toLowerCase()
+      return json(200, [...groups.values()].filter((g) => !g.parent && g.name.toLowerCase().includes(q)))
     }
     const one = /^\/groups\/([^/]+)$/.exec(r)
     if (one && method === 'GET') {
@@ -305,7 +315,8 @@ export function fakeKeycloak(opts: { secret?: string; base?: string } = {}) {
       const want = f ? f[2]!.replace(/\\([0-9a-f]{2})/gi, (_x, h: string) => String.fromCharCode(parseInt(h, 16))) : null
       let added = 0
       let updated = 0
-      for (const g of ldap.groups.filter((x) => x.dn.toLowerCase().endsWith(`,${dn}`) && (!want || x.cn === want))) {
+      // cn matches without case (caseIgnoreMatch); the group is named after the entry's own cn.
+      for (const g of ldap.groups.filter((x) => x.dn.toLowerCase().endsWith(`,${dn}`) && (ldap.ignoreGroupFilter || !want || x.cn.toLowerCase() === want.toLowerCase()))) {
         const path = `/${g.cn}`
         if ([...groups.values()].some((x) => x.path === path)) updated++
         else {
@@ -326,6 +337,9 @@ export function fakeKeycloak(opts: { secret?: string; base?: string } = {}) {
     state,
     /** Every token issued so far stops working (a frontend URL change does that in Keycloak). */
     expireTokens: () => tokens.clear(),
+    failOn: (f: ((method: string, path: string) => boolean) | null) => {
+      failOn = f
+    },
     setDown: (v: boolean) => {
       down = v
     },

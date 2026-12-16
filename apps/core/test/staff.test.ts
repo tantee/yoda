@@ -414,8 +414,9 @@ describe('staff directory (phase 1)', () => {
     expect((await ok<HrMe>(newcomer, 'GET', '/hr/me')).enrolled).toBe(false)
     const rec = (await ok<StaffProfile[]>(hr, 'GET', '/hr/staff')).find((p) => p.employeeId === '000702')!
     expect(rec.pendingLink).toMatchObject({ username: 'newcomer' })
-    // A viewer cannot resume; an HR admin does, audited.
+    // A viewer cannot resume, nor a system admin who is not an HR admin; an HR admin does, audited.
     expect((await call(viewer, 'POST', '/hr/claim-links/resume', { reason: 'x' })).statusCode).toBe(403)
+    expect([403, 404]).toContain((await call(boss, 'POST', '/hr/claim-links/resume', { reason: 'x' })).statusCode)
     expect(await ok(hr, 'POST', '/hr/claim-links/resume', { reason: 'ตรวจแหล่งรหัสพนักงานแล้ว' })).toEqual({ held: null })
     expect((await call(hr, 'POST', '/hr/claim-links/resume', {})).json()).toMatchObject({ reason: 'not_held' })
     const actions = (await (await testDb()).select().from(hrAudit)).map((r) => r.action)

@@ -125,6 +125,7 @@ export const DIRECTORY_ERROR_CODES = [
   'bind_password_required',
   'staff_group_locked',
   'staff_group_exists',
+  'staff_group_mismatch',
   'staff_group_invalid',
   'employee_id_confirm',
   'failed',

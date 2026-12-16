@@ -92,7 +92,7 @@ const CODES = new Set([
   'host_unknown', 'connect_failed', 'tls_untrusted', 'bind_failed', 'users_dn_not_found', 'staff_group_not_found', 'blocked_address',
   'keycloak_unreachable', 'bind_password_required', 'staff_group_locked', 'staff_group_reset', 'sync_running', 'not_configured',
   'ca_not_pem', 'ca_private_key', 'ca_not_ca', 'ca_expired', 'ca_too_many', 'truststore_unavailable', 'rate_limited',
-  'staff_group_exists', 'staff_group_invalid', 'cleartext_bind', 'claim_links_held', 'employee_id_confirm',
+  'staff_group_exists', 'staff_group_mismatch', 'staff_group_invalid', 'cleartext_bind', 'claim_links_held', 'employee_id_confirm',
   'restart_not_needed', 'restart_cooldown', 'restart_busy',
 ])
 

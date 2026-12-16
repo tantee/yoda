@@ -3701,6 +3701,7 @@
         "truststore_unavailable": "This install has no truststore for Keycloak yet: deploy this release again.",
         "rate_limited": "Too many tries. Wait a minute.",
         "failed": "Keycloak could not do it. Check the values and try again.",
+        "staff_group_mismatch": "The directory answered with a different group (or several) than the DN names: the group mapper was removed and the staff group did not change. Check the DN, and that the directory applies the group filter.",
         "staff_group_exists": "Keycloak already has a group with this name that the directory did not import (or it is the built-in staff group): Yoda does not take it over. Rename one of them, or use another AD group.",
         "staff_group_invalid": "The AD group's name cannot be used as a Keycloak group (no / and no spaces at either end).",
         "cleartext_bind": "The connection is not encrypted (ldap:// without StartTLS).",

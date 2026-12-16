@@ -15,7 +15,7 @@ import { ensureSharedSpace, syncSharedSpace } from './projects/shared-space.js'
 import { takeMasterKeySetup } from './settings/crypto.js'
 import { LiveSettings } from './settings/live.js'
 import { SettingsStore } from './settings/store.js'
-import { internalAddresses } from './settings/outbound.js'
+import { internalAddresses, internalNames, refreshInternal } from './settings/outbound.js'
 import { keycloakMismatch } from './routes/public-config.js'
 import { issueSetupToken, setupTokenFile } from './local/setup-token.js'
 import { caddyAdmin } from './proxy/caddy.js'
@@ -55,7 +55,11 @@ if (settings.recovery) console.warn(`settings: recovery state (master key ${sett
 // every change, here or on another instance (NOTIFY), without a restart. Bootstrap-only values stay from env.
 // Settings tests and the live GitLab client reach loopback only with YODA_OUTBOUND_ALLOW_LOOPBACK=true (dev: the
 // fakes on 127.0.0.1), and never core's own addresses or the compose services' (looked up once, best effort).
-const outbound = { allowLoopback: settings.get('security.outboundAllowLoopback') === true, blockedAddresses: await internalAddresses() }
+// The container names of this install's services are refused by name too (only these: not any `*-proxy-1`), and
+// both lists are looked up again every few minutes, so a service that started after core is covered.
+const [blockedAddresses, blockedNames] = await Promise.all([internalAddresses(), internalNames()])
+const outbound = { allowLoopback: settings.get('security.outboundAllowLoopback') === true, blockedAddresses, blockedNames }
+refreshInternal(outbound)
 const live = new LiveSettings({ store: settings, base: config, client: pgClient(db), outbound })
 await live.listen()
 // §6.4: the portal still prefers NUXT_PUBLIC_KEYCLOAK_* when set; if they disagree with the issuer core checks

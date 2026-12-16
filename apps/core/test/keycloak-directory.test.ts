@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { buildApp } from '../src/app.js'
 import { eq } from 'drizzle-orm'
 import { hrAudit, people, settingsAudit, staffProfiles } from '../src/db/schema.js'
-import { claimLinksHeld } from '../src/keycloak/directory-state.js'
+import { claimLinksHeld, resumeClaimLinks } from '../src/keycloak/directory-state.js'
 import { KeycloakAdmin } from '../src/keycloak/admin.js'
 import { DN_CHECK_MAPPER, EMPLOYEE_MAPPER, filterValue, PROVIDER_NAME, splitDn, STAFF_MAPPER, staffMapperConfig, testCode } from '../src/keycloak/directory.js'
 import { KeycloakSync } from '../src/keycloak/sync.js'
@@ -64,7 +64,7 @@ async function boot(opts: { keycloak?: boolean; env?: NodeJS.ProcessEnv } = {}) 
   const config = { ...deps.config, bootstrapAdmins: ['boss'], ...(opts.keycloak === false ? {} : { keycloak }) }
   // deps.config follows the store's staff group, as LiveSettings does in production.
   Object.defineProperty(config, 'staffGroup', { get: () => store.get('oidc.staffGroup'), enumerable: true })
-  app = await buildApp({ ...deps, config, settings: store, outbound: { lookup }, keycloak: opts.keycloak === false ? null : sync })
+  app = await buildApp({ ...deps, config, settings: store, outbound: { lookup, blockedNames: new Set(['yoda-keycloak-1', 'yoda-postgres-1']) }, keycloak: opts.keycloak === false ? null : sync })
   boss = await signIn('boss')
   // The realm's staff group as the wizard leaves it: made and the default group.
   const g = await sync.admin.ensureGroup('/yoda-staff')
@@ -173,7 +173,7 @@ describe('tests through Keycloak\'s testLDAPConnection', () => {
     expect(kc.state.calls.filter((c) => c.includes('testLDAPConnection'))).toHaveLength(1)
   })
 
-  it('a trailing dot, another case or a compose container name is the same service (security review of 1.88.0, L1)', async () => {
+  it('a trailing dot, another case or this install\'s container name is the same service (security review of 1.88.0, L1; R3)', async () => {
     await boot()
     for (const url of ['ldap://keycloak.:9000', 'ldap://KEYCLOAK:389', 'ldap://proxy.:389', 'ldap://yoda-keycloak-1:389', 'ldap://yoda-postgres-1.:389']) {
       const r = await test({ ...FORM, action: 'connection', connectionUrl: url })
@@ -181,6 +181,10 @@ describe('tests through Keycloak\'s testLDAPConnection', () => {
       if (r.statusCode === 200) expect(r.json().code, url).toBe('blocked_address')
     }
     expect(kc.state.calls.filter((c) => c.includes('testLDAPConnection'))).toHaveLength(0)
+    // A real host whose name looks like a container's is not refused by name (re-review R3).
+    ADDRESSES['ldap-proxy-1'] = '10.20.0.13'
+    kc.state.ldap.hosts.add('ldap-proxy-1')
+    expect((await test({ ...FORM, action: 'connection', connectionUrl: 'ldap://ldap-proxy-1:389' })).json()).toMatchObject({ ok: true })
   })
 
   it('refuses a malformed URL and StartTLS on ldaps://', async () => {
@@ -533,6 +537,67 @@ describe('security review of 1.88.0', () => {
     ADDRESSES['dc02.example.org'] = '10.20.0.12'
     kc.state.ldap.hosts.add('dc02.example.org')
     expect((await save({ ...FORM, connectionUrl: 'ldaps://dc02.example.org:636', bindPassword: BIND_PW, employeeIdAttribute: 'employeeID' })).json()).toMatchObject({ reason: 'employee_id_confirm' })
+  })
+
+  it('R1 (re-review): the hold is written before Keycloak changes; a save that fails after the server moved stays held', async () => {
+    await boot()
+    const db = await testDb()
+    await save({ ...FORM, bindPassword: BIND_PW, employeeIdAttribute: 'employeeID', confirmEmployeeIdChange: true })
+    const [hrAdmin] = await db.insert(people).values({ keycloakSub: 'sub-hr', username: 'hr', displayName: 'hr' }).returning()
+    expect(await resumeClaimLinks({ db } as never, hrAdmin!.id, 'checked the source')).toBe(true)
+    expect(await claimLinksHeld({ db })).toBeNull()
+    // A second server; the DN-check sync then stalls until core gives up (as a directory that hangs a search).
+    ADDRESSES['dc02.example.org'] = '10.20.0.12'
+    kc.state.ldap.hosts.add('dc02.example.org')
+    kc.failOn((method, path) => method === 'POST' && /\/mappers\/[^/]+\/sync/.test(path))
+    const r = await save({ ...FORM, connectionUrl: 'ldaps://dc02.example.org:636', bindPassword: BIND_PW, employeeIdAttribute: 'employeeID', confirmEmployeeIdChange: true })
+    expect(r.statusCode).toBe(422)
+    expect(r.json()).toMatchObject({ reason: 'keycloak_unreachable' })
+    // Keycloak already moved to dc02, and the links are held, with nobody able to release them but an HR admin.
+    expect(kc.provider()!.config.connectionUrl).toEqual(['ldaps://dc02.example.org:636'])
+    expect(await claimLinksHeld({ db })).toMatchObject({ from: 'employeeID', to: 'employeeID', host: 'ldaps://dc02.example.org:636' })
+    kc.failOn(null)
+    const again = await save({ ...FORM, connectionUrl: 'ldaps://dc02.example.org:636', employeeIdAttribute: 'employeeID' })
+    expect(again.statusCode).toBe(200)
+    expect(await claimLinksHeld({ db })).not.toBeNull()
+  })
+
+  it('R4 (re-review): the employee-ID mapper changed in the admin console is held at the next view', async () => {
+    await boot()
+    const db = await testDb()
+    await save({ ...FORM, bindPassword: BIND_PW, employeeIdAttribute: 'employeeID', confirmEmployeeIdChange: true })
+    const [hrAdmin] = await db.insert(people).values({ keycloakSub: 'sub-hr', username: 'hr', displayName: 'hr' }).returning()
+    await resumeClaimLinks({ db } as never, hrAdmin!.id, 'checked the source')
+    // Viewing again with nothing changed holds nothing.
+    expect((await get()).json().claimLinksHeldSince).toBeNull()
+    const mapper = kc.providerMappers().find((m) => m.name === EMPLOYEE_MAPPER)!
+    mapper.config['ldap.attribute'] = ['employeeNumber']
+    expect((await get()).json().claimLinksHeldSince).toEqual(expect.any(String))
+    expect(await claimLinksHeld({ db })).toMatchObject({ from: 'employeeID', to: 'employeeNumber', host: 'ldaps://dc01.example.org:636' })
+    const rows = await db.select().from(hrAudit).where(eq(hrAudit.action, 'claim_links_hold'))
+    expect(rows.map((x) => x.reason)).toContainEqual(expect.stringContaining('Keycloak admin console'))
+  })
+
+  it('R2 (re-review): the takeover check ignores case, as LDAP does; the group the directory answered is checked', async () => {
+    await boot()
+    // A local "Yoda Staff" and a DN that names it in lower case: still the local group.
+    await app.deps.keycloak!.admin.ensureGroup('/Yoda Staff')
+    expect((await save({ ...FORM, bindPassword: BIND_PW, staffGroupDn: 'CN=yoda staff,OU=Groups,DC=example,DC=org' })).json()).toMatchObject({ reason: 'staff_group_exists' })
+    expect((await save({ ...FORM, bindPassword: BIND_PW, staffGroupDn: 'CN=YODA-STAFF,OU=Groups,DC=example,DC=org' })).json()).toMatchObject({ reason: 'staff_group_exists' })
+  })
+
+  it('R2 (re-review): a DN typed in another case uses the group the directory has; a different answer removes the mapper', async () => {
+    await boot()
+    const dn = 'CN=yoda staff,OU=Groups,DC=example,DC=org'
+    expect((await save({ ...FORM, bindPassword: BIND_PW, staffGroupDn: dn })).statusCode).toBe(200)
+    expect(store.get('oidc.staffGroup')).toBe('/Yoda Staff')
+    expect([...kc.state.groups.values()].filter((g) => g.path.toLowerCase() === '/yoda staff').map((g) => g.path)).toEqual(['/Yoda Staff'])
+    // A directory that answers with every group (a filter it does not apply): refused, and the mapper is gone.
+    kc.state.ldap.groups.push({ dn: 'CN=Other,OU=Groups,DC=example,DC=org', cn: 'Other', members: [] })
+    kc.state.ldap.ignoreGroupFilter = true
+    const r = await save({ ...FORM, staffGroupDn: 'CN=Staff Two,OU=Groups,DC=example,DC=org' })
+    expect(r.json()).toMatchObject({ reason: 'staff_group_mismatch' })
+    expect(kc.providerMappers().map((m) => m.name)).not.toContain(STAFF_MAPPER)
   })
 
   it('L3: the AD group never takes over a local group, the default staff group, or a name with a slash', async () => {

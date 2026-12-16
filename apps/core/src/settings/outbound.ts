@@ -1,4 +1,4 @@
-import { lookup as dnsLookup } from 'node:dns/promises'
+import { lookup as dnsLookup, reverse as dnsReverse } from 'node:dns/promises'
 import http from 'node:http'
 import https from 'node:https'
 import { isIP, isIPv4 } from 'node:net'
@@ -52,6 +52,8 @@ export type OutboundPolicy = {
    * at boot (`internalAddresses`). Best effort: a container that restarts later may get another address.
    */
   blockedAddresses?: ReadonlySet<string>
+  /** This install's container names (`internalNames`), refused by name as the services are. */
+  blockedNames?: ReadonlySet<string>
   /**
    * Public addresses only (the AI's `fetch_url`, D6): the private ranges a hospital runs its own systems on
    * (10/8, 172.16/12, 192.168/16, fc00::/7) are refused too.
@@ -82,19 +84,17 @@ const BLOCKED_HOSTS = new Set([
   'init',
 ])
 
-/**
- * Docker's container names for the compose services (`<project>-keycloak-1`, `<project>_postgres_1`): compose's DNS
- * answers them as well as the service names.
- */
-const CONTAINER_NAME = /^[a-z0-9][a-z0-9_.-]*[-_](postgres|rustfs|core|portal|backup|migrate|runner|keycloak|proxy|caddy|init)[-_]\d+$/
-
 /** A host name as the guard compares it: lowercase, without the root's trailing dot. */
 export const normalHost = (host: string): string => host.trim().toLowerCase().replace(/\.+$/, '')
 
-/** A name core never connects to: cloud metadata, a compose service, or a compose container. */
-export const blockedHostName = (host: string): boolean => {
+/**
+ * A name core never connects to: cloud metadata, a compose service, or (with `names`, from `internalNames`) the
+ * container names of this install's own services, as Docker's DNS answers them (`yoda-keycloak-1`). Only this
+ * install's names: a real host such as `ldap-proxy-1` or `gitlab-runner-1` stays allowed (security re-review R3).
+ */
+export const blockedHostName = (host: string, names?: ReadonlySet<string>): boolean => {
   const h = normalHost(host)
-  return BLOCKED_HOSTS.has(h) || CONTAINER_NAME.test(h)
+  return BLOCKED_HOSTS.has(h) || !!names?.has(h)
 }
 
 function v4Octets(ip: string): number[] {
@@ -264,7 +264,7 @@ export async function resolveOutbound(rawHost: string, policy: OutboundPolicy = 
   }
   const literal = isIP(host)
   if (!literal) {
-    if (blockedHostName(host)) throw new OutboundError('blocked_host')
+    if (blockedHostName(host, policy.blockedNames)) throw new OutboundError('blocked_host')
     if ((host === 'localhost' || host.endsWith('.localhost')) && !policy.allowLoopback) throw new OutboundError('blocked_host')
   }
   let addrs: { address: string; family: number }[]
@@ -468,4 +468,48 @@ export async function internalAddresses(
     }),
   )
   return out
+}
+
+/**
+ * This install's container names: Docker's DNS answers a reverse lookup of a service's address with its container
+ * name and network (`yoda-keycloak-1.yoda_default`); both forms are returned, lower case. Best effort, like
+ * `internalAddresses`.
+ */
+export async function internalNames(
+  lookup: (host: string) => Promise<{ address: string }[]> = (h) => dnsLookup(h, { all: true, verbatim: true }),
+  reverse: (ip: string) => Promise<string[]> = dnsReverse,
+): Promise<Set<string>> {
+  const out = new Set<string>()
+  await Promise.all(
+    COMPOSE_SERVICES.map(async (name) => {
+      try {
+        for (const a of await withTimeout(lookup(name), 2_000)) {
+          for (const n of await withTimeout(reverse(a.address), 2_000)) {
+            const full = normalHost(n)
+            if (!full) continue
+            out.add(full)
+            out.add(full.split('.')[0]!)
+          }
+        }
+      } catch {
+        // Not in compose, the service is not up, or no reverse answer.
+      }
+    }),
+  )
+  return out
+}
+
+/**
+ * Keeps a policy's internal addresses and names current (a service that started after core, such as Keycloak, or
+ * one that got a new address): looked up again every `everyMs`, adding to the sets in place. Returns a stop.
+ */
+export function refreshInternal(policy: { blockedAddresses: Set<string>; blockedNames: Set<string> }, everyMs = 5 * 60_000): () => void {
+  const t = setInterval(() => {
+    void (async () => {
+      for (const a of await internalAddresses()) policy.blockedAddresses.add(a)
+      for (const n of await internalNames()) policy.blockedNames.add(n)
+    })().catch(() => {})
+  }, everyMs)
+  t.unref()
+  return () => clearInterval(t)
 }

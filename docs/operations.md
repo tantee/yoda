@@ -966,7 +966,9 @@ Keycloak; with your organisation's Keycloak it shows a short note, and the feder
   and the Keycloak restart need a recent sign-in (re-authentication), like other sign-in settings.
 - **Test connection** and **Test sign-in** run Keycloak's own check from inside Keycloak and say what failed, in
   Thai: the host does not answer, the certificate is not trusted, the bind DN or password is wrong. The addresses go
-  through core's outbound checks: Yoda's own services, by compose name, container name or address, are refused; a
+  through core's outbound checks: Yoda's own services, by compose name, this install's container names (looked up
+  from Docker's DNS when core starts and every few minutes after) or address, are refused, while another host whose
+  name only looks like a container's (`ldap-proxy-1`) is allowed; a
   private address such as a domain controller on the LAN is the normal case. Core checks the name again before every
   sync from the card and when the connection is turned on, but Keycloak looks the name up again itself when it
   connects (and for its own periodic syncs), so the check trusts your DNS: use a name your organisation controls,
@@ -978,9 +980,11 @@ Keycloak; with your organisation's Keycloak it shows a short note, and the feder
   Yoda adds a group mapper that brings that group into Keycloak, sets **Staff group** to its path (for example
   `/Yoda Staff`) and offers to remove the realm's default group, so only the group's members are staff. Without it,
   everyone from the directory joins the default group (staff) like other new accounts. Yoda refuses an AD group whose
-  name is already a Keycloak group it did not import (a local group, or the built-in `/yoda-staff`), so the
-  directory never fills a local group's membership; rename one of them. The group it imports carries the attribute
-  `yoda.directory.group` (the AD group's DN).
+  name is already a Keycloak group it did not import (a local group, or the built-in `/yoda-staff`), compared
+  without case as LDAP does, so the directory never fills a local group's membership; rename one of them. After
+  the first sync Yoda reads back the group the directory brought in: when it is not exactly the one group the DN
+  names, the group mapper is removed and the save says so; when only its case differs, the staff group uses the
+  directory's spelling. The group it imports carries the attribute `yoda.directory.group` (the AD group's DN).
 - **Employee ID (optional):** the LDAP attribute that holds the ID (`employeeID` by default). Yoda adds a read-only
   mapper to `employee_id`, always read from LDAP, which links people to their staff records (section 8g). **Choose an
   attribute that is unique per person and that people cannot change themselves in the directory** (`employeeID` or
@@ -990,10 +994,13 @@ Keycloak; with your organisation's Keycloak it shows a short note, and the feder
   the ID today, and is in the audit log. After such a change, Yoda **pauses automatic links**: each person who signs
   in with an ID waits for an HR admin's approval (Admin → People → Staff directory, like a record that leads
   people), the HR admins are told, and the hold stays until an HR admin checks the attribute and presses **Resume
-  automatic links** (in the HR log). A system admin alone therefore cannot link accounts to HR records by pointing
-  the directory elsewhere from Yoda. A change made in the Keycloak admin console instead (the mapper's LDAP attribute,
-  or the provider's URL) is not seen by Yoda and pauses nothing: keep master-realm and `yoda`-realm console accounts
-  for the people who run Keycloak, as above.
+  automatic links** (in the HR log). The hold is written before Yoda changes anything in Keycloak, so a save that
+  fails halfway (a directory that stalls, Keycloak down) leaves links paused, never running on a half-changed
+  source. A system admin alone therefore cannot link accounts to HR records by pointing the directory elsewhere from
+  Yoda. Yoda also remembers the attribute and server it last saw: a change made in the Keycloak admin console (the
+  mapper's LDAP attribute, or the provider's URL) pauses links the same way, with the HR log naming the console,
+  the next time the card is opened or a sync runs from it. Links made between the console change and that moment
+  are not undone: keep master-realm and `yoda`-realm console accounts for the people who run Keycloak, as above.
 - **Internal CA:** when the directory's certificate comes from your organisation's own CA, upload its root (and
   intermediate) as PEM. The card shows its subject, expiry and SHA-256 fingerprint, and **Remove** takes it away.
   Keycloak reads trusted certificates only when it starts, so the card then says a restart is needed: **Restart

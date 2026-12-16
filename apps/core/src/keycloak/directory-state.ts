@@ -20,11 +20,19 @@ export type DirectoryState = {
   employeeIdLinks(): Promise<number>
   claimLinksHeld(): Promise<ClaimLinksHeld | null>
   /** Holds automatic links, audits it in the HR log and tells the HR admins. */
-  holdClaimLinks(change: { from: string; to: string; host: string; links: number }, actor: SettingActor): Promise<void>
+  holdClaimLinks(change: { from: string; to: string; host: string; links: number }, actor: SettingActor, why?: string): Promise<void>
+  /** The employee-ID attribute and server Yoda saved last (the drift check), or null when it is off. */
+  employeeIdSource(): Promise<EmployeeIdSource | null>
+  setEmployeeIdSource(v: EmployeeIdSource | null): Promise<void>
 }
 
+export type EmployeeIdSource = { attribute: string; target: string }
+
 const row = async (deps: WorkDeps) => {
-  const [r] = await deps.db.select({ claimLinksHeld: departmentSettings.claimLinksHeld, directoryLastSync: departmentSettings.directoryLastSync }).from(departmentSettings).where(eq(departmentSettings.id, 1))
+  const [r] = await deps.db
+    .select({ claimLinksHeld: departmentSettings.claimLinksHeld, directoryLastSync: departmentSettings.directoryLastSync, employeeIdSource: departmentSettings.directoryEmployeeSource })
+    .from(departmentSettings)
+    .where(eq(departmentSettings.id, 1))
   return r
 }
 
@@ -53,7 +61,13 @@ export function dbDirectoryState(deps: WorkDeps): DirectoryState {
     async claimLinksHeld() {
       return (await row(deps))?.claimLinksHeld ?? null
     },
-    async holdClaimLinks(change, actor) {
+    async employeeIdSource() {
+      return (await row(deps))?.employeeIdSource ?? null
+    },
+    async setEmployeeIdSource(v) {
+      await put(deps, { directoryEmployeeSource: v })
+    },
+    async holdClaimLinks(change, actor, why) {
       const actorId = actor.personId ?? null
       await runWork(deps, { id: actorId, kind: actorId ? 'person' : 'system' }, async (ctx) => {
         const held: ClaimLinksHeld = { since: new Date().toISOString(), from: change.from, to: change.to, host: change.host, byName: actor.label || null }
@@ -65,7 +79,7 @@ export function dbDirectoryState(deps: WorkDeps): DirectoryState {
           actorId,
           action: 'claim_links_hold',
           objectKind: 'module',
-          reason: 'the directory employee_id source changed (System settings → Sign-in → Directory)',
+          reason: `the directory employee_id source ${why ?? 'changed (System settings → Sign-in → Directory)'}`,
           before: { attribute: change.from || null, links: change.links },
           after: { attribute: change.to || null, host: change.host },
         })

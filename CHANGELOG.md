@@ -35,11 +35,15 @@ deploy), holds the directory's internal CA for Keycloak; deploy this release to 
   removing them; the staff group returns to the default when it was the AD group.
 - Every change and test is in the audit log (category Sign-in) with the server and bind DN, without secrets. The
   admin console route stays (docs/operations.md, section 4c).
-- Hardening from the security review: core's outbound checks also refuse the built-in Keycloak's and the proxy's
-  compose names, Docker container names and names with a trailing dot, and run again before a sync and when the
+- Hardening from the security review and its re-review: core's outbound checks also refuse the built-in Keycloak's
+  and the proxy's compose names, this install's own container names (from Docker's DNS, refreshed every few minutes;
+  a real `ldap-proxy-1` stays allowed) and names with a trailing dot, and run again before a sync and when the
   connection is turned on; the provider never keeps a console-set `connectionTrace` or a writable edit mode; the AD
-  group never takes over a same-named local Keycloak group (and a Thai group name in hex reads as UTF-8); `ldap://`
-  without StartTLS warns; the last sync is kept in Yoda's database instead of realm attributes.
+  group never takes over a same-named local Keycloak group in any case, and a directory that answers with another
+  group removes the mapper (`staff_group_mismatch`); a Thai group name in hex reads as UTF-8; `ldap://` without
+  StartTLS warns; the last sync is kept in Yoda's database instead of realm attributes. The claim-link hold is
+  written before any change in Keycloak, so a save that fails halfway stays held, and an employee-ID mapper or
+  server changed in the admin console is held too at the next view or sync.
 - CI runs a real Keycloak against a local OpenLDAP container (`keycloak-ldap` job): TLS through an uploaded test CA,
   the restart, sync, the group and employee ID mappers, a directory sign-in, and turning off.
 

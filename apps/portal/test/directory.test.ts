@@ -58,7 +58,7 @@ describe('directory form helpers', () => {
   it('every code has a message in Thai and English; unknown codes get the generic one', () => {
     const codes = [
       'host_unknown', 'connect_failed', 'tls_untrusted', 'bind_failed', 'users_dn_not_found', 'staff_group_not_found', 'blocked_address', 'bind_password_required', 'ca_not_ca', 'rate_limited',
-      'staff_group_exists', 'staff_group_invalid', 'cleartext_bind', 'claim_links_held', 'employee_id_confirm', 'restart_not_needed', 'restart_cooldown', 'restart_busy',
+      'staff_group_exists', 'staff_group_mismatch', 'staff_group_invalid', 'cleartext_bind', 'claim_links_held', 'employee_id_confirm', 'restart_not_needed', 'restart_cooldown', 'restart_busy',
     ]
     for (const c of codes) {
       const key = directoryCodeKey(c).split('.').pop()!

@@ -1,7 +1,7 @@
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { addressBlocked, internalAddresses, OutboundError, resolveOutbound, safeFetch, type OutboundPolicy } from '../src/settings/outbound.js'
+import { addressBlocked, internalAddresses, internalNames, OutboundError, resolveOutbound, safeFetch, type OutboundPolicy } from '../src/settings/outbound.js'
 
 /** A resolver that answers from a table (no real DNS); counts lookups to show DNS is resolved once. */
 function table(entries: Record<string, string[]>) {
@@ -234,14 +234,45 @@ describe('safeFetch', () => {
   })
 })
 
-describe('compose names (security review of 1.88.0, L1)', () => {
-  it('blocks the built-in Keycloak side and Docker container names, with a trailing dot or in another case', async () => {
+describe('compose names (security review of 1.88.0, L1; re-review R3)', () => {
+  it('blocks the built-in Keycloak side and the service names, with a trailing dot or in another case', async () => {
     const lookup = async () => [{ address: '10.1.2.3', family: 4 }]
-    for (const host of ['keycloak', 'KEYCLOAK.', 'proxy..', 'caddy', 'init', 'yoda-keycloak-1', 'yoda_postgres_1', 'eagleray-proxy-12.']) {
+    for (const host of ['keycloak', 'KEYCLOAK.', 'proxy..', 'caddy', 'init']) {
       await expect(resolveOutbound(host, { lookup }), host).rejects.toMatchObject({ code: 'blocked_host' })
     }
     for (const host of ['keycloak.example.org', 'proxy1.example.org', 'dc01.example.org']) {
       await expect(resolveOutbound(host, { lookup }), host).resolves.toMatchObject({ address: '10.1.2.3' })
     }
+  })
+
+  it('blocks only the container names of this install: a real ldap-proxy-1 or gitlab-runner-1 stays allowed', async () => {
+    const addrs: Record<string, string> = { keycloak: '172.20.0.5', postgres: '172.20.0.2', proxy: '172.20.0.6' }
+    const names = await internalNames(
+      async (h) => {
+        if (!addrs[h]) throw new Error('ENOTFOUND')
+        return [{ address: addrs[h]! }]
+      },
+      async (ip) => {
+        const svc = Object.keys(addrs).find((k) => addrs[k] === ip)!
+        return [`Yoda-${svc}-1.yoda_default.`]
+      },
+    )
+    expect([...names].sort()).toEqual(
+      ['keycloak', 'postgres', 'proxy'].flatMap((svc) => [`yoda-${svc}-1`, `yoda-${svc}-1.yoda_default`]).sort(),
+    )
+    const lookup = async () => [{ address: '10.1.2.3', family: 4 }]
+    for (const host of ['yoda-keycloak-1', 'YODA-POSTGRES-1.', 'yoda-proxy-1.yoda_default']) {
+      await expect(resolveOutbound(host, { lookup, blockedNames: names }), host).rejects.toMatchObject({ code: 'blocked_host' })
+    }
+    for (const host of ['ldap-proxy-1', 'gitlab-runner-1', 'other-keycloak-1', 'yoda_postgres_1']) {
+      await expect(resolveOutbound(host, { lookup, blockedNames: names }), host).resolves.toMatchObject({ address: '10.1.2.3' })
+    }
+  })
+
+  it('finds no names outside compose', async () => {
+    const names = await internalNames(async () => {
+      throw new Error('ENOTFOUND')
+    })
+    expect(names.size).toBe(0)
   })
 })

@@ -1,5 +1,5 @@
 {
-  "id": "1ed064b4-677c-4c77-8fbd-05de55d76040",
+  "id": "344908c0-bf17-4431-9440-9868c5daa56e",
   "prevId": "36b7c17b-c611-49d0-b53d-3c5bd3433fb2",
   "version": "7",
   "dialect": "postgresql",
@@ -8429,6 +8429,12 @@
         },
         "directory_last_sync": {
           "name": "directory_last_sync",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "directory_employee_source": {
+          "name": "directory_employee_source",
           "type": "jsonb",
           "primaryKey": false,
           "notNull": false
