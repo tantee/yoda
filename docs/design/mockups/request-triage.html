@@ -1,0 +1,415 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>กล่องคำขอ — Request triage mockup</title>
+<!-- Mockup for docs/design/request-triage.md. States: ?s=list | board | matrix | merge | convert | requester | phone. Made-up data only. -->
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600;700&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link href="https://cdn.jsdelivr.net/npm/@mdi/font@7.4.47/css/materialdesignicons.min.css" rel="stylesheet">
+<style>
+:root {
+  --nav: #0B2545; --nav-active: #173A66; --nav-text: #C3D0E2; --nav-label: #8BA0BF; --nav-accent: #6FA8FF;
+  --primary: #1F5FBF; --primary-soft: #E8F0FB; --on-primary-soft: #1A4F9E;
+  --bg: #F4F6F9; --surface: #FFFFFF; --surface-variant: #EDF1F6; --border: #D8DEE7; --border-strong: #8A95A5;
+  --text: #1A2433; --text-2: #556275; --text-3: #6B7789;
+  --success: #1D6B3A; --success-soft: #E5F3EA; --warning: #7A4F00; --warning-soft: #FCF0D7;
+  --error: #A8261D; --error-soft: #FBE8E6; --neutral: #465264; --neutral-soft: #EDF1F6;
+  --ai: #4A3FA0; --ai-soft: #EFEDFB; --radius: 8px;
+  --font: 'IBM Plex Sans Thai', 'IBM Plex Sans', system-ui, sans-serif;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { font-family: var(--font); font-size: 14px; line-height: 1.55; color: var(--text); background: var(--bg); -webkit-font-smoothing: antialiased; }
+h1, h2, h3, p { margin: 0; }
+.num { font-variant-numeric: tabular-nums; }
+.app { display: grid; grid-template-columns: 232px 1fr; min-height: 100vh; }
+.rail { background: var(--nav); color: var(--nav-text); padding: 16px 10px; }
+.brand { display: flex; align-items: center; gap: 8px; color: #fff; font-weight: 700; font-size: 17px; padding: 4px 10px 18px; }
+.brand i { color: var(--nav-accent); font-size: 22px; }
+.rail .label { font-size: 11px; color: var(--nav-label); text-transform: uppercase; letter-spacing: .06em; padding: 14px 10px 6px; }
+.rail a { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-radius: 6px; color: var(--nav-text); text-decoration: none; font-size: 14px; }
+.rail a.on { background: var(--nav-active); color: #fff; box-shadow: inset 3px 0 0 var(--nav-accent); }
+.rail a .count { margin-left: auto; background: var(--nav-accent); color: var(--nav); font-size: 11px; font-weight: 700; border-radius: 10px; padding: 0 7px; }
+.main { display: flex; flex-direction: column; min-width: 0; }
+.bar { height: 56px; background: var(--surface); border-bottom: 1px solid var(--border); display: flex; align-items: center; padding: 0 24px; gap: 12px; color: var(--text-2); font-size: 13px; }
+.bar .crumb b { color: var(--text); font-weight: 600; }
+.bar .me { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+.avatar { width: 28px; height: 28px; border-radius: 50%; background: var(--primary-soft); color: var(--on-primary-soft); display: inline-grid; place-items: center; font-size: 12px; font-weight: 600; flex: none; }
+.content { padding: 20px 24px; display: flex; flex-direction: column; gap: 14px; }
+.head { display: flex; align-items: flex-end; gap: 16px; flex-wrap: wrap; }
+.head h1 { font-size: 20px; font-weight: 600; }
+.head .sub { color: var(--text-2); font-size: 13px; }
+.spacer { flex: 1; }
+.btn { display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 14px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font: inherit; font-size: 13px; font-weight: 500; cursor: pointer; white-space: nowrap; }
+.btn.primary { background: var(--primary); border-color: var(--primary); color: #fff; }
+.btn.ghost { border-color: transparent; background: transparent; color: var(--primary); }
+.btn.sm { height: 28px; padding: 0 10px; font-size: 12px; }
+.btn.danger { color: var(--error); }
+.tabs { display: flex; gap: 2px; background: var(--surface-variant); border-radius: 7px; padding: 3px; }
+.tabs span { padding: 4px 12px; border-radius: 5px; font-size: 13px; color: var(--text-2); display: inline-flex; gap: 6px; align-items: center; }
+.tabs span.on { background: var(--surface); color: var(--text); font-weight: 600; box-shadow: 0 1px 2px rgba(11,37,69,.12); }
+.kpis { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; }
+.kpi { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 14px; }
+.kpi .v { font-size: 20px; font-weight: 600; }
+.kpi .l { font-size: 12px; color: var(--text-2); }
+.kpi.warn .v { color: var(--warning); } .kpi.err .v { color: var(--error); }
+.filters { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.chip { display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 10px; border-radius: 14px; border: 1px solid var(--border); background: var(--surface); font-size: 12px; color: var(--text-2); }
+.chip.on { background: var(--primary-soft); color: var(--on-primary-soft); border-color: #BFD3F2; font-weight: 500; }
+.search { flex: 0 1 260px; height: 32px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); display: flex; align-items: center; gap: 6px; padding: 0 10px; color: var(--text-3); font-size: 13px; }
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
+.split { display: grid; grid-template-columns: 1fr 400px; gap: 14px; align-items: start; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th { text-align: left; font-weight: 500; color: var(--text-2); font-size: 12px; padding: 8px 10px; border-bottom: 1px solid var(--border); background: #FAFBFC; white-space: nowrap; }
+td { padding: 9px 10px; border-bottom: 1px solid #EBEEF3; vertical-align: top; }
+tr.sel td { background: #F3F7FD; }
+tr.sel td:first-child { box-shadow: inset 3px 0 0 var(--primary); }
+.title { font-weight: 500; color: var(--text); }
+.meta { font-size: 12px; color: var(--text-3); }
+.tag { display: inline-flex; align-items: center; gap: 3px; font-size: 11px; line-height: 18px; padding: 0 7px; border-radius: 9px; background: var(--neutral-soft); color: var(--neutral); white-space: nowrap; }
+.tag.cat { background: #E7EEF8; color: #23476F; }
+.tag.ai { background: var(--ai-soft); color: var(--ai); }
+.tag.dup { background: var(--warning-soft); color: var(--warning); }
+.tag.ok { background: var(--success-soft); color: var(--success); }
+.tag.err { background: var(--error-soft); color: var(--error); }
+.pri { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; white-space: nowrap; }
+.pri::before { content: ''; width: 8px; height: 8px; border-radius: 2px; background: var(--neutral-soft); border: 1px solid var(--border-strong); }
+.pri.urgent::before { background: #B3261E; border-color: #B3261E; }
+.pri.high::before { background: #D9822B; border-color: #D9822B; }
+.pri.normal::before { background: #2F6FD0; border-color: #2F6FD0; }
+.pri.ai { color: var(--ai); font-style: italic; }
+.age { font-size: 12px; white-space: nowrap; }
+.age.late { color: var(--error); font-weight: 600; }
+.age.soon { color: var(--warning); font-weight: 500; }
+.chk { width: 15px; height: 15px; border: 1.5px solid var(--border-strong); border-radius: 3px; display: inline-block; vertical-align: middle; }
+.chk.on { background: var(--primary); border-color: var(--primary); position: relative; }
+.chk.on::after { content: '✓'; color: #fff; font-size: 11px; position: absolute; left: 2px; top: -3px; }
+.bulk { display: flex; align-items: center; gap: 8px; padding: 8px 12px; background: var(--nav); color: #fff; border-radius: var(--radius) var(--radius) 0 0; font-size: 13px; }
+.bulk .btn { height: 28px; font-size: 12px; background: transparent; color: #fff; border-color: #3B5478; }
+.panel { padding: 16px; display: flex; flex-direction: column; gap: 14px; }
+.panel h2 { font-size: 16px; font-weight: 600; line-height: 1.4; }
+.sect { display: flex; flex-direction: column; gap: 6px; }
+.sect > .lbl { font-size: 12px; color: var(--text-2); font-weight: 500; display: flex; align-items: center; gap: 6px; }
+.aibox { border: 1px solid #D9D4F5; background: #FAF9FE; border-radius: var(--radius); padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+.aibox .hd { display: flex; align-items: center; gap: 6px; color: var(--ai); font-size: 12px; font-weight: 600; }
+.row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.kv { display: grid; grid-template-columns: 92px 1fr auto; gap: 6px 8px; font-size: 13px; align-items: center; }
+.kv .k { color: var(--text-2); font-size: 12px; }
+.why { font-size: 12px; color: var(--text-2); }
+.dupe { border: 1px solid #EED9A8; background: #FFFBF1; border-radius: var(--radius); padding: 8px 10px; display: flex; gap: 10px; align-items: flex-start; }
+.score { font-weight: 600; color: var(--warning); font-size: 12px; min-width: 36px; }
+.req { display: flex; gap: -6px; }
+.req .avatar { width: 24px; height: 24px; font-size: 10px; border: 2px solid #fff; margin-right: -6px; }
+.quote { background: var(--surface-variant); border-radius: 6px; padding: 8px 10px; font-size: 13px; color: var(--text); }
+.actions { display: flex; gap: 8px; flex-wrap: wrap; border-top: 1px solid var(--border); padding-top: 12px; }
+/* board */
+.board { display: grid; grid-template-columns: repeat(5, minmax(200px, 1fr)); gap: 12px; align-items: start; }
+.col { background: var(--surface-variant); border-radius: var(--radius); padding: 8px; display: flex; flex-direction: column; gap: 8px; min-height: 480px; }
+.col .ch { display: flex; align-items: center; gap: 6px; font-weight: 600; font-size: 13px; padding: 4px 4px 2px; }
+.col .ch .n { color: var(--text-3); font-weight: 500; }
+.tile { background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 9px 10px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+.tile.drag { box-shadow: 0 8px 20px rgba(11,37,69,.18); transform: rotate(-1.5deg); border-color: var(--primary); }
+.tile .foot { display: flex; align-items: center; gap: 6px; justify-content: space-between; }
+.drop { border: 2px dashed #9FBCE8; border-radius: 6px; height: 54px; background: #F3F7FD; }
+/* matrix */
+.matrix { display: grid; grid-template-columns: 70px repeat(3, 1fr); grid-template-rows: 32px repeat(3, minmax(150px, auto)); gap: 8px; }
+.axis { display: flex; align-items: center; justify-content: center; color: var(--text-2); font-size: 12px; font-weight: 500; text-align: center; }
+.cell { border-radius: var(--radius); padding: 8px; display: flex; flex-direction: column; gap: 6px; border: 1px solid var(--border); }
+.cell .cl { font-size: 11px; font-weight: 600; display: flex; justify-content: space-between; }
+.c-urgent { background: #FBEDEB; } .c-high { background: #FDF3E7; } .c-normal { background: #EEF3FB; } .c-low { background: #F4F6F9; }
+.mini { background: var(--surface); border: 1px solid var(--border); border-radius: 5px; padding: 5px 8px; font-size: 12px; display: flex; gap: 6px; align-items: center; }
+.mini.ai { border-style: dashed; border-color: #B9B0EE; }
+/* dialog */
+.scrim { position: fixed; inset: 0; background: rgba(11,37,69,.45); display: grid; place-items: center; z-index: 5; }
+.dlg { background: var(--surface); border-radius: 10px; width: 860px; max-width: 94vw; box-shadow: 0 20px 50px rgba(11,37,69,.3); }
+.dlg .dh { padding: 16px 20px; border-bottom: 1px solid var(--border); display: flex; align-items: center; gap: 10px; }
+.dlg .dh h2 { font-size: 16px; font-weight: 600; }
+.dlg .db { padding: 16px 20px; display: grid; gap: 14px; }
+.dlg .df { padding: 12px 20px; border-top: 1px solid var(--border); display: flex; gap: 8px; justify-content: flex-end; align-items: center; }
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.opt { border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 12px; display: flex; gap: 10px; align-items: flex-start; }
+.opt.on { border-color: var(--primary); background: #F6F9FE; box-shadow: inset 0 0 0 1px var(--primary); }
+.radio { width: 16px; height: 16px; border-radius: 50%; border: 1.5px solid var(--border-strong); flex: none; margin-top: 3px; }
+.opt.on .radio { border: 5px solid var(--primary); }
+.field { border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; font-size: 13px; background: var(--surface); }
+textarea.field { width: 100%; font: inherit; font-size: 13px; resize: none; }
+.small { font-size: 12px; color: var(--text-2); }
+/* requester */
+.timeline { display: flex; flex-direction: column; gap: 0; }
+.ti { display: grid; grid-template-columns: 22px 1fr; gap: 10px; padding-bottom: 14px; position: relative; }
+.ti::before { content: ''; position: absolute; left: 10px; top: 20px; bottom: 0; width: 2px; background: var(--border); }
+.ti:last-child::before { display: none; }
+.dot { width: 22px; height: 22px; border-radius: 50%; background: var(--success-soft); color: var(--success); display: grid; place-items: center; font-size: 13px; }
+.dot.cur { background: var(--primary); color: #fff; }
+.dot.todo { background: var(--surface-variant); color: var(--text-3); }
+/* phone */
+.phone-wrap { display: flex; gap: 32px; justify-content: center; padding: 24px; }
+.phone { width: 380px; height: 760px; border-radius: 34px; border: 10px solid #0E1A2B; background: var(--bg); overflow: hidden; display: flex; flex-direction: column; box-shadow: 0 16px 40px rgba(11,37,69,.25); }
+.phone .pbar { background: var(--nav); color: #fff; padding: 14px 16px; font-weight: 600; display: flex; gap: 8px; align-items: center; }
+.phone .pbody { padding: 12px; display: flex; flex-direction: column; gap: 10px; overflow: hidden; flex: 1; }
+.bubble { max-width: 86%; padding: 9px 12px; border-radius: 14px; font-size: 13px; }
+.bubble.ai { background: var(--surface); border: 1px solid var(--border); border-bottom-left-radius: 4px; }
+.bubble.me { background: var(--primary); color: #fff; align-self: flex-end; border-bottom-right-radius: 4px; }
+.qbtns { display: flex; flex-direction: column; gap: 6px; }
+.qbtn { border: 1px solid #BFD3F2; color: var(--on-primary-soft); background: var(--surface); border-radius: 18px; padding: 7px 12px; font-size: 13px; text-align: center; }
+.hidden { display: none !important; }
+</style>
+</head>
+<body>
+<div class="app" id="desk">
+  <nav class="rail">
+    <div class="brand"><i class="mdi mdi-hexagon-slice-6"></i>Yoda</div>
+    <a><i class="mdi mdi-checkbox-marked-circle-outline"></i>งานของฉัน</a>
+    <a class="on"><i class="mdi mdi-inbox-arrow-down-outline"></i>กล่องคำขอ<span class="count">23</span></a>
+    <a><i class="mdi mdi-forum-outline"></i>แชต</a>
+    <a><i class="mdi mdi-comment-question-outline"></i>ประเด็นหารือ</a>
+    <div class="label">โครงการ</div>
+    <a><i class="mdi mdi-folder-outline"></i>โครงการทั้งหมด</a>
+    <a><i class="mdi mdi-calendar-blank-outline"></i>ปฏิทิน</a>
+    <a><i class="mdi mdi-rocket-launch-outline"></i>รีลีส</a>
+    <div class="label">ทีม</div>
+    <a><i class="mdi mdi-account-group-outline"></i>บุคลากร</a>
+    <a><i class="mdi mdi-cog-outline"></i>ตั้งค่า</a>
+  </nav>
+  <div class="main">
+    <div class="bar"><span class="crumb">กล่องคำขอ / <b id="crumb">ทุกโครงการที่ฉันดูแล</b></span><span class="me"><span class="avatar">สพ</span>สมพร (PM)</span></div>
+    <div class="content">
+      <div class="head">
+        <div><h1>กล่องคำขอ</h1><p class="sub">คำขอที่ยังไม่เป็นงาน · คัดแยก จัดลำดับ รวม แล้วจึงสร้างงาน</p></div>
+        <div class="spacer"></div>
+        <div class="tabs" id="tabs">
+          <span data-s="list"><i class="mdi mdi-format-list-bulleted"></i>รายการ</span>
+          <span data-s="board"><i class="mdi mdi-view-column-outline"></i>บอร์ด</span>
+          <span data-s="matrix"><i class="mdi mdi-grid"></i>เมทริกซ์</span>
+        </div>
+        <button class="btn"><i class="mdi mdi-plus"></i>คำขอใหม่</button>
+      </div>
+      <div class="kpis">
+        <div class="kpi"><div class="v num">23</div><div class="l">รอคัดแยก</div></div>
+        <div class="kpi err"><div class="v num">3</div><div class="l">เกิน SLA การตอบรับ</div></div>
+        <div class="kpi warn"><div class="v num">5</div><div class="l">อาจซ้ำกับคำขอ/งานอื่น</div></div>
+        <div class="kpi"><div class="v num">4</div><div class="l">รอข้อมูลจากผู้ขอ</div></div>
+        <div class="kpi"><div class="v num">1.6 <span style="font-size:13px;font-weight:500">วัน</span></div><div class="l">เวลาคัดแยกเฉลี่ย (30 วัน)</div></div>
+      </div>
+      <div class="filters">
+        <div class="search"><i class="mdi mdi-magnify"></i>ค้นหาคำขอ ผู้ขอ เลขที่…</div>
+        <span class="chip on">โครงการ: ทั้งหมด (4) <i class="mdi mdi-chevron-down"></i></span>
+        <span class="chip on">สถานะ: ใหม่, รอข้อมูล</span>
+        <span class="chip">หมวด <i class="mdi mdi-chevron-down"></i></span>
+        <span class="chip">ป้าย <i class="mdi mdi-chevron-down"></i></span>
+        <span class="chip">ที่มา <i class="mdi mdi-chevron-down"></i></span>
+        <span class="chip">ความสำคัญ <i class="mdi mdi-chevron-down"></i></span>
+        <span class="chip"><i class="mdi mdi-content-duplicate"></i>อาจซ้ำ</span>
+        <span class="chip"><i class="mdi mdi-robot-outline"></i>AI แนะนำ ยังไม่ยืนยัน</span>
+        <div class="spacer"></div>
+        <span class="chip"><i class="mdi mdi-bookmark-outline"></i>มุมมองที่บันทึก</span>
+      </div>
+
+      <!-- LIST -->
+      <section id="v-list" class="split">
+        <div class="card">
+          <div class="bulk"><span class="chk on"></span>เลือก 3 รายการ<div class="spacer"></div>
+            <button class="btn"><i class="mdi mdi-tag-outline"></i>ตั้งหมวด/ป้าย</button>
+            <button class="btn"><i class="mdi mdi-flag-outline"></i>ความสำคัญ</button>
+            <button class="btn"><i class="mdi mdi-call-merge"></i>รวมคำขอ</button>
+            <button class="btn"><i class="mdi mdi-arrow-right-bold-box-outline"></i>สร้างงาน</button>
+            <button class="btn"><i class="mdi mdi-dots-horizontal"></i></button></div>
+          <table>
+            <thead><tr><th></th><th>คำขอ</th><th>หมวด · ป้าย</th><th>ความสำคัญ</th><th>ผู้ขอ</th><th>อายุ / SLA</th></tr></thead>
+            <tbody id="rows"></tbody>
+          </table>
+        </div>
+        <aside class="card panel" id="detail">
+          <div class="row"><span class="meta num">R-1042 · HIS ผู้ป่วยนอก</span><div class="spacer"></div><span class="tag"><i class="mdi mdi-message-outline"></i>แชต LINE</span></div>
+          <h2>เพิ่มช่องบันทึกการแพ้ยาในหน้าคัดกรอง</h2>
+          <div class="quote">"พยาบาลจุดคัดกรองต้องสลับหน้าจอไปบันทึกการแพ้ยา อยากให้หน้าคัดกรองมีช่องแพ้ยาเลย" <span class="meta">— สรุปที่ผู้ขอยืนยันแล้ว</span></div>
+          <div class="aibox">
+            <div class="hd"><i class="mdi mdi-robot-outline"></i>AI แนะนำ · มั่นใจสูง<div class="spacer"></div><button class="btn ghost sm">ใช้ทั้งหมด</button></div>
+            <div class="kv">
+              <span class="k">หมวด</span><span><span class="tag cat">ปรับปรุงระบบ</span></span><i class="mdi mdi-check" style="color:var(--success)"></i>
+              <span class="k">ป้าย</span><span><span class="tag">คัดกรอง</span> <span class="tag">การแพ้ยา</span> <span class="tag">ความปลอดภัยผู้ป่วย</span></span><span></span>
+              <span class="k">ผลกระทบ</span><span>สูง <span class="why">· พยาบาลคัดกรองทุกจุด เกี่ยวกับความปลอดภัยผู้ป่วย</span></span><span></span>
+              <span class="k">ความเร่งด่วน</span><span>ปานกลาง <span class="why">· มีทางเลี่ยง ไม่มีกำหนดเวลา</span></span><span></span>
+              <span class="k">ความสำคัญ</span><span><span class="pri high">สูง</span></span><span></span>
+              <span class="k">ขั้นตอนงาน</span><span>ปรับปรุงซอฟต์แวร์ (software-change)</span><span></span>
+            </div>
+          </div>
+          <div class="sect"><div class="lbl"><i class="mdi mdi-content-duplicate" style="color:var(--warning)"></i>อาจซ้ำหรือคล้ายกัน (2)</div>
+            <div class="dupe"><span class="score num">0.93</span><div style="flex:1"><div class="title">R-1031 ช่องแพ้ยาหน้าซักประวัติ OPD</div><div class="meta">คำขอ · ใหม่ · ผู้ขอ 1 คน · AI: <b>เรื่องเดียวกัน</b> ต่างแค่ชื่อหน้าจอ</div></div><button class="btn sm"><i class="mdi mdi-call-merge"></i>รวม</button></div>
+            <div class="dupe" style="background:#fff;border-color:var(--border)"><span class="score num" style="color:var(--text-2)">0.82</span><div style="flex:1"><div class="title">W-318 ปรับหน้าคัดกรองรองรับ ESI</div><div class="meta">งาน · กำลังออกแบบ · AI: <b>เกี่ยวข้อง</b> หน้าจอเดียวกัน</div></div><button class="btn sm">แนบเข้างาน</button></div>
+          </div>
+          <div class="sect"><div class="lbl">ผู้ขอ</div><div class="row"><span class="avatar">กน</span>กนกพร ศ. · พยาบาล OPD <span class="meta">+ 2 คนกด "ฉันก็ต้องการ"</span></div></div>
+          <div class="actions">
+            <button class="btn primary"><i class="mdi mdi-arrow-right-bold-box-outline"></i>สร้างงาน</button>
+            <button class="btn"><i class="mdi mdi-help-circle-outline"></i>ขอข้อมูลเพิ่ม</button>
+            <button class="btn"><i class="mdi mdi-clock-outline"></i>เลื่อน</button>
+            <button class="btn"><i class="mdi mdi-archive-outline"></i>พักไว้</button>
+            <button class="btn danger"><i class="mdi mdi-close-circle-outline"></i>ไม่ดำเนินการ</button>
+          </div>
+        </aside>
+      </section>
+
+      <!-- BOARD -->
+      <section id="v-board" class="board hidden"></section>
+
+      <!-- MATRIX -->
+      <section id="v-matrix" class="hidden">
+        <div class="card" style="padding:14px">
+          <div class="row" style="margin-bottom:10px"><b>ผลกระทบ × ความเร่งด่วน</b><span class="small">ลากคำขอไปช่องอื่นเพื่อเปลี่ยน · กรอบเส้นประ = AI แนะนำ ยังไม่มีคนยืนยัน</span></div>
+          <div class="matrix" id="matrix"></div>
+        </div>
+      </section>
+    </div>
+  </div>
+</div>
+
+<!-- MERGE dialog -->
+<div class="scrim hidden" id="d-merge"><div class="dlg">
+  <div class="dh"><i class="mdi mdi-call-merge" style="color:var(--primary);font-size:20px"></i><h2>รวม 3 คำขอเป็นคำขอเดียว</h2><div class="spacer"></div><i class="mdi mdi-close"></i></div>
+  <div class="db">
+    <div class="two">
+      <div class="sect"><div class="lbl">คำขอหลัก (เก็บเลขนี้ไว้)</div>
+        <div class="opt on"><span class="radio"></span><div><div class="title">R-1031 ช่องแพ้ยาหน้าซักประวัติ OPD</div><div class="meta">ส่งก่อนสุด · 9 วันก่อน · กนกพร ศ.</div></div></div>
+        <div class="opt"><span class="radio"></span><div><div class="title">R-1042 เพิ่มช่องบันทึกการแพ้ยาในหน้าคัดกรอง</div><div class="meta">2 วันก่อน · วิภา ร.</div></div></div>
+        <div class="opt"><span class="radio"></span><div><div class="title">R-1047 แจ้งเตือนแพ้ยาตอนคัดกรอง</div><div class="meta">วันนี้ · ทีม ER (LINE กลุ่ม)</div></div></div>
+      </div>
+      <div class="sect"><div class="lbl"><i class="mdi mdi-robot-outline" style="color:var(--ai)"></i>สรุปรวมที่ AI ร่าง (แก้ได้)</div>
+        <textarea class="field" rows="7">ชื่อ: บันทึกและแจ้งเตือนการแพ้ยาที่จุดคัดกรอง OPD และ ER
+พยาบาลคัดกรองต้องบันทึกการแพ้ยาได้ในหน้าคัดกรองโดยไม่สลับหน้าจอ (R-1031, R-1042) และระบบควรเตือนเมื่อผู้ป่วยมีประวัติแพ้ยา (R-1047 เพิ่มเรื่องการแจ้งเตือน)
+ต่างกัน: ER ต้องการให้เตือนก่อนสั่งยา</textarea>
+        <div class="small">ไฟล์แนบ 4 ไฟล์ และคำตอบของผู้ขอทุกคนตามไปด้วย</div>
+      </div>
+    </div>
+    <div class="sect"><div class="lbl">ผู้ขอที่จะได้รับแจ้งและติดตามคำขอนี้</div>
+      <div class="row"><span class="avatar">กน</span>กนกพร ศ. <span class="tag">ผู้ขอหลัก</span><span class="avatar">วภ</span>วิภา ร.<span class="avatar">ER</span>ทีม ER (3 คน)<span class="avatar">+2</span><span class="meta">"ฉันก็ต้องการ"</span></div>
+      <div class="quote small"><i class="mdi mdi-bell-outline"></i> ข้อความถึงผู้ขอ: "คำขอของคุณถูกรวมกับคำขอที่คล้ายกันเป็น <b>R-1031</b> เพื่อให้ทีมทำครั้งเดียว คุณจะได้รับความคืบหน้าทุกครั้ง"</div>
+    </div>
+  </div>
+  <div class="df"><span class="small" style="margin-right:auto">ยกเลิกการรวมได้จนกว่าจะสร้างงาน</span><button class="btn">ยกเลิก</button><button class="btn primary"><i class="mdi mdi-call-merge"></i>รวมคำขอ</button></div>
+</div></div>
+
+<!-- CONVERT dialog -->
+<div class="scrim hidden" id="d-convert"><div class="dlg">
+  <div class="dh"><i class="mdi mdi-arrow-right-bold-box-outline" style="color:var(--primary);font-size:20px"></i><h2>สร้างงานจาก R-1031</h2><div class="spacer"></div><i class="mdi mdi-close"></i></div>
+  <div class="db">
+    <div class="two">
+      <div class="opt on"><span class="radio"></span><div><div class="title">งานใหม่ 1 งาน</div><div class="meta">คำขอนี้ (รวม 3 คำขอแล้ว) เป็นงานเดียว</div></div></div>
+      <div class="opt"><span class="radio"></span><div><div class="title">แยกเป็นหลายงาน</div><div class="meta">AI เสนอ 2 งาน: บันทึกแพ้ยา · แจ้งเตือนแพ้ยา</div></div></div>
+      <div class="opt"><span class="radio"></span><div><div class="title">เพิ่มเข้างานที่มีอยู่</div><div class="meta">เช่น W-318 ปรับหน้าคัดกรอง (เป็นขอบเขตเพิ่มหรือเฟสใหม่)</div></div></div>
+      <div class="opt"><span class="radio"></span><div><div class="title">งานเดียวแบ่งหลายเฟส</div><div class="meta">แต่ละคำขอเป็นเฟสหนึ่ง (แผนเฟสให้คนยืนยัน)</div></div></div>
+    </div>
+    <div class="two">
+      <div class="sect"><div class="lbl">ขั้นตอนงาน</div>
+        <div class="field row"><i class="mdi mdi-robot-outline" style="color:var(--ai)"></i>ปรับปรุงซอฟต์แวร์ (software-change)<div class="spacer"></div><span class="tag ai">AI เลือก · มั่นใจสูง</span></div>
+        <div class="small">มีขั้นอนุมัติทางคลินิกตามนโยบายโครงการ (clinical) · ขั้นรับเรื่องนับว่าเสร็จจากการคัดแยกนี้</div></div>
+      <div class="sect"><div class="lbl">ความสำคัญ · ผู้รับผิดชอบ · วันเป้าหมาย</div>
+        <div class="row"><span class="field"><span class="pri high">สูง</span></span><span class="field">สมพร (PM)</span><span class="field num">31 ม.ค. 2570</span></div>
+        <div class="small">สายงาน: งานคลินิก · รีลีสที่ตั้งใจ: 2.4</div></div>
+    </div>
+  </div>
+  <div class="df"><span class="small" style="margin-right:auto"><i class="mdi mdi-bell-outline"></i> ผู้ขอทั้ง 7 คนได้รับแจ้งว่าเริ่มงานแล้ว</span><button class="btn">ยกเลิก</button><button class="btn primary">สร้างงาน</button></div>
+</div></div>
+
+<!-- REQUESTER (desktop) -->
+<div class="app hidden" id="requester">
+  <nav class="rail">
+    <div class="brand"><i class="mdi mdi-hexagon-slice-6"></i>Yoda</div>
+    <a class="on"><i class="mdi mdi-file-document-outline"></i>คำขอของฉัน</a>
+    <a><i class="mdi mdi-comment-question-outline"></i>คำถามถึงฉัน</a>
+    <a><i class="mdi mdi-forum-outline"></i>แชตกับผู้ช่วย</a>
+  </nav>
+  <div class="main">
+    <div class="bar"><span class="crumb">คำขอของฉัน / <b>R-1031</b></span><span class="me"><span class="avatar">กน</span>กนกพร</span></div>
+    <div class="content" style="max-width:920px">
+      <div class="head"><div><span class="meta num">R-1031 · HIS ผู้ป่วยนอก</span><h1>บันทึกและแจ้งเตือนการแพ้ยาที่จุดคัดกรอง</h1></div><div class="spacer"></div><span class="tag" style="font-size:13px;line-height:24px;padding:0 12px;background:var(--primary-soft);color:var(--on-primary-soft)">ทีมกำลังพิจารณา</span></div>
+      <div class="split" style="grid-template-columns:1fr 300px">
+        <div class="card panel">
+          <div class="timeline">
+            <div class="ti"><span class="dot"><i class="mdi mdi-check"></i></span><div><b>ได้รับคำขอแล้ว</b><div class="meta">8 ธ.ค. 10:12 · ผ่าน LINE</div></div></div>
+            <div class="ti"><span class="dot"><i class="mdi mdi-call-merge"></i></span><div><b>รวมกับคำขอที่คล้ายกัน</b><div class="meta">15 ธ.ค. · มีผู้ขออีก 6 คนต้องการเรื่องเดียวกัน ทีมจะทำครั้งเดียว</div></div></div>
+            <div class="ti"><span class="dot cur"><i class="mdi mdi-magnify"></i></span><div><b>ทีมกำลังพิจารณา</b><div class="meta">ทีมจะตัดสินใจภายใน <b>18 ธ.ค.</b></div></div></div>
+            <div class="ti"><span class="dot todo"></span><div style="color:var(--text-3)">เริ่มงาน</div></div>
+          </div>
+        </div>
+        <div class="card panel">
+          <div class="sect"><div class="lbl">ผู้ติดต่อในทีม IT</div><div class="row"><span class="avatar">สพ</span>สมพร (PM)</div></div>
+          <div class="sect"><div class="lbl">ผู้ขอร่วม</div><div class="small">อีก 6 คน (ไม่แสดงชื่อ)</div></div>
+          <button class="btn"><i class="mdi mdi-forum-outline"></i>คุยกับผู้ช่วยเรื่องนี้</button>
+          <button class="btn ghost">ถอนคำขอ</button>
+        </div>
+      </div>
+      <div class="card panel"><div class="lbl small">คำขออื่นของฉัน</div>
+        <table><tbody>
+          <tr><td class="title">รายงานยอดผู้ป่วยนัดไม่มาตามคลินิก</td><td><span class="tag" style="background:var(--warning-soft);color:var(--warning)">ทีมขอข้อมูลเพิ่ม</span></td><td><button class="btn sm primary">ตอบ</button></td></tr>
+          <tr><td class="title">ขอสิทธิ์เข้าระบบ PACS สำหรับนักศึกษา</td><td><span class="tag">เลื่อนไว้ถึง ม.ค. 2570</span><div class="meta">เหตุผล: รอรอบปรับสิทธิ์ภาคเรียนใหม่</div></td><td></td></tr>
+          <tr><td class="title">เปลี่ยนสีปุ่มบันทึก</td><td><span class="tag">ไม่ดำเนินการ</span><div class="meta">เหตุผล: ขัดกับมาตรฐานหน้าจอของโรงพยาบาล</div></td><td></td></tr>
+        </tbody></table>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- PHONE: me-too during intake + status -->
+<div class="phone-wrap hidden" id="phone">
+  <div class="phone"><div class="pbar"><i class="mdi mdi-forum-outline"></i>ผู้ช่วย Yoda</div><div class="pbody">
+    <div class="bubble me">หน้าคัดกรองอยากให้มีช่องแพ้ยา ไม่ต้องสลับหน้าจอ</div>
+    <div class="bubble ai">ทีม IT มีคำขอที่คล้ายกันอยู่แล้ว:<br><b>"บันทึกและแจ้งเตือนการแพ้ยาที่จุดคัดกรอง"</b> (กำลังพิจารณา)<br><br>ต้องการร่วมคำขอนั้นไหมครับ จะได้รับความคืบหน้าเหมือนกัน</div>
+    <div class="qbtns"><div class="qbtn">ใช่ ร่วมคำขอนี้</div><div class="qbtn">ไม่ใช่ เรื่องของฉันต่างออกไป</div><div class="qbtn">ข้าม / ไม่ทราบ</div></div>
+    <div class="bubble me">ใช่ ร่วมคำขอนี้</div>
+    <div class="bubble ai">เรียบร้อยครับ คุณเป็นผู้ขอร่วมของ R-1031 แล้ว ถ้ามีรายละเอียดเพิ่ม พิมพ์บอกได้เลย ผมจะแนบไปให้ทีม</div>
+  </div></div>
+  <div class="phone"><div class="pbar"><i class="mdi mdi-file-document-outline"></i>คำขอของฉัน</div><div class="pbody">
+    <div class="card panel" style="padding:12px;gap:6px;border-color:#EED9A8;background:#FFFBF1"><div class="row"><span class="tag" style="background:var(--warning-soft);color:var(--warning)">ทีมขอข้อมูลเพิ่ม</span></div><div class="title">รายงานยอดผู้ป่วยนัดไม่มา</div><div class="small">"ต้องการแยกตามแพทย์ด้วยไหม" · ตอบภายใน 23 ธ.ค.</div><button class="btn primary sm" style="align-self:flex-start">ตอบ</button></div>
+    <div class="card panel" style="padding:12px;gap:6px"><div class="row"><span class="tag" style="background:var(--primary-soft);color:var(--on-primary-soft)">ทีมกำลังพิจารณา</span><span class="meta">ผู้ขอ 7 คน</span></div><div class="title">บันทึกและแจ้งเตือนการแพ้ยาที่จุดคัดกรอง</div><div class="small">ทีมจะตัดสินใจภายใน 18 ธ.ค.</div></div>
+    <div class="card panel" style="padding:12px;gap:6px"><div class="row"><span class="tag ok">เริ่มงานแล้ว</span></div><div class="title">ปรับแบบฟอร์มส่งต่อผู้ป่วย</div><div class="small">ขั้นตอน: ทีมกำลังออกแบบ · คาดว่าเสร็จ ก.พ. 2570</div></div>
+    <div class="card panel" style="padding:12px;gap:6px"><div class="row"><span class="tag">เลื่อนไว้ถึง ม.ค. 2570</span></div><div class="title">ขอสิทธิ์ PACS สำหรับนักศึกษา</div><div class="small">เหตุผล: รอรอบปรับสิทธิ์ภาคเรียนใหม่</div></div>
+  </div></div>
+</div>
+
+<script>
+const R = [
+  { id: 'R-1047', t: 'แจ้งเตือนแพ้ยาตอนคัดกรอง', p: 'HIS ผู้ป่วยนอก', src: 'mdi-account-group-outline', srcT: 'LINE กลุ่ม', cat: 'ปรับปรุงระบบ', labels: ['การแพ้ยา'], pri: 'high', ai: true, who: 'ER', n: 3, age: '3 ชม.', sla: 'soon', dup: true, chk: true, st: 'new', i: 3, u: 2 },
+  { id: 'R-1042', t: 'เพิ่มช่องบันทึกการแพ้ยาในหน้าคัดกรอง', p: 'HIS ผู้ป่วยนอก', src: 'mdi-message-outline', srcT: 'LINE', cat: 'ปรับปรุงระบบ', labels: ['คัดกรอง', 'การแพ้ยา'], pri: 'high', ai: true, who: 'วภ', n: 3, age: '2 วัน', sla: '', dup: true, chk: true, sel: true, st: 'new', i: 3, u: 2 },
+  { id: 'R-1031', t: 'ช่องแพ้ยาหน้าซักประวัติ OPD', p: 'HIS ผู้ป่วยนอก', src: 'mdi-forum-outline', srcT: 'แชต', cat: 'ปรับปรุงระบบ', labels: ['การแพ้ยา'], pri: 'high', ai: false, who: 'กน', n: 1, age: '9 วัน', sla: 'late', dup: true, chk: true, st: 'triaging', i: 3, u: 2 },
+  { id: 'R-1045', t: 'ระบบนัดส่ง SMS ซ้ำ 2 ครั้ง', p: 'ระบบนัดหมาย', src: 'mdi-bug-outline', srcT: 'Yoda Tester', cat: 'ข้อบกพร่อง', labels: ['SMS'], pri: 'urgent', ai: false, who: 'QC', n: 1, age: '5 ชม.', sla: 'late', st: 'new', i: 3, u: 3 },
+  { id: 'R-1039', t: 'รายงานยอดผู้ป่วยนัดไม่มาตามคลินิก', p: 'งานส่วนกลาง', src: 'mdi-forum-outline', srcT: 'แชต', cat: 'ขอข้อมูล', labels: ['รายงาน'], pri: 'normal', ai: false, who: 'ปท', n: 1, age: '4 วัน', sla: '', st: 'info', i: 2, u: 1 },
+  { id: 'R-1036', t: 'ย้าย log เซิร์ฟเวอร์ LIS ไปที่เก็บใหม่', p: 'โครงสร้างพื้นฐาน', src: 'mdi-account-voice', srcT: 'ประชุม', cat: 'เปลี่ยนแปลงโครงสร้าง', labels: ['LIS'], pri: 'normal', ai: true, who: 'อน', n: 1, age: '6 วัน', sla: 'soon', st: 'ready', i: 2, u: 2 },
+  { id: 'R-1028', t: 'หน้ารายการยาเรียงตามชื่อสามัญ', p: 'HIS ผู้ป่วยนอก', src: 'mdi-robot-outline', srcT: 'runner พบ', cat: 'ปรับปรุงระบบ', labels: ['ห้องยา'], pri: 'low', ai: true, who: 'ธน', n: 1, age: '12 วัน', sla: '', st: 'ready', i: 1, u: 1 },
+  { id: 'R-1022', t: 'ขอสิทธิ์ PACS สำหรับนักศึกษา', p: 'งานส่วนกลาง', src: 'mdi-forum-outline', srcT: 'แชต', cat: 'ขอสิทธิ์', labels: [], pri: 'low', ai: false, who: 'สม', n: 1, age: '14 วัน', sla: '', st: 'deferred', i: 1, u: 1 },
+]
+const PRI = { urgent: 'เร่งด่วน', high: 'สูง', normal: 'ปกติ', low: 'ต่ำ' }
+const s = new URLSearchParams(location.search).get('s') || 'list'
+document.getElementById('rows').innerHTML = R.filter(r => r.st !== 'deferred').map(r => `
+  <tr class="${r.sel ? 'sel' : ''}"><td><span class="chk ${r.chk ? 'on' : ''}"></span></td>
+  <td><div class="title">${r.t}</div><div class="meta"><span class="num">${r.id}</span> · ${r.p} · <i class="mdi ${r.src}"></i> ${r.srcT}${r.st === 'info' ? ' · <span class="tag" style="background:var(--warning-soft);color:var(--warning)">รอข้อมูล</span>' : ''}${r.st === 'ready' ? ' · <span class="tag ok">พร้อมสร้างงาน</span>' : ''}${r.dup ? ' · <span class="tag dup"><i class="mdi mdi-content-duplicate"></i>อาจซ้ำ</span>' : ''}</div></td>
+  <td><span class="tag cat">${r.cat}</span>${r.labels.map(l => ` <span class="tag">${l}</span>`).join('')}${r.ai ? ' <span class="tag ai" title="AI แนะนำ"><i class="mdi mdi-robot-outline"></i></span>' : ''}</td>
+  <td><span class="pri ${r.pri} ${r.ai ? 'ai' : ''}">${PRI[r.pri]}</span></td>
+  <td><span class="avatar" style="width:24px;height:24px;font-size:10px">${r.who}</span>${r.n > 1 ? ` <span class="meta">+${r.n - 1}</span>` : ''}</td>
+  <td><span class="age ${r.sla}">${r.age}${r.sla === 'late' ? ' · เกิน SLA' : r.sla === 'soon' ? ' · ใกล้ครบ' : ''}</span></td></tr>`).join('')
+const tile = (r, extra = '') => `<div class="tile ${extra}"><div class="meta num">${r.id} · ${r.p}</div><div class="title">${r.t}</div><div class="row"><span class="tag cat">${r.cat}</span>${r.dup ? '<span class="tag dup"><i class="mdi mdi-content-duplicate"></i>อาจซ้ำ</span>' : ''}</div><div class="foot"><span class="pri ${r.pri} ${r.ai ? 'ai' : ''}">${PRI[r.pri]}</span><span class="age ${r.sla}">${r.age}</span></div></div>`
+const cols = [['new', 'ใหม่', 'mdi-inbox-outline'], ['triaging', 'กำลังพิจารณา', 'mdi-magnify'], ['info', 'รอข้อมูลผู้ขอ', 'mdi-help-circle-outline'], ['ready', 'พร้อมสร้างงาน', 'mdi-check-circle-outline'], ['deferred', 'เลื่อน / พักไว้', 'mdi-clock-outline']]
+document.getElementById('v-board').innerHTML = cols.map(([k, l, ic]) => {
+  const items = R.filter(r => r.st === k)
+  return `<div class="col"><div class="ch"><i class="mdi ${ic}"></i>${l}<span class="n num">${items.length}</span></div>${items.map((r, i) => tile(r, k === 'new' && i === 1 ? 'drag' : '')).join('')}${k === 'ready' ? '<div class="drop"></div>' : ''}</div>`
+}).join('')
+const lv = ['', 'ต่ำ', 'กลาง', 'สูง']
+const cell = (i, u) => { const sc = i + u; return sc >= 6 ? 'urgent' : sc >= 5 ? 'high' : sc >= 3 ? 'normal' : 'low' }
+let m = '<div></div>' + [1, 2, 3].map(u => `<div class="axis">ความเร่งด่วน${lv[u]}</div>`).join('')
+for (const i of [3, 2, 1]) {
+  m += `<div class="axis">ผลกระทบ<br>${lv[i]}</div>`
+  for (const u of [1, 2, 3]) {
+    const c = cell(i, u)
+    m += `<div class="cell c-${c}"><div class="cl"><span class="pri ${c}">${PRI[c]}</span></div>${R.filter(r => r.i === i && r.u === u).map(r => `<div class="mini ${r.ai ? 'ai' : ''}"><span class="num meta">${r.id}</span>${r.t}</div>`).join('')}</div>`
+  }
+}
+document.getElementById('matrix').innerHTML = m
+for (const t of document.querySelectorAll('#tabs span')) t.classList.toggle('on', t.dataset.s === (['board', 'matrix'].includes(s) ? s : 'list'))
+if (s === 'board' || s === 'matrix') { document.getElementById('v-list').classList.add('hidden'); document.getElementById('v-' + s).classList.remove('hidden') }
+if (s === 'merge') document.getElementById('d-merge').classList.remove('hidden')
+if (s === 'convert') document.getElementById('d-convert').classList.remove('hidden')
+if (s === 'requester') { document.getElementById('desk').classList.add('hidden'); document.getElementById('requester').classList.remove('hidden') }
+if (s === 'phone') { document.getElementById('desk').classList.add('hidden'); document.getElementById('phone').classList.remove('hidden') }
+</script>
+</body>
+</html>
