@@ -54,6 +54,8 @@ async function introFor(deps: TurnDeps, me: Me, ws: Awaited<ReturnType<typeof vi
   if (!write || !(await canEditWorkspace(deps.db, me, ws)) || (await aiBlocked(deps.db, ws, deps.ai))) return null
   if (!(await takeIntroTurn(deps.db, me, ws))) return null
   const intro = await introOf(deps, me, ws.projectId, ws.workItemId, title, model)
+  // Re-review N3: kept only when the person may still change it (not archived, still an editor) after the AI call.
+  if (intro && !(await canEditWorkspace(deps.db, me, ws))) return null
   if (intro) await deps.db.update(workspaceVersions).set({ intro }).where(and(eq(workspaceVersions.id, v.id), isNull(workspaceVersions.intro)))
   return intro
 }

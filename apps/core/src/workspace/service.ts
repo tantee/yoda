@@ -241,7 +241,8 @@ export async function workspaceView(deps: Pick<WorkspaceDeps, 'db' | 'ai' | 'con
     projectId: ws.projectId,
     projectName: project?.name ?? '',
     taskId: ws.taskId,
-    canHandOff: !!task && task.assigneeId === me.id,
+    // Re-review N2: not in an archived project (canEdit is false there).
+    canHandOff: canEdit && !!task && task.assigneeId === me.id,
     headN: ws.headN,
     agreedN: ws.agreedN,
     model: head ? WorkspaceModel.parse(head.model) : emptyModel(),
@@ -410,6 +411,11 @@ export async function enableWorkspace(deps: WorkDeps, me: Me, taskId: string): P
       }
       // M1: another live task (a different template task) keeps it; only a closed, superseded or gone one gives it up.
       if (cur && !cur.supersededAt && (cur.state === 'open' || cur.state === 'in_progress')) throw invalidState('workspace_bound')
+      // Re-review N1: after a send-back the binding is a superseded attempt; its live successor still holds it.
+      if (cur) {
+        const next = await newestAttempt(tx, item.id, cur.stepKey, cur.templateTaskKey)
+        if (next && (next.state === 'open' || next.state === 'in_progress')) throw invalidState('workspace_bound')
+      }
       from = existing.taskId
       await moveWorkspace(ctx, existing, task)
       id = existing.id

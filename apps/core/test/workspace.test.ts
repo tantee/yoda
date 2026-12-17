@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify'
 import { applyOps, emptyModel, WORKSPACE_VERSIONS_MAX, type Task, type WorkItemDetail, type WorkspaceDocument, type WorkspaceView } from '@yoda/shared'
 import { MockLanguageModelV4 } from 'ai/test'
-import { and, eq, sql } from 'drizzle-orm'
+import { and, eq, inArray, sql } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { AiGateway } from '../src/ai/gateway.js'
 import { aiStepRuns, events, knowledgeEntries, projects, tasks, workspaceMessages, workspaces, workspaceVersions } from '../src/db/schema.js'
@@ -24,11 +24,12 @@ type Turn = { text?: string; toolCalls?: { name: string; input: unknown }[] }
 
 /** A model that plays queued turns while it is offered tools, and answers `oneCall` without tools. */
 function scripted(modelId: string) {
-  const state = { turns: [] as Turn[], fallback: { text: 'done' } as Turn, oneCall: '{}', calls: 0, tools: [] as string[][], prompts: [] as string[] }
+  const state = { turns: [] as Turn[], fallback: { text: 'done' } as Turn, oneCall: '{}', calls: 0, tools: [] as string[][], prompts: [] as string[], onCall: null as null | (() => Promise<void>) }
   const model = new MockLanguageModelV4({
     modelId,
     doStream: async (opts) => {
       state.calls++
+      if (state.onCall) await state.onCall()
       state.prompts.push(JSON.stringify(opts.prompt))
       const names = (opts.tools ?? []).map((t) => t.name)
       state.tools.push(names)
@@ -767,13 +768,66 @@ describe('requirements workspace', () => {
         expect((await call(pm, 'POST', `/tasks/${old.taskId}/workspace/enable`)).json()).toMatchObject({ reason: 'project_archived' })
         expect((await call(ba, 'POST', `/workspaces/${ws.id}/ops`, { base: 1, ops: [{ op: 'remove', id: 'US-1' }] })).json()).toMatchObject({ reason: 'project_archived' })
         expect((await call(ba, 'POST', `/workspaces/${ws.id}/agree`, { n: 1 })).json()).toMatchObject({ reason: 'project_archived' })
-        expect((await call(ba, 'GET', `/workspaces/${ws.id}`)).json()).toMatchObject({ id: ws.id, canEdit: false })
+        // Re-review N2: the assignee is not offered the hand-off there either.
+        expect((await call(ba, 'GET', `/workspaces/${ws.id}`)).json()).toMatchObject({ id: ws.id, canEdit: false, canHandOff: false })
         expect((await call(ba, 'POST', `/tasks/${taskId}/workspace`)).json()).toEqual({ id: ws.id })
         // A new item's first open in the archived project makes none.
         const fresh = (await latest(itemId, 'clarify-requirements'))!
         await db.delete(workspaces).where(eq(workspaces.id, ws.id))
         expect((await call(ba, 'POST', `/tasks/${fresh.id}/workspace`)).json()).toMatchObject({ reason: 'project_archived' })
       }, 90_000)
+
+      it('re-review N1: after a send-back, the live successor of the bound attempt keeps the workspace', async () => {
+        const p = await project()
+        const { itemId, taskId } = await atClarify(p)
+        await asBefore189(itemId)
+        const other = await withSecondTask(itemId, taskId)
+        const id = ((await call(pm, 'POST', `/tasks/${taskId}/workspace/enable`)).json() as { id: string }).id
+        // The step is redone: both attempts are superseded and new ones open, before the BA opens the workspace again.
+        const db = await testDb()
+        await db.update(tasks).set({ state: 'rejected', supersededAt: new Date() }).where(inArray(tasks.id, [taskId, other]))
+        const baNext = await copyTask(taskId, { attempt: 2, state: 'open', supersededAt: null, result: null })
+        const devNext = await copyTask(other, { attempt: 2, state: 'open', supersededAt: null, result: null })
+        expect((await call(dev, 'POST', `/tasks/${devNext}/workspace/enable`)).json()).toMatchObject({ reason: 'workspace_bound' })
+        expect(await db.select().from(events).where(eq(events.type, 'workspace.task_changed'))).toHaveLength(0)
+        // The BA's new attempt still has it, and opening takes it over.
+        expect(((await call(ba, 'GET', `/tasks/${baNext}`)).json() as Task).workspace).toBe('requirements')
+        expect((await open(ba, baNext))).toMatchObject({ id, taskId: baNext, canHandOff: true })
+      }, 60_000)
+
+      it('re-review N3: a project archived while the AI works keeps no AI version and no introduction', async () => {
+        const p = await project()
+        const { taskId } = await atClarify(p)
+        const ws = await open(ba, taskId)
+        const db = await testDb()
+        const archive = async () => {
+          await db.update(projects).set({ status: 'archived' }).where(eq(projects.id, p))
+        }
+        draft.state.turns = [
+          toolCall('apply_ops', { ops: [{ op: 'add', kind: 'rule', fields: { title: 'At most two reschedules', stories: ['US-1'] } }] }),
+          toolCall('submit_result', { reply: 'Added BR-1.', summary: 'Rule BR-1' }),
+        ]
+        draft.state.onCall = archive
+        const res = await call(ba, 'POST', `/workspaces/${ws.id}/messages`, { text: 'เลื่อนได้ไม่เกิน 2 ครั้ง' })
+        draft.state.onCall = null
+        expect(res.statusCode, res.body).toBe(200)
+        const view = res.json() as WorkspaceView
+        expect(view.headN).toBe(1)
+        expect(view.model.rules).toEqual([])
+        expect(view.messages.at(-1)).toMatchObject({ authorKind: 'ai', versionN: null })
+        expect(view.messages.at(-1)!.text).toContain('ไม่เปลี่ยน')
+
+        // The introduction: archived after the AI call starts, so none is kept on the version.
+        await db.update(projects).set({ status: 'active' }).where(eq(projects.id, p))
+        await call(ba, 'POST', `/workspaces/${ws.id}/agree`, { n: 1 })
+        draft.state.oneCall = JSON.stringify({ intro: 'Patients move their own appointments.' })
+        draft.state.onCall = archive
+        const doc = (await call(ba, 'POST', `/workspaces/${ws.id}/document`, { n: 1, intro: true })).json() as WorkspaceDocument
+        draft.state.onCall = null
+        expect(doc.aiIntro).toBe(false)
+        const [v1] = await db.select().from(workspaceVersions).where(and(eq(workspaceVersions.workspaceId, ws.id), eq(workspaceVersions.n, 1)))
+        expect(v1!.intro).toBeNull()
+      }, 60_000)
     })
   })
 })
