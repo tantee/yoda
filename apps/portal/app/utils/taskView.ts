@@ -82,6 +82,12 @@ export function formViewOf(task: ViewTask, requester: boolean): TaskViewKey | nu
   return task.view
 }
 
+/**
+ * A plain copy of form data from the task's inputs. A JSON round-trip, not structuredClone: the page keeps its task in
+ * a deep ref, so the data arrives as a reactive Proxy, which structuredClone refuses (DataCloneError, 1.90.3).
+ */
+const plainCopy = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T
+
 const story = (n: number) => ({ id: `US-${n}`, role: '', want: '', so: '', ac: [{ id: `AC-${n}.1`, text: '' }, { id: `AC-${n}.2`, text: '' }] })
 
 /** The latest input's data of a view, when an earlier task filled that form. */
@@ -106,11 +112,11 @@ export function initialViewData(task: ViewTask, requester: boolean, start: ViewS
     }
     case 'design': {
       const earlier = inputData(task.inputs, 'design')
-      return { ...(emptyViewData('design') as DesignData), diagram: earlier?.diagram ? structuredClone(earlier.diagram) : null }
+      return { ...(emptyViewData('design') as DesignData), diagram: earlier?.diagram ? plainCopy(earlier.diagram) : null }
     }
     case 'test-cases': {
       const earlier = inputData(task.inputs, 'test-cases')
-      if (earlier) return structuredClone(earlier)
+      if (earlier) return plainCopy(earlier)
       const req = inputData(task.inputs, 'requirements')
       const cases = req ? testCasesFromRequirements(req) : []
       return { view, version: 1, cases: cases.length ? cases : [{ id: 'TC-1', title: '', steps: '', expected: '', priority: 'medium', ac: [], uat: false }] }
@@ -121,7 +127,7 @@ export function initialViewData(task: ViewTask, requester: boolean, start: ViewS
       return { view, version: 1, items: (task.delivery?.items ?? []).map(text => ({ text: text.slice(0, 500), ok: false })), tried: false }
     case 'requirements': {
       const earlier = task.inputs.map(i => i.result.data).find((d): d is RequirementsData => d?.view === 'requirements')
-      return earlier ? structuredClone(earlier) : { ...(emptyViewData('requirements') as RequirementsData), stories: [story(1)] }
+      return earlier ? plainCopy(earlier) : { ...(emptyViewData('requirements') as RequirementsData), stories: [story(1)] }
     }
     case 'questions':
       return { view, version: 1, answers: questionsOf(task.inputs).map(question => ({ question, answer: '', teamDecides: false })) }

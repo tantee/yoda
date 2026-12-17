@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify'
 import { applyOps, emptyModel, WORKSPACE_VERSIONS_MAX, type Task, type WorkItemDetail, type WorkspaceDocument, type WorkspaceView } from '@yoda/shared'
 import { MockLanguageModelV4 } from 'ai/test'
-import { and, eq, sql } from 'drizzle-orm'
+import { and, eq, inArray, sql } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { AiGateway } from '../src/ai/gateway.js'
 import { aiStepRuns, events, knowledgeEntries, projects, tasks, workspaceMessages, workspaces, workspaceVersions } from '../src/db/schema.js'
@@ -24,11 +24,12 @@ type Turn = { text?: string; toolCalls?: { name: string; input: unknown }[] }
 
 /** A model that plays queued turns while it is offered tools, and answers `oneCall` without tools. */
 function scripted(modelId: string) {
-  const state = { turns: [] as Turn[], fallback: { text: 'done' } as Turn, oneCall: '{}', calls: 0, tools: [] as string[][], prompts: [] as string[] }
+  const state = { turns: [] as Turn[], fallback: { text: 'done' } as Turn, oneCall: '{}', calls: 0, tools: [] as string[][], prompts: [] as string[], onCall: null as null | (() => Promise<void>) }
   const model = new MockLanguageModelV4({
     modelId,
     doStream: async (opts) => {
       state.calls++
+      if (state.onCall) await state.onCall()
       state.prompts.push(JSON.stringify(opts.prompt))
       const names = (opts.tools ?? []).map((t) => t.name)
       state.tools.push(names)
@@ -153,9 +154,9 @@ describe('requirements workspace', () => {
     expect((await call(outsider, 'POST', `/tasks/${taskId}/workspace`)).statusCode).toBe(404)
     expect((await call(outsider, 'GET', `/workspaces/${ws.id}`)).statusCode).toBe(404)
     expect((await call(nurse, 'GET', `/workspaces/${ws.id}`)).statusCode).toBe(403)
-    // A task whose template does not ask for it.
-    const draftTask = (await latest(ws.workItemId, 'draft-requirements'))!
-    expect((await call(ba, 'POST', `/tasks/${draftTask.id}/workspace`)).json()).toMatchObject({ error: 'invalid_state', reason: 'no_workspace' })
+    // A task whose template neither asks for it nor drafts for a task that does (1.90.3: the AI draft opens it).
+    const intakeTask = (await latest(ws.workItemId, 'accept-intake'))!
+    expect((await call(ba, 'POST', `/tasks/${intakeTask.id}/workspace`)).json()).toMatchObject({ error: 'invalid_state', reason: 'no_workspace' })
     const db = await testDb()
     expect(await db.select({ type: events.type }).from(events).where(eq(events.type, 'workspace.opened'))).toHaveLength(1)
 
@@ -568,4 +569,266 @@ describe('requirements workspace', () => {
       expect(await db.select().from(events).where(eq(events.type, 'workspace.agreed'))).toHaveLength(1)
     }, 60_000)
   })
+
+  describe('1.90.3: from the AI draft, and on an item started before 1.89.0', () => {
+    /** The item's pinned workflow version as it was before 1.89.0: no `workspace` on the BA's task. */
+    async function asBefore189(itemId: string): Promise<void> {
+      const db = await testDb()
+      const [row] = await db.execute<{ id: string; definition: { steps: { key: string; tasks: { key: string; workspace?: string }[] }[] } }>(
+        sql`select t.id, t.definition from workflow_templates t join work_items w on w.template_id = t.id where w.id = ${itemId}`,
+      )
+      const def = row!.definition
+      for (const st of def.steps) for (const t of st.tasks) delete t.workspace
+      const [copy] = await db.execute<{ id: string }>(sql`insert into workflow_templates (key, version, definition) values ('new-feature-1-88', 1, ${JSON.stringify(def)}::jsonb) returning id`)
+      await db.execute(sql`update work_items set template_id = ${copy!.id} where id = ${itemId}`)
+      await db.execute(sql`update tasks set template_id = ${copy!.id} where work_item_id = ${itemId} and template_id is not null`)
+    }
+
+    it("the draft's page links to the workspace: opening there seeds it and binds it to the BA's task", async () => {
+      const p = await project()
+      const { itemId, taskId } = await atClarify(p)
+      const draftTask = (await latest(itemId, 'draft-requirements'))!
+      const seen = (await call(ba, 'GET', `/tasks/${draftTask.id}`)).json() as Task & { draftWorkspace?: string }
+      expect(seen.draftWorkspace).toBe('requirements')
+      expect(seen.workspace).toBeUndefined()
+      // The clarify task is worked in it, and does not link it as a draft.
+      expect(((await call(ba, 'GET', `/tasks/${taskId}`)).json() as { draftWorkspace?: string }).draftWorkspace).toBeUndefined()
+      // A developer of the project opens it from the draft (1.89.0: staff who see the project); it is bound to the BA's task.
+      const res = await call(dev, 'POST', `/tasks/${draftTask.id}/workspace`)
+      expect(res.statusCode, res.body).toBe(200)
+      const ws = (await call(ba, 'GET', `/workspaces/${(res.json() as { id: string }).id}`)).json() as WorkspaceView
+      expect(ws).toMatchObject({ taskId, headN: 1, canEdit: true })
+      expect(ws.model.stories).toMatchObject([{ id: 'US-1' }])
+      expect((await open(ba, taskId)).id).toBe(ws.id)
+      // Opening again from the draft never moves it.
+      expect((await call(ba, 'POST', `/tasks/${draftTask.id}/workspace`)).json()).toEqual({ id: ws.id })
+      const db = await testDb()
+      expect(await db.select().from(events).where(eq(events.type, 'workspace.task_changed'))).toHaveLength(0)
+      expect(await db.select().from(events).where(eq(events.type, 'workspace.opened'))).toHaveLength(1)
+      // Outsiders and requesters never reach it.
+      expect((await call(outsider, 'POST', `/tasks/${draftTask.id}/workspace`)).statusCode).toBe(404)
+      expect((await call(nurse, 'POST', `/tasks/${draftTask.id}/workspace`)).statusCode).toBe(403)
+    }, 60_000)
+
+    it('an item on an older workflow version has no workspace until the PM or the assignee turns it on; then it works end to end', async () => {
+      const p = await project()
+      const { itemId, taskId } = await atClarify(p)
+      await asBefore189(itemId)
+      const before = (await call(ba, 'GET', `/tasks/${taskId}`)).json() as Task
+      expect(before.workspace).toBeUndefined()
+      expect(before.view).toBe('requirements')
+      const draftTask = (await latest(itemId, 'draft-requirements'))!
+      expect(((await call(ba, 'GET', `/tasks/${draftTask.id}`)).json() as { draftWorkspace?: string }).draftWorkspace).toBeUndefined()
+      expect((await call(ba, 'POST', `/tasks/${taskId}/workspace`)).json()).toMatchObject({ reason: 'no_workspace' })
+      expect((await call(ba, 'POST', `/tasks/${draftTask.id}/workspace`)).json()).toMatchObject({ reason: 'no_workspace' })
+
+      // Not a developer, an outsider or a requester; not a task without the requirements form.
+      expect((await call(dev, 'POST', `/tasks/${taskId}/workspace/enable`)).statusCode).toBe(403)
+      expect((await call(outsider, 'POST', `/tasks/${taskId}/workspace/enable`)).statusCode).toBe(404)
+      expect((await call(nurse, 'POST', `/tasks/${taskId}/workspace/enable`)).statusCode).toBe(403)
+      expect((await call(pm, 'POST', `/tasks/${draftTask.id}/workspace/enable`)).json()).toMatchObject({ reason: 'workspace_not_requirements' })
+
+      // The PM turns it on: seeded from the draft and the answers, bound to the BA's task, recorded.
+      const on = await call(pm, 'POST', `/tasks/${taskId}/workspace/enable`)
+      expect(on.statusCode, on.body).toBe(200)
+      const id = (on.json() as { id: string }).id
+      const db = await testDb()
+      const enabled = await db.select({ payload: events.payload, taskId: events.taskId }).from(events).where(eq(events.type, 'workspace.enabled'))
+      expect(enabled).toEqual([{ taskId, payload: { workspaceId: id, taskId, stepKey: 'ba', templateTaskKey: 'clarify-requirements', from: null } }])
+      // Again: the same workspace, nothing more recorded.
+      expect((await call(ba, 'POST', `/tasks/${taskId}/workspace/enable`)).json()).toEqual({ id })
+      expect(await db.select().from(events).where(eq(events.type, 'workspace.enabled'))).toHaveLength(1)
+
+      // The task and its draft now show it, and the BA works in it as on a new item, up to the hand-off.
+      expect(((await call(ba, 'GET', `/tasks/${taskId}`)).json() as Task).workspace).toBe('requirements')
+      expect(((await call(ba, 'GET', `/tasks/${draftTask.id}`)).json() as { draftWorkspace?: string }).draftWorkspace).toBe('requirements')
+      const ws = await open(ba, taskId)
+      expect(ws).toMatchObject({ id, taskId, canEdit: true, canHandOff: true })
+      expect(ws.model.stories).toMatchObject([{ id: 'US-1' }])
+      expect((await call(ba, 'POST', `/workspaces/${id}/agree`, { n: 1 })).statusCode).toBe(200)
+      const res = await call(ba, 'POST', `/workspaces/${id}/handoff`, { n: 1 })
+      expect(res.statusCode, res.body).toBe(200)
+      const [t] = await db.select().from(tasks).where(eq(tasks.id, taskId))
+      expect(t!.state).toBe('accepted')
+      expect((t!.result as { workspace: unknown }).workspace).toEqual({ workspaceId: id, versionN: 1 })
+
+      // Its template now has it: nothing to turn on for a new item.
+      const fresh = await atClarify(p)
+      expect((await call(pm, 'POST', `/tasks/${fresh.taskId}/workspace/enable`)).json()).toMatchObject({ reason: 'workspace_on' })
+    }, 90_000)
+
+    it('the assignee may turn it on; a closed task may not be', async () => {
+      const p = await project()
+      const { itemId, taskId } = await atClarify(p)
+      await asBefore189(itemId)
+      const db = await testDb()
+      await db.update(tasks).set({ state: 'accepted' }).where(eq(tasks.id, taskId))
+      expect((await call(ba, 'POST', `/tasks/${taskId}/workspace/enable`)).json()).toMatchObject({ error: 'invalid_state' })
+      await db.update(tasks).set({ state: 'open' }).where(eq(tasks.id, taskId))
+      const on = await call(ba, 'POST', `/tasks/${taskId}/workspace/enable`)
+      expect(on.statusCode, on.body).toBe(200)
+      expect((await call(admin, 'GET', `/workspaces/${(on.json() as { id: string }).id}`)).json()).toMatchObject({ taskId })
+    }, 60_000)
+
+    describe('security review of #178', () => {
+      /** A copy of a task row (another attempt, or another template task of the same step). */
+      async function copyTask(id: string, o: Partial<typeof tasks.$inferInsert>): Promise<string> {
+        const db = await testDb()
+        const [row] = await db.select().from(tasks).where(eq(tasks.id, id))
+        const { id: _id, ...rest } = row!
+        const [made] = await db.insert(tasks).values({ ...rest, createdAt: new Date(), updatedAt: new Date(), ...o }).returning({ id: tasks.id })
+        return made!.id
+      }
+      /** The older version with a second BA requirements task in the step (`clarify-more`, assigned to the developer). */
+      async function withSecondTask(itemId: string, clarifyId: string): Promise<string> {
+        const db = await testDb()
+        const [row] = await db.execute<{ id: string; definition: { steps: { key: string; tasks: Record<string, unknown>[] }[] } }>(
+          sql`select t.id, t.definition from workflow_templates t join work_items w on w.template_id = t.id where w.id = ${itemId}`,
+        )
+        const def = row!.definition
+        const step = def.steps.find((st) => st.key === 'ba')!
+        step.tasks.push({ ...step.tasks.find((t) => t.key === 'clarify-requirements')!, key: 'clarify-more', dependsOn: ['draft-requirements'] })
+        await db.execute(sql`update workflow_templates set definition = ${JSON.stringify(def)}::jsonb where id = ${row!.id}`)
+        return copyTask(clarifyId, { templateTaskKey: 'clarify-more', assigneeId: dev.id, state: 'open' })
+      }
+
+      it('M1: enabling never takes the workspace from another live task; a closed one gives it up, recorded with both tasks', async () => {
+        const p = await project()
+        const { itemId, taskId } = await atClarify(p)
+        await asBefore189(itemId)
+        const other = await withSecondTask(itemId, taskId)
+        const id = ((await call(pm, 'POST', `/tasks/${taskId}/workspace/enable`)).json() as { id: string }).id
+        // The developer assigned to the other requirements task may not take it while the BA's task is live.
+        expect((await call(dev, 'POST', `/tasks/${other}/workspace/enable`)).json()).toMatchObject({ error: 'invalid_state', reason: 'workspace_bound' })
+        expect((await call(ba, 'GET', `/workspaces/${id}`)).json()).toMatchObject({ taskId, canEdit: true })
+        const db = await testDb()
+        expect(await db.select().from(events).where(eq(events.type, 'workspace.task_changed'))).toHaveLength(0)
+        // Once the BA's task is closed, it moves, and both tasks are recorded.
+        await db.update(tasks).set({ state: 'accepted' }).where(eq(tasks.id, taskId))
+        const moved = await call(dev, 'POST', `/tasks/${other}/workspace/enable`)
+        expect(moved.statusCode, moved.body).toBe(200)
+        expect((moved.json() as { id: string }).id).toBe(id)
+        expect((await db.select({ payload: events.payload }).from(events).where(eq(events.type, 'workspace.task_changed'))).map((e) => e.payload)).toEqual([{ workspaceId: id, from: taskId, to: other }])
+        const enabled = await db.select({ payload: events.payload }).from(events).where(eq(events.type, 'workspace.enabled'))
+        expect(enabled.map((e) => (e.payload as { from: unknown }).from)).toEqual([null, taskId])
+      }, 60_000)
+
+      it('M2: the assignee and state are checked on the task read under the item lock', async () => {
+        const p = await project()
+        const { itemId, taskId } = await atClarify(p)
+        await asBefore189(itemId)
+        const db = await testDb()
+        let pending: ReturnType<typeof call> | undefined
+        // Hold the item lock, send the BA's enable (it waits on the lock), reassign the task meanwhile, then let go.
+        await db.transaction(async (tx) => {
+          await tx.execute(sql`select id from work_items where id = ${itemId} for no key update`)
+          pending = call(ba, 'POST', `/tasks/${taskId}/workspace/enable`)
+          await new Promise((r) => setTimeout(r, 500))
+          await tx.update(tasks).set({ assigneeId: dev.id }).where(eq(tasks.id, taskId))
+        })
+        expect((await pending!).statusCode).toBe(403)
+        expect(await db.select().from(workspaces).where(eq(workspaces.workItemId, itemId))).toHaveLength(0)
+      }, 60_000)
+
+      it('L1: not on an item that is no longer active, nor for a task outside its current step', async () => {
+        const p = await project()
+        const { itemId, taskId } = await atClarify(p)
+        await asBefore189(itemId)
+        const db = await testDb()
+        await db.execute(sql`update work_items set current_step_key = 'sa' where id = ${itemId}`)
+        expect((await call(pm, 'POST', `/tasks/${taskId}/workspace/enable`)).json()).toMatchObject({ error: 'invalid_state' })
+        await db.execute(sql`update work_items set current_step_key = 'ba', state = 'cancelled' where id = ${itemId}`)
+        expect((await call(pm, 'POST', `/tasks/${taskId}/workspace/enable`)).json()).toMatchObject({ error: 'invalid_state' })
+        expect(await db.select().from(workspaces).where(eq(workspaces.workItemId, itemId))).toHaveLength(0)
+      }, 60_000)
+
+      it('L2: a newer attempt turning it on takes it from the closed older attempt, recorded', async () => {
+        const p = await project()
+        const { itemId, taskId } = await atClarify(p)
+        await asBefore189(itemId)
+        const id = ((await call(pm, 'POST', `/tasks/${taskId}/workspace/enable`)).json() as { id: string }).id
+        const db = await testDb()
+        await db.update(tasks).set({ state: 'accepted', supersededAt: new Date() }).where(eq(tasks.id, taskId))
+        const again = await copyTask(taskId, { attempt: 2, state: 'open', supersededAt: null, result: null })
+        const res = await call(ba, 'POST', `/tasks/${again}/workspace/enable`)
+        expect(res.json()).toEqual({ id })
+        expect((await call(ba, 'GET', `/workspaces/${id}`)).json()).toMatchObject({ taskId: again, canEdit: true })
+        expect((await db.select({ payload: events.payload }).from(events).where(eq(events.type, 'workspace.task_changed'))).map((e) => e.payload)).toEqual([{ workspaceId: id, from: taskId, to: again }])
+        expect(await db.select().from(events).where(eq(events.type, 'workspace.enabled'))).toHaveLength(1)
+      }, 60_000)
+
+      it('L3: an archived project takes no new workspace and no change; its workspace stays readable', async () => {
+        const p = await project()
+        const { itemId, taskId } = await atClarify(p)
+        const ws = await open(ba, taskId)
+        const old = await atClarify(p)
+        await asBefore189(old.itemId)
+        const db = await testDb()
+        await db.update(projects).set({ status: 'archived' }).where(eq(projects.id, p))
+        expect((await call(pm, 'POST', `/tasks/${old.taskId}/workspace/enable`)).json()).toMatchObject({ reason: 'project_archived' })
+        expect((await call(ba, 'POST', `/workspaces/${ws.id}/ops`, { base: 1, ops: [{ op: 'remove', id: 'US-1' }] })).json()).toMatchObject({ reason: 'project_archived' })
+        expect((await call(ba, 'POST', `/workspaces/${ws.id}/agree`, { n: 1 })).json()).toMatchObject({ reason: 'project_archived' })
+        // Re-review N2: the assignee is not offered the hand-off there either.
+        expect((await call(ba, 'GET', `/workspaces/${ws.id}`)).json()).toMatchObject({ id: ws.id, canEdit: false, canHandOff: false })
+        expect((await call(ba, 'POST', `/tasks/${taskId}/workspace`)).json()).toEqual({ id: ws.id })
+        // A new item's first open in the archived project makes none.
+        const fresh = (await latest(itemId, 'clarify-requirements'))!
+        await db.delete(workspaces).where(eq(workspaces.id, ws.id))
+        expect((await call(ba, 'POST', `/tasks/${fresh.id}/workspace`)).json()).toMatchObject({ reason: 'project_archived' })
+      }, 90_000)
+
+      it('re-review N1: after a send-back, the live successor of the bound attempt keeps the workspace', async () => {
+        const p = await project()
+        const { itemId, taskId } = await atClarify(p)
+        await asBefore189(itemId)
+        const other = await withSecondTask(itemId, taskId)
+        const id = ((await call(pm, 'POST', `/tasks/${taskId}/workspace/enable`)).json() as { id: string }).id
+        // The step is redone: both attempts are superseded and new ones open, before the BA opens the workspace again.
+        const db = await testDb()
+        await db.update(tasks).set({ state: 'rejected', supersededAt: new Date() }).where(inArray(tasks.id, [taskId, other]))
+        const baNext = await copyTask(taskId, { attempt: 2, state: 'open', supersededAt: null, result: null })
+        const devNext = await copyTask(other, { attempt: 2, state: 'open', supersededAt: null, result: null })
+        expect((await call(dev, 'POST', `/tasks/${devNext}/workspace/enable`)).json()).toMatchObject({ reason: 'workspace_bound' })
+        expect(await db.select().from(events).where(eq(events.type, 'workspace.task_changed'))).toHaveLength(0)
+        // The BA's new attempt still has it, and opening takes it over.
+        expect(((await call(ba, 'GET', `/tasks/${baNext}`)).json() as Task).workspace).toBe('requirements')
+        expect((await open(ba, baNext))).toMatchObject({ id, taskId: baNext, canHandOff: true })
+      }, 60_000)
+
+      it('re-review N3: a project archived while the AI works keeps no AI version and no introduction', async () => {
+        const p = await project()
+        const { taskId } = await atClarify(p)
+        const ws = await open(ba, taskId)
+        const db = await testDb()
+        const archive = async () => {
+          await db.update(projects).set({ status: 'archived' }).where(eq(projects.id, p))
+        }
+        draft.state.turns = [
+          toolCall('apply_ops', { ops: [{ op: 'add', kind: 'rule', fields: { title: 'At most two reschedules', stories: ['US-1'] } }] }),
+          toolCall('submit_result', { reply: 'Added BR-1.', summary: 'Rule BR-1' }),
+        ]
+        draft.state.onCall = archive
+        const res = await call(ba, 'POST', `/workspaces/${ws.id}/messages`, { text: 'เลื่อนได้ไม่เกิน 2 ครั้ง' })
+        draft.state.onCall = null
+        expect(res.statusCode, res.body).toBe(200)
+        const view = res.json() as WorkspaceView
+        expect(view.headN).toBe(1)
+        expect(view.model.rules).toEqual([])
+        expect(view.messages.at(-1)).toMatchObject({ authorKind: 'ai', versionN: null })
+        expect(view.messages.at(-1)!.text).toContain('ไม่เปลี่ยน')
+
+        // The introduction: archived after the AI call starts, so none is kept on the version.
+        await db.update(projects).set({ status: 'active' }).where(eq(projects.id, p))
+        await call(ba, 'POST', `/workspaces/${ws.id}/agree`, { n: 1 })
+        draft.state.oneCall = JSON.stringify({ intro: 'Patients move their own appointments.' })
+        draft.state.onCall = archive
+        const doc = (await call(ba, 'POST', `/workspaces/${ws.id}/document`, { n: 1, intro: true })).json() as WorkspaceDocument
+        draft.state.onCall = null
+        expect(doc.aiIntro).toBe(false)
+        const [v1] = await db.select().from(workspaceVersions).where(and(eq(workspaceVersions.workspaceId, ws.id), eq(workspaceVersions.n, 1)))
+        expect(v1!.intro).toBeNull()
+      }, 60_000)
+    })
+  })
 })
+
