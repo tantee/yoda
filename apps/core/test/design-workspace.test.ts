@@ -375,9 +375,20 @@ describe('design workspace', () => {
     })
     expect((await pending!).json()).toMatchObject({ reason: 'not_a_requirement' })
     await db.update(workspaceVersions).set({ model: original as never }).where(eq(workspaceVersions.id, head!.id))
-    // L3: send-back pins are capped like review pins; the item is not sent back.
-    await db.insert(workspacePins).values(Array.from({ length: 200 }, (_, i) => ({ workspaceId: reqWs, kind: 'sendback', elementId: 'US-1', text: `old ${i}`, versionN: 1, authorId: sa.id })))
-    expect((await call(sa, 'POST', `/workspaces/${wsId}/send-back`, { elementId: 'US-2', reason: 'ไม่ชัด' })).json()).toMatchObject({ reason: 'too_many_pins' })
+    // Re-review N1: the send-back takes the item lock before the design workspace's, as opening and drafting do, so it
+    // never holds the workspace while waiting for the item. While the item is held elsewhere, the workspace stays free.
+    // L3: meanwhile the requirements workspace fills up to 200 open pins, so the send-back is then refused (send-back
+    // pins are capped like review pins) and the item is not sent back.
+    let waiting: ReturnType<typeof call> | undefined
+    await db.transaction(async (tx) => {
+      await tx.select().from(workItems).where(eq(workItems.id, itemId)).for('no key update')
+      waiting = call(sa, 'POST', `/workspaces/${wsId}/send-back`, { elementId: 'US-2', reason: 'ไม่ชัด' })
+      await new Promise((r) => setTimeout(r, 500))
+      const free = await tx.select({ id: workspaces.id }).from(workspaces).where(eq(workspaces.id, wsId)).for('update', { noWait: true })
+      expect(free).toHaveLength(1)
+      await tx.insert(workspacePins).values(Array.from({ length: 200 }, (_, i) => ({ workspaceId: reqWs, kind: 'sendback', elementId: 'US-1', text: `old ${i}`, versionN: 1, authorId: sa.id })))
+    })
+    expect((await waiting!).json()).toMatchObject({ reason: 'too_many_pins' })
     expect((await db.select().from(workItems).where(eq(workItems.id, itemId)))[0]!.currentStepKey).toBe('sa')
     await db.delete(workspacePins).where(eq(workspacePins.workspaceId, reqWs))
 

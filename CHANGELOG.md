@@ -77,8 +77,8 @@ table `workspace_pins`; the workspace kind `design`; the version source `rebase`
   - A component's technology and a column's type are masked like other model text. An API path that would be masked
     is refused.
   - When the AI draft takes the design workspace back after a send-back, `workspace.task_changed` is recorded.
-  - A send-back checks the editor right and the element under the workspace lock. It is refused (`too_many_pins`) when
-    the requirements workspace already has 200 open pins.
+  - A send-back checks the editor right and the element under the workspace lock, taken after the item lock as on the
+    open and draft paths. It is refused (`too_many_pins`) when the requirements workspace already has 200 open pins.
 
 ## 1.91.1 — 2026-12-17
 

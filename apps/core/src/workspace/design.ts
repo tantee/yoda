@@ -24,7 +24,7 @@ import { forbidden, HttpError, invalidState, notFound } from '../auth/plugin.js'
 import type { Db, Tx } from '../db/client.js'
 import { people, tasks, workItems, workspacePins, workspaces, workspaceVersions } from '../db/schema.js'
 import { recordEvent, runWork, type WorkCtx, type WorkDeps } from '../work/context.js'
-import { definitionOf, isPmOrLead, sendBackWorkItem, taskDefinition } from '../work/engine.js'
+import { definitionOf, isPmOrLead, lockItem, sendBackWorkItem, taskDefinition } from '../work/engine.js'
 import { projectLanguages } from '../ai/language.js'
 import { canEditWorkspace, lockWorkspace, putVersion, versionOf, visibleWorkspace, type WorkspaceRow } from './service.js'
 
@@ -264,7 +264,9 @@ export async function sendBackFromDesign(deps: WorkDeps, me: Me, id: string, inp
   let toStep = ''
   await runWork(deps, { id: me.id, kind: 'person' }, async (ctx) => {
     // The editor right, the step and the element are read under the workspace lock (security review of #179, L4), so
-    // a role removed or a head changed meanwhile cannot slip through.
+    // a role removed or a head changed meanwhile cannot slip through. Locks in the order the open and draft paths take
+    // them (re-review N1): the item, then the design workspace, then the requirements workspace.
+    await lockItem(ctx.tx, ws0.workItemId)
     const ws = await lockWorkspace(ctx.tx, ws0.id)
     if (!(await canEditWorkspace(ctx.tx, me, ws))) throw forbidden()
     const step = await sendBackStep(ctx.tx, ws)
