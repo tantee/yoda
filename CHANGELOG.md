@@ -4,6 +4,26 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.90.3 — 2026-12-17
+
+**Directory (AD/LDAP): a wrong bind says what to fix, and AD's bind account can be its UPN.** Upgrade core and the
+portal; nothing else changes.
+
+- **Test sign-in failing after Test connection passed now explains itself.** Keycloak's Test connection only reaches
+  the server and never checks the bind DN or password, so it passes with a wrong one; Test sign-in binds, and AD
+  refuses a wrong pair with data 52e. Test connection's success now says the password is not checked yet, and the
+  wrong-bind message (Thai first) says to check the password and to enter the bind DN as the account's full DN
+  (`CN=yoda-bind,OU=Service Accounts,DC=example,DC=org`; the CN is often the display name, not the sign-in name) or
+  its UPN, not a bare username. The bind DN's hint says the same. What core sends was checked against Keycloak
+  26.8.2: a typed password goes as typed, and an empty box uses the saved password through the provider's id.
+- **An AD bind account by its user principal name** (`yoda-bind@example.org`), which AD accepts in a simple bind,
+  is now allowed in the bind DN box. A bare username or `DOMAIN\user` is still refused.
+- **Clearer codes for two of Keycloak's answers:** a bind DN the directory cannot read (LDAP error 34) shows the
+  wrong-bind message instead of "Keycloak could not do it", and Keycloak refusing to reuse the saved password for
+  another server or bind DN asks for the password again instead of calling it wrong.
+- **A provider made in the Keycloak console whose URL ends in a slash** keeps working with the saved password: Test
+  sign-in and Save without a new password use the URL as Keycloak has it, as Keycloak requires.
+
 ## 1.90.1 — 2026-12-17
 
 **The task page's "ทำนอก Yoda" card keeps its padding.** Upgrade the portal; nothing else changes.

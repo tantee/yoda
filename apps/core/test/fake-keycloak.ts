@@ -21,6 +21,8 @@ export type FakeLdap = {
   /** TLS (ldaps:// or StartTLS) fails the handshake until the CA is trusted. */
   tlsTrusted: boolean
   bindDn: string
+  /** The bind account's user principal name, which AD also accepts in a simple bind. */
+  bindUpn: string
   bindPassword: string
   /** DNs that exist (lower case). */
   entries: Set<string>
@@ -43,6 +45,7 @@ export function fakeKeycloak(opts: { secret?: string; base?: string } = {}) {
     refusing: new Set(['closed.example.org']),
     tlsTrusted: true,
     bindDn: 'CN=yoda-bind,OU=Services,DC=example,DC=org',
+    bindUpn: 'yoda-bind@example.org',
     bindPassword: 'BindPassword-placeholder',
     entries: new Set(['ou=staff,dc=example,dc=org', 'ou=groups,dc=example,dc=org', 'cn=yoda staff,ou=groups,dc=example,dc=org']),
     users: [
@@ -74,13 +77,16 @@ export function fakeKeycloak(opts: { secret?: string; base?: string } = {}) {
   const masked = (c: Component) => ({ ...c, config: { ...c.config, ...(c.config.bindCredential ? { bindCredential: [MASK] } : {}) } })
   const hostOf = (url: string) => new URL(url.replace(/^ldaps?:/i, 'http:')).hostname.toLowerCase()
   const ldapError = (m: string) => json(400, { errorMessage: m })
+  const sameTarget = (c: Component, url: string, dn: string) =>
+    (c.config.connectionUrl?.[0] ?? '').toLowerCase() === url.toLowerCase() && (c.config.bindDn?.[0] ?? '').toLowerCase() === dn.toLowerCase()
   /** Connecting as Keycloak does: unknown host, refused, TLS; then (when asked) the bind. */
   const connect = (c: { connectionUrl: string; startTls?: string; bindDn?: string; bindCredential?: string }, bind: boolean): Response | null => {
     const host = hostOf(c.connectionUrl)
     if (ldap.refusing.has(host)) return ldapError('SocketReset')
     if (!ldap.hosts.has(host)) return ldapError('UnknownHost')
     if ((/^ldaps:/i.test(c.connectionUrl) || c.startTls === 'true') && !ldap.tlsTrusted) return ldapError('SSLHandshakeFailed')
-    if (bind && ((c.bindDn ?? '').toLowerCase() !== ldap.bindDn.toLowerCase() || c.bindCredential !== ldap.bindPassword)) return ldapError('AuthenticationFailure')
+    const who = (c.bindDn ?? '').toLowerCase()
+    if (bind && ((who !== ldap.bindDn.toLowerCase() && who !== ldap.bindUpn.toLowerCase()) || c.bindCredential !== ldap.bindPassword)) return ldapError('AuthenticationFailure')
     return null
   }
   const providerConf = (p: Component) => Object.fromEntries(Object.entries(p.config).map(([k, v]) => [k, v[0]])) as Record<string, string> & { connectionUrl: string }
@@ -234,7 +240,10 @@ export function fakeKeycloak(opts: { secret?: string; base?: string } = {}) {
     }
     if (r === '/testLDAPConnection' && method === 'POST') {
       const stored = body.componentId ? components.get(body.componentId) : undefined
-      const credential = body.bindCredential === MASK ? stored?.config.bindCredential?.[0] : body.bindCredential
+      // As Keycloak 26.8: the saved password only for the URL and bind DN it was saved with (case aside, a trailing
+      // slash counts); the mask without a component is tried as the password itself.
+      if (body.bindCredential === MASK && stored && !sameTarget(stored, body.connectionUrl, body.bindDn)) return ldapError('CredentialReentryRequired')
+      const credential = body.bindCredential === MASK ? (stored?.config.bindCredential?.[0] ?? MASK) : body.bindCredential
       const err = connect({ ...body, bindCredential: credential }, body.action === 'testAuthentication')
       return err ?? json(204)
     }
@@ -256,6 +265,9 @@ export function fakeKeycloak(opts: { secret?: string; base?: string } = {}) {
       if (method === 'GET') return json(200, masked(cur))
       if (method === 'PUT') {
         const config = { ...body.config }
+        if (config.bindCredential?.[0] === MASK && cur.config.bindCredential && !sameTarget(cur, config.connectionUrl?.[0] ?? '', config.bindDn?.[0] ?? '')) {
+          return json(400, { errorMessage: 'Bind credentials must be re-entered when the Connection URL or Bind DN is changed.' })
+        }
         if (config.bindCredential?.[0] === MASK) config.bindCredential = cur.config.bindCredential
         components.set(cur.id, { ...cur, ...body, id: cur.id, config })
         return json(204)

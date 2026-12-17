@@ -1,4 +1,4 @@
-import type { DirectoryForm, DirectorySaveBody, DirectoryVendor, DirectoryView } from '@yoda/shared'
+import { BIND_UPN, type DirectoryForm, type DirectorySaveBody, type DirectoryVendor, type DirectoryView } from '@yoda/shared'
 
 /**
  * System settings → Sign-in → Directory (AD/LDAP), the built-in Keycloak's LDAP provider (components/settings/
@@ -80,7 +80,8 @@ export function directoryDirty(f: DirectoryFormState, view: DirectoryView | null
 /** Why Save cannot go yet (an i18n key), or null. */
 export function directoryIssue(f: DirectoryFormState, view: DirectoryView | null): string | null {
   if (!/^ldaps?:\/\/[^\s/]+\/?$/i.test(f.connectionUrl.trim())) return 'settings.directory.issue.url'
-  if (!f.bindDn.includes('=')) return 'settings.directory.issue.bindDn'
+  // A DN, or an AD account's UPN (1.90.3); a bare username is neither.
+  if (!f.bindDn.includes('=') && !BIND_UPN.test(f.bindDn.trim())) return 'settings.directory.issue.bindDn'
   if (!f.usersDn.includes('=')) return 'settings.directory.issue.usersDn'
   if (!/^[A-Za-z][A-Za-z0-9-]{0,63}$/.test(f.usernameAttribute.trim())) return 'settings.directory.issue.usernameAttribute'
   if (!view?.provider?.bindPasswordSet && !f.bindPassword) return 'settings.directory.issue.password'

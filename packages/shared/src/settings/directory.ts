@@ -24,6 +24,18 @@ export const LdapDn = z
   .regex(/^[A-Za-z][A-Za-z0-9.-]*\s*=\s*\S/, 'must be a DN such as OU=Staff,DC=example,DC=org')
   .refine((v) => !/[\u0000-\u001f\u007f]/.test(v), 'must be a DN such as OU=Staff,DC=example,DC=org')
 
+/**
+ * The account Keycloak binds as: a DN, or for Active Directory the account's user principal name
+ * (`yoda-bind@example.org`, 1.90.3), which AD accepts in a simple bind and Keycloak passes through as typed. A bare
+ * username (`yoda-bind`) is neither and AD refuses it (data 52e).
+ */
+export const BIND_UPN = /^[^\s@=,\\]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/
+export const BindDn = z
+  .string()
+  .trim()
+  .max(1024)
+  .refine((v) => LdapDn.safeParse(v).success || BIND_UPN.test(v), 'must be a DN such as CN=yoda-bind,OU=Service Accounts,DC=example,DC=org, or for AD yoda-bind@example.org')
+
 /** An LDAP attribute name (sAMAccountName, uid, employeeID). */
 export const LdapAttribute = z
   .string()
@@ -50,7 +62,7 @@ export const DirectoryConnection = z.object({
   connectionUrl: LdapUrl,
   /** StartTLS on an ldap:// URL (refused with ldaps://, which is TLS already). */
   startTls: z.boolean().default(false),
-  bindDn: LdapDn,
+  bindDn: BindDn,
 })
 export type DirectoryConnection = z.infer<typeof DirectoryConnection>
 

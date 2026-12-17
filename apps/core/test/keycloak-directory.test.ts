@@ -102,6 +102,9 @@ describe('directory helpers', () => {
     expect(testCode('SocketReset')).toBe('connect_failed')
     expect(testCode('SSLHandshakeFailed')).toBe('tls_untrusted')
     expect(testCode('AuthenticationFailure')).toBe('bind_failed')
+    // The directory refused the bind DN's form (LDAP error 34); Keycloak refused to use the saved password (1.90.3).
+    expect(testCode('InvalidName')).toBe('bind_failed')
+    expect(testCode('CredentialReentryRequired')).toBe('bind_password_required')
     expect(testCode('something new')).toBe('failed')
   })
 
@@ -196,6 +199,47 @@ describe('tests through Keycloak\'s testLDAPConnection', () => {
   it('bind without a password before anything is saved: bind_password_required', async () => {
     await boot()
     expect((await test({ ...FORM, action: 'bind' })).json().code).toBe('bind_password_required')
+  })
+
+  it('Test connection does not check the password; Test sign-in does, typed or saved (1.90.3)', async () => {
+    await boot()
+    // As Keycloak does: testConnection only reaches the server, so a wrong password still passes it.
+    expect((await test({ ...FORM, action: 'connection', bindPassword: 'wrong-placeholder' })).json()).toMatchObject({ ok: true })
+    expect((await test({ ...FORM, action: 'bind', bindPassword: 'wrong-placeholder' })).json()).toMatchObject({ ok: false, code: 'bind_failed' })
+    expect((await save({ ...FORM, bindPassword: BIND_PW })).statusCode).toBe(200)
+    const sent = () => kc.state.calls.filter((c) => c.includes('testLDAPConnection')).length
+    // The box empty: the saved password, through the provider's id and Keycloak's mask.
+    const before = sent()
+    expect((await test({ ...FORM, action: 'bind' })).json()).toEqual({ ok: true, action: 'bind', code: null })
+    expect(sent()).toBe(before + 1)
+    // Typed: that one, right or wrong.
+    expect((await test({ ...FORM, action: 'bind', bindPassword: BIND_PW })).json()).toMatchObject({ ok: true })
+    expect((await test({ ...FORM, action: 'bind', bindPassword: 'wrong-placeholder' })).json()).toMatchObject({ ok: false, code: 'bind_failed' })
+    // Another bind DN with the box empty: the password again, never the saved one.
+    expect((await test({ ...FORM, action: 'bind', bindDn: 'CN=someone-else,OU=Services,DC=example,DC=org' })).json().code).toBe('bind_password_required')
+  })
+
+  it('an AD bind account by its user principal name; a bare username is refused (1.90.3)', async () => {
+    await boot()
+    expect((await test({ ...FORM, action: 'bind', bindDn: 'yoda-bind@example.org', bindPassword: BIND_PW })).json()).toMatchObject({ ok: true })
+    expect((await test({ ...FORM, action: 'bind', bindDn: 'yoda-bind@example.org', bindPassword: 'wrong-placeholder' })).json().code).toBe('bind_failed')
+    expect((await test({ ...FORM, action: 'bind', bindDn: 'yoda-bind', bindPassword: BIND_PW })).statusCode).toBe(400)
+    expect((await test({ ...FORM, action: 'bind', bindDn: 'EXAMPLE\\yoda-bind', bindPassword: BIND_PW })).statusCode).toBe(400)
+    const r = await save({ ...FORM, bindDn: 'yoda-bind@example.org', bindPassword: BIND_PW })
+    expect(r.statusCode).toBe(200)
+    expect(kc.provider()!.config.bindDn).toEqual(['yoda-bind@example.org'])
+    expect((await test({ ...FORM, action: 'bind', bindDn: 'yoda-bind@example.org' })).json()).toMatchObject({ ok: true })
+  })
+
+  it('a provider made in the console with a trailing slash on its URL: the saved password still works (1.90.3)', async () => {
+    await boot()
+    expect((await save({ ...FORM, bindPassword: BIND_PW })).statusCode).toBe(200)
+    const p = kc.provider()!
+    p.config.connectionUrl = [`${FORM.connectionUrl}/`]
+    expect((await test({ ...FORM, action: 'bind' })).json()).toEqual({ ok: true, action: 'bind', code: null })
+    // A save that keeps the password keeps Keycloak's URL as it is (Keycloak refuses a changed one without it).
+    expect((await save({ ...FORM, changedSyncMinutes: 30 })).statusCode).toBe(200)
+    expect(kc.provider()!.config.connectionUrl).toEqual([`${FORM.connectionUrl}/`])
   })
 })
 

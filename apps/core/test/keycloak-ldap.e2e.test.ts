@@ -116,6 +116,10 @@ describe.skipIf(!on)('the directory against a real Keycloak and OpenLDAP', { tim
     expect(await t({ action: 'connection' })).toMatchObject({ ok: true })
     expect(await t({ action: 'bind', bindPassword: env.E2E_BIND_PW! })).toMatchObject({ ok: true })
     expect(await t({ action: 'bind', bindPassword: 'wrong-placeholder' })).toMatchObject({ ok: false, code: 'bind_failed' })
+    // Keycloak's testConnection does not bind with the password: a wrong one still passes it (1.90.3).
+    expect(await t({ action: 'connection', bindPassword: 'wrong-placeholder' })).toMatchObject({ ok: true })
+    // A UPN (AD's form) goes to the directory as typed; OpenLDAP refuses its form (error 34), shown as a wrong bind.
+    expect(await t({ action: 'bind', bindPassword: env.E2E_BIND_PW!, bindDn: 'yoda-bind@example.org' })).toMatchObject({ ok: false, code: 'bind_failed' })
     expect(await t({ action: 'connection', connectionUrl: 'ldap://nohost.test:389' })).toMatchObject({ ok: false, code: 'host_unknown' })
     expect(await t({ action: 'connection', connectionUrl: 'ldap://ldap.test:1389' })).toMatchObject({ ok: false, code: 'connect_failed' })
     expect(await t({ action: 'connection', connectionUrl: 'ldaps://ldap.test:636' })).toMatchObject({ ok: false, code: 'tls_untrusted' })
@@ -133,6 +137,11 @@ describe.skipIf(!on)('the directory against a real Keycloak and OpenLDAP', { tim
     expect(comps[0]!.config.editMode).toEqual(['READ_ONLY'])
     expect(comps[0]!.config.connectionTrace).toEqual(['false'])
     expect(comps[0]!.config.bindCredential).toEqual(['**********'])
+    // Test sign-in with the box empty: Keycloak's saved password, through the provider's id (1.90.3); a typed wrong
+    // one is tried as typed; another bind DN needs the password again.
+    expect(await t({ action: 'bind' })).toMatchObject({ ok: true })
+    expect(await t({ action: 'bind', bindPassword: 'wrong-placeholder' })).toMatchObject({ ok: false, code: 'bind_failed' })
+    expect(await t({ action: 'bind', bindDn: 'cn=someone,ou=Services,dc=example,dc=org' })).toMatchObject({ ok: false, code: 'bind_password_required' })
 
     // Fixed, with employee ID and staff by group, the old default group removed. Turning the employee ID on needs
     // the admin's confirmation, and holds automatic links for an HR admin.

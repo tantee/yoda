@@ -35,6 +35,35 @@ describe('directory form helpers', () => {
     expect(directoryDirty(f, null)).toBe(true)
   })
 
+  it('the bind DN: a full DN or an AD UPN; a bare username is not one (1.90.3)', () => {
+    const f = Object.assign(directoryForm(null), { connectionUrl: 'ldaps://dc01.example.org:636', usersDn: 'OU=S,DC=x', bindPassword: 'placeholder' })
+    for (const dn of ['CN=yoda-bind,OU=Service Accounts,DC=example,DC=org', 'yoda-bind@example.org', ' yoda-bind@ad.example.org ']) {
+      f.bindDn = dn
+      expect(directoryIssue(f, null), dn).toBeNull()
+    }
+    for (const dn of ['yoda-bind', 'EXAMPLE\\yoda-bind', 'yoda-bind@example']) {
+      f.bindDn = dn
+      expect(directoryIssue(f, null), dn).toBe('settings.directory.issue.bindDn')
+    }
+  })
+
+  it('the wrong-bind message says what to check: the password, a full DN or a UPN, not a bare username (1.90.3)', () => {
+    // The @ of a UPN is vue-i18n's literal {'@'}, never a bare @ (a linked message): it renders as yoda-bind@example.org.
+    const UPN = "yoda-bind{'@'}example.org"
+    const failed = th.settings.directory.code.bind_failed
+    expect(failed).toContain('52e')
+    expect(failed).toContain('CN=yoda-bind,OU=Service Accounts,DC=example,DC=org')
+    expect(failed).toContain(UPN)
+    expect(failed).toContain('ชื่อผู้ใช้เปล่า')
+    expect(en.settings.directory.code.bind_failed).toContain(UPN)
+    expect(th.settings.directory.bindDnHelp).toContain(UPN)
+    for (const m of [failed, en.settings.directory.code.bind_failed, th.settings.directory.bindDnHelp, en.settings.directory.bindDnHelp, th.settings.directory.issue.bindDn]) {
+      expect(m.replaceAll("{'@'}", '')).not.toContain('@')
+    }
+    // Test connection's success says the password was not checked.
+    expect(th.settings.directory.testOk.connection).toContain('ทดสอบเข้าระบบ')
+  })
+
   it('switching to other LDAP brings uid along unless the admin typed another attribute', () => {
     const f = directoryForm(null)
     switchVendor(f, 'other')
