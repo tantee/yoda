@@ -15,6 +15,8 @@ const props = defineProps<{
   /** The steps of the turn being worked on (live). */
   working: ChatStep[]
   error: string
+  /** The alternatives' names by id (1.91.0): a message said on an alternative is tagged with it. */
+  altNames?: Record<string, string>
 }>()
 const emit = defineEmits<{ send: [text: string]; version: [n: number] }>()
 const { t } = useI18n()
@@ -62,6 +64,7 @@ watch(
           <template v-if="m.authorKind === 'ai'"><v-icon icon="mdi-creation-outline" size="12" color="ai" aria-hidden="true" /> AI</template>
           <template v-else>{{ m.authorName ?? '' }}</template>
           · {{ dateTime(m.createdAt) }}
+          <v-chip v-if="m.alternativeId && altNames?.[m.alternativeId]" size="x-small" variant="tonal" color="secondary" prepend-icon="mdi-source-branch" class="ml-1" data-testid="ws-message-alt">{{ altNames[m.alternativeId] }}</v-chip>
         </div>
         <div class="ws-msg__body text-body-2">{{ m.text }}</div>
         <div v-if="m.authorKind === 'ai' && (m.steps.length || m.versionN)" class="ws-msg__foot">

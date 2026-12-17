@@ -518,6 +518,9 @@ useLiveEvents((e) => {
             :requester="!staff"
           />
 
+          <!-- 1.91.0: the requester's plain view of the requirement (answer-questions, signoff-scope); hidden when none. -->
+          <WorkspacePlainTask v-if="!staff" :key="`plain-${task.id}`" :task-id="task.id" />
+
           <v-card v-if="staff && task.workspace" class="mb-4 task-workspace" data-testid="task-workspace">
             <div class="task-card-body d-flex align-center ga-3 flex-wrap">
               <v-icon icon="mdi-sitemap-outline" color="primary" aria-hidden="true" />

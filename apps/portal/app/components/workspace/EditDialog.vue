@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, useI18n, watch } from '#imports'
-import { FLOW_NODE_TYPES, findElement, NFR_CATEGORIES, PRIORITIES, shown, type WorkspaceModel, type WsKind, type WsOp } from '@yoda/shared'
-import { EDIT_FIELDS, editOps, formOf, type ElementForm } from '~/utils/workspace'
+import { ATTRIBUTE_TYPES, CARDINALITIES, FLOW_NODE_TYPES, findElement, NFR_CATEGORIES, PRIORITIES, shown, type WorkspaceModel, type WsKind, type WsOp } from '@yoda/shared'
+import { blankRow, EDIT_FIELDS, editOps, formOf, ROWS, type ElementForm } from '~/utils/workspace'
 
 /**
  * The visual editor (§8.4, the way to work when AI is off): one element's fields as a form. Saving sends operations,
@@ -31,6 +31,7 @@ watch(
     const f = el ? formOf(el) : { title: '' }
     if (kind.value === 'story' && !el) Object.assign(f, { role: '', want: '', so: '', ac: [], priority: 'should' })
     if (kind.value === 'activity' && !el) f.steps = []
+    if (!el) for (const k of EDIT_FIELDS[kind.value]) if (ROWS[k] || k === 'finals' || k === 'stories') f[k] ??= []
     before.value = JSON.parse(JSON.stringify(f))
     form.value = f
     if (kind.value === 'flow') {
@@ -52,12 +53,23 @@ const refItems = computed(() => ({
   goal: opt(props.model.goals),
   stories: props.model.stories.map((s) => ({ value: s.id, title: `${s.id} ${shown(s.title) || shown(s.want)}` })),
   actors: opt(props.model.actors),
+  owner: opt(props.model.actors),
+  entity: opt(props.model.entities),
   blocks: [...opt(props.model.stories), ...opt(props.model.rules), ...opt(props.model.flows), ...opt(props.model.useCases)],
 }))
 const stepItems = computed(() => {
   const a = props.model.activities.find((x) => x.id === form.value.activity)
   return (a?.steps ?? []).map((s) => ({ value: s.id, title: shown(s.title) }))
 })
+/** The choices of a select in a row (an attribute's type, a relation's entity, a transition's states and rule). */
+function rowItems(field: string, col: string) {
+  if (col === 'type') return ATTRIBUTE_TYPES.map((v) => ({ value: v, title: t(`workspace.attrType.${v}`) }))
+  if (col === 'card') return CARDINALITIES.map((v) => ({ value: v, title: t(`workspace.card.${v}`) }))
+  if (field === 'relations') return opt(props.model.entities).filter((x) => x.value !== props.target?.id)
+  if (col === 'rule') return opt(props.model.rules)
+  return stateItems.value
+}
+const stateItems = computed(() => ((form.value.states ?? []) as { id: string; label: string }[]).filter((s) => s.id?.trim()).map((s) => ({ value: s.id.trim(), title: `${s.id} ${s.label ?? ''}` })))
 const lanes = computed(() => props.model.actors.map((a) => ({ value: a.id, title: shown(a.title) })))
 const nodeIds = computed(() => nodes.value.map((n) => ({ value: n.id, title: `${n.id} ${n.label}` })))
 const enumItems = (k: string) =>
@@ -108,6 +120,21 @@ const textArea = (k: string) => ['detail', 'want', 'so', 'answer'].includes(k)
           </div>
           <v-btn v-if="canEdit" size="small" variant="text" prepend-icon="mdi-plus" class="mb-3" @click="((form.steps ??= []) as unknown[]).push({ title: '' })">{{ t('workspace.edit.addStep') }}</v-btn>
         </template>
+        <template v-else-if="ROWS[k]">
+          <div class="ws-edit__label text-body-2 font-weight-medium">{{ t(`workspace.field.${k}`) }}</div>
+          <div v-for="(r, i) in (form[k] as Record<string, unknown>[])" :key="`${k}${i}`" class="ws-edit__row ws-edit__row--grid" :style="{ gridTemplateColumns: ROWS[k]!.grid }" :data-testid="`ws-edit-${k}-${i}`">
+            <template v-for="c in ROWS[k]!.cols" :key="c.k">
+              <v-checkbox-btn v-if="c.type === 'check'" v-model="r[c.k]" class="flex-grow-0" :readonly="!canEdit" :aria-label="t(`workspace.rowCol.${c.k}`)" :title="t(`workspace.rowCol.${c.k}`)" />
+              <v-select v-else-if="c.type === 'select'" v-model="r[c.k]" :items="rowItems(k, c.k)" density="compact" hide-details :clearable="c.k === 'rule'" :readonly="!canEdit" :aria-label="t(`workspace.rowCol.${c.k}`)" :placeholder="t(`workspace.rowCol.${c.k}`)" />
+              <v-text-field v-else v-model="r[c.k]" density="compact" hide-details :readonly="!canEdit" :aria-label="t(`workspace.rowCol.${c.k}`)" :placeholder="t(`workspace.rowCol.${c.k}`)" />
+            </template>
+            <v-btn v-if="canEdit" icon="mdi-close" size="small" variant="text" :aria-label="t('workspace.edit.removeRow')" @click="(form[k] as unknown[]).splice(i, 1)" />
+          </div>
+          <v-btn v-if="canEdit" size="small" variant="text" prepend-icon="mdi-plus" class="mb-3" :data-testid="`ws-edit-add-${k}`" @click="((form[k] ??= []) as unknown[]).push(blankRow(k))">{{ t('workspace.edit.addRow') }}</v-btn>
+        </template>
+        <v-select v-else-if="k === 'initial'" v-model="form.initial" :items="stateItems" :label="t('workspace.field.initial')" clearable :readonly="!canEdit" class="mb-2" />
+        <v-select v-else-if="k === 'finals'" :model-value="(form.finals ?? []) as string[]" @update:model-value="(v: string[]) => (form.finals = v)" :items="stateItems" :label="t('workspace.field.finals')" multiple chips :readonly="!canEdit" class="mb-2" />
+        <v-select v-else-if="k === 'owner' || k === 'entity'" v-model="form[k]" :items="refItems[k]" :label="t(`workspace.field.${k}`)" clearable :readonly="!canEdit" class="mb-2" />
         <v-select v-else-if="k === 'priority' || k === 'category' || k === 'to'" v-model="form[k]" :items="enumItems(k)" :label="t(`workspace.field.${k}`)" :readonly="!canEdit" class="mb-2" />
         <v-select v-else-if="k === 'step'" v-model="form.step" :items="stepItems" :label="t('workspace.field.step')" clearable :disabled="!stepItems.length" :readonly="!canEdit" class="mb-2" />
         <v-select
@@ -172,9 +199,11 @@ const textArea = (k: string) => ['detail', 'want', 'so', 'answer'].includes(k)
 .ws-edit__label { margin-bottom: 6px; }
 .ws-edit__row { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
 .ws-edit__row--node { display: grid; grid-template-columns: 40px 130px 1fr 150px auto; }
+.ws-edit__row--grid { display: grid; }
 .ws-edit__row--edge { display: grid; grid-template-columns: 1fr auto 1fr 1fr auto; }
 @media (max-width: 599px) {
   .ws-edit__row--node, .ws-edit__row--edge { grid-template-columns: 1fr 1fr; }
+  .ws-edit__row--grid { grid-template-columns: 1fr 1fr !important; }
 }
 .ws-edit__id { font-family: ui-monospace, monospace; font-size: 12px; color: rgb(var(--v-theme-on-surface), 0.6); min-width: 48px; }
 </style>

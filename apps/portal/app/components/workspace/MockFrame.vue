@@ -1,0 +1,123 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref, useI18n, watch } from '#imports'
+import { MockFrameMessage, type WorkspacePin } from '@yoda/shared'
+import { MOCK_FRAME_ALLOW, MOCK_FRAME_SANDBOX, pinPoint } from '~/utils/mockFrame'
+
+/**
+ * One screen of the mock UI (requirements workspace §8.2, D8): the page core wrapped (its CSP first, no network, only
+ * Yoda's own script) in a sandboxed frame with an opaque origin (`sandbox="allow-scripts"`, never allow-same-origin,
+ * forms, popups or top navigation): it cannot read the portal's session, storage or API. The frame tells its height
+ * and click-throughs by message; a message is taken only from this frame's own window and in the expected shape.
+ * Pins sit on a layer above the page; in pin mode a click on that layer places one.
+ */
+const props = defineProps<{
+  doc: string | null
+  device: 'desktop' | 'phone'
+  state: string | null
+  pins: WorkspacePin[]
+  pinMode: boolean
+  title: string
+  /** The pin to highlight (picked in the list). */
+  active?: string | null
+}>()
+const emit = defineEmits<{ goto: [key: string]; pin: [point: { x: number; y: number }]; open: [pinId: string] }>()
+const { t } = useI18n()
+
+const frame = ref<HTMLIFrameElement | null>(null)
+const box = ref<HTMLElement | null>(null)
+const height = ref(720)
+const boxWidth = ref(800)
+const width = computed(() => (props.device === 'phone' ? 390 : 1280))
+const scale = computed(() => Math.min(1, boxWidth.value / width.value))
+const shownPins = computed(() => props.pins.filter((p) => p.x !== null && p.y !== null && (!props.state || !p.state || p.state === props.state)))
+
+function onMessage(e: MessageEvent) {
+  // Only this frame's own window, and only the shapes Yoda's script sends (never trusted otherwise).
+  if (!frame.value || e.source !== frame.value.contentWindow) return
+  const m = MockFrameMessage.safeParse(e.data)
+  if (!m.success) return
+  if (m.data.yoda === 'height') height.value = Math.max(480, Math.min(6000, Math.ceil(m.data.h)))
+  else emit('goto', m.data.key)
+}
+let observer: ResizeObserver | null = null
+onMounted(() => {
+  window.addEventListener('message', onMessage)
+  if (box.value) {
+    observer = new ResizeObserver(([e]) => {
+      if (e) boxWidth.value = e.contentRect.width
+    })
+    observer.observe(box.value)
+  }
+})
+onBeforeUnmount(() => {
+  window.removeEventListener('message', onMessage)
+  observer?.disconnect()
+})
+watch(
+  () => props.state,
+  (s) => {
+    // The frame is opaque ('null' origin): '*' is the only target; the message carries no data, only a state id.
+    if (s) frame.value?.contentWindow?.postMessage({ yoda: 'state', state: s }, '*')
+  },
+)
+watch(
+  () => props.doc,
+  () => (height.value = 720),
+)
+
+function place(e: MouseEvent) {
+  if (!props.pinMode) return
+  const r = (e.currentTarget as HTMLElement).getBoundingClientRect()
+  emit('pin', pinPoint(e.clientX - r.left, e.clientY - r.top, r.width, r.height))
+}
+</script>
+
+<template>
+  <div ref="box" class="ws-frame" :class="`ws-frame--${device}`" data-testid="ws-mock-frame">
+    <div class="ws-frame__device" :style="{ width: `${width * scale}px`, height: `${height * scale}px` }">
+      <div class="ws-frame__scaled" :style="{ width: `${width}px`, height: `${height}px`, transform: `scale(${scale})` }">
+        <iframe
+          v-if="doc"
+          ref="frame"
+          :srcdoc="doc"
+          :sandbox="MOCK_FRAME_SANDBOX"
+          :allow="MOCK_FRAME_ALLOW"
+          referrerpolicy="no-referrer"
+          :title="title"
+          :style="{ width: `${width}px`, height: `${height}px` }"
+          class="ws-frame__iframe"
+          data-testid="ws-mock-iframe"
+        />
+        <div class="ws-frame__layer" :class="{ 'ws-frame__layer--pin': pinMode }" :aria-label="pinMode ? t('workspace.screens.pinHere') : undefined" @click="place">
+          <button
+            v-for="(p, i) in shownPins"
+            :key="p.id"
+            type="button"
+            class="ws-pin"
+            :class="{ 'ws-pin--active': active === p.id, 'ws-pin--requester': p.authorKind === 'requester' }"
+            :style="{ left: `${(p.x ?? 0) * 100}%`, top: `${(p.y ?? 0) * 100}%`, transform: `translate(-50%, -50%) scale(${1 / scale})` }"
+            :aria-label="t('workspace.screens.pinLabel', { n: i + 1, text: p.body })"
+            :title="p.body"
+            @click.stop="emit('open', p.id)"
+          >
+            {{ i + 1 }}
+          </button>
+        </div>
+      </div>
+    </div>
+    <v-skeleton-loader v-if="!doc" type="image" height="320" />
+  </div>
+</template>
+
+<style scoped>
+.ws-frame { width: 100%; }
+.ws-frame__device { margin: 0 auto; position: relative; overflow: hidden; border: 1px solid rgb(var(--v-theme-on-surface), 0.15); border-radius: 8px; background: #fff; }
+.ws-frame--phone .ws-frame__device { border: 10px solid #1A2433; border-radius: 28px; }
+.ws-frame__scaled { transform-origin: 0 0; position: absolute; top: 0; left: 0; }
+.ws-frame__iframe { border: 0; display: block; background: #fff; }
+.ws-frame__layer { position: absolute; inset: 0; pointer-events: none; }
+.ws-frame__layer--pin { pointer-events: auto; cursor: crosshair; background: rgba(31, 95, 191, 0.04); }
+.ws-pin { pointer-events: auto; position: absolute; width: 26px; height: 26px; border-radius: 50%; border: 2px solid #fff; background: #B07800; color: #fff; font-size: 12px; font-weight: 600; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35); cursor: pointer; }
+.ws-pin--requester { background: #6B4FA0; }
+.ws-pin--active { outline: 3px solid #1F5FBF; }
+</style>

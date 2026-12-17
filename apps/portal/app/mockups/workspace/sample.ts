@@ -1,4 +1,4 @@
-import { applyOps, diffModels, emptyModel, srsChecks, srsMarkdown, srsParts, type WorkspaceDocument, type WorkspaceModel, type WorkspaceView, type WsOp } from '@yoda/shared'
+import { applyOps, diffModels, emptyModel, MOCK_RUNTIME, mockCsp, mockFrameDocument, plainModel, srsChecks, srsMarkdown, srsParts, type WorkspaceDocument, type WorkspaceFullView, type WorkspaceMockDoc, type WorkspaceModel, type WorkspacePlainView, type WorkspaceScreenRound, type WsOp } from '@yoda/shared'
 
 /**
  * Sample data for the requirements workspace screenshots (1.89.0): an OPD follow-up booking requirement built with the
@@ -64,6 +64,68 @@ const base: WsOp[] = [
   },
   { op: 'add', kind: 'question', fields: { title: 'แพทย์ลากะทันหัน ใครแจ้งผู้ป่วย?', to: 'team', blocks: ['US-6'] } },
   { op: 'add', kind: 'question', fields: { title: 'นับวันหยุดราชการใน 3 วันไหม', answer: 'ไม่นับ นับเฉพาะวันทำการ' } },
+  // 1.91.0: the data, a lifecycle and the screens.
+  {
+    op: 'add',
+    kind: 'entity',
+    fields: {
+      title: 'ผู้ป่วย',
+      owner: 'A-2',
+      attributes: [
+        { name: 'hn', type: 'code', required: true, label: 'เลขประจำตัวผู้ป่วย', example: 'HN-000123 (สมมุติ)' },
+        { name: 'name', type: 'text', required: true, label: 'ชื่อ-นามสกุล', example: 'สมหญิง ใจดี' },
+        { name: 'phone', type: 'text', label: 'เบอร์มือถือรับ SMS', example: '08x-xxx-xxxx' },
+      ],
+    },
+  },
+  { op: 'add', kind: 'entity', fields: { title: 'แพทย์', attributes: [{ name: 'code', type: 'code', required: true, label: 'รหัสแพทย์' }, { name: 'name', type: 'text', required: true, label: 'ชื่อแพทย์' }] } },
+  {
+    op: 'add',
+    kind: 'entity',
+    fields: {
+      title: 'นัดหมาย',
+      owner: 'A-2',
+      attributes: [
+        { name: 'at', type: 'datetime', required: true, label: 'วันเวลานัด', example: '12 ม.ค. 09:30' },
+        { name: 'clinic', type: 'text', required: true, label: 'คลินิก', example: 'อายุรกรรม 2' },
+        { name: 'moved', type: 'number', required: true, label: 'จำนวนครั้งที่เลื่อนแล้ว', example: '1' },
+        { name: 'status', type: 'code', required: true, label: 'สถานะ (ดู SM-1)' },
+      ],
+      relations: [
+        { to: 'E-1', card: 'many-one', label: 'ของผู้ป่วย' },
+        { to: 'E-2', card: 'many-one', label: 'ตรวจโดย' },
+      ],
+    },
+  },
+  {
+    op: 'add',
+    kind: 'stateMachine',
+    fields: {
+      title: 'สถานะของนัด',
+      entity: 'E-3',
+      states: [
+        { id: 'booked', label: 'นัดแล้ว' },
+        { id: 'moved', label: 'เลื่อนแล้ว' },
+        { id: 'cancelled', label: 'ยกเลิก' },
+        { id: 'done', label: 'มาตรวจแล้ว' },
+        { id: 'noshow', label: 'ไม่มาตามนัด' },
+      ],
+      initial: 'booked',
+      finals: ['cancelled', 'done', 'noshow'],
+      transitions: [
+        { from: 'booked', to: 'moved', event: 'ผู้ป่วยเลื่อนนัด', rule: 'BR-1' },
+        { from: 'moved', to: 'moved', event: 'เลื่อนอีกครั้ง (ครั้งที่ 2)', rule: 'BR-1' },
+        { from: 'booked', to: 'cancelled', event: 'ผู้ป่วยยกเลิก' },
+        { from: 'moved', to: 'cancelled', event: 'ผู้ป่วยยกเลิก' },
+        { from: 'booked', to: 'done', event: 'ลงทะเบียนหน้าคลินิก' },
+        { from: 'moved', to: 'done', event: 'ลงทะเบียนหน้าคลินิก' },
+        { from: 'booked', to: 'noshow', event: 'เลยวันนัด' },
+      ],
+    },
+  },
+  { op: 'add', kind: 'screen', fields: { title: 'นัดของฉัน', stories: ['US-1', 'US-2'], states: [{ id: 'list', label: 'มีนัด' }, { id: 'empty', label: 'ไม่มีนัด' }] } },
+  { op: 'add', kind: 'screen', fields: { title: 'เลื่อนนัด', stories: ['US-3'], states: [{ id: 'pick', label: 'เลือกวัน' }, { id: 'blocked', label: 'เลื่อนไม่ได้' }] } },
+  { op: 'add', kind: 'screen', fields: { title: 'คิวที่ถูกเลื่อน (พยาบาล)', stories: ['US-6'] } },
 ]
 /** The change of version 7: what the AI did on the BA's last message. */
 const last: WsOp[] = [
@@ -84,7 +146,16 @@ export const diff7 = diffModels(v6, v7)
 const at = (min: number) => new Date(Date.now() - min * 60_000).toISOString()
 const steps = (labels: string[]) => labels.map((label) => ({ kind: 'lookup', label, status: 'done' }))
 
-export function sampleView(o: { noAi?: boolean } = {}): WorkspaceView {
+export function sampleView(o: { noAi?: boolean; line?: boolean } = {}): WorkspaceFullView {
+  const v = baseView(o)
+  if (!o.line) return v
+  // An alternative looked at: its own version 8, forked from version 6.
+  v.versions.push({ n: 8, summary: 'ทางเลือก: เลื่อนนัดผ่าน LINE OA แทนหน้าเว็บ', source: 'chat', authorKind: 'ai', authorName: 'วิภา ทองดี', agreedAt: null, added: 1, changed: 2, removed: 0, createdAt: at(18), alternativeId: ALT })
+  v.messages.push({ id: 'm3', authorKind: 'person', authorName: 'วิภา ทองดี', text: 'ลองอีกแบบ: ให้ผู้ป่วยเลื่อนนัดผ่าน LINE OA แทนหน้าเว็บ', versionN: null, steps: [], alternativeId: ALT, createdAt: at(19) })
+  return { ...v, headN: 8 }
+}
+
+function baseView(o: { noAi?: boolean; line?: boolean }): WorkspaceFullView {
   return {
     id: '00000000-0000-4000-8000-000000000001',
     kind: 'requirements',
@@ -98,18 +169,18 @@ export function sampleView(o: { noAi?: boolean } = {}): WorkspaceView {
     agreedN: 5,
     model: v7,
     versions: [
-      { n: 1, summary: 'ฉบับแรก: จากร่างข้อกำหนดและคำตอบของผู้ขอ', source: 'seed', authorKind: 'system', authorName: null, agreedAt: null, added: 9, changed: 0, removed: 0, createdAt: at(300) },
-      { n: 2, summary: 'จัด story ลง story map 4 กิจกรรม 2 รุ่น', source: 'chat', authorKind: 'ai', authorName: 'วิภา ทองดี', agreedAt: null, added: 6, changed: 8, removed: 0, createdAt: at(260) },
-      { n: 3, summary: 'วาด flow เลื่อนนัด และ use case', source: 'chat', authorKind: 'ai', authorName: 'วิภา ทองดี', agreedAt: null, added: 4, changed: 1, removed: 0, createdAt: at(240) },
-      { n: 4, summary: 'แก้ชื่อกิจกรรม และย้าย US-6', source: 'edit', authorKind: 'person', authorName: 'วิภา ทองดี', agreedAt: null, added: 0, changed: 2, removed: 0, createdAt: at(200) },
-      { n: 5, summary: 'เพิ่มกฎเลื่อนนัด BR-1 และ NFR-1', source: 'chat', authorKind: 'ai', authorName: 'วิภา ทองดี', agreedAt: at(120), added: 2, changed: 1, removed: 0, createdAt: at(150) },
-      { n: 6, summary: 'คำตอบจากผู้ขอ 1 ข้อ', source: 'edit', authorKind: 'person', authorName: 'วิภา ทองดี', agreedAt: null, added: 0, changed: 1, removed: 0, createdAt: at(40) },
-      { n: 7, summary: 'เพิ่ม US-11, เกณฑ์ AC-3.3 และคำถาม Q-3', source: 'chat', authorKind: 'ai', authorName: 'วิภา ทองดี', agreedAt: null, added: 2, changed: 1, removed: 0, createdAt: at(3) },
+      { n: 1, summary: 'ฉบับแรก: จากร่างข้อกำหนดและคำตอบของผู้ขอ', source: 'seed', authorKind: 'system', authorName: null, agreedAt: null, added: 9, changed: 0, removed: 0, createdAt: at(300), alternativeId: null },
+      { n: 2, summary: 'จัด story ลง story map 4 กิจกรรม 2 รุ่น', source: 'chat', authorKind: 'ai', authorName: 'วิภา ทองดี', agreedAt: null, added: 6, changed: 8, removed: 0, createdAt: at(260), alternativeId: null },
+      { n: 3, summary: 'วาด flow เลื่อนนัด และ use case', source: 'chat', authorKind: 'ai', authorName: 'วิภา ทองดี', agreedAt: null, added: 4, changed: 1, removed: 0, createdAt: at(240), alternativeId: null },
+      { n: 4, summary: 'แก้ชื่อกิจกรรม และย้าย US-6', source: 'edit', authorKind: 'person', authorName: 'วิภา ทองดี', agreedAt: null, added: 0, changed: 2, removed: 0, createdAt: at(200), alternativeId: null },
+      { n: 5, summary: 'เพิ่มกฎเลื่อนนัด BR-1 และ NFR-1', source: 'chat', authorKind: 'ai', authorName: 'วิภา ทองดี', agreedAt: at(120), added: 2, changed: 1, removed: 0, createdAt: at(150), alternativeId: null },
+      { n: 6, summary: 'คำตอบจากผู้ขอ 1 ข้อ', source: 'edit', authorKind: 'person', authorName: 'วิภา ทองดี', agreedAt: null, added: 0, changed: 1, removed: 0, createdAt: at(40), alternativeId: null },
+      { n: 7, summary: 'เพิ่ม US-11, เกณฑ์ AC-3.3 และคำถาม Q-3', source: 'chat', authorKind: 'ai', authorName: 'วิภา ทองดี', agreedAt: null, added: 2, changed: 1, removed: 0, createdAt: at(3), alternativeId: null },
     ],
     messages: o.noAi
       ? []
       : [
-          { id: 'm1', authorKind: 'person', authorName: 'วิภา ทองดี', text: 'ผู้ป่วยต้องเลื่อนนัดเองได้ แต่ไม่เกิน 2 ครั้ง และต้องก่อนวันนัดอย่างน้อย 3 วัน ถ้าเกินให้โทรหาพยาบาล', versionN: null, steps: [], createdAt: at(5) },
+          { id: 'm1', authorKind: 'person', authorName: 'วิภา ทองดี', text: 'ผู้ป่วยต้องเลื่อนนัดเองได้ แต่ไม่เกิน 2 ครั้ง และต้องก่อนวันนัดอย่างน้อย 3 วัน ถ้าเกินให้โทรหาพยาบาล', versionN: null, steps: [], alternativeId: null, createdAt: at(5) },
           {
             id: 'm2',
             authorKind: 'ai',
@@ -117,6 +188,7 @@ export function sampleView(o: { noAi?: boolean } = {}): WorkspaceView {
             text: 'นโยบาย KB-118 กำหนดไว้ 3 วันทำการ จึงใช้ตามนั้น ผมเพิ่มเกณฑ์ AC-3.3 ให้ US-3 และ story ใหม่ US-11 ให้ผู้ป่วยเห็นจำนวนครั้งที่เหลือ ส่วนกรณี "เกินกำหนด" ยังไม่ชัดว่าแสดงเบอร์โทรคลินิกหรือ call center จึงตั้งเป็นคำถาม Q-3 ไว้',
             versionN: 7,
             steps: steps(['ค้นความรู้โครงการ: "นโยบายเลื่อนนัด OPD" (KB-118)', 'อ่านข้อกำหนดฉบับ 6', 'ปรับข้อกำหนด 3 จุด', 'ตรวจข้อกำหนด: ผ่าน']),
+            alternativeId: null,
             createdAt: at(3),
           },
         ],
@@ -124,6 +196,104 @@ export function sampleView(o: { noAi?: boolean } = {}): WorkspaceView {
     ai: o.noAi ? { available: false, reason: 'no_ai', turnsLeft: 0, busy: false } : { available: true, reason: null, turnsLeft: 46, busy: false },
     teamLang: 'th',
     questionsTask: { id: '00000000-0000-4000-8000-000000000005', state: 'accepted', newAnswers: 0 },
+    ...sampleScreensPart(o.line ?? false),
+  }
+}
+
+// ---- 1.91.0: the mock screens, pins and alternatives ----
+
+const ALT = '00000000-0000-4000-8000-0000000000a1'
+const round = (n: number, key: string, source: 'sketch' | 'runner', states: { id: string; label: string }[], min: number, status: WorkspaceScreenRound['status'] = 'ready'): WorkspaceScreenRound => ({
+  id: `00000000-0000-4000-8000-0000000001${String(n).padStart(2, '0')}`,
+  screenKey: key,
+  round: 1,
+  source,
+  status,
+  versionN: 7,
+  alternativeId: null,
+  states,
+  images: source === 'runner' && status === 'ready' ? [{ attachmentId: '00000000-0000-4000-8000-000000000301', title: `${key}-desktop.png` }] : [],
+  agentTaskId: null,
+  agentTaskState: null,
+  authorName: 'วิภา ทองดี',
+  note: null,
+  createdAt: at(min),
+})
+const ROUNDS: WorkspaceScreenRound[] = [
+  round(1, 'S-1', 'sketch', [{ id: 'list', label: 'มีนัด' }, { id: 'empty', label: 'ไม่มีนัด' }], 30),
+  round(2, 'S-2', 'sketch', [{ id: 'pick', label: 'เลือกวัน' }, { id: 'blocked', label: 'เลื่อนไม่ได้' }], 25),
+  round(3, 'S-3', 'runner', [], 2, 'pending'),
+]
+const pin = (n: number, x: number, y: number, body: string, who: string, kind: 'staff' | 'requester', status: 'open' | 'sent' | 'question' | 'resolved' = 'open') => ({
+  id: `00000000-0000-4000-8000-0000000002${String(n).padStart(2, '0')}`,
+  screenKey: 'S-2',
+  roundId: ROUNDS[1]!.id,
+  state: 'pick',
+  x,
+  y,
+  elementId: null,
+  body,
+  authorName: who,
+  authorKind: kind,
+  status,
+  mine: false,
+  createdAt: at(10 - n),
+})
+
+function sampleScreensPart(line: boolean) {
+  return {
+    screens: ROUNDS,
+    pins: [
+      pin(1, 0.5, 0.36, 'ควรบอกว่าเหลือเลื่อนได้อีกกี่ครั้งตรงนี้', 'คุณสมชาย (ผู้ขอ)', 'requester'),
+      pin(2, 0.74, 0.62, 'ช่องเวลาเต็มแล้ว ควรเป็นสีเทากดไม่ได้', 'วิภา ทองดี', 'staff', 'sent'),
+    ],
+    alternatives: [
+      { id: ALT, name: 'เลื่อนผ่าน LINE OA แทนเว็บ', headN: 8, fromN: 6, state: 'open' as const, createdAt: at(20) },
+      { id: '00000000-0000-4000-8000-0000000000a2', name: 'ให้พยาบาลอนุมัติทุกการเลื่อน', headN: 4, fromN: 3, state: 'parked' as const, createdAt: at(220) },
+    ],
+    line: line ? ALT : null,
+    sketchesLeft: 17,
+    polish: true,
+  }
+}
+
+/** The sample pages (hand-written here, as the AI's sketch would be after Yoda's sanitizer: no scripts, `data-goto`). */
+const PAGES: Record<string, string> = {
+  'S-1': `<style>.top{background:#0B5CAD;color:#fff;padding:14px 20px;font-weight:600}.wrap{max-width:760px;margin:0 auto;padding:20px}.card{border:1px solid #D7DEE8;border-radius:10px;padding:14px 16px;margin-bottom:12px;display:flex;gap:14px;align-items:center}.date{background:#EAF2FB;border-radius:8px;padding:8px 10px;text-align:center;min-width:64px;color:#0B5CAD;font-weight:600}.grow{flex:1}.muted{color:#5B6B80;font-size:13px}.btn{border:1px solid #0B5CAD;color:#0B5CAD;background:#fff;border-radius:8px;padding:6px 12px;font:inherit}.empty{text-align:center;padding:48px 0;color:#5B6B80}</style>
+<div class="top">โรงพยาบาลตัวอย่าง · นัดของฉัน</div><div class="wrap"><h2>นัดที่จะถึง</h2>
+<div data-state="list"><div class="card"><div class="date">12<br>ม.ค.</div><div class="grow"><b>อายุรกรรม 2</b><div class="muted">09:30 · พญ.ตัวอย่าง สมมุติ · ห้อง 214</div><div class="muted">งดน้ำงดอาหาร 8 ชั่วโมงก่อนเจาะเลือด</div></div><button class="btn" data-goto="S-2">เลื่อนนัด</button></div>
+<div class="card"><div class="date">3<br>ก.พ.</div><div class="grow"><b>ตา</b><div class="muted">13:00 · นพ.ตัวอย่าง ทดสอบ · ห้อง 108</div></div><button class="btn" data-goto="S-2">เลื่อนนัด</button></div></div>
+<div data-state="empty" class="empty">ยังไม่มีนัดใน 90 วันข้างหน้า</div></div>`,
+  'S-2': `<style>.top{background:#0B5CAD;color:#fff;padding:14px 20px;font-weight:600}.wrap{max-width:760px;margin:0 auto;padding:20px}.note{background:#FFF6E0;border-radius:8px;padding:10px 14px;margin:8px 0 16px}.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}.slot{border:1px solid #D7DEE8;border-radius:8px;padding:10px;text-align:center}.on{background:#0B5CAD;color:#fff;border-color:#0B5CAD}.full{background:#F1F3F6;color:#9AA6B5}.row{display:flex;gap:10px;justify-content:flex-end;margin-top:20px}.btn{border-radius:8px;padding:8px 16px;font:inherit;border:1px solid #0B5CAD;background:#fff;color:#0B5CAD}.pri{background:#0B5CAD;color:#fff}.stop{border:1px solid #E5B4B4;background:#FDF1F1;border-radius:10px;padding:16px}</style>
+<div class="top">เลื่อนนัด · อายุรกรรม 2</div><div class="wrap">
+<div data-state="pick"><div class="note">เลื่อนได้อีก 1 ครั้ง · ต้องก่อนวันนัดอย่างน้อย 3 วันทำการ</div><h3>เลือกวันใหม่</h3>
+<div class="grid"><div class="slot">15 ม.ค.<br>09:00</div><div class="slot on">15 ม.ค.<br>10:30</div><div class="slot full">16 ม.ค.<br>เต็ม</div><div class="slot">17 ม.ค.<br>13:00</div></div>
+<div class="row"><button class="btn" data-goto="S-1">ยกเลิก</button><button class="btn pri" data-goto="S-1">ยืนยันเลื่อนนัด</button></div></div>
+<div data-state="blocked" class="stop"><b>เลื่อนเองไม่ได้แล้ว</b><p>นัดนี้เลื่อนครบ 2 ครั้ง หรือเหลือน้อยกว่า 3 วันทำการ กรุณาโทร 0-2xxx-xxxx (เบอร์สมมุติ)</p><button class="btn" data-goto="S-1">กลับไปนัดของฉัน</button></div></div>`,
+}
+
+let hash: Promise<string> | null = null
+/** The frame's document for a sample round, wrapped exactly as core wraps a page (the same CSP and script). */
+export async function sampleDoc(roundId: string, state: string | null): Promise<WorkspaceMockDoc> {
+  const r = ROUNDS.find((x) => x.id === roundId)!
+  hash ??= crypto.subtle.digest('SHA-256', new TextEncoder().encode(MOCK_RUNTIME)).then((b) => `sha256-${btoa(String.fromCharCode(...new Uint8Array(b)))}`)
+  const doc = mockFrameDocument({ head: '', body: PAGES[r.screenKey] ?? '' }, { csp: mockCsp(await hash), state: state ?? r.states[0]?.id ?? null })
+  return { id: r.id, screenKey: r.screenKey, doc, states: r.states }
+}
+
+/** The requester's plain view of the same requirement. */
+export function samplePlainView(): WorkspacePlainView {
+  const model = plainModel(v7)
+  return {
+    workspaceId: '00000000-0000-4000-8000-000000000001',
+    versionN: 5,
+    agreed: true,
+    projectName: 'OPD Digital',
+    model,
+    questions: [{ id: 'Q-3', title: 'เกินกำหนดเลื่อน แสดงเบอร์โทรคลินิกไหน (คลินิกหรือ call center)?', blocks: ['US-3'] }],
+    screens: ROUNDS.filter((r) => r.status === 'ready'),
+    pins: [{ ...sampleScreensPart(false).pins[0]!, mine: true }, { ...sampleScreensPart(false).pins[0]!, id: '00000000-0000-4000-8000-000000000299', screenKey: null, roundId: null, state: null, x: null, y: null, elementId: 'US-3', body: 'ถ้าเลื่อนครบแล้ว อยากให้มีปุ่มโทรหาคลินิกเลย', mine: true }],
+    canPin: true,
   }
 }
 

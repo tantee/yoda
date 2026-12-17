@@ -151,3 +151,61 @@ export function plainModel(m: WorkspaceModel): WorkspaceModel {
   for (const k of Object.keys(m)) if (Array.isArray(out[k]) && !keep.has(k)) out[k] = []
   return WorkspaceModel.parse(out)
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// The mock frame's document (core wraps every stored page with it; the dev mockup wraps its samples the same way)
+
+/**
+ * Yoda's script in the frame (the only script that runs there): shows the parts of the state looked at
+ * (`data-state`), tells the portal the page's height, turns a click on `data-goto` into a click-through message and
+ * stops every link and form. Messages go to the parent only; the parent checks they come from this frame.
+ */
+export const MOCK_RUNTIME = `(function(){var P=window.parent;function post(m){try{P.postMessage(m,'*')}catch(e){}}
+function size(){post({yoda:'height',h:Math.ceil(Math.max(document.documentElement.scrollHeight,document.body?document.body.scrollHeight:0))})}
+function show(st){var all=document.querySelectorAll('[data-state]');for(var i=0;i<all.length;i++){var el=all[i];var l=(el.getAttribute('data-state')||'').split(/\\s+/);el.style.display=l.indexOf(st)>=0?'':'none'}document.documentElement.setAttribute('data-yoda-state',st);size()}
+document.addEventListener('click',function(e){var t=e.target&&e.target.closest?e.target:null;if(!t)return;var g=t.closest('[data-goto]');if(g||t.closest('a,form,button[type=submit],input[type=submit]'))e.preventDefault();if(g)post({yoda:'goto',key:g.getAttribute('data-goto')})},true);
+document.addEventListener('submit',function(e){e.preventDefault()},true);
+window.addEventListener('message',function(e){if(e.source!==P)return;var d=e.data;if(d&&d.yoda==='state'&&typeof d.state==='string')show(d.state)});
+show(document.documentElement.getAttribute('data-yoda-state')||'');window.addEventListener('load',size);if(window.ResizeObserver)new ResizeObserver(size).observe(document.documentElement)})();`
+
+/** The frame's policy for a runtime hash (`sha256-…`): nothing loads, connects, submits or frames; scripts only Yoda's. */
+export function mockCsp(runtimeHash: string): string {
+  return [
+    "default-src 'none'",
+    "style-src 'unsafe-inline'",
+    `script-src '${runtimeHash}'`,
+    'img-src data:',
+    'font-src data:',
+    "connect-src 'none'",
+    "media-src 'none'",
+    "object-src 'none'",
+    "frame-src 'none'",
+    "child-src 'none'",
+    "worker-src 'none'",
+    "manifest-src 'none'",
+    "form-action 'none'",
+    "base-uri 'none'",
+  ].join('; ')
+}
+
+/** Base styles of every mock page (Yoda's clean default look; a page's own styles come after and win). */
+export const MOCK_BASE_CSS = `html,body{margin:0;padding:0}body{font-family:'IBM Plex Sans Thai','IBM Plex Sans',system-ui,sans-serif;color:#1A2433;background:#fff;line-height:1.5;font-size:15px}*{box-sizing:border-box}[data-goto]{cursor:pointer}`
+
+
+const attr = (s: string) => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')
+
+/**
+ * A page (already sanitized: `head` and `body` as the sanitizer wrote them) as the frame's document: the CSP first in
+ * the head, the fonts, the base styles, the page, and Yoda's script last. `state` is the state shown first.
+ */
+export function mockFrameDocument(page: { head: string; body: string }, opts: { csp: string; fontCss?: string; lang?: string; state?: string | null }): string {
+  const state = (opts.state ?? '').toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 24)
+  return [
+    `<!doctype html><html lang="${opts.lang === 'en' ? 'en' : 'th'}" data-yoda-state="${state}"><head>`,
+    `<meta http-equiv="Content-Security-Policy" content="${attr(opts.csp)}">`,
+    '<meta charset="utf-8"><meta name="referrer" content="no-referrer"><meta name="viewport" content="width=device-width, initial-scale=1">',
+    `<style>${opts.fontCss ?? ''}\n${MOCK_BASE_CSS}</style>`,
+    page.head,
+    `</head><body>${page.body}<script>${MOCK_RUNTIME}</script></body></html>`,
+  ].join('')
+}

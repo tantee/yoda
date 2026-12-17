@@ -15,12 +15,14 @@ const props = defineProps<{
   diff: WsDiffEntry[] | null
   canEdit: boolean
   busy?: boolean
+  /** The alternatives' names by id (1.91.0): versions of an alternative are tagged; only the main line is agreed. */
+  altNames?: Record<string, string>
 }>()
 const emit = defineEmits<{ view: [n: number]; restore: [n: number]; agree: [n: number] }>()
 const { t } = useI18n()
 const { dateTime } = useDateFormat()
 const list = computed(() => [...props.versions].reverse())
-const ICON = { seed: 'mdi-sprout-outline', chat: 'mdi-creation-outline', edit: 'mdi-pencil-outline', restore: 'mdi-undo', answers: 'mdi-comment-check-outline' } as const
+const ICON = { seed: 'mdi-sprout-outline', chat: 'mdi-creation-outline', edit: 'mdi-pencil-outline', restore: 'mdi-undo', answers: 'mdi-comment-check-outline', alternative: 'mdi-source-branch-check' } as const
 const counts = (v: WorkspaceVersionSummary) =>
   [v.added ? t('workspace.history.added', { n: v.added }) : '', v.changed ? t('workspace.history.changed', { n: v.changed }) : '', v.removed ? t('workspace.history.removed', { n: v.removed }) : '']
     .filter(Boolean)
@@ -39,6 +41,7 @@ const counts = (v: WorkspaceVersionSummary) =>
               <span class="ws-version__n">{{ t('workspace.version', { n: v.n }) }}</span>
               <v-chip v-if="v.agreedAt" size="x-small" color="success" variant="tonal" prepend-icon="mdi-check-decagram">{{ t('workspace.history.agreed') }}</v-chip>
               <v-chip v-if="v.n === headN" size="x-small" variant="tonal">{{ t('workspace.history.latest') }}</v-chip>
+              <v-chip v-if="v.alternativeId" size="x-small" variant="tonal" color="secondary" prepend-icon="mdi-source-branch" data-testid="ws-version-alt">{{ altNames?.[v.alternativeId] ?? t('workspace.alt.one') }}</v-chip>
             </span>
             <span class="ws-version__sum text-body-2">{{ v.summary }}</span>
             <span class="ws-version__meta text-caption text-medium-emphasis">
@@ -53,7 +56,7 @@ const counts = (v: WorkspaceVersionSummary) =>
           <template v-if="canEdit">
             <v-btn v-if="viewing !== headN" size="small" variant="tonal" prepend-icon="mdi-undo" :loading="busy" data-testid="ws-restore" class="ml-auto" @click="emit('restore', viewing)">{{ t('workspace.history.restore', { n: viewing }) }}</v-btn>
             <v-btn
-              v-if="!versions.find((x) => x.n === viewing)?.agreedAt"
+              v-if="!versions.find((x) => x.n === viewing)?.agreedAt && !versions.find((x) => x.n === viewing)?.alternativeId"
               size="small"
               variant="tonal"
               color="success"

@@ -201,7 +201,7 @@ export function workspaceRoutes(app: FastifyInstance): void {
     limit(writeLimit, request, reply)
     const { id, pinId } = PinParams.parse(request.params)
     await actOnPin(deps(), request.me, id, pinId, WorkspacePinAction.parse(request.body).action)
-    return fullView(request.me, id)
+    return fullView(request.me, id, LineQuery.parse(request.query).line)
   })
 
   app.post('/workspaces/:id/polish', async (request, reply) => {
@@ -209,7 +209,7 @@ export function workspaceRoutes(app: FastifyInstance): void {
     limit(polishLimit, request, reply)
     const { id } = IdParams.parse(request.params)
     const out = await polishScreens({ ...deps(), storage: deps().storage }, request.me, id, WorkspacePolishInput.parse(request.body))
-    return { ...out, workspace: await fullView(request.me, id) }
+    return { ...out, workspace: await fullView(request.me, id, LineQuery.parse(request.query).line) }
   })
 
   /** The requester's plain view (D10): the assignee of the task, or staff who see the project. Not staff-only. */

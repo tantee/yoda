@@ -87,6 +87,7 @@ export function formOf(el: Record<string, unknown>): ElementForm {
     else if (k === 'ac' && Array.isArray(v)) out.ac = (v as { id: string; text: { team: string; en: string | null } }[]).map((c) => ({ id: c.id, text: shown(c.text) }))
     else if (k === 'steps' && Array.isArray(v)) out.steps = (v as { id: string; title: { team: string; en: string | null } }[]).map((c) => ({ id: c.id, title: shown(c.title) }))
     else if (k === 'nodes' || k === 'edges') continue
+    else if (ROWS[k] && Array.isArray(v)) out[k] = (v as Record<string, unknown>[]).map((r) => rowForm(k, r))
     else out[k] = v
   }
   return out
@@ -107,6 +108,7 @@ export function editOps(kind: WsKind, id: string | null, before: ElementForm, af
   const cleaned = Object.fromEntries(Object.entries(after).map(([k, v]) => [k, typeof v === 'string' ? v.trim() : v]).filter(([k, v]) => !(k === 'ac' || k === 'steps') || Array.isArray(v)))
   if (Array.isArray(cleaned.ac)) cleaned.ac = (cleaned.ac as { id?: string; text: string }[]).filter((c) => c.text.trim())
   if (Array.isArray(cleaned.steps)) cleaned.steps = (cleaned.steps as { id?: string; title: string }[]).filter((c) => c.title.trim())
+  for (const k of Object.keys(ROWS)) if (Array.isArray(cleaned[k])) cleaned[k] = cleanRows(k, cleaned[k] as Record<string, unknown>[])
   if (!id) return [{ op: 'add', kind, fields: Object.fromEntries(Object.entries(cleaned).filter(([, v]) => v !== '' && v !== null && v !== undefined)) }]
   const fields = changedFields(before, cleaned)
   return Object.keys(fields).length ? [{ op: 'update', id, fields }] : []
@@ -133,6 +135,77 @@ export const EDIT_FIELDS: Record<WsKind, string[]> = {
   term: ['title', 'detail'],
   activity: ['title', 'steps', 'detail'],
   slice: ['title', 'detail'],
+  entity: ['title', 'detail', 'owner', 'attributes', 'relations'],
+  stateMachine: ['title', 'detail', 'entity', 'states', 'initial', 'finals', 'transitions'],
+  screen: ['title', 'detail', 'stories', 'states'],
+}
+
+/**
+ * The list fields edited as rows (1.91.0: an entity's attributes and relations, a lifecycle's states and transitions,
+ * a screen's states). `key` is the column a row needs to be kept; `texts` are the columns kept as team-language text
+ * (empty: none); `grid` is the row's CSS grid.
+ */
+export const ROWS: Record<string, { key: string; cols: { k: string; type: 'text' | 'select' | 'check' }[]; texts: string[]; grid: string }> = {
+  attributes: {
+    key: 'name',
+    cols: [
+      { k: 'name', type: 'text' },
+      { k: 'type', type: 'select' },
+      { k: 'required', type: 'check' },
+      { k: 'label', type: 'text' },
+      { k: 'example', type: 'text' },
+    ],
+    texts: ['label'],
+    grid: '1fr 110px 44px 1.4fr 1fr auto',
+  },
+  relations: {
+    key: 'to',
+    cols: [
+      { k: 'card', type: 'select' },
+      { k: 'to', type: 'select' },
+      { k: 'label', type: 'text' },
+    ],
+    texts: ['label'],
+    grid: '150px 1fr 1fr auto',
+  },
+  states: {
+    key: 'id',
+    cols: [
+      { k: 'id', type: 'text' },
+      { k: 'label', type: 'text' },
+    ],
+    texts: ['label'],
+    grid: '140px 1fr auto',
+  },
+  transitions: {
+    key: 'from',
+    cols: [
+      { k: 'from', type: 'select' },
+      { k: 'to', type: 'select' },
+      { k: 'event', type: 'text' },
+      { k: 'rule', type: 'select' },
+    ],
+    texts: ['event'],
+    grid: '1fr 1fr 1.3fr 1fr auto',
+  },
+}
+
+/** A row of a list field as the form edits it (texts as plain strings). */
+function rowForm(field: string, r: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {}
+  for (const [k, v] of Object.entries(r)) out[k] = ROWS[field]!.texts.includes(k) || (v && typeof v === 'object' && 'team' in v) ? shown(v as { team: string; en: string | null } | null) : v
+  return out
+}
+/** A blank row of a list field. */
+export function blankRow(field: string): Record<string, unknown> {
+  return Object.fromEntries(ROWS[field]!.cols.map((c) => [c.k, c.type === 'check' ? false : c.k === 'type' ? 'text' : c.k === 'card' ? 'one-many' : c.type === 'select' ? null : '']))
+}
+/** The rows to send: without the ones missing their key, with texts trimmed and empty optional texts as null. */
+function cleanRows(field: string, rows: Record<string, unknown>[]): Record<string, unknown>[] {
+  const def = ROWS[field]!
+  return rows
+    .filter((r) => typeof r[def.key] === 'string' && (r[def.key] as string).trim())
+    .map((r) => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, typeof v === 'string' ? (v.trim() || (k === def.key || field === 'states' ? v.trim() : null)) : v])))
 }
 
 /** Why the chat is closed, as an i18n key (null: open). */
@@ -158,6 +231,14 @@ export function workspaceErrorKey(reason: string | undefined, status?: number): 
   if (reason === 'too_many_versions') return 'workspace.error.tooManyVersions'
   if (reason === 'model_too_large') return 'workspace.error.tooLarge'
   if (reason === 'not_newest_agreed') return 'workspace.error.notNewestAgreed'
+  if (reason === 'sketch_limit') return 'workspace.error.sketchLimit'
+  if (reason === 'too_many_alternatives') return 'workspace.error.tooManyAlternatives'
+  if (reason === 'alternative_closed') return 'workspace.error.alternativeClosed'
+  if (reason === 'not_main_line') return 'workspace.error.notMainLine'
+  if (reason === 'too_many_pins') return 'workspace.error.tooManyPins'
+  if (reason === 'polish_running') return 'workspace.error.polishRunning'
+  if (reason === 'mock_too_large') return 'workspace.error.mockTooLarge'
+  if (reason === 'unknown_screen') return 'workspace.error.unknownScreen'
   if (reason === 'turn_limit' || status === 429) return 'workspace.error.turnLimit'
   if (reason === 'changed_since') return 'workspace.error.changedSince'
   if (reason === 'ops_refused') return 'workspace.error.opsRefused'
