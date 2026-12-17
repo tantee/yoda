@@ -4,6 +4,39 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.90.2 — 2026-12-17
+
+**Directory (AD/LDAP): Save works again, the bind DN can be AD's sign-in name, and a failure says what to fix.**
+Upgrade core and the portal; nothing else changes.
+
+- **Save on the Directory card works.** The card's Save button passed its click event to Save as the employee-ID
+  confirmation, so every Save sent `confirmEmployeeIdChange` as an object: core refused the body (400,
+  `confirmEmployeeIdChange: invalid_type`) and the card showed the generic "Keycloak ทำไม่สำเร็จ". The same slip
+  skipped the confirmation for a change of the employee-ID source. Save now sends a boolean, and asks for the
+  confirmation only when the source changes: a first save with or without the employee ID, and a resave, work.
+- **A failure says what failed.** A value core refuses names its field ("Yoda ไม่รับค่าในช่อง Users DN"), and a change
+  Keycloak refuses shows Keycloak's own reason, which core also logs with its status (never a password), instead of
+  "Keycloak could not do it".
+- **The bind DN can be AD's sign-in name with its domain:** the user principal name (`014281@example.org`) or the
+  down-level name (`EXAMPLE\014281`), both of which AD accepts in a simple bind, besides the full DN. A DN whose CN
+  is a Thai name with a space works too. A bare sign-in name (`014281`), which AD refuses, shows both forms with the
+  domain taken from the users DN, one click to use either, and Test sign-in does not send it.
+- **Test sign-in failing after Test connection passed now explains itself.** Keycloak's Test connection only reaches
+  the server and never checks the bind DN or password, so it passes with a wrong one; Test sign-in binds, and AD
+  refuses a wrong pair with data 52e. Test connection's success now says the password is not checked yet, and the
+  wrong-bind message (Thai first) says to check the password and to enter the bind DN as the account's full DN (the
+  CN is often the display name, not the sign-in name), its UPN or DOMAIN\name, not a bare username. The bind DN's
+  hint says the same, and that a dedicated read-only service account is better than a person's own account (whose
+  password change or lockout stops every directory sign-in). What core sends was checked against Keycloak 26.8.2: a
+  typed password goes as typed, and an empty box uses the saved password through the provider's id.
+- **Clearer codes for two of Keycloak's answers:** a bind DN the directory cannot read (LDAP error 34) shows the
+  wrong-bind message, and Keycloak refusing to reuse the saved password for another server or bind DN asks for the
+  password again instead of calling it wrong.
+- **A provider made in the Keycloak console whose URL ends in a slash** keeps working with the saved password: Test
+  sign-in and Save without a new password use the URL as Keycloak has it, as Keycloak requires.
+- The Keycloak and OpenLDAP end-to-end check now binds by UPN, DOMAIN\name and a Thai CN (through a small proxy
+  that binds those names as AD does) and tests, saves, resaves, syncs and signs in with each.
+
 ## 1.90.1 — 2026-12-17
 
 **The task page's "ทำนอก Yoda" card keeps its padding.** Upgrade the portal; nothing else changes.

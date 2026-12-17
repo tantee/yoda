@@ -6,6 +6,8 @@
 # against them: tests and their errors, save, the users DN check, staff by group, employee ID, syncs, the CA upload
 # and the restart Yoda asks for, a sign-in with a directory password, and turning it off.
 #
+# AD's other bind names (a UPN, DOMAIN\name) go through keycloak-ldap/bind-proxy.mjs, which binds them as AD does.
+#
 # Local test containers only, on their own Docker network; every password is generated here, every name a
 # placeholder. Needs docker, openssl, node and the workspace's dependencies (pnpm install).
 #
@@ -20,6 +22,7 @@ port=${KEYCLOAK_LDAP_E2E_PORT:-18089}
 net=yoda-kc-ldap-e2e
 kc=yoda-kc-ldap-e2e-keycloak
 ldap=yoda-kc-ldap-e2e-ldap
+proxy=yoda-kc-ldap-e2e-adproxy
 work=$(mktemp -d)
 gen() { openssl rand -hex 16; }
 
@@ -31,7 +34,7 @@ cleanup() {
     echo "--- ldap log (tail)" >&2
     docker logs --tail 30 "$ldap" >&2 2>&1 || true
   fi
-  docker rm -f "$kc" "$ldap" > /dev/null 2>&1 || true
+  docker rm -f "$kc" "$ldap" "$proxy" > /dev/null 2>&1 || true
   docker network rm "$net" > /dev/null 2>&1 || true
   rm -rf "$work"
   exit "$status"
@@ -66,6 +69,13 @@ docker build -q -t yoda-e2e-ldap "$here/keycloak-ldap" > /dev/null
 docker network create "$net" > /dev/null
 docker run -d --name "$ldap" --network "$net" --network-alias ldap.test -v "$work/certs:/certs:ro" \
   -e LDAP_ROOT_PASSWORD="$root_pw" -e LDAP_BIND_PASSWORD="$bind_pw" -e LDAP_USER_PASSWORD="$user_pw" yoda-e2e-ldap > /dev/null
+
+# AD's other bind names (a UPN, DOMAIN\name) in front of the same directory, as ad.test (bind-proxy.mjs).
+thai_dn='cn=สมชาย ใจดี,ou=New User,dc=example,dc=org'
+docker run -d --name "$proxy" --network "$net" --network-alias ad.test -v "$here/keycloak-ldap/bind-proxy.mjs:/bind-proxy.mjs:ro" \
+  -e UPSTREAM=ldap.test:389 \
+  -e "BIND_NAMES=yoda-bind@example.org=cn=yoda-bind,ou=Services,dc=example,dc=org;EXAMPLE\\yoda-bind=cn=yoda-bind,ou=Services,dc=example,dc=org;014281@example.org=$thai_dn;EXAMPLE\\014281=$thai_dn" \
+  node:22-bookworm-slim node /bind-proxy.mjs > /dev/null
 
 # The keycloak service of docker-compose.prod.yml, but on the dev-file database (no Postgres) and a published port.
 docker run -d --name "$kc" --network "$net" --restart unless-stopped -p "127.0.0.1:$port:8080" \

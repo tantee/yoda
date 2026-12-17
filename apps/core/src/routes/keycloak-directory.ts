@@ -28,7 +28,7 @@ import { actorOf, applyError, recentlyAuthenticated } from './admin-settings.js'
 
 const unavailable = () => new HttpError(409, { error: 'invalid_state', reason: 'builtin_keycloak_off' })
 const reauth = () => new HttpError(401, { error: 'reauth_required' })
-const failed = (code: string) => new HttpError(422, { error: 'directory_failed', reason: code })
+const failed = (code: string, detail?: string) => new HttpError(422, { error: 'directory_failed', reason: code, ...(detail ? { detail } : {}) })
 
 export function keycloakDirectoryRoutes(app: FastifyInstance): void {
   // Per admin: tests and syncs reach the directory through Keycloak (10 / min, 60 / hour); changes 30 / min.
@@ -74,7 +74,13 @@ export function keycloakDirectoryRoutes(app: FastifyInstance): void {
       if (err.code.startsWith('restart_')) throw new HttpError(409, { error: 'invalid_state', reason: err.code, ...(err.retryAfter ? { retryAfter: err.retryAfter } : {}) })
       throw failed(`ca_${err.code}`)
     }
-    if (err instanceof KeycloakError) throw failed(err.code === 'unreachable' ? 'keycloak_unreachable' : `keycloak_${err.code}`)
+    if (err instanceof KeycloakError) {
+      // Keycloak's status and its own reason (its errorMessage: never a credential), logged and shown, so a refused
+      // change is never only "Keycloak could not do it" (1.90.2).
+      const detail = err.detail?.slice(0, 300)
+      app.log.warn({ keycloak: err.code, detail }, 'directory: Keycloak refused')
+      throw failed(err.code === 'unreachable' ? 'keycloak_unreachable' : `keycloak_${err.code}`, detail)
+    }
     applyError(err)
   }
 

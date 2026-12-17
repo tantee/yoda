@@ -488,8 +488,9 @@ describe('labels', () => {
   it('no message uses the vue-i18n special characters by accident', () => {
     for (const [k, v] of Object.entries(TH).concat(Object.entries(EN))) {
       if (!k.startsWith('settings.')) continue
-      // The one deliberate link: the extension's name (tester.name, kept in one place for a rename).
-      expect(String(v).replaceAll("@:{'tester.name'}", ''), k).not.toMatch(/[@|]/)
+      // The one deliberate link: the extension's name (tester.name, kept in one place for a rename); and a literal @
+      // written as vue-i18n's literal (an AD UPN such as yoda-bind{'@'}example.org).
+      expect(String(v).replaceAll("@:{'tester.name'}", '').replaceAll("{'@'}", ''), k).not.toMatch(/[@|]/)
     }
   })
 })

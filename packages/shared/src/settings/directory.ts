@@ -24,6 +24,32 @@ export const LdapDn = z
   .regex(/^[A-Za-z][A-Za-z0-9.-]*\s*=\s*\S/, 'must be a DN such as OU=Staff,DC=example,DC=org')
   .refine((v) => !/[\u0000-\u001f\u007f]/.test(v), 'must be a DN such as OU=Staff,DC=example,DC=org')
 
+/**
+ * The account Keycloak binds as (1.90.2): a DN; or, for Active Directory, which accepts both in a simple bind and to
+ * which Keycloak passes them as typed, the account's user principal name (`014281@example.org`) or its down-level
+ * logon name (`EXAMPLE\\014281`). A bare sign-in name (`014281`) is none of these and AD refuses it (data 52e).
+ */
+export const BIND_UPN = /^[^\s@=,\\]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/
+export const BIND_DOWNLEVEL = /^[A-Za-z0-9][A-Za-z0-9.-]{0,14}\\[^\s\\/@"[\]:;|=,+*?<>]{1,104}$/
+export const isBindAccount = (v: string): boolean => BIND_UPN.test(v) || BIND_DOWNLEVEL.test(v)
+export const BindDn = z
+  .string()
+  .trim()
+  .max(1024)
+  .refine(
+    (v) => LdapDn.safeParse(v).success || isBindAccount(v),
+    'must be a DN such as CN=yoda-bind,OU=Service Accounts,DC=example,DC=org, or for AD yoda-bind@example.org or EXAMPLE\\yoda-bind',
+  )
+
+/** For a bare sign-in name typed as the bind DN: the AD forms it could be, with the domain from the users DN's DC parts. */
+export function bindAccountSuggestions(name: string, usersDn: string): { upn: string; downLevel: string } | null {
+  const n = name.trim()
+  if (!n || /[=@\\,\s]/.test(n)) return null
+  const dcs = [...usersDn.matchAll(/(?:^|,)\s*DC\s*=\s*([^,]+)/gi)].map((m) => m[1]!.trim()).filter(Boolean)
+  const domain = dcs.length ? dcs.join('.') : 'example.org'
+  return { upn: `${n}@${domain.toLowerCase()}`, downLevel: `${(dcs[0] ?? 'EXAMPLE').toUpperCase()}\\${n}` }
+}
+
 /** An LDAP attribute name (sAMAccountName, uid, employeeID). */
 export const LdapAttribute = z
   .string()
@@ -50,7 +76,7 @@ export const DirectoryConnection = z.object({
   connectionUrl: LdapUrl,
   /** StartTLS on an ldap:// URL (refused with ldaps://, which is TLS already). */
   startTls: z.boolean().default(false),
-  bindDn: LdapDn,
+  bindDn: BindDn,
 })
 export type DirectoryConnection = z.infer<typeof DirectoryConnection>
 
