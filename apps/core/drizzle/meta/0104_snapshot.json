@@ -29397,6 +29397,13 @@
           "primaryKey": false,
           "notNull": false
         },
+        "calls": {
+          "name": "calls",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
+        },
         "note": {
           "name": "note",
           "type": "text",

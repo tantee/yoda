@@ -48,6 +48,7 @@ CREATE TABLE "workspace_screens" (
 	"agent_task_id" uuid,
 	"person_id" uuid,
 	"day" date,
+	"calls" integer DEFAULT 1 NOT NULL,
 	"note" text,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,

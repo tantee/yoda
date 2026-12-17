@@ -17,6 +17,9 @@ export const WORKSPACE_SCREEN_ROUNDS_KEPT = 10
 export const MOCK_HTML_MAX_BYTES = 400 * 1024
 /** Open pins a workspace may hold, and pins a person may add an hour. */
 export const WORKSPACE_PINS_MAX = 300
+/** Open pins one requester may hold, and the room always kept for the team (security review of PR #181, L4). */
+export const WORKSPACE_REQUESTER_PINS_MAX = 30
+export const WORKSPACE_STAFF_PINS_KEPT = 100
 
 export const WsScreenSource = z.enum(['sketch', 'runner'])
 export type WsScreenSource = z.infer<typeof WsScreenSource>

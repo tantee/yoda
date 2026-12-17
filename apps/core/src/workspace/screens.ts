@@ -8,6 +8,8 @@ import {
   shown,
   WORKSPACE_DAILY_SKETCHES,
   WORKSPACE_PINS_MAX,
+  WORKSPACE_REQUESTER_PINS_MAX,
+  WORKSPACE_STAFF_PINS_KEPT,
   WORKSPACE_SCREEN_ROUNDS_KEPT,
   WorkspaceModel,
   type Me,
@@ -159,10 +161,11 @@ async function pinsOf(db: Conn, me: Me, workspaceId: string, opts: { authorId?: 
   return rows.reverse().map((p) => pinView(p, who, me))
 }
 
-/** Sketches the workspace made today (each counts, failed ones too: they may have been billed). */
+/** Sketch calls the workspace made today (each counts, failed ones and retries too: they may have been billed). */
 async function sketchesToday(db: Conn, workspaceId: string, day = bangkokDay()): Promise<number> {
+  // Billed calls, not rows: a retry for made-up data is a second call (review of PR #181, L7).
   const [r] = await db
-    .select({ n: sql<number>`count(*)::int` })
+    .select({ n: sql<number>`coalesce(sum(${workspaceScreens.calls}), 0)::int` })
     .from(workspaceScreens)
     .where(and(eq(workspaceScreens.workspaceId, workspaceId), eq(workspaceScreens.source, 'sketch'), eq(workspaceScreens.day, day)))
   return r?.n ?? 0
@@ -338,7 +341,9 @@ export async function sketchScreen(
     let out = await ask('')
     let clean = sanitizeMockHtml(out.html)
     let problems = mockDataProblems(storedMock(clean), people)
-    if (problems.length) {
+    // One retry, counted against the day's sketches; with none left, the values are masked instead.
+    if (problems.length && (await sketchesToday(db, ws.id)) < WORKSPACE_DAILY_SKETCHES) {
+      await db.update(workspaceScreens).set({ calls: sql`${workspaceScreens.calls} + 1` }).where(eq(workspaceScreens.id, roundId))
       out = await ask(`The page shows values that look like real identifiers: ${problems.map((p) => `${p.kind} "${p.value}"`).join(', ')}. Replace them with made-up, masked values and answer again.`)
       clean = sanitizeMockHtml(out.html)
       problems = mockDataProblems(storedMock(clean), people)
@@ -418,13 +423,24 @@ async function addPinRow(db: Db, me: Me, ws: WorkspaceRow, input: WorkspacePinIn
     if (!r) throw unprocessable('unknown_round')
     if (input.state && !r.states.some((s) => s.id === input.state)) throw unprocessable('unknown_state')
     screenKey = r.key
-  } else if (input.elementId && !JSON.stringify(model).includes(`"id":"${input.elementId.replace(/[^A-Za-z0-9.-]/g, '')}"`)) {
+  }
+  // The element id is checked and stored in one form: a model id only (review of PR #181, L5).
+  const elementId = input.roundId ? null : (input.elementId ?? '')
+  if (elementId !== null && (!/^[A-Z]{1,4}-\d{1,4}(?:\.\d{1,3})?$/.test(elementId) || !JSON.stringify(model).includes(`"id":"${elementId}"`))) {
     throw unprocessable('unknown_element')
   }
   return db.transaction(async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`workspace-pins:${ws.id}`}, 0))`)
     const [{ n } = { n: 0 }] = await tx.select({ n: sql<number>`count(*)::int` }).from(workspacePins).where(and(eq(workspacePins.workspaceId, ws.id), ne(workspacePins.status, 'resolved')))
     if (n >= WORKSPACE_PINS_MAX) throw invalidState('too_many_pins')
+    // A requester has their own share, and never the last room the team needs (review of PR #181, L4).
+    if (author.kind === 'requester') {
+      const [{ mine } = { mine: 0 }] = await tx
+        .select({ mine: sql<number>`count(*)::int` })
+        .from(workspacePins)
+        .where(and(eq(workspacePins.workspaceId, ws.id), eq(workspacePins.authorId, me.id), ne(workspacePins.status, 'resolved')))
+      if (mine >= WORKSPACE_REQUESTER_PINS_MAX || n >= WORKSPACE_PINS_MAX - WORKSPACE_STAFF_PINS_KEPT) throw invalidState('too_many_pins')
+    }
     const [p] = await tx
       .insert(workspacePins)
       .values({
@@ -434,7 +450,7 @@ async function addPinRow(db: Db, me: Me, ws: WorkspaceRow, input: WorkspacePinIn
         state: input.roundId ? (input.state ?? null) : null,
         x: input.roundId ? input.x! : null,
         y: input.roundId ? input.y! : null,
-        elementId: input.roundId ? null : input.elementId!,
+        elementId,
         body: redactSecretsInProse(input.body).slice(0, 1000),
         authorId: me.id,
         authorKind: author.kind,
@@ -531,6 +547,8 @@ async function plainAccess(db: Conn, me: Me, taskId: string): Promise<{ ws: Work
   if (!step || !tt || tt.role !== 'REQUESTER' || !step.tasks.some((t) => t.workspace === 'requirements')) throw notFound()
   const [ws] = await db.select().from(workspaces).where(and(eq(workspaces.workItemId, item.id), eq(workspaces.kind, 'requirements')))
   if (!ws) throw notFound()
+  // A replaced task's assignee no longer reads the workspace (review of PR #181, L6); staff who see the project do.
+  if (!staff && task.supersededAt) throw notFound()
   const live = !task.supersededAt && (task.state === 'open' || task.state === 'in_progress')
   return { ws, canPin: assignee && live, requester: assignee && !staff, taskId: task.id }
 }
@@ -551,7 +569,10 @@ export async function plainView(deps: ScreensDeps, me: Me, taskId: string): Prom
     projectName: project?.name ?? '',
     model,
     questions: full.questions.filter((q) => q.to === 'requester' && !(q.answer && shown(q.answer).trim())).map((q) => ({ id: q.id, title: shown(q.title), blocks: q.blocks.filter((b) => JSON.stringify(model).includes(`"id":"${b}"`)) })),
-    screens: await shownRounds(db, ws, null, model.screens.map((s) => s.id)).then((list) => list.filter((r) => r.status === 'ready')),
+    // The requester's shape of a round: no staff names, agent task, note or screenshot files (review of PR #181, L1).
+    screens: await shownRounds(db, ws, null, model.screens.map((s) => s.id)).then((list) =>
+      list.filter((r) => r.status === 'ready').map((r) => ({ ...r, images: [], agentTaskId: null, agentTaskState: null, authorName: null, note: null })),
+    ),
     pins: await pinsOf(db, me, ws.id, requester ? { authorId: me.id } : {}),
     canPin,
   }
@@ -562,6 +583,9 @@ export async function plainScreenDoc(deps: Pick<WorkDeps, 'db' | 'config'>, me: 
   const { ws } = await plainAccess(deps.db, me, taskId)
   const r = await roundOf(deps.db, ws, roundId)
   if (r.alternativeId) throw notFound()
+  // Only a screen of the plain model the plain view shows (review of PR #181, L6).
+  const v = await versionOf(deps.db, ws.id, ws.agreedN ?? ws.headN)
+  if (!WorkspaceModel.parse(v.model).screens.some((s) => s.id === r.screenKey)) throw notFound()
   const lang = (await projectLanguages(deps.db, deps.config, ws.projectId)).team
   return { id: r.id, screenKey: r.screenKey, doc: mockDocument(r.html!, { lang, state: state ?? r.states[0]?.id ?? null }), states: r.states }
 }

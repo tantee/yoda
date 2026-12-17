@@ -2677,6 +2677,8 @@ export const workspaceScreens = pgTable(
     personId: uuid('person_id').references(() => people.id, { onDelete: 'set null' }),
     /** A sketch's Bangkok day (the daily limit counts them). */
     day: date('day'),
+    /** Billed model calls of a sketch (a retry for made-up data is a second one): the daily limit sums them. */
+    calls: integer('calls').notNull().default(1),
     note: text('note'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
