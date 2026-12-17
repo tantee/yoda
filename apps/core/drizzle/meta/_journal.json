@@ -736,6 +736,13 @@
       "when": 1797477741051,
       "tag": "0104_ai_model_deep",
       "breakpoints": true
+    },
+    {
+      "idx": 105,
+      "version": "7",
+      "when": 1797501821137,
+      "tag": "0105_design_workspace",
+      "breakpoints": true
     }
   ]
 }

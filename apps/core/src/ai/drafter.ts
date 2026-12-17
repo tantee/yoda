@@ -9,6 +9,7 @@ import { AiFailed, AiRefused, errorSummary } from './gateway.js'
 import type { ChatJob } from './models.js'
 import { draftSystemPrompt, viewPrompt } from './prompts.js'
 import { projectLanguages } from './language.js'
+import { isDesignDraft, runDesignDraft } from '../workspace/design-turn.js'
 import { decideStep, recordFallback, resumeStep, runnerOutcome, runStep, stepLimits, type StepEnd, type StepProfile } from './steps.js'
 
 /** Upper bound for one draft: long documents fit, a runaway generation does not run up the bill. */
@@ -73,6 +74,8 @@ export async function runDraft(
   // A run waiting for a runner owns the draft: a second job (a retry button) does not start another.
   const [waiting] = await deps.db.select({ id: aiStepRuns.id }).from(aiStepRuns).where(and(eq(aiStepRuns.taskId, taskId), eq(aiStepRuns.state, 'waiting_runner'))).limit(1)
   if (waiting) return
+  // 1.92.0: the design's first draft is made in the design workspace (an AI turn there), not as text.
+  if (await isDesignDraft(deps, task)) return runDesignDraft(deps, task, run)
   try {
     const billing = { projectId: task.projectId }
     const start = await decideStep(deps, 'draft', task.projectId, billing, await draftJob(deps, task))

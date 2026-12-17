@@ -124,6 +124,8 @@ export function sampleView(o: { noAi?: boolean } = {}): WorkspaceView {
     ai: o.noAi ? { available: false, reason: 'no_ai', turnsLeft: 0, busy: false } : { available: true, reason: null, turnsLeft: 46, busy: false },
     teamLang: 'th',
     questionsTask: { id: '00000000-0000-4000-8000-000000000005', state: 'accepted', newAnswers: 0 },
+    pins: [],
+    design: null,
   }
 }
 

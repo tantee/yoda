@@ -9,7 +9,7 @@ import { InlineJobQueue } from '../src/jobs/queue.js'
 import { runPhasePlan, runPhaseSync } from '../src/work/phases.js'
 import { mergeGate } from '../src/releases/gate.js'
 import { definitionOf } from '../src/work/engine.js'
-import { resetDb, testDb } from './helpers.js'
+import { classicDesignStep, resetDb, testDb } from './helpers.js'
 import { acceptStepAdvance, auth, login, makeApp, timelineOf, type Who } from './support.js'
 
 // Development phases (1.53.0): a design split into phases runs its dev step once per phase, each phase its own item.
@@ -66,6 +66,7 @@ async function designed(design: string, p?: string): Promise<{ id: string; proje
   const res = await call(pm, 'POST', `/projects/${projectId}/work-items`, { title: 'ระบบชำระเงิน', templateKey: 'new-feature', requesterId: nurse.id })
   expect(res.statusCode).toBe(201)
   const id = (res.json() as WorkItemDetail).id
+  await classicDesignStep(id) // These tests drive the SA step as before the design workspace (1.92.0, tested in design-workspace.test.ts).
   await drive(id, 'accept-intake', pm, approve)
   await drive(id, 'draft-requirements', ba, { text: 'ข้อกำหนด' })
   await drive(id, 'answer-questions', nurse, { text: 'ตอบ' })

@@ -13,7 +13,7 @@ import { coordinatorTick } from '../src/coordinator/service.js'
 import { fixFeedback, openReviewGate, reviewGoal } from '../src/coordinator/review.js'
 import { agentSubmit, claimAgentTask, getAgentContextPack, listAvailableAgentTasks } from '../src/agent-tasks/runs.js'
 import { personAsMe } from '../src/proposals/service.js'
-import { resetDb, testDb } from './helpers.js'
+import { classicDesignStep, resetDb, testDb } from './helpers.js'
 import { acceptStepAdvance, auth, login, makeApp, type Who } from './support.js'
 
 // The phase coordinator, phase C (independent review): docs/design/phase-coordinator-proposal.md §4.4, D3, D7.
@@ -130,6 +130,7 @@ async function phased(): Promise<{ id: string; projectId: string; children: stri
   }
   const res = await call(pm, 'POST', `/projects/${projectId}/work-items`, { title: 'ระบบชำระเงิน', templateKey: 'new-feature', requesterId: nurse.id })
   const id = (res.json() as WorkItemDetail).id
+  await classicDesignStep(id) // These tests drive the SA step as before the design workspace (1.92.0, tested in design-workspace.test.ts).
   await drive(id, 'accept-intake', pm, approve)
   await drive(id, 'draft-requirements', ba, { text: 'ข้อกำหนด' })
   await drive(id, 'answer-questions', nurse, { text: 'ตอบ' })

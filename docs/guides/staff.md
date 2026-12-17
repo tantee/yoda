@@ -885,10 +885,10 @@ Any step, not only code, can be done outside Yoda by hand or with any AI tool, a
 
 The BA's task *Clarify requirements* (ทำข้อกำหนดให้ชัดเจน) in the built-in *New feature* and *Software change*
 workflows opens a workspace for the requirement. A workflow editor turns it on for any team member's task with the
-switch **Requirements workspace** (พื้นที่ทำงานข้อกำหนด). Work items started earlier keep their workflow version;
-since 1.90.3 the PM, an admin or the BA assigned to such an item's *Clarify requirements* task turns the workspace on
-from that task's card with **เปิดใช้พื้นที่ทำงาน** (Turn on the workspace), without restarting the item. The item's
-history records it.
+choice **Workspace** → **Requirements** (พื้นที่ทำงาน → ข้อกำหนด; a switch before 1.92). Work items started earlier keep
+their workflow version; since 1.90.3 the PM, an admin or the BA assigned to such an item's *Clarify requirements* task
+turns the workspace on from that task's card with **เปิดใช้พื้นที่ทำงาน** (Turn on the workspace), without restarting the
+item. The item's history records it.
 
 - **Open it.** The task page's card **เปิดพื้นที่ทำงาน** opens it (the first time, Yoda makes version 1 from the AI
   draft's stories and the requester's answers). Staff who see the project can read it; the project's BA, PM and SA,
@@ -916,6 +916,35 @@ history records it.
   questions) goes with it, so the requester's sign-off, test cases and later steps work as before.
   The introduction takes one of the day's AI turns; it is written once per version and kept with it (opening the
   document again calls no AI). Only the newest agreed version can be handed in.
+
+### The design workspace (1.92)
+
+In the built-in *New feature* and *Software change* workflows the SA designs the system in a workspace too. A
+workflow editor picks **System design** under **Workspace** for a team member's task, or for an AI draft task (it
+then drafts the first version). Work items started earlier keep their workflow version.
+
+- **The AI's draft.** After *Explore the existing system*, the AI task *AI ร่างการออกแบบ* makes the workspace from the
+  newest agreed requirement version (read-only here) and the exploration report (each file it names becomes an
+  impact row), then drafts components, sequences, tables, APIs, decisions and risks. In a project that sends nothing
+  to AI it only makes the workspace; you design with the editor.
+- **Your task.** *ออกแบบระบบ* (SA) opens it with **เปิดพื้นที่ทำงาน**. Talk with the AI ("SMS ต้องผ่าน queue เดิมของ
+  notification-service") or click any element to edit it. The AI can change only the design; it checks that every
+  story is carried and every API and table serves a story before it answers.
+- **See it.** *Overview* (the component diagram, the traceability list of every story and what carries it, the
+  completeness bars and the reviewers' pins), *Sequences* (one diagram at a time), *Data* (tables, each column marked
+  new, changed, existing or removed), *API*, *Decisions* (with the options not taken) and risks, *Impact*,
+  *Requirements* (the agreed requirement, read-only) and *History*. New and changed parts are green and amber.
+- **A gap in the requirement.** On *Requirements*, **ส่งกลับ BA** next to a story or rule sends the work item back to the
+  BA's step with that element and why. The BA's requirements workspace opens with a banner listing it; the BA marks it
+  dealt with. When the BA agrees a newer version, the design says so and **ปรับตามข้อกำหนดฉบับใหม่** moves the design
+  onto it (the design is kept).
+- **DEV review.** *Review feasibility* opens the same workspace. The reviewer pins a comment on any element
+  (**ปักหมุด**); pins show on the element and in the overview until the SA or the pin's author marks them resolved.
+  Sending the review back with *changes* reopens the SA's task with the pins still there.
+- **The design document.** **สร้างเอกสารออกแบบ** makes it from the agreed version (the AI writes only a short context
+  paragraph). Its checks: agreed, every story carried, every API tied to a story, no open pin, no open question.
+  **ส่งเป็นผลงาน** hands it in with the model as a file (`design-model-v<n>.json`, and the screens when the requirement
+  has them); review, approval and the dev step read it as before, and the implement step's runner gets the files.
 
 ### The AI coordinator: watching phases (1.57)
 

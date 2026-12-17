@@ -12,7 +12,7 @@ import { runWork } from '../src/work/context.js'
 import { afterMrChange } from '../src/work/repo-order.js'
 import { sensitiveDefectIds } from '../src/defects/ai-view.js'
 import { ensureSharedSpace } from '../src/projects/shared-space.js'
-import { resetDb, testDb } from './helpers.js'
+import { classicDesignStep, resetDb, testDb } from './helpers.js'
 import { acceptStepAdvance, auth, login, makeApp, timelineOf, type Who } from './support.js'
 
 // Development phases (1.53.0), the security review of the first version: QC and approvals of a phase that ships on
@@ -67,6 +67,7 @@ const approve = { text: '', decision: 'approve' }
 async function create(projectId: string): Promise<string> {
   const res = await call(pm, 'POST', `/projects/${projectId}/work-items`, { title: 'ระบบชำระเงิน', templateKey: 'new-feature', requesterId: nurse.id })
   expect(res.statusCode).toBe(201)
+  await classicDesignStep((res.json() as WorkItemDetail).id) // These tests drive the SA step as before the design workspace (1.92.0, tested in design-workspace.test.ts).
   return (res.json() as WorkItemDetail).id
 }
 
@@ -478,6 +479,8 @@ describe('development phases: review fixes', { timeout: 90_000 }, () => {
     const c1 = v.phases[0]!.child!.id
     const [cur] = await db.select().from(workflowTemplates).where(eq(workflowTemplates.key, 'new-feature')).orderBy(desc(workflowTemplates.version)).limit(1)
     const def = cur!.definition as WorkflowTemplateDef
+    // The item was designed on its own copy of the template (classicDesignStep): back on the built-in version for the move.
+    await db.update(workItems).set({ templateId: cur!.id }).where(inArray(workItems.id, [id, c1]))
     await db.insert(workflowTemplates).values({ key: 'new-feature', version: cur!.version + 1, definition: { ...def, steps: def.steps.map((s) => ({ ...s, repeatPerPhase: undefined })) } })
     const movePlan = (await call(admin, 'GET', '/workflows/new-feature/move')).json() as { items: { workItemId: string; unsafe: string | null; unsafeAt: string | null }[] }
     for (const x of [id, c1]) expect(movePlan.items.find((i) => i.workItemId === x)).toMatchObject({ unsafe: 'phases', unsafeAt: 'dev' })

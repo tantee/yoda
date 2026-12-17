@@ -187,6 +187,18 @@ async function requireCanActOn(tx: Tx, me: Me, task: TaskRow): Promise<{ asReque
 }
 
 /**
+ * A read-only check of the rule `submitTask` applies first (security review of #179, M1): `me` may act on the task and
+ * it is open or in progress. The design hand-off runs it before writing files to storage; `submitTask` checks again
+ * under the lock.
+ */
+export async function requireCanSubmit(db: Db | Tx, me: Me, taskId: string): Promise<void> {
+  const [task] = await db.select().from(tasks).where(eq(tasks.id, taskId))
+  if (!task) throw notFound()
+  await requireCanActOn(db as Tx, me, task)
+  if (task.state !== 'open' && task.state !== 'in_progress') throw invalidState()
+}
+
+/**
  * The task's own saved template, else its item's workflow; null when that template is gone (phase D: tips, the
  * drafter's view and kudos then fall back instead of failing).
  */

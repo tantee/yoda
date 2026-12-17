@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { redactSecretsInProse } from './run-session.js'
 import type { QuestionsData, RequirementsData } from './task-views.js'
+import { buildDesignElement, DESIGN_FIELD_INPUT, DESIGN_KIND_INFO, DESIGN_KINDS, DESIGN_LIMITS, DESIGN_LISTS, DesignBasedOn, DesignInfo, dropDesignRefs, WorkspacePin, type DesignKind, type DesignListKey } from './design-model.js'
 
 /**
  * The requirements workspace (1.89.0, docs/design/requirements-workspace.md, phase 1): a structured requirement model
@@ -45,9 +46,11 @@ export const WS_LIMITS = {
   activities: 12,
   steps: 12,
   slices: 6,
+  // The design workspace (1.92.0, phase 3).
+  ...DESIGN_LIMITS,
 } as const
 
-export const WS_KINDS = ['goal', 'actor', 'feature', 'story', 'rule', 'useCase', 'flow', 'nfr', 'question', 'outOfScope', 'term', 'activity', 'slice'] as const
+export const WS_KINDS = ['goal', 'actor', 'feature', 'story', 'rule', 'useCase', 'flow', 'nfr', 'question', 'outOfScope', 'term', 'activity', 'slice', ...DESIGN_KINDS] as const
 export const WsKind = z.enum(WS_KINDS)
 export type WsKind = z.infer<typeof WsKind>
 
@@ -66,6 +69,7 @@ export const WS_KIND_INFO: Record<WsKind, { prefix: string; list: WsListKey }> =
   term: { prefix: 'T', list: 'terms' },
   activity: { prefix: 'ACT', list: 'activities' },
   slice: { prefix: 'SL', list: 'slices' },
+  ...DESIGN_KIND_INFO,
 }
 
 const id = z.string().min(1).max(24)
@@ -148,9 +152,12 @@ export const WorkspaceModel = z.object({
   terms: z.array(WsPlain).max(WS_LIMITS.terms).default([]),
   activities: z.array(WsActivity).max(WS_LIMITS.activities).default([]),
   slices: z.array(WsPlain).max(WS_LIMITS.slices).default([]),
+  // The design workspace (1.92.0): its elements, and the agreed requirement version it was based on.
+  ...DESIGN_LISTS,
+  basedOn: DesignBasedOn.nullable().default(null),
 })
 export type WorkspaceModel = z.infer<typeof WorkspaceModel>
-export type WsListKey = Exclude<keyof WorkspaceModel, 'version' | 'seq'>
+export type WsListKey = Exclude<keyof WorkspaceModel, 'version' | 'seq' | 'basedOn'>
 export const WS_LISTS = Object.values(WS_KIND_INFO).map((k) => k.list) as WsListKey[]
 
 /** Any element of the model. */
@@ -232,6 +239,7 @@ export const WS_FIELD_INPUT = {
     steps: z.array(z.object({ id: z.string().max(24).optional(), title: str(200) })).max(WS_LIMITS.steps).optional(),
   }),
   slice: z.object({ title: str(200), detail: optStr(1000) }),
+  ...DESIGN_FIELD_INPUT,
 } satisfies Record<WsKind, z.ZodTypeAny>
 
 export const WsOp = z.discriminatedUnion('op', [
@@ -405,7 +413,43 @@ function build(m: WorkspaceModel, kind: WsKind, raw: Record<string, unknown>, pr
       for (const e of edges) if (!known.has(e.from) || !known.has(e.to)) throw new OpError(`edges: ${e.from} → ${e.to} points to a node that does not exist`)
       return { ...common, nodes, edges, stories: refList('stories', ['story']) }
     }
+    default:
+      return designElement(m, kind, f, p, common, author, texts, { tx, pick, refList, ref }) as WsElement
   }
+}
+
+/** A design kind's element (1.92.0): built in design-model.ts with this builder's helpers. */
+function designElement(
+  m: WorkspaceModel,
+  kind: DesignKind,
+  f: Record<string, unknown>,
+  p: Record<string, unknown>,
+  common: { id: string; title: WsText; detail: WsText | null },
+  author: WsAuthor,
+  texts: WsText[],
+  h: { tx: (k: string) => WsText | null; pick: <T>(k: string, d: T) => T; refList: (k: string, a: WsKind[]) => string[]; ref: (k: string, a: WsKind) => string | null },
+): Record<string, unknown> {
+  return buildDesignElement(kind, {
+    f,
+    p,
+    common,
+    tx: h.tx,
+    pick: h.pick,
+    refList: (k, a) => h.refList(k, a as WsKind[]),
+    ref: (k, a) => h.ref(k, a as WsKind),
+    text: (prev, raw) => setText(prev, raw, author, texts),
+    code: (raw) => {
+      // A code name is the same in both languages: never sent for translation.
+      const i = texts.indexOf(common.title)
+      if (i >= 0) texts.splice(i, 1)
+      const s = redactSecretsInProse(raw.trim())
+      return { team: s, en: s }
+    },
+    kindOf: (x) => findElement(m, x)?.kind ?? null,
+    fail: (why) => {
+      throw new OpError(why)
+    },
+  })
 }
 
 /** Clears every reference to `gone` (ids in lists and single references). */
@@ -428,13 +472,14 @@ function dropRefs(m: WorkspaceModel, gone: string): void {
     if (kind === 'actor') for (const n of f.nodes) if (n.lane === gone) n.lane = null
   }
   for (const q of m.questions) q.blocks = q.blocks.filter((x) => x !== gone)
+  dropDesignRefs(m as unknown as Record<DesignListKey, unknown[]>, gone)
 }
 
 /**
  * Applies operations to a copy of the model. Each operation is checked on its own (schema, references, limits): one
  * that fails is skipped with the reason and the rest still apply. The caller keeps the result as one version.
  */
-export function applyOps(model: WorkspaceModel, ops: readonly WsOp[], author: WsAuthor): ApplyResult {
+export function applyOps(model: WorkspaceModel, ops: readonly WsOp[], author: WsAuthor, allowed?: readonly WsKind[]): ApplyResult {
   const m = structuredClone(model)
   const touched: string[] = []
   const problems: string[] = []
@@ -448,6 +493,7 @@ export function applyOps(model: WorkspaceModel, ops: readonly WsOp[], author: Ws
     const label = `operation ${i + 1} (${op.op}${'id' in op ? ` ${op.id}` : ` ${op.kind}`})`
     try {
       if (op.op === 'add') {
+        if (allowed && !allowed.includes(op.kind)) throw new OpError(`a ${op.kind} cannot be added in this workspace`)
         const { list } = WS_KIND_INFO[op.kind]
         const arr = m[list] as WsElement[]
         if (arr.length >= WS_LIMITS[list]) throw new OpError(`the version already has ${WS_LIMITS[list]} ${list}, the most it may hold`)
@@ -467,6 +513,7 @@ export function applyOps(model: WorkspaceModel, ops: readonly WsOp[], author: Ws
       }
       const found = findElement(m, op.id)
       if (!found) throw new OpError(`${op.id} does not exist`)
+      if (allowed && !allowed.includes(found.kind)) throw new OpError(`${op.id} cannot be changed in this workspace`)
       const arr = m[WS_KIND_INFO[found.kind].list] as WsElement[]
       const at = arr.findIndex((e) => e.id === op.id)
       if (op.op === 'remove') {
@@ -936,14 +983,14 @@ export function srsChecks(m: WorkspaceModel, agreed: boolean): SrsCheck[] {
 /** Ids the AI's prose mentions that the model does not have (it may not add a requirement in prose, §9.1). */
 export function unknownIdsIn(text: string, m: WorkspaceModel): string[] {
   const known = new Set(allElements(m).flatMap(({ el }) => [el.id, ...('ac' in el ? (el as WsStory).ac.map((c) => c.id) : [])]))
-  const found = [...text.matchAll(/\b(?:G|A|F|US|BR|UC|FL|NFR|Q|OS|T|ACT|SL|AC)-\d+(?:\.\d+)?\b/g)].map((x) => x[0])
+  const found = [...text.matchAll(/\b(?:G|A|F|US|BR|UC|FL|NFR|Q|OS|T|ACT|SL|AC|C|SEQ|TB|API|ADR|R|IM)-\d+(?:\.\d+)?\b/g)].map((x) => x[0])
   return [...new Set(found.filter((x) => !known.has(x)))]
 }
 
 // ---------------------------------------------------------------------------------------------------------------
 // API shapes
 
-export const WORKSPACE_KINDS = ['requirements'] as const
+export const WORKSPACE_KINDS = ['requirements', 'design'] as const
 export const WorkspaceKind = z.enum(WORKSPACE_KINDS)
 export type WorkspaceKind = z.infer<typeof WorkspaceKind>
 
@@ -959,7 +1006,8 @@ export const WORKSPACE_VERSIONS_MAX = 500
 export const WORKSPACE_MODEL_MAX_BYTES = 512 * 1024
 
 /** Where a version came from: `answers` is the requester's answers brought in (§13 phase 1). */
-export const WsVersionSource = z.enum(['seed', 'chat', 'edit', 'restore', 'answers'])
+/** 1.92.0: `rebase` moves a design onto a newer agreed requirement version. */
+export const WsVersionSource = z.enum(['seed', 'chat', 'edit', 'restore', 'answers', 'rebase'])
 export type WsVersionSource = z.infer<typeof WsVersionSource>
 
 export const WorkspaceVersionSummary = z.object({
@@ -1011,6 +1059,10 @@ export const WorkspaceView = z.object({
   teamLang: z.enum(['th', 'en']),
   /** The requester's questions task of the item (the newest), and how many of its answers the model lacks. */
   questionsTask: z.object({ id: z.string().uuid(), state: z.string(), newAnswers: z.number().int() }).nullable().default(null),
+  /** 1.92.0: open pins (a DEV reviewer's on a design; a design's send-back on a requirement), newest first. */
+  pins: z.array(WorkspacePin).default([]),
+  /** 1.92.0: a design workspace's extras (null on a requirements workspace). */
+  design: DesignInfo.nullable().default(null),
 })
 export type WorkspaceView = z.infer<typeof WorkspaceView>
 

@@ -21,14 +21,14 @@ describe('task inputs: validation', () => {
     const draft = find(d, 'draft-requirements').t
     draft.inputs = ['implement', 'draft-requirements', 'nope']
     const review = find(d, 'review-feasibility').t
-    review.inputs = ['draft-design', 'clarify-requirements', 'clarify-requirements']
+    review.inputs = ['design-system', 'clarify-requirements', 'clarify-requirements']
     const codes = workflowProblems(d).map((p) => [p.code, p.task, p.params?.input])
     expect(codes).toEqual(
       expect.arrayContaining([
         ['bad_input', 'draft-requirements', 'implement'],
         ['input_self', 'draft-requirements', 'draft-requirements'],
         ['bad_input', 'draft-requirements', 'nope'],
-        ['input_duplicate', 'review-feasibility', 'draft-design'],
+        ['input_duplicate', 'review-feasibility', 'design-system'],
         ['input_duplicate', 'review-feasibility', undefined],
       ]),
     )
@@ -47,9 +47,11 @@ describe('task inputs: what each built-in task reads', () => {
     const d = byKey('new-feature')
     const keys = (k: string) => taskInputKeys(d, find(d, k).step, k)
     expect(keys('draft-design')).toEqual(['explore-existing', 'clarify-requirements'])
-    expect(keys('implement')).toEqual(['clarify-requirements', 'draft-design', 'explore-existing', 'draft-tests'])
-    expect(keys('draft-tests')).toEqual(['clarify-requirements', 'draft-design'])
-    expect(keys('review-code')).toEqual(['implement', 'draft-design', 'draft-tests'])
+    // 1.92.0: the design is the SA's design-system task (worked in the design workspace), after the AI's draft.
+    expect(keys('design-system')).toEqual(['draft-design', 'clarify-requirements', 'explore-existing'])
+    expect(keys('implement')).toEqual(['clarify-requirements', 'design-system', 'explore-existing', 'draft-tests'])
+    expect(keys('draft-tests')).toEqual(['clarify-requirements', 'design-system'])
+    expect(keys('review-code')).toEqual(['implement', 'design-system', 'draft-tests'])
     expect(keys('verify')).toEqual(['deploy-test', 'draft-tests', 'clarify-requirements'])
     expect(keys('uat')).toEqual(['verify', 'draft-tests', 'clarify-requirements'])
     expect(keys('accept-delivery')).toEqual(['clarify-requirements'])

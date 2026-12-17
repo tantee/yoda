@@ -103,6 +103,12 @@ function commitKey() {
   if (k !== props.task.key && /^[a-z0-9-]+$/.test(k)) emit('rename', k)
   else keyDraft.value = props.task.key
 }
+/** The workspace a task opens (1.89.0 requirements, 1.92.0 design): an AI task may only draft the design's first version. */
+const workspaceItems = computed(() => [
+  { value: null, title: t('workflowEditor.workspaceNone') },
+  ...(props.task.type === 'ai' ? [] : [{ value: 'requirements', title: t('workflowEditor.workspaceRequirements') }]),
+  { value: 'design', title: t('workflowEditor.workspaceDesign') },
+])
 </script>
 
 <template>
@@ -201,19 +207,18 @@ function commitKey() {
       hide-details
       @update:model-value="(v: boolean | null) => { const n = { ...task }; if (v) n.gate = 'test-deployment'; else delete n.gate; emit('update', n) }"
     />
-    <v-switch
-      v-if="(task.type === 'human' && task.role !== 'REQUESTER') || task.workspace"
-      :model-value="!!task.workspace"
+    <v-select
+      v-if="(task.type !== 'ai' && task.role !== 'REQUESTER') || (task.type === 'ai' && (!task.capability || task.capability === 'draft-text')) || task.workspace"
+      :model-value="task.workspace ?? null"
+      :items="workspaceItems"
       :label="t('workflowEditor.workspace')"
       :hint="t('workflowEditor.workspaceHint')"
       persistent-hint
       :readonly="readonly"
-      color="primary"
-      inset
       density="compact"
       data-testid="task-workspace"
       class="mb-2"
-      @update:model-value="(v: boolean | null) => { const n = { ...task }; if (v) n.workspace = 'requirements'; else delete n.workspace; emit('update', n) }"
+      @update:model-value="(v: 'requirements' | 'design' | null) => { const n = { ...task }; if (v) n.workspace = v; else delete n.workspace; emit('update', n) }"
     />
     <v-switch
       v-if="task.type === 'approval'"
