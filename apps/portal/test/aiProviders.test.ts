@@ -15,8 +15,12 @@ import {
   providerState,
   providersIssue,
   removeProvider,
+  ROLE_KEYS,
+  ROLES,
+  rolesUsing,
   roleParts,
   roleProviders,
+  suggestedModels,
   roleValue,
   searchModels,
   serializeProviders,
@@ -239,6 +243,21 @@ function catalog(): AiModelInfo[] {
   out.push({ id: 'anthropic/claude-haiku-5-5', name: 'Anthropic: Claude Haiku 5.5', contextLength: 200_000 })
   return out.sort((a, b) => a.id.localeCompare(b.id))
 }
+
+describe('the deep role (1.91.0)', () => {
+  it('is a role of its own, saved as ai.modelDeep, with the strongest models suggested first', () => {
+    expect(ROLES).toEqual(['draft', 'fast', 'deep', 'embed'])
+    expect(ROLE_KEYS.deep).toBe('ai.modelDeep')
+    expect(suggestedModels('anthropic', 'deep')[0]).toBe('claude-opus-5-5')
+    // Every preset says what is strongest, where it knows: an empty list means draft's model is the strongest known.
+    for (const id of AI_PRESET_IDS) expect(Array.isArray(AI_PRESETS[id].models.deep), id).toBe(true)
+    expect(roleProviders([newProvider([], 'anthropic')], 'deep')).toHaveLength(1)
+  })
+
+  it('a provider the deep role uses is in use', () => {
+    expect(rolesUsing({ 'ai.modelDraft': 'anthropic:claude-opus-5-5', 'ai.modelDeep': 'custom:big' }, 'custom')).toEqual(['deep'])
+  })
+})
 
 describe('searching a large model list', () => {
   const models = catalog()

@@ -4,6 +4,40 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.91.0 — 2026-12-17
+
+**A fourth AI model role, deep, for heavy one-shot generation, with a per-project override.** Migration
+`0104_ai_model_deep` (a nullable `projects.ai_model_deep` column). Approved by the owner: "Yes: add a deep role, with
+per-project override".
+
+- **Deep work in System settings → AI.** Beside Drafting, Fast jobs and Embeddings, the **Deep work** role
+  (`ai.modelDeep`, env `AI_MODEL_DEEP`) takes the strongest model. Every provider type suggests its strongest first
+  (Anthropic `claude-opus-5-5`, OpenAI `gpt-6.2-sol`, DeepSeek `deepseek-v4-pro`, ...; only priced cloud models).
+  **Same as drafting** (the default) leaves it unset: deep work then runs on the drafting model, as before 1.91.0.
+  A deep model whose provider is not usable falls back to the drafting model too, with a warning in the log.
+- **What runs on deep.** The system design the AI drafts in the SA step (a task that produces the *design* view,
+  `draft-design` in the shipped workflows), as an agentic step or in one call, and the SRS introduction the
+  requirements workspace writes. Chat turns stay where they were: the workspace chat on drafting, the secretary on
+  fast. The mock UI sketches (`sketch_screen`) and the design document of the workspace's later phases adopt it as
+  they land (below).
+- **A project's own deep model.** On the project's **AI budget** tab an admin types `provider:model` under **Deep
+  model**; empty is the department's. Admins only, like the AI budget and "no AI" (`PATCH /projects/:id`
+  `{ aiModelDeep }`, 403 for a PM). The provider must be in the list (422 `unknown_provider`); one removed or switched
+  off later leaves the project on the department's deep model. Each change is in the settings audit
+  (`project.ai_model_deep`, from and to).
+- **Budgets and cost.** Deep calls are `ai_calls` rows with job `deep`, costed at the deep model's own prices
+  (`prices.json`), and count against the project's or the department's budget like any call. The agentic loop's
+  budget check estimates on the model the project's deep call will use. A deep model without a price warns at start
+  and is refused on a budgeted project, as for the other roles.
+- **The provider test** sends a second tiny completion (`completion_deep`) to the deep model when the provider serves
+  it and it is not the model the first completion tried; the whole-card test checks `model.deep` like the other roles.
+- **Which role a call used.** The AI error log names each call's model role (drafting, fast, deep, embeddings), and the
+  project's AI usage this month has a line per role (`GET /projects/:id/ai-usage` `jobs`).
+- **For code that calls the gateway.** `job: 'deep'` on `generateText`, `generateObject` or `chat` (and on an agentic
+  step's profile, `job: 'deep'`, with `decideStep(..., job)`) routes a call to the deep role; nothing else changes.
+  The gateway resolves the fallback and the project's own model itself. Use it for heavy one-shot generation; keep chat
+  turns on `draft` or `fast`.
+
 ## 1.90.3 — 2026-12-17
 
 **The task page no longer goes blank when an earlier task's form is its input, and the requirements workspace opens

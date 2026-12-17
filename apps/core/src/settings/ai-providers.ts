@@ -28,7 +28,7 @@ import { BoundSecretInEnvError, SecretsUnavailableError, SettingLockedError, typ
  * and the key map by the first save, which clears them in the same transaction.
  */
 
-export const ROLE_KEYS = { draft: 'ai.modelDraft', fast: 'ai.modelFast', embed: 'ai.embeddingModel' } as const
+export const ROLE_KEYS = { draft: 'ai.modelDraft', fast: 'ai.modelFast', deep: 'ai.modelDeep', embed: 'ai.embeddingModel' } as const
 type Role = keyof typeof ROLE_KEYS
 const ROLES = Object.keys(ROLE_KEYS) as Role[]
 

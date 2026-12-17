@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { AI_MODEL_SPEC_RE } from '@yoda/shared'
 import type { AgentTaskList, ChatAgentSettings, ProjectAiUsage, ProjectChatAgent, ProjectDetail, ProjectStepAgent, StepAgentSettings, StepAgentSettingsInput } from '@yoda/shared'
 
 /** `canManage`: admins (budgets, noAi); `canTune`: the PM too (the secretary's limits, 1.41.0). */
@@ -82,11 +83,23 @@ async function loadUsage() {
   }
 }
 
+/** The project's own deep model (1.91.0): `provider:model`; empty = the department's. Admins only. */
+const deepModel = ref('')
+watch(() => props.project.aiModelDeep, (v) => { deepModel.value = v ?? '' }, { immediate: true })
+function saveDeepModel() {
+  const v = deepModel.value.trim()
+  if (v && !AI_MODEL_SPEC_RE.test(v)) {
+    error.value = t('ai.deepModel.invalid')
+    return
+  }
+  return patch({ aiModelDeep: v || null })
+}
+
 watch(() => props.project.aiBudgetUsd, (v) => {
   budget.value = v == null ? '' : String(v)
 }, { immediate: true })
 
-async function patch(body: { noAi?: boolean; aiBudgetUsd?: number | null; runnerMinutesBudget?: number | null; infraAiDetail?: 'full' | 'summary'; chatAgent?: ProjectChatAgent; stepAgent?: ProjectStepAgent }) {
+async function patch(body: { noAi?: boolean; aiBudgetUsd?: number | null; aiModelDeep?: string | null; runnerMinutesBudget?: number | null; infraAiDetail?: 'full' | 'summary'; chatAgent?: ProjectChatAgent; stepAgent?: ProjectStepAgent }) {
   error.value = ''
   try {
     await api(`/projects/${props.project.id}`, { method: 'PATCH', body })
@@ -179,6 +192,22 @@ onMounted(() => {
             <v-btn v-if="canManage" color="primary" class="mt-1" data-testid="save-budget" @click="saveBudget">{{ t('ai.saveBudget') }}</v-btn>
           </div>
 
+          <div class="text-body-2 font-weight-medium">{{ t('ai.deepModel.label') }}</div>
+          <div class="d-flex flex-wrap ga-3 align-start" data-testid="deep-model">
+            <v-text-field
+              v-model="deepModel"
+              :label="t('ai.deepModel.label')"
+              :hint="t('ai.deepModel.hint')"
+              :placeholder="t('ai.deepModel.placeholder')"
+              persistent-hint
+              :disabled="!canManage"
+              class="ai-model-field"
+              data-testid="deep-model-input"
+              @keyup.enter="saveDeepModel"
+            />
+            <v-btn v-if="canManage" color="primary" class="mt-1" data-testid="save-deep-model" @click="saveDeepModel">{{ t('ai.deepModel.save') }}</v-btn>
+          </div>
+
           <div class="text-body-2 font-weight-medium">{{ t('ai.runnerMinutes.label') }}</div>
           <div data-testid="runner-minutes">
             <div class="d-flex flex-wrap ga-3 align-start">
@@ -258,6 +287,12 @@ onMounted(() => {
             :data-color="barColor"
           />
           <div v-if="usage.budgetUsd != null" class="text-caption text-medium-emphasis mt-1 tabular-nums">{{ Math.round(percent) }}%</div>
+          <ul v-if="usage.jobs?.length" class="ai-usage__features" data-testid="ai-usage-jobs">
+            <li v-for="j in usage.jobs" :key="j.job" :data-job="j.job">
+              <span>{{ t(`ai.job.${j.job}`) }}</span>
+              <span class="tabular-nums text-medium-emphasis">{{ t('ai.featureLine', { calls: j.calls, cost: money(j.costUsd) }) }}</span>
+            </li>
+          </ul>
           <ul v-if="usage.features?.length" class="ai-usage__features" data-testid="ai-usage-features">
             <li v-for="f in usage.features" :key="f.feature" :data-feature="f.feature">
               <span>{{ t(`ai.feature.${f.feature}`) }}</span>
@@ -276,4 +311,5 @@ onMounted(() => {
 .ai-grid { display: grid; grid-template-columns: 200px minmax(0, 680px); gap: 16px 24px; align-items: start; }
 @media (max-width: 767px) { .ai-grid { grid-template-columns: minmax(0, 1fr); gap: 8px; } }
 .ai-budget-field { flex: 1 1 200px; max-width: 280px; }
+.ai-model-field { flex: 1 1 260px; max-width: 420px; }
 </style>

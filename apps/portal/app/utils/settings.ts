@@ -615,7 +615,7 @@ export function checkModelNote(c: SettingsTestCheck): { key: string; named: Reco
   return model ? { key: 'settings.test.modelTriedNoRole', named: { model } } : null
 }
 
-const KNOWN_CHECKS = new Set(['discovery', 'jwks', 'client', 'connect', 'send', 'bot', 'webhook', 'register', 'delete_webhook', 'user', 'scopes', 'models', 'completion', 'embedding', 'model_draft', 'model_fast', 'model_embed', 'config', 'bucket', 'state', 'token', 'id_token', 'access_token', 'admin', 'staff', 'db', 'pgvector', 'queue', 'realm'])
+const KNOWN_CHECKS = new Set(['discovery', 'jwks', 'client', 'connect', 'send', 'bot', 'webhook', 'register', 'delete_webhook', 'user', 'scopes', 'models', 'completion', 'completion_deep', 'embedding', 'model_draft', 'model_fast', 'model_deep', 'model_embed', 'config', 'bucket', 'state', 'token', 'id_token', 'access_token', 'admin', 'staff', 'db', 'pgvector', 'queue', 'realm'])
 
 /** A check id (`model.draft`) as the i18n key of its label. */
 export function checkLabelKey(id: string): string {

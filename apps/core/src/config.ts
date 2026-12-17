@@ -41,6 +41,8 @@ export type Config = {
   aiCommitLanguage?: WorkLanguage
   aiModelDraft: string
   aiModelFast: string
+  /** The deep role's model (1.91.0); unset = the draft model. */
+  aiModelDeep?: string
   aiEmbeddingModel?: string
   s3Endpoint: string
   s3Region: string
@@ -171,6 +173,7 @@ export const envSchema = z.object({
   AI_CUSTOM_API_KEY: optional(z.string()),
   AI_MODEL_DRAFT: emptyUnset(modelId.default('anthropic:claude-opus-5-5')),
   AI_MODEL_FAST: emptyUnset(modelId.default('anthropic:claude-haiku-5-5')),
+  AI_MODEL_DEEP: optional(modelId),
   AI_EMBEDDING_MODEL: optional(modelId),
   S3_ENDPOINT: emptyUnset(z.string().url().default('http://localhost:9000')),
   S3_REGION: emptyUnset(z.string().min(1).default('us-east-1')),
@@ -268,6 +271,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     customApiKey: e.AI_CUSTOM_API_KEY,
     aiModelDraft: e.AI_MODEL_DRAFT,
     aiModelFast: e.AI_MODEL_FAST,
+    aiModelDeep: e.AI_MODEL_DEEP,
     aiEmbeddingModel: e.AI_EMBEDDING_MODEL,
     s3Endpoint: e.S3_ENDPOINT.replace(/\/+$/, ''),
     s3Region: e.S3_REGION,

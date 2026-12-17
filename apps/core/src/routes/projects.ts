@@ -13,12 +13,23 @@ import { normaliseMemberRoles } from '../projects/shared-space.js'
 import { nameTaken } from '../secretary/project-tools.js'
 import { chatAgentLimits } from '../secretary/agentic.js'
 import { departmentStepAgent } from '../ai/steps.js'
+import { configProviders, parseModelId } from '../ai/models.js'
 import { canSeeProject, listTemplates } from '../work/queries.js'
 import { recordEvent, runWork } from '../work/context.js'
 import { actorOf } from './admin-settings.js'
 import { resumeProjectAi, unassignMemberTasks } from '../work/engine.js'
 
 type ProjectRow = typeof projects.$inferSelect
+
+/**
+ * A project's own deep model (1.91.0) names a provider of System settings → AI and is a chat model: 422 otherwise.
+ * Whether the model exists is the provider test's job; a provider later removed or switched off leaves the project
+ * on the department's deep model.
+ */
+function checkProjectModel(app: FastifyInstance, spec: string): void {
+  const { provider } = parseModelId(spec)
+  if (!configProviders(app.deps.config).some((p) => p.id === provider)) throw new HttpError(422, { error: 'bad_request', reason: 'unknown_provider' })
+}
 
 const toProject = (row: ProjectRow): Project =>
   Project.parse({
@@ -30,6 +41,7 @@ const toProject = (row: ProjectRow): Project =>
     noAi: row.noAi,
     autonomy: row.autonomy,
     aiBudgetUsd: row.aiBudgetUsd === null ? null : Number(row.aiBudgetUsd),
+    aiModelDeep: row.aiModelDeep,
     aiIntake: row.aiIntake,
     triage: row.triage ?? { enabled: true },
     webEnabled: row.webEnabled,
@@ -285,14 +297,16 @@ export function projectRoutes(app: FastifyInstance): void {
     // noAi and the AI and runner-minute budgets are admin-only; autonomy, AI intake, web and knowledge refresh stay
     // PM/admin. Checked before any write.
     // `clinical` sets a policy floor (workflow library D5): admins only, like the other department-wide limits.
-    if (patch.noAi !== undefined || patch.aiBudgetUsd !== undefined || patch.runnerMinutesBudget !== undefined || patch.clinical !== undefined) requireAdmin(request)
+    // 1.91.0: so is the project's own deep model (it decides what the project's heaviest AI work costs).
+    if (patch.noAi !== undefined || patch.aiBudgetUsd !== undefined || patch.aiModelDeep !== undefined || patch.runnerMinutesBudget !== undefined || patch.clinical !== undefined) requireAdmin(request)
+    if (patch.aiModelDeep) checkProjectModel(app, patch.aiModelDeep)
     await requireManage(request, id)
     // runWork so jobs queued when AI is switched back on are sent after commit.
     return runWork(app.deps, { id: request.me.id, kind: 'person' }, async (ctx) => {
       const { tx } = ctx
       await lockProject(tx, id)
       if (!(await canManageProject(tx, request.me, id))) throw forbidden()
-      const [before] = await tx.select({ noAi: projects.noAi }).from(projects).where(eq(projects.id, id))
+      const [before] = await tx.select({ noAi: projects.noAi, aiModelDeep: projects.aiModelDeep }).from(projects).where(eq(projects.id, id))
       const set: Partial<typeof projects.$inferInsert> = {}
       if (patch.autonomy !== undefined) set.autonomy = patch.autonomy
       if (patch.aiIntake !== undefined) set.aiIntake = patch.aiIntake
@@ -377,6 +391,13 @@ export function projectRoutes(app: FastifyInstance): void {
       if (patch.stepAgent !== undefined) {
         if (projectStepAgentIssue(await departmentStepAgent(tx), patch.stepAgent)) throw new HttpError(422, { error: 'bad_request', reason: 'above_department_limit' })
         set.stepAgent = patch.stepAgent
+      }
+      if (patch.aiModelDeep !== undefined && patch.aiModelDeep !== (before?.aiModelDeep ?? null)) {
+        set.aiModelDeep = patch.aiModelDeep
+        await app.deps.settings?.audit(
+          { action: 'project.ai_model_deep', actor: actorOf(request), key: `project:${id}`, newValue: { from: before?.aiModelDeep ?? null, to: patch.aiModelDeep }, result: 'ok' },
+          tx,
+        )
       }
       if (patch.aiBudgetUsd !== undefined) {
         set.aiBudgetUsd = patch.aiBudgetUsd === null ? null : patch.aiBudgetUsd.toFixed(2)

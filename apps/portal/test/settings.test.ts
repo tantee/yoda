@@ -447,7 +447,7 @@ describe('test result codes', () => {
       expect(key, c).not.toBe(c === 'failed' ? '' : 'settings.test.code.failed')
       expect(hasText(key), c).toBe(true)
     }
-    for (const id of ['discovery', 'jwks', 'client', 'connect', 'send', 'bot', 'webhook', 'user', 'scopes', 'anthropic', 'openai', 'model.draft', 'model.fast', 'model.embed', 'config', 'bucket', 'state', 'token', 'id_token', 'access_token', 'admin', 'staff', 'db', 'pgvector', 'queue', 'x']) {
+    for (const id of ['discovery', 'jwks', 'client', 'connect', 'send', 'bot', 'webhook', 'user', 'scopes', 'anthropic', 'openai', 'model.draft', 'model.fast', 'model.deep', 'model.embed', 'completion', 'completion_deep', 'config', 'bucket', 'state', 'token', 'id_token', 'access_token', 'admin', 'staff', 'db', 'pgvector', 'queue', 'x']) {
       expect(hasText(checkLabelKey(id)), id).toBe(true)
     }
   })

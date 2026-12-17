@@ -6,6 +6,7 @@ import { buildContextPack, renderContextPack } from '../knowledge/context-pack.j
 import { runWork } from '../work/context.js'
 import { draftView, draftViewData, failAiTask, submitAiResult, taskDefinition } from '../work/engine.js'
 import { AiFailed, AiRefused, errorSummary } from './gateway.js'
+import type { ChatJob } from './models.js'
 import { draftSystemPrompt, viewPrompt } from './prompts.js'
 import { projectLanguages } from './language.js'
 import { decideStep, recordFallback, resumeStep, runnerOutcome, runStep, stepLimits, type StepEnd, type StepProfile } from './steps.js'
@@ -74,7 +75,7 @@ export async function runDraft(
   if (waiting) return
   try {
     const billing = { projectId: task.projectId }
-    const start = await decideStep(deps, 'draft', task.projectId, billing)
+    const start = await decideStep(deps, 'draft', task.projectId, billing, await draftJob(deps, task))
     if (start.kind === 'loop') {
       const p = await draftProfile(deps, task)
       if (await settle(deps, task.id, await runStep(deps, p.profile, start.limits, run), p.overBudget)) return
@@ -95,6 +96,19 @@ async function failed(deps: DrafterDeps, taskId: string, err: unknown, run: { is
   await fail(deps, taskId, 'ai_failed')
 }
 
+/** A template task that produces (or is shown as) a system design: drafted on the deep model (1.91.0). */
+const producesDesign = (own: Pick<TemplateTask, 'produces' | 'view'> | undefined): boolean => own?.produces === 'design' || own?.view === 'design'
+
+/**
+ * The model tier a task's draft runs on (1.91.0): deep for a system design (the heavy one-shot document of the SA
+ * step, `draft-design`), draft for every other draft.
+ */
+export async function draftJob(deps: Pick<DrafterDeps, 'db'>, task: TaskRow): Promise<ChatJob> {
+  const [item] = await deps.db.select().from(workItems).where(eq(workItems.id, task.workItemId))
+  const def = item ? await taskDefinition(deps.db, task, item) : null
+  return producesDesign(def?.steps.find((s) => s.key === task.stepKey)?.tasks.find((t) => t.key === task.templateTaskKey)) ? 'deep' : 'draft'
+}
+
 const awaitsAi = (task: TaskRow | undefined): task is TaskRow => !!task && task.state === 'open' && task.executor === 'ai' && task.assigneeId === null
 
 /** The draft as one call (the path before 1.63.0, and the fallback of the loop). */
@@ -104,7 +118,7 @@ async function oneCallDraft(deps: DrafterDeps, task: TaskRow, run: { signal?: Ab
   const langs = await projectLanguages(deps.db, deps.config, task.projectId)
   const { text: raw, model } = await deps.ai.generateText({
     feature: 'drafter',
-    job: 'draft',
+    job: await draftJob(deps, task),
     projectId: task.projectId,
     taskId: task.id,
     system: view ? draftSystemPrompt(langs) + viewPrompt(view, langs) : draftSystemPrompt(langs),
@@ -225,7 +239,7 @@ export async function draftProfile(deps: DrafterDeps, task: TaskRow): Promise<{ 
   const checklist = (own?.checklist ?? []).map((x) => (x.th === x.en ? x.en : `${x.th} / ${x.en}`)).filter(Boolean)
   const { pack, overBudget } = await buildContextPack(deps, task.id)
   const facing = requesterFacing(def, task)
-  const design = own?.produces === 'design' || own?.view === 'design'
+  const design = producesDesign(own)
   const langs = await projectLanguages(deps.db, deps.config, task.projectId)
   return {
     overBudget,
@@ -244,6 +258,7 @@ export async function draftProfile(deps: DrafterDeps, task: TaskRow): Promise<{ 
       question: true,
       runner: facing ? null : { workItemId: task.workItemId, taskId: task.id, design },
       checkLabel: 'ตรวจกับเกณฑ์งานเสร็จ',
+      job: design ? 'deep' : 'draft',
     },
   }
 }

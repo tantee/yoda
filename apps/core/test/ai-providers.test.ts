@@ -401,6 +401,35 @@ describe('AI provider test (one provider in depth)', () => {
     }
   })
 
+  it('tests the deep model too when this provider serves it (1.91.0), once when it is the model just tried', async () => {
+    const fake = await fakeProvider({ models: ['claude-haiku-5-5', 'claude-opus-5-5'] })
+    try {
+      await boot({}, { anthropicUrl: fake.url })
+      await store.set('ai.anthropicApiKey', 'sk-ant-placeholder-0000', system)
+      await store.set('ai.modelFast', 'anthropic:claude-haiku-5-5', system)
+      await store.set('ai.modelDeep', 'anthropic:claude-opus-5-5', system)
+      expect((await testAi({ provider: 'anthropic' })).json()).toMatchObject({
+        ok: true,
+        checks: [
+          { id: 'models', ok: true },
+          { id: 'completion', ok: true, detail: { model: 'claude-haiku-5-5' } },
+          { id: 'completion_deep', ok: true, detail: { model: 'claude-opus-5-5', source: 'role' } },
+        ],
+      })
+      expect(fake.seen.filter((s) => s.path === '/v1/messages').map((s) => (s.body as { model: string }).model)).toEqual(['claude-haiku-5-5', 'claude-opus-5-5'])
+      // The whole-card test checks the deep role's model like the others.
+      const card = (await testAi({})).json()
+      expect(card.checks.find((c: { id: string }) => c.id === 'model.deep')).toMatchObject({ ok: true, detail: { priced: true } })
+
+      // Deep on the fast model: one completion is enough.
+      await store.set('ai.modelDeep', 'anthropic:claude-haiku-5-5', system)
+      const once = (await testAi({ provider: 'anthropic' })).json()
+      expect(once.checks.map((c: { id: string }) => c.id)).toEqual(['models', 'completion'])
+    } finally {
+      await fake.close()
+    }
+  })
+
   it('a key the preset needs must be there; a draft URL never gets the saved key (8.6)', async () => {
     const fake = await fakeProvider()
     try {
@@ -481,8 +510,8 @@ describe('presets, migration and per-role selection in buildModels', () => {
     const cfg = { ...base(), openaiBaseUrl: 'http://10.0.0.5:11434/v1', aiModelDraft: 'openai:qwen3:8b', aiEmbeddingModel: 'openai:bge-m3' }
     expect(configProviders(cfg).find((p) => p.id === 'openai')).toMatchObject({ type: 'ollama', url: 'http://10.0.0.5:11434/v1', apiKey: undefined })
     const m = buildModels(cfg, () => {})
-    expect(m.ids).toEqual({ draft: 'openai:qwen3:8b', fast: null, embed: 'openai:bge-m3' })
-    expect(m.free).toEqual({ draft: true, fast: false, embed: true })
+    expect(m.ids).toEqual({ draft: 'openai:qwen3:8b', fast: null, deep: 'openai:qwen3:8b', embed: 'openai:bge-m3' })
+    expect(m.free).toEqual({ draft: true, fast: false, deep: true, embed: true })
     // HR AI's draft model on a client that refuses redirects (N1); none without a draft model.
     expect(m.noRedirect?.draft).toBeTruthy()
     expect(m.noRedirect?.draft).not.toBe(m.draft)
@@ -497,7 +526,7 @@ describe('presets, migration and per-role selection in buildModels', () => {
     expect(m.free?.draft).toBe(false)
     expect(m.embedDimensions).toBe(true)
     const noKey = buildModels({ ...cfg, openaiApiKey: undefined }, () => {})
-    expect(noKey.ids).toEqual({ draft: null, fast: null, embed: null })
+    expect(noKey.ids).toEqual({ draft: null, fast: null, deep: null, embed: null })
   })
 
   it('per role: Anthropic drafts, the custom vLLM embeds (no dimensions)', () => {
@@ -512,8 +541,8 @@ describe('presets, migration and per-role selection in buildModels', () => {
       aiEmbeddingModel: 'custom:BAAI/bge-m3',
     }
     const m = buildModels(cfg, (w) => warns.push(w))
-    expect(m.ids).toEqual({ draft: 'anthropic:claude-opus-5-5', fast: 'custom:Qwen/Qwen3-32B', embed: 'custom:BAAI/bge-m3' })
-    expect(m.free).toEqual({ draft: false, fast: true, embed: true })
+    expect(m.ids).toEqual({ draft: 'anthropic:claude-opus-5-5', fast: 'custom:Qwen/Qwen3-32B', deep: 'anthropic:claude-opus-5-5', embed: 'custom:BAAI/bge-m3' })
+    expect(m.free).toEqual({ draft: false, fast: true, deep: false, embed: true })
     expect(m.embedDimensions).toBe(false)
     expect(warns).toEqual([])
     // Without its base URL the custom provider is unusable, and the warning names it and why.

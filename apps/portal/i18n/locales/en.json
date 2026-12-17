@@ -1187,6 +1187,21 @@
     "funHint": "A small star on the logo, a playful line on empty, loading and error pages, and a hidden keyboard surprise. Never in work data, tables, notifications or email. The sign-in page has its own switch (see the operations guide).",
     "funOn": "Fun touches are on",
     "funOff": "Fun touches are off",
+    "job": {
+      "draft": "Drafting model",
+      "fast": "Fast model",
+      "deep": "Deep model",
+      "embed": "Embeddings",
+      "runner": "Runners",
+      "web": "Web search"
+    },
+    "deepModel": {
+      "label": "Deep model",
+      "hint": "The model for this project's heavy one-shot work (mock UI sketches, system designs, the SRS and design document), as provider:model. Empty: the department's deep model (System settings → AI).",
+      "placeholder": "anthropic:claude-opus-5-5",
+      "invalid": "Use provider:model, for example anthropic:claude-opus-5-5",
+      "save": "Save model"
+    },
     "runnerMinutes": {
       "label": "Runner minutes a month",
       "hint": "Agent tasks stop at the limit; PMs are told at 80%. Empty = no limit.",
@@ -2763,6 +2778,7 @@
         "openai": "OpenAI-compatible",
         "model_draft": "Drafting model",
         "model_fast": "Fast model",
+        "model_deep": "Deep model",
         "model_embed": "Embedding model",
         "config": "Backup settings",
         "bucket": "Bucket",
@@ -2779,6 +2795,7 @@
         "custom": "Extra provider",
         "models": "Model list",
         "completion": "Tiny completion",
+        "completion_deep": "Tiny completion (deep model)",
         "embedding": "Test embedding",
         "realm": "Keycloak realm",
         "register": "Register webhook",
@@ -3065,6 +3082,10 @@
         "modelFast": {
           "label": "Fast model",
           "help": "As provider:model"
+        },
+        "modelDeep": {
+          "label": "Deep model",
+          "help": "As provider:model, for example anthropic:claude-opus-5-5. Heavy one-shot work (mock UI sketches, system designs, the SRS and design document); empty = the drafting model"
         },
         "embeddingModel": {
           "label": "Embedding model",
@@ -3513,17 +3534,20 @@
       "role": {
         "draft": "Drafting",
         "fast": "Fast jobs",
+        "deep": "Deep work",
         "embed": "Embeddings (knowledge search)"
       },
       "roleHelp": {
         "draft": "Drafts, meeting briefs and the secretary: use the strongest model",
         "fast": "Short jobs and weekly summaries: a fast, cheap model",
+        "deep": "Heavy one-shot work: mock UI sketches, system designs, the SRS and design document. The strongest model; a project may have its own. Not set: the drafting model",
         "embed": "Turns knowledge into {dims}-dimension vectors for search by meaning"
       },
       "provider": "Provider",
       "model": "Model",
       "modelHint": "Type a model ID, or use the list button to search",
       "embedOff": "Off (trigram search)",
+      "deepOff": "Same as drafting",
       "notConfiguredOption": "{name} · not set up",
       "roleProviderNotReady": "This provider is not set up yet: the job stays unavailable until its key or base URL is set.",
       "embedNote": "Changing the embedding model means existing knowledge must be re-embedded (use a model with 1024-dimension vectors, such as text-embedding-3-small or bge-m3).",
@@ -6175,7 +6199,7 @@
       "feature": "Feature",
       "class": "Error class",
       "model": "Provider / model",
-      "job": "Job",
+      "job": "Model role",
       "latency": "Latency",
       "requestId": "Request id",
       "steps": "Steps"

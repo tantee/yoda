@@ -31,6 +31,7 @@ import { minutesUse, overBudget } from '../agent-tasks/budget.js'
 import { cancelAgentTaskBySystem, insertAgentTask, taskRepos } from '../agent-tasks/service.js'
 import { WEB_RULES } from '../web/tools.js'
 import { AiFailed, AiRefused, errorSummary, trimToolResults, type BillingTarget, type ChatEvent, type ChatLimitReason, type ChatResult } from './gateway.js'
+import type { ChatJob } from './models.js'
 import { stepTools, STEP_REPO_READS, type StepToolDeps } from './step-tools.js'
 
 /**
@@ -441,8 +442,8 @@ export type StepProfile<T> = {
   runner: RunnerSpec | null
   /** What a self-check round says, in the work log ("ตรวจกับเกณฑ์งานเสร็จ"). */
   checkLabel?: string
-  /** The model tier (default draft; ถาม AI runs on the secretary's, fast). */
-  job?: 'draft' | 'fast'
+  /** The model tier (default draft; ถาม AI runs on the secretary's, fast; a system design on deep, 1.91.0). */
+  job?: ChatJob
   /** Gives what a tool found a source id the answer can cite (a deck's S7, ถาม AI's S5); none: not citable. */
   cite?: StepCite
   /**
@@ -697,7 +698,7 @@ export type StepStart =
   | { kind: 'fallback'; reason: StepFallback }
 
 /** Whether a step runs as a loop, or why it takes the one-call path. */
-export async function decideStep(deps: Pick<StepDeps, 'db' | 'ai'>, kind: StepKind, projectId: string | null, billing: BillingTarget, job: 'draft' | 'fast' = 'draft'): Promise<StepStart> {
+export async function decideStep(deps: Pick<StepDeps, 'db' | 'ai'>, kind: StepKind, projectId: string | null, billing: BillingTarget, job: ChatJob = 'draft'): Promise<StepStart> {
   const { limits, dept } = await stepLimits(deps.db, kind, projectId)
   return decideWith(deps, kind, limits, dept, billing, job)
 }
@@ -727,7 +728,7 @@ async function decideWith(
   limits: StepLimits,
   dept: StepAgentSettings,
   billing: BillingTarget,
-  job: 'draft' | 'fast',
+  job: ChatJob,
 ): Promise<StepStart> {
   if (!limits.enabled) return { kind: 'fallback', reason: 'switched_off' }
   const model = deps.ai.modelId(job)

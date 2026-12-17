@@ -24,7 +24,8 @@ const IntroOutput = z.object({ intro: z.string().trim().max(3000) })
 async function introOf(deps: TurnDeps, me: Me, projectId: string, workItemId: string, title: string, model: WorkspaceModel): Promise<string | null> {
   try {
     const { object } = await deps.ai.generateObject({
-      job: 'draft',
+      // 1.91.0: document generation runs on the deep model (the strongest; unset = the draft model).
+      job: 'deep',
       billing: { projectId },
       workItemId,
       feature: 'workspace-document',

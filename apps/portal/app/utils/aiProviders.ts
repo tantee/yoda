@@ -30,8 +30,8 @@ export const keyDraftKey = (id: string) => `${PROVIDER_KEYS_KEY}:${id}`
 export const isKeyDraftKey = (k: string) => k.startsWith(`${PROVIDER_KEYS_KEY}:`)
 export const keyDraftId = (k: string) => k.slice(PROVIDER_KEYS_KEY.length + 1)
 
-export const ROLE_KEYS = { draft: 'ai.modelDraft', fast: 'ai.modelFast', embed: 'ai.embeddingModel' } as const satisfies Record<AiRole, string>
-export const ROLES: AiRole[] = ['draft', 'fast', 'embed']
+export const ROLE_KEYS = { draft: 'ai.modelDraft', fast: 'ai.modelFast', deep: 'ai.modelDeep', embed: 'ai.embeddingModel' } as const satisfies Record<AiRole, string>
+export const ROLES: AiRole[] = ['draft', 'fast', 'deep', 'embed']
 /** The pre-1.8.0 slot keys: still there for env, never drawn as fields. */
 const LEGACY_FIELD_KEYS = ['ai.anthropicApiKey', 'ai.openaiApiKey', 'ai.openaiBaseUrl', 'ai.openaiPreset', 'ai.customPreset', 'ai.customBaseUrl', 'ai.customApiKey']
 /** Every key the card draws itself; any other `ai` key falls back to a plain field. */

@@ -188,6 +188,8 @@ const roleProviderItems = (role: AiRole) => [
     type: e.type,
   })),
   ...(role === 'embed' ? [{ value: 'off', title: t('settings.aiProviders.embedOff'), type: null }] : []),
+  // 1.91.0: deep unset runs on the drafting model.
+  ...(role === 'deep' ? [{ value: 'off', title: t('settings.aiProviders.deepOff'), type: null }] : []),
 ]
 const roleEntry = (role: AiRole) => list.value.find(e => e.id === roles.value[role].provider) ?? null
 const roleNote = (role: AiRole): string | null => {
@@ -291,7 +293,7 @@ const savedEmbed = computed(() => !!view(ROLE_KEYS.embed)?.value)
           <div class="text-caption text-medium-emphasis">{{ t(`settings.aiProviders.roleHelp.${role}`, { dims: AI_EMBEDDING_DIMENSIONS }) }}</div>
         </div>
         <v-select
-          :model-value="roles[role].provider ?? (role === 'embed' ? 'off' : null)"
+          :model-value="roles[role].provider ?? (role === 'embed' || role === 'deep' ? 'off' : null)"
           :items="roleProviderItems(role)"
           :label="t('settings.aiProviders.provider')"
           :disabled="!editable(ROLE_KEYS[role])"

@@ -4,6 +4,7 @@ import { z } from 'zod'
 import { InfraAiDetail } from './infra.js'
 import { WebDomainList } from './web.js'
 import { ProjectLanguage } from './language.js'
+import { AI_MODEL_SPEC_RE } from './settings/registry.js'
 
 /**
  * Project roles. `OPS` runs infrastructure (infra changes, incidents); `OWNER` is the owner of a system or its data,
@@ -62,6 +63,11 @@ export const Project = z.object({
   noAi: z.boolean(),
   autonomy: z.enum(['propose', 'auto-assign']),
   aiBudgetUsd: z.number().nullable(),
+  /**
+   * The project's own model for the deep role (1.91.0), `provider:model`; null = the department's deep model (or the
+   * drafting model when none is set). Admins only, like the AI budget.
+   */
+  aiModelDeep: z.string().nullable().default(null),
   /**
    * May the AI complete the intake step from a summary the requester confirmed in the chat? null follows the
    * default: on for `auto-assign` projects. `propose` projects never skip intake (the PM confirms it).
@@ -161,6 +167,9 @@ export type ProjectDetail = z.infer<typeof ProjectDetail>
 export const MemberRolesPut = z.object({ roles: z.array(MemberRole).min(1) })
 export type MemberRolesPut = z.infer<typeof MemberRolesPut>
 
+/** A project's deep model (1.91.0): `provider:model`, the provider one in System settings → AI. */
+export const ProjectAiModel = z.string().trim().max(200).regex(AI_MODEL_SPEC_RE, 'must be provider:model, e.g. anthropic:claude-opus-5-5')
+
 /** An AI budget in USD: fits numeric(12,2) exactly (whole cents, at most 9 999 999 999.99). */
 export const AiBudgetUsd = z.number().min(0).max(9_999_999_999.99).multipleOf(0.01)
 
@@ -175,6 +184,7 @@ export const ProjectPatch = z
     autonomy: z.enum(['propose', 'auto-assign']),
     noAi: z.boolean(),
     aiBudgetUsd: AiBudgetUsd.nullable(),
+    aiModelDeep: ProjectAiModel.nullable(),
     aiIntake: z.boolean().nullable(),
     triage: ProjectTriage,
     webEnabled: z.boolean(),

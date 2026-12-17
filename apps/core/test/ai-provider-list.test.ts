@@ -84,7 +84,7 @@ describe('migration from the 1.7.2 slots', () => {
     ])
     // The models in effect are the same: roles still name the same provider ids.
     const m = buildModels(resolveConfig(loadConfig({ DATABASE_URL: 'postgres://x', S3_ACCESS_KEY: 'k', S3_SECRET_KEY: 's' } as NodeJS.ProcessEnv), store), () => {})
-    expect(m.ids).toEqual({ draft: 'custom:~anthropic/claude-sonnet-latest', fast: 'anthropic:claude-haiku-5-5', embed: null })
+    expect(m.ids).toEqual({ draft: 'custom:~anthropic/claude-sonnet-latest', fast: 'anthropic:claude-haiku-5-5', deep: 'custom:~anthropic/claude-sonnet-latest', embed: null })
     // No key ever comes back.
     expect(JSON.stringify(await getAi())).not.toContain(OR)
   })

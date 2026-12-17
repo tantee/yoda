@@ -122,7 +122,7 @@ describe('buildPublicConfig', () => {
       setup: 'done',
       recovery: true,
       recoveryForced: false,
-      version: '1.90.3',
+      version: '1.91.0',
       extension: { enabled: true, apiVersion: 1, mediaRetentionDays: 180, logRetentionDays: 90, publicUrl: 'http://localhost:3000', chromeStoreUrl: null, edgeStoreUrl: null },
     })
   })

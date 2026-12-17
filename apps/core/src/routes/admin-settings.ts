@@ -108,7 +108,7 @@ export function booleansOnly(r: SettingsTestResult): SettingsTestResult {
   }
 }
 
-const MODEL_KEYS = ['ai.modelDraft', 'ai.modelFast', 'ai.embeddingModel'] as const
+const MODEL_KEYS = ['ai.modelDraft', 'ai.modelFast', 'ai.modelDeep', 'ai.embeddingModel'] as const
 
 export const CATEGORY_TEST: Partial<Record<SettingCategory, SettingsTestAction>> = {
   signin: 'oidc',
