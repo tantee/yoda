@@ -15,7 +15,7 @@ const SET: DirectoryView = {
   provider: {
     id: 'p1', enabled: true, bindPasswordSet: true, staffGroupPath: '/Yoda Staff', keycloakSyncAt: '2026-12-15T02:00:00Z',
     vendor: 'ad', connectionUrl: 'ldaps://dc01.example.org:636', startTls: false, bindDn: 'CN=yoda-bind,OU=Services,DC=example,DC=org',
-    usersDn: 'OU=Staff,DC=example,DC=org', usernameAttribute: 'sAMAccountName', searchScope: 'subtree', userFilter: '', changedSyncMinutes: 60,
+    usersDn: 'OU=Staff,DC=example,DC=org', usernameAttribute: 'sAMAccountName', searchScope: 'subtree', userFilter: '', importOnSignIn: true, changedSyncMinutes: 0,
     staffGroupDn: 'CN=Yoda Staff,OU=Groups,DC=example,DC=org', employeeIdAttribute: 'employeeID',
   },
   staffGroup: '/Yoda Staff',
@@ -26,7 +26,8 @@ const SET: DirectoryView = {
 describe('directory form helpers', () => {
   it('a new form starts with AD defaults and needs every connection value and the password', () => {
     const f = directoryForm(null)
-    expect(f).toMatchObject({ vendor: 'ad', usernameAttribute: 'sAMAccountName', searchScope: 'subtree', changedSyncMinutes: 60 })
+    // Import at first sign-in only, on for a new connection (1.91.1); the period is only offered when it is off.
+    expect(f).toMatchObject({ vendor: 'ad', usernameAttribute: 'sAMAccountName', searchScope: 'subtree', importOnSignIn: true, changedSyncMinutes: 60 })
     expect(directoryIssue(f, null)).toBe('settings.directory.issue.url')
     Object.assign(f, { connectionUrl: 'ldaps://dc01.example.org:636', bindDn: 'CN=b,DC=x', usersDn: 'OU=S,DC=x' })
     expect(directoryIssue(f, null)).toBe('settings.directory.issue.password')
@@ -132,6 +133,35 @@ describe('DirectoryLdap card', () => {
     const html = await render(DirectoryLdap, { initial: { ...EMPTY, available: false } })
     expect(html).toContain('settings.directory.ownKeycloak')
     expect(html).not.toContain('directory-url')
+  })
+
+  it('import at first sign-in only (1.91.1): on for a new connection, no period shown; off shows the period and its warning', async () => {
+    const fresh = await render(DirectoryLdap, { initial: EMPTY })
+    expect(fresh).toContain('data-testid="directory-import-on-signin"')
+    expect(fresh).toContain('settings.directory.importOnSignIn')
+    expect(fresh).not.toContain('directory-sync-period')
+    expect(directoryBody(directoryForm(EMPTY)).importOnSignIn).toBe(true)
+    const auto = { ...SET, provider: { ...SET.provider!, importOnSignIn: false, changedSyncMinutes: 240 } }
+    const html = await render(DirectoryLdap, { initial: auto })
+    expect(html).toContain('data-testid="directory-sync-period"')
+    expect(html).toContain('data-testid="directory-auto-sync-warn"')
+    expect(directoryForm(auto)).toMatchObject({ importOnSignIn: false, changedSyncMinutes: 240 })
+    // Read back from Keycloak: a full sync set in the console reads as automatic, with a period to choose.
+    expect(directoryForm({ ...SET, provider: { ...SET.provider!, importOnSignIn: false, changedSyncMinutes: 0 } })).toMatchObject({ importOnSignIn: false, changedSyncMinutes: 60 })
+    // The Sync buttons say they import everyone the users DN and filter match.
+    expect(await render(DirectoryLdap, { initial: SET })).toContain('data-testid="directory-sync-note"')
+  })
+
+  it('the hints say who signs in with what: the username attribute\'s value, never the bind DN (1.91.1)', () => {
+    for (const l of [en, th]) {
+      const d = l.settings.directory
+      expect(d.usernameAttributeHelp).toContain('sAMAccountName')
+      expect(d.usernameAttributeHelp).toContain('014281')
+      expect(d.usernameAttributeHelp).toContain('bind DN')
+      expect(d.bindDnHelp.length).toBeGreaterThan(0)
+      expect(d.importOnSignIn.length).toBeGreaterThan(0)
+      expect(d.syncNote).toContain('users DN')
+    }
   })
 
   it('nothing set up yet: the form, tests and Save; no sync or turning off', async () => {

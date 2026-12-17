@@ -960,7 +960,10 @@ Keycloak; with your organisation's Keycloak it shows a short note, and the feder
   full DN, or for AD the account's UPN `014281@example.org` or down-level name `EXAMPLE\014281` (1.90.2); a bare
   sign-in name does not bind, and the card offers both forms for it), the users DN
   (`OU=Staff,DC=example,DC=org`), the username attribute (`sAMAccountName` for AD, `uid` for most LDAP), the search
-  scope, an optional LDAP filter (in parentheses) and how often Keycloak fetches changed users. Edit mode is always
+  scope, an optional LDAP filter (in parentheses) and whether people are imported at their first sign-in only (below).
+  **The bind DN is only the service account Keycloak reads the directory with; nobody signs in with it.** People sign
+  in with the value of the username attribute: their `sAMAccountName` in AD (such as `014281`), not their DN, UPN or
+  the bind DN. Edit mode is always
   **READ_ONLY**: Yoda never writes to the directory, and passwords stay there (Keycloak checks them at sign-in).
   `ldap://` without StartTLS works but the card warns: the bind password and every person's directory password then
   cross the network unencrypted. Use it only on a network you trust completely.
@@ -984,15 +987,33 @@ Keycloak; with your organisation's Keycloak it shows a short note, and the feder
   connects (and for its own periodic syncs), so the check trusts your DNS: use a name your organisation controls,
   or the controller's address. A users DN that does not exist shows as a warning after **Save**. The audit log
   records the server (`ldaps://host:port`) and the bind DN of every save and test, never the password.
-- **Sync all users** and **Sync changed users** show Keycloak's counts (added, updated, removed, failed), and the
-  card keeps the last result and time. Keycloak also fetches changed users by itself at the interval chosen.
+- **Import people at their first sign-in only (no automatic sync)** (1.91.1) is on for a new connection: Keycloak's
+  periodic full and changed-users syncs are both off (`fullSyncPeriod` and `changedSyncPeriod` -1), and nobody is
+  copied into Keycloak ahead of time. At a person's first sign-in Keycloak looks them up in the directory by the
+  username attribute and imports only them, with their staff group membership and employee ID. Nothing Yoda does
+  imports anyone else: Save (the users DN check, the employee ID mapper, the staff group's read-back), turning the
+  connection off and on, and opening the card do not. This was checked against Keycloak 26.8.2 and OpenLDAP (the
+  end-to-end check counts Keycloak's users after each step). Turned off, the card asks how often Keycloak fetches
+  changed users (every 15 minutes to every day) and warns: **a periodic changed-users sync imports people who never
+  signed in.** Its first run imports everyone the users DN and filter match, and each later run imports anyone whose
+  directory entry changed (a password change counts in AD). A periodic full sync set in the admin console shows the
+  option as off; the card's next Save turns it off. Before 1.91.1 a new connection fetched changed users every hour,
+  so it filled Keycloak with everyone in the users DN within the hour; open the card, turn the option on and Save to
+  stop that. People already imported stay (remove them in the admin console, or turn the connection off with
+  **Remove, with its users** and connect again).
+- **Sync all users** and **Sync changed users** stay as buttons, for when you want everyone in Keycloak ahead of their
+  first sign-in: **both import everyone the users DN and filter match** (Sync changed users: those whose entry changed
+  since the last sync), people who never signed in included, and the card says so under them. They show Keycloak's
+  counts (added, updated, removed, failed), and the card keeps the last result and time.
 - **Staff by AD group (optional):** the DN of an AD group (typed: Keycloak cannot search the directory's groups).
   Yoda adds a group mapper that brings that group into Keycloak, sets **Staff group** to its path (for example
   `/Yoda Staff`) and offers to remove the realm's default group, so only the group's members are staff. Without it,
   everyone from the directory joins the default group (staff) like other new accounts. Yoda refuses an AD group whose
   name is already a Keycloak group it did not import (a local group, or the built-in `/yoda-staff`), compared
-  without case as LDAP does, so the directory never fills a local group's membership; rename one of them. After
-  the first sync Yoda reads back the group the directory brought in: when it is not exactly the one group the DN
+  without case as LDAP does, so the directory never fills a local group's membership; rename one of them. It
+  needs no user sync: on Save Yoda syncs only that group mapper, which brings in the group and not its members
+  (1.91.1: checked against Keycloak, it imports nobody), and each member joins the group when they sign in, so
+  import at first sign-in only works with it. Yoda then reads back the group the directory brought in: when it is not exactly the one group the DN
   names, the group mapper is removed and the save says so; when only its case differs, the staff group uses the
   directory's spelling. The group it imports carries the attribute `yoda.directory.group` (the AD group's DN).
 - **Employee ID (optional):** the LDAP attribute that holds the ID (`employeeID` by default). Yoda adds a read-only

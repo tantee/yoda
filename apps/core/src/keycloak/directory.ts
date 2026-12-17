@@ -26,6 +26,11 @@ import type { Truststore } from './truststore.js'
  *   needs the password again).
  * - Edit mode is always READ_ONLY (Yoda never writes to the directory) and imports are on, so users and their
  *   attributes are in Keycloak; passwords stay in the directory.
+ * - Import at first sign-in only (1.91.1, the default): both periodic syncs are off, and nothing a save, test, view,
+ *   turning it on or the staff group's read-back does imports a person (checked against a real Keycloak in
+ *   keycloak-ldap.e2e.test.ts): the staff group's read-back is a group-mapper sync, which imports the group only.
+ *   Only the admin's Sync buttons, or a periodic changed-users sync the admin turns on, import people who have not
+ *   signed in.
  * - Tests go through Keycloak's own `testLDAPConnection`, after core's outbound rules check the host as for any
  *   settings test (§8.5): private addresses are the normal case; metadata, link-local, loopback (outside dev),
  *   compose service and container names and their addresses are refused. The check runs again before a sync and
@@ -138,8 +143,10 @@ export function providerConfig(f: DirectoryForm, enabled: boolean): Config {
     syncRegistrations: false,
     importEnabled: true,
     batchSizeForSync: 1000,
+    // No periodic full sync ever; a periodic changed-users sync only when the admin turned import at first sign-in
+    // off (1.91.1): its first run, and every later one, imports whoever the users DN and filter match.
     fullSyncPeriod: -1,
-    changedSyncPeriod: f.changedSyncMinutes > 0 ? f.changedSyncMinutes * 60 : -1,
+    changedSyncPeriod: !f.importOnSignIn && f.changedSyncMinutes > 0 ? f.changedSyncMinutes * 60 : -1,
     cachePolicy: 'DEFAULT',
     useTruststoreSpi: 'always',
     connectionPooling: true,
@@ -208,6 +215,7 @@ function staffOf(m: Component | undefined): { dn: string; path: string } | null 
 function formOf(p: Component, mappers: Component[]): DirectoryForm {
   const c = p.config
   const changed = Number(one(c, 'changedSyncPeriod') ?? -1)
+  const full = Number(one(c, 'fullSyncPeriod') ?? -1)
   const employee = mappers.find((m) => m.name === EMPLOYEE_MAPPER || (m.providerId === 'user-attribute-ldap-mapper' && one(m.config, 'user.model.attribute') === 'employee_id'))
   return {
     vendor: one(c, 'vendor') === 'ad' ? 'ad' : 'other',
@@ -218,6 +226,8 @@ function formOf(p: Component, mappers: Component[]): DirectoryForm {
     usernameAttribute: one(c, 'usernameLDAPAttribute') ?? '',
     searchScope: one(c, 'searchScope') === '1' ? 'one' : 'subtree',
     userFilter: one(c, 'customUserSearchFilter') ?? '',
+    // A periodic full sync set in the admin console counts as automatic too (Yoda's next save turns it off).
+    importOnSignIn: !(changed > 0) && !(full > 0),
     changedSyncMinutes: changed > 0 ? Math.max(1, Math.round(changed / 60)) : 0,
     staffGroupDn: staffOf(mappers.find((m) => m.name === STAFF_MAPPER))?.dn ?? '',
     employeeIdAttribute: one(employee?.config, 'ldap.attribute') ?? '',
@@ -404,6 +414,9 @@ export class Directory {
     body: DirectorySaveBody,
     actor: SettingActor,
   ): Promise<{ warnings: string[]; created: boolean; changed: string[]; employeeId: { from: string; to: string; links: number } | null }> {
+    // As Keycloak will read back: no periodic sync is import at first sign-in, whichever way the body said it.
+    const signInOnly = body.importOnSignIn || body.changedSyncMinutes <= 0
+    body = { ...body, importOnSignIn: signInOnly, changedSyncMinutes: signInOnly ? 0 : body.changedSyncMinutes }
     const { ours } = await this.providers()
     const prevMappers = ours ? await this.mappers(ours.id) : []
     // A console change since Yoda's last save is held first, as any other (R4).

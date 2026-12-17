@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { DirectorySaveResult, DirectorySyncResult, DirectoryTestResult, DirectoryView } from '@yoda/shared'
 import { computed, onMounted, reactive, ref, useApi, useDateFormat, useI18n, watch } from '#imports'
-import { EMPLOYEE_ID_DEFAULT, SYNC_CHOICES, directoryBody, directoryCodeKey, directoryDirty, directoryFailure, directoryFieldKey, bindDnSuggestions, directoryForm, directoryIssue, employeeIdSourceChange, isCleartext, isLdaps, switchVendor } from '~/utils/directory'
+import { EMPLOYEE_ID_DEFAULT, SYNC_CHOICES, SYNC_DEFAULT, directoryBody, directoryCodeKey, directoryDirty, directoryFailure, directoryFieldKey, bindDnSuggestions, directoryForm, directoryIssue, employeeIdSourceChange, isCleartext, isLdaps, switchVendor } from '~/utils/directory'
 import ConfirmDialog from '../ConfirmDialog.vue'
 
 /**
@@ -60,9 +60,11 @@ watch(view, () => {
   optionalEmployee.value = !!provider.value?.employeeIdAttribute
 })
 watch(optionalEmployee, on => { if (on && !form.employeeIdAttribute) form.employeeIdAttribute = EMPLOYEE_ID_DEFAULT; if (!on) form.employeeIdAttribute = '' })
+// Turning import at first sign-in only off offers a period (never "none": that is the switch on).
+watch(() => form.importOnSignIn, on => { if (!on && !form.changedSyncMinutes) form.changedSyncMinutes = SYNC_DEFAULT })
 watch(optionalStaff, on => { if (!on) { form.staffGroupDn = ''; form.removeDefaultGroup = false } })
 
-const syncItems = computed(() => SYNC_CHOICES.map(m => ({ value: m, title: m === 0 ? t('settings.directory.syncOff') : t('settings.directory.syncEvery', { n: m >= 60 ? m / 60 : m, unit: m >= 60 ? t('settings.directory.hours') : t('settings.directory.minutes') }) })))
+const syncItems = computed(() => SYNC_CHOICES.map(m => ({ value: m, title: t('settings.directory.syncEvery', { n: m >= 60 ? m / 60 : m, unit: m >= 60 ? t('settings.directory.hours') : t('settings.directory.minutes') }) })))
 const scopeItems = computed(() => [
   { value: 'subtree', title: t('settings.directory.scopeSubtree') },
   { value: 'one', title: t('settings.directory.scopeOne') },
@@ -279,8 +281,13 @@ const lastSyncLine = computed(() => {
             <v-text-field v-model="form.usersDn" :label="t('settings.directory.usersDn')" placeholder="OU=Staff,DC=example,DC=org" spellcheck="false" autocomplete="off" :hint="t('settings.directory.usersDnHelp')" persistent-hint data-testid="directory-users-dn" />
             <v-text-field v-model="form.usernameAttribute" :label="t('settings.directory.usernameAttribute')" spellcheck="false" autocomplete="off" :hint="t('settings.directory.usernameAttributeHelp')" persistent-hint data-testid="directory-username-attr" />
             <v-select v-model="form.searchScope" :items="scopeItems" :label="t('settings.directory.scope')" :hint="t('settings.directory.scopeHelp')" persistent-hint data-testid="directory-scope" />
+            <v-text-field v-model="form.userFilter" :label="t('settings.directory.filter')" placeholder="(memberOf=CN=Yoda Users,OU=Groups,DC=example,DC=org)" spellcheck="false" autocomplete="off" :hint="t('settings.directory.filterHelp')" persistent-hint data-testid="directory-filter" />
+          </div>
+          <!-- Who is imported, and when (1.91.1) -->
+          <v-switch v-model="form.importOnSignIn" :label="t('settings.directory.importOnSignIn')" color="primary" inset density="compact" class="mt-4" :hint="t('settings.directory.importOnSignInHelp')" persistent-hint data-testid="directory-import-on-signin" />
+          <div v-if="!form.importOnSignIn" class="dir-optional" data-testid="directory-auto-sync">
             <v-select v-model="form.changedSyncMinutes" :items="syncItems" :label="t('settings.directory.changedSync')" :hint="t('settings.directory.changedSyncHelp')" persistent-hint data-testid="directory-sync-period" />
-            <v-text-field v-model="form.userFilter" class="dir-wide" :label="t('settings.directory.filter')" placeholder="(memberOf=CN=Yoda Users,OU=Groups,DC=example,DC=org)" spellcheck="false" autocomplete="off" :hint="t('settings.directory.filterHelp')" persistent-hint data-testid="directory-filter" />
+            <v-alert type="warning" variant="tonal" density="compact" class="mt-3" data-testid="directory-auto-sync-warn">{{ t('settings.directory.autoSyncWarn') }}</v-alert>
           </div>
           <p class="setting-meta mt-3 mb-0"><v-icon icon="mdi-lock-outline" size="14" aria-hidden="true" /> {{ t('settings.directory.readOnly') }}</p>
 
@@ -321,6 +328,7 @@ const lastSyncLine = computed(() => {
               <v-btn variant="tonal" prepend-icon="mdi-account-sync-outline" :loading="busy === 'sync-full'" :disabled="!!busy || !provider.enabled" data-testid="directory-sync-full" @click="sync('full')">{{ t('settings.directory.syncFull') }}</v-btn>
               <v-btn variant="tonal" prepend-icon="mdi-update" :loading="busy === 'sync-changed'" :disabled="!!busy || !provider.enabled" data-testid="directory-sync-changed" @click="sync('changed')">{{ t('settings.directory.syncChanged') }}</v-btn>
             </div>
+            <p class="setting-meta mt-2 mb-0" data-testid="directory-sync-note">{{ t('settings.directory.syncNote') }}</p>
             <p v-if="lastSyncLine" class="text-body-2 mt-3 mb-0" data-testid="directory-last-sync">
               <v-icon :icon="view.lastSync?.ok ? 'mdi-check-circle-outline' : 'mdi-alert-circle-outline'" :color="view.lastSync?.ok ? 'success' : 'error'" size="16" aria-hidden="true" />
               {{ t('settings.directory.lastSync') }} {{ lastSyncLine }}
