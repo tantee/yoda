@@ -35,6 +35,7 @@ import { projectWorkflows, suggestWorkflow } from '../workflow/select.js'
 import { topicWithheld } from './decks.js'
 import { requireDiscussionVisible, visibleTo, type DiscussionRow } from './queries.js'
 import { createDiscussion } from './service.js'
+import { fileRequest, triageOn } from '../requests/service.js'
 
 /**
  * Actions from decisions (1.58): see `@yoda/shared` topic-actions. The AI proposes them after a decision or once an
@@ -365,6 +366,22 @@ async function applyAction(ctx: WorkCtx, me: Me | null, row: ActionRow, d: Discu
   switch (row.kind as ActionKind) {
     case 'work_item': {
       if (!row.projectId) throw actionError('project_required', 422)
+      // Request triage (1.90.0, D6): confirmed by someone other than the project's PM, the action files a request into
+      // the project's inbox; the PM's confirmation starts the work at once, as before.
+      if ((await triageOn(tx, row.projectId)) && !(await isPmOrAdmin(tx, actor, row.projectId))) {
+        const filed = await fileRequest(ctx, {
+          projectId: row.projectId,
+          title: oneLine(row.title, 200),
+          summary: `${row.details}\n\n${from}`.trim().slice(0, 10000),
+          templateKey: row.templateKey,
+          source: row.agendaId ? 'meeting' : 'discussion',
+          sourceRef: { topicActionId: row.id, discussionId: d.id },
+          requesterId: d.raisedBy,
+          filedBy: actor.id,
+        })
+        set.requestId = filed.id
+        break
+      }
       let templateKey = row.templateKey
       if (!templateKey) templateKey = (await suggestWorkflow({ db: tx, ai: NO_AI }, await projectWorkflows(tx, row.projectId), { title: row.title, description: row.details })).key
       const id = await createWorkItem(
@@ -372,7 +389,7 @@ async function applyAction(ctx: WorkCtx, me: Me | null, row: ActionRow, d: Discu
         actor,
         row.projectId,
         WorkItemCreate.parse({ title: oneLine(row.title, 200), description: `${row.details}\n\n${from}`.trim().slice(0, 10000), templateKey, priority: 'normal' }),
-        { floor: { type: null } },
+        { floor: { type: null }, requestSource: row.agendaId ? 'meeting' : 'discussion' },
       )
       set.workItemId = id
       set.templateKey = templateKey

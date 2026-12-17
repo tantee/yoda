@@ -41,7 +41,9 @@ function play(...turns: Turn[]) {
 const call = (who: Who, method: 'GET' | 'POST' | 'PUT' | 'PATCH', url: string, payload?: unknown) =>
   app.inject({ method, url, headers: auth(who), payload: payload as object | undefined })
 
+/** Request triage (1.90) is off unless `extra` turns it on: these tests cover the paths a project without triage keeps. */
 async function project(name: string, members: [Who, string[]][], extra: Record<string, unknown> = {}): Promise<string> {
+  extra = { triage: { enabled: false }, ...extra }
   const { id } = (await call(admin, 'POST', '/projects', { name })).json() as { id: string }
   for (const [who, roles] of members) expect((await call(admin, 'PUT', `/projects/${id}/members/${who.id}`, { roles })).statusCode).toBe(200)
   if (Object.keys(extra).length) expect((await call(admin, 'PATCH', `/projects/${id}`, extra)).statusCode).toBe(200)

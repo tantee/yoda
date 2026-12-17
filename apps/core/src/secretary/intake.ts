@@ -10,6 +10,7 @@ import {
   Priority,
   WorkItemCreate,
   type ActionCard,
+  type RequestSource,
   type IntakeField,
   type IntakeFieldValue,
   type IntakeLastQuestion,
@@ -38,6 +39,7 @@ import {
   workItems,
 } from '../db/schema.js'
 import { createProposal, linkIntakeUploads } from '../proposals/service.js'
+import { fileRequest, triageOn } from '../requests/service.js'
 import { recordEvent, type WorkCtx } from '../work/context.js'
 import { notifyFastTrack } from '../notifications/service.js'
 import { requiredTags } from '../workflow/policy.js'
@@ -745,7 +747,19 @@ async function fastTracked(ctx: WorkCtx, projectId: string, workItemId: string, 
   await notifyFastTrack(ctx, { projectId, workItemId, title })
 }
 
-export type IntakeOutcome = { kind: 'work_item'; workItemId: string; title: string; byAi: boolean } | { kind: 'proposal'; proposalId: string }
+export type IntakeOutcome =
+  | { kind: 'work_item'; workItemId: string; title: string; byAi: boolean }
+  | { kind: 'proposal'; proposalId: string }
+  | { kind: 'request'; requestId: string; number: number; title: string }
+
+/** The chat card and system marker of an intake outcome (web and LINE / Telegram alike). */
+export function intakeOutcomeCard(outcome: IntakeOutcome): { card: ActionCard; marker: string } {
+  if (outcome.kind === 'work_item') {
+    return { card: { type: 'work_item_created', workItemId: outcome.workItemId, title: outcome.title }, marker: outcome.byAi ? '[[intake.accepted]]' : '[[intake.created]]' }
+  }
+  if (outcome.kind === 'request') return { card: { type: 'request_filed', requestId: outcome.requestId, number: outcome.number, title: outcome.title }, marker: '[[intake.sent]]' }
+  return { card: { type: 'proposal', proposalId: outcome.proposalId }, marker: '[[intake.sent]]' }
+}
 
 /**
  * The person confirmed the summary (`version` is the one they saw): creates the request, posts the outcome in the
@@ -822,8 +836,15 @@ export async function confirmIntake(
 
   const floor = { type: summary.type }
   let outcome: IntakeOutcome
-  if (project && me.isStaff && (me.isAdmin || (await memberRoles(tx, project.id, me.id)))) {
-    const workItemId = await createWorkItem(ctx, me, project.id, { ...create, requesterId: s.requesterId ?? undefined }, { intake: intake(held === null), floor })
+  const channel: RequestSource = source === 'web' ? 'chat' : source
+  const staffRoles = project && me.isStaff ? (me.isAdmin ? ['PM'] : await memberRoles(tx, project.id, me.id)) : null
+  // Request triage (D2): a PM's (or admin's) own confirmed request starts at once, as before; another member's goes to
+  // the inbox, except an incident (D7) and, in an auto-assign project, one today's gates let the AI take on (D13: the
+  // AI completes intake and the workflow choice stands).
+  const autoSkip = project?.autonomy === 'auto-assign' && held === null && hold === null
+  const memberToInbox = !!staffRoles && !staffRoles.includes('PM') && !fastTrack && !autoSkip && (await triageOn(tx, project!.id))
+  if (project && staffRoles && !memberToInbox) {
+    const workItemId = await createWorkItem(ctx, me, project.id, { ...create, requesterId: s.requesterId ?? undefined }, { intake: intake(held === null), floor, requestSource: channel })
     await linkIntakeUploads(tx, me.id, files, project.id, workItemId)
     await record({ workItemId, chosenBy: 'person' })
     if (fastTrack) await fastTracked(ctx, project.id, workItemId, summary.title, me.id)
@@ -832,11 +853,33 @@ export async function confirmIntake(
     // D12: an incident starts at once, in every project mode; otherwise the AI completes intake (D3 allowed it).
     const ownerId = (await firstPm(tx, project.id))!
     const byAi = held === null
-    const workItemId = await createWorkItem({ ...ctx, actorKind: 'ai' }, me, project.id, { ...create, ownerId, requesterId: me.id }, { system: true, intake: intake(byAi), floor })
+    const workItemId = await createWorkItem({ ...ctx, actorKind: 'ai' }, me, project.id, { ...create, ownerId, requesterId: me.id }, { system: true, intake: intake(byAi), floor, requestSource: channel })
     await linkIntakeUploads(tx, me.id, files, project.id, workItemId)
     await record({ workItemId, chosenBy: 'auto' })
     if (fastTrack) await fastTracked(ctx, project.id, workItemId, summary.title, me.id)
     outcome = { kind: 'work_item', workItemId, title: summary.title, byAi }
+  } else if (await triageOn(tx, project?.id ?? null)) {
+    // Request triage (1.90.0): the request waits in the project's inbox (no project: the shared space's) until a person
+    // triages it. Why the AI did not take it on itself goes to the team as the request's note.
+    const workflowHeld = project && !me.isStaff && held === null && hold !== null ? hold : null
+    const choiceId = await record({ chosenBy: null, heldReason: workflowHeld })
+    const requesterId = s.requesterId ?? me.id
+    const filed = await fileRequest(ctx, {
+      projectId: project?.id ?? null,
+      title: summary.title,
+      summary: text,
+      requestType: summary.type,
+      priority,
+      templateKey: summary.templateKey,
+      intake: { ...intake(false), ...(workflowHeld ? { heldReason: HOLD_TEXT_TH[workflowHeld] } : {}) },
+      attachmentIds: files,
+      source: channel,
+      sourceRef: { intakeSessionId: s.id, conversationId, choiceId },
+      requesterId,
+      filedBy: me.id,
+      stateNote: workflowHeld ? HOLD_TEXT_TH[workflowHeld] : project?.autonomy === 'auto-assign' && !me.isStaff ? held : null,
+    })
+    outcome = { kind: 'request', requestId: filed.id, number: filed.number, title: summary.title }
   } else {
     // The PM decides; when only the workflow choice held it back, the proposal says so (guard `workflow_choice`).
     const workflowHeld = project && !me.isStaff && held === null && hold !== null ? hold : null
@@ -874,13 +917,14 @@ export async function confirmIntake(
       updatedAt: new Date(),
     })
     .where(eq(intakeSessions.id, s.id))
+  const shown = intakeOutcomeCard(outcome)
   await postMessage(ctx, {
     conversationId,
     authorKind: 'system',
     authorId: null,
-    text: outcome.kind === 'work_item' ? (outcome.byAi ? '[[intake.accepted]]' : '[[intake.created]]') : '[[intake.sent]]',
+    text: shown.marker,
     source,
-    actions: [outcome.kind === 'work_item' ? { type: 'work_item_created', workItemId: outcome.workItemId, title: outcome.title } : { type: 'proposal', proposalId: outcome.proposalId }],
+    actions: [shown.card],
     answer: false,
   })
   return outcome

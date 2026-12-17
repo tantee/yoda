@@ -109,6 +109,8 @@ const call = (who: Who, method: 'GET' | 'POST' | 'PATCH' | 'PUT', url: string, p
 async function project(members: [Who, string[]][], autonomy: 'propose' | 'auto-assign' = 'propose'): Promise<string> {
   const { id } = (await call(admin, 'POST', '/projects', { name: 'ระบบห้องยา' })).json() as { id: string }
   for (const [who, roles] of members) expect((await call(admin, 'PUT', `/projects/${id}/members/${who.id}`, { roles })).statusCode).toBe(200)
+  // Request triage (1.90) off: the workflow choice is tested on the proposal path a project without triage keeps.
+  expect((await call(admin, 'PATCH', `/projects/${id}`, { triage: { enabled: false } })).statusCode).toBe(200)
   if (autonomy === 'auto-assign') expect((await call(admin, 'PATCH', `/projects/${id}`, { autonomy })).statusCode).toBe(200)
   return id
 }

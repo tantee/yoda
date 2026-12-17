@@ -1170,6 +1170,61 @@ Coordinators and administrators move any item; anyone else moves the items they 
 choose **A new project from these items**: Yoda creates the project with the administrator as its PM and moves the
 items into it.
 
+### The request inbox (1.90)
+
+Requests no longer become work items the moment someone asks. They wait in the project's **Requests** (*คำขอ*) tab
+until the PM decides, so the team can sort them, set the priority and ask the requester first. Each request has a
+number such as **R-1042** that you and the requester can quote.
+
+![The Requests tab: the list with the selected request beside it](../images/inbox-desktop.webp)
+
+**What lands in the inbox.** A request confirmed in the chat, LINE or Telegram, a work item proposed by the AI
+secretary for someone who is not the PM, a work-item action confirmed in a discussion or meeting by someone who is
+not the PM, and the AI's follow-up from a runner. Pending *create work item* proposals from before 1.90 were moved
+into the inbox when you upgraded; they show **Earlier proposal** as their source. Defects from Yoda Tester still
+become work items at once, as before, and are listed as converted requests.
+
+**Who does what.**
+
+- The **PM** (and admins) decide: **Make it work** (*รับเป็นงาน*), **Defer** (*เลื่อน*), **Park** (*พักไว้*),
+  **Reject** (*ไม่รับ*) and **Reopen** (*เปิดใหม่*).
+- The **BA** (and the **QC** for bug and defect requests) triage: **Edit** the title, details, priority and workflow,
+  **Ask the requester** (*ถามผู้ขอ*), and mark it **Ready to decide** (*พร้อมตัดสิน*).
+- Other members see the inbox, without the notes for the team. With triage on, only the PM and admins create work
+  items directly; **New work item** files a request for everyone else, and importing a GitLab issue or a branch is
+  for the PM too. In the shared space (*งานส่วนกลาง*) every staff member still creates items directly.
+- A request you filed for someone else shows **Withdraw** for you, in the inbox and on **My requests**; the person you
+  named cannot withdraw it.
+
+**The list.** The counts at the top show what is new, being triaged, waiting for the requester and ready. The chips
+filter **To triage**, **Waiting for requester**, **Deferred & parked** and **Closed** (the last 90 days); the search
+box finds a number, title, details or requester. On a phone or narrow screen, a request opens in a dialog.
+
+**Make it work.** Choose **New work item** (title, workflow and priority; the request's details and files go with it)
+or **Into an existing item** (an active work item in the same project already covers it). With **This triage counts
+as the intake step** ticked, your tasks in the workflow's intake step are recorded as done by you and the work starts
+at the next step, without a second confirmation. A QC's task in that step stays for a QC unless you are the project's
+QC too, and the step waits for it. The box starts ticked only when the chat summary was complete; untick it when the
+intake step still has work to do.
+
+![Make a request work: a new work item, or into an existing one](../images/inbox-convert.webp)
+
+**Ask, defer, park, reject.** The requester sees your question, or your reason, in the portal and in their channel
+(LINE or Telegram). Their answer brings the request back to **Triaging**. A deferred request comes back to the inbox
+on the date you chose (at most six months ahead). A rejected request shows its reason to the requester for 30 days.
+The **note for the team** stays inside the team.
+
+**Waiting requests on To-do.** People who triage see **Requests to triage** on **To-do**, with the number waiting in
+each project and how long the oldest has waited.
+
+**Turning it off.** **Members & settings** → **Request triage**. Off: requests become work items as before
+(proposals for the PM where the project proposes). New projects have it on.
+
+The shared space (*งานส่วนกลาง*) has an inbox too; requests that match no project wait there, and **Make it work**
+asks which project. Only admins and PMs see it, as with the proposals that matched no project before 1.90: the
+shared space's coordinators decide, and the PM of another active project triages and can make a request work in their
+own project.
+
 ## Chat and the AI secretary
 
 **Chat** is where you talk to the AI secretary. **My assistant** is your personal thread; projects and work items
@@ -1281,9 +1336,11 @@ said, what your files show or what your Yoda Tester report contains, and it asks
 
 Then it shows a **request summary**: title, type, project, a short description, your answers quoted word for
 word, urgency and files. Press **ยืนยันส่ง** (*Confirm and send*) to create it, or **แก้ไข** (*Edit*) to change
-something; nothing is created before you confirm. Your own request becomes a work item in the project straight
-away (its summary is the description); a requester's goes to the team, or, in an auto-assign project where the
-AI may complete intake, starts past the intake step. The secretary never sets priority or assigns anyone itself:
+something; nothing is created before you confirm. A PM's own request becomes a work item in the project straight
+away (its summary is the description). Since 1.90, in a project with request triage on, other members' requests
+and requesters' requests go to the project's **Requests** tab first (see *The request inbox* above);
+with triage off, a requester's goes to the team or, in an auto-assign project where the AI may complete intake,
+starts past the intake step. The secretary never sets priority or assigns anyone itself:
 the urgency in the summary is the one you confirmed.
 
 ![The request summary with Confirm and send / Edit](../images/chat-intake-summary.webp)

@@ -10,6 +10,7 @@ import {
   integer,
   jsonb,
   numeric,
+  pgSequence,
   pgTable,
   real,
   primaryKey,
@@ -26,6 +27,12 @@ import {
 const bytea = customType<{ data: Buffer; driverData: Buffer }>({ dataType: () => 'bytea' })
 import {
   type ProjectLanguage,
+  type ProjectTriage,
+  type RequestSourceRef,
+  RequestMessageKind,
+  RequestRequesterRole,
+  RequestSource,
+  RequestState,
   AccountType,
   AttendeeRole,
   MeetingResponse,
@@ -253,6 +260,8 @@ export const projects = pgTable(
     aiBudgetUsd: numeric('ai_budget_usd', { precision: 12, scale: 2 }),
     /** May the AI complete intake from a confirmed chat summary; null = the default (on for auto-assign). */
     aiIntake: boolean('ai_intake'),
+    /** Request triage (1.90.0, D1): requests wait in the project's inbox until triaged; `{"enabled":false}` = as before. */
+    triage: jsonb('triage').$type<ProjectTriage>().notNull().default(sql`'{"enabled":true}'::jsonb`),
     /** Web lookup for the project's AI (D6): on unless the PM turns it off; the domain lists add to the department's. */
     webEnabled: boolean('web_enabled').notNull().default(true),
     webBlockedDomains: text('web_blocked_domains').array().notNull().default(sql`'{}'::text[]`),
@@ -432,6 +441,9 @@ export const workItems = pgTable(
     parentId: uuid('parent_id').references((): AnyPgColumn => workItems.id, { onDelete: 'cascade' }),
     /** 1.67.0: the AI is deciding which repositories this change needs (job `repo-scope`); runners wait for it. */
     reposDecidingAt: timestamp('repos_deciding_at', { withTimezone: true }),
+    /** Request triage (1.90.0): the request this item was made from, and who triaged it (D15: its intake step counts as done by them). */
+    requestId: uuid('request_id').references((): AnyPgColumn => requests.id, { onDelete: 'set null' }),
+    triagedBy: uuid('triaged_by').references(() => people.id, { onDelete: 'set null' }),
     createdBy: uuid('created_by').references(() => people.id),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
@@ -1033,6 +1045,8 @@ export const events = pgTable(
       .references(() => projects.id, { onDelete: 'cascade' }),
     workItemId: uuid('work_item_id').references(() => workItems.id, { onDelete: 'cascade' }),
     taskId: uuid('task_id').references(() => tasks.id, { onDelete: 'cascade' }),
+    /** Request triage (1.90.0): the request a `request.*` event is about. */
+    requestId: uuid('request_id').references((): AnyPgColumn => requests.id, { onDelete: 'set null' }),
     type: text('type').notNull(),
     actorId: uuid('actor_id').references(() => people.id),
     actorKind: text('actor_kind').notNull().default('person'),
@@ -1042,6 +1056,7 @@ export const events = pgTable(
   },
   (t) => [
     index('events_work_item_seq_idx').on(t.workItemId, t.seq),
+    index('events_request_seq_idx').on(t.requestId, t.seq).where(sql`${t.requestId} is not null`),
     // The projects list's last activity: newest event per project.
     index('events_project_created_idx').on(t.projectId, t.createdAt),
     // The daily task cap counts today's automatic assignments (work/assign.ts).
@@ -1177,6 +1192,104 @@ export const proposals = pgTable(
     uniqueIndex('proposals_one_pending_step_advance')
       .on(t.workItemId, t.kind)
       .where(sql`${t.state} = 'pending' and ${t.kind} = 'step_advance'`),
+  ],
+)
+
+/**
+ * Request triage (1.90.0, docs/design/request-triage.md): a request (คำขอ) waits in its project's inbox until a person
+ * triages it (or the AI does, in an auto-assign project, within the intake rules). It carries what the work item will
+ * be made from; `work_item_id` is set once it is converted (a new item, or an active item it was added to). A null
+ * project: no project matched (the shared space's PMs and admins triage it, D11).
+ */
+export const requestNumberSeq = pgSequence('request_number_seq', { startWith: 1001 })
+
+export const requests = pgTable(
+  'requests',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    /** R-1042: one department-wide sequence (D17), so the number stays when a request moves between projects. */
+    number: integer('number').notNull().default(sql`nextval('request_number_seq')`),
+    projectId: uuid('project_id').references(() => projects.id, { onDelete: 'cascade' }),
+    title: text('title').notNull(),
+    summary: text('summary').notNull().default(''),
+    /** The category (§6): the request type the workflows declare (`bug`, `feature`, …). */
+    requestType: text('request_type'),
+    priority: text('priority').notNull().default('normal'),
+    /** The workflow suggested for it (the intake's or the source's choice); the triager picks at conversion. */
+    templateKey: text('template_key'),
+    /** The chat intake summary the requester confirmed (pre-fills the work item's intake). */
+    intake: jsonb('intake').$type<WorkItemIntake>(),
+    /** Files the requester attached in the chat (uploaded by them, linked to the work item on conversion). */
+    attachmentIds: uuid('attachment_ids').array().notNull().default(sql`'{}'::uuid[]`),
+    source: text('source').notNull(),
+    sourceRef: jsonb('source_ref').$type<RequestSourceRef>().notNull().default(sql`'{}'::jsonb`),
+    state: text('state').notNull().default('new'),
+    /** To the requester: required to reject, defer or park. */
+    stateReason: text('state_reason'),
+    /** To the team only. */
+    stateNote: text('state_note'),
+    deferUntil: date('defer_until', { mode: 'string' }),
+    /** Who filed it when not the requester (a staff member for someone, a discussion's confirmer, a runner's starter). */
+    filedBy: uuid('filed_by').references(() => people.id, { onDelete: 'set null' }),
+    workItemId: uuid('work_item_id').references((): AnyPgColumn => workItems.id, { onDelete: 'set null' }),
+    /** `auto`: became work without a person (an incident, a Tester defect, the AI in an auto-assign project). */
+    convertedBy: text('converted_by'),
+    /** Phase C (merge and split); unused until then. */
+    mergedIntoId: uuid('merged_into_id').references((): AnyPgColumn => requests.id, { onDelete: 'set null' }),
+    splitFromId: uuid('split_from_id').references((): AnyPgColumn => requests.id, { onDelete: 'set null' }),
+    stateChangedAt: timestamp('state_changed_at', { withTimezone: true }).notNull().defaultNow(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    unique('requests_number_unique').on(t.number),
+    check('requests_state_check', sql`${t.state} in (${list(RequestState.options)})`),
+    check('requests_source_check', sql`${t.source} in (${list(RequestSource.options)})`),
+    check('requests_priority_check', sql`${t.priority} in (${list(Priority.options)})`),
+    check('requests_converted_by_check', sql`${t.convertedBy} is null or ${t.convertedBy} in ('person', 'auto')`),
+    check('requests_type_check', sql`${t.requestType} is null or ${t.requestType} ~ '^[a-z][a-z0-9-]{1,39}$'`),
+    check('requests_converted_check', sql`${t.state} <> 'converted' or ${t.workItemId} is not null or ${t.convertedBy} is not null`),
+    index('requests_project_state_idx').on(t.projectId, t.state),
+    index('requests_work_item_idx').on(t.workItemId).where(sql`${t.workItemId} is not null`),
+  ],
+)
+
+/** Everyone a request is for (§9): the original requester now; merged and me-too requesters in phases B and C. */
+export const requestRequesters = pgTable(
+  'request_requesters',
+  {
+    requestId: uuid('request_id')
+      .notNull()
+      .references(() => requests.id, { onDelete: 'cascade' }),
+    personId: uuid('person_id')
+      .notNull()
+      .references(() => people.id, { onDelete: 'cascade' }),
+    role: text('role').notNull().default('original'),
+    addedAt: timestamp('added_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.requestId, t.personId] }),
+    index('request_requesters_person_idx').on(t.personId),
+    check('request_requesters_role_check', sql`${t.role} in (${list(RequestRequesterRole.options)})`),
+  ],
+)
+
+/** The team's questions to the requesters and their answers (§12.2, "ขอข้อมูลเพิ่ม"). */
+export const requestMessages = pgTable(
+  'request_messages',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    requestId: uuid('request_id')
+      .notNull()
+      .references(() => requests.id, { onDelete: 'cascade' }),
+    kind: text('kind').notNull(),
+    text: text('text').notNull(),
+    authorId: uuid('author_id').references(() => people.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index('request_messages_request_idx').on(t.requestId, t.createdAt),
+    check('request_messages_kind_check', sql`${t.kind} in (${list(RequestMessageKind.options)})`),
   ],
 )
 
@@ -2181,6 +2294,8 @@ export const topicActions = pgTable(
     ownerId: uuid('owner_id').references(() => people.id, { onDelete: 'set null' }),
     dueDate: text('due_date'),
     workItemId: uuid('work_item_id').references(() => workItems.id, { onDelete: 'set null' }),
+    /** Request triage (1.90.0): the request a confirmed `work_item` action filed (D6), while it waits in the inbox. */
+    requestId: uuid('request_id').references((): AnyPgColumn => requests.id, { onDelete: 'set null' }),
     templateKey: text('template_key'),
     followDiscussionId: uuid('follow_discussion_id').references((): AnyPgColumn => discussions.id, { onDelete: 'set null' }),
     knowledgeId: uuid('knowledge_id').references(() => knowledgeEntries.id, { onDelete: 'set null' }),

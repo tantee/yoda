@@ -25,6 +25,8 @@ async function project(members: [Who, string[]][], name = 'ระบบราย
     const res = await call(admin, 'PUT', `/projects/${id}/members/${who.id}`, { roles })
     expect(res.statusCode).toBe(200)
   }
+  // Request triage (1.90) off: these tests cover the work API itself, where members create items directly.
+  expect((await call(admin, 'PATCH', `/projects/${id}`, { triage: { enabled: false } })).statusCode).toBe(200)
   return id
 }
 

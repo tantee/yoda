@@ -4,6 +4,69 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.90.0 — 2026-12-17
+
+**The request inbox (request triage, phase A): a request waits in the project's Requests tab until the PM decides,
+instead of becoming a work item at once.** Migration `0103_request_inbox` (new tables `requests`,
+`request_requesters` and `request_messages`, a `request_number_seq` sequence from 1001, and new columns on
+`projects`, `work_items`, `events` and `topic_actions`). It also moves the pending *create work item* proposals into
+the inbox (below). The design is docs/design/request-triage.md (#174); the owner
+approved D1–D17.
+
+- **Requests, not work items.** A request confirmed in the chat, LINE or Telegram, a work item the AI secretary
+  proposes for someone who is not the PM, a work-item action confirmed in a discussion or meeting by someone who is
+  not the PM, and a runner's AI follow-up now file a **request** (คำขอ) numbered **R-1001** onwards. The PM decides
+  what becomes work. The chat answers *Request R-1042 sent to the team* (ส่งคำขอ R-1042 ถึงทีมแล้ว).
+- **The Requests tab** (*คำขอ*) on every project: counts for new, triaging, waiting for the requester and ready;
+  filters (to triage, waiting for requester, deferred and parked, closed in the last 90 days); search by number,
+  title, details or requester; the selected request beside the list (a dialog below 1,024 px). The shared space's
+  tab also holds requests that matched no project; like the project-less proposals before it, only admins and PMs
+  see that tab: admins and the shared space's PMs decide, its BAs triage, and the PM of another active project
+  triages and may make a request work in their own project. The shared space's timeline leaves its requests out for
+  everyone else.
+- **Who does what (D4).** The PM and admins **make it work**, **defer**, **park**, **reject** and **reopen**. The BA
+  (and the QC for bug and defect requests) **edit** the title, details, priority and workflow, **ask the requester**
+  and mark a request **ready to decide**. Other members see it, without the team-only notes.
+- **Make it work** as a **new work item** (title, workflow, priority; the request's details, files and workflow choice
+  go with it) or **into an existing item** (an active work item in the same project; the requesters are told and the
+  item's history records it; the requesters are not told that item's title). With *This triage counts as the intake
+  step* ticked (D15), the intake step's PM tasks are recorded as done by the PM (`work_item.intake_by_triage`) and
+  the work starts at the next step, with no second step-advance proposal. A QC's task in that step is signed only
+  when the PM is also the project's QC; otherwise it stays open for a QC and the step waits. The box starts ticked
+  only when the request carries a complete intake summary.
+- **Ask, defer, park, reject.** The requester reads the question, or the reason, on *My requests* and in their
+  channel. Their answer brings the request back to triaging. A deferred request (at most six months ahead) comes back
+  to the inbox on its date: a daily job (`request-deferred-due`, 07:05) moves it to triaging and tells the triagers.
+  A team-only note can go with each decision. Every step of a request, with no project too, is in the events
+  (`request.*`, in the shared space for one with no project); an edit keeps what the request said before.
+- **Only PMs and admins create work directly (D2).** In a project with triage on, *New work item* files a request for
+  other members, and `POST /projects/:id/work-items` from a member who is not the PM answers 409 `triage_required`,
+  as do importing a GitLab issue and importing a branch or merge request. The shared space (งานส่วนกลาง) stays open
+  for creating work: every staff member still creates its items directly, recorded as converted requests.
+- **Limits.** One person files at most 10 requests a minute and 60 an hour, and asks at most as many questions (429
+  `rate_limited`): each one notifies people.
+- **My requests.** *Sent* (ส่งเรื่องแล้ว) lists your requests with their number and state: received, considering,
+  needs your answer (with the team's question and **Answer**), later (with the date and reason), kept for later,
+  not taken on (the reason, for 30 days) and withdrawn. **Withdraw** works until the request becomes work. A request a
+  team member filed for you says who filed it; that person (not you) withdraws it, or the PM rejects it. Requests you
+  filed for someone else are listed too (*You filed this for …*), with **Withdraw** while you still have access to
+  them.
+- **To-do.** People who triage see **Requests to triage**: how many wait in each project and how long the oldest has
+  waited. New requests and answers notify them.
+- **The project setting** *Request triage* (การคัดแยกคำขอ) on *Members & settings*, on for every project (D1). Off: the
+  chat, discussions and runner follow-ups work as before (proposals for the PM in propose projects).
+- **Every work item records where it came from.** Work created directly (by a PM, an incident, a GitLab issue or
+  branch import by a PM, or the auto-assign path) is listed as a converted request with its source, so later phases can merge into it.
+- **Yoda Tester defects stay direct in this release** (D5 in two steps). Every defect still becomes a work item at
+  once and is recorded as a converted request with source `tester`. The inbox for minor and major defects comes in
+  phase C with a Yoda Tester update that keeps working with older Yoda servers.
+
+**Upgrading.** Pending *create work item* proposals become requests in the inbox (source *Earlier proposal*, state
+new) and the proposals are closed as superseded. Ones the team declined in the last 30 days become rejected requests,
+so their requesters still see the answer. Those that matched no project go to the shared space's inbox, which only
+admins and PMs read. Nothing else changes for work items already running. Phase B (AI triage)
+follows after this release.
+
 ## 1.89.0 — 2026-12-17
 
 **The requirements workspace: the BA gathers the requirement with the AI and sees it as a story map and diagrams.**

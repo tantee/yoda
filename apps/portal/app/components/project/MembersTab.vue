@@ -57,6 +57,19 @@ async function setAiIntake(v: boolean | null) {
   emit('changed')
 }
 
+// Request triage (docs/design/request-triage.md): on by default; off keeps the old direct paths.
+const triage = computed(() => props.project.triage?.enabled !== false)
+const triageError = ref('')
+async function setTriage(v: boolean | null) {
+  triageError.value = ''
+  try {
+    await api(`/projects/${props.project.id}`, { method: 'PATCH', body: { triage: { enabled: !!v } } })
+  } catch (e) {
+    triageError.value = t(errorKey(e))
+  }
+  emit('changed')
+}
+
 // Web lookup (D6): the PM turns the AI's web search and page reading off for the project, or limits its sites.
 const webError = ref('')
 const webBlocked = ref('')
@@ -315,6 +328,23 @@ async function remove() {
             <p v-else class="mb-0 text-body-2" data-testid="ai-intake-label">{{ t('projects.aiIntake.switch') }}: {{ aiIntake ? t('projects.aiIntake.on') : t('projects.aiIntake.off') }}</p>
             <span class="d-block text-caption text-medium-emphasis">{{ autoProject ? t('projects.aiIntake.help') : t('projects.aiIntake.proposeOnly') }}</span>
             <v-alert v-if="aiIntakeError" type="error" variant="tonal" density="compact" class="mt-2">{{ aiIntakeError }}</v-alert>
+          </div>
+          <div class="text-body-2 font-weight-medium">{{ t('inbox.setting.label') }}</div>
+          <div data-testid="triage-setting">
+            <v-switch
+              v-if="canManage"
+              :model-value="triage"
+              :label="t('inbox.setting.switch')"
+              color="primary"
+              density="compact"
+              hide-details
+              inset
+              data-testid="triage-switch"
+              @update:model-value="setTriage"
+            />
+            <p v-else class="mb-0 text-body-2" data-testid="triage-label">{{ t('inbox.setting.switch') }}: {{ triage ? t('projects.aiIntake.on') : t('projects.aiIntake.off') }}</p>
+            <span class="d-block text-caption text-medium-emphasis">{{ t('inbox.setting.help') }}</span>
+            <v-alert v-if="triageError" type="error" variant="tonal" density="compact" class="mt-2">{{ triageError }}</v-alert>
           </div>
           <div class="text-body-2 font-weight-medium">{{ t('projects.web.label') }}</div>
           <div data-testid="web-setting">

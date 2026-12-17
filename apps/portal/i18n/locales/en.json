@@ -114,7 +114,8 @@
       "time": "Time",
       "calendar": "Calendar",
       "bot": "Project bot",
-      "baseline": "Agent baseline"
+      "baseline": "Agent baseline",
+      "requests": "Requests"
     },
     "list": {
       "active": "Active",
@@ -358,7 +359,8 @@
     "adminOnly": "Only an administrator can do this.",
     "botConversationOpen": "You already have an open chat with this bot: archive it first to bring this one back.",
     "changedMeanwhile": "Someone changed this at the same time. Reload and try again.",
-    "extractionBusy": "Busy reading other files: try again in a few seconds."
+    "extractionBusy": "Busy reading other files: try again in a few seconds.",
+    "rateLimited": "Too many in a short time. Try again in a minute."
   },
   "todo": {
     "myTasks": "My tasks",
@@ -706,7 +708,8 @@
       "code_reopened_for_repos": "Code reopened for repositories added to the plan",
       "repos_waiting": "The next repository waits for earlier ones to be ready",
       "repo_proceed": "A PM let the next repository go on although an earlier one is not ready",
-      "repo_proceed_cleared": "Went back to waiting for the earlier repository"
+      "repo_proceed_cleared": "Went back to waiting for the earlier repository",
+      "intake_by_triage": "Intake accepted in request triage"
     },
     "status": {
       "weekly_summary": "Weekly AI summary written",
@@ -978,6 +981,14 @@
       "handed_off": "SRS handed in from the requirements workspace",
       "task_changed": "Requirements workspace moved to a newer attempt of the task",
       "versions_pruned": "Old requirements versions pruned"
+    },
+    "request": {
+      "filed": "Request filed in the inbox",
+      "edited": "Request edited",
+      "state_changed": "Request state changed",
+      "asked": "The requester was asked",
+      "answered": "The requester answered",
+      "converted": "A request was added to this work item"
     }
   },
   "knowledge": {
@@ -1254,7 +1265,9 @@
       "requestSent": "Request sent to the IT team",
       "myRequests": "My requests",
       "sentToTeam": "Sent to the IT team",
-      "loadError": "Could not load the proposal"
+      "loadError": "Could not load the proposal",
+      "requestFiled": "Request {number} sent to the team",
+      "openRequests": "My requests"
     },
     "textRequired": "Add a message to send the attached files",
     "marker": {
@@ -2395,6 +2408,29 @@
       "proposed": "Awaiting confirmation",
       "confirmed": "Confirmed",
       "single": "One phase"
+    },
+    "inbox": {
+      "new": "New",
+      "triaging": "Triaging",
+      "needs_info": "Needs info",
+      "ready": "Ready",
+      "deferred": "Deferred",
+      "parked": "Parked",
+      "merged": "Merged",
+      "split": "Split",
+      "converted": "Became work",
+      "rejected": "Rejected",
+      "withdrawn": "Withdrawn"
+    },
+    "myRequest": {
+      "received": "Received",
+      "considering": "Considering",
+      "needs_info": "Needs your answer",
+      "deferred": "Later",
+      "parked": "Kept for later",
+      "started": "Started",
+      "rejected": "Not taken on",
+      "withdrawn": "Withdrawn"
     }
   },
   "stateView": {
@@ -10815,6 +10851,165 @@
       "tooLarge": "The requirement is too large to keep as one version. Split the work item.",
       "notNewestAgreed": "Hand in the newest agreed version.",
       "failed": "That did not work. Try again."
+    }
+  },
+  "inbox": {
+    "edit": "Edit",
+    "newRequest": "New request",
+    "createAsRequest": "This becomes a request in the inbox. The PM decides whether it becomes work.",
+    "file": "Send request",
+    "filed": "Request {number} is in the inbox",
+    "tab": "Requests",
+    "off": "Triage is off for this project: requests become work as before. Turn it on in Members & settings.",
+    "search": "Search requests",
+    "empty": "No requests waiting",
+    "emptyText": "Requests from chat, LINE, Telegram, discussions and the AI land here before they become work.",
+    "filterEmpty": "No requests match",
+    "unassigned": "No project yet",
+    "reasonToRequester": "Told the requester",
+    "until": "until {date}",
+    "noSummary": "No details",
+    "incomplete": "The intake summary is incomplete",
+    "category": "Category",
+    "requester": "Requested by",
+    "filedBy": "filed by {name}",
+    "sourceLabel": "Came from",
+    "files": "Files",
+    "workItem": "Work item",
+    "asked": "{name} asked",
+    "answered": "{name} answered",
+    "convert": "Make it work",
+    "ask": "Ask the requester",
+    "ready": "Ready to decide",
+    "defer": "Defer",
+    "park": "Park",
+    "reject": "Reject",
+    "reopen": "Reopen",
+    "readOnly": "The PM and the BA triage requests; you can follow them here.",
+    "editTitle": "Edit request",
+    "deferUntil": "Look again on",
+    "internalNote": "Note for the team (the requester does not see it)",
+    "convertTitle": "Make {number} work",
+    "project": "Project",
+    "closeIntake": "This triage counts as the intake step",
+    "closeIntakeHelp": "The intake step is marked done by you and the work starts at the next step.",
+    "keepIntakeHelp": "The work starts at the intake step, as a new item does today.",
+    "existingItem": "Existing work item",
+    "attachNote": "Note on the work item (optional)",
+    "requestersTold": "The requesters are told in the portal and their channel.",
+    "convertSubmit": "Create work item",
+    "attachSubmit": "Add to the work item",
+    "mode": {
+      "new": "New work item",
+      "newHelp": "Start a workflow for this request",
+      "attach": "Into an existing item",
+      "attachHelp": "Already covered by work in progress"
+    },
+    "filter": {
+      "open": "To triage",
+      "waiting": "Waiting for requester",
+      "deferred": "Deferred & parked",
+      "closed": "Closed"
+    },
+    "decide": {
+      "ask": {
+        "title": "Ask the requester",
+        "help": "The requester gets your question in the portal and their channel; the request waits for the answer.",
+        "label": "Question",
+        "submit": "Send question"
+      },
+      "defer": {
+        "title": "Defer the request",
+        "help": "The request comes back to the inbox on the date you pick (at most 6 months).",
+        "label": "Reason the requester sees",
+        "submit": "Defer"
+      },
+      "park": {
+        "title": "Park the request",
+        "help": "A good idea with no date. Parked requests stay findable and can be reopened.",
+        "label": "Reason the requester sees",
+        "submit": "Park"
+      },
+      "reject": {
+        "title": "Reject the request",
+        "help": "Write the reason kindly: the requester sees it. The note below stays with the team.",
+        "label": "Reason the requester sees",
+        "submit": "Reject"
+      },
+      "withdrawFiled": "Withdraw",
+      "withdrawFiledTitle": "Withdraw the request you filed?",
+      "withdrawFiledText": "You filed it for {name}. The team stops considering it, and {name} is told."
+    },
+    "age": {
+      "min": "{n} min",
+      "h": "{n} h",
+      "d": "{n} d"
+    },
+    "source": {
+      "chat": "Chat",
+      "line": "LINE",
+      "telegram": "Telegram",
+      "bot": "Project bot",
+      "tester": "Tester",
+      "discussion": "Discussion",
+      "meeting": "Meeting",
+      "agent": "AI follow-up",
+      "gitlab": "GitLab issue",
+      "manual": "Entered by hand",
+      "migrated": "Earlier proposal"
+    },
+    "sourceIcon": {
+      "chat": "message-text-outline",
+      "line": "chat-outline",
+      "telegram": "send-outline",
+      "bot": "robot-outline",
+      "tester": "bug-outline",
+      "discussion": "forum-outline",
+      "meeting": "calendar-account-outline",
+      "agent": "robot-outline",
+      "gitlab": "gitlab",
+      "manual": "pencil-outline",
+      "migrated": "swap-horizontal"
+    },
+    "errors": {
+      "triageRequired": "In this project, requests go to the inbox first. Send it as a request.",
+      "noRequester": "This request has no requester to ask",
+      "deferDate": "Pick a date from tomorrow to 6 months ahead",
+      "otherProject": "Choose an active work item in the same project"
+    },
+    "setting": {
+      "label": "Request triage",
+      "switch": "Requests wait in the inbox until the PM decides",
+      "help": "Requests from chat, channels, discussions and AI follow-ups go to the Requests tab first. Only PMs and admins create work directly. Off: requests become work as before."
+    },
+    "todo": {
+      "title": "Requests to triage",
+      "row": "{n} waiting",
+      "oldest": "oldest {age}"
+    },
+    "mine": {
+      "reason": "Reason",
+      "until": "The team looks again on {date}",
+      "question": "The team asks",
+      "answer": "Answer",
+      "answerTitle": "Answer the team",
+      "answerLabel": "Your answer",
+      "withdraw": "Withdraw",
+      "withdrawTitle": "Withdraw this request?",
+      "withdrawText": "The team stops considering it. You can ask again in the chat at any time.",
+      "started": "Became work: {title}",
+      "hint": {
+        "received": "The team received it and will look at it soon.",
+        "considering": "The team is considering it.",
+        "needs_info": "The team needs an answer from you.",
+        "deferred": "The team will look at it again later.",
+        "parked": "Kept for later, with no date yet.",
+        "started": "The team took it on.",
+        "rejected": "The team will not take this on.",
+        "withdrawn": "You withdrew it."
+      },
+      "filedBy": "Filed for you by {name}",
+      "filedFor": "You filed this for {name}"
     }
   }
 }

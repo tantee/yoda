@@ -1089,6 +1089,14 @@ export const EventType = z.enum([
    */
   'task.outside_marked', 'task.outside_cleared',
   'handoff.issued', 'handoff.started', 'handoff.progress', 'handoff.repos_pending', 'handoff.handed_back', 'handoff.released', 'handoff.revoked', 'handoff.expired', 'handoff.asked', 'task.outside_result',
+  /**
+   * Request triage (1.90.0, docs/design/request-triage.md): a request was filed (payload `{ requestId, number, source }`),
+   * edited (`{ requestId, fields }`), changed state (`{ requestId, from, to }`, the reason to the requester as the event
+   * reason), the team asked its requester (`request.asked`) or they answered (`request.answered`), it was converted to
+   * work (`{ requestId, workItemId, mode }`, on the work item too), and the work item's intake step counted as done by the
+   * triage (`work_item.intake_by_triage`, payload `{ requestId, triagedBy }`).
+   */
+  'request.filed', 'request.edited', 'request.state_changed', 'request.asked', 'request.answered', 'request.converted', 'work_item.intake_by_triage',
 ])
 export type EventType = z.infer<typeof EventType>
 

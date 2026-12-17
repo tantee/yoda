@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import type { MyPendingRequest, MyRequest, TaskWithContext } from '@yoda/shared'
+import type { MyOpenRequest, MyPendingRequest, MyRequest, TaskWithContext } from '@yoda/shared'
+import { requestLabel } from '~/utils/inbox'
 import { localized } from '~/utils/localized'
 import { answersFor, groupRequests, orderPending, requesterTaskKind } from '~/utils/requests'
 
@@ -9,6 +10,8 @@ const api = useApi()
 const requests = ref<MyRequest[] | null>(null)
 const answers = ref<TaskWithContext[]>([])
 const pending = ref<MyPendingRequest[]>([])
+/** Requests in the inbox, not work yet (request triage phase A); started ones show only while recent. */
+const open = ref<MyOpenRequest[]>([])
 const loadError = ref('')
 const loadFailure = ref<unknown>(null)
 
@@ -16,16 +19,19 @@ let seq = 0
 async function load() {
   const mine = ++seq
   try {
-    const [list, mineAnswers, minePending] = await Promise.all([
+    const [list, mineAnswers, minePending, mineOpen] = await Promise.all([
       api<MyRequest[]>('/me/requests'),
       api<TaskWithContext[]>('/me/answers').catch(() => [] as TaskWithContext[]),
       // Chat requests the team has not taken on yet (1.62); an older core without the route shows none.
       api<MyPendingRequest[]>('/me/requests/pending').catch(() => [] as MyPendingRequest[]),
+      // 1.90: requests waiting in a project's inbox; an older core without the route shows none.
+      api<MyOpenRequest[]>('/me/requests/open').catch(() => [] as MyOpenRequest[]),
     ])
     if (mine !== seq) return
     requests.value = list
     answers.value = mineAnswers
     pending.value = orderPending(minePending)
+    open.value = mineOpen.filter(r => r.state !== 'started')
     loadError.value = ''
   } catch (e) {
     if (mine === seq) {
@@ -48,6 +54,46 @@ onMounted(load)
 useLiveEvents(loadSoon, loadSoon)
 
 const groups = computed(() => groupRequests(requests.value ?? []))
+const sentCount = computed(() => pending.value.length + open.value.length)
+
+// Answer the team's question, or withdraw a request still in the inbox.
+const answerFor = ref<MyOpenRequest | null>(null)
+const answerText = ref('')
+const withdrawFor = ref<MyOpenRequest | null>(null)
+const busy = ref(false)
+const actionError = ref('')
+function startAnswer(r: MyOpenRequest) {
+  answerFor.value = r
+  answerText.value = ''
+  actionError.value = ''
+}
+async function sendAnswer() {
+  if (!answerFor.value || !answerText.value.trim()) return
+  busy.value = true
+  try {
+    await api(`/me/requests/open/${answerFor.value.id}/answer`, { method: 'POST', body: { text: answerText.value.trim() } })
+    answerFor.value = null
+    await load()
+  } catch (e) {
+    actionError.value = t(errorKey(e))
+  } finally {
+    busy.value = false
+  }
+}
+async function withdraw() {
+  if (!withdrawFor.value) return
+  busy.value = true
+  actionError.value = ''
+  try {
+    await api(`/me/requests/open/${withdrawFor.value.id}/withdraw`, { method: 'POST' })
+    withdrawFor.value = null
+    await load()
+  } catch (e) {
+    actionError.value = t(errorKey(e))
+  } finally {
+    busy.value = false
+  }
+}
 
 /** What a waiting request asks of me: its oldest open question or delivery. */
 function waitingTask(r: MyRequest): TaskWithContext | null {
@@ -75,7 +121,7 @@ function waitingAsk(r: MyRequest): string {
     <SkeletonList v-if="!requests && !loadError" :rows="4" />
 
     <template v-if="requests">
-      <v-card v-if="!requests.length && !pending.length">
+      <v-card v-if="!requests.length && !sentCount">
         <EmptyState icon="mdi-clipboard-text-outline" wisdom="empty" :title="t('requests.empty')" :text="t('requests.emptyText')" data-testid="requests-empty">
           <v-btn color="primary" to="/chat" prepend-icon="mdi-message-text-outline">{{ t('requests.startChat') }}</v-btn>
         </EmptyState>
@@ -118,12 +164,40 @@ function waitingAsk(r: MyRequest): string {
           </div>
         </section>
 
-        <section v-if="pending.length" class="mb-6" data-testid="requests-pending">
+        <section v-if="sentCount" class="mb-6" data-testid="requests-pending">
           <div class="req-section-title">
             <h2 class="text-subtitle-1 font-weight-semibold">{{ t('requests.pendingTitle') }}</h2>
-            <span class="req-count">{{ pending.length }}</span>
+            <span class="req-count">{{ sentCount }}</span>
           </div>
           <v-card>
+            <div v-for="r in open" :key="r.id" class="req-pending req-open" :class="{ 'req-pending--declined': r.state === 'rejected' || r.state === 'withdrawn' }" data-testid="request-open">
+              <div class="req-row__main">
+                <span class="req-row__title">{{ r.title }}</span>
+                <div class="req-row__meta text-body-2">
+                  <span class="tabular-nums"><v-icon icon="mdi-pound" size="16" aria-hidden="true" />{{ requestLabel(r.number) }}</span>
+                  <span class="tabular-nums"><v-icon icon="mdi-send-outline" size="16" aria-hidden="true" />{{ t('requests.sentAt', { date: dateTime(r.createdAt) }) }}</span>
+                  <span v-if="r.projectName"><v-icon icon="mdi-folder-outline" size="16" aria-hidden="true" />{{ r.projectName }}</span>
+                </div>
+                <div class="req-pending__hint text-body-2">{{ t(`inbox.mine.hint.${r.state}`) }}</div>
+                <div v-if="r.filedByName" class="text-body-2 text-medium-emphasis" data-testid="request-open-filed-by">{{ t('inbox.mine.filedBy', { name: r.filedByName }) }}</div>
+                <div v-if="r.filedForName" class="text-body-2 text-medium-emphasis" data-testid="request-open-filed-for">{{ t('inbox.mine.filedFor', { name: r.filedForName }) }}</div>
+                <div v-if="r.reason" class="req-open__reason text-body-2" data-testid="request-open-reason">
+                  <span class="font-weight-medium">{{ t('inbox.mine.reason') }}:</span> {{ r.reason }}
+                  <span v-if="r.deferUntil" class="d-block">{{ t('inbox.mine.until', { date: date(r.deferUntil) }) }}</span>
+                </div>
+                <div v-if="r.state === 'needs_info' && r.question" class="req-row__ask text-body-2 mt-2" data-testid="request-open-question">
+                  <v-icon icon="mdi-comment-question-outline" color="warning" size="18" aria-hidden="true" />
+                  <span><span class="font-weight-medium">{{ t('inbox.mine.question') }}:</span> {{ r.question }}</span>
+                </div>
+              </div>
+              <div class="req-open__side">
+                <StatusChip kind="myRequest" :value="r.state" data-testid="request-open-state" />
+                <div class="req-open__acts">
+                  <v-btn v-if="r.state === 'needs_info' && r.question" color="primary" size="small" data-testid="request-open-answer" @click="startAnswer(r)">{{ t('inbox.mine.answer') }}</v-btn>
+                  <v-btn v-if="r.canWithdraw" variant="text" size="small" data-testid="request-open-withdraw" @click="withdrawFor = r; actionError = ''">{{ t('inbox.mine.withdraw') }}</v-btn>
+                </div>
+              </div>
+            </div>
             <div v-for="r in pending" :key="r.proposalId" class="req-pending" :class="{ 'req-pending--declined': r.state === 'declined' }" data-testid="request-pending">
               <div class="req-row__main">
                 <!-- No link: the request becomes a work item only when the team takes it on. -->
@@ -187,6 +261,31 @@ function waitingAsk(r: MyRequest): string {
           </v-card>
         </section>
 
+        <AppDialog :model-value="!!answerFor" :title="t('inbox.mine.answerTitle')" :busy="busy" :dirty="!!answerText" data-testid="request-answer-dialog" @update:model-value="v => { if (!v) answerFor = null }">
+          <div class="d-flex flex-column ga-3">
+            <v-alert v-if="actionError" type="error" variant="tonal" density="compact">{{ actionError }}</v-alert>
+            <div v-if="answerFor?.question" class="req-row__ask text-body-2">
+              <v-icon icon="mdi-comment-question-outline" color="warning" size="18" aria-hidden="true" /><span>{{ answerFor.question }}</span>
+            </div>
+            <v-textarea v-model="answerText" :label="t('inbox.mine.answerLabel')" rows="3" auto-grow autofocus data-testid="request-answer-text" />
+          </div>
+          <template #actions>
+            <v-btn variant="text" :disabled="busy" @click="answerFor = null">{{ t('common.cancel') }}</v-btn>
+            <v-btn color="primary" variant="flat" :loading="busy" :disabled="!answerText.trim()" data-testid="request-answer-send" @click="sendAnswer">{{ t('common.send') }}</v-btn>
+          </template>
+        </AppDialog>
+        <ConfirmDialog
+          :model-value="!!withdrawFor"
+          :title="t('inbox.mine.withdrawTitle')"
+          :text="t('inbox.mine.withdrawText')"
+          :confirm-label="t('inbox.mine.withdraw')"
+          destructive
+          :busy="busy"
+          :error="actionError"
+          @update:model-value="v => { if (!v) withdrawFor = null }"
+          @confirm="withdraw"
+        />
+
         <v-card class="req-how" data-testid="request-help">
           <v-icon icon="mdi-message-text-outline" color="primary" size="24" aria-hidden="true" />
           <div class="req-how__text">
@@ -245,6 +344,10 @@ function waitingAsk(r: MyRequest): string {
 .req-pending .req-row__title:hover { text-decoration: none; }
 .req-pending__hint { margin-top: 4px; color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity)); }
 .req-pending--declined .req-row__title { color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity)); }
+.req-open { align-items: flex-start; }
+.req-open__reason { margin-top: 6px; padding-left: 8px; border-left: 3px solid rgb(var(--v-theme-warning-dot)); overflow-wrap: anywhere; }
+.req-open__side { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; flex: none; }
+.req-open__acts { display: flex; gap: 4px; }
 .req-how { display: flex; align-items: center; gap: 16px; padding: 16px; }
 .req-how__text { flex: 1 1 auto; min-width: 0; }
 @media (max-width: 959px) {
@@ -260,5 +363,6 @@ function waitingAsk(r: MyRequest): string {
   .req-done__date { display: none; }
   .req-how { flex-wrap: wrap; }
   .req-pending { flex-wrap: wrap; }
+  .req-open__side { align-items: flex-start; }
 }
 </style>

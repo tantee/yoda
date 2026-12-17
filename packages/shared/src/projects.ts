@@ -44,6 +44,14 @@ export const ProjectWorkflowSettings = z.object({
 })
 export type ProjectWorkflowSettings = z.infer<typeof ProjectWorkflowSettings>
 
+/**
+ * `projects.triage`: request triage for the project (docs/design/request-triage.md, 1.90.0; D1: on by default). With
+ * it on, every source files a request (คำขอ) and nothing becomes a work item until it is triaged; off keeps the
+ * earlier behaviour (create_work_item proposals, direct creation). Later phases add SLAs and categories here.
+ */
+export const ProjectTriage = z.object({ enabled: z.boolean().default(true) })
+export type ProjectTriage = z.infer<typeof ProjectTriage>
+
 export const Project = z.object({
   id: z.string().uuid(),
   name: z.string(),
@@ -59,6 +67,8 @@ export const Project = z.object({
    * default: on for `auto-assign` projects. `propose` projects never skip intake (the PM confirms it).
    */
   aiIntake: z.boolean().nullable().default(null),
+  /** Request triage (1.90.0): requests wait in the project's inbox until triaged. */
+  triage: ProjectTriage.default({ enabled: true }),
   /** May the project's AI (secretary, agent tasks) search the web and read pages (D6)? On by default. */
   webEnabled: z.boolean().default(true),
   /** 1.84.0: the project's working, team and commit language; each null or missing = the department's. */
@@ -166,6 +176,7 @@ export const ProjectPatch = z
     noAi: z.boolean(),
     aiBudgetUsd: AiBudgetUsd.nullable(),
     aiIntake: z.boolean().nullable(),
+    triage: ProjectTriage,
     webEnabled: z.boolean(),
     language: ProjectLanguage,
     webBlockedDomains: WebDomainList,

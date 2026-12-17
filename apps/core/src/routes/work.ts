@@ -26,6 +26,7 @@ import { eq } from 'drizzle-orm'
 import { z } from 'zod'
 import { workItems } from '../db/schema.js'
 import { notFound, requireSignedIn, requireStaff } from '../auth/plugin.js'
+import { requireDirectStart } from '../requests/service.js'
 import { getDiscussion } from '../discussions/queries.js'
 import { raiseFromTask } from '../discussions/service.js'
 import { runWork, type WorkCtx } from '../work/context.js'
@@ -122,7 +123,11 @@ export function workRoutes(app: FastifyInstance): void {
     const body = WorkItemCreate.parse(request.body)
     const me = request.me
     // createWorkItem answers 404 for non-members and unknown projects.
-    const workItemId = await runWork(app.deps, { id: me.id, kind: 'person' }, (ctx) => createWorkItem(ctx, me, id, body))
+    const workItemId = await runWork(app.deps, { id: me.id, kind: 'person' }, async (ctx) => {
+      // Request triage (1.90.0, D2): another member files a request (POST /projects/:id/requests), which the PM triages.
+      await requireDirectStart(ctx.tx, me, id)
+      return createWorkItem(ctx, me, id, body, { requestSource: 'manual' })
+    })
     return reply.status(201).send(await getWorkItemDetail(db(), me, workItemId))
   })
 

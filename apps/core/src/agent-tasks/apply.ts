@@ -27,6 +27,7 @@ import { aiTitle, sensitiveDefectIds } from '../defects/ai-view.js'
 import { respond } from '../discussions/service.js'
 import { notify } from '../notifications/service.js'
 import { lockProject } from '../projects/access.js'
+import { fileRequest, triageOn } from '../requests/service.js'
 import { createProposal } from '../proposals/service.js'
 import type { AiGateway } from '../ai/gateway.js'
 import { LOOKUP_FIRST_RULES } from '../ai/project-context.js'
@@ -394,7 +395,23 @@ async function applyActions(ctx: WorkCtx, me: Me, row: AgentTaskRow, item: WorkI
   if (followUps.length) {
     if (!(await memberRoles(ctx.tx, item.projectId, me.id)) && !me.isAdmin) throw forbidden()
     const [tpl] = await ctx.tx.select({ key: workflowTemplates.key }).from(workflowTemplates).where(eq(workflowTemplates.id, item.templateId))
+    // Request triage (1.90.0): with triage on, each follow-up waits in the project's request inbox instead.
+    const toInbox = await triageOn(ctx.tx, item.projectId)
     for (const f of followUps) {
+      if (toInbox) {
+        await fileRequest(ctx, {
+          projectId: item.projectId,
+          title: f.title,
+          summary: f.description,
+          templateKey: tpl?.key ?? null,
+          source: 'agent',
+          sourceRef: { agentTaskId: row.id, fromWorkItemId: item.id },
+          requesterId: me.id,
+          filedBy: me.id,
+          stateNote: 'งานต่อเนื่องที่ runner พบ (ใช้ผลของ runner กับงาน)',
+        })
+        continue
+      }
       await createProposal(ctx, {
         projectId: item.projectId,
         workItemId: item.id,

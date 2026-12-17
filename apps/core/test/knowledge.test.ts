@@ -37,6 +37,8 @@ async function newProject(): Promise<string> {
   for (const [who, roles] of [[pm, ['PM']], [dev, ['DEV']]] as [Who, string[]][]) {
     expect((await app.inject({ method: 'PUT', url: `/projects/${id}/members/${who.id}`, headers: auth(admin), payload: { roles } })).statusCode).toBe(200)
   }
+  // Request triage (1.90) off: a member creates work items directly here.
+  expect((await app.inject({ method: 'PATCH', url: `/projects/${id}`, headers: auth(admin), payload: { triage: { enabled: false } } })).statusCode).toBe(200)
   return id
 }
 

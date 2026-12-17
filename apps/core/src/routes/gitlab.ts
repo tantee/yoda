@@ -33,6 +33,7 @@ import {
 import { recordEvent, runWork } from '../work/context.js'
 import { canSeeProject, getWorkItemDetail } from '../work/queries.js'
 import { createWorkItem, isPmOrAdmin, lockItem } from '../work/engine.js'
+import { requireDirectStart } from '../requests/service.js'
 import { canManageProject } from '../projects/access.js'
 import { checkEvidenceUrl } from '../test-env/service.js'
 import { checkEnvImport } from '../projects/check-env-import.js'
@@ -342,8 +343,10 @@ export function gitlabRoutes(app: FastifyInstance): void {
         .where(and(eq(workItemRepos.repoId, repoId), eq(workItemRepos.issueIid, issue.iid)))
         .limit(1)
       if (linked) throw invalidState()
+      // D2: an import starts work, so with triage on only a PM (or an admin) imports; a member files a request.
+      await requireDirectStart(ctx.tx, me, id)
       // An issue carries no request type: its words are not read for policy signals, only the workflow's own floors.
-      const created = await createWorkItem(ctx, me, id, input, { repos: [{ repoId, issueIid: issue.iid, issueUrl: issue.web_url }], floor: { signals: false } })
+      const created = await createWorkItem(ctx, me, id, input, { repos: [{ repoId, issueIid: issue.iid, issueUrl: issue.web_url }], floor: { signals: false }, requestSource: 'gitlab' })
       await queueIssueSync(ctx, created, { withIssues: true })
       return created
     })

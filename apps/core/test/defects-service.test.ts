@@ -36,6 +36,8 @@ beforeEach(async () => {
     [qc, ['QC']],
     [dev, ['DEV']],
   ])
+  // Request triage (1.90) off: these tests create ordinary work items as the QC (Tester defects stay direct either way).
+  await deps.db.update(projects).set({ triage: { enabled: false } }).where(eq(projects.id, projectId))
 })
 afterEach(async () => {
   await app.close()

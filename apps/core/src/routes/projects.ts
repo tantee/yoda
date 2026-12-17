@@ -31,6 +31,7 @@ const toProject = (row: ProjectRow): Project =>
     autonomy: row.autonomy,
     aiBudgetUsd: row.aiBudgetUsd === null ? null : Number(row.aiBudgetUsd),
     aiIntake: row.aiIntake,
+    triage: row.triage ?? { enabled: true },
     webEnabled: row.webEnabled,
     language: row.language ?? {},
     webBlockedDomains: row.webBlockedDomains,
@@ -295,6 +296,8 @@ export function projectRoutes(app: FastifyInstance): void {
       const set: Partial<typeof projects.$inferInsert> = {}
       if (patch.autonomy !== undefined) set.autonomy = patch.autonomy
       if (patch.aiIntake !== undefined) set.aiIntake = patch.aiIntake
+      // Request triage (1.90.0, D1): the PM or an admin turns the request inbox off (or back on) for the project.
+      if (patch.triage !== undefined) set.triage = patch.triage
       if (patch.noAi !== undefined) set.noAi = patch.noAi
       // Web lookup (D6): the PM or an admin.
       if (patch.webEnabled !== undefined) set.webEnabled = patch.webEnabled

@@ -16,7 +16,7 @@ import { ChannelError, configuredChannels } from '../notifications/channels/inde
 import { availableChannels } from '../notifications/prefs.js'
 import { decideProposal, pendingForDecider, personAsMe } from '../proposals/service.js'
 import { secretaryChat } from '../secretary/chat.js'
-import { confirmIntake, editIntake, intakeCollecting } from '../secretary/intake.js'
+import { confirmIntake, editIntake, intakeCollecting, intakeOutcomeCard } from '../secretary/intake.js'
 import { RateLimiter } from '../settings/rate-limit.js'
 import { undoChatMessage } from '../timesheet/service.js'
 import { runWork } from '../work/context.js'
@@ -763,6 +763,11 @@ async function renderReply(deps: ChannelChatDeps, me: Me, channel: ChatChannel, 
     } else if (c.type === 'link') {
       const to = c.to.startsWith('/') && !c.to.startsWith('//') ? `${portal}${c.to}` : undefined
       parts.push([c.label, to].filter(Boolean).join('\n'))
+    } else if (c.type === 'request_filed') {
+      // Request triage (1.90.0): the request waits in the team's inbox.
+      line = me.isStaff
+        ? { th: `ส่งเข้ากล่องคำขอแล้ว R-${c.number}: ${c.title}`, en: 'Filed in the request inbox; the team triages it', url: `${portal}/requests` }
+        : { th: `ส่งคำขอถึงทีม IT แล้ว: ${c.title}`, en: 'Request sent to the IT team', url: `${portal}/requests` }
     } else if (c.type === 'proposal') {
       const p = props.find((x) => x.id === c.proposalId)
       if (!p) continue
@@ -951,8 +956,7 @@ export async function handleIntakeButton(
       return
     }
     const outcome = await runWork(deps, { id: me.id, kind: 'person' }, (ctx) => confirmIntake(ctx, me, conversationId, intakeId, version, channel))
-    const card: ActionCard = outcome.kind === 'work_item' ? { type: 'work_item_created', workItemId: outcome.workItemId, title: outcome.title } : { type: 'proposal', proposalId: outcome.proposalId }
-    const marker = outcome.kind === 'work_item' ? (outcome.byAi ? '[[intake.accepted]]' : '[[intake.created]]') : '[[intake.sent]]'
+    const { card, marker } = intakeOutcomeCard(outcome)
     const reply = await renderReply(deps, me, channel, marker, 'system', [card], 0, '')
     try {
       if (channel === 'line') await lineReply(d, to, reply, replyToken ? { replyToken, at: now(deps) } : null, now(deps))

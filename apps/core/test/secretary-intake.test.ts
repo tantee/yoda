@@ -4,7 +4,7 @@ import { and, eq } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { AiGateway } from '../src/ai/gateway.js'
-import { events, intakeSessions, notifications, proposals, tasks, workItems } from '../src/db/schema.js'
+import { events, intakeSessions, notifications, proposals, requests, tasks, workItems } from '../src/db/schema.js'
 import { InlineJobQueue } from '../src/jobs/queue.js'
 import { LiveBus } from '../src/live/bus.js'
 import { turnStream } from './ai-mocks.js'
@@ -33,10 +33,12 @@ function play(...turns: Turn[]) {
 const call = (who: Who, method: 'GET' | 'POST' | 'PATCH' | 'PUT', url: string, payload?: unknown) =>
   app.inject({ method, url, headers: auth(who), payload: payload as object | undefined })
 
-async function project(name: string, members: [Who, string[]][], autonomy: 'propose' | 'auto-assign' = 'propose'): Promise<string> {
+/** Request triage (1.90) is off here: these suites test the paths a project without triage keeps. */
+async function project(name: string, members: [Who, string[]][], autonomy: 'propose' | 'auto-assign' = 'propose', triage = false): Promise<string> {
   const { id } = (await call(admin, 'POST', '/projects', { name })).json() as { id: string }
   for (const [who, roles] of members) expect((await call(admin, 'PUT', `/projects/${id}/members/${who.id}`, { roles })).statusCode).toBe(200)
   if (autonomy === 'auto-assign') expect((await call(admin, 'PATCH', `/projects/${id}`, { autonomy })).statusCode).toBe(200)
+  if (!triage) expect((await call(admin, 'PATCH', `/projects/${id}`, { triage: { enabled: false } })).statusCode).toBe(200)
   return id
 }
 
@@ -318,8 +320,8 @@ describe('intake: summary, confirm, create', () => {
 })
 
 describe('intake: the AI completes intake in auto-assign projects', () => {
-  async function autoProject(opts: { aiIntake?: boolean; roles?: [Who, string[]][] } = {}): Promise<string> {
-    const p = await project('ระบบห้องยา', opts.roles ?? [[pm, ['PM']], [dev, ['DEV']], [qc, ['QC']]], 'auto-assign')
+  async function autoProject(opts: { aiIntake?: boolean; roles?: [Who, string[]][]; triage?: boolean } = {}): Promise<string> {
+    const p = await project('ระบบห้องยา', opts.roles ?? [[pm, ['PM']], [dev, ['DEV']], [qc, ['QC']]], 'auto-assign', opts.triage)
     if (opts.aiIntake !== undefined) expect((await call(pm, 'PATCH', `/projects/${p}`, { aiIntake: opts.aiIntake })).statusCode).toBe(200)
     await earlierRequest(p)
     return p
@@ -370,6 +372,28 @@ describe('intake: the AI completes intake in auto-assign projects', () => {
     const rows = await (await testDb()).select().from(proposals).where(eq(proposals.kind, 'create_work_item'))
     expect(rows.map((r) => (r.payload as { intake: { heldReason: string } }).intake.heldReason).sort()).toEqual(['AI ไม่มั่นใจในสรุปหรือขาดข้อมูล', 'งานมีความสำคัญสูงหรือเร่งด่วน'])
     expect(await (await testDb()).select().from(events).where(eq(events.type, 'work_item.intake_by_ai'))).toHaveLength(0)
+  })
+
+  it('triage on (1.90): staff in an auto-assign project whose request passes the gates still start at once (D13), recorded as a converted request', async () => {
+    const p = await autoProject({ triage: true })
+    const c = await personal(qc)
+    play(...completeBug(p))
+    await say(qc, c.id, 'พิมพ์ใบสั่งยาไม่ได้')
+    expect((await confirm(qc, c.id)).body.outcome).toMatchObject({ kind: 'work_item', byAi: true })
+    const wi = await newItem()
+    const [r] = await (await testDb()).select().from(requests).where(eq(requests.workItemId, wi.id))
+    expect(r).toMatchObject({ state: 'converted', source: 'chat' })
+  })
+
+  it('triage on (1.90): a member\'s request held by a gate (urgent) goes to the inbox with why, not to a proposal', async () => {
+    const p = await autoProject({ triage: true })
+    const c = await personal(nurse)
+    play(...completeBug(p, { urgency: 'urgent' }))
+    await say(nurse, c.id, 'พิมพ์ใบสั่งยาไม่ได้')
+    expect((await confirm(nurse, c.id)).body.outcome.kind).toBe('request')
+    expect(await (await testDb()).select().from(proposals).where(eq(proposals.kind, 'create_work_item'))).toHaveLength(0)
+    const [r] = await (await testDb()).select().from(requests).where(eq(requests.source, 'chat'))
+    expect(r).toMatchObject({ projectId: p, state: 'new', source: 'chat', stateNote: 'งานมีความสำคัญสูงหรือเร่งด่วน' })
   })
 
   it('staff in an auto-assign project: skipped too, and the advance guard rails still apply (G7: no DEV member)', async () => {

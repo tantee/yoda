@@ -13,7 +13,7 @@ import {
   type Priority,
   type WorkflowTemplateDef,
 } from '@yoda/shared'
-import { and, asc, desc, eq, inArray, isNull, like, lt, sql, type SQL } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, isNotNull, isNull, like, lt, or, sql, type SQL } from 'drizzle-orm'
 import { forbidden, notFound } from '../auth/plugin.js'
 import { departmentMonthUsage, monthUsage, projectsMonthSpend } from '../ai/gateway.js'
 import type { Db } from '../db/client.js'
@@ -32,6 +32,7 @@ import {
 import { listProjectRepos } from '../gitlab/repos.js'
 import { DAY_START } from '../work/assign.js'
 import { canSeeProject } from '../work/queries.js'
+import { requestAccess } from '../requests/service.js'
 import { bangkokDate, computeHealth, HEALTH_RULES, type HealthItem } from './health.js'
 import { isoWeek, weeklyRef } from './weekly.js'
 
@@ -314,13 +315,17 @@ async function peopleLoad(db: Db, projectId: string): Promise<PersonLoad[]> {
   )
 }
 
-async function recentEvents(db: Db, projectId: string): Promise<TimelineEvent[]> {
+/**
+ * `hideRequests`: leave out the events about requests not (yet) work (the shared space's inbox is not every member's).
+ * By type, not by `request_id`: that turns null when a request is deleted, and its events must stay hidden.
+ */
+async function recentEvents(db: Db, projectId: string, hideRequests = false): Promise<TimelineEvent[]> {
   const rows = await db
     .select({ e: events, actorName: people.displayName, workItemTitle: workItems.title })
     .from(events)
     .leftJoin(people, eq(people.id, events.actorId))
     .leftJoin(workItems, eq(workItems.id, events.workItemId))
-    .where(eq(events.projectId, projectId))
+    .where(and(eq(events.projectId, projectId), hideRequests ? or(sql`${events.type} not like 'request.%'`, isNotNull(events.workItemId)) : undefined))
     .orderBy(desc(events.seq))
     .limit(30)
   return rows.map(({ e, actorName, workItemTitle }) =>
@@ -397,7 +402,7 @@ export async function getProjectStatus(
   const [columns, load, timeline, repos, weekly] = await Promise.all([
     board(db, items),
     peopleLoad(db, projectId),
-    recentEvents(db, projectId),
+    recentEvents(db, projectId, project.kind === 'shared' && !(await requestAccess(db, me, projectId)).see),
     listProjectRepos(db, projectId),
     weeklySummaries(db, projectId, currentWeek),
   ])
