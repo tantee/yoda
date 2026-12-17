@@ -5,6 +5,7 @@ import {
   forAi,
   needsTranslation,
   redactSecretsInProse,
+  REQUIREMENT_KINDS,
   WorkspaceModel,
   WS_LIMITS,
   WsOp,
@@ -25,6 +26,7 @@ import { jsonValues } from '../ai/json-output.js'
 import { projectLanguages, toTeamLanguage } from '../ai/language.js'
 import { decideStep, recordFallback, runStep, type StepDeps, type StepProfile } from '../ai/steps.js'
 import { runWork } from '../work/context.js'
+import { postDesignMessage } from './design-turn.js'
 import { aiBlocked, alternativeOf, canEditWorkspace, endTurn, headOf, lockAlternative, lockWorkspace, putVersion, recentChat, requireEdit, startTurn, versionOf, visibleWorkspace, workspaceView, type AlternativeRow, type WorkspaceRow } from './service.js'
 import { markPinsSent, openPinsForTurn, sketchScreen, tieTurnRounds } from './screens.js'
 
@@ -173,6 +175,8 @@ function reasonOf(err: unknown): string {
 export async function postMessage(deps: TurnDeps, me: Me, id: string, text: string, opts: { signal?: AbortSignal; alternativeId?: string | null } = {}): Promise<WorkspaceView> {
   const { db } = deps
   const ws = await visibleWorkspace(db, me, id)
+  // 1.92.0: a design workspace's chat is the system designer's turn (design-turn.ts).
+  if (ws.kind === 'design') return postDesignMessage(deps, me, id, text, opts)
   await requireEdit(db, me, ws)
   const blocked = await aiBlocked(db, ws, deps.ai)
   if (blocked) throw turnError(blocked)
@@ -226,7 +230,7 @@ async function runTurn(deps: TurnDeps, me: Me, ws: WorkspaceRow, message: string
       description: 'Change the requirement: a list of operations, applied in order. Each one is checked on its own; refused ones come back with why (fix and send them again).',
       inputSchema: z.object({ ops: z.array(WsOp).min(1).max(30) }),
       execute: async ({ ops: batch }) => {
-        const r = applyOps(working, batch, 'ai')
+        const r = applyOps(working, batch, 'ai', REQUIREMENT_KINDS)
         working = r.model
         ops.push(...batch)
         texts.push(...r.texts)
@@ -254,7 +258,7 @@ async function runTurn(deps: TurnDeps, me: Me, ws: WorkspaceRow, message: string
             }
           }
         }
-        const r = applyOps(working, [{ op: 'add', kind: 'question', fields: { title: question, to, blocks } }], 'ai')
+        const r = applyOps(working, [{ op: 'add', kind: 'question', fields: { title: question, to, blocks } }], 'ai', REQUIREMENT_KINDS)
         if (!r.touched.length) return { recorded: false, refused: r.problems }
         working = r.model
         ops.push({ op: 'add', kind: 'question', fields: { title: question, to, blocks } })
@@ -341,7 +345,7 @@ async function runTurn(deps: TurnDeps, me: Me, ws: WorkspaceRow, message: string
         maxOutputTokens: TURN_MAX_OUTPUT_TOKENS,
         signal: opts.signal,
       })
-      const r = applyOps(start, object.ops, 'ai')
+      const r = applyOps(start, object.ops, 'ai', REQUIREMENT_KINDS)
       working = r.model
       ops.push(...object.ops)
       texts.push(...r.texts)
@@ -376,7 +380,7 @@ async function runTurn(deps: TurnDeps, me: Me, ws: WorkspaceRow, message: string
       const headNow = headOf(locked, lockedLine)
       if (headNow !== headOf(ws, line)) {
         const now = WorkspaceModel.parse((await versionOf(ctx.tx, ws.id, headNow)).model)
-        const re = applyOps(now, ops, 'ai')
+        const re = applyOps(now, ops, 'ai', REQUIREMENT_KINDS)
         if (!re.problems.length) {
           model = re.model
           // The re-applied texts are new objects: carry the translations over.

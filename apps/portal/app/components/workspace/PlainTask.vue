@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { onMounted, ref, useI18n } from '#imports'
-import type { WorkspaceMockDoc, WorkspacePinInput, WorkspacePlainView } from '@yoda/shared'
+import type { WorkspaceMockDoc, ScreenPinInput, WorkspacePlainView } from '@yoda/shared'
 
 /**
- * The requester's plain view on a task page (1.92.0): reads `/tasks/:id/workspace-plain` and shows nothing when the
+ * The requester's plain view on a task page (1.93.0): reads `/tasks/:id/workspace-plain` and shows nothing when the
  * task has none (core answers 404: not a requester task of a step with a requirements workspace, or none opened yet).
  */
 const props = defineProps<{ taskId: string }>()
@@ -23,7 +23,7 @@ async function load() {
 onMounted(load)
 
 const loadDoc = (roundId: string, state: string | null) => api<WorkspaceMockDoc>(`/tasks/${props.taskId}/workspace-plain/screens/${roundId}`, { query: state ? { state } : {} })
-async function pin(input: WorkspacePinInput) {
+async function pin(input: ScreenPinInput) {
   busy.value = true
   error.value = ''
   try {

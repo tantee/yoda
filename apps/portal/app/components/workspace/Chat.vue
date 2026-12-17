@@ -15,8 +15,10 @@ const props = defineProps<{
   /** The steps of the turn being worked on (live). */
   working: ChatStep[]
   error: string
-  /** The alternatives' names by id (1.92.0): a message said on an alternative is tagged with it. */
+  /** The alternatives' names by id (1.93.0): a message said on an alternative is tagged with it. */
   altNames?: Record<string, string>
+  /** The SA's design workspace (1.92.0): its own title, hint and suggestions. */
+  design?: boolean
 }>()
 const emit = defineEmits<{ send: [text: string]; version: [n: number] }>()
 const { t } = useI18n()
@@ -26,7 +28,8 @@ const list = ref<HTMLElement | null>(null)
 const opened = ref<Set<string>>(new Set())
 const closedKey = computed(() => chatClosedKey(props.ai))
 const lastStep = computed(() => props.working.at(-1)?.label ?? null)
-const suggestions = computed(() => [t('workspace.chat.suggest1'), t('workspace.chat.suggest2'), t('workspace.chat.suggest3')])
+const k = (key: string) => (props.design && ['title', 'empty', 'placeholder', 'suggest1', 'suggest2', 'suggest3'].includes(key) ? `workspace.design.chat.${key}` : `workspace.chat.${key}`)
+const suggestions = computed(() => [t(k('suggest1')), t(k('suggest2')), t(k('suggest3'))])
 
 function send(s = text.value) {
   const v = s.trim()
@@ -51,14 +54,14 @@ watch(
 </script>
 
 <template>
-  <section class="ws-chat" :aria-label="t('workspace.chat.title')" data-testid="ws-chat">
+  <section class="ws-chat" :aria-label="t(k('title'))" data-testid="ws-chat">
     <header class="ws-chat__head">
       <v-icon icon="mdi-creation-outline" color="ai" size="18" aria-hidden="true" />
-      <h2 class="text-subtitle-2">{{ t('workspace.chat.title') }}</h2>
+      <h2 class="text-subtitle-2">{{ t(k('title')) }}</h2>
       <v-chip v-if="!closedKey" size="x-small" color="ai" variant="tonal" class="ml-auto">{{ t('workspace.chat.stepwise') }}</v-chip>
     </header>
     <div ref="list" class="ws-chat__list" aria-live="polite">
-      <p v-if="!messages.length" class="text-body-2 text-medium-emphasis">{{ closedKey ? t('workspace.chat.emptyClosed') : t('workspace.chat.empty') }}</p>
+      <p v-if="!messages.length" class="text-body-2 text-medium-emphasis">{{ closedKey ? t('workspace.chat.emptyClosed') : t(k('empty')) }}</p>
       <div v-for="m in messages" :key="m.id" class="ws-msg" :class="`ws-msg--${m.authorKind}`" data-testid="ws-message">
         <div class="ws-msg__meta text-caption">
           <template v-if="m.authorKind === 'ai'"><v-icon icon="mdi-creation-outline" size="12" color="ai" aria-hidden="true" /> AI</template>
@@ -100,8 +103,8 @@ watch(
         <form class="ws-chat__form" @submit.prevent="send()">
           <v-textarea
             v-model="text"
-            :placeholder="t('workspace.chat.placeholder')"
-            :aria-label="t('workspace.chat.placeholder')"
+            :placeholder="t(k('placeholder'))"
+            :aria-label="t(k('placeholder'))"
             rows="2"
             auto-grow
             max-rows="6"

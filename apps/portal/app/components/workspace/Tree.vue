@@ -29,6 +29,13 @@ const ICON: Record<ReqTreeNode['kind'], string> = {
   entity: 'mdi-database-outline',
   stateMachine: 'mdi-state-machine',
   screen: 'mdi-monitor-cellphone',
+  component: 'mdi-cube-outline',
+  sequence: 'mdi-swap-horizontal',
+  table: 'mdi-database-outline',
+  api: 'mdi-api',
+  decision: 'mdi-scale-balance',
+  risk: 'mdi-alert-outline',
+  impact: 'mdi-file-tree-outline',
 }
 const flat = computed(() => {
   const out: { node: ReqTreeNode; depth: number }[] = []

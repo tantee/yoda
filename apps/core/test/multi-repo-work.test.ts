@@ -21,7 +21,7 @@ import { refreshMrHealth, sweepMrPipelines } from '../src/streams/health.js'
 import { autoFixPipeline } from '../src/work/followups.js'
 import { acceptRunnerResultAsSystem } from '../src/work/engine.js'
 import { FakeGitLab, startFakeGitLab } from './fake-gitlab.js'
-import { resetDb, testDb } from './helpers.js'
+import { classicDesignStep, resetDb, testDb } from './helpers.js'
 import { acceptStepAdvance, auth, login, makeApp, type Who } from './support.js'
 
 /** 1.79.2: a pipeline state the host reported for the merge request's current head (readiness trusts only that). */
@@ -157,6 +157,8 @@ async function designed(): Promise<string> {
   const res = await call(pm, 'POST', `/projects/${projectId}/work-items`, { title: 'Order note', templateKey: 'new-feature', requesterId: nurse.id })
   expect(res.statusCode).toBe(201)
   const id = (res.json() as WorkItemDetail).id
+  // The design hand-off as before the design workspace (1.92.0, tested in design-workspace.test.ts).
+  await classicDesignStep(id)
   await drive(id, 'accept-intake', pm, approve)
   await drive(id, 'draft-requirements', ba, { text: 'ข้อกำหนด' })
   await drive(id, 'answer-questions', nurse, { text: 'ตอบ' })

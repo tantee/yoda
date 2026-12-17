@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, useI18n, watch } from '#imports'
-import { ATTRIBUTE_TYPES, CARDINALITIES, FLOW_NODE_TYPES, findElement, NFR_CATEGORIES, PRIORITIES, shown, type WorkspaceModel, type WsKind, type WsOp } from '@yoda/shared'
+import { API_METHODS, ATTRIBUTE_TYPES, CARDINALITIES, COLUMN_KEYS, COLUMN_MARKS, COMPONENT_TYPES, DECISION_STATUSES, FLOW_NODE_TYPES, findElement, IMPACT_AREAS, IMPACT_CHANGES, MESSAGE_KINDS, NFR_CATEGORIES, PRIORITIES, RISK_LEVELS, shown, type WorkspaceModel, type WsKind, type WsOp } from '@yoda/shared'
 import { blankRow, EDIT_FIELDS, editOps, formOf, ROWS, type ElementForm } from '~/utils/workspace'
 
 /**
@@ -32,6 +32,8 @@ watch(
     if (kind.value === 'story' && !el) Object.assign(f, { role: '', want: '', so: '', ac: [], priority: 'should' })
     if (kind.value === 'activity' && !el) f.steps = []
     if (!el) for (const k of EDIT_FIELDS[kind.value]) if (ROWS[k] || k === 'finals' || k === 'stories') f[k] ??= []
+    // The design kinds (1.92.0): their row lists start empty, their choices at the schema's defaults.
+    if (!el && DESIGN_DEFAULTS[kind.value]) Object.assign(f, JSON.parse(JSON.stringify(DESIGN_DEFAULTS[kind.value])))
     before.value = JSON.parse(JSON.stringify(f))
     form.value = f
     if (kind.value === 'flow') {
@@ -45,6 +47,40 @@ watch(
   { immediate: true },
 )
 
+const DESIGN_DEFAULTS: Partial<Record<WsKind, ElementForm>> = {
+  component: { type: 'service', tech: '', uses: [], stories: [] },
+  sequence: { participants: [], messages: [], stories: [] },
+  table: { existing: false, columns: [], stories: [] },
+  api: { method: 'GET', path: '/', stories: [] },
+  decision: { status: 'proposed', options: [] },
+  risk: { level: 'medium' },
+  impact: { area: 'file', change: 'changed' },
+}
+/** The design kinds' choices: the value list and where its labels are under `workspace.design` (the HTTP methods are shown as they are). */
+const DESIGN_ENUMS: Record<string, { values: readonly string[]; key: string | null }> = {
+  type: { values: COMPONENT_TYPES, key: 'componentType' },
+  method: { values: API_METHODS, key: null },
+  status: { values: DECISION_STATUSES, key: 'status' },
+  level: { values: RISK_LEVELS, key: 'level' },
+  area: { values: IMPACT_AREAS, key: 'area' },
+  change: { values: IMPACT_CHANGES, key: 'change' },
+}
+const designEnum = (k: string, values = DESIGN_ENUMS[k]!.values, key = DESIGN_ENUMS[k]!.key) => values.map((v) => ({ value: v, title: key ? t(`workspace.design.${key}.${v}`) : v }))
+const messageKinds = computed(() => designEnum('', MESSAGE_KINDS, 'message'))
+const columnKeys = computed(() => designEnum('', COLUMN_KEYS, null))
+const columnMarks = computed(() => designEnum('', COLUMN_MARKS, 'mark'))
+type Row = Record<string, unknown>
+const rows = (k: string) => (form.value[k] as Row[] | undefined) ?? []
+function addRow(k: string) {
+  ;((form.value[k] ??= []) as Row[]).push(NEW_ROW[k]!())
+}
+const NEW_ROW: Record<string, () => Row> = {
+  uses: () => ({ to: '', label: '' }),
+  messages: () => ({ from: '', to: '', label: '', kind: 'call', group: '' }),
+  columns: () => ({ name: '', type: '', key: null, nullable: true, mark: 'new', note: '' }),
+  options: () => ({ title: '', why: '' }),
+}
+
 const opt = (list: { id: string; title: { team: string; en: string | null } }[]) => list.map((x) => ({ value: x.id, title: `${x.id} ${shown(x.title)}` }))
 const refItems = computed(() => ({
   feature: opt(props.model.features),
@@ -56,7 +92,13 @@ const refItems = computed(() => ({
   owner: opt(props.model.actors),
   entity: opt(props.model.entities),
   blocks: [...opt(props.model.stories), ...opt(props.model.rules), ...opt(props.model.flows), ...opt(props.model.useCases)],
+  component: opt((props.model.components ?? []).filter((c) => c.id !== props.target?.id)),
+  participants: [...opt(props.model.components ?? []), ...opt(props.model.actors)],
 }))
+const participantItems = computed(() => {
+  const chosen = new Set((form.value.participants as string[] | undefined) ?? [])
+  return refItems.value.participants.filter((x) => chosen.has(x.value))
+})
 const stepItems = computed(() => {
   const a = props.model.activities.find((x) => x.id === form.value.activity)
   return (a?.steps ?? []).map((s) => ({ value: s.id, title: shown(s.title) }))
@@ -96,7 +138,9 @@ const ops = computed<WsOp[]>(() => {
 })
 const dirty = computed(() => ops.value.length > 0)
 const title = computed(() => (props.target?.id ? `${props.target.id} · ${t(`workspace.kind.${kind.value}`)}` : t('workspace.edit.new', { kind: t(`workspace.kind.${kind.value}`) })))
-const textArea = (k: string) => ['detail', 'want', 'so', 'answer'].includes(k)
+const textArea = (k: string) => ['detail', 'want', 'so', 'answer', 'request', 'response', 'errors', 'context', 'consequences', 'mitigation'].includes(k)
+/** Code names (a table, an API path) are written as they are, in a monospace field. */
+const codeField = (k: string) => k === 'path' || (k === 'title' && kind.value === 'table')
 </script>
 
 <template>
@@ -135,6 +179,38 @@ const textArea = (k: string) => ['detail', 'want', 'so', 'answer'].includes(k)
         <v-select v-else-if="k === 'initial'" v-model="form.initial" :items="stateItems" :label="t('workspace.field.initial')" clearable :readonly="!canEdit" class="mb-2" />
         <v-select v-else-if="k === 'finals'" :model-value="(form.finals ?? []) as string[]" @update:model-value="(v: string[]) => (form.finals = v)" :items="stateItems" :label="t('workspace.field.finals')" multiple chips :readonly="!canEdit" class="mb-2" />
         <v-select v-else-if="k === 'owner' || k === 'entity'" v-model="form[k]" :items="refItems[k]" :label="t(`workspace.field.${k}`)" clearable :readonly="!canEdit" class="mb-2" />
+        <template v-else-if="k === 'uses' || k === 'messages' || k === 'columns' || k === 'options'">
+          <div class="ws-edit__label text-body-2 font-weight-medium">{{ t(`workspace.field.${k}`) }}</div>
+          <div v-for="(r, i) in rows(k)" :key="`${k}${i}`" class="ws-edit__row" :class="`ws-edit__row--${k}`" :data-testid="`ws-edit-${k}-row`">
+            <template v-if="k === 'uses'">
+              <v-select v-model="r.to" :items="refItems.component" density="compact" hide-details :readonly="!canEdit" :aria-label="t('workspace.edit.to')" :placeholder="t('workspace.edit.to')" />
+              <v-text-field v-model="r.label" density="compact" hide-details :readonly="!canEdit" :aria-label="t('workspace.edit.edgeLabel')" :placeholder="t('workspace.design.useLabel')" />
+            </template>
+            <template v-else-if="k === 'messages'">
+              <v-select v-model="r.from" :items="participantItems" density="compact" hide-details :readonly="!canEdit" :aria-label="t('workspace.edit.from')" :placeholder="t('workspace.edit.from')" />
+              <v-select v-model="r.to" :items="participantItems" density="compact" hide-details :readonly="!canEdit" :aria-label="t('workspace.edit.to')" :placeholder="t('workspace.edit.to')" />
+              <v-text-field v-model="r.label" density="compact" hide-details :readonly="!canEdit" :aria-label="t('workspace.design.messageLabel')" :placeholder="t('workspace.design.messageLabel')" />
+              <v-select v-model="r.kind" :items="messageKinds" density="compact" hide-details :readonly="!canEdit" :aria-label="t('workspace.design.messageKind')" />
+              <v-text-field v-model="r.group" density="compact" hide-details :readonly="!canEdit" :aria-label="t('workspace.design.group')" :placeholder="t('workspace.design.group')" />
+            </template>
+            <template v-else-if="k === 'columns'">
+              <v-text-field v-model="r.name" density="compact" hide-details class="ws-edit__code" :readonly="!canEdit" :aria-label="t('workspace.design.column')" :placeholder="t('workspace.design.column')" />
+              <v-text-field v-model="r.type" density="compact" hide-details class="ws-edit__code" :readonly="!canEdit" :aria-label="t('workspace.design.columnType')" :placeholder="t('workspace.design.columnType')" />
+              <v-select v-model="r.key" :items="columnKeys" density="compact" hide-details clearable :readonly="!canEdit" :aria-label="t('workspace.design.key')" :placeholder="t('workspace.design.key')" />
+              <v-select v-model="r.mark" :items="columnMarks" density="compact" hide-details :readonly="!canEdit" :aria-label="t('workspace.design.markLabel')" />
+              <v-text-field v-model="r.note" density="compact" hide-details :readonly="!canEdit" :aria-label="t('workspace.design.note')" :placeholder="t('workspace.design.note')" />
+            </template>
+            <template v-else>
+              <v-text-field v-model="r.title" density="compact" hide-details :readonly="!canEdit" :aria-label="t('workspace.design.option')" :placeholder="t('workspace.design.option')" />
+              <v-text-field v-model="r.why" density="compact" hide-details :readonly="!canEdit" :aria-label="t('workspace.design.why')" :placeholder="t('workspace.design.why')" />
+            </template>
+            <v-btn v-if="canEdit" icon="mdi-close" size="small" variant="text" :aria-label="t('workspace.edit.removeRow')" @click="rows(k).splice(i, 1)" />
+          </div>
+          <v-btn v-if="canEdit" size="small" variant="text" prepend-icon="mdi-plus" class="mb-3" :disabled="k === 'messages' && participantItems.length < 1" @click="addRow(k)">{{ t(`workspace.design.add.${k}`) }}</v-btn>
+        </template>
+        <v-select v-else-if="k in DESIGN_ENUMS" v-model="form[k]" :items="designEnum(k)" :label="t(`workspace.field.${k}`)" :readonly="!canEdit" class="mb-2" />
+        <v-select v-else-if="k === 'component'" v-model="form.component" :items="refItems.component" :label="t('workspace.field.component')" clearable :readonly="!canEdit" class="mb-2" />
+        <v-switch v-else-if="k === 'existing'" v-model="form.existing" :label="t('workspace.field.existing')" color="primary" inset density="compact" :readonly="!canEdit" />
         <v-select v-else-if="k === 'priority' || k === 'category' || k === 'to'" v-model="form[k]" :items="enumItems(k)" :label="t(`workspace.field.${k}`)" :readonly="!canEdit" class="mb-2" />
         <v-select v-else-if="k === 'step'" v-model="form.step" :items="stepItems" :label="t('workspace.field.step')" clearable :disabled="!stepItems.length" :readonly="!canEdit" class="mb-2" />
         <v-select
@@ -147,7 +223,7 @@ const textArea = (k: string) => ['detail', 'want', 'so', 'answer'].includes(k)
           class="mb-2"
         />
         <v-autocomplete
-          v-else-if="k === 'stories' || k === 'actors' || k === 'blocks'"
+          v-else-if="k === 'stories' || k === 'actors' || k === 'blocks' || k === 'participants'"
           :model-value="(form[k] ?? []) as string[]"
           @update:model-value="(v: string[]) => (form[k] = v)"
           :items="refItems[k]"
@@ -160,7 +236,7 @@ const textArea = (k: string) => ['detail', 'want', 'so', 'answer'].includes(k)
         />
         <v-switch v-else-if="k === 'system'" v-model="form.system" :label="t('workspace.field.system')" color="primary" inset density="compact" :readonly="!canEdit" />
         <v-textarea v-else-if="textArea(k)" v-model="form[k]" :label="t(`workspace.field.${k}`)" rows="2" auto-grow :readonly="!canEdit" class="mb-2" />
-        <v-text-field v-else v-model="form[k]" :label="t(`workspace.field.${k}`)" :readonly="!canEdit" :autofocus="k === 'title'" class="mb-2" />
+        <v-text-field v-else v-model="form[k]" :label="t(`workspace.field.${k === 'title' && kind === 'table' ? 'tableName' : k}`)" :readonly="!canEdit" :autofocus="k === 'title'" :class="['mb-2', { 'ws-edit__code': codeField(k) }]" />
       </template>
 
       <template v-if="kind === 'flow'">
@@ -203,8 +279,13 @@ const textArea = (k: string) => ['detail', 'want', 'so', 'answer'].includes(k)
 .ws-edit__cell { min-width: 0; display: flex; align-items: center; }
 .ws-edit__cell > * { flex: 1 1 auto; min-width: 0; }
 .ws-edit__row--edge { display: grid; grid-template-columns: 1fr auto 1fr 1fr auto; }
+.ws-edit__row--uses { display: grid; grid-template-columns: 1fr 1fr auto; }
+.ws-edit__row--messages { display: grid; grid-template-columns: 1fr 1fr 2fr 110px 1fr auto; }
+.ws-edit__row--columns { display: grid; grid-template-columns: 1.2fr 1fr 90px 120px 1.5fr auto; }
+.ws-edit__row--options { display: grid; grid-template-columns: 1fr 1fr auto; }
+.ws-edit__code :deep(input) { font-family: ui-monospace, monospace; }
 @media (max-width: 599px) {
-  .ws-edit__row--node, .ws-edit__row--edge { grid-template-columns: 1fr 1fr; }
+  .ws-edit__row--node, .ws-edit__row--edge, .ws-edit__row--uses, .ws-edit__row--messages, .ws-edit__row--columns, .ws-edit__row--options { grid-template-columns: 1fr 1fr; }
   .ws-edit__row--grid { grid-template-columns: 1fr 1fr !important; }
 }
 .ws-edit__id { font-family: ui-monospace, monospace; font-size: 12px; color: rgb(var(--v-theme-on-surface), 0.6); min-width: 48px; }

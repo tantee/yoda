@@ -64,7 +64,7 @@ const base: WsOp[] = [
   },
   { op: 'add', kind: 'question', fields: { title: 'แพทย์ลากะทันหัน ใครแจ้งผู้ป่วย?', to: 'team', blocks: ['US-6'] } },
   { op: 'add', kind: 'question', fields: { title: 'นับวันหยุดราชการใน 3 วันไหม', answer: 'ไม่นับ นับเฉพาะวันทำการ' } },
-  // 1.92.0: the data, a lifecycle and the screens.
+  // 1.93.0: the data, a lifecycle and the screens.
   {
     op: 'add',
     kind: 'entity',
@@ -196,11 +196,13 @@ function baseView(o: { noAi?: boolean; line?: boolean }): WorkspaceFullView {
     ai: o.noAi ? { available: false, reason: 'no_ai', turnsLeft: 0, busy: false } : { available: true, reason: null, turnsLeft: 46, busy: false },
     teamLang: 'th',
     questionsTask: { id: '00000000-0000-4000-8000-000000000005', state: 'accepted', newAnswers: 0 },
+    pins: [],
+    design: null,
     ...sampleScreensPart(o.line ?? false),
   }
 }
 
-// ---- 1.92.0: the mock screens, pins and alternatives ----
+// ---- 1.93.0: the mock screens, pins and alternatives ----
 
 const ALT = '00000000-0000-4000-8000-0000000000a1'
 const round = (n: number, key: string, source: 'sketch' | 'runner', states: { id: string; label: string }[], min: number, status: WorkspaceScreenRound['status'] = 'ready'): WorkspaceScreenRound => ({
@@ -243,7 +245,7 @@ const pin = (n: number, x: number, y: number, body: string, who: string, kind: '
 function sampleScreensPart(line: boolean) {
   return {
     screens: ROUNDS,
-    pins: [
+    screenPins: [
       pin(1, 0.5, 0.36, 'ควรบอกว่าเหลือเลื่อนได้อีกกี่ครั้งตรงนี้', 'คุณสมชาย (ผู้ขอ)', 'requester'),
       pin(2, 0.74, 0.62, 'ช่องเวลาเต็มแล้ว ควรเป็นสีเทากดไม่ได้', 'วิภา ทองดี', 'staff', 'sent'),
     ],
@@ -292,7 +294,7 @@ export function samplePlainView(): WorkspacePlainView {
     model,
     questions: [{ id: 'Q-3', title: 'เกินกำหนดเลื่อน แสดงเบอร์โทรคลินิกไหน (คลินิกหรือ call center)?', blocks: ['US-3'] }],
     screens: ROUNDS.filter((r) => r.status === 'ready'),
-    pins: [{ ...sampleScreensPart(false).pins[0]!, mine: true }, { ...sampleScreensPart(false).pins[0]!, id: '00000000-0000-4000-8000-000000000299', screenKey: null, roundId: null, state: null, x: null, y: null, elementId: 'US-3', body: 'ถ้าเลื่อนครบแล้ว อยากให้มีปุ่มโทรหาคลินิกเลย', mine: true }],
+    pins: [{ ...sampleScreensPart(false).screenPins[0]!, mine: true }, { ...sampleScreensPart(false).screenPins[0]!, id: '00000000-0000-4000-8000-000000000299', screenKey: null, roundId: null, state: null, x: null, y: null, elementId: 'US-3', body: 'ถ้าเลื่อนครบแล้ว อยากให้มีปุ่มโทรหาคลินิกเลย', mine: true }],
     canPin: true,
   }
 }

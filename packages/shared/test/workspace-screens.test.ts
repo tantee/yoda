@@ -13,13 +13,13 @@ import {
   plainModel,
   srsMarkdown,
   stateMermaid,
-  WorkspacePinInput,
+  ScreenPinInput,
   type WorkspaceModel,
   type WsOp,
 } from '../src/index.js'
 
 /**
- * Requirements workspace phase 2 (1.92.0): entities, lifecycles and screens in the model, the ER and state pictures
+ * Requirements workspace phase 2 (1.93.0): entities, lifecycles and screens in the model, the ER and state pictures
  * drawn by code (labels escaped like the flows), the SRS sections, the requester's plain model and the frame document.
  */
 function model(): WorkspaceModel {
@@ -135,10 +135,10 @@ describe('the mock frame', () => {
   })
 
   it('a pin is on a round at a point inside it, or on an element', () => {
-    expect(WorkspacePinInput.safeParse({ roundId: '00000000-0000-4000-8000-000000000001', x: 0.5, y: 0.5, body: 'x' }).success).toBe(true)
-    expect(WorkspacePinInput.safeParse({ elementId: 'US-1', body: 'x' }).success).toBe(true)
-    expect(WorkspacePinInput.safeParse({ roundId: '00000000-0000-4000-8000-000000000001', body: 'x' }).success).toBe(false)
-    expect(WorkspacePinInput.safeParse({ roundId: '00000000-0000-4000-8000-000000000001', x: 1.5, y: 0.5, body: 'x' }).success).toBe(false)
+    expect(ScreenPinInput.safeParse({ roundId: '00000000-0000-4000-8000-000000000001', x: 0.5, y: 0.5, body: 'x' }).success).toBe(true)
+    expect(ScreenPinInput.safeParse({ elementId: 'US-1', body: 'x' }).success).toBe(true)
+    expect(ScreenPinInput.safeParse({ roundId: '00000000-0000-4000-8000-000000000001', body: 'x' }).success).toBe(false)
+    expect(ScreenPinInput.safeParse({ roundId: '00000000-0000-4000-8000-000000000001', x: 1.5, y: 0.5, body: 'x' }).success).toBe(false)
   })
 
   it('wraps a page with the CSP first and the runtime last', () => {

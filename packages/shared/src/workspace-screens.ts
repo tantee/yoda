@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { WorkspaceModel, type WorkspaceView, type WsListKey } from './workspace.js'
 
 /**
- * The requirements workspace, phase 2 (1.92.0, docs/design/requirements-workspace.md §8, §6.3, §3.3): screen sketches
+ * The requirements workspace, phase 2 (1.93.0, docs/design/requirements-workspace.md §8, §6.3, §3.3): screen sketches
  * and runner rounds, pins, alternatives and the requester's plain view. The pages themselves never travel inside the
  * model: each round of a screen is kept apart, sanitized when it is saved, and shown only in a sandboxed frame.
  */
@@ -49,7 +49,7 @@ export const WorkspaceScreenRound = z.object({
 export type WorkspaceScreenRound = z.infer<typeof WorkspaceScreenRound>
 
 /** A pin: a comment on a point of a screen's state, or on an element of the model (§8.3, §3.3). */
-export const WorkspacePin = z.object({
+export const ScreenPin = z.object({
   id: z.string().uuid(),
   screenKey: z.string().nullable(),
   roundId: z.string().uuid().nullable(),
@@ -66,9 +66,9 @@ export const WorkspacePin = z.object({
   mine: z.boolean(),
   createdAt: z.string(),
 })
-export type WorkspacePin = z.infer<typeof WorkspacePin>
+export type ScreenPin = z.infer<typeof ScreenPin>
 
-export const WorkspacePinInput = z
+export const ScreenPinInput = z
   .object({
     roundId: z.string().uuid().optional(),
     state: z.string().max(24).optional(),
@@ -78,9 +78,9 @@ export const WorkspacePinInput = z
     body: z.string().trim().min(1).max(1000),
   })
   .refine((p) => (p.roundId ? p.x !== undefined && p.y !== undefined && !p.elementId : !!p.elementId), { message: 'a pin is on a screen (round, x, y) or on an element' })
-export type WorkspacePinInput = z.infer<typeof WorkspacePinInput>
+export type ScreenPinInput = z.infer<typeof ScreenPinInput>
 
-export const WorkspacePinAction = z.object({ action: z.enum(['resolve', 'question', 'reopen']) })
+export const ScreenPinAction = z.object({ action: z.enum(['resolve', 'question', 'reopen']) })
 
 /** A named alternative (ทางเลือก, D6): its own line of versions, forked from a version. */
 export const WorkspaceAlternative = z.object({
@@ -100,7 +100,7 @@ export const WorkspaceAlternativeAction = z.object({ action: z.enum(['adopt', 'p
 export const WorkspaceScreensPart = z.object({
   /** The newest round of each screen (and runner rounds still pending), newest first per screen. */
   screens: z.array(WorkspaceScreenRound).default([]),
-  pins: z.array(WorkspacePin).default([]),
+  screenPins: z.array(ScreenPin).default([]),
   alternatives: z.array(WorkspaceAlternative).default([]),
   /** The alternative looked at (null: the main line). */
   line: z.string().uuid().nullable().default(null),
@@ -109,7 +109,7 @@ export const WorkspaceScreensPart = z.object({
   polish: z.boolean().default(false),
 })
 export type WorkspaceScreensPart = z.infer<typeof WorkspaceScreensPart>
-/** `GET /workspaces/:id` as the page reads it (1.92.0). */
+/** `GET /workspaces/:id` as the page reads it (1.93.0). */
 export type WorkspaceFullView = WorkspaceView & WorkspaceScreensPart
 
 /** `GET /workspaces/:id/screens/:roundId`: the page, wrapped by Yoda (CSP, no network, its own small script). */
@@ -142,7 +142,7 @@ export const WorkspacePlainView = z.object({
   /** The open questions for the requester, with the elements each is about. */
   questions: z.array(z.object({ id: z.string(), title: z.string(), blocks: z.array(z.string()) })),
   screens: z.array(WorkspaceScreenRound),
-  pins: z.array(WorkspacePin),
+  pins: z.array(ScreenPin),
   canPin: z.boolean(),
 })
 export type WorkspacePlainView = z.infer<typeof WorkspacePlainView>

@@ -15,6 +15,8 @@ const props = defineProps<{
   agreed: boolean
   busy: boolean
   error: string
+  /** The design document (1.92.0) has its own title and checks. */
+  kind?: 'requirements' | 'design'
 }>()
 const emit = defineEmits<{ 'update:modelValue': [boolean]; handoff: []; download: [] }>()
 const { t } = useI18n()
@@ -26,13 +28,13 @@ const parts = computed(() => props.doc?.parts ?? [])
 </script>
 
 <template>
-  <AppDialog :model-value="modelValue" :title="t('workspace.doc.title', { n: doc?.n ?? '' })" size="editor" :busy="busy" scrollable data-testid="ws-document" @update:model-value="(v: boolean) => emit('update:modelValue', v)">
+  <AppDialog :model-value="modelValue" :title="t(kind === 'design' ? 'workspace.design.docTitle' : 'workspace.doc.title', { n: doc?.n ?? '' })" size="editor" :busy="busy" scrollable data-testid="ws-document" @update:model-value="(v: boolean) => emit('update:modelValue', v)">
     <v-skeleton-loader v-if="loading" type="article, paragraph@3" />
     <template v-else-if="doc">
       <ul class="ws-checks" data-testid="ws-doc-checks">
         <li v-for="c in doc.checks" :key="c.key" class="text-body-2">
           <v-icon :icon="c.ok ? 'mdi-check-circle' : 'mdi-alert-circle-outline'" :color="c.ok ? 'success' : 'warning-dot'" size="18" aria-hidden="true" />
-          {{ t(`workspace.doc.check.${c.key}`, { count: c.count, total: c.total }) }}
+          {{ t(`workspace.doc.check.${kind === 'design' && c.key !== 'agreed' && c.key !== 'questions' ? `design.${c.key}` : c.key}`, { count: c.count, total: c.total }) }}
         </li>
       </ul>
       <p v-if="doc.aiIntro" class="text-caption text-medium-emphasis mb-2"><v-icon icon="mdi-creation-outline" size="14" color="ai" aria-hidden="true" /> {{ t('workspace.doc.aiIntro') }}</p>

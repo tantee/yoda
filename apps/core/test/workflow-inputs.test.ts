@@ -7,7 +7,7 @@ import { buildContextPack, renderContextPack } from '../src/knowledge/context-pa
 import { newRunnerToken } from '../src/runners/tokens.js'
 import { runWork } from '../src/work/context.js'
 import { progressWorkItem } from '../src/work/engine.js'
-import { resetDb, testDb, testDeps } from './helpers.js'
+import { classicDesignStep, resetDb, testDb, testDeps } from './helpers.js'
 import { acceptStepAdvance, auth, login, makeApp, type Who } from './support.js'
 
 let app: FastifyInstance
@@ -51,6 +51,7 @@ async function toDev(): Promise<string> {
   const res = await call(pm, 'POST', `/projects/${p}/work-items`, { title: 'เพิ่มรายงานแล็บ', templateKey: 'software-change', requesterId: nurse.id })
   expect(res.statusCode).toBe(201)
   const id = (res.json() as WorkItemDetail).id
+  await classicDesignStep(id) // These tests drive the SA step as before the design workspace (1.92.0, tested in design-workspace.test.ts).
   await drive(id, 'accept-intake', pm, approve)
   await drive(id, 'draft-requirements', ba, { text: 'draft' })
   await drive(id, 'answer-questions', nurse, { text: 'รายวัน' })

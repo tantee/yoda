@@ -7,7 +7,7 @@ import { maskMockData, MOCK_CSP, mockTooComplex, MOCK_DEPTH_MAX, MOCK_RUNTIME_HA
 import { inlinePrototypePage, protoPath } from '../src/workspace/screens.js'
 
 /**
- * The mock screens' pages (1.92.0, requirements workspace §4.3): what the AI (or a runner's prototype) writes is
+ * The mock screens' pages (1.93.0, requirements workspace §4.3): what the AI (or a runner's prototype) writes is
  * sanitized on the way in and again on the way out, then wrapped with a CSP that lets nothing load or connect and only
  * Yoda's own script run. These are the XSS and exfiltration cases the security review asked for.
  */

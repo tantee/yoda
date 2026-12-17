@@ -1,11 +1,13 @@
 import {
+  PinInput,
+  ScreenPinAction,
+  ScreenPinInput,
+  SendBackInput,
   WorkspaceAlternativeAction,
   WorkspaceAlternativeInput,
   WorkspaceDocumentInput,
   WorkspaceMessageInput,
   WorkspaceOpsInput,
-  WorkspacePinAction,
-  WorkspacePinInput,
   WorkspacePolishInput,
   WorkspaceSketchInput,
   WorkspaceVersionInput,
@@ -18,16 +20,17 @@ import { HttpError, requireSignedIn, requireStaff } from '../auth/plugin.js'
 import { RateLimiter } from '../settings/rate-limit.js'
 import { HandOffInput, handOff, workspaceDocument } from '../workspace/document.js'
 import { actOnAlternative, createAlternative } from '../workspace/alternatives.js'
-import { actOnPin, addPin, addPlainPin, plainScreenDoc, plainView, polishScreens, screenDoc, screensPart, sketchFromButton } from '../workspace/screens.js'
+import { actOnScreenPin, addPlainPin, addScreenPin, plainScreenDoc, plainView, polishScreens, screenDoc, screensPart, sketchFromButton } from '../workspace/screens.js'
 import { agreeVersion, editWorkspace, enableWorkspace, importAnswers, openWorkspace, restoreVersion, visibleWorkspace, workspaceDiff, workspaceVersion, workspaceView } from '../workspace/service.js'
 import { postMessage } from '../workspace/turn.js'
+import { addPin, rebaseWorkspace, resolvePin, sendBackFromDesign } from '../workspace/design.js'
 
 const IdParams = z.object({ id: z.string().uuid() })
 const VersionParams = IdParams.extend({ n: z.coerce.number().int().min(1) })
+const PinParams = IdParams.extend({ pinId: z.string().uuid() })
 const DiffQuery = z.object({ from: z.coerce.number().int().min(1), to: z.coerce.number().int().min(1) })
 const LineQuery = z.object({ line: z.string().uuid().optional() })
 const AltParams = IdParams.extend({ altId: z.string().uuid() })
-const PinParams = IdParams.extend({ pinId: z.string().uuid() })
 const RoundParams = IdParams.extend({ roundId: z.string().uuid() })
 const StateQuery = z.object({ state: z.string().max(24).regex(/^[a-z0-9_-]*$/).optional() })
 
@@ -46,14 +49,14 @@ export function workspaceRoutes(app: FastifyInstance): void {
     { max: 10, windowMs: 60_000 },
     { max: 30, windowMs: 3_600_000 },
   ])
-  // 1.92.0: sketches by the button (each is a drawing call; the day's 20 a workspace still apply), pins and polish rounds.
+  // 1.93.0: sketches by the button (each is a drawing call; the day's 20 a workspace still apply), pins and polish rounds.
   const sketchLimit = new RateLimiter([{ max: 6, windowMs: 60_000 }])
   const pinLimit = new RateLimiter([
     { max: 30, windowMs: 60_000 },
     { max: 200, windowMs: 3_600_000 },
   ])
   const polishLimit = new RateLimiter([{ max: 5, windowMs: 3_600_000 }])
-  /** The view with the screens, pins and alternatives (1.92.0), on the main line or an alternative. */
+  /** The view with the screens, pins and alternatives (1.93.0), on the main line or an alternative. */
   const fullView = async (me: Me, id: string, line?: string | null): Promise<WorkspaceFullView> => {
     const view = await workspaceView(deps(), me, id, { line: line ?? null })
     const ws = await visibleWorkspace(deps().db, me, id)
@@ -161,7 +164,7 @@ export function workspaceRoutes(app: FastifyInstance): void {
     return workspaceDocument(deps(), request.me, id, WorkspaceDocumentInput.parse(request.body))
   })
 
-  // ---- 1.92.0: alternatives, screens, pins, the runner polish and the requester's plain view ----
+  // ---- 1.93.0: alternatives, screens, pins, the runner polish and the requester's plain view ----
 
   app.post('/workspaces/:id/alternatives', async (request, reply) => {
     requireStaff(request)
@@ -197,18 +200,18 @@ export function workspaceRoutes(app: FastifyInstance): void {
     return screenDoc(deps(), request.me, id, roundId, StateQuery.parse(request.query).state ?? null)
   })
 
-  app.post('/workspaces/:id/pins', async (request, reply) => {
+  app.post('/workspaces/:id/screen-pins', async (request, reply) => {
     requireStaff(request)
     limit(pinLimit, request, reply)
     const { id } = IdParams.parse(request.params)
-    return addPin(deps(), request.me, id, WorkspacePinInput.parse(request.body))
+    return addScreenPin(deps(), request.me, id, ScreenPinInput.parse(request.body))
   })
 
-  app.post('/workspaces/:id/pins/:pinId', async (request, reply) => {
+  app.post('/workspaces/:id/screen-pins/:pinId', async (request, reply) => {
     requireStaff(request)
     limit(writeLimit, request, reply)
     const { id, pinId } = PinParams.parse(request.params)
-    await actOnPin(deps(), request.me, id, pinId, WorkspacePinAction.parse(request.body).action)
+    await actOnScreenPin(deps(), request.me, id, pinId, ScreenPinAction.parse(request.body).action)
     return fullView(request.me, id, LineQuery.parse(request.query).line)
   })
 
@@ -238,11 +241,57 @@ export function workspaceRoutes(app: FastifyInstance): void {
     requireSignedIn(request)
     limit(pinLimit, request, reply)
     const { id } = IdParams.parse(request.params)
-    return addPlainPin(deps(), request.me, id, WorkspacePinInput.parse(request.body))
+    return addPlainPin(deps(), request.me, id, ScreenPinInput.parse(request.body))
   })
 
-  app.post('/workspaces/:id/handoff', async (request) => {
+  // 1.92.0, the design workspace: DEV review pins, a requirement gap sent back to the BA, and a design moved onto a
+  // newer agreed requirement. Each is a write (the change limit); a send-back also has its own (it moves the item).
+  const sendBackLimit = new RateLimiter([
+    { max: 5, windowMs: 60_000 },
+    { max: 20, windowMs: 3_600_000 },
+  ])
+  app.post('/workspaces/:id/pins', async (request, reply) => {
     requireStaff(request)
+    limit(writeLimit, request, reply)
+    const { id } = IdParams.parse(request.params)
+    await addPin(deps(), request.me, id, PinInput.parse(request.body))
+    return fullView(request.me, id)
+  })
+
+  app.post('/workspaces/:id/pins/:pinId/resolve', async (request, reply) => {
+    requireStaff(request)
+    limit(writeLimit, request, reply)
+    const { id, pinId } = PinParams.parse(request.params)
+    await resolvePin(deps(), request.me, id, pinId)
+    return fullView(request.me, id)
+  })
+
+  app.post('/workspaces/:id/send-back', async (request, reply) => {
+    requireStaff(request)
+    limit(writeLimit, request, reply)
+    limit(sendBackLimit, request, reply)
+    const { id } = IdParams.parse(request.params)
+    return sendBackFromDesign(deps(), request.me, id, SendBackInput.parse(request.body))
+  })
+
+  app.post('/workspaces/:id/rebase', async (request, reply) => {
+    requireStaff(request)
+    limit(writeLimit, request, reply)
+    const { id } = IdParams.parse(request.params)
+    await rebaseWorkspace(deps(), request.me, id)
+    return fullView(request.me, id)
+  })
+
+  // A hand-off submits a task (and a design's writes files to storage): 5 a minute, 30 an hour, on top of the change
+  // limit (security review of #179, M1).
+  const handOffLimit = new RateLimiter([
+    { max: 5, windowMs: 60_000 },
+    { max: 30, windowMs: 3_600_000 },
+  ])
+  app.post('/workspaces/:id/handoff', async (request, reply) => {
+    requireStaff(request)
+    limit(writeLimit, request, reply)
+    limit(handOffLimit, request, reply)
     const { id } = IdParams.parse(request.params)
     return handOff(deps(), request.me, id, HandOffInput.parse(request.body))
   })

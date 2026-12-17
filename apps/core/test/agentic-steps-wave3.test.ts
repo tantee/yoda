@@ -11,7 +11,7 @@ import { InlineJobQueue } from '../src/jobs/queue.js'
 import { LiveBus } from '../src/live/bus.js'
 import { coordinatorTick } from '../src/coordinator/service.js'
 import { turnStream } from './ai-mocks.js'
-import { mockModels, resetDb, testConfig, testDb } from './helpers.js'
+import { classicDesignStep, mockModels, resetDb, testConfig, testDb } from './helpers.js'
 import { acceptStepAdvance, auth, login, makeApp, type Who } from './support.js'
 
 /**
@@ -89,6 +89,7 @@ async function phased(): Promise<{ id: string; projectId: string; children: stri
   }
   const res = await call(pm, 'POST', `/projects/${projectId}/work-items`, { title: 'ระบบชำระเงิน', templateKey: 'new-feature', requesterId: nurse.id })
   const id = (res.json() as WorkItemDetail).id
+  await classicDesignStep(id) // These tests drive the SA step as before the design workspace (1.92.0, tested in design-workspace.test.ts).
   await drive(id, 'accept-intake', pm, approve)
   await drive(id, 'draft-requirements', ba, { text: 'ข้อกำหนด' })
   await drive(id, 'answer-questions', nurse, { text: 'ตอบ' })

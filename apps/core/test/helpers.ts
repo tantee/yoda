@@ -190,3 +190,33 @@ export async function linkOwnRecord(staffId: string, personId: string): Promise<
   const { eq } = await import('drizzle-orm')
   await (await testDb()).update(staffProfiles).set(linkSet(personId, 'hr')).where(eq(staffProfiles.id, staffId))
 }
+
+/**
+ * Puts a work item on its template as it was before the design workspace (1.92.0): `draft-design` an AI draft that
+ * produces the design itself, no `design-system` task and no workspace in the SA step. For the tests of the agentic
+ * draft machinery (tools, `ask_runner`, waits) and of the steps after the design, which use `draft-design` as their
+ * staff-facing AI draft. The item gets its own copy of the template (the shared one is left as it is).
+ */
+export async function classicDesignStep(itemId: string): Promise<void> {
+  const { workItems, workflowTemplates } = await import('../src/db/schema.js')
+  const { eq } = await import('drizzle-orm')
+  const db = await testDb()
+  const [item] = await db.select().from(workItems).where(eq(workItems.id, itemId))
+  const [tpl] = await db.select().from(workflowTemplates).where(eq(workflowTemplates.id, item!.templateId))
+  const def = structuredClone(tpl!.definition) as { key: string; steps: { tasks: Record<string, unknown>[] }[] }
+  const swap = (list: unknown) => (Array.isArray(list) ? [...new Set(list.map((k) => (k === 'design-system' ? 'draft-design' : k)))] : list)
+  for (const step of def.steps) {
+    step.tasks = step.tasks.filter((t) => t.key !== 'design-system')
+    for (const t of step.tasks) {
+      if (t.workspace === 'design') delete t.workspace
+      if (t.key === 'draft-design') t.produces = 'design'
+      if (t.dependsOn) t.dependsOn = swap(t.dependsOn)
+      if (t.inputs) t.inputs = swap(t.inputs)
+    }
+  }
+  const [copy] = await db
+    .insert(workflowTemplates)
+    .values({ key: `${def.key}~classic-${itemId.slice(0, 8)}`, version: tpl!.version, definition: def })
+    .returning()
+  await db.update(workItems).set({ templateId: copy!.id }).where(eq(workItems.id, itemId))
+}

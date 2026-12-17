@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, useI18n, watch } from '#imports'
-import { flowMermaid, shown, type WorkspaceMockDoc, type WorkspacePinInput, type WorkspacePlainView } from '@yoda/shared'
+import { flowMermaid, shown, type WorkspaceMockDoc, type ScreenPinInput, type WorkspacePlainView } from '@yoda/shared'
 
 /**
  * The requester's plain view (requirements workspace D10, phase 2), on the requester's `answer-questions` and
@@ -9,7 +9,7 @@ import { flowMermaid, shown, type WorkspaceMockDoc, type WorkspacePinInput, type
  * the team sees it in the workspace. Read-only otherwise. `WorkspacePlainTask` reads it for a task.
  */
 const props = defineProps<{ view: WorkspacePlainView; loadDoc: (roundId: string, state: string | null) => Promise<WorkspaceMockDoc>; busy: boolean; error: string }>()
-const emit = defineEmits<{ pin: [input: WorkspacePinInput] }>()
+const emit = defineEmits<{ pin: [input: ScreenPinInput] }>()
 const { t } = useI18n()
 const commenting = ref<string | null>(null)
 const comment = ref('')
@@ -21,7 +21,7 @@ const myPins = (elementId: string) => props.view.pins.filter((p) => p.elementId 
 const sentence = (s: (typeof stories.value)[number]) =>
   shown(s.want) ? t(shown(s.so) ? 'workspace.plain.story' : 'workspace.plain.storyNoSo', { role: shown(s.role) || t('workspace.plain.someone'), want: shown(s.want), so: shown(s.so) }) : shown(s.title)
 
-function pin(input: WorkspacePinInput) {
+function pin(input: ScreenPinInput) {
   emit('pin', input)
 }
 /** The comment box closes once the pin is saved (the parent sends a new view). */

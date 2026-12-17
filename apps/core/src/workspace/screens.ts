@@ -14,8 +14,8 @@ import {
   WorkspaceModel,
   type Me,
   type WorkspaceMockDoc,
-  type WorkspacePin,
-  type WorkspacePinInput,
+  type ScreenPin,
+  type ScreenPinInput,
   type WorkspacePlainView,
   type WorkspaceScreenRound,
   type WorkspaceScreensPart,
@@ -26,7 +26,7 @@ import { unzip, type Unzipped } from 'fflate'
 import { z } from 'zod'
 import { forbidden, HttpError, invalidState, notFound } from '../auth/plugin.js'
 import type { Db, Tx } from '../db/client.js'
-import { agentTasks, attachments, people, projectMembers, projects, tasks, workItems, workspaceMessages, workspacePins, workspaces, workspaceScreens } from '../db/schema.js'
+import { agentTasks, attachments, people, projectMembers, projects, tasks, workItems, workspaceMessages, workspaceScreenPins, workspaces, workspaceScreens } from '../db/schema.js'
 import type { Storage } from '../storage/s3.js'
 import { projectLanguages } from '../ai/language.js'
 import { searchKnowledge } from '../knowledge/search.js'
@@ -44,7 +44,7 @@ import { maskMockData, mockDataProblems, mockDocument, rememberSanitized, stored
 import { aiBlocked, alternativeOf, canEditWorkspace, headOf, lockWorkspace, putVersion, requireEdit, versionOf, visibleWorkspace, type WorkspaceDeps, type WorkspaceRow } from './service.js'
 
 /**
- * The mock UI of the requirements workspace (1.92.0, docs/design/requirements-workspace.md §8): sketches by the built-in
+ * The mock UI of the requirements workspace (1.93.0, docs/design/requirements-workspace.md §8): sketches by the built-in
  * AI (`sketchScreen`, from the chat's `sketch_screen` or the screen's button), polished rounds by a runner with the
  * design skill (`polishScreens`, imported back by `importRunnerRounds`), pins on screens and elements, and the
  * requester's plain view (§3.3, D10). Pages are sanitized on save and shown only in the sandboxed frame (`mock.ts`).
@@ -52,7 +52,7 @@ import { aiBlocked, alternativeOf, canEditWorkspace, headOf, lockWorkspace, putV
 
 type Conn = Db | Tx
 type RoundRow = typeof workspaceScreens.$inferSelect
-type PinRow = typeof workspacePins.$inferSelect
+type PinRow = typeof workspaceScreenPins.$inferSelect
 export type ScreensDeps = WorkspaceDeps & { storage?: Storage }
 
 const unprocessable = (reason: string) => new HttpError(422, { error: 'bad_request', reason })
@@ -132,7 +132,7 @@ async function shownRounds(db: Conn, ws: WorkspaceRow, lineId: string | null, ke
   return roundViews(db, out)
 }
 
-function pinView(p: PinRow, who: Map<string, string>, me: Me): WorkspacePin {
+function pinView(p: PinRow, who: Map<string, string>, me: Me): ScreenPin {
   return {
     id: p.id,
     screenKey: p.screenKey,
@@ -143,20 +143,20 @@ function pinView(p: PinRow, who: Map<string, string>, me: Me): WorkspacePin {
     elementId: p.elementId,
     body: p.body,
     authorName: p.authorId ? (who.get(p.authorId) ?? null) : null,
-    authorKind: p.authorKind as WorkspacePin['authorKind'],
-    status: p.status as WorkspacePin['status'],
+    authorKind: p.authorKind as ScreenPin['authorKind'],
+    status: p.status as ScreenPin['status'],
     mine: p.authorId === me.id,
     createdAt: p.createdAt.toISOString(),
   }
 }
 
 /** Pins of a workspace not resolved (newest 300), or only `authorId`'s (the requester sees their own). */
-async function pinsOf(db: Conn, me: Me, workspaceId: string, opts: { authorId?: string } = {}): Promise<WorkspacePin[]> {
+async function pinsOf(db: Conn, me: Me, workspaceId: string, opts: { authorId?: string } = {}): Promise<ScreenPin[]> {
   const rows = await db
     .select()
-    .from(workspacePins)
-    .where(and(eq(workspacePins.workspaceId, workspaceId), ne(workspacePins.status, 'resolved'), opts.authorId ? eq(workspacePins.authorId, opts.authorId) : undefined))
-    .orderBy(desc(workspacePins.createdAt))
+    .from(workspaceScreenPins)
+    .where(and(eq(workspaceScreenPins.workspaceId, workspaceId), ne(workspaceScreenPins.status, 'resolved'), opts.authorId ? eq(workspaceScreenPins.authorId, opts.authorId) : undefined))
+    .orderBy(desc(workspaceScreenPins.createdAt))
     .limit(WORKSPACE_PINS_MAX)
   const who = await names(db, rows.map((r) => r.authorId))
   return rows.reverse().map((p) => pinView(p, who, me))
@@ -172,7 +172,7 @@ async function sketchesToday(db: Conn, workspaceId: string, day = bangkokDay()):
   return r?.n ?? 0
 }
 
-/** What `GET /workspaces/:id` adds for the screens (1.92.0). Brings finished runner rounds in first. */
+/** What `GET /workspaces/:id` adds for the screens (1.93.0). Brings finished runner rounds in first. */
 export async function screensPart(deps: ScreensDeps, me: Me, ws: WorkspaceRow, lineId: string | null): Promise<WorkspaceScreensPart> {
   const { db } = deps
   // The runner's pages are never imported here (a view must stay cheap: review of PR #181, M2): a hand-back queues the
@@ -183,7 +183,7 @@ export async function screensPart(deps: ScreensDeps, me: Me, ws: WorkspaceRow, l
   const [p] = await db.select({ noAi: projects.noAi }).from(projects).where(eq(projects.id, ws.projectId))
   return {
     screens: await shownRounds(db, ws, lineId),
-    pins: await pinsOf(db, me, ws.id),
+    screenPins: await pinsOf(db, me, ws.id),
     alternatives: await alternativesOf(db, ws.id),
     line: lineId,
     sketchesLeft: canEdit && !blocked ? Math.max(0, WORKSPACE_DAILY_SKETCHES - (await sketchesToday(db, ws.id))) : 0,
@@ -323,9 +323,9 @@ export async function sketchScreen(
   try {
     const langs = await projectLanguages(db, deps.config, ws.projectId)
     const pins = await db
-      .select({ body: workspacePins.body, state: workspacePins.state, x: workspacePins.x, y: workspacePins.y })
-      .from(workspacePins)
-      .where(and(eq(workspacePins.workspaceId, ws.id), eq(workspacePins.screenKey, screen.id), eq(workspacePins.status, 'open')))
+      .select({ body: workspaceScreenPins.body, state: workspaceScreenPins.state, x: workspaceScreenPins.x, y: workspaceScreenPins.y })
+      .from(workspaceScreenPins)
+      .where(and(eq(workspaceScreenPins.workspaceId, ws.id), eq(workspaceScreenPins.screenKey, screen.id), eq(workspaceScreenPins.status, 'open')))
       .limit(20)
     const [prev] = await db
       .select({ html: workspaceScreens.html })
@@ -386,7 +386,7 @@ export async function sketchScreen(
       const [r] = await ctx.tx.select({ round: workspaceScreens.round }).from(workspaceScreens).where(eq(workspaceScreens.id, roundId))
       await recordEvent(ctx, { type: 'workspace.screen_created', projectId: ws.projectId, workItemId: ws.workItemId, taskId: ws.taskId, payload: { workspaceId: ws.id, screenKey: screen.id, round: r?.round ?? 0, source: 'sketch' } })
       // The pins it was given are answered by this round.
-      await ctx.tx.update(workspacePins).set({ status: 'sent', updatedAt: sql`now()` }).where(and(eq(workspacePins.workspaceId, ws.id), eq(workspacePins.screenKey, screen.id), eq(workspacePins.status, 'open')))
+      await ctx.tx.update(workspaceScreenPins).set({ status: 'sent', updatedAt: sql`now()` }).where(and(eq(workspaceScreenPins.workspaceId, ws.id), eq(workspaceScreenPins.screenKey, screen.id), eq(workspaceScreenPins.status, 'open')))
       await pruneRounds(ctx.tx, ws.id, screen.id)
     })
     const [row] = await db.select(roundColumns).from(workspaceScreens).where(eq(workspaceScreens.id, roundId))
@@ -446,7 +446,7 @@ export async function sketchFromButton(deps: ScreensDeps, me: Me, id: string, in
 // ---------------------------------------------------------------------------------------------------------------
 // Pins (§8.3, §3.3)
 
-async function addPinRow(db: Db, me: Me, ws: WorkspaceRow, input: WorkspacePinInput, author: { kind: 'staff' | 'requester'; taskId: string | null }, model: WorkspaceModel): Promise<string> {
+async function addPinRow(db: Db, me: Me, ws: WorkspaceRow, input: ScreenPinInput, author: { kind: 'staff' | 'requester'; taskId: string | null }, model: WorkspaceModel): Promise<string> {
   let screenKey: string | null = null
   if (input.roundId) {
     const [r] = await db.select({ key: workspaceScreens.screenKey, states: workspaceScreens.states }).from(workspaceScreens).where(and(eq(workspaceScreens.id, input.roundId), eq(workspaceScreens.workspaceId, ws.id), eq(workspaceScreens.status, 'ready')))
@@ -461,18 +461,18 @@ async function addPinRow(db: Db, me: Me, ws: WorkspaceRow, input: WorkspacePinIn
   }
   return db.transaction(async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`workspace-pins:${ws.id}`}, 0))`)
-    const [{ n } = { n: 0 }] = await tx.select({ n: sql<number>`count(*)::int` }).from(workspacePins).where(and(eq(workspacePins.workspaceId, ws.id), ne(workspacePins.status, 'resolved')))
+    const [{ n } = { n: 0 }] = await tx.select({ n: sql<number>`count(*)::int` }).from(workspaceScreenPins).where(and(eq(workspaceScreenPins.workspaceId, ws.id), ne(workspaceScreenPins.status, 'resolved')))
     if (n >= WORKSPACE_PINS_MAX) throw invalidState('too_many_pins')
     // A requester has their own share, and never the last room the team needs (review of PR #181, L4).
     if (author.kind === 'requester') {
       const [{ mine } = { mine: 0 }] = await tx
         .select({ mine: sql<number>`count(*)::int` })
-        .from(workspacePins)
-        .where(and(eq(workspacePins.workspaceId, ws.id), eq(workspacePins.authorId, me.id), ne(workspacePins.status, 'resolved')))
+        .from(workspaceScreenPins)
+        .where(and(eq(workspaceScreenPins.workspaceId, ws.id), eq(workspaceScreenPins.authorId, me.id), ne(workspaceScreenPins.status, 'resolved')))
       if (mine >= WORKSPACE_REQUESTER_PINS_MAX || n >= WORKSPACE_PINS_MAX - WORKSPACE_STAFF_PINS_KEPT) throw invalidState('too_many_pins')
     }
     const [p] = await tx
-      .insert(workspacePins)
+      .insert(workspaceScreenPins)
       .values({
         workspaceId: ws.id,
         screenId: input.roundId ?? null,
@@ -486,13 +486,13 @@ async function addPinRow(db: Db, me: Me, ws: WorkspaceRow, input: WorkspacePinIn
         authorKind: author.kind,
         taskId: author.taskId,
       })
-      .returning({ id: workspacePins.id })
+      .returning({ id: workspaceScreenPins.id })
     return p!.id
   })
 }
 
-/** `POST /workspaces/:id/pins`: a pin by someone who may change the requirement. */
-export async function addPin(deps: WorkDeps, me: Me, id: string, input: WorkspacePinInput): Promise<WorkspacePin> {
+/** `POST /workspaces/:id/screen-pins`: a pin by someone who may change the requirement. */
+export async function addScreenPin(deps: WorkDeps, me: Me, id: string, input: ScreenPinInput): Promise<ScreenPin> {
   const ws = await visibleWorkspace(deps.db, me, id)
   await requireEdit(deps.db, me, ws)
   const head = await versionOf(deps.db, ws.id, ws.headN)
@@ -508,18 +508,18 @@ async function pinEvent(deps: WorkDeps, me: Me, ws: WorkspaceRow, pinId: string,
 }
 
 /**
- * `POST /workspaces/:id/pins/:pinId` `{ action }`: `resolve` closes it, `reopen` opens it again, `question` makes it an
+ * `POST /workspaces/:id/screen-pins/:pinId` `{ action }`: `resolve` closes it, `reopen` opens it again, `question` makes it an
  * open question of the model (a version, as the person's edit) about the screen or element it is on.
  */
-export async function actOnPin(deps: WorkDeps, me: Me, id: string, pinId: string, action: 'resolve' | 'question' | 'reopen'): Promise<{ n: number | null }> {
+export async function actOnScreenPin(deps: WorkDeps, me: Me, id: string, pinId: string, action: 'resolve' | 'question' | 'reopen'): Promise<{ n: number | null }> {
   await visibleWorkspace(deps.db, me, id)
   return runWork(deps, { id: me.id, kind: 'person' }, async (ctx) => {
     const ws = await lockWorkspace(ctx.tx, id)
     await requireEdit(ctx.tx, me, ws)
-    const [pin] = await ctx.tx.select().from(workspacePins).where(and(eq(workspacePins.id, pinId), eq(workspacePins.workspaceId, ws.id))).for('update')
+    const [pin] = await ctx.tx.select().from(workspaceScreenPins).where(and(eq(workspaceScreenPins.id, pinId), eq(workspaceScreenPins.workspaceId, ws.id))).for('update')
     if (!pin) throw notFound()
     if (action !== 'question') {
-      await ctx.tx.update(workspacePins).set({ status: action === 'resolve' ? 'resolved' : 'open', updatedAt: sql`now()` }).where(eq(workspacePins.id, pin.id))
+      await ctx.tx.update(workspaceScreenPins).set({ status: action === 'resolve' ? 'resolved' : 'open', updatedAt: sql`now()` }).where(eq(workspaceScreenPins.id, pin.id))
       return { n: null }
     }
     if (pin.status === 'question') throw invalidState('pin_already_question')
@@ -531,7 +531,7 @@ export async function actOnPin(deps: WorkDeps, me: Me, id: string, pinId: string
     if (!r.touched.length) throw unprocessable('question_refused')
     const lang = (await projectLanguages(ctx.tx, deps.config, ws.projectId)).team
     const n = await putVersion(ctx, ws, { model: r.model, ops: [], source: 'edit', authorKind: 'person', authorId: me.id, summary: lang === 'th' ? `คำถามจากหมุด: ${r.touched[0]}` : `Question from a pin: ${r.touched[0]}` }, lang)
-    await ctx.tx.update(workspacePins).set({ status: 'question', updatedAt: sql`now()` }).where(eq(workspacePins.id, pin.id))
+    await ctx.tx.update(workspaceScreenPins).set({ status: 'question', updatedAt: sql`now()` }).where(eq(workspaceScreenPins.id, pin.id))
     return { n }
   })
 }
@@ -540,9 +540,9 @@ export async function actOnPin(deps: WorkDeps, me: Me, id: string, pinId: string
 export async function openPinsForTurn(db: Conn, workspaceId: string): Promise<{ ids: string[]; lines: string[] }> {
   const rows = await db
     .select()
-    .from(workspacePins)
-    .where(and(eq(workspacePins.workspaceId, workspaceId), eq(workspacePins.status, 'open')))
-    .orderBy(asc(workspacePins.createdAt))
+    .from(workspaceScreenPins)
+    .where(and(eq(workspaceScreenPins.workspaceId, workspaceId), eq(workspaceScreenPins.status, 'open')))
+    .orderBy(asc(workspaceScreenPins.createdAt))
     .limit(20)
   return {
     ids: rows.map((r) => r.id),
@@ -552,7 +552,7 @@ export async function openPinsForTurn(db: Conn, workspaceId: string): Promise<{ 
 
 export async function markPinsSent(tx: Tx, ids: string[], messageId: string | null): Promise<void> {
   if (!ids.length) return
-  await tx.update(workspacePins).set({ status: 'sent', messageId, updatedAt: sql`now()` }).where(and(inArray(workspacePins.id, ids), eq(workspacePins.status, 'open')))
+  await tx.update(workspaceScreenPins).set({ status: 'sent', messageId, updatedAt: sql`now()` }).where(and(inArray(workspaceScreenPins.id, ids), eq(workspaceScreenPins.status, 'open')))
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -621,7 +621,7 @@ export async function plainScreenDoc(deps: Pick<WorkDeps, 'db' | 'config'>, me: 
 }
 
 /** `POST /tasks/:id/workspace-plain/pins`: the requester's pin, while their task is live. */
-export async function addPlainPin(deps: WorkDeps, me: Me, taskId: string, input: WorkspacePinInput): Promise<WorkspacePin> {
+export async function addPlainPin(deps: WorkDeps, me: Me, taskId: string, input: ScreenPinInput): Promise<ScreenPin> {
   const { ws, canPin, taskId: tid } = await plainAccess(deps.db, me, taskId)
   if (!canPin) throw forbidden()
   if (input.roundId) {

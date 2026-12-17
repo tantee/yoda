@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, useDateFormat, useI18n, watch } from '#imports'
-import { shown, type WorkspaceMockDoc, type WorkspaceModel, type WorkspacePin, type WorkspacePinInput, type WorkspaceScreenRound } from '@yoda/shared'
+import { shown, type WorkspaceMockDoc, type WorkspaceModel, type ScreenPin, type ScreenPinInput, type WorkspaceScreenRound } from '@yoda/shared'
 import { clickThrough, pinsOfScreen, screenRows } from '~/utils/mockFrame'
 
 /**
@@ -12,7 +12,7 @@ import { clickThrough, pinsOfScreen, screenRows } from '~/utils/mockFrame'
 const props = defineProps<{
   model: WorkspaceModel
   rounds: WorkspaceScreenRound[]
-  pins: WorkspacePin[]
+  pins: ScreenPin[]
   loadDoc: (roundId: string, state: string | null) => Promise<WorkspaceMockDoc>
   canEdit: boolean
   canPin: boolean
@@ -27,7 +27,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   sketch: [screen: string, request: string]
   polish: [screens: string[], note: string]
-  pin: [input: WorkspacePinInput]
+  pin: [input: ScreenPinInput]
   pinAction: [id: string, action: 'resolve' | 'question' | 'reopen']
   open: [id: string]
   add: []

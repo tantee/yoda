@@ -1,4 +1,4 @@
-import { shown, type WorkspaceModel, type WorkspacePin, type WorkspaceScreenRound } from '@yoda/shared'
+import { shown, type WorkspaceModel, type ScreenPin, type WorkspaceScreenRound } from '@yoda/shared'
 
 /**
  * The mock UI's frame (requirements workspace §8.2, D8). The sandbox lets Yoda's own script run (states, height,
@@ -52,7 +52,7 @@ export function screenRows(m: WorkspaceModel, rounds: WorkspaceScreenRound[]): {
 }
 
 /** The pins of one round of a screen (pins on another round of the same screen still show: the screen is the same). */
-export function pinsOfScreen(pins: WorkspacePin[], screenKey: string): WorkspacePin[] {
+export function pinsOfScreen(pins: ScreenPin[], screenKey: string): ScreenPin[] {
   return pins.filter((p) => p.screenKey === screenKey)
 }
 

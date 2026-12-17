@@ -707,7 +707,7 @@ export async function recordAgentEvent(
   // 1.50.0: a result on a work item may be applied to it; `auto-assign` projects draft it at once (agent-apply-auto).
   // A preparing step's runner (1.63.0) feeds the step's draft: it is never applied to the item by itself.
   if (type === 'agent_task.submitted' && row.workItemId && row.origin !== 'workflow' && row.origin !== 'step') ctx.jobs.push({ name: 'agent-apply-auto', id: row.id })
-  // A ui-mockup task polishing workspace screens (1.92.0): its pages are imported by a job, once (review of PR #181, M2).
+  // A ui-mockup task polishing workspace screens (1.93.0): its pages are imported by a job, once (review of PR #181, M2).
   if (type === 'agent_task.submitted' && row.presetKey === 'ui-mockup') ctx.jobs.push({ name: 'workspace-runner-import', id: row.id })
   // The step that asked for it continues with its outcome (agentic steps, 1.63.0).
   if (row.stepRunId && (type === 'agent_task.submitted' || type === 'agent_task.failed' || type === 'agent_task.expired' || type === 'agent_task.cancelled')) {

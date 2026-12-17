@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, useI18n, watch } from '#imports'
-import { MockFrameMessage, type WorkspacePin } from '@yoda/shared'
+import { MockFrameMessage, type ScreenPin } from '@yoda/shared'
 import { frameLoadGuard, MOCK_FRAME_ALLOW, MOCK_FRAME_SANDBOX, pinPoint } from '~/utils/mockFrame'
 
 /**
@@ -14,7 +14,7 @@ const props = defineProps<{
   doc: string | null
   device: 'desktop' | 'phone'
   state: string | null
-  pins: WorkspacePin[]
+  pins: ScreenPin[]
   pinMode: boolean
   title: string
   /** The pin to highlight (picked in the list). */

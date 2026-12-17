@@ -1,12 +1,13 @@
 <script setup lang="ts">
-import { StepProgress, type ChatStep, type WorkspaceDocument, type WorkspaceFullView, type WorkspaceMockDoc, type WorkspaceModel, type WorkspacePinInput, type WsDiffEntry, type WsOp } from '@yoda/shared'
+import { StepProgress, type ChatStep, type WorkspaceDocument, type WorkspaceFullView, type WorkspaceMockDoc, type WorkspaceModel, type ScreenPinInput, type WsDiffEntry, type WsOp } from '@yoda/shared'
 import { workspaceErrorKey } from '~/utils/workspace'
 
 /**
  * The requirements workspace (1.89.0, docs/design/requirements-workspace.md): reads core and wires the screen's
- * events to it. Staff only; opened from the BA's task (เปิดพื้นที่ทำงานข้อกำหนด). 1.92.0: the line looked at (the main
+ * events to it. Staff only; opened from the BA's task (เปิดพื้นที่ทำงานข้อกำหนด). 1.93.0: the line looked at (the main
  * line, or an alternative) is kept here and named in every read and write; the screens' pages come as JSON for the
- * sandboxed frame.
+ * sandboxed frame. A design workspace (1.92.0, the SA's) has its own screen, with DEV pins, a send-back to the BA and
+ * a move onto a newer agreed requirement.
  */
 definePageMeta({ crumbs: [{ key: 'nav.projects', to: '/projects' }] })
 const { t } = useI18n()
@@ -27,13 +28,16 @@ const chat = reactive({ busy: false, working: [] as ChatStep[], error: '' })
 const saving = ref(false)
 const editError = ref('')
 const doc = reactive({ open: false, loading: false, value: null as WorkspaceDocument | null, busy: false, error: '' })
+/** The design workspace's pin and send-back dialog (1.92.0). */
+const note = reactive({ busy: false, error: '' })
+const isDesign = computed(() => view.value?.kind === 'design')
 
 useBreadcrumb(() =>
   view.value
     ? [
         { label: view.value.projectName, to: `/projects/${view.value.projectId}` },
         { label: view.value.workItemTitle, to: `/work-items/${view.value.workItemId}` },
-        { label: t('workspace.crumb') },
+        { label: t(view.value.kind === 'design' ? 'workspace.design.crumb' : 'workspace.crumb') },
       ]
     : [],
 )
@@ -193,10 +197,10 @@ async function polish(list: string[], note: string) {
     screens.busy = false
   }
 }
-async function pin(input: WorkspacePinInput) {
+async function screenPin(input: ScreenPinInput) {
   screens.error = ''
   try {
-    await api(`/workspaces/${id}/pins`, { method: 'POST', body: input })
+    await api(`/workspaces/${id}/screen-pins`, { method: 'POST', body: input })
     await load()
   } catch (e) {
     screens.error = messageOf(e)
@@ -206,11 +210,40 @@ async function pinAction(pinId: string, action: 'resolve' | 'question' | 'reopen
   screens.busy = true
   screens.error = ''
   try {
-    take(await api<WorkspaceFullView>(`/workspaces/${id}/pins/${pinId}`, { method: 'POST', body: { action }, query: lineQuery() }))
+    take(await api<WorkspaceFullView>(`/workspaces/${id}/screen-pins/${pinId}`, { method: 'POST', body: { action }, query: lineQuery() }))
   } catch (e) {
     screens.error = messageOf(e)
   } finally {
     screens.busy = false
+  }
+}
+/** A DEV pin on a design element, its resolve, a requirement gap sent back to the BA, a move onto a newer requirement. */
+async function pin(elementId: string, text: string, done: (ok: boolean) => void) {
+  note.busy = true
+  note.error = ''
+  try {
+    take(await api<WorkspaceFullView>(`/workspaces/${id}/pins`, { method: 'POST', body: { elementId, text } }))
+    done(true)
+  } catch (e) {
+    note.error = messageOf(e)
+    done(false)
+  } finally {
+    note.busy = false
+  }
+}
+async function sendBack(elementId: string, reason: string, done: (ok: boolean) => void) {
+  if (!view.value) return
+  note.busy = true
+  note.error = ''
+  try {
+    await api(`/workspaces/${id}/send-back`, { method: 'POST', body: { elementId, reason } })
+    done(true)
+    await navigateTo(`/work-items/${view.value.workItemId}`)
+  } catch (e) {
+    note.error = messageOf(e)
+    done(false)
+  } finally {
+    note.busy = false
   }
 }
 
@@ -248,7 +281,7 @@ function download() {
   const blob = new Blob([doc.value.markdown], { type: 'text/markdown;charset=utf-8' })
   const a = document.createElement('a')
   a.href = URL.createObjectURL(blob)
-  a.download = `SRS-${view.value.workItemTitle.replace(/[^\p{L}\p{N}]+/gu, '-').slice(0, 60)}-v${doc.value.n}.md`
+  a.download = `${isDesign.value ? 'Design' : 'SRS'}-${view.value.workItemTitle.replace(/[^\p{L}\p{N}]+/gu, '-').slice(0, 60)}-v${doc.value.n}.md`
   a.click()
   setTimeout(() => URL.revokeObjectURL(a.href), 1000)
 }
@@ -258,6 +291,31 @@ function download() {
   <div>
     <ErrorState v-if="loadFailure && !view" :error="loadFailure" data-testid="load-error" @retry="load" />
     <SkeletonDetail v-else-if="!view || !model" />
+    <WorkspaceDesignScreen
+      v-else-if="isDesign"
+      :view="view"
+      :viewing="viewing"
+      :model="model"
+      :diff="diff"
+      :chat="chat"
+      :saving="saving"
+      :edit-error="editError"
+      :doc="doc"
+      :note="note"
+      @send="send"
+      @view="pick"
+      @restore="(n: number) => act('restore', { n })"
+      @agree="(n: number) => act('agree', { n })"
+      @edit="edit"
+      @document="makeDocument"
+      @close-document="doc.open = false"
+      @handoff="handoff"
+      @download="download"
+      @pin="pin"
+      @resolve="(pinId: string) => act(`pins/${pinId}/resolve`)"
+      @send-back="sendBack"
+      @rebase="act('rebase')"
+    />
     <WorkspaceScreen
       v-else
       :view="view"
@@ -282,12 +340,13 @@ function download() {
       @download="download"
       @sketch="sketch"
       @polish="polish"
-      @pin="pin"
+      @pin="screenPin"
       @pin-action="pinAction"
       @image="(a: string, title: string) => downloadFile(a, title)"
       @line="switchLine"
       @alternative="(b: { name: string; fromN: number }) => act('alternatives', b)"
       @alternative-action="(altId: string, action: string) => act(`alternatives/${altId}`, { action })"
+      @resolve="(pinId: string) => act(`pins/${pinId}/resolve`)"
     />
   </div>
 </template>

@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { redactSecretsInProse } from './run-session.js'
 import type { QuestionsData, RequirementsData } from './task-views.js'
+import { buildDesignElement, DESIGN_FIELD_INPUT, DESIGN_KIND_INFO, DESIGN_KINDS, DESIGN_LIMITS, DESIGN_LISTS, DesignBasedOn, DesignInfo, dropDesignRefs, WorkspacePin, type DesignKind, type DesignListKey } from './design-model.js'
 
 /**
  * The requirements workspace (1.89.0, docs/design/requirements-workspace.md, phase 1): a structured requirement model
@@ -45,7 +46,7 @@ export const WS_LIMITS = {
   activities: 12,
   steps: 12,
   slices: 6,
-  // 1.92.0 (phase 2): the data, the lifecycles and the screens.
+  // 1.93.0 (phase 2): the data, the lifecycles and the screens.
   entities: 40,
   attributes: 30,
   relations: 20,
@@ -54,9 +55,11 @@ export const WS_LIMITS = {
   transitions: 40,
   screens: 30,
   screenStates: 6,
+  // The design workspace (1.92.0, phase 3).
+  ...DESIGN_LIMITS,
 } as const
 
-export const WS_KINDS = ['goal', 'actor', 'feature', 'story', 'rule', 'useCase', 'flow', 'nfr', 'question', 'outOfScope', 'term', 'activity', 'slice', 'entity', 'stateMachine', 'screen'] as const
+export const WS_KINDS = ['goal', 'actor', 'feature', 'story', 'rule', 'useCase', 'flow', 'nfr', 'question', 'outOfScope', 'term', 'activity', 'slice', 'entity', 'stateMachine', 'screen', ...DESIGN_KINDS] as const
 export const WsKind = z.enum(WS_KINDS)
 export type WsKind = z.infer<typeof WsKind>
 
@@ -78,6 +81,7 @@ export const WS_KIND_INFO: Record<WsKind, { prefix: string; list: WsListKey }> =
   entity: { prefix: 'E', list: 'entities' },
   stateMachine: { prefix: 'SM', list: 'stateMachines' },
   screen: { prefix: 'S', list: 'screens' },
+  ...DESIGN_KIND_INFO,
 }
 
 const id = z.string().min(1).max(24)
@@ -131,17 +135,17 @@ export const WsPlain = z.object(base)
 export const WsActivity = z.object({ ...base, steps: z.array(z.object({ id: z.string().max(24), title: WsText })).max(WS_LIMITS.steps).default([]) })
 
 /** A code name (an attribute, a state): not translated (§6.5), safe in Mermaid without quoting. */
-export const CODE_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,39}$/
+export const ATTRIBUTE_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,39}$/
 export const SHORT_NAME = /^[A-Za-z][A-Za-z0-9_]{0,11}$/
 export const ATTRIBUTE_TYPES = ['text', 'number', 'money', 'date', 'datetime', 'time', 'boolean', 'code', 'file', 'other'] as const
 export const CARDINALITIES = ['one-one', 'one-many', 'many-one', 'many-many'] as const
-/** 1.92.0: an entity of the data the users talk about (ER, §5.2). */
+/** 1.93.0: an entity of the data the users talk about (ER, §5.2). */
 export const WsEntity = z.object({
   ...base,
   attributes: z
     .array(
       z.object({
-        name: z.string().regex(CODE_NAME),
+        name: z.string().regex(ATTRIBUTE_NAME),
         type: z.enum(ATTRIBUTE_TYPES).default('text'),
         required: z.boolean().default(false),
         /** What it means, for people. */
@@ -159,7 +163,7 @@ export const WsEntity = z.object({
   /** The actor who owns the data (keeps it right). */
   owner: id.nullable().default(null),
 })
-/** 1.92.0: a lifecycle of an entity (state diagram, §5.2). */
+/** 1.93.0: a lifecycle of an entity (state diagram, §5.2). */
 export const WsStateMachine = z.object({
   ...base,
   entity: id.nullable().default(null),
@@ -171,7 +175,7 @@ export const WsStateMachine = z.object({
     .max(WS_LIMITS.transitions)
     .default([]),
 })
-/** 1.92.0: a screen of the mock UI (§8): its purpose, the stories it shows and its states. The pages are kept apart. */
+/** 1.93.0: a screen of the mock UI (§8): its purpose, the stories it shows and its states. The pages are kept apart. */
 export const WsScreen = z.object({
   ...base,
   stories: ids(50),
@@ -214,9 +218,12 @@ export const WorkspaceModel = z.object({
   entities: z.array(WsEntity).max(WS_LIMITS.entities).default([]),
   stateMachines: z.array(WsStateMachine).max(WS_LIMITS.stateMachines).default([]),
   screens: z.array(WsScreen).max(WS_LIMITS.screens).default([]),
+  // The design workspace (1.92.0): its elements, and the agreed requirement version it was based on.
+  ...DESIGN_LISTS,
+  basedOn: DesignBasedOn.nullable().default(null),
 })
 export type WorkspaceModel = z.infer<typeof WorkspaceModel>
-export type WsListKey = Exclude<keyof WorkspaceModel, 'version' | 'seq'>
+export type WsListKey = Exclude<keyof WorkspaceModel, 'version' | 'seq' | 'basedOn'>
 export const WS_LISTS = Object.values(WS_KIND_INFO).map((k) => k.list) as WsListKey[]
 
 /** Any element of the model. */
@@ -305,7 +312,7 @@ export const WS_FIELD_INPUT = {
     attributes: z
       .array(
         z.object({
-          name: z.string().trim().regex(CODE_NAME),
+          name: z.string().trim().regex(ATTRIBUTE_NAME),
           type: z.enum(ATTRIBUTE_TYPES).optional(),
           required: z.boolean().optional(),
           label: optStr(200),
@@ -335,6 +342,7 @@ export const WS_FIELD_INPUT = {
     stories: refs(50),
     states: z.array(z.object({ id: z.string().max(24), label: str(120) })).max(WS_LIMITS.screenStates).optional(),
   }),
+  ...DESIGN_FIELD_INPUT,
 } satisfies Record<WsKind, z.ZodTypeAny>
 
 export const WsOp = z.discriminatedUnion('op', [
@@ -576,7 +584,43 @@ function build(m: WorkspaceModel, kind: WsKind, raw: Record<string, unknown>, pr
       if (new Set(states.map((x) => x.id)).size !== states.length) throw new OpError('states: two states have the same id')
       return { ...common, stories: refList('stories', ['story']), states }
     }
+    default:
+      return designElement(m, kind, f, p, common, author, texts, { tx, pick, refList, ref }) as WsElement
   }
+}
+
+/** A design kind's element (1.92.0): built in design-model.ts with this builder's helpers. */
+function designElement(
+  m: WorkspaceModel,
+  kind: DesignKind,
+  f: Record<string, unknown>,
+  p: Record<string, unknown>,
+  common: { id: string; title: WsText; detail: WsText | null },
+  author: WsAuthor,
+  texts: WsText[],
+  h: { tx: (k: string) => WsText | null; pick: <T>(k: string, d: T) => T; refList: (k: string, a: WsKind[]) => string[]; ref: (k: string, a: WsKind) => string | null },
+): Record<string, unknown> {
+  return buildDesignElement(kind, {
+    f,
+    p,
+    common,
+    tx: h.tx,
+    pick: h.pick,
+    refList: (k, a) => h.refList(k, a as WsKind[]),
+    ref: (k, a) => h.ref(k, a as WsKind),
+    text: (prev, raw) => setText(prev, raw, author, texts),
+    code: (raw) => {
+      // A code name is the same in both languages: never sent for translation.
+      const i = texts.indexOf(common.title)
+      if (i >= 0) texts.splice(i, 1)
+      const s = redactSecretsInProse(raw.trim())
+      return { team: s, en: s }
+    },
+    kindOf: (x) => findElement(m, x)?.kind ?? null,
+    fail: (why) => {
+      throw new OpError(why)
+    },
+  })
 }
 
 /** Clears every reference to `gone` (ids in lists and single references). */
@@ -608,13 +652,14 @@ function dropRefs(m: WorkspaceModel, gone: string): void {
     for (const t of sm.transitions) if (t.rule === gone) t.rule = null
   }
   for (const s of m.screens) s.stories = s.stories.filter((x) => x !== gone)
+  dropDesignRefs(m as unknown as Record<DesignListKey, unknown[]>, gone)
 }
 
 /**
  * Applies operations to a copy of the model. Each operation is checked on its own (schema, references, limits): one
  * that fails is skipped with the reason and the rest still apply. The caller keeps the result as one version.
  */
-export function applyOps(model: WorkspaceModel, ops: readonly WsOp[], author: WsAuthor): ApplyResult {
+export function applyOps(model: WorkspaceModel, ops: readonly WsOp[], author: WsAuthor, allowed?: readonly WsKind[]): ApplyResult {
   const m = structuredClone(model)
   const touched: string[] = []
   const problems: string[] = []
@@ -628,6 +673,7 @@ export function applyOps(model: WorkspaceModel, ops: readonly WsOp[], author: Ws
     const label = `operation ${i + 1} (${op.op}${'id' in op ? ` ${op.id}` : ` ${op.kind}`})`
     try {
       if (op.op === 'add') {
+        if (allowed && !allowed.includes(op.kind)) throw new OpError(`a ${op.kind} cannot be added in this workspace`)
         const { list } = WS_KIND_INFO[op.kind]
         const arr = m[list] as WsElement[]
         if (arr.length >= WS_LIMITS[list]) throw new OpError(`the version already has ${WS_LIMITS[list]} ${list}, the most it may hold`)
@@ -647,6 +693,7 @@ export function applyOps(model: WorkspaceModel, ops: readonly WsOp[], author: Ws
       }
       const found = findElement(m, op.id)
       if (!found) throw new OpError(`${op.id} does not exist`)
+      if (allowed && !allowed.includes(found.kind)) throw new OpError(`${op.id} cannot be changed in this workspace`)
       const arr = m[WS_KIND_INFO[found.kind].list] as WsElement[]
       const at = arr.findIndex((e) => e.id === op.id)
       if (op.op === 'remove') {
@@ -938,7 +985,7 @@ export function useCaseMermaid(m: WorkspaceModel, changes?: Map<string, WsChange
 /**
  * Text for a place in Mermaid that is not quoted (a state transition's event, after the colon): letters, digits,
  * spaces and plain punctuation only; anything that could end the statement, open a label, link or comment becomes a
- * space (1.92.0).
+ * space (1.93.0).
  */
 export function mermaidPlain(s: string, max = 60): string {
   const one = s.replace(/[^\p{L}\p{M}\p{N} .,()+?!'/-]/gu, ' ').replace(/-{2,}/g, '-').replace(/\s+/g, ' ').trim()
@@ -948,7 +995,7 @@ export function mermaidPlain(s: string, max = 60): string {
 const ER_CARD: Record<(typeof CARDINALITIES)[number], string> = { 'one-one': '||--||', 'one-many': '||--o{', 'many-one': '}o--||', 'many-many': '}o--o{' }
 
 /**
- * The entities as a Mermaid ER diagram (1.92.0, §5.2): each entity by its id with its name as the label, its
+ * The entities as a Mermaid ER diagram (1.93.0, §5.2): each entity by its id with its name as the label, its
  * attributes (code names, a type, the key mark for a required one, the meaning as the comment) and its relations.
  * New and changed entities coloured when `changes` is given.
  */
@@ -975,7 +1022,7 @@ export function erMermaid(m: WorkspaceModel, changes?: Map<string, WsChange>, la
   return lines.join('\n')
 }
 
-/** A lifecycle as a Mermaid state diagram (1.92.0): states by their short ids with their labels, the events on the arrows. */
+/** A lifecycle as a Mermaid state diagram (1.93.0): states by their short ids with their labels, the events on the arrows. */
 export function stateMermaid(m: WorkspaceModel, smId: string, changes?: Map<string, WsChange>, lang: 'team' | 'en' = 'team'): string {
   const sm = m.stateMachines.find((x) => x.id === smId)
   if (!sm || !sm.states.length) return ''
@@ -1109,7 +1156,7 @@ export type SrsPart = { kind: 'md'; text: string } | { kind: 'mermaid'; code: st
 export function srsParts(m: WorkspaceModel, o: SrsOptions): SrsPart[] {
   const sh = (t: WsText | null | undefined) => (t ? srsInline(shown(t)) : '')
   const h = H[o.lang]
-  // Sections are numbered as they come: data, lifecycles and screens (1.92.0) only when the model has them.
+  // Sections are numbered as they come: data, lifecycles and screens (1.93.0) only when the model has them.
   let section = 0
   const sec = (title: string) => `## ${++section}. ${title}`
   const out: (string | { mermaid: string })[] = [`# ${h.title}: ${srsInline(o.title)}`, '', `_${h.meta(o.versionN, o.agreedAt)}_`, '', sec(h.intro), '']
@@ -1252,14 +1299,14 @@ export function srsChecks(m: WorkspaceModel, agreed: boolean): SrsCheck[] {
 /** Ids the AI's prose mentions that the model does not have (it may not add a requirement in prose, §9.1). */
 export function unknownIdsIn(text: string, m: WorkspaceModel): string[] {
   const known = new Set(allElements(m).flatMap(({ el }) => [el.id, ...('ac' in el ? (el as WsStory).ac.map((c) => c.id) : [])]))
-  const found = [...text.matchAll(/\b(?:G|A|F|US|BR|UC|FL|NFR|Q|OS|T|ACT|SL|AC|E|SM|S)-\d+(?:\.\d+)?\b/g)].map((x) => x[0])
+  const found = [...text.matchAll(/\b(?:G|A|F|US|BR|UC|FL|NFR|Q|OS|T|ACT|SL|AC|E|SM|S|C|SEQ|TB|API|ADR|R|IM)-\d+(?:\.\d+)?\b/g)].map((x) => x[0])
   return [...new Set(found.filter((x) => !known.has(x)))]
 }
 
 // ---------------------------------------------------------------------------------------------------------------
 // API shapes
 
-export const WORKSPACE_KINDS = ['requirements'] as const
+export const WORKSPACE_KINDS = ['requirements', 'design'] as const
 export const WorkspaceKind = z.enum(WORKSPACE_KINDS)
 export type WorkspaceKind = z.infer<typeof WorkspaceKind>
 
@@ -1274,8 +1321,9 @@ export const WORKSPACE_VERSIONS_MAX = 500
 /** The largest model a version may hold (its JSON, bytes). */
 export const WORKSPACE_MODEL_MAX_BYTES = 512 * 1024
 
-/** Where a version came from: `answers` is the requester's answers brought in (§13 phase 1); `alternative` an alternative made the main line (1.92.0). */
-export const WsVersionSource = z.enum(['seed', 'chat', 'edit', 'restore', 'answers', 'alternative'])
+/** Where a version came from: `answers` is the requester's answers brought in (§13 phase 1); `alternative` an alternative made the main line (1.93.0). */
+/** 1.92.0: `rebase` moves a design onto a newer agreed requirement version. */
+export const WsVersionSource = z.enum(['seed', 'chat', 'edit', 'restore', 'answers', 'rebase', 'alternative'])
 export type WsVersionSource = z.infer<typeof WsVersionSource>
 
 export const WorkspaceVersionSummary = z.object({
@@ -1290,7 +1338,7 @@ export const WorkspaceVersionSummary = z.object({
   changed: z.number().int(),
   removed: z.number().int(),
   createdAt: z.string(),
-  /** 1.92.0: the alternative the version belongs to (null: the main line). */
+  /** 1.93.0: the alternative the version belongs to (null: the main line). */
   alternativeId: z.string().uuid().nullable().default(null),
 })
 export type WorkspaceVersionSummary = z.infer<typeof WorkspaceVersionSummary>
@@ -1305,7 +1353,7 @@ export const WorkspaceMessage = z.object({
   /** The AI's steps, as on ถาม AI. */
   steps: z.array(z.object({ kind: z.string(), label: z.string(), status: z.string() })).default([]),
   createdAt: z.string(),
-  /** 1.92.0: the alternative the message was worked on (null: the main line). */
+  /** 1.93.0: the alternative the message was worked on (null: the main line). */
   alternativeId: z.string().uuid().nullable().default(null),
 })
 export type WorkspaceMessage = z.infer<typeof WorkspaceMessage>
@@ -1331,6 +1379,10 @@ export const WorkspaceView = z.object({
   teamLang: z.enum(['th', 'en']),
   /** The requester's questions task of the item (the newest), and how many of its answers the model lacks. */
   questionsTask: z.object({ id: z.string().uuid(), state: z.string(), newAnswers: z.number().int() }).nullable().default(null),
+  /** 1.92.0: open pins (a DEV reviewer's on a design; a design's send-back on a requirement), newest first. */
+  pins: z.array(WorkspacePin).default([]),
+  /** 1.92.0: a design workspace's extras (null on a requirements workspace). */
+  design: DesignInfo.nullable().default(null),
 })
 export type WorkspaceView = z.infer<typeof WorkspaceView>
 

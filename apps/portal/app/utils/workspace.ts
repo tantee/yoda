@@ -88,7 +88,27 @@ export function formOf(el: Record<string, unknown>): ElementForm {
     else if (k === 'steps' && Array.isArray(v)) out.steps = (v as { id: string; title: { team: string; en: string | null } }[]).map((c) => ({ id: c.id, title: shown(c.title) }))
     else if (k === 'nodes' || k === 'edges') continue
     else if (ROWS[k] && Array.isArray(v)) out[k] = (v as Record<string, unknown>[]).map((r) => rowForm(k, r))
+    else if (ROW_FIELDS.has(k) && Array.isArray(v)) out[k] = (v as Record<string, unknown>[]).map(designRowForm)
     else out[k] = v
+  }
+  return out
+}
+
+/** The design kinds' row lists (1.92.0): a component's uses, a sequence's messages, a table's columns, a decision's options. */
+const ROW_FIELDS = new Set(['uses', 'messages', 'columns', 'options'])
+/** Which field of each row list must be filled for the row to count (empty rows are dropped on save). */
+const ROW_KEY: Record<string, string> = { uses: 'to', messages: 'label', columns: 'name', options: 'title' }
+const designRowForm = (r: Record<string, unknown>): Record<string, unknown> =>
+  Object.fromEntries(Object.entries(r).map(([k, v]) => [k, v && typeof v === 'object' && 'team' in v ? shown(v as { team: string; en: string | null }) : v === null && ['label', 'group', 'note', 'why'].includes(k) ? '' : v]))
+/** A form as it is sent: rows trimmed, empty rows dropped, an empty optional text in a row sent as null. */
+function cleanDesignRows(form: ElementForm): ElementForm {
+  const out: ElementForm = { ...form }
+  for (const k of ROW_FIELDS) {
+    if (!Array.isArray(out[k])) continue
+    out[k] = (out[k] as Record<string, unknown>[])
+      .map((r) => Object.fromEntries(Object.entries(r).map(([f, v]) => [f, typeof v === 'string' ? v.trim() : v])))
+      .filter((r) => String(r[ROW_KEY[k]!] ?? '').trim())
+      .map((r) => Object.fromEntries(Object.entries(r).map(([f, v]) => [f, v === '' && f !== ROW_KEY[k] ? null : v])))
   }
   return out
 }
@@ -105,7 +125,8 @@ export function changedFields(before: ElementForm, after: ElementForm): ElementF
 
 /** The editor's save as operations: an add for a new element, else an update with what changed (none: nothing). */
 export function editOps(kind: WsKind, id: string | null, before: ElementForm, after: ElementForm): WsOp[] {
-  const cleaned = Object.fromEntries(Object.entries(after).map(([k, v]) => [k, typeof v === 'string' ? v.trim() : v]).filter(([k, v]) => !(k === 'ac' || k === 'steps') || Array.isArray(v)))
+  before = cleanDesignRows(before)
+  const cleaned = Object.fromEntries(Object.entries(cleanDesignRows(after)).map(([k, v]) => [k, typeof v === 'string' ? v.trim() : v]).filter(([k, v]) => !(k === 'ac' || k === 'steps') || Array.isArray(v)))
   if (Array.isArray(cleaned.ac)) cleaned.ac = (cleaned.ac as { id?: string; text: string }[]).filter((c) => c.text.trim())
   if (Array.isArray(cleaned.steps)) cleaned.steps = (cleaned.steps as { id?: string; title: string }[]).filter((c) => c.title.trim())
   for (const k of Object.keys(ROWS)) if (Array.isArray(cleaned[k])) cleaned[k] = cleanRows(k, cleaned[k] as Record<string, unknown>[])
@@ -138,10 +159,17 @@ export const EDIT_FIELDS: Record<WsKind, string[]> = {
   entity: ['title', 'detail', 'owner', 'attributes', 'relations'],
   stateMachine: ['title', 'detail', 'entity', 'states', 'initial', 'finals', 'transitions'],
   screen: ['title', 'detail', 'stories', 'states'],
+  component: ['title', 'type', 'tech', 'uses', 'stories', 'detail'],
+  sequence: ['title', 'participants', 'messages', 'stories', 'detail'],
+  table: ['title', 'existing', 'columns', 'stories', 'detail'],
+  api: ['method', 'path', 'title', 'component', 'request', 'response', 'errors', 'stories', 'detail'],
+  decision: ['title', 'status', 'context', 'options', 'consequences', 'detail'],
+  risk: ['title', 'level', 'mitigation', 'detail'],
+  impact: ['title', 'area', 'change', 'detail'],
 }
 
 /**
- * The list fields edited as rows (1.92.0: an entity's attributes and relations, a lifecycle's states and transitions,
+ * The list fields edited as rows (1.93.0: an entity's attributes and relations, a lifecycle's states and transitions,
  * a screen's states). `key` is the column a row needs to be kept; `texts` are the columns kept as team-language text
  * (empty: none); `grid` is the row's CSS grid.
  */
@@ -247,5 +275,9 @@ export function workspaceErrorKey(reason: string | undefined, status?: number): 
   if (reason === 'no_ai' || reason === 'sensitive' || reason === 'restricted') return 'workspace.chat.closed.noAi'
   if (reason === 'budget_exceeded') return 'workspace.error.budget'
   if (reason === 'no_new_answers') return 'workspace.error.noNewAnswers'
+  if (reason === 'nothing_newer') return 'workspace.error.nothingNewer'
+  if (reason === 'unknown_element') return 'workspace.error.unknownElement'
+  if (reason === 'not_a_requirement') return 'workspace.error.notARequirement'
+  if (reason === 'no_workspace') return 'workspace.error.noWorkspace'
   return 'workspace.error.failed'
 }

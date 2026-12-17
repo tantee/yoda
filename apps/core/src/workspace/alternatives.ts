@@ -8,7 +8,7 @@ import { recordEvent, runWork, type WorkDeps } from '../work/context.js'
 import { lockWorkspace, putVersion, requireEdit, versionOf, visibleWorkspace, type AlternativeRow } from './service.js'
 
 /**
- * Alternatives (ทางเลือก, 1.92.0, docs/design/requirements-workspace.md §6.3, D6): "ลองแบบให้พยาบาลเลื่อนแทน" forks a
+ * Alternatives (ทางเลือก, 1.93.0, docs/design/requirements-workspace.md §6.3, D6): "ลองแบบให้พยาบาลเลื่อนแทน" forks a
  * named alternative from any version; the chat and the editor work on it while it is selected; "ใช้ทางเลือกนี้" makes
  * it the main line (a new main version equal to its head) and parks the old main line as an alternative of its own,
  * so nothing is lost. At most 3 open at a time; parked ones can be opened again.

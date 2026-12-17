@@ -15,14 +15,14 @@ const props = defineProps<{
   diff: WsDiffEntry[] | null
   canEdit: boolean
   busy?: boolean
-  /** The alternatives' names by id (1.92.0): versions of an alternative are tagged; only the main line is agreed. */
+  /** The alternatives' names by id (1.93.0): versions of an alternative are tagged; only the main line is agreed. */
   altNames?: Record<string, string>
 }>()
 const emit = defineEmits<{ view: [n: number]; restore: [n: number]; agree: [n: number] }>()
 const { t } = useI18n()
 const { dateTime } = useDateFormat()
 const list = computed(() => [...props.versions].reverse())
-const ICON = { seed: 'mdi-sprout-outline', chat: 'mdi-creation-outline', edit: 'mdi-pencil-outline', restore: 'mdi-undo', answers: 'mdi-comment-check-outline', alternative: 'mdi-source-branch-check' } as const
+const ICON = { seed: 'mdi-sprout-outline', chat: 'mdi-creation-outline', edit: 'mdi-pencil-outline', restore: 'mdi-undo', answers: 'mdi-comment-check-outline', rebase: 'mdi-update', alternative: 'mdi-source-branch-check' } as const
 const counts = (v: WorkspaceVersionSummary) =>
   [v.added ? t('workspace.history.added', { n: v.added }) : '', v.changed ? t('workspace.history.changed', { n: v.changed }) : '', v.removed ? t('workspace.history.removed', { n: v.removed }) : '']
     .filter(Boolean)

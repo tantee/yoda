@@ -2,7 +2,7 @@
 
 Status: **approved 2026-12-16: the owner approved every §15 recommendation (D1–D15) and the phase order in §13 as
 written.** Phase 1 (the BA workspace core) is built next as its own release; phase 2 starts after phase 1 is reviewed
-and released. Based on main at 1.87.1. **Phase 1 shipped in 1.89.0; phase 2 (screens and richer pictures) in 1.92.0**,
+and released. Based on main at 1.87.1. **Phase 1 shipped in 1.89.0; phase 2 (screens and richer pictures) in 1.93.0**,
 with the deviations noted under §13 phase 2.
 
 Owner request: requirements analysis (วิเคราะห์ความต้องการ, the BA step) goes back and forth: people think and
@@ -533,7 +533,7 @@ inside the project's and department's budgets (the gateway refuses before callin
 
 Each phase has its own PR with tests, and the mockup pages for its screens are dev-only, as with task views.
 
-**Phase 2 as built (1.92.0).** Built as described, with these choices:
+**Phase 2 as built (1.93.0).** Built as described, with these choices:
 
 - *Pages live in the database, not the bucket.* A sketch (or a runner page) is sanitized on save and kept in
   `workspace_screens.html` (at most 400 KB). It is never served from a portal URL: the page reads it as JSON and puts

@@ -246,6 +246,7 @@ function humanResult(key: string, title: string): string {
     'clarify-requirements': 'ปรับข้อกำหนดตามคำตอบของผู้ขอแล้ว เพิ่มเงื่อนไขเรื่องสิทธิ์การเข้าถึงข้อมูลผู้ป่วย',
     'approve-requirements': 'อนุมัติข้อกำหนด',
     'approve-design': 'อนุมัติแบบระบบ',
+    'design-system': 'ปรับแบบระบบจากร่างของ AI แล้ว: แยกบริการรายงาน เชื่อม HIS ผ่านคิวเดิม ทุก story มี API รองรับ',
     'review-code': 'ตรวจโค้ดแล้ว โครงสร้างดี มี test ครบ',
     verify: `ทดสอบ "${title}" บนเครื่อง UAT ครบ 4 กรณี ผ่านทั้งหมด`,
     'approve-release': 'อนุมัติให้ขึ้นระบบจริงคืนวันศุกร์',
@@ -856,8 +857,11 @@ async function main(): Promise<void> {
         await drive(id, 'sa')
         const d = await taskOf(id, 'draft-design')
         await completeTask(d!.id, 'ดาวน์โหลดใบเสร็จอิเล็กทรอนิกส์ (e-Receipt)')
+        // 1.92.0: the SA's design-system task comes after the AI's draft (and before the approval).
+        const ds = await taskOf(id, 'design-system')
+        if (ds && ds.state !== 'accepted') await completeTask(ds.id, 'ดาวน์โหลดใบเสร็จอิเล็กทรอนิกส์ (e-Receipt)')
         const ap = await taskOf(id, 'approve-design')
-        if (ap!.state === 'proposed') await work('somchai', (ctx) => confirmTask(ctx, me('somchai'), ap!.id))
+        if (ap?.state === 'proposed') await work('somchai', (ctx) => confirmTask(ctx, me('somchai'), ap!.id))
       },
     },
     {

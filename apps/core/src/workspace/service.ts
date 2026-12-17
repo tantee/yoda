@@ -5,6 +5,7 @@ import {
   emptyModel,
   findTemplateTask,
   inferTaskView,
+  kindsFor,
   QuestionsData,
   redactSecretsInProse,
   RequirementsData,
@@ -38,6 +39,7 @@ import { boundWorkspaces, draftWorkspaceOf, workspaceKindOf } from './enabled.js
 import { bangkokDay } from '../work/briefing.js'
 import { projectLanguages } from '../ai/language.js'
 import type { AiGateway } from '../ai/gateway.js'
+import { createDesignWorkspace, designInfo, openPins } from './design.js'
 
 /**
  * The requirements workspace (1.89.0, docs/design/requirements-workspace.md, phase 1): opening a workspace on a task,
@@ -82,7 +84,7 @@ export async function versionOf(db: Conn, workspaceId: string, n: number): Promi
 }
 
 /**
- * The alternative (ทางเลือก, 1.92.0) a request works on: null for the main line. 404 when it is not this workspace's;
+ * The alternative (ทางเลือก, 1.93.0) a request works on: null for the main line. 404 when it is not this workspace's;
  * `open` refuses one that was parked or adopted (it can be looked at, not changed).
  */
 export async function alternativeOf(db: Conn, ws: WorkspaceRow, id: string | null | undefined, opts: { open?: boolean } = {}): Promise<AlternativeRow | null> {
@@ -129,7 +131,7 @@ async function requireEdit(db: Conn, me: Me, ws: WorkspaceRow): Promise<void> {
 }
 
 /** Security review of #178 (L3): an archived project is read-only; its workspaces take no change, open or move. */
-async function projectArchived(db: Conn, projectId: string): Promise<boolean> {
+export async function projectArchived(db: Conn, projectId: string): Promise<boolean> {
   const [p] = await db.select({ status: projects.status }).from(projects).where(eq(projects.id, projectId))
   return p?.status === 'archived'
 }
@@ -245,7 +247,7 @@ async function messagesOf(db: Conn, workspaceId: string): Promise<WorkspaceMessa
 }
 
 /**
- * `GET /workspaces/:id`: the head version, the history, the chat and what the viewer may do. With `line` (1.92.0), the
+ * `GET /workspaces/:id`: the head version, the history, the chat and what the viewer may do. With `line` (1.93.0), the
  * head and the model are the alternative's.
  */
 export async function workspaceView(deps: Pick<WorkspaceDeps, 'db' | 'ai' | 'config'>, me: Me, id: string, opts: { line?: string | null } = {}): Promise<WorkspaceView> {
@@ -263,7 +265,9 @@ export async function workspaceView(deps: Pick<WorkspaceDeps, 'db' | 'ai' | 'con
   const blocked = await aiBlocked(db, ws, deps.ai)
   const task = await liveTask(db, ws)
   const langs = await projectLanguages(db, deps.config, ws.projectId)
-  const qt = await questionsTaskOf(db, ws)
+  // 1.92.0: a design has no requester's questions task; its extras and pins.
+  const qt = ws.kind === 'requirements' ? await questionsTaskOf(db, ws) : null
+  const headModel = head ? WorkspaceModel.parse(head.model) : emptyModel()
   return {
     id: ws.id,
     kind: ws.kind as WorkspaceKind,
@@ -276,7 +280,7 @@ export async function workspaceView(deps: Pick<WorkspaceDeps, 'db' | 'ai' | 'con
     canHandOff: canEdit && !!task && task.assigneeId === me.id,
     headN: ws.headN,
     agreedN: ws.agreedN,
-    model: head ? WorkspaceModel.parse(head.model) : emptyModel(),
+    model: headModel,
     versions: versions.map((v) => summaryOf(v, who)),
     messages: await messagesOf(db, ws.id),
     canEdit,
@@ -287,7 +291,9 @@ export async function workspaceView(deps: Pick<WorkspaceDeps, 'db' | 'ai' | 'con
       busy: turnBusy(ws),
     },
     teamLang: langs.team,
-    questionsTask: qt ? { id: qt.id, state: qt.state, newAnswers: head && !line ? answerOps(WorkspaceModel.parse(head.model), qt.answers).length : 0 } : null,
+    questionsTask: qt ? { id: qt.id, state: qt.state, newAnswers: head && !line ? answerOps(headModel, qt.answers).length : 0 } : null,
+    pins: await openPins(db, ws.id),
+    design: ws.kind === 'design' ? await designInfo(db, me, ws, headModel) : null,
   }
 }
 
@@ -388,14 +394,22 @@ export async function openWorkspace(deps: WorkDeps, me: Me, taskId: string): Pro
     const kind = own ?? draft?.kind
     if (!kind) throw invalidState('no_workspace')
     const [existing] = await tx.select().from(workspaces).where(and(eq(workspaces.workItemId, item.id), eq(workspaces.kind, kind)))
+    // 1.92.0: a review or approval task opens the workspace to read and pin; it never makes one or takes it over.
+    const reviewing = task.type === 'review' || task.type === 'approval'
     if (existing) {
-      // Reading an archived project's workspace is fine; it is never moved there (security review of #178, L3).
-      if (own && existing.taskId !== task.id && !(await projectArchived(tx, item.projectId)) && (await takesOver(tx, me, existing, task))) await moveWorkspace(ctx, existing, task)
+      // Reading an archived project's workspace is fine; it is never moved there (security review of #178, L3). A review
+      // or approval task (1.92.0) reads and pins; it never takes the workspace over.
+      if (own && !reviewing && existing.taskId !== task.id && !(await projectArchived(tx, item.projectId)) && (await takesOver(tx, me, existing, task))) await moveWorkspace(ctx, existing, task)
       return { id: existing.id }
     }
+    if (reviewing) throw invalidState('no_workspace')
     await requireOpenProject(tx, item.projectId)
-    const bindTo = own ? task.id : ((await newestAttempt(tx, item.id, task.stepKey, draft!.templateTaskKey))?.id ?? null)
-    return { id: await createWorkspace(ctx, me, item, kind, bindTo) }
+    const bindTo = own ? task : await newestAttempt(tx, item.id, task.stepKey, draft!.templateTaskKey)
+    if (kind === 'design') {
+      if (!bindTo) throw invalidState('no_workspace')
+      return { id: await createDesignWorkspace(ctx, deps.config, item, bindTo, me.id) }
+    }
+    return { id: await createWorkspace(ctx, me, item, kind, bindTo?.id ?? null) }
   })
 }
 
@@ -496,7 +510,7 @@ export type NewVersion = {
   fold?: boolean
   /** The requester's questions task whose answers came in (source `answers`), recorded on the event. */
   questionsTaskId?: string | null
-  /** 1.92.0: the alternative the version goes on (locked by the caller); null or absent: the main line. */
+  /** 1.93.0: the alternative the version goes on (locked by the caller); null or absent: the main line. */
   line?: AlternativeRow | null
 }
 
@@ -665,7 +679,7 @@ export async function editWorkspace(deps: WorkDeps, me: Me, id: string, input: {
       if (clash.length) throw new HttpError(409, { error: 'invalid_state', reason: 'changed_since', ids: [...new Set(clash)], version: headN })
     }
     const head = await versionOf(ctx.tx, ws.id, headN)
-    const r = applyOps(WorkspaceModel.parse(head.model), input.ops, 'person')
+    const r = applyOps(WorkspaceModel.parse(head.model), input.ops, 'person', kindsFor(ws.kind))
     if (!r.touched.length) throw unprocessable('ops_refused', r.problems)
     const n = await putVersion(ctx, ws, { model: r.model, ops: input.ops, source: 'edit', authorKind: 'person', authorId: me.id, summary: null, fold: true, line }, lang)
     return { n, problems: r.problems }
@@ -693,6 +707,7 @@ export async function importAnswers(deps: WorkDeps, me: Me, id: string): Promise
   return runWork(deps, { id: me.id, kind: 'person' }, async (ctx) => {
     const ws = await lockWorkspace(ctx.tx, id)
     await requireEdit(ctx.tx, me, ws)
+    if (ws.kind !== 'requirements') throw invalidState('no_new_answers')
     const head = await versionOf(ctx.tx, ws.id, ws.headN)
     const ops = answerOps(WorkspaceModel.parse(head.model), qt?.answers)
     if (!ops.length) throw invalidState('no_new_answers')
@@ -726,7 +741,7 @@ export async function agreeVersion(deps: WorkDeps, me: Me, id: string, n: number
     const ws = await lockWorkspace(ctx.tx, id)
     await requireEdit(ctx.tx, me, ws)
     const v = await versionOf(ctx.tx, ws.id, n)
-    // Only the main line is agreed (1.92.0): an alternative is made the main line first ("use this alternative").
+    // Only the main line is agreed (1.93.0): an alternative is made the main line first ("use this alternative").
     if (v.alternativeId) throw invalidState('not_main_line')
     if ((ws.agreedN ?? 0) < n) await ctx.tx.update(workspaces).set({ agreedN: n, updatedAt: sql`now()` }).where(eq(workspaces.id, ws.id))
     if (v.agreedAt) return

@@ -72,7 +72,7 @@ export async function registerJobHandlers(deps: Pick<AppDeps, 'db' | 'ai' | 'bus
   await deps.jobs.work('approval-translate', (run) => translateApprovalTexts(deps, run.id))
   // 1.50.0: an `auto-assign` project drafts the apply of a runner's result at once (and schedules a low-risk one).
   await deps.jobs.work('agent-apply-auto', (run) => autoApplyAfterSubmit(deps, run.id))
-  // 1.92.0: a ui-mockup runner task handed back: its pages come into the requirements workspace (never on a view).
+  // 1.93.0: a ui-mockup runner task handed back: its pages come into the requirements workspace (never on a view).
   await deps.jobs.work('workspace-runner-import', async (run) => {
     if (deps.storage) await importRunnerTask({ ...deps, storage: deps.storage }, run.id)
   })
