@@ -991,6 +991,13 @@ export const EventType = z.enum([
    */
   'workspace.opened', 'workspace.version_created', 'workspace.agreed', 'workspace.handed_off', 'workspace.task_changed', 'workspace.versions_pruned',
   /**
+   * 1.91.0, the requirements workspace phase 2: alternatives (payload `{ workspaceId, alternativeId, … }`); a screen round
+   * was made (payload `{ workspaceId, screenKey, round, source }`, never the page); a pin was added (payload
+   * `{ workspaceId, pinId, authorKind }`, never its text); a runner polish round was asked for (payload
+   * `{ workspaceId, agentTaskId, screens }`).
+   */
+  'workspace.alternative_created', 'workspace.alternative_adopted', 'workspace.alternative_parked', 'workspace.screen_created', 'workspace.pin_added', 'workspace.polish_requested',
+  /**
    * Agent tasks (payload `{ agentTaskId, … }`): created by a person, cancelled, a run's result submitted, kept or
    * discarded by a person, failed (three failed runs, or the timeout) or expired (no runner took it).
    */

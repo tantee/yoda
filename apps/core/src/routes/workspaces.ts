@@ -1,15 +1,35 @@
-import { WorkspaceDocumentInput, WorkspaceMessageInput, WorkspaceOpsInput, WorkspaceVersionInput } from '@yoda/shared'
+import {
+  WorkspaceAlternativeAction,
+  WorkspaceAlternativeInput,
+  WorkspaceDocumentInput,
+  WorkspaceMessageInput,
+  WorkspaceOpsInput,
+  WorkspacePinAction,
+  WorkspacePinInput,
+  WorkspacePolishInput,
+  WorkspaceSketchInput,
+  WorkspaceVersionInput,
+  type Me,
+  type WorkspaceFullView,
+} from '@yoda/shared'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { z } from 'zod'
-import { HttpError, requireStaff } from '../auth/plugin.js'
+import { HttpError, requireSignedIn, requireStaff } from '../auth/plugin.js'
 import { RateLimiter } from '../settings/rate-limit.js'
 import { HandOffInput, handOff, workspaceDocument } from '../workspace/document.js'
-import { agreeVersion, editWorkspace, importAnswers, openWorkspace, restoreVersion, workspaceDiff, workspaceVersion, workspaceView } from '../workspace/service.js'
+import { actOnAlternative, createAlternative } from '../workspace/alternatives.js'
+import { actOnPin, addPin, addPlainPin, plainScreenDoc, plainView, polishScreens, screenDoc, screensPart, sketchFromButton } from '../workspace/screens.js'
+import { agreeVersion, editWorkspace, importAnswers, openWorkspace, restoreVersion, visibleWorkspace, workspaceDiff, workspaceVersion, workspaceView } from '../workspace/service.js'
 import { postMessage } from '../workspace/turn.js'
 
 const IdParams = z.object({ id: z.string().uuid() })
 const VersionParams = IdParams.extend({ n: z.coerce.number().int().min(1) })
 const DiffQuery = z.object({ from: z.coerce.number().int().min(1), to: z.coerce.number().int().min(1) })
+const LineQuery = z.object({ line: z.string().uuid().optional() })
+const AltParams = IdParams.extend({ altId: z.string().uuid() })
+const PinParams = IdParams.extend({ pinId: z.string().uuid() })
+const RoundParams = IdParams.extend({ roundId: z.string().uuid() })
+const StateQuery = z.object({ state: z.string().max(24).regex(/^[a-z0-9_-]*$/).optional() })
 
 /** The requirements workspace (1.89.0, docs/design/requirements-workspace.md): staff only (requesters get a 404). */
 export function workspaceRoutes(app: FastifyInstance): void {
@@ -26,6 +46,19 @@ export function workspaceRoutes(app: FastifyInstance): void {
     { max: 10, windowMs: 60_000 },
     { max: 30, windowMs: 3_600_000 },
   ])
+  // 1.91.0: sketches by the button (each is a drawing call; the day's 20 a workspace still apply), pins and polish rounds.
+  const sketchLimit = new RateLimiter([{ max: 6, windowMs: 60_000 }])
+  const pinLimit = new RateLimiter([
+    { max: 30, windowMs: 60_000 },
+    { max: 200, windowMs: 3_600_000 },
+  ])
+  const polishLimit = new RateLimiter([{ max: 5, windowMs: 3_600_000 }])
+  /** The view with the screens, pins and alternatives (1.91.0), on the main line or an alternative. */
+  const fullView = async (me: Me, id: string, line?: string | null): Promise<WorkspaceFullView> => {
+    const view = await workspaceView(deps(), me, id, { line: line ?? null })
+    const ws = await visibleWorkspace(deps().db, me, id)
+    return { ...view, ...(await screensPart(deps(), me, ws, line ?? null)) }
+  }
   const limit = (limiter: RateLimiter, request: FastifyRequest, reply: FastifyReply) => {
     const r = limiter.take(request.me.id)
     if (!r.ok) {
@@ -43,7 +76,7 @@ export function workspaceRoutes(app: FastifyInstance): void {
   app.get('/workspaces/:id', async (request) => {
     requireStaff(request)
     const { id } = IdParams.parse(request.params)
-    return workspaceView(deps(), request.me, id)
+    return fullView(request.me, id, LineQuery.parse(request.query).line)
   })
 
   app.get('/workspaces/:id/versions/:n', async (request) => {
@@ -63,8 +96,9 @@ export function workspaceRoutes(app: FastifyInstance): void {
     requireStaff(request)
     limit(writeLimit, request, reply)
     const { id } = IdParams.parse(request.params)
-    const out = await editWorkspace(deps(), request.me, id, WorkspaceOpsInput.parse(request.body))
-    return { ...out, workspace: await workspaceView(deps(), request.me, id) }
+    const body = WorkspaceOpsInput.parse(request.body)
+    const out = await editWorkspace(deps(), request.me, id, body)
+    return { ...out, workspace: await fullView(request.me, id, body.alternativeId) }
   })
 
   app.post('/workspaces/:id/restore', async (request, reply) => {
@@ -72,8 +106,9 @@ export function workspaceRoutes(app: FastifyInstance): void {
     limit(writeLimit, request, reply)
     limit(restoreLimit, request, reply)
     const { id } = IdParams.parse(request.params)
-    await restoreVersion(deps(), request.me, id, WorkspaceVersionInput.parse(request.body).n)
-    return workspaceView(deps(), request.me, id)
+    const body = WorkspaceVersionInput.parse(request.body)
+    await restoreVersion(deps(), request.me, id, body.n, body.alternativeId)
+    return fullView(request.me, id, body.alternativeId)
   })
 
   app.post('/workspaces/:id/answers', async (request, reply) => {
@@ -81,7 +116,7 @@ export function workspaceRoutes(app: FastifyInstance): void {
     limit(writeLimit, request, reply)
     const { id } = IdParams.parse(request.params)
     await importAnswers(deps(), request.me, id)
-    return workspaceView(deps(), request.me, id)
+    return fullView(request.me, id)
   })
 
   app.post('/workspaces/:id/agree', async (request, reply) => {
@@ -89,14 +124,14 @@ export function workspaceRoutes(app: FastifyInstance): void {
     limit(writeLimit, request, reply)
     const { id } = IdParams.parse(request.params)
     await agreeVersion(deps(), request.me, id, WorkspaceVersionInput.parse(request.body).n)
-    return workspaceView(deps(), request.me, id)
+    return fullView(request.me, id)
   })
 
   /** The BA's message and the AI's turn; the answer comes when the turn ends (its steps stream as `ai_step.progress`). */
   app.post('/workspaces/:id/messages', async (request, reply) => {
     requireStaff(request)
     const { id } = IdParams.parse(request.params)
-    const { text } = WorkspaceMessageInput.parse(request.body)
+    const { text, alternativeId } = WorkspaceMessageInput.parse(request.body)
     // As ถาม AI (review M3): when the person goes away the turn stops, and nothing more is billed.
     const gone = new AbortController()
     const onClose = () => {
@@ -104,7 +139,8 @@ export function workspaceRoutes(app: FastifyInstance): void {
     }
     reply.raw.on('close', onClose)
     try {
-      return await postMessage(deps(), request.me, id, text, { signal: gone.signal })
+      await postMessage(deps(), request.me, id, text, { signal: gone.signal, alternativeId })
+      return await fullView(request.me, id, alternativeId)
     } finally {
       reply.raw.off('close', onClose)
     }
@@ -115,6 +151,86 @@ export function workspaceRoutes(app: FastifyInstance): void {
     limit(documentLimit, request, reply)
     const { id } = IdParams.parse(request.params)
     return workspaceDocument(deps(), request.me, id, WorkspaceDocumentInput.parse(request.body))
+  })
+
+  // ---- 1.91.0: alternatives, screens, pins, the runner polish and the requester's plain view ----
+
+  app.post('/workspaces/:id/alternatives', async (request, reply) => {
+    requireStaff(request)
+    limit(writeLimit, request, reply)
+    const { id } = IdParams.parse(request.params)
+    const alt = await createAlternative(deps(), request.me, id, WorkspaceAlternativeInput.parse(request.body))
+    return fullView(request.me, id, alt.id)
+  })
+
+  app.post('/workspaces/:id/alternatives/:altId', async (request, reply) => {
+    requireStaff(request)
+    limit(writeLimit, request, reply)
+    const { id, altId } = AltParams.parse(request.params)
+    const { action } = WorkspaceAlternativeAction.parse(request.body)
+    await actOnAlternative(deps(), request.me, id, altId, action)
+    return fullView(request.me, id, action === 'reopen' ? altId : null)
+  })
+
+  app.post('/workspaces/:id/screens/sketch', async (request, reply) => {
+    requireStaff(request)
+    limit(sketchLimit, request, reply)
+    const { id } = IdParams.parse(request.params)
+    const body = WorkspaceSketchInput.parse(request.body)
+    const r = await sketchFromButton(deps(), request.me, id, body)
+    return { round: r.round, removed: r.removed, masked: r.masked, workspace: await fullView(request.me, id, body.alternativeId) }
+  })
+
+  /** The page of a round, wrapped for the sandboxed frame (JSON: the portal puts it in the frame's srcdoc). */
+  app.get('/workspaces/:id/screens/:roundId', async (request, reply) => {
+    requireStaff(request)
+    const { id, roundId } = RoundParams.parse(request.params)
+    reply.header('cache-control', 'no-store')
+    return screenDoc(deps(), request.me, id, roundId, StateQuery.parse(request.query).state ?? null)
+  })
+
+  app.post('/workspaces/:id/pins', async (request, reply) => {
+    requireStaff(request)
+    limit(pinLimit, request, reply)
+    const { id } = IdParams.parse(request.params)
+    return addPin(deps(), request.me, id, WorkspacePinInput.parse(request.body))
+  })
+
+  app.post('/workspaces/:id/pins/:pinId', async (request, reply) => {
+    requireStaff(request)
+    limit(writeLimit, request, reply)
+    const { id, pinId } = PinParams.parse(request.params)
+    await actOnPin(deps(), request.me, id, pinId, WorkspacePinAction.parse(request.body).action)
+    return fullView(request.me, id)
+  })
+
+  app.post('/workspaces/:id/polish', async (request, reply) => {
+    requireStaff(request)
+    limit(polishLimit, request, reply)
+    const { id } = IdParams.parse(request.params)
+    const out = await polishScreens({ ...deps(), storage: deps().storage }, request.me, id, WorkspacePolishInput.parse(request.body))
+    return { ...out, workspace: await fullView(request.me, id) }
+  })
+
+  /** The requester's plain view (D10): the assignee of the task, or staff who see the project. Not staff-only. */
+  app.get('/tasks/:id/workspace-plain', async (request) => {
+    requireSignedIn(request)
+    const { id } = IdParams.parse(request.params)
+    return plainView(deps(), request.me, id)
+  })
+
+  app.get('/tasks/:id/workspace-plain/screens/:roundId', async (request, reply) => {
+    requireSignedIn(request)
+    const { id, roundId } = RoundParams.parse(request.params)
+    reply.header('cache-control', 'no-store')
+    return plainScreenDoc(deps(), request.me, id, roundId, StateQuery.parse(request.query).state ?? null)
+  })
+
+  app.post('/tasks/:id/workspace-plain/pins', async (request, reply) => {
+    requireSignedIn(request)
+    limit(pinLimit, request, reply)
+    const { id } = IdParams.parse(request.params)
+    return addPlainPin(deps(), request.me, id, WorkspacePinInput.parse(request.body))
   })
 
   app.post('/workspaces/:id/handoff', async (request) => {

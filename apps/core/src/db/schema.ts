@@ -2586,12 +2586,14 @@ export const workspaceVersions = pgTable(
     agreedBy: uuid('agreed_by').references(() => people.id, { onDelete: 'set null' }),
     /** The AI's introduction to the SRS of this version (written once, shown in the preview and handed in). */
     intro: text('intro'),
+    /** 1.91.0: the alternative (ทางเลือก) the version belongs to; null is the main line. */
+    alternativeId: uuid('alternative_id').references((): AnyPgColumn => workspaceAlternatives.id, { onDelete: 'cascade' }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
     unique('workspace_versions_n').on(t.workspaceId, t.n),
-    check('workspace_versions_source_check', sql`${t.source} in ('seed', 'chat', 'edit', 'restore', 'answers')`),
+    check('workspace_versions_source_check', sql`${t.source} in ('seed', 'chat', 'edit', 'restore', 'answers', 'alternative')`),
     check('workspace_versions_author_check', sql`${t.authorKind} in ('person', 'ai', 'system')`),
   ],
 )
@@ -2614,6 +2616,8 @@ export const workspaceMessages = pgTable(
     purpose: text('purpose').notNull().default('chat'),
     versionN: integer('version_n'),
     aiRunId: uuid('ai_run_id').references(() => aiStepRuns.id, { onDelete: 'set null' }),
+    /** 1.91.0: the alternative the turn worked on (null: the main line). */
+    alternativeId: uuid('alternative_id').references((): AnyPgColumn => workspaceAlternatives.id, { onDelete: 'cascade' }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
@@ -2621,6 +2625,101 @@ export const workspaceMessages = pgTable(
     check('workspace_messages_purpose_check', sql`${t.purpose} in ('chat', 'intro')`),
     index('workspace_messages_ws_idx').on(t.workspaceId, t.createdAt),
     index('workspace_messages_turns_idx').on(t.personId, t.day).where(sql`${t.askedAi}`),
+  ],
+)
+
+/**
+ * 1.91.0 (requirements workspace phase 2, D6): a named alternative, its own line of versions forked from a version. At
+ * most 3 open; "use this alternative" makes it the main line and parks the old main line (nothing is lost).
+ */
+export const workspaceAlternatives = pgTable(
+  'workspace_alternatives',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    workspaceId: uuid('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    headN: integer('head_n').notNull(),
+    fromN: integer('from_n').notNull(),
+    state: text('state').notNull().default('open'),
+    createdBy: uuid('created_by').references(() => people.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [check('workspace_alternatives_state_check', sql`${t.state} in ('open', 'parked', 'adopted')`), index('workspace_alternatives_ws_idx').on(t.workspaceId)],
+)
+
+/**
+ * 1.91.0 (§8): one round of one screen of the mock UI: a sketch by the built-in AI, or a runner's polished page
+ * (pending while its agent task works). The page is sanitized when it is saved and only ever shown in a sandboxed,
+ * opaque-origin frame; it is never served from a URL of the portal.
+ */
+export const workspaceScreens = pgTable(
+  'workspace_screens',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    workspaceId: uuid('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    /** The screen's element id in the model (`S-3`). */
+    screenKey: text('screen_key').notNull(),
+    round: integer('round').notNull(),
+    versionN: integer('version_n'),
+    alternativeId: uuid('alternative_id').references(() => workspaceAlternatives.id, { onDelete: 'cascade' }),
+    source: text('source').notNull(),
+    status: text('status').notNull().default('ready'),
+    /** The sanitized page (null while a runner round is pending, or when it failed). */
+    html: text('html'),
+    states: jsonb('states').$type<{ id: string; label: string }[]>().notNull().default(sql`'[]'::jsonb`),
+    imageIds: uuid('image_ids').array().notNull().default(sql`'{}'::uuid[]`),
+    agentTaskId: uuid('agent_task_id').references(() => agentTasks.id, { onDelete: 'set null' }),
+    personId: uuid('person_id').references(() => people.id, { onDelete: 'set null' }),
+    /** A sketch's Bangkok day (the daily limit counts them). */
+    day: date('day'),
+    note: text('note'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    unique('workspace_screens_round').on(t.workspaceId, t.screenKey, t.round),
+    check('workspace_screens_source_check', sql`${t.source} in ('sketch', 'runner')`),
+    check('workspace_screens_status_check', sql`${t.status} in ('ready', 'pending', 'failed')`),
+    index('workspace_screens_day_idx').on(t.workspaceId, t.day).where(sql`${t.source} = 'sketch'`),
+    index('workspace_screens_task_idx').on(t.agentTaskId).where(sql`${t.agentTaskId} is not null`),
+  ],
+)
+
+/** 1.91.0 (§8.3, §3.3): a pin, a comment on a point of a screen's state or on an element, by staff or the requester. */
+export const workspacePins = pgTable(
+  'workspace_pins',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    workspaceId: uuid('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    screenId: uuid('screen_id').references(() => workspaceScreens.id, { onDelete: 'set null' }),
+    screenKey: text('screen_key'),
+    state: text('state'),
+    x: real('x'),
+    y: real('y'),
+    elementId: text('element_id'),
+    body: text('body').notNull(),
+    authorId: uuid('author_id').references(() => people.id, { onDelete: 'set null' }),
+    authorKind: text('author_kind').notNull(),
+    /** The requester's task the pin was made in. */
+    taskId: uuid('task_id').references(() => tasks.id, { onDelete: 'set null' }),
+    status: text('status').notNull().default('open'),
+    /** The chat message (the person's) whose turn the pin was given to. */
+    messageId: uuid('message_id').references(() => workspaceMessages.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('workspace_pins_author_check', sql`${t.authorKind} in ('staff', 'requester')`),
+    check('workspace_pins_status_check', sql`${t.status} in ('open', 'sent', 'question', 'resolved')`),
+    check('workspace_pins_point_check', sql`(${t.x} is null or (${t.x} >= 0 and ${t.x} <= 1)) and (${t.y} is null or (${t.y} >= 0 and ${t.y} <= 1))`),
+    index('workspace_pins_ws_idx').on(t.workspaceId, t.status),
   ],
 )
 

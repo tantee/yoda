@@ -45,9 +45,18 @@ export const WS_LIMITS = {
   activities: 12,
   steps: 12,
   slices: 6,
+  // 1.91.0 (phase 2): the data, the lifecycles and the screens.
+  entities: 40,
+  attributes: 30,
+  relations: 20,
+  stateMachines: 20,
+  states: 20,
+  transitions: 40,
+  screens: 30,
+  screenStates: 6,
 } as const
 
-export const WS_KINDS = ['goal', 'actor', 'feature', 'story', 'rule', 'useCase', 'flow', 'nfr', 'question', 'outOfScope', 'term', 'activity', 'slice'] as const
+export const WS_KINDS = ['goal', 'actor', 'feature', 'story', 'rule', 'useCase', 'flow', 'nfr', 'question', 'outOfScope', 'term', 'activity', 'slice', 'entity', 'stateMachine', 'screen'] as const
 export const WsKind = z.enum(WS_KINDS)
 export type WsKind = z.infer<typeof WsKind>
 
@@ -66,6 +75,9 @@ export const WS_KIND_INFO: Record<WsKind, { prefix: string; list: WsListKey }> =
   term: { prefix: 'T', list: 'terms' },
   activity: { prefix: 'ACT', list: 'activities' },
   slice: { prefix: 'SL', list: 'slices' },
+  entity: { prefix: 'E', list: 'entities' },
+  stateMachine: { prefix: 'SM', list: 'stateMachines' },
+  screen: { prefix: 'S', list: 'screens' },
 }
 
 const id = z.string().min(1).max(24)
@@ -118,6 +130,57 @@ export const WsQuestion = z.object({
 export const WsPlain = z.object(base)
 export const WsActivity = z.object({ ...base, steps: z.array(z.object({ id: z.string().max(24), title: WsText })).max(WS_LIMITS.steps).default([]) })
 
+/** A code name (an attribute, a state): not translated (§6.5), safe in Mermaid without quoting. */
+export const CODE_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,39}$/
+export const SHORT_NAME = /^[A-Za-z][A-Za-z0-9_]{0,11}$/
+export const ATTRIBUTE_TYPES = ['text', 'number', 'money', 'date', 'datetime', 'time', 'boolean', 'code', 'file', 'other'] as const
+export const CARDINALITIES = ['one-one', 'one-many', 'many-one', 'many-many'] as const
+/** 1.91.0: an entity of the data the users talk about (ER, §5.2). */
+export const WsEntity = z.object({
+  ...base,
+  attributes: z
+    .array(
+      z.object({
+        name: z.string().regex(CODE_NAME),
+        type: z.enum(ATTRIBUTE_TYPES).default('text'),
+        required: z.boolean().default(false),
+        /** What it means, for people. */
+        label: WsText.nullable().default(null),
+        /** A made-up example value (never real data). */
+        example: z.string().max(80).nullable().default(null),
+      }),
+    )
+    .max(WS_LIMITS.attributes)
+    .default([]),
+  relations: z
+    .array(z.object({ to: id, card: z.enum(CARDINALITIES).default('one-many'), label: WsText.nullable().default(null) }))
+    .max(WS_LIMITS.relations)
+    .default([]),
+  /** The actor who owns the data (keeps it right). */
+  owner: id.nullable().default(null),
+})
+/** 1.91.0: a lifecycle of an entity (state diagram, §5.2). */
+export const WsStateMachine = z.object({
+  ...base,
+  entity: id.nullable().default(null),
+  states: z.array(z.object({ id: z.string().regex(SHORT_NAME), label: WsText })).max(WS_LIMITS.states).default([]),
+  initial: z.string().max(12).nullable().default(null),
+  finals: z.array(z.string().max(12)).max(WS_LIMITS.states).default([]),
+  transitions: z
+    .array(z.object({ from: z.string().max(12), to: z.string().max(12), event: WsText.nullable().default(null), rule: id.nullable().default(null) }))
+    .max(WS_LIMITS.transitions)
+    .default([]),
+})
+/** 1.91.0: a screen of the mock UI (§8): its purpose, the stories it shows and its states. The pages are kept apart. */
+export const WsScreen = z.object({
+  ...base,
+  stories: ids(50),
+  states: z.array(z.object({ id: z.string().regex(/^[a-z][a-z0-9_-]{0,23}$/), label: WsText })).max(WS_LIMITS.screenStates).default([]),
+})
+
+export type WsEntity = z.infer<typeof WsEntity>
+export type WsStateMachine = z.infer<typeof WsStateMachine>
+export type WsScreen = z.infer<typeof WsScreen>
 export type WsGoal = z.infer<typeof WsGoal>
 export type WsActor = z.infer<typeof WsActor>
 export type WsFeature = z.infer<typeof WsFeature>
@@ -148,6 +211,9 @@ export const WorkspaceModel = z.object({
   terms: z.array(WsPlain).max(WS_LIMITS.terms).default([]),
   activities: z.array(WsActivity).max(WS_LIMITS.activities).default([]),
   slices: z.array(WsPlain).max(WS_LIMITS.slices).default([]),
+  entities: z.array(WsEntity).max(WS_LIMITS.entities).default([]),
+  stateMachines: z.array(WsStateMachine).max(WS_LIMITS.stateMachines).default([]),
+  screens: z.array(WsScreen).max(WS_LIMITS.screens).default([]),
 })
 export type WorkspaceModel = z.infer<typeof WorkspaceModel>
 export type WsListKey = Exclude<keyof WorkspaceModel, 'version' | 'seq'>
@@ -232,6 +298,43 @@ export const WS_FIELD_INPUT = {
     steps: z.array(z.object({ id: z.string().max(24).optional(), title: str(200) })).max(WS_LIMITS.steps).optional(),
   }),
   slice: z.object({ title: str(200), detail: optStr(1000) }),
+  entity: z.object({
+    title: str(200),
+    detail: optStr(1000),
+    /** The attributes in order (the whole list on update). */
+    attributes: z
+      .array(
+        z.object({
+          name: z.string().trim().regex(CODE_NAME),
+          type: z.enum(ATTRIBUTE_TYPES).optional(),
+          required: z.boolean().optional(),
+          label: optStr(200),
+          example: optStr(80),
+        }),
+      )
+      .max(WS_LIMITS.attributes)
+      .optional(),
+    relations: z.array(z.object({ to: z.string().max(24), card: z.enum(CARDINALITIES).optional(), label: optStr(100) })).max(WS_LIMITS.relations).optional(),
+    owner: z.string().max(24).nullable().optional(),
+  }),
+  stateMachine: z.object({
+    title: str(200),
+    detail: optStr(1000),
+    entity: z.string().max(24).nullable().optional(),
+    states: z.array(z.object({ id: z.string().max(12), label: str(200) })).max(WS_LIMITS.states).optional(),
+    initial: z.string().max(12).nullable().optional(),
+    finals: z.array(z.string().max(12)).max(WS_LIMITS.states).optional(),
+    transitions: z
+      .array(z.object({ from: z.string().max(12), to: z.string().max(12), event: optStr(120), rule: z.string().max(24).nullable().optional() }))
+      .max(WS_LIMITS.transitions)
+      .optional(),
+  }),
+  screen: z.object({
+    title: str(200),
+    detail: optStr(1000),
+    stories: refs(50),
+    states: z.array(z.object({ id: z.string().max(24), label: str(120) })).max(WS_LIMITS.screenStates).optional(),
+  }),
 } satisfies Record<WsKind, z.ZodTypeAny>
 
 export const WsOp = z.discriminatedUnion('op', [
@@ -405,6 +508,74 @@ function build(m: WorkspaceModel, kind: WsKind, raw: Record<string, unknown>, pr
       for (const e of edges) if (!known.has(e.from) || !known.has(e.to)) throw new OpError(`edges: ${e.from} → ${e.to} points to a node that does not exist`)
       return { ...common, nodes, edges, stories: refList('stories', ['story']) }
     }
+    case 'entity': {
+      const prevAttrs = (p.attributes as WsEntity['attributes'] | undefined) ?? []
+      const inAttrs = f.attributes as { name: string; type?: WsEntity['attributes'][number]['type']; required?: boolean; label?: string | null; example?: string | null }[] | undefined
+      const attributes = inAttrs
+        ? inAttrs.map((a) => {
+            const old = prevAttrs.find((o) => o.name === a.name)
+            return {
+              name: a.name,
+              type: a.type ?? old?.type ?? 'text',
+              required: a.required ?? old?.required ?? false,
+              label: a.label ? setText(old?.label ?? undefined, a.label, author, texts) : a.label === undefined ? (old?.label ?? null) : null,
+              example: a.example === undefined ? (old?.example ?? null) : a.example ? redactSecretsInProse(a.example).slice(0, 80) : null,
+            }
+          })
+        : prevAttrs
+      if (new Set(attributes.map((a) => a.name.toLowerCase())).size !== attributes.length) throw new OpError('attributes: two attributes have the same name')
+      const prevRels = (p.relations as WsEntity['relations'] | undefined) ?? []
+      const inRels = f.relations as { to: string; card?: WsEntity['relations'][number]['card']; label?: string | null }[] | undefined
+      const relations = inRels
+        ? inRels.map((r) => {
+            if (kindOfId(r.to) !== 'entity' || (r.to !== newId && !findElement(m, r.to))) throw new OpError(`relations: ${r.to} does not exist`)
+            const old = prevRels.find((o) => o.to === r.to)
+            return { to: r.to, card: r.card ?? old?.card ?? 'one-many', label: r.label ? setText(old?.label ?? undefined, r.label, author, texts) : null }
+          })
+        : prevRels.filter((r) => r.to === newId || findElement(m, r.to))
+      return { ...common, attributes, relations, owner: ref('owner', 'actor') }
+    }
+    case 'stateMachine': {
+      const prevStates = (p.states as WsStateMachine['states'] | undefined) ?? []
+      const inStates = f.states as { id: string; label: string }[] | undefined
+      const states = inStates
+        ? inStates.map((x) => {
+            if (!SHORT_NAME.test(x.id)) throw new OpError(`states: the id "${x.id}" is not a short name (letters, digits, _)`)
+            const old = prevStates.find((o) => o.id === x.id)
+            return { id: x.id, label: setText(old?.label, x.label, author, texts) }
+          })
+        : prevStates
+      if (new Set(states.map((x) => x.id)).size !== states.length) throw new OpError('states: two states have the same id')
+      const known = new Set(states.map((x) => x.id))
+      const initial = pick<string | null>('initial', null)
+      if (initial && !known.has(initial)) throw new OpError(`initial: ${initial} is not a state`)
+      const finals = [...new Set(pick<string[]>('finals', []))].filter((x) => known.has(x))
+      const prevTr = (p.transitions as WsStateMachine['transitions'] | undefined) ?? []
+      const inTr = f.transitions as { from: string; to: string; event?: string | null; rule?: string | null }[] | undefined
+      const transitions = inTr
+        ? inTr.map((x) => {
+            const old = prevTr.find((o) => o.from === x.from && o.to === x.to)
+            if (x.rule && (kindOfId(x.rule) !== 'rule' || !findElement(m, x.rule))) throw new OpError(`transitions: ${x.rule} does not exist`)
+            return { from: x.from, to: x.to, event: x.event ? setText(old?.event ?? undefined, x.event, author, texts) : null, rule: x.rule ?? null }
+          })
+        : prevTr
+      for (const x of transitions) if (!known.has(x.from) || !known.has(x.to)) throw new OpError(`transitions: ${x.from} → ${x.to} points to a state that does not exist`)
+      return { ...common, entity: ref('entity', 'entity'), states, initial: initial ?? null, finals, transitions }
+    }
+    case 'screen': {
+      const prevStates = (p.states as WsScreen['states'] | undefined) ?? []
+      const inStates = f.states as { id: string; label: string }[] | undefined
+      const states = inStates
+        ? inStates.map((x) => {
+            const sid = x.id.trim().toLowerCase()
+            if (!/^[a-z][a-z0-9_-]{0,23}$/.test(sid)) throw new OpError(`states: the id "${x.id}" is not a short name (a-z, digits, - or _)`)
+            const old = prevStates.find((o) => o.id === sid)
+            return { id: sid, label: setText(old?.label, x.label, author, texts) }
+          })
+        : prevStates
+      if (new Set(states.map((x) => x.id)).size !== states.length) throw new OpError('states: two states have the same id')
+      return { ...common, stories: refList('stories', ['story']), states }
+    }
   }
 }
 
@@ -428,6 +599,15 @@ function dropRefs(m: WorkspaceModel, gone: string): void {
     if (kind === 'actor') for (const n of f.nodes) if (n.lane === gone) n.lane = null
   }
   for (const q of m.questions) q.blocks = q.blocks.filter((x) => x !== gone)
+  for (const e of m.entities) {
+    e.relations = e.relations.filter((r) => r.to !== gone)
+    if (e.owner === gone) e.owner = null
+  }
+  for (const sm of m.stateMachines) {
+    if (sm.entity === gone) sm.entity = null
+    for (const t of sm.transitions) if (t.rule === gone) t.rule = null
+  }
+  for (const s of m.screens) s.stories = s.stories.filter((x) => x !== gone)
 }
 
 /**
@@ -576,6 +756,20 @@ export function checkModel(m: WorkspaceModel): string[] {
     if (starts.length) for (const n of f.nodes) if (!seen.has(n.id)) out.push(`${f.id}: "${shown(n.label)}" (${n.id}) cannot be reached from the start`)
   }
   for (const q of m.questions) if (q.answer && !shown(q.answer).trim()) out.push(`${q.id}: the answer is empty`)
+  for (const e of m.entities) if (!e.attributes.length) out.push(`${e.id}: the entity has no attributes`)
+  for (const sm of m.stateMachines) {
+    if (!sm.states.length) out.push(`${sm.id}: the lifecycle has no states`)
+    else if (!sm.initial) out.push(`${sm.id}: the lifecycle has no initial state`)
+    else {
+      const next = new Map<string, string[]>()
+      for (const t of sm.transitions) next.set(t.from, [...(next.get(t.from) ?? []), t.to])
+      const seen = new Set([sm.initial])
+      const queue = [sm.initial]
+      while (queue.length) for (const to of next.get(queue.shift()!) ?? []) if (!seen.has(to)) (seen.add(to), queue.push(to))
+      for (const s of sm.states) if (!seen.has(s.id)) out.push(`${sm.id}: the state "${shown(s.label)}" (${s.id}) cannot be reached from the initial state`)
+    }
+  }
+  for (const s of m.screens) if (!s.stories.length) out.push(`${s.id}: the screen shows no story`)
   return out
 }
 
@@ -583,7 +777,7 @@ export type WsCompleteness = { key: 'criteria' | 'map' | 'drawn' | 'answered'; d
 
 /** The small bars over the model: stories with criteria, on the map, drawn in a flow or use case; questions answered. */
 export function completeness(m: WorkspaceModel): WsCompleteness {
-  const drawn = new Set([...m.flows.flatMap((f) => f.stories), ...m.useCases.flatMap((u) => u.stories), ...m.rules.flatMap((r) => r.stories)])
+  const drawn = new Set([...m.flows.flatMap((f) => f.stories), ...m.useCases.flatMap((u) => u.stories), ...m.rules.flatMap((r) => r.stories), ...m.screens.flatMap((s) => s.stories)])
   const n = m.stories.length
   return [
     { key: 'criteria', done: m.stories.filter((s) => s.ac.length > 0).length, total: n },
@@ -740,6 +934,70 @@ export function useCaseMermaid(m: WorkspaceModel, changes?: Map<string, WsChange
   return lines.join('\n')
 }
 
+/**
+ * Text for a place in Mermaid that is not quoted (a state transition's event, after the colon): letters, digits,
+ * spaces and plain punctuation only; anything that could end the statement, open a label, link or comment becomes a
+ * space (1.91.0).
+ */
+export function mermaidPlain(s: string, max = 60): string {
+  const one = s.replace(/[^\p{L}\p{M}\p{N} .,()+?!'/-]/gu, ' ').replace(/-{2,}/g, '-').replace(/\s+/g, ' ').trim()
+  return one.length > max ? `${one.slice(0, max - 1)}…` : one
+}
+
+const ER_CARD: Record<(typeof CARDINALITIES)[number], string> = { 'one-one': '||--||', 'one-many': '||--o{', 'many-one': '}o--||', 'many-many': '}o--o{' }
+
+/**
+ * The entities as a Mermaid ER diagram (1.91.0, §5.2): each entity by its id with its name as the label, its
+ * attributes (code names, a type, the key mark for a required one, the meaning as the comment) and its relations.
+ * New and changed entities coloured when `changes` is given.
+ */
+export function erMermaid(m: WorkspaceModel, changes?: Map<string, WsChange>, lang: 'team' | 'en' = 'team'): string {
+  if (!m.entities.length) return ''
+  const text = (t: WsText | null) => (t ? (lang === 'en' ? forAi(t) : shown(t)) : '')
+  const ids = new Set(m.entities.map((e) => e.id))
+  const lines = ['erDiagram']
+  for (const e of m.entities) {
+    lines.push(`  ${mid(e.id)}["${mermaidLabel(text(e.title), 60)}"] {`)
+    for (const a of e.attributes) {
+      // A required attribute is marked with a star before its meaning.
+      const note = [a.required ? '*' : '', text(a.label)].filter(Boolean).join(' ')
+      lines.push(`    ${a.type} ${a.name}${note ? ` "${mermaidLabel(note, 60)}"` : ''}`)
+    }
+    lines.push('  }')
+  }
+  for (const e of m.entities) for (const r of e.relations) if (ids.has(r.to)) lines.push(`  ${mid(e.id)} ${ER_CARD[r.card]} ${mid(r.to)} : "${mermaidLabel(text(r.label), 40)}"`)
+  const marked = [...(changes ?? [])].filter(([elementId, c]) => c !== 'removed' && ids.has(elementId))
+  if (marked.length) {
+    lines.push(...DIFF_CLASSES.map((x) => `  ${x}`))
+    for (const [elementId, c] of marked) lines.push(`  class ${mid(elementId)} ${c}`)
+  }
+  return lines.join('\n')
+}
+
+/** A lifecycle as a Mermaid state diagram (1.91.0): states by their short ids with their labels, the events on the arrows. */
+export function stateMermaid(m: WorkspaceModel, smId: string, changes?: Map<string, WsChange>, lang: 'team' | 'en' = 'team'): string {
+  const sm = m.stateMachines.find((x) => x.id === smId)
+  if (!sm || !sm.states.length) return ''
+  const text = (t: WsText | null) => (t ? (lang === 'en' ? forAi(t) : shown(t)) : '')
+  const name = (stateId: string) => `st_${mid(stateId)}`
+  const known = new Set(sm.states.map((x) => x.id))
+  const lines = ['stateDiagram-v2']
+  for (const st of sm.states) lines.push(`  state "${mermaidLabel(text(st.label), 60)}" as ${name(st.id)}`)
+  if (sm.initial && known.has(sm.initial)) lines.push(`  [*] --> ${name(sm.initial)}`)
+  for (const t of sm.transitions) {
+    if (!known.has(t.from) || !known.has(t.to)) continue
+    const ev = mermaidPlain(text(t.event))
+    lines.push(`  ${name(t.from)} --> ${name(t.to)}${ev ? ` : ${ev}${t.rule ? ` (${mid(t.rule).replace('_', '-')})` : ''}` : t.rule ? ` : ${mid(t.rule).replace('_', '-')}` : ''}`)
+  }
+  for (const f of sm.finals) if (known.has(f)) lines.push(`  ${name(f)} --> [*]`)
+  const c = changes?.get(sm.id)
+  if (c === 'added' || c === 'changed') {
+    lines.push(...DIFF_CLASSES.map((x) => `  ${x}`))
+    if (c === 'added') lines.push(...sm.states.map((st) => `  class ${name(st.id)} added`))
+  }
+  return lines.join('\n')
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // The SRS, by template from an agreed version (D12)
 
@@ -757,44 +1015,64 @@ const H = {
   th: {
     title: 'ข้อกำหนดความต้องการซอฟต์แวร์',
     meta: (n: number, at: string | null) => `ข้อกำหนดฉบับ ${n}${at ? ` · ยืนยันเมื่อ ${at.slice(0, 10)}` : ' · ร่าง (ยังไม่ยืนยัน)'}`,
-    intro: '1. บทนำและเป้าหมาย',
-    actors: '2. ผู้ใช้และกรณีใช้งาน',
-    reqs: '3. ความต้องการ',
+    intro: 'บทนำและเป้าหมาย',
+    actors: 'ผู้ใช้และกรณีใช้งาน',
+    reqs: 'ความต้องการ',
     unsliced: 'ยังไม่ได้จัดรุ่น',
     asA: 'ในฐานะ',
     want: 'ฉันต้องการ',
     so: 'เพื่อ',
     priority: 'ความสำคัญ',
-    rules: '4. กฎทางธุรกิจ',
-    flows: '5. ลำดับงาน (flow)',
-    nfr: '6. ความต้องการด้านคุณภาพ',
-    out: '7. สิ่งที่ไม่อยู่ในขอบเขต',
-    open: '8. เรื่องที่ยังเปิดอยู่',
+    rules: 'กฎทางธุรกิจ',
+    flows: 'ลำดับงาน (flow)',
+    nfr: 'ความต้องการด้านคุณภาพ',
+    out: 'สิ่งที่ไม่อยู่ในขอบเขต',
+    open: 'เรื่องที่ยังเปิดอยู่',
     answered: 'คำถามที่ตอบแล้ว',
-    glossary: '9. คำศัพท์',
+    glossary: 'คำศัพท์',
     none: 'ไม่มี',
     stories: 'stories',
+    data: 'ข้อมูล',
+    lifecycles: 'วงจรสถานะ',
+    screens: 'หน้าจอ',
+    attribute: 'ข้อมูล',
+    meaning: 'ความหมาย',
+    example: 'ตัวอย่าง (สมมุติ)',
+    required: 'ต้องมี',
+    owner: 'ผู้ดูแลข้อมูล',
+    shows: 'แสดง',
+    states: 'สถานะของหน้าจอ',
   },
   en: {
     title: 'Software requirements specification',
     meta: (n: number, at: string | null) => `Requirements version ${n}${at ? ` · agreed ${at.slice(0, 10)}` : ' · draft (not agreed)'}`,
-    intro: '1. Introduction and goals',
-    actors: '2. Users and use cases',
-    reqs: '3. Requirements',
+    intro: 'Introduction and goals',
+    actors: 'Users and use cases',
+    reqs: 'Requirements',
     unsliced: 'Not in a release yet',
     asA: 'As',
     want: 'I want',
     so: 'so that',
     priority: 'Priority',
-    rules: '4. Business rules',
-    flows: '5. Flows',
-    nfr: '6. Quality requirements',
-    out: '7. Out of scope',
-    open: '8. Open questions',
+    rules: 'Business rules',
+    flows: 'Flows',
+    nfr: 'Quality requirements',
+    out: 'Out of scope',
+    open: 'Open questions',
     answered: 'Answered questions',
-    glossary: '9. Glossary',
+    glossary: 'Glossary',
     none: 'None',
     stories: 'stories',
+    data: 'Data',
+    lifecycles: 'Lifecycles',
+    screens: 'Screens',
+    attribute: 'Attribute',
+    meaning: 'Meaning',
+    example: 'Example (made up)',
+    required: 'Required',
+    owner: 'Owner',
+    shows: 'Shows',
+    states: 'Screen states',
   },
 }
 
@@ -830,18 +1108,21 @@ export type SrsPart = { kind: 'md'; text: string } | { kind: 'mermaid'; code: st
 export function srsParts(m: WorkspaceModel, o: SrsOptions): SrsPart[] {
   const sh = (t: WsText | null | undefined) => (t ? srsInline(shown(t)) : '')
   const h = H[o.lang]
-  const out: (string | { mermaid: string })[] = [`# ${h.title}: ${srsInline(o.title)}`, '', `_${h.meta(o.versionN, o.agreedAt)}_`, '', `## ${h.intro}`, '']
+  // Sections are numbered as they come: data, lifecycles and screens (1.91.0) only when the model has them.
+  let section = 0
+  const sec = (title: string) => `## ${++section}. ${title}`
+  const out: (string | { mermaid: string })[] = [`# ${h.title}: ${srsInline(o.title)}`, '', `_${h.meta(o.versionN, o.agreedAt)}_`, '', sec(h.intro), '']
   if (o.intro?.trim()) out.push(srsBlock(o.intro), '')
   for (const g of m.goals) out.push(`- **${g.id}** ${sh(g.title)}${g.detail ? ` — ${sh(g.detail)}` : ''}`)
   if (m.goals.length) out.push('')
-  out.push(`## ${h.actors}`, '')
+  out.push(sec(h.actors), '')
   for (const a of m.actors) out.push(`- **${sh(a.title)}**${a.detail ? `: ${sh(a.detail)}` : ''}`)
   if (m.actors.length) out.push('')
   const uc = useCaseMermaid(m, undefined, o.systemName ?? o.title)
   if (uc) out.push({ mermaid: uc }, '')
   for (const u of m.useCases) out.push(`- **${u.id}** ${sh(u.title)}${u.stories.length ? ` (${u.stories.join(', ')})` : ''}`)
   if (m.useCases.length) out.push('')
-  out.push(`## ${h.reqs}`, '')
+  out.push(sec(h.reqs), '')
   const groups: { title: string; stories: WsStory[] }[] = [
     ...m.slices.map((sl) => ({ title: sh(sl.title), stories: m.stories.filter((s) => s.slice === sl.id) })),
     { title: m.slices.length ? h.unsliced : '', stories: m.stories.filter((s) => !s.slice || !m.slices.some((x) => x.id === s.slice)) },
@@ -856,26 +1137,60 @@ export function srsParts(m: WorkspaceModel, o: SrsOptions): SrsPart[] {
       out.push('')
     }
   }
-  out.push(`## ${h.rules}`, '')
+  out.push(sec(h.rules), '')
   if (!m.rules.length) out.push(h.none, '')
   for (const r of m.rules) out.push(`- **${r.id}** ${sh(r.title)}${r.stories.length ? ` (${r.stories.join(', ')})` : ''}`)
   if (m.rules.length) out.push('')
-  out.push(`## ${h.flows}`, '')
+  out.push(sec(h.flows), '')
   if (!m.flows.length) out.push(h.none, '')
   for (const f of m.flows) {
     out.push(`### ${f.id} ${sh(f.title)}`, '')
     if (f.detail) out.push(srsBlock(shown(f.detail)), '')
     out.push({ mermaid: flowMermaid(m, f.id) }, '')
   }
-  out.push(`## ${h.nfr}`, '')
+  if (m.entities.length) {
+    out.push(sec(h.data), '')
+    out.push({ mermaid: erMermaid(m) }, '')
+    for (const e of m.entities) {
+      out.push(`### ${e.id} ${sh(e.title)}`, '')
+      if (e.detail) out.push(srsBlock(shown(e.detail)), '')
+      const owner = e.owner ? m.actors.find((a) => a.id === e.owner) : null
+      if (owner) out.push(`${h.owner}: ${sh(owner.title)}`, '')
+      if (e.attributes.length) {
+        out.push(`| ${h.attribute} | ${h.meaning} | ${h.required} | ${h.example} |`, '| --- | --- | --- | --- |')
+        // Table cells: the escape covers code and links; a pipe would end the cell.
+        const cell = (x: string) => srsInline(x).replace(/\|/g, '\\|')
+        for (const a of e.attributes) out.push(`| ${a.name} (${a.type}) | ${cell(shown(a.label))} | ${a.required ? '✓' : ''} | ${cell(a.example ?? '')} |`)
+        out.push('')
+      }
+    }
+  }
+  if (m.stateMachines.some((x) => x.states.length)) {
+    out.push(sec(h.lifecycles), '')
+    for (const sm of m.stateMachines.filter((x) => x.states.length)) {
+      out.push(`### ${sm.id} ${sh(sm.title)}`, '')
+      if (sm.detail) out.push(srsBlock(shown(sm.detail)), '')
+      out.push({ mermaid: stateMermaid(m, sm.id) }, '')
+    }
+  }
+  if (m.screens.length) {
+    out.push(sec(h.screens), '')
+    for (const sc of m.screens) {
+      out.push(`### ${sc.id} ${sh(sc.title)}`, '')
+      if (sc.detail) out.push(srsBlock(shown(sc.detail)), '')
+      if (sc.stories.length) out.push(`${h.shows}: ${sc.stories.join(', ')}`, '')
+      if (sc.states.length) out.push(`${h.states}: ${sc.states.map((x) => sh(x.label)).join(' · ')}`, '')
+    }
+  }
+  out.push(sec(h.nfr), '')
   if (!m.nfrs.length) out.push(h.none, '')
   for (const n of m.nfrs) out.push(`- **${n.id}** (${n.category}) ${sh(n.title)}${n.detail ? ` — ${sh(n.detail)}` : ''}`)
   if (m.nfrs.length) out.push('')
-  out.push(`## ${h.out}`, '')
+  out.push(sec(h.out), '')
   if (!m.outOfScope.length) out.push(h.none, '')
   for (const x of m.outOfScope) out.push(`- ${sh(x.title)}`)
   if (m.outOfScope.length) out.push('')
-  out.push(`## ${h.open}`, '')
+  out.push(sec(h.open), '')
   const open = openQuestions(m)
   if (!open.length) out.push(h.none, '')
   for (const q of open) out.push(`- **${q.id}** ${sh(q.title)}`)
@@ -887,7 +1202,7 @@ export function srsParts(m: WorkspaceModel, o: SrsOptions): SrsPart[] {
     out.push('')
   }
   if (m.terms.length) {
-    out.push(`## ${h.glossary}`, '')
+    out.push(sec(h.glossary), '')
     for (const t of m.terms) out.push(`- **${sh(t.title)}**: ${sh(t.detail)}`)
     out.push('')
   }
@@ -936,7 +1251,7 @@ export function srsChecks(m: WorkspaceModel, agreed: boolean): SrsCheck[] {
 /** Ids the AI's prose mentions that the model does not have (it may not add a requirement in prose, §9.1). */
 export function unknownIdsIn(text: string, m: WorkspaceModel): string[] {
   const known = new Set(allElements(m).flatMap(({ el }) => [el.id, ...('ac' in el ? (el as WsStory).ac.map((c) => c.id) : [])]))
-  const found = [...text.matchAll(/\b(?:G|A|F|US|BR|UC|FL|NFR|Q|OS|T|ACT|SL|AC)-\d+(?:\.\d+)?\b/g)].map((x) => x[0])
+  const found = [...text.matchAll(/\b(?:G|A|F|US|BR|UC|FL|NFR|Q|OS|T|ACT|SL|AC|E|SM|S)-\d+(?:\.\d+)?\b/g)].map((x) => x[0])
   return [...new Set(found.filter((x) => !known.has(x)))]
 }
 
@@ -958,8 +1273,8 @@ export const WORKSPACE_VERSIONS_MAX = 500
 /** The largest model a version may hold (its JSON, bytes). */
 export const WORKSPACE_MODEL_MAX_BYTES = 512 * 1024
 
-/** Where a version came from: `answers` is the requester's answers brought in (§13 phase 1). */
-export const WsVersionSource = z.enum(['seed', 'chat', 'edit', 'restore', 'answers'])
+/** Where a version came from: `answers` is the requester's answers brought in (§13 phase 1); `alternative` an alternative made the main line (1.91.0). */
+export const WsVersionSource = z.enum(['seed', 'chat', 'edit', 'restore', 'answers', 'alternative'])
 export type WsVersionSource = z.infer<typeof WsVersionSource>
 
 export const WorkspaceVersionSummary = z.object({
@@ -974,6 +1289,8 @@ export const WorkspaceVersionSummary = z.object({
   changed: z.number().int(),
   removed: z.number().int(),
   createdAt: z.string(),
+  /** 1.91.0: the alternative the version belongs to (null: the main line). */
+  alternativeId: z.string().uuid().nullable().default(null),
 })
 export type WorkspaceVersionSummary = z.infer<typeof WorkspaceVersionSummary>
 
@@ -987,6 +1304,8 @@ export const WorkspaceMessage = z.object({
   /** The AI's steps, as on ถาม AI. */
   steps: z.array(z.object({ kind: z.string(), label: z.string(), status: z.string() })).default([]),
   createdAt: z.string(),
+  /** 1.91.0: the alternative the message was worked on (null: the main line). */
+  alternativeId: z.string().uuid().nullable().default(null),
 })
 export type WorkspaceMessage = z.infer<typeof WorkspaceMessage>
 
@@ -1014,10 +1333,10 @@ export const WorkspaceView = z.object({
 })
 export type WorkspaceView = z.infer<typeof WorkspaceView>
 
-export const WorkspaceOpsInput = z.object({ base: z.number().int().min(1), ops: z.array(WsOp).min(1).max(WS_OPS_MAX) })
+export const WorkspaceOpsInput = z.object({ base: z.number().int().min(1), ops: z.array(WsOp).min(1).max(WS_OPS_MAX), alternativeId: z.string().uuid().nullable().optional() })
 export type WorkspaceOpsInput = z.infer<typeof WorkspaceOpsInput>
-export const WorkspaceVersionInput = z.object({ n: z.number().int().min(1) })
-export const WorkspaceMessageInput = z.object({ text: z.string().trim().min(1).max(4000) })
+export const WorkspaceVersionInput = z.object({ n: z.number().int().min(1), alternativeId: z.string().uuid().nullable().optional() })
+export const WorkspaceMessageInput = z.object({ text: z.string().trim().min(1).max(4000), alternativeId: z.string().uuid().nullable().optional() })
 export type WorkspaceMessageInput = z.infer<typeof WorkspaceMessageInput>
 /** `intro`: the AI may write the introduction when the version has none yet (one of the day's turns). */
 export const WorkspaceDocumentInput = z.object({ n: z.number().int().min(1), intro: z.boolean().default(false) })
