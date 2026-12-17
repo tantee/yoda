@@ -36,6 +36,8 @@ const emit = defineEmits<{
   closeDocument: []
   handoff: []
   download: []
+  /** A send-back from the design marked as dealt with (1.92.0). */
+  resolve: [pinId: string]
 }>()
 const { t } = useI18n()
 const { width } = useDisplay()
@@ -51,6 +53,8 @@ const canEdit = computed(() => props.view.canEdit && atHead.value)
 const changes = computed<Map<string, WsChange> | null>(() => (props.diff ? new Map(props.diff.map((d) => [d.id, d.change])) : null))
 const viewingAgreed = computed(() => !!props.view.versions.find((v) => v.n === props.viewing)?.agreedAt)
 const openCount = computed(() => props.model.questions.filter((q) => !q.answer || !q.answer.team.trim()).length)
+/** What the SA sent back from the design (1.92.0): the element and why, until the BA marks it dealt with. */
+const sentBack = computed(() => (props.view.pins ?? []).filter((p) => p.kind === 'sendback' && !p.resolvedAt))
 const diagramCount = computed(() => props.model.flows.length + (props.model.useCases.length ? 1 : 0))
 
 const editing = ref(false)
@@ -106,6 +110,15 @@ const tabs = computed(() => [
     </header>
 
     <v-alert v-if="noChat" type="info" variant="tonal" density="compact" icon="mdi-robot-off-outline" data-testid="ws-no-ai">{{ t(view.ai.reason === 'no_ai' ? 'workspace.chat.closed.noAi' : 'workspace.chat.closed.restricted') }}</v-alert>
+
+    <v-alert v-if="sentBack.length" type="warning" variant="tonal" density="compact" icon="mdi-undo-variant" data-testid="ws-sent-back">
+      <div class="text-body-2 font-weight-medium mb-1">{{ t('workspace.sentBack.title', { n: sentBack.length }) }}</div>
+      <div v-for="p in sentBack" :key="p.id" class="ws-sent-back">
+        <button type="button" class="ws-sent-back__id" @click="open(p.elementId)">{{ p.elementId }}</button>
+        <span class="text-body-2 ws-sent-back__text">{{ p.text }} <span class="text-caption text-medium-emphasis">· {{ p.authorName ?? '' }}</span></span>
+        <v-btn v-if="view.canEdit" size="x-small" variant="text" prepend-icon="mdi-check" :disabled="saving" :data-testid="`ws-sent-back-done-${p.elementId}`" @click="emit('resolve', p.id)">{{ t('workspace.sentBack.done') }}</v-btn>
+      </div>
+    </v-alert>
 
     <v-tabs v-if="phone && !noChat" v-model="pane" grow density="compact" class="ws-panes" data-testid="ws-panes">
       <v-tab value="chat" prepend-icon="mdi-creation-outline">{{ t('workspace.pane.chat') }}</v-tab>
@@ -202,4 +215,7 @@ const tabs = computed(() => [
 .ws--phone .ws-body__chat { position: static; height: calc(100vh - 300px); min-height: 420px; }
 .ws--phone .ws-top__actions { width: 100%; }
 .ws--phone .ws-top__actions .v-btn { flex: 1; }
+.ws-sent-back { display: flex; align-items: baseline; gap: 8px; margin-top: 4px; }
+.ws-sent-back__id { font-family: ui-monospace, monospace; font-size: 12px; background: rgba(176, 120, 0, 0.14); border: 0; border-radius: 6px; padding: 1px 6px; cursor: pointer; flex: none; }
+.ws-sent-back__text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 </style>

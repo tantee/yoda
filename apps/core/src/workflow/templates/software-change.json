@@ -158,12 +158,12 @@
           "type": "ai",
           "role": "SA",
           "title": {
-            "th": "ร่างแบบระบบ",
-            "en": "Draft design"
+            "th": "AI ร่างการออกแบบ",
+            "en": "AI drafts the design"
           },
           "instructions": {
-            "th": "ร่างแบบระบบจากข้อกำหนดที่อนุมัติแล้ว และผลการสำรวจระบบเดิม (ถ้ามี) (มีหน้าจอ: ให้ runner ออกแบบหน้าจอเป็นภาพตัวอย่างได้)",
-            "en": "Draft the system design from the approved requirements and the exploration of the existing system (when there is one) (with screens: a runner can design them as mockup images)"
+            "th": "AI ร่างการออกแบบฉบับแรกในพื้นที่ทำงานการออกแบบ จากข้อกำหนดที่ยืนยันแล้วและผลการสำรวจระบบเดิม: องค์ประกอบ ลำดับการทำงาน ตาราง API การตัดสินใจ ความเสี่ยงและผลกระทบ",
+            "en": "The AI drafts the design's first version in the design workspace from the agreed requirements and the exploration report: components, sequences, tables, API, decisions, risks and impact"
           },
           "dependsOn": [
             "explore-existing"
@@ -171,9 +171,31 @@
           "inputs": [
             "clarify-requirements"
           ],
-          "produces": "design",
           "capability": "draft-text",
-          "uiMockup": true
+          "uiMockup": true,
+          "workspace": "design"
+        },
+        {
+          "key": "design-system",
+          "type": "human",
+          "role": "SA",
+          "title": {
+            "th": "ออกแบบระบบ",
+            "en": "Design the system"
+          },
+          "instructions": {
+            "th": "ปรับการออกแบบในพื้นที่ทำงานการออกแบบ (คุยกับ AI หรือแก้บนภาพ) ให้ทุก story มี API ตาราง หน้าจอ หรือลำดับงานรองรับ ยืนยันฉบับ แล้วส่งเอกสารออกแบบ ช่องว่างในข้อกำหนดส่งกลับ BA ได้จากพื้นที่ทำงาน",
+            "en": "Refine the design in the design workspace (chat with the AI or edit the pictures) until every story is carried by an API, a table, a screen or a sequence; agree a version and hand in the design document. Send a requirement gap back to the BA from the workspace"
+          },
+          "dependsOn": [
+            "draft-design"
+          ],
+          "inputs": [
+            "clarify-requirements",
+            "explore-existing"
+          ],
+          "produces": "design",
+          "workspace": "design"
         },
         {
           "key": "approve-design",
@@ -189,12 +211,13 @@
             "en": "Review and approve the design"
           },
           "dependsOn": [
-            "draft-design"
+            "design-system"
           ],
           "inputs": [
             "clarify-requirements"
           ],
-          "capture": "design"
+          "capture": "design",
+          "workspace": "design"
         }
       ]
     },
@@ -225,7 +248,7 @@
           "dependsOn": [],
           "inputs": [
             "clarify-requirements",
-            "draft-design",
+            "design-system",
             "explore-existing",
             "draft-tests"
           ],
@@ -247,7 +270,7 @@
           "dependsOn": [],
           "inputs": [
             "clarify-requirements",
-            "draft-design"
+            "design-system"
           ],
           "produces": "test-cases",
           "capability": "draft-text"
@@ -269,7 +292,7 @@
             "implement"
           ],
           "inputs": [
-            "draft-design",
+            "design-system",
             "draft-tests"
           ]
         }

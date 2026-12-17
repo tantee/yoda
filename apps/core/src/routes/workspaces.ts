@@ -1,4 +1,4 @@
-import { WorkspaceDocumentInput, WorkspaceMessageInput, WorkspaceOpsInput, WorkspaceVersionInput } from '@yoda/shared'
+import { PinInput, SendBackInput, WorkspaceDocumentInput, WorkspaceMessageInput, WorkspaceOpsInput, WorkspaceVersionInput } from '@yoda/shared'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { z } from 'zod'
 import { HttpError, requireStaff } from '../auth/plugin.js'
@@ -6,9 +6,11 @@ import { RateLimiter } from '../settings/rate-limit.js'
 import { HandOffInput, handOff, workspaceDocument } from '../workspace/document.js'
 import { agreeVersion, editWorkspace, enableWorkspace, importAnswers, openWorkspace, restoreVersion, workspaceDiff, workspaceVersion, workspaceView } from '../workspace/service.js'
 import { postMessage } from '../workspace/turn.js'
+import { addPin, rebaseWorkspace, resolvePin, sendBackFromDesign } from '../workspace/design.js'
 
 const IdParams = z.object({ id: z.string().uuid() })
 const VersionParams = IdParams.extend({ n: z.coerce.number().int().min(1) })
+const PinParams = IdParams.extend({ pinId: z.string().uuid() })
 const DiffQuery = z.object({ from: z.coerce.number().int().min(1), to: z.coerce.number().int().min(1) })
 
 /** The requirements workspace (1.89.0, docs/design/requirements-workspace.md): staff only (requesters get a 404). */
@@ -123,6 +125,44 @@ export function workspaceRoutes(app: FastifyInstance): void {
     limit(documentLimit, request, reply)
     const { id } = IdParams.parse(request.params)
     return workspaceDocument(deps(), request.me, id, WorkspaceDocumentInput.parse(request.body))
+  })
+
+  // 1.92.0, the design workspace: DEV review pins, a requirement gap sent back to the BA, and a design moved onto a
+  // newer agreed requirement. Each is a write (the change limit); a send-back also has its own (it moves the item).
+  const sendBackLimit = new RateLimiter([
+    { max: 5, windowMs: 60_000 },
+    { max: 20, windowMs: 3_600_000 },
+  ])
+  app.post('/workspaces/:id/pins', async (request, reply) => {
+    requireStaff(request)
+    limit(writeLimit, request, reply)
+    const { id } = IdParams.parse(request.params)
+    await addPin(deps(), request.me, id, PinInput.parse(request.body))
+    return workspaceView(deps(), request.me, id)
+  })
+
+  app.post('/workspaces/:id/pins/:pinId/resolve', async (request, reply) => {
+    requireStaff(request)
+    limit(writeLimit, request, reply)
+    const { id, pinId } = PinParams.parse(request.params)
+    await resolvePin(deps(), request.me, id, pinId)
+    return workspaceView(deps(), request.me, id)
+  })
+
+  app.post('/workspaces/:id/send-back', async (request, reply) => {
+    requireStaff(request)
+    limit(writeLimit, request, reply)
+    limit(sendBackLimit, request, reply)
+    const { id } = IdParams.parse(request.params)
+    return sendBackFromDesign(deps(), request.me, id, SendBackInput.parse(request.body))
+  })
+
+  app.post('/workspaces/:id/rebase', async (request, reply) => {
+    requireStaff(request)
+    limit(writeLimit, request, reply)
+    const { id } = IdParams.parse(request.params)
+    await rebaseWorkspace(deps(), request.me, id)
+    return workspaceView(deps(), request.me, id)
   })
 
   app.post('/workspaces/:id/handoff', async (request) => {

@@ -2561,7 +2561,7 @@ export const workspaces = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [check('workspaces_kind_check', sql`${t.kind} in ('requirements')`), unique('workspaces_item_kind').on(t.workItemId, t.kind), index('workspaces_project_idx').on(t.projectId)],
+  (t) => [check('workspaces_kind_check', sql`${t.kind} in ('requirements', 'design')`), unique('workspaces_item_kind').on(t.workItemId, t.kind), index('workspaces_project_idx').on(t.projectId)],
 )
 
 export const workspaceVersions = pgTable(
@@ -2593,7 +2593,7 @@ export const workspaceVersions = pgTable(
   },
   (t) => [
     unique('workspace_versions_n').on(t.workspaceId, t.n),
-    check('workspace_versions_source_check', sql`${t.source} in ('seed', 'chat', 'edit', 'restore', 'answers')`),
+    check('workspace_versions_source_check', sql`${t.source} in ('seed', 'chat', 'edit', 'restore', 'answers', 'rebase')`),
     check('workspace_versions_author_check', sql`${t.authorKind} in ('person', 'ai', 'system')`),
   ],
 )
@@ -2623,6 +2623,36 @@ export const workspaceMessages = pgTable(
     check('workspace_messages_purpose_check', sql`${t.purpose} in ('chat', 'intro')`),
     index('workspace_messages_ws_idx').on(t.workspaceId, t.createdAt),
     index('workspace_messages_turns_idx').on(t.personId, t.day).where(sql`${t.askedAi}`),
+  ],
+)
+
+/**
+ * 1.92.0, the design workspace: a pin on one element of a workspace. `review`: a DEV reviewer's comment on a design
+ * element (resolved by the SA); `sendback`: on a requirements workspace, the element a design sent back with why
+ * (resolved by the BA). Kept with the workspace.
+ */
+export const workspacePins = pgTable(
+  'workspace_pins',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    workspaceId: uuid('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    kind: text('kind').notNull(),
+    elementId: text('element_id').notNull(),
+    text: text('text').notNull(),
+    /** The version the pin was made on. */
+    versionN: integer('version_n'),
+    authorId: uuid('author_id').references(() => people.id, { onDelete: 'set null' }),
+    /** The task the author pinned from (the review), when there was one. */
+    taskId: uuid('task_id').references(() => tasks.id, { onDelete: 'set null' }),
+    resolvedAt: timestamp('resolved_at', { withTimezone: true }),
+    resolvedBy: uuid('resolved_by').references(() => people.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('workspace_pins_kind_check', sql`${t.kind} in ('review', 'sendback')`),
+    index('workspace_pins_ws_idx').on(t.workspaceId, t.createdAt),
   ],
 )
 

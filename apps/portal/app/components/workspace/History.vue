@@ -20,7 +20,7 @@ const emit = defineEmits<{ view: [n: number]; restore: [n: number]; agree: [n: n
 const { t } = useI18n()
 const { dateTime } = useDateFormat()
 const list = computed(() => [...props.versions].reverse())
-const ICON = { seed: 'mdi-sprout-outline', chat: 'mdi-creation-outline', edit: 'mdi-pencil-outline', restore: 'mdi-undo', answers: 'mdi-comment-check-outline' } as const
+const ICON = { seed: 'mdi-sprout-outline', chat: 'mdi-creation-outline', edit: 'mdi-pencil-outline', restore: 'mdi-undo', answers: 'mdi-comment-check-outline', rebase: 'mdi-update' } as const
 const counts = (v: WorkspaceVersionSummary) =>
   [v.added ? t('workspace.history.added', { n: v.added }) : '', v.changed ? t('workspace.history.changed', { n: v.changed }) : '', v.removed ? t('workspace.history.removed', { n: v.removed }) : '']
     .filter(Boolean)

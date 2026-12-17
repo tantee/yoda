@@ -15,7 +15,7 @@ import { InlineJobQueue } from '../src/jobs/queue.js'
 import { LiveBus } from '../src/live/bus.js'
 import { newRunnerToken } from '../src/runners/tokens.js'
 import { turnStream } from './ai-mocks.js'
-import { mockModels, resetDb, testConfig, testDb } from './helpers.js'
+import { classicDesignStep, mockModels, resetDb, testConfig, testDb } from './helpers.js'
 import { acceptStepAdvance, auth, login, makeApp, type Who } from './support.js'
 
 /** A requirements draft that passes every check (two acceptance criteria, Assumptions, the form and the meta note). */
@@ -107,6 +107,8 @@ async function createItem(projectId: string): Promise<WorkItemDetail> {
     requesterId: requester.id,
   })
   expect(res.statusCode).toBe(201)
+  // These tests drive draft-design as a plain agentic AI draft (the design workspace has its own tests).
+  await classicDesignStep((res.json() as WorkItemDetail).id)
   return res.json()
 }
 

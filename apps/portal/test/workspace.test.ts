@@ -1,14 +1,17 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { renderToString } from '@vue/test-utils'
-import { applyOps, emptyModel, srsMarkdown, NFR_CATEGORIES, PRIORITIES, WS_KINDS, FLOW_NODE_TYPES, type WsOp } from '@yoda/shared'
+import { applyOps, emptyModel, srsMarkdown, NFR_CATEGORIES, PRIORITIES, WS_KINDS, FLOW_NODE_TYPES, COMPONENT_TYPES, MESSAGE_KINDS, COLUMN_MARKS, DECISION_STATUSES, RISK_LEVELS, IMPACT_AREAS, IMPACT_CHANGES, type WsOp } from '@yoda/shared'
 import { describe, expect, it } from 'vitest'
 import { defineComponent, h } from 'vue'
 import { createVuetify } from 'vuetify'
 import * as components from 'vuetify/components'
 import Chat from '../app/components/workspace/Chat.vue'
+import DesignElement from '../app/components/workspace/design/Element.vue'
+import DesignScreen from '../app/components/workspace/design/Screen.vue'
 import History from '../app/components/workspace/History.vue'
 import Questions from '../app/components/workspace/Questions.vue'
 import StoryMap from '../app/components/workspace/StoryMap.vue'
+import { d3, designView, diffD3 } from '../app/mockups/workspace/design-sample'
 import { diff7, sampleView, v6, v7 } from '../app/mockups/workspace/sample'
 import { renderMarkdown } from '../app/utils/markdown'
 import { chatClosedKey, EDIT_FIELDS, editOps, formOf, requirementTree, storyMap, workspaceErrorKey } from '../app/utils/workspace'
@@ -19,7 +22,7 @@ const load = (f: string) => JSON.parse(readFileSync(new URL(`../i18n/locales/${f
 const LOCALES = { th: load('th.json'), en: load('en.json') }
 const lookup = (o: unknown, key: string): unknown => key.split('.').reduce<unknown>((a, k) => (a && typeof a === 'object' ? (a as Record<string, unknown>)[k] : undefined), o)
 const NuxtLink = defineComponent({ props: { to: String }, setup: (p, { slots }) => () => h('a', { href: p.to }, slots.default?.()) })
-const render = (c: unknown, props: Record<string, unknown>) => renderToString(c as never, { props, global: { plugins: [createVuetify({ components })], components: { NuxtLink } } })
+const render = (c: unknown, props: Record<string, unknown>) => renderToString(c as never, { props, global: { plugins: [createVuetify({ components })], components: { NuxtLink, WorkspaceDesignElement: DesignElement } } })
 
 describe('story map and tree', () => {
   it('lays stories out by activity step across and slice down; unplaced ones apart', () => {
@@ -146,7 +149,8 @@ describe('the screens', () => {
 describe('words', () => {
   it('every workspace key the screens use exists in Thai and English', () => {
     const dir = new URL('../app/components/workspace/', import.meta.url)
-    const files = [...readdirSync(dir).map((f) => new URL(f, dir)), new URL('../app/pages/workspaces/[id].vue', import.meta.url), new URL('../app/utils/workspace.ts', import.meta.url), new URL('../app/pages/todo/[id].vue', import.meta.url)]
+    const design = new URL('design/', dir)
+    const files = [...readdirSync(dir).filter((f) => f.endsWith('.vue')).map((f) => new URL(f, dir)), ...readdirSync(design).map((f) => new URL(f, design)), new URL('../app/pages/workspaces/[id].vue', import.meta.url), new URL('../app/utils/workspace.ts', import.meta.url), new URL('../app/pages/todo/[id].vue', import.meta.url)]
     const keys = new Set(files.flatMap((f) => [...readFileSync(f, 'utf8').matchAll(/'(workspace\.[a-zA-Z.]+[a-zA-Z])'/g)].map((m) => m[1]!)))
     const dynamic = [
       ...WS_KINDS.map((k) => `workspace.kind.${k}`),
@@ -157,13 +161,96 @@ describe('words', () => {
       ...['agreed', 'criteria', 'drawn', 'questions'].map((k) => `workspace.doc.check.${k}`),
       ...['added', 'changed', 'removed'].map((k) => `workspace.change.${k}`),
       ...['actor', 'nfr', 'outOfScope', 'term'].map((k) => `workspace.kindPlural.${k}`),
+      // The design workspace (1.92.0).
+      ...COMPONENT_TYPES.map((k) => `workspace.design.componentType.${k}`),
+      ...MESSAGE_KINDS.map((k) => `workspace.design.message.${k}`),
+      ...COLUMN_MARKS.map((k) => `workspace.design.mark.${k}`),
+      ...DECISION_STATUSES.map((k) => `workspace.design.status.${k}`),
+      ...RISK_LEVELS.map((k) => `workspace.design.level.${k}`),
+      ...IMPACT_AREAS.map((k) => `workspace.design.area.${k}`),
+      ...IMPACT_CHANGES.map((k) => `workspace.design.change.${k}`),
+      ...['traced', 'apis', 'tables', 'answered'].map((k) => `workspace.design.completeness.${k}`),
+      ...['traced', 'apis', 'pins'].map((k) => `workspace.doc.check.design.${k}`),
+      ...['uses', 'messages', 'columns', 'options'].map((k) => `workspace.design.add.${k}`),
+      ...['title', 'empty', 'placeholder', 'suggest1', 'suggest2', 'suggest3'].map((k) => `workspace.design.chat.${k}`),
+      ...Object.values(EDIT_FIELDS).flat().map((k) => `workspace.field.${k}`),
+      'workspace.field.tableName',
+      ...['pinned', 'pin_resolved', 'sent_back', 'rebased', 'opened', 'handed_off'].map((k) => `events.workspace.${k}`),
       'workspace.questions.to.requester',
       'workspace.questions.to.team',
       'workflowEditor.workspace',
       'workflowEditor.problem.workspace_not_staff_human',
     ]
     const missing = [...keys, ...dynamic].flatMap((k) => (['th', 'en'] as const).filter((l) => typeof lookup(LOCALES[l], k) !== 'string').map((l) => `${l}: ${k}`))
-    expect(missing).toEqual([])
+    expect(missing.join('\n')).toBe('')
+  })
+})
+
+describe('the design workspace (1.92.0)', () => {
+  it("the editor turns a table's columns and a sequence's messages into operations core takes, dropping empty rows", () => {
+    const tb = d3.tables[0]!
+    const before = formOf(tb as unknown as Record<string, unknown>)
+    expect((before.columns as { note: string }[])[0]!.note).toBe('')
+    expect(editOps('table', tb.id, before, structuredClone(before))).toEqual([])
+    const after = structuredClone(before)
+    ;(after.columns as Record<string, unknown>[]).push({ name: 'moved_by', type: 'uuid', key: 'fk', nullable: true, mark: 'new', note: '' }, { name: '', type: '', key: null, nullable: true, mark: 'new', note: '' })
+    const ops = editOps('table', tb.id, before, after)
+    expect(ops).toHaveLength(1)
+    const cols = (ops[0] as { fields: { columns: { name: string; note: string | null }[] } }).fields.columns
+    expect(cols.map((c) => c.name)).toEqual(['id', 'patient_id', 'starts_at', 'reschedule_count', 'status', 'moved_by'])
+    expect(cols.at(-1)!.note).toBeNull()
+    const next = applyOps(d3, ops, 'person')
+    expect(next.problems ?? []).toEqual([])
+    expect(next.model.tables[0]!.columns.at(-1)!.name).toBe('moved_by')
+
+    const add = editOps('sequence', null, {}, { title: 'Cancel', participants: ['A-1', 'C-2'], messages: [{ from: 'A-1', to: 'C-2', label: 'cancel', kind: 'call', group: '' }, { from: 'A-1', to: 'C-2', label: '  ', kind: 'call', group: '' }], stories: ['US-4'] })
+    expect(add[0]).toMatchObject({ op: 'add', kind: 'sequence', fields: { messages: [{ label: 'cancel', group: null }] } })
+    expect(applyOps(d3, add, 'person').model.sequences.at(-1)!.messages).toHaveLength(1)
+  })
+
+  it('maps the design reasons to messages', () => {
+    expect(workspaceErrorKey('nothing_newer', 409)).toBe('workspace.error.nothingNewer')
+    expect(workspaceErrorKey('not_a_requirement', 422)).toBe('workspace.error.notARequirement')
+    expect(workspaceErrorKey('no_workspace', 409)).toBe('workspace.error.noWorkspace')
+  })
+
+  const props = (v = designView(), tab = 'overview') => ({ view: v, viewing: v.headN, model: v.model, diff: diffD3, chat: { busy: false, working: [], error: '' }, saving: false, editError: '', doc: { open: false, loading: false, value: null, busy: false, error: '' }, note: { busy: false, error: '' }, initialTab: tab })
+
+  it('the overview shows the components, which stories nothing carries, and the open DEV pins', async () => {
+    const html = await render(DesignScreen, props())
+    expect(html).toContain('data-testid="wd-components"')
+    expect(html).toContain('data-testid="wd-pin-row-API-2"')
+    expect(html).toContain('workspace.design.pin.list(n=2)')
+    expect(html).toContain('data-testid="wd-add-component"')
+    // US-6 is carried by nothing: its row is marked.
+    expect(html).toMatch(/class="wd-gap"[^>]*><td[^>]*><span[^>]*>US-6</)
+    expect(html).toContain('workspace.design.basedOn(n=5)')
+  })
+
+  it('a reviewer pins but does not edit; a newer agreed requirement offers the rebase', async () => {
+    const html = await render(DesignScreen, props(designView({ reviewer: true })))
+    expect(html).toContain('data-testid="wd-pin-C-1"')
+    expect(html).not.toContain('wd-add-component')
+    expect(html).not.toContain('data-testid="ws-agree"')
+    expect(await render(DesignScreen, props(designView({ newer: true })))).toContain('data-testid="wd-rebase"')
+  })
+
+  it('the requirement is read-only and offers the send-back only when the step may send back', async () => {
+    const html = await render(DesignScreen, props(designView(), 'requirement'))
+    expect(html).toContain('data-testid="wd-send-back-US-6"')
+    expect(await render(DesignScreen, props(designView({ reviewer: true }), 'requirement'))).not.toContain('wd-send-back-')
+  })
+
+  it('tables mark their columns against the existing schema; model text stays text', async () => {
+    const v = designView()
+    v.model = applyOps(v.model, [{ op: 'update', id: 'TB-1', fields: { detail: '<img src=x onerror=alert(1)>' } }, { op: 'add', kind: 'risk', fields: { title: '<script>alert(1)</script>' } }], 'person').model
+    const html = await render(DesignScreen, props(v, 'data'))
+    expect(html).toContain('wd-col--new')
+    expect(html).toContain('wd-col--changed')
+    expect(html).toContain('reschedule_count')
+    const risks = await render(DesignScreen, props(v, 'decisions'))
+    expect(risks).not.toContain('<script>alert(1)')
+    expect(risks).toContain('&lt;script&gt;alert(1)&lt;/script&gt;')
   })
 })
 

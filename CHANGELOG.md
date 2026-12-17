@@ -4,6 +4,71 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.92.0 — 2026-12-17
+
+**The design workspace: the SA designs the system with the AI from the agreed requirement, as component and
+sequence diagrams, tables and APIs, with traceability back to every story.** Phase 3 of [the requirements and design
+workspace](https://github.com/tantee/yoda/pull/173) (approved 2026-12-16). Migration `0104_design_workspace` (a new
+table `workspace_pins`; the workspace kind `design`; the version source `rebase`).
+
+- **The SA step works in a design workspace.** In the built-in *New feature* and *Software change* workflows,
+  *AI ร่างการออกแบบ* (`draft-design`) now makes the design workspace and drafts its first version, and a new human
+  task *ออกแบบระบบ* (`design-system`, SA) refines it and hands in the design. *Review feasibility* (DEV) and *Approve
+  design* open the same workspace; the dev step reads `design-system` where it read `draft-design`. A workflow editor
+  turns it on with `workspace: "design"` on a team member's human task, or on an AI `draft-text` task (the first
+  draft); no other AI task, no approval by the requester and no requester's task may have a workspace. Work items
+  started before this release keep their workflow version and today's design draft.
+- **The design model.** The design workspace holds the agreed requirement version it is based on (read-only there,
+  the BA's open questions left out) and the design: components (`C-n`: app, service, database, queue, job or external
+  system, its technology and what it uses), sequences (`SEQ-n`: participants left to right, call, reply and async
+  messages, groups such as a transaction), tables (`TB-n`: columns with type and key, each marked new, changed,
+  existing or removed against today's schema), APIs (`API-n`: method, path, request, response, errors, the
+  component that owns it), decisions (`ADR-n`, with the options not taken and why), risks (`R-n`) and impact
+  (`IM-n`: files, jobs, data, config). Table, column and path names are code: checked, never translated. Limits per
+  version: 30 components, 20 sequences of 40 messages, 40 tables of 60 columns, 60 APIs, 30 decisions, 30 risks, 80
+  impact rows.
+- **Seeded from the requirement and the exploration.** Version 1 is the requirements workspace's newest agreed
+  version (or, with no workspace, the requirements form the BA handed in), plus an impact row for each file the
+  `explore-existing` report names (code, no AI). The AI's first turn then drafts the design from both; without AI the
+  seed is the starting point and the visual editor is the way to work.
+- **The chat turn.** Same engine, limits, budget, masking and translation as the requirements chat (1.89.0). The AI
+  may change only design elements (and questions to the team); an operation on the requirement is refused with why.
+  Before it answers, code checks the design: every story carried by an API, a table, a screen or a sequence, every
+  API and table serving a story, a table with columns, a sequence with two participants and a message, a decision with
+  its context, a high risk with a mitigation.
+- **Diagrams by code.** The component diagram (a flowchart, shapes by type, external systems dashed) and each
+  sequence diagram are Mermaid text made by code from the model, new and changed parts coloured. Sequence messages
+  are unquoted in Mermaid, so their text is cut to one line and every character that could end it or start an entity,
+  a directive or a URL is written as a Mermaid entity code. The 1.89.0 drawing rules apply unchanged (strict mode,
+  refused shape data and directives, the cleaned SVG, the CSP).
+- **Traceability.** The overview lists every story and what carries it (APIs, tables, sequences, and screens once the
+  requirement has them); a story nothing carries is flagged, and so is an API or table no story asks for.
+- **DEV review pins.** The reviewer of the step's open review or approval (and the design's editors) pins a comment on
+  any element of the newest version (**ปักหมุด**, at most 1000 characters, 200 open per workspace). Open pins show on
+  the element and in a list; the pin's author or an editor marks it resolved. Open pins are a check before the
+  hand-off. *Changes* on the review reopens the SA's task with the pins still there.
+- **Send-back to the BA with the element.** On the *Requirements* tab an SA sends a story, rule or other requirement
+  element back (**ส่งกลับ BA**, with why) through the step's own send-back (`sendBackTo`, its rules on who may and how
+  often). The reason on the work item names the element; the requirements workspace opens with a banner listing what
+  came back, which the BA marks dealt with.
+- **Moving onto a newer requirement.** When the BA agrees a newer version, the design shows it and its editor moves
+  the design onto it (**ปรับตามข้อกำหนดฉบับใหม่**): the requirement part is replaced, the design kept, and references
+  to requirement elements that are gone are cleared, as a version of source `rebase`.
+- **The design document and the hand-off.** **สร้างเอกสารออกแบบ** makes the document from the agreed version by template
+  (context, components, sequences, data, API, screens, decisions, risks and impact, traceability; Thai or English
+  headings; diagrams included); the AI writes only a short context paragraph, once per version, under the 1.89.0
+  rules. Checks: agreed, stories carried, APIs tied to a story, open pins, open questions. **ส่งเป็นผลงาน** submits the
+  SA's task with the document as its text, today's design form derived from the model (so review, approval and the
+  dev step read it as before), a `workspace` reference, and two files: `design-model-v<n>.json` (the model and its
+  traceability) and `screens.json` when the requirement has screens. The implement step's runner gets them with the
+  task's other step files.
+- **API.** `POST /workspaces/:id/pins`, `/pins/:pinId/resolve`, `/send-back`, `/rebase`; `GET /workspaces/:id` adds
+  `pins` and `design` (the requirements workspace, a newer agreed version, whether the viewer may pin or send back).
+  Pins and send-backs share the 1.89.0 change limit; send-backs are also limited to 5 a minute and 20 an hour per
+  person. Pin text and send-back reasons are masked like chat messages. Events `workspace.pinned`,
+  `workspace.pin_resolved`, `workspace.sent_back`, `workspace.rebased`.
+- **Phone.** The chat and the design are two tabs; tables and the traceability list scroll sideways.
+
 ## 1.91.1 — 2026-12-17
 
 **Directory (AD/LDAP): people are imported at their first sign-in only, unless you choose otherwise.** Upgrade core

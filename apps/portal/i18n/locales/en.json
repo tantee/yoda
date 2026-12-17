@@ -981,7 +981,11 @@
       "handed_off": "SRS handed in from the requirements workspace",
       "task_changed": "Requirements workspace moved to a newer attempt of the task",
       "versions_pruned": "Old requirements versions pruned",
-      "enabled": "Requirements workspace turned on for a task started before it existed"
+      "enabled": "Requirements workspace turned on for a task started before it existed",
+      "pinned": "Comment pinned on the design",
+      "pin_resolved": "Design comment resolved",
+      "sent_back": "Requirement sent back from the design",
+      "rebased": "Design moved onto newer requirements"
     },
     "request": {
       "filed": "Request filed in the inbox",
@@ -5989,7 +5993,7 @@
       "repeat_twice": "Only one step may repeat per phase ({step}).",
       "repeat_optional": "Step {step} repeats per phase and cannot be optional.",
       "repeat_defect": "A defect workflow cannot repeat a step per phase ({step}).",
-      "workspace_not_staff_human": "Task {task}: the requirements workspace is for a team member's human task only (not AI, an approval or the requester)"
+      "workspace_not_staff_human": "Task {task}: a workspace is for a team member's task (not the requester's); an AI task may only draft the design's first version"
     },
     "policy": {
       "title": "Department workflow policy",
@@ -6050,8 +6054,11 @@
       "deploy": "A timed runbook, links and rollback",
       "acceptance": "The requester ticks what was delivered"
     },
-    "workspace": "Requirements workspace",
-    "workspaceHint": "Open the requirements workspace (AI chat, story map, diagrams, versions and the SRS) for whoever does this task"
+    "workspace": "Workspace",
+    "workspaceHint": "Opens a workspace (AI chat, diagrams, versions and the document) for whoever does this task; an AI task may only draft the design's first version",
+    "workspaceNone": "None",
+    "workspaceRequirements": "Requirements (story map, flows, SRS)",
+    "workspaceDesign": "System design (components, sequences, tables, API)"
   },
   "workflowReport": {
     "open": "Overview",
@@ -10840,7 +10847,29 @@
       "steps": "Steps",
       "nodes": "Boxes in the diagram",
       "edges": "Connections",
-      "flow": "Flow"
+      "flow": "Flow",
+      "type": "Type",
+      "tech": "Technology",
+      "uses": "Uses",
+      "participants": "Participants (left to right)",
+      "messages": "Messages in order",
+      "columns": "Columns",
+      "options": "Options not taken",
+      "existing": "The table exists already",
+      "method": "Method",
+      "path": "Path",
+      "component": "Component that owns it",
+      "request": "Request",
+      "response": "Response",
+      "errors": "Errors",
+      "status": "Status",
+      "context": "Context",
+      "consequences": "Consequences",
+      "level": "Level",
+      "mitigation": "Mitigation",
+      "area": "Area",
+      "change": "Change",
+      "tableName": "Table name"
     },
     "kind": {
       "goal": "Goal",
@@ -10855,7 +10884,14 @@
       "outOfScope": "Out of scope",
       "term": "Term",
       "activity": "Activity",
-      "slice": "Release slice"
+      "slice": "Release slice",
+      "component": "Component",
+      "sequence": "Sequence",
+      "table": "Table",
+      "api": "API",
+      "decision": "Decision",
+      "risk": "Risk",
+      "impact": "Impact"
     },
     "kindPlural": {
       "actor": "Actors",
@@ -10873,7 +10909,12 @@
         "agreed": "This version is agreed",
         "criteria": "Stories with criteria {count}/{total}",
         "drawn": "Stories in a diagram or rule {count}/{total}",
-        "questions": "{count} open questions"
+        "questions": "{count} open questions",
+        "design": {
+          "traced": "Stories the design carries {count}/{total}",
+          "apis": "APIs tied to a story {count}/{total}",
+          "pins": "Open reviewer comments: {count}"
+        }
       }
     },
     "error": {
@@ -10889,7 +10930,159 @@
       "tooManyVersions": "This workspace is full and no old version can be pruned (they are agreed or handed in). Hand in the document or split the work item.",
       "tooLarge": "The requirement is too large to keep as one version. Split the work item.",
       "notNewestAgreed": "Hand in the newest agreed version.",
-      "failed": "That did not work. Try again."
+      "failed": "That did not work. Try again.",
+      "nothingNewer": "There is no newer agreed requirements version",
+      "unknownElement": "That element is not in the newest version",
+      "tooManyPins": "Too many open comments; resolve some first",
+      "notARequirement": "Only a requirement can be sent back",
+      "noWorkspace": "There is no design to review yet; wait for the SA's draft"
+    },
+    "design": {
+      "crumb": "System design",
+      "title": "Design: {title}",
+      "pane": "Design",
+      "agree": "Agree this design",
+      "makeDoc": "Make the design document",
+      "docTitle": "System design document · version {n}",
+      "basedOn": "Based on requirements v{n}",
+      "newer": "The requirements have a newer agreed version (v{n}); this design is still based on v{was}",
+      "rebase": "Move onto the new requirements",
+      "closedNoAi": "This project sends nothing to AI, so there is no chat. Design every part yourself; every change is a new version",
+      "components": "Components",
+      "decisions": "Decisions (ADR)",
+      "risks": "Risks",
+      "editSeq": "Edit the sequence",
+      "seqLabel": "Sequence: {title}",
+      "serves": "Serves {ids}",
+      "servesNone": "Serves no story yet",
+      "existing": "Existing table",
+      "newTable": "New table",
+      "useLabel": "What for",
+      "messageLabel": "Message",
+      "messageKind": "Kind",
+      "group": "Group (e.g. a transaction)",
+      "column": "Column",
+      "columnType": "Type",
+      "key": "Key",
+      "markLabel": "Against today",
+      "note": "Note",
+      "option": "Option not taken",
+      "why": "Why not",
+      "reqReadOnly": "The agreed requirements (v{n}) are read-only in the design.",
+      "reqSendBack": "Found a gap? Send it back to {to} with why, from the button next to it.",
+      "tab": {
+        "overview": "Overview",
+        "sequences": "Sequences",
+        "data": "Data",
+        "api": "API",
+        "decisions": "Decisions",
+        "impact": "Impact",
+        "requirement": "Requirements"
+      },
+      "empty": {
+        "components": "No components yet. Ask the AI to draft them, or add one",
+        "sequences": "No sequences yet. Ask the AI to draw one, or add one",
+        "messages": "This sequence has no messages yet",
+        "tables": "No tables yet",
+        "apis": "No APIs yet",
+        "decisions": "No decisions recorded yet",
+        "risks": "No risks recorded yet",
+        "impacts": "No impact yet (seeded from the exploration report when there is one)"
+      },
+      "completeness": {
+        "traced": "Stories the design carries",
+        "apis": "APIs tied to a story",
+        "tables": "Tables with columns",
+        "answered": "Questions answered"
+      },
+      "trace": {
+        "title": "Traceability: requirements to design",
+        "screens": "Screens",
+        "carried": "Carried",
+        "yes": "Carried",
+        "no": "Nothing carries it yet"
+      },
+      "pin": {
+        "add": "Pin a comment on {id}",
+        "short": "Pin",
+        "title": "Comment on {id}",
+        "text": "Comment",
+        "save": "Pin",
+        "list": "Reviewer comments ({n})",
+        "none": "No open comments",
+        "resolve": "Resolved"
+      },
+      "sendBack": {
+        "short": "Send back to BA",
+        "title": "Send {id} back to the requirements",
+        "hint": "The work item goes back to {to} with this element and why. The BA sees it in the requirements workspace",
+        "reason": "What is missing, or what conflicts",
+        "save": "Send back"
+      },
+      "componentType": {
+        "app": "App / web",
+        "service": "Service",
+        "database": "Database",
+        "queue": "Queue",
+        "job": "Background job",
+        "external": "External system"
+      },
+      "message": {
+        "call": "Call",
+        "reply": "Reply",
+        "async": "Async"
+      },
+      "mark": {
+        "new": "New",
+        "changed": "Changed",
+        "existing": "Existing",
+        "removed": "Removed"
+      },
+      "status": {
+        "proposed": "Proposed",
+        "accepted": "Accepted"
+      },
+      "level": {
+        "high": "High",
+        "medium": "Medium",
+        "low": "Low"
+      },
+      "area": {
+        "file": "File",
+        "job": "Job",
+        "data": "Data",
+        "api": "API",
+        "screen": "Screen",
+        "config": "Config",
+        "other": "Other"
+      },
+      "change": {
+        "new": "New",
+        "changed": "Changed",
+        "removed": "Removed"
+      },
+      "add": {
+        "uses": "Add a use",
+        "messages": "Add a message",
+        "columns": "Add a column",
+        "options": "Add an option"
+      },
+      "chat": {
+        "title": "Design the system with AI",
+        "empty": "Say the approach you want, or what to change. The AI reads the agreed requirements and the exploration report first, then changes the design as a new version",
+        "placeholder": "Type a design direction, or what to change…",
+        "suggest1": "Draw the main flow's sequence",
+        "suggest2": "Design the tables and APIs the stories need",
+        "suggest3": "Check every story is carried"
+      },
+      "taskCard": {
+        "title": "Design workspace",
+        "hint": "Design the system with AI from the agreed requirements, as component and sequence diagrams, tables and APIs. Reviewers pin comments; make the design document and hand it in as this task's result"
+      }
+    },
+    "sentBack": {
+      "title": "{n} sent back from the design",
+      "done": "Dealt with"
     }
   },
   "inbox": {

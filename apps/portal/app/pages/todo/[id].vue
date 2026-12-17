@@ -31,8 +31,10 @@ async function openWorkspace() {
   try {
     const r = await api<{ id: string }>(`/tasks/${id}/workspace`, { method: 'POST' })
     await navigateTo(`/workspaces/${r.id}`)
-  } catch {
-    workspaceError.value = t('workspace.taskCard.failed')
+  } catch (e) {
+    // A review of a design that has not been drafted yet (1.92.0) says so; anything else is a retry.
+    const reason = (e as { data?: { reason?: string } }).data?.reason
+    workspaceError.value = t(reason === 'no_workspace' ? 'workspace.error.noWorkspace' : 'workspace.taskCard.failed')
   } finally {
     openingWorkspace.value = false
   }
@@ -539,8 +541,8 @@ useLiveEvents((e) => {
             <div class="task-card-body d-flex align-center ga-3 flex-wrap">
               <v-icon icon="mdi-sitemap-outline" color="primary" aria-hidden="true" />
               <div class="flex-grow-1" style="min-width: 220px">
-                <div class="text-subtitle-2">{{ t('workspace.taskCard.title') }}</div>
-                <div class="text-body-2 text-medium-emphasis">{{ t(task.workspace ? 'workspace.taskCard.hint' : task.draftWorkspace ? 'workspace.taskCard.draftHint' : 'workspace.taskCard.enableHint') }}</div>
+                <div class="text-subtitle-2">{{ t((task.workspace ?? task.draftWorkspace) === 'design' ? 'workspace.design.taskCard.title' : 'workspace.taskCard.title') }}</div>
+                <div class="text-body-2 text-medium-emphasis">{{ t((task.workspace ?? task.draftWorkspace) === 'design' ? 'workspace.design.taskCard.hint' : task.workspace ? 'workspace.taskCard.hint' : task.draftWorkspace ? 'workspace.taskCard.draftHint' : 'workspace.taskCard.enableHint') }}</div>
               </div>
               <v-btn v-if="task.workspace || task.draftWorkspace" color="primary" variant="flat" :loading="openingWorkspace" append-icon="mdi-arrow-right" data-testid="open-workspace" @click="openWorkspace">{{ t('workspace.taskCard.open') }}</v-btn>
               <v-btn v-else color="primary" variant="tonal" :loading="openingWorkspace" prepend-icon="mdi-toggle-switch-outline" data-testid="enable-workspace" @click="enableWorkspace">{{ t('workspace.taskCard.enable') }}</v-btn>
