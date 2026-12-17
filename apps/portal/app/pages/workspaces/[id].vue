@@ -4,7 +4,7 @@ import { workspaceErrorKey } from '~/utils/workspace'
 
 /**
  * The requirements workspace (1.89.0, docs/design/requirements-workspace.md): reads core and wires the screen's
- * events to it. Staff only; opened from the BA's task (เปิดพื้นที่ทำงานข้อกำหนด). 1.91.0: the line looked at (the main
+ * events to it. Staff only; opened from the BA's task (เปิดพื้นที่ทำงานข้อกำหนด). 1.92.0: the line looked at (the main
  * line, or an alternative) is kept here and named in every read and write; the screens' pages come as JSON for the
  * sandboxed frame.
  */

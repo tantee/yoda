@@ -733,8 +733,15 @@
     {
       "idx": 104,
       "version": "7",
-      "when": 1797477903628,
-      "tag": "0104_requirements_screens",
+      "when": 1797477741051,
+      "tag": "0104_ai_model_deep",
+      "breakpoints": true
+    },
+    {
+      "idx": 105,
+      "version": "7",
+      "when": 1797497326656,
+      "tag": "0105_requirements_screens",
       "breakpoints": true
     }
   ]

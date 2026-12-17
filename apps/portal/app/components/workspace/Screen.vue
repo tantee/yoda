@@ -7,7 +7,7 @@ import { useDisplay } from 'vuetify'
  * The requirements workspace (1.89.0, docs/design/requirements-workspace.md §8): the chat on the left, the requirement
  * on the right (story map, tree, diagrams, questions, history), the version and the document on top. On a phone the
  * chat and the pictures are two tabs. Every value comes in as props (the page reads core; the dev mockup gives
- * samples), every action goes out as an event. 1.91.0 adds the mock screens, the data tab, the lifecycles and the
+ * samples), every action goes out as an event. 1.92.0 adds the mock screens, the data tab, the lifecycles and the
  * alternatives (a named line of versions picked in the top bar; only the main line is agreed).
  */
 const props = defineProps<{

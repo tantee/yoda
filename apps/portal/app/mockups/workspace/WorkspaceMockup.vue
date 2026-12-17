@@ -8,7 +8,7 @@ import { sampleDoc, sampleDocument, samplePlainView, sampleView, diff7 } from '.
  * `nuxt dev` only (nuxt.config.ts): /_mockups/workspace/<view>, where the view is `map` (the story map beside the
  * chat), `tree`, `diagram` (a flow), `usecase`, `questions`, `history`, `doc` (the SRS before hand-off), `edit` (the
  * visual editor on a story), `noai` (a "no AI" project: no chat, the editor only) or `working` (the AI's steps live).
- * 1.91.0: `screens` (a mock screen in the sandboxed frame with pins), `screens-phone`, `data` (the ER diagram and the
+ * 1.92.0: `screens` (a mock screen in the sandboxed frame with pins), `screens-phone`, `data` (the ER diagram and the
  * entities), `state` (a lifecycle), `entity` (the editor on an entity), `alternative` (an alternative looked at) and
  * `plain` (the requester's plain view).
  */

@@ -4,16 +4,16 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
-## 1.91.0 — 2026-12-17
+## 1.92.0 — 2026-12-17
 
 **The requirements workspace, phase 2: mock screens the AI sketches, pins, the data and lifecycles as diagrams,
 alternatives, and the requester's plain view.** Phase 2 of [the requirements and design workspace](docs/design/requirements-workspace.md)
-(§13). Migration `0104_requirements_screens` (new tables `workspace_alternatives`, `workspace_screens` and
+(§13). Migration `0105_requirements_screens` (new tables `workspace_alternatives`, `workspace_screens` and
 `workspace_pins`; `alternative_id` on `workspace_versions` and `workspace_messages`; the version source `alternative`).
-New dependency: `parse5` (core, the page sanitizer). Screenshots: `docs/design/screenshots/requirements-workspace-1.91/`.
+New dependency: `parse5` (core, the page sanitizer). Screenshots: `docs/design/screenshots/requirements-workspace-1.92/`.
 
 - **Mock screens (หน้าจอจำลอง).** A screen is a new kind in the model (`S-1`: its stories and up to six states). **ให้ AI
-  ร่าง** (or the chat's new `sketch_screen` tool) has the draft model write the screen as one page; each sketch is a
+  ร่าง** (or the chat's new `sketch_screen` tool) has the deep model write the screen as one page (`AI_MODEL_DEEP`, 1.91.0; the draft model when unset); each sketch is a
   round (`POST /workspaces/:id/screens/sketch`), the newest ten rounds of a screen are kept, 20 sketches a day per
   workspace (6 a minute per person). Open pins and the project's UI guideline from knowledge go into the request.
 - **Shown only in a sandbox.** A page is sanitized on save with an allow-list (parse5): every script, event handler,
@@ -80,6 +80,51 @@ New dependency: `parse5` (core, the page sanitizer). Screenshots: `docs/design/s
     counted under the sketch lock, so parallel retries cannot pass the day's limit. Today's rounds are never pruned,
     because the day's limit counts them. The portal gives each page a fresh frame, so a late load of the last page
     cannot hide the next one.
+
+## 1.91.0 — 2026-12-17
+
+**A fourth AI model role, deep, for heavy one-shot generation, with a per-project override.** Migration
+`0104_ai_model_deep` (a nullable `projects.ai_model_deep` column). Approved by the owner: "Yes: add a deep role, with
+per-project override".
+
+- **Deep work in System settings → AI.** Beside Drafting, Fast jobs and Embeddings, the **Deep work** role
+  (`ai.modelDeep`, env `AI_MODEL_DEEP`) takes the strongest model. Every provider type suggests its strongest first
+  (Anthropic `claude-opus-5-5`, OpenAI `gpt-6.2-sol`, DeepSeek `deepseek-v4-pro`, ...; only priced cloud models).
+  **Same as drafting** (the default) leaves it unset: deep work then runs on the drafting model, as before 1.91.0.
+  A deep model whose provider is not usable falls back to the drafting model too, with a warning in the log.
+- **What runs on deep.** The system design the AI drafts in the SA step (a task that produces the *design* view,
+  `draft-design` in the shipped workflows), as an agentic step or in one call, and the SRS introduction the
+  requirements workspace writes. Chat turns stay where they were: the workspace chat on drafting, the secretary on
+  fast. The mock UI sketches (`sketch_screen`) and the design document of the workspace's later phases adopt it as
+  they land (below).
+- **A project's own deep model.** On the project's **AI budget** tab an admin types `provider:model` under **Deep
+  model**; empty is the department's. Admins only, like the AI budget and "no AI" (`PATCH /projects/:id`
+  `{ aiModelDeep }`, 403 for a PM). The provider must be in the list and usable (422 `unknown_provider`,
+  `provider_unusable`). A model without a price on a cloud provider is saved with a warning (`warnings`
+  `unpriced_model`; its calls count as $0 in the usage figures), and such models are listed in the log at start. While
+  a project names a provider, System settings → AI (and the setup wizard, and a save of the pre-1.8.0 slot settings)
+  refuses to remove it, switch it off, take its key away or move it to another type or URL (422
+  `provider_in_use_by_project`): clear or change the project's model first. A project save and a provider save never
+  pass these checks at the same time (one waits for the other). Should its provider still become unusable, the
+  project's deep calls fail once with `not_configured` in the AI error log, under the project's model, without
+  trying the agentic loop and the one-call path in turn; they never go to another provider. Each change is in the settings audit (`project.ai_model_deep`, from and to), and a
+  change is refused when the audit store is unavailable (503). Only admins and the project's PMs see the setting; it
+  reads `null` for other members.
+- **The agentic loop's "this model cannot call tools" memory** is kept per model, the one the failed call ran on
+  (`step_agent.noToolsModels`, up to 8; saving the step settings clears them): a project's own deep model that cannot
+  call tools moves only the projects on that model to the one-call path, and never replaces the department's entry.
+- **Budgets and cost.** Deep calls are `ai_calls` rows with job `deep`, costed at the deep model's own prices
+  (`prices.json`), and count against the project's or the department's budget like any call. The agentic loop's
+  budget check estimates on the model the project's deep call will use. A deep model without a price warns at start
+  and is refused on a budgeted project, as for the other roles.
+- **The provider test** sends a second tiny completion (`completion_deep`) to the deep model when the provider serves
+  it and it is not the model the first completion tried; the whole-card test checks `model.deep` like the other roles.
+- **Which role a call used.** The AI error log names each call's model role (drafting, fast, deep, embeddings), and the
+  project's AI usage this month has a line per role (`GET /projects/:id/ai-usage` `jobs`).
+- **For code that calls the gateway.** `job: 'deep'` on `generateText`, `generateObject` or `chat` (and on an agentic
+  step's profile, `job: 'deep'`, with `decideStep(..., job)`) routes a call to the deep role; nothing else changes.
+  The gateway resolves the fallback and the project's own model itself. Use it for heavy one-shot generation; keep chat
+  turns on `draft` or `fast`.
 
 ## 1.90.3 — 2026-12-17
 

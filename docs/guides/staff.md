@@ -917,10 +917,10 @@ history records it.
   The introduction takes one of the day's AI turns; it is written once per version and kept with it (opening the
   document again calls no AI). Only the newest agreed version can be handed in.
 
-### Screens, data and alternatives in the workspace (1.91)
+### Screens, data and alternatives in the workspace (1.92)
 
 Phase 2 of the requirements workspace adds pictures of the screens and the data, and lets you try another way without
-touching the main requirement. Screenshots: [docs/design/screenshots/requirements-workspace-1.91](../design/screenshots/requirements-workspace-1.91/).
+touching the main requirement. Screenshots: [docs/design/screenshots/requirements-workspace-1.92](../design/screenshots/requirements-workspace-1.92/).
 
 - **Mock screens (หน้าจอจำลอง).** Add a screen (**+ เพิ่มหน้าจอ**: its name, the stories it shows and its states,
   such as "มีนัด" and "ไม่มีนัด"), then **ให้ AI ร่าง**: the AI sketches it as a page that looks like a finished product,

@@ -46,14 +46,14 @@ export function workspaceRoutes(app: FastifyInstance): void {
     { max: 10, windowMs: 60_000 },
     { max: 30, windowMs: 3_600_000 },
   ])
-  // 1.91.0: sketches by the button (each is a drawing call; the day's 20 a workspace still apply), pins and polish rounds.
+  // 1.92.0: sketches by the button (each is a drawing call; the day's 20 a workspace still apply), pins and polish rounds.
   const sketchLimit = new RateLimiter([{ max: 6, windowMs: 60_000 }])
   const pinLimit = new RateLimiter([
     { max: 30, windowMs: 60_000 },
     { max: 200, windowMs: 3_600_000 },
   ])
   const polishLimit = new RateLimiter([{ max: 5, windowMs: 3_600_000 }])
-  /** The view with the screens, pins and alternatives (1.91.0), on the main line or an alternative. */
+  /** The view with the screens, pins and alternatives (1.92.0), on the main line or an alternative. */
   const fullView = async (me: Me, id: string, line?: string | null): Promise<WorkspaceFullView> => {
     const view = await workspaceView(deps(), me, id, { line: line ?? null })
     const ws = await visibleWorkspace(deps().db, me, id)
@@ -161,7 +161,7 @@ export function workspaceRoutes(app: FastifyInstance): void {
     return workspaceDocument(deps(), request.me, id, WorkspaceDocumentInput.parse(request.body))
   })
 
-  // ---- 1.91.0: alternatives, screens, pins, the runner polish and the requester's plain view ----
+  // ---- 1.92.0: alternatives, screens, pins, the runner polish and the requester's plain view ----
 
   app.post('/workspaces/:id/alternatives', async (request, reply) => {
     requireStaff(request)

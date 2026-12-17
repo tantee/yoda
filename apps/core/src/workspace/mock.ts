@@ -4,7 +4,7 @@ import { MOCK_GLOBAL_ATTRS, MOCK_HTML_MAX_BYTES, MOCK_RUNTIME, MOCK_SVG_ATTRS, M
 import { parse } from 'parse5'
 
 /**
- * The mock UI's pages (requirements workspace phase 2, 1.91.0, docs/design/requirements-workspace.md §8.2). A page is
+ * The mock UI's pages (requirements workspace phase 2, 1.92.0, docs/design/requirements-workspace.md §8.2). A page is
  * untrusted HTML (the AI or a runner's agent wrote it), so:
  * - it is **sanitized when it is saved** (`sanitizeMockHtml`) by an allow-list over a real HTML parse: no script, no
  *   frame, object, embed, link, base, meta or form action, no event handler, no link anywhere (a click-through is

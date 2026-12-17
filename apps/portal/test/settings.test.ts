@@ -56,6 +56,7 @@ import {
   pollErrorResolved,
   pollErrorText,
 } from '../app/utils/settings'
+import { errorKey } from '../app/utils/errors'
 import { render } from './support/render'
 
 function view(key: string, o: Partial<SettingView> = {}): SettingView {
@@ -145,6 +146,10 @@ describe('fields by registry type', () => {
     expect(validateField('gitlab.url', 'http://10.0.0.7')).toBeNull()
     expect(fieldErrorMessage('https_required')).toEqual({ key: 'settings.save.httpsRequired' })
     expect(fieldErrorMessage('Invalid url')).toEqual({ key: 'settings.save.invalidField', named: { message: 'Invalid url' } })
+    // 1.91.0: a provider a project's own deep model names is kept usable.
+    expect(fieldErrorMessage('provider_in_use_by_project')).toEqual({ key: 'settings.save.providerInUseByProject' })
+    expect(errorKey({ data: { error: 'bad_request', reason: 'provider_unusable' } })).toBe('ai.deepModel.providerUnusable')
+    expect(errorKey({ data: { error: 'bad_request', reason: 'unknown_provider' } })).toBe('ai.deepModel.unknownProvider')
   })
   it('locked settings never take input and carry their reason', () => {
     expect(fieldRules(envLocked('smtp.host', 'SMTP_HOST', 'smtp.example.org'))).toEqual({ editable: false, lock: { reason: 'env', envName: 'SMTP_HOST', container: null, howKey: 'settings.lock.how.env' } })
@@ -447,7 +452,7 @@ describe('test result codes', () => {
       expect(key, c).not.toBe(c === 'failed' ? '' : 'settings.test.code.failed')
       expect(hasText(key), c).toBe(true)
     }
-    for (const id of ['discovery', 'jwks', 'client', 'connect', 'send', 'bot', 'webhook', 'user', 'scopes', 'anthropic', 'openai', 'model.draft', 'model.fast', 'model.embed', 'config', 'bucket', 'state', 'token', 'id_token', 'access_token', 'admin', 'staff', 'db', 'pgvector', 'queue', 'x']) {
+    for (const id of ['discovery', 'jwks', 'client', 'connect', 'send', 'bot', 'webhook', 'user', 'scopes', 'anthropic', 'openai', 'model.draft', 'model.fast', 'model.deep', 'model.embed', 'completion', 'completion_deep', 'config', 'bucket', 'state', 'token', 'id_token', 'access_token', 'admin', 'staff', 'db', 'pgvector', 'queue', 'x']) {
       expect(hasText(checkLabelKey(id)), id).toBe(true)
     }
   })

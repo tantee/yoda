@@ -91,7 +91,7 @@ export const AiProviderView = z.object({
     key: z.string().optional(),
   }),
   /** The roles whose model is on this provider. */
-  roles: z.array(z.enum(['draft', 'fast', 'embed'])),
+  roles: z.array(z.enum(['draft', 'fast', 'deep', 'embed'])),
 })
 export type AiProviderView = z.infer<typeof AiProviderView>
 

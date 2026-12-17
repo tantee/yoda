@@ -4,7 +4,7 @@ import { MockLanguageModelV4 } from 'ai/test'
 import { and, eq, inArray, sql } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { AiGateway } from '../src/ai/gateway.js'
-import { aiStepRuns, events, knowledgeEntries, projects, tasks, workspaceMessages, workspaces, workspaceVersions } from '../src/db/schema.js'
+import { aiCalls, aiStepRuns, events, knowledgeEntries, projects, tasks, workspaceMessages, workspaces, workspaceVersions } from '../src/db/schema.js'
 import { modelForPrompt } from '../src/workspace/turn.js'
 import { WORKSPACE_PRUNE_BATCH } from '../src/workspace/service.js'
 import { InlineJobQueue } from '../src/jobs/queue.js'
@@ -505,6 +505,8 @@ describe('requirements workspace', () => {
       const db = await testDb()
       const [v1] = await db.select().from(workspaceVersions).where(and(eq(workspaceVersions.workspaceId, ws.id), eq(workspaceVersions.n, 1)))
       expect(v1!.intro).toBeTruthy()
+      // 1.91.0: document generation is deep work (here the draft model: no deep model is set).
+      expect(await db.select({ job: aiCalls.job }).from(aiCalls).where(eq(aiCalls.feature, 'workspace-document'))).toEqual([{ job: 'deep' }])
       // The hand-off takes the introduction the preview showed.
       expect((await call(ba, 'POST', `/workspaces/${ws.id}/handoff`, { n: 1 })).statusCode).toBe(200)
       const [t] = await db.select().from(tasks).where(eq(tasks.id, taskId))

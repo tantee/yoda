@@ -141,7 +141,7 @@ export const EDIT_FIELDS: Record<WsKind, string[]> = {
 }
 
 /**
- * The list fields edited as rows (1.91.0: an entity's attributes and relations, a lifecycle's states and transitions,
+ * The list fields edited as rows (1.92.0: an entity's attributes and relations, a lifecycle's states and transitions,
  * a screen's states). `key` is the column a row needs to be kept; `texts` are the columns kept as team-language text
  * (empty: none); `grid` is the row's CSS grid.
  */

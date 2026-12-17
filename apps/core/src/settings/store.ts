@@ -462,7 +462,14 @@ export class SettingsStore {
   async apply(
     changes: SettingChange[],
     actor: SettingActor,
-    opts: { derived?: boolean; recovery?: boolean; proxy?: boolean; delivery?: boolean } = {},
+    opts: {
+      derived?: boolean
+      recovery?: boolean
+      proxy?: boolean
+      delivery?: boolean
+      /** Runs first in the write's transaction (a lock, a last check that throws to refuse the save). */
+      inTx?: (tx: Tx) => Promise<void>
+    } = {},
   ): Promise<{ changed: SettingKey[]; cleared: SettingKey[] }> {
     const internal = opts.derived ? DERIVED_KEYS : opts.recovery ? RECOVERY_KEYS : opts.proxy ? PROXY_KEYS : opts.delivery ? DELIVERY_KEYS : null
     const plan = changes.map((c) => {
@@ -489,6 +496,7 @@ export class SettingsStore {
     const changed: SettingKey[] = []
     const cleared: SettingKey[] = []
     await this.db.transaction(async (tx) => {
+      if (opts.inTx) await opts.inTx(tx)
       const rows = new Map<SettingKey, Row | undefined>()
       for (const key of lockKeys) {
         const p = plan.find((x) => x.c.key === key)

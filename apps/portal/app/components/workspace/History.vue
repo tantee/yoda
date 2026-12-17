@@ -15,7 +15,7 @@ const props = defineProps<{
   diff: WsDiffEntry[] | null
   canEdit: boolean
   busy?: boolean
-  /** The alternatives' names by id (1.91.0): versions of an alternative are tagged; only the main line is agreed. */
+  /** The alternatives' names by id (1.92.0): versions of an alternative are tagged; only the main line is agreed. */
   altNames?: Record<string, string>
 }>()
 const emit = defineEmits<{ view: [n: number]; restore: [n: number]; agree: [n: number] }>()

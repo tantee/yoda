@@ -11,7 +11,7 @@ import { resetDb, testConfig, testDb } from './helpers.js'
 import { acceptStepAdvance, auth, login, makeApp, type Who } from './support.js'
 
 /**
- * Requirements workspace phase 2 (1.91.0, docs/design/requirements-workspace.md §13): screens sketched by the AI and
+ * Requirements workspace phase 2 (1.92.0, docs/design/requirements-workspace.md §13): screens sketched by the AI and
  * shown only through the sandboxed frame, pins, the requester's plain view, and alternatives (named lines of versions).
  */
 

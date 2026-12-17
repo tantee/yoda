@@ -15,8 +15,13 @@ import {
 import type { EmbeddingModel, LanguageModel, ToolSet } from 'ai'
 import type { Config } from '../config.js'
 
-/** Jobs core runs on its own models. */
-export type ModelJob = 'draft' | 'fast' | 'embed'
+/**
+ * Jobs core runs on its own models. `deep` (1.91.0): heavy one-shot generation (mock UI sketches, system designs, the
+ * SRS and design document) on the strongest model; unset, it is the draft model (`ModelSet.deepFallback`).
+ */
+export type ModelJob = 'draft' | 'fast' | 'deep' | 'embed'
+/** The chat jobs (every job but `embed`). */
+export type ChatJob = Exclude<ModelJob, 'embed'>
 /** The `ai_calls.job` of a call: core's own jobs, usage a runner reported with its result, or a web search fee. */
 export type AiJob = ModelJob | 'runner' | 'web'
 export const EMBEDDING_DIMENSIONS = AI_EMBEDDING_DIMENSIONS
@@ -24,9 +29,18 @@ export const EMBEDDING_DIMENSIONS = AI_EMBEDDING_DIMENSIONS
 export type ModelSet = {
   draft: LanguageModel | null
   fast: LanguageModel | null
+  /** Missing (a set built by hand): the draft model's, as when no deep model is set (`deepOrDraft`). */
+  deep?: LanguageModel | null
   embed: EmbeddingModel | null
-  /** `provider:model` per job (the provider's id); null when the job has no usable model. */
-  ids: Record<ModelJob, string | null>
+  /** The deep job runs on the draft model: no deep model is set (or its provider is not usable). */
+  deepFallback?: boolean
+  /**
+   * The same set with the deep job on another model (a project's own deep model, 1.91.0), or null when `spec` names
+   * no usable provider (the gateway then fails the call, never using another provider). Memoized per spec.
+   */
+  withDeep?: (spec: string) => ModelSet | null
+  /** `provider:model` per job (the provider's id); null when the job has no usable model. Deep: see `deep`. */
+  ids: Record<Exclude<ModelJob, 'deep'>, string | null> & { deep?: string | null }
   /** Jobs on a self-hosted provider (Ollama, vLLM): calls cost 0 and are allowed under a budget. */
   free?: Partial<Record<ModelJob, boolean>>
   /**
@@ -53,13 +67,57 @@ export type ModelSet = {
    * Chat jobs whose model has provider-native reasoning (1.41.0), with the most its provider allows (the provider's
    * `reasoning` setting; missing = none: the provider is off, or the provider type or model has no reasoning).
    */
-  reasoning?: Partial<Record<'draft' | 'fast', ReasoningLevel>>
+  reasoning?: Partial<Record<ChatJob, ReasoningLevel>>
   /** The API family that reasoning goes through, per job (its provider options differ). */
-  reasoningKinds?: Partial<Record<'draft' | 'fast', ReasoningKind>>
+  reasoningKinds?: Partial<Record<ChatJob, ReasoningKind>>
   /** A job's model to use when reasoning is on, where it differs (OpenAI: the Responses API, for summaries with tools). */
-  reasoningModels?: Partial<Record<'draft' | 'fast', LanguageModel>>
+  reasoningModels?: Partial<Record<ChatJob, LanguageModel>>
   /** Whether a job's reasoning text may be shown: false where the model returns its raw thinking, not a summary. */
-  reasoningShown?: Partial<Record<'draft' | 'fast', boolean>>
+  reasoningShown?: Partial<Record<ChatJob, boolean>>
+}
+
+const normalized = new WeakMap<object, object>()
+
+/** `o` with a `deep` entry that reads its `draft` entry live; memoized per object. */
+function draftAsDeep<T extends object>(o: T): T {
+  let v = normalized.get(o) as T | undefined
+  if (!v) {
+    v = Object.create(o, { deep: { get: () => (o as { draft?: unknown }).draft, enumerable: true } }) as T
+    normalized.set(o, v)
+  }
+  return v
+}
+
+/**
+ * The set with the deep job read from the draft job where it has none of its own (a set built by hand, as tests do;
+ * `buildModels` fills it already). A live view, not a copy: a later change to the set shows through. The gateway reads
+ * every set through this.
+ */
+export function deepOrDraft(m: ModelSet): ModelSet {
+  if (m.deep !== undefined && m.ids.deep !== undefined) return m
+  let v = normalized.get(m) as ModelSet | undefined
+  if (v) return v
+  const live = (key: keyof ModelSet) => ({
+    get: () => {
+      const inner = m[key]
+      return inner && typeof inner === 'object' && 'draft' in inner ? draftAsDeep(inner) : inner
+    },
+    enumerable: true,
+  })
+  v = Object.create(m, {
+    deep: { get: () => m.draft, enumerable: true },
+    deepFallback: { value: true, enumerable: true },
+    ids: live('ids'),
+    free: live('free'),
+    endpoints: live('endpoints'),
+    images: live('images'),
+    reasoning: live('reasoning'),
+    reasoningKinds: live('reasoningKinds'),
+    reasoningModels: live('reasoningModels'),
+    reasoningShown: live('reasoningShown'),
+  }) as ModelSet
+  normalized.set(m, v)
+  return v
 }
 
 /** A job's provider as HR AI sees it: never the key. */
@@ -108,8 +166,8 @@ type Warn = (msg: string) => void
 export const parseModelId = splitModelId
 
 /** The roles' provider ids, as Config names them. */
-export function roleProviderIds(config: Pick<Config, 'aiModelDraft' | 'aiModelFast' | 'aiEmbeddingModel'>): string[] {
-  return [config.aiModelDraft, config.aiModelFast, config.aiEmbeddingModel].filter((s): s is string => !!s && s.includes(':')).map((s) => splitModelId(s).provider)
+export function roleProviderIds(config: Pick<Config, 'aiModelDraft' | 'aiModelFast' | 'aiModelDeep' | 'aiEmbeddingModel'>): string[] {
+  return [config.aiModelDraft, config.aiModelFast, config.aiModelDeep, config.aiEmbeddingModel].filter((s): s is string => !!s && s.includes(':')).map((s) => splitModelId(s).provider)
 }
 
 /** The providers in effect for a Config: the list (or the pre-1.8.0 slots), keys resolved. */
@@ -136,7 +194,7 @@ export function providerProblem(p: ResolvedAiProvider | undefined): 'unknown' | 
 export const noRedirectFetch: typeof fetch = (input, init) => fetch(input, { ...init, redirect: 'error' })
 
 /**
- * Builds the models of the three roles from the providers. A provider is usable when it is switched on, has a URL
+ * Builds the models of the four roles from the providers. A provider is usable when it is switched on, has a URL
  * and, unless its type needs none (Ollama), a key; a role on an unusable or unknown provider has no model.
  */
 export function buildModels(config: Config, warn: Warn = (m) => console.warn(m)): ModelSet {
@@ -203,8 +261,13 @@ export function buildModels(config: Config, warn: Warn = (m) => console.warn(m))
     return m ? { model: m, id: spec, provider: p! } : { model: null, id: null, provider: null }
   }
 
-  const draft = resolve<LanguageModel>(config.aiModelDraft, (p, m) => clientOf(p).chat(m))
-  const fast = resolve<LanguageModel>(config.aiModelFast, (p, m) => clientOf(p).chat(m))
+  const chat = (p: ResolvedAiProvider, m: string) => clientOf(p).chat(m)
+  const draft = resolve<LanguageModel>(config.aiModelDraft, chat)
+  const fast = resolve<LanguageModel>(config.aiModelFast, chat)
+  // Deep unset (or on a provider that is not usable): the draft model does the deep job.
+  const deepOwn = resolve<LanguageModel>(config.aiModelDeep, chat)
+  const deepFallback = !deepOwn.model
+  const deep = deepFallback ? draft : deepOwn
   const embed = resolve<EmbeddingModel>(config.aiEmbeddingModel, (p, m) => {
     const c = clientOf(p)
     if (c.embedding) return c.embedding(m)
@@ -220,33 +283,38 @@ export function buildModels(config: Config, warn: Warn = (m) => console.warn(m))
   const reasoningKinds: ModelSet['reasoningKinds'] = {}
   const reasoningModels: ModelSet['reasoningModels'] = {}
   const reasoningShown: ModelSet['reasoningShown'] = {}
-  for (const [job, r] of [['draft', draft], ['fast', fast]] as const) {
+  type Resolved = { model: LanguageModel | null; id: string | null; provider: ResolvedAiProvider | null }
+  /** A chat job's reasoning (into the maps given). */
+  const reasoningOf = (job: ChatJob, r: Resolved, into: Pick<ModelSet, 'reasoning' | 'reasoningKinds' | 'reasoningModels' | 'reasoningShown'>) => {
     // A list saved before 1.41.0 has no setting: the default (no ceiling below high).
     const ceiling = r.provider?.reasoning ?? 'high'
-    if (!r.provider || !r.id || ceiling === 'off') continue
+    if (!r.provider || !r.id || ceiling === 'off') return
     const model = parseModelId(r.id).model
     const kind = reasoningKind(r.provider.type, model)
-    if (!kind) continue
-    reasoning[job] = ceiling
-    reasoningKinds[job] = kind
-    reasoningShown[job] = reasoningSummarized(kind, model)
+    if (!kind) return
+    into.reasoning![job] = ceiling
+    into.reasoningKinds![job] = kind
+    into.reasoningShown![job] = reasoningSummarized(kind, model)
     const rm = clientOf(r.provider).reasoning?.(model)
-    if (rm) reasoningModels[job] = rm
+    if (rm) into.reasoningModels![job] = rm
   }
+  for (const [job, r] of [['draft', draft], ['fast', fast], ['deep', deep]] as const) reasoningOf(job, r, { reasoning, reasoningKinds, reasoningModels, reasoningShown })
   const isFree = (p: ResolvedAiProvider | null) => (p ? providerSpec(p.type).selfHosted : false)
-  return {
+  const endpointOf = (p: ResolvedAiProvider): ModelEndpoint => ({ provider: p.id, type: p.type, url: p.url, selfHostedType: providerSpec(p.type).selfHosted })
+  const imagesOf = (r: Resolved) => !!r.provider && providerSpec(r.provider.type).images
+  const set: ModelSet = {
     draft: draft.model,
     fast: fast.model,
+    deep: deep.model,
     embed: embed.model,
-    ids: { draft: draft.id, fast: fast.id, embed: embed.id },
-    free: { draft: isFree(draft.provider), fast: isFree(fast.provider), embed: isFree(embed.provider) },
+    deepFallback,
+    ids: { draft: draft.id, fast: fast.id, deep: deep.id, embed: embed.id },
+    free: { draft: isFree(draft.provider), fast: isFree(fast.provider), deep: isFree(deep.provider), embed: isFree(embed.provider) },
     noRedirect: draft.provider && draft.id ? { draft: clientOf(draft.provider, true).chat(parseModelId(draft.id).model) } : {},
     endpoints: Object.fromEntries(
-      ([['draft', draft.provider], ['fast', fast.provider], ['embed', embed.provider]] as const).flatMap(([job, p]) =>
-        p ? [[job, { provider: p.id, type: p.type, url: p.url, selfHostedType: providerSpec(p.type).selfHosted }]] : [],
-      ),
+      ([['draft', draft.provider], ['fast', fast.provider], ['deep', deep.provider], ['embed', embed.provider]] as const).flatMap(([job, p]) => (p ? [[job, endpointOf(p)]] : [])),
     ),
-    images: { draft: !!draft.provider && providerSpec(draft.provider.type).images, fast: !!fast.provider && providerSpec(fast.provider.type).images },
+    images: { draft: imagesOf(draft), fast: imagesOf(fast), deep: imagesOf(deep) },
     embedDimensions: embed.provider ? providerSpec(embed.provider.type).sendsDimensions : true,
     webSearch,
     reasoning,
@@ -254,4 +322,35 @@ export function buildModels(config: Config, warn: Warn = (m) => console.warn(m))
     reasoningModels,
     reasoningShown,
   }
+  // A project's own deep model (1.91.0): the set again, with only the deep job's entries replaced.
+  const overlays = new Map<string, ModelSet | null>()
+  set.withDeep = (spec) => {
+    if (spec === set.ids.deep && !deepFallback) return set
+    if (overlays.has(spec)) return overlays.get(spec)!
+    const r = resolve<LanguageModel>(spec, chat)
+    let out: ModelSet | null = null
+    if (r.model && r.provider) {
+      const maps = {
+        reasoning: { ...reasoning },
+        reasoningKinds: { ...reasoningKinds },
+        reasoningModels: { ...reasoningModels },
+        reasoningShown: { ...reasoningShown },
+      }
+      for (const m of Object.values(maps)) delete (m as Record<string, unknown>).deep
+      reasoningOf('deep', r, maps)
+      out = {
+        ...set,
+        ...maps,
+        deep: r.model,
+        deepFallback: false,
+        ids: { ...set.ids, deep: r.id },
+        free: { ...set.free, deep: isFree(r.provider) },
+        endpoints: { ...set.endpoints, deep: endpointOf(r.provider) },
+        images: { ...set.images, deep: imagesOf(r) },
+      }
+    }
+    overlays.set(spec, out)
+    return out
+  }
+  return set
 }

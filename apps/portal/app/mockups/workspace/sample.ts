@@ -64,7 +64,7 @@ const base: WsOp[] = [
   },
   { op: 'add', kind: 'question', fields: { title: 'แพทย์ลากะทันหัน ใครแจ้งผู้ป่วย?', to: 'team', blocks: ['US-6'] } },
   { op: 'add', kind: 'question', fields: { title: 'นับวันหยุดราชการใน 3 วันไหม', answer: 'ไม่นับ นับเฉพาะวันทำการ' } },
-  // 1.91.0: the data, a lifecycle and the screens.
+  // 1.92.0: the data, a lifecycle and the screens.
   {
     op: 'add',
     kind: 'entity',
@@ -200,7 +200,7 @@ function baseView(o: { noAi?: boolean; line?: boolean }): WorkspaceFullView {
   }
 }
 
-// ---- 1.91.0: the mock screens, pins and alternatives ----
+// ---- 1.92.0: the mock screens, pins and alternatives ----
 
 const ALT = '00000000-0000-4000-8000-0000000000a1'
 const round = (n: number, key: string, source: 'sketch' | 'runner', states: { id: string; label: string }[], min: number, status: WorkspaceScreenRound['status'] = 'ready'): WorkspaceScreenRound => ({

@@ -525,7 +525,7 @@ function unlisted(code: string): Outcome {
 /** In the list, also as Ollama names it: a model pulled without a tag is listed as `name:latest`. */
 const isListed = (ids: Set<string>, model: string) => ids.has(model) || (!model.includes(':') && ids.has(`${model}:latest`))
 
-const ROLE_KEYS = { draft: 'ai.modelDraft', fast: 'ai.modelFast', embed: 'ai.embeddingModel' } as const
+const ROLE_KEYS = { draft: 'ai.modelDraft', fast: 'ai.modelFast', deep: 'ai.modelDeep', embed: 'ai.embeddingModel' } as const
 
 /** Where the provider test's chat model came from: a role's choice, the server's list, or the type's suggestion. */
 export type TestModelSource = 'role' | 'listed' | 'preset'
@@ -560,7 +560,8 @@ export function testChatModel(
 /**
  * The AI test. Without a provider: the free checks of every provider in use (its models list) and of each role's
  * model. With one (`ctx.provider`, its id): that provider in depth: its models, one tiny completion with the role
- * model it serves (fast first) or its type's suggestion, and one embedding when it serves the embedding role,
+ * model it serves (fast first) or its type's suggestion, a second one with the deep role's model when it serves that
+ * too (1.91.0), and one embedding when it serves the embedding role,
  * which must come back 1024 wide. The completion and embedding cost a few tokens. The full model list is not
  * returned here (the settings page reads it from `GET /admin/settings/ai/models`), only its size.
  */
@@ -571,7 +572,7 @@ async function ai(ctx: TestContext): Promise<SettingsTestCheck[]> {
     if (!p) return [{ id: 'models', ok: false, ms: 0, code: 'unknown_provider' }]
     return aiProvider(ctx, p)
   }
-  const jobs = { draft: ctx.get('ai.modelDraft'), fast: ctx.get('ai.modelFast'), embed: ctx.get('ai.embeddingModel') }
+  const jobs = { draft: ctx.get('ai.modelDraft'), fast: ctx.get('ai.modelFast'), deep: ctx.get('ai.modelDeep'), embed: ctx.get('ai.embeddingModel') }
   const used = new Set(Object.values(jobs).filter((m): m is string => !!m).map((m) => parseModelId(m).provider))
   for (const p of providers) if (p.enabled && (p.apiKey || p.baseUrl)) used.add(p.id)
   const listed: Record<string, Set<string> | null> = {}
@@ -650,39 +651,48 @@ async function aiProvider(ctx: TestContext, p: ResolvedAiProvider): Promise<Sett
       // The role models this provider serves, checked against the list when it has one. A name the list does not
       // show is a warning, not a failure: some servers answer to aliases they do not list (Ollama's `:latest`,
       // OpenRouter's `~vendor/model-latest`).
-      const configured = [...new Set((['draft', 'fast', 'embed'] as const).map(roleModel).filter((m): m is string => !!m))]
+      const configured = [...new Set((['draft', 'fast', 'deep', 'embed'] as const).map(roleModel).filter((m): m is string => !!m))]
       const missing = listed.size ? configured.filter((m) => !isListed(listed, m)) : []
       if (missing.length) return { ok: true, warning: true, code: 'model_not_listed', detail: { ...detail, missing: missing.map((m) => m.slice(0, 120)) } }
       return { ok: true, detail }
     }),
   ]
   if (!checks[0]!.ok) return checks
+  /** One tiny completion (16 tokens) with `chatModel`; `source` says where the model came from. */
+  const complete = async (chatModel: string, source: TestModelSource): Promise<Outcome> => {
+    // Which model was tried, and whether a role chose it (the page words a missing model accordingly).
+    const tried = { model: chatModel.slice(0, 120), source }
+    const body = anthropic
+      ? { model: chatModel, max_tokens: 16, messages: [{ role: 'user', content: 'Reply with: ok' }] }
+      : { model: chatModel, [spec.tokenParam]: 16, messages: [{ role: 'user', content: 'Reply with: ok' }] }
+    const res = await safeFetch(anthropic ? `${p.url}/v1/messages` : `${p.url}/chat/completions`, {
+      method: 'POST',
+      headers: { ...headers, 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+      policy: ctx.policy,
+      // A self-hosted server may load the model into memory first.
+      timeoutMs: 60_000,
+    })
+    if (res.status === 404) fail('model_not_found', tried)
+    if (res.status === 401 || res.status === 403) fail('auth_rejected', tried)
+    if (res.status < 200 || res.status >= 300) fail(`http_${res.status}`, tried)
+    const r = json(res) as { content?: unknown; choices?: unknown } | null
+    if (!Array.isArray(anthropic ? r?.content : r?.choices)) fail('invalid_response', tried)
+    return { ok: true, detail: tried }
+  }
+  let completed: string | null = null
   checks.push(
     await check('completion', async () => {
       const chosen = testChatModel(roleModel('fast') ?? roleModel('draft'), suggestions, listedIds, spec.selfHosted)
       if (!chosen) fail('no_model')
-      const { model: chatModel, source } = chosen!
-      // Which model was tried, and whether a role chose it (the page words a missing model accordingly).
-      const tried = { model: chatModel.slice(0, 120), source }
-      const body = anthropic
-        ? { model: chatModel, max_tokens: 16, messages: [{ role: 'user', content: 'Reply with: ok' }] }
-        : { model: chatModel, [spec.tokenParam]: 16, messages: [{ role: 'user', content: 'Reply with: ok' }] }
-      const res = await safeFetch(anthropic ? `${p.url}/v1/messages` : `${p.url}/chat/completions`, {
-        method: 'POST',
-        headers: { ...headers, 'content-type': 'application/json' },
-        body: JSON.stringify(body),
-        policy: ctx.policy,
-        // A self-hosted server may load the model into memory first.
-        timeoutMs: 60_000,
-      })
-      if (res.status === 404) fail('model_not_found', tried)
-      if (res.status === 401 || res.status === 403) fail('auth_rejected', tried)
-      if (res.status < 200 || res.status >= 300) fail(`http_${res.status}`, tried)
-      const r = json(res) as { content?: unknown; choices?: unknown } | null
-      if (!Array.isArray(anthropic ? r?.content : r?.choices)) fail('invalid_response', tried)
-      return { ok: true, detail: tried }
+      completed = chosen!.model
+      return complete(chosen!.model, chosen!.source)
     }),
   )
+  // 1.91.0: the deep role's model too, when this provider serves it and it is not the model just tried: a second tiny
+  // completion (deep models are the costly ones, and a key may not reach them).
+  const deepModel = roleModel('deep')
+  if (deepModel && deepModel !== completed) checks.push(await check('completion_deep', () => complete(deepModel, 'role')))
   if (embedModel) {
     checks.push(
       await check('embedding', async () => {

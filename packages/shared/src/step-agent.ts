@@ -59,6 +59,8 @@ export const STEP_KIND_DEFAULTS: Record<StepKind, StepKindSettings> = {
 /** A model the loop found cannot call tools: steps take the one-call path until an admin saves the settings again. */
 export const StepNoTools = z.object({ model: z.string().max(200), at: z.string() })
 export type StepNoTools = z.infer<typeof StepNoTools>
+/** Models remembered as unable to call tools, at most (1.91.0: a project's own deep model is one more). */
+export const STEP_NO_TOOLS_MAX = 8
 
 /** Department settings (admins raise or lower them); a stored `{}` reads as the defaults. */
 export const StepAgentSettings = z.object({
@@ -73,13 +75,19 @@ export const StepAgentSettings = z.object({
   runners: z.boolean().default(true),
   /** Days a finished run keeps its work log (plan, steps, reasoning); then only its numbers are kept. */
   logDays: z.number().int().min(STEP_LOG_DAYS_MIN).max(STEP_LOG_DAYS_MAX).default(180),
+  /** The latest model found unable to call tools (shown on the step settings card). */
   noTools: StepNoTools.nullable().default(null),
+  /**
+   * Every model found unable to call tools, with when (1.91.0 re-review R3): the department's model and the projects'
+   * own deep models each keep their entry. Cleared, like `noTools`, by any save of the step settings.
+   */
+  noToolsModels: z.record(z.string().max(200), z.string()).default({}),
 })
 export type StepAgentSettings = z.infer<typeof StepAgentSettings>
 export const STEP_AGENT_DEFAULTS: StepAgentSettings = StepAgentSettings.parse({})
 
 /** What an admin saves (the detected `noTools` is cleared by any save). */
-export const StepAgentSettingsInput = StepAgentSettings.omit({ noTools: true })
+export const StepAgentSettingsInput = StepAgentSettings.omit({ noTools: true, noToolsModels: true })
 export type StepAgentSettingsInput = z.infer<typeof StepAgentSettingsInput>
 
 /** A project's own values (its PM): each null = the department's; it may only turn off or lower. */

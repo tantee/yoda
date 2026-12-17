@@ -109,6 +109,12 @@ const placeholder = (k: StepKind, f: 'maxSteps' | 'maxSeconds' | 'maxTokens' | '
   return String(f === 'maxSeconds' ? Math.round(c[f] / 60) : c[f])
 }
 const noTools = computed(() => (!project.value && 'noTools' in props.value ? props.value.noTools : null))
+/** Every model remembered as unable to call tools (1.91.0: projects' own deep models too), else the latest. */
+const noToolsModels = computed(() => {
+  if (!noTools.value) return ''
+  const all = 'noToolsModels' in props.value ? Object.keys(props.value.noToolsModels ?? {}) : []
+  return (all.length ? all : [noTools.value.model]).join(', ')
+})
 
 function save() {
   if (issue.value) return
@@ -125,7 +131,7 @@ function save() {
     <div class="card-body">
       <p class="setting-meta mt-0">{{ t(project ? 'stepAgent.projectHint' : 'stepAgent.departmentHint') }}</p>
       <v-alert v-if="noTools" type="warning" variant="tonal" density="compact" class="mb-3" data-testid="step-agent-no-tools">
-        {{ t('stepAgent.noTools', { model: noTools.model }) }}
+        {{ t('stepAgent.noTools', { model: noToolsModels }) }}
       </v-alert>
 
       <section v-for="k in STEP_KINDS" :key="k" class="step-kind" :data-testid="`step-agent-${k}`">

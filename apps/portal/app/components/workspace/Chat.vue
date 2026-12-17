@@ -15,7 +15,7 @@ const props = defineProps<{
   /** The steps of the turn being worked on (live). */
   working: ChatStep[]
   error: string
-  /** The alternatives' names by id (1.91.0): a message said on an alternative is tagged with it. */
+  /** The alternatives' names by id (1.92.0): a message said on an alternative is tagged with it. */
   altNames?: Record<string, string>
 }>()
 const emit = defineEmits<{ send: [text: string]; version: [n: number] }>()

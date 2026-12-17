@@ -258,6 +258,8 @@ export const projects = pgTable(
     noAi: boolean('no_ai').notNull().default(false),
     autonomy: text('autonomy').notNull().default('propose'),
     aiBudgetUsd: numeric('ai_budget_usd', { precision: 12, scale: 2 }),
+    /** The project's own deep-role model (1.91.0), `provider:model`; null = the department's (admins only set it). */
+    aiModelDeep: text('ai_model_deep'),
     /** May the AI complete intake from a confirmed chat summary; null = the default (on for auto-assign). */
     aiIntake: boolean('ai_intake'),
     /** Request triage (1.90.0, D1): requests wait in the project's inbox until triaged; `{"enabled":false}` = as before. */
@@ -2586,7 +2588,7 @@ export const workspaceVersions = pgTable(
     agreedBy: uuid('agreed_by').references(() => people.id, { onDelete: 'set null' }),
     /** The AI's introduction to the SRS of this version (written once, shown in the preview and handed in). */
     intro: text('intro'),
-    /** 1.91.0: the alternative (ทางเลือก) the version belongs to; null is the main line. */
+    /** 1.92.0: the alternative (ทางเลือก) the version belongs to; null is the main line. */
     alternativeId: uuid('alternative_id').references((): AnyPgColumn => workspaceAlternatives.id, { onDelete: 'cascade' }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
@@ -2616,7 +2618,7 @@ export const workspaceMessages = pgTable(
     purpose: text('purpose').notNull().default('chat'),
     versionN: integer('version_n'),
     aiRunId: uuid('ai_run_id').references(() => aiStepRuns.id, { onDelete: 'set null' }),
-    /** 1.91.0: the alternative the turn worked on (null: the main line). */
+    /** 1.92.0: the alternative the turn worked on (null: the main line). */
     alternativeId: uuid('alternative_id').references((): AnyPgColumn => workspaceAlternatives.id, { onDelete: 'cascade' }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
@@ -2629,7 +2631,7 @@ export const workspaceMessages = pgTable(
 )
 
 /**
- * 1.91.0 (requirements workspace phase 2, D6): a named alternative, its own line of versions forked from a version. At
+ * 1.92.0 (requirements workspace phase 2, D6): a named alternative, its own line of versions forked from a version. At
  * most 3 open; "use this alternative" makes it the main line and parks the old main line (nothing is lost).
  */
 export const workspaceAlternatives = pgTable(
@@ -2651,7 +2653,7 @@ export const workspaceAlternatives = pgTable(
 )
 
 /**
- * 1.91.0 (§8): one round of one screen of the mock UI: a sketch by the built-in AI, or a runner's polished page
+ * 1.92.0 (§8): one round of one screen of the mock UI: a sketch by the built-in AI, or a runner's polished page
  * (pending while its agent task works). The page is sanitized when it is saved and only ever shown in a sandboxed,
  * opaque-origin frame; it is never served from a URL of the portal.
  */
@@ -2692,7 +2694,7 @@ export const workspaceScreens = pgTable(
   ],
 )
 
-/** 1.91.0 (§8.3, §3.3): a pin, a comment on a point of a screen's state or on an element, by staff or the requester. */
+/** 1.92.0 (§8.3, §3.3): a pin, a comment on a point of a screen's state or on an element, by staff or the requester. */
 export const workspacePins = pgTable(
   'workspace_pins',
   {

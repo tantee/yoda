@@ -1002,7 +1002,7 @@ export const EventType = z.enum([
   /** 1.90.3: the workspace turned on for a person's task of an item on an older workflow version (payload `{ workspaceId, taskId, stepKey, templateTaskKey }`). */
   'workspace.enabled',
   /**
-   * 1.91.0, the requirements workspace phase 2: alternatives (payload `{ workspaceId, alternativeId, … }`); a screen round
+   * 1.92.0, the requirements workspace phase 2: alternatives (payload `{ workspaceId, alternativeId, … }`); a screen round
    * was made (payload `{ workspaceId, screenKey, round, source }`, never the page); a pin was added (payload
    * `{ workspaceId, pinId, authorKind }`, never its text); a runner polish round was asked for (payload
    * `{ workspaceId, agentTaskId, screens }`).

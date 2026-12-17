@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { WorkspaceModel, type WorkspaceView, type WsListKey } from './workspace.js'
 
 /**
- * The requirements workspace, phase 2 (1.91.0, docs/design/requirements-workspace.md §8, §6.3, §3.3): screen sketches
+ * The requirements workspace, phase 2 (1.92.0, docs/design/requirements-workspace.md §8, §6.3, §3.3): screen sketches
  * and runner rounds, pins, alternatives and the requester's plain view. The pages themselves never travel inside the
  * model: each round of a screen is kept apart, sanitized when it is saved, and shown only in a sandboxed frame.
  */
@@ -109,7 +109,7 @@ export const WorkspaceScreensPart = z.object({
   polish: z.boolean().default(false),
 })
 export type WorkspaceScreensPart = z.infer<typeof WorkspaceScreensPart>
-/** `GET /workspaces/:id` as the page reads it (1.91.0). */
+/** `GET /workspaces/:id` as the page reads it (1.92.0). */
 export type WorkspaceFullView = WorkspaceView & WorkspaceScreensPart
 
 /** `GET /workspaces/:id/screens/:roundId`: the page, wrapped by Yoda (CSP, no network, its own small script). */

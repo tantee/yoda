@@ -28,7 +28,7 @@ import { BoundSecretInEnvError, SecretsUnavailableError, SettingLockedError, typ
  * and the key map by the first save, which clears them in the same transaction.
  */
 
-export const ROLE_KEYS = { draft: 'ai.modelDraft', fast: 'ai.modelFast', embed: 'ai.embeddingModel' } as const
+export const ROLE_KEYS = { draft: 'ai.modelDraft', fast: 'ai.modelFast', deep: 'ai.modelDeep', embed: 'ai.embeddingModel' } as const
 type Role = keyof typeof ROLE_KEYS
 const ROLES = Object.keys(ROLE_KEYS) as Role[]
 
@@ -176,6 +176,37 @@ export type ProviderPlan = {
   clearedKeys: string[]
   /** A key is set, replaced or removed: the save needs a recent sign-in. */
   sensitive: boolean
+  /** Providers where a project's own deep model would no longer go where it went (`affectedProviders`). */
+  affected: string[]
+}
+
+/**
+ * Providers a save changes under a project's own deep model (1.91.0, `projects.ai_model_deep`): usable before and
+ * not after (removed, switched off, its key or URL gone), or still usable at another endpoint (type or URL moved,
+ * re-review R1). A save is refused while a project names one of them.
+ */
+export function affectedProviders(before: ResolvedAiProvider[], after: ResolvedAiProvider[]): string[] {
+  return before
+    .filter((p) => {
+      if (!providerReady(p)) return false
+      const q = after.find((x) => x.id === p.id)
+      return !q || !providerReady(q) || providerEndpoint(q) !== providerEndpoint(p)
+    })
+    .map((p) => p.id)
+}
+
+/**
+ * A save that sets only the pre-1.8.0 slot settings (`ai.openaiApiKey`, `ai.customBaseUrl`, ...; an API client from
+ * before 1.8.0): the providers it changes under a project's deep model, as `affectedProviders` (re-review R2).
+ */
+export function slotSaveAffected(s: SettingsStore, values: Map<SettingKey, unknown>): string[] {
+  const slotKeys = LEGACY_PROVIDER_IDS.flatMap((id) => legacyKeysOf(id)).filter((k) => values.has(k))
+  if (!slotKeys.length) return []
+  const legacy: Record<string, unknown> = { ...legacyValues(s) }
+  for (const k of slotKeys) legacy[k.replace(/^ai\./, '')] = values.get(k) ?? undefined
+  const roles = Object.values(roleSpecs(s, values)).map(providerOfSpec).filter((p): p is string => !!p)
+  const after = mergeProviders({ list: savedList(s), keys: savedKeys(s).keys, legacy: legacy as LegacyAiValues, roleProviders: roles })
+  return affectedProviders(storeProviders(s), after)
 }
 
 /**
@@ -250,7 +281,8 @@ export function planProviderSave(
       if (!s.fromEnv(key) && s.info(key).source === 'db') changes.push({ key, value: null })
     }
   }
-  return { changes, clearedKeys: [...new Set(cleared)], sensitive: patchIds.length > 0 || cleared.length > 0 }
+  const affected = affectedProviders(f.current, mergeProviders({ list: next, keys, legacy: f.envLegacy }))
+  return { changes, clearedKeys: [...new Set(cleared)], sensitive: patchIds.length > 0 || cleared.length > 0, affected }
 }
 
 /** Every role names a listed provider; a provider a role still uses cannot be removed. */

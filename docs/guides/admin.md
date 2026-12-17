@@ -126,17 +126,40 @@ setting.
   tokens.
 
 **Models per role.** For **Drafting** (defaults to Anthropic `claude-opus-5-5`), **Fast jobs** (Anthropic
-`claude-haiku-5-5`) and **Embeddings**, pick the provider and the model: from the list (the type's suggestions and
+`claude-haiku-5-5`), **Deep work** (since 1.91.0; not set by default) and **Embeddings**, pick the provider and the
+model: from the list (the type's suggestions and
 what the test listed) or type a model ID. Embeddings can be **Off**: knowledge search is then by keyword (trigram)
 only. Changing the embedding model means the knowledge already embedded no longer matches: the save warns, and
 **Re-embed all knowledge now** queues it again in the background (billed as usual). A job whose provider is not set
 up is unavailable; the portal says "AI is not configured" on such tasks.
 
+**Deep work** (1.91.0) is for heavy one-shot generation: the system design an AI drafts in the SA step
+(`draft-design`), the introduction of the SRS a workspace writes, and the mock UI sketches and design documents of
+the requirements workspace as they arrive. Give it your strongest model (the suggestions list the strongest first,
+for Anthropic `claude-opus-5-5`). Left at **Same as drafting**, these jobs run on the drafting model, as before.
+Chat turns (the secretary, the workspace chat) stay on the drafting or fast model. Deep calls are billed at the deep
+model's own prices and count against the same budgets; a deep model missing from the price list is refused for
+projects with a budget, like any other. The provider **Test** also sends one tiny completion to the deep model when
+that provider serves it and it is not the model already tried (it is usually the costly one, and a key may not reach
+it).
+
+A project can have its **own deep model**: on the project's **AI budget** tab an admin types `provider:model` under
+**Deep model** (empty means the department's). Only admins change it, as with the budget and "no AI", and only
+admins and the project's PMs see it. The provider must be one in the list and usable (switched on, with its URL and
+key). A model with no price in Yoda's price list is saved with a warning: its calls count as $0 in the usage figures,
+and a project with a budget refuses them. While a project uses a provider this way, System settings → AI refuses to
+remove it, switch it off, remove its key or change its type or URL: change or clear the project's model first. If the provider still stops
+working, the project's deep calls fail and show in the AI error log under the project's model; they never move to
+another provider. Each change is in the settings audit (`project.ai_model_deep`).
+
+Which role a call used shows in the **AI error log** (*Model role*) and, per role, under the project's AI usage this
+month (drafting, fast, deep, embeddings, runners, web search).
+
 **AI jobs at once** needs a restart; every other AI setting applies at once. **Monthly budget (USD)** is for the
 whole department; empty means no limit.
 
 Under the hood the settings keep their names (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `OPENAI_BASE_URL`,
-`AI_MODEL_DRAFT`, `AI_MODEL_FAST`, `AI_EMBEDDING_MODEL`); the extra provider adds `AI_CUSTOM_PRESET`,
+`AI_MODEL_DRAFT`, `AI_MODEL_FAST`, `AI_MODEL_DEEP`, `AI_EMBEDDING_MODEL`); the extra provider adds `AI_CUSTOM_PRESET`,
 `AI_CUSTOM_BASE_URL` and `AI_CUSTOM_API_KEY`, and models on it are written `custom:<model>`. An install from before
 provider presets keeps its values: its provider type is worked out from `OPENAI_BASE_URL` (an Ollama address shows as Ollama).
 A value set in the host's `.env` stays locked in the app, as for every setting.

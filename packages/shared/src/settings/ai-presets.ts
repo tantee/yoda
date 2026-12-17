@@ -27,8 +27,13 @@ export const AI_PRESET_IDS = ['openai', 'ollama', 'vllm', 'typhoon', 'openrouter
 export const AiPresetId = z.enum(AI_PRESET_IDS)
 export type AiPresetId = z.infer<typeof AiPresetId>
 
-/** The jobs core runs on its own models; `embed` is the embedding role. */
-export type AiRole = 'draft' | 'fast' | 'embed'
+/**
+ * The jobs core runs on its own models; `embed` is the embedding role. `deep` (1.91.0) is for heavy one-shot
+ * generation (mock UI sketches, system designs, the SRS and design document): the strongest model, unset = draft's.
+ */
+export type AiRole = 'draft' | 'fast' | 'deep' | 'embed'
+/** Every role, in the order the settings page shows them. */
+export const AI_ROLES = ['draft', 'fast', 'deep', 'embed'] as const satisfies readonly AiRole[]
 
 /** The dimension knowledge vectors are stored with (the `knowledge_chunks.embedding` column). */
 export const AI_EMBEDDING_DIMENSIONS = 1024
@@ -52,7 +57,10 @@ export type AiPreset = {
   images: boolean
   /** The output-limit parameter of a chat completion (OpenAI deprecated `max_tokens`). */
   tokenParam: 'max_completion_tokens' | 'max_tokens'
-  /** Suggested model IDs per role, best first; an empty `embed` means no 1024-dimension model is known there. */
+  /**
+   * Suggested model IDs per role, best first (`deep`: the strongest); an empty `embed` means no 1024-dimension model is
+   * known there, an empty `deep` that the draft model is the strongest known (deep unset falls back to draft).
+   */
   models: Record<AiRole, string[]>
   /** Where an admin gets a key or finds the model IDs (shown as a link). */
   keyUrl?: string
@@ -65,6 +73,8 @@ export const ANTHROPIC_PRESET = {
   models: {
     draft: ['claude-opus-5-5', 'claude-sonnet-5-5'],
     fast: ['claude-haiku-5-5', 'claude-sonnet-5-5'],
+    // Strongest first (1.91.0): Opus for the heavy one-shot work (only priced models: a budget refuses others).
+    deep: ['claude-opus-5-5', 'claude-sonnet-5-5'],
     // Anthropic has no embeddings API.
     embed: [] as string[],
   },
@@ -80,7 +90,7 @@ export const AI_PRESETS: Record<AiPresetId, AiPreset> = {
     selfHosted: false,
     sendsDimensions: true,
     tokenParam: 'max_completion_tokens',
-    models: { draft: ['gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.1-terra'], fast: ['gpt-6-luna', 'gpt-6.1-terra'], embed: ['text-embedding-3-small', 'text-embedding-3-large'] },
+    models: { draft: ['gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.1-terra'], fast: ['gpt-6-luna', 'gpt-6.1-terra'], deep: ['gpt-6.2-sol', 'gpt-6.2-astra'], embed: ['text-embedding-3-small', 'text-embedding-3-large'] },
     keyUrl: 'https://platform.openai.com/api-keys',
     docsUrl: 'https://developers.openai.com/api/docs/models',
   },
@@ -94,7 +104,7 @@ export const AI_PRESETS: Record<AiPresetId, AiPreset> = {
     sendsDimensions: true,
     tokenParam: 'max_tokens',
     // bge-m3 and qwen3-embedding:0.6b both give 1024-dimension vectors and read Thai.
-    models: { draft: ['qwen3.6:27b', 'llama3.3:70b', 'qwen3:32b'], fast: ['qwen3.5:9b', 'qwen3:8b', 'llama3.1:8b'], embed: ['bge-m3', 'qwen3-embedding:0.6b'] },
+    models: { draft: ['qwen3.6:27b', 'llama3.3:70b', 'qwen3:32b'], fast: ['qwen3.5:9b', 'qwen3:8b', 'llama3.1:8b'], deep: ['llama3.3:70b', 'qwen3.6:27b'], embed: ['bge-m3', 'qwen3-embedding:0.6b'] },
     docsUrl: 'https://docs.ollama.com/api/openai-compatibility',
   },
   vllm: {
@@ -110,6 +120,7 @@ export const AI_PRESETS: Record<AiPresetId, AiPreset> = {
     models: {
       draft: ['Qwen/Qwen3-32B', 'typhoon-ai/typhoon2.5-qwen3-30b-a3b', 'meta-llama/Llama-3.3-70B-Instruct'],
       fast: ['typhoon-ai/typhoon2.5-qwen3-30b-a3b', 'Qwen/Qwen3-32B'],
+      deep: ['meta-llama/Llama-3.3-70B-Instruct', 'Qwen/Qwen3-32B'],
       embed: ['BAAI/bge-m3', 'Qwen/Qwen3-Embedding-0.6B'],
     },
     docsUrl: 'https://docs.vllm.ai/en/latest/serving/online_serving/',
@@ -123,7 +134,7 @@ export const AI_PRESETS: Record<AiPresetId, AiPreset> = {
     selfHosted: false,
     sendsDimensions: false,
     tokenParam: 'max_tokens',
-    models: { draft: ['typhoon-v2.5-30b-a3b-instruct', 'typhoon-v2.1-12b-instruct'], fast: ['typhoon-v2.1-12b-instruct', 'typhoon-v2.5-30b-a3b-instruct'], embed: [] },
+    models: { draft: ['typhoon-v2.5-30b-a3b-instruct', 'typhoon-v2.1-12b-instruct'], fast: ['typhoon-v2.1-12b-instruct', 'typhoon-v2.5-30b-a3b-instruct'], deep: ['typhoon-v2.5-30b-a3b-instruct'], embed: [] },
     keyUrl: 'https://playground.opentyphoon.ai/settings/api-key',
     docsUrl: 'https://docs.opentyphoon.ai/en/models/',
   },
@@ -137,7 +148,7 @@ export const AI_PRESETS: Record<AiPresetId, AiPreset> = {
     sendsDimensions: false,
     tokenParam: 'max_tokens',
     // Model IDs are `vendor/model` slugs from openrouter.ai/models; the test lists what the key can use.
-    models: { draft: ['~anthropic/claude-sonnet-latest'], fast: [], embed: [] },
+    models: { draft: ['~anthropic/claude-sonnet-latest'], fast: [], deep: [], embed: [] },
     keyUrl: 'https://openrouter.ai/settings/keys',
     docsUrl: 'https://openrouter.ai/docs/quickstart',
   },
@@ -150,7 +161,7 @@ export const AI_PRESETS: Record<AiPresetId, AiPreset> = {
     selfHosted: false,
     sendsDimensions: false,
     tokenParam: 'max_tokens',
-    models: { draft: ['deepseek-v4-pro', 'deepseek-flash'], fast: ['deepseek-flash'], embed: [] },
+    models: { draft: ['deepseek-v4-pro', 'deepseek-flash'], fast: ['deepseek-flash'], deep: ['deepseek-v4-pro'], embed: [] },
     keyUrl: 'https://platform.deepseek.com/api_keys',
     docsUrl: 'https://api-docs.deepseek.com/',
   },
@@ -163,7 +174,7 @@ export const AI_PRESETS: Record<AiPresetId, AiPreset> = {
     selfHosted: false,
     sendsDimensions: false,
     tokenParam: 'max_tokens',
-    models: { draft: ['openai/gpt-oss-120b', 'llama-3.3-70b-versatile'], fast: ['llama-3.1-8b-instant', 'openai/gpt-oss-20b'], embed: [] },
+    models: { draft: ['openai/gpt-oss-120b', 'llama-3.3-70b-versatile'], fast: ['llama-3.1-8b-instant', 'openai/gpt-oss-20b'], deep: ['openai/gpt-oss-120b'], embed: [] },
     keyUrl: 'https://console.groq.com/keys',
     docsUrl: 'https://console.groq.com/docs/models',
   },
@@ -177,7 +188,7 @@ export const AI_PRESETS: Record<AiPresetId, AiPreset> = {
     sendsDimensions: false,
     tokenParam: 'max_tokens',
     // No serverless embedding models (dedicated endpoints only).
-    models: { draft: ['Qwen/Qwen3.7-Plus', 'deepseek-ai/DeepSeek-V4.1-Flash'], fast: ['Qwen/Qwen3.5-9B'], embed: [] },
+    models: { draft: ['Qwen/Qwen3.7-Plus', 'deepseek-ai/DeepSeek-V4.1-Flash'], fast: ['Qwen/Qwen3.5-9B'], deep: ['Qwen/Qwen3.7-Plus'], embed: [] },
     keyUrl: 'https://api.together.ai/settings/api-keys',
     docsUrl: 'https://docs.together.ai/docs/serverless-models',
   },
@@ -191,7 +202,7 @@ export const AI_PRESETS: Record<AiPresetId, AiPreset> = {
     // The compatibility layer does not document `dimensions`; Gemini's embeddings are not 1024 wide by default.
     sendsDimensions: false,
     tokenParam: 'max_tokens',
-    models: { draft: ['gemini-3.8-flash', 'gemini-3.6-flash'], fast: ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'], embed: [] },
+    models: { draft: ['gemini-3.8-flash', 'gemini-3.6-flash'], fast: ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'], deep: ['gemini-3.8-flash'], embed: [] },
     keyUrl: 'https://aistudio.google.com/apikey',
     docsUrl: 'https://ai.google.dev/gemini-api/docs/openai',
   },
@@ -205,7 +216,7 @@ export const AI_PRESETS: Record<AiPresetId, AiPreset> = {
     // As before presets existed: an OpenAI-compatible gateway got `dimensions` too.
     sendsDimensions: true,
     tokenParam: 'max_tokens',
-    models: { draft: [], fast: [], embed: [] },
+    models: { draft: [], fast: [], deep: [], embed: [] },
     docsUrl: 'https://developers.openai.com/api/reference',
   },
 }

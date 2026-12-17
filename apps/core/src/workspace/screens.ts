@@ -44,7 +44,7 @@ import { maskMockData, mockDataProblems, mockDocument, sanitizeMockHtml, storedM
 import { aiBlocked, alternativeOf, canEditWorkspace, headOf, lockWorkspace, putVersion, requireEdit, versionOf, visibleWorkspace, type WorkspaceDeps, type WorkspaceRow } from './service.js'
 
 /**
- * The mock UI of the requirements workspace (1.91.0, docs/design/requirements-workspace.md §8): sketches by the built-in
+ * The mock UI of the requirements workspace (1.92.0, docs/design/requirements-workspace.md §8): sketches by the built-in
  * AI (`sketchScreen`, from the chat's `sketch_screen` or the screen's button), polished rounds by a runner with the
  * design skill (`polishScreens`, imported back by `importRunnerRounds`), pins on screens and elements, and the
  * requester's plain view (§3.3, D10). Pages are sanitized on save and shown only in the sandboxed frame (`mock.ts`).
@@ -172,7 +172,7 @@ async function sketchesToday(db: Conn, workspaceId: string, day = bangkokDay()):
   return r?.n ?? 0
 }
 
-/** What `GET /workspaces/:id` adds for the screens (1.91.0). Brings finished runner rounds in first. */
+/** What `GET /workspaces/:id` adds for the screens (1.92.0). Brings finished runner rounds in first. */
 export async function screensPart(deps: ScreensDeps, me: Me, ws: WorkspaceRow, lineId: string | null): Promise<WorkspaceScreensPart> {
   const { db } = deps
   // The runner's pages are never imported here (a view must stay cheap: review of PR #181, M2): a hand-back queues the
@@ -341,7 +341,8 @@ export async function sketchScreen(
     const ask = async (extra: string) =>
       (
         await deps.ai.generateObject!({
-          job: 'draft',
+          // A mock page is heavy one-shot generation: the deep model (1.91.0; unset = the draft model).
+          job: 'deep',
           billing: { projectId: ws.projectId },
           workItemId: ws.workItemId,
           feature: 'workspace',

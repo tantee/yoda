@@ -45,7 +45,7 @@ export function adminRoutes(app: FastifyInstance): void {
       ...(body.runnerMinutesBudget !== undefined && { runnerMinutesBudget: body.runnerMinutesBudget }),
       ...(body.chatAgent !== undefined && { chatAgent: body.chatAgent }),
       // Saving the step settings also clears a remembered "this model cannot call tools" (the loop tries it again).
-      ...(body.stepAgent !== undefined && { stepAgent: { ...body.stepAgent, noTools: null } }),
+      ...(body.stepAgent !== undefined && { stepAgent: { ...body.stepAgent, noTools: null, noToolsModels: {} } }),
       updatedBy: request.me.id,
       updatedAt: sql`now()`,
     }

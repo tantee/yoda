@@ -45,7 +45,7 @@ export const WS_LIMITS = {
   activities: 12,
   steps: 12,
   slices: 6,
-  // 1.91.0 (phase 2): the data, the lifecycles and the screens.
+  // 1.92.0 (phase 2): the data, the lifecycles and the screens.
   entities: 40,
   attributes: 30,
   relations: 20,
@@ -135,7 +135,7 @@ export const CODE_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,39}$/
 export const SHORT_NAME = /^[A-Za-z][A-Za-z0-9_]{0,11}$/
 export const ATTRIBUTE_TYPES = ['text', 'number', 'money', 'date', 'datetime', 'time', 'boolean', 'code', 'file', 'other'] as const
 export const CARDINALITIES = ['one-one', 'one-many', 'many-one', 'many-many'] as const
-/** 1.91.0: an entity of the data the users talk about (ER, §5.2). */
+/** 1.92.0: an entity of the data the users talk about (ER, §5.2). */
 export const WsEntity = z.object({
   ...base,
   attributes: z
@@ -159,7 +159,7 @@ export const WsEntity = z.object({
   /** The actor who owns the data (keeps it right). */
   owner: id.nullable().default(null),
 })
-/** 1.91.0: a lifecycle of an entity (state diagram, §5.2). */
+/** 1.92.0: a lifecycle of an entity (state diagram, §5.2). */
 export const WsStateMachine = z.object({
   ...base,
   entity: id.nullable().default(null),
@@ -171,7 +171,7 @@ export const WsStateMachine = z.object({
     .max(WS_LIMITS.transitions)
     .default([]),
 })
-/** 1.91.0: a screen of the mock UI (§8): its purpose, the stories it shows and its states. The pages are kept apart. */
+/** 1.92.0: a screen of the mock UI (§8): its purpose, the stories it shows and its states. The pages are kept apart. */
 export const WsScreen = z.object({
   ...base,
   stories: ids(50),
@@ -938,7 +938,7 @@ export function useCaseMermaid(m: WorkspaceModel, changes?: Map<string, WsChange
 /**
  * Text for a place in Mermaid that is not quoted (a state transition's event, after the colon): letters, digits,
  * spaces and plain punctuation only; anything that could end the statement, open a label, link or comment becomes a
- * space (1.91.0).
+ * space (1.92.0).
  */
 export function mermaidPlain(s: string, max = 60): string {
   const one = s.replace(/[^\p{L}\p{M}\p{N} .,()+?!'/-]/gu, ' ').replace(/-{2,}/g, '-').replace(/\s+/g, ' ').trim()
@@ -948,7 +948,7 @@ export function mermaidPlain(s: string, max = 60): string {
 const ER_CARD: Record<(typeof CARDINALITIES)[number], string> = { 'one-one': '||--||', 'one-many': '||--o{', 'many-one': '}o--||', 'many-many': '}o--o{' }
 
 /**
- * The entities as a Mermaid ER diagram (1.91.0, §5.2): each entity by its id with its name as the label, its
+ * The entities as a Mermaid ER diagram (1.92.0, §5.2): each entity by its id with its name as the label, its
  * attributes (code names, a type, the key mark for a required one, the meaning as the comment) and its relations.
  * New and changed entities coloured when `changes` is given.
  */
@@ -975,7 +975,7 @@ export function erMermaid(m: WorkspaceModel, changes?: Map<string, WsChange>, la
   return lines.join('\n')
 }
 
-/** A lifecycle as a Mermaid state diagram (1.91.0): states by their short ids with their labels, the events on the arrows. */
+/** A lifecycle as a Mermaid state diagram (1.92.0): states by their short ids with their labels, the events on the arrows. */
 export function stateMermaid(m: WorkspaceModel, smId: string, changes?: Map<string, WsChange>, lang: 'team' | 'en' = 'team'): string {
   const sm = m.stateMachines.find((x) => x.id === smId)
   if (!sm || !sm.states.length) return ''
@@ -1109,7 +1109,7 @@ export type SrsPart = { kind: 'md'; text: string } | { kind: 'mermaid'; code: st
 export function srsParts(m: WorkspaceModel, o: SrsOptions): SrsPart[] {
   const sh = (t: WsText | null | undefined) => (t ? srsInline(shown(t)) : '')
   const h = H[o.lang]
-  // Sections are numbered as they come: data, lifecycles and screens (1.91.0) only when the model has them.
+  // Sections are numbered as they come: data, lifecycles and screens (1.92.0) only when the model has them.
   let section = 0
   const sec = (title: string) => `## ${++section}. ${title}`
   const out: (string | { mermaid: string })[] = [`# ${h.title}: ${srsInline(o.title)}`, '', `_${h.meta(o.versionN, o.agreedAt)}_`, '', sec(h.intro), '']
@@ -1274,7 +1274,7 @@ export const WORKSPACE_VERSIONS_MAX = 500
 /** The largest model a version may hold (its JSON, bytes). */
 export const WORKSPACE_MODEL_MAX_BYTES = 512 * 1024
 
-/** Where a version came from: `answers` is the requester's answers brought in (§13 phase 1); `alternative` an alternative made the main line (1.91.0). */
+/** Where a version came from: `answers` is the requester's answers brought in (§13 phase 1); `alternative` an alternative made the main line (1.92.0). */
 export const WsVersionSource = z.enum(['seed', 'chat', 'edit', 'restore', 'answers', 'alternative'])
 export type WsVersionSource = z.infer<typeof WsVersionSource>
 
@@ -1290,7 +1290,7 @@ export const WorkspaceVersionSummary = z.object({
   changed: z.number().int(),
   removed: z.number().int(),
   createdAt: z.string(),
-  /** 1.91.0: the alternative the version belongs to (null: the main line). */
+  /** 1.92.0: the alternative the version belongs to (null: the main line). */
   alternativeId: z.string().uuid().nullable().default(null),
 })
 export type WorkspaceVersionSummary = z.infer<typeof WorkspaceVersionSummary>
@@ -1305,7 +1305,7 @@ export const WorkspaceMessage = z.object({
   /** The AI's steps, as on ถาม AI. */
   steps: z.array(z.object({ kind: z.string(), label: z.string(), status: z.string() })).default([]),
   createdAt: z.string(),
-  /** 1.91.0: the alternative the message was worked on (null: the main line). */
+  /** 1.92.0: the alternative the message was worked on (null: the main line). */
   alternativeId: z.string().uuid().nullable().default(null),
 })
 export type WorkspaceMessage = z.infer<typeof WorkspaceMessage>

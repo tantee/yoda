@@ -5,7 +5,7 @@ import { erMermaid, flowMermaid, shown, stateMermaid, useCaseMermaid, type Works
 /**
  * The diagrams (§8.3, D3): each flow as a swimlane flowchart and the use cases as one picture, drawn from the model by
  * code (Mermaid text) so they never disagree with it. New and changed parts of the version looked at are coloured.
- * 1.91.0 adds the data (ER) diagram and each lifecycle (state diagram).
+ * 1.92.0 adds the data (ER) diagram and each lifecycle (state diagram).
  */
 const props = defineProps<{ model: WorkspaceModel; changes: Map<string, WsChange> | null; canEdit: boolean; systemName: string; initial?: string }>()
 const emit = defineEmits<{ open: [id: string]; add: [kind: 'flow' | 'useCase' | 'entity' | 'stateMachine'] }>()

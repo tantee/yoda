@@ -19,7 +19,7 @@ import {
 } from '../src/index.js'
 
 /**
- * Requirements workspace phase 2 (1.91.0): entities, lifecycles and screens in the model, the ER and state pictures
+ * Requirements workspace phase 2 (1.92.0): entities, lifecycles and screens in the model, the ER and state pictures
  * drawn by code (labels escaped like the flows), the SRS sections, the requester's plain model and the frame document.
  */
 function model(): WorkspaceModel {

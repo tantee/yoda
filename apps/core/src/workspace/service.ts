@@ -82,7 +82,7 @@ export async function versionOf(db: Conn, workspaceId: string, n: number): Promi
 }
 
 /**
- * The alternative (ทางเลือก, 1.91.0) a request works on: null for the main line. 404 when it is not this workspace's;
+ * The alternative (ทางเลือก, 1.92.0) a request works on: null for the main line. 404 when it is not this workspace's;
  * `open` refuses one that was parked or adopted (it can be looked at, not changed).
  */
 export async function alternativeOf(db: Conn, ws: WorkspaceRow, id: string | null | undefined, opts: { open?: boolean } = {}): Promise<AlternativeRow | null> {
@@ -245,7 +245,7 @@ async function messagesOf(db: Conn, workspaceId: string): Promise<WorkspaceMessa
 }
 
 /**
- * `GET /workspaces/:id`: the head version, the history, the chat and what the viewer may do. With `line` (1.91.0), the
+ * `GET /workspaces/:id`: the head version, the history, the chat and what the viewer may do. With `line` (1.92.0), the
  * head and the model are the alternative's.
  */
 export async function workspaceView(deps: Pick<WorkspaceDeps, 'db' | 'ai' | 'config'>, me: Me, id: string, opts: { line?: string | null } = {}): Promise<WorkspaceView> {
@@ -496,7 +496,7 @@ export type NewVersion = {
   fold?: boolean
   /** The requester's questions task whose answers came in (source `answers`), recorded on the event. */
   questionsTaskId?: string | null
-  /** 1.91.0: the alternative the version goes on (locked by the caller); null or absent: the main line. */
+  /** 1.92.0: the alternative the version goes on (locked by the caller); null or absent: the main line. */
   line?: AlternativeRow | null
 }
 
@@ -726,7 +726,7 @@ export async function agreeVersion(deps: WorkDeps, me: Me, id: string, n: number
     const ws = await lockWorkspace(ctx.tx, id)
     await requireEdit(ctx.tx, me, ws)
     const v = await versionOf(ctx.tx, ws.id, n)
-    // Only the main line is agreed (1.91.0): an alternative is made the main line first ("use this alternative").
+    // Only the main line is agreed (1.92.0): an alternative is made the main line first ("use this alternative").
     if (v.alternativeId) throw invalidState('not_main_line')
     if ((ws.agreedN ?? 0) < n) await ctx.tx.update(workspaces).set({ agreedN: n, updatedAt: sql`now()` }).where(eq(workspaces.id, ws.id))
     if (v.agreedAt) return
