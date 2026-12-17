@@ -2,7 +2,8 @@
 
 Status: **approved 2026-12-16: the owner approved every §15 recommendation (D1–D15) and the phase order in §13 as
 written.** Phase 1 (the BA workspace core) is built next as its own release; phase 2 starts after phase 1 is reviewed
-and released. Based on main at 1.87.1.
+and released. Based on main at 1.87.1. **Phase 1 shipped in 1.89.0; phase 2 (screens and richer pictures) in 1.93.0**,
+with the deviations noted under §13 phase 2.
 
 Owner request: requirements analysis (วิเคราะห์ความต้องการ, the BA step) goes back and forth: people think and
 rethink. The BA should work out the requirement by chatting with the AI, which gathers and drafts it. A workspace
@@ -531,6 +532,45 @@ inside the project's and department's budgets (the gateway refuses before callin
 | **4. Knowledge and polish** | Discussions from elements and outcomes back as turns; glossary, rules and entities to knowledge and reused across work items; department document templates in the library; DOCX and PDF export; story map slices to the phase plan. | minor release |
 
 Each phase has its own PR with tests, and the mockup pages for its screens are dev-only, as with task views.
+
+**Phase 2 as built (1.93.0).** Built as described, with these choices:
+
+- *Pages live in the database, not the bucket.* A sketch (or a runner page) is sanitized on save and kept in
+  `workspace_screens.html` (at most 400 KB). It is never served from a portal URL: the page reads it as JSON and puts
+  it in the frame's `srcdoc` (`sandbox="allow-scripts"`, an opaque origin, every permission policy feature off). The
+  page's own scripts are always removed; Yoda adds one small script (states, the frame's height, click-through by
+  `data-goto`) and a CSP first in the head that allows only that script by hash, pictures and fonts only as `data:`,
+  and nothing to connect, submit or frame. The page is sanitized again when it is shown. A runner's screenshots stay
+  attachments in the bucket.
+- *The frame never parses page markup (security review of PR #181, B1).* A CSP cannot stop a `<meta http-equiv=
+  "refresh">` from navigating a frame that allows scripts, and the review found a sanitizer bypass (`<style>` inside
+  `<svg>` is markup, so a double-encoded tag came back to life). So the frame document carries the page only as JSON
+  data. Yoda's script parses it with `DOMParser` (an inert document) and builds the page again with `createElement`
+  from the same allow-lists the sanitizer uses. A `meta`, `base`, link or frame cannot exist in the frame, whatever got
+  through. The sanitizer also drops `<style>` in `<svg>` and any `<` in CSS, runs to a fixed point and re-checks its
+  output. The portal drops a frame that loads a second document. A Chromium test (CI job `mock-frame`) holds it to
+  that.
+- *Pages are sanitized only in a worker (re-reviews of PR #181, M3, M4, L11, L12, L13).* The parser is quadratic on
+  deep nesting, so every page (a runner's import, a sketch, the view of a stored page) is sanitized in a worker thread
+  stopped after 5 seconds (`mock_timeout`), at most two at a time (imports and sketches at most one, views first),
+  after a length check. In the worker, one linear scan
+  counts tags and nesting first (at most 30,000 tags and 200 levels, or `mock_too_complex`), following comments, quoted
+  attributes, raw text in HTML only and the tags that leave svg; where it cannot be sure it counts more, and the time
+  limit bounds what it misses. A page is sanitized for viewing once per content (a cache keyed by its hash, filled
+  when a page is saved). The frame's allow-lists match own names only.
+- *Polish and the import.* Polish follows the AI rules of the workspace (refused for no-AI, sensitive and restricted
+  items). The runner's pages are imported by a job when the task hands back, never in a page view; a bad zip fails its
+  rounds once.
+- *Made-up data.* A sketch with a national id whose check digit holds, a hospital number, or a project member's e-mail
+  or phone is asked for again once, then masked.
+- *Polish.* A runner round is a `ui-mockup` agent task, so it is offered to that preset's starters (PM, SA, DEV); the BA
+  asks one of them. Rounds are imported by a job when the task hands back.
+- *Alternatives.* One version counter for every line; an alternative's versions carry its id. Adopting writes the
+  alternative's model as a new main version (source `alternative`) and keeps the old main line as a parked
+  alternative.
+- *The requester's plain view* shows the newest agreed version (else the latest), only the plain lists (goals, actors,
+  stories, activities, slices, flows, screens, out of scope), the open questions to the requester, and the screens.
+  It is on a requester task of the step that has the workspace; pins and comments are taken while that task is open.
 
 ## 14. Risks and test plan
 

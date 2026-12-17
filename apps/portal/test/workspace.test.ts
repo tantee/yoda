@@ -14,6 +14,7 @@ import StoryMap from '../app/components/workspace/StoryMap.vue'
 import { d3, designView, diffD3 } from '../app/mockups/workspace/design-sample'
 import { diff7, sampleView, v6, v7 } from '../app/mockups/workspace/sample'
 import { renderMarkdown } from '../app/utils/markdown'
+import { frameLoadGuard, MOCK_FRAME_SANDBOX } from '../app/utils/mockFrame'
 import { chatClosedKey, EDIT_FIELDS, editOps, formOf, requirementTree, storyMap, workspaceErrorKey } from '../app/utils/workspace'
 
 // The requirements workspace (1.89.0): docs/design/requirements-workspace.md phase 1.
@@ -146,6 +147,20 @@ describe('the screens', () => {
   })
 })
 
+describe('the mock frame (security review of PR #181, B1)', () => {
+  it('runs only scripts: no same origin, forms, popups or top navigation', () => {
+    expect(MOCK_FRAME_SANDBOX).toBe('allow-scripts')
+  })
+
+  it('a second load means the frame left its page; a new page starts over', () => {
+    const g = frameLoadGuard()
+    expect(g.left()).toBe(false)
+    expect(g.left()).toBe(true)
+    g.reset()
+    expect(g.left()).toBe(false)
+  })
+})
+
 describe('words', () => {
   it('every workspace key the screens use exists in Thai and English', () => {
     const dir = new URL('../app/components/workspace/', import.meta.url)
@@ -222,8 +237,9 @@ describe('the design workspace (1.92.0)', () => {
     expect(html).toContain('data-testid="wd-pin-row-API-2"')
     expect(html).toContain('workspace.design.pin.list(n=2)')
     expect(html).toContain('data-testid="wd-add-component"')
-    // US-6 is carried by nothing: its row is marked.
-    expect(html).toMatch(/class="wd-gap"[^>]*><td[^>]*><span[^>]*>US-6</)
+    // US-7 is carried by nothing: its row is marked. US-6 is carried by its mock screen (S-3, 1.93.0).
+    expect(html).toMatch(/class="wd-gap"[^>]*><td[^>]*><span[^>]*>US-7</)
+    expect(html).not.toMatch(/class="wd-gap"[^>]*><td[^>]*><span[^>]*>US-6</)
     expect(html).toContain('workspace.design.basedOn(n=5)')
   })
 

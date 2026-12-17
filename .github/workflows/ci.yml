@@ -55,6 +55,24 @@ jobs:
       - name: bash 3.2 heredoc control
         run: sh .github/scripts/heredoc-bash32.sh
 
+  # The mock UI's sandboxed frame in a real Chromium (security review of PR #181, B1): no refresh, link, form, script or
+  # sanitizer bypass navigates the frame or reaches the network (a 127.0.0.1 listener records every request).
+  mock-frame:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with: { node-version-file: .nvmrc, cache: pnpm }
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
+      - run: pnpm --filter @yoda/core exec playwright-core install --with-deps chromium
+      - run: MOCK_FRAME_BROWSER=1 pnpm exec vitest run --project core mock-frame-browser
+
   # The Reporter extension end to end (plan B12): the unpacked e2e build in Playwright's Chromium, against a stub Yoda
   # (apps/extension/e2e/stub-yoda.ts). Its unit tests run in the test job with the rest.
   extension:

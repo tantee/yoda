@@ -1006,10 +1006,16 @@ export const EventType = z.enum([
   /** 1.90.3: the workspace turned on for a person's task of an item on an older workflow version (payload `{ workspaceId, taskId, stepKey, templateTaskKey }`). */
   'workspace.enabled',
   /**
+   * 1.93.0, the requirements workspace phase 2: alternatives (payload `{ workspaceId, alternativeId, … }`); a screen round
+   * was made (payload `{ workspaceId, screenKey, round, source }`, never the page); a pin was added (payload
+   * `{ workspaceId, pinId, authorKind }`, never its text); a runner polish round was asked for (payload
+   * `{ workspaceId, agentTaskId, screens }`).
+   *
    * 1.92.0, the design workspace: a pin added or resolved (payload `{ workspaceId, pinId, elementId, kind }`); a
    * requirement gap sent back to the BA (payload `{ workspaceId, elementId, toStep, requirementsId }`); a design moved
    * onto a newer agreed requirement version (payload `{ workspaceId, from, to, n }`).
    */
+  'workspace.alternative_created', 'workspace.alternative_adopted', 'workspace.alternative_parked', 'workspace.screen_created', 'workspace.pin_added', 'workspace.polish_requested',
   'workspace.pinned', 'workspace.pin_resolved', 'workspace.sent_back', 'workspace.rebased',
   /**
    * Agent tasks (payload `{ agentTaskId, … }`): created by a person, cancelled, a run's result submitted, kept or

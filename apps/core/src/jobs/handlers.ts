@@ -52,6 +52,7 @@ import { meetingReminders } from '../meetings/reminders.js'
 import { personalReminders } from '../meetings/personal-reminders.js'
 import { topUpSeries } from '../meetings/series.js'
 import { timesheetReminders } from '../timesheet/reminders.js'
+import { importRunnerTask } from '../workspace/screens.js'
 import { hrDeadlineReminders } from '../staff/cycles.js'
 
 /** Registers every job handler on `deps.jobs` (server.ts with pg-boss, tests with InlineJobQueue). */
@@ -71,6 +72,10 @@ export async function registerJobHandlers(deps: Pick<AppDeps, 'db' | 'ai' | 'bus
   await deps.jobs.work('approval-translate', (run) => translateApprovalTexts(deps, run.id))
   // 1.50.0: an `auto-assign` project drafts the apply of a runner's result at once (and schedules a low-risk one).
   await deps.jobs.work('agent-apply-auto', (run) => autoApplyAfterSubmit(deps, run.id))
+  // 1.93.0: a ui-mockup runner task handed back: its pages come into the requirements workspace (never on a view).
+  await deps.jobs.work('workspace-runner-import', async (run) => {
+    if (deps.storage) await importRunnerTask({ ...deps, storage: deps.storage }, run.id)
+  })
   await deps.jobs.work('secretary-chat', (run) => secretaryChat(deps, run))
   await deps.jobs.work('secretary-event', (run) => secretaryEvent(deps, run))
   await deps.jobs.work('chat-maintain', (run) => maintainConversation(deps, run))

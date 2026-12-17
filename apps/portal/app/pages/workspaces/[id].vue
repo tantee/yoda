@@ -1,19 +1,25 @@
 <script setup lang="ts">
-import { StepProgress, type ChatStep, type WorkspaceDocument, type WorkspaceModel, type WorkspaceView, type WsDiffEntry, type WsOp } from '@yoda/shared'
+import { StepProgress, type ChatStep, type WorkspaceDocument, type WorkspaceFullView, type WorkspaceMockDoc, type WorkspaceModel, type ScreenPinInput, type WsDiffEntry, type WsOp } from '@yoda/shared'
 import { workspaceErrorKey } from '~/utils/workspace'
 
 /**
  * The requirements workspace (1.89.0, docs/design/requirements-workspace.md): reads core and wires the screen's
- * events to it. Staff only; opened from the BA's task (เปิดพื้นที่ทำงานข้อกำหนด). A design workspace (1.92.0, the
- * SA's) has its own screen, with DEV pins, a send-back to the BA and a move onto a newer agreed requirement.
+ * events to it. Staff only; opened from the BA's task (เปิดพื้นที่ทำงานข้อกำหนด). 1.93.0: the line looked at (the main
+ * line, or an alternative) is kept here and named in every read and write; the screens' pages come as JSON for the
+ * sandboxed frame. A design workspace (1.92.0, the SA's) has its own screen, with DEV pins, a send-back to the BA and
+ * a move onto a newer agreed requirement.
  */
 definePageMeta({ crumbs: [{ key: 'nav.projects', to: '/projects' }] })
 const { t } = useI18n()
 const route = useRoute()
 const api = useApi()
+const { download: downloadFile } = useUpload()
 const id = route.params.id as string
 
-const view = ref<WorkspaceView | null>(null)
+const view = ref<WorkspaceFullView | null>(null)
+/** The alternative looked at (null: the main line). */
+const line = ref<string | null>(null)
+const screens = reactive({ busy: false, error: '' })
 const loadFailure = ref<unknown>(null)
 const viewing = ref(0)
 const oldModel = ref<WorkspaceModel | null>(null)
@@ -48,8 +54,11 @@ const messageOf = (e: unknown) => {
 
 async function loadDiff(n: number) {
   diff.value = null
-  // The version before it in the history (numbers have gaps once old versions are pruned).
-  const prev = view.value?.versions.filter(v => v.n < n).at(-1)?.n
+  // The version before it on its own line (numbers have gaps once old versions are pruned, and lines share numbers);
+  // an alternative's first version is compared with the version it was made from.
+  const at = view.value?.versions.find((v) => v.n === n)
+  const alt = at?.alternativeId ? view.value?.alternatives.find((a) => a.id === at.alternativeId) : null
+  const prev = view.value?.versions.filter((v) => v.n < n && (v.alternativeId ?? null) === (at?.alternativeId ?? null)).at(-1)?.n ?? alt?.fromN
   if (n <= 1 || !prev) return void (diff.value = [])
   try {
     const r = await api<{ changes: WsDiffEntry[] }>(`/workspaces/${id}/diff`, { query: { from: prev, to: n } })
@@ -59,9 +68,10 @@ async function loadDiff(n: number) {
   }
 }
 /** A fresh view from core; the screen follows the newest version unless an older one is being looked at (or `jump`). */
-function take(v: WorkspaceView, jump = false) {
-  const follow = jump || !view.value || viewing.value === view.value.headN
+function take(v: WorkspaceFullView, jump = false) {
+  const follow = jump || !view.value || viewing.value === view.value.headN || v.line !== line.value
   view.value = v
+  line.value = v.line ?? null
   if (follow) {
     viewing.value = v.headN
     void loadDiff(v.headN)
@@ -70,7 +80,7 @@ function take(v: WorkspaceView, jump = false) {
 async function load() {
   loadFailure.value = null
   try {
-    take(await api<WorkspaceView>(`/workspaces/${id}`))
+    take(await api<WorkspaceFullView>(`/workspaces/${id}`, { query: line.value ? { line: line.value } : {} }))
   } catch (e) {
     loadFailure.value = e
   }
@@ -110,9 +120,9 @@ async function send(text: string) {
   chat.working = []
   following = null
   // The person's message shows at once; core's answer brings the real list.
-  view.value = { ...view.value, messages: [...view.value.messages, { id: crypto.randomUUID(), authorKind: 'person', authorName: null, text, versionN: null, steps: [], createdAt: new Date().toISOString() }] }
+  view.value = { ...view.value, messages: [...view.value.messages, { id: crypto.randomUUID(), authorKind: 'person', authorName: null, text, versionN: null, steps: [], alternativeId: line.value, createdAt: new Date().toISOString() }] }
   try {
-    const v = await api<WorkspaceView>(`/workspaces/${id}/messages`, { method: 'POST', body: { text } })
+    const v = await api<WorkspaceFullView>(`/workspaces/${id}/messages`, { method: 'POST', body: { text, alternativeId: line.value } })
     take(v, true)
   } catch (e) {
     chat.error = messageOf(e)
@@ -127,7 +137,7 @@ async function edit(ops: WsOp[], done: (ok: boolean) => void) {
   saving.value = true
   editError.value = ''
   try {
-    const r = await api<{ n: number | null; problems: string[]; workspace: WorkspaceView }>(`/workspaces/${id}/ops`, { method: 'POST', body: { base: view.value.headN, ops } })
+    const r = await api<{ n: number | null; problems: string[]; workspace: WorkspaceFullView }>(`/workspaces/${id}/ops`, { method: 'POST', body: { base: view.value.headN, ops, alternativeId: line.value } })
     take(r.workspace, true)
     done(true)
   } catch (e) {
@@ -139,10 +149,10 @@ async function edit(ops: WsOp[], done: (ok: boolean) => void) {
   }
 }
 
-async function act(path: string, body?: object) {
+async function act(path: string, body?: object, query?: Record<string, string>) {
   saving.value = true
   try {
-    const v = await api<WorkspaceView>(`/workspaces/${id}/${path}`, { method: 'POST', body: body ?? {} })
+    const v = await api<WorkspaceFullView>(`/workspaces/${id}/${path}`, { method: 'POST', body: body ?? {}, query })
     take(v, true)
   } catch (e) {
     chat.error = messageOf(e)
@@ -151,12 +161,68 @@ async function act(path: string, body?: object) {
   }
 }
 
+/** Look at the main line (null) or an alternative. */
+async function switchLine(to: string | null) {
+  if (to === line.value) return
+  line.value = to
+  oldModel.value = null
+  await load()
+}
+const lineQuery = () => (line.value ? { line: line.value } : undefined)
+
+/** A round's page for the sandboxed frame (JSON; never a page served from a portal URL). */
+const loadDoc = (roundId: string, state: string | null) => api<WorkspaceMockDoc>(`/workspaces/${id}/screens/${roundId}`, { query: state ? { state } : {} })
+async function sketch(screen: string, request: string) {
+  screens.busy = true
+  screens.error = ''
+  try {
+    const r = await api<{ workspace: WorkspaceFullView }>(`/workspaces/${id}/screens/sketch`, { method: 'POST', body: { screen, request, alternativeId: line.value } })
+    take(r.workspace)
+  } catch (e) {
+    screens.error = messageOf(e)
+    await load()
+  } finally {
+    screens.busy = false
+  }
+}
+async function polish(list: string[], note: string) {
+  screens.busy = true
+  screens.error = ''
+  try {
+    const r = await api<{ workspace: WorkspaceFullView }>(`/workspaces/${id}/polish`, { method: 'POST', body: { screens: list, note }, query: lineQuery() })
+    take(r.workspace)
+  } catch (e) {
+    screens.error = messageOf(e)
+  } finally {
+    screens.busy = false
+  }
+}
+async function screenPin(input: ScreenPinInput) {
+  screens.error = ''
+  try {
+    await api(`/workspaces/${id}/screen-pins`, { method: 'POST', body: input })
+    await load()
+  } catch (e) {
+    screens.error = messageOf(e)
+  }
+}
+async function pinAction(pinId: string, action: 'resolve' | 'question' | 'reopen') {
+  screens.busy = true
+  screens.error = ''
+  try {
+    take(await api<WorkspaceFullView>(`/workspaces/${id}/screen-pins/${pinId}`, { method: 'POST', body: { action }, query: lineQuery() }))
+  } catch (e) {
+    screens.error = messageOf(e)
+  } finally {
+    screens.busy = false
+  }
+}
 /** A DEV pin on a design element, its resolve, a requirement gap sent back to the BA, a move onto a newer requirement. */
 async function pin(elementId: string, text: string, done: (ok: boolean) => void) {
   note.busy = true
   note.error = ''
   try {
-    take(await api<WorkspaceView>(`/workspaces/${id}/pins`, { method: 'POST', body: { elementId, text } }))
+    take(await api<WorkspaceFullView>(`/workspaces/${id}/pins`, { method: 'POST', body: { elementId, text } }))
     done(true)
   } catch (e) {
     note.error = messageOf(e)
@@ -260,9 +326,11 @@ function download() {
       :saving="saving"
       :edit-error="editError"
       :doc="doc"
+      :load-doc="loadDoc"
+      :screens="screens"
       @send="send"
       @view="pick"
-      @restore="(n: number) => act('restore', { n })"
+      @restore="(n: number) => act('restore', { n, alternativeId: line })"
       @agree="(n: number) => act('agree', { n })"
       @edit="edit"
       @import-answers="act('answers')"
@@ -270,6 +338,14 @@ function download() {
       @close-document="doc.open = false"
       @handoff="handoff"
       @download="download"
+      @sketch="sketch"
+      @polish="polish"
+      @pin="screenPin"
+      @pin-action="pinAction"
+      @image="(a: string, title: string) => downloadFile(a, title)"
+      @line="switchLine"
+      @alternative="(b: { name: string; fromN: number }) => act('alternatives', b)"
+      @alternative-action="(altId: string, action: string) => act(`alternatives/${altId}`, { action })"
       @resolve="(pinId: string) => act(`pins/${pinId}/resolve`)"
     />
   </div>

@@ -4,6 +4,90 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.93.0 — 2026-12-17
+
+**The requirements workspace, phase 2: mock screens the AI sketches, pins, the data and lifecycles as diagrams,
+alternatives, and the requester's plain view.** Phase 2 of [the requirements and design workspace](docs/design/requirements-workspace.md)
+(§13). Migration `0106_requirements_screens` (new tables `workspace_alternatives`, `workspace_screens` and
+`workspace_screen_pins`, kept apart from 1.92.0's design pins; `alternative_id` on `workspace_versions` and `workspace_messages`; the version source `alternative`).
+New dependency: `parse5` (core, the page sanitizer). Screenshots: `docs/design/screenshots/requirements-workspace-1.93/`.
+
+- **Mock screens (หน้าจอจำลอง).** A screen is a new kind in the model (`S-1`: its stories and up to six states). **ให้ AI
+  ร่าง** (or the chat's new `sketch_screen` tool) has the deep model write the screen as one page (`AI_MODEL_DEEP`, 1.91.0; the draft model when unset); each sketch is a
+  round (`POST /workspaces/:id/screens/sketch`), the newest ten rounds of a screen are kept, 20 sketches a day per
+  workspace (6 a minute per person). Open pins and the project's UI guideline from knowledge go into the request.
+- **Shown only in a sandbox.** A page is sanitized on save with an allow-list (parse5): every script, event handler,
+  `javascript:` URL, frame, object, form target, `<base>`, `<meta http-equiv>` and outside URL is removed; pictures
+  only as `data:`; CSS without `@import`, `@font-face`, escapes or outside `url()`. It is never served from a portal
+  URL: `GET /workspaces/:id/screens/:roundId` returns JSON (no-store) that the portal puts in an
+  `<iframe sandbox="allow-scripts" srcdoc>` (an opaque origin; permission policy features off). Yoda wraps the page
+  again on the way out (sanitized a second time) with a CSP first in the head (`default-src 'none'`, only Yoda's own
+  small script by hash, `connect-src 'none'`, `form-action 'none'`) and that one script (states, the frame's height,
+  click-through by `data-goto`). The portal takes only `height` and `goto` messages, and only from that frame.
+- **Made-up data only.** A sketch with a national id whose check digit holds, a hospital number, or a project member's
+  e-mail or phone is asked for once more, then masked.
+- **Pins and click-through.** Desktop and phone frames, states, **ลองกดตาม flow**. A pin sits on a round at a point (or
+  on an element); **ทำเป็นคำถาม** turns it into an open question (a new version), **จัดการแล้ว** closes it. Open pins go
+  to the AI with the next message (`POST /workspaces/:id/screen-pins`, 30 a minute; 300 open per workspace).
+- **A runner's polish.** **ส่งให้ runner เกลา** (`POST /workspaces/:id/polish`) sends the screens and their sketches to a
+  runner as a `ui-mockup` agent task, so only that preset's starters (PM, SA, DEV) see it; its prototype comes back as a
+  new round of each screen (the pages inlined: its own CSS and pictures as `data:`, nothing from outside), with the
+  screenshots.
+- **Data and lifecycles.** Entities (attributes with type, meaning, a made-up example and required; relations; who
+  keeps the data right) and lifecycles (states, start, ends, transitions with the event and the rule) are new kinds.
+  The *Data* tab draws the ER diagram, *Diagrams* adds the ER and each lifecycle (Mermaid made by code, labels
+  escaped, the same SVG guard as the flows). The editor edits their rows. The SRS gets *Data*, *Lifecycles* and
+  *Screens* sections when the requirement has them (its sections are numbered as they come).
+- **Alternatives (ทางเลือก).** A named line of versions from any version (`POST /workspaces/:id/alternatives`, up to
+  three open). Chat, edits, restores and sketches name the line (`alternativeId`); the main line does not change.
+  **ใช้ทางนี้** makes it the main line (a new version, source `alternative`; the old main line is kept parked),
+  **พักไว้** and **เปิดอีกครั้ง**. Only the main line can be agreed or handed in (`not_main_line`).
+- **The requester's plain view.** On the requester's task in the BA step (*Answer the questions*, *Sign off the
+  scope*), the task page shows the requirement in plain words (the newest agreed version, else the latest: goals,
+  stories, flows, out of scope), the open questions to the requester next to what they block, and the screens
+  (`GET /tasks/:id/workspace-plain`). The assignee comments on a story or pins a screen while the task is open
+  (`POST /tasks/:id/workspace-plain/pins`); rules, data, the chat, versions and other people's pins are never shown.
+- **Mermaid labels escape `%` too**, so a label cannot carry a `%%{…}%%` directive (Mermaid reads one anywhere in the
+  text); this also covers the flows, use-case and story-map pictures.
+- **Unchanged:** every 1.89.0 guard (escaped Mermaid labels, the diagram refusal rules, `cleanDiagramSvg`, the portal
+  CSP, the turn and edit limits).
+- **Security review fixes (before release).**
+  - **The frame never parses a page as markup.** The frame document carries the page as JSON only
+    (`<script type="application/json">`, never run). Yoda's script parses it with `DOMParser` (an inert document) and
+    builds it again with `createElement` from the shared allow-lists. So nothing that got past the sanitizer can exist
+    in the frame: no `meta` refresh, `base`, link, form or frame. The sanitizer also drops `<style>` inside `<svg>`
+    (its text is markup there) and every `<` in CSS. It runs until its output stops changing, then parses the result
+    once more and checks it element by element. The portal drops a frame that loads a second document.
+  - **A real-browser test, run by a new CI job (`mock-frame`).** `test/mock-frame-browser.test.ts` loads hostile pages
+    in Chromium against a 127.0.0.1 listener. A refresh, a link, a form, a script that sets `location` and the
+    double-encoded payload all leave the frame where it is. A control case proves that the test does see a frame
+    navigate. New dev dependency: `playwright-core` (core).
+  - **Polish is refused for no-AI, sensitive and restricted items** (and not offered there). A refused agent task
+    leaves no stored files.
+  - **A runner's pages are imported by a job** (`workspace-runner-import`, one at a time per task), queued when the
+    runner hands back, never during a page view. The zip is inflated off the event loop. A bad zip fails its rounds
+    once (`import_failed`). Runner pages get the made-up data check and masking too.
+  - **The requester's view is narrower.** Its rounds carry no staff names, agent task, note or files. A replaced
+    requester task no longer opens it, and it serves only screens of the plain model. A requester holds at most 30
+    open pins and never the last 100 of the workspace's 300.
+  - **Pins and sketch counts.** A pin's element id must be a model id. A retry for made-up data counts as a second
+    sketch (`workspace_screens.calls`).
+  - **Re-review fixes.** Every mock page is sanitized in a worker thread that is stopped after 5 seconds
+    (`mock_timeout`): a runner's page, an AI sketch and the view of a stored page alike. Core's event loop never parses
+    a page. The new worker ships as `dist/mock-worker.js`. At most two pages are sanitized at once and later ones
+    wait; a view is refused as busy (429 `mock_busy`) when 64 already wait. Imports and sketches hold at most one of
+    the two workers, and a freed worker goes to a waiting view first, so a slow hand-back cannot hold up the screens.
+    A view whose sanitize fails for a reason that may pass (the time limit, a worker that could not start) is not kept
+    as an empty page: it is refused as busy and tried again after 30 seconds (kept empty after three such failures). A page longer than the sanitizer reads is
+    refused first. Before parsing, one linear scan refuses a page with more than 30,000 tags or nested more than 200
+    deep (`mock_too_complex`): deep nesting makes the parser quadratic. The scan follows the parser's comments, quoted
+    attributes, raw text (in HTML only, not inside `<svg>` or `<math>`) and elements that leave svg, and counts tags
+    inside raw text too. A page is sanitized for viewing once, then served from a cache, and a page saved by the
+    process goes in that cache at once. The frame's allow-lists match their own names only (an element `<constructor>`
+    or an attribute `__proto__` is dropped). A retry for made-up data is checked and counted under the sketch lock, so
+    parallel retries cannot pass the day's limit. Today's rounds are never pruned, because the day's limit counts them.
+    The portal gives each page a fresh frame, so a late load of the last page cannot hide the next one.
+
 ## 1.92.0 — 2026-12-17
 
 **The design workspace: the SA designs the system with the AI from the agreed requirement, as component and

@@ -83,20 +83,21 @@ export function designView(o: { reviewer?: boolean; newer?: boolean } = {}): Wor
     canHandOff: !o.reviewer,
     questionsTask: null,
     versions: [
-      { n: 1, summary: 'ฉบับแรก: จากข้อกำหนดที่ยืนยันแล้ว (ฉบับ 5) และรายงานสำรวจระบบเดิม', source: 'seed', authorKind: 'system', authorName: null, agreedAt: null, added: 3, changed: 0, removed: 0, createdAt: at(200) },
-      { n: 2, summary: 'ร่างการออกแบบ: 6 ส่วนประกอบ ตาราง appointment, 2 API, sequence เลื่อนนัด', source: 'chat', authorKind: 'ai', authorName: 'สมชาย ใจดี', agreedAt: at(60), added: 14, changed: 0, removed: 0, createdAt: at(180) },
-      { n: 3, summary: 'เพิ่ม API ยกเลิกนัด', source: 'edit', authorKind: 'person', authorName: 'สมชาย ใจดี', agreedAt: null, added: 1, changed: 1, removed: 0, createdAt: at(10) },
+      { n: 1, summary: 'ฉบับแรก: จากข้อกำหนดที่ยืนยันแล้ว (ฉบับ 5) และรายงานสำรวจระบบเดิม', source: 'seed', authorKind: 'system', authorName: null, agreedAt: null, added: 3, changed: 0, removed: 0, createdAt: at(200), alternativeId: null },
+      { n: 2, summary: 'ร่างการออกแบบ: 6 ส่วนประกอบ ตาราง appointment, 2 API, sequence เลื่อนนัด', source: 'chat', authorKind: 'ai', authorName: 'สมชาย ใจดี', agreedAt: at(60), added: 14, changed: 0, removed: 0, createdAt: at(180), alternativeId: null },
+      { n: 3, summary: 'เพิ่ม API ยกเลิกนัด', source: 'edit', authorKind: 'person', authorName: 'สมชาย ใจดี', agreedAt: null, added: 1, changed: 1, removed: 0, createdAt: at(10), alternativeId: null },
     ],
     messages: [
-      { id: 'd1', authorKind: 'person', authorName: 'สมชาย ใจดี', text: 'ใช้ตาราง appointment เดิม เพิ่มตัวนับการเลื่อน และแจ้ง HIS แบบไม่รอ', versionN: null, steps: [], createdAt: at(185) },
+      { id: 'd1', authorKind: 'person', authorName: 'สมชาย ใจดี', text: 'ใช้ตาราง appointment เดิม เพิ่มตัวนับการเลื่อน และแจ้ง HIS แบบไม่รอ', versionN: null, steps: [], createdAt: at(185), alternativeId: null },
       {
         id: 'd2',
         authorKind: 'ai',
         authorName: null,
-        text: 'รายงานสำรวจพบตาราง appointment และ routes.ts อยู่แล้ว ผมเพิ่มคอลัมน์ reschedule_count, API เลื่อนนัด และ sequence SEQ-1 ที่ตรวจกฎ BR-1 ใน transaction เดียว ส่วน US-2 และ US-6 ยังไม่มีส่วนใดรองรับ',
+        text: 'รายงานสำรวจพบตาราง appointment และ routes.ts อยู่แล้ว ผมเพิ่มคอลัมน์ reschedule_count, API เลื่อนนัด และ sequence SEQ-1 ที่ตรวจกฎ BR-1 ใน transaction เดียว ส่วน US-4 และ US-7 ยังไม่มีส่วนใดรองรับ',
         versionN: 2,
         steps: [{ kind: 'lookup', label: 'อ่านข้อกำหนดฉบับ 5 และรายงานสำรวจระบบ', status: 'done' }, { kind: 'workspace', label: 'ปรับการออกแบบ 14 จุด', status: 'done' }, { kind: 'workspace', label: 'ตรวจการออกแบบ: 3 ข้อยังขาด', status: 'done' }],
         createdAt: at(180),
+        alternativeId: null,
       },
     ],
     pins: [

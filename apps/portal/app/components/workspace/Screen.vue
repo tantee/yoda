@@ -1,16 +1,17 @@
 <script setup lang="ts">
 import { computed, ref, useI18n } from '#imports'
-import { kindOfId, type ChatStep, type WorkspaceDocument, type WorkspaceModel, type WorkspaceView, type WsChange, type WsDiffEntry, type WsKind, type WsOp } from '@yoda/shared'
+import { kindOfId, type ChatStep, type WorkspaceAlternative, type WorkspaceDocument, type WorkspaceFullView, type WorkspaceMockDoc, type WorkspaceModel, type ScreenPinInput, type WsChange, type WsDiffEntry, type WsKind, type WsOp } from '@yoda/shared'
 import { useDisplay } from 'vuetify'
 
 /**
  * The requirements workspace (1.89.0, docs/design/requirements-workspace.md §8): the chat on the left, the requirement
  * on the right (story map, tree, diagrams, questions, history), the version and the document on top. On a phone the
  * chat and the pictures are two tabs. Every value comes in as props (the page reads core; the dev mockup gives
- * samples), every action goes out as an event.
+ * samples), every action goes out as an event. 1.93.0 adds the mock screens, the data tab, the lifecycles and the
+ * alternatives (a named line of versions picked in the top bar; only the main line is agreed).
  */
 const props = defineProps<{
-  view: WorkspaceView
+  view: WorkspaceFullView
   /** The version looked at (the head unless one is picked in the history) and its model. */
   viewing: number
   model: WorkspaceModel
@@ -20,8 +21,13 @@ const props = defineProps<{
   saving: boolean
   editError: string
   doc: { open: boolean; loading: boolean; value: WorkspaceDocument | null; busy: boolean; error: string }
+  /** The mock screens: a round's page for the sandboxed frame, and the sketch / pin / polish state. */
+  loadDoc: (roundId: string, state: string | null) => Promise<WorkspaceMockDoc>
+  screens: { busy: boolean; error: string }
   /** Start on this tab (the mockup's screenshots). */
-  initialTab?: 'map' | 'tree' | 'diagrams' | 'questions' | 'history'
+  initialTab?: 'map' | 'tree' | 'screens' | 'data' | 'diagrams' | 'questions' | 'history'
+  initialScreen?: string
+  initialDevice?: 'desktop' | 'phone'
   initialPane?: 'chat' | 'visual'
   initialDiagram?: string
 }>()
@@ -36,6 +42,14 @@ const emit = defineEmits<{
   closeDocument: []
   handoff: []
   download: []
+  sketch: [screen: string, request: string]
+  polish: [screens: string[], note: string]
+  pin: [input: ScreenPinInput]
+  pinAction: [id: string, action: 'resolve' | 'question' | 'reopen']
+  image: [attachmentId: string, title: string]
+  line: [id: string | null]
+  alternative: [input: { name: string; fromN: number }]
+  alternativeAction: [id: string, action: 'adopt' | 'park' | 'reopen']
   /** A send-back from the design marked as dealt with (1.92.0). */
   resolve: [pinId: string]
 }>()
@@ -55,7 +69,20 @@ const viewingAgreed = computed(() => !!props.view.versions.find((v) => v.n === p
 const openCount = computed(() => props.model.questions.filter((q) => !q.answer || !q.answer.team.trim()).length)
 /** What the SA sent back from the design (1.92.0): the element and why, until the BA marks it dealt with. */
 const sentBack = computed(() => (props.view.pins ?? []).filter((p) => p.kind === 'sendback' && !p.resolvedAt))
-const diagramCount = computed(() => props.model.flows.length + (props.model.useCases.length ? 1 : 0))
+const diagramCount = computed(() => props.model.flows.length + (props.model.useCases.length ? 1 : 0) + (props.model.entities.length ? 1 : 0) + props.model.stateMachines.length)
+const line = computed<WorkspaceAlternative | null>(() => props.view.alternatives.find((a) => a.id === props.view.line) ?? null)
+const openAlts = computed(() => props.view.alternatives.filter((a) => a.state === 'open'))
+const closedAlts = computed(() => props.view.alternatives.filter((a) => a.state !== 'open'))
+const altNames = computed(() => Object.fromEntries(props.view.alternatives.map((a) => [a.id, a.name])))
+const altOpen = ref(false)
+const altName = ref('')
+function createAlternative() {
+  const name = altName.value.trim()
+  if (!name) return
+  emit('alternative', { name, fromN: props.viewing })
+  altOpen.value = false
+  altName.value = ''
+}
 
 const editing = ref(false)
 const target = ref<{ kind: WsKind; id: string | null } | null>(null)
@@ -84,6 +111,8 @@ function pickVersion(n: number) {
 const tabs = computed(() => [
   { key: 'map', icon: 'mdi-map-outline', label: t('workspace.tab.map'), n: props.model.stories.length },
   { key: 'tree', icon: 'mdi-file-tree-outline', label: t('workspace.tab.tree'), n: null },
+  { key: 'screens', icon: 'mdi-monitor-cellphone', label: t('workspace.tab.screens'), n: props.model.screens.length },
+  { key: 'data', icon: 'mdi-database-outline', label: t('workspace.tab.data'), n: props.model.entities.length },
   { key: 'diagrams', icon: 'mdi-sitemap-outline', label: t('workspace.tab.diagrams'), n: diagramCount.value },
   { key: 'questions', icon: 'mdi-help-circle-outline', label: t('workspace.tab.questions'), n: openCount.value },
   { key: 'history', icon: 'mdi-history', label: t('workspace.tab.history'), n: props.view.versions.length },
@@ -100,11 +129,39 @@ const tabs = computed(() => [
             {{ atHead ? t('workspace.versionDraft', { n: view.headN }) : t('workspace.versionViewing', { n: viewing }) }}
           </v-chip>
           <v-chip v-if="view.agreedN" size="small" color="success" variant="tonal" prepend-icon="mdi-check-decagram" data-testid="ws-agreed-chip">{{ t('workspace.agreedLatest', { n: view.agreedN }) }}</v-chip>
+          <v-chip v-if="line" size="small" color="secondary" variant="tonal" prepend-icon="mdi-source-branch" data-testid="ws-line-chip">{{ t('workspace.alt.on', { name: line.name }) }}</v-chip>
           <v-chip v-if="!view.ai.available && view.ai.reason === 'no_ai'" size="small" variant="tonal" prepend-icon="mdi-robot-off-outline">{{ t('workspace.noAiChip') }}</v-chip>
         </div>
       </div>
       <div class="ws-top__actions">
-        <v-btn v-if="view.canEdit && atHead && !viewingAgreed" variant="outlined" prepend-icon="mdi-check-decagram" :loading="saving" data-testid="ws-agree" @click="emit('agree', view.headN)">{{ t('workspace.agree') }}</v-btn>
+        <v-menu v-if="view.canEdit || view.alternatives.length" location="bottom end">
+          <template #activator="{ props: p }">
+            <v-btn v-bind="p" variant="text" prepend-icon="mdi-source-branch" append-icon="mdi-menu-down" data-testid="ws-alt-menu">{{ line ? line.name : t('workspace.alt.main') }}</v-btn>
+          </template>
+          <v-list density="compact" min-width="280" data-testid="ws-alt-list">
+            <v-list-subheader>{{ t('workspace.alt.title') }}</v-list-subheader>
+            <v-list-item :active="!line" prepend-icon="mdi-source-commit" :title="t('workspace.alt.main')" :subtitle="t('workspace.alt.mainHint')" @click="emit('line', null)" />
+            <v-list-item v-for="a in openAlts" :key="a.id" :active="line?.id === a.id" prepend-icon="mdi-source-branch" :title="a.name" :subtitle="t('workspace.alt.from', { n: a.fromN, head: a.headN })" data-testid="ws-alt-item" @click="emit('line', a.id)">
+              <template v-if="view.canEdit" #append>
+                <v-btn size="x-small" variant="text" color="primary" data-testid="ws-alt-adopt" :disabled="saving" @click.stop="emit('alternativeAction', a.id, 'adopt')">{{ t('workspace.alt.adopt') }}</v-btn>
+                <v-btn size="x-small" variant="text" :disabled="saving" @click.stop="emit('alternativeAction', a.id, 'park')">{{ t('workspace.alt.park') }}</v-btn>
+              </template>
+            </v-list-item>
+            <template v-if="closedAlts.length">
+              <v-list-subheader>{{ t('workspace.alt.closed') }}</v-list-subheader>
+              <v-list-item v-for="a in closedAlts" :key="a.id" prepend-icon="mdi-archive-outline" :title="a.name" :subtitle="t(`workspace.alt.state.${a.state}`)">
+                <template v-if="view.canEdit && a.state === 'parked'" #append>
+                  <v-btn size="x-small" variant="text" :disabled="saving" @click.stop="emit('alternativeAction', a.id, 'reopen')">{{ t('workspace.alt.reopen') }}</v-btn>
+                </template>
+              </v-list-item>
+            </template>
+            <template v-if="view.canEdit">
+              <v-divider class="my-1" />
+              <v-list-item prepend-icon="mdi-plus" :title="t('workspace.alt.create', { n: viewing })" :disabled="openAlts.length >= 3" data-testid="ws-alt-create" @click="altOpen = true" />
+            </template>
+          </v-list>
+        </v-menu>
+        <v-btn v-if="view.canEdit && atHead && !viewingAgreed && !line" variant="outlined" prepend-icon="mdi-check-decagram" :loading="saving" data-testid="ws-agree" @click="emit('agree', view.headN)">{{ t('workspace.agree') }}</v-btn>
         <v-btn color="primary" variant="flat" prepend-icon="mdi-file-document-outline" data-testid="ws-make-doc" @click="emit('document')">{{ t('workspace.makeDoc') }}</v-btn>
       </div>
     </header>
@@ -135,6 +192,7 @@ const tabs = computed(() => [
         :busy="chat.busy"
         :working="chat.working"
         :error="chat.error"
+        :alt-names="altNames"
         @send="(s: string) => emit('send', s)"
         @version="pickVersion"
       />
@@ -160,6 +218,29 @@ const tabs = computed(() => [
           </div>
         </div>
         <WorkspaceTree v-else-if="tab === 'tree'" :model="model" :changes="changes" :can-edit="canEdit" @open="open" @add="add" />
+        <WorkspaceScreens
+          v-else-if="tab === 'screens'"
+          :model="model"
+          :rounds="view.screens"
+          :pins="view.screenPins ?? []"
+          :load-doc="loadDoc"
+          :can-edit="canEdit"
+          :can-pin="view.canEdit"
+          :sketches-left="view.sketchesLeft"
+          :polish="view.polish"
+          :busy="screens.busy"
+          :error="screens.error"
+          :initial-screen="initialScreen"
+          :initial-device="initialDevice"
+          @sketch="(s: string, r: string) => emit('sketch', s, r)"
+          @polish="(s: string[], n: string) => emit('polish', s, n)"
+          @pin="(p: ScreenPinInput) => emit('pin', p)"
+          @pin-action="(id: string, a: 'resolve' | 'question' | 'reopen') => emit('pinAction', id, a)"
+          @image="(id: string, title: string) => emit('image', id, title)"
+          @open="open"
+          @add="add('screen')"
+        />
+        <WorkspaceData v-else-if="tab === 'data'" :model="model" :changes="changes" :can-edit="canEdit" @open="open" @add="add" />
         <WorkspaceDiagrams v-else-if="tab === 'diagrams'" :model="model" :changes="changes" :can-edit="canEdit" :system-name="view.projectName" :initial="initialDiagram" @open="open" @add="add" />
         <WorkspaceQuestions v-else-if="tab === 'questions'" :model="model" :questions-task="view.questionsTask" :can-edit="canEdit" :busy="saving" full @open="open" @add="add('question')" @import-answers="emit('importAnswers')" />
         <WorkspaceHistory
@@ -171,6 +252,7 @@ const tabs = computed(() => [
           :diff="diff"
           :can-edit="view.canEdit"
           :busy="saving"
+          :alt-names="altNames"
           @view="(n: number) => emit('view', n)"
           @restore="(n: number) => emit('restore', n)"
           @agree="(n: number) => emit('agree', n)"
@@ -178,6 +260,14 @@ const tabs = computed(() => [
       </div>
     </div>
 
+    <AppDialog v-model="altOpen" :title="t('workspace.alt.createTitle', { n: viewing })" size="form" data-testid="ws-alt-dialog">
+      <p class="text-body-2 text-medium-emphasis mb-3">{{ t('workspace.alt.createHint') }}</p>
+      <v-text-field v-model="altName" :label="t('workspace.alt.name')" maxlength="60" counter autofocus data-testid="ws-alt-name" @keydown.enter="createAlternative" />
+      <template #actions>
+        <v-btn variant="text" @click="altOpen = false">{{ t('common.cancel') }}</v-btn>
+        <v-btn color="primary" variant="flat" :disabled="!altName.trim()" :loading="saving" data-testid="ws-alt-save" @click="createAlternative">{{ t('workspace.alt.createButton') }}</v-btn>
+      </template>
+    </AppDialog>
     <WorkspaceEditDialog v-model="editing" :model="model" :target="target" :can-edit="canEdit" :busy="saving" :error="editError" @save="save" />
     <WorkspaceDocumentDialog
       :model-value="doc.open"
@@ -215,6 +305,7 @@ const tabs = computed(() => [
 .ws--phone .ws-body__chat { position: static; height: calc(100vh - 300px); min-height: 420px; }
 .ws--phone .ws-top__actions { width: 100%; }
 .ws--phone .ws-top__actions .v-btn { flex: 1; }
+.ws--phone .ws-top__actions [data-testid='ws-alt-menu'] { flex-basis: 100%; justify-content: flex-start; }
 .ws-sent-back { display: flex; align-items: baseline; gap: 8px; margin-top: 4px; }
 .ws-sent-back__id { font-family: ui-monospace, monospace; font-size: 12px; background: rgba(176, 120, 0, 0.14); border: 0; border-radius: 6px; padding: 1px 6px; cursor: pointer; flex: none; }
 .ws-sent-back__text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
