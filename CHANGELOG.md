@@ -4,6 +4,18 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.90.1 — 2026-12-17
+
+**The task page's "ทำนอก Yoda" card keeps its padding.** Upgrade the portal; nothing else changes.
+
+- **The "ทำนอก Yoda" (work outside Yoda) and "ทำในโค้ดเอเจนต์" (code agent) card on a task page has inner padding
+  again.** Its title, the description, the reason field and the button sat flush against the card's left border,
+  because the card borrowed the task page's header and body styles, which a page's scoped styles never pass into a
+  component. The card now uses the shared `card-head` and `card-body` styles: the same 8px/16px header and 16px
+  body as the other cards on the page. The marked, brief, paste, code-agent command and hand-back states sit in the
+  same body and are fixed with it. A portal test now refuses a component that borrows a class only a page's scoped
+  styles define.
+
 ## 1.90.0 — 2026-12-17
 
 **The request inbox (request triage, phase A): a request waits in the project's Requests tab until the PM decides,
