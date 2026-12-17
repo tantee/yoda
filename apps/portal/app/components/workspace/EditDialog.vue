@@ -31,7 +31,7 @@ watch(
     const f = el ? formOf(el) : { title: '' }
     if (kind.value === 'story' && !el) Object.assign(f, { role: '', want: '', so: '', ac: [], priority: 'should' })
     if (kind.value === 'activity' && !el) f.steps = []
-    // The design kinds (1.94.0): their row lists start empty, their choices at the schema's defaults.
+    // The design kinds (1.92.0): their row lists start empty, their choices at the schema's defaults.
     if (!el && DESIGN_DEFAULTS[kind.value]) Object.assign(f, JSON.parse(JSON.stringify(DESIGN_DEFAULTS[kind.value])))
     before.value = JSON.parse(JSON.stringify(f))
     form.value = f

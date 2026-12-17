@@ -192,7 +192,7 @@ export async function linkOwnRecord(staffId: string, personId: string): Promise<
 }
 
 /**
- * Puts a work item on its template as it was before the design workspace (1.94.0): `draft-design` an AI draft that
+ * Puts a work item on its template as it was before the design workspace (1.92.0): `draft-design` an AI draft that
  * produces the design itself, no `design-system` task and no workspace in the SA step. For the tests of the agentic
  * draft machinery (tools, `ask_runner`, waits) and of the steps after the design, which use `draft-design` as their
  * staff-facing AI draft. The item gets its own copy of the template (the shared one is left as it is).

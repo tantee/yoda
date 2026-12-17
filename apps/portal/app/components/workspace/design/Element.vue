@@ -2,7 +2,7 @@
 import { useI18n } from '#imports'
 
 /**
- * One design element in a list (1.94.0): its id, title and a line under it, coloured when new or changed in the version
+ * One design element in a list (1.92.0): its id, title and a line under it, coloured when new or changed in the version
  * looked at, with its open DEV pins counted and a pin button for reviewers. Clicking it opens the editor.
  */
 defineProps<{ id: string; title: string; sub?: string | null; mark: string | null; pins: number; canPin: boolean; mono?: boolean }>()

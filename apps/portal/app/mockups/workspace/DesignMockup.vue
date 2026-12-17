@@ -4,7 +4,7 @@ import DesignScreen from '~/components/workspace/design/Screen.vue'
 import { designDocument, designView, diffD3 } from './design-sample'
 
 /**
- * Screenshots of the design workspace as built (1.94.0): the real screen with sample data. Registered by `nuxt dev`
+ * Screenshots of the design workspace as built (1.92.0): the real screen with sample data. Registered by `nuxt dev`
  * only (nuxt.config.ts): /_mockups/design/<view>, where the view is `overview` (components, trace, pins), `sequences`,
  * `data`, `api`, `decisions`, `impact`, `requirement` (read-only, send-back), `history`, `doc`, `edit` (the editor on a
  * table), `pin` (a reviewer's pin), `sendback`, `newer` (a newer agreed requirement), `review` (a DEV reviewer's view)

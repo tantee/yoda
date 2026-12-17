@@ -2627,7 +2627,7 @@ export const workspaceMessages = pgTable(
 )
 
 /**
- * 1.94.0, the design workspace: a pin on one element of a workspace. `review`: a DEV reviewer's comment on a design
+ * 1.92.0, the design workspace: a pin on one element of a workspace. `review`: a DEV reviewer's comment on a design
  * element (resolved by the SA); `sendback`: on a requirements workspace, the element a design sent back with why
  * (resolved by the BA). Kept with the workspace.
  */

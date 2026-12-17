@@ -170,7 +170,7 @@ function reasonOf(err: unknown): string {
 export async function postMessage(deps: TurnDeps, me: Me, id: string, text: string, opts: { signal?: AbortSignal } = {}): Promise<WorkspaceView> {
   const { db } = deps
   const ws = await visibleWorkspace(db, me, id)
-  // 1.94.0: a design workspace's chat is the system designer's turn (design-turn.ts).
+  // 1.92.0: a design workspace's chat is the system designer's turn (design-turn.ts).
   if (ws.kind === 'design') return postDesignMessage(deps, me, id, text, opts)
   await requireEdit(db, me, ws)
   const blocked = await aiBlocked(db, ws, deps.ai)

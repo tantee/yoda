@@ -885,7 +885,7 @@ Any step, not only code, can be done outside Yoda by hand or with any AI tool, a
 
 The BA's task *Clarify requirements* (ทำข้อกำหนดให้ชัดเจน) in the built-in *New feature* and *Software change*
 workflows opens a workspace for the requirement. A workflow editor turns it on for any team member's task with the
-choice **Workspace** → **Requirements** (พื้นที่ทำงาน → ข้อกำหนด; a switch before 1.94). Work items started earlier keep
+choice **Workspace** → **Requirements** (พื้นที่ทำงาน → ข้อกำหนด; a switch before 1.92). Work items started earlier keep
 their workflow version; since 1.90.3 the PM, an admin or the BA assigned to such an item's *Clarify requirements* task
 turns the workspace on from that task's card with **เปิดใช้พื้นที่ทำงาน** (Turn on the workspace), without restarting the
 item. The item's history records it.
@@ -917,7 +917,7 @@ item. The item's history records it.
   The introduction takes one of the day's AI turns; it is written once per version and kept with it (opening the
   document again calls no AI). Only the newest agreed version can be handed in.
 
-### The design workspace (1.94)
+### The design workspace (1.92)
 
 In the built-in *New feature* and *Software change* workflows the SA designs the system in a workspace too. A
 workflow editor picks **System design** under **Workspace** for a team member's task, or for an AI draft task (it

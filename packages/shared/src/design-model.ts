@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { redactSecretsInProse } from './run-session.js'
 
 /**
- * The design workspace's elements (1.94.0, docs/design/requirements-workspace.md §5.1 "The design model", phase 3):
+ * The design workspace's elements (1.92.0, docs/design/requirements-workspace.md §5.1 "The design model", phase 3):
  * components, sequences, tables, APIs, decisions, risks and impact. Schemas only, with no import from `workspace.ts`
  * (which spreads them into `WorkspaceModel`): a design workspace's model is the agreed requirement it was based on
  * (read-only there) plus these elements, so versions, diffs, restore and agree work as for the requirement.

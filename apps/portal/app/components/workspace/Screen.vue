@@ -36,7 +36,7 @@ const emit = defineEmits<{
   closeDocument: []
   handoff: []
   download: []
-  /** A send-back from the design marked as dealt with (1.94.0). */
+  /** A send-back from the design marked as dealt with (1.92.0). */
   resolve: [pinId: string]
 }>()
 const { t } = useI18n()
@@ -53,7 +53,7 @@ const canEdit = computed(() => props.view.canEdit && atHead.value)
 const changes = computed<Map<string, WsChange> | null>(() => (props.diff ? new Map(props.diff.map((d) => [d.id, d.change])) : null))
 const viewingAgreed = computed(() => !!props.view.versions.find((v) => v.n === props.viewing)?.agreedAt)
 const openCount = computed(() => props.model.questions.filter((q) => !q.answer || !q.answer.team.trim()).length)
-/** What the SA sent back from the design (1.94.0): the element and why, until the BA marks it dealt with. */
+/** What the SA sent back from the design (1.92.0): the element and why, until the BA marks it dealt with. */
 const sentBack = computed(() => (props.view.pins ?? []).filter((p) => p.kind === 'sendback' && !p.resolvedAt))
 const diagramCount = computed(() => props.model.flows.length + (props.model.useCases.length ? 1 : 0))
 

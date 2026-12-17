@@ -15,7 +15,7 @@ const props = defineProps<{
   /** The steps of the turn being worked on (live). */
   working: ChatStep[]
   error: string
-  /** The SA's design workspace (1.94.0): its own title, hint and suggestions. */
+  /** The SA's design workspace (1.92.0): its own title, hint and suggestions. */
   design?: boolean
 }>()
 const emit = defineEmits<{ send: [text: string]; version: [n: number] }>()

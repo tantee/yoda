@@ -15,7 +15,7 @@ const props = defineProps<{
   agreed: boolean
   busy: boolean
   error: string
-  /** The design document (1.94.0) has its own title and checks. */
+  /** The design document (1.92.0) has its own title and checks. */
   kind?: 'requirements' | 'design'
 }>()
 const emit = defineEmits<{ 'update:modelValue': [boolean]; handoff: []; download: [] }>()

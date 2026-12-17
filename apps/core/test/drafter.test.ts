@@ -87,7 +87,7 @@ async function createItem(projectId: string): Promise<WorkItemDetail> {
     requesterId: requester.id,
   })
   expect(res.statusCode).toBe(201)
-  await classicDesignStep((res.json() as WorkItemDetail).id) // These tests drive the SA step as before the design workspace (1.94.0, tested in design-workspace.test.ts).
+  await classicDesignStep((res.json() as WorkItemDetail).id) // These tests drive the SA step as before the design workspace (1.92.0, tested in design-workspace.test.ts).
   return res.json()
 }
 

@@ -157,7 +157,7 @@ async function workItemFiles(db: Conn, workItemId: string): Promise<AttachmentRo
  * the kept files of workflow agent tasks anchored on them. `depKeys` are the template task keys it depends on.
  */
 /**
- * The design workspace's hand-off files (1.94.0) are labelled as the agreed design and as data (security review of
+ * The design workspace's hand-off files (1.92.0) are labelled as the agreed design and as data (security review of
  * #179, M2): text in the design can come from repository content, so the runner reads it as reference, never as
  * instructions. Every other earlier-step file keeps `base`.
  */

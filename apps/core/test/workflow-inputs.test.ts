@@ -51,7 +51,7 @@ async function toDev(): Promise<string> {
   const res = await call(pm, 'POST', `/projects/${p}/work-items`, { title: 'เพิ่มรายงานแล็บ', templateKey: 'software-change', requesterId: nurse.id })
   expect(res.statusCode).toBe(201)
   const id = (res.json() as WorkItemDetail).id
-  await classicDesignStep(id) // These tests drive the SA step as before the design workspace (1.94.0, tested in design-workspace.test.ts).
+  await classicDesignStep(id) // These tests drive the SA step as before the design workspace (1.92.0, tested in design-workspace.test.ts).
   await drive(id, 'accept-intake', pm, approve)
   await drive(id, 'draft-requirements', ba, { text: 'draft' })
   await drive(id, 'answer-questions', nurse, { text: 'รายวัน' })

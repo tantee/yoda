@@ -20,7 +20,7 @@ import {
 } from './workspace.js'
 
 /**
- * The design workspace (1.94.0, docs/design/requirements-workspace.md §3.2, §4.4, §5.1, §5.2, §9, phase 3). A design
+ * The design workspace (1.92.0, docs/design/requirements-workspace.md §3.2, §4.4, §5.1, §5.2, §9, phase 3). A design
  * version's model is the agreed requirement version it was based on (read-only in the design workspace) plus the
  * design: components, sequences, tables, APIs, decisions, risks and impact. Every picture (component and sequence
  * diagrams, the traceability table) and the design document are drawn from it by code.

@@ -29,7 +29,7 @@ import { aiBlocked, canEditWorkspace, endTurn, lockWorkspace, projectArchived, p
 import { MODEL_PROMPT_CHARS, modelForAi, modelForPrompt, translateTexts, TURN_MAX_OUTPUT_TOKENS, TURN_SECONDS_MAX, type TurnDeps } from './turn.js'
 
 /**
- * A chat turn in the design workspace (1.94.0, §3.2, §6.2): the same agentic step as the requirements chat (kind
+ * A chat turn in the design workspace (1.92.0, §3.2, §6.2): the same agentic step as the requirements chat (kind
  * `workspace`), with the system designer's rules. The AI changes only the design (components, sequences, tables,
  * APIs, decisions, risks, impact) and its own open questions; the requirement it was based on is read-only, and a gap
  * in it is sent back to the BA by a person. The self-check is `checkDesign` (only problems the turn made count).

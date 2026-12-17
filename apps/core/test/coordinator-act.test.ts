@@ -147,7 +147,7 @@ async function phased(): Promise<{ id: string; projectId: string; children: stri
   const projectId = await project()
   const res = await call(pm, 'POST', `/projects/${projectId}/work-items`, { title: 'ระบบชำระเงิน', templateKey: 'new-feature', requesterId: nurse.id })
   const id = (res.json() as WorkItemDetail).id
-  await classicDesignStep(id) // These tests drive the SA step as before the design workspace (1.94.0, tested in design-workspace.test.ts).
+  await classicDesignStep(id) // These tests drive the SA step as before the design workspace (1.92.0, tested in design-workspace.test.ts).
   await drive(id, 'accept-intake', pm, approve)
   await drive(id, 'draft-requirements', ba, { text: 'ข้อกำหนด' })
   await drive(id, 'answer-questions', nurse, { text: 'ตอบ' })

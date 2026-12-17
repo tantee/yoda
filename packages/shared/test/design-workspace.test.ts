@@ -24,7 +24,7 @@ import {
   type WsOp,
 } from '../src/index.js'
 
-/** The design workspace's model (1.94.0, docs/design/requirements-workspace.md phase 3). */
+/** The design workspace's model (1.92.0, docs/design/requirements-workspace.md phase 3). */
 
 const req = (() => {
   const r = applyOps(

@@ -17,7 +17,7 @@ import { mockModels, resetDb, testConfig, testDb } from './helpers.js'
 import { acceptStepAdvance, auth, login, makeApp, type Who } from './support.js'
 
 /**
- * The design workspace (1.94.0, docs/design/requirements-workspace.md phase 3): the SA step's `draft-design` AI task
+ * The design workspace (1.92.0, docs/design/requirements-workspace.md phase 3): the SA step's `draft-design` AI task
  * seeds it from the agreed requirement version and the exploration report and drafts the design in one turn; the SA
  * refines it (the requirement read-only), hands in the design document with the model as a file; the DEV reviewer
  * pins comments; a requirement gap goes back to the BA with the element; a newer agreed requirement is rebased onto.

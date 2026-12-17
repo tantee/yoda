@@ -46,7 +46,7 @@ export const WS_LIMITS = {
   activities: 12,
   steps: 12,
   slices: 6,
-  // The design workspace (1.94.0, phase 3).
+  // The design workspace (1.92.0, phase 3).
   ...DESIGN_LIMITS,
 } as const
 
@@ -152,7 +152,7 @@ export const WorkspaceModel = z.object({
   terms: z.array(WsPlain).max(WS_LIMITS.terms).default([]),
   activities: z.array(WsActivity).max(WS_LIMITS.activities).default([]),
   slices: z.array(WsPlain).max(WS_LIMITS.slices).default([]),
-  // The design workspace (1.94.0): its elements, and the agreed requirement version it was based on.
+  // The design workspace (1.92.0): its elements, and the agreed requirement version it was based on.
   ...DESIGN_LISTS,
   basedOn: DesignBasedOn.nullable().default(null),
 })
@@ -418,7 +418,7 @@ function build(m: WorkspaceModel, kind: WsKind, raw: Record<string, unknown>, pr
   }
 }
 
-/** A design kind's element (1.94.0): built in design-model.ts with this builder's helpers. */
+/** A design kind's element (1.92.0): built in design-model.ts with this builder's helpers. */
 function designElement(
   m: WorkspaceModel,
   kind: DesignKind,
@@ -1006,7 +1006,7 @@ export const WORKSPACE_VERSIONS_MAX = 500
 export const WORKSPACE_MODEL_MAX_BYTES = 512 * 1024
 
 /** Where a version came from: `answers` is the requester's answers brought in (§13 phase 1). */
-/** 1.94.0: `rebase` moves a design onto a newer agreed requirement version. */
+/** 1.92.0: `rebase` moves a design onto a newer agreed requirement version. */
 export const WsVersionSource = z.enum(['seed', 'chat', 'edit', 'restore', 'answers', 'rebase'])
 export type WsVersionSource = z.infer<typeof WsVersionSource>
 
@@ -1059,9 +1059,9 @@ export const WorkspaceView = z.object({
   teamLang: z.enum(['th', 'en']),
   /** The requester's questions task of the item (the newest), and how many of its answers the model lacks. */
   questionsTask: z.object({ id: z.string().uuid(), state: z.string(), newAnswers: z.number().int() }).nullable().default(null),
-  /** 1.94.0: open pins (a DEV reviewer's on a design; a design's send-back on a requirement), newest first. */
+  /** 1.92.0: open pins (a DEV reviewer's on a design; a design's send-back on a requirement), newest first. */
   pins: z.array(WorkspacePin).default([]),
-  /** 1.94.0: a design workspace's extras (null on a requirements workspace). */
+  /** 1.92.0: a design workspace's extras (null on a requirements workspace). */
   design: DesignInfo.nullable().default(null),
 })
 export type WorkspaceView = z.infer<typeof WorkspaceView>

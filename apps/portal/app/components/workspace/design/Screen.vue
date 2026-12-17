@@ -21,7 +21,7 @@ import { useDisplay } from 'vuetify'
 import { changeClass } from '~/utils/workspace'
 
 /**
- * The SA's design workspace (1.94.0, docs/design/requirements-workspace.md §13 phase 3): the chat on the left, the
+ * The SA's design workspace (1.92.0, docs/design/requirements-workspace.md §13 phase 3): the chat on the left, the
  * design on the right (components, sequences, data, API, decisions, impact), the agreed requirement it is based on
  * (read-only, with a send-back to the BA), DEV review pins, versions and the design document. Every value comes in as
  * props, every action goes out as an event (the page talks to core).

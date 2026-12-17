@@ -123,7 +123,7 @@ async function planning(p: string): Promise<string> {
   const res = await call(pm, 'POST', `/projects/${p}/work-items`, { title: 'ระบบชำระเงิน', templateKey: 'new-feature', requesterId: nurse.id })
   expect(res.statusCode).toBe(201)
   const id = (res.json() as WorkItemDetail).id
-  await classicDesignStep(id) // These tests drive the SA step as before the design workspace (1.94.0, tested in design-workspace.test.ts).
+  await classicDesignStep(id) // These tests drive the SA step as before the design workspace (1.92.0, tested in design-workspace.test.ts).
   await drive(id, 'accept-intake', pm, approve)
   await drive(id, 'draft-requirements', ba, { text: 'ข้อกำหนด' })
   await drive(id, 'answer-questions', nurse, { text: 'ตอบ' })
@@ -348,7 +348,7 @@ describe('agentic steps wave 2: ถาม AI', () => {
   async function staffTask(p: string): Promise<string> {
     const res = await call(pm, 'POST', `/projects/${p}/work-items`, { title: 'เพิ่มรายงาน HbA1c', description: 'ต้องการรายงานใหม่', templateKey: 'software-change', requesterId: nurse.id })
     const id = (res.json() as WorkItemDetail).id
-    await classicDesignStep(id) // These tests drive the SA step as before the design workspace (1.94.0, tested in design-workspace.test.ts).
+    await classicDesignStep(id) // These tests drive the SA step as before the design workspace (1.92.0, tested in design-workspace.test.ts).
     await drive(id, 'accept-intake', pm, approve)
     await drive(id, 'draft-requirements', ba, { text: 'ข้อกำหนด\n\n## คำถามถึงผู้ขอ\n1. ย้อนหลังกี่เดือน' })
     await drive(id, 'answer-questions', nurse, { text: '12 เดือน' })

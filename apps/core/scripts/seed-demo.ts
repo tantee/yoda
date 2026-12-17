@@ -857,7 +857,7 @@ async function main(): Promise<void> {
         await drive(id, 'sa')
         const d = await taskOf(id, 'draft-design')
         await completeTask(d!.id, 'ดาวน์โหลดใบเสร็จอิเล็กทรอนิกส์ (e-Receipt)')
-        // 1.94.0: the SA's design-system task comes after the AI's draft (and before the approval).
+        // 1.92.0: the SA's design-system task comes after the AI's draft (and before the approval).
         const ds = await taskOf(id, 'design-system')
         if (ds && ds.state !== 'accepted') await completeTask(ds.id, 'ดาวน์โหลดใบเสร็จอิเล็กทรอนิกส์ (e-Receipt)')
         const ap = await taskOf(id, 'approve-design')
