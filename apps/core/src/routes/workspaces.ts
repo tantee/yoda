@@ -19,7 +19,7 @@ import { RateLimiter } from '../settings/rate-limit.js'
 import { HandOffInput, handOff, workspaceDocument } from '../workspace/document.js'
 import { actOnAlternative, createAlternative } from '../workspace/alternatives.js'
 import { actOnPin, addPin, addPlainPin, plainScreenDoc, plainView, polishScreens, screenDoc, screensPart, sketchFromButton } from '../workspace/screens.js'
-import { agreeVersion, editWorkspace, importAnswers, openWorkspace, restoreVersion, visibleWorkspace, workspaceDiff, workspaceVersion, workspaceView } from '../workspace/service.js'
+import { agreeVersion, editWorkspace, enableWorkspace, importAnswers, openWorkspace, restoreVersion, visibleWorkspace, workspaceDiff, workspaceVersion, workspaceView } from '../workspace/service.js'
 import { postMessage } from '../workspace/turn.js'
 
 const IdParams = z.object({ id: z.string().uuid() })
@@ -71,6 +71,14 @@ export function workspaceRoutes(app: FastifyInstance): void {
     requireStaff(request)
     const { id } = IdParams.parse(request.params)
     return openWorkspace(deps(), request.me, id)
+  })
+
+  // 1.90.3: turn the workspace on for the BA's task of an item on a workflow version from before 1.89.0.
+  app.post('/tasks/:id/workspace/enable', async (request, reply) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    limit(writeLimit, request, reply)
+    return enableWorkspace(deps(), request.me, id)
   })
 
   app.get('/workspaces/:id', async (request) => {

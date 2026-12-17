@@ -81,6 +81,76 @@ New dependency: `parse5` (core, the page sanitizer). Screenshots: `docs/design/s
     because the day's limit counts them. The portal gives each page a fresh frame, so a late load of the last page
     cannot hide the next one.
 
+## 1.90.3 — 2026-12-17
+
+**The task page no longer goes blank when an earlier task's form is its input, and the requirements workspace opens
+from the AI draft and on items started before 1.89.0.** No migration.
+
+- **Fix: a blank task page.** The BA's *Clarify requirements* task (ทำข้อกำหนดให้ชัดเจน) after the AI draft
+  (ร่างข้อกำหนด) showed an empty page, with `DataCloneError: Failed to execute 'structuredClone'` in the browser
+  console. The page copied the draft's requirements fields with `structuredClone`, which refuses the page's reactive
+  copy of the task (a Proxy); since 1.86.0 that copy is also made while the page draws (the *ทำนอก Yoda* card's seed),
+  so the page stopped drawing. A test-cases or design task whose input carries that form's fields broke the same way.
+  The fields are now copied as plain data, and a test mounts the task page with an AI draft's requirements as input.
+- **The workspace from the AI draft.** The page of the AI draft task (ร่างข้อกำหนด) shows the card **เปิดพื้นที่ทำงาน**
+  when a person's task of its step that depends on it is worked in the workspace. Opening it there seeds it as before
+  and binds it to the newest attempt of that task, never moving it. The 1.89.0 rules hold: staff who see the project
+  (`draftWorkspace` on the task detail, staff only).
+- **Turning the workspace on for an item started before 1.89.0.** Such an item keeps its workflow version, whose BA
+  task has no workspace. Its PM, an admin or the task's assignee now turns it on from the task's card with
+  **เปิดใช้พื้นที่ทำงาน**, without restarting the item (`POST /tasks/:id/workspace/enable`; a staff person's task with
+  the requirements form, open or in progress; `409 workspace_on` when its template already has it). The workspace is
+  opened bound to that task (seeded from the draft and the answers) and from then on counts as the switch for that
+  template task, so the hand-off and the draft's link work as on a new item. Recorded as `workspace.enabled`.
+
+**Security review fixes (before release).**
+
+- **Turning it on never takes the workspace from another live task.** When another person's task of the item (a
+  different template task) still works in it, *turn on* answers `409 workspace_bound`; it moves only from a task
+  that is closed, superseded or gone, recorded as `workspace.task_changed` with both tasks (and `from` on
+  `workspace.enabled`). A newer attempt turning it on takes it from an older closed attempt by the same rule as opening.
+- **Checked under the lock.** *Turn on* locks the work item first and reads the task under the lock, so a reassignment,
+  submit or send-back that lands meanwhile counts; it also needs the item active and the task in its current step.
+- **Archived projects are read-only for workspaces.** No new workspace, no turning on, no change, agreement, restore,
+  answers, chat turn or hand-off (`409 project_archived`); a workspace there is still read, with `canEdit` and
+  `canHandOff` false. An AI chat turn or SRS introduction that finishes after the project was archived (or the
+  person's edit rights went) keeps no version and no introduction; the chat says the requirement did not change.
+- **After a send-back.** The new attempt of the task the workspace was bound to keeps it: another task's assignee
+  turning it on is refused (`workspace_bound`) while that attempt is live.
+
+## 1.90.2 — 2026-12-17
+
+**Directory (AD/LDAP): Save works again, the bind DN can be AD's sign-in name, and a failure says what to fix.**
+Upgrade core and the portal; nothing else changes.
+
+- **Save on the Directory card works.** The card's Save button passed its click event to Save as the employee-ID
+  confirmation, so every Save sent `confirmEmployeeIdChange` as an object: core refused the body (400,
+  `confirmEmployeeIdChange: invalid_type`) and the card showed the generic "Keycloak ทำไม่สำเร็จ". The same slip
+  skipped the confirmation for a change of the employee-ID source. Save now sends a boolean, and asks for the
+  confirmation only when the source changes: a first save with or without the employee ID, and a resave, work.
+- **A failure says what failed.** A value core refuses names its field ("Yoda ไม่รับค่าในช่อง Users DN"), and a change
+  Keycloak refuses shows Keycloak's own reason, which core also logs with its status (never a password), instead of
+  "Keycloak could not do it".
+- **The bind DN can be AD's sign-in name with its domain:** the user principal name (`014281@example.org`) or the
+  down-level name (`EXAMPLE\014281`), both of which AD accepts in a simple bind, besides the full DN. A DN whose CN
+  is a Thai name with a space works too. A bare sign-in name (`014281`), which AD refuses, shows both forms with the
+  domain taken from the users DN, one click to use either, and Test sign-in does not send it.
+- **Test sign-in failing after Test connection passed now explains itself.** Keycloak's Test connection only reaches
+  the server and never checks the bind DN or password, so it passes with a wrong one; Test sign-in binds, and AD
+  refuses a wrong pair with data 52e. Test connection's success now says the password is not checked yet, and the
+  wrong-bind message (Thai first) says to check the password and to enter the bind DN as the account's full DN (the
+  CN is often the display name, not the sign-in name), its UPN or DOMAIN\name, not a bare username. The bind DN's
+  hint says the same, and that a dedicated read-only service account is better than a person's own account (whose
+  password change or lockout stops every directory sign-in). What core sends was checked against Keycloak 26.8.2: a
+  typed password goes as typed, and an empty box uses the saved password through the provider's id.
+- **Clearer codes for two of Keycloak's answers:** a bind DN the directory cannot read (LDAP error 34) shows the
+  wrong-bind message, and Keycloak refusing to reuse the saved password for another server or bind DN asks for the
+  password again instead of calling it wrong.
+- **A provider made in the Keycloak console whose URL ends in a slash** keeps working with the saved password: Test
+  sign-in and Save without a new password use the URL as Keycloak has it, as Keycloak requires.
+- The Keycloak and OpenLDAP end-to-end check now binds by UPN, DOMAIN\name and a Thai CN (through a small proxy
+  that binds those names as AD does) and tests, saves, resaves, syncs and signs in with each.
+
 ## 1.90.1 — 2026-12-17
 
 **The task page's "ทำนอก Yoda" card keeps its padding.** Upgrade the portal; nothing else changes.

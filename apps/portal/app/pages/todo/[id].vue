@@ -37,6 +37,22 @@ async function openWorkspace() {
     openingWorkspace.value = false
   }
 }
+/**
+ * 1.90.3: a BA's requirements task of an item on a workflow version from before 1.89.0 has no workspace; its PM, an
+ * admin or its assignee turns it on (recorded as `workspace.enabled`), then it opens as on a new item.
+ */
+async function enableWorkspace() {
+  openingWorkspace.value = true
+  workspaceError.value = ''
+  try {
+    const r = await api<{ id: string }>(`/tasks/${id}/workspace/enable`, { method: 'POST' })
+    await navigateTo(`/workspaces/${r.id}`)
+  } catch {
+    workspaceError.value = t('workspace.taskCard.enableFailed')
+  } finally {
+    openingWorkspace.value = false
+  }
+}
 const project = ref<ProjectDetail | null>(null)
 const workItem = ref<WorkItemDetail | null>(null)
 const loadError = ref('')
@@ -84,6 +100,7 @@ const active = computed(() => ['proposed', 'open', 'in_progress', 'submitted'].i
 const workable = computed(() => task.value?.state === 'open' || task.value?.state === 'in_progress')
 const isDecision = computed(() => task.value?.type === 'review' || task.value?.type === 'approval')
 const canRaise = computed(() => staff.value && active.value && (isAssignee.value || canManage.value))
+const canEnableWorkspace = computed(() => staff.value && workable.value && !!task.value && !task.value.workspace && task.value.type === 'human' && task.value.role !== 'REQUESTER' && task.value.view === 'requirements' && (isAssignee.value || isPm.value || !!me.value?.isAdmin))
 const showConfirm = computed(() => canManage.value && task.value?.state === 'proposed' && !!task.value.proposedAssigneeId)
 
 let seq = 0
@@ -521,14 +538,15 @@ useLiveEvents((e) => {
           <!-- 1.91.0: the requester's plain view of the requirement (answer-questions, signoff-scope); hidden when none. -->
           <WorkspacePlainTask v-if="!staff" :key="`plain-${task.id}`" :task-id="task.id" />
 
-          <v-card v-if="staff && task.workspace" class="mb-4 task-workspace" data-testid="task-workspace">
+          <v-card v-if="staff && (task.workspace || task.draftWorkspace || canEnableWorkspace)" class="mb-4 task-workspace" data-testid="task-workspace">
             <div class="task-card-body d-flex align-center ga-3 flex-wrap">
               <v-icon icon="mdi-sitemap-outline" color="primary" aria-hidden="true" />
               <div class="flex-grow-1" style="min-width: 220px">
                 <div class="text-subtitle-2">{{ t('workspace.taskCard.title') }}</div>
-                <div class="text-body-2 text-medium-emphasis">{{ t('workspace.taskCard.hint') }}</div>
+                <div class="text-body-2 text-medium-emphasis">{{ t(task.workspace ? 'workspace.taskCard.hint' : task.draftWorkspace ? 'workspace.taskCard.draftHint' : 'workspace.taskCard.enableHint') }}</div>
               </div>
-              <v-btn color="primary" variant="flat" :loading="openingWorkspace" append-icon="mdi-arrow-right" data-testid="open-workspace" @click="openWorkspace">{{ t('workspace.taskCard.open') }}</v-btn>
+              <v-btn v-if="task.workspace || task.draftWorkspace" color="primary" variant="flat" :loading="openingWorkspace" append-icon="mdi-arrow-right" data-testid="open-workspace" @click="openWorkspace">{{ t('workspace.taskCard.open') }}</v-btn>
+              <v-btn v-else color="primary" variant="tonal" :loading="openingWorkspace" prepend-icon="mdi-toggle-switch-outline" data-testid="enable-workspace" @click="enableWorkspace">{{ t('workspace.taskCard.enable') }}</v-btn>
             </div>
             <v-alert v-if="workspaceError" type="warning" variant="tonal" density="compact" class="mx-4 mb-4">{{ workspaceError }}</v-alert>
           </v-card>

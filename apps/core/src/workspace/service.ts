@@ -3,6 +3,8 @@ import {
   applyOps,
   diffModels,
   emptyModel,
+  findTemplateTask,
+  inferTaskView,
   QuestionsData,
   redactSecretsInProse,
   RequirementsData,
@@ -23,7 +25,7 @@ import {
   type WsOp,
   type WsVersionSource,
 } from '@yoda/shared'
-import { and, asc, desc, eq, gte, inArray, lt, notInArray, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, gte, inArray, isNull, lt, notInArray, sql } from 'drizzle-orm'
 import { forbidden, HttpError, invalidState, notFound } from '../auth/plugin.js'
 import type { Db, Tx } from '../db/client.js'
 import { aiStepRuns, people, projects, tasks, workItems, workspaceAlternatives, workspaceMessages, workspaces, workspaceVersions } from '../db/schema.js'
@@ -32,6 +34,7 @@ import { restrictedRequest } from '../knowledge/capture.js'
 import { recordEvent, runWork, type WorkCtx, type WorkDeps } from '../work/context.js'
 import { definitionOf, lockItem, memberRoles, taskDefinition } from '../work/engine.js'
 import { staffSeesProject } from '../work/queries.js'
+import { boundWorkspaces, draftWorkspaceOf, workspaceKindOf } from './enabled.js'
 import { bangkokDay } from '../work/briefing.js'
 import { projectLanguages } from '../ai/language.js'
 import type { AiGateway } from '../ai/gateway.js'
@@ -110,6 +113,7 @@ async function liveTask(db: Conn, ws: WorkspaceRow) {
 /** May `me` change the requirement: an admin, a BA / PM / SA of the project, or the assignee of its task (§11). */
 export async function canEditWorkspace(db: Conn, me: Me, ws: WorkspaceRow): Promise<boolean> {
   if (!me.isStaff) return false
+  if (await projectArchived(db, ws.projectId)) return false
   if (me.isAdmin) return true
   const roles = (await memberRoles(db, ws.projectId, me.id)) ?? []
   if (roles.some((r) => EDIT_ROLES.includes(r))) return true
@@ -118,7 +122,20 @@ export async function canEditWorkspace(db: Conn, me: Me, ws: WorkspaceRow): Prom
 }
 
 async function requireEdit(db: Conn, me: Me, ws: WorkspaceRow): Promise<void> {
-  if (!(await canEditWorkspace(db, me, ws))) throw forbidden()
+  if (!(await canEditWorkspace(db, me, ws))) {
+    await requireOpenProject(db, ws.projectId)
+    throw forbidden()
+  }
+}
+
+/** Security review of #178 (L3): an archived project is read-only; its workspaces take no change, open or move. */
+async function projectArchived(db: Conn, projectId: string): Promise<boolean> {
+  const [p] = await db.select({ status: projects.status }).from(projects).where(eq(projects.id, projectId))
+  return p?.status === 'archived'
+}
+
+export async function requireOpenProject(db: Conn, projectId: string): Promise<void> {
+  if (await projectArchived(db, projectId)) throw invalidState('project_archived')
 }
 
 /** Why the AI may not work on this workspace (null: it may): a "no AI" project, a sensitive or restricted item. */
@@ -255,7 +272,8 @@ export async function workspaceView(deps: Pick<WorkspaceDeps, 'db' | 'ai' | 'con
     projectId: ws.projectId,
     projectName: project?.name ?? '',
     taskId: ws.taskId,
-    canHandOff: !!task && task.assigneeId === me.id,
+    // Re-review N2: not in an archived project (canEdit is false there).
+    canHandOff: canEdit && !!task && task.assigneeId === me.id,
     headN: ws.headN,
     agreedN: ws.agreedN,
     model: head ? WorkspaceModel.parse(head.model) : emptyModel(),
@@ -320,10 +338,41 @@ async function takesOver(tx: Tx, me: Me, ws: WorkspaceRow, task: typeof tasks.$i
   return !current || current.createdAt.getTime() < task.createdAt.getTime()
 }
 
+/** Makes the item's workspace with version 1 seeded by code from the AI draft's fields and the requester's answers. */
+async function createWorkspace(ctx: WorkCtx, me: Me, item: { id: string; projectId: string }, kind: WorkspaceKind, taskId: string | null): Promise<string> {
+  const { tx } = ctx
+  const model = seedModel({ requirements: await latestData(tx, item.id, 'requirements'), answers: await latestData(tx, item.id, 'questions') })
+  const [ws] = await tx.insert(workspaces).values({ projectId: item.projectId, workItemId: item.id, kind, taskId, headN: 1, createdBy: me.id }).returning()
+  const counts = diffModels(emptyModel(), model)
+  await tx.insert(workspaceVersions).values({
+    workspaceId: ws!.id,
+    n: 1,
+    model,
+    summary: 'ฉบับแรก: จากร่างข้อกำหนดและคำตอบของผู้ขอ',
+    source: 'seed',
+    authorKind: 'system',
+    added: counts.length,
+  })
+  await recordEvent(ctx, { type: 'workspace.opened', projectId: item.projectId, workItemId: item.id, taskId, payload: { workspaceId: ws!.id, taskId } })
+  return ws!.id
+}
+
+/** The newest attempt of a template task of the item (the task a workspace opened from its draft is bound to). */
+async function newestAttempt(tx: Tx, workItemId: string, stepKey: string, templateTaskKey: string) {
+  const [t] = await tx
+    .select()
+    .from(tasks)
+    .where(and(eq(tasks.workItemId, workItemId), eq(tasks.stepKey, stepKey), eq(tasks.templateTaskKey, templateTaskKey), isNull(tasks.supersededAt)))
+    .orderBy(desc(tasks.attempt), desc(tasks.createdAt))
+    .limit(1)
+  return t ?? null
+}
+
 /**
  * `POST /tasks/:id/workspace`: the workspace of the task's work item (created on first open, version 1 seeded by code
  * from the AI draft's fields and the requester's answers). Staff who see the project; only a task whose template asks
- * for the workspace.
+ * for the workspace, one it was turned on for (1.90.3), or the AI draft that feeds such a task (1.90.3: opened from the
+ * draft's page, bound to the newest attempt of the person's task, never moved by it).
  */
 export async function openWorkspace(deps: WorkDeps, me: Me, taskId: string): Promise<{ id: string }> {
   if (!me.isStaff) throw notFound()
@@ -333,31 +382,92 @@ export async function openWorkspace(deps: WorkDeps, me: Me, taskId: string): Pro
     if (!task || !(await staffSeesProject(tx, me, task.projectId))) throw notFound()
     const item = await lockItem(tx, task.workItemId)
     const def = await taskDefinition(tx, task, item)
-    const kind = def?.steps.find((s) => s.key === task.stepKey)?.tasks.find((t) => t.key === task.templateTaskKey)?.workspace
+    const bound = (await boundWorkspaces(tx, [item.id])).get(item.id) ?? []
+    const own = workspaceKindOf(def, task.stepKey, task.templateTaskKey, bound)
+    const draft = own ? null : draftWorkspaceOf(def, task.stepKey, task.templateTaskKey, bound)
+    const kind = own ?? draft?.kind
     if (!kind) throw invalidState('no_workspace')
     const [existing] = await tx.select().from(workspaces).where(and(eq(workspaces.workItemId, item.id), eq(workspaces.kind, kind)))
     if (existing) {
-      if (existing.taskId !== task.id && (await takesOver(tx, me, existing, task))) {
-        await tx.update(workspaces).set({ taskId: task.id, updatedAt: sql`now()` }).where(eq(workspaces.id, existing.id))
-        await recordEvent(ctx, { type: 'workspace.task_changed', projectId: item.projectId, workItemId: item.id, taskId: task.id, payload: { workspaceId: existing.id, from: existing.taskId, to: task.id } })
-      }
+      // Reading an archived project's workspace is fine; it is never moved there (security review of #178, L3).
+      if (own && existing.taskId !== task.id && !(await projectArchived(tx, item.projectId)) && (await takesOver(tx, me, existing, task))) await moveWorkspace(ctx, existing, task)
       return { id: existing.id }
     }
-    const model = seedModel({ requirements: await latestData(tx, item.id, 'requirements'), answers: await latestData(tx, item.id, 'questions') })
-    const [ws] = await tx.insert(workspaces).values({ projectId: item.projectId, workItemId: item.id, kind, taskId: task.id, headN: 1, createdBy: me.id }).returning()
-    const counts = diffModels(emptyModel(), model)
-    await tx.insert(workspaceVersions).values({
-      workspaceId: ws!.id,
-      n: 1,
-      model,
-      summary: 'ฉบับแรก: จากร่างข้อกำหนดและคำตอบของผู้ขอ',
-      source: 'seed',
-      authorKind: 'system',
-      added: counts.length,
-    })
-    await recordEvent(ctx, { type: 'workspace.opened', projectId: item.projectId, workItemId: item.id, taskId: task.id, payload: { workspaceId: ws!.id, taskId: task.id } })
-    return { id: ws!.id }
+    await requireOpenProject(tx, item.projectId)
+    const bindTo = own ? task.id : ((await newestAttempt(tx, item.id, task.stepKey, draft!.templateTaskKey))?.id ?? null)
+    return { id: await createWorkspace(ctx, me, item, kind, bindTo) }
   })
+}
+
+/**
+ * `POST /tasks/:id/workspace/enable` (1.90.3): turns the requirements workspace on for a person's requirements task of a
+ * work item on a workflow version from before 1.89.0, without restarting it. The task's PM, an admin or its assignee;
+ * the task open or in progress and its newest attempt; its template does not have the workspace already. Opens the
+ * workspace bound to the task (seeded as on first open), which from then on counts as the switch for that template
+ * task. Recorded as `workspace.enabled`.
+ */
+export async function enableWorkspace(deps: WorkDeps, me: Me, taskId: string): Promise<{ id: string }> {
+  if (!me.isStaff) throw notFound()
+  return runWork(deps, { id: me.id, kind: 'person' }, async (ctx) => {
+    const { tx } = ctx
+    // Security review of #178 (M2): lock the item first, then read the task under the lock (as the engine's lockTask),
+    // so a reassignment, submit or send-back that commits meanwhile is seen by the checks below.
+    const [ref] = await tx.select({ workItemId: tasks.workItemId, projectId: tasks.projectId }).from(tasks).where(eq(tasks.id, taskId))
+    if (!ref || !(await staffSeesProject(tx, me, ref.projectId))) throw notFound()
+    const item = await lockItem(tx, ref.workItemId)
+    const [task] = await tx.select().from(tasks).where(eq(tasks.id, taskId)).for('update')
+    if (!task) throw notFound()
+    const roles = (await memberRoles(tx, task.projectId, me.id)) ?? []
+    if (!me.isAdmin && !roles.includes('PM') && task.assigneeId !== me.id) throw forbidden()
+    // L3: an archived project takes no new workspace.
+    await requireOpenProject(tx, task.projectId)
+    const def = await taskDefinition(tx, task, item)
+    const tt = def ? findTemplateTask(def, task.stepKey, task.templateTaskKey) : undefined
+    if (!tt || tt.type !== 'human' || tt.role === 'REQUESTER' || inferTaskView(tt) !== 'requirements') throw invalidState('workspace_not_requirements')
+    // L1: the item still takes work and the task is in its current step.
+    if (item.state !== 'active' || task.stepKey !== item.currentStepKey) throw invalidState()
+    if (task.supersededAt || (task.state !== 'open' && task.state !== 'in_progress')) throw invalidState()
+    if (tt.workspace) throw invalidState('workspace_on')
+    const kind: WorkspaceKind = 'requirements'
+    const [existing] = await tx.select().from(workspaces).where(and(eq(workspaces.workItemId, item.id), eq(workspaces.kind, kind)))
+    let id: string
+    let from: string | null = null
+    if (existing) {
+      const [cur] = existing.taskId ? await tx.select().from(tasks).where(eq(tasks.id, existing.taskId)) : []
+      if (cur && cur.stepKey === task.stepKey && cur.templateTaskKey === task.templateTaskKey) {
+        // Already on for this template task. L2: an older attempt holding it hands it to this live one by the
+        // takes-over rule (as opening does), recorded; nothing more is turned on.
+        if (cur.id !== task.id && (await takesOver(tx, me, existing, task))) await moveWorkspace(ctx, existing, task)
+        return { id: existing.id }
+      }
+      // M1: another live task (a different template task) keeps it; only a closed, superseded or gone one gives it up.
+      if (cur && !cur.supersededAt && (cur.state === 'open' || cur.state === 'in_progress')) throw invalidState('workspace_bound')
+      // Re-review N1: after a send-back the binding is a superseded attempt; its live successor still holds it.
+      if (cur) {
+        const next = await newestAttempt(tx, item.id, cur.stepKey, cur.templateTaskKey)
+        if (next && (next.state === 'open' || next.state === 'in_progress')) throw invalidState('workspace_bound')
+      }
+      from = existing.taskId
+      await moveWorkspace(ctx, existing, task)
+      id = existing.id
+    } else {
+      id = await createWorkspace(ctx, me, item, kind, task.id)
+    }
+    await recordEvent(ctx, {
+      type: 'workspace.enabled',
+      projectId: item.projectId,
+      workItemId: item.id,
+      taskId: task.id,
+      payload: { workspaceId: id, taskId: task.id, stepKey: task.stepKey, templateTaskKey: task.templateTaskKey, from },
+    })
+    return { id }
+  })
+}
+
+/** Binds the workspace to `task`, recording where it came from (`workspace.task_changed`). */
+async function moveWorkspace(ctx: WorkCtx, ws: WorkspaceRow, task: typeof tasks.$inferSelect): Promise<void> {
+  await ctx.tx.update(workspaces).set({ taskId: task.id, updatedAt: sql`now()` }).where(eq(workspaces.id, ws.id))
+  await recordEvent(ctx, { type: 'workspace.task_changed', projectId: ws.projectId, workItemId: ws.workItemId, taskId: task.id, payload: { workspaceId: ws.id, from: ws.taskId, to: task.id } })
 }
 
 // ---------------------------------------------------------------------------------------------------------------

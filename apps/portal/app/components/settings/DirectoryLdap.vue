@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { DirectorySaveResult, DirectorySyncResult, DirectoryTestResult, DirectoryView } from '@yoda/shared'
 import { computed, onMounted, reactive, ref, useApi, useDateFormat, useI18n, watch } from '#imports'
-import { EMPLOYEE_ID_DEFAULT, SYNC_CHOICES, directoryBody, directoryCodeKey, directoryDirty, directoryFailure, directoryForm, directoryIssue, employeeIdSourceChange, isCleartext, isLdaps, switchVendor } from '~/utils/directory'
+import { EMPLOYEE_ID_DEFAULT, SYNC_CHOICES, directoryBody, directoryCodeKey, directoryDirty, directoryFailure, directoryFieldKey, bindDnSuggestions, directoryForm, directoryIssue, employeeIdSourceChange, isCleartext, isLdaps, switchVendor } from '~/utils/directory'
 import ConfirmDialog from '../ConfirmDialog.vue'
 
 /**
@@ -48,6 +48,8 @@ onMounted(() => {
 const provider = computed(() => view.value?.provider ?? null)
 const dirty = computed(() => directoryDirty(form, view.value))
 const issue = computed(() => directoryIssue(form, view.value))
+// A bare sign-in name as the bind DN: offer AD's two forms of it (1.90.2).
+const bindSuggest = computed(() => bindDnSuggestions(form))
 const ldaps = computed(() => isLdaps(form.connectionUrl))
 watch(ldaps, v => { if (v) form.startTls = false })
 watch(() => [form.connectionUrl, form.bindDn, form.bindPassword, form.startTls, form.vendor], () => (testResult.value = null))
@@ -79,12 +81,17 @@ function fail(e: unknown) {
     employeeConfirm.value = { links: f.count ?? view.value?.employeeIdLinks ?? 0 }
     return
   }
-  notice.value = { type: 'error', text: t(directoryCodeKey(f.code), { minutes: Math.max(1, Math.ceil((f.retryAfter ?? 60) / 60)) }) }
+  notice.value = { type: 'error', text: t(directoryCodeKey(f.code), { minutes: Math.max(1, Math.ceil((f.retryAfter ?? 60) / 60)), field: f.field ? t(directoryFieldKey(f.field)) : '', detail: f.detail ?? '' }) }
 }
 
 async function runTest(action: 'connection' | 'bind') {
-  busy.value = action
   notice.value = null
+  if (action === 'bind' && bindSuggest.value) {
+    testResult.value = null
+    notice.value = { type: 'error', text: t('settings.directory.bindDnBare', bindSuggest.value) }
+    return
+  }
+  busy.value = action
   try {
     const b = directoryBody(form)
     testResult.value = await api<DirectoryTestResult>('/admin/keycloak/directory/test', {
@@ -107,16 +114,18 @@ function showWarnings(r: DirectorySaveResult, okKey: string) {
   emit('saved')
 }
 
-async function save(confirmed = false) {
+// Only an explicit true confirms (1.90.2): a click handler bound as `@click="save"` passed the click event here, which
+// skipped the employee-ID confirmation and sent the event as confirmEmployeeIdChange (refused by core's schema).
+async function save(confirmed: boolean = false) {
   if (issue.value) return
-  if (!confirmed && employeeIdSourceChange(form, view.value)) {
+  if (confirmed !== true && employeeIdSourceChange(form, view.value)) {
     employeeConfirm.value = { links: view.value?.employeeIdLinks ?? 0 }
     return
   }
   busy.value = 'save'
   notice.value = null
   try {
-    showWarnings(await api<DirectorySaveResult>('/admin/keycloak/directory', { method: 'PUT', body: directoryBody(form, confirmed) }), 'settings.directory.saved')
+    showWarnings(await api<DirectorySaveResult>('/admin/keycloak/directory', { method: 'PUT', body: directoryBody(form, confirmed === true) }), 'settings.directory.saved')
     employeeConfirm.value = null
   } catch (e) {
     fail(e)
@@ -231,6 +240,13 @@ const lastSyncLine = computed(() => {
             <v-switch v-model="form.startTls" :disabled="ldaps" :label="t('settings.directory.startTls')" color="primary" inset hide-details="auto" :hint="ldaps ? t('settings.directory.startTlsLdaps') : t('settings.directory.startTlsHelp')" persistent-hint data-testid="directory-starttls" />
             <v-alert v-if="isCleartext(form) && form.connectionUrl.trim()" type="warning" variant="tonal" density="compact" class="dir-wide" data-testid="directory-cleartext">{{ t('settings.directory.cleartext') }}</v-alert>
             <v-text-field v-model="form.bindDn" :label="t('settings.directory.bindDn')" placeholder="CN=yoda-bind,OU=Service Accounts,DC=example,DC=org" spellcheck="false" autocomplete="off" :hint="t('settings.directory.bindDnHelp')" persistent-hint data-testid="directory-bind-dn" />
+            <v-alert v-if="bindSuggest" type="info" variant="tonal" density="compact" class="dir-wide" data-testid="directory-bind-dn-bare">
+              {{ t('settings.directory.bindDnBare', bindSuggest) }}
+              <div class="d-flex flex-wrap ga-2 mt-2">
+                <v-btn size="small" variant="outlined" data-testid="directory-bind-dn-use-upn" @click="form.bindDn = bindSuggest.upn">{{ bindSuggest.upn }}</v-btn>
+                <v-btn size="small" variant="outlined" data-testid="directory-bind-dn-use-downlevel" @click="form.bindDn = bindSuggest.downLevel">{{ bindSuggest.downLevel }}</v-btn>
+              </div>
+            </v-alert>
             <v-text-field
               v-model="form.bindPassword"
               :label="t('settings.directory.bindPassword')"
@@ -292,7 +308,7 @@ const lastSyncLine = computed(() => {
           </div>
 
           <div class="d-flex flex-wrap align-center ga-3 mt-5">
-            <v-btn color="primary" prepend-icon="mdi-content-save-outline" :loading="busy === 'save'" :disabled="!!busy || !dirty || !!issue" data-testid="directory-save" @click="save">{{ t('settings.directory.save') }}</v-btn>
+            <v-btn color="primary" prepend-icon="mdi-content-save-outline" :loading="busy === 'save'" :disabled="!!busy || !dirty || !!issue" data-testid="directory-save" @click="save()">{{ t('settings.directory.save') }}</v-btn>
             <span v-if="dirty && issue" class="setting-meta">{{ t(issue) }}</span>
           </div>
           <v-alert v-if="notice" :type="notice.type" variant="tonal" density="compact" class="mt-3" data-testid="directory-notice">{{ notice.text }}</v-alert>

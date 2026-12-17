@@ -8,7 +8,7 @@ import { projectLanguages, toTeamLanguage } from '../ai/language.js'
 import { modelForPrompt, type TurnDeps } from './turn.js'
 import { recordEvent, runWork } from '../work/context.js'
 import { submitTask } from '../work/engine.js'
-import { aiBlocked, canEditWorkspace, lockWorkspace, takeIntroTurn, versionOf, visibleWorkspace } from './service.js'
+import { aiBlocked, canEditWorkspace, lockWorkspace, requireOpenProject, takeIntroTurn, versionOf, visibleWorkspace } from './service.js'
 
 /**
  * The SRS from a workspace version (1.89.0, §9): the sections, tables and diagrams by template from the model (no AI
@@ -54,6 +54,8 @@ async function introFor(deps: TurnDeps, me: Me, ws: Awaited<ReturnType<typeof vi
   if (!write || !(await canEditWorkspace(deps.db, me, ws)) || (await aiBlocked(deps.db, ws, deps.ai))) return null
   if (!(await takeIntroTurn(deps.db, me, ws))) return null
   const intro = await introOf(deps, me, ws.projectId, ws.workItemId, title, model)
+  // Re-review N3: kept only when the person may still change it (not archived, still an editor) after the AI call.
+  if (intro && !(await canEditWorkspace(deps.db, me, ws))) return null
   if (intro) await deps.db.update(workspaceVersions).set({ intro }).where(and(eq(workspaceVersions.id, v.id), isNull(workspaceVersions.intro)))
   return intro
 }
@@ -97,6 +99,7 @@ export async function handOff(deps: TurnDeps, me: Me, id: string, input: z.infer
   const taskId = ws.taskId
   await runWork(deps, { id: me.id, kind: 'person' }, async (ctx) => {
     const locked = await lockWorkspace(ctx.tx, ws.id)
+    await requireOpenProject(ctx.tx, ws.projectId)
     if (locked.taskId !== taskId) throw new HttpError(409, { error: 'invalid_state', reason: 'task_changed' })
     if (locked.agreedN !== input.n) throw invalidState('not_newest_agreed')
     await submitTask(ctx, me, taskId, { text, attachmentIds: [], data: toRequirementsData(model), workspace: { workspaceId: ws.id, versionN: input.n } }, undefined, langs.team)

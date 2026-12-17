@@ -70,6 +70,7 @@ import { floorGaps, requiredTags } from '../workflow/policy.js'
 import { calibrationOf, projectWorkflows, settleSuggestion } from '../workflow/select.js'
 import { captureDecision, captureOnAccept } from '../knowledge/capture.js'
 import { recordEvent, type WorkCtx } from './context.js'
+import { boundWorkspaces, workspaceKindOf } from '../workspace/enabled.js'
 import { checkAdvanceGuards, guardText, type GuardTrip } from './guards.js'
 import { ownerFloorBarred } from './assign.js'
 import { createTaskAttempt } from './tasks.js'
@@ -1274,7 +1275,8 @@ const RESULT_MAX = 50000
 async function workspaceResult(tx: Tx, item: WorkItemRow, task: TaskRow, result: TaskResult): Promise<TaskResult> {
   const def = task.templateId ? await templateById(tx, task.templateId) : await definitionOf(tx, item)
   const tt = def ? findTemplateTask(def, task.stepKey, task.templateTaskKey) : undefined
-  if (!tt?.workspace) throw new HttpError(422, { error: 'view_mismatch' })
+  // 1.90.3: or the workspace turned on for this template task (an item on an older workflow version).
+  if (!tt || !workspaceKindOf(def, task.stepKey, task.templateTaskKey, (await boundWorkspaces(tx, [item.id])).get(item.id))) throw new HttpError(422, { error: 'view_mismatch' })
   if (result.text.length > RESULT_MAX) throw new HttpError(422, { error: 'result_too_long' })
   const { data, ...rest } = result
   return data && !viewMisfit(tt, data.view) ? { ...rest, data } : rest

@@ -986,7 +986,8 @@
       "alternative_parked": "Requirements alternative parked",
       "screen_created": "Mock screen sketched",
       "pin_added": "Comment pinned on the requirement",
-      "polish_requested": "Screens sent to a runner to polish"
+      "polish_requested": "Screens sent to a runner to polish",
+      "enabled": "Requirements workspace turned on for a task started before it existed"
     },
     "request": {
       "filed": "Request filed in the inbox",
@@ -3639,7 +3640,8 @@
       "startTlsHelp": "Encrypt an ldap:// connection. Without it, passwords cross the network unencrypted: use it unless the network is trusted.",
       "startTlsLdaps": "ldaps:// is encrypted already",
       "bindDn": "Bind DN",
-      "bindDnHelp": "A read-only service account, such as CN=yoda-bind,OU=Service Accounts,DC=example,DC=org",
+      "bindDnBare": "AD does not accept a bare username as the bind DN. Add the domain: as a UPN, {upn}, or as {downLevel} (the domain is guessed from the users DN; check it with your AD admin), or use the account's full DN.",
+      "bindDnHelp": "Use a dedicated read-only service account, not a person's own account (when that person's password changes or the account is locked, every directory sign-in stops), as its full DN, such as CN=yoda-bind,OU=Service Accounts,DC=example,DC=org, or for AD its UPN, such as yoda-bind{'@'}example.org, or EXAMPLE\\yoda-bind. A bare username does not work.",
       "bindPassword": "Bind password",
       "passwordHelp": "Kept in Keycloak only, never shown again",
       "passwordSet": "Set in Keycloak. Leave empty to keep it; a new URL or bind DN needs it again.",
@@ -3647,7 +3649,7 @@
       "testConnection": "Test connection",
       "testBind": "Test sign-in",
       "testOk": {
-        "connection": "Keycloak reached the directory.",
+        "connection": "Keycloak reached the directory. The bind DN and password are not checked yet: use Test sign-in for them.",
         "bind": "Keycloak signed in to the directory as the bind DN."
       },
       "usersDn": "Users DN",
@@ -3681,7 +3683,7 @@
       "saved": "Saved in Keycloak. Sync all users to import the accounts now.",
       "issue": {
         "url": "Enter an ldaps:// or ldap:// URL",
-        "bindDn": "Enter the bind DN",
+        "bindDn": "Enter the bind DN as a full DN (CN=…,DC=…) or for AD user{'@'}domain or DOMAIN\\user",
         "usersDn": "Enter the users DN",
         "usernameAttribute": "Enter the username attribute",
         "password": "Enter the bind password",
@@ -3733,7 +3735,9 @@
         "host_unknown": "Cannot reach the host: the name does not resolve. Check the URL.",
         "connect_failed": "Cannot reach the host: the connection was refused or timed out. Check the URL, the port and the firewall.",
         "tls_untrusted": "TLS failed: Keycloak does not trust the directory's certificate. Upload your organisation's CA below and restart Keycloak, or check the host name in the certificate.",
-        "bind_failed": "Wrong bind credentials: the directory refused the bind DN or password.",
+        "invalid_field": "Yoda did not accept the value of {field}. Check it and try again.",
+        "keycloak_refused": "Keycloak refused the request: {detail}",
+        "bind_failed": "Wrong bind credentials: the directory refused the bind DN or password (AD says data 52e). Check the password, and enter the bind DN as the account's full DN, such as CN=yoda-bind,OU=Service Accounts,DC=example,DC=org (the CN is often the display name, not the sign-in name), or as its UPN, such as yoda-bind{'@'}example.org, or EXAMPLE\\yoda-bind, not a bare username.",
         "users_dn_not_found": "Saved, but the users DN was not found in the directory. Check it.",
         "staff_group_not_found": "Saved, but the AD group was not found, so the staff group did not change. Check the group DN.",
         "staff_group_locked": "Saved, but STAFF_GROUP in .env sets the staff group: change it there.",
@@ -10636,7 +10640,11 @@
       "title": "Requirements workspace",
       "hint": "Talk with the AI and see the requirement as a story map and diagrams. Every change is a version you can go back to; the SRS it makes is handed in as this task's result.",
       "open": "Open the workspace",
-      "failed": "The workspace did not open. Try again."
+      "failed": "The workspace did not open. Try again.",
+      "draftHint": "This draft is the first version of this item's requirements workspace. Open it to see the story map and diagrams, or for the BA to carry on there.",
+      "enable": "Turn on the workspace",
+      "enableHint": "This item started before the requirements workspace existed. Turn it on without restarting the item: it starts from the requirements draft and the requester's answers, and the item's history records it.",
+      "enableFailed": "The workspace could not be turned on. Try again."
     },
     "chat": {
       "title": "Gather the requirement with the AI",

@@ -73,7 +73,10 @@ export function testCode(message: string | undefined): string {
   const m = message ?? ''
   if (/UnknownHost/i.test(m)) return 'host_unknown'
   if (/SSL|TLS|certificate|PKIX|handshake/i.test(m)) return 'tls_untrusted'
-  if (/Authentication|InvalidCredentials|credential/i.test(m)) return 'bind_failed'
+  // Keycloak's own refusal to use the saved password for another server or bind DN (1.90.2): not a wrong password.
+  if (/CredentialReentryRequired/i.test(m)) return 'bind_password_required'
+  // InvalidName: the directory refused the bind DN's form (LDAP error 34), e.g. a bare username (1.90.2).
+  if (/Authentication|InvalidCredentials|credential|InvalidName/i.test(m)) return 'bind_failed'
   if (/SocketReset|Connect|Communication|Timeout|timed out|unreachable|refused|NoRoute/i.test(m)) return 'connect_failed'
   return 'failed'
 }
@@ -329,15 +332,15 @@ export class Directory {
 
   /**
    * The saved password may only go to the server and account it was saved for: a changed URL or bind DN needs a new
-   * one (8.6). Returns the provider id to use the saved password with, or null when a new one is given.
+   * one (8.6). Returns the provider to use the saved password with, or null when a new one is given.
    */
-  private savedPasswordFor(body: DirectoryConnection & { bindPassword?: string | undefined }, ours: Component | null): string | null {
+  private savedPasswordFor(body: DirectoryConnection & { bindPassword?: string | undefined }, ours: Component | null): Component | null {
     if (body.bindPassword) return null
     if (!ours || !one(ours.config, 'bindCredential')) throw new DirectoryError('bind_password_required')
     const sameUrl = (one(ours.config, 'connectionUrl') ?? '').replace(/\/$/, '').toLowerCase() === body.connectionUrl.replace(/\/$/, '').toLowerCase()
     const sameDn = (one(ours.config, 'bindDn') ?? '') === body.bindDn
     if (!sameUrl || !sameDn) throw new DirectoryError('bind_password_required')
-    return ours.id
+    return ours
   }
 
   /** Test connection (`connection`) or Test sign-in as the bind DN (`bind`), through Keycloak. */
@@ -349,10 +352,18 @@ export class Directory {
       // Test connection needs no password: it binds only when it has one.
       let componentId: string | null = null
       let credential = body.bindPassword ?? ''
+      // Keycloak hands out the saved password only for its own URL and bind DN, compared as it stores them (a URL
+      // made in the console may end in a slash): the URL goes as stored (1.90.2), else Keycloak refuses with
+      // CredentialReentryRequired.
+      let connectionUrl = body.connectionUrl.replace(/\/$/, '')
       if (action === 'bind' || !body.bindPassword) {
         try {
-          componentId = this.savedPasswordFor(body, provider)
-          if (componentId) credential = SECRET_MASK
+          const saved = this.savedPasswordFor(body, provider)
+          if (saved) {
+            componentId = saved.id
+            credential = SECRET_MASK
+            connectionUrl = one(saved.config, 'connectionUrl') ?? connectionUrl
+          }
         } catch (err) {
           if (action === 'bind') throw err
         }
@@ -362,7 +373,7 @@ export class Directory {
         '/testLDAPConnection',
         {
           action: action === 'bind' ? 'testAuthentication' : 'testConnection',
-          connectionUrl: body.connectionUrl.replace(/\/$/, ''),
+          connectionUrl,
           bindDn: body.bindDn,
           bindCredential: credential,
           ...(componentId ? { componentId } : {}),
@@ -427,6 +438,9 @@ export class Directory {
     let id: string
     if (ours) {
       const next: Config = { ...ours.config, ...config, bindCredential: [body.bindPassword ?? SECRET_MASK] }
+      // Keeping the saved password: the URL stays as Keycloak has it (the same server, as the test checked), else
+      // Keycloak refuses the change without the password again (1.90.2).
+      if (!body.bindPassword && ours.config.connectionUrl) next.connectionUrl = ours.config.connectionUrl
       if (!body.userFilter) delete next.customUserSearchFilter
       await this.kc.request('PUT', `/components/${encodeURIComponent(ours.id)}`, { ...ours, config: next })
       id = ours.id

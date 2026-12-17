@@ -25,7 +25,7 @@ import { jsonValues } from '../ai/json-output.js'
 import { projectLanguages, toTeamLanguage } from '../ai/language.js'
 import { decideStep, recordFallback, runStep, type StepDeps, type StepProfile } from '../ai/steps.js'
 import { runWork } from '../work/context.js'
-import { aiBlocked, alternativeOf, endTurn, headOf, lockAlternative, lockWorkspace, putVersion, recentChat, requireEdit, startTurn, versionOf, visibleWorkspace, workspaceView, type AlternativeRow, type WorkspaceRow } from './service.js'
+import { aiBlocked, alternativeOf, canEditWorkspace, endTurn, headOf, lockAlternative, lockWorkspace, putVersion, recentChat, requireEdit, startTurn, versionOf, visibleWorkspace, workspaceView, type AlternativeRow, type WorkspaceRow } from './service.js'
 import { markPinsSent, openPinsForTurn, sketchScreen, tieTurnRounds } from './screens.js'
 
 /**
@@ -364,6 +364,11 @@ async function runTurn(deps: TurnDeps, me: Me, ws: WorkspaceRow, message: string
     // The alternative may have been parked or adopted meanwhile: then the turn's change is not kept (its rounds stay).
     const lockedLine = line ? await lockAlternative(ctx.tx, locked, line.id).catch(() => null) : null
     let n: number | null = null
+    // Re-review N3: the project archived, or the person's edit rights gone, while the AI worked: no version lands.
+    if (changed && !(await canEditWorkspace(ctx.tx, me, locked))) {
+      await ctx.tx.insert(workspaceMessages).values({ workspaceId: ws.id, authorKind: 'ai', personId: me.id, text: failText('not_editor'), aiRunId: runId, alternativeId: line?.id ?? null })
+      return
+    }
     if (changed && (!line || lockedLine)) {
       // A person's edit landed while the AI worked: the turn's operations go on top of the newer head when they still
       // apply; else the AI's whole model is kept (the person's edit stays in the history, one restore away).
@@ -393,6 +398,7 @@ function failText(reason: string): string {
       budget_exceeded: 'งบ AI ของโครงการไม่พอสำหรับรอบนี้ ยังแก้ข้อกำหนดเองบนภาพได้ตามปกติ',
       no_ai: 'โครงการนี้ไม่ส่งข้อมูลให้ AI ยังแก้ข้อกำหนดเองบนภาพได้ตามปกติ',
       ai_unavailable: 'ตอนนี้ใช้ AI ไม่ได้ ยังแก้ข้อกำหนดเองบนภาพได้ตามปกติ',
+      not_editor: 'ระหว่างที่ AI ทำงาน คุณแก้พื้นที่ทำงานนี้ไม่ได้แล้ว (โครงการถูกเก็บหรือสิทธิ์เปลี่ยน) ข้อกำหนดจึงไม่เปลี่ยน',
     }[reason] ?? 'AI ทำรอบนี้ไม่สำเร็จ ไม่มีอะไรเปลี่ยน ลองส่งข้อความอีกครั้งได้'
   )
 }

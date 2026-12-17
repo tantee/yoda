@@ -54,7 +54,7 @@ const memoryState: DirectoryState = {
 const dir = new Directory({
   admin,
   store,
-  policy: { lookup: async (h) => (h === 'ldap.test' || h === 'nohost.test' ? [{ address: '10.99.0.10', family: 4 }] : Promise.reject(new Error('ENOTFOUND'))) },
+  policy: { lookup: async (h) => (h === 'ldap.test' || h === 'ad.test' || h === 'nohost.test' ? [{ address: '10.99.0.10', family: 4 }] : Promise.reject(new Error('ENOTFOUND'))) },
   truststore,
   staffGroup: () => staffGroup,
   state: memoryState,
@@ -116,6 +116,10 @@ describe.skipIf(!on)('the directory against a real Keycloak and OpenLDAP', { tim
     expect(await t({ action: 'connection' })).toMatchObject({ ok: true })
     expect(await t({ action: 'bind', bindPassword: env.E2E_BIND_PW! })).toMatchObject({ ok: true })
     expect(await t({ action: 'bind', bindPassword: 'wrong-placeholder' })).toMatchObject({ ok: false, code: 'bind_failed' })
+    // Keycloak's testConnection does not bind with the password: a wrong one still passes it (1.90.2).
+    expect(await t({ action: 'connection', bindPassword: 'wrong-placeholder' })).toMatchObject({ ok: true })
+    // A UPN (AD's form) goes to the directory as typed; OpenLDAP refuses its form (error 34), shown as a wrong bind.
+    expect(await t({ action: 'bind', bindPassword: env.E2E_BIND_PW!, bindDn: 'yoda-bind@example.org' })).toMatchObject({ ok: false, code: 'bind_failed' })
     expect(await t({ action: 'connection', connectionUrl: 'ldap://nohost.test:389' })).toMatchObject({ ok: false, code: 'host_unknown' })
     expect(await t({ action: 'connection', connectionUrl: 'ldap://ldap.test:1389' })).toMatchObject({ ok: false, code: 'connect_failed' })
     expect(await t({ action: 'connection', connectionUrl: 'ldaps://ldap.test:636' })).toMatchObject({ ok: false, code: 'tls_untrusted' })
@@ -133,6 +137,11 @@ describe.skipIf(!on)('the directory against a real Keycloak and OpenLDAP', { tim
     expect(comps[0]!.config.editMode).toEqual(['READ_ONLY'])
     expect(comps[0]!.config.connectionTrace).toEqual(['false'])
     expect(comps[0]!.config.bindCredential).toEqual(['**********'])
+    // Test sign-in with the box empty: Keycloak's saved password, through the provider's id (1.90.2); a typed wrong
+    // one is tried as typed; another bind DN needs the password again.
+    expect(await t({ action: 'bind' })).toMatchObject({ ok: true })
+    expect(await t({ action: 'bind', bindPassword: 'wrong-placeholder' })).toMatchObject({ ok: false, code: 'bind_failed' })
+    expect(await t({ action: 'bind', bindDn: 'cn=someone,ou=Services,dc=example,dc=org' })).toMatchObject({ ok: false, code: 'bind_password_required' })
 
     // Fixed, with employee ID and staff by group, the old default group removed. Turning the employee ID on needs
     // the admin's confirmation, and holds automatic links for an HR admin.
@@ -202,5 +211,30 @@ describe.skipIf(!on)('the directory against a real Keycloak and OpenLDAP', { tim
     expect(staffGroup).toBe('/yoda-staff')
     expect((await dir.view()).provider).toBeNull()
     expect((await admin.request<unknown[]>('GET', '/users?username=alice&exact=true')).data).toEqual([])
+
+    // AD's bind names (1.90.2), through ad.test (bind-proxy.mjs, which binds them as AD does): a UPN and DOMAIN\name,
+    // for a service account and for a person whose CN is a Thai name with a space (sign-in name 014281); and that
+    // Thai CN as a DN. Each passes Test sign-in and fails it with a wrong password; then saved, synced, signed in with.
+    const AD = { ...FORM, connectionUrl: 'ldap://ad.test:389' }
+    const pw = env.E2E_BIND_PW!
+    const THAI_DN = 'cn=สมชาย ใจดี,ou=New User,dc=example,dc=org'
+    for (const bindDn of ['yoda-bind@example.org', 'EXAMPLE\\yoda-bind', '014281@example.org', 'EXAMPLE\\014281', THAI_DN]) {
+      expect(await dir.test({ ...AD, bindDn, action: 'connection' }), bindDn).toMatchObject({ ok: true })
+      expect(await dir.test({ ...AD, bindDn, action: 'bind', bindPassword: pw }), bindDn).toMatchObject({ ok: true })
+      expect(await dir.test({ ...AD, bindDn, action: 'bind', bindPassword: 'wrong-placeholder' }), bindDn).toMatchObject({ ok: false, code: 'bind_failed' })
+    }
+    await dir.save({ ...AD, bindDn: '014281@example.org', bindPassword: pw }, actor)
+    expect(await dir.test({ ...AD, bindDn: '014281@example.org', action: 'bind' })).toMatchObject({ ok: true })
+    expect(await dir.sync('full')).toMatchObject({ ok: true, failed: 0 })
+    expect(await token('alice', env.E2E_USER_PW!)).toMatchObject({ preferred_username: 'alice' })
+    await dir.save({ ...AD, bindDn: 'EXAMPLE\\014281', bindPassword: pw }, actor)
+    expect(await dir.sync('changed')).toMatchObject({ ok: true })
+    await dir.save({ ...AD, bindDn: THAI_DN, bindPassword: pw }, actor)
+    // A resave that keeps the saved password, as the card's Save does with the box empty.
+    await dir.save({ ...AD, bindDn: THAI_DN, changedSyncMinutes: 30 }, actor)
+    expect((await dir.view()).provider).toMatchObject({ bindDn: THAI_DN, changedSyncMinutes: 30, bindPasswordSet: true })
+    expect(await dir.sync('full')).toMatchObject({ ok: true, failed: 0 })
+    expect(await token('bob', env.E2E_USER_PW!)).toMatchObject({ preferred_username: 'bob' })
+    await dir.off('remove_users', actor)
   })
 })

@@ -955,7 +955,9 @@ Keycloak; with your organisation's Keycloak it shows a short note, and the feder
 ![The Directory (AD/LDAP) card in System settings → Sign-in](images/admin-settings-directory.webp)
 
 - **Connection:** pick **Active Directory** or **Other LDAP**, then the connection URL (`ldaps://dc01.example.org:636`,
-  or `ldap://…:389` with **StartTLS**), the bind DN and password of a read-only service account, the users DN
+  or `ldap://…:389` with **StartTLS**), the bind DN and password of a read-only service account (the bind DN as a
+  full DN, or for AD the account's UPN `014281@example.org` or down-level name `EXAMPLE\014281` (1.90.2); a bare
+  sign-in name does not bind, and the card offers both forms for it), the users DN
   (`OU=Staff,DC=example,DC=org`), the username attribute (`sAMAccountName` for AD, `uid` for most LDAP), the search
   scope, an optional LDAP filter (in parentheses) and how often Keycloak fetches changed users. Edit mode is always
   **READ_ONLY**: Yoda never writes to the directory, and passwords stay there (Keycloak checks them at sign-in).
@@ -965,7 +967,13 @@ Keycloak; with your organisation's Keycloak it shows a short note, and the feder
   and leaving the box empty keeps it. Changing the URL or the bind DN asks for it again. Saving, turning off, the CA
   and the Keycloak restart need a recent sign-in (re-authentication), like other sign-in settings.
 - **Test connection** and **Test sign-in** run Keycloak's own check from inside Keycloak and say what failed, in
-  Thai: the host does not answer, the certificate is not trusted, the bind DN or password is wrong. The addresses go
+  Thai: the host does not answer, the certificate is not trusted, the bind DN or password is wrong. **Test
+  connection** does not check the bind DN or password (Keycloak only reaches the server), so it can pass while **Test
+  sign-in** fails: Keycloak's log then shows `error code 49`, and AD adds `data 52e` (wrong account or password).
+  Check the password and the bind DN's form: the CN in a DN is often the display name, not the sign-in name, and the
+  UPN avoids that. With the password box empty, both tests use the saved password. Use a dedicated read-only service
+  account rather than a person's own account: when that person's password changes or the account is locked, every
+  directory sign-in stops. A Save that fails says which field core refused, or Keycloak's own reason. The addresses go
   through core's outbound checks: Yoda's own services, by compose name, this install's container names (`<project>-<service>-N`,
   with the compose project read from core's own volume mounts, plus what Docker's DNS answers when core starts and
   every few minutes after) or address, are refused, while another host whose

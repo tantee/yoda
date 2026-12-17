@@ -102,6 +102,9 @@ describe('directory helpers', () => {
     expect(testCode('SocketReset')).toBe('connect_failed')
     expect(testCode('SSLHandshakeFailed')).toBe('tls_untrusted')
     expect(testCode('AuthenticationFailure')).toBe('bind_failed')
+    // The directory refused the bind DN's form (LDAP error 34); Keycloak refused to use the saved password (1.90.2).
+    expect(testCode('InvalidName')).toBe('bind_failed')
+    expect(testCode('CredentialReentryRequired')).toBe('bind_password_required')
     expect(testCode('something new')).toBe('failed')
   })
 
@@ -196,6 +199,76 @@ describe('tests through Keycloak\'s testLDAPConnection', () => {
   it('bind without a password before anything is saved: bind_password_required', async () => {
     await boot()
     expect((await test({ ...FORM, action: 'bind' })).json().code).toBe('bind_password_required')
+  })
+
+  it('Test connection does not check the password; Test sign-in does, typed or saved (1.90.2)', async () => {
+    await boot()
+    // As Keycloak does: testConnection only reaches the server, so a wrong password still passes it.
+    expect((await test({ ...FORM, action: 'connection', bindPassword: 'wrong-placeholder' })).json()).toMatchObject({ ok: true })
+    expect((await test({ ...FORM, action: 'bind', bindPassword: 'wrong-placeholder' })).json()).toMatchObject({ ok: false, code: 'bind_failed' })
+    expect((await save({ ...FORM, bindPassword: BIND_PW })).statusCode).toBe(200)
+    const sent = () => kc.state.calls.filter((c) => c.includes('testLDAPConnection')).length
+    // The box empty: the saved password, through the provider's id and Keycloak's mask.
+    const before = sent()
+    expect((await test({ ...FORM, action: 'bind' })).json()).toEqual({ ok: true, action: 'bind', code: null })
+    expect(sent()).toBe(before + 1)
+    // Typed: that one, right or wrong.
+    expect((await test({ ...FORM, action: 'bind', bindPassword: BIND_PW })).json()).toMatchObject({ ok: true })
+    expect((await test({ ...FORM, action: 'bind', bindPassword: 'wrong-placeholder' })).json()).toMatchObject({ ok: false, code: 'bind_failed' })
+    // Another bind DN with the box empty: the password again, never the saved one.
+    expect((await test({ ...FORM, action: 'bind', bindDn: 'CN=someone-else,OU=Services,DC=example,DC=org' })).json().code).toBe('bind_password_required')
+  })
+
+  it('an AD bind account by its UPN or DOMAIN\\name: tested, saved, audited; a bare sign-in name is refused (1.90.2)', async () => {
+    await boot()
+    for (const bindDn of ['yoda-bind@example.org', 'EXAMPLE\\yoda-bind']) {
+      expect((await test({ ...FORM, action: 'bind', bindDn, bindPassword: BIND_PW })).json(), bindDn).toMatchObject({ ok: true })
+      expect((await test({ ...FORM, action: 'bind', bindDn, bindPassword: 'wrong-placeholder' })).json().code, bindDn).toBe('bind_failed')
+      expect((await save({ ...FORM, bindDn, bindPassword: BIND_PW })).statusCode, bindDn).toBe(200)
+      expect(kc.provider()!.config.bindDn).toEqual([bindDn])
+      // The box empty: the saved password, for the same account.
+      expect((await test({ ...FORM, action: 'bind', bindDn })).json(), bindDn).toMatchObject({ ok: true })
+      expect((await save({ ...FORM, bindDn, changedSyncMinutes: 30 })).statusCode, bindDn).toBe(200)
+    }
+    const rows = await (await testDb()).select().from(settingsAudit)
+    expect(rows.some((r) => JSON.stringify(r.newValue).includes('EXAMPLE\\\\yoda-bind'))).toBe(true)
+    const bare = await test({ ...FORM, action: 'bind', bindDn: '014281', bindPassword: BIND_PW })
+    expect(bare.statusCode).toBe(400)
+    expect(bare.json().issues[0].path).toEqual(['bindDn'])
+  })
+
+  it('a first save with or without the employee ID, and a resave, need no confirmation flag; a non-boolean one is refused by name (1.90.2)', async () => {
+    await boot()
+    const { confirmEmployeeIdChange: _c, ...plain } = { ...FORM, confirmEmployeeIdChange: true }
+    expect((await save({ ...plain, bindPassword: BIND_PW })).statusCode).toBe(200)
+    expect((await save({ ...plain, changedSyncMinutes: 30 })).statusCode).toBe(200)
+    // Turning the employee ID on is confirmed (M2); the flag as the portal now always sends it.
+    expect((await save({ ...plain, employeeIdAttribute: 'employeeID', confirmEmployeeIdChange: false })).json()).toMatchObject({ error: 'invalid_state', reason: 'employee_id_confirm' })
+    expect((await save({ ...plain, employeeIdAttribute: 'employeeID', confirmEmployeeIdChange: true })).statusCode).toBe(200)
+    // What the card sent before 1.90.2 (the click event as the flag): a 400 that names the field.
+    const r = await save({ ...plain, confirmEmployeeIdChange: { isTrusted: true } })
+    expect(r.statusCode).toBe(400)
+    expect(r.json()).toMatchObject({ error: 'validation', issues: [{ path: ['confirmEmployeeIdChange'], code: 'invalid_type' }] })
+  })
+
+  it('Keycloak refusing a change: its reason in the answer, never only "failed" (1.90.2)', async () => {
+    await boot()
+    kc.refuseOn((method, path) => (method === 'POST' && path === '/admin/realms/yoda/components' ? 'Could not create component: example reason' : null))
+    const r = await save({ ...FORM, bindPassword: BIND_PW })
+    expect(r.statusCode).toBe(422)
+    expect(r.json()).toEqual({ error: 'directory_failed', reason: 'keycloak_http_400', detail: 'Could not create component: example reason' })
+    expect(r.body).not.toContain(BIND_PW)
+  })
+
+  it('a provider made in the console with a trailing slash on its URL: the saved password still works (1.90.2)', async () => {
+    await boot()
+    expect((await save({ ...FORM, bindPassword: BIND_PW })).statusCode).toBe(200)
+    const p = kc.provider()!
+    p.config.connectionUrl = [`${FORM.connectionUrl}/`]
+    expect((await test({ ...FORM, action: 'bind' })).json()).toEqual({ ok: true, action: 'bind', code: null })
+    // A save that keeps the password keeps Keycloak's URL as it is (Keycloak refuses a changed one without it).
+    expect((await save({ ...FORM, changedSyncMinutes: 30 })).statusCode).toBe(200)
+    expect(kc.provider()!.config.connectionUrl).toEqual([`${FORM.connectionUrl}/`])
   })
 })
 

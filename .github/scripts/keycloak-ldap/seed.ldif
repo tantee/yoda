@@ -23,6 +23,19 @@ cn: yoda-bind
 sn: Service
 userPassword: @BINDPW@
 
+# A bind account named as AD names a person: a Thai CN with a space, under an OU with a space (1.90.2). Its sign-in
+# name, 014281, binds as 014281@example.org or EXAMPLE\014281 through bind-proxy.mjs.
+dn: ou=New User,dc=example,dc=org
+objectClass: organizationalUnit
+ou: New User
+
+# cn=สมชาย ใจดี,ou=New User,dc=example,dc=org
+dn:: Y2494Liq4Lih4LiK4Liy4LiiIOC5g+C4iOC4lOC4tSxvdT1OZXcgVXNlcixkYz1leGFtcGxlLGRjPW9yZw==
+objectClass: person
+cn:: 4Liq4Lih4LiK4Liy4LiiIOC5g+C4iOC4lOC4tQ==
+sn: Thai
+userPassword: @BINDPW@
+
 dn: uid=alice,ou=People,dc=example,dc=org
 objectClass: inetOrgPerson
 uid: alice
