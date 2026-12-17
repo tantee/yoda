@@ -2,7 +2,8 @@ import { createHash } from 'node:crypto'
 import { MOCK_HTML_MAX_BYTES, MOCK_RUNTIME } from '@yoda/shared'
 import { describe, expect, it } from 'vitest'
 import { parse } from 'parse5'
-import { maskMockData, MOCK_CSP, MOCK_RUNTIME_HASH, mockDataProblems, mockDocument, mockMarkupSafe, sanitizeMockHtml, storedMock, thaiIdValid } from '../src/workspace/mock.js'
+import { sanitizeIsolated } from '../src/workspace/mock-isolated.js'
+import { maskMockData, MOCK_CSP, mockTooComplex, MOCK_DEPTH_MAX, MOCK_RUNTIME_HASH, mockDataProblems, mockDocument, mockMarkupSafe, sanitizeMockHtml, storedMock, thaiIdValid } from '../src/workspace/mock.js'
 import { inlinePrototypePage, protoPath } from '../src/workspace/screens.js'
 
 /**
@@ -116,6 +117,32 @@ describe('mock page sanitizer', () => {
     expect(mockMarkupSafe('<html><body><img src="https://x.example/a.png"></body></html>')).toBe(false)
     expect(mockMarkupSafe('<html><body><img src="data:image/png;base64,AAAA"></body></html>')).toBe(true)
   })
+
+  // Security re-review of PR #181, M3: parse5 is quadratic in the nesting depth (80 000 nested divs took 18 s).
+  it('M3: refuses a page nested too deep or with too many tags before parsing it, at once', () => {
+    const t0 = performance.now()
+    expect(() => sanitizeMockHtml('<div>'.repeat(80_000))).toThrow('mock_too_complex')
+    expect(() => sanitizeMockHtml('<div></x>'.repeat(80_000))).toThrow('mock_too_complex')
+    expect(() => sanitizeMockHtml('<b id=1>'.repeat(240_000))).toThrow('mock_too_complex')
+    expect(() => sanitizeMockHtml('<span>a</span>'.repeat(40_000))).toThrow('mock_too_complex')
+    expect(performance.now() - t0).toBeLessThan(500)
+    expect(mockTooComplex(`${'<div>'.repeat(MOCK_DEPTH_MAX)}${'</div>'.repeat(MOCK_DEPTH_MAX)}`)).toBe(false)
+    expect(mockTooComplex('<div>'.repeat(MOCK_DEPTH_MAX + 1))).toBe(true)
+    // Ordinary pages pass: unclosed rows and cells, list items and paragraphs, raw text with tags in it.
+    expect(mockTooComplex(`<table>${'<tr><td>a<td>b'.repeat(3000)}</table><ul>${'<li>x'.repeat(3000)}</ul>${'<p>y'.repeat(3000)}<style>${'<div>'.repeat(5000)}</style>`)).toBe(false)
+    // The worst cases that pass the caps parse fast.
+    const t1 = performance.now()
+    sanitizeMockHtml(`${'<b id=x>'.repeat(MOCK_DEPTH_MAX - 5)}${'<p>x'.repeat(9_000)}`)
+    sanitizeMockHtml(`${'<div>'.repeat(MOCK_DEPTH_MAX - 1)}${'<span>a</span>'.repeat(14_000)}`)
+    expect(performance.now() - t1).toBeLessThan(3_000)
+  })
+
+  it("M3: a runner's page is sanitized in a worker thread with a time limit", async () => {
+    await expect(sanitizeIsolated('<html><body><p data-state="a">ok</p><script>alert(1)</script></body></html>')).resolves.toMatchObject({ html: expect.stringContaining('<p data-state="a">ok</p>') })
+    await expect(sanitizeIsolated('<div>'.repeat(80_000))).rejects.toThrow('mock_too_complex')
+    // A page still being parsed at the limit: the worker is ended, the page refused.
+    await expect(sanitizeIsolated(`<p>${'<span>x</span>'.repeat(25_000)}</p>`, 1)).rejects.toThrow('mock_timeout')
+  }, 30_000)
 
   it('refuses a page over the size cap', () => {
     expect(() => page('x'.repeat(MOCK_HTML_MAX_BYTES + 10))).toThrow('mock_too_large')

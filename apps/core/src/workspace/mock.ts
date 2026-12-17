@@ -96,9 +96,49 @@ function keptAttrs(tag: string, attrs: Attr[], svg: boolean, removed: Set<string
  * Sanitizes a mock page (an allow-list over parse5's parse): its head's styles and title, and its body. What was
  * taken out is listed (scripts, links, outside images…) so the AI or the person can be told.
  */
+/** Tags a page may hold, and how deep its elements may nest, before it is parsed at all (review of PR #181, M3). */
+export const MOCK_TAGS_MAX = 30_000
+export const MOCK_DEPTH_MAX = 200
+/** Elements whose end tag is optional or that never hold others: they never count toward the depth. */
+const NO_DEPTH = new Set(['p', 'li', 'dt', 'dd', 'tr', 'td', 'th', 'option', 'optgroup', 'thead', 'tbody', 'tfoot', 'colgroup', 'caption', 'rb', 'rt', 'rp', 'area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr', 'html', 'head', 'body'])
+
+/**
+ * A cheap linear scan before parse5 sees the page: parse5's tree building is quadratic in the nesting depth (80 000
+ * nested `<div>` take 18 s), so a page with more than `MOCK_TAGS_MAX` tags or nested deeper than `MOCK_DEPTH_MAX` is
+ * refused (`mock_too_complex`). The scan keeps a stack of open elements as a parser would: an end tag closes up to its
+ * own open element and is ignored when there is none, so stray end tags cannot hide the depth. Text inside raw-text
+ * elements (style, script, textarea, title) is skipped.
+ */
+export function mockTooComplex(raw: string): boolean {
+  const stack: string[] = []
+  let tags = 0
+  const re = /<(\/?)([a-zA-Z][a-zA-Z0-9:-]*)[^>]*?(\/?)>/g
+  for (let m = re.exec(raw); m; m = re.exec(raw)) {
+    if (++tags > MOCK_TAGS_MAX) return true
+    const name = m[2]!.toLowerCase()
+    if (m[1]) {
+      const i = stack.lastIndexOf(name)
+      if (i >= 0) stack.length = i
+      continue
+    }
+    if (name === 'style' || name === 'script' || name === 'textarea' || name === 'title' || name === 'xmp' || name === 'plaintext') {
+      const end = raw.toLowerCase().indexOf(`</${name}`, re.lastIndex)
+      if (end < 0) break
+      re.lastIndex = end
+      continue
+    }
+    if (m[3] || NO_DEPTH.has(name)) continue
+    stack.push(name)
+    if (stack.length > MOCK_DEPTH_MAX) return true
+  }
+  return false
+}
+
 function onePass(raw: string): Sanitized {
   const removed = new Set<string>()
-  const doc = parse(raw.slice(0, MOCK_HTML_MAX_BYTES * 3)) as unknown as Node
+  const input = raw.slice(0, MOCK_HTML_MAX_BYTES * 3)
+  if (mockTooComplex(input)) throw new Error('mock_too_complex')
+  const doc = parse(input) as unknown as Node
   const html = doc.childNodes?.find((n) => n.nodeName === 'html')
   const head = html?.childNodes?.find((n) => n.nodeName === 'head')
   const body = html?.childNodes?.find((n) => n.nodeName === 'body')
@@ -205,8 +245,32 @@ export const MOCK_CSP = mockCsp(MOCK_RUNTIME_HASH)
  * `state` is the state shown first.
  */
 export function mockDocument(stored: string, opts: { lang?: string; state?: string | null } = {}): string {
-  const s = sanitizeMockHtml(stored)
-  return mockFrameDocument(s, { ...opts, csp: MOCK_CSP, fontCss: embeddedFontCss() })
+  return mockFrameDocument(sanitizedForView(stored), { ...opts, csp: MOCK_CSP, fontCss: embeddedFontCss() })
+}
+
+/**
+ * The view-time sanitize, kept per stored page (its hash): a page is sanitized on save, so a view only re-checks it,
+ * once per page per process, not on every view and state switch (review of PR #181, L8). At most 64 pages are kept.
+ */
+const VIEW_CACHE_MAX = 64
+const viewCache = new Map<string, Sanitized>()
+function sanitizedForView(stored: string): Sanitized {
+  const key = createHash('sha256').update(stored, 'utf8').digest('base64')
+  const hit = viewCache.get(key)
+  if (hit) {
+    viewCache.delete(key)
+    viewCache.set(key, hit)
+    return hit
+  }
+  let s: Sanitized
+  try {
+    s = sanitizeMockHtml(stored)
+  } catch {
+    s = { head: '', body: '', removed: ['unsafe markup'] }
+  }
+  viewCache.set(key, s)
+  if (viewCache.size > VIEW_CACHE_MAX) viewCache.delete(viewCache.keys().next().value!)
+  return s
 }
 
 // ---------------------------------------------------------------------------------------------------------------

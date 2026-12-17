@@ -39,6 +39,7 @@ import { definitionOf } from '../work/engine.js'
 import { staffSeesProject } from '../work/queries.js'
 import { bangkokDay } from '../work/briefing.js'
 import { alternativesOf } from './alternatives.js'
+import { sanitizeIsolated } from './mock-isolated.js'
 import { maskMockData, mockDataProblems, mockDocument, sanitizeMockHtml, storedMock, type MockPeople } from './mock.js'
 import { aiBlocked, alternativeOf, canEditWorkspace, headOf, lockWorkspace, putVersion, requireEdit, versionOf, visibleWorkspace, type WorkspaceDeps, type WorkspaceRow } from './service.js'
 
@@ -275,6 +276,20 @@ async function takeSketch(db: Db, me: Me, ws: WorkspaceRow, screenKey: string, l
   })
 }
 
+/**
+ * Takes a retry from today's sketches for round `roundId`: checked and counted under the same lock as `takeSketch`, so
+ * parallel retries cannot pass the day's limit (re-review of PR #181, L10). False when none is left.
+ */
+async function takeRetry(db: Db, ws: WorkspaceRow, roundId: string): Promise<boolean> {
+  return db.transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`workspace-sketch:${ws.id}`}, 0))`)
+    const [round] = await tx.select({ day: workspaceScreens.day }).from(workspaceScreens).where(eq(workspaceScreens.id, roundId))
+    if (!round || (await sketchesToday(tx, ws.id, round.day ?? bangkokDay())) >= WORKSPACE_DAILY_SKETCHES) return false
+    await tx.update(workspaceScreens).set({ calls: sql`${workspaceScreens.calls} + 1` }).where(eq(workspaceScreens.id, roundId))
+    return true
+  })
+}
+
 export type SketchResult = { round: WorkspaceScreenRound; note: string; removed: string[]; masked: number }
 
 /**
@@ -342,8 +357,7 @@ export async function sketchScreen(
     let clean = sanitizeMockHtml(out.html)
     let problems = mockDataProblems(storedMock(clean), people)
     // One retry, counted against the day's sketches; with none left, the values are masked instead.
-    if (problems.length && (await sketchesToday(db, ws.id)) < WORKSPACE_DAILY_SKETCHES) {
-      await db.update(workspaceScreens).set({ calls: sql`${workspaceScreens.calls} + 1` }).where(eq(workspaceScreens.id, roundId))
+    if (problems.length && (await takeRetry(db, ws, roundId))) {
       out = await ask(`The page shows values that look like real identifiers: ${problems.map((p) => `${p.kind} "${p.value}"`).join(', ')}. Replace them with made-up, masked values and answer again.`)
       clean = sanitizeMockHtml(out.html)
       problems = mockDataProblems(storedMock(clean), people)
@@ -365,7 +379,7 @@ export async function sketchScreen(
     const [row] = await db.select(roundColumns).from(workspaceScreens).where(eq(workspaceScreens.id, roundId))
     return { round: (await roundViews(db, [row!]))[0]!, note: out.note, removed: clean.removed, masked: problems.length }
   } catch (err) {
-    const reason = err instanceof Error && err.message === 'mock_too_large' ? 'mock_too_large' : null
+    const reason = err instanceof Error && (err.message === 'mock_too_large' || err.message === 'mock_too_complex') ? err.message : null
     await db.update(workspaceScreens).set({ status: 'failed', note: reason ?? 'sketch_failed', updatedAt: sql`now()` }).where(eq(workspaceScreens.id, roundId))
     if (reason) throw unprocessable(reason)
     throw err
@@ -386,7 +400,10 @@ function dedupeStates(list: { id: string; label: string }[], screen: WsScreen): 
   return screen.states.map((x) => ({ id: x.id, label: shown(x.label) }))
 }
 
-/** Keeps the newest rounds of a screen (and every runner round): older sketches go. */
+/**
+ * Keeps the newest rounds of a screen (and every runner round): older sketches go, but never today's: they are what
+ * the day's sketch limit counts (re-review of PR #181: pruning them let one screen be sketched without limit).
+ */
 async function pruneRounds(tx: Tx, workspaceId: string, screenKey: string): Promise<void> {
   const keep = await tx
     .select({ id: workspaceScreens.id })
@@ -397,7 +414,7 @@ async function pruneRounds(tx: Tx, workspaceId: string, screenKey: string): Prom
   if (keep.length < WORKSPACE_SCREEN_ROUNDS_KEPT) return
   await tx
     .delete(workspaceScreens)
-    .where(and(eq(workspaceScreens.workspaceId, workspaceId), eq(workspaceScreens.screenKey, screenKey), eq(workspaceScreens.source, 'sketch'), notInArray(workspaceScreens.id, keep.map((k) => k.id))))
+    .where(and(eq(workspaceScreens.workspaceId, workspaceId), eq(workspaceScreens.screenKey, screenKey), eq(workspaceScreens.source, 'sketch'), ne(workspaceScreens.day, bangkokDay()), notInArray(workspaceScreens.id, keep.map((k) => k.id))))
 }
 
 /** `POST /workspaces/:id/screens/sketch`: the screen's button ("ร่างหน้าจอด้วย AI"), without a chat turn. */
@@ -898,8 +915,8 @@ async function importTaskRounds(deps: WorkDeps & { storage: Storage }, ws: Works
       const states: { id: string; label: string }[] = []
       if (page && entries.has(page)) {
         try {
-          const clean = sanitizeMockHtml(inlinePrototypePage(entries, page))
-          html = storedMock(clean)
+          // In a worker with a time limit: a runner's page is untrusted and may be built to be slow to parse (M3).
+          html = (await sanitizeIsolated(inlinePrototypePage(entries, page))).html
           // Values shaped like real identifiers (fixtures or seed data a runner copied) are masked, as for sketches (L2).
           const problems = mockDataProblems(html, (people ??= await projectPeople(db, ws)))
           if (problems.length) {
@@ -913,7 +930,8 @@ async function importTaskRounds(deps: WorkDeps & { storage: Storage }, ws: Works
             if (id && /^[a-z]/.test(id) && !states.some((x) => x.id === id) && states.length < 6) states.push({ id, label: v.label.slice(0, 120) })
           }
         } catch (err) {
-          note = err instanceof Error && err.message === 'mock_too_large' ? 'mock_too_large' : 'import_failed'
+          const why = err instanceof Error ? err.message : ''
+          note = ['mock_too_large', 'mock_too_complex', 'mock_timeout'].includes(why) ? why : 'import_failed'
         }
       } else note = 'page_missing'
       const images = files.filter((f) => f.fileName.startsWith(`${k}-`) && /-(desktop|phone)\.png$/.test(f.fileName)).map((f) => f.id)

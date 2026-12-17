@@ -27,6 +27,9 @@ await build({
   plugins: [preloadExternal],
 })
 
+// The mock page sanitizer's worker (workspace/mock-isolated.ts loads ./mock-worker.js next to the bundle).
+await build({ ...common, entryPoints: { 'mock-worker': 'src/workspace/mock-worker.ts' } })
+
 // The extraction sandbox's self-check (no environment needed): CI runs it in the built image.
 await build({ ...common, entryPoints: { 'extract-check': 'src/extract/check.ts' } })
 

@@ -33,6 +33,7 @@ describe.skipIf(!have)('the mock frame in Chromium', () => {
   let base = ''
   const hits: string[] = []
   let outer = ''
+  let dropped: [number, string] = [-1, '']
 
   beforeAll(async () => {
     server = createServer((req, res) => {
@@ -123,5 +124,19 @@ describe.skipIf(!have)('the mock frame in Chromium', () => {
     expect(r.hits).toEqual([])
     expect(r.url).toBe('about:srcdoc')
     expect(r.text).toContain('hi')
+  })
+
+  it("the builder's lists match own names only: a constructor tag or a __proto__ attribute is dropped (re-review L9)", async () => {
+    const page = {
+      head: '',
+      body: '<constructor id="c">in</constructor><p id="pp" constructor="1" __proto__="2" valueof="3" class="k">ok</p>',
+    }
+    const r = await frame(mockFrameDocument(page, { csp: MOCK_CSP, state: '' }), async (f) => {
+      dropped = (await f.evaluate(
+        `[document.querySelectorAll('constructor').length, [...document.getElementById('pp').attributes].map((a) => a.name).sort().join(',')]`,
+      )) as [number, string]
+    })
+    expect(r.text).toContain('ok')
+    expect(dropped).toEqual([0, 'class,id'])
   })
 })

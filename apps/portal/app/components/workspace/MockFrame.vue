@@ -65,6 +65,8 @@ watch(
 const guard = frameLoadGuard()
 /** The frame went somewhere other than its page (it should never): it is dropped and a notice shown instead. */
 const left = ref(false)
+/** One frame element per document (re-review of PR #181, L10): a late load of the last one cannot count against this one. */
+const docSeq = ref(0)
 function onLoad() {
   if (guard.left()) left.value = true
 }
@@ -72,6 +74,7 @@ watch(
   () => props.doc,
   () => {
     height.value = 720
+    docSeq.value++
     guard.reset()
     left.value = false
   },
@@ -90,6 +93,7 @@ function place(e: MouseEvent) {
       <div class="ws-frame__scaled" :style="{ width: `${width}px`, height: `${height}px`, transform: `scale(${scale})` }">
         <iframe
           v-if="doc && !left"
+          :key="docSeq"
           ref="frame"
           :srcdoc="doc"
           :sandbox="MOCK_FRAME_SANDBOX"

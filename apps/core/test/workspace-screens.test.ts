@@ -159,6 +159,20 @@ describe('requirements workspace: screens, pins, plain view, alternatives', { ti
     expect(((await call(ba, 'GET', `/workspaces/${ws.id}`)).json() as WorkspaceFullView).sketchesLeft).toBe(18)
   })
 
+  it("a retry is taken under the sketch lock: parallel retries never pass the day's limit (re-review L10)", async () => {
+    const { ws } = await workspace()
+    const db = await testDb()
+    const day = bangkokDay(new Date())
+    await db.insert(workspaceScreens).values(Array.from({ length: 18 }, (_, i) => ({ workspaceId: ws.id, screenKey: 'S-1', round: i + 1, source: 'sketch', status: 'failed', personId: ba.id, day })) as never)
+    sketchAnswer('<div data-state="list">เลขบัตร 1101700207366</div>')
+    const res = await Promise.all([1, 2].map(() => call(ba, 'POST', `/workspaces/${ws.id}/screens/sketch`, { screen: 'S-1', request: '' })))
+    for (const r of res) expect(r.statusCode, r.body).toBe(200)
+    const rows = await db.select({ calls: workspaceScreens.calls }).from(workspaceScreens).where(eq(workspaceScreens.workspaceId, ws.id))
+    // Today's rounds are never pruned (they are what the limit counts), and the retries found none left.
+    expect(rows.reduce((n, r) => n + r.calls, 0)).toBe(20)
+    expect((await call(ba, 'POST', `/workspaces/${ws.id}/screens/sketch`, { screen: 'S-1', request: '' })).statusCode).toBe(429)
+  })
+
   it('counts sketches per workspace per day', async () => {
     const { ws } = await workspace()
     const db = await testDb()

@@ -214,12 +214,12 @@ const set = (l: readonly string[]) => JSON.stringify(Object.fromEntries(l.map((x
  */
 export const MOCK_RUNTIME = `(function(){var P=window.parent,D=document;function post(m){try{P.postMessage(m,'*')}catch(e){}}
 var T=${set(MOCK_TAGS.filter((t) => t !== 'title'))},G=${set(MOCK_GLOBAL_ATTRS)},S=${set(MOCK_SVG_ATTRS.filter((a) => a !== 'xmlns'))},A=${JSON.stringify(Object.fromEntries(Object.entries(MOCK_TAG_ATTRS).map(([k, v]) => [k, Object.fromEntries(v.map((x) => [x, 1]))])))};
-var NS='http://www.w3.org/2000/svg';
-function okAttr(tag,n,v,svg){if(!(G[n]||/^aria-[a-z]{1,30}$/.test(n)||(svg?S[n]:(A[tag]&&A[tag][n]))))return false;if(/^on/.test(n))return false;
+var NS='http://www.w3.org/2000/svg',OWN=Object.prototype.hasOwnProperty;function has(o,k){return OWN.call(o,k)}
+function okAttr(tag,n,v,svg){if(!(has(G,n)||/^aria-[a-z]{1,30}$/.test(n)||(svg?has(S,n):(has(A,tag)&&has(A[tag],n)))))return false;if(/^on/.test(n))return false;
 if(tag==='img'&&n==='src'&&!/^data:image\\/(png|jpeg|jpg|gif|webp|svg\\+xml)[;,]/i.test(v))return false;
 if(svg&&n==='clip-path')return /^url\\(#[A-Za-z0-9_-]+\\)$/.test(v);if(svg&&/url\\s*\\(|javascript:/i.test(v))return false;return true}
 function build(n,svg,depth){if(depth>80)return null;if(n.nodeType===3)return D.createTextNode(n.nodeValue);if(n.nodeType!==1)return null;
-var tag=String(n.localName||'').toLowerCase(),inSvg=svg||tag==='svg';if(!T[tag]||(inSvg&&tag==='style'))return null;
+var tag=String(n.localName||'').toLowerCase(),inSvg=svg||tag==='svg';if(!has(T,tag)||(inSvg&&tag==='style'))return null;
 var el=inSvg?D.createElementNS(NS,n.localName):D.createElement(tag);if(tag==='style'){el.textContent=n.textContent;return el}
 for(var i=0;i<n.attributes.length;i++){var a=n.attributes[i],nm=a.name.toLowerCase(),v=a.value;if(!okAttr(tag,nm,v,inSvg))continue;if(tag==='button'&&nm==='type')v='button';try{el.setAttribute(nm,v)}catch(e){}}
 for(var c=n.firstChild;c;c=c.nextSibling){var k=build(c,inSvg,depth+1);if(k)el.appendChild(k)}return el}
