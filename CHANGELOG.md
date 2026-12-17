@@ -79,6 +79,10 @@ table `workspace_pins`; the workspace kind `design`; the version source `rebase`
   - When the AI draft takes the design workspace back after a send-back, `workspace.task_changed` is recorded.
   - A send-back checks the editor right and the element under the workspace lock, taken after the item lock as on the
     open and draft paths. It is refused (`too_many_pins`) when the requirements workspace already has 200 open pins.
+- **Archived projects (the 1.90.3 guard).** A design in an archived project stays readable and takes no change: chat
+  turns, edits, pins (also by the reviewer), resolving a pin (also by its author), send-backs, moving onto a newer
+  requirement and the hand-off are refused (`409 project_archived`). A chat turn or the AI draft that finishes after
+  the project was archived keeps no version, and the AI draft in an archived project opens no design workspace.
 
 ## 1.91.1 — 2026-12-17
 

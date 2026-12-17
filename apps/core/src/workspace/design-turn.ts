@@ -25,7 +25,7 @@ import { decideStep, recordFallback, runStep, type StepProfile } from '../ai/ste
 import { recordEvent, runWork } from '../work/context.js'
 import { lockItem, submitAiResult, taskDefinition } from '../work/engine.js'
 import { createDesignWorkspace, explorationReport, openPins, rebaseLocked } from './design.js'
-import { aiBlocked, endTurn, lockWorkspace, putVersion, recentChat, requireEdit, startTurn, TURN_STALE_MS, versionOf, visibleWorkspace, workspaceView, type WorkspaceRow } from './service.js'
+import { aiBlocked, canEditWorkspace, endTurn, lockWorkspace, projectArchived, putVersion, recentChat, requireEdit, startTurn, TURN_STALE_MS, versionOf, visibleWorkspace, workspaceView, type WorkspaceRow } from './service.js'
 import { MODEL_PROMPT_CHARS, modelForAi, modelForPrompt, translateTexts, TURN_MAX_OUTPUT_TOKENS, TURN_SECONDS_MAX, type TurnDeps } from './turn.js'
 
 /**
@@ -106,6 +106,7 @@ function failText(reason: string): string {
       budget_exceeded: 'งบ AI ของโครงการไม่พอสำหรับรอบนี้ ยังแก้การออกแบบเองบนภาพได้ตามปกติ',
       no_ai: 'โครงการนี้ไม่ส่งข้อมูลให้ AI ยังแก้การออกแบบเองบนภาพได้ตามปกติ',
       ai_unavailable: 'ตอนนี้ใช้ AI ไม่ได้ ยังแก้การออกแบบเองบนภาพได้ตามปกติ',
+      not_editor: 'ระหว่างที่ AI ทำงาน พื้นที่ทำงานนี้แก้ไม่ได้แล้ว (โครงการถูกเก็บหรือสิทธิ์เปลี่ยน) การออกแบบจึงไม่เปลี่ยน',
     }[reason] ?? 'AI ทำรอบนี้ไม่สำเร็จ ไม่มีอะไรเปลี่ยน ลองส่งข้อความอีกครั้งได้'
   )
 }
@@ -263,6 +264,12 @@ async function runDesignTurn(deps: TurnDeps, ws: WorkspaceRow, input: TurnInput)
   return runWork(deps, { id: input.personId, kind: 'ai' }, async (ctx) => {
     const locked = await lockWorkspace(ctx.tx, ws.id)
     let n: number | null = null
+    // As in the requirements chat (1.90.3, re-review N3): the project archived, or the person's edit right gone, while
+    // the AI worked: no version lands. The draft (no person) checks the project only.
+    if (changed && (input.me ? !(await canEditWorkspace(ctx.tx, input.me, locked)) : await projectArchived(ctx.tx, locked.projectId))) {
+      await ctx.tx.insert(workspaceMessages).values({ workspaceId: ws.id, authorKind: 'ai', personId: input.personId, text: failText('not_editor'), aiRunId: runId })
+      return null
+    }
     if (changed) {
       // A person's edit landed meanwhile: the turn's operations go on top of the newer head when they still apply.
       let model = working
@@ -304,8 +311,10 @@ export async function isDesignDraft(deps: TurnDeps, task: typeof tasks.$inferSel
 export async function runDesignDraft(deps: TurnDeps, task: typeof tasks.$inferSelect, run: { isFinalAttempt: boolean; signal?: AbortSignal }): Promise<void> {
   const { db } = deps
   // The workspace (created, or rebased) under the item lock.
-  const { wsId, rebased } = await runWork(deps, { id: null, kind: 'system' }, async (ctx) => {
+  const opened = await runWork(deps, { id: null, kind: 'system' }, async (ctx) => {
     const item = await lockItem(ctx.tx, task.workItemId)
+    // An archived project's design is read-only (1.90.3): the draft makes, moves and rebases nothing there.
+    if (await projectArchived(ctx.tx, item.projectId)) return null
     const [existing] = await ctx.tx.select().from(workspaces).where(and(eq(workspaces.workItemId, item.id), eq(workspaces.kind, 'design')))
     if (!existing) return { wsId: await createDesignWorkspace(ctx, deps.config, item, task, null), rebased: false }
     const ws = await lockWorkspace(ctx.tx, existing.id)
@@ -317,6 +326,13 @@ export async function runDesignDraft(deps: TurnDeps, task: typeof tasks.$inferSe
     }
     return { wsId: ws.id, rebased: (await rebaseLocked(ctx, deps.config, { ...ws, taskId: task.id }, { kind: 'system', id: null })) !== null }
   })
+  if (!opened) {
+    const lang = (await projectLanguages(db, deps.config, task.projectId)).team
+    const text = lang === 'th' ? 'โครงการนี้ถูกเก็บแล้ว จึงไม่ได้เปิดหรือร่างพื้นที่ทำงานการออกแบบ' : 'This project is archived, so the design workspace was not opened or drafted.'
+    await runWork(deps, { id: null, kind: 'ai' }, (ctx) => submitAiResult(ctx, task.id, text, { model: 'workspace' }))
+    return
+  }
+  const { wsId, rebased } = opened
   const ws = (await db.select().from(workspaces).where(eq(workspaces.id, wsId)))[0]!
   const firstDraft = ws.headN === 1
   const blocked = await aiBlocked(db, ws, deps.ai)

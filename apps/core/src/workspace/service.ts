@@ -109,7 +109,7 @@ async function requireEdit(db: Conn, me: Me, ws: WorkspaceRow): Promise<void> {
 }
 
 /** Security review of #178 (L3): an archived project is read-only; its workspaces take no change, open or move. */
-async function projectArchived(db: Conn, projectId: string): Promise<boolean> {
+export async function projectArchived(db: Conn, projectId: string): Promise<boolean> {
   const [p] = await db.select({ status: projects.status }).from(projects).where(eq(projects.id, projectId))
   return p?.status === 'archived'
 }

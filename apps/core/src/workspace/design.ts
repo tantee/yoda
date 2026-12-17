@@ -26,7 +26,7 @@ import { people, tasks, workItems, workspacePins, workspaces, workspaceVersions 
 import { recordEvent, runWork, type WorkCtx, type WorkDeps } from '../work/context.js'
 import { definitionOf, isPmOrLead, lockItem, sendBackWorkItem, taskDefinition } from '../work/engine.js'
 import { projectLanguages } from '../ai/language.js'
-import { canEditWorkspace, lockWorkspace, putVersion, versionOf, visibleWorkspace, type WorkspaceRow } from './service.js'
+import { canEditWorkspace, lockWorkspace, projectArchived, putVersion, requireOpenProject, versionOf, visibleWorkspace, type WorkspaceRow } from './service.js'
 
 /**
  * The design workspace (1.92.0, docs/design/requirements-workspace.md §3.2, phase 3): seeded from the agreed
@@ -140,6 +140,7 @@ export async function rebaseWorkspace(deps: WorkDeps, me: Me, id: string): Promi
   if (ws0.kind !== 'design') throw invalidState('not_design')
   return runWork(deps, { id: me.id, kind: 'person' }, async (ctx) => {
     const ws = await lockWorkspace(ctx.tx, id)
+    await requireOpenProject(ctx.tx, ws.projectId)
     if (!(await canEditWorkspace(ctx.tx, me, ws))) throw forbidden()
     const n = await rebaseLocked(ctx, deps.config, ws, { kind: 'person', id: me.id })
     if (n === null) throw invalidState('nothing_newer')
@@ -178,6 +179,8 @@ async function reviewTaskOf(db: Conn, me: Me, ws: WorkspaceRow): Promise<string 
 /** May `me` pin a comment on this workspace: an editor, or the reviewer of its open review or approval (§11). */
 export async function canPin(db: Conn, me: Me, ws: WorkspaceRow): Promise<{ ok: boolean; taskId: string | null }> {
   if (!me.isStaff) return { ok: false, taskId: null }
+  // An archived project's design is read-only (1.90.3): the reviewer's branch does not go through canEditWorkspace.
+  if (await projectArchived(db, ws.projectId)) return { ok: false, taskId: null }
   const taskId = await reviewTaskOf(db, me, ws)
   if (taskId) return { ok: true, taskId }
   return { ok: await canEditWorkspace(db, me, ws), taskId: null }
@@ -210,6 +213,7 @@ export async function addPin(deps: WorkDeps, me: Me, id: string, input: { elemen
   await runWork(deps, { id: me.id, kind: 'person' }, async (ctx) => {
     const ws = await lockWorkspace(ctx.tx, id)
     if (ws.kind !== 'design') throw invalidState('not_design')
+    await requireOpenProject(ctx.tx, ws.projectId)
     const who = await canPin(ctx.tx, me, ws)
     if (!who.ok) throw forbidden()
     const head = WorkspaceModel.parse((await versionOf(ctx.tx, ws.id, ws.headN)).model)
@@ -232,6 +236,8 @@ export async function resolvePin(deps: WorkDeps, me: Me, id: string, pinId: stri
     const [pin] = await ctx.tx.select().from(workspacePins).where(and(eq(workspacePins.id, pinId), eq(workspacePins.workspaceId, ws.id)))
     if (!pin) throw notFound()
     if (pin.resolvedAt) return
+    // The pin's author does not go through canEditWorkspace: an archived project's pins stay as they are (1.90.3).
+    await requireOpenProject(ctx.tx, ws.projectId)
     if (pin.authorId !== me.id && !(await canEditWorkspace(ctx.tx, me, ws))) throw forbidden()
     await ctx.tx.update(workspacePins).set({ resolvedAt: sql`now()`, resolvedBy: me.id }).where(eq(workspacePins.id, pin.id))
     await recordEvent(ctx, { type: 'workspace.pin_resolved', projectId: ws.projectId, workItemId: ws.workItemId, taskId: ws.taskId, payload: { workspaceId: ws.id, pinId: pin.id, elementId: pin.elementId, kind: pin.kind } })
@@ -268,6 +274,7 @@ export async function sendBackFromDesign(deps: WorkDeps, me: Me, id: string, inp
     // them (re-review N1): the item, then the design workspace, then the requirements workspace.
     await lockItem(ctx.tx, ws0.workItemId)
     const ws = await lockWorkspace(ctx.tx, ws0.id)
+    await requireOpenProject(ctx.tx, ws.projectId)
     if (!(await canEditWorkspace(ctx.tx, me, ws))) throw forbidden()
     const step = await sendBackStep(ctx.tx, ws)
     if (!step?.current) throw invalidState('not_a_send_back_step')

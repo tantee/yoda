@@ -26,11 +26,15 @@ import { acceptStepAdvance, auth, login, makeApp, type Who } from './support.js'
 type Turn = { text?: string; toolCalls?: { name: string; input: unknown }[] }
 
 function scripted(modelId: string) {
-  const state = { turns: [] as Turn[], fallback: { text: 'done' } as Turn, oneCall: '{}', calls: 0, tools: [] as string[][], prompts: [] as string[] }
+  const state = { turns: [] as Turn[], fallback: { text: 'done' } as Turn, oneCall: '{}', calls: 0, tools: [] as string[][], prompts: [] as string[], before: null as null | (() => Promise<void>) }
   const model = new MockLanguageModelV4({
     modelId,
     doStream: async (opts) => {
       state.calls++
+      // Runs once, while the AI works (a test archives the project then).
+      const before = state.before
+      state.before = null
+      if (before) await before()
       state.prompts.push(JSON.stringify(opts.prompt))
       const names = (opts.tools ?? []).map((t) => t.name)
       state.tools.push(names)
@@ -441,6 +445,63 @@ describe('design workspace', () => {
     expect(redraft).toMatchObject({ attempt: 2, state: 'accepted' })
     const [moved] = await db.select().from(events).where(and(eq(events.workItemId, itemId), eq(events.type, 'workspace.task_changed'), eq(events.taskId, redraft.id)))
     expect(moved).toMatchObject({ actorKind: 'system', payload: { workspaceId: wsId, from: design.id, to: redraft.id } })
+  }, 90_000)
+
+  it('an archived project\'s design takes no write: chat, pins, resolve, send-back, rebase, hand-off (1.90.3 guard)', async () => {
+    const p = await project()
+    const { itemId } = await atSaStep(p)
+    draft.state.turns = [toolCall('apply_ops', { ops: DRAFT_OPS.slice(0, 7) }), toolCall('submit_result', { reply: 'Drafted.', summary: 'First draft' })]
+    await runDesignDraftTask(itemId)
+    await acceptStepAdvance(app, pm, itemId)
+    const design = await assign(itemId, 'design-system', sa)
+    const wsId = ((await call(sa, 'POST', `/tasks/${design.id}/workspace`)).json() as { id: string }).id
+    expect((await call(sa, 'POST', `/workspaces/${wsId}/agree`, { n: 2 })).statusCode).toBe(200)
+    expect((await call(sa, 'POST', `/workspaces/${wsId}/handoff`, { n: 2 })).statusCode).toBe(200)
+    await acceptStepAdvance(app, pm, itemId)
+    const review = await assign(itemId, 'review-feasibility', dev)
+    await call(dev, 'POST', `/tasks/${review.id}/workspace`)
+    const pinned = (await call(dev, 'POST', `/workspaces/${wsId}/pins`, { elementId: 'API-1', text: 'ใช้ PATCH' })).json() as WorkspaceView
+    const pinId = pinned.pins[0]!.id
+
+    // The project is archived while the AI works on the SA's message: its change does not land (as in the requirements
+    // chat, re-review N3 of #178).
+    const db = await testDb()
+    draft.state.before = async () => {
+      await db.update(projects).set({ status: 'archived' }).where(eq(projects.id, p))
+    }
+    draft.state.turns = [toolCall('apply_ops', { ops: [{ op: 'add', kind: 'risk', fields: { title: 'Late SMS', level: 'low' } }] }), toolCall('submit_result', { reply: 'Added a risk.', summary: 'A risk' })]
+    let res = await call(sa, 'POST', `/workspaces/${wsId}/messages`, { text: 'เพิ่มความเสี่ยง SMS ช้า' })
+    expect(res.statusCode, res.body).toBe(200)
+    let view = res.json() as WorkspaceView
+    expect(view.headN).toBe(2)
+    expect(view.messages.at(-1)!.text).toContain('แก้ไม่ได้แล้ว')
+
+    // Every design write is refused; the design stays readable.
+    const archived = { reason: 'project_archived' }
+    expect((await call(sa, 'POST', `/workspaces/${wsId}/messages`, { text: 'อีกครั้ง' })).json()).toMatchObject(archived)
+    expect((await call(dev, 'POST', `/workspaces/${wsId}/pins`, { elementId: 'TB-1', text: 'ดัชนี' })).json()).toMatchObject(archived)
+    expect((await call(dev, 'POST', `/workspaces/${wsId}/pins/${pinId}/resolve`)).json()).toMatchObject(archived)
+    expect((await call(sa, 'POST', `/workspaces/${wsId}/send-back`, { elementId: 'US-2', reason: 'ไม่ชัด' })).json()).toMatchObject(archived)
+    expect((await call(sa, 'POST', `/workspaces/${wsId}/rebase`)).json()).toMatchObject(archived)
+    expect((await call(sa, 'POST', `/workspaces/${wsId}/handoff`, { n: 2 })).json()).toMatchObject(archived)
+    res = await call(dev, 'GET', `/workspaces/${wsId}`)
+    expect(res.statusCode).toBe(200)
+    view = res.json() as WorkspaceView
+    expect(view).toMatchObject({ canEdit: false, canHandOff: false, design: { canPin: false, sendBackTo: null } })
+    expect(view.pins).toHaveLength(1)
+  }, 90_000)
+
+  it('the AI draft in an archived project makes, moves and rebases no design workspace (1.90.3 guard)', async () => {
+    const p = await project()
+    const { itemId } = await atSaStep(p)
+    const db = await testDb()
+    await db.update(projects).set({ status: 'archived' }).where(eq(projects.id, p))
+    const done = await runDesignDraftTask(itemId)
+    expect(done.state).toBe('accepted')
+    expect(draft.state.calls).toBe(0)
+    expect(await db.select().from(workspaces).where(and(eq(workspaces.workItemId, itemId), eq(workspaces.kind, 'design')))).toEqual([])
+    const [t] = await db.select().from(tasks).where(eq(tasks.id, done.id))
+    expect((t!.result as { text: string }).text).toContain('โครงการนี้ถูกเก็บแล้ว')
   }, 90_000)
 
   it('without AI the draft is the seed only: the workspace is a visual editor, and the task says why', async () => {
