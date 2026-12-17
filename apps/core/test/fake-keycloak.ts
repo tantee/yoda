@@ -21,8 +21,9 @@ export type FakeLdap = {
   /** TLS (ldaps:// or StartTLS) fails the handshake until the CA is trusted. */
   tlsTrusted: boolean
   bindDn: string
-  /** The bind account's user principal name, which AD also accepts in a simple bind. */
+  /** The bind account's user principal name and down-level logon name, which AD also accepts in a simple bind. */
   bindUpn: string
+  bindDownLevel: string
   bindPassword: string
   /** DNs that exist (lower case). */
   entries: Set<string>
@@ -46,6 +47,7 @@ export function fakeKeycloak(opts: { secret?: string; base?: string } = {}) {
     tlsTrusted: true,
     bindDn: 'CN=yoda-bind,OU=Services,DC=example,DC=org',
     bindUpn: 'yoda-bind@example.org',
+    bindDownLevel: 'EXAMPLE\\yoda-bind',
     bindPassword: 'BindPassword-placeholder',
     entries: new Set(['ou=staff,dc=example,dc=org', 'ou=groups,dc=example,dc=org', 'cn=yoda staff,ou=groups,dc=example,dc=org']),
     users: [
@@ -73,6 +75,8 @@ export function fakeKeycloak(opts: { secret?: string; base?: string } = {}) {
   let down = false
   /** A request this returns true for fails as a network error (a directory that stalls until core times out). */
   let failOn: ((method: string, path: string) => boolean) | null = null
+  /** A request this returns a message for is refused with 400 and that errorMessage (Keycloak's own refusal). */
+  let refuseOn: ((method: string, path: string) => string | null) | null = null
   const state = { realm, groups, defaults, clients, mappers, users, profile, calls, components, ldap }
   const masked = (c: Component) => ({ ...c, config: { ...c.config, ...(c.config.bindCredential ? { bindCredential: [MASK] } : {}) } })
   const hostOf = (url: string) => new URL(url.replace(/^ldaps?:/i, 'http:')).hostname.toLowerCase()
@@ -86,7 +90,7 @@ export function fakeKeycloak(opts: { secret?: string; base?: string } = {}) {
     if (!ldap.hosts.has(host)) return ldapError('UnknownHost')
     if ((/^ldaps:/i.test(c.connectionUrl) || c.startTls === 'true') && !ldap.tlsTrusted) return ldapError('SSLHandshakeFailed')
     const who = (c.bindDn ?? '').toLowerCase()
-    if (bind && ((who !== ldap.bindDn.toLowerCase() && who !== ldap.bindUpn.toLowerCase()) || c.bindCredential !== ldap.bindPassword)) return ldapError('AuthenticationFailure')
+    if (bind && (![ldap.bindDn, ldap.bindUpn, ldap.bindDownLevel].some((n) => n.toLowerCase() === who) || c.bindCredential !== ldap.bindPassword)) return ldapError('AuthenticationFailure')
     return null
   }
   const providerConf = (p: Component) => Object.fromEntries(Object.entries(p.config).map(([k, v]) => [k, v[0]])) as Record<string, string> & { connectionUrl: string }
@@ -113,6 +117,8 @@ export function fakeKeycloak(opts: { secret?: string; base?: string } = {}) {
     const path = decodeURIComponent(u.pathname.replace(new URL(base).pathname, ''))
     calls.push(`${method} ${path}`)
     if (failOn?.(method, path)) throw new TypeError('fetch failed')
+    const refused = refuseOn?.(method, path)
+    if (refused) return json(400, { errorMessage: refused })
     if (path === '/realms/yoda/protocol/openid-connect/token' && method === 'POST') {
       const p = new URLSearchParams(String(init?.body ?? ''))
       if (p.get('client_id') !== 'yoda-core' || p.get('client_secret') !== secret) return json(401, { error: 'unauthorized_client' })
@@ -351,6 +357,9 @@ export function fakeKeycloak(opts: { secret?: string; base?: string } = {}) {
     expireTokens: () => tokens.clear(),
     failOn: (f: ((method: string, path: string) => boolean) | null) => {
       failOn = f
+    },
+    refuseOn: (f: ((method: string, path: string) => string | null) | null) => {
+      refuseOn = f
     },
     setDown: (v: boolean) => {
       down = v

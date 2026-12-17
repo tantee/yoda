@@ -35,13 +35,13 @@ describe('directory form helpers', () => {
     expect(directoryDirty(f, null)).toBe(true)
   })
 
-  it('the bind DN: a full DN or an AD UPN; a bare username is not one (1.90.2)', () => {
+  it('the bind DN: a full DN (a Thai CN too), an AD UPN or DOMAIN\\name; a bare sign-in name is none (1.90.2)', () => {
     const f = Object.assign(directoryForm(null), { connectionUrl: 'ldaps://dc01.example.org:636', usersDn: 'OU=S,DC=x', bindPassword: 'placeholder' })
-    for (const dn of ['CN=yoda-bind,OU=Service Accounts,DC=example,DC=org', 'yoda-bind@example.org', ' yoda-bind@ad.example.org ']) {
+    for (const dn of ['CN=yoda-bind,OU=Service Accounts,DC=example,DC=org', 'CN=สมชาย ใจดี,OU=New User,DC=example,DC=org', 'yoda-bind@example.org', ' yoda-bind@ad.example.org ', 'EXAMPLE\\014281']) {
       f.bindDn = dn
       expect(directoryIssue(f, null), dn).toBeNull()
     }
-    for (const dn of ['yoda-bind', 'EXAMPLE\\yoda-bind', 'yoda-bind@example']) {
+    for (const dn of ['yoda-bind', '014281', 'yoda-bind@example', 'EXAMPLE\\']) {
       f.bindDn = dn
       expect(directoryIssue(f, null), dn).toBe('settings.directory.issue.bindDn')
     }

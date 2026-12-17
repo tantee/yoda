@@ -1,4 +1,4 @@
-import { BIND_UPN, type DirectoryForm, type DirectorySaveBody, type DirectoryVendor, type DirectoryView } from '@yoda/shared'
+import { bindAccountSuggestions, isBindAccount, type DirectoryForm, type DirectorySaveBody, type DirectoryVendor, type DirectoryView } from '@yoda/shared'
 
 /**
  * System settings → Sign-in → Directory (AD/LDAP), the built-in Keycloak's LDAP provider (components/settings/
@@ -65,7 +65,8 @@ export function directoryBody(f: DirectoryFormState, confirmEmployeeIdChange = f
     ...rest,
     connectionUrl: f.connectionUrl.trim(),
     startTls: isLdaps(f.connectionUrl) ? false : f.startTls,
-    confirmEmployeeIdChange,
+    // Always a boolean (1.90.2): anything else is refused by core's schema.
+    confirmEmployeeIdChange: confirmEmployeeIdChange === true,
     ...(bindPassword ? { bindPassword } : {}),
   }
 }
@@ -80,8 +81,8 @@ export function directoryDirty(f: DirectoryFormState, view: DirectoryView | null
 /** Why Save cannot go yet (an i18n key), or null. */
 export function directoryIssue(f: DirectoryFormState, view: DirectoryView | null): string | null {
   if (!/^ldaps?:\/\/[^\s/]+\/?$/i.test(f.connectionUrl.trim())) return 'settings.directory.issue.url'
-  // A DN, or an AD account's UPN (1.90.2); a bare username is neither.
-  if (!f.bindDn.includes('=') && !BIND_UPN.test(f.bindDn.trim())) return 'settings.directory.issue.bindDn'
+  // A DN, or an AD account's UPN or DOMAIN\name (1.90.2); a bare sign-in name is none (bindDnSuggestions offers them).
+  if (!f.bindDn.includes('=') && !isBindAccount(f.bindDn.trim())) return 'settings.directory.issue.bindDn'
   if (!f.usersDn.includes('=')) return 'settings.directory.issue.usersDn'
   if (!/^[A-Za-z][A-Za-z0-9-]{0,63}$/.test(f.usernameAttribute.trim())) return 'settings.directory.issue.usernameAttribute'
   if (!view?.provider?.bindPasswordSet && !f.bindPassword) return 'settings.directory.issue.password'
@@ -94,18 +95,37 @@ const CODES = new Set([
   'keycloak_unreachable', 'bind_password_required', 'staff_group_locked', 'staff_group_reset', 'sync_running', 'not_configured',
   'ca_not_pem', 'ca_private_key', 'ca_not_ca', 'ca_expired', 'ca_too_many', 'truststore_unavailable', 'rate_limited',
   'staff_group_exists', 'staff_group_mismatch', 'staff_group_invalid', 'cleartext_bind', 'claim_links_held', 'employee_id_confirm',
-  'restart_not_needed', 'restart_cooldown', 'restart_busy',
+  'restart_not_needed', 'restart_cooldown', 'restart_busy', 'invalid_field', 'keycloak_refused',
 ])
+
+/** A bare sign-in name typed as the bind DN (`014281`): the UPN and DOMAIN\name forms AD accepts, else null. */
+export function bindDnSuggestions(f: Pick<DirectoryFormState, 'bindDn' | 'usersDn'>): { upn: string; downLevel: string } | null {
+  const v = f.bindDn.trim()
+  if (!v || v.includes('=') || isBindAccount(v)) return null
+  return bindAccountSuggestions(v, f.usersDn)
+}
+
+/** The form's label for a field core's validation named (1.90.2); the field's own name for anything else. */
+const FIELD_LABELS: Record<string, string> = {
+  vendor: 'vendor', connectionUrl: 'url', startTls: 'startTls', bindDn: 'bindDn', bindPassword: 'bindPassword', usersDn: 'usersDn',
+  usernameAttribute: 'usernameAttribute', searchScope: 'scope', userFilter: 'filter', changedSyncMinutes: 'changedSync',
+  staffGroupDn: 'groupDn', employeeIdAttribute: 'employeeIdAttribute',
+}
+export const directoryFieldKey = (field: string): string => (FIELD_LABELS[field] ? `settings.directory.${FIELD_LABELS[field]}` : field)
 
 /** The message key for a directory code (`settings.directory.code.<code>`), the generic one for anything else. */
 export const directoryCodeKey = (code: string | null | undefined): string =>
   code && CODES.has(code) ? `settings.directory.code.${code}` : 'settings.directory.code.failed'
 
 /** A failed call as { reauth } or the code to explain. */
-export function directoryFailure(e: unknown): { reauth: boolean; code: string; count?: number; retryAfter?: number } {
-  const data = (e as { data?: { error?: string; reason?: string; count?: number; retryAfter?: number } })?.data
+export function directoryFailure(e: unknown): { reauth: boolean; code: string; count?: number; retryAfter?: number; field?: string; detail?: string } {
+  const data = (e as { data?: { error?: string; reason?: string; count?: number; retryAfter?: number; detail?: string; issues?: { path?: (string | number)[] }[] } })?.data
   if (data?.error === 'reauth_required') return { reauth: true, code: 'reauth' }
+  // Core's schema refused a value (400): name the field, never blame Keycloak (1.90.2).
+  if (data?.error === 'validation') return { reauth: false, code: 'invalid_field', field: (data.issues?.[0]?.path ?? []).join('.') || '?' }
   if (data?.error === 'directory_failed' || data?.error === 'invalid_state') {
+    // Keycloak refused the change: its own reason, when it gave one (1.90.2).
+    if (data.reason?.startsWith('keycloak_http_')) return { reauth: false, code: 'keycloak_refused', detail: data.detail || data.reason.slice('keycloak_'.length) }
     return { reauth: false, code: data.reason ?? 'failed', ...(data.count !== undefined ? { count: data.count } : {}), ...(data.retryAfter ? { retryAfter: data.retryAfter } : {}) }
   }
   if (data?.error === 'rate_limited') return { reauth: false, code: 'rate_limited' }

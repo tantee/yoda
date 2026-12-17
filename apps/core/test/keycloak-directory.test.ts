@@ -219,16 +219,45 @@ describe('tests through Keycloak\'s testLDAPConnection', () => {
     expect((await test({ ...FORM, action: 'bind', bindDn: 'CN=someone-else,OU=Services,DC=example,DC=org' })).json().code).toBe('bind_password_required')
   })
 
-  it('an AD bind account by its user principal name; a bare username is refused (1.90.2)', async () => {
+  it('an AD bind account by its UPN or DOMAIN\\name: tested, saved, audited; a bare sign-in name is refused (1.90.2)', async () => {
     await boot()
-    expect((await test({ ...FORM, action: 'bind', bindDn: 'yoda-bind@example.org', bindPassword: BIND_PW })).json()).toMatchObject({ ok: true })
-    expect((await test({ ...FORM, action: 'bind', bindDn: 'yoda-bind@example.org', bindPassword: 'wrong-placeholder' })).json().code).toBe('bind_failed')
-    expect((await test({ ...FORM, action: 'bind', bindDn: 'yoda-bind', bindPassword: BIND_PW })).statusCode).toBe(400)
-    expect((await test({ ...FORM, action: 'bind', bindDn: 'EXAMPLE\\yoda-bind', bindPassword: BIND_PW })).statusCode).toBe(400)
-    const r = await save({ ...FORM, bindDn: 'yoda-bind@example.org', bindPassword: BIND_PW })
-    expect(r.statusCode).toBe(200)
-    expect(kc.provider()!.config.bindDn).toEqual(['yoda-bind@example.org'])
-    expect((await test({ ...FORM, action: 'bind', bindDn: 'yoda-bind@example.org' })).json()).toMatchObject({ ok: true })
+    for (const bindDn of ['yoda-bind@example.org', 'EXAMPLE\\yoda-bind']) {
+      expect((await test({ ...FORM, action: 'bind', bindDn, bindPassword: BIND_PW })).json(), bindDn).toMatchObject({ ok: true })
+      expect((await test({ ...FORM, action: 'bind', bindDn, bindPassword: 'wrong-placeholder' })).json().code, bindDn).toBe('bind_failed')
+      expect((await save({ ...FORM, bindDn, bindPassword: BIND_PW })).statusCode, bindDn).toBe(200)
+      expect(kc.provider()!.config.bindDn).toEqual([bindDn])
+      // The box empty: the saved password, for the same account.
+      expect((await test({ ...FORM, action: 'bind', bindDn })).json(), bindDn).toMatchObject({ ok: true })
+      expect((await save({ ...FORM, bindDn, changedSyncMinutes: 30 })).statusCode, bindDn).toBe(200)
+    }
+    const rows = await (await testDb()).select().from(settingsAudit)
+    expect(rows.some((r) => JSON.stringify(r.newValue).includes('EXAMPLE\\\\yoda-bind'))).toBe(true)
+    const bare = await test({ ...FORM, action: 'bind', bindDn: '014281', bindPassword: BIND_PW })
+    expect(bare.statusCode).toBe(400)
+    expect(bare.json().issues[0].path).toEqual(['bindDn'])
+  })
+
+  it('a first save with or without the employee ID, and a resave, need no confirmation flag; a non-boolean one is refused by name (1.90.2)', async () => {
+    await boot()
+    const { confirmEmployeeIdChange: _c, ...plain } = { ...FORM, confirmEmployeeIdChange: true }
+    expect((await save({ ...plain, bindPassword: BIND_PW })).statusCode).toBe(200)
+    expect((await save({ ...plain, changedSyncMinutes: 30 })).statusCode).toBe(200)
+    // Turning the employee ID on is confirmed (M2); the flag as the portal now always sends it.
+    expect((await save({ ...plain, employeeIdAttribute: 'employeeID', confirmEmployeeIdChange: false })).json()).toMatchObject({ error: 'invalid_state', reason: 'employee_id_confirm' })
+    expect((await save({ ...plain, employeeIdAttribute: 'employeeID', confirmEmployeeIdChange: true })).statusCode).toBe(200)
+    // What the card sent before 1.90.2 (the click event as the flag): a 400 that names the field.
+    const r = await save({ ...plain, confirmEmployeeIdChange: { isTrusted: true } })
+    expect(r.statusCode).toBe(400)
+    expect(r.json()).toMatchObject({ error: 'validation', issues: [{ path: ['confirmEmployeeIdChange'], code: 'invalid_type' }] })
+  })
+
+  it('Keycloak refusing a change: its reason in the answer, never only "failed" (1.90.2)', async () => {
+    await boot()
+    kc.refuseOn((method, path) => (method === 'POST' && path === '/admin/realms/yoda/components' ? 'Could not create component: example reason' : null))
+    const r = await save({ ...FORM, bindPassword: BIND_PW })
+    expect(r.statusCode).toBe(422)
+    expect(r.json()).toEqual({ error: 'directory_failed', reason: 'keycloak_http_400', detail: 'Could not create component: example reason' })
+    expect(r.body).not.toContain(BIND_PW)
   })
 
   it('a provider made in the console with a trailing slash on its URL: the saved password still works (1.90.2)', async () => {
