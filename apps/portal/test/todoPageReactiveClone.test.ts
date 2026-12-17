@@ -1,0 +1,183 @@
+// @vitest-environment happy-dom
+import type { RequirementsData, TaskWithContext } from '@yoda/shared'
+import { flushPromises, mount } from '@vue/test-utils'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import * as vue from 'vue'
+import { createVuetify } from 'vuetify'
+import * as components from 'vuetify/components'
+import * as directives from 'vuetify/directives'
+import { useTaskBriefing } from '../app/composables/useTaskBriefing'
+import { useTaskDraft } from '../app/composables/useTaskDraft'
+import { initialViewData } from '../app/utils/taskView'
+import { testRoute, useI18n, useState } from './support/imports'
+
+/**
+ * 1.90.2: the BA's Clarify requirements task (ทำข้อกำหนดให้ชัดเจน) after the AI draft (ร่างข้อกำหนด) showed a blank page.
+ * The page keeps its task in a deep `ref`, so the draft's requirements data reached `initialViewData` as a reactive
+ * Proxy, and `structuredClone` of a Proxy throws DataCloneError: in the template (the outside-work card's seed) and
+ * in the work card's set-up.
+ */
+
+globalThis.ResizeObserver ??= class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+} as never
+
+const draft: RequirementsData = {
+  view: 'requirements',
+  version: 1,
+  stories: [{ id: 'US-1', role: 'เจ้าหน้าที่ห้องยา', want: 'ให้ระบบเตือน cross-allergy', so: 'ไม่จ่ายยาที่ผู้ป่วยแพ้', ac: [{ id: 'AC-1.1', text: 'แสดงคำเตือนพร้อมชื่อยา' }, { id: 'AC-1.2', text: 'บันทึกเหตุผลเมื่อ override' }] }],
+  outOfScope: ['ฐานข้อมูลยาภายนอก'],
+  openQuestions: ['ข้อมูล cross-reactivity มาจากไหน'],
+}
+
+const ME = { id: 'p-ba', isStaff: true, isAdmin: false, name: 'BA' }
+
+function clarifyTask(o: Partial<TaskWithContext> = {}): TaskWithContext {
+  return {
+    id: 't-clarify',
+    workItemId: 'w1',
+    projectId: 'p1',
+    stepKey: 'analysis',
+    templateTaskKey: 'clarify-requirements',
+    attempt: 1,
+    type: 'human',
+    role: 'BA',
+    executor: 'human',
+    title: { th: 'ทำข้อกำหนดให้ชัดเจน', en: 'Clarify requirements' },
+    instructions: { th: 'ร่างจาก AI ให้ชัดเจน', en: 'Clarify the draft' },
+    feedback: null,
+    state: 'open',
+    assigneeId: ME.id,
+    assigneeName: 'BA',
+    proposedAssigneeId: null,
+    proposedAssigneeName: null,
+    result: null,
+    aiStatus: null,
+    aiFailReason: null,
+    aiFailTests: null,
+    capability: null,
+    gate: null,
+    view: 'requirements',
+    checklist: [],
+    example: null,
+    workspace: 'requirements',
+    createdAt: '2026-12-17T00:00:00.000Z',
+    updatedAt: '2026-12-17T00:00:00.000Z',
+    workItemTitle: 'T-HIS ระบบยา: ข้อมูลอ้างอิงยา',
+    workItemPriority: 'normal',
+    projectName: 'T-HIS',
+    inputs: [
+      {
+        templateTaskKey: 'draft-requirements',
+        kind: 'requirements',
+        title: { th: 'ร่างข้อกำหนด', en: 'Draft requirements' },
+        executor: 'ai',
+        byViewer: false,
+        result: { text: 'US-1 …', data: draft, confidence: 'low' },
+        attachments: [],
+      },
+    ],
+    viewerIsRequester: false,
+    ...o,
+  } as unknown as TaskWithContext
+}
+
+const project = { id: 'p1', name: 'T-HIS', members: [{ personId: ME.id, roles: ['BA'] }] }
+const workItem = { id: 'w1', title: 'T-HIS', steps: [], description: '' }
+
+async function mountPage(task: TaskWithContext) {
+  const api = vi.fn(async (url: string) => {
+    if (url === '/tasks/t-clarify') return task
+    if (url === '/projects/p1') return project
+    if (url === '/work-items/w1') return workItem
+    if (url.startsWith('/tasks/t-clarify/draft')) return null
+    return null
+  })
+  for (const [k, v] of Object.entries(vue)) if (/^(ref|computed|watch|watchEffect|reactive|onMounted|onBeforeUnmount|onUnmounted|onScopeDispose|getCurrentScope|nextTick|toRaw|shallowRef|readonly)$/.test(k)) vi.stubGlobal(k, v)
+  useState('me', () => ME).value = ME
+  const stubs: Record<string, unknown> = {
+    useI18n,
+    useMe: () => ({ me: useState('me'), refresh: async () => undefined }),
+    useRoute: () => ({ ...testRoute, params: { id: 't-clarify' }, query: {} }),
+    useApi: () => api,
+    useDateFormat: () => {
+      const same = (v: unknown) => String(v ?? '')
+      return { dateTime: same, dateTimeLong: same, date: same, relative: same }
+    },
+    useCounts: () => ({ refresh: async () => undefined }),
+    definePageMeta: () => undefined,
+    useBreadcrumb: () => undefined,
+    useLiveEvents: () => undefined,
+    navigateTo: vi.fn(async () => undefined),
+    errorKey: () => 'errors.generic',
+    errorParams: () => ({}),
+    useTaskDraft,
+    useTaskBriefing,
+  }
+  for (const [k, v] of Object.entries(stubs)) vi.stubGlobal(k, v)
+  const errors: unknown[] = []
+  const Page = (await import('../app/pages/todo/[id].vue')).default
+  const w = mount(Page as never, {
+    global: {
+      plugins: [createVuetify({ components, directives })],
+      config: { errorHandler: (e: unknown) => { errors.push(e); if (process.env.DBG) console.log((e as Error).stack) }, warnHandler: () => undefined },
+    },
+    attachTo: document.body,
+  })
+  await flushPromises()
+  await flushPromises()
+  return { w, api, errors }
+}
+
+const unhandled: unknown[] = []
+const onUnhandled = (e: unknown) => void unhandled.push(e)
+process.on('unhandledRejection', onUnhandled)
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+  document.body.innerHTML = ''
+  unhandled.length = 0
+})
+
+describe('the task page with the AI draft’s requirements as input', () => {
+  it('initialViewData copies reactive input data instead of throwing DataCloneError', () => {
+    const task = vue.reactive(clarifyTask())
+    const data = initialViewData(task, false)
+    expect(data).toEqual(draft)
+    expect(vue.isProxy(data)).toBe(false)
+    // A copy: editing the form never changes the input.
+    ;(data as RequirementsData).stories[0]!.want = 'changed'
+    expect(task.inputs[0]!.result.data).toEqual(draft)
+  })
+
+  it('also for the test-cases and design forms that start from an earlier input', () => {
+    const tc = { view: 'test-cases', version: 1, cases: [{ id: 'TC-1', title: 'a', steps: 's', expected: 'e', priority: 'medium', ac: [], uat: false }] }
+    const testing = vue.reactive(clarifyTask({ view: 'test-cases', inputs: [{ ...clarifyTask().inputs[0]!, kind: 'test-cases', result: { text: 'TC', data: tc } }] as never }))
+    expect(initialViewData(testing, false)).toEqual(tc)
+    const design = { view: 'design', version: 1, diagram: { kind: 'mermaid', text: 'flowchart TD\nA-->B' } }
+    const designing = vue.reactive(clarifyTask({ view: 'design', inputs: [{ ...clarifyTask().inputs[0]!, kind: 'design', result: { text: 'D', data: design } }] as never }))
+    expect((initialViewData(designing, false) as { diagram: unknown }).diagram).toEqual(design.diagram)
+  })
+
+  it('mounts with the draft in the form and the workspace card (เปิดพื้นที่ทำงาน) shown', async () => {
+    const { w, errors } = await mountPage(clarifyTask())
+    expect(errors).toEqual([])
+    expect(unhandled).toEqual([])
+    expect(w.find('[data-testid="task-workspace"]').exists()).toBe(true)
+    expect(w.find('[data-testid="open-workspace"]').text()).toContain('workspace.taskCard.open')
+    // The draft's story is in the requirements form.
+    expect(w.html()).toContain('ให้ระบบเตือน cross-allergy')
+    w.unmount()
+  })
+
+  it('a work item on a workflow version from before 1.89.0 (no workspace on the task) mounts without the card', async () => {
+    const { w, errors } = await mountPage(clarifyTask({ workspace: undefined }))
+    expect(errors).toEqual([])
+    expect(unhandled).toEqual([])
+    expect(w.find('[data-testid="task-workspace"]').exists()).toBe(false)
+    expect(w.html()).toContain('ให้ระบบเตือน cross-allergy')
+    w.unmount()
+  })
+})
