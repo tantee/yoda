@@ -260,9 +260,9 @@ describe('OpenRouter / DeepSeek through the OpenAI-compatible client', () => {
     const m = openRouterModels()
     expect(m.ids.fast).toBe('or:~deepseek/deepseek-pro-latest')
     expect((m.fast as { provider: string }).provider).toBe('openrouter.chat')
-    expect(m.reasoning).toEqual({ draft: 'high', fast: 'high' })
-    expect(m.reasoningKinds).toEqual({ draft: 'openrouter', fast: 'openrouter' })
-    expect(m.reasoningShown).toEqual({ draft: false, fast: false })
+    expect(m.reasoning).toEqual({ draft: 'high', fast: 'high', deep: 'high' })
+    expect(m.reasoningKinds).toEqual({ draft: 'openrouter', fast: 'openrouter', deep: 'openrouter' })
+    expect(m.reasoningShown).toEqual({ draft: false, fast: false, deep: false })
   })
 
   it('replays the failure: thinking only in `reasoning`, cut at max_tokens, then the answer step answers', async () => {

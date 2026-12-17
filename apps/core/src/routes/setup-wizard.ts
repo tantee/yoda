@@ -71,9 +71,11 @@ import {
   parseValues,
   prepareAiSave,
   prepareAiTest,
+  providerOverridesInTx,
   recordWebhook,
   refuseNetworkSave,
   refusePlainHttpUrl,
+  refuseProviderUsedByProject,
   safeGet,
   settingsTestContext,
 } from './admin-settings.js'
@@ -254,7 +256,9 @@ export function setupWizardRoutes(app: FastifyInstance): void {
       if (l) throw locked(key, l.reason, l.envName)
     }
     if ('ai.providers' in body.changes && body.versions?.['ai.providers'] === undefined) throw invalidSettings([{ key: 'ai.providers', message: 'version_required' }])
-    const { values, plan } = prepareAiSave(s, category, body.changes, body.versions)
+    const { values, plan, affected } = prepareAiSave(s, category, body.changes, body.versions)
+    // As in the admin form: a provider a project's own deep model names stays as it is (1.91.0 re-review R2).
+    await refuseProviderUsedByProject(app.deps.db, affected)
     // The portal derives its Keycloak URL and realm from the issuer: another provider would save, then never sign in.
     const issue = issuerIssue(values.get('oidc.issuer'))
     if (issue) throw invalidSettings([{ key: 'oidc.issuer', message: issue }])
@@ -271,6 +275,7 @@ export function setupWizardRoutes(app: FastifyInstance): void {
           ...(plan?.changes.filter((c) => !values.has(c.key)) ?? []),
         ],
         actorOf(request),
+        { inTx: providerOverridesInTx(affected) },
       )
     } catch (err) {
       applyError(err)

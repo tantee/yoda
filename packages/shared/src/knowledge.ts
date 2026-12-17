@@ -222,8 +222,12 @@ export type AiUsage = z.infer<typeof AiUsage>
 /** Features shown on their own line of a project's AI usage (task views phase B: บรีฟงาน and ถาม AI). */
 export const USAGE_FEATURES = ['briefing', 'task-ask'] as const
 /** A project's usage this month, with the calls and cost of `USAGE_FEATURES` (absent when none). */
+/** The `ai_calls.job` values a usage line is shown for (1.91.0): the model roles, a runner's usage, web search fees. */
+export const USAGE_JOBS = ['draft', 'fast', 'deep', 'embed', 'runner', 'web'] as const
 export const ProjectAiUsage = AiUsage.extend({
   features: z.array(z.object({ feature: z.enum(USAGE_FEATURES), calls: z.number().int(), costUsd: z.number() })).default([]),
+  /** 1.91.0: this month's calls and cost per model role (each at its own model's prices); roles without calls absent. */
+  jobs: z.array(z.object({ job: z.enum(USAGE_JOBS), calls: z.number().int(), costUsd: z.number() })).default([]),
 })
 export type ProjectAiUsage = z.infer<typeof ProjectAiUsage>
 

@@ -1,9 +1,10 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { asSchema, embedMany, isStepCount, Output, streamText, type LanguageModel, type ModelMessage, type ToolSet } from 'ai'
-import { AiErrorClass, minReasoning, USAGE_FEATURES, type AiUsage, type ChatStopReason, type ProjectAiUsage, type ReasoningLevel, type WebSearchResult } from '@yoda/shared'
+import { AiErrorClass, minReasoning, USAGE_FEATURES, USAGE_JOBS, type AiUsage, type ChatStopReason, type ProjectAiUsage, type ReasoningLevel, type WebSearchResult } from '@yoda/shared'
 import { providerErrorClass, recordAiFailure } from './failures.js'
 import { withOriginals, withOriginalsDeep } from './language.js'
 import { cleanThinking, jsonInstruction, onlyThinking, parseObject, thinksInText, type ThinkingOptions } from './json-output.js'
-import { and, eq, gte, inArray, isNull, sql, type SQL } from 'drizzle-orm'
+import { and, eq, gte, inArray, isNotNull, isNull, sql, type SQL } from 'drizzle-orm'
 import type { ZodType, ZodTypeDef } from 'zod'
 import type { Config } from '../config.js'
 import type { Db, Tx } from '../db/client.js'
@@ -12,7 +13,7 @@ import { aiCalls, events, people, projects } from '../db/schema.js'
 import type { LiveBus } from '../live/bus.js'
 import { notify } from '../notifications/service.js'
 import { recordEvent, runWork } from '../work/context.js'
-import { EMBEDDING_DIMENSIONS, parseModelId, type AiJob, type ModelEndpoint, type ModelJob, type ModelSet, type ReasoningKind } from './models.js'
+import { deepOrDraft, EMBEDDING_DIMENSIONS, parseModelId, type AiJob, type ChatJob, type ModelEndpoint, type ModelJob, type ModelSet, type ReasoningKind } from './models.js'
 import prices from './prices.json' with { type: 'json' }
 import searchPrices from './search-prices.json' with { type: 'json' }
 
@@ -33,6 +34,11 @@ export class AiFailed extends Error {
   failureId: string | null = null
   /** A chat run (1.41): how many steps it started, why it stopped and its tokens, for the failure log and a retry. */
   run: { steps: number | null; stopReason: string | null; tokens?: number } | null = null
+  /**
+   * The model the failed call ran on (`provider:model`, a project's own deep model included), set by the gateway: the
+   * step loop's "cannot call tools" memory records it (1.91.0 re-review R3), never a model resolved after the fact.
+   */
+  modelSpec: string | null = null
   constructor(
     public reason: string,
     message?: string,
@@ -338,6 +344,19 @@ export async function featureMonthUsage(db: Db | Tx, projectId: string): Promise
   })
 }
 
+/** This Asia/Bangkok month's calls and cost per model role (`ai_calls.job`, 1.91.0), in `USAGE_JOBS` order. */
+export async function jobMonthUsage(db: Db | Tx, projectId: string): Promise<ProjectAiUsage['jobs']> {
+  const rows = await db
+    .select({ job: aiCalls.job, calls: sql<number>`count(*)::int`, cost: sql<string>`coalesce(sum(${aiCalls.costUsd}), 0)` })
+    .from(aiCalls)
+    .where(and(eq(aiCalls.projectId, projectId), gte(aiCalls.createdAt, MONTH_START)))
+    .groupBy(aiCalls.job)
+  return USAGE_JOBS.flatMap((job) => {
+    const r = rows.find((x) => x.job === job)
+    return r ? [{ job, calls: r.calls, costUsd: Number(r.cost) }] : []
+  })
+}
+
 /** Department usage this Asia/Bangkok month: every project-less call, against the department budget. */
 export async function departmentMonthUsage(db: Db): Promise<AiUsage> {
   return usageOf(db, isNull(aiCalls.projectId), sql`(select ai_budget_usd from department_settings where id = 1)`)
@@ -385,10 +404,11 @@ export class AiGateway {
     },
     warn: (msg: string) => void = (m) => console.warn(m),
   ) {
-    const unpriced = (['draft', 'fast', 'embed'] as const)
-      .filter((job) => !deps.models.free?.[job])
-      .map((job) => deps.models.ids[job])
-      .filter((id): id is string => id !== null && !isPriced(parseModelId(id).model))
+    const models = deepOrDraft(deps.models)
+    const unpriced = (['draft', 'fast', 'deep', 'embed'] as const)
+      .filter((job) => !models.free?.[job])
+      .map((job) => models.ids[job])
+      .filter((id): id is string => !!id && !isPriced(parseModelId(id).model))
     if (unpriced.length) {
       warn(
         `ai: no price in prices.json for ${[...new Set(unpriced)].join(', ')}: calls are logged with cost_usd null ` +
@@ -397,9 +417,72 @@ export class AiGateway {
     }
   }
 
+  /**
+   * The models of the call in progress: a project's own deep model (1.91.0) applies inside `tracked`, else the
+   * configured set.
+   */
+  private readonly scope = new AsyncLocalStorage<ModelSet>()
+  /** Inside a gateway call (`tracked`): the call's models. Only the call's own code reads it (security review L4). */
+  private get models(): ModelSet {
+    return this.scope.getStore() ?? this.base
+  }
+  /**
+   * The configured set, whatever call is in progress: what the public answers outside a call read (`available`,
+   * `modelId`, `endpoint`, ...), so work started inside a call never sees that call's project model (review L4).
+   */
+  private get base(): ModelSet {
+    return deepOrDraft(this.deps.models)
+  }
+
+  /**
+   * The models a call on `job` for `projectId` runs on: on the deep job, the project's own deep model when an admin
+   * set one (`projects.ai_model_deep`); else the configured set. `unusable` is the project's model when its provider is
+   * removed, switched off or not set up (security review M2): the call fails rather than going to another provider.
+   */
+  private async modelsFor(job: ModelJob, projectId: string | null): Promise<{ models: ModelSet; unusable: string | null }> {
+    const base = this.base
+    if (job !== 'deep' || !projectId) return { models: base, unusable: null }
+    const [p] = await this.deps.db.select({ spec: projects.aiModelDeep }).from(projects).where(eq(projects.id, projectId))
+    if (!p?.spec) return { models: base, unusable: null }
+    const own = base.withDeep?.(p.spec) ?? null
+    return own ? { models: own, unusable: null } : { models: base, unusable: p.spec }
+  }
+
+  /**
+   * The model id a call on `job` for `projectId` would run on (a project's own deep model included), or null when it has
+   * none or the project's model is not usable. The step loop keys its tool-support memory on it (security review M1).
+   */
+  async modelIdFor(job: ChatJob, projectId: string | null): Promise<string | null> {
+    const { models, unusable } = await this.modelsFor(job, projectId)
+    return unusable ? null : (models.ids[job] ?? null)
+  }
+
+  /**
+   * Projects' own deep models (1.91.0) on a cloud provider without a price in prices.json: their calls are logged
+   * with cost_usd null, so usage totals miss them, and budgeted projects refuse them (security review L1). Logged at
+   * start, like the configured roles' check in the constructor.
+   */
+  async unpricedProjectModels(): Promise<string[]> {
+    const rows = await this.deps.db.selectDistinct({ spec: projects.aiModelDeep }).from(projects).where(isNotNull(projects.aiModelDeep))
+    return rows.flatMap(({ spec }) => {
+      const own = spec ? (this.base.withDeep?.(spec) ?? null) : null
+      const id = own?.ids.deep
+      return spec && id && !own.free?.deep && !isPriced(parseModelId(id).model) ? [spec] : []
+    })
+  }
+
+  /**
+   * Throws the logged `not_configured` failure when the project's own deep model is set but not usable (its provider
+   * removed, switched off or not set up); else nothing, and nothing is called. A deep step checks first, so it fails
+   * once instead of trying the loop, its retries and the one-call path (1.91.0 re-review R5).
+   */
+  async assertUsable(job: ChatJob, projectId: string | null, feature: string): Promise<void> {
+    await this.tracked({ feature }, job, projectId, async () => undefined)
+  }
+
   /** The job has a usable model (its provider key is set); calls for it fail with `not_configured` otherwise. */
   available(job: ModelJob): boolean {
-    return !!this.deps.models.ids[job] && !!this.deps.models[job]
+    return !!this.base.ids[job] && !!this.base[job]
   }
 
   /**
@@ -407,8 +490,8 @@ export class AiGateway {
    * "self-hosted only" (D7) decides on this: the provider type alone does not say where the server is.
    */
   endpoint(job: ModelJob): (ModelEndpoint & { modelId: string }) | null {
-    const ep = this.deps.models.endpoints?.[job]
-    const modelId = this.deps.models.ids[job]
+    const ep = this.base.endpoints?.[job]
+    const modelId = this.base.ids[job]
     return this.available(job) && ep && modelId ? { ...ep, modelId } : null
   }
 
@@ -470,8 +553,8 @@ export class AiGateway {
   }
 
   /** How a call on `job` handles thinking it was not asked for: room on top of the answer, OpenRouter a low effort. */
-  private implicitThinking(job: 'draft' | 'fast', maxOutputTokens: number | undefined, extraRoom: boolean) {
-    const kind = this.deps.models.reasoningKinds?.[job]
+  private implicitThinking(job: ChatJob, maxOutputTokens: number | undefined, extraRoom: boolean) {
+    const kind = this.models.reasoningKinds?.[job]
     const thinks = kind === 'openrouter' || kind === 'openai'
     const level: ReasoningLevel = thinks ? (extraRoom ? 'medium' : 'low') : 'off'
     return {
@@ -482,7 +565,7 @@ export class AiGateway {
   }
 
   private async generateTextCall(input: {
-    job: 'draft' | 'fast'
+    job: ChatJob
     projectId: string | null
     taskId?: string | null
     system: string
@@ -490,7 +573,7 @@ export class AiGateway {
     maxOutputTokens?: number
     signal?: AbortSignal
   }, attempt: { extraRoom?: boolean } = {}): Promise<{ text: string; model: string }> {
-    const { models } = this.deps
+    const models = this.models
     const spec = models.ids[input.job]
     const lm = models[input.job]
     if (!spec || !lm) throw new AiFailed('not_configured')
@@ -571,7 +654,7 @@ export class AiGateway {
 
   private async generateObjectCall<T>(
     input: {
-      job: 'draft' | 'fast'
+      job: ChatJob
       billing: BillingTarget
       system: string
       prompt: string
@@ -588,7 +671,7 @@ export class AiGateway {
     },
     attempt: { extraRoom?: boolean } = {},
   ): Promise<{ object: T; model: string }> {
-    const { models } = this.deps
+    const models = this.models
     const spec = models.ids[input.job]
     const lm = input.noRedirect ? (input.job === 'draft' ? models.noRedirect?.draft : undefined) : models[input.job]
     if (!spec || !lm) throw new AiFailed('not_configured')
@@ -693,7 +776,7 @@ export class AiGateway {
       const out = await this.chatCall(await this.chatOriginals(input, projectId))
       // A run that ended without its answer (but returns what it has) is a failure all the same: in the log.
       if (out.failure) {
-        const spec = this.deps.models.ids[input.job]
+        const spec = this.models.ids[input.job]
         const { provider, model } = spec ? parseModelId(spec) : { provider: null, model: null }
         out.failureId = await recordAiFailure(
           this.deps.db,
@@ -730,7 +813,7 @@ export class AiGateway {
   }
 
   private async chatRun(input: {
-    job: 'fast' | 'draft'
+    job: ChatJob
     billing: BillingTarget
     system: string
     messages: ModelMessage[]
@@ -755,7 +838,7 @@ export class AiGateway {
      */
     endWhen?: () => boolean
   }, me: symbol): Promise<ChatResult> {
-    const { models } = this.deps
+    const models = this.models
     const spec = models.ids[input.job]
     const lm = models[input.job]
     if (!spec || !lm) throw new AiFailed('not_configured')
@@ -1085,14 +1168,14 @@ export class AiGateway {
   }
 
   /** How `job`'s replies carry thinking in their text (see ThinkingOptions in json-output.ts). */
-  private thinkingIn(job: 'fast' | 'draft'): ThinkingOptions {
-    const spec = this.deps.models.ids[job]
-    return { loneClose: !!spec && thinksInText(this.deps.models.endpoints?.[job], parseModelId(spec).model) }
+  private thinkingIn(job: ChatJob): ThinkingOptions {
+    const spec = this.models.ids[job]
+    return { loneClose: !!spec && thinksInText(this.models.endpoints?.[job], parseModelId(spec).model) }
   }
 
   /** The reasoning level a call on `job` gets: the wish, capped by the provider's setting; off where unsupported. */
-  reasoningFor(job: 'fast' | 'draft', wish: ReasoningLevel | undefined): ReasoningLevel {
-    const ceiling = this.deps.models.reasoning?.[job]
+  reasoningFor(job: ChatJob, wish: ReasoningLevel | undefined): ReasoningLevel {
+    const ceiling = this.models.reasoning?.[job]
     if (!wish || !ceiling) return 'off'
     return minReasoning(wish, ceiling)
   }
@@ -1108,9 +1191,11 @@ export class AiGateway {
    * (1.63.0, D5): false only when the remaining budget is below that estimate. No budget, a free model or an unpriced
    * one (refused anyway on a budgeted project) count as covered. The estimate takes nine tenths of the tokens as input.
    */
-  async coversLoop(billing: BillingTarget, job: 'fast' | 'draft', tokens: number): Promise<{ covered: boolean; estimateUsd: number | null; leftUsd: number | null }> {
-    const spec = this.deps.models.ids[job]
-    if (!spec || this.deps.models.free?.[job]) return { covered: true, estimateUsd: null, leftUsd: null }
+  async coversLoop(billing: BillingTarget, job: ChatJob, tokens: number): Promise<{ covered: boolean; estimateUsd: number | null; leftUsd: number | null }> {
+    const { models, unusable } = await this.modelsFor(job, billedProject(billing))
+    const spec = models.ids[job]
+    // A project model that is not usable: the call itself fails (`not_configured`), nothing to estimate here.
+    if (unusable || !spec || models.free?.[job]) return { covered: true, estimateUsd: null, leftUsd: null }
     const est = costOf(parseModelId(spec).model, Math.round(tokens * 0.9), Math.round(tokens * 0.1))
     const estimateUsd = est === null || est === undefined ? null : Number(est)
     const leftUsd = await this.budgetLeft(billedProject(billing))
@@ -1122,21 +1207,21 @@ export class AiGateway {
    * About what one token of a loop on `job` costs (the same 90/10 input/output mix as `coversLoop`), in USD; null for a
    * free or unpriced model. A coordinator re-plan fits its tokens to the item's spend cap with it (1.65.0).
    */
-  usdPerToken(job: 'fast' | 'draft'): number | null {
-    const spec = this.deps.models.ids[job]
-    if (!spec || this.deps.models.free?.[job]) return null
+  usdPerToken(job: ChatJob): number | null {
+    const spec = this.base.ids[job]
+    if (!spec || this.base.free?.[job]) return null
     const est = costOf(parseModelId(spec).model, 900_000, 100_000)
     return est === null || est === undefined ? null : Number(est) / 1_000_000
   }
 
-  /** The job's model id as configured (`provider:model`), for the step loop's tool-support memory. */
-  modelId(job: 'fast' | 'draft'): string | null {
-    return this.deps.models.ids[job] ?? null
+  /** The job's model id as configured for the department (`provider:model`); a project's own: `modelIdFor`. */
+  modelId(job: ChatJob): string | null {
+    return this.base.ids[job] ?? null
   }
 
   /** The fast job's provider has its own web search tool (Anthropic, OpenAI, OpenRouter). */
   hasNativeWebSearch(): boolean {
-    return !!this.deps.models.webSearch
+    return !!this.base.webSearch
   }
 
   /** Refuses a web search the budget no longer covers (noAi projects too), like any AI call. */
@@ -1167,12 +1252,12 @@ export class AiGateway {
    * searches once and lists what it found. Billed as the fast job's tokens plus the provider's per-search fee.
    */
   nativeWebSearch(input: Parameters<AiGateway['nativeWebSearchCall']>[0] & CallSite): Promise<WebSearchResult[]> {
-    const native = this.deps.models.webSearch
+    const native = this.models.webSearch
     return this.tracked({ feature: 'web', ...input }, 'fast', billedProject(input.billing), () => this.nativeWebSearchCall(input), native?.id)
   }
 
   private async nativeWebSearchCall(input: { billing: BillingTarget; query: string; signal?: AbortSignal }): Promise<WebSearchResult[]> {
-    const native = this.deps.models.webSearch
+    const native = this.models.webSearch
     if (!native) throw new AiFailed('not_configured')
     const { provider, model } = parseModelId(native.id)
     const projectId = billedProject(input.billing)
@@ -1219,8 +1304,8 @@ export class AiGateway {
   }
 
   /** Whether the job's model may be sent images (its provider's chat models read them). */
-  acceptsImages(job: 'fast' | 'draft'): boolean {
-    return !!this.deps.models.images?.[job] && !!this.deps.models[job]
+  acceptsImages(job: ChatJob): boolean {
+    return !!this.base.images?.[job] && !!this.base[job]
   }
 
   embed(input: { projectId: string | null; texts: string[] } & CallSite): Promise<number[][] | null> {
@@ -1228,7 +1313,7 @@ export class AiGateway {
   }
 
   private async embedCall(input: { projectId: string | null; texts: string[] }): Promise<number[][] | null> {
-    const { models } = this.deps
+    const models = this.models
     const spec = models.ids.embed
     if (!models.embed || !spec) return null
     const { provider, model } = parseModelId(spec)
@@ -1269,11 +1354,25 @@ export class AiGateway {
    */
   private async tracked<T>(site: CallSite, job: ModelJob, projectId: string | null, call: () => Promise<T>, modelId?: string | null): Promise<T> {
     const started = Date.now()
+    let models = this.base
+    let failedSpec: string | null = null
     try {
-      return await call()
+      const own = await this.modelsFor(job, projectId)
+      models = own.models
+      if (own.unusable) {
+        // Security review M2: never send the project's deep work to another provider than the one an admin chose.
+        failedSpec = own.unusable
+        throw new AiFailed(
+          'not_configured',
+          `the project's own deep model ${own.unusable} is not usable (its provider is removed, switched off or not set up): an admin sets another one on the project's AI budget tab`,
+        )
+      }
+      // Always in a scope of its own: a call never reads the models of a call it was started from (review L4).
+      return await this.scope.run(models, call)
     } catch (err) {
       if (err instanceof AiFailed || err instanceof AiRefused) {
-        const spec = modelId ?? this.deps.models.ids[job] ?? null
+        const spec = modelId ?? failedSpec ?? models.ids[job] ?? null
+        if (err instanceof AiFailed && !err.modelSpec) err.modelSpec = spec
         const { provider, model } = spec ? parseModelId(spec) : { provider: null, model: null }
         err.failureId = await recordAiFailure(
           this.deps.db,
@@ -1328,7 +1427,7 @@ export class AiGateway {
       costUsd:
         inputTokens === null
           ? null
-          : input.job !== 'runner' && input.job !== 'web' && this.deps.models.free?.[input.job]
+          : input.job !== 'runner' && input.job !== 'web' && this.models.free?.[input.job]
             ? (0).toFixed(6)
             : costOf(model, inputTokens, outputTokens ?? 0),
       ok,
@@ -1344,7 +1443,7 @@ export class AiGateway {
   private async guard(projectId: string | null, taskId: string | null, model: string | null, job: ModelJob): Promise<void> {
     // A self-hosted model (Ollama, vLLM) costs nothing: it counts as priced at 0. A web search (model null) has a
     // fixed fee per call, so it is priced.
-    const priced = model === null || !!this.deps.models.free?.[job] || isPriced(model)
+    const priced = model === null || !!this.models.free?.[job] || isPriced(model)
     if (!projectId) return this.guardDepartment(priced)
     const [p] = await this.deps.db
       .select({ noAi: projects.noAi, budget: projects.aiBudgetUsd })

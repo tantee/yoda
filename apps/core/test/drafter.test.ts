@@ -559,6 +559,30 @@ describe('AI drafter', () => {
     expect((await taskEvents(design2.id)).map((e) => e.type)).toContain('ai.drafted')
   })
 
+  it('1.91.0: the system design (draft-design) drafts on the deep model; the requirements stay on draft', async () => {
+    const draft = draftModel()
+    const deep = draftModel('# Design\n\n- DEEP-DESIGN', 'claude-sonnet-5-5')
+    await boot(mockModels({ draft: draft.model, deep: deep.model, ids: { draft: 'anthropic:claude-opus-5-5', fast: 'anthropic:claude-haiku-5-5', deep: 'anthropic:claude-sonnet-5-5', embed: null } }))
+    const p = await project()
+    const wi = await createItem(p)
+    await approveIntake(wi.id)
+    await queue.drain()
+    expect(draft.state.calls).toBe(1)
+    expect(deep.state.calls).toBe(0)
+    await drive(wi.id, 'answer-questions', requester, { text: 'คำตอบ' })
+    await drive(wi.id, 'clarify-requirements', ba, { text: 'ข้อกำหนดฉบับสมบูรณ์' })
+    await drive(wi.id, 'approve-requirements', ba, { decision: 'approve', text: '' })
+    await queue.drain()
+    expect(await active(wi.id, 'draft-design')).toMatchObject({ state: 'accepted', executor: 'ai', result: { text: '# Design\n\n- DEEP-DESIGN' } })
+    expect(deep.state.calls).toBe(1)
+    expect(draft.state.calls).toBe(1)
+    const rows = await (await testDb()).select({ job: aiCalls.job, model: aiCalls.model, feature: aiCalls.feature }).from(aiCalls).where(eq(aiCalls.feature, 'drafter')).orderBy(asc(aiCalls.createdAt))
+    expect(rows).toEqual([
+      { job: 'draft', model: 'claude-opus-5-5', feature: 'drafter' },
+      { job: 'deep', model: 'claude-sonnet-5-5', feature: 'drafter' },
+    ])
+  })
+
   it('empty model output → one gateway retry, then ai_failed at once (no queue retry)', async () => {
     const m = draftModel('')
     await boot(mockModels({ draft: m.model }))

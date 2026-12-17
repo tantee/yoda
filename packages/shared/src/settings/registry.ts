@@ -202,6 +202,8 @@ const DEFS = [
   def('ai.providerKeys', text, { category: 'ai', test: 'ai' }, { secret: true, apply: 'reconnect', hintless: true }),
   def('ai.modelDraft', modelId, { category: 'ai', envName: 'AI_MODEL_DRAFT', test: 'ai' }, { apply: 'reconnect', default: 'anthropic:claude-opus-5-5' }),
   def('ai.modelFast', modelId, { category: 'ai', envName: 'AI_MODEL_FAST', test: 'ai' }, { apply: 'reconnect', default: 'anthropic:claude-haiku-5-5' }),
+  // 1.91.0: the deep role (heavy one-shot generation: sketches, system designs, the SRS); unset = the draft model.
+  def('ai.modelDeep', modelId, { category: 'ai', envName: 'AI_MODEL_DEEP', test: 'ai' }, { apply: 'reconnect' }),
   def('ai.embeddingModel', modelId, { category: 'ai', envName: 'AI_EMBEDDING_MODEL', test: 'ai' }, { apply: 'reconnect' }),
   def('ai.workers', int(1, 32), { category: 'ai', envName: 'AI_WORKERS' }, { apply: 'restart', default: 2 }),
   // 1.84.0 (docs/design/language-settings.md): the AI works in one language and writes what people read in another;

@@ -22,6 +22,9 @@ const CODES: Record<string, string> = {
 
 /** Some errors are told apart by their `reason` (a 409 `invalid_state`, a 400 `bad_request`). */
 const REASONS: Record<string, string> = {
+  // A project's own deep model (1.91.0): its provider is not listed, or is switched off or not set up.
+  unknown_provider: 'ai.deepModel.unknownProvider',
+  provider_unusable: 'ai.deepModel.providerUnusable',
   time_past: 'meetings.errors.time_past',
   // Planning (1.69.0).
   range_too_long: 'meetings.errors.range_too_long',

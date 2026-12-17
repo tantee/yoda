@@ -258,6 +258,8 @@ export const projects = pgTable(
     noAi: boolean('no_ai').notNull().default(false),
     autonomy: text('autonomy').notNull().default('propose'),
     aiBudgetUsd: numeric('ai_budget_usd', { precision: 12, scale: 2 }),
+    /** The project's own deep-role model (1.91.0), `provider:model`; null = the department's (admins only set it). */
+    aiModelDeep: text('ai_model_deep'),
     /** May the AI complete intake from a confirmed chat summary; null = the default (on for auto-assign). */
     aiIntake: boolean('ai_intake'),
     /** Request triage (1.90.0, D1): requests wait in the project's inbox until triaged; `{"enabled":false}` = as before. */

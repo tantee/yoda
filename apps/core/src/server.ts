@@ -100,6 +100,13 @@ const ai = new AiGateway({
     return live.config
   },
 })
+// 1.91.0: projects' own deep models without a price (their calls cost null in the usage totals).
+void ai
+  .unpricedProjectModels()
+  .then((specs) => {
+    if (specs.length) console.warn(`ai: projects' own deep models without a price in prices.json: ${specs.join(', ')}: calls are logged with cost_usd null and refused for projects that have an AI budget`)
+  })
+  .catch(() => {})
 // Setup mode (§4.1, §8.2): a new setup token on every start until setup is done, in the log and the 0600 file.
 const tokenFile = setupTokenFile(process.env)
 if (setupState(live.config, settings) === 'required') await issueSetupToken(db, { file: tokenFile, now: new Date() })
