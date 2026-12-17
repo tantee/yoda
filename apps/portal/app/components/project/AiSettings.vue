@@ -85,6 +85,7 @@ async function loadUsage() {
 
 /** The project's own deep model (1.91.0): `provider:model`; empty = the department's. Admins only. */
 const deepModel = ref('')
+const deepWarning = ref('')
 watch(() => props.project.aiModelDeep, (v) => { deepModel.value = v ?? '' }, { immediate: true })
 function saveDeepModel() {
   const v = deepModel.value.trim()
@@ -101,8 +102,11 @@ watch(() => props.project.aiBudgetUsd, (v) => {
 
 async function patch(body: { noAi?: boolean; aiBudgetUsd?: number | null; aiModelDeep?: string | null; runnerMinutesBudget?: number | null; infraAiDetail?: 'full' | 'summary'; chatAgent?: ProjectChatAgent; stepAgent?: ProjectStepAgent }) {
   error.value = ''
+  deepWarning.value = ''
   try {
-    await api(`/projects/${props.project.id}`, { method: 'PATCH', body })
+    const res = await api<{ warnings?: { key: string; code: string }[] }>(`/projects/${props.project.id}`, { method: 'PATCH', body })
+    // A deep model without a price is saved with a warning (1.91.0).
+    if (res?.warnings?.some(w => w.key === 'aiModelDeep' && w.code === 'unpriced_model')) deepWarning.value = t('ai.deepModel.unpriced')
   } catch (e) {
     error.value = t(errorKey(e))
   }
@@ -207,6 +211,7 @@ onMounted(() => {
             />
             <v-btn v-if="canManage" color="primary" class="mt-1" data-testid="save-deep-model" @click="saveDeepModel">{{ t('ai.deepModel.save') }}</v-btn>
           </div>
+          <v-alert v-if="deepWarning" type="warning" variant="tonal" density="compact" data-testid="deep-model-warning">{{ deepWarning }}</v-alert>
 
           <div class="text-body-2 font-weight-medium">{{ t('ai.runnerMinutes.label') }}</div>
           <div data-testid="runner-minutes">

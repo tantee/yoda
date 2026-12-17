@@ -22,9 +22,17 @@ per-project override".
   they land (below).
 - **A project's own deep model.** On the project's **AI budget** tab an admin types `provider:model` under **Deep
   model**; empty is the department's. Admins only, like the AI budget and "no AI" (`PATCH /projects/:id`
-  `{ aiModelDeep }`, 403 for a PM). The provider must be in the list (422 `unknown_provider`); one removed or switched
-  off later leaves the project on the department's deep model. Each change is in the settings audit
-  (`project.ai_model_deep`, from and to).
+  `{ aiModelDeep }`, 403 for a PM). The provider must be in the list and usable (422 `unknown_provider`,
+  `provider_unusable`). A model without a price on a cloud provider is saved with a warning (`warnings`
+  `unpriced_model`; its calls count as $0 in the usage figures), and such models are listed in the log at start. While
+  a project names a provider, System settings → AI refuses to remove it, switch it off or take its key away (422
+  `provider_in_use_by_project`): clear or change the project's model first. Should its provider still become
+  unusable, the project's deep calls fail with `not_configured` in the AI error log, under the project's model; they
+  never go to another provider. Each change is in the settings audit (`project.ai_model_deep`, from and to), and a
+  change is refused when the audit store is unavailable (503). Only admins and the project's PMs see the setting; it
+  reads `null` for other members.
+- **The agentic loop's "this model cannot call tools" memory** is kept per model actually used, so a project's own
+  deep model that cannot call tools moves only the projects on that model to the one-call path.
 - **Budgets and cost.** Deep calls are `ai_calls` rows with job `deep`, costed at the deep model's own prices
   (`prices.json`), and count against the project's or the department's budget like any call. The agentic loop's
   budget check estimates on the model the project's deep call will use. A deep model without a price warns at start

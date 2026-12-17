@@ -43,7 +43,7 @@ import { ProviderSaveError, draftProviders, planProviderSave, providersView, sto
 import type { AppDeps } from '../app.js'
 import { HttpError, notFound, requireAdmin } from '../auth/plugin.js'
 import type { Db } from '../db/client.js'
-import { knowledgeChunks, knowledgeEntries, projectBots } from '../db/schema.js'
+import { knowledgeChunks, knowledgeEntries, projectBots, projects } from '../db/schema.js'
 import { RateLimiter } from '../settings/rate-limit.js'
 import { syncHrAiDraft } from '../staff/competency.js'
 import { DEFAULT_STAFF_GROUP } from '../keycloak/admin.js'
@@ -341,6 +341,19 @@ async function refuseProjectTelegramBot(db: Db, values: Map<SettingKey, unknown>
   if (used) throw invalidSettings([{ key: 'telegram.botToken', message: 'telegram_bot_in_use_by_project' }])
 }
 
+/**
+ * A provider that a project's own deep model names (1.91.0) is not removed or made unusable (switched off, its key
+ * or URL gone) while the project names it: 422 `provider_in_use_by_project`. Otherwise the project's deep calls
+ * would fail, and a provider later added under the same id would take them over unconfirmed (M2 and L2 of the 1.91.0
+ * review). The admin clears or changes the project's model first (its AI budget tab).
+ */
+async function refuseProviderUsedByProject(db: Db, plan: ProviderPlan | null): Promise<void> {
+  if (!plan?.madeUnusable.length) return
+  const rows = await db.selectDistinct({ spec: projects.aiModelDeep }).from(projects).where(isNotNull(projects.aiModelDeep))
+  const named = new Set(rows.flatMap((r) => (r.spec?.includes(':') ? [parseModelId(r.spec).provider] : [])))
+  if (plan.madeUnusable.some((id) => named.has(id))) throw invalidSettings([{ key: 'ai.providers', message: 'provider_in_use_by_project' }])
+}
+
 /** Draft or new values: known keys of this category, each valid; otherwise 422 with every issue. */
 export function parseValues(category: SettingCategory, input: Record<string, unknown>): Map<SettingKey, unknown> {
   const issues: { key: string; message: string }[] = []
@@ -505,6 +518,7 @@ export function adminSettingsRoutes(app: FastifyInstance): void {
     if (unversioned.length) throw invalidSettings(unversioned.map((key) => ({ key, message: 'version_required' })))
     refusePlainHttpUrl(values)
     await refuseProjectTelegramBot(app.deps.db, values)
+    await refuseProviderUsedByProject(app.deps.db, plan)
     // Recent sign-in: any secret (set, cleared, or cleared with its endpoint), any sign-in setting, and the public
     // URL (where webhooks and links point). AI: a provider key set or removed (also by a removed or moved provider).
     const sensitive = [...values.keys()].some((k) => settingDef(k).secret || BOUND_SECRETS.has(k) || k === 'org.publicUrl') || !!plan?.sensitive

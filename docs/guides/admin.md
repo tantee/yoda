@@ -144,9 +144,13 @@ that provider serves it and it is not the model already tried (it is usually the
 it).
 
 A project can have its **own deep model**: on the project's **AI budget** tab an admin types `provider:model` under
-**Deep model** (empty means the department's). Only admins change it, as with the budget and "no AI". The provider
-must be one in the list; if that provider is later removed or switched off, the project falls back to the
-department's deep model. Each change is in the settings audit (`project.ai_model_deep`).
+**Deep model** (empty means the department's). Only admins change it, as with the budget and "no AI", and only
+admins and the project's PMs see it. The provider must be one in the list and usable (switched on, with its URL and
+key). A model with no price in Yoda's price list is saved with a warning: its calls count as $0 in the usage figures,
+and a project with a budget refuses them. While a project uses a provider this way, System settings → AI refuses to
+remove it, switch it off or remove its key: change or clear the project's model first. If the provider still stops
+working, the project's deep calls fail and show in the AI error log under the project's model; they never move to
+another provider. Each change is in the settings audit (`project.ai_model_deep`).
 
 Which role a call used shows in the **AI error log** (*Model role*) and, per role, under the project's AI usage this
 month (drafting, fast, deep, embeddings, runners, web search).

@@ -1,1 +1,1 @@
-ALTER TABLE "projects" ADD COLUMN "ai_model_deep" text;
+ALTER TABLE "projects" ADD COLUMN IF NOT EXISTS "ai_model_deep" text;

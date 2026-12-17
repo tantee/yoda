@@ -36,7 +36,7 @@ export type ModelSet = {
   deepFallback?: boolean
   /**
    * The same set with the deep job on another model (a project's own deep model, 1.91.0), or null when `spec` names
-   * no usable provider (the caller keeps the set it has). Memoized per spec.
+   * no usable provider (the gateway then fails the call, never using another provider). Memoized per spec.
    */
   withDeep?: (spec: string) => ModelSet | null
   /** `provider:model` per job (the provider's id); null when the job has no usable model. Deep: see `deep`. */

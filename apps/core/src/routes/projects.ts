@@ -1,4 +1,4 @@
-import type { Me } from '@yoda/shared'
+import { providerSpec, type Me, type SettingWarning } from '@yoda/shared'
 import { AppUrlsPut, MemberRolesPut, MoveWorkItems, REASONING_LEVELS, Project, ProjectCreate, ProjectDetail, ProjectListItem, ProjectPatch, ProjectStepAgent, projectStepAgentIssue } from '@yoda/shared'
 import { and, asc, eq, inArray, sql } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
@@ -13,7 +13,8 @@ import { normaliseMemberRoles } from '../projects/shared-space.js'
 import { nameTaken } from '../secretary/project-tools.js'
 import { chatAgentLimits } from '../secretary/agentic.js'
 import { departmentStepAgent } from '../ai/steps.js'
-import { configProviders, parseModelId } from '../ai/models.js'
+import { configProviders, parseModelId, providerProblem } from '../ai/models.js'
+import { isPriced } from '../ai/gateway.js'
 import { canSeeProject, listTemplates } from '../work/queries.js'
 import { recordEvent, runWork } from '../work/context.js'
 import { actorOf } from './admin-settings.js'
@@ -22,14 +23,26 @@ import { resumeProjectAi, unassignMemberTasks } from '../work/engine.js'
 type ProjectRow = typeof projects.$inferSelect
 
 /**
- * A project's own deep model (1.91.0) names a provider of System settings → AI and is a chat model: 422 otherwise.
- * Whether the model exists is the provider test's job; a provider later removed or switched off leaves the project
- * on the department's deep model.
+ * A project's own deep model (1.91.0) names a usable provider of System settings → AI: 422 `unknown_provider` or
+ * `provider_unusable` (switched off, no URL or no key) otherwise; a later switch-off or removal is refused while
+ * the project names the provider, and a call meanwhile fails (never another provider). Whether the model exists is
+ * the provider test's job. A model without a price on a cloud provider is saved with an `unpriced_model` warning:
+ * its calls cost nothing in the usage totals and a budgeted project refuses them.
  */
-function checkProjectModel(app: FastifyInstance, spec: string): void {
-  const { provider } = parseModelId(spec)
-  if (!configProviders(app.deps.config).some((p) => p.id === provider)) throw new HttpError(422, { error: 'bad_request', reason: 'unknown_provider' })
+function checkProjectModel(app: FastifyInstance, spec: string): SettingWarning[] {
+  const { provider, model } = parseModelId(spec)
+  const p = configProviders(app.deps.config).find((x) => x.id === provider)
+  if (!p) throw new HttpError(422, { error: 'bad_request', reason: 'unknown_provider' })
+  if (providerProblem(p)) throw new HttpError(422, { error: 'bad_request', reason: 'provider_unusable' })
+  return !providerSpec(p.type).selfHosted && !isPriced(model) ? [{ key: 'aiModelDeep', code: 'unpriced_model' }] : []
 }
+
+/**
+ * Who sees a project's own deep model (its provider and model name): admins and the project's PMs, the people who
+ * manage its AI settings; everyone else gets null (L5 of the 1.91.0 review).
+ */
+const seesAiModel = (me: Me, members: { personId: string; roles: readonly string[] }[]): boolean =>
+  me.isAdmin || members.some((m) => m.personId === me.id && m.roles.includes('PM'))
 
 const toProject = (row: ProjectRow): Project =>
   Project.parse({
@@ -105,13 +118,13 @@ async function openTaskCounts(db: Db, personIds: string[]): Promise<Map<string, 
  * PM names, member counts and newest event time of `rows`, for the projects list: one query for the members, one
  * for the last activity (a max per project, answered from `events_project_created_idx`).
  */
-async function listExtras(db: Db, rows: ProjectRow[]): Promise<ProjectListItem[]> {
+async function listExtras(db: Db, me: Me, rows: ProjectRow[]): Promise<ProjectListItem[]> {
   const ids = rows.map((r) => r.id)
   if (!ids.length) return []
   const inIds = sql.join(ids.map((id) => sql`${id}::uuid`), sql`, `)
   const [members, last] = await Promise.all([
     db
-      .select({ projectId: projectMembers.projectId, name: people.displayName, roles: projectMembers.roles })
+      .select({ projectId: projectMembers.projectId, personId: projectMembers.personId, name: people.displayName, roles: projectMembers.roles })
       .from(projectMembers)
       .innerJoin(people, eq(people.id, projectMembers.personId))
       .where(sql`${projectMembers.projectId} in (${inIds})`)
@@ -121,17 +134,19 @@ async function listExtras(db: Db, rows: ProjectRow[]): Promise<ProjectListItem[]
       FROM unnest(ARRAY[${inIds}]) AS p(id)
     `),
   ])
-  const byProject = new Map<string, { pms: string[]; count: number }>()
+  const byProject = new Map<string, { pms: string[]; count: number; myPm: boolean }>()
   for (const m of members) {
-    const g = byProject.get(m.projectId) ?? { pms: [], count: 0 }
+    const g = byProject.get(m.projectId) ?? { pms: [], count: 0, myPm: false }
     g.count++
     if (m.roles.includes('PM')) g.pms.push(m.name)
+    if (m.roles.includes('PM') && m.personId === me.id) g.myPm = true
     byProject.set(m.projectId, g)
   }
   const lastAt = new Map(last.map((r) => [r.project_id, r.at === null ? null : new Date(r.at).toISOString()]))
   return rows.map((row) =>
     ProjectListItem.parse({
       ...toProject(row),
+      ...(me.isAdmin || byProject.get(row.id)?.myPm ? {} : { aiModelDeep: null }),
       pmNames: byProject.get(row.id)?.pms ?? [],
       memberCount: byProject.get(row.id)?.count ?? 0,
       lastActivityAt: lastAt.get(row.id) ?? null,
@@ -169,7 +184,7 @@ export function projectRoutes(app: FastifyInstance): void {
           .where(eq(projectMembers.personId, me.id))
           .orderBy(sharedFirst, asc(projects.name))
           .then((r) => r.map((x) => x.p))
-    return listExtras(db(), rows)
+    return listExtras(db(), me, rows)
   })
 
   app.post('/projects', async (request, reply) => {
@@ -191,7 +206,8 @@ export function projectRoutes(app: FastifyInstance): void {
     const me = request.me
     if (!me.isAdmin && !detail.members.some((m) => m.personId === me.id)) throw notFound()
     const load = await openTaskCounts(db(), detail.members.map((m) => m.personId))
-    return { ...detail, members: detail.members.map((m) => ({ ...m, openTasks: load.get(m.personId) ?? 0 })) }
+    const aiModelDeep = seesAiModel(me, detail.members) ? detail.aiModelDeep : null
+    return { ...detail, aiModelDeep, members: detail.members.map((m) => ({ ...m, openTasks: load.get(m.personId) ?? 0 })) }
   })
 
   app.put('/projects/:id/members/:personId', async (request) => {
@@ -299,7 +315,10 @@ export function projectRoutes(app: FastifyInstance): void {
     // `clinical` sets a policy floor (workflow library D5): admins only, like the other department-wide limits.
     // 1.91.0: so is the project's own deep model (it decides what the project's heaviest AI work costs).
     if (patch.noAi !== undefined || patch.aiBudgetUsd !== undefined || patch.aiModelDeep !== undefined || patch.runnerMinutesBudget !== undefined || patch.clinical !== undefined) requireAdmin(request)
-    if (patch.aiModelDeep) checkProjectModel(app, patch.aiModelDeep)
+    const warnings = patch.aiModelDeep ? checkProjectModel(app, patch.aiModelDeep) : []
+    // The change is audited: no audit store, no change (L3 of the 1.91.0 review).
+    const settings = app.deps.settings
+    if (patch.aiModelDeep !== undefined && !settings) throw new HttpError(503, { error: 'settings_unavailable' })
     await requireManage(request, id)
     // runWork so jobs queued when AI is switched back on are sent after commit.
     return runWork(app.deps, { id: request.me.id, kind: 'person' }, async (ctx) => {
@@ -394,7 +413,7 @@ export function projectRoutes(app: FastifyInstance): void {
       }
       if (patch.aiModelDeep !== undefined && patch.aiModelDeep !== (before?.aiModelDeep ?? null)) {
         set.aiModelDeep = patch.aiModelDeep
-        await app.deps.settings?.audit(
+        await settings!.audit(
           { action: 'project.ai_model_deep', actor: actorOf(request), key: `project:${id}`, newValue: { from: before?.aiModelDeep ?? null, to: patch.aiModelDeep }, result: 'ok' },
           tx,
         )
@@ -406,7 +425,8 @@ export function projectRoutes(app: FastifyInstance): void {
       if (before?.noAi && patch.noAi === false) await resumeProjectAi(ctx, id)
       const detail = await loadDetail(tx, id)
       if (!detail) throw notFound()
-      return detail
+      // The caller manages the project (admin or PM), so the detail keeps the deep model; warnings only on a new one.
+      return warnings.length ? { ...detail, warnings } : detail
     })
   })
 

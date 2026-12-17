@@ -1200,7 +1200,10 @@
       "hint": "The model for this project's heavy one-shot work (mock UI sketches, system designs, the SRS and design document), as provider:model. Empty: the department's deep model (System settings → AI).",
       "placeholder": "anthropic:claude-opus-5-5",
       "invalid": "Use provider:model, for example anthropic:claude-opus-5-5",
-      "save": "Save model"
+      "save": "Save model",
+      "unknownProvider": "No provider with this id in System settings → AI. Use the id of a listed provider.",
+      "providerUnusable": "This provider is switched off or not set up (no URL or key) in System settings → AI. Set it up first, or use another provider.",
+      "unpriced": "Saved, but this model has no price in Yoda's price list: its calls count as $0 in the usage figures, and a project with an AI budget refuses them."
     },
     "runnerMinutes": {
       "label": "Runner minutes a month",
@@ -2678,6 +2681,7 @@
       "rateLimited": "Too many attempts. Try again in {s} seconds.",
       "secretsUnavailable": "Secrets cannot be saved: the master key is not usable. See Security.",
       "dirty": "{n} unsaved changes",
+      "providerInUseByProject": "A project uses this provider for its own deep model. Change or clear that project's deep model (its AI budget tab) first, then remove or switch off the provider.",
       "telegramBotInUseByProject": "A project already uses this bot as its own project bot. Use another bot here, or remove it from that project's bot tab first."
     },
     "warning": {

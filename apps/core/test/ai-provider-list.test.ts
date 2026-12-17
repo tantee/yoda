@@ -8,7 +8,7 @@ import { buildModels } from '../src/ai/models.js'
 import { buildApp } from '../src/app.js'
 import { loadConfig } from '../src/config.js'
 import { eq } from 'drizzle-orm'
-import { aiCalls, departmentSettings, hrAudit, hrGrants, notifications, people } from '../src/db/schema.js'
+import { aiCalls, departmentSettings, hrAudit, hrGrants, notifications, people, projects } from '../src/db/schema.js'
 import { InlineJobQueue } from '../src/jobs/queue.js'
 import { masterKey, type MasterKeyLoad } from '../src/settings/crypto.js'
 import { resolveConfig } from '../src/settings/live.js'
@@ -145,6 +145,38 @@ describe('the provider list API', () => {
 
     // A slot set in the same save as a role on it is fine (an API client from before 1.8.0).
     expect((await put({ 'ai.openaiBaseUrl': 'http://10.0.0.6:11434/v1', 'ai.modelDraft': 'openai:qwen3:8b' }, { 'ai.openaiBaseUrl': 0 })).statusCode).toBe(200)
+  })
+
+  it("a provider a project's own deep model names is not removed, switched off or left without its key (1.91.0 review M2, L2)", async () => {
+    await boot()
+    await seed172()
+    const v = await listVersion()
+    const list = [
+      ...(await entries()),
+      { id: 'onprem', name: 'On-prem', type: 'ollama', baseUrl: 'http://10.0.0.5:11434/v1', enabled: true },
+      // A type that needs its key: without it the provider is not usable.
+      { id: 'gw-a', name: 'Gateway A', type: 'openrouter', baseUrl: 'https://a.example.org/v1', enabled: true },
+    ]
+    expect((await put({ 'ai.providers': list, 'ai.providerKeys': { 'gw-a': GW } }, { 'ai.providers': v })).statusCode).toBe(200)
+    const db = await testDb()
+    const [p] = await db.insert(projects).values({ name: 'P', aiModelDeep: 'onprem:big-model' }).returning()
+    await db.insert(projects).values({ name: 'Q', aiModelDeep: 'gw-a:big-model' })
+    const without = (id: string) => list.filter((e) => e.id !== id)
+    const inUse = { error: 'invalid_settings', issues: [{ key: 'ai.providers', message: 'provider_in_use_by_project' }] }
+    // Removed, switched off, or its key removed: refused, nothing written.
+    let v2 = await listVersion()
+    expect((await put({ 'ai.providers': without('onprem') }, { 'ai.providers': v2 })).json()).toMatchObject(inUse)
+    const off = list.map((e) => (e.id === 'onprem' ? { ...e, enabled: false } : e))
+    expect((await put({ 'ai.providers': off }, { 'ai.providers': v2 })).json()).toMatchObject(inUse)
+    expect((await put({ 'ai.providerKeys': { 'gw-a': null } })).json()).toMatchObject(inUse)
+    expect(JSON.parse(store.get('ai.providerKeys')!)['gw-a']).toBe(GW)
+    expect(await listVersion()).toBe(v2)
+    // Renaming it is fine; so is removing it once the project no longer names it.
+    expect((await put({ 'ai.providers': list.map((e) => (e.id === 'onprem' ? { ...e, name: 'On-prem GPU' } : e)) }, { 'ai.providers': v2 })).statusCode).toBe(200)
+    await db.update(projects).set({ aiModelDeep: null }).where(eq(projects.id, p!.id))
+    v2 = await listVersion()
+    const gone = await put({ 'ai.providers': without('onprem') }, { 'ai.providers': v2 })
+    expect(gone.statusCode, gone.body).toBe(200)
   })
 
   it('a new type or URL drops the saved key unless a new one comes in the same save (8.6); keys need a recent sign-in', async () => {

@@ -176,6 +176,11 @@ export type ProviderPlan = {
   clearedKeys: string[]
   /** A key is set, replaced or removed: the save needs a recent sign-in. */
   sensitive: boolean
+  /**
+   * Providers usable before the save and not after it (removed, switched off, or their key or URL gone): the save
+   * is refused when a project's own deep model names one (1.91.0, `projects.ai_model_deep`).
+   */
+  madeUnusable: string[]
 }
 
 /**
@@ -250,7 +255,9 @@ export function planProviderSave(
       if (!s.fromEnv(key) && s.info(key).source === 'db') changes.push({ key, value: null })
     }
   }
-  return { changes, clearedKeys: [...new Set(cleared)], sensitive: patchIds.length > 0 || cleared.length > 0 }
+  const final = mergeProviders({ list: next, keys, legacy: f.envLegacy })
+  const madeUnusable = f.current.filter((p) => providerReady(p) && !final.some((q) => q.id === p.id && providerReady(q))).map((p) => p.id)
+  return { changes, clearedKeys: [...new Set(cleared)], sensitive: patchIds.length > 0 || cleared.length > 0, madeUnusable }
 }
 
 /** Every role names a listed provider; a provider a role still uses cannot be removed. */

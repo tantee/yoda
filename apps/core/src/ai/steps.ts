@@ -731,7 +731,8 @@ async function decideWith(
   job: ChatJob,
 ): Promise<StepStart> {
   if (!limits.enabled) return { kind: 'fallback', reason: 'switched_off' }
-  const model = deps.ai.modelId(job)
+  // The model this step would run on, a project's own deep model included (security review M1).
+  const model = await deps.ai.modelIdFor(job, 'projectId' in billing ? billing.projectId : null)
   if (model && dept.noTools?.model === model) return { kind: 'fallback', reason: 'no_tools' }
   if (model && LOOP_UNRELIABLE_MODELS.some((re) => re.test(model))) return { kind: 'fallback', reason: 'provider_quirk' }
   if (!(await deps.ai.coversLoop(billing, job, await typicalTokens(deps.db, kind, limits.maxTokens))).covered) return { kind: 'fallback', reason: 'budget_low' }
@@ -969,7 +970,8 @@ async function loop<T>(
     if (stopped) return { kind: 'cancelled', runId: row.id }
     if (err instanceof AiRefused) throw err
     if (noToolSupport(err)) {
-      const model = deps.ai.modelId(p.job ?? 'draft')
+      // The model the run used (a project's own deep model included), never the department's (security review M1).
+      const model = await deps.ai.modelIdFor(p.job ?? 'draft', 'projectId' in p.billing ? p.billing.projectId : null)
       const hits = (noToolsHits.get(model ?? '') ?? 0) + 1
       noToolsHits.set(model ?? '', hits)
       if (hits >= NO_TOOLS_HITS) {

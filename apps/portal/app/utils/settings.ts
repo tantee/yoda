@@ -108,6 +108,8 @@ export function fieldErrorMessage(message: string): { key: string; named?: Recor
   if (message === 'https_required') return { key: 'settings.save.httpsRequired' }
   // The main Telegram bot's token is a bot a project already uses as its own (PR #152 review).
   if (message === 'telegram_bot_in_use_by_project') return { key: 'settings.save.telegramBotInUseByProject' }
+  // 1.91.0: a provider a project's own deep model names is not removed or switched off.
+  if (message === 'provider_in_use_by_project') return { key: 'settings.save.providerInUseByProject' }
   // The AI provider list's refusals (a provider a job uses, an unknown provider id).
   if (message === 'provider_in_use' || message === 'unknown_provider') return { key: `settings.test.code.${message}` }
   return { key: 'settings.save.invalidField', named: { message } }

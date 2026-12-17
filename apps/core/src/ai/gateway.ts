@@ -4,7 +4,7 @@ import { AiErrorClass, minReasoning, USAGE_FEATURES, USAGE_JOBS, type AiUsage, t
 import { providerErrorClass, recordAiFailure } from './failures.js'
 import { withOriginals, withOriginalsDeep } from './language.js'
 import { cleanThinking, jsonInstruction, onlyThinking, parseObject, thinksInText, type ThinkingOptions } from './json-output.js'
-import { and, eq, gte, inArray, isNull, sql, type SQL } from 'drizzle-orm'
+import { and, eq, gte, inArray, isNotNull, isNull, sql, type SQL } from 'drizzle-orm'
 import type { ZodType, ZodTypeDef } from 'zod'
 import type { Config } from '../config.js'
 import type { Db, Tx } from '../db/client.js'
@@ -417,24 +417,58 @@ export class AiGateway {
    * configured set.
    */
   private readonly scope = new AsyncLocalStorage<ModelSet>()
+  /** Inside a gateway call (`tracked`): the call's models. Only the call's own code reads it (security review L4). */
   private get models(): ModelSet {
-    return this.scope.getStore() ?? deepOrDraft(this.deps.models)
+    return this.scope.getStore() ?? this.base
+  }
+  /**
+   * The configured set, whatever call is in progress: what the public answers outside a call read (`available`,
+   * `modelId`, `endpoint`, ...), so work started inside a call never sees that call's project model (review L4).
+   */
+  private get base(): ModelSet {
+    return deepOrDraft(this.deps.models)
   }
 
   /**
    * The models a call on `job` for `projectId` runs on: on the deep job, the project's own deep model when an admin
-   * set one (`projects.ai_model_deep`) and its provider is usable; else the configured set.
+   * set one (`projects.ai_model_deep`); else the configured set. `unusable` is the project's model when its provider is
+   * removed, switched off or not set up (security review M2): the call fails rather than going to another provider.
    */
-  private async modelsFor(job: ModelJob, projectId: string | null): Promise<ModelSet> {
-    const base = deepOrDraft(this.deps.models)
-    if (job !== 'deep' || !projectId || !base.withDeep) return base
+  private async modelsFor(job: ModelJob, projectId: string | null): Promise<{ models: ModelSet; unusable: string | null }> {
+    const base = this.base
+    if (job !== 'deep' || !projectId) return { models: base, unusable: null }
     const [p] = await this.deps.db.select({ spec: projects.aiModelDeep }).from(projects).where(eq(projects.id, projectId))
-    return (p?.spec && base.withDeep(p.spec)) || base
+    if (!p?.spec) return { models: base, unusable: null }
+    const own = base.withDeep?.(p.spec) ?? null
+    return own ? { models: own, unusable: null } : { models: base, unusable: p.spec }
+  }
+
+  /**
+   * The model id a call on `job` for `projectId` would run on (a project's own deep model included), or null when it has
+   * none or the project's model is not usable. The step loop keys its tool-support memory on it (security review M1).
+   */
+  async modelIdFor(job: ChatJob, projectId: string | null): Promise<string | null> {
+    const { models, unusable } = await this.modelsFor(job, projectId)
+    return unusable ? null : (models.ids[job] ?? null)
+  }
+
+  /**
+   * Projects' own deep models (1.91.0) on a cloud provider without a price in prices.json: their calls are logged
+   * with cost_usd null, so usage totals miss them, and budgeted projects refuse them (security review L1). Logged at
+   * start, like the configured roles' check in the constructor.
+   */
+  async unpricedProjectModels(): Promise<string[]> {
+    const rows = await this.deps.db.selectDistinct({ spec: projects.aiModelDeep }).from(projects).where(isNotNull(projects.aiModelDeep))
+    return rows.flatMap(({ spec }) => {
+      const own = spec ? (this.base.withDeep?.(spec) ?? null) : null
+      const id = own?.ids.deep
+      return spec && id && !own.free?.deep && !isPriced(parseModelId(id).model) ? [spec] : []
+    })
   }
 
   /** The job has a usable model (its provider key is set); calls for it fail with `not_configured` otherwise. */
   available(job: ModelJob): boolean {
-    return !!this.models.ids[job] && !!this.models[job]
+    return !!this.base.ids[job] && !!this.base[job]
   }
 
   /**
@@ -442,8 +476,8 @@ export class AiGateway {
    * "self-hosted only" (D7) decides on this: the provider type alone does not say where the server is.
    */
   endpoint(job: ModelJob): (ModelEndpoint & { modelId: string }) | null {
-    const ep = this.models.endpoints?.[job]
-    const modelId = this.models.ids[job]
+    const ep = this.base.endpoints?.[job]
+    const modelId = this.base.ids[job]
     return this.available(job) && ep && modelId ? { ...ep, modelId } : null
   }
 
@@ -1144,9 +1178,10 @@ export class AiGateway {
    * one (refused anyway on a budgeted project) count as covered. The estimate takes nine tenths of the tokens as input.
    */
   async coversLoop(billing: BillingTarget, job: ChatJob, tokens: number): Promise<{ covered: boolean; estimateUsd: number | null; leftUsd: number | null }> {
-    const models = await this.modelsFor(job, billedProject(billing))
+    const { models, unusable } = await this.modelsFor(job, billedProject(billing))
     const spec = models.ids[job]
-    if (!spec || models.free?.[job]) return { covered: true, estimateUsd: null, leftUsd: null }
+    // A project model that is not usable: the call itself fails (`not_configured`), nothing to estimate here.
+    if (unusable || !spec || models.free?.[job]) return { covered: true, estimateUsd: null, leftUsd: null }
     const est = costOf(parseModelId(spec).model, Math.round(tokens * 0.9), Math.round(tokens * 0.1))
     const estimateUsd = est === null || est === undefined ? null : Number(est)
     const leftUsd = await this.budgetLeft(billedProject(billing))
@@ -1159,20 +1194,20 @@ export class AiGateway {
    * free or unpriced model. A coordinator re-plan fits its tokens to the item's spend cap with it (1.65.0).
    */
   usdPerToken(job: ChatJob): number | null {
-    const spec = this.models.ids[job]
-    if (!spec || this.models.free?.[job]) return null
+    const spec = this.base.ids[job]
+    if (!spec || this.base.free?.[job]) return null
     const est = costOf(parseModelId(spec).model, 900_000, 100_000)
     return est === null || est === undefined ? null : Number(est) / 1_000_000
   }
 
-  /** The job's model id as configured (`provider:model`), for the step loop's tool-support memory. */
+  /** The job's model id as configured for the department (`provider:model`); a project's own: `modelIdFor`. */
   modelId(job: ChatJob): string | null {
-    return this.models.ids[job] ?? null
+    return this.base.ids[job] ?? null
   }
 
   /** The fast job's provider has its own web search tool (Anthropic, OpenAI, OpenRouter). */
   hasNativeWebSearch(): boolean {
-    return !!this.models.webSearch
+    return !!this.base.webSearch
   }
 
   /** Refuses a web search the budget no longer covers (noAi projects too), like any AI call. */
@@ -1256,7 +1291,7 @@ export class AiGateway {
 
   /** Whether the job's model may be sent images (its provider's chat models read them). */
   acceptsImages(job: ChatJob): boolean {
-    return !!this.models.images?.[job] && !!this.models[job]
+    return !!this.base.images?.[job] && !!this.base[job]
   }
 
   embed(input: { projectId: string | null; texts: string[] } & CallSite): Promise<number[][] | null> {
@@ -1305,12 +1340,24 @@ export class AiGateway {
    */
   private async tracked<T>(site: CallSite, job: ModelJob, projectId: string | null, call: () => Promise<T>, modelId?: string | null): Promise<T> {
     const started = Date.now()
-    const models = await this.modelsFor(job, projectId)
+    let models = this.base
+    let failedSpec: string | null = null
     try {
-      return models === this.models ? await call() : await this.scope.run(models, call)
+      const own = await this.modelsFor(job, projectId)
+      models = own.models
+      if (own.unusable) {
+        // Security review M2: never send the project's deep work to another provider than the one an admin chose.
+        failedSpec = own.unusable
+        throw new AiFailed(
+          'not_configured',
+          `the project's own deep model ${own.unusable} is not usable (its provider is removed, switched off or not set up): an admin sets another one on the project's AI budget tab`,
+        )
+      }
+      // Always in a scope of its own: a call never reads the models of a call it was started from (review L4).
+      return await this.scope.run(models, call)
     } catch (err) {
       if (err instanceof AiFailed || err instanceof AiRefused) {
-        const spec = modelId ?? models.ids[job] ?? null
+        const spec = modelId ?? failedSpec ?? models.ids[job] ?? null
         const { provider, model } = spec ? parseModelId(spec) : { provider: null, model: null }
         err.failureId = await recordAiFailure(
           this.deps.db,
