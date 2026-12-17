@@ -12,8 +12,13 @@ export type DirectoryFormState = DirectoryForm & { bindPassword: string; removeD
 export const USERNAME_DEFAULT: Record<DirectoryVendor, string> = { ad: 'sAMAccountName', other: 'uid' }
 /** The employee ID attribute offered first (AD's own). */
 export const EMPLOYEE_ID_DEFAULT = 'employeeID'
-/** Choices for Keycloak's periodic changed-users sync, in minutes (0 = off). */
-export const SYNC_CHOICES = [0, 15, 60, 240, 1440] as const
+/**
+ * Choices for Keycloak's periodic changed-users sync, in minutes, when import at first sign-in only is off (1.91.1:
+ * "off" is that switch now).
+ */
+export const SYNC_CHOICES = [15, 60, 240, 1440] as const
+/** The period offered when the admin turns import at first sign-in only off. */
+export const SYNC_DEFAULT = 60
 
 export function directoryForm(view: DirectoryView | null): DirectoryFormState {
   const p = view?.provider
@@ -27,7 +32,9 @@ export function directoryForm(view: DirectoryView | null): DirectoryFormState {
     usernameAttribute: p?.usernameAttribute ?? USERNAME_DEFAULT[p?.vendor ?? 'ad'],
     searchScope: p?.searchScope ?? 'subtree',
     userFilter: p?.userFilter ?? '',
-    changedSyncMinutes: p?.changedSyncMinutes ?? 60,
+    // A new connection imports people at their first sign-in only (1.91.1).
+    importOnSignIn: p ? p.importOnSignIn : true,
+    changedSyncMinutes: p?.changedSyncMinutes || SYNC_DEFAULT,
     staffGroupDn: p?.staffGroupDn ?? '',
     employeeIdAttribute: p?.employeeIdAttribute ?? '',
     removeDefaultGroup: false,
@@ -108,7 +115,7 @@ export function bindDnSuggestions(f: Pick<DirectoryFormState, 'bindDn' | 'usersD
 /** The form's label for a field core's validation named (1.90.2); the field's own name for anything else. */
 const FIELD_LABELS: Record<string, string> = {
   vendor: 'vendor', connectionUrl: 'url', startTls: 'startTls', bindDn: 'bindDn', bindPassword: 'bindPassword', usersDn: 'usersDn',
-  usernameAttribute: 'usernameAttribute', searchScope: 'scope', userFilter: 'filter', changedSyncMinutes: 'changedSync',
+  usernameAttribute: 'usernameAttribute', searchScope: 'scope', userFilter: 'filter', changedSyncMinutes: 'changedSync', importOnSignIn: 'importOnSignIn',
   staffGroupDn: 'groupDn', employeeIdAttribute: 'employeeIdAttribute',
 }
 export const directoryFieldKey = (field: string): string => (FIELD_LABELS[field] ? `settings.directory.${FIELD_LABELS[field]}` : field)

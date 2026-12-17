@@ -69,6 +69,7 @@ const FORM: DirectorySaveBody = {
   usernameAttribute: 'uid',
   searchScope: 'one',
   userFilter: '',
+  importOnSignIn: true,
   changedSyncMinutes: 0,
   staffGroupDn: '',
   employeeIdAttribute: '',
@@ -85,6 +86,9 @@ async function token(username: string, password: string): Promise<Record<string,
   const t = ((await res.json()) as { access_token: string }).access_token
   return JSON.parse(Buffer.from(t.split('.')[1]!, 'base64url').toString('utf8')) as Record<string, unknown>
 }
+
+/** The users Keycloak holds (imported ones included); the LDAP provider adds none of its own to the count. */
+const userCount = async () => (await admin.request<number>('GET', '/users/count')).data!
 
 async function waitFor(check: () => Promise<boolean>, what: string, seconds = 240): Promise<void> {
   const until = Date.now() + seconds * 1000
@@ -146,7 +150,7 @@ describe.skipIf(!on)('the directory against a real Keycloak and OpenLDAP', { tim
     // Fixed, with employee ID and staff by group, the old default group removed. Turning the employee ID on needs
     // the admin's confirmation, and holds automatic links for an HR admin.
     await expect(dir.save({ ...FORM, employeeIdAttribute: 'employeeNumber', confirmEmployeeIdChange: false }, actor)).rejects.toThrow(/employee_id_confirm/)
-    const good = await dir.save({ ...FORM, staffGroupDn: 'cn=yoda-staff-ad,ou=Groups,dc=example,dc=org', employeeIdAttribute: 'employeeNumber', removeDefaultGroup: true, changedSyncMinutes: 30 }, actor)
+    const good = await dir.save({ ...FORM, staffGroupDn: 'cn=yoda-staff-ad,ou=Groups,dc=example,dc=org', employeeIdAttribute: 'employeeNumber', removeDefaultGroup: true }, actor)
     expect(good.warnings).toEqual(['cleartext_bind', 'claim_links_held'])
     expect(held.change).toEqual([{ from: '', to: 'employeeNumber', host: 'ldap://ldap.test:389', links: 0 }])
     expect(staffGroup).toBe('/yoda-staff-ad')
@@ -155,13 +159,34 @@ describe.skipIf(!on)('the directory against a real Keycloak and OpenLDAP', { tim
       'yoda.directory.group': ['cn=yoda-staff-ad,ou=Groups,dc=example,dc=org'],
     })
     view = await dir.view()
-    expect(view.provider).toMatchObject({ staffGroupPath: '/yoda-staff-ad', employeeIdAttribute: 'employeeNumber', changedSyncMinutes: 30 })
+    expect(view.provider).toMatchObject({ staffGroupPath: '/yoda-staff-ad', employeeIdAttribute: 'employeeNumber', importOnSignIn: true, changedSyncMinutes: 0 })
     expect(view.defaultGroups).toEqual([])
     const mappers = (await admin.request<{ name: string }[]>('GET', `/components?parent=${view.provider!.id}`)).data!
     expect(mappers.map((m) => m.name)).not.toContain(DN_CHECK_MAPPER)
 
-    // Sync all users: the counts Keycloak returns; then a new directory user and the changed-users sync.
-    expect(await dir.sync('full')).toMatchObject({ ok: true, added: 2, failed: 0 })
+    // Import at first sign-in only (1.91.1, the default): no periodic sync in Keycloak, and nothing above (two
+    // saves, the users DN check, the staff group's read-back, the employee ID mapper) imported anyone; nor does
+    // turning it off and on, or reading it back.
+    const provider = (await dir.providers()).ours!
+    expect(provider.config).toMatchObject({ fullSyncPeriod: ['-1'], changedSyncPeriod: ['-1'] })
+    expect(await userCount()).toBe(0)
+    await dir.off('disable', actor)
+    await dir.off('enable', actor)
+    await dir.view()
+    expect(await userCount()).toBe(0)
+    // People sign in with the username attribute's value (uid here; sAMAccountName such as 014281 for AD), never with
+    // a DN: neither the bind DN (the service account) nor their own DN signs in.
+    expect(await token(BIND_DN, env.E2E_BIND_PW!)).toBeNull()
+    expect(await token('uid=alice,ou=People,dc=example,dc=org', env.E2E_USER_PW!)).toBeNull()
+    expect(await userCount()).toBe(0)
+    // Alice's first sign-in imports her, and only her: staff by the AD group and her employee ID without any sync.
+    const first = await token('alice', env.E2E_USER_PW!)
+    expect(first).toMatchObject({ preferred_username: 'alice', employee_id: 'E1001' })
+    expect(first!.groups).toContain('/yoda-staff-ad')
+    expect(await userCount()).toBe(1)
+
+    // Sync all users (the admin's button imports everyone the users DN matches): bob, alice is there already.
+    expect(await dir.sync('full')).toMatchObject({ ok: true, added: 1, failed: 0 })
     const ldif = 'dn: uid=carol,ou=People,dc=example,dc=org\nobjectClass: inetOrgPerson\nuid: carol\ncn: Carol Example\nsn: Example\nemployeeNumber: E1003\n'
     execFileSync('docker', ['exec', '-i', env.E2E_LDAP_CONTAINER!, 'ldapadd', '-x', '-H', 'ldap://localhost', '-D', 'cn=admin,dc=example,dc=org', '-w', env.E2E_ROOT_PW!], { input: ldif, stdio: ['pipe', 'ignore', 'inherit'] })
     // Changed-users sync looks at modifyTimestamp after the last sync (one-second resolution).
@@ -210,7 +235,20 @@ describe.skipIf(!on)('the directory against a real Keycloak and OpenLDAP', { tim
     expect(off.warnings).toEqual(['staff_group_reset'])
     expect(staffGroup).toBe('/yoda-staff')
     expect((await dir.view()).provider).toBeNull()
+    expect(await userCount()).toBe(0)
     expect((await admin.request<unknown[]>('GET', '/users?username=alice&exact=true')).data).toEqual([])
+
+    // Why import at first sign-in only is the default: with it off, Keycloak's periodic changed-users sync (every
+    // minute here) imports everyone the users DN matches on its first run, though nobody signed in.
+    await dir.save({ ...FORM, bindPassword: env.E2E_BIND_PW!, importOnSignIn: false, changedSyncMinutes: 1 }, actor)
+    expect((await dir.providers()).ours!.config).toMatchObject({ fullSyncPeriod: ['-1'], changedSyncPeriod: ['60'] })
+    expect(await userCount()).toBe(0)
+    await waitFor(async () => (await userCount()) >= 3, 'the periodic changed-users sync imported alice, bob and carol', 180)
+    // Turned back on: both periods off again.
+    await dir.save({ ...FORM }, actor)
+    expect((await dir.providers()).ours!.config).toMatchObject({ fullSyncPeriod: ['-1'], changedSyncPeriod: ['-1'] })
+    expect((await dir.view()).provider).toMatchObject({ importOnSignIn: true })
+    await dir.off('remove_users', actor)
 
     // AD's bind names (1.90.2), through ad.test (bind-proxy.mjs, which binds them as AD does): a UPN and DOMAIN\name,
     // for a service account and for a person whose CN is a Thai name with a space (sign-in name 014281); and that
@@ -231,8 +269,8 @@ describe.skipIf(!on)('the directory against a real Keycloak and OpenLDAP', { tim
     expect(await dir.sync('changed')).toMatchObject({ ok: true })
     await dir.save({ ...AD, bindDn: THAI_DN, bindPassword: pw }, actor)
     // A resave that keeps the saved password, as the card's Save does with the box empty.
-    await dir.save({ ...AD, bindDn: THAI_DN, changedSyncMinutes: 30 }, actor)
-    expect((await dir.view()).provider).toMatchObject({ bindDn: THAI_DN, changedSyncMinutes: 30, bindPasswordSet: true })
+    await dir.save({ ...AD, bindDn: THAI_DN, importOnSignIn: false, changedSyncMinutes: 30 }, actor)
+    expect((await dir.view()).provider).toMatchObject({ bindDn: THAI_DN, importOnSignIn: false, changedSyncMinutes: 30, bindPasswordSet: true })
     expect(await dir.sync('full')).toMatchObject({ ok: true, failed: 0 })
     expect(await token('bob', env.E2E_USER_PW!)).toMatchObject({ preferred_username: 'bob' })
     await dir.off('remove_users', actor)
