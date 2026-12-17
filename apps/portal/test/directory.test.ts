@@ -35,7 +35,7 @@ describe('directory form helpers', () => {
     expect(directoryDirty(f, null)).toBe(true)
   })
 
-  it('the bind DN: a full DN or an AD UPN; a bare username is not one (1.90.3)', () => {
+  it('the bind DN: a full DN or an AD UPN; a bare username is not one (1.90.2)', () => {
     const f = Object.assign(directoryForm(null), { connectionUrl: 'ldaps://dc01.example.org:636', usersDn: 'OU=S,DC=x', bindPassword: 'placeholder' })
     for (const dn of ['CN=yoda-bind,OU=Service Accounts,DC=example,DC=org', 'yoda-bind@example.org', ' yoda-bind@ad.example.org ']) {
       f.bindDn = dn
@@ -47,7 +47,7 @@ describe('directory form helpers', () => {
     }
   })
 
-  it('the wrong-bind message says what to check: the password, a full DN or a UPN, not a bare username (1.90.3)', () => {
+  it('the wrong-bind message says what to check: the password, a full DN or a UPN, not a bare username (1.90.2)', () => {
     // The @ of a UPN is vue-i18n's literal {'@'}, never a bare @ (a linked message): it renders as yoda-bind@example.org.
     const UPN = "yoda-bind{'@'}example.org"
     const failed = th.settings.directory.code.bind_failed

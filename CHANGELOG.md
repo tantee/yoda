@@ -4,7 +4,7 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
-## 1.90.3 — 2026-12-17
+## 1.90.2 — 2026-12-17
 
 **Directory (AD/LDAP): a wrong bind says what to fix, and AD's bind account can be its UPN.** Upgrade core and the
 portal; nothing else changes.

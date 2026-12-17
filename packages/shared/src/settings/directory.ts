@@ -26,7 +26,7 @@ export const LdapDn = z
 
 /**
  * The account Keycloak binds as: a DN, or for Active Directory the account's user principal name
- * (`yoda-bind@example.org`, 1.90.3), which AD accepts in a simple bind and Keycloak passes through as typed. A bare
+ * (`yoda-bind@example.org`, 1.90.2), which AD accepts in a simple bind and Keycloak passes through as typed. A bare
  * username (`yoda-bind`) is neither and AD refuses it (data 52e).
  */
 export const BIND_UPN = /^[^\s@=,\\]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/

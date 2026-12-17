@@ -80,7 +80,7 @@ export function directoryDirty(f: DirectoryFormState, view: DirectoryView | null
 /** Why Save cannot go yet (an i18n key), or null. */
 export function directoryIssue(f: DirectoryFormState, view: DirectoryView | null): string | null {
   if (!/^ldaps?:\/\/[^\s/]+\/?$/i.test(f.connectionUrl.trim())) return 'settings.directory.issue.url'
-  // A DN, or an AD account's UPN (1.90.3); a bare username is neither.
+  // A DN, or an AD account's UPN (1.90.2); a bare username is neither.
   if (!f.bindDn.includes('=') && !BIND_UPN.test(f.bindDn.trim())) return 'settings.directory.issue.bindDn'
   if (!f.usersDn.includes('=')) return 'settings.directory.issue.usersDn'
   if (!/^[A-Za-z][A-Za-z0-9-]{0,63}$/.test(f.usernameAttribute.trim())) return 'settings.directory.issue.usernameAttribute'

@@ -102,7 +102,7 @@ describe('directory helpers', () => {
     expect(testCode('SocketReset')).toBe('connect_failed')
     expect(testCode('SSLHandshakeFailed')).toBe('tls_untrusted')
     expect(testCode('AuthenticationFailure')).toBe('bind_failed')
-    // The directory refused the bind DN's form (LDAP error 34); Keycloak refused to use the saved password (1.90.3).
+    // The directory refused the bind DN's form (LDAP error 34); Keycloak refused to use the saved password (1.90.2).
     expect(testCode('InvalidName')).toBe('bind_failed')
     expect(testCode('CredentialReentryRequired')).toBe('bind_password_required')
     expect(testCode('something new')).toBe('failed')
@@ -201,7 +201,7 @@ describe('tests through Keycloak\'s testLDAPConnection', () => {
     expect((await test({ ...FORM, action: 'bind' })).json().code).toBe('bind_password_required')
   })
 
-  it('Test connection does not check the password; Test sign-in does, typed or saved (1.90.3)', async () => {
+  it('Test connection does not check the password; Test sign-in does, typed or saved (1.90.2)', async () => {
     await boot()
     // As Keycloak does: testConnection only reaches the server, so a wrong password still passes it.
     expect((await test({ ...FORM, action: 'connection', bindPassword: 'wrong-placeholder' })).json()).toMatchObject({ ok: true })
@@ -219,7 +219,7 @@ describe('tests through Keycloak\'s testLDAPConnection', () => {
     expect((await test({ ...FORM, action: 'bind', bindDn: 'CN=someone-else,OU=Services,DC=example,DC=org' })).json().code).toBe('bind_password_required')
   })
 
-  it('an AD bind account by its user principal name; a bare username is refused (1.90.3)', async () => {
+  it('an AD bind account by its user principal name; a bare username is refused (1.90.2)', async () => {
     await boot()
     expect((await test({ ...FORM, action: 'bind', bindDn: 'yoda-bind@example.org', bindPassword: BIND_PW })).json()).toMatchObject({ ok: true })
     expect((await test({ ...FORM, action: 'bind', bindDn: 'yoda-bind@example.org', bindPassword: 'wrong-placeholder' })).json().code).toBe('bind_failed')
@@ -231,7 +231,7 @@ describe('tests through Keycloak\'s testLDAPConnection', () => {
     expect((await test({ ...FORM, action: 'bind', bindDn: 'yoda-bind@example.org' })).json()).toMatchObject({ ok: true })
   })
 
-  it('a provider made in the console with a trailing slash on its URL: the saved password still works (1.90.3)', async () => {
+  it('a provider made in the console with a trailing slash on its URL: the saved password still works (1.90.2)', async () => {
     await boot()
     expect((await save({ ...FORM, bindPassword: BIND_PW })).statusCode).toBe(200)
     const p = kc.provider()!
