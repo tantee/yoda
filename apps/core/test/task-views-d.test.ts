@@ -6,7 +6,7 @@ import { knowledgeEntries, notifications, tasks, workflowTemplates } from '../sr
 import { badgesOf, monthKey, streakWeeks } from '../src/motivation/stats.js'
 import { draftView, draftViewData } from '../src/work/engine.js'
 import { latestTemplate } from '../src/workflow/seed.js'
-import { resetDb, testDb } from './helpers.js'
+import { resetDb, testDb, seedWorkflow193 } from './helpers.js'
 import { acceptStepAdvance, auth, login, makeApp, type Who } from './support.js'
 
 /**
@@ -71,6 +71,7 @@ async function newItem(): Promise<string> {
 describe('task views phase D', () => {
   beforeEach(async () => {
     await resetDb(await testDb())
+    await seedWorkflow193(await testDb())
     app = await makeApp()
     admin = await login(app, 'boss')
     pm = await login(app, 'pm', { staff: true })

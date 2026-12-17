@@ -9,7 +9,7 @@ import { aiCalls, defectReports, knowledgeEntries, projects, taskAsks, taskBrief
 import { InlineJobQueue, retryLimit } from '../src/jobs/queue.js'
 import { bangkokDay, briefingMaterial } from '../src/work/briefing.js'
 import { textStream, turnStream } from './ai-mocks.js'
-import { mockModels, resetDb, testConfig, testDb } from './helpers.js'
+import { mockModels, resetDb, seedWorkflow193, testConfig, testDb } from './helpers.js'
 import { acceptStepAdvance, auth, login, makeApp, type Who } from './support.js'
 
 let app: FastifyInstance
@@ -99,6 +99,7 @@ describe('task briefing (task views phase B)', () => {
   beforeEach(async () => {
     const db = await testDb()
     await resetDb(db)
+    await seedWorkflow193(db)
     reply = BRIEF
     prompts = []
     const models = mockModels({

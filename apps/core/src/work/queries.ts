@@ -48,7 +48,7 @@ import { pendingForDecider } from '../proposals/service.js'
 import { defectView } from '../defects/view.js'
 import { sendBackCount } from './send-back.js'
 import { filesState, stepFilesOfTask } from '../runners/step-files.js'
-import { agentRuns, agentTasks, discussions, events, people, projectMembers, projects, proposals, runners, streams, tasks, toolApprovals, workflowTemplates, workItems } from '../db/schema.js'
+import { agentRuns, agentTasks, discussions, events, people, projectMembers, projects, proposals, runners, streams, tasks, toolApprovals, workflowTemplates, workItems, workspaceAsks, workspaces } from '../db/schema.js'
 import { shaped } from '../response-shape.js'
 import { boundWorkspaces, draftWorkspaceOf, workspaceKindOf } from '../workspace/enabled.js'
 
@@ -979,6 +979,23 @@ async function myRequestRows(db: Conn, me: Me, where: SQL): Promise<MyRequest[]>
         )
     ).map((t) => t.id),
   )
+  // 1.94.0: questions the BA sent from the workspace wait for the requester too.
+  for (const a of await db
+    .selectDistinct({ id: workspaceAsks.workItemId })
+    .from(workspaceAsks)
+    // Only while the workspace's BA task is live (the same rule as the list and the page: review of PR #182, L2).
+    .innerJoin(workspaces, eq(workspaces.id, workspaceAsks.workspaceId))
+    .innerJoin(tasks, eq(tasks.id, workspaces.taskId))
+    .where(
+      and(
+        inArray(workspaceAsks.workItemId, rows.map((r) => r.w.id)),
+        eq(workspaceAsks.requesterId, me.id),
+        eq(workspaceAsks.state, 'open'),
+        isNull(tasks.supersededAt),
+        inArray(tasks.state, ['open', 'in_progress']),
+      ),
+    ))
+    waiting.add(a.id)
   const contacts = await names(db, rows.map((r) => r.w.ownerId))
   return rows.map(({ w, projectName, definition }) => {
     const def = adaptDefinition(definition as WorkflowTemplateDef, w.adaptations)

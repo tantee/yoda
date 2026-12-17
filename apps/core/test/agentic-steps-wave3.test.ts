@@ -11,7 +11,7 @@ import { InlineJobQueue } from '../src/jobs/queue.js'
 import { LiveBus } from '../src/live/bus.js'
 import { coordinatorTick } from '../src/coordinator/service.js'
 import { turnStream } from './ai-mocks.js'
-import { classicDesignStep, mockModels, resetDb, testConfig, testDb } from './helpers.js'
+import { classicDesignStep, mockModels, resetDb, seedWorkflow193, testConfig, testDb } from './helpers.js'
 import { acceptStepAdvance, auth, login, makeApp, type Who } from './support.js'
 
 /**
@@ -126,6 +126,7 @@ describe('agentic steps wave 3: the coordinator re-plan', { timeout: 180_000 }, 
   beforeEach(async () => {
     const db = await testDb()
     await resetDb(db)
+    await seedWorkflow193(db)
     draft = scripted('claude-opus-5-5')
     fast = scripted('claude-haiku-5-5')
     const bus = new LiveBus()

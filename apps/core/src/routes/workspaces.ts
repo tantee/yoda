@@ -3,7 +3,9 @@ import {
   ScreenPinAction,
   ScreenPinInput,
   SendBackInput,
+  RequesterAskAnswerInput,
   WorkspaceAlternativeAction,
+  WorkspaceAskInput,
   WorkspaceAlternativeInput,
   WorkspaceDocumentInput,
   WorkspaceMessageInput,
@@ -24,6 +26,7 @@ import { actOnScreenPin, addPlainPin, addScreenPin, plainScreenDoc, plainView, p
 import { agreeVersion, editWorkspace, enableWorkspace, importAnswers, openWorkspace, restoreVersion, visibleWorkspace, workspaceDiff, workspaceVersion, workspaceView } from '../workspace/service.js'
 import { postMessage } from '../workspace/turn.js'
 import { addPin, rebaseWorkspace, resolvePin, sendBackFromDesign } from '../workspace/design.js'
+import { answerAsk, myAsk, myAsks, previewAsk, sendAsk } from '../workspace/asks.js'
 
 const IdParams = z.object({ id: z.string().uuid() })
 const VersionParams = IdParams.extend({ n: z.coerce.number().int().min(1) })
@@ -56,6 +59,12 @@ export function workspaceRoutes(app: FastifyInstance): void {
     { max: 200, windowMs: 3_600_000 },
   ])
   const polishLimit = new RateLimiter([{ max: 5, windowMs: 3_600_000 }])
+  // 1.94.0: asking the requester (each one notifies them; ten a day per workspace on top) and their answers.
+  const askLimit = new RateLimiter([{ max: 5, windowMs: 60_000 }])
+  const answerLimit = new RateLimiter([
+    { max: 10, windowMs: 60_000 },
+    { max: 60, windowMs: 3_600_000 },
+  ])
   /** The view with the screens, pins and alternatives (1.93.0), on the main line or an alternative. */
   const fullView = async (me: Me, id: string, line?: string | null): Promise<WorkspaceFullView> => {
     const view = await workspaceView(deps(), me, id, { line: line ?? null })
@@ -256,6 +265,42 @@ export function workspaceRoutes(app: FastifyInstance): void {
     const { id } = IdParams.parse(request.params)
     await addPin(deps(), request.me, id, PinInput.parse(request.body))
     return fullView(request.me, id)
+  })
+
+  // 1.94.0, the BA step as one workspace: the BA sends the open questions; the requester (any signed-in person it was
+  // sent to, staff or not) lists, reads and answers them. Nothing else of the workspace is reachable from these.
+  app.post('/workspaces/:id/asks', async (request, reply) => {
+    requireStaff(request)
+    limit(askLimit, request, reply)
+    const { id } = IdParams.parse(request.params)
+    await sendAsk(deps(), request.me, id, WorkspaceAskInput.parse(request.body ?? {}))
+    return fullView(request.me, id)
+  })
+
+  // What the requester would read, for the BA to check and tick before sending (security review of PR #182, M2).
+  app.get('/workspaces/:id/asks/preview', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    return previewAsk(deps(), request.me, id)
+  })
+
+  app.get('/me/asks', async (request) => {
+    requireSignedIn(request)
+    return myAsks(deps().db, request.me)
+  })
+
+  app.get('/me/asks/:id', async (request) => {
+    requireSignedIn(request)
+    const { id } = IdParams.parse(request.params)
+    return myAsk(deps(), request.me, id)
+  })
+
+  app.post('/me/asks/:id/answers', async (request, reply) => {
+    requireSignedIn(request)
+    limit(answerLimit, request, reply)
+    const { id } = IdParams.parse(request.params)
+    await answerAsk(deps(), request.me, id, RequesterAskAnswerInput.parse(request.body))
+    return myAsk(deps(), request.me, id)
   })
 
   app.post('/workspaces/:id/pins/:pinId/resolve', async (request, reply) => {

@@ -30,9 +30,15 @@ it('ai tasks carry the expected capabilities', () => {
   const caps = (n: string) =>
     Object.fromEntries(load(n).steps.flatMap((s) => s.tasks).filter((t) => t.type === 'ai').map((t) => [t.key, t.capability]))
   expect(caps('software-change')).toEqual({
-    'draft-requirements': 'draft-text', 'explore-existing': 'agent', 'draft-design': 'draft-text', implement: 'code-change', 'draft-tests': 'draft-text',
+    'explore-existing': 'agent', 'draft-design': 'draft-text', implement: 'code-change', 'draft-tests': 'draft-text',
   })
   expect(caps('bug-fix')).toEqual({ investigate: 'agent', implement: 'code-change', 'draft-tests': 'draft-text' })
+  // 1.94.0: the BA step is one workspace task the AI drafts when it starts (no separate draft or questions task).
+  for (const n of ['new-feature', 'software-change']) {
+    const ba = load(n).steps.find((s) => s.key === 'ba')!
+    expect(ba.tasks.map((t) => t.key), n).toEqual(['clarify-requirements', n === 'new-feature' ? 'signoff-scope' : 'approve-requirements'])
+    expect(ba.tasks[0], n).toMatchObject({ type: 'human', role: 'BA', dependsOn: [], produces: 'requirements', workspace: 'requirements', aiDraft: true })
+  }
   // The defect template is human-only, so it works unchanged in noAi projects.
   expect(caps('defect')).toEqual({})
 })

@@ -1,4 +1,5 @@
 import { resumeStepRun } from '../ai/step-jobs.js'
+import { draftWorkspace } from '../workspace/turn.js'
 import { autoSubmit } from '../staff/assessment.js'
 import { failStaleReadings, purgeLeaverEvidence } from '../staff/portfolio.js'
 import { staleWaits, trimStepLogs } from '../ai/steps.js'
@@ -59,6 +60,8 @@ import { hrDeadlineReminders } from '../staff/cycles.js'
 export async function registerJobHandlers(deps: Pick<AppDeps, 'db' | 'ai' | 'bus' | 'jobs' | 'config' | 'gitlab' | 'mailTransport' | 'storage' | 'settings'> & Partial<Pick<AppDeps, 'outbound'>>): Promise<void> {
   await deps.jobs.work('embed-entry', (run) => embedEntry(deps, run))
   await deps.jobs.work('draft-task', (run) => runDraft(deps, run.id, run))
+  // 1.94.0: the AI's first draft in a BA step's workspace.
+  await deps.jobs.work('workspace-draft', (run) => draftWorkspace(deps, run.id, run))
   // Agentic steps (1.63.0): a step that waited for a runner continues; the daily retention of work logs.
   await deps.jobs.work('step-resume', (run) => resumeStepRun(deps, run.id, run))
   await deps.jobs.work('step-log-retention', async () => {

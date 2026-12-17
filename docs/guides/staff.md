@@ -979,6 +979,34 @@ touching the main requirement. Screenshots: [docs/design/screenshots/requirement
   mock screens. They can comment on a story or pin a comment on a screen while the task is open; you see it under
   *Pins* in the workspace. They never see the rest of the workspace.
 
+### The BA step as one workspace (1.94)
+
+In the **New feature** and **Software change** workflows (their 1.94 versions; items already started keep theirs), the
+business analysis step is one task, **วิเคราะห์และยืนยันข้อกำหนด** (*Work out the requirements*), worked in the
+requirements workspace. There is no separate AI draft task and no separate *Answer the questions* task for the
+requester any more.
+
+- **The AI's first draft.** When the step starts, Yoda makes the workspace and its AI drafts the requirement from the
+  request and what Yoda knows: goals, stories with acceptance criteria on a story map, rules, the main flow and open
+  questions. It is the version after the seed (*AI ของ Yoda ร่างฉบับแรก* in History), with its reply in the chat. Open
+  the workspace while it works and you see *Yoda's AI is drafting*; it appears when ready. A "no AI" project starts
+  with an empty workspace, and if the draft fails the chat says so (ask the AI to draft in the chat).
+- **Ask the requester from the workspace.** The questions card shows who the requester is. **ถามผู้ขอ (n)** opens a
+  dialog with each open question for the requester exactly as they will read it: the question and, beside it, what it
+  holds up (a story, a flow) in plain words. Read each one, check it says nothing only the team should know (an
+  internal decision, a vendor, a workaround), and tick the ones to send. You can add a short note. The requester gets
+  a notification and an entry under *Questions for me*, and answers on a page that shows only what you sent, as it
+  was when you sent it. Later edits in the workspace do not change that page. They never see the rest of the
+  workspace, the chat or the versions. Asking again before they answer adds the new questions to the same page. If
+  you change a question's wording after sending it, send it again: the page leaves out a question whose words have
+  changed.
+- **Their answers come in by themselves.** When the requester sends, the answers become a new version (source
+  *answers*, by the requester) with a line in the chat, and you get a notification. A blank answer leaves its
+  question open; "let the team decide" is recorded as such.
+- **Hand off as before.** Agree a version and hand it off: the SRS is the task's result (the requirements form other
+  steps and the test cases read). Questions still waiting on the requester are closed (their page says they are no
+  longer needed). The requester's sign-off (*Sign off the scope*, *Approve requirements*) stays its own task after it.
+
 ### The AI coordinator: watching phases (1.57)
 
 The **AI coordinator** (ผู้ประสานงาน AI) keeps an eye on an item's phases the way a lead engineer would, so nobody has

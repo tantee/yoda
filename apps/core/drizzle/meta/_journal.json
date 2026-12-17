@@ -750,6 +750,13 @@
       "when": 1797518645810,
       "tag": "0106_requirements_screens",
       "breakpoints": true
+    },
+    {
+      "idx": 107,
+      "version": "7",
+      "when": 1797524901726,
+      "tag": "0107_ba_workspace_step",
+      "breakpoints": true
     }
   ]
 }

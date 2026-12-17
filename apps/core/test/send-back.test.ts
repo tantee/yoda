@@ -3,7 +3,7 @@ import type { Task, WorkItemDetail } from '@yoda/shared'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { eq } from 'drizzle-orm'
 import { workItems } from '../src/db/schema.js'
-import { classicDesignStep, resetDb, testDb } from './helpers.js'
+import { classicDesignStep, resetDb, seedWorkflow193, testDb } from './helpers.js'
 import { acceptStepAdvance, auth, login, makeApp, timelineOf, type Who } from './support.js'
 
 // Large projects D14: send back along the workflow's edges, with a reason, returning to the step that sent it.
@@ -56,6 +56,7 @@ async function assign(id: string, key: string, who: Who): Promise<void> {
 describe('send back (D14)', () => {
   beforeEach(async () => {
     await resetDb(await testDb())
+    await seedWorkflow193(await testDb())
     app = await makeApp()
     admin = await login(app, 'boss')
     pm = await login(app, 'pm', { staff: true })

@@ -2595,7 +2595,7 @@ export const workspaceVersions = pgTable(
   },
   (t) => [
     unique('workspace_versions_n').on(t.workspaceId, t.n),
-    check('workspace_versions_source_check', sql`${t.source} in ('seed', 'chat', 'edit', 'restore', 'answers', 'rebase', 'alternative')`),
+    check('workspace_versions_source_check', sql`${t.source} in ('seed', 'chat', 'edit', 'restore', 'answers', 'rebase', 'alternative', 'draft')`),
     check('workspace_versions_author_check', sql`${t.authorKind} in ('person', 'ai', 'system')`),
   ],
 )
@@ -2754,6 +2754,51 @@ export const workspaceScreenPins = pgTable(
     check('workspace_screen_pins_status_check', sql`${t.status} in ('open', 'sent', 'question', 'resolved')`),
     check('workspace_screen_pins_point_check', sql`(${t.x} is null or (${t.x} >= 0 and ${t.x} <= 1)) and (${t.y} is null or (${t.y} >= 0 and ${t.y} <= 1))`),
     index('workspace_screen_pins_ws_idx').on(t.workspaceId, t.status),
+  ],
+)
+
+/**
+ * 1.94.0: the open questions a BA sent the requester from the workspace (the BA step as one workspace). The requester
+ * answers them on a page showing only these questions and what they block; the answers come in as one version.
+ */
+export const workspaceAsks = pgTable(
+  'workspace_asks',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    workspaceId: uuid('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    workItemId: uuid('work_item_id')
+      .notNull()
+      .references(() => workItems.id, { onDelete: 'cascade' }),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    /** Who answers (the item's requester when it was sent). */
+    requesterId: uuid('requester_id')
+      .notNull()
+      .references(() => people.id, { onDelete: 'cascade' }),
+    /** The question ids (Q-n) sent. */
+    questionIds: jsonb('question_ids').$type<string[]>().notNull(),
+    /** The BA's line above the questions. */
+    note: text('note'),
+    /** What the requester answered: `{ id, answer, teamDecides }` per question. */
+    answers: jsonb('answers').$type<{ id: string; answer: string; teamDecides: boolean }[]>().notNull().default(sql`'[]'::jsonb`),
+    /** What the requester was sent, per question (its text and the elements it blocks, in plain words): the answer page serves this, never the live model (security review of PR #182, M1). */
+    snapshot: jsonb('snapshot').$type<{ id: string; question: string; blocks: { id: string; kind: string; title: string; lines: string[] }[] }[]>().notNull().default([]),
+    state: text('state').notNull().default('open'),
+    sentBy: uuid('sent_by').references(() => people.id, { onDelete: 'set null' }),
+    /** The version the answers made. */
+    versionN: integer('version_n'),
+    answeredAt: timestamp('answered_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('workspace_asks_state_check', sql`${t.state} in ('open', 'answered', 'closed')`),
+    index('workspace_asks_ws_idx').on(t.workspaceId, t.createdAt),
+    index('workspace_asks_requester_idx').on(t.requesterId, t.state),
+    uniqueIndex('workspace_asks_one_open').on(t.workspaceId).where(sql`${t.state} = 'open'`),
   ],
 )
 

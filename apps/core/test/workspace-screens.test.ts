@@ -7,7 +7,7 @@ import { agentTasks, attachments, events, tasks, workItems, workspaceScreenPins,
 import { InlineJobQueue } from '../src/jobs/queue.js'
 import { LiveBus } from '../src/live/bus.js'
 import { bangkokDay } from '../src/work/briefing.js'
-import { resetDb, testConfig, testDb } from './helpers.js'
+import { resetDb, testConfig, testDb, seedWorkflow193 } from './helpers.js'
 import { acceptStepAdvance, auth, login, makeApp, type Who } from './support.js'
 
 /**
@@ -95,6 +95,7 @@ const sketchAnswer = (html: string) => vi.spyOn(app.deps.ai, 'generateObject').m
 describe('requirements workspace: screens, pins, plain view, alternatives', { timeout: 60_000 }, () => {
   beforeEach(async () => {
     await resetDb(await testDb())
+    await seedWorkflow193(await testDb())
     await boot()
   }, 60_000)
   afterEach(async () => {

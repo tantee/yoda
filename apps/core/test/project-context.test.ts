@@ -14,7 +14,7 @@ import { InlineJobQueue } from '../src/jobs/queue.js'
 import { buildContextPack, renderContextPack } from '../src/knowledge/context-pack.js'
 import { LiveBus } from '../src/live/bus.js'
 import { turnStream } from './ai-mocks.js'
-import { mockModels, resetDb, testConfig, testDb } from './helpers.js'
+import { mockModels, resetDb, seedWorkflow193, testConfig, testDb } from './helpers.js'
 import { acceptStepAdvance, auth, login, makeApp, type Who } from './support.js'
 
 /**
@@ -82,6 +82,7 @@ async function ownersProject(opts: { runner?: boolean } = {}): Promise<string> {
 beforeEach(async () => {
   db = await testDb()
   await resetDb(db)
+  await seedWorkflow193(db)
   play({ text: 'ok' })
   model = new MockLanguageModelV4({
     modelId: 'claude-haiku-5-5',

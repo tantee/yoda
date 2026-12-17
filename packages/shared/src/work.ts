@@ -173,6 +173,11 @@ export const TemplateTask = z.object({
    * comments (the DEV review of the design); on a `draft-text` AI task the AI drafts the design's first version in it.
    */
   workspace: WorkspaceKind.optional(),
+  /**
+   * 1.94.0: when the task starts, Yoda's AI drafts the requirement in its workspace (the first version after the seed),
+   * so the step needs no separate AI draft task; the BA asks the requester from the workspace. Workspace tasks only.
+   */
+  aiDraft: z.boolean().optional(),
   /** May be skipped by its rules (`skipWhen`, any holds): accepted at once with a note, its dependents go on. */
   optional: z.boolean().optional(),
   skipWhen: z.array(SkipRule).max(5).optional(),
@@ -490,6 +495,7 @@ export function workflowProblems(
       if (task.workspace && (task.role === 'REQUESTER' || (task.type === 'ai' && (task.workspace !== 'design' || task.capability !== 'draft-text')))) {
         err('workspace_not_staff_human', `task ${task.key}: only a staff task may open the workspace (an AI task only to draft the design's first version)`, at)
       }
+      if (task.aiDraft && (task.workspace !== 'requirements' || task.type !== 'human')) err('ai_draft_not_workspace', `task ${task.key}: only a staff task in the requirements workspace may be drafted by the AI when it starts`, at)
       if (task.capture && task.capture !== 'code' && task.type === 'ai') err('capture_on_ai', `task ${task.key}: knowledge is captured when people accept work (a review, approval or human task), not on an ai task`, at)
       earlierInStep.add(task.key)
     })
@@ -1017,6 +1023,13 @@ export const EventType = z.enum([
    */
   'workspace.alternative_created', 'workspace.alternative_adopted', 'workspace.alternative_parked', 'workspace.screen_created', 'workspace.pin_added', 'workspace.polish_requested',
   'workspace.pinned', 'workspace.pin_resolved', 'workspace.sent_back', 'workspace.rebased',
+  /**
+   * 1.94.0, the BA step as one workspace: the AI's first draft when the step started (payload `{ workspaceId, n }`, n
+   * null when it changed nothing or failed with `reason`); questions sent to the requester (payload `{ workspaceId,
+   * askId, questions }`, the ids); the requester answered (payload `{ workspaceId, askId, answered, n }`); an ask closed
+   * unanswered when the BA handed off or asked again (payload `{ workspaceId, askId }`).
+   */
+  'workspace.drafted', 'workspace.draft_started', 'workspace.asked', 'workspace.ask_answered', 'workspace.ask_closed',
   /**
    * Agent tasks (payload `{ agentTaskId, … }`): created by a person, cancelled, a run's result submitted, kept or
    * discarded by a person, failed (three failed runs, or the timeout) or expired (no runner took it).

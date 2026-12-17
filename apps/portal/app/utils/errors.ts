@@ -130,6 +130,9 @@ const REASONS: Record<string, string> = {
   no_requester: 'inbox.errors.noRequester',
   defer_date: 'inbox.errors.deferDate',
   other_project: 'inbox.errors.otherProject',
+  // 1.94.0: the requester's answer page (questions sent from the requirements workspace).
+  ask_closed: 'askPage.errors.closed',
+  no_answers: 'askPage.errors.noAnswers',
 }
 
 export function errorKey(e: unknown): string {

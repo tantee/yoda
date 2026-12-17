@@ -141,6 +141,11 @@ export async function createTaskAttempt(
     const [proj] = await tx.select({ noAi: projects.noAi }).from(projects).where(eq(projects.id, input.projectId))
     if (proj && !proj.noAi) ctx.jobs.push({ name: 'draft-task', id: taskId })
   }
+  // 1.94.0: a workspace task that starts with the AI's draft (the BA step as one workspace): drafted after commit.
+  if (input.task.workspace === 'requirements' && input.task.aiDraft) {
+    const [proj] = await tx.select({ noAi: projects.noAi }).from(projects).where(eq(projects.id, input.projectId))
+    if (proj && !proj.noAi) ctx.jobs.push({ name: 'workspace-draft', id: taskId })
+  }
   // An agent step task (agent tasks §4): its agent task is queued now, acting as the project.
   if (input.executor === 'ai' && input.task.capability === 'agent') {
     await queueWorkflowAgentTask(ctx, { taskId, workItemId: input.workItemId, projectId: input.projectId, task: input.task, feedback: input.feedback })

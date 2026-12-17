@@ -18,16 +18,16 @@ describe('task inputs: validation', () => {
   })
   it('refuses an input of a later step, of itself, unknown, already a dependency or twice', () => {
     const d = base()
-    const draft = find(d, 'draft-requirements').t
-    draft.inputs = ['implement', 'draft-requirements', 'nope']
+    const explore = find(d, 'explore-existing').t
+    explore.inputs = ['implement', 'explore-existing', 'nope']
     const review = find(d, 'review-feasibility').t
     review.inputs = ['design-system', 'clarify-requirements', 'clarify-requirements']
     const codes = workflowProblems(d).map((p) => [p.code, p.task, p.params?.input])
     expect(codes).toEqual(
       expect.arrayContaining([
-        ['bad_input', 'draft-requirements', 'implement'],
-        ['input_self', 'draft-requirements', 'draft-requirements'],
-        ['bad_input', 'draft-requirements', 'nope'],
+        ['bad_input', 'explore-existing', 'implement'],
+        ['input_self', 'explore-existing', 'explore-existing'],
+        ['bad_input', 'explore-existing', 'nope'],
         ['input_duplicate', 'review-feasibility', 'design-system'],
         ['input_duplicate', 'review-feasibility', undefined],
       ]),
@@ -76,9 +76,12 @@ describe('task inputs: what each built-in task reads', () => {
 })
 
 describe('task inputs: the fallback', () => {
-  /** new-feature as it was before inputs (no `inputs`, no `produces`): what in-flight items keep (D8). */
+  /**
+   * new-feature as it was before inputs (no `inputs`, no `produces`): what in-flight items keep (D8). From its 1.93
+   * version (the BA step with the AI draft and the questions task, before 1.94.0 made it one workspace task).
+   */
   const legacy = (): WorkflowTemplateDef => {
-    const d = structuredClone(byKey('new-feature'))
+    const d = Def.parse(JSON.parse(readFileSync(new URL('../../../apps/core/test/fixtures/workflow-1.93/new-feature.json', import.meta.url), 'utf8')))
     for (const s of d.steps) for (const t of s.tasks as TemplateTask[]) (delete t.inputs, delete t.produces)
     return d
   }

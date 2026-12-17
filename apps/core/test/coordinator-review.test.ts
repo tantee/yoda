@@ -13,7 +13,7 @@ import { coordinatorTick } from '../src/coordinator/service.js'
 import { fixFeedback, openReviewGate, reviewGoal } from '../src/coordinator/review.js'
 import { agentSubmit, claimAgentTask, getAgentContextPack, listAvailableAgentTasks } from '../src/agent-tasks/runs.js'
 import { personAsMe } from '../src/proposals/service.js'
-import { classicDesignStep, resetDb, testDb } from './helpers.js'
+import { classicDesignStep, resetDb, seedWorkflow193, testDb } from './helpers.js'
 import { acceptStepAdvance, auth, login, makeApp, type Who } from './support.js'
 
 // The phase coordinator, phase C (independent review): docs/design/phase-coordinator-proposal.md §4.4, D3, D7.
@@ -224,6 +224,7 @@ async function reviewerRuns(agentTaskId: string, reviewer: typeof runners.$infer
 describe('phase coordinator (phase C: independent review)', { timeout: 120_000 }, () => {
   beforeEach(async () => {
     await resetDb(await testDb())
+    await seedWorkflow193(await testDb())
     host.compareDiff.mockReset()
     host.compareDiff.mockResolvedValue(DIFF)
     app = await makeApp({

@@ -7,7 +7,7 @@ import { buildContextPack, renderContextPack } from '../src/knowledge/context-pa
 import { newRunnerToken } from '../src/runners/tokens.js'
 import { runWork } from '../src/work/context.js'
 import { progressWorkItem } from '../src/work/engine.js'
-import { classicDesignStep, resetDb, testDb, testDeps } from './helpers.js'
+import { classicDesignStep, resetDb, seedWorkflow193, testDb, testDeps } from './helpers.js'
 import { acceptStepAdvance, auth, login, makeApp, type Who } from './support.js'
 
 let app: FastifyInstance
@@ -70,6 +70,7 @@ const CASES = '- TC-1: the report lists today\'s results [UAT]\n- TC-2: no dupli
 describe('workflow task inputs', () => {
   beforeEach(async () => {
     await resetDb(await testDb())
+    await seedWorkflow193(await testDb())
     app = await makeApp()
     admin = await login(app, 'boss')
     pm = await login(app, 'pm', { staff: true })

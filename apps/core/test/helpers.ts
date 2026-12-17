@@ -80,6 +80,15 @@ async function reseed(db: Db): Promise<void> {
   await seedTemplates(db)
 }
 
+/**
+ * The New feature and Software change workflows as they were in 1.93 (the BA step with its AI draft and questions
+ * tasks), installed as their newest versions: items made afterwards use them, as items started before 1.94.0 keep
+ * theirs. For tests of that flow (the engine still runs it); call after `resetDb`.
+ */
+export async function seedWorkflow193(db: Db): Promise<void> {
+  await seedTemplates(db, new URL('./fixtures/workflow-1.93', import.meta.url).pathname)
+}
+
 // Unique key prefix per test process so runs never collide on the shared dev RustFS.
 const TEST_PREFIX = `test-${Date.now()}-${Math.random().toString(36).slice(2, 8)}/`
 let storagePromise: Promise<Storage> | undefined

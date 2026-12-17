@@ -125,6 +125,15 @@ see the text the team will read.
 Since 1.54, **What we need from you** at the top may be written for this request: what the team asks, why, and
 when you are done, in a few plain sentences made from your request and the team's questions only.
 
+### Questions sent from the requirements workspace (1.94)
+
+For new features and software changes started from 1.94, the team's questions come as **Questions from the team**
+instead of a task: a notification, an entry at the top of **Questions for me** and on the request. Press **Answer**.
+The page shows only the team's questions and, under each, what it is about (for example the story "reschedule my
+appointment" with its points), never the team's working notes. Answer the ones you can, tick **Let the team decide**
+where you are not sure, and press **Send answers**; a question left blank stays open for the team. If the team has
+moved on before you answer, the page says the questions are no longer needed.
+
 ## Accept the delivery
 
 When the work is done, the team sends it to you to check. Try it out the way you would use it, then open the

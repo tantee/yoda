@@ -1,4 +1,4 @@
-import { applyOps, diffModels, emptyModel, MOCK_RUNTIME, mockCsp, mockFrameDocument, plainModel, srsChecks, srsMarkdown, srsParts, type WorkspaceDocument, type WorkspaceFullView, type WorkspaceMockDoc, type WorkspaceModel, type WorkspacePlainView, type WorkspaceScreenRound, type WsOp } from '@yoda/shared'
+import { applyOps, diffModels, emptyModel, MOCK_RUNTIME, mockCsp, mockFrameDocument, plainModel, srsChecks, srsMarkdown, srsParts, type RequesterAsk, type WorkspaceDocument, type WorkspaceFullView, type WorkspaceMockDoc, type WorkspaceModel, type WorkspacePlainView, type WorkspaceScreenRound, type WsOp } from '@yoda/shared'
 
 /**
  * Sample data for the requirements workspace screenshots (1.89.0): an OPD follow-up booking requirement built with the
@@ -146,7 +146,7 @@ export const diff7 = diffModels(v6, v7)
 const at = (min: number) => new Date(Date.now() - min * 60_000).toISOString()
 const steps = (labels: string[]) => labels.map((label) => ({ kind: 'lookup', label, status: 'done' }))
 
-export function sampleView(o: { noAi?: boolean; line?: boolean } = {}): WorkspaceFullView {
+export function sampleView(o: { noAi?: boolean; line?: boolean; ask?: boolean; drafting?: boolean } = {}): WorkspaceFullView {
   const v = baseView(o)
   if (!o.line) return v
   // An alternative looked at: its own version 8, forked from version 6.
@@ -155,7 +155,7 @@ export function sampleView(o: { noAi?: boolean; line?: boolean } = {}): Workspac
   return { ...v, headN: 8 }
 }
 
-function baseView(o: { noAi?: boolean; line?: boolean }): WorkspaceFullView {
+function baseView(o: { noAi?: boolean; line?: boolean; ask?: boolean; drafting?: boolean }): WorkspaceFullView {
   return {
     id: '00000000-0000-4000-8000-000000000001',
     kind: 'requirements',
@@ -195,7 +195,10 @@ function baseView(o: { noAi?: boolean; line?: boolean }): WorkspaceFullView {
     canEdit: true,
     ai: o.noAi ? { available: false, reason: 'no_ai', turnsLeft: 0, busy: false } : { available: true, reason: null, turnsLeft: 46, busy: false },
     teamLang: 'th',
-    questionsTask: { id: '00000000-0000-4000-8000-000000000005', state: 'accepted', newAnswers: 0 },
+    // 1.94.0: the BA step as one workspace has no questions task; the BA asks the requester from here.
+    questionsTask: o.ask ? null : { id: '00000000-0000-4000-8000-000000000005', state: 'accepted', newAnswers: 0 },
+    asking: o.ask ? { requesterName: 'สมใจ ใจดี', canAsk: true, ask: { id: '00000000-0000-4000-8000-0000000000c1', state: 'open', questionIds: ['Q-2'], sentAt: at(2), answeredAt: null, answeredN: null } } : null,
+    drafting: o.drafting ?? false,
     pins: [],
     design: null,
     ...sampleScreensPart(o.line ?? false),
@@ -307,5 +310,42 @@ export function sampleDocument(): WorkspaceDocument {
     parts: srsParts(v6, o),
     checks: srsChecks(v6, true),
     aiIntro: true,
+  }
+}
+
+// ---- 1.94.0: the requester's answer page (questions sent from the workspace) ----
+
+/** What the requester sees: only the questions and what each one holds up, in plain words. */
+export function sampleAsk(state: 'open' | 'answered' = 'open'): RequesterAsk {
+  const answered = state === 'answered'
+  return {
+    id: '00000000-0000-4000-8000-0000000000c1',
+    state,
+    workItemId: '00000000-0000-4000-8000-000000000002',
+    workItemTitle: 'นัดตรวจติดตามผู้ป่วยนอกออนไลน์',
+    projectName: 'OPD Digital',
+    askedBy: 'วิภา ทองดี',
+    note: 'ช่วยตอบภายในวันศุกร์นี้ เพื่อให้ทันประชุมสรุปขอบเขต',
+    sentAt: at(2),
+    answeredAt: answered ? at(1) : null,
+    questions: [
+      {
+        id: 'Q-2',
+        question: 'ถ้าผู้ป่วยเลื่อนนัดเกินกำหนด ให้ติดต่อเบอร์ไหนของคลินิก',
+        blocks: [
+          { id: 'US-3', kind: 'story', title: 'เลื่อนนัดเอง', lines: ['ในฐานะ ผู้ป่วยนอก ต้องการ เลื่อนนัดตรวจติดตามเอง เพื่อ ไม่ต้องโทรหาคลินิก', '• เลื่อนได้ไม่เกิน 2 ครั้งต่อนัด', '• เลื่อนได้ก่อนวันนัดอย่างน้อย 3 วัน'] },
+        ],
+        answer: answered ? 'เบอร์คลินิกอายุรกรรม 02-201-1234 ต่อ 5' : null,
+        teamDecides: false,
+      },
+      {
+        id: 'Q-4',
+        question: 'นับวันหยุดราชการเป็นวันที่เลื่อนได้หรือไม่',
+        blocks: [{ id: 'FL-1', kind: 'flow', title: 'เลื่อนนัด', lines: ['• เลือกนัดที่จะเลื่อน', '• เลือกวันใหม่', '• ยืนยัน'] }],
+        answer: answered ? '' : null,
+        teamDecides: answered,
+      },
+      { id: 'Q-5', question: 'ต้องแจ้งเตือนผู้ป่วยทาง SMS ด้วยหรือไม่', blocks: [], answer: null, teamDecides: false },
+    ],
   }
 }
