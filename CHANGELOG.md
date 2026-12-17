@@ -26,6 +26,17 @@ from the AI draft and on items started before 1.89.0.** No migration.
   opened bound to that task (seeded from the draft and the answers) and from then on counts as the switch for that
   template task, so the hand-off and the draft's link work as on a new item. Recorded as `workspace.enabled`.
 
+**Security review fixes (before release).**
+
+- **Turning it on never takes the workspace from another live task.** When another person's task of the item (a
+  different template task) still works in it, *turn on* answers `409 workspace_bound`; it moves only from a task
+  that is closed, superseded or gone, recorded as `workspace.task_changed` with both tasks (and `from` on
+  `workspace.enabled`). A newer attempt turning it on takes it from an older closed attempt by the same rule as opening.
+- **Checked under the lock.** *Turn on* locks the work item first and reads the task under the lock, so a reassignment,
+  submit or send-back that lands meanwhile counts; it also needs the item active and the task in its current step.
+- **Archived projects are read-only for workspaces.** No new workspace, no turning on, no change, agreement, restore,
+  answers, chat turn or hand-off (`409 project_archived`); a workspace there is still read, with `canEdit` false.
+
 ## 1.90.2 — 2026-12-17
 
 **Directory (AD/LDAP): Save works again, the bind DN can be AD's sign-in name, and a failure says what to fix.**

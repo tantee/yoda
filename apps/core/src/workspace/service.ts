@@ -91,6 +91,7 @@ async function liveTask(db: Conn, ws: WorkspaceRow) {
 /** May `me` change the requirement: an admin, a BA / PM / SA of the project, or the assignee of its task (§11). */
 export async function canEditWorkspace(db: Conn, me: Me, ws: WorkspaceRow): Promise<boolean> {
   if (!me.isStaff) return false
+  if (await projectArchived(db, ws.projectId)) return false
   if (me.isAdmin) return true
   const roles = (await memberRoles(db, ws.projectId, me.id)) ?? []
   if (roles.some((r) => EDIT_ROLES.includes(r))) return true
@@ -99,7 +100,20 @@ export async function canEditWorkspace(db: Conn, me: Me, ws: WorkspaceRow): Prom
 }
 
 async function requireEdit(db: Conn, me: Me, ws: WorkspaceRow): Promise<void> {
-  if (!(await canEditWorkspace(db, me, ws))) throw forbidden()
+  if (!(await canEditWorkspace(db, me, ws))) {
+    await requireOpenProject(db, ws.projectId)
+    throw forbidden()
+  }
+}
+
+/** Security review of #178 (L3): an archived project is read-only; its workspaces take no change, open or move. */
+async function projectArchived(db: Conn, projectId: string): Promise<boolean> {
+  const [p] = await db.select({ status: projects.status }).from(projects).where(eq(projects.id, projectId))
+  return p?.status === 'archived'
+}
+
+export async function requireOpenProject(db: Conn, projectId: string): Promise<void> {
+  if (await projectArchived(db, projectId)) throw invalidState('project_archived')
 }
 
 /** Why the AI may not work on this workspace (null: it may): a "no AI" project, a sensitive or restricted item. */
@@ -343,12 +357,11 @@ export async function openWorkspace(deps: WorkDeps, me: Me, taskId: string): Pro
     if (!kind) throw invalidState('no_workspace')
     const [existing] = await tx.select().from(workspaces).where(and(eq(workspaces.workItemId, item.id), eq(workspaces.kind, kind)))
     if (existing) {
-      if (own && existing.taskId !== task.id && (await takesOver(tx, me, existing, task))) {
-        await tx.update(workspaces).set({ taskId: task.id, updatedAt: sql`now()` }).where(eq(workspaces.id, existing.id))
-        await recordEvent(ctx, { type: 'workspace.task_changed', projectId: item.projectId, workItemId: item.id, taskId: task.id, payload: { workspaceId: existing.id, from: existing.taskId, to: task.id } })
-      }
+      // Reading an archived project's workspace is fine; it is never moved there (security review of #178, L3).
+      if (own && existing.taskId !== task.id && !(await projectArchived(tx, item.projectId)) && (await takesOver(tx, me, existing, task))) await moveWorkspace(ctx, existing, task)
       return { id: existing.id }
     }
+    await requireOpenProject(tx, item.projectId)
     const bindTo = own ? task.id : ((await newestAttempt(tx, item.id, task.stepKey, draft!.templateTaskKey))?.id ?? null)
     return { id: await createWorkspace(ctx, me, item, kind, bindTo) }
   })
@@ -365,24 +378,40 @@ export async function enableWorkspace(deps: WorkDeps, me: Me, taskId: string): P
   if (!me.isStaff) throw notFound()
   return runWork(deps, { id: me.id, kind: 'person' }, async (ctx) => {
     const { tx } = ctx
-    const [task] = await tx.select().from(tasks).where(eq(tasks.id, taskId))
-    if (!task || !(await staffSeesProject(tx, me, task.projectId))) throw notFound()
+    // Security review of #178 (M2): lock the item first, then read the task under the lock (as the engine's lockTask),
+    // so a reassignment, submit or send-back that commits meanwhile is seen by the checks below.
+    const [ref] = await tx.select({ workItemId: tasks.workItemId, projectId: tasks.projectId }).from(tasks).where(eq(tasks.id, taskId))
+    if (!ref || !(await staffSeesProject(tx, me, ref.projectId))) throw notFound()
+    const item = await lockItem(tx, ref.workItemId)
+    const [task] = await tx.select().from(tasks).where(eq(tasks.id, taskId)).for('update')
+    if (!task) throw notFound()
     const roles = (await memberRoles(tx, task.projectId, me.id)) ?? []
     if (!me.isAdmin && !roles.includes('PM') && task.assigneeId !== me.id) throw forbidden()
-    const item = await lockItem(tx, task.workItemId)
+    // L3: an archived project takes no new workspace.
+    await requireOpenProject(tx, task.projectId)
     const def = await taskDefinition(tx, task, item)
     const tt = def ? findTemplateTask(def, task.stepKey, task.templateTaskKey) : undefined
     if (!tt || tt.type !== 'human' || tt.role === 'REQUESTER' || inferTaskView(tt) !== 'requirements') throw invalidState('workspace_not_requirements')
+    // L1: the item still takes work and the task is in its current step.
+    if (item.state !== 'active' || task.stepKey !== item.currentStepKey) throw invalidState()
     if (task.supersededAt || (task.state !== 'open' && task.state !== 'in_progress')) throw invalidState()
     if (tt.workspace) throw invalidState('workspace_on')
     const kind: WorkspaceKind = 'requirements'
     const [existing] = await tx.select().from(workspaces).where(and(eq(workspaces.workItemId, item.id), eq(workspaces.kind, kind)))
     let id: string
+    let from: string | null = null
     if (existing) {
-      // Already bound to an attempt of this template task: nothing to turn on. Bound elsewhere (another task of the item): moved here.
       const [cur] = existing.taskId ? await tx.select().from(tasks).where(eq(tasks.id, existing.taskId)) : []
-      if (cur && cur.stepKey === task.stepKey && cur.templateTaskKey === task.templateTaskKey) return { id: existing.id }
-      await tx.update(workspaces).set({ taskId: task.id, updatedAt: sql`now()` }).where(eq(workspaces.id, existing.id))
+      if (cur && cur.stepKey === task.stepKey && cur.templateTaskKey === task.templateTaskKey) {
+        // Already on for this template task. L2: an older attempt holding it hands it to this live one by the
+        // takes-over rule (as opening does), recorded; nothing more is turned on.
+        if (cur.id !== task.id && (await takesOver(tx, me, existing, task))) await moveWorkspace(ctx, existing, task)
+        return { id: existing.id }
+      }
+      // M1: another live task (a different template task) keeps it; only a closed, superseded or gone one gives it up.
+      if (cur && !cur.supersededAt && (cur.state === 'open' || cur.state === 'in_progress')) throw invalidState('workspace_bound')
+      from = existing.taskId
+      await moveWorkspace(ctx, existing, task)
       id = existing.id
     } else {
       id = await createWorkspace(ctx, me, item, kind, task.id)
@@ -392,10 +421,16 @@ export async function enableWorkspace(deps: WorkDeps, me: Me, taskId: string): P
       projectId: item.projectId,
       workItemId: item.id,
       taskId: task.id,
-      payload: { workspaceId: id, taskId: task.id, stepKey: task.stepKey, templateTaskKey: task.templateTaskKey },
+      payload: { workspaceId: id, taskId: task.id, stepKey: task.stepKey, templateTaskKey: task.templateTaskKey, from },
     })
     return { id }
   })
+}
+
+/** Binds the workspace to `task`, recording where it came from (`workspace.task_changed`). */
+async function moveWorkspace(ctx: WorkCtx, ws: WorkspaceRow, task: typeof tasks.$inferSelect): Promise<void> {
+  await ctx.tx.update(workspaces).set({ taskId: task.id, updatedAt: sql`now()` }).where(eq(workspaces.id, ws.id))
+  await recordEvent(ctx, { type: 'workspace.task_changed', projectId: ws.projectId, workItemId: ws.workItemId, taskId: task.id, payload: { workspaceId: ws.id, from: ws.taskId, to: task.id } })
 }
 
 // ---------------------------------------------------------------------------------------------------------------
