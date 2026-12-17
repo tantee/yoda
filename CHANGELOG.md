@@ -51,6 +51,27 @@ New dependency: `parse5` (core, the page sanitizer). Screenshots: `docs/design/s
   text); this also covers the flows, use-case and story-map pictures.
 - **Unchanged:** every 1.89.0 guard (escaped Mermaid labels, the diagram refusal rules, `cleanDiagramSvg`, the portal
   CSP, the turn and edit limits).
+- **Security review fixes (before release).**
+  - **The frame never parses a page as markup.** The frame document carries the page as JSON only
+    (`<script type="application/json">`, never run). Yoda's script parses it with `DOMParser` (an inert document) and
+    builds it again with `createElement` from the shared allow-lists. So nothing that got past the sanitizer can exist
+    in the frame: no `meta` refresh, `base`, link, form or frame. The sanitizer also drops `<style>` inside `<svg>`
+    (its text is markup there) and every `<` in CSS. It runs until its output stops changing, then parses the result
+    once more and checks it element by element. The portal drops a frame that loads a second document.
+  - **A real-browser test, run by a new CI job (`mock-frame`).** `test/mock-frame-browser.test.ts` loads hostile pages
+    in Chromium against a 127.0.0.1 listener. A refresh, a link, a form, a script that sets `location` and the
+    double-encoded payload all leave the frame where it is. A control case proves that the test does see a frame
+    navigate. New dev dependency: `playwright-core` (core).
+  - **Polish is refused for no-AI, sensitive and restricted items** (and not offered there). A refused agent task
+    leaves no stored files.
+  - **A runner's pages are imported by a job** (`workspace-runner-import`, one at a time per task), queued when the
+    runner hands back, never during a page view. The zip is inflated off the event loop. A bad zip fails its rounds
+    once (`import_failed`). Runner pages get the made-up data check and masking too.
+  - **The requester's view is narrower.** Its rounds carry no staff names, agent task, note or files. A replaced
+    requester task no longer opens it, and it serves only screens of the plain model. A requester holds at most 30
+    open pins and never the last 100 of the workspace's 300.
+  - **Pins and sketch counts.** A pin's element id must be a model id. A retry for made-up data counts as a second
+    sketch (`workspace_screens.calls`).
 
 ## 1.90.1 — 2026-12-17
 

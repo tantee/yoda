@@ -542,10 +542,21 @@ Each phase has its own PR with tests, and the mockup pages for its screens are d
   `data-goto`) and a CSP first in the head that allows only that script by hash, pictures and fonts only as `data:`,
   and nothing to connect, submit or frame. The page is sanitized again when it is shown. A runner's screenshots stay
   attachments in the bucket.
+- *The frame never parses page markup (security review of PR #181, B1).* A CSP cannot stop a `<meta http-equiv=
+  "refresh">` from navigating a frame that allows scripts, and the review found a sanitizer bypass (`<style>` inside
+  `<svg>` is markup, so a double-encoded tag came back to life). So the frame document carries the page only as JSON
+  data. Yoda's script parses it with `DOMParser` (an inert document) and builds the page again with `createElement`
+  from the same allow-lists the sanitizer uses. A `meta`, `base`, link or frame cannot exist in the frame, whatever got
+  through. The sanitizer also drops `<style>` in `<svg>` and any `<` in CSS, runs to a fixed point and re-checks its
+  output. The portal drops a frame that loads a second document. A Chromium test (CI job `mock-frame`) holds it to
+  that.
+- *Polish and the import.* Polish follows the AI rules of the workspace (refused for no-AI, sensitive and restricted
+  items). The runner's pages are imported by a job when the task hands back, never in a page view; a bad zip fails its
+  rounds once.
 - *Made-up data.* A sketch with a national id whose check digit holds, a hospital number, or a project member's e-mail
   or phone is asked for again once, then masked.
 - *Polish.* A runner round is a `ui-mockup` agent task, so it is offered to that preset's starters (PM, SA, DEV); the BA
-  asks one of them. Rounds are imported when the workspace is read after the task is done.
+  asks one of them. Rounds are imported by a job when the task hands back.
 - *Alternatives.* One version counter for every line; an alternative's versions carry its id. Adopting writes the
   alternative's model as a new main version (source `alternative`) and keeps the old main line as a parked
   alternative.
