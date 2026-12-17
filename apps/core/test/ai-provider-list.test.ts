@@ -12,6 +12,7 @@ import { aiCalls, departmentSettings, hrAudit, hrGrants, notifications, people, 
 import { InlineJobQueue } from '../src/jobs/queue.js'
 import { masterKey, type MasterKeyLoad } from '../src/settings/crypto.js'
 import { resolveConfig } from '../src/settings/live.js'
+import { providerOverridesInTx } from '../src/routes/admin-settings.js'
 import { SettingsStore, type SettingActor } from '../src/settings/store.js'
 import { embeddingModel } from './ai-mocks.js'
 import { signToken } from './jwt.js'
@@ -171,12 +172,45 @@ describe('the provider list API', () => {
     expect((await put({ 'ai.providerKeys': { 'gw-a': null } })).json()).toMatchObject(inUse)
     expect(JSON.parse(store.get('ai.providerKeys')!)['gw-a']).toBe(GW)
     expect(await listVersion()).toBe(v2)
+    // Moved to another type or URL (a new key in the same save keeps it usable): refused too (re-review R1).
+    const movedUrl = list.map((e) => (e.id === 'gw-a' ? { ...e, baseUrl: 'https://elsewhere.example.org/v1' } : e))
+    expect((await put({ 'ai.providers': movedUrl, 'ai.providerKeys': { 'gw-a': GW } }, { 'ai.providers': v2 })).json()).toMatchObject(inUse)
+    const movedType = list.map((e) => (e.id === 'onprem' ? { ...e, type: 'openrouter', baseUrl: 'https://openrouter.example.org/api/v1' } : e))
+    expect((await put({ 'ai.providers': movedType, 'ai.providerKeys': { onprem: GW } }, { 'ai.providers': v2 })).json()).toMatchObject(inUse)
+    expect(await listVersion()).toBe(v2)
     // Renaming it is fine; so is removing it once the project no longer names it.
     expect((await put({ 'ai.providers': list.map((e) => (e.id === 'onprem' ? { ...e, name: 'On-prem GPU' } : e)) }, { 'ai.providers': v2 })).statusCode).toBe(200)
     await db.update(projects).set({ aiModelDeep: null }).where(eq(projects.id, p!.id))
     v2 = await listVersion()
     const gone = await put({ 'ai.providers': without('onprem') }, { 'ai.providers': v2 })
     expect(gone.statusCode, gone.body).toBe(200)
+  })
+
+  it("a save of the pre-1.8.0 slot settings alone keeps a provider a project's deep model names (re-review R2)", async () => {
+    await boot()
+    await seed172()
+    const db = await testDb()
+    const [p] = await db.insert(projects).values({ name: 'P', aiModelDeep: 'custom:~anthropic/claude-sonnet-latest' }).returning()
+    const inUse = { error: 'invalid_settings', issues: [{ key: 'ai.providers', message: 'provider_in_use_by_project' }] }
+    expect((await put({ 'ai.customApiKey': null })).json()).toMatchObject(inUse)
+    expect(store.get('ai.customApiKey')).toBe(OR)
+    // Another slot's key, or once the project no longer names it: saved.
+    await db.update(projects).set({ aiModelDeep: null }).where(eq(projects.id, p!.id))
+    const res = await put({ 'ai.customApiKey': null })
+    expect(res.statusCode, res.body).toBe(200)
+  })
+
+  it('a provider save checks the projects again in its own transaction, under the lock a project save takes (re-review R4)', async () => {
+    await boot()
+    await seed172()
+    const db = await testDb()
+    // A project that named the provider after the first check: the write's own check refuses, nothing is written.
+    await db.insert(projects).values({ name: 'P', aiModelDeep: 'custom:some-model' })
+    const before = store.info('ai.customApiKey').version
+    await expect(store.apply([{ key: 'ai.customApiKey', value: null }], system, { inTx: providerOverridesInTx(['custom']) })).rejects.toMatchObject({ statusCode: 422 })
+    expect(store.info('ai.customApiKey').version).toBe(before)
+    expect(store.get('ai.customApiKey')).toBe(OR)
+    expect(providerOverridesInTx([])).toBeUndefined()
   })
 
   it('a new type or URL drops the saved key unless a new one comes in the same save (8.6); keys need a recent sign-in', async () => {

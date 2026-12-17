@@ -148,7 +148,7 @@ A project can have its **own deep model**: on the project's **AI budget** tab an
 admins and the project's PMs see it. The provider must be one in the list and usable (switched on, with its URL and
 key). A model with no price in Yoda's price list is saved with a warning: its calls count as $0 in the usage figures,
 and a project with a budget refuses them. While a project uses a provider this way, System settings → AI refuses to
-remove it, switch it off or remove its key: change or clear the project's model first. If the provider still stops
+remove it, switch it off, remove its key or change its type or URL: change or clear the project's model first. If the provider still stops
 working, the project's deep calls fail and show in the AI error log under the project's model; they never move to
 another provider. Each change is in the settings audit (`project.ai_model_deep`).
 

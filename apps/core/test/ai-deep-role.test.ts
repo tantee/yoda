@@ -5,12 +5,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { loadConfig } from '../src/config.js'
 import { AiGateway } from '../src/ai/gateway.js'
 import { buildModels, deepOrDraft, type ModelSet } from '../src/ai/models.js'
-import { StepAgentSettings } from '@yoda/shared'
+import { StepAgentSettings, StepAgentSettingsInput } from '@yoda/shared'
 import { readFileSync } from 'node:fs'
-import { decideStep } from '../src/ai/steps.js'
+import { decideStep, noToolsFor } from '../src/ai/steps.js'
 import { aiCalls, aiFailures, departmentSettings, projects, settingsAudit } from '../src/db/schema.js'
 import { masterKey } from '../src/settings/crypto.js'
 import { SettingsStore } from '../src/settings/store.js'
+import { lockProviderOverrides } from '../src/routes/admin-settings.js'
 import { failingModel, textModel } from './ai-mocks.js'
 import { mockModels, resetDb, testDb, testDeps } from './helpers.js'
 import { auth, login, makeApp, type Who } from './support.js'
@@ -143,6 +144,55 @@ describe('the deep role in the gateway', () => {
     await remember('anthropic:claude-opus-5-5')
     expect((await decideStep(deps, 'draft', projectId, { projectId }, 'deep')).kind).toBe('loop')
     expect(await decideStep(deps, 'draft', other!.id, { projectId: other!.id }, 'deep')).toMatchObject({ kind: 'fallback', reason: 'no_tools' })
+  })
+
+  it('the no-tools memory keeps every model it found, and records the model the failed call ran on (re-review R3)', async () => {
+    const db = await testDb()
+    const [other] = await db.insert(projects).values({ name: 'Other' }).returning()
+    await db.update(projects).set({ aiModelDeep: 'anthropic:claude-haiku-5-5' }).where(eq(projects.id, projectId))
+    const base = mockModels()
+    base.withDeep = (spec) => {
+      const d = deepOrDraft(base)
+      return { ...d, deep: failingModel('claude-haiku-5-5', 'This model does not support tool use'), ids: { ...d.ids, deep: spec } }
+    }
+    const g = await gateway(base)
+    // The failure carries the model it ran on, even if the project's model changes afterwards.
+    const err = await deepCall(g).catch((e: unknown) => e)
+    expect(err).toMatchObject({ name: 'AiFailed', modelSpec: 'anthropic:claude-haiku-5-5' })
+    await db.update(projects).set({ aiModelDeep: null }).where(eq(projects.id, projectId))
+    expect((err as { modelSpec: string }).modelSpec).toBe('anthropic:claude-haiku-5-5')
+    await db.update(projects).set({ aiModelDeep: 'anthropic:claude-haiku-5-5' }).where(eq(projects.id, projectId))
+    // Both models remembered: neither entry pushes the other out.
+    const at = new Date().toISOString()
+    const stepAgent = {
+      ...StepAgentSettings.parse({}),
+      noTools: { model: 'anthropic:claude-haiku-5-5', at },
+      noToolsModels: { 'anthropic:claude-opus-5-5': at, 'anthropic:claude-haiku-5-5': at },
+    }
+    await db.insert(departmentSettings).values({ id: 1, stepAgent }).onConflictDoUpdate({ target: departmentSettings.id, set: { stepAgent } })
+    const deps = { db, ai: g }
+    expect(await decideStep(deps, 'draft', projectId, { projectId }, 'deep')).toMatchObject({ kind: 'fallback', reason: 'no_tools' })
+    expect(await decideStep(deps, 'draft', other!.id, { projectId: other!.id }, 'deep')).toMatchObject({ kind: 'fallback', reason: 'no_tools' })
+    expect(noToolsFor(StepAgentSettings.parse(stepAgent), 'anthropic:claude-sonnet-5-5')).toBe(false)
+    // Saving the step settings again clears every entry.
+    expect(StepAgentSettingsInput.safeParse(stepAgent).data).not.toHaveProperty('noToolsModels')
+  })
+
+  it('a deep step on an unusable project model fails once, before the loop (re-review R5)', async () => {
+    const db = await testDb()
+    await db.update(projects).set({ aiModelDeep: 'nope:some-model' }).where(eq(projects.id, projectId))
+    const draft = textModel('claude-opus-5-5', 'department')
+    const base = mockModels({ draft })
+    base.withDeep = () => null
+    const g = await gateway(base)
+    const deps = { db, ai: g }
+    await expect(decideStep(deps, 'draft', projectId, { projectId }, 'deep')).rejects.toMatchObject({ name: 'AiFailed', reason: 'not_configured' })
+    expect(draft.doStreamCalls).toHaveLength(0)
+    const rows = await db.select().from(aiFailures)
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toMatchObject({ job: 'deep', model: 'some-model', errorClass: 'not_configured', feature: 'draft' })
+    // Other jobs of the project, and a usable model, decide as before.
+    expect((await decideStep(deps, 'draft', projectId, { projectId }, 'draft')).kind).toBe('loop')
   })
 
   it('answers outside a call read the configured models, not a project model of a call in progress (security review L4)', async () => {
@@ -326,6 +376,30 @@ describe("a project's deep model (API)", () => {
     expect(await inList(admin)).toBe('anthropic:claude-opus-5-5')
     expect(await inList(pm)).toBe('anthropic:claude-opus-5-5')
     expect(await inList(member)).toBeNull()
+  })
+
+  it('setting a deep model waits for a provider save in progress, then checks again (re-review R4)', async () => {
+    const db = await testDb()
+    const p = (await call(admin, 'POST', '/projects', { name: 'ระบบนัด' })).json() as { id: string }
+    let release!: () => void
+    let locked!: () => void
+    const isLocked = new Promise<void>((r) => (locked = r))
+    const holder = db.transaction(async (tx) => {
+      await lockProviderOverrides(tx)
+      locked()
+      await new Promise<void>((r) => (release = r))
+    })
+    await isLocked
+    let done = false
+    const patched = call(admin, 'PATCH', `/projects/${p.id}`, { aiModelDeep: 'anthropic:claude-opus-5-5' }).then((r) => {
+      done = true
+      return r
+    })
+    await new Promise((r) => setTimeout(r, 300))
+    expect(done).toBe(false)
+    release()
+    await holder
+    expect((await patched).statusCode).toBe(200)
   })
 
   it('a change of the deep model needs the audit store (review L3)', async () => {

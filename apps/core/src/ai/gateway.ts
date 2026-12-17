@@ -34,6 +34,11 @@ export class AiFailed extends Error {
   failureId: string | null = null
   /** A chat run (1.41): how many steps it started, why it stopped and its tokens, for the failure log and a retry. */
   run: { steps: number | null; stopReason: string | null; tokens?: number } | null = null
+  /**
+   * The model the failed call ran on (`provider:model`, a project's own deep model included), set by the gateway: the
+   * step loop's "cannot call tools" memory records it (1.91.0 re-review R3), never a model resolved after the fact.
+   */
+  modelSpec: string | null = null
   constructor(
     public reason: string,
     message?: string,
@@ -464,6 +469,15 @@ export class AiGateway {
       const id = own?.ids.deep
       return spec && id && !own.free?.deep && !isPriced(parseModelId(id).model) ? [spec] : []
     })
+  }
+
+  /**
+   * Throws the logged `not_configured` failure when the project's own deep model is set but not usable (its provider
+   * removed, switched off or not set up); else nothing, and nothing is called. A deep step checks first, so it fails
+   * once instead of trying the loop, its retries and the one-call path (1.91.0 re-review R5).
+   */
+  async assertUsable(job: ChatJob, projectId: string | null, feature: string): Promise<void> {
+    await this.tracked({ feature }, job, projectId, async () => undefined)
   }
 
   /** The job has a usable model (its provider key is set); calls for it fail with `not_configured` otherwise. */
@@ -1358,6 +1372,7 @@ export class AiGateway {
     } catch (err) {
       if (err instanceof AiFailed || err instanceof AiRefused) {
         const spec = modelId ?? failedSpec ?? models.ids[job] ?? null
+        if (err instanceof AiFailed && !err.modelSpec) err.modelSpec = spec
         const { provider, model } = spec ? parseModelId(spec) : { provider: null, model: null }
         err.failureId = await recordAiFailure(
           this.deps.db,

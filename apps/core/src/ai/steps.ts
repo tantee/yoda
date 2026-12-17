@@ -4,6 +4,7 @@ import {
   LIVE_AGENT_TASK_STATES,
   ProjectStepAgent,
   StepAgentSettings,
+  STEP_NO_TOOLS_MAX,
   StepQuestion,
   type ChatPlanItem,
   type ChatStep,
@@ -730,10 +731,14 @@ async function decideWith(
   billing: BillingTarget,
   job: ChatJob,
 ): Promise<StepStart> {
+  const projectId = 'projectId' in billing ? billing.projectId : null
+  // A project's own deep model that is not usable: one logged failure, final, before the loop or the one-call path
+  // tries it (1.91.0 re-review R5).
+  await deps.ai.assertUsable(job, projectId, kind)
   if (!limits.enabled) return { kind: 'fallback', reason: 'switched_off' }
   // The model this step would run on, a project's own deep model included (security review M1).
-  const model = await deps.ai.modelIdFor(job, 'projectId' in billing ? billing.projectId : null)
-  if (model && dept.noTools?.model === model) return { kind: 'fallback', reason: 'no_tools' }
+  const model = await deps.ai.modelIdFor(job, projectId)
+  if (model && noToolsFor(dept, model)) return { kind: 'fallback', reason: 'no_tools' }
   if (model && LOOP_UNRELIABLE_MODELS.some((re) => re.test(model))) return { kind: 'fallback', reason: 'provider_quirk' }
   if (!(await deps.ai.coversLoop(billing, job, await typicalTokens(deps.db, kind, limits.maxTokens))).covered) return { kind: 'fallback', reason: 'budget_low' }
   return { kind: 'loop', limits, dept }
@@ -957,7 +962,9 @@ async function loop<T>(
     const stopped = stopper.signal.aborted
     // A resumed run failing on a non-final attempt goes back to waiting with its saved conversation, so the queue's
     // retry continues it with the runner's report instead of finding a failed run and doing nothing (review #1).
-    const retried = !stopped && !run.isFinalAttempt && !(err instanceof AiRefused) && !noToolSupport(err)
+    // A project's own deep model that is not usable fails the same way on every try (re-review R5): final.
+    const unusable = err instanceof AiFailed && err.reason === 'not_configured'
+    const retried = !stopped && !run.isFinalAttempt && !(err instanceof AiRefused) && !unusable && !noToolSupport(err)
     if (retried && resumedFrom) {
       await deps.db
         .update(aiStepRuns)
@@ -968,10 +975,11 @@ async function loop<T>(
     }
     await saveLog(deps.db, row.id, tracker, state, stopped ? 'cancelled' : 'failed')
     if (stopped) return { kind: 'cancelled', runId: row.id }
-    if (err instanceof AiRefused) throw err
+    if (err instanceof AiRefused || unusable) throw err
     if (noToolSupport(err)) {
-      // The model the run used (a project's own deep model included), never the department's (security review M1).
-      const model = await deps.ai.modelIdFor(p.job ?? 'draft', 'projectId' in p.billing ? p.billing.projectId : null)
+      // The model the failed call ran on (a project's own deep model included), as the gateway recorded it then:
+      // never one resolved later, after an admin may have changed it (security review M1, re-review R3).
+      const model = (err as AiFailed).modelSpec
       const hits = (noToolsHits.get(model ?? '') ?? 0) + 1
       noToolsHits.set(model ?? '', hits)
       if (hits >= NO_TOOLS_HITS) {
@@ -1096,10 +1104,22 @@ async function suspend<T>(deps: StepDeps, row: RunRow, state: LoopState<T>, trac
   return { kind: 'suspended', runId: row.id }
 }
 
+/** Whether the department remembers `model` as unable to call tools (any model it recorded, re-review R3). */
+export const noToolsFor = (dept: StepAgentSettings, model: string): boolean => model in dept.noToolsModels || dept.noTools?.model === model
+
+/**
+ * Remembers a model that cannot call tools, beside the others it remembers (at most `STEP_NO_TOOLS_MAX`, the oldest
+ * dropped): a project's own deep model never takes the place of the department's model, or the reverse (re-review
+ * R3). `noTools` keeps the latest, for the step settings card.
+ */
 async function rememberNoTools(db: Db, model: string | null): Promise<void> {
   if (!model) return
   const dept = await departmentStepAgent(db)
-  const next = { ...dept, noTools: { model, at: new Date().toISOString() } }
+  const at = new Date().toISOString()
+  const kept = Object.entries({ ...dept.noToolsModels, [model]: at })
+    .sort(([, a], [, b]) => b.localeCompare(a))
+    .slice(0, STEP_NO_TOOLS_MAX)
+  const next = { ...dept, noTools: { model, at }, noToolsModels: Object.fromEntries(kept) }
   await db.insert(departmentSettings).values({ id: 1, stepAgent: next }).onConflictDoUpdate({ target: departmentSettings.id, set: { stepAgent: next } })
   console.warn(`steps: ${model} cannot call tools; preparing steps take the one-call path until an admin saves the step settings again`)
 }

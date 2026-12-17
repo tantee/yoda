@@ -1,4 +1,4 @@
-import { providerSpec, type Me, type SettingWarning } from '@yoda/shared'
+import { LEGACY_KEYS, LEGACY_PROVIDER_IDS, providerSpec, type Me, type SettingKey, type SettingWarning } from '@yoda/shared'
 import { AppUrlsPut, MemberRolesPut, MoveWorkItems, REASONING_LEVELS, Project, ProjectCreate, ProjectDetail, ProjectListItem, ProjectPatch, ProjectStepAgent, projectStepAgentIssue } from '@yoda/shared'
 import { and, asc, eq, inArray, sql } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
@@ -17,7 +17,7 @@ import { configProviders, parseModelId, providerProblem } from '../ai/models.js'
 import { isPriced } from '../ai/gateway.js'
 import { canSeeProject, listTemplates } from '../work/queries.js'
 import { recordEvent, runWork } from '../work/context.js'
-import { actorOf } from './admin-settings.js'
+import { actorOf, lockProviderOverrides } from './admin-settings.js'
 import { resumeProjectAi, unassignMemberTasks } from '../work/engine.js'
 
 type ProjectRow = typeof projects.$inferSelect
@@ -43,6 +43,9 @@ function checkProjectModel(app: FastifyInstance, spec: string): SettingWarning[]
  */
 const seesAiModel = (me: Me, members: { personId: string; roles: readonly string[] }[]): boolean =>
   me.isAdmin || members.some((m) => m.personId === me.id && m.roles.includes('PM'))
+
+/** The settings the providers in effect come from: the list, the key map and the pre-1.8.0 slots. */
+const PROVIDER_SETTING_KEYS: SettingKey[] = ['ai.providers', 'ai.providerKeys', ...LEGACY_PROVIDER_IDS.flatMap((id) => Object.values(LEGACY_KEYS[id]) as SettingKey[])]
 
 const toProject = (row: ProjectRow): Project =>
   Project.parse({
@@ -412,6 +415,13 @@ export function projectRoutes(app: FastifyInstance): void {
         set.stepAgent = patch.stepAgent
       }
       if (patch.aiModelDeep !== undefined && patch.aiModelDeep !== (before?.aiModelDeep ?? null)) {
+        if (patch.aiModelDeep) {
+          // Not at the same time as a save of System settings → AI that removes or changes the provider: under the
+          // lock that save takes, check again on the providers as now saved (1.91.0 re-review R4).
+          await lockProviderOverrides(tx)
+          for (const key of PROVIDER_SETTING_KEYS) await settings!.reloadSetting(key)
+          checkProjectModel(app, patch.aiModelDeep)
+        }
         set.aiModelDeep = patch.aiModelDeep
         await settings!.audit(
           { action: 'project.ai_model_deep', actor: actorOf(request), key: `project:${id}`, newValue: { from: before?.aiModelDeep ?? null, to: patch.aiModelDeep }, result: 'ok' },

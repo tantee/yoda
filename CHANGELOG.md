@@ -25,14 +25,17 @@ per-project override".
   `{ aiModelDeep }`, 403 for a PM). The provider must be in the list and usable (422 `unknown_provider`,
   `provider_unusable`). A model without a price on a cloud provider is saved with a warning (`warnings`
   `unpriced_model`; its calls count as $0 in the usage figures), and such models are listed in the log at start. While
-  a project names a provider, System settings → AI refuses to remove it, switch it off or take its key away (422
-  `provider_in_use_by_project`): clear or change the project's model first. Should its provider still become
-  unusable, the project's deep calls fail with `not_configured` in the AI error log, under the project's model; they
-  never go to another provider. Each change is in the settings audit (`project.ai_model_deep`, from and to), and a
+  a project names a provider, System settings → AI (and the setup wizard, and a save of the pre-1.8.0 slot settings)
+  refuses to remove it, switch it off, take its key away or move it to another type or URL (422
+  `provider_in_use_by_project`): clear or change the project's model first. A project save and a provider save never
+  pass these checks at the same time (one waits for the other). Should its provider still become unusable, the
+  project's deep calls fail once with `not_configured` in the AI error log, under the project's model, without
+  trying the agentic loop and the one-call path in turn; they never go to another provider. Each change is in the settings audit (`project.ai_model_deep`, from and to), and a
   change is refused when the audit store is unavailable (503). Only admins and the project's PMs see the setting; it
   reads `null` for other members.
-- **The agentic loop's "this model cannot call tools" memory** is kept per model actually used, so a project's own
-  deep model that cannot call tools moves only the projects on that model to the one-call path.
+- **The agentic loop's "this model cannot call tools" memory** is kept per model, the one the failed call ran on
+  (`step_agent.noToolsModels`, up to 8; saving the step settings clears them): a project's own deep model that cannot
+  call tools moves only the projects on that model to the one-call path, and never replaces the department's entry.
 - **Budgets and cost.** Deep calls are `ai_calls` rows with job `deep`, costed at the deep model's own prices
   (`prices.json`), and count against the project's or the department's budget like any call. The agentic loop's
   budget check estimates on the model the project's deep call will use. A deep model without a price warns at start

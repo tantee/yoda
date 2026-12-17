@@ -338,6 +338,8 @@ describe('agentic steps: task drafts', () => {
     }
     const [dept] = await db.select().from(departmentSettings)
     expect((dept!.stepAgent as { noTools: { model: string } }).noTools.model).toContain('claude-opus-5-5')
+    // 1.91.0 re-review R3: kept beside any other model found (a project's own deep model).
+    expect(Object.keys((dept!.stepAgent as { noToolsModels: Record<string, string> }).noToolsModels)).toEqual([(dept!.stepAgent as { noTools: { model: string } }).noTools.model])
     const calls = m.state.calls
     const d = await createItem(p)
     await approveIntake(d.id)

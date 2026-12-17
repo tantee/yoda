@@ -39,10 +39,10 @@ import { keycloakConsole } from '../keycloak/console.js'
 import { catalogOf } from '../ai/catalog.js'
 import { isPriced } from '../ai/gateway.js'
 import { parseModelId } from '../ai/models.js'
-import { ProviderSaveError, draftProviders, planProviderSave, providersView, storeProviders, takeKeyPatch, type ProviderPlan } from '../settings/ai-providers.js'
+import { ProviderSaveError, draftProviders, planProviderSave, slotSaveAffected, providersView, storeProviders, takeKeyPatch, type ProviderPlan } from '../settings/ai-providers.js'
 import type { AppDeps } from '../app.js'
 import { HttpError, notFound, requireAdmin } from '../auth/plugin.js'
-import type { Db } from '../db/client.js'
+import type { Db, Tx } from '../db/client.js'
 import { knowledgeChunks, knowledgeEntries, projectBots, projects } from '../db/schema.js'
 import { RateLimiter } from '../settings/rate-limit.js'
 import { syncHrAiDraft } from '../staff/competency.js'
@@ -234,7 +234,7 @@ export function prepareAiSave(
   category: SettingCategory,
   changes: Record<string, unknown>,
   versions: Record<string, number> | undefined,
-): { values: Map<SettingKey, unknown>; plan: ProviderPlan | null } {
+): { values: Map<SettingKey, unknown>; plan: ProviderPlan | null; affected: string[] } {
   const rest = { ...changes }
   let patch
   try {
@@ -243,11 +243,12 @@ export function prepareAiSave(
     applyError(err)
   }
   const values = parseValues(category, rest)
-  if (category !== 'ai') return { values, plan: null }
+  if (category !== 'ai') return { values, plan: null, affected: [] }
   try {
     const plan = planProviderSave(s, values, patch, versions)
     if (plan) values.delete('ai.providers')
-    return { values, plan }
+    // Providers the save changes under a project's own deep model (`refuseProviderUsedByProject`), slots included.
+    return { values, plan, affected: plan ? plan.affected : slotSaveAffected(s, values) }
   } catch (err) {
     if (err instanceof ProviderSaveError) throw invalidSettings([{ key: err.key, message: err.code }])
     applyError(err)
@@ -342,17 +343,33 @@ async function refuseProjectTelegramBot(db: Db, values: Map<SettingKey, unknown>
 }
 
 /**
- * A provider that a project's own deep model names (1.91.0) is not removed or made unusable (switched off, its key
- * or URL gone) while the project names it: 422 `provider_in_use_by_project`. Otherwise the project's deep calls
- * would fail, and a provider later added under the same id would take them over unconfirmed (M2 and L2 of the 1.91.0
- * review). The admin clears or changes the project's model first (its AI budget tab).
+ * A provider that a project's own deep model names (1.91.0) is not removed, made unusable (switched off, its key or
+ * URL gone) or moved to another type or URL while the project names it: 422 `provider_in_use_by_project`. Otherwise
+ * the project's deep calls would fail, or go to a server nobody chose for the project, and a provider later added
+ * under the same id would take them over (M2, L2 of the 1.91.0 review; R1 of the re-review). The admin clears or
+ * changes the project's model first (its AI budget tab).
  */
-async function refuseProviderUsedByProject(db: Db, plan: ProviderPlan | null): Promise<void> {
-  if (!plan?.madeUnusable.length) return
+export async function refuseProviderUsedByProject(db: Db | Tx, affected: string[]): Promise<void> {
+  if (!affected.length) return
   const rows = await db.selectDistinct({ spec: projects.aiModelDeep }).from(projects).where(isNotNull(projects.aiModelDeep))
   const named = new Set(rows.flatMap((r) => (r.spec?.includes(':') ? [parseModelId(r.spec).provider] : [])))
-  if (plan.madeUnusable.some((id) => named.has(id))) throw invalidSettings([{ key: 'ai.providers', message: 'provider_in_use_by_project' }])
+  if (affected.some((id) => named.has(id))) throw invalidSettings([{ key: 'ai.providers', message: 'provider_in_use_by_project' }])
 }
+
+/** Serializes a provider save against a project's deep model save (re-review R4): both take it in their transaction. */
+export const lockProviderOverrides = (tx: Tx) => tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('yoda.ai.provider-overrides'))`)
+
+/**
+ * The settings write's last check, in its transaction under the lock: a project that set its deep model on an
+ * affected provider since the first check refuses the save (re-review R4).
+ */
+export const providerOverridesInTx = (affected: string[]) =>
+  affected.length
+    ? async (tx: Tx) => {
+        await lockProviderOverrides(tx)
+        await refuseProviderUsedByProject(tx, affected)
+      }
+    : undefined
 
 /** Draft or new values: known keys of this category, each valid; otherwise 422 with every issue. */
 export function parseValues(category: SettingCategory, input: Record<string, unknown>): Map<SettingKey, unknown> {
@@ -510,7 +527,7 @@ export function adminSettingsRoutes(app: FastifyInstance): void {
     }
     // The provider list is saved against the version the form loaded: a removed provider takes its key with it.
     if ('ai.providers' in body.changes && body.versions?.['ai.providers'] === undefined) throw invalidSettings([{ key: 'ai.providers', message: 'version_required' }])
-    const { values, plan } = prepareAiSave(s, category, body.changes, body.versions)
+    const { values, plan, affected } = prepareAiSave(s, category, body.changes, body.versions)
     // An endpoint a secret is bound to is saved only against the version the form loaded: the store clears the
     // bound secret when the locked row's endpoint differs (8.6), and the version makes that a decision on what
     // the admin saw.
@@ -518,7 +535,7 @@ export function adminSettingsRoutes(app: FastifyInstance): void {
     if (unversioned.length) throw invalidSettings(unversioned.map((key) => ({ key, message: 'version_required' })))
     refusePlainHttpUrl(values)
     await refuseProjectTelegramBot(app.deps.db, values)
-    await refuseProviderUsedByProject(app.deps.db, plan)
+    await refuseProviderUsedByProject(app.deps.db, affected)
     // Recent sign-in: any secret (set, cleared, or cleared with its endpoint), any sign-in setting, and the public
     // URL (where webhooks and links point). AI: a provider key set or removed (also by a removed or moved provider).
     const sensitive = [...values.keys()].some((k) => settingDef(k).secret || BOUND_SECRETS.has(k) || k === 'org.publicUrl') || !!plan?.sensitive
@@ -531,7 +548,7 @@ export function adminSettingsRoutes(app: FastifyInstance): void {
     ]
     let result: { changed: SettingKey[]; cleared: SettingKey[] }
     try {
-      result = await s.apply(changes, actorOf(request))
+      result = await s.apply(changes, actorOf(request), { inTx: providerOverridesInTx(affected) })
     } catch (err) {
       applyError(err)
     }
