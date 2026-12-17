@@ -4,7 +4,7 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
-## 1.94.0 — 2026-12-17
+## 1.94.0 — 2026-12-18
 
 **The BA step as one workspace: the AI's draft when the step starts, and the requester asked and answering from the
 workspace.** The New feature and Software change workflows' business analysis step had three tasks: an AI draft
