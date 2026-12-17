@@ -913,6 +913,39 @@ switch **Requirements workspace** (พื้นที่ทำงานข้อ
   The introduction takes one of the day's AI turns; it is written once per version and kept with it (opening the
   document again calls no AI). Only the newest agreed version can be handed in.
 
+### Screens, data and alternatives in the workspace (1.91)
+
+Phase 2 of the requirements workspace adds pictures of the screens and the data, and lets you try another way without
+touching the main requirement. Screenshots: [docs/design/screenshots/requirements-workspace-1.91](../design/screenshots/requirements-workspace-1.91/).
+
+- **Mock screens (หน้าจอจำลอง).** Add a screen (**+ เพิ่มหน้าจอ**: its name, the stories it shows and its states,
+  such as "มีนัด" and "ไม่มีนัด"), then **ให้ AI ร่าง**: the AI sketches it as a page that looks like a finished product,
+  with made-up data only. Ask for changes in the box below it (**ให้ AI แก้**); each sketch is a round, and the newest
+  ten rounds of a screen are kept. The AI also sketches a screen when you ask for it in the chat. 20 sketches a day per
+  workspace.
+- **Look at it like a user.** Switch **จอคอม** / **มือถือ**, pick a state, and **ลองกดตาม flow** to click its buttons
+  through to the next screen. The page is shown isolated: it cannot run its own scripts, load anything or reach the
+  network, and Yoda checks it for anything that looks like a real national id, hospital number, or a team member's
+  e-mail or phone (asked again, then masked).
+- **Pins (ปักหมุด).** Click a spot on a screen and write what should change. **ทำเป็นคำถาม** turns a pin into an
+  open question (a new version); **จัดการแล้ว** closes it. Open pins on a screen go to the AI with your next message or
+  sketch.
+- **A runner's polish.** A PM, SA or DEV can **ส่งให้ runner เกลา**: a runner turns the sketches into a clickable
+  prototype with screenshots in the project's own look (a UI mockup agent task). Its pages come back as a new round of
+  each screen, and its screenshots can be downloaded there.
+- **Data (ข้อมูล) and lifecycles.** The *Data* tab draws the things the users talk about (entities, their attributes
+  with meaning and a made-up example, who keeps them right, how they link) as an ER diagram. A lifecycle (วงจรสถานะ:
+  the states of, say, an appointment, and what moves it on) is drawn under *Diagrams*. Both are drawn by Yoda from the
+  requirement, like the flows, and go into the SRS.
+- **Alternatives (ทางเลือก).** From the menu beside **ยืนยันฉบับนี้**, **สร้างทางเลือก** starts a named line of versions
+  from the version you look at. Chat, edit and sketch there as usual: the main line does not change. **ใช้ทางนี้**
+  makes it the main line (the old main line is kept as a parked alternative); **พักไว้** keeps it for later. Up to three
+  open at a time; only the main line can be agreed and handed in.
+- **The requester sees it too.** On the requester's own task in the BA step (answering the questions, signing off the
+  scope), the task page shows the requirement in plain words (goals, stories, flows, what is not included) and the
+  mock screens. They can comment on a story or pin a comment on a screen while the task is open; you see it under
+  *Pins* in the workspace. They never see the rest of the workspace.
+
 ### The AI coordinator: watching phases (1.57)
 
 The **AI coordinator** (ผู้ประสานงาน AI) keeps an eye on an item's phases the way a lead engineer would, so nobody has

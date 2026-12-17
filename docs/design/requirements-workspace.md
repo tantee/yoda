@@ -2,7 +2,8 @@
 
 Status: **approved 2026-12-16: the owner approved every §15 recommendation (D1–D15) and the phase order in §13 as
 written.** Phase 1 (the BA workspace core) is built next as its own release; phase 2 starts after phase 1 is reviewed
-and released. Based on main at 1.87.1.
+and released. Based on main at 1.87.1. **Phase 1 shipped in 1.89.0; phase 2 (screens and richer pictures) in 1.91.0**,
+with the deviations noted under §13 phase 2.
 
 Owner request: requirements analysis (วิเคราะห์ความต้องการ, the BA step) goes back and forth: people think and
 rethink. The BA should work out the requirement by chatting with the AI, which gathers and drafts it. A workspace
@@ -531,6 +532,26 @@ inside the project's and department's budgets (the gateway refuses before callin
 | **4. Knowledge and polish** | Discussions from elements and outcomes back as turns; glossary, rules and entities to knowledge and reused across work items; department document templates in the library; DOCX and PDF export; story map slices to the phase plan. | minor release |
 
 Each phase has its own PR with tests, and the mockup pages for its screens are dev-only, as with task views.
+
+**Phase 2 as built (1.91.0).** Built as described, with these choices:
+
+- *Pages live in the database, not the bucket.* A sketch (or a runner page) is sanitized on save and kept in
+  `workspace_screens.html` (at most 400 KB). It is never served from a portal URL: the page reads it as JSON and puts
+  it in the frame's `srcdoc` (`sandbox="allow-scripts"`, an opaque origin, every permission policy feature off). The
+  page's own scripts are always removed; Yoda adds one small script (states, the frame's height, click-through by
+  `data-goto`) and a CSP first in the head that allows only that script by hash, pictures and fonts only as `data:`,
+  and nothing to connect, submit or frame. The page is sanitized again when it is shown. A runner's screenshots stay
+  attachments in the bucket.
+- *Made-up data.* A sketch with a national id whose check digit holds, a hospital number, or a project member's e-mail
+  or phone is asked for again once, then masked.
+- *Polish.* A runner round is a `ui-mockup` agent task, so it is offered to that preset's starters (PM, SA, DEV); the BA
+  asks one of them. Rounds are imported when the workspace is read after the task is done.
+- *Alternatives.* One version counter for every line; an alternative's versions carry its id. Adopting writes the
+  alternative's model as a new main version (source `alternative`) and keeps the old main line as a parked
+  alternative.
+- *The requester's plain view* shows the newest agreed version (else the latest), only the plain lists (goals, actors,
+  stories, activities, slices, flows, screens, out of scope), the open questions to the requester, and the screens.
+  It is on a requester task of the step that has the workspace; pins and comments are taken while that task is open.
 
 ## 14. Risks and test plan
 

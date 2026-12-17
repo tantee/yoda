@@ -4,6 +4,54 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.91.0 — 2026-12-17
+
+**The requirements workspace, phase 2: mock screens the AI sketches, pins, the data and lifecycles as diagrams,
+alternatives, and the requester's plain view.** Phase 2 of [the requirements and design workspace](docs/design/requirements-workspace.md)
+(§13). Migration `0104_requirements_screens` (new tables `workspace_alternatives`, `workspace_screens` and
+`workspace_pins`; `alternative_id` on `workspace_versions` and `workspace_messages`; the version source `alternative`).
+New dependency: `parse5` (core, the page sanitizer). Screenshots: `docs/design/screenshots/requirements-workspace-1.91/`.
+
+- **Mock screens (หน้าจอจำลอง).** A screen is a new kind in the model (`S-1`: its stories and up to six states). **ให้ AI
+  ร่าง** (or the chat's new `sketch_screen` tool) has the draft model write the screen as one page; each sketch is a
+  round (`POST /workspaces/:id/screens/sketch`), the newest ten rounds of a screen are kept, 20 sketches a day per
+  workspace (6 a minute per person). Open pins and the project's UI guideline from knowledge go into the request.
+- **Shown only in a sandbox.** A page is sanitized on save with an allow-list (parse5): every script, event handler,
+  `javascript:` URL, frame, object, form target, `<base>`, `<meta http-equiv>` and outside URL is removed; pictures
+  only as `data:`; CSS without `@import`, `@font-face`, escapes or outside `url()`. It is never served from a portal
+  URL: `GET /workspaces/:id/screens/:roundId` returns JSON (no-store) that the portal puts in an
+  `<iframe sandbox="allow-scripts" srcdoc>` (an opaque origin; permission policy features off). Yoda wraps the page
+  again on the way out (sanitized a second time) with a CSP first in the head (`default-src 'none'`, only Yoda's own
+  small script by hash, `connect-src 'none'`, `form-action 'none'`) and that one script (states, the frame's height,
+  click-through by `data-goto`). The portal takes only `height` and `goto` messages, and only from that frame.
+- **Made-up data only.** A sketch with a national id whose check digit holds, a hospital number, or a project member's
+  e-mail or phone is asked for once more, then masked.
+- **Pins and click-through.** Desktop and phone frames, states, **ลองกดตาม flow**. A pin sits on a round at a point (or
+  on an element); **ทำเป็นคำถาม** turns it into an open question (a new version), **จัดการแล้ว** closes it. Open pins go
+  to the AI with the next message (`POST /workspaces/:id/pins`, 30 a minute; 300 open per workspace).
+- **A runner's polish.** **ส่งให้ runner เกลา** (`POST /workspaces/:id/polish`) sends the screens and their sketches to a
+  runner as a `ui-mockup` agent task, so only that preset's starters (PM, SA, DEV) see it; its prototype comes back as a
+  new round of each screen (the pages inlined: its own CSS and pictures as `data:`, nothing from outside), with the
+  screenshots.
+- **Data and lifecycles.** Entities (attributes with type, meaning, a made-up example and required; relations; who
+  keeps the data right) and lifecycles (states, start, ends, transitions with the event and the rule) are new kinds.
+  The *Data* tab draws the ER diagram, *Diagrams* adds the ER and each lifecycle (Mermaid made by code, labels
+  escaped, the same SVG guard as the flows). The editor edits their rows. The SRS gets *Data*, *Lifecycles* and
+  *Screens* sections when the requirement has them (its sections are numbered as they come).
+- **Alternatives (ทางเลือก).** A named line of versions from any version (`POST /workspaces/:id/alternatives`, up to
+  three open). Chat, edits, restores and sketches name the line (`alternativeId`); the main line does not change.
+  **ใช้ทางนี้** makes it the main line (a new version, source `alternative`; the old main line is kept parked),
+  **พักไว้** and **เปิดอีกครั้ง**. Only the main line can be agreed or handed in (`not_main_line`).
+- **The requester's plain view.** On the requester's task in the BA step (*Answer the questions*, *Sign off the
+  scope*), the task page shows the requirement in plain words (the newest agreed version, else the latest: goals,
+  stories, flows, out of scope), the open questions to the requester next to what they block, and the screens
+  (`GET /tasks/:id/workspace-plain`). The assignee comments on a story or pins a screen while the task is open
+  (`POST /tasks/:id/workspace-plain/pins`); rules, data, the chat, versions and other people's pins are never shown.
+- **Mermaid labels escape `%` too**, so a label cannot carry a `%%{…}%%` directive (Mermaid reads one anywhere in the
+  text); this also covers the flows, use-case and story-map pictures.
+- **Unchanged:** every 1.89.0 guard (escaped Mermaid labels, the diagram refusal rules, `cleanDiagramSvg`, the portal
+  CSP, the turn and edit limits).
+
 ## 1.90.1 — 2026-12-17
 
 **The task page's "ทำนอก Yoda" card keeps its padding.** Upgrade the portal; nothing else changes.
