@@ -980,7 +980,8 @@
       "agreed": "Requirements version agreed",
       "handed_off": "SRS handed in from the requirements workspace",
       "task_changed": "Requirements workspace moved to a newer attempt of the task",
-      "versions_pruned": "Old requirements versions pruned"
+      "versions_pruned": "Old requirements versions pruned",
+      "enabled": "Requirements workspace turned on for a task started before it existed"
     },
     "request": {
       "filed": "Request filed in the inbox",
@@ -10631,7 +10632,11 @@
       "title": "Requirements workspace",
       "hint": "Talk with the AI and see the requirement as a story map and diagrams. Every change is a version you can go back to; the SRS it makes is handed in as this task's result.",
       "open": "Open the workspace",
-      "failed": "The workspace did not open. Try again."
+      "failed": "The workspace did not open. Try again.",
+      "draftHint": "This draft is the first version of this item's requirements workspace. Open it to see the story map and diagrams, or for the BA to carry on there.",
+      "enable": "Turn on the workspace",
+      "enableHint": "This item started before the requirements workspace existed. Turn it on without restarting the item: it starts from the requirements draft and the requester's answers, and the item's history records it.",
+      "enableFailed": "The workspace could not be turned on. Try again."
     },
     "chat": {
       "title": "Gather the requirement with the AI",

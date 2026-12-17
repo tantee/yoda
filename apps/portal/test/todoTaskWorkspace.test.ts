@@ -87,16 +87,17 @@ function clarifyTask(o: Partial<TaskWithContext> = {}): TaskWithContext {
 const project = { id: 'p1', name: 'T-HIS', members: [{ personId: ME.id, roles: ['BA'] }] }
 const workItem = { id: 'w1', title: 'T-HIS', steps: [], description: '' }
 
-async function mountPage(task: TaskWithContext) {
-  const api = vi.fn(async (url: string) => {
+async function mountPage(task: TaskWithContext, me: typeof ME = ME, roles: string[] = ['BA']) {
+  const api = vi.fn(async (url: string, _opts?: unknown) => {
+    if (url === '/tasks/t-clarify/workspace' || url === '/tasks/t-clarify/workspace/enable') return { id: 'ws-1' }
     if (url === '/tasks/t-clarify') return task
-    if (url === '/projects/p1') return project
+    if (url === '/projects/p1') return { ...project, members: [{ personId: me.id, roles }] }
     if (url === '/work-items/w1') return workItem
     if (url.startsWith('/tasks/t-clarify/draft')) return null
     return null
   })
   for (const [k, v] of Object.entries(vue)) if (/^(ref|computed|watch|watchEffect|reactive|onMounted|onBeforeUnmount|onUnmounted|onScopeDispose|getCurrentScope|nextTick|toRaw|shallowRef|readonly)$/.test(k)) vi.stubGlobal(k, v)
-  useState('me', () => ME).value = ME
+  useState('me', () => me).value = me
   const stubs: Record<string, unknown> = {
     useI18n,
     useMe: () => ({ me: useState('me'), refresh: async () => undefined }),
@@ -110,25 +111,26 @@ async function mountPage(task: TaskWithContext) {
     definePageMeta: () => undefined,
     useBreadcrumb: () => undefined,
     useLiveEvents: () => undefined,
-    navigateTo: vi.fn(async () => undefined),
     errorKey: () => 'errors.generic',
     errorParams: () => ({}),
     useTaskDraft,
     useTaskBriefing,
   }
+  const navigateTo = vi.fn(async (_to: string) => undefined)
+  stubs.navigateTo = navigateTo
   for (const [k, v] of Object.entries(stubs)) vi.stubGlobal(k, v)
   const errors: unknown[] = []
   const Page = (await import('../app/pages/todo/[id].vue')).default
   const w = mount(Page as never, {
     global: {
       plugins: [createVuetify({ components, directives })],
-      config: { errorHandler: (e: unknown) => { errors.push(e); if (process.env.DBG) console.log((e as Error).stack) }, warnHandler: () => undefined },
+      config: { errorHandler: (e: unknown) => void errors.push(e), warnHandler: () => undefined },
     },
     attachTo: document.body,
   })
   await flushPromises()
   await flushPromises()
-  return { w, api, errors }
+  return { w, api, errors, navigateTo }
 }
 
 const unhandled: unknown[] = []
@@ -172,12 +174,48 @@ describe('the task page with the AI draft’s requirements as input', () => {
     w.unmount()
   })
 
-  it('a work item on a workflow version from before 1.89.0 (no workspace on the task) mounts without the card', async () => {
+  it('a work item on a workflow version from before 1.89.0 (no workspace on the task) mounts, offering to turn it on', async () => {
     const { w, errors } = await mountPage(clarifyTask({ workspace: undefined }))
     expect(errors).toEqual([])
     expect(unhandled).toEqual([])
-    expect(w.find('[data-testid="task-workspace"]').exists()).toBe(false)
+    expect(w.find('[data-testid="open-workspace"]').exists()).toBe(false)
+    expect(w.find('[data-testid="enable-workspace"]').exists()).toBe(true)
     expect(w.html()).toContain('ให้ระบบเตือน cross-allergy')
     w.unmount()
+  })
+
+  it('1.90.2: the AI draft’s page links to the workspace it seeds', async () => {
+    const draftTask = clarifyTask({ type: 'ai', executor: 'ai', role: 'BA', state: 'accepted', assigneeId: null, view: null, workspace: undefined, draftWorkspace: 'requirements', inputs: [], title: { th: 'ร่างข้อกำหนด', en: 'Draft requirements' } } as never)
+    const { w, errors, api, navigateTo } = await mountPage(draftTask)
+    expect(errors).toEqual([])
+    expect(w.get('[data-testid="task-workspace"]').text()).toContain('workspace.taskCard.draftHint')
+    expect(w.find('[data-testid="enable-workspace"]').exists()).toBe(false)
+    await w.get('[data-testid="open-workspace"]').trigger('click')
+    await flushPromises()
+    expect(api).toHaveBeenCalledWith('/tasks/t-clarify/workspace', { method: 'POST' })
+    expect(navigateTo).toHaveBeenCalledWith('/workspaces/ws-1')
+    w.unmount()
+  })
+
+  it('1.90.2: on an item started before 1.89.0, the assignee or the PM turns the workspace on; a developer is not offered it', async () => {
+    const old = clarifyTask({ workspace: undefined })
+    const { w, errors, api, navigateTo } = await mountPage(old)
+    expect(errors).toEqual([])
+    expect(w.get('[data-testid="task-workspace"]').text()).toContain('workspace.taskCard.enableHint')
+    expect(w.find('[data-testid="open-workspace"]').exists()).toBe(false)
+    await w.get('[data-testid="enable-workspace"]').trigger('click')
+    await flushPromises()
+    expect(api).toHaveBeenCalledWith('/tasks/t-clarify/workspace/enable', { method: 'POST' })
+    expect(navigateTo).toHaveBeenCalledWith('/workspaces/ws-1')
+    w.unmount()
+
+    const pm = { ...ME, id: 'p-pm' }
+    const asPm = await mountPage(old, pm, ['PM'])
+    expect(asPm.w.find('[data-testid="enable-workspace"]').exists()).toBe(true)
+    asPm.w.unmount()
+    const dev = { ...ME, id: 'p-dev' }
+    const asDev = await mountPage(old, dev, ['DEV'])
+    expect(asDev.w.find('[data-testid="task-workspace"]').exists()).toBe(false)
+    asDev.w.unmount()
   })
 })
