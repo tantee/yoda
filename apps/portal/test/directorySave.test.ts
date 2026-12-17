@@ -21,7 +21,7 @@ const SET: DirectoryView = {
   provider: {
     id: 'p1', enabled: true, bindPasswordSet: true, staffGroupPath: null, keycloakSyncAt: null,
     vendor: 'ad', connectionUrl: 'ldaps://dc01.example.org:636', startTls: false, bindDn: 'CN=สมชาย ใจดี,OU=New User,DC=example,DC=org',
-    usersDn: 'OU=Staff,DC=example,DC=org', usernameAttribute: 'sAMAccountName', searchScope: 'subtree', userFilter: '', changedSyncMinutes: 60,
+    usersDn: 'OU=Staff,DC=example,DC=org', usernameAttribute: 'sAMAccountName', searchScope: 'subtree', userFilter: '', importOnSignIn: true, changedSyncMinutes: 0,
     staffGroupDn: '', employeeIdAttribute: '',
   },
 }
@@ -94,6 +94,24 @@ describe('Save sends a boolean confirmation, and asks for it only when the emplo
     await w.get('[data-testid="directory-save"]').trigger('click')
     await flushPromises()
     expect(w.get('[data-testid="directory-notice"]').text()).toBe('settings.directory.code.invalid_field(minutes=1,field=settings.directory.usersDn,detail=)')
+  })
+})
+
+describe('import at first sign-in only (1.91.1)', () => {
+  it('a first save sends it on; turned off, the period appears and is sent', async () => {
+    setApiResponder((url) => (url === '/admin/keycloak/directory' ? { view: SET, warnings: [] } : undefined))
+    const w = mountIt(EMPTY)
+    await fill(w, { 'directory-url': 'ldaps://dc01.example.org:636', 'directory-bind-dn': '014281@example.org', 'directory-bind-password': 'placeholder', 'directory-users-dn': 'OU=Staff,DC=example,DC=org' })
+    expect(w.find('[data-testid="directory-sync-period"]').exists()).toBe(false)
+    await w.get('[data-testid="directory-save"]').trigger('click')
+    await flushPromises()
+    expect(lastBody()).toMatchObject({ importOnSignIn: true })
+    await w.get('[data-testid="directory-import-on-signin"] input').setValue(false)
+    expect(w.find('[data-testid="directory-sync-period"]').exists()).toBe(true)
+    expect(w.find('[data-testid="directory-auto-sync-warn"]').exists()).toBe(true)
+    await w.get('[data-testid="directory-save"]').trigger('click')
+    await flushPromises()
+    expect(lastBody()).toMatchObject({ importOnSignIn: false, changedSyncMinutes: 60 })
   })
 })
 

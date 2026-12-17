@@ -17,7 +17,7 @@ const CONNECTED: DirectoryView = {
   provider: {
     id: 'mock', enabled: true, bindPasswordSet: true, staffGroupPath: '/Yoda Staff', keycloakSyncAt: '2026-12-15T03:00:00Z',
     vendor: 'ad', connectionUrl: 'ldaps://dc01.hospital.example:636', startTls: false, bindDn: 'CN=yoda-bind,OU=Service Accounts,DC=hospital,DC=example',
-    usersDn: 'OU=Staff,DC=hospital,DC=example', usernameAttribute: 'sAMAccountName', searchScope: 'subtree', userFilter: '', changedSyncMinutes: 60,
+    usersDn: 'OU=Staff,DC=hospital,DC=example', usernameAttribute: 'sAMAccountName', searchScope: 'subtree', userFilter: '', importOnSignIn: true, changedSyncMinutes: 0,
     staffGroupDn: 'CN=Yoda Staff,OU=Groups,DC=hospital,DC=example', employeeIdAttribute: 'employeeID',
   },
   staffGroup: '/Yoda Staff',

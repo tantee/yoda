@@ -87,6 +87,8 @@ const FORM = {
   usernameAttribute: 'sAMAccountName',
   searchScope: 'subtree',
   userFilter: '',
+  // An automatic changed-users sync, as before 1.91.1 (import at first sign-in only is the default; tested below).
+  importOnSignIn: false,
   changedSyncMinutes: 60,
   staffGroupDn: '',
   employeeIdAttribute: '',
@@ -316,6 +318,40 @@ describe('save', () => {
     // Nothing of the password in Yoda's database.
     const db = await testDb()
     expect(JSON.stringify(await db.select().from(settingsAudit))).not.toContain(BIND_PW)
+  })
+
+  it('imports people at their first sign-in only by default (1.91.1): no periodic sync, and a save imports nobody', async () => {
+    await boot()
+    const { importOnSignIn: _omit, ...plain } = FORM
+    // Not given: on. Both of Keycloak's periodic syncs off, whatever period the body still carries.
+    const res = await save({ ...plain, bindPassword: BIND_PW, staffGroupDn: 'CN=Yoda Staff,OU=Groups,DC=example,DC=org', employeeIdAttribute: 'employeeID' , confirmEmployeeIdChange: true })
+    expect(res.statusCode).toBe(200)
+    expect(kc.provider()!.config).toMatchObject({ changedSyncPeriod: ['-1'], fullSyncPeriod: ['-1'] })
+    expect(res.json().view.provider).toMatchObject({ importOnSignIn: true, changedSyncMinutes: 0 })
+    // The staff group's read-back syncs that group's mapper only; no user sync of any kind.
+    const userSyncs = () => kc.state.calls.filter((c) => /\/user-storage\/[^/]+\/sync/.test(c))
+    expect(kc.state.calls.some((c) => /\/mappers\/[^/]+\/sync/.test(c))).toBe(true)
+    expect(userSyncs()).toEqual([])
+    expect((await post('state', { mode: 'disable' })).statusCode).toBe(200)
+    expect((await post('state', { mode: 'enable' })).statusCode).toBe(200)
+    expect((await get()).statusCode).toBe(200)
+    expect(userSyncs()).toEqual([])
+    // Off, with a period: Keycloak's changed-users sync every hour (never a full one); the audit log says which.
+    expect((await save({ ...FORM, staffGroupDn: 'CN=Yoda Staff,OU=Groups,DC=example,DC=org', employeeIdAttribute: 'employeeID' })).statusCode).toBe(200)
+    expect(kc.provider()!.config).toMatchObject({ changedSyncPeriod: ['3600'], fullSyncPeriod: ['-1'] })
+    expect((await get()).json().provider).toMatchObject({ importOnSignIn: false, changedSyncMinutes: 60 })
+    const rows = (await store.auditPage({ category: 'signin', limit: 50 })).rows.filter((x) => x.action === 'directory.save')
+    expect(rows.map((x) => (x.newValue as { importOnSignIn: boolean }).importOnSignIn).sort()).toEqual([false, true])
+    // Off without a period is the same as on.
+    expect((await save({ ...FORM, staffGroupDn: 'CN=Yoda Staff,OU=Groups,DC=example,DC=org', employeeIdAttribute: 'employeeID', changedSyncMinutes: 0 })).statusCode).toBe(200)
+    expect(kc.provider()!.config).toMatchObject({ changedSyncPeriod: ['-1'], fullSyncPeriod: ['-1'] })
+    expect((await get()).json().provider).toMatchObject({ importOnSignIn: true })
+    // A periodic full sync set in the admin console reads back as automatic; Yoda's next save turns it off.
+    kc.provider()!.config.fullSyncPeriod = ['86400']
+    expect((await get()).json().provider).toMatchObject({ importOnSignIn: false, changedSyncMinutes: 0 })
+    expect((await save({ ...plain, staffGroupDn: 'CN=Yoda Staff,OU=Groups,DC=example,DC=org', employeeIdAttribute: 'employeeID' })).statusCode).toBe(200)
+    expect(kc.provider()!.config).toMatchObject({ changedSyncPeriod: ['-1'], fullSyncPeriod: ['-1'] })
+    expect(userSyncs()).toEqual([])
   })
 
   it('an update without a password keeps Keycloak\'s; a changed server or bind DN needs it again (8.6)', async () => {

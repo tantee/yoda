@@ -85,7 +85,14 @@ export const DirectoryForm = DirectoryConnection.extend({
   usernameAttribute: LdapAttribute,
   searchScope: DirectoryScope.default('subtree'),
   userFilter: LdapFilter.default(''),
-  /** Keycloak's periodic changed-users sync, in minutes; 0 = off. */
+  /**
+   * Import people at their first sign-in only (1.91.1): Keycloak's periodic syncs are both off (fullSyncPeriod and
+   * changedSyncPeriod -1), so nobody is imported until they sign in or an admin presses Sync. On by default: a
+   * periodic changed-users sync imports everyone the users DN and filter match (its first run, and anyone whose
+   * entry changes), people who never signed in included.
+   */
+  importOnSignIn: z.boolean().default(true),
+  /** Keycloak's periodic changed-users sync, in minutes, when `importOnSignIn` is off; 0 = off. */
   changedSyncMinutes: z.number().int().min(0).max(10_080).default(0),
   /** Staff by AD group: the group's DN, or '' for none (the staff group then stays as it is). */
   staffGroupDn: z.union([LdapDn, z.literal('')]).default(''),

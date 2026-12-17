@@ -4,6 +4,32 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.91.1 — 2026-12-17
+
+**Directory (AD/LDAP): people are imported at their first sign-in only, unless you choose otherwise.** Upgrade core
+and the portal; nothing else changes. If you connected a directory on 1.88 to 1.91.0, open System settings → Sign-in →
+Directory, turn **Import people at their first sign-in only** on and Save (see below).
+
+- **New option on the Directory card: "Import people at their first sign-in only (no automatic sync)"**, on for a new
+  connection. It sets both of Keycloak's periodic syncs off (`fullSyncPeriod` and `changedSyncPeriod` -1): nobody is
+  copied into Keycloak ahead of time, and at a person's first sign-in Keycloak looks them up in the directory and
+  imports only them, with their staff group membership and employee ID. Until now a new connection had Keycloak fetch
+  changed users every hour, and that sync imports people who never signed in: its first run imports everyone the
+  users DN and filter match, and each later run anyone whose directory entry changed. Turned off, the card offers the
+  period (15 minutes to a day) and warns about exactly that. A periodic full sync set in the Keycloak admin console
+  shows the option as off, and the card's next Save turns it off. People imported before stay in Keycloak.
+- **Nothing Yoda does on its own imports people.** Checked against Keycloak 26.8.2 and OpenLDAP, counting Keycloak's
+  users after each step: Save (creating the connection, the users DN check, the employee ID mapper), staff by AD group
+  and its read-back of the group, turning the connection off and on, and opening the card import nobody. The staff
+  group needs no user sync: Save syncs only its group mapper, which brings in the group without its members, and each
+  member joins the group at sign-in.
+- **Sync all users and Sync changed users stay as buttons**, with a note under them that both import everyone the
+  users DN and filter match, people who never signed in included.
+- **The hints say who signs in with what.** People sign in with the value of the username attribute (`sAMAccountName`
+  in AD, such as `014281`), not with a DN or the bind DN; the bind DN is only the service account Keycloak reads the
+  directory with. The end-to-end check confirms that neither the bind DN nor a person's own DN signs in.
+- The Keycloak and OpenLDAP end-to-end check now covers import at first sign-in (no user after any save, one after
+  the first sign-in) and shows a one-minute periodic changed-users sync importing everyone who never signed in.
 ## 1.91.0 — 2026-12-17
 
 **A fourth AI model role, deep, for heavy one-shot generation, with a per-project override.** Migration
