@@ -76,32 +76,48 @@ export type ModelSet = {
   reasoningShown?: Partial<Record<ChatJob, boolean>>
 }
 
-const normalized = new WeakMap<ModelSet, ModelSet>()
+const normalized = new WeakMap<object, object>()
+
+/** `o` with a `deep` entry that reads its `draft` entry live; memoized per object. */
+function draftAsDeep<T extends object>(o: T): T {
+  let v = normalized.get(o) as T | undefined
+  if (!v) {
+    v = Object.create(o, { deep: { get: () => (o as { draft?: unknown }).draft, enumerable: true } }) as T
+    normalized.set(o, v)
+  }
+  return v
+}
 
 /**
- * The set with the deep job filled in from the draft job where it has none of its own (a set built by hand, as tests
- * do; `buildModels` fills it already). The gateway reads every set through this.
+ * The set with the deep job read from the draft job where it has none of its own (a set built by hand, as tests do;
+ * `buildModels` fills it already). A live view, not a copy: a later change to the set shows through. The gateway reads
+ * every set through this.
  */
 export function deepOrDraft(m: ModelSet): ModelSet {
   if (m.deep !== undefined && m.ids.deep !== undefined) return m
-  const known = normalized.get(m)
-  if (known) return known
-  const pick = <T>(r: Partial<Record<string, T>> | undefined): Partial<Record<string, T>> | undefined => (r && r.draft !== undefined ? { ...r, deep: r.draft } : r)
-  const out: ModelSet = {
-    ...m,
-    deep: m.draft,
-    deepFallback: true,
-    ids: { ...m.ids, deep: m.ids.draft },
-    free: pick(m.free),
-    endpoints: pick(m.endpoints),
-    images: pick(m.images),
-    reasoning: pick(m.reasoning),
-    reasoningKinds: pick(m.reasoningKinds),
-    reasoningModels: pick(m.reasoningModels),
-    reasoningShown: pick(m.reasoningShown),
-  }
-  normalized.set(m, out)
-  return out
+  let v = normalized.get(m) as ModelSet | undefined
+  if (v) return v
+  const live = (key: keyof ModelSet) => ({
+    get: () => {
+      const inner = m[key]
+      return inner && typeof inner === 'object' && 'draft' in inner ? draftAsDeep(inner) : inner
+    },
+    enumerable: true,
+  })
+  v = Object.create(m, {
+    deep: { get: () => m.draft, enumerable: true },
+    deepFallback: { value: true, enumerable: true },
+    ids: live('ids'),
+    free: live('free'),
+    endpoints: live('endpoints'),
+    images: live('images'),
+    reasoning: live('reasoning'),
+    reasoningKinds: live('reasoningKinds'),
+    reasoningModels: live('reasoningModels'),
+    reasoningShown: live('reasoningShown'),
+  }) as ModelSet
+  normalized.set(m, v)
+  return v
 }
 
 /** A job's provider as HR AI sees it: never the key. */
