@@ -153,9 +153,9 @@ describe('requirements workspace', () => {
     expect((await call(outsider, 'POST', `/tasks/${taskId}/workspace`)).statusCode).toBe(404)
     expect((await call(outsider, 'GET', `/workspaces/${ws.id}`)).statusCode).toBe(404)
     expect((await call(nurse, 'GET', `/workspaces/${ws.id}`)).statusCode).toBe(403)
-    // A task whose template does not ask for it.
-    const draftTask = (await latest(ws.workItemId, 'draft-requirements'))!
-    expect((await call(ba, 'POST', `/tasks/${draftTask.id}/workspace`)).json()).toMatchObject({ error: 'invalid_state', reason: 'no_workspace' })
+    // A task whose template neither asks for it nor drafts for a task that does (1.90.2: the AI draft opens it).
+    const intakeTask = (await latest(ws.workItemId, 'accept-intake'))!
+    expect((await call(ba, 'POST', `/tasks/${intakeTask.id}/workspace`)).json()).toMatchObject({ error: 'invalid_state', reason: 'no_workspace' })
     const db = await testDb()
     expect(await db.select({ type: events.type }).from(events).where(eq(events.type, 'workspace.opened'))).toHaveLength(1)
 
@@ -566,6 +566,107 @@ describe('requirements workspace', () => {
       await call(ba, 'POST', `/workspaces/${ws.id}/agree`, { n: 1 })
       const db = await testDb()
       expect(await db.select().from(events).where(eq(events.type, 'workspace.agreed'))).toHaveLength(1)
+    }, 60_000)
+  })
+
+  describe('1.90.2: from the AI draft, and on an item started before 1.89.0', () => {
+    /** The item's pinned workflow version as it was before 1.89.0: no `workspace` on the BA's task. */
+    async function asBefore189(itemId: string): Promise<void> {
+      const db = await testDb()
+      const [row] = await db.execute<{ id: string; definition: { steps: { key: string; tasks: { key: string; workspace?: string }[] }[] } }>(
+        sql`select t.id, t.definition from workflow_templates t join work_items w on w.template_id = t.id where w.id = ${itemId}`,
+      )
+      const def = row!.definition
+      for (const st of def.steps) for (const t of st.tasks) delete t.workspace
+      const [copy] = await db.execute<{ id: string }>(sql`insert into workflow_templates (key, version, definition) values ('new-feature-1-88', 1, ${JSON.stringify(def)}::jsonb) returning id`)
+      await db.execute(sql`update work_items set template_id = ${copy!.id} where id = ${itemId}`)
+      await db.execute(sql`update tasks set template_id = ${copy!.id} where work_item_id = ${itemId} and template_id is not null`)
+    }
+
+    it("the draft's page links to the workspace: opening there seeds it and binds it to the BA's task", async () => {
+      const p = await project()
+      const { itemId, taskId } = await atClarify(p)
+      const draftTask = (await latest(itemId, 'draft-requirements'))!
+      const seen = (await call(ba, 'GET', `/tasks/${draftTask.id}`)).json() as Task & { draftWorkspace?: string }
+      expect(seen.draftWorkspace).toBe('requirements')
+      expect(seen.workspace).toBeUndefined()
+      // The clarify task is worked in it, and does not link it as a draft.
+      expect(((await call(ba, 'GET', `/tasks/${taskId}`)).json() as { draftWorkspace?: string }).draftWorkspace).toBeUndefined()
+      // A developer of the project opens it from the draft (1.89.0: staff who see the project); it is bound to the BA's task.
+      const res = await call(dev, 'POST', `/tasks/${draftTask.id}/workspace`)
+      expect(res.statusCode, res.body).toBe(200)
+      const ws = (await call(ba, 'GET', `/workspaces/${(res.json() as { id: string }).id}`)).json() as WorkspaceView
+      expect(ws).toMatchObject({ taskId, headN: 1, canEdit: true })
+      expect(ws.model.stories).toMatchObject([{ id: 'US-1' }])
+      expect((await open(ba, taskId)).id).toBe(ws.id)
+      // Opening again from the draft never moves it.
+      expect((await call(ba, 'POST', `/tasks/${draftTask.id}/workspace`)).json()).toEqual({ id: ws.id })
+      const db = await testDb()
+      expect(await db.select().from(events).where(eq(events.type, 'workspace.task_changed'))).toHaveLength(0)
+      expect(await db.select().from(events).where(eq(events.type, 'workspace.opened'))).toHaveLength(1)
+      // Outsiders and requesters never reach it.
+      expect((await call(outsider, 'POST', `/tasks/${draftTask.id}/workspace`)).statusCode).toBe(404)
+      expect((await call(nurse, 'POST', `/tasks/${draftTask.id}/workspace`)).statusCode).toBe(403)
+    }, 60_000)
+
+    it('an item on an older workflow version has no workspace until the PM or the assignee turns it on; then it works end to end', async () => {
+      const p = await project()
+      const { itemId, taskId } = await atClarify(p)
+      await asBefore189(itemId)
+      const before = (await call(ba, 'GET', `/tasks/${taskId}`)).json() as Task
+      expect(before.workspace).toBeUndefined()
+      expect(before.view).toBe('requirements')
+      const draftTask = (await latest(itemId, 'draft-requirements'))!
+      expect(((await call(ba, 'GET', `/tasks/${draftTask.id}`)).json() as { draftWorkspace?: string }).draftWorkspace).toBeUndefined()
+      expect((await call(ba, 'POST', `/tasks/${taskId}/workspace`)).json()).toMatchObject({ reason: 'no_workspace' })
+      expect((await call(ba, 'POST', `/tasks/${draftTask.id}/workspace`)).json()).toMatchObject({ reason: 'no_workspace' })
+
+      // Not a developer, an outsider or a requester; not a task without the requirements form.
+      expect((await call(dev, 'POST', `/tasks/${taskId}/workspace/enable`)).statusCode).toBe(403)
+      expect((await call(outsider, 'POST', `/tasks/${taskId}/workspace/enable`)).statusCode).toBe(404)
+      expect((await call(nurse, 'POST', `/tasks/${taskId}/workspace/enable`)).statusCode).toBe(403)
+      expect((await call(pm, 'POST', `/tasks/${draftTask.id}/workspace/enable`)).json()).toMatchObject({ reason: 'workspace_not_requirements' })
+
+      // The PM turns it on: seeded from the draft and the answers, bound to the BA's task, recorded.
+      const on = await call(pm, 'POST', `/tasks/${taskId}/workspace/enable`)
+      expect(on.statusCode, on.body).toBe(200)
+      const id = (on.json() as { id: string }).id
+      const db = await testDb()
+      const enabled = await db.select({ payload: events.payload, taskId: events.taskId }).from(events).where(eq(events.type, 'workspace.enabled'))
+      expect(enabled).toEqual([{ taskId, payload: { workspaceId: id, taskId, stepKey: 'ba', templateTaskKey: 'clarify-requirements' } }])
+      // Again: the same workspace, nothing more recorded.
+      expect((await call(ba, 'POST', `/tasks/${taskId}/workspace/enable`)).json()).toEqual({ id })
+      expect(await db.select().from(events).where(eq(events.type, 'workspace.enabled'))).toHaveLength(1)
+
+      // The task and its draft now show it, and the BA works in it as on a new item, up to the hand-off.
+      expect(((await call(ba, 'GET', `/tasks/${taskId}`)).json() as Task).workspace).toBe('requirements')
+      expect(((await call(ba, 'GET', `/tasks/${draftTask.id}`)).json() as { draftWorkspace?: string }).draftWorkspace).toBe('requirements')
+      const ws = await open(ba, taskId)
+      expect(ws).toMatchObject({ id, taskId, canEdit: true, canHandOff: true })
+      expect(ws.model.stories).toMatchObject([{ id: 'US-1' }])
+      expect((await call(ba, 'POST', `/workspaces/${id}/agree`, { n: 1 })).statusCode).toBe(200)
+      const res = await call(ba, 'POST', `/workspaces/${id}/handoff`, { n: 1 })
+      expect(res.statusCode, res.body).toBe(200)
+      const [t] = await db.select().from(tasks).where(eq(tasks.id, taskId))
+      expect(t!.state).toBe('accepted')
+      expect((t!.result as { workspace: unknown }).workspace).toEqual({ workspaceId: id, versionN: 1 })
+
+      // Its template now has it: nothing to turn on for a new item.
+      const fresh = await atClarify(p)
+      expect((await call(pm, 'POST', `/tasks/${fresh.taskId}/workspace/enable`)).json()).toMatchObject({ reason: 'workspace_on' })
+    }, 90_000)
+
+    it('the assignee may turn it on; a closed task may not be', async () => {
+      const p = await project()
+      const { itemId, taskId } = await atClarify(p)
+      await asBefore189(itemId)
+      const db = await testDb()
+      await db.update(tasks).set({ state: 'accepted' }).where(eq(tasks.id, taskId))
+      expect((await call(ba, 'POST', `/tasks/${taskId}/workspace/enable`)).json()).toMatchObject({ error: 'invalid_state' })
+      await db.update(tasks).set({ state: 'open' }).where(eq(tasks.id, taskId))
+      const on = await call(ba, 'POST', `/tasks/${taskId}/workspace/enable`)
+      expect(on.statusCode, on.body).toBe(200)
+      expect((await call(admin, 'GET', `/workspaces/${(on.json() as { id: string }).id}`)).json()).toMatchObject({ taskId })
     }, 60_000)
   })
 })
