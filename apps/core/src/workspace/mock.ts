@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { embeddedFontCss } from '@yoda/artifact-templates'
 import { MOCK_GLOBAL_ATTRS, MOCK_HTML_MAX_BYTES, MOCK_RUNTIME, MOCK_SVG_ATTRS, MOCK_TAG_ATTRS, MOCK_TAGS, mockCsp, mockFrameDocument } from '@yoda/shared'
 import { parse } from 'parse5'
-import { sanitizeIsolated } from './mock-isolated.js'
+import { MockRefused, sanitizeIsolated } from './mock-isolated.js'
 
 /**
  * The mock UI's pages (requirements workspace phase 2, 1.93.0, docs/design/requirements-workspace.md §8.2). A page is
@@ -114,10 +114,12 @@ const NOT_SPECIAL = new Set(['a', 'abbr', 'b', 'bdi', 'bdo', 'big', 'cite', 'cod
  * quadratic in the nesting depth, so a page with more than `MOCK_TAGS_MAX` tags or nested deeper than `MOCK_DEPTH_MAX`
  * is refused (`mock_too_complex`). It tokenizes as parse5 does where it matters for depth: comments, quoted attribute
  * values, raw text (only in HTML: inside `<svg>` / `<math>` a `style`, `script` or `title` holds markup), the elements
- * that leave svg/math, and an end tag closing up to its own open element. Where it cannot be sure, it counts more than
- * the parser would, never less. Every `<` that could start a tag counts, inside raw text too. Each character is looked
- * at a bounded number of times (no backtracking pattern, no lower-casing per tag). It is a cheap first gate: the
- * sanitizer itself runs only in a worker thread with a time limit (`sanitizeIsolated`).
+ * that leave svg/math, and an end tag closing up to its own open element. Where it cannot be sure, it counts more,
+ * but its depth is an estimate: an end tag the parser ignores across a scope boundary (`<object>`, `<template>`, a
+ * table cell) still closes here (re-review 3 of PR #181, N1). Every `<` that could start a tag counts, inside raw text
+ * too. Each character is looked at a bounded number of times (no backtracking pattern, no lower-casing per tag). It is
+ * a cheap first gate; the bound is the worker's time limit, as the sanitizer runs only in a worker thread
+ * (`sanitizeIsolated`).
  */
 export function mockTooComplex(raw: string): boolean {
   const lower = raw.toLowerCase()
@@ -410,12 +412,21 @@ export async function mockDocument(stored: string, opts: { lang?: string; state?
 /**
  * The view-time sanitize, kept per stored page (its hash), so views never sanitize a page again (reviews of PR #181,
  * L8, M4): a page saved by this process is put here when it is saved (`rememberSanitized`); any other is sanitized
- * once, in the worker thread, and kept. Views of the same page at the same moment share one sanitize. A page the
- * worker refuses (too complex, too slow) is kept as an empty page. At most `VIEW_CACHE_MAX` pages are kept.
+ * once, in the worker thread, and kept. Views of the same page at the same moment share one sanitize. At most
+ * `VIEW_CACHE_MAX` pages are kept.
+ *
+ * A page the sanitizer refuses (too large, too complex) is kept as an empty page: it always would be. A failure that
+ * may pass (the time limit on a loaded host, a worker that could not start) is not kept (re-review 3 of PR #181, N2):
+ * the view is refused as busy, and for `VIEW_RETRY_MS` further views of that page are too, without a worker; then it
+ * is tried again. A page that fails that way `VIEW_FAILURES_MAX` times is kept as an empty page after all.
  */
 const VIEW_CACHE_MAX = 256
+export const VIEW_RETRY_MS = 30_000
+export const VIEW_FAILURES_MAX = 3
 const viewCache = new Map<string, Sanitized>()
 const viewPending = new Map<string, Promise<Sanitized>>()
+const viewFailed = new Map<string, { n: number; until: number }>()
+const EMPTY: Sanitized = { head: '', body: '', removed: ['unsafe markup'] }
 const pageKey = (stored: string) => createHash('sha256').update(stored, 'utf8').digest('base64')
 function keep(key: string, s: Sanitized): void {
   viewCache.delete(key)
@@ -435,15 +446,29 @@ async function sanitizedForView(stored: string): Promise<Sanitized> {
     keep(key, hit)
     return hit
   }
+  const failed = viewFailed.get(key)
+  if (failed && failed.until > Date.now()) throw new Error('mock_busy')
   let pending = viewPending.get(key)
   if (!pending) {
     pending = sanitizeIsolated(stored)
-      .catch((err: unknown): Sanitized => {
-        // Too busy is not the page's fault: nothing is kept, the view is refused (and asked again later).
-        if (err instanceof Error && err.message === 'mock_busy') throw err
-        return { head: '', body: '', removed: ['unsafe markup'] }
-      })
+      .then(
+        (s) => s,
+        (err: unknown): Sanitized => {
+          // The page's own fault: it always would be refused, so the empty page is kept.
+          if (err instanceof MockRefused) return EMPTY
+          // Too busy is not the page's fault: nothing is kept, the view is refused (and asked again later).
+          if (err instanceof Error && err.message === 'mock_busy') throw err
+          // A failure that may pass: tried again later, unless it keeps failing.
+          const n = (failed?.n ?? 0) + 1
+          if (n >= VIEW_FAILURES_MAX) return EMPTY
+          viewFailed.delete(key)
+          viewFailed.set(key, { n, until: Date.now() + VIEW_RETRY_MS })
+          if (viewFailed.size > VIEW_CACHE_MAX) viewFailed.delete(viewFailed.keys().next().value!)
+          throw new Error('mock_busy')
+        },
+      )
       .then((s) => {
+        viewFailed.delete(key)
         keep(key, s)
         return s
       })

@@ -75,7 +75,10 @@ New dependency: `parse5` (core, the page sanitizer). Screenshots: `docs/design/s
   - **Re-review fixes.** Every mock page is sanitized in a worker thread that is stopped after 5 seconds
     (`mock_timeout`): a runner's page, an AI sketch and the view of a stored page alike. Core's event loop never parses
     a page. The new worker ships as `dist/mock-worker.js`. At most two pages are sanitized at once and later ones
-    wait; a view is refused as busy (429 `mock_busy`) when 64 already wait. A page longer than the sanitizer reads is
+    wait; a view is refused as busy (429 `mock_busy`) when 64 already wait. Imports and sketches hold at most one of
+    the two workers, and a freed worker goes to a waiting view first, so a slow hand-back cannot hold up the screens.
+    A view whose sanitize fails for a reason that may pass (the time limit, a worker that could not start) is not kept
+    as an empty page: it is refused as busy and tried again after 30 seconds (kept empty after three such failures). A page longer than the sanitizer reads is
     refused first. Before parsing, one linear scan refuses a page with more than 30,000 tags or nested more than 200
     deep (`mock_too_complex`): deep nesting makes the parser quadratic. The scan follows the parser's comments, quoted
     attributes, raw text (in HTML only, not inside `<svg>` or `<math>`) and elements that leave svg, and counts tags

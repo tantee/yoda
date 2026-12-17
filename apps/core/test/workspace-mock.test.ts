@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { MOCK_HTML_MAX_BYTES, MOCK_RUNTIME } from '@yoda/shared'
 import { describe, expect, it } from 'vitest'
 import { parse } from 'parse5'
-import { MOCK_QUEUE_MAX, MOCK_WORKERS_MAX, mockWorkerLoad, sanitizeIsolated } from '../src/workspace/mock-isolated.js'
+import { MOCK_BACKGROUND_MAX, MOCK_QUEUE_MAX, MOCK_WORKERS_MAX, mockWorkerLoad, sanitizeIsolated } from '../src/workspace/mock-isolated.js'
 import { maskMockData, MOCK_CSP, mockTooComplex, MOCK_DEPTH_MAX, MOCK_RUNTIME_HASH, mockDataProblems, mockDocument, mockMarkupSafe, sanitizeMockHtml, storedMock, thaiIdValid } from '../src/workspace/mock.js'
 import { inlinePrototypePage, protoPath } from '../src/workspace/screens.js'
 
@@ -199,9 +199,28 @@ describe('mock page sanitizer', () => {
     expect(done.map((d) => d.body)).toEqual(pages.map((_, i) => `<p>${i}</p>`))
     expect((await imported).body).toBe('<p>an import</p>')
     expect(most).toBeLessThanOrEqual(MOCK_WORKERS_MAX)
-    expect(mockWorkerLoad()).toEqual({ running: 0, waiting: 0 })
+    expect(mockWorkerLoad()).toEqual({ running: 0, background: 0, waiting: 0, views: 0 })
     // A page too long for the sanitizer is refused before any worker starts.
     await expect(sanitizeIsolated('x'.repeat(MOCK_HTML_MAX_BYTES * 3 + 1))).rejects.toThrow('mock_too_large')
+  }, 60_000)
+
+  it('L13: imports and sketches hold at most one worker; a freed worker goes to a waiting view first', async () => {
+    expect(MOCK_BACKGROUND_MAX).toBe(MOCK_WORKERS_MAX - 1)
+    const done: string[] = []
+    const heavy = (i: number) => `<div>${`<p>import ${i}<b>x</b></p>`.repeat(4_000)}</div>`
+    // A hostile hand-back: three pages one after another (each would hold a worker up to the time limit).
+    const imports = [0, 1, 2].map((i) => sanitizeIsolated(heavy(i), { wait: true }).then(() => done.push(`import${i}`)))
+    expect(mockWorkerLoad()).toEqual({ running: 1, background: 1, waiting: 2, views: 0 })
+    // A view still gets the other worker at once.
+    const view1 = sanitizeIsolated('<p>view 1</p>').then(() => done.push('view1'))
+    expect(mockWorkerLoad()).toEqual({ running: 2, background: 1, waiting: 2, views: 0 })
+    // Another view waits, but ahead of the imports: it is not stuck behind the hand-back.
+    const view2 = sanitizeIsolated('<p>view 2</p>').then(() => done.push('view2'))
+    expect(mockWorkerLoad()).toEqual({ running: 2, background: 1, waiting: 3, views: 1 })
+    await Promise.all([...imports, view1, view2])
+    expect(done.indexOf('view2')).toBeLessThan(done.indexOf('import1'))
+    expect(done.filter((d) => d.startsWith('import'))).toEqual(['import0', 'import1', 'import2'])
+    expect(mockWorkerLoad()).toEqual({ running: 0, background: 0, waiting: 0, views: 0 })
   }, 60_000)
 
   it("M4: a view sanitizes in the worker, never on core's event loop, and once per page", async () => {

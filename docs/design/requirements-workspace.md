@@ -550,9 +550,10 @@ Each phase has its own PR with tests, and the mockup pages for its screens are d
   through. The sanitizer also drops `<style>` in `<svg>` and any `<` in CSS, runs to a fixed point and re-checks its
   output. The portal drops a frame that loads a second document. A Chromium test (CI job `mock-frame`) holds it to
   that.
-- *Pages are sanitized only in a worker (re-reviews of PR #181, M3, M4, L11, L12).* The parser is quadratic on deep
-  nesting, so every page (a runner's import, a sketch, the view of a stored page) is sanitized in a worker thread
-  stopped after 5 seconds (`mock_timeout`), at most two at a time, after a length check. In the worker, one linear scan
+- *Pages are sanitized only in a worker (re-reviews of PR #181, M3, M4, L11, L12, L13).* The parser is quadratic on
+  deep nesting, so every page (a runner's import, a sketch, the view of a stored page) is sanitized in a worker thread
+  stopped after 5 seconds (`mock_timeout`), at most two at a time (imports and sketches at most one, views first),
+  after a length check. In the worker, one linear scan
   counts tags and nesting first (at most 30,000 tags and 200 levels, or `mock_too_complex`), following comments, quoted
   attributes, raw text in HTML only and the tags that leave svg; where it cannot be sure it counts more, and the time
   limit bounds what it misses. A page is sanitized for viewing once per content (a cache keyed by its hash, filled
