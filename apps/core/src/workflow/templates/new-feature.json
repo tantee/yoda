@@ -179,6 +179,7 @@
           "key": "design-system",
           "type": "human",
           "role": "SA",
+          "view": "text",
           "title": {
             "th": "ออกแบบระบบ",
             "en": "Design the system"

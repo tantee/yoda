@@ -3,7 +3,7 @@ import type { Task, WorkItemDetail } from '@yoda/shared'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { eq } from 'drizzle-orm'
 import { workItems } from '../src/db/schema.js'
-import { resetDb, testDb } from './helpers.js'
+import { classicDesignStep, resetDb, testDb } from './helpers.js'
 import { acceptStepAdvance, auth, login, makeApp, timelineOf, type Who } from './support.js'
 
 // Large projects D14: send back along the workflow's edges, with a reason, returning to the step that sent it.
@@ -174,6 +174,7 @@ describe('send back (D14)', () => {
     const p = await project()
     const res = await call(pm, 'POST', `/projects/${p}/work-items`, { title: 'เพิ่มหน้านัดหมาย', templateKey: 'software-change', requesterId: nurse.id })
     const id = (res.json() as WorkItemDetail).id
+    await classicDesignStep(id) // These tests drive the SA step as before the design workspace (1.92.0, tested in design-workspace.test.ts).
     await drive(id, 'accept-intake', pm, approve)
     await drive(id, 'draft-requirements', ba, { text: 'req' })
     await drive(id, 'answer-questions', nurse, { text: 'ตอบแล้ว' })
@@ -212,6 +213,7 @@ describe('send back (D14)', () => {
     const p = await project()
     const res = await call(pm, 'POST', `/projects/${p}/work-items`, { title: 'เพิ่มหน้านัดหมาย', templateKey: 'software-change', requesterId: nurse.id })
     const id = (res.json() as WorkItemDetail).id
+    await classicDesignStep(id) // These tests drive the SA step as before the design workspace (1.92.0, tested in design-workspace.test.ts).
     await drive(id, 'accept-intake', pm, approve)
     await drive(id, 'draft-requirements', ba, { text: 'req' })
     await drive(id, 'answer-questions', nurse, { text: 'ตอบแล้ว' })

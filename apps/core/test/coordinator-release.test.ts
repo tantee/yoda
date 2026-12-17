@@ -9,7 +9,7 @@ import { InlineJobQueue } from '../src/jobs/queue.js'
 import { coordinatorTick } from '../src/coordinator/service.js'
 import { buildReplan } from '../src/coordinator/replan.js'
 import { planMergeOrder, type MergeInput } from '../src/coordinator/merge.js'
-import { resetDb, testDb } from './helpers.js'
+import { classicDesignStep, resetDb, testDb } from './helpers.js'
 import { acceptStepAdvance, auth, login, makeApp, type Who } from './support.js'
 
 // The phase coordinator, phase D (re-plan, merge order, release): docs/design/phase-coordinator-proposal.md D2, D7, D11.
@@ -140,6 +140,7 @@ async function phased(phases: unknown[] = [{ title: 'ข้อมูล', scope:
   }
   const res = await call(pm, 'POST', `/projects/${projectId}/work-items`, { title: 'ระบบชำระเงิน', templateKey: 'new-feature', requesterId: nurse.id })
   const id = (res.json() as WorkItemDetail).id
+  await classicDesignStep(id) // These tests drive the SA step as before the design workspace (1.92.0, tested in design-workspace.test.ts).
   await drive(id, 'accept-intake', pm, approve)
   await drive(id, 'draft-requirements', ba, { text: 'ข้อกำหนด' })
   await drive(id, 'answer-questions', nurse, { text: 'ตอบ' })

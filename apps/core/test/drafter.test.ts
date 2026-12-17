@@ -11,7 +11,7 @@ import { draftView, draftViewData, taskDefinition } from '../src/work/engine.js'
 import { InlineJobQueue, type JobName } from '../src/jobs/queue.js'
 import { LiveBus } from '../src/live/bus.js'
 import { textStream } from './ai-mocks.js'
-import { mockModels, oneCallSteps, resetDb, testConfig, testDb } from './helpers.js'
+import { classicDesignStep, mockModels, oneCallSteps, resetDb, testConfig, testDb } from './helpers.js'
 import { acceptStepAdvance, auth, login, makeApp, type Who } from './support.js'
 
 const DRAFT = '# ข้อกำหนด\n\n- DRAFT-REQUIREMENTS-TEXT'
@@ -87,6 +87,7 @@ async function createItem(projectId: string): Promise<WorkItemDetail> {
     requesterId: requester.id,
   })
   expect(res.statusCode).toBe(201)
+  await classicDesignStep((res.json() as WorkItemDetail).id) // These tests drive the SA step as before the design workspace (1.92.0, tested in design-workspace.test.ts).
   return res.json()
 }
 
