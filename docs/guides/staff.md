@@ -886,13 +886,13 @@ Any step, not only code, can be done outside Yoda by hand or with any AI tool, a
 The BA's task *Clarify requirements* (ทำข้อกำหนดให้ชัดเจน) in the built-in *New feature* and *Software change*
 workflows opens a workspace for the requirement. A workflow editor turns it on for any team member's task with the
 switch **Requirements workspace** (พื้นที่ทำงานข้อกำหนด). Work items started earlier keep their workflow version;
-since 1.90.2 the PM, an admin or the BA assigned to such an item's *Clarify requirements* task turns the workspace on
+since 1.90.3 the PM, an admin or the BA assigned to such an item's *Clarify requirements* task turns the workspace on
 from that task's card with **เปิดใช้พื้นที่ทำงาน** (Turn on the workspace), without restarting the item. The item's
 history records it.
 
 - **Open it.** The task page's card **เปิดพื้นที่ทำงาน** opens it (the first time, Yoda makes version 1 from the AI
   draft's stories and the requester's answers). Staff who see the project can read it; the project's BA, PM and SA,
-  and the task's assignee, can change it. Since 1.90.2 the AI draft's task page (ร่างข้อกำหนด) has the same card, so
+  and the task's assignee, can change it. Since 1.90.3 the AI draft's task page (ร่างข้อกำหนด) has the same card, so
   you can open the workspace from the draft too.
 - **Talk with the AI.** Say what you learnt from the requester or what to change. The AI looks up the project's
   knowledge first and asks only what nothing answers (an open question for the requester or the team). It changes the

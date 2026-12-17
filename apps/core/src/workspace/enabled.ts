@@ -6,7 +6,7 @@ import { tasks, workspaces } from '../db/schema.js'
 type Conn = Db | Tx
 
 /**
- * Which template task of a work item its workspace is worked on (1.90.2): the template task of the task the workspace
+ * Which template task of a work item its workspace is worked on (1.90.3): the template task of the task the workspace
  * is bound to. A work item on a workflow version from before 1.89.0 has no `workspace` on its tasks; a PM or the BA
  * turns the workspace on for the BA's task (`POST /tasks/:id/workspace/enable`), which opens the workspace bound to that
  * task. That binding then counts as the switch for that template task, as `TemplateTask.workspace` does.
@@ -38,7 +38,7 @@ export function workspaceKindOf(def: WorkflowTemplateDef | null | undefined, ste
 }
 
 /**
- * The workspace an AI draft task seeds (1.90.2): a person's task of the same step that depends on the draft and is
+ * The workspace an AI draft task seeds (1.90.3): a person's task of the same step that depends on the draft and is
  * worked in a workspace (*ร่างข้อกำหนด* → *ทำข้อกำหนดให้ชัดเจน*). Its page links to that workspace; null: none.
  */
 export function draftWorkspaceOf(

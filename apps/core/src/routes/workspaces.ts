@@ -40,7 +40,7 @@ export function workspaceRoutes(app: FastifyInstance): void {
     return openWorkspace(deps(), request.me, id)
   })
 
-  // 1.90.2: turn the workspace on for the BA's task of an item on a workflow version from before 1.89.0.
+  // 1.90.3: turn the workspace on for the BA's task of an item on a workflow version from before 1.89.0.
   app.post('/tasks/:id/workspace/enable', async (request, reply) => {
     requireStaff(request)
     const { id } = IdParams.parse(request.params)

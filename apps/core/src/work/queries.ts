@@ -403,7 +403,7 @@ export async function tasksWithContext(
   }
   const files = await attachmentsByTask(db, [...rows.map((r) => r.t.id), ...[...latestAccepted.values()].map((a) => a.id)])
   const delivery = await deliveries(db, rows.filter((r) => inferTaskView(templateTask(defOf(r), r.t)) === 'acceptance').map((r) => r.t.workItemId))
-  // 1.90.2: the workspace turned on for a task of an item on an older workflow version, and the one a draft seeds.
+  // 1.90.3: the workspace turned on for a task of an item on an older workflow version, and the one a draft seeds.
   const bound = await boundWorkspaces(db, rows.filter((r) => !restricted.has(r.t.projectId)).map((r) => r.t.workItemId))
 
   return rows.map((r) => {

@@ -84,7 +84,7 @@ export function formViewOf(task: ViewTask, requester: boolean): TaskViewKey | nu
 
 /**
  * A plain copy of form data from the task's inputs. A JSON round-trip, not structuredClone: the page keeps its task in
- * a deep ref, so the data arrives as a reactive Proxy, which structuredClone refuses (DataCloneError, 1.90.2).
+ * a deep ref, so the data arrives as a reactive Proxy, which structuredClone refuses (DataCloneError, 1.90.3).
  */
 const plainCopy = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T
 

@@ -1275,7 +1275,7 @@ const RESULT_MAX = 50000
 async function workspaceResult(tx: Tx, item: WorkItemRow, task: TaskRow, result: TaskResult): Promise<TaskResult> {
   const def = task.templateId ? await templateById(tx, task.templateId) : await definitionOf(tx, item)
   const tt = def ? findTemplateTask(def, task.stepKey, task.templateTaskKey) : undefined
-  // 1.90.2: or the workspace turned on for this template task (an item on an older workflow version).
+  // 1.90.3: or the workspace turned on for this template task (an item on an older workflow version).
   if (!tt || !workspaceKindOf(def, task.stepKey, task.templateTaskKey, (await boundWorkspaces(tx, [item.id])).get(item.id))) throw new HttpError(422, { error: 'view_mismatch' })
   if (result.text.length > RESULT_MAX) throw new HttpError(422, { error: 'result_too_long' })
   const { data, ...rest } = result

@@ -154,7 +154,7 @@ describe('requirements workspace', () => {
     expect((await call(outsider, 'POST', `/tasks/${taskId}/workspace`)).statusCode).toBe(404)
     expect((await call(outsider, 'GET', `/workspaces/${ws.id}`)).statusCode).toBe(404)
     expect((await call(nurse, 'GET', `/workspaces/${ws.id}`)).statusCode).toBe(403)
-    // A task whose template neither asks for it nor drafts for a task that does (1.90.2: the AI draft opens it).
+    // A task whose template neither asks for it nor drafts for a task that does (1.90.3: the AI draft opens it).
     const intakeTask = (await latest(ws.workItemId, 'accept-intake'))!
     expect((await call(ba, 'POST', `/tasks/${intakeTask.id}/workspace`)).json()).toMatchObject({ error: 'invalid_state', reason: 'no_workspace' })
     const db = await testDb()
@@ -570,7 +570,7 @@ describe('requirements workspace', () => {
     }, 60_000)
   })
 
-  describe('1.90.2: from the AI draft, and on an item started before 1.89.0', () => {
+  describe('1.90.3: from the AI draft, and on an item started before 1.89.0', () => {
     /** The item's pinned workflow version as it was before 1.89.0: no `workspace` on the BA's task. */
     async function asBefore189(itemId: string): Promise<void> {
       const db = await testDb()

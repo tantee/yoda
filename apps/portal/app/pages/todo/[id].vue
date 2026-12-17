@@ -38,7 +38,7 @@ async function openWorkspace() {
   }
 }
 /**
- * 1.90.2: a BA's requirements task of an item on a workflow version from before 1.89.0 has no workspace; its PM, an
+ * 1.90.3: a BA's requirements task of an item on a workflow version from before 1.89.0 has no workspace; its PM, an
  * admin or its assignee turns it on (recorded as `workspace.enabled`), then it opens as on a new item.
  */
 async function enableWorkspace() {

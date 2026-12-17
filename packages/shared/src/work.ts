@@ -663,13 +663,13 @@ export const Task = z.object({
   /** 1.52: the template task offers "ให้ runner ออกแบบหน้าจอ" (`TemplateTask.uiMockup`). Staff views only. */
   uiMockup: z.boolean().optional(),
   /**
-   * 1.89.0: the task is worked in the requirements workspace (`TemplateTask.workspace`). Staff views only. 1.90.2: also
+   * 1.89.0: the task is worked in the requirements workspace (`TemplateTask.workspace`). Staff views only. 1.90.3: also
    * when the workspace was turned on for this task of an item on an older workflow version (`POST
    * /tasks/:id/workspace/enable`).
    */
   workspace: WorkspaceKind.optional(),
   /**
-   * 1.90.2, task detail (staff only): this AI draft seeds the workspace of a person's task of its step that depends on it
+   * 1.90.3, task detail (staff only): this AI draft seeds the workspace of a person's task of its step that depends on it
    * (ร่างข้อกำหนด → ทำข้อกำหนดให้ชัดเจน); its page links to the workspace (`POST /tasks/:id/workspace` opens it).
    */
   draftWorkspace: WorkspaceKind.optional(),
@@ -999,7 +999,7 @@ export const EventType = z.enum([
    * the SRS was handed in from a version (payload `{ workspaceId, n }`).
    */
   'workspace.opened', 'workspace.version_created', 'workspace.agreed', 'workspace.handed_off', 'workspace.task_changed', 'workspace.versions_pruned',
-  /** 1.90.2: the workspace turned on for a person's task of an item on an older workflow version (payload `{ workspaceId, taskId, stepKey, templateTaskKey }`). */
+  /** 1.90.3: the workspace turned on for a person's task of an item on an older workflow version (payload `{ workspaceId, taskId, stepKey, templateTaskKey }`). */
   'workspace.enabled',
   /**
    * Agent tasks (payload `{ agentTaskId, … }`): created by a person, cancelled, a run's result submitted, kept or

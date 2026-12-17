@@ -12,7 +12,7 @@ import { initialViewData } from '../app/utils/taskView'
 import { testRoute, useI18n, useState } from './support/imports'
 
 /**
- * 1.90.2: the BA's Clarify requirements task (ทำข้อกำหนดให้ชัดเจน) after the AI draft (ร่างข้อกำหนด) showed a blank page.
+ * 1.90.3: the BA's Clarify requirements task (ทำข้อกำหนดให้ชัดเจน) after the AI draft (ร่างข้อกำหนด) showed a blank page.
  * The page keeps its task in a deep `ref`, so the draft's requirements data reached `initialViewData` as a reactive
  * Proxy, and `structuredClone` of a Proxy throws DataCloneError: in the template (the outside-work card's seed) and
  * in the work card's set-up.
@@ -184,7 +184,7 @@ describe('the task page with the AI draft’s requirements as input', () => {
     w.unmount()
   })
 
-  it('1.90.2: the AI draft’s page links to the workspace it seeds', async () => {
+  it('1.90.3: the AI draft’s page links to the workspace it seeds', async () => {
     const draftTask = clarifyTask({ type: 'ai', executor: 'ai', role: 'BA', state: 'accepted', assigneeId: null, view: null, workspace: undefined, draftWorkspace: 'requirements', inputs: [], title: { th: 'ร่างข้อกำหนด', en: 'Draft requirements' } } as never)
     const { w, errors, api, navigateTo } = await mountPage(draftTask)
     expect(errors).toEqual([])
@@ -197,7 +197,7 @@ describe('the task page with the AI draft’s requirements as input', () => {
     w.unmount()
   })
 
-  it('1.90.2: on an item started before 1.89.0, the assignee or the PM turns the workspace on; a developer is not offered it', async () => {
+  it('1.90.3: on an item started before 1.89.0, the assignee or the PM turns the workspace on; a developer is not offered it', async () => {
     const old = clarifyTask({ workspace: undefined })
     const { w, errors, api, navigateTo } = await mountPage(old)
     expect(errors).toEqual([])

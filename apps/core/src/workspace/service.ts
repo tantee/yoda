@@ -340,7 +340,7 @@ async function newestAttempt(tx: Tx, workItemId: string, stepKey: string, templa
 /**
  * `POST /tasks/:id/workspace`: the workspace of the task's work item (created on first open, version 1 seeded by code
  * from the AI draft's fields and the requester's answers). Staff who see the project; only a task whose template asks
- * for the workspace, one it was turned on for (1.90.2), or the AI draft that feeds such a task (1.90.2: opened from the
+ * for the workspace, one it was turned on for (1.90.3), or the AI draft that feeds such a task (1.90.3: opened from the
  * draft's page, bound to the newest attempt of the person's task, never moved by it).
  */
 export async function openWorkspace(deps: WorkDeps, me: Me, taskId: string): Promise<{ id: string }> {
@@ -369,7 +369,7 @@ export async function openWorkspace(deps: WorkDeps, me: Me, taskId: string): Pro
 }
 
 /**
- * `POST /tasks/:id/workspace/enable` (1.90.2): turns the requirements workspace on for a person's requirements task of a
+ * `POST /tasks/:id/workspace/enable` (1.90.3): turns the requirements workspace on for a person's requirements task of a
  * work item on a workflow version from before 1.89.0, without restarting it. The task's PM, an admin or its assignee;
  * the task open or in progress and its newest attempt; its template does not have the workspace already. Opens the
  * workspace bound to the task (seeded as on first open), which from then on counts as the switch for that template
