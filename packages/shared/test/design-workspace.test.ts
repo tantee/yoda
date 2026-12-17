@@ -119,6 +119,32 @@ describe('design model', () => {
     expect(kindsFor('requirements')).not.toContain('api')
   })
 
+  it('masks secrets in the tech and a column type, and refuses an API path that holds one (security review of #179, L1)', () => {
+    const m = designed()
+    const r = applyOps(
+      m,
+      [
+        { op: 'add', kind: 'component', fields: { title: 'Store', tech: 'Postgres (postgres://app:S3cr3tPass@db.internal:5432/app)' } },
+        { op: 'add', kind: 'table', fields: { title: 'hooks', columns: [{ name: 'token', type: 'ghp_abcdefghijklmnopqrstuvwxyz0123456789' }] } },
+      ],
+      'person',
+      DESIGN_EDIT_KINDS,
+    )
+    expect(r.problems).toEqual([])
+    const comp = r.model.components.find((c) => c.title.team === 'Store')!
+    expect(comp.tech).toContain('Postgres')
+    expect(comp.tech).not.toContain('S3cr3tPass')
+    const col = r.model.tables.find((t) => t.title.team === 'hooks')!.columns[0]!
+    expect(col.type).not.toContain('ghp_abcdefghijklmnopqrstuvwxyz0123456789')
+    // Ordinary values are kept as written.
+    expect(m.components.find((c) => c.tech === 'Node')).toBeTruthy()
+    expect(m.tables[0]!.columns[0]!.type).toBe('uuid')
+    const p = applyOps(m, [{ op: 'add', kind: 'api', fields: { title: 'hook', path: '/hooks/ghp_abcdefghijklmnopqrstuvwxyz0123456789' } }], 'ai', DESIGN_EDIT_KINDS)
+    expect(p.touched).toEqual([])
+    expect(p.problems).toEqual([expect.stringContaining('path: looks like a secret')])
+    expect(applyOps(m, [{ op: 'add', kind: 'api', fields: { title: 'ok', path: '/api/v1/orders/{id}' } }], 'ai', DESIGN_EDIT_KINDS).problems).toEqual([])
+  })
+
   it('removing an element clears design references to it', () => {
     const m = applyOps(designed(), [{ op: 'remove', id: 'C-1' }], 'person', DESIGN_EDIT_KINDS).model
     expect(m.components[0]!.uses).toEqual([])

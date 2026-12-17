@@ -22,7 +22,7 @@ import { AiFailed, AiRefused, errorSummary } from '../ai/gateway.js'
 import { jsonValues } from '../ai/json-output.js'
 import { projectLanguages, toTeamLanguage } from '../ai/language.js'
 import { decideStep, recordFallback, runStep, type StepProfile } from '../ai/steps.js'
-import { runWork } from '../work/context.js'
+import { recordEvent, runWork } from '../work/context.js'
 import { lockItem, submitAiResult, taskDefinition } from '../work/engine.js'
 import { createDesignWorkspace, explorationReport, openPins, rebaseLocked } from './design.js'
 import { aiBlocked, endTurn, lockWorkspace, putVersion, recentChat, requireEdit, startTurn, TURN_STALE_MS, versionOf, visibleWorkspace, workspaceView, type WorkspaceRow } from './service.js'
@@ -309,7 +309,12 @@ export async function runDesignDraft(deps: TurnDeps, task: typeof tasks.$inferSe
     const [existing] = await ctx.tx.select().from(workspaces).where(and(eq(workspaces.workItemId, item.id), eq(workspaces.kind, 'design')))
     if (!existing) return { wsId: await createDesignWorkspace(ctx, deps.config, item, task, null), rebased: false }
     const ws = await lockWorkspace(ctx.tx, existing.id)
-    if (ws.taskId !== task.id) await ctx.tx.update(workspaces).set({ taskId: task.id, updatedAt: sql`now()` }).where(eq(workspaces.id, ws.id))
+    if (ws.taskId !== task.id) {
+      // Every move of a workspace to another task is audited (1.89.0), the draft taking it back after a send-back too
+      // (security review of #179, L2).
+      await ctx.tx.update(workspaces).set({ taskId: task.id, updatedAt: sql`now()` }).where(eq(workspaces.id, ws.id))
+      await recordEvent(ctx, { type: 'workspace.task_changed', projectId: item.projectId, workItemId: item.id, taskId: task.id, payload: { workspaceId: ws.id, from: ws.taskId, to: task.id } })
+    }
     return { wsId: ws.id, rebased: (await rebaseLocked(ctx, deps.config, { ...ws, taskId: task.id }, { kind: 'system', id: null })) !== null }
   })
   const ws = (await db.select().from(workspaces).where(eq(workspaces.id, wsId)))[0]!

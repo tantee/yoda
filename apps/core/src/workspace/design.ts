@@ -242,7 +242,7 @@ export async function resolvePin(deps: WorkDeps, me: Me, id: string, pinId: stri
 async function sendBackStep(db: Conn, ws: WorkspaceRow): Promise<{ key: string; name: string; current: string | null } | null> {
   const [item] = await db.select().from(workItems).where(eq(workItems.id, ws.workItemId))
   if (!item || item.state !== 'active') return null
-  const def = await db.transaction((tx) => definitionOf(tx, item))
+  const def = 'rollback' in db ? await definitionOf(db as Tx, item) : await (db as Db).transaction((tx) => definitionOf(tx, item))
   const [t] = ws.taskId ? await db.select({ stepKey: tasks.stepKey }).from(tasks).where(eq(tasks.id, ws.taskId)) : []
   const step = def.steps.find((s) => s.key === (t?.stepKey ?? item.currentStepKey))
   const back = step?.sendBackTo ?? []
@@ -259,33 +259,42 @@ async function sendBackStep(db: Conn, ws: WorkspaceRow): Promise<{ key: string; 
 export async function sendBackFromDesign(deps: WorkDeps, me: Me, id: string, input: { elementId: string; reason: string }): Promise<{ toStep: string }> {
   const ws0 = await visibleWorkspace(deps.db, me, id)
   if (ws0.kind !== 'design') throw invalidState('not_design')
-  if (!(await canEditWorkspace(deps.db, me, ws0))) throw forbidden()
-  const step = await sendBackStep(deps.db, ws0)
-  if (!step?.current) throw invalidState('not_a_send_back_step')
-  const head = WorkspaceModel.parse((await versionOf(deps.db, ws0.id, ws0.headN)).model)
-  const found = findElement(head, input.elementId)
-  const kind = kindOfId(input.elementId)
-  if (!found || !kind || kindsFor('design').includes(kind)) throw new HttpError(422, { error: 'bad_request', reason: 'not_a_requirement' })
-  const title = shown(found.el.title).replace(/\s+/g, ' ').slice(0, 200)
   // Masked as chat messages are (1.89.0): the reason is kept on the item, the event and the BA's pin.
   const why = redactSecretsInProse(input.reason)
+  let toStep = ''
   await runWork(deps, { id: me.id, kind: 'person' }, async (ctx) => {
+    // The editor right, the step and the element are read under the workspace lock (security review of #179, L4), so
+    // a role removed or a head changed meanwhile cannot slip through.
+    const ws = await lockWorkspace(ctx.tx, ws0.id)
+    if (!(await canEditWorkspace(ctx.tx, me, ws))) throw forbidden()
+    const step = await sendBackStep(ctx.tx, ws)
+    if (!step?.current) throw invalidState('not_a_send_back_step')
+    const head = WorkspaceModel.parse((await versionOf(ctx.tx, ws.id, ws.headN)).model)
+    const found = findElement(head, input.elementId)
+    const kind = kindOfId(input.elementId)
+    if (!found || !kind || kindsFor('design').includes(kind)) throw new HttpError(422, { error: 'bad_request', reason: 'not_a_requirement' })
+    const title = shown(found.el.title).replace(/\s+/g, ' ').slice(0, 200)
     const reason = `${input.elementId} ${title}: ${why}`.slice(0, 2000)
-    await sendBackWorkItem(ctx, me, ws0.workItemId, { toStep: step.key, reason, redoBetween: false })
-    const rws = await requirementsWorkspaceOf(ctx.tx, ws0.workItemId)
+    await sendBackWorkItem(ctx, me, ws.workItemId, { toStep: step.key, reason, redoBetween: false })
+    const r0 = await requirementsWorkspaceOf(ctx.tx, ws.workItemId)
+    const rws = r0 ? await lockWorkspace(ctx.tx, r0.id) : null
     if (rws) {
-      await ctx.tx.insert(workspacePins).values({ workspaceId: rws.id, kind: 'sendback', elementId: input.elementId, text: why, versionN: rws.headN, authorId: me.id, taskId: ws0.taskId })
+      // The same cap as review pins (security review of #179, L3): the BA's banner shows every open pin.
+      const [{ n } = { n: 0 }] = await ctx.tx.select({ n: sql<number>`count(*)::int` }).from(workspacePins).where(and(eq(workspacePins.workspaceId, rws.id), isNull(workspacePins.resolvedAt)))
+      if (n >= PINS_MAX) throw invalidState('too_many_pins')
+      await ctx.tx.insert(workspacePins).values({ workspaceId: rws.id, kind: 'sendback', elementId: input.elementId, text: why, versionN: rws.headN, authorId: me.id, taskId: ws.taskId })
     }
     await recordEvent(ctx, {
       type: 'workspace.sent_back',
-      projectId: ws0.projectId,
-      workItemId: ws0.workItemId,
-      taskId: ws0.taskId,
+      projectId: ws.projectId,
+      workItemId: ws.workItemId,
+      taskId: ws.taskId,
       reason: why,
-      payload: { workspaceId: ws0.id, elementId: input.elementId, toStep: step.key, requirementsId: rws?.id ?? null },
+      payload: { workspaceId: ws.id, elementId: input.elementId, toStep: step.key, requirementsId: rws?.id ?? null },
     })
+    toStep = step.key
   })
-  return { toStep: step.key }
+  return { toStep }
 }
 
 // ---------------------------------------------------------------------------------------------------------------

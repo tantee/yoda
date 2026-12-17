@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { redactSecretsInProse } from './run-session.js'
 
 /**
  * The design workspace's elements (1.92.0, docs/design/requirements-workspace.md §5.1 "The design model", phase 3):
@@ -259,7 +260,9 @@ export function buildDesignElement(kind: DesignKind, h: DesignBuildHelpers): Rec
             return { to: u.to, label: u.label ? h.text(old?.label, u.label) : null }
           })
         : prev
-      return { ...common, type: h.pick('type', 'service'), tech: h.pick('tech', ''), uses, stories: h.refList('stories', ['story']) }
+      // Masked like every model text (security review of #179, L1): a connection string or token pasted as the tech.
+      const tech = redactSecretsInProse(String(h.pick('tech', '')).trim()).slice(0, 100)
+      return { ...common, type: h.pick('type', 'service'), tech, uses, stories: h.refList('stories', ['story']) }
     }
     case 'sequence': {
       const participants = h.refList('participants', ['component', 'actor'])
@@ -289,7 +292,7 @@ export function buildDesignElement(kind: DesignKind, h: DesignBuildHelpers): Rec
             const old = prev.find((x) => x.name === c.name)
             return {
               name: c.name,
-              type: c.type ?? old?.type ?? '',
+              type: c.type !== undefined ? redactSecretsInProse(c.type.trim()).slice(0, 40) : (old?.type ?? ''),
               key: c.key !== undefined ? c.key : (old?.key ?? null),
               nullable: c.nullable ?? old?.nullable ?? true,
               mark: c.mark ?? old?.mark ?? 'new',
@@ -303,17 +306,21 @@ export function buildDesignElement(kind: DesignKind, h: DesignBuildHelpers): Rec
       const title = f.title !== undefined ? h.code(String(f.title)) : common.title
       return { ...common, title, columns, existing: h.pick('existing', false), entity: entity || null, stories: h.refList('stories', ['story']) }
     }
-    case 'api':
+    case 'api': {
+      // A path is code and must stay a path: one that would be masked (a webhook token, a key) is refused, not changed.
+      const path = h.pick('path', '/')
+      if (redactSecretsInProse(path) !== path) h.fail('path: looks like a secret')
       return {
         ...common,
         method: h.pick('method', 'GET'),
-        path: h.pick('path', '/'),
+        path,
         request: h.tx('request'),
         response: h.tx('response'),
         errors: h.tx('errors'),
         component: h.ref('component', 'component'),
         stories: h.refList('stories', ['story']),
       }
+    }
     case 'decision': {
       const prev = (p.options as WsDecision['options'] | undefined) ?? []
       const input = f.options as { title: string; why?: string | null }[] | undefined

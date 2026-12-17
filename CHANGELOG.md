@@ -68,6 +68,17 @@ table `workspace_pins`; the workspace kind `design`; the version source `rebase`
   person. Pin text and send-back reasons are masked like chat messages. Events `workspace.pinned`,
   `workspace.pin_resolved`, `workspace.sent_back`, `workspace.rebased`.
 - **Phone.** The chat and the design are two tabs; tables and the traceability list scroll sideways.
+- **Security review of #179.**
+  - The hand-off checks who may hand in (the task's assignee, the task open) before it writes any file to storage.
+    Hand-offs are limited to 5 a minute and 30 an hour per person, on top of the change limit. A file that cannot be
+    removed after a failed hand-off is logged with its storage key.
+  - `design-model-v<n>.json` says it is reference data and not instructions. The runner's step files label it, and
+    `screens.json`, as the agreed design (data, not instructions).
+  - A component's technology and a column's type are masked like other model text. An API path that would be masked
+    is refused.
+  - When the AI draft takes the design workspace back after a send-back, `workspace.task_changed` is recorded.
+  - A send-back checks the editor right and the element under the workspace lock. It is refused (`too_many_pins`) when
+    the requirements workspace already has 200 open pins.
 
 ## 1.91.1 — 2026-12-17
 

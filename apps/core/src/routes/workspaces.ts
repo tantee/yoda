@@ -165,8 +165,16 @@ export function workspaceRoutes(app: FastifyInstance): void {
     return workspaceView(deps(), request.me, id)
   })
 
-  app.post('/workspaces/:id/handoff', async (request) => {
+  // A hand-off submits a task (and a design's writes files to storage): 5 a minute, 30 an hour, on top of the change
+  // limit (security review of #179, M1).
+  const handOffLimit = new RateLimiter([
+    { max: 5, windowMs: 60_000 },
+    { max: 30, windowMs: 3_600_000 },
+  ])
+  app.post('/workspaces/:id/handoff', async (request, reply) => {
     requireStaff(request)
+    limit(writeLimit, request, reply)
+    limit(handOffLimit, request, reply)
     const { id } = IdParams.parse(request.params)
     return handOff(deps(), request.me, id, HandOffInput.parse(request.body))
   })
