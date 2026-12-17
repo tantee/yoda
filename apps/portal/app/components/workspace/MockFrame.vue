@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, useI18n, watch } from '#imports'
 import { MockFrameMessage, type WorkspacePin } from '@yoda/shared'
-import { MOCK_FRAME_ALLOW, MOCK_FRAME_SANDBOX, pinPoint } from '~/utils/mockFrame'
+import { frameLoadGuard, MOCK_FRAME_ALLOW, MOCK_FRAME_SANDBOX, pinPoint } from '~/utils/mockFrame'
 
 /**
  * One screen of the mock UI (requirements workspace §8.2, D8): the page core wrapped (its CSP first, no network, only
@@ -62,9 +62,19 @@ watch(
     if (s) frame.value?.contentWindow?.postMessage({ yoda: 'state', state: s }, '*')
   },
 )
+const guard = frameLoadGuard()
+/** The frame went somewhere other than its page (it should never): it is dropped and a notice shown instead. */
+const left = ref(false)
+function onLoad() {
+  if (guard.left()) left.value = true
+}
 watch(
   () => props.doc,
-  () => (height.value = 720),
+  () => {
+    height.value = 720
+    guard.reset()
+    left.value = false
+  },
 )
 
 function place(e: MouseEvent) {
@@ -79,7 +89,7 @@ function place(e: MouseEvent) {
     <div class="ws-frame__device" :style="{ width: `${width * scale}px`, height: `${height * scale}px` }">
       <div class="ws-frame__scaled" :style="{ width: `${width}px`, height: `${height}px`, transform: `scale(${scale})` }">
         <iframe
-          v-if="doc"
+          v-if="doc && !left"
           ref="frame"
           :srcdoc="doc"
           :sandbox="MOCK_FRAME_SANDBOX"
@@ -89,6 +99,7 @@ function place(e: MouseEvent) {
           :style="{ width: `${width}px`, height: `${height}px` }"
           class="ws-frame__iframe"
           data-testid="ws-mock-iframe"
+          @load="onLoad"
         />
         <div class="ws-frame__layer" :class="{ 'ws-frame__layer--pin': pinMode }" :aria-label="pinMode ? t('workspace.screens.pinHere') : undefined" @click="place">
           <button
@@ -107,6 +118,7 @@ function place(e: MouseEvent) {
         </div>
       </div>
     </div>
+    <v-alert v-if="left" type="warning" variant="tonal" density="compact" class="mt-2" data-testid="ws-mock-left">{{ t('workspace.screens.frameLeft') }}</v-alert>
     <v-skeleton-loader v-if="!doc" type="image" height="320" />
   </div>
 </template>

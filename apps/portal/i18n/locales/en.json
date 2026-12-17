@@ -10986,6 +10986,7 @@
       "toQuestion": "Make a question",
       "resolve": "Done",
       "elementPins": "Comments on stories",
+      "frameLeft": "This page tried to leave its frame, so Yoda stopped showing it. Sketch it again or tell the team.",
       "pinHere": "Click to pin a comment here",
       "pinLabel": "Pin {n}: {text}",
       "polishTitle": "Send screens to a runner to polish",

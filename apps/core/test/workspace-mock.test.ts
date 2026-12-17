@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto'
 import { MOCK_HTML_MAX_BYTES, MOCK_RUNTIME } from '@yoda/shared'
 import { describe, expect, it } from 'vitest'
-import { maskMockData, MOCK_CSP, MOCK_RUNTIME_HASH, mockDataProblems, mockDocument, sanitizeMockHtml, storedMock, thaiIdValid } from '../src/workspace/mock.js'
+import { parse } from 'parse5'
+import { maskMockData, MOCK_CSP, MOCK_RUNTIME_HASH, mockDataProblems, mockDocument, mockMarkupSafe, sanitizeMockHtml, storedMock, thaiIdValid } from '../src/workspace/mock.js'
 import { inlinePrototypePage, protoPath } from '../src/workspace/screens.js'
 
 /**
@@ -68,6 +69,54 @@ describe('mock page sanitizer', () => {
     expect(storedMock(sanitizeMockHtml(once))).toBe(once)
   })
 
+  // Security review of PR #181, B1: style text inside <svg> is markup, so a double-encoded tag survived two passes.
+  it('B1: an encoded tag in svg style text never becomes an element, in any encoding or number of passes', () => {
+    const payloads = [
+      '<svg><style>&amp;lt;meta http-equiv="refresh" content="0;url=https://attacker.example/x"&amp;gt;</style></svg><p>hi</p>',
+      '<svg><style>&lt;meta http-equiv="refresh" content="0;url=https://attacker.example/x"&gt;</style></svg><p>hi</p>',
+      '<svg><style>&amp;amp;lt;meta http-equiv=refresh content="0;url=https://attacker.example/x"&amp;amp;gt;</style></svg><p>hi</p>',
+      '<svg><style>&amp;lt;img src=x onerror=alert(1)&amp;gt;&amp;lt;a href="https://attacker.example"&amp;gt;a&amp;lt;/a&amp;gt;&amp;lt;form action="https://attacker.example"&amp;gt;</style></svg><p>hi</p>',
+      '<svg><title>&amp;lt;meta http-equiv="refresh" content="0;url=https://attacker.example/x"&amp;gt;</title></svg><p>hi</p>',
+      '<math><mtext><style>&amp;lt;meta http-equiv=refresh content="0;url=https://attacker.example/x"&amp;gt;</style></mtext></math><p>hi</p>',
+      '<style>&lt;/style&gt;&lt;meta http-equiv=refresh content="0;url=https://attacker.example/x"&gt;</style><p>hi</p>',
+    ]
+    const tags = (html: string) => {
+      const out: string[] = []
+      const walk = (n: { nodeName: string; tagName?: string; childNodes?: unknown[] }) => {
+        if (n.tagName) out.push(n.tagName.toLowerCase())
+        for (const c of (n.childNodes ?? []) as (typeof n)[]) walk(c)
+      }
+      walk(parse(html) as unknown as { nodeName: string })
+      return out
+    }
+    for (const p of payloads) {
+      let html = page(p)
+      // Stored, then framed (sanitized again), then once more: the same page each time (a fixed point).
+      for (let i = 0; i < 3; i++) {
+        const again = storedMock(sanitizeMockHtml(html))
+        expect(again, p).toBe(html)
+        html = again
+      }
+      expect(mockMarkupSafe(html), p).toBe(true)
+      for (const t of tags(html)) expect(['html', 'head', 'body', 'p', 'svg', 'title', 'style'], `${p} → ${t}`).toContain(t)
+      expect(html.toLowerCase(), p).not.toMatch(/<(?:meta|img|a|form)[\s>/]/)
+      expect(html).toContain('<p>hi</p>')
+    }
+    // Style inside svg is dropped, and the page says so.
+    expect(sanitizeMockHtml('<svg><style>.a{fill:red}</style><path d="M0 0"/></svg>').removed).toContain('<style> inside <svg>')
+    // Valid CSS keeps working (child selectors use `>`); only `<` goes.
+    expect(page('<p>x</p>', '<style>.a > .b{color:red}</style>')).toContain('.a > .b{color:red}')
+  })
+
+  it('the final check refuses markup with an element or attribute not on the lists', () => {
+    expect(mockMarkupSafe('<html><body><p>ok</p><svg><path d="M0"/></svg></body></html>')).toBe(true)
+    expect(mockMarkupSafe('<html><body><meta http-equiv="refresh" content="0"></body></html>')).toBe(false)
+    expect(mockMarkupSafe('<html><body><svg><style>.a{}</style></svg></body></html>')).toBe(false)
+    expect(mockMarkupSafe('<html><body><p onclick="x">a</p></body></html>')).toBe(false)
+    expect(mockMarkupSafe('<html><body><img src="https://x.example/a.png"></body></html>')).toBe(false)
+    expect(mockMarkupSafe('<html><body><img src="data:image/png;base64,AAAA"></body></html>')).toBe(true)
+  })
+
   it('refuses a page over the size cap', () => {
     expect(() => page('x'.repeat(MOCK_HTML_MAX_BYTES + 10))).toThrow('mock_too_large')
   })
@@ -83,9 +132,10 @@ describe('the frame document', () => {
     const head = doc.slice(0, doc.indexOf('<meta charset'))
     expect(head).toContain('<meta http-equiv="Content-Security-Policy"')
     expect(head.indexOf('Content-Security-Policy')).toBeLessThan(200)
-    // One script: Yoda's, last in the body.
+    // One script that runs: Yoda's, last in the body. The page is only JSON data before it (never markup).
     expect(doc.match(/<script>/g)).toHaveLength(1)
     expect(doc).toContain(`<script>${MOCK_RUNTIME}</script></body></html>`)
+    expect(doc).toMatch(/<body><script type="application\/json" id="yoda-page">\{"head":"","body":"\\u003cp\\u003ex\\u003c\/p\\u003e"\}<\/script><script>/)
     // The state is a bare id.
     expect(doc).toContain('data-yoda-state="listscriptalert1script"')
   })
@@ -94,7 +144,11 @@ describe('the frame document', () => {
     const doc = mockDocument('<html><head><script>alert(1)</script></head><body><img src=x onerror=alert(1)><p>ok</p></body></html>')
     expect(doc.match(/<script>/g)).toHaveLength(1)
     expect(doc).not.toContain('onerror')
-    expect(doc).toContain('<p>ok</p>')
+    expect(doc).toContain('\\u003cp\\u003eok\\u003c/p\\u003e')
+    // Nothing of the page is markup in the frame document: no `<` between the JSON script's tags.
+    const json = doc.slice(doc.indexOf('id="yoda-page">') + 15, doc.indexOf('</script>'))
+    expect(json).not.toContain('<')
+    expect(JSON.parse(json)).toMatchObject({ body: expect.stringContaining('<p>ok</p>') })
   })
 })
 

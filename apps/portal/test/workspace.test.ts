@@ -11,6 +11,7 @@ import Questions from '../app/components/workspace/Questions.vue'
 import StoryMap from '../app/components/workspace/StoryMap.vue'
 import { diff7, sampleView, v6, v7 } from '../app/mockups/workspace/sample'
 import { renderMarkdown } from '../app/utils/markdown'
+import { frameLoadGuard, MOCK_FRAME_SANDBOX } from '../app/utils/mockFrame'
 import { chatClosedKey, EDIT_FIELDS, editOps, formOf, requirementTree, storyMap, workspaceErrorKey } from '../app/utils/workspace'
 
 // The requirements workspace (1.89.0): docs/design/requirements-workspace.md phase 1.
@@ -140,6 +141,20 @@ describe('the screens', () => {
     expect(await render(History, props)).toContain('workspace.history.restore(n=6)')
     expect(await render(History, { ...props, canEdit: false })).not.toContain('ws-restore')
     expect(await render(History, { ...props, viewing: 5 })).not.toContain('ws-agree-version')
+  })
+})
+
+describe('the mock frame (security review of PR #181, B1)', () => {
+  it('runs only scripts: no same origin, forms, popups or top navigation', () => {
+    expect(MOCK_FRAME_SANDBOX).toBe('allow-scripts')
+  })
+
+  it('a second load means the frame left its page; a new page starts over', () => {
+    const g = frameLoadGuard()
+    expect(g.left()).toBe(false)
+    expect(g.left()).toBe(true)
+    g.reset()
+    expect(g.left()).toBe(false)
   })
 })
 

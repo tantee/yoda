@@ -156,17 +156,80 @@ export function plainModel(m: WorkspaceModel): WorkspaceModel {
 // The mock frame's document (core wraps every stored page with it; the dev mockup wraps its samples the same way)
 
 /**
- * Yoda's script in the frame (the only script that runs there): shows the parts of the state looked at
- * (`data-state`), tells the portal the page's height, turns a click on `data-goto` into a click-through message and
- * stops every link and form. Messages go to the parent only; the parent checks they come from this frame.
+ * What a mock page may hold (core's sanitizer and the frame's own builder use the same lists). Elements not here are
+ * dropped; attributes not here (or in `MOCK_GLOBAL_ATTRS`, `aria-*`) are dropped. No link, base, meta, frame, form
+ * action or script is ever on these lists.
  */
-export const MOCK_RUNTIME = `(function(){var P=window.parent;function post(m){try{P.postMessage(m,'*')}catch(e){}}
-function size(){post({yoda:'height',h:Math.ceil(Math.max(document.documentElement.scrollHeight,document.body?document.body.scrollHeight:0))})}
-function show(st){var all=document.querySelectorAll('[data-state]');for(var i=0;i<all.length;i++){var el=all[i];var l=(el.getAttribute('data-state')||'').split(/\\s+/);el.style.display=l.indexOf(st)>=0?'':'none'}document.documentElement.setAttribute('data-yoda-state',st);size()}
-document.addEventListener('click',function(e){var t=e.target&&e.target.closest?e.target:null;if(!t)return;var g=t.closest('[data-goto]');if(g||t.closest('a,form,button[type=submit],input[type=submit]'))e.preventDefault();if(g)post({yoda:'goto',key:g.getAttribute('data-goto')})},true);
-document.addEventListener('submit',function(e){e.preventDefault()},true);
+export const MOCK_TAGS: readonly string[] = [
+  'style', 'title',
+  'div', 'span', 'p', 'a', 'button', 'input', 'label', 'select', 'option', 'optgroup', 'textarea', 'form', 'fieldset', 'legend',
+  'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol', 'li', 'dl', 'dt', 'dd', 'table', 'thead', 'tbody', 'tfoot', 'tr', 'th', 'td', 'caption',
+  'colgroup', 'col', 'img', 'header', 'footer', 'nav', 'main', 'section', 'article', 'aside', 'figure', 'figcaption', 'strong', 'em', 'b',
+  'i', 'u', 's', 'small', 'mark', 'code', 'pre', 'kbd', 'br', 'hr', 'sup', 'sub', 'blockquote', 'details', 'summary', 'progress', 'meter',
+  'time', 'abbr', 'cite', 'q', 'wbr',
+  // SVG drawing (icons): no use, image, foreignObject, a, script, style or animation.
+  'svg', 'g', 'path', 'rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon', 'text', 'tspan', 'defs', 'lineargradient', 'radialgradient', 'stop', 'clippath',
+]
+export const MOCK_GLOBAL_ATTRS: readonly string[] = ['class', 'id', 'style', 'title', 'role', 'lang', 'dir', 'hidden', 'tabindex', 'data-state', 'data-goto']
+export const MOCK_TAG_ATTRS: Readonly<Record<string, readonly string[]>> = {
+  img: ['src', 'alt', 'width', 'height'],
+  input: ['type', 'value', 'placeholder', 'checked', 'disabled', 'readonly', 'name', 'min', 'max', 'step', 'size', 'maxlength', 'required'],
+  button: ['type', 'disabled', 'name', 'value'],
+  select: ['multiple', 'disabled', 'name', 'size', 'required'],
+  option: ['value', 'selected', 'disabled', 'label'],
+  optgroup: ['label', 'disabled'],
+  textarea: ['rows', 'cols', 'placeholder', 'disabled', 'readonly', 'name', 'required'],
+  label: ['for'],
+  th: ['colspan', 'rowspan', 'scope'],
+  td: ['colspan', 'rowspan'],
+  col: ['span'],
+  colgroup: ['span'],
+  ol: ['start', 'reversed', 'type'],
+  li: ['value'],
+  progress: ['value', 'max'],
+  meter: ['value', 'max', 'min', 'low', 'high', 'optimum'],
+  time: ['datetime'],
+  details: ['open'],
+}
+export const MOCK_SVG_ATTRS: readonly string[] = [
+  'viewbox', 'width', 'height', 'fill', 'stroke', 'stroke-width', 'd', 'x', 'y', 'x1', 'y1', 'x2', 'y2', 'cx', 'cy', 'r', 'rx', 'ry', 'points',
+  'transform', 'opacity', 'fill-opacity', 'stroke-opacity', 'fill-rule', 'clip-rule', 'stroke-linecap', 'stroke-linejoin', 'stroke-dasharray',
+  'font-size', 'font-weight', 'text-anchor', 'dominant-baseline', 'offset', 'stop-color', 'stop-opacity', 'gradientunits', 'xmlns',
+  'preserveaspectratio', 'aria-hidden', 'focusable', 'clip-path',
+]
+
+const set = (l: readonly string[]) => JSON.stringify(Object.fromEntries(l.map((x) => [x, 1])))
+
+/**
+ * Yoda's script in the frame (the only script that runs there). The page never reaches the frame as markup: it comes
+ * as JSON data (`<script type="application/json">`, never run), is parsed by `DOMParser` into an inert document (no
+ * refresh, no load, no script there), and is **built again element by element** from the lists above with
+ * `createElement`, so a `meta` refresh, a `base`, a link or a frame cannot exist in the frame, whatever got past the
+ * sanitizer (security review of PR #181, B1). It then shows the parts of the state looked at (`data-state`), tells the
+ * portal the page's height, turns a click on `data-goto` into a click-through message and stops every link and form.
+ * Messages go to the parent only; the parent checks they come from this frame.
+ */
+export const MOCK_RUNTIME = `(function(){var P=window.parent,D=document;function post(m){try{P.postMessage(m,'*')}catch(e){}}
+var T=${set(MOCK_TAGS.filter((t) => t !== 'title'))},G=${set(MOCK_GLOBAL_ATTRS)},S=${set(MOCK_SVG_ATTRS.filter((a) => a !== 'xmlns'))},A=${JSON.stringify(Object.fromEntries(Object.entries(MOCK_TAG_ATTRS).map(([k, v]) => [k, Object.fromEntries(v.map((x) => [x, 1]))])))};
+var NS='http://www.w3.org/2000/svg';
+function okAttr(tag,n,v,svg){if(!(G[n]||/^aria-[a-z]{1,30}$/.test(n)||(svg?S[n]:(A[tag]&&A[tag][n]))))return false;if(/^on/.test(n))return false;
+if(tag==='img'&&n==='src'&&!/^data:image\\/(png|jpeg|jpg|gif|webp|svg\\+xml)[;,]/i.test(v))return false;
+if(svg&&n==='clip-path')return /^url\\(#[A-Za-z0-9_-]+\\)$/.test(v);if(svg&&/url\\s*\\(|javascript:/i.test(v))return false;return true}
+function build(n,svg,depth){if(depth>80)return null;if(n.nodeType===3)return D.createTextNode(n.nodeValue);if(n.nodeType!==1)return null;
+var tag=String(n.localName||'').toLowerCase(),inSvg=svg||tag==='svg';if(!T[tag]||(inSvg&&tag==='style'))return null;
+var el=inSvg?D.createElementNS(NS,n.localName):D.createElement(tag);if(tag==='style'){el.textContent=n.textContent;return el}
+for(var i=0;i<n.attributes.length;i++){var a=n.attributes[i],nm=a.name.toLowerCase(),v=a.value;if(!okAttr(tag,nm,v,inSvg))continue;if(tag==='button'&&nm==='type')v='button';try{el.setAttribute(nm,v)}catch(e){}}
+for(var c=n.firstChild;c;c=c.nextSibling){var k=build(c,inSvg,depth+1);if(k)el.appendChild(k)}return el}
+var src=D.getElementById('yoda-page'),page={head:'',body:''};try{page=JSON.parse(src?src.textContent:'{}')}catch(e){}if(src&&src.parentNode)src.parentNode.removeChild(src);
+var inert=new DOMParser().parseFromString('<!doctype html><html><head>'+String(page.head||'')+'</head><body>'+String(page.body||'')+'</body></html>','text/html');
+for(var h=inert.head?inert.head.firstChild:null;h;h=h.nextSibling){if(h.nodeType===1&&h.localName==='style'){var st=build(h,false,0);if(st)D.head.appendChild(st)}}
+var frag=D.createDocumentFragment();for(var b=inert.body?inert.body.firstChild:null;b;b=b.nextSibling){var x=build(b,false,0);if(x)frag.appendChild(x)}D.body.insertBefore(frag,D.body.firstChild);
+function size(){post({yoda:'height',h:Math.ceil(Math.max(D.documentElement.scrollHeight,D.body?D.body.scrollHeight:0))})}
+function show(st){var all=D.querySelectorAll('[data-state]');for(var i=0;i<all.length;i++){var el=all[i];var l=(el.getAttribute('data-state')||'').split(/\\s+/);el.style.display=l.indexOf(st)>=0?'':'none'}D.documentElement.setAttribute('data-yoda-state',st);size()}
+D.addEventListener('click',function(e){var t=e.target&&e.target.closest?e.target:null;if(!t)return;var g=t.closest('[data-goto]');if(g||t.closest('a,form,button[type=submit],input[type=submit]'))e.preventDefault();if(g)post({yoda:'goto',key:g.getAttribute('data-goto')})},true);
+D.addEventListener('submit',function(e){e.preventDefault()},true);
 window.addEventListener('message',function(e){if(e.source!==P)return;var d=e.data;if(d&&d.yoda==='state'&&typeof d.state==='string')show(d.state)});
-show(document.documentElement.getAttribute('data-yoda-state')||'');window.addEventListener('load',size);if(window.ResizeObserver)new ResizeObserver(size).observe(document.documentElement)})();`
+show(D.documentElement.getAttribute('data-yoda-state')||'');window.addEventListener('load',size);if(window.ResizeObserver)new ResizeObserver(size).observe(D.documentElement)})();`
 
 /** The frame's policy for a runtime hash (`sha256-…`): nothing loads, connects, submits or frames; scripts only Yoda's. */
 export function mockCsp(runtimeHash: string): string {
@@ -193,10 +256,14 @@ export const MOCK_BASE_CSS = `html,body{margin:0;padding:0}body{font-family:'IBM
 
 
 const attr = (s: string) => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')
+/** JSON safe inside a `<script>` element: no `<`, `>` or `&` (so no `</script>` or `<!--`), no line separators. */
+export const scriptJson = (v: unknown) =>
+  JSON.stringify(v).replace(/</g, '\\u003c').replace(/>/g, '\\u003e').replace(/&/g, '\\u0026').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029')
 
 /**
  * A page (already sanitized: `head` and `body` as the sanitizer wrote them) as the frame's document: the CSP first in
- * the head, the fonts, the base styles, the page, and Yoda's script last. `state` is the state shown first.
+ * the head, the fonts, the base styles, then the page **as JSON data only** and Yoda's script, which builds the page
+ * from it (see `MOCK_RUNTIME`). No byte of the page is parsed as markup by the frame. `state` is the state shown first.
  */
 export function mockFrameDocument(page: { head: string; body: string }, opts: { csp: string; fontCss?: string; lang?: string; state?: string | null }): string {
   const state = (opts.state ?? '').toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 24)
@@ -204,8 +271,7 @@ export function mockFrameDocument(page: { head: string; body: string }, opts: { 
     `<!doctype html><html lang="${opts.lang === 'en' ? 'en' : 'th'}" data-yoda-state="${state}"><head>`,
     `<meta http-equiv="Content-Security-Policy" content="${attr(opts.csp)}">`,
     '<meta charset="utf-8"><meta name="referrer" content="no-referrer"><meta name="viewport" content="width=device-width, initial-scale=1">',
-    `<style>${opts.fontCss ?? ''}\n${MOCK_BASE_CSS}</style>`,
-    page.head,
-    `</head><body>${page.body}<script>${MOCK_RUNTIME}</script></body></html>`,
+    `<style>${(opts.fontCss ?? '').replace(/</g, '')}\n${MOCK_BASE_CSS}</style>`,
+    `</head><body><script type="application/json" id="yoda-page">${scriptJson({ head: page.head, body: page.body })}</script><script>${MOCK_RUNTIME}</script></body></html>`,
   ].join('')
 }

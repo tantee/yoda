@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { embeddedFontCss } from '@yoda/artifact-templates'
-import { MOCK_HTML_MAX_BYTES, MOCK_RUNTIME, mockCsp, mockFrameDocument } from '@yoda/shared'
+import { MOCK_GLOBAL_ATTRS, MOCK_HTML_MAX_BYTES, MOCK_RUNTIME, MOCK_SVG_ATTRS, MOCK_TAG_ATTRS, MOCK_TAGS, mockCsp, mockFrameDocument } from '@yoda/shared'
 import { parse } from 'parse5'
 
 /**
@@ -12,6 +12,9 @@ import { parse } from 'parse5'
  * - it is **shown only inside Yoda's own wrapper** (`mockDocument`), sanitized again: a CSP `<meta>` first in the head
  *   (`default-src 'none'`, scripts only Yoda's own by its hash, images and fonts only `data:`, no connections, forms
  *   or frames), the embedded fonts, and Yoda's small script for the states and the click-through;
+ * - the frame never parses the page as markup: it gets it as JSON data, and Yoda's script builds it element by element
+ *   from the same allow-lists (`MOCK_TAGS`…), so nothing that slipped past the sanitizer can refresh, link or load
+ *   (security review of PR #181, B1; checked in Chromium by test/mock-frame-browser.test.ts);
  * - the portal puts it in an `<iframe sandbox="allow-scripts">` (opaque origin: no cookie, storage or API of the portal)
  *   through `srcdoc`; it is never served from a URL of the portal.
  * The page's own scripts are never kept: states are `data-state` marks Yoda's script shows and hides, so nothing the AI
@@ -21,52 +24,15 @@ import { parse } from 'parse5'
 type Attr = { name: string; value: string }
 type Node = { nodeName: string; tagName?: string; attrs?: Attr[]; childNodes?: Node[]; value?: string; namespaceURI?: string; content?: Node }
 
-/** Elements kept (their attributes checked). Anything else is dropped with what it holds (DROP) or unwrapped. */
-const KEEP = new Set(
-  [
-    'html', 'head', 'body', 'style', 'title',
-    'div', 'span', 'p', 'a', 'button', 'input', 'label', 'select', 'option', 'optgroup', 'textarea', 'form', 'fieldset', 'legend',
-    'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol', 'li', 'dl', 'dt', 'dd', 'table', 'thead', 'tbody', 'tfoot', 'tr', 'th', 'td', 'caption',
-    'colgroup', 'col', 'img', 'header', 'footer', 'nav', 'main', 'section', 'article', 'aside', 'figure', 'figcaption', 'strong', 'em', 'b',
-    'i', 'u', 's', 'small', 'mark', 'code', 'pre', 'kbd', 'br', 'hr', 'sup', 'sub', 'blockquote', 'details', 'summary', 'progress', 'meter',
-    'time', 'abbr', 'cite', 'q', 'wbr',
-    // SVG drawing (icons): no use, image, foreignObject, a, script or animation.
-    'svg', 'g', 'path', 'rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon', 'text', 'tspan', 'defs', 'lineargradient', 'radialgradient', 'stop', 'clippath',
-  ],
-)
+/** Elements kept (their attributes checked; the lists are shared with the frame's builder). Anything else is dropped with what it holds (DROP) or unwrapped. */
+const KEEP = new Set(['html', 'head', 'body', ...MOCK_TAGS])
 /** Dropped with everything inside (their content is not page text). */
 const DROP = new Set(['script', 'noscript', 'template', 'iframe', 'frame', 'frameset', 'object', 'embed', 'applet', 'link', 'base', 'meta', 'portal', 'fencedframe', 'audio', 'video', 'source', 'track', 'canvas', 'math', 'foreignobject', 'image', 'use', 'animate', 'set', 'animatemotion', 'animatetransform', 'feimage', 'xmp', 'plaintext', 'noembed', 'noframes', 'param', 'dialog', 'slot', 'svg:script'])
 const VOID = new Set(['br', 'hr', 'img', 'input', 'col', 'wbr'])
 
-const GLOBAL_ATTRS = new Set(['class', 'id', 'style', 'title', 'role', 'lang', 'dir', 'hidden', 'tabindex', 'data-state', 'data-goto'])
-const ATTRS: Record<string, Set<string>> = {
-  img: new Set(['src', 'alt', 'width', 'height']),
-  input: new Set(['type', 'value', 'placeholder', 'checked', 'disabled', 'readonly', 'name', 'min', 'max', 'step', 'size', 'maxlength', 'required']),
-  button: new Set(['type', 'disabled', 'name', 'value']),
-  select: new Set(['multiple', 'disabled', 'name', 'size', 'required']),
-  option: new Set(['value', 'selected', 'disabled', 'label']),
-  optgroup: new Set(['label', 'disabled']),
-  textarea: new Set(['rows', 'cols', 'placeholder', 'disabled', 'readonly', 'name', 'required']),
-  label: new Set(['for']),
-  th: new Set(['colspan', 'rowspan', 'scope']),
-  td: new Set(['colspan', 'rowspan']),
-  col: new Set(['span']),
-  colgroup: new Set(['span']),
-  ol: new Set(['start', 'reversed', 'type']),
-  li: new Set(['value']),
-  progress: new Set(['value', 'max']),
-  meter: new Set(['value', 'max', 'min', 'low', 'high', 'optimum']),
-  time: new Set(['datetime']),
-  details: new Set(['open']),
-}
-const SVG_ATTRS = new Set(
-  [
-    'viewbox', 'width', 'height', 'fill', 'stroke', 'stroke-width', 'd', 'x', 'y', 'x1', 'y1', 'x2', 'y2', 'cx', 'cy', 'r', 'rx', 'ry', 'points',
-    'transform', 'opacity', 'fill-opacity', 'stroke-opacity', 'fill-rule', 'clip-rule', 'stroke-linecap', 'stroke-linejoin', 'stroke-dasharray',
-    'font-size', 'font-weight', 'text-anchor', 'dominant-baseline', 'offset', 'stop-color', 'stop-opacity', 'gradientunits', 'xmlns',
-    'preserveaspectratio', 'aria-hidden', 'focusable', 'clip-path',
-  ],
-)
+const GLOBAL_ATTRS = new Set(MOCK_GLOBAL_ATTRS)
+const ATTRS: Record<string, Set<string>> = Object.fromEntries(Object.entries(MOCK_TAG_ATTRS).map(([k, v]) => [k, new Set(v)]))
+const SVG_ATTRS = new Set(MOCK_SVG_ATTRS)
 const INPUT_TYPES = new Set(['text', 'search', 'email', 'tel', 'number', 'date', 'time', 'datetime-local', 'month', 'week', 'checkbox', 'radio', 'password', 'range', 'color', 'button', 'reset', 'submit', 'hidden'])
 const DATA_IMAGE = /^data:image\/(?:png|jpeg|jpg|gif|webp|svg\+xml)(?:;base64)?,[A-Za-z0-9+/=%._~!$&'()*,;:@-]*$/i
 
@@ -78,7 +44,8 @@ const DATA_IMAGE = /^data:image\/(?:png|jpeg|jpg|gif|webp|svg\+xml)(?:;base64)?,
 export function cleanCss(css: string): string {
   return css
     .replace(/\\/g, '')
-    .replace(/<\//g, '<\\/')
+    // No `<` at all (valid CSS never needs one): style text can then never hold a tag, in any parse (review of PR #181, B1).
+    .replace(/</g, '')
     .replace(/@import[^;{}]*;?/gi, '')
     .replace(/@namespace[^;{}]*;?/gi, '')
     .replace(/@font-face\s*\{[^}]*\}/gi, '')
@@ -129,7 +96,7 @@ function keptAttrs(tag: string, attrs: Attr[], svg: boolean, removed: Set<string
  * Sanitizes a mock page (an allow-list over parse5's parse): its head's styles and title, and its body. What was
  * taken out is listed (scripts, links, outside images…) so the AI or the person can be told.
  */
-export function sanitizeMockHtml(raw: string): Sanitized {
+function onePass(raw: string): Sanitized {
   const removed = new Set<string>()
   const doc = parse(raw.slice(0, MOCK_HTML_MAX_BYTES * 3)) as unknown as Node
   const html = doc.childNodes?.find((n) => n.nodeName === 'html')
@@ -147,6 +114,11 @@ export function sanitizeMockHtml(raw: string): Sanitized {
     }
     const kids = () => (n.childNodes ?? []).map((c) => emit(c, inSvg, depth + 1)).join('')
     if (!KEEP.has(tag)) return kids()
+    if (tag === 'style' && inSvg) {
+      // Inside <svg> a style's text is markup, not raw text: a `<` there becomes a tag on the next parse (B1). Dropped.
+      removed.add('<style> inside <svg>')
+      return ''
+    }
     if (tag === 'style') {
       const css = (n.childNodes ?? []).map((c) => c.value ?? '').join('')
       return `<style>${cleanCss(css)}</style>`
@@ -168,11 +140,56 @@ export function sanitizeMockHtml(raw: string): Sanitized {
   return { head: headOut, body: bodyOut, removed: [...removed] }
 }
 
+const joined = (s: Sanitized) => `<!doctype html><html><head>${s.head}</head><body>${s.body}</body></html>`
+
+/** Attributes no kept element may ever carry, whatever the lists say (checked on the final output). */
+const NEVER_ATTR = /^(?:on|href$|src$|srcdoc$|action$|formaction$|http-equiv$|xlink:|xmlns:|content$|target$|ping$|download$)/
+
+/** Every element of a parse of `html` is on the kept lists, with no navigating attribute and no `<` in style text. */
+export function mockMarkupSafe(html: string): boolean {
+  const walk = (n: Node, svg: boolean): boolean => {
+    if (n.nodeName === '#text' || n.nodeName === '#comment' || n.nodeName === '#documentType') return true
+    const tag = (n.tagName ?? n.nodeName).toLowerCase()
+    const inSvg = svg || tag === 'svg'
+    if (n.nodeName !== '#document' && !KEEP.has(tag)) return false
+    if (tag === 'style' && (inSvg || (n.childNodes ?? []).some((c) => (c.value ?? '').includes('<')))) return false
+    for (const a of n.attrs ?? []) {
+      const name = a.name.toLowerCase()
+      if (NEVER_ATTR.test(name) && !(tag === 'img' && name === 'src' && DATA_IMAGE.test(a.value.trim()))) return false
+    }
+    return (n.childNodes ?? []).every((c) => walk(c, inSvg))
+  }
+  return walk(parse(html) as unknown as Node, false)
+}
+
+/**
+ * Sanitizes a mock page (an allow-list over parse5's parse): its head's styles and title, and its body. What was
+ * taken out is listed (scripts, links, outside images…) so the AI or the person can be told. The pass runs again on
+ * its own output until nothing changes (a fixed point: what the browser parses is what was checked), and the final
+ * output is parsed once more and checked element by element; a page that does not settle, or fails that check, is
+ * emptied (security review of PR #181, B1).
+ */
+export function sanitizeMockHtml(raw: string): Sanitized {
+  let s = onePass(raw)
+  const removed = new Set(s.removed)
+  for (let i = 0; i < 4; i++) {
+    const next = onePass(joined(s))
+    next.removed.forEach((r) => removed.add(r))
+    if (next.head === s.head && next.body === s.body) {
+      if (mockMarkupSafe(joined(next))) return { ...next, removed: [...removed] }
+      break
+    }
+    s = next
+  }
+  removed.add('unsafe markup')
+  return { head: '', body: '', removed: [...removed] }
+}
+
 /** The kept page as one string (what a round stores). Throws `mock_too_large` when it is over the limit. */
 export { MOCK_RUNTIME }
 
 export function storedMock(s: Sanitized): string {
-  const out = `<!doctype html><html><head>${s.head}</head><body>${s.body}</body></html>`
+  const out = joined(s)
   if (Buffer.byteLength(out) > MOCK_HTML_MAX_BYTES) throw new Error('mock_too_large')
   return out
 }

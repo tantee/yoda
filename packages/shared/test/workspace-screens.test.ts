@@ -8,6 +8,8 @@ import {
   mockCsp,
   mockFrameDocument,
   MOCK_RUNTIME,
+  MOCK_TAGS,
+  scriptJson,
   plainModel,
   srsMarkdown,
   stateMermaid,
@@ -145,5 +147,20 @@ describe('the mock frame', () => {
     expect(doc).toContain(`script-src 'sha256-abc'`)
     expect(doc).toContain('data-yoda-state="ax"')
     expect(doc.endsWith(`<script>${MOCK_RUNTIME}</script></body></html>`)).toBe(true)
+  })
+
+  it('carries the page as JSON data only: nothing of it is markup in the frame document (review of PR #181, B1)', () => {
+    const body = '</script><meta http-equiv="refresh" content="0;url=https://x.example"><!-- \u2028'
+    const doc = mockFrameDocument({ head: '<style>a<b</style>', body }, { csp: mockCsp('sha256-abc') })
+    expect(doc).not.toContain('<meta http-equiv="refresh"')
+    expect(doc.match(/<\/script>/g)).toHaveLength(2)
+    const json = doc.slice(doc.indexOf('id="yoda-page">') + 15, doc.indexOf('</script>'))
+    expect(json).not.toMatch(/[<>&\u2028\u2029]/)
+    expect(JSON.parse(json)).toEqual({ head: '<style>a<b</style>', body })
+    expect(scriptJson('<&>')).toBe('"\\u003c\\u0026\\u003e"')
+    // The frame's builder never knows a meta, base, link, frame, script or form action.
+    for (const t of ['meta', 'base', 'link', 'iframe', 'script', 'object', 'embed', 'foreignobject', 'use', 'image']) expect(MOCK_TAGS).not.toContain(t)
+    expect(MOCK_RUNTIME).toContain('new DOMParser()')
+    expect(() => new Function(MOCK_RUNTIME)).not.toThrow()
   })
 })
