@@ -12,7 +12,7 @@ import { deliverable } from '../src/routes/stream.js'
 import { ASK_SECONDS_MAX, askTask } from '../src/work/briefing.js'
 import { checkPhasePlan, runPhasePlan } from '../src/work/phases.js'
 import { turnStream } from './ai-mocks.js'
-import { classicDesignStep, mockModels, resetDb, testConfig, testDb } from './helpers.js'
+import { classicDesignStep, mockModels, resetDb, seedWorkflow193, testConfig, testDb } from './helpers.js'
 import { acceptStepAdvance, auth, login, makeApp, type Who } from './support.js'
 
 /**
@@ -150,6 +150,7 @@ const runsOf = async (col: 'workItemId' | 'agendaItemId' | 'taskId', id: string)
 describe('agentic steps wave 2: the phase plan', () => {
   beforeEach(async () => {
     await resetDb(await testDb())
+    await seedWorkflow193(await testDb())
     await boot()
   }, 60_000)
   afterEach(async () => {
@@ -264,6 +265,7 @@ const MEETING = '2099-01-15T09:00:00+07:00'
 describe('agentic steps wave 2: the agenda deck', () => {
   beforeEach(async () => {
     await resetDb(await testDb())
+    await seedWorkflow193(await testDb())
     await boot(['agenda-deck'])
   }, 60_000)
   afterEach(async () => {
@@ -336,6 +338,7 @@ describe('agentic steps wave 2: the agenda deck', () => {
 describe('agentic steps wave 2: ถาม AI', () => {
   beforeEach(async () => {
     await resetDb(await testDb())
+    await seedWorkflow193(await testDb())
     // The web on (a search backend nobody answers: these tests only send queries the filter refuses).
     await boot([], { webEnabled: true, webSearchBackend: 'searxng', webSearxngUrl: 'http://127.0.0.1:9' })
   }, 60_000)

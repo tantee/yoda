@@ -15,7 +15,7 @@ import { InlineJobQueue } from '../src/jobs/queue.js'
 import { LiveBus } from '../src/live/bus.js'
 import { newRunnerToken } from '../src/runners/tokens.js'
 import { turnStream } from './ai-mocks.js'
-import { classicDesignStep, mockModels, resetDb, testConfig, testDb } from './helpers.js'
+import { classicDesignStep, mockModels, resetDb, seedWorkflow193, testConfig, testDb } from './helpers.js'
 import { acceptStepAdvance, auth, login, makeApp, type Who } from './support.js'
 
 /** A requirements draft that passes every check (two acceptance criteria, Assumptions, the form and the meta note). */
@@ -194,6 +194,7 @@ const PLAN = toolCall('update_plan', {
 describe('agentic steps: task drafts', () => {
   beforeEach(async () => {
     await resetDb(await testDb())
+    await seedWorkflow193(await testDb())
   })
   afterEach(async () => {
     await queue.drain()
@@ -467,6 +468,7 @@ describe('agentic steps: task drafts', () => {
 describe('agentic steps: scoping and settings', () => {
   beforeEach(async () => {
     await resetDb(await testDb())
+    await seedWorkflow193(await testDb())
   })
   afterEach(async () => {
     await queue.drain()
@@ -611,6 +613,7 @@ describe('agentic steps: scoping and settings', () => {
 describe('agentic steps: discussion briefs', () => {
   beforeEach(async () => {
     await resetDb(await testDb())
+    await seedWorkflow193(await testDb())
   })
   afterEach(async () => {
     await queue.drain()
@@ -667,6 +670,7 @@ describe('agentic steps: review fixes', () => {
 
   beforeEach(async () => {
     await resetDb(await testDb())
+    await seedWorkflow193(await testDb())
   })
   afterEach(async () => {
     const db = await testDb()
@@ -903,6 +907,7 @@ describe('agentic steps: review fixes', () => {
 describe('agentic steps: stopping a brief (review #12)', () => {
   beforeEach(async () => {
     await resetDb(await testDb())
+    await seedWorkflow193(await testDb())
   })
   afterEach(async () => {
     await queue.drain()

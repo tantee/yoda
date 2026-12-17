@@ -6,7 +6,7 @@ import { eq } from 'drizzle-orm'
 import { attachments, events, mergeRequests, projectRepos, proposals, tasks, workflowTemplates, workItemRepos } from '../src/db/schema.js'
 import { createProposal } from '../src/proposals/service.js'
 import { runWork } from '../src/work/context.js'
-import { resetDb, testDb } from './helpers.js'
+import { resetDb, testDb, seedWorkflow193 } from './helpers.js'
 import { acceptStepAdvance, auth, login, makeApp, type Who } from './support.js'
 
 let app: FastifyInstance
@@ -83,6 +83,7 @@ async function withReleaseNote(): Promise<void> {
 describe('requesters in the workflow', () => {
   beforeEach(async () => {
     await resetDb(await testDb())
+    await seedWorkflow193(await testDb())
     app = await makeApp()
     admin = await login(app, 'boss')
     pm = await login(app, 'pm', { staff: true })

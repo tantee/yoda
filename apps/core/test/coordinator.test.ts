@@ -7,7 +7,7 @@ import { agentRuns, aiCalls, coordinatorLog, coordinatorStates, events, mergeReq
 import { InlineJobQueue } from '../src/jobs/queue.js'
 import { aboveDepartment, capsOf, coordinatorDigest, coordinatorSweep, coordinatorTick } from '../src/coordinator/service.js'
 import { diffObservation, observe, planNotifications, signalText, type PhaseFact } from '../src/coordinator/observe.js'
-import { classicDesignStep, resetDb, testDb } from './helpers.js'
+import { classicDesignStep, resetDb, seedWorkflow193, testDb } from './helpers.js'
 import { acceptStepAdvance, auth, login, makeApp, type Who } from './support.js'
 
 // The phase coordinator, phase A (watch): docs/design/phase-coordinator-proposal.md.
@@ -251,6 +251,7 @@ const myNotes = async (who: Who) => (await testDb()).select().from(notifications
 describe('phase coordinator (phase A: watch)', { timeout: 120_000 }, () => {
   beforeEach(async () => {
     await resetDb(await testDb())
+    await seedWorkflow193(await testDb())
     app = await makeApp({
       jobs: new InlineJobQueue({
         onError: (err, name, id) => console.warn(`test job ${name} ${id} failed`, err),

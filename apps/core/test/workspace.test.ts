@@ -11,7 +11,7 @@ import { InlineJobQueue } from '../src/jobs/queue.js'
 import { LiveBus } from '../src/live/bus.js'
 import { bangkokDay } from '../src/work/briefing.js'
 import { turnStream } from './ai-mocks.js'
-import { mockModels, resetDb, testConfig, testDb } from './helpers.js'
+import { mockModels, resetDb, testConfig, testDb, seedWorkflow193 } from './helpers.js'
 import { acceptStepAdvance, auth, login, makeApp, type Who } from './support.js'
 
 /**
@@ -127,6 +127,7 @@ async function open(who: Who, taskId: string): Promise<WorkspaceView> {
 describe('requirements workspace', () => {
   beforeEach(async () => {
     await resetDb(await testDb())
+    await seedWorkflow193(await testDb())
     await boot()
   }, 60_000)
   afterEach(async () => {
@@ -220,6 +221,10 @@ describe('requirements workspace', () => {
     expect(view).toMatchObject({ headN: 5, versions: expect.arrayContaining([expect.objectContaining({ n: 5, source: 'restore', summary: 'กลับไปใช้ฉบับ 1', removed: 1, changed: 2 })]) })
     expect(view.model.rules).toEqual([])
     expect((await call(dev, 'GET', `/workspaces/${ws.id}/versions/4`)).json().model.rules).toHaveLength(1)
+    // Ids are never given out twice (re-review of PR #182, N4): a rule added after the restore is BR-2, not BR-1 again.
+    res = await edit(ba, 5, [{ op: 'add', kind: 'rule', fields: { title: 'แจ้งเตือนก่อนนัด 1 วัน', stories: ['US-1'] } }])
+    expect(res.statusCode, res.body).toBe(200)
+    expect((res.json().workspace as WorkspaceView).model.rules.map((r) => r.id)).toEqual(['BR-2'])
   }, 60_000)
 
   it('an agreed version is never folded into; the hand-off needs an agreed version and submits the SRS with the requirements form', async () => {

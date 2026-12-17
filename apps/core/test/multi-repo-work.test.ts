@@ -21,7 +21,7 @@ import { refreshMrHealth, sweepMrPipelines } from '../src/streams/health.js'
 import { autoFixPipeline } from '../src/work/followups.js'
 import { acceptRunnerResultAsSystem } from '../src/work/engine.js'
 import { FakeGitLab, startFakeGitLab } from './fake-gitlab.js'
-import { classicDesignStep, resetDb, testDb } from './helpers.js'
+import { classicDesignStep, resetDb, seedWorkflow193, testDb } from './helpers.js'
 import { acceptStepAdvance, auth, login, makeApp, type Who } from './support.js'
 
 /** 1.79.2: a pipeline state the host reported for the merge request's current head (readiness trusts only that). */
@@ -113,6 +113,7 @@ async function run(itemId: string, opts: { repoId: string | null; text?: string;
 
 beforeEach(async () => {
   await resetDb(await testDb())
+  await seedWorkflow193(await testDb())
   fake = await startFakeGitLab()
   fake.addProject(API, API_ID)
   fake.addProject(WEB, WEB_ID)

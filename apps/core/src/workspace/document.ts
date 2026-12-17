@@ -10,6 +10,7 @@ import { recordEvent, runWork } from '../work/context.js'
 import { submitTask } from '../work/engine.js'
 import { designDocument, designHandOff, type HandOffDeps } from './design-document.js'
 import { aiBlocked, canEditWorkspace, lockWorkspace, requireOpenProject, takeIntroTurn, versionOf, visibleWorkspace } from './service.js'
+import { closeOpenAsks } from './asks.js'
 
 /**
  * The SRS from a workspace version (1.89.0, §9): the sections, tables and diagrams by template from the model (no AI
@@ -110,6 +111,8 @@ export async function handOff(deps: HandOffDeps, me: Me, id: string, input: z.in
     if (locked.agreedN !== input.n) throw invalidState('not_newest_agreed')
     await submitTask(ctx, me, taskId, { text, attachmentIds: [], data: toRequirementsData(model), workspace: { workspaceId: ws.id, versionN: input.n } }, undefined, langs.team)
     await recordEvent(ctx, { type: 'workspace.handed_off', projectId: ws.projectId, workItemId: ws.workItemId, taskId, payload: { workspaceId: ws.id, n: input.n } })
+    // 1.94.0: questions still waiting on the requester are no longer needed (their page says so).
+    await closeOpenAsks(ctx, ws.id)
   })
   return { taskId }
 }

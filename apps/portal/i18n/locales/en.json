@@ -991,7 +991,12 @@
       "pinned": "Comment pinned on the design",
       "pin_resolved": "Design comment resolved",
       "sent_back": "Requirement sent back from the design",
-      "rebased": "Design moved onto newer requirements"
+      "rebased": "Design moved onto newer requirements",
+      "drafted": "Yoda's AI drafted the first version of the requirement",
+      "draft_started": "Yoda's AI started the first draft of the requirement",
+      "asked": "The questions were sent to the requester",
+      "ask_answered": "The requester answered the questions",
+      "ask_closed": "The questions to the requester were closed"
     },
     "request": {
       "filed": "Request filed in the inbox",
@@ -1504,7 +1509,9 @@
     "subtitle": "What the IT team is waiting for you to answer or accept",
     "askedBy": "IT team",
     "sentAt": "Sent to you {date}",
-    "open": "View request"
+    "open": "View request",
+    "asksTitle": "Questions from the team",
+    "askCount": "{n} question(s) for you"
   },
   "requests": {
     "pendingTitle": "Sent",
@@ -5999,6 +6006,7 @@
       "repeat_twice": "Only one step may repeat per phase ({step}).",
       "repeat_optional": "Step {step} repeats per phase and cannot be optional.",
       "repeat_defect": "A defect workflow cannot repeat a step per phase ({step}).",
+      "ai_draft_not_workspace": "Task {task}: only a task worked in the requirements workspace can start with an AI draft",
       "workspace_not_staff_human": "Task {task}: a workspace is for a team member's task (not the requester's); an AI task may only draft the design's first version"
     },
     "policy": {
@@ -6064,7 +6072,9 @@
     "workspaceHint": "Opens a workspace (AI chat, diagrams, versions and the document) for whoever does this task; an AI task may only draft the design's first version",
     "workspaceNone": "None",
     "workspaceRequirements": "Requirements (story map, flows, SRS)",
-    "workspaceDesign": "System design (components, sequences, tables, API)"
+    "workspaceDesign": "System design (components, sequences, tables, API)",
+    "aiDraft": "AI drafts it when the task starts",
+    "aiDraftHint": "Yoda's AI drafts the requirement in the workspace when this task starts, so the step needs no separate draft task; the BA asks the requester from the workspace"
   },
   "workflowReport": {
     "open": "Overview",
@@ -10788,7 +10798,8 @@
       "noChange": "Nothing changed",
       "restore": "Go back to version {n}",
       "agree": "Agree version {n}",
-      "was": "was: {title}"
+      "was": "was: {title}",
+      "draft": "Yoda's AI, first draft"
     },
     "change": {
       "added": "Added",
@@ -10965,7 +10976,12 @@
       "unknownElement": "That element is not in the newest version",
       "tooManyPins": "Too many open comments; resolve some first",
       "notARequirement": "Only a requirement can be sent back",
-      "noWorkspace": "There is no design to review yet; wait for the SA's draft"
+      "noWorkspace": "There is no design to review yet; wait for the SA's draft",
+      "noRequester": "This work item has no requester to ask",
+      "noOpenQuestions": "No open questions for the requester to send",
+      "unknownQuestion": "One of the questions is no longer open for the requester",
+      "handedOff": "This step was already handed off",
+      "askLimit": "Too many asks today for this workspace. Try again tomorrow",      "headMoved": "The workspace changed after you read the questions. Open the send dialog again to read them as they are now",      "askTooLarge": "These questions are too long to send at once. Send fewer at a time"
     },
     "rowCol": {
       "name": "Name (code)",
@@ -11250,6 +11266,21 @@
     "sentBack": {
       "title": "{n} sent back from the design",
       "done": "Dealt with"
+    },
+    "drafting": "Yoda's AI is drafting the first version of the requirement. It shows here when it is ready; you can read along or start writing.",
+    "ask": {
+      "waiting": "Sent to {name}, waiting for answers: {ids}",
+      "answered": "The requester answered (version {n})",
+      "answeredNothing": "The requester answered (nothing new for the requirement)",
+      "who": "Questions for the requester go to {name}",
+      "noRequester": "This work item has no requester to ask",
+      "send": "Ask the requester ({n})",
+      "title": "Send the questions to {name}",
+      "hint": "Below is exactly what the requester will see: each question and what it holds up. Tick the ones to send. Check that none of them says anything only the team should know. The requester answers on a page with only these, and their answers come in as a new version.",
+      "tick": "Send {id}",
+      "sendTicked": "Send {n} question(s)",
+      "previewError": "Could not load the questions as the requester will see them. Try again.",
+      "note": "A note for the requester (optional)"
     }
   },
   "inbox": {
@@ -11409,6 +11440,23 @@
       },
       "filedBy": "Filed for you by {name}",
       "filedFor": "You filed this for {name}"
+    }
+  },
+  "askPage": {
+    "title": "Questions from the team",
+    "intro": "{who} needs your answers to {n} question(s) to finish the requirements of your request.",
+    "about": "This is about",
+    "answer": "Your answer",
+    "teamDecides": "Let the team decide",
+    "leftToTeam": "Left to the team",
+    "notAnswered": "(not answered)",
+    "sendHint": "You can send some answers and leave others blank. The team sees your answers at once.",
+    "send": "Send answers",
+    "thanks": "Thank you. Your answers reached the team ({date}).",
+    "closed": "These questions are no longer needed: the team has moved on. Nothing to do here.",
+    "errors": {
+      "closed": "These questions are no longer open",
+      "noAnswers": "Answer at least one question, or let the team decide"
     }
   }
 }

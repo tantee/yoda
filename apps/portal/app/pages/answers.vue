@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { TaskWithContext } from '@yoda/shared'
+import type { RequesterAskListItem, TaskWithContext } from '@yoda/shared'
 import { localized } from '~/utils/localized'
 import { answersByRequest, requesterTaskKind } from '~/utils/requests'
 
@@ -7,6 +7,8 @@ const { t, locale } = useI18n()
 const { dateTime } = useDateFormat()
 const api = useApi()
 const answers = ref<TaskWithContext[] | null>(null)
+/** 1.94.0: questions the BA sent from the requirements workspace (no task: they open the answer page). */
+const asks = ref<RequesterAskListItem[]>([])
 const loadError = ref('')
 const loadFailure = ref<unknown>(null)
 
@@ -14,9 +16,10 @@ let seq = 0
 async function load() {
   const mine = ++seq
   try {
-    const result = await api<TaskWithContext[]>('/me/answers')
+    const [result, open] = await Promise.all([api<TaskWithContext[]>('/me/answers'), api<RequesterAskListItem[]>('/me/asks').catch(() => [] as RequesterAskListItem[])])
     if (mine !== seq) return
     answers.value = result
+    asks.value = open
     loadError.value = ''
   } catch (e) {
     if (mine === seq) {
@@ -52,12 +55,31 @@ const groups = computed(() => answersByRequest(answers.value ?? []))
     <SkeletonList v-if="!answers && !loadError" :rows="3" />
 
     <template v-if="answers">
-      <v-card v-if="!answers.length" data-testid="answers-empty">
+      <section v-if="asks.length" class="ans-group mb-6" data-testid="ask-list">
+        <div class="ans-group__head">
+          <h2 class="ans-group__title text-subtitle-1">{{ t('answers.asksTitle') }}</h2>
+        </div>
+        <v-card>
+          <div v-for="a in asks" :key="a.id" class="ans-row" data-testid="ask-item">
+            <div class="ans-row__icon" aria-hidden="true"><v-icon icon="mdi-comment-question-outline" size="20" /></div>
+            <div class="ans-row__body">
+              <div class="ans-row__kind text-caption">{{ t('answers.askCount', { n: a.count }) }}</div>
+              <NuxtLink :to="`/questions/${a.id}`" class="ans-row__title">{{ a.workItemTitle }}</NuxtLink>
+              <div class="ans-row__meta text-body-2">
+                <span><v-icon icon="mdi-account-group-outline" size="16" aria-hidden="true" />{{ a.askedBy ?? t('answers.askedBy') }}</span>
+                <span class="tabular-nums"><v-icon icon="mdi-clock-outline" size="16" aria-hidden="true" />{{ t('answers.sentAt', { date: dateTime(a.sentAt) }) }}</span>
+              </div>
+            </div>
+            <v-btn color="primary" :to="`/questions/${a.id}`" class="ans-row__btn" data-testid="ask-btn">{{ t('requests.answer') }}</v-btn>
+          </div>
+        </v-card>
+      </section>
+      <v-card v-if="!answers.length && !asks.length" data-testid="answers-empty">
         <EmptyState icon="mdi-comment-check-outline" wisdom="empty" :title="t('answers.empty')" :text="t('answers.emptyText')">
           <v-btn variant="outlined" to="/requests">{{ t('nav.requests') }}</v-btn>
         </EmptyState>
       </v-card>
-      <div v-else class="ans-groups" data-testid="answer-list">
+      <div v-else-if="answers.length" class="ans-groups" data-testid="answer-list">
         <section v-for="g in groups" :key="g.workItemId" class="ans-group" data-testid="answer-group">
           <div class="ans-group__head">
             <h2 class="ans-group__title text-subtitle-1">{{ g.title }}</h2>

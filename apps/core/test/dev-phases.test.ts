@@ -9,7 +9,7 @@ import { InlineJobQueue } from '../src/jobs/queue.js'
 import { runPhasePlan, runPhaseSync } from '../src/work/phases.js'
 import { mergeGate } from '../src/releases/gate.js'
 import { definitionOf } from '../src/work/engine.js'
-import { classicDesignStep, resetDb, testDb } from './helpers.js'
+import { classicDesignStep, resetDb, seedWorkflow193, testDb } from './helpers.js'
 import { acceptStepAdvance, auth, login, makeApp, timelineOf, type Who } from './support.js'
 
 // Development phases (1.53.0): a design split into phases runs its dev step once per phase, each phase its own item.
@@ -97,6 +97,7 @@ async function finishPhase(childId: string): Promise<void> {
 describe('development phases', { timeout: 60_000 }, () => {
   beforeEach(async () => {
     await resetDb(await testDb())
+    await seedWorkflow193(await testDb())
     app = await makeApp({
       // The AI's phase plan is driven by hand (runPhasePlan with a scripted model).
       jobs: new InlineJobQueue({

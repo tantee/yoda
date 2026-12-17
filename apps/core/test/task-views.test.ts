@@ -3,7 +3,7 @@ import type { Task, TaskDraftResponse, TaskWithContext, WorkItemDetail } from '@
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { taskDrafts } from '../src/db/schema.js'
-import { resetDb, testDb } from './helpers.js'
+import { resetDb, testDb, seedWorkflow193 } from './helpers.js'
 import { acceptStepAdvance, auth, login, makeApp, type Who } from './support.js'
 
 let app: FastifyInstance
@@ -62,6 +62,7 @@ async function toAnswers(): Promise<string> {
 describe('task views', () => {
   beforeEach(async () => {
     await resetDb(await testDb())
+    await seedWorkflow193(await testDb())
     app = await makeApp()
     admin = await login(app, 'boss')
     pm = await login(app, 'pm', { staff: true })

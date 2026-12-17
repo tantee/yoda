@@ -9,7 +9,7 @@ import { InlineJobQueue } from '../src/jobs/queue.js'
 import { coordinatorTick } from '../src/coordinator/service.js'
 import { buildReplan } from '../src/coordinator/replan.js'
 import { planMergeOrder, type MergeInput } from '../src/coordinator/merge.js'
-import { classicDesignStep, resetDb, testDb } from './helpers.js'
+import { classicDesignStep, resetDb, seedWorkflow193, testDb } from './helpers.js'
 import { acceptStepAdvance, auth, login, makeApp, type Who } from './support.js'
 
 // The phase coordinator, phase D (re-plan, merge order, release): docs/design/phase-coordinator-proposal.md D2, D7, D11.
@@ -175,6 +175,7 @@ const ADD = (title: string, n = 2) => ({ change: true, reasonTh: 'มีงา�
 describe('phase coordinator (phase D: re-plan, merge order, release)', { timeout: 180_000 }, () => {
   beforeEach(async () => {
     await resetDb(await testDb())
+    await seedWorkflow193(await testDb())
     host.compareDiff.mockReset()
     host.compareDiff.mockResolvedValue({ files: [{ path: 'a.ts', oldPath: null, status: 'modified', diff: '+x' }], truncated: false, commits: [], commitsTruncated: false })
     host.updateChangeRequestBranch.mockReset()

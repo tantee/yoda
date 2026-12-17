@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import MockShell from '../task-views/MockShell.vue'
 import WorkspaceScreen from '~/components/workspace/Screen.vue'
-import { sampleDoc, sampleDocument, samplePlainView, sampleView, diff7 } from './sample'
+import AskForm from '~/components/questions/AskForm.vue'
+import { sampleAsk, sampleDoc, sampleDocument, samplePlainView, sampleView, diff7 } from './sample'
+import { shown } from '@yoda/shared'
 
 /**
  * Screenshots of the requirements workspace as built (1.89.0): the real screen with sample data. Registered by
@@ -10,15 +12,36 @@ import { sampleDoc, sampleDocument, samplePlainView, sampleView, diff7 } from '.
  * visual editor on a story), `noai` (a "no AI" project: no chat, the editor only) or `working` (the AI's steps live).
  * 1.93.0: `screens` (a mock screen in the sandboxed frame with pins), `screens-phone`, `data` (the ER diagram and the
  * entities), `state` (a lifecycle), `entity` (the editor on an entity), `alternative` (an alternative looked at) and
- * `plain` (the requester's plain view).
+ * `plain` (the requester's plain view). 1.94.0: `ask` (the questions card asking the requester from the workspace),
+ * `drafting` (the AI's first draft running), `answer` and `answered` (the requester's answer page).
  */
 const route = useRoute()
 const view = computed(() => (typeof route.params.view === 'string' ? route.params.view : 'map'))
-const data = computed(() => sampleView({ noAi: view.value === 'noai', line: view.value === 'alternative' }))
+const data = computed(() => sampleView({ noAi: view.value === 'noai', line: view.value === 'alternative', ask: view.value === 'ask' || view.value === 'drafting', drafting: view.value === 'drafting' }))
+/** The send dialog's preview: the sample ask's questions as the requester reads them. */
+const askPreview = async () => {
+  const m = data.value.model
+  const story = (id: string) => m.stories.find((x) => x.id === id)
+  return {
+    headN: data.value.headN,
+    questions: m.questions
+      .filter((q) => q.to === 'requester' && !shown(q.answer).trim())
+      .map((q) => ({
+        id: q.id,
+        question: shown(q.title),
+        blocks: q.blocks.flatMap((b) => {
+          const st = story(b)
+          return st ? [{ id: b, kind: 'story', title: shown(st.title), lines: [`ในฐานะ ${shown(st.role)} ต้องการ ${shown(st.want)} เพื่อ ${shown(st.so)}`, ...st.ac.map((c) => `• ${shown(c.text)}`)] }] : []
+        }),
+      })),
+  }
+}
+const ask = computed(() => sampleAsk(view.value === 'answered' ? 'answered' : 'open'))
+const requesterPage = computed(() => view.value === 'answer' || view.value === 'answered')
 const plain = samplePlainView()
 const tab = computed(
   () =>
-    (({ tree: 'tree', diagram: 'diagrams', usecase: 'diagrams', state: 'diagrams', questions: 'questions', history: 'history', screens: 'screens', 'screens-phone': 'screens', data: 'data', entity: 'data', alternative: 'history' }) as const)[view.value as 'tree'] ?? 'map',
+    (({ tree: 'tree', diagram: 'diagrams', usecase: 'diagrams', state: 'diagrams', questions: 'questions', ask: 'questions', history: 'history', screens: 'screens', 'screens-phone': 'screens', data: 'data', entity: 'data', alternative: 'history' }) as const)[view.value as 'tree'] ?? 'map',
 )
 const chat = computed(() =>
   view.value === 'working'
@@ -36,7 +59,14 @@ useHead({ title: () => `พื้นที่ทำงานข้อกำห�
 </script>
 
 <template>
-  <MockShell :crumbs="crumbs" active-path="/projects">
+  <MockShell v-if="requesterPage" requester :crumbs="[{ label: 'คำถามของฉัน', to: '/answers' }, { label: 'คำถามจากทีม' }]" active-path="/answers">
+    <PageHeader title="คำถามจากทีม">
+      <template #meta><span>{{ ask.workItemTitle }}</span><span class="text-medium-emphasis">· {{ ask.projectName }}</span></template>
+    </PageHeader>
+    <AskForm :ask="ask" />
+  </MockShell>
+  <MockShell v-else :crumbs="crumbs" active-path="/projects">
+    <v-alert v-if="data.drafting" type="info" variant="tonal" density="compact" class="mb-3" icon="mdi-creation-outline">{{ $t('workspace.drafting') }}</v-alert>
     <WorkspacePlainView v-if="view === 'plain'" :view="plain" :load-doc="sampleDoc" :busy="false" error="" class="ws-mock-plain" />
     <WorkspaceScreen
       v-else
@@ -52,6 +82,7 @@ useHead({ title: () => `พื้นที่ทำงานข้อกำห�
       :initial-tab="tab"
       :initial-diagram="view === 'diagram' ? 'FL-1' : view === 'state' ? 'SM-1' : undefined"
       :load-doc="sampleDoc"
+      :load-ask-preview="askPreview"
       :screens="{ busy: false, error: '' }"
       :initial-screen="view.startsWith('screens') ? 'S-2' : undefined"
       :initial-device="view === 'screens-phone' ? 'phone' : 'desktop'"

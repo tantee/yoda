@@ -367,6 +367,7 @@ describe('the gimmick stays on its own surfaces', () => {
       'app/pages/agendas/index.vue SkeletonList': 'caption',
       'app/pages/agendas/[id]/index.vue SkeletonDetail': 'caption',
       'app/pages/answers.vue SkeletonList': 'caption',
+      'app/pages/questions/[id].vue SkeletonList': 'caption',
       'app/pages/chat.vue SkeletonList': 'caption',
       'app/pages/runners.vue SkeletonList': 'caption',
       'app/pages/settings/notifications.vue SkeletonList': 'caption',

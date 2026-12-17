@@ -11,7 +11,7 @@ import { draftView, draftViewData, taskDefinition } from '../src/work/engine.js'
 import { InlineJobQueue, type JobName } from '../src/jobs/queue.js'
 import { LiveBus } from '../src/live/bus.js'
 import { textStream } from './ai-mocks.js'
-import { classicDesignStep, mockModels, oneCallSteps, resetDb, testConfig, testDb } from './helpers.js'
+import { classicDesignStep, mockModels, oneCallSteps, resetDb, seedWorkflow193, testConfig, testDb } from './helpers.js'
 import { acceptStepAdvance, auth, login, makeApp, type Who } from './support.js'
 
 const DRAFT = '# ข้อกำหนด\n\n- DRAFT-REQUIREMENTS-TEXT'
@@ -129,6 +129,7 @@ async function confirmations(): Promise<string[]> {
 describe('AI drafter', () => {
   beforeEach(async () => {
     await resetDb(await testDb())
+    await seedWorkflow193(await testDb())
   })
   afterEach(async () => {
     await queue.drain()

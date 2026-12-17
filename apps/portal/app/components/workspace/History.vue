@@ -22,7 +22,7 @@ const emit = defineEmits<{ view: [n: number]; restore: [n: number]; agree: [n: n
 const { t } = useI18n()
 const { dateTime } = useDateFormat()
 const list = computed(() => [...props.versions].reverse())
-const ICON = { seed: 'mdi-sprout-outline', chat: 'mdi-creation-outline', edit: 'mdi-pencil-outline', restore: 'mdi-undo', answers: 'mdi-comment-check-outline', rebase: 'mdi-update', alternative: 'mdi-source-branch-check' } as const
+const ICON = { seed: 'mdi-sprout-outline', chat: 'mdi-creation-outline', edit: 'mdi-pencil-outline', restore: 'mdi-undo', answers: 'mdi-comment-check-outline', rebase: 'mdi-update', alternative: 'mdi-source-branch-check', draft: 'mdi-creation-outline' } as const
 const counts = (v: WorkspaceVersionSummary) =>
   [v.added ? t('workspace.history.added', { n: v.added }) : '', v.changed ? t('workspace.history.changed', { n: v.changed }) : '', v.removed ? t('workspace.history.removed', { n: v.removed }) : '']
     .filter(Boolean)
@@ -37,7 +37,7 @@ const counts = (v: WorkspaceVersionSummary) =>
         <li v-for="v in list" :key="v.n">
           <button type="button" class="ws-version" :class="{ 'ws-version--on': v.n === viewing }" :aria-current="v.n === viewing" data-testid="ws-version" @click="emit('view', v.n)">
             <span class="ws-version__top">
-              <v-icon :icon="ICON[v.source]" size="16" :color="v.source === 'chat' ? 'ai' : undefined" aria-hidden="true" />
+              <v-icon :icon="ICON[v.source]" size="16" :color="v.source === 'chat' || v.source === 'draft' ? 'ai' : undefined" aria-hidden="true" />
               <span class="ws-version__n">{{ t('workspace.version', { n: v.n }) }}</span>
               <v-chip v-if="v.agreedAt" size="x-small" color="success" variant="tonal" prepend-icon="mdi-check-decagram">{{ t('workspace.history.agreed') }}</v-chip>
               <v-chip v-if="v.n === headN" size="x-small" variant="tonal">{{ t('workspace.history.latest') }}</v-chip>
@@ -45,7 +45,7 @@ const counts = (v: WorkspaceVersionSummary) =>
             </span>
             <span class="ws-version__sum text-body-2">{{ v.summary }}</span>
             <span class="ws-version__meta text-caption text-medium-emphasis">
-              {{ v.source === 'chat' ? t('workspace.history.byAi', { name: v.authorName ?? '' }) : v.authorName ?? t('workspace.history.system') }} · {{ dateTime(v.createdAt) }}<template v-if="counts(v)"> · {{ counts(v) }}</template>
+              {{ v.source === 'chat' ? t('workspace.history.byAi', { name: v.authorName ?? '' }) : v.source === 'draft' ? t('workspace.history.draft') : v.authorName ?? t('workspace.history.system') }} · {{ dateTime(v.createdAt) }}<template v-if="counts(v)"> · {{ counts(v) }}</template>
             </span>
           </button>
         </li>

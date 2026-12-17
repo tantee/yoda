@@ -46,56 +46,22 @@
       },
       "tasks": [
         {
-          "key": "draft-requirements",
-          "type": "ai",
-          "role": "BA",
-          "title": {
-            "th": "ร่างข้อกำหนด",
-            "en": "Draft requirements"
-          },
-          "instructions": {
-            "th": "ร่างข้อกำหนดจากรายละเอียดของงาน",
-            "en": "Draft requirements from the work item description"
-          },
-          "dependsOn": [],
-          "capability": "draft-text"
-        },
-        {
-          "key": "answer-questions",
-          "type": "human",
-          "role": "REQUESTER",
-          "view": "questions",
-          "title": {
-            "th": "ตอบคำถามเพิ่มเติม",
-            "en": "Answer the questions"
-          },
-          "instructions": {
-            "th": "ตอบคำถามในร่างข้อกำหนด และแนบตัวอย่างเอกสารหรือข้อมูลที่เกี่ยวข้อง (ถ้ามี)",
-            "en": "Answer the questions in the draft and attach any samples"
-          },
-          "dependsOn": [
-            "draft-requirements"
-          ]
-        },
-        {
           "key": "clarify-requirements",
           "type": "human",
           "role": "BA",
           "view": "requirements",
           "title": {
-            "th": "ทำข้อกำหนดให้ชัดเจน",
-            "en": "Clarify requirements"
+            "th": "วิเคราะห์และยืนยันข้อกำหนด",
+            "en": "Work out the requirements"
           },
           "instructions": {
-            "th": "ตรวจร่างข้อกำหนดและคำตอบจากผู้ขอ แล้วแก้ไขให้ครบถ้วน",
-            "en": "Review the draft and the requester's answers, and complete it"
+            "th": "Yoda ร่างข้อกำหนดฉบับแรกให้ในพื้นที่ทำงานข้อกำหนดเมื่อขั้นนี้เริ่ม คุยกับ AI เพื่อแก้ให้ครบ ส่งคำถามที่ยังค้างให้ผู้ขอตอบจากในพื้นที่ทำงาน แล้วยืนยันฉบับที่ตกลงและส่งต่อ",
+            "en": "Yoda drafts the first version in the requirements workspace when this step starts. Work it out with the AI, send the open questions to the requester from the workspace, then agree a version and hand it off"
           },
-          "dependsOn": [
-            "draft-requirements",
-            "answer-questions"
-          ],
+          "dependsOn": [],
           "produces": "requirements",
-          "workspace": "requirements"
+          "workspace": "requirements",
+          "aiDraft": true
         },
         {
           "key": "approve-requirements",

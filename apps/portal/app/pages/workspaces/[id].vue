@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { StepProgress, type ChatStep, type WorkspaceDocument, type WorkspaceFullView, type WorkspaceMockDoc, type WorkspaceModel, type ScreenPinInput, type WsDiffEntry, type WsOp } from '@yoda/shared'
+import { StepProgress, type ChatStep, type WorkspaceAskPreview, type WorkspaceDocument, type WorkspaceFullView, type WorkspaceMockDoc, type WorkspaceModel, type ScreenPinInput, type WsDiffEntry, type WsOp } from '@yoda/shared'
 import { workspaceErrorKey } from '~/utils/workspace'
 
 /**
@@ -113,6 +113,20 @@ useLiveEvents((e) => {
   chat.working = p.data.steps
 })
 
+// 1.94.0: the AI's first draft is running when the BA step just started: look again every few seconds until it is in.
+let draftPoll: ReturnType<typeof setInterval> | null = null
+watch(
+  () => !!view.value?.drafting,
+  (on) => {
+    if (draftPoll) clearInterval(draftPoll)
+    draftPoll = on ? setInterval(() => void load(), 5000) : null
+  },
+  { immediate: true },
+)
+onBeforeUnmount(() => {
+  if (draftPoll) clearInterval(draftPoll)
+})
+
 async function send(text: string) {
   if (!view.value) return
   chat.busy = true
@@ -170,6 +184,8 @@ async function switchLine(to: string | null) {
 }
 const lineQuery = () => (line.value ? { line: line.value } : undefined)
 
+/** The open questions as the requester will read them, for the send dialog (1.94.0). */
+const loadAskPreview = () => api<WorkspaceAskPreview>(`/workspaces/${id}/asks/preview`)
 /** A round's page for the sandboxed frame (JSON; never a page served from a portal URL). */
 const loadDoc = (roundId: string, state: string | null) => api<WorkspaceMockDoc>(`/workspaces/${id}/screens/${roundId}`, { query: state ? { state } : {} })
 async function sketch(screen: string, request: string) {
@@ -289,6 +305,7 @@ function download() {
 
 <template>
   <div>
+    <v-alert v-if="view?.drafting" type="info" variant="tonal" density="compact" class="mb-3" icon="mdi-creation-outline" data-testid="ws-drafting">{{ t('workspace.drafting') }}</v-alert>
     <ErrorState v-if="loadFailure && !view" :error="loadFailure" data-testid="load-error" @retry="load" />
     <SkeletonDetail v-else-if="!view || !model" />
     <WorkspaceDesignScreen
@@ -334,6 +351,8 @@ function download() {
       @agree="(n: number) => act('agree', { n })"
       @edit="edit"
       @import-answers="act('answers')"
+      :load-ask-preview="loadAskPreview"
+      @ask="(b: { questionIds: string[]; baseN: number; note?: string }) => act('asks', b)"
       @document="makeDocument"
       @close-document="doc.open = false"
       @handoff="handoff"

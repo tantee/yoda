@@ -164,3 +164,23 @@ describe('the mock frame', () => {
     expect(() => new Function(MOCK_RUNTIME)).not.toThrow()
   })
 })
+
+describe('1.94.0: the BA step as one workspace', () => {
+  it('only a requirements workspace task may start with the AI draft; the draft is a version source', async () => {
+    const { validateTemplate, WsVersionSource, RequesterAskAnswerInput } = await import('../src/index.js')
+    const def = (task: Record<string, unknown>) => ({
+      key: 'x-test',
+      name: { th: 'ทดสอบ', en: 'Test' },
+      steps: [{ key: 'ba', name: { th: 'BA', en: 'BA' }, tasks: [{ key: 't', type: 'human', role: 'BA', title: { th: 'ก', en: 'A' }, dependsOn: [], ...task }] }],
+    })
+    expect(validateTemplate(def({ workspace: 'requirements', aiDraft: true }) as never)).toEqual([])
+    expect(validateTemplate(def({ aiDraft: true }) as never).join(' ')).toContain('only a staff task in the requirements workspace')
+    // A design has its own AI draft task (1.92.0): its workspace task never starts with this draft.
+    expect(validateTemplate(def({ workspace: 'design', aiDraft: true }) as never).join(' ')).toContain('only a staff task in the requirements workspace')
+    expect(WsVersionSource.safeParse('draft').success).toBe(true)
+    // At least one answer, at most thirty, each at most 2,000 characters.
+    expect(RequesterAskAnswerInput.safeParse({ answers: [] }).success).toBe(false)
+    expect(RequesterAskAnswerInput.safeParse({ answers: [{ id: 'Q-1', answer: 'x'.repeat(2001) }] }).success).toBe(false)
+    expect(RequesterAskAnswerInput.parse({ answers: [{ id: 'Q-1' }] }).answers[0]).toEqual({ id: 'Q-1', answer: '', teamDecides: false })
+  })
+})

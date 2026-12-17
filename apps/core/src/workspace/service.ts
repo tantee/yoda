@@ -40,6 +40,7 @@ import { bangkokDay } from '../work/briefing.js'
 import { projectLanguages } from '../ai/language.js'
 import type { AiGateway } from '../ai/gateway.js'
 import { createDesignWorkspace, designInfo, openPins } from './design.js'
+import { askingOf, closeOpenAsks } from './asks.js'
 
 /**
  * The requirements workspace (1.89.0, docs/design/requirements-workspace.md, phase 1): opening a workspace on a task,
@@ -294,6 +295,9 @@ export async function workspaceView(deps: Pick<WorkspaceDeps, 'db' | 'ai' | 'con
     questionsTask: qt ? { id: qt.id, state: qt.state, newAnswers: head && !line ? answerOps(headModel, qt.answers).length : 0 } : null,
     pins: await openPins(db, ws.id),
     design: ws.kind === 'design' ? await designInfo(db, me, ws, headModel) : null,
+    asking: await askingOf(db, ws, { canEdit, live: !!task }),
+    // 1.94.0: the AI's first draft is running (a turn with only the seed so far).
+    drafting: turnBusy(ws) && versions.every((v) => v.source === 'seed'),
   }
 }
 
@@ -345,10 +349,10 @@ async function takesOver(tx: Tx, me: Me, ws: WorkspaceRow, task: typeof tasks.$i
 }
 
 /** Makes the item's workspace with version 1 seeded by code from the AI draft's fields and the requester's answers. */
-async function createWorkspace(ctx: WorkCtx, me: Me, item: { id: string; projectId: string }, kind: WorkspaceKind, taskId: string | null): Promise<string> {
+async function createWorkspace(ctx: WorkCtx, createdBy: string | null, item: { id: string; projectId: string }, kind: WorkspaceKind, taskId: string | null): Promise<WorkspaceRow> {
   const { tx } = ctx
   const model = seedModel({ requirements: await latestData(tx, item.id, 'requirements'), answers: await latestData(tx, item.id, 'questions') })
-  const [ws] = await tx.insert(workspaces).values({ projectId: item.projectId, workItemId: item.id, kind, taskId, headN: 1, createdBy: me.id }).returning()
+  const [ws] = await tx.insert(workspaces).values({ projectId: item.projectId, workItemId: item.id, kind, taskId, headN: 1, createdBy }).returning()
   const counts = diffModels(emptyModel(), model)
   await tx.insert(workspaceVersions).values({
     workspaceId: ws!.id,
@@ -360,7 +364,7 @@ async function createWorkspace(ctx: WorkCtx, me: Me, item: { id: string; project
     added: counts.length,
   })
   await recordEvent(ctx, { type: 'workspace.opened', projectId: item.projectId, workItemId: item.id, taskId, payload: { workspaceId: ws!.id, taskId } })
-  return ws!.id
+  return ws!
 }
 
 /** The newest attempt of a template task of the item (the task a workspace opened from its draft is bound to). */
@@ -409,7 +413,7 @@ export async function openWorkspace(deps: WorkDeps, me: Me, taskId: string): Pro
       if (!bindTo) throw invalidState('no_workspace')
       return { id: await createDesignWorkspace(ctx, deps.config, item, bindTo, me.id) }
     }
-    return { id: await createWorkspace(ctx, me, item, kind, bindTo?.id ?? null) }
+    return { id: (await createWorkspace(ctx, me.id, item, kind, bindTo?.id ?? null)).id }
   })
 }
 
@@ -465,7 +469,7 @@ export async function enableWorkspace(deps: WorkDeps, me: Me, taskId: string): P
       await moveWorkspace(ctx, existing, task)
       id = existing.id
     } else {
-      id = await createWorkspace(ctx, me, item, kind, task.id)
+      id = (await createWorkspace(ctx, me.id, item, kind, task.id)).id
     }
     await recordEvent(ctx, {
       type: 'workspace.enabled',
@@ -478,10 +482,23 @@ export async function enableWorkspace(deps: WorkDeps, me: Me, taskId: string): P
   })
 }
 
-/** Binds the workspace to `task`, recording where it came from (`workspace.task_changed`). */
+/** Binds the workspace to `task`, recording where it came from (`workspace.task_changed`); its open ask closes. */
 async function moveWorkspace(ctx: WorkCtx, ws: WorkspaceRow, task: typeof tasks.$inferSelect): Promise<void> {
   await ctx.tx.update(workspaces).set({ taskId: task.id, updatedAt: sql`now()` }).where(eq(workspaces.id, ws.id))
   await recordEvent(ctx, { type: 'workspace.task_changed', projectId: ws.projectId, workItemId: ws.workItemId, taskId: task.id, payload: { workspaceId: ws.id, from: ws.taskId, to: task.id } })
+  // An ask of the earlier task never comes back to life on the new one (security review of PR #182, L2).
+  await closeOpenAsks(ctx, ws.id)
+}
+
+/**
+ * The item's workspace of `kind`, created when there is none (the item row is locked by the caller): version 1 seeded
+ * by code from the AI draft's fields and the requester's answers (older workflows), else empty. 1.94.0: also made by the
+ * system when a BA step's workspace task starts (`createdBy` null), before the AI's first draft.
+ */
+export async function ensureWorkspace(ctx: WorkCtx, item: { id: string; projectId: string }, kind: WorkspaceKind, taskId: string, createdBy: string | null): Promise<{ ws: WorkspaceRow; created: boolean }> {
+  const [existing] = await ctx.tx.select().from(workspaces).where(and(eq(workspaces.workItemId, item.id), eq(workspaces.kind, kind)))
+  if (existing) return { ws: existing, created: false }
+  return { ws: await createWorkspace(ctx, createdBy, item, kind, taskId), created: true }
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -524,6 +541,11 @@ export async function putVersion(ctx: WorkCtx, ws: WorkspaceRow, v: NewVersion, 
   const head = await versionOf(tx, ws.id, headOf(ws, line))
   const headModel = WorkspaceModel.parse(head.model)
   if (!diffModels(headModel, v.model).length) return null
+  // Id counters only move forward: a restored or adopted model keeps the head's, so an id is never given to a second
+  // element (security re-review of PR #182, N4: a reused id could take an answer meant for another question).
+  const seq = { ...v.model.seq }
+  for (const [k, n] of Object.entries(headModel.seq)) seq[k] = Math.max(seq[k] ?? 0, n)
+  v = { ...v, model: { ...v.model, seq } }
   if (Buffer.byteLength(JSON.stringify(v.model)) > WORKSPACE_MODEL_MAX_BYTES) throw unprocessable('model_too_large')
   const folds =
     v.fold &&
@@ -801,4 +823,4 @@ export async function recentChat(db: Conn, workspaceId: string, max = 12): Promi
   return rows.reverse()
 }
 
-export { requireEdit, lockWorkspace }
+export { requireEdit, lockWorkspace, liveTask, turnBusy }

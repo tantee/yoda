@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { eq } from 'drizzle-orm'
 import { attachments, conversationReads, messages } from '../src/db/schema.js'
 import { InlineJobQueue } from '../src/jobs/queue.js'
-import { resetDb, testDb } from './helpers.js'
+import { resetDb, testDb, seedWorkflow193 } from './helpers.js'
 import { acceptStepAdvance, auth, login, makeApp, type Who } from './support.js'
 
 let app: FastifyInstance
@@ -62,6 +62,7 @@ const list = async (who: Who): Promise<Conversation[]> => (await call(who, 'GET'
 describe('conversations and messages', () => {
   beforeEach(async () => {
     await resetDb(await testDb())
+    await seedWorkflow193(await testDb())
     app = await makeApp()
     admin = await login(app, 'boss')
     pm = await login(app, 'pm', { staff: true })
@@ -241,6 +242,7 @@ describe('conversations and messages', () => {
 describe('work-item threads stay requester-safe', () => {
   beforeEach(async () => {
     await resetDb(await testDb())
+    await seedWorkflow193(await testDb())
     app = await makeApp()
     admin = await login(app, 'boss')
     pm = await login(app, 'pm', { staff: true, name: 'คุณพีเอ็ม' })
@@ -334,6 +336,7 @@ describe('secretary reply', () => {
   let jobs: InlineJobQueue
   beforeEach(async () => {
     await resetDb(await testDb())
+    await seedWorkflow193(await testDb())
     jobs = new InlineJobQueue({ onError: (err) => console.warn(err) })
     app = await makeApp({ jobs })
     nurse = await login(app, 'nurse1')
@@ -367,6 +370,7 @@ describe('secretary reply', () => {
 describe('requester samples from the intake conversation', () => {
   beforeEach(async () => {
     await resetDb(await testDb())
+    await seedWorkflow193(await testDb())
     app = await makeApp()
     admin = await login(app, 'boss')
     pm = await login(app, 'pm', { staff: true })

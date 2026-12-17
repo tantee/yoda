@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { MyRequestDetail, TaskWithContext } from '@yoda/shared'
+import type { MyRequestDetail, RequesterAskListItem, TaskWithContext } from '@yoda/shared'
 import { useDisplay } from 'vuetify'
 import { localized } from '~/utils/localized'
 import { answersFor, plainSteps, requestEventText, requesterStepKey, requesterTaskKind } from '~/utils/requests'
@@ -13,6 +13,8 @@ const id = useRoute().params.id as string
 const request = ref<MyRequestDetail | null>(null)
 useBreadcrumb(() => (request.value ? [{ label: request.value.title }] : []))
 const answers = ref<TaskWithContext[]>([])
+/** 1.94.0: the team's questions for this request sent from the requirements workspace. */
+const asks = ref<RequesterAskListItem[]>([])
 const loaded = ref(false)
 const missing = ref(false)
 const loadError = ref('')
@@ -23,13 +25,15 @@ async function load() {
   const mine = ++seq
   try {
     // The request (own only; 404 otherwise) and my open questions / deliveries, which belong to it.
-    const [detail, mineAnswers] = await Promise.all([
+    const [detail, mineAnswers, mineAsks] = await Promise.all([
       api<MyRequestDetail>(`/me/requests/${id}`),
       api<TaskWithContext[]>('/me/answers').catch(() => [] as TaskWithContext[]),
+      api<RequesterAskListItem[]>('/me/asks').catch(() => [] as RequesterAskListItem[]),
     ])
     if (mine !== seq) return
     request.value = detail
     answers.value = answersFor(detail, mineAnswers)
+    asks.value = mineAsks.filter((a) => a.workItemId === id)
     missing.value = false
     loaded.value = true
     loadError.value = ''
@@ -137,7 +141,15 @@ const EVENT_ICONS: Record<string, string> = {
         <div class="rq-main">
           <section class="mb-4" data-testid="request-todo">
             <h2 class="rq-section-title text-subtitle-1">{{ t('requests.todo') }}</h2>
-            <div v-if="answers.length" class="rq-actions" data-testid="request-answers">
+            <div v-if="answers.length || asks.length" class="rq-actions" data-testid="request-answers">
+              <v-card v-for="a in asks" :key="a.id" class="rq-action" data-testid="request-ask">
+                <div class="rq-action__icon" aria-hidden="true"><v-icon icon="mdi-comment-question-outline" size="20" /></div>
+                <div class="rq-action__body">
+                  <div class="rq-action__title">{{ t('answers.askCount', { n: a.count }) }}</div>
+                  <div class="text-body-2 text-medium-emphasis tabular-nums">{{ t('requests.sentToYou', { date: dateTime(a.sentAt) }) }}</div>
+                </div>
+                <v-btn color="primary" :to="`/questions/${a.id}`" class="rq-action__btn" data-testid="request-ask-btn">{{ t('requests.answer') }}</v-btn>
+              </v-card>
               <v-card v-for="a in answers" :key="a.id" class="rq-action" data-testid="request-action">
                 <div class="rq-action__icon" aria-hidden="true">
                   <v-icon :icon="requesterTaskKind(a) === 'delivery' ? 'mdi-package-variant-closed' : 'mdi-comment-question-outline'" size="20" />

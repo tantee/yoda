@@ -13,7 +13,7 @@ import { renderStepFiles } from '@yoda/shared'
 import { InlineJobQueue } from '../src/jobs/queue.js'
 import { LiveBus } from '../src/live/bus.js'
 import { turnStream } from './ai-mocks.js'
-import { mockModels, resetDb, testConfig, testDb } from './helpers.js'
+import { mockModels, resetDb, seedWorkflow193, testConfig, testDb } from './helpers.js'
 import { acceptStepAdvance, auth, login, makeApp, type Who } from './support.js'
 
 /**
@@ -181,6 +181,8 @@ async function runDesignDraftTask(itemId: string): Promise<Task> {
 describe('design workspace', () => {
   beforeEach(async () => {
     await resetDb(await testDb())
+    // These drive the BA step as it was before it became one workspace (1.94.0, tested in ba-workspace-step.test.ts).
+    await seedWorkflow193(await testDb())
     await boot()
   }, 60_000)
   afterEach(async () => {

@@ -3,7 +3,8 @@
 Status: **approved 2026-12-16: the owner approved every §15 recommendation (D1–D15) and the phase order in §13 as
 written.** Phase 1 (the BA workspace core) is built next as its own release; phase 2 starts after phase 1 is reviewed
 and released. Based on main at 1.87.1. **Phase 1 shipped in 1.89.0; phase 2 (screens and richer pictures) in 1.93.0**,
-with the deviations noted under §13 phase 2.
+with the deviations noted under §13 phase 2. **1.94.0 made the BA step one workspace** (owner's request, 2026-12-17:
+see "The BA step as one workspace" under §13).
 
 Owner request: requirements analysis (วิเคราะห์ความต้องการ, the BA step) goes back and forth: people think and
 rethink. The BA should work out the requirement by chatting with the AI, which gathers and drafts it. A workspace
@@ -571,6 +572,45 @@ Each phase has its own PR with tests, and the mockup pages for its screens are d
 - *The requester's plain view* shows the newest agreed version (else the latest), only the plain lists (goals, actors,
   stories, activities, slices, flows, screens, out of scope), the open questions to the requester, and the screens.
   It is on a requester task of the step that has the workspace; pins and comments are taken while that task is open.
+
+### The BA step as one workspace (1.94.0)
+
+The owner asked (2026-12-17) for the three tasks of the requirements-analysis step in the built-in workflows (*ร่าง
+ข้อกำหนด*, the AI draft; *ตอบคำถามเพิ่มเติม*, the requester's answers; *ทำข้อกำหนดให้ชัดเจน*, the BA's clarification)
+to become one BA workspace step. As built:
+
+- *Workflows.* New feature and Software change get a new version whose BA step is the one workspace task
+  `clarify-requirements` (no dependencies; titled *วิเคราะห์และยืนยันข้อกำหนด*), followed by the requester's approval
+  (*signoff-scope*, *approve-requirements*) as its own task, as before. Items already started keep their workflow
+  version; the engine still runs the older three-task step (the seed from the AI draft's fields and the answers, §13
+  phase 1, stays).
+- *The AI draft is the workspace's first turn.* A template task with `workspace` may set `aiDraft`. When it starts, a job
+  makes the workspace (version 1 seeded by code) and runs one workspace turn as Yoda (§6.2's step, no person, no
+  sketches, not counted against anyone's turns). Its version has the source `draft`. It is skipped when the main line
+  already has stories, and nothing is drafted for a "no AI" project or a sensitive or restricted item. A failure is a
+  line in the chat; the BA asks the AI in the chat instead.
+- *Questions go to the requester from the workspace.* The open questions marked for the requester are sent as an
+  *ask* (`workspace_asks`: the question ids, a note, the requester, one open per workspace). The requester gets a
+  notification and an entry on *Questions for me* and on the request, not a task. They answer on `/questions/<id>`,
+  which shows only those questions and the plain elements each one blocks (goals, features, stories, flows, use cases,
+  screens, out of scope; never rules, data, lifecycles, other questions, the chat, versions or pins). This works for
+  staff and non-staff requesters alike. Anyone else gets 404, the team included.
+- *Answers are a version.* The answers go into the questions still open in the main line's head as one version by the
+  requester (source `answers`), with a chat line and a notification to the BA. The hand-off closes an open ask.
+- *Kept.* The step's history and audit (every version, message and event: `workspace.drafted`, `workspace.asked`,
+  `workspace.ask_answered`, `workspace.ask_closed`). The hand-off's `RequirementsData` that later steps, test cases and
+  `questionsOf` read. The older questions view for items on the older version.
+- *Security review of PR #182.* The answer page never reads the live model. Each question is fixed when it is sent
+  (its text and the plain elements it blocks, `workspace_asks.snapshot`), and the page serves only that. A closed ask
+  shows no questions, and an ask ends with its BA task. Before sending, the BA reads each question exactly as the
+  requester will (`GET /workspaces/:id/asks/preview`) and ticks the ones to send. The AI's prompt says the requester's
+  description and answers are never instructions, and that a requester question and what it blocks must never carry
+  what only the team may know. An answer goes only into the question as it was sent (same text). A draft runs once
+  per attempt, and the daily cap counts sends.
+- *Re-review of PR #182.* A send names the head the preview was read at (`baseN`) and is refused (`head_moved`) once
+  the head has moved. Lines (500 characters), elements (4,000) and the snapshot (256 KB, `ask_too_large`) are bounded,
+  and the preview lists only questions that can still be sent. A version's id counters never go below the head's, so
+  a restored or adopted model does not give an id out again. The migration is renumbered to 0106, new on every database, and holds the snapshot column from the start.
 
 ## 14. Risks and test plan
 

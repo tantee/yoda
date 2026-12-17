@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, useI18n } from '#imports'
-import { kindOfId, type ChatStep, type WorkspaceAlternative, type WorkspaceDocument, type WorkspaceFullView, type WorkspaceMockDoc, type WorkspaceModel, type ScreenPinInput, type WsChange, type WsDiffEntry, type WsKind, type WsOp } from '@yoda/shared'
+import { kindOfId, type ChatStep, type WorkspaceAlternative, type WorkspaceAskPreview, type WorkspaceDocument, type WorkspaceFullView, type WorkspaceMockDoc, type WorkspaceModel, type ScreenPinInput, type WsChange, type WsDiffEntry, type WsKind, type WsOp } from '@yoda/shared'
 import { useDisplay } from 'vuetify'
 
 /**
@@ -23,6 +23,8 @@ const props = defineProps<{
   doc: { open: boolean; loading: boolean; value: WorkspaceDocument | null; busy: boolean; error: string }
   /** The mock screens: a round's page for the sandboxed frame, and the sketch / pin / polish state. */
   loadDoc: (roundId: string, state: string | null) => Promise<WorkspaceMockDoc>
+  /** The requester's view of the open questions before sending (1.94.0). */
+  loadAskPreview?: () => Promise<WorkspaceAskPreview>
   screens: { busy: boolean; error: string }
   /** Start on this tab (the mockup's screenshots). */
   initialTab?: 'map' | 'tree' | 'screens' | 'data' | 'diagrams' | 'questions' | 'history'
@@ -38,6 +40,7 @@ const emit = defineEmits<{
   agree: [n: number]
   edit: [ops: WsOp[], done: (ok: boolean) => void]
   importAnswers: []
+  ask: [body: { questionIds: string[]; baseN: number; note?: string }]
   document: []
   closeDocument: []
   handoff: []
@@ -214,7 +217,7 @@ const tabs = computed(() => [
           <div class="ws-side">
             <WorkspaceCompleteness :model="model" />
             <WorkspaceTree :model="model" :changes="changes" :can-edit="canEdit" compact @open="open" @add="add" />
-            <WorkspaceQuestions :model="model" :questions-task="view.questionsTask" :can-edit="canEdit" :busy="saving" @open="open" @add="add('question')" @import-answers="emit('importAnswers')" />
+            <WorkspaceQuestions :model="model" :questions-task="view.questionsTask" :asking="view.asking" :can-edit="canEdit" :busy="saving" @open="open" @add="add('question')" @import-answers="emit('importAnswers')" @ask="(b: { questionIds: string[]; baseN: number; note?: string }) => emit('ask', b)" :load-ask-preview="loadAskPreview" />
           </div>
         </div>
         <WorkspaceTree v-else-if="tab === 'tree'" :model="model" :changes="changes" :can-edit="canEdit" @open="open" @add="add" />
@@ -242,7 +245,7 @@ const tabs = computed(() => [
         />
         <WorkspaceData v-else-if="tab === 'data'" :model="model" :changes="changes" :can-edit="canEdit" @open="open" @add="add" />
         <WorkspaceDiagrams v-else-if="tab === 'diagrams'" :model="model" :changes="changes" :can-edit="canEdit" :system-name="view.projectName" :initial="initialDiagram" @open="open" @add="add" />
-        <WorkspaceQuestions v-else-if="tab === 'questions'" :model="model" :questions-task="view.questionsTask" :can-edit="canEdit" :busy="saving" full @open="open" @add="add('question')" @import-answers="emit('importAnswers')" />
+        <WorkspaceQuestions v-else-if="tab === 'questions'" :model="model" :questions-task="view.questionsTask" :asking="view.asking" :can-edit="canEdit" :busy="saving" full @open="open" @add="add('question')" @import-answers="emit('importAnswers')" @ask="(b: { questionIds: string[]; baseN: number; note?: string }) => emit('ask', b)" :load-ask-preview="loadAskPreview" />
         <WorkspaceHistory
           v-else
           :versions="view.versions"

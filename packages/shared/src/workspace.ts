@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { WorkspaceAskSummary } from './workspace-asks.js'
 import { redactSecretsInProse } from './run-session.js'
 import type { QuestionsData, RequirementsData } from './task-views.js'
 import { buildDesignElement, DESIGN_FIELD_INPUT, DESIGN_KIND_INFO, DESIGN_KINDS, DESIGN_LIMITS, DESIGN_LISTS, DesignBasedOn, DesignInfo, dropDesignRefs, WorkspacePin, type DesignKind, type DesignListKey } from './design-model.js'
@@ -870,7 +871,7 @@ export function seedModel(input: { requirements?: RequirementsData | null; answe
 }
 
 /** What the model keeps of a requester's answer. */
-const answerText = (a: { answer: string; teamDecides: boolean }): string => (a.teamDecides ? 'ผู้ขอให้ทีมตัดสิน (the requester leaves it to the team)' : a.answer.trim())
+export const answerText = (a: { answer: string; teamDecides: boolean }): string => (a.teamDecides ? 'ผู้ขอให้ทีมตัดสิน (the requester leaves it to the team)' : a.answer.trim())
 
 /**
  * The requester's answers (the questions task) the model does not have yet, as operations: a question of the model
@@ -1321,9 +1322,12 @@ export const WORKSPACE_VERSIONS_MAX = 500
 /** The largest model a version may hold (its JSON, bytes). */
 export const WORKSPACE_MODEL_MAX_BYTES = 512 * 1024
 
-/** Where a version came from: `answers` is the requester's answers brought in (§13 phase 1); `alternative` an alternative made the main line (1.93.0). */
-/** 1.92.0: `rebase` moves a design onto a newer agreed requirement version. */
-export const WsVersionSource = z.enum(['seed', 'chat', 'edit', 'restore', 'answers', 'rebase', 'alternative'])
+/**
+ * Where a version came from: `answers` is the requester's answers brought in (§13 phase 1); `alternative` an alternative
+ * made the main line (1.94.0); `draft` the AI's first draft when the BA step started (1.94.0). 1.93.0: `rebase` moves a
+ * design onto a newer agreed requirement version.
+ */
+export const WsVersionSource = z.enum(['seed', 'chat', 'edit', 'restore', 'answers', 'rebase', 'alternative', 'draft'])
 export type WsVersionSource = z.infer<typeof WsVersionSource>
 
 export const WorkspaceVersionSummary = z.object({
@@ -1383,6 +1387,19 @@ export const WorkspaceView = z.object({
   pins: z.array(WorkspacePin).default([]),
   /** 1.92.0: a design workspace's extras (null on a requirements workspace). */
   design: DesignInfo.nullable().default(null),
+  /**
+   * 1.94.0: asking the requester from the workspace (a workflow whose BA step has no questions task): the item's
+   * requester (null: none, or the viewer may not ask), the newest ask, and whether the AI's first draft is running.
+   */
+  asking: z
+    .object({
+      requesterName: z.string().nullable(),
+      canAsk: z.boolean(),
+      ask: WorkspaceAskSummary.nullable(),
+    })
+    .nullable()
+    .default(null),
+  drafting: z.boolean().default(false),
 })
 export type WorkspaceView = z.infer<typeof WorkspaceView>
 

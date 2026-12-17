@@ -6,7 +6,7 @@ import { discussions, events, proposals, tasks, workItems } from '../src/db/sche
 import { createProposal, decideProposal } from '../src/proposals/service.js'
 import { runWork } from '../src/work/context.js'
 import { progressWorkItem, submitTask } from '../src/work/engine.js'
-import { resetDb, testDb } from './helpers.js'
+import { resetDb, testDb, seedWorkflow193 } from './helpers.js'
 import { auth, login, makeApp, type Who } from './support.js'
 
 let app: FastifyInstance
@@ -69,6 +69,7 @@ const decide = (who: Who, id: string, body: Record<string, unknown> = { decision
 describe('proposals', () => {
   beforeEach(async () => {
     await resetDb(await testDb())
+    await seedWorkflow193(await testDb())
     app = await makeApp()
     admin = await login(app, 'boss')
     pm = await login(app, 'pm', { staff: true, name: 'สมศรี' })

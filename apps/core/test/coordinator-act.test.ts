@@ -10,7 +10,7 @@ import { actOn } from '../src/coordinator/act.js'
 import { choicesFor, decide, type ItemActFacts, type PhaseActFacts, type RunNow } from '../src/coordinator/decide.js'
 import { claimTask } from '../src/runners/claims.js'
 import { personAsMe } from '../src/proposals/service.js'
-import { classicDesignStep, resetDb, testDb } from './helpers.js'
+import { classicDesignStep, resetDb, seedWorkflow193, testDb } from './helpers.js'
 import { acceptStepAdvance, auth, login, makeApp, type Who } from './support.js'
 
 // The phase coordinator, phase B (act and ask): docs/design/phase-coordinator-proposal.md §4.3, §5, D2, D5, D6, D7.
@@ -201,6 +201,7 @@ function stubAi(object: unknown) {
 describe('phase coordinator (phase B: act and ask)', { timeout: 120_000 }, () => {
   beforeEach(async () => {
     await resetDb(await testDb())
+    await seedWorkflow193(await testDb())
     app = await makeApp({
       jobs: new InlineJobQueue({
         onError: (err, name, id) => console.warn(`test job ${name} ${id} failed`, err),

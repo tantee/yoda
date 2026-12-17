@@ -762,8 +762,9 @@ async function main(): Promise<void> {
       description: 'แพทย์อยากเห็นผลเพาะเชื้อเบื้องต้นก่อนผลสุดท้าย',
       scenario: async (id) => {
         await drive(id, 'ba')
+        // 1.94.0: the BA step has no AI draft task any more (the AI drafts in the workspace); only older versions do.
         const d = await taskOf(id, 'draft-requirements')
-        await work(null, (ctx) => failAiTask(ctx, d!.id, 'budget_exceeded'))
+        if (d) await work(null, (ctx) => failAiTask(ctx, d.id, 'budget_exceeded'))
       },
     },
     {
@@ -778,7 +779,7 @@ async function main(): Promise<void> {
       scenario: async (id) => {
         await drive(id, 'ba')
         const d = await taskOf(id, 'draft-requirements')
-        await completeTask(d!.id, 'แลกเวรผ่านมือถือพร้อมอนุมัติหัวหน้าหอ', { lowConfidence: true })
+        if (d) await completeTask(d.id, 'แลกเวรผ่านมือถือพร้อมอนุมัติหัวหน้าหอ', { lowConfidence: true })
       },
     },
     {
@@ -847,7 +848,7 @@ async function main(): Promise<void> {
       scenario: async (id) => {
         await drive(id, 'ba')
         const d = await taskOf(id, 'draft-requirements')
-        await completeTask(d!.id, 'ผู้ป่วยดูผลตรวจเลือดย้อนหลังในแอป')
+        if (d) await completeTask(d.id, 'ผู้ป่วยดูผลตรวจเลือดย้อนหลังในแอป')
       },
     },
     {

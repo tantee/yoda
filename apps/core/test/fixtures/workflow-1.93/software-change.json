@@ -1,0 +1,546 @@
+{
+  "key": "software-change",
+  "name": {
+    "th": "เปลี่ยนแปลงระบบ",
+    "en": "Software change"
+  },
+  "description": {
+    "th": "เปลี่ยนการทำงานของระบบที่มีอยู่ ต้องวิเคราะห์ความต้องการและออกแบบก่อนพัฒนา",
+    "en": "A change to how an existing system works, with requirements and design before development"
+  },
+  "weight": 4,
+  "policyTags": [
+    "clinical",
+    "production"
+  ],
+  "steps": [
+    {
+      "key": "intake",
+      "name": {
+        "th": "รับเรื่อง",
+        "en": "Intake"
+      },
+      "tasks": [
+        {
+          "key": "accept-intake",
+          "type": "approval",
+          "role": "PM",
+          "view": "intake",
+          "title": {
+            "th": "รับเรื่องเข้าระบบ",
+            "en": "Accept the request"
+          },
+          "instructions": {
+            "th": "พิจารณาและรับเรื่องที่ขอเปลี่ยนแปลงเข้าสู่กระบวนการ",
+            "en": "Review the change request and accept it into the workflow"
+          },
+          "dependsOn": []
+        }
+      ]
+    },
+    {
+      "key": "ba",
+      "name": {
+        "th": "วิเคราะห์ความต้องการ",
+        "en": "Business analysis"
+      },
+      "tasks": [
+        {
+          "key": "draft-requirements",
+          "type": "ai",
+          "role": "BA",
+          "title": {
+            "th": "ร่างข้อกำหนด",
+            "en": "Draft requirements"
+          },
+          "instructions": {
+            "th": "ร่างข้อกำหนดจากรายละเอียดของงาน",
+            "en": "Draft requirements from the work item description"
+          },
+          "dependsOn": [],
+          "capability": "draft-text"
+        },
+        {
+          "key": "answer-questions",
+          "type": "human",
+          "role": "REQUESTER",
+          "view": "questions",
+          "title": {
+            "th": "ตอบคำถามเพิ่มเติม",
+            "en": "Answer the questions"
+          },
+          "instructions": {
+            "th": "ตอบคำถามในร่างข้อกำหนด และแนบตัวอย่างเอกสารหรือข้อมูลที่เกี่ยวข้อง (ถ้ามี)",
+            "en": "Answer the questions in the draft and attach any samples"
+          },
+          "dependsOn": [
+            "draft-requirements"
+          ]
+        },
+        {
+          "key": "clarify-requirements",
+          "type": "human",
+          "role": "BA",
+          "view": "requirements",
+          "title": {
+            "th": "ทำข้อกำหนดให้ชัดเจน",
+            "en": "Clarify requirements"
+          },
+          "instructions": {
+            "th": "ตรวจร่างข้อกำหนดและคำตอบจากผู้ขอ แล้วแก้ไขให้ครบถ้วน",
+            "en": "Review the draft and the requester's answers, and complete it"
+          },
+          "dependsOn": [
+            "draft-requirements",
+            "answer-questions"
+          ],
+          "produces": "requirements",
+          "workspace": "requirements"
+        },
+        {
+          "key": "approve-requirements",
+          "type": "approval",
+          "role": "BA",
+          "view": "approval",
+          "title": {
+            "th": "อนุมัติข้อกำหนด",
+            "en": "Approve requirements"
+          },
+          "instructions": {
+            "th": "อนุมัติข้อกำหนดฉบับสุดท้าย",
+            "en": "Approve the final requirements"
+          },
+          "dependsOn": [
+            "clarify-requirements"
+          ],
+          "capture": "requirements"
+        }
+      ]
+    },
+    {
+      "key": "sa",
+      "name": {
+        "th": "ออกแบบระบบ",
+        "en": "System design"
+      },
+      "sendBackTo": [
+        "ba"
+      ],
+      "tasks": [
+        {
+          "key": "explore-existing",
+          "type": "ai",
+          "role": "SA",
+          "title": {
+            "th": "สำรวจระบบเดิม",
+            "en": "Explore the existing system"
+          },
+          "instructions": {
+            "th": "ให้ runner สำรวจโค้ดของระบบเดิมที่เกี่ยวข้องกับข้อกำหนด: ตอนนี้ทำงานอย่างไร อยู่ตรงไหน และการเปลี่ยนแปลงจะกระทบอะไร เพื่อใช้ร่างแบบระบบ",
+            "en": "Have a runner explore the existing code that the requirements touch: how it works today, where it lives and what the change would affect, as input for the design"
+          },
+          "dependsOn": [],
+          "inputs": [
+            "clarify-requirements"
+          ],
+          "capability": "agent",
+          "agent": {
+            "preset": "explore",
+            "goal": {
+              "th": "สำรวจระบบเดิมสำหรับงานนี้: ส่วนที่ข้อกำหนดที่อนุมัติแล้วเกี่ยวข้องทำงานอย่างไรในตอนนี้ อยู่ในไฟล์ใด และการเปลี่ยนแปลงจะกระทบส่วนใดบ้าง (ข้อมูล, API, หน้าจอ, งานที่ทำตามเวลา)",
+              "en": "Explore the existing system for this work: how the parts the approved requirements touch work today, which files they live in, and what the change would affect (data, APIs, screens, scheduled jobs)"
+            },
+            "web": true
+          }
+        },
+        {
+          "key": "draft-design",
+          "type": "ai",
+          "role": "SA",
+          "title": {
+            "th": "AI ร่างการออกแบบ",
+            "en": "AI drafts the design"
+          },
+          "instructions": {
+            "th": "AI ร่างการออกแบบฉบับแรกในพื้นที่ทำงานการออกแบบ จากข้อกำหนดที่ยืนยันแล้วและผลการสำรวจระบบเดิม: องค์ประกอบ ลำดับการทำงาน ตาราง API การตัดสินใจ ความเสี่ยงและผลกระทบ",
+            "en": "The AI drafts the design's first version in the design workspace from the agreed requirements and the exploration report: components, sequences, tables, API, decisions, risks and impact"
+          },
+          "dependsOn": [
+            "explore-existing"
+          ],
+          "inputs": [
+            "clarify-requirements"
+          ],
+          "capability": "draft-text",
+          "uiMockup": true,
+          "workspace": "design"
+        },
+        {
+          "key": "design-system",
+          "type": "human",
+          "role": "SA",
+          "view": "text",
+          "title": {
+            "th": "ออกแบบระบบ",
+            "en": "Design the system"
+          },
+          "instructions": {
+            "th": "ปรับการออกแบบในพื้นที่ทำงานการออกแบบ (คุยกับ AI หรือแก้บนภาพ) ให้ทุก story มี API ตาราง หน้าจอ หรือลำดับงานรองรับ ยืนยันฉบับ แล้วส่งเอกสารออกแบบ ช่องว่างในข้อกำหนดส่งกลับ BA ได้จากพื้นที่ทำงาน",
+            "en": "Refine the design in the design workspace (chat with the AI or edit the pictures) until every story is carried by an API, a table, a screen or a sequence; agree a version and hand in the design document. Send a requirement gap back to the BA from the workspace"
+          },
+          "dependsOn": [
+            "draft-design"
+          ],
+          "inputs": [
+            "clarify-requirements",
+            "explore-existing"
+          ],
+          "produces": "design",
+          "workspace": "design"
+        },
+        {
+          "key": "approve-design",
+          "type": "approval",
+          "role": "SA",
+          "view": "design",
+          "title": {
+            "th": "อนุมัติแบบระบบ",
+            "en": "Approve design"
+          },
+          "instructions": {
+            "th": "ตรวจและอนุมัติแบบระบบ",
+            "en": "Review and approve the design"
+          },
+          "dependsOn": [
+            "design-system"
+          ],
+          "inputs": [
+            "clarify-requirements"
+          ],
+          "capture": "design",
+          "workspace": "design"
+        }
+      ]
+    },
+    {
+      "key": "dev",
+      "name": {
+        "th": "พัฒนา",
+        "en": "Development"
+      },
+      "sendBackTo": [
+        "ba",
+        "sa"
+      ],
+      "repeatPerPhase": true,
+      "tasks": [
+        {
+          "key": "implement",
+          "type": "ai",
+          "role": "DEV",
+          "title": {
+            "th": "พัฒนาโค้ด",
+            "en": "Implement the change"
+          },
+          "instructions": {
+            "th": "เขียนโค้ดตามข้อกำหนดและแบบที่อนุมัติแล้ว ใช้กรณีทดสอบจากขั้นตอนก่อนหน้า (ถ้ามี) เป็นรายการตรวจรับ เขียนการทดสอบอัตโนมัติให้แต่ละกรณีเท่าที่ทำได้ และรายงานผลของแต่ละกรณี",
+            "en": "Write the code according to the approved requirements and design. Use the test cases from the earlier steps (when there are any) as the acceptance checklist: write an automated test for each case where feasible, and report each case's result."
+          },
+          "dependsOn": [],
+          "inputs": [
+            "clarify-requirements",
+            "design-system",
+            "explore-existing",
+            "draft-tests"
+          ],
+          "capability": "code-change",
+          "capture": "code"
+        },
+        {
+          "key": "draft-tests",
+          "type": "ai",
+          "role": "QC",
+          "title": {
+            "th": "ร่างกรณีทดสอบ",
+            "en": "Draft test cases"
+          },
+          "instructions": {
+            "th": "ร่างกรณีทดสอบจากข้อกำหนดที่อนุมัติแล้ว เขียนแต่ละกรณีเป็นรายการขึ้นต้นด้วยรหัส เช่น \"TC-1: ชื่อกรณี\" ตามด้วยขั้นตอนและผลที่คาดหวัง ระบุกรณีที่ผู้ใช้ควรทดสอบเอง (UAT) ด้วยคำว่า [UAT]",
+            "en": "Draft test cases from the approved requirements. Write each case as a list item starting with its id, e.g. \"TC-1: name of the case\", then its steps and the expected result. Mark the cases the requester should try themselves (UAT) with [UAT]."
+          },
+          "dependsOn": [],
+          "inputs": [
+            "clarify-requirements",
+            "design-system"
+          ],
+          "produces": "test-cases",
+          "capability": "draft-text"
+        },
+        {
+          "key": "review-code",
+          "type": "review",
+          "role": "DEV",
+          "view": "code-review",
+          "title": {
+            "th": "ตรวจโค้ด",
+            "en": "Review the code"
+          },
+          "instructions": {
+            "th": "ตรวจโค้ดที่พัฒนา แล้วอนุมัติหรือส่งกลับให้แก้ไข",
+            "en": "Review the implemented code, then approve it or request changes"
+          },
+          "dependsOn": [
+            "implement"
+          ],
+          "inputs": [
+            "design-system",
+            "draft-tests"
+          ]
+        }
+      ]
+    },
+    {
+      "key": "qc",
+      "name": {
+        "th": "ทดสอบ",
+        "en": "Quality check"
+      },
+      "sendBackTo": [
+        "dev"
+      ],
+      "tasks": [
+        {
+          "key": "deploy-test",
+          "type": "human",
+          "role": "DEV",
+          "view": "text",
+          "title": {
+            "th": "ขึ้นระบบทดสอบ",
+            "en": "Ready on the test environment"
+          },
+          "instructions": {
+            "th": "Yoda ทำเครื่องหมายงานนี้ให้เองเมื่อ CI ของโครงการ deploy การเปลี่ยนแปลงที่ merge แล้วขึ้นระบบทดสอบ (หรือทันทีถ้าโครงการไม่มีระบบทดสอบ) ถ้าขึ้นระบบทดสอบด้วยวิธีอื่นหรือทดสอบที่อื่น ให้ทำเครื่องหมายเอง",
+            "en": "Yoda completes this itself when the project's CI deploys the merged change to the test environment (or at once when the project has none). If it was deployed another way or is tested elsewhere, complete it yourself."
+          },
+          "dependsOn": [],
+          "gate": "test-deployment"
+        },
+        {
+          "key": "verify",
+          "type": "human",
+          "role": "QC",
+          "view": "verify",
+          "title": {
+            "th": "ทดสอบระบบ",
+            "en": "Verify the change"
+          },
+          "instructions": {
+            "th": "เปิดระบบทดสอบจากงานนี้ ทดสอบตามกรณีทดสอบ และบันทึกผลที่พบ รายงานข้อบกพร่องด้วย Yoda Tester โดยเลือกงานนี้เป็นงานที่ทดสอบ บันทึกผลของแต่ละกรณีทดสอบ (ผ่าน/ไม่ผ่าน/หมายเหตุ) ในรายการตรวจบนหน้างาน และแนบหลักฐาน",
+            "en": "Open the test site from this work item, run the test cases and record the findings. Report defects with Yoda Tester, choosing this work item as the one being tested. Record each test case (pass, fail, notes) in the checklist on the task and attach the evidence."
+          },
+          "dependsOn": [
+            "deploy-test"
+          ],
+          "inputs": [
+            "draft-tests",
+            "clarify-requirements"
+          ]
+        },
+        {
+          "key": "approve-release",
+          "type": "approval",
+          "role": "QC",
+          "view": "approval",
+          "title": {
+            "th": "อนุมัติการปล่อยใช้งาน",
+            "en": "Approve the release"
+          },
+          "instructions": {
+            "th": "ยืนยันว่าผลทดสอบผ่านและพร้อมปล่อยใช้งาน (อนุมัติไม่ได้ขณะยังมีข้อบกพร่องร้ายแรงหรือที่ผู้ทดสอบระบุว่าขวางการปล่อยค้างอยู่)",
+            "en": "Confirm the tests passed and the change is ready to release (it cannot be approved while a blocker, critical or release-blocking defect found in testing is still open)"
+          },
+          "dependsOn": [
+            "verify"
+          ],
+          "heldByBlockingDefects": true,
+          "capture": "tests"
+        }
+      ]
+    },
+    {
+      "key": "close",
+      "name": {
+        "th": "ปิดงาน",
+        "en": "Close"
+      },
+      "tasks": [
+        {
+          "key": "accept-delivery",
+          "type": "approval",
+          "role": "REQUESTER",
+          "view": "acceptance",
+          "title": {
+            "th": "ตรวจรับงาน",
+            "en": "Accept the delivery"
+          },
+          "instructions": {
+            "th": "ตรวจสอบว่างานที่ส่งมอบตรงกับที่ขอ แล้วยืนยันรับงานหรือขอให้แก้ไข",
+            "en": "Check that the delivered work matches your request, then accept it or ask for changes"
+          },
+          "dependsOn": [],
+          "inputs": [
+            "clarify-requirements"
+          ]
+        },
+        {
+          "key": "close",
+          "type": "approval",
+          "role": "PM",
+          "view": "approval",
+          "title": {
+            "th": "ปิดงาน",
+            "en": "Close the work item"
+          },
+          "instructions": {
+            "th": "ตรวจว่างานครบถ้วนแล้วปิดงาน",
+            "en": "Confirm everything is complete and close the work item"
+          },
+          "dependsOn": [
+            "accept-delivery"
+          ]
+        }
+      ]
+    }
+  ],
+  "intake": {
+    "step": "intake",
+    "types": [
+      {
+        "type": "change",
+        "label": {
+          "th": "ขอเปลี่ยนแปลงระบบ",
+          "en": "Change request"
+        },
+        "fields": [
+          {
+            "key": "what",
+            "label": {
+              "th": "ต้องการเปลี่ยนอะไร",
+              "en": "What should change"
+            },
+            "kind": "text",
+            "required": true,
+            "choices": []
+          },
+          {
+            "key": "where",
+            "label": {
+              "th": "ระบบ / หน้าจอ",
+              "en": "System / screen"
+            },
+            "kind": "text",
+            "required": true,
+            "choices": []
+          },
+          {
+            "key": "why",
+            "label": {
+              "th": "เหตุผล / ประโยชน์",
+              "en": "Why / benefit"
+            },
+            "kind": "text",
+            "required": true,
+            "choices": []
+          },
+          {
+            "key": "users",
+            "label": {
+              "th": "ใครใช้งานส่วนนี้",
+              "en": "Who uses it"
+            },
+            "kind": "text",
+            "required": true,
+            "choices": [
+              {
+                "th": "เฉพาะฉัน",
+                "en": "Only me"
+              },
+              {
+                "th": "หน่วยงานของฉัน",
+                "en": "My unit"
+              },
+              {
+                "th": "หลายหน่วยงาน",
+                "en": "Several units"
+              },
+              {
+                "th": "ทั้งองค์กร",
+                "en": "Everyone"
+              }
+            ]
+          },
+          {
+            "key": "urgency",
+            "label": {
+              "th": "ความเร่งด่วน",
+              "en": "Urgency"
+            },
+            "kind": "urgency",
+            "required": true,
+            "choices": [
+              {
+                "th": "ไม่เร่ง",
+                "en": "Low"
+              },
+              {
+                "th": "ปกติ",
+                "en": "Normal"
+              },
+              {
+                "th": "สูง",
+                "en": "High"
+              },
+              {
+                "th": "ด่วนมาก",
+                "en": "Urgent"
+              }
+            ]
+          },
+          {
+            "key": "due",
+            "label": {
+              "th": "ต้องการใช้ภายในวันที่",
+              "en": "Needed by"
+            },
+            "kind": "text",
+            "required": false,
+            "choices": [
+              {
+                "th": "ไม่มีกำหนด",
+                "en": "No deadline"
+              },
+              {
+                "th": "ภายในสัปดาห์นี้",
+                "en": "This week"
+              },
+              {
+                "th": "ภายในเดือนนี้",
+                "en": "This month"
+              }
+            ]
+          },
+          {
+            "key": "attachments",
+            "label": {
+              "th": "ตัวอย่าง / ไฟล์ประกอบ",
+              "en": "Examples / files"
+            },
+            "kind": "attachments",
+            "required": false,
+            "choices": []
+          }
+        ]
+      }
+    ]
+  }
+}

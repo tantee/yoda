@@ -218,7 +218,21 @@ const workspaceItems = computed(() => [
       density="compact"
       data-testid="task-workspace"
       class="mb-2"
-      @update:model-value="(v: 'requirements' | 'design' | null) => { const n = { ...task }; if (v) n.workspace = v; else delete n.workspace; emit('update', n) }"
+      @update:model-value="(v: 'requirements' | 'design' | null) => { const n = { ...task }; if (v) n.workspace = v; else delete n.workspace; if (v !== 'requirements') delete n.aiDraft; emit('update', n) }"
+    />
+    <v-switch
+      v-if="(task.workspace === 'requirements' && task.type !== 'ai') || task.aiDraft"
+      :model-value="!!task.aiDraft"
+      :label="t('workflowEditor.aiDraft')"
+      :hint="t('workflowEditor.aiDraftHint')"
+      persistent-hint
+      :readonly="readonly"
+      color="primary"
+      inset
+      density="compact"
+      data-testid="task-ai-draft"
+      class="mb-2"
+      @update:model-value="(v: boolean | null) => { const n = { ...task }; if (v) n.aiDraft = true; else delete n.aiDraft; emit('update', n) }"
     />
     <v-switch
       v-if="task.type === 'approval'"

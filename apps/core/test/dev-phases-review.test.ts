@@ -12,7 +12,7 @@ import { runWork } from '../src/work/context.js'
 import { afterMrChange } from '../src/work/repo-order.js'
 import { sensitiveDefectIds } from '../src/defects/ai-view.js'
 import { ensureSharedSpace } from '../src/projects/shared-space.js'
-import { classicDesignStep, resetDb, testDb } from './helpers.js'
+import { classicDesignStep, resetDb, seedWorkflow193, testDb } from './helpers.js'
 import { acceptStepAdvance, auth, login, makeApp, timelineOf, type Who } from './support.js'
 
 // Development phases (1.53.0), the security review of the first version: QC and approvals of a phase that ships on
@@ -108,6 +108,7 @@ async function progress(id: string): Promise<void> {
 describe('development phases: review fixes', { timeout: 90_000 }, () => {
   beforeEach(async () => {
     await resetDb(await testDb())
+    await seedWorkflow193(await testDb())
     app = await makeApp({
       jobs: new InlineJobQueue({
         onError: (err, name, id) => console.warn(`test job ${name} ${id} failed`, err),

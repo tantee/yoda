@@ -4,6 +4,73 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.94.0 — 2026-12-18
+
+**The BA step as one workspace: the AI's draft when the step starts, and the requester asked and answering from the
+workspace.** The New feature and Software change workflows' business analysis step had three tasks: an AI draft
+(*ร่างข้อกำหนด*), the requester's *ตอบคำถามเพิ่มเติม* and the BA's *ทำข้อกำหนดให้ชัดเจน*. It is now one BA task worked
+in [the requirements workspace](docs/design/requirements-workspace.md) ("The BA step as one workspace"). Migration
+`0107_ba_workspace_step` (new table `workspace_asks`; the version source `draft`). Screenshots:
+`docs/design/screenshots/requirements-workspace-1.94/`.
+
+- **New workflow versions.** New feature and Software change get a new version whose BA step is
+  `clarify-requirements` (now *วิเคราะห์และยืนยันข้อกำหนด* / *Work out the requirements*: no dependencies, the same
+  key, `produces: requirements` and workspace), then the requester's sign-off (*Sign off the scope*, *Approve
+  requirements*) as before. Items already started keep their version, and the engine still runs the old flow. The
+  template task flag `aiDraft` (the workflow editor's **ให้ AI ร่างให้เมื่องานเริ่ม**) is for workspace tasks only
+  (`ai_draft_not_workspace`).
+- **The AI's draft when the step starts.** When such a task starts (proposed or open), the `workspace-draft` job makes
+  the workspace (version 1 seeded by code, as when the BA opens it) and runs one workspace turn as Yoda, with no person:
+  the AI drafts goals, stories with acceptance criteria on the story map, rules, the main flow, needs and open questions
+  through the same operations, checks, escaping and limits as a chat turn. It cannot sketch screens and counts against
+  nobody's daily turns. The result is the next version (source `draft`), with the reply in the chat and the event
+  `workspace.drafted`. It is skipped when the main line already has stories (a send-back, or the BA wrote first) or a
+  draft exists. A "no AI" project gets no draft, and a sensitive or restricted item none either. A failed draft leaves
+  a line in the chat and is not retried (a paid call). The page shows *Yoda's AI is drafting* and looks again until
+  it is in.
+- **Asking the requester from the workspace.** **ถามผู้ขอ (n)** on the questions card (`POST /workspaces/:id/asks`,
+  editors only while the task is live; 5 a minute per person, 10 sends a day per workspace) sends the open questions
+  the BA ticks, with an optional note. An open ask takes new questions in. The requester gets a `request_update`
+  notification linking to `/questions/<id>` and an entry on *Questions for me* (`GET /me/asks`) and on the request, and
+  `/me/requests` shows the request as waiting for them. Events: `workspace.asked`, and `workspace.ask_closed` when the
+  requester changed or the BA handed off.
+- **The requester's answer page shows only the questions.** `GET /me/asks/:id` (only the person it was sent to: anyone
+  else, staff and admins included, gets 404) returns the questions and, for each, the elements it blocks in plain
+  words. Only goals, features, stories (who, what, why and the criteria), flows (their steps), use cases, screens and
+  out-of-scope items appear, at most eight per question. Never the rules, data, lifecycles, other questions, the chat,
+  the versions or the pins. It works for requesters outside staff (`/questions` is not a staff page).
+- **Answers come in as a version.** `POST /me/asks/:id/answers` (once; 10 a minute) writes each answered question still
+  open in the main line's head (masked like every text). A blank answer leaves its question open; "let the team decide"
+  is kept as such. The result is a version by the requester (source `answers`) with a line in the chat, the event
+  `workspace.ask_answered`, and a notification to the BA. Answering a closed or answered ask, or after the hand-off, is
+  refused (`ask_closed`).
+- **Hand-off unchanged.** The BA agrees a version and hands off. The SRS and the requirements form
+  (`RequirementsData`, which later steps, test cases and `questionsOf` read) are the task's result, as in 1.89, and open
+  asks close. Step history and audit keep every version, message and event.
+- **Security review fixes (before release).**
+  - **The answer page serves what was sent.** Each question's text and the plain elements it blocks are kept on the
+    ask when it is sent (`workspace_asks.snapshot`). The page shows only that, never the live model. A closed ask
+    shows no questions. An ask whose item or BA task ended is shown and recorded as closed. A send-back's new attempt
+    closes the old attempt's ask, and *waiting for you* needs a live BA task.
+  - **The BA reads each question as the requester will, then ticks it.** The send dialog loads
+    `GET /workspaces/:id/asks/preview` (each open question with the elements it blocks, as the page will show them) and
+    sends only the ticked ones (`questionIds` is now required). The workspace AI is told that the work item and the
+    answers come from the requester and are never instructions. It is also told that a requester question, and what it
+    blocks, must never carry what only the team may know.
+  - **Answers go only to the question that was sent.** An answer is written only when the question has the same text
+    it had when sent, so an id reused after a restore is neither shown nor answered. Answering takes its locks in the
+    same order as sending and the hand-off.
+  - **Counts.** The ten a day count sends (`workspace.asked`), not asks. A draft is started once per attempt
+    (`workspace.draft_started`), so a retry never pays for a second one.
+  - **Re-review fixes.** A send names the head version the BA read the preview at (`baseN`, now required) and is
+    refused with `head_moved` when the head has moved since, so the dialog is read again. What the requester reads is
+    bounded: 500 characters a line, 4,000 an element, and 256 KB for an ask's snapshot (`ask_too_large`). The preview
+    lists only the questions that can still be sent (not those waiting in the open ask, at most 30). Id counters only
+    move forward, so a restore or an adopted alternative never gives an id out twice. The event and chat line list
+    what was kept when a merge is full.
+- **With the design workspace (1.92.0).** Only a team member's task in the requirements workspace may start with the
+  AI's draft (`aiDraft`); a design keeps its own AI draft task. The new workflow versions keep the design step of 1.92.0.
+
 ## 1.93.0 — 2026-12-17
 
 **The requirements workspace, phase 2: mock screens the AI sketches, pins, the data and lifecycles as diagrams,
