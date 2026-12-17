@@ -102,13 +102,13 @@ watch(() => props.taskId, load)
 
 <template>
   <v-card v-if="show && view" class="mb-4" data-testid="outside-work">
-    <div class="task-card-head">
+    <div class="card-head">
       <h2 class="text-subtitle-1">
         <v-icon :icon="isCode ? 'mdi-console' : 'mdi-open-in-new'" size="18" class="me-1" aria-hidden="true" />
         {{ isCode ? t('outside.titleCode') : t('outside.title') }}
       </h2>
     </div>
-    <div class="task-card-body">
+    <div class="card-body">
       <v-alert v-if="error" type="error" density="compact" class="mb-3" closable data-testid="outside-error" @click:close="error = ''">{{ error }}</v-alert>
 
       <!-- Not marked: why this step can go outside, and the button. -->
