@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AiGateway } from '../src/ai/gateway.js'
 import { runDraft } from '../src/ai/drafter.js'
 import type { AppDeps } from '../src/app.js'
-import { attachments, events, projects, tasks, workItems, workspacePins, workspaces, workspaceVersions } from '../src/db/schema.js'
+import { aiCalls, attachments, events, projects, tasks, workItems, workspacePins, workspaces, workspaceVersions } from '../src/db/schema.js'
 import { earlierFileLabel } from '../src/runners/step-files.js'
 import { DESIGN_FILE_NOTE } from '../src/workspace/design-document.js'
 import { renderStepFiles } from '@yoda/shared'
@@ -17,7 +17,7 @@ import { mockModels, resetDb, testConfig, testDb } from './helpers.js'
 import { acceptStepAdvance, auth, login, makeApp, type Who } from './support.js'
 
 /**
- * The design workspace (1.92.0, docs/design/requirements-workspace.md phase 3): the SA step's `draft-design` AI task
+ * The design workspace (1.94.0, docs/design/requirements-workspace.md phase 3): the SA step's `draft-design` AI task
  * seeds it from the agreed requirement version and the exploration report and drafts the design in one turn; the SA
  * refines it (the requirement read-only), hands in the design document with the model as a file; the DEV reviewer
  * pins comments; a requirement gap goes back to the BA with the element; a newer agreed requirement is rebased onto.
@@ -246,8 +246,11 @@ describe('design workspace', () => {
     expect((await call(sa, 'POST', `/workspaces/${ws!.id}/handoff`, { n: 3 })).json()).toMatchObject({ reason: 'not_agreed' })
     expect((await call(dev, 'POST', `/workspaces/${ws!.id}/agree`, { n: 3 })).statusCode).toBe(403)
     expect((await call(sa, 'POST', `/workspaces/${ws!.id}/agree`, { n: 3 })).statusCode).toBe(200)
-    doc = (await call(sa, 'POST', `/workspaces/${ws!.id}/document`, { n: 3, intro: false })).json() as WorkspaceDocument
+    // The context paragraph is document generation: the deep model (here the draft model, no deep model is set).
+    draft.state.oneCall = JSON.stringify({ intro: 'The clinic lets patients move their own appointments.' })
+    doc = (await call(sa, 'POST', `/workspaces/${ws!.id}/document`, { n: 3, intro: true })).json() as WorkspaceDocument
     expect(doc.checks).toContainEqual({ key: 'agreed', ok: true, count: 1, total: 1 })
+    expect(await db.select({ job: aiCalls.job }).from(aiCalls).where(eq(aiCalls.feature, 'workspace-document'))).toEqual([{ job: 'deep' }])
     // Security review of #179, M1: who may hand in is checked before anything is written to storage.
     const storage = (app.deps as unknown as AppDeps).storage
     const realPut = storage.put.bind(storage)

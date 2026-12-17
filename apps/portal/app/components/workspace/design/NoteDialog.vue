@@ -2,7 +2,7 @@
 import { computed, ref, useI18n, watch } from '#imports'
 
 /**
- * A short note on one element (1.92.0): a DEV reviewer's pin on a design element, or why a requirement goes back to the
+ * A short note on one element (1.94.0): a DEV reviewer's pin on a design element, or why a requirement goes back to the
  * BA (the send-back, which moves the work item back to the requirements step).
  */
 const props = defineProps<{ modelValue: boolean; mode: 'pin' | 'sendback'; elementId: string; elementTitle: string; to?: string | null; busy: boolean; error: string }>()

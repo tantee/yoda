@@ -234,7 +234,7 @@ export async function workspaceView(deps: Pick<WorkspaceDeps, 'db' | 'ai' | 'con
   const blocked = await aiBlocked(db, ws, deps.ai)
   const task = await liveTask(db, ws)
   const langs = await projectLanguages(db, deps.config, ws.projectId)
-  // 1.92.0: a design has no requester's questions task; its extras and pins.
+  // 1.94.0: a design has no requester's questions task; its extras and pins.
   const qt = ws.kind === 'requirements' ? await questionsTaskOf(db, ws) : null
   const headModel = head ? WorkspaceModel.parse(head.model) : emptyModel()
   return {
@@ -363,11 +363,11 @@ export async function openWorkspace(deps: WorkDeps, me: Me, taskId: string): Pro
     const kind = own ?? draft?.kind
     if (!kind) throw invalidState('no_workspace')
     const [existing] = await tx.select().from(workspaces).where(and(eq(workspaces.workItemId, item.id), eq(workspaces.kind, kind)))
-    // 1.92.0: a review or approval task opens the workspace to read and pin; it never makes one or takes it over.
+    // 1.94.0: a review or approval task opens the workspace to read and pin; it never makes one or takes it over.
     const reviewing = task.type === 'review' || task.type === 'approval'
     if (existing) {
       // Reading an archived project's workspace is fine; it is never moved there (security review of #178, L3). A review
-      // or approval task (1.92.0) reads and pins; it never takes the workspace over.
+      // or approval task (1.94.0) reads and pins; it never takes the workspace over.
       if (own && !reviewing && existing.taskId !== task.id && !(await projectArchived(tx, item.projectId)) && (await takesOver(tx, me, existing, task))) await moveWorkspace(ctx, existing, task)
       return { id: existing.id }
     }

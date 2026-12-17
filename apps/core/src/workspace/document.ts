@@ -65,7 +65,7 @@ async function introFor(deps: TurnDeps, me: Me, ws: Awaited<ReturnType<typeof vi
 /** `POST /workspaces/:id/document`: the SRS of version `n` and the checks before handing it in (a preview). */
 export async function workspaceDocument(deps: TurnDeps, me: Me, id: string, input: { n: number; intro: boolean }): Promise<WorkspaceDocument> {
   const ws = await visibleWorkspace(deps.db, me, id)
-  // 1.92.0: a design workspace makes the design document.
+  // 1.94.0: a design workspace makes the design document.
   if (ws.kind === 'design') return designDocument(deps, me, ws, input)
   const v = await versionOf(deps.db, ws.id, input.n)
   const model = WorkspaceModel.parse(v.model)
@@ -91,7 +91,7 @@ export const HandOffInput = z.object({ n: z.number().int().min(1) })
  */
 export async function handOff(deps: HandOffDeps, me: Me, id: string, input: z.infer<typeof HandOffInput>): Promise<{ taskId: string }> {
   const ws = await visibleWorkspace(deps.db, me, id)
-  // 1.92.0: a design workspace hands in the design document, with the design model as a file.
+  // 1.94.0: a design workspace hands in the design document, with the design model as a file.
   if (ws.kind === 'design') return designHandOff(deps, me, ws, input.n)
   const v = await versionOf(deps.db, ws.id, input.n)
   if (!v.agreedAt) throw invalidState('not_agreed')

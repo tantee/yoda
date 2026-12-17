@@ -161,7 +161,7 @@ describe('words', () => {
       ...['agreed', 'criteria', 'drawn', 'questions'].map((k) => `workspace.doc.check.${k}`),
       ...['added', 'changed', 'removed'].map((k) => `workspace.change.${k}`),
       ...['actor', 'nfr', 'outOfScope', 'term'].map((k) => `workspace.kindPlural.${k}`),
-      // The design workspace (1.92.0).
+      // The design workspace (1.94.0).
       ...COMPONENT_TYPES.map((k) => `workspace.design.componentType.${k}`),
       ...MESSAGE_KINDS.map((k) => `workspace.design.message.${k}`),
       ...COLUMN_MARKS.map((k) => `workspace.design.mark.${k}`),
@@ -186,7 +186,7 @@ describe('words', () => {
   })
 })
 
-describe('the design workspace (1.92.0)', () => {
+describe('the design workspace (1.94.0)', () => {
   it("the editor turns a table's columns and a sequence's messages into operations core takes, dropping empty rows", () => {
     const tb = d3.tables[0]!
     const before = formOf(tb as unknown as Record<string, unknown>)

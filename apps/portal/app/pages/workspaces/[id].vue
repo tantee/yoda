@@ -4,7 +4,7 @@ import { workspaceErrorKey } from '~/utils/workspace'
 
 /**
  * The requirements workspace (1.89.0, docs/design/requirements-workspace.md): reads core and wires the screen's
- * events to it. Staff only; opened from the BA's task (เปิดพื้นที่ทำงานข้อกำหนด). A design workspace (1.92.0, the
+ * events to it. Staff only; opened from the BA's task (เปิดพื้นที่ทำงานข้อกำหนด). A design workspace (1.94.0, the
  * SA's) has its own screen, with DEV pins, a send-back to the BA and a move onto a newer agreed requirement.
  */
 definePageMeta({ crumbs: [{ key: 'nav.projects', to: '/projects' }] })
@@ -22,7 +22,7 @@ const chat = reactive({ busy: false, working: [] as ChatStep[], error: '' })
 const saving = ref(false)
 const editError = ref('')
 const doc = reactive({ open: false, loading: false, value: null as WorkspaceDocument | null, busy: false, error: '' })
-/** The design workspace's pin and send-back dialog (1.92.0). */
+/** The design workspace's pin and send-back dialog (1.94.0). */
 const note = reactive({ busy: false, error: '' })
 const isDesign = computed(() => view.value?.kind === 'design')
 

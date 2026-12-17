@@ -103,7 +103,7 @@ function commitKey() {
   if (k !== props.task.key && /^[a-z0-9-]+$/.test(k)) emit('rename', k)
   else keyDraft.value = props.task.key
 }
-/** The workspace a task opens (1.89.0 requirements, 1.92.0 design): an AI task may only draft the design's first version. */
+/** The workspace a task opens (1.89.0 requirements, 1.94.0 design): an AI task may only draft the design's first version. */
 const workspaceItems = computed(() => [
   { value: null, title: t('workflowEditor.workspaceNone') },
   ...(props.task.type === 'ai' ? [] : [{ value: 'requirements', title: t('workflowEditor.workspaceRequirements') }]),

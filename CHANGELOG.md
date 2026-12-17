@@ -4,11 +4,11 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
-## 1.92.0 — 2026-12-17
+## 1.94.0 — 2026-12-17
 
 **The design workspace: the SA designs the system with the AI from the agreed requirement, as component and
 sequence diagrams, tables and APIs, with traceability back to every story.** Phase 3 of [the requirements and design
-workspace](https://github.com/tantee/yoda/pull/173) (approved 2026-12-16). Migration `0104_design_workspace` (a new
+workspace](https://github.com/tantee/yoda/pull/173) (approved 2026-12-16). Migration `0107_design_workspace` (a new
 table `workspace_pins`; the workspace kind `design`; the version source `rebase`).
 
 - **The SA step works in a design workspace.** In the built-in *New feature* and *Software change* workflows,

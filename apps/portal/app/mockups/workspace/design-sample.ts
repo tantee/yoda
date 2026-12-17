@@ -2,7 +2,7 @@ import { applyOps, designChecks, designMarkdown, designParts, diffModels, seedDe
 import { sampleView, v6 } from './sample'
 
 /**
- * Sample data for the design workspace screenshots and tests (1.92.0): the SA's design of the OPD follow-up booking,
+ * Sample data for the design workspace screenshots and tests (1.94.0): the SA's design of the OPD follow-up booking,
  * built on the agreed requirement (version 5 of the requirements sample) with the same operations the AI and people send.
  */
 const at = (min: number) => new Date(Date.now() - min * 60_000).toISOString()

@@ -47,7 +47,7 @@ describe('task inputs: what each built-in task reads', () => {
     const d = byKey('new-feature')
     const keys = (k: string) => taskInputKeys(d, find(d, k).step, k)
     expect(keys('draft-design')).toEqual(['explore-existing', 'clarify-requirements'])
-    // 1.92.0: the design is the SA's design-system task (worked in the design workspace), after the AI's draft.
+    // 1.94.0: the design is the SA's design-system task (worked in the design workspace), after the AI's draft.
     expect(keys('design-system')).toEqual(['draft-design', 'clarify-requirements', 'explore-existing'])
     expect(keys('implement')).toEqual(['clarify-requirements', 'design-system', 'explore-existing', 'draft-tests'])
     expect(keys('draft-tests')).toEqual(['clarify-requirements', 'design-system'])

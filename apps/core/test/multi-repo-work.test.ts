@@ -157,7 +157,7 @@ async function designed(): Promise<string> {
   const res = await call(pm, 'POST', `/projects/${projectId}/work-items`, { title: 'Order note', templateKey: 'new-feature', requesterId: nurse.id })
   expect(res.statusCode).toBe(201)
   const id = (res.json() as WorkItemDetail).id
-  // The design hand-off as before the design workspace (1.92.0, tested in design-workspace.test.ts).
+  // The design hand-off as before the design workspace (1.94.0, tested in design-workspace.test.ts).
   await classicDesignStep(id)
   await drive(id, 'accept-intake', pm, approve)
   await drive(id, 'draft-requirements', ba, { text: 'ข้อกำหนด' })

@@ -67,7 +67,7 @@ const approve = { text: '', decision: 'approve' }
 async function create(projectId: string): Promise<string> {
   const res = await call(pm, 'POST', `/projects/${projectId}/work-items`, { title: 'ระบบชำระเงิน', templateKey: 'new-feature', requesterId: nurse.id })
   expect(res.statusCode).toBe(201)
-  await classicDesignStep((res.json() as WorkItemDetail).id) // These tests drive the SA step as before the design workspace (1.92.0, tested in design-workspace.test.ts).
+  await classicDesignStep((res.json() as WorkItemDetail).id) // These tests drive the SA step as before the design workspace (1.94.0, tested in design-workspace.test.ts).
   return (res.json() as WorkItemDetail).id
 }
 

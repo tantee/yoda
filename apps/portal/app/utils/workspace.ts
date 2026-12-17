@@ -93,7 +93,7 @@ export function formOf(el: Record<string, unknown>): ElementForm {
   return out
 }
 
-/** The design kinds' row lists (1.92.0): a component's uses, a sequence's messages, a table's columns, a decision's options. */
+/** The design kinds' row lists (1.94.0): a component's uses, a sequence's messages, a table's columns, a decision's options. */
 const ROW_FIELDS = new Set(['uses', 'messages', 'columns', 'options'])
 /** Which field of each row list must be filled for the row to count (empty rows are dropped on save). */
 const ROW_KEY: Record<string, string> = { uses: 'to', messages: 'label', columns: 'name', options: 'title' }

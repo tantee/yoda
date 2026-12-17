@@ -29,7 +29,7 @@ import { projectLanguages } from '../ai/language.js'
 import { canEditWorkspace, lockWorkspace, projectArchived, putVersion, requireOpenProject, versionOf, visibleWorkspace, type WorkspaceRow } from './service.js'
 
 /**
- * The design workspace (1.92.0, docs/design/requirements-workspace.md §3.2, phase 3): seeded from the agreed
+ * The design workspace (1.94.0, docs/design/requirements-workspace.md §3.2, phase 3): seeded from the agreed
  * requirement version and the exploration report, moved onto a newer agreed requirement (rebase), DEV review pins,
  * and a requirement gap sent back to the BA with the element (§11: permission checks here, events for the audit).
  */

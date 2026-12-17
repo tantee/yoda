@@ -127,7 +127,7 @@ export function workspaceRoutes(app: FastifyInstance): void {
     return workspaceDocument(deps(), request.me, id, WorkspaceDocumentInput.parse(request.body))
   })
 
-  // 1.92.0, the design workspace: DEV review pins, a requirement gap sent back to the BA, and a design moved onto a
+  // 1.94.0, the design workspace: DEV review pins, a requirement gap sent back to the BA, and a design moved onto a
   // newer agreed requirement. Each is a write (the change limit); a send-back also has its own (it moves the item).
   const sendBackLimit = new RateLimiter([
     { max: 5, windowMs: 60_000 },

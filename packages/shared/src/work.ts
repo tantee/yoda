@@ -169,7 +169,7 @@ export const TemplateTask = z.object({
   /**
    * 1.89.0 (docs/design/requirements-workspace.md): a person's task worked in the requirements workspace: its page
    * offers "เปิดพื้นที่ทำงานข้อกำหนด", and the hand-off submits the SRS made from the agreed version.
-   * 1.92.0, `design`: the SA's design workspace. On a staff review or approval task the workspace opens to read and pin
+   * 1.94.0, `design`: the SA's design workspace. On a staff review or approval task the workspace opens to read and pin
    * comments (the DEV review of the design); on a `draft-text` AI task the AI drafts the design's first version in it.
    */
   workspace: WorkspaceKind.optional(),
@@ -1006,7 +1006,7 @@ export const EventType = z.enum([
   /** 1.90.3: the workspace turned on for a person's task of an item on an older workflow version (payload `{ workspaceId, taskId, stepKey, templateTaskKey }`). */
   'workspace.enabled',
   /**
-   * 1.92.0, the design workspace: a pin added or resolved (payload `{ workspaceId, pinId, elementId, kind }`); a
+   * 1.94.0, the design workspace: a pin added or resolved (payload `{ workspaceId, pinId, elementId, kind }`); a
    * requirement gap sent back to the BA (payload `{ workspaceId, elementId, toStep, requirementsId }`); a design moved
    * onto a newer agreed requirement version (payload `{ workspaceId, from, to, n }`).
    */

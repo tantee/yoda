@@ -74,7 +74,7 @@ export async function runDraft(
   // A run waiting for a runner owns the draft: a second job (a retry button) does not start another.
   const [waiting] = await deps.db.select({ id: aiStepRuns.id }).from(aiStepRuns).where(and(eq(aiStepRuns.taskId, taskId), eq(aiStepRuns.state, 'waiting_runner'))).limit(1)
   if (waiting) return
-  // 1.92.0: the design's first draft is made in the design workspace (an AI turn there), not as text.
+  // 1.94.0: the design's first draft is made in the design workspace (an AI turn there), not as text.
   if (await isDesignDraft(deps, task)) return runDesignDraft(deps, task, run)
   try {
     const billing = { projectId: task.projectId }

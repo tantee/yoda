@@ -32,7 +32,7 @@ async function openWorkspace() {
     const r = await api<{ id: string }>(`/tasks/${id}/workspace`, { method: 'POST' })
     await navigateTo(`/workspaces/${r.id}`)
   } catch (e) {
-    // A review of a design that has not been drafted yet (1.92.0) says so; anything else is a retry.
+    // A review of a design that has not been drafted yet (1.94.0) says so; anything else is a retry.
     const reason = (e as { data?: { reason?: string } }).data?.reason
     workspaceError.value = t(reason === 'no_workspace' ? 'workspace.error.noWorkspace' : 'workspace.taskCard.failed')
   } finally {

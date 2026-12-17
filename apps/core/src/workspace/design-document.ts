@@ -14,7 +14,7 @@ import { aiBlocked, canEditWorkspace, lockWorkspace, requireOpenProject, takeInt
 import { modelForPrompt, type TurnDeps } from './turn.js'
 
 /**
- * The design document (1.92.0, §3.2 step 6, §9): built by template from a design version (no AI needed), with a short
+ * The design document (1.94.0, §3.2 step 6, §9): built by template from a design version (no AI needed), with a short
  * context paragraph the AI may write once per version (one of the day's turns, kept on the version). The hand-off
  * submits it from the newest agreed version as the result of the design task: the document as the text, today's
  * design form (`DesignData`) as data so the review view reads it unchanged, and the design model and the screens as
@@ -27,7 +27,8 @@ const IntroOutput = z.object({ intro: z.string().trim().max(3000) })
 async function introOf(deps: TurnDeps, me: Me, ws: WorkspaceRow, title: string, model: WorkspaceModel): Promise<string | null> {
   try {
     const { object } = await deps.ai.generateObject({
-      job: 'draft',
+      // 1.91.0: document generation runs on the deep model (the strongest; unset = the draft model).
+      job: 'deep',
       billing: { projectId: ws.projectId },
       workItemId: ws.workItemId,
       feature: 'workspace-document',
