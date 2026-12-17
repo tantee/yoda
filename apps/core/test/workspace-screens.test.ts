@@ -2,7 +2,8 @@ import type { FastifyInstance } from 'fastify'
 import { MOCK_RUNTIME, type Task, type WorkItemDetail, type WorkspaceFullView, type WorkspaceMockDoc, type WorkspacePlainView } from '@yoda/shared'
 import { and, eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { events, tasks, workspaceScreens } from '../src/db/schema.js'
+import { zipSync } from 'fflate'
+import { agentTasks, attachments, events, tasks, workItems, workspaceScreens } from '../src/db/schema.js'
 import { InlineJobQueue } from '../src/jobs/queue.js'
 import { LiveBus } from '../src/live/bus.js'
 import { bangkokDay } from '../src/work/briefing.js'
@@ -128,7 +129,8 @@ describe('requirements workspace: screens, pins, plain view, alternatives', { ti
     expect(body.doc).toContain('data-yoda-state="empty"')
     expect(body.doc.match(/<script>/g)).toHaveLength(1)
     expect(body.doc).toContain(MOCK_RUNTIME)
-    expect(body.doc).toContain('data-goto="S-1"')
+    expect(body.doc).toContain('data-goto=\\"S-1\\"')
+    expect(body.doc).not.toContain('<button')
     // Not a page: JSON for the frame's srcdoc, never text/html from a portal URL.
     expect(doc.headers['content-type']).toContain('application/json')
 
@@ -274,5 +276,72 @@ describe('requirements workspace: screens, pins, plain view, alternatives', { ti
     expect(out.agentTaskId).toBeTruthy()
     expect(out.workspace.screens.find((r) => r.source === 'runner')).toMatchObject({ status: 'pending', screenKey: 'S-1', agentTaskId: out.agentTaskId })
     expect((await call(pm, 'POST', `/workspaces/${ws.id}/polish`, { screens: ['S-1'], note: '' })).json()).toMatchObject({ reason: 'polish_running' })
+  })
+
+  // Security review of PR #181, M1 and L3: a restricted item never goes to a runner's AI, and nothing stays behind.
+  it('polish refuses a restricted item (not offered either), and leaves no files when the agent task is refused', async () => {
+    const { ws, itemId } = await workspace()
+    const db = await testDb()
+    sketchAnswer(EVIL)
+    await call(ba, 'POST', `/workspaces/${ws.id}/screens/sketch`, { screen: 'S-1', request: '' })
+    const files = async () => (await db.select().from(attachments).where(eq(attachments.workItemId, itemId))).length
+    const before = await files()
+    await db.update(workItems).set({ requestType: 'access' }).where(eq(workItems.id, itemId))
+    expect(((await call(pm, 'GET', `/workspaces/${ws.id}`)).json() as WorkspaceFullView).polish).toBe(false)
+    expect((await call(pm, 'POST', `/workspaces/${ws.id}/polish`, { screens: ['S-1'], note: '' })).json()).toMatchObject({ error: 'invalid_state', reason: 'restricted' })
+    expect(await files()).toBe(before)
+    // Not restricted, but the item is no longer active: the agent task is refused after the files were stored; they go.
+    await db.update(workItems).set({ requestType: null, state: 'cancelled' }).where(eq(workItems.id, itemId))
+    const res = await call(pm, 'POST', `/workspaces/${ws.id}/polish`, { screens: ['S-1'], note: '' })
+    expect(res.statusCode, res.body).not.toBe(200)
+    expect(await files()).toBe(before)
+    expect(await db.select().from(agentTasks)).toEqual([])
+  })
+
+  // Security review of PR #181, M2 and L2: a hand-back is imported once by a job, never on a view; a bad zip fails once.
+  it("a runner's pages are imported by a job once; a bad zip fails its rounds once; identifiers are masked", async () => {
+    const { ws } = await workspace()
+    const db = await testDb()
+    sketchAnswer(EVIL)
+    await call(ba, 'POST', `/workspaces/${ws.id}/screens/sketch`, { screen: 'S-1', request: '' })
+    const polish = async () => {
+      await db.update(workspaceScreens).set({ status: 'failed' }).where(and(eq(workspaceScreens.workspaceId, ws.id), eq(workspaceScreens.status, 'pending')))
+      const res = await call(pm, 'POST', `/workspaces/${ws.id}/polish`, { screens: ['S-1'], note: '' })
+      expect(res.statusCode, res.body).toBe(200)
+      return (res.json() as { agentTaskId: string }).agentTaskId
+    }
+    const handBack = async (taskId: string, zip: Uint8Array) => {
+      const [t] = await db.select().from(agentTasks).where(eq(agentTasks.id, taskId))
+      const key = `projects/${t!.projectId}/agent/${taskId}/prototype.zip`
+      await app.deps.storage!.put(key, Buffer.from(zip), 'application/zip')
+      await db.insert(attachments).values({ projectId: t!.projectId, workItemId: t!.workItemId, agentTaskId: taskId, storageKey: key, fileName: 'prototype.zip', contentType: 'application/zip', sizeBytes: zip.length, uploadedBy: pm.id, format: 'zip', title: 'prototype.zip' } as never)
+      // As if the runner handed back while no one looked: the state only (the hand-back hook is the job's other way in).
+      await db.update(agentTasks).set({ state: 'submitted' }).where(eq(agentTasks.id, taskId))
+    }
+    const round = async (taskId: string) => (await db.select().from(workspaceScreens).where(eq(workspaceScreens.agentTaskId, taskId)))[0]!
+    const gets = vi.spyOn(app.deps.storage!, 'get')
+
+    // A corrupt zip: the view queues the job (never unzips itself); the job fails the round once.
+    const bad = await polish()
+    await handBack(bad, new Uint8Array(Buffer.from('PK\u0003\u0004 not a zip at all '.repeat(50))))
+    await call(pm, 'GET', `/workspaces/${ws.id}`)
+    await queue.drain()
+    expect(await round(bad)).toMatchObject({ status: 'failed', note: 'import_failed' })
+    const tries = gets.mock.calls.length
+    expect(tries).toBe(1)
+    for (let i = 0; i < 3; i++) await call(pm, 'GET', `/workspaces/${ws.id}`)
+    await queue.drain()
+    expect(gets.mock.calls.length).toBe(tries)
+
+    // A good zip: imported by the job, and a real-looking national id in the page is masked.
+    const good = await polish()
+    const enc = (x: string) => new TextEncoder().encode(x)
+    await handBack(good, zipSync({ 'prototype/screens.json': enc(JSON.stringify({ screens: [{ key: 's-1', title: 'นัด', path: 's-1.html' }] })), 'prototype/s-1.html': enc('<html><body><p>เลขบัตร 1101700207366</p><div data-state="list">มีนัด</div></body></html>') }))
+    await call(pm, 'GET', `/workspaces/${ws.id}`)
+    await queue.drain()
+    const r = await round(good)
+    expect(r).toMatchObject({ status: 'ready', note: 'masked' })
+    expect(r.html).not.toContain('1101700207366')
+    expect(r.html).toContain('11XXXXXXXXXXX')
   })
 })

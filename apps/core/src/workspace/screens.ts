@@ -20,7 +20,7 @@ import {
   type WsScreen,
 } from '@yoda/shared'
 import { and, asc, desc, eq, inArray, isNull, ne, notInArray, sql } from 'drizzle-orm'
-import { unzipSync } from 'fflate'
+import { unzip, type Unzipped } from 'fflate'
 import { z } from 'zod'
 import { forbidden, HttpError, invalidState, notFound } from '../auth/plugin.js'
 import type { Db, Tx } from '../db/client.js'
@@ -171,7 +171,9 @@ async function sketchesToday(db: Conn, workspaceId: string, day = bangkokDay()):
 /** What `GET /workspaces/:id` adds for the screens (1.91.0). Brings finished runner rounds in first. */
 export async function screensPart(deps: ScreensDeps, me: Me, ws: WorkspaceRow, lineId: string | null): Promise<WorkspaceScreensPart> {
   const { db } = deps
-  if (deps.storage) await importRunnerRounds({ ...deps, storage: deps.storage }, ws).catch((err) => console.warn(`workspace ${ws.id}: runner rounds not imported: ${err instanceof Error ? err.message : String(err)}`))
+  // The runner's pages are never imported here (a view must stay cheap: review of PR #181, M2): a hand-back queues the
+  // import job; a view only marks rounds of failed tasks and queues the job for a hand-back it may have missed.
+  await settleRunnerRounds(deps, ws)
   const canEdit = await canEditWorkspace(db, me, ws)
   const blocked = canEdit ? await aiBlocked(db, ws, deps.ai) : 'not_editor'
   const [p] = await db.select({ noAi: projects.noAi }).from(projects).where(eq(projects.id, ws.projectId))
@@ -182,7 +184,7 @@ export async function screensPart(deps: ScreensDeps, me: Me, ws: WorkspaceRow, l
     line: lineId,
     sketchesLeft: canEdit && !blocked ? Math.max(0, WORKSPACE_DAILY_SKETCHES - (await sketchesToday(db, ws.id))) : 0,
     // A runner round is a ui-mockup agent task: offered to those who may start one (its starters: PM, SA, DEV).
-    polish: canEdit && !p?.noAi && personMayStart(builtIn('ui-mockup'), await rolesOf(db, me, ws.projectId)),
+    polish: canEdit && !p?.noAi && (!blocked || blocked === 'ai_unavailable') && personMayStart(builtIn('ui-mockup'), await rolesOf(db, me, ws.projectId)),
   }
 }
 
@@ -623,6 +625,9 @@ export async function polishScreens(deps: ScreensDeps & { storage: Storage }, me
   const { db } = deps
   const ws = await visibleWorkspace(db, me, id)
   await requireEdit(db, me, ws)
+  // A sensitive or restricted item (or a "no AI" project) never goes to a runner's AI either (review of PR #181, M1).
+  const blocked = await aiBlocked(db, ws, deps.ai)
+  if (blocked && blocked !== 'ai_unavailable') throw invalidState(blocked)
   const head = WorkspaceModel.parse((await versionOf(db, ws.id, ws.headN)).model)
   const screens = [...new Set(input.screens)].map((k) => head.screens.find((s) => s.id === k)).filter((s): s is WsScreen => !!s)
   if (!screens.length) throw unprocessable('unknown_screen')
@@ -644,6 +649,11 @@ export async function polishScreens(deps: ScreensDeps & { storage: Storage }, me
   ]
   const ids: string[] = []
   const keys: string[] = []
+  const goal = [
+    `Polish these screens of the requirements workspace into a mockup that looks like a finished product: ${screens.map((s) => `${s.id} ${forAi(s.title)} (key ${runnerKey(s.id)})`).join('; ')}.`,
+    'Read in/screens-brief.md first: the stories and acceptance criteria each screen shows, and how Yoda imports your pages (keys, data-state for states, data-goto for links, no scripts). The current sketches are in in/ as sketch-<key>.html: keep their content and flow, improve the layout and the details. When a repository is linked, follow the real product\'s components and styles.',
+  ].join('\n\n')
+  let agentTaskId: string
   try {
     for (const f of files) {
       const key = `projects/${ws.projectId}/workspace/${ws.id}/${randomUUID()}/${f.name}`
@@ -655,16 +665,13 @@ export async function polishScreens(deps: ScreensDeps & { storage: Storage }, me
         .returning({ id: attachments.id })
       ids.push(a!.id)
     }
+    agentTaskId = await createAgentTask(deps, me, ws.workItemId, { presetKey: 'ui-mockup', goal: goal.slice(0, 4000), attachmentIds: ids, artifactFormat: 'png' })
   } catch (err) {
+    // Files of a task that was refused (no AI, preset not allowed, item not active) do not stay behind (review L3).
     for (const k of keys) await deps.storage.remove(k).catch(() => undefined)
     if (ids.length) await db.delete(attachments).where(inArray(attachments.id, ids))
     throw err
   }
-  const goal = [
-    `Polish these screens of the requirements workspace into a mockup that looks like a finished product: ${screens.map((s) => `${s.id} ${forAi(s.title)} (key ${runnerKey(s.id)})`).join('; ')}.`,
-    'Read in/screens-brief.md first: the stories and acceptance criteria each screen shows, and how Yoda imports your pages (keys, data-state for states, data-goto for links, no scripts). The current sketches are in in/ as sketch-<key>.html: keep their content and flow, improve the layout and the details. When a repository is linked, follow the real product\'s components and styles.',
-  ].join('\n\n')
-  const agentTaskId = await createAgentTask(deps, me, ws.workItemId, { presetKey: 'ui-mockup', goal: goal.slice(0, 4000), attachmentIds: ids, artifactFormat: 'png' })
   await runWork(deps, { id: me.id, kind: 'person' }, async (ctx) => {
     for (const s of screens) {
       const [last] = await ctx.tx.select({ round: sql<number>`coalesce(max(${workspaceScreens.round}), 0)::int` }).from(workspaceScreens).where(and(eq(workspaceScreens.workspaceId, ws.id), eq(workspaceScreens.screenKey, s.id)))
@@ -759,7 +766,51 @@ const ScreensJson = z.object({
  * marks and the extra captures, and its screenshots. A task that failed, expired or was dropped marks its rounds
  * failed. Safe to run again: a round is only taken while it is still pending.
  */
-export async function importRunnerRounds(deps: WorkDeps & { storage: Storage }, ws: WorkspaceRow): Promise<number> {
+const unzipAsync = (data: Uint8Array, filter: (f: { name: string; originalSize: number }) => boolean) =>
+  new Promise<Unzipped>((resolve, reject) => unzip(data, { filter }, (err, out) => (err ? reject(err) : resolve(out))))
+
+/** Pending runner rounds of a workspace with their task's state (cheap: one query). */
+async function pendingRunnerRounds(db: Conn, workspaceId: string) {
+  return db
+    .select({ id: workspaceScreens.id, key: workspaceScreens.screenKey, agentTaskId: workspaceScreens.agentTaskId, state: agentTasks.state })
+    .from(workspaceScreens)
+    .leftJoin(agentTasks, eq(agentTasks.id, workspaceScreens.agentTaskId))
+    .where(and(eq(workspaceScreens.workspaceId, workspaceId), eq(workspaceScreens.source, 'runner'), eq(workspaceScreens.status, 'pending')))
+}
+
+/**
+ * What a view does for runner rounds: rounds of a task that failed, expired or was dropped are marked failed; a task
+ * that handed back but whose rounds are still pending gets the import job queued (one at a time per task: the job is
+ * a singleton), never run here.
+ */
+export async function settleRunnerRounds(deps: Pick<WorkDeps, 'db' | 'jobs'>, ws: WorkspaceRow): Promise<void> {
+  const pending = await pendingRunnerRounds(deps.db, ws.id)
+  const queued = new Set<string>()
+  for (const p of pending) {
+    if (!p.agentTaskId || !p.state || FAILED_TASK_STATES.includes(p.state)) {
+      await deps.db.update(workspaceScreens).set({ status: 'failed', note: 'runner_failed', updatedAt: sql`now()` }).where(and(eq(workspaceScreens.id, p.id), eq(workspaceScreens.status, 'pending')))
+    } else if ((p.state === 'submitted' || p.state === 'accepted') && !queued.has(p.agentTaskId)) {
+      queued.add(p.agentTaskId)
+      await deps.jobs.send('workspace-runner-import', { id: p.agentTaskId })
+    }
+  }
+}
+
+/** The `workspace-runner-import` job (= agent task id): imports the task's rounds in every workspace waiting on it. */
+export async function importRunnerTask(deps: WorkDeps & { storage: Storage }, agentTaskId: string): Promise<number> {
+  const wss = await deps.db
+    .selectDistinct({ id: workspaceScreens.workspaceId })
+    .from(workspaceScreens)
+    .where(and(eq(workspaceScreens.agentTaskId, agentTaskId), eq(workspaceScreens.status, 'pending')))
+  let n = 0
+  for (const w of wss) {
+    const [ws] = await deps.db.select().from(workspaces).where(eq(workspaces.id, w.id))
+    if (ws) n += await importRunnerRounds(deps, ws, agentTaskId)
+  }
+  return n
+}
+
+export async function importRunnerRounds(deps: WorkDeps & { storage: Storage }, ws: WorkspaceRow, onlyTask?: string): Promise<number> {
   const { db } = deps
   const pending = await db
     .select({ id: workspaceScreens.id, key: workspaceScreens.screenKey, agentTaskId: workspaceScreens.agentTaskId, state: agentTasks.state })
@@ -777,6 +828,26 @@ export async function importRunnerRounds(deps: WorkDeps & { storage: Storage }, 
     byTask.set(p.agentTaskId, [...(byTask.get(p.agentTaskId) ?? []), p])
   }
   for (const [taskId, rounds] of byTask) {
+    if (onlyTask && taskId !== onlyTask) continue
+    try {
+      done += await importTaskRounds(deps, ws, taskId, rounds)
+    } catch (err) {
+      // Tried once: a corrupt zip, bad JSON or a storage error marks the task's rounds failed (never retried per view).
+      console.warn(`workspace ${ws.id}: runner task ${taskId} not imported: ${err instanceof Error ? err.message : String(err)}`)
+      await db
+        .update(workspaceScreens)
+        .set({ status: 'failed', note: 'import_failed', updatedAt: sql`now()` })
+        .where(and(inArray(workspaceScreens.id, rounds.map((r) => r.id)), eq(workspaceScreens.status, 'pending')))
+    }
+  }
+  return done
+}
+
+async function importTaskRounds(deps: WorkDeps & { storage: Storage }, ws: WorkspaceRow, taskId: string, rounds: { id: string; key: string }[]): Promise<number> {
+  const { db } = deps
+  let done = 0
+  let people: MockPeople | undefined
+  {
     const files = await db
       .select({ id: attachments.id, fileName: attachments.fileName, storageKey: attachments.storageKey, sizeBytes: attachments.sizeBytes })
       .from(attachments)
@@ -786,12 +857,10 @@ export async function importRunnerRounds(deps: WorkDeps & { storage: Storage }, 
     if (zip && zip.sizeBytes <= PROTOTYPE_MAX_BYTES) {
       const bytes = await readAll(await deps.storage.get(zip.storageKey), PROTOTYPE_MAX_BYTES)
       let total = 0
-      const raw = unzipSync(new Uint8Array(bytes), {
-        // No entry bigger than 5 MB, 40 MB in all, 500 entries (a zip bomb stops here).
-        filter: (f) => {
-          total += f.originalSize
-          return f.originalSize <= 5 * 1024 * 1024 && total <= 40 * 1024 * 1024 && !f.name.endsWith('/')
-        },
+      // Off the event loop (fflate's workers). No entry bigger than 5 MB, 40 MB in all, 500 entries (a zip bomb stops here).
+      const raw = await unzipAsync(new Uint8Array(bytes), (f) => {
+        total += f.originalSize
+        return f.originalSize <= 5 * 1024 * 1024 && total <= 40 * 1024 * 1024 && !f.name.endsWith('/')
       })
       entries = new Map(Object.entries(raw).slice(0, 500).map(([k, v]) => [k.replace(/^prototype\//, ''), v]))
     }
@@ -807,6 +876,12 @@ export async function importRunnerRounds(deps: WorkDeps & { storage: Storage }, 
         try {
           const clean = sanitizeMockHtml(inlinePrototypePage(entries, page))
           html = storedMock(clean)
+          // Values shaped like real identifiers (fixtures or seed data a runner copied) are masked, as for sketches (L2).
+          const problems = mockDataProblems(html, (people ??= await projectPeople(db, ws)))
+          if (problems.length) {
+            html = maskMockData(html, problems)
+            note = 'masked'
+          }
           const marks = [...html.matchAll(/data-state="([^"]+)"/g)].flatMap((m) => m[1]!.split(/\s+/)).filter(Boolean)
           const variants = (listed?.success ? listed.data.screens : []).filter((s) => s.key.startsWith(`${k}--`)).map((s) => ({ id: s.key.slice(k.length + 2), label: s.title || s.key.slice(k.length + 2) }))
           for (const v of [...variants, ...marks.map((id) => ({ id, label: id }))]) {

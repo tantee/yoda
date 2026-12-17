@@ -70,9 +70,10 @@ describe.skipIf(!have)('the mock frame in Chromium', () => {
       return {
         hits: [...hits],
         url: inner.url(),
-        text: await inner.evaluate(() => document.body?.innerText ?? '').catch(() => ''),
-        metas: await inner.evaluate(() => [...document.querySelectorAll('meta')].map((m) => m.getAttribute('http-equiv') ?? m.getAttribute('name') ?? 'charset')).catch(() => [] as string[]),
-        got: await page.evaluate(() => (window as unknown as { got: unknown[] }).got),
+        // (Strings: this file is type-checked without the DOM library.)
+        text: ((await inner.evaluate('document.body ? document.body.innerText : ""').catch(() => '')) as string) ?? '',
+        metas: (await inner.evaluate(`[...document.querySelectorAll('meta')].map((m) => m.getAttribute('http-equiv') || m.getAttribute('name') || 'charset')`).catch(() => [])) as string[],
+        got: (await page.evaluate('window.got')) as unknown[],
       }
     } finally {
       await page.close()
