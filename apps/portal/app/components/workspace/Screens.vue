@@ -270,8 +270,9 @@ const statusText = (r: WorkspaceScreenRound | null) => {
 
 <style scoped>
 .ws-screens__safe { display: inline-flex; align-items: center; gap: 4px; color: rgb(var(--v-theme-success)); margin-left: 8px; }
-.ws-screens__grid { display: grid; grid-template-columns: 240px minmax(0, 1fr) 260px; gap: 16px; align-items: start; }
-.ws-screens__grid:not(:has(.ws-screens__pins)) { grid-template-columns: 240px minmax(0, 1fr); }
+.ws-screens { container-type: inline-size; }
+/* The frame gets the room: the list beside it from 860px of card, the pins beside it only from 1500px (else below). */
+.ws-screens__grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start; }
 .ws-screens__list { display: grid; gap: 6px; }
 .ws-screens__item { text-align: left; display: grid; gap: 2px; padding: 8px 10px; border: 1px solid rgb(var(--v-theme-on-surface), 0.12); border-radius: 8px; background: none; cursor: pointer; }
 .ws-screens__item--on { border-color: rgb(var(--v-theme-primary)); background: rgb(var(--v-theme-primary), 0.06); }
@@ -293,8 +294,15 @@ const statusText = (r: WorkspaceScreenRound | null) => {
 .ws-pinlist__n--el { background: rgb(var(--v-theme-surface-light)); color: rgb(var(--v-theme-on-surface)); font-weight: 500; }
 .ws-pinlist__body { min-width: 0; }
 .ws-pinlist__actions { display: flex; gap: 2px; margin-left: -8px; }
-@media (max-width: 1279px) {
-  .ws-screens__grid, .ws-screens__grid:not(:has(.ws-screens__pins)) { grid-template-columns: minmax(0, 1fr); }
+@container (max-width: 859px) {
   .ws-screens__list { grid-auto-flow: column; grid-auto-columns: minmax(180px, 1fr); overflow-x: auto; }
+}
+@container (min-width: 860px) {
+  .ws-screens__grid { grid-template-columns: 210px minmax(0, 1fr); }
+  .ws-screens__pins { grid-column: 2; }
+}
+@container (min-width: 1500px) {
+  .ws-screens__grid { grid-template-columns: 220px minmax(0, 1fr) 260px; }
+  .ws-screens__pins { grid-column: 3; grid-row: 1; }
 }
 </style>

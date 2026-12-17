@@ -292,4 +292,5 @@ const tabs = computed(() => [
 .ws--phone .ws-body__chat { position: static; height: calc(100vh - 300px); min-height: 420px; }
 .ws--phone .ws-top__actions { width: 100%; }
 .ws--phone .ws-top__actions .v-btn { flex: 1; }
+.ws--phone .ws-top__actions [data-testid='ws-alt-menu'] { flex-basis: 100%; justify-content: flex-start; }
 </style>

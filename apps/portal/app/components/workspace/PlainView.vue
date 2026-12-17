@@ -36,12 +36,12 @@ watch(
 
 <template>
   <v-card class="mb-4 ws-plain" data-testid="ws-plain">
-    <div class="task-card-head d-flex align-center ga-2 flex-wrap">
+    <div class="ws-plain__head d-flex align-center ga-2 flex-wrap">
       <v-icon icon="mdi-sitemap-outline" color="primary" aria-hidden="true" />
       <h2 class="text-subtitle-1">{{ t('workspace.plain.title') }}</h2>
       <v-chip size="x-small" :color="view.agreed ? 'success' : undefined" variant="tonal">{{ view.agreed ? t('workspace.plain.agreed', { n: view.versionN }) : t('workspace.plain.draft', { n: view.versionN }) }}</v-chip>
     </div>
-    <div class="task-card-body">
+    <div class="ws-plain__body">
       <p class="text-body-2 text-medium-emphasis">{{ t('workspace.plain.hint') }}</p>
 
       <section v-if="view.questions.length" class="mb-4" data-testid="ws-plain-questions">
@@ -124,6 +124,9 @@ watch(
 </template>
 
 <style scoped>
+.ws-plain__head { padding: 14px 16px 6px; }
+.ws-plain__head h2 { margin: 0; }
+.ws-plain__body { padding: 0 16px 16px; }
 .ws-plain__list { padding-left: 18px; margin: 0; }
 .ws-plain__stories { list-style: none; padding: 0; display: grid; gap: 8px; }
 .ws-plain__stories > li { padding: 6px 8px; border-radius: 8px; border: 1px solid rgb(var(--v-theme-on-surface), 0.08); }

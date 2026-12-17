@@ -86,6 +86,8 @@ export function cleanCss(css: string): string {
     .replace(/expression\s*\(/gi, 'none(')
     .replace(/-moz-binding|behavior\s*:/gi, 'x-removed:')
     .replace(/url\s*\(\s*(['"]?)([^'")]*)\1\s*\)/gi, (whole, _q: string, u: string) => (DATA_IMAGE.test(u.trim()) ? whole : 'none'))
+    // A quoted address left anywhere else (image-set's strings, `src:` lists): gone, so no outside URL stays in a page.
+    .replace(/(['"])\s*(?:(?:https?|ftps?|wss?|file|blob|filesystem|javascript|vbscript):|\/\/)[^'"]*\1/gi, '""')
 }
 
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')

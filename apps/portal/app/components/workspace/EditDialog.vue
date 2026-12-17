@@ -123,11 +123,11 @@ const textArea = (k: string) => ['detail', 'want', 'so', 'answer'].includes(k)
         <template v-else-if="ROWS[k]">
           <div class="ws-edit__label text-body-2 font-weight-medium">{{ t(`workspace.field.${k}`) }}</div>
           <div v-for="(r, i) in (form[k] as Record<string, unknown>[])" :key="`${k}${i}`" class="ws-edit__row ws-edit__row--grid" :style="{ gridTemplateColumns: ROWS[k]!.grid }" :data-testid="`ws-edit-${k}-${i}`">
-            <template v-for="c in ROWS[k]!.cols" :key="c.k">
+            <div v-for="c in ROWS[k]!.cols" :key="c.k" class="ws-edit__cell">
               <v-checkbox-btn v-if="c.type === 'check'" v-model="r[c.k]" class="flex-grow-0" :readonly="!canEdit" :aria-label="t(`workspace.rowCol.${c.k}`)" :title="t(`workspace.rowCol.${c.k}`)" />
               <v-select v-else-if="c.type === 'select'" v-model="r[c.k]" :items="rowItems(k, c.k)" density="compact" hide-details :clearable="c.k === 'rule'" :readonly="!canEdit" :aria-label="t(`workspace.rowCol.${c.k}`)" :placeholder="t(`workspace.rowCol.${c.k}`)" />
               <v-text-field v-else v-model="r[c.k]" density="compact" hide-details :readonly="!canEdit" :aria-label="t(`workspace.rowCol.${c.k}`)" :placeholder="t(`workspace.rowCol.${c.k}`)" />
-            </template>
+            </div>
             <v-btn v-if="canEdit" icon="mdi-close" size="small" variant="text" :aria-label="t('workspace.edit.removeRow')" @click="(form[k] as unknown[]).splice(i, 1)" />
           </div>
           <v-btn v-if="canEdit" size="small" variant="text" prepend-icon="mdi-plus" class="mb-3" :data-testid="`ws-edit-add-${k}`" @click="((form[k] ??= []) as unknown[]).push(blankRow(k))">{{ t('workspace.edit.addRow') }}</v-btn>
@@ -200,6 +200,8 @@ const textArea = (k: string) => ['detail', 'want', 'so', 'answer'].includes(k)
 .ws-edit__row { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
 .ws-edit__row--node { display: grid; grid-template-columns: 40px 130px 1fr 150px auto; }
 .ws-edit__row--grid { display: grid; }
+.ws-edit__cell { min-width: 0; display: flex; align-items: center; }
+.ws-edit__cell > * { flex: 1 1 auto; min-width: 0; }
 .ws-edit__row--edge { display: grid; grid-template-columns: 1fr auto 1fr 1fr auto; }
 @media (max-width: 599px) {
   .ws-edit__row--node, .ws-edit__row--edge { grid-template-columns: 1fr 1fr; }

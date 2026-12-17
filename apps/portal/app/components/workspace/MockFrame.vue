@@ -28,7 +28,9 @@ const box = ref<HTMLElement | null>(null)
 const height = ref(720)
 const boxWidth = ref(800)
 const width = computed(() => (props.device === 'phone' ? 390 : 1280))
-const scale = computed(() => Math.min(1, boxWidth.value / width.value))
+/** The device's border (both sides) is outside the page's width: the page is scaled to what is left. */
+const bezel = computed(() => (props.device === 'phone' ? 20 : 2))
+const scale = computed(() => Math.max(0.1, Math.min(1, (boxWidth.value - bezel.value) / width.value)))
 const shownPins = computed(() => props.pins.filter((p) => p.x !== null && p.y !== null && (!props.state || !p.state || p.state === props.state)))
 
 function onMessage(e: MessageEvent) {
@@ -111,7 +113,7 @@ function place(e: MouseEvent) {
 
 <style scoped>
 .ws-frame { width: 100%; }
-.ws-frame__device { margin: 0 auto; position: relative; overflow: hidden; border: 1px solid rgb(var(--v-theme-on-surface), 0.15); border-radius: 8px; background: #fff; }
+.ws-frame__device { box-sizing: content-box; margin: 0 auto; position: relative; overflow: hidden; border: 1px solid rgb(var(--v-theme-on-surface), 0.15); border-radius: 8px; background: #fff; }
 .ws-frame--phone .ws-frame__device { border: 10px solid #1A2433; border-radius: 28px; }
 .ws-frame__scaled { transform-origin: 0 0; position: absolute; top: 0; left: 0; }
 .ws-frame__iframe { border: 0; display: block; background: #fff; }

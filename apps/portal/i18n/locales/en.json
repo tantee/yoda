@@ -10725,7 +10725,8 @@
       "failed": "The diagram could not be drawn. Its text is below.",
       "asText": "As text (Mermaid)",
       "er": "Data (ER), {n} entities",
-      "stateLabel": "Lifecycle: {title}"
+      "stateLabel": "Lifecycle: {title}",
+      "editLifecycle": "Edit lifecycle"
     },
     "history": {
       "title": "Versions",

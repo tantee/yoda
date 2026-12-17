@@ -30,6 +30,7 @@ import { projectLanguages } from '../ai/language.js'
 import { searchKnowledge } from '../knowledge/search.js'
 import { SYSTEM_ME } from '../knowledge/context-pack.js'
 import { projectOk } from '../ai/step-tools.js'
+import { builtIn, personMayStart, rolesOf } from '../agent-tasks/presets.js'
 import { createAgentTask } from '../agent-tasks/service.js'
 import { recordEvent, runWork, type WorkDeps } from '../work/context.js'
 import { definitionOf } from '../work/engine.js'
@@ -180,7 +181,8 @@ export async function screensPart(deps: ScreensDeps, me: Me, ws: WorkspaceRow, l
     alternatives: await alternativesOf(db, ws.id),
     line: lineId,
     sketchesLeft: canEdit && !blocked ? Math.max(0, WORKSPACE_DAILY_SKETCHES - (await sketchesToday(db, ws.id))) : 0,
-    polish: canEdit && !p?.noAi,
+    // A runner round is a ui-mockup agent task: offered to those who may start one (its starters: PM, SA, DEV).
+    polish: canEdit && !p?.noAi && personMayStart(builtIn('ui-mockup'), await rolesOf(db, me, ws.projectId)),
   }
 }
 
