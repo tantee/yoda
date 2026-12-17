@@ -237,7 +237,7 @@ export function workspaceErrorKey(reason: string | undefined, status?: number): 
   if (reason === 'not_main_line') return 'workspace.error.notMainLine'
   if (reason === 'too_many_pins') return 'workspace.error.tooManyPins'
   if (reason === 'polish_running') return 'workspace.error.polishRunning'
-  if (reason === 'mock_too_large' || reason === 'mock_too_complex') return 'workspace.error.mockTooLarge'
+  if (reason === 'mock_too_large' || reason === 'mock_too_complex' || reason === 'mock_timeout') return 'workspace.error.mockTooLarge'
   if (reason === 'unknown_screen') return 'workspace.error.unknownScreen'
   if (reason === 'turn_limit' || status === 429) return 'workspace.error.turnLimit'
   if (reason === 'changed_since') return 'workspace.error.changedSince'

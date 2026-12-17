@@ -40,7 +40,7 @@ import { staffSeesProject } from '../work/queries.js'
 import { bangkokDay } from '../work/briefing.js'
 import { alternativesOf } from './alternatives.js'
 import { sanitizeIsolated } from './mock-isolated.js'
-import { maskMockData, mockDataProblems, mockDocument, sanitizeMockHtml, storedMock, type MockPeople } from './mock.js'
+import { maskMockData, mockDataProblems, mockDocument, rememberSanitized, storedMock, type MockPeople } from './mock.js'
 import { aiBlocked, alternativeOf, canEditWorkspace, headOf, lockWorkspace, putVersion, requireEdit, versionOf, visibleWorkspace, type WorkspaceDeps, type WorkspaceRow } from './service.js'
 
 /**
@@ -198,12 +198,22 @@ async function roundOf(db: Conn, ws: WorkspaceRow, roundId: string): Promise<Rou
   return r
 }
 
+/** A stored page for the frame; 429 `mock_busy` when the page workers' queue is full (asked again later). */
+async function frameDoc(html: string, opts: { lang: string; state: string | null }): Promise<string> {
+  try {
+    return await mockDocument(html, opts)
+  } catch (err) {
+    if (err instanceof Error && err.message === 'mock_busy') throw new HttpError(429, { error: 'rate_limited', reason: 'mock_busy' })
+    throw err
+  }
+}
+
 /** `GET /workspaces/:id/screens/:roundId?state=`: the round's page wrapped for the sandboxed frame. Staff who see it. */
 export async function screenDoc(deps: Pick<WorkDeps, 'db' | 'config'>, me: Me, id: string, roundId: string, state: string | null): Promise<WorkspaceMockDoc> {
   const ws = await visibleWorkspace(deps.db, me, id)
   const r = await roundOf(deps.db, ws, roundId)
   const lang = (await projectLanguages(deps.db, deps.config, ws.projectId)).team
-  return { id: r.id, screenKey: r.screenKey, doc: mockDocument(r.html!, { lang, state: state ?? r.states[0]?.id ?? null }), states: r.states }
+  return { id: r.id, screenKey: r.screenKey, doc: await frameDoc(r.html!, { lang, state: state ?? r.states[0]?.id ?? null }), states: r.states }
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -355,16 +365,18 @@ export async function sketchScreen(
       ).object
     const people = await projectPeople(db, ws)
     let out = await ask('')
-    let clean = sanitizeMockHtml(out.html)
+    // In the worker thread with a time limit, as every page (re-review 2 of PR #181, L11): never on core's event loop.
+    let clean = await sanitizeIsolated(out.html, { wait: true })
     let problems = mockDataProblems(storedMock(clean), people)
     // One retry, counted against the day's sketches; with none left, the values are masked instead.
     if (problems.length && (await takeRetry(db, ws, roundId))) {
       out = await ask(`The page shows values that look like real identifiers: ${problems.map((p) => `${p.kind} "${p.value}"`).join(', ')}. Replace them with made-up, masked values and answer again.`)
-      clean = sanitizeMockHtml(out.html)
+      clean = await sanitizeIsolated(out.html, { wait: true })
       problems = mockDataProblems(storedMock(clean), people)
     }
     let html = storedMock(clean)
     if (problems.length) html = maskMockData(html, problems)
+    else rememberSanitized(html, clean)
     const states = dedupeStates(out.states, screen)
     await db
       .update(workspaceScreens)
@@ -380,7 +392,7 @@ export async function sketchScreen(
     const [row] = await db.select(roundColumns).from(workspaceScreens).where(eq(workspaceScreens.id, roundId))
     return { round: (await roundViews(db, [row!]))[0]!, note: out.note, removed: clean.removed, masked: problems.length }
   } catch (err) {
-    const reason = err instanceof Error && (err.message === 'mock_too_large' || err.message === 'mock_too_complex') ? err.message : null
+    const reason = err instanceof Error && ['mock_too_large', 'mock_too_complex', 'mock_timeout'].includes(err.message) ? err.message : null
     await db.update(workspaceScreens).set({ status: 'failed', note: reason ?? 'sketch_failed', updatedAt: sql`now()` }).where(eq(workspaceScreens.id, roundId))
     if (reason) throw unprocessable(reason)
     throw err
@@ -605,7 +617,7 @@ export async function plainScreenDoc(deps: Pick<WorkDeps, 'db' | 'config'>, me: 
   const v = await versionOf(deps.db, ws.id, ws.agreedN ?? ws.headN)
   if (!WorkspaceModel.parse(v.model).screens.some((s) => s.id === r.screenKey)) throw notFound()
   const lang = (await projectLanguages(deps.db, deps.config, ws.projectId)).team
-  return { id: r.id, screenKey: r.screenKey, doc: mockDocument(r.html!, { lang, state: state ?? r.states[0]?.id ?? null }), states: r.states }
+  return { id: r.id, screenKey: r.screenKey, doc: await frameDoc(r.html!, { lang, state: state ?? r.states[0]?.id ?? null }), states: r.states }
 }
 
 /** `POST /tasks/:id/workspace-plain/pins`: the requester's pin, while their task is live. */
@@ -917,13 +929,14 @@ async function importTaskRounds(deps: WorkDeps & { storage: Storage }, ws: Works
       if (page && entries.has(page)) {
         try {
           // In a worker with a time limit: a runner's page is untrusted and may be built to be slow to parse (M3).
-          html = (await sanitizeIsolated(inlinePrototypePage(entries, page))).html
+          const clean = await sanitizeIsolated(inlinePrototypePage(entries, page), { wait: true })
+          html = storedMock(clean)
           // Values shaped like real identifiers (fixtures or seed data a runner copied) are masked, as for sketches (L2).
           const problems = mockDataProblems(html, (people ??= await projectPeople(db, ws)))
           if (problems.length) {
             html = maskMockData(html, problems)
             note = 'masked'
-          }
+          } else rememberSanitized(html, clean)
           const marks = [...html.matchAll(/data-state="([^"]+)"/g)].flatMap((m) => m[1]!.split(/\s+/)).filter(Boolean)
           const variants = (listed?.success ? listed.data.screens : []).filter((s) => s.key.startsWith(`${k}--`)).map((s) => ({ id: s.key.slice(k.length + 2), label: s.title || s.key.slice(k.length + 2) }))
           for (const v of [...variants, ...marks.map((id) => ({ id, label: id }))]) {

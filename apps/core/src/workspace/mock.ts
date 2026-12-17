@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { embeddedFontCss } from '@yoda/artifact-templates'
 import { MOCK_GLOBAL_ATTRS, MOCK_HTML_MAX_BYTES, MOCK_RUNTIME, MOCK_SVG_ATTRS, MOCK_TAG_ATTRS, MOCK_TAGS, mockCsp, mockFrameDocument } from '@yoda/shared'
 import { parse } from 'parse5'
+import { sanitizeIsolated } from './mock-isolated.js'
 
 /**
  * The mock UI's pages (requirements workspace phase 2, 1.92.0, docs/design/requirements-workspace.md §8.2). A page is
@@ -99,37 +100,195 @@ function keptAttrs(tag: string, attrs: Attr[], svg: boolean, removed: Set<string
 /** Tags a page may hold, and how deep its elements may nest, before it is parsed at all (review of PR #181, M3). */
 export const MOCK_TAGS_MAX = 30_000
 export const MOCK_DEPTH_MAX = 200
-/** Elements whose end tag is optional or that never hold others: they never count toward the depth. */
-const NO_DEPTH = new Set(['p', 'li', 'dt', 'dd', 'tr', 'td', 'th', 'option', 'optgroup', 'thead', 'tbody', 'tfoot', 'colgroup', 'caption', 'rb', 'rt', 'rp', 'area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr', 'html', 'head', 'body'])
+/** Elements a parser never nests in themselves in HTML (void, or closed by the next one, or ignored out of place). */
+const NO_DEPTH = new Set(['p', 'tr', 'td', 'th', 'option', 'optgroup', 'thead', 'tbody', 'tfoot', 'colgroup', 'caption', 'area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr', 'keygen', 'html', 'head', 'body', 'frame', 'image'])
+/** In HTML, these hold only text until their own end tag (parse5's defaults: scripting on). */
+const RAW_TEXT = new Set(['style', 'script', 'xmp', 'iframe', 'noembed', 'noframes', 'noscript', 'textarea', 'title'])
+/** Start tags that leave `<svg>` / `<math>` content (the HTML standard's "breakout" list; `font` with any attribute). */
+const BREAKOUT = new Set(['b', 'big', 'blockquote', 'body', 'br', 'center', 'code', 'dd', 'div', 'dl', 'dt', 'em', 'embed', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'head', 'hr', 'i', 'img', 'li', 'listing', 'menu', 'meta', 'nobr', 'ol', 'p', 'pre', 'ruby', 's', 'small', 'span', 'strong', 'strike', 'sub', 'sup', 'table', 'tt', 'u', 'ul', 'var', 'font'])
+/** Phrasing elements an `li` / `dd` / `dt` closes across (everything else, unknown elements included, stops it). */
+const NOT_SPECIAL = new Set(['a', 'abbr', 'b', 'bdi', 'bdo', 'big', 'cite', 'code', 'data', 'del', 'dfn', 'em', 'font', 'i', 'ins', 'kbd', 'label', 'mark', 'nobr', 'q', 's', 'samp', 'small', 'span', 'strike', 'strong', 'sub', 'sup', 'time', 'tt', 'u', 'var', 'address', 'div', 'p'])
 
 /**
- * A cheap linear scan before parse5 sees the page: parse5's tree building is quadratic in the nesting depth (80 000
- * nested `<div>` take 18 s), so a page with more than `MOCK_TAGS_MAX` tags or nested deeper than `MOCK_DEPTH_MAX` is
- * refused (`mock_too_complex`). The scan keeps a stack of open elements as a parser would: an end tag closes up to its
- * own open element and is ignored when there is none, so stray end tags cannot hide the depth. Text inside raw-text
- * elements (style, script, textarea, title) is skipped.
+ * A single linear scan before parse5 sees the page (re-reviews of PR #181, M3, M4, L11): parse5's tree building is
+ * quadratic in the nesting depth, so a page with more than `MOCK_TAGS_MAX` tags or nested deeper than `MOCK_DEPTH_MAX`
+ * is refused (`mock_too_complex`). It tokenizes as parse5 does where it matters for depth: comments, quoted attribute
+ * values, raw text (only in HTML: inside `<svg>` / `<math>` a `style`, `script` or `title` holds markup), the elements
+ * that leave svg/math, and an end tag closing up to its own open element. Where it cannot be sure, it counts more than
+ * the parser would, never less. Every `<` that could start a tag counts, inside raw text too. Each character is looked
+ * at a bounded number of times (no backtracking pattern, no lower-casing per tag). It is a cheap first gate: the
+ * sanitizer itself runs only in a worker thread with a time limit (`sanitizeIsolated`).
  */
 export function mockTooComplex(raw: string): boolean {
-  const stack: string[] = []
+  const lower = raw.toLowerCase()
+  const n = raw.length
+  const stack: { name: string; foreign: boolean }[] = []
   let tags = 0
-  const re = /<(\/?)([a-zA-Z][a-zA-Z0-9:-]*)[^>]*?(\/?)>/g
-  for (let m = re.exec(raw); m; m = re.exec(raw)) {
+  let nextCommentEnd = -1
+  let nextBangEnd = -1
+  const ws = (c: number) => c === 32 || c === 9 || c === 10 || c === 12 || c === 13
+  const letter = (c: number) => (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
+  const foundOrNever = (at: number) => (at < 0 ? Infinity : at)
+  // 'html', 'foreign', or 'unsure' (MathML text and annotation points: counted as both).
+  const context = (): 'html' | 'foreign' | 'unsure' => {
+    const top = stack[stack.length - 1]
+    if (!top || !top.foreign) return 'html'
+    if (top.name === 'foreignobject' || top.name === 'desc' || top.name === 'title') return 'html'
+    if (top.name === 'mi' || top.name === 'mo' || top.name === 'mn' || top.name === 'ms' || top.name === 'mtext' || top.name === 'annotation-xml') return 'unsure'
+    return 'foreign'
+  }
+  const push = (name: string, foreign: boolean): boolean => {
+    stack.push({ name, foreign })
+    return stack.length > MOCK_DEPTH_MAX
+  }
+  let i = raw.indexOf('<')
+  while (i >= 0 && i < n) {
+    let j = i + 1
+    const end = raw.charCodeAt(j) === 47 // '/'
+    if (end) j++
+    if (!letter(raw.charCodeAt(j))) {
+      if (!end && raw.startsWith('!--', j)) {
+        // A comment: `<!-->`, `<!--->`, else up to `-->` or `--!>`; unterminated, the rest is comment.
+        const p = j + 3
+        let close: number
+        if (raw.charCodeAt(p) === 62) close = p + 1
+        else if (raw.startsWith('->', p)) close = p + 2
+        else {
+          // The next `-->` and `--!>` are found once and kept until passed (no search over the rest per comment).
+          if (nextCommentEnd < p) nextCommentEnd = foundOrNever(raw.indexOf('-->', p))
+          if (nextBangEnd < p) nextBangEnd = foundOrNever(raw.indexOf('--!>', p))
+          const e = Math.min(nextCommentEnd === Infinity ? Infinity : nextCommentEnd + 3, nextBangEnd === Infinity ? Infinity : nextBangEnd + 4)
+          if (e === Infinity) return false
+          close = e
+        }
+        i = raw.indexOf('<', close)
+        continue
+      }
+      if (end || raw.charCodeAt(j) === 33 || raw.charCodeAt(j) === 63) {
+        // `</…`, `<!…`, `<?…`: a bogus comment up to the next `>`.
+        const gt = raw.indexOf('>', j)
+        if (gt < 0) return false
+        i = raw.indexOf('<', gt + 1)
+        continue
+      }
+      i = raw.indexOf('<', j)
+      continue
+    }
+    // The tag's name, then its attributes (quoted values may hold `>` and `<`), up to the `>` that ends it.
+    let k = j
+    while (k < n && !ws(raw.charCodeAt(k)) && raw.charCodeAt(k) !== 47 && raw.charCodeAt(k) !== 62) k++
+    const name = lower.slice(j, k)
+    let p = k
+    let selfClosing = false
+    let hasAttrs = false
+    let gt = -1
+    while (p < n) {
+      const c = raw.charCodeAt(p)
+      if (ws(c)) {
+        p++
+        continue
+      }
+      if (c === 62) {
+        gt = p
+        break
+      }
+      if (c === 47) {
+        if (raw.charCodeAt(p + 1) === 62) {
+          selfClosing = true
+          gt = p + 1
+          break
+        }
+        p++
+        continue
+      }
+      hasAttrs = true
+      p++
+      while (p < n) {
+        const d = raw.charCodeAt(p)
+        if (ws(d) || d === 47 || d === 62 || d === 61) break
+        p++
+      }
+      while (p < n && ws(raw.charCodeAt(p))) p++
+      if (raw.charCodeAt(p) === 61) {
+        p++
+        while (p < n && ws(raw.charCodeAt(p))) p++
+        const q = raw.charCodeAt(p)
+        if (q === 34 || q === 39) {
+          const close = raw.indexOf(q === 34 ? '"' : "'", p + 1)
+          if (close < 0) return false // the rest is inside the tag: it never ends, nothing more is built
+          p = close + 1
+        } else {
+          while (p < n && !ws(raw.charCodeAt(p)) && raw.charCodeAt(p) !== 62) p++
+        }
+      }
+    }
+    if (gt < 0) return false
     if (++tags > MOCK_TAGS_MAX) return true
-    const name = m[2]!.toLowerCase()
-    if (m[1]) {
-      const i = stack.lastIndexOf(name)
-      if (i >= 0) stack.length = i
+    i = raw.indexOf('<', gt + 1)
+    if (end) {
+      let at = -1
+      for (let x = stack.length - 1; x >= 0; x--) {
+        if (stack[x]!.name === name) {
+          at = x
+          break
+        }
+      }
+      if (at >= 0) stack.length = at
       continue
     }
-    if (name === 'style' || name === 'script' || name === 'textarea' || name === 'title' || name === 'xmp' || name === 'plaintext') {
-      const end = raw.toLowerCase().indexOf(`</${name}`, re.lastIndex)
-      if (end < 0) break
-      re.lastIndex = end
+    let ctx = context()
+    if (ctx === 'foreign' && BREAKOUT.has(name) && (name !== 'font' || hasAttrs)) {
+      while (context() === 'foreign') stack.pop()
+      ctx = context()
+    }
+    if (ctx === 'foreign') {
+      if (!selfClosing && push(name, true)) return true
       continue
     }
-    if (m[3] || NO_DEPTH.has(name)) continue
-    stack.push(name)
-    if (stack.length > MOCK_DEPTH_MAX) return true
+    if (name === 'svg' || name === 'math') {
+      if (!selfClosing && push(name, true)) return true
+      continue
+    }
+    if (ctx === 'html' && name === 'plaintext') return false // the rest is text
+    if (ctx === 'html' && RAW_TEXT.has(name)) {
+      // Text up to its own end tag (`</name` then a space, `/` or `>`); unterminated, the rest is text. Every `<` and
+      // a letter in it still counts toward the tags.
+      let from = gt + 1
+      let close = -1
+      for (;;) {
+        const at = lower.indexOf(`</${name}`, from)
+        if (at < 0) break
+        const after = raw.charCodeAt(at + 2 + name.length)
+        if (Number.isNaN(after) || ws(after) || after === 47 || after === 62) {
+          close = at
+          break
+        }
+        from = at + 2
+      }
+      const stop = close < 0 ? n : close
+      for (let x = raw.indexOf('<', gt + 1); x >= 0 && x < stop; x = raw.indexOf('<', x + 1)) {
+        if (letter(raw.charCodeAt(x + 1)) && ++tags > MOCK_TAGS_MAX) return true
+      }
+      if (close < 0) return false
+      i = close
+      continue
+    }
+    if (name === 'li' || name === 'dd' || name === 'dt') {
+      // A new item closes the open one of its kind across phrasing elements only (as parse5 does).
+      for (let x = stack.length - 1; x >= 0; x--) {
+        const e = stack[x]!
+        if (e.foreign) break
+        if (name === 'li' ? e.name === 'li' : e.name === 'dd' || e.name === 'dt') {
+          stack.length = x
+          break
+        }
+        if (!NOT_SPECIAL.has(e.name)) break
+      }
+      if (push(name, false)) return true
+      continue
+    }
+    if (ctx === 'html' && NO_DEPTH.has(name)) continue
+    if (push(name, false)) return true
   }
   return false
 }
@@ -242,35 +401,56 @@ export const MOCK_CSP = mockCsp(MOCK_RUNTIME_HASH)
 /**
  * A stored page as the frame's document: sanitized again (an older round, a database edit), then wrapped by
  * `mockFrameDocument` (Yoda's CSP first in the head, the fonts, the base styles, the page, Yoda's script last).
- * `state` is the state shown first.
+ * `state` is the state shown first. The sanitize runs in the worker thread (`sanitizeIsolated`), once per page.
  */
-export function mockDocument(stored: string, opts: { lang?: string; state?: string | null } = {}): string {
-  return mockFrameDocument(sanitizedForView(stored), { ...opts, csp: MOCK_CSP, fontCss: embeddedFontCss() })
+export async function mockDocument(stored: string, opts: { lang?: string; state?: string | null } = {}): Promise<string> {
+  return mockFrameDocument(await sanitizedForView(stored), { ...opts, csp: MOCK_CSP, fontCss: embeddedFontCss() })
 }
 
 /**
- * The view-time sanitize, kept per stored page (its hash): a page is sanitized on save, so a view only re-checks it,
- * once per page per process, not on every view and state switch (review of PR #181, L8). At most 64 pages are kept.
+ * The view-time sanitize, kept per stored page (its hash), so views never sanitize a page again (reviews of PR #181,
+ * L8, M4): a page saved by this process is put here when it is saved (`rememberSanitized`); any other is sanitized
+ * once, in the worker thread, and kept. Views of the same page at the same moment share one sanitize. A page the
+ * worker refuses (too complex, too slow) is kept as an empty page. At most `VIEW_CACHE_MAX` pages are kept.
  */
-const VIEW_CACHE_MAX = 64
+const VIEW_CACHE_MAX = 256
 const viewCache = new Map<string, Sanitized>()
-function sanitizedForView(stored: string): Sanitized {
-  const key = createHash('sha256').update(stored, 'utf8').digest('base64')
-  const hit = viewCache.get(key)
-  if (hit) {
-    viewCache.delete(key)
-    viewCache.set(key, hit)
-    return hit
-  }
-  let s: Sanitized
-  try {
-    s = sanitizeMockHtml(stored)
-  } catch {
-    s = { head: '', body: '', removed: ['unsafe markup'] }
-  }
+const viewPending = new Map<string, Promise<Sanitized>>()
+const pageKey = (stored: string) => createHash('sha256').update(stored, 'utf8').digest('base64')
+function keep(key: string, s: Sanitized): void {
+  viewCache.delete(key)
   viewCache.set(key, s)
   if (viewCache.size > VIEW_CACHE_MAX) viewCache.delete(viewCache.keys().next().value!)
-  return s
+}
+
+/** Puts a page just sanitized and stored (`stored` is `storedMock(s)`) in the view cache. */
+export function rememberSanitized(stored: string, s: Sanitized): void {
+  keep(pageKey(stored), s)
+}
+
+async function sanitizedForView(stored: string): Promise<Sanitized> {
+  const key = pageKey(stored)
+  const hit = viewCache.get(key)
+  if (hit) {
+    keep(key, hit)
+    return hit
+  }
+  let pending = viewPending.get(key)
+  if (!pending) {
+    pending = sanitizeIsolated(stored)
+      .catch((err: unknown): Sanitized => {
+        // Too busy is not the page's fault: nothing is kept, the view is refused (and asked again later).
+        if (err instanceof Error && err.message === 'mock_busy') throw err
+        return { head: '', body: '', removed: ['unsafe markup'] }
+      })
+      .then((s) => {
+        keep(key, s)
+        return s
+      })
+      .finally(() => viewPending.delete(key))
+    viewPending.set(key, pending)
+  }
+  return pending
 }
 
 // ---------------------------------------------------------------------------------------------------------------

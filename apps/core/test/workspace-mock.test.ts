@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { MOCK_HTML_MAX_BYTES, MOCK_RUNTIME } from '@yoda/shared'
 import { describe, expect, it } from 'vitest'
 import { parse } from 'parse5'
-import { sanitizeIsolated } from '../src/workspace/mock-isolated.js'
+import { MOCK_QUEUE_MAX, MOCK_WORKERS_MAX, mockWorkerLoad, sanitizeIsolated } from '../src/workspace/mock-isolated.js'
 import { maskMockData, MOCK_CSP, mockTooComplex, MOCK_DEPTH_MAX, MOCK_RUNTIME_HASH, mockDataProblems, mockDocument, mockMarkupSafe, sanitizeMockHtml, storedMock, thaiIdValid } from '../src/workspace/mock.js'
 import { inlinePrototypePage, protoPath } from '../src/workspace/screens.js'
 
@@ -138,10 +138,91 @@ describe('mock page sanitizer', () => {
   })
 
   it("M3: a runner's page is sanitized in a worker thread with a time limit", async () => {
-    await expect(sanitizeIsolated('<html><body><p data-state="a">ok</p><script>alert(1)</script></body></html>')).resolves.toMatchObject({ html: expect.stringContaining('<p data-state="a">ok</p>') })
+    await expect(sanitizeIsolated('<html><body><p data-state="a">ok</p><script>alert(1)</script></body></html>')).resolves.toMatchObject({ body: '<p data-state="a">ok</p>', removed: ['scripts'] })
     await expect(sanitizeIsolated('<div>'.repeat(80_000))).rejects.toThrow('mock_too_complex')
     // A page still being parsed at the limit: the worker is ended, the page refused.
-    await expect(sanitizeIsolated(`<p>${'<span>x</span>'.repeat(25_000)}</p>`, 1)).rejects.toThrow('mock_timeout')
+    await expect(sanitizeIsolated(`<p>${'<span>x</span>'.repeat(25_000)}</p>`, { timeoutMs: 1 })).rejects.toThrow('mock_timeout')
+  }, 30_000)
+
+  // Security re-review 2 of PR #181: the scan is one linear pass (M4) that the reviewer's inputs cannot slip past (L11).
+  it('M4: the pre-parse scan is linear on the inputs that made it quadratic', () => {
+    const pad = (x: string, len: number) => x + 'x'.repeat(Math.max(0, len - x.length))
+    const big = MOCK_HTML_MAX_BYTES * 3
+    for (const input of [
+      pad('<style>a{}</style>'.repeat(14_900), big), // a raw-text tag per 18 bytes: no lower-casing of the rest per tag
+      '<a '.repeat(big / 3), // tags that never end: no search to the end per tag
+      '<a title="'.repeat(big / 10), // an attribute value that never ends
+      '<!-- x -->'.repeat(big / 10), // comments
+      '<!--'.repeat(big / 4), // a comment that never ends
+      '<?x '.repeat(big / 4), // bogus comments that never end
+    ]) {
+      const t = performance.now()
+      mockTooComplex(input)
+      expect(performance.now() - t, input.slice(0, 20)).toBeLessThan(150)
+    }
+  })
+
+  it('L11: svg title, script and style, an unterminated raw-text tag, or a tag in an attribute hide no nesting', () => {
+    const deep = '<div>'.repeat(80_000)
+    for (const input of [
+      `<svg><title>${deep}`,
+      `<svg><script>${deep}`,
+      `<svg><style>${deep}`,
+      `<math><mtext><style>${deep}`,
+      `<style>${deep}`, // unterminated raw text: its tags still count
+      `<textarea>${'<b>'.repeat(40_000)}`,
+      `<div title="<style>">${deep}`,
+      `<!-- <style> -->${deep}`,
+      `<svg>${'<tr>'.repeat(1_000)}`, // in svg, a tr nests
+      '<li><dd>'.repeat(1_000), // li and dd nest in each other
+      '<rt>'.repeat(1_000), // outside ruby, rt nests
+      '<div/>'.repeat(1_000), // in HTML, the slash does not close a div
+      `<svg><div>${'<span/>'.repeat(1_000)}`, // div leaves svg: the spans nest
+      `${'<div>'.repeat(150)}<script>${'</div>'.repeat(150)}</script>${'<div>'.repeat(150)}`, // end tags in script text close nothing
+    ]) {
+      const t = performance.now()
+      expect(mockTooComplex(input), input.slice(0, 40)).toBe(true)
+      expect(performance.now() - t).toBeLessThan(150)
+    }
+    // Ordinary markup still passes: svg icons of self-closed paths, a list, text with tags in a script.
+    expect(mockTooComplex(`<svg>${'<path d="M0 0"/>'.repeat(5_000)}</svg><ul>${'<li>x<b>y</b>'.repeat(3_000)}</ul><script>${'"<div>"+'.repeat(1_000)}1</script>`)).toBe(false)
+  })
+
+  it('L12: at most two pages are sanitized at once; a view beyond the queue is refused as busy, a runner import waits', async () => {
+    let most = 0
+    const watch = setInterval(() => (most = Math.max(most, mockWorkerLoad().running)), 5)
+    const pages = Array.from({ length: MOCK_QUEUE_MAX + MOCK_WORKERS_MAX }, (_, i) => sanitizeIsolated(`<p>${i}</p>`))
+    await expect(sanitizeIsolated('<p>one more view</p>')).rejects.toThrow('mock_busy')
+    const imported = sanitizeIsolated('<p>an import</p>', { wait: true })
+    const done = await Promise.all(pages)
+    clearInterval(watch)
+    expect(done.map((d) => d.body)).toEqual(pages.map((_, i) => `<p>${i}</p>`))
+    expect((await imported).body).toBe('<p>an import</p>')
+    expect(most).toBeLessThanOrEqual(MOCK_WORKERS_MAX)
+    expect(mockWorkerLoad()).toEqual({ running: 0, waiting: 0 })
+    // A page too long for the sanitizer is refused before any worker starts.
+    await expect(sanitizeIsolated('x'.repeat(MOCK_HTML_MAX_BYTES * 3 + 1))).rejects.toThrow('mock_too_large')
+  }, 60_000)
+
+  it("M4: a view sanitizes in the worker, never on core's event loop, and once per page", async () => {
+    // The reviewer's page: 14 000 body styles that pass the import and are kept.
+    const stored = page(`${'<style>a{}</style>'.repeat(14_000)}<p>ok</p>`)
+    let gap = 0
+    let last = performance.now()
+    const tick = setInterval(() => {
+      const now = performance.now()
+      gap = Math.max(gap, now - last)
+      last = now
+    }, 5)
+    const t = performance.now()
+    const first = await mockDocument(stored)
+    const firstMs = performance.now() - t
+    clearInterval(tick)
+    expect(first).toContain('\\u003cp\\u003eok\\u003c/p\\u003e')
+    expect(gap).toBeLessThan(150)
+    const t2 = performance.now()
+    expect(await mockDocument(stored)).toBe(first)
+    expect(performance.now() - t2).toBeLessThan(Math.max(50, firstMs / 4))
   }, 30_000)
 
   it('refuses a page over the size cap', () => {
@@ -150,12 +231,12 @@ describe('mock page sanitizer', () => {
 })
 
 describe('the frame document', () => {
-  it('puts the CSP first, allows only the runtime by hash and nothing to load or connect', () => {
+  it('puts the CSP first, allows only the runtime by hash and nothing to load or connect', async () => {
     expect(MOCK_RUNTIME_HASH).toBe(`sha256-${createHash('sha256').update(MOCK_RUNTIME, 'utf8').digest('base64')}`)
     for (const d of ["default-src 'none'", `script-src '${MOCK_RUNTIME_HASH}'`, "connect-src 'none'", 'img-src data:', "form-action 'none'", "base-uri 'none'", "frame-src 'none'"]) expect(MOCK_CSP).toContain(d)
     expect(MOCK_CSP).not.toContain('unsafe-eval')
     expect(MOCK_CSP).not.toMatch(/script-src[^;]*unsafe-inline/)
-    const doc = mockDocument(page('<p>x</p>'), { state: 'list"><script>alert(1)</script>' })
+    const doc = await mockDocument(page('<p>x</p>'), { state: 'list"><script>alert(1)</script>' })
     const head = doc.slice(0, doc.indexOf('<meta charset'))
     expect(head).toContain('<meta http-equiv="Content-Security-Policy"')
     expect(head.indexOf('Content-Security-Policy')).toBeLessThan(200)
@@ -167,8 +248,8 @@ describe('the frame document', () => {
     expect(doc).toContain('data-yoda-state="listscriptalert1script"')
   })
 
-  it('re-sanitizes a stored page edited in the database', () => {
-    const doc = mockDocument('<html><head><script>alert(1)</script></head><body><img src=x onerror=alert(1)><p>ok</p></body></html>')
+  it('re-sanitizes a stored page edited in the database', async () => {
+    const doc = await mockDocument('<html><head><script>alert(1)</script></head><body><img src=x onerror=alert(1)><p>ok</p></body></html>')
     expect(doc.match(/<script>/g)).toHaveLength(1)
     expect(doc).not.toContain('onerror')
     expect(doc).toContain('\\u003cp\\u003eok\\u003c/p\\u003e')

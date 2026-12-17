@@ -72,14 +72,18 @@ New dependency: `parse5` (core, the page sanitizer). Screenshots: `docs/design/s
     open pins and never the last 100 of the workspace's 300.
   - **Pins and sketch counts.** A pin's element id must be a model id. A retry for made-up data counts as a second
     sketch (`workspace_screens.calls`).
-  - **Re-review fixes.** A runner's page is refused before parsing when it holds more than 30,000 tags or nests more
-    than 200 deep (`mock_too_complex`: deep nesting made the parser quadratic), and it is sanitized in a worker thread
-    that is stopped after 5 seconds (`mock_timeout`). The new worker ships as `dist/mock-worker.js`. A page shown
-    again is sanitized once and then served from a small cache. The frame's allow-lists match their own names only
-    (an element `<constructor>` or an attribute `__proto__` is dropped). A retry for made-up data is checked and
-    counted under the sketch lock, so parallel retries cannot pass the day's limit. Today's rounds are never pruned,
-    because the day's limit counts them. The portal gives each page a fresh frame, so a late load of the last page
-    cannot hide the next one.
+  - **Re-review fixes.** Every mock page is sanitized in a worker thread that is stopped after 5 seconds
+    (`mock_timeout`): a runner's page, an AI sketch and the view of a stored page alike. Core's event loop never parses
+    a page. The new worker ships as `dist/mock-worker.js`. At most two pages are sanitized at once and later ones
+    wait; a view is refused as busy (429 `mock_busy`) when 64 already wait. A page longer than the sanitizer reads is
+    refused first. Before parsing, one linear scan refuses a page with more than 30,000 tags or nested more than 200
+    deep (`mock_too_complex`): deep nesting makes the parser quadratic. The scan follows the parser's comments, quoted
+    attributes, raw text (in HTML only, not inside `<svg>` or `<math>`) and elements that leave svg, and counts tags
+    inside raw text too. A page is sanitized for viewing once, then served from a cache, and a page saved by the
+    process goes in that cache at once. The frame's allow-lists match their own names only (an element `<constructor>`
+    or an attribute `__proto__` is dropped). A retry for made-up data is checked and counted under the sketch lock, so
+    parallel retries cannot pass the day's limit. Today's rounds are never pruned, because the day's limit counts them.
+    The portal gives each page a fresh frame, so a late load of the last page cannot hide the next one.
 
 ## 1.91.0 — 2026-12-17
 

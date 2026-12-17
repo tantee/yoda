@@ -120,7 +120,7 @@ describe.skipIf(!have)('the mock frame in Chromium', () => {
 
   it("the review's double-encoded payload, through core's sanitizer and frame, stays put", async () => {
     const stored = storedMock(sanitizeMockHtml(`<svg><style>&amp;lt;meta http-equiv="refresh" content="0;url=${base}/leaked?b1"&amp;gt;</style></svg><p>hi</p>`))
-    const r = await frame(mockDocument(stored))
+    const r = await frame(await mockDocument(stored))
     expect(r.hits).toEqual([])
     expect(r.url).toBe('about:srcdoc')
     expect(r.text).toContain('hi')

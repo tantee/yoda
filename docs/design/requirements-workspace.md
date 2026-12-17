@@ -550,10 +550,13 @@ Each phase has its own PR with tests, and the mockup pages for its screens are d
   through. The sanitizer also drops `<style>` in `<svg>` and any `<` in CSS, runs to a fixed point and re-checks its
   output. The portal drops a frame that loads a second document. A Chromium test (CI job `mock-frame`) holds it to
   that.
-- *Runner pages are bounded (re-review of PR #181, M3).* The parser is quadratic on deep nesting, so a runner's page
-  is counted first (at most 30,000 tags and 200 levels, or `mock_too_complex`) and then sanitized in a worker thread
-  that is stopped after 5 seconds (`mock_timeout`). Core's event loop never parses a runner's page. A page shown again
-  is sanitized once per content (a small cache keyed by its hash). The frame's allow-lists match own names only.
+- *Pages are sanitized only in a worker (re-reviews of PR #181, M3, M4, L11, L12).* The parser is quadratic on deep
+  nesting, so every page (a runner's import, a sketch, the view of a stored page) is sanitized in a worker thread
+  stopped after 5 seconds (`mock_timeout`), at most two at a time, after a length check. In the worker, one linear scan
+  counts tags and nesting first (at most 30,000 tags and 200 levels, or `mock_too_complex`), following comments, quoted
+  attributes, raw text in HTML only and the tags that leave svg; where it cannot be sure it counts more, and the time
+  limit bounds what it misses. A page is sanitized for viewing once per content (a cache keyed by its hash, filled
+  when a page is saved). The frame's allow-lists match own names only.
 - *Polish and the import.* Polish follows the AI rules of the workspace (refused for no-AI, sensitive and restricted
   items). The runner's pages are imported by a job when the task hands back, never in a page view; a bad zip fails its
   rounds once.
