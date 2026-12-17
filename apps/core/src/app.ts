@@ -242,7 +242,6 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       { id: requestId, feature: 'api', job: `${request.method} ${request.routeOptions?.url ?? request.url.split('?')[0]}` },
       { errorClass: 'internal', message: err instanceof Error ? `${err.name}: ${err.message}` : String(err) },
     )
-    if (process.env.YODA_TEST_DEBUG) console.error("DEBUG500", err)
     return reply.status(500).header('x-request-id', requestId).send({ error: 'internal', requestId })
   })
 
