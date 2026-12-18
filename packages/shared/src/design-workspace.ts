@@ -19,6 +19,7 @@ import {
   type WsListKey,
   type WsOp,
   type WsText,
+  noNoteMarks,
 } from './workspace.js'
 
 /**
@@ -539,14 +540,14 @@ export function designParts(m: WorkspaceModel, o: DesignDocOptions): SrsPart[] {
   const parts: SrsPart[] = []
   let md: string[] = []
   const flush = () => {
-    if (md.length) parts.push({ kind: 'md', text: md.join('\n') })
+    if (md.length) parts.push({ kind: 'md', text: noNoteMarks(md.join('\n')) })
     md = []
   }
   for (const x of out) {
     if (typeof x === 'string') md.push(x)
     else {
       flush()
-      parts.push({ kind: 'mermaid', code: x.mermaid })
+      parts.push({ kind: 'mermaid', code: noNoteMarks(x.mermaid, 'mermaid') })
     }
   }
   flush()

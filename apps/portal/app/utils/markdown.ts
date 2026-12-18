@@ -1,5 +1,5 @@
 import MarkdownIt from 'markdown-it'
-import { stripMachineNotes } from '@yoda/shared'
+import { stripMachineNotes, withoutTranslatedMark } from '@yoda/shared'
 import { headingSlug, type KnowledgeHeading } from './knowledgeView'
 
 // `html: false` escapes any raw HTML in the source, so the output is safe to bind with v-html.
@@ -53,10 +53,18 @@ const mdNoLinks = build(false)
  * Machine notes (`<!--meta …-->`, `<!--yoda-result …-->`) are removed on the server; text stored before 1.47.1, or
  * a note a model put where the server did not look, is stripped here too, so a raw note never shows.
  */
-export function renderMarkdown(src: string, opts: { links?: boolean } = {}): string {
+export function renderMarkdown(src: string, opts: MarkdownOptions = {}): string {
   // 1.84.0: the mark of a translated text goes with the notes; MarkdownView shows the original core kept behind a toggle.
-  return (opts.links === false ? mdNoLinks : md).render(stripMachineNotes(src ?? ''))
+  return (opts.links === false ? mdNoLinks : md).render(withoutNotes(src ?? '', opts))
 }
+
+/**
+ * `links: false`: no link is made. `notes: false` (1.100.0 re-review 2, RRM1): the text is a document Yoda wrote from a
+ * workspace, which never carries a machine note, so nothing is stripped (only the translated mark): a `<!--meta` that
+ * model text brought in must never remove the text up to a later `-->`, an example's code indentation with it.
+ */
+export type MarkdownOptions = { links?: boolean; notes?: boolean }
+const withoutNotes = (src: string, opts: MarkdownOptions) => (opts.notes === false ? withoutTranslatedMark(src) : stripMachineNotes(src))
 
 /**
  * A whole document for the knowledge reader: every heading gets an anchor id (for the table of contents and links
@@ -97,10 +105,10 @@ export const MARKDOWN_DIAGRAM_TOTAL_CHARS_MAX = 150_000
  * label, failing closed; Mermaid runs in strict mode without HTML labels, and the SVG is cleaned before it is shown.
  * The SRS and the design document escape the model's text, so model text never makes a fence of its own.
  */
-export function markdownSegments(src: string, opts: { links?: boolean } = {}): MarkdownSegment[] {
+export function markdownSegments(src: string, opts: MarkdownOptions = {}): MarkdownSegment[] {
   const it = opts.links === false ? mdNoLinks : md
   const env = {}
-  const tokens = it.parse(stripMachineNotes(src ?? ''), env)
+  const tokens = it.parse(withoutNotes(src ?? '', opts), env)
   const out: MarkdownSegment[] = []
   let from = 0
   let drawn = 0

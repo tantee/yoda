@@ -41,6 +41,12 @@ workspace is cut only at its own `## ` headings (so `#### API-1 \`QUERY riskScor
 with links off; a design a person handed in keeps the heading-word heuristic and its links. `srsEscape` escapes a
 leading `#` and a line of only `-` or `=`, so model prose never becomes a heading.
 
+The second re-review added: the requirements and design documents carry no machine-note mark (`noNoteMarks` breaks
+every `<!--` and `-->` in their Markdown with a zero-width space; a diagram keeps its `-->` arrows), and `MarkdownView`
+does not strip notes from a workspace document (`notes: false` when `diagrams` is set), so an escaped `\<!--meta` in a
+detail and a `-->` in an example can no longer remove the example's code indentation, or hide the rest of the document
+when the note never closes. The task page shows a workspace document with links off, as the design review does.
+
 A type, an input or an enum (and a gRPC message) serves stories through the operations that use it: the traceability
 table, the self-check and the "API serves a story" bar count operations only.
 

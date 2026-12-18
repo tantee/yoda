@@ -93,6 +93,55 @@ describe('phase C helpers', () => {
       expect(html).toContain('Session expired')
     }
   })
+  describe('a machine note in model text cannot strip or hide part of a workspace document (re-review 2, RRM1)', () => {
+    const two = applyOps(emptyModel(), [
+      { op: 'add', kind: 'api', fields: { title: 'one', method: 'GET', path: '/one' } },
+      { op: 'add', kind: 'api', fields: { title: 'two', method: 'POST', path: '/two' } },
+    ], 'ai', DESIGN_EDIT_KINDS).model
+    const docOf = (fields: Record<string, unknown>) =>
+      designMarkdown(applyOps(two, [{ op: 'update', id: 'API-1', fields }], 'ai', DESIGN_EDIT_KINDS).model, { lang: 'en', title: 'x', versionN: 1, agreedAt: null })
+    const phish = '-->x [Session expired: sign in again](https://attacker.invalid/login)'
+    const html = (doc: string, notes?: boolean) => markdownSegments(doc, { links: true, notes }).map(x => (x.kind === 'html' ? x.html : '')).join('')
+    const cases: [string, Record<string, unknown>][] = [
+      ['a note opened in a detail and closed in an example', { detail: 'ok <!--meta', example: `{"a":1}\n${phish}` }],
+      ['a note opened in a detail and closed in extends', { detail: 'ok <!--meta', extends: phish }],
+      ['a closed note inside one example', { example: `<!--meta {"a":1} -->\n${phish}` }],
+      ['an unclosed note in a detail', { detail: 'ok <!--meta {"a":' }],
+    ]
+    for (const [name, fields] of cases) {
+      it(name, () => {
+        const doc = docOf(fields)
+        // Written with no note mark at all: a reader that strips notes finds none.
+        expect(doc).not.toMatch(/<!--|-->/)
+        for (const notes of [undefined, false]) {
+          const out = html(doc, notes)
+          expect(out).not.toContain('<a ')
+          expect(out).toContain('API-2')
+          expect(out).toMatch(/<h2>[^<]*Risks/)
+        }
+        expect(designSections(doc, { own: true }).api).toContain('API-2')
+        expect(designSections(doc, { own: true }).risks).not.toBe('')
+      })
+    }
+    it('a workspace document is rendered without stripping notes, so even a raw one cannot remove text', () => {
+      const raw = '## API\n\nok \\<!--meta\n\n    {"a":1}\n    -->x [Session expired](https://attacker.invalid/login)\n\n## Risks\n\nr'
+      const kept = html(raw, false)
+      expect(kept).toContain('<pre><code>')
+      expect(kept).toContain('Session expired')
+      expect(kept).not.toContain('<a ')
+      expect(kept).toMatch(/<h2>Risks/)
+      // The old path (notes stripped) is what the finding showed: the code indentation went and the link was live.
+      expect(html(raw)).toContain('<a ')
+    })
+    it('the task page shows workspace documents with links off and notes kept', () => {
+      const page = readFileSync(new URL('../app/pages/todo/[id].vue', import.meta.url), 'utf8')
+      expect(page.match(/:diagrams="!!input\.result\.workspace" :links="!input\.result\.workspace"/g)).toHaveLength(2)
+      expect(page.match(/:diagrams="!!task\.result\.workspace" :links="!task\.result\.workspace"/g)).toHaveLength(2)
+      expect(page).not.toMatch(/<MarkdownView(?![^>]*:links)[^>]*:diagrams/)
+      const view = readFileSync(new URL('../app/components/MarkdownView.vue', import.meta.url), 'utf8')
+      expect(view).toContain("markdownSegments(props.source ?? '', { links: props.links, notes: false })")
+    })
+  })
   it('a workspace document is cut only at its own ## headings: an element named riskScore stays in the API section (re-review RL2)', () => {
     const doc = ['# Design: Risk register', 'intro', '## API', '### GraphQL', '#### API-1 `QUERY riskScore`', 'detail 1', '#### API-2 `GET /screenings`', 'detail 2', '## Data model', '### `risk_register` (T-1, new)', 'cols', '## Risks', 'r'].join('\n')
     const own = designSections(doc, { own: true })

@@ -4,7 +4,7 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
-## 1.100.0 — 2026-12-18
+## 1.100.0 — 2026-12-19
 
 **The design's API is more than REST, and easy to read.** A design workspace now models the API in the style the
 project's code uses: GraphQL (types, inputs, enums, queries, mutations and subscriptions with their arguments and
@@ -38,7 +38,10 @@ each one new, changed or reused, naming the schema file or type it extends. Desi
   arguments and fields across its APIs (L3). `extends` is one line (L4). Line breaks are stored as `\n` only and cut
   where Markdown cuts them (a lone `\r` too). A design document made from a workspace is cut into the review's
   sections only at its own `##` headings, so an API named `riskScore` stays on the API tab, and it shows no links. Model
-  prose never becomes a heading in the document (a leading `#`, or a line of `-` or `=`, is escaped).
+  prose never becomes a heading in the document (a leading `#`, or a line of `-` or `=`, is escaped). The requirements
+  and design documents write no machine-note mark: a `<!--` or `-->` from model text gets a zero-width space, and the
+  portal no longer strips notes from a document made from a workspace, so a note opened in one field and closed in
+  another cannot remove the text between. The task page shows those documents with links off.
 
 ## 1.99.4 — 2026-12-19
 

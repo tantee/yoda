@@ -1360,6 +1360,17 @@ export function srsBlock(s: string): string {
     .trim()
 }
 
+/**
+ * A workspace document carries no machine note (1.100.0 re-review 2, RRM1): every `<!--` and `-->` that model text
+ * brings in gets a zero-width space, so no reader can take one as a note's start or end (the portal strips
+ * `<!--meta …-->`, and an escaped `\\<!--meta` in prose closed by a `-->` in an example would remove the text between).
+ * A diagram keeps its `-->` arrows: only `<!--` is broken there.
+ */
+export function noNoteMarks(s: string, part: 'md' | 'mermaid' = 'md'): string {
+  const out = s.replace(/<!--/g, '<!-\u200b-')
+  return part === 'md' ? out.replace(/-->/g, '-\u200b->') : out
+}
+
 /** The SRS cut at its diagrams: Markdown, and Mermaid made by code from the model (the only diagrams drawn). */
 export type SrsPart = { kind: 'md'; text: string } | { kind: 'mermaid'; code: string }
 
@@ -1468,14 +1479,14 @@ export function srsParts(m: WorkspaceModel, o: SrsOptions): SrsPart[] {
   const parts: SrsPart[] = []
   let md: string[] = []
   const flush = () => {
-    if (md.length) parts.push({ kind: 'md', text: md.join('\n') })
+    if (md.length) parts.push({ kind: 'md', text: noNoteMarks(md.join('\n')) })
     md = []
   }
   for (const x of out) {
     if (typeof x === 'string') md.push(x)
     else {
       flush()
-      parts.push({ kind: 'mermaid', code: x.mermaid })
+      parts.push({ kind: 'mermaid', code: noNoteMarks(x.mermaid, 'mermaid') })
     }
   }
   flush()

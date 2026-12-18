@@ -6,7 +6,8 @@ import { markdownSegments, renderMarkdown } from '~/utils/markdown'
 /**
  * `links: false`: no link is made (Markdown links and bare addresses stay text), for documents others wrote.
  * `diagrams` (1.95.1): a top-level ```` ```mermaid ```` block is drawn as a diagram (the requirements and design
- * documents handed in from a workspace), with its source behind a toggle; see `markdownSegments`.
+ * documents handed in from a workspace), with its source behind a toggle; see `markdownSegments`. Such a document is
+ * written by Yoda and carries no machine note, so none is stripped from it (1.100.0 re-review 2, RRM1).
  */
 const props = withDefaults(defineProps<{ source: string; links?: boolean; diagrams?: boolean }>(), { links: true, diagrams: false })
 const { t } = useI18n()
@@ -33,7 +34,7 @@ watch(
 )
 // markdown-it runs with html disabled, so this is the one place v-html is allowed.
 const html = computed(() => (props.diagrams ? '' : renderMarkdown(props.source ?? '', { links: props.links })))
-const segments = computed(() => (props.diagrams ? markdownSegments(props.source ?? '', { links: props.links }) : []))
+const segments = computed(() => (props.diagrams ? markdownSegments(props.source ?? '', { links: props.links, notes: false }) : []))
 const originalHtml = computed(() => (original.value ? renderMarkdown(original.value.text, { links: props.links }) : ''))
 const originalLang = computed(() => (original.value?.lang === 'th' ? t('settings.option.th') : t('settings.option.en')))
 </script>

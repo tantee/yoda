@@ -16,6 +16,9 @@ import {
   highlightCode,
   isApiType,
   seedDesign,
+  designParts,
+  noNoteMarks,
+  srsMarkdown,
   srsBlock,
   toDesignData,
   traceability,
@@ -311,5 +314,15 @@ describe('the security review of 1.100.0', () => {
     const md = designMarkdown(m, { lang: 'en', title: 'x', versionN: 1, agreedAt: null })
     expect(md).toContain('ok\n\\## Risks\nNo open risks.')
     expect(md).not.toMatch(/^## Risks\nNo open risks/m)
+  })
+
+  it('writes no machine-note mark in a document: <!-- and --> from model text are broken, diagrams keep their arrows (re-review 2, RRM1)', () => {
+    expect(noNoteMarks('a <!--meta {"x":1}--> b')).toBe('a <!-\u200b-meta {"x":1}-\u200b-> b')
+    expect(noNoteMarks('A --> B <!--x', 'mermaid')).toBe('A --> B <!-\u200b-x')
+    const m = applyOps(designed(), [{ op: 'update', id: 'API-3', fields: { detail: 'ok <!--meta', example: '{"a":1}\n-->x', extends: '--> y' } }], 'ai', DESIGN_EDIT_KINDS).model
+    const parts = designParts(m, { lang: 'en', title: 'x', versionN: 1, agreedAt: null })
+    for (const p of parts) if (p.kind === 'md') expect(p.text).not.toMatch(/<!--|-->/)
+    const req = applyOps(emptyModel(), [{ op: 'add', kind: 'story', fields: { title: 'x <!--meta', want: 'y -->' } }], 'ai').model
+    expect(srsMarkdown(req, { lang: 'en', title: 'x', versionN: 1, agreedAt: null })).not.toMatch(/<!--|-->/)
   })
 })
