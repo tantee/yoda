@@ -113,7 +113,7 @@ export type SupervisorScope = {
    */
   installCheck?: boolean
   /**
-   * 1.94.2: the round's other checkouts the runner put beside the worktree (an upstream repository, read-only): a
+   * 1.95.2: the round's other checkouts the runner put beside the worktree (an upstream repository, read-only): a
    * `cd` into one of them (or into the worktree), followed only by reads, is judged from there (`judgeAfterCd`).
    */
   checkouts?: string[]
@@ -641,7 +641,7 @@ const OUTSIDE = (p: string) => `${p} is outside this run's folders: a code run's
 
 /**
  * A path the agent names, resolved from the worktree: the agent's shell stays there (Claude Code returns to it after
- * each command, CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR; 1.94.2: after an allowed `cd`, `judgeAfterCd` passes the
+ * each command, CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR; 1.95.2: after an allowed `cd`, `judgeAfterCd` passes the
  * folder it moved to as `worktree`), links resolved, existing or not.
  */
 function checkPath(arg: string, worktree: string, roots: string[]): Verdict | null {
@@ -1183,7 +1183,7 @@ export async function envFreeOfAsync(scope: SupervisorScope, stop?: () => boolea
   return true
 }
 /**
- * The roots `envFreeOf` looks through, and the files it does not count. Not the run's folder of masked copies. 1.94.2:
+ * The roots `envFreeOf` looks through, and the files it does not count. Not the run's folder of masked copies. 1.95.2:
  * and not the package caches stored by coordinates or content hash, where no file keeps a package's own name
  * (Maven's repository, npm's _cacache, the pnpm stores). Live (T-HIS round fa6433f3), ~/.m2/repository alone passed the
  * scan's cap, so envFree was never sent and every python heredoc that edits worktree files went to a person
@@ -1200,7 +1200,7 @@ function envScan(scope: SupervisorScope): { roots: string[]; masked: Set<string>
 /** The package caches that store files by coordinates or content hash (a subset of `packageCaches`). */
 const HASHED_CACHES = [['.m2', 'repository'], ['.npm', '_cacache'], ['Library', 'pnpm', 'store'], ['.local', 'share', 'pnpm', 'store'], ['.pnpm-store']]
 const sleepMs = (ms: number) => new Promise<void>((res) => setTimeout(res, ms).unref())
-/** 1.94.2: how many entries `envFreeOf` looks at in one read root (node_modules included) before it assumes a .env. */
+/** 1.95.2: how many entries `envFreeOf` looks at in one read root (node_modules included) before it assumes a .env. */
 export const ENV_FREE_CAP = 200_000
 
 /** Re-review 3 of PR #170, L3: the path fields of the file tools (a Write's or Edit's content is text, not a path). */
@@ -1363,7 +1363,7 @@ function judgeLocallyOnce(req: PromptRequest, scope: SupervisorScope): LocalVerd
     const rule = denials.find((r) => texts.some((t) => bashRuleMatches(r, t)))
     if (rule) return { verdict: 'deny', why: `the runner's settings deny it (${rule})`, normalized }
   }
-  // 1.94.2: `cd <the worktree or another checkout of the round> && <reads>`: the reads judged from there.
+  // 1.95.2: `cd <the worktree or another checkout of the round> && <reads>`: the reads judged from there.
   if (read.ok && !flat && read.segments.length > 1) {
     const moved = judgeAfterCd(req, scope, read.segments, read.operators, pinned)
     if (moved) return { ...moved, normalized }
@@ -1446,11 +1446,11 @@ const foldPath = (p: string): string => {
   return `/${out.join('/')}`
 }
 
-/** 1.94.2: what may follow a `cd` without a person: the commands that only read and print (SPECS and the like). */
+/** 1.95.2: what may follow a `cd` without a person: the commands that only read and print (SPECS and the like). */
 const CD_READS = new Set([...Object.keys(SPECS), 'echo', 'printf', 'true', 'false', 'pwd', ':', 'test', '[', '[[', 'sed', 'awk', 'find'])
 
 /**
- * 1.94.2: `cd <dir> && <reads>`, where `<dir>` is the worktree or one of the round's other checkouts (`checkouts`, a
+ * 1.95.2: `cd <dir> && <reads>`, where `<dir>` is the worktree or one of the round's other checkouts (`checkouts`, a
  * folder in it included), as Claude Code runs it: the shell moves there for the rest of the call, then goes back to
  * the worktree for the next one. Live (T-HIS round fa6433f3), `cd ../tnh-his-his-ui && grep -n … app/…` waited for a
  * person twice. The reads are judged from that folder, each path resolved from it, with nothing put into the sandbox
@@ -1918,7 +1918,7 @@ function judgeSegment(seg: ShellSegment & { globbed?: number[] }, worktree: stri
 const OWN_PARTS = ['.git', '.claude', '.husky', '.githooks', '.mcp.json', '.gitmodules', '.gitattributes', 'lefthook.yml', 'lefthook.yaml', '.lefthook.yml', '.pre-commit-config.yaml']
 
 /**
- * 1.94.2: `rm` of files, what the Edit and Write tools already do: change the worktree's files (and the run's output
+ * 1.95.2: `rm` of files, what the Edit and Write tools already do: change the worktree's files (and the run's output
  * folders'). Live (T-HIS round fa6433f3), `rm pom-yoda-local.xml` (a scratch file the agent made) waited for a person.
  * Only plain removes: `-f` and `-v`; a recursive remove, a folder (`-d`, or a path that is one), an option it does not
  * know, a value nobody knows, git's, Claude Code's, a hook's or a credential file go to supervision as before, and so

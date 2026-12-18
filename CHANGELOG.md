@@ -4,7 +4,7 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
-## 1.94.2 — 2026-12-18
+## 1.95.2 — 2026-12-18
 
 **The runner's supervisor: python heredoc edits reach Yoda's AI again, `cd` into the round's other checkouts and `rm`
 in the worktree decided without a person.** A live check of 1.94.0 (T-HIS coding round fa6433f3, his-service with

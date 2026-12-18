@@ -1937,7 +1937,7 @@ describe('security review of PR #170: grep includes, git, the Grep tool, Monitor
   })
 })
 
-describe('1.94.2: T-HIS round fa6433f3, commands that waited for a person', () => {
+describe('1.95.2: T-HIS round fa6433f3, commands that waited for a person', () => {
   const tmp = tempDir()
   let scope: SupervisorScope
   let wt: string

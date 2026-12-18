@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { envReachRisk, hardRisk, interpreterHeredocBody, visibleRisk } from '../src/hard-risk.js'
 
 /**
- * 1.94.2: T-HIS coding round fa6433f3 (Yoda 1.94.0, his-service with his-ui beside it). Seven python heredocs that only
+ * 1.95.2: T-HIS coding round fa6433f3 (Yoda 1.94.0, his-service with his-ui beside it). Seven python heredocs that only
  * read and rewrite worktree files waited for a person. Core never asked the AI: four tripped `visibleRisk` on text the
  * shell never reads (a Java comment's `//` and `/**`, the XML closing tag `</groupId>`, a Java string "$paymentMethod"),
  * and all seven tripped `envReachRisk` (a python run at all) because the runner never sent `envFree` (its scan of the
@@ -14,13 +14,13 @@ const WT = `${BASE}/tnh-his-his-service`
 const ROOTS = [WT, `${BASE}/tnh-his-his-ui`, `${BASE}/evidence`, '/Users/x/.m2/repository', '/private/tmp/claude-501/-Users-x--local-share-yoda-runner-instances-yoda-softstone-fa6433f3-8a19-43df-a856-d60f0ccc2795-tnh-his-his-service/fa6433f3-8a19-43df-a856-d60f0ccc2795/tasks']
 const { _note, ...HEREDOCS } = JSON.parse(readFileSync(new URL('./fixtures/round-fa6433f3-heredocs.json', import.meta.url), 'utf8')) as Record<string, string>
 
-describe('1.94.2: the python heredocs of T-HIS round fa6433f3 reach Yoda\'s AI', () => {
+describe('1.95.2: the python heredocs of T-HIS round fa6433f3 reach Yoda\'s AI', () => {
   it('each is unreadable to the rules, shows no hard risk, and only its python (envReachRisk) needs envFree', () => {
     expect(Object.keys(HEREDOCS)).toHaveLength(7)
     for (const [name, cmd] of Object.entries(HEREDOCS)) {
       expect(hardRisk('Bash', cmd), name).toBe('unreadable')
       expect(visibleRisk(cmd, WT, ROOTS), name).toBeNull()
-      // With a real .env possibly there, a python run is still a person's call: the runner sends envFree (1.94.2).
+      // With a real .env possibly there, a python run is still a person's call: the runner sends envFree (1.95.2).
       expect(envReachRisk(cmd), name).toBe('secrets')
     }
   })

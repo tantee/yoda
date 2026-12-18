@@ -595,7 +595,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
     const purpose = typeof req.input.description === 'string' ? req.input.description.slice(0, 500) : undefined
     // Security review L4: without Claude Code's id, a fresh key (one approval answers one call, never a later same one).
     const requestKey = (req.tool_use_id ?? `call:${randomUUID()}`).slice(0, 200)
-    // The cwd is always the worktree (L3): the policy allows a `cd` only before reads it judges itself (1.94.2, never sent
+    // The cwd is always the worktree (L3): the policy allows a `cd` only before reads it judges itself (1.95.2, never sent
     // here), and Claude Code returns there after each
     // command (CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR); a command line with a cd in it is shown to the decider whole.
     const binding = approvalBinding({ runId, tool, command, cwd: '.' })
@@ -969,7 +969,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
     // template's filled copy goes to out/ beside it and is handed back.
     let stepFiles: { written: StepFile[]; failed: string[] } = { written: [], failed: [] }
     const extraDirs: { path: string; writable: boolean }[] = []
-    // 1.94.2: the round's other checkouts (upstream repositories): the agent may cd into one to read it.
+    // 1.95.2: the round's other checkouts (upstream repositories): the agent may cd into one to read it.
     const checkouts: string[] = []
     if (pack.files.length) {
       stepIn = join(cfg.workRoot, runId, 'in')

@@ -742,7 +742,7 @@ and refuses `ws` (the network). Core reads a Monitor escalation as a shell comma
   (`mergeCheckEnv`: what is set stays unless ticked) and saves the profile. The runner's files are never read for it,
   and the AI is not involved.
 
-## J. The live check of 1.94.0: heredoc edits, cd into another checkout, rm (1.94.2)
+## J. The live check of 1.94.0: heredoc edits, cd into another checkout, rm (1.95.2)
 
 T-HIS coding round fa6433f3 (his-service, with his-ui checked out read-only beside it) ran its builds and tests
 through `yoda-check`, pushed through the broker and submitted; 11 commands waited for a person. Core sent each to a
@@ -818,7 +818,7 @@ entry, notices, clearing), `apps/runner/test/work.test.ts` / `loop.test.ts` and 
 `apps/core/test/tool-approvals.test.ts` programs, `xargs` and `awk` in `hardRisk`, the late answer used once,
 `await_approval` (park, claim refused, the page's `parkedOn`, the notice), approve, refuse and end.
 
-1.94.2 adds `packages/shared/test/hard-risk-round-fa6433f3.test.ts` (the round's seven heredocs, from
+1.95.2 adds `packages/shared/test/hard-risk-round-fa6433f3.test.ts` (the round's seven heredocs, from
 `fixtures/round-fa6433f3-heredocs.json`, and the hard risks that still show), the round's `cd` and `rm` commands
 and `envFreeOf` with the package caches in `supervisor.test.ts`, and the heredocs reaching the AI in
 `apps/core/test/tool-approvals.test.ts`.

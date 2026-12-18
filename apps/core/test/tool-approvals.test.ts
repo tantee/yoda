@@ -608,7 +608,7 @@ describe('1.87.0: a command the rules cannot read goes to Yoda\'s AI, unless a h
     expect(await askUnreadable(run.id, 'for f in src/*.ts; do wc -l "$f"; done', { envFree: undefined })).toMatchObject({ status: 'approved', decidedBy: 'ai' })
   })
 
-  it('1.94.2: T-HIS round fa6433f3\'s python heredocs reach the AI with envFree (the runner now sends it); without it, a person', async () => {
+  it('1.95.2: T-HIS round fa6433f3\'s python heredocs reach the AI with envFree (the runner now sends it); without it, a person', async () => {
     const fixture = JSON.parse(readFileSync(new URL('../../../packages/shared/test/fixtures/round-fa6433f3-heredocs.json', import.meta.url), 'utf8')) as Record<string, string>
     const base = '/Users/x/.local/share/yoda-runner/instances/yoda-softstone/fa6433f3-8a19-43df-a856-d60f0ccc2795'
     const roots = [`${base}/tnh-his-his-service`, `${base}/tnh-his-his-ui`, `${base}/evidence`, '/Users/x/.m2/repository', '/private/tmp/claude-501/-Users-x--local-share-yoda-runner-instances-yoda-softstone-fa6433f3-8a19-43df-a856-d60f0ccc2795-tnh-his-his-service/fa6433f3-8a19-43df-a856-d60f0ccc2795/tasks']

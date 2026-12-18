@@ -213,7 +213,7 @@ export function visibleRisk(text: string, worktree: string, roots: readonly stri
   if (at('su|kill|service|open|defaults|host|http|nc')) return 'machine'
   if (at('(ba|z|da|k|fi)?sh|source|exec|\\.')) return 'shell'
   // Security review of PR #170, M2: what a text scan of names cannot see is a person's call, never the AI's.
-  // A command named by a value (`$(printf '\x63url') …`, `"$c" …`, `` `x` … ``). 1.94.2: read on the shell's own
+  // A command named by a value (`$(printf '\x63url') …`, `"$c" …`, `` `x` … ``). 1.95.2: read on the shell's own
   // text, not in the body of a quoted heredoc (`python3 - <<'EOF'`), which the shell never expands or runs: there
   // `when(x.get("$paymentMethod"))` is a program's string, not a command.
   if (new RegExp(`(^|[;&|(\`{}\\n!]|\\$\\(|\\b(then|do|else|elif|if|while|until|time|xargs|nohup|command|env|exec)\\s)\\s*(\\w+=\\S*\\s+)*["']?(\\$|\`)`, 'm').test(shellText)) return 'shell'
@@ -240,7 +240,7 @@ export function visibleRisk(text: string, worktree: string, roots: readonly stri
   }
   for (const m of text.matchAll(/(^|[\s'"=(:,<>[{])(~[^\s'"`;|&)<>,\]}]*|\.\.(\/[^\s'"`;|&)<>,\]}]*)?|\/[^\s'"`;|&)<>,\]}]+)/g)) {
     const p = m[2]!
-    // 1.94.2: in a quoted heredoc's body (a program's text, never the shell's), a comment's `//` or `/**` and an XML
+    // 1.95.2: in a quoted heredoc's body (a program's text, never the shell's), a comment's `//` or `/**` and an XML
     // closing tag (`</groupId>`) are not paths. Any other absolute, ~ or .. path there still counts.
     const at = m.index + m[1]!.length
     if (inBody(at) && ((/^\s$/.test(m[1]!) && /^\/[/*]+$/.test(p)) || (m[1] === '<' && /^\/[A-Za-z][\w.:-]*$/.test(p) && text[at + p.length] === '>'))) continue
@@ -255,12 +255,12 @@ export function visibleRisk(text: string, worktree: string, roots: readonly stri
   return null
 }
 
-/** 1.94.2: the programs whose heredoc body is a script they read, never a shell's: `python3 -`, `python -`, `node -`. */
+/** 1.95.2: the programs whose heredoc body is a script they read, never a shell's: `python3 -`, `python -`, `node -`. */
 const STDIN_SCRIPT = new Set(['python3', 'python', 'node'])
 const HEREDOC_MARK = '__yoda_heredoc__'
 
 /**
- * 1.94.2: the body of the one heredoc in a command, as [start, end) offsets into the text, when the command has exactly
+ * 1.95.2: the body of the one heredoc in a command, as [start, end) offsets into the text, when the command has exactly
  * the shape `<commands> python3 - <<'EOF'` / body / `EOF` / `<commands>` and the shell's reading of it is certain.
  * Security review of PR #188 (B1, B2): only then is the body a program's text that bash never expands or runs.
  *
