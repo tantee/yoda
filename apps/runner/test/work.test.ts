@@ -1022,6 +1022,7 @@ describe('workTask (agent task)', () => {
     expect(res).toMatchObject({ status: 'submitted' })
     expect(seen!.agent!.toolRules).toEqual(['Bash(soffice --headless --convert-to:*)', 'Bash(yoda-check run:*)'])
     expect(seen!.agent!.toolRules).not.toContain('Bash(python3:*)')
+    expect((seen!.agent as { gate?: string }).gate).toContain('yoda-tool-gate.mjs')
     expect(seen!.prompt).toContain('yoda-check run python3')
     const step = (JSON.parse(seen!.tool!) as { checks: { name: string; steps: { argv: string[] }[] }[] }).checks[0]!
     expect(step.name).toBe('run')

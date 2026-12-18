@@ -342,8 +342,12 @@ describe('yoda-runner tools', () => {
     expect(err).toContain('agentExec')
     expect(cfg().agentTools).toMatchObject({ python: ['Bash(python3:*)'] })
     expect(cfg().agentToolsAuto).toBeUndefined()
-    expect(await runCommand(['tools', 'enable', 'office', '--host'], io({}))).toBe(0)
-    expect(cfg().agentTools).toMatchObject({ office: ['Bash(soffice --headless --convert-to:*)'] })
+    // 1.99.1 (re-review N1): no --host for office (soffice --outdir anywhere writes any file as the owner).
+    err = ''
+    expect(await runCommand(['tools', 'enable', 'office', '--host'], io({}))).toBe(1)
+    expect(err).toContain('runs only in the sandbox container')
+    expect(err).toContain('--outdir')
+    expect(cfg().agentTools).not.toHaveProperty('office')
     expect(await runCommand(['tools', 'enable', 'browser', '--host'], io({}))).toBe(1)
     expect(await runCommand(['tools', 'detect'], io({ docker: 'rootful' }))).toBe(0)
     expect(cfg().agentTools).toMatchObject({ python: ['Bash(python3:*)'] })

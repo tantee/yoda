@@ -9,7 +9,7 @@ import { runProcess, type ProcessResult } from './executors/process.js'
 import { childEnv } from './executors/types.js'
 import { containerUser, probeEngine, type EngineProbe, type RunContainer } from './mockup.js'
 import { ensureImage, type ImageReady } from './sandbox-image.js'
-import { isSandboxed, SANDBOX_RULE, toolImage } from './tool-sandbox.js'
+import { advertisedTools, isSandboxed, SANDBOX_RULE, toolImage } from './tool-sandbox.js'
 import { containerArgs } from './verify.js'
 
 /**
@@ -50,13 +50,14 @@ const AUTO_RULES: Record<DetectableTool, readonly string[]> = {
 }
 
 /**
- * `yoda-runner tools enable <tag> --host`: the commands on this machine, unsandboxed (by hand only). Office is
- * LibreOffice's headless conversion only: pandoc runs Lua filters, so it is sandboxed or written by hand.
+ * `yoda-runner tools enable <tag> --host`: the commands on this machine, unsandboxed (by hand only). 1.99.1 (re-review
+ * of PR #194, N1): none for office. Its commands are no narrower than python's: pandoc runs Lua filters, and
+ * `soffice --convert-to <any extension> --outdir <any folder>` (or a profile of the agent's, `-env:`) writes any file
+ * as the owner, so office runs only in the sandbox (an image with LibreOffice or pandoc: `toolImages.office`).
  */
 export const HOST_RULES: Partial<Record<DetectableTool, readonly string[]>> = {
   python: ['Bash(python3:*)'],
   node: ['Bash(node:*)'],
-  office: ['Bash(soffice --headless --convert-to:*)'],
 }
 
 /** What the host rules let an agent do, said before they are written. */
@@ -66,7 +67,7 @@ export const hostWarning = (tag: string) =>
 /** How to opt in, per tag, for the people who read why a task waits (the portal says the same). */
 export const TOOL_NEEDS: Record<string, string> = {
   browser: 'Docker or Podman that can run the mockup image (mockupImage) headless',
-  office: 'Docker or Podman and an image with LibreOffice or pandoc ("toolImages": { "office": "<image>" }), or by hand on this machine: yoda-runner tools enable office --host',
+  office: 'Docker or Podman and an image with LibreOffice or pandoc ("toolImages": { "office": "<image>" }); office runs only in the sandbox',
   python: 'Docker or Podman (python3 runs in the sandbox image), or by hand on this machine: yoda-runner tools enable python --host',
   node: 'Docker or Podman (node runs in the sandbox image), or by hand on this machine: yoda-runner tools enable node --host',
   'db-readonly': 'set by hand: a read-only database client and its credentials ("agentTools": { "db-readonly": ["Bash(psql:*)"] })',
@@ -368,8 +369,11 @@ function save(file: RawFile, tools: Record<string, string[]>, auto: string[], of
   else delete file.agentToolsOff
 }
 
-const hostLine = (tag: string, r: ToolStatus) =>
-  `${r.host} on this machine; not enabled: ${r.detected === false ? `no sandbox (${r.detail})` : r.detail}. To let agents run it here unsandboxed, in projects that allow agent commands: yoda-runner tools enable ${tag} --host`
+const byHand = (tag: string) =>
+  HOST_RULES[tag as DetectableTool]
+    ? `To let agents run it here unsandboxed, in projects that allow agent commands: yoda-runner tools enable ${tag} --host`
+    : `${tag} runs only in the sandbox: name an image with it ("toolImages": { "${tag}": "<image>" })`
+const hostLine = (tag: string, r: ToolStatus) => `${r.host} on this machine; not enabled: ${r.detected === false ? `no sandbox (${r.detail})` : r.detail}. ${byHand(tag)}`
 
 /**
  * Applies detection to the file (in place): adds what was found, takes away only what it added itself that is gone
@@ -470,7 +474,9 @@ export function toolTable(file: RawFile, found: ToolStatus[]): string[] {
     const r = found.find((x) => x.tag === tag)
     const detected = !isDetectable(tag) ? 'n/a' : !r || r.detected === null ? '-' : r.detected ? 'yes' : 'no'
     let detail = r && r.detected !== null ? r.detail : isDetectable(tag) ? (r?.detail ?? '') : (TOOL_NEEDS[tag] ?? 'set by hand')
-    if (r?.host && !(tag in tools)) detail += `; on this machine: ${r.host} (yoda-runner tools enable ${tag} --host)`
+    if (r?.host && !(tag in tools)) detail += `; on this machine: ${r.host} (${HOST_RULES[tag as DetectableTool] ? `yoda-runner tools enable ${tag} --host` : 'sandbox only'})`
+    if (isSandboxed(tools[tag]) && !advertisedTools({ ...(file as { executor?: string; agentSettings?: string }), agentTools: { [tag]: tools[tag]! } }).length)
+      detail += '; not reported to Yoda: sandboxed tags need the claude executor and agentSettings "isolated"'
     lines.push(`${tag.padEnd(12)} ${enabledAs(file, tag).padEnd(18)} ${detected.padEnd(9)} ${detail}`)
   }
   return lines

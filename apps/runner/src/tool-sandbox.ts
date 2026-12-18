@@ -1,4 +1,4 @@
-import { mkdir } from 'node:fs/promises'
+import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { containerPrefix, ENGINE_ENV, installCheckTool, RUN_SLOT, TOOLCHAIN_IMAGE, type Baked, type CheckTool } from './check-tool.js'
 import type { RunnerConfig } from './config.js'
@@ -61,14 +61,114 @@ export function splitToolRules(needs: readonly string[], agentTools: Record<stri
   return { sandboxed, host, heldBack }
 }
 
-export type ToolSandbox = { tool: CheckTool; commands: string[]; image: string; cleanup: () => Promise<void> }
+/**
+ * 1.99.1 (re-review of PR #194, N3): the tags a runner reports. A sandboxed tag needs the Claude executor with the
+ * runner's own settings (its `yoda-check` on the agent's PATH, the gate below as its one hook); elsewhere it is not
+ * reported, so no task that needs it comes here.
+ */
+export function advertisedTools(cfg: { executor?: string; agentSettings?: string; agentTools?: Record<string, string[]> }): string[] {
+  const sandboxOk = (cfg.executor ?? 'claude') !== 'codex' && (cfg.agentSettings ?? 'isolated') === 'isolated'
+  return Object.entries(cfg.agentTools ?? {})
+    .filter(([, rules]) => sandboxOk || !isSandboxed(rules))
+    .map(([tag]) => tag)
+}
+
+/**
+ * 1.99.1 (re-review of PR #194, N4): the runner's own check of a Bash line that names `yoda-check`, besides Claude
+ * Code's rule `Bash(yoda-check run:*)`: one plain command, `yoda-check run …` and nothing around it the host shell
+ * would act on (no `;`, `&`, `|`, redirect, subshell, `$`, backquote, newline, variable before it). Null when it is;
+ * else why not. Self-contained: it is also written into the gate hook as source.
+ */
+export function gateCommand(command: string): string | null {
+  if (!command.includes('yoda-check')) return null
+  const words: string[] = []
+  let word = ''
+  let inWord = false
+  let quote: "'" | '"' | null = null
+  for (let i = 0; i < command.length; i++) {
+    const c = command[i]!
+    if (quote === "'") {
+      if (c === "'") quote = null
+      else word += c
+      continue
+    }
+    if (quote === '"') {
+      if (c === '"') quote = null
+      else if (c === '$' || c === '`') return 'a "$" or a backquote in double quotes (the host shell would expand it): use single quotes'
+      else if (c === '\\') {
+        const n = command[i + 1]
+        if (n === undefined || n === '\n') return 'a line continuation'
+        word += n
+        i++
+      } else word += c
+      continue
+    }
+    if (c === "'" || c === '"') {
+      quote = c
+      inWord = true
+    } else if (c === '\\') {
+      const n = command[i + 1]
+      if (n === undefined || n === '\n' || n === '\r') return 'a line continuation'
+      word += n
+      inWord = true
+      i++
+    } else if (c === ' ' || c === '\t') {
+      if (inWord) words.push(word)
+      word = ''
+      inWord = false
+    } else if (';&|<>()`$\n\r'.includes(c)) {
+      return `"${c === '\n' ? '\\n' : c === '\r' ? '\\r' : c}" outside quotes (one plain command only: no chains, pipes, redirects, subshells or expansions)`
+    } else {
+      word += c
+      inWord = true
+    }
+  }
+  if (quote) return 'an unterminated quote'
+  if (inWord) words.push(word)
+  if (words[0] !== 'yoda-check') return 'yoda-check must be the command itself (no variables or other command before it)'
+  if (words[1] !== 'run') return 'only yoda-check run <command> is allowed'
+  return null
+}
+
+/** The gate as a Claude Code PreToolUse hook: exit 2 (refused, the reason to the agent) or 0 (the rules decide). */
+const GATE_SOURCE = (fn: string) => `const gateCommand = ${fn}
+let text = ''
+process.stdin.setEncoding('utf8')
+process.stdin.on('data', (d) => (text += d))
+process.stdin.on('end', () => {
+  let cmd = ''
+  try {
+    const j = JSON.parse(text)
+    if (j.tool_name !== 'Bash') process.exit(0)
+    cmd = String((j.tool_input && j.tool_input.command) || '')
+  } catch {
+    process.stderr.write('yoda-runner: refused: the hook could not read the call\\n')
+    process.exit(2)
+  }
+  const why = gateCommand(cmd)
+  if (why) {
+    process.stderr.write('yoda-runner: refused: ' + why + '. Run it as: yoda-check run <command> <args…>\\n')
+    process.exit(2)
+  }
+  process.exit(0)
+})
+`
+
+export type ToolSandbox = {
+  tool: CheckTool
+  commands: string[]
+  image: string
+  /** The gate hook's command line (claude.ts puts it in the agent's settings). */
+  gate: string
+  cleanup: () => Promise<void>
+}
 
 /**
  * Prepares `yoda-check run` for an agent task's sandboxed tags. Throws an `EnvironmentError` (the task goes back for
  * another runner) when this machine cannot: no engine, the image cannot be pulled, or the tags need different images.
  */
 export async function prepareToolSandbox(
-  cfg: Pick<RunnerConfig, 'verifySandbox' | 'verifyMemory' | 'verifyCpus' | 'verifyTimeoutMinutes' | 'pullCheckImage' | 'workRoot'> & { toolImages?: Record<string, string> },
+  cfg: Pick<RunnerConfig, 'verifySandbox' | 'verifyMemory' | 'verifyCpus' | 'verifyTimeoutMinutes' | 'pullCheckImage' | 'workRoot'> & { toolImages?: Record<string, string>; toolOutputMaxMb?: number },
   o: {
     runId: string
     runDir: string
@@ -114,6 +214,7 @@ export async function prepareToolSandbox(
     image,
     env: keep,
     envScan: [o.runDir],
+    outLimit: { dir: out, bytes: (cfg.toolOutputMaxMb ?? 1024) * 1024 * 1024 },
     steps: [
       {
         argv: [
@@ -156,9 +257,13 @@ export async function prepareToolSandbox(
     throw fail('the sandbox tool could not be installed')
   }
   const t = tool
+  const gatePath = join(t.bin, 'yoda-tool-gate.mjs')
+  await writeFile(gatePath, GATE_SOURCE(gateCommand.toString()), { mode: 0o400 })
+  const q = (w: string) => `'${w.replaceAll("'", `'\\''`)}'`
   return {
     tool: t,
     image,
+    gate: `${q(process.execPath)} ${q(gatePath)}`,
     commands: [...new Set(o.tags.flatMap((tag) => SANDBOX_COMMANDS[tag] ?? []))],
     cleanup: async () => {
       await t.cleanup().catch(() => undefined)

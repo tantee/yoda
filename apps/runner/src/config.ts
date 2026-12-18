@@ -399,7 +399,8 @@ export const RunnerConfig = z.object({
   agentExecTools: z.array(z.string().min(1)).default([]),
   /**
    * The runner's tool tags (§5.2): what agents can use on this machine, each with the commands it allows (Claude Code
-   * rules), e.g. `{ "office": ["Bash(soffice:*)", "Bash(pandoc:*)"], "python": ["Bash(python3:*)"] }`. Core offers a
+   * rules), e.g. `{ "office": ["sandbox"], "python": ["Bash(python3:*)"] }` (office on the host is an arbitrary file write,
+   * so the runner never writes host rules for it). Core offers a
    * task that needs tags (a pptx needs `office`, data analysis `python`) only to runners that report them all; the
    * agent of such a task may run the commands of the tags it needs.
    */
@@ -418,6 +419,8 @@ export const RunnerConfig = z.object({
    * Defaults: `python` and `node` the checks' digest-pinned toolchain images; `office` has none (set an image with
    * LibreOffice or pandoc to sandbox it).
    */
+  /** 1.99.1 (re-review of PR #194, N2): the most a sandboxed tool tag's commands may write in a task's out/ (MB). */
+  toolOutputMaxMb: z.number().int().min(10).max(100_000).default(1024),
   toolImages: z.record(z.string().regex(/^[a-z][a-z0-9-]{0,39}$/), z.string().min(1).max(300)).default({}),
   /**
    * Take agent tasks that write to a repository (phase 5: Write tests): the agent changes files in that repository only,

@@ -661,9 +661,13 @@ no network and only `out/` writable), e.g.:
 ```json
 "agentTools": {
   "python": ["sandbox"],
-  "office": ["Bash(soffice --headless --convert-to:*)"]
+  "office": ["sandbox"]
 }
 ```
+
+`office` needs an image in `toolImages.office` and has no host rules from `tools enable --host` (1.99.1: `soffice
+--convert-to` with `--outdir` can write any file). The sandboxed tags need the `claude` executor with `agentSettings`
+`"isolated"`, which adds the runner's own `yoda-check run` gate hook; other runners do not report them.
 
 Rules other than `["sandbox"]` run on the machine as the runner's user, so the runner applies them only to a task
 that may run commands (`exec`: the preset and `project.agentExec`). Since 1.99.0 the runner fills these in itself

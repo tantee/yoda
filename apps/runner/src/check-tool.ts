@@ -160,6 +160,11 @@ export type Baked = {
    */
   envScan?: string[]
   envMasks?: Record<string, string>
+  /**
+   * 1.99.1 (re-review of PR #194, N2): `run` of an agent task's tool sandbox writes only `dir` (out/) on this machine's
+   * disk: at most `bytes` there. Over it the step is stopped and out/ emptied; at it, no more runs.
+   */
+  outLimit?: { dir: string; bytes: number }
 }
 
 /** Where `yoda-check run` puts the agent's command (quoted word by word) in the sandbox's `sh -c`. */
@@ -271,7 +276,7 @@ export function bakeChecks(o: {
 export const CHECK_TOOL_SOURCE = String.raw`
 import { spawn, spawnSync } from 'node:child_process'
 const explainCheckFailure = ${'$'}{EXPLAIN}
-import { appendFileSync, readdirSync, readFileSync } from 'node:fs'
+import { appendFileSync, lstatSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
 // Security review of PR #170, B1: the owner's .env files. The agent's own commands (run) see masked copies mounted over
@@ -483,6 +488,39 @@ function envGuard(dirs) {
   ].join('\n')
 }
 
+/** 1.99.1 (N2): the bytes under a folder (links not followed); Infinity past 100000 entries. */
+function sizeOf(dir) {
+  let total = 0
+  let seen = 0
+  const stack = [dir]
+  while (stack.length) {
+    const d = stack.pop()
+    let entries
+    try {
+      entries = readdirSync(d, { withFileTypes: true })
+    } catch {
+      continue
+    }
+    for (const e of entries) {
+      if (++seen > 100000) return Infinity
+      const p = d + '/' + e.name
+      if (e.isDirectory()) stack.push(p)
+      else {
+        try {
+          total += lstatSync(p).size
+        } catch {}
+      }
+    }
+  }
+  return total
+}
+function emptyDir(dir) {
+  try {
+    for (const e of readdirSync(dir)) rmSync(dir + '/' + e, { recursive: true, force: true })
+  } catch {}
+}
+const mb = (n) => Math.round(n / 1048576) + ' MB'
+
 /** 1.82.0: yoda-check run <command…>: the agent's own command in the same sandbox as the checks. */
 async function runOwn(words) {
   if (!RUN) {
@@ -526,7 +564,26 @@ async function runOwn(words) {
       process.stderr.write('yoda-check run: not run: the sandbox cannot hide the .env files\n')
       return 2
     }
+    const limit = RUN.outLimit
+    if (limit && sizeOf(limit.dir) >= limit.bytes) {
+      process.stderr.write('yoda-check run: not run: ' + limit.dir + ' already holds ' + mb(limit.bytes) + ' or more (the limit of a task\'s output); delete what you do not need there\n')
+      return 2
+    }
+    let over = false
+    const watch = limit
+      ? setInterval(() => {
+          if (over || sizeOf(limit.dir) < limit.bytes) return
+          over = true
+          process.stderr.write('yoda-check run: stopped: ' + limit.dir + ' went over ' + mb(limit.bytes) + ' (the limit of a task\'s output); it was emptied\n')
+          stop(current)
+        }, 1000)
+      : null
     exit = await runStep({ argv }, RUN.env, errTail, secrets(RUN))
+    if (watch) clearInterval(watch)
+    if (over) {
+      emptyDir(limit.dir)
+      return 2
+    }
     if (exit !== 0) break
   }
   if (exit === 124) process.stderr.write('yoda-check run: timed out\n')

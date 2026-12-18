@@ -237,7 +237,7 @@ export function claudeExecutor(
       const auto = input.code?.supervisor && input.code.autoMode ? input.code.autoMode : null
       const isolated =
         (input.agent || input.code) && (cfg.agentSettings ?? 'isolated') === 'isolated'
-          ? await isolatedSettingsArgs(opts.env ?? process.env, auto ? auto.hook : preHook, auto ? AUTO_GATE_MATCHER : PRE_TOOL_MATCHER)
+          ? await isolatedSettingsArgs(opts.env ?? process.env, auto ? auto.hook : (preHook ?? input.agent?.gate ?? null), auto ? AUTO_GATE_MATCHER : preHook ? PRE_TOOL_MATCHER : 'Bash')
           : null
       const baseline = input.baseline ?? null
       const supervisor = input.code?.supervisor ?? null

@@ -388,6 +388,12 @@ printf '%s\\n' '${JSON.stringify(claudeResult)}'`,
     await claudeExecutor(cfg(), { env: ownerEnv }).run({ dir: clone, prompt: 'p', mcpConfigPath: '/x', timeoutMs: 10_000, code: { allow: ['Bash(git commit:*)'], tokenSaver: { name: 'rtk', path: fakeRtk, db: '/x', hook } } })
     expect(settings()).toMatchObject({ disableAllHooks: true })
     expect(readFileSync(join(out, 'claude-rtk'), 'utf8').trim()).toBe(join(bin, 'rtk'))
+    // 1.99.1 (re-review of PR #194, N4): an agent task with the tool sandbox runs its gate on every Bash call, and
+    // yoda-check first on its PATH.
+    const gate = `'/usr/bin/node' '/tmp/tools/yoda-tool-gate.mjs'`
+    await claudeExecutor(cfg(), { env: ownerEnv }).run({ dir: clone, prompt: 'p', mcpConfigPath: '/x', timeoutMs: 10_000, agent: { exec: false, web: false, knowledge: false, files: true, toolRules: ['Bash(yoda-check run:*)'], pathDirs: ['/tmp/tools'], gate } })
+    expect(settings().hooks).toEqual({ PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: gate, timeout: 10 }] }] })
+    expect(readFileSync(join(out, 'claude-env'), 'utf8')).toMatch(/^PATH=.*\/tmp\/tools/m)
   })
 
   it('1.82.0: auto mode: --permission-mode auto, the supervisor\'s gate as the one hook (every tool), the session\'s mode read back', async () => {
