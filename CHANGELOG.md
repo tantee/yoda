@@ -4,6 +4,36 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.99.0 — 2026-12-18
+
+**Runner tool tags you can see, and that turn themselves on.** A UI mockup sat at "รอคิว" for hours because no
+runner had `"agentTools": { "browser": [] }` in its config, and nothing said so. Now the task says why it waits, and
+runners find their tool tags themselves.
+
+- **Why a queued agent task waits, on its card.** The task card (work item, project, meeting and chat) shows the
+  reason no runner takes it, as the claim would decide it, in the team's language: *no online runner has the browser
+  tool ("ออกแบบหน้าจอ (UI mockup)" needs it)*, *the online runners are older than 1.52.0*, or, with several runners,
+  the reason of the closest one (busy, then paused or on demand, then a missing tool, version or repo, then an owner
+  outside the project) with a link to the rest in the runner queue. Under it: what to do, and the command to run on
+  the runner machine (`yoda-runner tools enable browser`, `yoda-runner upgrade`, `yoda-runner setup`). Nothing shows
+  while some runner may take it. `GET /agent-tasks/:id` and the agent task lists carry `waitReasons` for queued
+  runner tasks (staff).
+- **Runners detect their tool tags.** `install-runner.sh` (install and upgrade), `yoda-runner setup` and the new
+  `yoda-runner tools detect` test what the machine can do and turn on `browser` (Docker or Podman that runs the
+  mockup image headless, tested for real), `office` (`soffice`, `libreoffice` or `pandoc`), `python` (`python3`) and
+  `node`, printing what they found. A tag set by hand is never removed; one the runner added (`agentToolsAuto`) goes
+  when the machine no longer can. Opt out with `--no-tool TAG` (installer, setup, `tools detect`) or
+  `yoda-runner tools disable TAG` (`agentToolsOff`); `yoda-runner tools` lists detected against enabled, and
+  `yoda-runner tools enable TAG` detects one now.
+- **Screens render on a Linux runner with rootless engines.** The renderer asks the engine with `info` and learns
+  whether it is rootless: rootless Podman now runs the capture with `--userns=keep-id` (with only `--user`, the
+  container could not write its screenshots into the mounted folder: *Permission denied*), rootless Docker without
+  `--user` (its root is the runner's user). Checked on Linux arm64 with rootful Docker and rootless Podman (cgroup
+  v2); the Playwright image is published for amd64 and arm64.
+
+Upgrade: core and portal as usual; runners with `yoda-runner upgrade` (it detects the tags and restarts the service).
+No migration.
+
 ## 1.98.1 — 2026-12-18
 
 **Teammates in a workspace: the re-review's lows.** Five small fixes from the security re-review of #193 and the rest

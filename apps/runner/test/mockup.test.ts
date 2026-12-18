@@ -31,13 +31,13 @@ afterEach(() => tmp.remove())
 const ok = (stdout = ''): ProcessResult => ({ code: 0, signal: null, stdout, stderr: '', timedOut: false, aborted: false, spawnError: null })
 
 /**
- * A fake docker: `version` answers; the install step succeeds; the capture step reads the plan the runner wrote and
+ * A fake docker: `info` answers; the install step succeeds; the capture step reads the plan the runner wrote and
  * "renders" each screen at both widths (a PNG header), the flow as a video, and prints the result line.
  */
 function fakeEngine(calls: string[][], opts: { failScreen?: string; noEngine?: boolean; linkScreen?: string } = {}): RunContainer {
   return async (_engine, args) => {
     calls.push(args)
-    if (args[0] === 'version') return opts.noEngine ? { ...ok(), code: 1, spawnError: 'ENOENT' } : ok('27.0.0')
+    if (args[0] === 'info') return opts.noEngine ? { ...ok(), code: 1, spawnError: 'ENOENT' } : ok('["name=seccomp,profile=builtin"]')
     if (args[0] === 'rm') return ok()
     const command = args.at(-1)!
     if (!command.includes('capture.mjs')) return ok()

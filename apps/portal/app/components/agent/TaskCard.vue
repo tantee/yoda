@@ -3,6 +3,7 @@ import { isImageArtifact, type AgentArtifact, type AgentTask } from '@yoda/share
 import { localized } from '~/utils/localized'
 import { agentErrorText, agentReasonText, artifactPreview, partialCodeKey, fileSize, isLiveAgentTask, listedArtifacts } from '~/utils/agentTasks'
 import { canOfferApply } from '~/utils/agentApply'
+import { waitAdvice } from '~/utils/runnerQueue'
 
 /**
  * One agent task: state, who asked, the goal, the latest progress while it runs, and the result as a draft
@@ -85,6 +86,8 @@ const startedBy = computed(() => {
 /** D13: a runner task still waiting, with no runner online, may run on the built-in AI instead (without the code). */
 const offerGateway = computed(() => props.noRunner && props.task.state === 'queued' && props.task.route === 'runner' && props.task.presetKey !== 'refresh' && !props.task.write)
 const live = computed(() => isLiveAgentTask(props.task))
+/** 1.99.0: a queued runner task says why no runner takes it (the closest runner's reason) and what to do about it. */
+const wait = computed(() => (props.task.state === 'queued' && props.task.route === 'runner' ? waitAdvice(props.task.waitReasons, t, { id: props.task.id, title: title.value }) : null))
 /** Waiting for (or on) a runner: the state chip opens its row in the runner queue, with why it waits (1.40). */
 const inQueue = computed(() => props.task.route === 'runner' && ['queued', 'approval', 'running'].includes(props.task.state))
 const result = computed(() => props.task.result)
@@ -136,6 +139,16 @@ async function copyPatch() {
     <p v-if="task.why" class="text-caption text-medium-emphasis mb-1" data-testid="agent-why">
       <v-icon icon="mdi-lightbulb-on-outline" size="14" aria-hidden="true" /> {{ t('agentTasks.card.why', { why: task.why }) }}
     </p>
+    <v-alert v-if="wait" type="info" variant="tonal" density="compact" icon="mdi-timer-sand" class="mb-2 agent-card__wait" data-testid="agent-wait">
+      <div class="text-body-2" data-testid="agent-wait-why">
+        {{ wait.why }}
+        <NuxtLink v-if="wait.more" :to="`/runner-queue?task=${task.id}`" class="text-caption">{{ t('runnerQueue.more', { n: wait.more }) }}</NuxtLink>
+      </div>
+      <div v-if="wait.fix" class="text-caption mt-1" data-testid="agent-wait-fix">
+        <span class="font-weight-medium">{{ t('agentTasks.wait.whatToDo') }}</span> {{ wait.fix.text }}
+        <code v-if="wait.fix.command" class="agent-card__wait-cmd" data-testid="agent-wait-command">{{ wait.fix.command }}</code>
+      </div>
+    </v-alert>
     <p v-if="task.route === 'gateway'" class="text-caption text-medium-emphasis mb-1" data-testid="agent-gateway">
       <v-icon icon="mdi-creation-outline" size="14" aria-hidden="true" /> {{ t('agentTasks.card.gatewayRoute') }}
     </p>
@@ -327,6 +340,7 @@ async function copyPatch() {
 .agent-card__share-text { white-space: pre-wrap; overflow-wrap: anywhere; max-width: 100%; }
 .agent-card__proposed { padding: 8px 12px; background: rgba(var(--v-theme-warning), 0.08); border-radius: 4px; }
 .agent-card__write code, .agent-card__write { overflow-wrap: anywhere; }
+.agent-card__wait-cmd { display: inline-block; margin-top: 2px; padding: 0 4px; border-radius: 4px; background: rgba(var(--v-theme-on-surface), 0.06); overflow-wrap: anywhere; user-select: all; }
 .agent-card__mr { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
 .agent-card__apply-note { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 .agent-card__applied { display: flex; align-items: center; gap: 4px; }

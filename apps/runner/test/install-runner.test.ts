@@ -165,6 +165,16 @@ describe.skipIf(!ci && !canSign)('install-runner.sh (fixture release, throwaway 
     expect(s.out).toContain('no terminal: run')
   })
 
+  it('passes --no-tool to setup and pair, and refuses one that is not a tag', async () => {
+    const sb = sandbox({ claude: 'echo 2.1.332' })
+    const r = await run(['--yes', '--no-service', '--no-tool', 'browser', '--no-tool', 'office', '--pair', 'https://yoda.example.invalid', 'ABCD-2345', '--base-url', base(release('pair-notool')), '--version', VERSION], sb.env)
+    expect(r.code, r.out).toBe(0)
+    expect(r.out).toContain('runner pair https://yoda.example.invalid ABCD-2345 --yes --no-tool browser --no-tool office')
+    const bad = await run(['--no-tool', 'Browser;rm', '--version', VERSION], sb.env)
+    expect(bad.code).toBe(1)
+    expect(bad.out).toContain('--no-tool: not a tool tag')
+  })
+
   describe('a rerun on a configured runner upgrades in place', () => {
     const OLD = '9.8.6'
     /** A sandbox with OLD installed and a config with one instance. */
@@ -211,6 +221,24 @@ describe.skipIf(!ci && !canSign)('install-runner.sh (fixture release, throwaway 
       expect(r.code, r.out).toBe(0)
       expect(r.out).toContain('runner service restart')
       expect(r.out).toContain('the background service was restarted')
+    })
+
+    it('detects the tool tags (with --no-tool) before the service restarts', async () => {
+      const sb = await installed()
+      const unit = join(sb.dir, '.config/systemd/user')
+      mkdirSync(unit, { recursive: true })
+      writeFileSync(join(unit, 'yoda-runner.service'), '')
+      const r = await run(['--no-tool', 'browser', '--base-url', base(release(`tools-${Math.random()}`)), '--version', VERSION], { ...sb.env, YODA_UNAME_S: 'Linux' })
+      expect(r.code, r.out).toBe(0)
+      expect(r.out).toContain('runner tools detect --no-tool browser')
+      expect(r.out.indexOf('runner tools detect')).toBeLessThan(r.out.indexOf('runner service restart'))
+    })
+
+    it('does not ask a runner older than 1.99.0 to detect its tools', async () => {
+      const sb = await installed()
+      const r = await run(['--base-url', base(release(`oldtools-${Math.random()}`, { version: '1.98.0' })), '--version', '1.98.0'], sb.env)
+      expect(r.code, r.out).toBe(0)
+      expect(r.out).not.toContain('tools detect')
     })
 
     it('a version 1 config counts as configured; an empty one does not', async () => {

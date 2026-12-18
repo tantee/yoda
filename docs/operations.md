@@ -195,7 +195,7 @@ Bootstrap only: release and host (compose reads them before any container exists
 | Variable | Purpose | Required | Example |
 | --- | --- | --- | --- |
 | `YODA_IMAGE_PREFIX` | Registry path of the images; compose uses `<prefix>/<name>:<version>`. `install.sh` pins it in `release.env` (from the bundle); `deploy.sh` uses `ghcr.io/tantee/yoda` when it is set nowhere (never Docker Hub) | optional (`ghcr.io/tantee/yoda`) | `registry.example.org/group/yoda` |
-| `YODA_VERSION` | Release tag to run; `deploy.sh` pins it in `release.env`, never in `.env` (compose refuses to start without it) | yes, in `release.env` | `1.98.1` |
+| `YODA_VERSION` | Release tag to run; `deploy.sh` pins it in `release.env`, never in `.env` (compose refuses to start without it) | yes, in `release.env` | `1.99.0` |
 | `YODA_CORE_DIGEST` | Manifest digest of the core image; compose then runs `<prefix>/core:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
 | `YODA_PORTAL_DIGEST` | Manifest digest of the portal image; compose then runs `<prefix>/portal:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
 | `YODA_RUNNER_DIGEST` | Manifest digest of the runner image; compose then runs `<prefix>/runner:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
@@ -425,26 +425,26 @@ in your shell overrides `release.env`, so leave it unset.
 
    ```bash
    curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh
-   curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh -s -- --version 1.98.1 --dir /srv/yoda
+   curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh -s -- --version 1.99.0 --dir /srv/yoda
    ```
 
    Piping trusts GitHub's TLS for `install.sh` itself; everything it downloads is signature-checked. To verify
    `install.sh` itself first, download it and its checksums for a pinned release (the latest on
-   https://github.com/tantee/yoda/releases; `1.98.1` here is an example) from its GitHub Release, check them, then
+   https://github.com/tantee/yoda/releases; `1.99.0` here is an example) from its GitHub Release, check them, then
    run it:
 
    ```bash
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.98.1/install.sh
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.98.1/SHA256SUMS
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.98.1/SHA256SUMS.minisig
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.99.0/install.sh
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.99.0/SHA256SUMS
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.99.0/SHA256SUMS.minisig
    out=$(minisign -Vm SHA256SUMS -P RWSErktAr/A+x5Gvgr0x29wiu41FmYEVlJYoXyB6oJk4kvwQLOZs9O9j) &&
-     printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.98.1' &&
+     printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.99.0' &&
      sha256sum --check --ignore-missing SHA256SUMS &&
-     sh install.sh --version 1.98.1 --dir /srv/yoda
+     sh install.sh --version 1.99.0 --dir /srv/yoda
    ```
 
    Each command runs only when the one before it passed: the signature, then that the signed trusted comment
-   names this release (`Trusted comment: yoda release 1.98.1`), then the checksum of `install.sh`. Run that way,
+   names this release (`Trusted comment: yoda release 1.99.0`), then the checksum of `install.sh`. Run that way,
    `install.sh` uses the `SHA256SUMS` next to it and checks its own checksum against it. From an
    internal mirror add `--base-url 'https://files.example.org/yoda/releases/{version}/'` and
    `--image-prefix registry.example.org/group/yoda` (`{version}` becomes the version; the mirror's `install.sh`
@@ -489,7 +489,7 @@ in your shell overrides `release.env`, so leave it unset.
    `deploy.sh`. **Without the script:** copy `docker-compose.yml`,
    `docker-compose.prod.yml` and `ops/deploy/deploy.sh` (keep the paths) from the bundle or the release tag
    into the deploy directory, for a mirror put its path in `.env` as `YODA_IMAGE_PREFIX` (without one `deploy.sh` uses
-   `ghcr.io/tantee/yoda`), log in to a mirror's registry (section 1), and run `cd /srv/yoda && YODA_VERSION=1.98.1 sh ops/deploy/deploy.sh`.
+   `ghcr.io/tantee/yoda`), log in to a mirror's registry (section 1), and run `cd /srv/yoda && YODA_VERSION=1.99.0 sh ops/deploy/deploy.sh`.
 2. **Deploy** (what `install.sh` runs; later releases: section 5): it creates an empty
    `.env` when there is none, pulls the images, writes `release.env`, fills the bootstrap volume (`init`),
    runs the migrations, starts everything and waits until `/api/ready` answers. While setup is not finished it
@@ -1126,7 +1126,7 @@ assets, which `install.sh` downloads. How to cut a release, the signing key and 
 
 **Internal mirror (optional, GitLab CI).** For hosts that cannot reach GitHub, `.gitlab-ci.yml` keeps a mirror
 inside the network: it builds the four images for every pipeline on the default branch and on tags, and pushes
-them to `$CI_REGISTRY_IMAGE/<name>` tagged with the commit SHA, plus the version on tags (a mirrored tag `v1.98.1`
+them to `$CI_REGISTRY_IMAGE/<name>` tagged with the commit SHA, plus the version on tags (a mirrored tag `v1.99.0`
 is `1.4.0`) and `latest` on the default branch. On tags the `release-bundle` job also builds and signs the release
 bundle for the internal file server (below), and the manual `deploy` job deploys a tag over SSH. The rest of this
 part covers that pipeline; a host that installs from GitHub needs none of it.
@@ -1193,9 +1193,9 @@ Simpler, when the mirror only needs to copy what GitHub publishes: put the GitHu
    `deploy.sh` rewrites `release.env`, keeping a `YODA_IMAGE_PREFIX` pinned there.
 2. **Take a backup** on the host, every time: `cd /srv/yoda && dc run --rm backup --now`
    (wait for it to finish; it is the restore point if the upgrade or a later rollback goes wrong).
-3. The release is published (a maintainer pushed the tag `v1.98.1`, [releasing](releasing.md#cut-a-release)).
+3. The release is published (a maintainer pushed the tag `v1.99.0`, [releasing](releasing.md#cut-a-release)).
    **From GitHub:** on the host, as the deploy user, run the install one-liner with the install's directory
-   (`--version 1.98.1` pins the release; without it, the latest):
+   (`--version 1.99.0` pins the release; without it, the latest):
 
    ```bash
    curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh |
@@ -1635,6 +1635,27 @@ Runners work the AI tasks that need a repository; see [docs/development.md, "Run
   [install guide, Upgrade a runner](guides/install.md#upgrade-a-runner)). Runners report their version (1.21.2+),
   and the Runners page marks one older than core with **Update available**. The server runner upgrades with the
   deploy (its image).
+- **Tool tags detected (1.99).** `install-runner.sh` (setup and upgrade), `yoda-runner setup` and `yoda-runner tools
+  detect` find what the machine can do and add the tags to the shared part of the runner config (`agentTools`),
+  remembering the ones they added in `agentToolsAuto`: `browser` when Docker or Podman answers (`docker info`,
+  `podman info`), has or pulls `mockupImage` and runs it as the renderer does (`--network none`, `verifyMemory`,
+  `verifyCpus`, `--pids-limit`, the runner's user: `--user <uid>:<gid>` on a rootful engine, none on rootless Docker,
+  `--userns=keep-id` on rootless Podman) with Playwright's Chromium headless writing a page into the mounted folder as
+  a file the runner's user owns; `office` for `soffice`, `libreoffice` or `pandoc` on the PATH (each allowed as
+  `Bash(<command>:*)`); `python` for `python3` (`Bash(python3:*)`); `node` (`Bash(node:*)`). `db-readonly` and other
+  tags are never detected. A tag set by hand is never removed or rewritten; a tag in `agentToolsAuto` is removed when
+  detection no longer finds it, unless its commands were edited (it then counts as hand-set). `--no-tool TAG`
+  (installer, setup, `tools detect`) and `yoda-runner tools disable TAG` put a tag in `agentToolsOff`: detection never
+  adds it again (`disable` also removes a hand-set tag; `yoda-runner tools enable TAG` detects it and takes it out
+  of `agentToolsOff`). `yoda-runner tools` lists every tag, enabled (auto, by hand, off) against detected. With no
+  `verifySandbox` in the config and only Podman working, detection sets `"verifySandbox": "podman"`. The runner reads
+  the tags when it starts: the installer detects before it restarts the service; after `tools` by hand, run
+  `yoda-runner service restart`. A rootless engine on Linux needs the `cpu`, `memory` and `pids` cgroup controllers
+  delegated to the user (cgroup v2), else the probe fails and says so. The server runner (compose profile `runner`)
+  has no container engine inside its container, so it never gets `browser`: give UI mockups to a staff machine or a
+  Linux host with the runner installed by `install-runner.sh`. A queued task's card (and `GET /agent-tasks/:id`,
+  the work item's and project's agent task lists: `waitReasons`) says why no runner takes it, with the runner queue's
+  reasons.
 - **Revoke** a runner's token in the portal when a machine is lost or a person leaves; it stops at once.
 - **Agent tasks** (1.18.0): give the `agent` capability only to runners whose owner may let staff of the
   projects it reaches run read-only agents there, and update those runners to 1.18.0 or later (older runners never
@@ -1702,7 +1723,8 @@ Runners work the AI tasks that need a repository; see [docs/development.md, "Run
     `record_decision` proposal per undecided project discussion of the meeting, and a PM accepting it records the
     decision (department discussions are left to people).
   - *Runner tools*: a runner lists the tool tags it has in `agentTools` (section 8 of the development guide); a task
-    in an office format needs `office`, data analysis needs `python`. Tasks with files, inputs or a meeting go only
+    in an office format needs `office`, data analysis needs `python`. Since 1.99.0 runners detect them (below,
+    **Tool tags detected**). Tasks with files, inputs or a meeting go only
     to runners 1.24.0 or later. The MCP body limit is 28 MB (the portal proxy allows 32 MB).
 - **Sharing with the requester** (1.26.0, D9, migration `0043_request_shares`): on a kept agent task of a request,
   the person who asked, the project's PMs and admins share kept files and/or a summary they write with the
@@ -1788,7 +1810,8 @@ Runners work the AI tasks that need a repository; see [docs/development.md, "Run
   `file:` and `data:` URLs; only regular files the capture named are taken). Core adds the render time (10 + 10
   minutes) to a UI mockup run's timeout grace. It hands back `<screen>-desktop.png`, `<screen>-phone.png`, `prototype.zip` (mock/),
   `flow.webm` and the agent's `design-note.md`, up to 30 files a task. The task needs the `browser` tool tag
-  (`"agentTools": { "browser": [] }` in the runner config) and a runner 1.52+; with no container engine (or
+  (`"agentTools": { "browser": [] }` in the runner config, which runners 1.99+ set themselves when the engine really
+  renders: **Tool tags detected**, below) and a runner 1.52+; with no container engine (or
   `verifySandbox: "none"`) it hands back the zip and the note only and says why: screens are never rendered on the
   runner's own machine. Reviewers comment per picture (`artifact_comments`); **แก้ตามคอมเมนต์**
   (`POST /agent-tasks/:id/revise`, event `agent_task.revised`) opens the next round (at most 6) offered first to the

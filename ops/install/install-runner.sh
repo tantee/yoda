@@ -16,6 +16,9 @@
 #    first, /usr/local/bin with sudo when ~/.local/bin is not on PATH).
 # 4. Runs `yoda-runner setup` (or `yoda-runner pair <url> <code>` with --pair) on the terminal, then offers the
 #    background service (`yoda-runner service install`: systemd --user, or launchd on macOS).
+# 5. (1.99.0) Setup, and an upgrade, detect the tool tags this machine can do (browser: Docker or Podman that runs the
+#    mockup image headless; office: soffice or pandoc; python3; node) and opt in to them in the config's agentTools,
+#    printing what was found. A tag set by hand is never removed; --no-tool TAG (repeatable) opts out of one for good.
 #
 # Run again to upgrade in place: with a config that has an instance (~/.config/yoda-runner/config.json, or
 # YODA_RUNNER_CONFIG), it verifies and installs the new version only. No setup, no pairing and no questions about the
@@ -68,6 +71,8 @@ usage: curl -fsSL https://github.com/tantee/yoda/releases/latest/download/instal
   --no-setup          install only: run yoda-runner setup later
   --upgrade           upgrade only: fail unless the runner is configured, never ask anything
   --no-service        do not offer the background service
+  --no-tool TAG       never enable this tool tag (browser, office, python, node); repeatable. Setup and upgrade
+                      detect the tags this machine can do and enable them (yoda-runner tools lists them)
   --check             only report what is missing, install nothing
 EOF
   exit "${1:-0}"
@@ -358,6 +363,7 @@ finish_upgrade() {
   elif [ -n "$previous" ] && "$node" -e "$OLDER" "$installed" "$previous" 2>/dev/null; then say "downgraded yoda-runner $previous → $installed"
   else say "upgraded yoda-runner ${previous:-(unknown)} → $installed"
   fi
+  detect_tools
   if service_installed; then
     if "$wrapper" service restart </dev/null; then say 'the background service was restarted'
     else say "the background service did not restart: $cmd service status"
@@ -371,6 +377,22 @@ finish_upgrade() {
   printf '%s\n' "$doctor_out" | grep -E '^(FAIL|warn) ' | sed 's/^/  /' || :
   printf '%s\n' "$doctor_out" | tail -n 1 | sed 's/^/  /'
   [ "$doctor_ok" = yes ] || say "fix what doctor reports: $cmd doctor"
+}
+
+# Runners from 1.99.0 detect their tool tags (`yoda-runner tools detect`); older ones have no such command.
+TOOLS_SINCE='1.99.0'
+tools_known() { ! "$node" -e "$OLDER" "$installed" "$TOOLS_SINCE" 2>/dev/null; }
+# The upgrade's detection, before the service restarts (so it starts with the tags). Its failure stops nothing.
+detect_tools() {
+  tools_known || return 0
+  say 'tool tags (agentTools): detecting what this machine can do'
+  # shellcheck disable=SC2086
+  if tools_out=$("$wrapper" tools detect $no_tools </dev/null 2>&1); then
+    printf '%s\n' "$tools_out" | sed 's/^yoda-runner: /  /'
+  else
+    printf '%s\n' "$tools_out" | sed 's/^yoda-runner: /  /'
+    say "tool detection failed: run $cmd tools detect"
+  fi
 }
 
 main() {
@@ -388,7 +410,7 @@ main() {
   [ -z "$base_url" ] || base_given=yes
   config=${YODA_RUNNER_CONFIG:-$HOME/.config/yoda-runner/config.json}
   assume_yes=no setup=yes setup_given=no service=ask check_only=no executor='' pair_url='' pair_code=''
-  upgrade=no upgrade_only=no
+  upgrade=no upgrade_only=no no_tools=''
   while [ $# -gt 0 ]; do
     case "$1" in
       --pair) [ $# -ge 3 ] || usage 2; pair_url=$2; pair_code=$3; shift 3; continue ;;
@@ -400,6 +422,12 @@ main() {
       --no-setup) setup=no ;;
       --upgrade) upgrade_only=yes ;;
       --no-service) service=no ;;
+      --no-tool)
+        [ $# -ge 2 ] || usage 2
+        printf '%s\n' "$2" | grep -Eq '^[a-z][a-z0-9-]{0,39}$' || die "--no-tool: not a tool tag: $2"
+        no_tools="$no_tools --no-tool $2"
+        shift
+        ;;
       --check) check_only=yes ;;
       -h | --help) usage 0 ;;
       *) say "unknown option: $1"; usage 2 ;;
@@ -449,6 +477,8 @@ main() {
       set -- setup
     fi
     [ "$assume_yes" = no ] || set -- "$@" --yes
+    # shellcheck disable=SC2086
+    if [ -n "$no_tools" ] && tools_known; then set -- "$@" $no_tools; fi
     if tty_ok; then "$wrapper" "$@" <"$tty" || die "yoda-runner $1 failed: run it again ($cmd $*)"
     elif [ -n "$pair_url" ]; then "$wrapper" "$@" </dev/null || die "yoda-runner pair failed"
     else say "no terminal: run $cmd setup to connect it to Yoda"; setup=no

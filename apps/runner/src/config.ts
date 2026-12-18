@@ -399,6 +399,14 @@ export const RunnerConfig = z.object({
    */
   agentTools: z.record(z.string().regex(/^[a-z][a-z0-9-]{0,39}$/, 'lowercase tag'), z.array(z.string().min(1))).default({}),
   /**
+   * 1.99.0 (tool-detect.ts): the tags in `agentTools` the runner added itself because it found the machine can do
+   * them (setup, upgrade, `yoda-runner tools detect`). Only these does a later detection take away again, and only
+   * while their commands are still the ones it wrote; a tag set by hand is never touched.
+   */
+  agentToolsAuto: z.array(z.string().regex(/^[a-z][a-z0-9-]{0,39}$/)).default([]),
+  /** 1.99.0: tags the owner opted out of (`--no-tool`, `yoda-runner tools disable`): never added by detection. */
+  agentToolsOff: z.array(z.string().regex(/^[a-z][a-z0-9-]{0,39}$/)).default([]),
+  /**
    * Take agent tasks that write to a repository (phase 5: Write tests): the agent changes files in that repository only,
    * then the runner commits, pushes a `yoda/agent-*` branch and opens a merge request through core. Core also needs
    * the `agent-write` capability on this runner (set in the portal). Off by default.

@@ -663,6 +663,11 @@ runner config, each with the commands it allows, e.g.:
 }
 ```
 
+Since 1.99.0 the runner fills these in itself (`apps/runner/src/tool-detect.ts`): setup, upgrade and
+`yoda-runner tools detect` add `browser`, `office`, `python` and `node` when the machine can do them, never touch a
+tag set by hand, and keep out the tags in `agentToolsOff` (`--no-tool`, `yoda-runner tools disable`); see the
+operations guide, section 8, **Tool tags detected**.
+
 The runner reports the tags (`list_available_tasks` sends `agent.tools`); a task that `needs` a tag is listed only
 to runners that have it, and tasks with files, inputs or a meeting only to runners that send tags at all (1.24.0 and
 later). When the minutes find decisions (`"decisions": [{ "discussionId", "text" }]` in the result note), keeping

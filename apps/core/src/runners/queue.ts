@@ -121,8 +121,11 @@ async function runnerReasons(
   return out
 }
 
-/** `GET /runner-queue`: staff. */
-export async function runnerQueue(db: Db, me: Me, now = new Date()): Promise<RunnerQueue> {
+/**
+ * `GET /runner-queue`: staff. `only` (1.99.0, the agent task cards): just these agent tasks, which the caller already
+ * checked `me` may see (no workflow tasks).
+ */
+export async function runnerQueue(db: Db, me: Me, now = new Date(), only?: { agentTaskIds: string[] }): Promise<RunnerQueue> {
   if (!me.isStaff) throw forbidden()
   const all = me.isAdmin
   const memberOf = all
@@ -163,10 +166,16 @@ export async function runnerQueue(db: Db, me: Me, now = new Date()): Promise<Run
     .innerJoin(projects, eq(projects.id, agentTasks.projectId))
     .leftJoin(workItems, eq(workItems.id, agentTasks.workItemId))
     .leftJoin(people, eq(people.id, agentTasks.createdBy))
-    .where(and(eq(agentTasks.route, 'runner'), inArray(agentTasks.state, ['approval', 'queued', 'running'])))
+    .where(
+      and(
+        eq(agentTasks.route, 'runner'),
+        inArray(agentTasks.state, ['approval', 'queued', 'running']),
+        only ? inArray(agentTasks.id, only.agentTaskIds.length ? only.agentTaskIds : ['00000000-0000-0000-0000-000000000000']) : undefined,
+      ),
+    )
     .orderBy(agentTasks.createdAt)
     .limit(ITEM_LIMIT * 2)
-  const agentVisible = agentRows.filter((r) => visibleProject(r.a.projectId)).slice(0, ITEM_LIMIT)
+  const agentVisible = (only ? agentRows : agentRows.filter((r) => visibleProject(r.a.projectId))).slice(0, ITEM_LIMIT)
 
   // Workflow AI tasks for runners: open and unassigned on the current step, or with a running run.
   const flowRows = await db
@@ -190,6 +199,8 @@ export async function runnerQueue(db: Db, me: Me, now = new Date()): Promise<Run
         inArray(tasks.state, ['open', 'in_progress']),
         eq(workItems.state, 'active'),
         eq(tasks.stepKey, workItems.currentStepKey),
+        // The agent task cards ask about their own tasks only.
+        only ? sql`false` : undefined,
       ),
     )
     .orderBy(tasks.createdAt)

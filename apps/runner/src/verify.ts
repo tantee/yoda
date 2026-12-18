@@ -73,9 +73,15 @@ export function containerArgs(o: {
   gid?: number
   /** 1.79.0: a host folder mounted as the container's home (a run's dependency cache); default: a fresh one in /tmp. */
   home?: string
+  /**
+   * 1.99.0: rootless Podman maps the runner's user to the container's root, so `--user <uid>` alone would write the
+   * mount as a sub-uid nobody on the host owns; `keep-id` keeps the runner's uid the same inside.
+   */
+  userns?: 'keep-id'
 }): string[] {
   const args = ['run', '--rm', '--name', o.name, '--network', o.network ? 'bridge' : 'none', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges']
   args.push('--pids-limit', '1024', '--memory', o.memory, '--cpus', String(o.cpus), '--tmpfs', '/tmp:rw,exec,size=4g')
+  if (o.userns) args.push(`--userns=${o.userns}`)
   if (o.uid !== undefined && o.uid !== 0) args.push('--user', `${o.uid}:${o.gid ?? o.uid}`)
   args.push('-e', 'CI=true', '-e', `HOME=${o.home ? '/yoda-home' : '/tmp/home'}`)
   if (o.home) args.push('-v', `${o.home}:/yoda-home`)

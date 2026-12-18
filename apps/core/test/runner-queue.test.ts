@@ -6,7 +6,7 @@ import type { AppDeps } from '../src/app.js'
 import { AiFailed, AiGateway } from '../src/ai/gateway.js'
 import { chatReasonOf, listAiFailures, providerErrorClass, purgeAiFailures, recordAiFailure, redactSecrets } from '../src/ai/failures.js'
 import { claimAgentTask } from '../src/agent-tasks/runs.js'
-import { createProjectAgentTask } from '../src/agent-tasks/service.js'
+import { createProjectAgentTask, getAgentTask, listProjectAgentTasks } from '../src/agent-tasks/service.js'
 import { ensurePersonalConversation } from '../src/chat/service.js'
 import { agentRuns, agentTasks, aiFailures, people, projectMembers, projectRepos, projects, runners } from '../src/db/schema.js'
 import { InlineJobQueue } from '../src/jobs/queue.js'
@@ -244,5 +244,41 @@ describe('AI failure log', () => {
     } finally {
       await app.close()
     }
+  })
+})
+
+describe('agent task cards: why a queued task waits (1.99.0)', () => {
+  const pollTools = (rc: RunnerCtx, tools: string[]) =>
+    listAvailableTasks(deps as never, rc, { agent: { repos: ['tnh-his/his-service', 'tnh-his/his-ui'], unanchored: true, tools, write: false }, files: true })
+  const waitsOf = async (id: string) => (await listProjectAgentTasks(deps.db, dev, projectId)).tasks.find((t) => t.id === id)?.waitReasons
+
+  it('a task that needs the browser tool says which runner lacks it, on the list and on its own, until a runner has it', async () => {
+    const id = await askRunner()
+    // A UI mockup needs `browser` (§5.2); the chat task is made to need it here.
+    await deps.db.update(agentTasks).set({ needs: ['browser'] }).where(eq(agentTasks.id, id))
+    // No runner at all, then one that never polled.
+    expect(await waitsOf(id)).toEqual([{ code: 'no_runner' }])
+    let rc = await runner(dev, 'mac', ['agent'])
+    expect(await waitsOf(id)).toEqual([{ code: 'runner_not_polled', runner: 'mac', runnerId: rc.runner.id }])
+    expect(await pollTools(rc, [])).toEqual([])
+    const reasons = [{ code: 'runner_tool', tool: 'browser', runner: 'mac', runnerId: rc.runner.id }]
+    expect(await waitsOf(id)).toEqual(reasons)
+    expect((await getAgentTask(deps.db, dev, id)).waitReasons).toEqual(reasons)
+    // Two runners, two reasons (the card shows the closest one).
+    const other = await runner(admin, 'srv', ['agent'])
+    await pollTools(other, ['office'])
+    expect((await waitsOf(id))?.map((r) => `${r.runner}:${r.code}:${r.tool}`).sort()).toEqual(['mac:runner_tool:browser', 'srv:runner_tool:browser'])
+    // The runner opts in to browser: it may take the task now.
+    rc = await fresh(rc)
+    expect((await pollTools(rc, ['browser'])).map((t) => t.taskId)).toEqual([id])
+    expect(await waitsOf(id)).toEqual([{ code: 'ready', runner: 'mac', runnerId: rc.runner.id }])
+  })
+
+  it('only queued runner tasks carry reasons', async () => {
+    const id = await askRunner()
+    await deps.db.update(agentTasks).set({ state: 'cancelled' }).where(eq(agentTasks.id, id))
+    await runner(dev, 'mac', ['agent'])
+    const t = (await listProjectAgentTasks(deps.db, dev, projectId)).tasks.find((x) => x.id === id)!
+    expect(t.waitReasons).toBeUndefined()
   })
 })

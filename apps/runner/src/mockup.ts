@@ -7,6 +7,7 @@ import { z } from 'zod'
 import type { RunnerConfig } from './config.js'
 import { runProcess, type ProcessResult } from './executors/process.js'
 import { childEnv } from './executors/types.js'
+import { firstError } from './sandbox-image.js'
 import { containerArgs } from './verify.js'
 import { unzipSafe, zipDir } from './zip.js'
 
@@ -117,11 +118,41 @@ export async function readScreens(mockDir: string): Promise<{ screens: UiMockupS
   return { screens: { screens, flow: parsed.flow.filter((k) => keys.has(k)) }, problem: null }
 }
 
+/** A container engine that answered, and whether it runs rootless (1.99.0). */
+export type EngineProbe = { engine: 'docker' | 'podman'; rootless: boolean }
+
+/**
+ * Asks the engine itself (not only its CLI): `docker info` needs the daemon, `podman info` the local or remote engine.
+ * 1.99.0: `info` (not `version --format {{.Server.Version}}`, which some local Podman versions leave empty) also says
+ * whether the engine is rootless, which decides the user the containers run as (`containerUser`).
+ */
+export async function probeEngine(engine: 'docker' | 'podman', run: RunContainer = realRun): Promise<{ ok: true; probe: EngineProbe } | { ok: false; why: string }> {
+  const format = engine === 'docker' ? '{{json .SecurityOptions}}' : '{{.Host.Security.Rootless}}'
+  const p = await run(engine, ['info', '--format', format], { cwd: tmpdir(), timeoutMs: 20_000 })
+  if (p.spawnError) return { ok: false, why: `${engine} is not installed (or not on the runner's PATH)` }
+  if (p.timedOut) return { ok: false, why: `${engine} did not answer within 20 seconds` }
+  if (p.code !== 0) return { ok: false, why: `${engine} is installed but its engine does not answer: ${firstError(`${p.stderr}\n${p.stdout}`) || `exit ${p.code}`}` }
+  const rootless = engine === 'docker' ? /name=rootless/.test(p.stdout) : p.stdout.trim() === 'true'
+  return { ok: true, probe: { engine, rootless } }
+}
+
+/**
+ * Who the containers run as, so the files they write in the mount belong to the runner's user: rootful engines (and
+ * Docker Desktop) `--user <uid>:<gid>`; rootless Docker none (its root is the runner's user); rootless Podman the
+ * same uid with `--userns=keep-id`.
+ */
+export function containerUser(probe: EngineProbe, uid?: number, gid?: number): { uid?: number; gid?: number; userns?: 'keep-id' } {
+  if (uid === undefined) return {}
+  if (probe.rootless && probe.engine === 'docker') return {}
+  if (probe.rootless && probe.engine === 'podman') return { uid, gid, userns: 'keep-id' }
+  return { uid, gid }
+}
+
 /** Is the container engine there? (the mockup renders only in a sandbox). */
-export async function mockupEngine(cfg: Pick<MockupConfig, 'verifySandbox'>, run: RunContainer = realRun): Promise<'docker' | 'podman' | null> {
+export async function mockupEngine(cfg: Pick<MockupConfig, 'verifySandbox'>, run: RunContainer = realRun): Promise<EngineProbe | null> {
   if (cfg.verifySandbox === 'none') return null
-  const p = await run(cfg.verifySandbox, ['version', '--format', '{{.Server.Version}}'], { cwd: tmpdir(), timeoutMs: 20_000 })
-  return p.spawnError || p.timedOut || p.code !== 0 ? null : cfg.verifySandbox
+  const r = await probeEngine(cfg.verifySandbox, run)
+  return r.ok ? r.probe : null
 }
 
 /**
@@ -150,8 +181,8 @@ export async function captureMockups(
   const { screens, problem } = await readScreens(mockDir)
   if (problem) out.problems.push(problem)
   if (!screens) return out
-  const engine = await mockupEngine(cfg, run)
-  if (!engine) {
+  const probe = await mockupEngine(cfg, run)
+  if (!probe) {
     out.problems.push('no sandbox container engine on this runner (docker or podman): the screens were not rendered')
     return out
   }
@@ -182,8 +213,9 @@ export async function captureMockups(
     memory: cfg.verifyMemory,
     cpus: cfg.verifyCpus,
     pass: [],
-    ...(opts.uid !== undefined ? { uid: opts.uid, gid: opts.gid } : {}),
+    ...containerUser(probe, opts.uid, opts.gid),
   }
+  const engine = probe.engine
   const name = (step: string) => `yoda-mockup-${opts.runId}-${step}`.replace(/[^A-Za-z0-9_.-]/g, '-').slice(0, 120)
   // Install Playwright into the capture folder when the image has no package for it (the only step with a network).
   const install = `cd '${capDir}' && (node -e "import('playwright').then(()=>process.exit(0),()=>process.exit(1))" 2>/dev/null || npm install --no-save --no-audit --no-fund --loglevel=error playwright@${cfg.mockupPlaywright})`
