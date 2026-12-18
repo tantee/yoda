@@ -161,6 +161,30 @@ describe('GET /agent-tasks/:id/prototype', () => {
     expect(gets).toHaveBeenCalledTimes(1)
   })
 
+  it('re-review 2 R1: a refused zip stays refused while more zips than the cache holds are viewed', async () => {
+    const bad = await mockupWithPrototype({ ...PROTO, 'prototype/huge.html': new Uint8Array(48 * 1024 * 1024) })
+    const good: string[] = []
+    for (let i = 0; i < 9; i++) good.push(await mockupWithPrototype())
+    const gets = vi.spyOn(deps.storage, 'get')
+    await expect(prototypeScreen(deps, sa, bad, null)).rejects.toMatchObject({ statusCode: 422 })
+    for (const id of good) await prototypeScreen(deps, sa, id, null)
+    await expect(prototypeScreen(deps, sa, bad, null)).rejects.toMatchObject({ statusCode: 422 })
+    // The bad zip was read once; the good ones once each.
+    expect(gets).toHaveBeenCalledTimes(10)
+    expect(prototypeBuildLoad().refusalsKept).toBe(1)
+  }, 90_000)
+
+  it('re-review 2 N1: one person builds one page at a time, so someone else still gets a place', async () => {
+    const other = await person('other')
+    await deps.db.insert(projectMembers).values({ projectId, personId: other.id, roles: ['SA'] })
+    const id = await mockupWithPrototype()
+    const status = (p: Promise<unknown>) => p.then(() => 200, (e: { statusCode?: number }) => e.statusCode ?? 500)
+    const [a, b, c] = await Promise.all([status(prototypeScreen(deps, sa, id, 'form')), status(prototypeScreen(deps, sa, id, 'form-error')), status(prototypeScreen(deps, other, id, 'list'))])
+    expect([a, b].sort()).toEqual([200, 429])
+    expect(c).toBe(200)
+    expect(prototypeBuildLoad()).toMatchObject({ users: 0, pages: 0 })
+  }, 30_000)
+
   it("masks a team member's email added after the page was first shown (L3)", async () => {
     const id = await mockupWithPrototype({ ...PROTO, 'prototype/pages/form.html': strToU8('<p>ผู้ตรวจ newbie@example.org</p>') })
     expect((await prototypeScreen(deps, sa, id, 'form')).doc).toContain('newbie@example.org')

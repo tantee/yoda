@@ -874,7 +874,11 @@ export async function polishScreens(deps: ScreensDeps & { storage: Storage }, me
 const FAILED_TASK_STATES = ['failed', 'expired', 'cancelled', 'discarded']
 const PROTOTYPE_MAX_BYTES = 20 * 1024 * 1024
 
-async function readAll(stream: NodeJS.ReadableStream, max: number): Promise<Buffer> {
+async function readAll(stream: NodeJS.ReadableStream, max: number, signal?: AbortSignal): Promise<Buffer> {
+  // Aborted (a stalled read, re-review 2 of PR #199, N2): the stream is destroyed, so the loop below ends.
+  const stop = () => (stream as NodeJS.ReadableStream & { destroy?: (e?: Error) => void }).destroy?.(new Error('storage_timeout'))
+  if (signal?.aborted) stop()
+  signal?.addEventListener('abort', stop, { once: true })
   const chunks: Buffer[] = []
   let size = 0
   for await (const c of stream) {
@@ -899,11 +903,11 @@ export { inlinePrototypePage, protoPath } from './prototype-zip.js'
  * A runner's prototype zip as stored (null: none, or larger than `PROTOTYPE_MAX_BYTES`). Only read here: the zip is
  * inflated in the prototype worker (prototype-isolated.ts), never on core's event loop.
  */
-export async function prototypeBytes(storage: Storage, zip: { storageKey: string; sizeBytes: number }): Promise<Uint8Array | null> {
+export async function prototypeBytes(storage: Storage, zip: { storageKey: string; sizeBytes: number }, signal?: AbortSignal): Promise<Uint8Array | null> {
   if (zip.sizeBytes > PROTOTYPE_MAX_BYTES) return null
   try {
     // The buffer itself, not a copy (re-review of PR #199, M1): one zip-sized allocation, moved to the worker.
-    const b = await readAll(await storage.get(zip.storageKey), PROTOTYPE_MAX_BYTES)
+    const b = await readAll(await storage.get(zip.storageKey), PROTOTYPE_MAX_BYTES, signal)
     return new Uint8Array(b.buffer, b.byteOffset, b.byteLength)
   } catch (err) {
     if (err instanceof Error && err.message === 'file_too_large') return null
@@ -1004,7 +1008,7 @@ async function importTaskRounds(deps: WorkDeps & { storage: Storage }, ws: Works
     let zipRefused: string | null = null
     if (zip) {
       try {
-        built = await buildPrototypeIsolated(() => prototypeBytes(deps.storage, zip), { keys, max: 60, view: false }, { wait: true })
+        built = await buildPrototypeIsolated((signal) => prototypeBytes(deps.storage, zip, signal), { keys, max: 60, view: false }, { wait: true })
       } catch (err) {
         if (!(err instanceof PrototypeRefused) && !(err instanceof Error && err.message === 'mock_timeout')) throw err
         zipRefused = err.message
