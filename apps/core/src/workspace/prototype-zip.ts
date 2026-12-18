@@ -129,13 +129,14 @@ function attr(tag: string, name: string): { value: string; start: number; end: n
  * tag is left as it is.
  */
 function eachTag(html: string, name: string, fn: (tag: string) => string): string {
-  const lower = html.toLowerCase()
+  const lower = asciiLower(html)
   const open = `<${name}`
+  const nextGt = nextOf(lower, '>')
   let out = ''
   let pos = 0
   for (let i = lower.indexOf(open); i >= 0; i = lower.indexOf(open, pos)) {
     const next = lower[i + open.length]
-    const end = lower.indexOf('>', i)
+    const end = nextGt(i)
     if (next === undefined || !/[\s/>]/.test(next) || end < 0 || end - i > TAG_MAX) {
       out += html.slice(pos, i + 1)
       pos = i + 1
@@ -145,6 +146,25 @@ function eachTag(html: string, name: string, fn: (tag: string) => string): strin
     pos = end + 1
   }
   return out + html.slice(pos)
+}
+
+/**
+ * Lower-cased A–Z only, so every index still matches the original (`toLowerCase` can change the length, e.g. `İ`).
+ */
+function asciiLower(s: string): string {
+  return s.replace(/[A-Z]+/g, (m) => m.toLowerCase())
+}
+
+/**
+ * The next `ch` at or after a position that only moves forward, each search starting where the last one ended
+ * (re-review of PR #199, L3): an unclosed `<a` or `url(` repeated over a page costs one pass, not one per repeat.
+ */
+function nextOf(s: string, ch: string): (from: number) => number {
+  let at = -2
+  return (from) => {
+    if (at !== -1 && at < from) at = s.indexOf(ch, from)
+    return at
+  }
 }
 
 /**
@@ -162,6 +182,8 @@ export function inlinePrototypePage(files: Map<string, Uint8Array>, page: string
     const type = IMAGE_TYPES[path.split('.').pop()?.toLowerCase() ?? '']
     const bytes = files.get(path)
     if (!type || !bytes || bytes.length > INLINE_IMAGE_MAX) return null
+    // Measured before it is encoded (re-review L3): a picture repeated past the budget is never base64'd.
+    if (Math.ceil(bytes.length / 3) * 4 + type.length + 13 > budget) return null
     const uri = `data:${type};base64,${Buffer.from(bytes).toString('base64')}`
     if (uri.length > budget) return null
     budget -= uri.length
@@ -169,14 +191,17 @@ export function inlinePrototypePage(files: Map<string, Uint8Array>, page: string
   }
   /** Each `url(…)` of some CSS, in one pass. */
   const cssUrls = (css: string, from: string): string => {
-    const lower = css.toLowerCase()
+    const lower = asciiLower(css)
+    const close1 = nextOf(css, '"')
+    const close2 = nextOf(css, "'")
+    const close3 = nextOf(css, ')')
     let out = ''
     let pos = 0
     for (let i = lower.indexOf('url(', pos); i >= 0; i = lower.indexOf('url(', pos)) {
       let at = i + 4
       while (at < css.length && /\s/.test(css[at]!)) at++
       const q = css[at] === '"' || css[at] === "'" ? css[at]! : ''
-      const close = q ? css.indexOf(q, at + 1) : css.indexOf(')', at)
+      const close = q === '"' ? close1(at + 1) : q ? close2(at + 1) : close3(at)
       if (close < 0 || close - at > REF_MAX) {
         out += css.slice(pos, i + 4)
         pos = i + 4
@@ -215,7 +240,7 @@ export function inlinePrototypePage(files: Map<string, Uint8Array>, page: string
   })
   // <style> blocks: up to their </style> (or the end).
   {
-    const lower = out.toLowerCase()
+    const lower = asciiLower(out)
     let next = ''
     let pos = 0
     for (let i = lower.indexOf('<style', pos); i >= 0; i = lower.indexOf('<style', pos)) {

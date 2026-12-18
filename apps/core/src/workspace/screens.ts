@@ -902,7 +902,9 @@ export { inlinePrototypePage, protoPath } from './prototype-zip.js'
 export async function prototypeBytes(storage: Storage, zip: { storageKey: string; sizeBytes: number }): Promise<Uint8Array | null> {
   if (zip.sizeBytes > PROTOTYPE_MAX_BYTES) return null
   try {
-    return new Uint8Array(await readAll(await storage.get(zip.storageKey), PROTOTYPE_MAX_BYTES))
+    // The buffer itself, not a copy (re-review of PR #199, M1): one zip-sized allocation, moved to the worker.
+    const b = await readAll(await storage.get(zip.storageKey), PROTOTYPE_MAX_BYTES)
+    return new Uint8Array(b.buffer, b.byteOffset, b.byteLength)
   } catch (err) {
     if (err instanceof Error && err.message === 'file_too_large') return null
     throw err
@@ -996,14 +998,13 @@ async function importTaskRounds(deps: WorkDeps & { storage: Storage }, ws: Works
       .from(attachments)
       .where(and(eq(attachments.agentTaskId, taskId), isNull(attachments.purgedAt)))
     const zip = files.find((f) => f.fileName === 'prototype.zip')
-    const bytes = zip ? await prototypeBytes(deps.storage, zip) : null
     const keys = [...new Set(rounds.map((r) => runnerKey(r.key)))]
-    // Inflated and made self-contained in the prototype worker (security review of PR #199, B1, M1).
+    // Read, inflated and made self-contained in the prototype worker's turn (security review of PR #199, B1, M1).
     let built: ProtoBuild = { screens: [], pages: {} }
-    let zipRefused: string | null = zip && !bytes ? 'mock_too_large' : null
-    if (bytes) {
+    let zipRefused: string | null = null
+    if (zip) {
       try {
-        built = await buildPrototypeIsolated(bytes, { keys, max: 60, view: false }, { wait: true })
+        built = await buildPrototypeIsolated(() => prototypeBytes(deps.storage, zip), { keys, max: 60, view: false }, { wait: true })
       } catch (err) {
         if (!(err instanceof PrototypeRefused) && !(err instanceof Error && err.message === 'mock_timeout')) throw err
         zipRefused = err.message

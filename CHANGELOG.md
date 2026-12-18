@@ -32,9 +32,14 @@ runner change.
   pictures inflated, so a declared-size bomb is refused (`mock_too_large`) without spawning inflate threads. The
   inlining is linear (index walks, no backtracking patterns): a page over the mock limit is refused, and
   stylesheets and pictures share one budget per page. Each zip's screen list and refusals are kept, so an unknown
-  `?screen=` is a 404 and a refused page a 422 without reading or inflating the zip again. The page sanitizer runs
-  in the background lane, so prototype views no longer take the design workspace's view lane. The prototype page
-  checks the task id before it calls core.
+  `?screen=` is a 404 and a refused page a 422 without reading or inflating the zip again. The zip is read from
+  storage only once the worker's turn has come, so a view refused as busy reads nothing and at most one zip is in
+  core's memory at a time (the buffer itself, not a copy); a build still running is never dropped from the cache, so
+  views of the same zip share it. One person has at most 2 prototype builds running at once, and prototype pages
+  sanitize at most 2 at a time; past either, 429. Both sanitizes of a page (before and after masking) run in the
+  background lane, so prototype views no longer take the design workspace's view lane. A zip or page that hits the
+  time limit is kept as such for 10 minutes (was 1). Unclosed tags and `url(` repeated over a page cost one pass,
+  and a picture is measured before it is encoded. The prototype page checks the task id before it calls core.
 - **The gallery** lays the screens out in a grid that uses the page's width (a desktop thumbnail about 400–560 px
   wide, was 240), numbered, with a device mark on each picture.
 - Fixed: the comment's delete button showed the raw key `common.delete` (the key was missing; also on the baseline

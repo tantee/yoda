@@ -110,6 +110,29 @@ describe('making a page self-contained: linear on any page', () => {
     expect(out.split('<style>').length - 1).toBe(Math.floor((MOCK_HTML_MAX_BYTES - 1400 * 36) / css.length))
   })
 
+  it('re-review L3: an unclosed tag or url( repeated is one pass; a picture is measured before it is encoded', () => {
+    const screens = [{ path: 'index.html' }]
+    for (const p of ['<a '.repeat(400_000), `<a href="${'x'.repeat(1000)}`.repeat(1000)]) {
+      const t0 = Date.now()
+      expect(prototypeClickThroughs(p, 'index.html', screens)).toBe(p)
+      expect(Date.now() - t0, p.slice(0, 12)).toBeLessThan(1000)
+    }
+    for (const p of [`<style>${'url("'.repeat(Math.floor(room / 5))}</style>`, `<style>${"url('".repeat(Math.floor(room / 5))}</style>`, `<style>${'url( a'.repeat(Math.floor(room / 6))}</style>`]) {
+      const { ms } = quick(p)
+      expect(ms, p.slice(0, 14)).toBeLessThan(1000)
+    }
+    // 26 000 references to a 590 KB picture: past the budget at once, never base64'd (was about 15 GB of encoding).
+    const img = quick('<img src=a.png>'.repeat(26_000), { 'a.png': new Uint8Array(590_000) })
+    expect(img.ms).toBeLessThan(1000)
+    expect(img.out).not.toContain('data:image/png')
+  })
+
+  it('characters whose lower case is longer (İ) do not shift what is inlined', () => {
+    const page = `<p>${'İ'.repeat(50)}</p><LINK rel="stylesheet" href="s.css"><img src="a.png">`
+    const { out } = quick(page, { 's.css': '.t{color:red}', 'a.png': new Uint8Array([1, 2, 3]) })
+    expect(out).toBe(`<p>${'İ'.repeat(50)}</p><style>.t{color:red}</style><img src="data:image/png;base64,AQID">`)
+  })
+
   it('a page larger than a stored mock page is refused before any work', () => {
     expect(quick(`<p>${'x'.repeat(MOCK_HTML_MAX_BYTES)}</p>`).out).toBe('mock_too_large')
   })
@@ -157,6 +180,30 @@ describe('the prototype worker', () => {
     // An import (`wait`) is never refused.
     const waits = Array.from({ length: PROTO_QUEUE_MAX + 2 }, () => buildPrototypeIsolated(zip.slice(), { keys: ['list'], max: 60, view: false }, { wait: true }).then(() => 'ok', (e: Error) => e.message))
     expect(await Promise.all(waits)).toEqual(Array(PROTO_QUEUE_MAX + 2).fill('ok'))
+  })
+
+  it('re-review M1: a loader reads the zip only in the worker\'s turn, one at a time; a view refused as busy reads nothing', async () => {
+    const zip = zipSync({ 'prototype/screens.json': SCREENS, 'prototype/index.html': enc('<p>x</p>') })
+    let reading = 0
+    let most = 0
+    const runningAtRead: number[] = []
+    const loader = async () => {
+      runningAtRead.push(prototypeWorkerLoad().running)
+      reading++
+      most = Math.max(most, reading)
+      await new Promise((r) => setTimeout(r, 20))
+      reading--
+      return zip.slice()
+    }
+    const all = Array.from({ length: PROTO_QUEUE_MAX + 3 }, () => buildPrototypeIsolated(loader, { keys: null, max: 12, view: true }).then(() => 'ok', (e: Error) => e.message))
+    const got = await Promise.all(all)
+    expect(got.filter((x) => x === 'mock_busy')).toHaveLength(2)
+    expect(runningAtRead).toEqual(Array(PROTO_QUEUE_MAX + 1).fill(1))
+    expect(most).toBe(1)
+    // Larger than allowed (the loader says null): the zip's own fault.
+    await expect(buildPrototypeIsolated(async () => null, { keys: null, max: 12, view: true })).rejects.toMatchObject({ message: 'zip_too_large' })
+    await expect(buildPrototypeIsolated(async () => null, { keys: null, max: 12, view: true })).rejects.toBeInstanceOf(PrototypeRefused)
+    expect(prototypeWorkerLoad()).toEqual({ running: 0, waiting: 0 })
   })
 
   it('a page past its limits is refused alone; the other screens still come', () => {

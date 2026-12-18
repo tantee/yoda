@@ -1,10 +1,11 @@
 import type { Me } from '@yoda/shared'
+import { Readable } from 'node:stream'
 import { eq } from 'drizzle-orm'
 import { strToU8, zipSync } from 'fflate'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AppDeps } from '../src/app.js'
 import { agentAttachArtifact } from '../src/agent-tasks/artifact-tools.js'
-import { clearPrototypeCache, prototypeClickThroughs, prototypeScreen } from '../src/agent-tasks/prototype.js'
+import { clearPrototypeCache, prototypeBuildLoad, prototypeClickThroughs, prototypeScreen } from '../src/agent-tasks/prototype.js'
 import { claimAgentTask, agentSubmit } from '../src/agent-tasks/runs.js'
 import { createAgentTask } from '../src/agent-tasks/service.js'
 import { attachments, people, projectMembers, projects, runners, workItems } from '../src/db/schema.js'
@@ -167,6 +168,40 @@ describe('GET /agent-tasks/:id/prototype', () => {
     await deps.db.update(people).set({ email: 'newbie@example.org' }).where(eq(people.id, nb.id))
     await deps.db.insert(projectMembers).values({ projectId, personId: nb.id, roles: ['DEV'] })
     expect((await prototypeScreen(deps, sa, id, 'form')).doc).not.toContain('newbie@example.org')
+  })
+
+  it('re-review M1: zips are read one at a time in the worker\'s turn, once each while building; a person builds at most two at once', async () => {
+    const ids: string[] = []
+    for (let i = 0; i < 9; i++) ids.push(await mockupWithPrototype())
+    const read = deps.storage.get.bind(deps.storage)
+    let reading = 0
+    let most = 0
+    const reads = new Map<string, number>()
+    vi.spyOn(deps.storage, 'get').mockImplementation(async (key: string) => {
+      reads.set(key, (reads.get(key) ?? 0) + 1)
+      reading++
+      most = Math.max(most, reading)
+      try {
+        await new Promise((r) => setTimeout(r, 100))
+        const chunks: Buffer[] = []
+        for await (const c of await read(key)) chunks.push(Buffer.from(c as Uint8Array))
+        return Readable.from([Buffer.concat(chunks)])
+      } finally {
+        reading--
+      }
+    })
+    const status = (p: Promise<unknown>) => p.then(() => 200, (e: { statusCode?: number }) => e.statusCode ?? 500)
+    // Three rounds over nine zips at once, from one person (the script of the re-review's M1).
+    const got = await Promise.all(Array.from({ length: 27 }, (_, i) => status(prototypeScreen(deps, sa, ids[i % 9]!, null))))
+    expect(got.every((c) => c === 200 || c === 429)).toBe(true)
+    expect(got.filter((c) => c === 429).length).toBeGreaterThan(0)
+    // Never two zips in memory at once, never one zip read twice, never more than two builds for one person.
+    expect(most).toBe(1)
+    expect([...reads.values()].every((n) => n === 1)).toBe(true)
+    expect(prototypeBuildLoad()).toMatchObject({ users: 0, pages: 0 })
+    // Asked one after another, every prototype is served.
+    for (const id of ids) expect((await prototypeScreen(deps, sa, id, null)).key).toBe('list')
+    expect(most).toBe(1)
   })
 
   it('404 when screens.json is missing or names no page in the zip', async () => {

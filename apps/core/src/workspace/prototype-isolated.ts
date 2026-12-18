@@ -11,7 +11,7 @@ import type { ProtoBuild } from './prototype-zip.js'
  * - One zip at a time (`PROTO_WORKERS_MAX`), in one worker (no inflater threads of its own) with a heap limit, no
  *   environment, and a time limit (`PROTO_TIMEOUT_MS`, then `mock_timeout`).
  * - A view waits behind at most `PROTO_QUEUE_MAX` others, else it is refused with `mock_busy`; an import (`wait`) is
- *   bounded by its job queue and always waits.
+ *   bounded by its job queue and always waits. The zip is read from storage only once its turn has come.
  * - What the zip really holds is what is counted (prototype-zip.ts): an entry past 5 MB, 40 MB in all or 500 entries
  *   refuse the zip (`ProtoRefused`, the same zip always is).
  *
@@ -83,15 +83,25 @@ function inWorker(data: Uint8Array, job: { keys: string[] | null; max: number; v
   })
 }
 
+/** The zip's bytes, or how to read them (null: larger than allowed). */
+export type PrototypeSource = Uint8Array | (() => Promise<Uint8Array | null>)
+
 /**
  * The zip's screens and the pages asked for (prototype-zip.ts `buildPrototype`). Rejects with `PrototypeRefused`
  * (the zip's own fault: `zip_too_large`, `zip_too_many`, `zip_corrupt`), or `mock_busy`, `mock_timeout`,
  * `import_failed`.
+ *
+ * A loader is called only once the build holds the worker's place (re-review of PR #199, M1): a view refused as busy
+ * reads nothing, a waiting one holds no bytes, and at most one zip (`PROTOTYPE_MAX_BYTES`) is in core's heap at once.
  */
 export function buildPrototypeIsolated(
-  data: Uint8Array,
+  source: PrototypeSource,
   job: { keys: string[] | null; max: number; view: boolean },
   opts: { wait?: boolean; timeoutMs?: number } = {},
 ): Promise<ProtoBuild> {
-  return slot(!!opts.wait, () => inWorker(data, job, opts.timeoutMs ?? PROTO_TIMEOUT_MS))
+  return slot(!!opts.wait, async () => {
+    const data = typeof source === 'function' ? await source() : source
+    if (!data) throw new PrototypeRefused('zip_too_large')
+    return inWorker(data, job, opts.timeoutMs ?? PROTO_TIMEOUT_MS)
+  })
 }

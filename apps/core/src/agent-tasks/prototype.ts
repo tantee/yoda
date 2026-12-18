@@ -35,7 +35,7 @@ const SCREENS_MAX = 12
 type ZipOutcome =
   | { ok: true; screens: { key: string; title: string }[]; pages: Record<string, { html: string } | { refused: string }> }
   | { ok: false; reason: string }
-type Kept<T> = { until: number; value: Promise<T> }
+type Kept<T> = { until: number; value: Promise<T>; settled: boolean }
 /** Per zip (attachment id): what the worker made of it. A zip never changes, so only a time limit is short-lived. */
 const ZIPS_MAX = 8
 const zips = new Map<string, Kept<ZipOutcome>>()
@@ -43,8 +43,20 @@ const zips = new Map<string, Kept<ZipOutcome>>()
 const DOCS_MAX = 24
 const DOC_TTL_MS = 10 * 60_000
 const docs = new Map<string, Kept<{ doc: string } | { refused: string }>>()
-/** A time limit may be the host's load, not the zip: kept a minute only. */
-const RETRY_MS = 60_000
+/**
+ * A time limit in the prototype's own worker is most likely the zip's doing (re-review of PR #199, L2): kept ten
+ * minutes, so one zip built to time out costs the worker 15 s in ten minutes, not every minute.
+ */
+const TIMEOUT_KEEP_MS = 10 * 60_000
+/**
+ * Builds not yet kept that one person may have running at once (zip reads and page sanitizes alike), and page
+ * sanitizes in all (re-review of PR #199, M1, L1, L2): past either, the view is refused as busy before anything is
+ * read or queued. Views of a page someone else is building share that build and count for nobody.
+ */
+export const USER_BUILDS_MAX = 2
+export const PAGE_BUILDS_MAX = 2
+const userBuilds = new Map<string, number>()
+let pageBuilds = 0
 
 /** For tests. */
 export function clearPrototypeCache(): void {
@@ -52,21 +64,58 @@ export function clearPrototypeCache(): void {
   docs.clear()
 }
 
-/** The kept value, or `make()` kept (single flight: views at the same moment share one build). Busy is never kept. */
-function keep<T>(map: Map<string, Kept<T>>, key: string, max: number, ttl: (v: T) => number, make: () => Promise<T>): Promise<T> {
+/** Builds running now (for tests). */
+export function prototypeBuildLoad(): { users: number; pages: number; zipsKept: number; docsKept: number } {
+  return { users: [...userBuilds.values()].reduce((a, b) => a + b, 0), pages: pageBuilds, zipsKept: zips.size, docsKept: docs.size }
+}
+
+/** A place for one build of `user`'s (released once), or `mock_busy`. */
+function admit(user: string, page: boolean): () => void {
+  const held = userBuilds.get(user) ?? 0
+  if (held >= USER_BUILDS_MAX || (page && pageBuilds >= PAGE_BUILDS_MAX)) throw new Error('mock_busy')
+  userBuilds.set(user, held + 1)
+  if (page) pageBuilds++
+  let done = false
+  return () => {
+    if (done) return
+    done = true
+    const left = (userBuilds.get(user) ?? 1) - 1
+    if (left) userBuilds.set(user, left)
+    else userBuilds.delete(user)
+    if (page) pageBuilds--
+  }
+}
+
+/** The oldest finished entries go first; a build still running is never dropped (re-review M1: its views share it). */
+function trim<T>(map: Map<string, Kept<T>>, max: number): void {
+  for (const [k, e] of map) {
+    if (map.size <= max) return
+    if (e.settled) map.delete(k)
+  }
+}
+
+/**
+ * The kept value, or `make()` kept (single flight: views at the same moment share one build). `admit` is asked
+ * first and may refuse (`mock_busy`, thrown before anything starts). Busy is never kept.
+ */
+function keep<T>(map: Map<string, Kept<T>>, key: string, max: number, ttl: (v: T) => number, admitted: () => () => void, make: () => Promise<T>): Promise<T> {
   const hit = map.get(key)
   if (hit && hit.until > Date.now()) {
     map.delete(key)
     map.set(key, hit)
     return hit.value
   }
-  const value = make()
-  const entry: Kept<T> = { until: Infinity, value }
+  const release = admitted()
+  const value = make().finally(release)
+  const entry: Kept<T> = { until: Infinity, value, settled: false }
+  map.delete(key)
   map.set(key, entry)
-  while (map.size > max) map.delete(map.keys().next().value!)
+  trim(map, max)
   value.then(
     (v) => {
+      entry.settled = true
       entry.until = Date.now() + ttl(v)
+      trim(map, max)
     },
     () => {
       if (map.get(key) === entry) map.delete(key)
@@ -83,12 +132,11 @@ function refused(reason: string): HttpError {
   return new HttpError(422, { error: 'bad_request', reason: shown })
 }
 
-async function zipOutcome(deps: Deps, zip: { id: string; storageKey: string; sizeBytes: number }): Promise<ZipOutcome> {
-  return keep(zips, zip.id, ZIPS_MAX, (v) => (!v.ok && v.reason === 'mock_timeout' ? RETRY_MS : Infinity), async () => {
-    const bytes = await prototypeBytes(deps.storage, zip)
-    if (!bytes) return { ok: false, reason: 'zip_too_large' }
+async function zipOutcome(deps: Deps, user: string, zip: { id: string; storageKey: string; sizeBytes: number }): Promise<ZipOutcome> {
+  return keep(zips, zip.id, ZIPS_MAX, (v) => (!v.ok && v.reason === 'mock_timeout' ? TIMEOUT_KEEP_MS : Infinity), () => admit(user, false), async () => {
     try {
-      const built = await buildPrototypeIsolated(bytes, { keys: null, max: SCREENS_MAX, view: true })
+      // Read from storage only once the worker's turn has come (re-review M1): a refused or waiting view holds no bytes.
+      const built = await buildPrototypeIsolated(() => prototypeBytes(deps.storage, zip), { keys: null, max: SCREENS_MAX, view: true })
       return { ok: true, screens: built.screens.map((s) => ({ key: s.key, title: s.title || s.key })), pages: built.pages }
     } catch (err) {
       if (err instanceof PrototypeRefused) return { ok: false, reason: err.message }
@@ -117,7 +165,7 @@ export async function prototypeScreen(deps: Deps, me: Me, id: string, screen: st
   const lang = (await projectLanguages(deps.db, deps.config, task.projectId)).team
   let outcome: ZipOutcome
   try {
-    outcome = await zipOutcome(deps, zip)
+    outcome = await zipOutcome(deps, me.id, zip)
   } catch (err) {
     if (err instanceof Error && err.message === 'mock_busy') throw busy()
     throw err
@@ -134,7 +182,7 @@ export async function prototypeScreen(deps: Deps, me: Me, id: string, screen: st
   const emailKey = createHash('sha256').update([...emails].sort().join('\n')).digest('hex').slice(0, 16)
   let page: { doc: string } | { refused: string }
   try {
-    page = await keep(docs, `${zip.id}:${key}:${lang}:${emailKey}`, DOCS_MAX, (v) => ('refused' in v && v.refused === 'mock_timeout' ? RETRY_MS : DOC_TTL_MS), async () => {
+    page = await keep(docs, `${zip.id}:${key}:${lang}:${emailKey}`, DOCS_MAX, (v) => ('refused' in v && v.refused === 'mock_timeout' ? TIMEOUT_KEEP_MS : DOC_TTL_MS), () => admit(me.id, true), async () => {
       try {
         // The background lane (L1): a prototype never holds the workers the design workspace's views come first to.
         const clean = await sanitizeIsolated(built.html, { wait: true })
@@ -142,7 +190,8 @@ export async function prototypeScreen(deps: Deps, me: Me, id: string, screen: st
         const problems = mockDataProblems(html, { emails, phones: [] })
         if (problems.length) html = maskMockData(html, problems)
         else rememberSanitized(html, clean)
-        return { doc: await mockDocument(html, { lang }) }
+        // Masked, the page is sanitized again for the frame: in the background lane too (re-review L4).
+        return { doc: await mockDocument(html, { lang, wait: true }) }
       } catch (err) {
         const why = err instanceof Error ? err.message : ''
         if (['mock_too_large', 'mock_too_complex', 'mock_timeout'].includes(why)) return { refused: why }
