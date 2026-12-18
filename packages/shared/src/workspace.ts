@@ -402,6 +402,20 @@ function setText(prev: WsText | null | undefined, raw: string, author: WsAuthor,
   return t
 }
 
+/**
+ * The next step id of an activity (`ACT-n.m`). Never given twice in a workspace (security review of #186, L1): the
+ * counter (`seq["ACT-n."]`) only moves forward, and starts above every step and every story's step the activity
+ * has had, so a new or moved step never picks up a story left on a step that is gone.
+ */
+function nextStepId(m: WorkspaceModel, activityId: string): string {
+  const key = `${activityId}.`
+  const num = (x: string | null | undefined) => (x?.startsWith(key) ? Number(x.slice(key.length)) || 0 : 0)
+  const act = m.activities.find((a) => a.id === activityId)
+  const n = Math.max(m.seq[key] ?? 0, ...(act?.steps ?? []).map((x) => num(x.id)), ...m.stories.map((x) => num(x.step))) + 1
+  m.seq[key] = n
+  return `${key}${n}`
+}
+
 function nextId(m: WorkspaceModel, kind: WsKind): string {
   const prefix = WS_KIND_INFO[kind].prefix
   const n = (m.seq[prefix] ?? 0) + 1
@@ -465,11 +479,13 @@ function build(m: WorkspaceModel, kind: WsKind, raw: Record<string, unknown>, pr
       const input = f.steps as { id?: string; title: string }[] | undefined
       let steps = prevSteps
       if (input) {
-        let n = Math.max(0, ...prevSteps.map((s) => Number(s.id.split('.').pop()) || 0))
         steps = input.map((s) => {
           const old = s.id ? prevSteps.find((x) => x.id === s.id) : undefined
-          return { id: old?.id ?? `${newId}.${++n}`, title: setText(old?.title, s.title, author, texts) }
+          return { id: old?.id ?? nextStepId(m, newId), title: setText(old?.title, s.title, author, texts) }
         })
+        // A story on a step that is gone keeps its activity, in the activity's own column (security review of #186, L1).
+        const kept = new Set(steps.map((x) => x.id))
+        for (const st of m.stories) if (st.activity === newId && st.step && !kept.has(st.step)) st.step = null
       }
       return { ...common, steps }
     }
@@ -670,13 +686,17 @@ function dropRefs(m: WorkspaceModel, gone: string): void {
 export const STEP_ID = /^ACT-\d+\.\d+$/
 
 /**
- * The elements an operation changes, for the "changed since" check of a person's edit: a step's move changes the
- * activity it leaves and the one it joins (1.95.0).
+ * The elements an operation changes or lands on, for the "changed since" check of a person's edit (1.95.0): a step's
+ * move changes the activity it leaves and the one it joins; a move also names where it goes (the activity, its step's
+ * activity, the release row and the neighbour it goes before), so a drop on a place that changed meanwhile is refused
+ * rather than landing somewhere the person did not see (security review of #186, L2).
  */
 export function opTargets(op: WsOp): string[] {
   if (op.op === 'add') return []
-  if (op.op === 'move' && STEP_ID.test(op.id)) return [...new Set([op.id.replace(/\.\d+$/, ''), ...(op.to.activity ? [op.to.activity] : [])])]
-  return [op.id]
+  if (op.op !== 'move') return [op.id]
+  const owner = (x: string) => (STEP_ID.test(x) ? x.replace(/\.\d+$/, '') : x)
+  const to = op.to
+  return [...new Set([owner(op.id), ...[to.activity, to.step, to.slice, to.before].filter((x): x is string => !!x).map(owner)])]
 }
 
 /**
@@ -695,7 +715,7 @@ function moveStep(m: WorkspaceModel, stepId: string, to: Extract<WsOp, { op: 'mo
   if (across && target.steps.length >= WS_LIMITS.steps) throw new OpError(`${target.id} already has ${WS_LIMITS.steps} steps, the most it may hold`)
   const at = from.steps.findIndex((s) => s.id === stepId)
   const [step] = from.steps.splice(at, 1)
-  const moved = across ? { id: `${target.id}.${Math.max(0, ...target.steps.map((s) => Number(s.id.split('.').pop()) || 0)) + 1}`, title: step!.title } : step!
+  const moved = across ? { id: nextStepId(m, target.id), title: step!.title } : step!
   const place = to.before !== undefined ? (to.before === null ? target.steps.length : target.steps.findIndex((s) => s.id === to.before)) : to.index !== undefined ? Math.min(to.index, target.steps.length) : across ? target.steps.length : at
   target.steps.splice(place, 0, moved)
   const touched = across ? [from.id, target.id] : [from.id]
@@ -762,7 +782,13 @@ export function applyOps(model: WorkspaceModel, ops: readonly WsOp[], author: Ws
         return
       }
       if (op.op === 'update') {
-        arr[at] = build(m, found.kind, op.fields, found.el, op.id, author, texts)
+        const seqBefore = { ...m.seq }
+        try {
+          arr[at] = build(m, found.kind, op.fields, found.el, op.id, author, texts)
+        } catch (e) {
+          m.seq = seqBefore
+          throw e
+        }
         touched.push(op.id)
         return
       }

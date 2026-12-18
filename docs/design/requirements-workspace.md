@@ -160,7 +160,8 @@ flowchart LR
   bottom into the next release row; past an activity's edge into the next activity). Each move is one `move`
   operation (`to.before`: the neighbour it goes before, or null for the end), sent like any edit: a version in the
   history, the moved card marked changed (`position` when only its place changed), core's edit permission, lock and
-  "changed since" check (a step's move checks both activities). The map shows the move at once and puts it back when
+  "changed since" check (a step's move checks both activities; a story's, its destination activity, release row and
+  neighbour; step ids are never given twice). The map shows the move at once and puts it back when
   core refuses; the last move can be undone (**เลิกทำการย้าย**, or Ctrl/⌘+Z on the map).
   Screenshots: `screenshots/story-map-dnd-1.95/`.
 

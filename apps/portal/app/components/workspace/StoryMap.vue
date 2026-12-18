@@ -4,7 +4,7 @@ import { shown, type WorkspaceModel, type WsChange, type WsOp, type WsStory } fr
 import { useDisplay } from 'vuetify'
 import { changeClass, storyMap } from '~/utils/workspace'
 import WorkspaceChangeMark from './ChangeMark.vue'
-import { cellAt, listKeyOp, listMoveOp, movedId, nextInCell, nextOf, preview, stepKeyOp, stepMoveOp, storyKeyOp, storyMoveOp, undoOp, type Cell, type Dir, type MoveKind } from '~/utils/storyMapMove'
+import { cellAt, focusMoved, listKeyOp, listMoveOp, movedId, nextInCell, nextOf, preview, stepKeyOp, stepMoveOp, storyKeyOp, storyMoveOp, undoOp, type Cell, type Dir, type MoveKind } from '~/utils/storyMapMove'
 
 /**
  * The story map (§8.2): the users' activities and their steps across, release slices down, a card per story. New and
@@ -68,7 +68,7 @@ function perform(op: Extract<WsOp, { op: 'move' }> | null, focus = false, isUndo
   const undo = undoOp(before, after, op)
   pending.value = after
   failed.value = false
-  if (focus) void nextTick(() => document.querySelector<HTMLElement>(`[data-move="${id}"]`)?.focus())
+  if (focus) void nextTick(() => focusMoved(id))
   emit('edit', [op], (ok) => {
     pending.value = null
     if (!ok) {
@@ -80,7 +80,7 @@ function perform(op: Extract<WsOp, { op: 'move' }> | null, focus = false, isUndo
     // The new model arrives with the answer; the undo holds while the map shows it.
     void nextTick(() => {
       last.value = !isUndo && undo ? { model: props.model, undo, label } : null
-      if (focus) document.querySelector<HTMLElement>(`[data-move="${id}"]`)?.focus()
+      if (focus) focusMoved(id)
     })
   })
 }

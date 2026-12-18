@@ -269,6 +269,16 @@ describe('requirements workspace', () => {
     view = res.json().workspace as WorkspaceView
     expect(view.model.activities.map((a) => a.steps.map((s) => s.id))).toEqual([['ACT-1.1'], ['ACT-2.1', 'ACT-2.2']])
     expect(view.model.stories.find((s) => s.id === story)).toMatchObject({ activity: 'ACT-2', step: 'ACT-2.2' })
+    // Security review of #186, L2: a story dropped on a place that changed meanwhile is refused too (here ACT-1, which
+    // the step just left), naming the place, rather than landing somewhere the person did not see.
+    const stale = view.headN
+    expect((await edit(pm, stale, [{ op: 'update', id: 'ACT-1', fields: { title: 'จองนัดออนไลน์' } }])).statusCode).toBe(200)
+    res = await edit(ba, stale, [{ op: 'move', id: 'US-1', to: { activity: 'ACT-1', step: 'ACT-1.1', slice: null } }])
+    expect(res.statusCode).toBe(409)
+    expect(res.json()).toMatchObject({ reason: 'changed_since', ids: ['ACT-1'] })
+    // L1: a step added to ACT-1 later takes a new number, never the one of the step that left.
+    view = (await edit(ba, stale + 1, [{ op: 'update', id: 'ACT-1', fields: { steps: [{ id: 'ACT-1.1', title: 'หาเวลา' }, { title: 'ชำระเงิน' }] } }])).json().workspace as WorkspaceView
+    expect(view.model.activities[0]!.steps.map((s) => s.id)).toEqual(['ACT-1.1', 'ACT-1.3'])
     // A reader cannot arrange the map.
     expect((await edit(dev, view.headN, [{ op: 'move', id: 'ACT-2', to: { before: 'ACT-1' } }])).statusCode).toBe(403)
   }, 60_000)

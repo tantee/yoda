@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { applyOps, emptyModel, type WorkspaceModel, type WsOp } from '@yoda/shared'
+import { applyOps, emptyModel, WorkspaceModel, type WsOp } from '@yoda/shared'
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, describe, expect, it } from 'vitest'
 import { nextTick } from 'vue'
@@ -7,7 +7,7 @@ import { createVuetify } from 'vuetify'
 import * as components from 'vuetify/components'
 import * as directives from 'vuetify/directives'
 import StoryMap from '../app/components/workspace/StoryMap.vue'
-import { listKeyOp, preview, stepKeyOp, storyKeyOp, storyMoveOp, undoOp } from '../app/utils/storyMapMove'
+import { focusMoved, listKeyOp, preview, stepKeyOp, storyKeyOp, storyMoveOp, undoOp } from '../app/utils/storyMapMove'
 import { storyMap } from '../app/utils/workspace'
 
 // 1.95.0: the story map arranged by hand (drag and drop, Alt+arrow keys, undo).
@@ -185,6 +185,19 @@ describe('the story map component', () => {
     await fire(rows[1]!.element, 'dragover', { clientY: 5 })
     await fire(rows[1]!.element, 'drop', { clientY: 5 })
     expect((w3.emitted('edit') as unknown[][])[0]![0]).toEqual([{ op: 'move', id: 'SL-1', to: { before: null } }])
+  })
+
+  it('finds a card to focus by an id with quotes or brackets (security review of #186, L3)', () => {
+    for (const id of ['US-"1]', "ACT-1'] , *", 'US-1\\']) {
+      document.body.innerHTML = ''
+      const el = document.createElement('div')
+      el.tabIndex = 0
+      el.setAttribute('data-move', id)
+      document.body.append(el)
+      expect(focusMoved(id), id).toBe(true)
+      expect(document.activeElement, id).toBe(el)
+    }
+    expect(focusMoved('US-9')).toBe(false)
   })
 
   it('Alt+arrow keys move the focused card; Enter opens it; nothing moves for a reader', async () => {

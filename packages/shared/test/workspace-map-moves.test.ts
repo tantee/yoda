@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { applyOps, diffModels, emptyModel, movedInOrder, opTargets, type WorkspaceModel, type WsOp } from '../src/index.js'
+import { applyOps, diffModels, emptyModel, movedInOrder, opTargets, WorkspaceModel, type WsOp } from '../src/index.js'
 
 // 1.95.0: the story map arranged by hand: the `move` operation's `before`, steps that move, and reorders in the diff.
 
@@ -81,8 +81,47 @@ describe('moving a step', () => {
   it('names what a move changes for the "changed since" check', () => {
     expect(opTargets({ op: 'move', id: 'ACT-1.2', to: { activity: 'ACT-2' } })).toEqual(['ACT-1', 'ACT-2'])
     expect(opTargets({ op: 'move', id: 'ACT-1.2', to: { before: null } })).toEqual(['ACT-1'])
-    expect(opTargets({ op: 'move', id: 'US-1', to: { slice: 'SL-2' } })).toEqual(['US-1'])
+    expect(opTargets({ op: 'move', id: 'US-1', to: { slice: 'SL-2' } })).toEqual(['US-1', 'SL-2'])
+    // Security review of #186, L2: a story's move names where it lands (activity, its step's activity, row, neighbour).
+    expect(opTargets({ op: 'move', id: 'US-1', to: { activity: 'ACT-2', step: 'ACT-2.3', slice: 'SL-1', before: 'US-4' } })).toEqual(['US-1', 'ACT-2', 'SL-1', 'US-4'])
+    expect(opTargets({ op: 'move', id: 'ACT-1.2', to: { activity: 'ACT-2', before: 'ACT-2.1' } })).toEqual(['ACT-1', 'ACT-2'])
+    expect(opTargets({ op: 'move', id: 'SL-2', to: { before: 'SL-1' } })).toEqual(['SL-2', 'SL-1'])
+    expect(opTargets({ op: 'update', id: 'US-1', fields: {} })).toEqual(['US-1'])
     expect(opTargets({ op: 'add', kind: 'goal', fields: { title: 'x' } })).toEqual([])
+  })
+})
+
+describe('step ids are never given twice (security review of #186, L1)', () => {
+  it('a story left on a removed step goes to its activity\'s own column, and a moved step does not pick it up', () => {
+    const m = board()
+    const emptied = applyOps(m, [{ op: 'update', id: 'ACT-2', fields: { steps: [] } }], 'person').model
+    expect(emptied.stories[3]).toMatchObject({ id: 'US-4', activity: 'ACT-2', step: null })
+    const r = applyOps(emptied, [{ op: 'move', id: 'ACT-1.2', to: { activity: 'ACT-2' } }], 'person')
+    expect(r.model.activities[1]!.steps.map((x) => x.id)).toEqual(['ACT-2.2'])
+    expect(r.model.stories.filter((x) => x.step === 'ACT-2.2').map((x) => x.id)).toEqual(['US-3'])
+  })
+
+  it('an older model with a dangling step id: a new id goes above it', () => {
+    const m = board()
+    const raw = structuredClone(m) as WorkspaceModel
+    raw.seq = Object.fromEntries(Object.entries(raw.seq).filter(([k]) => !k.endsWith('.')))
+    raw.activities[1]!.steps = []
+    const legacy = WorkspaceModel.parse(raw)
+    expect(legacy.stories[3]).toMatchObject({ activity: 'ACT-2', step: 'ACT-2.1' })
+    const r = applyOps(legacy, [{ op: 'move', id: 'ACT-1.2', to: { activity: 'ACT-2' } }], 'person')
+    expect(r.model.activities[1]!.steps.map((x) => x.id)).toEqual(['ACT-2.2'])
+    expect(r.model.stories[3]).toMatchObject({ id: 'US-4', step: 'ACT-2.1' })
+    const added = applyOps(legacy, [{ op: 'update', id: 'ACT-2', fields: { steps: [{ title: 'New' }] } }], 'person').model
+    expect(added.activities[1]!.steps.map((x) => x.id)).toEqual(['ACT-2.2'])
+  })
+
+  it('a step that left keeps its number taken in the activity it left; a refused update takes no number', () => {
+    const m = applyOps(board(), [{ op: 'move', id: 'ACT-1.2', to: { activity: 'ACT-2' } }], 'person').model
+    const added = applyOps(m, [{ op: 'update', id: 'ACT-1', fields: { steps: [{ id: 'ACT-1.1', title: 'Find a slot' }, { title: 'Pay' }] } }], 'person').model
+    expect(added.activities[0]!.steps.map((x) => x.id)).toEqual(['ACT-1.1', 'ACT-1.3'])
+    const refused = applyOps(m, [{ op: 'update', id: 'ACT-1', fields: { title: '', steps: [{ title: 'Pay' }] } }], 'person')
+    expect(refused.problems).toHaveLength(1)
+    expect(refused.model.seq).toEqual(m.seq)
   })
 })
 

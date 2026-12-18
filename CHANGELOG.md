@@ -27,7 +27,14 @@ Screenshots: `docs/design/screenshots/story-map-dnd-1.95/`.
 - **Operations.** `move` takes `to.before` (the element it goes just before, or null for the end of the list), which
   survives changes made meanwhile better than an index. `move` of a step id (`ACT-n.m`) moves the step within its
   activity or to another (`to.activity`): there it takes the next step id and its stories follow it. The "changed
-  since" check of a step's move covers the activity it leaves and the one it joins.
+  since" check of a move also covers where it lands: the activity a step leaves and the one it joins, and a story's
+  destination activity, release row and the neighbour it goes before (a drop on a place another person or the AI
+  changed meanwhile is refused instead of landing where the person did not look).
+- **Step ids are never given twice** (security review of #186). An activity's step numbers only move forward
+  (`seq["ACT-n."]`, starting above every step and story step the activity has had), so a new or moved step never
+  picks up a story left on a step that is gone; when an activity's steps are replaced, a story on a step that is gone
+  goes to the activity's own column. The map's focus after a keyboard move matches the card by its attribute, never
+  by an id put in a selector.
 - **A reorder is a change.** The diff marks an element moved to another place in its list as changed (field
   `position`, *ตำแหน่งบนแผนที่*): only the one moved, not every one it passed (both when two neighbours swapped).
   Before this, a reorder alone made no version.

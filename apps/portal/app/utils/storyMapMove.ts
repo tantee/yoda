@@ -179,3 +179,14 @@ export function undoOp(before: WorkspaceModel, after: WorkspaceModel, op: MoveOp
   }
   return null
 }
+
+/**
+ * Puts the focus back on a moved card or header. The id never goes into a selector (security review of #186, L3): a
+ * model id is data (an imported model may hold any id up to 24 characters), and a quote or bracket in a selector
+ * would throw; the cards are matched by their attribute's value instead.
+ */
+export function focusMoved(id: string, root: ParentNode = document): boolean {
+  const el = [...root.querySelectorAll<HTMLElement>('[data-move]')].find((x) => x.getAttribute('data-move') === id)
+  el?.focus()
+  return !!el
+}
