@@ -15,7 +15,7 @@ const { t } = useI18n()
 const { fetchBlob } = useUpload()
 
 const set = (patch: Partial<DesignData>) => emit('update:modelValue', { ...props.modelValue, ...patch })
-const parts = computed(() => designSections(props.designText ?? ''))
+const parts = computed(() => designSections(props.designText ?? '', { own: props.designDiagrams }))
 const sectionOf = (k: DesignSectionKey): DesignSection => props.modelValue.sections.find(s => s.key === k) ?? { key: k, verdict: null, comment: '' }
 function setSection(k: DesignSectionKey, patch: Partial<DesignSection>) {
   const next = DESIGN_SECTIONS.map(key => (key === k ? { ...sectionOf(key), ...patch } : sectionOf(key)))
@@ -96,7 +96,7 @@ const removeEdge = (i: number) => setDiagram({ ...diagram.value, edges: diagram.
           </div>
           <p v-else class="vf__hint">{{ t('taskView.design.noImages') }}</p>
         </template>
-        <div v-if="parts[current]" class="ds__text"><MarkdownView :source="parts[current]" :diagrams="designDiagrams" /></div>
+        <div v-if="parts[current]" class="ds__text"><MarkdownView :source="parts[current]" :diagrams="designDiagrams" :links="!designDiagrams" /></div>
         <p v-else-if="current !== 'screens'" class="vf__hint">{{ t('taskView.design.noText') }}</p>
 
         <div class="ds__verdict">

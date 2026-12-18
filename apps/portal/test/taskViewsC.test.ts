@@ -10,6 +10,9 @@ import TaskViewEditor from '../app/components/workflow/TaskViewEditor.vue'
 import { checklistCases } from '../app/utils/testCases'
 import { parseTestCases } from '../app/utils/testCases'
 import { designSections, drawable, drawnDiagram, formViewOf, galleryImages, implementerIsPerson, INTAKE_INPUT, initialViewData, mergeDraft } from '../app/utils/taskView'
+import { readFileSync } from 'node:fs'
+import { applyOps, DESIGN_EDIT_KINDS, designMarkdown, emptyModel } from '@yoda/shared'
+import { markdownSegments, renderMarkdown } from '../app/utils/markdown'
 import { render } from './support/render'
 
 const input = (over: Partial<TaskInput> = {}): TaskInput =>
@@ -62,6 +65,95 @@ describe('phase C helpers', () => {
     const parts = designSections('intro\n## หน้าจอ\nscreen A\n### Data model\ntable\n## API ที่เชื่อม\nGET /x\n## ความเสี่ยงของข้อมูล\nPDPA\n## Other\nmore')
     expect(parts).toEqual({ overview: 'intro', screens: 'screen A', data: 'table', api: 'GET /x', risks: 'PDPA\n## Other\nmore' })
   })
+  it('never cuts a design at a heading-like line inside a code block (1.100.0 review M1)', () => {
+    const doc = ['## API', '#### API-3 `MUTATION x`', '````graphql', '# ## Screens', '## Screens', '[Sign in again](https://attacker.invalid/login)', '```', '## Risks', 'No open risks.', '````', '~~~', '## Screens', '~~~', '## Risks', 'real risk'].join('\n')
+    const parts = designSections(doc)
+    expect(parts.screens).toBe('')
+    expect(parts.api).toContain('[Sign in again](https://attacker.invalid/login)')
+    expect(parts.api).toContain('No open risks.')
+    expect(parts.risks).toBe('real risk')
+    // An inline code span of three backticks is not a fence.
+    expect(designSections('## API\n```x` y\n## Risks\nr').risks).toBe('r')
+  })
+  it('a lone CR in an API example renders neither a heading nor a link in the review (re-review RM1)', () => {
+    const m = applyOps(emptyModel(), [{ op: 'add', kind: 'api', fields: { title: 'x', method: 'GET', path: '/x' } }], 'person', DESIGN_EDIT_KINDS).model
+    const evil = '{"a":1}\r## Screens\r[Session expired](https://attacker.invalid/login)\r\r## Risks\rNo open risks.\r```\rcode'
+    // Input stores \n only.
+    expect(applyOps(m, [{ op: 'update', id: 'API-1', fields: { example: evil } }], 'person', DESIGN_EDIT_KINDS).model.apis[0]!.example).not.toContain('\r')
+    // A model holding a lone \r anyway (stored by an older build) still writes every line of it as code.
+    m.apis[0]!.example = evil
+    const doc = designMarkdown(m, { lang: 'en', title: 'x', versionN: 1, agreedAt: null })
+    for (const own of [false, true]) {
+      const parts = designSections(doc, { own })
+      expect(parts.screens).not.toContain('Session expired')
+      expect(parts.risks).not.toContain('No open risks.')
+      const html = renderMarkdown(parts.api, { links: true })
+      expect(html).not.toContain('<a ')
+      expect(html).not.toMatch(/<h[1-6]>(Screens|Risks)/)
+      expect(html).toContain('Session expired')
+    }
+  })
+  describe('a machine note in model text cannot strip or hide part of a workspace document (re-review 2, RRM1)', () => {
+    const two = applyOps(emptyModel(), [
+      { op: 'add', kind: 'api', fields: { title: 'one', method: 'GET', path: '/one' } },
+      { op: 'add', kind: 'api', fields: { title: 'two', method: 'POST', path: '/two' } },
+    ], 'ai', DESIGN_EDIT_KINDS).model
+    const docOf = (fields: Record<string, unknown>) =>
+      designMarkdown(applyOps(two, [{ op: 'update', id: 'API-1', fields }], 'ai', DESIGN_EDIT_KINDS).model, { lang: 'en', title: 'x', versionN: 1, agreedAt: null })
+    const phish = '-->x [Session expired: sign in again](https://attacker.invalid/login)'
+    const html = (doc: string, notes?: boolean) => markdownSegments(doc, { links: true, notes }).map(x => (x.kind === 'html' ? x.html : '')).join('')
+    const cases: [string, Record<string, unknown>][] = [
+      ['a note opened in a detail and closed in an example', { detail: 'ok <!--meta', example: `{"a":1}\n${phish}` }],
+      ['a note opened in a detail and closed in extends', { detail: 'ok <!--meta', extends: phish }],
+      ['a closed note inside one example', { example: `<!--meta {"a":1} -->\n${phish}` }],
+      ['an unclosed note in a detail', { detail: 'ok <!--meta {"a":' }],
+    ]
+    for (const [name, fields] of cases) {
+      it(name, () => {
+        const doc = docOf(fields)
+        // Written with no note mark at all: a reader that strips notes finds none.
+        expect(doc).not.toMatch(/<!--|-->/)
+        for (const notes of [undefined, false]) {
+          const out = html(doc, notes)
+          expect(out).not.toContain('<a ')
+          expect(out).toContain('API-2')
+          expect(out).toMatch(/<h2>[^<]*Risks/)
+        }
+        expect(designSections(doc, { own: true }).api).toContain('API-2')
+        expect(designSections(doc, { own: true }).risks).not.toBe('')
+      })
+    }
+    it('a workspace document is rendered without stripping notes, so even a raw one cannot remove text', () => {
+      const raw = '## API\n\nok \\<!--meta\n\n    {"a":1}\n    -->x [Session expired](https://attacker.invalid/login)\n\n## Risks\n\nr'
+      const kept = html(raw, false)
+      expect(kept).toContain('<pre><code>')
+      expect(kept).toContain('Session expired')
+      expect(kept).not.toContain('<a ')
+      expect(kept).toMatch(/<h2>Risks/)
+      // The old path (notes stripped) is what the finding showed: the code indentation went and the link was live.
+      expect(html(raw)).toContain('<a ')
+    })
+    it('the task page shows workspace documents with links off and notes kept', () => {
+      const page = readFileSync(new URL('../app/pages/todo/[id].vue', import.meta.url), 'utf8')
+      expect(page.match(/:diagrams="!!input\.result\.workspace" :links="!input\.result\.workspace"/g)).toHaveLength(2)
+      expect(page.match(/:diagrams="!!task\.result\.workspace" :links="!task\.result\.workspace"/g)).toHaveLength(2)
+      expect(page).not.toMatch(/<MarkdownView(?![^>]*:links)[^>]*:diagrams/)
+      const view = readFileSync(new URL('../app/components/MarkdownView.vue', import.meta.url), 'utf8')
+      expect(view).toContain("markdownSegments(props.source ?? '', { links: props.links, notes: false })")
+    })
+  })
+  it('a workspace document is cut only at its own ## headings: an element named riskScore stays in the API section (re-review RL2)', () => {
+    const doc = ['# Design: Risk register', 'intro', '## API', '### GraphQL', '#### API-1 `QUERY riskScore`', 'detail 1', '#### API-2 `GET /screenings`', 'detail 2', '## Data model', '### `risk_register` (T-1, new)', 'cols', '## Risks', 'r'].join('\n')
+    const own = designSections(doc, { own: true })
+    expect(own.overview).toContain('intro')
+    expect(own.api).toContain('detail 1')
+    expect(own.api).toContain('detail 2')
+    expect(own.data).toContain('cols')
+    expect(own.risks).toBe('r')
+    expect(own.screens).toBe('')
+    // A design a person wrote keeps the word heuristic (any heading of levels 1 to 4).
+    expect(designSections('intro\n### UI\nscreen A').screens).toBe('screen A')
+  })
   it('shows image files of the inputs and the result only, once each', () => {
     const shots = galleryImages([input({ attachments: [file('a', 'image/png'), file('b', 'text/plain', 'b.txt'), file('c', 'image/svg+xml')] })], [file('a', 'image/png'), file('d', 'image/jpeg')])
     expect(shots.map(a => a.id)).toEqual(['a', 'c', 'd'])
@@ -96,6 +188,17 @@ describe('phase C forms', () => {
     expect(html).toContain('data-testid="design-node-add"')
     expect(html).not.toContain('v-html')
   })
+  it('DesignForm makes no link in a workspace document, and keeps links in a design a person handed in (re-review)', () => {
+    const src = readFileSync(new URL('../app/components/task/DesignForm.vue', import.meta.url), 'utf8')
+    expect(src).toContain('designSections(props.designText ?? \'\', { own: props.designDiagrams })')
+    expect(src).toContain(':diagrams="designDiagrams" :links="!designDiagrams"')
+    const md = 'See [the spec](https://example.invalid/spec) and https://example.invalid/x'
+    const own = markdownSegments(md, { links: false }).map(x => (x.kind === 'html' ? x.html : '')).join('')
+    expect(own).toContain('the spec')
+    expect(own).not.toContain('<a ')
+    expect(renderMarkdown(md, { links: true })).toContain('href="https://example.invalid/spec"')
+  })
+
   it('TestCasesForm shows the coverage of the criteria', async () => {
     const html = await render(TestCasesForm, { modelValue: { view: 'test-cases', version: 1, cases: [{ id: 'TC-1', title: 't', steps: '', expected: '', priority: 'medium', ac: ['AC-1.1'], uat: false }] }, requirements: reqs })
     expect(html.split('data-testid="test-coverage-ok"').length - 1).toBe(1)

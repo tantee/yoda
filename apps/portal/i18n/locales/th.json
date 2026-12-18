@@ -11027,7 +11027,18 @@
       "change": "การเปลี่ยนแปลง",
       "tableName": "ชื่อตาราง",
       "page": "หน้าจอจำลอง (แก้ด้วยมือ)",
-      "pos": "ตำแหน่งบนแผนภาพ"
+      "pos": "ตำแหน่งบนแผนภาพ",
+      "style": "รูปแบบ API",
+      "apiKind": "ชนิด",
+      "name": "ชื่อในโค้ด",
+      "apiPurpose": "ใช้ทำอะไร (หนึ่งบรรทัด)",
+      "extends": "ต่อยอดหรือใช้จาก (schema, ไฟล์ หรือ type เดิม)",
+      "returns": "คืนค่า (type)",
+      "args": "อาร์กิวเมนต์และพารามิเตอร์",
+      "members": "ฟิลด์หรือค่า",
+      "statuses": "รหัสสถานะ (status code)",
+      "consumers": "ผู้รับ",
+      "example": "ตัวอย่าง (ข้อมูลสมมุติ)"
     },
     "kind": {
       "goal": "เป้าหมาย",
@@ -11123,7 +11134,11 @@
       "id": "รหัส",
       "from": "จาก",
       "event": "เมื่อ (เหตุการณ์)",
-      "rule": "กฎ"
+      "rule": "กฎ",
+      "description": "คำอธิบาย",
+      "in": "อยู่ที่",
+      "mark": "เทียบกับของเดิม",
+      "code": "รหัส"
     },
     "attrType": {
       "text": "ข้อความ",
@@ -11399,6 +11414,47 @@
         "enableFailed": "เปิดใช้พื้นที่ทำงานการออกแบบไม่สำเร็จ ลองอีกครั้ง",
         "noDesignTask": "ยังไม่มีงานตรวจหรืออนุมัติการออกแบบที่เปิดอยู่ในขั้นนี้ เปิดใช้ได้เมื่องานตรวจความเป็นไปได้เปิดแล้ว",
         "workspaceBound": "พื้นที่ทำงานการออกแบบผูกอยู่กับงานอื่นที่ยังทำอยู่ เปิดจากงานนั้นแทน"
+      },
+      "apiChange": {
+        "new": "ใหม่",
+        "changed": "แก้ของเดิม",
+        "reused": "ใช้ของเดิม"
+      },
+      "api": {
+        "style": {
+          "rest": "REST",
+          "graphql": "GraphQL",
+          "grpc": "gRPC",
+          "event": "Event / Message",
+          "websocket": "WebSocket"
+        },
+        "spec": {
+          "rest": "OpenAPI",
+          "graphql": "GraphQL SDL",
+          "grpc": "Protobuf",
+          "event": "AsyncAPI",
+          "websocket": "AsyncAPI"
+        },
+        "open": "เปิด {id}",
+        "extends": "ต่อยอดจาก",
+        "component": "ส่วนประกอบ",
+        "producer": "ผู้ส่ง",
+        "consumers": "ผู้รับ",
+        "params": "พารามิเตอร์",
+        "args": "อาร์กิวเมนต์",
+        "values": "ค่า",
+        "body": "ข้อมูลที่ตอบ (body)",
+        "payload": "ข้อมูลในข้อความ (payload)",
+        "fields": "ฟิลด์",
+        "example": "ตัวอย่าง",
+        "copy": "คัดลอก {spec}",
+        "copied": "คัดลอกแล้ว",
+        "copyAll": "คัดลอกสเปกทั้งหมด",
+        "filterKind": "กรองตามชนิด",
+        "filterChange": "กรองตามการเทียบของเดิม",
+        "all": "ทั้งหมด",
+        "showCode": "แสดงโค้ด",
+        "noneShown": "ไม่มี API ตามตัวกรองนี้"
       }
     },
     "sentBack": {

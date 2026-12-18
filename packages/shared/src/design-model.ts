@@ -25,7 +25,12 @@ export const DESIGN_LIMITS = {
   sequenceMessages: 40,
   tables: 40,
   tableColumns: 60,
-  apis: 60,
+  apis: 80,
+  apiArgs: 30,
+  apiMembers: 60,
+  apiStatuses: 12,
+  /** Arguments and fields across every API of a design (1.100.0 review L3): keeps the model's API part near 2 MB at most. */
+  apiRowsTotal: 1200,
   decisions: 30,
   decisionOptions: 6,
   risks: 30,
@@ -52,6 +57,27 @@ export const MESSAGE_KINDS = ['call', 'reply', 'async'] as const
 export const COLUMN_KEYS = ['pk', 'fk', 'unique'] as const
 export const COLUMN_MARKS = ['new', 'changed', 'existing', 'removed'] as const
 export const API_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] as const
+/**
+ * The API styles a design models (1.100.0): REST endpoints, GraphQL schema, gRPC services, events or messages on a
+ * broker, and WebSocket messages. An API element without one (a design from before 1.100.0) is REST.
+ */
+export const API_STYLES = ['rest', 'graphql', 'grpc', 'event', 'websocket'] as const
+/** What an API element is, past a REST endpoint (which is its method): an operation, or a type it defines. */
+export const API_KINDS = ['query', 'mutation', 'subscription', 'type', 'input', 'enum', 'rpc', 'message', 'event'] as const
+/** The kinds each style allows, the first its default (REST has none: the element is an endpoint). */
+export const API_STYLE_KINDS: Record<(typeof API_STYLES)[number], readonly (typeof API_KINDS)[number][]> = {
+  rest: [],
+  graphql: ['query', 'mutation', 'subscription', 'type', 'input', 'enum'],
+  grpc: ['rpc', 'message', 'enum'],
+  event: ['event', 'type'],
+  websocket: ['message', 'type'],
+}
+/** The kinds that define a type (linked from the types of other elements) rather than an operation. */
+export const API_TYPE_KINDS: readonly string[] = ['type', 'input', 'enum']
+/** Against what the project has: a new operation or type, an existing one changed, or one reused as it is. */
+export const API_CHANGES = ['new', 'changed', 'reused'] as const
+/** Where a REST parameter goes. */
+export const API_PARAM_IN = ['path', 'query', 'header', 'body'] as const
 export const DECISION_STATUSES = ['proposed', 'accepted'] as const
 export const RISK_LEVELS = ['high', 'medium', 'low'] as const
 export const IMPACT_AREAS = ['file', 'job', 'data', 'api', 'screen', 'config', 'other'] as const
@@ -60,6 +86,18 @@ export const IMPACT_CHANGES = ['new', 'changed', 'removed'] as const
 /** A table or column name, an API path: code, never translated (§6.5). */
 export const CODE_NAME = /^[A-Za-z_][A-Za-z0-9_.]{0,62}$/
 export const API_PATH = /^\/[A-Za-z0-9_\-./:{}]{0,199}$/
+/** An operation's or a type's name (a GraphQL field or type, `Service.Method`, an event topic, a message type). */
+export const API_NAME = /^[A-Za-z_][A-Za-z0-9_.\-:/]{0,119}$/
+/** An argument's, a field's or an enum value's name (a header such as `X-Request-Id` too). */
+export const API_FIELD_NAME = /^[A-Za-z_$@][A-Za-z0-9_.\-$@[\]]{0,79}$/
+/**
+ * A type as the API writes it (`[PatientAllergy!]!`, `map<string, int32>`, `string | null`): code, one line, and no
+ * `{ } ; = # : / *` or quotes (1.100.0 review L2 and RL1), so a type can never close the block of the copied SDL, proto
+ * or YAML, nor comment out what follows it (`/*`, `//`).
+ */
+export const API_TYPE = /^[A-Za-z0-9_.[\]!<>,?| ()-]{0,120}$/
+/** What an API extends or reuses (a schema file, a type, a service): one line of code, never a block. */
+export const API_EXTENDS = /^[^\n\r`]{0,300}$/
 
 export const WsComponent = z.object({
   ...base,
@@ -102,6 +140,23 @@ export const WsTable = z.object({
   entity: id.nullable().default(null),
   stories: ids(50),
 })
+/** An argument (a GraphQL argument, a REST parameter) or a member (a field, an enum value, a payload's field). */
+export const WsApiField = z.object({
+  name: z.string().max(80),
+  type: z.string().max(120).default(''),
+  required: z.boolean().default(false),
+  description: Text.nullable().default(null),
+  /** A REST parameter's place; null elsewhere. */
+  in: z.enum(API_PARAM_IN).nullable().default(null),
+  /** Against the type the project has (as a table's columns). */
+  mark: z.enum(COLUMN_MARKS).default('new'),
+})
+export const WsApiStatus = z.object({ code: z.number().int().min(100).max(599), description: Text.nullable().default(null) })
+/**
+ * An API element (1.100.0: more than REST). Every field after `stories` was added in 1.100.0 with a default, so an
+ * element stored before reads as the REST endpoint it was (style `rest`, its method and path, its free-text request,
+ * response and errors).
+ */
 export const WsApi = z.object({
   ...base,
   method: z.enum(API_METHODS).default('GET'),
@@ -109,8 +164,26 @@ export const WsApi = z.object({
   request: Text.nullable().default(null),
   response: Text.nullable().default(null),
   errors: Text.nullable().default(null),
+  /** The component that serves it (an event's producer). */
   component: id.nullable().default(null),
   stories: ids(50),
+  style: z.enum(API_STYLES).default('rest'),
+  /** What it is, for every style but REST (null there). */
+  apiKind: z.enum(API_KINDS).nullable().default(null),
+  /** Its name as the code writes it (empty for a REST endpoint, which is its method and path). */
+  name: z.string().max(120).default(''),
+  args: z.array(WsApiField).max(DESIGN_LIMITS.apiArgs).default([]),
+  members: z.array(WsApiField).max(DESIGN_LIMITS.apiMembers).default([]),
+  /** The return or response type (`PatientAllergy!`, `GetAllergyResponse`). */
+  returns: z.string().max(120).default(''),
+  statuses: z.array(WsApiStatus).max(DESIGN_LIMITS.apiStatuses).default([]),
+  change: z.enum(API_CHANGES).default('new'),
+  /** The existing schema, file or type it extends or reuses (`his-service/.../patientAllergy.graphqls`, `type Query`). */
+  extends: z.string().max(300).default(''),
+  /** The components that consume it (an event's or a message's consumers). */
+  consumers: ids(DESIGN_LIMITS.componentLinks),
+  /** A made-up example (JSON, SDL): code, never translated. */
+  example: z.string().max(3000).default(''),
 })
 export const WsDecision = z.object({
   ...base,
@@ -129,6 +202,9 @@ export type WsSeqMessage = z.infer<typeof WsSeqMessage>
 export type WsTable = z.infer<typeof WsTable>
 export type WsColumn = z.infer<typeof WsColumn>
 export type WsApi = z.infer<typeof WsApi>
+export type WsApiField = z.infer<typeof WsApiField>
+export type ApiStyle = (typeof API_STYLES)[number]
+export type ApiKind = (typeof API_KINDS)[number]
 export type WsDecision = z.infer<typeof WsDecision>
 export type WsRisk = z.infer<typeof WsRisk>
 export type WsImpact = z.infer<typeof WsImpact>
@@ -154,6 +230,15 @@ export const DESIGN_LISTS = {
 const str = (max: number) => z.string().trim().max(max)
 const optStr = (max: number) => z.string().trim().max(max).nullable().optional()
 const refs = (max: number) => z.array(z.string().max(24)).max(max).optional()
+
+const apiFieldInput = z.object({
+  name: z.string().trim().regex(API_FIELD_NAME, 'a name as the code writes it: letters, digits, _ . - $ @ [ ]'),
+  type: z.string().trim().regex(API_TYPE, 'a type as the code writes it, on one line (letters, digits, [ ] ! < > , ? | ( ) -)').nullable().optional(),
+  required: z.boolean().optional(),
+  description: optStr(300),
+  in: z.enum(API_PARAM_IN).nullable().optional(),
+  mark: z.enum(COLUMN_MARKS).optional(),
+})
 
 export const DESIGN_FIELD_INPUT = {
   component: z.object({
@@ -204,6 +289,20 @@ export const DESIGN_FIELD_INPUT = {
     errors: optStr(1000),
     component: z.string().max(24).nullable().optional(),
     stories: refs(50),
+    style: z.enum(API_STYLES).optional(),
+    apiKind: z.enum(API_KINDS).nullable().optional(),
+    name: z.union([z.literal(''), z.string().trim().regex(API_NAME, 'a name as the code writes it: letters, digits, _ . - : /')]).optional(),
+    args: z.array(apiFieldInput).max(DESIGN_LIMITS.apiArgs).optional(),
+    members: z.array(apiFieldInput).max(DESIGN_LIMITS.apiMembers).optional(),
+    returns: z.string().trim().regex(API_TYPE, 'a type as the code writes it, on one line (letters, digits, [ ] ! < > , ? | ( ) -)').optional(),
+    statuses: z
+      .array(z.object({ code: z.coerce.number().int().min(100).max(599), description: optStr(300) }))
+      .max(DESIGN_LIMITS.apiStatuses)
+      .optional(),
+    change: z.enum(API_CHANGES).optional(),
+    extends: z.string().trim().regex(API_EXTENDS, 'what it extends on one line').optional(),
+    consumers: refs(DESIGN_LIMITS.componentLinks),
+    example: z.string().max(3000).optional(),
   }),
   decision: z.object({
     title: str(300),
@@ -244,6 +343,8 @@ export type DesignBuildHelpers = {
   kindOf: (elementId: string) => string | null
   /** Refuses the operation with why. */
   fail: (why: string) => never
+  /** Arguments and fields of the design's other APIs (the total is capped: `DESIGN_LIMITS.apiRowsTotal`). */
+  otherApiRows: () => number
 }
 
 export function buildDesignElement(kind: DesignKind, h: DesignBuildHelpers): Record<string, unknown> {
@@ -310,6 +411,52 @@ export function buildDesignElement(kind: DesignKind, h: DesignBuildHelpers): Rec
       // A path is code and must stay a path: one that would be masked (a webhook token, a key) is refused, not changed.
       const path = h.pick('path', '/')
       if (redactSecretsInProse(path) !== path) h.fail('path: looks like a secret')
+      const style = h.pick<ApiStyle>('style', 'rest')
+      const allowed = API_STYLE_KINDS[style]
+      // A kind that does not fit the style (the style changed, or none given) falls back to the style's default.
+      const asked = h.pick<ApiKind | null>('apiKind', null)
+      const apiKind = allowed.length ? (asked && allowed.includes(asked) ? asked : allowed[0]!) : null
+      if (f.apiKind && !allowed.includes(f.apiKind as ApiKind)) h.fail(`apiKind: ${String(f.apiKind)} is not a ${style} kind (${allowed.join(', ') || 'none: a REST endpoint is its method and path'})`)
+      const code = (key: string, max: number) => {
+        const v = String(h.pick(key, '')).trim()
+        if (redactSecretsInProse(v) !== v) h.fail(`${key}: looks like a secret`)
+        return v.slice(0, max)
+      }
+      const name = code('name', 120)
+      if (style !== 'rest' && !name) h.fail(`name: a ${style} ${apiKind} needs its name as the code writes it`)
+      const rows = (key: 'args' | 'members') => {
+        const prev = (p[key] as WsApiField[] | undefined) ?? []
+        const input = f[key] as { name: string; type?: string | null; required?: boolean; description?: string | null; in?: WsApiField['in']; mark?: WsApiField['mark'] }[] | undefined
+        if (!input) return prev
+        const out = input.map((r) => {
+          // Names and types are code (1.100.0 review L1): one that would be masked is refused, as name and path are.
+          if (redactSecretsInProse(r.name) !== r.name) h.fail(`${key}: ${r.name.slice(0, 4)}… looks like a secret`)
+          if (r.type && redactSecretsInProse(r.type.trim()) !== r.type.trim()) h.fail(`${key}: the type of ${r.name} looks like a secret`)
+          const old = prev.find((x) => x.name === r.name)
+          return {
+            name: r.name,
+            type: r.type !== undefined ? (r.type ?? '').trim().slice(0, 120) : (old?.type ?? ''),
+            required: r.required ?? old?.required ?? false,
+            description: r.description ? h.text(old?.description, r.description) : r.description === undefined ? (old?.description ?? null) : null,
+            in: style === 'rest' ? (r.in !== undefined ? r.in : (old?.in ?? null)) : null,
+            mark: r.mark ?? old?.mark ?? 'new',
+          }
+        })
+        if (new Set(out.map((r) => `${r.in ?? ''}:${r.name}`)).size !== out.length) h.fail(`${key}: two entries have the same name`)
+        return out
+      }
+      const prevStatuses = (p.statuses as { code: number; description: Text | null }[] | undefined) ?? []
+      const inStatuses = f.statuses as { code: number; description?: string | null }[] | undefined
+      const statuses = inStatuses
+        ? inStatuses.map((x) => {
+            const old = prevStatuses.find((o) => o.code === x.code)
+            return { code: x.code, description: x.description ? h.text(old?.description, x.description) : x.description === undefined ? (old?.description ?? null) : null }
+          })
+        : prevStatuses
+      if (new Set(statuses.map((x) => x.code)).size !== statuses.length) h.fail('statuses: a status code is listed twice')
+      const args = rows('args')
+      const members = rows('members')
+      if (h.otherApiRows() + args.length + members.length > DESIGN_LIMITS.apiRowsTotal) h.fail(`args, members: a design holds at most ${DESIGN_LIMITS.apiRowsTotal} arguments and fields across its APIs`)
       return {
         ...common,
         method: h.pick('method', 'GET'),
@@ -319,6 +466,19 @@ export function buildDesignElement(kind: DesignKind, h: DesignBuildHelpers): Rec
         errors: h.tx('errors'),
         component: h.ref('component', 'component'),
         stories: h.refList('stories', ['story']),
+        style,
+        apiKind,
+        name,
+        args,
+        members,
+        returns: code('returns', 120),
+        statuses: style === 'rest' ? statuses : [],
+        change: h.pick('change', 'new'),
+        extends: code('extends', 300),
+        consumers: h.refList('consumers', ['component']),
+        // An example is made-up data, shown as code: masked like every model text, never translated.
+        // Line breaks as \n only (1.100.0 re-review RM1): a lone \r is a line break to Markdown and would end the code block.
+        example: redactSecretsInProse(String(h.pick('example', '')).replace(/\r\n?/g, '\n')).slice(0, 3000),
       }
     }
     case 'decision': {
@@ -360,6 +520,7 @@ export function dropDesignRefs(m: Record<DesignListKey, unknown[]>, gone: string
   for (const a of m.apis as WsApi[]) {
     if (a.component === gone) a.component = null
     a.stories = a.stories.filter((x) => x !== gone)
+    a.consumers = a.consumers.filter((x) => x !== gone)
   }
 }
 

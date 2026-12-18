@@ -1,4 +1,5 @@
-import { DESIGN_KIND_INFO, DESIGN_KINDS, dropDesignRefs, type DesignBasedOn, type DesignListKey, type WsComponent, type WsSequence } from './design-model.js'
+import { apiBadge, apiLabel, apiSnippet, isApiType } from './api-spec.js'
+import { DESIGN_KIND_INFO, DESIGN_KINDS, dropDesignRefs, type DesignBasedOn, type DesignListKey, type WsApi, type WsApiField, type WsComponent, type WsSequence } from './design-model.js'
 import type { DesignData, DesignSectionKey, ViewDiagram } from './task-views.js'
 import {
   allElements,
@@ -18,6 +19,7 @@ import {
   type WsListKey,
   type WsOp,
   type WsText,
+  noNoteMarks,
 } from './workspace.js'
 
 /**
@@ -125,7 +127,7 @@ export function traceability(m: WorkspaceModel): TraceRow[] {
     const row = {
       story: s.id,
       title: shown(s.title) || shown(s.want),
-      apis: by(m.apis, s.id),
+      apis: by(apiOperations(m), s.id),
       tables: by(m.tables, s.id),
       screens: by(screensOf(m), s.id),
       sequences: by(m.sequences, s.id),
@@ -135,16 +137,28 @@ export function traceability(m: WorkspaceModel): TraceRow[] {
   })
 }
 
+/**
+ * The API elements that are operations (1.100.0): endpoints, queries, mutations, events. A type, an input or an enum
+ * serves stories through the operations that use it, so it is not asked to name any.
+ */
+export const apiOperations = (m: WorkspaceModel): WsApi[] => m.apis.filter((a) => !isApiType(a))
+
 /** Design elements no story asks for: nothing built that nobody asked for (§5.2). */
 export function untracedDesign(m: WorkspaceModel): string[] {
-  return [...m.apis, ...m.tables, ...m.sequences].filter((x) => !x.stories.length).map((x) => x.id)
+  return [...apiOperations(m), ...m.tables, ...m.sequences].filter((x) => !x.stories.length).map((x) => x.id)
 }
 
 /** What a design version still lacks, each problem naming its element first (the AI's self-check, §6.2). */
 export function checkDesign(m: WorkspaceModel): string[] {
   const out: string[] = []
   for (const r of traceability(m)) if (!r.carried) out.push(`${r.story}: no API, table, screen or sequence carries this story`)
-  for (const a of m.apis) if (!a.stories.length) out.push(`${a.id}: the API serves no story`)
+  for (const a of apiOperations(m)) if (!a.stories.length) out.push(`${a.id}: the API serves no story`)
+  for (const a of m.apis) {
+    if (a.style !== 'rest' && !a.name.trim()) out.push(`${a.id}: the ${a.style} ${a.apiKind ?? 'element'} has no name`)
+    if (a.style === 'graphql' && (a.apiKind === 'query' || a.apiKind === 'mutation' || a.apiKind === 'subscription') && !a.returns.trim()) out.push(`${a.id}: the ${a.apiKind} says no return type`)
+    if (isApiType(a) && !a.members.length && a.change !== 'reused') out.push(`${a.id}: the ${a.apiKind} has no fields or values`)
+    if (a.style === 'event' && a.apiKind === 'event' && !a.component) out.push(`${a.id}: the event names no producer (component)`)
+  }
   for (const t of m.tables) {
     if (!t.columns.length) out.push(`${t.id}: the table has no columns`)
     if (!t.stories.length) out.push(`${t.id}: the table serves no story`)
@@ -163,7 +177,7 @@ export function designCompleteness(m: WorkspaceModel): { key: 'traced' | 'apis' 
   const tr = traceability(m)
   return [
     { key: 'traced', done: tr.filter((r) => r.carried).length, total: tr.length },
-    { key: 'apis', done: m.apis.filter((a) => a.stories.length).length, total: m.apis.length },
+    { key: 'apis', done: apiOperations(m).filter((a) => a.stories.length).length, total: apiOperations(m).length },
     { key: 'tables', done: m.tables.filter((t) => t.columns.length).length, total: m.tables.length },
     { key: 'answered', done: m.questions.filter((q) => q.answer && shown(q.answer).trim()).length, total: m.questions.length },
   ]
@@ -289,7 +303,19 @@ const D = {
     existing: 'มีอยู่แล้ว',
     newTable: 'ตารางใหม่',
     cols: ['คอลัมน์', 'ชนิด', 'คีย์', 'ว่างได้', 'สถานะ', 'หมายเหตุ'],
-    apiCols: ['API', 'เมธอด', 'Path', 'ทำอะไร', 'Story'],
+    apiCols: ['API', 'ชนิด', 'ชื่อหรือ Path', 'ทำอะไร', 'เทียบของเดิม', 'Story'],
+    fieldCols: ['ชื่อ', 'ชนิด', 'ต้องมี', 'คำอธิบาย'],
+    args: 'อาร์กิวเมนต์และพารามิเตอร์',
+    members: 'ฟิลด์',
+    values: 'ค่า',
+    returns: 'คืนค่า',
+    statuses: 'รหัสสถานะ',
+    extendsLabel: 'ต่อยอดหรือใช้จาก',
+    producer: 'ผู้ส่ง',
+    consumers: 'ผู้รับ',
+    example: 'ตัวอย่าง (สมมุติ)',
+    apiChange: { new: 'ใหม่', changed: 'แก้ของเดิม', reused: 'ใช้ของเดิม' },
+    style: { rest: 'REST', graphql: 'GraphQL', grpc: 'gRPC', event: 'Event / Message', websocket: 'WebSocket' },
     request: 'คำขอ',
     response: 'ผลตอบกลับ',
     errors: 'ข้อผิดพลาด',
@@ -326,7 +352,19 @@ const D = {
     existing: 'existing',
     newTable: 'new table',
     cols: ['Column', 'Type', 'Key', 'Nullable', 'Mark', 'Note'],
-    apiCols: ['API', 'Method', 'Path', 'What it does', 'Stories'],
+    apiCols: ['API', 'Kind', 'Name or path', 'What it does', 'Against the existing', 'Stories'],
+    fieldCols: ['Name', 'Type', 'Required', 'Description'],
+    args: 'Arguments and parameters',
+    members: 'Fields',
+    values: 'Values',
+    returns: 'Returns',
+    statuses: 'Status codes',
+    extendsLabel: 'Extends or reuses',
+    producer: 'Producer',
+    consumers: 'Consumers',
+    example: 'Example (made up)',
+    apiChange: { new: 'new', changed: 'changed', reused: 'reused' },
+    style: { rest: 'REST', graphql: 'GraphQL', grpc: 'gRPC', event: 'Events and messages', websocket: 'WebSocket' },
     request: 'Request',
     response: 'Response',
     errors: 'Errors',
@@ -354,6 +392,50 @@ const cell = (s: string) => srsInline(s).replace(/\|/g, '\\|') || ' '
 const codeSpan = (s: string) => {
   const one = s.replace(/[`|\r\n]+/g, ' ').trim()
   return one ? `\`${one}\`` : ' '
+}
+
+/** A fence that no run of backticks in `code` closes early. */
+const fenceFor = (code: string) => '`'.repeat(Math.max(3, ...[...code.matchAll(/`+/g)].map((x) => x[0].length + 1)))
+
+/** One API element in the document (1.100.0): its fields as tables, what it extends, and its spec as code. */
+function apiDetail(a: WsApi, h: (typeof D)['th'] | (typeof D)['en'], m: WorkspaceModel): string[] {
+  const out = [`#### ${a.id} ${codeSpan(`${apiBadge(a)} ${apiLabel(a)}`)}`, '']
+  const sh = (t: WsText | null | undefined) => (t ? srsInline(shown(t)) : '')
+  if (shown(a.title).trim()) out.push(sh(a.title), '')
+  if (a.detail && shown(a.detail).trim()) out.push(srsBlock(shown(a.detail)), '')
+  const name = (id: string) => {
+    const c = m.components.find((x) => x.id === id)
+    return c ? `${id} ${srsInline(shown(c.title))}` : id
+  }
+  const facts = [
+    a.extends.trim() && `${h.extendsLabel}: ${codeSpan(a.extends)}`,
+    a.returns.trim() && `${h.returns}: ${codeSpan(a.returns)}`,
+    a.component && `${a.style === 'event' || a.style === 'websocket' ? h.producer : 'Component'}: ${name(a.component)}`,
+    a.consumers.length && `${h.consumers}: ${a.consumers.map(name).join(', ')}`,
+    a.request && `${h.request}: ${sh(a.request)}`,
+    a.response && `${h.response}: ${sh(a.response)}`,
+    a.errors && `${h.errors}: ${sh(a.errors)}`,
+  ].filter(Boolean)
+  if (facts.length) out.push(...facts.map((x) => `- ${x}`), '')
+  const table = (label: string, rows: WsApiField[]) => {
+    if (!rows.length) return
+    out.push(`**${label}**`, '', `| ${h.fieldCols.join(' | ')} |`, `|${h.fieldCols.map(() => ' --- ').join('|')}|`)
+    for (const r of rows) out.push(`| ${codeSpan(r.in ? `${r.name} (${r.in})` : r.name)} | ${codeSpan(r.type)} | ${r.required ? h.yes : h.no} | ${r.description ? cell(shown(r.description)) : ' '}${r.mark !== 'existing' && a.change === 'changed' ? ` (${h.mark[r.mark]})` : ''} |`)
+    out.push('')
+  }
+  table(h.args, a.args)
+  table(a.apiKind === 'enum' ? h.values : h.members, a.members)
+  if (a.statuses.length) out.push(`**${h.statuses}:** ${a.statuses.map((s) => `${s.code}${s.description ? ` ${srsInline(shown(s.description))}` : ''}`).join(' · ')}`, '')
+  const snip = apiSnippet(a)
+  const f = fenceFor(snip.text)
+  out.push(`${f}${snip.lang}`, snip.text, f, '')
+  if (a.example.trim()) {
+    // Free text, so an indented code block (1.100.0 review M1): every line starts with four spaces, so none of it can
+    // close a fence, open one, or read as a heading to a reader that cuts the document at its headings. Lines are cut
+    // where Markdown cuts them, a lone \r too (re-review RM1).
+    out.push(`**${h.example}:**`, '', ...a.example.trim().split(/\r\n?|\n/).map((l) => `    ${l.replace(/\t/g, '  ')}`.trimEnd() || '    '), '')
+  }
+  return out
 }
 
 /** The design document cut at its diagrams (the preview draws only these, made by code from the model). */
@@ -401,18 +483,13 @@ export function designParts(m: WorkspaceModel, o: DesignDocOptions): SrsPart[] {
 
   out.push(`## ${h.api}`, '')
   if (!m.apis.length) out.push(h.none, '')
-  else {
+  for (const style of [...new Set(m.apis.map((a) => a.style))]) {
+    const group = m.apis.filter((a) => a.style === style)
+    out.push(`### ${h.style[style]}`, '')
     out.push(`| ${h.apiCols.join(' | ')} |`, `|${h.apiCols.map(() => ' --- ').join('|')}|`)
-    for (const a of m.apis) out.push(`| ${a.id} | ${a.method} | ${codeSpan(a.path)} | ${cell(shown(a.title))} | ${list(a.stories)} |`)
+    for (const a of group) out.push(`| ${a.id} | ${apiBadge(a)} | ${codeSpan(apiLabel(a))} | ${cell(shown(a.title))} | ${h.apiChange[a.change]} | ${list(a.stories)} |`)
     out.push('')
-    for (const a of m.apis) {
-      const parts = [
-        a.request && `${h.request}: ${sh(a.request)}`,
-        a.response && `${h.response}: ${sh(a.response)}`,
-        a.errors && `${h.errors}: ${sh(a.errors)}`,
-      ].filter(Boolean)
-      if (parts.length) out.push(`**${a.id}** ${codeSpan(`${a.method} ${a.path}`)}`, '', ...parts.map((x) => `- ${x}`), '')
-    }
+    for (const a of group) out.push(...apiDetail(a, h, m))
   }
 
   out.push(`## ${h.screens}`, '')
@@ -463,14 +540,14 @@ export function designParts(m: WorkspaceModel, o: DesignDocOptions): SrsPart[] {
   const parts: SrsPart[] = []
   let md: string[] = []
   const flush = () => {
-    if (md.length) parts.push({ kind: 'md', text: md.join('\n') })
+    if (md.length) parts.push({ kind: 'md', text: noNoteMarks(md.join('\n')) })
     md = []
   }
   for (const x of out) {
     if (typeof x === 'string') md.push(x)
     else {
       flush()
-      parts.push({ kind: 'mermaid', code: x.mermaid })
+      parts.push({ kind: 'mermaid', code: noNoteMarks(x.mermaid, 'mermaid') })
     }
   }
   flush()
@@ -525,7 +602,10 @@ export function toDesignData(m: WorkspaceModel): DesignData {
       section('overview', [...m.components.map((c) => line(c.id, c.title)), ...m.sequences.map((s) => line(s.id, s.title))]),
       section('screens', screensOf(m).map((s) => line(s.id, s.title))),
       section('data', m.tables.map((t) => `${t.id} ${shown(t.title)}${t.columns.length ? ` (${t.columns.map((c) => c.name).join(', ')})` : ''}`)),
-      section('api', m.apis.map((a) => `${a.id} ${a.method} ${a.path} — ${shown(a.title)}`)),
+      section(
+        'api',
+        m.apis.map((a) => `${a.id} ${apiBadge(a)} ${apiLabel(a)}${a.returns.trim() ? `: ${a.returns.trim()}` : ''} (${a.change}) — ${shown(a.title)}`),
+      ),
       section('risks', [...m.risks.map((r) => line(r.id, r.title)), ...m.decisions.map((d) => line(d.id, d.title))]),
     ],
     diagram: nodes.length ? ({ nodes, edges } satisfies ViewDiagram) : null,

@@ -162,7 +162,7 @@ export const EDIT_FIELDS: Record<WsKind, string[]> = {
   component: ['title', 'type', 'tech', 'uses', 'stories', 'detail'],
   sequence: ['title', 'participants', 'messages', 'stories', 'detail'],
   table: ['title', 'existing', 'columns', 'stories', 'detail'],
-  api: ['method', 'path', 'title', 'component', 'request', 'response', 'errors', 'stories', 'detail'],
+  api: ['style', 'apiKind', 'method', 'path', 'name', 'title', 'change', 'extends', 'returns', 'args', 'members', 'statuses', 'component', 'consumers', 'stories', 'example', 'request', 'response', 'errors', 'detail'],
   decision: ['title', 'status', 'context', 'options', 'consequences', 'detail'],
   risk: ['title', 'level', 'mitigation', 'detail'],
   impact: ['title', 'area', 'change', 'detail'],
@@ -205,6 +205,40 @@ export const ROWS: Record<string, { key: string; cols: { k: string; type: 'text'
     texts: ['label'],
     grid: '140px 1fr auto',
   },
+  // 1.100.0: an API's arguments (REST parameters with their place), its fields or values, its status codes.
+  args: {
+    key: 'name',
+    cols: [
+      { k: 'name', type: 'text' },
+      { k: 'type', type: 'text' },
+      { k: 'required', type: 'check' },
+      { k: 'in', type: 'select' },
+      { k: 'description', type: 'text' },
+    ],
+    texts: ['description'],
+    grid: '1fr 1.3fr 44px 100px 1.4fr auto',
+  },
+  members: {
+    key: 'name',
+    cols: [
+      { k: 'name', type: 'text' },
+      { k: 'type', type: 'text' },
+      { k: 'required', type: 'check' },
+      { k: 'mark', type: 'select' },
+      { k: 'description', type: 'text' },
+    ],
+    texts: ['description'],
+    grid: '1fr 1.3fr 44px 110px 1.4fr auto',
+  },
+  statuses: {
+    key: 'code',
+    cols: [
+      { k: 'code', type: 'text' },
+      { k: 'description', type: 'text' },
+    ],
+    texts: ['description'],
+    grid: '90px 1fr auto',
+  },
   transitions: {
     key: 'from',
     cols: [
@@ -218,6 +252,41 @@ export const ROWS: Record<string, { key: string; cols: { k: string; type: 'text'
   },
 }
 
+/**
+ * Which of an API's fields the editor shows for its style and kind (1.100.0): a REST endpoint its method, path,
+ * parameters and status codes; a GraphQL operation its name, arguments and return type; a type its fields; an event
+ * its topic, payload, producer and consumers. Fields the style does not use are kept as they are.
+ */
+export function apiFieldShown(k: string, form: ElementForm): boolean {
+  const style = String(form.style ?? 'rest')
+  const kind = form.apiKind as string | null | undefined
+  const type = kind === 'type' || kind === 'input' || kind === 'enum' || (style === 'grpc' && kind === 'message')
+  switch (k) {
+    case 'apiKind':
+      return style !== 'rest'
+    case 'method':
+    case 'statuses':
+      return style === 'rest'
+    case 'request':
+    case 'response':
+    case 'errors':
+      // The free-text fields of a design from before 1.100.0: shown while they hold something.
+      return style === 'rest' && !!String(form[k] ?? '').trim()
+    case 'path':
+      return style === 'rest' || style === 'websocket'
+    case 'args':
+      return !type && kind !== 'event'
+    case 'returns':
+      return !type
+    case 'consumers':
+      return style === 'event' || style === 'websocket'
+    case 'stories':
+      return !type
+    default:
+      return true
+  }
+}
+
 /** A row of a list field as the form edits it (texts as plain strings). */
 function rowForm(field: string, r: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = {}
@@ -226,14 +295,15 @@ function rowForm(field: string, r: Record<string, unknown>): Record<string, unkn
 }
 /** A blank row of a list field. */
 export function blankRow(field: string): Record<string, unknown> {
-  return Object.fromEntries(ROWS[field]!.cols.map((c) => [c.k, c.type === 'check' ? false : c.k === 'type' ? 'text' : c.k === 'card' ? 'one-many' : c.type === 'select' ? null : '']))
+  return Object.fromEntries(ROWS[field]!.cols.map((c) => [c.k, c.type === 'check' ? false : c.k === 'type' && c.type === 'select' ? 'text' : c.k === 'card' ? 'one-many' : c.k === 'mark' ? 'new' : c.type === 'select' ? null : '']))
 }
 /** The rows to send: without the ones missing their key, with texts trimmed and empty optional texts as null. */
 function cleanRows(field: string, rows: Record<string, unknown>[]): Record<string, unknown>[] {
   const def = ROWS[field]!
   return rows
-    .filter((r) => typeof r[def.key] === 'string' && (r[def.key] as string).trim())
-    .map((r) => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, typeof v === 'string' ? (v.trim() || (k === def.key || field === 'states' ? v.trim() : null)) : v])))
+    .filter((r) => (typeof r[def.key] === 'string' && (r[def.key] as string).trim()) || typeof r[def.key] === 'number')
+    // A status code is a number (1.100.0): typed into a text field, it is sent as one.
+    .map((r) => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, field === 'statuses' && k === 'code' ? Number(v) : typeof v === 'string' ? (v.trim() || (k === def.key || field === 'states' ? v.trim() : null)) : v])))
 }
 
 /** Why the chat is closed, as an i18n key (null: open). */
@@ -308,4 +378,19 @@ export function workspaceErrorKey(reason: string | undefined, status?: number): 
   if (reason === 'not_a_requirement') return 'workspace.error.notARequirement'
   if (reason === 'no_workspace') return 'workspace.error.noWorkspace'
   return 'workspace.error.failed'
+}
+
+/**
+ * A chat step's label with each long path cut to its end (1.100.0): "อ่านไฟล์ …/graphql/patientAllergy.graphqls". The
+ * full label goes in the title (hover); the panel never scrolls sideways for a path.
+ */
+export function shortStepLabel(label: string, max = 44): string {
+  return label.replace(/(?:[\w.@~+-]+\/)+[\w.@~+-]*/g, (p) => {
+    if (p.length <= max) return p
+    const parts = p.split('/').filter(Boolean)
+    let tail = parts.pop() ?? ''
+    while (parts.length && tail.length + parts.at(-1)!.length + 1 <= max - 2) tail = `${parts.pop()}/${tail}`
+    if (tail.length > max - 2) tail = `${tail.slice(0, Math.ceil((max - 3) / 2))}…${tail.slice(-Math.floor((max - 3) / 2))}`
+    return `…/${tail}`
+  })
 }

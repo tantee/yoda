@@ -6,7 +6,8 @@ import { markdownSegments, renderMarkdown } from '~/utils/markdown'
 /**
  * `links: false`: no link is made (Markdown links and bare addresses stay text), for documents others wrote.
  * `diagrams` (1.95.1): a top-level ```` ```mermaid ```` block is drawn as a diagram (the requirements and design
- * documents handed in from a workspace), with its source behind a toggle; see `markdownSegments`.
+ * documents handed in from a workspace), with its source behind a toggle; see `markdownSegments`. Such a document is
+ * written by Yoda and carries no machine note, so none is stripped from it (1.100.0 re-review 2, RRM1).
  */
 const props = withDefaults(defineProps<{ source: string; links?: boolean; diagrams?: boolean }>(), { links: true, diagrams: false })
 const { t } = useI18n()
@@ -33,7 +34,7 @@ watch(
 )
 // markdown-it runs with html disabled, so this is the one place v-html is allowed.
 const html = computed(() => (props.diagrams ? '' : renderMarkdown(props.source ?? '', { links: props.links })))
-const segments = computed(() => (props.diagrams ? markdownSegments(props.source ?? '', { links: props.links }) : []))
+const segments = computed(() => (props.diagrams ? markdownSegments(props.source ?? '', { links: props.links, notes: false }) : []))
 const originalHtml = computed(() => (original.value ? renderMarkdown(original.value.text, { links: props.links }) : ''))
 const originalLang = computed(() => (original.value?.lang === 'th' ? t('settings.option.th') : t('settings.option.en')))
 </script>
@@ -93,7 +94,9 @@ const originalLang = computed(() => (original.value?.lang === 'th' ? t('settings
 .markdown-view :deep(code) { background: rgba(128, 128, 128, 0.12); padding: 0 0.25rem; border-radius: 3px; }
 .markdown-view :deep(pre code) { background: none; padding: 0; }
 .markdown-view :deep(blockquote) { border-left: 3px solid rgba(128, 128, 128, 0.4); padding-left: 0.75rem; }
-.markdown-view :deep(table) { border-collapse: collapse; }
+.markdown-view :deep(pre) { max-width: 100%; }
+/* 1.100.0: a wide table scrolls inside its column rather than pushing the page or a panel wider. */
+.markdown-view :deep(table) { border-collapse: collapse; display: block; max-width: 100%; overflow-x: auto; }
 .markdown-view :deep(th),
 .markdown-view :deep(td) { border: 1px solid rgba(128, 128, 128, 0.4); padding: 0.25rem 0.5rem; }
 .markdown-original-text { border-left: 2px solid rgba(128, 128, 128, 0.3); }

@@ -4,6 +4,45 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.100.0 — 2026-12-19
+
+**The design's API is more than REST, and easy to read.** A design workspace now models the API in the style the
+project's code uses: GraphQL (types, inputs, enums, queries, mutations and subscriptions with their arguments and
+return types), REST (method, path, parameters, bodies and status codes), gRPC, events or messages (topic, payload,
+producer and consumers) and WebSocket. The AI reads the repositories to pick the style (GraphQL schema files, controllers,
+`.proto` files, listeners) instead of asking or assuming REST, reuses the existing operations and types first, and marks
+each one new, changed or reused, naming the schema file or type it extends. Designs made before 1.100.0 open unchanged
+(their APIs read as REST endpoints). No migration. See [docs/design/design-api-kinds.md](docs/design/design-api-kinds.md).
+
+- **API cards.** The API tab shows each operation or type as a card: the kind badge (QUERY, MUTATION, GET, POST,
+  EVENT…), the name or path and its return type, a one-line purpose, new / changed / reused, what it extends, and its
+  arguments and fields as tables (name, type, required, description) with type names linked to their definitions. The
+  spec (GraphQL SDL, OpenAPI, Protobuf or AsyncAPI, written by code from the model) and the made-up example open
+  highlighted, with a copy button; the tab filters by kind and by new, changed or reused, and copies every shown spec.
+- **The hand editor** shows the fields of the API's style: a GraphQL operation's name, arguments and return type, a
+  type's fields or an enum's values, a REST endpoint's parameters (path, query, header, body) and status codes, an
+  event's payload, producer and consumers.
+- **The design document and the hand-off** list the API by style with the same tables and each element's spec as a
+  code block; the dev hand-off reads that document.
+- **The chat fits its panel** (design and requirements): long words and paths wrap, the AI's reply is drawn as
+  Markdown (inline code, code blocks and tables scroll inside the message; no links), and a step's long path is cut
+  to its end with the full path on hover.
+- **Replies in the team's language.** The design and requirements AI write their reply and summary in the team
+  language (Thai here) while the model stays in English; the translation after the turn is now only the fallback, so a
+  Thai team no longer reads an English reply when that translation could not be made.
+- **Security review fixes.** An API example is written in the design document as an indented code block, and the
+  design review view no longer cuts a design at a heading-like line inside a code block, so text in an example or a
+  spec can never move into another section the reviewer approves (M1). Argument and field names and types that look
+  like secrets are refused (L1). A type or return type is a type expression only (no braces, `;`, `=`, `#`, `:`, `/`,
+  `*` or quotes), so it can never close or comment out the copied SDL, proto or YAML (L2). A design holds at most 1,200
+  arguments and fields across its APIs (L3). `extends` is one line (L4). Line breaks are stored as `\n` only and cut
+  where Markdown cuts them (a lone `\r` too). A design document made from a workspace is cut into the review's
+  sections only at its own `##` headings, so an API named `riskScore` stays on the API tab, and it shows no links. Model
+  prose never becomes a heading in the document (a leading `#`, or a line of `-` or `=`, is escaped). The requirements
+  and design documents write no machine-note mark: a `<!--` or `-->` from model text gets a zero-width space, and the
+  portal no longer strips notes from a document made from a workspace, so a note opened in one field and closed in
+  another cannot remove the text between. The task page shows those documents with links off.
+
 ## 1.99.4 — 2026-12-19
 
 **The office image re-review lows.** No changes to the server or the database.

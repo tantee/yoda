@@ -1,7 +1,13 @@
 <script setup lang="ts">
 import { computed, inject, ref, useI18n, watch } from '#imports'
 import {
+  API_CHANGES,
+  apiBadge,
+  apiFilterKind,
+  apiSnippet,
+  apiTypeIndex,
   componentMermaid,
+  isApiType,
   designCompleteness,
   DESIGN_EDIT_KINDS,
   kindOfId,
@@ -94,6 +100,7 @@ function open(id: string) {
 }
 function add(kind: WsKind) {
   target.value = { kind, id: null }
+  newApiStyle.value = null
   editing.value = true
 }
 function save(ops: WsOp[]) {
@@ -179,6 +186,65 @@ const reqLists = computed(() =>
   ).filter(([, list]) => list.length),
 )
 const openQuestions = computed(() => m.value.questions.filter((q) => !q.answer || !shown(q.answer).trim()))
+
+// The API tab (1.100.0): filters, groups by style (the project's main style first), type links, copy.
+const apiKindFilter = ref<string | null>(null)
+const apiChangeFilter = ref<(typeof API_CHANGES)[number] | null>(null)
+const apiCodeOpen = ref(false)
+const apiFlash = ref<string | null>(null)
+const apiTypes = computed(() => apiTypeIndex(m.value.apis))
+const apiKindsPresent = computed(() => {
+  const counts = new Map<string, { key: string; label: string; n: number }>()
+  for (const a of m.value.apis) {
+    const key = apiFilterKind(a)
+    const x = counts.get(key) ?? { key, label: apiBadge(a), n: 0 }
+    x.n++
+    counts.set(key, x)
+  }
+  return [...counts.values()]
+})
+const apiShown = computed(() => m.value.apis.filter((a) => (!apiKindFilter.value || apiFilterKind(a) === apiKindFilter.value) && (!apiChangeFilter.value || a.change === apiChangeFilter.value)))
+const apiStyleCounts = computed(() => {
+  const n = new Map<string, number>()
+  for (const a of m.value.apis) n.set(a.style, (n.get(a.style) ?? 0) + 1)
+  return [...n.entries()].sort((a, b) => b[1] - a[1]).map(([style, k]) => ({ style, n: k }))
+})
+const apiGroups = computed(() =>
+  apiStyleCounts.value
+    .map(({ style }) => ({ style, list: apiShown.value.filter((a) => a.style === style).sort((x, y) => Number(isApiType(x)) - Number(isApiType(y))) }))
+    .filter((g) => g.list.length),
+)
+function gotoApi(id: string) {
+  if (!apiShown.value.some((a) => a.id === id)) {
+    apiKindFilter.value = null
+    apiChangeFilter.value = null
+  }
+  apiFlash.value = id
+  setTimeout(() => {
+    document.getElementById(`wd-api-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  }, 50)
+  setTimeout(() => {
+    if (apiFlash.value === id) apiFlash.value = null
+  }, 1800)
+}
+const copiedAll = ref(false)
+async function copyAll() {
+  const text = apiShown.value.map((a) => `# ${a.id}\n${apiSnippet(a).text}`).join('\n\n')
+  try {
+    await navigator.clipboard.writeText(text)
+    copiedAll.value = true
+    setTimeout(() => (copiedAll.value = false), 2000)
+  } catch {
+    apiCodeOpen.value = true
+  }
+}
+/** A new API starts in the style the design uses most (the project's, read from the code by the AI's draft). */
+function addApi() {
+  target.value = { kind: 'api', id: null }
+  newApiStyle.value = apiStyleCounts.value[0]?.style ?? null
+  editing.value = true
+}
+const newApiStyle = ref<string | null>(null)
 
 const tabs = computed(() => [
   { key: 'overview', icon: 'mdi-view-dashboard-outline', label: t('workspace.design.tab.overview'), n: openPins.value.length || null },
@@ -418,28 +484,48 @@ function pickVersion(n: number) {
           </div>
         </section>
 
-        <!-- API -->
+        <!-- API (1.100.0): one card per operation or type, grouped by style, filtered by kind and by new, changed or reused. -->
         <section v-else-if="tab === 'api'" class="ws-card" data-testid="wd-apis">
           <header class="ws-card__head">
             <v-icon icon="mdi-api" size="18" aria-hidden="true" /><h2 class="text-subtitle-2">{{ t('workspace.design.tab.api') }}</h2>
+            <span v-for="g in apiStyleCounts" :key="g.style" class="wd-style-chip text-caption" :data-testid="`wd-api-style-${g.style}`">{{ t(`workspace.design.api.style.${g.style}`) }} {{ g.n }}</span>
             <v-spacer />
-            <v-btn v-if="canEdit" size="small" variant="text" color="primary" prepend-icon="mdi-plus" @click="add('api')">{{ t('workspace.tree.add') }}</v-btn>
+            <v-btn v-if="apiShown.length" size="small" variant="text" prepend-icon="mdi-content-copy" data-testid="wd-api-copy-all" @click="copyAll">{{ copiedAll ? t('workspace.design.api.copied') : t('workspace.design.api.copyAll') }}</v-btn>
+            <v-btn v-if="canEdit" size="small" variant="text" color="primary" prepend-icon="mdi-plus" data-testid="wd-add-api" @click="addApi">{{ t('workspace.tree.add') }}</v-btn>
           </header>
           <div class="ws-card__body">
             <p v-if="!m.apis.length" class="text-body-2 text-medium-emphasis mb-0">{{ t('workspace.design.empty.apis') }}</p>
-            <WorkspaceDesignElement
-              v-for="a in m.apis"
-              :key="a.id"
-              :id="a.id"
-              :title="`${a.method} ${a.path}`"
-              :sub="[shown(a.title), a.component ? nameOf(a.component) : '', storiesLine(a.stories)].filter(Boolean).join(' · ')"
-              :mark="mark(a.id)"
-              :pins="pinsOf(a.id)"
-              :can-pin="canPin"
-              mono
-              @open="open(a.id)"
-              @pin="pinFor(a.id)"
-            />
+            <template v-else>
+              <div class="wd-api-filters" data-testid="wd-api-filters">
+                <div class="wd-api-filters__group" role="group" :aria-label="t('workspace.design.api.filterKind')">
+                  <button type="button" class="wd-filter" :class="{ 'wd-filter--on': !apiKindFilter }" :aria-pressed="!apiKindFilter" @click="apiKindFilter = null">{{ t('workspace.design.api.all') }}</button>
+                  <button v-for="k in apiKindsPresent" :key="k.key" type="button" class="wd-filter wd-filter--mono" :class="{ 'wd-filter--on': apiKindFilter === k.key }" :aria-pressed="apiKindFilter === k.key" :data-testid="`wd-api-filter-${k.key}`" @click="apiKindFilter = apiKindFilter === k.key ? null : k.key">{{ k.label }} <span class="wd-filter__n">{{ k.n }}</span></button>
+                </div>
+                <div class="wd-api-filters__group" role="group" :aria-label="t('workspace.design.api.filterChange')">
+                  <button v-for="c in API_CHANGES" :key="c" type="button" class="wd-filter" :class="[`wd-filter--${c}`, { 'wd-filter--on': apiChangeFilter === c }]" :aria-pressed="apiChangeFilter === c" :data-testid="`wd-api-filter-${c}`" @click="apiChangeFilter = apiChangeFilter === c ? null : c">{{ t(`workspace.design.apiChange.${c}`) }} <span class="wd-filter__n">{{ m.apis.filter((a) => a.change === c).length }}</span></button>
+                </div>
+                <v-switch v-model="apiCodeOpen" :label="t('workspace.design.api.showCode')" color="primary" density="compact" hide-details inset class="wd-api-filters__code" data-testid="wd-api-show-code" />
+              </div>
+              <p v-if="!apiShown.length" class="text-body-2 text-medium-emphasis my-3">{{ t('workspace.design.api.noneShown') }}</p>
+              <div v-for="g in apiGroups" :key="g.style" class="wd-api-group" :data-testid="`wd-api-group-${g.style}`">
+                <h3 class="wd-api-group__title text-overline">{{ t(`workspace.design.api.style.${g.style}`) }}</h3>
+                <WorkspaceDesignApiCard
+                  v-for="a in g.list"
+                  :key="a.id"
+                  :api="a"
+                  :types="apiTypes"
+                  :name-of="nameOf"
+                  :mark="mark(a.id)"
+                  :pins="pinsOf(a.id)"
+                  :can-pin="canPin"
+                  :code-open="apiCodeOpen"
+                  :flash="apiFlash === a.id"
+                  @open="open(a.id)"
+                  @pin="pinFor(a.id)"
+                  @goto="gotoApi"
+                />
+              </div>
+            </template>
           </div>
         </section>
 
@@ -564,7 +650,7 @@ function pickVersion(n: number) {
       </div>
     </div>
 
-    <WorkspaceEditDialog v-model="editing" :model="model" :target="target" :can-edit="targetEditable" :busy="saving" :error="editError" @save="save" />
+    <WorkspaceEditDialog v-model="editing" :model="model" :target="target" :new-api-style="newApiStyle" :can-edit="targetEditable" :busy="saving" :error="editError" @save="save" />
     <WorkspaceDesignNoteDialog
       v-model="noteOpen"
       :mode="noteFor.mode"
@@ -632,4 +718,14 @@ function pickVersion(n: number) {
 .wd-pin:last-child { border-bottom: 0; }
 .wd-pin__el { font-family: ui-monospace, monospace; font-size: 12px; background: rgba(176, 120, 0, 0.12); border: 0; border-radius: 6px; padding: 2px 6px; cursor: pointer; flex: none; }
 .wd-pin__text { flex: 1; min-width: 0; overflow-wrap: anywhere; white-space: pre-line; }
+.wd-style-chip { padding: 1px 8px; border-radius: 999px; background: #E8F0FB; color: #1A3A6B; font-weight: 500; }
+.wd-api-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding-bottom: 10px; margin-bottom: 6px; border-bottom: 1px solid rgba(26, 36, 51, 0.07); }
+.wd-api-filters__group { display: flex; flex-wrap: wrap; gap: 6px; }
+.wd-api-filters__code { flex: none; margin-left: auto; }
+.wd-filter { font-size: 12.5px; padding: 3px 10px; border-radius: 999px; border: 1px solid rgba(26, 36, 51, 0.16); background: #fff; color: #3D4A5C; cursor: pointer; }
+.wd-filter--mono { font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 11.5px; font-weight: 600; letter-spacing: 0.03em; }
+.wd-filter--on { background: #1A3A6B; border-color: #1A3A6B; color: #fff; }
+.wd-filter__n { opacity: 0.7; font-weight: 400; margin-left: 2px; }
+.wd-api-group + .wd-api-group { margin-top: 18px; }
+.wd-api-group__title { color: rgba(26, 36, 51, 0.72); margin: 8px 0 6px; line-height: 1.4; }
 </style>

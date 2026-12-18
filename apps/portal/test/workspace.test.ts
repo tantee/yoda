@@ -1,21 +1,24 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { renderToString } from '@vue/test-utils'
-import { applyOps, emptyModel, srsMarkdown, NFR_CATEGORIES, PRIORITIES, WS_KINDS, FLOW_NODE_TYPES, COMPONENT_TYPES, MESSAGE_KINDS, COLUMN_MARKS, DECISION_STATUSES, RISK_LEVELS, IMPACT_AREAS, IMPACT_CHANGES, type WsOp } from '@yoda/shared'
+import { applyOps, emptyModel, srsMarkdown, NFR_CATEGORIES, PRIORITIES, WS_KINDS, FLOW_NODE_TYPES, COMPONENT_TYPES, MESSAGE_KINDS, COLUMN_MARKS, DECISION_STATUSES, RISK_LEVELS, IMPACT_AREAS, IMPACT_CHANGES, API_CHANGES, API_STYLES, type WsOp } from '@yoda/shared'
 import { describe, expect, it } from 'vitest'
 import { defineComponent, h } from 'vue'
 import { createVuetify } from 'vuetify'
 import * as components from 'vuetify/components'
 import Chat from '../app/components/workspace/Chat.vue'
+import DesignApiCard from '../app/components/workspace/design/ApiCard.vue'
 import DesignElement from '../app/components/workspace/design/Element.vue'
+import EditDialog from '../app/components/workspace/EditDialog.vue'
+import MarkdownView from '../app/components/MarkdownView.vue'
 import DesignScreen from '../app/components/workspace/design/Screen.vue'
 import History from '../app/components/workspace/History.vue'
 import Questions from '../app/components/workspace/Questions.vue'
 import StoryMap from '../app/components/workspace/StoryMap.vue'
-import { d3, designView, diffD3 } from '../app/mockups/workspace/design-sample'
+import { d3, designView, dGraphql, diffD3, diffGraphql, longChatMessages, longWorking } from '../app/mockups/workspace/design-sample'
 import { diff7, sampleView, v6, v7 } from '../app/mockups/workspace/sample'
 import { renderMarkdown } from '../app/utils/markdown'
 import { frameLoadGuard, MOCK_FRAME_SANDBOX } from '../app/utils/mockFrame'
-import { chatClosedKey, EDIT_FIELDS, editOps, formOf, requirementTree, storyMap, workspaceErrorKey } from '../app/utils/workspace'
+import { apiFieldShown, chatClosedKey, EDIT_FIELDS, editOps, formOf, requirementTree, shortStepLabel, storyMap, workspaceErrorKey } from '../app/utils/workspace'
 
 // The requirements workspace (1.89.0): docs/design/requirements-workspace.md phase 1.
 
@@ -23,7 +26,7 @@ const load = (f: string) => JSON.parse(readFileSync(new URL(`../i18n/locales/${f
 const LOCALES = { th: load('th.json'), en: load('en.json') }
 const lookup = (o: unknown, key: string): unknown => key.split('.').reduce<unknown>((a, k) => (a && typeof a === 'object' ? (a as Record<string, unknown>)[k] : undefined), o)
 const NuxtLink = defineComponent({ props: { to: String }, setup: (p, { slots }) => () => h('a', { href: p.to }, slots.default?.()) })
-const render = (c: unknown, props: Record<string, unknown>) => renderToString(c as never, { props, global: { plugins: [createVuetify({ components })], components: { NuxtLink, WorkspaceDesignElement: DesignElement } } })
+const render = (c: unknown, props: Record<string, unknown>) => renderToString(c as never, { props, global: { plugins: [createVuetify({ components })], components: { NuxtLink, WorkspaceDesignElement: DesignElement, WorkspaceDesignApiCard: DesignApiCard, MarkdownView, AppDialog: { template: '<div><slot /><slot name="actions" /></div>' } } } })
 
 describe('story map and tree', () => {
   it('lays stories out by activity step across and slice down; unplaced ones apart', () => {
@@ -201,6 +204,12 @@ describe('words', () => {
       ...['traced', 'apis', 'tables', 'answered'].map((k) => `workspace.design.completeness.${k}`),
       ...['traced', 'apis', 'pins'].map((k) => `workspace.doc.check.design.${k}`),
       ...['uses', 'messages', 'columns', 'options'].map((k) => `workspace.design.add.${k}`),
+      // The API kinds (1.100.0).
+      ...API_CHANGES.map((k) => `workspace.design.apiChange.${k}`),
+      ...API_STYLES.flatMap((k) => [`workspace.design.api.style.${k}`, `workspace.design.api.spec.${k}`]),
+      ...['producer', 'component', 'consumers'].map((k) => `workspace.design.api.${k}`),
+      ...['description', 'in', 'mark', 'code', 'name', 'type', 'required'].map((k) => `workspace.rowCol.${k}`),
+      'workspace.field.apiPurpose',
       ...['title', 'empty', 'placeholder', 'suggest1', 'suggest2', 'suggest3'].map((k) => `workspace.design.chat.${k}`),
       ...Object.values(EDIT_FIELDS).flat().map((k) => `workspace.field.${k}`),
       'workspace.field.tableName',
@@ -281,6 +290,89 @@ describe('the design workspace (1.92.0)', () => {
     const risks = await render(DesignScreen, props(v, 'decisions'))
     expect(risks).not.toContain('<script>alert(1)')
     expect(risks).toContain('&lt;script&gt;alert(1)&lt;/script&gt;')
+  })
+})
+
+describe('the chat fits its panel (1.100.0)', () => {
+  it('cuts a long path in a step to its end, the full label on hover', () => {
+    expect(shortStepLabel('อ่านไฟล์ opd/opd-service/src/main/resources/graphql/appointmentRescheduleHistoryWithReasons.graphqls')).toBe('อ่านไฟล์ …/appointmentReschedule…WithReasons.graphqls')
+    expect(shortStepLabel('อ่านไฟล์ his/his-service/src/main/resources/graphql/patientAllergy.graphqls')).toBe('อ่านไฟล์ …/resources/graphql/patientAllergy.graphqls')
+    expect(shortStepLabel('อ่านไฟล์ src/app.ts')).toBe('อ่านไฟล์ src/app.ts')
+    expect(shortStepLabel('ค้นโค้ด opd/opd-service: masterItemByFilter')).toBe('ค้นโค้ด opd/opd-service: masterItemByFilter')
+  })
+
+  it("draws the AI's reply as Markdown without links (code and tables scroll inside), a person's as text, steps shortened", async () => {
+    const msgs = [...longChatMessages, { ...longChatMessages[0]!, id: 'l3', text: 'ดู [ที่นี่](https://attacker.example/x) <b>x</b> ![p](https://attacker.example/p.png)', steps: [] }]
+    const html = await render(Chat, { messages: msgs, ai: sampleView().ai, busy: true, working: longWorking, error: '', design: true })
+    expect(html).toContain('ws-msg__body--md')
+    expect(html).toContain('<pre><code class="language-graphql">')
+    expect(html).toContain('<table>')
+    expect(html).not.toMatch(/<a\b[^>]*attacker/)
+    expect(html).not.toContain('<b>x</b>')
+    // No remote image is fetched on view.
+    expect(html).not.toMatch(/<img\b/)
+    // The person's message stays plain text.
+    expect(html).toContain('ws-msg__body--plain')
+    // The live steps: shortened, the full label in the title.
+    expect(html).toContain('title="อ่านไฟล์ opd/opd-service/src/main/resources/graphql/appointmentRescheduleHistoryWithReasons.graphqls"')
+    expect(html).toContain('อ่านไฟล์ …/appointmentReschedule…WithReasons.graphqls')
+  })
+})
+
+describe('API kinds in the design (1.100.0)', () => {
+  const props = (v = designView({ graphql: true }), tab = 'api') => ({ view: v, viewing: v.headN, model: v.model, diff: diffGraphql, chat: { busy: false, working: [], error: '' }, saving: false, editError: '', doc: { open: false, loading: false, value: null, busy: false, error: '' }, note: { busy: false, error: '' }, initialTab: tab })
+
+  it('shows each operation and type as a card: badge, name, purpose, change, arguments and fields, linked types', async () => {
+    const html = await render(DesignScreen, props())
+    expect(html).toContain('data-testid="wd-api-group-graphql"')
+    expect(html).toContain('data-testid="wd-api-group-rest"')
+    expect(html).toContain('data-testid="wd-api-group-event"')
+    expect(html).toMatch(/wd-api-card-API-7"[\s\S]*?>MUTATION<[\s\S]*?rescheduleAppointment/)
+    expect(html).toContain('workspace.design.apiChange.reused')
+    expect(html).toContain('data-testid="wd-api-type-API-4"')
+    expect(html).toContain('data-testid="wd-api-filter-mutation"')
+    expect(html).toContain('data-testid="wd-api-filter-reused"')
+    expect(html).toContain('data-testid="wd-api-copy-all"')
+    // The old REST endpoints are cards too, their free text kept.
+    expect(html).toMatch(/wd-api-card-API-1"[\s\S]*?>GET<[\s\S]*?\/appointments\/upcoming/)
+    expect(html).toContain('รายการนัด 90 วันข้างหน้า')
+  })
+
+  it('opens the spec highlighted as text: nothing from the model becomes HTML', async () => {
+    const v = designView({ graphql: true })
+    v.model = applyOps(v.model, [{ op: 'update', id: 'API-7', fields: { title: '<img src=x onerror=alert(1)>', example: '{"a": "<script>x</script>"}' } }], 'person').model
+    const html = await render(DesignApiCard, { api: v.model.apis.find((a) => a.id === 'API-7')!, types: new Map([['Appointment', 'API-4']]), nameOf: (id: string) => id, mark: null, pins: 0, canPin: false, codeOpen: true })
+    expect(html).toContain('tk tk--kw')
+    expect(html).toContain('extend')
+    expect(html).not.toContain('<img src=x')
+    expect(html).toContain('&lt;img src=x onerror=alert(1)&gt;')
+  })
+
+  it("the editor shows a style's fields and turns arguments, fields and status codes into operations core takes", async () => {
+    const api = dGraphql.apis.find((a) => a.id === 'API-7')!
+    const before = formOf(api as unknown as Record<string, unknown>)
+    expect(EDIT_FIELDS.api.filter((k) => apiFieldShown(k, before))).toEqual(['style', 'apiKind', 'name', 'title', 'change', 'extends', 'returns', 'args', 'members', 'component', 'stories', 'example', 'detail'])
+    expect(EDIT_FIELDS.api.filter((k) => apiFieldShown(k, { style: 'rest', request: 'x' }))).toEqual(['style', 'method', 'path', 'name', 'title', 'change', 'extends', 'returns', 'args', 'members', 'statuses', 'component', 'stories', 'example', 'request', 'detail'])
+    expect(EDIT_FIELDS.api.filter((k) => apiFieldShown(k, { style: 'event', apiKind: 'event' }))).toEqual(['style', 'apiKind', 'name', 'title', 'change', 'extends', 'returns', 'members', 'component', 'consumers', 'stories', 'example', 'detail'])
+    const after = structuredClone(before)
+    ;(after.args as Record<string, unknown>[]).push({ name: 'notify', type: '', required: false, in: null, description: '' }, { name: '', type: 'X', required: false, in: null, description: '' })
+    const ops = editOps('api', 'API-7', before, after)
+    expect(ops[0]).toMatchObject({ op: 'update', id: 'API-7', fields: { args: [{ name: 'input' }, { name: 'notify', type: null, description: null }] } })
+    const next = applyOps(dGraphql, ops, 'person')
+    expect(next.problems ?? []).toEqual([])
+    expect(next.model.apis.find((a) => a.id === 'API-7')!.args[1]).toMatchObject({ name: 'notify', type: '' })
+
+    const rest = editOps('api', null, {}, { style: 'rest', method: 'POST', path: '/a', title: 'A', change: 'new', args: [], members: [], statuses: [{ code: '201', description: 'ok' }, { code: '', description: '' }], consumers: [], stories: [] })
+    expect(rest[0]).toMatchObject({ op: 'add', fields: { statuses: [{ code: 201, description: 'ok' }] } })
+    expect(applyOps(dGraphql, rest, 'person').model.apis.at(-1)!.statuses).toMatchObject([{ code: 201 }])
+  })
+
+  it('the editor draws a GraphQL mutation with its kind and code fields', async () => {
+    const html = await render(EditDialog, { modelValue: true, model: dGraphql, target: { kind: 'api', id: 'API-7' }, canEdit: true, busy: false, error: '' })
+    expect(html).toContain('data-testid="ws-edit-apiKind"')
+    expect(html).toContain('data-testid="ws-edit-name"')
+    expect(html).not.toContain('data-testid="ws-edit-method"')
+    expect(html).toContain('ws-edit-args-0')
   })
 })
 
