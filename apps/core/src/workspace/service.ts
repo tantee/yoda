@@ -1,6 +1,7 @@
 import {
   answerOps,
   applyOps,
+  contentChangedIds,
   opTargets,
   diffModels,
   emptyModel,
@@ -24,7 +25,9 @@ import {
   type WorkspaceView,
   type WorkspaceVersionSummary,
   type WsDiffEntry,
+  type WsKind,
   type WsOp,
+  type WsText,
   type WsVersionSource,
 } from '@yoda/shared'
 import { and, asc, desc, eq, gte, inArray, isNull, lt, lte, notInArray, sql } from 'drizzle-orm'
@@ -569,6 +572,23 @@ export async function ensureWorkspace(ctx: WorkCtx, item: { id: string; projectI
 // ---------------------------------------------------------------------------------------------------------------
 // Making versions
 
+/**
+ * An AI turn's operations on the head that landed while the AI worked (security review of PR #187, M1). They go on top
+ * of the newer head only when they all still apply and none of them touches an element whose content changed meanwhile;
+ * else `null`: the turn is refused, never kept on its start-based model (that would quietly undo the person's edit).
+ * A box someone only moved is not a change of content: the turn still rebases over it, keeping the new position.
+ */
+export function rebaseTurn(start: WorkspaceModel, now: WorkspaceModel, ops: readonly WsOp[], texts: readonly WsText[], kinds: readonly WsKind[]): WorkspaceModel | null {
+  const moved = contentChangedIds(diffModels(start, now))
+  if (ops.flatMap(opTargets).some((x) => moved.has(x))) return null
+  const re = applyOps(now, ops, 'ai', kinds)
+  if (re.problems.length) return null
+  // The re-applied texts are new objects: carry the translations over.
+  const tr = new Map(texts.map((t) => [t.en, t.team]))
+  for (const t of re.texts) t.team = tr.get(t.en) ?? t.team
+  return re.model
+}
+
 /** A one-line summary of a change, in the team language (built by code from the diff). */
 export function changeSummary(changes: readonly WsDiffEntry[], lang: 'th' | 'en' = 'th'): string {
   const words = lang === 'th' ? { added: 'เพิ่ม', changed: 'แก้', removed: 'ลบ', none: 'ไม่มีการเปลี่ยนแปลง' } : { added: 'added', changed: 'changed', removed: 'removed', none: 'no change' }
@@ -623,13 +643,15 @@ export async function putVersion(ctx: WorkCtx, ws: WorkspaceRow, v: NewVersion, 
     !head.agreedAt &&
     Date.now() - head.updatedAt.getTime() < WORKSPACE_FOLD_MS
   const base = folds ? WorkspaceModel.parse((await lineVersionBefore(tx, ws.id, head.n, line)).model) : headModel
+  // A box only moved is in the history but not counted as a change of the content (1.96.0).
   const changes = diffModels(base, v.model)
+  const content = changes.filter((c) => !c.layout)
   const counts = {
-    added: changes.filter((c) => c.change === 'added').length,
-    changed: changes.filter((c) => c.change === 'changed').length,
-    removed: changes.filter((c) => c.change === 'removed').length,
+    added: content.filter((c) => c.change === 'added').length,
+    changed: content.filter((c) => c.change === 'changed').length,
+    removed: content.filter((c) => c.change === 'removed').length,
   }
-  const summary = (v.summary?.trim() || changeSummary(changes, lang)).slice(0, 300)
+  const summary = (v.summary?.trim() || changeSummary(content.length ? content : changes, lang)).slice(0, 300)
   let n: number
   if (folds) {
     n = head.n
@@ -761,8 +783,11 @@ export async function editWorkspace(deps: WorkDeps, me: Me, id: string, input: {
     if (input.base !== headN) {
       const baseV = await versionOf(ctx.tx, ws.id, input.base)
       const headV = await versionOf(ctx.tx, ws.id, headN)
-      const moved = new Set(diffModels(WorkspaceModel.parse(baseV.model), WorkspaceModel.parse(headV.model)).map((c) => c.id))
-      const clash = input.ops.flatMap(opTargets).filter((x) => moved.has(x))
+      // Only a change of content clashes (1.96.0): a box someone only moved is not, and an operation that only moves a
+      // box never clashes either (where a box sits is not what the other person changed).
+      const moved = contentChangedIds(diffModels(WorkspaceModel.parse(baseV.model), WorkspaceModel.parse(headV.model)))
+      const onlyMoves = (o: WsOp) => o.op === 'update' && Object.keys(o.fields).length > 0 && Object.keys(o.fields).every((k) => k === 'pos')
+      const clash = input.ops.filter((o) => !onlyMoves(o)).flatMap(opTargets).filter((x) => moved.has(x))
       if (clash.length) throw new HttpError(409, { error: 'invalid_state', reason: 'changed_since', ids: [...new Set(clash)], version: headN })
     }
     const head = await versionOf(ctx.tx, ws.id, headN)

@@ -27,7 +27,7 @@ import { projectLanguages, toTeamLanguage } from '../ai/language.js'
 import { decideStep, recordFallback, runStep, type StepDeps, type StepProfile } from '../ai/steps.js'
 import { recordEvent, runWork } from '../work/context.js'
 import { postDesignMessage } from './design-turn.js'
-import { aiBlocked, alternativeOf, canEditWorkspace, endTurn, ensureWorkspace, headOf, lockAlternative, lockWorkspace, projectArchived, putVersion, recentChat, requireEdit, startTurn, turnBusy, versionOf, visibleWorkspace, workspaceView, type AlternativeRow, type WorkspaceRow } from './service.js'
+import { aiBlocked, alternativeOf, rebaseTurn, canEditWorkspace, endTurn, ensureWorkspace, headOf, lockAlternative, lockWorkspace, projectArchived, putVersion, recentChat, requireEdit, startTurn, turnBusy, versionOf, visibleWorkspace, workspaceView, type AlternativeRow, type WorkspaceRow } from './service.js'
 import { lockItem, taskDefinition } from '../work/engine.js'
 import { markPinsSent, openPinsForTurn, sketchScreen, tieTurnRounds } from './screens.js'
 
@@ -62,7 +62,7 @@ export function modelForAi(m: WorkspaceModel): unknown {
     if (v && typeof v === 'object') {
       const o = v as Record<string, unknown>
       if ('team' in o && 'en' in o && Object.keys(o).length === 2) return forAi(o as WsText)
-      // Positions on the diagram canvas (1.95.0) are the people's layout: nothing the AI reads or writes.
+      // Positions on the diagram canvas (1.96.0) are the people's layout: nothing the AI reads or writes.
       return Object.fromEntries(Object.entries(o).filter(([k, x]) => k !== 'seq' && k !== 'pos' && x !== null && !(Array.isArray(x) && !x.length)).map(([k, x]) => [k, flat(x)]))
     }
     return v
@@ -384,18 +384,21 @@ async function runTurn(deps: TurnDeps, me: Me | null, ws: WorkspaceRow, message:
     }
     if (changed && (!line || lockedLine)) {
       // A person's edit landed while the AI worked: the turn's operations go on top of the newer head when they still
-      // apply; else the AI's whole model is kept (the person's edit stays in the history, one restore away).
+      // apply and touch nothing the person changed; else the turn is refused (security review of PR #187, M1: never the
+      // AI's start-based model, which would quietly undo the person's edit). The reply still shows, with a note.
       let model = working
       const headNow = headOf(locked, lockedLine)
       if (headNow !== headOf(ws, line)) {
         const now = WorkspaceModel.parse((await versionOf(ctx.tx, ws.id, headNow)).model)
-        const re = applyOps(now, ops, 'ai', REQUIREMENT_KINDS)
-        if (!re.problems.length) {
-          model = re.model
-          // The re-applied texts are new objects: carry the translations over.
-          const tr = new Map(texts.map((t) => [t.en, t.team]))
-          for (const t of re.texts) t.team = tr.get(t.en) ?? t.team
+        const rebased = rebaseTurn(start, now, ops, texts, REQUIREMENT_KINDS)
+        if (!rebased) {
+          await tieTurnRounds(ctx.tx, sketched, headNow)
+          if (opts.messageId) await markPinsSent(ctx.tx, pins.ids, opts.messageId)
+          await ctx.tx.insert(workspaceMessages).values({ workspaceId: ws.id, authorKind: 'ai', personId: me?.id ?? null, text: `${failText('changed_since')}\n\n${reply}`.slice(0, 4800), aiRunId: runId, alternativeId: line?.id ?? null })
+          if (!me) await recordEvent(ctx, { type: 'workspace.drafted', projectId: ws.projectId, workItemId: ws.workItemId, taskId: ws.taskId, payload: { workspaceId: ws.id, n: null } })
+          return
         }
+        model = rebased
       }
       n = await putVersion(ctx, locked, { model, ops, source: me ? 'chat' : 'draft', authorKind: 'ai', authorId: me?.id ?? null, summary, aiRunId: runId, line: lockedLine }, langs.team)
     }
@@ -413,6 +416,7 @@ function failText(reason: string): string {
       no_ai: 'โครงการนี้ไม่ส่งข้อมูลให้ AI ยังแก้ข้อกำหนดเองบนภาพได้ตามปกติ',
       ai_unavailable: 'ตอนนี้ใช้ AI ไม่ได้ ยังแก้ข้อกำหนดเองบนภาพได้ตามปกติ',
       not_editor: 'ระหว่างที่ AI ทำงาน คุณแก้พื้นที่ทำงานนี้ไม่ได้แล้ว (โครงการถูกเก็บหรือสิทธิ์เปลี่ยน) ข้อกำหนดจึงไม่เปลี่ยน',
+      changed_since: 'ระหว่างที่ AI ทำงาน มีการแก้ข้อกำหนดส่วนเดียวกันบนฉบับใหม่กว่า การเปลี่ยนของ AI รอบนี้จึงไม่ถูกบันทึก (งานที่แก้ไว้ยังอยู่ครบ) ส่งข้อความอีกครั้งเพื่อให้ AI ทำบนฉบับล่าสุดได้',
     }[reason] ?? 'AI ทำรอบนี้ไม่สำเร็จ ไม่มีอะไรเปลี่ยน ลองส่งข้อความอีกครั้งได้'
   )
 }

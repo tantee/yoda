@@ -10890,7 +10890,8 @@
     "change": {
       "added": "Added",
       "changed": "Changed",
-      "removed": "Removed"
+      "removed": "Removed",
+      "layout": "Moved"
     },
     "edit": {
       "new": "New {kind}",

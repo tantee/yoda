@@ -95,7 +95,7 @@ export const NFR_CATEGORIES = ['performance', 'security', 'availability', 'usabi
 export const FLOW_NODE_TYPES = ['start', 'step', 'decision', 'end'] as const
 
 /**
- * Where a box sits on a diagram canvas (the hand layout of the Diagrams tab, 1.95.0): whole pixels, null when the
+ * Where a box sits on a diagram canvas (the hand layout of the Diagrams tab, 1.96.0): whole pixels, null when the
  * box was never placed by hand (the canvas lays it out). The AI never sees it (`modelForAi` leaves it out).
  */
 export const WsPos = z.object({ x: z.number().int().min(-20000).max(20000), y: z.number().int().min(-20000).max(20000) })
@@ -419,7 +419,9 @@ const textOf = (s: string, author: WsAuthor): WsText => (author === 'ai' ? { tea
  */
 function setText(prev: WsText | null | undefined, raw: string, author: WsAuthor, texts: WsText[]): WsText {
   const s = redactSecretsInProse(raw)
-  if (prev && (author === 'ai' ? prev.en === s : prev.team === s)) return prev
+  // A person's unchanged text keeps its English: compared with what they saw (`shown`: the English when the translation
+  // is missing), so a whole flow written back from the canvas does not turn an untranslated label into team text.
+  if (prev && (author === 'ai' ? prev.en === s : prev.team === s || shown(prev) === s)) return prev
   const t = textOf(s, author)
   if (author === 'ai') texts.push(t)
   return t
@@ -754,6 +756,15 @@ function moveStep(m: WorkspaceModel, stepId: string, to: Extract<WsOp, { op: 'mo
   return touched
 }
 
+/** An operation without any position (`pos` on its fields, its nodes or its states). */
+function withoutPositions(op: WsOp): WsOp {
+  if (op.op !== 'add' && op.op !== 'update') return op
+  const strip = (v: unknown): unknown =>
+    Array.isArray(v) ? v.map((x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).filter(([k]) => k !== 'pos')) : x)) : v
+  const fields = Object.fromEntries(Object.entries(op.fields).filter(([k]) => k !== 'pos').map(([k, v]) => [k, k === 'nodes' || k === 'states' ? strip(v) : v]))
+  return { ...op, fields }
+}
+
 /**
  * Applies operations to a copy of the model. Each operation is checked on its own (schema, references, limits): one
  * that fails is skipped with the reason and the rest still apply. The caller keeps the result as one version.
@@ -768,7 +779,8 @@ export function applyOps(model: WorkspaceModel, ops: readonly WsOp[], author: Ws
   const swap = <T>(v: T): T =>
     JSON.parse(JSON.stringify(v), (_k, x) => (typeof x === 'string' && x.startsWith('$') && names.has(x) ? names.get(x) : x)) as T
   ops.slice(0, WS_OPS_MAX).forEach((raw, i) => {
-    const op = swap(raw)
+    // Positions are the people's layout (1.96.0): an AI operation never writes one (its nodes and states keep theirs).
+    const op = author === 'ai' ? withoutPositions(swap(raw)) : swap(raw)
     const label = `operation ${i + 1} (${op.op}${'id' in op ? ` ${op.id}` : ` ${op.kind}`})`
     try {
       if (op.op === 'move' && STEP_ID.test(op.id)) {
@@ -863,7 +875,15 @@ export type WsDiffEntry = {
   before: string | null
   /** The fields that changed. */
   fields: string[]
+  /**
+   * 1.96.0: only where boxes sit on a diagram changed (`fields` is `['pos']`). Kept in the history, but not a change of
+   * the content: not counted, not marked new or changed on the pictures, and never a clash with someone's edit.
+   */
+  layout?: boolean
 }
+
+/** The same as `stable`, with every position left out (what the content of an element is). */
+const content = (v: unknown): string => JSON.stringify(v, (k, x) => (k === 'pos' ? undefined : x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => a.localeCompare(b))) : x))
 
 const stable = (v: unknown): string => JSON.stringify(v, (_k, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => a.localeCompare(b))) : x))
 
@@ -904,17 +924,22 @@ export function diffModels(a: WorkspaceModel, b: WorkspaceModel): WsDiffEntry[] 
     }
     const o = old.el as Record<string, unknown>
     const n = el as Record<string, unknown>
-    const fields = [...new Set([...Object.keys(o), ...Object.keys(n)])].filter((k) => k !== 'id' && stable(o[k]) !== stable(n[k]))
+    const keys = [...new Set([...Object.keys(o), ...Object.keys(n)])].filter((k) => k !== 'id')
+    const fields = keys.filter((k) => k !== 'pos' && content(o[k]) !== content(n[k]))
     if (reordered.has(el.id)) fields.push('position')
+    const moved = keys.some((k) => stable(o[k]) !== stable(n[k]))
     if (fields.length) out.push({ id: el.id, kind, change: 'changed', title: shown(el.title), before: fields.includes('title') ? shown(old.el.title) : null, fields })
+    else if (moved) out.push({ id: el.id, kind, change: 'changed', title: shown(el.title), before: null, fields: ['pos'], layout: true })
   }
   const now = new Set(after.map((x) => x.el.id))
   for (const { kind, el } of allElements(a)) if (!now.has(el.id)) out.push({ id: el.id, kind, change: 'removed', title: shown(el.title), before: null, fields: [] })
   return out
 }
 
-/** The change of each element id (for colouring the pictures). */
-export const changeMap = (diff: readonly WsDiffEntry[]): Map<string, WsChange> => new Map(diff.map((d) => [d.id, d.change]))
+/** The change of each element id (for colouring the pictures); a box only moved is not marked. */
+export const changeMap = (diff: readonly WsDiffEntry[]): Map<string, WsChange> => new Map(diff.filter((d) => !d.layout).map((d) => [d.id, d.change]))
+/** The ids whose content changed (a clash with an edit made on the older version); layout-only moves left out. */
+export const contentChangedIds = (diff: readonly WsDiffEntry[]): Set<string> => new Set(diff.filter((d) => !d.layout).map((d) => d.id))
 
 // ---------------------------------------------------------------------------------------------------------------
 // The self-check (§6.2) and completeness (§5.2)

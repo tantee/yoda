@@ -1,13 +1,12 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, reactive, ref, shallowRef, useI18n, watch } from '#imports'
-import { ConnectionMode, Handle, MarkerType, Position, VueFlow, useVueFlow, type Connection, type Edge, type Node, type NodeDragEvent } from '@vue-flow/core'
-import { Background } from '@vue-flow/background'
+import { Background, ConnectionMode, Handle, MarkerType, Position, VueFlow, setupVueFlow, type Connection, type Edge, type Node, type NodeDragEvent } from '@xyflow/vue'
 import { shown, type WorkspaceModel, type WsChange, type WsOp, type WsPos } from '@yoda/shared'
 import { diagramGraph, diagramOps, editProblem, nodeSize, placeNodes, type CanvasEdge, type CanvasNode, type DiagramEdit, type FlowNodeType, type NodeShape } from '~/utils/diagramCanvas'
-import '@vue-flow/core/dist/style.css'
+import '@xyflow/vue/base.css'
 
 /**
- * The diagram canvas (1.95.0): a flow, the use cases, the data (ER) or a lifecycle drawn as boxes and arrows the
+ * The diagram canvas (1.96.0): a flow, the use cases, the data (ER) or a lifecycle drawn as boxes and arrows the
  * person moves, adds, renames and deletes by hand, and draws arrows between by dragging. Each hand edit becomes the
  * workspace's operations (`diagramOps`) and goes out as `edit`, the same way the form editor's and the AI's changes
  * go, one after the other (each is built on the newest version, so no edit is lost next to the AI chat). Every drag
@@ -27,7 +26,9 @@ const emit = defineEmits<{ edit: [ops: WsOp[], done: (ok: boolean) => void]; ope
 const { t } = useI18n()
 
 const flowId = `ws-canvas-${Math.random().toString(36).slice(2, 8)}`
-const { getNodes, findNode, fitView, zoomIn, zoomOut, screenToFlowCoordinate, vueFlowRef } = useVueFlow(flowId)
+// @xyflow/vue (Vue Flow 2): this component makes the flow's store and the <VueFlow> below uses it.
+const { getNodes, getNode, fitView, zoomIn, zoomOut, screenToFlowPosition } = setupVueFlow({ id: flowId })
+const pane = ref<HTMLElement | null>(null)
 
 const graph = computed(() => diagramGraph(props.model, props.diagram, props.changes))
 const kind = computed(() => graph.value?.kind ?? 'flow')
@@ -157,14 +158,15 @@ function onDragStop(ev: NodeDragEvent) {
 
 /** An arrow drawn by dragging from a box's dot to another box (dropped on a dot, or anywhere on the box). */
 let connecting: { from: string; made: boolean } | null = null
-function onConnectStart(p: { nodeId?: string }) {
+function onConnectStart(p: { nodeId?: string | null }) {
   connecting = p.nodeId ? { from: p.nodeId, made: false } : null
 }
 function onConnect(c: Connection) {
   if (connecting) connecting.made = true
   if (c.source && c.target) connect(c.source, c.target)
 }
-function onConnectEnd(ev?: MouseEvent | TouchEvent) {
+function onConnectEnd(end?: { event?: MouseEvent | TouchEvent } | MouseEvent | TouchEvent) {
+  const ev = end && 'event' in end ? end.event : (end as MouseEvent | TouchEvent | undefined)
   const c = connecting
   connecting = null
   if (!c || c.made || !ev) return
@@ -191,7 +193,7 @@ function onKeyUp(ev: KeyboardEvent) {
   if (keyMove) clearTimeout(keyMove)
   keyMove = setTimeout(() => {
     for (const n of moved) {
-      const cur = findNode(n.id)
+      const cur = getNode(n.id)
       if (cur) run({ type: 'move', id: n.id, to: { x: Math.round(cur.position.x), y: Math.round(cur.position.y) } })
     }
   }, 500)
@@ -224,9 +226,9 @@ const lanes = computed(() => [{ value: null, title: t('workspace.canvas.noLane')
 
 /** Where a new box goes: the middle of what the canvas shows. */
 function middle(): WsPos {
-  const r = vueFlowRef.value?.getBoundingClientRect()
+  const r = pane.value?.getBoundingClientRect()
   if (!r) return { x: 40, y: 40 }
-  const p = screenToFlowCoordinate({ x: r.left + r.width / 2, y: r.top + r.height / 2 })
+  const p = screenToFlowPosition({ x: r.left + r.width / 2, y: r.top + r.height / 2 })
   const offset = (nodes.value.length % 5) * 16
   return { x: Math.round(p.x - 80 + offset), y: Math.round(p.y - 24 + offset) }
 }
@@ -332,15 +334,15 @@ defineExpose({ run, addBox, openBox, addArrow, openArrow })
     </div>
     <v-alert v-if="problem || error" type="warning" variant="tonal" density="compact" class="mb-2" data-testid="ws-canvas-error">{{ problem || error }}</v-alert>
 
-    <div class="dc-pane" :class="{ 'dc-pane--wide': wide }" :aria-label="label" role="region" @keydown="onKeyDown" @keyup="onKeyUp">
+    <div ref="pane" class="dc-pane" :class="{ 'dc-pane--wide': wide }" :aria-label="label" role="region" @keydown="onKeyDown" @keyup="onKeyUp">
       <VueFlow
         :id="flowId"
-        :nodes="nodes"
-        :edges="edges"
+        v-model:nodes="nodes"
+        v-model:edges="edges"
         :nodes-draggable="canEdit"
         :nodes-connectable="canEdit"
         :elements-selectable="true"
-        :edges-updatable="false"
+        :edges-reconnectable="false"
         :delete-key-code="null"
         :connection-mode="ConnectionMode.Loose"
         :connection-radius="30"
@@ -349,7 +351,6 @@ defineExpose({ run, addBox, openBox, addArrow, openArrow })
         :zoom-on-double-click="false"
         :snap-to-grid="true"
         :snap-grid="[8, 8]"
-        :fit-view-on-init="false"
         :default-edge-options="{ interactionWidth: 18 }"
         :connection-line-style="{ stroke: '#1F5FBF', strokeWidth: 1.5 }"
         @nodes-initialized="firstFit"
@@ -386,7 +387,7 @@ defineExpose({ run, addBox, openBox, addArrow, openArrow })
             </ul>
           </div>
         </template>
-        <Background pattern-color="#C9D3E0" :gap="16" :size="1" />
+        <Background color="#C9D3E0" :gap="16" :size="1" />
       </VueFlow>
       <p v-if="!graph?.nodes.length" class="dc-empty text-body-2">{{ canEdit ? t('workspace.canvas.emptyEdit') : t('workspace.diagram.noNodes') }}</p>
     </div>

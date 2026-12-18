@@ -5,6 +5,7 @@ import {
   changeMap,
   checkModel,
   completeness,
+  contentChangedIds,
   diffModels,
   emptyModel,
   flowMermaid,
@@ -378,7 +379,7 @@ describe('Mermaid and the SRS', () => {
   })
 })
 
-describe('diagram positions (1.95.0)', () => {
+describe('diagram positions (1.96.0)', () => {
   it('keeps a box position a person sets, rounded and in bounds, and an AI update without positions keeps it', () => {
     const m = sample()
     const flow = m.flows[0]!
@@ -423,5 +424,61 @@ describe('diagram positions (1.95.0)', () => {
     const parsed = applyOps(old as unknown as WorkspaceModel, [], 'person').model
     expect(parsed.flows[0]!.nodes[0]!.pos).toBeNull()
     expect(parsed.useCases[0]!.pos).toBeNull()
+  })
+})
+
+describe('diagram positions after the security review of PR #187', () => {
+  it('a move is a layout-only change: in the history, but not marked, counted as content, or a clash (L1)', () => {
+    const m = sample()
+    const flow = m.flows[0]!
+    const nodes = flow.nodes.map((n, i) => ({ id: n.id, type: n.type, label: shown(n.label), lane: n.lane, pos: { x: i * 10, y: 5 } }))
+    const moved = applyOps(m, [{ op: 'update', id: 'UC-1', fields: { pos: { x: 1, y: 2 } } }, { op: 'update', id: flow.id, fields: { nodes } }], 'person').model
+    const diff = diffModels(m, moved)
+    expect(diff.find((d) => d.id === 'UC-1')).toMatchObject({ change: 'changed', fields: ['pos'], layout: true })
+    expect(diff.find((d) => d.id === flow.id)).toMatchObject({ change: 'changed', fields: ['pos'], layout: true })
+    expect(changeMap(diff).size).toBe(0)
+    expect(contentChangedIds(diff).size).toBe(0)
+    // A move together with a change of content is a content change (no layout flag), listing only the content fields.
+    const both = applyOps(moved, [{ op: 'update', id: 'UC-1', fields: { title: 'Move a visit', pos: { x: 9, y: 9 } } }], 'person').model
+    const d2 = diffModels(moved, both).find((d) => d.id === 'UC-1')!
+    expect(d2.layout).toBeUndefined()
+    expect(d2.fields).toEqual(['title'])
+    expect(contentChangedIds(diffModels(moved, both))).toEqual(new Set(['UC-1']))
+    expect(changeMap(diffModels(moved, both)).get('UC-1')).toBe('changed')
+  })
+
+  it('the AI cannot write a position: on elements, flow nodes or states, added or updated (L2)', () => {
+    const m = sample()
+    const flow = m.flows[0]!
+    const placed = applyOps(m, [{ op: 'update', id: 'UC-1', fields: { pos: { x: 10, y: 20 } } }], 'person').model
+    const r = applyOps(
+      placed,
+      [
+        { op: 'update', id: 'UC-1', fields: { pos: { x: 999, y: 999 } } },
+        { op: 'update', id: 'A-1', fields: { title: 'Patient', pos: { x: 5, y: 5 } } },
+        { op: 'update', id: flow.id, fields: { nodes: flow.nodes.map((n) => ({ id: n.id, type: n.type, label: shown(n.label), lane: n.lane, pos: { x: 7, y: 7 } })) } },
+        { op: 'add', kind: 'entity', fields: { title: 'Slot', pos: { x: 300, y: 40 } }, as: '$e' },
+        { op: 'add', kind: 'stateMachine', fields: { title: 'Slot', states: [{ id: 'open', label: 'Open', pos: { x: 1, y: 1 } }], initial: 'open' } },
+      ],
+      'ai',
+    )
+    expect(r.model.useCases[0]!.pos).toEqual({ x: 10, y: 20 })
+    expect(r.model.actors[0]!.pos).toBeNull()
+    expect(shown(r.model.actors[0]!.title)).toBe('Patient')
+    expect(r.model.flows[0]!.nodes.every((n) => n.pos === null)).toBe(true)
+    expect(r.model.entities.at(-1)!.pos).toBeNull()
+    expect(r.model.stateMachines.at(-1)!.states[0]!.pos).toBeNull()
+  })
+
+  it("a person's whole-flow rewrite keeps the English of a label with no translation yet (L4)", () => {
+    // The AI wrote the flow (English only, before translation): the canvas shows and sends back the English.
+    const ai = applyOps(emptyModel(), [{ op: 'add', kind: 'flow', fields: { title: 'Book', nodes: [{ id: 'S', type: 'start', label: 'Start' }, { id: 'P', type: 'step', label: 'Pick a slot' }], edges: [{ from: 'S', to: 'P' }] } }], 'ai')
+    expect(ai.problems).toEqual([])
+    const flow = ai.model.flows[0]!
+    expect(flow.nodes[1]!.label).toMatchObject({ en: 'Pick a slot' })
+    const nodes = flow.nodes.map((n, i) => ({ id: n.id, type: n.type, label: shown(n.label), lane: n.lane, pos: { x: i * 100, y: 0 } }))
+    const after = applyOps(ai.model, [{ op: 'update', id: flow.id, fields: { nodes } }], 'person').model
+    expect(after.flows[0]!.nodes[1]!.label).toEqual(flow.nodes[1]!.label)
+    expect(contentChangedIds(diffModels(ai.model, after)).size).toBe(0)
   })
 })

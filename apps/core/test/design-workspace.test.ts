@@ -668,6 +668,29 @@ describe('design workspace', () => {
     expect(moved).toMatchObject({ actorKind: 'system', payload: { workspaceId: wsId, from: design.id, to: redraft.id } })
   }, 90_000)
 
+  it('security review of PR #187 (M1): the SA edits what the AI turn touches meanwhile: the turn is refused, the edit stays', async () => {
+    const p = await project()
+    const { itemId } = await atSaStep(p)
+    draft.state.turns = [toolCall('apply_ops', { ops: DRAFT_OPS.slice(0, 7) }), toolCall('submit_result', { reply: 'Drafted.', summary: 'First draft' })]
+    await runDesignDraftTask(itemId)
+    await acceptStepAdvance(app, pm, itemId)
+    const design = await assign(itemId, 'design-system', sa)
+    const wsId = ((await call(sa, 'POST', `/tasks/${design.id}/workspace`)).json() as { id: string }).id
+    draft.state.before = async () => {
+      const r = await call(sa, 'POST', `/workspaces/${wsId}/ops`, { base: 2, ops: [{ op: 'update', id: 'API-1', fields: { method: 'PATCH' } }] })
+      expect(r.statusCode, r.body).toBe(200)
+    }
+    draft.state.turns = [toolCall('apply_ops', { ops: [{ op: 'update', id: 'API-1', fields: { method: 'PUT' } }] }), toolCall('submit_result', { reply: 'Made it PUT.', summary: 'API-1' })]
+    const res = await call(sa, 'POST', `/workspaces/${wsId}/messages`, { text: 'ใช้ PUT' })
+    expect(res.statusCode, res.body).toBe(200)
+    const view = res.json() as WorkspaceView
+    expect(view.headN).toBe(3)
+    expect(view.versions.at(-1)).toMatchObject({ n: 3, source: 'edit', authorKind: 'person' })
+    expect(view.model.apis[0]).toMatchObject({ method: 'PATCH' })
+    expect(view.messages.at(-1)).toMatchObject({ authorKind: 'ai', versionN: null })
+    expect(view.messages.at(-1)!.text).toContain('การเปลี่ยนของ AI รอบนี้จึงไม่ถูกบันทึก')
+  }, 90_000)
+
   it('an archived project\'s design takes no write: chat, pins, resolve, send-back, rebase, hand-off (1.90.3 guard)', async () => {
     const p = await project()
     const { itemId } = await atSaStep(p)

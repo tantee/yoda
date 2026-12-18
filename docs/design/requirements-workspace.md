@@ -269,23 +269,36 @@ carry living diagrams; the AI never writes the markup, so a broken or hostile la
 escaped by the generator). The story map, tree and charts are our own Vue components (they are layouts, not graphs).
 The old 10-node `ViewDiagram` stays for the design view's simple sketch.
 
-**Hand editing on a canvas (1.95.0).** The Diagrams tab opens each flow, the use cases, the data (ER) and each
-lifecycle on a canvas ([Vue Flow](https://vueflow.dev), MIT, loaded only when a diagram is shown) where people add,
+**Hand editing on a canvas (1.96.0).** The Diagrams tab opens each flow, the use cases, the data (ER) and each
+lifecycle on a canvas ([@xyflow/vue](https://xyflow.com), MIT, the maintained successor of Vue Flow; loaded only when a diagram is
+shown) where people add,
 move, rename and delete boxes, draw arrows by dragging from a box's dot to another box, and label or delete arrows.
 Every hand edit becomes the same operations as the form editor's and the AI's (`apps/portal/app/utils/diagramCanvas.ts`):
 a flow or a lifecycle is one `update` with its nodes (or states) and arrows; a use case, an actor or an entity is its
 own element (`add`, `update`, `remove`). So each edit is a version in History, coloured new or changed, refused when
 the person may not edit, and sent with the version it was made on (`base`): when the AI or someone else changed the
-same element since, core answers `changed_since` and the canvas shows the newest version instead of overwriting it.
-Edits go out one at a time, each built on the newest model.
+same element's content since, core answers `changed_since` and the canvas shows the newest version instead of
+overwriting it. Edits go out one at a time, each built on the newest model.
+
+Moving a box is layout, not content (security review of PR #187, L1): a version that only moved boxes lists them in
+History as *ย้ายตำแหน่ง* (`layout: true` in the diff), but they are not counted as changed, not marked new or changed on
+the pictures, and never a clash, neither for an edit made on the older version nor for a move made on it (an `update`
+whose only field is `pos`).
 
 Positions are kept in the model as `pos` (`{x, y}`, whole pixels) on flow nodes, states, actors, use cases and
-entities. The AI never sees them (`modelForAi` leaves them out) and an AI update that does not name a position keeps
-the one there; a diagram the AI made without positions is laid out by code (dagre, MIT), and the first hand edit
+entities. The AI never sees them (`modelForAi` leaves them out) and cannot write them: `applyOps` drops every `pos`
+from an AI operation, on the element and on its nodes and states (L2), so an AI update keeps the position there; a diagram the AI made without positions is laid out by code (dagre, MIT), and the first hand edit
 writes where the layout put each box, so the layout then stays as the person left it. Keyboard: Tab to a box, Enter to
 pick it, the arrow keys move it (saved when the keys rest), F2 renames, Delete deletes; the list under the canvas
 edits every box and arrow and *เพิ่มลูกศร* adds an arrow by choosing two boxes. The Mermaid picture is still one click
-away (*ภาพ*), and the SRS keeps drawing Mermaid from the model.
+away (*ภาพ*), and the SRS keeps drawing Mermaid from the model. A label written back unchanged keeps its text as it
+was, English included when it has no translation yet (L4).
+
+An AI turn that ends after a person's edit landed (security review of PR #187, M1) goes on top of the newer head only
+when all its operations still apply there and none touches an element whose content changed meanwhile (a move does not
+count). Otherwise the turn is refused: no version, and the AI's reply comes with a note that its change was not kept and
+the person's edit stands. The turn never falls back to the model it started from, which would quietly undo the edit.
+The requirements and the design chats work the same (`rebaseTurn` in `apps/core/src/workspace/service.ts`).
 
 ## 6. Chat and visuals in sync: versions and diffs
 

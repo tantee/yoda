@@ -25,7 +25,7 @@ import { decideStep, recordFallback, runStep, type StepProfile } from '../ai/ste
 import { recordEvent, runWork } from '../work/context.js'
 import { lockItem, submitAiResult, taskDefinition } from '../work/engine.js'
 import { createDesignWorkspace, explorationReport, openPins, rebaseLocked } from './design.js'
-import { aiBlocked, canEditWorkspace, endTurn, lockWorkspace, projectArchived, putVersion, recentChat, requireEdit, startTurn, TURN_STALE_MS, versionOf, visibleWorkspace, workspaceView, type WorkspaceRow } from './service.js'
+import { aiBlocked, canEditWorkspace, rebaseTurn, endTurn, lockWorkspace, projectArchived, putVersion, recentChat, requireEdit, startTurn, TURN_STALE_MS, versionOf, visibleWorkspace, workspaceView, type WorkspaceRow } from './service.js'
 import { MODEL_PROMPT_CHARS, modelForAi, modelForPrompt, translateTexts, TURN_MAX_OUTPUT_TOKENS, TURN_SECONDS_MAX, type TurnDeps } from './turn.js'
 
 /**
@@ -107,6 +107,7 @@ function failText(reason: string): string {
       no_ai: 'โครงการนี้ไม่ส่งข้อมูลให้ AI ยังแก้การออกแบบเองบนภาพได้ตามปกติ',
       ai_unavailable: 'ตอนนี้ใช้ AI ไม่ได้ ยังแก้การออกแบบเองบนภาพได้ตามปกติ',
       not_editor: 'ระหว่างที่ AI ทำงาน พื้นที่ทำงานนี้แก้ไม่ได้แล้ว (โครงการถูกเก็บหรือสิทธิ์เปลี่ยน) การออกแบบจึงไม่เปลี่ยน',
+      changed_since: 'ระหว่างที่ AI ทำงาน มีการแก้การออกแบบส่วนเดียวกันบนฉบับใหม่กว่า การเปลี่ยนของ AI รอบนี้จึงไม่ถูกบันทึก (งานที่แก้ไว้ยังอยู่ครบ) ส่งข้อความอีกครั้งเพื่อให้ AI ทำบนฉบับล่าสุดได้',
     }[reason] ?? 'AI ทำรอบนี้ไม่สำเร็จ ไม่มีอะไรเปลี่ยน ลองส่งข้อความอีกครั้งได้'
   )
 }
@@ -271,16 +272,17 @@ async function runDesignTurn(deps: TurnDeps, ws: WorkspaceRow, input: TurnInput)
       return null
     }
     if (changed) {
-      // A person's edit landed meanwhile: the turn's operations go on top of the newer head when they still apply.
+      // A person's edit landed meanwhile: the turn's operations go on top of the newer head when they still apply and
+      // touch nothing the person changed; else the turn is refused, never kept on its start-based model (PR #187, M1).
       let model = working
       if (locked.headN !== ws.headN) {
         const now = WorkspaceModel.parse((await versionOf(ctx.tx, ws.id, locked.headN)).model)
-        const re = applyOps(now, ops, 'ai', DESIGN_EDIT_KINDS)
-        if (!re.problems.length) {
-          model = re.model
-          const tr = new Map(texts.map((t) => [t.en, t.team]))
-          for (const t of re.texts) t.team = tr.get(t.en) ?? t.team
+        const rebased = rebaseTurn(start, now, ops, texts, DESIGN_EDIT_KINDS)
+        if (!rebased) {
+          await ctx.tx.insert(workspaceMessages).values({ workspaceId: ws.id, authorKind: 'ai', personId: input.personId, text: `${failText('changed_since')}\n\n${reply}`.slice(0, 4800), aiRunId: runId })
+          return null
         }
+        model = rebased
       }
       n = await putVersion(ctx, locked, { model, ops, source: 'chat', authorKind: 'ai', authorId: input.personId, summary, aiRunId: runId }, langs.team)
     }

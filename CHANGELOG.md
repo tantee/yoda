@@ -10,13 +10,28 @@ as a GitHub Release, and the version without the `v` is the image tag a host run
 each lifecycle on a canvas: add, move, rename and delete boxes; draw an arrow by dragging from a box's dot to another
 box; click an arrow to label it or delete it. Every hand edit goes through the same operations as the AI and the form
 editor, so it is a version in History, coloured new or changed, follows the workspace's edit right, and is refused
-(not lost) when the AI or someone else changed the same element since. The layout is kept: boxes stay where the
+(not lost) when the AI or someone else changed the same element's content since. The layout is kept: boxes stay where the
 person left them; diagrams the AI made without positions are laid out automatically. Every drag has a keyboard way
 (arrow keys to move, F2 to rename, Delete to delete, a list to add and edit arrows). The Mermaid picture is one click
 away (*ภาพ*), and the form editor stays behind *แก้ flow* / *แก้วงจรสถานะ*. See
 [the requirements workspace](docs/design/requirements-workspace.md) §5.3. No migration (positions are an optional
-`pos` in the model; the AI never sees them). New portal dependencies, loaded only with the canvas: `@vue-flow/core`,
-`@vue-flow/background` and `@dagrejs/dagre` (all MIT). Screenshots: `docs/design/screenshots/requirements-workspace-1.95/`.
+`pos` in the model; the AI never sees them). New portal dependencies, loaded only with the canvas: `@xyflow/vue` (the
+maintained successor of Vue Flow; no install script, no `vue-demi`) and `@dagrejs/dagre` (both MIT). Screenshots:
+`docs/design/screenshots/requirements-workspace-1.96/`.
+
+From the security review of the change:
+
+- **An AI turn never undoes a hand edit (M1).** When a person's edit lands while the AI works, the turn's operations go
+  on top of the newer version only if they all still apply and touch nothing whose content the person changed; else
+  the turn is refused, with a note in the reply, and the person's edit stands. Before, a turn whose operations failed
+  on the newer version kept the model it started from, quietly undoing the edit. The design chat works the same.
+- **Moving a box is layout, not content (L1).** A version that only moved boxes shows them in History as *ย้ายตำแหน่ง*,
+  but does not count them as changed, mark them on the pictures, or clash with an edit made on the older version.
+- **The AI cannot write positions (L2).** Positions in an AI operation are dropped, on elements, flow nodes and states.
+- **Vue Flow replaced by `@xyflow/vue` (L3).** `@vue-flow/*` is no longer maintained; its successor needs no
+  `postinstall` (`vue-demi` is gone from the lockfile).
+- **English kept on a whole-flow write-back (L4).** A label sent back unchanged from the canvas keeps its English when
+  it has no translation yet, instead of becoming team text.
 
 ## 1.96.0 — 2026-12-18
 

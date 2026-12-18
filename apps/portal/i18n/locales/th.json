@@ -10890,7 +10890,8 @@
     "change": {
       "added": "เพิ่ม",
       "changed": "แก้",
-      "removed": "ลบ"
+      "removed": "ลบ",
+      "layout": "ย้ายตำแหน่ง"
     },
     "edit": {
       "new": "เพิ่ม{kind}",
