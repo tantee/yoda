@@ -3,7 +3,8 @@ import { computed, useDateFormat, useI18n } from '#imports'
 import type { WorkspaceVersionSummary, WsDiffEntry } from '@yoda/shared'
 
 /**
- * The history (§6.4): every version with who made it and what it changed; pick one to look at it (the map and the
+ * The history (§6.4): every version with who made it and what it changed, and who agreed it (security review of #189,
+ * L4: marked when they also made it); pick one to look at it (the map and the
  * diagrams then show it, its changes against the version before marked), compare, go back to it, or agree it.
  */
 const props = defineProps<{
@@ -46,6 +47,11 @@ const counts = (v: WorkspaceVersionSummary) =>
             <span class="ws-version__sum text-body-2">{{ v.summary }}</span>
             <span class="ws-version__meta text-caption text-medium-emphasis">
               {{ v.source === 'chat' ? t('workspace.history.byAi', { name: v.authorName ?? '' }) : v.source === 'draft' ? t('workspace.history.draft') : v.authorName ?? t('workspace.history.system') }} · {{ dateTime(v.createdAt) }}<template v-if="counts(v)"> · {{ counts(v) }}</template>
+            </span>
+            <span v-if="v.agreedAt && v.agreedByName" class="ws-version__meta text-caption" data-testid="ws-version-agreed-by">
+              <v-icon icon="mdi-check-decagram" size="14" color="success" aria-hidden="true" />
+              {{ t('workspace.history.agreedBy', { name: v.agreedByName }) }} · {{ dateTime(v.agreedAt) }}
+              <strong v-if="v.agreedByEditor" class="ws-version__self" data-testid="ws-version-self-agreed">· {{ t('workspace.history.agreedByEditor') }}</strong>
             </span>
           </button>
         </li>
@@ -91,6 +97,7 @@ const counts = (v: WorkspaceVersionSummary) =>
 .ws-version:hover, .ws-version:focus-visible { background: rgb(var(--v-theme-surface-light)); }
 .ws-version--on { border-color: rgb(var(--v-theme-primary)); background: rgb(var(--v-theme-primary-soft)); }
 .ws-version__n { font-weight: 500; }
+.ws-version__self { font-weight: 500; }
 .ws-version__top { display: flex; align-items: center; gap: 8px; }
 .ws-diff__list { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; }
 .ws-diff__id { font-family: ui-monospace, monospace; font-size: 12px; color: rgb(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity)); }

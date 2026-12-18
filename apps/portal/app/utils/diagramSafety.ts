@@ -1,15 +1,27 @@
 /**
  * The requirements workspace's diagrams are Mermaid made by code from the model (labels escaped there). Two guards on
  * top, so no diagram can fetch anything when it is drawn (security review of #176, B1):
- * - `mermaidCodeSafe`: the code holds no shape data (`@{ img: … }`), no init directive, no click or link line.
+ * - `mermaidCodeSafe`: the code holds no shape data (`@{ img: … }`), no directive or front matter, no click or link
+ *   statement (see its own comment: it fails closed).
  * - `cleanDiagramSvg`: Mermaid's SVG kept to the elements a flowchart draws with, no event handler, no link to
  *   anything but `#…`, and no CSS `url()` or `@import` that reaches outside the SVG.
  */
 
-/** May this Mermaid code be drawn: quoted labels aside, nothing that loads, links or reconfigures. */
+/**
+ * May this Mermaid code be drawn: nothing that loads, links or reconfigures. Fails closed (security review of #189,
+ * L1): a directive (`%%{`) or shape data (`@{`) anywhere, labels included (Mermaid finds a directive inside a quoted
+ * label too); YAML front matter (a leading `---` block, which can set the config); a `click` / `href` / `callback`
+ * statement at the start of a line or after a `;`; a `javascript:` anywhere. A URL scheme is refused outside quoted
+ * labels (inside a label it is text, and a link needs one of the statements above). Code Yoda makes never has any of
+ * these; a diagram that does is shown as text only.
+ */
 export function mermaidCodeSafe(code: string): boolean {
+  if (/%%\{|@\{|\bjavascript\s*:/i.test(code)) return false
+  if (/^\s*---/.test(code)) return false
+  // The `;` of an entity code (`#59;`, how a sequence label writes text) ends no statement.
+  if (/(?:^|(?<!#[\p{L}\p{N}_]+);)\s*(?:click|href|callback)\b/imu.test(code)) return false
   const bare = code.replace(/"[^"\n]*"/g, '""')
-  return !/@\{|%%\{|^\s*(?:click|href|callback)\b|\bjavascript:|\b(?:https?|ftp|data|file):/im.test(bare)
+  return !/\b(?:https?|ftp|data|file|vbscript)\s*:/i.test(bare)
 }
 
 /** What a Mermaid flowchart draws with (no image, foreignObject, use, a, script, animation or feImage). */
@@ -50,4 +62,27 @@ export function cleanDiagramSvg(svg: string): string {
   }
   walk(root)
   return new XMLSerializer().serializeToString(root)
+}
+
+/**
+ * Mermaid made before 1.95.1 wrote a quote, `#` and `%` in a label as entity codes (`#quot;`, `#35;`, `#37;`), which
+ * Mermaid 12 without HTML labels draws as their literal text (`&quot;`) in a flowchart, ER or state diagram. A document
+ * handed in then still holds them, so they are written the way `mermaidLabel` writes them now: curly quotes, and the
+ * full-width `＃` / `％` where the plain character could start an entity code or a directive. A sequence diagram decodes
+ * its codes itself and is left as it is. Nothing here makes a straight quote, so no label can be closed by it.
+ */
+export function readableMermaid(code: string): string {
+  if (/^\s*sequenceDiagram\b/.test(code)) return code
+  return code
+    .split('\n')
+    .map((line) => {
+      let open = true
+      return line
+        .replace(/#quot;/g, () => ((open = !open) ? '”' : '“'))
+        .replace(/#35;(?=[\p{L}\p{N}_]+;)/gu, '＃')
+        .replace(/#35;/g, '#')
+        .replace(/(?:#37;){2,}/g, (m) => '％'.repeat(m.length / 4))
+        .replace(/#37;/g, '%')
+    })
+    .join('\n')
 }

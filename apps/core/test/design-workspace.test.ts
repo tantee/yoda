@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify'
 import type { Task, WorkItemDetail, WorkspaceDocument, WorkspaceView } from '@yoda/shared'
 import { MockLanguageModelV4 } from 'ai/test'
-import { and, eq } from 'drizzle-orm'
+import { and, eq, sql } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AiGateway } from '../src/ai/gateway.js'
 import { runDraft } from '../src/ai/drafter.js'
@@ -119,7 +119,7 @@ const DRAFT_DATA = {
 const REPORT = 'The appointments live in `apps/api/src/appointments/service.ts`; reminders are sent by apps/api/src/jobs/reminder.ts (a cron job).'
 
 /** A new feature through the BA step (the requirements workspace agreed at version 1 and handed in) to the SA step. */
-async function atSaStep(p: string): Promise<{ itemId: string; reqWs: string }> {
+async function atSaStep(p: string, beforeSa?: (itemId: string) => Promise<void>): Promise<{ itemId: string; reqWs: string }> {
   const res = await call(pm, 'POST', `/projects/${p}/work-items`, { title: 'นัดตรวจติดตามออนไลน์', description: 'ให้ผู้ป่วยเลื่อนนัดเอง', templateKey: 'new-feature', requesterId: nurse.id })
   expect(res.statusCode, res.body).toBe(201)
   const itemId = (res.json() as WorkItemDetail).id
@@ -134,6 +134,7 @@ async function atSaStep(p: string): Promise<{ itemId: string; reqWs: string }> {
   expect((await call(ba, 'POST', `/workspaces/${reqWs}/agree`, { n: 1 })).statusCode).toBe(200)
   expect((await call(ba, 'POST', `/workspaces/${reqWs}/handoff`, { n: 1 })).statusCode).toBe(200)
   await acceptStepAdvance(app, pm, itemId)
+  if (beforeSa) await beforeSa(itemId)
   await drive(itemId, 'signoff-scope', nurse, approve)
   // With no repository linked the exploration finishes at once; the test gives it a report that names files.
   const explore = (await latest(itemId, 'explore-existing'))!
@@ -296,6 +297,221 @@ describe('design workspace', () => {
     for (let i = 0; i < 4; i++) expect((await call(pm, 'POST', `/workspaces/${ws!.id}/handoff`, { n: 3 })).statusCode).toBe(403)
     expect((await call(pm, 'POST', `/workspaces/${ws!.id}/handoff`, { n: 3 })).statusCode).toBe(429)
   }, 90_000)
+
+  /**
+   * The item's pinned workflow version as it was before 1.92.0: the SA step is the AI draft (producing the design), the
+   * DEV review and the SA approval, with no design workspace and no ออกแบบระบบ task; the dev step reads the draft.
+   */
+  async function asBefore192(itemId: string): Promise<void> {
+    const db = await testDb()
+    const [row] = await db.execute<{ definition: { steps: { key: string; tasks: { key: string; workspace?: string; produces?: string; dependsOn: string[] }[] }[] } }>(
+      sql`select t.definition from workflow_templates t join work_items w on w.template_id = t.id where w.id = ${itemId}`,
+    )
+    const def = row!.definition
+    const sa = def.steps.find((x) => x.key === 'sa')!
+    sa.tasks = sa.tasks.filter((t) => t.key !== 'design-system')
+    for (const st of def.steps) for (const t of st.tasks) if (t.workspace === 'design') delete t.workspace
+    sa.tasks.find((t) => t.key === 'draft-design')!.produces = 'design'
+    const old = JSON.parse(JSON.stringify(def).replaceAll('"design-system"', '"draft-design"'))
+    const [copy] = await db.execute<{ id: string }>(sql`insert into workflow_templates (key, version, definition) values ('new-feature-1-91', 1, ${JSON.stringify(old)}::jsonb) returning id`)
+    await db.execute(sql`update work_items set template_id = ${copy!.id} where id = ${itemId}`)
+    await db.execute(sql`update tasks set template_id = ${copy!.id} where work_item_id = ${itemId} and template_id is not null`)
+  }
+
+  it('1.95.1: an item started before 1.92.0 turns the design workspace on from its design draft or review; the review and approval open it and pin', async () => {
+    const p = await project()
+    const { itemId, reqWs } = await atSaStep(p, asBefore192)
+    const draftTask = (await latest(itemId, 'draft-design'))!
+    expect(draftTask.executor).toBe('ai')
+    // No design workspace yet; the page offers to turn it on, and the work item says where.
+    let seen = (await call(sa, 'GET', `/tasks/${draftTask.id}`)).json() as Task & { enableWorkspace?: string; draftWorkspace?: string }
+    expect(seen).toMatchObject({ enableWorkspace: 'design' })
+    expect(seen.workspace).toBeUndefined()
+    expect((await detail(itemId)).workspaces).toMatchObject({ requirements: reqWs, design: null, designMode: 'enable', designStep: { key: 'sa', current: true } })
+    // From the draft before its review is open: nothing to bind it to yet.
+    expect((await call(sa, 'POST', `/tasks/${draftTask.id}/workspace/enable`)).json()).toMatchObject({ reason: 'no_design_task' })
+
+    await drive(itemId, 'draft-design', sa, { text: 'แบบระบบ (ร่าง)' })
+    const review = await assign(itemId, 'review-feasibility', dev)
+    expect(((await call(dev, 'GET', `/tasks/${review.id}`)).json() as { enableWorkspace?: string }).enableWorkspace).toBe('design')
+    // Who: the PM, an admin, an SA of the project or the task's assignee; not the BA, an outsider or a requester.
+    expect((await call(ba, 'POST', `/tasks/${review.id}/workspace/enable`)).statusCode).toBe(403)
+    expect((await call(outsider, 'POST', `/tasks/${review.id}/workspace/enable`)).statusCode).toBe(404)
+    expect((await call(nurse, 'POST', `/tasks/${review.id}/workspace/enable`)).statusCode).toBe(403)
+
+    // The SA turns it on from the draft's page: seeded from the agreed requirement and the report, bound to the review.
+    const on = await call(sa, 'POST', `/tasks/${draftTask.id}/workspace/enable`)
+    expect(on.statusCode, on.body).toBe(200)
+    const id = (on.json() as { id: string }).id
+    const db = await testDb()
+    const [ws] = await db.select().from(workspaces).where(eq(workspaces.id, id))
+    expect(ws).toMatchObject({ kind: 'design', taskId: review.id, workItemId: itemId })
+    const enabled = await db.select({ payload: events.payload, taskId: events.taskId }).from(events).where(eq(events.type, 'workspace.enabled'))
+    expect(enabled).toEqual([{ taskId: review.id, payload: { workspaceId: id, kind: 'design', taskId: review.id, stepKey: 'sa', templateTaskKey: 'review-feasibility', from: null, fromTask: draftTask.id } }])
+    // Again, from the review: the same design, nothing more recorded.
+    expect((await call(dev, 'POST', `/tasks/${review.id}/workspace/enable`)).json()).toEqual({ id })
+    expect(await db.select().from(events).where(eq(events.type, 'workspace.enabled'))).toHaveLength(1)
+
+    // Every design task of the step now links it; nothing offers to turn it on any more.
+    seen = (await call(sa, 'GET', `/tasks/${draftTask.id}`)).json() as Task & { enableWorkspace?: string; draftWorkspace?: string }
+    expect(seen).toMatchObject({ draftWorkspace: 'design' })
+    expect(seen.enableWorkspace).toBeUndefined()
+    const r = (await call(dev, 'GET', `/tasks/${review.id}`)).json() as Task & { enableWorkspace?: string }
+    expect(r.workspace).toBe('design')
+    expect(r.enableWorkspace).toBeUndefined()
+    expect((await detail(itemId)).workspaces).toMatchObject({ design: id, designMode: 'enable' })
+
+    // The SA designs in it (an editor); it is not handed in from a review. The reviewer pins.
+    const view = (await call(sa, 'GET', `/workspaces/${id}`)).json() as WorkspaceView
+    expect(view).toMatchObject({ kind: 'design', canEdit: true, canHandOff: false })
+    expect(view.model.basedOn).toEqual({ workspaceId: reqWs, n: 1 })
+    expect(view.model.impacts.map((i) => i.title.team)).toEqual(['apps/api/src/appointments/service.ts', 'apps/api/src/jobs/reminder.ts'])
+    let res = await call(sa, 'POST', `/workspaces/${id}/ops`, { base: 1, ops: DRAFT_OPS.slice(0, 4) })
+    expect(res.statusCode, res.body).toBe(200)
+    expect(((await call(dev, 'POST', `/tasks/${review.id}/workspace`)).json() as { id: string }).id).toBe(id)
+    res = await call(dev, 'POST', `/workspaces/${id}/pins`, { elementId: 'API-1', text: 'ใช้ PATCH' })
+    expect(res.statusCode, res.body).toBe(200)
+
+    // The SA's approval after the review opens it too (to read and pin), and never takes it over.
+    res = await call(dev, 'POST', `/tasks/${review.id}/submit`, approve)
+    expect(res.statusCode, res.body).toBe(200)
+    await acceptStepAdvance(app, pm, itemId)
+    const approval = await assign(itemId, 'approve-design', sa)
+    expect(((await call(sa, 'GET', `/tasks/${approval.id}`)).json() as Task).workspace).toBe('design')
+    expect(((await call(sa, 'POST', `/tasks/${approval.id}/workspace`)).json() as { id: string }).id).toBe(id)
+    expect((await db.select({ taskId: workspaces.taskId }).from(workspaces).where(eq(workspaces.id, id)))[0]!.taskId).toBe(review.id)
+  }, 90_000)
+
+  /**
+   * As `asBefore192`, but the SA step keeps a person's design task (no workspace on it) that runs beside the DEV review,
+   * both after the AI draft: a custom workflow from before 1.92.0 (security review of #189, N2).
+   */
+  async function asBefore192WithSaTask(itemId: string): Promise<void> {
+    const db = await testDb()
+    const [row] = await db.execute<{ definition: { steps: { key: string; tasks: { key: string; workspace?: string; produces?: string; view?: string; dependsOn: string[] }[] }[] } }>(
+      sql`select t.definition from workflow_templates t join work_items w on w.template_id = t.id where w.id = ${itemId}`,
+    )
+    const def = row!.definition
+    for (const st of def.steps) for (const t of st.tasks) if (t.workspace === 'design') delete t.workspace
+    const sa = def.steps.find((x) => x.key === 'sa')!
+    const person = sa.tasks.find((t) => t.key === 'design-system')!
+    person.produces = 'design'
+    person.view = 'design'
+    sa.tasks.find((t) => t.key === 'review-feasibility')!.dependsOn = ['draft-design']
+    const [copy] = await db.execute<{ id: string }>(sql`insert into workflow_templates (key, version, definition) values ('new-feature-custom', 1, ${JSON.stringify(def)}::jsonb) returning id`)
+    await db.execute(sql`update work_items set template_id = ${copy!.id} where id = ${itemId}`)
+    await db.execute(sql`update tasks set template_id = ${copy!.id} where work_item_id = ${itemId} and template_id is not null`)
+  }
+
+  it('security review of #189: who may turn it on is checked first; refused off the current step, superseded, inactive or archived; two at once make one', async () => {
+    const p = await project()
+    const { itemId } = await atSaStep(p, asBefore192)
+    await drive(itemId, 'draft-design', sa, { text: 'แบบระบบ (ร่าง)' })
+    const review = await assign(itemId, 'review-feasibility', dev)
+    const db = await testDb()
+    // N1: a staff member who may not act learns nothing about the template (403 before workspace_on / not_requirements).
+    const clarify = (await latest(itemId, 'clarify-requirements'))!
+    expect((await call(ba, 'POST', `/tasks/${review.id}/workspace/enable`)).statusCode).toBe(403)
+    expect((await call(dev, 'POST', `/tasks/${clarify.id}/workspace/enable`)).statusCode).toBe(403)
+    // An SA alone turns on only the design: a requirements task of another person is refused before its template is read.
+    expect((await call(sa, 'POST', `/tasks/${clarify.id}/workspace/enable`)).statusCode).toBe(403)
+    // A DEV who is not the review's assignee, and an SA of another project.
+    const dev2 = await login(app, 'dev2', { staff: true })
+    expect((await call(admin, 'PUT', `/projects/${p}/members/${dev2.id}`, { roles: ['DEV'] })).statusCode).toBe(200)
+    expect((await call(dev2, 'POST', `/tasks/${review.id}/workspace/enable`)).statusCode).toBe(403)
+    const other = (await call(admin, 'POST', '/projects', { name: 'อีกโครงการ', description: 'x' })).json() as { id: string }
+    expect((await call(admin, 'PUT', `/projects/${other.id}/members/${outsider.id}`, { roles: ['SA'] })).statusCode).toBe(200)
+    expect((await call(outsider, 'POST', `/tasks/${review.id}/workspace/enable`)).statusCode).toBe(404)
+
+    // N3: off the item's current step, a superseded attempt, an item that is not active, an archived project.
+    const conflict = async (who: Who, taskId: string) => {
+      const r = await call(who, 'POST', `/tasks/${taskId}/workspace/enable`)
+      expect(r.statusCode, r.body).toBe(409)
+      return r.json() as { reason?: string }
+    }
+    await db.update(workItems).set({ currentStepKey: 'ba' }).where(eq(workItems.id, itemId))
+    await conflict(sa, review.id)
+    await db.update(workItems).set({ currentStepKey: 'sa' }).where(eq(workItems.id, itemId))
+    await db.update(tasks).set({ supersededAt: new Date() }).where(eq(tasks.id, review.id))
+    await conflict(sa, review.id)
+    await db.update(tasks).set({ supersededAt: null }).where(eq(tasks.id, review.id))
+    await db.update(workItems).set({ state: 'cancelled' }).where(eq(workItems.id, itemId))
+    await conflict(sa, review.id)
+    await db.update(workItems).set({ state: 'active' }).where(eq(workItems.id, itemId))
+    await db.update(projects).set({ status: 'archived' }).where(eq(projects.id, p))
+    expect(await conflict(sa, review.id)).toMatchObject({ reason: 'project_archived' })
+    await db.update(projects).set({ status: 'active' }).where(eq(projects.id, p))
+    expect(await db.select().from(workspaces).where(and(eq(workspaces.workItemId, itemId), eq(workspaces.kind, 'design')))).toEqual([])
+
+    // Two at once: one design, one record.
+    const both = await Promise.all([call(sa, 'POST', `/tasks/${review.id}/workspace/enable`), call(pm, 'POST', `/tasks/${review.id}/workspace/enable`)])
+    expect(both.map((r) => r.statusCode)).toEqual([200, 200])
+    expect(new Set(both.map((r) => (r.json() as { id: string }).id)).size).toBe(1)
+    expect(await db.select().from(workspaces).where(and(eq(workspaces.workItemId, itemId), eq(workspaces.kind, 'design')))).toHaveLength(1)
+    expect(await db.select().from(events).where(and(eq(events.type, 'workspace.enabled'), eq(events.workItemId, itemId)))).toHaveLength(1)
+  }, 90_000)
+
+  it('security review of #189: the reviewer may edit and agree (the owner\'s decision), and the history and timeline say who did', async () => {
+    const p = await project()
+    const { itemId } = await atSaStep(p, asBefore192)
+    await drive(itemId, 'draft-design', sa, { text: 'แบบระบบ (ร่าง)' })
+    const review = await assign(itemId, 'review-feasibility', dev)
+    const id = ((await call(dev, 'POST', `/tasks/${review.id}/workspace/enable`)).json() as { id: string }).id
+    // The SA makes version 2 and agrees it; the DEV reviewer (the bound review's assignee) makes version 3 and agrees it.
+    expect((await call(sa, 'POST', `/workspaces/${id}/ops`, { base: 1, ops: DRAFT_OPS.slice(0, 2) })).statusCode).toBe(200)
+    expect((await call(sa, 'POST', `/workspaces/${id}/agree`, { n: 2 })).statusCode).toBe(200)
+    expect((await call(dev, 'POST', `/workspaces/${id}/ops`, { base: 2, ops: DRAFT_OPS.slice(2, 3) })).statusCode).toBe(200)
+    expect((await call(dev, 'POST', `/workspaces/${id}/agree`, { n: 3 })).statusCode).toBe(200)
+    // The PM agrees version 1, which they did not make.
+    expect((await call(pm, 'POST', `/workspaces/${id}/agree`, { n: 1 })).statusCode).toBe(200)
+    const view = (await call(pm, 'GET', `/workspaces/${id}`)).json() as WorkspaceView
+    const by = Object.fromEntries(view.versions.map((v) => [v.n, [v.authorName, v.agreedByName, v.agreedByEditor]]))
+    expect(by).toEqual({ 1: [null, 'pm', false], 2: ['sa', 'sa', true], 3: ['dev', 'dev', true] })
+    const db = await testDb()
+    const agreed = (await db.select({ reason: events.reason, payload: events.payload, taskId: events.taskId }).from(events).where(and(eq(events.type, 'workspace.agreed'), eq(events.workItemId, itemId))).orderBy(events.createdAt)).filter(
+      (e) => (e.payload as { workspaceId?: string }).workspaceId === id,
+    )
+    expect(agreed).toEqual([
+      { reason: 'own_edits', taskId: review.id, payload: { workspaceId: id, n: 2, ownEdits: true } },
+      { reason: 'own_edits', taskId: review.id, payload: { workspaceId: id, n: 3, ownEdits: true, asTask: 'review' } },
+      { reason: null, taskId: review.id, payload: { workspaceId: id, n: 1, ownEdits: false } },
+    ])
+  }, 90_000)
+
+  it('security review of #189, N2: a person\'s design task of the step is preferred over a review, and takes a design a review holds', async () => {
+    const p = await project()
+    const { itemId } = await atSaStep(p, asBefore192WithSaTask)
+    await drive(itemId, 'draft-design', sa, { text: 'แบบระบบ (ร่าง)' })
+    const design = await assign(itemId, 'design-system', sa)
+    const review = await assign(itemId, 'review-feasibility', dev)
+    expect([(await latest(itemId, 'design-system'))!.state, (await latest(itemId, 'review-feasibility'))!.state]).toEqual(['open', 'open'])
+    // Turned on from the review: bound to the SA's task (made first), which hands it in.
+    const on = await call(dev, 'POST', `/tasks/${review.id}/workspace/enable`)
+    expect(on.statusCode, on.body).toBe(200)
+    const id = (on.json() as { id: string }).id
+    const db = await testDb()
+    const bound = async () => (await db.select({ taskId: workspaces.taskId }).from(workspaces).where(eq(workspaces.id, id)))[0]!.taskId
+    expect(await bound()).toBe(design.id)
+    expect(((await call(sa, 'GET', `/workspaces/${id}`)).json() as WorkspaceView).canHandOff).toBe(true)
+    // A design a review already holds (turned on before this fix) goes to the SA's task when the SA opens it, or turns it on.
+    await db.update(workspaces).set({ taskId: review.id }).where(eq(workspaces.id, id))
+    expect(((await call(dev, 'POST', `/tasks/${review.id}/workspace`)).json() as { id: string }).id).toBe(id)
+    expect(await bound()).toBe(review.id)
+    expect(((await call(sa, 'POST', `/tasks/${design.id}/workspace`)).json() as { id: string }).id).toBe(id)
+    expect(await bound()).toBe(design.id)
+    await db.update(workspaces).set({ taskId: review.id }).where(eq(workspaces.id, id))
+    expect((await call(sa, 'POST', `/tasks/${review.id}/workspace/enable`)).json()).toEqual({ id })
+    expect(await bound()).toBe(design.id)
+  }, 90_000)
+
+  it('1.95.1: a workflow with no design step says so; a new item has the design workspace from its template', async () => {
+    const p = await project()
+    const quick = await call(pm, 'POST', `/projects/${p}/work-items`, { title: 'แก้ข้อความ', description: 'แก้คำผิด', templateKey: 'quick-change', requesterId: nurse.id })
+    expect(quick.statusCode, quick.body).toBe(201)
+    expect((await detail((quick.json() as WorkItemDetail).id)).workspaces).toMatchObject({ requirements: null, design: null, designMode: 'none', designStep: null })
+    const feature = await call(pm, 'POST', `/projects/${p}/work-items`, { title: 'นัดออนไลน์', description: 'นัด', templateKey: 'new-feature', requesterId: nurse.id })
+    expect((await detail((feature.json() as WorkItemDetail).id)).workspaces).toMatchObject({ designMode: 'workspace', designStep: { key: 'sa', current: false } })
+  }, 60_000)
 
   it('the runner reads the design files as data (security review of #179, M2)', () => {
     const base = 'From the earlier step: Design the system'

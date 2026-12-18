@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { flowMermaid, useCaseMermaid } from '@yoda/shared'
+import { erMermaid, flowMermaid, stateMermaid, useCaseMermaid } from '@yoda/shared'
 import { describe, expect, it } from 'vitest'
 import { v7 } from '../app/mockups/workspace/sample'
 import { cleanDiagramSvg, mermaidCodeSafe } from '../app/utils/diagramSafety'
@@ -17,6 +17,30 @@ describe('diagram safety', () => {
     expect(mermaidCodeSafe('flowchart TD\n  classDef x fill:url(https://evil.example/a)')).toBe(false)
     // A URL inside a quoted label is text.
     expect(mermaidCodeSafe('flowchart TD\n  A["see https://example.org"]')).toBe(true)
+  })
+
+  // Security review of #189, L1: the check fails closed on what Mermaid reads even where the old check did not look.
+  it('refuses a directive inside a quoted label, a click after a semicolon, and YAML front matter', () => {
+    expect(mermaidCodeSafe(`flowchart TD\n  A["x %%{init: {'htmlLabels': true}}%%"] --> B`)).toBe(false)
+    expect(mermaidCodeSafe('flowchart TD\n  A-->B; click A href "https://evil.example"')).toBe(false)
+    expect(mermaidCodeSafe('flowchart TD\n  A-->B;callback A "f"')).toBe(false)
+    expect(mermaidCodeSafe('---\nconfig:\n  htmlLabels: true\n---\nflowchart TD\n  A-->B')).toBe(false)
+    expect(mermaidCodeSafe('  ---\ntitle: x\n---\nflowchart TD')).toBe(false)
+    expect(mermaidCodeSafe('flowchart TD\n  A["javascript:alert(1)"]')).toBe(false)
+    expect(mermaidCodeSafe('flowchart TD\n  A["x"] --> B@{ shape: rect }')).toBe(false)
+  })
+
+  it('still draws every diagram Yoda makes, a sequence label with an escaped semicolon included', () => {
+    const m = v7
+    const codes = [
+      ...m.flows.map((f) => flowMermaid(m, f.id)),
+      useCaseMermaid(m),
+      erMermaid(m),
+      ...m.stateMachines.map((x) => stateMermaid(m, x.id)),
+      'sequenceDiagram\n  participant A as Web\n  A->>A: call #59; click the button',
+    ].filter(Boolean)
+    expect(codes.length).toBeGreaterThan(3)
+    for (const c of codes) expect(mermaidCodeSafe(c), c).toBe(true)
   })
 
   it('cleans anything that could fetch out of the SVG and keeps the drawing', () => {

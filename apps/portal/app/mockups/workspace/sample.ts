@@ -150,7 +150,7 @@ export function sampleView(o: { noAi?: boolean; line?: boolean; ask?: boolean; d
   const v = baseView(o)
   if (!o.line) return v
   // An alternative looked at: its own version 8, forked from version 6.
-  v.versions.push({ n: 8, summary: 'ทางเลือก: เลื่อนนัดผ่าน LINE OA แทนหน้าเว็บ', source: 'chat', authorKind: 'ai', authorName: 'วิภา ทองดี', agreedAt: null, added: 1, changed: 2, removed: 0, createdAt: at(18), alternativeId: ALT })
+  v.versions.push({ n: 8, summary: 'ทางเลือก: เลื่อนนัดผ่าน LINE OA แทนหน้าเว็บ', source: 'chat', authorKind: 'ai', authorName: 'วิภา ทองดี', agreedAt: null, agreedByName: null, agreedByEditor: false, added: 1, changed: 2, removed: 0, createdAt: at(18), alternativeId: ALT })
   v.messages.push({ id: 'm3', authorKind: 'person', authorName: 'วิภา ทองดี', text: 'ลองอีกแบบ: ให้ผู้ป่วยเลื่อนนัดผ่าน LINE OA แทนหน้าเว็บ', versionN: null, steps: [], alternativeId: ALT, createdAt: at(19) })
   return { ...v, headN: 8 }
 }
@@ -169,13 +169,13 @@ function baseView(o: { noAi?: boolean; line?: boolean; ask?: boolean; drafting?:
     agreedN: 5,
     model: v7,
     versions: [
-      { n: 1, summary: 'ฉบับแรก: จากร่างข้อกำหนดและคำตอบของผู้ขอ', source: 'seed', authorKind: 'system', authorName: null, agreedAt: null, added: 9, changed: 0, removed: 0, createdAt: at(300), alternativeId: null },
-      { n: 2, summary: 'จัด story ลง story map 4 กิจกรรม 2 รุ่น', source: 'chat', authorKind: 'ai', authorName: 'วิภา ทองดี', agreedAt: null, added: 6, changed: 8, removed: 0, createdAt: at(260), alternativeId: null },
-      { n: 3, summary: 'วาด flow เลื่อนนัด และ use case', source: 'chat', authorKind: 'ai', authorName: 'วิภา ทองดี', agreedAt: null, added: 4, changed: 1, removed: 0, createdAt: at(240), alternativeId: null },
-      { n: 4, summary: 'แก้ชื่อกิจกรรม และย้าย US-6', source: 'edit', authorKind: 'person', authorName: 'วิภา ทองดี', agreedAt: null, added: 0, changed: 2, removed: 0, createdAt: at(200), alternativeId: null },
-      { n: 5, summary: 'เพิ่มกฎเลื่อนนัด BR-1 และ NFR-1', source: 'chat', authorKind: 'ai', authorName: 'วิภา ทองดี', agreedAt: at(120), added: 2, changed: 1, removed: 0, createdAt: at(150), alternativeId: null },
-      { n: 6, summary: 'คำตอบจากผู้ขอ 1 ข้อ', source: 'edit', authorKind: 'person', authorName: 'วิภา ทองดี', agreedAt: null, added: 0, changed: 1, removed: 0, createdAt: at(40), alternativeId: null },
-      { n: 7, summary: 'เพิ่ม US-11, เกณฑ์ AC-3.3 และคำถาม Q-3', source: 'chat', authorKind: 'ai', authorName: 'วิภา ทองดี', agreedAt: null, added: 2, changed: 1, removed: 0, createdAt: at(3), alternativeId: null },
+      { n: 1, summary: 'ฉบับแรก: จากร่างข้อกำหนดและคำตอบของผู้ขอ', source: 'seed', authorKind: 'system', authorName: null, agreedAt: null, agreedByName: null, agreedByEditor: false, added: 9, changed: 0, removed: 0, createdAt: at(300), alternativeId: null },
+      { n: 2, summary: 'จัด story ลง story map 4 กิจกรรม 2 รุ่น', source: 'chat', authorKind: 'ai', authorName: 'วิภา ทองดี', agreedAt: null, agreedByName: null, agreedByEditor: false, added: 6, changed: 8, removed: 0, createdAt: at(260), alternativeId: null },
+      { n: 3, summary: 'วาด flow เลื่อนนัด และ use case', source: 'chat', authorKind: 'ai', authorName: 'วิภา ทองดี', agreedAt: null, agreedByName: null, agreedByEditor: false, added: 4, changed: 1, removed: 0, createdAt: at(240), alternativeId: null },
+      { n: 4, summary: 'แก้ชื่อกิจกรรม และย้าย US-6', source: 'edit', authorKind: 'person', authorName: 'วิภา ทองดี', agreedAt: null, agreedByName: null, agreedByEditor: false, added: 0, changed: 2, removed: 0, createdAt: at(200), alternativeId: null },
+      { n: 5, summary: 'เพิ่มกฎเลื่อนนัด BR-1 และ NFR-1', source: 'chat', authorKind: 'ai', authorName: 'วิภา ทองดี', agreedAt: at(120), agreedByName: 'วิภา ทองดี', agreedByEditor: true, added: 2, changed: 1, removed: 0, createdAt: at(150), alternativeId: null },
+      { n: 6, summary: 'คำตอบจากผู้ขอ 1 ข้อ', source: 'edit', authorKind: 'person', authorName: 'วิภา ทองดี', agreedAt: null, agreedByName: null, agreedByEditor: false, added: 0, changed: 1, removed: 0, createdAt: at(40), alternativeId: null },
+      { n: 7, summary: 'เพิ่ม US-11, เกณฑ์ AC-3.3 และคำถาม Q-3', source: 'chat', authorKind: 'ai', authorName: 'วิภา ทองดี', agreedAt: null, agreedByName: null, agreedByEditor: false, added: 2, changed: 1, removed: 0, createdAt: at(3), alternativeId: null },
     ],
     messages: o.noAi
       ? []

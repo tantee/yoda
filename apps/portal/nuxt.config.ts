@@ -88,6 +88,13 @@ export default defineNuxtConfig({
           file: fileURLToPath(new URL('./app/mockups/workspace/WorkspaceMockup.vue', import.meta.url)),
           meta: { layout: false },
         })
+        // 1.95.1: workspace documents with their diagrams drawn, and turning the design workspace on (older items).
+        pages.push({
+          name: 'mockup-doc-diagrams',
+          path: '/_mockups/doc-diagrams/:view?',
+          file: fileURLToPath(new URL('./app/mockups/doc-diagrams/DocDiagramsMockup.vue', import.meta.url)),
+          meta: { layout: false },
+        })
         // docs/design/requirements-workspace.md, phase 3 as built: the real design workspace screen with sample data.
         pages.push({
           name: 'mockup-design',
@@ -126,6 +133,8 @@ export default defineNuxtConfig({
     // img-src: no image from another host is ever loaded (Markdown images are off, diagrams are cleaned; security
     // review of #176, B1). The portal's own pictures are same-origin, blob: (attachments) or data: (QR codes).
     // font-src: the fonts are self-hosted (assets/fonts.css); no style can fetch a font from elsewhere.
+    // script-src and base-uri are added per page by server/plugins/csp.ts (security review of #189, L2):
+    // the page's inline scripts and the mock frame's runtime are allowed by hash (the runtime config differs per install).
     '/**': { headers: { 'Content-Security-Policy': "frame-ancestors 'none'; img-src 'self' data: blob:; font-src 'self' data:", 'X-Frame-Options': 'DENY' } },
     '/extension/**': { headers: { 'Content-Security-Policy': "frame-ancestors 'none'; img-src 'self' data: blob:; font-src 'self' data:", 'X-Frame-Options': 'DENY' } },
   },

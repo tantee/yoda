@@ -640,7 +640,19 @@
     "titleRequired": "Title (required)",
     "titleMissing": "Enter a title",
     "ownerRequired": "Owner (required)",
-    "ownerMissing": "Pick an owner"
+    "ownerMissing": "Pick an owner",
+    "workspaces": {
+      "title": "Workspaces",
+      "requirements": "Requirements (BA)",
+      "design": "System design (SA)",
+      "open": "Open",
+      "noRequirements": "Not opened yet",
+      "designLater": "Opens by itself when the item reaches {step}: the AI drafts the design there, then the SA carries on in the Design the system task.",
+      "designEnable": "This item started before the design workspace existed (1.92). Turn it on from a task of {step}: the design draft, the feasibility review or the design approval (PM, SA or the task's assignee).",
+      "designEnableLater": "This item started before the design workspace existed (1.92). It can be turned on once the item reaches {step}.",
+      "designNone": "This item's workflow has no system design step, so it has no design workspace.",
+      "goToStep": "Go to the {step} task"
+    }
   },
   "steps": {
     "done": "Done",
@@ -784,7 +796,8 @@
       "coordinator_take_over": "A person took the phase over from the AI",
       "ai_stopped": "someone stopped the AI draft",
       "repo_untouched": "The AI changed nothing in a repository the work needs and gave no reason: a person decides to send it back to the AI or mark it as needing no change",
-      "runner_upgrade_needed": "An older runner works only the first repository: upgrade the runner to 1.67.0 or later"
+      "runner_upgrade_needed": "An older runner works only the first repository: upgrade the runner to 1.67.0 or later",
+      "own_edits": "Agreed by the person who also made this version"
     },
     "ai": {
       "drafted": "AI drafted a result",
@@ -10806,7 +10819,9 @@
       "restore": "Go back to version {n}",
       "agree": "Agree version {n}",
       "was": "was: {title}",
-      "draft": "Yoda's AI, first draft"
+      "draft": "Yoda's AI, first draft",
+      "agreedBy": "Agreed by {name}",
+      "agreedByEditor": "who also made this version"
     },
     "change": {
       "added": "Added",
@@ -10989,7 +11004,9 @@
       "noOpenQuestions": "No open questions for the requester to send",
       "unknownQuestion": "One of the questions is no longer open for the requester",
       "handedOff": "This step was already handed off",
-      "askLimit": "Too many asks today for this workspace. Try again tomorrow",      "headMoved": "The workspace changed after you read the questions. Open the send dialog again to read them as they are now",      "askTooLarge": "These questions are too long to send at once. Send fewer at a time"
+      "askLimit": "Too many asks today for this workspace. Try again tomorrow",
+      "headMoved": "The workspace changed after you read the questions. Open the send dialog again to read them as they are now",
+      "askTooLarge": "These questions are too long to send at once. Send fewer at a time"
     },
     "rowCol": {
       "name": "Name (code)",
@@ -11268,7 +11285,15 @@
       },
       "taskCard": {
         "title": "Design workspace",
-        "hint": "Design the system with AI from the agreed requirements, as component and sequence diagrams, tables and APIs. Reviewers pin comments; make the design document and hand it in as this task's result"
+        "hint": "Design the system with AI from the agreed requirements, as component and sequence diagrams, tables and APIs. Reviewers pin comments; make the design document and hand it in as this task's result",
+        "open": "Open the design workspace",
+        "draftHint": "This draft is in this item's design workspace. Open it to see the diagrams, tables and APIs, or for the SA to carry on there.",
+        "reviewHint": "Read the design as diagrams, tables and APIs, and pin comments on what needs changing.",
+        "enable": "Turn on the design workspace",
+        "enableHint": "This item started before the design workspace existed (1.92). Turn it on without restarting the item: it starts from the agreed requirements and the exploration report, every task of this step opens the same design, and the item's history records it.",
+        "enableFailed": "The design workspace could not be turned on. Try again.",
+        "noDesignTask": "No review or approval of the design is open in this step yet. Turn it on once the feasibility review is open.",
+        "workspaceBound": "The design workspace belongs to another task that is still open. Open it from there."
       }
     },
     "sentBack": {

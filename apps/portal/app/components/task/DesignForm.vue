@@ -9,7 +9,7 @@ import { designSections, drawable, drawnDiagram } from '~/utils/taskView'
  * as a gallery, and a small boxes-and-arrows diagram a person draws (our own SVG, D8). The design text is shown as
  * markdown by the page's own renderer; pictures open from their files, never from a URL in the text.
  */
-const props = defineProps<{ modelValue: DesignData; designText?: string; images?: Attachment[]; disabled?: boolean; /** Dev mockups only: picture addresses by file id. */ previews?: Record<string, string> }>()
+const props = defineProps<{ modelValue: DesignData; designText?: string; /** 1.95.1: the text is a design document handed in from the workspace: its Mermaid blocks are drawn. */ designDiagrams?: boolean; images?: Attachment[]; disabled?: boolean; /** Dev mockups only: picture addresses by file id. */ previews?: Record<string, string> }>()
 const emit = defineEmits<{ 'update:modelValue': [DesignData] }>()
 const { t } = useI18n()
 const { fetchBlob } = useUpload()
@@ -96,7 +96,7 @@ const removeEdge = (i: number) => setDiagram({ ...diagram.value, edges: diagram.
           </div>
           <p v-else class="vf__hint">{{ t('taskView.design.noImages') }}</p>
         </template>
-        <div v-if="parts[current]" class="ds__text"><MarkdownView :source="parts[current]" /></div>
+        <div v-if="parts[current]" class="ds__text"><MarkdownView :source="parts[current]" :diagrams="designDiagrams" /></div>
         <p v-else-if="current !== 'screens'" class="vf__hint">{{ t('taskView.design.noText') }}</p>
 
         <div class="ds__verdict">

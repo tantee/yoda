@@ -649,6 +649,8 @@ useLiveEvents((e) => {
             </div>
           </v-card>
 
+          <WorkItemWorkspacesPanel v-if="me?.isStaff && item.workspaces" :workspaces="item.workspaces" :tasks="item.tasks" />
+
           <WorkItemTestEnvPanel v-if="me?.isStaff" :work-item-id="item.id" />
 
           <WorkItemRepoWorkPanel v-if="me?.isStaff" ref="repoWork" :work-item-id="item.id" :active="isActive" @changed="load" />

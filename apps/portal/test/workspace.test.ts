@@ -145,6 +145,20 @@ describe('the screens', () => {
     expect(await render(History, { ...props, canEdit: false })).not.toContain('ws-restore')
     expect(await render(History, { ...props, viewing: 5 })).not.toContain('ws-agree-version')
   })
+
+  // Security review of #189, L4: the history shows who agreed a version, and marks it when they also made it.
+  it('the history shows who agreed a version and whether they made it themselves', async () => {
+    const view = sampleView()
+    const versions = view.versions.map((v) =>
+      v.n === 5 ? { ...v, agreedAt: '2026-12-01T03:00:00.000Z', agreedByName: 'Somsak', agreedByEditor: true } : { ...v, agreedAt: null, agreedByName: null, agreedByEditor: false },
+    )
+    const html = await render(History, { versions, headN: 7, agreedN: 5, viewing: 7, diff: [], canEdit: true })
+    expect(html.match(/data-testid="ws-version-agreed-by"/g)).toHaveLength(1)
+    expect(html).toContain('workspace.history.agreedBy(name=Somsak)')
+    expect(html).toContain('workspace.history.agreedByEditor')
+    const other = versions.map((v) => (v.n === 5 ? { ...v, agreedByEditor: false } : v))
+    expect(await render(History, { versions: other, headN: 7, agreedN: 5, viewing: 7, diff: [], canEdit: true })).not.toContain('ws-version-self-agreed')
+  })
 })
 
 describe('the mock frame (security review of PR #181, B1)', () => {
