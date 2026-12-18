@@ -183,7 +183,7 @@ describe('requirements workspace', () => {
     expect(got.questionsTask).toMatchObject({ newAnswers: 0 })
   }, 60_000)
 
-  it('1.96.0: a hand edit on the diagram canvas is an edit like any other: positions kept, in the diff, never in the prompt, refused on a clash', async () => {
+  it('1.97.0: a hand edit on the diagram canvas is an edit like any other: positions kept, in the diff, never in the prompt, refused on a clash', async () => {
     const p = await project()
     const { taskId } = await atClarify(p)
     const ws = await open(ba, taskId)

@@ -379,7 +379,7 @@ describe('Mermaid and the SRS', () => {
   })
 })
 
-describe('diagram positions (1.96.0)', () => {
+describe('diagram positions (1.97.0)', () => {
   it('keeps a box position a person sets, rounded and in bounds, and an AI update without positions keeps it', () => {
     const m = sample()
     const flow = m.flows[0]!

@@ -269,7 +269,7 @@ carry living diagrams; the AI never writes the markup, so a broken or hostile la
 escaped by the generator). The story map, tree and charts are our own Vue components (they are layouts, not graphs).
 The old 10-node `ViewDiagram` stays for the design view's simple sketch.
 
-**Hand editing on a canvas (1.96.0).** The Diagrams tab opens each flow, the use cases, the data (ER) and each
+**Hand editing on a canvas (1.97.0).** The Diagrams tab opens each flow, the use cases, the data (ER) and each
 lifecycle on a canvas ([@xyflow/vue](https://xyflow.com), MIT, the maintained successor of Vue Flow; loaded only when a diagram is
 shown) where people add,
 move, rename and delete boxes, draw arrows by dragging from a box's dot to another box, and label or delete arrows.

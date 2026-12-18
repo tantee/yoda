@@ -9,7 +9,7 @@ import * as directives from 'vuetify/directives'
 import AppDialog from '../app/components/AppDialog.vue'
 import DiagramCanvas from '../app/components/workspace/DiagramCanvas.vue'
 
-// The diagram canvas (1.96.0) mounted: Vue Flow draws the boxes; hand edits go out as `edit` (the page's ops call),
+// The diagram canvas (1.97.0) mounted: Vue Flow draws the boxes; hand edits go out as `edit` (the page's ops call),
 // one at a time; the list under the canvas is the keyboard way to every box and arrow.
 
 globalThis.ResizeObserver ??= class {

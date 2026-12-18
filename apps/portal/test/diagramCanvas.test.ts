@@ -2,7 +2,7 @@ import { applyOps, emptyModel, shown, type WorkspaceModel, type WsOp, type WsPos
 import { describe, expect, it } from 'vitest'
 import { diagramGraph, diagramOps, editProblem, freeId, placeNodes, type DiagramEdit } from '../app/utils/diagramCanvas'
 
-// The diagram canvas (1.96.0): the model drawn as boxes and arrows, and each hand edit as the workspace's operations.
+// The diagram canvas (1.97.0): the model drawn as boxes and arrows, and each hand edit as the workspace's operations.
 
 function sample(): WorkspaceModel {
   const ops: WsOp[] = [

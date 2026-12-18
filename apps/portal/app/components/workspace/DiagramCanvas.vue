@@ -6,7 +6,7 @@ import { diagramGraph, diagramOps, editProblem, nodeSize, placeNodes, type Canva
 import '@xyflow/vue/base.css'
 
 /**
- * The diagram canvas (1.96.0): a flow, the use cases, the data (ER) or a lifecycle drawn as boxes and arrows the
+ * The diagram canvas (1.97.0): a flow, the use cases, the data (ER) or a lifecycle drawn as boxes and arrows the
  * person moves, adds, renames and deletes by hand, and draws arrows between by dragging. Each hand edit becomes the
  * workspace's operations (`diagramOps`) and goes out as `edit`, the same way the form editor's and the AI's changes
  * go, one after the other (each is built on the newest version, so no edit is lost next to the AI chat). Every drag

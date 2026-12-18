@@ -5,7 +5,7 @@ import { erMermaid, flowMermaid, shown, stateMermaid, useCaseMermaid, type Works
 /**
  * The diagrams (§8.3, D3): each flow as a swimlane flowchart and the use cases as one picture, drawn from the model by
  * code (Mermaid text) so they never disagree with it. New and changed parts of the version looked at are coloured.
- * 1.93.0 adds the data (ER) diagram and each lifecycle (state diagram). 1.96.0: each is drawn on a canvas people edit
+ * 1.93.0 adds the data (ER) diagram and each lifecycle (state diagram). 1.97.0: each is drawn on a canvas people edit
  * by hand (DiagramCanvas: boxes moved, added, renamed and deleted, arrows drawn by dragging), its layout kept; the
  * Mermaid picture is still one click away, and the form editor stays behind "edit".
  */

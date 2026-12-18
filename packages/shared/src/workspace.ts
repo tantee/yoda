@@ -95,7 +95,7 @@ export const NFR_CATEGORIES = ['performance', 'security', 'availability', 'usabi
 export const FLOW_NODE_TYPES = ['start', 'step', 'decision', 'end'] as const
 
 /**
- * Where a box sits on a diagram canvas (the hand layout of the Diagrams tab, 1.96.0): whole pixels, null when the
+ * Where a box sits on a diagram canvas (the hand layout of the Diagrams tab, 1.97.0): whole pixels, null when the
  * box was never placed by hand (the canvas lays it out). The AI never sees it (`modelForAi` leaves it out).
  */
 export const WsPos = z.object({ x: z.number().int().min(-20000).max(20000), y: z.number().int().min(-20000).max(20000) })
@@ -779,7 +779,7 @@ export function applyOps(model: WorkspaceModel, ops: readonly WsOp[], author: Ws
   const swap = <T>(v: T): T =>
     JSON.parse(JSON.stringify(v), (_k, x) => (typeof x === 'string' && x.startsWith('$') && names.has(x) ? names.get(x) : x)) as T
   ops.slice(0, WS_OPS_MAX).forEach((raw, i) => {
-    // Positions are the people's layout (1.96.0): an AI operation never writes one (its nodes and states keep theirs).
+    // Positions are the people's layout (1.97.0): an AI operation never writes one (its nodes and states keep theirs).
     const op = author === 'ai' ? withoutPositions(swap(raw)) : swap(raw)
     const label = `operation ${i + 1} (${op.op}${'id' in op ? ` ${op.id}` : ` ${op.kind}`})`
     try {
@@ -876,7 +876,7 @@ export type WsDiffEntry = {
   /** The fields that changed. */
   fields: string[]
   /**
-   * 1.96.0: only where boxes sit on a diagram changed (`fields` is `['pos']`). Kept in the history, but not a change of
+   * 1.97.0: only where boxes sit on a diagram changed (`fields` is `['pos']`). Kept in the history, but not a change of
    * the content: not counted, not marked new or changed on the pictures, and never a clash with someone's edit.
    */
   layout?: boolean

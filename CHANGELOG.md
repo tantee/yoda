@@ -17,7 +17,7 @@ away (*ภาพ*), and the form editor stays behind *แก้ flow* / *แก�
 [the requirements workspace](docs/design/requirements-workspace.md) §5.3. No migration (positions are an optional
 `pos` in the model; the AI never sees them). New portal dependencies, loaded only with the canvas: `@xyflow/vue` (the
 maintained successor of Vue Flow; no install script, no `vue-demi`) and `@dagrejs/dagre` (both MIT). Screenshots:
-`docs/design/screenshots/requirements-workspace-1.96/`.
+`docs/design/screenshots/requirements-workspace-1.97/`.
 
 From the security review of the change:
 

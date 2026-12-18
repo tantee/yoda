@@ -643,7 +643,7 @@ export async function putVersion(ctx: WorkCtx, ws: WorkspaceRow, v: NewVersion, 
     !head.agreedAt &&
     Date.now() - head.updatedAt.getTime() < WORKSPACE_FOLD_MS
   const base = folds ? WorkspaceModel.parse((await lineVersionBefore(tx, ws.id, head.n, line)).model) : headModel
-  // A box only moved is in the history but not counted as a change of the content (1.96.0).
+  // A box only moved is in the history but not counted as a change of the content (1.97.0).
   const changes = diffModels(base, v.model)
   const content = changes.filter((c) => !c.layout)
   const counts = {
@@ -783,7 +783,7 @@ export async function editWorkspace(deps: WorkDeps, me: Me, id: string, input: {
     if (input.base !== headN) {
       const baseV = await versionOf(ctx.tx, ws.id, input.base)
       const headV = await versionOf(ctx.tx, ws.id, headN)
-      // Only a change of content clashes (1.96.0): a box someone only moved is not, and an operation that only moves a
+      // Only a change of content clashes (1.97.0): a box someone only moved is not, and an operation that only moves a
       // box never clashes either (where a box sits is not what the other person changed).
       const moved = contentChangedIds(diffModels(WorkspaceModel.parse(baseV.model), WorkspaceModel.parse(headV.model)))
       const onlyMoves = (o: WsOp) => o.op === 'update' && Object.keys(o.fields).length > 0 && Object.keys(o.fields).every((k) => k === 'pos')

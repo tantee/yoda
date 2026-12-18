@@ -2,7 +2,7 @@ import { Graph, layout } from '@dagrejs/dagre'
 import { shown, WS_LIMITS, WS_OPS_MAX, type FLOW_NODE_TYPES, type WorkspaceModel, type WsChange, type WsOp, type WsPos } from '@yoda/shared'
 
 /**
- * The diagram canvas of the Diagrams tab (1.96.0): a flow, the use cases, the data (ER) or a lifecycle as boxes and
+ * The diagram canvas of the Diagrams tab (1.97.0): a flow, the use cases, the data (ER) or a lifecycle as boxes and
  * arrows people move and draw by hand. Everything here is plain functions: the model turned into the canvas's graph,
  * the boxes without a hand position laid out by code (dagre), and each hand edit turned into the workspace's
  * operations, so a hand edit goes through the same ops, versions and history as the AI's and the form editor's.
