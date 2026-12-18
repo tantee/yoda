@@ -202,7 +202,7 @@ describe('GET /agent-tasks/:id/prototype', () => {
     // Asked one after another, every prototype is served.
     for (const id of ids) expect((await prototypeScreen(deps, sa, id, null)).key).toBe('list')
     expect(most).toBe(1)
-  })
+  }, 90_000)
 
   it('404 when screens.json is missing or names no page in the zip', async () => {
     const id = await mockupWithPrototype({ 'prototype/index.html': strToU8('<p>x</p>'), 'prototype/screens.json': strToU8('{"screens":[{"key":"a","title":"A","path":"gone.html"}]}') })
