@@ -1,6 +1,7 @@
 # Teammates in a workspace: ชวนเพื่อนร่วมทีมมาทำงานออกแบบด้วยกัน (proposal)
 
-Status: **proposal, waiting for the owner's decisions (§12).** No code yet. Based on main at 1.96.0.
+Status: **approved 2026-12-18: the owner approved every §12 recommendation (D1–D15) as written ("Yes, as
+recommended").** Phase 1 (§11) is built next as its own release. Based on main at 1.96.0.
 
 Owner's idea (2026-12-18): "For one work like designing, that we now have a workspace, can we support adding a
 teammate to finish it together?"
@@ -336,7 +337,7 @@ several processes, presence and the bus move to Postgres `LISTEN/NOTIFY` togethe
 - Worklog suggestions for teammates from their versions and turns.
 - Sub-tasks per teammate, only if teams ask for their own due dates (§4.2).
 
-## 12. Decisions for the owner
+## 12. Decisions (decided 2026-12-18: every recommendation approved)
 
 | # | Question | Options | Recommendation |
 | --- | --- | --- | --- |
