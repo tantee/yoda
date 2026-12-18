@@ -282,7 +282,22 @@ const SECTION_WORDS: Record<DesignSectionKey, RegExp> = {
 export function designSections(text: string): Record<DesignSectionKey, string> {
   const out = Object.fromEntries(DESIGN_SECTIONS.map(k => [k, ''])) as Record<DesignSectionKey, string>
   let current: DesignSectionKey = 'overview'
+  /** The fence a code block opened (its character and length), until a line of at least as many of it closes it. */
+  let fence: { ch: string; len: number } | null = null
   for (const line of text.split(/\r?\n/)) {
+    // A heading-like line inside a code block is code, never a section break (1.100.0 review M1): an API example or a
+    // spec comment holding "## Risks" must stay where the design put it.
+    const f = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line)
+    if (fence) {
+      if (f && f[1]![0] === fence.ch && f[1]!.length >= fence.len && !f[2]!.trim()) fence = null
+      out[current] += `${line}\n`
+      continue
+    }
+    if (f && !(f[1]![0] === '`' && f[2]!.includes('`'))) {
+      fence = { ch: f[1]![0]!, len: f[1]!.length }
+      out[current] += `${line}\n`
+      continue
+    }
     const h = /^\s{0,3}#{1,4}\s+(.+?)\s*#*\s*$/.exec(line)
     if (h) {
       // Risks before data: "ความเสี่ยงของข้อมูล" is a risk; API before data: "ข้อมูลที่ส่งผ่าน API" is an API part.

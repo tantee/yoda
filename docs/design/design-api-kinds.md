@@ -26,6 +26,14 @@ An API element (`WsApi`, `packages/shared/src/design-model.ts`) keeps its REST f
 Every new field has a default, so a version stored before 1.100.0 parses as it was: `style: 'rest'`, its method and
 path, its free-text request, response and errors (shown while they hold text). No migration.
 
+What the input accepts (the 1.100.0 security review): a name, an argument's or a field's name and type, `returns` and
+`extends` are code on one line, and one that looks like a secret is refused rather than masked. A type is a type
+expression only (letters, digits, `[ ] ! < > , ? | ( ) - / *`: no braces, `;`, `=`, `#`, `:` or quotes), so it can never
+close the block of the copied SDL, proto or YAML. A design holds at most 1,200 arguments and fields across its APIs
+(`DESIGN_LIMITS.apiRowsTotal`). The document writes an example as an indented code block, and the design review view
+(`designSections`) does not cut a design at a heading-like line inside a fenced code block, so nothing in an example or
+a spec can land in another section.
+
 A type, an input or an enum (and a gRPC message) serves stories through the operations that use it: the traceability
 table, the self-check and the "API serves a story" bar count operations only.
 

@@ -29,6 +29,8 @@ export const DESIGN_LIMITS = {
   apiArgs: 30,
   apiMembers: 60,
   apiStatuses: 12,
+  /** Arguments and fields across every API of a design (1.100.0 review L3): keeps the model's API part near 2 MB at most. */
+  apiRowsTotal: 1200,
   decisions: 30,
   decisionOptions: 6,
   risks: 30,
@@ -88,8 +90,13 @@ export const API_PATH = /^\/[A-Za-z0-9_\-./:{}]{0,199}$/
 export const API_NAME = /^[A-Za-z_][A-Za-z0-9_.\-:/]{0,119}$/
 /** An argument's, a field's or an enum value's name (a header such as `X-Request-Id` too). */
 export const API_FIELD_NAME = /^[A-Za-z_$@][A-Za-z0-9_.\-$@[\]]{0,79}$/
-/** A type as the API writes it (`[PatientAllergy!]!`, `map<string, int32>`, `string`): code, one line. */
-export const API_TYPE = /^[^\n\r`]{0,120}$/
+/**
+ * A type as the API writes it (`[PatientAllergy!]!`, `map<string, int32>`, `string | null`): code, one line, and no
+ * `{ } ; = # :` or quotes (1.100.0 review L2), so a type can never close the block of the copied SDL, proto or YAML.
+ */
+export const API_TYPE = /^[A-Za-z0-9_.[\]!<>,?| ()\-/*]{0,120}$/
+/** What an API extends or reuses (a schema file, a type, a service): one line of code, never a block. */
+export const API_EXTENDS = /^[^\n\r`]{0,300}$/
 
 export const WsComponent = z.object({
   ...base,
@@ -225,7 +232,7 @@ const refs = (max: number) => z.array(z.string().max(24)).max(max).optional()
 
 const apiFieldInput = z.object({
   name: z.string().trim().regex(API_FIELD_NAME, 'a name as the code writes it: letters, digits, _ . - $ @ [ ]'),
-  type: z.string().trim().regex(API_TYPE, 'a type on one line').nullable().optional(),
+  type: z.string().trim().regex(API_TYPE, 'a type as the code writes it, on one line (letters, digits, [ ] ! < > , ? | ( ) - / *)').nullable().optional(),
   required: z.boolean().optional(),
   description: optStr(300),
   in: z.enum(API_PARAM_IN).nullable().optional(),
@@ -286,13 +293,13 @@ export const DESIGN_FIELD_INPUT = {
     name: z.union([z.literal(''), z.string().trim().regex(API_NAME, 'a name as the code writes it: letters, digits, _ . - : /')]).optional(),
     args: z.array(apiFieldInput).max(DESIGN_LIMITS.apiArgs).optional(),
     members: z.array(apiFieldInput).max(DESIGN_LIMITS.apiMembers).optional(),
-    returns: z.string().trim().regex(API_TYPE, 'a type on one line').optional(),
+    returns: z.string().trim().regex(API_TYPE, 'a type as the code writes it, on one line (letters, digits, [ ] ! < > , ? | ( ) - / *)').optional(),
     statuses: z
       .array(z.object({ code: z.coerce.number().int().min(100).max(599), description: optStr(300) }))
       .max(DESIGN_LIMITS.apiStatuses)
       .optional(),
     change: z.enum(API_CHANGES).optional(),
-    extends: z.string().trim().max(300).optional(),
+    extends: z.string().trim().regex(API_EXTENDS, 'what it extends on one line').optional(),
     consumers: refs(DESIGN_LIMITS.componentLinks),
     example: z.string().max(3000).optional(),
   }),
@@ -335,6 +342,8 @@ export type DesignBuildHelpers = {
   kindOf: (elementId: string) => string | null
   /** Refuses the operation with why. */
   fail: (why: string) => never
+  /** Arguments and fields of the design's other APIs (the total is capped: `DESIGN_LIMITS.apiRowsTotal`). */
+  otherApiRows: () => number
 }
 
 export function buildDesignElement(kind: DesignKind, h: DesignBuildHelpers): Record<string, unknown> {
@@ -419,10 +428,13 @@ export function buildDesignElement(kind: DesignKind, h: DesignBuildHelpers): Rec
         const input = f[key] as { name: string; type?: string | null; required?: boolean; description?: string | null; in?: WsApiField['in']; mark?: WsApiField['mark'] }[] | undefined
         if (!input) return prev
         const out = input.map((r) => {
+          // Names and types are code (1.100.0 review L1): one that would be masked is refused, as name and path are.
+          if (redactSecretsInProse(r.name) !== r.name) h.fail(`${key}: ${r.name.slice(0, 4)}… looks like a secret`)
+          if (r.type && redactSecretsInProse(r.type.trim()) !== r.type.trim()) h.fail(`${key}: the type of ${r.name} looks like a secret`)
           const old = prev.find((x) => x.name === r.name)
           return {
             name: r.name,
-            type: r.type !== undefined ? redactSecretsInProse((r.type ?? '').trim()).slice(0, 120) : (old?.type ?? ''),
+            type: r.type !== undefined ? (r.type ?? '').trim().slice(0, 120) : (old?.type ?? ''),
             required: r.required ?? old?.required ?? false,
             description: r.description ? h.text(old?.description, r.description) : r.description === undefined ? (old?.description ?? null) : null,
             in: style === 'rest' ? (r.in !== undefined ? r.in : (old?.in ?? null)) : null,
@@ -441,6 +453,9 @@ export function buildDesignElement(kind: DesignKind, h: DesignBuildHelpers): Rec
           })
         : prevStatuses
       if (new Set(statuses.map((x) => x.code)).size !== statuses.length) h.fail('statuses: a status code is listed twice')
+      const args = rows('args')
+      const members = rows('members')
+      if (h.otherApiRows() + args.length + members.length > DESIGN_LIMITS.apiRowsTotal) h.fail(`args, members: a design holds at most ${DESIGN_LIMITS.apiRowsTotal} arguments and fields across its APIs`)
       return {
         ...common,
         method: h.pick('method', 'GET'),
@@ -453,8 +468,8 @@ export function buildDesignElement(kind: DesignKind, h: DesignBuildHelpers): Rec
         style,
         apiKind,
         name,
-        args: rows('args'),
-        members: rows('members'),
+        args,
+        members,
         returns: code('returns', 120),
         statuses: style === 'rest' ? statuses : [],
         change: h.pick('change', 'new'),

@@ -215,11 +215,14 @@ describe('API elements', () => {
     expect(api.split('\n')[2]).toBe('API-3 MUTATION recordPatientAllergy: PatientAllergy! (new) — Record an allergy')
   })
 
-  it('keeps an example as code in a fence it cannot close', () => {
-    const m = applyOps(designed(), [{ op: 'update', id: 'API-3', fields: { example: '{"patientId": "p-1"}\n```\n# not a heading' } }], 'person', DESIGN_EDIT_KINDS).model
+  it('keeps an example as an indented code block nothing in it can close or cut (review M1)', () => {
+    const m = applyOps(designed(), [{ op: 'update', id: 'API-3', fields: { example: '{"patientId": "p-1"}\n```\n# not a heading\n\n\t## Risks' } }], 'person', DESIGN_EDIT_KINDS).model
     expect(exampleLang(m.apis[2]!)).toBe('graphql')
     const md = designMarkdown(m, { lang: 'en', title: 'x', versionN: 1, agreedAt: null })
-    expect(md).toContain('````graphql\n{"patientId": "p-1"}\n```\n# not a heading\n````')
+    expect(md).toContain('**Example (made up):**\n\n    {"patientId": "p-1"}\n    ```\n    # not a heading\n    \n      ## Risks\n')
+    // No line of the example starts a fence or reads as a heading.
+    const at = md.indexOf('    {"patientId"')
+    for (const l of md.slice(at, md.indexOf('\n\n', at + 60)).split('\n')) expect(l).toMatch(/^ {4}/)
     const json = applyOps(m, [{ op: 'update', id: 'API-3', fields: { example: '{"patientId": "p-1"}' } }], 'person', DESIGN_EDIT_KINDS).model
     expect(exampleLang(json.apis[2]!)).toBe('json')
   })
@@ -244,5 +247,47 @@ describe('reading the code', () => {
     const j = highlightCode('{"a": 1, "b": "c"}', 'json')
     expect(j.filter((x) => x.kind === 'key').map((x) => x.text)).toEqual(['"a"', '"b"'])
     expect(j.filter((x) => x.kind === 'str').map((x) => x.text)).toEqual(['"c"'])
+  })
+})
+
+describe('the security review of 1.100.0', () => {
+  const add = (fields: Record<string, unknown>) => applyOps(designed(), [{ op: 'add', kind: 'api', fields: { title: 'x', style: 'graphql', apiKind: 'type', name: 'Evil', ...fields } }], 'person', DESIGN_EDIT_KINDS)
+
+  it('refuses a field name or a field type that looks like a secret (L1)', () => {
+    const key = 'AKIA' + 'IOSFODNN7EXAMPLE'
+    const r = add({ members: [{ name: key, type: 'String' }] })
+    expect(r.problems.join()).toMatch(/members: AKIA… looks like a secret/)
+    expect(JSON.stringify(r.model)).not.toContain(key)
+    const t = add({ members: [{ name: 'token', type: 'ghp_' + 'a'.repeat(36) }] })
+    expect(t.problems.join()).toMatch(/the type of token looks like a secret/)
+  })
+
+  it('refuses a type or a return type that could close the copied SDL, proto or YAML block (L2)', () => {
+    for (const type of ['String } type AdminOverride { grant: Boolean', 'string x = 1; } message Evil {', 'String # note', 'String "x"']) {
+      expect(add({ members: [{ name: 'a', type }] }).problems.join()).toMatch(/a type as the code writes it/)
+      expect(applyOps(designed(), [{ op: 'update', id: 'API-3', fields: { returns: type } }], 'person', DESIGN_EDIT_KINDS).problems.join()).toMatch(/returns/)
+    }
+    for (const type of ['[PatientAllergy!]!', 'map<string, int32>', 'string | null', 'repeated string', '(string | number)[]', 'google.protobuf.Timestamp']) {
+      expect(add({ members: [{ name: 'a', type }] }).problems).toEqual([])
+    }
+  })
+
+  it('caps the arguments and fields across all the APIs of a design (L3)', () => {
+    const members = Array.from({ length: 60 }, (_, i) => ({ name: `f${i}`, type: 'String' }))
+    const ops: WsOp[] = Array.from({ length: 21 }, (_, i) => ({ op: 'add', kind: 'api', fields: { title: `T${i}`, style: 'graphql', apiKind: 'type', name: `T${i}`, members } }))
+    const r = applyOps(designed(), ops, 'person', DESIGN_EDIT_KINDS)
+    expect(r.problems.length).toBeGreaterThan(0)
+    for (const p of r.problems) expect(p).toMatch(/\(add api\): args, members: a design holds at most 1200 arguments and fields across its APIs$/)
+    const total = r.model.apis.reduce((n, a) => n + a.args.length + a.members.length, 0)
+    expect(total).toBeLessThanOrEqual(1200)
+    expect(total).toBeGreaterThan(1200 - 60)
+    // Editing an API that is already counted does not count it twice.
+    const last = r.model.apis.at(-1)!
+    expect(applyOps(r.model, [{ op: 'update', id: last.id, fields: { members: members.slice(0, 59) } }], 'person', DESIGN_EDIT_KINDS).problems).toEqual([])
+  })
+
+  it('keeps extends on one line (L4)', () => {
+    expect(applyOps(designed(), [{ op: 'update', id: 'API-3', fields: { extends: 'graphql/a.graphqls\n## Risks' } }], 'person', DESIGN_EDIT_KINDS).problems.join()).toMatch(/extends: what it extends on one line/)
+    expect(applyOps(designed(), [{ op: 'update', id: 'API-3', fields: { extends: 'his-service/src/main/resources/graphql/patientAllergy.graphqls' } }], 'person', DESIGN_EDIT_KINDS).problems).toEqual([])
   })
 })

@@ -674,6 +674,7 @@ function designElement(
     fail: (why) => {
       throw new OpError(why)
     },
+    otherApiRows: () => m.apis.filter((a) => a.id !== common.id).reduce((n, a) => n + a.args.length + a.members.length, 0),
   })
 }
 

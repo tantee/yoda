@@ -1,4 +1,4 @@
-import { apiBadge, apiLabel, apiSnippet, exampleLang, isApiType } from './api-spec.js'
+import { apiBadge, apiLabel, apiSnippet, isApiType } from './api-spec.js'
 import { DESIGN_KIND_INFO, DESIGN_KINDS, dropDesignRefs, type DesignBasedOn, type DesignListKey, type WsApi, type WsApiField, type WsComponent, type WsSequence } from './design-model.js'
 import type { DesignData, DesignSectionKey, ViewDiagram } from './task-views.js'
 import {
@@ -429,8 +429,9 @@ function apiDetail(a: WsApi, h: (typeof D)['th'] | (typeof D)['en'], m: Workspac
   const f = fenceFor(snip.text)
   out.push(`${f}${snip.lang}`, snip.text, f, '')
   if (a.example.trim()) {
-    const g = fenceFor(a.example)
-    out.push(`**${h.example}:**`, '', `${g}${exampleLang(a)}`, a.example.trim(), g, '')
+    // Free text, so an indented code block (1.100.0 review M1): every line starts with four spaces, so none of it can
+    // close a fence, open one, or read as a heading to a reader that cuts the document at its headings.
+    out.push(`**${h.example}:**`, '', ...a.example.trim().split(/\r?\n/).map((l) => `    ${l.replace(/\t/g, '  ')}`.trimEnd() || '    '), '')
   }
   return out
 }

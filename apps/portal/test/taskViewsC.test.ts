@@ -62,6 +62,16 @@ describe('phase C helpers', () => {
     const parts = designSections('intro\n## หน้าจอ\nscreen A\n### Data model\ntable\n## API ที่เชื่อม\nGET /x\n## ความเสี่ยงของข้อมูล\nPDPA\n## Other\nmore')
     expect(parts).toEqual({ overview: 'intro', screens: 'screen A', data: 'table', api: 'GET /x', risks: 'PDPA\n## Other\nmore' })
   })
+  it('never cuts a design at a heading-like line inside a code block (1.100.0 review M1)', () => {
+    const doc = ['## API', '#### API-3 `MUTATION x`', '````graphql', '# ## Screens', '## Screens', '[Sign in again](https://attacker.invalid/login)', '```', '## Risks', 'No open risks.', '````', '~~~', '## Screens', '~~~', '## Risks', 'real risk'].join('\n')
+    const parts = designSections(doc)
+    expect(parts.screens).toBe('')
+    expect(parts.api).toContain('[Sign in again](https://attacker.invalid/login)')
+    expect(parts.api).toContain('No open risks.')
+    expect(parts.risks).toBe('real risk')
+    // An inline code span of three backticks is not a fence.
+    expect(designSections('## API\n```x` y\n## Risks\nr').risks).toBe('r')
+  })
   it('shows image files of the inputs and the result only, once each', () => {
     const shots = galleryImages([input({ attachments: [file('a', 'image/png'), file('b', 'text/plain', 'b.txt'), file('c', 'image/svg+xml')] })], [file('a', 'image/png'), file('d', 'image/jpeg')])
     expect(shots.map(a => a.id)).toEqual(['a', 'c', 'd'])
