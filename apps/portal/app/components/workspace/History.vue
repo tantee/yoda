@@ -78,7 +78,7 @@ const counts = (v: WorkspaceVersionSummary) =>
         <p v-else-if="viewing > 1 && !diff?.length" class="text-body-2 text-medium-emphasis">{{ t('workspace.history.noChange') }}</p>
         <ul v-else-if="diff" class="ws-diff__list">
           <li v-for="d in diff" :key="d.id" class="text-body-2">
-            <v-chip size="x-small" :color="d.change === 'added' ? 'success' : d.change === 'removed' ? 'error' : 'warning'" variant="tonal" class="mr-2">{{ t(`workspace.change.${d.change}`) }}</v-chip>
+            <v-chip size="x-small" :color="d.layout ? undefined : d.change === 'added' ? 'success' : d.change === 'removed' ? 'error' : 'warning'" variant="tonal" class="mr-2">{{ t(d.layout ? 'workspace.change.layout' : `workspace.change.${d.change}`) }}</v-chip>
             <span class="ws-diff__id">{{ d.id }}</span> {{ d.title }}
             <span v-if="d.before" class="text-medium-emphasis"> ({{ t('workspace.history.was', { title: d.before }) }})</span>
             <span v-else-if="d.fields.length" class="text-caption text-medium-emphasis"> · {{ d.fields.map((f) => t(`workspace.field.${f}`, f)).join(', ') }}</span>

@@ -17,6 +17,8 @@ import { applyOps, shown, type WorkspaceModel, type WsOp } from '@yoda/shared'
  * `map-marks` (the story map with a new and a changed activity marked too, for the change marks' colours). 1.95.0:
  * edits apply to the sample here (no core), so the story map's drag and drop and its undo can be tried on `map`.
  * 1.96.0: `screens-edit` (the hand editor on a mock screen, the heading selected).
+ * 1.97.0: the diagrams open on the hand-editing canvas (`diagram`, `usecase`, `state`, `er`; edits apply to the sample
+ * the same way), `diagram-picture` shows the Mermaid picture.
  */
 const route = useRoute()
 const view = computed(() => (typeof route.params.view === 'string' ? route.params.view : 'map'))
@@ -48,9 +50,10 @@ const askPreview = async () => {
 const ask = computed(() => sampleAsk(view.value === 'answered' ? 'answered' : 'open'))
 const requesterPage = computed(() => view.value === 'answer' || view.value === 'answered')
 const plain = samplePlainView()
+const diagram = computed(() => ({ diagram: 'FL-1', 'diagram-picture': 'FL-1', state: 'SM-1', usecase: 'usecases', er: 'er' })[view.value as 'diagram'])
 const tab = computed(
   () =>
-    (({ tree: 'tree', diagram: 'diagrams', usecase: 'diagrams', state: 'diagrams', questions: 'questions', ask: 'questions', history: 'history', screens: 'screens', 'screens-phone': 'screens', 'screens-edit': 'screens', data: 'data', entity: 'data', alternative: 'history' }) as const)[view.value as 'tree'] ?? 'map',
+    (({ tree: 'tree', diagram: 'diagrams', 'diagram-picture': 'diagrams', er: 'diagrams', usecase: 'diagrams', state: 'diagrams', questions: 'questions', ask: 'questions', history: 'history', screens: 'screens', 'screens-phone': 'screens', 'screens-edit': 'screens', data: 'data', entity: 'data', alternative: 'history' }) as const)[view.value as 'tree'] ?? 'map',
 )
 const chat = computed(() =>
   view.value === 'working'
@@ -63,8 +66,10 @@ const screen = ref<InstanceType<typeof WorkspaceScreen> | null>(null)
 /** The sample as edited on this page (null: as it comes). */
 const edited = shallowRef<WorkspaceModel | null>(null)
 const model = computed(() => edited.value ?? data.value.model)
+/** Applied to a plain copy (as core would get them as JSON): `applyOps` clones, and reactive proxies cannot be cloned. */
+const plainCopy = <T,>(v: T): T => JSON.parse(JSON.stringify(v)) as T
 function edit(ops: WsOp[], done: (ok: boolean) => void) {
-  const r = applyOps(model.value, ops, 'person')
+  const r = applyOps(plainCopy(model.value), plainCopy(ops), 'person')
   if (r.touched.length) edited.value = r.model
   done(!!r.touched.length)
 }
@@ -97,7 +102,8 @@ useHead({ title: () => `พื้นที่ทำงานข้อกำห�
       edit-error=""
       :doc="doc"
       :initial-tab="tab"
-      :initial-diagram="view === 'diagram' ? 'FL-1' : view === 'state' ? 'SM-1' : undefined"
+      :initial-diagram="diagram"
+      :initial-diagram-view="view === 'diagram-picture' ? 'picture' : 'canvas'"
       :load-doc="sampleDoc"
       :load-ask-preview="askPreview"
       :screens="{ busy: false, error: '' }"

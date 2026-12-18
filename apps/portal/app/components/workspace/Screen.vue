@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, useI18n } from '#imports'
-import { kindOfId, type ChatStep, type WorkspaceAlternative, type WorkspaceAskPreview, type WorkspaceDocument, type WorkspaceFullView, type WorkspaceMockDoc, type WorkspaceModel, type ScreenPinInput, type WsChange, type WsDiffEntry, type WsKind, type WsOp } from '@yoda/shared'
+import { changeMap, kindOfId, type ChatStep, type WorkspaceAlternative, type WorkspaceAskPreview, type WorkspaceDocument, type WorkspaceFullView, type WorkspaceMockDoc, type WorkspaceModel, type ScreenPinInput, type WsChange, type WsDiffEntry, type WsKind, type WsOp } from '@yoda/shared'
 import { useDisplay } from 'vuetify'
 
 /**
@@ -34,6 +34,7 @@ const props = defineProps<{
   initialDiagram?: string
   /** Open the hand editor of the first screen with this element selected (the mockup's screenshots). */
   initialEdit?: string
+  initialDiagramView?: 'canvas' | 'picture'
 }>()
 const emit = defineEmits<{
   send: [text: string]
@@ -71,7 +72,7 @@ const atHead = computed(() => props.viewing === props.view.headN)
 /** A "no AI" project or item with no chat history: no chat column, the visual editor takes the room (§10). */
 const noChat = computed(() => !props.view.ai.available && ['no_ai', 'sensitive', 'restricted'].includes(props.view.ai.reason ?? '') && !props.view.messages.length)
 const canEdit = computed(() => props.view.canEdit && atHead.value)
-const changes = computed<Map<string, WsChange> | null>(() => (props.diff ? new Map(props.diff.map((d) => [d.id, d.change])) : null))
+const changes = computed<Map<string, WsChange> | null>(() => (props.diff ? changeMap(props.diff) : null))
 const viewingAgreed = computed(() => !!props.view.versions.find((v) => v.n === props.viewing)?.agreedAt)
 const openCount = computed(() => props.model.questions.filter((q) => !q.answer || !q.answer.team.trim()).length)
 /** What the SA sent back from the design (1.92.0): the element and why, until the BA marks it dealt with. */
@@ -252,7 +253,20 @@ const tabs = computed(() => [
           @add="add('screen')"
         />
         <WorkspaceData v-else-if="tab === 'data'" :model="model" :changes="changes" :can-edit="canEdit" @open="open" @add="add" />
-        <WorkspaceDiagrams v-else-if="tab === 'diagrams'" :model="model" :changes="changes" :can-edit="canEdit" :system-name="view.projectName" :initial="initialDiagram" @open="open" @add="add" />
+        <WorkspaceDiagrams
+          v-else-if="tab === 'diagrams'"
+          :model="model"
+          :changes="changes"
+          :can-edit="canEdit"
+          :system-name="view.projectName"
+          :initial="initialDiagram"
+          :initial-view="initialDiagramView"
+          :busy="saving"
+          :error="editing ? '' : editError"
+          @open="open"
+          @add="add"
+          @edit="(ops: WsOp[], done: (ok: boolean) => void) => emit('edit', ops, done)"
+        />
         <WorkspaceQuestions v-else-if="tab === 'questions'" :model="model" :questions-task="view.questionsTask" :asking="view.asking" :can-edit="canEdit" :busy="saving" full @open="open" @add="add('question')" @import-answers="emit('importAnswers')" @ask="(b: { questionIds: string[]; baseN: number; note?: string }) => emit('ask', b)" :load-ask-preview="loadAskPreview" />
         <WorkspaceHistory
           v-else

@@ -183,6 +183,241 @@ describe('requirements workspace', () => {
     expect(got.questionsTask).toMatchObject({ newAnswers: 0 })
   }, 60_000)
 
+  it('1.97.0: a hand edit on the diagram canvas is an edit like any other: positions kept, in the diff, never in the prompt, refused on a clash', async () => {
+    const p = await project()
+    const { taskId } = await atClarify(p)
+    const ws = await open(ba, taskId)
+    const edit = (who: Who, base: number, ops: unknown[]) => call(who, 'POST', `/workspaces/${ws.id}/ops`, { base, ops })
+    // A flow the AI drew (no positions), then a box dragged on the canvas: the whole flow written with every box's place.
+    let res = await edit(ba, 1, [{ op: 'add', kind: 'flow', fields: { title: 'เลื่อนนัด', nodes: [{ id: 'S', type: 'start', label: 'เริ่ม' }, { id: 'E', type: 'end', label: 'จบ' }], edges: [{ from: 'S', to: 'E' }] } }])
+    expect(res.statusCode, res.body).toBe(200)
+    const moved = [
+      { id: 'S', type: 'start', label: 'เริ่ม', lane: null, pos: { x: 20, y: 20 } },
+      { id: 'E', type: 'end', label: 'จบ', lane: null, pos: { x: 260.6, y: 140 } },
+    ]
+    // Another person moves the boxes (a version of their own, not folded into the BA's).
+    res = await edit(pm, 2, [{ op: 'update', id: 'FL-1', fields: { nodes: moved } }])
+    expect(res.json()).toMatchObject({ n: 3 })
+    let view = res.json().workspace as WorkspaceView
+    expect(view.model.flows[0]!.nodes.map((n) => n.pos)).toEqual([{ x: 20, y: 20 }, { x: 261, y: 140 }])
+    // A move is a layout-only change (security review of PR #187, L1): in the history, not counted as a change.
+    const diff = (await call(ba, 'GET', `/workspaces/${ws.id}/diff?from=2&to=3`)).json() as { changes: { id: string; change: string; fields: string[] }[] }
+    expect(diff.changes).toEqual([expect.objectContaining({ id: 'FL-1', change: 'changed', fields: ['pos'], layout: true })])
+    expect(view.versions.at(-1)).toMatchObject({ n: 3, added: 0, changed: 0, removed: 0 })
+    // The AI never reads the layout.
+    expect(modelForPrompt(view.model, 1_000_000)).not.toContain('"pos"')
+    // The BA's canvas was still on version 2 when it moved a box of FL-1: only a move happened since, so no clash.
+    res = await edit(ba, 2, [{ op: 'update', id: 'FL-1', fields: { nodes: moved.map((n) => ({ ...n, pos: { x: 0, y: 0 } })) } }])
+    expect(res.statusCode, res.body).toBe(200)
+    expect((res.json().workspace as WorkspaceView).model.flows[0]!.nodes.map((n) => n.pos)).toEqual([{ x: 0, y: 0 }, { x: 0, y: 0 }])
+    let headN = (res.json().workspace as WorkspaceView).headN
+    // The PM renames a box (content); the BA's canvas, still on the older version, rewrites the flow: refused, not lost.
+    res = await edit(pm, headN, [{ op: 'update', id: 'FL-1', fields: { nodes: moved.map((n) => ({ ...n, label: n.id === 'E' ? 'เสร็จ' : n.label })) } }])
+    expect(res.statusCode, res.body).toBe(200)
+    res = await edit(ba, headN, [{ op: 'update', id: 'FL-1', fields: { nodes: moved.map((n) => ({ ...n, pos: { x: 5, y: 5 } })) } }])
+    expect(res.statusCode).toBe(409)
+    expect(res.json()).toMatchObject({ reason: 'changed_since', ids: ['FL-1'] })
+    headN = (await call(ba, 'GET', `/workspaces/${ws.id}`)).json().headN as number
+    // A use case placed by hand keeps its place when the AI (or the form) changes it later.
+    res = await edit(ba, headN, [{ op: 'add', kind: 'useCase', fields: { title: 'เลื่อนนัดเอง', pos: { x: 100, y: 50 } } }])
+    const placed = res.json().n as number
+    res = await edit(ba, placed, [{ op: 'update', id: 'UC-1', fields: { title: 'เลื่อนนัดด้วยตัวเอง' } }])
+    view = res.json().workspace as WorkspaceView
+    expect(view.model.useCases[0]).toMatchObject({ pos: { x: 100, y: 50 }, title: { team: 'เลื่อนนัดด้วยตัวเอง' } })
+    // A move made on the older version (before the rename) is not a clash: the box moves, the new title stays.
+    res = await edit(pm, placed, [{ op: 'update', id: 'UC-1', fields: { pos: { x: 300, y: 10 } } }])
+    expect(res.statusCode, res.body).toBe(200)
+    view = res.json().workspace as WorkspaceView
+    expect(view.model.useCases[0]).toMatchObject({ pos: { x: 300, y: 10 }, title: { team: 'เลื่อนนัดด้วยตัวเอง' } })
+    // A developer only reads it.
+    expect((await edit(dev, view.headN, [{ op: 'update', id: 'UC-1', fields: { pos: { x: 0, y: 0 } } }])).statusCode).toBe(403)
+  }, 60_000)
+
+  describe('security review of PR #187 (M1): a person edits while the AI works', () => {
+    const NOTICE = 'การเปลี่ยนของ AI รอบนี้จึงไม่ถูกบันทึก'
+
+    it('the turn touches what the person changed meanwhile: refused, the hand edit stays, the reply says so', async () => {
+      const p = await project()
+      const { taskId } = await atClarify(p)
+      const ws = await open(ba, taskId)
+      let once = false
+      draft.state.onCall = async () => {
+        if (once) return
+        once = true
+        const r = await call(pm, 'POST', `/workspaces/${ws.id}/ops`, { base: 1, ops: [{ op: 'update', id: 'US-1', fields: { want: 'เลื่อนนัดเองทางแอป' } }] })
+        expect(r.statusCode, r.body).toBe(200)
+      }
+      draft.state.turns = [
+        toolCall('apply_ops', { ops: [{ op: 'update', id: 'US-1', fields: { want: 'to move my appointment online' } }, { op: 'add', kind: 'actor', fields: { title: 'Patient' } }] }),
+        toolCall('submit_result', { reply: 'Changed US-1.', summary: 'US-1' }),
+      ]
+      const res = await call(ba, 'POST', `/workspaces/${ws.id}/messages`, { text: 'ให้เลื่อนนัดผ่านเว็บ' })
+      expect(res.statusCode, res.body).toBe(200)
+      const view = res.json() as WorkspaceView
+      // No AI version: the PM's edit is the head, untouched (the AI's start-based model would have undone it).
+      expect(view.headN).toBe(2)
+      expect(view.versions.at(-1)).toMatchObject({ n: 2, source: 'edit', authorKind: 'person' })
+      expect(view.model.stories[0]!.want).toMatchObject({ team: 'เลื่อนนัดเองทางแอป' })
+      expect(view.model.actors).toEqual([])
+      const reply = view.messages.at(-1)!
+      expect(reply).toMatchObject({ authorKind: 'ai', versionN: null })
+      expect(reply.text).toContain(NOTICE)
+      expect(view.ai).toMatchObject({ busy: false })
+    }, 60_000)
+
+    it('a turn whose operations no longer apply on the newer head is refused too', async () => {
+      const p = await project()
+      const { taskId } = await atClarify(p)
+      const ws = await open(ba, taskId)
+      let once = false
+      draft.state.onCall = async () => {
+        if (once) return
+        once = true
+        // The PM adds a rule, then removes the story the AI is about to link it to.
+        const r = await call(pm, 'POST', `/workspaces/${ws.id}/ops`, { base: 1, ops: [{ op: 'remove', id: 'US-1' }] })
+        expect(r.statusCode, r.body).toBe(200)
+      }
+      draft.state.turns = [
+        toolCall('apply_ops', { ops: [{ op: 'add', kind: 'rule', fields: { title: 'Three days ahead', stories: ['US-1'] } }] }),
+        toolCall('submit_result', { reply: 'Added a rule.', summary: 'BR-1' }),
+      ]
+      const view = (await call(ba, 'POST', `/workspaces/${ws.id}/messages`, { text: 'ก่อน 3 วัน' })).json() as WorkspaceView
+      expect(view.headN).toBe(2)
+      expect(view.model.stories).toEqual([])
+      expect(view.model.rules).toEqual([])
+      expect(view.messages.at(-1)!.text).toContain(NOTICE)
+    }, 60_000)
+
+    it('re-review M1-R and R2: a hand edit during the turn never folds into the version the turn read (later ones fold into it); the turn rebases over it and keeps it', async () => {
+      const p = await project()
+      const { taskId } = await atClarify(p)
+      const ws = await open(ba, taskId)
+      // The BA's own edit just before the chat: version 2, which a second edit within the minute would fold into.
+      let r = await call(ba, 'POST', `/workspaces/${ws.id}/ops`, { base: 1, ops: [{ op: 'update', id: 'US-1', fields: { want: 'เลื่อนนัดเองทางเว็บ' } }] })
+      expect(r.json()).toMatchObject({ n: 2 })
+      let once = false
+      draft.state.onCall = async () => {
+        if (once) return
+        once = true
+        const v = (await call(ba, 'GET', `/workspaces/${ws.id}`)).json() as WorkspaceView
+        r = await call(ba, 'POST', `/workspaces/${ws.id}/ops`, { base: 2, rev: v.headRev, ops: [{ op: 'update', id: 'US-1', fields: { so: 'ไม่ต้องโทรหาคลินิกเลย' } }] })
+        expect(r.statusCode, r.body).toBe(200)
+        // Not folded into the version the turn started from: a version of its own.
+        expect(r.json()).toMatchObject({ n: 3 })
+        // A further edit during the same turn folds into that one (re-review 2, R2: no version per drag).
+        r = await call(ba, 'POST', `/workspaces/${ws.id}/ops`, { base: 3, rev: (r.json().workspace as WorkspaceView).headRev, ops: [{ op: 'update', id: 'US-1', fields: { role: 'ผู้ป่วยนอก' } }] })
+        expect(r.statusCode, r.body).toBe(200)
+        expect(r.json()).toMatchObject({ n: 3 })
+      }
+      draft.state.turns = [toolCall('apply_ops', { ops: [{ op: 'add', kind: 'actor', fields: { title: 'Patient' } }] }), toolCall('submit_result', { reply: 'Added the actor.', summary: 'A-1' })]
+      const view = (await call(ba, 'POST', `/workspaces/${ws.id}/messages`, { text: 'เพิ่มผู้ใช้' })).json() as WorkspaceView
+      expect(view.versions.map((v) => [v.n, v.source])).toEqual([[1, 'seed'], [2, 'edit'], [3, 'edit'], [4, 'chat']])
+      // The AI's version is built on the BA's latest edit: nothing undone.
+      expect(view.model.stories[0]).toMatchObject({ want: { team: 'เลื่อนนัดเองทางเว็บ' }, so: { team: 'ไม่ต้องโทรหาคลินิกเลย' }, role: { team: 'ผู้ป่วยนอก' } })
+      // The version the turn started from is as it was.
+      const v2 = (await call(ba, 'GET', `/workspaces/${ws.id}/diff?from=1&to=2`)).json() as { changes: { id: string; fields: string[] }[] }
+      expect(v2.changes).toEqual([expect.objectContaining({ id: 'US-1', fields: ['want'] })])
+      expect(view.model.actors).toMatchObject([{ title: { en: 'Patient' } }])
+      // After the turn, edits within the minute fold again.
+      r = await call(ba, 'POST', `/workspaces/${ws.id}/ops`, { base: 4, rev: view.headRev, ops: [{ op: 'update', id: 'US-1', fields: { want: 'เลื่อนนัดได้เอง' } }] })
+      expect(r.json()).toMatchObject({ n: 5 })
+      r = await call(ba, 'POST', `/workspaces/${ws.id}/ops`, { base: 5, rev: (r.json().workspace as WorkspaceView).headRev, ops: [{ op: 'update', id: 'US-1', fields: { want: 'เลื่อนนัดเองได้' } }] })
+      expect(r.json()).toMatchObject({ n: 5 })
+    }, 60_000)
+
+    it('re-review M1-R: a head whose content changed in place during the turn is rebased onto, or the turn refused', async () => {
+      const p = await project()
+      const { taskId } = await atClarify(p)
+      const ws = await open(ba, taskId)
+      const db = await testDb()
+      // The head rewritten in place while the AI works (what a fold did before): its number stays 1.
+      const rewrite = (want: string) => async () => {
+        const [v] = await db.select().from(workspaceVersions).where(and(eq(workspaceVersions.workspaceId, ws.id), eq(workspaceVersions.n, 1)))
+        const m = applyOps(v!.model as never, [{ op: 'update', id: 'US-1', fields: { want } }], 'person').model
+        await db.update(workspaceVersions).set({ model: m as never }).where(eq(workspaceVersions.id, v!.id))
+      }
+      let once = false
+      const hook = rewrite('เลื่อนนัดผ่านแอป')
+      draft.state.onCall = async () => {
+        if (once) return
+        once = true
+        await hook()
+      }
+      // The AI changes the same story: refused, the change made in place stays.
+      draft.state.turns = [toolCall('apply_ops', { ops: [{ op: 'update', id: 'US-1', fields: { want: 'to reschedule online' } }] }), toolCall('submit_result', { reply: 'Changed US-1.', summary: 'US-1' })]
+      let view = (await call(ba, 'POST', `/workspaces/${ws.id}/messages`, { text: 'ผ่านเว็บ' })).json() as WorkspaceView
+      expect(view.headN).toBe(1)
+      expect(view.model.stories[0]!.want).toMatchObject({ team: 'เลื่อนนัดผ่านแอป' })
+      expect(view.messages.at(-1)!.text).toContain('การเปลี่ยนของ AI รอบนี้จึงไม่ถูกบันทึก')
+      // The AI adds something else while the head changes in place again: rebased, both kept.
+      once = false
+      draft.state.onCall = async () => {
+        if (once) return
+        once = true
+        await rewrite('เลื่อนนัดผ่านไลน์')()
+      }
+      draft.state.turns = [toolCall('apply_ops', { ops: [{ op: 'add', kind: 'actor', fields: { title: 'Patient' } }] }), toolCall('submit_result', { reply: 'Added the actor.', summary: 'A-1' })]
+      view = (await call(ba, 'POST', `/workspaces/${ws.id}/messages`, { text: 'เพิ่มผู้ใช้' })).json() as WorkspaceView
+      expect(view.headN).toBe(2)
+      expect(view.model.stories[0]!.want).toMatchObject({ team: 'เลื่อนนัดผ่านไลน์' })
+      expect(view.model.actors).toMatchObject([{ title: { en: 'Patient' } }])
+    }, 60_000)
+
+    it("re-review N1: another tab of the same person, still on what the head was before a fold, is checked like an older version", async () => {
+      const p = await project()
+      const { taskId } = await atClarify(p)
+      const ws = await open(ba, taskId)
+      const ops = (o: unknown[], base: number, rev?: string) => call(ba, 'POST', `/workspaces/${ws.id}/ops`, { base, rev, ops: o })
+      let r = await ops([{ op: 'add', kind: 'flow', fields: { title: 'เลื่อนนัด', nodes: [{ id: 'S', type: 'start', label: 'เริ่ม' }, { id: 'E', type: 'end', label: 'จบ' }], edges: [{ from: 'S', to: 'E' }] } }], 1, ws.headRev)
+      expect(r.json()).toMatchObject({ n: 2 })
+      // Both tabs read version 2 as it was.
+      const stale = (r.json().workspace as WorkspaceView).headRev!
+      // Tab A adds a box: it folds into version 2 (same number, new revision).
+      r = await ops([{ op: 'update', id: 'FL-1', fields: { nodes: [{ id: 'S', type: 'start', label: 'เริ่ม' }, { id: 'P', type: 'step', label: 'เลือกวัน' }, { id: 'E', type: 'end', label: 'จบ' }], edges: [{ from: 'S', to: 'P' }, { from: 'P', to: 'E' }] } }], 2, stale)
+      expect(r.json()).toMatchObject({ n: 2 })
+      const fresh = (r.json().workspace as WorkspaceView).headRev!
+      expect(fresh).not.toBe(stale)
+      // Tab B, still on the old revision, writes the flow back without the new box: refused, the box stays.
+      r = await ops([{ op: 'update', id: 'FL-1', fields: { nodes: [{ id: 'S', type: 'start', label: 'เริ่มต้น' }, { id: 'E', type: 'end', label: 'จบ' }] } }], 2, stale)
+      expect(r.statusCode).toBe(409)
+      expect(r.json()).toMatchObject({ reason: 'changed_since', ids: ['FL-1'], version: 2 })
+      // Tab B's edit of something the fold did not touch goes through; on the newest revision, the flow can be edited.
+      r = await ops([{ op: 'update', id: 'US-1', fields: { want: 'เลื่อนนัดเอง' } }], 2, stale)
+      expect(r.statusCode, r.body).toBe(200)
+      r = await ops([{ op: 'update', id: 'FL-1', fields: { title: 'เลื่อนนัดด้วยตัวเอง' } }], 2, (r.json().workspace as WorkspaceView).headRev)
+      expect(r.statusCode, r.body).toBe(200)
+      const view = r.json().workspace as WorkspaceView
+      expect(view.model.flows[0]!.nodes.map((n) => n.id)).toEqual(['S', 'P', 'E'])
+      // An edit on the latest revision folds as before.
+      expect(view.headN).toBe(2)
+    }, 60_000)
+
+    it('a box only moved meanwhile is no clash: the turn rebases on the newer head and keeps the move', async () => {
+      const p = await project()
+      const { taskId } = await atClarify(p)
+      const ws = await open(ba, taskId)
+      expect((await call(ba, 'POST', `/workspaces/${ws.id}/ops`, { base: 1, ops: [{ op: 'add', kind: 'useCase', fields: { title: 'เลื่อนนัดเอง' } }] })).statusCode).toBe(200)
+      let once = false
+      draft.state.onCall = async () => {
+        if (once) return
+        once = true
+        const r = await call(pm, 'POST', `/workspaces/${ws.id}/ops`, { base: 2, ops: [{ op: 'update', id: 'UC-1', fields: { pos: { x: 120, y: 40 } } }] })
+        expect(r.statusCode, r.body).toBe(200)
+      }
+      draft.state.turns = [
+        // The AI renames the use case and tries to place it: the name lands, the place is the PM's.
+        toolCall('apply_ops', { ops: [{ op: 'update', id: 'UC-1', fields: { title: 'Reschedule online', pos: { x: 0, y: 0 } } }] }),
+        toolCall('submit_result', { reply: 'Renamed UC-1.', summary: 'UC-1' }),
+      ]
+      const view = (await call(ba, 'POST', `/workspaces/${ws.id}/messages`, { text: 'ตั้งชื่อใหม่' })).json() as WorkspaceView
+      expect(view.headN).toBe(4)
+      expect(view.versions.at(-1)).toMatchObject({ n: 4, source: 'chat', authorKind: 'ai', changed: 1 })
+      expect(view.model.useCases[0]).toMatchObject({ pos: { x: 120, y: 40 }, title: { en: 'Reschedule online' } })
+      expect(view.messages.at(-1)).toMatchObject({ authorKind: 'ai', versionN: 4 })
+      expect(view.messages.at(-1)!.text).not.toContain(NOTICE)
+    }, 60_000)
+  })
+
   it('every edit is a version; edits of the same minute fold; a clash with a newer change is refused; compare and restore', async () => {
     const p = await project()
     const { taskId } = await atClarify(p)
