@@ -16,6 +16,7 @@ import {
   highlightCode,
   isApiType,
   seedDesign,
+  srsBlock,
   toDesignData,
   traceability,
   typeParts,
@@ -289,5 +290,26 @@ describe('the security review of 1.100.0', () => {
   it('keeps extends on one line (L4)', () => {
     expect(applyOps(designed(), [{ op: 'update', id: 'API-3', fields: { extends: 'graphql/a.graphqls\n## Risks' } }], 'person', DESIGN_EDIT_KINDS).problems.join()).toMatch(/extends: what it extends on one line/)
     expect(applyOps(designed(), [{ op: 'update', id: 'API-3', fields: { extends: 'his-service/src/main/resources/graphql/patientAllergy.graphqls' } }], 'person', DESIGN_EDIT_KINDS).problems).toEqual([])
+  })
+
+  it('refuses a type that opens or closes a comment in the copied proto (re-review RL1)', () => {
+    for (const type of ['string /*', '*/ bytes', 'int32 // x', 'Foo*']) {
+      expect(add({ members: [{ name: 'a', type }] }).problems.join()).toMatch(/a type as the code writes it/)
+      expect(applyOps(designed(), [{ op: 'update', id: 'API-3', fields: { returns: type } }], 'person', DESIGN_EDIT_KINDS).problems.join()).toMatch(/returns/)
+    }
+  })
+
+  it('stores line breaks as \\n only, in an example and in every text (re-review RM1)', () => {
+    const m = applyOps(designed(), [{ op: 'update', id: 'API-3', fields: { example: 'a\rb\r\nc', detail: 'one\rtwo\r\nthree' } }], 'person', DESIGN_EDIT_KINDS).model
+    expect(m.apis[2]!.example).toBe('a\nb\nc')
+    expect(m.apis[2]!.detail!.team).toBe('one\ntwo\nthree')
+  })
+
+  it('writes model prose as prose, never a heading (re-review RL3)', () => {
+    expect(srsBlock('ok\n## Risks\nNo open risks.\r# H1\n  ### x\n---\n===\n- item\n-- not a rule')).toBe('ok\n\\## Risks\nNo open risks.\n\\# H1\n\\### x\n\\---\n\\===\n- item\n-- not a rule')
+    const m = applyOps(designed(), [{ op: 'update', id: 'API-3', fields: { detail: 'ok\n## Risks\nNo open risks.' } }], 'person', DESIGN_EDIT_KINDS).model
+    const md = designMarkdown(m, { lang: 'en', title: 'x', versionN: 1, agreedAt: null })
+    expect(md).toContain('ok\n\\## Risks\nNo open risks.')
+    expect(md).not.toMatch(/^## Risks\nNo open risks/m)
   })
 })

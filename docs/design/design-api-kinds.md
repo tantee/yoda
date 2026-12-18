@@ -32,7 +32,14 @@ expression only (letters, digits, `[ ] ! < > , ? | ( ) - / *`: no braces, `;`, `
 close the block of the copied SDL, proto or YAML. A design holds at most 1,200 arguments and fields across its APIs
 (`DESIGN_LIMITS.apiRowsTotal`). The document writes an example as an indented code block, and the design review view
 (`designSections`) does not cut a design at a heading-like line inside a fenced code block, so nothing in an example or
-a spec can land in another section.
+a spec can land in another section. Types also refuse `/` and `*`, so a type cannot comment out the fields after it in
+the copied proto.
+
+The re-review added: line breaks are stored as `\n` only (a lone `\r` is a line break to Markdown), and the document
+writer, `srsBlock` and `designSections` cut lines at `\r\n`, `\r` and `\n` alike. A design document Yoda wrote from a
+workspace is cut only at its own `## ` headings (so `#### API-1 \`QUERY riskScore\`` stays on the API tab) and is shown
+with links off; a design a person handed in keeps the heading-word heuristic and its links. `srsEscape` escapes a
+leading `#` and a line of only `-` or `=`, so model prose never becomes a heading.
 
 A type, an input or an enum (and a gRPC message) serves stories through the operations that use it: the traceability
 table, the self-check and the "API serves a story" bar count operations only.

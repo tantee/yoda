@@ -430,8 +430,9 @@ function apiDetail(a: WsApi, h: (typeof D)['th'] | (typeof D)['en'], m: Workspac
   out.push(`${f}${snip.lang}`, snip.text, f, '')
   if (a.example.trim()) {
     // Free text, so an indented code block (1.100.0 review M1): every line starts with four spaces, so none of it can
-    // close a fence, open one, or read as a heading to a reader that cuts the document at its headings.
-    out.push(`**${h.example}:**`, '', ...a.example.trim().split(/\r?\n/).map((l) => `    ${l.replace(/\t/g, '  ')}`.trimEnd() || '    '), '')
+    // close a fence, open one, or read as a heading to a reader that cuts the document at its headings. Lines are cut
+    // where Markdown cuts them, a lone \r too (re-review RM1).
+    out.push(`**${h.example}:**`, '', ...a.example.trim().split(/\r\n?|\n/).map((l) => `    ${l.replace(/\t/g, '  ')}`.trimEnd() || '    '), '')
   }
   return out
 }

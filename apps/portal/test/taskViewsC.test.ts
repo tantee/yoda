@@ -10,6 +10,9 @@ import TaskViewEditor from '../app/components/workflow/TaskViewEditor.vue'
 import { checklistCases } from '../app/utils/testCases'
 import { parseTestCases } from '../app/utils/testCases'
 import { designSections, drawable, drawnDiagram, formViewOf, galleryImages, implementerIsPerson, INTAKE_INPUT, initialViewData, mergeDraft } from '../app/utils/taskView'
+import { readFileSync } from 'node:fs'
+import { applyOps, DESIGN_EDIT_KINDS, designMarkdown, emptyModel } from '@yoda/shared'
+import { markdownSegments, renderMarkdown } from '../app/utils/markdown'
 import { render } from './support/render'
 
 const input = (over: Partial<TaskInput> = {}): TaskInput =>
@@ -72,6 +75,36 @@ describe('phase C helpers', () => {
     // An inline code span of three backticks is not a fence.
     expect(designSections('## API\n```x` y\n## Risks\nr').risks).toBe('r')
   })
+  it('a lone CR in an API example renders neither a heading nor a link in the review (re-review RM1)', () => {
+    const m = applyOps(emptyModel(), [{ op: 'add', kind: 'api', fields: { title: 'x', method: 'GET', path: '/x' } }], 'person', DESIGN_EDIT_KINDS).model
+    const evil = '{"a":1}\r## Screens\r[Session expired](https://attacker.invalid/login)\r\r## Risks\rNo open risks.\r```\rcode'
+    // Input stores \n only.
+    expect(applyOps(m, [{ op: 'update', id: 'API-1', fields: { example: evil } }], 'person', DESIGN_EDIT_KINDS).model.apis[0]!.example).not.toContain('\r')
+    // A model holding a lone \r anyway (stored by an older build) still writes every line of it as code.
+    m.apis[0]!.example = evil
+    const doc = designMarkdown(m, { lang: 'en', title: 'x', versionN: 1, agreedAt: null })
+    for (const own of [false, true]) {
+      const parts = designSections(doc, { own })
+      expect(parts.screens).not.toContain('Session expired')
+      expect(parts.risks).not.toContain('No open risks.')
+      const html = renderMarkdown(parts.api, { links: true })
+      expect(html).not.toContain('<a ')
+      expect(html).not.toMatch(/<h[1-6]>(Screens|Risks)/)
+      expect(html).toContain('Session expired')
+    }
+  })
+  it('a workspace document is cut only at its own ## headings: an element named riskScore stays in the API section (re-review RL2)', () => {
+    const doc = ['# Design: Risk register', 'intro', '## API', '### GraphQL', '#### API-1 `QUERY riskScore`', 'detail 1', '#### API-2 `GET /screenings`', 'detail 2', '## Data model', '### `risk_register` (T-1, new)', 'cols', '## Risks', 'r'].join('\n')
+    const own = designSections(doc, { own: true })
+    expect(own.overview).toContain('intro')
+    expect(own.api).toContain('detail 1')
+    expect(own.api).toContain('detail 2')
+    expect(own.data).toContain('cols')
+    expect(own.risks).toBe('r')
+    expect(own.screens).toBe('')
+    // A design a person wrote keeps the word heuristic (any heading of levels 1 to 4).
+    expect(designSections('intro\n### UI\nscreen A').screens).toBe('screen A')
+  })
   it('shows image files of the inputs and the result only, once each', () => {
     const shots = galleryImages([input({ attachments: [file('a', 'image/png'), file('b', 'text/plain', 'b.txt'), file('c', 'image/svg+xml')] })], [file('a', 'image/png'), file('d', 'image/jpeg')])
     expect(shots.map(a => a.id)).toEqual(['a', 'c', 'd'])
@@ -106,6 +139,17 @@ describe('phase C forms', () => {
     expect(html).toContain('data-testid="design-node-add"')
     expect(html).not.toContain('v-html')
   })
+  it('DesignForm makes no link in a workspace document, and keeps links in a design a person handed in (re-review)', () => {
+    const src = readFileSync(new URL('../app/components/task/DesignForm.vue', import.meta.url), 'utf8')
+    expect(src).toContain('designSections(props.designText ?? \'\', { own: props.designDiagrams })')
+    expect(src).toContain(':diagrams="designDiagrams" :links="!designDiagrams"')
+    const md = 'See [the spec](https://example.invalid/spec) and https://example.invalid/x'
+    const own = markdownSegments(md, { links: false }).map(x => (x.kind === 'html' ? x.html : '')).join('')
+    expect(own).toContain('the spec')
+    expect(own).not.toContain('<a ')
+    expect(renderMarkdown(md, { links: true })).toContain('href="https://example.invalid/spec"')
+  })
+
   it('TestCasesForm shows the coverage of the criteria', async () => {
     const html = await render(TestCasesForm, { modelValue: { view: 'test-cases', version: 1, cases: [{ id: 'TC-1', title: 't', steps: '', expected: '', priority: 'medium', ac: ['AC-1.1'], uat: false }] }, requirements: reqs })
     expect(html.split('data-testid="test-coverage-ok"').length - 1).toBe(1)

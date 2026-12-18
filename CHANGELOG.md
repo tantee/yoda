@@ -33,9 +33,12 @@ each one new, changed or reused, naming the schema file or type it extends. Desi
 - **Security review fixes.** An API example is written in the design document as an indented code block, and the
   design review view no longer cuts a design at a heading-like line inside a code block, so text in an example or a
   spec can never move into another section the reviewer approves (M1). Argument and field names and types that look
-  like secrets are refused (L1). A type or return type is a type expression only (no braces, `;`, `=`, `#`, `:` or
-  quotes), so it can never close the copied SDL, proto or YAML (L2). A design holds at most 1,200 arguments and fields
-  across its APIs (L3). `extends` is one line (L4).
+  like secrets are refused (L1). A type or return type is a type expression only (no braces, `;`, `=`, `#`, `:`, `/`,
+  `*` or quotes), so it can never close or comment out the copied SDL, proto or YAML (L2). A design holds at most 1,200
+  arguments and fields across its APIs (L3). `extends` is one line (L4). Line breaks are stored as `\n` only and cut
+  where Markdown cuts them (a lone `\r` too). A design document made from a workspace is cut into the review's
+  sections only at its own `##` headings, so an API named `riskScore` stays on the API tab, and it shows no links. Model
+  prose never becomes a heading in the document (a leading `#`, or a line of `-` or `=`, is escaped).
 
 ## 1.99.4 — 2026-12-19
 

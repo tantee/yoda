@@ -279,17 +279,23 @@ const SECTION_WORDS: Record<DesignSectionKey, RegExp> = {
   api: /api|ระบบที่เชื่อม|integration|เชื่อมต่อ|interface|endpoint|service/i,
   risks: /ความเสี่ยง|risk|ข้อควรระวัง|concern/i,
 }
-export function designSections(text: string): Record<DesignSectionKey, string> {
+/**
+ * `own`: the text is a design document Yoda wrote from a workspace (1.100.0 re-review RL2). It is cut only at its own
+ * section headings (`## `), never at an element's heading (`#### API-1 \`QUERY riskScore\``, `### \`risk_register\``), so
+ * an element whose name holds a section word stays in its section. A design a person wrote keeps the word heuristic.
+ */
+export function designSections(text: string, opts: { own?: boolean } = {}): Record<DesignSectionKey, string> {
   const out = Object.fromEntries(DESIGN_SECTIONS.map(k => [k, ''])) as Record<DesignSectionKey, string>
   let current: DesignSectionKey = 'overview'
   /** The fence a code block opened (its character and length), until a line of at least as many of it closes it. */
   let fence: { ch: string; len: number } | null = null
-  for (const line of text.split(/\r?\n/)) {
+  // Lines cut where Markdown cuts them: a lone \r is a line break too (1.100.0 re-review RM1).
+  for (const line of text.split(/\r\n?|\n/)) {
     // A heading-like line inside a code block is code, never a section break (1.100.0 review M1): an API example or a
     // spec comment holding "## Risks" must stay where the design put it.
     const f = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line)
     if (fence) {
-      if (f && f[1]![0] === fence.ch && f[1]!.length >= fence.len && !f[2]!.trim()) fence = null
+      if (f && f[1]![0] === fence.ch && f[1]!.length >= fence.len && /^[ \t]*$/.test(f[2]!)) fence = null
       out[current] += `${line}\n`
       continue
     }
@@ -298,7 +304,7 @@ export function designSections(text: string): Record<DesignSectionKey, string> {
       out[current] += `${line}\n`
       continue
     }
-    const h = /^\s{0,3}#{1,4}\s+(.+?)\s*#*\s*$/.exec(line)
+    const h = (opts.own ? /^##[ \t]+(.+?)[ \t]*#*[ \t]*$/ : /^\s{0,3}#{1,4}\s+(.+?)\s*#*\s*$/).exec(line)
     if (h) {
       // Risks before data: "ความเสี่ยงของข้อมูล" is a risk; API before data: "ข้อมูลที่ส่งผ่าน API" is an API part.
       const key = (['risks', 'screens', 'api', 'data', 'overview'] as const).find(k => SECTION_WORDS[k].test(h[1]!))

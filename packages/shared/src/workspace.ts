@@ -418,7 +418,8 @@ const textOf = (s: string, author: WsAuthor): WsText => (author === 'ai' ? { tea
  * first (`redactSecretsInProse`, which keeps wording such as "Password: 12 characters"): the model goes to the AI and into the SRS (security review of #176, L5).
  */
 function setText(prev: WsText | null | undefined, raw: string, author: WsAuthor, texts: WsText[]): WsText {
-  const s = redactSecretsInProse(raw)
+  // Line breaks are stored as \n only (1.100.0 re-review RM1): Markdown also breaks a line at a lone \r.
+  const s = redactSecretsInProse(raw.replace(/\r\n?/g, '\n'))
   // A person's unchanged text keeps its English: compared with what they saw (`shown`: the English when the translation
   // is missing), so a whole flow written back from the canvas does not turn an untranslated label into team text.
   if (prev && (author === 'ai' ? prev.en === s : prev.team === s || shown(prev) === s)) return prev
@@ -1325,6 +1326,10 @@ const H = {
 function srsEscape(line: string): string {
   return line
     .replace(/[\\`~[\]<>]/g, (c) => `\\${c}`)
+    // Prose, never a heading (1.100.0 re-review RL3): a leading # (an ATX heading, a section break in the design review)
+    // and a line of only = or - (a setext heading under the line before it) are escaped.
+    .replace(/^(\s*)#/, '$1\\#')
+    .replace(/^(\s*)([=-])(\2*\s*)$/, '$1\\$2$3')
     .replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+|\b(?:[\p{L}\p{N}_-]+\.)+[a-z]{2,}\b\S*|\b[^\s@]+@[^\s@]+\.[a-z]{2,}\b/giu, (url) => url.replace(/[.:@]/g, (c) => `\\${c}`))
 }
 
@@ -1349,7 +1354,7 @@ export function withoutId(id: string, text: string): string {
 /** As `srsInline`, keeping the line breaks (the introduction, a flow's detail). */
 export function srsBlock(s: string): string {
   return s
-    .split(/\r?\n/)
+    .split(/\r\n?|\n/)
     .map((l) => srsEscape(l.trim()))
     .join('\n')
     .trim()

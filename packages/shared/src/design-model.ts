@@ -92,9 +92,10 @@ export const API_NAME = /^[A-Za-z_][A-Za-z0-9_.\-:/]{0,119}$/
 export const API_FIELD_NAME = /^[A-Za-z_$@][A-Za-z0-9_.\-$@[\]]{0,79}$/
 /**
  * A type as the API writes it (`[PatientAllergy!]!`, `map<string, int32>`, `string | null`): code, one line, and no
- * `{ } ; = # :` or quotes (1.100.0 review L2), so a type can never close the block of the copied SDL, proto or YAML.
+ * `{ } ; = # : / *` or quotes (1.100.0 review L2 and RL1), so a type can never close the block of the copied SDL, proto
+ * or YAML, nor comment out what follows it (`/*`, `//`).
  */
-export const API_TYPE = /^[A-Za-z0-9_.[\]!<>,?| ()\-/*]{0,120}$/
+export const API_TYPE = /^[A-Za-z0-9_.[\]!<>,?| ()-]{0,120}$/
 /** What an API extends or reuses (a schema file, a type, a service): one line of code, never a block. */
 export const API_EXTENDS = /^[^\n\r`]{0,300}$/
 
@@ -232,7 +233,7 @@ const refs = (max: number) => z.array(z.string().max(24)).max(max).optional()
 
 const apiFieldInput = z.object({
   name: z.string().trim().regex(API_FIELD_NAME, 'a name as the code writes it: letters, digits, _ . - $ @ [ ]'),
-  type: z.string().trim().regex(API_TYPE, 'a type as the code writes it, on one line (letters, digits, [ ] ! < > , ? | ( ) - / *)').nullable().optional(),
+  type: z.string().trim().regex(API_TYPE, 'a type as the code writes it, on one line (letters, digits, [ ] ! < > , ? | ( ) -)').nullable().optional(),
   required: z.boolean().optional(),
   description: optStr(300),
   in: z.enum(API_PARAM_IN).nullable().optional(),
@@ -293,7 +294,7 @@ export const DESIGN_FIELD_INPUT = {
     name: z.union([z.literal(''), z.string().trim().regex(API_NAME, 'a name as the code writes it: letters, digits, _ . - : /')]).optional(),
     args: z.array(apiFieldInput).max(DESIGN_LIMITS.apiArgs).optional(),
     members: z.array(apiFieldInput).max(DESIGN_LIMITS.apiMembers).optional(),
-    returns: z.string().trim().regex(API_TYPE, 'a type as the code writes it, on one line (letters, digits, [ ] ! < > , ? | ( ) - / *)').optional(),
+    returns: z.string().trim().regex(API_TYPE, 'a type as the code writes it, on one line (letters, digits, [ ] ! < > , ? | ( ) -)').optional(),
     statuses: z
       .array(z.object({ code: z.coerce.number().int().min(100).max(599), description: optStr(300) }))
       .max(DESIGN_LIMITS.apiStatuses)
@@ -476,7 +477,8 @@ export function buildDesignElement(kind: DesignKind, h: DesignBuildHelpers): Rec
         extends: code('extends', 300),
         consumers: h.refList('consumers', ['component']),
         // An example is made-up data, shown as code: masked like every model text, never translated.
-        example: redactSecretsInProse(String(h.pick('example', ''))).slice(0, 3000),
+        // Line breaks as \n only (1.100.0 re-review RM1): a lone \r is a line break to Markdown and would end the code block.
+        example: redactSecretsInProse(String(h.pick('example', '')).replace(/\r\n?/g, '\n')).slice(0, 3000),
       }
     }
     case 'decision': {
