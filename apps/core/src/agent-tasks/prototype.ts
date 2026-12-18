@@ -15,7 +15,7 @@ import { prototypeBytes } from '../workspace/screens.js'
 export { prototypeClickThroughs } from '../workspace/prototype-zip.js'
 
 /**
- * A UI mockup's clickable prototype (1.99.4): the mockup viewer's "เปิดต้นแบบ" opens one screen of the task's
+ * A UI mockup's clickable prototype (1.99.5): the mockup viewer's "เปิดต้นแบบ" opens one screen of the task's
  * `prototype.zip` in the portal's sandboxed mock frame. The page is built the way the design workspace imports a
  * runner's round (§8.2): its stylesheets and pictures inlined, sanitized in the worker thread, values shaped like real
  * identifiers masked, then wrapped with Yoda's CSP and script. Links between the prototype's pages become

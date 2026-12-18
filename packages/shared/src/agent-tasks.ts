@@ -938,7 +938,7 @@ export const UiMockupScreens = z.object({
 export type UiMockupScreens = z.infer<typeof UiMockupScreens>
 
 /**
- * `GET /agent-tasks/:id/prototype?screen=` (1.99.4): one screen of a UI mockup's prototype zip as a page for the
+ * `GET /agent-tasks/:id/prototype?screen=` (1.99.5): one screen of a UI mockup's prototype zip as a page for the
  * sandboxed frame (the design workspace's mock frame: sanitized, Yoda's CSP and script only). `screens` lists every
  * screen of the zip in order; a link between pages becomes a click-through `data-goto="S-<n>"`, `n` the 1-based place
  * of the target in `screens`.

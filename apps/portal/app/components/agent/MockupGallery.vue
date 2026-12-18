@@ -5,7 +5,7 @@ import { mockupScreens } from '~/utils/mockups'
 
 /**
  * A UI mockup's screenshots (1.52) as a gallery: desktop and phone side by side per screen, in a grid that uses the
- * page's width (1.99.4). A picture opens in the viewer (MockupViewer: nearly full screen, zoom and pan, the screens
+ * page's width (1.99.5). A picture opens in the viewer (MockupViewer: nearly full screen, zoom and pan, the screens
  * one after another, the comments in a side panel); reviewers comment per image while the result is shown. "แก้ตามคอมเมนต์" sends the open comments (and a
  * note) back to the same runner and session as a new round; a kept mockup can be saved to knowledge as the screen spec.
  */
@@ -31,7 +31,7 @@ const screens = computed(() => mockupScreens(images.value))
 const canComment = computed(() => props.task.state === 'submitted' || props.task.state === 'accepted')
 const openComments = computed(() => comments.value.filter(c => !c.addressedBy))
 const commentsOf = (id: string) => comments.value.filter(c => c.attachmentId === id)
-/** The clickable prototype (1.99.4): the task handed back `prototype.zip`; core serves its screens for the mock frame. */
+/** The clickable prototype (1.99.5): the task handed back `prototype.zip`; core serves its screens for the mock frame. */
 const prototypeBase = computed(() => ((props.task.artifacts ?? []).some(a => a.fileName === 'prototype.zip') ? `/agent-tasks/${props.task.id}/prototype` : null))
 const isPhone = (a: AgentArtifact) => a.fileName.endsWith('-phone.png')
 
@@ -192,7 +192,7 @@ const { me } = useMe()
 
 <style scoped>
 .mockup { margin-top: 8px; }
-/* As many screens across as the page has room for (1.99.4): a desktop picture about 400–560 px wide with its phone. */
+/* As many screens across as the page has room for (1.99.5): a desktop picture about 400–560 px wide with its phone. */
 .mockup__grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 500px), 1fr)); gap: 16px 20px; margin-bottom: 12px; }
 .mockup__screen { min-width: 0; }
 .mockup__title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

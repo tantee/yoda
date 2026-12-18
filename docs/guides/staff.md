@@ -709,7 +709,7 @@ The design step can ask a runner to design the screens and show them as pictures
   click-through video and a design note (screens, fields, states, validations, open questions).
 - **The gallery.** The result shows the screens desktop and phone side by side, numbered, as many across as the page
   has room for. Anyone on the project can comment on a picture while the result is shown.
-- **The viewer (1.99.4).** Click a picture to open it at full resolution in a viewer that takes nearly the whole
+- **The viewer (1.99.5).** Click a picture to open it at full resolution in a viewer that takes nearly the whole
   screen. **พอดีความกว้าง** (fit width, the default; a phone picture at its real size) and **100%** set the zoom, so
   is the zoom box (− / +); Ctrl or ⌘ + the mouse wheel (or a trackpad or touch pinch) zooms where the pointer is,
   and the wheel alone or a drag moves the picture. A double-click switches between fit width and 100 % there.

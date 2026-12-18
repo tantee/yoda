@@ -3,7 +3,7 @@ import { Unzip, UnzipInflate } from 'fflate'
 import { z } from 'zod'
 
 /**
- * A runner's prototype zip (§8.2; the mockup viewer's prototype, 1.99.4) read and its pages made self-contained.
+ * A runner's prototype zip (§8.2; the mockup viewer's prototype, 1.99.5) read and its pages made self-contained.
  * Everything here runs in the prototype worker (prototype-isolated.ts), never on core's event loop, and is bounded on
  * what the zip really holds, not on what it declares (security review of PR #199, B1, M1):
  *
