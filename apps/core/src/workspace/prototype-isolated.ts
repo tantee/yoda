@@ -21,6 +21,11 @@ import type { ProtoBuild } from './prototype-zip.js'
 export const PROTO_WORKERS_MAX = 1
 export const PROTO_QUEUE_MAX = 4
 export const PROTO_TIMEOUT_MS = 15_000
+/**
+ * Reading the zip from storage, inside the worker's place (re-review 2 of PR #199, N2): a stalled read is aborted
+ * and the place given back (`storage_timeout`, not the zip's fault, so never kept as its outcome).
+ */
+export const PROTO_READ_TIMEOUT_MS = 20_000
 
 /** The zip itself was refused (the same zip always is). */
 export class PrototypeRefused extends Error {}
@@ -84,7 +89,7 @@ function inWorker(data: Uint8Array, job: { keys: string[] | null; max: number; v
 }
 
 /** The zip's bytes, or how to read them (null: larger than allowed). */
-export type PrototypeSource = Uint8Array | (() => Promise<Uint8Array | null>)
+export type PrototypeSource = Uint8Array | ((signal: AbortSignal) => Promise<Uint8Array | null>)
 
 /**
  * The zip's screens and the pages asked for (prototype-zip.ts `buildPrototype`). Rejects with `PrototypeRefused`
@@ -97,11 +102,28 @@ export type PrototypeSource = Uint8Array | (() => Promise<Uint8Array | null>)
 export function buildPrototypeIsolated(
   source: PrototypeSource,
   job: { keys: string[] | null; max: number; view: boolean },
-  opts: { wait?: boolean; timeoutMs?: number } = {},
+  opts: { wait?: boolean; timeoutMs?: number; readTimeoutMs?: number } = {},
 ): Promise<ProtoBuild> {
   return slot(!!opts.wait, async () => {
-    const data = typeof source === 'function' ? await source() : source
+    const data = typeof source === 'function' ? await readWithin(source, opts.readTimeoutMs ?? PROTO_READ_TIMEOUT_MS) : source
     if (!data) throw new PrototypeRefused('zip_too_large')
     return inWorker(data, job, opts.timeoutMs ?? PROTO_TIMEOUT_MS)
   })
+}
+
+/** The loader, aborted and refused as `storage_timeout` past `ms`: the worker's place is given back either way. */
+async function readWithin(load: (signal: AbortSignal) => Promise<Uint8Array | null>, ms: number): Promise<Uint8Array | null> {
+  const ctl = new AbortController()
+  let timer: NodeJS.Timeout | undefined
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      ctl.abort()
+      reject(new Error('storage_timeout'))
+    }, ms)
+  })
+  try {
+    return await Promise.race([load(ctl.signal), late])
+  } finally {
+    clearTimeout(timer)
+  }
 }

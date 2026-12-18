@@ -4,6 +4,20 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.100.3 — 2026-12-19
+
+**Prototype page follow-ups from the second security re-review of 1.100.1.** No migration; no runner change.
+
+- **One page build per person.** A person builds at most one uncached prototype page at a time (2 at most across
+  everyone, as before), so one person can no longer hold every page place while everyone else gets 429.
+- **A stalled storage read gives the worker back.** Reading `prototype.zip` from storage, which happens in the
+  prototype worker's turn, is limited to 20 s: the read is aborted and the view is refused as busy (asked again
+  later, not kept as the zip's outcome). A design workspace import whose read stalls marks its rounds
+  `import_failed`, as any storage error already did, instead of holding the worker.
+- **Refusals stay refused.** A zip or page that was refused or hit the time limit is remembered apart from the small
+  caches of built zips and pages (up to 1,024 such records), so viewing more prototypes than those caches hold no
+  longer makes core read and build a hostile zip again before its 10 minutes are up.
+
 ## 1.100.2 — 2026-12-19
 
 **Copied example code is the code shown.** Since 1.100.0 the requirements and design documents put a zero-width space

@@ -206,6 +206,22 @@ describe('the prototype worker', () => {
     expect(prototypeWorkerLoad()).toEqual({ running: 0, waiting: 0 })
   })
 
+  it('re-review 2 N2: a stalled storage read is aborted and the worker\'s place given back', async () => {
+    let aborted = false
+    const stalled = (signal: AbortSignal) =>
+      new Promise<Uint8Array | null>(() => {
+        signal.addEventListener('abort', () => (aborted = true))
+      })
+    const t0 = Date.now()
+    await expect(buildPrototypeIsolated(stalled, { keys: null, max: 12, view: true }, { readTimeoutMs: 50 })).rejects.toMatchObject({ message: 'storage_timeout' })
+    expect(Date.now() - t0).toBeLessThan(2000)
+    expect(aborted).toBe(true)
+    expect(prototypeWorkerLoad()).toEqual({ running: 0, waiting: 0 })
+    // The next build gets the place at once.
+    const zip = zipSync({ 'prototype/screens.json': SCREENS, 'prototype/index.html': enc('<p>x</p>') })
+    expect((await buildPrototypeIsolated(async () => zip, { keys: null, max: 12, view: true })).screens).toHaveLength(1)
+  })
+
   it('a page past its limits is refused alone; the other screens still come', () => {
     const zip = zipSync({
       'prototype/screens.json': enc(JSON.stringify({ screens: [{ key: 'a', title: 'A', path: 'a.html' }, { key: 'b', title: 'B', path: 'b.html' }, { key: 'Bad Key', title: 'C', path: 'a.html' }, { key: 'gone', title: 'G', path: 'gone.html' }] })),
