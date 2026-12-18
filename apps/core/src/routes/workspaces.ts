@@ -12,6 +12,7 @@ import {
   WorkspaceOpsInput,
   WorkspacePolishInput,
   WorkspaceSketchInput,
+  WorkspaceHandScreenInput,
   WorkspaceVersionInput,
   type Me,
   type WorkspaceFullView,
@@ -22,7 +23,7 @@ import { HttpError, requireSignedIn, requireStaff } from '../auth/plugin.js'
 import { RateLimiter } from '../settings/rate-limit.js'
 import { HandOffInput, handOff, workspaceDocument } from '../workspace/document.js'
 import { actOnAlternative, createAlternative } from '../workspace/alternatives.js'
-import { actOnScreenPin, addPlainPin, addScreenPin, plainScreenDoc, plainView, polishScreens, screenDoc, screensPart, sketchFromButton } from '../workspace/screens.js'
+import { actOnScreenPin, addPlainPin, addScreenPin, plainScreenDoc, plainView, polishScreens, saveHandScreen, screenDoc, screensPart, sketchFromButton } from '../workspace/screens.js'
 import { agreeVersion, editWorkspace, enableWorkspace, importAnswers, openWorkspace, restoreVersion, visibleWorkspace, workspaceDiff, workspaceVersion, workspaceView } from '../workspace/service.js'
 import { postMessage } from '../workspace/turn.js'
 import { addPin, rebaseWorkspace, resolvePin, sendBackFromDesign } from '../workspace/design.js'
@@ -59,6 +60,12 @@ export function workspaceRoutes(app: FastifyInstance): void {
     { max: 200, windowMs: 3_600_000 },
   ])
   const polishLimit = new RateLimiter([{ max: 5, windowMs: 3_600_000 }])
+  // 1.96.0: hand saves of a mock page (each is a page for the sanitizer's workers: security review of #190, M1), on
+  // top of the change limit; and one at a time per person (`saveHandScreen`).
+  const handLimit = new RateLimiter([
+    { max: 6, windowMs: 60_000 },
+    { max: 60, windowMs: 3_600_000 },
+  ])
   // 1.94.0: asking the requester (each one notifies them; ten a day per workspace on top) and their answers.
   const askLimit = new RateLimiter([{ max: 5, windowMs: 60_000 }])
   const answerLimit = new RateLimiter([
@@ -199,6 +206,17 @@ export function workspaceRoutes(app: FastifyInstance): void {
     const body = WorkspaceSketchInput.parse(request.body)
     const r = await sketchFromButton(deps(), request.me, id, body)
     return { round: r.round, removed: r.removed, masked: r.masked, workspace: await fullView(request.me, id, body.alternativeId) }
+  })
+
+  /** A page edited by hand (1.96.0): sanitized, kept as the screen's next round and a version of the model. */
+  app.post('/workspaces/:id/screens/hand', { bodyLimit: 2 * 1024 * 1024 }, async (request, reply) => {
+    requireStaff(request)
+    limit(handLimit, request, reply)
+    limit(writeLimit, request, reply)
+    const { id } = IdParams.parse(request.params)
+    const body = WorkspaceHandScreenInput.parse(request.body)
+    const r = await saveHandScreen(deps(), request.me, id, body)
+    return { round: r.round, n: r.n, removed: r.removed, masked: r.masked, workspace: await fullView(request.me, id, body.alternativeId) }
   })
 
   /** The page of a round, wrapped for the sandboxed frame (JSON: the portal puts it in the frame's srcdoc). */

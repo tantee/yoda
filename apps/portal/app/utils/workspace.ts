@@ -253,6 +253,17 @@ export function chatClosedKey(ai: { available: boolean; reason: string | null; t
 }
 
 /** The message for a failed turn or edit (the core's reason), as an i18n key. */
+/** What a refused hand edit of a mock page says (1.96.0): the page moved on, or the shared reasons. */
+export function handErrorKey(reason: string | undefined, status?: number): string {
+  if (reason === 'screen_changed') return 'workspace.handEdit.error.changed'
+  if (reason === 'screen_busy') return 'workspace.handEdit.error.busy'
+  if (reason === 'changed_since') return 'workspace.handEdit.error.modelChanged'
+  if (reason === 'mock_too_large' || reason === 'mock_too_complex' || reason === 'mock_timeout') return 'workspace.handEdit.error.tooLarge'
+  if (reason === 'mock_busy' || reason === 'hand_saving') return 'workspace.handEdit.error.later'
+  if (status === 413) return 'workspace.handEdit.error.tooLarge'
+  return workspaceErrorKey(reason, status)
+}
+
 export function workspaceErrorKey(reason: string | undefined, status?: number): string {
   if (reason === 'turn_running') return 'workspace.error.turnRunning'
   if (reason === 'rate_limited') return 'workspace.error.tooFast'

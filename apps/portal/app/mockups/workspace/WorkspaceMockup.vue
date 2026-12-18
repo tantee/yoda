@@ -16,6 +16,7 @@ import { applyOps, shown, type WorkspaceModel, type WsOp } from '@yoda/shared'
  * `drafting` (the AI's first draft running), `answer` and `answered` (the requester's answer page). 1.94.1:
  * `map-marks` (the story map with a new and a changed activity marked too, for the change marks' colours). 1.95.0:
  * edits apply to the sample here (no core), so the story map's drag and drop and its undo can be tried on `map`.
+ * 1.96.0: `screens-edit` (the hand editor on a mock screen, the heading selected).
  */
 const route = useRoute()
 const view = computed(() => (typeof route.params.view === 'string' ? route.params.view : 'map'))
@@ -49,7 +50,7 @@ const requesterPage = computed(() => view.value === 'answer' || view.value === '
 const plain = samplePlainView()
 const tab = computed(
   () =>
-    (({ tree: 'tree', diagram: 'diagrams', usecase: 'diagrams', state: 'diagrams', questions: 'questions', ask: 'questions', history: 'history', screens: 'screens', 'screens-phone': 'screens', data: 'data', entity: 'data', alternative: 'history' }) as const)[view.value as 'tree'] ?? 'map',
+    (({ tree: 'tree', diagram: 'diagrams', usecase: 'diagrams', state: 'diagrams', questions: 'questions', ask: 'questions', history: 'history', screens: 'screens', 'screens-phone': 'screens', 'screens-edit': 'screens', data: 'data', entity: 'data', alternative: 'history' }) as const)[view.value as 'tree'] ?? 'map',
 )
 const chat = computed(() =>
   view.value === 'working'
@@ -102,6 +103,7 @@ useHead({ title: () => `พื้นที่ทำงานข้อกำห�
       :screens="{ busy: false, error: '' }"
       :initial-screen="view.startsWith('screens') ? 'S-2' : undefined"
       :initial-device="view === 'screens-phone' ? 'phone' : 'desktop'"
+      :initial-edit="view === 'screens-edit' ? '2.0.1' : undefined"
       :initial-pane="view === 'phone-chat' || view === 'working' ? 'chat' : 'visual'"
       @edit="edit"
     />

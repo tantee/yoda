@@ -32,6 +32,8 @@ const props = defineProps<{
   initialDevice?: 'desktop' | 'phone'
   initialPane?: 'chat' | 'visual'
   initialDiagram?: string
+  /** Open the hand editor of the first screen with this element selected (the mockup's screenshots). */
+  initialEdit?: string
 }>()
 const emit = defineEmits<{
   send: [text: string]
@@ -46,6 +48,8 @@ const emit = defineEmits<{
   handoff: []
   download: []
   sketch: [screen: string, request: string]
+  /** A mock page edited by hand (1.96.0); `done` gets '' when it was kept, else the error to show. */
+  hand: [input: { screen: string; baseRoundId: string; base: number; html: string }, done: (error: string) => void]
   polish: [screens: string[], note: string]
   pin: [input: ScreenPinInput]
   pinAction: [id: string, action: 'resolve' | 'question' | 'reopen']
@@ -235,6 +239,10 @@ const tabs = computed(() => [
           :error="screens.error"
           :initial-screen="initialScreen"
           :initial-device="initialDevice"
+          :initial-edit="initialEdit"
+          :base="view.headN"
+          :changes="changes"
+          @hand="(i: { screen: string; baseRoundId: string; base: number; html: string }, done: (error: string) => void) => emit('hand', i, done)"
           @sketch="(s: string, r: string) => emit('sketch', s, r)"
           @polish="(s: string[], n: string) => emit('polish', s, n)"
           @pin="(p: ScreenPinInput) => emit('pin', p)"

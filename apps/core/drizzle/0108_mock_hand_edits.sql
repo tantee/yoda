@@ -1,0 +1,2 @@
+ALTER TABLE "workspace_screens" DROP CONSTRAINT "workspace_screens_source_check";--> statement-breakpoint
+ALTER TABLE "workspace_screens" ADD CONSTRAINT "workspace_screens_source_check" CHECK ("workspace_screens"."source" in ('sketch', 'runner', 'hand'));

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import {
   applyOps,
+  diffModels,
   forAi,
   MOCK_HTML_MAX_BYTES,
   plainModel,
@@ -10,6 +11,7 @@ import {
   WORKSPACE_PINS_MAX,
   WORKSPACE_REQUESTER_PINS_MAX,
   WORKSPACE_STAFF_PINS_KEPT,
+  WORKSPACE_HAND_ROUNDS_KEPT,
   WORKSPACE_SCREEN_ROUNDS_KEPT,
   WorkspaceModel,
   type Me,
@@ -19,6 +21,7 @@ import {
   type WorkspacePlainView,
   type WorkspaceScreenRound,
   type WorkspaceScreensPart,
+  type WorkspaceHandScreenInput,
   type WsScreen,
 } from '@yoda/shared'
 import { and, asc, desc, eq, inArray, isNull, ne, notInArray, sql } from 'drizzle-orm'
@@ -41,7 +44,7 @@ import { bangkokDay } from '../work/briefing.js'
 import { alternativesOf } from './alternatives.js'
 import { sanitizeIsolated } from './mock-isolated.js'
 import { maskMockData, mockDataProblems, mockDocument, rememberSanitized, storedMock, type MockPeople } from './mock.js'
-import { aiBlocked, alternativeOf, canEditWorkspace, headOf, lockWorkspace, putVersion, requireEdit, versionOf, visibleWorkspace, type WorkspaceDeps, type WorkspaceRow } from './service.js'
+import { aiBlocked, alternativeOf, canEditWorkspace, headOf, lockAlternative, lockWorkspace, putVersion, requireEdit, versionOf, visibleWorkspace, type WorkspaceDeps, type WorkspaceRow } from './service.js'
 
 /**
  * The mock UI of the requirements workspace (1.93.0, docs/design/requirements-workspace.md §8): sketches by the built-in
@@ -387,7 +390,7 @@ export async function sketchScreen(
       await recordEvent(ctx, { type: 'workspace.screen_created', projectId: ws.projectId, workItemId: ws.workItemId, taskId: ws.taskId, payload: { workspaceId: ws.id, screenKey: screen.id, round: r?.round ?? 0, source: 'sketch' } })
       // The pins it was given are answered by this round.
       await ctx.tx.update(workspaceScreenPins).set({ status: 'sent', updatedAt: sql`now()` }).where(and(eq(workspaceScreenPins.workspaceId, ws.id), eq(workspaceScreenPins.screenKey, screen.id), eq(workspaceScreenPins.status, 'open')))
-      await pruneRounds(ctx.tx, ws.id, screen.id)
+      await pruneRounds(ctx.tx, ws.id, screen.id, input.lineId)
     })
     const [row] = await db.select(roundColumns).from(workspaceScreens).where(eq(workspaceScreens.id, roundId))
     return { round: (await roundViews(db, [row!]))[0]!, note: out.note, removed: clean.removed, masked: problems.length }
@@ -414,20 +417,37 @@ function dedupeStates(list: { id: string; label: string }[], screen: WsScreen): 
 }
 
 /**
- * Keeps the newest rounds of a screen (and every runner round): older sketches go, but never today's: they are what
- * the day's sketch limit counts (re-review of PR #181: pruning them let one screen be sketched without limit).
+ * Keeps the newest rounds of a screen on one line (main, or one alternative), and every runner round: older sketches
+ * and hand edits go, but never
+ * - today's sketches: they are what the day's sketch limit counts (re-review of PR #181: pruning them let one screen be
+ *   sketched without limit);
+ * - the page the line shows now (its newest ready round; an alternative without one shows the main line's), so no save
+ *   on one line can take another line's page away (security review of #190, M2): each line is pruned on its own;
+ * - a round with pins not yet resolved, so a pin keeps the page it was made on (L1).
+ *
+ * Sketches are kept to the newest `WORKSPACE_SCREEN_ROUNDS_KEPT` and hand edits, counted apart, to the newest
+ * `WORKSPACE_HAND_ROUNDS_KEPT` (L1): quick hand saves never push the AI's sketches out.
  */
-async function pruneRounds(tx: Tx, workspaceId: string, screenKey: string): Promise<void> {
-  const keep = await tx
-    .select({ id: workspaceScreens.id })
+async function pruneRounds(tx: Tx, workspaceId: string, screenKey: string, lineId: string | null): Promise<void> {
+  const rows = await tx
+    .select({ id: workspaceScreens.id, source: workspaceScreens.source, status: workspaceScreens.status, day: workspaceScreens.day })
     .from(workspaceScreens)
-    .where(and(eq(workspaceScreens.workspaceId, workspaceId), eq(workspaceScreens.screenKey, screenKey)))
+    .where(and(eq(workspaceScreens.workspaceId, workspaceId), eq(workspaceScreens.screenKey, screenKey), lineId ? eq(workspaceScreens.alternativeId, lineId) : isNull(workspaceScreens.alternativeId)))
     .orderBy(desc(workspaceScreens.round))
-    .limit(WORKSPACE_SCREEN_ROUNDS_KEPT)
-  if (keep.length < WORKSPACE_SCREEN_ROUNDS_KEPT) return
-  await tx
-    .delete(workspaceScreens)
-    .where(and(eq(workspaceScreens.workspaceId, workspaceId), eq(workspaceScreens.screenKey, screenKey), eq(workspaceScreens.source, 'sketch'), ne(workspaceScreens.day, bangkokDay()), notInArray(workspaceScreens.id, keep.map((k) => k.id))))
+  const today = bangkokDay()
+  const shown = rows.find((r) => r.status === 'ready')?.id
+  const hands = rows.filter((r) => r.source === 'hand')
+  const others = rows.filter((r) => r.source !== 'hand')
+  const out = [...hands.slice(WORKSPACE_HAND_ROUNDS_KEPT), ...others.slice(WORKSPACE_SCREEN_ROUNDS_KEPT).filter((r) => r.source === 'sketch' && r.day !== today)]
+    .filter((r) => r.id !== shown)
+    .map((r) => r.id)
+  if (!out.length) return
+  const pinned = await tx
+    .selectDistinct({ id: workspaceScreenPins.screenId })
+    .from(workspaceScreenPins)
+    .where(and(eq(workspaceScreenPins.workspaceId, workspaceId), inArray(workspaceScreenPins.screenId, out), ne(workspaceScreenPins.status, 'resolved')))
+  const gone = out.filter((x) => !pinned.some((p) => p.id === x))
+  if (gone.length) await tx.delete(workspaceScreens).where(and(eq(workspaceScreens.workspaceId, workspaceId), inArray(workspaceScreens.id, gone)))
 }
 
 /** `POST /workspaces/:id/screens/sketch`: the screen's button ("ร่างหน้าจอด้วย AI"), without a chat turn. */
@@ -441,6 +461,115 @@ export async function sketchFromButton(deps: ScreensDeps, me: Me, id: string, in
   const headN = headOf(ws, line)
   const head = await versionOf(db, ws.id, headN)
   return sketchScreen(deps, me, ws, { model: WorkspaceModel.parse(head.model), screenKey: input.screen, request: input.request, versionN: headN, lineId: line?.id ?? null })
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Hand edits (1.96.0)
+
+/** A sketch still pending after this long was cut off (a restart): it no longer holds the screen. */
+const SKETCH_PENDING_MS = 10 * 60_000
+/** A runner round holds its screen while it is pending, as long as the screens tab shows it (14 days). */
+const RUNNER_PENDING_MS = 14 * 86_400_000
+
+export type HandSaveResult = { round: WorkspaceScreenRound; n: number | null; removed: string[]; masked: number }
+
+/**
+ * `POST /workspaces/:id/screens/hand`: a page a person edited in the hand editor, kept as the screen's next round
+ * (source `hand`). The page is untrusted as any page is: sanitized in the worker thread with the same lists and limits
+ * (`sanitizeIsolated`, `storedMock`), real-looking identifiers masked. The save is a person's edit as `/ops` is: under
+ * the workspace's row lock, by someone who may edit, on the line looked at, and it makes a version (the screen's
+ * `page` is the new round), so it shows in the history and marks the screen changed.
+ *
+ * No lost update: it is made from round `baseRoundId` at version `base`. Refused (409) when the screen got a newer
+ * page since (`screen_changed`), when the screen changed in the model since `base` (`changed_since`, as `/ops`), or
+ * while the AI is sketching it or a runner is polishing it (`screen_busy`); the editor then keeps the person's work and
+ * says so. The sketch lock is held while it checks and writes, so a sketch starting now waits and then works from this
+ * page (a sketch and a polish always start from the screen's newest page).
+ */
+export async function saveHandScreen(deps: ScreensDeps, me: Me, id: string, input: WorkspaceHandScreenInput): Promise<HandSaveResult> {
+  // One save at a time per person, per core process (security review of #190, M1): a second waits for nothing, it is
+  // refused (429), so one person's saves cannot queue up pages, requests and memory behind the sanitizer.
+  if (handSaving.has(me.id)) throw new HttpError(429, { error: 'rate_limited', reason: 'hand_saving' })
+  handSaving.add(me.id)
+  try {
+    return await saveHand(deps, me, id, input)
+  } finally {
+    handSaving.delete(me.id)
+  }
+}
+
+/** People whose hand save is running now (in this core process). */
+const handSaving = new Set<string>()
+
+async function saveHand(deps: ScreensDeps, me: Me, id: string, input: WorkspaceHandScreenInput): Promise<HandSaveResult> {
+  const { db } = deps
+  const first = await visibleWorkspace(db, me, id)
+  await requireEdit(db, me, first)
+  let clean: Awaited<ReturnType<typeof sanitizeIsolated>>
+  let html: string
+  try {
+    // In the worker thread with its time limit, as every page (never on core's event loop); behind every import and
+    // sketch, refused as busy when a few hand saves already wait (security review of #190, M1) or the workspace's own
+    // saves hold their share; stopped after 2 s (re-review, N1).
+    clean = await sanitizeIsolated(input.html, { hand: true, handKey: first.id })
+    html = storedMock(clean)
+  } catch (err) {
+    const reason = err instanceof Error && ['mock_too_large', 'mock_too_complex', 'mock_timeout'].includes(err.message) ? err.message : null
+    if (reason) throw unprocessable(reason)
+    if (err instanceof Error && err.message === 'mock_busy') throw new HttpError(429, { error: 'rate_limited', reason: 'mock_busy' })
+    throw err
+  }
+  const problems = mockDataProblems(html, await projectPeople(db, first))
+  if (problems.length) html = maskMockData(html, problems)
+  const lang = (await projectLanguages(db, deps.config, first.projectId)).team
+  const roundId = await runWork(deps, { id: me.id, kind: 'person' }, async (ctx) => {
+    const ws = await lockWorkspace(ctx.tx, id)
+    await requireEdit(ctx.tx, me, ws)
+    await ctx.tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`workspace-sketch:${ws.id}`}, 0))`)
+    const line = await lockAlternative(ctx.tx, ws, input.alternativeId)
+    const headN = headOf(ws, line)
+    const head = WorkspaceModel.parse((await versionOf(ctx.tx, ws.id, headN)).model)
+    const at = head.screens.findIndex((s) => s.id === input.screen)
+    if (at < 0) throw unprocessable('unknown_screen')
+    if (input.base !== headN) {
+      const baseV = await versionOf(ctx.tx, ws.id, input.base).catch(() => null)
+      if (!baseV) throw unprocessable('unknown_version')
+      // A newer page alone (its `page` round) is the round check's below: it says the page changed, not the screen.
+      if (diffModels(WorkspaceModel.parse(baseV.model), head).some((c) => c.id === input.screen && (c.change !== 'changed' || c.fields.some((f) => f !== 'page')))) {
+        throw new HttpError(409, { error: 'invalid_state', reason: 'changed_since', ids: [input.screen], version: headN })
+      }
+    }
+    const lineId = line?.id ?? null
+    const rows = await ctx.tx
+      .select({ id: workspaceScreens.id, round: workspaceScreens.round, source: workspaceScreens.source, status: workspaceScreens.status, alternativeId: workspaceScreens.alternativeId, states: workspaceScreens.states, createdAt: workspaceScreens.createdAt })
+      .from(workspaceScreens)
+      .where(and(eq(workspaceScreens.workspaceId, ws.id), eq(workspaceScreens.screenKey, input.screen), lineId ? sql`(${workspaceScreens.alternativeId} = ${lineId} or ${workspaceScreens.alternativeId} is null)` : isNull(workspaceScreens.alternativeId)))
+      .orderBy(desc(workspaceScreens.round))
+    // The page the screen shows on this line now (as `shownRounds` picks it): the editor must have started from it.
+    const ready = rows.find((r) => r.status === 'ready' && r.alternativeId === lineId) ?? rows.find((r) => r.status === 'ready')
+    if (!ready || ready.id !== input.baseRoundId) throw new HttpError(409, { error: 'invalid_state', reason: 'screen_changed', ids: [input.screen] })
+    const age = (r: { createdAt: Date }) => Date.now() - r.createdAt.getTime()
+    if (rows.some((r) => r.status === 'pending' && (r.source === 'runner' ? age(r) < RUNNER_PENDING_MS : age(r) < SKETCH_PENDING_MS))) {
+      throw new HttpError(409, { error: 'invalid_state', reason: 'screen_busy' })
+    }
+    const [last] = await ctx.tx.select({ round: sql<number>`coalesce(max(${workspaceScreens.round}), 0)::int` }).from(workspaceScreens).where(and(eq(workspaceScreens.workspaceId, ws.id), eq(workspaceScreens.screenKey, input.screen)))
+    const round = (last?.round ?? 0) + 1
+    const [row] = await ctx.tx
+      .insert(workspaceScreens)
+      .values({ workspaceId: ws.id, screenKey: input.screen, round, source: 'hand', status: 'ready', html, states: ready.states, personId: me.id, alternativeId: lineId })
+      .returning({ id: workspaceScreens.id })
+    const model = structuredClone(head)
+    model.screens[at] = { ...model.screens[at]!, page: round }
+    const summary = lang === 'th' ? `แก้หน้าจอจำลอง ${input.screen} ด้วยมือ (รอบ ${round})` : `Edited the mock of ${input.screen} by hand (round ${round})`
+    const n = await putVersion(ctx, ws, { model, ops: [{ op: 'update', id: input.screen, fields: { page: round } }], source: 'edit', authorKind: 'person', authorId: me.id, summary, line }, lang)
+    await ctx.tx.update(workspaceScreens).set({ versionN: n ?? headN }).where(eq(workspaceScreens.id, row!.id))
+    await recordEvent(ctx, { type: 'workspace.screen_created', projectId: ws.projectId, workItemId: ws.workItemId, taskId: ws.taskId, payload: { workspaceId: ws.id, screenKey: input.screen, round, source: 'hand', n } })
+    await pruneRounds(ctx.tx, ws.id, input.screen, lineId)
+    return row!.id
+  })
+  if (!problems.length) rememberSanitized(html, clean)
+  const [r] = await db.select(roundColumns).from(workspaceScreens).where(eq(workspaceScreens.id, roundId))
+  return { round: (await roundViews(db, [r!]))[0]!, n: r!.versionN, removed: clean.removed, masked: problems.length }
 }
 
 // ---------------------------------------------------------------------------------------------------------------

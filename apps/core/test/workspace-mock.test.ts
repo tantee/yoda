@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { MOCK_HTML_MAX_BYTES, MOCK_RUNTIME } from '@yoda/shared'
 import { describe, expect, it } from 'vitest'
 import { parse } from 'parse5'
-import { MOCK_BACKGROUND_MAX, MOCK_QUEUE_MAX, MOCK_WORKERS_MAX, mockWorkerLoad, sanitizeIsolated } from '../src/workspace/mock-isolated.js'
+import { MOCK_BACKGROUND_MAX, MOCK_HAND_PER_KEY, MOCK_HAND_QUEUE_MAX, MOCK_HAND_TIMEOUT_MS, MOCK_QUEUE_MAX, MOCK_WORKER_TIMEOUT_MS, MOCK_WORKERS_MAX, mockWorkerLoad, sanitizeIsolated } from '../src/workspace/mock-isolated.js'
 import { maskMockData, MOCK_CSP, mockTooComplex, MOCK_DEPTH_MAX, MOCK_RUNTIME_HASH, mockDataProblems, mockDocument, mockMarkupSafe, sanitizeMockHtml, storedMock, thaiIdValid } from '../src/workspace/mock.js'
 import { inlinePrototypePage, protoPath } from '../src/workspace/screens.js'
 
@@ -199,7 +199,7 @@ describe('mock page sanitizer', () => {
     expect(done.map((d) => d.body)).toEqual(pages.map((_, i) => `<p>${i}</p>`))
     expect((await imported).body).toBe('<p>an import</p>')
     expect(most).toBeLessThanOrEqual(MOCK_WORKERS_MAX)
-    expect(mockWorkerLoad()).toEqual({ running: 0, background: 0, waiting: 0, views: 0 })
+    expect(mockWorkerLoad()).toEqual({ running: 0, background: 0, waiting: 0, views: 0, hands: 0 })
     // A page too long for the sanitizer is refused before any worker starts.
     await expect(sanitizeIsolated('x'.repeat(MOCK_HTML_MAX_BYTES * 3 + 1))).rejects.toThrow('mock_too_large')
   }, 60_000)
@@ -210,17 +210,64 @@ describe('mock page sanitizer', () => {
     const heavy = (i: number) => `<div>${`<p>import ${i}<b>x</b></p>`.repeat(4_000)}</div>`
     // A hostile hand-back: three pages one after another (each would hold a worker up to the time limit).
     const imports = [0, 1, 2].map((i) => sanitizeIsolated(heavy(i), { wait: true }).then(() => done.push(`import${i}`)))
-    expect(mockWorkerLoad()).toEqual({ running: 1, background: 1, waiting: 2, views: 0 })
+    expect(mockWorkerLoad()).toEqual({ running: 1, background: 1, waiting: 2, views: 0, hands: 0 })
     // A view still gets the other worker at once.
     const view1 = sanitizeIsolated('<p>view 1</p>').then(() => done.push('view1'))
-    expect(mockWorkerLoad()).toEqual({ running: 2, background: 1, waiting: 2, views: 0 })
+    expect(mockWorkerLoad()).toEqual({ running: 2, background: 1, waiting: 2, views: 0, hands: 0 })
     // Another view waits, but ahead of the imports: it is not stuck behind the hand-back.
     const view2 = sanitizeIsolated('<p>view 2</p>').then(() => done.push('view2'))
-    expect(mockWorkerLoad()).toEqual({ running: 2, background: 1, waiting: 3, views: 1 })
+    expect(mockWorkerLoad()).toEqual({ running: 2, background: 1, waiting: 3, views: 1, hands: 0 })
     await Promise.all([...imports, view1, view2])
     expect(done.indexOf('view2')).toBeLessThan(done.indexOf('import1'))
     expect(done.filter((d) => d.startsWith('import'))).toEqual(['import0', 'import1', 'import2'])
-    expect(mockWorkerLoad()).toEqual({ running: 0, background: 0, waiting: 0, views: 0 })
+    expect(mockWorkerLoad()).toEqual({ running: 0, background: 0, waiting: 0, views: 0, hands: 0 })
+  }, 60_000)
+
+  it('#190 M1: hand saves wait behind every import and sketch, and only a few may wait: beyond that they are refused as busy', async () => {
+    const done: string[] = []
+    const heavy = (i: number) => `<div>${`<p>page ${i}<b>x</b></p>`.repeat(4_000)}</div>`
+    // The background worker is busy with an import; a sketch waits.
+    const imports = [0, 1].map((i) => sanitizeIsolated(heavy(i), { wait: true }).then(() => done.push(`import${i}`)))
+    // Hand saves queue on their own, never ahead of the import or sketch already waiting.
+    const hands = Array.from({ length: MOCK_HAND_QUEUE_MAX }, (_, i) => sanitizeIsolated(heavy(10 + i), { hand: true, handKey: `ws${i}` }).then(() => done.push(`hand${i}`)))
+    expect(mockWorkerLoad()).toEqual({ running: 1, background: 1, waiting: 1 + MOCK_HAND_QUEUE_MAX, views: 0, hands: MOCK_HAND_QUEUE_MAX })
+    // One more is refused at once: nothing more waits in memory.
+    await expect(sanitizeIsolated('<p>one more</p>', { hand: true, handKey: 'ws-other' })).rejects.toThrow('mock_busy')
+    // A runner import arriving later still goes before every waiting hand save, and is never refused.
+    const late = sanitizeIsolated(heavy(2), { wait: true }).then(() => done.push('import2'))
+    // Views keep their own worker.
+    const view = sanitizeIsolated('<p>view</p>').then(() => done.push('view'))
+    expect(mockWorkerLoad().running).toBe(2)
+    await Promise.all([...imports, ...hands, late, view])
+    expect(done.filter((d) => !d.startsWith('view')).slice(0, 3)).toEqual(['import0', 'import1', 'import2'])
+    expect(done.filter((d) => d.startsWith('hand'))).toEqual(hands.map((_, i) => `hand${i}`))
+    expect(mockWorkerLoad()).toEqual({ running: 0, background: 0, waiting: 0, views: 0, hands: 0 })
+    // With nothing waiting, a hand save starts at once.
+    expect((await sanitizeIsolated('<p>now</p>', { hand: true })).body).toBe('<p>now</p>')
+  }, 60_000)
+
+  it("#190 N1: one workspace's hand saves hold at most their share of the queue, and a hand save has a shorter time limit", async () => {
+    expect(MOCK_HAND_PER_KEY).toBeLessThan(MOCK_HAND_QUEUE_MAX)
+    const heavy = (i: number) => `<div>${`<p>page ${i}<b>x</b></p>`.repeat(4_000)}</div>`
+    // One workspace's editors fill their share: the next save there is refused at once, another workspace still gets in.
+    const mine = Array.from({ length: MOCK_HAND_PER_KEY }, (_, i) => sanitizeIsolated(heavy(i), { hand: true, handKey: 'ws-a' }))
+    await expect(sanitizeIsolated('<p>a third</p>', { hand: true, handKey: 'ws-a' })).rejects.toThrow('mock_busy')
+    const theirs = sanitizeIsolated('<p>other workspace</p>', { hand: true, handKey: 'ws-b' })
+    await Promise.all(mine)
+    expect((await theirs).body).toBe('<p>other workspace</p>')
+    // The share is given back when the saves end (refused or not).
+    expect((await sanitizeIsolated('<p>again</p>', { hand: true, handKey: 'ws-a' })).body).toBe('<p>again</p>')
+    await expect(sanitizeIsolated(`<p>${'<span>x</span>'.repeat(25_000)}</p>`, { hand: true, handKey: 'ws-a', timeoutMs: 1 })).rejects.toThrow('mock_timeout')
+    await expect(sanitizeIsolated('<p>after a timeout</p>', { hand: true, handKey: 'ws-a' })).resolves.toMatchObject({ body: '<p>after a timeout</p>' })
+    expect(mockWorkerLoad()).toEqual({ running: 0, background: 0, waiting: 0, views: 0, hands: 0 })
+    // The shorter limit still keeps a page the editor makes, up to the size core keeps (a 390 KB page of cards).
+    expect(MOCK_HAND_TIMEOUT_MS).toBeLessThan(MOCK_WORKER_TIMEOUT_MS)
+    const card = '<div class="card" style="width:320px;max-width:100%"><h3>นัดตรวจ</h3><p>วันที่ 12 ม.ค. เวลา 09:00</p><label>หมายเหตุ<input placeholder="พิมพ์"></label><button data-goto="S-2">เลื่อน</button></div>'
+    const big = `<!doctype html><html><head><style>.card{border:1px solid #ccc;padding:8px}</style></head><body><main>${card.repeat(Math.floor((390 * 1024) / Buffer.byteLength(card)))}</main></body></html>`
+    expect(Buffer.byteLength(big)).toBeGreaterThan(380 * 1024)
+    const t0 = Date.now()
+    await expect(sanitizeIsolated(big, { hand: true, handKey: 'ws-a' })).resolves.toMatchObject({ removed: [] })
+    expect(Date.now() - t0).toBeLessThan(MOCK_HAND_TIMEOUT_MS)
   }, 60_000)
 
   it("M4: a view sanitizes in the worker, never on core's event loop, and once per page", async () => {
