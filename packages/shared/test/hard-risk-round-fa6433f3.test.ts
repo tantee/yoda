@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { envReachRisk, hardRisk, interpreterHeredocBody, pythonPlainEdit, visibleRisk } from '../src/hard-risk.js'
+import { envReachRisk, hardRisk, visibleRisk } from '../src/hard-risk.js'
 
 /**
  * 1.95.2: T-HIS coding round fa6433f3 (Yoda 1.94.0, his-service with his-ui beside it). Seven python heredocs that only
@@ -8,33 +8,23 @@ import { envReachRisk, hardRisk, interpreterHeredocBody, pythonPlainEdit, visibl
  * shell never reads (a Java comment's `//` and `/**`, the XML closing tag `</groupId>`, a Java string "$paymentMethod"),
  * and all seven tripped `envReachRisk` (a python run at all) because the runner never sent `envFree` (its scan of the
  * read roots passed its cap in ~/.m2/repository).
+ *
+ * Security re-review 2 of PR #188 (N2): they go to a person again, on purpose. A python body read as text could not be
+ * made safe (each review round found a new way past: aliases, NFKC identifiers, a utf-7 coding cookie, `open` by
+ * another name), so every interpreter heredoc is a person's call and the agent is told to edit with Edit and Write.
  */
 const BASE = '/Users/x/.local/share/yoda-runner/instances/yoda-softstone/fa6433f3-8a19-43df-a856-d60f0ccc2795'
 const WT = `${BASE}/tnh-his-his-service`
 const ROOTS = [WT, `${BASE}/tnh-his-his-ui`, `${BASE}/evidence`, '/Users/x/.m2/repository', '/private/tmp/claude-501/-Users-x--local-share-yoda-runner-instances-yoda-softstone-fa6433f3-8a19-43df-a856-d60f0ccc2795-tnh-his-his-service/fa6433f3-8a19-43df-a856-d60f0ccc2795/tasks']
 const { _note, ...HEREDOCS } = JSON.parse(readFileSync(new URL('./fixtures/round-fa6433f3-heredocs.json', import.meta.url), 'utf8')) as Record<string, string>
 
-describe('1.95.2: the python heredocs of T-HIS round fa6433f3 reach Yoda\'s AI', () => {
-  it('each is unreadable to the rules, shows no hard risk, and only its python (envReachRisk) needs envFree', () => {
+describe('1.95.2: the python heredocs of T-HIS round fa6433f3', () => {
+  it('each is unreadable to the rules and goes to a person (an interpreter fed its script), envFree or not', () => {
     expect(Object.keys(HEREDOCS)).toHaveLength(7)
     for (const [name, cmd] of Object.entries(HEREDOCS)) {
       expect(hardRisk('Bash', cmd), name).toBe('unreadable')
-      expect(visibleRisk(cmd, WT, ROOTS), name).toBeNull()
-      // With a real .env possibly there, a python run is still a person's call: the runner sends envFree (1.95.2).
+      expect(visibleRisk(cmd, WT, ROOTS), name).not.toBeNull()
       expect(envReachRisk(cmd), name).toBe('secrets')
-    }
-  })
-
-  it('what tripped them: comments, XML closing tags and a $ in a quoted heredoc are the program\'s text', () => {
-    const edit = (body: string) => `python3 - <<'EOF'\np='src/A.java'\ns=open(p).read()\n${body}\nopen(p,'w').write(s)\nEOF`
-    for (const body of [
-      "s=s.replace('a','''    /** Deposit in a batch. */''')",
-      "add='''        java.util.Collections.swap(items, 0, 1);   // CreditCard before Cash'''",
-      "dep='<dependency><groupId>commons-io</groupId></dependency>'",
-      'add=\'\'\'        when(masterItemService.getMasterItems("$paymentMethod")).thenReturn(items);\'\'\'',
-      'add=\'\'\'        assertThatThrownBy(() -> service.pay(List.of(a, b)))\'\'\'',
-    ]) {
-      expect(visibleRisk(edit(body), WT, ROOTS), body).toBeNull()
     }
   })
 
@@ -61,44 +51,28 @@ describe('1.95.2: the python heredocs of T-HIS round fa6433f3 reach Yoda\'s AI',
     }
   })
 
-  it('interpreterHeredocBody: only `python3 -` / `python -` / `node -` reading one quoted heredoc, every other part read whole', () => {
-    const t = "python3 - <<'EOF'\nx = 1 // 2\nEOF\necho done"
-    expect(interpreterHeredocBody(t)).toEqual([18, 29])
-    expect(t.slice(18, 29)).toBe('x = 1 // 2\n')
-    expect(interpreterHeredocBody("grep -n x pom.xml | head -2; python3 - <<'EOF'\ns=1\nEOF\ngrep -c y pom.xml")).not.toBeNull()
-    expect(interpreterHeredocBody('node - <<"JS"\nconsole.log(1)\nJS')).not.toBeNull()
+  it('security re-review 2 of PR #188: every form of an interpreter fed a heredoc goes to a person', () => {
     for (const t of [
-      'cat <<EOF\nx\nEOF', // unquoted delimiter
-      "python3 - <<-'EOF'\nx\n\tEOF", // <<-
-      "python3 - <<'EOF'\nx", // never ends
-      "cat <<'EOF'\nx\nEOF", // not an interpreter reading its script
+      "python3 - <<'EOF'\nx = 1\nEOF",
+      'python3 - <<"EOF"\nx = 1\nEOF',
+      'python3 <<EOF\nx = 1\nEOF',
+      "python - <<'EOF'\nx = 1\nEOF\necho done",
+      "grep -n x pom.xml | head -2; python3 - <<'EOF'\ns=1\nEOF\ngrep -c y pom.xml",
+      'node - <<"JS"\nconsole.log(1)\nJS',
+      "python3 - <<-'EOF'\n\tx\n\tEOF",
       "cat <<'EOF' | python3 -\nx\nEOF",
-      "python3 - <<'EOF' | sh\nx\nEOF",
-      "x | python3 - <<'EOF'\nx\nEOF",
-      "python3 - <<'EOF' &\nx\nEOF",
-      "python3 x.py <<'EOF'\nx\nEOF",
-      "python3 -c 1 <<'EOF'\nx\nEOF",
       "env python3 - <<'EOF'\nx\nEOF",
       "nice python3 - <<'EOF'\nx\nEOF",
       "A=1 python3 - <<'EOF'\nx\nEOF",
-      "python3 - <<'EOF' 2>x\nx\nEOF",
-      "bash <<'EOF'\nx\nEOF",
+      "/usr/bin/python3 - <<'EOF'\nx\nEOF",
+      "python3.12 - <<'EOF'\nx\nEOF",
       "ruby - <<'EOF'\nx\nEOF",
-      "python3 - <<'A' <<'B'\nx\nA\ny\nB",
-      "python3 - <<'EOF'\nx\nEOF\ncat <<'X'\ny\nX",
-      "(python3 - <<'EOF'\nx\nEOF\n)",
-      "x=$(python3 - <<'EOF'\nx\nEOF\n)",
-      "echo x \\\npython3 - <<'EOF'\nx\nEOF",
-      "echo '<<'EOF'' ; python3 -\nx\nEOF",
-      "echo x #<<'EOF'\nx\nEOF",
-      "python3 - <<'EOF'\nx\nEOF\n$c x",
-      // Security review of PR #188, B1: the three ways the earlier scanner disagreed with bash 3.2.
-      "echo $'\\' <<'EOF'\n'; echo INJECTED-RAN\nEOF",
-      "case x in x)#<<'EOF'\necho INJECTED-RAN;;\nesac\nEOF",
-      "echo \"${x-'}\" <<'EOF'\n'}\"; echo INJECTED-RAN\nEOF",
+      "perl <<'EOF'\nx\nEOF",
     ]) {
-      expect(interpreterHeredocBody(t), t).toBeNull()
+      expect(visibleRisk(t, WT, ROOTS), t).not.toBeNull()
     }
+    // A heredoc cat only writes to a file in the folder is still text, whatever it says.
+    expect(visibleRisk("cat > notes.md <<'EOF'\npython3 - <<'X'\nX\nEOF", WT, ROOTS)).toBeNull()
   })
 
   it('security review of PR #188, B1 and B2: the reviewer\'s probes go to a person', () => {
@@ -146,7 +120,7 @@ describe('1.95.2: the python heredocs of T-HIS round fa6433f3 reach Yoda\'s AI',
   })
 })
 
-describe('Security re-review of PR #188 (N2): a python heredoc reaches the AI only as plain file editing', () => {
+describe('Security re-reviews of PR #188 (N2): no interpreter heredoc reaches the AI', () => {
   const py = (body: string, shell = "python3 - <<'EOF'") => `${shell}\n${body}\nEOF`
 
   it("the reviewer's probes go to a person, whatever envFree says", () => {
@@ -161,7 +135,6 @@ describe('Security re-review of PR #188 (N2): a python heredoc reaches the AI on
       "import runpy\nrunpy.run_path('x.py')",
     ]) {
       expect(visibleRisk(py(body), WT, ROOTS), body).not.toBeNull()
-      expect(pythonPlainEdit(body), body).toBe(false)
     }
     for (const body of [
       "process.getBuiltinModule('chi'+'ld_process')['ex'+'ecSync']('cu'+'rl x')",
@@ -207,12 +180,11 @@ describe('Security re-review of PR #188 (N2): a python heredoc reaches the AI on
       'from difflib import _mdiff',
       "breakpoint()",
     ]) {
-      expect(pythonPlainEdit(body), body).toBe(false)
       expect(visibleRisk(py(body), WT, ROOTS), body).not.toBeNull()
     }
   })
 
-  it('plain edits still reach the AI: re, json, pathlib, textwrap, difflib on literal worktree paths', () => {
+  it('plain edits too: the agent edits with Edit and Write', () => {
     for (const body of [
       "import re\np='src/A.java'\ns=open(p).read()\ns=re.sub(r'(<a>\\s*)\\1', lambda m: m.group(1), s, count=1)\nopen(p,'w').write(s)",
       "import json\nfrom pathlib import Path\nd=json.loads(Path('package.json').read_text())\nd['version']='1.0.0'\nPath('package.json').write_text(json.dumps(d, indent=2) + '\\n')",
@@ -221,8 +193,20 @@ describe('Security re-review of PR #188 (N2): a python heredoc reaches the AI on
       "with open('src/a.txt') as f:\n    s = f.read()\nprint(len(s) / 2)",
       "s = open('README.md').read()  # import os in a comment is not code\nprint(s.count('import os'))",
     ]) {
-      expect(pythonPlainEdit(body), body).toBe(true)
-      expect(visibleRisk(py(body), WT, ROOTS), body).toBeNull()
+      expect(visibleRisk(py(body), WT, ROOTS), body).toBe('script')
+    }
+  })
+
+  it('re-review 2: the reviewer\'s probes (NFKC identifiers, a utf-7 coding cookie, open by another name)', () => {
+    for (const body of [
+      "\u{1d41e}\u{1d431}\u{1d41e}\u{1d41c}('imp' + 'ort o' + 's; print(o' + 's.getpid() > 0)')",
+      "\uff45\uff58\uff45\uff43('print(1)')",
+      "# coding: utf-7\nex+AGU-c('print(+ACI-utf7 exec ran+ACI-)')",
+      "f = open\nf('x/tmp/p2/OUTSIDE-WRITTEN2'[1:], 'w').write('hi')",
+      "x = {'k': 'x/tmp/p2/OUTSIDE'[1:]}\nf = open\nf(x['k'], 'w')",
+    ]) {
+      expect(visibleRisk(py(body), WT, ROOTS), body).toBe('script')
+      expect(visibleRisk(py(body, "python - <<'PY'").replace(/EOF$/, 'PY'), WT, ROOTS), body).toBe('script')
     }
   })
 

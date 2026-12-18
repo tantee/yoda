@@ -750,35 +750,24 @@ person before the AI was asked (the AI was not off and did not decline: `request
 
 | Commands | Why a person | Fix |
 | --- | --- | --- |
-| 7 × `python3 - <<'EOF' … open(p,'w').write(s)` | `envReachRisk` (python at all): no `envFree`, because the runner's scan of the read roots passed its cap in `~/.m2/repository`. Four also hit `visibleRisk`: `//` and `/**` (Java comments), `</groupId>`, `"$paymentMethod"` | `envFreeOf` skips the hashed package caches, cap 200,000 per root, off the hot path; `visibleRisk` reads the body of `python3 -` / `node -` reading one quoted heredoc as a program's text for those three shapes only (`interpreterHeredocBody`) |
+| 7 × `python3 - <<'EOF' … open(p,'w').write(s)` | `envReachRisk` (python at all): no `envFree`, because the runner's scan of the read roots passed its cap in `~/.m2/repository`. Four also hit `visibleRisk`: `//` and `/**` (Java comments), `</groupId>`, `"$paymentMethod"` | Still a person, on purpose (`scriptRisk`, below); the agent is steered to Edit/Write. `envFreeOf` skips the hashed package caches, cap 200,000 per root, off the hot path (for the other commands the rules cannot read) |
 | 2 × `cd ../tnh-his-his-ui && grep …` | `cd` (the runner's policy, then `hardRisk`) | `judgeAfterCd`: reads after a cd into the worktree or a checkout the runner added (`SupervisorScope.checkouts`) are judged from there; git after cd refused with the reason |
 | `rm pom-yoda-local.xml ; sed -i '' …` | `rm` was no command the policy decided; core: `sed` is repo code | `judgeRm`: plain removes of files in the worktree and the output folders |
 
-- **Interpreter heredoc bodies (after the security review of PR #188).** `interpreterHeredocBody` returns the body of
-  one exact form only: the first line with `<<` holds one `<<'WORD'` or `<<"WORD"`; written as a plain `<` redirect,
-  the lines up to it and the lines after the delimiter line are each read whole by `readCommand` (no `$`, `(`,
-  backquote, brace, glob, second heredoc, unclosed quote or trailing backslash); the redirect is on the opening line's
-  last command, exactly `python3 -`, `python -` or `node -`, with no wrapper, variable, other redirect or pipe. In that
-  body only, a path token of slashes and stars after a space (`//`, `/**`) and an XML closing tag (`</name>` before a
-  `>`) are not paths, and the command-named-by-a-value and shell-name rules do not look. The review showed the first
-  version (a character scanner) disagreeing with bash 3.2 on `$'\''…'`, `#` after `)` and `'` inside `"${…}"`, and
-  masking bodies fed to a shell it did not name (`nice bash`, `tcsh`, `busybox sh`, `script`); each probe is a test,
-  and the accepted shapes were run in bash 3.2 (Docker, no network) with body lines that would write files.
-  `visibleRisk` also names the spawn and folder APIs (`posix_spawn*`, `os.exec*`, `os.chdir`/`getcwd`,
-  `Path.home()`/`cwd()`, `expanduser`, `os.homedir()`, `process.chdir`/`cwd`, temp folders), shells by any name
-  behind any wrapper, and Ruby/Perl backticks with interpolation, `%x`, `qx`.
-- **Interpreter scripts by allowlist (re-review N2).** No list of names holds every way a script reaches a shell
-  (`import os as q`, `sys.modules['o'+'s']`, `pydoc.pipepager`, `process.getBuiltinModule(…)`), so `scriptRisk` turns
-  it round. `node -` is a person's call (the agent has the Edit and Write tools). A `python3 -`/`python -` body is the
-  AI's only when `pythonPlainEdit` reads it as plain file editing, on its code with strings and comments set aside
-  (f-strings kept as code): imports of `re`, `json`, `pathlib`, `textwrap`, `difflib` only, without `as`, each module
-  used only by its listed names; no dunder or `._` name; none of `os`, `sys`, `posix`, `subprocess`, `ctypes`, `pydoc`,
-  `zipfile`, `tarfile`, `shutil`, `importlib`, `runpy`, `codecs`, `getattr`/`setattr`/`eval`/`exec`/`compile`/
-  `globals`/`vars`, links, `rename`, `parent`, `resolve`, `home`, `chr`, `bytes`, `translate`, `format(…)`; `open(…)`
-  and `Path(…)` only of a literal relative path without `..` or a name only ever set to one; `/` only before such a
-  literal; no one-argument `.replace(…)` (Path's move); `.decode` only as plain text; no literal of only dots,
-  slashes or `~`, and no `\x`/`\u`/`\N`/octal escape outside a raw string. Any other program fed its script by a
-  heredoc, a here-string, `<` or a pipe is a person's call too. The seven heredocs of round fa6433f3 pass.
+- **Interpreter heredocs: always a person (`scriptRisk`, security re-review 2 of PR #188).** A program that reads its
+  script from stdin (a heredoc, a here-string, `<`, a pipe into it: python, node, ruby, perl and the rest of
+  `envReachRisk`'s list) is a person's call whatever the script says; a heredoc `cat` only writes to a file in the
+  folder is still text. The PR first unmasked one narrow form (`python3 -` / `node -` reading a single quoted heredoc,
+  everything else read by `readCommand`), then judged its body by an allowlist read as text. Each review found a way
+  past: a character scanner bash 3.2 read differently (B1, B2); aliases and modules a list of names misses
+  (`import os as q`, `sys.modules[…]`, `pydoc.pipepager`, `process.getBuiltinModule`: N2); then identifiers Python
+  normalizes by NFKC (`𝐞𝐱𝐞𝐜`, fullwidth `ｅｘｅｃ`), a `# coding: utf-7` cookie (`ex+AGU-c`), and `open` assigned to
+  another name and called on a sliced literal (`'x/tmp/…'[1:]`). Python's own `tokenize`/`ast` would read it right,
+  but core runs on `node:alpine` without a Python, and the one that runs the body is the runner's, of any version; so
+  no body is unmasked, and the agent's prompt sends it to Edit, MultiEdit and Write. `visibleRisk` still names the
+  spawn and folder APIs (`posix_spawn*`, `os.exec*`, `os.chdir`/`getcwd`, `Path.home()`/`cwd()`, `expanduser`,
+  `os.homedir()`, `process.chdir`/`cwd`, temp folders), shells by any name behind any wrapper, and Ruby/Perl
+  backticks with interpolation, `%x`, `qx`, for the category a person sees.
 - **cd.** Only `cd <dir> && …` with one plain word written from `.`, `./`, `../` or `/` (CDPATH is never consulted,
   and `agentEnv` drops it), `..` only as its leading parts, read logically (bash folds `..` on the path as written)
   and physically (`canon`) to the same existing folder in the worktree or a checkout, with no link in any part below
@@ -835,5 +824,5 @@ entry, notices, clearing), `apps/runner/test/work.test.ts` / `loop.test.ts` and 
 
 1.95.2 adds `packages/shared/test/hard-risk-round-fa6433f3.test.ts` (the round's seven heredocs, from
 `fixtures/round-fa6433f3-heredocs.json`, and the hard risks that still show), the round's `cd` and `rm` commands
-and `envFreeOf` with the package caches in `supervisor.test.ts`, and the heredocs reaching the AI in
-`apps/core/test/tool-approvals.test.ts`.
+and `envFreeOf` with the package caches in `supervisor.test.ts`, and the heredocs going to a person,
+`envFree` or not, in `apps/core/test/tool-approvals.test.ts`.

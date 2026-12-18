@@ -14,19 +14,21 @@ open(p, 'w').write(s)
 PY`
 
 describe('1.87.0: visibleRisk, what a person must see in a command the rules cannot read', () => {
-  it('nothing visible: loops, waits, $(…) over the worktree, a heredoc editing a worktree file', () => {
+  it('nothing visible: loops, waits, $(…) over the worktree', () => {
     for (const cmd of [
       `for f in $(git ls-files 'src/**/*.java'); do grep -c TODO "$f"; done`,
       'until grep -q "BUILD" target/surefire.log; do sleep 5; done; tail -40 target/surefire.log',
       'n=$(wc -l < src/a.ts); echo "lines: $n"',
       'for d in ../tnh-his-his-service/src/main/java/*/; do ls "$d"; done',
       'for f in /private/tmp/claude-501/-x-run-1-wt/run-1/tasks/*.output; do grep -c x "$f"; done',
-      HEREDOC_EDIT,
     ]) {
       // (A background wait the runner escalates is read by hardRisk already: no hard risk, so the AI judges it.)
       expect(['unreadable', null], cmd).toContain(hardRisk('Bash', cmd))
       expect(seen(cmd), cmd).toBeNull()
     }
+    // Security re-review 2 of PR #188 (N2): an interpreter fed a heredoc is a person's call, whatever its script.
+    expect(hardRisk('Bash', HEREDOC_EDIT)).toBe('unreadable')
+    expect(seen(HEREDOC_EDIT)).toBe('script')
   })
 
   it('a hard risk anywhere in the text is a person\'s call, whatever a comment says', () => {
@@ -117,10 +119,9 @@ describe('security review of PR #170, M2: what a text scan of names cannot see g
     ]) expect(seen(cmd), cmd).toBeNull()
   })
 
-  it('still the AI\'s: a heredoc editing worktree files with re and pathlib, a loop, a wait', () => {
+  it('still the AI\'s: a loop, a wait (a heredoc editing worktree files is not: re-review 2 of PR #188, N2)', () => {
+    expect(seen("python3 - <<'PY'\nimport re, pathlib\np = pathlib.Path('src/a.ts')\nt = p.read_text()\nt = re.sub(r'foo', 'bar', t)\np.write_text(t)\nPY")).toBe('script')
     for (const cmd of [
-      HEREDOC_EDIT,
-      "python3 - <<'PY'\nimport re, pathlib\np = pathlib.Path('src/a.ts')\nt = p.read_text()\nt = re.sub(r'foo', 'bar', t)\np.write_text(t.encode('utf8').decode('utf8'))\nPY",
       'for f in $(ls src); do wc -l "src/$f"; done',
       'sleep 30 & wait; tail -5 src/out.log',
     ]) expect(seen(cmd), cmd).toBeNull()

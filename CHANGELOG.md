@@ -6,33 +6,30 @@ as a GitHub Release, and the version without the `v` is the image tag a host run
 
 ## 1.95.2 — 2026-12-18
 
-**The runner's supervisor: python heredoc edits reach Yoda's AI again, `cd` into the round's other checkouts and `rm`
-in the worktree decided without a person.** A live check of 1.94.0 (T-HIS coding round fa6433f3, his-service with
+**The runner's supervisor: `cd` into the round's other checkouts and `rm` in the worktree decided without a person;
+python heredoc edits stay a person's call, and the agent is steered to the Edit and Write tools.** A live check of 1.94.0 (T-HIS coding round fa6433f3, his-service with
 his-ui beside it) ran its builds and tests through `yoda-check`, committed and pushed through the git broker and
 submitted, but 11 commands still waited for a person. None of them reached the AI: core sent them to a person before
 asking it.
 
-- **Seven python heredocs** that only read and rewrite worktree files (`python3 - <<'EOF' … open(p,'w').write(s)`).
-  The owner's decision (1.87.0) is that a command the rules cannot read goes to the AI unless a hard risk shows; with
-  a real `.env` possibly there, an interpreter run at all is a person's call (`envReachRisk`), and the runner sends
-  `envFree` when it found none. It never did: its scan of the read roots counts the package caches, and
-  `~/.m2/repository` alone passed the scan's 20,000-entry cap, so every interpreter heredoc went to a person on any
-  machine with a Maven, Gradle, npm or pnpm cache. The scan now skips the package caches that store files by
-  coordinates or content hash (Maven's repository, npm's `_cacache`, the pnpm stores) and looks at up to
-  200,000 entries per root (node_modules included, as before); Gradle's caches and Yarn's cache, which keep packages
-  unpacked under their own names, are still looked through. The scan runs off the hot path, once per run and every 20
-  seconds, without blocking; an escalation sends `envFree` only from a scan that started after the last approved call
-  could have run. Four of the seven also tripped `visibleRisk` on text the shell never reads: a Java comment's `//`
-  and `/**`, the XML closing tag `</groupId>`, and a Java string holding `"$paymentMethod"`. Those three shapes are no
-  longer read as paths or as a command named by a value, only in the body of one exact form: `python3 -`, `python -`
-  or `node -` reading a single heredoc with a quoted delimiter, as the last command of its line, with no wrapper,
-  variable, pipe or other redirect, and every other part of the command read whole by the strict reader (no `$`, no
-  `(`, no backquote, no brace, no glob, no second heredoc). Any other heredoc, including one fed to a shell under any
-  name or wrapper, is judged as a whole text as before. Every other rule still reads the whole text, body included.
-  Process and folder APIs the AI must not judge go to a person too: the `posix_spawn` family, `os.exec*`/`spawnv*`,
-  `os.chdir`/`getcwd`, `Path.home()`/`Path.cwd()`, `expanduser`, `os.homedir()`, `process.chdir`/`cwd`, temp folders;
-  and a shell by any name (`tcsh`, `csh`, `mksh`, `busybox`, `script`, …) behind any wrapper (`nice`, `timeout`,
-  `caffeinate`, `stdbuf`, `env`, …), Ruby/Perl backticks with interpolation, `%x`, `qx`.
+- **Seven python heredocs** that only read and rewrite worktree files (`python3 - <<'EOF' … open(p,'w').write(s)`)
+  went to a person, and still do, on purpose: a program fed its script by a heredoc, a here-string, `<` or a pipe is
+  always a person's call now, whatever `envFree` says. This release first let a narrow `python3 -` form through to the
+  AI, read as text; three security reviews each found a way past that reading (a heredoc scanner bash 3.2 read
+  differently; aliases such as `import os as q`, `sys.modules[…]`, `pydoc.pipepager`; then identifiers Python
+  normalizes by NFKC, `𝐞𝐱𝐞𝐜`, a `# coding: utf-7` cookie, and `open` called by another name on a sliced literal path).
+  Parsing the body with Python's own `ast` would need a Python in core's image, of another version than the runner's
+  that runs it, so no heredoc body is unmasked and the agent edits files with Edit, MultiEdit and Write (they need no
+  approval). The `.env` scan behind `envFree` is still fixed, for every other command the rules cannot read: it skips
+  the package caches that store files by coordinates or content hash (Maven's repository, npm's `_cacache`, the pnpm
+  stores; `~/.m2/repository` alone passed the old 20,000-entry cap live, so `envFree` was never sent) and looks at up
+  to 200,000 entries per root; Gradle's and Yarn's caches, which keep packages under their own names, are looked
+  through. It runs off the hot path, once per run and every 20 seconds, and an escalation sends `envFree` only from a
+  scan that started after the last approved call could have run. Also to a person now: the `posix_spawn` family,
+  `os.exec*`/`spawnv*`, `os.chdir`/`getcwd`, `Path.home()`/`Path.cwd()`, `expanduser`, `os.homedir()`,
+  `process.chdir`/`cwd`, temp folders, and a shell by any name (`tcsh`, `csh`, `mksh`, `busybox`, `script`, …) behind
+  any wrapper (`nice`, `timeout`, `caffeinate`, `stdbuf`, `env`, …), Ruby/Perl backticks with interpolation, `%x`,
+  `qx`.
 - **`cd ../tnh-his-his-ui && grep …`** (twice). `cd <the worktree or one of the round's other checkouts> && <reads>`
   is judged from that folder: each path resolved from there, only commands that read (ls, cat, grep, head, sed
   without `-i`, find, …), no sandbox rewrite, no writes but the run's output folders. The target is read as bash's
@@ -49,13 +46,8 @@ asking it.
   or a credential file (nor `.gitmodules`, `.gitattributes`, lefthook's or pre-commit's config), not a value nobody
   knows, not a path with `..` or through a link (the file itself included, each part looked at on disk), and not
   while the worktree holds links out of the run's folders.
-- **A python heredoc reaches the AI only as plain file editing.** Its body may import only `re`, `json`, `pathlib`,
-  `textwrap` and `difflib` (no `as`), use each by its plain editing names, open and build paths only from literal
-  relative paths without `..` (or a name only ever set to one), and use no dunder, `getattr`/`eval`/`exec`/`compile`,
-  `os`, `sys`, `subprocess`, `shutil`, `zipfile`, `pydoc`, links, `chr` or escapes that build a character. Anything
-  else, `node -`, and any program fed its script by a heredoc, a here-string, `<` or a pipe in another form go to a
-  person.
-- **The agent is told** to edit files with Edit, MultiEdit and Write rather than a script that rewrites them, that
+- **The agent is told** to edit files with Edit, MultiEdit and Write rather than a script that rewrites them (a
+  program fed its script by a heredoc, `<` or a pipe always waits for a person), that
   `sed -i` and `rm <file>` run without asking, to read another checkout by its path, and never to run git after `cd`.
 - The security review of this PR (3 blocking, 1 medium, 4 low) is fixed, each with tests built from its probes:
   the earlier heredoc scanner disagreed with bash 3.2 on `$'…'`, `#` after `)` and quotes in `"${…}"` (B1) and
@@ -63,7 +55,8 @@ asking it.
   Its re-review found `rm` folding `..` before links (`rm src/a/b/L/../../../../x` with `L -> ../..`, or through a
   pnpm/yarn workspace link, removed files outside the run's folders: N1) and a python/node script's way to a shell
   that no list of names can hold (`import os as q`, `sys.modules[…]`, `pydoc.pipepager`, `process.getBuiltinModule`:
-  N2); both are fixed as above.
+  N2). Its second re-review confirmed N1 fixed and found the python allowlist bypassed (NFKC identifiers, a utf-7
+  coding cookie, `open` by another name); N2 is closed by sending every interpreter heredoc to a person, as above.
 - Every hard-risk rule stays: the network, secrets, installs, writes outside the run's folders and destructive git
   still go straight to a person. Tests are built from the round's own commands
   (`packages/shared/test/hard-risk-round-fa6433f3.test.ts`, the runner's supervisor tests).
