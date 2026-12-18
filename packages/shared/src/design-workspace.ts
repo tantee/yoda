@@ -19,6 +19,7 @@ import {
   type WsListKey,
   type WsOp,
   type WsText,
+  hasNoteMarks,
   noNoteMarks,
 } from './workspace.js'
 
@@ -314,6 +315,7 @@ const D = {
     producer: 'ผู้ส่ง',
     consumers: 'ผู้รับ',
     example: 'ตัวอย่าง (สมมุติ)',
+  exampleMarks: 'เครื่องหมายคอมเมนต์ HTML ในตัวอย่างนี้มีช่องว่างที่มองไม่เห็นแทรกอยู่ในไฟล์นี้ (กันไม่ให้ถูกอ่านเป็นโน้ต) คัดลอกจากหน้าเว็บหรือดูข้อความจริงใน design-model JSON',
     apiChange: { new: 'ใหม่', changed: 'แก้ของเดิม', reused: 'ใช้ของเดิม' },
     style: { rest: 'REST', graphql: 'GraphQL', grpc: 'gRPC', event: 'Event / Message', websocket: 'WebSocket' },
     request: 'คำขอ',
@@ -363,6 +365,7 @@ const D = {
     producer: 'Producer',
     consumers: 'Consumers',
     example: 'Example (made up)',
+  exampleMarks: 'The HTML comment marks in this example carry an invisible space in this file (so no reader takes them as a note); copy it from the page, or read the exact text in the design-model JSON.',
     apiChange: { new: 'new', changed: 'changed', reused: 'reused' },
     style: { rest: 'REST', graphql: 'GraphQL', grpc: 'gRPC', event: 'Events and messages', websocket: 'WebSocket' },
     request: 'Request',
@@ -434,6 +437,8 @@ function apiDetail(a: WsApi, h: (typeof D)['th'] | (typeof D)['en'], m: Workspac
     // close a fence, open one, or read as a heading to a reader that cuts the document at its headings. Lines are cut
     // where Markdown cuts them, a lone \r too (re-review RM1).
     out.push(`**${h.example}:**`, '', ...a.example.trim().split(/\r\n?|\n/).map((l) => `    ${l.replace(/\t/g, '  ')}`.trimEnd() || '    '), '')
+    // The comment marks in it carry a zero-width space in this file (1.100.2, re-review 3 RRRL1): said where it shows.
+    if (hasNoteMarks(a.example)) out.push(`*${h.exampleMarks}*`, '')
   }
   return out
 }

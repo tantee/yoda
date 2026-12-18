@@ -18,6 +18,7 @@ import {
   seedDesign,
   designParts,
   noNoteMarks,
+  withNoteMarks,
   srsMarkdown,
   srsBlock,
   toDesignData,
@@ -324,5 +325,21 @@ describe('the security review of 1.100.0', () => {
     for (const p of parts) if (p.kind === 'md') expect(p.text).not.toMatch(/<!--|-->/)
     const req = applyOps(emptyModel(), [{ op: 'add', kind: 'story', fields: { title: 'x <!--meta', want: 'y -->' } }], 'ai').model
     expect(srsMarkdown(req, { lang: 'en', title: 'x', versionN: 1, agreedAt: null })).not.toMatch(/<!--|-->/)
+  })
+
+  it('breaks --!> too, and gives the exact text back on copy; the document says so under the example (1.100.2, re-review 3)', () => {
+    expect(noNoteMarks('a --!> b')).toBe('a -\u200b-!> b')
+    const code = '<!-- note -->\nwhile (i-->0) {}\nx --!> y\nไทย\u200bคำ'
+    const shown = noNoteMarks(code)
+    expect(shown).not.toMatch(/<!--|--!?>/)
+    expect(withNoteMarks(shown)).toBe(code)
+    // A zero-width space outside the marks (a Thai word break) stays.
+    expect(withNoteMarks('ไทย\u200bคำ -\u200bx')).toBe('ไทย\u200bคำ -\u200bx')
+    const m = applyOps(designed(), [{ op: 'update', id: 'API-3', fields: { example: 'while (i-->0) {}' } }], 'ai', DESIGN_EDIT_KINDS).model
+    const en = designMarkdown(m, { lang: 'en', title: 'x', versionN: 1, agreedAt: null })
+    expect(en).toContain('    while (i-\u200b->0) {}\n\n*The HTML comment marks in this example carry an invisible space')
+    expect(withNoteMarks(en)).toContain('    while (i-->0) {}')
+    const plain = applyOps(designed(), [{ op: 'update', id: 'API-3', fields: { example: '{"a": 1}' } }], 'ai', DESIGN_EDIT_KINDS).model
+    expect(designMarkdown(plain, { lang: 'th', title: 'x', versionN: 1, agreedAt: null })).not.toContain('เครื่องหมายคอมเมนต์ HTML')
   })
 })

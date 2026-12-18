@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { hasTranslatedMark, type WorkLanguage } from '@yoda/shared'
+import { hasTranslatedMark, withNoteMarks, type WorkLanguage } from '@yoda/shared'
 import { computed, ref, useApi, useI18n, useMe, watch } from '#imports'
 import { markdownSegments, renderMarkdown } from '~/utils/markdown'
 
@@ -32,6 +32,17 @@ watch(
   },
   { immediate: true },
 )
+/**
+ * Copying from a document Yoda wrote (1.100.2, re-review 3 RRRL1): its `<!--`, `-->` and `--!>` carry a zero-width
+ * space (`noNoteMarks`), put back here so the copied code is the code shown. Nothing else in the selection changes.
+ */
+function onCopy(e: ClipboardEvent) {
+  const sel = window.getSelection()?.toString() ?? ''
+  const text = withNoteMarks(sel)
+  if (text === sel || !e.clipboardData) return
+  e.clipboardData.setData('text/plain', text)
+  e.preventDefault()
+}
 // markdown-it runs with html disabled, so this is the one place v-html is allowed.
 const html = computed(() => (props.diagrams ? '' : renderMarkdown(props.source ?? '', { links: props.links })))
 const segments = computed(() => (props.diagrams ? markdownSegments(props.source ?? '', { links: props.links, notes: false }) : []))
@@ -40,7 +51,7 @@ const originalLang = computed(() => (original.value?.lang === 'th' ? t('settings
 </script>
 
 <template>
-  <div>
+  <div @copy="onCopy">
     <div v-if="diagrams" class="markdown-view" data-testid="markdown">
       <template v-for="(s, i) in segments" :key="i">
         <!-- eslint-disable-next-line vue/no-v-html -->
