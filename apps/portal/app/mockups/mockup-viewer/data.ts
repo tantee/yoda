@@ -1,7 +1,7 @@
 import { MOCK_RUNTIME, mockCsp, mockFrameDocument, type AgentArtifact, type AgentTask, type ArtifactComment } from '@yoda/shared'
 
 /**
- * Sample data for the UI mockup viewer screenshots (1.99.5): a mockup task with three screens at desktop and phone
+ * Sample data for the UI mockup viewer screenshots (1.100.1): a mockup task with three screens at desktop and phone
  * widths, comments, and the prototype. The screenshots are drawn here (an SVG page painted to a canvas, saved as PNG)
  * at the runner's sizes: desktop 1440 px wide, phone 390 px at 2×. Made-up content only.
  */

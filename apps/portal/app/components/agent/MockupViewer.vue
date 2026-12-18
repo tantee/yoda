@@ -21,7 +21,7 @@ import {
 } from '~/utils/mockupViewer'
 
 /**
- * The UI mockup viewer (1.99.5): a screenshot at full resolution in a stage that takes nearly the whole screen, with
+ * The UI mockup viewer (1.100.1): a screenshot at full resolution in a stage that takes nearly the whole screen, with
  * zoom (buttons, + / − / 0 keys, Ctrl or ⌘ + wheel, pinch), fit to width and 100 %, and drag (or the wheel) to pan.
  * ← / → walk the screens on the same device, the toggle switches desktop / phone, Esc closes. The comments sit in a
  * side panel that folds away (below the picture on a narrow screen). The original opens in a new tab (a PNG only:

@@ -2,7 +2,7 @@
 import type { AgentPrototypeScreen } from '@yoda/shared'
 
 /**
- * A UI mockup's clickable prototype (1.99.5), opened from the mockup viewer ("เปิดต้นแบบ") in a new tab: one screen of
+ * A UI mockup's clickable prototype (1.100.1), opened from the mockup viewer ("เปิดต้นแบบ") in a new tab: one screen of
  * the task's prototype zip at a time in the design workspace's sandboxed frame (opaque origin, Yoda's CSP and script
  * only, so the runner's page cannot reach the portal). Links between its pages move to the other screen; the screen
  * list and the desktop / phone toggle sit on top. `?screen=<key>&device=desktop|phone`.

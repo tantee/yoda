@@ -8,7 +8,7 @@ import * as directives from 'vuetify/directives'
 import MockupViewer from '../app/components/agent/MockupViewer.vue'
 import { mockupScreens } from '../app/utils/mockups'
 
-// The UI mockup viewer (1.99.5) mounted: the toolbar, ← / → through the screens, the device toggle, the comments
+// The UI mockup viewer (1.100.1) mounted: the toolbar, ← / → through the screens, the device toggle, the comments
 // panel that folds away, the original (PNG only) and the prototype link.
 
 globalThis.ResizeObserver ??= class {

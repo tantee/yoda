@@ -109,7 +109,7 @@ export default defineNuxtConfig({
           file: fileURLToPath(new URL('./app/mockups/request-inbox/RequestInboxMockup.vue', import.meta.url)),
           meta: { layout: false },
         })
-        // 1.99.5: the UI mockup gallery, its viewer and the clickable prototype page with sample screenshots.
+        // 1.100.1: the UI mockup gallery, its viewer and the clickable prototype page with sample screenshots.
         pages.push({
           name: 'mockup-mockup-viewer',
           path: '/_mockups/mockup-viewer/:view?/:id?',

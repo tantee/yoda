@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { mockupScreens } from '../app/utils/mockups'
 import { clampOffset, fitWidthZoom, prototypeKeyOf, STAGE_PAD, stepScreen, zoomAt, ZOOM_MAX, ZOOM_MIN } from '../app/utils/mockupViewer'
 
-// The UI mockup viewer (1.99.5): zoom and pan maths, and next / previous through the screens.
+// The UI mockup viewer (1.100.1): zoom and pan maths, and next / previous through the screens.
 
 const file = (n: number, fileName: string): AgentArtifact =>
   ({ id: `00000000-0000-4000-8000-00000000000${n}`, title: fileName, fileName, format: 'png', contentType: 'image/png', sizeBytes: 1, draft: true, previewId: null, createdAt: '' }) as AgentArtifact

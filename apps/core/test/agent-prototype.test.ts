@@ -16,7 +16,7 @@ import { newRunnerToken } from '../src/runners/tokens.js'
 import { latestTemplate } from '../src/workflow/seed.js'
 import { resetDb, testDb, testDeps } from './helpers.js'
 
-// The mockup viewer's "เปิดต้นแบบ" (1.99.5): one screen of a UI mockup's prototype zip as a page for the sandboxed
+// The mockup viewer's "เปิดต้นแบบ" (1.100.1): one screen of a UI mockup's prototype zip as a page for the sandboxed
 // mock frame, sanitized like a design workspace round, links between pages turned into click-throughs.
 
 let deps: AppDeps

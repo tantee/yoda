@@ -2,7 +2,7 @@ import type { AgentArtifact } from '@yoda/shared'
 import type { MockupScreen } from './mockups'
 
 /**
- * The UI mockup viewer (1.99.5): a screenshot at full resolution in a large stage, zoomed and panned. Pure maths here
+ * The UI mockup viewer (1.100.1): a screenshot at full resolution in a large stage, zoomed and panned. Pure maths here
  * (sizes in CSS pixels, `zoom` 1 = one image pixel per CSS pixel), the component only measures and draws.
  */
 

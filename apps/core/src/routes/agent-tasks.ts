@@ -267,7 +267,7 @@ export function agentTaskRoutes(app: FastifyInstance): void {
     return reply.status(204).send()
   })
 
-  /** 1.99.5: one screen of the task's prototype zip as a page for the sandboxed mock frame (→ `AgentPrototypeScreen`). */
+  /** 1.100.1: one screen of the task's prototype zip as a page for the sandboxed mock frame (→ `AgentPrototypeScreen`). */
   app.get('/agent-tasks/:id/prototype', async (request) => {
     requireStaff(request)
     const { id } = IdParams.parse(request.params)

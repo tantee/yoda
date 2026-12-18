@@ -4,7 +4,7 @@ import MockShell from '../task-views/MockShell.vue'
 import { ME_ID, mockApi, TASK } from './data'
 
 /**
- * 1.99.5 screenshots: the UI mockup gallery with bigger thumbnails, the viewer (fit to width, 100 %, phone, comments
+ * 1.100.1 screenshots: the UI mockup gallery with bigger thumbnails, the viewer (fit to width, 100 %, phone, comments
  * folded) and the clickable prototype page, with made-up T-HIS pharmacy screens. Registered by `nuxt dev` only
  * (nuxt.config.ts): /_mockups/mockup-viewer/<view>, the view one of `gallery`, `viewer`, `viewer-100`,
  * `viewer-phone`, `viewer-folded`, `prototype` (with the sample task id after it, as the real page needs one:
