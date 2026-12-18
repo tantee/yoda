@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { agentEnv } from '../src/executors/types.js'
-import { AUTO_GATE_MATCHER, ENV_GLOB_OUT, PRE_TOOL_HOOK_SOURCE, globCouldMatchEnv, gitEnvRead, envFreeOf, agentSed, bareInstall, checkAgentSed, sedFlavor, setSedFlavor, agentTaskDirs, agentTempDirs, expandGlob, findLinksOut, incomingLinksOut, judgeLocally, packageCaches, sedPrints, withLinksOut, withoutGitGlobals, startSupervisor, type PromptRequest, type SupervisorScope } from '../src/supervisor.js'
+import { AUTO_GATE_MATCHER, ENV_GLOB_OUT, PRE_TOOL_HOOK_SOURCE, globCouldMatchEnv, gitEnvRead, envFreeOf, envFreeOfAsync, agentSed, bareInstall, checkAgentSed, sedFlavor, setSedFlavor, agentTaskDirs, agentTempDirs, expandGlob, findLinksOut, incomingLinksOut, judgeLocally, packageCaches, sedPrints, withLinksOut, withoutGitGlobals, startSupervisor, type PromptRequest, type SupervisorScope } from '../src/supervisor.js'
 import { bashRuleMatches } from '@yoda/shared'
 import { maskEnvText, maskedCopyPath, plainValue } from '../src/env-mask.js'
 import { CODE_GIT_RULES, codeBashDenials } from '../src/build-tools.js'
@@ -2015,6 +2015,33 @@ describe('1.94.2: T-HIS round fa6433f3, commands that waited for a person', () =
     expect(judge(CD_GREP, { ...scope, checkouts: [] }).verdict).toBe('escalate')
   })
 
+  it('security review of PR #188, B3 and L2: cd is read as bash reads it (logical), never into a link, never by CDPATH', () => {
+    // pnpm's layout: a link inside the worktree to a deeper folder inside it. Bash folds `..` on the path as written.
+    const run = join(wt, '..')
+    mkdirSync(join(wt, 'node_modules', '.pnpm', 'foo@1', 'node_modules', 'foo'), { recursive: true })
+    symlinkSync('.pnpm/foo@1/node_modules/foo', join(wt, 'node_modules', 'foo'))
+    mkdirSync(join(run, '..', 'run2', 'other'), { recursive: true })
+    writeFileSync(join(run, '..', 'run2', 'other', 'notes.txt'), 'OTHER-RUN-SECRET')
+    for (const cmd of [
+      'cd node_modules/foo/../../../.. && cat run2/other/notes.txt',
+      'cd node_modules/foo/../../../.. && grep -r SECRET .',
+      'cd node_modules/foo/../../../.. && find . -name "*.txt"',
+      'cd ./node_modules/foo/../../../.. && ls',
+      'cd ./node_modules/foo && ls',
+      'cd ./node_modules/foo/.. && ls',
+      'cd ../tnh-his-his-ui/../tnh-his-his-ui && ls',
+      'cd ./src/../.. && ls',
+      'cd ../.. && ls',
+      'cd src && ls',
+      'cd tnh-his-his-ui && ls',
+    ]) {
+      expect(judge(cmd).verdict, cmd).not.toBe('allow')
+    }
+    expect(judge('cd ./src && ls main').verdict).toBe('allow')
+    expect(judge('cd ./node_modules/.pnpm && ls').verdict).toBe('allow')
+    expect(agentEnv({ PATH: '/usr/bin', HOME: '/h', CDPATH: '/tmp:/' }).CDPATH).toBeUndefined()
+  })
+
   it('rm of files and sed -i in the worktree are worktree writes, like the Edit tool', () => {
     expect(judge(RM_SED)).toMatchObject({ verdict: 'allow' })
     for (const cmd of ['rm pom-yoda-local.xml', 'rm -f pom-yoda-local.xml target/x.class', 'rm -- pom-yoda-local.xml', `rm ${join(wt, 'pom-yoda-local.xml')}`, 'rm ../evidence/old.png']) {
@@ -2039,6 +2066,17 @@ describe('1.94.2: T-HIS round fa6433f3, commands that waited for a person', () =
       'rm .env',
       'rm .claude/settings.json',
       'rm .husky/pre-commit',
+      'rm .HUSKY/pre-commit',
+      'rm ./.git',
+      'rm src/../.git/index',
+      'rm .gitmodules',
+      'rm lefthook.yml',
+      'rm .pre-commit-config.yaml',
+      'rm .npmrc',
+      'rm -P pom.xml',
+      'rm ~/x',
+      'rm $HOME/x',
+      'rm `x`',
       'rm "$F"',
       'rm -i pom.xml',
       'rm ../evidence',
@@ -2057,5 +2095,47 @@ describe('1.94.2: T-HIS round fa6433f3, commands that waited for a person', () =
     // Masked on disk for the run: not a real one.
     expect(envFreeOf({ ...scope, maskedEnv: [join(ui, '.env')] })).toBe(true)
     rmSync(join(ui, '.env'))
+  })
+
+  it('security review of PR #188, L1: caches that keep packages unpacked by name (Yarn, Gradle) are still looked through', async () => {
+    const home = join(tmp.dir, 'home')
+    expect(await envFreeOfAsync(scope)).toBe(true)
+    for (const at of [['Library', 'Caches', 'Yarn', 'v6', 'npm-pkg-1.0.0', 'node_modules', 'pkg'], ['.gradle', 'caches', 'transforms-3', 'abc', 'transformed', 'lib'], ['.cache', 'yarn', 'v6', 'npm-x'], ['.gradle', 'wrapper', 'dists', 'gradle-8']]) {
+      mkdirSync(join(home, ...at), { recursive: true })
+      writeFileSync(join(home, ...at, '.env'), 'A=1\n')
+      expect(envFreeOf(scope), at.join('/')).toBe(false)
+      expect(await envFreeOfAsync(scope), at.join('/')).toBe(false)
+      rmSync(join(home, ...at, '.env'))
+    }
+    // The hashed stores are not (Maven's repository, npm's _cacache, the pnpm stores).
+    for (const at of [['.npm', '_cacache', 'content-v2'], ['Library', 'pnpm', 'store', 'v3']]) {
+      mkdirSync(join(home, ...at), { recursive: true })
+      writeFileSync(join(home, ...at, '.env'), 'A=1\n')
+    }
+    expect(await envFreeOfAsync(scope)).toBe(true)
+  })
+
+  it('security review of PR #188, L3: the supervisor works envFree out off the hot path and sends it only when fresh', async () => {
+    const got: { envFree?: boolean }[] = []
+    const ask = { tool_name: 'Bash', input: { command: "python3 - <<'PY'\nprint(1)\nPY" } }
+    const sup = await startSupervisor({ ...scope, maskDir: undefined }, async (_req, local) => {
+      got.push(local)
+      return { behavior: 'allow', updatedInput: {} }
+    })
+    try {
+      await sup.answer(ask)
+      expect(got[0]!.envFree).toBe(true)
+      // Core approved a call that may have written a file: the next escalation waits for a fresh scan, or sends none.
+      // A fresh scan after it, which sees the .env file the approved call wrote.
+      writeFileSync(join(wt, '.env'), 'A=1\n')
+      await sup.answer(ask)
+      expect(got[1]!.envFree).toBeUndefined()
+      rmSync(join(wt, '.env'))
+      await sup.answer(ask)
+      expect(got[2]!.envFree).toBe(true)
+    } finally {
+      await sup.close()
+      rmSync(join(wt, '.env'), { force: true })
+    }
   })
 })

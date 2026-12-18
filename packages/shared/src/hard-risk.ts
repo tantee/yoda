@@ -186,14 +186,22 @@ function outsideOperand(word: string): boolean {
  * `worktree` and `roots` are the runner's (absolute, links resolved). Null: nothing visible, the AI may judge it.
  */
 export function visibleRisk(text: string, worktree: string, roots: readonly string[]): string | null {
-  const bodies = quotedHeredocBodies(text) ?? []
+  const body = interpreterHeredocBody(text)
+  const bodies = body ? [body] : []
   const inBody = (at: number) => bodies.some(([s, e]) => at >= s && at < e)
   const shellText = bodies.length ? bodies.reduce((t, [s, e]) => t.slice(0, s) + t.slice(s, e).replace(/[^\n]/g, ' ') + t.slice(e), text) : text
   if (SECRET_PATH.test(text) || /\$\{?(HOME|USER|SSH_|AWS_|GITHUB_|GITLAB_|NPM_TOKEN)|\bENVIRON\b|process\.env|os\.environ|getenv/.test(text)) return 'secrets'
   if (/\b[a-z][a-z0-9+.-]*:\/\/|\b(curl|wget|ssh|scp|sftp|rsync|ncat|netcat|telnet|ftp|socat|httpie|ping|nslookup|dig)\b/i.test(text)) return 'network'
+  // Security review of PR #188 (M1): with envFree, an interpreter's heredoc rests on this list alone: also the
+  // posix_spawn family, and the home folder or the current folder taken from the system (a write outside the roots).
+  if (/\b(posix_spawn\w*|os\.(execv\w*|spawnv\w*|forkpty|startfile|chdir|fchdir|getcwd\w*)|Path\.(home|cwd)|expanduser|expandvars|homedir|os\.homedir|process\.(chdir|cwd)|Dir\.(home|chdir|pwd)|getpwuid|getpwnam|gettempdir|tempfile|mkstemp|mkdtemp|tmpdir)\b/.test(text)) return 'outside'
   if (/\b(subprocess|os\.(system|popen|exec\w*|spawn\w*|fork|kill)|pty\.|child_process|execSync|spawnSync|execFile|Runtime\.getRuntime|ProcessBuilder|socket|urllib|requests|httpx|aiohttp|http\.client|fetch\s*\(|XMLHttpRequest|WebSocket|net\.connect|__import__|importlib|ctypes)\b/.test(text)) return 'network'
   if (/\bgit\b[^\n;|&]*\b(push|fetch|pull|clone|remote|config|credential|ls-remote|submodule|reset\s+--hard|clean|filter-branch|filter-repo|update-ref|reflog\s+expire|gc\b|rebase|checkout|switch|restore|stash|branch\s+-[dDmM]|tag\s+-d)/.test(text)) return 'git'
   if (/--force\b|\s-f\s+origin\b/.test(text)) return 'git'
+  // Security review of PR #188 (B2): a shell by any name (tcsh, csh, mksh, ash, yash, busybox, script) and behind any
+  // wrapper (nice, timeout, caffeinate, stdbuf, env, setsid, …), at a command's start or after a pipe.
+  if (/(^|[;&|(`{}\n!]|\$\()\s*((\w+=\S*|nice|timeout|gtimeout|caffeinate|stdbuf|env|setsid|nohup|time|command|exec|builtin|sudo|doas|ionice|taskset|chrt|unbuffer|chronic|flock|xargs|unshare|chroot|arch|-\S+|\d+[smhd]?)\s+)*(\S*\/)?((ba|z|da|k|fi|tc|c|mk|a|ya|r|pdk|lk|ok)?sh|busybox|toybox|script|expect|tclsh|wish|fish|nu|xonsh|elvish|pwsh|powershell)(?=$|[\s;&|)<>])/m.test(shellText)) return 'shell'
+  if (/`[^`]*#\{|%x[{(\[<|]|\bqx\b|\bIO\.popen|\bKernel\.(system|exec|spawn|`)|\bOpen3\b/.test(text)) return 'shell'
   if (/\|\s*(sudo\s+)?(ba|z|da|k|fi)?sh\b|\beval\b|\bexec\s*\(|(^|[\s;&|(`])\.\s+\S|\b(ba|z|da|k|fi)?sh\s+-c\b|\b(python3?|node|ruby|perl|php|deno|bun)\s+(-\w+\s+)*(-c|-e|--eval)\b/.test(text)) return 'shell'
   if (/\b(sudo|doas|launchctl|systemctl|shutdown|reboot|killall|pkill|crontab|osascript|diskutil|mkfs\w*|dd|chown|chmod|mount|umount|mkfifo)\b/.test(text)) return 'machine'
   if (/\b(docker|podman|nerdctl|kubectl|helm|terraform|ansible|ansible-playbook|vagrant)\b/.test(text)) return 'containers'
@@ -247,75 +255,51 @@ export function visibleRisk(text: string, worktree: string, roots: readonly stri
   return null
 }
 
+/** 1.94.2: the programs whose heredoc body is a script they read, never a shell's: `python3 -`, `python -`, `node -`. */
+const STDIN_SCRIPT = new Set(['python3', 'python', 'node'])
+const HEREDOC_MARK = '__yoda_heredoc__'
+
 /**
- * 1.94.2: where the bodies of the command's quoted heredocs are (`<<'EOF'`, `<<"EOF"`, `<<-'EOF'`), as [start, end)
- * offsets into the text: text the shell hands to the program as it is, never expanding or running any of it. Null when
- * the shell's reading is not certain: in the shell's own lines, a `$(…)`, backquote, `$[`, `<(…)` or any other `(`
- * (bash 3.2 ends `$(…)` inside a heredoc's body; `((` makes `<<` a shift), an unquoted or odd delimiter, a quote or a
- * backslash running past a line's end, or a body that never ends. Comments and `<<<` (a here-string) are read as the
- * shell reads them. The bodies themselves may hold anything.
+ * 1.94.2: the body of the one heredoc in a command, as [start, end) offsets into the text, when the command has exactly
+ * the shape `<commands> python3 - <<'EOF'` / body / `EOF` / `<commands>` and the shell's reading of it is certain.
+ * Security review of PR #188 (B1, B2): only then is the body a program's text that bash never expands or runs.
+ *
+ * - The first line with `<<` holds exactly one, `<<'WORD'` or `<<"WORD"` (a quoted delimiter, no `<<-`).
+ * - Everything but the body, the heredoc written as a plain `<` redirect, is read by `readCommand`, the strict reader:
+ *   the lines up to the opening one, and the lines after the delimiter line, each read whole. It refuses every `$`
+ *   (so `$'…'`, `${…}`, `$(…)`), backquotes, `(`/`)` (so `case x)`, subshells, `((`), braces, globs and another heredoc,
+ *   and an unclosed quote or a trailing backslash. Quotes balance the same with and without the heredoc word, so the
+ *   `<` comes out as a redirect only where bash reads `<<` as a heredoc.
+ * - That redirect is on the opening line's last command, which is exactly `python3 -`, `python -` or `node -`: no
+ *   wrapper, variable, other redirect, or pipe into it. Not a shell, not `cat`, not anything that passes the body on.
+ *
+ * Null otherwise: the whole text is judged as it is.
  */
-export function quotedHeredocBodies(text: string): [number, number][] | null {
+export function interpreterHeredocBody(text: string): [number, number] | null {
   const lines = text.split('\n')
-  const bodies: [number, number][] = []
-  const pending: { word: string; tabs: boolean }[] = []
-  let offset = 0
-  let bodyStart = -1
-  for (const line of lines) {
-    const start = offset
-    offset += line.length + 1
-    if (pending.length) {
-      const cur = pending[0]!
-      if ((cur.tabs ? line.replace(/^\t+/, '') : line) === cur.word) {
-        bodies.push([bodyStart, start])
-        pending.shift()
-        bodyStart = offset
-      }
-      continue
-    }
-    let quote: string | null = null
-    for (let j = 0; j < line.length; j++) {
-      const c = line[j]!
-      if (quote === "'") {
-        if (c === "'") quote = null
-        continue
-      }
-      if (quote === '"') {
-        if (c === '`' || (c === '$' && (line[j + 1] === '(' || line[j + 1] === '['))) return null
-        if (c === '\\') j++
-        else if (c === '"') quote = null
-        continue
-      }
-      if (c === '(' || c === '`' || (c === '$' && line[j + 1] === '[')) return null
-      if (c === '\\') {
-        if (j === line.length - 1) return null
-        j++
-        continue
-      }
-      if (c === "'" || c === '"') {
-        quote = c
-        continue
-      }
-      if (c === '#' && (j === 0 || /[\s;&|]/.test(line[j - 1]!))) break
-      if (line.startsWith('<<<', j)) {
-        j += 2
-        continue
-      }
-      if (line.startsWith('<<', j)) {
-        let k = j + 2
-        const tabs = line[k] === '-'
-        if (tabs) k++
-        while (line[k] === ' ' || line[k] === '\t') k++
-        const m = /^(['"])(\w+)\1(?=$|[\s;|&<>])/.exec(line.slice(k))
-        if (!m) return null
-        pending.push({ word: m[2]!, tabs })
-        j = k + m[0].length - 1
-      }
-    }
-    if (quote) return null
-    if (pending.length) bodyStart = offset
-  }
-  return pending.length ? null : bodies
+  const i = lines.findIndex((l) => l.includes('<<'))
+  if (i < 0) return null
+  const m = /^(.*?)<<[ \t]*(['"])(\w+)\2(.*)$/.exec(lines[i]!)
+  if (!m || m[1]!.includes('<<') || m[4]!.includes('<<') || m[1]!.includes(HEREDOC_MARK) || m[4]!.includes(HEREDOC_MARK)) return null
+  const word = m[3]!
+  const j = lines.findIndex((l, n) => n > i && l === word)
+  if (j < 0) return null
+  const head = readCommand([...lines.slice(0, i), `${m[1]}<${HEREDOC_MARK}${m[4]}`].join('\n'))
+  if (!head.ok) return null
+  const tail = lines.slice(j + 1).join('\n')
+  if (tail.trim() && !readCommand(tail).ok) return null
+  const marked = head.segments.filter((seg) => seg.redirects.some((r) => r.target === HEREDOC_MARK))
+  const last = head.segments[head.segments.length - 1]!
+  if (marked.length !== 1 || marked[0] !== last || head.operators.length !== head.segments.length - 1) return null
+  if (last.assigns.length || last.redirects.length !== 1 || last.redirects[0]!.op !== '<') return null
+  if (last.argv.length !== 2 || !STDIN_SCRIPT.has(last.argv[0]!) || last.argv[1] !== '-') return null
+  const op = head.operators[head.operators.length - 1]
+  if (op === '|' || op === '&') return null
+  let start = 0
+  for (let n = 0; n <= i; n++) start += lines[n]!.length + 1
+  let end = start
+  for (let n = i + 1; n < j; n++) end += lines[n]!.length + 1
+  return [start, end]
 }
 
 /** A relative path inside the folder (no `..`, `~`, `$` or absolute). */

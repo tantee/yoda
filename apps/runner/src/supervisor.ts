@@ -24,7 +24,7 @@ import {
   type ShellSegment,
 } from '@yoda/shared'
 import { redactCommand } from './build-tools.js'
-import { envFileUnder, isEnvFileName, isEnvTemplateName, maskedCopyPath, regularFile, writeMaskedCopy } from './env-mask.js'
+import { envFileUnder, envFileUnderAsync, isEnvFileName, isEnvTemplateName, maskedCopyPath, regularFile, writeMaskedCopy } from './env-mask.js'
 import { agentEnv } from './executors/types.js'
 
 /**
@@ -1173,16 +1173,33 @@ export function readRootsOf(scope: SupervisorScope): string[] {
  * the scan's cap there may be one.
  */
 export function envFreeOf(scope: SupervisorScope): boolean {
+  const { roots, masked } = envScan(scope)
+  return roots.every((r) => !envFileUnder(r, ENV_FREE_CAP, true, masked))
+}
+/** Security review of PR #188 (L3): `envFreeOf` without blocking the runner (`startSupervisor` keeps it per run). */
+export async function envFreeOfAsync(scope: SupervisorScope, stop?: () => boolean): Promise<boolean> {
+  const { roots, masked } = envScan(scope)
+  for (const r of roots) if (await envFileUnderAsync(r, ENV_FREE_CAP, true, masked, stop)) return false
+  return true
+}
+/**
+ * The roots `envFreeOf` looks through, and the files it does not count. Not the run's folder of masked copies. 1.94.2:
+ * and not the package caches stored by coordinates or content hash, where no file keeps a package's own name
+ * (Maven's repository, npm's _cacache, the pnpm stores). Live (T-HIS round fa6433f3), ~/.m2/repository alone passed the
+ * scan's cap, so envFree was never sent and every python heredoc that edits worktree files went to a person
+ * (envReachRisk) instead of Yoda's AI. Security review of PR #188 (L1): the caches that keep packages unpacked under
+ * their own file names (Gradle's caches and wrapper distributions, Yarn's cache) are looked through like any root.
+ */
+function envScan(scope: SupervisorScope): { roots: string[]; masked: Set<string> } {
   const mask = scope.maskDir ? canon(scope.maskDir) : null
   // The owner's decision (R1, R2): a .env file the runner masked on disk for the run holds no real value.
   const masked = new Set((scope.maskedEnv ?? []).map((p) => canon(p)))
-  // 1.94.2: not the package caches (Maven's repository, Gradle's caches, the npm, pnpm and Yarn stores): read-only
-  // copies of published packages, stored by coordinates or content hash, where no project's .env lives. Live (T-HIS
-  // round fa6433f3), ~/.m2/repository alone passed the scan's cap, so envFree was never sent and every python heredoc
-  // that edits worktree files went to a person (envReachRisk) instead of Yoda's AI.
-  const caches = new Set(scope.home ? packageCaches(scope.home).map((p) => canon(p)) : [])
-  return readRootsOf(scope).every((r) => r === mask || caches.has(r) || !envFileUnder(r, ENV_FREE_CAP, true, masked))
+  const hashed = new Set(scope.home ? HASHED_CACHES.map((p) => canon(join(scope.home!, ...p))) : [])
+  return { roots: readRootsOf(scope).filter((r) => r !== mask && !hashed.has(r)), masked }
 }
+/** The package caches that store files by coordinates or content hash (a subset of `packageCaches`). */
+const HASHED_CACHES = [['.m2', 'repository'], ['.npm', '_cacache'], ['Library', 'pnpm', 'store'], ['.local', 'share', 'pnpm', 'store'], ['.pnpm-store']]
+const sleepMs = (ms: number) => new Promise<void>((res) => setTimeout(res, ms).unref())
 /** 1.94.2: how many entries `envFreeOf` looks at in one read root (node_modules included) before it assumes a .env. */
 export const ENV_FREE_CAP = 200_000
 
@@ -1418,6 +1435,17 @@ function judgeLocallyOnce(req: PromptRequest, scope: SupervisorScope): LocalVerd
   return { verdict: 'escalate', why: escalate, normalized, ...(outside.length ? { outside } : {}), ...env }
 }
 
+/** A POSIX path with `.` and `..` folded as written, links not followed (how bash's `cd -L` reads its target). */
+const foldPath = (p: string): string => {
+  const out: string[] = []
+  for (const part of p.split('/')) {
+    if (!part || part === '.') continue
+    if (part === '..') out.pop()
+    else out.push(part)
+  }
+  return `/${out.join('/')}`
+}
+
 /** 1.94.2: what may follow a `cd` without a person: the commands that only read and print (SPECS and the like). */
 const CD_READS = new Set([...Object.keys(SPECS), 'echo', 'printf', 'true', 'false', 'pwd', ':', 'test', '[', '[[', 'sed', 'awk', 'find'])
 
@@ -1438,9 +1466,32 @@ function judgeAfterCd(req: PromptRequest, scope: SupervisorScope, segments: Shel
   if (cd[0] !== 'cd' || cd.length !== 2 || first.assigns.length || first.redirects.length || operators[0] !== '&&') return null
   const to = cd[1]!
   if (isDynamic(to) || to.startsWith('-') || to.includes('0yodaspecial')) return null
+  // Security review of PR #188 (B3, L2): bash's cd is logical (`..` folded on the path as written, then the kernel
+  // follows links), the policy's `canon` physical (`..` taken after a link's target). Only a target both read the
+  // same way: written from `.`, `./`, `../` or `/` (never looked up in CDPATH), `..` only as its leading parts, no
+  // link in any part below the root it lands in, and the folder bash reaches is the one the policy judges from.
+  if (!(to === '.' || to === '..' || to.startsWith('./') || to.startsWith('../') || to.startsWith('/'))) return null
+  const parts = to.split('/').filter((x) => x && x !== '.')
+  const firstNamed = parts.findIndex((x) => x !== '..')
+  if (firstNamed >= 0 && parts.slice(firstNamed).includes('..')) return null
   const dir = canon(to, scope.worktree)
-  const root = [scope.worktree, ...(scope.checkouts ?? [])].map((p) => canon(p)).find((r) => inside(dir, [r]))
-  if (!root || relative(root, dir).toLowerCase().split('/').some((x) => OWN_PARTS.includes(x))) return null
+  const logical = foldPath(to.startsWith('/') ? to : `${scope.worktree}/${to}`)
+  if (canon(logical) !== dir) return null
+  const roots = [scope.worktree, ...(scope.checkouts ?? [])]
+  const root = roots.find((r) => inside(logical, [foldPath(r)]))
+  if (!root || !inside(dir, [canon(root)])) return null
+  // No link below the root: each part, as written, is the folder it names.
+  const below = relative(foldPath(root), logical).split('/').filter(Boolean)
+  let at = foldPath(root)
+  for (const name of below) {
+    at = `${at}/${name}`
+    try {
+      if (lstatSync(at).isSymbolicLink()) return null
+    } catch {
+      return null
+    }
+  }
+  if (relative(canon(root), dir).toLowerCase().split('/').some((x) => OWN_PARTS.includes(x))) return null
   try {
     if (!lstatSync(dir).isDirectory()) return null
   } catch {
@@ -1859,8 +1910,12 @@ function judgeSegment(seg: ShellSegment & { globbed?: number[] }, worktree: stri
   return asked(`${name} is not a command the runner's policy decides`)
 }
 
-/** Parts of a path the agent never removes or edits in place by shell: git's, Claude Code's and the hooks' own. */
-const OWN_PARTS = ['.git', '.claude', '.husky', '.githooks', '.mcp.json']
+/**
+ * Parts of a path the agent never removes or edits in place by shell: git's, Claude Code's and the hooks' own.
+ * Security review of PR #188 (L4): and the hook managers' and git's other files (removing one adds no code, but the
+ * agent has no reason to remove them by shell: a person sees it).
+ */
+const OWN_PARTS = ['.git', '.claude', '.husky', '.githooks', '.mcp.json', '.gitmodules', '.gitattributes', 'lefthook.yml', 'lefthook.yaml', '.lefthook.yml', '.pre-commit-config.yaml']
 
 /**
  * 1.94.2: `rm` of files, what the Edit and Write tools already do: change the worktree's files (and the run's output
@@ -2548,6 +2603,44 @@ export async function startSupervisor(
     for (const m of v.masks ?? []) writeMaskedCopy(m.from, m.to, !!m.plain)
     if (v.masks?.length) log(`supervisor: ${redactCommand(v.normalized).slice(0, 160)} reads ${v.masks.map((m) => basename(m.from)).join(', ')} with ${v.masks.every((m) => m.plain) ? 'nothing' : 'the values'} masked`)
   }
+  // Security review of PR #188 (L3): envFree is worked out off the hot path, per run: at start and every 20 seconds,
+  // without blocking. An escalation uses it only when it is fresh: within a minute, and by a scan started after the
+  // last approval core gave (whose call may have written a file) had run, so the first escalation after one starts a
+  // scan and waits up to two seconds for it; otherwise envFree is not sent (a person decides what it would decide).
+  let envFree: { value: boolean; at: number; gen: number } | null = null
+  /** Bumped by every possible write: a scan counts only for the generation it started in. */
+  let envGen = 0
+  let envRun: Promise<void> | null = null
+  let envRunGen = -1
+  /** A closed supervisor's scan stops (and counts as a .env found). */
+  let envClosed = false
+  const refreshEnvFree = (): Promise<void> => {
+    // A scan that started before the last write may miss it: the next one starts after it.
+    if (envRun) return envRunGen === envGen ? envRun : envRun.then(() => refreshEnvFree())
+    const gen = envGen
+    const at = Date.now()
+    envRunGen = gen
+    envRun = envFreeOfAsync(scope, () => envClosed)
+      .then((value) => {
+        envFree = { value, at, gen }
+      })
+      .catch(() => {
+        envFree = null
+      })
+      .finally(() => {
+        envRun = null
+      })
+    return envRun
+  }
+  const envFreeNow = (): boolean => !!envFree && envFree.value && envFree.gen === envGen && Date.now() - envFree.at < 60_000
+  // An approved call runs after the answer: the scan that counts for the next escalation starts at that escalation.
+  let envDirty = false
+  const envWritten = () => {
+    envDirty = true
+  }
+  void refreshEnvFree()
+  const envTimer = setInterval(() => void refreshEnvFree(), 20_000)
+  envTimer.unref()
   if (scope.linksOut === undefined) {
     scope = withLinksOut(scope)
     if (scope.linksOut!.length) log(`supervisor: the worktree has, or may have, links out of the run's folders (${scope.linksOut!.slice(0, 5).join(', ')}): moving or restoring files with git is refused`)
@@ -2631,7 +2724,15 @@ export async function startSupervisor(
       return { behavior: 'deny', message: `Refused by the runner's policy: ${v.why}.` }
     }
     try {
-      return await escalate(req, { ...v, ...(scope.linksOut?.length ? { linksOut: true } : {}), worktree: canon(scope.worktree), readRoots: readRootsOf(scope), ...(envFreeOf(scope) ? { envFree: true } : {}) })
+      if (envDirty) {
+        envDirty = false
+        envGen++
+      }
+      const free = envFreeNow()
+      if (!free) await Promise.race([refreshEnvFree(), sleepMs(2000)])
+      const answer = await escalate(req, { ...v, ...(scope.linksOut?.length ? { linksOut: true } : {}), worktree: canon(scope.worktree), readRoots: readRootsOf(scope), ...(free || envFreeNow() ? { envFree: true } : {}) })
+      if (answer.behavior === 'allow') envWritten()
+      return answer
     } catch (err) {
       const why = err instanceof Error ? err.message : String(err)
       return { behavior: 'deny', message: `Not run: the approval could not be asked for (${why.slice(0, 200)}). Carry on without it, or say in your summary what you needed.` }
@@ -2712,6 +2813,8 @@ export async function startSupervisor(
     autoHook: gateProgram ? `${shWord(process.execPath)} ${shWord(gateProgram)} ${shWord(socket)}` : null,
     gate,
     close: async () => {
+      clearInterval(envTimer)
+      envClosed = true
       for (const s of sockets) s.destroy()
       await new Promise<void>((res) => server.close(() => res()))
       await rm(dir, { recursive: true, force: true })

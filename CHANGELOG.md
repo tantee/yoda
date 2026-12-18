@@ -17,28 +17,42 @@ asking it.
   a real `.env` possibly there, an interpreter run at all is a person's call (`envReachRisk`), and the runner sends
   `envFree` when it found none. It never did: its scan of the read roots counts the package caches, and
   `~/.m2/repository` alone passed the scan's 20,000-entry cap, so every interpreter heredoc went to a person on any
-  machine with a Maven, Gradle, npm or pnpm cache. The scan now skips the package caches (read-only copies of
-  published packages, stored by coordinates or content hash; no project's `.env` lives there) and looks at up to
-  200,000 entries per root (node_modules included, as before). Four of the seven also tripped `visibleRisk` on text the
-  shell never reads: a Java comment's `//` and `/**`, the XML closing tag `</groupId>`, and a Java string holding
-  `"$paymentMethod"`. In the body of a quoted heredoc (`<<'EOF'`), which the shell hands over as text, those are no
-  longer read as paths or as a command named by a value. Only when the shell's reading is certain: no `$(…)`,
-  backquote, `$[`, `<(…)` or other `(` in the shell's own lines (bash 3.2 ends `$(…)` inside a heredoc's body), a
-  quoted delimiter, no quote or backslash running past a line's end, every body ended. Every other rule still reads
-  the whole text, bodies included (a path outside, the network, a process API, secrets, a delete).
+  machine with a Maven, Gradle, npm or pnpm cache. The scan now skips the package caches that store files by
+  coordinates or content hash (Maven's repository, npm's `_cacache`, the pnpm stores) and looks at up to
+  200,000 entries per root (node_modules included, as before); Gradle's caches and Yarn's cache, which keep packages
+  unpacked under their own names, are still looked through. The scan runs off the hot path, once per run and every 20
+  seconds, without blocking; an escalation sends `envFree` only from a scan that started after the last approved call
+  could have run. Four of the seven also tripped `visibleRisk` on text the shell never reads: a Java comment's `//`
+  and `/**`, the XML closing tag `</groupId>`, and a Java string holding `"$paymentMethod"`. Those three shapes are no
+  longer read as paths or as a command named by a value, only in the body of one exact form: `python3 -`, `python -`
+  or `node -` reading a single heredoc with a quoted delimiter, as the last command of its line, with no wrapper,
+  variable, pipe or other redirect, and every other part of the command read whole by the strict reader (no `$`, no
+  `(`, no backquote, no brace, no glob, no second heredoc). Any other heredoc, including one fed to a shell under any
+  name or wrapper, is judged as a whole text as before. Every other rule still reads the whole text, body included.
+  Process and folder APIs the AI must not judge go to a person too: the `posix_spawn` family, `os.exec*`/`spawnv*`,
+  `os.chdir`/`getcwd`, `Path.home()`/`Path.cwd()`, `expanduser`, `os.homedir()`, `process.chdir`/`cwd`, temp folders;
+  and a shell by any name (`tcsh`, `csh`, `mksh`, `busybox`, `script`, …) behind any wrapper (`nice`, `timeout`,
+  `caffeinate`, `stdbuf`, `env`, …), Ruby/Perl backticks with interpolation, `%x`, `qx`.
 - **`cd ../tnh-his-his-ui && grep …`** (twice). `cd <the worktree or one of the round's other checkouts> && <reads>`
   is judged from that folder: each path resolved from there, only commands that read (ls, cat, grep, head, sed
-  without `-i`, find, …), no sandbox rewrite, no writes but the run's output folders. After a `;`, `||`, `&` or a
-  newline the rest must also be allowed from the worktree (where it runs when the cd fails). git after `cd` is refused
-  with the reason: the runner's git is pinned to the run's own repository whatever folder the shell is in, so the
-  live `cd ../tnh-his-his-ui && git log --oneline -8` showed his-service's history, not his-ui's. Any other cd is
-  judged as before.
+  without `-i`, find, …), no sandbox rewrite, no writes but the run's output folders. The target is read as bash's
+  `cd` reads it (logical) and as the kernel does (physical), and both must be the same folder in a root: written from
+  `.`, `./`, `../` or `/` (never looked up in `CDPATH`, which the agent's environment no longer has), `..` only as its
+  leading parts, and no link in any part below the root. After a `;`, `||`, `&` or a newline the rest must also be
+  allowed from the worktree (where it runs when the cd fails). git after `cd` is refused with the reason: the
+  runner's git is pinned to the run's own repository whatever folder the shell is in, so the live
+  `cd ../tnh-his-his-ui && git log --oneline -8` showed his-service's history, not his-ui's. Any other cd is judged
+  as before.
 - **`rm pom-yoda-local.xml ; sed -i '' …`.** `sed -i` on worktree files was already allowed (1.84.1); `rm` was not a
   command the runner's policy decided. Removing files (`rm`, `rm -f`, `-v`) in the worktree or the run's output
   folders is now a worktree write, like the Edit tool: not recursive, not a folder, not git's, Claude Code's, a hook's
-  or a credential file, not a value nobody knows, and not while the worktree holds links out of the run's folders.
+  or a credential file (nor `.gitmodules`, `.gitattributes`, lefthook's or pre-commit's config), not a value nobody
+  knows, and not while the worktree holds links out of the run's folders.
 - **The agent is told** to edit files with Edit, MultiEdit and Write rather than a script that rewrites them, that
   `sed -i` and `rm <file>` run without asking, to read another checkout by its path, and never to run git after `cd`.
+- The security review of this PR (3 blocking, 1 medium, 4 low) is fixed, each with tests built from its probes:
+  the earlier heredoc scanner disagreed with bash 3.2 on `$'…'`, `#` after `)` and quotes in `"${…}"` (B1) and
+  masked bodies fed to a shell it did not name (B2); `cd` was read physically while bash reads it logically (B3).
 - Every hard-risk rule stays: the network, secrets, installs, writes outside the run's folders and destructive git
   still go straight to a person. Tests are built from the round's own commands
   (`packages/shared/test/hard-risk-round-fa6433f3.test.ts`, the runner's supervisor tests).

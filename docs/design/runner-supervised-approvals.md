@@ -750,25 +750,42 @@ person before the AI was asked (the AI was not off and did not decline: `request
 
 | Commands | Why a person | Fix |
 | --- | --- | --- |
-| 7 × `python3 - <<'EOF' … open(p,'w').write(s)` | `envReachRisk` (python at all): no `envFree`, because the runner's scan of the read roots passed its cap in `~/.m2/repository`. Four also hit `visibleRisk`: `//` and `/**` (Java comments), `</groupId>`, `"$paymentMethod"` | `envFreeOf` skips the package caches, cap 200,000 per root; `visibleRisk` reads a quoted heredoc's body as a program's text for those three shapes only (`quotedHeredocBodies`) |
+| 7 × `python3 - <<'EOF' … open(p,'w').write(s)` | `envReachRisk` (python at all): no `envFree`, because the runner's scan of the read roots passed its cap in `~/.m2/repository`. Four also hit `visibleRisk`: `//` and `/**` (Java comments), `</groupId>`, `"$paymentMethod"` | `envFreeOf` skips the hashed package caches, cap 200,000 per root, off the hot path; `visibleRisk` reads the body of `python3 -` / `node -` reading one quoted heredoc as a program's text for those three shapes only (`interpreterHeredocBody`) |
 | 2 × `cd ../tnh-his-his-ui && grep …` | `cd` (the runner's policy, then `hardRisk`) | `judgeAfterCd`: reads after a cd into the worktree or a checkout the runner added (`SupervisorScope.checkouts`) are judged from there; git after cd refused with the reason |
 | `rm pom-yoda-local.xml ; sed -i '' …` | `rm` was no command the policy decided; core: `sed` is repo code | `judgeRm`: plain removes of files in the worktree and the output folders |
 
-- **Quoted heredoc bodies.** `quotedHeredocBodies` finds the bodies the shell hands over unexpanded, and only when its
-  reading is certain: in the shell's own lines no `$(…)`, backquote, `$[`, `<(…)` or other `(` (bash 3.2 ends `$(…)`
-  inside a body; `((` makes `<<` a shift), every delimiter quoted and every body ended, no quote or backslash running
-  past a line's end; comments and `<<<` read as the shell reads them. In those bodies a path token of only slashes and
-  stars after a space (`//`, `/**`) and an XML closing tag (`</name>` followed by `>`) are not paths, and the
-  command-named-by-a-value rule does not look. Every other rule reads the whole text as before.
-- **cd.** Only `cd <dir> && …` with one plain word, `<dir>` an existing folder in the worktree or a checkout (not under
-  `.git`, `.claude` or a hook folder), followed only by commands that read (SPECS, `echo`, `printf`, `pwd`, tests,
-  `sed` without `-i`, `awk`, `find`). The rest is judged with the folder as its base, no sandbox rewrite, no git
-  broker, and no writes but the run's output folders; after a `;`, `||`, `&` or a newline it must also be allowed
-  from the worktree. The runner's git is pinned to the run's repository (`GIT_DIR`, `GIT_WORK_TREE`), so git after a
-  cd would show the wrong repository: refused with that reason.
+- **Interpreter heredoc bodies (after the security review of PR #188).** `interpreterHeredocBody` returns the body of
+  one exact form only: the first line with `<<` holds one `<<'WORD'` or `<<"WORD"`; written as a plain `<` redirect,
+  the lines up to it and the lines after the delimiter line are each read whole by `readCommand` (no `$`, `(`,
+  backquote, brace, glob, second heredoc, unclosed quote or trailing backslash); the redirect is on the opening line's
+  last command, exactly `python3 -`, `python -` or `node -`, with no wrapper, variable, other redirect or pipe. In that
+  body only, a path token of slashes and stars after a space (`//`, `/**`) and an XML closing tag (`</name>` before a
+  `>`) are not paths, and the command-named-by-a-value and shell-name rules do not look. The review showed the first
+  version (a character scanner) disagreeing with bash 3.2 on `$'\''…'`, `#` after `)` and `'` inside `"${…}"`, and
+  masking bodies fed to a shell it did not name (`nice bash`, `tcsh`, `busybox sh`, `script`); each probe is a test,
+  and the accepted shapes were run in bash 3.2 (Docker, no network) with body lines that would write files.
+  `visibleRisk` also names the spawn and folder APIs (`posix_spawn*`, `os.exec*`, `os.chdir`/`getcwd`,
+  `Path.home()`/`cwd()`, `expanduser`, `os.homedir()`, `process.chdir`/`cwd`, temp folders), shells by any name
+  behind any wrapper, and Ruby/Perl backticks with interpolation, `%x`, `qx`.
+- **cd.** Only `cd <dir> && …` with one plain word written from `.`, `./`, `../` or `/` (CDPATH is never consulted,
+  and `agentEnv` drops it), `..` only as its leading parts, read logically (bash folds `..` on the path as written)
+  and physically (`canon`) to the same existing folder in the worktree or a checkout, with no link in any part below
+  that root and nothing under `.git`, `.claude` or a hook folder. Followed only by commands that read (SPECS, `echo`,
+  `printf`, `pwd`, tests, `sed` without `-i`, `awk`, `find`). The rest is judged with the folder as its base, no
+  sandbox rewrite, no git broker, and no writes but the run's output folders; after a `;`, `||`, `&` or a newline it
+  must also be allowed from the worktree. The runner's git is pinned to the run's repository (`GIT_DIR`,
+  `GIT_WORK_TREE`), so git after a cd would show the wrong repository: refused with that reason. The review's pnpm
+  probe (`cd node_modules/foo/../../../.. && grep -r x .`, `node_modules/foo` a link three levels deep) is refused.
+- **envFree off the hot path.** `envFreeOfAsync` walks the roots without blocking; the supervisor scans at start and
+  every 20 seconds, and an escalation sends `envFree` only from a scan less than a minute old that started after the
+  last approval core gave (its call may have written a file): the first escalation after one starts a scan and waits
+  up to two seconds. Not scanned: the hashed caches (Maven's repository, npm's `_cacache`, the pnpm stores); Gradle's
+  caches and wrapper distributions and Yarn's cache keep packages under their own names and are scanned.
 - **rm.** `rm`, `-f`, `-v`, `--`; each operand's folder resolved (links followed) inside the worktree or an output
-  folder, the operand not a folder, not git's, Claude Code's, a hook's or a credential file; a glob's match never an
-  option; nothing while the worktree holds links out.
+  folder, the operand not a folder, not git's, Claude Code's, a hook's or a credential file (nor `.gitmodules`,
+  `.gitattributes`, lefthook's or pre-commit's config); a glob's match never an option; nothing while the worktree
+  holds links out. The check runs before the command does; no allowed command makes links, so a folder swapped for a
+  link in between is not reachable (review L4).
 - **The session's saved tool output.** `F=/Users/…/.claude/projects/<the worktree>/<session>/tool-results/mcp-yoda-search_knowledge-….txt; grep …`
   was refused by the runner's policy, as designed: Claude Code's own folder is outside the run's folders, and every
   read outside them is refused. Claude Code saves a tool result too large to show there and shows the agent a preview;
