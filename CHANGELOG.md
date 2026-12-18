@@ -4,7 +4,7 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
-## 1.100.1 — 2026-12-19
+## 1.99.4 — 2026-12-19
 
 **The office image re-review lows.** No changes to the server or the database.
 
