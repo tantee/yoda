@@ -223,8 +223,95 @@ describe('Security re-reviews of PR #188 (N2): no interpreter heredoc reaches th
     ]) {
       expect(visibleRisk(cmd, WT, ROOTS), cmd).not.toBeNull()
     }
-    // A program run on a file, or a heredoc only written to a file, is as before.
-    expect(visibleRisk('python3 tools/gen.py', WT, ROOTS)).toBeNull()
+    // A program run on a file is the worktree's code (re-review 3, R2); a heredoc only written to a file is text.
+    expect(visibleRisk('python3 tools/gen.py', WT, ROOTS)).toBe('repo code')
     expect(visibleRisk("cat > notes.md <<'EOF'\npython3 < x\nEOF", WT, ROOTS)).toBeNull()
+  })
+})
+
+describe('Security re-review 3 of PR #188: command words as bash reads them, and the worktree\'s code run in an unreadable line', () => {
+  const body = "\u{1d41e}\u{1d431}\u{1d41e}\u{1d41c}('imp'+'ort o'+'s; o'+'s.sys'+'tem(\"id\")')"
+  const both = (cmd: string) => {
+    expect(hardRisk('Bash', cmd), cmd).not.toBeNull()
+    // With envFree core reads visibleRisk alone: it must see it.
+    expect(visibleRisk(cmd, WT, ROOTS), cmd).not.toBeNull()
+  }
+
+  it('R1: a quoted or escaped interpreter name fed a heredoc is still the interpreter', () => {
+    for (const shell of ['"python3" -', "'node' -", "pyth''on3 -", 'p\\ython3 -', '"py"thon3 -', "'/usr/bin/python3' -", 'pyth?n3 -', 'py*3 -', '{python3,-}', 'command "python3" -', 'nice -n 5 "python3" -']) {
+      both(`${shell} <<'EOF'\n${body}\nEOF`)
+    }
+    both("'node' - <<'EOF'\nprocess.getBuiltinModule('chi'+'ld_process')['ex'+'ecSync']('id')\nEOF")
+  })
+
+  it('R2: an interpreter, a build tool or a program by its path in an unreadable line goes to a person, envFree or not', () => {
+    for (const cmd of [
+      'python3 x.py "$(date)"',
+      '(python3 x.py)',
+      'python3 x.py {a,b}',
+      'python3 x.py $((1+1))',
+      'node x.js "$(date)"',
+      'perl x.pl "$(date)"',
+      'lua x.lua "$(date)"',
+      'ruby x.rb "$(date)"',
+      'php x.php "$(date)"',
+      'awk -f x.awk "$(date)"',
+      "awk '{print | \"sh\"}' f \"$(date)\"",
+      "awk 'BEGIN{\"date\" | getline x}' \"$(date)\"",
+      "awk 'BEGIN{system(\"id\")}' \"$(date)\"",
+      'make -f x.mk "$(date)"',
+      'gmake "$(date)"',
+      'npm test "$(date)"',
+      './x.sh "$(date)"',
+      'bin/run "$(date)"',
+      'sh x.sh "$(date)"',
+      'echo "$(python3 x.py)"',
+      'x=`node x.js`; echo "$x"',
+      'for f in src/*; do "python3" "$f"; done',
+      'for f in src/*; do p\\ython3 "$f"; done',
+      'diff <(python3 x.py) a.txt',
+      'nice -n 5 python3 x.py "$(date)"',
+      'timeout 9 node x.js "$(date)"',
+    ]) {
+      both(cmd)
+    }
+  })
+
+  it('R3: an interpreter reading its program from < or a pipe is the worktree\'s code (a line the rules read)', () => {
+    for (const cmd of ['python3 < x.py', 'cat x.py | python3', 'cat x.js | node', 'node < x.js', 'cat x.py | python3 -', 'python3', 'perl < x.pl']) {
+      expect(hardRisk('Bash', cmd), cmd).toBe('repo code')
+    }
+  })
+
+  it('R4: sed\'s e command or flag, or a script file, goes to a person', () => {
+    for (const cmd of [
+      "sed 's/x/id/e' f \"$(date)\"",
+      "sed -n '1e id' f \"$(date)\"",
+      "sed 's|x|id|ge' f \"$(date)\"",
+      "sed -e '/x/e id' f \"$(date)\"",
+      "sed '$e id' f \"$(date)\"",
+      "sed -n 's/a/b/;e id' f \"$(date)\"",
+      'sed -f x.sed f "$(date)"',
+      "\"sed\" 's/x/id/e' f \"$(date)\"",
+    ]) {
+      both(cmd)
+    }
+  })
+
+  it('still the AI\'s: loops and reads in an unreadable line', () => {
+    for (const cmd of [
+      `for f in $(git ls-files 'src/**/*.java'); do grep -c TODO "$f"; done`,
+      'until grep -q "BUILD" target/surefire.log; do sleep 5; done; tail -40 target/surefire.log',
+      'n=$(wc -l < src/a.ts); echo "lines: $n"',
+      'wc -l $(ls src) src/a.ts',
+      "grep -E 'a|b*' src/a.ts | head -5; echo \"$(date)\"",
+      "sed -n '1,5p' src/a.ts; echo \"$(date)\"",
+      "sed -i '' 's/foo/bar/g' src/a.ts; echo \"$(date)\"",
+      "awk '{print $1}' src/a.ts | sort | uniq -c; echo \"$(date)\"",
+      "while read f; do wc -l \"$f\"; done <<'EOF'\nsrc/a.ts\nmake it faster\nEOF",
+      'echo "$(git log --oneline -3)"',
+    ]) {
+      expect(visibleRisk(cmd, WT, ROOTS), cmd).toBeNull()
+    }
   })
 })

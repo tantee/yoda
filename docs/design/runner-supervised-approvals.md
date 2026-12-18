@@ -768,6 +768,16 @@ person before the AI was asked (the AI was not off and did not decline: `request
   spawn and folder APIs (`posix_spawn*`, `os.exec*`, `os.chdir`/`getcwd`, `Path.home()`/`cwd()`, `expanduser`,
   `os.homedir()`, `process.chdir`/`cwd`, temp folders), shells by any name behind any wrapper, and Ruby/Perl
   backticks with interpolation, `%x`, `qx`, for the category a person sees.
+- **Command words as bash reads them (re-review 3 of PR #188).** On a line the rules cannot read, `textCommands`
+  finds each command as bash would: quotes and backslashes taken out of a word (`"python3"`, `pyth''on3`,
+  `p\ython3`), separators only outside quotes, `$(…)`, backquotes and `<(…)` read as commands of their own (inside
+  double quotes too), redirect targets and heredoc bodies skipped, wrappers and their options passed over. A command
+  word bash would still expand (an unquoted `$`, backquote, glob or brace) is unknown: a person. An interpreter, a
+  `REPO_CODE` program other than sed, a program by a relative path, awk with `-f`/`-i`/`-l`/`-E` or a program with
+  `system()`, `getline` or a pipe, and sed with the `e` command or flag or `-f` are a person's call, `envFree` or not
+  (`envFree` is the normal case since the cache skip, so `envReachRisk` no longer stands behind these). The stdin
+  rules (`stdinRisk`) also read the text with quotes taken out. `hardRisk` treats any interpreter run as the
+  worktree's code, an argument or not (`python3 < x.py`, `cat x.py | python3`).
 - **cd.** Only `cd <dir> && …` with one plain word written from `.`, `./`, `../` or `/` (CDPATH is never consulted,
   and `agentEnv` drops it), `..` only as its leading parts, read logically (bash folds `..` on the path as written)
   and physically (`canon`) to the same existing folder in the worktree or a checkout, with no link in any part below

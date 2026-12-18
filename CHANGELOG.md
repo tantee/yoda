@@ -57,6 +57,15 @@ asking it.
   that no list of names can hold (`import os as q`, `sys.modules[…]`, `pydoc.pipepager`, `process.getBuiltinModule`:
   N2). Its second re-review confirmed N1 fixed and found the python allowlist bypassed (NFKC identifiers, a utf-7
   coding cookie, `open` by another name); N2 is closed by sending every interpreter heredoc to a person, as above.
+  Its third re-review found the same path open behind a quoted name (`"python3" - <<'EOF'`, `pyth''on3`, `p\ython3`:
+  R1), worktree code run inside a line the rules cannot read (`python3 x.py "$(date)"`, `(node x.js)`, `make -f x.mk
+  …`, `awk -f`: R2, reachable now that `envFree` is the normal case), `python3 < x.py` and `cat x.py | python3` on a
+  line the rules do read (R3), and GNU sed's `e` (R4). Fixed: in a line the rules cannot read, each command word is
+  read as bash reads it (quotes and backslashes taken out, `$(…)`, backquotes and `<(…)` read as commands, heredoc
+  bodies skipped; a word bash would still expand by a glob, a brace or a value is unknown), and an interpreter, a
+  build tool (`make`, `npm`, `gradle`, …), a program by a relative path, awk with `-f` or a program that runs a
+  command (`system()`, `getline`, a pipe) and sed with `e` or `-f` go to a person, `envFree` or not; any interpreter
+  run at all is the worktree's code in `hardRisk` too.
 - Every hard-risk rule stays: the network, secrets, installs, writes outside the run's folders and destructive git
   still go straight to a person. Tests are built from the round's own commands
   (`packages/shared/test/hard-risk-round-fa6433f3.test.ts`, the runner's supervisor tests).
