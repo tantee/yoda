@@ -28,6 +28,8 @@ export type ExecutorInput = {
     knowledge?: boolean
     files?: boolean
     toolRules?: string[]
+    /** 1.99.0: folders first on the agent's PATH (the sandboxed tool tags' `yoda-check`, tool-sandbox.ts). */
+    pathDirs?: string[]
     /** A write task (phase 5): the folder (relative to the cwd) of the one repository the agent may change. */
     write?: string | null
     /** An infra change task (core 1.29+): the agent may record its plan (`propose_infra_change`). */

@@ -240,7 +240,7 @@ export async function runSetup(deps: SetupDeps, opts: SetupOptions = {}): Promis
   // 6. The tool tags this machine can do (1.99.0): opted in to, never one set by hand taken away.
   if (deps.detect) {
     const off = [...(Array.isArray(file.agentToolsOff) ? (file.agentToolsOff as string[]) : []), ...(opts.noTools ?? [])]
-    say('yoda-runner: detecting the tool tags this machine can do (agentTools; opt out with --no-tool TAG)')
+    say('yoda-runner: detecting the tool tags this machine can do (agentTools; opt out with --no-tool TAG). Their commands run in the sandbox container: the first time this may download about 1 GB per image')
     for (const l of changeLines(applyDetection(file, await detectTools(file, deps.detect, { skip: off }), { off: opts.noTools ?? [] }))) say(l)
   }
   writeConfigFile(configPath(deps.env), file)

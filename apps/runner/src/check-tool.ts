@@ -166,7 +166,7 @@ export type Baked = {
 export const RUN_SLOT = '__YODA_CHECK_RUN__'
 
 /** Variables the container engine's client needs (none secret), passed to the tool as they are on the runner. */
-const ENGINE_ENV = ['DOCKER_HOST', 'DOCKER_CONTEXT', 'DOCKER_CONFIG', 'DOCKER_CERT_PATH', 'DOCKER_TLS_VERIFY', 'CONTAINER_HOST', 'CONTAINER_CONNECTION', 'XDG_RUNTIME_DIR', 'PATH', 'HOME']
+export const ENGINE_ENV = ['DOCKER_HOST', 'DOCKER_CONTEXT', 'DOCKER_CONFIG', 'DOCKER_CERT_PATH', 'DOCKER_TLS_VERIFY', 'CONTAINER_HOST', 'CONTAINER_CONNECTION', 'XDG_RUNTIME_DIR', 'PATH', 'HOME']
 
 /** The prefix of every container the agent's checks of one run start (the run's cleanup removes what is left). */
 export const containerPrefix = (runKey: string) => `yoda-agent-check-${runKey}-`.replace(/[^A-Za-z0-9_.-]/g, '-')
@@ -539,9 +539,10 @@ async function main() {
   const arg = process.argv[2] ?? ''
   if (arg === 'run') return runOwn(process.argv.slice(3))
   if (!arg || arg === 'list' || arg === '--help' || arg === '-h') {
-    process.stdout.write('yoda-check: runs this repository\'s checks in the runner\'s sandbox.\nUsage: yoda-check <' + NAMED.map((c) => c.name).join('|') + '|all>' + (RUN ? ', or yoda-check run <command> for a command of your own' : '') + '\n')
+    if (!NAMED.length) process.stdout.write('yoda-check: runs your commands in the runner\'s sandbox.\nUsage: yoda-check run <command>\n')
+    else process.stdout.write('yoda-check: runs this repository\'s checks in the runner\'s sandbox.\nUsage: yoda-check <' + NAMED.map((c) => c.name).join('|') + '|all>' + (RUN ? ', or yoda-check run <command> for a command of your own' : '') + '\n')
     for (const c of NAMED) process.stdout.write('  ' + c.name + ': ' + redactor(secrets(c), () => {}).clean(c.command) + (c.fetch ? ' (after fetching the dependencies of the default branch\'s build files)' : '') + '\n')
-    if (RUN) process.stdout.write('  run <command>: your command, in the same sandbox (only this worktree, no network)\n')
+    if (RUN) process.stdout.write(NAMED.length ? '  run <command>: your command, in the same sandbox (only this worktree, no network)\n' : '  run <command>: your command, in the sandbox (only this run folder, out/ writable, no network)\n')
     return NAMED.length || RUN ? 0 : 1
   }
   if (process.argv.length > 3) {
@@ -692,7 +693,8 @@ export async function installCheckTool(
   baked: Baked[],
   o: { log: string; timeoutMs: number; where: 'container' | 'host'; engine?: string | null; runKey?: string },
 ): Promise<CheckTool | null> {
-  if (!baked.some((b) => b.name !== 'run')) return null
+  // (1.99.0: `run` alone too: an agent task's sandboxed tool tags, tool-sandbox.ts.)
+  if (!baked.length) return null
   // The run's marker (security review M2): held by the runner for the cleanup; the tool puts it on each step's keeper.
   const mark = randomBytes(16).toString('hex')
   const bin = await mkdtemp(join(tmpdir(), 'yoda-runner-check-'))

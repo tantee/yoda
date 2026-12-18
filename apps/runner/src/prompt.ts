@@ -107,6 +107,8 @@ export function buildAgentPrompt(pack: { text: string; code: RunCode; language?:
     mockup?: boolean
     /** The earlier round's prototype was unpacked into mock/ (a revision that starts a fresh session). */
     mockupUnpacked?: boolean
+    /** 1.99.0: the commands the task's sandboxed tool tags give (`yoda-check run <command>`, tool-sandbox.ts). */
+    sandboxTools?: string[]
   },
 ): string {
   const where = opts.repoDirs.length
@@ -130,6 +132,11 @@ export function buildAgentPrompt(pack: { text: string; code: RunCode; language?:
     opts.exec
       ? '2. You may run the commands this runner allows (for example the test suite) to reproduce or check something. Nothing else.'
       : '2. Do not run commands other than reading files and git history (log, show, grep, blame, diff).',
+    ...(opts.sandboxTools?.length
+      ? [
+          `2a. Run ${opts.sandboxTools.map((c) => `\`${c}\``).join(', ')} only as \`yoda-check run <command>\` (for example \`yoda-check run ${opts.sandboxTools[0]} ${opts.sandboxTools[0] === 'python3' ? 'out/analysis.py' : '--version'}\`): a sandbox container with this folder only and no network. Write scripts and results under ./out/; ./in/ is read-only there.`,
+        ]
+      : []),
     `3. Use the \`yoda\` MCP tools with runId "${runId}": project_context and search_knowledge to look things up, post_progress with a short note now and then (it shows on the task card).${opts.web ? ' For outside facts use web_search and fetch_url (public terms only in queries: no patient data, people, internal names or hosts); cite each web page you use as evidence by its URL. Never use your own web tools.' : ' The web is not allowed for this task.'}`,
     ...(opts.knowledge
       ? [

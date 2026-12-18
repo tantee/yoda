@@ -129,7 +129,9 @@ describe('runner queue: why an agent task waits (same gates as the claim)', () =
     await deps.db.delete(runners).where(eq(runners.id, off.runner.id))
     const rc = await runner(outsider, 'theirs', ['agent'])
     await poll(rc, ['tnh-his/his-service', 'tnh-his/his-ui'])
-    expect(await reasonsOf(id)).toEqual([{ code: 'runner_not_member', runner: 'theirs' }])
+    // Security review of PR #194, L1: the outsider's runner is not named to dev (who is not shown it); an admin sees its name.
+    expect(await reasonsOf(id)).toEqual([{ code: 'runner_not_member' }])
+    expect(await reasonsOf(id, admin)).toEqual([{ code: 'runner_not_member', runner: 'theirs' }])
     await deps.db.update(projects).set({ runnerMinutesBudget: 1 }).where(eq(projects.id, projectId))
     const mine = await runner(dev, 'mine', ['agent'])
     await poll(mine, ['tnh-his/his-service', 'tnh-his/his-ui'])
@@ -272,6 +274,22 @@ describe('agent task cards: why a queued task waits (1.99.0)', () => {
     rc = await fresh(rc)
     expect((await pollTools(rc, ['browser'])).map((t) => t.taskId)).toEqual([id])
     expect(await waitsOf(id)).toEqual([{ code: 'ready', runner: 'mac', runnerId: rc.runner.id }])
+  })
+
+  it('security review of PR #194, L1: a runner whose owner shares no project with the viewer is not named', async () => {
+    const id = await askRunner()
+    const rc = await runner(outsider, 'far', ['agent'])
+    await pollTools(rc, [])
+    // The outsider is in no project of dev's: the reason stays, the runner's name and id do not.
+    expect(await waitsOf(id)).toEqual([{ code: 'runner_not_member' }])
+    // An admin sees every runner by name.
+    expect((await runnerQueue(deps.db, admin, new Date(), { agentTaskIds: [id] })).items[0]!.reasons).toEqual([{ code: 'runner_not_member', runner: 'far', runnerId: rc.runner.id }])
+  })
+
+  it('security review of PR #194, L2: asking about given tasks keeps the queue\'s own visibility rule', async () => {
+    const id = await askRunner()
+    const staffElsewhere = await person('elsewhere')
+    expect((await runnerQueue(deps.db, staffElsewhere, new Date(), { agentTaskIds: [id] })).items).toEqual([])
   })
 
   it('only queued runner tasks carry reasons', async () => {

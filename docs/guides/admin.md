@@ -354,8 +354,10 @@ make a new version; tasks keep the version they started with. Details:
 Since 1.24.0 runner agents also hand back files: meeting agendas and minutes, slide decks, reports and diagrams,
 translations, document reviews and data analyses. Presets (yours and the built-in ones) may offer file formats; Word,
 PowerPoint, Excel and PDF need a runner with the `office` tool tag, data analysis needs `python`. Since 1.99.0 runners
-find their tool tags themselves when they are installed or upgraded ([install guide, Tool tags](install.md#tool-tags-199)),
-and a waiting task's card says which tag no runner has and what to run.
+find their tool tags themselves when they are set up ([install guide, Tool tags](install.md#tool-tags-199)) and turn
+on only those whose commands run in their sandbox container (Docker or Podman, no network, only the task's folder);
+a `python` the owner turns on by hand on the machine itself runs as that person, so the runner gives it only to
+projects that allow agent commands. A waiting task's card says which tag no runner has and what to run.
 The files stay drafts until someone keeps the result, and are never shown to requesters. Minutes never record a
 decision themselves: keeping them proposes each decision on its discussion for a PM to record. Details:
 [operations guide, section 8](../operations.md#8-runners).
@@ -365,7 +367,7 @@ back screenshots, a prototype zip, a video and a design note. It runs on runners
 `browser` tool tag and Docker or Podman (since 1.99.0 the runner tests the engine and turns the tag on itself:
 `yoda-runner tools`; on a Mac or a Linux server, rootless engines and arm64 included): the runner renders the pages in its
 checks sandbox (`verifySandbox`, `verifyMemory`, `verifyCpus`) from the `mockupImage` image (default
-`mcr.microsoft.com/playwright:v1.49.1-noble`), with the network only to install Playwright (`verifyInstallNetwork`)
+`mcr.microsoft.com/playwright:v1.49.1-noble`, pinned by digest), with the network only to install Playwright (`verifyInstallNetwork`)
 and never while rendering. A revision round (*แก้ตามคอมเมนต์*) goes to the runner of the earlier round first, for the
 runner-affinity window (**Runners → settings**), which keeps that folder and agent session for 7 days.
 

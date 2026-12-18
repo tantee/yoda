@@ -383,12 +383,14 @@ finish_upgrade() {
 TOOLS_SINCE='1.99.0'
 tools_known() { ! "$node" -e "$OLDER" "$installed" "$TOOLS_SINCE" 2>/dev/null; }
 # The upgrade's detection, before the service restarts (so it starts with the tags). Its failure stops nothing.
+# Only a look (--quick): no image is downloaded and no container runs during an unattended upgrade.
 detect_tools() {
   tools_known || return 0
-  say 'tool tags (agentTools): detecting what this machine can do'
+  say 'tool tags (agentTools): looking at what this machine has (nothing is downloaded)'
   # shellcheck disable=SC2086
-  if tools_out=$("$wrapper" tools detect $no_tools </dev/null 2>&1); then
+  if tools_out=$("$wrapper" tools detect --quick $no_tools </dev/null 2>&1); then
     printf '%s\n' "$tools_out" | sed 's/^yoda-runner: /  /'
+    say "to test the sandboxed tools (downloads about 1 GB per image the first time): $cmd tools detect"
   else
     printf '%s\n' "$tools_out" | sed 's/^yoda-runner: /  /'
     say "tool detection failed: run $cmd tools detect"

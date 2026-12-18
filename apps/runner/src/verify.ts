@@ -78,6 +78,9 @@ export function containerArgs(o: {
    * mount as a sub-uid nobody on the host owns; `keep-id` keeps the runner's uid the same inside.
    */
   userns?: 'keep-id'
+  /** 1.99.0 (tool-sandbox.ts): `dir` read-only, with only these folders in it writable. */
+  dirReadOnly?: boolean
+  writable?: string[]
 }): string[] {
   const args = ['run', '--rm', '--name', o.name, '--network', o.network ? 'bridge' : 'none', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges']
   args.push('--pids-limit', '1024', '--memory', o.memory, '--cpus', String(o.cpus), '--tmpfs', '/tmp:rw,exec,size=4g')
@@ -86,8 +89,9 @@ export function containerArgs(o: {
   args.push('-e', 'CI=true', '-e', `HOME=${o.home ? '/yoda-home' : '/tmp/home'}`)
   if (o.home) args.push('-v', `${o.home}:/yoda-home`)
   for (const k of o.pass) args.push('-e', k)
-  args.push('-v', `${o.dir}:${o.dir}`)
+  args.push('-v', `${o.dir}:${o.dir}${o.dirReadOnly ? ':ro' : ''}`)
   for (const m of new Set(o.readOnly)) if (m !== o.dir) args.push('-v', `${m}:${m}:ro`)
+  for (const m of new Set(o.writable ?? [])) if (m !== o.dir) args.push('-v', `${m}:${m}`)
   args.push('-w', o.dir, o.image, 'sh', '-c', o.command)
   return args
 }

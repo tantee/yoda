@@ -9,8 +9,10 @@ import {
   migrateConfigFile,
   readConfigFile,
   resolveConfig,
+  updateConfigFile,
   warnConfigOnce,
   writeConfigFile,
+  type RawFile,
   type RunnerConfig,
 } from './config.js'
 import { connectCore, McpToolError, type CoreClient } from './core.js'
@@ -21,12 +23,26 @@ import { createExecutor } from './executors/index.js'
 import { stopOnSignals } from './loop.js'
 import { defaultsPrompter, linePrompter, type Prompter } from './prompt-io.js'
 import { runInstances } from './scheduler.js'
-import { runService } from './service.js'
+import { installedServicePath, runService } from './service.js'
 import { runSetup, type SetupOptions } from './setup.js'
 import { runUpgrade, UPGRADE_USAGE, type UpgradeDeps } from './upgrade.js'
 import { workTask } from './work.js'
 import { tokenSaverStatus } from './token-saver.js'
-import { applyDetection, changeLines, DETECTABLE_TOOLS, detectTools, disableTool, TOOL_NEEDS, toolTable, undisableTool, type DetectDeps } from './tool-detect.js'
+import {
+  applyDetection,
+  changeLines,
+  DETECTABLE_TOOLS,
+  detectTools,
+  disableTool,
+  enableHostTool,
+  HOST_RULES,
+  hostWarning,
+  TOOL_NEEDS,
+  toolTable,
+  undisableTool,
+  type DetectableTool,
+  type DetectDeps,
+} from './tool-detect.js'
 
 import { RUNNER_VERSION } from './version.js'
 
@@ -39,10 +55,14 @@ Set up:
   pair <url> <code>              Pair with the code the portal shows (Runners → Add runner), then setup
   instance add|list|remove NAME  Manage the Yoda instances this runner works for
   doctor                         Check the config, tokens, agent CLI and login, git access and the clock
-  tools [list]                   The tool tags (agentTools): what this machine can do (detected) and what is enabled
-  tools detect [--no-tool TAG]   Detect them again and opt in to what works (setup and upgrade do this too); never
-                                 removes a tag set by hand. --no-tool (repeatable) opts out of a tag for good
-  tools enable|disable TAG       Opt in again (detects it first) or out (removes it, even one set by hand)
+  tools [list]                   The tool tags (agentTools): what is enabled and what this machine has (only looks:
+                                 nothing is downloaded or run)
+  tools detect [--no-tool TAG]   Test them and opt in to what runs sandboxed (setup does this too; may download
+                                 about 1 GB per image); never removes a tag set by hand. --no-tool (repeatable) opts
+                                 out of a tag for good. --quick: only look (the upgrade)
+  tools enable TAG [--host]      Opt in again (tests it first); --host: python, node or office on this machine,
+                                 unsandboxed (only in projects that allow agent commands)
+  tools disable TAG              Opt out (removes it, even one set by hand); detection never enables it again
   upgrade [--version X.Y.Z]      Install the latest (or that) release in place: signature and checksum checked,
                                  config kept, the background service restarted; asks nothing
   service install|uninstall|start|stop|restart|status|logs [-f]
@@ -334,59 +354,92 @@ export async function runCommand(argv: string[], io: CommandIo = defaultIo): Pro
   return cmd === undefined || cmd === 'help' || cmd === '--help' ? 0 : 1
 }
 
-/** `yoda-runner tools [list | detect | enable TAG | disable TAG]` (1.99.0). */
+/** `yoda-runner tools [list | detect [--quick] | enable TAG [--host] | disable TAG]` (1.99.0). */
 async function runTools(rest: string[], noTools: string[], deps: DetectDeps, io: CommandIo): Promise<number> {
   const log = (l: string) => io.stderr(`${l}\n`)
+  const quick = takeFlag(rest, '--quick')
+  const host = takeFlag(rest, '--host')
   const [sub = 'list', tag, ...extra] = rest
   const restart = 'yoda-runner: the runner reads its tools when it starts: yoda-runner service restart (if it runs as a service)'
-  if (extra.length || !['list', 'detect', 'enable', 'disable'].includes(sub) || ((sub === 'enable' || sub === 'disable') !== !!tag) || (sub === 'list' && tag)) {
-    log('usage: yoda-runner tools [list] | tools detect [--no-tool TAG] | tools enable TAG | tools disable TAG')
+  if (
+    extra.length ||
+    !['list', 'detect', 'enable', 'disable'].includes(sub) ||
+    (sub === 'enable' || sub === 'disable') !== !!tag ||
+    ((sub === 'list' || sub === 'detect') && tag) ||
+    (quick && sub !== 'detect') ||
+    (host && sub !== 'enable')
+  ) {
+    log('usage: yoda-runner tools [list] | tools detect [--quick] [--no-tool TAG] | tools enable TAG [--host] | tools disable TAG')
     return 1
   }
   if (tag !== undefined && !TAG_RE.test(tag)) {
     log(`yoda-runner: "${tag}" is not a tool tag (lower case, e.g. browser)`)
     return 1
   }
-  const migrated = migrateConfigFile(io.env)
-  if (migrated) log(migrated)
-  const loaded = readConfigFile(io.env)
-  const file = loaded.file
-  const off = (): string[] => (Array.isArray(file.agentToolsOff) ? (file.agentToolsOff as string[]) : [])
+  // Security review of PR #194, L3: detection looks with the PATH the installed service runs with.
+  const servicePath = io.env.HOME ? installedServicePath(deps.platform ?? process.platform, io.env.HOME) : null
+  const d: DetectDeps = servicePath ? { ...deps, env: { ...deps.env, PATH: servicePath } } : deps
+  const off = (file: RawFile): string[] => (Array.isArray(file.agentToolsOff) ? (file.agentToolsOff as string[]) : [])
 
   if (sub === 'list') {
-    const found = await detectTools(file, deps, { skip: off() })
+    // M2: only looks (no migration, no download, no container run).
+    const file = readConfigFile(io.env).file
+    const found = await detectTools(file, d, { skip: off(file), quick: true })
     for (const l of toolTable(file, found)) io.stdout(`${l}\n`)
     return 0
   }
-  if (sub === 'detect') {
-    const changes = applyDetection(file, await detectTools(file, deps, { skip: [...off(), ...noTools] }), { off: noTools })
-    writeConfigFile(loaded.path, file)
-    for (const l of changeLines(changes)) log(l)
-    log(`yoda-runner: tool tags now: ${Object.keys((file.agentTools as Record<string, unknown>) ?? {}).sort().join(', ') || 'none'} (${loaded.path})`)
-    if (changes.some((c) => c.action === 'added' || c.action === 'updated' || c.action === 'removed')) log(restart)
-    return 0
-  }
+  const migrated = migrateConfigFile(io.env)
+  if (migrated) log(migrated)
+  if (servicePath && servicePath !== deps.env.PATH) log('yoda-runner: looking with the PATH of the installed service (yoda-runner service install sets it)')
   if (sub === 'disable') {
-    const had = disableTool(file, tag!)
-    writeConfigFile(loaded.path, file)
+    const had = updateConfigFile(io.env, (file) => disableTool(file, tag!))
     log(`yoda-runner: tool ${tag}: ${had ? 'disabled' : 'was not enabled'}; detection will not enable it again (yoda-runner tools enable ${tag})`)
     if (had) log(restart)
     return 0
   }
+  if (sub === 'detect') {
+    if (!quick) log('yoda-runner: testing the tool tags in the sandbox container (the first time this may download about 1 GB per image)')
+    // The probes take a while: the file is read again, under its lock, to apply them (security review L6).
+    const before = readConfigFile(io.env).file
+    const found = await detectTools(before, d, { skip: [...off(before), ...noTools], quick })
+    const { changes, now, path } = updateConfigFile(io.env, (file, path) => {
+      const changes = applyDetection(file, found, { off: noTools })
+      return { changes, now: Object.keys((file.agentTools as Record<string, unknown>) ?? {}).sort(), path }
+    })
+    for (const l of changeLines(changes)) log(l)
+    log(`yoda-runner: tool tags now: ${now.join(', ') || 'none'} (${path})`)
+    if (changes.some((c) => c.action === 'added' || c.action === 'updated' || c.action === 'removed')) log(restart)
+    return 0
+  }
   // enable
-  undisableTool(file, tag!)
   if (!(DETECTABLE_TOOLS as readonly string[]).includes(tag!)) {
-    writeConfigFile(loaded.path, file)
-    log(`yoda-runner: ${tag} is not detected: ${TOOL_NEEDS[tag!] ?? `set it by hand in ${loaded.path}: "agentTools": { "${tag}": ["Bash(<command>:*)"] }`}`)
+    const path = updateConfigFile(io.env, (file, path) => {
+      undisableTool(file, tag!)
+      return path
+    })
+    log(`yoda-runner: ${tag} is not detected: ${TOOL_NEEDS[tag!] ?? `set it by hand in ${path}: "agentTools": { "${tag}": ["Bash(<command>:*)"] }`}`)
     return 1
   }
-  const found = await detectTools(file, deps, { only: [tag!] })
-  const changes = applyDetection(file, found)
-  writeConfigFile(loaded.path, file)
+  if (host) {
+    if (!HOST_RULES[tag as DetectableTool]) {
+      log(`yoda-runner: ${tag} has no commands on this machine: it runs only in the sandbox container`)
+      return 1
+    }
+    log(`yoda-runner: warning: ${hostWarning(tag!)}`)
+    const rules = updateConfigFile(io.env, (file) => enableHostTool(file, tag as DetectableTool))
+    log(`yoda-runner: tool ${tag}: enabled by hand on this machine (${(rules ?? []).join(', ')}); detection never changes it. yoda-runner tools disable ${tag} takes it away`)
+    log(restart)
+    return 0
+  }
+  const found = await detectTools(readConfigFile(io.env).file, d, { only: [tag!] })
+  const changes = updateConfigFile(io.env, (file) => {
+    undisableTool(file, tag!)
+    return applyDetection(file, found)
+  })
   for (const l of changeLines(changes)) log(l)
   const r = found[0]
   if (!r?.detected) {
-    log(`yoda-runner: ${tag} needs ${TOOL_NEEDS[tag!]}; it was not enabled. To enable it anyway, set it by hand in ${loaded.path} ("agentTools")`)
+    log(`yoda-runner: ${tag} needs ${TOOL_NEEDS[tag!]}; it was not enabled`)
     return 1
   }
   log(restart)

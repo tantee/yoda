@@ -1635,21 +1635,35 @@ Runners work the AI tasks that need a repository; see [docs/development.md, "Run
   [install guide, Upgrade a runner](guides/install.md#upgrade-a-runner)). Runners report their version (1.21.2+),
   and the Runners page marks one older than core with **Update available**. The server runner upgrades with the
   deploy (its image).
-- **Tool tags detected (1.99).** `install-runner.sh` (setup and upgrade), `yoda-runner setup` and `yoda-runner tools
-  detect` find what the machine can do and add the tags to the shared part of the runner config (`agentTools`),
-  remembering the ones they added in `agentToolsAuto`: `browser` when Docker or Podman answers (`docker info`,
-  `podman info`), has or pulls `mockupImage` and runs it as the renderer does (`--network none`, `verifyMemory`,
-  `verifyCpus`, `--pids-limit`, the runner's user: `--user <uid>:<gid>` on a rootful engine, none on rootless Docker,
-  `--userns=keep-id` on rootless Podman) with Playwright's Chromium headless writing a page into the mounted folder as
-  a file the runner's user owns; `office` for `soffice`, `libreoffice` or `pandoc` on the PATH (each allowed as
-  `Bash(<command>:*)`); `python` for `python3` (`Bash(python3:*)`); `node` (`Bash(node:*)`). `db-readonly` and other
-  tags are never detected. A tag set by hand is never removed or rewritten; a tag in `agentToolsAuto` is removed when
-  detection no longer finds it, unless its commands were edited (it then counts as hand-set). `--no-tool TAG`
-  (installer, setup, `tools detect`) and `yoda-runner tools disable TAG` put a tag in `agentToolsOff`: detection never
-  adds it again (`disable` also removes a hand-set tag; `yoda-runner tools enable TAG` detects it and takes it out
-  of `agentToolsOff`). `yoda-runner tools` lists every tag, enabled (auto, by hand, off) against detected. With no
+- **Tool tags detected (1.99).** `yoda-runner setup` (and `install-runner.sh`'s setup) and `yoda-runner tools detect`
+  test what the machine can do and add the tags to the shared part of the runner config (`agentTools`), remembering
+  the ones they added in `agentToolsAuto`. **Only tags whose commands run in the sandbox container are added by
+  themselves** (security review of PR #194, B1): `browser` when Docker or Podman answers (`docker info`, `podman
+  info`), has or pulls `mockupImage` (pinned by digest) and runs it as the renderer does (`--network none`,
+  `verifyMemory`, `verifyCpus`, `--pids-limit`, the runner's user: `--user <uid>:<gid>` on a rootful engine, none on
+  rootless Docker, `--userns=keep-id` on rootless Podman) with Playwright's Chromium headless writing a page into the
+  mounted folder as a file the runner's user owns; `python`, `node` and `office` as `["sandbox"]` when the engine runs
+  the command in the tag's image (`toolImages`; defaults: the digest-pinned `python:3.12-bookworm` and
+  `node:22-bookworm`; office has none, so it needs an owner's image). An agent task that needs a sandboxed tag gets
+  `yoda-check run <command>` (`Bash(yoda-check run:*)`, check-tool.ts): the tag's image with no network, no
+  capabilities, the checks' limits and timeout, the run folder read-only (its checkouts too) and only `out/` writable,
+  the run's `.env` files masked, nothing of the home, credentials or git directories; with no engine the task goes
+  back (`runner_environment`), never to the host. A `python3`, `node`, `soffice` or `pandoc` on the machine is only
+  reported: `yoda-runner tools enable <tag> --host` writes host rules by hand (`Bash(python3:*)`, `Bash(node:*)`,
+  `Bash(soffice --headless --convert-to:*)`) after a warning, and the runner applies host rules only to a task that may
+  run commands (`project.agentExec`). `db-readonly` and other tags are never detected. A tag set by hand is never
+  removed or rewritten; a tag in `agentToolsAuto` is removed when detection no longer finds it, unless its rules differ
+  in any way from what detection wrote (it then counts as hand-set); a tag in `agentToolsAuto` that is missing from
+  `agentTools` was deleted by hand and goes to `agentToolsOff` (M1). `--no-tool TAG` (installer, setup, `tools
+  detect`) and `yoda-runner tools disable TAG` put a tag in `agentToolsOff`: detection never adds it again
+  (`disable` also removes a hand-set tag; `yoda-runner tools enable TAG` tests it and takes it out of
+  `agentToolsOff`). `yoda-runner tools` lists every tag, enabled (sandbox, host, auto, by hand, off) against detected,
+  and only looks (M2): the engine's `info` and `image inspect`, no pull, no container run, no rewrite of the file. The
+  upgrade runs `yoda-runner tools detect --quick`, the same look: it adds a tag only when the image is already here and
+  never removes one it cannot check. Detection uses the PATH of the installed service (its systemd unit or launchd
+  plist) when there is one, and changes the file under `<config>.lock`, re-read after the probes. With no
   `verifySandbox` in the config and only Podman working, detection sets `"verifySandbox": "podman"`. The runner reads
-  the tags when it starts: the installer detects before it restarts the service; after `tools` by hand, run
+  the tags when it starts: the installer looks before it restarts the service; after `tools` by hand, run
   `yoda-runner service restart`. A rootless engine on Linux needs the `cpu`, `memory` and `pids` cgroup controllers
   delegated to the user (cgroup v2), else the probe fails and says so. The server runner (compose profile `runner`)
   has no container engine inside its container, so it never gets `browser`: give UI mockups to a staff machine or a
@@ -1803,7 +1817,7 @@ Runners work the AI tasks that need a repository; see [docs/development.md, "Run
 - **UI mockups** (1.52.0, migration `0068_ui_mockup`): the `ui-mockup` agent preset (DEV, SA and PM of a project,
   and workflow steps; never the secretary) designs screens as static HTML in the run folder's `mock/`; the runner
   then renders every screen of `mock/screens.json` at 1440×900 and 390×844 in a throwaway container
-  (`mockupImage`, default `mcr.microsoft.com/playwright:v1.49.1-noble`; the checks' `verifySandbox`, `verifyMemory`,
+  (`mockupImage`, default `mcr.microsoft.com/playwright:v1.49.1-noble` pinned by its digest; the checks' `verifySandbox`, `verifyMemory`,
   `verifyCpus`; the containers mount only `<run>/.yoda-capture`, plus `mock/` read-only while capturing, never the
   run folder; `--network none` while rendering, the network only for the `npm install playwright@<mockupPlaywright>`
   step when `verifyInstallNetwork` allows it, so pre-pull an image with Playwright to skip it; pages may load only

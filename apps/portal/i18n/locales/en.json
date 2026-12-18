@@ -5038,10 +5038,10 @@
       "more": "See every runner in the queue",
       "fix": {
         "tool": {
-          "browser": "The runner's owner installs Docker or Podman (a Mac or a Linux server) and runs this on the runner machine (runners 1.99 and later turn it on by themselves when they install or upgrade, if the machine really renders screens)",
-          "office": "The runner's owner installs LibreOffice (soffice) or pandoc and runs this on the runner machine",
-          "python": "The runner's owner installs python3 and runs this on the runner machine",
-          "node": "The runner's owner installs Node.js and runs this on the runner machine"
+          "browser": "The runner's owner installs Docker or Podman (a Mac or a Linux server) and runs this on the runner machine: it tests that screens really render in the sandbox (the first time it downloads about 1 GB)",
+          "office": "The runner's owner installs Docker or Podman, names an image with LibreOffice or pandoc (toolImages.office in the runner's config) and runs this on the runner machine: office files are then made in the sandbox",
+          "python": "The runner's owner installs Docker or Podman and runs this on the runner machine: Python then runs in the sandbox (no network, only the task's folder). The first time it downloads about 1 GB",
+          "node": "The runner's owner installs Docker or Podman and runs this on the runner machine: Node.js then runs in the sandbox (no network, only the task's folder). The first time it downloads about 1 GB"
         },
         "toolOther": "The runner's owner adds the {tool} tool, with the commands it allows, to the runner's config.json",
         "upgrade": "The runner's owner updates the runner on its machine",

@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { RunnerConfig } from '../src/config.js'
+import { DEFAULT_MOCKUP_IMAGE, RunnerConfig } from '../src/config.js'
 import type { CoreClient } from '../src/core.js'
 import { fakeExecutor } from '../src/executors/index.js'
 import type { ProcessResult } from '../src/executors/process.js'
@@ -113,7 +113,7 @@ describe('captureMockups', () => {
     expect(mounts(install!)).toEqual([`${cap}:${cap}`])
     expect(install![install!.indexOf('-w') + 1]).toBe(cap)
     expect(capture!.join(' ')).toContain('--network none')
-    expect(capture).toContain('mcr.microsoft.com/playwright:v1.49.1-noble')
+    expect(capture).toContain(DEFAULT_MOCKUP_IMAGE)
     expect(capture).toContain('--cap-drop')
     expect(mounts(capture!)).toEqual([`${cap}:${cap}`, `${join(run, 'mock')}:${join(run, 'mock')}:ro`])
     expect(capture).toContain('501:20')

@@ -653,20 +653,26 @@ their PDF renders; titles and `previewOf` from the agent's `"artifacts"` note). 
 into `in/` with `read_attachment` (`binary: true`). The agent calls `get_artifact_template` for the Yoda style guide
 and starting files (`packages/artifact-templates`: Markdown agenda, minutes and report, an HTML deck and document,
 Mermaid, SVG; HTML gets the IBM Plex Sans Thai fonts embedded at `/*yoda:fonts*/`), and `read_meeting` for an
-agenda or minutes task. Office formats and data analysis need tools on the machine: list them by tag in the
-runner config, each with the commands it allows, e.g.:
+agenda or minutes task. Office formats and data analysis need tools: list them by tag in the runner config, each
+with its Claude Code rules, or `["sandbox"]` to run its commands in the checks' sandbox container (1.99.0,
+`apps/runner/src/tool-sandbox.ts`: the agent runs `yoda-check run python3 …` in the tag's image, `toolImages`, with
+no network and only `out/` writable), e.g.:
 
 ```json
 "agentTools": {
-  "office": ["Bash(soffice:*)", "Bash(pandoc:*)"],
-  "python": ["Bash(python3:*)"]
+  "python": ["sandbox"],
+  "office": ["Bash(soffice --headless --convert-to:*)"]
 }
 ```
 
-Since 1.99.0 the runner fills these in itself (`apps/runner/src/tool-detect.ts`): setup, upgrade and
-`yoda-runner tools detect` add `browser`, `office`, `python` and `node` when the machine can do them, never touch a
-tag set by hand, and keep out the tags in `agentToolsOff` (`--no-tool`, `yoda-runner tools disable`); see the
-operations guide, section 8, **Tool tags detected**.
+Rules other than `["sandbox"]` run on the machine as the runner's user, so the runner applies them only to a task
+that may run commands (`exec`: the preset and `project.agentExec`). Since 1.99.0 the runner fills these in itself
+(`apps/runner/src/tool-detect.ts`): setup and `yoda-runner tools detect` add `browser`, and `python`, `node` and
+`office` as `["sandbox"]`, when the container engine runs them; a command found on the machine is only reported
+(`yoda-runner tools enable <tag> --host` sets host rules by hand). Detection never touches a tag set or changed by
+hand, treats an auto tag deleted by hand as an opt-out, and keeps out the tags in `agentToolsOff` (`--no-tool`,
+`yoda-runner tools disable`); the upgrade and `yoda-runner tools` only look (`--quick`). See the operations guide,
+section 8, **Tool tags detected**.
 
 The runner reports the tags (`list_available_tasks` sends `agent.tools`); a task that `needs` a tag is listed only
 to runners that have it, and tasks with files, inputs or a meeting only to runners that send tags at all (1.24.0 and

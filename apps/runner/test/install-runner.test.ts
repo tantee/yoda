@@ -230,7 +230,7 @@ describe.skipIf(!ci && !canSign)('install-runner.sh (fixture release, throwaway 
       writeFileSync(join(unit, 'yoda-runner.service'), '')
       const r = await run(['--no-tool', 'browser', '--base-url', base(release(`tools-${Math.random()}`)), '--version', VERSION], { ...sb.env, YODA_UNAME_S: 'Linux' })
       expect(r.code, r.out).toBe(0)
-      expect(r.out).toContain('runner tools detect --no-tool browser')
+      expect(r.out).toContain('runner tools detect --quick --no-tool browser')
       expect(r.out.indexOf('runner tools detect')).toBeLessThan(r.out.indexOf('runner service restart'))
     })
 
