@@ -205,8 +205,8 @@ move them into the `release` environment. Steps 4, 5 and 6 remain as well (6, th
 
    ```bash
    git switch main && git pull
-   git tag -s v1.99.3 -m "Yoda 1.99.3"      # -s: a signed tag (needs a GPG or SSH signing key in git)
-   git push origin v1.99.3
+   git tag -s v1.99.4 -m "Yoda 1.99.4"      # -s: a signed tag (needs a GPG or SSH signing key in git)
+   git push origin v1.99.4
    ```
 
 3. **Watch the workflow**: `gh run watch` (or Actions → Release). The multi-arch image builds take the longest.
@@ -214,13 +214,13 @@ move them into the `release` environment. Steps 4, 5 and 6 remain as well (6, th
 4. **Check the release** from a clean machine with the published files:
 
    ```bash
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.99.3/install.sh
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.99.3/SHA256SUMS
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.99.3/SHA256SUMS.minisig
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.99.4/install.sh
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.99.4/SHA256SUMS
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.99.4/SHA256SUMS.minisig
    out=$(minisign -Vm SHA256SUMS -P RWSErktAr/A+x5Gvgr0x29wiu41FmYEVlJYoXyB6oJk4kvwQLOZs9O9j) &&
-     printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.99.3' &&
+     printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.99.4' &&
      sha256sum --check --ignore-missing SHA256SUMS &&
-     sh install.sh --version 1.99.3 --dir /tmp/yoda-check     # on a test host with Docker
+     sh install.sh --version 1.99.4 --dir /tmp/yoda-check     # on a test host with Docker
    ```
 
    Each command runs only when the one before it passed; the `grep` checks that the signature is for this
@@ -236,7 +236,7 @@ move them into the `release` environment. Steps 4, 5 and 6 remain as well (6, th
   kept: the image digests and the signed bundle (artifacts, 7 days). Nothing is rebuilt or signed twice. Never
   start a new run by hand for this: a manual run is always a dry run.
 - **The cause is in the repository** (the changelog, a version, the code): fix it on `main` through a pull
-  request, delete the tag (`git push --delete origin v1.99.3 && git tag -d v1.99.3`) and tag the fixed commit. A
+  request, delete the tag (`git push --delete origin v1.99.4 && git tag -d v1.99.4`) and tag the fixed commit. A
   failed run tagged no image and created no release, so nothing is left to clean up (leave its untagged
   digests: see above).
 - **An image job ran out of time** (45 minutes, `timeout-minutes`): a build that slow is stuck, not busy; the
@@ -288,18 +288,18 @@ Every release's `SHA256SUMS` is signed with the Yoda release key:
 - where it lives: [`keys/yoda-release.pub`](../keys/yoda-release.pub) in this repository, and built into
   `ops/install/install.sh` (`RELEASE_PUBKEY_EMBEDDED`), which checks every download with it.
 
-Check a release by hand (in the directory holding the downloaded assets; `1.99.3` is the version you downloaded):
+Check a release by hand (in the directory holding the downloaded assets; `1.99.4` is the version you downloaded):
 
 ```bash
 out=$(minisign -Vm SHA256SUMS -P RWSErktAr/A+x5Gvgr0x29wiu41FmYEVlJYoXyB6oJk4kvwQLOZs9O9j) &&
-  printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.99.3' &&
+  printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.99.4' &&
   sha256sum --check --ignore-missing SHA256SUMS
 ```
 
 `minisign` prints `Trusted comment: yoda release <version>` only for a valid signature, and the `grep` fails
 unless it names the version you downloaded (an older signed `SHA256SUMS` cannot pass for a newer release). With
 the repository checked out, `minisign -Vm SHA256SUMS -p keys/yoda-release.pub` does the same check of the
-signature. The image digests a release runs are in its bundle: `tar -xzOf yoda-1.99.3.tar.gz bundle.env`.
+signature. The image digests a release runs are in its bundle: `tar -xzOf yoda-1.99.4.tar.gz bundle.env`.
 
 ## Pinned build inputs
 
@@ -332,8 +332,11 @@ pushed digest before merging and signing it (`ops/office/probe.sh`, job **images
 image the signed runner names `<version>` and `sha-<commit>`. The base image (`debian:<exact tag>@sha256:…`) is bumped
 like the others.
 
-**Office image updates** (`.github/workflows/office-updates.yml`, Mondays, or by hand). It pulls the office image of
-the latest release and lists the Debian security updates it lacks (`.github/scripts/office-updates.sh`). When there
+**Office image updates** (`.github/workflows/office-updates.yml`, Mondays, or by hand). It downloads the latest
+release's `SHA256SUMS`, its signature and `yoda-runner-<version>.mjs`, checks them with the key `install.sh` embeds,
+pulls the office image that signed runner names, by digest (the one runners run; never a registry tag), and lists the
+Debian security updates it lacks, held-back ones included (`apt-get -s dist-upgrade`,
+`.github/scripts/office-updates.sh`). A digest that cannot be pulled (the package still private) fails the run. When there
 are some, it opens the issue *Office image: Debian security updates are waiting*, or refreshes the open one. Cut a
 release to ship them, then close the issue. It uses only the job token (`contents: read`, `packages: read`,
 `issues: write`) and builds, pushes and signs nothing.
@@ -362,7 +365,7 @@ Hosts that cannot reach GitHub or ghcr.io install from a mirror inside the netwo
 release's directory and the image registry path:
 
 ```bash
-sh install.sh --version 1.99.3 --dir /srv/yoda \
+sh install.sh --version 1.99.4 --dir /srv/yoda \
   --base-url 'https://files.example.org/yoda/releases/{version}/' \
   --image-prefix registry.example.org/group/yoda
 ```
@@ -375,7 +378,7 @@ Two ways to fill the mirror:
 
 - **Copy the published release.** Put the four GitHub Release assets in one directory per version on any static
   HTTPS server, and copy the images with their manifests, for example
-  `docker buildx imagetools create -t registry.example.org/group/yoda/core:1.99.3 ghcr.io/tantee/yoda/core:1.99.3`
+  `docker buildx imagetools create -t registry.example.org/group/yoda/core:1.99.4 ghcr.io/tantee/yoda/core:1.99.4`
   for each of the four images, or set the registry up as a pull-through cache of ghcr.io. The signature stays
   valid, because the files are unchanged. Copied images keep their digests (a digest names content, not a
   registry), so a host given the mirror's `--image-prefix` still runs the digests the signed bundle pins. A mirror
@@ -383,7 +386,7 @@ Two ways to fill the mirror:
   `YODA_IGNORE_BUNDLE_DIGESTS=1` to run its tags (it warns).
 - **Build it in GitLab CI.** `.gitlab-ci.yml` builds the images into the project's registry and, on tags, the
   signed bundle (`release-bundle` job), without digests. It uploads the bundle to the file server under
-  `releases/<version>/`. A mirrored GitHub tag `v1.99.3` becomes release `1.99.3` there. Its CI/CD variables are
+  `releases/<version>/`. A mirrored GitHub tag `v1.99.4` becomes release `1.99.4` there. Its CI/CD variables are
   YODA_RELEASE_SIGNING_KEY (type File: the same `yoda.key`), YODA_RELEASE_SIGNING_PASSWORD (masked) and
   YODA_RELEASE_UPLOAD_URL and YODA_RELEASE_UPLOAD_TOKEN; see the [runbook, section 5](operations.md#5-upgrade-and-rollback).
   The GitLab pipeline also has the manual `deploy` job.
@@ -515,7 +518,7 @@ other store still runs.
 existing release, for example after a review ended:
 
 ```bash
-gh workflow run stores.yml -f tag=v1.99.3      # the newest final release, usually
+gh workflow run stores.yml -f tag=v1.99.4      # the newest final release, usually
 gh run watch "$(gh run list --workflow stores.yml --limit 1 --json databaseId --jq '.[0].databaseId')"
 ```
 

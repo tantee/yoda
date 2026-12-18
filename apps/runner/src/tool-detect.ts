@@ -281,6 +281,9 @@ async function probeContainerTag(tag: DetectableTool, s: DetectSettings, engine:
   // Security review of PR #198, L4: an owner's image named by tag can change under the runner (any later pull).
   const own = tag === 'browser' ? undefined : s.toolImages[tag]
   if (own && !PINNED.test(own)) status.detail += `; warning: toolImages.${tag} (${own}) is not pinned by digest, so a later pull can change what tasks run: name it as <image>@sha256:<digest>`
+  // Re-review of PR #198, N2: a runner that is root on a rootful engine runs its sandboxes as the host's root (all
+  // capabilities dropped, no new privileges): a container escape would land as root. Said, not changed.
+  if (deps.uid === 0 && engine.ok && !engine.probe.rootless && status.detected !== false) status.detail += `; warning: this runner runs as root, so its sandbox containers run as the host's root (capabilities dropped): run the runner as a normal user, or use rootless Docker or Podman`
   return status
 }
 

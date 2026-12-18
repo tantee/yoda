@@ -4,6 +4,23 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.99.4 — 2026-12-19
+
+**The office image re-review lows.** No changes to the server or the database.
+
+- **The weekly office image check reads the signed digest.** *Office image updates* checks the image runners run: it
+  verifies the latest release's `SHA256SUMS` signature and the runner's checksum, then pulls the office image that
+  signed runner names, by digest. Before, it read a registry tag. A digest that cannot be pulled now fails the run;
+  before, it posted only a notice.
+- **Root runners are warned.** A runner that runs as root on a rootful Docker or Podman runs its sandbox containers as
+  the host's root, with all capabilities dropped. `yoda-runner tools detect` and `yoda-runner tools` now say so, and
+  the install guide asks for a normal user or a rootless engine.
+- **Linked files stay out.** The image check (`ops/office/lockdown-check.sh`, run by every release) now also converts a
+  Writer document with a linked section and a Calc sheet with an external reference. Both documents ask for
+  automatic link updates, and the check requires that nothing of the linked marker file appears in the output.
+- **`dist-upgrade`** in the office image build and in the weekly check, so security updates that need a new package
+  are not held back.
+
 ## 1.99.3 — 2026-12-18
 
 **Office turns itself on, like python.** `yoda-runner tools` said "no sandbox image for office" because there was no

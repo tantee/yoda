@@ -1459,10 +1459,18 @@ describe('.github/workflows/office-updates.yml (security review of PR #198, M1)'
     expect(wf.jobs.check!.permissions).toEqual({ contents: 'read', packages: 'read', issues: 'write' })
     for (const st of wf.jobs.check!.steps) if (st.uses) expect(st.uses).toMatch(/^[\w./-]+@[0-9a-f]{40}$/)
     expect(text).not.toMatch(/secrets\.(?!GITHUB_TOKEN)/)
-    expect(text).not.toMatch(/docker (push|buildx)|minisign|imagetools create/)
+    expect(text).not.toMatch(/docker (push|buildx)|minisign -[SG]|imagetools create/)
     const image = wf.jobs.check!.steps.find((st) => st.id === 'image')!.run!
     expect(image).toContain('gh release view --repo "$REPO" --json tagName --jq .tagName')
-    expect(image).toContain('/office:${tag#v}"')
+    // Re-review N1: the digest the signed runner names, after the signature and checksum, never a registry tag; a
+    // digest that cannot be pulled fails the job.
+    expect(image).not.toMatch(/office:\$\{tag/)
+    expect(image).toContain('minisign -V -P "$pub" -m "$dir/SHA256SUMS"')
+    expect(image).toContain('grep -qFx "Trusted comment: yoda release $version"')
+    expect(image).toContain('sha256sum --check --strict -')
+    expect(image).toContain('/office@sha256:[0-9a-f]{64}')
+    expect(image).toMatch(/docker pull -q "\$image" > \/dev\/null \|\|\n\s*\{ echo "::error::[^\n]*exit 1; \}/)
+    expect(image.indexOf('minisign -V')).toBeLessThan(image.indexOf('docker pull'))
     expect(wf.jobs.check!.steps.find((st) => st.id === 'check')!.run).toContain('sh .github/scripts/office-updates.sh "$IMAGE"')
     // One open reminder at a time: refreshed, never duplicated.
     const remind = wf.jobs.check!.steps.find((st) => st.name === 'open or refresh the reminder')!

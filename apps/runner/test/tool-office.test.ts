@@ -106,6 +106,10 @@ describe('the office sandbox image (1.99.3)', () => {
     // The lockdown check the release runs in the image (security review of PR #198, L1).
     execFileSync('sh', ['-n', join(repo, 'ops/office/lockdown-check.sh')])
     expect(readFileSync(join(repo, 'ops/office/lockdown-check.sh'), 'utf8')).toContain('oor:name="MacroSecurityLevel" oor:op="fuse"><value>0</value>')
+    // Re-review N3: documents that ask for their own automatic link updates convert with their cached text only.
+    const lock = readFileSync(join(repo, 'ops/office/lockdown-check.sh'), 'utf8')
+    expect(lock.match(/config:name="LinkUpdateMode" config:type="short">2</g)).toHaveLength(2)
+    expect(lock).toContain('pulled in the linked file')
   })
 
   it('the Dockerfile pins its base by digest, installs LibreOffice headless, pandoc and Thai fonts, and maps the Thai Office fonts', () => {
@@ -116,7 +120,7 @@ describe('the office sandbox image (1.99.3)', () => {
     expect(fonts).toContain('<family>TH Sarabun New</family><prefer><family>Laksaman</family>')
     // Security review of PR #198: Debian's security updates of the base image's own packages too (M1); not root by
     // default, no setuid or setgid programs, nothing that needs the network (L2); the lockdown layer (L1).
-    expect(df).toContain('apt-get upgrade -y')
+    expect(df).toContain('apt-get dist-upgrade -y')
     expect(df).toMatch(/^USER 65534:65534$/m)
     expect(df).toContain('find / -xdev -perm /6000 -type f -exec chmod a-s {} +')
     expect(df).not.toContain('ca-certificates')
@@ -132,6 +136,13 @@ describe('the office sandbox image (1.99.3)', () => {
     // Never: 0 in Writer, 1 in Calc (their enums differ).
     expect(/oor:name="Writer"[\s\S]*?<prop oor:name="Link" oor:finalized="true"><value>0</.test(xcd)).toBe(true)
     expect(/oor:name="Calc"[\s\S]*?<prop oor:name="Link" oor:finalized="true"><value>1</.test(xcd)).toBe(true)
+  })
+
+  it('re-review of PR #198, N2: a runner that is root on a rootful engine is warned that its sandboxes run as the host\'s root', async () => {
+    // tools list (--quick: the image is here, nothing runs) says it as detect does.
+    const asRoot = { ...deps(world({}, []), new Set([RELEASED]), []), uid: 0, gid: 0 }
+    expect(office(await detectTools(file(), asRoot, { only: ['office'], quick: true })).detail).toContain('warning: this runner runs as root')
+    expect(office(await detectTools(file(), deps(world({}, []), new Set([RELEASED]), []), { only: ['office'], quick: true })).detail).not.toContain('runs as root')
   })
 
   it('security review of PR #198, L4: an owner\'s image not pinned by digest is tested, with a warning; a pinned one without', async () => {
