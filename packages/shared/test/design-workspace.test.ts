@@ -229,14 +229,17 @@ describe('the design document', () => {
     const md = designMarkdown(m, { lang: 'en', title: 'Online follow-up', versionN: 3, agreedAt: '2026-12-17T00:00:00Z' })
     expect(md).toContain('# System design document: Online follow-up')
     expect(md).toContain('_Design version 3 · agreed 2026-12-17 · based on requirements version 4_')
-    expect(md).toContain('| API-1 | POST | `/appointments/{id}/move` | Move \\| see \\[x\\](https\\://evil\\.test) \\`code\\` | US-1 |')
+    expect(md).toContain('### REST')
+    expect(md).toContain('| API-1 | POST | `/appointments/{id}/move` | Move \\| see \\[x\\](https\\://evil\\.test) \\`code\\` | new | US-1 |')
     expect(md).toContain('### `appointment_moves` (TB-1, new table)')
     expect(md).toContain('| US-2 See moved appointments | — | — | — | — | ✗ |')
-    expect(md).not.toContain('](https://evil.test)')
+    // Outside code blocks (a spec snippet quotes the title as YAML, where nothing is a link).
+    expect(md.replace(/^(`{3,})[^\n]*\n[\s\S]*?^\1$/gm, '')).not.toContain('](https://evil.test)')
     // Only code-made diagrams.
     const parts = designParts(m, { lang: 'th', title: 'x', versionN: 1, agreedAt: null })
     expect(parts.filter((p) => p.kind === 'mermaid')).toHaveLength(2)
-    expect(parts.filter((p) => p.kind === 'md').every((p) => !p.text.includes('```'))).toBe(true)
+    // A spec snippet is code in the Markdown (```yaml), never a diagram.
+    expect(parts.filter((p) => p.kind === 'md').every((p) => !p.text.includes('```mermaid'))).toBe(true)
   })
 
   it('checks before the hand-off, and the design form for the review view', () => {
@@ -250,7 +253,7 @@ describe('the design document', () => {
     ])
     const data = toDesignData(m)
     expect(data.sections.map((s) => s.key)).toEqual(['overview', 'screens', 'data', 'api', 'risks'])
-    expect(data.sections[3]!.comment).toBe('API-1 POST /appointments/{id}/move — Move an appointment')
+    expect(data.sections[3]!.comment).toBe('API-1 POST /appointments/{id}/move (new) — Move an appointment')
     expect(data.diagram).toEqual({ nodes: [{ id: 'C-1', label: 'Appointments DB' }, { id: 'C-2', label: 'Appointment service' }], edges: [{ from: 'C-2', to: 'C-1', label: 'writes' }] })
     expect(unknownIdsIn('API-1 and API-7', m)).toEqual(['API-7'])
   })

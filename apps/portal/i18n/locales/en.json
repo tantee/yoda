@@ -11027,7 +11027,18 @@
       "change": "Change",
       "tableName": "Table name",
       "page": "Mock page (edited by hand)",
-      "pos": "position on the diagram"
+      "pos": "position on the diagram",
+      "style": "API style",
+      "apiKind": "Kind",
+      "name": "Name in the code",
+      "apiPurpose": "What it does (one line)",
+      "extends": "Extends or reuses (schema, file or existing type)",
+      "returns": "Returns (type)",
+      "args": "Arguments and parameters",
+      "members": "Fields or values",
+      "statuses": "Status codes",
+      "consumers": "Consumers",
+      "example": "Example (made-up data)"
     },
     "kind": {
       "goal": "Goal",
@@ -11123,7 +11134,11 @@
       "id": "Code",
       "from": "From",
       "event": "When (event)",
-      "rule": "Rule"
+      "rule": "Rule",
+      "description": "Description",
+      "in": "In",
+      "mark": "Against the existing",
+      "code": "Code"
     },
     "attrType": {
       "text": "Text",
@@ -11399,6 +11414,47 @@
         "enableFailed": "The design workspace could not be turned on. Try again.",
         "noDesignTask": "No review or approval of the design is open in this step yet. Turn it on once the feasibility review is open.",
         "workspaceBound": "The design workspace belongs to another task that is still open. Open it from there."
+      },
+      "apiChange": {
+        "new": "New",
+        "changed": "Changed",
+        "reused": "Reused"
+      },
+      "api": {
+        "style": {
+          "rest": "REST",
+          "graphql": "GraphQL",
+          "grpc": "gRPC",
+          "event": "Events and messages",
+          "websocket": "WebSocket"
+        },
+        "spec": {
+          "rest": "OpenAPI",
+          "graphql": "GraphQL SDL",
+          "grpc": "Protobuf",
+          "event": "AsyncAPI",
+          "websocket": "AsyncAPI"
+        },
+        "open": "Open {id}",
+        "extends": "Extends",
+        "component": "Component",
+        "producer": "Producer",
+        "consumers": "Consumers",
+        "params": "Parameters",
+        "args": "Arguments",
+        "values": "Values",
+        "body": "Response body",
+        "payload": "Payload",
+        "fields": "Fields",
+        "example": "Example",
+        "copy": "Copy {spec}",
+        "copied": "Copied",
+        "copyAll": "Copy all specs",
+        "filterKind": "Filter by kind",
+        "filterChange": "Filter by new, changed or reused",
+        "all": "All",
+        "showCode": "Show code",
+        "noneShown": "No API matches these filters"
       }
     },
     "sentBack": {

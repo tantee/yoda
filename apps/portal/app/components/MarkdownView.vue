@@ -93,7 +93,9 @@ const originalLang = computed(() => (original.value?.lang === 'th' ? t('settings
 .markdown-view :deep(code) { background: rgba(128, 128, 128, 0.12); padding: 0 0.25rem; border-radius: 3px; }
 .markdown-view :deep(pre code) { background: none; padding: 0; }
 .markdown-view :deep(blockquote) { border-left: 3px solid rgba(128, 128, 128, 0.4); padding-left: 0.75rem; }
-.markdown-view :deep(table) { border-collapse: collapse; }
+.markdown-view :deep(pre) { max-width: 100%; }
+/* 1.100.0: a wide table scrolls inside its column rather than pushing the page or a panel wider. */
+.markdown-view :deep(table) { border-collapse: collapse; display: block; max-width: 100%; overflow-x: auto; }
 .markdown-view :deep(th),
 .markdown-view :deep(td) { border: 1px solid rgba(128, 128, 128, 0.4); padding: 0.25rem 0.5rem; }
 .markdown-original-text { border-left: 2px solid rgba(128, 128, 128, 0.3); }

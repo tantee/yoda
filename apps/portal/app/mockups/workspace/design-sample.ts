@@ -69,7 +69,87 @@ export const d2 = applyOps(d1, first, 'ai').model
 export const d3 = applyOps(d2, second, 'person').model
 export const diffD3 = diffModels(d2, d3)
 
-export function designView(o: { reviewer?: boolean; newer?: boolean } = {}): WorkspaceView & WorkspaceTeamPart {
+/**
+ * The API of a GraphQL service (1.100.0): the AI read `opd-service/src/main/resources/graphql/*.graphqls`, so it
+ * reused the existing query, extended the existing type and added a mutation, an input and an enum; an event tells
+ * the HIS. Applied on top of version 3 for the `api-graphql` screenshots.
+ */
+export const graphqlOps: WsOp[] = [
+  { op: 'remove', id: 'API-2', reason: 'the service is GraphQL' },
+  {
+    op: 'add',
+    kind: 'api',
+    as: '$appt',
+    fields: {
+      title: 'นัดตรวจหนึ่งนัด (type เดิม เพิ่มจำนวนครั้งที่เลื่อน)',
+      style: 'graphql',
+      apiKind: 'type',
+      name: 'Appointment',
+      change: 'changed',
+      extends: 'opd-service/src/main/resources/graphql/appointment.graphqls',
+      members: [
+        { name: 'id', type: 'ID', required: true, mark: 'existing' },
+        { name: 'startsAt', type: 'DateTime', required: true, mark: 'existing' },
+        { name: 'status', type: 'AppointmentStatus', required: true, mark: 'changed', description: 'เพิ่มค่า CANCELLED_BY_PATIENT' },
+        { name: 'rescheduleCount', type: 'Int', required: true, mark: 'new', description: 'เลื่อนได้ไม่เกิน 2 ครั้ง (BR-1)' },
+      ],
+    },
+  },
+  { op: 'add', kind: 'api', fields: { title: 'สถานะของนัด', style: 'graphql', apiKind: 'enum', name: 'AppointmentStatus', change: 'changed', extends: 'opd-service/src/main/resources/graphql/appointment.graphqls', members: [{ name: 'BOOKED', mark: 'existing' }, { name: 'DONE', mark: 'existing' }, { name: 'CANCELLED_BY_PATIENT', mark: 'new', description: 'ผู้ป่วยยกเลิกเอง' }] } },
+  { op: 'add', kind: 'api', fields: { title: 'ข้อมูลที่ส่งมาเพื่อเลื่อนนัด', style: 'graphql', apiKind: 'input', name: 'RescheduleAppointmentInput', members: [{ name: 'appointmentId', type: 'ID', required: true }, { name: 'newSlotId', type: 'ID', required: true, description: 'ช่องเวลาจาก availableSlots' }, { name: 'reason', type: 'String', description: 'เหตุผลที่เลื่อน (ไม่บังคับ)' }] } },
+  {
+    op: 'add',
+    kind: 'api',
+    fields: {
+      title: 'ผู้ป่วยเลื่อนนัดเอง ตรวจกฎ 2 ครั้งและ 3 วันทำการที่ server',
+      style: 'graphql',
+      apiKind: 'mutation',
+      name: 'rescheduleAppointment',
+      args: [{ name: 'input', type: 'RescheduleAppointmentInput', required: true }],
+      returns: 'Appointment!',
+      component: 'C-2',
+      stories: ['US-3'],
+      extends: 'opd-service/src/main/resources/graphql/appointment.graphqls',
+      example: '{\n  "data": {\n    "rescheduleAppointment": {\n      "id": "a-1001",\n      "startsAt": "2027-01-12T09:30:00+07:00",\n      "rescheduleCount": 1\n    }\n  }\n}',
+    },
+  },
+  { op: 'add', kind: 'api', fields: { title: 'นัดที่จะถึงของผู้ป่วย (ใช้ของเดิม)', style: 'graphql', apiKind: 'query', name: 'upcomingAppointments', change: 'reused', args: [{ name: 'patientId', type: 'ID', required: true }, { name: 'days', type: 'Int', description: 'ค่าเริ่มต้น 90 วัน' }], returns: '[Appointment!]!', component: 'C-2', stories: ['US-1', 'US-2'], extends: 'opd-service/src/main/resources/graphql/appointment.graphqls' } },
+  { op: 'add', kind: 'api', fields: { title: 'แจ้ง HIS ว่านัดเปลี่ยน', style: 'event', apiKind: 'event', name: 'opd.appointment.rescheduled', component: 'C-2', consumers: ['C-6'], members: [{ name: 'appointmentId', type: 'string', required: true }, { name: 'startsAt', type: 'datetime', required: true }], stories: ['US-3'] } },
+]
+
+/** Long lines from a real design chat, made up (1.100.0): paths, inline code, a code block and a table in a reply. */
+const LONG_PATH = 'opd/opd-service/src/main/resources/graphql/appointmentRescheduleHistoryWithReasons.graphqls'
+export const longChatMessages: WorkspaceView['messages'] = [
+  {
+    id: 'l1',
+    authorKind: 'ai',
+    authorName: null,
+    authorId: null,
+    text: `ผมอ่าน \`${LONG_PATH}\` และ \`opd/opd-service/src/main/resources/db/changelog/appointmentRescheduleHistory.yaml\` แล้ว schema เดิมมี \`type Appointment\` และ \`appointmentsByPatientAndDateRangeWithStatusFilter\` อยู่แล้ว จึงใช้ของเดิมและเพิ่มเฉพาะ mutation ใหม่\n\n\`\`\`graphql\nextend type Mutation {\n  rescheduleAppointment(appointmentId: ID!, newSlotId: ID!, reasonCode: RescheduleReasonCode!): RescheduleAppointmentPayload!\n}\n\`\`\`\n\n| ส่วน | ของเดิม | ที่เปลี่ยน |\n| --- | --- | --- |\n| \`appointmentsByPatientAndDateRangeWithStatusFilter\` | ใช้ต่อ | ไม่เปลี่ยน |\n| \`RescheduleAppointmentPayload\` | ไม่มี | type ใหม่ พร้อม \`appointment\`, \`remainingReschedules\` |`,
+    versionN: 2,
+    steps: [
+      { kind: 'lookup', label: 'อ่านข้อกำหนดฉบับปัจจุบัน', status: 'done' },
+      { kind: 'code', label: `อ่านไฟล์ ${LONG_PATH}`, status: 'done' },
+      { kind: 'code', label: 'อ่านไฟล์ opd/opd-service/src/main/resources/db/changelog/appointmentRescheduleHistory.yaml', status: 'done' },
+      { kind: 'code', label: 'ค้นโค้ด opd/opd-service: appointmentsByPatientAndDateRangeWithStatusFilter', status: 'done' },
+      { kind: 'code', label: 'ดูรายการไฟล์ opd/opd-service/src/main/resources/graphql', status: 'done' },
+    ],
+    createdAt: at(30),
+    alternativeId: null,
+  },
+  { id: 'l2', authorKind: 'person', authorName: 'สมชาย ใจดี', authorId: null, text: `วาง sequence ของ flow ออกแบบตาราง ให้ reuse ของเดิมถ้าเป็นไปได้ และออกแบบ graphql endpoint ดูไฟล์ ${LONG_PATH} ด้วย`, versionN: null, steps: [], createdAt: at(20), alternativeId: null },
+]
+/** The steps of a turn being worked on, with long paths (the chat's live list). */
+export const longWorking = [
+  { kind: 'lookup', label: 'อ่านข้อกำหนดฉบับปัจจุบัน', status: 'done' as const },
+  { kind: 'code', label: `อ่านไฟล์ ${LONG_PATH}`, status: 'done' as const },
+  { kind: 'code', label: 'ดูรายการไฟล์ opd/opd-service/src/main/resources/graphql/appointment/reschedule/history', status: 'running' as const },
+]
+
+export const dGraphql = applyOps(d3, graphqlOps, 'ai').model
+export const diffGraphql = diffModels(d3, dGraphql)
+
+export function designView(o: { reviewer?: boolean; newer?: boolean; longChat?: boolean; graphql?: boolean } = {}): WorkspaceView & WorkspaceTeamPart {
   const base = sampleView()
   return {
     ...base,
@@ -102,6 +182,8 @@ export function designView(o: { reviewer?: boolean; newer?: boolean } = {}): Wor
         alternativeId: null,
       },
     ],
+    ...(o.longChat ? { messages: longChatMessages } : {}),
+    ...(o.graphql ? { model: dGraphql } : {}),
     pins: [
       { id: '00000000-0000-4000-8000-0000000000a1', kind: 'review', elementId: 'API-2', text: 'ควรตรวจ 3 วันทำการที่ฝั่ง server ด้วย ไม่ใช่แค่หน้าเว็บ', authorName: 'ธนา (DEV)', versionN: 3, createdAt: at(5), resolvedAt: null },
       { id: '00000000-0000-4000-8000-0000000000a2', kind: 'review', elementId: 'TB-1', text: 'reschedule_count ต้องมี default 0', authorName: 'ธนา (DEV)', versionN: 3, createdAt: at(4), resolvedAt: null },

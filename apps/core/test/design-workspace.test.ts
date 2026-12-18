@@ -739,6 +739,57 @@ describe('design workspace', () => {
     expect(view.messages.at(-1)!.text).toContain('การเปลี่ยนของ AI รอบนี้จึงไม่ถูกบันทึก')
   }, 90_000)
 
+  it('1.100.0: the AI designs GraphQL when the code is GraphQL, reuses and marks; the reply is asked in the team language; the document mirrors it', async () => {
+    const p = await project()
+    const { itemId } = await atSaStep(p)
+    draft.state.turns = [toolCall('apply_ops', { ops: DRAFT_OPS.slice(0, 7) }), toolCall('submit_result', { reply: 'Drafted.', summary: 'First draft' })]
+    await runDesignDraftTask(itemId)
+    await acceptStepAdvance(app, pm, itemId)
+    const design = await assign(itemId, 'design-system', sa)
+    const wsId = ((await call(sa, 'POST', `/tasks/${design.id}/workspace`)).json() as { id: string }).id
+    draft.state.prompts = []
+    draft.state.turns = [
+      toolCall('apply_ops', {
+        ops: [
+          { op: 'add', kind: 'api', as: '$t', fields: { title: 'A reschedule', style: 'graphql', apiKind: 'type', name: 'Reschedule', change: 'new', members: [{ name: 'id', type: 'ID', required: true }] } },
+          {
+            op: 'add',
+            kind: 'api',
+            fields: { title: 'Reschedule an appointment', style: 'graphql', apiKind: 'mutation', name: 'rescheduleAppointment', returns: 'Reschedule!', args: [{ name: 'appointmentId', type: 'ID', required: true, description: 'The appointment' }], extends: 'apps/api/src/graphql/appointment.graphqls', stories: ['US-1'] },
+          },
+          { op: 'add', kind: 'api', fields: { title: 'Moved appointments', style: 'graphql', apiKind: 'query', name: 'movedAppointments', returns: '[Reschedule!]!', change: 'reused', stories: ['US-2'] } },
+          { op: 'remove', id: 'API-1', reason: 'the service is GraphQL' },
+        ],
+      }),
+      toolCall('submit_result', { reply: 'ใช้ GraphQL ตามโค้ดเดิม เพิ่ม mutation rescheduleAppointment และใช้ query movedAppointments ที่มีอยู่', summary: 'API เป็น GraphQL' }),
+    ]
+    const res = await call(sa, 'POST', `/workspaces/${wsId}/messages`, { text: 'ออกแบบ graphql endpoint ใช้ของเดิมถ้าได้' })
+    expect(res.statusCode, res.body).toBe(200)
+    const prompts = draft.state.prompts.join('\n')
+    // The reply people read is asked in the team language; the model stays in English; the API style is read from the code.
+    expect(prompts).toContain('(the SA reads them) is written in Thai')
+    expect(prompts).toContain('## API styles the code uses')
+    expect(prompts).toContain('never an assumed REST')
+    expect(prompts).toContain('change \\"reused\\"')
+    const view = res.json() as WorkspaceView
+    expect(view.model.apis.map((a) => [a.id, a.style, a.apiKind, a.name, a.change])).toEqual([
+      ['API-2', 'graphql', 'type', 'Reschedule', 'new'],
+      ['API-3', 'graphql', 'mutation', 'rescheduleAppointment', 'new'],
+      ['API-4', 'graphql', 'query', 'movedAppointments', 'reused'],
+    ])
+    expect(view.messages.at(-1)!.text).toContain('ใช้ GraphQL ตามโค้ดเดิม')
+    // A person edits a GraphQL type by hand the same way; a wrong kind for the style is refused.
+    let r = await call(sa, 'POST', `/workspaces/${wsId}/ops`, { base: view.headN, ops: [{ op: 'update', id: 'API-2', fields: { members: [{ name: 'id', type: 'ID', required: true }, { name: 'reason', type: 'String', description: 'ทำไมเลื่อน' }] } }] })
+    expect(r.statusCode, r.body).toBe(200)
+    r = await call(sa, 'POST', `/workspaces/${wsId}/ops`, { base: view.headN + 1, ops: [{ op: 'add', kind: 'api', fields: { title: 'x', style: 'graphql', apiKind: 'rpc', name: 'x' } }] })
+    expect(r.json()).toMatchObject({ reason: 'ops_refused' })
+    const doc = (await call(sa, 'POST', `/workspaces/${wsId}/document`, { n: view.headN + 1, intro: false })).json() as WorkspaceDocument
+    expect(doc.markdown).toContain('### GraphQL')
+    expect(doc.markdown).toContain('| API-4 | QUERY | `movedAppointments` | Moved appointments | ใช้ของเดิม | US-2 |')
+    expect(doc.markdown).toContain('extend type Mutation {')
+    expect(doc.markdown).toContain('- ต่อยอดหรือใช้จาก: `apps/api/src/graphql/appointment.graphqls`')
+  }, 90_000)
+
   it('an archived project\'s design takes no write: chat, pins, resolve, send-back, rebase, hand-off (1.90.3 guard)', async () => {
     const p = await project()
     const { itemId } = await atSaStep(p)
