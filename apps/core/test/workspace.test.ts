@@ -227,6 +227,52 @@ describe('requirements workspace', () => {
     expect((res.json().workspace as WorkspaceView).model.rules.map((r) => r.id)).toEqual(['BR-2'])
   }, 60_000)
 
+  it('the story map arranged by hand (1.95.0): a reorder alone is a version; a step moved where the activity changed meanwhile is refused', async () => {
+    const p = await project()
+    const { taskId } = await atClarify(p)
+    const ws = await open(ba, taskId)
+    const edit = (who: Who, base: number, ops: unknown[]) => call(who, 'POST', `/workspaces/${ws.id}/ops`, { base, ops })
+    // The PM lays out the map; the BA's moves after it are versions of their own (another person's: no fold).
+    let res = await edit(pm, 1, [
+      { op: 'add', kind: 'activity', fields: { title: 'จองนัด', steps: [{ title: 'หาเวลา' }, { title: 'ยืนยัน' }] } },
+      { op: 'add', kind: 'activity', fields: { title: 'มาตามนัด', steps: [{ title: 'ลงทะเบียน' }] } },
+      { op: 'add', kind: 'story', fields: { title: 'จองเอง', activity: 'ACT-1', step: 'ACT-1.2' } },
+    ])
+    expect(res.statusCode, res.body).toBe(200)
+    let view = res.json().workspace as WorkspaceView
+    const story = view.model.stories.at(-1)!.id
+    // A story moved up the list only: a version, the story marked changed for its place on the map.
+    const laid = view.headN
+    res = await edit(ba, view.headN, [{ op: 'move', id: story, to: { before: view.model.stories[0]!.id } }])
+    expect(res.statusCode, res.body).toBe(200)
+    view = res.json().workspace as WorkspaceView
+    expect(view.model.stories[0]!.id).toBe(story)
+    expect(view.versions.at(-1)).toMatchObject({ source: 'edit', authorName: 'ba' })
+    expect(view.headN).toBe(laid + 1)
+    const diff = (await call(ba, 'GET', `/workspaces/${ws.id}/diff?from=${laid}&to=${view.headN}`)).json() as { changes: { id: string; change: string; fields: string[] }[] }
+    // Two stories swapped places: either could have moved, so both are marked.
+    expect(diff.changes.map((c) => [c.id, c.change, c.fields])).toEqual([
+      [story, 'changed', ['position']],
+      ['US-1', 'changed', ['position']],
+    ])
+
+    // The PM renames ACT-2; the BA's move of a step into it, made on the version before, is refused…
+    const base = view.headN
+    expect((await edit(pm, base, [{ op: 'update', id: 'ACT-2', fields: { title: 'มาโรงพยาบาล' } }])).statusCode).toBe(200)
+    res = await edit(ba, base, [{ op: 'move', id: 'ACT-1.2', to: { activity: 'ACT-2', before: null } }])
+    expect(res.statusCode).toBe(409)
+    expect(res.json()).toMatchObject({ reason: 'changed_since', ids: ['ACT-2'] })
+    // …and goes through on the newest version: the step takes ACT-2's next id and its story follows.
+    const head = (await call(ba, 'GET', `/workspaces/${ws.id}`)).json() as WorkspaceView
+    res = await edit(ba, head.headN, [{ op: 'move', id: 'ACT-1.2', to: { activity: 'ACT-2', before: null } }])
+    expect(res.statusCode, res.body).toBe(200)
+    view = res.json().workspace as WorkspaceView
+    expect(view.model.activities.map((a) => a.steps.map((s) => s.id))).toEqual([['ACT-1.1'], ['ACT-2.1', 'ACT-2.2']])
+    expect(view.model.stories.find((s) => s.id === story)).toMatchObject({ activity: 'ACT-2', step: 'ACT-2.2' })
+    // A reader cannot arrange the map.
+    expect((await edit(dev, view.headN, [{ op: 'move', id: 'ACT-2', to: { before: 'ACT-1' } }])).statusCode).toBe(403)
+  }, 60_000)
+
   it('an agreed version is never folded into; the hand-off needs an agreed version and submits the SRS with the requirements form', async () => {
     const p = await project()
     const { itemId, taskId } = await atClarify(p)

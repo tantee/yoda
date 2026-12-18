@@ -1,6 +1,7 @@
 import {
   answerOps,
   applyOps,
+  opTargets,
   diffModels,
   emptyModel,
   findTemplateTask,
@@ -697,7 +698,7 @@ export async function editWorkspace(deps: WorkDeps, me: Me, id: string, input: {
       const baseV = await versionOf(ctx.tx, ws.id, input.base)
       const headV = await versionOf(ctx.tx, ws.id, headN)
       const moved = new Set(diffModels(WorkspaceModel.parse(baseV.model), WorkspaceModel.parse(headV.model)).map((c) => c.id))
-      const clash = input.ops.map((o) => ('id' in o ? o.id : null)).filter((x): x is string => !!x && moved.has(x))
+      const clash = input.ops.flatMap(opTargets).filter((x) => moved.has(x))
       if (clash.length) throw new HttpError(409, { error: 'invalid_state', reason: 'changed_since', ids: [...new Set(clash)], version: headN })
     }
     const head = await versionOf(ctx.tx, ws.id, headN)

@@ -213,7 +213,7 @@ const tabs = computed(() => [
         </v-alert>
 
         <div v-if="tab === 'map'" class="ws-map-tab" :class="{ 'ws-map-tab--wide': wide }">
-          <WorkspaceStoryMap :model="model" :changes="changes" :can-edit="canEdit" @open="open" @add="add" />
+          <WorkspaceStoryMap :model="model" :changes="changes" :can-edit="canEdit" :busy="saving" :error="editError" @open="open" @add="add" @edit="(ops: WsOp[], done: (ok: boolean) => void) => emit('edit', ops, done)" />
           <div class="ws-side">
             <WorkspaceCompleteness :model="model" />
             <WorkspaceTree :model="model" :changes="changes" :can-edit="canEdit" compact @open="open" @add="add" />
