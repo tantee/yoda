@@ -506,7 +506,8 @@ function download() {
         </div>
       </v-alert>
     </template>
-    <SkeletonDetail v-else-if="!view || !model" />
+    <!-- Its own chain (1.99.2): chained onto the team bar above, the workspace rendered only when there was no team. -->
+    <SkeletonDetail v-if="!view || !model" />
     <WorkspaceDesignScreen
       v-else-if="isDesign"
       :view="view"
