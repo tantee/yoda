@@ -1,0 +1,81 @@
+# Office image updates (security review of PR #198, M1): every Monday, checks the office sandbox image of the latest
+# release (ghcr.io/<owner>/yoda/office:<version>, the runner's default toolImages.office) for Debian security updates
+# it lacks (.github/scripts/office-updates.sh). When there are some, it opens an issue, or refreshes the open one,
+# asking for a release: every release builds the office image again with Debian's current packages, and runners take
+# it with the runner upgrade. It builds, pushes and signs nothing itself, and uses only the job token.
+name: Office image updates
+
+on:
+  schedule:
+    - cron: '17 3 * * 1'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: office-updates
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read # the latest release, the script
+      packages: read # pull the image while the package is still private
+      issues: write # the reminder
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: log in to ghcr.io
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: image
+        name: the office image of the latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          tag=$(gh release view --repo "$REPO" --json tagName --jq .tagName)
+          image="ghcr.io/$(printf '%s' "$REPO" | tr '[:upper:]' '[:lower:]')/office:${tag#v}"
+          if docker pull -q "$image" > /dev/null; then
+            echo "image=$image" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::$image could not be pulled (a release before 1.99.3 has none): nothing to check"
+          fi
+      - id: check
+        name: Debian security updates the image lacks
+        if: steps.image.outputs.image != ''
+        env:
+          IMAGE: ${{ steps.image.outputs.image }}
+        run: |
+          set -eu
+          sh .github/scripts/office-updates.sh "$IMAGE" > "$RUNNER_TEMP/security.txt"
+          cat "$RUNNER_TEMP/security.txt"
+          echo "count=$(grep -c . "$RUNNER_TEMP/security.txt" || true)" >> "$GITHUB_OUTPUT"
+      - name: open or refresh the reminder
+        if: steps.check.outputs.count != '' && steps.check.outputs.count != '0'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          IMAGE: ${{ steps.image.outputs.image }}
+          COUNT: ${{ steps.check.outputs.count }}
+        run: |
+          set -eu
+          title='Office image: Debian security updates are waiting'
+          {
+            printf 'The office sandbox image of the latest release, `%s`, lacks %s Debian security update(s) (checked %s by the Office image updates workflow):\n\n```\n' "$IMAGE" "$COUNT" "$(date -u +%Y-%m-%d)"
+            cat "$RUNNER_TEMP/security.txt"
+            printf '```\n\nCut a release (docs/releasing.md): every release builds the office image again with Debian'"'"'s current packages, and runners take it with the runner upgrade. This issue is refreshed weekly while updates are waiting; close it after the release.\n'
+          } > "$RUNNER_TEMP/body.md"
+          num=$(gh issue list --repo "$REPO" --state open --search "\"$title\" in:title" --json number,title --jq "map(select(.title == \"$title\")) | .[0].number // empty")
+          if [ -n "$num" ]; then
+            gh issue edit "$num" --repo "$REPO" --body-file "$RUNNER_TEMP/body.md"
+          else
+            gh issue create --repo "$REPO" --title "$title" --body-file "$RUNNER_TEMP/body.md"
+          fi

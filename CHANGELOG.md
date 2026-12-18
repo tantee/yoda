@@ -21,11 +21,20 @@ default image for the `office` tool tag. Each release now builds one, and the ru
   `pandoc` and a Thai font. `yoda-runner tools` and the upgrade still only look: no download, no container.
 - **Released with the other images.** The release workflow builds the image next to core, portal, runner and backup,
   converts a Thai document in it on both architectures in every dry run, and stamps its digest into
-  `yoda-runner-<version>.mjs` (signed with the rest). A release whose `ops/office` is unchanged reuses the published
-  image (tag `src-<hash>`), so runners download it again only when it changes. **One-time setup:** after the first
-  release with it, make the `yoda/office` package public on GHCR (docs/releasing.md, step 5).
+  `yoda-runner-<version>.mjs` (signed with the rest). Every release builds it again with Debian's current packages
+  and never reuses a published one: a registry tag is never trusted. The release converts a Thai document in the
+  exact digests it pushed before it signs them. **One-time setup:** after the first release with it, make the
+  `yoda/office` package public on GHCR (docs/releasing.md, step 5).
+- **Hardened.** LibreOffice never runs a document's macros and never updates links (a finalized system layer the
+  per-run profile cannot change). The image is not root by default, has no setuid or setgid programs and takes
+  Debian's security updates of its base packages too. The runner names root (`--user 0:0`) on rootless Docker and
+  when it runs as root, so such an image still writes as the runner's user.
+- **Office image updates**, a weekly workflow, lists the Debian security updates the latest release's office image
+  lacks and opens (or refreshes) an issue asking for a release.
+- `yoda-runner tools detect` and `yoda-runner tools` warn when a `toolImages` image is not pinned by digest.
 - A runner built from source names no office image: set `toolImages.office` (e.g. `docker build -t yoda-office:dev
   ops/office`).
+
 ## 1.99.2 — 2026-12-18
 
 **The workspace page shows the workspace again.** Since 1.98.0 the requirements and design workspaces showed only

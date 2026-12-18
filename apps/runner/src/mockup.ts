@@ -138,12 +138,13 @@ export async function probeEngine(engine: 'docker' | 'podman', run: RunContainer
 
 /**
  * Who the containers run as, so the files they write in the mount belong to the runner's user: rootful engines (and
- * Docker Desktop) `--user <uid>:<gid>`; rootless Docker none (its root is the runner's user); rootless Podman the
- * same uid with `--userns=keep-id`.
+ * Docker Desktop) `--user <uid>:<gid>`; rootless Docker its root (the runner's user), and a runner that is root
+ * itself root, both named (`--user 0:0`) so an image that is not root by default (the office image, 1.99.3) still
+ * writes as the runner; rootless Podman the same uid with `--userns=keep-id`.
  */
-export function containerUser(probe: EngineProbe, uid?: number, gid?: number): { uid?: number; gid?: number; userns?: 'keep-id' } {
+export function containerUser(probe: EngineProbe, uid?: number, gid?: number): { uid?: number; gid?: number; userns?: 'keep-id'; asRoot?: true } {
   if (uid === undefined) return {}
-  if (probe.rootless && probe.engine === 'docker') return {}
+  if ((probe.rootless && probe.engine === 'docker') || uid === 0) return { asRoot: true }
   if (probe.rootless && probe.engine === 'podman') return { uid, gid, userns: 'keep-id' }
   return { uid, gid }
 }

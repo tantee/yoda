@@ -103,6 +103,9 @@ describe('the office sandbox image (1.99.3)', () => {
     expect(readFileSync(join(repo, 'ops/office/probe.sh'), 'utf8')).toBe(`${OFFICE_PROBE}\n`)
     // Plain sh: no bash-only syntax.
     execFileSync('sh', ['-n', join(repo, 'ops/office/probe.sh')])
+    // The lockdown check the release runs in the image (security review of PR #198, L1).
+    execFileSync('sh', ['-n', join(repo, 'ops/office/lockdown-check.sh')])
+    expect(readFileSync(join(repo, 'ops/office/lockdown-check.sh'), 'utf8')).toContain('oor:name="MacroSecurityLevel" oor:op="fuse"><value>0</value>')
   })
 
   it('the Dockerfile pins its base by digest, installs LibreOffice headless, pandoc and Thai fonts, and maps the Thai Office fonts', () => {
@@ -111,6 +114,36 @@ describe('the office sandbox image (1.99.3)', () => {
     for (const p of ['libreoffice-writer-nogui', 'libreoffice-calc-nogui', 'libreoffice-impress-nogui', 'pandoc', 'fonts-thai-tlwg', 'fonts-noto-core']) expect(df).toContain(p)
     const fonts = readFileSync(join(repo, 'ops/office/fonts.conf'), 'utf8')
     expect(fonts).toContain('<family>TH Sarabun New</family><prefer><family>Laksaman</family>')
+    // Security review of PR #198: Debian's security updates of the base image's own packages too (M1); not root by
+    // default, no setuid or setgid programs, nothing that needs the network (L2); the lockdown layer (L1).
+    expect(df).toContain('apt-get upgrade -y')
+    expect(df).toMatch(/^USER 65534:65534$/m)
+    expect(df).toContain('find / -xdev -perm /6000 -type f -exec chmod a-s {} +')
+    expect(df).not.toContain('ca-certificates')
+    expect(df).toContain('COPY yoda-lockdown.xcd /usr/lib/libreoffice/share/registry/yoda-lockdown.xcd')
+  })
+
+  it('security review of PR #198, L1: documents never run macros and never update links, finalized against the per-run profile', () => {
+    const xcd = readFileSync(join(repo, 'ops/office/yoda-lockdown.xcd'), 'utf8')
+    const prop = (name: string) => new RegExp(`<prop oor:name="${name}" oor:finalized="true"><value>([^<]*)</value></prop>`).exec(xcd)?.[1]
+    expect(prop('MacroSecurityLevel')).toBe('3')
+    expect(prop('DisableMacrosExecution')).toBe('true')
+    expect(prop('BlockUntrustedRefererLinks')).toBe('true')
+    // Never: 0 in Writer, 1 in Calc (their enums differ).
+    expect(/oor:name="Writer"[\s\S]*?<prop oor:name="Link" oor:finalized="true"><value>0</.test(xcd)).toBe(true)
+    expect(/oor:name="Calc"[\s\S]*?<prop oor:name="Link" oor:finalized="true"><value>1</.test(xcd)).toBe(true)
+  })
+
+  it('security review of PR #198, L4: an owner\'s image not pinned by digest is tested, with a warning; a pinned one without', async () => {
+    const run = world({}, [])
+    const own = office(await detectTools(file({ toolImages: { office: 'registry.example/own/office:2' } }), deps(run, new Set(), []), { only: ['office'] }))
+    expect(own).toMatchObject({ detected: true })
+    expect(own.detail).toContain('warning: toolImages.office (registry.example/own/office:2) is not pinned by digest')
+    const pinned = `registry.example/own/office@sha256:${'b'.repeat(64)}`
+    expect(office(await detectTools(file({ toolImages: { office: pinned } }), deps(run, new Set(), []), { only: ['office'] })).detail).not.toContain('warning')
+    expect(office(await detectTools(file(), deps(run, new Set(), []), { only: ['office'] })).detail).not.toContain('warning')
+    // tools list (--quick) says it too.
+    expect(office(await detectTools(file({ toolImages: { office: 'registry.example/own/office:2' } }), deps(run, new Set(['registry.example/own/office:2']), []), { only: ['office'], quick: true })).detail).toContain('not pinned by digest')
   })
 })
 

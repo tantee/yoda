@@ -787,16 +787,14 @@ describe('.github/workflows/release.yml (GitHub Releases + GHCR)', () => {
   })
 
   it('orders the jobs: images by digest, then the bundle pinning them is signed and verified, then tags, then the release', () => {
-    expect(Object.keys(jobs).sort()).toEqual(['bundle', 'images', 'images-dry', 'manifest', 'manifest-dry', 'meta', 'office-reuse', 'one-line-install', 'proxy-install', 'keycloak-install', 'runner-install', 'release', 'stores', 'tag', 'upgrade'].sort())
+    expect(Object.keys(jobs).sort()).toEqual(['bundle', 'images', 'images-dry', 'manifest', 'manifest-dry', 'meta', 'one-line-install', 'proxy-install', 'keycloak-install', 'runner-install', 'release', 'stores', 'tag', 'upgrade'].sort())
     expect(jobs['images-dry']!.needs).toBe('meta')
     expect(jobs['images-dry']!.if).toBe(DRY)
-    expect(jobs['office-reuse']!.needs).toBe('meta')
-    expect(jobs['office-reuse']!.if).toBe(REAL)
-    expect(jobs.images!.needs).toEqual(['meta', 'office-reuse'])
+    expect(jobs.images!.needs).toBe('meta')
     expect(jobs.images!.if).toBe(REAL)
     expect(jobs['manifest-dry']!.needs).toEqual(['meta', 'images-dry'])
     expect(jobs['manifest-dry']!.if).toBe(DRY)
-    expect(jobs.manifest!.needs).toEqual(['meta', 'office-reuse', 'images'])
+    expect(jobs.manifest!.needs).toEqual(['meta', 'images'])
     expect(jobs.manifest!.if).toBe(REAL)
     expect(jobs.bundle!.needs).toEqual(['meta', 'manifest-dry', 'manifest'])
     expect(jobs.bundle!.if).toBe('${{ !cancelled() && !failure() }}')
@@ -868,16 +866,15 @@ describe('.github/workflows/release.yml (GitHub Releases + GHCR)', () => {
   }
 
   it('runs every job of a release and of a dry run, by GitHub\'s rules (simulated: neither path publishes in CI)', () => {
-    expect(simulate(true)).toEqual(['bundle', 'images', 'manifest', 'meta', 'office-reuse', 'release', 'stores', 'tag'])
+    expect(simulate(true)).toEqual(['bundle', 'images', 'manifest', 'meta', 'release', 'stores', 'tag'])
     // A pre-release never goes to the stores; a failed GitHub Release stops them too.
-    expect(simulate(true, [], {}, true)).toEqual(['bundle', 'images', 'manifest', 'meta', 'office-reuse', 'release', 'tag'])
+    expect(simulate(true, [], {}, true)).toEqual(['bundle', 'images', 'manifest', 'meta', 'release', 'tag'])
     expect(simulate(true, ['release'])).not.toContain('stores')
     expect(simulate(false)).toEqual(['bundle', 'images-dry', 'keycloak-install', 'manifest-dry', 'meta', 'one-line-install', 'proxy-install', 'runner-install', 'upgrade'])
     // A failure anywhere stops what follows: nothing is tagged or released past a failed job.
-    expect(simulate(true, ['manifest'])).toEqual(['images', 'manifest', 'meta', 'office-reuse'])
-    expect(simulate(true, ['bundle'])).toEqual(['bundle', 'images', 'manifest', 'meta', 'office-reuse'])
-    expect(simulate(true, ['tag'])).toEqual(['bundle', 'images', 'manifest', 'meta', 'office-reuse', 'tag'])
-    expect(simulate(true, ['office-reuse'])).toEqual(['meta', 'office-reuse'])
+    expect(simulate(true, ['manifest'])).toEqual(['images', 'manifest', 'meta'])
+    expect(simulate(true, ['bundle'])).toEqual(['bundle', 'images', 'manifest', 'meta'])
+    expect(simulate(true, ['tag'])).toEqual(['bundle', 'images', 'manifest', 'meta', 'tag'])
     expect(simulate(false, ['images-dry'])).toEqual(['images-dry', 'meta'])
     expect(simulate(false, ['bundle'])).toEqual(['bundle', 'images-dry', 'manifest-dry', 'meta'])
     // one-line-install never runs on a release, also when everything before it succeeded or it lost its dry-run term.
@@ -890,7 +887,7 @@ describe('.github/workflows/release.yml (GitHub Releases + GHCR)', () => {
     expect(simulate(true, [], { 'one-line-install': "${{ !cancelled() && !failure() && needs.bundle.result == 'success' }}" })).toContain('one-line-install')
     // The conditions v1.1.0's first run had: tag and release skipped behind the skipped manifest-dry.
     const before = { tag: REAL, release: REAL }
-    expect(simulate(true, [], before)).toEqual(['bundle', 'images', 'manifest', 'meta', 'office-reuse'])
+    expect(simulate(true, [], before)).toEqual(['bundle', 'images', 'manifest', 'meta'])
   })
 
   it('gives a status check function to every job that waits, on its own path, for a job that path skips', () => {
@@ -913,7 +910,6 @@ describe('.github/workflows/release.yml (GitHub Releases + GHCR)', () => {
     expect(jobs.bundle!.permissions).toEqual({ contents: 'read' })
     expect(jobs['one-line-install']!.permissions).toEqual({ contents: 'read' })
     expect(jobs['proxy-install']!.permissions).toEqual({ contents: 'read' })
-    expect(jobs['office-reuse']!.permissions).toEqual({ contents: 'read', packages: 'read' })
     expect(jobs.images!.permissions).toEqual({ contents: 'read', packages: 'write' })
     expect(jobs.manifest!.permissions).toEqual({ contents: 'read', packages: 'write' })
     expect(jobs.tag!.permissions).toEqual({ contents: 'read', packages: 'write' })
@@ -1061,10 +1057,7 @@ describe('.github/workflows/release.yml (GitHub Releases + GHCR)', () => {
       expect(keep.env).toEqual({ NAME: '${{ matrix.name }}', DIGEST: '${{ steps.merge.outputs.digest }}' })
       expect(step(j, (s) => !!s.uses?.startsWith('actions/upload-artifact@')).with!.name).toBe('digest-${{ matrix.name }}')
     }
-    expect(jobs.manifest!.env).toEqual({
-      MERGE_PREFIX: '${{ needs.meta.outputs.prefix }}',
-      REUSE: "${{ matrix.name == 'office' && needs.office-reuse.outputs.digest || '' }}",
-    })
+    expect(jobs.manifest!.env).toEqual({ MERGE_PREFIX: '${{ needs.meta.outputs.prefix }}' })
     // The dry run merges in a registry on its own runner, after checking the archives kept their build digests.
     expect(jobs['manifest-dry']!.env).toEqual({ MERGE_PREFIX: 'localhost:5000/yoda' })
     expect(jobs['manifest-dry']!.services!.registry!.ports).toEqual(['5000:5000'])
@@ -1340,34 +1333,34 @@ describe('.github/workflows/release.yml (GitHub Releases + GHCR)', () => {
     expect(text).not.toMatch(/:latest\b/)
     // The office image: the one the signed runner names, tagged with the version and its source hash.
     const office = step('tag', (s) => s.name === 'tag the office image the signed runner names')
-    expect(office.env).toEqual({ OFFICE_SRC: '${{ needs.meta.outputs.office_src }}' })
     expect(office.run).toContain('"assets/yoda-runner-$VERSION.mjs"')
-    expect(office.run).toContain('docker buildx imagetools create -t "$PREFIX/office:$VERSION" -t "$PREFIX/office:$OFFICE_SRC" "$image"')
+    expect(office.run).toContain('docker buildx imagetools create -t "$PREFIX/office:$VERSION" -t "$PREFIX/office:$SHA_TAG" "$image"')
     expect(office.run).toContain('[ "$got" = "$digest" ] ||')
     expect(jobs.tag!.steps.findIndex((s) => s.name === 'read the digests from the signed bundle')).toBeLessThan(jobs.tag!.steps.indexOf(office))
   })
 
-  it('1.99.3: builds the office image (ops/office), reuses an unchanged one, tests it in a dry run, and stamps it into the runner', () => {
+  it('1.99.3: builds the office image (ops/office) in every release, probes the digests it pushed, and stamps it into the runner', () => {
     expect(wf.on.pull_request.paths).toContain('ops/office/**')
-    // The source hash: the folder's file names and bytes, the same on every runner.
-    expect(meta()).toContain('echo "office_src=src-$(cd ops/office && find . -type f | LC_ALL=C sort | xargs sha256sum | sha256sum | cut -c1-16)"')
-    expect(jobs.meta!.outputs!.office_src).toBe('${{ steps.meta.outputs.office_src }}')
-    // A release looks for the published src-<hash> (both architectures) and builds only without one.
-    const find = step('office-reuse', (s) => s.id === 'find')
-    expect(find.env).toEqual({ REF: '${{ needs.meta.outputs.prefix }}/office:${{ needs.meta.outputs.office_src }}' })
-    expect(find.run).toContain('[ "$platforms" = amd64,arm64 ]')
-    expect(jobs['office-reuse']!.outputs).toEqual({ digest: '${{ steps.find.outputs.digest }}' })
-    expect(jobs.images!.env).toEqual({ SKIP: "${{ matrix.image.name == 'office' && needs.office-reuse.outputs.digest != '' }}" })
-    for (const st of jobs.images!.steps) expect(st.if, st.name ?? st.uses).toBe("env.SKIP != 'true'")
-    const merge = step('manifest', (s) => s.id === 'merge').run!
-    expect(merge.indexOf('if [ -n "$REUSE" ]; then')).toBeLessThan(merge.indexOf('merge-image.sh'))
-    expect(step('manifest', (s) => s.uses?.startsWith('actions/download-artifact@') === true).if).toBe("env.REUSE == ''")
+    // Security review of PR #198, B1: no reuse of a registry tag (anyone with packages:write could move it).
+    expect(text).not.toMatch(/office-reuse|office_src|src-<hash|REUSE|SKIP/)
+    expect(jobs.images!.steps.every((st) => st.if === undefined || st.name === 'convert a Thai document in the office image pushed')).toBe(true)
+    // L3: the release probes the exact per-architecture digest it pushed, before uploading it for the merge.
+    const pushed = step('images', (s) => s.name === 'convert a Thai document in the office image pushed')
+    expect(pushed.if).toBe("matrix.image.name == 'office'")
+    expect(pushed.env).toEqual({ IMAGE: '${{ needs.meta.outputs.prefix }}/office@${{ steps.build.outputs.digest }}' })
+    expect(pushed.run).toContain('--network none --cap-drop ALL')
+    expect(pushed.run).toContain('sh -c "$(cat ops/office/probe.sh)"')
+    expect(pushed.run).toContain('sh -c "$(cat ops/office/lockdown-check.sh)"')
+    const names = jobs.images!.steps.map((st) => st.name ?? st.uses ?? '')
+    expect(names.indexOf(pushed.name!)).toBeGreaterThan(names.indexOf('keep the ${{ matrix.arch.name }} digest'))
+    expect(names.indexOf(pushed.name!)).toBeLessThan(jobs.images!.steps.findIndex((st) => st.uses?.startsWith('actions/upload-artifact@') === true))
     // A dry run converts a Thai document in each architecture's image as the runner's sandbox does.
     const probe = step('images-dry', (s) => s.name === 'convert a Thai document in the office image')
     expect(probe.if).toBe("matrix.image.name == 'office'")
     expect(probe.run).toContain('--network none --cap-drop ALL')
     expect(probe.run).toContain('sh -c "$(cat ops/office/probe.sh)"')
     expect(probe.run).toContain("grep -q 'Thai font'")
+    expect(probe.run).toContain('sh -c "$(cat ops/office/lockdown-check.sh)"')
     // The bundle builds the runner after the digests are in, naming the office image by digest.
     const steps = jobs.bundle!.steps
     const dl = steps.findIndex((s) => s.with?.pattern === 'digest-*')
@@ -1451,5 +1444,62 @@ describe('.github/workflows/stores.yml (a release to the stores by hand)', () =>
     expect(doc).toContain('### Only when the extension changed')
     expect(doc).toContain('extension-store-state.json')
     expect(read('apps/extension/scripts/store.ts')).toContain('Actions → Stores → Run workflow')
+  })
+})
+
+describe('.github/workflows/office-updates.yml (security review of PR #198, M1)', () => {
+  const text = read('.github/workflows/office-updates.yml')
+  const wf = parse(text) as { on: Record<string, any>; permissions: Record<string, string>; jobs: Record<string, { permissions: Record<string, string>; steps: { name?: string; id?: string; uses?: string; run?: string; if?: string }[] }> }
+
+  it('checks the latest release\'s office image every week, with read access and issues only: it builds, pushes and signs nothing', () => {
+    expect(wf.on.schedule).toEqual([{ cron: '17 3 * * 1' }])
+    expect(wf.on.workflow_dispatch ?? null).toBeNull()
+    expect(wf.permissions).toEqual({})
+    expect(Object.keys(wf.jobs)).toEqual(['check'])
+    expect(wf.jobs.check!.permissions).toEqual({ contents: 'read', packages: 'read', issues: 'write' })
+    for (const st of wf.jobs.check!.steps) if (st.uses) expect(st.uses).toMatch(/^[\w./-]+@[0-9a-f]{40}$/)
+    expect(text).not.toMatch(/secrets\.(?!GITHUB_TOKEN)/)
+    expect(text).not.toMatch(/docker (push|buildx)|minisign|imagetools create/)
+    const image = wf.jobs.check!.steps.find((st) => st.id === 'image')!.run!
+    expect(image).toContain('gh release view --repo "$REPO" --json tagName --jq .tagName')
+    expect(image).toContain('/office:${tag#v}"')
+    expect(wf.jobs.check!.steps.find((st) => st.id === 'check')!.run).toContain('sh .github/scripts/office-updates.sh "$IMAGE"')
+    // One open reminder at a time: refreshed, never duplicated.
+    const remind = wf.jobs.check!.steps.find((st) => st.name === 'open or refresh the reminder')!
+    expect(remind.if).toBe("steps.check.outputs.count != '' && steps.check.outputs.count != '0'")
+    expect(remind.run).toContain('gh issue edit "$num"')
+    expect(remind.run).toContain('gh issue create --repo "$REPO" --title "$title"')
+  })
+
+  it('office-updates.sh lists only the security updates apt would install (a stub docker, nothing pulled)', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'yoda-office-updates-'))
+    try {
+      writeFileSync(
+        join(dir, 'docker'),
+        [
+          '#!/bin/sh',
+          'echo "$*" > "$(dirname "$0")/args"',
+          "cat <<'X'",
+          'Reading package lists...',
+          'Inst libc6 [2.36-9+deb12u14] (2.36-9+deb12u15 Debian-Security:12/stable-security [arm64])',
+          'Inst libpam0g [1.5.2-6+deb12u2] (1.5.2-6+deb12u3 Debian-Security:12/stable-security [arm64]) []',
+          'Inst tzdata [2025b-0+deb12u1] (2025b-0+deb12u2 Debian:12.15/stable [all])',
+          'Conf libc6 (2.36-9+deb12u15 Debian-Security:12/stable-security [arm64])',
+          'X',
+        ].join('\n'),
+        { mode: 0o755 },
+      )
+      const r = spawnSync('sh', [`${root}.github/scripts/office-updates.sh`, 'example.invalid/office:1'], { env: { ...process.env, PATH: `${dir}:${process.env.PATH}` }, encoding: 'utf8' })
+      expect(r.status, r.stderr).toBe(0)
+      expect(r.stdout).toBe('libc6 2.36-9+deb12u14 -> 2.36-9+deb12u15\nlibpam0g 1.5.2-6+deb12u2 -> 1.5.2-6+deb12u3\n')
+      // As root (the image is not), apt asked inside the image itself.
+      expect(readFileSync(join(dir, 'args'), 'utf8')).toMatch(/^run --rm --user 0:0 --entrypoint sh example\.invalid\/office:1 -c apt-get update/)
+      writeFileSync(join(dir, 'docker'), '#!/bin/sh\necho "Reading package lists..."\n', { mode: 0o755 })
+      const none = spawnSync('sh', [`${root}.github/scripts/office-updates.sh`, 'x'], { env: { ...process.env, PATH: `${dir}:${process.env.PATH}` }, encoding: 'utf8' })
+      expect(none.status).toBe(0)
+      expect(none.stdout).toBe('')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })

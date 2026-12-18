@@ -360,7 +360,11 @@ runs Lua filters. Office runs only in the sandbox container.
 Debian, LibreOffice without its GUI, pandoc, and Thai fonts (the tlwg fonts and Noto Sans/Serif Thai). Documents that
 name TH Sarabun New or TH SarabunPSK get Laksaman, which has the same metrics; Angsana New, Cordia New and Browallia
 New get Kinnari, Loma and Garuda; Calibri, Cambria, Arial and Times New Roman get their metric-compatible free fonts.
-The runner names the image by digest, so a release only makes runners download it again when `ops/office` changed.
+The runner names the image by digest, and each release builds it again with Debian's current security updates, so
+runners download a new one (about 300 MB) with each runner upgrade; `docker image prune` removes the old ones.
+LibreOffice in it never runs a document's macros and never updates links to other files, and the image is not root
+by default and has no setuid programs. An owner's own image named by tag (not `@sha256:`) gets a warning, since a
+later pull could change it.
 `yoda-runner tools detect` downloads it and converts for real; `yoda-runner tools` and the upgrade only look. An
 image of your own (`"toolImages": { "office": "<image>" }`) must have `soffice`, `pandoc` and a Thai font:
 detection runs the same conversion in it.

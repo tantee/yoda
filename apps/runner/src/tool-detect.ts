@@ -277,6 +277,17 @@ const size = (tag: DetectableTool) => (tag === 'office' ? 'about 300 MB' : 'abou
  * (the upgrade then changes nothing).
  */
 async function probeContainerTag(tag: DetectableTool, s: DetectSettings, engine: Engine, deps: DetectDeps, run: DetectRun, quick: boolean): Promise<ToolStatus> {
+  const status = await probeContainerTagIn(tag, s, engine, deps, run, quick)
+  // Security review of PR #198, L4: an owner's image named by tag can change under the runner (any later pull).
+  const own = tag === 'browser' ? undefined : s.toolImages[tag]
+  if (own && !PINNED.test(own)) status.detail += `; warning: toolImages.${tag} (${own}) is not pinned by digest, so a later pull can change what tasks run: name it as <image>@sha256:<digest>`
+  return status
+}
+
+/** An image named by digest (what a pull cannot change). */
+export const PINNED = /@sha256:[0-9a-f]{64}$/
+
+async function probeContainerTagIn(tag: DetectableTool, s: DetectSettings, engine: Engine, deps: DetectDeps, run: DetectRun, quick: boolean): Promise<ToolStatus> {
   const rules = [...AUTO_RULES[tag]]
   const no = (detail: string): ToolStatus => ({ tag, detected: false, detail, rules: [] })
   const unknown = (detail: string): ToolStatus => ({ tag, detected: null, detail, rules: [] })

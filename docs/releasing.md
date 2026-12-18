@@ -324,12 +324,19 @@ gh api repos/docker/setup-buildx-action/git/ref/tags/v4.4.1 --jq .object.sha   #
 ```
 
 **The office image** (`ops/office`, 1.99.3). The runner's office sandbox: LibreOffice headless, pandoc and Thai
-fonts. Its Debian packages are not pinned, and a release reuses the image published for the same `ops/office`
-(job **office-reuse**, tag `src-<hash of the folder>`), so it is rebuilt only when that folder changes and runners
-download it again only then. To take Debian's security updates, bump `OFFICE_IMAGE_REVISION` in its Dockerfile (or
-its base image's tag and digest) in a pull request: the dry run builds it for both architectures and converts a Thai
-document in it (`ops/office/probe.sh`), and the next release publishes it and names it in the runner it builds. The
-**tag** job tags the image the signed runner names `<version>` and `src-<hash>`.
+fonts. Its Debian packages are not pinned: every release builds it again (`apt-get upgrade` included), so a release
+carries Debian's current security updates, and the runner that release builds names the new digest. A release never
+reuses an image it did not build itself: a registry tag can be moved by any workflow with `packages: write`, so it is
+never trusted input (security review of PR #198, B1). The release converts a Thai document in each architecture's
+pushed digest before merging and signing it (`ops/office/probe.sh`, job **images**), and the **tag** job tags the
+image the signed runner names `<version>` and `sha-<commit>`. The base image (`debian:<exact tag>@sha256:…`) is bumped
+like the others.
+
+**Office image updates** (`.github/workflows/office-updates.yml`, Mondays, or by hand). It pulls the office image of
+the latest release and lists the Debian security updates it lacks (`.github/scripts/office-updates.sh`). When there
+are some, it opens the issue *Office image: Debian security updates are waiting*, or refreshes the open one. Cut a
+release to ship them, then close the issue. It uses only the job token (`contents: read`, `packages: read`,
+`issues: write`) and builds, pushes and signs nothing.
 
 **Caddy.** It is pulled on the deploy hosts, not built, so the release images do not change with it, but the
 signed bundle carries the compose file that names it. Take a Caddy release at least two weeks old with no open

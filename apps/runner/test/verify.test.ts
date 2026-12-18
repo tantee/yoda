@@ -247,6 +247,8 @@ describe('helpers', () => {
       'run --rm --name c --network none --cap-drop ALL --security-opt no-new-privileges --pids-limit 1024 --memory 2g --cpus 1 --tmpfs /tmp:rw,exec,size=4g --user 501:20 -e CI=true -e HOME=/tmp/home -e NPM_CONFIG_REGISTRY -v /w/run:/w/run -v /w/clone/.git:/w/clone/.git:ro -w /w/run node:22 sh -c pnpm test',
     )
     expect(containerArgs({ name: 'c', image: 'i', dir: '/d', readOnly: [], network: true, memory: '1g', cpus: 2, pass: [], command: 'x', uid: 0 })).not.toContain('--user')
+    // 1.99.3: root named (rootless Docker, a root runner), so an image whose USER is not root still writes as the runner.
+    expect(containerArgs({ name: 'c', image: 'i', dir: '/d', readOnly: [], network: true, memory: '1g', cpus: 2, pass: [], command: 'x', asRoot: true }).join(' ')).toContain('--user 0:0')
   })
 
   it('planChecks: off by default, none needs the admin, a container needs its engine', async () => {

@@ -1640,8 +1640,9 @@ Runners work the AI tasks that need a repository; see [docs/development.md, "Run
   the ones they added in `agentToolsAuto`. **Only tags whose commands run in the sandbox container are added by
   themselves** (security review of PR #194, B1): `browser` when Docker or Podman answers (`docker info`, `podman
   info`), has or pulls `mockupImage` (pinned by digest) and runs it as the renderer does (`--network none`,
-  `verifyMemory`, `verifyCpus`, `--pids-limit`, the runner's user: `--user <uid>:<gid>` on a rootful engine, none on
-  rootless Docker, `--userns=keep-id` on rootless Podman) with Playwright's Chromium headless writing a page into the
+  `verifyMemory`, `verifyCpus`, `--pids-limit`, the runner's user: `--user <uid>:<gid>` on a rootful engine, `--user 0:0` on
+  rootless Docker and for a runner that is root (1.99.3: named, for images that are not root by default, like the office
+  image), `--userns=keep-id` on rootless Podman) with Playwright's Chromium headless writing a page into the
   mounted folder as a file the runner's user owns; `python`, `node` and `office` as `["sandbox"]` when the engine runs
   the command in the tag's image (`toolImages`; defaults: the digest-pinned `python:3.12-bookworm` and
   `node:22-bookworm`, and since 1.99.3 for office the release's own `ghcr.io/tantee/yoda/office@sha256:…`, built from
