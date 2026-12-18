@@ -26,7 +26,7 @@ import { people, tasks, workItems, workspacePins, workspaces, workspaceVersions 
 import { recordEvent, runWork, type WorkCtx, type WorkDeps } from '../work/context.js'
 import { definitionOf, isPmOrLead, lockItem, sendBackWorkItem, taskDefinition } from '../work/engine.js'
 import { projectLanguages } from '../ai/language.js'
-import { canEditWorkspace, lockWorkspace, projectArchived, putVersion, requireOpenProject, versionOf, visibleWorkspace, type WorkspaceRow } from './service.js'
+import { canAgreeWorkspace, canEditWorkspace, lockWorkspace, projectArchived, putVersion, requireOpenProject, versionOf, visibleWorkspace, type WorkspaceRow } from './service.js'
 import { boundWorkspaces, workspaceKindOf } from './enabled.js'
 
 /**
@@ -142,7 +142,7 @@ export async function rebaseWorkspace(deps: WorkDeps, me: Me, id: string): Promi
   return runWork(deps, { id: me.id, kind: 'person' }, async (ctx) => {
     const ws = await lockWorkspace(ctx.tx, id)
     await requireOpenProject(ctx.tx, ws.projectId)
-    if (!(await canEditWorkspace(ctx.tx, me, ws))) throw forbidden()
+    if (!(await canAgreeWorkspace(ctx.tx, me, ws))) throw forbidden()
     const n = await rebaseLocked(ctx, deps.config, ws, { kind: 'person', id: me.id })
     if (n === null) throw invalidState('nothing_newer')
     return { n }
@@ -277,7 +277,7 @@ export async function sendBackFromDesign(deps: WorkDeps, me: Me, id: string, inp
     await lockItem(ctx.tx, ws0.workItemId)
     const ws = await lockWorkspace(ctx.tx, ws0.id)
     await requireOpenProject(ctx.tx, ws.projectId)
-    if (!(await canEditWorkspace(ctx.tx, me, ws))) throw forbidden()
+    if (!(await canAgreeWorkspace(ctx.tx, me, ws))) throw forbidden()
     const step = await sendBackStep(ctx.tx, ws)
     if (!step?.current) throw invalidState('not_a_send_back_step')
     const head = WorkspaceModel.parse((await versionOf(ctx.tx, ws.id, ws.headN)).model)
@@ -315,7 +315,7 @@ export async function sendBackFromDesign(deps: WorkDeps, me: Me, id: string, inp
 export async function designInfo(db: Db, me: Me, ws: WorkspaceRow, head: WorkspaceModel): Promise<DesignInfo> {
   const rws = await requirementsWorkspaceOf(db, ws.workItemId)
   const newer = rws?.agreedN && (head.basedOn?.workspaceId !== rws.id || (head.basedOn?.n ?? 0) < rws.agreedN) ? rws.agreedN : null
-  const editor = await canEditWorkspace(db, me, ws)
+  const editor = await canAgreeWorkspace(db, me, ws)
   const step = editor ? await sendBackStep(db, ws) : null
   // Who may send back is the step's rule (sendBackWorkItem): a PM, or someone working an open task of the step.
   const [item] = await db.select({ projectId: workItems.projectId, streamId: workItems.streamId }).from(workItems).where(eq(workItems.id, ws.workItemId))

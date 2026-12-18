@@ -6,7 +6,7 @@ import { events, tasks, workspaceScreenPins, workspaceScreens } from '../src/db/
 import { InlineJobQueue } from '../src/jobs/queue.js'
 import { LiveBus } from '../src/live/bus.js'
 import { resetDb, testConfig, testDb, seedWorkflow193 } from './helpers.js'
-import { acceptStepAdvance, auth, login, makeApp, type Who } from './support.js'
+import { acceptStepAdvance, auth, withRev, login, makeApp, type Who } from './support.js'
 
 /**
  * The hand editor of the mock screens (1.96.0): a page a person edited is saved as the screen's next round through the
@@ -24,7 +24,7 @@ let outsider: Who
 let nurse: Who
 let other: Who
 
-const call = (who: Who, method: 'GET' | 'POST' | 'PUT', url: string, payload?: unknown) => app.inject({ method, url, headers: auth(who), payload: payload as object | undefined })
+const call = async (who: Who, method: 'GET' | 'POST' | 'PUT', url: string, payload?: unknown) => app.inject({ method, url, headers: auth(who), payload: (await withRev(url, payload)) as object | undefined })
 
 async function boot() {
   queue = new InlineJobQueue({
@@ -152,6 +152,27 @@ describe('requirements workspace: the hand editor of the mock screens', { timeou
     const ask = sketchAnswer(SKETCH)
     expect((await call(ba, 'POST', `/workspaces/${ws.id}/screens/sketch`, { screen: 'S-1', request: 'ปรับ' })).statusCode).toBe(200)
     expect((ask.mock.calls[0]![0] as { prompt: string }).prompt).toContain('นัดของฉัน (แก้มือ)')
+  })
+
+  it('1.98.0 (#187 review, R1): a hand save names its base revision; a fold of the screen since the page read it is refused', async () => {
+    const { ws, round } = await sketched()
+    const missing = await hand(ba, ws, { screen: 'S-1', baseRoundId: round.id, base: ws.headN, rev: undefined, html: SKETCH })
+    expect(missing.statusCode).toBe(400)
+    expect(missing.json()).toMatchObject({ error: 'bad_request', reason: 'rev_required' })
+    // The BA edits something else (a version of their own), then the screen's title: it folds into that version.
+    let r = await call(ba, 'POST', `/workspaces/${ws.id}/ops`, { base: ws.headN, rev: ws.headRev, ops: [{ op: 'update', id: 'US-1', fields: { want: 'ดูนัดของฉัน' } }] })
+    expect(r.statusCode, r.body).toBe(200)
+    const read = (r.json() as { workspace: WorkspaceFullView }).workspace
+    r = await call(ba, 'POST', `/workspaces/${ws.id}/ops`, { base: read.headN, rev: read.headRev, ops: [{ op: 'update', id: 'S-1', fields: { title: 'นัดทั้งหมด' } }] })
+    const folded = (r.json() as { workspace: WorkspaceFullView }).workspace
+    expect(folded.headN).toBe(read.headN)
+    expect(folded.headRev).not.toBe(read.headRev)
+    // Another tab still on the version as it was: refused, as /ops refuses; on the revision as it is now, kept.
+    const stale = await hand(ba, ws, { screen: 'S-1', baseRoundId: round.id, base: read.headN, rev: read.headRev, html: SKETCH })
+    expect(stale.statusCode).toBe(409)
+    expect(stale.json()).toMatchObject({ reason: 'changed_since', ids: ['S-1'] })
+    const fresh = await hand(ba, ws, { screen: 'S-1', baseRoundId: round.id, base: folded.headN, rev: folded.headRev, html: SKETCH })
+    expect(fresh.statusCode, fresh.body).toBe(200)
   })
 
   it('never saves over a newer page or the model changed since, nor while the AI sketches the screen', async () => {

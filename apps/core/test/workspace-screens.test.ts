@@ -8,7 +8,7 @@ import { InlineJobQueue } from '../src/jobs/queue.js'
 import { LiveBus } from '../src/live/bus.js'
 import { bangkokDay } from '../src/work/briefing.js'
 import { resetDb, testConfig, testDb, seedWorkflow193 } from './helpers.js'
-import { acceptStepAdvance, auth, login, makeApp, type Who } from './support.js'
+import { acceptStepAdvance, auth, withRev, login, makeApp, type Who } from './support.js'
 
 /**
  * Requirements workspace phase 2 (1.93.0, docs/design/requirements-workspace.md §13): screens sketched by the AI and
@@ -25,7 +25,7 @@ let outsider: Who
 let nurse: Who
 let other: Who
 
-const call = (who: Who, method: 'GET' | 'POST' | 'PUT', url: string, payload?: unknown) => app.inject({ method, url, headers: auth(who), payload: payload as object | undefined })
+const call = async (who: Who, method: 'GET' | 'POST' | 'PUT', url: string, payload?: unknown) => app.inject({ method, url, headers: auth(who), payload: (await withRev(url, payload)) as object | undefined })
 
 async function boot() {
   queue = new InlineJobQueue({

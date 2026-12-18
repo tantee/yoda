@@ -1007,6 +1007,31 @@ requester any more.
   steps and the test cases read). Questions still waiting on the requester are closed (their page says they are no
   longer needed). The requester's sign-off (*Sign off the scope*, *Approve requirements*) stays its own task after it.
 
+### Teammates in a workspace (1.98)
+
+A requirements or design workspace can have co-editors besides its owner (the person the step's task is assigned to).
+
+- **Add a teammate.** The **ทีม** (*Team*) menu above the workspace lists the owner, the co-editors and the project's
+  BA, PM and SA, who could already edit. The owner, a PM or an admin adds up to 8 members of the project, with an
+  optional note; each gets a notification (also by email, LINE or Telegram). Remove a teammate from the same menu; a
+  teammate can leave.
+- **What a teammate does.** Edit, ask the AI, pin, edit mock screens by hand and read every version. Agreeing a
+  version, asking the requester, sending back, rebasing the design and handing in the step stay with the owner (and
+  the BA, PM or SA as before): one task, one owner.
+- **Who is here.** Avatars show who has the workspace open; hover one to see the tab and element they are on. A small
+  ring beside a story or tree id means someone else has it open, a dot that they are editing it. The page refreshes
+  by itself when someone else saves; an open editor is never replaced (a note says a newer version arrived). If the
+  live connection drops, the page says it is offline and looks again every 20 seconds.
+- **One chat.** Everyone shares the AI chat; each message shows who wrote it. The AI takes one turn at a time: while
+  it works for someone, everyone sees whose turn it is and waits. The person who asked, the owner or a PM can stop it.
+  Type **@** to mention someone on the team; they get a notification.
+- **History by person.** History shows each version's author and filters by person; beside **ยืนยันฉบับนี้** the
+  workspace says who edited since the last agreed version.
+- **Mock screens one at a time.** Opening the hand editor holds that screen for you; others see a lock and wait. The
+  owner, a PM or an admin can take it over.
+- **Reassigning.** When the step is reassigned, the new assignee becomes the owner and the team stays. The previous
+  owner stays a co-editor for 7 days unless the new owner keeps them or removes them.
+
 ### The AI coordinator: watching phases (1.57)
 
 The **AI coordinator** (ผู้ประสานงาน AI) keeps an eye on an item's phases the way a lead engineer would, so nobody has

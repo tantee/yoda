@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { WorkspaceModel, type WorkspaceView, type WsListKey } from './workspace.js'
+import type { WorkspaceTeamPart } from './workspace-team.js'
 
 /**
  * The requirements workspace, phase 2 (1.93.0, docs/design/requirements-workspace.md §8, §6.3, §3.3): screen sketches
@@ -115,8 +116,8 @@ export const WorkspaceScreensPart = z.object({
   polish: z.boolean().default(false),
 })
 export type WorkspaceScreensPart = z.infer<typeof WorkspaceScreensPart>
-/** `GET /workspaces/:id` as the page reads it (1.93.0). */
-export type WorkspaceFullView = WorkspaceView & WorkspaceScreensPart
+/** `GET /workspaces/:id` as the page reads it (1.93.0; 1.98.0 adds the team). */
+export type WorkspaceFullView = WorkspaceView & WorkspaceScreensPart & WorkspaceTeamPart
 
 /** `GET /workspaces/:id/screens/:roundId`: the page, wrapped by Yoda (CSP, no network, its own small script). */
 export const WorkspaceMockDoc = z.object({ id: z.string().uuid(), screenKey: z.string(), doc: z.string(), states: z.array(z.object({ id: z.string(), label: z.string() })) })
@@ -133,6 +134,8 @@ export const WorkspaceHandScreenInput = z.object({
   screen: z.string().regex(/^S-\d{1,4}$/),
   baseRoundId: z.string().uuid(),
   base: z.number().int().min(1),
+  /** 1.98.0: the base's revision as the page read it (`headRev`), required as on `/ops` (#187 review, R1). */
+  rev: z.string().min(1).max(64),
   /** The whole page (`<!doctype html><html><head>…</head><body>…</body></html>`). */
   html: z.string().min(1).max(MOCK_HTML_MAX_BYTES),
   alternativeId: z.string().uuid().nullable().optional(),

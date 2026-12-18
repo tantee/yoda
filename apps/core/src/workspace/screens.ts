@@ -22,6 +22,7 @@ import {
   type WorkspaceScreenRound,
   type WorkspaceScreensPart,
   type WorkspaceHandScreenInput,
+  type WsDiffEntry,
   type WsScreen,
 } from '@yoda/shared'
 import { and, asc, desc, eq, inArray, isNull, ne, notInArray, sql } from 'drizzle-orm'
@@ -44,7 +45,8 @@ import { bangkokDay } from '../work/briefing.js'
 import { alternativesOf } from './alternatives.js'
 import { sanitizeIsolated } from './mock-isolated.js'
 import { maskMockData, mockDataProblems, mockDocument, rememberSanitized, storedMock, type MockPeople } from './mock.js'
-import { aiBlocked, alternativeOf, canEditWorkspace, headOf, lockAlternative, lockWorkspace, putVersion, requireEdit, versionOf, visibleWorkspace, type WorkspaceDeps, type WorkspaceRow } from './service.js'
+import { screenHeldByOther } from './team.js'
+import { aiBlocked, alternativeOf, canEditWorkspace, headOf, lockAlternative, lockWorkspace, putVersion, refoldedSince, requireEdit, versionOf, visibleWorkspace, type WorkspaceDeps, type WorkspaceRow } from './service.js'
 
 /**
  * The mock UI of the requirements workspace (1.93.0, docs/design/requirements-workspace.md §8): sketches by the built-in
@@ -531,13 +533,17 @@ async function saveHand(deps: ScreensDeps, me: Me, id: string, input: WorkspaceH
     const head = WorkspaceModel.parse((await versionOf(ctx.tx, ws.id, headN)).model)
     const at = head.screens.findIndex((s) => s.id === input.screen)
     if (at < 0) throw unprocessable('unknown_screen')
-    if (input.base !== headN) {
-      const baseV = await versionOf(ctx.tx, ws.id, input.base).catch(() => null)
-      if (!baseV) throw unprocessable('unknown_version')
-      // A newer page alone (its `page` round) is the round check's below: it says the page changed, not the screen.
-      if (diffModels(WorkspaceModel.parse(baseV.model), head).some((c) => c.id === input.screen && (c.change !== 'changed' || c.fields.some((f) => f !== 'page')))) {
-        throw new HttpError(409, { error: 'invalid_state', reason: 'changed_since', ids: [input.screen], version: headN })
-      }
+    // 1.98.0: someone else has this screen open in the hand editor (D10): a whole page is saved, so it is theirs now.
+    const held = await screenHeldByOther(ctx.tx, me, ws.id, input.screen)
+    if (held) throw new HttpError(409, { error: 'invalid_state', reason: 'screen_locked', holder: held.name })
+    const baseV = await versionOf(ctx.tx, ws.id, input.base).catch(() => null)
+    if (!baseV) throw unprocessable('unknown_version')
+    // A newer page alone (its `page` round) is the round check's below: it says the page changed, not the screen.
+    const screenMoved = (c: WsDiffEntry) => c.id === input.screen && (c.change !== 'changed' || c.fields.some((f) => f !== 'page'))
+    // 1.98.0 (#187 review, R1): a fold into the base since the page read it (`rev`) counts as changed since too.
+    const refold = await refoldedSince(ctx.tx, ws.id, baseV, input.rev, line)
+    if ((input.base !== headN && diffModels(WorkspaceModel.parse(baseV.model), head).some(screenMoved)) || refold.some(screenMoved)) {
+      throw new HttpError(409, { error: 'invalid_state', reason: 'changed_since', ids: [input.screen], version: headN })
     }
     const lineId = line?.id ?? null
     const rows = await ctx.tx

@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, ref, useI18n } from '#imports'
-import { changeMap, kindOfId, type ChatStep, type WorkspaceAlternative, type WorkspaceAskPreview, type WorkspaceDocument, type WorkspaceFullView, type WorkspaceMockDoc, type WorkspaceModel, type ScreenPinInput, type WsChange, type WsDiffEntry, type WsKind, type WsOp } from '@yoda/shared'
+import { computed, inject, ref, useI18n, watch } from '#imports'
+import { changeMap, kindOfId, type ChatStep, type WorkspaceAlternative, type WorkspaceAskPreview, type WorkspaceDocument, type WorkspaceView, type WorkspaceScreensPart, type WorkspaceTeamPart, type WorkspaceMockDoc, type WorkspaceModel, type ScreenPinInput, type WsChange, type WsDiffEntry, type WsKind, type WsOp } from '@yoda/shared'
 import { useDisplay } from 'vuetify'
+import { mentionable, WORKSPACE_TEAM } from '~/utils/workspaceTeam'
 
 /**
  * The requirements workspace (1.89.0, docs/design/requirements-workspace.md §8): the chat on the left, the requirement
@@ -11,7 +12,8 @@ import { useDisplay } from 'vuetify'
  * alternatives (a named line of versions picked in the top bar; only the main line is agreed).
  */
 const props = defineProps<{
-  view: WorkspaceFullView
+  /** 1.98.0: with the team part when the page reads core (the mockup's samples have none). */
+  view: WorkspaceView & WorkspaceScreensPart & Partial<WorkspaceTeamPart>
   /** The version looked at (the head unless one is picked in the history) and its model. */
   viewing: number
   model: WorkspaceModel
@@ -37,7 +39,7 @@ const props = defineProps<{
   initialDiagramView?: 'canvas' | 'picture'
 }>()
 const emit = defineEmits<{
-  send: [text: string]
+  send: [text: string, mentions: string[]]
   view: [n: number]
   restore: [n: number]
   agree: [n: number]
@@ -50,7 +52,7 @@ const emit = defineEmits<{
   download: []
   sketch: [screen: string, request: string]
   /** A mock page edited by hand (1.96.0); `done` gets '' when it was kept, else the error to show. */
-  hand: [input: { screen: string; baseRoundId: string; base: number; html: string }, done: (error: string) => void]
+  hand: [input: { screen: string; baseRoundId: string; base: number; rev: string; html: string }, done: (error: string) => void]
   polish: [screens: string[], note: string]
   pin: [input: ScreenPinInput]
   pinAction: [id: string, action: 'resolve' | 'question' | 'reopen']
@@ -110,6 +112,26 @@ function save(ops: WsOp[]) {
     if (ok) editing.value = false
   })
 }
+
+// 1.98.0, teammates: tell the team where the viewer is (the tab, the element open in the editor); who may agree.
+const teamCtx = inject(WORKSPACE_TEAM, null)
+const canAgree = computed(() => props.view.canAgree ?? props.view.canEdit)
+const people = computed(() => mentionable(teamCtx?.part.value, teamCtx?.meId.value ?? null))
+const editedSince = computed(() => {
+  const e = props.view.editedSinceAgreed
+  if (!e) return ''
+  return [...e.names, ...(e.ai ? [t('workspace.team.ai')] : [])].join(', ')
+})
+watch(
+  [tab, pane, editing, target],
+  () =>
+    teamCtx?.report({
+      tab: phone.value && pane.value === 'chat' ? 'chat' : tab.value,
+      elementId: editing.value && target.value?.id && /^[A-Z]{1,4}-\d{1,5}$/.test(target.value.id) ? target.value.id : null,
+      editing: editing.value && !!target.value?.id,
+    }),
+  { immediate: true },
+)
 defineExpose({ open })
 function pickVersion(n: number) {
   emit('view', n)
@@ -169,7 +191,8 @@ const tabs = computed(() => [
             </template>
           </v-list>
         </v-menu>
-        <v-btn v-if="view.canEdit && atHead && !viewingAgreed && !line" variant="outlined" prepend-icon="mdi-check-decagram" :loading="saving" data-testid="ws-agree" @click="emit('agree', view.headN)">{{ t('workspace.agree') }}</v-btn>
+        <span v-if="canAgree && atHead && !viewingAgreed && editedSince" class="text-caption text-medium-emphasis ws-edited-since" data-testid="ws-edited-since">{{ t('workspace.team.editedSince', { names: editedSince }) }}</span>
+        <v-btn v-if="canAgree && atHead && !viewingAgreed && !line" variant="outlined" prepend-icon="mdi-check-decagram" :loading="saving" data-testid="ws-agree" @click="emit('agree', view.headN)">{{ t('workspace.agree') }}</v-btn>
         <v-btn color="primary" variant="flat" prepend-icon="mdi-file-document-outline" data-testid="ws-make-doc" @click="emit('document')">{{ t('workspace.makeDoc') }}</v-btn>
       </div>
     </header>
@@ -197,11 +220,12 @@ const tabs = computed(() => [
         class="ws-body__chat"
         :messages="view.messages"
         :ai="{ ...view.ai, busy: chat.busy || view.ai.busy }"
-        :busy="chat.busy"
+        :busy="chat.busy || !!view.turn"
         :working="chat.working"
+        :people="people"
         :error="chat.error"
         :alt-names="altNames"
-        @send="(s: string) => emit('send', s)"
+        @send="(s: string, m: string[]) => emit('send', s, m)"
         @version="pickVersion"
       />
       <div v-show="noChat || !phone || pane === 'visual'" class="ws-body__main">
@@ -242,8 +266,9 @@ const tabs = computed(() => [
           :initial-device="initialDevice"
           :initial-edit="initialEdit"
           :base="view.headN"
+          :rev="view.headRev"
           :changes="changes"
-          @hand="(i: { screen: string; baseRoundId: string; base: number; html: string }, done: (error: string) => void) => emit('hand', i, done)"
+          @hand="(i: { screen: string; baseRoundId: string; base: number; rev: string; html: string }, done: (error: string) => void) => emit('hand', i, done)"
           @sketch="(s: string, r: string) => emit('sketch', s, r)"
           @polish="(s: string[], n: string) => emit('polish', s, n)"
           @pin="(p: ScreenPinInput) => emit('pin', p)"
@@ -276,6 +301,7 @@ const tabs = computed(() => [
           :viewing="viewing"
           :diff="diff"
           :can-edit="view.canEdit"
+          :can-agree="canAgree"
           :busy="saving"
           :alt-names="altNames"
           @view="(n: number) => emit('view', n)"
@@ -315,7 +341,8 @@ const tabs = computed(() => [
 .ws-top__title { flex: 1; min-width: 260px; }
 .ws-top__title h1 { margin: 0 0 6px; font-weight: 600; }
 .ws-top__chips { display: flex; gap: 6px; flex-wrap: wrap; }
-.ws-top__actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.ws-top__actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.ws-edited-since { max-width: 280px; }
 .ws-body { display: grid; grid-template-columns: 360px minmax(0, 1fr); gap: 16px; align-items: start; }
 .ws-body__chat { position: sticky; top: 76px; height: calc(100vh - 200px); min-height: 480px; border: 1px solid rgb(var(--v-theme-on-surface), 0.1); border-radius: 10px; overflow: hidden; }
 .ws-body__main { min-width: 0; }

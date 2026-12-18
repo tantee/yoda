@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, ref, useDateFormat, useI18n, watch } from '#imports'
-import { shown, type WorkspaceMockDoc, type WorkspaceModel, type ScreenPin, type ScreenPinInput, type WorkspaceScreenRound, type WsChange } from '@yoda/shared'
+import { computed, inject, onBeforeUnmount, ref, useDateFormat, useI18n, watch } from '#imports'
+import { shown, WORKSPACE_HEARTBEAT_MS, type WorkspaceMockDoc, type WorkspaceModel, type ScreenPin, type ScreenPinInput, type WorkspaceScreenRound, type WsChange } from '@yoda/shared'
 import { clickThrough, pinsOfScreen, screenRows } from '~/utils/mockFrame'
+import { WORKSPACE_TEAM } from '~/utils/workspaceTeam'
 
 /**
  * The mock UI tab (หน้าจอจำลอง, requirements workspace §4.3, §8): the screens of the version on the left with the
@@ -26,6 +27,8 @@ const props = defineProps<{
   initialDevice?: 'desktop' | 'phone'
   /** The version a hand edit is made from (the head looked at), and what changed in it (screens marked). */
   base?: number
+  /** The base's revision as read (`headRev`), sent back with a hand save (1.98.0: required). */
+  rev?: string
   changes?: Map<string, WsChange> | null
   /** Open the hand editor on the first screen's page with this element selected (the mockup's screenshots). */
   initialEdit?: string
@@ -39,7 +42,7 @@ const emit = defineEmits<{
   add: []
   image: [attachmentId: string, title: string]
   /** A page edited by hand; `done` gets '' when it was kept, else what went wrong (the editor stays open). */
-  hand: [input: { screen: string; baseRoundId: string; base: number; html: string }, done: (error: string) => void]
+  hand: [input: { screen: string; baseRoundId: string; base: number; rev: string; html: string }, done: (error: string) => void]
 }>()
 const { t } = useI18n()
 const { dateTime } = useDateFormat()
@@ -90,25 +93,54 @@ watch(
   { immediate: true },
 )
 // ---- the hand editor (1.96.0): it keeps the page it started from, whatever arrives meanwhile
-const editing = ref<{ screen: string; roundId: string; doc: string; base: number } | null>(null)
+const editing = ref<{ screen: string; roundId: string; doc: string; base: number; rev: string } | null>(null)
 const handBusy = ref(false)
 const handError = ref('')
 const handDirty = ref(false)
 const stale = computed(() => !!editing.value && row.value?.ready?.id !== editing.value.roundId)
-function startEdit() {
+// 1.98.0: one person at a time edits a screen by hand (the soft lock, D10); the page's team context takes it.
+const team = inject(WORKSPACE_TEAM, null)
+const lockOf = (key: string) => team?.part.value?.screenLocks.find((l) => l.screenKey === key && !l.mine) ?? null
+const locked = ref<{ holder: string; canTakeOver: boolean } | null>(null)
+let lockTimer: ReturnType<typeof setInterval> | null = null
+async function startEdit(takeOver = false) {
   const r = row.value?.ready
   if (!r || !doc.value || doc.value.id !== r.id || !selected.value) return
-  editing.value = { screen: selected.value, roundId: r.id, doc: doc.value.doc, base: props.base ?? 0 }
+  const key = selected.value
+  if (team) {
+    const res = await team.lockScreen(key, takeOver)
+    if (!res.ok) return void (locked.value = { holder: res.holder, canTakeOver: res.canTakeOver })
+  }
+  locked.value = null
+  if (selected.value !== key || row.value?.ready?.id !== r.id || !doc.value) return team?.unlockScreen(key)
+  editing.value = { screen: key, roundId: r.id, doc: doc.value.doc, base: props.base ?? 0, rev: props.rev ?? '' }
   handError.value = ''
   pinMode.value = false
   through.value = false
 }
+watch(selected, () => (locked.value = null))
+watch(editing, (now, before) => {
+  if (before && before.screen !== now?.screen) team?.unlockScreen(before.screen)
+  if (lockTimer) clearInterval(lockTimer)
+  lockTimer = null
+  team?.report({ tab: 'screens', elementId: now?.screen ?? null, editing: !!now })
+  if (!now || !team) return
+  // The editor's heartbeat keeps the lock; when someone took it over, the editor says so (its edits stay to copy).
+  lockTimer = setInterval(async () => {
+    const res = await team.lockScreen(now.screen)
+    if (!res.ok) handError.value = t('workspace.team.locked', { name: res.holder })
+  }, WORKSPACE_HEARTBEAT_MS)
+})
+onBeforeUnmount(() => {
+  if (lockTimer) clearInterval(lockTimer)
+  if (editing.value) team?.unlockScreen(editing.value.screen)
+})
 function saveHand(html: string) {
   const e = editing.value
   if (!e) return
   handBusy.value = true
   handError.value = ''
-  emit('hand', { screen: e.screen, baseRoundId: e.roundId, base: e.base, html }, (err) => {
+  emit('hand', { screen: e.screen, baseRoundId: e.roundId, base: e.base, rev: e.rev, html }, (err) => {
     handBusy.value = false
     if (err) handError.value = err
     else editing.value = null
@@ -182,7 +214,7 @@ const statusText = (r: WorkspaceScreenRound | null) => {
       <div v-else class="ws-screens__grid" :class="{ 'ws-screens__grid--editing': editing }">
         <nav v-if="!editing" class="ws-screens__list" :aria-label="t('workspace.screens.title')">
           <button v-for="r in rows" :key="r.id" type="button" class="ws-screens__item" :class="{ 'ws-screens__item--on': r.id === selected, 'ws-new': changes?.get(r.id) === 'added', 'ws-changed': changes?.get(r.id) === 'changed' }" :data-testid="`ws-screen-${r.id}`" @click="selected = r.id">
-            <span class="ws-screens__name"><b>{{ r.id }}</b> {{ r.title }}<WorkspaceChangeMark :change="changes?.get(r.id)" class="ml-1" :data-testid="`ws-screen-changed-${r.id}`" /></span>
+            <span class="ws-screens__name"><b>{{ r.id }}</b> {{ r.title }}<WorkspaceOthersOn :id="r.id" /><v-icon v-if="lockOf(r.id)" icon="mdi-lock-outline" size="14" class="ml-1" :title="t('workspace.team.locked', { name: lockOf(r.id)!.name })" :data-testid="`ws-screen-locked-${r.id}`" /><WorkspaceChangeMark :change="changes?.get(r.id)" class="ml-1" :data-testid="`ws-screen-changed-${r.id}`" /></span>
             <span class="text-caption text-medium-emphasis">{{ statusText(r.ready ?? r.pending) }}<template v-if="r.pending && r.ready"> · {{ statusText(r.pending) }}</template></span>
             <span v-if="r.stories.length" class="ws-screens__stories">
               <span v-for="sid in r.stories.slice(0, 4)" :key="sid" class="ws-screens__story">{{ sid }}</span>
@@ -201,7 +233,7 @@ const statusText = (r: WorkspaceScreenRound | null) => {
             </div>
             <v-spacer />
             <template v-if="!editing">
-            <v-btn v-if="canEdit && !plain && row.ready" size="small" variant="tonal" color="primary" prepend-icon="mdi-cursor-default-click-outline" :disabled="!doc || doc.id !== row.ready.id" data-testid="ws-hand-edit" @click="startEdit">{{ t('workspace.handEdit.open') }}</v-btn>
+            <v-btn v-if="canEdit && !plain && row.ready" size="small" variant="tonal" color="primary" prepend-icon="mdi-cursor-default-click-outline" :disabled="!doc || doc.id !== row.ready.id" data-testid="ws-hand-edit" @click="startEdit()">{{ t('workspace.handEdit.open') }}</v-btn>
             <v-btn v-if="row.ready" size="small" :variant="through ? 'flat' : 'text'" :color="through ? 'primary' : undefined" prepend-icon="mdi-gesture-tap" data-testid="ws-click-through" @click="through = !through">{{ t('workspace.screens.clickThrough') }}</v-btn>
             <v-btn v-if="row.ready && (canPin || canEdit)" size="small" :variant="pinMode ? 'flat' : 'text'" :color="pinMode ? 'warning' : undefined" prepend-icon="mdi-map-marker-plus-outline" data-testid="ws-pin-mode" @click="pinMode = !pinMode">{{ t('workspace.screens.pin') }}</v-btn>
             <v-btn v-if="canEdit && !plain" size="small" variant="text" prepend-icon="mdi-pencil-outline" @click="emit('open', row.id)">{{ t('workspace.screens.editScreen') }}</v-btn>
@@ -215,6 +247,12 @@ const statusText = (r: WorkspaceScreenRound | null) => {
           <v-alert v-if="through" type="info" variant="tonal" density="compact" class="mb-2">{{ t('workspace.screens.throughHint') }}</v-alert>
           <v-alert v-if="pinMode" type="warning" variant="tonal" density="compact" class="mb-2">{{ t('workspace.screens.pinHint') }}</v-alert>
 
+          <v-alert v-if="locked && !editing" type="warning" variant="tonal" density="compact" class="mb-2 text-body-2" icon="mdi-lock-outline" data-testid="ws-screen-locked">
+            <div class="d-flex align-center ga-2 flex-wrap">
+              <span><strong>{{ t('workspace.team.locked', { name: locked.holder }) }}</strong> {{ t('workspace.team.lockedHint') }}</span>
+              <v-btn v-if="locked.canTakeOver" size="small" variant="text" color="warning" class="ml-auto" data-testid="ws-screen-take-over" @click="startEdit(true)">{{ t('workspace.team.takeOver') }}</v-btn>
+            </div>
+          </v-alert>
           <WorkspaceScreenEditor
             v-if="editing"
             :doc="editing.doc"

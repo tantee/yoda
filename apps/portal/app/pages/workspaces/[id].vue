@@ -1,6 +1,8 @@
 <script setup lang="ts">
-import { StepProgress, type ChatStep, type WorkspaceAskPreview, type WorkspaceDocument, type WorkspaceFullView, type WorkspaceMockDoc, type WorkspaceModel, type ScreenPinInput, type WsDiffEntry, type WsOp } from '@yoda/shared'
+import { StepProgress, WORKSPACE_HEARTBEAT_MS, WORKSPACE_POLL_MS, WorkspacePresence, type ChatStep, type WorkspaceAskPreview, type WorkspaceCandidate, type WorkspaceDocument, type WorkspaceFullView, type WorkspaceMockDoc, type WorkspaceModel, type WorkspacePresenceInput, type WorkspaceTeamPart, type ScreenPinInput, type WsDiffEntry, type WsOp } from '@yoda/shared'
+import { z } from 'zod'
 import { workspaceErrorKey } from '~/utils/workspace'
+import { liveAction, WORKSPACE_TEAM, type ScreenLockResult } from '~/utils/workspaceTeam'
 
 /**
  * The requirements workspace (1.89.0, docs/design/requirements-workspace.md): reads core and wires the screen's
@@ -31,6 +33,11 @@ const doc = reactive({ open: false, loading: false, value: null as WorkspaceDocu
 /** The design workspace's pin and send-back dialog (1.92.0). */
 const note = reactive({ busy: false, error: '' })
 const isDesign = computed(() => view.value?.kind === 'design')
+// 1.98.0: who the viewer is, who is here, and a newer version by someone else (a short note).
+const { me } = useMe()
+const meId = computed(() => me.value?.id ?? null)
+const present = ref<WorkspacePresence[]>([])
+const news = ref<{ n: number; name: string; summary: string } | null>(null)
 
 useBreadcrumb(() =>
   view.value
@@ -70,7 +77,14 @@ async function loadDiff(n: number) {
 /** A fresh view from core; the screen follows the newest version unless an older one is being looked at (or `jump`). */
 function take(v: WorkspaceFullView, jump = false) {
   const follow = jump || !view.value || viewing.value === view.value.headN || v.line !== line.value
+  // 1.98.0: a newer version made by someone else says so (the changes are marked as every new version's are).
+  const before = view.value?.headN
+  if (before && v.headN > before && !jump) {
+    const head = v.versions.find((x) => x.n === v.headN)
+    if (head && head.authorId !== meId.value) news.value = { n: v.headN, name: head.authorName ?? (head.authorKind === 'ai' ? t('workspace.team.ai') : ''), summary: head.summary }
+  }
   view.value = v
+  present.value = v.present ?? []
   line.value = v.line ?? null
   if (follow) {
     viewing.value = v.headN
@@ -102,16 +116,150 @@ async function pick(n: number) {
   }
 }
 
-/** The steps of this person's turn, live (core sends a workspace turn's progress to the person who asked). */
+/**
+ * The steps of the running turn, live. 1.98.0: core sends a workspace turn's progress to the project's staff, so the
+ * whole team watches whoever's turn it is.
+ */
 let following: string | null = null
-useLiveEvents((e) => {
-  if (e.type !== 'ai_step.progress' || !chat.busy || !view.value) return
-  const p = StepProgress.safeParse(e.payload)
+function onProgress(payload: unknown) {
+  if (!view.value || (!chat.busy && !view.value.turn)) return
+  const p = StepProgress.safeParse(payload)
   if (!p.success || p.data.kind !== 'workspace' || p.data.workItemId !== view.value.workItemId) return
   if (p.data.state === 'running' && !following) following = p.data.runId
   if (p.data.runId !== following) return
   chat.working = p.data.steps
+}
+
+// ---- 1.98.0: teammates (docs/design/workspace-teammates.md phase 1) ----
+const teamPart = computed<WorkspaceTeamPart | null>(() =>
+  view.value ? { access: view.value.access, canAgree: view.value.canAgree, team: view.value.team, present: present.value, screenLocks: view.value.screenLocks, editedSinceAgreed: view.value.editedSinceAgreed, turn: view.value.turn } : null,
+)
+const team = reactive({ busy: false, error: '' })
+const streamUp = ref(true)
+const here = reactive<WorkspacePresenceInput>({ tab: null, elementId: null, editing: false })
+let sent = ''
+async function beat(force = false) {
+  if (!view.value || (typeof document !== 'undefined' && document.visibilityState === 'hidden')) return
+  const body = JSON.stringify(here)
+  if (!force && body === sent) return
+  sent = body
+  try {
+    present.value = z.array(WorkspacePresence).parse(await api(`/workspaces/${id}/presence`, { method: 'POST', body: { ...here } }))
+  } catch {
+    // Presence is best effort.
+  }
+}
+function report(p: Partial<WorkspacePresenceInput>) {
+  Object.assign(here, p)
+  void beat()
+}
+let readTimer: ReturnType<typeof setTimeout> | null = null
+/** Reads the workspace again soon (several events in a burst make one read); not under an open edit. */
+function readSoon() {
+  if (readTimer) return
+  readTimer = setTimeout(() => {
+    readTimer = null
+    if (here.editing && view.value) {
+      // Nothing moves under the person's open edit: the note says a newer version is in; their save is checked.
+      void api<WorkspaceFullView>(`/workspaces/${id}`, { query: line.value ? { line: line.value } : {} })
+        .then((v) => {
+          if (!view.value || v.headN === view.value.headN) return take(v)
+          const head = v.versions.find((x) => x.n === v.headN)
+          pendingView.value = v
+          if (head && head.authorId !== meId.value) news.value = { n: v.headN, name: head.authorName ?? '', summary: head.summary }
+        })
+        .catch(() => {})
+      return
+    }
+    void load()
+  }, 600)
+}
+const pendingView = ref<WorkspaceFullView | null>(null)
+watch(
+  () => here.editing,
+  (on) => {
+    if (!on && pendingView.value) {
+      pendingView.value = null
+      void load()
+    }
+  },
+)
+useLiveEvents(
+  (e) => {
+    if (e.type === 'ai_step.progress') return onProgress(e.payload)
+    if (!view.value) return
+    const a = liveAction(e, view.value)
+    if (a === 'presence') {
+      const r = z.array(WorkspacePresence).safeParse(e.payload?.present)
+      if (r.success) present.value = r.data
+      return
+    }
+    if (a === 'turn') {
+      if (e.payload?.state === 'ended' && !chat.busy) {
+        chat.working = []
+        following = null
+      }
+      return readSoon()
+    }
+    if (a === 'read') readSoon()
+  },
+  () => void load(),
+  (up) => (streamUp.value = up),
+)
+let beatTimer: ReturnType<typeof setInterval> | null = null
+let pollTimer: ReturnType<typeof setInterval> | null = null
+const onVisible = () => {
+  if (document.visibilityState === 'visible') void beat(true)
+}
+onMounted(() => {
+  void beat(true)
+  beatTimer = setInterval(() => void beat(true), WORKSPACE_HEARTBEAT_MS)
+  // While the live stream is down the page looks again every 20 seconds (never under an open edit).
+  pollTimer = setInterval(() => {
+    if (!streamUp.value && !here.editing && document.visibilityState === 'visible') void load()
+  }, WORKSPACE_POLL_MS)
+  document.addEventListener('visibilitychange', onVisible)
 })
+onBeforeUnmount(() => {
+  if (beatTimer) clearInterval(beatTimer)
+  if (pollTimer) clearInterval(pollTimer)
+  if (readTimer) clearTimeout(readTimer)
+  document.removeEventListener('visibilitychange', onVisible)
+  void api(`/workspaces/${id}/presence`, { method: 'DELETE' }).catch(() => {})
+})
+
+async function teamAct(fn: () => Promise<unknown>) {
+  team.busy = true
+  team.error = ''
+  try {
+    const v = await fn()
+    if (v && typeof v === 'object' && 'id' in v) take(v as WorkspaceFullView)
+    else await load()
+  } catch (e) {
+    team.error = messageOf(e)
+  } finally {
+    team.busy = false
+  }
+}
+const loadCandidates = () => api<WorkspaceCandidate[]>(`/workspaces/${id}/team/candidates`)
+const addTeammate = (personId: string, note: string) => teamAct(() => api<WorkspaceFullView>(`/workspaces/${id}/members`, { method: 'POST', body: { personId, ...(note ? { note } : {}) } }))
+const keepTeammate = (personId: string) => teamAct(() => api<WorkspaceFullView>(`/workspaces/${id}/members/${personId}`, { method: 'POST', body: { action: 'keep' } }))
+const removeTeammate = (personId: string) => teamAct(() => api(`/workspaces/${id}/members/${personId}`, { method: 'DELETE' }))
+const stopTurn = () => teamAct(() => api<WorkspaceFullView>(`/workspaces/${id}/turn/stop`, { method: 'POST', query: lineQuery() }))
+
+async function lockScreen(screenKey: string, takeOver = false): Promise<ScreenLockResult> {
+  try {
+    await api(`/workspaces/${id}/screens/${screenKey}/lock`, { method: 'POST', body: { takeOver } })
+    return { ok: true }
+  } catch (e) {
+    const x = e as { data?: { reason?: string; holder?: string } }
+    return { ok: false, holder: x.data?.holder ?? '', canTakeOver: x.data?.reason === 'screen_locked' && !!view.value?.team.canManage }
+  }
+}
+function unlockScreen(screenKey: string) {
+  void api(`/workspaces/${id}/screens/${screenKey}/lock`, { method: 'DELETE' }).catch(() => {})
+}
+provide(WORKSPACE_TEAM, { meId, part: teamPart, present, report, lockScreen, unlockScreen })
 
 // 1.94.0: the AI's first draft is running when the BA step just started: look again every few seconds until it is in.
 let draftPoll: ReturnType<typeof setInterval> | null = null
@@ -127,16 +275,16 @@ onBeforeUnmount(() => {
   if (draftPoll) clearInterval(draftPoll)
 })
 
-async function send(text: string) {
+async function send(text: string, mentions: string[] = []) {
   if (!view.value) return
   chat.busy = true
   chat.error = ''
   chat.working = []
   following = null
   // The person's message shows at once; core's answer brings the real list.
-  view.value = { ...view.value, messages: [...view.value.messages, { id: crypto.randomUUID(), authorKind: 'person', authorName: null, text, versionN: null, steps: [], alternativeId: line.value, createdAt: new Date().toISOString() }] }
+  view.value = { ...view.value, messages: [...view.value.messages, { id: crypto.randomUUID(), authorKind: 'person', authorName: me.value?.displayName ?? null, authorId: meId.value, text, versionN: null, steps: [], alternativeId: line.value, createdAt: new Date().toISOString() }] }
   try {
-    const v = await api<WorkspaceFullView>(`/workspaces/${id}/messages`, { method: 'POST', body: { text, alternativeId: line.value } })
+    const v = await api<WorkspaceFullView>(`/workspaces/${id}/messages`, { method: 'POST', body: { text, alternativeId: line.value, mentions } })
     take(v, true)
   } catch (e) {
     chat.error = messageOf(e)
@@ -212,7 +360,7 @@ async function sketch(screen: string, request: string) {
   }
 }
 /** A mock page edited by hand (1.96.0): kept as the screen's next round and a version; refused when the page moved on. */
-async function handScreen(input: { screen: string; baseRoundId: string; base: number; html: string }, done: (error: string) => void) {
+async function handScreen(input: { screen: string; baseRoundId: string; base: number; rev: string; html: string }, done: (error: string) => void) {
   screens.busy = true
   screens.error = ''
   try {
@@ -223,7 +371,7 @@ async function handScreen(input: { screen: string; baseRoundId: string; base: nu
     const r = reasonOf(e)
     done(t(handErrorKey(r.reason, r.status)))
     // The newer page (or version) is read, so the editor can say the screen moved on; its own edits stay.
-    if (r.reason === 'screen_changed' || r.reason === 'screen_busy' || r.reason === 'changed_since') await load()
+    if (r.reason === 'screen_changed' || r.reason === 'screen_busy' || r.reason === 'changed_since' || r.reason === 'screen_locked') await load()
   } finally {
     screens.busy = false
   }
@@ -334,6 +482,28 @@ function download() {
   <div>
     <v-alert v-if="view?.drafting" type="info" variant="tonal" density="compact" class="mb-3" icon="mdi-creation-outline" data-testid="ws-drafting">{{ t('workspace.drafting') }}</v-alert>
     <ErrorState v-if="loadFailure && !view" :error="loadFailure" data-testid="load-error" @retry="load" />
+    <template v-if="view && teamPart">
+      <WorkspaceTeamBar
+        class="mb-3"
+        :part="teamPart"
+        :present="present"
+        :me-id="meId"
+        :busy="team.busy"
+        :error="team.error"
+        :offline="!streamUp"
+        :load-candidates="loadCandidates"
+        @add="addTeammate"
+        @remove="removeTeammate"
+        @keep="keepTeammate"
+        @stop="stopTurn"
+      />
+      <v-alert v-if="news" type="info" variant="tonal" density="compact" class="mb-3" closable icon="mdi-account-edit-outline" data-testid="ws-news" @click:close="news = null">
+        <div class="d-flex align-center ga-2 flex-wrap">
+          <span>{{ pendingView ? t('workspace.team.newVersionEditing', { n: news.n, name: news.name }) : t('workspace.team.newVersion', { n: news.n, name: news.name, summary: news.summary }) }}</span>
+          <v-btn v-if="!pendingView && viewing === view.headN" size="small" variant="text" color="primary" class="ml-auto" @click="pick(news.n); news = null">{{ t('workspace.team.showChanges') }}</v-btn>
+        </div>
+      </v-alert>
+    </template>
     <SkeletonDetail v-else-if="!view || !model" />
     <WorkspaceDesignScreen
       v-else-if="isDesign"

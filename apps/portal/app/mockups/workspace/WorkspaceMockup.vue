@@ -2,8 +2,10 @@
 import MockShell from '../task-views/MockShell.vue'
 import WorkspaceScreen from '~/components/workspace/Screen.vue'
 import AskForm from '~/components/questions/AskForm.vue'
-import { sampleAsk, sampleDoc, sampleDocument, samplePlainView, sampleView, diff7 } from './sample'
+import WorkspaceTeamBar from '~/components/workspace/TeamBar.vue'
+import { sampleAsk, sampleDoc, sampleDocument, samplePlainView, sampleView, diff7, SAMPLE_ME } from './sample'
 import { applyOps, shown, type WorkspaceModel, type WsOp } from '@yoda/shared'
+import { WORKSPACE_TEAM } from '~/utils/workspaceTeam'
 
 /**
  * Screenshots of the requirements workspace as built (1.89.0): the real screen with sample data. Registered by
@@ -19,6 +21,8 @@ import { applyOps, shown, type WorkspaceModel, type WsOp } from '@yoda/shared'
  * 1.96.0: `screens-edit` (the hand editor on a mock screen, the heading selected).
  * 1.97.0: the diagrams open on the hand-editing canvas (`diagram`, `usecase`, `state`, `er`; edits apply to the sample
  * the same way), `diagram-picture` shows the Mermaid picture.
+ * 1.98.0: every view shows the team bar (made-up teammates, one editing US-3); `team` (a teammate's AI turn running,
+ * the stop button) and `screens-locked` (S-2 held by a teammate: the lock in the list and the take-over offer).
  */
 const route = useRoute()
 const view = computed(() => (typeof route.params.view === 'string' ? route.params.view : 'map'))
@@ -28,7 +32,26 @@ const diff = computed(() =>
     ? [...diff7, ...(['ACT-1', 'ACT-2'] as const).map((id, i) => ({ id, kind: 'activity' as const, change: i ? ('changed' as const) : ('added' as const), title: '', before: null, fields: [] }))]
     : diff7,
 )
-const data = computed(() => sampleView({ noAi: view.value === 'noai', line: view.value === 'alternative', ask: view.value === 'ask' || view.value === 'drafting', drafting: view.value === 'drafting' }))
+const data = computed(() => {
+  const v = sampleView({ noAi: view.value === 'noai', line: view.value === 'alternative', ask: view.value === 'ask' || view.value === 'drafting', drafting: view.value === 'drafting' })
+  const nok = v.team.members[0]!
+  if (view.value === 'team') v.turn = { personId: nok.personId, name: nok.name, canStop: true }
+  if (view.value === 'screens-locked') v.screenLocks = [{ screenKey: 'S-2', personId: nok.personId, name: nok.name, mine: false }]
+  return v
+})
+const teamPart = computed(() => data.value)
+const present = computed(() => data.value.present)
+provide(WORKSPACE_TEAM, {
+  meId: ref(SAMPLE_ME),
+  part: teamPart,
+  present,
+  report: () => {},
+  lockScreen: async (key: string, takeOver?: boolean) => {
+    const held = data.value.screenLocks.find((l) => l.screenKey === key && !l.mine)
+    return held && !takeOver ? { ok: false as const, holder: held.name, canTakeOver: true } : { ok: true as const }
+  },
+  unlockScreen: () => {},
+})
 /** The send dialog's preview: the sample ask's questions as the requester reads them. */
 const askPreview = async () => {
   const m = data.value.model
@@ -53,10 +76,10 @@ const plain = samplePlainView()
 const diagram = computed(() => ({ diagram: 'FL-1', 'diagram-picture': 'FL-1', state: 'SM-1', usecase: 'usecases', er: 'er' })[view.value as 'diagram'])
 const tab = computed(
   () =>
-    (({ tree: 'tree', diagram: 'diagrams', 'diagram-picture': 'diagrams', er: 'diagrams', usecase: 'diagrams', state: 'diagrams', questions: 'questions', ask: 'questions', history: 'history', screens: 'screens', 'screens-phone': 'screens', 'screens-edit': 'screens', data: 'data', entity: 'data', alternative: 'history' }) as const)[view.value as 'tree'] ?? 'map',
+    (({ tree: 'tree', diagram: 'diagrams', 'diagram-picture': 'diagrams', er: 'diagrams', usecase: 'diagrams', state: 'diagrams', questions: 'questions', ask: 'questions', history: 'history', screens: 'screens', 'screens-phone': 'screens', 'screens-edit': 'screens', 'screens-locked': 'screens', data: 'data', entity: 'data', alternative: 'history' }) as const)[view.value as 'tree'] ?? 'map',
 )
 const chat = computed(() =>
-  view.value === 'working'
+  view.value === 'working' || view.value === 'team'
     ? { busy: true, error: '', working: [{ kind: 'lookup', label: 'ค้นความรู้โครงการ: "ใครแจ้งผู้ป่วยเมื่อแพทย์ลา"', status: 'done' as const }, { kind: 'lookup', label: 'อ่านข้อกำหนดฉบับ 7', status: 'done' as const }, { kind: 'workspace', label: 'ปรับข้อกำหนด 2 จุด', status: 'running' as const }] }
     : { busy: false, working: [], error: '' },
 )
@@ -89,6 +112,7 @@ useHead({ title: () => `พื้นที่ทำงานข้อกำห�
   </MockShell>
   <MockShell v-else :crumbs="crumbs" active-path="/projects">
     <v-alert v-if="data.drafting" type="info" variant="tonal" density="compact" class="mb-3" icon="mdi-creation-outline">{{ $t('workspace.drafting') }}</v-alert>
+    <WorkspaceTeamBar v-if="view !== 'plain' && view !== 'noai'" class="mb-3" :part="data" :present="data.present" :me-id="SAMPLE_ME" :load-candidates="async () => []" />
     <WorkspacePlainView v-if="view === 'plain'" :view="plain" :load-doc="sampleDoc" :busy="false" error="" class="ws-mock-plain" />
     <WorkspaceScreen
       v-else

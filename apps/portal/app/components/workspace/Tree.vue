@@ -3,6 +3,7 @@ import { computed, useI18n } from '#imports'
 import { shown, type WorkspaceModel, type WsChange } from '@yoda/shared'
 import { changeClass, requirementTree, type ReqTreeNode } from '~/utils/workspace'
 import WorkspaceChangeMark from './ChangeMark.vue'
+import WorkspaceOthersOn from './OthersOn.vue'
 
 /**
  * The requirement tree (§8.2): goal → feature → story → criteria and rules; and below it the lists the map does not
@@ -76,7 +77,7 @@ const target = (n: ReqTreeNode, i: number) => (n.kind === 'criterion' ? [...flat
         <li v-for="(x, i) in flat" :key="`${x.node.id}-${i}`" :style="{ paddingLeft: `${x.depth * 18}px` }">
           <button type="button" class="ws-tree__row" :class="changeClass(changes, x.node.id)" @click="emit('open', target(x.node, i))">
             <v-icon :icon="ICON[x.node.kind]" size="16" aria-hidden="true" />
-            <span class="ws-tree__id">{{ x.node.id }}</span>
+            <span class="ws-tree__id">{{ x.node.id }}</span><WorkspaceOthersOn :id="x.node.id" />
             <span class="text-body-2" :class="{ 'font-weight-medium': x.node.kind === 'goal' }">{{ x.node.title }}</span>
             <WorkspaceChangeMark :change="changes?.get(x.node.id)" class="ml-auto" />
           </button>
@@ -88,7 +89,7 @@ const target = (n: ReqTreeNode, i: number) => (n.kind === 'criterion' ? [...flat
           <li v-for="el in items" :key="el.id">
             <button type="button" class="ws-tree__row" :class="changeClass(changes, el.id)" @click="emit('open', el.id)">
               <v-icon :icon="ICON[kind]" size="16" aria-hidden="true" />
-              <span class="ws-tree__id">{{ el.id }}</span>
+              <span class="ws-tree__id">{{ el.id }}</span><WorkspaceOthersOn :id="el.id" />
               <span class="text-body-2">{{ shown(el.title) }}</span>
               <WorkspaceChangeMark :change="changes?.get(el.id)" class="ml-auto" />
             </button>

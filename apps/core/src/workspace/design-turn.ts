@@ -25,6 +25,7 @@ import { decideStep, recordFallback, runStep, type StepProfile } from '../ai/ste
 import { recordEvent, runWork } from '../work/context.js'
 import { lockItem, submitAiResult, taskDefinition } from '../work/engine.js'
 import { createDesignWorkspace, explorationReport, openPins, rebaseLocked } from './design.js'
+import { mentioned, publishTurn } from './team.js'
 import { aiBlocked, canEditWorkspace, rebaseTurn, endTurn, lockWorkspace, projectArchived, putVersion, recentChat, requireEdit, startTurn, TURN_STALE_MS, versionOf, visibleWorkspace, workspaceView, type WorkspaceRow } from './service.js'
 import { MODEL_PROMPT_CHARS, modelForAi, modelForPrompt, translateTexts, TURN_MAX_OUTPUT_TOKENS, TURN_SECONDS_MAX, type TurnDeps } from './turn.js'
 
@@ -116,14 +117,17 @@ function failText(reason: string): string {
  * `POST /workspaces/:id/messages` on a design workspace: the SA's message and the AI's turn (limits, the lock and
  * the person's message as in the requirements chat). Returns the workspace after the turn.
  */
-export async function postDesignMessage(deps: TurnDeps, me: Me, id: string, text: string, opts: { signal?: AbortSignal } = {}): Promise<WorkspaceView> {
+export async function postDesignMessage(deps: TurnDeps, me: Me, id: string, text: string, opts: { signal?: AbortSignal; mentions?: readonly string[] } = {}): Promise<WorkspaceView> {
   const { db } = deps
   const ws = await visibleWorkspace(db, me, id)
   await requireEdit(db, me, ws)
   const blocked = await aiBlocked(db, ws, deps.ai)
   if (blocked) throw turnError(blocked)
   const clean = redactSecretsInProse(text)
-  await startTurn(db, me, ws, clean)
+  const { messageId } = await startTurn(db, me, ws, clean)
+  // 1.98.0: the team sees whose turn runs; the people the message mentions hear about it.
+  publishTurn(deps, ws, 'started', me.id)
+  await mentioned(deps, me, ws, messageId, opts.mentions)
   try {
     await runDesignTurn(deps, ws, { personId: me.id, me, message: clean, signal: opts.signal, author: "The SA's message" })
   } catch (err) {
@@ -131,6 +135,7 @@ export async function postDesignMessage(deps: TurnDeps, me: Me, id: string, text
     throw turnError(reasonOf(err))
   } finally {
     await endTurn(db, ws.id)
+    publishTurn(deps, ws, 'ended', me.id)
   }
   return workspaceView(deps, me, id)
 }
@@ -197,6 +202,8 @@ async function runDesignTurn(deps: TurnDeps, ws: WorkspaceRow, input: TurnInput)
   const profile: StepProfile<TurnOutput> = {
     kind: 'workspace',
     subject: { workItemId: ws.workItemId },
+    // 1.98.0: the whole team sees the turn's steps (the chat and its steps are the workspace's, shown to all who see it).
+    progressToProject: true,
     actorId: input.personId,
     projectId: ws.projectId,
     workItemId: ws.workItemId,

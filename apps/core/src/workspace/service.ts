@@ -31,10 +31,10 @@ import {
   type WsVersionSource,
 } from '@yoda/shared'
 import { createHash } from 'node:crypto'
-import { and, asc, desc, eq, gte, inArray, isNull, lt, lte, notInArray, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, gt, gte, inArray, isNull, lt, lte, notInArray, or, sql } from 'drizzle-orm'
 import { forbidden, HttpError, invalidState, notFound } from '../auth/plugin.js'
 import type { Db, Tx } from '../db/client.js'
-import { aiStepRuns, people, projects, tasks, workItems, workspaceAlternatives, workspaceMessages, workspaces, workspaceVersions } from '../db/schema.js'
+import { aiStepRuns, people, projects, tasks, workItems, workspaceAlternatives, workspaceMembers, workspaceMessages, workspaces, workspaceVersions } from '../db/schema.js'
 import { sensitiveDefectIds } from '../defects/ai-view.js'
 import { restrictedRequest } from '../knowledge/capture.js'
 import { recordEvent, runWork, type WorkCtx, type WorkDeps } from '../work/context.js'
@@ -54,7 +54,7 @@ import { askingOf, closeOpenAsks } from './asks.js'
 
 type Conn = Db | Tx
 export type WorkspaceRow = typeof workspaces.$inferSelect
-type VersionRow = typeof workspaceVersions.$inferSelect
+export type VersionRow = typeof workspaceVersions.$inferSelect
 export type AlternativeRow = typeof workspaceAlternatives.$inferSelect
 
 export type WorkspaceDeps = WorkDeps & { ai: Pick<AiGateway, 'available'> & Partial<AiGateway> }
@@ -118,8 +118,11 @@ async function liveTask(db: Conn, ws: WorkspaceRow) {
   return t
 }
 
-/** May `me` change the requirement: an admin, a BA / PM / SA of the project, or the assignee of its task (§11). */
-export async function canEditWorkspace(db: Conn, me: Me, ws: WorkspaceRow): Promise<boolean> {
+/**
+ * May `me` agree a version, ask the requester, send back, rebase or hand in (by role): an admin, a BA / PM / SA of the
+ * project, or the assignee of its task (§11). 1.98.0: an added teammate edits but does not agree (D5).
+ */
+export async function canAgreeWorkspace(db: Conn, me: Me, ws: WorkspaceRow): Promise<boolean> {
   if (!me.isStaff) return false
   if (await projectArchived(db, ws.projectId)) return false
   if (me.isAdmin) return true
@@ -129,8 +132,47 @@ export async function canEditWorkspace(db: Conn, me: Me, ws: WorkspaceRow): Prom
   return !!t && t.assigneeId === me.id
 }
 
+/**
+ * 1.98.0: is `me` an added teammate (co-editor) who may work on the workspace now: an active member row (not removed,
+ * a previous owner within their 7 days), still staff and a member of the project, the project not archived, and the
+ * workspace bound to a live task (a teammate's edit right ends when the item moves past the step).
+ */
+export async function isTeammate(db: Conn, me: Me, ws: WorkspaceRow): Promise<boolean> {
+  if (!me.isStaff) return false
+  const [m] = await db
+    .select({ id: workspaceMembers.id })
+    .from(workspaceMembers)
+    .where(
+      and(
+        eq(workspaceMembers.workspaceId, ws.id),
+        eq(workspaceMembers.personId, me.id),
+        isNull(workspaceMembers.removedAt),
+        or(isNull(workspaceMembers.keptUntil), gt(workspaceMembers.keptUntil, sql`now()`)),
+      ),
+    )
+  if (!m) return false
+  if (await projectArchived(db, ws.projectId)) return false
+  if (!(await staffSeesProject(db, me, ws.projectId))) return false
+  // An admin sees every project; a teammate must still be a member of it.
+  if (!(await memberRoles(db, ws.projectId, me.id))) return false
+  return !!(await liveTask(db, ws))
+}
+
+/** May `me` change the workspace: who may agree (by role, the owner), or an added teammate (1.98.0). */
+export async function canEditWorkspace(db: Conn, me: Me, ws: WorkspaceRow): Promise<boolean> {
+  return (await canAgreeWorkspace(db, me, ws)) || (await isTeammate(db, me, ws))
+}
+
 async function requireEdit(db: Conn, me: Me, ws: WorkspaceRow): Promise<void> {
   if (!(await canEditWorkspace(db, me, ws))) {
+    await requireOpenProject(db, ws.projectId)
+    throw forbidden()
+  }
+}
+
+/** 1.98.0: agreeing, asking the requester, sending back and rebasing are the owner's and the role editors' (D5). */
+export async function requireAgree(db: Conn, me: Me, ws: WorkspaceRow): Promise<void> {
+  if (!(await canAgreeWorkspace(db, me, ws))) {
     await requireOpenProject(db, ws.projectId)
     throw forbidden()
   }
@@ -241,6 +283,7 @@ function summaryOf(v: SummaryRow, who: Map<string, string>, all: SummaryRow[] = 
     source: v.source as WsVersionSource,
     authorKind: v.authorKind as WorkspaceVersionSummary['authorKind'],
     authorName: v.authorId ? (who.get(v.authorId) ?? null) : null,
+    authorId: v.authorId,
     agreedAt: v.agreedAt?.toISOString() ?? null,
     agreedByName: v.agreedBy ? (who.get(v.agreedBy) ?? null) : null,
     agreedByEditor: !!v.agreedAt && editedSinceAgreed(all, v.n, v.agreedBy),
@@ -266,6 +309,7 @@ async function messagesOf(db: Conn, workspaceId: string): Promise<WorkspaceMessa
     id: m.id,
     authorKind: m.authorKind as 'person' | 'ai',
     authorName: m.authorKind === 'person' && m.personId ? (who.get(m.personId) ?? null) : null,
+    authorId: m.authorKind === 'person' ? m.personId : null,
     text: m.text,
     versionN: m.versionN,
     steps: m.authorKind === 'ai' ? (steps ?? []).map((s) => ({ kind: s.kind, label: s.label, status: s.status })) : [],
@@ -324,7 +368,7 @@ export async function workspaceView(deps: Pick<WorkspaceDeps, 'db' | 'ai' | 'con
     questionsTask: qt ? { id: qt.id, state: qt.state, newAnswers: head && !line ? answerOps(headModel, qt.answers).length : 0 } : null,
     pins: await openPins(db, ws.id),
     design: ws.kind === 'design' ? await designInfo(db, me, ws, headModel) : null,
-    asking: await askingOf(db, ws, { canEdit, live: !!task }),
+    asking: await askingOf(db, ws, { canAgree: canEdit && (await canAgreeWorkspace(db, me, ws)), live: !!task }),
     // 1.94.0: the AI's first draft is running (a turn with only the seed so far).
     drafting: turnBusy(ws) && versions.every((v) => v.source === 'seed'),
   }
@@ -372,7 +416,7 @@ async function latestData<V extends 'requirements' | 'questions'>(tx: Tx, workIt
  */
 async function takesOver(tx: Tx, me: Me, ws: WorkspaceRow, task: typeof tasks.$inferSelect): Promise<boolean> {
   if (task.supersededAt || (task.state !== 'open' && task.state !== 'in_progress')) return false
-  if (task.assigneeId !== me.id && !(await canEditWorkspace(tx, me, ws))) return false
+  if (task.assigneeId !== me.id && !(await canAgreeWorkspace(tx, me, ws))) return false
   if (!ws.taskId) return true
   const [current] = await tx.select({ createdAt: tasks.createdAt, type: tasks.type, stepKey: tasks.stepKey, workItemId: tasks.workItemId }).from(tasks).where(eq(tasks.id, ws.taskId))
   if (!current) return true
@@ -721,6 +765,19 @@ async function versionBefore(db: Conn, workspaceId: string, n: number): Promise<
 }
 
 /** The version before `n` on the same line (an alternative's first version follows the version it was forked from). */
+/**
+ * What a fold changed in `baseV` since the page read it at `rev` (security re-review of PR #187, N1; required since
+ * 1.98.0, R1): nothing when the page read the version as it is now. Another tab, or a teammate whose edit folded into
+ * the same version, leaves the page on what the version was before, so every change of the fold counts as changed since.
+ */
+export async function refoldedSince(db: Conn, workspaceId: string, baseV: VersionRow, rev: string, line: AlternativeRow | null): Promise<WsDiffEntry[]> {
+  const baseModel = WorkspaceModel.parse(baseV.model)
+  if (rev === modelRev(baseModel)) return []
+  // No version before it (a revision that never was): every element counts as changed, so a clash is refused.
+  const before = await lineVersionBefore(db, workspaceId, baseV.n, line).catch(() => null)
+  return diffModels(before ? WorkspaceModel.parse(before.model) : emptyModel(), baseModel)
+}
+
 async function lineVersionBefore(db: Conn, workspaceId: string, n: number, line: AlternativeRow | null): Promise<VersionRow> {
   const [v] = await db
     .select()
@@ -785,7 +842,7 @@ async function teamLang(deps: WorkDeps, projectId: string): Promise<'th' | 'en'>
  * moved meanwhile, operations on other elements apply on top; one on an element that changed since is refused
  * (409 `conflict`, with the ids) so the person can look again.
  */
-export async function editWorkspace(deps: WorkDeps, me: Me, id: string, input: { base: number; rev?: string; ops: WsOp[]; alternativeId?: string | null }): Promise<{ n: number | null; problems: string[] }> {
+export async function editWorkspace(deps: WorkDeps, me: Me, id: string, input: { base: number; rev: string; ops: WsOp[]; alternativeId?: string | null }): Promise<{ n: number | null; problems: string[] }> {
   const lang = await teamLang(deps, (await visibleWorkspace(deps.db, me, id)).projectId)
   return runWork(deps, { id: me.id, kind: 'person' }, async (ctx) => {
     const ws = await lockWorkspace(ctx.tx, id)
@@ -798,11 +855,12 @@ export async function editWorkspace(deps: WorkDeps, me: Me, id: string, input: {
     // The base was rewritten by a fold since the page read it (security re-review of PR #187, N1: another tab of the
     // same person, still on what the version was before): what the fold changed counts as changed since too. The page
     // does not have that state any more, so every change of the folded version is taken (refusing rather than losing).
-    const refolded = !!input.rev && input.rev !== modelRev(baseModel)
-    if (input.base !== headN || refolded) {
+    // 1.98.0 (#187 review, R1): the revision is required now that several people edit a workspace.
+    const refold = await refoldedSince(ctx.tx, ws.id, baseV, input.rev, line)
+    if (input.base !== headN || refold.length) {
       const headV = input.base === headN ? baseV : await versionOf(ctx.tx, ws.id, headN)
       const moved = contentChangedIds(diffModels(baseModel, WorkspaceModel.parse(headV.model)))
-      if (refolded) for (const id of contentChangedIds(diffModels(WorkspaceModel.parse((await lineVersionBefore(ctx.tx, ws.id, baseV.n, line)).model), baseModel))) moved.add(id)
+      for (const id of contentChangedIds(refold)) moved.add(id)
       // Only a change of content clashes (1.97.0): a box someone only moved is not, and an operation that only moves a
       // box never clashes either (where a box sits is not what the other person changed).
       const onlyMoves = (o: WsOp) => o.op === 'update' && Object.keys(o.fields).length > 0 && Object.keys(o.fields).every((k) => k === 'pos')
@@ -870,7 +928,7 @@ export async function agreeVersion(deps: WorkDeps, me: Me, id: string, n: number
   await visibleWorkspace(deps.db, me, id)
   await runWork(deps, { id: me.id, kind: 'person' }, async (ctx) => {
     const ws = await lockWorkspace(ctx.tx, id)
-    await requireEdit(ctx.tx, me, ws)
+    await requireAgree(ctx.tx, me, ws)
     const v = await versionOf(ctx.tx, ws.id, n)
     // Only the main line is agreed (1.93.0): an alternative is made the main line first ("use this alternative").
     if (v.alternativeId) throw invalidState('not_main_line')
@@ -910,7 +968,7 @@ export async function startTurn(db: Db, me: Me, ws: WorkspaceRow, text: string, 
     if (!row) throw notFound()
     if (turnBusy(row)) throw invalidState('turn_running')
     if ((await turnsLeft(tx, ws.id, me.id, day)) <= 0) throw new HttpError(429, { error: 'rate_limited', reason: 'turn_limit' })
-    await tx.update(workspaces).set({ turnStartedAt: sql`now()` }).where(eq(workspaces.id, ws.id))
+    await tx.update(workspaces).set({ turnStartedAt: sql`now()`, turnPersonId: me.id }).where(eq(workspaces.id, ws.id))
     const [m] = await tx.insert(workspaceMessages).values({ workspaceId: ws.id, authorKind: 'person', personId: me.id, text: redactSecretsInProse(text), askedAi: true, day, alternativeId }).returning({ id: workspaceMessages.id })
     return { messageId: m!.id }
   })
@@ -931,7 +989,7 @@ export async function takeIntroTurn(db: Db, me: Me, ws: WorkspaceRow): Promise<b
 }
 
 export async function endTurn(db: Db, workspaceId: string): Promise<void> {
-  await db.update(workspaces).set({ turnStartedAt: null }).where(eq(workspaces.id, workspaceId))
+  await db.update(workspaces).set({ turnStartedAt: null, turnPersonId: null }).where(eq(workspaces.id, workspaceId))
 }
 
 /** The chat so far, for the AI's prompt: the last turns, oldest first. */

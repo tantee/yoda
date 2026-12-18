@@ -2,7 +2,11 @@ import type { FastifyInstance } from 'fastify'
 import type { SeqEventEntry, WorkItemEventsPage } from '@yoda/shared'
 import { buildApp, type AppDeps } from '../src/app.js'
 import { signToken } from './jwt.js'
-import { testDeps } from './helpers.js'
+import { and, eq } from 'drizzle-orm'
+import { WorkspaceModel } from '@yoda/shared'
+import { workspaceVersions } from '../src/db/schema.js'
+import { modelRev } from '../src/workspace/service.js'
+import { testDb, testDeps } from './helpers.js'
 
 export async function makeApp(overrides: Partial<AppDeps> = {}): Promise<FastifyInstance> {
   const deps = await testDeps(overrides)
@@ -63,4 +67,19 @@ export async function timelineOf(app: FastifyInstance, who: Who, workItemId: str
     before = page.nextBefore
   } while (before)
   return all.reverse()
+}
+
+/**
+ * A workspace edit names its base's revision (`rev`, required since 1.98.0): a test that posts `/ops` or a hand save
+ * with a `base` and no `rev` key reads it as the page would have (the base version as it is now). A body with a
+ * `rev` key, even undefined, is sent as written (so a test can leave it out on purpose).
+ */
+export async function withRev(url: string, payload: unknown): Promise<unknown> {
+  const m = /^\/workspaces\/([0-9a-f-]{36})\/(ops|screens\/hand)$/.exec(url.split('?')[0]!)
+  if (!m || !payload || typeof payload !== 'object' || 'rev' in payload) return payload
+  const base = (payload as { base?: unknown }).base
+  if (typeof base !== 'number') return payload
+  const db = await testDb()
+  const [v] = await db.select({ model: workspaceVersions.model }).from(workspaceVersions).where(and(eq(workspaceVersions.workspaceId, m[1]!), eq(workspaceVersions.n, base)))
+  return { ...payload, rev: v ? modelRev(WorkspaceModel.parse(v.model)) : 'none' }
 }

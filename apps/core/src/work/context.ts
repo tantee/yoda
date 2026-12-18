@@ -63,6 +63,17 @@ export async function runWork<T>(
   return result
 }
 
+type RecordedEvent = { type: EventType; projectId: string; workItemId: string | null; taskId: string | null; payload?: Record<string, unknown> }
+const eventHooks: ((ctx: WorkCtx, e: RecordedEvent) => Promise<void>)[] = []
+
+/**
+ * 1.98.0: runs `fn` in the same transaction after each recorded event (the workspace keeps its owner in step with its
+ * task's assignee, whichever path assigned it). A hook may record events of its own; it must ignore those.
+ */
+export function onRecordedEvent(fn: (ctx: WorkCtx, e: RecordedEvent) => Promise<void>): void {
+  eventHooks.push(fn)
+}
+
 export async function recordEvent(
   ctx: WorkCtx,
   e: {
@@ -97,6 +108,7 @@ export async function recordEvent(
     conversationId: null,
     personId: null,
   })
+  for (const hook of eventHooks) await hook(ctx, e)
 }
 
 /** The AI acting for a person (actor kind `ai` with that person's id) records `onBehalfOf` in event payloads. */

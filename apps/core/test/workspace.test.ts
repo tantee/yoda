@@ -12,7 +12,7 @@ import { LiveBus } from '../src/live/bus.js'
 import { bangkokDay } from '../src/work/briefing.js'
 import { turnStream } from './ai-mocks.js'
 import { mockModels, resetDb, testConfig, testDb, seedWorkflow193 } from './helpers.js'
-import { acceptStepAdvance, auth, login, makeApp, type Who } from './support.js'
+import { acceptStepAdvance, auth, withRev, login, makeApp, type Who } from './support.js'
 
 /**
  * The requirements workspace (1.89.0, docs/design/requirements-workspace.md phase 1): opened on the BA's task and
@@ -53,7 +53,7 @@ let nurse: Who
 let draft: ReturnType<typeof scripted>
 let fast: ReturnType<typeof scripted>
 
-const call = (who: Who, method: 'GET' | 'POST' | 'PATCH' | 'PUT', url: string, payload?: unknown) => app.inject({ method, url, headers: auth(who), payload: payload as object | undefined })
+const call = async (who: Who, method: 'GET' | 'POST' | 'PATCH' | 'PUT', url: string, payload?: unknown) => app.inject({ method, url, headers: auth(who), payload: (await withRev(url, payload)) as object | undefined })
 
 async function boot() {
   const db = await testDb()
@@ -390,6 +390,20 @@ describe('requirements workspace', () => {
       expect(view.model.flows[0]!.nodes.map((n) => n.id)).toEqual(['S', 'P', 'E'])
       // An edit on the latest revision folds as before.
       expect(view.headN).toBe(2)
+    }, 60_000)
+
+    it('1.98.0 (#187 review, R1): an edit without its base revision is refused with 400 rev_required, nothing kept', async () => {
+      const p = await project()
+      const { taskId } = await atClarify(p)
+      const ws = await open(ba, taskId)
+      for (const rev of [undefined, '']) {
+        const r = await call(ba, 'POST', `/workspaces/${ws.id}/ops`, { base: ws.headN, rev, ops: [{ op: 'update', id: 'US-1', fields: { want: 'ไม่มี rev' } }] })
+        expect(r.statusCode).toBe(400)
+        expect(r.json()).toMatchObject({ error: 'bad_request', reason: 'rev_required' })
+      }
+      const after = (await call(ba, 'GET', `/workspaces/${ws.id}`)).json() as WorkspaceView
+      expect(after.headN).toBe(ws.headN)
+      expect(after.headRev).toBe(ws.headRev)
     }, 60_000)
 
     it('a box only moved meanwhile is no clash: the turn rebases on the newer head and keeps the move', async () => {

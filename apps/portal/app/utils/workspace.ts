@@ -257,6 +257,7 @@ export function chatClosedKey(ai: { available: boolean; reason: string | null; t
 export function handErrorKey(reason: string | undefined, status?: number): string {
   if (reason === 'screen_changed') return 'workspace.handEdit.error.changed'
   if (reason === 'screen_busy') return 'workspace.handEdit.error.busy'
+  if (reason === 'screen_locked') return 'workspace.team.error.screenLocked'
   if (reason === 'changed_since') return 'workspace.handEdit.error.modelChanged'
   if (reason === 'mock_too_large' || reason === 'mock_too_complex' || reason === 'mock_timeout') return 'workspace.handEdit.error.tooLarge'
   if (reason === 'mock_busy' || reason === 'hand_saving') return 'workspace.handEdit.error.later'
@@ -266,6 +267,14 @@ export function handErrorKey(reason: string | undefined, status?: number): strin
 
 export function workspaceErrorKey(reason: string | undefined, status?: number): string {
   if (reason === 'turn_running') return 'workspace.error.turnRunning'
+  // 1.98.0, teammates.
+  if (reason === 'not_project_member') return 'workspace.team.error.notMember'
+  if (reason === 'already_owner') return 'workspace.team.error.owner'
+  if (reason === 'already_member') return 'workspace.team.error.already'
+  if (reason === 'team_full') return 'workspace.team.error.full'
+  if (reason === 'screen_locked') return 'workspace.team.error.screenLocked'
+  if (reason === 'no_turn') return 'workspace.team.error.noTurn'
+  if (reason === 'rev_required') return 'workspace.team.error.revRequired'
   if (reason === 'rate_limited') return 'workspace.error.tooFast'
   if (reason === 'too_many_versions') return 'workspace.error.tooManyVersions'
   if (reason === 'model_too_large') return 'workspace.error.tooLarge'

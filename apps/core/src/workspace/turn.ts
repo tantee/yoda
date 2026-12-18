@@ -27,6 +27,7 @@ import { projectLanguages, toTeamLanguage } from '../ai/language.js'
 import { decideStep, recordFallback, runStep, type StepDeps, type StepProfile } from '../ai/steps.js'
 import { recordEvent, runWork } from '../work/context.js'
 import { postDesignMessage } from './design-turn.js'
+import { mentioned, publishTurn } from './team.js'
 import { aiBlocked, alternativeOf, rebaseTurn, canEditWorkspace, endTurn, ensureWorkspace, headOf, lockAlternative, lockWorkspace, projectArchived, putVersion, recentChat, requireEdit, startTurn, turnBusy, versionOf, visibleWorkspace, workspaceView, type AlternativeRow, type WorkspaceRow } from './service.js'
 import { lockItem, taskDefinition } from '../work/engine.js'
 import { markPinsSent, openPinsForTurn, sketchScreen, tieTurnRounds } from './screens.js'
@@ -175,7 +176,7 @@ function reasonOf(err: unknown): string {
  * `POST /workspaces/:id/messages`: the BA's message and the AI's turn. Returns the workspace as it is after the turn
  * (the new version, the AI's reply). Editors only; refused when the AI may not work on the item (409 with why).
  */
-export async function postMessage(deps: TurnDeps, me: Me, id: string, text: string, opts: { signal?: AbortSignal; alternativeId?: string | null } = {}): Promise<WorkspaceView> {
+export async function postMessage(deps: TurnDeps, me: Me, id: string, text: string, opts: { signal?: AbortSignal; alternativeId?: string | null; mentions?: readonly string[] } = {}): Promise<WorkspaceView> {
   const { db } = deps
   const ws = await visibleWorkspace(db, me, id)
   // 1.92.0: a design workspace's chat is the system designer's turn (design-turn.ts).
@@ -187,13 +188,18 @@ export async function postMessage(deps: TurnDeps, me: Me, id: string, text: stri
   // Secrets and identifiers never reach the AI or the chat's history (security review of #176, L5).
   const clean = redactSecretsInProse(text)
   const { messageId } = await startTurn(db, me, ws, clean, line?.id ?? null)
+  // 1.98.0: the team sees whose turn runs; the people the message mentions hear about it.
+  publishTurn(deps, ws, 'started', me.id)
+  await mentioned(deps, me, ws, messageId, opts.mentions)
   try {
     await runTurn(deps, me, ws, clean, { signal: opts.signal, line, messageId })
   } finally {
     await endTurn(db, ws.id)
+    publishTurn(deps, ws, 'ended', me.id)
   }
   return workspaceView(deps, me, id, { line: line?.id ?? null })
 }
+
 
 /**
  * One turn. `me` null is the system's first draft when the BA step starts (1.94.0, `draftWorkspace`): no person, no
@@ -297,6 +303,8 @@ async function runTurn(deps: TurnDeps, me: Me | null, ws: WorkspaceRow, message:
   const profile: StepProfile<TurnOutput> = {
     kind: 'workspace',
     subject: { workItemId: ws.workItemId },
+    // 1.98.0: the whole team sees the turn's steps (the chat and its steps are the workspace's, shown to all who see it).
+    progressToProject: true,
     actorId: me?.id ?? null,
     projectId: ws.projectId,
     workItemId: ws.workItemId,

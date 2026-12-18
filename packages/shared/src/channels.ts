@@ -18,6 +18,8 @@ export type NotificationPrefs = z.infer<typeof NotificationPrefs>
 export function defaultChannels(kind: NotificationKind, isStaff: boolean): ChannelName[] {
   // นัดหมายส่วนตัว (1.71.0): a reminder of one's own appointment goes to the chat apps the person linked.
   if (kind === 'personal') return isStaff ? ['line', 'telegram'] : []
+  // 1.98.0: added to a workspace's team, or mentioned in its chat (the only teammate notices that leave Yoda, D11).
+  if (kind === 'workspace_team') return isStaff ? ['email', 'line', 'telegram'] : []
   const kinds: readonly NotificationKind[] = isStaff ? ['task_assigned', 'proposal_pending', 'discussion', 'security_alert', 'infra_alert', 'coordinator', 'meeting'] : ['request_update']
   return kinds.includes(kind) ? ['email'] : []
 }

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, useI18n, watch } from '#imports'
+import { computed, inject, ref, useI18n, watch } from '#imports'
 import {
   componentMermaid,
   designCompleteness,
@@ -12,6 +12,7 @@ import {
   type WorkspaceDocument,
   type WorkspaceModel,
   type WorkspaceView,
+  type WorkspaceTeamPart,
   type WsChange,
   type WsDiffEntry,
   type WsKind,
@@ -19,6 +20,7 @@ import {
 } from '@yoda/shared'
 import { useDisplay } from 'vuetify'
 import { changeClass } from '~/utils/workspace'
+import { mentionable, WORKSPACE_TEAM } from '~/utils/workspaceTeam'
 
 /**
  * The SA's design workspace (1.92.0, docs/design/requirements-workspace.md §13 phase 3): the chat on the left, the
@@ -27,7 +29,8 @@ import { changeClass } from '~/utils/workspace'
  * props, every action goes out as an event (the page talks to core).
  */
 const props = defineProps<{
-  view: WorkspaceView
+  /** 1.98.0: with the team part when the page reads core (the mockup's samples have none). */
+  view: WorkspaceView & Partial<WorkspaceTeamPart>
   viewing: number
   model: WorkspaceModel
   diff: WsDiffEntry[] | null
@@ -41,7 +44,7 @@ const props = defineProps<{
   initialPane?: 'chat' | 'visual'
 }>()
 const emit = defineEmits<{
-  send: [text: string]
+  send: [text: string, mentions: string[]]
   view: [n: number]
   restore: [n: number]
   agree: [n: number]
@@ -99,6 +102,26 @@ function save(ops: WsOp[]) {
     if (ok) editing.value = false
   })
 }
+
+// 1.98.0, teammates: tell the team where the viewer is (the tab, the element open in the editor); who may agree.
+const teamCtx = inject(WORKSPACE_TEAM, null)
+const canAgree = computed(() => props.view.canAgree ?? props.view.canEdit)
+const people = computed(() => mentionable(teamCtx?.part.value, teamCtx?.meId.value ?? null))
+const editedSince = computed(() => {
+  const e = props.view.editedSinceAgreed
+  if (!e) return ''
+  return [...e.names, ...(e.ai ? [t('workspace.team.ai')] : [])].join(', ')
+})
+watch(
+  [tab, pane, editing, target],
+  () =>
+    teamCtx?.report({
+      tab: phone.value && pane.value === 'chat' ? 'chat' : tab.value,
+      elementId: editing.value && target.value?.id && /^[A-Z]{1,4}-\d{1,5}$/.test(target.value.id) ? target.value.id : null,
+      editing: editing.value && !!target.value?.id,
+    }),
+  { immediate: true },
+)
 defineExpose({ open, pinFor: (id: string) => pinFor(id), sendBackFor: (id: string) => sendBackFor(id) })
 
 // The pin and send-back dialog.
@@ -196,7 +219,8 @@ function pickVersion(n: number) {
         </div>
       </div>
       <div class="ws-top__actions">
-        <v-btn v-if="view.canEdit && atHead && !viewingAgreed" variant="outlined" prepend-icon="mdi-check-decagram" :loading="saving" data-testid="ws-agree" @click="emit('agree', view.headN)">{{ t('workspace.design.agree') }}</v-btn>
+        <span v-if="canAgree && atHead && !viewingAgreed && editedSince" class="text-caption text-medium-emphasis ws-edited-since" data-testid="ws-edited-since">{{ t('workspace.team.editedSince', { names: editedSince }) }}</span>
+        <v-btn v-if="canAgree && atHead && !viewingAgreed" variant="outlined" prepend-icon="mdi-check-decagram" :loading="saving" data-testid="ws-agree" @click="emit('agree', view.headN)">{{ t('workspace.design.agree') }}</v-btn>
         <v-btn color="primary" variant="flat" prepend-icon="mdi-file-document-outline" data-testid="ws-make-doc" @click="emit('document')">{{ t('workspace.design.makeDoc') }}</v-btn>
       </div>
     </header>
@@ -204,7 +228,7 @@ function pickVersion(n: number) {
     <v-alert v-if="info?.newerAgreedN" type="info" variant="tonal" density="compact" icon="mdi-update" data-testid="wd-newer">
       <div class="d-flex align-center ga-2 flex-wrap">
         <span>{{ t('workspace.design.newer', { n: info.newerAgreedN, was: m.basedOn?.n ?? 0 }) }}</span>
-        <v-btn v-if="view.canEdit" size="small" variant="flat" color="primary" class="ml-auto" :loading="saving" data-testid="wd-rebase" @click="emit('rebase')">{{ t('workspace.design.rebase') }}</v-btn>
+        <v-btn v-if="canAgree" size="small" variant="flat" color="primary" class="ml-auto" :loading="saving" data-testid="wd-rebase" @click="emit('rebase')">{{ t('workspace.design.rebase') }}</v-btn>
       </div>
     </v-alert>
     <v-alert v-if="noChat" type="info" variant="tonal" density="compact" icon="mdi-robot-off-outline" data-testid="ws-no-ai">{{ t(view.ai.reason === 'no_ai' ? 'workspace.design.closedNoAi' : 'workspace.chat.closed.restricted') }}</v-alert>
@@ -221,11 +245,12 @@ function pickVersion(n: number) {
         class="ws-body__chat"
         :messages="view.messages"
         :ai="{ ...view.ai, busy: chat.busy || view.ai.busy }"
-        :busy="chat.busy"
+        :busy="chat.busy || !!view.turn"
         :working="chat.working"
+        :people="people"
         :error="chat.error"
         design
-        @send="(s: string) => emit('send', s)"
+        @send="(s: string, m: string[]) => emit('send', s, m)"
         @version="pickVersion"
       />
       <div v-show="noChat || !phone || pane === 'visual'" class="ws-body__main">
@@ -530,6 +555,7 @@ function pickVersion(n: number) {
           :viewing="viewing"
           :diff="diff"
           :can-edit="view.canEdit"
+          :can-agree="canAgree"
           :busy="saving"
           @view="(n: number) => emit('view', n)"
           @restore="(n: number) => emit('restore', n)"
@@ -571,7 +597,8 @@ function pickVersion(n: number) {
 .ws-top__title { flex: 1; min-width: 260px; }
 .ws-top__title h1 { margin: 0 0 6px; font-weight: 600; }
 .ws-top__chips { display: flex; gap: 6px; flex-wrap: wrap; }
-.ws-top__actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.ws-top__actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.ws-edited-since { max-width: 280px; }
 .ws-body { display: grid; grid-template-columns: 360px minmax(0, 1fr); gap: 16px; align-items: start; }
 .ws-body__chat { position: sticky; top: 76px; height: calc(100vh - 200px); min-height: 480px; border: 1px solid rgb(var(--v-theme-on-surface), 0.1); border-radius: 10px; overflow: hidden; }
 .ws-body__main { min-width: 0; }
