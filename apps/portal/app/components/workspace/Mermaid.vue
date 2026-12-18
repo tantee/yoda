@@ -30,7 +30,22 @@ function mermaid(): Promise<MermaidApi> {
       theme: 'base',
       fontFamily: '"IBM Plex Sans Thai", "IBM Plex Sans", sans-serif',
       flowchart: { htmlLabels: false, curve: 'basis' },
-      themeVariables: { primaryColor: '#E8F0FB', primaryBorderColor: '#1F5FBF', lineColor: '#5B6B82', fontSize: '14px' },
+      // Blue / gray tokens only (1.94.1): the base theme derives the secondary and tertiary colours (edge labels,
+      // ER relation labels) by turning the hue, which gave pale green; they are named here instead, dark text on each.
+      themeVariables: {
+        primaryColor: '#E8F0FB',
+        primaryBorderColor: '#1F5FBF',
+        primaryTextColor: '#1A2433',
+        secondaryColor: '#EEF1F5',
+        secondaryBorderColor: '#5B6B82',
+        secondaryTextColor: '#1A2433',
+        tertiaryColor: '#F4F6F9',
+        tertiaryBorderColor: '#8A95A5',
+        tertiaryTextColor: '#1A2433',
+        edgeLabelBackground: '#FFFFFF',
+        lineColor: '#5B6B82',
+        fontSize: '14px',
+      },
     })
     return api
   })

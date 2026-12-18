@@ -2,6 +2,7 @@
 import { computed, useI18n } from '#imports'
 import { shown, type WorkspaceModel, type WsChange } from '@yoda/shared'
 import { changeClass, requirementTree, type ReqTreeNode } from '~/utils/workspace'
+import WorkspaceChangeMark from './ChangeMark.vue'
 
 /**
  * The requirement tree (§8.2): goal → feature → story → criteria and rules; and below it the lists the map does not
@@ -77,9 +78,7 @@ const target = (n: ReqTreeNode, i: number) => (n.kind === 'criterion' ? [...flat
             <v-icon :icon="ICON[x.node.kind]" size="16" aria-hidden="true" />
             <span class="ws-tree__id">{{ x.node.id }}</span>
             <span class="text-body-2" :class="{ 'font-weight-medium': x.node.kind === 'goal' }">{{ x.node.title }}</span>
-            <v-chip v-if="changeClass(changes, x.node.id)" size="x-small" :color="changes?.get(x.node.id) === 'added' ? 'success' : 'warning'" variant="tonal" class="ml-auto">
-              {{ t(changes?.get(x.node.id) === 'added' ? 'workspace.legend.newShort' : 'workspace.legend.changedShort') }}
-            </v-chip>
+            <WorkspaceChangeMark :change="changes?.get(x.node.id)" class="ml-auto" />
           </button>
         </li>
       </ul>
@@ -91,6 +90,7 @@ const target = (n: ReqTreeNode, i: number) => (n.kind === 'criterion' ? [...flat
               <v-icon :icon="ICON[kind]" size="16" aria-hidden="true" />
               <span class="ws-tree__id">{{ el.id }}</span>
               <span class="text-body-2">{{ shown(el.title) }}</span>
+              <WorkspaceChangeMark :change="changes?.get(el.id)" class="ml-auto" />
             </button>
           </li>
         </ul>
@@ -103,7 +103,7 @@ const target = (n: ReqTreeNode, i: number) => (n.kind === 'criterion' ? [...flat
 .ws-tree { list-style: none; padding: 0; margin: 0; }
 .ws-tree__row { width: 100%; display: flex; align-items: center; gap: 8px; background: none; border: 0; padding: 5px 6px; border-radius: 6px; cursor: pointer; text-align: left; }
 .ws-tree__row:hover, .ws-tree__row:focus-visible { background: rgb(var(--v-theme-surface-light)); }
-.ws-tree__id { font-family: ui-monospace, monospace; font-size: 11px; color: rgb(var(--v-theme-on-surface), 0.6); min-width: 44px; }
-.ws-new { background: rgb(var(--v-theme-success-soft)); }
-.ws-changed { background: rgb(var(--v-theme-warning-soft)); }
+.ws-tree__row { color: rgb(var(--v-theme-on-surface)); }
+.ws-tree__id { font-family: ui-monospace, monospace; font-size: 11px; color: rgb(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity)); min-width: 44px; }
+/* New / changed: the accent and mark from main.css and ChangeMark.vue, no tinted row (1.94.1). */
 </style>

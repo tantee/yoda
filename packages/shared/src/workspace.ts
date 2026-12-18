@@ -931,9 +931,24 @@ export function mermaidLabel(s: string, max = 80): string {
 }
 
 const mid = (s: string) => s.replace(/[^A-Za-z0-9_]/g, '_')
-const DIFF_CLASSES = ['classDef added fill:#E5F3EA,stroke:#2F8A4F,stroke-width:2px', 'classDef changed fill:#FCF0D7,stroke:#B07800,stroke-width:2px']
+/**
+ * New / changed nodes (1.94.1): the node keeps the soft-blue fill and dark text; only its outline is marked, green and
+ * solid when new, amber and dashed when changed (so the mark is not colour alone).
+ */
+const DIFF_CLASSES = [
+  'classDef added fill:#E8F0FB,stroke:#2F8A4F,stroke-width:3px,color:#1A2433',
+  'classDef changed fill:#E8F0FB,stroke:#B07800,stroke-width:3px,stroke-dasharray:5 3,color:#1A2433',
+]
 
-const LANE_COLOURS = ['#E8F0FB,stroke:#1F5FBF', '#EEF1F5,stroke:#5B6B82', '#E6F4F1,stroke:#1F7A6B', '#F3ECFA,stroke:#6B4FA0', '#FDF0E8,stroke:#A0522D', '#EAF2E3,stroke:#4F7A28']
+/** Lane fills (1.94.1): blue, dark blue and gray tints, dark text on each; the actor's name in the label tells the lane. */
+const LANE_COLOURS = [
+  '#E8F0FB,stroke:#1F5FBF,color:#1A2433',
+  '#EEF1F5,stroke:#5B6B82,color:#1A2433',
+  '#D6E4F7,stroke:#184C99,color:#1A2433',
+  '#FFFFFF,stroke:#8A95A5,stroke-dasharray:4 3,color:#1A2433',
+  '#DDE3EC,stroke:#0B2545,color:#1A2433',
+  '#FFFFFF,stroke:#1F5FBF,stroke-dasharray:4 3,color:#1A2433',
+]
 
 /**
  * A flow as a Mermaid flowchart, top down. Lanes (who does a step) are told by colour and by the actor's name before

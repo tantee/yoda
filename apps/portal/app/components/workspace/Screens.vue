@@ -289,7 +289,7 @@ const statusText = (r: WorkspaceScreenRound | null) => {
 .ws-pinlist { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
 .ws-pinlist li { display: flex; gap: 8px; cursor: pointer; padding: 4px; border-radius: 6px; }
 .ws-pinlist__on { background: rgb(var(--v-theme-primary), 0.06); }
-.ws-pinlist__n { flex: none; min-width: 22px; height: 22px; border-radius: 11px; background: #B07800; color: #fff; font-size: 12px; font-weight: 600; display: grid; place-items: center; padding: 0 4px; }
+.ws-pinlist__n { flex: none; min-width: 22px; height: 22px; border-radius: 11px; background: rgb(var(--v-theme-warning)); color: #fff; font-size: 12px; font-weight: 600; display: grid; place-items: center; padding: 0 4px; }
 .ws-pinlist__n--requester { background: #6B4FA0; }
 .ws-pinlist__n--el { background: rgb(var(--v-theme-surface-light)); color: rgb(var(--v-theme-on-surface)); font-weight: 500; }
 .ws-pinlist__body { min-width: 0; }

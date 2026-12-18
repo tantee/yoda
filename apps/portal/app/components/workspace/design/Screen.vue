@@ -598,9 +598,9 @@ function pickVersion(n: number) {
 .wd-mono { font-family: ui-monospace, monospace; font-size: 12px; }
 .wd-tb + .wd-tb { margin-top: 14px; }
 .wd-mark { font-size: 11px; padding: 1px 6px; border-radius: 999px; background: rgba(26, 36, 51, 0.06); white-space: nowrap; }
-.wd-col--new .wd-mark { background: #E5F3EA; color: #1E6B3A; }
+.wd-col--new .wd-mark { background: #E5F3EA; color: #1D6B3A; }
 .wd-col--changed .wd-mark { background: #FCF0D7; color: #7A5300; }
-.wd-col--removed td { text-decoration: line-through; color: rgba(26, 36, 51, 0.5); }
+.wd-col--removed td { text-decoration: line-through; color: rgba(26, 36, 51, 0.72); }
 .wd-pin { display: flex; align-items: flex-start; gap: 10px; padding: 8px 0; border-bottom: 1px solid rgba(26, 36, 51, 0.06); }
 .wd-pin:last-child { border-bottom: 0; }
 .wd-pin__el { font-family: ui-monospace, monospace; font-size: 12px; background: rgba(176, 120, 0, 0.12); border: 0; border-radius: 6px; padding: 2px 6px; cursor: pointer; flex: none; }

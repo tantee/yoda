@@ -93,5 +93,5 @@ const counts = (v: WorkspaceVersionSummary) =>
 .ws-version__n { font-weight: 500; }
 .ws-version__top { display: flex; align-items: center; gap: 8px; }
 .ws-diff__list { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; }
-.ws-diff__id { font-family: ui-monospace, monospace; font-size: 12px; color: rgb(var(--v-theme-on-surface), 0.6); }
+.ws-diff__id { font-family: ui-monospace, monospace; font-size: 12px; color: rgb(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity)); }
 </style>

@@ -155,7 +155,7 @@ const answered = computed(() => props.model.questions.filter((q) => shown(q.answ
 .ws-q { width: 100%; text-align: left; display: grid; gap: 2px; background: none; border: 0; border-left: 3px solid #B07800; padding: 4px 10px; cursor: pointer; border-radius: 0 6px 6px 0; }
 .ws-q:hover, .ws-q:focus-visible { background: rgb(var(--v-theme-surface-light)); }
 .ws-q--done { border-left-color: #2F8A4F; }
-.ws-q__id { font-family: ui-monospace, monospace; font-size: 11px; color: rgb(var(--v-theme-on-surface), 0.6); }
+.ws-q__id { font-family: ui-monospace, monospace; font-size: 11px; color: rgb(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity)); }
 .ws-q__answer { color: rgb(var(--v-theme-success)); }
 .ws-asklist { list-style: none; padding: 0; margin: 0; display: grid; gap: 10px; }
 .ws-askq { display: flex; gap: 6px; align-items: flex-start; padding: 8px; border: 1px solid rgb(var(--v-theme-on-surface), 0.12); border-radius: 6px; }
