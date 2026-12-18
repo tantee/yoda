@@ -82,7 +82,12 @@ export function workspaceRoutes(app: FastifyInstance): void {
   // 1.98.0, teammates: adding and removing (20 an hour), the page's heartbeat (it sends 4 a minute; more are dropped
   // quietly), a screen lock and its heartbeat, stopping a turn.
   const teamLimit = new RateLimiter([{ max: 20, windowMs: 3_600_000 }])
-  const presenceLimit = new RateLimiter([{ max: 8, windowMs: 60_000 }])
+  // Per person per workspace (design §9.4; review of #193, L4: three open workspaces must not drop each other's
+// heartbeats), with a cap per person across workspaces.
+const presenceLimit = new RateLimiter([{ max: 8, windowMs: 60_000 }])
+const presenceAllLimit = new RateLimiter([{ max: 60, windowMs: 60_000 }])
+// Leaving and listing the candidates (L4): cheap, but limited as their siblings are.
+const teamReadLimit = new RateLimiter([{ max: 30, windowMs: 60_000 }])
   const lockLimit = new RateLimiter([{ max: 12, windowMs: 60_000 }])
   const stopLimit = new RateLimiter([{ max: 5, windowMs: 60_000 }])
   /**
@@ -387,8 +392,9 @@ function requireRev(body: unknown): unknown {
 
   // ---- 1.98.0: teammates (docs/design/workspace-teammates.md, phase 1) ----
 
-  app.get('/workspaces/:id/team/candidates', async (request) => {
+  app.get('/workspaces/:id/team/candidates', async (request, reply) => {
     requireStaff(request)
+    limit(teamReadLimit, request, reply)
     const { id } = IdParams.parse(request.params)
     return teamCandidates(deps().db, request.me, id)
   })
@@ -424,7 +430,7 @@ function requireRev(body: unknown): unknown {
     const { id } = IdParams.parse(request.params)
     const input = WorkspacePresenceInput.parse(request.body ?? {})
     // Over the limit the heartbeat is dropped quietly (the page keeps its last presence; nothing to retry).
-    if (!presenceLimit.take(request.me.id).ok) {
+    if (!presenceLimit.take(`${request.me.id}:${id}`).ok || !presenceAllLimit.take(request.me.id).ok) {
       await visibleWorkspace(deps().db, request.me, id)
       return presentIn(id)
     }
@@ -433,6 +439,7 @@ function requireRev(body: unknown): unknown {
 
   app.delete('/workspaces/:id/presence', async (request, reply) => {
     requireStaff(request)
+    limit(teamReadLimit, request, reply)
     const { id } = IdParams.parse(request.params)
     await leavePresence(deps(), request.me, id)
     return reply.code(204).send()

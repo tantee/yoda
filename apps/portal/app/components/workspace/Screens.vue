@@ -127,6 +127,9 @@ watch(editing, (now, before) => {
   if (!now || !team) return
   // The editor's heartbeat keeps the lock; when someone took it over, the editor says so (its edits stay to copy).
   lockTimer = setInterval(async () => {
+    // A hidden tab lets the lock run out (2 minutes), so an editor left open overnight frees the screen (review of
+    // #193, L2); the next refresh when the tab shows again takes it back if nobody else did.
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
     const res = await team.lockScreen(now.screen)
     if (!res.ok) handError.value = t('workspace.team.locked', { name: res.holder })
   }, WORKSPACE_HEARTBEAT_MS)

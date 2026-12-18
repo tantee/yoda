@@ -4,6 +4,7 @@ import {
   WORKSPACE_PRESENCE_MS,
   WORKSPACE_SCREEN_LOCK_MS,
   WORKSPACE_TEAM_MAX,
+  WorkspaceModel,
   type Me,
   type WorkspaceAccess,
   type WorkspaceCandidate,
@@ -15,7 +16,7 @@ import {
 import { and, asc, eq, gt, inArray, isNull, lt, or, sql } from 'drizzle-orm'
 import { forbidden, HttpError, invalidState, notFound } from '../auth/plugin.js'
 import type { Db, Tx } from '../db/client.js'
-import { people, projectMembers, workItems, workspaceMembers, workspaceScreenLocks, workspaces, workspaceVersions } from '../db/schema.js'
+import { people, projectMembers, workItems, workspaceAlternatives, workspaceMembers, workspaceScreenLocks, workspaces, workspaceVersions } from '../db/schema.js'
 import { notify, staffWhoSee } from '../notifications/service.js'
 import { onRecordedEvent, recordEvent, runWork, type WorkCtx, type WorkDeps } from '../work/context.js'
 import { memberRoles } from '../work/engine.js'
@@ -45,6 +46,23 @@ async function activeMembers(db: Conn, workspaceId: string) {
     .from(workspaceMembers)
     .where(and(eq(workspaceMembers.workspaceId, workspaceId), isNull(workspaceMembers.removedAt), or(isNull(workspaceMembers.keptUntil), gt(workspaceMembers.keptUntil, sql`now()`))))
     .orderBy(asc(workspaceMembers.createdAt))
+}
+
+/** Ends the open rows whose days ran out (one person's, or every workspace's with no person: the daily sweep). */
+export async function closeExpired(db: Conn, workspaceId?: string, personId?: string): Promise<number> {
+  const rows = await db
+    .update(workspaceMembers)
+    .set({ removedAt: sql`now()`, removedReason: 'expired', updatedAt: sql`now()` })
+    .where(
+      and(
+        isNull(workspaceMembers.removedAt),
+        sql`${workspaceMembers.keptUntil} is not null and ${workspaceMembers.keptUntil} <= now()`,
+        workspaceId ? eq(workspaceMembers.workspaceId, workspaceId) : undefined,
+        personId ? eq(workspaceMembers.personId, personId) : undefined,
+      ),
+    )
+    .returning({ id: workspaceMembers.id })
+  return rows.length
 }
 
 async function namesOf(db: Conn, ids: (string | null | undefined)[]): Promise<Map<string, string>> {
@@ -175,10 +193,7 @@ export async function addMember(deps: WorkDeps, me: Me, id: string, input: { per
     if (members.some((m) => m.personId === input.personId)) throw conflict('already_member')
     if (members.length >= WORKSPACE_TEAM_MAX) throw conflict('team_full')
     // A previous owner whose days ran out still holds the active row: it ends here, so they can be added again.
-    await tx
-      .update(workspaceMembers)
-      .set({ removedAt: sql`now()`, removedReason: 'expired', updatedAt: sql`now()` })
-      .where(and(eq(workspaceMembers.workspaceId, ws.id), eq(workspaceMembers.personId, input.personId), isNull(workspaceMembers.removedAt)))
+    await closeExpired(tx, ws.id, input.personId)
     const note = input.note?.trim() || null
     const [row] = await tx.insert(workspaceMembers).values({ workspaceId: ws.id, personId: input.personId, addedBy: me.id, note }).returning({ id: workspaceMembers.id })
     await recordEvent(ctx, { type: 'workspace.member_added', projectId: ws.projectId, workItemId: ws.workItemId, taskId: ws.taskId, payload: { workspaceId: ws.id, personId: input.personId } })
@@ -267,11 +282,21 @@ async function syncOwner(ctx: WorkCtx, ws: WorkspaceRow): Promise<void> {
   await tx.update(workspaces).set({ ownerId: next }).where(eq(workspaces.id, ws.id))
   const members = await activeMembers(tx, ws.id)
   const mine = members.find((m) => m.personId === next)
-  if (mine) await tx.update(workspaceMembers).set({ removedAt: sql`now()`, removedReason: 'owner', updatedAt: sql`now()` }).where(eq(workspaceMembers.id, mine.id))
+  // The new owner's rows end, an expired one too (security review of #193, B1: no open row may linger under them).
+  await tx
+    .update(workspaceMembers)
+    .set({ removedAt: sql`now()`, removedReason: 'owner', updatedAt: sql`now()` })
+    .where(and(eq(workspaceMembers.workspaceId, ws.id), eq(workspaceMembers.personId, next), isNull(workspaceMembers.removedAt)))
   let kept = false
   if (prev && !members.some((m) => m.personId === prev) && members.length - (mine ? 1 : 0) < WORKSPACE_TEAM_MAX && !(await projectArchived(tx, ws.projectId)) && (await staffMember(tx, ws.projectId, prev))) {
-    await tx.insert(workspaceMembers).values({ workspaceId: ws.id, personId: prev, keptUntil: new Date(Date.now() + WORKSPACE_KEPT_MS) })
-    kept = true
+    // B1: a previous owner whose days ran out still holds an open row; it ends before the new one (one open row each).
+    await closeExpired(tx, ws.id, prev)
+    const [row] = await tx
+      .insert(workspaceMembers)
+      .values({ workspaceId: ws.id, personId: prev, keptUntil: new Date(Date.now() + WORKSPACE_KEPT_MS) })
+      .onConflictDoNothing()
+      .returning({ id: workspaceMembers.id })
+    kept = !!row
   }
   await recordEvent(ctx, { type: 'workspace.owner_changed', projectId: ws.projectId, workItemId: ws.workItemId, taskId: task!.id, payload: { workspaceId: ws.id, from: prev, to: next, kept } })
   const who = await namesOf(tx, [next])
@@ -291,6 +316,13 @@ async function syncOwner(ctx: WorkCtx, ws: WorkspaceRow): Promise<void> {
 }
 
 onRecordedEvent(async (ctx, e) => {
+  // Security review of #193, M2: a task taken from its assignee (a role or membership removed, the item moved, handed
+  // to the AI) leaves its workspaces with no owner, so the next assignee does not bring the removed person back as a
+  // kept teammate. The owner is kept as a teammate only when an assignment replaces them.
+  if (e.taskId && (e.type === 'task.unassigned' || (e.type === 'task.outside_cleared' && e.payload?.toAi === true))) {
+    await ctx.tx.update(workspaces).set({ ownerId: null }).where(eq(workspaces.taskId, e.taskId))
+    return
+  }
   if (e.type === 'task.assigned' && e.taskId) {
     const rows = await ctx.tx.select().from(workspaces).where(eq(workspaces.taskId, e.taskId)).for('update')
     for (const ws of rows) await syncOwner(ctx, ws)
@@ -318,6 +350,14 @@ export function presentIn(workspaceId: string, now = Date.now()): WorkspacePrese
   return [...m.entries()].map(([personId, v]) => ({ personId, name: v.name, tab: v.tab, elementId: v.elementId, editing: v.editing, at: new Date(v.at).toISOString() }))
 }
 
+let swept = 0
+/** At most once a minute, drops the people gone from every workspace (one nobody opens again keeps nothing; L4). */
+export function sweepPresence(now = Date.now()): void {
+  if (now - swept < 60_000) return
+  swept = now
+  for (const id of [...presence.keys()]) presentIn(id, now)
+}
+
 function publishPresence(deps: Pick<WorkDeps, 'bus'>, ws: WorkspaceRow): void {
   // To the project's staff (who may see the workspace): ids, names, tabs and element ids, never model text.
   deps.bus.publish({ type: 'workspace.presence', projectId: ws.projectId, workItemId: null, taskId: null, conversationId: null, personId: null, payload: { workspaceId: ws.id, present: presentIn(ws.id) } })
@@ -326,6 +366,7 @@ function publishPresence(deps: Pick<WorkDeps, 'bus'>, ws: WorkspaceRow): void {
 /** `POST /workspaces/:id/presence`: the page's heartbeat. Anyone who may see the workspace is shown as here. */
 export async function heartbeat(deps: Pick<WorkDeps, 'db' | 'bus'>, me: Me, id: string, input: WorkspacePresenceInput): Promise<WorkspacePresence[]> {
   const ws = await visibleWorkspace(deps.db, me, id)
+  sweepPresence()
   let m = presence.get(ws.id)
   if (!m) presence.set(ws.id, (m = new Map()))
   const before = m.get(me.id)
@@ -392,10 +433,14 @@ export async function lockScreen(deps: WorkDeps, me: Me, id: string, screenKey: 
     const { tx } = ctx
     const ws = await lockWorkspace(tx, id)
     await requireEdit(tx, me, ws)
+    // Only a screen the workspace has (security review of #193, L1): on the main line or an open alternative. A lock
+    // is per screen, whichever line it is edited on: the screen's page is the same screen's on every line.
+    if (!(await hasScreen(tx, ws, screenKey))) throw unprocessable('unknown_screen')
     const held = await screenHeldByOther(tx, me, ws.id, screenKey)
     if (held) {
       if (!takeOver) throw conflict('screen_locked', { holder: held.name })
-      if (!(await canManageTeam(tx, me, ws))) throw forbidden()
+      // The owner, a PM, an admin, or the role editors who may agree (review of #193, L2); always recorded.
+      if (!(await canManageTeam(tx, me, ws)) && !(await canAgreeWorkspace(tx, me, ws))) throw forbidden()
       await recordEvent(ctx, { type: 'workspace.screen_taken_over', projectId: ws.projectId, workItemId: ws.workItemId, taskId: ws.taskId, payload: { workspaceId: ws.id, screenKey, from: held.personId } })
     }
     const [had] = await tx.select({ personId: workspaceScreenLocks.personId }).from(workspaceScreenLocks).where(and(eq(workspaceScreenLocks.workspaceId, ws.id), eq(workspaceScreenLocks.screenKey, screenKey)))
@@ -411,6 +456,12 @@ export async function lockScreen(deps: WorkDeps, me: Me, id: string, screenKey: 
   })
   if (changed) publishLocks(deps, ws)
   return screenLocksOf(deps.db, me, ws.id)
+}
+
+async function hasScreen(tx: Tx, ws: WorkspaceRow, screenKey: string): Promise<boolean> {
+  const heads = [ws.headN, ...(await tx.select({ n: workspaceAlternatives.headN }).from(workspaceAlternatives).where(and(eq(workspaceAlternatives.workspaceId, ws.id), eq(workspaceAlternatives.state, 'open')))).map((a) => a.n)]
+  const rows = await tx.select({ model: workspaceVersions.model }).from(workspaceVersions).where(and(eq(workspaceVersions.workspaceId, ws.id), inArray(workspaceVersions.n, heads)))
+  return rows.some((r) => WorkspaceModel.parse(r.model).screens.some((sc) => sc.id === screenKey))
 }
 
 /** `DELETE /workspaces/:id/screens/:key/lock`: the holder lets the screen go (save, close). */
@@ -432,13 +483,14 @@ export async function pruneScreenLocks(db: Db): Promise<number> {
 // ---------------------------------------------------------------------------------------------------------------
 // The running AI turn: who asked, stopping it
 
-const turns = new Map<string, Set<{ personId: string; ctl: AbortController }>>()
+const turns = new Map<string, Set<{ personId: string | null; ctl: AbortController }>>()
 
 /**
  * A turn about to run (registered before it starts; the workspace's turn slot still decides whether it may). The signal
- * ends the turn when the asker goes away, when someone with the right stops it, or when the asker is removed.
+ * ends the turn when the asker goes away, when someone with the right stops it, or when the asker is removed. The
+ * system's drafts are tracked too, with no person (security review of #193, M1): stopping one stops it.
  */
-export function trackTurn(workspaceId: string, personId: string, outer?: AbortSignal): { signal: AbortSignal; done: () => void } {
+export function trackTurn(workspaceId: string, personId: string | null, outer?: AbortSignal): { signal: AbortSignal; done: () => void } {
   const ctl = new AbortController()
   const entry = { personId, ctl }
   let set = turns.get(workspaceId)
@@ -483,7 +535,9 @@ export async function stopTurn(deps: WorkDeps, me: Me, id: string): Promise<void
   if (ws0.turnPersonId !== me.id && !(await canManageTeam(deps.db, me, ws0))) throw forbidden()
   const n = stopTurns(ws0.id)
   await runWork(deps, { id: me.id, kind: 'person' }, async (ctx) => {
-    if (!n) await ctx.tx.update(workspaces).set({ turnStartedAt: null, turnPersonId: null }).where(eq(workspaces.id, ws0.id))
+    // No turn here (lost in a crash): its slot is freed, only if it is still the slot read above (M1: a turn that
+    // started meanwhile keeps its own).
+    if (!n) await ctx.tx.update(workspaces).set({ turnStartedAt: null, turnPersonId: null }).where(and(eq(workspaces.id, ws0.id), sql`date_trunc('milliseconds', ${workspaces.turnStartedAt}) = ${ws0.turnStartedAt!.toISOString()}::timestamptz`))
     await recordEvent(ctx, { type: 'workspace.turn_stopped', projectId: ws0.projectId, workItemId: ws0.workItemId, taskId: ws0.taskId, payload: { workspaceId: ws0.id, personId: ws0.turnPersonId } })
   })
   if (!n) publishTurn(deps, ws0, 'ended', ws0.turnPersonId)

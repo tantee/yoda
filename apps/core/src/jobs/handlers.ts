@@ -35,6 +35,7 @@ import { checkWorkItem, sweepProject } from '../test-env/service.js'
 import { scheduleKnowledgeRefresh } from '../agent-tasks/refresh.js'
 import { purgeAiFailures } from '../ai/failures.js'
 import { pruneTranslations } from '../ai/language.js'
+import { closeExpired, pruneScreenLocks } from '../workspace/team.js'
 import { translateApprovalTexts } from '../runners/tool-approvals.js'
 import { runLightAgentTask } from '../agent-tasks/light.js'
 import { queueDueImports, runImport } from '../infra/collect.js'
@@ -212,5 +213,10 @@ export async function registerJobHandlers(deps: Pick<AppDeps, 'db' | 'ai' | 'bus
     if (failures) console.info(`defect-orphan-sweep: removed ${failures} old AI failure log rows`)
     // 1.84.0: cached translations keep 90 days (one is cheap to make again).
     await pruneTranslations(deps.db)
+    // 1.98.0 (security review of #193, B1 and L1): previous owners whose 7 days ran out leave the team, and screen locks
+    // nobody has refreshed for a day go.
+    const expired = await closeExpired(deps.db)
+    if (expired) console.info(`defect-orphan-sweep: ended ${expired} expired workspace teammate row(s)`)
+    await pruneScreenLocks(deps.db)
   })
 }

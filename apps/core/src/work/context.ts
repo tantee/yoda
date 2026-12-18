@@ -108,7 +108,19 @@ export async function recordEvent(
     conversationId: null,
     personId: null,
   })
-  for (const hook of eventHooks) await hook(ctx, e)
+  // Each hook in its own savepoint (security review of #193, B1): a hook's failure is logged and undone, never the
+  // transaction that recorded the event (an assignment must not fail because a workspace's team could not follow it).
+  for (const hook of eventHooks) {
+    const emitted = ctx.emitted.length
+    const jobs = ctx.jobs.length
+    try {
+      await ctx.tx.transaction(async (sp) => hook({ ...ctx, tx: sp }, e))
+    } catch (err) {
+      ctx.emitted.length = emitted
+      ctx.jobs.length = jobs
+      console.error(`event hook after ${e.type}: ${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
 }
 
 /** The AI acting for a person (actor kind `ai` with that person's id) records `onBehalfOf` in event payloads. */

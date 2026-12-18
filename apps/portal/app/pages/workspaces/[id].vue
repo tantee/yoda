@@ -253,7 +253,7 @@ async function lockScreen(screenKey: string, takeOver = false): Promise<ScreenLo
     return { ok: true }
   } catch (e) {
     const x = e as { data?: { reason?: string; holder?: string } }
-    return { ok: false, holder: x.data?.holder ?? '', canTakeOver: x.data?.reason === 'screen_locked' && !!view.value?.team.canManage }
+    return { ok: false, holder: x.data?.holder ?? '', canTakeOver: x.data?.reason === 'screen_locked' && !!(view.value?.team.canManage || view.value?.canAgree) }
   }
 }
 function unlockScreen(screenKey: string) {
@@ -295,24 +295,33 @@ async function send(text: string, mentions: string[] = []) {
 }
 
 /**
- * This page's edits go out one after another, each naming the head and its revision as they are when it is sent
- * (1.97.0): this page's own quick edits apply on top of each other, while an edit from another tab still on what the
- * head was before one of these folded into it is checked by core (security re-review of PR #187, N1).
+ * This page's edits go out one after another (1.97.0). Each names the head and revision the page showed when the edit
+ * was made (security review of #193, L5: a teammate's newer version read in between must not become the base of an
+ * edit built on the older one, or the clash check would not see it). An edit made on the same state as this page's
+ * previous edit goes on top of that edit's result, so this page's own quick edits still apply on top of each other;
+ * an edit from another tab still on what the head was before one of these folded into it is checked by core
+ * (security re-review of PR #187, N1).
  */
+type EditBase = { base: number; rev: string }
 let edits: Promise<void> = Promise.resolve()
+let lastOwn: { from: EditBase; to: EditBase } | null = null
 function edit(ops: WsOp[], done: (ok: boolean) => void) {
-  edits = edits.then(() => sendEdit(ops, done))
+  const at = view.value ? { base: view.value.headN, rev: view.value.headRev } : null
+  edits = edits.then(() => sendEdit(ops, done, at))
 }
 
-async function sendEdit(ops: WsOp[], done: (ok: boolean) => void) {
-  if (!view.value) return done(false)
+async function sendEdit(ops: WsOp[], done: (ok: boolean) => void, at: EditBase | null) {
+  if (!view.value || !at) return done(false)
+  const use = lastOwn && lastOwn.from.base === at.base && lastOwn.from.rev === at.rev ? lastOwn.to : at
   saving.value = true
   editError.value = ''
   try {
-    const r = await api<{ n: number | null; problems: string[]; workspace: WorkspaceFullView }>(`/workspaces/${id}/ops`, { method: 'POST', body: { base: view.value.headN, rev: view.value.headRev, ops, alternativeId: line.value } })
+    const r = await api<{ n: number | null; problems: string[]; workspace: WorkspaceFullView }>(`/workspaces/${id}/ops`, { method: 'POST', body: { base: use.base, rev: use.rev, ops, alternativeId: line.value } })
+    lastOwn = { from: at, to: { base: r.workspace.headN, rev: r.workspace.headRev } }
     take(r.workspace, true)
     done(true)
   } catch (e) {
+    lastOwn = null
     editError.value = messageOf(e)
     if (reasonOf(e).reason === 'changed_since') await load()
     done(false)

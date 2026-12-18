@@ -1,11 +1,11 @@
 import type { FastifyInstance } from 'fastify'
 import { WORKSPACE_TEAM_MAX, type LiveEvent, type Task, type WorkItemDetail, type WorkspaceCandidate, type WorkspaceFullView, type WorkspacePresence } from '@yoda/shared'
-import { and, eq, sql } from 'drizzle-orm'
+import { and, eq, isNull, sql } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { events, notifications, projects, tasks, workspaceMembers, workspaceScreenLocks, workspaces } from '../src/db/schema.js'
 import { InlineJobQueue } from '../src/jobs/queue.js'
 import { LiveBus } from '../src/live/bus.js'
-import { notifyMentions, resetPresence, stopTurns, trackTurn } from '../src/workspace/team.js'
+import { closeExpired, notifyMentions, resetPresence, stopTurns, trackTurn } from '../src/workspace/team.js'
 import { resetDb, testConfig, testDb, seedWorkflow193 } from './helpers.js'
 import { acceptStepAdvance, auth, withRev, login, makeApp, type Who } from './support.js'
 
@@ -301,6 +301,57 @@ describe('workspace teammates', { timeout: 60_000 }, () => {
     expect(row!.ownerId).toBe(ba.id)
   })
 
+  it('security review of #193, B1: reassigning again and again, after a kept row expired too, never fails; one open row each', async () => {
+    const { ws, taskId } = await workspace()
+    const db = await testDb()
+    const assign = async (who: Who) => {
+      const r = await call(pm, 'POST', `/tasks/${taskId}/assign`, { personId: who.id })
+      expect(r.statusCode, r.body).toBe(200)
+    }
+    const open = async (who: Who) => db.select().from(workspaceMembers).where(and(eq(workspaceMembers.workspaceId, ws.id), eq(workspaceMembers.personId, who.id), isNull(workspaceMembers.removedAt)))
+    const expire = (who: Who) => db.update(workspaceMembers).set({ keptUntil: sql`now() - interval '1 minute'` }).where(and(eq(workspaceMembers.personId, who.id), isNull(workspaceMembers.removedAt)))
+    // A (ba) -> B (dev): A kept. A's days run out. B -> A: A owns it again. A -> C (qa): A kept again.
+    await assign(dev)
+    await expire(ba)
+    await assign(ba)
+    expect(await open(ba)).toHaveLength(0)
+    await assign(qa)
+    expect(await open(ba)).toHaveLength(1)
+    // Again, with the kept rows of dev and ba both run out and nobody sweeping them: still fine.
+    await expire(ba)
+    await expire(dev)
+    await assign(dev)
+    await assign(ba)
+    await assign(dev)
+    for (const who of [ba, dev, qa]) expect((await open(who)).length).toBeLessThanOrEqual(1)
+    expect((await open(ba))[0]!.keptUntil).not.toBeNull()
+    const [row] = await db.select({ ownerId: workspaces.ownerId }).from(workspaces).where(eq(workspaces.id, ws.id))
+    expect(row!.ownerId).toBe(dev.id)
+    // The nightly sweep ends rows whose days ran out.
+    await expire(ba)
+    expect(await closeExpired(db)).toBeGreaterThanOrEqual(1)
+    expect(await open(ba)).toHaveLength(0)
+    expect(await db.select().from(workspaceMembers).where(and(eq(workspaceMembers.personId, ba.id), eq(workspaceMembers.removedReason, 'expired')))).not.toHaveLength(0)
+  })
+
+  it('security review of #193, M2: a person whose task was taken away (role removed) does not come back as a kept teammate', async () => {
+    const { ws, taskId, projectId } = await workspace()
+    const db = await testDb()
+    // The PM takes the BA role from ba: their task is unassigned, and the workspace has no owner.
+    expect((await call(admin, 'PUT', `/projects/${projectId}/members/${ba.id}`, { roles: ['DEV'] })).statusCode).toBe(200)
+    expect((await db.select({ assigneeId: tasks.assigneeId }).from(tasks).where(eq(tasks.id, taskId)))[0]!.assigneeId).toBeNull()
+    expect((await db.select({ ownerId: workspaces.ownerId }).from(workspaces).where(eq(workspaces.id, ws.id)))[0]!.ownerId).toBeNull()
+    // Later the task goes to someone else: ba is not brought back.
+    expect((await call(admin, 'PUT', `/projects/${projectId}/members/${dev.id}`, { roles: ['DEV', 'BA'] })).statusCode).toBe(200)
+    const r = await call(pm, 'POST', `/tasks/${taskId}/assign`, { personId: dev.id })
+    expect(r.statusCode, r.body).toBe(200)
+    const v = await view(dev, ws.id)
+    expect(v.team.owner?.personId).toBe(dev.id)
+    expect(v.team.members.some((m) => m.personId === ba.id)).toBe(false)
+    expect((await view(ba, ws.id)).access).toBe('viewer')
+    expect((await edit(ba, ws.id, v.headN)).statusCode).toBe(403)
+  })
+
   it('presence: who is here and what they look at, sent live to the project; outsiders see nothing', async () => {
     const { ws } = await workspace()
     const seen: LiveEvent[] = []
@@ -371,6 +422,9 @@ describe('workspace teammates', { timeout: 60_000 }, () => {
     expect(await db.select().from(workspaceScreenLocks)).toHaveLength(0)
     // Bad keys never reach the database.
     expect((await call(ba, 'POST', `/workspaces/${ws.id}/screens/x'--/lock`, {})).statusCode).toBe(400)
+    // L1: only a screen the workspace has.
+    expect((await call(ba, 'POST', `/workspaces/${ws.id}/screens/S-999/lock`, {})).json()).toMatchObject({ reason: 'unknown_screen' })
+    expect(await db.select().from(workspaceScreenLocks)).toHaveLength(0)
   })
 
   it('the running turn: the team sees who asked; the asker, the owner or a PM stops it; a teammate may not', async () => {
@@ -394,6 +448,14 @@ describe('workspace teammates', { timeout: 60_000 }, () => {
     expect((await call(dev, 'POST', `/workspaces/${ws.id}/turn/stop`)).json()).toMatchObject({ reason: 'no_turn' })
     expect(await db.select().from(events).where(eq(events.type, 'workspace.turn_stopped'))).toHaveLength(2)
     expect(stopTurns(ws.id)).toBe(0)
+    // M1: the system's draft is tracked too: stopping it aborts it and leaves its slot to it (it ends it itself).
+    await db.update(workspaces).set({ turnStartedAt: sql`now()`, turnPersonId: null }).where(eq(workspaces.id, ws.id))
+    expect((await view(ba, ws.id)).turn).toMatchObject({ personId: null, canStop: true })
+    const draft = trackTurn(ws.id, null)
+    expect((await call(ba, 'POST', `/workspaces/${ws.id}/turn/stop`)).statusCode).toBe(200)
+    expect(draft.signal.aborted).toBe(true)
+    expect((await db.select({ at: workspaces.turnStartedAt }).from(workspaces).where(eq(workspaces.id, ws.id)))[0]!.at).not.toBeNull()
+    draft.done()
   })
 
   it('@mentions notify only the owner, teammates and role editors, never the writer; the title only', async () => {

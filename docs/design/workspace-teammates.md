@@ -366,5 +366,6 @@ several processes, presence and the bus move to Postgres `LISTEN/NOTIFY` togethe
 - **Access that outlives the need.** Teammates stay after the step ends. Mitigation: a teammate's edit right ends when the
   item moves past the step (they keep reading, as project members); a send-back gives it back. Members are listed on
   the item so the PM can clean up; guests (phase 3) lose all access when the item moves past the step.
-- **More load on the stream.** Presence events go to the few people who may see that workspace, not the project; a
-  heartbeat is a few bytes and rate limited.
+- **More load on the stream.** Presence events go to the project's staff, the people who may see that workspace (as
+  built in 1.98.0: the stream addresses projects, and each stream caches its project check for these frequent events);
+  a heartbeat is a few bytes and rate limited per person per workspace.

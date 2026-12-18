@@ -53,8 +53,23 @@ Design: [workspace teammates](docs/design/workspace-teammates.md) (approved 2026
   before the upgrade sends no `rev` on a hand save: reload it.
 - **Limits.** Adding, keeping and removing teammates: 20 an hour per person; heartbeats: 8 a minute (beyond that
   they are dropped quietly); screen locks: 12 a minute; stopping a turn: 5 a minute.
+- **Security review of #193.**
+  - Reassigning a step after a kept previous owner's 7 days ran out no longer fails: the old row ends first, and a
+    nightly sweep ends expired rows (B1). Event hooks run in their own savepoint, so a team update can never fail an
+    assignment.
+  - Stopping the AI's first draft stops it, instead of freeing its slot while it runs. A lost turn's slot is freed
+    only if it is still that turn's (M1).
+  - A person whose step was taken away (role or membership removed, item moved, handed to the AI) is not brought back
+    as a kept teammate by the next assignment (M2).
+  - Lows: screen locks only for screens the workspace has, and stale ones pruned nightly (L1). A hidden tab lets its
+    screen lock run out, and the BA, PM or SA may take a lock over (L2). Each stream caches its project check for
+    progress and presence events (L3). Presence is swept, limited per person per workspace, and leaving and the
+    candidate list are rate limited (L4). A queued edit keeps the version it was made on (L5).
 - **Rolling back below 1.98.0.** Older releases ignore the new tables and columns: co-editors lose access (only the
-  assignee and the BA, PM and SA edit, as before) and their versions keep their author.
+  assignee and the BA, PM and SA edit, as before) and their versions keep their author. `workspace_team` notices stay
+  in the notification list.
+- **Upgrading.** Reload workspace pages left open across the upgrade: a page from 1.97.x sends a hand save without
+  `rev` and is refused (400) until it is reloaded.
 
 ## 1.97.1 — 2026-12-18
 

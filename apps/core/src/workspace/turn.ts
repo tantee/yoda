@@ -27,7 +27,7 @@ import { projectLanguages, toTeamLanguage } from '../ai/language.js'
 import { decideStep, recordFallback, runStep, type StepDeps, type StepProfile } from '../ai/steps.js'
 import { recordEvent, runWork } from '../work/context.js'
 import { postDesignMessage } from './design-turn.js'
-import { mentioned, publishTurn } from './team.js'
+import { mentioned, publishTurn, trackTurn } from './team.js'
 import { aiBlocked, alternativeOf, rebaseTurn, canEditWorkspace, endTurn, ensureWorkspace, headOf, lockAlternative, lockWorkspace, projectArchived, putVersion, recentChat, requireEdit, startTurn, turnBusy, versionOf, visibleWorkspace, workspaceView, type AlternativeRow, type WorkspaceRow } from './service.js'
 import { lockItem, taskDefinition } from '../work/engine.js'
 import { markPinsSent, openPinsForTurn, sketchScreen, tieTurnRounds } from './screens.js'
@@ -487,23 +487,29 @@ export async function draftWorkspace(deps: TurnDeps, taskId: string, run: { sign
     await runWork(deps, { id: null, kind: 'system' }, (ctx) => recordEvent(ctx, { type: 'workspace.drafted', projectId: ws.projectId, workItemId: ws.workItemId, taskId, payload: { workspaceId: ws.id, n: null, reason: blocked } }))
     return
   }
-  // The workspace's turn slot (a BA's turn running now: the queue tries again shortly).
+  // The workspace's turn slot (a BA's turn running now: the queue tries again shortly). Tracked before it is taken, so
+  // "stop" stops the draft rather than freeing its slot under it (security review of #193, M1).
+  const tracked = trackTurn(ws.id, null, run.signal)
   const took = await db.transaction(async (tx) => {
     const [row] = await tx.select().from(workspaces).where(eq(workspaces.id, ws.id)).for('update')
     if (!row || turnBusy(row)) return false
-    await tx.update(workspaces).set({ turnStartedAt: sql`now()` }).where(eq(workspaces.id, ws.id))
+    await tx.update(workspaces).set({ turnStartedAt: sql`now()`, turnPersonId: null }).where(eq(workspaces.id, ws.id))
     return true
   })
-  if (!took) throw new Error(`workspace ${ws.id}: a turn is running; the draft waits`)
+  if (!took) {
+    tracked.done()
+    throw new Error(`workspace ${ws.id}: a turn is running; the draft waits`)
+  }
   try {
     await runWork(deps, { id: null, kind: 'system' }, (ctx) => recordEvent(ctx, { type: 'workspace.draft_started', projectId: ws.projectId, workItemId: ws.workItemId, taskId, payload: { workspaceId: ws.id } }))
     const fresh = (await db.select().from(workspaces).where(eq(workspaces.id, ws.id)))[0] ?? ws
-    await runTurn(deps, null, fresh, DRAFT_REQUEST, { signal: run.signal, line: null, messageId: null })
+    await runTurn(deps, null, fresh, DRAFT_REQUEST, { signal: tracked.signal, line: null, messageId: null })
   } catch (err) {
     // Already in the chat (runTurn wrote why); the job does not retry a paid call.
     console.warn(`workspace ${ws.id}: the first draft failed: ${errorSummary(err)}`)
     await runWork(deps, { id: null, kind: 'system' }, (ctx) => recordEvent(ctx, { type: 'workspace.drafted', projectId: ws.projectId, workItemId: ws.workItemId, taskId, payload: { workspaceId: ws.id, n: null, reason: reasonOf(err) } }))
   } finally {
+    tracked.done()
     await endTurn(db, ws.id)
   }
 }
