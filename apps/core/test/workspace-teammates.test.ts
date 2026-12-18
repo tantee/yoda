@@ -434,6 +434,18 @@ describe('workspace teammates', { timeout: 60_000 }, () => {
     expect(await db.select().from(workspaceScreenLocks)).toHaveLength(0)
   })
 
+  it('1.99.2: a workspace opened before 1.98.0 (no owner recorded, no member rows) shows in full to its owner', async () => {
+    const { ws } = await workspace()
+    const db = await testDb()
+    await db.delete(workspaceMembers).where(eq(workspaceMembers.workspaceId, ws.id))
+    await db.update(workspaces).set({ ownerId: null, turnPersonId: null, turnStartedAt: null }).where(eq(workspaces.id, ws.id))
+    const v = await view(ba, ws.id)
+    expect(v).toMatchObject({ access: 'owner', canEdit: true, headN: ws.headN })
+    expect(v.model).toBeTruthy()
+    expect(v.team.members).toEqual([])
+    expect(v.team.owner).toMatchObject({ personId: ba.id })
+  })
+
   it('the running turn: the team sees who asked; the asker, the owner or a PM stops it; a teammate may not', async () => {
     const { ws } = await workspace()
     await add(ba, ws.id, dev.id)

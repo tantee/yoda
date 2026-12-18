@@ -4,6 +4,19 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.99.2 — 2026-12-18
+
+**The workspace page shows the workspace again.** Since 1.98.0 the requirements and design workspaces showed only
+their team bar (the owner's avatar and *Team*): no tabs, no diagrams, no chat. The page's content was written as the
+else branch of the team bar, so it showed only while the team had not loaded. Nothing was lost; reload the page after
+the upgrade. No migration.
+
+- **The page's content renders beside the team bar**, for the requirements (BA) and the design workspaces, for a team
+  of one and for workspaces opened before 1.98.0 (no owner recorded yet), and the loading skeleton still shows until
+  the view and the model are in.
+- **A test renders the page's own template** with the state it has after loading, so the content and the team bar
+  are checked together (the earlier checks used the mockup pages, which hold each part on its own).
+
 ## 1.99.1 — 2026-12-18
 
 **Runner tool tags: the re-review lows of 1.99.0.** No changes to the server or the database.
