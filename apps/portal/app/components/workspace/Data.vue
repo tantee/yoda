@@ -2,6 +2,7 @@
 import { computed, useI18n } from '#imports'
 import { erMermaid, shown, type WorkspaceModel, type WsChange } from '@yoda/shared'
 import { changeClass } from '~/utils/workspace'
+import WorkspaceChangeMark from './ChangeMark.vue'
 
 /**
  * The data tab (ข้อมูล, requirements workspace §5.2, phase 2): the entities the users talk about as an ER diagram drawn
@@ -35,6 +36,7 @@ const lifecycles = (entityId: string) => props.model.stateMachines.filter((s) =>
             <header class="ws-entity__head">
               <button type="button" class="ws-entity__title" @click="emit('open', e.id)"><b>{{ e.id }}</b> {{ shown(e.title) }}</button>
               <span v-if="e.owner" class="text-caption text-medium-emphasis">{{ t('workspace.data.owner', { who: owner(e.owner) }) }}</span>
+              <WorkspaceChangeMark :change="changes?.get(e.id)" class="ml-auto" />
             </header>
             <p v-if="shown(e.detail)" class="text-body-2 text-medium-emphasis mb-2">{{ shown(e.detail) }}</p>
             <table v-if="e.attributes.length" class="ws-entity__attrs text-body-2">
@@ -63,10 +65,12 @@ const lifecycles = (entityId: string) => props.model.stateMachines.filter((s) =>
 <style scoped>
 .ws-entities { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px; margin-top: 16px; }
 .ws-entity { border: 1px solid rgb(var(--v-theme-on-surface), 0.12); border-radius: 8px; padding: 10px 12px; }
+/* A marked entity: the accent on its left border (1.94.1). */
+.ws-entity.ws-new, .ws-entity.ws-changed { box-shadow: none; border-left: 3px solid var(--ws-mark); padding-left: 10px; }
 .ws-entity__head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; margin-bottom: 4px; }
-.ws-entity__title { background: none; border: 0; padding: 0; cursor: pointer; font-size: 15px; text-align: left; }
+.ws-entity__title { background: none; border: 0; padding: 0; cursor: pointer; font-size: 15px; text-align: left; color: rgb(var(--v-theme-on-surface)); }
 .ws-entity__attrs { width: 100%; border-collapse: collapse; }
-.ws-entity__attrs th { text-align: left; font-weight: 500; font-size: 12px; color: rgb(var(--v-theme-on-surface), 0.6); border-bottom: 1px solid rgb(var(--v-theme-on-surface), 0.12); padding: 2px 6px 2px 0; }
+.ws-entity__attrs th { text-align: left; font-weight: 500; font-size: 12px; color: rgb(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity)); border-bottom: 1px solid rgb(var(--v-theme-on-surface), 0.12); padding: 2px 6px 2px 0; }
 .ws-entity__attrs td { padding: 3px 6px 3px 0; vertical-align: top; border-bottom: 1px solid rgb(var(--v-theme-on-surface), 0.05); }
 .ws-entity__req { color: rgb(var(--v-theme-error)); margin-left: 2px; }
 .ws-entity__links { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }

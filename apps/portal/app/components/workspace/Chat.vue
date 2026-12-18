@@ -134,7 +134,7 @@ watch(
 .ws-msg { max-width: 92%; }
 .ws-msg--person { align-self: flex-end; }
 .ws-msg--person .ws-msg__meta { text-align: right; }
-.ws-msg__meta { color: rgb(var(--v-theme-on-surface), 0.6); margin-bottom: 4px; display: flex; align-items: center; gap: 4px; }
+.ws-msg__meta { color: rgb(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity)); margin-bottom: 4px; display: flex; align-items: center; gap: 4px; }
 .ws-msg--person .ws-msg__meta { justify-content: flex-end; }
 .ws-msg__body { white-space: pre-wrap; padding: 10px 12px; border-radius: 10px; border: 1px solid rgb(var(--v-theme-on-surface), 0.1); }
 .ws-msg--person .ws-msg__body { background: rgb(var(--v-theme-primary-soft)); border-color: transparent; }

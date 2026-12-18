@@ -13,10 +13,17 @@ import { shown } from '@yoda/shared'
  * 1.93.0: `screens` (a mock screen in the sandboxed frame with pins), `screens-phone`, `data` (the ER diagram and the
  * entities), `state` (a lifecycle), `entity` (the editor on an entity), `alternative` (an alternative looked at) and
  * `plain` (the requester's plain view). 1.94.0: `ask` (the questions card asking the requester from the workspace),
- * `drafting` (the AI's first draft running), `answer` and `answered` (the requester's answer page).
+ * `drafting` (the AI's first draft running), `answer` and `answered` (the requester's answer page). 1.94.1:
+ * `map-marks` (the story map with a new and a changed activity marked too, for the change marks' colours).
  */
 const route = useRoute()
 const view = computed(() => (typeof route.params.view === 'string' ? route.params.view : 'map'))
+/** `map-marks`: an activity new and one changed in this version too (a first version marks every activity new). */
+const diff = computed(() =>
+  view.value === 'map-marks'
+    ? [...diff7, ...(['ACT-1', 'ACT-2'] as const).map((id, i) => ({ id, kind: 'activity' as const, change: i ? ('changed' as const) : ('added' as const), title: '', before: null, fields: [] }))]
+    : diff7,
+)
 const data = computed(() => sampleView({ noAi: view.value === 'noai', line: view.value === 'alternative', ask: view.value === 'ask' || view.value === 'drafting', drafting: view.value === 'drafting' }))
 /** The send dialog's preview: the sample ask's questions as the requester reads them. */
 const askPreview = async () => {
@@ -74,7 +81,7 @@ useHead({ title: () => `พื้นที่ทำงานข้อกำห�
       :view="data"
       :viewing="data.headN"
       :model="data.model"
-      :diff="diff7"
+      :diff="diff"
       :chat="chat"
       :saving="false"
       edit-error=""

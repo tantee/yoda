@@ -4,6 +4,30 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.94.1 — 2026-12-18
+
+**Readable story map and workspace colours: blue, dark blue and gray, with quiet change marks.** An owner report on
+1.94.0 ("not good coloring"): on the story map a new or changed activity header turned pale green or beige under its
+white title (the shared `.ws-new` / `.ws-changed` background overrode the navy), and new and changed story cards were
+tinted green and beige against light-blue steps. Screenshots: `docs/design/screenshots/story-map-colours-1.94.1/`.
+
+- **The story map.** Activities are navy (`secondary`) with white titles, steps soft blue (`primary-soft`) with dark
+  blue text, stories white cards with a gray border and dark text. Every text meets WCAG AA on its background.
+- **Change marks are a quiet accent.** New or changed in the version looked at is a 3px line at the left (green when
+  new, amber when changed) and a small gray pill with a dot and the word (*ใหม่* / *แก้*), never a tinted background,
+  so the mark is not colour alone. The same on the requirement tree, the entity cards on the data tab and the design
+  workspace's element lists; the legend dots match.
+- **Diagrams.** New and changed nodes keep the soft-blue fill and dark text and mark only the outline (green, or amber
+  and dashed). Flow lanes use blue, dark blue and gray tints with dark text, and edge and relation labels sit on white
+  instead of the pale green Mermaid derived from the theme.
+- **Small text.** Ids and meta lines in the workspace (story, tree, question, history, editor, chat) use the medium
+  emphasis instead of 60% (4.2:1, below AA). The numbers on mock-screen pins are white on the dark amber
+  (`warning`), not on `#B07800` (3.3:1).
+- **A guard.** `apps/portal/test/workspaceColours.test.ts` checks every text / background pair the workspace uses
+  against AA from the theme tokens, that no change mark paints a background, that no workspace text is fainter than
+  the medium emphasis, and that every diagram fill names a text colour that meets AA on it. The mockup
+  `/_mockups/workspace/map-marks` shows the story map with a new and a changed activity.
+
 ## 1.94.0 — 2026-12-18
 
 **The BA step as one workspace: the AI's draft when the step starts, and the requester asked and answering from the

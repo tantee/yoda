@@ -135,7 +135,7 @@ function place(e: MouseEvent) {
 .ws-frame__iframe { border: 0; display: block; background: #fff; }
 .ws-frame__layer { position: absolute; inset: 0; pointer-events: none; }
 .ws-frame__layer--pin { pointer-events: auto; cursor: crosshair; background: rgba(31, 95, 191, 0.04); }
-.ws-pin { pointer-events: auto; position: absolute; width: 26px; height: 26px; border-radius: 50%; border: 2px solid #fff; background: #B07800; color: #fff; font-size: 12px; font-weight: 600; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35); cursor: pointer; }
+.ws-pin { pointer-events: auto; position: absolute; width: 26px; height: 26px; border-radius: 50%; border: 2px solid #fff; background: rgb(var(--v-theme-warning)); color: #fff; font-size: 12px; font-weight: 600; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35); cursor: pointer; }
 .ws-pin--requester { background: #6B4FA0; }
 .ws-pin--active { outline: 3px solid #1F5FBF; }
 </style>

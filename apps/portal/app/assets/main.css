@@ -79,6 +79,22 @@ b, strong, .font-weight-bold { font-weight: 600 !important; }
 .ws-card__body { padding: 14px 16px; }
 .ws-legend { display: flex; gap: 12px; margin-left: auto; color: rgba(26, 36, 51, 0.7); }
 .ws-legend span { display: inline-flex; align-items: center; gap: 4px; }
-.ws-dot { display: inline-block; width: 10px; height: 10px; border-radius: 2px; }
-.ws-dot--new { background: #2F8A4F; }
-.ws-dot--changed { background: #B07800; }
+/* Change marks (1.94.1): a 3px accent at the left and a small worded pill (ChangeMark.vue), never a tinted background,
+   so every text keeps its card's contrast (WCAG AA) and a mark is never colour alone. test/workspaceColours.test.ts. */
+.ws-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; }
+.ws-dot--new { background: rgb(var(--v-theme-success-dot)); }
+.ws-dot--changed { background: rgb(var(--v-theme-warning-dot)); }
+.ws-new { --ws-mark: rgb(var(--v-theme-success-dot)); }
+.ws-changed { --ws-mark: rgb(var(--v-theme-warning-dot)); }
+.ws-new, .ws-changed { box-shadow: inset 3px 0 0 var(--ws-mark); }
+.ws-mark {
+  display: inline-flex; align-items: center; gap: 4px; flex: none; padding: 0 6px; border-radius: 999px; white-space: nowrap;
+  font-size: .75rem; line-height: 1.5; font-weight: 500; background: rgb(var(--v-theme-neutral-soft)); color: rgb(var(--v-theme-neutral));
+}
+.ws-mark__dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ws-mark-dot); }
+.ws-mark--added { --ws-mark-dot: rgb(var(--v-theme-success-dot)); }
+.ws-mark--changed { --ws-mark-dot: rgb(var(--v-theme-warning-dot)); }
+/* On the navy activity headers: a light pill-on-navy, with lighter dots that still read on it. */
+.ws-mark--dark { background: rgba(255, 255, 255, 0.14); color: #FFFFFF; }
+.ws-mark--dark.ws-mark--added { --ws-mark-dot: #7FD09A; }
+.ws-mark--dark.ws-mark--changed { --ws-mark-dot: #F0C060; }

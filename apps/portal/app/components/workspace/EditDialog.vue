@@ -288,5 +288,5 @@ const codeField = (k: string) => k === 'path' || (k === 'title' && kind.value ==
   .ws-edit__row--node, .ws-edit__row--edge, .ws-edit__row--uses, .ws-edit__row--messages, .ws-edit__row--columns, .ws-edit__row--options { grid-template-columns: 1fr 1fr; }
   .ws-edit__row--grid { grid-template-columns: 1fr 1fr !important; }
 }
-.ws-edit__id { font-family: ui-monospace, monospace; font-size: 12px; color: rgb(var(--v-theme-on-surface), 0.6); min-width: 48px; }
+.ws-edit__id { font-family: ui-monospace, monospace; font-size: 12px; color: rgb(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity)); min-width: 48px; }
 </style>
