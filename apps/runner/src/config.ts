@@ -416,8 +416,9 @@ export const RunnerConfig = z.object({
   agentToolsOff: z.array(z.string().regex(/^[a-z][a-z0-9-]{0,39}$/)).default([]),
   /**
    * 1.99.0 (tool-sandbox.ts): the image a sandboxed tool tag (`"python": ["sandbox"]`) runs its commands in, per tag.
-   * Defaults: `python` and `node` the checks' digest-pinned toolchain images; `office` has none (set an image with
-   * LibreOffice or pandoc to sandbox it).
+   * Defaults: `python` and `node` the checks' digest-pinned toolchain images; `office` (1.99.3) the release's own
+   * image with LibreOffice, pandoc and Thai fonts, pinned by digest (office-image.ts; none in a runner built from
+   * source). An owner's office image needs LibreOffice (soffice), pandoc and Thai fonts: detection converts with both.
    */
   /** 1.99.1 (re-review of PR #194, N2): the most a sandboxed tool tag's commands may write in a task's out/ (MB). */
   toolOutputMaxMb: z.number().int().min(10).max(100_000).default(1024),

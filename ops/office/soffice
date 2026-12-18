@@ -1,0 +1,8 @@
+#!/bin/sh
+# LibreOffice in the runner's sandbox: the container's user is the runner's (no passwd entry) and HOME is an empty
+# folder in /tmp that may not exist yet; soffice keeps its profile there, one per user.
+set -e
+home=${HOME:-/tmp/home}
+mkdir -p "$home" 2>/dev/null || home=/tmp
+export HOME="$home"
+exec /usr/lib/libreoffice/program/soffice "-env:UserInstallation=file://$home/.yoda-libreoffice" "$@"

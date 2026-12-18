@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { containerPrefix, ENGINE_ENV, installCheckTool, RUN_SLOT, TOOLCHAIN_IMAGE, type Baked, type CheckTool } from './check-tool.js'
 import type { RunnerConfig } from './config.js'
 import { childEnv } from './executors/types.js'
+import { OFFICE_IMAGE } from './office-image.js'
 import { EnvironmentError } from './git.js'
 import { containerUser, probeEngine, type RunContainer } from './mockup.js'
 import { ensureImage, type ImageReady } from './sandbox-image.js'
@@ -34,12 +35,16 @@ export const SANDBOX_COMMANDS: Record<string, readonly string[]> = {
 
 export const isSandboxed = (rules: readonly string[] | undefined): boolean => !!rules && rules.length === 1 && rules[0] === SANDBOX_RULE
 
-/** The image a sandboxed tag runs in: the owner's (`toolImages`), else the pinned toolchain image; office has none. */
+/**
+ * The image a sandboxed tag runs in: the owner's (`toolImages`), else the pinned toolchain image; office the image a
+ * release built (1.99.3, office-image.ts), none from source.
+ */
 export function toolImage(cfg: Pick<RunnerConfig, 'toolImages'> | { toolImages?: Record<string, string> }, tag: string): string | null {
   const own = cfg.toolImages?.[tag]
   if (own) return own
   if (tag === 'python') return TOOLCHAIN_IMAGE.python ?? null
   if (tag === 'node') return TOOLCHAIN_IMAGE.node ?? null
+  if (tag === 'office') return OFFICE_IMAGE || null
   return null
 }
 

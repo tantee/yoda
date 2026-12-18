@@ -78,6 +78,8 @@ export function containerArgs(o: {
    * mount as a sub-uid nobody on the host owns; `keep-id` keeps the runner's uid the same inside.
    */
   userns?: 'keep-id'
+  /** 1.99.3 (mockup.ts containerUser): run as the container's root, named, whatever the image's own USER. */
+  asRoot?: boolean
   /** 1.99.0 (tool-sandbox.ts): `dir` read-only, with only these folders in it writable. */
   dirReadOnly?: boolean
   writable?: string[]
@@ -85,7 +87,8 @@ export function containerArgs(o: {
   const args = ['run', '--rm', '--name', o.name, '--network', o.network ? 'bridge' : 'none', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges']
   args.push('--pids-limit', '1024', '--memory', o.memory, '--cpus', String(o.cpus), '--tmpfs', '/tmp:rw,exec,size=4g')
   if (o.userns) args.push(`--userns=${o.userns}`)
-  if (o.uid !== undefined && o.uid !== 0) args.push('--user', `${o.uid}:${o.gid ?? o.uid}`)
+  if (o.asRoot) args.push('--user', '0:0')
+  else if (o.uid !== undefined && o.uid !== 0) args.push('--user', `${o.uid}:${o.gid ?? o.uid}`)
   args.push('-e', 'CI=true', '-e', `HOME=${o.home ? '/yoda-home' : '/tmp/home'}`)
   if (o.home) args.push('-v', `${o.home}:/yoda-home`)
   for (const k of o.pass) args.push('-e', k)

@@ -422,7 +422,7 @@ async function runTools(rest: string[], noTools: string[], deps: DetectDeps, io:
   }
   if (host) {
     if (!HOST_RULES[tag as DetectableTool]) {
-      log(`yoda-runner: ${tag} has no --host: it runs only in the sandbox container${tag === 'office' ? ' (LibreOffice and pandoc on this machine could write any file as you: soffice --convert-to with --outdir, pandoc filters). Name an image with them: "toolImages": { "office": "<image>" }, then yoda-runner tools enable office' : ''}`)
+      log(`yoda-runner: ${tag} has no --host: it runs only in the sandbox container${tag === 'office' ? ' (LibreOffice and pandoc on this machine could write any file as you: soffice --convert-to with --outdir, pandoc filters). It needs Docker or Podman: yoda-runner tools enable office tests the image (the release names one, or "toolImages": { "office": "<image>" })' : ''}`)
       return 1
     }
     log(`yoda-runner: warning: ${hostWarning(tag!)}`)

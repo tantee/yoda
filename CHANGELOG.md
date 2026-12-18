@@ -4,6 +4,37 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.99.3 — 2026-12-18
+
+**Office turns itself on, like python.** `yoda-runner tools` said "no sandbox image for office" because there was no
+default image for the `office` tool tag. Each release now builds one, and the runner it builds names it by digest.
+
+- **The office image** (`ops/office`): LibreOffice headless (Writer, Calc, Impress, Draw, no GUI), pandoc and Thai
+  fonts on Debian 12, for linux/amd64 and linux/arm64, `ghcr.io/tantee/yoda/office`, about 300 MB. Thai documents
+  render with the tlwg fonts and Noto Sans/Serif Thai. TH Sarabun New and TH SarabunPSK map to Laksaman (same
+  metrics); Angsana New, Cordia New and Browallia New map to Kinnari, Loma and Garuda; Calibri, Cambria, Arial and
+  Times New Roman map to their metric-compatible free fonts. No maintained public image has LibreOffice, pandoc and
+  Thai fonts together, so the image is built here.
+- **A real test.** `yoda-runner tools detect` downloads the image and converts in the sandbox, as a task would (no
+  network, the runner's user): pandoc turns Thai markdown into a docx, LibreOffice turns the docx into a PDF, and the
+  PDF must embed a Thai font. An owner's own `toolImages.office` gets the same test, so it now needs `soffice`,
+  `pandoc` and a Thai font. `yoda-runner tools` and the upgrade still only look: no download, no container.
+- **Released with the other images.** The release workflow builds the image next to core, portal, runner and backup,
+  converts a Thai document in it on both architectures in every dry run, and stamps its digest into
+  `yoda-runner-<version>.mjs` (signed with the rest). Every release builds it again with Debian's current packages
+  and never reuses a published one: a registry tag is never trusted. The release converts a Thai document in the
+  exact digests it pushed before it signs them. **One-time setup:** after the first release with it, make the
+  `yoda/office` package public on GHCR (docs/releasing.md, step 5).
+- **Hardened.** LibreOffice never runs a document's macros and never updates links (a finalized system layer the
+  per-run profile cannot change). The image is not root by default, has no setuid or setgid programs and takes
+  Debian's security updates of its base packages too. The runner names root (`--user 0:0`) on rootless Docker and
+  when it runs as root, so such an image still writes as the runner's user.
+- **Office image updates**, a weekly workflow, lists the Debian security updates the latest release's office image
+  lacks and opens (or refreshes) an issue asking for a release.
+- `yoda-runner tools detect` and `yoda-runner tools` warn when a `toolImages` image is not pinned by digest.
+- A runner built from source names no office image: set `toolImages.office` (e.g. `docker build -t yoda-office:dev
+  ops/office`).
+
 ## 1.99.2 — 2026-12-18
 
 **The workspace page shows the workspace again.** Since 1.98.0 the requirements and design workspaces showed only

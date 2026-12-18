@@ -159,10 +159,11 @@ describe('detectTools', () => {
     expect(run.args.join(' ')).not.toContain('--userns')
   })
 
-  it('browser: rootless Docker runs without --user; rootless Podman with --userns=keep-id; Podman when Docker is missing', async () => {
+  it('browser: rootless Docker runs as its root, named (--user 0:0); rootless Podman with --userns=keep-id; Podman when Docker is missing', async () => {
     const dCalls: { cmd: string; args: string[] }[] = []
     expect(byTag(await detectTools(file(), deps({ docker: 'rootless' }, dCalls))).browser).toMatchObject({ detected: true, engine: 'docker' })
-    expect(dCalls.find((c) => c.args[0] === 'run')!.args).not.toContain('--user')
+    // 1.99.3: named, so an image whose USER is not root (the office image) still writes as the runner's user.
+    expect(dCalls.find((c) => c.args[0] === 'run')!.args.join(' ')).toContain('--user 0:0')
     const pCalls: { cmd: string; args: string[] }[] = []
     const b = byTag(await detectTools(file(), deps({ podman: 'rootless' }, pCalls))).browser!
     expect(b).toMatchObject({ detected: true, engine: 'podman' })

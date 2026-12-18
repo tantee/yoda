@@ -58,7 +58,7 @@ directory, `--no-proxy` (below), `--yes` to answer every question with yes:
 
 ```bash
 curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh |
-  sh -s -- --version 1.99.2 --dir /srv/yoda
+  sh -s -- --version 1.99.3 --dir /srv/yoda
 ```
 
 **Requirements.** `install.sh` checks them before it downloads anything, names each one that is missing or too
@@ -106,22 +106,22 @@ runs nothing: the script only starts on its last line.
 <summary>Prefer to verify install.sh itself?</summary>
 
 Download `install.sh` and the checksums of a pinned release from GitHub Releases, check the signature, then run
-it. Use the latest release from [the releases page](https://github.com/tantee/yoda/releases); `1.99.2` below is
+it. Use the latest release from [the releases page](https://github.com/tantee/yoda/releases); `1.99.3` below is
 an example.
 
 ```bash
-curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.99.2/install.sh
-curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.99.2/SHA256SUMS
-curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.99.2/SHA256SUMS.minisig
+curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.99.3/install.sh
+curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.99.3/SHA256SUMS
+curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.99.3/SHA256SUMS.minisig
 out=$(minisign -Vm SHA256SUMS -P RWSErktAr/A+x5Gvgr0x29wiu41FmYEVlJYoXyB6oJk4kvwQLOZs9O9j) &&
-  printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.99.2' &&
+  printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.99.3' &&
   sha256sum --check --ignore-missing SHA256SUMS &&
-  sh install.sh --version 1.99.2 --dir /srv/yoda
+  sh install.sh --version 1.99.3 --dir /srv/yoda
 ```
 
 Each command runs only when the one before it passed: `minisign` checks the signature (`out=$(…) &&` keeps its
 exit status), `grep` that the signed
-trusted comment names this release (`Trusted comment: yoda release 1.99.2`; a different version means you
+trusted comment names this release (`Trusted comment: yoda release 1.99.3`; a different version means you
 downloaded the wrong files), and `sha256sum` the checksum of `install.sh`. Nothing runs if any of them fails.
 For another release, change the version in the URLs, the `grep` and `--version`. Run this way, `install.sh` uses
 the `SHA256SUMS` next to it (checking the signature again, and its own checksum).
@@ -177,7 +177,7 @@ Options: `--version`, `--dir`, `--yes`, `--base-url` (another file server), `--i
 path), `--no-login`. **Internal mirror:** a host that cannot reach GitHub installs from a copy inside the network with
 `--base-url 'https://files.example.org/yoda/releases/{version}/' --image-prefix registry.example.org/group/yoda`
 (the mirror's `install.sh` installs its own release; with the repository's copy, which names none, add
-`--version 1.99.2`: a mirror has no "latest")
+`--version 1.99.3`: a mirror has no "latest")
 (a registry mirror of the images; `install.sh` asks for a `docker login` to it), see
 [releasing, internal mirror](../releasing.md#internal-mirror). Nothing is required in `.env` for a standard install. To use an external Postgres or S3, or to fix settings from outside the
 UI, see the runbook ([section 4, "Advanced"](../operations.md#4-first-install)).
@@ -337,7 +337,7 @@ CPU, memory and time limits, the runner's user, and the task's `.env` files mask
 | `browser` | Docker or Podman runs the mockup image (`mockupImage`, pinned by digest) the way the renderer does: Chromium headless writing a page into the mounted folder as the runner's user. Rootless Docker and rootless Podman work; on Linux, amd64 and arm64. | the renderer |
 | `python` | Docker or Podman runs `python3 --version` in the tag's image (`toolImages.python`, default the pinned `python:3.12-bookworm`: the standard library only, no pandas) | `yoda-check run python3 …` |
 | `node` | the same with `node` (`toolImages.node`, default the pinned `node:22-bookworm`) | `yoda-check run node …` |
-| `office` | the owner names an image with LibreOffice or pandoc (`"toolImages": { "office": "<image>" }`) and it runs there | `yoda-check run soffice …`, `pandoc …` |
+| `office` | Docker or Podman runs the release's office image (since 1.99.3: LibreOffice headless, pandoc and Thai fonts, pinned by digest, about 300 MB; or your own, `toolImages.office`) and, in it, pandoc turns a Thai markdown file into a docx and LibreOffice turns that into a PDF with a Thai font | `yoda-check run soffice …`, `pandoc …` |
 | `db-readonly` | never by itself: a read-only database client and its credentials are set by hand | |
 
 **A python3, node, soffice or pandoc on this machine is never turned on by itself.** Detection says it found one and
@@ -352,10 +352,22 @@ tag run any Python or Node on this machine as you: your files, your network, you
 such host commands only to tasks that may run commands (the project's *agent commands*, `agentExec`), so a project
 without it never gets them. Prefer Docker or Podman.
 
-**`office` has no `--host`** (since 1.99.2): `soffice --convert-to` with any extension and `--outdir` anywhere writes
+**`office` has no `--host`** (since 1.99.1): `soffice --convert-to` with any extension and `--outdir` anywhere writes
 any file this user may write (a shell profile, an autostart entry), which is code execution on the machine, and pandoc
-runs Lua filters. Office runs only in the sandbox container: name an image with LibreOffice or pandoc in
-`toolImages.office`.
+runs Lua filters. Office runs only in the sandbox container.
+
+**The office image** (since 1.99.3) is built by each Yoda release from `ops/office` for amd64 and arm64:
+Debian, LibreOffice without its GUI, pandoc, and Thai fonts (the tlwg fonts and Noto Sans/Serif Thai). Documents that
+name TH Sarabun New or TH SarabunPSK get Laksaman, which has the same metrics; Angsana New, Cordia New and Browallia
+New get Kinnari, Loma and Garuda; Calibri, Cambria, Arial and Times New Roman get their metric-compatible free fonts.
+The runner names the image by digest, and each release builds it again with Debian's current security updates, so
+runners download a new one (about 300 MB) with each runner upgrade; `docker image prune` removes the old ones.
+LibreOffice in it never runs a document's macros and never updates links to other files, and the image is not root
+by default and has no setuid programs. An owner's own image named by tag (not `@sha256:`) gets a warning, since a
+later pull could change it.
+`yoda-runner tools detect` downloads it and converts for real; `yoda-runner tools` and the upgrade only look. An
+image of your own (`"toolImages": { "office": "<image>" }`) must have `soffice`, `pandoc` and a Thai font:
+detection runs the same conversion in it.
 
 Sandboxed tags are reported to Yoda only by a runner with the `claude` executor and `agentSettings` `"isolated"`
 (the default): there the runner adds its own Claude Code hook that refuses a command line that names `yoda-check`
@@ -477,7 +489,7 @@ Rotation and lost keys in detail: [runbook, section 10](../operations.md#10-rota
    options are System settings now).
 2. Take a backup: `dc run --rm backup --now`.
 3. On the host, as the deploy user, run the install one-liner with the install's directory. It finds the install
-   there and upgrades it to the latest release (add `--version 1.99.2` to pin one):
+   there and upgrades it to the latest release (add `--version 1.99.3` to pin one):
 
    ```bash
    curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh |

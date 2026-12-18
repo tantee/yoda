@@ -665,8 +665,12 @@ no network and only `out/` writable), e.g.:
 }
 ```
 
-`office` needs an image in `toolImages.office` and has no host rules from `tools enable --host` (1.99.1: `soffice
---convert-to` with `--outdir` can write any file). The sandboxed tags need the `claude` executor with `agentSettings`
+`office` runs in the release's office image (1.99.3, `ops/office`: LibreOffice headless, pandoc, Thai fonts; the
+release workflow builds it and stamps its digest into the runner with `OFFICE_IMAGE`, see `apps/runner/build.mjs` and
+`apps/runner/src/office-image.ts`; a runner run from source has none, so set `toolImages.office`, e.g. an image built
+with `docker build -t yoda-office:dev ops/office`), and has no host rules from `tools enable --host` (1.99.1:
+`soffice --convert-to` with `--outdir` can write any file). `YODA_E2E_OFFICE_IMAGE=yoda-office:dev pnpm vitest run
+--project runner test/tool-office.test.ts` runs detection against such an image for real. The sandboxed tags need the `claude` executor with `agentSettings`
 `"isolated"`, which adds the runner's own `yoda-check run` gate hook; other runners do not report them.
 
 Rules other than `["sandbox"]` run on the machine as the runner's user, so the runner applies them only to a task
