@@ -62,7 +62,8 @@ export function modelForAi(m: WorkspaceModel): unknown {
     if (v && typeof v === 'object') {
       const o = v as Record<string, unknown>
       if ('team' in o && 'en' in o && Object.keys(o).length === 2) return forAi(o as WsText)
-      return Object.fromEntries(Object.entries(o).filter(([k, x]) => k !== 'seq' && x !== null && !(Array.isArray(x) && !x.length)).map(([k, x]) => [k, flat(x)]))
+      // Positions on the diagram canvas (1.95.0) are the people's layout: nothing the AI reads or writes.
+      return Object.fromEntries(Object.entries(o).filter(([k, x]) => k !== 'seq' && k !== 'pos' && x !== null && !(Array.isArray(x) && !x.length)).map(([k, x]) => [k, flat(x)]))
     }
     return v
   }

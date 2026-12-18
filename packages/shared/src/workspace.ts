@@ -94,8 +94,22 @@ export const PRIORITIES = ['must', 'should', 'could', 'wont'] as const
 export const NFR_CATEGORIES = ['performance', 'security', 'availability', 'usability', 'accessibility', 'privacy', 'compatibility', 'other'] as const
 export const FLOW_NODE_TYPES = ['start', 'step', 'decision', 'end'] as const
 
+/**
+ * Where a box sits on a diagram canvas (the hand layout of the Diagrams tab, 1.95.0): whole pixels, null when the
+ * box was never placed by hand (the canvas lays it out). The AI never sees it (`modelForAi` leaves it out).
+ */
+export const WsPos = z.object({ x: z.number().int().min(-20000).max(20000), y: z.number().int().min(-20000).max(20000) })
+export type WsPos = z.infer<typeof WsPos>
+const pos = WsPos.nullable().default(null)
+/** A position as an operation writes it (rounded to whole pixels, kept in bounds). */
+const posInput = z
+  .object({ x: z.number().finite(), y: z.number().finite() })
+  .transform((p) => ({ x: Math.max(-20000, Math.min(20000, Math.round(p.x))), y: Math.max(-20000, Math.min(20000, Math.round(p.y))) }))
+  .nullable()
+  .optional()
+
 export const WsGoal = z.object(base)
-export const WsActor = z.object({ ...base, system: z.boolean().default(false) })
+export const WsActor = z.object({ ...base, system: z.boolean().default(false), pos })
 export const WsFeature = z.object({ ...base, goal: id.nullable().default(null) })
 export const WsCriterion = z.object({ id: z.string().min(1).max(20), text: WsText })
 export const WsStory = z.object({
@@ -111,12 +125,13 @@ export const WsStory = z.object({
   slice: id.nullable().default(null),
 })
 export const WsRule = z.object({ ...base, stories: ids(50) })
-export const WsUseCase = z.object({ ...base, actors: ids(10), stories: ids(50), flow: id.nullable().default(null) })
+export const WsUseCase = z.object({ ...base, actors: ids(10), stories: ids(50), flow: id.nullable().default(null), pos })
 export const WsFlowNode = z.object({
   id: z.string().regex(/^[A-Za-z][A-Za-z0-9_]{0,11}$/),
   type: z.enum(FLOW_NODE_TYPES),
   label: WsText,
   lane: id.nullable().default(null),
+  pos,
 })
 export const WsFlowEdge = z.object({ from: z.string().max(12), to: z.string().max(12), label: WsText.nullable().default(null) })
 export const WsFlow = z.object({
@@ -163,12 +178,13 @@ export const WsEntity = z.object({
     .default([]),
   /** The actor who owns the data (keeps it right). */
   owner: id.nullable().default(null),
+  pos,
 })
 /** 1.93.0: a lifecycle of an entity (state diagram, §5.2). */
 export const WsStateMachine = z.object({
   ...base,
   entity: id.nullable().default(null),
-  states: z.array(z.object({ id: z.string().regex(SHORT_NAME), label: WsText })).max(WS_LIMITS.states).default([]),
+  states: z.array(z.object({ id: z.string().regex(SHORT_NAME), label: WsText, pos })).max(WS_LIMITS.states).default([]),
   initial: z.string().max(12).nullable().default(null),
   finals: z.array(z.string().max(12)).max(WS_LIMITS.states).default([]),
   transitions: z
@@ -267,7 +283,7 @@ const refs = (max: number) => z.array(z.string().max(24)).max(max).optional()
 /** The fields an operation may set, per kind (all optional on update; `title` required on add). */
 export const WS_FIELD_INPUT = {
   goal: z.object({ title: str(300), detail: optStr(1000) }),
-  actor: z.object({ title: str(200), detail: optStr(1000), system: z.boolean().optional() }),
+  actor: z.object({ title: str(200), detail: optStr(1000), system: z.boolean().optional(), pos: posInput }),
   feature: z.object({ title: str(300), detail: optStr(1000), goal: z.string().max(24).nullable().optional() }),
   story: z.object({
     title: str(300),
@@ -284,12 +300,12 @@ export const WS_FIELD_INPUT = {
     slice: z.string().max(24).nullable().optional(),
   }),
   rule: z.object({ title: str(500), detail: optStr(1000), stories: refs(50) }),
-  useCase: z.object({ title: str(300), detail: optStr(1000), actors: refs(10), stories: refs(50), flow: z.string().max(24).nullable().optional() }),
+  useCase: z.object({ title: str(300), detail: optStr(1000), actors: refs(10), stories: refs(50), flow: z.string().max(24).nullable().optional(), pos: posInput }),
   flow: z.object({
     title: str(300),
     detail: optStr(1000),
     nodes: z
-      .array(z.object({ id: z.string().max(12), type: z.enum(FLOW_NODE_TYPES), label: str(200), lane: z.string().max(24).nullable().optional() }))
+      .array(z.object({ id: z.string().max(12), type: z.enum(FLOW_NODE_TYPES), label: str(200), lane: z.string().max(24).nullable().optional(), pos: posInput }))
       .max(WS_LIMITS.flowNodes)
       .optional(),
     edges: z.array(z.object({ from: z.string().max(12), to: z.string().max(12), label: optStr(100) })).max(WS_LIMITS.flowEdges).optional(),
@@ -330,12 +346,13 @@ export const WS_FIELD_INPUT = {
       .optional(),
     relations: z.array(z.object({ to: z.string().max(24), card: z.enum(CARDINALITIES).optional(), label: optStr(100) })).max(WS_LIMITS.relations).optional(),
     owner: z.string().max(24).nullable().optional(),
+    pos: posInput,
   }),
   stateMachine: z.object({
     title: str(200),
     detail: optStr(1000),
     entity: z.string().max(24).nullable().optional(),
-    states: z.array(z.object({ id: z.string().max(12), label: str(200) })).max(WS_LIMITS.states).optional(),
+    states: z.array(z.object({ id: z.string().max(12), label: str(200), pos: posInput })).max(WS_LIMITS.states).optional(),
     initial: z.string().max(12).nullable().optional(),
     finals: z.array(z.string().max(12)).max(WS_LIMITS.states).optional(),
     transitions: z
@@ -468,7 +485,7 @@ function build(m: WorkspaceModel, kind: WsKind, raw: Record<string, unknown>, pr
     case 'slice':
       return common
     case 'actor':
-      return { ...common, system: pick('system', false) }
+      return { ...common, system: pick('system', false), pos: pick<WsPos | null>('pos', null) }
     case 'feature':
       return { ...common, goal: ref('goal', 'goal') }
     case 'nfr':
@@ -479,7 +496,7 @@ function build(m: WorkspaceModel, kind: WsKind, raw: Record<string, unknown>, pr
       return { ...common, to: pick('to', 'requester'), answer: tx('answer'), blocks: refList('blocks', [...WS_KINDS]) }
     }
     case 'useCase':
-      return { ...common, actors: refList('actors', ['actor']), stories: refList('stories', ['story']), flow: ref('flow', 'flow') }
+      return { ...common, actors: refList('actors', ['actor']), stories: refList('stories', ['story']), flow: ref('flow', 'flow'), pos: pick<WsPos | null>('pos', null) }
     case 'activity': {
       const prevSteps = (p.steps as WsActivity['steps'] | undefined) ?? []
       const input = f.steps as { id?: string; title: string }[] | undefined
@@ -527,13 +544,14 @@ function build(m: WorkspaceModel, kind: WsKind, raw: Record<string, unknown>, pr
     }
     case 'flow': {
       const prevNodes = (p.nodes as WsFlowNode[] | undefined) ?? []
-      const inNodes = f.nodes as { id: string; type: WsFlowNode['type']; label: string; lane?: string | null }[] | undefined
+      const inNodes = f.nodes as { id: string; type: WsFlowNode['type']; label: string; lane?: string | null; pos?: WsPos | null }[] | undefined
       const nodes = inNodes
         ? inNodes.map((x) => {
             const old = prevNodes.find((o) => o.id === x.id)
             if (x.lane && (kindOfId(x.lane) !== 'actor' || !findElement(m, x.lane))) throw new OpError(`nodes.${x.id}.lane: ${x.lane} does not exist`)
             if (!/^[A-Za-z][A-Za-z0-9_]{0,11}$/.test(x.id)) throw new OpError(`nodes: the id "${x.id}" is not a short name (letters, digits, _)`)
-            return { id: x.id, type: x.type, label: setText(old?.label, x.label, author, texts), lane: x.lane ?? null }
+            // A node written without a position keeps the one it had (the AI never writes positions).
+            return { id: x.id, type: x.type, label: setText(old?.label, x.label, author, texts), lane: x.lane ?? null, pos: x.pos !== undefined ? x.pos : (old?.pos ?? null) }
           })
         : prevNodes
       if (new Set(nodes.map((x) => x.id)).size !== nodes.length) throw new OpError('nodes: two nodes have the same id')
@@ -574,16 +592,16 @@ function build(m: WorkspaceModel, kind: WsKind, raw: Record<string, unknown>, pr
             return { to: r.to, card: r.card ?? old?.card ?? 'one-many', label: r.label ? setText(old?.label ?? undefined, r.label, author, texts) : null }
           })
         : prevRels.filter((r) => r.to === newId || findElement(m, r.to))
-      return { ...common, attributes, relations, owner: ref('owner', 'actor') }
+      return { ...common, attributes, relations, owner: ref('owner', 'actor'), pos: pick<WsPos | null>('pos', null) }
     }
     case 'stateMachine': {
       const prevStates = (p.states as WsStateMachine['states'] | undefined) ?? []
-      const inStates = f.states as { id: string; label: string }[] | undefined
+      const inStates = f.states as { id: string; label: string; pos?: WsPos | null }[] | undefined
       const states = inStates
         ? inStates.map((x) => {
             if (!SHORT_NAME.test(x.id)) throw new OpError(`states: the id "${x.id}" is not a short name (letters, digits, _)`)
             const old = prevStates.find((o) => o.id === x.id)
-            return { id: x.id, label: setText(old?.label, x.label, author, texts) }
+            return { id: x.id, label: setText(old?.label, x.label, author, texts), pos: x.pos !== undefined ? x.pos : (old?.pos ?? null) }
           })
         : prevStates
       if (new Set(states.map((x) => x.id)).size !== states.length) throw new OpError('states: two states have the same id')

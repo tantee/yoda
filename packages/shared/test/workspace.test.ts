@@ -377,3 +377,51 @@ describe('Mermaid and the SRS', () => {
     expect(shown(m.rules[0]!.title)).toBe('Password: at least 12 characters')
   })
 })
+
+describe('diagram positions (1.95.0)', () => {
+  it('keeps a box position a person sets, rounded and in bounds, and an AI update without positions keeps it', () => {
+    const m = sample()
+    const flow = m.flows[0]!
+    const nodes = flow.nodes.map((n, i) => ({ id: n.id, type: n.type, label: shown(n.label), lane: n.lane, pos: { x: i * 100.4, y: 99999 } }))
+    const placed = applyOps(m, [{ op: 'update', id: flow.id, fields: { nodes } }], 'person').model
+    expect(placed.flows[0]!.nodes[1]!.pos).toEqual({ x: 100, y: 20000 })
+    // The AI rewrites the nodes (a new label, one new node) without positions: the kept ones stay, the new one has none.
+    const aiNodes = [...flow.nodes.map((n) => ({ id: n.id, type: n.type, label: n.id === 'P' ? 'Pick another slot' : shown(n.label), lane: n.lane })), { id: 'X', type: 'step' as const, label: 'New', lane: null }]
+    const after = applyOps(placed, [{ op: 'update', id: flow.id, fields: { nodes: aiNodes, edges: [...flow.edges.map((e) => ({ from: e.from, to: e.to, label: e.label ? shown(e.label) : null })), { from: 'P', to: 'X' }] } }], 'ai').model
+    expect(after.flows[0]!.nodes.find((n) => n.id === 'P')!.pos).toEqual({ x: 201, y: 20000 })
+    expect(after.flows[0]!.nodes.find((n) => n.id === 'X')!.pos).toBeNull()
+  })
+
+  it('places use cases, actors, entities and states; an update of other fields keeps the place', () => {
+    const m = sample()
+    const r = applyOps(
+      m,
+      [
+        { op: 'update', id: 'UC-1', fields: { pos: { x: 10, y: 20 } } },
+        { op: 'update', id: 'A-1', fields: { pos: { x: -5, y: 7 } } },
+        { op: 'add', kind: 'entity', fields: { title: 'Appointment', pos: { x: 300, y: 40 } }, as: '$e' },
+        { op: 'add', kind: 'stateMachine', fields: { title: 'Appointment', states: [{ id: 'booked', label: 'Booked', pos: { x: 0, y: 0 } }, { id: 'done', label: 'Done' }], initial: 'booked' } },
+      ],
+      'person',
+    )
+    expect(r.problems).toEqual([])
+    const again = applyOps(r.model, [{ op: 'update', id: 'UC-1', fields: { title: 'Reschedule an appointment' } }, { op: 'update', id: 'E-1', fields: { detail: 'x' } }], 'ai').model
+    expect(again.useCases[0]!.pos).toEqual({ x: 10, y: 20 })
+    expect(again.actors[0]!.pos).toEqual({ x: -5, y: 7 })
+    expect(again.entities[0]!.pos).toEqual({ x: 300, y: 40 })
+    expect(again.stateMachines[0]!.states.map((s) => s.pos)).toEqual([{ x: 0, y: 0 }, null])
+    // A move shows as a change of the element's position in the version's diff (History).
+    expect(diffModels(m, r.model).find((d) => d.id === 'UC-1')).toMatchObject({ change: 'changed', fields: ['pos'] })
+  })
+
+  it('refuses a position that is not a number, and reads a model from before positions', () => {
+    const r = applyOps(sample(), [{ op: 'update', id: 'UC-1', fields: { pos: { x: 'a', y: 1 } } }], 'person')
+    expect(r.problems[0]).toMatch(/pos/)
+    const old = JSON.parse(JSON.stringify(sample())) as Record<string, unknown[]>
+    for (const n of (old.flows![0] as { nodes: Record<string, unknown>[] }).nodes) delete n.pos
+    delete (old.useCases![0] as Record<string, unknown>).pos
+    const parsed = applyOps(old as unknown as WorkspaceModel, [], 'person').model
+    expect(parsed.flows[0]!.nodes[0]!.pos).toBeNull()
+    expect(parsed.useCases[0]!.pos).toBeNull()
+  })
+})

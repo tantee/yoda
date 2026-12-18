@@ -269,6 +269,24 @@ carry living diagrams; the AI never writes the markup, so a broken or hostile la
 escaped by the generator). The story map, tree and charts are our own Vue components (they are layouts, not graphs).
 The old 10-node `ViewDiagram` stays for the design view's simple sketch.
 
+**Hand editing on a canvas (1.95.0).** The Diagrams tab opens each flow, the use cases, the data (ER) and each
+lifecycle on a canvas ([Vue Flow](https://vueflow.dev), MIT, loaded only when a diagram is shown) where people add,
+move, rename and delete boxes, draw arrows by dragging from a box's dot to another box, and label or delete arrows.
+Every hand edit becomes the same operations as the form editor's and the AI's (`apps/portal/app/utils/diagramCanvas.ts`):
+a flow or a lifecycle is one `update` with its nodes (or states) and arrows; a use case, an actor or an entity is its
+own element (`add`, `update`, `remove`). So each edit is a version in History, coloured new or changed, refused when
+the person may not edit, and sent with the version it was made on (`base`): when the AI or someone else changed the
+same element since, core answers `changed_since` and the canvas shows the newest version instead of overwriting it.
+Edits go out one at a time, each built on the newest model.
+
+Positions are kept in the model as `pos` (`{x, y}`, whole pixels) on flow nodes, states, actors, use cases and
+entities. The AI never sees them (`modelForAi` leaves them out) and an AI update that does not name a position keeps
+the one there; a diagram the AI made without positions is laid out by code (dagre, MIT), and the first hand edit
+writes where the layout put each box, so the layout then stays as the person left it. Keyboard: Tab to a box, Enter to
+pick it, the arrow keys move it (saved when the keys rest), F2 renames, Delete deletes; the list under the canvas
+edits every box and arrow and *เพิ่มลูกศร* adds an arrow by choosing two boxes. The Mermaid picture is still one click
+away (*ภาพ*), and the SRS keeps drawing Mermaid from the model.
+
 ## 6. Chat and visuals in sync: versions and diffs
 
 ### 6.1 One model, changed by operations

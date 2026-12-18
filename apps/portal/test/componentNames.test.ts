@@ -33,7 +33,11 @@ describe('component names', () => {
     for (const file of [...walk(join(app, 'pages')), ...walk(join(app, 'components')), ...walk(join(app, 'layouts')), join(app, 'app.vue')]) {
       const src = readFileSync(file, 'utf8')
       const template = src.slice(src.indexOf('<template'))
-      const imported = new Set([...src.matchAll(/import\s+([A-Z]\w*)\s+from\s+['"][^'"]+\.vue['"]/g)].map((m) => m[1]))
+      const imported = new Set([
+        ...[...src.matchAll(/import\s+([A-Z]\w*)\s+from\s+['"][^'"]+\.vue['"]/g)].map((m) => m[1]),
+        // Components a library exports by name (1.95.0: Vue Flow's VueFlow, Handle, Background).
+        ...[...src.matchAll(/import\s+\{([^}]+)\}\s+from\s+['"]@[^'"]+['"]/g)].flatMap((m) => m[1]!.split(',').map((x) => x.trim().split(/\s+as\s+/).pop()!).filter((x) => /^[A-Z]/.test(x))),
+      ])
       for (const [, tag] of template.matchAll(/<([A-Z][A-Za-z0-9]*)[\s/>]/g)) {
         if (!imported.has(tag!) && !registered.has(tag!)) problems.push(`${relative(app, file)}: <${tag}>`)
       }

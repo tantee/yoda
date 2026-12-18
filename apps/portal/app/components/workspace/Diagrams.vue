@@ -1,20 +1,39 @@
 <script setup lang="ts">
-import { computed, ref, useI18n, watch } from '#imports'
-import { erMermaid, flowMermaid, shown, stateMermaid, useCaseMermaid, type WorkspaceModel, type WsChange } from '@yoda/shared'
+import { computed, defineAsyncComponent, onMounted, ref, useI18n, watch } from '#imports'
+import { erMermaid, flowMermaid, shown, stateMermaid, useCaseMermaid, type WorkspaceModel, type WsChange, type WsOp } from '@yoda/shared'
 
 /**
  * The diagrams (§8.3, D3): each flow as a swimlane flowchart and the use cases as one picture, drawn from the model by
  * code (Mermaid text) so they never disagree with it. New and changed parts of the version looked at are coloured.
- * 1.93.0 adds the data (ER) diagram and each lifecycle (state diagram).
+ * 1.93.0 adds the data (ER) diagram and each lifecycle (state diagram). 1.95.0: each is drawn on a canvas people edit
+ * by hand (DiagramCanvas: boxes moved, added, renamed and deleted, arrows drawn by dragging), its layout kept; the
+ * Mermaid picture is still one click away, and the form editor stays behind "edit".
  */
-const props = defineProps<{ model: WorkspaceModel; changes: Map<string, WsChange> | null; canEdit: boolean; systemName: string; initial?: string }>()
-const emit = defineEmits<{ open: [id: string]; add: [kind: 'flow' | 'useCase' | 'entity' | 'stateMachine'] }>()
+const props = defineProps<{
+  model: WorkspaceModel
+  changes: Map<string, WsChange> | null
+  canEdit: boolean
+  systemName: string
+  initial?: string
+  /** A hand edit on the canvas is saving, and why the last one failed. */
+  busy?: boolean
+  error?: string
+  /** Start on the Mermaid picture (the mockup's "before" screenshots). */
+  initialView?: 'canvas' | 'picture'
+}>()
+const emit = defineEmits<{ open: [id: string]; add: [kind: 'flow' | 'useCase' | 'entity' | 'stateMachine']; edit: [ops: WsOp[], done: (ok: boolean) => void] }>()
 const { t } = useI18n()
+/** The canvas (Vue Flow) is loaded only when a diagram is shown, in the browser. */
+const DiagramCanvas = defineAsyncComponent(() => import('./DiagramCanvas.vue'))
+const mounted = ref(false)
+onMounted(() => (mounted.value = true))
+const view = ref<'canvas' | 'picture'>(props.initialView ?? 'canvas')
 const pick = ref<string>(props.initial ?? 'usecases')
 const items = computed(() => [
-  ...(props.model.useCases.length ? [{ value: 'usecases', title: t('workspace.diagram.useCases', { n: props.model.useCases.length }) }] : []),
+  // An editor may start the use cases or the data on an empty canvas.
+  ...(props.model.useCases.length || props.canEdit ? [{ value: 'usecases', title: t('workspace.diagram.useCases', { n: props.model.useCases.length }) }] : []),
   ...props.model.flows.map((f) => ({ value: f.id, title: `${f.id} ${shown(f.title)}` })),
-  ...(props.model.entities.length ? [{ value: 'er', title: t('workspace.diagram.er', { n: props.model.entities.length }) }] : []),
+  ...(props.model.entities.length || props.canEdit ? [{ value: 'er', title: t('workspace.diagram.er', { n: props.model.entities.length }) }] : []),
   ...props.model.stateMachines.map((m) => ({ value: m.id, title: `${m.id} ${shown(m.title)}` })),
 ])
 watch(
@@ -69,11 +88,34 @@ const label = computed(() =>
       <template v-else>
         <div class="ws-diagram-bar">
           <v-select v-model="pick" :items="items" density="compact" hide-details :label="t('workspace.diagram.pick')" class="ws-diagram-pick" data-testid="ws-diagram-pick" />
-          <v-btn v-if="element" size="small" variant="text" prepend-icon="mdi-pencil-outline" @click="emit('open', element.id)">{{ canEdit ? t(machine ? 'workspace.diagram.editLifecycle' : 'workspace.diagram.editFlow') : t('workspace.diagram.viewFlow') }}</v-btn>
+          <v-btn v-if="element" size="small" variant="text" prepend-icon="mdi-form-select" @click="emit('open', element.id)">{{ canEdit ? t(machine ? 'workspace.diagram.editLifecycle' : 'workspace.diagram.editFlow') : t('workspace.diagram.viewFlow') }}</v-btn>
+          <v-btn-toggle v-model="view" mandatory density="compact" variant="outlined" color="primary" class="ws-diagram-view" :aria-label="t('workspace.canvas.view')">
+            <v-btn value="canvas" size="small" prepend-icon="mdi-vector-polyline" data-testid="ws-diagram-canvas">{{ t('workspace.canvas.canvas') }}</v-btn>
+            <v-btn value="picture" size="small" prepend-icon="mdi-image-outline" data-testid="ws-diagram-picture">{{ t('workspace.canvas.picture') }}</v-btn>
+          </v-btn-toggle>
         </div>
         <p v-if="element && shown(element.detail)" class="text-body-2 text-medium-emphasis">{{ shown(element.detail) }}</p>
-        <p v-if="(flow && !flow.nodes.length) || (machine && !machine.states.length)" class="text-body-2 text-medium-emphasis">{{ t('workspace.diagram.noNodes') }}</p>
-        <WorkspaceMermaid v-else-if="code" :code="code" :label="label" />
+        <template v-if="view === 'canvas'">
+          <component
+            :is="DiagramCanvas"
+            v-if="mounted"
+            :key="pick"
+            :model="model"
+            :diagram="pick"
+            :changes="$props.changes"
+            :can-edit="canEdit"
+            :busy="!!busy"
+            :error="error ?? ''"
+            :label="label"
+            @edit="(ops: WsOp[], done: (ok: boolean) => void) => emit('edit', ops, done)"
+            @open="(id: string) => emit('open', id)"
+          />
+          <v-skeleton-loader v-else type="image" height="320" />
+        </template>
+        <template v-else>
+          <p v-if="(flow && !flow.nodes.length) || (machine && !machine.states.length) || !code" class="text-body-2 text-medium-emphasis">{{ t('workspace.diagram.noNodes') }}</p>
+          <WorkspaceMermaid v-else :code="code" :label="label" />
+        </template>
         <div v-if="pick === 'usecases'" class="ws-uc-list">
           <button v-for="u in model.useCases" :key="u.id" type="button" class="ws-chip-btn text-body-2" @click="emit('open', u.id)">{{ u.id }} {{ shown(u.title) }}</button>
         </div>
@@ -85,6 +127,7 @@ const label = computed(() =>
 <style scoped>
 .ws-diagram-bar { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; flex-wrap: wrap; }
 .ws-diagram-pick { max-width: 420px; min-width: 220px; }
+.ws-diagram-view { margin-left: auto; height: 32px; }
 .ws-uc-list { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
 .ws-chip-btn { border: 1px solid rgb(var(--v-theme-on-surface), 0.15); border-radius: 999px; padding: 2px 10px; background: none; cursor: pointer; }
 </style>

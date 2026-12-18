@@ -4,6 +4,20 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.97.0 — 2026-12-18
+
+**Diagrams edited by hand on a canvas.** The workspace's Diagrams tab opens each flow, the use cases, the data (ER) and
+each lifecycle on a canvas: add, move, rename and delete boxes; draw an arrow by dragging from a box's dot to another
+box; click an arrow to label it or delete it. Every hand edit goes through the same operations as the AI and the form
+editor, so it is a version in History, coloured new or changed, follows the workspace's edit right, and is refused
+(not lost) when the AI or someone else changed the same element since. The layout is kept: boxes stay where the
+person left them; diagrams the AI made without positions are laid out automatically. Every drag has a keyboard way
+(arrow keys to move, F2 to rename, Delete to delete, a list to add and edit arrows). The Mermaid picture is one click
+away (*ภาพ*), and the form editor stays behind *แก้ flow* / *แก้วงจรสถานะ*. See
+[the requirements workspace](docs/design/requirements-workspace.md) §5.3. No migration (positions are an optional
+`pos` in the model; the AI never sees them). New portal dependencies, loaded only with the canvas: `@vue-flow/core`,
+`@vue-flow/background` and `@dagrejs/dagre` (all MIT). Screenshots: `docs/design/screenshots/requirements-workspace-1.95/`.
+
 ## 1.96.0 — 2026-12-18
 
 **The mock screens are edited by hand, without the AI.** On a screen of the requirements workspace's Mock screens tab,

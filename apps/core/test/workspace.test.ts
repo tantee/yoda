@@ -183,6 +183,40 @@ describe('requirements workspace', () => {
     expect(got.questionsTask).toMatchObject({ newAnswers: 0 })
   }, 60_000)
 
+  it('1.95.0: a hand edit on the diagram canvas is an edit like any other: positions kept, in the diff, never in the prompt, refused on a clash', async () => {
+    const p = await project()
+    const { taskId } = await atClarify(p)
+    const ws = await open(ba, taskId)
+    const edit = (who: Who, base: number, ops: unknown[]) => call(who, 'POST', `/workspaces/${ws.id}/ops`, { base, ops })
+    // A flow the AI drew (no positions), then a box dragged on the canvas: the whole flow written with every box's place.
+    let res = await edit(ba, 1, [{ op: 'add', kind: 'flow', fields: { title: 'เลื่อนนัด', nodes: [{ id: 'S', type: 'start', label: 'เริ่ม' }, { id: 'E', type: 'end', label: 'จบ' }], edges: [{ from: 'S', to: 'E' }] } }])
+    expect(res.statusCode, res.body).toBe(200)
+    const moved = [
+      { id: 'S', type: 'start', label: 'เริ่ม', lane: null, pos: { x: 20, y: 20 } },
+      { id: 'E', type: 'end', label: 'จบ', lane: null, pos: { x: 260.6, y: 140 } },
+    ]
+    // Another person moves the boxes (a version of their own, not folded into the BA's).
+    res = await edit(pm, 2, [{ op: 'update', id: 'FL-1', fields: { nodes: moved } }])
+    expect(res.json()).toMatchObject({ n: 3 })
+    let view = res.json().workspace as WorkspaceView
+    expect(view.model.flows[0]!.nodes.map((n) => n.pos)).toEqual([{ x: 20, y: 20 }, { x: 261, y: 140 }])
+    const diff = (await call(ba, 'GET', `/workspaces/${ws.id}/diff?from=2&to=3`)).json() as { changes: { id: string; change: string; fields: string[] }[] }
+    expect(diff.changes).toEqual([expect.objectContaining({ id: 'FL-1', change: 'changed', fields: ['nodes'] })])
+    // The AI never reads the layout.
+    expect(modelForPrompt(view.model, 1_000_000)).not.toContain('"pos"')
+    // The BA's canvas was still on version 2 when it moved a box of FL-1: refused, not lost over the newer change.
+    res = await edit(ba, 2, [{ op: 'update', id: 'FL-1', fields: { nodes: moved.map((n) => ({ ...n, pos: { x: 0, y: 0 } })) } }])
+    expect(res.statusCode).toBe(409)
+    expect(res.json()).toMatchObject({ reason: 'changed_since', ids: ['FL-1'], version: 3 })
+    // A use case placed by hand keeps its place when the AI (or the form) changes it later.
+    res = await edit(ba, 3, [{ op: 'add', kind: 'useCase', fields: { title: 'เลื่อนนัดเอง', pos: { x: 100, y: 50 } } }])
+    res = await edit(ba, res.json().n, [{ op: 'update', id: 'UC-1', fields: { title: 'เลื่อนนัดด้วยตัวเอง' } }])
+    view = res.json().workspace as WorkspaceView
+    expect(view.model.useCases[0]).toMatchObject({ pos: { x: 100, y: 50 }, title: { team: 'เลื่อนนัดด้วยตัวเอง' } })
+    // A developer only reads it.
+    expect((await edit(dev, view.headN, [{ op: 'update', id: 'UC-1', fields: { pos: { x: 0, y: 0 } } }])).statusCode).toBe(403)
+  }, 60_000)
+
   it('every edit is a version; edits of the same minute fold; a clash with a newer change is refused; compare and restore', async () => {
     const p = await project()
     const { taskId } = await atClarify(p)

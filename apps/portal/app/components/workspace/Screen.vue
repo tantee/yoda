@@ -34,6 +34,7 @@ const props = defineProps<{
   initialDiagram?: string
   /** Open the hand editor of the first screen with this element selected (the mockup's screenshots). */
   initialEdit?: string
+  initialDiagramView?: 'canvas' | 'picture'
 }>()
 const emit = defineEmits<{
   send: [text: string]
@@ -252,7 +253,20 @@ const tabs = computed(() => [
           @add="add('screen')"
         />
         <WorkspaceData v-else-if="tab === 'data'" :model="model" :changes="changes" :can-edit="canEdit" @open="open" @add="add" />
-        <WorkspaceDiagrams v-else-if="tab === 'diagrams'" :model="model" :changes="changes" :can-edit="canEdit" :system-name="view.projectName" :initial="initialDiagram" @open="open" @add="add" />
+        <WorkspaceDiagrams
+          v-else-if="tab === 'diagrams'"
+          :model="model"
+          :changes="changes"
+          :can-edit="canEdit"
+          :system-name="view.projectName"
+          :initial="initialDiagram"
+          :initial-view="initialDiagramView"
+          :busy="saving"
+          :error="editing ? '' : editError"
+          @open="open"
+          @add="add"
+          @edit="(ops: WsOp[], done: (ok: boolean) => void) => emit('edit', ops, done)"
+        />
         <WorkspaceQuestions v-else-if="tab === 'questions'" :model="model" :questions-task="view.questionsTask" :asking="view.asking" :can-edit="canEdit" :busy="saving" full @open="open" @add="add('question')" @import-answers="emit('importAnswers')" @ask="(b: { questionIds: string[]; baseN: number; note?: string }) => emit('ask', b)" :load-ask-preview="loadAskPreview" />
         <WorkspaceHistory
           v-else
