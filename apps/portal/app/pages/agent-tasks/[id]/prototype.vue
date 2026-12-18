@@ -12,7 +12,10 @@ const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const api = useApi()
-const id = route.params.id as string
+/** Only a task id goes into the API path (security review of PR #199, L2): a decoded `%2F` cannot reach another route. */
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const id = String(route.params.id ?? '')
+const validId = UUID.test(id)
 
 const data = ref<AgentPrototypeScreen | null>(null)
 const loading = ref(false)
@@ -33,10 +36,14 @@ function errorText(e: unknown): string {
 }
 
 async function load() {
+  if (!validId) {
+    error.value = t('agentTasks.mockup.prototype.notFound')
+    return
+  }
   loading.value = true
   error.value = ''
   try {
-    data.value = await api<AgentPrototypeScreen>(`/agent-tasks/${id}/prototype`, { query: screen.value ? { screen: screen.value } : {} })
+    data.value = await api<AgentPrototypeScreen>(`/agent-tasks/${encodeURIComponent(id)}/prototype`, { query: screen.value ? { screen: screen.value } : {} })
   } catch (e) {
     error.value = errorText(e)
   } finally {

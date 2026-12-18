@@ -129,7 +129,10 @@ describe('GET /agent-tasks/:id/prototype', () => {
     await prototypeScreen(deps, sa, id, 'form')
     await prototypeScreen(deps, sa, id, 'form')
     expect(gets).toHaveBeenCalledTimes(1)
-    await expect(prototypeScreen(deps, sa, id, 'nope')).rejects.toMatchObject({ statusCode: 404 })
+    // An unknown screen is answered from the kept list (security review of #199, B1): the zip is not read again.
+    for (const k of ['nope', 'x1', 'x2']) await expect(prototypeScreen(deps, sa, id, k)).rejects.toMatchObject({ statusCode: 404 })
+    await prototypeScreen(deps, sa, id, 'list')
+    expect(gets).toHaveBeenCalledTimes(1)
     await expect(prototypeScreen(deps, outsider, id, 'form')).rejects.toMatchObject({ statusCode: 404 })
     const plain = await createAgentTask(deps, sa, itemId, { presetKey: 'ui-mockup', goal: 'อีกงาน' })
     await expect(prototypeScreen(deps, sa, plain, null)).rejects.toMatchObject({ statusCode: 404 })
@@ -138,9 +141,32 @@ describe('GET /agent-tasks/:id/prototype', () => {
     await expect(prototypeScreen(deps, sa, id, 'form')).rejects.toMatchObject({ statusCode: 404 })
   })
 
-  it('refuses a page larger than a stored mock page (422 mock_too_large)', async () => {
+  it('refuses a page larger than a stored mock page (422 mock_too_large), and keeps the refusal', async () => {
     const id = await mockupWithPrototype({ ...PROTO, 'prototype/index.html': strToU8(`<p>${'x'.repeat(500 * 1024)}</p>`) })
+    const gets = vi.spyOn(deps.storage, 'get')
     await expect(prototypeScreen(deps, sa, id, 'list')).rejects.toMatchObject({ statusCode: 422, body: { reason: 'mock_too_large' } })
+    await expect(prototypeScreen(deps, sa, id, 'list')).rejects.toMatchObject({ statusCode: 422, body: { reason: 'mock_too_large' } })
+    // The other screens of the same zip still show, from the same read.
+    expect((await prototypeScreen(deps, sa, id, 'form')).key).toBe('form')
+    expect(gets).toHaveBeenCalledTimes(1)
+  })
+
+  it('a zip that inflates past its limits is refused once and the refusal kept', async () => {
+    const big = { ...PROTO, 'prototype/huge.html': new Uint8Array(48 * 1024 * 1024) }
+    const id = await mockupWithPrototype(big)
+    const gets = vi.spyOn(deps.storage, 'get')
+    await expect(prototypeScreen(deps, sa, id, null)).rejects.toMatchObject({ statusCode: 422, body: { reason: 'mock_too_large' } })
+    await expect(prototypeScreen(deps, sa, id, 'form')).rejects.toMatchObject({ statusCode: 422 })
+    expect(gets).toHaveBeenCalledTimes(1)
+  })
+
+  it("masks a team member's email added after the page was first shown (L3)", async () => {
+    const id = await mockupWithPrototype({ ...PROTO, 'prototype/pages/form.html': strToU8('<p>ผู้ตรวจ newbie@example.org</p>') })
+    expect((await prototypeScreen(deps, sa, id, 'form')).doc).toContain('newbie@example.org')
+    const nb = await person('newbie')
+    await deps.db.update(people).set({ email: 'newbie@example.org' }).where(eq(people.id, nb.id))
+    await deps.db.insert(projectMembers).values({ projectId, personId: nb.id, roles: ['DEV'] })
+    expect((await prototypeScreen(deps, sa, id, 'form')).doc).not.toContain('newbie@example.org')
   })
 
   it('404 when screens.json is missing or names no page in the zip', async () => {

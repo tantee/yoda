@@ -7,7 +7,9 @@ import { ME_ID, mockApi, TASK } from './data'
  * 1.99.4 screenshots: the UI mockup gallery with bigger thumbnails, the viewer (fit to width, 100 %, phone, comments
  * folded) and the clickable prototype page, with made-up T-HIS pharmacy screens. Registered by `nuxt dev` only
  * (nuxt.config.ts): /_mockups/mockup-viewer/<view>, the view one of `gallery`, `viewer`, `viewer-100`,
- * `viewer-phone`, `viewer-folded`, `prototype`. The page answers the API calls itself (utils/devMockApi).
+ * `viewer-phone`, `viewer-folded`, `prototype` (with the sample task id after it, as the real page needs one:
+ * /_mockups/mockup-viewer/prototype/7a1c0000-0000-4000-8000-000000000001). The page answers the API calls itself
+ * (utils/devMockApi).
  */
 ;(window as { __yodaMockApi?: unknown }).__yodaMockApi = mockApi
 useMe().me.value = { id: ME_ID, name: 'สมหญิง ใจดี', displayName: 'สมหญิง ใจดี', isStaff: true, isAdmin: false } as never

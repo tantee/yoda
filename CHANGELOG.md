@@ -23,7 +23,18 @@ runner change.
   gone), real-looking identifiers and the team's emails masked, Yoda's CSP and script only. A link to another page
   of the prototype becomes a click-through, so the prototype is clickable from screen to screen. New endpoint
   `GET /agent-tasks/:id/prototype?screen=` (staff who see the project; 404 without a prototype or screen; 429 when
-  the page workers are busy); built pages are kept per file, screen and language (24 at most).
+  the page workers are busy); built pages are kept per file, screen, language and the team's emails (24 at most,
+  10 minutes, so a newly added member's email is masked on the next view).
+- **A hostile `prototype.zip` can't stall core.** Reading the zip and inlining its pages moved off the main thread
+  into one worker at a time (`prototype-worker.js`, a 192 MB heap, 15 s, then terminated; at most 4 views waiting,
+  else 429). That worker also builds the workspace's import of a runner's round. The zip is inflated as a stream
+  that counts the bytes it actually produces: 5 MB an entry, 40 MB a zip, 500 entries, only HTML, CSS, JSON and
+  pictures inflated, so a declared-size bomb is refused (`mock_too_large`) without spawning inflate threads. The
+  inlining is linear (index walks, no backtracking patterns): a page over the mock limit is refused, and
+  stylesheets and pictures share one budget per page. Each zip's screen list and refusals are kept, so an unknown
+  `?screen=` is a 404 and a refused page a 422 without reading or inflating the zip again. The page sanitizer runs
+  in the background lane, so prototype views no longer take the design workspace's view lane. The prototype page
+  checks the task id before it calls core.
 - **The gallery** lays the screens out in a grid that uses the page's width (a desktop thumbnail about 400–560 px
   wide, was 240), numbered, with a device mark on each picture.
 - Fixed: the comment's delete button showed the raw key `common.delete` (the key was missing; also on the baseline
