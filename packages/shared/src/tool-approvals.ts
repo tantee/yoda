@@ -60,7 +60,9 @@ export function readCommand(line: string): ReadCommand {
     quotedAt ??= (word ?? '').length
   }
   /** The current word is a variable assignment before the command (`NAME=…`, the name unquoted). */
-  const assigning = () => word !== null && !pendingRedirect && !cur.argv.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(word) && (quotedAt === null || quotedAt > word.indexOf('='))
+  // Security re-review 2 of PR #191 (M3): `NAME+=value` and `NAME[i]=value` are assignments too (bash sets an unset
+  // variable by `+=`), never a command name.
+  const assigning = () => word !== null && !pendingRedirect && !cur.argv.length && /^[A-Za-z_][A-Za-z0-9_]*(\[[^\]]*\])?\+?=/.test(word) && (quotedAt === null || quotedAt > word.indexOf('='))
   const endWord = () => {
     if (word === null) return
     if (pendingRedirect) {

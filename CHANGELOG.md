@@ -4,6 +4,62 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.97.1 — 2026-12-18
+
+**Hard risks hidden in builtins that store code, and behind wrappers, go to a person.** Security re-review 4 of #188
+found two ways past the rules that send a command to a person instead of Yoda's AI. Both readers (the one for a line
+it can parse, and the one for a line it cannot) now catch them, and fail closed.
+
+- **Builtins that keep code to run later** (F1): `trap 'handler' EXIT`, `alias p=…` (with `shopt -s expand_aliases`,
+  the next line's word becomes any command, `alias p='cu''rl'`), `shopt`/`setopt` of anything but globbing and error
+  options, `enable` (`-f` loads a builtin from a library), `complete`, `compgen`, `compopt`, `bind`, `fc`, `hash -p`,
+  `mapfile -C`, and zsh's `zmodload`, `sched`, `bindkey`, `zle`, `autoload`, `compdef`, `zpty` are a person's call.
+  `trap -p`, `trap -l`, `alias` and `alias -p` only print and stay plain. Setting a variable that controls the shell
+  through a builtin's argument (`declare PS4=…`, `typeset PATH=…`, `read PATH`) is `environment`.
+- **Interpreters and build tools among any command's words** (F2): a program that runs another finds it among its
+  arguments, after options that take a value (`timeout -s KILL 5 python3 …`, `stdbuf -o L ./x.sh`,
+  `xargs -I X python3 X`) or behind a wrapper no list keeps up with (`watch`, `xcrun`, `flock`, `tmux`, `parallel`,
+  `mise exec`, `pyenv exec`, `sandbox-exec`, `lldb -o run`, `noglob`). So every argument is read too, split where a
+  shell would split a string it is handed (`watch 'python3 x.py'`): an interpreter, a build tool, a shell or a network
+  program named there, or a program by a `./` path, is a person's call; in a line the rules cannot read, so is any
+  relative path among a program's words. Programs that only read keep their words as data (grep, cat, head, tail, wc,
+  ls, diff, cp, mv, mkdir, sed and awk, which have their own rules, the words of a `for` loop, …), and so do `rg`
+  without `--pre`, `find` without `-exec`, and git, unless it can run a program (`bisect run`, `rebase -x`, `-c`, a
+  difftool, `submodule foreach`, `grep -O`).
+- **The security review of this release** found more, now closed too: the `builtin` prefix (`builtin trap …`,
+  `builtin alias`, `builtin enable -f`) is unwrapped like `command`; a `$` or backquote in an argument of a program
+  that may run one (`watch -n 1 'c=cu; d=rl; $c$d …'`) is the shell's; programs that run a shell from their data are
+  (`ed`, `ex`, `vi`/`vim`/`nvim`, `dc`, `sqlite3`, `duckdb`, `psql`, `mysql`, `parallel`, `watch`, `tmux`, `screen`,
+  `gdb`, `lldb`, `flock -c`, `man -P`, `less +!`, `sort --compress-program`, `split --filter`, `jar -J`); a variable
+  that picks a program set before a command (`LESSOPEN`, `LESSCLOSE`, `MANPAGER`, `*PAGER`, `*EDITOR`, `VISUAL`,
+  `RIPGREP_CONFIG_PATH`, `GIT_*`, `SHELLOPTS`, `BASH_XTRACEFD`) is `environment`, and an assignment to
+  `BASH_ALIASES[…]`/`BASH_CMDS[…]` is `shell`. The agent's environment drops those variables (pagers are `cat`), and
+  the git guard drops git's program variables (`GIT_EXTERNAL_DIFF`, `GIT_SSH_COMMAND`, …) and sets `GIT_PAGER=cat`,
+  `GIT_EDITOR=false`, `GIT_SEQUENCE_EDITOR=false`. Reads that the first version sent to a person on an unreadable line
+  go to the AI again (`sort`, `iconv`, `xxd`, `base64`, `join`, `gzip -dc`, `jar tf`, `less`, `cd`, a command through
+  the token saver), as does a chained `yoda-check run …` (its command runs in the sandbox); `.` is read as `source`
+  only where a command starts (`df -h . | cat` and `find . -name …` are plain), and as any command word.
+- **Its re-review**: `env NAME=value prog` is read like the shell's own prefix assignments, then the program it runs;
+  `env -S`/`--split-string` (any abbreviation) is `shell`, `env -C` is a cd, `env -P` and options `env` does not know
+  are the environment's. Safe values of those variables stay plain: `IFS=` (`while IFS= read -r f`), a locale by name
+  (`LC_ALL=C`, `LANG=en_US.UTF-8`), a pager that is `cat` (`GIT_PAGER=cat git log`), `TERM=dumb`,
+  `GIT_TERMINAL_PROMPT=0`, `LESS=-R`. A literal `$` in `jq` (`select(.n == $v)`) or in a `find -exec` that only reads
+  (`-exec grep -l 'x$' {} +`) is plain; `jq` reading the environment (`env`, `$ENV`) is `secrets`. Long options are
+  matched by any prefix the program accepts (`sort --co=./x`, `split --fil=`, `man --pa=`, git's `--exe=`, `--ext`),
+  and `expect`, `m4` and `script` run a shell. A regression test holds 96+ everyday commands (the two live rounds'
+  and common idioms) that still reach the AI.
+- **Its second re-review**: `LESS` is safe only with option letters that take no word (`-k` names a lesskey file,
+  which can set `LESSOPEN`); config roots and loadable data are program-picking (`XDG_*`, `ZDOTDIR`, `GCONV_PATH`,
+  `LOCPATH`, `NLSPATH`, `TERMINFO`, …) and the agent's environment drops them; `NAME+=value` and `NAME[i]=value` are
+  read as assignments, as bash does; a `find -exec` program's own options that run something (`sort --co=`,
+  `less +!`, `split --filter`, `jar -J`, `man -P`) go to a person; `env -- NAME=value`, `genv`, and `env` behind a
+  wrapper no list knows (`stdbuf -oL env …`, `flock l env …`) go through the assignment rule; `jq` with a program
+  file or module and `git --exec-path` go to a person. The everyday regression test gains the reviewer's 56 lines.
+- **Its third re-review**: only a bare reader right after `find -exec` gets the reader rules; any other program, a
+  reader by a path, or a wrapper before one (`-exec nice sort --co=…`, `-exec xargs sort …`) is `shell`, as on main.
+
+No migration.
+
 ## 1.97.0 — 2026-12-18
 
 **Diagrams edited by hand on a canvas.** The workspace's Diagrams tab opens each flow, the use cases, the data (ER) and

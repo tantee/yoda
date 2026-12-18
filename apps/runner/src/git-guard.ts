@@ -227,6 +227,11 @@ delete env.GIT_COMMON_DIR
 delete env.GIT_INDEX_FILE
 delete env.GIT_OBJECT_DIRECTORY
 delete env.GIT_ALTERNATE_OBJECT_DIRECTORIES
+// Security review of PR #191 (M2): git's own variables that name a program win over the -c settings above.
+for (const k of ['GIT_EXTERNAL_DIFF', 'GIT_SSH', 'GIT_SSH_COMMAND', 'GIT_PROXY_COMMAND', 'GIT_ASKPASS', 'GIT_EXEC_PATH', 'GIT_TEMPLATE_DIR']) delete env[k]
+env.GIT_PAGER = 'cat'
+env.GIT_EDITOR = 'false'
+env.GIT_SEQUENCE_EDITOR = 'false'
 if (PIN && !UNPINNED.has(cmd)) {
   env.GIT_DIR = PIN.gitDir
   env.GIT_WORK_TREE = PIN.workTree

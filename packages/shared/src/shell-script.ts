@@ -781,7 +781,12 @@ export const SHELL_CONTROL_VARS = new Set([
   'BASH_XTRACEFD', 'TMPDIR', 'PWD', 'OLDPWD', 'OPTIND', 'FUNCNEST', 'EXECIGNORE', 'HISTFILE', 'INPUTRC', 'MAIL', 'MAILPATH', 'TERM', 'LANG',
   'NODE_OPTIONS', 'NODE_PATH', 'JAVA_TOOL_OPTIONS', 'JDK_JAVA_OPTIONS', '_JAVA_OPTIONS', 'MAVEN_OPTS', 'GRADLE_OPTS', 'PYTHONPATH', 'PYTHONSTARTUP',
   'PERL5LIB', 'PERL5OPT', 'RUBYOPT', 'RUBYLIB', 'LESSOPEN', 'PAGER', 'EDITOR', 'VISUAL',
+  // Security review of PR #191 (M2): variables that pick a program another one runs, or its config.
+  'LESSCLOSE', 'LESSKEY', 'LESSKEYIN', 'LESSKEY_CONTENT', 'LESS', 'MANPAGER', 'MANOPT', 'RIPGREP_CONFIG_PATH', 'FCEDIT', 'SUDO_EDITOR', 'BROWSER',
+  // Security re-review 2 of PR #191 (M2): where programs find their config, start-up files and loadable data.
+  'ZDOTDIR', 'GCONV_PATH', 'LOCPATH', 'NLSPATH', 'TERMINFO', 'TERMINFO_DIRS', 'MAGIC', 'PYTHONUSERBASE', 'GEM_HOME', 'GEM_PATH', 'BUNDLE_GEMFILE',
+  'PYTHONHOME', 'PYTHONINSPECT', 'NODE_REPL_EXTERNAL_MODULE', 'SQLITE_HISTORY', 'MYSQL_HISTFILE', 'PSQLRC', 'INPUTRC', 'VIMINIT', 'EXINIT', 'MYVIMRC',
 ])
 /** A variable name that controls the shell or the programs it starts (`SHELL_CONTROL_VARS`, or a loader / tool prefix). */
 export const controlsShell = (name: string): boolean =>
-  SHELL_CONTROL_VARS.has(name) || /^(LD_|DYLD_|GIT_|BASH_|RTK_|CLAUDE|ANTHROPIC|NPM_CONFIG_|npm_config_|COREPACK_|DOCKER_|SSH_|AWS_|HTTPS?_PROXY|NO_PROXY|ALL_PROXY|LC_)/i.test(name)
+  SHELL_CONTROL_VARS.has(name) || /(PAGER|EDITOR)$/.test(name) || /^(XDG_|LD_|DYLD_|GIT_|BASH_|RTK_|CLAUDE|ANTHROPIC|NPM_CONFIG_|npm_config_|COREPACK_|DOCKER_|SSH_|AWS_|HTTPS?_PROXY|NO_PROXY|ALL_PROXY|LC_)/i.test(name)

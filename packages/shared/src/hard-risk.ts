@@ -11,11 +11,12 @@ import { isTokenSaverName, type PinnedTokenSaver } from './token-savers.js'
 const NETWORK = new Set(['curl', 'wget', 'ssh', 'scp', 'sftp', 'rsync', 'nc', 'ncat', 'netcat', 'telnet', 'ftp', 'socat', 'http', 'httpie', 'ping', 'dig', 'nslookup', 'host'])
 const MACHINE = new Set(['sudo', 'su', 'doas', 'launchctl', 'systemctl', 'service', 'shutdown', 'reboot', 'kill', 'killall', 'pkill', 'crontab', 'osascript', 'open', 'defaults', 'security', 'chown', 'mount', 'umount', 'diskutil'])
 const CONTAINERS = new Set(['docker', 'podman', 'nerdctl', 'kubectl', 'helm', 'terraform', 'ansible', 'ansible-playbook', 'vagrant'])
-const SECRETS = new Set(['env', 'printenv', 'export', 'set', 'gh', 'glab', 'aws', 'gcloud', 'az', 'vault', 'op', 'pass', 'gpg', 'keychain', 'ssh-add', 'ssh-keygen'])
+const SECRETS = new Set(['env', 'genv', 'printenv', 'export', 'set', 'gh', 'glab', 'aws', 'gcloud', 'az', 'vault', 'op', 'pass', 'gpg', 'keychain', 'ssh-add', 'ssh-keygen'])
 const INSTALL = new Set(['brew', 'apt', 'apt-get', 'yum', 'dnf', 'pip', 'pip3', 'pipx', 'npx', 'pnpx', 'bunx', 'uvx', 'gem', 'cargo-install', 'go-install'])
 // (xargs is not one: hardRisk judges the command it runs, and only one that reads goes to the AI, 1.82.0.)
 // 1.81.0: a token saver (rtk) is taken off only when it is the one the runner pinned (unwrapCommand, `pinned`).
-const WRAPPERS = new Set(['command', 'exec', 'nohup', 'time', 'env', 'nice', 'timeout', 'caffeinate'])
+// Security review of PR #191 (H1): `builtin trap …` runs trap; `builtin` is unwrapped like `command`.
+const WRAPPERS = new Set(['command', 'builtin', 'exec', 'nohup', 'time', 'env', 'nice', 'timeout', 'caffeinate'])
 /**
  * Security review of PR #161, M3: programs that run code from the worktree (the agent wrote it) or load its config
  * and plugins: build tools, test runners, compilers, linters, formatters, task runners. A person decides them.
@@ -81,6 +82,11 @@ export function hardRisk(tool: string, command: string, pinned: readonly PinnedT
     if (seg.argv[0] === 'printf' && seg.argv.length > 1 && (isDynamic(seg.argv[1]!) || (seg.argv[1]!.startsWith('-') && seg.argv[1] !== '--'))) return 'environment'
     const printOnly = ['echo', 'printf'].includes(seg.argv[0] ?? '')
     if ([...(printOnly ? seg.argv.slice(0, 1) : seg.argv), ...seg.assigns, ...seg.redirects.map((r) => r.target)].some(isDynamic)) return 'unreadable'
+    // Security review of PR #191 (L1, M2): an alias or a command path set by assignment (`BASH_ALIASES[p]=…`,
+    // `BASH_CMDS[p]=…`) is the shell's; a variable that picks a program or the shell's behaviour (`LESSOPEN=…`,
+    // `MANPAGER=…`, `GIT_EDITOR=…`, `RIPGREP_CONFIG_PATH=…`) before a command is the environment.
+    const assigned = assignRisk(seg.assigns, seg.argv)
+    if (assigned) return assigned
     let argv = seg.argv
     let viaXargs = false
     // Wrappers that run another command (and their options): judge what they run. The runner's pinned token saver
@@ -88,6 +94,18 @@ export function hardRisk(tool: string, command: string, pinned: readonly PinnedT
     for (let i = 0; i < 8; i++) {
       const before = argv.length
       argv = unwrapCommand(argv, pinned).argv
+      if (argv.length > 1 && ENV_NAME.test(argv[0]!)) {
+        // Security re-review of PR #191 (M1): `env NAME=value prog` sets what a prefix assignment sets, `env -S '…'`
+        // runs a whole command line from one word, `env -C dir` moves like cd, `env -P dir` picks where programs are
+        // found. Judged like the shell's own prefix assignments, then the program it runs.
+        const read = envArgs(argv.slice(1))
+        if (read.risk) return read.risk
+        const assigned = assignRisk(read.assigns, read.argv)
+        if (assigned) return assigned
+        argv = read.argv.length ? read.argv : ['env']
+        if (argv.length === before) break
+        continue
+      }
       if (argv.length > 1 && WRAPPERS.has(argv[0]!)) {
         argv = argv.slice(1)
         while (argv.length > 1 && (/^-/.test(argv[0]!) || /^\w+=/.test(argv[0]!) || /^\d+[smhd]?$/.test(argv[0]!))) argv = argv.slice(1)
@@ -134,10 +152,14 @@ export function hardRisk(tool: string, command: string, pinned: readonly PinnedT
     // A compressor writes beside its file; decompressing (or writing elsewhere) is an extractor's job.
     if (COMPRESS.has(name) && (/^un|cat$/.test(name) || /(^|\s)-[A-Za-z]*[cdo]|(^|\s)--(stdout|to-stdout|output|decompress|uncompress)/.test(rest))) return 'archive'
     if (REPO_CODE.has(name)) return 'repo code'
+    const later = storedRisk(name, argv.slice(1)) ?? runsShell(name, argv.slice(1))
+    if (later) return later
     if (viaXargs && !XARGS_READ.has(name)) return 'xargs'
     // Security review of PR #163, M2: with links out of the worktree, the names xargs reads may follow one.
     if (viaXargs && linksOut) return 'links out'
     if ((name === 'awk' || name === 'gawk' || name === 'mawk' || name === 'nawk') && !awkPrintsOnly(argv.slice(1))) return 'repo code'
+    const named = argsRisk(name, argv.slice(1), false)
+    if (named) return named
     // Security re-review N3: core does not know where the worktree is, so any operand naming a place by an absolute
     // path, ~ or .., or inside .git, is a person's call (cp x /Users/…/LaunchAgents, dd of=/…, tee ../../.zshenv).
     if (argv.slice(1).some(outsideOperand)) return 'outside'
@@ -207,7 +229,7 @@ function namedRisk(text: string, worktree: string, roots: readonly string[]): st
   // wrapper (nice, timeout, caffeinate, stdbuf, env, setsid, …), at a command's start or after a pipe.
   if (/(^|[;&|(`{}\n!]|\$\()\s*((\w+=\S*|nice|timeout|gtimeout|caffeinate|stdbuf|env|setsid|nohup|time|command|exec|builtin|sudo|doas|ionice|taskset|chrt|unbuffer|chronic|flock|xargs|unshare|chroot|arch|-\S+|\d+[smhd]?)\s+)*(\S*\/)?((ba|z|da|k|fi|tc|c|mk|a|ya|r|pdk|lk|ok)?sh|busybox|toybox|script|expect|tclsh|wish|fish|nu|xonsh|elvish|pwsh|powershell)(?=$|[\s;&|)<>])/m.test(text)) return 'shell'
   if (/`[^`]*#\{|%x[{(\[<|]|\bqx\b|\bIO\.popen|\bKernel\.(system|exec|spawn|`)|\bOpen3\b/.test(text)) return 'shell'
-  if (/\|\s*(sudo\s+)?(ba|z|da|k|fi)?sh\b|\beval\b|\bexec\s*\(|(^|[\s;&|(`])\.\s+\S|\b(ba|z|da|k|fi)?sh\s+-c\b|\b(python3?|node|ruby|perl|php|deno|bun)\s+(-\w+\s+)*(-c|-e|--eval)\b/.test(text)) return 'shell'
+  if (/\|\s*(sudo\s+)?(ba|z|da|k|fi)?sh\b|\beval\b|\bexec\s*\(|(^|[;&|(`{}\n!]|\$\()\s*\.\s+\S|\b(ba|z|da|k|fi)?sh\s+-c\b|\b(python3?|node|ruby|perl|php|deno|bun)\s+(-\w+\s+)*(-c|-e|--eval)\b/.test(text)) return 'shell'
   if (/\b(sudo|doas|launchctl|systemctl|shutdown|reboot|killall|pkill|crontab|osascript|diskutil|mkfs\w*|dd|chown|chmod|mount|umount|mkfifo)\b/.test(text)) return 'machine'
   if (/\b(docker|podman|nerdctl|kubectl|helm|terraform|ansible|ansible-playbook|vagrant)\b/.test(text)) return 'containers'
   if (/\b(brew|apt|apt-get|yum|dnf|pip3?|pipx|npx|pnpx|bunx|uvx|gem|cargo\s+install|go\s+install|npm\s+(i|install|ci|add|update|publish|exec)|pnpm\s+(i|install|add|update|publish|dlx|exec)|yarn\s+(add|install|publish|dlx))\b/.test(text)) return 'install'
@@ -276,9 +298,10 @@ function unquoted(text: string): string {
 }
 
 /** Wrappers that run the command after their options (`nice -n 5 python3 …`, `timeout 9 node …`), and keywords. */
-const RUNS_NEXT = new Set(['command', 'exec', 'nohup', 'time', 'env', 'nice', 'timeout', 'gtimeout', 'caffeinate', 'stdbuf', 'setsid', 'sudo', 'doas', 'ionice', 'taskset', 'chrt', 'unbuffer', 'chronic', 'builtin', 'arch', 'xargs', 'then', 'do', 'else', 'elif', 'if', 'while', 'until', '!', '{', '}', 'coproc'])
+// `env` is not here: `commandsRisk` reads its options and assignments (security re-review 2 of PR #191).
+const RUNS_NEXT = new Set(['command', 'exec', 'nohup', 'time', 'nice', 'timeout', 'gtimeout', 'caffeinate', 'stdbuf', 'setsid', 'sudo', 'doas', 'ionice', 'taskset', 'chrt', 'unbuffer', 'chronic', 'builtin', 'arch', 'xargs', 'then', 'do', 'else', 'elif', 'if', 'while', 'until', '!', '{', '}', 'coproc'])
 
-type TextCommand = { word: string; uncertain: boolean; args: string[] }
+type TextCommand = { word: string; uncertain: boolean; args: string[]; assign?: string }
 
 /** Where a `$(…)` or backquote ends (the index of its `)` or backquote), parentheses and quotes counted; -1 if never. */
 function substitutionEnd(text: string, from: number, tick: boolean): number {
@@ -350,7 +373,10 @@ function textCommands(text: string, depth = 0): TextCommand[] {
       return
     }
     if (atCommand) {
-      if (/^[A-Za-z_]\w*(\[[^\]]*\])?\+?=/.test(w)) return
+      if (/^[A-Za-z_]\w*(\[[^\]]*\])?\+?=/.test(w)) {
+        cmds.push({ word: '', uncertain: false, args: [], assign: w })
+        return
+      }
       if (skipOpts && (/^-/.test(w) || /^\d+(\.\d+)?[smhd]?$/.test(w))) return
       if (RUNS_NEXT.has(w) && !u) {
         skipOpts = true
@@ -524,9 +550,33 @@ function commandsRisk(t: string): string | null {
   // Security re-review 3 of PR #188 (R2): in a line the rules cannot read, a program that runs the worktree's code (an
   // interpreter, a build tool, a program by a relative path) is a person's call, envFree or not, as `hardRisk` has it
   // for a line it reads; so are awk and sed that run commands (R4). R1: each command word as bash reads it.
-  for (const c of textCommands(t)) {
+  for (let c of textCommands(t)) {
+    if (c.assign !== undefined) {
+      const risk = assignRisk([c.assign], [])
+      if (risk) return risk
+      continue
+    }
     if (c.uncertain) return 'shell'
+    // Security re-review of PR #191 (M1): a command word with a space in it is a string run as a command line
+    // (`env -S 'sh -c id'`): the shell's.
+    if (/\s/.test(c.word)) return 'shell'
+    if (ENV_NAME.test(c.word)) {
+      const read = envArgs(c.args)
+      if (read.risk) return read.risk
+      const risk = assignRisk(read.assigns, read.argv)
+      if (risk) return risk
+      if (!read.argv.length) continue
+      c = { word: read.argv[0]!, uncertain: false, args: read.argv.slice(1) }
+    }
+    // Security review of PR #191: a token saver's command (`rtk git diff $B`) is judged as the command it runs.
+    if (isTokenSaverName(c.word.replace(/^.*\//, '')) && c.args.length) {
+      const rest = c.args[0] === 'proxy' ? c.args.slice(1) : c.args
+      if (rest.length) c = { word: rest[0]!, uncertain: false, args: rest.slice(1) }
+    }
     const name = c.word.replace(/^.*\//, '')
+    // Security review of PR #191: a shell, `.`, `source` or `eval` as the command word, behind any prefix
+    // (`builtin . x`); the text rules above only see `.` where a command starts.
+    if (SHELL_NAMES.has(name) || name === '.') return 'shell'
     if (INTERPRETER_NAME.test(name) || INTERPRETERS.has(name) || RUNS_REPO_CODE.has(name)) return 'repo code'
     if (c.word.includes('/') && !c.word.startsWith('/') && !c.word.startsWith('~')) return 'repo code'
     if (/^[gmn]?awk$/.test(name)) {
@@ -534,8 +584,237 @@ function commandsRisk(t: string): string | null {
       if (risk) return risk
     }
     if (/^g?sed$/.test(name) && sedRuns(c.args)) return 'shell'
+    const risk = storedRisk(name, c.args) ?? runsShell(name, c.args) ?? argsRisk(name, c.args, true)
+    if (risk) return risk
   }
   return null
+}
+
+/** Shell options that only change globbing or error handling (bash `shopt`, zsh `setopt`, case and `_` aside). */
+const PLAIN_OPTIONS = new Set(['globstar', 'nullglob', 'dotglob', 'extglob', 'nocaseglob', 'nocasematch', 'failglob', 'globasciiranges', 'pipefail', 'errexit', 'nounset', 'extendedglob', 'globdots', 'kshglob', 'nomatch', 'nonomatch', 'globstarshort'])
+
+/**
+ * Security re-review 4 of PR #188 (F1): builtins that keep code to run later, out of the reader's sight: `trap` (a
+ * handler string run at a signal or EXIT), `alias` (with `shopt -s expand_aliases`, the next line's word becomes
+ * anything), `enable -f` (loads a builtin from a library), `complete -C`/`compgen` (run a command, expand a word
+ * list), `bind -x`, `hash -p` (a name mapped to another program), `mapfile -C` (a callback), `fc`, and zsh's
+ * `zmodload`, `sched`, `bindkey`, `zle`, `autoload`, `compdef`, `zpty`. Each is the shell's call: a person's. So is
+ * setting a variable that controls the shell (`declare PS4=…`, `read PATH`) by a builtin's argument.
+ */
+function storedRisk(name: string, args: readonly string[]): string | null {
+  const words = args.filter((a) => a !== '--')
+  switch (name) {
+    case 'trap':
+      // `trap`, `trap -p [SIG]` and `trap -l` only print.
+      return words.length && !/^-[lp]+$/.test(words[0]!) ? 'shell' : null
+    case 'alias':
+      return words.some((a) => a !== '-p') ? 'shell' : null
+    case 'shopt':
+    case 'setopt':
+    case 'unsetopt':
+      return words.some((a) => !a.startsWith('-') && !PLAIN_OPTIONS.has(a.toLowerCase().replace(/_/g, ''))) ? 'shell' : null
+    case 'enable':
+    case 'complete':
+    case 'compgen':
+    case 'compopt':
+    case 'bind':
+    case 'fc':
+    case 'zmodload':
+    case 'sched':
+    case 'bindkey':
+    case 'zle':
+    case 'autoload':
+    case 'compdef':
+    case 'zpty':
+      return words.length ? 'shell' : null
+    case 'hash':
+      return words.some((a) => /^-\w*p/.test(a) || a.includes('=')) ? 'shell' : null
+    case 'mapfile':
+    case 'readarray':
+      if (words.some((a) => /^-\w*C/.test(a))) return 'shell'
+      break
+  }
+  if (['declare', 'typeset', 'local', 'readonly', 'export', 'read', 'mapfile', 'readarray', 'getopts'].includes(name)) {
+    if (words.some((a) => controlsShell(/^([A-Za-z_]\w*)/.exec(a)?.[1] ?? ''))) return 'environment'
+  }
+  return null
+}
+
+/** Programs that never run a command named in their arguments: their words are data (loop and case words too). */
+const NEVER_RUNS = new Set([
+  'grep', 'egrep', 'fgrep', 'cat', 'head', 'tail', 'wc', 'ls', 'stat', 'file', 'du', 'df', 'basename', 'dirname', 'realpath', 'readlink', 'echo', 'printf',
+  'md5sum', 'sha1sum', 'sha256sum', 'shasum', 'cut', 'tr', 'uniq', 'diff', 'cmp', 'comm', 'mkdir', 'touch', 'rm', 'rmdir', 'cp', 'mv', 'tee', 'test', '[',
+  '[[', 'which', 'type', 'pwd', 'true', 'false', 'sleep', 'date', 'nl', 'tac', 'rev', 'column', 'paste', 'fold', 'od', 'hexdump', 'strings', 'tree',
+  'sed', 'gsed', 'awk', 'gawk', 'mawk', 'nawk', 'for', 'select', 'case', 'in', 'unalias',
+  // Security review of PR #191 (usability): readers that only print a file (`runsShell` reads their options that run
+  // something first: `sort --compress-program`, `split --filter`, `less +!`, `jar -J`).
+  'sort', 'iconv', 'xxd', 'base64', 'join', 'expand', 'unexpand', 'fmt', 'pr', 'split', 'csplit', 'zcat', 'gzcat', 'bzcat', 'xzcat', 'gzip',
+  'gunzip', 'bzip2', 'xz', 'jar', 'less', 'more', 'cd', 'pushd', 'popd', 'exit', 'return', 'wait', 'shift',
+])
+/** Shells and their kin as an argument (`watch 'bash x'`, `tmux new bash`): the hard-risk names besides interpreters. */
+const SHELL_NAMES = new Set(['bash', 'sh', 'zsh', 'dash', 'ksh', 'mksh', 'fish', 'csh', 'tcsh', 'ash', 'yash', 'busybox', 'eval', 'source', 'exec'])
+/** git's ways to run a program: `bisect run`, `rebase -x`, a difftool, `-c` config, `submodule foreach`, `-O`. */
+// Security re-review of PR #191 (L2): git takes a long option by any unambiguous prefix (`--ext`, `--exe=…`).
+const GIT_RUNS = /^(bisect|rebase|difftool|mergetool|filter-branch|filter-repo|submodule|-c.*|-x|-O.*|--con(f(i(g(-(e(nv?)?)?)?)?)?)?(=.*)?|--exe.*|--ex(=.*)?|--ext.*|--too.*|--op.*|--up.*|--rec.*|--tex.*)$/
+
+/**
+ * `find`'s `-exec` programs. Only readers (`-exec grep -l 'x$' {} +`), or none: its words are data (`null`). A reader
+ * with an option that runs something (`-exec sort --co=./x {} ;`, `less +!`): that risk. Any other program, a reader
+ * by a path, or a wrapper before one (`-exec nice sort --co=…`): `'shell'`, as on main.
+ */
+function findExec(args: readonly string[]): string | null {
+  for (let i = 0; i < args.length; i++) {
+    if (!/^-(exec|execdir|ok|okdir)$/.test(args[i]!)) continue
+    const prog = (args[i + 1] ?? '').replace(/^.*\//, '')
+    // Security re-review 2 of PR #191 (M4): a program's own options that run something (`sort --co=`, `less +!`,
+    // `man -P`), reader or not.
+    let end = i + 2
+    while (end < args.length && args[end] !== ';' && args[end] !== '+') end++
+    const risk = runsShell(prog, args.slice(i + 2, end)) ?? storedRisk(prog, args.slice(i + 2, end))
+    if (risk) return risk
+    // Security re-review 3 of PR #191 (M1): anything but a bare reader right after -exec (a wrapper such as `nice`,
+    // `command`, `stdbuf`, `time`, `xargs`, `env` hides the reader's options) is the shell's, as on main.
+    if (!NEVER_RUNS.has(prog) || /^(g?sed|[gmn]?awk|for|select|case|in|cd|pushd|popd|exit|return|wait|shift)$/.test(prog) || args[i + 1] !== prog) return 'shell'
+  }
+  return null
+}
+
+/**
+ * Security re-review 4 of PR #188 (F2): a program that runs another one finds it among its arguments, after options
+ * that take values (`timeout -s KILL 5 python3`, `stdbuf -o L ./x.sh`, `xargs -I X python3`) and behind wrappers no
+ * list keeps up with (`watch`, `xcrun`, `flock`, `tmux`, `parallel`, `mise exec`, `sandbox-exec`, `lldb -o run`). So
+ * every argument of a program that may run one is read too, split where a shell would split a string it is handed
+ * (`watch 'python3 x.py'`): an interpreter, a build tool, a shell or a network program named there, or a program by a
+ * `./` path, is a person's call. In a line the rules cannot read (`relative`), so is any relative path among them
+ * (`flock l scripts/x.sh "$(date)"`). Programs that only read (`NEVER_RUNS`), `rg` without `--pre`, `find`
+ * without `-exec` and git without a way to run something keep their arguments as data.
+ */
+function argsRisk(name: string, args: readonly string[], relative: boolean): string | null {
+  // Security review of PR #191: `yoda-check run …` runs its command in the runner's sandbox: its words are data.
+  if (NEVER_RUNS.has(name) || name === 'yoda-check' || !args.length) return null
+  if (name === 'rg' && !args.some((a) => /^--pre\b/.test(a))) return null
+  if (name === 'find') return findExec(args)
+  if (name === 'git') return args.some((a) => GIT_RUNS.test(a)) ? 'repo code' : null
+  // Security re-review of PR #191 (L1): jq runs nothing; its `$name` is a jq variable. It can read the environment.
+  if (name === 'jq' || name === 'gojq') return args.some((a) => /\$ENV\b|\benv\b|\$__loc__|\$__prog_args|\binput_filename\b|^--(raw|slurp)?file\b|^--fr|^-\w*[fL]|\bimport\b|\binclude\b/.test(a)) ? 'secrets' : null
+  // Security re-review 2 of PR #191 (L2): `env` behind a wrapper no list knows (`stdbuf -oL env X=… prog`, `flock l
+  // env …`), and an assignment of a variable that picks a program handed to one: judged as the prefix it becomes.
+  for (const [k, a] of args.entries()) {
+    if (ENV_NAME.test(a)) {
+      const read = envArgs(args.slice(k + 1))
+      const risk = read.risk ?? assignRisk(read.assigns, read.argv)
+      if (risk) return risk
+    }
+  }
+  const handed = assignRisk(args.filter((a) => /^[A-Za-z_]\w*(\[[^\]]*\])?\+?=/.test(a)), [])
+  if (handed) return handed
+  // Security review of PR #191 (M1): a command computed inside a string the program hands to a shell
+  // (`watch 'c=cu; d=rl; $c$d …'`) shows no name: a `$` or backquote in an argument is the shell's.
+  if (args.some((a) => /[$`]/.test(a))) return 'shell'
+  const tokens = args.flatMap((a) => a.split(/[\s;&|()<>'"`=,:{}]+/)).filter(Boolean)
+  for (const t of tokens) {
+    const base = t.replace(/^.*\//, '')
+    if (INTERPRETER_NAME.test(base) || INTERPRETERS.has(base) || RUNS_REPO_CODE.has(base)) return 'repo code'
+    if (SHELL_NAMES.has(base)) return 'shell'
+    if (NETWORK.has(base) && base !== 'host' && base !== 'http') return 'network'
+    if (/^\.\.?\//.test(t)) return 'repo code'
+    if (relative && t.includes('/') && !/^[/~-]/.test(t)) return 'repo code'
+  }
+  return null
+}
+
+/**
+ * Security review of PR #191 (M1): programs that run a shell command from their data or options: editors and their
+ * `!` (`ed`, `ex`, `vim -c '!id'`), `dc`, database shells (`.shell`, `.system`, `\!`), `parallel` (it runs its input's
+ * lines), `watch`, `tmux`, `screen`, a debugger; `flock -c`, `man -P`, `less +!`, `sort --compress-program`,
+ * `split --filter`, `jar -J`.
+ */
+const SHELL_RUNNERS = new Set(['ed', 'red', 'ex', 'vi', 'vim', 'nvim', 'view', 'vimdiff', 'rvim', 'emacs', 'dc', 'sqlite3', 'sqlite', 'duckdb', 'psql', 'mysql', 'parallel', 'watch', 'tmux', 'screen', 'gdb', 'lldb', 'expect', 'm4', 'gm4', 'script'])
+function runsShell(name: string, args: readonly string[]): string | null {
+  if (SHELL_RUNNERS.has(name) || name === 'busybox' || name === 'toybox') return 'shell'
+  // Security re-review of PR #191 (L2): long options by any prefix the program accepts (`sort --co=./x`).
+  if (name === 'flock' && args.some((a) => /^-\w*c|^--com/.test(a))) return 'shell'
+  if (name === 'man' && args.some((a) => /^-\w*[PH]|^--(pa|h)/.test(a))) return 'shell'
+  if ((name === 'less' || name === 'more') && args.some((a) => /^\+|^-\w*k|^--le/.test(a))) return 'shell'
+  if (name === 'sort' && args.some((a) => /^--co/.test(a))) return 'repo code'
+  if (name === 'split' && args.some((a) => /^--fi/.test(a))) return 'shell'
+  if (name === 'jar' && args.some((a) => /^-J/.test(a))) return 'repo code'
+  return null
+}
+
+/**
+ * Security re-review of PR #191 (M2): values of shell-controlling variables that pick no program and change nothing
+ * the readers rely on: `IFS` (bash splits only expansions by it, and those are unknown to the readers anyway), a
+ * locale by name (`LC_ALL=C`, `LANG=en_US.UTF-8`), a pager that is `cat` or none (`GIT_PAGER=cat`), `TERM=dumb`,
+ * `GIT_TERMINAL_PROMPT=0`, `GIT_OPTIONAL_LOCKS=0`, and `LESS` with letter options only.
+ */
+function safeValue(name: string, raw: string): boolean {
+  const value = raw.replace(/^(['"])(.*)\1$/, '$2')
+  if (name === 'IFS') return true
+  if (/^(LC_\w+|LANG|LANGUAGE)$/.test(name)) return /^[A-Za-z0-9_.@:-]*$/.test(value)
+  if (/PAGER$/.test(name)) return value === 'cat' || value === ''
+  if (name === 'TERM') return /^(dumb|xterm(-256color)?|vt100|ansi)$/.test(value)
+  if (name === 'GIT_TERMINAL_PROMPT' || name === 'GIT_OPTIONAL_LOCKS') return /^[01]$/.test(value)
+  // Security re-review 2 of PR #191 (M1): only option letters that take no word (`-k` names a lesskey file, which can
+  // set LESSOPEN; `-o`, `-t`, `-j`, `-p`, `-x`, `-y`, `-z`, `-h`, `-b` take values too).
+  if (name === 'LESS') return /^-?[RFXSNiIMmqQswWeEgGcCdDaArLu]*$/.test(value)
+  return false
+}
+
+/**
+ * Assignments before a command (`NAME=value cmd`, `env NAME=value cmd`, or alone): an alias table, or a variable
+ * that picks a program or changes how the shell runs (unless `safeValue` says its value does neither).
+ */
+function assignRisk(assigns: readonly string[], _argv: readonly string[]): string | null {
+  for (const a of assigns) {
+    const m = /^([A-Za-z_]\w*)(\[[^\]]*\])?\+?=(.*)$/s.exec(a)
+    const n = m?.[1] ?? /^([A-Za-z_]\w*)/.exec(a)?.[1] ?? ''
+    if (n === 'BASH_ALIASES' || n === 'BASH_CMDS') return 'shell'
+    if (controlsShell(n) && !(m && !m[2] && !a.includes('+=') && safeValue(n, m[3]!))) return 'environment'
+  }
+  return null
+}
+
+/** `env` by name or at its system path; `genv` is GNU's under Homebrew's prefix (security re-review 2 of PR #191). */
+const ENV_NAME = /^((\/usr)?\/bin\/)?g?env$/
+
+/**
+ * `env`'s words (GNU and BSD): its options, the `NAME=value` words it sets and the command it runs. `-S`/
+ * `--split-string` (a command line in one word) is the shell's; `-C`/`--chdir` is a cd; `-P` (BSD: where programs
+ * are found) and an option it does not know are the environment's.
+ */
+function envArgs(args: readonly string[]): { risk: string | null; assigns: string[]; argv: string[] } {
+  const assigns: string[] = []
+  let i = 0
+  for (; i < args.length; i++) {
+    const a = args[i]!
+    if (a === '--') {
+      // Security re-review 2 of PR #191 (L1): `env -- NAME=value prog` still sets NAME.
+      i++
+      while (i < args.length && /^[A-Za-z_]\w*=/.test(args[i]!)) assigns.push(args[i++]!)
+      break
+    }
+    // `-`, `-i`, `-0`, `-v`, and the long options that take no word of their own (--ignore-environment, --null,
+    // --debug, --default-signal[=…], --ignore-signal[=…], --block-signal[=…], --list-signal-handling).
+    if (a === '-' || /^-[i0v]+$/.test(a) || /^--(i|n|d|b|l)/.test(a)) continue
+    if (/^-[i0v]*S|^--s/.test(a)) return { risk: 'shell', assigns, argv: [] }
+    if (/^-[i0v]*C|^--ch/.test(a)) return { risk: 'cd', assigns, argv: [] }
+    if (/^-[i0v]*u$/.test(a)) {
+      i++
+      continue
+    }
+    if (/^-[i0v]*u./.test(a) || /^--u/.test(a)) {
+      if (/^--u\w*$/.test(a)) i++
+      continue
+    }
+    if (a.startsWith('-')) return { risk: 'environment', assigns, argv: [] }
+    if (/^[A-Za-z_]\w*=/.test(a)) {
+      assigns.push(a)
+      continue
+    }
+    break
+  }
+  return { risk: null, assigns, argv: args.slice(i) }
 }
 
 /** A relative path inside the folder (no `..`, `~`, `$` or absolute). */
