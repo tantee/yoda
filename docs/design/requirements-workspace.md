@@ -405,6 +405,38 @@ A mock is untrusted HTML: the AI or a runner's agent wrote it. The rules:
   is a reference, not code to copy into the repository. Test cases drafted from the criteria name the screen.
 - A kept screen set can be saved to project knowledge as the screen spec, as today's mockups can.
 
+### 8.4 Edited by hand (1.96.0)
+
+The **แก้ด้วยมือ** (*Edit by hand*) button on a screen opens the hand editor on the page the screen shows: pick an element
+on the page (or in the list of the page's elements), drag it to move it in the page's flow (before, after or into a
+box), drag its handles to resize it, change its text, field hint, picture words, click-through screen or states, add
+blocks from a small palette (heading, text, input field, dropdown, checkbox, button, table, list, image placeholder,
+card, divider), duplicate or remove it, undo and redo. Every drag has a keyboard way and a button in the panel
+(Alt+arrows move, Shift+arrows resize, ↑↓←→ walk the elements, Enter edits the text, Delete, Ctrl+D, Ctrl+Z).
+
+It stays inside §8.2's model. The page is edited in an inert copy in the portal (`DOMParser`, nothing runs or loads)
+and shown in the same sandboxed frame: in edit mode Yoda's script reports where each shown element is (a `layout`
+message the portal checks) and builds an edited page again from the same allow-lists when the portal gives it one
+(only the parent window's messages count). No edit writes markup, scripts, handlers, addresses or style rules: text is
+set as text, sizes as pixel numbers, attributes from a short checked list, palette blocks element by element.
+**แก้ด้วยมือ** saves the whole page to `POST /workspaces/:id/screens/hand`; core sanitizes it in the worker thread
+with the same lists and limits as any page, masks real-looking identifiers, and keeps it as the screen's next round
+(source `hand`). The save is a person's edit as `/ops` is: under the workspace's row lock, by someone who may edit, on
+the line looked at, and it makes a version (the screen's `page` is the new round; not an input field, so no
+operation sets it), so it shows in the history and marks the screen changed. It never overwrites a newer page: made
+from a round at a version, it is refused when the screen got a newer page meanwhile, when the screen changed in the
+model since, or while the AI sketches it or a runner polishes it; the editor then keeps the person's work and says
+so. Sketches and polish rounds start from the screen's newest page, the hand edit included. Screenshots in
+[`screenshots/mock-hand-editor-1.96/`](screenshots/mock-hand-editor-1.96/).
+
+Hand saves have no job queue or day limit behind them, so they are kept from crowding the sanitizer (security review
+of #190, M1): a hand-saved page waits behind every waiting import and sketch in its own queue of at most four, and
+beyond that is refused as busy; a person has one save running at a time and at most 6 a minute, 60 an hour; a hand
+save is stopped after 2 s, and one workspace holds at most 2 of the 4 places (re-review, N1). Old
+rounds are pruned per line (M2): the main line and each alternative keep their newest 10 sketches and, counted apart
+(L1), their newest 20 hand edits, and never lose the round they show or a round with pins not yet resolved. The editor
+refuses a duplicate or block that would take the page past what core keeps (L3).
+
 ## 9. The written document and the hand-off
 
 ### 9.1 Generating it
@@ -564,7 +596,8 @@ Each phase has its own PR with tests, and the mockup pages for its screens are d
   that.
 - *Pages are sanitized only in a worker (re-reviews of PR #181, M3, M4, L11, L12, L13).* The parser is quadratic on
   deep nesting, so every page (a runner's import, a sketch, the view of a stored page) is sanitized in a worker thread
-  stopped after 5 seconds (`mock_timeout`), at most two at a time (imports and sketches at most one, views first),
+  stopped after 5 seconds (`mock_timeout`), at most two at a time (imports and sketches at most one, views first;
+  hand saves of §8.4 after the imports and sketches, at most four waiting),
   after a length check. In the worker, one linear scan
   counts tags and nesting first (at most 30,000 tags and 200 levels, or `mock_too_complex`), following comments, quoted
   attributes, raw text in HTML only and the tags that leave svg; where it cannot be sure it counts more, and the time

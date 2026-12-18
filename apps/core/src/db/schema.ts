@@ -2687,7 +2687,7 @@ export const workspaceScreens = pgTable(
   },
   (t) => [
     unique('workspace_screens_round').on(t.workspaceId, t.screenKey, t.round),
-    check('workspace_screens_source_check', sql`${t.source} in ('sketch', 'runner')`),
+    check('workspace_screens_source_check', sql`${t.source} in ('sketch', 'runner', 'hand')`),
     check('workspace_screens_status_check', sql`${t.status} in ('ready', 'pending', 'failed')`),
     index('workspace_screens_day_idx').on(t.workspaceId, t.day).where(sql`${t.source} = 'sketch'`),
     index('workspace_screens_task_idx').on(t.agentTaskId).where(sql`${t.agentTaskId} is not null`),

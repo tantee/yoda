@@ -181,6 +181,12 @@ export const WsScreen = z.object({
   ...base,
   stories: ids(50),
   states: z.array(z.object({ id: z.string().regex(/^[a-z][a-z0-9_-]{0,23}$/), label: WsText })).max(WS_LIMITS.screenStates).default([]),
+  /**
+   * 1.96.0: the round of the mock page a person last saved by hand in this version (the hand editor). Set by core when
+   * the page is saved, never by an operation (it is not an input field), so the save is a version: it shows in the
+   * history and marks the screen changed. Null: the page was never edited by hand.
+   */
+  page: z.number().int().min(1).nullable().default(null),
 })
 
 export type WsEntity = z.infer<typeof WsEntity>
@@ -609,7 +615,8 @@ function build(m: WorkspaceModel, kind: WsKind, raw: Record<string, unknown>, pr
           })
         : prevStates
       if (new Set(states.map((x) => x.id)).size !== states.length) throw new OpError('states: two states have the same id')
-      return { ...common, stories: refList('stories', ['story']), states }
+      // The hand-saved page's round is core's (never an input field): an update keeps it.
+      return { ...common, stories: refList('stories', ['story']), states, page: (p.page as number | null | undefined) ?? null }
     }
     default:
       return designElement(m, kind, f, p, common, author, texts, { tx, pick, refList, ref }) as WsElement

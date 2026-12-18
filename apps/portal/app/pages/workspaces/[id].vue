@@ -201,6 +201,23 @@ async function sketch(screen: string, request: string) {
     screens.busy = false
   }
 }
+/** A mock page edited by hand (1.96.0): kept as the screen's next round and a version; refused when the page moved on. */
+async function handScreen(input: { screen: string; baseRoundId: string; base: number; html: string }, done: (error: string) => void) {
+  screens.busy = true
+  screens.error = ''
+  try {
+    const r = await api<{ workspace: WorkspaceFullView }>(`/workspaces/${id}/screens/hand`, { method: 'POST', body: { ...input, alternativeId: line.value } })
+    take(r.workspace, true)
+    done('')
+  } catch (e) {
+    const r = reasonOf(e)
+    done(t(handErrorKey(r.reason, r.status)))
+    // The newer page (or version) is read, so the editor can say the screen moved on; its own edits stay.
+    if (r.reason === 'screen_changed' || r.reason === 'screen_busy' || r.reason === 'changed_since') await load()
+  } finally {
+    screens.busy = false
+  }
+}
 async function polish(list: string[], note: string) {
   screens.busy = true
   screens.error = ''
@@ -358,6 +375,7 @@ function download() {
       @handoff="handoff"
       @download="download"
       @sketch="sketch"
+      @hand="handScreen"
       @polish="polish"
       @pin="screenPin"
       @pin-action="pinAction"

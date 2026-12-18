@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, useDateFormat, useI18n, watch } from '#imports'
-import { shown, type WorkspaceMockDoc, type WorkspaceModel, type ScreenPin, type ScreenPinInput, type WorkspaceScreenRound } from '@yoda/shared'
+import { shown, type WorkspaceMockDoc, type WorkspaceModel, type ScreenPin, type ScreenPinInput, type WorkspaceScreenRound, type WsChange } from '@yoda/shared'
 import { clickThrough, pinsOfScreen, screenRows } from '~/utils/mockFrame'
 
 /**
@@ -8,6 +8,7 @@ import { clickThrough, pinsOfScreen, screenRows } from '~/utils/mockFrame'
  * stories each shows, the selected screen in a device frame (desktop or phone) with its states, pins, and "ลองกดตาม
  * flow" (click through the screens by their `data-goto` links). Editors sketch a screen with the AI, send screens to a
  * runner to polish, and turn pins into questions; in the requester's plain view (`plain`) only pins are offered.
+ * 1.96.0: editors also edit a screen's page by hand (`WorkspaceScreenEditor`) and save it as its next round.
  */
 const props = defineProps<{
   model: WorkspaceModel
@@ -23,6 +24,11 @@ const props = defineProps<{
   plain?: boolean
   initialScreen?: string
   initialDevice?: 'desktop' | 'phone'
+  /** The version a hand edit is made from (the head looked at), and what changed in it (screens marked). */
+  base?: number
+  changes?: Map<string, WsChange> | null
+  /** Open the hand editor on the first screen's page with this element selected (the mockup's screenshots). */
+  initialEdit?: string
 }>()
 const emit = defineEmits<{
   sketch: [screen: string, request: string]
@@ -32,6 +38,8 @@ const emit = defineEmits<{
   open: [id: string]
   add: []
   image: [attachmentId: string, title: string]
+  /** A page edited by hand; `done` gets '' when it was kept, else what went wrong (the editor stays open). */
+  hand: [input: { screen: string; baseRoundId: string; base: number; html: string }, done: (error: string) => void]
 }>()
 const { t } = useI18n()
 const { dateTime } = useDateFormat()
@@ -81,6 +89,39 @@ watch(
   },
   { immediate: true },
 )
+// ---- the hand editor (1.96.0): it keeps the page it started from, whatever arrives meanwhile
+const editing = ref<{ screen: string; roundId: string; doc: string; base: number } | null>(null)
+const handBusy = ref(false)
+const handError = ref('')
+const handDirty = ref(false)
+const stale = computed(() => !!editing.value && row.value?.ready?.id !== editing.value.roundId)
+function startEdit() {
+  const r = row.value?.ready
+  if (!r || !doc.value || doc.value.id !== r.id || !selected.value) return
+  editing.value = { screen: selected.value, roundId: r.id, doc: doc.value.doc, base: props.base ?? 0 }
+  handError.value = ''
+  pinMode.value = false
+  through.value = false
+}
+function saveHand(html: string) {
+  const e = editing.value
+  if (!e) return
+  handBusy.value = true
+  handError.value = ''
+  emit('hand', { screen: e.screen, baseRoundId: e.roundId, base: e.base, html }, (err) => {
+    handBusy.value = false
+    if (err) handError.value = err
+    else editing.value = null
+  })
+}
+let opened = false
+watch(doc, (d) => {
+  if (opened || props.initialEdit === undefined || !d || !props.canEdit) return
+  opened = true
+  startEdit()
+})
+const otherScreens = computed(() => props.model.screens.filter((s) => s.id !== editing.value?.screen).map((s) => ({ id: s.id, title: shown(s.title) })))
+
 const pins = computed(() => (selected.value ? pinsOfScreen(props.pins, selected.value) : []))
 const elementPins = computed(() => props.pins.filter((p) => p.elementId))
 
@@ -123,7 +164,7 @@ const statusText = (r: WorkspaceScreenRound | null) => {
   if (!r) return t('workspace.screens.none')
   if (r.status === 'pending') return r.source === 'runner' ? t('workspace.screens.polishing') : t('workspace.screens.sketching')
   if (r.status === 'failed') return t('workspace.screens.failed')
-  return t(r.source === 'runner' ? 'workspace.screens.roundRunner' : 'workspace.screens.roundSketch', { n: r.round })
+  return t(r.source === 'runner' ? 'workspace.screens.roundRunner' : r.source === 'hand' ? 'workspace.screens.roundHand' : 'workspace.screens.roundSketch', { n: r.round })
 }
 </script>
 
@@ -138,10 +179,10 @@ const statusText = (r: WorkspaceScreenRound | null) => {
     </header>
     <div class="ws-card__body">
       <p v-if="!rows.length" class="text-body-2 text-medium-emphasis mb-0" data-testid="ws-screens-empty">{{ plain ? t('workspace.plain.noScreens') : t('workspace.screens.empty') }}</p>
-      <div v-else class="ws-screens__grid">
-        <nav class="ws-screens__list" :aria-label="t('workspace.screens.title')">
-          <button v-for="r in rows" :key="r.id" type="button" class="ws-screens__item" :class="{ 'ws-screens__item--on': r.id === selected }" :data-testid="`ws-screen-${r.id}`" @click="selected = r.id">
-            <span class="ws-screens__name"><b>{{ r.id }}</b> {{ r.title }}</span>
+      <div v-else class="ws-screens__grid" :class="{ 'ws-screens__grid--editing': editing }">
+        <nav v-if="!editing" class="ws-screens__list" :aria-label="t('workspace.screens.title')">
+          <button v-for="r in rows" :key="r.id" type="button" class="ws-screens__item" :class="{ 'ws-screens__item--on': r.id === selected, 'ws-new': changes?.get(r.id) === 'added', 'ws-changed': changes?.get(r.id) === 'changed' }" :data-testid="`ws-screen-${r.id}`" @click="selected = r.id">
+            <span class="ws-screens__name"><b>{{ r.id }}</b> {{ r.title }}<WorkspaceChangeMark :change="changes?.get(r.id)" class="ml-1" :data-testid="`ws-screen-changed-${r.id}`" /></span>
             <span class="text-caption text-medium-emphasis">{{ statusText(r.ready ?? r.pending) }}<template v-if="r.pending && r.ready"> · {{ statusText(r.pending) }}</template></span>
             <span v-if="r.stories.length" class="ws-screens__stories">
               <span v-for="sid in r.stories.slice(0, 4)" :key="sid" class="ws-screens__story">{{ sid }}</span>
@@ -159,9 +200,12 @@ const statusText = (r: WorkspaceScreenRound | null) => {
               <v-chip v-for="s in row.ready.states" :key="s.id" size="small" :color="state === s.id ? 'primary' : undefined" :variant="state === s.id ? 'flat' : 'outlined'" @click="state = s.id">{{ s.label }}</v-chip>
             </div>
             <v-spacer />
+            <template v-if="!editing">
+            <v-btn v-if="canEdit && !plain && row.ready" size="small" variant="tonal" color="primary" prepend-icon="mdi-cursor-default-click-outline" :disabled="!doc || doc.id !== row.ready.id" data-testid="ws-hand-edit" @click="startEdit">{{ t('workspace.handEdit.open') }}</v-btn>
             <v-btn v-if="row.ready" size="small" :variant="through ? 'flat' : 'text'" :color="through ? 'primary' : undefined" prepend-icon="mdi-gesture-tap" data-testid="ws-click-through" @click="through = !through">{{ t('workspace.screens.clickThrough') }}</v-btn>
             <v-btn v-if="row.ready && (canPin || canEdit)" size="small" :variant="pinMode ? 'flat' : 'text'" :color="pinMode ? 'warning' : undefined" prepend-icon="mdi-map-marker-plus-outline" data-testid="ws-pin-mode" @click="pinMode = !pinMode">{{ t('workspace.screens.pin') }}</v-btn>
             <v-btn v-if="canEdit && !plain" size="small" variant="text" prepend-icon="mdi-pencil-outline" @click="emit('open', row.id)">{{ t('workspace.screens.editScreen') }}</v-btn>
+            </template>
           </div>
           <p v-if="shown(screen.detail)" class="text-body-2 text-medium-emphasis mb-2">{{ shown(screen.detail) }}</p>
           <div v-if="screen.stories.length" class="ws-screens__shows text-caption mb-2">
@@ -171,7 +215,23 @@ const statusText = (r: WorkspaceScreenRound | null) => {
           <v-alert v-if="through" type="info" variant="tonal" density="compact" class="mb-2">{{ t('workspace.screens.throughHint') }}</v-alert>
           <v-alert v-if="pinMode" type="warning" variant="tonal" density="compact" class="mb-2">{{ t('workspace.screens.pinHint') }}</v-alert>
 
-          <div v-if="row.ready">
+          <WorkspaceScreenEditor
+            v-if="editing"
+            :doc="editing.doc"
+            :device="device"
+            :state="state"
+            :states="row.ready?.states ?? []"
+            :screens="otherScreens"
+            :title="t('workspace.screens.frameTitle', { id: screen.id, title: shown(screen.title) })"
+            :busy="handBusy"
+            :error="handError"
+            :stale="stale"
+            :initial-select="initialEdit || undefined"
+            @save="saveHand"
+            @cancel="editing = null"
+            @dirty="(d: boolean) => (handDirty = d)"
+          />
+          <div v-else-if="row.ready">
             <v-alert v-if="docError" type="warning" variant="tonal" density="compact">{{ t('workspace.screens.loadFailed') }}</v-alert>
             <WorkspaceMockFrame
               v-else
@@ -205,7 +265,7 @@ const statusText = (r: WorkspaceScreenRound | null) => {
             <span>{{ row.pending ? statusText(row.pending) : t('workspace.screens.notYet') }}</span>
           </div>
 
-          <div v-if="canEdit && !plain" class="ws-screens__ask">
+          <div v-if="canEdit && !plain && !editing" class="ws-screens__ask">
             <v-text-field
               v-model="request"
               density="compact"
@@ -217,11 +277,11 @@ const statusText = (r: WorkspaceScreenRound | null) => {
             />
             <v-btn color="ai" variant="flat" prepend-icon="mdi-creation-outline" :loading="busy" :disabled="!sketchesLeft" data-testid="ws-sketch" @click="sketch">{{ row.ready ? t('workspace.screens.revise') : t('workspace.screens.sketch') }}</v-btn>
           </div>
-          <p v-if="canEdit && !plain" class="text-caption text-medium-emphasis mt-1 mb-0">{{ sketchesLeft ? t('workspace.screens.left', { n: sketchesLeft }) : t('workspace.screens.noneLeft') }}</p>
+          <p v-if="canEdit && !plain && !editing" class="text-caption text-medium-emphasis mt-1 mb-0">{{ sketchesLeft ? t('workspace.screens.left', { n: sketchesLeft }) : t('workspace.screens.noneLeft') }}</p>
           <v-alert v-if="error" type="warning" variant="tonal" density="compact" class="mt-2" data-testid="ws-screens-error">{{ error }}</v-alert>
         </div>
 
-        <aside v-if="pins.length || elementPins.length" class="ws-screens__pins" :aria-label="t('workspace.screens.pins')">
+        <aside v-if="!editing && (pins.length || elementPins.length)" class="ws-screens__pins" :aria-label="t('workspace.screens.pins')">
           <h3 class="text-subtitle-2 mb-2">{{ t('workspace.screens.pins') }}</h3>
           <ol class="ws-pinlist">
             <li v-for="(p, i) in pins" :key="p.id" :class="{ 'ws-pinlist__on': active === p.id }" data-testid="ws-pin-item" @click="active = p.id">
@@ -299,10 +359,12 @@ const statusText = (r: WorkspaceScreenRound | null) => {
 }
 @container (min-width: 860px) {
   .ws-screens__grid { grid-template-columns: 210px minmax(0, 1fr); }
+  .ws-screens__grid--editing { grid-template-columns: minmax(0, 1fr); }
   .ws-screens__pins { grid-column: 2; }
 }
 @container (min-width: 1500px) {
   .ws-screens__grid { grid-template-columns: 220px minmax(0, 1fr) 260px; }
+  .ws-screens__grid--editing { grid-template-columns: minmax(0, 1fr); }
   .ws-screens__pins { grid-column: 3; grid-row: 1; }
 }
 </style>

@@ -11,8 +11,13 @@ import { WorkspaceModel, type WorkspaceView, type WsListKey } from './workspace.
 export const WORKSPACE_DAILY_SKETCHES = 20
 /** Open alternatives a workspace may have at once (D6). */
 export const WORKSPACE_ALTERNATIVES_MAX = 3
-/** Rounds kept per screen (older ones go; the newest runner round and the rounds of agreed versions stay). */
+/** Sketches kept per screen and line (older ones go; every runner round, the round a line shows and pinned rounds stay). */
 export const WORKSPACE_SCREEN_ROUNDS_KEPT = 10
+/**
+ * Hand-edited rounds kept per screen and line, on top of `WORKSPACE_SCREEN_ROUNDS_KEPT` (1.96.0; security review of
+ * #190, L1): hand saves are counted apart, so they never push the AI's sketches out of the history.
+ */
+export const WORKSPACE_HAND_ROUNDS_KEPT = 20
 /** The largest page a round may keep, after sanitizing (bytes). */
 export const MOCK_HTML_MAX_BYTES = 400 * 1024
 /** Open pins a workspace may hold, and pins a person may add an hour. */
@@ -21,7 +26,8 @@ export const WORKSPACE_PINS_MAX = 300
 export const WORKSPACE_REQUESTER_PINS_MAX = 30
 export const WORKSPACE_STAFF_PINS_KEPT = 100
 
-export const WsScreenSource = z.enum(['sketch', 'runner'])
+/** sketch: the built-in AI; runner: a runner's polished page; hand: a person's edit in the hand editor (1.96.0). */
+export const WsScreenSource = z.enum(['sketch', 'runner', 'hand'])
 export type WsScreenSource = z.infer<typeof WsScreenSource>
 
 /** One round of one screen: a sketch by the built-in AI, or a runner's polished page (pending while it works). */
@@ -117,7 +123,26 @@ export const WorkspaceMockDoc = z.object({ id: z.string().uuid(), screenKey: z.s
 export type WorkspaceMockDoc = z.infer<typeof WorkspaceMockDoc>
 
 export const WorkspaceSketchInput = z.object({ screen: z.string().max(24), request: z.string().trim().max(2000).default(''), alternativeId: z.string().uuid().nullable().optional() })
+/**
+ * `POST /workspaces/:id/screens/hand` (1.96.0): a page edited by hand, kept as the screen's next round. Made from the
+ * round `baseRoundId` at version `base`: refused (409) when the screen got a newer page meanwhile (an AI sketch, a
+ * runner round, someone else's hand edit), or while the AI is sketching or a runner is polishing it. The page is
+ * sanitized and size-checked as every page is; it never carries more than an AI's page could.
+ */
+export const WorkspaceHandScreenInput = z.object({
+  screen: z.string().regex(/^S-\d{1,4}$/),
+  baseRoundId: z.string().uuid(),
+  base: z.number().int().min(1),
+  /** The whole page (`<!doctype html><html><head>…</head><body>…</body></html>`). */
+  html: z.string().min(1).max(MOCK_HTML_MAX_BYTES),
+  alternativeId: z.string().uuid().nullable().optional(),
+})
+export type WorkspaceHandScreenInput = z.infer<typeof WorkspaceHandScreenInput>
+
 export const WorkspacePolishInput = z.object({ screens: z.array(z.string().max(24)).min(1).max(12), note: z.string().trim().max(2000).default('') })
+
+/** Elements the frame reports in edit mode (the rest of a very large page is not selectable on the frame). */
+export const MOCK_LAYOUT_MAX = 5000
 
 /**
  * Messages the mock frame may send (Yoda's own script in it): the page's height (so the frame grows instead of
@@ -126,6 +151,22 @@ export const WorkspacePolishInput = z.object({ screens: z.array(z.string().max(2
 export const MockFrameMessage = z.discriminatedUnion('yoda', [
   z.object({ yoda: z.literal('height'), h: z.number().min(0).max(20000) }),
   z.object({ yoda: z.literal('goto'), key: z.string().regex(/^S-\d{1,3}$/) }),
+  // 1.96.0, the hand editor: where each shown element of the page is (page pixels), by its path of child indexes.
+  z.object({
+    yoda: z.literal('layout'),
+    els: z
+      .array(
+        z.object({
+          p: z.string().regex(/^\d{1,5}(?:\.\d{1,5}){0,80}$/),
+          t: z.string().max(20),
+          x: z.number().finite(),
+          y: z.number().finite(),
+          w: z.number().finite().min(0),
+          h: z.number().finite().min(0),
+        }),
+      )
+      .max(MOCK_LAYOUT_MAX),
+  }),
 ])
 export type MockFrameMessage = z.infer<typeof MockFrameMessage>
 
@@ -224,14 +265,25 @@ var el=inSvg?D.createElementNS(NS,n.localName):D.createElement(tag);if(tag==='st
 for(var i=0;i<n.attributes.length;i++){var a=n.attributes[i],nm=a.name.toLowerCase(),v=a.value;if(!okAttr(tag,nm,v,inSvg))continue;if(tag==='button'&&nm==='type')v='button';try{el.setAttribute(nm,v)}catch(e){}}
 for(var c=n.firstChild;c;c=c.nextSibling){var k=build(c,inSvg,depth+1);if(k)el.appendChild(k)}return el}
 var src=D.getElementById('yoda-page'),page={head:'',body:''};try{page=JSON.parse(src?src.textContent:'{}')}catch(e){}if(src&&src.parentNode)src.parentNode.removeChild(src);
-var inert=new DOMParser().parseFromString('<!doctype html><html><head>'+String(page.head||'')+'</head><body>'+String(page.body||'')+'</body></html>','text/html');
-for(var h=inert.head?inert.head.firstChild:null;h;h=h.nextSibling){if(h.nodeType===1&&h.localName==='style'){var st=build(h,false,0);if(st)D.head.appendChild(st)}}
-var frag=D.createDocumentFragment();for(var b=inert.body?inert.body.firstChild:null;b;b=b.nextSibling){var x=build(b,false,0);if(x)frag.appendChild(x)}D.body.insertBefore(frag,D.body.firstChild);
-function size(){post({yoda:'height',h:Math.ceil(Math.max(D.documentElement.scrollHeight,D.body?D.body.scrollHeight:0))})}
-function show(st){var all=D.querySelectorAll('[data-state]');for(var i=0;i<all.length;i++){var el=all[i];var l=(el.getAttribute('data-state')||'').split(/\\s+/);el.style.display=l.indexOf(st)>=0?'':'none'}D.documentElement.setAttribute('data-yoda-state',st);size()}
-D.addEventListener('click',function(e){var t=e.target&&e.target.closest?e.target:null;if(!t)return;var g=t.closest('[data-goto]');if(g||t.closest('a,form,button[type=submit],input[type=submit]'))e.preventDefault();if(g)post({yoda:'goto',key:g.getAttribute('data-goto')})},true);
+var ME=D.currentScript,built=[],editing=false,cur='',lq=0;
+function render(pg){for(var r=0;r<built.length;r++){if(built[r].parentNode)built[r].parentNode.removeChild(built[r])}built=[];
+var inert=new DOMParser().parseFromString('<!doctype html><html><head>'+String(pg.head||'')+'</head><body>'+String(pg.body||'')+'</body></html>','text/html');
+for(var h=inert.head?inert.head.firstChild:null;h;h=h.nextSibling){if(h.nodeType===1&&h.localName==='style'){var st=build(h,false,0);if(st){D.head.appendChild(st);built.push(st)}}}
+var frag=D.createDocumentFragment();for(var b=inert.body?inert.body.firstChild:null;b;b=b.nextSibling){var x=build(b,false,0);if(x){frag.appendChild(x);built.push(x)}}
+if(ME&&ME.parentNode===D.body)D.body.insertBefore(frag,ME);else D.body.insertBefore(frag,D.body.firstChild)}
+render(page);
+function layout(){lq=0;if(!editing)return;var out=[],sx=window.scrollX||0,sy=window.scrollY||0;
+function walk(el,p){if(out.length>=${MOCK_LAYOUT_MAX})return;var t=String(el.localName||'').toLowerCase();if(t==='style'||t==='script'||!el.getClientRects().length)return;var r=el.getBoundingClientRect();
+out.push({p:p,t:t.slice(0,20),x:r.left+sx,y:r.top+sy,w:r.width,h:r.height});if(t==='svg')return;var i=0;for(var c=el.firstElementChild;c;c=c.nextElementSibling){walk(c,p+'.'+i);i++}}
+var n=0;for(var k=D.body.firstElementChild;k&&k!==ME;k=k.nextElementSibling){walk(k,String(n));n++}post({yoda:'layout',els:out})}
+function queueLayout(){if(editing&&!lq)lq=setTimeout(layout,40)}
+function size(){post({yoda:'height',h:Math.ceil(Math.max(D.documentElement.scrollHeight,D.body?D.body.scrollHeight:0))});queueLayout()}
+function show(st){cur=st;var all=D.querySelectorAll('[data-state]');for(var i=0;i<all.length;i++){var el=all[i];var l=(el.getAttribute('data-state')||'').split(/\\s+/);el.style.display=l.indexOf(st)>=0?'':'none'}D.documentElement.setAttribute('data-yoda-state',st);size()}
+D.addEventListener('click',function(e){var t=e.target&&e.target.closest?e.target:null;if(!t)return;var g=t.closest('[data-goto]');if(editing||g||t.closest('a,form,button[type=submit],input[type=submit]'))e.preventDefault();if(g&&!editing)post({yoda:'goto',key:g.getAttribute('data-goto')})},true);
 D.addEventListener('submit',function(e){e.preventDefault()},true);
-window.addEventListener('message',function(e){if(e.source!==P)return;var d=e.data;if(d&&d.yoda==='state'&&typeof d.state==='string')show(d.state)});
+window.addEventListener('message',function(e){if(e.source!==P)return;var d=e.data;if(!d)return;if(d.yoda==='state'&&typeof d.state==='string')show(d.state);
+else if(d.yoda==='edit'){editing=!!d.on;queueLayout()}
+else if(d.yoda==='page'&&typeof d.head==='string'&&typeof d.body==='string'&&d.head.length+d.body.length<4000000){render({head:d.head,body:d.body});show(cur)}});
 show(D.documentElement.getAttribute('data-yoda-state')||'');window.addEventListener('load',size);if(window.ResizeObserver)new ResizeObserver(size).observe(D.documentElement)})();`
 
 /** The frame's policy for a runtime hash (`sha256-…`): nothing loads, connects, submits or frames; scripts only Yoda's. */

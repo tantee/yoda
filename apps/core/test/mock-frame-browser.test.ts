@@ -1,7 +1,8 @@
+import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { mockFrameDocument } from '@yoda/shared'
+import { MOCK_RUNTIME, mockFrameDocument } from '@yoda/shared'
 import { chromium, type Browser } from 'playwright-core'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { MOCK_CSP, mockDocument, sanitizeMockHtml, storedMock } from '../src/workspace/mock.js'
@@ -33,12 +34,14 @@ describe.skipIf(!have)('the mock frame in Chromium', () => {
   let base = ''
   const hits: string[] = []
   let outer = ''
+  /** The outer page's Content-Security-Policy header, as the portal sends it (none: no header). */
+  let outerCsp = ''
   let dropped: [number, string] = [-1, '']
 
   beforeAll(async () => {
     server = createServer((req, res) => {
       if (req.url === '/outer') {
-        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', ...(outerCsp ? { 'content-security-policy': outerCsp } : {}) })
         res.end(outer)
         return
       }
@@ -124,6 +127,64 @@ describe.skipIf(!have)('the mock frame in Chromium', () => {
     expect(r.hits).toEqual([])
     expect(r.url).toBe('about:srcdoc')
     expect(r.text).toContain('hi')
+  })
+
+  it('edit mode (1.96.0): the frame reports its layout, and a page the parent gives is built from the same lists, never navigating', async () => {
+    const r = await frame(mockFrameDocument({ head: '', body: '<p id="ok">hi</p><div><span>in</span></div>' }, { csp: MOCK_CSP, state: 'a' }), async (f) => {
+      // The page itself cannot ask for a rebuild: only the parent window's messages count.
+      await f.evaluate(`window.postMessage({ yoda: 'page', head: '', body: '<p>from the page</p>' }, '*')`)
+      const page = hostile(base)
+      await f.parentFrame()!.evaluate(
+        `(() => { const w = document.getElementById('f').contentWindow; w.postMessage({ yoda: 'edit', on: true }, '*'); w.postMessage({ yoda: 'page', head: ${JSON.stringify(page.head)}, body: ${JSON.stringify(page.body.replace('hi', 'edited'))} }, '*') })()`,
+      )
+      await f.waitForTimeout(500)
+      await f.click('#go', { timeout: 2000 })
+    })
+    expect(r.hits).toEqual([])
+    expect(r.url).toBe('about:srcdoc')
+    expect(r.metas).toEqual(['Content-Security-Policy', 'charset', 'referrer', 'viewport'])
+    expect(r.text).toContain('edited')
+    expect(r.text).not.toContain('from the page')
+    expect(r.text).not.toContain('hi\n')
+    // In edit mode a click-through is not followed (the editor picks elements instead).
+    expect(r.got).not.toContainEqual({ yoda: 'goto', key: 'S-2' })
+    const layout = r.got.filter((m) => (m as { yoda?: string }).yoda === 'layout').at(-1) as { els: { p: string; t: string; w: number }[] } | undefined
+    expect(layout).toBeDefined()
+    expect(layout!.els.map((e) => e.t)).toContain('div')
+    expect(layout!.els.every((e) => /^\d+(?:\.\d+)*$/.test(e.p))).toBe(true)
+    expect(layout!.els.map((e) => e.t)).not.toContain('iframe')
+  })
+
+  it("edit mode under the portal's page CSP (1.95.1, security review of #189, L2): the srcdoc frame inherits it, and Yoda's script still runs", async () => {
+    // As apps/portal/server/utils/csp.ts sends it: 'self', each inline script of the page by its hash, and MOCK_RUNTIME's.
+    const sha = (x: string) => `'sha256-${createHash('sha256').update(x, 'utf8').digest('base64')}'`
+    const harness = "window.got=[];addEventListener('message',function(e){window.got.push(e.data)})"
+    outerCsp = `frame-ancestors 'none'; img-src 'self' data: blob:; font-src 'self' data:; script-src 'self' ${sha(harness)} ${sha(MOCK_RUNTIME)}; base-uri 'self'`
+    try {
+      const r = await frame(mockFrameDocument({ head: '', body: '<p id="ok">hi</p><div><span>in</span></div>' }, { csp: MOCK_CSP, state: 'a' }), async (f) => {
+        await f.parentFrame()!.evaluate(
+          `(() => { const w = document.getElementById('f').contentWindow; w.postMessage({ yoda: 'edit', on: true }, '*'); w.postMessage({ yoda: 'page', head: '', body: '<p>edited under the policy</p><div><b>x</b></div>' }, '*') })()`,
+        )
+      })
+      expect(r.hits).toEqual([])
+      expect(r.url).toBe('about:srcdoc')
+      // The runtime ran: it rebuilt the page the parent gave and reported the layout.
+      expect(r.text).toContain('edited under the policy')
+      const layout = r.got.filter((m) => (m as { yoda?: string }).yoda === 'layout').at(-1) as { els: { t: string }[] } | undefined
+      expect(layout?.els.map((e) => e.t)).toContain('b')
+    } finally {
+      outerCsp = ''
+    }
+    // Control: a policy without MOCK_RUNTIME's hash stops the frame's script (so the check above means something).
+    outerCsp = `script-src 'self' ${sha(harness)}`
+    try {
+      const r = await frame(mockFrameDocument({ head: '', body: '<p>hi</p>' }, { csp: MOCK_CSP, state: 'a' }), async (f) => {
+        await f.parentFrame()!.evaluate(`document.getElementById('f').contentWindow.postMessage({ yoda: 'edit', on: true }, '*')`)
+      })
+      expect(r.got.filter((m) => (m as { yoda?: string }).yoda === 'layout')).toEqual([])
+    } finally {
+      outerCsp = ''
+    }
   })
 
   it("the builder's lists match own names only: a constructor tag or a __proto__ attribute is dropped (re-review L9)", async () => {

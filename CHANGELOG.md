@@ -4,6 +4,51 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.96.0 — 2026-12-18
+
+**The mock screens are edited by hand, without the AI.** On a screen of the requirements workspace's Mock screens tab,
+**แก้ด้วยมือ** (*Edit by hand*) opens the page in an editor: select an element on the page or in the list of the
+page's elements, drag it to move it, drag its handles to resize it, change its text, field hint, picture words,
+click-through screen or states, add blocks from a palette (heading, text, input field, dropdown, checkbox, button,
+table, list, image placeholder, card, divider), duplicate or remove it, undo and redo, then **บันทึกเป็นรอบใหม่** saves
+it as the screen's next round. Migration `0108_mock_hand_edits` (the round source `hand`). Design:
+[requirements workspace §8.4](docs/design/requirements-workspace.md). Screenshots:
+`docs/design/screenshots/mock-hand-editor-1.96/`.
+
+- **A hand edit is a version.** The save goes through core as a person's edit does (`POST /workspaces/:id/screens/hand`):
+  the workspace's row lock, edit rights, the line looked at. It makes a version (*แก้หน้าจอจำลอง S-2 ด้วยมือ (รอบ 3)*)
+  whose diff marks the screen changed (the screen's new `page` field, the hand-saved round; core sets it, no
+  operation can), and the screen list shows *changed* on it.
+- **No lost updates.** A save names the round and the version it started from; core refuses it (409) when the screen
+  got a newer page meanwhile (`screen_changed`), when the screen changed in the model since (`changed_since`), or while
+  the AI sketches it or a runner polishes it (`screen_busy`). The editor keeps the person's work, says why, and turns
+  saving off as soon as a newer page arrives. The AI's sketches and a runner's polish start from the screen's newest
+  page, so they keep working on the hand-edited one.
+- **Inside the mock frame's safety model.** The page is edited in an inert copy in the portal and shown in the same
+  sandboxed frame; Yoda's script there gains an edit mode (it reports where each shown element is and builds an
+  edited page again from the same allow-lists, only when the portal's own window asks). Edits never write markup,
+  scripts, handlers, addresses or style rules (text as text, sizes as pixels, a short checked list of attributes,
+  palette blocks built element by element), and core sanitizes every saved page in the worker thread with the same
+  lists and size limits as the AI's pages, masking real-looking identifiers.
+- **Hand saves never hold up the AI or a runner** (security review of #190, M1). A hand-saved page waits for the
+  sanitizer behind every waiting runner import and AI sketch, in its own queue of at most 4; beyond that the save is
+  refused (429 `mock_busy`) and the editor asks to save again in a moment. One save at a time per person (429
+  `hand_saving`), and at most 6 a minute and 60 an hour on top of the change limit. A hand save is stopped after 2 s
+  (a 400 KB page the editor makes takes a few hundred ms), and one workspace's saves hold at most 2 of the 4 places, so
+  a few editors saving slow pages cannot keep everyone else's saves refused (re-review of #190, N1).
+- **Pruning keeps what a line shows** (M2, L1). Old rounds are pruned per line (the main line and each alternative on
+  its own), never the round a line shows now nor a round with pins not yet resolved. Hand edits are counted apart
+  (the newest 20 per screen and line) from the AI's sketches (the newest 10), so quick hand saves never push the
+  sketches out of the history.
+- **The editor never grows a page past what core keeps** (L3): a duplicate or palette block that would pass 400 KB is
+  not made, and the editor says so.
+- **Rolling back below 1.96.0** (L2): an older release does not know the `hand` round source. The runbook
+  ([operations §5](docs/operations.md#5-upgrade-and-rollback), *Rolling back below 1.96.0 after pages were edited by
+  hand*) gives the one statement that relabels hand rounds as sketches first, keeping the pages.
+- **Keyboard and screen readers.** Every drag has a keyboard way and a panel button: ↑↓←→ walk the elements,
+  Alt+arrows move, Shift+arrows resize, Enter edits the text, Delete removes, Ctrl+D duplicates, Ctrl+Z / Ctrl+Shift+Z
+  undo and redo, Esc clears the selection; the list of elements is a listbox, and each change is announced.
+
 ## 1.95.2 — 2026-12-18
 
 **The runner's supervisor: `cd` into the round's other checkouts and `rm` in the worktree decided without a person;

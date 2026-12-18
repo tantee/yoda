@@ -1,0 +1,287 @@
+import type { FastifyInstance } from 'fastify'
+import { MOCK_HTML_MAX_BYTES, WORKSPACE_HAND_ROUNDS_KEPT, WsScreenSource, type Task, type WorkItemDetail, type WorkspaceFullView, type WorkspaceMockDoc, type WorkspaceScreenRound, type WsDiffEntry } from '@yoda/shared'
+import { and, asc, eq, sql } from 'drizzle-orm'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { events, tasks, workspaceScreenPins, workspaceScreens } from '../src/db/schema.js'
+import { InlineJobQueue } from '../src/jobs/queue.js'
+import { LiveBus } from '../src/live/bus.js'
+import { resetDb, testConfig, testDb, seedWorkflow193 } from './helpers.js'
+import { acceptStepAdvance, auth, login, makeApp, type Who } from './support.js'
+
+/**
+ * The hand editor of the mock screens (1.96.0): a page a person edited is saved as the screen's next round through the
+ * same sanitizer and limits as the AI's pages, as a version of the model (history, changed marks), under the
+ * workspace's lock and edit rights, and never over a page someone else (or the AI) saved meanwhile.
+ */
+
+let app: FastifyInstance
+let queue: InlineJobQueue
+let admin: Who
+let pm: Who
+let ba: Who
+let dev: Who
+let outsider: Who
+let nurse: Who
+let other: Who
+
+const call = (who: Who, method: 'GET' | 'POST' | 'PUT', url: string, payload?: unknown) => app.inject({ method, url, headers: auth(who), payload: payload as object | undefined })
+
+async function boot() {
+  queue = new InlineJobQueue({
+    ignore: ['draft-task', 'secretary-chat', 'secretary-event', 'discussion-brief', 'gitlab-issue-sync', 'gitlab-mr-effect', 'gitlab-mr-reconcile', 'phase-plan', 'step-suggest', 'topic-actions', 'task-briefing'] as never,
+  })
+  app = await makeApp({ jobs: queue, bus: new LiveBus(), config: testConfig() })
+  admin = await login(app, 'boss', { staff: true })
+  pm = await login(app, 'pm', { staff: true })
+  ba = await login(app, 'ba', { staff: true })
+  dev = await login(app, 'dev', { staff: true })
+  outsider = await login(app, 'outsider', { staff: true })
+  nurse = await login(app, 'nurse1')
+  other = await login(app, 'nurse2')
+}
+
+async function project(): Promise<string> {
+  const { id } = (await call(admin, 'POST', '/projects', { name: 'นัดผู้ป่วยนอก', description: 'ระบบนัด' })).json() as { id: string }
+  for (const [who, roles] of [[pm, ['PM']], [ba, ['BA']], [dev, ['DEV']]] as [Who, string[]][]) {
+    expect((await call(admin, 'PUT', `/projects/${id}/members/${who.id}`, { roles })).statusCode).toBe(200)
+  }
+  return id
+}
+const detail = async (id: string): Promise<WorkItemDetail> => (await call(pm, 'GET', `/work-items/${id}`)).json()
+const latest = async (id: string, key: string): Promise<Task | undefined> => (await detail(id)).tasks.filter((t) => t.templateTaskKey === key).at(-1)
+async function drive(id: string, key: string, who: Who, result: Record<string, unknown> = { text: 'ok' }): Promise<void> {
+  const t = (await latest(id, key))!
+  if (t.assigneeId !== who.id) expect((await call(pm, 'POST', `/tasks/${t.id}/assign`, { personId: who.id })).statusCode).toBe(200)
+  const res = await call(who, 'POST', `/tasks/${t.id}/submit`, result)
+  expect(res.statusCode, `${key}: ${res.body}`).toBe(200)
+  await acceptStepAdvance(app, pm, id)
+}
+
+/** A feature at the BA's clarify task with the workspace open (version 1: US-1, and a screen S-1 as version 2). */
+async function workspace(): Promise<{ itemId: string; taskId: string; ws: WorkspaceFullView; answerTaskId: string }> {
+  const p = await project()
+  const res = await call(pm, 'POST', `/projects/${p}/work-items`, { title: 'นัดตรวจติดตามออนไลน์', description: 'ให้ผู้ป่วยเลื่อนนัดเอง', templateKey: 'new-feature', requesterId: nurse.id })
+  expect(res.statusCode, res.body).toBe(201)
+  const itemId = (res.json() as WorkItemDetail).id
+  await drive(itemId, 'accept-intake', pm, { text: '', decision: 'approve' })
+  await drive(itemId, 'draft-requirements', ba, { text: 'ข้อกำหนด\n\n## คำถาม\n1. นับวันหยุดไหม' })
+  const db = await testDb()
+  const d = (await latest(itemId, 'draft-requirements'))!
+  await db
+    .update(tasks)
+    .set({ result: { text: 'ข้อกำหนด', attachmentIds: [], data: { view: 'requirements', version: 1, stories: [{ id: 'US-1', role: 'ผู้ป่วย', want: 'เลื่อนนัดเอง', so: 'ไม่ต้องโทร', ac: [] }], outOfScope: [], openQuestions: ['นับวันหยุดไหม'] } } as never })
+    .where(eq(tasks.id, d.id))
+  await drive(itemId, 'answer-questions', nurse, { text: 'ไม่นับ', data: { view: 'questions', version: 1, answers: [{ question: 'นับวันหยุดไหม', answer: 'ไม่นับ', teamDecides: false }] } })
+  const answerTaskId = (await latest(itemId, 'answer-questions'))!.id
+  const t = (await latest(itemId, 'clarify-requirements'))!
+  if (t.assigneeId !== ba.id) expect((await call(pm, 'POST', `/tasks/${t.id}/assign`, { personId: ba.id })).statusCode).toBe(200)
+  const opened = await call(ba, 'POST', `/tasks/${t.id}/workspace`)
+  expect(opened.statusCode, opened.body).toBe(200)
+  const id = (opened.json() as { id: string }).id
+  const added = await call(ba, 'POST', `/workspaces/${id}/ops`, { base: 1, ops: [{ op: 'add', kind: 'screen', fields: { title: 'นัดของฉัน', stories: ['US-1'], states: [{ id: 'list', label: 'มีนัด' }, { id: 'empty', label: 'ไม่มีนัด' }] } }] })
+  expect(added.statusCode, added.body).toBe(200)
+  return { itemId, taskId: t.id, ws: (added.json() as { workspace: WorkspaceFullView }).workspace, answerTaskId }
+}
+
+
+const sketchAnswer = (html: string) => vi.spyOn(app.deps.ai, 'generateObject').mockResolvedValue({ model: 'm', object: { html, states: [{ id: 'list', label: 'มีนัด' }, { id: 'empty', label: 'ไม่มีนัด' }], note: '' } } as never)
+const SKETCH = '<div data-state="list"><h1>นัดของฉัน</h1><button data-goto="S-1">เลื่อน</button></div><div data-state="empty">ไม่มีนัด</div>'
+/** What a hand edit could try to slip in: scripts, handlers, outside addresses, a frame, a style leaving the page. */
+const EVIL_EDIT = [
+  '<!doctype html><html><head><style>@import url(https://x.example/a.css);.x{background:url(https://x.example/bg.png)}</style>',
+  '<meta http-equiv="refresh" content="0;url=https://x.example/"><base href="https://x.example/"></head><body>',
+  '<div data-state="list"><h1 onclick="alert(1)">นัดของฉัน (แก้มือ)</h1><a href="https://x.example/">ลิงก์</a>',
+  '<img src="https://x.example/p.png"><iframe src="https://x.example/"></iframe><script>parent.postMessage(1,"*")</script>',
+  '<p style="position:fixed;inset:0;background:url(https://x.example/z.png)">ช่องค้นหา</p><button data-goto="S-1">เลื่อน</button></div>',
+  '<div data-state="empty">ไม่มีนัด</div></body></html>',
+].join('')
+
+async function sketched(): Promise<{ ws: WorkspaceFullView; round: WorkspaceScreenRound }> {
+  const { ws } = await workspace()
+  sketchAnswer(SKETCH)
+  const res = await call(ba, 'POST', `/workspaces/${ws.id}/screens/sketch`, { screen: 'S-1', request: '' })
+  expect(res.statusCode, res.body).toBe(200)
+  vi.restoreAllMocks()
+  const out = (res.json() as { workspace: WorkspaceFullView }).workspace
+  return { ws: out, round: out.screens.find((r) => r.screenKey === 'S-1')! }
+}
+const hand = (who: Who, ws: WorkspaceFullView, body: Record<string, unknown>) => call(who, 'POST', `/workspaces/${ws.id}/screens/hand`, body)
+
+describe('requirements workspace: the hand editor of the mock screens', { timeout: 60_000 }, () => {
+  beforeEach(async () => {
+    await resetDb(await testDb())
+    await seedWorkflow193(await testDb())
+    await boot()
+  }, 60_000)
+  afterEach(async () => {
+    vi.restoreAllMocks()
+    await queue.drain()
+    await app.close()
+  })
+
+  it('keeps a hand edit as the next round, sanitized, and as a version that shows in the history', async () => {
+    const { ws, round } = await sketched()
+    expect(ws.headN).toBe(2)
+    const res = await hand(ba, ws, { screen: 'S-1', baseRoundId: round.id, base: ws.headN, html: EVIL_EDIT })
+    expect(res.statusCode, res.body).toBe(200)
+    const out = res.json() as { round: WorkspaceScreenRound; n: number; removed: string[]; workspace: WorkspaceFullView }
+    expect(out.round).toMatchObject({ source: 'hand', status: 'ready', round: 2, versionN: 3, states: [{ id: 'list' }, { id: 'empty' }] })
+    expect(out.n).toBe(3)
+    expect(out.removed.length).toBeGreaterThan(0)
+    // The screen shows the hand round now; the version is the head and says what happened.
+    expect(out.workspace.headN).toBe(3)
+    expect(out.workspace.screens.find((r) => r.screenKey === 'S-1')!.id).toBe(out.round.id)
+    const v = out.workspace.versions.find((x) => x.n === 3)!
+    expect(v).toMatchObject({ source: 'edit', changed: 1 })
+    expect(v.summary).toContain('S-1')
+    const diff = (await call(ba, 'GET', `/workspaces/${ws.id}/diff?from=2&to=3`)).json() as { changes: WsDiffEntry[] }
+    expect(diff.changes).toEqual([expect.objectContaining({ id: 'S-1', change: 'changed', fields: ['page'] })])
+
+    // What was stored holds nothing that runs, navigates, loads or leaves the frame.
+    const db = await testDb()
+    const [row] = await db.select().from(workspaceScreens).where(eq(workspaceScreens.id, out.round.id))
+    expect(row!.html).toContain('นัดของฉัน (แก้มือ)')
+    for (const bad of ['<script', 'onclick', 'x.example', '<iframe', '<meta', '<base', 'href', '@import']) expect(row!.html).not.toContain(bad)
+    const doc = (await call(ba, 'GET', `/workspaces/${ws.id}/screens/${out.round.id}`)).json() as WorkspaceMockDoc
+    expect(doc.doc.indexOf('Content-Security-Policy')).toBeLessThan(200)
+    expect(doc.doc).not.toContain('x.example')
+    const [ev] = await db.select().from(events).where(eq(events.type, 'workspace.screen_created')).orderBy(events.createdAt).offset(1)
+    expect(ev!.payload).toMatchObject({ screenKey: 'S-1', round: 2, source: 'hand', n: 3 })
+
+    // The AI keeps working on the edited page: the next sketch is given it as the current page.
+    const ask = sketchAnswer(SKETCH)
+    expect((await call(ba, 'POST', `/workspaces/${ws.id}/screens/sketch`, { screen: 'S-1', request: 'ปรับ' })).statusCode).toBe(200)
+    expect((ask.mock.calls[0]![0] as { prompt: string }).prompt).toContain('นัดของฉัน (แก้มือ)')
+  })
+
+  it('never saves over a newer page or the model changed since, nor while the AI sketches the screen', async () => {
+    const { ws, round } = await sketched()
+    const first = await hand(ba, ws, { screen: 'S-1', baseRoundId: round.id, base: ws.headN, html: SKETCH })
+    expect(first.statusCode, first.body).toBe(200)
+    // A second editor still on the old round: refused, nothing kept.
+    const stale = await hand(pm, ws, { screen: 'S-1', baseRoundId: round.id, base: ws.headN, html: '<p>ของ PM</p>' })
+    expect(stale.statusCode).toBe(409)
+    expect(stale.json()).toMatchObject({ reason: 'screen_changed' })
+    const now = (first.json() as { round: WorkspaceScreenRound; workspace: WorkspaceFullView })
+    // The screen itself changed in the model after the editor's version: refused as /ops refuses.
+    // (By the PM: the BA's own edit of the last minute would fold into the BA's version.)
+    expect((await call(pm, 'POST', `/workspaces/${ws.id}/ops`, { base: now.workspace.headN, ops: [{ op: 'update', id: 'S-1', fields: { title: 'นัดทั้งหมด' } }] })).statusCode).toBe(200)
+    const moved = await hand(ba, ws, { screen: 'S-1', baseRoundId: now.round.id, base: now.workspace.headN, html: SKETCH })
+    expect(moved.statusCode).toBe(409)
+    expect(moved.json()).toMatchObject({ reason: 'changed_since', ids: ['S-1'] })
+    // A sketch of the screen in progress holds it.
+    const db = await testDb()
+    await db.insert(workspaceScreens).values({ workspaceId: ws.id, screenKey: 'S-1', round: 9, source: 'sketch', status: 'pending', personId: ba.id })
+    const head = ((await call(ba, 'GET', `/workspaces/${ws.id}`)).json() as WorkspaceFullView).headN
+    const busy = await hand(ba, ws, { screen: 'S-1', baseRoundId: now.round.id, base: head, html: SKETCH })
+    expect(busy.statusCode).toBe(409)
+    expect(busy.json()).toMatchObject({ reason: 'screen_busy' })
+    // An operation can never set the page's round (it is not an input field).
+    const sneaky = await call(ba, 'POST', `/workspaces/${ws.id}/ops`, { base: head, ops: [{ op: 'update', id: 'S-1', fields: { title: 'นัด', page: 99 } }] })
+    expect(sneaky.statusCode, sneaky.body).toBe(200)
+    expect((sneaky.json() as { workspace: WorkspaceFullView }).workspace.versions.at(-1)).toBeDefined()
+    const v = (await call(ba, 'GET', `/workspaces/${ws.id}/versions/${(sneaky.json() as { n: number }).n}`)).json() as { model: { screens: { id: string; page: number | null }[] } }
+    expect(v.model.screens.find((s) => s.id === 'S-1')!.page).toBe(2)
+  })
+
+  it('takes hand edits only from those who may edit, and keeps the size and complexity limits', async () => {
+    const { ws, round } = await sketched()
+    const body = { screen: 'S-1', baseRoundId: round.id, base: ws.headN, html: SKETCH }
+    expect((await hand(dev, ws, body)).statusCode).toBe(403)
+    expect((await hand(outsider, ws, body)).statusCode).toBe(404)
+    expect((await hand(nurse, ws, body)).statusCode).toBe(403)
+    expect((await hand(ba, ws, { ...body, screen: 'S-7' })).statusCode).toBe(422)
+    expect((await hand(ba, ws, { ...body, html: `<p>${'ก'.repeat(MOCK_HTML_MAX_BYTES)}</p>` })).statusCode).toBe(400)
+    const deep = await hand(ba, ws, { ...body, html: '<div>'.repeat(400) })
+    expect(deep.statusCode).toBe(422)
+    expect(deep.json()).toMatchObject({ reason: 'mock_too_complex' })
+    // Nothing was kept by the refused saves.
+    const db = await testDb()
+    expect((await db.select().from(workspaceScreens).where(eq(workspaceScreens.workspaceId, ws.id))).length).toBe(1)
+  })
+
+  it('#190 M2/L1: a save prunes only its own line, never the page another line shows, a pinned round or the sketches', async () => {
+    const { ws, round: mainRound } = await sketched()
+    const db = await testDb()
+    // The main line's page is an older sketch (pruned by age before 1.96.0's review).
+    await db.update(workspaceScreens).set({ day: '2020-01-01' }).where(eq(workspaceScreens.id, mainRound.id))
+    const made = await call(ba, 'POST', `/workspaces/${ws.id}/alternatives`, { name: 'อีกแบบ', fromN: ws.headN })
+    expect(made.statusCode, made.body).toBe(200)
+    const alt = made.json() as WorkspaceFullView
+    const line = alt.line!
+    // The alternative's history: three old sketches (rounds 2-4), then 25 hand edits (rounds 5-29).
+    const rows = [
+      ...[2, 3, 4].map((round) => ({ round, source: 'sketch', day: '2020-01-01' })),
+      ...Array.from({ length: 25 }, (_, i) => ({ round: 5 + i, source: 'hand', day: null })),
+    ]
+    const ids = await db
+      .insert(workspaceScreens)
+      .values(rows.map((r) => ({ workspaceId: ws.id, screenKey: 'S-1', round: r.round, source: r.source, status: 'ready', html: SKETCH, states: mainRound.states, personId: ba.id, alternativeId: line, day: r.day })))
+      .returning({ id: workspaceScreens.id, round: workspaceScreens.round })
+    const idOf = (round: number) => ids.find((r) => r.round === round)!.id
+    // An open pin on an old hand round, a resolved one on another.
+    await db.insert(workspaceScreenPins).values([
+      { workspaceId: ws.id, screenId: idOf(6), screenKey: 'S-1', body: 'ปุ่มเล็กไป', authorId: pm.id, authorKind: 'staff' },
+      { workspaceId: ws.id, screenId: idOf(7), screenKey: 'S-1', body: 'แก้แล้ว', authorId: pm.id, authorKind: 'staff', status: 'resolved' },
+    ])
+    const shownOnAlt = ((await call(ba, 'GET', `/workspaces/${ws.id}?line=${line}`)).json() as WorkspaceFullView).screens.find((r) => r.screenKey === 'S-1')!
+    expect(shownOnAlt.id).toBe(idOf(29))
+    const res = await hand(ba, ws, { screen: 'S-1', baseRoundId: idOf(29), base: alt.headN, html: SKETCH, alternativeId: line })
+    expect(res.statusCode, res.body).toBe(200)
+    expect((res.json() as { round: WorkspaceScreenRound }).round).toMatchObject({ round: 30, alternativeId: line })
+
+    const left = await db.select({ round: workspaceScreens.round, alt: workspaceScreens.alternativeId }).from(workspaceScreens).where(eq(workspaceScreens.workspaceId, ws.id)).orderBy(asc(workspaceScreens.round))
+    // The main line's page stays, and the main line still shows it.
+    expect(left.find((r) => r.round === 1)).toEqual({ round: 1, alt: null })
+    const main = (await call(ba, 'GET', `/workspaces/${ws.id}`)).json() as WorkspaceFullView
+    expect(main.screens.find((r) => r.screenKey === 'S-1')!.id).toBe(mainRound.id)
+    // On the alternative: the sketches, the pinned round and the newest hand edits stay; older hand edits go.
+    const altRounds = left.filter((r) => r.alt === line).map((r) => r.round)
+    const handsKept = Array.from({ length: WORKSPACE_HAND_ROUNDS_KEPT }, (_, i) => 30 - WORKSPACE_HAND_ROUNDS_KEPT + 1 + i)
+    expect(altRounds).toEqual([2, 3, 4, 6, ...handsKept])
+    expect((await db.select().from(workspaceScreenPins).where(eq(workspaceScreenPins.status, 'open')))[0]!.screenId).toBe(idOf(6))
+  })
+
+  it('#190 M1: one hand save at a time per person, and a few a minute', async () => {
+    const { ws, round } = await sketched()
+    const body = { screen: 'S-1', baseRoundId: round.id, base: ws.headN, html: EVIL_EDIT }
+    // Two at once from the same person: the second is refused at once, not queued.
+    const both = await Promise.all([hand(ba, ws, body), hand(ba, ws, body)])
+    expect(both.map((r) => r.statusCode).sort()).toEqual([200, 429])
+    expect(both.find((r) => r.statusCode === 429)!.json()).toMatchObject({ error: 'rate_limited', reason: 'hand_saving' })
+    // Then, one after another, the minute's limit (6, the refused one counted) answers 429 with a time to wait.
+    let last = (both.find((r) => r.statusCode === 200)!.json() as { round: WorkspaceScreenRound; n: number }) as { round: WorkspaceScreenRound; n: number }
+    let saved = 1
+    for (;;) {
+      const res = await hand(ba, ws, { ...body, baseRoundId: last.round.id, base: last.n })
+      if (res.statusCode === 429) {
+        expect(res.json()).toMatchObject({ error: 'rate_limited' })
+        expect(Number(res.headers['retry-after'])).toBeGreaterThan(0)
+        break
+      }
+      expect(res.statusCode, res.body).toBe(200)
+      last = res.json() as { round: WorkspaceScreenRound; n: number }
+      saved++
+      expect(saved).toBeLessThanOrEqual(6)
+    }
+    expect(saved).toBe(5)
+    // Another person is not held by it.
+    const pmRes = await hand(pm, ws, { ...body, baseRoundId: last.round.id, base: last.n })
+    expect(pmRes.statusCode, pmRes.body).toBe(200)
+  })
+
+  it('#190 L2: the rollback step in the runbook leaves rounds an older release reads, and no sketch counted', async () => {
+    const { ws, round } = await sketched()
+    const before = ((await call(ba, 'GET', `/workspaces/${ws.id}`)).json() as WorkspaceFullView).sketchesLeft
+    expect((await hand(ba, ws, { screen: 'S-1', baseRoundId: round.id, base: ws.headN, html: SKETCH })).statusCode).toBe(200)
+    const db = await testDb()
+    // docs/operations.md, "Rolling back below 1.96.0 after pages were edited by hand".
+    await db.execute(sql`update workspace_screens set source = 'sketch', calls = 0 where source = 'hand'`)
+    const older = WsScreenSource.exclude(['hand'])
+    for (const r of await db.select({ source: workspaceScreens.source }).from(workspaceScreens).where(and(eq(workspaceScreens.workspaceId, ws.id)))) {
+      expect(older.safeParse(r.source).success).toBe(true)
+    }
+    expect(((await call(ba, 'GET', `/workspaces/${ws.id}`)).json() as WorkspaceFullView).sketchesLeft).toBe(before)
+  })
+})
+

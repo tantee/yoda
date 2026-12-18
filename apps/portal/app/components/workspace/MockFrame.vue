@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, useI18n, watch } from '#imports'
 import { MockFrameMessage, type ScreenPin } from '@yoda/shared'
+import type { LayoutEl, MockPage } from '~/utils/mockEditor'
 import { frameLoadGuard, MOCK_FRAME_ALLOW, MOCK_FRAME_SANDBOX, pinPoint } from '~/utils/mockFrame'
 
 /**
@@ -9,6 +10,10 @@ import { frameLoadGuard, MOCK_FRAME_ALLOW, MOCK_FRAME_SANDBOX, pinPoint } from '
  * forms, popups or top navigation): it cannot read the portal's session, storage or API. The frame tells its height
  * and click-throughs by message; a message is taken only from this frame's own window and in the expected shape.
  * Pins sit on a layer above the page; in pin mode a click on that layer places one.
+ *
+ * 1.96.0, the hand editor (`editing`): Yoda's script in the frame reports where each shown element is (`layout`) and
+ * builds the edited page again in place when it is given one (`page`, as JSON data, through the same allow-lists); the
+ * editor's own layer (the `overlay` slot, in page pixels) sits above the page instead of the pins.
  */
 const props = defineProps<{
   doc: string | null
@@ -19,8 +24,11 @@ const props = defineProps<{
   title: string
   /** The pin to highlight (picked in the list). */
   active?: string | null
+  /** The hand editor is on: the frame reports its layout, and shows `page` when it is given. */
+  editing?: boolean
+  page?: MockPage | null
 }>()
-const emit = defineEmits<{ goto: [key: string]; pin: [point: { x: number; y: number }]; open: [pinId: string] }>()
+const emit = defineEmits<{ goto: [key: string]; pin: [point: { x: number; y: number }]; open: [pinId: string]; layout: [els: LayoutEl[]] }>()
 const { t } = useI18n()
 
 const frame = ref<HTMLIFrameElement | null>(null)
@@ -39,6 +47,7 @@ function onMessage(e: MessageEvent) {
   const m = MockFrameMessage.safeParse(e.data)
   if (!m.success) return
   if (m.data.yoda === 'height') height.value = Math.max(480, Math.min(6000, Math.ceil(m.data.h)))
+  else if (m.data.yoda === 'layout') emit('layout', m.data.els)
   else emit('goto', m.data.key)
 }
 let observer: ResizeObserver | null = null
@@ -69,7 +78,23 @@ const left = ref(false)
 const docSeq = ref(0)
 function onLoad() {
   if (guard.left()) left.value = true
+  else if (props.editing) {
+    tell({ yoda: 'edit', on: true })
+    if (props.page) tell({ yoda: 'page', head: props.page.head, body: props.page.body })
+  }
 }
+/** The frame is opaque ('null' origin): '*' is the only target; messages carry only Yoda's own data. */
+const tell = (m: object) => frame.value?.contentWindow?.postMessage(m, '*')
+watch(
+  () => props.editing,
+  (on) => tell({ yoda: 'edit', on: !!on }),
+)
+watch(
+  () => props.page,
+  (p) => {
+    if (props.editing && p) tell({ yoda: 'page', head: p.head, body: p.body })
+  },
+)
 watch(
   () => props.doc,
   () => {
@@ -105,7 +130,8 @@ function place(e: MouseEvent) {
           data-testid="ws-mock-iframe"
           @load="onLoad"
         />
-        <div class="ws-frame__layer" :class="{ 'ws-frame__layer--pin': pinMode }" :aria-label="pinMode ? t('workspace.screens.pinHere') : undefined" @click="place">
+        <slot v-if="editing" name="overlay" :scale="scale" :width="width" :height="height" />
+        <div v-else class="ws-frame__layer" :class="{ 'ws-frame__layer--pin': pinMode }" :aria-label="pinMode ? t('workspace.screens.pinHere') : undefined" @click="place">
           <button
             v-for="(p, i) in shownPins"
             :key="p.id"
