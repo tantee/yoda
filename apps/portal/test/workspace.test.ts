@@ -111,8 +111,8 @@ describe('chat and errors', () => {
 describe('the screens', () => {
   it('the story map marks new and changed stories and their open questions', async () => {
     const html = await render(StoryMap, { model: v7, changes: new Map(diff7.map((d) => [d.id, d.change])), canEdit: true })
-    expect(html).toContain('class="ws-new ws-story"')
-    expect(html).toContain('class="ws-changed ws-story"')
+    expect(html).toContain('class="ws-new is-movable ws-story"')
+    expect(html).toContain('class="ws-changed is-movable ws-story"')
     expect(html).toContain('workspace.map.hasQuestion(ids=Q-3)')
     expect(html).toContain('data-testid="ws-add-story"')
     expect(await render(StoryMap, { model: v6, changes: null, canEdit: false })).not.toContain('ws-add-story')

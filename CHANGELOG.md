@@ -4,6 +4,41 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.95.0 — 2026-12-18
+
+**The story map arranged by hand.** On the requirements workspace's Story map tab an editor now drags things where
+they belong instead of going through **Add** and the editor form, with no AI turn: no migration.
+Screenshots: `docs/design/screenshots/story-map-dnd-1.95/`.
+
+- **Drag and drop.** A story goes to another step (column) or release row, or up and down its cell; a step goes along
+  its activity or into another activity; an activity or a release row goes along the others. While dragging, every
+  place it can go is outlined, the one under the pointer is filled and a blue bar shows the exact spot. A story
+  dropped on the *ยังไม่ได้วางบน map* box (shown while dragging) leaves the map.
+- **Keyboard.** Alt+arrow keys move the focused card or header the same way: a story left and right across columns,
+  up and down its cell and on into the release row above or below; a step along its activity and on into the next
+  one; an activity left and right; a release row up and down. Enter opens it in the editor as before. A line under
+  the title says so, each item names its keys (`aria-keyshortcuts`), and a screen reader hears what moved.
+- **Undo.** The last move can be undone (**เลิกทำการย้าย** beside **เพิ่ม story**, or Ctrl/⌘+Z on the map) while the
+  map still shows it; the undo is one more edit, like any other.
+- **The same edits as the AI's.** Each move is one `move` operation through `POST /workspaces/:id/ops`: a version in
+  the history (folded with the same person's edits of the last minute), the editor's permission, the workspace lock,
+  and the "changed since" check against the version the person looked at. The map shows the move at once and puts it
+  back with the reason when core refuses (another person or the AI changed the same element meanwhile).
+- **Operations.** `move` takes `to.before` (the element it goes just before, or null for the end of the list), which
+  survives changes made meanwhile better than an index. `move` of a step id (`ACT-n.m`) moves the step within its
+  activity or to another (`to.activity`): there it takes the next step id and its stories follow it. The "changed
+  since" check of a move also covers where it lands: the activity a step leaves and the one it joins, and a story's
+  destination activity, release row and the neighbour it goes before (a drop on a place another person or the AI
+  changed meanwhile is refused instead of landing where the person did not look).
+- **Step ids are never given twice** (security review of #186). An activity's step numbers only move forward
+  (`seq["ACT-n."]`, starting above every step and story step the activity has had), so a new or moved step never
+  picks up a story left on a step that is gone; when an activity's steps are replaced, a story on a step that is gone
+  goes to the activity's own column. The map's focus after a keyboard move matches the card by its attribute, never
+  by an id put in a selector.
+- **A reorder is a change.** The diff marks an element moved to another place in its list as changed (field
+  `position`, *ตำแหน่งบนแผนที่*): only the one moved, not every one it passed (both when two neighbours swapped).
+  Before this, a reorder alone made no version.
+
 ## 1.94.1 — 2026-12-18
 
 **Readable story map and workspace colours: blue, dark blue and gray, with quiet change marks.** An owner report on

@@ -359,7 +359,17 @@ export const WsOp = z.discriminatedUnion('op', [
   z.object({
     op: z.literal('move'),
     id: z.string().max(24),
-    to: z.object({ activity: z.string().max(24).nullable().optional(), step: z.string().max(24).nullable().optional(), slice: z.string().max(24).nullable().optional(), index: z.number().int().min(0).max(200).optional() }),
+    to: z.object({
+      activity: z.string().max(24).nullable().optional(),
+      step: z.string().max(24).nullable().optional(),
+      slice: z.string().max(24).nullable().optional(),
+      index: z.number().int().min(0).max(200).optional(),
+      /**
+       * 1.95.0 (the story map's drag and drop): the place in the list by its neighbour, which survives other changes
+       * made meanwhile: just before this element (or step), or at the end of the list (null).
+       */
+      before: z.string().max(24).nullable().optional(),
+    }),
   }),
 ])
 export type WsOp = z.infer<typeof WsOp>
@@ -390,6 +400,20 @@ function setText(prev: WsText | null | undefined, raw: string, author: WsAuthor,
   const t = textOf(s, author)
   if (author === 'ai') texts.push(t)
   return t
+}
+
+/**
+ * The next step id of an activity (`ACT-n.m`). Never given twice in a workspace (security review of #186, L1): the
+ * counter (`seq["ACT-n."]`) only moves forward, and starts above every step and every story's step the activity
+ * has had, so a new or moved step never picks up a story left on a step that is gone.
+ */
+function nextStepId(m: WorkspaceModel, activityId: string): string {
+  const key = `${activityId}.`
+  const num = (x: string | null | undefined) => (x?.startsWith(key) ? Number(x.slice(key.length)) || 0 : 0)
+  const act = m.activities.find((a) => a.id === activityId)
+  const n = Math.max(m.seq[key] ?? 0, ...(act?.steps ?? []).map((x) => num(x.id)), ...m.stories.map((x) => num(x.step))) + 1
+  m.seq[key] = n
+  return `${key}${n}`
 }
 
 function nextId(m: WorkspaceModel, kind: WsKind): string {
@@ -455,11 +479,13 @@ function build(m: WorkspaceModel, kind: WsKind, raw: Record<string, unknown>, pr
       const input = f.steps as { id?: string; title: string }[] | undefined
       let steps = prevSteps
       if (input) {
-        let n = Math.max(0, ...prevSteps.map((s) => Number(s.id.split('.').pop()) || 0))
         steps = input.map((s) => {
           const old = s.id ? prevSteps.find((x) => x.id === s.id) : undefined
-          return { id: old?.id ?? `${newId}.${++n}`, title: setText(old?.title, s.title, author, texts) }
+          return { id: old?.id ?? nextStepId(m, newId), title: setText(old?.title, s.title, author, texts) }
         })
+        // A story on a step that is gone keeps its activity, in the activity's own column (security review of #186, L1).
+        const kept = new Set(steps.map((x) => x.id))
+        for (const st of m.stories) if (st.activity === newId && st.step && !kept.has(st.step)) st.step = null
       }
       return { ...common, steps }
     }
@@ -656,6 +682,53 @@ function dropRefs(m: WorkspaceModel, gone: string): void {
   dropDesignRefs(m as unknown as Record<DesignListKey, unknown[]>, gone)
 }
 
+/** A step of an activity (a story map column): `ACT-n.m`. */
+export const STEP_ID = /^ACT-\d+\.\d+$/
+
+/**
+ * The elements an operation changes or lands on, for the "changed since" check of a person's edit (1.95.0): a step's
+ * move changes the activity it leaves and the one it joins; a move also names where it goes (the activity, its step's
+ * activity, the release row and the neighbour it goes before), so a drop on a place that changed meanwhile is refused
+ * rather than landing somewhere the person did not see (security review of #186, L2).
+ */
+export function opTargets(op: WsOp): string[] {
+  if (op.op === 'add') return []
+  if (op.op !== 'move') return [op.id]
+  const owner = (x: string) => (STEP_ID.test(x) ? x.replace(/\.\d+$/, '') : x)
+  const to = op.to
+  return [...new Set([owner(op.id), ...[to.activity, to.step, to.slice, to.before].filter((x): x is string => !!x).map(owner)])]
+}
+
+/**
+ * Moves a step (a story map column) within its activity or to another one (1.95.0). A step that changes activity
+ * gets the next step id there (a step's id names its activity), and its stories follow it. Returns the ids touched.
+ */
+function moveStep(m: WorkspaceModel, stepId: string, to: Extract<WsOp, { op: 'move' }>['to']): string[] {
+  const from = m.activities.find((a) => a.steps.some((s) => s.id === stepId))
+  if (!from) throw new OpError(`${stepId} does not exist`)
+  if (to.activity === null) throw new OpError('a step belongs to an activity')
+  const target = to.activity === undefined ? from : m.activities.find((a) => a.id === to.activity)
+  if (!target) throw new OpError(`activity ${to.activity} does not exist`)
+  if (to.before === stepId) throw new OpError(`${stepId} cannot go before itself`)
+  if (to.before && !target.steps.some((s) => s.id === to.before)) throw new OpError(`before: ${to.before} is not a step of ${target.id}`)
+  const across = target !== from
+  if (across && target.steps.length >= WS_LIMITS.steps) throw new OpError(`${target.id} already has ${WS_LIMITS.steps} steps, the most it may hold`)
+  const at = from.steps.findIndex((s) => s.id === stepId)
+  const [step] = from.steps.splice(at, 1)
+  const moved = across ? { id: nextStepId(m, target.id), title: step!.title } : step!
+  const place = to.before !== undefined ? (to.before === null ? target.steps.length : target.steps.findIndex((s) => s.id === to.before)) : to.index !== undefined ? Math.min(to.index, target.steps.length) : across ? target.steps.length : at
+  target.steps.splice(place, 0, moved)
+  const touched = across ? [from.id, target.id] : [from.id]
+  if (across)
+    for (const s of m.stories)
+      if (s.activity === from.id && s.step === stepId) {
+        s.activity = target.id
+        s.step = moved.id
+        touched.push(s.id)
+      }
+  return touched
+}
+
 /**
  * Applies operations to a copy of the model. Each operation is checked on its own (schema, references, limits): one
  * that fails is skipped with the reason and the rest still apply. The caller keeps the result as one version.
@@ -673,6 +746,11 @@ export function applyOps(model: WorkspaceModel, ops: readonly WsOp[], author: Ws
     const op = swap(raw)
     const label = `operation ${i + 1} (${op.op}${'id' in op ? ` ${op.id}` : ` ${op.kind}`})`
     try {
+      if (op.op === 'move' && STEP_ID.test(op.id)) {
+        if (allowed && !allowed.includes('activity')) throw new OpError(`${op.id} cannot be changed in this workspace`)
+        touched.push(...moveStep(m, op.id, op.to))
+        return
+      }
       if (op.op === 'add') {
         if (allowed && !allowed.includes(op.kind)) throw new OpError(`a ${op.kind} cannot be added in this workspace`)
         const { list } = WS_KIND_INFO[op.kind]
@@ -704,7 +782,13 @@ export function applyOps(model: WorkspaceModel, ops: readonly WsOp[], author: Ws
         return
       }
       if (op.op === 'update') {
-        arr[at] = build(m, found.kind, op.fields, found.el, op.id, author, texts)
+        const seqBefore = { ...m.seq }
+        try {
+          arr[at] = build(m, found.kind, op.fields, found.el, op.id, author, texts)
+        } catch (e) {
+          m.seq = seqBefore
+          throw e
+        }
         touched.push(op.id)
         return
       }
@@ -720,7 +804,13 @@ export function applyOps(model: WorkspaceModel, ops: readonly WsOp[], author: Ws
         if (slice && !m.slices.some((x) => x.id === slice)) throw new OpError(`slice ${slice} does not exist`)
         arr[at] = { ...s, activity: activity ?? null, step: activity ? (step ?? null) : null, slice: slice ?? null }
       }
-      if (op.to.index !== undefined) {
+      if (op.to.before !== undefined) {
+        if (op.to.before === op.id) throw new OpError(`${op.id} cannot go before itself`)
+        if (op.to.before !== null && !arr.some((e) => e.id === op.to.before)) throw new OpError(`before: ${op.to.before} is not in the same list`)
+        const [el] = arr.splice(at, 1)
+        const to = op.to.before === null ? arr.length : arr.findIndex((e) => e.id === op.to.before)
+        arr.splice(to, 0, el!)
+      } else if (op.to.index !== undefined) {
         const [el] = arr.splice(at, 1)
         arr.splice(Math.min(op.to.index, arr.length), 0, el!)
       }
@@ -752,10 +842,34 @@ export type WsDiffEntry = {
 
 const stable = (v: unknown): string => JSON.stringify(v, (_k, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => a.localeCompare(b))) : x))
 
+/**
+ * The elements moved to another place in their list (1.95.0): of the ids in both orders, those outside the longest run
+ * kept in the same order (moving one card marks that card, not every card it passed). When the run is not the only
+ * one (two neighbours swapped), both sides count as moved: which one the person picked up cannot be told.
+ */
+export function movedInOrder(before: readonly string[], after: readonly string[]): string[] {
+  const pos = new Map(before.map((x, i) => [x, i]))
+  const common = after.filter((x) => pos.has(x))
+  const seq = common.map((x) => pos.get(x)!)
+  const n = seq.length
+  // Longest increasing runs of old positions ending at, and starting from, each element (n is a few dozen at most).
+  const ends = seq.map(() => 1)
+  const starts = seq.map(() => 1)
+  for (let i = 0; i < n; i++) for (let j = 0; j < i; j++) if (seq[j]! < seq[i]!) ends[i] = Math.max(ends[i]!, ends[j]! + 1)
+  for (let i = n - 1; i >= 0; i--) for (let j = i + 1; j < n; j++) if (seq[j]! > seq[i]!) starts[i] = Math.max(starts[i]!, starts[j]! + 1)
+  const longest = Math.max(0, ...ends)
+  const onSome = seq.map((_, i) => ends[i]! + starts[i]! - 1 === longest)
+  // On every longest run: on one, and the only element on one at its place in the run.
+  const atPlace = new Map<number, number>()
+  for (let i = 0; i < n; i++) if (onSome[i]) atPlace.set(ends[i]!, (atPlace.get(ends[i]!) ?? 0) + 1)
+  return common.filter((_, i) => !(onSome[i] && atPlace.get(ends[i]!) === 1))
+}
+
 /** What changed from `a` to `b`, element by element, in `b`'s order (removed ones last). */
 export function diffModels(a: WorkspaceModel, b: WorkspaceModel): WsDiffEntry[] {
   const before = new Map(allElements(a).map((x) => [x.el.id, x]))
   const after = allElements(b)
+  const reordered = new Set(WS_LISTS.flatMap((list) => movedInOrder((a[list] as WsElement[]).map((e) => e.id), (b[list] as WsElement[]).map((e) => e.id))))
   const out: WsDiffEntry[] = []
   for (const { kind, el } of after) {
     const old = before.get(el.id)
@@ -766,6 +880,7 @@ export function diffModels(a: WorkspaceModel, b: WorkspaceModel): WsDiffEntry[] 
     const o = old.el as Record<string, unknown>
     const n = el as Record<string, unknown>
     const fields = [...new Set([...Object.keys(o), ...Object.keys(n)])].filter((k) => k !== 'id' && stable(o[k]) !== stable(n[k]))
+    if (reordered.has(el.id)) fields.push('position')
     if (fields.length) out.push({ id: el.id, kind, change: 'changed', title: shown(el.title), before: fields.includes('title') ? shown(old.el.title) : null, fields })
   }
   const now = new Set(after.map((x) => x.el.id))

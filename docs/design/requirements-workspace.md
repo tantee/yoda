@@ -153,6 +153,17 @@ flowchart LR
 - **Right, the workspace:** the selected tab. On the story map, activities run across, release slices run down
   (รุ่นแรก / รุ่นถัดไป), and the cards changed by the current version are tinted. The side column shows the
   completeness chart, the requirement tree (goal → feature → story → criteria and rules) and the open questions.
+- **Arranged by hand (1.95.0).** An editor drags a story to another step or release row, or up and down its cell; a
+  step along its activity or into another one (it takes that activity's next step id, and its stories follow); an
+  activity or a release row along the others. Every place it can go is outlined while dragging, and a bar shows the
+  exact spot. With the keyboard, Alt+arrow keys move the focused card or header the same way (past a cell's top or
+  bottom into the next release row; past an activity's edge into the next activity). Each move is one `move`
+  operation (`to.before`: the neighbour it goes before, or null for the end), sent like any edit: a version in the
+  history, the moved card marked changed (`position` when only its place changed), core's edit permission, lock and
+  "changed since" check (a step's move checks both activities; a story's, its destination activity, release row and
+  neighbour; step ids are never given twice). The map shows the move at once and puts it back when
+  core refuses; the last move can be undone (**เลิกทำการย้าย**, or Ctrl/⌘+Z on the map).
+  Screenshots: `screenshots/story-map-dnd-1.95/`.
 
 ### 4.2 Diagrams, versions and a diff
 

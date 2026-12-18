@@ -3,7 +3,7 @@ import MockShell from '../task-views/MockShell.vue'
 import WorkspaceScreen from '~/components/workspace/Screen.vue'
 import AskForm from '~/components/questions/AskForm.vue'
 import { sampleAsk, sampleDoc, sampleDocument, samplePlainView, sampleView, diff7 } from './sample'
-import { shown } from '@yoda/shared'
+import { applyOps, shown, type WorkspaceModel, type WsOp } from '@yoda/shared'
 
 /**
  * Screenshots of the requirements workspace as built (1.89.0): the real screen with sample data. Registered by
@@ -14,7 +14,8 @@ import { shown } from '@yoda/shared'
  * entities), `state` (a lifecycle), `entity` (the editor on an entity), `alternative` (an alternative looked at) and
  * `plain` (the requester's plain view). 1.94.0: `ask` (the questions card asking the requester from the workspace),
  * `drafting` (the AI's first draft running), `answer` and `answered` (the requester's answer page). 1.94.1:
- * `map-marks` (the story map with a new and a changed activity marked too, for the change marks' colours).
+ * `map-marks` (the story map with a new and a changed activity marked too, for the change marks' colours). 1.95.0:
+ * edits apply to the sample here (no core), so the story map's drag and drop and its undo can be tried on `map`.
  */
 const route = useRoute()
 const view = computed(() => (typeof route.params.view === 'string' ? route.params.view : 'map'))
@@ -58,6 +59,14 @@ const chat = computed(() =>
 const doc = computed(() => ({ open: view.value === 'doc', loading: false, value: view.value === 'doc' ? sampleDocument() : null, busy: false, error: '' }))
 const crumbs = [{ label: 'โครงการ', to: '/projects' }, { label: 'OPD Digital', to: '/projects' }, { label: 'WI-482 นัดตรวจติดตามผู้ป่วยนอกออนไลน์', to: '/projects' }, { label: 'พื้นที่ทำงานข้อกำหนด' }]
 const screen = ref<InstanceType<typeof WorkspaceScreen> | null>(null)
+/** The sample as edited on this page (null: as it comes). */
+const edited = shallowRef<WorkspaceModel | null>(null)
+const model = computed(() => edited.value ?? data.value.model)
+function edit(ops: WsOp[], done: (ok: boolean) => void) {
+  const r = applyOps(model.value, ops, 'person')
+  if (r.touched.length) edited.value = r.model
+  done(!!r.touched.length)
+}
 onMounted(() => {
   if (view.value === 'edit') (screen.value as unknown as { open?: (id: string) => void })?.open?.('US-3')
   if (view.value === 'entity') (screen.value as unknown as { open?: (id: string) => void })?.open?.('E-3')
@@ -80,7 +89,7 @@ useHead({ title: () => `พื้นที่ทำงานข้อกำห�
       ref="screen"
       :view="data"
       :viewing="data.headN"
-      :model="data.model"
+      :model="model"
       :diff="diff"
       :chat="chat"
       :saving="false"
@@ -94,6 +103,7 @@ useHead({ title: () => `พื้นที่ทำงานข้อกำห�
       :initial-screen="view.startsWith('screens') ? 'S-2' : undefined"
       :initial-device="view === 'screens-phone' ? 'phone' : 'desktop'"
       :initial-pane="view === 'phone-chat' || view === 'working' ? 'chat' : 'visual'"
+      @edit="edit"
     />
   </MockShell>
 </template>

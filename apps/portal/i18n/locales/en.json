@@ -10730,7 +10730,14 @@
       "storyCount": "{n} stories",
       "hasQuestion": "Question {ids}",
       "unplaced": "Not on the map yet ({n})",
-      "noStories": "No stories yet"
+      "noStories": "No stories yet",
+      "hint": "Drag to rearrange: stories between steps and release rows, steps, activities and rows. With the keyboard: Alt+arrow keys on the focused card.",
+      "stepRole": "step, movable",
+      "moved": "Moved {title}",
+      "moveFailed": "The move was not saved; the map is back as it was.",
+      "cannotMove": "It cannot move further that way.",
+      "undo": "Undo move",
+      "undone": "Move undone"
     },
     "legend": {
       "new": "New in this version",
@@ -10868,6 +10875,7 @@
       "to": "Who answers",
       "answer": "Answer",
       "steps": "Steps",
+      "position": "Place on the map",
       "nodes": "Boxes in the diagram",
       "edges": "Connections",
       "flow": "Flow",
