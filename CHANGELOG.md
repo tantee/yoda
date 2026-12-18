@@ -4,6 +4,28 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.99.3 — 2026-12-18
+
+**Office turns itself on, like python.** `yoda-runner tools` said "no sandbox image for office" because there was no
+default image for the `office` tool tag. Each release now builds one, and the runner it builds names it by digest.
+
+- **The office image** (`ops/office`): LibreOffice headless (Writer, Calc, Impress, Draw, no GUI), pandoc and Thai
+  fonts on Debian 12, for linux/amd64 and linux/arm64, `ghcr.io/tantee/yoda/office`, about 300 MB. Thai documents
+  render with the tlwg fonts and Noto Sans/Serif Thai. TH Sarabun New and TH SarabunPSK map to Laksaman (same
+  metrics); Angsana New, Cordia New and Browallia New map to Kinnari, Loma and Garuda; Calibri, Cambria, Arial and
+  Times New Roman map to their metric-compatible free fonts. No maintained public image has LibreOffice, pandoc and
+  Thai fonts together, so the image is built here.
+- **A real test.** `yoda-runner tools detect` downloads the image and converts in the sandbox, as a task would (no
+  network, the runner's user): pandoc turns Thai markdown into a docx, LibreOffice turns the docx into a PDF, and the
+  PDF must embed a Thai font. An owner's own `toolImages.office` gets the same test, so it now needs `soffice`,
+  `pandoc` and a Thai font. `yoda-runner tools` and the upgrade still only look: no download, no container.
+- **Released with the other images.** The release workflow builds the image next to core, portal, runner and backup,
+  converts a Thai document in it on both architectures in every dry run, and stamps its digest into
+  `yoda-runner-<version>.mjs` (signed with the rest). A release whose `ops/office` is unchanged reuses the published
+  image (tag `src-<hash>`), so runners download it again only when it changes. **One-time setup:** after the first
+  release with it, make the `yoda/office` package public on GHCR (docs/releasing.md, step 5).
+- A runner built from source names no office image: set `toolImages.office` (e.g. `docker build -t yoda-office:dev
+  ops/office`).
 ## 1.99.2 — 2026-12-18
 
 **The workspace page shows the workspace again.** Since 1.98.0 the requirements and design workspaces showed only

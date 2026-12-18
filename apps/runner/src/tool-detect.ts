@@ -8,6 +8,7 @@ import { RunnerConfig, type RawFile } from './config.js'
 import { runProcess, type ProcessResult } from './executors/process.js'
 import { childEnv } from './executors/types.js'
 import { containerUser, probeEngine, type EngineProbe, type RunContainer } from './mockup.js'
+import { OFFICE_PROBE } from './office-image.js'
 import { ensureImage, type ImageReady } from './sandbox-image.js'
 import { advertisedTools, isSandboxed, SANDBOX_RULE, toolImage } from './tool-sandbox.js'
 import { containerArgs } from './verify.js'
@@ -53,7 +54,7 @@ const AUTO_RULES: Record<DetectableTool, readonly string[]> = {
  * `yoda-runner tools enable <tag> --host`: the commands on this machine, unsandboxed (by hand only). 1.99.1 (re-review
  * of PR #194, N1): none for office. Its commands are no narrower than python's: pandoc runs Lua filters, and
  * `soffice --convert-to <any extension> --outdir <any folder>` (or a profile of the agent's, `-env:`) writes any file
- * as the owner, so office runs only in the sandbox (an image with LibreOffice or pandoc: `toolImages.office`).
+ * as the owner, so office runs only in the sandbox (1.99.3: the release's office image, or `toolImages.office`).
  */
 export const HOST_RULES: Partial<Record<DetectableTool, readonly string[]>> = {
   python: ['Bash(python3:*)'],
@@ -67,7 +68,7 @@ export const hostWarning = (tag: string) =>
 /** How to opt in, per tag, for the people who read why a task waits (the portal says the same). */
 export const TOOL_NEEDS: Record<string, string> = {
   browser: 'Docker or Podman that can run the mockup image (mockupImage) headless',
-  office: 'Docker or Podman and an image with LibreOffice or pandoc ("toolImages": { "office": "<image>" }); office runs only in the sandbox',
+  office: 'Docker or Podman (LibreOffice, pandoc and Thai fonts run in the sandbox image the release names, or your own: "toolImages": { "office": "<image>" }); office runs only in the sandbox',
   python: 'Docker or Podman (python3 runs in the sandbox image), or by hand on this machine: yoda-runner tools enable python --host',
   node: 'Docker or Podman (node runs in the sandbox image), or by hand on this machine: yoda-runner tools enable node --host',
   'db-readonly': 'set by hand: a read-only database client and its credentials ("agentTools": { "db-readonly": ["Bash(psql:*)"] })',
@@ -197,7 +198,7 @@ export const BROWSER_PROBE = [
 export const SANDBOX_PROBE: Record<'python' | 'node' | 'office', string> = {
   python: `python3 --version >probe.html 2>&1 || { echo 'YODA_PROBE the image has no python3'; exit 3; }`,
   node: `node --version >probe.html 2>&1 || { echo 'YODA_PROBE the image has no node'; exit 3; }`,
-  office: `{ soffice --version || pandoc --version; } >probe.html 2>/dev/null || { echo 'YODA_PROBE the image has neither soffice nor pandoc'; exit 3; }`,
+  office: OFFICE_PROBE,
 }
 
 type Engine = { ok: true; probe: EngineProbe } | { ok: false; why: string }
@@ -268,7 +269,7 @@ function limitsHint(stderr: string): string {
 }
 
 /** A rough size per image, said before a full probe may download it. */
-const SIZE = 'about 1 GB'
+const size = (tag: DetectableTool) => (tag === 'office' ? 'about 300 MB' : 'about 1 GB')
 
 /**
  * One container tag: `browser` (mockupImage, the render probe) or a sandboxed one (its tool image, the command's
@@ -280,7 +281,7 @@ async function probeContainerTag(tag: DetectableTool, s: DetectSettings, engine:
   const no = (detail: string): ToolStatus => ({ tag, detected: false, detail, rules: [] })
   const unknown = (detail: string): ToolStatus => ({ tag, detected: null, detail, rules: [] })
   const image = tag === 'browser' ? s.mockupImage : toolImage({ toolImages: s.toolImages }, tag)
-  if (!image) return no(`no sandbox image for ${tag} ("toolImages": { "${tag}": "<an image with LibreOffice or pandoc>" })`)
+  if (!image) return no(`no sandbox image for ${tag}: this runner was not built by a release ("toolImages": { "${tag}": "<an image with LibreOffice, pandoc and Thai fonts>" })`)
   if (!engine.ok) return quick && s.verifySandbox !== 'none' ? unknown(`not checked: ${engine.why}`) : no(engine.why)
   const probe = engine.probe
   const name = `${probe.engine}${probe.rootless ? ' (rootless)' : ''}`
@@ -291,7 +292,7 @@ async function probeContainerTag(tag: DetectableTool, s: DetectSettings, engine:
     await img.cleanup().catch(() => undefined)
     return { tag, detected: true, detail: `${name} has ${image} (not run: yoda-runner tools detect tests it)`, rules, engine: probe.engine }
   }
-  deps.say?.(`yoda-runner: ${tag}: ${name} answers; checking ${image} (downloads ${SIZE} the first time)`)
+  deps.say?.(`yoda-runner: ${tag}: ${name} answers; checking ${image} (downloads ${size(tag)} the first time)`)
   const img = await ensure(probe.engine, image, deps.env, { timeoutMs: 20 * 60_000 })
   if (!img.ok) return no(img.why)
   try {
@@ -372,7 +373,7 @@ function save(file: RawFile, tools: Record<string, string[]>, auto: string[], of
 const byHand = (tag: string) =>
   HOST_RULES[tag as DetectableTool]
     ? `To let agents run it here unsandboxed, in projects that allow agent commands: yoda-runner tools enable ${tag} --host`
-    : `${tag} runs only in the sandbox: name an image with it ("toolImages": { "${tag}": "<image>" })`
+    : `${tag} runs only in the sandbox container: yoda-runner tools enable ${tag} tests its image (the release's, or "toolImages": { "${tag}": "<image>" })`
 const hostLine = (tag: string, r: ToolStatus) => `${r.host} on this machine; not enabled: ${r.detected === false ? `no sandbox (${r.detail})` : r.detail}. ${byHand(tag)}`
 
 /**

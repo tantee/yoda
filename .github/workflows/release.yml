@@ -9,6 +9,11 @@
 #   `v`, the YODA_VERSION a host pins) and sha-<short sha>, and the GitHub Release is created with the
 #   CHANGELOG.md section of that version as its notes. The jobs that sign or publish run in the `release`
 #   environment, which only v* tags may use (docs/releasing.md, one-time setup).
+# - The office image (ops/office: LibreOffice headless, pandoc, Thai fonts; 1.99.3) is the runner's default sandbox for
+#   its `office` tool tag. It is not part of a host's install: the runner built by the release names it by digest
+#   (build.mjs, OFFICE_IMAGE). It is tagged src-<hash of ops/office>, and a release whose ops/office is unchanged
+#   reuses the published image (office-reuse) instead of building it again, so runners download it only when it
+#   changes. A dry run always builds it and converts a Thai document in it (ops/office/probe.sh).
 # - The bundle also carries the Yoda Tester extension (formerly Yoda Reporter) as a signed CRX
 #   (extension/yoda-tester-<version>.crx,
 #   which core serves to managed browsers), packed from the clean release zip with the EXTENSION_CRX_KEY secret and
@@ -48,6 +53,7 @@ on:
       - ops/backup/**
       - ops/proxy/**
       - ops/keycloak/**
+      - ops/office/**
       - infra/keycloak/themes/**
       - apps/*/Dockerfile
       - apps/extension/**
@@ -82,6 +88,7 @@ jobs:
       prerelease: ${{ steps.meta.outputs.prerelease }}
       prefix: ${{ steps.meta.outputs.prefix }}
       sha_tag: ${{ steps.meta.outputs.sha_tag }}
+      office_src: ${{ steps.meta.outputs.office_src }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -147,6 +154,8 @@ jobs:
             echo "prerelease=$prerelease"
             echo "prefix=ghcr.io/$(printf '%s' "$REPO" | tr '[:upper:]' '[:lower:]')"
             echo "sha_tag=sha-$(printf '%s' "$GITHUB_SHA" | cut -c1-7)"
+            # The office image's tag: its folder's content (names and bytes), the same on every runner.
+            echo "office_src=src-$(cd ops/office && find . -type f | LC_ALL=C sort | xargs sha256sum | sha256sum | cut -c1-16)"
           } | tee -a "$GITHUB_OUTPUT"
 
   # Dry runs only: no packages permission, nothing pushed to ghcr.io. Each image is built natively per architecture,
@@ -168,6 +177,7 @@ jobs:
           - { name: portal, file: apps/portal/Dockerfile, context: . }
           - { name: runner, file: apps/runner/Dockerfile, context: . }
           - { name: backup, file: ops/backup/Dockerfile, context: ops/backup }
+          - { name: office, file: ops/office/Dockerfile, context: ops/office }
         # Each architecture on its own native runner: no QEMU (v1.0.0: the arm64 builds under emulation hung).
         arch:
           - { name: amd64, platform: linux/amd64, runner: ubuntu-24.04 }
@@ -221,6 +231,23 @@ jobs:
           command -v skopeo > /dev/null || { sudo apt-get update && sudo apt-get install -y --no-install-recommends skopeo; }
           skopeo copy "oci-archive:$RUNNER_TEMP/oci/core-$ARCH.tar" docker-daemon:yoda-dry/core:check
           docker run --rm yoda-dry/core:check node dist/extract-check.js
+      # The runner's office probe (the same script tools detect runs), as its sandbox runs it: no network, no
+      # capabilities, a user with no passwd entry, HOME in an empty tmpfs. Thai markdown to docx to pdf.
+      - name: convert a Thai document in the office image
+        if: matrix.image.name == 'office'
+        env:
+          ARCH: ${{ matrix.arch.name }}
+        run: |
+          set -eu
+          command -v skopeo > /dev/null || { sudo apt-get update && sudo apt-get install -y --no-install-recommends skopeo; }
+          skopeo copy "oci-archive:$RUNNER_TEMP/oci/office-$ARCH.tar" docker-daemon:yoda-dry/office:check
+          dir=$(mktemp -d)
+          docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges --pids-limit 1024 \
+            --memory 4g --tmpfs /tmp:rw,exec,size=4g --user "$(id -u):$(id -g)" -e HOME=/tmp/home \
+            -v "$dir:$dir" -w "$dir" yoda-dry/office:check sh -c "$(cat ops/office/probe.sh)"
+          cat "$dir/probe.html"
+          grep -q 'Thai font' "$dir/probe.html"
+          ls -l "$dir"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: arch-digest-${{ matrix.image.name }}-${{ matrix.arch.name }}
@@ -246,7 +273,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        name: [core, portal, runner, backup]
+        name: [core, portal, runner, backup, office]
     services:
       registry:
         image: registry:3.1.2@sha256:82f6ff4a7f982960c8aa51617fea3aabc485df6e55cce80d22deb1de36f1bc3c
@@ -310,12 +337,52 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  # Real releases: the office image of an unchanged ops/office is the one already published (its src-<hash> tag, set
+  # by an earlier release's tag job); empty when it must be built.
+  office-reuse:
+    if: needs.meta.outputs.real == 'true'
+    needs: meta
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: release
+    permissions:
+      contents: read
+      packages: read
+    outputs:
+      digest: ${{ steps.find.outputs.digest }}
+    steps:
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          driver-opts: image=moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
+      - name: log in to ghcr.io
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: find
+        env:
+          REF: ${{ needs.meta.outputs.prefix }}/office:${{ needs.meta.outputs.office_src }}
+        run: |
+          set -eu
+          if docker buildx imagetools inspect "$REF" --format '{{json .Manifest}}' > "$RUNNER_TEMP/office.json" 2> "$RUNNER_TEMP/office.err"; then
+            digest=$(jq -r .digest "$RUNNER_TEMP/office.json")
+            printf '%s\n' "$digest" | grep -Eqx 'sha256:[0-9a-f]{64}' || { echo "::error::$REF has no index digest"; exit 1; }
+            platforms=$(jq -r '[.manifests[]?.platform | select(.os == "linux") | .architecture] | sort | join(",")' "$RUNNER_TEMP/office.json")
+            [ "$platforms" = amd64,arm64 ] || { echo "::error::$REF is not linux/amd64 + linux/arm64 ($platforms)"; exit 1; }
+            echo "reusing $REF = $digest"
+          else
+            digest=
+            echo "$REF is not published yet ($(head -n 1 "$RUNNER_TEMP/office.err")): building it"
+          fi
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+
   # Real releases: each architecture built on its native runner and pushed by digest only, untagged; the tags come
   # after the bundle pinning the merged digests is signed. No build cache: a release never reads what pull requests
   # wrote.
   images:
     if: needs.meta.outputs.real == 'true'
-    needs: meta
+    needs: [meta, office-reuse]
     runs-on: ${{ matrix.arch.runner }}
     # A build normally takes minutes; fail long before the 6-hour job limit (re-run failed jobs after a fix).
     timeout-minutes: 45
@@ -331,24 +398,32 @@ jobs:
           - { name: portal, file: apps/portal/Dockerfile, context: . }
           - { name: runner, file: apps/runner/Dockerfile, context: . }
           - { name: backup, file: ops/backup/Dockerfile, context: ops/backup }
+          - { name: office, file: ops/office/Dockerfile, context: ops/office }
         # Each architecture on its own native runner: no QEMU (v1.0.0: the arm64 builds under emulation hung).
         arch:
           - { name: amd64, platform: linux/amd64, runner: ubuntu-24.04 }
           - { name: arm64, platform: linux/arm64, runner: ubuntu-24.04-arm }
+    env:
+      # An unchanged office image is not built again (office-reuse); the manifest job uses the published one.
+      SKIP: ${{ matrix.image.name == 'office' && needs.office-reuse.outputs.digest != '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: env.SKIP != 'true'
         with:
           persist-credentials: false
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        if: env.SKIP != 'true'
         with:
           driver-opts: image=moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
       - name: log in to ghcr.io
+        if: env.SKIP != 'true'
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - id: build
+        if: env.SKIP != 'true'
         name: build and push ${{ matrix.image.name }} for ${{ matrix.arch.platform }} by digest
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
@@ -365,6 +440,7 @@ jobs:
             org.opencontainers.image.licenses=Apache-2.0
           no-cache: true
       - name: keep the ${{ matrix.arch.name }} digest
+        if: env.SKIP != 'true'
         env:
           NAME: ${{ matrix.image.name }}
           ARCH: ${{ matrix.arch.name }}
@@ -375,6 +451,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/arch-digests"
           printf '%s\n' "$DIGEST" > "$RUNNER_TEMP/arch-digests/$NAME-$ARCH"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: env.SKIP != 'true'
         with:
           name: arch-digest-${{ matrix.image.name }}-${{ matrix.arch.name }}
           path: ${{ runner.temp }}/arch-digests/${{ matrix.image.name }}-${{ matrix.arch.name }}
@@ -384,7 +461,7 @@ jobs:
   # Real releases: the multi-arch index of each image, pushed by digest only (untagged), from the two digests above.
   manifest:
     if: needs.meta.outputs.real == 'true'
-    needs: [meta, images]
+    needs: [meta, office-reuse, images]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     environment: release
@@ -394,9 +471,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        name: [core, portal, runner, backup]
+        name: [core, portal, runner, backup, office]
     env:
       MERGE_PREFIX: ${{ needs.meta.outputs.prefix }}
+      # The published office image of an unchanged ops/office (office-reuse): nothing to merge.
+      REUSE: ${{ matrix.name == 'office' && needs.office-reuse.outputs.digest || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -411,6 +490,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: env.REUSE == ''
         with:
           pattern: arch-digest-${{ matrix.name }}-*
           path: ${{ runner.temp }}/arch-digests
@@ -422,6 +502,10 @@ jobs:
           REPO: ${{ env.MERGE_PREFIX }}/${{ matrix.name }}
         run: |
           set -eu
+          if [ -n "$REUSE" ]; then
+            echo "digest=$REUSE" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           amd64=$(cat "$RUNNER_TEMP/arch-digests/$NAME-amd64")
           arm64=$(cat "$RUNNER_TEMP/arch-digests/$NAME-arm64")
           digest=$(sh .github/scripts/merge-image.sh "$REPO" "$amd64" "$arm64")
@@ -481,11 +565,21 @@ jobs:
           export SOURCE_DATE_EPOCH
           pnpm install --frozen-lockfile --ignore-scripts --filter @yoda/extension...
           pnpm --filter @yoda/extension build:zip && pnpm --filter @yoda/extension check:dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: digest-*
+          path: ${{ runner.temp }}/digests
+          merge-multiple: true
       - name: build the runner as one file
         env:
           REAL: ${{ needs.meta.outputs.real }}
         run: |
           set -eu
+          # The office sandbox image of this release (built, or reused when ops/office is unchanged), by digest: the
+          # runner's default toolImages.office (apps/runner/src/office-image.ts).
+          office=$(cat "$RUNNER_TEMP/digests/office")
+          printf '%s\n' "$office" | grep -Eqx 'sha256:[0-9a-f]{64}' || { echo "::error::No office image digest: $office"; exit 1; }
+          export OFFICE_IMAGE="$IMAGE_PREFIX/office@$office"
           # yoda-runner-<version>.mjs: the runner with every dependency inlined; install-runner.sh installs it.
           pnpm install --frozen-lockfile --ignore-scripts --filter @yoda/runner...
           # A real release must be the version in apps/runner/package.json; a dry run stamps its placeholder version.
@@ -493,6 +587,9 @@ jobs:
           pnpm --filter @yoda/runner build:standalone
           node apps/runner/dist/yoda-runner.mjs version | grep -qxF "$VERSION" ||
             { echo "::error::the runner bundle is not version $VERSION (bump apps/runner/package.json)"; exit 1; }
+          grep -qF "\"$OFFICE_IMAGE\"" apps/runner/dist/yoda-runner.mjs ||
+            { echo "::error::the runner bundle does not name the office image $OFFICE_IMAGE"; exit 1; }
+          echo "office image: $OFFICE_IMAGE"
       - id: crx
         name: sign the extension CRX with the release key
         if: needs.meta.outputs.real == 'true'
@@ -583,11 +680,6 @@ jobs:
           path: ${{ runner.temp }}/extension-assets/
           if-no-files-found: error
           retention-days: 7
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: digest-*
-          path: ${{ runner.temp }}/digests
-          merge-multiple: true
       - name: collect the image digests
         run: |
           set -eu
@@ -1005,6 +1097,20 @@ jobs:
             [ "$got" = "$digest" ] || { echo "::error::$PREFIX/$name:$VERSION is $got, not the signed $digest"; exit 1; }
             echo "$PREFIX/$name:$VERSION = $digest"
           done
+      - name: tag the office image the signed runner names
+        env:
+          OFFICE_SRC: ${{ needs.meta.outputs.office_src }}
+        run: |
+          set -eu
+          # Read from the signed runner (checked above): its default toolImages.office. src-<hash> lets the next
+          # release with the same ops/office reuse it (office-reuse).
+          image=$(grep -oE "\"$PREFIX/office@sha256:[0-9a-f]{64}\"" "assets/yoda-runner-$VERSION.mjs" | sort -u | tr -d '"')
+          [ "$(printf '%s\n' "$image" | grep -c .)" = 1 ] || { echo "::error::the signed runner names no single office image: $image"; exit 1; }
+          digest=${image#*@}
+          docker buildx imagetools create -t "$PREFIX/office:$VERSION" -t "$PREFIX/office:$OFFICE_SRC" "$image"
+          got=$(docker buildx imagetools inspect "$PREFIX/office:$OFFICE_SRC" --format '{{json .Manifest}}' | jq -r .digest)
+          [ "$got" = "$digest" ] || { echo "::error::$PREFIX/office:$OFFICE_SRC is $got, not the signed $digest"; exit 1; }
+          echo "$PREFIX/office:$VERSION = $PREFIX/office:$OFFICE_SRC = $digest"
 
   release:
     # As tag: an explicit status check, so the skipped dry-run jobs upstream never skip it.
