@@ -35,8 +35,9 @@ describe('UI mockup gallery (1.52)', () => {
 
   it('every mockup text the gallery and dialogs use exists in Thai and English', () => {
     const dir = join(__dirname, '../app/components/agent')
-    const src = ['MockupGallery.vue', 'TaskPanel.vue', 'TaskDialog.vue', 'TaskCard.vue'].map((f) => readFileSync(join(dir, f), 'utf8')).join('\n')
-    const keys = [...new Set([...src.matchAll(/t\('(agentTasks\.mockup\.[A-Za-z]+)'/g)].map((m) => m[1]!))]
+    const src = ['MockupGallery.vue', 'MockupViewer.vue', 'TaskPanel.vue', 'TaskDialog.vue', 'TaskCard.vue'].map((f) => readFileSync(join(dir, f), 'utf8')).join('\n')
+    const page = readFileSync(join(__dirname, '../app/pages/agent-tasks/[id]/prototype.vue'), 'utf8')
+    const keys = [...new Set([...(src + page).matchAll(/'(agentTasks\.mockup\.[A-Za-z.]+)'/g)].map((m) => m[1]!))]
     expect(keys.length).toBeGreaterThan(10)
     for (const locale of [en, th] as Record<string, unknown>[]) {
       for (const k of keys) expect(k.split('.').reduce<unknown>((o, p) => (o as Record<string, unknown>)?.[p], locale), k).toBeTypeOf('string')

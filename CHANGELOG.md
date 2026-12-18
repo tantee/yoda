@@ -4,6 +4,47 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.100.1 — 2026-12-19
+
+**UI mockups you can read: a full-screen viewer, bigger thumbnails, and the clickable prototype.** No migration; no
+runner change.
+
+- **The viewer.** A screenshot opens at full resolution in a viewer that takes nearly the whole screen (it was about
+  450 px wide beside the comment box). Fit to width (the default; a phone screenshot, taken at 2×, at the phone's
+  real size), 100 %, zoom − / +, Ctrl or ⌘ + wheel and pinch zoom at the pointer, drag or the wheel to move, a
+  double-click to switch fit / 100 %. ← / → walk the screens on the same device (wrapping round), a toggle switches
+  desktop / phone, a menu jumps to any screen; + − 0 F zoom and Esc closes (not while a comment is typed).
+- **Comments without the squeeze.** They sit in a side panel that folds away (remembered on the browser), under the
+  picture on a narrow screen; the toolbar is icon-only on a phone.
+- **Links.** *เปิดภาพต้นฉบับ* opens the PNG in a new tab (never an SVG at the portal's address). *เปิดต้นแบบ
+  (คลิกได้)* opens that screen of the task's `prototype.zip` on a new page, `/agent-tasks/:id/prototype?screen=`,
+  in the design workspace's sandboxed mock frame. Core builds the page as the design workspace imports a runner's
+  round: stylesheets and pictures inlined, sanitized in the worker thread (scripts, handlers and outside links
+  gone), real-looking identifiers and the team's emails masked, Yoda's CSP and script only. A link to another page
+  of the prototype becomes a click-through, so the prototype is clickable from screen to screen. New endpoint
+  `GET /agent-tasks/:id/prototype?screen=` (staff who see the project; 404 without a prototype or screen; 429 when
+  the page workers are busy); built pages are kept per file, screen, language and the team's emails (24 at most,
+  10 minutes, so a newly added member's email is masked on the next view).
+- **A hostile `prototype.zip` can't stall core.** Reading the zip and inlining its pages moved off the main thread
+  into one worker at a time (`prototype-worker.js`, a 192 MB heap, 15 s, then terminated; at most 4 views waiting,
+  else 429). That worker also builds the workspace's import of a runner's round. The zip is inflated as a stream
+  that counts the bytes it actually produces: 5 MB an entry, 40 MB a zip, 500 entries, only HTML, CSS, JSON and
+  pictures inflated, so a declared-size bomb is refused (`mock_too_large`) without spawning inflate threads. The
+  inlining is linear (index walks, no backtracking patterns): a page over the mock limit is refused, and
+  stylesheets and pictures share one budget per page. Each zip's screen list and refusals are kept, so an unknown
+  `?screen=` is a 404 and a refused page a 422 without reading or inflating the zip again. The zip is read from
+  storage only once the worker's turn has come, so a view refused as busy reads nothing and at most one zip is in
+  core's memory at a time (the buffer itself, not a copy); a build still running is never dropped from the cache, so
+  views of the same zip share it. One person has at most 2 prototype builds running at once, and prototype pages
+  sanitize at most 2 at a time; past either, 429. Both sanitizes of a page (before and after masking) run in the
+  background lane, so prototype views no longer take the design workspace's view lane. A zip or page that hits the
+  time limit is kept as such for 10 minutes (was 1). Unclosed tags and `url(` repeated over a page cost one pass,
+  and a picture is measured before it is encoded. The prototype page checks the task id before it calls core.
+- **The gallery** lays the screens out in a grid that uses the page's width (a desktop thumbnail about 400–560 px
+  wide, was 240), numbered, with a device mark on each picture.
+- Fixed: the comment's delete button showed the raw key `common.delete` (the key was missing; also on the baseline
+  scope page).
+
 ## 1.100.0 — 2026-12-19
 
 **The design's API is more than REST, and easy to read.** A design workspace now models the API in the style the

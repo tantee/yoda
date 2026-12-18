@@ -4,6 +4,7 @@ import { loginLocale } from '~/utils/loginLocale'
 import { requireKeycloak, sessionEnded } from '~/utils/session'
 import { validateEvidence } from '~/utils/portfolio'
 import { validateUpload } from '~/utils/upload'
+import { devMockApi } from '~/utils/devMockApi'
 
 export class UploadError extends Error {
   constructor(public key: string) {
@@ -81,6 +82,9 @@ export function useUpload() {
 
   /** A project file's bytes (fetched with the bearer token), e.g. to show an image or a log on the defect card. */
   async function fetchBlob(attachmentId: string): Promise<Blob> {
+    // Design mockups (`nuxt dev`, /_mockups/...): the page's sample files; always null in a build.
+    const mock = devMockApi()
+    if (mock) return (await mock(`/attachments/${attachmentId}/download`, { responseType: 'blob' })) as Blob
     const res = await fetch(`/api/attachments/${attachmentId}/download`, { headers: await authHeaders() })
     if (!res.ok) throw new UploadError(res.status === 404 ? 'errors.notFound' : 'errors.generic')
     return res.blob()

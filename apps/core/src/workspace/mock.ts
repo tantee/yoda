@@ -405,8 +405,9 @@ export const MOCK_CSP = mockCsp(MOCK_RUNTIME_HASH)
  * `mockFrameDocument` (Yoda's CSP first in the head, the fonts, the base styles, the page, Yoda's script last).
  * `state` is the state shown first. The sanitize runs in the worker thread (`sanitizeIsolated`), once per page.
  */
-export async function mockDocument(stored: string, opts: { lang?: string; state?: string | null } = {}): Promise<string> {
-  return mockFrameDocument(await sanitizedForView(stored), { ...opts, csp: MOCK_CSP, fontCss: embeddedFontCss() })
+export async function mockDocument(stored: string, opts: { lang?: string; state?: string | null; wait?: boolean } = {}): Promise<string> {
+  const { wait, ...frame } = opts
+  return mockFrameDocument(await sanitizedForView(stored, !!wait), { ...frame, csp: MOCK_CSP, fontCss: embeddedFontCss() })
 }
 
 /**
@@ -439,7 +440,8 @@ export function rememberSanitized(stored: string, s: Sanitized): void {
   keep(pageKey(stored), s)
 }
 
-async function sanitizedForView(stored: string): Promise<Sanitized> {
+/** `wait`: the background lane, for a caller that bounds its own queue (the prototype page, re-review of PR #199, L4). */
+async function sanitizedForView(stored: string, wait = false): Promise<Sanitized> {
   const key = pageKey(stored)
   const hit = viewCache.get(key)
   if (hit) {
@@ -450,7 +452,7 @@ async function sanitizedForView(stored: string): Promise<Sanitized> {
   if (failed && failed.until > Date.now()) throw new Error('mock_busy')
   let pending = viewPending.get(key)
   if (!pending) {
-    pending = sanitizeIsolated(stored)
+    pending = sanitizeIsolated(stored, wait ? { wait: true } : {})
       .then(
         (s) => s,
         (err: unknown): Sanitized => {

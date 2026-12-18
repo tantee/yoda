@@ -20,10 +20,12 @@ import { shareAgentTask, withdrawShare } from '../agent-tasks/shares.js'
 import { applyResult, closeApply, draftApply, getApplyView } from '../agent-tasks/apply.js'
 import { addArtifactComment, deleteArtifactComment, listArtifactComments, reviseMockup, saveScreenSpec } from '../agent-tasks/mockups.js'
 import { approveWrite, declineWrite } from '../agent-tasks/write.js'
+import { prototypeScreen } from '../agent-tasks/prototype.js'
 import { setAgentTaskTextOnly } from '../runners/text-only.js'
 import { archivePreset, listEditablePresets, listPresets, savePreset } from '../agent-tasks/presets.js'
 
 const IdParams = z.object({ id: z.string().uuid() })
+const PrototypeQuery = z.object({ screen: z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/).optional() })
 const PresetParams = z.object({ id: z.string().uuid(), presetId: z.string().uuid() })
 
 /** Agent tasks ("ให้ runner ช่วย"): staff only; requesters get 403 before any lookup (D9). */
@@ -263,6 +265,14 @@ export function agentTaskRoutes(app: FastifyInstance): void {
     const { id } = IdParams.parse(request.params)
     await deleteArtifactComment(app.deps, request.me, id)
     return reply.status(204).send()
+  })
+
+  /** 1.100.1: one screen of the task's prototype zip as a page for the sandboxed mock frame (→ `AgentPrototypeScreen`). */
+  app.get('/agent-tasks/:id/prototype', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    const { screen } = PrototypeQuery.parse(request.query ?? {})
+    return prototypeScreen(app.deps, request.me, id, screen ?? null)
   })
 
   /** → the new round. */

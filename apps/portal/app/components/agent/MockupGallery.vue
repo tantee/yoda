@@ -4,8 +4,9 @@ import { agentErrorText } from '~/utils/agentTasks'
 import { mockupScreens } from '~/utils/mockups'
 
 /**
- * A UI mockup's screenshots (1.52) as a gallery: desktop and phone side by side per screen. A picture opens large with
- * its comments; reviewers comment per image while the result is shown. "แก้ตามคอมเมนต์" sends the open comments (and a
+ * A UI mockup's screenshots (1.52) as a gallery: desktop and phone side by side per screen, in a grid that uses the
+ * page's width (1.100.1). A picture opens in the viewer (MockupViewer: nearly full screen, zoom and pan, the screens
+ * one after another, the comments in a side panel); reviewers comment per image while the result is shown. "แก้ตามคอมเมนต์" sends the open comments (and a
  * note) back to the same runner and session as a new round; a kept mockup can be saved to knowledge as the screen spec.
  */
 const props = defineProps<{ task: AgentTask; canDecide: boolean }>()
@@ -17,8 +18,7 @@ const { fetchBlob } = useUpload()
 const { relative } = useDateFormat()
 const urls = ref<Record<string, string>>({})
 const comments = ref<ArtifactComment[]>([])
-const viewing = ref<AgentArtifact | null>(null)
-const viewOpen = computed({ get: () => !!viewing.value, set: (v: boolean) => { if (!v) viewing.value = null } })
+const viewing = ref<string | null>(null)
 const draft = ref('')
 const note = ref('')
 const reviseOpen = ref(false)
@@ -31,6 +31,9 @@ const screens = computed(() => mockupScreens(images.value))
 const canComment = computed(() => props.task.state === 'submitted' || props.task.state === 'accepted')
 const openComments = computed(() => comments.value.filter(c => !c.addressedBy))
 const commentsOf = (id: string) => comments.value.filter(c => c.attachmentId === id)
+/** The clickable prototype (1.100.1): the task handed back `prototype.zip`; core serves its screens for the mock frame. */
+const prototypeBase = computed(() => ((props.task.artifacts ?? []).some(a => a.fileName === 'prototype.zip') ? `/agent-tasks/${props.task.id}/prototype` : null))
+const isPhone = (a: AgentArtifact) => a.fileName.endsWith('-phone.png')
 
 async function loadImages() {
   for (const a of images.value) {
@@ -59,7 +62,7 @@ async function addComment() {
   busy.value = true
   error.value = ''
   try {
-    const c = await api<ArtifactComment>(`/agent-tasks/${props.task.id}/artifact-comments`, { method: 'POST', body: { attachmentId: viewing.value.id, body: draft.value.trim() } })
+    const c = await api<ArtifactComment>(`/agent-tasks/${props.task.id}/artifact-comments`, { method: 'POST', body: { attachmentId: viewing.value, body: draft.value.trim() } })
     comments.value = [...comments.value, c]
     draft.value = ''
   } catch (e) {
@@ -111,25 +114,30 @@ const { me } = useMe()
     <h3 class="agent-card__label">{{ t('agentTasks.mockup.gallery') }}</h3>
     <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mb-2" closable @click:close="error = ''">{{ error }}</v-alert>
     <p v-if="!images.length" class="text-caption text-medium-emphasis mb-1" data-testid="mockup-empty">{{ t('agentTasks.mockup.none') }}</p>
-    <div v-for="s in screens" :key="s.key" class="mockup__screen" data-testid="mockup-screen">
-      <p class="text-body-2 font-weight-medium mb-1">{{ s.title }}</p>
-      <div class="mockup__row">
-        <button
-          v-for="a in s.images"
-          :key="a.id"
-          type="button"
-          class="mockup__tile"
-          :class="{ 'mockup__tile--phone': a.fileName.endsWith('-phone.png') }"
-          :aria-label="t('agentTasks.mockup.open', { title: a.title })"
-          data-testid="mockup-tile"
-          @click="viewing = a"
-        >
-          <img v-if="urls[a.id]" :src="urls[a.id]" :alt="a.title" loading="lazy">
-          <span v-else class="mockup__placeholder text-caption">{{ a.title }}</span>
-          <span v-if="commentsOf(a.id).length" class="mockup__badge" data-testid="mockup-badge">
-            <v-icon icon="mdi-comment-outline" size="12" aria-hidden="true" /> {{ commentsOf(a.id).length }}
-          </span>
-        </button>
+    <div v-if="screens.length" class="mockup__grid">
+      <div v-for="(s, i) in screens" :key="s.key" class="mockup__screen" data-testid="mockup-screen">
+        <p class="mockup__title text-body-2 font-weight-medium mb-1" :title="s.title">
+          <span class="mockup__n">{{ i + 1 }}</span>{{ s.title }}
+        </p>
+        <div class="mockup__row">
+          <button
+            v-for="a in s.images"
+            :key="a.id"
+            type="button"
+            class="mockup__tile"
+            :class="{ 'mockup__tile--phone': isPhone(a), 'mockup__tile--alone': s.images.length === 1 && !isPhone(a) }"
+            :aria-label="t('agentTasks.mockup.open', { title: a.title })"
+            data-testid="mockup-tile"
+            @click="viewing = a.id"
+          >
+            <img v-if="urls[a.id]" :src="urls[a.id]" :alt="a.title" loading="lazy">
+            <span v-else class="mockup__placeholder text-caption">{{ a.title }}</span>
+            <span class="mockup__device" aria-hidden="true"><v-icon :icon="isPhone(a) ? 'mdi-cellphone' : 'mdi-monitor'" size="12" /></span>
+            <span v-if="commentsOf(a.id).length" class="mockup__badge" data-testid="mockup-badge">
+              <v-icon icon="mdi-comment-outline" size="12" aria-hidden="true" /> {{ commentsOf(a.id).length }}
+            </span>
+          </button>
+        </div>
       </div>
     </div>
     <p class="text-caption text-medium-emphasis mb-1">{{ t('agentTasks.mockup.syntheticNote') }}</p>
@@ -157,33 +165,19 @@ const { me } = useMe()
       <span v-if="savedSpec" class="text-caption text-success" data-testid="mockup-spec-saved">{{ t('agentTasks.mockup.specSaved') }}</span>
     </div>
 
-    <AppDialog v-model="viewOpen" size="editor" :title="viewing?.title ?? ''" scrollable data-testid="mockup-viewer">
-      <div v-if="viewing" class="mockup__viewer">
-        <div class="mockup__big">
-          <img v-if="urls[viewing.id]" :src="urls[viewing.id]" :alt="viewing.title">
-        </div>
-        <aside class="mockup__comments" :aria-label="t('agentTasks.mockup.comments')">
-          <h4 class="text-subtitle-2 mb-2">{{ t('agentTasks.mockup.comments') }}</h4>
-          <p v-if="!commentsOf(viewing.id).length" class="text-caption text-medium-emphasis">{{ t('agentTasks.mockup.noComments') }}</p>
-          <ul class="mockup__list">
-            <li v-for="c in commentsOf(viewing.id)" :key="c.id" data-testid="mockup-comment" :class="{ 'mockup__done': c.addressedBy }">
-              <p class="text-body-2 mb-0">{{ c.body }}</p>
-              <span class="text-caption text-medium-emphasis">
-                {{ c.authorName }} · {{ relative(c.createdAt) }}<template v-if="c.addressedBy"> · {{ t('agentTasks.mockup.addressed') }}</template>
-              </span>
-              <v-btn v-if="!c.addressedBy && c.authorId === me?.id" variant="text" size="x-small" color="error" @click="removeComment(c)">{{ t('common.delete') }}</v-btn>
-            </li>
-          </ul>
-          <template v-if="canComment">
-            <v-textarea v-model="draft" :label="t('agentTasks.mockup.addComment')" rows="2" auto-grow maxlength="2000" hide-details class="mb-2" data-testid="mockup-comment-input" />
-            <v-btn color="primary" size="small" variant="flat" :loading="busy" :disabled="!draft.trim()" data-testid="mockup-comment-send" @click="addComment">{{ t('agentTasks.mockup.send') }}</v-btn>
-          </template>
-        </aside>
-      </div>
-      <template #actions>
-        <v-btn variant="text" @click="viewing = null">{{ t('common.close') }}</v-btn>
-      </template>
-    </AppDialog>
+    <AgentMockupViewer
+      v-model="viewing"
+      v-model:draft="draft"
+      :screens="screens"
+      :urls="urls"
+      :comments="comments"
+      :can-comment="canComment"
+      :busy="busy"
+      :me-id="me?.id ?? null"
+      :prototype-base="prototypeBase"
+      @send="addComment"
+      @remove="removeComment"
+    />
 
     <AppDialog v-model="reviseOpen" size="form" :title="t('agentTasks.mockup.reviseTitle')" :busy="busy" data-testid="mockup-revise">
       <p class="text-body-2 mb-2">{{ t('agentTasks.mockup.reviseIntro', { n: openComments.length }) }}</p>
@@ -198,19 +192,20 @@ const { me } = useMe()
 
 <style scoped>
 .mockup { margin-top: 8px; }
-.mockup__screen { margin-bottom: 12px; }
-.mockup__row { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-start; }
-.mockup__tile { position: relative; width: 240px; max-width: 100%; aspect-ratio: 16 / 10; overflow: hidden; border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); border-radius: 6px; background: #fff; padding: 0; cursor: zoom-in; }
-.mockup__tile--phone { width: 90px; aspect-ratio: 9 / 19.5; }
+/* As many screens across as the page has room for (1.100.1): a desktop picture about 400–560 px wide with its phone. */
+.mockup__grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 500px), 1fr)); gap: 16px 20px; margin-bottom: 12px; }
+.mockup__screen { min-width: 0; }
+.mockup__title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mockup__n { display: inline-block; min-width: 20px; margin-right: 6px; padding: 0 5px; border-radius: 4px; text-align: center; font-size: .75rem; background: rgba(31, 95, 191, .1); color: #1F5FBF; }
+.mockup__row { display: flex; gap: 10px; align-items: flex-start; }
+.mockup__tile { position: relative; flex: 1 1 0; min-width: 0; aspect-ratio: 16 / 10; overflow: hidden; border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); border-radius: 6px; background: #fff; padding: 0; cursor: zoom-in; transition: box-shadow .15s, border-color .15s; }
+/* The phone beside it about as tall as the desktop picture. */
+.mockup__tile--phone { flex: 0 0 22%; aspect-ratio: 9 / 19.5; }
+.mockup__tile--alone { flex-basis: 100%; }
+.mockup__tile:hover { border-color: rgba(31, 95, 191, .55); box-shadow: 0 2px 8px rgba(11, 37, 69, .12); }
 .mockup__tile:focus-visible { outline: 2px solid rgb(var(--v-theme-primary)); outline-offset: 2px; }
 .mockup__tile img { width: 100%; height: 100%; object-fit: cover; object-position: top; display: block; }
 .mockup__placeholder { display: flex; align-items: center; justify-content: center; height: 100%; padding: 4px; color: #555; }
+.mockup__device { position: absolute; left: 4px; top: 4px; display: flex; padding: 2px; border-radius: 4px; background: rgba(255, 255, 255, .85); color: #4A5568; }
 .mockup__badge { position: absolute; right: 4px; bottom: 4px; padding: 0 6px; border-radius: 10px; font-size: .75rem; background: rgb(var(--v-theme-primary)); color: rgb(var(--v-theme-on-primary)); }
-.mockup__viewer { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 16px; }
-.mockup__big { max-height: 75vh; overflow: auto; border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); border-radius: 4px; background: #fff; }
-.mockup__big img { width: 100%; height: auto; display: block; }
-.mockup__list { list-style: none; padding: 0; margin: 0 0 8px; }
-.mockup__list li { padding: 6px 0; border-bottom: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); }
-.mockup__done { opacity: .65; }
-@media (max-width: 720px) { .mockup__viewer { grid-template-columns: 1fr; } }
 </style>

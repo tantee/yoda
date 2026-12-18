@@ -19,7 +19,8 @@
     "error": "Something went wrong. Please try again.",
     "close": "Close",
     "send": "Send",
-    "confirm": "Confirm"
+    "confirm": "Confirm",
+    "delete": "Delete"
   },
   "nav": {
     "chat": "Chat",
@@ -5028,7 +5029,37 @@
       "reviseSend": "Send to the runner",
       "saveSpec": "Save as the screen spec",
       "specSaved": "Saved to the project's knowledge",
-      "syntheticNote": "Mockups use sample data only. Comment on a screen to ask for changes."
+      "syntheticNote": "Mockups use sample data only. Comment on a screen to ask for changes.",
+      "viewer": {
+        "count": "Screen {n} of {of}",
+        "pickScreen": "Pick a screen",
+        "device": "Screen size",
+        "desktop": "Desktop",
+        "phone": "Phone",
+        "zoom": "Zoom",
+        "zoomIn": "Zoom in",
+        "zoomOut": "Zoom out",
+        "fit": "Fit width",
+        "original": "Open original",
+        "prototype": "Open prototype (clickable)",
+        "showComments": "Show comments",
+        "hideComments": "Hide comments",
+        "previous": "Previous screen",
+        "next": "Next screen",
+        "loading": "Loading the picture",
+        "stage": "{title}: drag to move, + or − to zoom, left and right arrows for the other screens",
+        "hint": "Drag to move · Ctrl/⌘ + wheel to zoom · ← → other screens · double-click for 100%"
+      },
+      "prototype": {
+        "crumb": "Screen prototype",
+        "context": "The runner's prototype: links in the page go to the other screens",
+        "screen": "Screen",
+        "note": "Shown in a frame with the prototype's scripts off, so buttons and forms do nothing. Sample data only.",
+        "notFound": "This task has no prototype, or the prototype has no such screen.",
+        "busy": "Other pages are being prepared: try again in a moment.",
+        "tooBig": "This page is too large or complex to show: see the screenshots instead.",
+        "retry": "Try again"
+      }
     },
     "wait": {
       "title": "Why no runner takes this task",

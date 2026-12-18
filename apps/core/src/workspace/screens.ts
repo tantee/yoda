@@ -3,7 +3,6 @@ import {
   applyOps,
   diffModels,
   forAi,
-  MOCK_HTML_MAX_BYTES,
   plainModel,
   redactSecretsInProse,
   shown,
@@ -26,7 +25,6 @@ import {
   type WsScreen,
 } from '@yoda/shared'
 import { and, asc, desc, eq, inArray, isNull, ne, notInArray, sql } from 'drizzle-orm'
-import { unzip, type Unzipped } from 'fflate'
 import { z } from 'zod'
 import { forbidden, HttpError, invalidState, notFound } from '../auth/plugin.js'
 import type { Db, Tx } from '../db/client.js'
@@ -44,6 +42,8 @@ import { staffSeesProject } from '../work/queries.js'
 import { bangkokDay } from '../work/briefing.js'
 import { alternativesOf } from './alternatives.js'
 import { sanitizeIsolated } from './mock-isolated.js'
+import { buildPrototypeIsolated, PrototypeRefused } from './prototype-isolated.js'
+import type { ProtoBuild } from './prototype-zip.js'
 import { maskMockData, mockDataProblems, mockDocument, rememberSanitized, storedMock, type MockPeople } from './mock.js'
 import { screenHeldByOther } from './team.js'
 import { aiBlocked, alternativeOf, canEditWorkspace, headOf, lockAlternative, lockWorkspace, putVersion, refoldedSince, requireEdit, versionOf, visibleWorkspace, type WorkspaceDeps, type WorkspaceRow } from './service.js'
@@ -873,7 +873,6 @@ export async function polishScreens(deps: ScreensDeps & { storage: Storage }, me
 
 const FAILED_TASK_STATES = ['failed', 'expired', 'cancelled', 'discarded']
 const PROTOTYPE_MAX_BYTES = 20 * 1024 * 1024
-const INLINE_IMAGE_MAX = 600 * 1024
 
 async function readAll(stream: NodeJS.ReadableStream, max: number): Promise<Buffer> {
   const chunks: Buffer[] = []
@@ -887,67 +886,8 @@ async function readAll(stream: NodeJS.ReadableStream, max: number): Promise<Buff
   return Buffer.concat(chunks)
 }
 
-const IMAGE_TYPES: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml' }
-
-/** A path inside the prototype, resolved from a page's folder (null: outside it, or not a plain relative path). */
-export function protoPath(fromPage: string, ref: string): string | null {
-  const clean = ref.split(/[?#]/)[0]!.trim()
-  if (!clean || /^[a-z][a-z0-9+.-]*:|^\/\//i.test(clean) || clean.startsWith('/')) return null
-  const parts = [...fromPage.split('/').slice(0, -1), ...clean.split('/')]
-  const out: string[] = []
-  for (const p of parts) {
-    if (p === '' || p === '.') continue
-    if (p === '..') {
-      if (!out.length) return null
-      out.pop()
-    } else out.push(p)
-  }
-  return out.join('/')
-}
-
-/**
- * A runner's page made self-contained (§8.2): its relative stylesheets inlined as `<style>`, its relative pictures
- * (in `<img>` and in CSS `url()`) as `data:` pictures when small enough; everything else (scripts, outside files) is
- * left for the sanitizer to drop.
- */
-export function inlinePrototypePage(files: Map<string, Uint8Array>, page: string): string {
-  const html = Buffer.from(files.get(page) ?? new Uint8Array()).toString('utf8')
-  let budget = MOCK_HTML_MAX_BYTES - html.length
-  const dataUri = (path: string | null): string | null => {
-    if (!path) return null
-    const ext = path.split('.').pop()?.toLowerCase() ?? ''
-    const type = IMAGE_TYPES[ext]
-    const bytes = files.get(path)
-    if (!type || !bytes || bytes.length > INLINE_IMAGE_MAX) return null
-    const uri = `data:${type};base64,${Buffer.from(bytes).toString('base64')}`
-    if (uri.length > budget) return null
-    budget -= uri.length
-    return uri
-  }
-  const cssUrls = (css: string, from: string) => css.replace(/url\(\s*(['"]?)([^'")]+)\1\s*\)/gi, (whole, _q: string, ref: string) => {
-    const uri = dataUri(protoPath(from, ref))
-    return uri ? `url(${uri})` : whole
-  })
-  return html
-    .replace(/<link\b[^>]*>/gi, (tag) => {
-      if (!/rel\s*=\s*["']?stylesheet/i.test(tag)) return ''
-      const href = /href\s*=\s*["']([^"']+)["']/i.exec(tag)?.[1]
-      const path = href ? protoPath(page, href) : null
-      const bytes = path ? files.get(path) : undefined
-      if (!path || !bytes || bytes.length > 400_000) return ''
-      return `<style>${cssUrls(Buffer.from(bytes).toString('utf8'), path).replace(/<\//g, '<\\/')}</style>`
-    })
-    .replace(/(<img\b[^>]*?\bsrc\s*=\s*)(["'])([^"']+)\2/gi, (whole, pre: string, q: string, ref: string) => {
-      const uri = dataUri(protoPath(page, ref))
-      return uri ? `${pre}${q}${uri}${q}` : whole
-    })
-    .replace(/(<style\b[^>]*>)([\s\S]*?)(<\/style>)/gi, (_w, a: string, css: string, b: string) => `${a}${cssUrls(css, page)}${b}`)
-    .replace(/(style\s*=\s*")([^"]*)(")/gi, (_w, a: string, css: string, b: string) => `${a}${cssUrls(css.replace(/&quot;/g, '"'), page).replace(/"/g, '&quot;')}${b}`)
-}
-
-const ScreensJson = z.object({
-  screens: z.array(z.object({ key: z.string().max(60), title: z.string().max(200).default(''), path: z.string().max(200) })).max(60),
-})
+// The zip and page work runs in the prototype worker (prototype-isolated.ts); these stay importable from here.
+export { inlinePrototypePage, protoPath } from './prototype-zip.js'
 
 /**
  * Brings finished runner rounds in (§8.2): for each pending round whose agent task handed back, its page from the
@@ -955,8 +895,24 @@ const ScreensJson = z.object({
  * marks and the extra captures, and its screenshots. A task that failed, expired or was dropped marks its rounds
  * failed. Safe to run again: a round is only taken while it is still pending.
  */
-const unzipAsync = (data: Uint8Array, filter: (f: { name: string; originalSize: number }) => boolean) =>
-  new Promise<Unzipped>((resolve, reject) => unzip(data, { filter }, (err, out) => (err ? reject(err) : resolve(out))))
+/**
+ * A runner's prototype zip as stored (null: none, or larger than `PROTOTYPE_MAX_BYTES`). Only read here: the zip is
+ * inflated in the prototype worker (prototype-isolated.ts), never on core's event loop.
+ */
+export async function prototypeBytes(storage: Storage, zip: { storageKey: string; sizeBytes: number }): Promise<Uint8Array | null> {
+  if (zip.sizeBytes > PROTOTYPE_MAX_BYTES) return null
+  try {
+    // The buffer itself, not a copy (re-review of PR #199, M1): one zip-sized allocation, moved to the worker.
+    const b = await readAll(await storage.get(zip.storageKey), PROTOTYPE_MAX_BYTES)
+    return new Uint8Array(b.buffer, b.byteOffset, b.byteLength)
+  } catch (err) {
+    if (err instanceof Error && err.message === 'file_too_large') return null
+    throw err
+  }
+}
+
+/** What a round's note says when the prototype worker refused the zip or the page. */
+const roundNote = (reason: string) => (['zip_too_large', 'zip_too_many', 'mock_too_large'].includes(reason) ? 'mock_too_large' : reason === 'page_missing' ? 'page_missing' : reason === 'mock_timeout' ? 'mock_timeout' : 'import_failed')
 
 /** Pending runner rounds of a workspace with their task's state (cheap: one query). */
 async function pendingRunnerRounds(db: Conn, workspaceId: string) {
@@ -1042,29 +998,28 @@ async function importTaskRounds(deps: WorkDeps & { storage: Storage }, ws: Works
       .from(attachments)
       .where(and(eq(attachments.agentTaskId, taskId), isNull(attachments.purgedAt)))
     const zip = files.find((f) => f.fileName === 'prototype.zip')
-    let entries = new Map<string, Uint8Array>()
-    if (zip && zip.sizeBytes <= PROTOTYPE_MAX_BYTES) {
-      const bytes = await readAll(await deps.storage.get(zip.storageKey), PROTOTYPE_MAX_BYTES)
-      let total = 0
-      // Off the event loop (fflate's workers). No entry bigger than 5 MB, 40 MB in all, 500 entries (a zip bomb stops here).
-      const raw = await unzipAsync(new Uint8Array(bytes), (f) => {
-        total += f.originalSize
-        return f.originalSize <= 5 * 1024 * 1024 && total <= 40 * 1024 * 1024 && !f.name.endsWith('/')
-      })
-      entries = new Map(Object.entries(raw).slice(0, 500).map(([k, v]) => [k.replace(/^prototype\//, ''), v]))
+    const keys = [...new Set(rounds.map((r) => runnerKey(r.key)))]
+    // Read, inflated and made self-contained in the prototype worker's turn (security review of PR #199, B1, M1).
+    let built: ProtoBuild = { screens: [], pages: {} }
+    let zipRefused: string | null = null
+    if (zip) {
+      try {
+        built = await buildPrototypeIsolated(() => prototypeBytes(deps.storage, zip), { keys, max: 60, view: false }, { wait: true })
+      } catch (err) {
+        if (!(err instanceof PrototypeRefused) && !(err instanceof Error && err.message === 'mock_timeout')) throw err
+        zipRefused = err.message
+      }
     }
-    const listed = entries.get('screens.json') ? ScreensJson.safeParse(JSON.parse(Buffer.from(entries.get('screens.json')!).toString('utf8') || '{}')) : null
     for (const r of rounds) {
       const k = runnerKey(r.key)
-      const entry = listed?.success ? listed.data.screens.find((s) => s.key === k) : undefined
-      const page = entry ? protoPath('', entry.path) : null
+      const built1 = built.pages[k]
       let html: string | null = null
       let note: string | null = null
       const states: { id: string; label: string }[] = []
-      if (page && entries.has(page)) {
+      if (built1 && 'html' in built1) {
         try {
           // In a worker with a time limit: a runner's page is untrusted and may be built to be slow to parse (M3).
-          const clean = await sanitizeIsolated(inlinePrototypePage(entries, page), { wait: true })
+          const clean = await sanitizeIsolated(built1.html, { wait: true })
           html = storedMock(clean)
           // Values shaped like real identifiers (fixtures or seed data a runner copied) are masked, as for sketches (L2).
           const problems = mockDataProblems(html, (people ??= await projectPeople(db, ws)))
@@ -1073,7 +1028,7 @@ async function importTaskRounds(deps: WorkDeps & { storage: Storage }, ws: Works
             note = 'masked'
           } else rememberSanitized(html, clean)
           const marks = [...html.matchAll(/data-state="([^"]+)"/g)].flatMap((m) => m[1]!.split(/\s+/)).filter(Boolean)
-          const variants = (listed?.success ? listed.data.screens : []).filter((s) => s.key.startsWith(`${k}--`)).map((s) => ({ id: s.key.slice(k.length + 2), label: s.title || s.key.slice(k.length + 2) }))
+          const variants = built.screens.filter((s) => s.key.startsWith(`${k}--`)).map((s) => ({ id: s.key.slice(k.length + 2), label: s.title || s.key.slice(k.length + 2) }))
           for (const v of [...variants, ...marks.map((id) => ({ id, label: id }))]) {
             const id = v.id.toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 24)
             if (id && /^[a-z]/.test(id) && !states.some((x) => x.id === id) && states.length < 6) states.push({ id, label: v.label.slice(0, 120) })
@@ -1082,7 +1037,7 @@ async function importTaskRounds(deps: WorkDeps & { storage: Storage }, ws: Works
           const why = err instanceof Error ? err.message : ''
           note = ['mock_too_large', 'mock_too_complex', 'mock_timeout'].includes(why) ? why : 'import_failed'
         }
-      } else note = 'page_missing'
+      } else note = roundNote(zipRefused ?? (built1 && 'refused' in built1 ? built1.refused : 'page_missing'))
       const images = files.filter((f) => f.fileName.startsWith(`${k}-`) && /-(desktop|phone)\.png$/.test(f.fileName)).map((f) => f.id)
       const status = html ? 'ready' : images.length ? 'ready' : 'failed'
       const res = await db
