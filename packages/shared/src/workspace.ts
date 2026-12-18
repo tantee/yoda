@@ -1364,12 +1364,25 @@ export function srsBlock(s: string): string {
  * A workspace document carries no machine note (1.100.0 re-review 2, RRM1): every `<!--` and `-->` that model text
  * brings in gets a zero-width space, so no reader can take one as a note's start or end (the portal strips
  * `<!--meta …-->`, and an escaped `\\<!--meta` in prose closed by a `-->` in an example would remove the text between).
- * A diagram keeps its `-->` arrows: only `<!--` is broken there.
+ * A diagram keeps its `-->` arrows: only `<!--` is broken there. HTML also ends a comment at `--!>` (1.100.2, re-review 3
+ * RRRL2), broken the same way. The portal puts the marks back when a reader copies the text (`withNoteMarks`).
  */
 export function noNoteMarks(s: string, part: 'md' | 'mermaid' = 'md'): string {
   const out = s.replace(/<!--/g, '<!-\u200b-')
-  return part === 'md' ? out.replace(/-->/g, '-\u200b->') : out
+  return part === 'md' ? out.replace(/--(!?)>/g, '-\u200b-$1>') : out
 }
+
+/**
+ * The text as the model wrote it (1.100.2, re-review 3 RRRL1): the zero-width space `noNoteMarks` put into `<!--`,
+ * `-->` and `--!>` taken out again, so code copied from a document is the code shown (`while (i-->0)`, an XML comment).
+ * Only those three marks change: a zero-width space anywhere else (a Thai word break) stays.
+ */
+export function withNoteMarks(s: string): string {
+  return s.replace(/<!-\u200b-/g, '<!--').replace(/-\u200b-(!?)>/g, '--$1>')
+}
+
+/** Whether a text holds a mark `noNoteMarks` breaks (the document then says so under the example). */
+export const hasNoteMarks = (s: string): boolean => /<!--|--!?>/.test(s)
 
 /** The SRS cut at its diagrams: Markdown, and Mermaid made by code from the model (the only diagrams drawn). */
 export type SrsPart = { kind: 'md'; text: string } | { kind: 'mermaid'; code: string }

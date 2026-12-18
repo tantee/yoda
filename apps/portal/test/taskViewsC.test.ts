@@ -140,6 +140,9 @@ describe('phase C helpers', () => {
       expect(page).not.toMatch(/<MarkdownView(?![^>]*:links)[^>]*:diagrams/)
       const view = readFileSync(new URL('../app/components/MarkdownView.vue', import.meta.url), 'utf8')
       expect(view).toContain("markdownSegments(props.source ?? '', { links: props.links, notes: false })")
+      // 1.100.2: a copy puts the marks back (withNoteMarks), so copied code is the code shown.
+      expect(view).toContain('<div @copy="onCopy">')
+      expect(view).toMatch(/const text = withNoteMarks\(sel\)[\s\S]*setData\('text\/plain', text\)/)
     })
   })
   it('a workspace document is cut only at its own ## headings: an element named riskScore stays in the API section (re-review RL2)', () => {

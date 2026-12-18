@@ -4,6 +4,16 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.100.2 — 2026-12-19
+
+**Copied example code is the code shown.** Since 1.100.0 the requirements and design documents put a zero-width space
+into every `<!--` and `-->` that model text brings in, so no reader takes it as a machine note. That space also went
+into code copied from the page: an XML comment in an API example no longer parsed, and `while (i-->0)` was a syntax
+error. The portal now puts the marks back when text is copied from a document (only those marks: a zero-width space
+anywhere else, such as a Thai word break, stays). The downloaded document keeps the space, and says so under an example
+that holds such a mark; the design-model JSON has the exact text. HTML's other comment end, `--!>`, is broken the same
+way. No migration.
+
 ## 1.100.1 — 2026-12-19
 
 **UI mockups you can read: a full-screen viewer, bigger thumbnails, and the clickable prototype.** No migration; no
