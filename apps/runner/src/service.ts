@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir, userInfo } from 'node:os'
 import { dirname, join } from 'node:path'
 
@@ -213,4 +213,23 @@ function launchd(action: string | undefined, args: string[], spec: ServiceSpec, 
 function notInstalled(say: (l: string) => void): number {
   say('yoda-runner: the service is not installed (yoda-runner service install)')
   return 1
+}
+
+/**
+ * 1.99.0 (security review of PR #194, L3): the PATH the installed service runs with (its unit or plist), so tool
+ * detection finds the engine and commands the service will, not the installing shell's. Null: no service here.
+ */
+export function installedServicePath(platform: NodeJS.Platform, home: string, read: (p: string) => string = (p) => readFileSync(p, 'utf8')): string | null {
+  let text: string
+  try {
+    text = read(platform === 'darwin' ? plistPath(home) : platform === 'linux' ? unitPath(home) : '')
+  } catch {
+    return null
+  }
+  if (platform === 'darwin') {
+    const m = /<key>PATH<\/key><string>([^<]*)<\/string>/.exec(text)
+    return m ? m[1]!.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&') : null
+  }
+  const m = /^Environment="PATH=((?:[^"\\]|\\.)*)"$/m.exec(text)
+  return m ? m[1]!.replace(/\\(.)/g, '$1') : null
 }

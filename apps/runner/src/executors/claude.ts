@@ -275,6 +275,7 @@ export function claudeExecutor(
       if (input.agent || input.code) env.PATH = agentPath(env.PATH ?? '', [input.dir, ...(input.extraDirs ?? []).map((d) => d.path)])
       // 1.79.0: the run's sandboxed checks (`yoda-check`) come first on the agent's PATH.
       if (input.code?.pathDirs?.length) env.PATH = [...input.code.pathDirs, env.PATH ?? ''].join(delimiter)
+      if (input.agent?.pathDirs?.length) env.PATH = [...input.agent.pathDirs, env.PATH ?? ''].join(delimiter)
       // 1.81.0: the pinned token saver: its bare name finds it (a folder of the runner's first), no telemetry, its savings
       // in the run's file.
       const saverLink = saver ? await installSaverLink(saver) : null

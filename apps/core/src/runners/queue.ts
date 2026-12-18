@@ -121,8 +121,11 @@ async function runnerReasons(
   return out
 }
 
-/** `GET /runner-queue`: staff. */
-export async function runnerQueue(db: Db, me: Me, now = new Date()): Promise<RunnerQueue> {
+/**
+ * `GET /runner-queue`: staff. `only` (1.99.0, the agent task cards): just these agent tasks (no workflow tasks), still
+ * only those in projects `me` may see here.
+ */
+export async function runnerQueue(db: Db, me: Me, now = new Date(), only?: { agentTaskIds: string[] }): Promise<RunnerQueue> {
   if (!me.isStaff) throw forbidden()
   const all = me.isAdmin
   const memberOf = all
@@ -163,9 +166,16 @@ export async function runnerQueue(db: Db, me: Me, now = new Date()): Promise<Run
     .innerJoin(projects, eq(projects.id, agentTasks.projectId))
     .leftJoin(workItems, eq(workItems.id, agentTasks.workItemId))
     .leftJoin(people, eq(people.id, agentTasks.createdBy))
-    .where(and(eq(agentTasks.route, 'runner'), inArray(agentTasks.state, ['approval', 'queued', 'running'])))
+    .where(
+      and(
+        eq(agentTasks.route, 'runner'),
+        inArray(agentTasks.state, ['approval', 'queued', 'running']),
+        only ? inArray(agentTasks.id, only.agentTaskIds.length ? only.agentTaskIds : ['00000000-0000-0000-0000-000000000000']) : undefined,
+      ),
+    )
     .orderBy(agentTasks.createdAt)
     .limit(ITEM_LIMIT * 2)
+  // Security review of PR #194, L2: the queue's own visibility rule holds for `only` too (not left to the caller).
   const agentVisible = agentRows.filter((r) => visibleProject(r.a.projectId)).slice(0, ITEM_LIMIT)
 
   // Workflow AI tasks for runners: open and unassigned on the current step, or with a running run.
@@ -190,6 +200,8 @@ export async function runnerQueue(db: Db, me: Me, now = new Date()): Promise<Run
         inArray(tasks.state, ['open', 'in_progress']),
         eq(workItems.state, 'active'),
         eq(tasks.stepKey, workItems.currentStepKey),
+        // The agent task cards ask about their own tasks only.
+        only ? sql`false` : undefined,
       ),
     )
     .orderBy(tasks.createdAt)
@@ -375,6 +387,18 @@ export async function runnerQueue(db: Db, me: Me, now = new Date()): Promise<Run
   const shown = all
     ? list
     : list.filter((r) => r.owner.id === me.id || r.owner.isAdmin || ownerInAny(r, memberOf!, members))
+  // Security review of PR #194, L1: a runner the viewer is not shown (its owner shares no project with them) is not
+  // named in the reasons either; the reason itself stays (e.g. its owner is not a member of the task's project).
+  if (!all) {
+    const named = new Set(shown.map((r) => r.row.id))
+    for (const it of items) {
+      it.reasons = it.reasons.map((r) => {
+        if (!r.runnerId || named.has(r.runnerId)) return r
+        const { runner: _runner, runnerId: _id, ...rest } = r
+        return rest
+      })
+    }
+  }
   const runnerViews: QueueRunner[] = shown
     .sort((a, b) => Number(b.online) - Number(a.online) || a.row.name.localeCompare(b.row.name))
     .map((r) => ({

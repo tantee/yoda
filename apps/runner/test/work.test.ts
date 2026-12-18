@@ -5,6 +5,7 @@ import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { RunnerConfig } from '../src/config.js'
+import { TOOLCHAIN_IMAGE } from '../src/check-tool.js'
 import { McpToolError, type CoreClient } from '../src/core.js'
 import { fakeExecutor, type FakeRun } from '../src/executors/index.js'
 import { escalatedText, giveBackCategoryOf, heartbeatInterval, MAX_ESCALATED, NO_CODE_CHANGES, safeStepPath, workTask } from '../src/work.js'
@@ -979,7 +980,8 @@ describe('workTask (agent task)', () => {
     )
     expect(res).toMatchObject({ status: 'submitted' })
     expect(seen!.input).toBe('สรุปการประชุม')
-    expect(seen!.agent).toEqual({ exec: false, web: false, knowledge: false, files: true, toolRules: ['Bash(soffice:*)'], write: null, infraChange: false })
+    // Security review of PR #194, B1: a tag's host commands (set by hand) only for a task that may run commands.
+    expect(seen!.agent).toEqual({ exec: false, web: false, knowledge: false, files: true, toolRules: [], write: null, infraChange: false })
     expect(seen!.prompt).toContain('./out/')
     expect(seen!.prompt).toContain('notes.txt')
     const attached = fake.named('attach_artifact').map((c) => c.args)
@@ -990,6 +992,70 @@ describe('workTask (agent task)', () => {
     expect(submit.agent.report).toContain('notes.bin (unknown format)')
     expect(submit.agent.partial).toBeNull()
     expect(runDirs()).toEqual([])
+  })
+
+  it('1.99.0 (security review of PR #194, B1): a sandboxed tag runs its commands with yoda-check run in the container; host rules only with exec', async () => {
+    fake.capability = 'agent'
+    fake.agent = { presetKey: 'analysis', outputs: ['report', 'artifact'], exec: true, timeoutMinutes: 30, maxCostUsd: 2, artifactFormat: 'md', needs: ['python', 'office'], agendaId: null }
+    fake.code = { ...fake.code, repos: [], branch: 'yoda/abcd1234-agent' }
+    const calls: string[][] = []
+    const container = async (engine: string, args: string[]) => {
+      calls.push([engine, ...args])
+      return { code: 0, signal: null, stdout: 'null', stderr: '', timedOut: false, aborted: false, spawnError: null }
+    }
+    let seen: { prompt: string; agent?: { toolRules?: string[]; pathDirs?: string[] }; tool?: string; ro: boolean } | undefined
+    const tools = RunnerConfig.parse({ ...cfg(), token: TOKEN, pullCheckImage: false, agentTools: { python: ['sandbox'], office: ['Bash(soffice --headless --convert-to:*)'] } })
+    const res = await workTask(
+      {
+        cfg: tools,
+        core,
+        container,
+        executor: fakeExecutor((input) => {
+          const bin = (input.agent as { pathDirs?: string[] }).pathDirs?.[0]
+          seen = { prompt: input.prompt, agent: input.agent as never, tool: bin ? readFileSync(join(bin, 'yoda-check.json'), 'utf8') : undefined, ro: false }
+          writeFileSync(join(input.dir, 'out', 'result.md'), '# ok')
+          return { ok: true, summary: 'done <!--yoda-result {"summary":"ok","confidence":"high"}-->', needsHuman: false }
+        }),
+      },
+      { taskId: TASK_ID },
+    )
+    expect(res).toMatchObject({ status: 'submitted' })
+    expect(seen!.agent!.toolRules).toEqual(['Bash(soffice --headless --convert-to:*)', 'Bash(yoda-check run:*)'])
+    expect(seen!.agent!.toolRules).not.toContain('Bash(python3:*)')
+    expect(seen!.prompt).toContain('yoda-check run python3')
+    const step = (JSON.parse(seen!.tool!) as { checks: { name: string; steps: { argv: string[] }[] }[] }).checks[0]!
+    expect(step.name).toBe('run')
+    const argv = step.steps[0]!.argv
+    expect(argv.join(' ')).toContain('--network none')
+    expect(argv).toContain(TOOLCHAIN_IMAGE.python)
+    // The run folder read-only, out/ writable; nothing of the home or the runner's config.
+    const mounts = argv.flatMap((a, i) => (argv[i - 1] === '-v' ? [a] : []))
+    expect(mounts.some((m) => m.endsWith(':ro') && !m.includes('/out:'))).toBe(true)
+    expect(mounts.some((m) => /\/out:[^:]+\/out$/.test(m))).toBe(true)
+    expect(calls.some((c) => c[1] === 'info')).toBe(true)
+    expect(runDirs()).toEqual([])
+  })
+
+  it('1.99.0: a sandboxed tag on a machine without the engine gives the task back (never runs it on the host)', async () => {
+    fake.capability = 'agent'
+    fake.agent = { presetKey: 'analysis', outputs: ['report'], exec: true, timeoutMinutes: 30, maxCostUsd: 2, needs: ['python'], agendaId: null }
+    fake.code = { ...fake.code, repos: [], branch: 'yoda/abcd1234-agent' }
+    let ran = false
+    const res = await workTask(
+      {
+        cfg: RunnerConfig.parse({ ...cfg(), token: TOKEN, agentTools: { python: ['sandbox'] } }),
+        core,
+        container: async () => ({ code: 1, signal: null, stdout: '', stderr: 'Cannot connect to the Docker daemon', timedOut: false, aborted: false, spawnError: null }),
+        executor: fakeExecutor(() => {
+          ran = true
+          return { ok: true, summary: 'x', needsHuman: false }
+        }),
+      },
+      { taskId: TASK_ID },
+    )
+    expect(ran).toBe(false)
+    expect(res).toMatchObject({ status: 'environment' })
+    expect((res as { error: string }).error).toContain('sandbox for the tool tag(s) python is not available')
   })
 
   it('a write task (phase 5): changes one repo on its own branch; the runner commits, pushes, opens the MR and reports the branch', async () => {

@@ -5029,6 +5029,34 @@
       "saveSpec": "Save as the screen spec",
       "specSaved": "Saved to the project's knowledge",
       "syntheticNote": "Mockups use sample data only. Comment on a screen to ask for changes."
+    },
+    "wait": {
+      "title": "Why no runner takes this task",
+      "noTool": "No online runner has the {tool} tool (\"{task}\" needs it)",
+      "allOld": "The online runners are older than {version}, which this task needs",
+      "whatToDo": "What to do:",
+      "more": "See every runner in the queue",
+      "fix": {
+        "tool": {
+          "browser": "The runner's owner installs Docker or Podman (a Mac or a Linux server) and runs this on the runner machine: it tests that screens really render in the sandbox (the first time it downloads about 1 GB)",
+          "office": "The runner's owner installs Docker or Podman, names an image with LibreOffice or pandoc (toolImages.office in the runner's config) and runs this on the runner machine: office files are then made in the sandbox",
+          "python": "The runner's owner installs Docker or Podman and runs this on the runner machine: Python then runs in the sandbox (no network, only the task's folder). The first time it downloads about 1 GB",
+          "node": "The runner's owner installs Docker or Podman and runs this on the runner machine: Node.js then runs in the sandbox (no network, only the task's folder). The first time it downloads about 1 GB"
+        },
+        "toolOther": "The runner's owner adds the {tool} tool, with the commands it allows, to the runner's config.json",
+        "upgrade": "The runner's owner updates the runner on its machine",
+        "repo": "The runner's owner adds the repo {repo} to the runner on its machine",
+        "onDemand": "Set the runner to unattended on the Runners page, or have its owner run this task on the machine",
+        "start": "The runner's owner starts the runner on its machine",
+        "no_runner": "Add a runner on the Runners page (Add runner)",
+        "runner_no_write": "The runner's owner turns on agentWrite in its config.json, and an admin gives it the agent-write capability on the Runners page",
+        "runner_owner_cannot_write": "A runner that changes repos must belong to a DEV or PM of the project",
+        "runner_not_member": "Add the runner's owner to the project",
+        "runner_paused": "Its owner or an admin resumes it on the Runners page",
+        "all_paused": "An admin resumes the runners on the Runners page (settings)",
+        "runner_no_capability": "Turn on the \"{capability}\" capability for the runner on the Runners page",
+        "runner_personal": "An admin allows personal subscriptions to work unattended on the Runners page (settings)"
+      }
     }
   },
   "testEnv": {

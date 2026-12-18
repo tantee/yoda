@@ -353,20 +353,33 @@ make a new version; tasks keep the version they started with. Details:
 
 Since 1.24.0 runner agents also hand back files: meeting agendas and minutes, slide decks, reports and diagrams,
 translations, document reviews and data analyses. Presets (yours and the built-in ones) may offer file formats; Word,
-PowerPoint, Excel and PDF need a runner whose owner listed office tools in its config, data analysis needs Python.
+PowerPoint, Excel and PDF need a runner with the `office` tool tag, data analysis needs `python`. Since 1.99.0 runners
+find their tool tags themselves when they are set up ([install guide, Tool tags](install.md#tool-tags-199)) and turn
+on only those whose commands run in their sandbox container (Docker or Podman, no network, only the task's folder);
+a `python` the owner turns on by hand on the machine itself runs as that person, so the runner gives it only to
+projects that allow agent commands. A waiting task's card says which tag no runner has and what to run.
 The files stay drafts until someone keeps the result, and are never shown to requesters. Minutes never record a
 decision themselves: keeping them proposes each decision on its discussion for a PM to record. Details:
 [operations guide, section 8](../operations.md#8-runners).
 
 **UI mockups (1.52).** The **ออกแบบหน้าจอ (UI mockup)** preset (DEV, SA and PM of a project, and workflow steps) hands
 back screenshots, a prototype zip, a video and a design note. It runs on runners 1.52+ whose owner declared the
-`browser` tool tag (`"agentTools": { "browser": [] }`) and has Docker or Podman: the runner renders the pages in its
+`browser` tool tag and Docker or Podman (since 1.99.0 the runner tests the engine and turns the tag on itself:
+`yoda-runner tools`; on a Mac or a Linux server, rootless engines and arm64 included): the runner renders the pages in its
 checks sandbox (`verifySandbox`, `verifyMemory`, `verifyCpus`) from the `mockupImage` image (default
-`mcr.microsoft.com/playwright:v1.49.1-noble`), with the network only to install Playwright (`verifyInstallNetwork`)
+`mcr.microsoft.com/playwright:v1.49.1-noble`, pinned by digest), with the network only to install Playwright (`verifyInstallNetwork`)
 and never while rendering. A revision round (*แก้ตามคอมเมนต์*) goes to the runner of the earlier round first, for the
 runner-affinity window (**Runners → settings**), which keeps that folder and agent session for 7 days.
 
-### File templates
+### Why an agent task waits (1.99)
+
+A runner task that waits in the queue says why on its card, in the team's language, the way a runner's claim would
+decide it: *no online runner has the browser tool ("ออกแบบหน้าจอ" needs it)*, *the online runners are older than
+1.52.0*, or, with several runners, the reason of the one closest to taking it (a busy runner before one without a
+tool, before one whose owner is not in the project) and a link to the rest in the runner queue. Under it is what to do
+and, when it is a command on the runner machine, the command (`yoda-runner tools enable browser`,
+`yoda-runner upgrade`, `yoda-runner setup` for a missing repository). Nothing shows while some runner may take it.
+
 
 Since 1.30.0 **AI** has a **template library** (แม่แบบไฟล์ของแผนก): upload a file once with a name, a key and a
 description (Markdown, HTML, SVG, Mermaid, CSV, PDF, Word, PowerPoint or Excel, up to 20 MB). A workflow step

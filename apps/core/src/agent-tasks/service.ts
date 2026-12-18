@@ -14,6 +14,7 @@ import {
   type AgentOrigin,
   type AgentResult,
   type AgentTaskList,
+  type WaitReason,
   type Me,
   type StepFilesState,
   RUNNER_AGENT_FILES_VERSION,
@@ -583,9 +584,29 @@ export async function listAgentTasks(db: Conn, me: Me, workItemId: string): Prom
   return listView(db, me, item.projectId, rows)
 }
 
+/**
+ * Why each queued runner task of `rows` waits (1.99.0): the runner queue's reasons, as a claim would decide them, so
+ * the task card says why no runner takes it (a missing tool tag, an old runner, a repo it does not have) instead of
+ * only "รอคิว". Computed only when one waits (the queue reads every runner). `me` already sees the tasks' projects.
+ */
+async function waitReasonsFor(db: Conn, me: Me, rows: AgentTaskRow[]): Promise<Map<string, WaitReason[]>> {
+  const ids = rows.filter((r) => r.state === 'queued' && r.route === 'runner').map((r) => r.id)
+  if (!ids.length || !me.isStaff) return new Map()
+  // Imported here: the queue imports this module.
+  const { runnerQueue } = await import('../runners/queue.js')
+  const queue = await runnerQueue(db as Db, me, new Date(), { agentTaskIds: ids })
+  return new Map(queue.items.filter((i) => i.kind === 'agent' && i.state === 'queued').map((i) => [i.id, i.reasons]))
+}
+
+/** The views of `rows`, each queued runner task with why it waits. */
+async function viewsWithWaits(db: Conn, me: Me, rows: AgentTaskRow[]): Promise<AgentTask[]> {
+  const [views, waits] = await Promise.all([toViews(db, rows), waitReasonsFor(db, me, rows)])
+  return views.map((v) => (waits.has(v.id) ? { ...v, waitReasons: waits.get(v.id) } : v))
+}
+
 async function listView(db: Conn, me: Me, projectId: string, rows: AgentTaskRow[]): Promise<AgentTaskList> {
   const [tasksView, minutes, online, [p], grant] = await Promise.all([
-    toViews(db, rows),
+    viewsWithWaits(db, me, rows),
     projectMonthMinutes(db, projectId),
     runnersOnline(db, projectId),
     db.select({ budget: projects.runnerMinutesBudget }).from(projects).where(eq(projects.id, projectId)),
@@ -623,15 +644,15 @@ export async function listAgendaAgentTasks(db: Conn, me: Me, agendaId: string): 
     if (!sees.has(r.projectId)) sees.set(r.projectId, await canSeeProject(db, me, r.projectId))
     if (sees.get(r.projectId)) seen.push(r)
   }
-  return toViews(db, seen)
+  return viewsWithWaits(db, me, seen)
 }
 
-/** One agent task for staff who see its project. */
+/** One agent task for staff who see its project (a queued runner task with why it waits). */
 export async function getAgentTask(db: Conn, me: Me, id: string): Promise<AgentTask> {
   if (!me.isStaff) throw forbidden()
   const [row] = await db.select().from(agentTasks).where(eq(agentTasks.id, id))
   if (!row || !(await canSeeProject(db, me, row.projectId))) throw notFound()
-  return (await toViews(db, [row]))[0]!
+  return (await viewsWithWaits(db, me, [row]))[0]!
 }
 
 /** Locks the agent task's project (share), then the task row; 404 when gone or not visible to `me`. */

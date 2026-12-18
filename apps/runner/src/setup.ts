@@ -16,6 +16,7 @@ import {
   type RawInstance,
 } from './config.js'
 import type { Prompter } from './prompt-io.js'
+import { applyDetection, changeLines, detectTools, type DetectDeps } from './tool-detect.js'
 
 export type SetupDeps = {
   env: NodeJS.ProcessEnv
@@ -27,6 +28,8 @@ export type SetupDeps = {
   has?: (cmd: string) => boolean
   /** Whether a directory is a git work tree (tests replace it). */
   isGitDir?: (dir: string) => boolean
+  /** 1.99.0: detect the tool tags and opt in (the CLI always passes it; none: no detection). */
+  detect?: DetectDeps
 }
 
 export type SetupOptions = {
@@ -40,6 +43,8 @@ export type SetupOptions = {
   name?: string
   /** Always a new instance (instance add). */
   add?: boolean
+  /** Tool tags never to enable (`--no-tool`). */
+  noTools?: string[]
 }
 
 export const commandExists = (cmd: string) => spawnSync(cmd, ['--version'], { stdio: 'ignore', timeout: 20_000 }).status === 0
@@ -231,6 +236,12 @@ export async function runSetup(deps: SetupDeps, opts: SetupOptions = {}): Promis
   else file.instances.push(instance)
   if (file.instances.length > 1 && file.maxConcurrent === undefined) {
     file.maxConcurrent = file.instances.reduce((n, i) => n + (i.maxConcurrent ?? 1), 0)
+  }
+  // 6. The tool tags this machine can do (1.99.0): opted in to, never one set by hand taken away.
+  if (deps.detect) {
+    const off = [...(Array.isArray(file.agentToolsOff) ? (file.agentToolsOff as string[]) : []), ...(opts.noTools ?? [])]
+    say('yoda-runner: detecting the tool tags this machine can do (agentTools; opt out with --no-tool TAG). Their commands run in the sandbox container: the first time this may download about 1 GB per image')
+    for (const l of changeLines(applyDetection(file, await detectTools(file, deps.detect, { skip: off }), { off: opts.noTools ?? [] }))) say(l)
   }
   writeConfigFile(configPath(deps.env), file)
   say(`yoda-runner: saved instance "${name}" (${coreUrl}, token ${maskToken(token)}, ${Object.keys(repos).length} repos) in ${configPath(deps.env)}`)

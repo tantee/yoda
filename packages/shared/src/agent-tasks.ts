@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { machineNotes, stripMachineNotes } from './machine-notes.js'
 import { ResolutionReport } from './conflicts.js'
 import { AgentApplySummary } from './agent-apply.js'
+import { WaitReason } from './runner-queue.js'
 
 const uuid = z.string().uuid()
 const Localized = z.object({ th: z.string(), en: z.string() })
@@ -1001,6 +1002,11 @@ export const AgentTask = z.object({
   reason: z.string().nullable(),
   result: AgentResult.nullable(),
   run: AgentTaskRun.nullable(),
+  /**
+   * 1.99.0: why a queued runner task waits, as the claim would decide it (the runner queue's reasons): the task's own
+   * reason, or one per online runner, or `ready`. Only on queued runner tasks, for staff.
+   */
+  waitReasons: z.array(WaitReason).optional(),
   /** Runner minutes spent on this task (all runs, rounded up). */
   minutes: z.number().int(),
   costUsd: z.number().nullable(),

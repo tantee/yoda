@@ -62,11 +62,13 @@ export const firstError = (text: string) =>
  * Makes sure `image` is on this machine for `engine`: present, pulled, or pulled without credentials when the
  * engine's credential helper is what failed (`env` then holds the config to use with it). `ok: false` with why not.
  */
-export async function ensureImage(engine: 'docker' | 'podman', image: string, env: NodeJS.ProcessEnv, opts: { timeoutMs?: number } = {}): Promise<ImageReady> {
+export async function ensureImage(engine: 'docker' | 'podman', image: string, env: NodeJS.ProcessEnv, opts: { timeoutMs?: number; noPull?: boolean } = {}): Promise<ImageReady> {
   const run = (args: string[], extra: Record<string, string> = {}, timeoutMs = 60_000) => runProcess(engine, args, { cwd: tmpdir(), env: { ...env, ...extra }, stdin: '', timeoutMs })
   const inspect = await run(['image', 'inspect', '--format', '{{.Id}}', image])
   if (inspect.spawnError) return { ok: false, why: `${engine} could not be started (${inspect.spawnError}): is it on the runner's PATH?` }
   if (inspect.code === 0) return { ok: true, env: {}, pulled: false, cleanup: async () => undefined }
+  // 1.99.0 (security review of PR #194, M2): `yoda-runner tools` and the upgrade only look; nothing is downloaded.
+  if (opts.noPull) return { ok: false, why: `${image} is not on this machine yet (not downloaded: run yoda-runner tools detect)` }
   const timeoutMs = opts.timeoutMs ?? 15 * 60_000
   const pull = await run(['pull', image], {}, timeoutMs)
   if (pull.code === 0) return { ok: true, env: {}, pulled: true, cleanup: async () => undefined }

@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { basename, join, relative } from 'node:path'
+import { basename, join, relative, sep } from 'node:path'
 import { startGitBroker, type GitBroker } from './git-broker.js'
 import { claudeAutoModeSupport } from './executors/claude.js'
 import { classifyGitRemote, giveBackOfErrno, redactGiveBack, type GiveBackCategory, type GiveBackCause, ARTIFACT_MAX_BYTES, ARTIFACT_MAX_FILES, artifactFormatOf, artifactMaxFiles, artifactNotes, evidenceContentType, evidenceUrlProblem, redactLog, splitAgentResult, splitDigest, type AgentResult, type PackSession, type RecordConventionInput, type SessionDigest, type RunnerCapability, type RunnerPartialCode, type RunTests, type RunUsage, type StepFile, UI_MOCKUP_CAPTURE_MINUTES } from '@yoda/shared'
@@ -21,6 +21,7 @@ import { CHECK_ENV_NOTE, committedEnvNote, maskedEnvLikelyCause, swapInEnvFiles,
 import { CODE_GIT_RULES, codeBashDenials, codeBuildRules, policyNote, type BuildHeld } from './build-tools.js'
 import { agentChecksNote, bakeChecks, checkCommands, checkHome, fetchPaths, imageFor, inferChecks, installCheckTool, type CheckTool } from './check-tool.js'
 import { ensureImage } from './sandbox-image.js'
+import { prepareToolSandbox, splitToolRules, type ToolSandbox } from './tool-sandbox.js'
 import { childEnv } from './executors/types.js'
 import { issueRefOf, leftoverCommitMessage, type LeftoverChange } from './commit-message.js'
 import { checksSummary, planChecks, retryPrompt, runChecks, type Check, type ChecksPlan } from './verify.js'
@@ -210,6 +211,17 @@ async function listFiles(dir: string, depth = 2): Promise<string[]> {
  * `ARTIFACT_MAX_FILES` and 20 MB each, originals before their PDF renders (so `previewOf` finds them), titled from the
  * result note's `artifacts`. Returns what was attached and what was skipped (for the report).
  */
+/** Is `path` (resolved) inside `dir` (resolved), and `dir` itself no link? */
+async function realPathInside(dir: string, path: string): Promise<boolean> {
+  try {
+    if (!(await lstat(dir)).isDirectory()) return false
+    const [d, p] = await Promise.all([realpath(dir), realpath(path)])
+    return p.startsWith(d + sep)
+  } catch {
+    return false
+  }
+}
+
 export async function uploadOutFiles(
   core: Pick<CoreClient, 'attachArtifact'>,
   runId: string,
@@ -234,7 +246,14 @@ export async function uploadOutFiles(
       continue
     }
     const path = join(outDir, f)
-    const size = (await stat(path)).size
+    // 1.99.0: a sandboxed tool (tool-sandbox.ts) writes in out/ too, and can make links: plain files only, under a
+    // real out/ (a link is never followed out of the run folder).
+    const st = await lstat(path).catch(() => null)
+    if (!st?.isFile() || !(await realPathInside(outDir, path))) {
+      skipped.push(`${f} (not a plain file)`)
+      continue
+    }
+    const size = st.size
     if (size > ARTIFACT_MAX_BYTES || size === 0) {
       skipped.push(`${f} (${size === 0 ? 'empty' : 'over 20 MB'})`)
       continue
@@ -457,6 +476,8 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
   let keptBranch = ''
   /** 1.79.0: the agent's `yoda-check` for this run (removed when the run ends, with its home and log). */
   let checkTool: CheckTool | null = null
+  /** 1.99.0: an agent task's sandboxed tool tags (`yoda-check run`, tool-sandbox.ts). */
+  let toolSandbox: ToolSandbox | null = null
   /** 1.80.0: the run's supervisor (a code run's permission prompts), its MCP server, and when the agent's time ends. */
   let supervisor: Supervisor | null = null
   /**
@@ -758,7 +779,24 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
       // A revision this runner did not keep starts a fresh session: the earlier round's prototype (in in/) is unpacked
       // into mock/ first, safely (the agent cannot run unzip), so the agent changes those pages instead of starting over.
       const unpacked = mockup?.revisionOf && !keptMock ? await unpackPrototype(join(runDir, 'in'), inputs, join(runDir, 'mock'), (m) => log(`run ${runId}: ${m}`)) : false
-      const toolRules = (agent.needs ?? []).flatMap((t) => cfg.agentTools?.[t] ?? [])
+      // 1.99.0 (security review of PR #194, B1): a sandboxed tag's commands run in the checks' container
+      // (`yoda-check run`); a tag's host commands, set by hand, only when the task may run commands (agentExec).
+      const split = splitToolRules(agent.needs ?? [], cfg.agentTools, agent.exec)
+      const toolRules = [...split.host]
+      if (split.heldBack.length) log(`run ${runId}: the host commands of ${split.heldBack.join(', ')} are not allowed: this task may not run commands (the project's agentExec)`)
+      if (split.sandboxed.length) {
+        toolSandbox = await prepareToolSandbox(cfg, {
+          runId,
+          runDir,
+          tags: split.sandboxed,
+          readOnly: agentSpaces.map(({ ws }) => ws.dir),
+          ...(deps.container ? { run: deps.container } : {}),
+          ...(process.getuid ? { uid: process.getuid(), gid: process.getgid?.() } : {}),
+          log: (m) => log(`run ${runId}: ${m}`),
+        })
+        toolRules.push('Bash(yoda-check run:*)')
+        log(`run ${runId}: ${split.sandboxed.join(', ')} in the sandbox (${toolSandbox.image}): yoda-check run ${toolSandbox.commands.join(' | ')}`)
+      }
       const agentInput = {
           dir: runDir,
           prompt: buildAgentPrompt(pack, runId, {
@@ -774,6 +812,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
             resolve: resolve && merge ? { itemBranch: resolve.itemBranch, targetBranch: resolve.targetBranch, conflicted: merge.conflicted } : null,
             ...(mockup ? { mockup: true } : {}),
             ...(unpacked ? { mockupUnpacked: true } : {}),
+            ...(toolSandbox ? { sandboxTools: toolSandbox.commands } : {}),
           }),
           timeoutMs: Math.min(cfg.maxTurnsMinutes, agent.timeoutMinutes) * 60_000,
           signal,
@@ -783,6 +822,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
             knowledge,
             files: withFiles || inputs.length > 0 || !!agent.agendaId,
             toolRules,
+            ...(toolSandbox ? { pathDirs: [toolSandbox.tool.bin] } : {}),
             write: writable?.dir ?? null,
             infraChange: agent.presetKey === 'infra-change',
             ...(mockup ? { mockup: true } : {}),
@@ -798,6 +838,9 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
         result = await runAgent(agentInput, false)
       }
       await session?.close()
+      // The sandbox's containers stop before the runner reads what the agent left (out/, mock/).
+      await toolSandbox?.cleanup()
+      toolSandbox = null
       if (result.notStarted) throw new EnvironmentError(result.summary, true, 'agent_missing')
       if (result.sessionLost) return await lost('the agent session is gone')
       if (ended.signal.aborted) {
@@ -1478,6 +1521,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
     clearInterval(heartbeat)
     await session?.close(0)
     await checkTool?.cleanup().catch(() => undefined)
+    await toolSandbox?.cleanup().catch(() => undefined)
     // The real .env files back (before a kept worktree is recorded or a worktree removed).
     for (const p of envSwap?.restore() ?? []) log(`run ${runId}: could not put back the real .env file ${p}; the runner tries again at its next start`)
     await supervisor?.close().catch(() => undefined)
@@ -1491,7 +1535,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
       await removeRunState(cfg, runId)
       // Before the worktree: its cleanup removes the run folder only when it is empty.
       for (const d of [stepIn, stepOut, evidenceDir]) if (d) await rm(d, { recursive: true, force: true }).catch(() => undefined)
-      for (const d of [join(cfg.workRoot, runId, 'check-home'), join(cfg.workRoot, runId, 'check-fetch'), join(cfg.workRoot, runId, 'fetch-home'), join(cfg.workRoot, runId, 'agent-checks.log'), join(cfg.workRoot, runId, 'agent-checks.log.pids')]) await rm(d, { recursive: true, force: true }).catch(() => undefined)
+      for (const d of [join(cfg.workRoot, runId, 'check-home'), join(cfg.workRoot, runId, 'check-fetch'), join(cfg.workRoot, runId, 'fetch-home'), join(cfg.workRoot, runId, 'agent-checks.log'), join(cfg.workRoot, runId, 'agent-checks.log.pids'), join(cfg.workRoot, runId, 'agent-tools.log'), join(cfg.workRoot, runId, 'agent-tools.log.pids')]) await rm(d, { recursive: true, force: true }).catch(() => undefined)
       if (workspace && keepForFollowUp) {
         // D9: left for a follow-up (the sweep removes it when core says the work is done, or for the disk cap).
         const ws = workspace

@@ -6,7 +6,7 @@ import type { AppDeps } from '../src/app.js'
 import { AiFailed, AiGateway } from '../src/ai/gateway.js'
 import { chatReasonOf, listAiFailures, providerErrorClass, purgeAiFailures, recordAiFailure, redactSecrets } from '../src/ai/failures.js'
 import { claimAgentTask } from '../src/agent-tasks/runs.js'
-import { createProjectAgentTask } from '../src/agent-tasks/service.js'
+import { createProjectAgentTask, getAgentTask, listProjectAgentTasks } from '../src/agent-tasks/service.js'
 import { ensurePersonalConversation } from '../src/chat/service.js'
 import { agentRuns, agentTasks, aiFailures, people, projectMembers, projectRepos, projects, runners } from '../src/db/schema.js'
 import { InlineJobQueue } from '../src/jobs/queue.js'
@@ -129,7 +129,9 @@ describe('runner queue: why an agent task waits (same gates as the claim)', () =
     await deps.db.delete(runners).where(eq(runners.id, off.runner.id))
     const rc = await runner(outsider, 'theirs', ['agent'])
     await poll(rc, ['tnh-his/his-service', 'tnh-his/his-ui'])
-    expect(await reasonsOf(id)).toEqual([{ code: 'runner_not_member', runner: 'theirs' }])
+    // Security review of PR #194, L1: the outsider's runner is not named to dev (who is not shown it); an admin sees its name.
+    expect(await reasonsOf(id)).toEqual([{ code: 'runner_not_member' }])
+    expect(await reasonsOf(id, admin)).toEqual([{ code: 'runner_not_member', runner: 'theirs' }])
     await deps.db.update(projects).set({ runnerMinutesBudget: 1 }).where(eq(projects.id, projectId))
     const mine = await runner(dev, 'mine', ['agent'])
     await poll(mine, ['tnh-his/his-service', 'tnh-his/his-ui'])
@@ -244,5 +246,57 @@ describe('AI failure log', () => {
     } finally {
       await app.close()
     }
+  })
+})
+
+describe('agent task cards: why a queued task waits (1.99.0)', () => {
+  const pollTools = (rc: RunnerCtx, tools: string[]) =>
+    listAvailableTasks(deps as never, rc, { agent: { repos: ['tnh-his/his-service', 'tnh-his/his-ui'], unanchored: true, tools, write: false }, files: true })
+  const waitsOf = async (id: string) => (await listProjectAgentTasks(deps.db, dev, projectId)).tasks.find((t) => t.id === id)?.waitReasons
+
+  it('a task that needs the browser tool says which runner lacks it, on the list and on its own, until a runner has it', async () => {
+    const id = await askRunner()
+    // A UI mockup needs `browser` (§5.2); the chat task is made to need it here.
+    await deps.db.update(agentTasks).set({ needs: ['browser'] }).where(eq(agentTasks.id, id))
+    // No runner at all, then one that never polled.
+    expect(await waitsOf(id)).toEqual([{ code: 'no_runner' }])
+    let rc = await runner(dev, 'mac', ['agent'])
+    expect(await waitsOf(id)).toEqual([{ code: 'runner_not_polled', runner: 'mac', runnerId: rc.runner.id }])
+    expect(await pollTools(rc, [])).toEqual([])
+    const reasons = [{ code: 'runner_tool', tool: 'browser', runner: 'mac', runnerId: rc.runner.id }]
+    expect(await waitsOf(id)).toEqual(reasons)
+    expect((await getAgentTask(deps.db, dev, id)).waitReasons).toEqual(reasons)
+    // Two runners, two reasons (the card shows the closest one).
+    const other = await runner(admin, 'srv', ['agent'])
+    await pollTools(other, ['office'])
+    expect((await waitsOf(id))?.map((r) => `${r.runner}:${r.code}:${r.tool}`).sort()).toEqual(['mac:runner_tool:browser', 'srv:runner_tool:browser'])
+    // The runner opts in to browser: it may take the task now.
+    rc = await fresh(rc)
+    expect((await pollTools(rc, ['browser'])).map((t) => t.taskId)).toEqual([id])
+    expect(await waitsOf(id)).toEqual([{ code: 'ready', runner: 'mac', runnerId: rc.runner.id }])
+  })
+
+  it('security review of PR #194, L1: a runner whose owner shares no project with the viewer is not named', async () => {
+    const id = await askRunner()
+    const rc = await runner(outsider, 'far', ['agent'])
+    await pollTools(rc, [])
+    // The outsider is in no project of dev's: the reason stays, the runner's name and id do not.
+    expect(await waitsOf(id)).toEqual([{ code: 'runner_not_member' }])
+    // An admin sees every runner by name.
+    expect((await runnerQueue(deps.db, admin, new Date(), { agentTaskIds: [id] })).items[0]!.reasons).toEqual([{ code: 'runner_not_member', runner: 'far', runnerId: rc.runner.id }])
+  })
+
+  it('security review of PR #194, L2: asking about given tasks keeps the queue\'s own visibility rule', async () => {
+    const id = await askRunner()
+    const staffElsewhere = await person('elsewhere')
+    expect((await runnerQueue(deps.db, staffElsewhere, new Date(), { agentTaskIds: [id] })).items).toEqual([])
+  })
+
+  it('only queued runner tasks carry reasons', async () => {
+    const id = await askRunner()
+    await deps.db.update(agentTasks).set({ state: 'cancelled' }).where(eq(agentTasks.id, id))
+    await runner(dev, 'mac', ['agent'])
+    const t = (await listProjectAgentTasks(deps.db, dev, projectId)).tasks.find((x) => x.id === id)!
+    expect(t.waitReasons).toBeUndefined()
   })
 })

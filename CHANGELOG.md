@@ -4,6 +4,54 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.99.0 — 2026-12-18
+
+**Runner tool tags you can see, and that turn themselves on.** A UI mockup sat at "รอคิว" for hours because no
+runner had `"agentTools": { "browser": [] }` in its config, and nothing said so. Now the task says why it waits, and
+runners find their tool tags themselves.
+
+- **Why a queued agent task waits, on its card.** The task card (work item, project, meeting and chat) shows the
+  reason no runner takes it, as the claim would decide it, in the team's language: *no online runner has the browser
+  tool ("ออกแบบหน้าจอ (UI mockup)" needs it)*, *the online runners are older than 1.52.0*, or, with several runners,
+  the reason of the closest one (busy, then paused or on demand, then a missing tool, version or repo, then an owner
+  outside the project) with a link to the rest in the runner queue. Under it: what to do, and the command to run on
+  the runner machine (`yoda-runner tools enable browser`, `yoda-runner upgrade`, `yoda-runner setup`). Nothing shows
+  while some runner may take it. `GET /agent-tasks/:id` and the agent task lists carry `waitReasons` for queued
+  runner tasks (staff). A runner the viewer is not shown on the runner queue (its owner shares no project with them)
+  is not named in the reasons, here or in `GET /runner-queue`.
+- **Runners detect their tool tags, and turn on only what runs sandboxed.** `yoda-runner setup` (and the
+  installer's setup) and the new `yoda-runner tools detect` test what the machine can do in its container engine and
+  turn on `browser` (Docker or Podman that runs the mockup image headless, tested for real), and `python`, `node`
+  and `office` as `["sandbox"]`: their commands run in the checks' sandbox container (`yoda-check run python3 …`), in
+  the tag's image (`toolImages`; defaults: the digest-pinned `python:3.12-bookworm` and `node:22-bookworm`; office
+  needs an owner's image with LibreOffice or pandoc), with no network, only the task's folder (read-only except
+  `out/`), the checks' limits and the task's `.env` files masked. Without an engine they are never turned on: a
+  `python3`, `node`, `soffice` or `pandoc` on the machine is reported with how to turn it on by hand.
+- **Host tools only by hand, and only where agent commands are allowed.** `yoda-runner tools enable python --host`
+  (or `node`, `office`) writes host rules after a warning: **they let an agent task run that program on the machine
+  as the runner's user, unsandboxed (its files, network and credentials)**. The runner now applies a tag's host rules
+  only to a task that may run commands (`project.agentExec`); before, `agentTools` rules applied to any task that
+  needed the tag. Office host rules are LibreOffice's headless conversion only (pandoc can run Lua filters).
+- **The owner's choices stay.** A tag set by hand, or an auto tag whose rules were changed in any way (narrowed too),
+  is never removed or rewritten. Deleting a tag the runner added is an opt-out: it goes to `agentToolsOff` and is not
+  added again. Opt out also with `--no-tool TAG` (installer, setup, `tools detect`) or `yoda-runner tools disable
+  TAG`; `yoda-runner tools enable TAG` tests one now.
+- **Looking downloads nothing.** `yoda-runner tools` (list) and the upgrade (`tools detect --quick`) only look: the
+  engine answers and the image is already here. No pull, no container run, no rewrite of the config by `list`; what
+  they cannot tell stays as it is. Setup and `tools detect` say they may download about 1 GB per image. The default
+  `mockupImage` is pinned by digest. Detection looks with the PATH of the installed service, and changes the config
+  under a lock file.
+- **Screens render on a Linux runner with rootless engines.** The renderer asks the engine with `info` and learns
+  whether it is rootless: rootless Podman now runs the capture with `--userns=keep-id` (with only `--user`, the
+  container could not write its screenshots into the mounted folder: *Permission denied*), rootless Docker without
+  `--user` (its root is the runner's user). Checked on Linux arm64 with rootful Docker and rootless Podman (cgroup
+  v2); the Playwright image is published for amd64 and arm64.
+
+Upgrade: core and portal as usual; runners with `yoda-runner upgrade` (it looks at the tags and restarts the
+service), then `yoda-runner tools detect` to test and turn on the sandboxed tags. A runner whose `agentTools` gave
+`python` or `office` host commands by hand keeps them, now only for projects with agent commands; to sandbox them
+instead, `yoda-runner tools disable python` and `yoda-runner tools enable python`. No migration.
+
 ## 1.98.1 — 2026-12-18
 
 **Teammates in a workspace: the re-review's lows.** Five small fixes from the security re-review of #193 and the rest

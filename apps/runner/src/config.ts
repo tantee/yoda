@@ -1,4 +1,4 @@
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, closeSync, copyFileSync, mkdirSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { z } from 'zod'
@@ -248,6 +248,12 @@ export const InfraConfig = z
   .strict()
 export type InfraConfig = z.infer<typeof InfraConfig>
 
+/**
+ * The renderer's image, pinned by digest (security review of PR #194, M2: detection may pull it, so a moved tag never
+ * changes what runs). The digest of the multi-arch list (amd64 and arm64) of `v1.49.1-noble`.
+ */
+export const DEFAULT_MOCKUP_IMAGE = 'mcr.microsoft.com/playwright:v1.49.1-noble@sha256:70e367e0cbf60340a5b5fd562f6247a34eb3196efab9f88a3dd56482d9fe09d2'
+
 export const RunnerConfig = z.object({
   /** The Yoda instance this config is for (`instances[].name` in the config file). */
   name: z.string().default('default'),
@@ -399,6 +405,21 @@ export const RunnerConfig = z.object({
    */
   agentTools: z.record(z.string().regex(/^[a-z][a-z0-9-]{0,39}$/, 'lowercase tag'), z.array(z.string().min(1))).default({}),
   /**
+   * 1.99.0 (tool-detect.ts): the tags in `agentTools` the runner added itself because it found the machine can do
+   * them (setup, `yoda-runner tools detect`, upgrade). Only these does a later detection take away again, and only
+   * while their rules are exactly the ones it wrote; a tag set or changed by hand is never touched, and an auto tag the
+   * owner deleted from `agentTools` goes to `agentToolsOff` (security review of PR #194, M1).
+   */
+  agentToolsAuto: z.array(z.string().regex(/^[a-z][a-z0-9-]{0,39}$/)).default([]),
+  /** 1.99.0: tags the owner opted out of (`--no-tool`, `yoda-runner tools disable`, deleting an auto tag): never added by detection. */
+  agentToolsOff: z.array(z.string().regex(/^[a-z][a-z0-9-]{0,39}$/)).default([]),
+  /**
+   * 1.99.0 (tool-sandbox.ts): the image a sandboxed tool tag (`"python": ["sandbox"]`) runs its commands in, per tag.
+   * Defaults: `python` and `node` the checks' digest-pinned toolchain images; `office` has none (set an image with
+   * LibreOffice or pandoc to sandbox it).
+   */
+  toolImages: z.record(z.string().regex(/^[a-z][a-z0-9-]{0,39}$/), z.string().min(1).max(300)).default({}),
+  /**
    * Take agent tasks that write to a repository (phase 5: Write tests): the agent changes files in that repository only,
    * then the runner commits, pushes a `yoda/agent-*` branch and opens a merge request through core. Core also needs
    * the `agent-write` capability on this runner (set in the portal). Off by default.
@@ -410,7 +431,7 @@ export const RunnerConfig = z.object({
    * rendering). `mockupPlaywright`: the Playwright version installed into the run folder when the image has none
    * (`npm`, with the network only when `verifyInstallNetwork` allows it); match the image's version.
    */
-  mockupImage: z.string().min(1).max(300).default('mcr.microsoft.com/playwright:v1.49.1-noble'),
+  mockupImage: z.string().min(1).max(300).default(DEFAULT_MOCKUP_IMAGE),
   mockupPlaywright: z.string().regex(/^\d+\.\d+\.\d+$/).default('1.49.1'),
   /** Infra runners only: the credentials the collectors use (see `InfraConfig`). */
   infra: InfraConfig.optional(),
@@ -493,6 +514,43 @@ export function writeConfigFile(path: string, file: RawFile): void {
   writeFileSync(tmp, `${JSON.stringify(file, null, 2)}\n`, { mode: 0o600 })
   chmodSync(tmp, 0o600)
   renameSync(tmp, path)
+}
+
+/**
+ * 1.99.0 (security review of PR #194, L6): reads the file, changes it with `change` and writes it, under a lock file
+ * beside it (`<file>.lock`, created exclusively; one older than a minute is a crashed writer's and is taken over), so
+ * two commands that change it at once (`tools detect` and `instance add`) do not lose one's change. Gives up after
+ * about 10 seconds.
+ */
+export function updateConfigFile<T>(env: NodeJS.ProcessEnv, change: (file: RawFile, path: string) => T): T {
+  const path = configPath(env)
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
+  const lock = `${path}.lock`
+  const until = Date.now() + 10_000
+  let fd: number | null = null
+  while (fd === null) {
+    try {
+      fd = openSync(lock, 'wx', 0o600)
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw new ConfigError(`cannot lock ${path}: ${(err as Error).message}`)
+      try {
+        if (Date.now() - statSync(lock).mtimeMs > 60_000) rmSync(lock, { force: true })
+      } catch {
+        // gone meanwhile
+      }
+      if (Date.now() > until) throw new ConfigError(`${path} is being changed by another yoda-runner command (${lock}); try again`)
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100)
+    }
+  }
+  try {
+    const loaded = readConfigFile(env)
+    const out = change(loaded.file, loaded.path)
+    writeConfigFile(loaded.path, loaded.file)
+    return out
+  } finally {
+    closeSync(fd)
+    rmSync(lock, { force: true })
+  }
 }
 
 /**
