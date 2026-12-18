@@ -14,7 +14,7 @@ export type SseConnection = { start: () => void; stop: () => void }
  * the next reconnect. `onReconnect` runs after every reconnect (not the first connect), to catch up on what was
  * missed. Call `start` / `stop` yourself (or use `useLiveEvents`, which ties them to the component).
  */
-export function sseConnection(path: string, onEvent: (e: SseEvent) => void, onReconnect?: () => void): SseConnection {
+export function sseConnection(path: string, onEvent: (e: SseEvent) => void, onReconnect?: () => void, onState?: (up: boolean) => void): SseConnection {
   const $keycloak = requireKeycloak(useNuxtApp().$keycloak as Keycloak | null)
   let stopped = true
   let controller: AbortController | null = null
@@ -59,6 +59,7 @@ export function sseConnection(path: string, onEvent: (e: SseEvent) => void, onRe
       delay = 1000
       if (connectedBefore) onReconnect?.()
       connectedBefore = true
+      onState?.(true)
       const reader = res.body.getReader()
       const decoder = new TextDecoder()
       let buffer = ''
@@ -73,7 +74,10 @@ export function sseConnection(path: string, onEvent: (e: SseEvent) => void, onRe
     } catch {
       // fall through to reconnect
     }
-    if (controller === mine) reconnectLater()
+    if (controller === mine) {
+      onState?.(false)
+      reconnectLater()
+    }
   }
 
   return {
@@ -94,8 +98,11 @@ export function sseConnection(path: string, onEvent: (e: SseEvent) => void, onRe
   }
 }
 
-/** Streams /api/stream for the component's lifetime (see `sseConnection`). */
-export function useLiveEvents(onEvent: (e: LiveEvent) => void, onReconnect?: () => void): void {
+/**
+ * Streams /api/stream for the component's lifetime (see `sseConnection`). `onState` (1.98.0) hears when the stream is up
+ * and when it dropped (a page that must stay fresh looks again by itself meanwhile).
+ */
+export function useLiveEvents(onEvent: (e: LiveEvent) => void, onReconnect?: () => void, onState?: (up: boolean) => void): void {
   if (devMockApi()) return
   const conn = sseConnection(
     '/api/stream',
@@ -109,6 +116,7 @@ export function useLiveEvents(onEvent: (e: LiveEvent) => void, onReconnect?: () 
       }
     },
     onReconnect,
+    onState,
   )
   onMounted(() => conn.start())
   onBeforeUnmount(() => conn.stop())

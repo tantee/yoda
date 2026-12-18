@@ -4,6 +4,73 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.98.0 — 2026-12-18
+
+**Teammates in a workspace (phase 1).** The requirements and design workspaces are no longer one person's: the owner
+(the step's assignee), a PM or an admin adds up to 8 project members as co-editors, who edit, chat with the AI and pin
+while the owner keeps agreeing versions and handing in the step. Everyone sees who is here and what they have open,
+the page refreshes itself when someone else saves, the AI chat is one shared thread taking one turn at a time, and a
+mock screen edited by hand is held for its editor. Migration `0109_workspace_teammates` (the `workspace_members` and
+`workspace_screen_locks` tables, the workspace's `owner_id` and `turn_person_id`, the notice kind `workspace_team`).
+Design: [workspace teammates](docs/design/workspace-teammates.md) (approved 2026-12-18, D1–D15). Screenshots:
+`docs/design/screenshots/workspace-teammates-1.98/`.
+
+- **Who is on the team.** The team bar above the workspace names the owner and the co-editors; the owner, a PM or an
+  admin adds a person who is a member of the project (staff, not already on it, at most 8: `not_project_member`,
+  `already_member`, `already_owner`, `team_full`) with an optional note, and removes them; a teammate may leave. The
+  BA, PM and SA of the project who could already edit are listed apart, as before. A co-editor edits, asks the AI,
+  pins, works the hand editor and reads every version, but does not agree a version, send questions to the requester,
+  send back, rebase the design, take over a screen or hand in the step (D5): one task and one owner per step.
+- **Reassigning keeps the team.** When the step's task goes to another person, the new assignee becomes the owner and
+  the team stays; the previous owner stays a co-editor for 7 days (D12), which the new owner may make permanent
+  (*keep*) or end. Teammates get an in-Yoda notice.
+- **Access ends at once.** Every workspace route checks the team row on each request: a removed teammate, one whose
+  7 days ran out, one who left the project, an archived project, or an item past the step edits nothing (403/404),
+  and a removed person's running AI turn is stopped. A teammate of one workspace has no right in any other.
+- **Presence.** Avatars of the people on the page now (a heartbeat every 15 s, gone after 30 s), what tab and element
+  each has open and whether they are editing it, with small rings beside story map and tree ids someone else has open.
+  Presence is held in memory and goes out on the live stream to the project's staff; it carries only a tab name and
+  an element id (`US-3`), checked against fixed patterns.
+- **Live refresh.** A version saved, agreed or reverted by someone else, a team change, a screen lock or an AI turn
+  reloads the workspace through the existing live stream (debounced; never under an open editor, which says a newer
+  version arrived). When the stream is down the page looks again every 20 seconds and says it is offline.
+- **One shared chat, one turn at a time.** The chat is the workspace's single thread; each message shows its writer.
+  While someone's AI turn runs, everyone sees who asked and the AI's steps, and the box waits; the asker, the owner or
+  a PM may stop it (`POST /workspaces/:id/turn/stop`). The existing budgets apply (60 turns a day per workspace, 120
+  per person).
+- **@mentions.** Typing `@` in the chat offers the owner, the co-editors and the role editors; each person mentioned
+  (at most 8) gets a notice that also reaches email, LINE or Telegram. Being added to a team is the only other notice
+  that leaves Yoda (D11); removals, reassignments and turns stay in Yoda.
+- **Per-person history.** The history names each version's author with their colour and filters by person; the agree
+  button says who edited the main line since the last agreed version, and whether the AI did.
+- **A soft lock per screen in the hand editor.** Opening the hand editor holds that mock screen for 2 minutes,
+  refreshed while editing; others see the lock in the screen list and cannot save the screen meanwhile
+  (`screen_locked`, with the holder's name). The owner, a PM or an admin may take it over, which is recorded.
+- **Every edit names its base's revision** (review of #187, R1). `POST /workspaces/:id/ops` and the hand save
+  (`POST /workspaces/:id/screens/hand`) require `rev`, the `headRev` the page read with `base`. Without it they are
+  refused with 400 `rev_required` (the page says to reload). A fold into the base since the page read it (a teammate's
+  or another tab's edit) counts as changed since, so the hand save now checks it as the operations did. A page opened
+  before the upgrade sends no `rev` on a hand save: reload it.
+- **Limits.** Adding, keeping and removing teammates: 20 an hour per person; heartbeats: 8 a minute (beyond that
+  they are dropped quietly); screen locks: 12 a minute; stopping a turn: 5 a minute.
+- **Security review of #193.**
+  - Reassigning a step after a kept previous owner's 7 days ran out no longer fails: the old row ends first, and a
+    nightly sweep ends expired rows (B1). Event hooks run in their own savepoint, so a team update can never fail an
+    assignment.
+  - Stopping the AI's first draft stops it, instead of freeing its slot while it runs. A lost turn's slot is freed
+    only if it is still that turn's (M1).
+  - A person whose step was taken away (role or membership removed, item moved, handed to the AI) is not brought back
+    as a kept teammate by the next assignment (M2).
+  - Lows: screen locks only for screens the workspace has, and stale ones pruned nightly (L1). A hidden tab lets its
+    screen lock run out, and the BA, PM or SA may take a lock over (L2). Each stream caches its project check for
+    progress and presence events (L3). Presence is swept, limited per person per workspace, and leaving and the
+    candidate list are rate limited (L4). A queued edit keeps the version it was made on (L5).
+- **Rolling back below 1.98.0.** Older releases ignore the new tables and columns: co-editors lose access (only the
+  assignee and the BA, PM and SA edit, as before) and their versions keep their author. `workspace_team` notices stay
+  in the notification list.
+- **Upgrading.** Reload workspace pages left open across the upgrade: a page from 1.97.x sends a hand save without
+  `rev` and is refused (400) until it is reloaded.
+
 ## 1.97.1 — 2026-12-18
 
 **Hard risks hidden in builtins that store code, and behind wrappers, go to a person.** Security re-review 4 of #188

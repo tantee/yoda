@@ -452,6 +452,8 @@ export type StepProfile<T> = {
    * lookups are logged as theirs. None for a background step (its progress goes to the project's staff).
    */
   actorId?: string | null
+  /** 1.98.0: the progress goes to the project's staff even with an actor (a workspace turn: the team watches it). */
+  progressToProject?: boolean
   /** Read-only tools of this step alone (the re-plan's read_phase, 1.65.0), added to the shared ones. */
   tools?: ToolSet
 }
@@ -826,7 +828,7 @@ async function loop<T>(
       discussionId: p.subject.discussionId ?? null,
       subjectWorkItemId: p.subject.workItemId ?? null,
       agendaItemId: p.subject.agendaItemId ?? null,
-      personId: p.actorId ?? null,
+      personId: p.progressToProject ? null : (p.actorId ?? null),
       startedAt: row.startedAt,
     },
     prior ?? undefined,

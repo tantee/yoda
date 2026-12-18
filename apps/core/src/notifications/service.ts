@@ -15,6 +15,8 @@ export type NotifyInput = {
   dedupeKey: string | null
   /** A meeting invite, update or cancellation (1.68.0): the .ics the email channel attaches. */
   ics?: string | null
+  /** 1.98.0: shown in Yoda only, never sent on an outside channel (a teammate removed, the owner changed). */
+  inAppOnly?: boolean
 }
 
 /**
@@ -23,9 +25,10 @@ export type NotifyInput = {
  * `notify-deliver` job. Both go out after the transaction commits (runWork).
  */
 export async function notify(ctx: WorkCtx, input: NotifyInput): Promise<void> {
+  const { inAppOnly, ...row } = input
   const rows = await ctx.tx
     .insert(notifications)
-    .values(input)
+    .values(row)
     .onConflictDoNothing({
       target: [notifications.personId, notifications.dedupeKey],
       where: sql`${notifications.dedupeKey} is not null`,
@@ -40,7 +43,7 @@ export async function notify(ctx: WorkCtx, input: NotifyInput): Promise<void> {
     conversationId: null,
     personId: input.personId,
   })
-  if (ctx.channels.length && (await resolveChannels(ctx.tx, ctx.channels, input.personId, input.kind)).length) {
+  if (!inAppOnly && ctx.channels.length && (await resolveChannels(ctx.tx, ctx.channels, input.personId, input.kind)).length) {
     ctx.jobs.push({ name: 'notify-deliver', id: rows[0]!.id })
   }
 }

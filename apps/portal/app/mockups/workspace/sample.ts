@@ -1,4 +1,4 @@
-import { applyOps, diffModels, emptyModel, MOCK_RUNTIME, mockCsp, mockFrameDocument, plainModel, srsChecks, srsMarkdown, srsParts, type RequesterAsk, type WorkspaceDocument, type WorkspaceFullView, type WorkspaceMockDoc, type WorkspaceModel, type WorkspacePlainView, type WorkspaceScreenRound, type WsOp } from '@yoda/shared'
+import { applyOps, diffModels, emptyModel, MOCK_RUNTIME, mockCsp, mockFrameDocument, plainModel, srsChecks, srsMarkdown, srsParts, type RequesterAsk, type WorkspaceDocument, type WorkspaceFullView, type WorkspaceMockDoc, type WorkspaceModel, type WorkspacePlainView, type WorkspaceScreenRound, type WorkspaceTeamPart, type WsOp } from '@yoda/shared'
 
 /**
  * Sample data for the requirements workspace screenshots (1.89.0): an OPD follow-up booking requirement built with the
@@ -150,8 +150,8 @@ export function sampleView(o: { noAi?: boolean; line?: boolean; ask?: boolean; d
   const v = baseView(o)
   if (!o.line) return v
   // An alternative looked at: its own version 8, forked from version 6.
-  v.versions.push({ n: 8, summary: 'ทางเลือก: เลื่อนนัดผ่าน LINE OA แทนหน้าเว็บ', source: 'chat', authorKind: 'ai', authorName: 'วิภา ทองดี', agreedAt: null, agreedByName: null, agreedByEditor: false, added: 1, changed: 2, removed: 0, createdAt: at(18), alternativeId: ALT })
-  v.messages.push({ id: 'm3', authorKind: 'person', authorName: 'วิภา ทองดี', text: 'ลองอีกแบบ: ให้ผู้ป่วยเลื่อนนัดผ่าน LINE OA แทนหน้าเว็บ', versionN: null, steps: [], alternativeId: ALT, createdAt: at(19) })
+  v.versions.push({ n: 8, summary: 'ทางเลือก: เลื่อนนัดผ่าน LINE OA แทนหน้าเว็บ', source: 'chat', authorKind: 'ai', authorName: 'วิภา ทองดี', authorId: null, agreedAt: null, agreedByName: null, agreedByEditor: false, added: 1, changed: 2, removed: 0, createdAt: at(18), alternativeId: ALT })
+  v.messages.push({ id: 'm3', authorKind: 'person', authorName: 'วิภา ทองดี', authorId: null, text: 'ลองอีกแบบ: ให้ผู้ป่วยเลื่อนนัดผ่าน LINE OA แทนหน้าเว็บ', versionN: null, steps: [], alternativeId: ALT, createdAt: at(19) })
   return { ...v, headN: 8 }
 }
 
@@ -166,25 +166,26 @@ function baseView(o: { noAi?: boolean; line?: boolean; ask?: boolean; drafting?:
     taskId: '00000000-0000-4000-8000-000000000004',
     canHandOff: true,
     headN: 7,
+    headRev: 'sample-rev-7',
     agreedN: 5,
     model: v7,
     versions: [
-      { n: 1, summary: 'ฉบับแรก: จากร่างข้อกำหนดและคำตอบของผู้ขอ', source: 'seed', authorKind: 'system', authorName: null, agreedAt: null, agreedByName: null, agreedByEditor: false, added: 9, changed: 0, removed: 0, createdAt: at(300), alternativeId: null },
-      { n: 2, summary: 'จัด story ลง story map 4 กิจกรรม 2 รุ่น', source: 'chat', authorKind: 'ai', authorName: 'วิภา ทองดี', agreedAt: null, agreedByName: null, agreedByEditor: false, added: 6, changed: 8, removed: 0, createdAt: at(260), alternativeId: null },
-      { n: 3, summary: 'วาด flow เลื่อนนัด และ use case', source: 'chat', authorKind: 'ai', authorName: 'วิภา ทองดี', agreedAt: null, agreedByName: null, agreedByEditor: false, added: 4, changed: 1, removed: 0, createdAt: at(240), alternativeId: null },
-      { n: 4, summary: 'แก้ชื่อกิจกรรม และย้าย US-6', source: 'edit', authorKind: 'person', authorName: 'วิภา ทองดี', agreedAt: null, agreedByName: null, agreedByEditor: false, added: 0, changed: 2, removed: 0, createdAt: at(200), alternativeId: null },
-      { n: 5, summary: 'เพิ่มกฎเลื่อนนัด BR-1 และ NFR-1', source: 'chat', authorKind: 'ai', authorName: 'วิภา ทองดี', agreedAt: at(120), agreedByName: 'วิภา ทองดี', agreedByEditor: true, added: 2, changed: 1, removed: 0, createdAt: at(150), alternativeId: null },
-      { n: 6, summary: 'คำตอบจากผู้ขอ 1 ข้อ', source: 'edit', authorKind: 'person', authorName: 'วิภา ทองดี', agreedAt: null, agreedByName: null, agreedByEditor: false, added: 0, changed: 1, removed: 0, createdAt: at(40), alternativeId: null },
-      { n: 7, summary: 'เพิ่ม US-11, เกณฑ์ AC-3.3 และคำถาม Q-3', source: 'chat', authorKind: 'ai', authorName: 'วิภา ทองดี', agreedAt: null, agreedByName: null, agreedByEditor: false, added: 2, changed: 1, removed: 0, createdAt: at(3), alternativeId: null },
+      { n: 1, summary: 'ฉบับแรก: จากร่างข้อกำหนดและคำตอบของผู้ขอ', source: 'seed', authorKind: 'system', authorName: null, authorId: null, agreedAt: null, agreedByName: null, agreedByEditor: false, added: 9, changed: 0, removed: 0, createdAt: at(300), alternativeId: null },
+      { n: 2, summary: 'จัด story ลง story map 4 กิจกรรม 2 รุ่น', source: 'chat', authorKind: 'ai', authorName: 'วิภา ทองดี', authorId: null, agreedAt: null, agreedByName: null, agreedByEditor: false, added: 6, changed: 8, removed: 0, createdAt: at(260), alternativeId: null },
+      { n: 3, summary: 'วาด flow เลื่อนนัด และ use case', source: 'chat', authorKind: 'ai', authorName: 'วิภา ทองดี', authorId: null, agreedAt: null, agreedByName: null, agreedByEditor: false, added: 4, changed: 1, removed: 0, createdAt: at(240), alternativeId: null },
+      { n: 4, summary: 'แก้ชื่อกิจกรรม และย้าย US-6', source: 'edit', authorKind: 'person', authorName: 'วิภา ทองดี', authorId: null, agreedAt: null, agreedByName: null, agreedByEditor: false, added: 0, changed: 2, removed: 0, createdAt: at(200), alternativeId: null },
+      { n: 5, summary: 'เพิ่มกฎเลื่อนนัด BR-1 และ NFR-1', source: 'chat', authorKind: 'ai', authorName: 'วิภา ทองดี', authorId: null, agreedAt: at(120), agreedByName: 'วิภา ทองดี', agreedByEditor: true, added: 2, changed: 1, removed: 0, createdAt: at(150), alternativeId: null },
+      { n: 6, summary: 'คำตอบจากผู้ขอ 1 ข้อ', source: 'edit', authorKind: 'person', authorName: 'วิภา ทองดี', authorId: null, agreedAt: null, agreedByName: null, agreedByEditor: false, added: 0, changed: 1, removed: 0, createdAt: at(40), alternativeId: null },
+      { n: 7, summary: 'เพิ่ม US-11, เกณฑ์ AC-3.3 และคำถาม Q-3', source: 'chat', authorKind: 'ai', authorName: 'วิภา ทองดี', authorId: null, agreedAt: null, agreedByName: null, agreedByEditor: false, added: 2, changed: 1, removed: 0, createdAt: at(3), alternativeId: null },
     ],
     messages: o.noAi
       ? []
       : [
-          { id: 'm1', authorKind: 'person', authorName: 'วิภา ทองดี', text: 'ผู้ป่วยต้องเลื่อนนัดเองได้ แต่ไม่เกิน 2 ครั้ง และต้องก่อนวันนัดอย่างน้อย 3 วัน ถ้าเกินให้โทรหาพยาบาล', versionN: null, steps: [], alternativeId: null, createdAt: at(5) },
+          { id: 'm1', authorKind: 'person', authorName: 'วิภา ทองดี', authorId: null, text: 'ผู้ป่วยต้องเลื่อนนัดเองได้ แต่ไม่เกิน 2 ครั้ง และต้องก่อนวันนัดอย่างน้อย 3 วัน ถ้าเกินให้โทรหาพยาบาล', versionN: null, steps: [], alternativeId: null, createdAt: at(5) },
           {
             id: 'm2',
             authorKind: 'ai',
-            authorName: null,
+            authorName: null, authorId: null,
             text: 'นโยบาย KB-118 กำหนดไว้ 3 วันทำการ จึงใช้ตามนั้น ผมเพิ่มเกณฑ์ AC-3.3 ให้ US-3 และ story ใหม่ US-11 ให้ผู้ป่วยเห็นจำนวนครั้งที่เหลือ ส่วนกรณี "เกินกำหนด" ยังไม่ชัดว่าแสดงเบอร์โทรคลินิกหรือ call center จึงตั้งเป็นคำถาม Q-3 ไว้',
             versionN: 7,
             steps: steps(['ค้นความรู้โครงการ: "นโยบายเลื่อนนัด OPD" (KB-118)', 'อ่านข้อกำหนดฉบับ 6', 'ปรับข้อกำหนด 3 จุด', 'ตรวจข้อกำหนด: ผ่าน']),
@@ -202,6 +203,38 @@ function baseView(o: { noAi?: boolean; line?: boolean; ask?: boolean; drafting?:
     pins: [],
     design: null,
     ...sampleScreensPart(o.line ?? false),
+    ...sampleTeamPart(),
+  }
+}
+
+// ---- 1.98.0: teammates (made-up people) ----
+
+export const SAMPLE_ME = '00000000-0000-4000-8000-0000000000e1'
+export function sampleTeamPart(): WorkspaceTeamPart {
+  const ME = SAMPLE_ME
+  const NOK = '00000000-0000-4000-8000-0000000000e2'
+  const PAT = '00000000-0000-4000-8000-0000000000e3'
+  return {
+    access: 'owner',
+    canAgree: true,
+    team: {
+      owner: { personId: ME, name: 'วิภา ทองดี' },
+      members: [
+        { personId: NOK, name: 'นก สายชล', role: 'editor', note: 'ช่วยทำหน้าจอนัดของฉัน', addedByName: 'วิภา ทองดี', addedAt: at(60), keptUntil: null },
+        { personId: PAT, name: 'ภัทรา ใจดี', role: 'editor', note: null, addedByName: 'วิภา ทองดี', addedAt: at(40), keptUntil: null },
+      ],
+      byRole: [{ personId: '00000000-0000-4000-8000-0000000000e4', name: 'สมชาย ผู้จัดการ' }],
+      canManage: true,
+      max: 8,
+    },
+    present: [
+      { personId: ME, name: 'วิภา ทองดี', tab: 'map', elementId: null, editing: false, at: new Date().toISOString() },
+      { personId: NOK, name: 'นก สายชล', tab: 'map', elementId: 'US-3', editing: true, at: new Date().toISOString() },
+      { personId: PAT, name: 'ภัทรา ใจดี', tab: 'screens', elementId: 'S-1', editing: false, at: new Date().toISOString() },
+    ],
+    screenLocks: [],
+    editedSinceAgreed: { names: ['วิภา ทองดี', 'นก สายชล'], ai: true },
+    turn: null,
   }
 }
 

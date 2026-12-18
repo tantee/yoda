@@ -2557,6 +2557,10 @@ export const workspaces = pgTable(
     agreedN: integer('agreed_n'),
     /** An AI turn is running since (one at a time per workspace); null: none. */
     turnStartedAt: timestamp('turn_started_at', { withTimezone: true }),
+    /** 1.98.0: who asked for the running turn (null: the system's first draft, or none running). */
+    turnPersonId: uuid('turn_person_id').references(() => people.id, { onDelete: 'set null' }),
+    /** 1.98.0: the owner last seen (the live task's assignee): a reassignment keeps the previous one as a teammate (D12). */
+    ownerId: uuid('owner_id').references(() => people.id, { onDelete: 'set null' }),
     createdBy: uuid('created_by').references(() => people.id, { onDelete: 'set null' }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
@@ -2800,6 +2804,60 @@ export const workspaceAsks = pgTable(
     index('workspace_asks_requester_idx').on(t.requesterId, t.state),
     uniqueIndex('workspace_asks_one_open').on(t.workspaceId).where(sql`${t.state} = 'open'`),
   ],
+)
+
+/**
+ * 1.98.0, teammates (docs/design/workspace-teammates.md): a person added to a workspace to work on it with its task's
+ * assignee (the owner). Phase 1 has one role, `editor` (co-editor). A removed row stays as history (`removed_at`).
+ * `kept_until`: the previous owner after a reassignment, kept for 7 days unless the new owner keeps them (D12).
+ */
+export const workspaceMembers = pgTable(
+  'workspace_members',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    workspaceId: uuid('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    personId: uuid('person_id')
+      .notNull()
+      .references(() => people.id, { onDelete: 'cascade' }),
+    role: text('role').notNull().default('editor'),
+    addedBy: uuid('added_by').references(() => people.id, { onDelete: 'set null' }),
+    /** The owner's line to the teammate ("please do the payment screens"). */
+    note: text('note'),
+    keptUntil: timestamp('kept_until', { withTimezone: true }),
+    removedAt: timestamp('removed_at', { withTimezone: true }),
+    removedBy: uuid('removed_by').references(() => people.id, { onDelete: 'set null' }),
+    /** `removed`, `left`, `expired` (a previous owner not kept) or `project` (no longer in the project). */
+    removedReason: text('removed_reason'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('workspace_members_role_check', sql`${t.role} in ('editor')`),
+    uniqueIndex('workspace_members_one_active').on(t.workspaceId, t.personId).where(sql`${t.removedAt} is null`),
+    index('workspace_members_person_idx').on(t.personId).where(sql`${t.removedAt} is null`),
+  ],
+)
+
+/**
+ * 1.98.0: the soft lock on a screen while one person edits its page by hand (D10). It ends on save or close, or when its
+ * heartbeat is older than two minutes; the owner, a PM or an admin may take it over.
+ */
+export const workspaceScreenLocks = pgTable(
+  'workspace_screen_locks',
+  {
+    workspaceId: uuid('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    screenKey: text('screen_key').notNull(),
+    personId: uuid('person_id')
+      .notNull()
+      .references(() => people.id, { onDelete: 'cascade' }),
+    takenAt: timestamp('taken_at', { withTimezone: true }).notNull().defaultNow(),
+    heartbeatAt: timestamp('heartbeat_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.workspaceId, t.screenKey] })],
 )
 
 /**

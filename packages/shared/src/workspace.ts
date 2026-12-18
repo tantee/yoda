@@ -1540,6 +1540,8 @@ export const WorkspaceVersionSummary = z.object({
   source: WsVersionSource,
   authorKind: z.enum(['person', 'ai', 'system']),
   authorName: z.string().nullable(),
+  /** 1.98.0: who made it (a person's edit, or the person an AI turn worked for): the history's person filter. */
+  authorId: z.string().uuid().nullable().default(null),
   agreedAt: z.string().nullable(),
   /**
    * Security review of #189, L4: who agreed the version, and whether they also made a version since the agreed one
@@ -1562,6 +1564,8 @@ export const WorkspaceMessage = z.object({
   id: z.string().uuid(),
   authorKind: z.enum(['person', 'ai']),
   authorName: z.string().nullable(),
+  /** 1.98.0: the person who wrote it (null: the AI). */
+  authorId: z.string().uuid().nullable().default(null),
   text: z.string(),
   /** The version the AI's turn made (null: nothing changed). */
   versionN: z.number().int().nullable(),
@@ -1588,7 +1592,7 @@ export const WorkspaceView = z.object({
    * 1.97.0: the head's content revision (security re-review of PR #187, N1). It changes when an edit folds into the
    * head without a new number; an edit sends it back as `rev` with its `base`.
    */
-  headRev: z.string().optional(),
+  headRev: z.string(),
   agreedN: z.number().int().nullable(),
   model: WorkspaceModel,
   versions: z.array(WorkspaceVersionSummary),
@@ -1621,14 +1625,18 @@ export type WorkspaceView = z.infer<typeof WorkspaceView>
 
 export const WorkspaceOpsInput = z.object({
   base: z.number().int().min(1),
-  /** 1.97.0: the base's revision as the page read it (`headRev`); a fold since then is checked like a newer version. */
-  rev: z.string().max(64).optional(),
+  /**
+   * 1.97.0: the base's revision as the page read it (`headRev`); a fold since then is checked like a newer version.
+   * Required since 1.98.0, when several people edit a workspace (#187 review, R1): without it, 400 `rev_required`.
+   */
+  rev: z.string().min(1).max(64),
   ops: z.array(WsOp).min(1).max(WS_OPS_MAX),
   alternativeId: z.string().uuid().nullable().optional(),
 })
 export type WorkspaceOpsInput = z.infer<typeof WorkspaceOpsInput>
 export const WorkspaceVersionInput = z.object({ n: z.number().int().min(1), alternativeId: z.string().uuid().nullable().optional() })
-export const WorkspaceMessageInput = z.object({ text: z.string().trim().min(1).max(4000), alternativeId: z.string().uuid().nullable().optional() })
+/** 1.98.0: `mentions`, the people the message mentions with @ (the owner or a teammate): each is notified (D11). */
+export const WorkspaceMessageInput = z.object({ text: z.string().trim().min(1).max(4000), alternativeId: z.string().uuid().nullable().optional(), mentions: z.array(z.string().uuid()).max(8).default([]) })
 export type WorkspaceMessageInput = z.infer<typeof WorkspaceMessageInput>
 /** `intro`: the AI may write the introduction when the version has none yet (one of the day's turns). */
 export const WorkspaceDocumentInput = z.object({ n: z.number().int().min(1), intro: z.boolean().default(false) })

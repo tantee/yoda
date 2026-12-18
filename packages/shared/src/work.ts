@@ -1037,6 +1037,17 @@ export const EventType = z.enum([
    */
   'workspace.drafted', 'workspace.draft_started', 'workspace.asked', 'workspace.ask_answered', 'workspace.ask_closed',
   /**
+   * 1.98.0, teammates (payload `{ workspaceId, personId }`): added, kept (a previous owner kept with no end), removed,
+   * left; the owner changed (payload `{ workspaceId, from, to, kept }`); a screen in the hand editor taken over (payload
+   * `{ workspaceId, screenKey, from }`); the running AI turn stopped (payload `{ workspaceId, personId }`).
+   */
+  'workspace.member_added', 'workspace.member_kept', 'workspace.member_removed', 'workspace.member_left', 'workspace.owner_changed', 'workspace.screen_taken_over', 'workspace.turn_stopped',
+  /**
+   * 1.98.0, live-only (never stored in `events`): who is in a workspace (payload `{ workspaceId, present }`); a screen lock
+   * taken or let go (payload `{ workspaceId }`); an AI turn started or ended (payload `{ workspaceId, state, personId }`).
+   */
+  'workspace.presence', 'workspace.screen_lock', 'workspace.turn',
+  /**
    * Agent tasks (payload `{ agentTaskId, … }`): created by a person, cancelled, a run's result submitted, kept or
    * discarded by a person, failed (three failed runs, or the timeout) or expired (no runner took it).
    */

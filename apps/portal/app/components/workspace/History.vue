@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, useDateFormat, useI18n } from '#imports'
+import { computed, ref, useDateFormat, useI18n } from '#imports'
 import type { WorkspaceVersionSummary, WsDiffEntry } from '@yoda/shared'
+import { initials, teamColour } from '~/utils/workspaceTeam'
 
 /**
  * The history (§6.4): every version with who made it and what it changed, and who agreed it (security review of #189,
@@ -15,6 +16,8 @@ const props = defineProps<{
   viewing: number
   diff: WsDiffEntry[] | null
   canEdit: boolean
+  /** 1.98.0: may agree (the owner, the role editors; a teammate edits and restores but does not agree). */
+  canAgree?: boolean
   busy?: boolean
   /** The alternatives' names by id (1.93.0): versions of an alternative are tagged; only the main line is agreed. */
   altNames?: Record<string, string>
@@ -22,7 +25,14 @@ const props = defineProps<{
 const emit = defineEmits<{ view: [n: number]; restore: [n: number]; agree: [n: number] }>()
 const { t } = useI18n()
 const { dateTime } = useDateFormat()
-const list = computed(() => [...props.versions].reverse())
+// 1.98.0: the history by one person (their edits and the AI turns they asked for).
+const person = ref<string | null>(null)
+const authors = computed(() => {
+  const m = new Map<string, string>()
+  for (const v of props.versions) if (v.authorId && v.authorName) m.set(v.authorId, v.authorName)
+  return [...m.entries()].map(([value, title]) => ({ value, title }))
+})
+const list = computed(() => [...props.versions].reverse().filter((v) => !person.value || v.authorId === person.value))
 const ICON = { seed: 'mdi-sprout-outline', chat: 'mdi-creation-outline', edit: 'mdi-pencil-outline', restore: 'mdi-undo', answers: 'mdi-comment-check-outline', rebase: 'mdi-update', alternative: 'mdi-source-branch-check', draft: 'mdi-creation-outline' } as const
 const counts = (v: WorkspaceVersionSummary) =>
   [v.added ? t('workspace.history.added', { n: v.added }) : '', v.changed ? t('workspace.history.changed', { n: v.changed }) : '', v.removed ? t('workspace.history.removed', { n: v.removed }) : '']
@@ -34,12 +44,25 @@ const counts = (v: WorkspaceVersionSummary) =>
   <section class="ws-card" data-testid="ws-history">
     <header class="ws-card__head"><v-icon icon="mdi-history" size="18" aria-hidden="true" /><h2 class="text-subtitle-2">{{ t('workspace.history.title') }}</h2></header>
     <div class="ws-card__body ws-history">
+      <div class="ws-history__list">
+      <v-select
+        v-if="authors.length > 1"
+        v-model="person"
+        :items="authors"
+        :label="t('workspace.history.byPerson')"
+        density="compact"
+        clearable
+        hide-details
+        class="mb-2"
+        data-testid="ws-history-person"
+      />
       <ol class="ws-versions">
         <li v-for="v in list" :key="v.n">
           <button type="button" class="ws-version" :class="{ 'ws-version--on': v.n === viewing }" :aria-current="v.n === viewing" data-testid="ws-version" @click="emit('view', v.n)">
             <span class="ws-version__top">
               <v-icon :icon="ICON[v.source]" size="16" :color="v.source === 'chat' || v.source === 'draft' ? 'ai' : undefined" aria-hidden="true" />
               <span class="ws-version__n">{{ t('workspace.version', { n: v.n }) }}</span>
+              <span v-if="v.authorId" class="ws-version__who" :style="{ background: teamColour(v.authorId) }" :title="v.authorName ?? ''">{{ initials(v.authorName) }}</span>
               <v-chip v-if="v.agreedAt" size="x-small" color="success" variant="tonal" prepend-icon="mdi-check-decagram">{{ t('workspace.history.agreed') }}</v-chip>
               <v-chip v-if="v.n === headN" size="x-small" variant="tonal">{{ t('workspace.history.latest') }}</v-chip>
               <v-chip v-if="v.alternativeId" size="x-small" variant="tonal" color="secondary" prepend-icon="mdi-source-branch" data-testid="ws-version-alt">{{ altNames?.[v.alternativeId] ?? t('workspace.alt.one') }}</v-chip>
@@ -56,13 +79,14 @@ const counts = (v: WorkspaceVersionSummary) =>
           </button>
         </li>
       </ol>
+      </div>
       <div class="ws-diff" data-testid="ws-diff">
         <div class="d-flex align-center ga-2 flex-wrap mb-2">
           <h3 class="text-body-1 font-weight-medium">{{ viewing > 1 ? t('workspace.history.diffTitle', { from: viewing - 1, to: viewing }) : t('workspace.history.firstTitle') }}</h3>
           <template v-if="canEdit">
             <v-btn v-if="viewing !== headN" size="small" variant="tonal" prepend-icon="mdi-undo" :loading="busy" data-testid="ws-restore" class="ml-auto" @click="emit('restore', viewing)">{{ t('workspace.history.restore', { n: viewing }) }}</v-btn>
             <v-btn
-              v-if="!versions.find((x) => x.n === viewing)?.agreedAt && !versions.find((x) => x.n === viewing)?.alternativeId"
+              v-if="(canAgree ?? canEdit) && !versions.find((x) => x.n === viewing)?.agreedAt && !versions.find((x) => x.n === viewing)?.alternativeId"
               size="small"
               variant="tonal"
               color="success"
@@ -98,6 +122,7 @@ const counts = (v: WorkspaceVersionSummary) =>
 .ws-version--on { border-color: rgb(var(--v-theme-primary)); background: rgb(var(--v-theme-primary-soft)); }
 .ws-version__n { font-weight: 500; }
 .ws-version__self { font-weight: 500; }
+.ws-version__who { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; border-radius: 50%; color: #fff; font-size: 9px; font-weight: 600; }
 .ws-version__top { display: flex; align-items: center; gap: 8px; }
 .ws-diff__list { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; }
 .ws-diff__id { font-family: ui-monospace, monospace; font-size: 12px; color: rgb(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity)); }

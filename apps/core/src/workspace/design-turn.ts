@@ -25,6 +25,7 @@ import { decideStep, recordFallback, runStep, type StepProfile } from '../ai/ste
 import { recordEvent, runWork } from '../work/context.js'
 import { lockItem, submitAiResult, taskDefinition } from '../work/engine.js'
 import { createDesignWorkspace, explorationReport, openPins, rebaseLocked } from './design.js'
+import { mentioned, publishTurn, trackTurn } from './team.js'
 import { aiBlocked, canEditWorkspace, rebaseTurn, endTurn, lockWorkspace, projectArchived, putVersion, recentChat, requireEdit, startTurn, TURN_STALE_MS, versionOf, visibleWorkspace, workspaceView, type WorkspaceRow } from './service.js'
 import { MODEL_PROMPT_CHARS, modelForAi, modelForPrompt, translateTexts, TURN_MAX_OUTPUT_TOKENS, TURN_SECONDS_MAX, type TurnDeps } from './turn.js'
 
@@ -116,14 +117,17 @@ function failText(reason: string): string {
  * `POST /workspaces/:id/messages` on a design workspace: the SA's message and the AI's turn (limits, the lock and
  * the person's message as in the requirements chat). Returns the workspace after the turn.
  */
-export async function postDesignMessage(deps: TurnDeps, me: Me, id: string, text: string, opts: { signal?: AbortSignal } = {}): Promise<WorkspaceView> {
+export async function postDesignMessage(deps: TurnDeps, me: Me, id: string, text: string, opts: { signal?: AbortSignal; mentions?: readonly string[] } = {}): Promise<WorkspaceView> {
   const { db } = deps
   const ws = await visibleWorkspace(db, me, id)
   await requireEdit(db, me, ws)
   const blocked = await aiBlocked(db, ws, deps.ai)
   if (blocked) throw turnError(blocked)
   const clean = redactSecretsInProse(text)
-  await startTurn(db, me, ws, clean)
+  const { messageId } = await startTurn(db, me, ws, clean)
+  // 1.98.0: the team sees whose turn runs; the people the message mentions hear about it.
+  publishTurn(deps, ws, 'started', me.id)
+  await mentioned(deps, me, ws, messageId, opts.mentions)
   try {
     await runDesignTurn(deps, ws, { personId: me.id, me, message: clean, signal: opts.signal, author: "The SA's message" })
   } catch (err) {
@@ -131,6 +135,7 @@ export async function postDesignMessage(deps: TurnDeps, me: Me, id: string, text
     throw turnError(reasonOf(err))
   } finally {
     await endTurn(db, ws.id)
+    publishTurn(deps, ws, 'ended', me.id)
   }
   return workspaceView(deps, me, id)
 }
@@ -197,6 +202,8 @@ async function runDesignTurn(deps: TurnDeps, ws: WorkspaceRow, input: TurnInput)
   const profile: StepProfile<TurnOutput> = {
     kind: 'workspace',
     subject: { workItemId: ws.workItemId },
+    // 1.98.0: the whole team sees the turn's steps (the chat and its steps are the workspace's, shown to all who see it).
+    progressToProject: true,
     actorId: input.personId,
     projectId: ws.projectId,
     workItemId: ws.workItemId,
@@ -341,21 +348,29 @@ export async function runDesignDraft(deps: TurnDeps, task: typeof tasks.$inferSe
   const blocked = await aiBlocked(db, ws, deps.ai)
   let note = ''
   if (!blocked && (firstDraft || rebased)) {
-    // One turn at a time per workspace: the draft takes the slot (a stale one is taken over).
+    // One turn at a time per workspace: the draft takes the slot (a stale one is taken over). Tracked before it is
+    // taken, so "stop" stops the draft rather than freeing its slot under it (security review of #193, M1).
+    const tracked = trackTurn(ws.id, null, run.signal)
     const [slot] = await db
       .update(workspaces)
-      .set({ turnStartedAt: sql`now()` })
+      .set({ turnStartedAt: sql`now()`, turnPersonId: null })
       .where(and(eq(workspaces.id, ws.id), sql`(${workspaces.turnStartedAt} is null or ${workspaces.turnStartedAt} < now() - make_interval(secs => ${TURN_STALE_MS / 1000}))`))
       .returning({ id: workspaces.id })
-    if (!slot) throw new Error('a turn is running in the design workspace; the draft is retried')
+    if (!slot) {
+      tracked.done()
+      throw new Error('a turn is running in the design workspace; the draft is retried')
+    }
     try {
-      await runDesignTurn(deps, { ...ws, taskId: task.id }, { personId: null, message: firstDraft ? DRAFT_MESSAGE : REBASED_MESSAGE, signal: run.signal, author: 'What to do' })
+      await runDesignTurn(deps, { ...ws, taskId: task.id }, { personId: null, message: firstDraft ? DRAFT_MESSAGE : REBASED_MESSAGE, signal: tracked.signal, author: 'What to do' })
     } catch (err) {
-      const permanent = err instanceof AiRefused || (err instanceof AiFailed && (err.reason === 'not_configured' || err.reason === 'empty_output'))
+      // A person stopped the draft: no retry (the SA works on without it).
+      const stopped = tracked.signal.aborted && !run.signal?.aborted
+      const permanent = stopped || err instanceof AiRefused || (err instanceof AiFailed && (err.reason === 'not_configured' || err.reason === 'empty_output'))
       if (!permanent && !run.isFinalAttempt) throw err
       console.warn(`draft-design ${task.id}: no AI draft (${errorSummary(err)})`)
       note = failText(reasonOf(err))
     } finally {
+      tracked.done()
       await endTurn(db, ws.id)
     }
   } else if (blocked) note = failText(blocked === 'no_ai' ? 'no_ai' : 'ai_unavailable')

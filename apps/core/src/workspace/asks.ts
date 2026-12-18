@@ -32,7 +32,7 @@ import { events, people, projects, workItems, workspaceAsks, workspaceMessages, 
 import { notify } from '../notifications/service.js'
 import { projectLanguages } from '../ai/language.js'
 import { recordEvent, runWork, type WorkCtx, type WorkDeps } from '../work/context.js'
-import { liveTask, lockWorkspace, putVersion, requireEdit, versionOf, visibleWorkspace, type WorkspaceRow } from './service.js'
+import { liveTask, lockWorkspace, putVersion, requireAgree, versionOf, visibleWorkspace, type WorkspaceRow } from './service.js'
 
 /**
  * 1.94.0, the BA step as one workspace (docs/design/requirements-workspace.md, "The BA step as one workspace"): the BA
@@ -62,14 +62,14 @@ const toAskSummary = (a: AskRow): WorkspaceAskSummary => ({
   answeredN: a.versionN,
 })
 
-/** The workspace page's asking part: who answers, whether the viewer may ask, the newest ask. */
-export async function askingOf(db: Conn, ws: WorkspaceRow, opts: { canEdit: boolean; live: boolean }): Promise<WorkspaceView['asking']> {
+/** The workspace page's asking part: who answers, whether the viewer may ask (1.98.0: an agreer, not a teammate), the newest ask. */
+export async function askingOf(db: Conn, ws: WorkspaceRow, opts: { canAgree: boolean; live: boolean }): Promise<WorkspaceView['asking']> {
   const [item] = await db.select({ requesterId: workItems.requesterId }).from(workItems).where(eq(workItems.id, ws.workItemId))
   const [requester] = item?.requesterId ? await db.select({ name: people.displayName }).from(people).where(eq(people.id, item.requesterId)) : []
   const [last] = await db.select().from(workspaceAsks).where(eq(workspaceAsks.workspaceId, ws.id)).orderBy(desc(workspaceAsks.createdAt)).limit(1)
   return {
     requesterName: requester?.name ?? null,
-    canAsk: !!item?.requesterId && opts.canEdit && opts.live,
+    canAsk: !!item?.requesterId && opts.canAgree && opts.live,
     ask: last ? toAskSummary(last) : null,
   }
 }
@@ -84,7 +84,7 @@ export async function askingOf(db: Conn, ws: WorkspaceRow, opts: { canEdit: bool
  */
 export async function sendAsk(deps: WorkDeps, me: Me, id: string, input: WorkspaceAskInput): Promise<WorkspaceAskSummary> {
   const ws0 = await visibleWorkspace(deps.db, me, id)
-  await requireEdit(deps.db, me, ws0)
+  await requireAgree(deps.db, me, ws0)
   const lang = (await projectLanguages(deps.db, deps.config, ws0.projectId)).team
   return runWork(deps, { id: me.id, kind: 'person' }, async (ctx) => {
     const { tx } = ctx
@@ -168,7 +168,7 @@ function previewQuestion(m: WorkspaceModel, qid: string, lang: 'th' | 'en'): Ask
  */
 export async function previewAsk(deps: Pick<WorkDeps, 'db' | 'config'>, me: Me, id: string): Promise<WorkspaceAskPreview> {
   const ws = await visibleWorkspace(deps.db, me, id)
-  await requireEdit(deps.db, me, ws)
+  await requireAgree(deps.db, me, ws)
   const lang = (await projectLanguages(deps.db, deps.config, ws.projectId)).team
   const model = WorkspaceModel.parse((await versionOf(deps.db, ws.id, ws.headN)).model)
   // Only what the BA can send: the questions not waiting in the open ask (re-review of PR #182, N2).

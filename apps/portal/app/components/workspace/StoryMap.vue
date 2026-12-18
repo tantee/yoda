@@ -4,6 +4,7 @@ import { shown, type WorkspaceModel, type WsChange, type WsOp, type WsStory } fr
 import { useDisplay } from 'vuetify'
 import { changeClass, storyMap } from '~/utils/workspace'
 import WorkspaceChangeMark from './ChangeMark.vue'
+import WorkspaceOthersOn from './OthersOn.vue'
 import { cellAt, focusMoved, listKeyOp, listMoveOp, movedId, nextInCell, nextOf, preview, stepKeyOp, stepMoveOp, storyKeyOp, storyMoveOp, undoOp, type Cell, type Dir, type MoveKind } from '~/utils/storyMapMove'
 
 /**
@@ -326,7 +327,7 @@ const columnTarget = (c: { activity: string; step: string | null }) => (c.step ?
               @dragover="hover($event, ['story'], `t:${s.id}`, 'down')"
               @drop="drop($event, { kind: 'story', id: s.id })"
             >
-              <span class="ws-story__top"><span class="ws-story__id">{{ s.id }}</span><WorkspaceChangeMark :change="change(s.id)" /></span>
+              <span class="ws-story__top"><span class="ws-story__id">{{ s.id }}<WorkspaceOthersOn :id="s.id" /></span><WorkspaceChangeMark :change="change(s.id)" /></span>
               <span class="ws-story__title">{{ shown(s.title) || shown(s.want) }}</span>
               <span v-if="openQs(s).length" class="ws-story__q">{{ t('workspace.map.hasQuestion', { ids: openQs(s).join(', ') }) }}</span>
             </div>
@@ -363,7 +364,7 @@ const columnTarget = (c: { activity: string; step: string | null }) => (c.step ?
             @dragover="hover($event, ['story'], `t:${s.id}`, 'down')"
             @drop="drop($event, { kind: 'story', id: s.id })"
           >
-            <span class="ws-story__top"><span class="ws-story__id">{{ s.id }}</span><WorkspaceChangeMark :change="change(s.id)" /></span>
+            <span class="ws-story__top"><span class="ws-story__id">{{ s.id }}<WorkspaceOthersOn :id="s.id" /></span><WorkspaceChangeMark :change="change(s.id)" /></span>
             <span class="ws-story__title">{{ shown(s.title) || shown(s.want) }}</span>
           </div>
         </div>

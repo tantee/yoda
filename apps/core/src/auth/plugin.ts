@@ -94,6 +94,8 @@ export class HttpError extends Error {
       ids?: string[]
       /** The repositories an error is about (`invalid_state` reason `repos_pending`; `repo_not_covered`), by path. */
       repos?: string[]
+      /** 1.98.0: who holds a screen in the hand editor (`screen_locked`). */
+      holder?: string
     },
   ) {
     super(body.error)

@@ -8,6 +8,23 @@ import { viewerClosed, viewerOpened } from '../live/viewers.js'
 
 const PING_MS = 25_000
 
+/**
+ * 1.98.0 (security review of #193, L3): a workspace turn's progress and the teammates' presence go to the project's
+ * staff several times a second; each stream remembers its project check for these for a few seconds instead of asking
+ * the database per event. Every other event still checks at once (a removed member stops getting them at once).
+ */
+const FREQUENT = new Set<string>(['ai_step.progress', 'workspace.presence', 'workspace.turn', 'workspace.screen_lock'])
+const SEEN_MS = 15_000
+type SeenCache = Map<string, { ok: boolean; at: number }>
+async function seenProject(db: Db, me: Me, projectId: string, seen: SeenCache): Promise<boolean> {
+  const hit = seen.get(projectId)
+  if (hit && Date.now() - hit.at < SEEN_MS) return hit.ok
+  const ok = await canSeeProject(db, me, projectId)
+  if (seen.size > 200) seen.clear()
+  seen.set(projectId, { ok, at: Date.now() })
+  return ok
+}
+
 export function streamRoutes(app: FastifyInstance): void {
   const open = new Set<() => void>()
 
@@ -32,13 +49,14 @@ export function streamRoutes(app: FastifyInstance): void {
     raw.write(': connected\n\n')
     let closed = false
     viewerOpened(me.id)
+    const seen: SeenCache = new Map()
     const writable = () => !closed && !raw.writableEnded && !raw.destroyed
     const unsubscribe = bus.subscribe((e: LiveEvent) => {
       // Serialize deliveries so events keep their publish order.
       chain = chain.then(async () => {
         if (!writable()) return
         try {
-          if (!(await deliverable(db, me, e))) return
+          if (!(await deliverable(db, me, e, seen))) return
           if (writable()) raw.write(`event: live\ndata: ${JSON.stringify(e)}\n\n`)
         } catch (err) {
           app.log.error(err, 'stream delivery failed')
@@ -74,14 +92,14 @@ export function streamRoutes(app: FastifyInstance): void {
  * a person → only that person; otherwise the project → staff who can see it (requesters never get project events).
  * A department discussion's events (no project) go to all staff.
  */
-export async function deliverable(db: Db, me: Me, e: LiveEvent): Promise<boolean> {
+export async function deliverable(db: Db, me: Me, e: LiveEvent, seen?: SeenCache): Promise<boolean> {
   // A run's session steps go to its own stream only (routes/run-sessions.ts): too frequent for every page.
   if (e.type === 'run.session') return false
   if (e.conversationId) return canSeeConversation(db, me, e.conversationId)
   if (e.personId) return e.personId === me.id
   // An agentic step's progress (1.63.0): a department discussion's brief goes to all staff, a project's below.
   if (e.type === 'ai_step.progress' && !e.projectId) return me.isStaff
-  if (e.projectId) return me.isStaff && canSeeProject(db, me, e.projectId)
+  if (e.projectId) return me.isStaff && (seen && FREQUENT.has(e.type) ? seenProject(db, me, e.projectId, seen) : canSeeProject(db, me, e.projectId))
   if (e.type.startsWith('discussion.')) return me.isStaff
   return false
 }

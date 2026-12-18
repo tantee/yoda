@@ -1009,7 +1009,14 @@
       "draft_started": "Yoda's AI started the first draft of the requirement",
       "asked": "The questions were sent to the requester",
       "ask_answered": "The requester answered the questions",
-      "ask_closed": "The questions to the requester were closed"
+      "ask_closed": "The questions to the requester were closed",
+      "member_added": "Teammate added to the workspace",
+      "member_kept": "Previous owner kept on the workspace team",
+      "member_removed": "Teammate removed from the workspace",
+      "member_left": "Teammate left the workspace",
+      "owner_changed": "Workspace owner changed",
+      "screen_taken_over": "Mock screen taken over in the hand editor",
+      "turn_stopped": "AI turn in the workspace stopped"
     },
     "request": {
       "filed": "Request filed in the inbox",
@@ -1439,7 +1446,8 @@
       "personal": "Personal entry reminders",
       "hr_deadline": "Staff and competency deadlines",
       "hr_review": "Assessment reviews",
-      "hr_result": "Assessment results"
+      "hr_result": "Assessment results",
+      "workspace_team": "Workspace teammates (added, mentioned)"
     },
     "channels": {
       "email": "Email",
@@ -10885,7 +10893,8 @@
       "was": "was: {title}",
       "draft": "Yoda's AI, first draft",
       "agreedBy": "Agreed by {name}",
-      "agreedByEditor": "who also made this version"
+      "agreedByEditor": "who also made this version",
+      "byPerson": "By person"
     },
     "change": {
       "added": "Added",
@@ -11508,6 +11517,61 @@
         "modelChanged": "Someone changed this screen in the requirement while you were editing. Cancel and edit it again.",
         "tooLarge": "The page is too large or too deeply nested to keep. Remove some elements and save again.",
         "later": "Yoda is busy checking pages. Try saving again in a moment."
+      }
+    },
+    "team": {
+      "title": "Team",
+      "button": "Team ({n})",
+      "owner": "Owner",
+      "teammate": "Co-editor",
+      "byRole": "Can edit by role",
+      "byRoleHint": "BA, PM and SA members of the project edit without being added.",
+      "you": "you",
+      "here": "Here now",
+      "hereCount": "{n} here",
+      "onTab": "on {tab}",
+      "editing": "editing {id}",
+      "looking": "looking at {id}",
+      "add": "Add a teammate",
+      "addTitle": "Add a teammate",
+      "addHint": "Pick a member of the project. They can edit the workspace and chat with the AI; you stay the owner and hand it in.",
+      "person": "Person",
+      "note": "A note for them (optional)",
+      "notePlaceholder": "e.g. please do the payment screens",
+      "addButton": "Add",
+      "none": "No teammates yet.",
+      "noCandidates": "Everyone in the project is already on the team.",
+      "remove": "Remove",
+      "leave": "Leave",
+      "keep": "Keep",
+      "keptUntil": "Previous owner, until {date}",
+      "removeTitle": "Remove {name} from the team?",
+      "removeHint": "Their edits stay in the history. If the AI is working on their request, it stops.",
+      "leaveTitle": "Leave this workspace?",
+      "leaveHint": "You will still be able to read it as a project member.",
+      "max": "{n} of {max} teammates",
+      "turn": "The AI is working on {name}'s request",
+      "turnSystem": "The AI is writing the first draft",
+      "stop": "Stop",
+      "newVersion": "Version {n} by {name}: {summary}",
+      "newVersionEditing": "There is a newer version ({n}) by {name}. Your edit is checked against it when you save.",
+      "showChanges": "Show the changes",
+      "editedSince": "Edited since the last agreement by: {names}",
+      "ai": "AI",
+      "mention": "Mention",
+      "mentionHint": "Mention a teammate (they get a notification)",
+      "offline": "Live updates are paused; looking again every 20 seconds.",
+      "locked": "{name} is editing this screen",
+      "takeOver": "Take over",
+      "lockedHint": "Only one person edits a screen by hand at a time. Wait until they save or close it.",
+      "error": {
+        "notMember": "Only members of the project can be added.",
+        "owner": "They own this work already.",
+        "already": "They are on the team already.",
+        "full": "The team is full (8 people).",
+        "screenLocked": "Someone else is editing this screen by hand.",
+        "noTurn": "The AI is not working right now.",
+        "revRequired": "This page is out of date: reload it and make the change again."
       }
     }
   },

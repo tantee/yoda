@@ -27,6 +27,7 @@ import { projectLanguages, toTeamLanguage } from '../ai/language.js'
 import { decideStep, recordFallback, runStep, type StepDeps, type StepProfile } from '../ai/steps.js'
 import { recordEvent, runWork } from '../work/context.js'
 import { postDesignMessage } from './design-turn.js'
+import { mentioned, publishTurn, trackTurn } from './team.js'
 import { aiBlocked, alternativeOf, rebaseTurn, canEditWorkspace, endTurn, ensureWorkspace, headOf, lockAlternative, lockWorkspace, projectArchived, putVersion, recentChat, requireEdit, startTurn, turnBusy, versionOf, visibleWorkspace, workspaceView, type AlternativeRow, type WorkspaceRow } from './service.js'
 import { lockItem, taskDefinition } from '../work/engine.js'
 import { markPinsSent, openPinsForTurn, sketchScreen, tieTurnRounds } from './screens.js'
@@ -175,7 +176,7 @@ function reasonOf(err: unknown): string {
  * `POST /workspaces/:id/messages`: the BA's message and the AI's turn. Returns the workspace as it is after the turn
  * (the new version, the AI's reply). Editors only; refused when the AI may not work on the item (409 with why).
  */
-export async function postMessage(deps: TurnDeps, me: Me, id: string, text: string, opts: { signal?: AbortSignal; alternativeId?: string | null } = {}): Promise<WorkspaceView> {
+export async function postMessage(deps: TurnDeps, me: Me, id: string, text: string, opts: { signal?: AbortSignal; alternativeId?: string | null; mentions?: readonly string[] } = {}): Promise<WorkspaceView> {
   const { db } = deps
   const ws = await visibleWorkspace(db, me, id)
   // 1.92.0: a design workspace's chat is the system designer's turn (design-turn.ts).
@@ -187,13 +188,18 @@ export async function postMessage(deps: TurnDeps, me: Me, id: string, text: stri
   // Secrets and identifiers never reach the AI or the chat's history (security review of #176, L5).
   const clean = redactSecretsInProse(text)
   const { messageId } = await startTurn(db, me, ws, clean, line?.id ?? null)
+  // 1.98.0: the team sees whose turn runs; the people the message mentions hear about it.
+  publishTurn(deps, ws, 'started', me.id)
+  await mentioned(deps, me, ws, messageId, opts.mentions)
   try {
     await runTurn(deps, me, ws, clean, { signal: opts.signal, line, messageId })
   } finally {
     await endTurn(db, ws.id)
+    publishTurn(deps, ws, 'ended', me.id)
   }
   return workspaceView(deps, me, id, { line: line?.id ?? null })
 }
+
 
 /**
  * One turn. `me` null is the system's first draft when the BA step starts (1.94.0, `draftWorkspace`): no person, no
@@ -297,6 +303,8 @@ async function runTurn(deps: TurnDeps, me: Me | null, ws: WorkspaceRow, message:
   const profile: StepProfile<TurnOutput> = {
     kind: 'workspace',
     subject: { workItemId: ws.workItemId },
+    // 1.98.0: the whole team sees the turn's steps (the chat and its steps are the workspace's, shown to all who see it).
+    progressToProject: true,
     actorId: me?.id ?? null,
     projectId: ws.projectId,
     workItemId: ws.workItemId,
@@ -479,23 +487,29 @@ export async function draftWorkspace(deps: TurnDeps, taskId: string, run: { sign
     await runWork(deps, { id: null, kind: 'system' }, (ctx) => recordEvent(ctx, { type: 'workspace.drafted', projectId: ws.projectId, workItemId: ws.workItemId, taskId, payload: { workspaceId: ws.id, n: null, reason: blocked } }))
     return
   }
-  // The workspace's turn slot (a BA's turn running now: the queue tries again shortly).
+  // The workspace's turn slot (a BA's turn running now: the queue tries again shortly). Tracked before it is taken, so
+  // "stop" stops the draft rather than freeing its slot under it (security review of #193, M1).
+  const tracked = trackTurn(ws.id, null, run.signal)
   const took = await db.transaction(async (tx) => {
     const [row] = await tx.select().from(workspaces).where(eq(workspaces.id, ws.id)).for('update')
     if (!row || turnBusy(row)) return false
-    await tx.update(workspaces).set({ turnStartedAt: sql`now()` }).where(eq(workspaces.id, ws.id))
+    await tx.update(workspaces).set({ turnStartedAt: sql`now()`, turnPersonId: null }).where(eq(workspaces.id, ws.id))
     return true
   })
-  if (!took) throw new Error(`workspace ${ws.id}: a turn is running; the draft waits`)
+  if (!took) {
+    tracked.done()
+    throw new Error(`workspace ${ws.id}: a turn is running; the draft waits`)
+  }
   try {
     await runWork(deps, { id: null, kind: 'system' }, (ctx) => recordEvent(ctx, { type: 'workspace.draft_started', projectId: ws.projectId, workItemId: ws.workItemId, taskId, payload: { workspaceId: ws.id } }))
     const fresh = (await db.select().from(workspaces).where(eq(workspaces.id, ws.id)))[0] ?? ws
-    await runTurn(deps, null, fresh, DRAFT_REQUEST, { signal: run.signal, line: null, messageId: null })
+    await runTurn(deps, null, fresh, DRAFT_REQUEST, { signal: tracked.signal, line: null, messageId: null })
   } catch (err) {
     // Already in the chat (runTurn wrote why); the job does not retry a paid call.
     console.warn(`workspace ${ws.id}: the first draft failed: ${errorSummary(err)}`)
     await runWork(deps, { id: null, kind: 'system' }, (ctx) => recordEvent(ctx, { type: 'workspace.drafted', projectId: ws.projectId, workItemId: ws.workItemId, taskId, payload: { workspaceId: ws.id, n: null, reason: reasonOf(err) } }))
   } finally {
+    tracked.done()
     await endTurn(db, ws.id)
   }
 }

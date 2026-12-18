@@ -10,7 +10,7 @@ import { LiveBus } from '../src/live/bus.js'
 import { draftWorkspace } from '../src/workspace/turn.js'
 import { turnStream } from './ai-mocks.js'
 import { mockModels, resetDb, testConfig, testDb } from './helpers.js'
-import { acceptStepAdvance, auth, login, makeApp, type Who } from './support.js'
+import { acceptStepAdvance, auth, withRev, login, makeApp, type Who } from './support.js'
 
 /**
  * 1.94.0, the BA step as one workspace: the New feature and Software change workflows' BA step is one workspace task.
@@ -62,7 +62,7 @@ let nurse: Who
 let other: Who
 let draft: ReturnType<typeof scripted>
 
-const call = (who: Who, method: 'GET' | 'POST' | 'PUT', url: string, payload?: unknown) => app.inject({ method, url, headers: auth(who), payload: payload as object | undefined })
+const call = async (who: Who, method: 'GET' | 'POST' | 'PUT', url: string, payload?: unknown) => app.inject({ method, url, headers: auth(who), payload: (await withRev(url, payload)) as object | undefined })
 
 async function boot() {
   const db = await testDb()

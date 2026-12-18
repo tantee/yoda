@@ -14,7 +14,7 @@ import { InlineJobQueue } from '../src/jobs/queue.js'
 import { LiveBus } from '../src/live/bus.js'
 import { turnStream } from './ai-mocks.js'
 import { mockModels, resetDb, seedWorkflow193, testConfig, testDb } from './helpers.js'
-import { acceptStepAdvance, auth, login, makeApp, type Who } from './support.js'
+import { acceptStepAdvance, auth, withRev, login, makeApp, type Who } from './support.js'
 
 /**
  * The design workspace (1.92.0, docs/design/requirements-workspace.md phase 3): the SA step's `draft-design` AI task
@@ -57,7 +57,7 @@ let outsider: Who
 let nurse: Who
 let draft: ReturnType<typeof scripted>
 
-const call = (who: Who, method: 'GET' | 'POST' | 'PUT', url: string, payload?: unknown) => app.inject({ method, url, headers: auth(who), payload: payload as object | undefined })
+const call = async (who: Who, method: 'GET' | 'POST' | 'PUT', url: string, payload?: unknown) => app.inject({ method, url, headers: auth(who), payload: (await withRev(url, payload)) as object | undefined })
 
 async function boot() {
   const db = await testDb()
@@ -572,6 +572,32 @@ describe('design workspace', () => {
     const db = await testDb()
     const kinds = (await db.select({ type: events.type }).from(events).where(eq(events.workItemId, itemId))).map((e) => e.type)
     expect(kinds).toEqual(expect.arrayContaining(['workspace.pinned', 'workspace.pin_resolved']))
+  }, 90_000)
+
+  it('1.98.0: the SA adds a DEV as a teammate on the design: they edit and pin, not agree, send back or rebase', async () => {
+    const p = await project()
+    const { itemId } = await atSaStep(p)
+    draft.state.turns = [toolCall('apply_ops', { ops: DRAFT_OPS.slice(0, 7) }), toolCall('submit_result', { reply: 'Drafted.', summary: 'First draft' })]
+    await runDesignDraftTask(itemId)
+    await acceptStepAdvance(app, pm, itemId)
+    const design = await assign(itemId, 'design-system', sa)
+    const wsId = ((await call(sa, 'POST', `/tasks/${design.id}/workspace`)).json() as { id: string }).id
+    let view = (await call(dev, 'GET', `/workspaces/${wsId}`)).json() as WorkspaceView & { access: string }
+    expect(view).toMatchObject({ canEdit: false, access: 'viewer' })
+    const before = view.headN
+    expect((await call(dev, 'POST', `/workspaces/${wsId}/ops`, { base: before, ops: [{ op: 'update', id: 'API-1', fields: { method: 'PATCH' } }] })).statusCode).toBe(403)
+    const added = await call(sa, 'POST', `/workspaces/${wsId}/members`, { personId: dev.id })
+    expect(added.statusCode, added.body).toBe(200)
+    view = (await call(dev, 'GET', `/workspaces/${wsId}`)).json() as WorkspaceView & { access: string }
+    expect(view).toMatchObject({ canEdit: true, access: 'teammate', canHandOff: false })
+    const res = await call(dev, 'POST', `/workspaces/${wsId}/ops`, { base: before, ops: [{ op: 'update', id: 'API-1', fields: { method: 'PATCH' } }] })
+    expect(res.statusCode, res.body).toBe(200)
+    expect((await call(dev, 'POST', `/workspaces/${wsId}/pins`, { elementId: 'API-1', text: 'PATCH แล้ว' })).statusCode).toBe(200)
+    expect((await call(dev, 'POST', `/workspaces/${wsId}/agree`, { n: before + 1 })).statusCode).toBe(403)
+    expect((await call(dev, 'POST', `/workspaces/${wsId}/rebase`)).statusCode).toBe(403)
+    expect((await call(dev, 'POST', `/workspaces/${wsId}/send-back`, { elementId: 'US-1', reason: 'ไม่ชัด' })).statusCode).toBe(403)
+    expect((await call(dev, 'POST', `/workspaces/${wsId}/handoff`, { n: before + 1 })).statusCode).not.toBe(200)
+    expect((await call(sa, 'POST', `/workspaces/${wsId}/agree`, { n: before + 1 })).statusCode).toBe(200)
   }, 90_000)
 
   it('a requirement gap goes back to the BA with the element; the BA workspace shows it; the design moves onto the newer agreed requirement', async () => {
