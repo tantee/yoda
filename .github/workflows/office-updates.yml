@@ -1,6 +1,8 @@
 # Office image updates (security review of PR #198, M1): every Monday, checks the office sandbox image of the latest
-# release (ghcr.io/<owner>/yoda/office:<version>, the runner's default toolImages.office) for Debian security updates
-# it lacks (.github/scripts/office-updates.sh). When there are some, it opens an issue, or refreshes the open one,
+# release for Debian security updates it lacks (.github/scripts/office-updates.sh). The image is the one runners run:
+# the digest the release's signed runner names (its default toolImages.office), read after checking the release's
+# minisign signature with the key install.sh embeds, never a registry tag (re-review N1). A release that names an
+# office image whose digest cannot be pulled fails the job, loudly. When there are some, it opens an issue, or refreshes the open one,
 # asking for a release: every release builds the office image again with Debian's current packages, and runners take
 # it with the runner upgrade. It builds, pushes and signs nothing itself, and uses only the job token.
 name: Office image updates
@@ -28,6 +30,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: tools
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends minisign
       - name: log in to ghcr.io
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
@@ -35,19 +39,36 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - id: image
-        name: the office image of the latest release
+        name: the office image the latest release's signed runner names
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
         run: |
           set -eu
           tag=$(gh release view --repo "$REPO" --json tagName --jq .tagName)
-          image="ghcr.io/$(printf '%s' "$REPO" | tr '[:upper:]' '[:lower:]')/office:${tag#v}"
-          if docker pull -q "$image" > /dev/null; then
-            echo "image=$image" >> "$GITHUB_OUTPUT"
-          else
-            echo "::notice::$image could not be pulled (a release before 1.99.3 has none): nothing to check"
+          version=${tag#v}
+          dir="$RUNNER_TEMP/release"
+          mkdir -p "$dir"
+          gh release download "$tag" --repo "$REPO" --dir "$dir" \
+            --pattern SHA256SUMS --pattern SHA256SUMS.minisig --pattern "yoda-runner-$version.mjs"
+          # The release key install.sh embeds; the signature must be for this version.
+          pub=$(sed -n "s/^RELEASE_PUBKEY_EMBEDDED='\(.*\)'$/\1/p" ops/install/install.sh)
+          out=$(minisign -V -P "$pub" -m "$dir/SHA256SUMS")
+          printf '%s\n' "$out" | grep -qFx "Trusted comment: yoda release $version" ||
+            { echo "::error::SHA256SUMS of $tag is not signed for $version"; exit 1; }
+          line=$(grep -E "^[0-9a-f]{64}  yoda-runner-$version\.mjs$" "$dir/SHA256SUMS") ||
+            { echo "::error::SHA256SUMS of $tag does not list yoda-runner-$version.mjs"; exit 1; }
+          (cd "$dir" && printf '%s\n' "$line" | sha256sum --check --strict -)
+          prefix="ghcr.io/$(printf '%s' "$REPO" | tr '[:upper:]' '[:lower:]')"
+          image=$(grep -oE "\"$prefix/office@sha256:[0-9a-f]{64}\"" "$dir/yoda-runner-$version.mjs" | sort -u | tr -d '"')
+          if [ -z "$image" ]; then
+            echo "::notice::the runner of $tag names no office image (releases before 1.99.3): nothing to check"
+            exit 0
           fi
+          [ "$(printf '%s\n' "$image" | grep -c .)" = 1 ] || { echo "::error::the runner of $tag names more than one office image: $image"; exit 1; }
+          docker pull -q "$image" > /dev/null ||
+            { echo "::error::$image, the office image the signed runner of $tag names, cannot be pulled (is the yoda/office package public?)"; exit 1; }
+          echo "image=$image" >> "$GITHUB_OUTPUT"
       - id: check
         name: Debian security updates the image lacks
         if: steps.image.outputs.image != ''
