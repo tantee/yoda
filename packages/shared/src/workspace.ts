@@ -1584,6 +1584,11 @@ export const WorkspaceView = z.object({
   /** The task is open and assigned to the viewer: they may hand the document in. */
   canHandOff: z.boolean(),
   headN: z.number().int(),
+  /**
+   * 1.97.0: the head's content revision (security re-review of PR #187, N1). It changes when an edit folds into the
+   * head without a new number; an edit sends it back as `rev` with its `base`.
+   */
+  headRev: z.string().optional(),
   agreedN: z.number().int().nullable(),
   model: WorkspaceModel,
   versions: z.array(WorkspaceVersionSummary),
@@ -1614,7 +1619,13 @@ export const WorkspaceView = z.object({
 })
 export type WorkspaceView = z.infer<typeof WorkspaceView>
 
-export const WorkspaceOpsInput = z.object({ base: z.number().int().min(1), ops: z.array(WsOp).min(1).max(WS_OPS_MAX), alternativeId: z.string().uuid().nullable().optional() })
+export const WorkspaceOpsInput = z.object({
+  base: z.number().int().min(1),
+  /** 1.97.0: the base's revision as the page read it (`headRev`); a fold since then is checked like a newer version. */
+  rev: z.string().max(64).optional(),
+  ops: z.array(WsOp).min(1).max(WS_OPS_MAX),
+  alternativeId: z.string().uuid().nullable().optional(),
+})
 export type WorkspaceOpsInput = z.infer<typeof WorkspaceOpsInput>
 export const WorkspaceVersionInput = z.object({ n: z.number().int().min(1), alternativeId: z.string().uuid().nullable().optional() })
 export const WorkspaceMessageInput = z.object({ text: z.string().trim().min(1).max(4000), alternativeId: z.string().uuid().nullable().optional() })

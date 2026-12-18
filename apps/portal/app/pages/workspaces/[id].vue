@@ -146,12 +146,22 @@ async function send(text: string) {
   }
 }
 
-async function edit(ops: WsOp[], done: (ok: boolean) => void) {
-  if (!view.value) return
+/**
+ * This page's edits go out one after another, each naming the head and its revision as they are when it is sent
+ * (1.97.0): this page's own quick edits apply on top of each other, while an edit from another tab still on what the
+ * head was before one of these folded into it is checked by core (security re-review of PR #187, N1).
+ */
+let edits: Promise<void> = Promise.resolve()
+function edit(ops: WsOp[], done: (ok: boolean) => void) {
+  edits = edits.then(() => sendEdit(ops, done))
+}
+
+async function sendEdit(ops: WsOp[], done: (ok: boolean) => void) {
+  if (!view.value) return done(false)
   saving.value = true
   editError.value = ''
   try {
-    const r = await api<{ n: number | null; problems: string[]; workspace: WorkspaceFullView }>(`/workspaces/${id}/ops`, { method: 'POST', body: { base: view.value.headN, ops, alternativeId: line.value } })
+    const r = await api<{ n: number | null; problems: string[]; workspace: WorkspaceFullView }>(`/workspaces/${id}/ops`, { method: 'POST', body: { base: view.value.headN, rev: view.value.headRev, ops, alternativeId: line.value } })
     take(r.workspace, true)
     done(true)
   } catch (e) {

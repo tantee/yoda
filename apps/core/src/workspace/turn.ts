@@ -386,10 +386,12 @@ async function runTurn(deps: TurnDeps, me: Me | null, ws: WorkspaceRow, message:
       // A person's edit landed while the AI worked: the turn's operations go on top of the newer head when they still
       // apply and touch nothing the person changed; else the turn is refused (security review of PR #187, M1: never the
       // AI's start-based model, which would quietly undo the person's edit). The reply still shows, with a note.
+      // Whether the head moved is read from its content, not its number (security re-review of PR #187, M1-R): an edit
+      // that folded into the head keeps the number.
       let model = working
       const headNow = headOf(locked, lockedLine)
-      if (headNow !== headOf(ws, line)) {
-        const now = WorkspaceModel.parse((await versionOf(ctx.tx, ws.id, headNow)).model)
+      const now = WorkspaceModel.parse((await versionOf(ctx.tx, ws.id, headNow)).model)
+      if (diffModels(start, now).length) {
         const rebased = rebaseTurn(start, now, ops, texts, REQUIREMENT_KINDS)
         if (!rebased) {
           await tieTurnRounds(ctx.tx, sketched, headNow)

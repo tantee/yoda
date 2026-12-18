@@ -298,6 +298,11 @@ An AI turn that ends after a person's edit landed (security review of PR #187, M
 when all its operations still apply there and none touches an element whose content changed meanwhile (a move does not
 count). Otherwise the turn is refused: no version, and the AI's reply comes with a note that its change was not kept and
 the person's edit stands. The turn never falls back to the model it started from, which would quietly undo the edit.
+Whether the head moved is read from its content (`diffModels(start, now)`), not its number, and while a turn runs a
+person's edit never folds into the head (each is a version of its own), so no hand edit is rewritten in place under
+the AI. An edit names the head's revision as the page read it (`rev`, a hash of its content, `headRev` in the view):
+a fold changes it without a new number, so an edit from another tab still on the head as it was before a fold has
+what the fold changed checked for clashes like an edit on an older version.
 The requirements and the design chats work the same (`rebaseTurn` in `apps/core/src/workspace/service.ts`).
 
 ## 6. Chat and visuals in sync: versions and diffs

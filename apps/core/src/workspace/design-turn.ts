@@ -274,9 +274,10 @@ async function runDesignTurn(deps: TurnDeps, ws: WorkspaceRow, input: TurnInput)
     if (changed) {
       // A person's edit landed meanwhile: the turn's operations go on top of the newer head when they still apply and
       // touch nothing the person changed; else the turn is refused, never kept on its start-based model (PR #187, M1).
+      // Read from the head's content, not its number: an edit that folded into the head keeps it (re-review, M1-R).
       let model = working
-      if (locked.headN !== ws.headN) {
-        const now = WorkspaceModel.parse((await versionOf(ctx.tx, ws.id, locked.headN)).model)
+      const now = WorkspaceModel.parse((await versionOf(ctx.tx, ws.id, locked.headN)).model)
+      if (diffModels(start, now).length) {
         const rebased = rebaseTurn(start, now, ops, texts, DESIGN_EDIT_KINDS)
         if (!rebased) {
           await ctx.tx.insert(workspaceMessages).values({ workspaceId: ws.id, authorKind: 'ai', personId: input.personId, text: `${failText('changed_since')}\n\n${reply}`.slice(0, 4800), aiRunId: runId })

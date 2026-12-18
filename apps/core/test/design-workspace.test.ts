@@ -9,7 +9,7 @@ import type { AppDeps } from '../src/app.js'
 import { aiCalls, attachments, events, projects, tasks, workItems, workspacePins, workspaces, workspaceVersions } from '../src/db/schema.js'
 import { earlierFileLabel } from '../src/runners/step-files.js'
 import { DESIGN_FILE_NOTE } from '../src/workspace/design-document.js'
-import { renderStepFiles } from '@yoda/shared'
+import { applyOps, renderStepFiles } from '@yoda/shared'
 import { InlineJobQueue } from '../src/jobs/queue.js'
 import { LiveBus } from '../src/live/bus.js'
 import { turnStream } from './ai-mocks.js'
@@ -688,6 +688,28 @@ describe('design workspace', () => {
     expect(view.versions.at(-1)).toMatchObject({ n: 3, source: 'edit', authorKind: 'person' })
     expect(view.model.apis[0]).toMatchObject({ method: 'PATCH' })
     expect(view.messages.at(-1)).toMatchObject({ authorKind: 'ai', versionN: null })
+    expect(view.messages.at(-1)!.text).toContain('การเปลี่ยนของ AI รอบนี้จึงไม่ถูกบันทึก')
+  }, 90_000)
+
+  it('security re-review of PR #187 (M1-R): the head changed in place while the AI works is noticed by its content', async () => {
+    const p = await project()
+    const { itemId } = await atSaStep(p)
+    draft.state.turns = [toolCall('apply_ops', { ops: DRAFT_OPS.slice(0, 7) }), toolCall('submit_result', { reply: 'Drafted.', summary: 'First draft' })]
+    await runDesignDraftTask(itemId)
+    await acceptStepAdvance(app, pm, itemId)
+    const design = await assign(itemId, 'design-system', sa)
+    const wsId = ((await call(sa, 'POST', `/tasks/${design.id}/workspace`)).json() as { id: string }).id
+    const db = await testDb()
+    draft.state.before = async () => {
+      // The head (version 2) rewritten without a new number, as a folded edit would be.
+      const [v] = await db.select().from(workspaceVersions).where(and(eq(workspaceVersions.workspaceId, wsId), eq(workspaceVersions.n, 2)))
+      const m = applyOps(v!.model as never, [{ op: 'update', id: 'API-1', fields: { method: 'PATCH' } }], 'person').model
+      await db.update(workspaceVersions).set({ model: m as never }).where(eq(workspaceVersions.id, v!.id))
+    }
+    draft.state.turns = [toolCall('apply_ops', { ops: [{ op: 'update', id: 'API-1', fields: { method: 'PUT' } }] }), toolCall('submit_result', { reply: 'Made it PUT.', summary: 'API-1' })]
+    const view = (await call(sa, 'POST', `/workspaces/${wsId}/messages`, { text: 'ใช้ PUT' })).json() as WorkspaceView
+    expect(view.headN).toBe(2)
+    expect(view.model.apis[0]).toMatchObject({ method: 'PATCH' })
     expect(view.messages.at(-1)!.text).toContain('การเปลี่ยนของ AI รอบนี้จึงไม่ถูกบันทึก')
   }, 90_000)
 

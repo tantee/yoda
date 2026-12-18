@@ -30,6 +30,7 @@ import {
   type WsText,
   type WsVersionSource,
 } from '@yoda/shared'
+import { createHash } from 'node:crypto'
 import { and, asc, desc, eq, gte, inArray, isNull, lt, lte, notInArray, sql } from 'drizzle-orm'
 import { forbidden, HttpError, invalidState, notFound } from '../auth/plugin.js'
 import type { Db, Tx } from '../db/client.js'
@@ -190,6 +191,13 @@ export async function turnsLeft(db: Conn, workspaceId: string, personId: string,
 
 const turnBusy = (ws: WorkspaceRow, now = Date.now()) => !!ws.turnStartedAt && now - ws.turnStartedAt.getTime() < TURN_STALE_MS
 
+/**
+ * A version's content revision (security re-review of PR #187, N1): the hash of its model. A version's number stays
+ * when a person's edit folds into it, its revision does not; the page sends the revision it built an edit on, so an
+ * edit made on what the head was before a fold (another tab of the same person) is checked like one on an older version.
+ */
+export const modelRev = (m: WorkspaceModel): string => createHash('sha256').update(JSON.stringify(WorkspaceModel.parse(m))).digest('base64url').slice(0, 22)
+
 async function names(db: Conn, ids: (string | null)[]): Promise<Map<string, string>> {
   const set = [...new Set(ids.filter((x): x is string => !!x))]
   if (!set.length) return new Map()
@@ -300,6 +308,7 @@ export async function workspaceView(deps: Pick<WorkspaceDeps, 'db' | 'ai' | 'con
     // 1.95.1: a design turned on from a review or an approval is not handed in there (that task's decision is).
     canHandOff: canEdit && !!task && task.assigneeId === me.id && task.type === 'human',
     headN: ws.headN,
+    headRev: modelRev(headModel),
     agreedN: ws.agreedN,
     model: headModel,
     versions: versions.map((v) => summaryOf(v, who, versions)),
@@ -641,7 +650,10 @@ export async function putVersion(ctx: WorkCtx, ws: WorkspaceRow, v: NewVersion, 
     // Only a version of the same line folds (an alternative starts on a version of the line it was forked from).
     (head.alternativeId ?? null) === (line?.id ?? null) &&
     !head.agreedAt &&
-    Date.now() - head.updatedAt.getTime() < WORKSPACE_FOLD_MS
+    Date.now() - head.updatedAt.getTime() < WORKSPACE_FOLD_MS &&
+    // Never while the AI works (security re-review of PR #187, M1-R): the turn's end compares the head with what it
+    // started from, and an edit of its own version keeps every hand edit made meanwhile visible in the history.
+    !turnBusy(ws)
   const base = folds ? WorkspaceModel.parse((await lineVersionBefore(tx, ws.id, head.n, line)).model) : headModel
   // A box only moved is in the history but not counted as a change of the content (1.97.0).
   const changes = diffModels(base, v.model)
@@ -772,7 +784,7 @@ async function teamLang(deps: WorkDeps, projectId: string): Promise<'th' | 'en'>
  * moved meanwhile, operations on other elements apply on top; one on an element that changed since is refused
  * (409 `conflict`, with the ids) so the person can look again.
  */
-export async function editWorkspace(deps: WorkDeps, me: Me, id: string, input: { base: number; ops: WsOp[]; alternativeId?: string | null }): Promise<{ n: number | null; problems: string[] }> {
+export async function editWorkspace(deps: WorkDeps, me: Me, id: string, input: { base: number; rev?: string; ops: WsOp[]; alternativeId?: string | null }): Promise<{ n: number | null; problems: string[] }> {
   const lang = await teamLang(deps, (await visibleWorkspace(deps.db, me, id)).projectId)
   return runWork(deps, { id: me.id, kind: 'person' }, async (ctx) => {
     const ws = await lockWorkspace(ctx.tx, id)
@@ -780,12 +792,18 @@ export async function editWorkspace(deps: WorkDeps, me: Me, id: string, input: {
     const line = await lockAlternative(ctx.tx, ws, input.alternativeId)
     const headN = headOf(ws, line)
     if (input.base > headN && !(await versionOf(ctx.tx, ws.id, input.base).catch(() => null))) throw unprocessable('unknown_version')
-    if (input.base !== headN) {
-      const baseV = await versionOf(ctx.tx, ws.id, input.base)
-      const headV = await versionOf(ctx.tx, ws.id, headN)
+    const baseV = await versionOf(ctx.tx, ws.id, input.base)
+    const baseModel = WorkspaceModel.parse(baseV.model)
+    // The base was rewritten by a fold since the page read it (security re-review of PR #187, N1: another tab of the
+    // same person, still on what the version was before): what the fold changed counts as changed since too. The page
+    // does not have that state any more, so every change of the folded version is taken (refusing rather than losing).
+    const refolded = !!input.rev && input.rev !== modelRev(baseModel)
+    if (input.base !== headN || refolded) {
+      const headV = input.base === headN ? baseV : await versionOf(ctx.tx, ws.id, headN)
+      const moved = contentChangedIds(diffModels(baseModel, WorkspaceModel.parse(headV.model)))
+      if (refolded) for (const id of contentChangedIds(diffModels(WorkspaceModel.parse((await lineVersionBefore(ctx.tx, ws.id, baseV.n, line)).model), baseModel))) moved.add(id)
       // Only a change of content clashes (1.97.0): a box someone only moved is not, and an operation that only moves a
       // box never clashes either (where a box sits is not what the other person changed).
-      const moved = contentChangedIds(diffModels(WorkspaceModel.parse(baseV.model), WorkspaceModel.parse(headV.model)))
       const onlyMoves = (o: WsOp) => o.op === 'update' && Object.keys(o.fields).length > 0 && Object.keys(o.fields).every((k) => k === 'pos')
       const clash = input.ops.filter((o) => !onlyMoves(o)).flatMap(opTargets).filter((x) => moved.has(x))
       if (clash.length) throw new HttpError(409, { error: 'invalid_state', reason: 'changed_since', ids: [...new Set(clash)], version: headN })
