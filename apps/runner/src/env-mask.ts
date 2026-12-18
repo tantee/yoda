@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, renameSync, writeFileSync } from 'node:fs'
+import { readdir } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 
 /**
@@ -211,4 +212,31 @@ export function envFilesUnder(dir: string, cap = 50_000): string[] | null {
     }
   }
   return out
+}
+
+/**
+ * Security review of PR #188 (L3): `envFileUnder` without blocking the runner: the same walk (links not followed,
+ * `.git` skipped, `node_modules` when asked, `except` and templates not counted), awaiting each folder's listing.
+ * Past `cap` entries the answer is yes.
+ */
+export async function envFileUnderAsync(dir: string, cap = 20_000, nodeModules = false, except?: ReadonlySet<string>, stop?: () => boolean): Promise<boolean> {
+  const stack = [dir]
+  let seen = 0
+  while (stack.length) {
+    // A stopped scan finds "one" (the caller fails closed).
+    if (stop?.()) return true
+    const d = stack.pop()!
+    let entries
+    try {
+      entries = await readdir(d, { withFileTypes: true })
+    } catch {
+      continue
+    }
+    for (const e of entries) {
+      if (++seen > cap) return true
+      if (ENV_NAME.test(e.name) && !(except && (except.has(join(d, e.name)) || ENV_TEMPLATE.test(e.name)))) return true
+      if (e.isDirectory() && e.name !== '.git' && (nodeModules || e.name !== 'node_modules')) stack.push(join(d, e.name))
+    }
+  }
+  return false
 }

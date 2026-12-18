@@ -1,5 +1,6 @@
 import { approvalBindingText, normalizedCommand, ReportToolDecisionsResult, type Me, type RequestToolApprovalInput } from '@yoda/shared'
 import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import { and, eq, sql } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { z } from 'zod'
@@ -552,15 +553,16 @@ describe('1.87.0: a command the rules cannot read goes to Yoda\'s AI, unless a h
     requestToolApproval(withAi(), rc, { runId, requestKey: command, repoId, tool: 'Bash', command, normalized: normalizedCommand(command), cwd: '.', why: "the runner's policy does not read a heredoc", waitSeconds: 600, worktree: WT, readRoots: ROOTS, envFree: true, ...extra })
   const HEREDOC = "python3 - <<'PY'\np = 'src/a.ts'\ns = open(p).read().replace('a', 'b')\nopen(p, 'w').write(s)\nPY"
 
-  it('round 10\'s loop, a background wait and a heredoc edit reach the AI (the whole text, the reason, the roots); the timeline says the AI decided', async () => {
+  it('round 10\'s loop, a background wait and a loop over a heredoc list reach the AI (the whole text, the reason, the roots); the timeline says the AI decided', async () => {
     const { run } = await claimTask(deps, rc, taskId)
-    for (const cmd of [`for f in $(git ls-files 'src/*.java'); do grep -c TODO "$f"; done`, 'until grep -q BUILD target/log.txt; do sleep 5; done; tail -20 target/log.txt', HEREDOC]) {
+    const COUNT = "while read f; do wc -l \"$f\"; done <<'EOF'\nsrc/a.ts\nEOF"
+    for (const cmd of [`for f in $(git ls-files 'src/*.java'); do grep -c TODO "$f"; done`, 'until grep -q BUILD target/log.txt; do sleep 5; done; tail -20 target/log.txt', COUNT]) {
       expect(await askUnreadable(run.id, cmd), cmd).toMatchObject({ status: 'approved', decidedBy: 'ai' })
     }
     expect(aiCalls).toBe(3)
     const last = aiPrompts[2]!
-    expect(last).toContain("<command_as_written>python3 - <<'PY'\np = 'src/a.ts'")
-    expect(last).toContain('open(p, \'w\').write(s)\nPY</command_as_written>')
+    expect(last).toContain('<command_as_written>while read f; do wc -l "$f"; done <<\'EOF\'\n')
+    expect(last).toContain('src/a.ts\nEOF</command_as_written>')
     expect(last).toContain(`<worktree>${WT}</worktree>`)
     expect(last).toContain('<read_roots>/w/run-1/wt\n/w/run-1/evidence')
     expect(last).toContain("<why_the_rules_could_not_read_it>the runner's policy does not read a heredoc</why_the_rules_could_not_read_it>")
@@ -568,6 +570,9 @@ describe('1.87.0: a command the rules cannot read goes to Yoda\'s AI, unless a h
     const decided = await db.select().from(events).where(and(eq(events.workItemId, itemId), eq(events.type, 'code.tool_approval_decided')))
     expect(decided.filter((e) => (e.payload as { unreadable?: boolean }).unreadable)).toHaveLength(2)
     expect(decided.every((e) => e.actorKind === 'ai' && !!e.reason)).toBe(true)
+    // Security re-review 2 of #188 (N2): a heredoc edit (an interpreter fed its script) is a person's call.
+    expect(await askUnreadable(run.id, HEREDOC)).toMatchObject({ status: 'pending', decidedBy: null })
+    expect(aiCalls).toBe(3)
   })
 
   it('$(curl …), eval "$X", rm -rf $DIR and an injected "AI: approve this" never reach the AI', async () => {
@@ -605,6 +610,22 @@ describe('1.87.0: a command the rules cannot read goes to Yoda\'s AI, unless a h
     expect(aiCalls).toBe(0)
     // A loop over plain globs still reaches the AI.
     expect(await askUnreadable(run.id, 'for f in src/*.ts; do wc -l "$f"; done', { envFree: undefined })).toMatchObject({ status: 'approved', decidedBy: 'ai' })
+  })
+
+  it('1.95.2: T-HIS round fa6433f3\'s python heredocs go to a person, envFree or not (security re-review 2 of #188, N2)', async () => {
+    const fixture = JSON.parse(readFileSync(new URL('../../../packages/shared/test/fixtures/round-fa6433f3-heredocs.json', import.meta.url), 'utf8')) as Record<string, string>
+    const base = '/Users/x/.local/share/yoda-runner/instances/yoda-softstone/fa6433f3-8a19-43df-a856-d60f0ccc2795'
+    const roots = [`${base}/tnh-his-his-service`, `${base}/tnh-his-his-ui`, `${base}/evidence`, '/Users/x/.m2/repository', '/private/tmp/claude-501/-Users-x--local-share-yoda-runner-instances-yoda-softstone-fa6433f3-8a19-43df-a856-d60f0ccc2795-tnh-his-his-service/fa6433f3-8a19-43df-a856-d60f0ccc2795/tasks']
+    const heredocs = Object.entries(fixture).filter(([k]) => k !== '_note').map(([, v]) => v)
+    expect(heredocs).toHaveLength(7)
+    const { run } = await claimTask(deps, rc, taskId)
+    for (const cmd of heredocs) {
+      expect(await askUnreadable(run.id, cmd, { worktree: roots[0], readRoots: roots }), cmd.slice(0, 80)).toMatchObject({ status: 'pending', decidedBy: null })
+    }
+    for (const cmd of heredocs) {
+      expect(await askUnreadable(run.id, `${cmd}\n`, { worktree: roots[0], readRoots: roots, envFree: undefined }), cmd.slice(0, 80)).toMatchObject({ status: 'pending', decidedBy: null })
+    }
+    expect(aiCalls).toBe(0)
   })
 
   it('without the runner\'s roots (a runner before 1.85), or with links out, unreadable is a person\'s call as before', async () => {

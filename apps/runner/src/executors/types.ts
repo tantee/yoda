@@ -206,7 +206,8 @@ export function agentEnv(env: NodeJS.ProcessEnv, executor: 'claude' | 'codex' = 
   // CLAUDE_CODE_SHELL_PREFIX), its commands run in bash (the shell the supervisor's reader models, not zsh with its
   // glob qualifiers and =command), and Claude Code returns to the worktree after each one, where the supervisor
   // resolves every path from.
-  for (const k of ['BASH_ENV', 'ENV', 'CLAUDE_CODE_SHELL_PREFIX', 'CLAUDE_ENV_FILE', 'PROMPT_COMMAND']) delete out[k]
+  // Security review of PR #188 (L2): and CDPATH, which would send `cd name` elsewhere than the folder the policy judges.
+  for (const k of ['BASH_ENV', 'ENV', 'CLAUDE_CODE_SHELL_PREFIX', 'CLAUDE_ENV_FILE', 'PROMPT_COMMAND', 'CDPATH']) delete out[k]
   for (const k of Object.keys(out)) if (k.startsWith('BASH_FUNC_')) delete out[k]
   // 1.81.0: a token saver's own variables (an owner's RTK_TRUST_PROJECT_FILTERS would apply filters the agent wrote);
   // the runner sets the ones it wants for its pinned saver (token-saver.ts).

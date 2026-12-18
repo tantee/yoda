@@ -742,6 +742,70 @@ and refuses `ws` (the network). Core reads a Monitor escalation as a shell comma
   (`mergeCheckEnv`: what is set stays unless ticked) and saves the profile. The runner's files are never read for it,
   and the AI is not involved.
 
+## J. The live check of 1.94.0: heredoc edits, cd into another checkout, rm (1.95.2)
+
+T-HIS coding round fa6433f3 (his-service, with his-ui checked out read-only beside it) ran its builds and tests
+through `yoda-check`, pushed through the broker and submitted; 11 commands waited for a person. Core sent each to a
+person before the AI was asked (the AI was not off and did not decline: `requestToolApproval` found a hard risk).
+
+| Commands | Why a person | Fix |
+| --- | --- | --- |
+| 7 × `python3 - <<'EOF' … open(p,'w').write(s)` | `envReachRisk` (python at all): no `envFree`, because the runner's scan of the read roots passed its cap in `~/.m2/repository`. Four also hit `visibleRisk`: `//` and `/**` (Java comments), `</groupId>`, `"$paymentMethod"` | Still a person, on purpose (`scriptRisk`, below); the agent is steered to Edit/Write. `envFreeOf` skips the hashed package caches, cap 200,000 per root, off the hot path (for the other commands the rules cannot read) |
+| 2 × `cd ../tnh-his-his-ui && grep …` | `cd` (the runner's policy, then `hardRisk`) | `judgeAfterCd`: reads after a cd into the worktree or a checkout the runner added (`SupervisorScope.checkouts`) are judged from there; git after cd refused with the reason |
+| `rm pom-yoda-local.xml ; sed -i '' …` | `rm` was no command the policy decided; core: `sed` is repo code | `judgeRm`: plain removes of files in the worktree and the output folders |
+
+- **Interpreter heredocs: always a person (`scriptRisk`, security re-review 2 of PR #188).** A program that reads its
+  script from stdin (a heredoc, a here-string, `<`, a pipe into it: python, node, ruby, perl and the rest of
+  `envReachRisk`'s list) is a person's call whatever the script says; a heredoc `cat` only writes to a file in the
+  folder is still text. The PR first unmasked one narrow form (`python3 -` / `node -` reading a single quoted heredoc,
+  everything else read by `readCommand`), then judged its body by an allowlist read as text. Each review found a way
+  past: a character scanner bash 3.2 read differently (B1, B2); aliases and modules a list of names misses
+  (`import os as q`, `sys.modules[…]`, `pydoc.pipepager`, `process.getBuiltinModule`: N2); then identifiers Python
+  normalizes by NFKC (`𝐞𝐱𝐞𝐜`, fullwidth `ｅｘｅｃ`), a `# coding: utf-7` cookie (`ex+AGU-c`), and `open` assigned to
+  another name and called on a sliced literal (`'x/tmp/…'[1:]`). Python's own `tokenize`/`ast` would read it right,
+  but core runs on `node:alpine` without a Python, and the one that runs the body is the runner's, of any version; so
+  no body is unmasked, and the agent's prompt sends it to Edit, MultiEdit and Write. `visibleRisk` still names the
+  spawn and folder APIs (`posix_spawn*`, `os.exec*`, `os.chdir`/`getcwd`, `Path.home()`/`cwd()`, `expanduser`,
+  `os.homedir()`, `process.chdir`/`cwd`, temp folders), shells by any name behind any wrapper, and Ruby/Perl
+  backticks with interpolation, `%x`, `qx`, for the category a person sees.
+- **Command words as bash reads them (re-review 3 of PR #188).** On a line the rules cannot read, `textCommands`
+  finds each command as bash would: quotes and backslashes taken out of a word (`"python3"`, `pyth''on3`,
+  `p\ython3`), separators only outside quotes, `$(…)`, backquotes and `<(…)` read as commands of their own (inside
+  double quotes too), redirect targets and heredoc bodies skipped, wrappers and their options passed over. A command
+  word bash would still expand (an unquoted `$`, backquote, glob or brace) is unknown: a person. An interpreter, a
+  `REPO_CODE` program other than sed, a program by a relative path, awk with `-f`/`-i`/`-l`/`-E` or a program with
+  `system()`, `getline` or a pipe, and sed with the `e` command or flag or `-f` are a person's call, `envFree` or not
+  (`envFree` is the normal case since the cache skip, so `envReachRisk` no longer stands behind these). The stdin
+  rules (`stdinRisk`) also read the text with quotes taken out. `hardRisk` treats any interpreter run as the
+  worktree's code, an argument or not (`python3 < x.py`, `cat x.py | python3`).
+- **cd.** Only `cd <dir> && …` with one plain word written from `.`, `./`, `../` or `/` (CDPATH is never consulted,
+  and `agentEnv` drops it), `..` only as its leading parts, read logically (bash folds `..` on the path as written)
+  and physically (`canon`) to the same existing folder in the worktree or a checkout, with no link in any part below
+  that root and nothing under `.git`, `.claude` or a hook folder. Followed only by commands that read (SPECS, `echo`,
+  `printf`, `pwd`, tests, `sed` without `-i`, `awk`, `find`). The rest is judged with the folder as its base, no
+  sandbox rewrite, no git broker, and no writes but the run's output folders; after a `;`, `||`, `&` or a newline it
+  must also be allowed from the worktree. The runner's git is pinned to the run's repository (`GIT_DIR`,
+  `GIT_WORK_TREE`), so git after a cd would show the wrong repository: refused with that reason. The review's pnpm
+  probe (`cd node_modules/foo/../../../.. && grep -r x .`, `node_modules/foo` a link three levels deep) is refused.
+- **envFree off the hot path.** `envFreeOfAsync` walks the roots without blocking; the supervisor scans at start and
+  every 20 seconds, and an escalation sends `envFree` only from a scan less than a minute old that started after the
+  last approval core gave (its call may have written a file): the first escalation after one starts a scan and waits
+  up to two seconds. Not scanned: the hashed caches (Maven's repository, npm's `_cacache`, the pnpm stores); Gradle's
+  caches and wrapper distributions and Yarn's cache keep packages under their own names and are scanned.
+- **rm.** `rm`, `-f`, `-v`, `--`; no operand with a `..` part; the operand written in the worktree or an output folder
+  (as given or resolved), and every part below that root looked at on disk with `lstat`: a link anywhere, the file
+  itself included, is a person's call (re-review N1: `path.join` folded `a/L/..` before the link was followed, so
+  `rm src/a/b/L/../../../../x` with `L -> ../..`, or through a pnpm/yarn workspace link, reached files outside); the
+  operand not a folder, not git's, Claude Code's, a hook's or a credential file (nor `.gitmodules`,
+  `.gitattributes`, lefthook's or pre-commit's config); a glob's match never an option; nothing while the worktree
+  holds links out. The check runs before the command does; no allowed command makes links, so a folder swapped for a
+  link in between is not reachable (review L4).
+- **The session's saved tool output.** `F=/Users/…/.claude/projects/<the worktree>/<session>/tool-results/mcp-yoda-search_knowledge-….txt; grep …`
+  was refused by the runner's policy, as designed: Claude Code's own folder is outside the run's folders, and every
+  read outside them is refused. Claude Code saves a tool result too large to show there and shows the agent a preview;
+  the agent then cannot read the rest. A read root for this run's own `tool-results` folder (as `agentTaskDirs` did for
+  its background tasks, 1.84.1) is a possible follow-up.
+
 ## Test plan
 
 Unit and integration tests: `packages/shared/test/tool-approvals.test.ts`, `apps/runner/test/supervisor.test.ts`,
@@ -767,3 +831,8 @@ entry, notices, clearing), `apps/runner/test/work.test.ts` / `loop.test.ts` and 
 `yoda-check run` in `check-tool.test.ts`, the timeout message (`approvals.test.ts`), and in
 `apps/core/test/tool-approvals.test.ts` programs, `xargs` and `awk` in `hardRisk`, the late answer used once,
 `await_approval` (park, claim refused, the page's `parkedOn`, the notice), approve, refuse and end.
+
+1.95.2 adds `packages/shared/test/hard-risk-round-fa6433f3.test.ts` (the round's seven heredocs, from
+`fixtures/round-fa6433f3-heredocs.json`, and the hard risks that still show), the round's `cd` and `rm` commands
+and `envFreeOf` with the package caches in `supervisor.test.ts`, and the heredocs going to a person,
+`envFree` or not, in `apps/core/test/tool-approvals.test.ts`.

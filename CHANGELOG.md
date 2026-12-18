@@ -4,6 +4,79 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.95.2 — 2026-12-18
+
+**The runner's supervisor: `cd` into the round's other checkouts and `rm` in the worktree decided without a person;
+python heredoc edits stay a person's call, and the agent is steered to the Edit and Write tools.** A live check of 1.94.0 (T-HIS coding round fa6433f3, his-service with
+his-ui beside it) ran its builds and tests through `yoda-check`, committed and pushed through the git broker and
+submitted, but 11 commands still waited for a person. None of them reached the AI: core sent them to a person before
+asking it.
+
+- **Seven python heredocs** that only read and rewrite worktree files (`python3 - <<'EOF' … open(p,'w').write(s)`)
+  went to a person, and still do, on purpose: a program fed its script by a heredoc, a here-string, `<` or a pipe is
+  always a person's call now, whatever `envFree` says. This release first let a narrow `python3 -` form through to the
+  AI, read as text; three security reviews each found a way past that reading (a heredoc scanner bash 3.2 read
+  differently; aliases such as `import os as q`, `sys.modules[…]`, `pydoc.pipepager`; then identifiers Python
+  normalizes by NFKC, `𝐞𝐱𝐞𝐜`, a `# coding: utf-7` cookie, and `open` called by another name on a sliced literal path).
+  Parsing the body with Python's own `ast` would need a Python in core's image, of another version than the runner's
+  that runs it, so no heredoc body is unmasked and the agent edits files with Edit, MultiEdit and Write (they need no
+  approval). The `.env` scan behind `envFree` is still fixed, for every other command the rules cannot read: it skips
+  the package caches that store files by coordinates or content hash (Maven's repository, npm's `_cacache`, the pnpm
+  stores; `~/.m2/repository` alone passed the old 20,000-entry cap live, so `envFree` was never sent) and looks at up
+  to 200,000 entries per root; Gradle's and Yarn's caches, which keep packages under their own names, are looked
+  through. It runs off the hot path, once per run and every 20 seconds, and an escalation sends `envFree` only from a
+  scan that started after the last approved call could have run. Also to a person now: the `posix_spawn` family,
+  `os.exec*`/`spawnv*`, `os.chdir`/`getcwd`, `Path.home()`/`Path.cwd()`, `expanduser`, `os.homedir()`,
+  `process.chdir`/`cwd`, temp folders, and a shell by any name (`tcsh`, `csh`, `mksh`, `busybox`, `script`, …) behind
+  any wrapper (`nice`, `timeout`, `caffeinate`, `stdbuf`, `env`, …), Ruby/Perl backticks with interpolation, `%x`,
+  `qx`.
+- **`cd ../tnh-his-his-ui && grep …`** (twice). `cd <the worktree or one of the round's other checkouts> && <reads>`
+  is judged from that folder: each path resolved from there, only commands that read (ls, cat, grep, head, sed
+  without `-i`, find, …), no sandbox rewrite, no writes but the run's output folders. The target is read as bash's
+  `cd` reads it (logical) and as the kernel does (physical), and both must be the same folder in a root: written from
+  `.`, `./`, `../` or `/` (never looked up in `CDPATH`, which the agent's environment no longer has), `..` only as its
+  leading parts, and no link in any part below the root. After a `;`, `||`, `&` or a newline the rest must also be
+  allowed from the worktree (where it runs when the cd fails). git after `cd` is refused with the reason: the
+  runner's git is pinned to the run's own repository whatever folder the shell is in, so the live
+  `cd ../tnh-his-his-ui && git log --oneline -8` showed his-service's history, not his-ui's. Any other cd is judged
+  as before.
+- **`rm pom-yoda-local.xml ; sed -i '' …`.** `sed -i` on worktree files was already allowed (1.84.1); `rm` was not a
+  command the runner's policy decided. Removing files (`rm`, `rm -f`, `-v`) in the worktree or the run's output
+  folders is now a worktree write, like the Edit tool: not recursive, not a folder, not git's, Claude Code's, a hook's
+  or a credential file (nor `.gitmodules`, `.gitattributes`, lefthook's or pre-commit's config), not a value nobody
+  knows, not a path with `..` or through a link (the file itself included, each part looked at on disk), and not
+  while the worktree holds links out of the run's folders.
+- **The agent is told** to edit files with Edit, MultiEdit and Write rather than a script that rewrites them (a
+  program fed its script by a heredoc, `<` or a pipe always waits for a person), that
+  `sed -i` and `rm <file>` run without asking, to read another checkout by its path, and never to run git after `cd`.
+- The security review of this PR (3 blocking, 1 medium, 4 low) is fixed, each with tests built from its probes:
+  the earlier heredoc scanner disagreed with bash 3.2 on `$'…'`, `#` after `)` and quotes in `"${…}"` (B1) and
+  masked bodies fed to a shell it did not name (B2); `cd` was read physically while bash reads it logically (B3).
+  Its re-review found `rm` folding `..` before links (`rm src/a/b/L/../../../../x` with `L -> ../..`, or through a
+  pnpm/yarn workspace link, removed files outside the run's folders: N1) and a python/node script's way to a shell
+  that no list of names can hold (`import os as q`, `sys.modules[…]`, `pydoc.pipepager`, `process.getBuiltinModule`:
+  N2). Its second re-review confirmed N1 fixed and found the python allowlist bypassed (NFKC identifiers, a utf-7
+  coding cookie, `open` by another name); N2 is closed by sending every interpreter heredoc to a person, as above.
+  Its third re-review found the same path open behind a quoted name (`"python3" - <<'EOF'`, `pyth''on3`, `p\ython3`:
+  R1), worktree code run inside a line the rules cannot read (`python3 x.py "$(date)"`, `(node x.js)`, `make -f x.mk
+  …`, `awk -f`: R2, reachable now that `envFree` is the normal case), `python3 < x.py` and `cat x.py | python3` on a
+  line the rules do read (R3), and GNU sed's `e` (R4). Fixed: in a line the rules cannot read, each command word is
+  read as bash reads it (quotes and backslashes taken out, `$(…)`, backquotes and `<(…)` read as commands, heredoc
+  bodies skipped; a word bash would still expand by a glob, a brace or a value is unknown), and an interpreter, a
+  build tool (`make`, `npm`, `gradle`, …), a program by a relative path, awk with `-f` or a program that runs a
+  command (`system()`, `getline`, a pipe) and sed with `e` or `-f` go to a person, `envFree` or not; any interpreter
+  run at all is the worktree's code in `hardRisk` too.
+- Every hard-risk rule stays: the network, secrets, installs, writes outside the run's folders and destructive git
+  still go straight to a person. Tests are built from the round's own commands
+  (`packages/shared/test/hard-risk-round-fa6433f3.test.ts`, the runner's supervisor tests).
+- **Not changed, expected by the policy:** the runner refused the agent's Bash call that read its own session's saved
+  tool output under `~/.claude/projects/<the worktree>/<session>/tool-results/` (a `search_knowledge` result too large
+  for Claude Code to show inline, so it showed a preview and saved the whole to a file). That folder is Claude Code's,
+  outside the run's folders (the worktree, the round's checkouts, the output folders, the package caches and the run's
+  background-task folder), and the policy refuses every read outside them. The cost is that the agent sees only the
+  preview of a very large result; reading this run's own `tool-results` folder (as 1.84.1 did for its background
+  tasks' output) is a possible follow-up, not part of this release.
+
 ## 1.95.1 — 2026-12-18
 
 **Workspace documents show their flows as diagrams, and items started before 1.92.0 can turn the design workspace

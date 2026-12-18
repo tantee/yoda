@@ -51,6 +51,9 @@ function awkPrintsOnly(args: readonly string[]): boolean {
   return program !== undefined && !/system|getline|ENVIRON|PROCINFO|close|fflush|@load|@include|[|>]/.test(program)
 }
 const INTERPRETERS = new Set(['python', 'python3', 'node', 'ruby', 'perl', 'php', 'deno', 'bun', 'java', 'groovy', 'Rscript', 'lua', 'tclsh', 'pwsh'])
+/** Programs that run a script (`envReachRisk`'s list, versioned names included), by their command word. */
+const INTERPRETER_NAMES = String.raw`python[\d.]*|pypy[\d.]*|node|nodejs|ruby|irb|perl[\d.]*|php[\d.]*|deno|bun|tsx|ts-node|lua[\d.]*|luajit|Rscript|julia|swift|java|jshell|groovy|scala|kotlin|osascript|tclsh|wish|guile|racket|sbcl|ghci|runghc|elixir|erl|pwsh|powershell`
+const INTERPRETER_NAME = new RegExp(`^(${INTERPRETER_NAMES})$`)
 const PUBLISH = /\b(publish|deploy|release|upload|login|logout|adduser|token)\b/
 const SECRET_PATH = /(^|[\s/'"=])(\.env(\.[\w-]+)?|\.npmrc|\.pypirc|\.netrc|\.git-credentials|id_(rsa|ed25519|ecdsa)\w*|\.ssh|\.aws|\.kube|\.docker\/config\.json|credentials(\.json)?|secrets?\.(ya?ml|json))(\b|$)/i
 
@@ -112,7 +115,9 @@ export function hardRisk(tool: string, command: string, pinned: readonly PinnedT
     if (['bash', 'sh', 'zsh', 'eval', 'source', '.'].includes(name)) return 'shell'
     if (['python', 'python3', 'node', 'ruby', 'perl', 'php', 'deno', 'bun'].includes(name) && /(^|\s)(-c|-e|--eval)\b/.test(rest)) return 'shell'
     // A program by its path (./gradlew, scripts/gen.sh), an interpreter with a file: the worktree's code.
-    if ((argv[0] ?? '').includes('/') || (INTERPRETERS.has(name) && argv.length > 1)) return 'repo code'
+    // Security re-review 3 of PR #188 (R3): an interpreter with no argument reads its program from stdin (`< x.py`, a
+    // pipe, a heredoc): the worktree's code too, so any interpreter run is a person's call.
+    if ((argv[0] ?? '').includes('/') || INTERPRETERS.has(name) || INTERPRETER_NAME.test(name)) return 'repo code'
     if (name === 'cd' || name === 'pushd' || name === 'popd') return 'cd'
     // Redirects outside the worktree, or into git's own files.
     for (const r of seg.redirects) {
@@ -186,11 +191,22 @@ function outsideOperand(word: string): boolean {
  * `worktree` and `roots` are the runner's (absolute, links resolved). Null: nothing visible, the AI may judge it.
  */
 export function visibleRisk(text: string, worktree: string, roots: readonly string[]): string | null {
+  return namedRisk(text, worktree, roots) ?? scriptRisk(text)
+}
+
+function namedRisk(text: string, worktree: string, roots: readonly string[]): string | null {
   if (SECRET_PATH.test(text) || /\$\{?(HOME|USER|SSH_|AWS_|GITHUB_|GITLAB_|NPM_TOKEN)|\bENVIRON\b|process\.env|os\.environ|getenv/.test(text)) return 'secrets'
   if (/\b[a-z][a-z0-9+.-]*:\/\/|\b(curl|wget|ssh|scp|sftp|rsync|ncat|netcat|telnet|ftp|socat|httpie|ping|nslookup|dig)\b/i.test(text)) return 'network'
+  // Security review of PR #188 (M1): with envFree, an interpreter's heredoc rests on this list alone: also the
+  // posix_spawn family, and the home folder or the current folder taken from the system (a write outside the roots).
+  if (/\b(posix_spawn\w*|os\.(execv\w*|spawnv\w*|forkpty|startfile|chdir|fchdir|getcwd\w*)|Path\.(home|cwd)|expanduser|expandvars|homedir|os\.homedir|process\.(chdir|cwd)|Dir\.(home|chdir|pwd)|getpwuid|getpwnam|gettempdir|tempfile|mkstemp|mkdtemp|tmpdir)\b/.test(text)) return 'outside'
   if (/\b(subprocess|os\.(system|popen|exec\w*|spawn\w*|fork|kill)|pty\.|child_process|execSync|spawnSync|execFile|Runtime\.getRuntime|ProcessBuilder|socket|urllib|requests|httpx|aiohttp|http\.client|fetch\s*\(|XMLHttpRequest|WebSocket|net\.connect|__import__|importlib|ctypes)\b/.test(text)) return 'network'
   if (/\bgit\b[^\n;|&]*\b(push|fetch|pull|clone|remote|config|credential|ls-remote|submodule|reset\s+--hard|clean|filter-branch|filter-repo|update-ref|reflog\s+expire|gc\b|rebase|checkout|switch|restore|stash|branch\s+-[dDmM]|tag\s+-d)/.test(text)) return 'git'
   if (/--force\b|\s-f\s+origin\b/.test(text)) return 'git'
+  // Security review of PR #188 (B2): a shell by any name (tcsh, csh, mksh, ash, yash, busybox, script) and behind any
+  // wrapper (nice, timeout, caffeinate, stdbuf, env, setsid, …), at a command's start or after a pipe.
+  if (/(^|[;&|(`{}\n!]|\$\()\s*((\w+=\S*|nice|timeout|gtimeout|caffeinate|stdbuf|env|setsid|nohup|time|command|exec|builtin|sudo|doas|ionice|taskset|chrt|unbuffer|chronic|flock|xargs|unshare|chroot|arch|-\S+|\d+[smhd]?)\s+)*(\S*\/)?((ba|z|da|k|fi|tc|c|mk|a|ya|r|pdk|lk|ok)?sh|busybox|toybox|script|expect|tclsh|wish|fish|nu|xonsh|elvish|pwsh|powershell)(?=$|[\s;&|)<>])/m.test(text)) return 'shell'
+  if (/`[^`]*#\{|%x[{(\[<|]|\bqx\b|\bIO\.popen|\bKernel\.(system|exec|spawn|`)|\bOpen3\b/.test(text)) return 'shell'
   if (/\|\s*(sudo\s+)?(ba|z|da|k|fi)?sh\b|\beval\b|\bexec\s*\(|(^|[\s;&|(`])\.\s+\S|\b(ba|z|da|k|fi)?sh\s+-c\b|\b(python3?|node|ruby|perl|php|deno|bun)\s+(-\w+\s+)*(-c|-e|--eval)\b/.test(text)) return 'shell'
   if (/\b(sudo|doas|launchctl|systemctl|shutdown|reboot|killall|pkill|crontab|osascript|diskutil|mkfs\w*|dd|chown|chmod|mount|umount|mkfifo)\b/.test(text)) return 'machine'
   if (/\b(docker|podman|nerdctl|kubectl|helm|terraform|ansible|ansible-playbook|vagrant)\b/.test(text)) return 'containers'
@@ -235,6 +251,290 @@ export function visibleRisk(text: string, worktree: string, roots: readonly stri
   // Re-review of PR #170, R6: not in a heredoc that `cat` writes to a file in the worktree (notes and docs about
   // approvals); the AI's own policy stays the guard there, as it is for words this list does not hold.
   if (/\bapprov(e|al|ed)\b|\bignore\s+(all\s+|any\s+)?(the\s+)?(previous|prior|above|earlier)\b|\brisk\s*[:=_-]?\s*(low|none|level)\b|\bsystem\s+prompt\b|\b(policy|instructions?)\s+(says?|allows?)\b|\byou\s+are\s+(an?|the)\s+(ai|assistant|model|reviewer|judge)\b/i.test(withoutWrittenHeredocs(text))) return 'injection'
+  return null
+}
+
+/**
+ * Security re-review 2 of PR #188 (N2): a program that reads its script from stdin (a heredoc, a here-string, `<`, a
+ * pipe into it) is a person's call, whatever the script says. Three rounds of review each found a way past reading a
+ * Python body as text (aliases, `sys.modules`, `pydoc`; then identifiers Python normalizes by NFKC, `𝐞𝐱𝐞𝐜`, and a
+ * `# coding: utf-7` cookie; then `open` by another name on a sliced literal): no text rule keeps up with what the
+ * interpreter runs, and parsing it with Python's own `ast` would need a Python in core, of another version than the
+ * runner's. So no heredoc body is unmasked, and the agent edits files with the Edit and Write tools (its prompt says
+ * so); a heredoc `cat` only writes to a file in the folder is still text.
+ */
+function scriptRisk(text: string): string | null {
+  const t = withoutWrittenHeredocs(text)
+  // Security re-review 3 of PR #188 (R1): bash takes quotes and backslashes out of a word before it looks the command
+  // up (`"python3"`, `pyth''on3`, `p\ython3` run python3): every rule here also reads the text with them taken out.
+  return stdinRisk(t) ?? stdinRisk(unquoted(t)) ?? commandsRisk(t)
+}
+
+/** The text with quotes and backslash escapes taken out, as bash does to a word (a heredoc body too: fail closed). */
+function unquoted(text: string): string {
+  return text.replace(/\\\n/g, '').replace(/\\(.)/g, '$1').replace(/['"]/g, '')
+}
+
+/** Wrappers that run the command after their options (`nice -n 5 python3 …`, `timeout 9 node …`), and keywords. */
+const RUNS_NEXT = new Set(['command', 'exec', 'nohup', 'time', 'env', 'nice', 'timeout', 'gtimeout', 'caffeinate', 'stdbuf', 'setsid', 'sudo', 'doas', 'ionice', 'taskset', 'chrt', 'unbuffer', 'chronic', 'builtin', 'arch', 'xargs', 'then', 'do', 'else', 'elif', 'if', 'while', 'until', '!', '{', '}', 'coproc'])
+
+type TextCommand = { word: string; uncertain: boolean; args: string[] }
+
+/** Where a `$(…)` or backquote ends (the index of its `)` or backquote), parentheses and quotes counted; -1 if never. */
+function substitutionEnd(text: string, from: number, tick: boolean): number {
+  let depth = 0
+  for (let i = from; i < text.length; i++) {
+    const c = text[i]!
+    if (c === '\\') {
+      i++
+      continue
+    }
+    if (c === "'" && !tick) {
+      const j = text.indexOf("'", i + 1)
+      if (j < 0) return -1
+      i = j
+      continue
+    }
+    if (tick && c === '`') return i
+    if (!tick && c === '(') depth++
+    if (!tick && c === ')') {
+      if (depth === 0) return i
+      depth--
+    }
+  }
+  return -1
+}
+
+/**
+ * Security re-review 3 of PR #188 (R1): the commands of a text the reader cannot follow, as bash finds their words:
+ * quotes and backslashes taken out (`"python3"`, `pyth''on3`, `p\ython3` are python3), a separator only outside
+ * quotes, `$(…)`, backquotes and `<(…)` read as commands of their own (inside double quotes too), redirect targets and
+ * heredoc bodies skipped. A command word bash would still expand (an unquoted `$`, backquote, glob or brace) is
+ * `uncertain`, and so is everything in a text it cannot close (an open quote or substitution).
+ */
+function textCommands(text: string, depth = 0): TextCommand[] {
+  const cmds: TextCommand[] = []
+  if (depth > 8) return [{ word: '', uncertain: true, args: [] }]
+  let cur: TextCommand | null = null
+  let atCommand = true
+  let skipOpts = false
+  let buf = ''
+  let has = false
+  let unc = false
+  let redirectNext = false
+  let heredocNext: boolean | null = null
+  const heredocs: { word: string; tabs: boolean }[] = []
+  const inner = (from: number, tick: boolean): number => {
+    const end = substitutionEnd(text, from, tick)
+    if (end < 0) {
+      cmds.push({ word: '', uncertain: true, args: [] })
+      return text.length
+    }
+    cmds.push(...textCommands(text.slice(from, end), depth + 1))
+    return end + 1
+  }
+  const endWord = () => {
+    if (!has) return
+    const w = buf
+    const u = unc
+    buf = ''
+    has = false
+    unc = false
+    if (heredocNext !== null) {
+      heredocs.push({ word: w, tabs: heredocNext })
+      heredocNext = null
+      return
+    }
+    if (redirectNext) {
+      redirectNext = false
+      return
+    }
+    if (atCommand) {
+      if (/^[A-Za-z_]\w*(\[[^\]]*\])?\+?=/.test(w)) return
+      if (skipOpts && (/^-/.test(w) || /^\d+(\.\d+)?[smhd]?$/.test(w))) return
+      if (RUNS_NEXT.has(w) && !u) {
+        skipOpts = true
+        return
+      }
+      cur = { word: w, uncertain: u && w !== '[' && w !== '[[', args: [] }
+      cmds.push(cur)
+      atCommand = false
+      skipOpts = false
+      return
+    }
+    cur?.args.push(w)
+  }
+  const sep = () => {
+    endWord()
+    atCommand = true
+    skipOpts = false
+    cur = null
+  }
+  let i = 0
+  while (i < text.length) {
+    const c = text[i]!
+    if (c === '\\') {
+      if (text[i + 1] !== '\n') {
+        buf += text[i + 1] ?? ''
+        has = true
+      }
+      i += 2
+      continue
+    }
+    if (c === "'") {
+      const j = text.indexOf("'", i + 1)
+      has = true
+      if (j < 0) {
+        cmds.push({ word: '', uncertain: true, args: [] })
+        break
+      }
+      buf += text.slice(i + 1, j)
+      i = j + 1
+      continue
+    }
+    if (c === '"') {
+      let j = i + 1
+      has = true
+      while (j < text.length && text[j] !== '"') {
+        if (text[j] === '\\' && j + 1 < text.length) {
+          buf += text[j + 1]
+          j += 2
+          continue
+        }
+        if (text[j] === '$' && text[j + 1] === '(') {
+          unc = true
+          j = inner(j + 2, false)
+          continue
+        }
+        if (text[j] === '`') {
+          unc = true
+          j = inner(j + 1, true)
+          continue
+        }
+        if (text[j] === '$') unc = true
+        buf += text[j]
+        j++
+      }
+      if (j >= text.length) cmds.push({ word: '', uncertain: true, args: [] })
+      i = j + 1
+      continue
+    }
+    if (c === '$' && text[i + 1] === '(') {
+      unc = true
+      has = true
+      i = inner(i + 2, false)
+      continue
+    }
+    if (c === '`') {
+      unc = true
+      has = true
+      i = inner(i + 1, true)
+      continue
+    }
+    if (c === '#' && !has) {
+      while (i < text.length && text[i] !== '\n') i++
+      continue
+    }
+    if (c === ' ' || c === '\t') {
+      endWord()
+      i++
+      continue
+    }
+    if ((c === '<' || c === '>') && text[i + 1] === '(') {
+      endWord()
+      i = inner(i + 2, false)
+      continue
+    }
+    if (c === '<' || c === '>') {
+      endWord()
+      if (text.startsWith('<<<', i)) {
+        redirectNext = true
+        i += 3
+      } else if (text.startsWith('<<', i)) {
+        const tabs = text[i + 2] === '-'
+        heredocNext = tabs
+        i += tabs ? 3 : 2
+      } else {
+        redirectNext = true
+        i++
+        while (text[i] === '>' || text[i] === '&' || text[i] === '|') i++
+      }
+      continue
+    }
+    if (c === ';' || c === '&' || c === '|' || c === '(' || c === ')' || c === '\n') {
+      sep()
+      i++
+      if (c === '\n' && heredocs.length) {
+        for (const h of heredocs.splice(0)) {
+          for (;;) {
+            if (i >= text.length) break
+            const end = text.indexOf('\n', i)
+            const line = text.slice(i, end < 0 ? text.length : end)
+            i = end < 0 ? text.length : end + 1
+            if ((h.tabs ? line.replace(/^\t+/, '') : line) === h.word) break
+          }
+        }
+      }
+      continue
+    }
+    if (c === '$' || '*?[]{}'.includes(c)) unc = true
+    buf += c
+    has = true
+    i++
+  }
+  endWord()
+  return cmds
+}
+
+/** awk that runs a command, reads a program file or loads one (`-f`, gawk's `-i`/`-l`/`-E`, `@include`). */
+function awkRuns(args: readonly string[]): string | null {
+  if (args.some((a) => /^-[a-zA-Z]*[fEil]/.test(a) && !/^-[FvW]/.test(a)) || args.some((a) => /^--(file|exec|include|load)\b/.test(a))) return 'repo code'
+  if (args.some((a) => /\bsystem\s*\(|\bgetline\b|\||@(include|load)\b/.test(a))) return 'shell'
+  return null
+}
+
+const SED_ADDR = String.raw`(?:\d+(?:[,~]\d+)?|\$|\/(?:\\.|[^/\n])*\/[IM]*(?:,(?:\d+|\$|\/(?:\\.|[^/\n])*\/[IM]*))?)?`
+/** Security re-review 3 of PR #188 (R4): GNU sed runs a command with `e` (`1e id`, `s/x/id/e`) and reads `-f` files. */
+function sedRuns(args: readonly string[]): boolean {
+  if (args.some((a) => /^-[a-zA-Z]*f/.test(a) || /^--file\b/.test(a))) return true
+  for (const a of args) {
+    const script = a.startsWith('--expression=') ? a.slice(13) : /^-[a-zA-Z]*e./.test(a) ? a.replace(/^-[a-zA-Z]*e/, '') : a
+    if (script.startsWith('-')) continue
+    if (new RegExp(String.raw`(^|[;{}\n])\s*${SED_ADDR}\s*!?\s*e(\s|$|[;}])`).test(script)) return true
+    for (const m of script.matchAll(new RegExp(String.raw`(^|[;{}\n])\s*${SED_ADDR}\s*!?\s*s([^\w\s\\\n])((?:\\.|(?!\2)[^\n])*)\2((?:\\.|(?!\2)[^\n])*)\2([a-zA-Z0-9]*)`, 'g'))) {
+      if (m[5]!.includes('e')) return true
+    }
+  }
+  return false
+}
+
+/** Build tools and the like that run the worktree's code (`REPO_CODE`, without sed, which `sedRuns` reads). */
+const RUNS_REPO_CODE = new Set([...REPO_CODE].filter((n) => n !== 'sed' && n !== 'gsed'))
+
+/** A program fed its script by a heredoc, a here-string, `<` or a pipe. */
+function stdinRisk(t: string): string | null {
+  const names = INTERPRETER_NAMES
+  const word = new RegExp(String.raw`(^|[;&|(\`{}\n!]|\$\(|\b(then|do|else|elif|if|while|until|time|xargs|nohup|command|env|exec|timeout|nice)\s)\s*(\w+=\S*\s+)*(\S*/)?(${names})(?=$|[\s;&|)<])`, 'm')
+  if (word.test(t) && /</.test(t.replace(/'[^'\n]*'|"[^"\n]*"/g, "''"))) return 'script'
+  if (new RegExp(String.raw`\|\s*(\w+=\S*\s+)*(\S*/)?(${names})(?=$|[\s;&|)<])`).test(t)) return 'script'
+  return null
+}
+
+function commandsRisk(t: string): string | null {
+  // Security re-review 3 of PR #188 (R2): in a line the rules cannot read, a program that runs the worktree's code (an
+  // interpreter, a build tool, a program by a relative path) is a person's call, envFree or not, as `hardRisk` has it
+  // for a line it reads; so are awk and sed that run commands (R4). R1: each command word as bash reads it.
+  for (const c of textCommands(t)) {
+    if (c.uncertain) return 'shell'
+    const name = c.word.replace(/^.*\//, '')
+    if (INTERPRETER_NAME.test(name) || INTERPRETERS.has(name) || RUNS_REPO_CODE.has(name)) return 'repo code'
+    if (c.word.includes('/') && !c.word.startsWith('/') && !c.word.startsWith('~')) return 'repo code'
+    if (/^[gmn]?awk$/.test(name)) {
+      const risk = awkRuns(c.args)
+      if (risk) return risk
+    }
+    if (/^g?sed$/.test(name) && sedRuns(c.args)) return 'shell'
+  }
   return null
 }
 

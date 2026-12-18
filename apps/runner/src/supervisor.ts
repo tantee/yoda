@@ -3,7 +3,7 @@ import { accessSync, constants as fsConstants, lstatSync, readdirSync, readFileS
 import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { createServer, type Server, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
-import { basename, delimiter, isAbsolute, join, relative, sep } from 'node:path'
+import { basename, delimiter, dirname, isAbsolute, join, relative, sep } from 'node:path'
 import {
   bashRuleMatches,
   controlsShell,
@@ -24,7 +24,7 @@ import {
   type ShellSegment,
 } from '@yoda/shared'
 import { redactCommand } from './build-tools.js'
-import { envFileUnder, isEnvFileName, isEnvTemplateName, maskedCopyPath, regularFile, writeMaskedCopy } from './env-mask.js'
+import { envFileUnder, envFileUnderAsync, isEnvFileName, isEnvTemplateName, maskedCopyPath, regularFile, writeMaskedCopy } from './env-mask.js'
 import { agentEnv } from './executors/types.js'
 
 /**
@@ -112,6 +112,11 @@ export type SupervisorScope = {
    * lockfile's dependencies (`pnpm install --frozen-lockfile`, `npm ci`, `yarn install --immutable`) runs as it.
    */
   installCheck?: boolean
+  /**
+   * 1.95.2: the round's other checkouts the runner put beside the worktree (an upstream repository, read-only): a
+   * `cd` into one of them (or into the worktree), followed only by reads, is judged from there (`judgeAfterCd`).
+   */
+  checkouts?: string[]
   /** 1.82.0: the home `~` and `$HOME` name for the agent (judged as that folder; unknown without it). */
   home?: string
   /** 1.82.0: the runner's git broker is on: the agent fetches, pulls and pushes its own task branch (`judgeBrokered`). */
@@ -636,7 +641,8 @@ const OUTSIDE = (p: string) => `${p} is outside this run's folders: a code run's
 
 /**
  * A path the agent names, resolved from the worktree: the agent's shell stays there (Claude Code returns to it after
- * each command, CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR, and `cd` is never allowed), links resolved, existing or not.
+ * each command, CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR; 1.95.2: after an allowed `cd`, `judgeAfterCd` passes the
+ * folder it moved to as `worktree`), links resolved, existing or not.
  */
 function checkPath(arg: string, worktree: string, roots: string[]): Verdict | null {
   if (arg === '' || arg === '-') return null
@@ -1167,11 +1173,35 @@ export function readRootsOf(scope: SupervisorScope): string[] {
  * the scan's cap there may be one.
  */
 export function envFreeOf(scope: SupervisorScope): boolean {
+  const { roots, masked } = envScan(scope)
+  return roots.every((r) => !envFileUnder(r, ENV_FREE_CAP, true, masked))
+}
+/** Security review of PR #188 (L3): `envFreeOf` without blocking the runner (`startSupervisor` keeps it per run). */
+export async function envFreeOfAsync(scope: SupervisorScope, stop?: () => boolean): Promise<boolean> {
+  const { roots, masked } = envScan(scope)
+  for (const r of roots) if (await envFileUnderAsync(r, ENV_FREE_CAP, true, masked, stop)) return false
+  return true
+}
+/**
+ * The roots `envFreeOf` looks through, and the files it does not count. Not the run's folder of masked copies. 1.95.2:
+ * and not the package caches stored by coordinates or content hash, where no file keeps a package's own name
+ * (Maven's repository, npm's _cacache, the pnpm stores). Live (T-HIS round fa6433f3), ~/.m2/repository alone passed the
+ * scan's cap, so envFree was never sent and every python heredoc that edits worktree files went to a person
+ * (envReachRisk) instead of Yoda's AI. Security review of PR #188 (L1): the caches that keep packages unpacked under
+ * their own file names (Gradle's caches and wrapper distributions, Yarn's cache) are looked through like any root.
+ */
+function envScan(scope: SupervisorScope): { roots: string[]; masked: Set<string> } {
   const mask = scope.maskDir ? canon(scope.maskDir) : null
   // The owner's decision (R1, R2): a .env file the runner masked on disk for the run holds no real value.
   const masked = new Set((scope.maskedEnv ?? []).map((p) => canon(p)))
-  return readRootsOf(scope).every((r) => r === mask || !envFileUnder(r, 20_000, true, masked))
+  const hashed = new Set(scope.home ? HASHED_CACHES.map((p) => canon(join(scope.home!, ...p))) : [])
+  return { roots: readRootsOf(scope).filter((r) => r !== mask && !hashed.has(r)), masked }
 }
+/** The package caches that store files by coordinates or content hash (a subset of `packageCaches`). */
+const HASHED_CACHES = [['.m2', 'repository'], ['.npm', '_cacache'], ['Library', 'pnpm', 'store'], ['.local', 'share', 'pnpm', 'store'], ['.pnpm-store']]
+const sleepMs = (ms: number) => new Promise<void>((res) => setTimeout(res, ms).unref())
+/** 1.95.2: how many entries `envFreeOf` looks at in one read root (node_modules included) before it assumes a .env. */
+export const ENV_FREE_CAP = 200_000
 
 /** Re-review 3 of PR #170, L3: the path fields of the file tools (a Write's or Edit's content is text, not a path). */
 const PATH_FIELDS = ['file_path', 'path', 'notebook_path']
@@ -1333,6 +1363,11 @@ function judgeLocallyOnce(req: PromptRequest, scope: SupervisorScope): LocalVerd
     const rule = denials.find((r) => texts.some((t) => bashRuleMatches(r, t)))
     if (rule) return { verdict: 'deny', why: `the runner's settings deny it (${rule})`, normalized }
   }
+  // 1.95.2: `cd <the worktree or another checkout of the round> && <reads>`: the reads judged from there.
+  if (read.ok && !flat && read.segments.length > 1) {
+    const moved = judgeAfterCd(req, scope, read.segments, read.operators, pinned)
+    if (moved) return { ...moved, normalized }
+  }
   // 1.87.0: a read of a .env file (cat, grep, head, tail, sed, awk, … on it, or `< .env`) reads its masked copy, and
   // a recursive search (grep -r, rg) leaves .env files out. The line so rewritten is judged again, as a whole.
   let envFile = segments.some(namesEnvFile(scope.worktree, roots))
@@ -1398,6 +1433,87 @@ function judgeLocallyOnce(req: PromptRequest, scope: SupervisorScope): LocalVerd
   if (!escalate) return { verdict: 'allow', why: 'reads, or works with git, inside the worktree', normalized }
   const outside = outsideWords(segments, scope.worktree, roots, pinned)
   return { verdict: 'escalate', why: escalate, normalized, ...(outside.length ? { outside } : {}), ...env }
+}
+
+/** A POSIX path with `.` and `..` folded as written, links not followed (how bash's `cd -L` reads its target). */
+const foldPath = (p: string): string => {
+  const out: string[] = []
+  for (const part of p.split('/')) {
+    if (!part || part === '.') continue
+    if (part === '..') out.pop()
+    else out.push(part)
+  }
+  return `/${out.join('/')}`
+}
+
+/** 1.95.2: what may follow a `cd` without a person: the commands that only read and print (SPECS and the like). */
+const CD_READS = new Set([...Object.keys(SPECS), 'echo', 'printf', 'true', 'false', 'pwd', ':', 'test', '[', '[[', 'sed', 'awk', 'find'])
+
+/**
+ * 1.95.2: `cd <dir> && <reads>`, where `<dir>` is the worktree or one of the round's other checkouts (`checkouts`, a
+ * folder in it included), as Claude Code runs it: the shell moves there for the rest of the call, then goes back to
+ * the worktree for the next one. Live (T-HIS round fa6433f3), `cd ../tnh-his-his-ui && grep -n … app/…` waited for a
+ * person twice. The reads are judged from that folder, each path resolved from it, with nothing put into the sandbox
+ * and no writes but the run's output folders (not the worktree). After a `;`, `||`, `&` or a newline, a command also
+ * runs where the shell started when the cd fails, so it must be allowed from the worktree too. Not this shape (another
+ * folder, an option, a value nobody knows, a command that is not a read, a sed that edits): null, and the call is
+ * judged as before (a person decides a cd). git after cd is refused with the reason: the runner's git is pinned to
+ * this run's repository whatever folder the shell is in (git-guard.ts), so it would show the wrong history.
+ */
+function judgeAfterCd(req: PromptRequest, scope: SupervisorScope, segments: ShellSegment[], operators: string[], pinned: readonly PinnedTokenSaver[]): Omit<LocalVerdict, 'normalized'> | null {
+  const first = segments[0]!
+  const cd = unwrapCommand(first.argv, pinned).argv
+  if (cd[0] !== 'cd' || cd.length !== 2 || first.assigns.length || first.redirects.length || operators[0] !== '&&') return null
+  const to = cd[1]!
+  if (isDynamic(to) || to.startsWith('-') || to.includes('0yodaspecial')) return null
+  // Security review of PR #188 (B3, L2): bash's cd is logical (`..` folded on the path as written, then the kernel
+  // follows links), the policy's `canon` physical (`..` taken after a link's target). Only a target both read the
+  // same way: written from `.`, `./`, `../` or `/` (never looked up in CDPATH), `..` only as its leading parts, no
+  // link in any part below the root it lands in, and the folder bash reaches is the one the policy judges from.
+  if (!(to === '.' || to === '..' || to.startsWith('./') || to.startsWith('../') || to.startsWith('/'))) return null
+  const parts = to.split('/').filter((x) => x && x !== '.')
+  const firstNamed = parts.findIndex((x) => x !== '..')
+  if (firstNamed >= 0 && parts.slice(firstNamed).includes('..')) return null
+  const dir = canon(to, scope.worktree)
+  const logical = foldPath(to.startsWith('/') ? to : `${scope.worktree}/${to}`)
+  if (canon(logical) !== dir) return null
+  const roots = [scope.worktree, ...(scope.checkouts ?? [])]
+  const root = roots.find((r) => inside(logical, [foldPath(r)]))
+  if (!root || !inside(dir, [canon(root)])) return null
+  // No link below the root: each part, as written, is the folder it names.
+  const below = relative(foldPath(root), logical).split('/').filter(Boolean)
+  let at = foldPath(root)
+  for (const name of below) {
+    at = `${at}/${name}`
+    try {
+      if (lstatSync(at).isSymbolicLink()) return null
+    } catch {
+      return null
+    }
+  }
+  if (relative(canon(root), dir).toLowerCase().split('/').some((x) => OWN_PARTS.includes(x))) return null
+  try {
+    if (!lstatSync(dir).isDirectory()) return null
+  } catch {
+    return null
+  }
+  const rest = segments.slice(1)
+  const restOps = operators.slice(1)
+  for (const seg of rest) {
+    const { argv } = unwrapCommand(seg.argv, pinned)
+    const name = argv[0] ?? ''
+    if (name === 'git') return { verdict: 'deny', why: `git after cd: the runner's git always works on this run's own repository, whatever folder the shell is in, so it would not show ${to}'s history. Read ${to}'s files by their path from the worktree instead (\`grep -rn x ${to}/…\`)` }
+    if (!CD_READS.has(name) || (name === 'sed' && argv.slice(1).some((a) => /^-[^-]*i|^--in-place/.test(a)))) return null
+  }
+  const line = unmaskSpecials(renderCommandLine(rest, restOps))
+  const base = { ...scope, sandboxRun: false, installCheck: false, gitBroker: undefined, writable: scope.writable.filter((w) => canon(w) !== canon(scope.worktree)) }
+  const places = [{ ...base, worktree: dir }, ...(restOps.some((op) => op !== '&&' && op !== '|') ? [base] : [])]
+  for (const there of places) {
+    const v = judgeLocally({ tool_name: 'Bash', input: { ...req.input, command: line } }, there)
+    if (v.verdict === 'deny') return { verdict: 'deny', why: v.why }
+    if (v.verdict !== 'allow' || v.updated || v.masks) return null
+  }
+  return { verdict: 'allow', why: `reads in ${to}, a folder of this run` }
 }
 
 /** 1.87.0: the commands whose file operands a masked .env copy can stand in for (they only read and print). */
@@ -1776,6 +1892,7 @@ function judgeSegment(seg: ShellSegment & { globbed?: number[] }, worktree: stri
   // 1.84.1: the shell's tests (`[ -s f ]`, `[[ … ]]`, `test`) only look at files and compare words.
   if (name === '[' || name === '[[' || name === 'test') return judgeTest(name, args, worktree, roots)
   if (name === 'sed') return judgeSed(args, worktree, roots, new Set([...globbed].map((n) => n - 1)))
+  if (name === 'rm') return judgeRm(args, worktree, outputs, linksOut, new Set([...globbed].map((n) => n - 1)))
   if (name === 'awk') return judgeAwk(args, worktree, roots, new Set([...globbed].map((n) => n - 1)))
   if (name === 'find') return judgeFind(args, worktree, roots)
   // An unquoted value the script computes: the shell splits and globs it into words nobody can know.
@@ -1791,6 +1908,79 @@ function judgeSegment(seg: ShellSegment & { globbed?: number[] }, worktree: stri
   if (spec) return judgeSpec(name, spec, args, worktree, roots)
   if (sandbox && inSandbox(argv, worktree, roots)) return { verdict: 'sandbox', why: `${name} runs the repository's code or build` }
   return asked(`${name} is not a command the runner's policy decides`)
+}
+
+/**
+ * Parts of a path the agent never removes or edits in place by shell: git's, Claude Code's and the hooks' own.
+ * Security review of PR #188 (L4): and the hook managers' and git's other files (removing one adds no code, but the
+ * agent has no reason to remove them by shell: a person sees it).
+ */
+const OWN_PARTS = ['.git', '.claude', '.husky', '.githooks', '.mcp.json', '.gitmodules', '.gitattributes', 'lefthook.yml', 'lefthook.yaml', '.lefthook.yml', '.pre-commit-config.yaml']
+
+/**
+ * 1.95.2: `rm` of files, what the Edit and Write tools already do: change the worktree's files (and the run's output
+ * folders'). Live (T-HIS round fa6433f3), `rm pom-yoda-local.xml` (a scratch file the agent made) waited for a person.
+ * Only plain removes: `-f` and `-v`; a recursive remove, a folder (`-d`, or a path that is one), an option it does not
+ * know, a value nobody knows, git's, Claude Code's, a hook's or a credential file go to supervision as before, and so
+ * does any rm while the worktree holds links out of the run's folders (a parallel git call could put one in place).
+ * Security re-review of PR #188 (N1): no `..` and no link on the way, the file itself included (each part looked at on
+ * disk below the worktree or output folder the path is written in).
+ */
+function judgeRm(args: string[], worktree: string, outputs: string[], linksOut: boolean, globbed: Set<number> = new Set()): Verdict {
+  if (linksOut) return asked("rm in a worktree that holds links out of the run's folders")
+  const files: string[] = []
+  let options = true
+  for (const [i, a] of args.entries()) {
+    // Security re-review of PR #169, N2: a glob's match is a file operand, never an option.
+    if (globbed.has(i) && a.startsWith('-')) return asked(`rm ${shownWord(a)}: a glob's match that reads as an option`)
+    if (options && a === '--') {
+      options = false
+      continue
+    }
+    if (options && a.startsWith('-') && a !== '-' && !globbed.has(i)) {
+      if (/^-[fv]+$/.test(a) || a === '--force' || a === '--verbose') continue
+      return asked(`rm ${a}: only removing files (rm, rm -f) runs without a person, not a folder or a recursive remove`)
+    }
+    files.push(a)
+  }
+  if (!files.length) return asked('rm without a file')
+  const where = [canon(worktree), ...outputs]
+  for (const o of files) {
+    if (isDynamic(o)) return asked(`rm of a file the runner's policy cannot know (${shownWord(o)})`)
+    const name = basename(o)
+    if (!name || name === '.' || name === '..' || o.endsWith('/') || o === '-') return asked(`rm ${o}: not a file`)
+    // Security re-review of PR #188 (N1): the kernel follows a link before it takes the `..` after it, so a path is
+    // never folded here: an operand with a `..` part is a person's call (the agent never needs one), and every part
+    // below the root is looked at on disk, a link anywhere (the file itself included) a person's call too. The root
+    // is found by the path as written (the worktree or an output folder, as given or resolved).
+    if (o.split('/').includes('..')) return asked(`rm ${o}: a path with ..`)
+    const written = isAbsolute(o) ? o : `${worktree}/${o}`
+    const under = [worktree, ...where, ...outputs].map((r) => r.replace(/\/+$/, '')).find((r) => written.startsWith(`${r}/`))
+    if (!under) return asked(`rm ${o}: outside the worktree and the run's output folders`)
+    const parts = written.slice(under.length + 1).split('/').filter((x) => x && x !== '.')
+    if (!parts.length) return asked(`rm ${o}: not a file`)
+    const base = canon(under)
+    const root = where.find((r) => base === r || inside(base, [r]))
+    if (!root) return asked(`rm ${o}: outside the worktree and the run's output folders`)
+    let real = base
+    for (const [n, part] of parts.entries()) {
+      real = join(real, part)
+      let st
+      try {
+        st = lstatSync(real)
+      } catch {
+        // Not there: rm says so, nothing is removed (a missing folder on the way: nothing below it either).
+        break
+      }
+      if (st.isSymbolicLink()) return asked(`rm ${o}: a path through a link`)
+      if (n === parts.length - 1 && st.isDirectory()) return asked(`rm ${o}: a folder`)
+    }
+    real = join(base, ...parts)
+    if (!inside(real, [root]) || real === root) return asked(`rm ${o}: outside the worktree and the run's output folders`)
+    const names = [...o.toLowerCase().split('/'), ...relative(root, real).toLowerCase().split('/')]
+    if (names.some((x) => OWN_PARTS.includes(x)) || secretPath(o) || secretPath(real)) return asked(`rm ${o}: git's, Claude Code's, a hook's or a credential file`)
+  }
+  return allowed('rm removes files in the worktree')
 }
 
 /**
@@ -2434,6 +2624,44 @@ export async function startSupervisor(
     for (const m of v.masks ?? []) writeMaskedCopy(m.from, m.to, !!m.plain)
     if (v.masks?.length) log(`supervisor: ${redactCommand(v.normalized).slice(0, 160)} reads ${v.masks.map((m) => basename(m.from)).join(', ')} with ${v.masks.every((m) => m.plain) ? 'nothing' : 'the values'} masked`)
   }
+  // Security review of PR #188 (L3): envFree is worked out off the hot path, per run: at start and every 20 seconds,
+  // without blocking. An escalation uses it only when it is fresh: within a minute, and by a scan started after the
+  // last approval core gave (whose call may have written a file) had run, so the first escalation after one starts a
+  // scan and waits up to two seconds for it; otherwise envFree is not sent (a person decides what it would decide).
+  let envFree: { value: boolean; at: number; gen: number } | null = null
+  /** Bumped by every possible write: a scan counts only for the generation it started in. */
+  let envGen = 0
+  let envRun: Promise<void> | null = null
+  let envRunGen = -1
+  /** A closed supervisor's scan stops (and counts as a .env found). */
+  let envClosed = false
+  const refreshEnvFree = (): Promise<void> => {
+    // A scan that started before the last write may miss it: the next one starts after it.
+    if (envRun) return envRunGen === envGen ? envRun : envRun.then(() => refreshEnvFree())
+    const gen = envGen
+    const at = Date.now()
+    envRunGen = gen
+    envRun = envFreeOfAsync(scope, () => envClosed)
+      .then((value) => {
+        envFree = { value, at, gen }
+      })
+      .catch(() => {
+        envFree = null
+      })
+      .finally(() => {
+        envRun = null
+      })
+    return envRun
+  }
+  const envFreeNow = (): boolean => !!envFree && envFree.value && envFree.gen === envGen && Date.now() - envFree.at < 60_000
+  // An approved call runs after the answer: the scan that counts for the next escalation starts at that escalation.
+  let envDirty = false
+  const envWritten = () => {
+    envDirty = true
+  }
+  void refreshEnvFree()
+  const envTimer = setInterval(() => void refreshEnvFree(), 20_000)
+  envTimer.unref()
   if (scope.linksOut === undefined) {
     scope = withLinksOut(scope)
     if (scope.linksOut!.length) log(`supervisor: the worktree has, or may have, links out of the run's folders (${scope.linksOut!.slice(0, 5).join(', ')}): moving or restoring files with git is refused`)
@@ -2517,7 +2745,15 @@ export async function startSupervisor(
       return { behavior: 'deny', message: `Refused by the runner's policy: ${v.why}.` }
     }
     try {
-      return await escalate(req, { ...v, ...(scope.linksOut?.length ? { linksOut: true } : {}), worktree: canon(scope.worktree), readRoots: readRootsOf(scope), ...(envFreeOf(scope) ? { envFree: true } : {}) })
+      if (envDirty) {
+        envDirty = false
+        envGen++
+      }
+      const free = envFreeNow()
+      if (!free) await Promise.race([refreshEnvFree(), sleepMs(2000)])
+      const answer = await escalate(req, { ...v, ...(scope.linksOut?.length ? { linksOut: true } : {}), worktree: canon(scope.worktree), readRoots: readRootsOf(scope), ...(free || envFreeNow() ? { envFree: true } : {}) })
+      if (answer.behavior === 'allow') envWritten()
+      return answer
     } catch (err) {
       const why = err instanceof Error ? err.message : String(err)
       return { behavior: 'deny', message: `Not run: the approval could not be asked for (${why.slice(0, 200)}). Carry on without it, or say in your summary what you needed.` }
@@ -2598,6 +2834,8 @@ export async function startSupervisor(
     autoHook: gateProgram ? `${shWord(process.execPath)} ${shWord(gateProgram)} ${shWord(socket)}` : null,
     gate,
     close: async () => {
+      clearInterval(envTimer)
+      envClosed = true
       for (const s of sockets) s.destroy()
       await new Promise<void>((res) => server.close(() => res()))
       await rm(dir, { recursive: true, force: true })
