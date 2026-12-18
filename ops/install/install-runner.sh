@@ -16,9 +16,11 @@
 #    first, /usr/local/bin with sudo when ~/.local/bin is not on PATH).
 # 4. Runs `yoda-runner setup` (or `yoda-runner pair <url> <code>` with --pair) on the terminal, then offers the
 #    background service (`yoda-runner service install`: systemd --user, or launchd on macOS).
-# 5. (1.99.0) Setup, and an upgrade, detect the tool tags this machine can do (browser: Docker or Podman that runs the
-#    mockup image headless; office: soffice or pandoc; python3; node) and opt in to them in the config's agentTools,
-#    printing what was found. A tag set by hand is never removed; --no-tool TAG (repeatable) opts out of one for good.
+# 5. (1.99) Setup tests the tool tags in the sandbox container and opts in to what runs there (browser: Docker or
+#    Podman that renders the mockup image headless; python, node and office: their commands in the tag's image, no
+#    network), printing what was found. A python3, node, soffice or pandoc on this machine is only reported, never
+#    enabled. An upgrade only looks (tools detect --quick: no download, no container run). A tag set by hand is never
+#    removed; --no-tool TAG (repeatable) opts out of one for good.
 #
 # Run again to upgrade in place: with a config that has an instance (~/.config/yoda-runner/config.json, or
 # YODA_RUNNER_CONFIG), it verifies and installs the new version only. No setup, no pairing and no questions about the

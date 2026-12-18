@@ -58,7 +58,7 @@ directory, `--no-proxy` (below), `--yes` to answer every question with yes:
 
 ```bash
 curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh |
-  sh -s -- --version 1.99.0 --dir /srv/yoda
+  sh -s -- --version 1.99.1 --dir /srv/yoda
 ```
 
 **Requirements.** `install.sh` checks them before it downloads anything, names each one that is missing or too
@@ -106,22 +106,22 @@ runs nothing: the script only starts on its last line.
 <summary>Prefer to verify install.sh itself?</summary>
 
 Download `install.sh` and the checksums of a pinned release from GitHub Releases, check the signature, then run
-it. Use the latest release from [the releases page](https://github.com/tantee/yoda/releases); `1.99.0` below is
+it. Use the latest release from [the releases page](https://github.com/tantee/yoda/releases); `1.99.1` below is
 an example.
 
 ```bash
-curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.99.0/install.sh
-curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.99.0/SHA256SUMS
-curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.99.0/SHA256SUMS.minisig
+curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.99.1/install.sh
+curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.99.1/SHA256SUMS
+curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.99.1/SHA256SUMS.minisig
 out=$(minisign -Vm SHA256SUMS -P RWSErktAr/A+x5Gvgr0x29wiu41FmYEVlJYoXyB6oJk4kvwQLOZs9O9j) &&
-  printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.99.0' &&
+  printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.99.1' &&
   sha256sum --check --ignore-missing SHA256SUMS &&
-  sh install.sh --version 1.99.0 --dir /srv/yoda
+  sh install.sh --version 1.99.1 --dir /srv/yoda
 ```
 
 Each command runs only when the one before it passed: `minisign` checks the signature (`out=$(…) &&` keeps its
 exit status), `grep` that the signed
-trusted comment names this release (`Trusted comment: yoda release 1.99.0`; a different version means you
+trusted comment names this release (`Trusted comment: yoda release 1.99.1`; a different version means you
 downloaded the wrong files), and `sha256sum` the checksum of `install.sh`. Nothing runs if any of them fails.
 For another release, change the version in the URLs, the `grep` and `--version`. Run this way, `install.sh` uses
 the `SHA256SUMS` next to it (checking the signature again, and its own checksum).
@@ -177,7 +177,7 @@ Options: `--version`, `--dir`, `--yes`, `--base-url` (another file server), `--i
 path), `--no-login`. **Internal mirror:** a host that cannot reach GitHub installs from a copy inside the network with
 `--base-url 'https://files.example.org/yoda/releases/{version}/' --image-prefix registry.example.org/group/yoda`
 (the mirror's `install.sh` installs its own release; with the repository's copy, which names none, add
-`--version 1.99.0`: a mirror has no "latest")
+`--version 1.99.1`: a mirror has no "latest")
 (a registry mirror of the images; `install.sh` asks for a `docker login` to it), see
 [releasing, internal mirror](../releasing.md#internal-mirror). Nothing is required in `.env` for a standard install. To use an external Postgres or S3, or to fix settings from outside the
 UI, see the runbook ([section 4, "Advanced"](../operations.md#4-first-install)).
@@ -347,11 +347,22 @@ how to turn it on by hand:
 yoda-runner tools enable python --host   # python3 on THIS machine, as you, unsandboxed
 ```
 
-That writes `"python": ["Bash(python3:*)"]` (office: `Bash(soffice --headless --convert-to:*)` only; pandoc can run
-Lua filters, so it runs sandboxed or as your own rule). **It lets an agent task that needs the tag run any Python (or
-Node, or a LibreOffice conversion) on this machine as you: your files, your network, your credentials.** The runner
-applies such host commands only to tasks that may run commands (the project's *agent commands*, `agentExec`), so a
-project without it never gets them. Prefer Docker or Podman.
+That writes `"python": ["Bash(python3:*)"]` (or `"node": ["Bash(node:*)"]`). **It lets an agent task that needs the
+tag run any Python or Node on this machine as you: your files, your network, your credentials.** The runner applies
+such host commands only to tasks that may run commands (the project's *agent commands*, `agentExec`), so a project
+without it never gets them. Prefer Docker or Podman.
+
+**`office` has no `--host`** (since 1.99.1): `soffice --convert-to` with any extension and `--outdir` anywhere writes
+any file this user may write (a shell profile, an autostart entry), which is code execution on the machine, and pandoc
+runs Lua filters. Office runs only in the sandbox container: name an image with LibreOffice or pandoc in
+`toolImages.office`.
+
+Sandboxed tags are reported to Yoda only by a runner with the `claude` executor and `agentSettings` `"isolated"`
+(the default): there the runner adds its own Claude Code hook that refuses a command line that names `yoda-check`
+unless it is one plain `yoda-check run <command> <args…>` (no `;`, `&&`, `|`, redirects, `$(…)` or backquotes), on top
+of Claude Code's own `Bash(yoda-check run:*)` rule. A Codex runner, or one with `agentSettings` `"user"`, lists the
+tags under `yoda-runner tools` but does not take tasks that need them. What a sandboxed command writes to `out/` is
+capped at `toolOutputMaxMb` (default 1024 MB) per task: past it the command is stopped and `out/` emptied.
 
 A tag set by hand in `config.json` is never removed or changed. A tag the runner turned on itself is turned off again
 when the machine no longer can (Docker uninstalled), unless its rules were changed in any way (narrowed too), which
@@ -466,7 +477,7 @@ Rotation and lost keys in detail: [runbook, section 10](../operations.md#10-rota
    options are System settings now).
 2. Take a backup: `dc run --rm backup --now`.
 3. On the host, as the deploy user, run the install one-liner with the install's directory. It finds the install
-   there and upgrades it to the latest release (add `--version 1.99.0` to pin one):
+   there and upgrades it to the latest release (add `--version 1.99.1` to pin one):
 
    ```bash
    curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh |

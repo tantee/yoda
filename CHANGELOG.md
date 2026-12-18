@@ -4,6 +4,27 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.99.1 — 2026-12-18
+
+**Runner tool tags: the re-review lows of 1.99.0.** No changes to the server or the database.
+
+- **No `office --host`.** `soffice --convert-to` takes any extension and `--outdir` takes any folder, so a host rule
+  for it let a task write any file the runner's user may write (a shell profile, an autostart entry), which is code
+  execution on the machine; pandoc runs Lua filters. `yoda-runner tools enable office --host` now refuses and says
+  why, detection no longer offers it, and office runs only in the sandbox container (`toolImages.office`). Host rules
+  for python and node stay as before. An office rule you wrote by hand in `config.json` is left alone.
+- **A cap on a task's `out/`.** A sandboxed command could fill the disk through `out/`. The runner now checks its
+  size every second while a `yoda-check run` command runs, stops the container past `toolOutputMaxMb` (new config
+  key, default 1024 MB) and empties `out/`, and refuses a new command when `out/` is already that large.
+- **No sandboxed tags on Codex runners.** A Codex runner (and one with `agentSettings` `"user"`) reported sandboxed
+  tags though its agent had no `yoda-check` and no gate. It now does not report them, so such tasks go to a runner
+  that can run them; `yoda-runner tools` says why.
+- **The runner's own gate on `yoda-check run`.** Host safety rested on Claude Code's parsing of
+  `Bash(yoda-check run:*)`. The runner now adds a PreToolUse hook to every agent run with a sandboxed tag that refuses
+  a command naming `yoda-check` unless it is one plain `yoda-check run <command> <args…>`: no `;`, `&`, `|`,
+  redirects, parentheses, `$`, backquotes, line breaks or continuations outside single quotes.
+- The installer's header comment describes the 1.99 tool detection (it still described the old host detection).
+
 ## 1.99.0 — 2026-12-18
 
 **Runner tool tags you can see, and that turn themselves on.** A UI mockup sat at "รอคิว" for hours because no

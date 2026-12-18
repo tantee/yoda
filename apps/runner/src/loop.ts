@@ -1,5 +1,6 @@
 import type { AvailableTask, MyRun } from '@yoda/shared'
 import { McpToolError } from './core.js'
+import { advertisedTools } from './tool-sandbox.js'
 import { shortError, workTask, type WorkDeps, type WorkResult } from './work.js'
 import { sweepKept } from './kept.js'
 import { restoreAllVaults, vaultRoot } from './env-vault.js'
@@ -187,7 +188,7 @@ export async function startLoop(deps: LoopDeps, opts: { once?: boolean } = {}): 
     // Agent tasks too (core offers them only to runners with the `agent` capability): with the repos this machine has.
     // `files`: this runner copies a step's files and templates into in/ (1.30+), so core offers steps that have them.
     const { tasks } = await deps.core.listAvailableTasks({
-      agent: { repos: Object.keys(deps.cfg.repos), unanchored: true, tools: Object.keys(deps.cfg.agentTools ?? {}), write: deps.cfg.agentWrite === true },
+      agent: { repos: Object.keys(deps.cfg.repos), unanchored: true, tools: advertisedTools(deps.cfg), write: deps.cfg.agentWrite === true },
       files: true,
     })
     for (const [id, until] of skipUntil) if (until <= now()) skipUntil.delete(id)

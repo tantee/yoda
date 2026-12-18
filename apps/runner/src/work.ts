@@ -21,7 +21,7 @@ import { CHECK_ENV_NOTE, committedEnvNote, maskedEnvLikelyCause, swapInEnvFiles,
 import { CODE_GIT_RULES, codeBashDenials, codeBuildRules, policyNote, type BuildHeld } from './build-tools.js'
 import { agentChecksNote, bakeChecks, checkCommands, checkHome, fetchPaths, imageFor, inferChecks, installCheckTool, type CheckTool } from './check-tool.js'
 import { ensureImage } from './sandbox-image.js'
-import { prepareToolSandbox, splitToolRules, type ToolSandbox } from './tool-sandbox.js'
+import { advertisedTools, prepareToolSandbox, splitToolRules, type ToolSandbox } from './tool-sandbox.js'
 import { childEnv } from './executors/types.js'
 import { issueRefOf, leftoverCommitMessage, type LeftoverChange } from './commit-message.js'
 import { checksSummary, planChecks, retryPrompt, runChecks, type Check, type ChecksPlan } from './verify.js'
@@ -785,6 +785,9 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
       const toolRules = [...split.host]
       if (split.heldBack.length) log(`run ${runId}: the host commands of ${split.heldBack.join(', ')} are not allowed: this task may not run commands (the project's agentExec)`)
       if (split.sandboxed.length) {
+        // 1.99.1 (N3, N4): only where the agent gets yoda-check and the gate (not reported elsewhere: advertisedTools).
+        if (!advertisedTools({ ...cfg, agentTools: Object.fromEntries(split.sandboxed.map((t) => [t, cfg.agentTools[t]!])) }).length)
+          throw new EnvironmentError(`the tool tag(s) ${split.sandboxed.join(', ')} run sandboxed only with the claude executor and agentSettings "isolated"`)
         toolSandbox = await prepareToolSandbox(cfg, {
           runId,
           runDir,
@@ -822,7 +825,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
             knowledge,
             files: withFiles || inputs.length > 0 || !!agent.agendaId,
             toolRules,
-            ...(toolSandbox ? { pathDirs: [toolSandbox.tool.bin] } : {}),
+            ...(toolSandbox ? { pathDirs: [toolSandbox.tool.bin], gate: toolSandbox.gate } : {}),
             write: writable?.dir ?? null,
             infraChange: agent.presetKey === 'infra-change',
             ...(mockup ? { mockup: true } : {}),
