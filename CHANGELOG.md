@@ -4,6 +4,33 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.98.1 — 2026-12-18
+
+**Teammates in a workspace: the re-review's lows.** Five small fixes from the security re-review of #193 and the rest
+of its L2. No migration; nothing to do on upgrade.
+
+- **A queued edit is checked like any other** (N1). The workspace page sends edits made while one is in flight one
+  after the other; the next one went onto the version the previous one made even when that one had taken in a
+  teammate's change, so it skipped the "changed since" check against that change. `POST /workspaces/:id/ops` now
+  answers `onBase` (whether the edit went straight onto the version the page had) and `rev` (the revision it made);
+  the page chains its next edit only when `onBase` is true, and otherwise sends it from what it showed.
+- **AI progress is checked on every event** (N2). The live stream remembered for 15 s that a person may see a
+  project, for presence, turns and screen locks; it did so for an AI step's progress too, so someone removed from the
+  project could see a few more progress lines. Progress now checks the project on each event.
+- **The nightly sweep runs every step** (N3). One step that failed (run sessions, reporter tokens, AI failures,
+  translations, teammates whose days ran out, screen locks, orphaned objects) stopped the ones after it until the next
+  night. Each step now runs on its own; a failure is logged and the job still fails afterwards, so it is seen.
+- **Stopping a turn that is just starting** (N4). A turn is tracked as soon as its slot is taken, and a stop finds no
+  tracked turn only when this process does not run it: it frees that slot only after 10 s, so it no longer cancels
+  the first draft or a turn that is still starting. Before that it answers 409 `turn_starting` ("The AI is just
+  starting this turn").
+- **Event hooks name their events** (N5). The hook that keeps a workspace's owner in step with its task ran, in a
+  savepoint, after every recorded event; it now runs only after the six it acts on. Its failure is thrown in tests
+  instead of being logged, so a broken hook fails the test that hits it.
+- **A hand editor nobody uses lets its screen go** (L2). A visible tab with the hand editor open kept the screen's
+  lock for as long as it stayed open; after 15 minutes without input on the page it stops renewing it, so the lock
+  runs out 2 minutes later and a teammate may take the screen. The next input takes it back if nobody else did.
+
 ## 1.98.0 — 2026-12-18
 
 **Teammates in a workspace (phase 1).** The requirements and design workspaces are no longer one person's: the owner

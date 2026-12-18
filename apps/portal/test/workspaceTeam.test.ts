@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { LiveEvent, WorkspacePresence, WorkspaceTeamPart } from '@yoda/shared'
-import { initials, liveAction, mentionable, mentionsIn, othersOn, presentNow, teamColour } from '../app/utils/workspaceTeam'
+import { HAND_IDLE_MS, handIdle, initials, liveAction, mentionable, mentionsIn, othersOn, presentNow, teamColour } from '../app/utils/workspaceTeam'
 
 /** 1.98.0: teammates in a workspace (the page's pure parts). */
 const ME = '00000000-0000-4000-8000-0000000000e1'
@@ -63,5 +63,12 @@ describe('workspace teammates (1.98.0)', () => {
     const picked = [{ personId: NOK, name: 'นก สายชล' }, { personId: PM, name: 'สมชาย ผู้จัดการ' }]
     expect(mentionsIn('@นก สายชล ช่วยดู US-3 หน่อย', picked)).toEqual([NOK])
     expect(mentionsIn('ไม่ได้เรียกใคร @สมชาย', picked)).toEqual([])
+  })
+})
+
+describe('handIdle (review of #193, L2)', () => {
+  it('lets the lock go only after the idle limit without input', () => {
+    expect(handIdle(1_000, 1_000 + HAND_IDLE_MS - 1)).toBe(false)
+    expect(handIdle(1_000, 1_000 + HAND_IDLE_MS)).toBe(true)
   })
 })

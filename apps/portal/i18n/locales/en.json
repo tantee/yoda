@@ -11570,6 +11570,7 @@
         "already": "They are on the team already.",
         "full": "The team is full (8 people).",
         "screenLocked": "Someone else is editing this screen by hand.",
+        "turnStarting": "The AI is just starting this turn. Try stopping it again in a few seconds.",
         "noTurn": "The AI is not working right now.",
         "revRequired": "This page is out of date: reload it and make the change again."
       }

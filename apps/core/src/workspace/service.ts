@@ -842,7 +842,7 @@ async function teamLang(deps: WorkDeps, projectId: string): Promise<'th' | 'en'>
  * moved meanwhile, operations on other elements apply on top; one on an element that changed since is refused
  * (409 `conflict`, with the ids) so the person can look again.
  */
-export async function editWorkspace(deps: WorkDeps, me: Me, id: string, input: { base: number; rev: string; ops: WsOp[]; alternativeId?: string | null }): Promise<{ n: number | null; problems: string[] }> {
+export async function editWorkspace(deps: WorkDeps, me: Me, id: string, input: { base: number; rev: string; ops: WsOp[]; alternativeId?: string | null }): Promise<{ n: number | null; problems: string[]; onBase: boolean; rev: string | null }> {
   const lang = await teamLang(deps, (await visibleWorkspace(deps.db, me, id)).projectId)
   return runWork(deps, { id: me.id, kind: 'person' }, async (ctx) => {
     const ws = await lockWorkspace(ctx.tx, id)
@@ -871,7 +871,11 @@ export async function editWorkspace(deps: WorkDeps, me: Me, id: string, input: {
     const r = applyOps(WorkspaceModel.parse(head.model), input.ops, 'person', kindsFor(ws.kind))
     if (!r.touched.length) throw unprocessable('ops_refused', r.problems)
     const n = await putVersion(ctx, ws, { model: r.model, ops: input.ops, source: 'edit', authorKind: 'person', authorId: me.id, summary: null, fold: true, line }, lang)
-    return { n, problems: r.problems }
+    // 1.98.1 (re-review of #193, N1): whether the edit went straight onto the version the page had, and the revision
+    // it made. Only then may the page put its next queued edit, made on the same state, on top of this one: a result
+    // that took in someone else's change must not become the base of an edit that never saw it.
+    const onBase = input.base === headN && !refold.length
+    return { n, problems: r.problems, onBase, rev: n === null ? null : modelRev(r.model) }
   })
 }
 

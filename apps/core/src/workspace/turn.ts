@@ -487,19 +487,17 @@ export async function draftWorkspace(deps: TurnDeps, taskId: string, run: { sign
     await runWork(deps, { id: null, kind: 'system' }, (ctx) => recordEvent(ctx, { type: 'workspace.drafted', projectId: ws.projectId, workItemId: ws.workItemId, taskId, payload: { workspaceId: ws.id, n: null, reason: blocked } }))
     return
   }
-  // The workspace's turn slot (a BA's turn running now: the queue tries again shortly). Tracked before it is taken, so
-  // "stop" stops the draft rather than freeing its slot under it (security review of #193, M1).
-  const tracked = trackTurn(ws.id, null, run.signal)
+  // The workspace's turn slot (a BA's turn running now: the queue tries again shortly). Tracked as soon as it is taken,
+  // with no await between, so "stop" stops the draft rather than freeing its slot under it (security review of #193,
+  // M1); not before, so a stop of someone else's turn never cancels a draft still waiting for the slot (re-review N4).
   const took = await db.transaction(async (tx) => {
     const [row] = await tx.select().from(workspaces).where(eq(workspaces.id, ws.id)).for('update')
     if (!row || turnBusy(row)) return false
     await tx.update(workspaces).set({ turnStartedAt: sql`now()`, turnPersonId: null }).where(eq(workspaces.id, ws.id))
     return true
   })
-  if (!took) {
-    tracked.done()
-    throw new Error(`workspace ${ws.id}: a turn is running; the draft waits`)
-  }
+  if (!took) throw new Error(`workspace ${ws.id}: a turn is running; the draft waits`)
+  const tracked = trackTurn(ws.id, null, run.signal)
   try {
     await runWork(deps, { id: null, kind: 'system' }, (ctx) => recordEvent(ctx, { type: 'workspace.draft_started', projectId: ws.projectId, workItemId: ws.workItemId, taskId, payload: { workspaceId: ws.id } }))
     const fresh = (await db.select().from(workspaces).where(eq(workspaces.id, ws.id)))[0] ?? ws

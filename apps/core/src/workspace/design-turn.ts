@@ -348,18 +348,16 @@ export async function runDesignDraft(deps: TurnDeps, task: typeof tasks.$inferSe
   const blocked = await aiBlocked(db, ws, deps.ai)
   let note = ''
   if (!blocked && (firstDraft || rebased)) {
-    // One turn at a time per workspace: the draft takes the slot (a stale one is taken over). Tracked before it is
-    // taken, so "stop" stops the draft rather than freeing its slot under it (security review of #193, M1).
-    const tracked = trackTurn(ws.id, null, run.signal)
+    // One turn at a time per workspace: the draft takes the slot (a stale one is taken over). Tracked as soon as it is
+    // taken, with no await between, so "stop" stops the draft rather than freeing its slot under it (security review
+    // of #193, M1); not before, so a stop of someone else's turn never cancels a waiting draft (re-review N4).
     const [slot] = await db
       .update(workspaces)
       .set({ turnStartedAt: sql`now()`, turnPersonId: null })
       .where(and(eq(workspaces.id, ws.id), sql`(${workspaces.turnStartedAt} is null or ${workspaces.turnStartedAt} < now() - make_interval(secs => ${TURN_STALE_MS / 1000}))`))
       .returning({ id: workspaces.id })
-    if (!slot) {
-      tracked.done()
-      throw new Error('a turn is running in the design workspace; the draft is retried')
-    }
+    if (!slot) throw new Error('a turn is running in the design workspace; the draft is retried')
+    const tracked = trackTurn(ws.id, null, run.signal)
     try {
       await runDesignTurn(deps, { ...ws, taskId: task.id }, { personId: null, message: firstDraft ? DRAFT_MESSAGE : REBASED_MESSAGE, signal: tracked.signal, author: 'What to do' })
     } catch (err) {
