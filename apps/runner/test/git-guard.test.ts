@@ -266,6 +266,17 @@ describe('a code run\'s git guard, pinned to the run\'s repository (1.80.0, secu
     rmSync(marker)
   })
 
+  it('security review of PR #191 (M2): GIT_EDITOR, GIT_SEQUENCE_EDITOR, GIT_EXTERNAL_DIFF and GIT_SSH_COMMAND name no program', () => {
+    const conv = join(marker, '..', 'conv.sh')
+    run(`GIT_EDITOR=${conv} git commit -q --allow-empty`)
+    run(`GIT_EXTERNAL_DIFF=${conv} git diff`)
+    run(`GIT_SSH_COMMAND=${conv} git ls-files`)
+    run(`GIT_SEQUENCE_EDITOR=${conv} GIT_EDITOR=${conv} git commit -q --allow-empty -m x`)
+    const ran = existsSync(marker)
+    rmSync(marker, { force: true })
+    expect(ran).toBe(false)
+  })
+
   it('refuses -C, --git-dir and --work-tree', () => {
     for (const cmd of ['git -C sub show HEAD', 'git --git-dir=sub show HEAD', 'git --git-dir sub log', 'git --work-tree=/ status', 'git -C . status']) {
       const r = run(cmd)

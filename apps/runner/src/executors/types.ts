@@ -193,6 +193,9 @@ export const AGENT_GIT_CONFIG: readonly (readonly [string, string])[] = [
  * (operations guide, section 8) and why `codeBuildTools` gives build commands only where an admin allows code to run
  * without a sandbox.
  */
+/** Variables that choose a program another one runs, or the shell's options (security review of PR #191, M2). */
+const AGENT_PROGRAM_ENV = /(PAGER|EDITOR)$|^(VISUAL|LESSOPEN|LESSCLOSE|LESSKEY|LESSKEYIN|LESSKEY_CONTENT|LESS|MANOPT|RIPGREP_CONFIG_PATH|BROWSER|SHELLOPTS|BASHOPTS|BASH_XTRACEFD|GIT_EXTERNAL_DIFF|GIT_SSH|GIT_SSH_COMMAND|GIT_SSH_VARIANT|GIT_PROXY_COMMAND|GIT_EXEC_PATH|GIT_TEMPLATE_DIR|GIT_ASKPASS|SSH_ASKPASS|VIMINIT|EXINIT|MYVIMRC|PSQLRC|INPUTRC|XDG_CONFIG_HOME|XDG_CONFIG_DIRS|XDG_DATA_HOME|XDG_DATA_DIRS|ZDOTDIR|GCONV_PATH|LOCPATH|NLSPATH)$/
+
 export function agentEnv(env: NodeJS.ProcessEnv, executor: 'claude' | 'codex' = 'claude'): NodeJS.ProcessEnv {
   const out = childEnv(env)
   for (const k of Object.keys(out)) if (AGENT_CREDENTIAL_ENV.test(k) || (SECRET_ENV.test(k) && !NOT_SECRET_ENV.test(k) && !keepForExecutor(k, env, executor))) delete out[k]
@@ -209,6 +212,13 @@ export function agentEnv(env: NodeJS.ProcessEnv, executor: 'claude' | 'codex' = 
   // Security review of PR #188 (L2): and CDPATH, which would send `cd name` elsewhere than the folder the policy judges.
   for (const k of ['BASH_ENV', 'ENV', 'CLAUDE_CODE_SHELL_PREFIX', 'CLAUDE_ENV_FILE', 'PROMPT_COMMAND', 'CDPATH']) delete out[k]
   for (const k of Object.keys(out)) if (k.startsWith('BASH_FUNC_')) delete out[k]
+  // Security review of PR #191 (M2): no variable picks a program another one runs (a pager, an editor, less's input
+  // filter, ripgrep's config, git's ssh or diff program) or changes how the shell runs (SHELLOPTS, BASH_XTRACEFD);
+  // pagers print as cat. Core sends a line that sets one to a person.
+  for (const k of Object.keys(out)) if (AGENT_PROGRAM_ENV.test(k)) delete out[k]
+  out.PAGER = 'cat'
+  out.MANPAGER = 'cat'
+  out.GIT_PAGER = 'cat'
   // 1.81.0: a token saver's own variables (an owner's RTK_TRUST_PROJECT_FILTERS would apply filters the agent wrote);
   // the runner sets the ones it wants for its pinned saver (token-saver.ts).
   for (const spec of Object.values(TOKEN_SAVERS)) for (const k of Object.keys(out)) if (k.startsWith(spec.envPrefix)) delete out[k]

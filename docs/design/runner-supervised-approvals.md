@@ -778,6 +778,44 @@ person before the AI was asked (the AI was not off and did not decline: `request
   (`envFree` is the normal case since the cache skip, so `envReachRisk` no longer stands behind these). The stdin
   rules (`stdinRisk`) also read the text with quotes taken out. `hardRisk` treats any interpreter run as the
   worktree's code, an argument or not (`python3 < x.py`, `cat x.py | python3`).
+- **Builtins that store code, and every word of a command (re-review 4 of PR #188, 1.97.1).** In both readers
+  (`hardRisk` and `commandsRisk`), `storedRisk` sends to a person the builtins that keep code to run later: `trap`
+  with a handler, `alias` with a definition (with `expand_aliases` the next line's word is anything), `shopt`/`setopt`
+  of anything but globbing and error options, `enable`, `complete`, `compgen`, `compopt`, `bind`, `fc`, `hash -p`,
+  `mapfile -C`, and zsh's `zmodload`, `sched`, `bindkey`, `zle`, `autoload`, `compdef`, `zpty`; a builtin that sets a
+  variable controlling the shell (`declare PS4=…`, `read PATH`) is `environment`. `argsRisk` reads every argument of
+  a program that may run another one, each split where a shell would split a string it is handed: an interpreter, a
+  `REPO_CODE` program, a shell or a network program named there, or a `./` path, is a person's call, whatever wrapper
+  or option with a value stands before it (`timeout -s KILL 5 python3`, `watch`, `xcrun`, `flock`, `tmux`,
+  `parallel`, `mise exec`, `sandbox-exec`, `lldb -o run`); on a line the rules cannot read, so is any relative path.
+  `NEVER_RUNS` (grep, cat, wc, ls, diff, cp, mkdir, sed, awk, `for` words, …) keeps its words as data, as do `rg`
+  without `--pre`, `find` without `-exec`, and git unless it can run a program (`bisect`, `rebase`, `-c`, a difftool,
+  `submodule`, `-O`).
+- **The review of PR #191 (1.97.1).** `builtin` is a wrapper in `hardRisk` (H1). `runsShell` sends programs that run a
+  shell from their data to a person (editors, `dc`, database shells, `parallel`, `watch`, `tmux`, `screen`, debuggers,
+  `flock -c`, `man -P`, `less +!`, `sort --compress-program`, `split --filter`, `jar -J`), and `argsRisk` calls any `$`
+  or backquote in an argument the shell's (M1). `assignRisk` reads assignments, before a command or alone, in both
+  readers: `BASH_ALIASES`/`BASH_CMDS` are `shell` (L1), a variable `controlsShell` names (now also `LESSCLOSE`,
+  `MANPAGER`, `RIPGREP_CONFIG_PATH`, any `*PAGER` or `*EDITOR`, …) is `environment` (M2); `agentEnv` drops them and the
+  git guard drops git's program variables and pins `GIT_PAGER`/`GIT_EDITOR`/`GIT_SEQUENCE_EDITOR`. Readers joined
+  `NEVER_RUNS` (`sort`, `iconv`, `xxd`, `base64`, `join`, `gzip`, `jar`, `less`, `cd`, …); `yoda-check` keeps its words
+  as data (its command runs in the sandbox); a token saver's command is judged as the command it runs; `.` is `source`
+  only where a command starts.
+- **Its re-review.** `envArgs` reads `env`'s words (by name or as `/usr/bin/env`, `/bin/env`): its `NAME=value`
+  words go through `assignRisk` like prefix assignments, then the program it runs is judged; `-S`/`--split-string` is
+  `shell`, `-C`/`--chdir` is `cd`, `-P` and unknown options `environment`. `safeValue` lets the values that pick no
+  program through (`IFS`, a locale name, a pager that is `cat` or empty, `TERM=dumb`, `GIT_TERMINAL_PROMPT`,
+  `GIT_OPTIONAL_LOCKS`, `LESS` with letters). `jq` and a `find -exec` of a reader keep a literal `$` as data;
+  `runsShell` and `GIT_RUNS` match long options by prefix; `expect`, `m4` and `script` are shell runners.
+  `hard-risk-everyday.test.ts` holds the everyday lines that must still reach the AI.
+- **Its second re-review.** `safeValue` takes `LESS` only with letters that take no word; `controlsShell` names the
+  config roots (`XDG_*`, `ZDOTDIR`) and loadable data (`GCONV_PATH`, `LOCPATH`, `NLSPATH`, `TERMINFO`), which
+  `agentEnv` drops. `readCommand` reads `NAME+=value` and `NAME[i]=value` as assignments. `findExec` applies
+  `runsShell` and `storedRisk` to every `-exec` program. `envArgs` keeps the assignments after `--`; `argsRisk` reads an
+  `env`/`genv` among any program's words, and a program-picking `NAME=value` handed to one, as the prefix it becomes;
+  `env` left `RUNS_NEXT`, so the unreadable-line reader judges it the same way.
+- **Its third re-review.** `findExec` gives the reader rules only to a bare reader right after `-exec`; any other
+  program, or a wrapper before a reader (`nice`, `command`, `stdbuf`, `time`, `xargs`, `env`), is `shell`.
 - **cd.** Only `cd <dir> && …` with one plain word written from `.`, `./`, `../` or `/` (CDPATH is never consulted,
   and `agentEnv` drops it), `..` only as its leading parts, read logically (bash folds `..` on the path as written)
   and physically (`canon`) to the same existing folder in the worktree or a checkout, with no link in any part below
@@ -836,3 +874,10 @@ entry, notices, clearing), `apps/runner/test/work.test.ts` / `loop.test.ts` and 
 `fixtures/round-fa6433f3-heredocs.json`, and the hard risks that still show), the round's `cd` and `rm` commands
 and `envFreeOf` with the package caches in `supervisor.test.ts`, and the heredocs going to a person,
 `envFree` or not, in `apps/core/test/tool-approvals.test.ts`.
+
+1.97.1 adds `packages/shared/test/hard-risk-rereview4.test.ts`: every F1 and F2 probe of security re-review 4 of
+PR #188, in both `hardRisk` and `visibleRisk`, the builtins that only print, and reads and git keeping their words as
+data. `apps/core/test/tool-approvals.test.ts` checks that a `trap` handler and a wrapped interpreter reach a person
+through `requestToolApproval`. `packages/shared/test/hard-risk-review191.test.ts` holds every probe of the review of
+PR #191 and the reads it listed; `git-guard.test.ts` and `supervisor.test.ts` check git's and the agent's program
+variables.

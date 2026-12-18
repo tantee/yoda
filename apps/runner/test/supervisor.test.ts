@@ -2042,6 +2042,18 @@ describe('1.95.2: T-HIS round fa6433f3, commands that waited for a person', () =
     expect(agentEnv({ PATH: '/usr/bin', HOME: '/h', CDPATH: '/tmp:/' }).CDPATH).toBeUndefined()
   })
 
+  it('security review of PR #191 (M2): the agent\'s environment names no pager, editor, input filter or program config', () => {
+    const env = agentEnv({
+      PATH: '/usr/bin', HOME: '/h', LESSOPEN: '|./x %s', LESSCLOSE: './x', MANPAGER: 'sh -c id', PAGER: './x', GIT_PAGER: './x', EDITOR: './x', VISUAL: './x',
+      GIT_EDITOR: './x', GIT_SEQUENCE_EDITOR: './x', RIPGREP_CONFIG_PATH: 'rgrc', GIT_SSH_COMMAND: './x', GIT_EXTERNAL_DIFF: './x', SHELLOPTS: 'xtrace', BASH_XTRACEFD: '3',
+      XDG_CONFIG_HOME: './cfg', ZDOTDIR: './z', GCONV_PATH: './g',
+    })
+    for (const k of ['LESSOPEN', 'LESSCLOSE', 'EDITOR', 'VISUAL', 'GIT_EDITOR', 'GIT_SEQUENCE_EDITOR', 'RIPGREP_CONFIG_PATH', 'GIT_SSH_COMMAND', 'GIT_EXTERNAL_DIFF', 'SHELLOPTS', 'BASH_XTRACEFD', 'XDG_CONFIG_HOME', 'ZDOTDIR', 'GCONV_PATH']) {
+      expect(env[k], k).toBeUndefined()
+    }
+    expect([env.PAGER, env.MANPAGER, env.GIT_PAGER]).toEqual(['cat', 'cat', 'cat'])
+  })
+
   it('rm of files and sed -i in the worktree are worktree writes, like the Edit tool', () => {
     expect(judge(RM_SED)).toMatchObject({ verdict: 'allow' })
     for (const cmd of ['rm pom-yoda-local.xml', 'rm -f pom-yoda-local.xml target/x.class', 'rm -- pom-yoda-local.xml', `rm ${join(wt, 'pom-yoda-local.xml')}`, `rm ${join(wt, '..', 'evidence', 'old.png')}`, 'rm ./src/./x.txt']) {
