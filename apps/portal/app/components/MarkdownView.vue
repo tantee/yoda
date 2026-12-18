@@ -44,7 +44,7 @@ const originalLang = computed(() => (original.value?.lang === 'th' ? t('settings
       <template v-for="(s, i) in segments" :key="i">
         <!-- eslint-disable-next-line vue/no-v-html -->
         <div v-if="s.kind === 'html'" v-html="s.html" />
-        <WorkspaceMermaid v-else :code="s.code" :label="t('workspace.diagram.title')" class="my-3" data-testid="markdown-diagram" />
+        <WorkspaceMermaid v-else :code="s.code" :label="t('workspace.diagram.title')" lazy class="my-3" data-testid="markdown-diagram" />
       </template>
     </div>
     <!-- eslint-disable-next-line vue/no-v-html -->

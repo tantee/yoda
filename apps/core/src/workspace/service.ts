@@ -27,7 +27,7 @@ import {
   type WsOp,
   type WsVersionSource,
 } from '@yoda/shared'
-import { and, asc, desc, eq, gte, inArray, isNull, lt, notInArray, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, gte, inArray, isNull, lt, lte, notInArray, sql } from 'drizzle-orm'
 import { forbidden, HttpError, invalidState, notFound } from '../auth/plugin.js'
 import type { Db, Tx } from '../db/client.js'
 import { aiStepRuns, people, projects, tasks, workItems, workspaceAlternatives, workspaceMessages, workspaces, workspaceVersions } from '../db/schema.js'
@@ -202,6 +202,7 @@ const summaryColumns = {
   authorKind: workspaceVersions.authorKind,
   authorId: workspaceVersions.authorId,
   agreedAt: workspaceVersions.agreedAt,
+  agreedBy: workspaceVersions.agreedBy,
   added: workspaceVersions.added,
   changed: workspaceVersions.changed,
   removed: workspaceVersions.removed,
@@ -210,7 +211,19 @@ const summaryColumns = {
 }
 type SummaryRow = Pick<VersionRow, keyof typeof summaryColumns>
 
-function summaryOf(v: SummaryRow, who: Map<string, string>): WorkspaceVersionSummary {
+/**
+ * Did `personId` make one of the main line's versions after the agreed version before `n`, up to `n` (by hand, a
+ * restore, or an AI turn they asked for)? Security review of #189, L4: an agreement by the version's own editor is
+ * shown as such in the history and on the timeline.
+ */
+export function editedSinceAgreed(versions: Pick<SummaryRow, 'n' | 'authorId' | 'agreedAt' | 'alternativeId'>[], n: number, personId: string | null): boolean {
+  if (!personId) return false
+  const main = versions.filter((v) => !v.alternativeId)
+  const from = Math.max(0, ...main.filter((v) => v.n < n && v.agreedAt).map((v) => v.n))
+  return main.some((v) => v.n > from && v.n <= n && v.authorId === personId)
+}
+
+function summaryOf(v: SummaryRow, who: Map<string, string>, all: SummaryRow[] = []): WorkspaceVersionSummary {
   return {
     n: v.n,
     summary: v.summary,
@@ -218,6 +231,8 @@ function summaryOf(v: SummaryRow, who: Map<string, string>): WorkspaceVersionSum
     authorKind: v.authorKind as WorkspaceVersionSummary['authorKind'],
     authorName: v.authorId ? (who.get(v.authorId) ?? null) : null,
     agreedAt: v.agreedAt?.toISOString() ?? null,
+    agreedByName: v.agreedBy ? (who.get(v.agreedBy) ?? null) : null,
+    agreedByEditor: !!v.agreedAt && editedSinceAgreed(all, v.n, v.agreedBy),
     added: v.added,
     changed: v.changed,
     removed: v.removed,
@@ -262,7 +277,7 @@ export async function workspaceView(deps: Pick<WorkspaceDeps, 'db' | 'ai' | 'con
   const [project] = await db.select({ name: projects.name }).from(projects).where(eq(projects.id, ws.projectId))
   const versions = await db.select(summaryColumns).from(workspaceVersions).where(eq(workspaceVersions.workspaceId, ws.id)).orderBy(asc(workspaceVersions.n))
   const [head] = await db.select({ model: workspaceVersions.model }).from(workspaceVersions).where(and(eq(workspaceVersions.workspaceId, ws.id), eq(workspaceVersions.n, ws.headN)))
-  const who = await names(db, versions.map((v) => v.authorId))
+  const who = await names(db, versions.flatMap((v) => [v.authorId, v.agreedBy]))
   const canEdit = await canEditWorkspace(db, me, ws)
   const blocked = await aiBlocked(db, ws, deps.ai)
   const task = await liveTask(db, ws)
@@ -284,7 +299,7 @@ export async function workspaceView(deps: Pick<WorkspaceDeps, 'db' | 'ai' | 'con
     headN: ws.headN,
     agreedN: ws.agreedN,
     model: headModel,
-    versions: versions.map((v) => summaryOf(v, who)),
+    versions: versions.map((v) => summaryOf(v, who, versions)),
     messages: await messagesOf(db, ws.id),
     canEdit,
     ai: {
@@ -339,15 +354,20 @@ async function latestData<V extends 'requirements' | 'questions'>(tx: Tx, workIt
 
 /**
  * Does opening the workspace on `task` move it there (security review of #176, M2): only a newer, live attempt of the
- * task (a send-back), opened by its assignee or by someone who may change the requirement. An older or closed attempt
- * never takes it back, and a viewer's open changes nothing.
+ * task (a send-back), or a person's task of the step from a review or an approval (#189 N2), opened by its assignee or
+ * by someone who may change the requirement. An older or closed attempt never takes it back, and a viewer's open
+ * changes nothing.
  */
 async function takesOver(tx: Tx, me: Me, ws: WorkspaceRow, task: typeof tasks.$inferSelect): Promise<boolean> {
   if (task.supersededAt || (task.state !== 'open' && task.state !== 'in_progress')) return false
   if (task.assigneeId !== me.id && !(await canEditWorkspace(tx, me, ws))) return false
   if (!ws.taskId) return true
-  const [current] = await tx.select({ createdAt: tasks.createdAt }).from(tasks).where(eq(tasks.id, ws.taskId))
-  return !current || current.createdAt.getTime() < task.createdAt.getTime()
+  const [current] = await tx.select({ createdAt: tasks.createdAt, type: tasks.type, stepKey: tasks.stepKey, workItemId: tasks.workItemId }).from(tasks).where(eq(tasks.id, ws.taskId))
+  if (!current) return true
+  // Security review of #189, N2: a design turned on from a review or an approval (an item from before 1.92.0) goes to
+  // the person's design task of the same step when they open it, whichever was made first, so they can hand it in.
+  if (task.type === 'human' && (current.type === 'review' || current.type === 'approval') && current.stepKey === task.stepKey && current.workItemId === task.workItemId) return true
+  return current.createdAt.getTime() < task.createdAt.getTime()
 }
 
 /** Makes the item's workspace with version 1 seeded by code from the AI draft's fields and the requester's answers. */
@@ -445,25 +465,33 @@ export async function enableWorkspace(deps: WorkDeps, me: Me, taskId: string): P
     const item = await lockItem(tx, ref.workItemId)
     const [task] = await tx.select().from(tasks).where(eq(tasks.id, taskId)).for('update')
     if (!task) throw notFound()
+    // Security review of #189, N1: who may act is checked before anything about the task's template is told.
+    const roles = (await memberRoles(tx, task.projectId, me.id)) ?? []
+    const allowed = (k: WorkspaceKind | null) => me.isAdmin || roles.includes('PM') || (k === 'design' && roles.includes('SA')) || task.assigneeId === me.id
+    if (!allowed('design')) throw forbidden()
     const def = await taskDefinition(tx, task, item)
     const tt = def ? findTemplateTask(def, task.stepKey, task.templateTaskKey) : undefined
+    const kind = def && tt && !tt.workspace ? enableKindOf(def, tt, task.stepKey) : null
+    // An SA alone may turn on only the design.
+    if (!allowed(kind)) throw forbidden()
     if (tt?.workspace) throw invalidState('workspace_on')
-    const kind = def && tt ? enableKindOf(def, tt, task.stepKey) : null
     if (!kind) throw invalidState('workspace_not_requirements')
-    const roles = (await memberRoles(tx, task.projectId, me.id)) ?? []
-    if (!me.isAdmin && !roles.includes('PM') && !(kind === 'design' && roles.includes('SA')) && task.assigneeId !== me.id) throw forbidden()
     // L3: an archived project takes no new workspace.
     await requireOpenProject(tx, task.projectId)
     // L1: the item still takes work and the task is in its current step.
     if (item.state !== 'active' || task.stepKey !== item.currentStepKey) throw invalidState()
     if (task.supersededAt) throw invalidState()
     const live = (t: typeof tasks.$inferSelect) => !t.supersededAt && (t.state === 'open' || t.state === 'in_progress')
-    // The task the workspace is bound to: this one, or for the design's AI draft the step's live design task.
+    // The task the workspace is bound to: this one, or for the design's AI draft the step's live design task, a
+    // person's first. #189 N2: from a review or an approval too, a live person's design task of the step is preferred
+    // (the design is worked and handed in there); only without one is it bound to the review or approval itself.
     let bindTo = task
-    if (task.type === 'ai') {
+    if (task.type === 'ai' || (kind === 'design' && task.type !== 'human')) {
       const step = def!.steps.find((s) => s.key === task.stepKey)!
       const order = (t: TemplateTask) => ['human', 'review', 'approval'].indexOf(t.type)
-      const keys = step.tasks.filter((t) => t.type !== 'ai' && enableKindOf(def!, t, step.key) === 'design').sort((a, b) => order(a) - order(b))
+      const keys = step.tasks
+        .filter((t) => (task.type === 'ai' ? t.type !== 'ai' : t.type === 'human') && enableKindOf(def!, t, step.key) === 'design')
+        .sort((a, b) => order(a) - order(b))
       let found: typeof tasks.$inferSelect | null = null
       for (const k of keys) {
         const t = await newestAttempt(tx, item.id, step.key, k.key)
@@ -472,9 +500,10 @@ export async function enableWorkspace(deps: WorkDeps, me: Me, taskId: string): P
           break
         }
       }
-      if (!found) throw invalidState('no_design_task')
-      bindTo = found
-    } else if (!live(task)) throw invalidState()
+      if (found) bindTo = found
+      else if (task.type === 'ai') throw invalidState('no_design_task')
+    }
+    if (bindTo.id === task.id && !live(task)) throw invalidState()
     const [existing] = await tx.select().from(workspaces).where(and(eq(workspaces.workItemId, item.id), eq(workspaces.kind, kind)))
     let id: string
     let from: string | null = null
@@ -486,8 +515,12 @@ export async function enableWorkspace(deps: WorkDeps, me: Me, taskId: string): P
         if (cur.id !== bindTo.id && (await takesOver(tx, me, existing, bindTo))) await moveWorkspace(ctx, existing, bindTo)
         return { id: existing.id }
       }
-      // 1.94.3: a design already on in this step opens from every design task of it; nothing moves.
-      if (kind === 'design' && cur && cur.stepKey === bindTo.stepKey) return { id: existing.id }
+      // 1.94.3: a design already on in this step opens from every design task of it. #189 N2: one held by a review or
+      // an approval moves to the step's live person's design task (takesOver).
+      if (kind === 'design' && cur && cur.stepKey === bindTo.stepKey) {
+        if (bindTo.type === 'human' && cur.type !== 'human' && (await takesOver(tx, me, existing, bindTo))) await moveWorkspace(ctx, existing, bindTo)
+        return { id: existing.id }
+      }
       // M1: another live task (a different template task) keeps it; only a closed, superseded or gone one gives it up.
       if (cur && live(cur)) throw invalidState('workspace_bound')
       // Re-review N1: after a send-back the binding is a superseded attempt; its live successor still holds it.
@@ -800,7 +833,20 @@ export async function agreeVersion(deps: WorkDeps, me: Me, id: string, n: number
     if ((ws.agreedN ?? 0) < n) await ctx.tx.update(workspaces).set({ agreedN: n, updatedAt: sql`now()` }).where(eq(workspaces.id, ws.id))
     if (v.agreedAt) return
     await ctx.tx.update(workspaceVersions).set({ agreedAt: sql`now()`, agreedBy: me.id }).where(eq(workspaceVersions.id, v.id))
-    await recordEvent(ctx, { type: 'workspace.agreed', projectId: ws.projectId, workItemId: ws.workItemId, taskId: ws.taskId, payload: { workspaceId: ws.id, n } })
+    // L4 (security review of #189): the timeline says when the person agreeing also made the version, and as whose
+    // task they acted (a review or an approval the design was turned on from).
+    const line = await ctx.tx.select({ n: workspaceVersions.n, authorId: workspaceVersions.authorId, agreedAt: workspaceVersions.agreedAt, alternativeId: workspaceVersions.alternativeId }).from(workspaceVersions).where(and(eq(workspaceVersions.workspaceId, ws.id), lte(workspaceVersions.n, n)))
+    const ownEdits = editedSinceAgreed(line, n, me.id)
+    const task = await liveTask(ctx.tx, ws)
+    const asTask = task && task.assigneeId === me.id ? task.type : null
+    await recordEvent(ctx, {
+      type: 'workspace.agreed',
+      projectId: ws.projectId,
+      workItemId: ws.workItemId,
+      taskId: ws.taskId,
+      reason: ownEdits ? 'own_edits' : null,
+      payload: { workspaceId: ws.id, n, ownEdits, ...(asTask ? { asTask } : {}) },
+    })
   })
 }
 

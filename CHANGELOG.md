@@ -31,9 +31,10 @@ on.** Two owner reports on 1.94.1. No migration. Screenshots: `docs/design/scree
   *ออกแบบระบบ* task; nothing on any page linked a design workspace. As 1.90.3 did for the requirements workspace,
   `POST /tasks/:id/workspace/enable` now turns the design workspace on from that step's design draft, review or
   approval (also a project or department workflow copied from New feature or Software change before 1.92.0): the
-  task's PM, an admin, an SA of the project or the task's assignee, while the item is in that step. From a review or
-  approval it is bound to that task; from the AI draft to the step's newest open design task that is not AI (`409
-  no_design_task` while none is open). It is seeded as on a new item (the agreed requirement and the exploration
+  task's PM, an admin, an SA of the project or the task's assignee, while the item is in that step. It is bound to
+  the step's open person's design task when there is one (a custom workflow), else to the review or approval it is
+  turned on from; from the AI draft to the step's newest open design task that is not AI (`409 no_design_task` while
+  none is open). It is seeded as on a new item (the agreed requirement and the exploration
   report), recorded as `workspace.enabled` (with `kind: "design"`), and then opens from every design task of the step:
   the review and approval read it and pin comments; the SA designs in it and agrees versions. Bound to a review or an
   approval it is not handed in (that task's decision is) and the document is downloaded.
@@ -43,6 +44,38 @@ on.** Two owner reports on 1.94.1. No migration. Screenshots: `docs/design/scree
   open, or why there is no design workspace yet: it opens at the SA step (items on 1.92.0 or later), it can be turned
   on from the SA step's tasks (older items, with a link to the open one), or the item's workflow has no design step
   (Bug fix, Quick change and the other workflows without an SA step). `GET /work-items/:id` adds `workspaces`.
+
+**Security review of this release (0 blocking, 0 medium; 4 low and the nits fixed here).**
+
+- **L1: diagram code fails closed.** `mermaidCodeSafe` refuses a directive (`%%{`) anywhere, even inside a quoted
+  label; a `click`, `href` or `callback` statement after a `;` as well as at the start of a line (the `;` that ends an
+  entity code such as `#59;` in a sequence label does not count); YAML front matter (`---`); shape data (`@{`); and
+  `javascript:` anywhere. Every diagram Yoda writes still draws.
+- **L2: the page CSP has a `script-src`.** `script-src 'self'` plus the sha256 of each inline script the page carries
+  (the import map, `window.__NUXT__` with the install's runtime config, the loading screen's language line), taken per
+  response by a Nitro plugin (`server/plugins/csp.ts`), and `base-uri 'self'`. No `'unsafe-inline'` or
+  `'unsafe-eval'` (the bundle has no `eval`). The mock screen's frame (`srcdoc`, which inherits the page's policy)
+  keeps working: its one script, Yoda's runtime, is allowed by the hash its own CSP already names. No `object-src`,
+  so the PDF preview (a `blob:` frame) is not affected. Production only; `nuxt dev` is unchanged.
+- **L3: document diagrams are drawn lazily.** In a document a diagram is laid out only when it comes within 400 px of
+  the screen, diagrams are drawn one at a time, and Mermaid refuses a text over 20,000 characters or 500 edges
+  (`maxTextSize`, `maxEdges`). A document draws at most 30 diagrams and 150,000 characters of diagram code; the rest
+  stay code. The workspace itself draws at once, as before.
+- **L4: who edited and who agreed, in the history.** As the owner decided, the assignee of a review or approval the
+  design is bound to keeps editing and agreeing it. The workspace history now shows who agreed each version (**ยืนยัน
+  โดย …**, with the time) and marks it when they also made a version since the agreed one before it (**ผู้ทำฉบับนี้
+  เอง**); the authors were shown already. `workspace.agreed` records `ownEdits` and, when the person acted as the
+  bound task's assignee, `asTask` (`review`, `approval` or `human`); with own edits its reason is `own_edits`, shown on
+  the item's timeline. Version summaries add `agreedByName` and `agreedByEditor`. No migration (`agreed_by` was kept
+  already).
+- **N1: permission first.** Turning a workspace on checks who may act before anything about the task's template is
+  answered: a person who may not act gets `403`, never `workspace_on` or `workspace_not_requirements`.
+- **N2: no stuck hand-off.** A design turned on from a review while the step's person's design task is open is bound to
+  that person's task, and one a review or approval already holds moves to it when that person opens it or turns it on
+  (whichever task was made first), so the design can be handed in.
+- **N3: negative tests** for turning it on: a DEV who is not the assignee and the BA (403), an SA of another project
+  (404), off the item's current step, a superseded attempt, a cancelled item, an archived project (409), and two
+  enables at once (one design, one record); plus the three L1 bypasses.
 
 ## 1.95.0 — 2026-12-18
 

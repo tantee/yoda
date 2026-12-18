@@ -1491,6 +1491,13 @@ export const WorkspaceVersionSummary = z.object({
   authorKind: z.enum(['person', 'ai', 'system']),
   authorName: z.string().nullable(),
   agreedAt: z.string().nullable(),
+  /**
+   * Security review of #189, L4: who agreed the version, and whether they also made a version since the agreed one
+   * before it (edited it by hand, or asked the AI for it). Anyone who may edit may agree (the owner's decision, also
+   * the assignee of a review the design was turned on from); the history says so instead of refusing it.
+   */
+  agreedByName: z.string().nullable().default(null),
+  agreedByEditor: z.boolean().default(false),
   /** Elements added, changed, removed against the version before. */
   added: z.number().int(),
   changed: z.number().int(),

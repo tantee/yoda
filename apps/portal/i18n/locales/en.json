@@ -796,7 +796,8 @@
       "coordinator_take_over": "A person took the phase over from the AI",
       "ai_stopped": "someone stopped the AI draft",
       "repo_untouched": "The AI changed nothing in a repository the work needs and gave no reason: a person decides to send it back to the AI or mark it as needing no change",
-      "runner_upgrade_needed": "An older runner works only the first repository: upgrade the runner to 1.67.0 or later"
+      "runner_upgrade_needed": "An older runner works only the first repository: upgrade the runner to 1.67.0 or later",
+      "own_edits": "Agreed by the person who also made this version"
     },
     "ai": {
       "drafted": "AI drafted a result",
@@ -10818,7 +10819,9 @@
       "restore": "Go back to version {n}",
       "agree": "Agree version {n}",
       "was": "was: {title}",
-      "draft": "Yoda's AI, first draft"
+      "draft": "Yoda's AI, first draft",
+      "agreedBy": "Agreed by {name}",
+      "agreedByEditor": "who also made this version"
     },
     "change": {
       "added": "Added",

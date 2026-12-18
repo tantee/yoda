@@ -80,17 +80,22 @@ export function renderMarkdownDoc(src: string): { html: string; headings: Knowle
 /** A document cut at its diagrams (1.94.3): HTML as `renderMarkdown` makes it, and the Mermaid of each diagram. */
 export type MarkdownSegment = { kind: 'html'; html: string } | { kind: 'mermaid'; code: string }
 
-/** At most this many diagrams are drawn in one text, each at most this long; the rest stay code blocks. */
+/**
+ * At most this many diagrams are drawn in one text, each at most this long and all together at most the total; the
+ * rest stay code blocks. Each is drawn only when it comes near the screen, one at a time (WorkspaceMermaid `lazy`).
+ */
 export const MARKDOWN_DIAGRAMS_MAX = 30
 export const MARKDOWN_DIAGRAM_CHARS_MAX = 20_000
+export const MARKDOWN_DIAGRAM_TOTAL_CHARS_MAX = 150_000
 
 /**
  * The Markdown of a workspace document (the SRS, the design document) cut at its ```` ```mermaid ```` blocks, so the
  * reader sees diagrams, not their source (1.94.3). Only a fenced block at the top level whose info is exactly
  * `mermaid` is a diagram (one inside a list or a quote stays code), and only up to the limits above. The diagram is
- * drawn by WorkspaceMermaid, under the same guards as in the workspace: code with shape data, a directive or a link is
- * not drawn, Mermaid runs in strict mode without HTML labels, and the SVG is cleaned before it is shown. The SRS and
- * the design document escape the model's text, so model text never makes a fence of its own.
+ * drawn by WorkspaceMermaid, under the same guards as in the workspace: mermaidCodeSafe refuses code with shape
+ * data, a directive (even inside a label), front matter, a click/href/callback statement or an address outside a
+ * label, failing closed; Mermaid runs in strict mode without HTML labels, and the SVG is cleaned before it is shown.
+ * The SRS and the design document escape the model's text, so model text never makes a fence of its own.
  */
 export function markdownSegments(src: string, opts: { links?: boolean } = {}): MarkdownSegment[] {
   const it = opts.links === false ? mdNoLinks : md
@@ -99,6 +104,7 @@ export function markdownSegments(src: string, opts: { links?: boolean } = {}): M
   const out: MarkdownSegment[] = []
   let from = 0
   let drawn = 0
+  let chars = 0
   const flush = (to: number) => {
     if (to > from) out.push({ kind: 'html', html: it.renderer.render(tokens.slice(from, to), it.options, env) })
   }
@@ -106,9 +112,11 @@ export function markdownSegments(src: string, opts: { links?: boolean } = {}): M
     if (tok.type !== 'fence' || tok.level !== 0 || tok.info.trim().toLowerCase() !== 'mermaid') return
     const code = tok.content.trim()
     if (!code || code.length > MARKDOWN_DIAGRAM_CHARS_MAX || drawn >= MARKDOWN_DIAGRAMS_MAX) return
+    if (chars + code.length > MARKDOWN_DIAGRAM_TOTAL_CHARS_MAX) return
     flush(i)
     out.push({ kind: 'mermaid', code })
     drawn++
+    chars += code.length
     from = i + 1
   })
   flush(tokens.length)
