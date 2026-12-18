@@ -186,6 +186,10 @@ function outsideOperand(word: string): boolean {
  * `worktree` and `roots` are the runner's (absolute, links resolved). Null: nothing visible, the AI may judge it.
  */
 export function visibleRisk(text: string, worktree: string, roots: readonly string[]): string | null {
+  return namedRisk(text, worktree, roots) ?? scriptRisk(text)
+}
+
+function namedRisk(text: string, worktree: string, roots: readonly string[]): string | null {
   const body = interpreterHeredocBody(text)
   const bodies = body ? [body] : []
   const inBody = (at: number) => bodies.some(([s, e]) => at >= s && at < e)
@@ -276,6 +280,11 @@ const HEREDOC_MARK = '__yoda_heredoc__'
  * Null otherwise: the whole text is judged as it is.
  */
 export function interpreterHeredocBody(text: string): [number, number] | null {
+  return interpreterHeredoc(text)?.body ?? null
+}
+
+/** `interpreterHeredocBody`, with the program (`python3`, `python`, `node`) and where its `<<'WORD'` is. */
+export function interpreterHeredoc(text: string): { body: [number, number]; op: [number, number]; interpreter: string } | null {
   const lines = text.split('\n')
   const i = lines.findIndex((l) => l.includes('<<'))
   if (i < 0) return null
@@ -295,11 +304,199 @@ export function interpreterHeredocBody(text: string): [number, number] | null {
   if (last.argv.length !== 2 || !STDIN_SCRIPT.has(last.argv[0]!) || last.argv[1] !== '-') return null
   const op = head.operators[head.operators.length - 1]
   if (op === '|' || op === '&') return null
-  let start = 0
-  for (let n = 0; n <= i; n++) start += lines[n]!.length + 1
+  let lineStart = 0
+  for (let n = 0; n < i; n++) lineStart += lines[n]!.length + 1
+  const opStart = lineStart + m[1]!.length
+  const opEnd = lineStart + lines[i]!.length - m[4]!.length
+  const start = lineStart + lines[i]!.length + 1
   let end = start
   for (let n = i + 1; n < j; n++) end += lines[n]!.length + 1
-  return [start, end]
+  return { body: [start, end], op: [opStart, opEnd], interpreter: last.argv[0]! }
+}
+
+/**
+ * Security re-review of PR #188 (N2): with `envFree` sent, an interpreter's script rests on what the rules can see in
+ * it, and no list of names can hold every way a script reaches a shell, a link or a place outside (`import os as q`,
+ * `sys.modules['o'+'s']`, `pydoc.pipepager`, `process.getBuiltinModule(…)`). So it is the other way round:
+ * - A program that reads its script from stdin (a heredoc, a here-string, `<`, a pipe into it) is a person's call,
+ *   unless it is the one form `interpreterHeredoc` reads with certainty, run by `python3 -` / `python -`, and its body
+ *   is plain file editing (`pythonPlainEdit`). `node -` is a person's call: the agent has the Edit and Write tools.
+ * - Otherwise nothing changes here: what the other rules let through goes to the AI.
+ */
+function scriptRisk(text: string): string | null {
+  const here = interpreterHeredoc(text)
+  let t = text
+  if (here) {
+    if (here.interpreter === 'node') return 'script'
+    if (!pythonPlainEdit(text.slice(here.body[0], here.body[1]))) return 'script'
+    const blank = (x: string, [a, b]: [number, number]) => x.slice(0, a) + x.slice(a, b).replace(/[^\n]/g, ' ') + x.slice(b)
+    t = blank(blank(t, here.body), here.op)
+  }
+  t = withoutWrittenHeredocs(t)
+  const names = String.raw`python[\d.]*|pypy\d*|node|nodejs|ruby|irb|perl|php|deno|bun|tsx|ts-node|lua|luajit|Rscript|julia|swift|jshell|groovy|scala|kotlin|osascript|tclsh|wish|guile|racket|sbcl|ghci|runghc|elixir|erl`
+  const word = new RegExp(String.raw`(^|[;&|(\`{}\n!]|\$\(|\b(then|do|else|elif|if|while|until|time|xargs|nohup|command|env|exec|timeout|nice)\s)\s*(\w+=\S*\s+)*(\S*/)?(${names})(?=$|[\s;&|)<])`, 'm')
+  if (word.test(t) && /</.test(t.replace(/'[^'\n]*'|"[^"\n]*"/g, "''"))) return 'script'
+  if (new RegExp(String.raw`\|\s*(\w+=\S*\s+)*(\S*/)?(${names})(?=$|[\s;&|)<])`).test(t)) return 'script'
+  return null
+}
+
+/** What a plain editing script may import, and use of each module (`re.sub`, `json.loads`, `Path`, …). */
+const PY_MODULES: Record<string, readonly string[]> = {
+  re: ['sub', 'subn', 'search', 'match', 'fullmatch', 'findall', 'finditer', 'split', 'compile', 'escape', 'I', 'IGNORECASE', 'M', 'MULTILINE', 'S', 'DOTALL', 'X', 'VERBOSE', 'A', 'ASCII'],
+  json: ['load', 'loads', 'dump', 'dumps', 'JSONDecodeError'],
+  pathlib: ['Path'],
+  textwrap: ['dedent', 'indent', 'fill', 'wrap', 'shorten'],
+  difflib: ['unified_diff', 'ndiff', 'context_diff', 'SequenceMatcher', 'get_close_matches'],
+}
+/** Names a plain editing script never uses: a way to a shell, another module, a link, a place outside, computed code. */
+const PY_BANNED = /\b(os|sys|posix|nt|subprocess|ctypes|pydoc|zipfile|tarfile|shutil|importlib|runpy|builtins|codecs|socket|pty|signal|pickle|marshal|shelve|tempfile|getattr|setattr|delattr|hasattr|eval|exec|globals|locals|vars|breakpoint|help|input|opener|chr|fromhex|to_bytes|bytes|bytearray|memoryview|translate|maketrans|home|cwd|expanduser|expandvars|resolve|absolute|readlink|symlink|symlink_to|hardlink_to|link_to|joinpath|with_segments|chmod|lchmod|chown|owner|rename|copy|copy_into|move|move_into|parent|parents|unlink|rmdir)\b/
+
+/**
+ * Security re-review of PR #188 (N2): a python script that only reads and rewrites files in the worktree, by an
+ * allowlist on its code (its strings and comments set aside, f-strings kept as code):
+ * - `import` / `from … import` only of `re`, `json`, `pathlib`, `textwrap`, `difflib` (no `as`), each module used only
+ *   by the names in `PY_MODULES`;
+ * - no dunder or `._private` name, none of `PY_BANNED`, no `compile(`/`exec(` and the like;
+ * - `open(…)` and `Path(…)` only of a literal relative path without `..`, or of a name every assignment of which is
+ *   such a literal;
+ * - `/` (a Path join) only with such a literal on its right, and no one-argument `.replace(…)` (Path's move);
+ * - no string literal that is only dots, slashes or `~`, none built by `%c` or `{:c}`, and no `\x`, `\u`, `\N{…}`
+ *   or octal escape outside a raw string.
+ * Anything else, or text it cannot lex (an unclosed string), is not plain editing.
+ */
+export function pythonPlainEdit(body: string): boolean {
+  const lexed = lexPython(body)
+  if (!lexed) return false
+  const { code, literals } = lexed
+  for (const v of literals) {
+    if (/^[./~\s]*$/.test(v) && v.trim() !== '') return false
+    if (/%c|\{[^}]*:c\}|!c\b/.test(v)) return false
+  }
+  if (/__|\._/.test(code) || PY_BANNED.test(code) || /(?<![.\w])compile\b/.test(code)) return false
+  // Imports: whole lines only, of the allowed modules and names.
+  const imported = new Set<string>()
+  for (const line of code.split('\n')) {
+    if (!/\b(import|from)\b/.test(line)) continue
+    const im = /^\s*import\s+(\w+(?:\s*,\s*\w+)*)\s*;?\s*$/.exec(line)
+    const fr = /^\s*from\s+(\w+)\s+import\s+\(?\s*(\w+(?:\s*,\s*\w+)*)\s*,?\s*\)?\s*;?\s*$/.exec(line)
+    if (im) {
+      for (const mod of im[1]!.split(',').map((x) => x.trim())) {
+        if (!Object.hasOwn(PY_MODULES, mod)) return false
+        imported.add(mod)
+      }
+    } else if (fr) {
+      const mod = fr[1]!
+      if (!Object.hasOwn(PY_MODULES, mod)) return false
+      if (fr[2]!.split(',').some((n) => !PY_MODULES[mod]!.includes(n.trim()))) return false
+    } else if (/\bimport\b/.test(line) || /^\s*from\b/.test(line)) return false
+  }
+  // A module only by its allowed names (`re.sub`), never passed on (`q = re`).
+  for (const mod of imported) {
+    for (const m of code.matchAll(new RegExp(String.raw`(?<![.\w])${mod}\b(\s*\.\s*(\w+))?`, 'g'))) {
+      if (/^\s*import\b/.test(code.slice(code.lastIndexOf('\n', m.index) + 1))) continue
+      if (!m[2] || !PY_MODULES[mod]!.includes(m[2])) return false
+    }
+  }
+  // open(…) and Path(…): a literal relative path inside the folder, or a name only ever set to one.
+  const lit = (n: string) => {
+    const v = literals[Number(n)]
+    return v !== undefined && v !== '' && !/^[/~]/.test(v) && !/(^|\/)\.\.(\/|$)/.test(v) && !v.includes('\\')
+  }
+  const literalName = (name: string) => {
+    const lines = code.split('\n')
+    const set = lines.filter((l) => new RegExp(String.raw`^\s*${name}\s*=\s*\u00ab(\d+)\u00bb\s*;?\s*$`).test(l))
+    if (!set.length || !set.every((l) => lit(/\u00ab(\d+)\u00bb/.exec(l)![1]!))) return false
+    const other = lines.filter((l) => !set.includes(l))
+    return !other.some((l) =>
+      new RegExp(String.raw`^[^=(\n]*(?<![.\w])${name}\b[^=\n]*?(?<![=!<>])(?:[-+*/%&|^@:]|//|\*\*|<<|>>)?=(?!=)`).test(l) ||
+      new RegExp(String.raw`\bfor\b[^\n]*(?<![.\w])${name}\b[^\n]*\bin\b|\bas\s*\(?[^\n:]*(?<![.\w])${name}\b|\b(def\s+\w+|lambda|global|nonlocal|del)\b[^\n:]*(?<![.\w])${name}\b|(?<![.\w])${name}\s*:=`).test(l))
+  }
+  for (const m of code.matchAll(/\/(?!\s*(?:\u00ab\d+\u00bb|\d))|\/\s*\u00ab(\d+)\u00bb/g)) {
+    if (m[1] === undefined || !lit(m[1])) return false
+  }
+  for (const m of code.matchAll(/\.\s*replace\s*\(/g)) {
+    if (topLevelArgs(code, m.index + m[0].length) !== 2 && topLevelArgs(code, m.index + m[0].length) !== 3) return false
+  }
+  // Text decoded only as plain text (`unicode_escape` builds any character); no `format(47, 'c')`.
+  if (/(?<![.\w])format\s*\(/.test(code)) return false
+  for (const m of code.matchAll(/\bdecode\b(\s*\(\s*(?:\u00ab(\d+)\u00bb)?\s*\))?/g)) {
+    if (!m[1] || (m[2] !== undefined && !['utf8', 'utf-8', 'ascii', 'latin-1'].includes(literals[Number(m[2])]!.toLowerCase()))) return false
+  }
+  for (const m of code.matchAll(/(?<![.\w])(open)\s*\(|(?<!\w)(Path)\s*\(/g)) {
+    const rest = code.slice(m.index + m[0].length)
+    const a = /^\s*(?:\u00ab(\d+)\u00bb|([A-Za-z_]\w*))\s*([,)])/.exec(rest)
+    if (!a) return false
+    if (m[2] === 'Path' && a[3] !== ')') return false
+    if (a[1] !== undefined ? !lit(a[1]) : !literalName(a[2]!)) return false
+  }
+  return true
+}
+
+/** How many arguments a call has from just after its `(` (-1 when its `)` is not found). */
+function topLevelArgs(code: string, from: number): number {
+  let depth = 0
+  let args = 0
+  let any = false
+  for (let i = from; i < code.length; i++) {
+    const c = code[i]!
+    if ('([{'.includes(c)) depth++
+    else if (')]}'.includes(c)) {
+      if (depth === 0) return any ? args + 1 : 0
+      depth--
+    } else if (c === ',' && depth === 0) args++
+    if (!/\s/.test(c)) any = true
+  }
+  return -1
+}
+
+/**
+ * Python's code with each plain string literal replaced by «n» (its text in `literals`) and comments dropped. f-strings
+ * stay as code (what they evaluate is code). Null when a string does not close, or holds a `\x`, `\u`, `\U`, `\N{…}`
+ * or octal escape outside a raw string (a character nobody wrote out).
+ */
+function lexPython(src: string): { code: string; literals: string[] } | null {
+  const literals: string[] = []
+  let code = ''
+  let i = 0
+  while (i < src.length) {
+    const c = src[i]!
+    if (c === '#') {
+      while (i < src.length && src[i] !== '\n') i++
+      continue
+    }
+    const pre = /^([rRbBuUfF]{0,2})(['"])/.exec(src.slice(i))
+    if (pre && (i === 0 || !/\w/.test(src[i - 1]!)) && (pre[1] === '' || /^(r|b|u|f|rb|br|fr|rf)$/i.test(pre[1]!))) {
+      const q = pre[2]!
+      const triple = src.startsWith(q.repeat(3), i + pre[1]!.length)
+      const close = triple ? q.repeat(3) : q
+      let j = i + pre[1]!.length + close.length
+      let text = ''
+      for (;;) {
+        if (j >= src.length) return null
+        if (src[j] === '\\') {
+          if (!/r/i.test(pre[1]!) && /^[xuUN0-7]$/.test(src[j + 1] ?? '')) return null
+          text += src.slice(j, j + 2)
+          j += 2
+          continue
+        }
+        if (!triple && src[j] === '\n') return null
+        if (src.startsWith(close, j)) break
+        text += src[j]
+        j++
+      }
+      j += close.length
+      if (/f/i.test(pre[1]!)) code += src.slice(i, j)
+      else {
+        code += `\u00ab${literals.length}\u00bb`
+        literals.push(text)
+      }
+      i = j
+      continue
+    }
+    code += c
+    i++
+  }
+  return { code, literals }
 }
 
 /** A relative path inside the folder (no `..`, `~`, `$` or absolute). */

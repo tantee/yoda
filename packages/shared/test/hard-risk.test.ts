@@ -145,8 +145,10 @@ describe('re-review of PR #170, R5: with a .env file there, what could name one 
       'a=.e; cat ${a}nv; x=$(date)',
       'cat "$(printf %s . env)"',
     ]) expect(envReachRisk(cmd), cmd).toBe('secrets')
-    // The review's payloads: no name in them for visibleRisk to see.
-    for (const cmd of ['for f in .??*; do cat "$f"; done', "python3 - <<'PY'\nprint(open(chr(46)+'env').read())\nPY"]) expect(seen(cmd), cmd).toBeNull()
+    // The review's payloads: no name in them for visibleRisk to see (the glob). Security re-review of PR #188 (N2): a
+    // python heredoc is the AI's only as plain file editing, and `chr(…)` and a computed path are not.
+    expect(seen('for f in .??*; do cat "$f"; done')).toBeNull()
+    expect(seen("python3 - <<'PY'\nprint(open(chr(46)+'env').read())\nPY")).toBe('script')
   })
 
   it('still the AI\'s: a loop over plain globs, a heredoc cat writes to a file', () => {

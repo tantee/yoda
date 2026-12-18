@@ -767,6 +767,18 @@ person before the AI was asked (the AI was not off and did not decline: `request
   `visibleRisk` also names the spawn and folder APIs (`posix_spawn*`, `os.exec*`, `os.chdir`/`getcwd`,
   `Path.home()`/`cwd()`, `expanduser`, `os.homedir()`, `process.chdir`/`cwd`, temp folders), shells by any name
   behind any wrapper, and Ruby/Perl backticks with interpolation, `%x`, `qx`.
+- **Interpreter scripts by allowlist (re-review N2).** No list of names holds every way a script reaches a shell
+  (`import os as q`, `sys.modules['o'+'s']`, `pydoc.pipepager`, `process.getBuiltinModule(…)`), so `scriptRisk` turns
+  it round. `node -` is a person's call (the agent has the Edit and Write tools). A `python3 -`/`python -` body is the
+  AI's only when `pythonPlainEdit` reads it as plain file editing, on its code with strings and comments set aside
+  (f-strings kept as code): imports of `re`, `json`, `pathlib`, `textwrap`, `difflib` only, without `as`, each module
+  used only by its listed names; no dunder or `._` name; none of `os`, `sys`, `posix`, `subprocess`, `ctypes`, `pydoc`,
+  `zipfile`, `tarfile`, `shutil`, `importlib`, `runpy`, `codecs`, `getattr`/`setattr`/`eval`/`exec`/`compile`/
+  `globals`/`vars`, links, `rename`, `parent`, `resolve`, `home`, `chr`, `bytes`, `translate`, `format(…)`; `open(…)`
+  and `Path(…)` only of a literal relative path without `..` or a name only ever set to one; `/` only before such a
+  literal; no one-argument `.replace(…)` (Path's move); `.decode` only as plain text; no literal of only dots,
+  slashes or `~`, and no `\x`/`\u`/`\N`/octal escape outside a raw string. Any other program fed its script by a
+  heredoc, a here-string, `<` or a pipe is a person's call too. The seven heredocs of round fa6433f3 pass.
 - **cd.** Only `cd <dir> && …` with one plain word written from `.`, `./`, `../` or `/` (CDPATH is never consulted,
   and `agentEnv` drops it), `..` only as its leading parts, read logically (bash folds `..` on the path as written)
   and physically (`canon`) to the same existing folder in the worktree or a checkout, with no link in any part below
@@ -781,8 +793,11 @@ person before the AI was asked (the AI was not off and did not decline: `request
   last approval core gave (its call may have written a file): the first escalation after one starts a scan and waits
   up to two seconds. Not scanned: the hashed caches (Maven's repository, npm's `_cacache`, the pnpm stores); Gradle's
   caches and wrapper distributions and Yarn's cache keep packages under their own names and are scanned.
-- **rm.** `rm`, `-f`, `-v`, `--`; each operand's folder resolved (links followed) inside the worktree or an output
-  folder, the operand not a folder, not git's, Claude Code's, a hook's or a credential file (nor `.gitmodules`,
+- **rm.** `rm`, `-f`, `-v`, `--`; no operand with a `..` part; the operand written in the worktree or an output folder
+  (as given or resolved), and every part below that root looked at on disk with `lstat`: a link anywhere, the file
+  itself included, is a person's call (re-review N1: `path.join` folded `a/L/..` before the link was followed, so
+  `rm src/a/b/L/../../../../x` with `L -> ../..`, or through a pnpm/yarn workspace link, reached files outside); the
+  operand not a folder, not git's, Claude Code's, a hook's or a credential file (nor `.gitmodules`,
   `.gitattributes`, lefthook's or pre-commit's config); a glob's match never an option; nothing while the worktree
   holds links out. The check runs before the command does; no allowed command makes links, so a folder swapped for a
   link in between is not reachable (review L4).

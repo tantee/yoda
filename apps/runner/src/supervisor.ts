@@ -1923,7 +1923,8 @@ const OWN_PARTS = ['.git', '.claude', '.husky', '.githooks', '.mcp.json', '.gitm
  * Only plain removes: `-f` and `-v`; a recursive remove, a folder (`-d`, or a path that is one), an option it does not
  * know, a value nobody knows, git's, Claude Code's, a hook's or a credential file go to supervision as before, and so
  * does any rm while the worktree holds links out of the run's folders (a parallel git call could put one in place).
- * The file's folder is resolved, links followed; the file itself is the name in it (rm removes a link, not its target).
+ * Security re-review of PR #188 (N1): no `..` and no link on the way, the file itself included (each part looked at on
+ * disk below the worktree or output folder the path is written in).
  */
 function judgeRm(args: string[], worktree: string, outputs: string[], linksOut: boolean, globbed: Set<number> = new Set()): Verdict {
   if (linksOut) return asked("rm in a worktree that holds links out of the run's folders")
@@ -1948,16 +1949,36 @@ function judgeRm(args: string[], worktree: string, outputs: string[], linksOut: 
     if (isDynamic(o)) return asked(`rm of a file the runner's policy cannot know (${shownWord(o)})`)
     const name = basename(o)
     if (!name || name === '.' || name === '..' || o.endsWith('/') || o === '-') return asked(`rm ${o}: not a file`)
-    const real = join(canon(dirname(isAbsolute(o) ? o : join(worktree, o))), name)
-    const root = where.find((r) => inside(real, [r]) && real !== r)
+    // Security re-review of PR #188 (N1): the kernel follows a link before it takes the `..` after it, so a path is
+    // never folded here: an operand with a `..` part is a person's call (the agent never needs one), and every part
+    // below the root is looked at on disk, a link anywhere (the file itself included) a person's call too. The root
+    // is found by the path as written (the worktree or an output folder, as given or resolved).
+    if (o.split('/').includes('..')) return asked(`rm ${o}: a path with ..`)
+    const written = isAbsolute(o) ? o : `${worktree}/${o}`
+    const under = [worktree, ...where, ...outputs].map((r) => r.replace(/\/+$/, '')).find((r) => written.startsWith(`${r}/`))
+    if (!under) return asked(`rm ${o}: outside the worktree and the run's output folders`)
+    const parts = written.slice(under.length + 1).split('/').filter((x) => x && x !== '.')
+    if (!parts.length) return asked(`rm ${o}: not a file`)
+    const base = canon(under)
+    const root = where.find((r) => base === r || inside(base, [r]))
     if (!root) return asked(`rm ${o}: outside the worktree and the run's output folders`)
-    try {
-      if (lstatSync(real).isDirectory()) return asked(`rm ${o}: a folder`)
-    } catch {
-      // Not there: rm says so, nothing is removed.
+    let real = base
+    for (const [n, part] of parts.entries()) {
+      real = join(real, part)
+      let st
+      try {
+        st = lstatSync(real)
+      } catch {
+        // Not there: rm says so, nothing is removed (a missing folder on the way: nothing below it either).
+        break
+      }
+      if (st.isSymbolicLink()) return asked(`rm ${o}: a path through a link`)
+      if (n === parts.length - 1 && st.isDirectory()) return asked(`rm ${o}: a folder`)
     }
-    const parts = [...o.toLowerCase().split('/'), ...relative(root, real).toLowerCase().split('/')]
-    if (parts.some((x) => OWN_PARTS.includes(x)) || secretPath(o) || secretPath(real)) return asked(`rm ${o}: git's, Claude Code's, a hook's or a credential file`)
+    real = join(base, ...parts)
+    if (!inside(real, [root]) || real === root) return asked(`rm ${o}: outside the worktree and the run's output folders`)
+    const names = [...o.toLowerCase().split('/'), ...relative(root, real).toLowerCase().split('/')]
+    if (names.some((x) => OWN_PARTS.includes(x)) || secretPath(o) || secretPath(real)) return asked(`rm ${o}: git's, Claude Code's, a hook's or a credential file`)
   }
   return allowed('rm removes files in the worktree')
 }

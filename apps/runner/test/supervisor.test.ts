@@ -1,7 +1,7 @@
 import { spawn, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { agentEnv } from '../src/executors/types.js'
 import { AUTO_GATE_MATCHER, ENV_GLOB_OUT, PRE_TOOL_HOOK_SOURCE, globCouldMatchEnv, gitEnvRead, envFreeOf, envFreeOfAsync, agentSed, bareInstall, checkAgentSed, sedFlavor, setSedFlavor, agentTaskDirs, agentTempDirs, expandGlob, findLinksOut, incomingLinksOut, judgeLocally, packageCaches, sedPrints, withLinksOut, withoutGitGlobals, startSupervisor, type PromptRequest, type SupervisorScope } from '../src/supervisor.js'
@@ -2044,7 +2044,7 @@ describe('1.95.2: T-HIS round fa6433f3, commands that waited for a person', () =
 
   it('rm of files and sed -i in the worktree are worktree writes, like the Edit tool', () => {
     expect(judge(RM_SED)).toMatchObject({ verdict: 'allow' })
-    for (const cmd of ['rm pom-yoda-local.xml', 'rm -f pom-yoda-local.xml target/x.class', 'rm -- pom-yoda-local.xml', `rm ${join(wt, 'pom-yoda-local.xml')}`, 'rm ../evidence/old.png']) {
+    for (const cmd of ['rm pom-yoda-local.xml', 'rm -f pom-yoda-local.xml target/x.class', 'rm -- pom-yoda-local.xml', `rm ${join(wt, 'pom-yoda-local.xml')}`, `rm ${join(wt, '..', 'evidence', 'old.png')}`, 'rm ./src/./x.txt']) {
       expect(judge(cmd).verdict, cmd).toBe('allow')
     }
   })
@@ -2080,11 +2080,45 @@ describe('1.95.2: T-HIS round fa6433f3, commands that waited for a person', () =
       'rm "$F"',
       'rm -i pom.xml',
       'rm ../evidence',
+      // Security re-review of PR #188 (N1): never a `..` part, even to an output folder (its path, written whole, is).
+      'rm ../evidence/old.png',
     ]) {
       expect(judge(cmd).verdict, cmd).not.toBe('allow')
     }
     // Not while the worktree holds links out of the run's folders.
     expect(judge('rm pom-yoda-local.xml', { ...scope, linksOut: [join(wt, 'docs')] }).verdict).toBe('escalate')
+  })
+
+  it('security re-review of PR #188, N1: rm through a link in the worktree (pnpm/yarn workspace links) is a person\'s call', () => {
+    const run = dirname(wt)
+    mkdirSync(join(wt, 'src', 'a', 'b'), { recursive: true })
+    mkdirSync(join(wt, 'packages', 'lib'), { recursive: true })
+    mkdirSync(join(wt, 'node_modules', '@app'), { recursive: true })
+    symlinkSync('../..', join(wt, 'src', 'a', 'b', 'L'))
+    symlinkSync('../../packages/lib', join(wt, 'node_modules', '@app', 'lib'))
+    writeFileSync(join(wt, 'packages', 'lib', 'index.js'), '')
+    writeFileSync(join(wt, 'src', 'a', 'b', 'real.txt'), '')
+    writeFileSync(join(run, 'token-saver.db'), '')
+    try {
+      for (const cmd of [
+        // The reviewer's probes: `..` after a link climbs from the link's target.
+        'rm src/a/b/L/../../../../victim.txt',
+        'rm -f node_modules/@app/lib/../../../token-saver.db',
+        'rm node_modules/@app/lib/../../../tnh-his-his-ui/app/components/cashier/Counter.vue',
+        // A link anywhere on the way, the file itself included, written relative or absolute.
+        'rm node_modules/@app/lib/index.js',
+        'rm node_modules/@app/lib',
+        'rm src/a/b/L/x.txt',
+        `rm ${join(wt, 'src', 'a', 'b', 'L', 'x.txt')}`,
+        `rm ${join(wt, 'node_modules', '@app', 'lib', 'index.js')}`,
+      ]) {
+        expect(judge(cmd).verdict, cmd).not.toBe('allow')
+      }
+      expect(judge('rm src/a/b/real.txt').verdict).toBe('allow')
+      expect(judge(`rm -f ${join(wt, 'packages', 'lib', 'index.js')}`).verdict).toBe('allow')
+    } finally {
+      for (const p of [join(wt, 'src', 'a'), join(wt, 'packages'), join(wt, 'node_modules', '@app'), join(run, 'token-saver.db')]) rmSync(p, { recursive: true, force: true })
+    }
   })
 
   it('envFree: the package caches are not looked through (published packages, and past the scan\'s cap live)', () => {

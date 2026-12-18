@@ -47,12 +47,23 @@ asking it.
   command the runner's policy decided. Removing files (`rm`, `rm -f`, `-v`) in the worktree or the run's output
   folders is now a worktree write, like the Edit tool: not recursive, not a folder, not git's, Claude Code's, a hook's
   or a credential file (nor `.gitmodules`, `.gitattributes`, lefthook's or pre-commit's config), not a value nobody
-  knows, and not while the worktree holds links out of the run's folders.
+  knows, not a path with `..` or through a link (the file itself included, each part looked at on disk), and not
+  while the worktree holds links out of the run's folders.
+- **A python heredoc reaches the AI only as plain file editing.** Its body may import only `re`, `json`, `pathlib`,
+  `textwrap` and `difflib` (no `as`), use each by its plain editing names, open and build paths only from literal
+  relative paths without `..` (or a name only ever set to one), and use no dunder, `getattr`/`eval`/`exec`/`compile`,
+  `os`, `sys`, `subprocess`, `shutil`, `zipfile`, `pydoc`, links, `chr` or escapes that build a character. Anything
+  else, `node -`, and any program fed its script by a heredoc, a here-string, `<` or a pipe in another form go to a
+  person.
 - **The agent is told** to edit files with Edit, MultiEdit and Write rather than a script that rewrites them, that
   `sed -i` and `rm <file>` run without asking, to read another checkout by its path, and never to run git after `cd`.
 - The security review of this PR (3 blocking, 1 medium, 4 low) is fixed, each with tests built from its probes:
   the earlier heredoc scanner disagreed with bash 3.2 on `$'…'`, `#` after `)` and quotes in `"${…}"` (B1) and
   masked bodies fed to a shell it did not name (B2); `cd` was read physically while bash reads it logically (B3).
+  Its re-review found `rm` folding `..` before links (`rm src/a/b/L/../../../../x` with `L -> ../..`, or through a
+  pnpm/yarn workspace link, removed files outside the run's folders: N1) and a python/node script's way to a shell
+  that no list of names can hold (`import os as q`, `sys.modules[…]`, `pydoc.pipepager`, `process.getBuiltinModule`:
+  N2); both are fixed as above.
 - Every hard-risk rule stays: the network, secrets, installs, writes outside the run's folders and destructive git
   still go straight to a person. Tests are built from the round's own commands
   (`packages/shared/test/hard-risk-round-fa6433f3.test.ts`, the runner's supervisor tests).
