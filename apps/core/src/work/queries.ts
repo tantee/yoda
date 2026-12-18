@@ -14,6 +14,7 @@ import {
   Todo,
   TodoWorkItem,
   WorkflowTemplateDef,
+  type WorkspaceKind,
   WorkflowTemplateSummary,
   WorkItem,
   WorkItemDetail,
@@ -50,7 +51,7 @@ import { sendBackCount } from './send-back.js'
 import { filesState, stepFilesOfTask } from '../runners/step-files.js'
 import { agentRuns, agentTasks, discussions, events, people, projectMembers, projects, proposals, runners, streams, tasks, toolApprovals, workflowTemplates, workItems, workspaceAsks, workspaces } from '../db/schema.js'
 import { shaped } from '../response-shape.js'
-import { boundWorkspaces, draftWorkspaceOf, workspaceKindOf } from '../workspace/enabled.js'
+import { boundWorkspaces, designSupportOf, draftWorkspaceOf, enableKindOf, workspaceKindOf } from '../workspace/enabled.js'
 
 type Conn = Db | Tx
 type TaskRow = typeof tasks.$inferSelect
@@ -351,7 +352,7 @@ export async function tasksWithContext(
   viewer?: Me,
 ): Promise<TaskWithContext[]> {
   const rows = await db
-    .select({ t: tasks, templateId: workItems.templateId, workItemTitle: workItems.title, workItemPriority: workItems.priority, intake: workItems.intake, projectName: projects.name })
+    .select({ t: tasks, templateId: workItems.templateId, workItemTitle: workItems.title, workItemPriority: workItems.priority, intake: workItems.intake, itemState: workItems.state, currentStepKey: workItems.currentStepKey, projectName: projects.name })
     .from(tasks)
     .innerJoin(workItems, eq(workItems.id, tasks.workItemId))
     .innerJoin(projects, eq(projects.id, tasks.projectId))
@@ -406,6 +407,19 @@ export async function tasksWithContext(
   // 1.90.3: the workspace turned on for a task of an item on an older workflow version, and the one a draft seeds.
   const bound = await boundWorkspaces(db, rows.filter((r) => !restricted.has(r.t.projectId)).map((r) => r.t.workItemId))
 
+  /**
+   * 1.94.3: the workspace this task may turn on (`POST /tasks/:id/workspace/enable`): its template has none, none is on
+   * for it yet, and the item is active in the task's step; a person's task, review or approval while it is open, the
+   * design's AI draft in any state. Who may press it (PM, admin, assignee; SA for a design) the page and core check.
+   */
+  const enableOf = (def: WorkflowTemplateDef | undefined, r: (typeof rows)[number]): WorkspaceKind | null => {
+    if (!def || r.itemState !== 'active' || r.currentStepKey !== r.t.stepKey || r.t.supersededAt) return null
+    if (r.t.type !== 'ai' && r.t.state !== 'open' && r.t.state !== 'in_progress') return null
+    const list = bound.get(r.t.workItemId)
+    if (workspaceKindOf(def, r.t.stepKey, r.t.templateTaskKey, list) || draftWorkspaceOf(def, r.t.stepKey, r.t.templateTaskKey, list)) return null
+    const tt = findTemplateTask(def, r.t.stepKey, r.t.templateTaskKey)
+    return tt ? enableKindOf(def, tt, r.t.stepKey) : null
+  }
   return rows.map((r) => {
     const def = defOf(r)
     const inputs: TaskInput[] = []
@@ -452,6 +466,7 @@ export async function tasksWithContext(
       uiMockup: requesterView ? undefined : task.uiMockup,
       workspace: requesterView ? undefined : (workspaceKindOf(def, r.t.stepKey, r.t.templateTaskKey, bound.get(r.t.workItemId)) ?? undefined),
       draftWorkspace: requesterView ? undefined : draftWorkspaceOf(def, r.t.stepKey, r.t.templateTaskKey, bound.get(r.t.workItemId))?.kind,
+      enableWorkspace: requesterView ? undefined : (enableOf(def, r) ?? undefined),
       workItemTitle: r.workItemTitle,
       workItemPriority: r.workItemPriority,
       projectName: r.projectName,
@@ -740,7 +755,21 @@ export async function getWorkItemDetail(db: Conn, me: Me, id: string): Promise<W
     sendBackOptions: await sendBackOptions(db, def, r.w),
     repeatStepKey: r.w.parentId ? null : (def.steps.find((s) => s.repeatPerPhase)?.key ?? null),
     phase: await phaseRef(db, r.w, def),
+    workspaces: await itemWorkspaces(db, r.w, def),
   }, 'WorkItemDetail')
+}
+
+/** 1.94.3: the item's requirements and design workspaces, and where its workflow has the design workspace. */
+async function itemWorkspaces(db: Conn, w: { id: string; currentStepKey: string | null }, def: WorkflowTemplateDef): Promise<WorkItemDetail['workspaces']> {
+  const rows = await db.select({ id: workspaces.id, kind: workspaces.kind }).from(workspaces).where(eq(workspaces.workItemId, w.id))
+  const support = designSupportOf(def)
+  const step = support.stepKey ? def.steps.find((s) => s.key === support.stepKey) : undefined
+  return {
+    requirements: rows.find((x) => x.kind === 'requirements')?.id ?? null,
+    design: rows.find((x) => x.kind === 'design')?.id ?? null,
+    designMode: support.mode,
+    designStep: step ? { key: step.key, name: { th: step.name.th, en: step.name.en ?? step.name.th }, current: w.currentStepKey === step.key } : null,
+  }
 }
 
 /** D14: the steps the item's current step may send it back to, each with how often that edge was used. */

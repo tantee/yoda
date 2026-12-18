@@ -6,6 +6,7 @@ import * as vue from 'vue'
 import { createVuetify } from 'vuetify'
 import * as components from 'vuetify/components'
 import * as directives from 'vuetify/directives'
+import TaskWorkspaceCard from '../app/components/task/WorkspaceCard.vue'
 import { useTaskBriefing } from '../app/composables/useTaskBriefing'
 import { useTaskDraft } from '../app/composables/useTaskDraft'
 import { initialViewData } from '../app/utils/taskView'
@@ -84,11 +85,13 @@ function clarifyTask(o: Partial<TaskWithContext> = {}): TaskWithContext {
   } as unknown as TaskWithContext
 }
 
+let enableFails: string | null = null
 const project = { id: 'p1', name: 'T-HIS', members: [{ personId: ME.id, roles: ['BA'] }] }
 const workItem = { id: 'w1', title: 'T-HIS', steps: [], description: '' }
 
 async function mountPage(task: TaskWithContext, me: typeof ME = ME, roles: string[] = ['BA']) {
   const api = vi.fn(async (url: string, _opts?: unknown) => {
+    if (url === '/tasks/t-clarify/workspace/enable' && enableFails) throw Object.assign(new Error('409'), { data: { reason: enableFails } })
     if (url === '/tasks/t-clarify/workspace' || url === '/tasks/t-clarify/workspace/enable') return { id: 'ws-1' }
     if (url === '/tasks/t-clarify') return task
     if (url === '/projects/p1') return { ...project, members: [{ personId: me.id, roles }] }
@@ -124,6 +127,7 @@ async function mountPage(task: TaskWithContext, me: typeof ME = ME, roles: strin
   const w = mount(Page as never, {
     global: {
       plugins: [createVuetify({ components, directives })],
+      components: { TaskWorkspaceCard },
       config: { errorHandler: (e: unknown) => void errors.push(e), warnHandler: () => undefined },
     },
     attachTo: document.body,
@@ -138,6 +142,7 @@ const onUnhandled = (e: unknown) => void unhandled.push(e)
 process.on('unhandledRejection', onUnhandled)
 
 afterEach(() => {
+  enableFails = null
   vi.unstubAllGlobals()
   document.body.innerHTML = ''
   unhandled.length = 0
@@ -175,7 +180,7 @@ describe('the task page with the AI draft’s requirements as input', () => {
   })
 
   it('a work item on a workflow version from before 1.89.0 (no workspace on the task) mounts, offering to turn it on', async () => {
-    const { w, errors } = await mountPage(clarifyTask({ workspace: undefined }))
+    const { w, errors } = await mountPage(clarifyTask({ workspace: undefined, enableWorkspace: 'requirements' }))
     expect(errors).toEqual([])
     expect(unhandled).toEqual([])
     expect(w.find('[data-testid="open-workspace"]').exists()).toBe(false)
@@ -198,7 +203,7 @@ describe('the task page with the AI draft’s requirements as input', () => {
   })
 
   it('1.90.3: on an item started before 1.89.0, the assignee or the PM turns the workspace on; a developer is not offered it', async () => {
-    const old = clarifyTask({ workspace: undefined })
+    const old = clarifyTask({ workspace: undefined, enableWorkspace: 'requirements' })
     const { w, errors, api, navigateTo } = await mountPage(old)
     expect(errors).toEqual([])
     expect(w.get('[data-testid="task-workspace"]').text()).toContain('workspace.taskCard.enableHint')
@@ -217,5 +222,47 @@ describe('the task page with the AI draft’s requirements as input', () => {
     const asDev = await mountPage(old, dev, ['DEV'])
     expect(asDev.w.find('[data-testid="task-workspace"]').exists()).toBe(false)
     asDev.w.unmount()
+  })
+
+  /** The SA step of an item started before 1.92.0: the AI design draft, its review and approval (no design workspace). */
+  const designDraft = (o: Partial<TaskWithContext> = {}) =>
+    clarifyTask({ stepKey: 'sa', templateTaskKey: 'draft-design', type: 'ai', executor: 'ai', role: 'SA', state: 'accepted', assigneeId: null, view: null, workspace: undefined, enableWorkspace: 'design', inputs: [], title: { th: 'AI ร่างการออกแบบ', en: 'AI design draft' }, ...o } as never)
+
+  it('1.94.3: on an item started before 1.92.0, an SA turns the design workspace on from the design draft; a developer is not offered it', async () => {
+    const sa = { ...ME, id: 'p-sa' }
+    const { w, errors, api, navigateTo } = await mountPage(designDraft(), sa, ['SA'])
+    expect(errors).toEqual([])
+    const card = w.get('[data-testid="task-workspace"]')
+    expect(card.attributes('data-kind')).toBe('design')
+    expect(card.text()).toContain('workspace.design.taskCard.title')
+    expect(card.text()).toContain('workspace.design.taskCard.enableHint')
+    expect(w.get('[data-testid="enable-workspace"]').text()).toContain('workspace.design.taskCard.enable')
+    await w.get('[data-testid="enable-workspace"]').trigger('click')
+    await flushPromises()
+    expect(api).toHaveBeenCalledWith('/tasks/t-clarify/workspace/enable', { method: 'POST' })
+    expect(navigateTo).toHaveBeenCalledWith('/workspaces/ws-1')
+    w.unmount()
+    const dev = { ...ME, id: 'p-dev' }
+    const asDev = await mountPage(designDraft(), dev, ['DEV'])
+    expect(asDev.w.find('[data-testid="task-workspace"]').exists()).toBe(false)
+    asDev.w.unmount()
+  })
+
+  it('1.94.3: turning it on from the draft before the review is open says why', async () => {
+    enableFails = 'no_design_task'
+    const { w } = await mountPage(designDraft(), { ...ME, id: 'p-sa' }, ['SA'])
+    await w.get('[data-testid="enable-workspace"]').trigger('click')
+    await flushPromises()
+    expect(w.get('[data-testid="task-workspace"]').text()).toContain('workspace.design.taskCard.noDesignTask')
+    w.unmount()
+  })
+
+  it('1.94.3: the review of the design links the design workspace by name', async () => {
+    const review = clarifyTask({ stepKey: 'sa', templateTaskKey: 'review-feasibility', type: 'review', role: 'DEV', view: 'design', workspace: 'design', inputs: [] } as never)
+    const { w, errors } = await mountPage(review, { ...ME, id: ME.id }, ['DEV'])
+    expect(errors).toEqual([])
+    expect(w.get('[data-testid="task-workspace"]').text()).toContain('workspace.design.taskCard.reviewHint')
+    expect(w.get('[data-testid="open-workspace"]').text()).toContain('workspace.design.taskCard.open')
+    w.unmount()
   })
 })

@@ -8,6 +8,7 @@ import {
   shown,
   srsBlock,
   srsInline,
+  withoutId,
   WorkspaceModel,
   WS_KIND_INFO,
   WS_KINDS,
@@ -358,27 +359,27 @@ const codeSpan = (s: string) => {
 /** The design document cut at its diagrams (the preview draws only these, made by code from the model). */
 export function designParts(m: WorkspaceModel, o: DesignDocOptions): SrsPart[] {
   const h = D[o.lang]
-  const sh = (t: WsText | null | undefined) => (t ? srsInline(shown(t)) : '')
+  const sh = (t: WsText | null | undefined, id?: string) => (t ? srsInline(id ? withoutId(id, shown(t)) : shown(t)) : '')
   const out: (string | { mermaid: string })[] = [`# ${h.title}: ${srsInline(o.title)}`, '', `_${h.meta(o.versionN, o.agreedAt, m.basedOn?.n || null)}_`, '']
   const list = (ids: string[]) => (ids.length ? ids.join(', ') : '—')
 
   out.push(`## ${h.context}`, '')
   if (o.intro?.trim()) out.push(srsBlock(o.intro), '')
-  for (const g of m.goals) out.push(`- **${g.id}** ${sh(g.title)}`)
+  for (const g of m.goals) out.push(`- **${g.id}** ${sh(g.title, g.id)}`)
   if (m.goals.length) out.push('')
 
   out.push(`## ${h.components}`, '')
   if (!m.components.length) out.push(h.none, '')
   else {
     out.push({ mermaid: componentMermaid(m) }, '')
-    for (const c of m.components) out.push(`- **${c.id} ${sh(c.title)}** (${c.type}${c.tech.trim() ? `, ${srsInline(c.tech)}` : ''})${c.detail ? ` — ${sh(c.detail)}` : ''}`)
+    for (const c of m.components) out.push(`- **${c.id} ${sh(c.title, c.id)}** (${c.type}${c.tech.trim() ? `, ${srsInline(c.tech)}` : ''})${c.detail ? ` — ${sh(c.detail)}` : ''}`)
     out.push('')
   }
 
   out.push(`## ${h.sequences}`, '')
   if (!m.sequences.length) out.push(h.none, '')
   for (const s of m.sequences) {
-    out.push(`### ${s.id} ${sh(s.title)}`, '')
+    out.push(`### ${s.id} ${sh(s.title, s.id)}`, '')
     if (s.detail) out.push(srsBlock(shown(s.detail)), '')
     const code = sequenceMermaid(m, s.id)
     if (code && s.messages.length) out.push({ mermaid: code }, '')
@@ -417,13 +418,13 @@ export function designParts(m: WorkspaceModel, o: DesignDocOptions): SrsPart[] {
   out.push(`## ${h.screens}`, '')
   const screens = screensOf(m)
   if (!screens.length) out.push(h.none, '')
-  for (const s of screens) out.push(`- **${s.id}** ${sh(s.title)}${s.stories?.length ? ` (${s.stories.join(', ')})` : ''}`)
+  for (const s of screens) out.push(`- **${s.id}** ${sh(s.title, s.id)}${s.stories?.length ? ` (${s.stories.join(', ')})` : ''}`)
   if (screens.length) out.push('')
 
   out.push(`## ${h.decisions}`, '')
   if (!m.decisions.length) out.push(h.none, '')
   for (const d of m.decisions) {
-    out.push(`### ${d.id} ${sh(d.title)} (${h.status[d.status]})`, '')
+    out.push(`### ${d.id} ${sh(d.title, d.id)} (${h.status[d.status]})`, '')
     if (d.context) out.push(`**${h.context2}:** ${sh(d.context)}`, '')
     if (d.detail) out.push(srsBlock(shown(d.detail)), '')
     if (d.options.length) {
@@ -436,7 +437,7 @@ export function designParts(m: WorkspaceModel, o: DesignDocOptions): SrsPart[] {
 
   out.push(`## ${h.risks}`, '')
   if (!m.risks.length && !m.impacts.length) out.push(h.none, '')
-  for (const r of m.risks) out.push(`- **${r.id}** (${h.level[r.level]}) ${sh(r.title)}${r.mitigation ? ` — ${h.mitigation}: ${sh(r.mitigation)}` : ''}`)
+  for (const r of m.risks) out.push(`- **${r.id}** (${h.level[r.level]}) ${sh(r.title, r.id)}${r.mitigation ? ` — ${h.mitigation}: ${sh(r.mitigation)}` : ''}`)
   if (m.risks.length) out.push('')
   if (m.impacts.length) {
     out.push(`### ${h.impact}`, '', `| ${h.impactCols.join(' | ')} |`, `|${h.impactCols.map(() => ' --- ').join('|')}|`)
@@ -446,7 +447,7 @@ export function designParts(m: WorkspaceModel, o: DesignDocOptions): SrsPart[] {
   const open = openQuestions(m)
   if (open.length) {
     out.push(`### ${h.open}`, '')
-    for (const q of open) out.push(`- **${q.id}** ${sh(q.title)}`)
+    for (const q of open) out.push(`- **${q.id}** ${sh(q.title, q.id)}`)
     out.push('')
   }
 

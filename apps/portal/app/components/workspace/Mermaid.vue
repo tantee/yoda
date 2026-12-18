@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { onBeforeUnmount, ref, useI18n, watch } from '#imports'
-import { cleanDiagramSvg, mermaidCodeSafe } from '~/utils/diagramSafety'
+import { computed, onBeforeUnmount, ref, useI18n, watch } from '#imports'
+import { cleanDiagramSvg, mermaidCodeSafe, readableMermaid } from '~/utils/diagramSafety'
 
 /**
  * A Mermaid diagram (requirements workspace D3): the text is made by code from the model (labels escaped there), and
@@ -10,6 +10,8 @@ import { cleanDiagramSvg, mermaidCodeSafe } from '~/utils/diagramSafety'
  * The text stays readable below for screen readers and when drawing fails.
  */
 const props = defineProps<{ code: string; label: string }>()
+/** 1.94.3: entity codes of a document made before then, written as characters (see readableMermaid). */
+const source = computed(() => readableMermaid(props.code))
 const { t } = useI18n()
 const svg = ref('')
 const failed = ref(false)
@@ -53,7 +55,7 @@ function mermaid(): Promise<MermaidApi> {
 }
 
 watch(
-  () => props.code,
+  source,
   async (code) => {
     const mine = ++seq
     failed.value = false
@@ -82,7 +84,7 @@ watch(
     <v-skeleton-loader v-else type="image" height="160" />
     <details class="ws-mermaid__text text-caption">
       <summary>{{ t('workspace.diagram.asText') }}</summary>
-      <pre>{{ code }}</pre>
+      <pre>{{ source }}</pre>
     </details>
   </figure>
 </template>

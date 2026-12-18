@@ -27,6 +27,7 @@ import { recordEvent, runWork, type WorkCtx, type WorkDeps } from '../work/conte
 import { definitionOf, isPmOrLead, lockItem, sendBackWorkItem, taskDefinition } from '../work/engine.js'
 import { projectLanguages } from '../ai/language.js'
 import { canEditWorkspace, lockWorkspace, projectArchived, putVersion, requireOpenProject, versionOf, visibleWorkspace, type WorkspaceRow } from './service.js'
+import { boundWorkspaces, workspaceKindOf } from './enabled.js'
 
 /**
  * The design workspace (1.92.0, docs/design/requirements-workspace.md §3.2, phase 3): seeded from the agreed
@@ -168,10 +169,11 @@ async function reviewTaskOf(db: Conn, me: Me, ws: WorkspaceRow): Promise<string 
   if (!rows.length) return null
   const [item] = await db.select().from(workItems).where(eq(workItems.id, ws.workItemId))
   if (!item) return null
+  // 1.94.3: a design turned on for an item on an older version opens from its step's review and approval too.
+  const bound = (await boundWorkspaces(db, [item.id])).get(item.id) ?? []
   for (const t of rows) {
     const def = await taskDefinition(db, t, item)
-    const tt = def?.steps.find((s) => s.key === t.stepKey)?.tasks.find((x) => x.key === t.templateTaskKey)
-    if (tt?.workspace === ws.kind && t.role !== 'REQUESTER') return t.id
+    if (workspaceKindOf(def, t.stepKey, t.templateTaskKey, bound) === ws.kind && t.role !== 'REQUESTER') return t.id
   }
   return null
 }

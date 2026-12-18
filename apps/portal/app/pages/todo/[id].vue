@@ -49,8 +49,15 @@ async function enableWorkspace() {
   try {
     const r = await api<{ id: string }>(`/tasks/${id}/workspace/enable`, { method: 'POST' })
     await navigateTo(`/workspaces/${r.id}`)
-  } catch {
-    workspaceError.value = t('workspace.taskCard.enableFailed')
+  } catch (e) {
+    // 1.94.3: the design's AI draft before its review is open, or a design another live task holds, says so.
+    const reason = (e as { data?: { reason?: string } }).data?.reason
+    const design = workspaceKind.value === 'design'
+    workspaceError.value = t(
+      design && reason === 'no_design_task' ? 'workspace.design.taskCard.noDesignTask'
+        : design && reason === 'workspace_bound' ? 'workspace.design.taskCard.workspaceBound'
+          : design ? 'workspace.design.taskCard.enableFailed' : 'workspace.taskCard.enableFailed',
+    )
   } finally {
     openingWorkspace.value = false
   }
@@ -102,7 +109,19 @@ const active = computed(() => ['proposed', 'open', 'in_progress', 'submitted'].i
 const workable = computed(() => task.value?.state === 'open' || task.value?.state === 'in_progress')
 const isDecision = computed(() => task.value?.type === 'review' || task.value?.type === 'approval')
 const canRaise = computed(() => staff.value && active.value && (isAssignee.value || canManage.value))
-const canEnableWorkspace = computed(() => staff.value && workable.value && !!task.value && !task.value.workspace && task.value.type === 'human' && task.value.role !== 'REQUESTER' && task.value.view === 'requirements' && (isAssignee.value || isPm.value || !!me.value?.isAdmin))
+const isSa = computed(() => !!project.value?.members.some(m => m.personId === me.value?.id && m.roles.includes('SA')))
+/**
+ * 1.90.3 / 1.94.3: core says which workspace this task may turn on (`enableWorkspace`: the requirements workspace on an
+ * item from before 1.89.0, the design workspace on one from before 1.92.0); its PM, an admin or its assignee, and for a
+ * design an SA of the project too, may press it.
+ */
+const canEnableWorkspace = computed(() => {
+  const kind = task.value?.enableWorkspace
+  if (!staff.value || !task.value || !kind || task.value.workspace || task.value.draftWorkspace) return false
+  return isAssignee.value || isPm.value || !!me.value?.isAdmin || (kind === 'design' && isSa.value)
+})
+/** The workspace the card is about: the task's own, the one its draft seeds, or the one it may turn on. */
+const workspaceKind = computed(() => task.value?.workspace ?? task.value?.draftWorkspace ?? (canEnableWorkspace.value ? task.value?.enableWorkspace : undefined) ?? null)
 const showConfirm = computed(() => canManage.value && task.value?.state === 'proposed' && !!task.value.proposedAssigneeId)
 
 let seq = 0
@@ -291,10 +310,13 @@ function viewStart(): ViewStart {
 }
 
 /** Phase C views: what each form shows beside its fields, all read from the task as the viewer sees it. */
-const designText = computed(() => {
+const designInput = computed(() => {
   const inputs = task.value?.inputs ?? []
-  return (inputs.find(i => i.kind === 'design') ?? inputs[inputs.length - 1])?.result.text ?? ''
+  return inputs.find(i => i.kind === 'design') ?? inputs[inputs.length - 1] ?? null
 })
+const designText = computed(() => designInput.value?.result.text ?? '')
+/** 1.94.3: a document handed in from a workspace (the hand-off alone sets `result.workspace`) shows its diagrams drawn. */
+const designDiagrams = computed(() => !!designInput.value?.result.workspace)
 const images = computed(() => (task.value ? galleryImages(task.value.inputs, attached.value) : []))
 const requirementsInput = computed(() => (task.value?.inputs ?? []).map(i => i.result.data).find((d): d is RequirementsData => d?.view === 'requirements') ?? null)
 /** ตรวจโค้ด: the comments the reviewer wrote, sent to the AI with "request changes". */
@@ -540,18 +562,7 @@ useLiveEvents((e) => {
           <!-- 1.93.0: the requester's plain view of the requirement (answer-questions, signoff-scope); hidden when none. -->
           <WorkspacePlainTask v-if="!staff" :key="`plain-${task.id}`" :task-id="task.id" />
 
-          <v-card v-if="staff && (task.workspace || task.draftWorkspace || canEnableWorkspace)" class="mb-4 task-workspace" data-testid="task-workspace">
-            <div class="task-card-body d-flex align-center ga-3 flex-wrap">
-              <v-icon icon="mdi-sitemap-outline" color="primary" aria-hidden="true" />
-              <div class="flex-grow-1" style="min-width: 220px">
-                <div class="text-subtitle-2">{{ t((task.workspace ?? task.draftWorkspace) === 'design' ? 'workspace.design.taskCard.title' : 'workspace.taskCard.title') }}</div>
-                <div class="text-body-2 text-medium-emphasis">{{ t((task.workspace ?? task.draftWorkspace) === 'design' ? 'workspace.design.taskCard.hint' : task.workspace ? 'workspace.taskCard.hint' : task.draftWorkspace ? 'workspace.taskCard.draftHint' : 'workspace.taskCard.enableHint') }}</div>
-              </div>
-              <v-btn v-if="task.workspace || task.draftWorkspace" color="primary" variant="flat" :loading="openingWorkspace" append-icon="mdi-arrow-right" data-testid="open-workspace" @click="openWorkspace">{{ t('workspace.taskCard.open') }}</v-btn>
-              <v-btn v-else color="primary" variant="tonal" :loading="openingWorkspace" prepend-icon="mdi-toggle-switch-outline" data-testid="enable-workspace" @click="enableWorkspace">{{ t('workspace.taskCard.enable') }}</v-btn>
-            </div>
-            <v-alert v-if="workspaceError" type="warning" variant="tonal" density="compact" class="mx-4 mb-4">{{ workspaceError }}</v-alert>
-          </v-card>
+          <TaskWorkspaceCard v-if="staff && workspaceKind" :task="task" :kind="workspaceKind" :busy="openingWorkspace" :error="workspaceError" @open="openWorkspace" @enable="enableWorkspace" />
 
           <TaskBriefing
             v-if="briefing && task.type !== 'ai'"
@@ -602,9 +613,9 @@ useLiveEvents((e) => {
                   :missing="input.result.missing"
                   data-testid="ai-draft-chip"
                 >
-                  <MarkdownView :source="input.result.text" />
+                  <MarkdownView :source="input.result.text" :diagrams="!!input.result.workspace" />
                 </AiDraft>
-                <MarkdownView v-else-if="input.result.text" :source="input.result.text" />
+                <MarkdownView v-else-if="input.result.text" :source="input.result.text" :diagrams="!!input.result.workspace" />
                 <p v-else class="text-medium-emphasis">{{ t('task.noPreviousText') }}</p>
                 <AttachmentList :attachments="input.attachments" class="mt-2" />
                 <TestsResult v-if="staff && input.result.tests" :tests="input.result.tests" class="mt-2" />
@@ -634,9 +645,9 @@ useLiveEvents((e) => {
             </div>
             <div class="task-card-body">
               <AiDraft v-if="staff && task.executor === 'ai' && task.result.text" :confidence="task.result.confidence" :missing="task.result.missing">
-                <MarkdownView :source="task.result.text" data-testid="result-text" />
+                <MarkdownView :source="task.result.text" :diagrams="!!task.result.workspace" data-testid="result-text" />
               </AiDraft>
-              <MarkdownView v-else :source="task.result.text" data-testid="result-text" />
+              <MarkdownView v-else :source="task.result.text" :diagrams="!!task.result.workspace" data-testid="result-text" />
               <AttachmentList :attachments="task.attachments" class="mt-2" />
             </div>
           </v-card>
@@ -670,7 +681,7 @@ useLiveEvents((e) => {
                     evidence
                   />
                   <TaskIntakeForm v-else-if="viewData.view === 'intake'" v-model="viewData" :disabled="busy" />
-                  <TaskDesignForm v-else-if="viewData.view === 'design'" v-model="viewData" :design-text="designText" :images="images" :disabled="busy" />
+                  <TaskDesignForm v-else-if="viewData.view === 'design'" v-model="viewData" :design-text="designText" :design-diagrams="designDiagrams" :images="images" :disabled="busy" />
                   <TaskTestCasesForm v-else-if="viewData.view === 'test-cases'" v-model="viewData" :requirements="requirementsInput" :disabled="busy" />
                   <TaskCodeReviewForm v-else-if="viewData.view === 'code-review'" v-model="viewData" :work-item-id="task.workItemId" :to-person="toDeveloper" :disabled="busy" />
                   <TaskDeployForm v-else-if="viewData.view === 'deploy'" v-model="viewData" :inputs="task.inputs" :disabled="busy" />

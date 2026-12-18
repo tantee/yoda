@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify'
 import type { Task, WorkItemDetail, WorkspaceDocument, WorkspaceView } from '@yoda/shared'
 import { MockLanguageModelV4 } from 'ai/test'
-import { and, eq } from 'drizzle-orm'
+import { and, eq, sql } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AiGateway } from '../src/ai/gateway.js'
 import { runDraft } from '../src/ai/drafter.js'
@@ -119,7 +119,7 @@ const DRAFT_DATA = {
 const REPORT = 'The appointments live in `apps/api/src/appointments/service.ts`; reminders are sent by apps/api/src/jobs/reminder.ts (a cron job).'
 
 /** A new feature through the BA step (the requirements workspace agreed at version 1 and handed in) to the SA step. */
-async function atSaStep(p: string): Promise<{ itemId: string; reqWs: string }> {
+async function atSaStep(p: string, beforeSa?: (itemId: string) => Promise<void>): Promise<{ itemId: string; reqWs: string }> {
   const res = await call(pm, 'POST', `/projects/${p}/work-items`, { title: 'นัดตรวจติดตามออนไลน์', description: 'ให้ผู้ป่วยเลื่อนนัดเอง', templateKey: 'new-feature', requesterId: nurse.id })
   expect(res.statusCode, res.body).toBe(201)
   const itemId = (res.json() as WorkItemDetail).id
@@ -134,6 +134,7 @@ async function atSaStep(p: string): Promise<{ itemId: string; reqWs: string }> {
   expect((await call(ba, 'POST', `/workspaces/${reqWs}/agree`, { n: 1 })).statusCode).toBe(200)
   expect((await call(ba, 'POST', `/workspaces/${reqWs}/handoff`, { n: 1 })).statusCode).toBe(200)
   await acceptStepAdvance(app, pm, itemId)
+  if (beforeSa) await beforeSa(itemId)
   await drive(itemId, 'signoff-scope', nurse, approve)
   // With no repository linked the exploration finishes at once; the test gives it a report that names files.
   const explore = (await latest(itemId, 'explore-existing'))!
@@ -296,6 +297,99 @@ describe('design workspace', () => {
     for (let i = 0; i < 4; i++) expect((await call(pm, 'POST', `/workspaces/${ws!.id}/handoff`, { n: 3 })).statusCode).toBe(403)
     expect((await call(pm, 'POST', `/workspaces/${ws!.id}/handoff`, { n: 3 })).statusCode).toBe(429)
   }, 90_000)
+
+  /**
+   * The item's pinned workflow version as it was before 1.92.0: the SA step is the AI draft (producing the design), the
+   * DEV review and the SA approval, with no design workspace and no ออกแบบระบบ task; the dev step reads the draft.
+   */
+  async function asBefore192(itemId: string): Promise<void> {
+    const db = await testDb()
+    const [row] = await db.execute<{ definition: { steps: { key: string; tasks: { key: string; workspace?: string; produces?: string; dependsOn: string[] }[] }[] } }>(
+      sql`select t.definition from workflow_templates t join work_items w on w.template_id = t.id where w.id = ${itemId}`,
+    )
+    const def = row!.definition
+    const sa = def.steps.find((x) => x.key === 'sa')!
+    sa.tasks = sa.tasks.filter((t) => t.key !== 'design-system')
+    for (const st of def.steps) for (const t of st.tasks) if (t.workspace === 'design') delete t.workspace
+    sa.tasks.find((t) => t.key === 'draft-design')!.produces = 'design'
+    const old = JSON.parse(JSON.stringify(def).replaceAll('"design-system"', '"draft-design"'))
+    const [copy] = await db.execute<{ id: string }>(sql`insert into workflow_templates (key, version, definition) values ('new-feature-1-91', 1, ${JSON.stringify(old)}::jsonb) returning id`)
+    await db.execute(sql`update work_items set template_id = ${copy!.id} where id = ${itemId}`)
+    await db.execute(sql`update tasks set template_id = ${copy!.id} where work_item_id = ${itemId} and template_id is not null`)
+  }
+
+  it('1.94.3: an item started before 1.92.0 turns the design workspace on from its design draft or review; the review and approval open it and pin', async () => {
+    const p = await project()
+    const { itemId, reqWs } = await atSaStep(p, asBefore192)
+    const draftTask = (await latest(itemId, 'draft-design'))!
+    expect(draftTask.executor).toBe('ai')
+    // No design workspace yet; the page offers to turn it on, and the work item says where.
+    let seen = (await call(sa, 'GET', `/tasks/${draftTask.id}`)).json() as Task & { enableWorkspace?: string; draftWorkspace?: string }
+    expect(seen).toMatchObject({ enableWorkspace: 'design' })
+    expect(seen.workspace).toBeUndefined()
+    expect((await detail(itemId)).workspaces).toMatchObject({ requirements: reqWs, design: null, designMode: 'enable', designStep: { key: 'sa', current: true } })
+    // From the draft before its review is open: nothing to bind it to yet.
+    expect((await call(sa, 'POST', `/tasks/${draftTask.id}/workspace/enable`)).json()).toMatchObject({ reason: 'no_design_task' })
+
+    await drive(itemId, 'draft-design', sa, { text: 'แบบระบบ (ร่าง)' })
+    const review = await assign(itemId, 'review-feasibility', dev)
+    expect(((await call(dev, 'GET', `/tasks/${review.id}`)).json() as { enableWorkspace?: string }).enableWorkspace).toBe('design')
+    // Who: the PM, an admin, an SA of the project or the task's assignee; not the BA, an outsider or a requester.
+    expect((await call(ba, 'POST', `/tasks/${review.id}/workspace/enable`)).statusCode).toBe(403)
+    expect((await call(outsider, 'POST', `/tasks/${review.id}/workspace/enable`)).statusCode).toBe(404)
+    expect((await call(nurse, 'POST', `/tasks/${review.id}/workspace/enable`)).statusCode).toBe(403)
+
+    // The SA turns it on from the draft's page: seeded from the agreed requirement and the report, bound to the review.
+    const on = await call(sa, 'POST', `/tasks/${draftTask.id}/workspace/enable`)
+    expect(on.statusCode, on.body).toBe(200)
+    const id = (on.json() as { id: string }).id
+    const db = await testDb()
+    const [ws] = await db.select().from(workspaces).where(eq(workspaces.id, id))
+    expect(ws).toMatchObject({ kind: 'design', taskId: review.id, workItemId: itemId })
+    const enabled = await db.select({ payload: events.payload, taskId: events.taskId }).from(events).where(eq(events.type, 'workspace.enabled'))
+    expect(enabled).toEqual([{ taskId: review.id, payload: { workspaceId: id, kind: 'design', taskId: review.id, stepKey: 'sa', templateTaskKey: 'review-feasibility', from: null, fromTask: draftTask.id } }])
+    // Again, from the review: the same design, nothing more recorded.
+    expect((await call(dev, 'POST', `/tasks/${review.id}/workspace/enable`)).json()).toEqual({ id })
+    expect(await db.select().from(events).where(eq(events.type, 'workspace.enabled'))).toHaveLength(1)
+
+    // Every design task of the step now links it; nothing offers to turn it on any more.
+    seen = (await call(sa, 'GET', `/tasks/${draftTask.id}`)).json() as Task & { enableWorkspace?: string; draftWorkspace?: string }
+    expect(seen).toMatchObject({ draftWorkspace: 'design' })
+    expect(seen.enableWorkspace).toBeUndefined()
+    const r = (await call(dev, 'GET', `/tasks/${review.id}`)).json() as Task & { enableWorkspace?: string }
+    expect(r.workspace).toBe('design')
+    expect(r.enableWorkspace).toBeUndefined()
+    expect((await detail(itemId)).workspaces).toMatchObject({ design: id, designMode: 'enable' })
+
+    // The SA designs in it (an editor); it is not handed in from a review. The reviewer pins.
+    const view = (await call(sa, 'GET', `/workspaces/${id}`)).json() as WorkspaceView
+    expect(view).toMatchObject({ kind: 'design', canEdit: true, canHandOff: false })
+    expect(view.model.basedOn).toEqual({ workspaceId: reqWs, n: 1 })
+    expect(view.model.impacts.map((i) => i.title.team)).toEqual(['apps/api/src/appointments/service.ts', 'apps/api/src/jobs/reminder.ts'])
+    let res = await call(sa, 'POST', `/workspaces/${id}/ops`, { base: 1, ops: DRAFT_OPS.slice(0, 4) })
+    expect(res.statusCode, res.body).toBe(200)
+    expect(((await call(dev, 'POST', `/tasks/${review.id}/workspace`)).json() as { id: string }).id).toBe(id)
+    res = await call(dev, 'POST', `/workspaces/${id}/pins`, { elementId: 'API-1', text: 'ใช้ PATCH' })
+    expect(res.statusCode, res.body).toBe(200)
+
+    // The SA's approval after the review opens it too (to read and pin), and never takes it over.
+    res = await call(dev, 'POST', `/tasks/${review.id}/submit`, approve)
+    expect(res.statusCode, res.body).toBe(200)
+    await acceptStepAdvance(app, pm, itemId)
+    const approval = await assign(itemId, 'approve-design', sa)
+    expect(((await call(sa, 'GET', `/tasks/${approval.id}`)).json() as Task).workspace).toBe('design')
+    expect(((await call(sa, 'POST', `/tasks/${approval.id}/workspace`)).json() as { id: string }).id).toBe(id)
+    expect((await db.select({ taskId: workspaces.taskId }).from(workspaces).where(eq(workspaces.id, id)))[0]!.taskId).toBe(review.id)
+  }, 90_000)
+
+  it('1.94.3: a workflow with no design step says so; a new item has the design workspace from its template', async () => {
+    const p = await project()
+    const quick = await call(pm, 'POST', `/projects/${p}/work-items`, { title: 'แก้ข้อความ', description: 'แก้คำผิด', templateKey: 'quick-change', requesterId: nurse.id })
+    expect(quick.statusCode, quick.body).toBe(201)
+    expect((await detail((quick.json() as WorkItemDetail).id)).workspaces).toMatchObject({ requirements: null, design: null, designMode: 'none', designStep: null })
+    const feature = await call(pm, 'POST', `/projects/${p}/work-items`, { title: 'นัดออนไลน์', description: 'นัด', templateKey: 'new-feature', requesterId: nurse.id })
+    expect((await detail((feature.json() as WorkItemDetail).id)).workspaces).toMatchObject({ designMode: 'workspace', designStep: { key: 'sa', current: false } })
+  }, 60_000)
 
   it('the runner reads the design files as data (security review of #179, M2)', () => {
     const base = 'From the earlier step: Design the system'

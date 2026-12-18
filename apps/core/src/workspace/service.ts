@@ -5,7 +5,7 @@ import {
   diffModels,
   emptyModel,
   findTemplateTask,
-  inferTaskView,
+  type TemplateTask,
   kindsFor,
   QuestionsData,
   redactSecretsInProse,
@@ -36,7 +36,7 @@ import { restrictedRequest } from '../knowledge/capture.js'
 import { recordEvent, runWork, type WorkCtx, type WorkDeps } from '../work/context.js'
 import { definitionOf, lockItem, memberRoles, taskDefinition } from '../work/engine.js'
 import { staffSeesProject } from '../work/queries.js'
-import { boundWorkspaces, draftWorkspaceOf, workspaceKindOf } from './enabled.js'
+import { boundWorkspaces, draftWorkspaceOf, enableKindOf, workspaceKindOf } from './enabled.js'
 import { bangkokDay } from '../work/briefing.js'
 import { projectLanguages } from '../ai/language.js'
 import type { AiGateway } from '../ai/gateway.js'
@@ -279,7 +279,8 @@ export async function workspaceView(deps: Pick<WorkspaceDeps, 'db' | 'ai' | 'con
     projectName: project?.name ?? '',
     taskId: ws.taskId,
     // Re-review N2: not in an archived project (canEdit is false there).
-    canHandOff: canEdit && !!task && task.assigneeId === me.id,
+    // 1.94.3: a design turned on from a review or an approval is not handed in there (that task's decision is).
+    canHandOff: canEdit && !!task && task.assigneeId === me.id && task.type === 'human',
     headN: ws.headN,
     agreedN: ws.agreedN,
     model: headModel,
@@ -424,6 +425,14 @@ export async function openWorkspace(deps: WorkDeps, me: Me, taskId: string): Pro
  * the task open or in progress and its newest attempt; its template does not have the workspace already. Opens the
  * workspace bound to the task (seeded as on first open), which from then on counts as the switch for that template
  * task. Recorded as `workspace.enabled`.
+ *
+ * 1.94.3: the same for the design workspace on an item on a version from before 1.92.0 (`enableKindOf`), from the SA
+ * step's design draft (the AI task), its DEV review or its approval: also an SA of the project. From a review, an
+ * approval or a person's task the design is bound to that task; from the AI draft (in any state while the item is in
+ * that step) to the step's newest live design task that is not AI, a person's first (`409 no_design_task` when none is
+ * open yet). The design is seeded as on a new item (the agreed requirement and the exploration report) and opens from
+ * the step's other design tasks too. A design bound to a review or an approval is worked and agreed there; it is not
+ * handed in (that task's decision is), its document is downloaded.
  */
 export async function enableWorkspace(deps: WorkDeps, me: Me, taskId: string): Promise<{ id: string }> {
   if (!me.isStaff) throw notFound()
@@ -436,48 +445,70 @@ export async function enableWorkspace(deps: WorkDeps, me: Me, taskId: string): P
     const item = await lockItem(tx, ref.workItemId)
     const [task] = await tx.select().from(tasks).where(eq(tasks.id, taskId)).for('update')
     if (!task) throw notFound()
-    const roles = (await memberRoles(tx, task.projectId, me.id)) ?? []
-    if (!me.isAdmin && !roles.includes('PM') && task.assigneeId !== me.id) throw forbidden()
-    // L3: an archived project takes no new workspace.
-    await requireOpenProject(tx, task.projectId)
     const def = await taskDefinition(tx, task, item)
     const tt = def ? findTemplateTask(def, task.stepKey, task.templateTaskKey) : undefined
-    if (!tt || tt.type !== 'human' || tt.role === 'REQUESTER' || inferTaskView(tt) !== 'requirements') throw invalidState('workspace_not_requirements')
+    if (tt?.workspace) throw invalidState('workspace_on')
+    const kind = def && tt ? enableKindOf(def, tt, task.stepKey) : null
+    if (!kind) throw invalidState('workspace_not_requirements')
+    const roles = (await memberRoles(tx, task.projectId, me.id)) ?? []
+    if (!me.isAdmin && !roles.includes('PM') && !(kind === 'design' && roles.includes('SA')) && task.assigneeId !== me.id) throw forbidden()
+    // L3: an archived project takes no new workspace.
+    await requireOpenProject(tx, task.projectId)
     // L1: the item still takes work and the task is in its current step.
     if (item.state !== 'active' || task.stepKey !== item.currentStepKey) throw invalidState()
-    if (task.supersededAt || (task.state !== 'open' && task.state !== 'in_progress')) throw invalidState()
-    if (tt.workspace) throw invalidState('workspace_on')
-    const kind: WorkspaceKind = 'requirements'
+    if (task.supersededAt) throw invalidState()
+    const live = (t: typeof tasks.$inferSelect) => !t.supersededAt && (t.state === 'open' || t.state === 'in_progress')
+    // The task the workspace is bound to: this one, or for the design's AI draft the step's live design task.
+    let bindTo = task
+    if (task.type === 'ai') {
+      const step = def!.steps.find((s) => s.key === task.stepKey)!
+      const order = (t: TemplateTask) => ['human', 'review', 'approval'].indexOf(t.type)
+      const keys = step.tasks.filter((t) => t.type !== 'ai' && enableKindOf(def!, t, step.key) === 'design').sort((a, b) => order(a) - order(b))
+      let found: typeof tasks.$inferSelect | null = null
+      for (const k of keys) {
+        const t = await newestAttempt(tx, item.id, step.key, k.key)
+        if (t && live(t)) {
+          found = t
+          break
+        }
+      }
+      if (!found) throw invalidState('no_design_task')
+      bindTo = found
+    } else if (!live(task)) throw invalidState()
     const [existing] = await tx.select().from(workspaces).where(and(eq(workspaces.workItemId, item.id), eq(workspaces.kind, kind)))
     let id: string
     let from: string | null = null
     if (existing) {
       const [cur] = existing.taskId ? await tx.select().from(tasks).where(eq(tasks.id, existing.taskId)) : []
-      if (cur && cur.stepKey === task.stepKey && cur.templateTaskKey === task.templateTaskKey) {
+      if (cur && cur.stepKey === bindTo.stepKey && cur.templateTaskKey === bindTo.templateTaskKey) {
         // Already on for this template task. L2: an older attempt holding it hands it to this live one by the
         // takes-over rule (as opening does), recorded; nothing more is turned on.
-        if (cur.id !== task.id && (await takesOver(tx, me, existing, task))) await moveWorkspace(ctx, existing, task)
+        if (cur.id !== bindTo.id && (await takesOver(tx, me, existing, bindTo))) await moveWorkspace(ctx, existing, bindTo)
         return { id: existing.id }
       }
+      // 1.94.3: a design already on in this step opens from every design task of it; nothing moves.
+      if (kind === 'design' && cur && cur.stepKey === bindTo.stepKey) return { id: existing.id }
       // M1: another live task (a different template task) keeps it; only a closed, superseded or gone one gives it up.
-      if (cur && !cur.supersededAt && (cur.state === 'open' || cur.state === 'in_progress')) throw invalidState('workspace_bound')
+      if (cur && live(cur)) throw invalidState('workspace_bound')
       // Re-review N1: after a send-back the binding is a superseded attempt; its live successor still holds it.
       if (cur) {
         const next = await newestAttempt(tx, item.id, cur.stepKey, cur.templateTaskKey)
         if (next && (next.state === 'open' || next.state === 'in_progress')) throw invalidState('workspace_bound')
       }
       from = existing.taskId
-      await moveWorkspace(ctx, existing, task)
+      await moveWorkspace(ctx, existing, bindTo)
       id = existing.id
+    } else if (kind === 'design') {
+      id = await createDesignWorkspace(ctx, deps.config, item, bindTo, me.id)
     } else {
-      id = (await createWorkspace(ctx, me.id, item, kind, task.id)).id
+      id = (await createWorkspace(ctx, me.id, item, kind, bindTo.id)).id
     }
     await recordEvent(ctx, {
       type: 'workspace.enabled',
       projectId: item.projectId,
       workItemId: item.id,
-      taskId: task.id,
-      payload: { workspaceId: id, taskId: task.id, stepKey: task.stepKey, templateTaskKey: task.templateTaskKey, from },
+      taskId: bindTo.id,
+      payload: { workspaceId: id, ...(kind === 'design' ? { kind } : {}), taskId: bindTo.id, stepKey: bindTo.stepKey, templateTaskKey: bindTo.templateTaskKey, from, ...(bindTo.id !== task.id ? { fromTask: task.id } : {}) },
     })
     return { id }
   })

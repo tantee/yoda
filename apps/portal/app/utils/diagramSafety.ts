@@ -51,3 +51,26 @@ export function cleanDiagramSvg(svg: string): string {
   walk(root)
   return new XMLSerializer().serializeToString(root)
 }
+
+/**
+ * Mermaid made before 1.94.3 wrote a quote, `#` and `%` in a label as entity codes (`#quot;`, `#35;`, `#37;`), which
+ * Mermaid 12 without HTML labels draws as their literal text (`&quot;`) in a flowchart, ER or state diagram. A document
+ * handed in then still holds them, so they are written the way `mermaidLabel` writes them now: curly quotes, and the
+ * full-width `＃` / `％` where the plain character could start an entity code or a directive. A sequence diagram decodes
+ * its codes itself and is left as it is. Nothing here makes a straight quote, so no label can be closed by it.
+ */
+export function readableMermaid(code: string): string {
+  if (/^\s*sequenceDiagram\b/.test(code)) return code
+  return code
+    .split('\n')
+    .map((line) => {
+      let open = true
+      return line
+        .replace(/#quot;/g, () => ((open = !open) ? '”' : '“'))
+        .replace(/#35;(?=[\p{L}\p{N}_]+;)/gu, '＃')
+        .replace(/#35;/g, '#')
+        .replace(/(?:#37;){2,}/g, (m) => '％'.repeat(m.length / 4))
+        .replace(/#37;/g, '%')
+    })
+    .join('\n')
+}

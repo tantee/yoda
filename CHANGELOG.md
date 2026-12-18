@@ -4,6 +4,46 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.95.1 — 2026-12-18
+
+**Workspace documents show their flows as diagrams, and items started before 1.92.0 can turn the design workspace
+on.** Two owner reports on 1.94.1. No migration. Screenshots: `docs/design/screenshots/doc-diagrams-1.95.1/`.
+
+- **Diagrams drawn in the documents.** The requirements (SRS) and design documents handed in from a workspace showed
+  each flow, use case, ER, lifecycle, component and sequence diagram as Mermaid source in a code block (section
+  *5. ลำดับงาน (flow)*). On the task page (the step's inputs and the result) and in the design form of a review, a
+  result handed in from a workspace (the hand-off alone sets `result.workspace`; no client can) now draws every
+  top-level `mermaid` block with the workspace's renderer: strict mode, no HTML labels, shape data, directives and
+  links refused, the SVG cleaned, the same CSP. The source stays under **ดูเป็นข้อความ (Mermaid)**. A fence inside a
+  list or a quote, any other text, and blocks past 30 per text or 20,000 characters stay code. The downloaded `.md`
+  keeps its Mermaid fences (GitLab and most Markdown viewers draw them); the document dialog already drew them.
+- **No entity codes in the labels.** Mermaid 12 without HTML labels draws an entity code in a flowchart, ER or state
+  label as its text, so a quote showed as `#quot;` in the source and `&quot;` in the drawing. Labels are now written
+  without codes: straight quotes become curly ones (“…”), and only a `#` that would start a code (`#quot;`) or a
+  run of `%` (a directive) becomes the full-width `＃` / `％`. Documents handed in before keep their text; the
+  renderer writes their old codes the same way before it draws (a sequence diagram, which decodes its codes, is left
+  as it is).
+- **The id once.** A title the AI began with its element's id (`FL-1 Flow หลัก`) was written after the id again
+  (`FL-1 FL-1 Flow หลัก`). The documents drop a leading copy of the id from the title (never a longer id: `FL-1`
+  never strips `FL-10`).
+- **The design workspace on items started before 1.92.0.** Such an item keeps its workflow version, whose SA step is
+  the AI design draft (*AI ร่างการออกแบบ*), the DEV review and the SA approval, with no design workspace and no
+  *ออกแบบระบบ* task; nothing on any page linked a design workspace. As 1.90.3 did for the requirements workspace,
+  `POST /tasks/:id/workspace/enable` now turns the design workspace on from that step's design draft, review or
+  approval (also a project or department workflow copied from New feature or Software change before 1.92.0): the
+  task's PM, an admin, an SA of the project or the task's assignee, while the item is in that step. From a review or
+  approval it is bound to that task; from the AI draft to the step's newest open design task that is not AI (`409
+  no_design_task` while none is open). It is seeded as on a new item (the agreed requirement and the exploration
+  report), recorded as `workspace.enabled` (with `kind: "design"`), and then opens from every design task of the step:
+  the review and approval read it and pin comments; the SA designs in it and agrees versions. Bound to a review or an
+  approval it is not handed in (that task's decision is) and the document is downloaded.
+- **Clear links.** The task card names the design workspace (**เปิดพื้นที่ทำงานการออกแบบ**) on the design draft,
+  the SA's task, and the review and approval, with a hint for each. Task detail adds `enableWorkspace` (the workspace
+  the task may turn on). The work item page has a **พื้นที่ทำงาน** card: the requirements and design workspaces to
+  open, or why there is no design workspace yet: it opens at the SA step (items on 1.92.0 or later), it can be turned
+  on from the SA step's tasks (older items, with a link to the open one), or the item's workflow has no design step
+  (Bug fix, Quick change and the other workflows without an SA step). `GET /work-items/:id` adds `workspaces`.
+
 ## 1.95.0 — 2026-12-18
 
 **The story map arranged by hand.** On the requirements workspace's Story map tab an editor now drags things where

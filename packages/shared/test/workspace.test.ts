@@ -18,6 +18,7 @@ import {
   toRequirementsData,
   unknownIdsIn,
   useCaseMermaid,
+  withoutId,
   WS_LIMITS,
   redactSecrets,
   redactSecretsInProse,
@@ -246,8 +247,30 @@ describe("the requester's answers", () => {
 
 describe('Mermaid and the SRS', () => {
   it('escapes labels so no text can close a label or add markup', () => {
-    expect(mermaidLabel('a "quote"] <b>x</b> #1 | `y`')).toBe('a #quot;quote#quot;] &lt;b&gt;x&lt;/b&gt; #35;1    y ')
+    expect(mermaidLabel('a "quote"] <b>x</b> #1 | `y`')).toBe('a “quote”] &lt;b&gt;x&lt;/b&gt; #1    y ')
     expect(mermaidLabel('x'.repeat(100), 10)).toBe('xxxxxxxxx…')
+  })
+
+  // 1.94.3: Mermaid 12 (htmlLabels false) draws an entity code in a flowchart, ER or state label as literal text.
+  it('writes no Mermaid entity code: curly quotes, and a full-width # or % where one would start a code or directive', () => {
+    const l = mermaidLabel('say "hi" and "bye", #quot; #1 50% %%{init}%% a & b')
+    expect(l).toBe('say “hi” and “bye”, ＃quot; #1 50% ％％{init}％％ a &amp; b')
+    expect(l).not.toMatch(/#\w+;|"|%%/)
+  })
+
+  it('drops a copy of the id the title starts with, never a longer id', () => {
+    expect(withoutId('FL-1', 'FL-1 Flow หลัก')).toBe('Flow หลัก')
+    expect(withoutId('FL-1', 'fl-1: Flow')).toBe('Flow')
+    expect(withoutId('FL-1', 'FL-10 Other')).toBe('FL-10 Other')
+    expect(withoutId('FL-1', 'FL-1')).toBe('FL-1')
+    expect(withoutId('US-2', 'Book a slot')).toBe('Book a slot')
+  })
+
+  it('writes each flow heading with its id once', () => {
+    const m = applyOps(sample(), [{ op: 'update', id: 'FL-1', fields: { title: 'FL-1 Flow หลัก: จ่ายยา' } }], 'ai').model
+    const md = srsMarkdown(m, { lang: 'th', title: 'x', versionN: 1, agreedAt: null })
+    expect(md).toContain('### FL-1 Flow หลัก: จ่ายยา')
+    expect(md).not.toContain('FL-1 FL-1')
   })
 
   it('draws a flow with lanes, decisions and labelled edges, coloured by change', () => {
@@ -270,7 +293,7 @@ describe('Mermaid and the SRS', () => {
     expect(text).not.toContain('subgraph')
     expect(text).toContain('classDef lane0 fill:#E8F0FB,stroke:#1F5FBF')
     expect(text).toContain('n_S(["Patient: Start"]):::lane0')
-    expect(text).toContain('n_K["Clinic system: Check #quot;quota#quot;"]:::lane1')
+    expect(text).toContain('n_K["Clinic system: Check “quota”"]:::lane1')
   })
 
   it('draws the use cases with their actors', () => {

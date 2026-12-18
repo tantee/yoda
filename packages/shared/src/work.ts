@@ -683,6 +683,12 @@ export const Task = z.object({
    * (ร่างข้อกำหนด → ทำข้อกำหนดให้ชัดเจน); its page links to the workspace (`POST /tasks/:id/workspace` opens it).
    */
   draftWorkspace: WorkspaceKind.optional(),
+  /**
+   * 1.94.3, task detail (staff only): the workspace this task may turn on (`POST /tasks/:id/workspace/enable`): the
+   * requirements workspace on an item from before 1.89.0, the design workspace on one from before 1.92.0 (the SA step's
+   * design draft, review or approval). Absent when it is on already or the task cannot turn it on now.
+   */
+  enableWorkspace: WorkspaceKind.optional(),
   /** Work item detail and task detail (staff only): the task's latest runner run, null when none. Absent elsewhere. */
   run: TaskRunSummary.nullable().optional(),
   /** Alongside `run` (staff only): the task waits on a runner's question (an undecided parked discussion). */
@@ -1207,6 +1213,20 @@ export const WorkItemDetail = WorkItem.extend({
   /** A phase item: which phase of which work item it is; null otherwise. */
   phase: z
     .object({ id: uuid, parentId: uuid, parentTitle: z.string(), position: z.number().int(), total: z.number().int(), title: z.string(), shipsSeparately: z.boolean(), stepKey: z.string().nullable() })
+    .nullable()
+    .default(null),
+  /**
+   * 1.94.3: the item's workspaces, and where its workflow has the design workspace: `workspace` (a step's tasks have it,
+   * items started on 1.92.0 or later of New feature and Software change), `enable` (a design step from before 1.92.0:
+   * turned on from that step's tasks), `none` (no design step). `designStep` names the step, null with `none`.
+   */
+  workspaces: z
+    .object({
+      requirements: uuid.nullable(),
+      design: uuid.nullable(),
+      designMode: z.enum(['workspace', 'enable', 'none']),
+      designStep: z.object({ key: z.string(), name: z.object({ th: z.string(), en: z.string() }), current: z.boolean() }).nullable(),
+    })
     .nullable()
     .default(null),
 })

@@ -88,6 +88,13 @@ export default defineNuxtConfig({
           file: fileURLToPath(new URL('./app/mockups/workspace/WorkspaceMockup.vue', import.meta.url)),
           meta: { layout: false },
         })
+        // 1.94.3: workspace documents with their diagrams drawn, and turning the design workspace on (older items).
+        pages.push({
+          name: 'mockup-doc-diagrams',
+          path: '/_mockups/doc-diagrams/:view?',
+          file: fileURLToPath(new URL('./app/mockups/doc-diagrams/DocDiagramsMockup.vue', import.meta.url)),
+          meta: { layout: false },
+        })
         // docs/design/requirements-workspace.md, phase 3 as built: the real design workspace screen with sample data.
         pages.push({
           name: 'mockup-design',

@@ -1,10 +1,14 @@
 <script setup lang="ts">
 import { hasTranslatedMark, type WorkLanguage } from '@yoda/shared'
 import { computed, ref, useApi, useI18n, useMe, watch } from '#imports'
-import { renderMarkdown } from '~/utils/markdown'
+import { markdownSegments, renderMarkdown } from '~/utils/markdown'
 
-/** `links: false`: no link is made (Markdown links and bare addresses stay text), for documents others wrote. */
-const props = withDefaults(defineProps<{ source: string; links?: boolean }>(), { links: true })
+/**
+ * `links: false`: no link is made (Markdown links and bare addresses stay text), for documents others wrote.
+ * `diagrams` (1.94.3): a top-level ```` ```mermaid ```` block is drawn as a diagram (the requirements and design
+ * documents handed in from a workspace), with its source behind a toggle; see `markdownSegments`.
+ */
+const props = withDefaults(defineProps<{ source: string; links?: boolean; diagrams?: boolean }>(), { links: true, diagrams: false })
 const { t } = useI18n()
 const api = useApi()
 const { me } = useMe()
@@ -28,15 +32,23 @@ watch(
   { immediate: true },
 )
 // markdown-it runs with html disabled, so this is the one place v-html is allowed.
-const html = computed(() => renderMarkdown(props.source ?? '', { links: props.links }))
+const html = computed(() => (props.diagrams ? '' : renderMarkdown(props.source ?? '', { links: props.links })))
+const segments = computed(() => (props.diagrams ? markdownSegments(props.source ?? '', { links: props.links }) : []))
 const originalHtml = computed(() => (original.value ? renderMarkdown(original.value.text, { links: props.links }) : ''))
 const originalLang = computed(() => (original.value?.lang === 'th' ? t('settings.option.th') : t('settings.option.en')))
 </script>
 
 <template>
   <div>
+    <div v-if="diagrams" class="markdown-view" data-testid="markdown">
+      <template v-for="(s, i) in segments" :key="i">
+        <!-- eslint-disable-next-line vue/no-v-html -->
+        <div v-if="s.kind === 'html'" v-html="s.html" />
+        <WorkspaceMermaid v-else :code="s.code" :label="t('workspace.diagram.title')" class="my-3" data-testid="markdown-diagram" />
+      </template>
+    </div>
     <!-- eslint-disable-next-line vue/no-v-html -->
-    <div class="markdown-view" data-testid="markdown" v-html="html" />
+    <div v-else class="markdown-view" data-testid="markdown" v-html="html" />
     <div v-if="original" class="markdown-original" data-testid="markdown-original">
       <v-btn
         size="x-small"
