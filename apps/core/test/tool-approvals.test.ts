@@ -1,5 +1,6 @@
 import { approvalBindingText, normalizedCommand, ReportToolDecisionsResult, type Me, type RequestToolApprovalInput } from '@yoda/shared'
 import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import { and, eq, sql } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { z } from 'zod'
@@ -605,6 +606,23 @@ describe('1.87.0: a command the rules cannot read goes to Yoda\'s AI, unless a h
     expect(aiCalls).toBe(0)
     // A loop over plain globs still reaches the AI.
     expect(await askUnreadable(run.id, 'for f in src/*.ts; do wc -l "$f"; done', { envFree: undefined })).toMatchObject({ status: 'approved', decidedBy: 'ai' })
+  })
+
+  it('1.94.2: T-HIS round fa6433f3\'s python heredocs reach the AI with envFree (the runner now sends it); without it, a person', async () => {
+    const fixture = JSON.parse(readFileSync(new URL('../../../packages/shared/test/fixtures/round-fa6433f3-heredocs.json', import.meta.url), 'utf8')) as Record<string, string>
+    const base = '/Users/x/.local/share/yoda-runner/instances/yoda-softstone/fa6433f3-8a19-43df-a856-d60f0ccc2795'
+    const roots = [`${base}/tnh-his-his-service`, `${base}/tnh-his-his-ui`, `${base}/evidence`, '/Users/x/.m2/repository', '/private/tmp/claude-501/-Users-x--local-share-yoda-runner-instances-yoda-softstone-fa6433f3-8a19-43df-a856-d60f0ccc2795-tnh-his-his-service/fa6433f3-8a19-43df-a856-d60f0ccc2795/tasks']
+    const heredocs = Object.entries(fixture).filter(([k]) => k !== '_note').map(([, v]) => v)
+    expect(heredocs).toHaveLength(7)
+    const { run } = await claimTask(deps, rc, taskId)
+    for (const cmd of heredocs) {
+      expect(await askUnreadable(run.id, cmd, { worktree: roots[0], readRoots: roots }), cmd.slice(0, 80)).toMatchObject({ status: 'approved', decidedBy: 'ai' })
+    }
+    expect(aiCalls).toBe(7)
+    for (const cmd of heredocs) {
+      expect(await askUnreadable(run.id, `${cmd}\n`, { worktree: roots[0], readRoots: roots, envFree: undefined }), cmd.slice(0, 80)).toMatchObject({ status: 'pending', decidedBy: null })
+    }
+    expect(aiCalls).toBe(7)
   })
 
   it('without the runner\'s roots (a runner before 1.85), or with links out, unreadable is a person\'s call as before', async () => {

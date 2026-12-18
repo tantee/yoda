@@ -3,7 +3,7 @@ import { accessSync, constants as fsConstants, lstatSync, readdirSync, readFileS
 import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { createServer, type Server, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
-import { basename, delimiter, isAbsolute, join, relative, sep } from 'node:path'
+import { basename, delimiter, dirname, isAbsolute, join, relative, sep } from 'node:path'
 import {
   bashRuleMatches,
   controlsShell,
@@ -112,6 +112,11 @@ export type SupervisorScope = {
    * lockfile's dependencies (`pnpm install --frozen-lockfile`, `npm ci`, `yarn install --immutable`) runs as it.
    */
   installCheck?: boolean
+  /**
+   * 1.94.2: the round's other checkouts the runner put beside the worktree (an upstream repository, read-only): a
+   * `cd` into one of them (or into the worktree), followed only by reads, is judged from there (`judgeAfterCd`).
+   */
+  checkouts?: string[]
   /** 1.82.0: the home `~` and `$HOME` name for the agent (judged as that folder; unknown without it). */
   home?: string
   /** 1.82.0: the runner's git broker is on: the agent fetches, pulls and pushes its own task branch (`judgeBrokered`). */
@@ -636,7 +641,8 @@ const OUTSIDE = (p: string) => `${p} is outside this run's folders: a code run's
 
 /**
  * A path the agent names, resolved from the worktree: the agent's shell stays there (Claude Code returns to it after
- * each command, CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR, and `cd` is never allowed), links resolved, existing or not.
+ * each command, CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR; 1.94.2: after an allowed `cd`, `judgeAfterCd` passes the
+ * folder it moved to as `worktree`), links resolved, existing or not.
  */
 function checkPath(arg: string, worktree: string, roots: string[]): Verdict | null {
   if (arg === '' || arg === '-') return null
@@ -1170,8 +1176,15 @@ export function envFreeOf(scope: SupervisorScope): boolean {
   const mask = scope.maskDir ? canon(scope.maskDir) : null
   // The owner's decision (R1, R2): a .env file the runner masked on disk for the run holds no real value.
   const masked = new Set((scope.maskedEnv ?? []).map((p) => canon(p)))
-  return readRootsOf(scope).every((r) => r === mask || !envFileUnder(r, 20_000, true, masked))
+  // 1.94.2: not the package caches (Maven's repository, Gradle's caches, the npm, pnpm and Yarn stores): read-only
+  // copies of published packages, stored by coordinates or content hash, where no project's .env lives. Live (T-HIS
+  // round fa6433f3), ~/.m2/repository alone passed the scan's cap, so envFree was never sent and every python heredoc
+  // that edits worktree files went to a person (envReachRisk) instead of Yoda's AI.
+  const caches = new Set(scope.home ? packageCaches(scope.home).map((p) => canon(p)) : [])
+  return readRootsOf(scope).every((r) => r === mask || caches.has(r) || !envFileUnder(r, ENV_FREE_CAP, true, masked))
 }
+/** 1.94.2: how many entries `envFreeOf` looks at in one read root (node_modules included) before it assumes a .env. */
+export const ENV_FREE_CAP = 200_000
 
 /** Re-review 3 of PR #170, L3: the path fields of the file tools (a Write's or Edit's content is text, not a path). */
 const PATH_FIELDS = ['file_path', 'path', 'notebook_path']
@@ -1333,6 +1346,11 @@ function judgeLocallyOnce(req: PromptRequest, scope: SupervisorScope): LocalVerd
     const rule = denials.find((r) => texts.some((t) => bashRuleMatches(r, t)))
     if (rule) return { verdict: 'deny', why: `the runner's settings deny it (${rule})`, normalized }
   }
+  // 1.94.2: `cd <the worktree or another checkout of the round> && <reads>`: the reads judged from there.
+  if (read.ok && !flat && read.segments.length > 1) {
+    const moved = judgeAfterCd(req, scope, read.segments, read.operators, pinned)
+    if (moved) return { ...moved, normalized }
+  }
   // 1.87.0: a read of a .env file (cat, grep, head, tail, sed, awk, … on it, or `< .env`) reads its masked copy, and
   // a recursive search (grep -r, rg) leaves .env files out. The line so rewritten is judged again, as a whole.
   let envFile = segments.some(namesEnvFile(scope.worktree, roots))
@@ -1398,6 +1416,53 @@ function judgeLocallyOnce(req: PromptRequest, scope: SupervisorScope): LocalVerd
   if (!escalate) return { verdict: 'allow', why: 'reads, or works with git, inside the worktree', normalized }
   const outside = outsideWords(segments, scope.worktree, roots, pinned)
   return { verdict: 'escalate', why: escalate, normalized, ...(outside.length ? { outside } : {}), ...env }
+}
+
+/** 1.94.2: what may follow a `cd` without a person: the commands that only read and print (SPECS and the like). */
+const CD_READS = new Set([...Object.keys(SPECS), 'echo', 'printf', 'true', 'false', 'pwd', ':', 'test', '[', '[[', 'sed', 'awk', 'find'])
+
+/**
+ * 1.94.2: `cd <dir> && <reads>`, where `<dir>` is the worktree or one of the round's other checkouts (`checkouts`, a
+ * folder in it included), as Claude Code runs it: the shell moves there for the rest of the call, then goes back to
+ * the worktree for the next one. Live (T-HIS round fa6433f3), `cd ../tnh-his-his-ui && grep -n … app/…` waited for a
+ * person twice. The reads are judged from that folder, each path resolved from it, with nothing put into the sandbox
+ * and no writes but the run's output folders (not the worktree). After a `;`, `||`, `&` or a newline, a command also
+ * runs where the shell started when the cd fails, so it must be allowed from the worktree too. Not this shape (another
+ * folder, an option, a value nobody knows, a command that is not a read, a sed that edits): null, and the call is
+ * judged as before (a person decides a cd). git after cd is refused with the reason: the runner's git is pinned to
+ * this run's repository whatever folder the shell is in (git-guard.ts), so it would show the wrong history.
+ */
+function judgeAfterCd(req: PromptRequest, scope: SupervisorScope, segments: ShellSegment[], operators: string[], pinned: readonly PinnedTokenSaver[]): Omit<LocalVerdict, 'normalized'> | null {
+  const first = segments[0]!
+  const cd = unwrapCommand(first.argv, pinned).argv
+  if (cd[0] !== 'cd' || cd.length !== 2 || first.assigns.length || first.redirects.length || operators[0] !== '&&') return null
+  const to = cd[1]!
+  if (isDynamic(to) || to.startsWith('-') || to.includes('0yodaspecial')) return null
+  const dir = canon(to, scope.worktree)
+  const root = [scope.worktree, ...(scope.checkouts ?? [])].map((p) => canon(p)).find((r) => inside(dir, [r]))
+  if (!root || relative(root, dir).toLowerCase().split('/').some((x) => OWN_PARTS.includes(x))) return null
+  try {
+    if (!lstatSync(dir).isDirectory()) return null
+  } catch {
+    return null
+  }
+  const rest = segments.slice(1)
+  const restOps = operators.slice(1)
+  for (const seg of rest) {
+    const { argv } = unwrapCommand(seg.argv, pinned)
+    const name = argv[0] ?? ''
+    if (name === 'git') return { verdict: 'deny', why: `git after cd: the runner's git always works on this run's own repository, whatever folder the shell is in, so it would not show ${to}'s history. Read ${to}'s files by their path from the worktree instead (\`grep -rn x ${to}/…\`)` }
+    if (!CD_READS.has(name) || (name === 'sed' && argv.slice(1).some((a) => /^-[^-]*i|^--in-place/.test(a)))) return null
+  }
+  const line = unmaskSpecials(renderCommandLine(rest, restOps))
+  const base = { ...scope, sandboxRun: false, installCheck: false, gitBroker: undefined, writable: scope.writable.filter((w) => canon(w) !== canon(scope.worktree)) }
+  const places = [{ ...base, worktree: dir }, ...(restOps.some((op) => op !== '&&' && op !== '|') ? [base] : [])]
+  for (const there of places) {
+    const v = judgeLocally({ tool_name: 'Bash', input: { ...req.input, command: line } }, there)
+    if (v.verdict === 'deny') return { verdict: 'deny', why: v.why }
+    if (v.verdict !== 'allow' || v.updated || v.masks) return null
+  }
+  return { verdict: 'allow', why: `reads in ${to}, a folder of this run` }
 }
 
 /** 1.87.0: the commands whose file operands a masked .env copy can stand in for (they only read and print). */
@@ -1776,6 +1841,7 @@ function judgeSegment(seg: ShellSegment & { globbed?: number[] }, worktree: stri
   // 1.84.1: the shell's tests (`[ -s f ]`, `[[ … ]]`, `test`) only look at files and compare words.
   if (name === '[' || name === '[[' || name === 'test') return judgeTest(name, args, worktree, roots)
   if (name === 'sed') return judgeSed(args, worktree, roots, new Set([...globbed].map((n) => n - 1)))
+  if (name === 'rm') return judgeRm(args, worktree, outputs, linksOut, new Set([...globbed].map((n) => n - 1)))
   if (name === 'awk') return judgeAwk(args, worktree, roots, new Set([...globbed].map((n) => n - 1)))
   if (name === 'find') return judgeFind(args, worktree, roots)
   // An unquoted value the script computes: the shell splits and globs it into words nobody can know.
@@ -1791,6 +1857,54 @@ function judgeSegment(seg: ShellSegment & { globbed?: number[] }, worktree: stri
   if (spec) return judgeSpec(name, spec, args, worktree, roots)
   if (sandbox && inSandbox(argv, worktree, roots)) return { verdict: 'sandbox', why: `${name} runs the repository's code or build` }
   return asked(`${name} is not a command the runner's policy decides`)
+}
+
+/** Parts of a path the agent never removes or edits in place by shell: git's, Claude Code's and the hooks' own. */
+const OWN_PARTS = ['.git', '.claude', '.husky', '.githooks', '.mcp.json']
+
+/**
+ * 1.94.2: `rm` of files, what the Edit and Write tools already do: change the worktree's files (and the run's output
+ * folders'). Live (T-HIS round fa6433f3), `rm pom-yoda-local.xml` (a scratch file the agent made) waited for a person.
+ * Only plain removes: `-f` and `-v`; a recursive remove, a folder (`-d`, or a path that is one), an option it does not
+ * know, a value nobody knows, git's, Claude Code's, a hook's or a credential file go to supervision as before, and so
+ * does any rm while the worktree holds links out of the run's folders (a parallel git call could put one in place).
+ * The file's folder is resolved, links followed; the file itself is the name in it (rm removes a link, not its target).
+ */
+function judgeRm(args: string[], worktree: string, outputs: string[], linksOut: boolean, globbed: Set<number> = new Set()): Verdict {
+  if (linksOut) return asked("rm in a worktree that holds links out of the run's folders")
+  const files: string[] = []
+  let options = true
+  for (const [i, a] of args.entries()) {
+    // Security re-review of PR #169, N2: a glob's match is a file operand, never an option.
+    if (globbed.has(i) && a.startsWith('-')) return asked(`rm ${shownWord(a)}: a glob's match that reads as an option`)
+    if (options && a === '--') {
+      options = false
+      continue
+    }
+    if (options && a.startsWith('-') && a !== '-' && !globbed.has(i)) {
+      if (/^-[fv]+$/.test(a) || a === '--force' || a === '--verbose') continue
+      return asked(`rm ${a}: only removing files (rm, rm -f) runs without a person, not a folder or a recursive remove`)
+    }
+    files.push(a)
+  }
+  if (!files.length) return asked('rm without a file')
+  const where = [canon(worktree), ...outputs]
+  for (const o of files) {
+    if (isDynamic(o)) return asked(`rm of a file the runner's policy cannot know (${shownWord(o)})`)
+    const name = basename(o)
+    if (!name || name === '.' || name === '..' || o.endsWith('/') || o === '-') return asked(`rm ${o}: not a file`)
+    const real = join(canon(dirname(isAbsolute(o) ? o : join(worktree, o))), name)
+    const root = where.find((r) => inside(real, [r]) && real !== r)
+    if (!root) return asked(`rm ${o}: outside the worktree and the run's output folders`)
+    try {
+      if (lstatSync(real).isDirectory()) return asked(`rm ${o}: a folder`)
+    } catch {
+      // Not there: rm says so, nothing is removed.
+    }
+    const parts = [...o.toLowerCase().split('/'), ...relative(root, real).toLowerCase().split('/')]
+    if (parts.some((x) => OWN_PARTS.includes(x)) || secretPath(o) || secretPath(real)) return asked(`rm ${o}: git's, Claude Code's, a hook's or a credential file`)
+  }
+  return allowed('rm removes files in the worktree')
 }
 
 /**

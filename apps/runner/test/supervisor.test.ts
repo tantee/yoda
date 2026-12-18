@@ -1936,3 +1936,126 @@ describe('security review of PR #170: grep includes, git, the Grep tool, Monitor
     expect(maskEnvText('NODE_ENV=dev and more')).toBe('NODE_ENV=••••')
   })
 })
+
+describe('1.94.2: T-HIS round fa6433f3, commands that waited for a person', () => {
+  const tmp = tempDir()
+  let scope: SupervisorScope
+  let wt: string
+  let ui: string
+  /** The round's commands, as the agent wrote them. */
+  const CD_GREP = 'cd ../tnh-his-his-ui && grep -n -i "deposit\\|createAccountingPayments\\|paymentMethod" app/components/dialog/cashier/MultiInvoicePayment.vue | head -40; wc -l app/components/dialog/cashier/MultiInvoicePayment.vue; grep -n -i deposit app/components/dialog/cashier/Payment.vue | head -30'
+  const CD_GIT = 'cd ../tnh-his-his-ui && git log --oneline -8 && grep -rn -i "deposit" app/components/dialog/cashier/Payment.vue app/components/cashier/Counter.vue | head -50; ls app/components/dialog/cashier/'
+  const RM_SED = "rm pom-yoda-local.xml; sed -i '' 's/drawByWallet.merge(List.of(invoice.getMrn(), depositType), amount, BigDecimal::add);/drawByWallet.merge(Arrays.asList(invoice.getMrn(), depositType), amount, BigDecimal::add);/' src/main/java/org/softstone/service/accounting/AccountingPaymentService.java; grep -n \"Arrays.asList\" src/main/java/org/softstone/service/accounting/AccountingPaymentService.java; git status --short"
+  beforeAll(() => {
+    const run = join(realpathSync(tmp.dir), 'fa6433f3')
+    wt = join(run, 'tnh-his-his-service')
+    ui = join(run, 'tnh-his-his-ui')
+    const evidence = join(run, 'evidence')
+    const home = join(tmp.dir, 'home')
+    mkdirSync(join(wt, 'src', 'main', 'java', 'org', 'softstone', 'service', 'accounting'), { recursive: true })
+    mkdirSync(join(ui, 'app', 'components', 'dialog', 'cashier'), { recursive: true })
+    mkdirSync(join(ui, 'app', 'components', 'cashier'), { recursive: true })
+    mkdirSync(evidence, { recursive: true })
+    mkdirSync(join(home, '.m2', 'repository', 'org', 'x'), { recursive: true })
+    writeFileSync(join(wt, 'pom.xml'), '<project/>')
+    writeFileSync(join(wt, 'pom-yoda-local.xml'), '<project/>')
+    writeFileSync(join(wt, 'src', 'main', 'java', 'org', 'softstone', 'service', 'accounting', 'AccountingPaymentService.java'), 'class A {}\n')
+    for (const f of ['dialog/cashier/MultiInvoicePayment.vue', 'dialog/cashier/Payment.vue', 'cashier/Counter.vue']) writeFileSync(join(ui, 'app', 'components', f), '<template/>\n')
+    writeFileSync(join(tmp.dir, 'secret.txt'), 'x')
+    scope = { worktree: wt, roots: [wt, ui, evidence, ...packageCaches(home)], writable: [wt, evidence], checkouts: [ui], home }
+    setSedFlavor('bsd')
+  })
+  afterAll(() => {
+    setSedFlavor(null)
+    tmp.remove()
+  })
+  const judge = (cmd: string, s: SupervisorScope = scope) => judgeLocally(bash(cmd), s)
+
+  it('reads after cd into the round\'s other checkout are judged from there', () => {
+    expect(judge(CD_GREP)).toMatchObject({ verdict: 'allow' })
+    expect(judge('cd ../tnh-his-his-ui && grep -rn deposit app | head -5').verdict).toBe('allow')
+    expect(judge('cd ../tnh-his-his-ui/app/components && ls cashier dialog/cashier').verdict).toBe('allow')
+    // The worktree itself too.
+    expect(judge(`cd ${wt} && cat pom.xml`).verdict).toBe('allow')
+  })
+
+  it('git after cd is refused with the reason: the runner\'s git works on this run\'s repository wherever the shell is', () => {
+    const v = judge(CD_GIT)
+    expect(v.verdict).toBe('deny')
+    expect(v.why).toContain("this run's own repository")
+  })
+
+  it('cd anywhere else, or followed by anything but reads, is judged as before (a person decides a cd)', () => {
+    for (const cmd of [
+      'cd .. && ls',
+      'cd /etc && cat passwd',
+      `cd ${tmp.dir} && cat secret.txt`,
+      'cd ../tnh-his-his-ui; ls',
+      'cd ../tnh-his-his-ui || ls',
+      'cd -',
+      'cd && cat .ssh/id_rsa',
+      'cd "$D" && ls',
+      'cd ../tnh-his-his-ui && rm app/components/cashier/Counter.vue',
+      "cd ../tnh-his-his-ui && sed -i '' s/a/b/ app/components/cashier/Counter.vue",
+      'cd ../tnh-his-his-ui && cat app/components/cashier/Counter.vue > ../tnh-his-his-service/src/x.vue',
+      'cd ../tnh-his-his-ui && touch app/x',
+      'cd ../tnh-his-his-ui && ./mvnw test',
+      'cd ../tnh-his-his-ui && yoda-check run ls',
+      'cd ../tnh-his-his-ui && cat app/x & ',
+      'cd ../tnh-his-his-ui/.git && cat config',
+      'cd ../tnh-his-his-ui/app/components/cashier/Counter.vue && ls',
+    ]) {
+      expect(judge(cmd).verdict, cmd).not.toBe('allow')
+    }
+    // Paths are read from the folder the shell moved to.
+    expect(judge('cd ../tnh-his-his-ui && cat ../../secret.txt').verdict).toBe('deny')
+    // After `;`, a command also runs where the shell started when cd fails: it must be allowed from the worktree too.
+    expect(judge('cd ../tnh-his-his-ui && ls ; cat ../secret.txt').verdict).not.toBe('allow')
+    // A checkout the runner did not add is not one.
+    expect(judge(CD_GREP, { ...scope, checkouts: [] }).verdict).toBe('escalate')
+  })
+
+  it('rm of files and sed -i in the worktree are worktree writes, like the Edit tool', () => {
+    expect(judge(RM_SED)).toMatchObject({ verdict: 'allow' })
+    for (const cmd of ['rm pom-yoda-local.xml', 'rm -f pom-yoda-local.xml target/x.class', 'rm -- pom-yoda-local.xml', `rm ${join(wt, 'pom-yoda-local.xml')}`, 'rm ../evidence/old.png']) {
+      expect(judge(cmd).verdict, cmd).toBe('allow')
+    }
+  })
+
+  it('rm of anything else is not', () => {
+    for (const cmd of [
+      'rm -r src',
+      'rm -rf target',
+      'rm -R src',
+      'rm --recursive src',
+      'rm -d src/main',
+      'rm src',
+      'rm .',
+      'rm ../tnh-his-his-ui/app/components/cashier/Counter.vue',
+      'rm ../tnh-his-his-service/../secret.txt',
+      `rm ${join(tmp.dir, 'secret.txt')}`,
+      'rm ../../secret.txt',
+      'rm .git/index',
+      'rm .env',
+      'rm .claude/settings.json',
+      'rm .husky/pre-commit',
+      'rm "$F"',
+      'rm -i pom.xml',
+      'rm ../evidence',
+    ]) {
+      expect(judge(cmd).verdict, cmd).not.toBe('allow')
+    }
+    // Not while the worktree holds links out of the run's folders.
+    expect(judge('rm pom-yoda-local.xml', { ...scope, linksOut: [join(wt, 'docs')] }).verdict).toBe('escalate')
+  })
+
+  it('envFree: the package caches are not looked through (published packages, and past the scan\'s cap live)', () => {
+    writeFileSync(join(tmp.dir, 'home', '.m2', 'repository', 'org', 'x', '.env'), 'A=1\n')
+    expect(envFreeOf(scope)).toBe(true)
+    writeFileSync(join(ui, '.env'), 'A=1\n')
+    expect(envFreeOf(scope)).toBe(false)
+    // Masked on disk for the run: not a real one.
+    expect(envFreeOf({ ...scope, maskedEnv: [join(ui, '.env')] })).toBe(true)
+    rmSync(join(ui, '.env'))
+  })
+})

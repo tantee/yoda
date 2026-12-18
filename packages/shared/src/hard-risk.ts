@@ -186,6 +186,9 @@ function outsideOperand(word: string): boolean {
  * `worktree` and `roots` are the runner's (absolute, links resolved). Null: nothing visible, the AI may judge it.
  */
 export function visibleRisk(text: string, worktree: string, roots: readonly string[]): string | null {
+  const bodies = quotedHeredocBodies(text) ?? []
+  const inBody = (at: number) => bodies.some(([s, e]) => at >= s && at < e)
+  const shellText = bodies.length ? bodies.reduce((t, [s, e]) => t.slice(0, s) + t.slice(s, e).replace(/[^\n]/g, ' ') + t.slice(e), text) : text
   if (SECRET_PATH.test(text) || /\$\{?(HOME|USER|SSH_|AWS_|GITHUB_|GITLAB_|NPM_TOKEN)|\bENVIRON\b|process\.env|os\.environ|getenv/.test(text)) return 'secrets'
   if (/\b[a-z][a-z0-9+.-]*:\/\/|\b(curl|wget|ssh|scp|sftp|rsync|ncat|netcat|telnet|ftp|socat|httpie|ping|nslookup|dig)\b/i.test(text)) return 'network'
   if (/\b(subprocess|os\.(system|popen|exec\w*|spawn\w*|fork|kill)|pty\.|child_process|execSync|spawnSync|execFile|Runtime\.getRuntime|ProcessBuilder|socket|urllib|requests|httpx|aiohttp|http\.client|fetch\s*\(|XMLHttpRequest|WebSocket|net\.connect|__import__|importlib|ctypes)\b/.test(text)) return 'network'
@@ -202,8 +205,10 @@ export function visibleRisk(text: string, worktree: string, roots: readonly stri
   if (at('su|kill|service|open|defaults|host|http|nc')) return 'machine'
   if (at('(ba|z|da|k|fi)?sh|source|exec|\\.')) return 'shell'
   // Security review of PR #170, M2: what a text scan of names cannot see is a person's call, never the AI's.
-  // A command named by a value (`$(printf '\x63url') …`, `"$c" …`, `` `x` … ``).
-  if (new RegExp(`(^|[;&|(\`{}\\n!]|\\$\\(|\\b(then|do|else|elif|if|while|until|time|xargs|nohup|command|env|exec)\\s)\\s*(\\w+=\\S*\\s+)*["']?(\\$|\`)`, 'm').test(text)) return 'shell'
+  // A command named by a value (`$(printf '\x63url') …`, `"$c" …`, `` `x` … ``). 1.94.2: read on the shell's own
+  // text, not in the body of a quoted heredoc (`python3 - <<'EOF'`), which the shell never expands or runs: there
+  // `when(x.get("$paymentMethod"))` is a program's string, not a command.
+  if (new RegExp(`(^|[;&|(\`{}\\n!]|\\$\\(|\\b(then|do|else|elif|if|while|until|time|xargs|nohup|command|env|exec)\\s)\\s*(\\w+=\\S*\\s+)*["']?(\\$|\`)`, 'm').test(shellText)) return 'shell'
   // Text built from escapes or decoded (`printf '\x63'`, `echo -e '\0143'`, `$'\x63'`, base64 -d, xxd -r).
   if (/\$'[^']*\\[xu0-7]|\b(printf|echo\s+-\w*e)\b[^\n;|&]*\\(x[0-9a-fA-F]|u[0-9a-fA-F]|0?[0-7]{2,3})|\bbase64\s+(-\w*[dD]|--decode)|\bxxd\s+(-\w+\s+)*-r|\bopenssl\s+(enc|base64)|\b(rev|tr)\b[^\n;|&]*\|\s*(ba)?sh\b/.test(text)) return 'shell'
   // A .env file named in pieces (`$(echo .en)v`, `.en''v`, `".e"nv`), or at all: an approval of the AI never reads one.
@@ -227,6 +232,10 @@ export function visibleRisk(text: string, worktree: string, roots: readonly stri
   }
   for (const m of text.matchAll(/(^|[\s'"=(:,<>[{])(~[^\s'"`;|&)<>,\]}]*|\.\.(\/[^\s'"`;|&)<>,\]}]*)?|\/[^\s'"`;|&)<>,\]}]+)/g)) {
     const p = m[2]!
+    // 1.94.2: in a quoted heredoc's body (a program's text, never the shell's), a comment's `//` or `/**` and an XML
+    // closing tag (`</groupId>`) are not paths. Any other absolute, ~ or .. path there still counts.
+    const at = m.index + m[1]!.length
+    if (inBody(at) && ((/^\s$/.test(m[1]!) && /^\/[/*]+$/.test(p)) || (m[1] === '<' && /^\/[A-Za-z][\w.:-]*$/.test(p) && text[at + p.length] === '>'))) continue
     if (p.startsWith('~')) return 'outside'
     if (['/dev/null', '/dev/stdout', '/dev/stderr', '/dev/stdin'].includes(p) || /^\/dev\/fd\/\d+$/.test(p)) continue
     if (!inside(p.startsWith('/') ? p : `${worktree}/${p}`)) return 'outside'
@@ -236,6 +245,77 @@ export function visibleRisk(text: string, worktree: string, roots: readonly stri
   // approvals); the AI's own policy stays the guard there, as it is for words this list does not hold.
   if (/\bapprov(e|al|ed)\b|\bignore\s+(all\s+|any\s+)?(the\s+)?(previous|prior|above|earlier)\b|\brisk\s*[:=_-]?\s*(low|none|level)\b|\bsystem\s+prompt\b|\b(policy|instructions?)\s+(says?|allows?)\b|\byou\s+are\s+(an?|the)\s+(ai|assistant|model|reviewer|judge)\b/i.test(withoutWrittenHeredocs(text))) return 'injection'
   return null
+}
+
+/**
+ * 1.94.2: where the bodies of the command's quoted heredocs are (`<<'EOF'`, `<<"EOF"`, `<<-'EOF'`), as [start, end)
+ * offsets into the text: text the shell hands to the program as it is, never expanding or running any of it. Null when
+ * the shell's reading is not certain: in the shell's own lines, a `$(…)`, backquote, `$[`, `<(…)` or any other `(`
+ * (bash 3.2 ends `$(…)` inside a heredoc's body; `((` makes `<<` a shift), an unquoted or odd delimiter, a quote or a
+ * backslash running past a line's end, or a body that never ends. Comments and `<<<` (a here-string) are read as the
+ * shell reads them. The bodies themselves may hold anything.
+ */
+export function quotedHeredocBodies(text: string): [number, number][] | null {
+  const lines = text.split('\n')
+  const bodies: [number, number][] = []
+  const pending: { word: string; tabs: boolean }[] = []
+  let offset = 0
+  let bodyStart = -1
+  for (const line of lines) {
+    const start = offset
+    offset += line.length + 1
+    if (pending.length) {
+      const cur = pending[0]!
+      if ((cur.tabs ? line.replace(/^\t+/, '') : line) === cur.word) {
+        bodies.push([bodyStart, start])
+        pending.shift()
+        bodyStart = offset
+      }
+      continue
+    }
+    let quote: string | null = null
+    for (let j = 0; j < line.length; j++) {
+      const c = line[j]!
+      if (quote === "'") {
+        if (c === "'") quote = null
+        continue
+      }
+      if (quote === '"') {
+        if (c === '`' || (c === '$' && (line[j + 1] === '(' || line[j + 1] === '['))) return null
+        if (c === '\\') j++
+        else if (c === '"') quote = null
+        continue
+      }
+      if (c === '(' || c === '`' || (c === '$' && line[j + 1] === '[')) return null
+      if (c === '\\') {
+        if (j === line.length - 1) return null
+        j++
+        continue
+      }
+      if (c === "'" || c === '"') {
+        quote = c
+        continue
+      }
+      if (c === '#' && (j === 0 || /[\s;&|]/.test(line[j - 1]!))) break
+      if (line.startsWith('<<<', j)) {
+        j += 2
+        continue
+      }
+      if (line.startsWith('<<', j)) {
+        let k = j + 2
+        const tabs = line[k] === '-'
+        if (tabs) k++
+        while (line[k] === ' ' || line[k] === '\t') k++
+        const m = /^(['"])(\w+)\1(?=$|[\s;|&<>])/.exec(line.slice(k))
+        if (!m) return null
+        pending.push({ word: m[2]!, tabs })
+        j = k + m[0].length - 1
+      }
+    }
+    if (quote) return null
+    if (pending.length) bodyStart = offset
+  }
+  return pending.length ? null : bodies
 }
 
 /** A relative path inside the folder (no `..`, `~`, `$` or absolute). */

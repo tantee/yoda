@@ -4,6 +4,52 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.94.2 — 2026-12-18
+
+**The runner's supervisor: python heredoc edits reach Yoda's AI again, `cd` into the round's other checkouts and `rm`
+in the worktree decided without a person.** A live check of 1.94.0 (T-HIS coding round fa6433f3, his-service with
+his-ui beside it) ran its builds and tests through `yoda-check`, committed and pushed through the git broker and
+submitted, but 11 commands still waited for a person. None of them reached the AI: core sent them to a person before
+asking it.
+
+- **Seven python heredocs** that only read and rewrite worktree files (`python3 - <<'EOF' … open(p,'w').write(s)`).
+  The owner's decision (1.87.0) is that a command the rules cannot read goes to the AI unless a hard risk shows; with
+  a real `.env` possibly there, an interpreter run at all is a person's call (`envReachRisk`), and the runner sends
+  `envFree` when it found none. It never did: its scan of the read roots counts the package caches, and
+  `~/.m2/repository` alone passed the scan's 20,000-entry cap, so every interpreter heredoc went to a person on any
+  machine with a Maven, Gradle, npm or pnpm cache. The scan now skips the package caches (read-only copies of
+  published packages, stored by coordinates or content hash; no project's `.env` lives there) and looks at up to
+  200,000 entries per root (node_modules included, as before). Four of the seven also tripped `visibleRisk` on text the
+  shell never reads: a Java comment's `//` and `/**`, the XML closing tag `</groupId>`, and a Java string holding
+  `"$paymentMethod"`. In the body of a quoted heredoc (`<<'EOF'`), which the shell hands over as text, those are no
+  longer read as paths or as a command named by a value. Only when the shell's reading is certain: no `$(…)`,
+  backquote, `$[`, `<(…)` or other `(` in the shell's own lines (bash 3.2 ends `$(…)` inside a heredoc's body), a
+  quoted delimiter, no quote or backslash running past a line's end, every body ended. Every other rule still reads
+  the whole text, bodies included (a path outside, the network, a process API, secrets, a delete).
+- **`cd ../tnh-his-his-ui && grep …`** (twice). `cd <the worktree or one of the round's other checkouts> && <reads>`
+  is judged from that folder: each path resolved from there, only commands that read (ls, cat, grep, head, sed
+  without `-i`, find, …), no sandbox rewrite, no writes but the run's output folders. After a `;`, `||`, `&` or a
+  newline the rest must also be allowed from the worktree (where it runs when the cd fails). git after `cd` is refused
+  with the reason: the runner's git is pinned to the run's own repository whatever folder the shell is in, so the
+  live `cd ../tnh-his-his-ui && git log --oneline -8` showed his-service's history, not his-ui's. Any other cd is
+  judged as before.
+- **`rm pom-yoda-local.xml ; sed -i '' …`.** `sed -i` on worktree files was already allowed (1.84.1); `rm` was not a
+  command the runner's policy decided. Removing files (`rm`, `rm -f`, `-v`) in the worktree or the run's output
+  folders is now a worktree write, like the Edit tool: not recursive, not a folder, not git's, Claude Code's, a hook's
+  or a credential file, not a value nobody knows, and not while the worktree holds links out of the run's folders.
+- **The agent is told** to edit files with Edit, MultiEdit and Write rather than a script that rewrites them, that
+  `sed -i` and `rm <file>` run without asking, to read another checkout by its path, and never to run git after `cd`.
+- Every hard-risk rule stays: the network, secrets, installs, writes outside the run's folders and destructive git
+  still go straight to a person. Tests are built from the round's own commands
+  (`packages/shared/test/hard-risk-round-fa6433f3.test.ts`, the runner's supervisor tests).
+- **Not changed, expected by the policy:** the runner refused the agent's Bash call that read its own session's saved
+  tool output under `~/.claude/projects/<the worktree>/<session>/tool-results/` (a `search_knowledge` result too large
+  for Claude Code to show inline, so it showed a preview and saved the whole to a file). That folder is Claude Code's,
+  outside the run's folders (the worktree, the round's checkouts, the output folders, the package caches and the run's
+  background-task folder), and the policy refuses every read outside them. The cost is that the agent sees only the
+  preview of a very large result; reading this run's own `tool-results` folder (as 1.84.1 did for its background
+  tasks' output) is a possible follow-up, not part of this release.
+
 ## 1.95.1 — 2026-12-18
 
 **Workspace documents show their flows as diagrams, and items started before 1.92.0 can turn the design workspace

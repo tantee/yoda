@@ -595,7 +595,8 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
     const purpose = typeof req.input.description === 'string' ? req.input.description.slice(0, 500) : undefined
     // Security review L4: without Claude Code's id, a fresh key (one approval answers one call, never a later same one).
     const requestKey = (req.tool_use_id ?? `call:${randomUUID()}`).slice(0, 200)
-    // The cwd is always the worktree (L3): `cd` is never allowed by the policy, and Claude Code returns there after each
+    // The cwd is always the worktree (L3): the policy allows a `cd` only before reads it judges itself (1.94.2, never sent
+    // here), and Claude Code returns there after each
     // command (CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR); a command line with a cd in it is shown to the decider whole.
     const binding = approvalBinding({ runId, tool, command, cwd: '.' })
     const deadline = Math.min(agentUntil - 60_000, Date.now() + cfg.approvalWaitMinutes * 60_000)
@@ -968,6 +969,8 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
     // template's filled copy goes to out/ beside it and is handed back.
     let stepFiles: { written: StepFile[]; failed: string[] } = { written: [], failed: [] }
     const extraDirs: { path: string; writable: boolean }[] = []
+    // 1.94.2: the round's other checkouts (upstream repositories): the agent may cd into one to read it.
+    const checkouts: string[] = []
     if (pack.files.length) {
       stepIn = join(cfg.workRoot, runId, 'in')
       stepFiles = await copyStepFiles(core, runId, stepIn, pack.files, onRun, log)
@@ -1025,6 +1028,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
             const ws = await withRepoLock(u.path, () => prepareReadOnly(cfg, r, u.ref, { runId }))
             agentSpaces.push({ key: u.path, ws })
             extraDirs.push({ path: ws.dir, writable: false })
+            checkouts.push(ws.dir)
             upstream.push({ path: u.path, dir: relative(dir, ws.dir), at: ws.at, fellBack: ws.fellBack, from: u.from, mrUrl: u.mrUrl, contracts: await contractFiles(ws.dir) })
             log(`run ${runId}: upstream ${u.path} at ${ws.at}${ws.fellBack ? ` (${u.ref} is gone; its default branch instead)` : ''}`)
           } catch (err) {
@@ -1181,6 +1185,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
             roots,
             home: agentHome,
             runId,
+            ...(checkouts.length ? { checkouts } : {}),
             writable: [dir, ...extraDirs.filter((d) => d.writable).map((d) => d.path)],
             bashDenials: codeBashDenials(cfg.disallowedTools, { push: !!gitBroker }),
             ...(gitBroker && repo.defaultBranch ? { gitBroker: { branch: pack.code.branch, defaultBranch: repo.defaultBranch } } : {}),
