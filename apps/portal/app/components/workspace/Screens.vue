@@ -2,7 +2,7 @@
 import { computed, inject, onBeforeUnmount, ref, useDateFormat, useI18n, watch } from '#imports'
 import { shown, WORKSPACE_HEARTBEAT_MS, type WorkspaceMockDoc, type WorkspaceModel, type ScreenPin, type ScreenPinInput, type WorkspaceScreenRound, type WsChange } from '@yoda/shared'
 import { clickThrough, pinsOfScreen, screenRows } from '~/utils/mockFrame'
-import { WORKSPACE_TEAM } from '~/utils/workspaceTeam'
+import { handIdle, WORKSPACE_TEAM } from '~/utils/workspaceTeam'
 
 /**
  * The mock UI tab (หน้าจอจำลอง, requirements workspace §4.3, §8): the screens of the version on the left with the
@@ -103,6 +103,17 @@ const team = inject(WORKSPACE_TEAM, null)
 const lockOf = (key: string) => team?.part.value?.screenLocks.find((l) => l.screenKey === key && !l.mine) ?? null
 const locked = ref<{ holder: string; canTakeOver: boolean } | null>(null)
 let lockTimer: ReturnType<typeof setInterval> | null = null
+// Review of #193, L2 (1.98.1): the last input anywhere on the page while the hand editor is open.
+let lastInput = Date.now()
+const INPUT_EVENTS = ['pointerdown', 'pointermove', 'keydown', 'wheel'] as const
+const onInput = () => (lastInput = Date.now())
+function watchInput(on: boolean) {
+  if (typeof window === 'undefined') return
+  for (const ev of INPUT_EVENTS) {
+    if (on) window.addEventListener(ev, onInput, { capture: true, passive: true })
+    else window.removeEventListener(ev, onInput, { capture: true })
+  }
+}
 async function startEdit(takeOver = false) {
   const r = row.value?.ready
   if (!r || !doc.value || doc.value.id !== r.id || !selected.value) return
@@ -123,19 +134,25 @@ watch(editing, (now, before) => {
   if (before && before.screen !== now?.screen) team?.unlockScreen(before.screen)
   if (lockTimer) clearInterval(lockTimer)
   lockTimer = null
+  watchInput(false)
   team?.report({ tab: 'screens', elementId: now?.screen ?? null, editing: !!now })
   if (!now || !team) return
+  lastInput = Date.now()
+  watchInput(true)
   // The editor's heartbeat keeps the lock; when someone took it over, the editor says so (its edits stay to copy).
   lockTimer = setInterval(async () => {
     // A hidden tab lets the lock run out (2 minutes), so an editor left open overnight frees the screen (review of
     // #193, L2); the next refresh when the tab shows again takes it back if nobody else did.
     if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+    // A visible tab nobody touched for a while does the same (1.98.1); the next input takes it back the same way.
+    if (handIdle(lastInput, Date.now())) return
     const res = await team.lockScreen(now.screen)
     if (!res.ok) handError.value = t('workspace.team.locked', { name: res.holder })
   }, WORKSPACE_HEARTBEAT_MS)
 })
 onBeforeUnmount(() => {
   if (lockTimer) clearInterval(lockTimer)
+  watchInput(false)
   if (editing.value) team?.unlockScreen(editing.value.screen)
 })
 function saveHand(html: string) {

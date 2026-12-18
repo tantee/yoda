@@ -3,6 +3,7 @@ import { StepProgress, WORKSPACE_HEARTBEAT_MS, WORKSPACE_POLL_MS, WorkspacePrese
 import { z } from 'zod'
 import { workspaceErrorKey } from '~/utils/workspace'
 import { liveAction, WORKSPACE_TEAM, type ScreenLockResult } from '~/utils/workspaceTeam'
+import { afterEdit, editBase, type EditBase, type OwnEdit } from '~/utils/editQueue'
 
 /**
  * The requirements workspace (1.89.0, docs/design/requirements-workspace.md): reads core and wires the screen's
@@ -294,30 +295,22 @@ async function send(text: string, mentions: string[] = []) {
   }
 }
 
-/**
- * This page's edits go out one after another (1.97.0). Each names the head and revision the page showed when the edit
- * was made (security review of #193, L5: a teammate's newer version read in between must not become the base of an
- * edit built on the older one, or the clash check would not see it). An edit made on the same state as this page's
- * previous edit goes on top of that edit's result, so this page's own quick edits still apply on top of each other;
- * an edit from another tab still on what the head was before one of these folded into it is checked by core
- * (security re-review of PR #187, N1).
- */
-type EditBase = { base: number; rev: string }
+/** This page's edits go out one after another, each on the state it was made on (`utils/editQueue.ts`). */
 let edits: Promise<void> = Promise.resolve()
-let lastOwn: { from: EditBase; to: EditBase } | null = null
+let lastOwn: OwnEdit | null = null
 function edit(ops: WsOp[], done: (ok: boolean) => void) {
-  const at = view.value ? { base: view.value.headN, rev: view.value.headRev } : null
+  const at: EditBase | null = view.value ? { base: view.value.headN, rev: view.value.headRev, line: line.value ?? null } : null
   edits = edits.then(() => sendEdit(ops, done, at))
 }
 
 async function sendEdit(ops: WsOp[], done: (ok: boolean) => void, at: EditBase | null) {
   if (!view.value || !at) return done(false)
-  const use = lastOwn && lastOwn.from.base === at.base && lastOwn.from.rev === at.rev ? lastOwn.to : at
+  const use = editBase(lastOwn, at)
   saving.value = true
   editError.value = ''
   try {
-    const r = await api<{ n: number | null; problems: string[]; workspace: WorkspaceFullView }>(`/workspaces/${id}/ops`, { method: 'POST', body: { base: use.base, rev: use.rev, ops, alternativeId: line.value } })
-    lastOwn = { from: at, to: { base: r.workspace.headN, rev: r.workspace.headRev } }
+    const r = await api<{ n: number | null; problems: string[]; onBase?: boolean; rev?: string | null; workspace: WorkspaceFullView }>(`/workspaces/${id}/ops`, { method: 'POST', body: { base: use.base, rev: use.rev, ops, alternativeId: use.line } })
+    lastOwn = afterEdit(at, use, r)
     take(r.workspace, true)
     done(true)
   } catch (e) {

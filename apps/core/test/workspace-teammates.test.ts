@@ -132,6 +132,13 @@ describe('workspace teammates', { timeout: 60_000 }, () => {
     const edited = await edit(dev, ws.id, mine.headN)
     expect(edited.statusCode, edited.body).toBe(200)
     const v = (edited.json() as { n: number; workspace: WorkspaceFullView }).workspace
+    // Re-review of #193, N1: the edit went straight onto the page's version; its revision is the new head's.
+    expect(edited.json()).toMatchObject({ onBase: true, rev: v.headRev })
+    // Sent again from the revision the fold rewrote: taken in (no clash), but not on the base, so the page must not
+    // chain its next queued edit onto it.
+    const stale = await call(dev, 'POST', `/workspaces/${ws.id}/ops`, { base: v.headN, rev: mine.headRev, ops: [{ op: 'add', kind: 'screen', fields: { title: 'อีกหน้า', stories: ['US-1'], states: [{ id: 'list', label: 'มีนัด' }] } }] })
+    expect(stale.statusCode, stale.body).toBe(200)
+    expect(stale.json()).toMatchObject({ onBase: false })
     expect(v.versions.find((x) => x.n === v.headN)).toMatchObject({ authorId: dev.id, source: 'edit' })
     expect(v.editedSinceAgreed.names).toEqual(expect.arrayContaining(['dev']))
 
@@ -443,6 +450,12 @@ describe('workspace teammates', { timeout: 60_000 }, () => {
     expect((await call(pm, 'POST', `/workspaces/${ws.id}/turn/stop`)).statusCode).toBe(200)
     expect(t.signal.aborted).toBe(true)
     t.done()
+    // Re-review of #193, N4: an untracked slot this young may be a turn between taking it and tracking it: kept.
+    const young = await call(dev, 'POST', `/workspaces/${ws.id}/turn/stop`)
+    expect(young.statusCode).toBe(409)
+    expect(young.json()).toMatchObject({ reason: 'turn_starting' })
+    expect((await view(dev, ws.id)).turn).not.toBeNull()
+    await db.update(workspaces).set({ turnStartedAt: sql`now() - interval '1 minute'` }).where(eq(workspaces.id, ws.id))
     expect((await call(dev, 'POST', `/workspaces/${ws.id}/turn/stop`)).statusCode).toBe(200)
     expect((await view(dev, ws.id)).turn).toBeNull()
     expect((await call(dev, 'POST', `/workspaces/${ws.id}/turn/stop`)).json()).toMatchObject({ reason: 'no_turn' })

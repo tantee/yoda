@@ -274,6 +274,7 @@ export function workspaceErrorKey(reason: string | undefined, status?: number): 
   if (reason === 'team_full') return 'workspace.team.error.full'
   if (reason === 'screen_locked') return 'workspace.team.error.screenLocked'
   if (reason === 'no_turn') return 'workspace.team.error.noTurn'
+  if (reason === 'turn_starting') return 'workspace.team.error.turnStarting'
   if (reason === 'rev_required') return 'workspace.team.error.revRequired'
   if (reason === 'rate_limited') return 'workspace.error.tooFast'
   if (reason === 'too_many_versions') return 'workspace.error.tooManyVersions'

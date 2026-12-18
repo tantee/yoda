@@ -315,7 +315,7 @@ async function syncOwner(ctx: WorkCtx, ws: WorkspaceRow): Promise<void> {
   }
 }
 
-onRecordedEvent(async (ctx, e) => {
+onRecordedEvent(['task.assigned', 'task.unassigned', 'task.outside_cleared', 'workspace.opened', 'workspace.task_changed', 'workspace.enabled'], async (ctx, e) => {
   // Security review of #193, M2: a task taken from its assignee (a role or membership removed, the item moved, handed
   // to the AI) leaves its workspaces with no owner, so the next assignee does not bring the removed person back as a
   // kept teammate. The owner is kept as a teammate only when an assignment replaces them.
@@ -483,6 +483,9 @@ export async function pruneScreenLocks(db: Db): Promise<number> {
 // ---------------------------------------------------------------------------------------------------------------
 // The running AI turn: who asked, stopping it
 
+/** A slot younger than this with no turn here is a turn about to register, not a lost one (re-review N4). */
+export const TURN_STARTING_MS = 10_000
+
 const turns = new Map<string, Set<{ personId: string | null; ctl: AbortController }>>()
 
 /**
@@ -536,8 +539,16 @@ export async function stopTurn(deps: WorkDeps, me: Me, id: string): Promise<void
   const n = stopTurns(ws0.id)
   await runWork(deps, { id: me.id, kind: 'person' }, async (ctx) => {
     // No turn here (lost in a crash): its slot is freed, only if it is still the slot read above (M1: a turn that
-    // started meanwhile keeps its own).
-    if (!n) await ctx.tx.update(workspaces).set({ turnStartedAt: null, turnPersonId: null }).where(and(eq(workspaces.id, ws0.id), sql`date_trunc('milliseconds', ${workspaces.turnStartedAt}) = ${ws0.turnStartedAt!.toISOString()}::timestamptz`))
+    // started meanwhile keeps its own) and older than a few seconds (re-review N4: a draft that has just taken the
+    // slot registers right after; a lost turn's slot is from before the restart).
+    if (!n) {
+      const freed = await ctx.tx
+        .update(workspaces)
+        .set({ turnStartedAt: null, turnPersonId: null })
+        .where(and(eq(workspaces.id, ws0.id), sql`date_trunc('milliseconds', ${workspaces.turnStartedAt}) = ${ws0.turnStartedAt!.toISOString()}::timestamptz`, sql`${workspaces.turnStartedAt} < now() - make_interval(secs => ${TURN_STARTING_MS / 1000})`))
+        .returning({ id: workspaces.id })
+      if (!freed.length) throw invalidState('turn_starting')
+    }
     await recordEvent(ctx, { type: 'workspace.turn_stopped', projectId: ws0.projectId, workItemId: ws0.workItemId, taskId: ws0.taskId, payload: { workspaceId: ws0.id, personId: ws0.turnPersonId } })
   })
   if (!n) publishTurn(deps, ws0, 'ended', ws0.turnPersonId)

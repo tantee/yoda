@@ -36,6 +36,7 @@ import { scheduleKnowledgeRefresh } from '../agent-tasks/refresh.js'
 import { purgeAiFailures } from '../ai/failures.js'
 import { pruneTranslations } from '../ai/language.js'
 import { closeExpired, pruneScreenLocks } from '../workspace/team.js'
+import { runEach } from './each.js'
 import { translateApprovalTexts } from '../runners/tool-approvals.js'
 import { runLightAgentTask } from '../agent-tasks/light.js'
 import { queueDueImports, runImport } from '../infra/collect.js'
@@ -199,24 +200,36 @@ export async function registerJobHandlers(deps: Pick<AppDeps, 'db' | 'ai' | 'bus
     const r = await purgeExpired(deps, new Date())
     if (r.media || r.logs) console.info(`defect-retention: purged ${r.media} media and ${r.logs} log files`)
   })
-  await deps.jobs.work('defect-orphan-sweep', async () => {
-    // Agent sessions of runs that ended long ago (the task page's "การทำงานของ agent") go first: an orphan
-    // sweep that fails must not keep them.
-    const steps = await pruneSessions(deps.db, new Date())
-    if (steps) console.info(`defect-orphan-sweep: removed ${steps} old run session steps`)
-    const n = await sweepOrphans(deps, new Date())
-    if (n) console.info(`defect-orphan-sweep: removed ${n} orphaned objects`)
-    // Yoda Reporter token rows nothing needs any more ride along with the nightly sweep.
-    await pruneTokens(deps.db, new Date())
-    // The AI failure log keeps 30 days (1.40).
-    const failures = await purgeAiFailures(deps.db)
-    if (failures) console.info(`defect-orphan-sweep: removed ${failures} old AI failure log rows`)
-    // 1.84.0: cached translations keep 90 days (one is cheap to make again).
-    await pruneTranslations(deps.db)
-    // 1.98.0 (security review of #193, B1 and L1): previous owners whose 7 days ran out leave the team, and screen locks
-    // nobody has refreshed for a day go.
-    const expired = await closeExpired(deps.db)
-    if (expired) console.info(`defect-orphan-sweep: ended ${expired} expired workspace teammate row(s)`)
-    await pruneScreenLocks(deps.db)
-  })
+  await deps.jobs.work('defect-orphan-sweep', () =>
+    // Each step on its own (re-review of #193, N3): an orphan that cannot be deleted must not keep the cheap database
+    // prunes from running every night.
+    runEach('defect-orphan-sweep', [
+      // Agent sessions of runs that ended long ago (the task page's "การทำงานของ agent").
+      ['run sessions', async () => {
+        const steps = await pruneSessions(deps.db, new Date())
+        if (steps) console.info(`defect-orphan-sweep: removed ${steps} old run session steps`)
+      }],
+      // Yoda Reporter token rows nothing needs any more.
+      ['reporter tokens', () => pruneTokens(deps.db, new Date())],
+      // The AI failure log keeps 30 days (1.40).
+      ['AI failures', async () => {
+        const failures = await purgeAiFailures(deps.db)
+        if (failures) console.info(`defect-orphan-sweep: removed ${failures} old AI failure log rows`)
+      }],
+      // 1.84.0: cached translations keep 90 days (one is cheap to make again).
+      ['translations', () => pruneTranslations(deps.db)],
+      // 1.98.0 (security review of #193, B1 and L1): previous owners whose 7 days ran out leave the team, and screen
+      // locks nobody has refreshed for a day go.
+      ['workspace teammates', async () => {
+        const expired = await closeExpired(deps.db)
+        if (expired) console.info(`defect-orphan-sweep: ended ${expired} expired workspace teammate row(s)`)
+      }],
+      ['screen locks', () => pruneScreenLocks(deps.db)],
+      // Last: deleting stored objects is the step that can keep failing (a bucket policy, permissions).
+      ['orphaned objects', async () => {
+        const n = await sweepOrphans(deps, new Date())
+        if (n) console.info(`defect-orphan-sweep: removed ${n} orphaned objects`)
+      }],
+    ]),
+  )
 }

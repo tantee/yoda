@@ -9,11 +9,12 @@ import { viewerClosed, viewerOpened } from '../live/viewers.js'
 const PING_MS = 25_000
 
 /**
- * 1.98.0 (security review of #193, L3): a workspace turn's progress and the teammates' presence go to the project's
- * staff several times a second; each stream remembers its project check for these for a few seconds instead of asking
- * the database per event. Every other event still checks at once (a removed member stops getting them at once).
+ * 1.98.0 (security review of #193, L3): the teammates' presence, the running turn and the screen locks go to the
+ * project's staff several times a minute; each stream remembers its project check for these for a few seconds instead
+ * of asking the database per event. They carry ids and names only. An AI turn's progress (its plan, steps and
+ * reasoning) is checked per event, so a person who loses the project stops getting it at once (re-review N2, 1.98.1).
  */
-const FREQUENT = new Set<string>(['ai_step.progress', 'workspace.presence', 'workspace.turn', 'workspace.screen_lock'])
+export const FREQUENT = new Set<string>(['workspace.presence', 'workspace.turn', 'workspace.screen_lock'])
 const SEEN_MS = 15_000
 type SeenCache = Map<string, { ok: boolean; at: number }>
 async function seenProject(db: Db, me: Me, projectId: string, seen: SeenCache): Promise<boolean> {

@@ -71,6 +71,17 @@ export function mentionsIn(text: string, picked: readonly { personId: string; na
   return [...new Set(picked.filter((p) => p.name && text.includes(`@${p.name}`)).map((p) => p.personId))].slice(0, 8)
 }
 
+/**
+ * 1.98.1 (review of #193, L2): a hand editor left open in a visible tab with nobody at it stops keeping its screen's
+ * lock after this long without input, so the lock runs out (2 minutes) and a teammate may take the screen.
+ */
+export const HAND_IDLE_MS = 15 * 60_000
+
+/** Whether the hand editor has gone without input long enough to let its lock run out. */
+export function handIdle(lastInput: number, now: number): boolean {
+  return now - lastInput >= HAND_IDLE_MS
+}
+
 export type ScreenLockResult = { ok: true } | { ok: false; holder: string; canTakeOver: boolean }
 
 /** What the workspace page gives the screens below it. */
