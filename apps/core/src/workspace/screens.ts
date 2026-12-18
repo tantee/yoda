@@ -958,6 +958,22 @@ const ScreensJson = z.object({
 const unzipAsync = (data: Uint8Array, filter: (f: { name: string; originalSize: number }) => boolean) =>
   new Promise<Unzipped>((resolve, reject) => unzip(data, { filter }, (err, out) => (err ? reject(err) : resolve(out))))
 
+/**
+ * A runner's prototype zip read into its files (paths without the leading `prototype/`); empty when it is too large.
+ * Unzipped off the event loop (fflate's workers): no entry bigger than 5 MB, 40 MB in all, 500 entries (a zip bomb
+ * stops here).
+ */
+export async function prototypeEntries(storage: Storage, zip: { storageKey: string; sizeBytes: number }): Promise<Map<string, Uint8Array>> {
+  if (zip.sizeBytes > PROTOTYPE_MAX_BYTES) return new Map()
+  const bytes = await readAll(await storage.get(zip.storageKey), PROTOTYPE_MAX_BYTES)
+  let total = 0
+  const raw = await unzipAsync(new Uint8Array(bytes), (f) => {
+    total += f.originalSize
+    return f.originalSize <= 5 * 1024 * 1024 && total <= 40 * 1024 * 1024 && !f.name.endsWith('/')
+  })
+  return new Map(Object.entries(raw).slice(0, 500).map(([k, v]) => [k.replace(/^prototype\//, ''), v]))
+}
+
 /** Pending runner rounds of a workspace with their task's state (cheap: one query). */
 async function pendingRunnerRounds(db: Conn, workspaceId: string) {
   return db
@@ -1042,17 +1058,7 @@ async function importTaskRounds(deps: WorkDeps & { storage: Storage }, ws: Works
       .from(attachments)
       .where(and(eq(attachments.agentTaskId, taskId), isNull(attachments.purgedAt)))
     const zip = files.find((f) => f.fileName === 'prototype.zip')
-    let entries = new Map<string, Uint8Array>()
-    if (zip && zip.sizeBytes <= PROTOTYPE_MAX_BYTES) {
-      const bytes = await readAll(await deps.storage.get(zip.storageKey), PROTOTYPE_MAX_BYTES)
-      let total = 0
-      // Off the event loop (fflate's workers). No entry bigger than 5 MB, 40 MB in all, 500 entries (a zip bomb stops here).
-      const raw = await unzipAsync(new Uint8Array(bytes), (f) => {
-        total += f.originalSize
-        return f.originalSize <= 5 * 1024 * 1024 && total <= 40 * 1024 * 1024 && !f.name.endsWith('/')
-      })
-      entries = new Map(Object.entries(raw).slice(0, 500).map(([k, v]) => [k.replace(/^prototype\//, ''), v]))
-    }
+    const entries = zip ? await prototypeEntries(deps.storage, zip) : new Map<string, Uint8Array>()
     const listed = entries.get('screens.json') ? ScreensJson.safeParse(JSON.parse(Buffer.from(entries.get('screens.json')!).toString('utf8') || '{}')) : null
     for (const r of rounds) {
       const k = runnerKey(r.key)

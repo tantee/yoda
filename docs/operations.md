@@ -1640,16 +1640,11 @@ Runners work the AI tasks that need a repository; see [docs/development.md, "Run
   the ones they added in `agentToolsAuto`. **Only tags whose commands run in the sandbox container are added by
   themselves** (security review of PR #194, B1): `browser` when Docker or Podman answers (`docker info`, `podman
   info`), has or pulls `mockupImage` (pinned by digest) and runs it as the renderer does (`--network none`,
-  `verifyMemory`, `verifyCpus`, `--pids-limit`, the runner's user: `--user <uid>:<gid>` on a rootful engine, `--user 0:0` on
-  rootless Docker and for a runner that is root (1.99.3: named, for images that are not root by default, like the office
-  image), `--userns=keep-id` on rootless Podman) with Playwright's Chromium headless writing a page into the
+  `verifyMemory`, `verifyCpus`, `--pids-limit`, the runner's user: `--user <uid>:<gid>` on a rootful engine, none on
+  rootless Docker, `--userns=keep-id` on rootless Podman) with Playwright's Chromium headless writing a page into the
   mounted folder as a file the runner's user owns; `python`, `node` and `office` as `["sandbox"]` when the engine runs
   the command in the tag's image (`toolImages`; defaults: the digest-pinned `python:3.12-bookworm` and
-  `node:22-bookworm`, and since 1.99.3 for office the release's own `ghcr.io/tantee/yoda/office@sha256:…`, built from
-  `ops/office`: LibreOffice headless, pandoc, the tlwg and Noto Thai fonts, Office's Thai font names mapped to them;
-  a runner built from source has none). The office probe is a real conversion as the sandbox runs it: pandoc turns
-  Thai markdown into a docx, `soffice --headless --convert-to pdf` turns that into a PDF, and the PDF must embed a
-  Thai font (`ops/office/probe.sh`, the same script the release runs in the image it builds). An agent task that needs a sandboxed tag gets
+  `node:22-bookworm`; office has none, so it needs an owner's image). An agent task that needs a sandboxed tag gets
   `yoda-check run <command>` (`Bash(yoda-check run:*)`, check-tool.ts): the tag's image with no network, no
   capabilities, the checks' limits and timeout, the run folder read-only (its checkouts too) and only `out/` writable,
   the run's `.env` files masked, nothing of the home, credentials or git directories; with no engine the task goes

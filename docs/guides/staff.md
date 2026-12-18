@@ -707,8 +707,19 @@ The design step can ask a runner to design the screens and show them as pictures
   opens every screen in a headless browser at desktop (1440 px) and phone (390 px) widths **in its sandbox
   container**, with no network and no credentials, and hands back the screenshots, the prototype as a zip, a short
   click-through video and a design note (screens, fields, states, validations, open questions).
-- **The gallery.** The result shows the screens desktop and phone side by side. Click a picture to see it large with
-  its comments; anyone on the project can comment on a picture while the result is shown.
+- **The gallery.** The result shows the screens desktop and phone side by side, numbered, as many across as the page
+  has room for. Anyone on the project can comment on a picture while the result is shown.
+- **The viewer (1.99.4).** Click a picture to open it at full resolution in a viewer that takes nearly the whole
+  screen. **พอดีความกว้าง** (fit width, the default; a phone picture at its real size) and **100%** set the zoom, so
+  is the zoom box (− / +); Ctrl or ⌘ + the mouse wheel (or a trackpad or touch pinch) zooms where the pointer is,
+  and the wheel alone or a drag moves the picture. A double-click switches between fit width and 100 % there.
+  **←** / **→** (or the arrows on the sides, or the screen list under *หน้าจอ n / N*) go to the other screens on the
+  same device; the **เดสก์ท็อป** / **มือถือ** toggle switches the device; **+**, **−**, **0** (100 %) and **F** (fit)
+  zoom; **Esc** closes it (not while a comment is being typed). The comments are in a side panel that **คอมเมนต์**
+  folds away (the browser remembers it); on a narrow screen they are under the picture. **เปิดภาพต้นฉบับ** opens the
+  PNG in a new tab; **เปิดต้นแบบ (คลิกได้)** opens that screen of the prototype in a new tab, in the same safe frame
+  as the design workspace's mock screens (the prototype's scripts off): links between its pages move to the other
+  screen, with the screen list and a desktop / phone toggle on top.
 - **แก้ตามคอมเมนต์.** Press it (the person who asked, a PM, an admin, or for a workflow step its role) to send the open
   comments, and an optional note, back as a new round (*รอบที่ 2*, …, at most 6). The runner that made the round
   gets it first and continues the same folder and agent session; after the runner-affinity window any runner may

@@ -4,6 +4,31 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.100.1 — 2026-12-19
+
+**UI mockups you can read: a full-screen viewer, bigger thumbnails, and the clickable prototype.** No migration; no
+runner change.
+
+- **The viewer.** A screenshot opens at full resolution in a viewer that takes nearly the whole screen (it was about
+  450 px wide beside the comment box). Fit to width (the default; a phone screenshot, taken at 2×, at the phone's
+  real size), 100 %, zoom − / +, Ctrl or ⌘ + wheel and pinch zoom at the pointer, drag or the wheel to move, a
+  double-click to switch fit / 100 %. ← / → walk the screens on the same device (wrapping round), a toggle switches
+  desktop / phone, a menu jumps to any screen; + − 0 F zoom and Esc closes (not while a comment is typed).
+- **Comments without the squeeze.** They sit in a side panel that folds away (remembered on the browser), under the
+  picture on a narrow screen; the toolbar is icon-only on a phone.
+- **Links.** *เปิดภาพต้นฉบับ* opens the PNG in a new tab (never an SVG at the portal's address). *เปิดต้นแบบ
+  (คลิกได้)* opens that screen of the task's `prototype.zip` on a new page, `/agent-tasks/:id/prototype?screen=`,
+  in the design workspace's sandboxed mock frame. Core builds the page as the design workspace imports a runner's
+  round: stylesheets and pictures inlined, sanitized in the worker thread (scripts, handlers and outside links
+  gone), real-looking identifiers and the team's emails masked, Yoda's CSP and script only. A link to another page
+  of the prototype becomes a click-through, so the prototype is clickable from screen to screen. New endpoint
+  `GET /agent-tasks/:id/prototype?screen=` (staff who see the project; 404 without a prototype or screen; 429 when
+  the page workers are busy); built pages are kept per file, screen and language (24 at most).
+- **The gallery** lays the screens out in a grid that uses the page's width (a desktop thumbnail about 400–560 px
+  wide, was 240), numbered, with a device mark on each picture.
+- Fixed: the comment's delete button showed the raw key `common.delete` (the key was missing; also on the baseline
+  scope page).
+
 ## 1.100.0 — 2026-12-19
 
 **The design's API is more than REST, and easy to read.** A design workspace now models the API in the style the
