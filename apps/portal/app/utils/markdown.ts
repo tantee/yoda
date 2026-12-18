@@ -77,7 +77,7 @@ export function renderMarkdownDoc(src: string): { html: string; headings: Knowle
   return { html: md.renderer.render(tokens, md.options, env), headings }
 }
 
-/** A document cut at its diagrams (1.94.3): HTML as `renderMarkdown` makes it, and the Mermaid of each diagram. */
+/** A document cut at its diagrams (1.95.1): HTML as `renderMarkdown` makes it, and the Mermaid of each diagram. */
 export type MarkdownSegment = { kind: 'html'; html: string } | { kind: 'mermaid'; code: string }
 
 /**
@@ -90,7 +90,7 @@ export const MARKDOWN_DIAGRAM_TOTAL_CHARS_MAX = 150_000
 
 /**
  * The Markdown of a workspace document (the SRS, the design document) cut at its ```` ```mermaid ```` blocks, so the
- * reader sees diagrams, not their source (1.94.3). Only a fenced block at the top level whose info is exactly
+ * reader sees diagrams, not their source (1.95.1). Only a fenced block at the top level whose info is exactly
  * `mermaid` is a diagram (one inside a list or a quote stays code), and only up to the limits above. The diagram is
  * drawn by WorkspaceMermaid, under the same guards as in the workspace: mermaidCodeSafe refuses code with shape
  * data, a directive (even inside a label), front matter, a click/href/callback statement or an address outside a

@@ -684,7 +684,7 @@ export const Task = z.object({
    */
   draftWorkspace: WorkspaceKind.optional(),
   /**
-   * 1.94.3, task detail (staff only): the workspace this task may turn on (`POST /tasks/:id/workspace/enable`): the
+   * 1.95.1, task detail (staff only): the workspace this task may turn on (`POST /tasks/:id/workspace/enable`): the
    * requirements workspace on an item from before 1.89.0, the design workspace on one from before 1.92.0 (the SA step's
    * design draft, review or approval). Absent when it is on already or the task cannot turn it on now.
    */
@@ -1216,7 +1216,7 @@ export const WorkItemDetail = WorkItem.extend({
     .nullable()
     .default(null),
   /**
-   * 1.94.3: the item's workspaces, and where its workflow has the design workspace: `workspace` (a step's tasks have it,
+   * 1.95.1: the item's workspaces, and where its workflow has the design workspace: `workspace` (a step's tasks have it,
    * items started on 1.92.0 or later of New feature and Software change), `enable` (a design step from before 1.92.0:
    * turned on from that step's tasks), `none` (no design step). `designStep` names the step, null with `none`.
    */

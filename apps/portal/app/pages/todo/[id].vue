@@ -50,7 +50,7 @@ async function enableWorkspace() {
     const r = await api<{ id: string }>(`/tasks/${id}/workspace/enable`, { method: 'POST' })
     await navigateTo(`/workspaces/${r.id}`)
   } catch (e) {
-    // 1.94.3: the design's AI draft before its review is open, or a design another live task holds, says so.
+    // 1.95.1: the design's AI draft before its review is open, or a design another live task holds, says so.
     const reason = (e as { data?: { reason?: string } }).data?.reason
     const design = workspaceKind.value === 'design'
     workspaceError.value = t(
@@ -111,7 +111,7 @@ const isDecision = computed(() => task.value?.type === 'review' || task.value?.t
 const canRaise = computed(() => staff.value && active.value && (isAssignee.value || canManage.value))
 const isSa = computed(() => !!project.value?.members.some(m => m.personId === me.value?.id && m.roles.includes('SA')))
 /**
- * 1.90.3 / 1.94.3: core says which workspace this task may turn on (`enableWorkspace`: the requirements workspace on an
+ * 1.90.3 / 1.95.1: core says which workspace this task may turn on (`enableWorkspace`: the requirements workspace on an
  * item from before 1.89.0, the design workspace on one from before 1.92.0); its PM, an admin or its assignee, and for a
  * design an SA of the project too, may press it.
  */
@@ -315,7 +315,7 @@ const designInput = computed(() => {
   return inputs.find(i => i.kind === 'design') ?? inputs[inputs.length - 1] ?? null
 })
 const designText = computed(() => designInput.value?.result.text ?? '')
-/** 1.94.3: a document handed in from a workspace (the hand-off alone sets `result.workspace`) shows its diagrams drawn. */
+/** 1.95.1: a document handed in from a workspace (the hand-off alone sets `result.workspace`) shows its diagrams drawn. */
 const designDiagrams = computed(() => !!designInput.value?.result.workspace)
 const images = computed(() => (task.value ? galleryImages(task.value.inputs, attached.value) : []))
 const requirementsInput = computed(() => (task.value?.inputs ?? []).map(i => i.result.data).find((d): d is RequirementsData => d?.view === 'requirements') ?? null)

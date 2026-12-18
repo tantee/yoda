@@ -251,7 +251,7 @@ describe('Mermaid and the SRS', () => {
     expect(mermaidLabel('x'.repeat(100), 10)).toBe('xxxxxxxxx…')
   })
 
-  // 1.94.3: Mermaid 12 (htmlLabels false) draws an entity code in a flowchart, ER or state label as literal text.
+  // 1.95.1: Mermaid 12 (htmlLabels false) draws an entity code in a flowchart, ER or state label as literal text.
   it('writes no Mermaid entity code: curly quotes, and a full-width # or % where one would start a code or directive', () => {
     const l = mermaidLabel('say "hi" and "bye", #quot; #1 50% %%{init}%% a & b')
     expect(l).toBe('say “hi” and “bye”, ＃quot; #1 50% ％％{init}％％ a &amp; b')

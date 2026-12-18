@@ -294,7 +294,7 @@ export async function workspaceView(deps: Pick<WorkspaceDeps, 'db' | 'ai' | 'con
     projectName: project?.name ?? '',
     taskId: ws.taskId,
     // Re-review N2: not in an archived project (canEdit is false there).
-    // 1.94.3: a design turned on from a review or an approval is not handed in there (that task's decision is).
+    // 1.95.1: a design turned on from a review or an approval is not handed in there (that task's decision is).
     canHandOff: canEdit && !!task && task.assigneeId === me.id && task.type === 'human',
     headN: ws.headN,
     agreedN: ws.agreedN,
@@ -446,7 +446,7 @@ export async function openWorkspace(deps: WorkDeps, me: Me, taskId: string): Pro
  * workspace bound to the task (seeded as on first open), which from then on counts as the switch for that template
  * task. Recorded as `workspace.enabled`.
  *
- * 1.94.3: the same for the design workspace on an item on a version from before 1.92.0 (`enableKindOf`), from the SA
+ * 1.95.1: the same for the design workspace on an item on a version from before 1.92.0 (`enableKindOf`), from the SA
  * step's design draft (the AI task), its DEV review or its approval: also an SA of the project. From a review, an
  * approval or a person's task the design is bound to that task; from the AI draft (in any state while the item is in
  * that step) to the step's newest live design task that is not AI, a person's first (`409 no_design_task` when none is
@@ -515,7 +515,7 @@ export async function enableWorkspace(deps: WorkDeps, me: Me, taskId: string): P
         if (cur.id !== bindTo.id && (await takesOver(tx, me, existing, bindTo))) await moveWorkspace(ctx, existing, bindTo)
         return { id: existing.id }
       }
-      // 1.94.3: a design already on in this step opens from every design task of it. #189 N2: one held by a review or
+      // 1.95.1: a design already on in this step opens from every design task of it. #189 N2: one held by a review or
       // an approval moves to the step's live person's design task (takesOver).
       if (kind === 'design' && cur && cur.stepKey === bindTo.stepKey) {
         if (bindTo.type === 'human' && cur.type !== 'human' && (await takesOver(tx, me, existing, bindTo))) await moveWorkspace(ctx, existing, bindTo)

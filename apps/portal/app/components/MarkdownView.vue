@@ -5,7 +5,7 @@ import { markdownSegments, renderMarkdown } from '~/utils/markdown'
 
 /**
  * `links: false`: no link is made (Markdown links and bare addresses stay text), for documents others wrote.
- * `diagrams` (1.94.3): a top-level ```` ```mermaid ```` block is drawn as a diagram (the requirements and design
+ * `diagrams` (1.95.1): a top-level ```` ```mermaid ```` block is drawn as a diagram (the requirements and design
  * documents handed in from a workspace), with its source behind a toggle; see `markdownSegments`.
  */
 const props = withDefaults(defineProps<{ source: string; links?: boolean; diagrams?: boolean }>(), { links: true, diagrams: false })

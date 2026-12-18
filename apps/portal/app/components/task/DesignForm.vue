@@ -9,7 +9,7 @@ import { designSections, drawable, drawnDiagram } from '~/utils/taskView'
  * as a gallery, and a small boxes-and-arrows diagram a person draws (our own SVG, D8). The design text is shown as
  * markdown by the page's own renderer; pictures open from their files, never from a URL in the text.
  */
-const props = defineProps<{ modelValue: DesignData; designText?: string; /** 1.94.3: the text is a design document handed in from the workspace: its Mermaid blocks are drawn. */ designDiagrams?: boolean; images?: Attachment[]; disabled?: boolean; /** Dev mockups only: picture addresses by file id. */ previews?: Record<string, string> }>()
+const props = defineProps<{ modelValue: DesignData; designText?: string; /** 1.95.1: the text is a design document handed in from the workspace: its Mermaid blocks are drawn. */ designDiagrams?: boolean; images?: Attachment[]; disabled?: boolean; /** Dev mockups only: picture addresses by file id. */ previews?: Record<string, string> }>()
 const emit = defineEmits<{ 'update:modelValue': [DesignData] }>()
 const { t } = useI18n()
 const { fetchBlob } = useUpload()

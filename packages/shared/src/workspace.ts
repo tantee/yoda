@@ -1035,7 +1035,7 @@ export function toRequirementsData(m: WorkspaceModel): RequirementsData {
  * A label safe inside a quoted Mermaid label: no quote that ends it, no markup, line break, entity code or `%%` (a
  * directive Mermaid reads anywhere).
  *
- * 1.94.3: with `htmlLabels: false` Mermaid 12 draws an entity code (`#quot;`, `#35;`) in a flowchart, ER or state
+ * 1.95.1: with `htmlLabels: false` Mermaid 12 draws an entity code (`#quot;`, `#35;`) in a flowchart, ER or state
  * label as its literal text (`&quot;`), and the document's source showed it too. So no entity code is written: a
  * straight quote becomes a curly one (“…”), the `#` of something that reads as an entity code (`#quot;`) and a run of
  * `%` become their full-width forms. `&`, `<` and `>` stay HTML entities, which Mermaid draws as the character (a bare
@@ -1282,7 +1282,7 @@ export function srsInline(s: string): string {
   return srsEscape(s.replace(/\s+/g, ' ').trim())
 }
 /**
- * A title without a leading copy of its element's id (1.94.3): the document writes the id before the title, and an AI
+ * A title without a leading copy of its element's id (1.95.1): the document writes the id before the title, and an AI
  * that also put it in the title (`FL-1 Flow หลัก`) gave `FL-1 FL-1 Flow หลัก`. `FL-1` never strips `FL-10`; a title
  * that is only the id stays.
  */

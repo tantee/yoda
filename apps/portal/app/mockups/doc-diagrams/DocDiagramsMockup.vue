@@ -4,7 +4,7 @@ import MockShell from '../task-views/MockShell.vue'
 import { v7 } from '../workspace/sample'
 
 /**
- * 1.94.3 screenshots: the real task page pieces with sample data. Registered by `nuxt dev` only (nuxt.config.ts):
+ * 1.95.1 screenshots: the real task page pieces with sample data. Registered by `nuxt dev` only (nuxt.config.ts):
  * /_mockups/doc-diagrams/<view>. `srs` (the SA's task with the SRS handed in from the requirements workspace as its
  * input: the flows drawn, the source behind a toggle), `design-doc` (the design document as the review reads it),
  * `design-draft` (the SA step's AI design draft of an item started before 1.92.0: turn the design workspace on, and

@@ -228,7 +228,7 @@ describe('the task page with the AI draft’s requirements as input', () => {
   const designDraft = (o: Partial<TaskWithContext> = {}) =>
     clarifyTask({ stepKey: 'sa', templateTaskKey: 'draft-design', type: 'ai', executor: 'ai', role: 'SA', state: 'accepted', assigneeId: null, view: null, workspace: undefined, enableWorkspace: 'design', inputs: [], title: { th: 'AI ร่างการออกแบบ', en: 'AI design draft' }, ...o } as never)
 
-  it('1.94.3: on an item started before 1.92.0, an SA turns the design workspace on from the design draft; a developer is not offered it', async () => {
+  it('1.95.1: on an item started before 1.92.0, an SA turns the design workspace on from the design draft; a developer is not offered it', async () => {
     const sa = { ...ME, id: 'p-sa' }
     const { w, errors, api, navigateTo } = await mountPage(designDraft(), sa, ['SA'])
     expect(errors).toEqual([])
@@ -248,7 +248,7 @@ describe('the task page with the AI draft’s requirements as input', () => {
     asDev.w.unmount()
   })
 
-  it('1.94.3: turning it on from the draft before the review is open says why', async () => {
+  it('1.95.1: turning it on from the draft before the review is open says why', async () => {
     enableFails = 'no_design_task'
     const { w } = await mountPage(designDraft(), { ...ME, id: 'p-sa' }, ['SA'])
     await w.get('[data-testid="enable-workspace"]').trigger('click')
@@ -257,7 +257,7 @@ describe('the task page with the AI draft’s requirements as input', () => {
     w.unmount()
   })
 
-  it('1.94.3: the review of the design links the design workspace by name', async () => {
+  it('1.95.1: the review of the design links the design workspace by name', async () => {
     const review = clarifyTask({ stepKey: 'sa', templateTaskKey: 'review-feasibility', type: 'review', role: 'DEV', view: 'design', workspace: 'design', inputs: [] } as never)
     const { w, errors } = await mountPage(review, { ...ME, id: ME.id }, ['DEV'])
     expect(errors).toEqual([])

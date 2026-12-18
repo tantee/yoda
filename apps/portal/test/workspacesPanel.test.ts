@@ -6,7 +6,7 @@ import { createVuetify } from 'vuetify'
 import * as components from 'vuetify/components'
 import WorkspacesPanel from '../app/components/workItem/WorkspacesPanel.vue'
 
-// 1.94.3: the work item page says where the design workspace is, or why there is none.
+// 1.95.1: the work item page says where the design workspace is, or why there is none.
 
 type Ws = NonNullable<WorkItemDetail['workspaces']>
 const sa = { key: 'sa', name: { th: 'ออกแบบระบบ', en: 'System design' }, current: true }

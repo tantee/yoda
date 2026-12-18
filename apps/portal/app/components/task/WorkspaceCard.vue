@@ -4,7 +4,7 @@ import type { TaskWithContext, WorkspaceKind } from '@yoda/shared'
 
 /**
  * The task page's workspace card: open the requirements or the design workspace this task is worked in (or the one its
- * AI draft seeds), or turn one on for an item started before it existed (1.90.3 requirements, 1.94.3 design). The
+ * AI draft seeds), or turn one on for an item started before it existed (1.90.3 requirements, 1.95.1 design). The
  * page decides `kind` (the task's own, its draft's, or the one it may turn on) and calls core.
  */
 const props = defineProps<{ task: Pick<TaskWithContext, 'type' | 'workspace' | 'draftWorkspace'>; kind: WorkspaceKind; busy?: boolean; error?: string }>()

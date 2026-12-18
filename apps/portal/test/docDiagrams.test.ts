@@ -12,7 +12,7 @@ import { v7 } from '../app/mockups/workspace/sample'
 import { mermaidCodeSafe, readableMermaid } from '../app/utils/diagramSafety'
 import { MARKDOWN_DIAGRAMS_MAX, markdownSegments } from '../app/utils/markdown'
 
-// 1.94.3: a requirements or design document handed in from a workspace shows its flows as diagrams, not as Mermaid.
+// 1.95.1: a requirements or design document handed in from a workspace shows its flows as diagrams, not as Mermaid.
 
 describe('markdownSegments', () => {
   it('cuts a document at its top-level mermaid blocks and keeps the rest as rendered Markdown', () => {
@@ -47,7 +47,7 @@ describe('markdownSegments', () => {
 })
 
 describe('readableMermaid', () => {
-  it('writes the entity codes of a document made before 1.94.3 as characters, never as a straight quote', () => {
+  it('writes the entity codes of a document made before 1.95.1 as characters, never as a straight quote', () => {
     const old = 'flowchart TD\n  n_8["แสดงสถานะ #quot;ไม่พบข้อมูล#quot; #35;1 50#37; #35;quot; #37;#37;{x}"]'
     const now = readableMermaid(old)
     expect(now).toBe('flowchart TD\n  n_8["แสดงสถานะ “ไม่พบข้อมูล” #1 50% ＃quot; ％％{x}"]')

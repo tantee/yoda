@@ -169,7 +169,7 @@ async function reviewTaskOf(db: Conn, me: Me, ws: WorkspaceRow): Promise<string 
   if (!rows.length) return null
   const [item] = await db.select().from(workItems).where(eq(workItems.id, ws.workItemId))
   if (!item) return null
-  // 1.94.3: a design turned on for an item on an older version opens from its step's review and approval too.
+  // 1.95.1: a design turned on for an item on an older version opens from its step's review and approval too.
   const bound = (await boundWorkspaces(db, [item.id])).get(item.id) ?? []
   for (const t of rows) {
     const def = await taskDefinition(db, t, item)

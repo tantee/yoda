@@ -65,7 +65,7 @@ export function cleanDiagramSvg(svg: string): string {
 }
 
 /**
- * Mermaid made before 1.94.3 wrote a quote, `#` and `%` in a label as entity codes (`#quot;`, `#35;`, `#37;`), which
+ * Mermaid made before 1.95.1 wrote a quote, `#` and `%` in a label as entity codes (`#quot;`, `#35;`, `#37;`), which
  * Mermaid 12 without HTML labels draws as their literal text (`&quot;`) in a flowchart, ER or state diagram. A document
  * handed in then still holds them, so they are written the way `mermaidLabel` writes them now: curly quotes, and the
  * full-width `＃` / `％` where the plain character could start an entity code or a directive. A sequence diagram decodes

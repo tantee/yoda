@@ -318,7 +318,7 @@ describe('design workspace', () => {
     await db.execute(sql`update tasks set template_id = ${copy!.id} where work_item_id = ${itemId} and template_id is not null`)
   }
 
-  it('1.94.3: an item started before 1.92.0 turns the design workspace on from its design draft or review; the review and approval open it and pin', async () => {
+  it('1.95.1: an item started before 1.92.0 turns the design workspace on from its design draft or review; the review and approval open it and pin', async () => {
     const p = await project()
     const { itemId, reqWs } = await atSaStep(p, asBefore192)
     const draftTask = (await latest(itemId, 'draft-design'))!
@@ -504,7 +504,7 @@ describe('design workspace', () => {
     expect(await bound()).toBe(design.id)
   }, 90_000)
 
-  it('1.94.3: a workflow with no design step says so; a new item has the design workspace from its template', async () => {
+  it('1.95.1: a workflow with no design step says so; a new item has the design workspace from its template', async () => {
     const p = await project()
     const quick = await call(pm, 'POST', `/projects/${p}/work-items`, { title: 'แก้ข้อความ', description: 'แก้คำผิด', templateKey: 'quick-change', requesterId: nurse.id })
     expect(quick.statusCode, quick.body).toBe(201)

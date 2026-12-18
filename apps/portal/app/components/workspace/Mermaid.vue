@@ -15,7 +15,7 @@ import { MERMAID_LIMITS, oneDiagramAtATime } from '~/utils/mermaidQueue'
  * Mermaid refuses a text or a graph over MERMAID_LIMITS.
  */
 const props = withDefaults(defineProps<{ code: string; label: string; lazy?: boolean }>(), { lazy: false })
-/** 1.94.3: entity codes of a document made before then, written as characters (see readableMermaid). */
+/** 1.95.1: entity codes of a document made before then, written as characters (see readableMermaid). */
 const source = computed(() => readableMermaid(props.code))
 const { t } = useI18n()
 const svg = ref('')

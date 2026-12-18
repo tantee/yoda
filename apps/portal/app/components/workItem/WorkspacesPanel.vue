@@ -4,7 +4,7 @@ import type { Task, WorkItemDetail } from '@yoda/shared'
 import { localized } from '~/utils/localized'
 
 /**
- * The work item's workspaces (1.94.3): the requirements and the design workspace, each opened from here, and when the
+ * The work item's workspaces (1.95.1): the requirements and the design workspace, each opened from here, and when the
  * design workspace is not there yet, why: it opens at the SA step (items on 1.92.0 or later), it is turned on from that
  * step's tasks (items started before 1.92.0), or the item's workflow has no design step at all.
  */

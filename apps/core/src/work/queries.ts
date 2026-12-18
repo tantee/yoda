@@ -408,7 +408,7 @@ export async function tasksWithContext(
   const bound = await boundWorkspaces(db, rows.filter((r) => !restricted.has(r.t.projectId)).map((r) => r.t.workItemId))
 
   /**
-   * 1.94.3: the workspace this task may turn on (`POST /tasks/:id/workspace/enable`): its template has none, none is on
+   * 1.95.1: the workspace this task may turn on (`POST /tasks/:id/workspace/enable`): its template has none, none is on
    * for it yet, and the item is active in the task's step; a person's task, review or approval while it is open, the
    * design's AI draft in any state. Who may press it (PM, admin, assignee; SA for a design) the page and core check.
    */
@@ -759,7 +759,7 @@ export async function getWorkItemDetail(db: Conn, me: Me, id: string): Promise<W
   }, 'WorkItemDetail')
 }
 
-/** 1.94.3: the item's requirements and design workspaces, and where its workflow has the design workspace. */
+/** 1.95.1: the item's requirements and design workspaces, and where its workflow has the design workspace. */
 async function itemWorkspaces(db: Conn, w: { id: string; currentStepKey: string | null }, def: WorkflowTemplateDef): Promise<WorkItemDetail['workspaces']> {
   const rows = await db.select({ id: workspaces.id, kind: workspaces.kind }).from(workspaces).where(eq(workspaces.workItemId, w.id))
   const support = designSupportOf(def)
