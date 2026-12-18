@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { RawFile } from '../src/config.js'
 import type { ProcessResult } from '../src/executors/process.js'
 import { OFFICE_IMAGE_PATTERN, OFFICE_PROBE } from '../src/office-image.js'
 import { detectTools, SANDBOX_PROBE, type DetectDeps, type DetectRun, type ToolStatus } from '../src/tool-detect.js'
@@ -51,7 +52,7 @@ function deps(run: DetectRun, present: Set<string>, asked: { image: string; noPu
     gid: process.getgid?.(),
   }
 }
-const file = (extra: Record<string, unknown> = {}) => ({ version: 2, instances: [], ...extra })
+const file = (extra: Record<string, unknown> = {}): RawFile => ({ version: 2, instances: [], ...extra })
 const office = (r: ToolStatus[]) => r.find((x) => x.tag === 'office')!
 
 describe('the office sandbox image (1.99.3)', () => {
