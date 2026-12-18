@@ -288,7 +288,7 @@ describe('requirements workspace', () => {
       expect(view.messages.at(-1)!.text).toContain(NOTICE)
     }, 60_000)
 
-    it('re-review M1-R: a hand edit during the turn never folds into the head; the turn rebases over it and keeps it', async () => {
+    it('re-review M1-R and R2: a hand edit during the turn never folds into the version the turn read (later ones fold into it); the turn rebases over it and keeps it', async () => {
       const p = await project()
       const { taskId } = await atClarify(p)
       const ws = await open(ba, taskId)
@@ -302,14 +302,21 @@ describe('requirements workspace', () => {
         const v = (await call(ba, 'GET', `/workspaces/${ws.id}`)).json() as WorkspaceView
         r = await call(ba, 'POST', `/workspaces/${ws.id}/ops`, { base: 2, rev: v.headRev, ops: [{ op: 'update', id: 'US-1', fields: { so: 'ไม่ต้องโทรหาคลินิกเลย' } }] })
         expect(r.statusCode, r.body).toBe(200)
-        // Not folded while the AI works: a version of its own.
+        // Not folded into the version the turn started from: a version of its own.
+        expect(r.json()).toMatchObject({ n: 3 })
+        // A further edit during the same turn folds into that one (re-review 2, R2: no version per drag).
+        r = await call(ba, 'POST', `/workspaces/${ws.id}/ops`, { base: 3, rev: (r.json().workspace as WorkspaceView).headRev, ops: [{ op: 'update', id: 'US-1', fields: { role: 'ผู้ป่วยนอก' } }] })
+        expect(r.statusCode, r.body).toBe(200)
         expect(r.json()).toMatchObject({ n: 3 })
       }
       draft.state.turns = [toolCall('apply_ops', { ops: [{ op: 'add', kind: 'actor', fields: { title: 'Patient' } }] }), toolCall('submit_result', { reply: 'Added the actor.', summary: 'A-1' })]
       const view = (await call(ba, 'POST', `/workspaces/${ws.id}/messages`, { text: 'เพิ่มผู้ใช้' })).json() as WorkspaceView
       expect(view.versions.map((v) => [v.n, v.source])).toEqual([[1, 'seed'], [2, 'edit'], [3, 'edit'], [4, 'chat']])
       // The AI's version is built on the BA's latest edit: nothing undone.
-      expect(view.model.stories[0]).toMatchObject({ want: { team: 'เลื่อนนัดเองทางเว็บ' }, so: { team: 'ไม่ต้องโทรหาคลินิกเลย' } })
+      expect(view.model.stories[0]).toMatchObject({ want: { team: 'เลื่อนนัดเองทางเว็บ' }, so: { team: 'ไม่ต้องโทรหาคลินิกเลย' }, role: { team: 'ผู้ป่วยนอก' } })
+      // The version the turn started from is as it was.
+      const v2 = (await call(ba, 'GET', `/workspaces/${ws.id}/diff?from=1&to=2`)).json() as { changes: { id: string; fields: string[] }[] }
+      expect(v2.changes).toEqual([expect.objectContaining({ id: 'US-1', fields: ['want'] })])
       expect(view.model.actors).toMatchObject([{ title: { en: 'Patient' } }])
       // After the turn, edits within the minute fold again.
       r = await call(ba, 'POST', `/workspaces/${ws.id}/ops`, { base: 4, rev: view.headRev, ops: [{ op: 'update', id: 'US-1', fields: { want: 'เลื่อนนัดได้เอง' } }] })

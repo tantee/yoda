@@ -651,9 +651,10 @@ export async function putVersion(ctx: WorkCtx, ws: WorkspaceRow, v: NewVersion, 
     (head.alternativeId ?? null) === (line?.id ?? null) &&
     !head.agreedAt &&
     Date.now() - head.updatedAt.getTime() < WORKSPACE_FOLD_MS &&
-    // Never while the AI works (security re-review of PR #187, M1-R): the turn's end compares the head with what it
-    // started from, and an edit of its own version keeps every hand edit made meanwhile visible in the history.
-    !turnBusy(ws)
+    // While the AI works, never into the version the turn started from (security re-review of PR #187, M1-R: the
+    // head the turn read stays as it was in the history); the person's edits made during the turn fold into each other
+    // as usual, so a long turn does not fill the history up with one version per drag (re-review 2, R2).
+    (!turnBusy(ws) || head.createdAt.getTime() >= ws.turnStartedAt!.getTime())
   const base = folds ? WorkspaceModel.parse((await lineVersionBefore(tx, ws.id, head.n, line)).model) : headModel
   // A box only moved is in the history but not counted as a change of the content (1.97.0).
   const changes = diffModels(base, v.model)

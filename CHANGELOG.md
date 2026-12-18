@@ -25,9 +25,10 @@ From the security review of the change:
   on top of the newer version only if they all still apply and touch nothing whose content the person changed; else
   the turn is refused, with a note in the reply, and the person's edit stands. Before, a turn whose operations failed
   on the newer version kept the model it started from, quietly undoing the edit. The design chat works the same.
-  Whether the version moved is read from its content, not its number, and a person's edit never folds into the head
-  while the AI works (re-review, M1-R: an edit within the minute of the person's last one used to rewrite the head in
-  place and was then overwritten by the turn).
+  Whether the version moved is read from its content, not its number, and while the AI works a person's edit never
+  folds into the version the turn started from (re-review, M1-R: an edit within the minute of the person's last one
+  used to rewrite the head in place and was then overwritten by the turn); the person's later edits during the turn
+  fold into the first one, so a long turn adds one version, not one per drag (re-review 2, R2).
 - **A stale tab cannot overwrite a folded edit (re-review, N1).** The page sends the head's revision (`rev`, a hash of
   its content) with each edit; an edit from another tab still on what the head was before a fold is checked like one on
   an older version, and refused (`changed_since`) when it touches what the fold changed. A page's own edits go out
