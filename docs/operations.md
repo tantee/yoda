@@ -2715,6 +2715,115 @@ attacker in control of core itself (its host, its database, its deploy pipeline 
 
 Keep core's host, its deploy pipeline and the portal bundle under the same protection as the credentials.
 
+### Plans, approvals and runs (1.103.0)
+
+Phase 2 of the design: the assistant proposes a **plan** of typed steps, a runner of the site **dry-runs** it, people
+**approve** it, and the runner **runs** it in batches with a log per host. Non-production servers only (environments `dev`,
+`test` and `preview`): a plan with a `prod` or shared host is refused until phase 3 adds change windows. Infra runners need
+**1.103.0**; an older runner leaves ops jobs queued (its fact runs go on).
+
+**How a plan is made.** In the chat, after `find_servers` or `server_profile` and a fact run under an hour old, the
+assistant calls `propose_server_plan` with steps from the catalogue: `apt.update`, `apt.upgrade` (held packages stay
+held, existing config files kept), `apt.full-upgrade`, `apt.hold`/`apt.unhold`, `file.backup`, `file.write`,
+`file.edit` (a block between `# BEGIN YODA <marker>` and `# END YODA <marker>`), `config.test`, `service.reload`,
+`service.restart`, `reboot` and a free `command`. Code, not the AI, computes each step's risk and the plan's
+approval rule, and refuses what is never allowed: commands that read secrets (shadow, sudoers, `.ssh`, key files,
+`.env`, the environment, database clients), that delete recursively, format disks, or touch SSH, the firewall or
+accounts; file writes anywhere outside the web server folders (below); a reboot on a host tagged `no-auto-reboot`; a host whose facts are over an hour old; more
+than one site, 50 hosts or 20 steps. The runner checks the same rules again before it runs anything.
+
+**Risk and who approves (O4, O7).**
+
+| Plan risk | When | Who approves |
+| --- | --- | --- |
+| low | `apt.update`, `file.backup`, `config.test` only | the requester confirms (one click) |
+| medium | upgrades, holds, reloads, a free command or reboot is at least medium, the AI unsure | one approver: DEV, OPS, PM or OWNER of every target's project, or an admin; on all-dev targets the requester may approve their own |
+| high | `apt.full-upgrade`, restarts, reboots, free commands, patient-data hosts, a host's first plan, a manual rollback, every file write or edit (web server config is loaded by root), a config that loads code (`load_module`, perl, lua, `js_import`), raised by the AI | two people, neither the requester; one of them OPS or PM (or an admin); for each patient-data host an OWNER of its project (an admin does not stand in); for each high-criticality host an OWNER of its project or an admin; each ticks the blast radius |
+
+An approval records the plan hash and the dry-run hash the approver saw; if either changed, the approval is refused
+(409) and the person reads the plan again. A plan is valid for 24 hours after its dry run, then expires (**ลองรันใหม่**
+makes a fresh plan and dry run). Only one open plan per host: a host with a plan being checked, waiting for approval,
+approved or running takes no other plan.
+
+**Dry run.** Every target, read only: `apt-get -s`, the diff of every file a step would write, `systemctl cat` for
+units, `nginx -t` and the like (on the files as they are now: the plan has not written them yet). `apt.update` and a
+free `command` cannot be dry-run and say so. A host that fails the dry run fails the plan (**ลองรันใหม่** after fixing).
+
+**Runs (O8, O9, O10).** The canary first (the plan's first target unless named), then batches of 25% of the rest, at
+most 5 hosts at a time, hosts sharing a `cluster:` tag never in the same batch. After the canary the run pauses for a
+person unless the whole plan is low risk (or the plan asked to pause between every batch). The first failed host
+stops the run: later batches are not touched. Before a file is changed it is copied to
+`/var/backups/yoda/<run>/<step>/files/<path>`; a failed `config.test` or `service.reload` after it, or a failed check
+after a reload, puts the files back at once (the log shows a `rollback` entry). Reboots are a step of their own, one
+host at a time on the runner, waiting up to 10 minutes for SSH to answer again (`not_back` otherwise). **พัก** stops
+after the current batch; **หยุด** stops at the next step on every host (a step already running finishes). Revoking or
+replacing a credential the run uses stops it.
+
+**The log (O11).** Each step's rendered command (file contents shown as their size), its output and diffs, masked on
+the runner (the credential's value and its encodings, lines that look like secrets) and checked again by core before
+storing (a value that still looks like a secret is replaced, and `infra.secret_rejected` is audited). Output is cut
+at 256 KB per step. The run page (**งานบนเครื่อง**, `/infra/ops`) shows hosts by batch, the log per host, and the
+AI's summary, written from the masked log once the run ends (hosts marked no-AI are left out; patient-data hosts are
+named by alias); with no model configured it is a plain count. The log stays in core's database (the runner keeps
+none); `server_plan_approvals` and `server_run_steps` are append-only, plans and runs cannot be deleted. Every plan,
+approval, start, stop, step and rollback is in `infra_ops_audit`.
+
+**Limits from the security review of PR #210.**
+
+- **Where files may be written.** `file.write` and `file.edit` write only under `/etc/nginx`, `/etc/caddy`,
+  `/etc/haproxy`, `/etc/apache2` and `/etc/httpd`, and every such write is high: the web server's root process opens
+  the log, pid and temp paths a config names and can serve any folder, so one line can make root write or show any
+  file. Lines that would do that are refused outright: `access_log`, `error_log`, `pid`, `lock_file`, `*_temp_path`
+  and Caddy's `output file` outside `/var/log/<server>/` or `/run/`; `user root`; `root`, `alias` and `DocumentRoot`
+  outside `/var/www`, `/usr/share/nginx`, `/srv/<site>` or `/opt/<site>`; `include` outside the web server folders; key
+  and password files outside `/etc/<server>`, `/etc/ssl` or `/etc/letsencrypt`; and any of these with a variable. Files
+  are owned by root, group root or the web server's group, mode 0644, 0640, 0600 or read only. Everything else (cron,
+  systemd units, apt hooks, `ld.so.preload`, `/usr/local/bin`, profile scripts, sudoers…) is refused: writing there as
+  root is the same as running anything as root. Modes with execute or setuid bits are refused, and so is binary content.
+  On the host every path is resolved with `realpath` first: a path that goes through a symbolic link is refused, so a
+  link inside `/etc/nginx` cannot lead a write to `/etc/cron.d`. The write checks again after creating the folder, and
+  refuses a folder on the way that is not root's alone (writable by a group or others); it renames with `mv -T`, so a
+  folder in the file's place fails instead of receiving the file. The dry run reads only files it is allowed to write.
+- **The run does what the dry run showed.** The dry run records what it saw: each file's sha256 and owner/mode, and
+  for `apt.upgrade`/`apt.full-upgrade` the exact package versions, simulated against a private copy of the package
+  lists (the host's own lists and package cache are not touched, and apt's update hooks do not run in a dry run;
+  private copies a runner left behind are removed after a day). These are covered by the dry-run hash. A run compares
+  first and fails with **base changed** when a file was edited by hand or the package set changed; `apt.upgrade` then
+  installs exactly the versions shown (`install --only-upgrade pkg=version`).
+- **Checked again at start.** Starting, continuing after the canary, and every batch check the hosts again: a host
+  moved to production or shared, now holding patient data, retired, tagged `no-auto-reboot` for a reboot plan, or
+  any change that would make the plan need more approvers stops it with `plan_context_changed`.
+- **Units and config tests.** Service steps take `.service` units only and refuse SSH, networking, the firewall, dbus,
+  logind, getty, journald, udev, cloud-init, time sync, directory logins (sssd, nslcd), and the power, reboot, suspend,
+  rescue and emergency services; `reboot` is its own step. `config.test` takes no file for
+  nginx, apache and sshd, a file under `/etc/caddy` or `/etc/haproxy` for those, and a compose file under `/srv` or
+  `/opt`. The assistant never reads a config test's output (it quotes the files it read); people see it in the log.
+- **Free commands are not a boundary.** The list of refused commands (secrets, encodings such as base64 or `xxd`,
+  `eval`, inline interpreters, shred, cron, `systemctl stop/disable/mask`, writes under `/etc`) catches mistakes; a
+  free command is always high risk and two people read it before it runs.
+- **What approvers see.** The plan page shows each step's exact parameters: the file path and its whole content or
+  block, the command as written, packages, unit, config-test file, backup paths, and the hosts a step is narrowed to.
+  Titles, reasons and notes are marked as the assistant's words; file content is shown open unless it is over 60
+  lines, and the diff says how many lines it hides as secrets. Confirming and approving happen on the plan page only,
+  once the dry run's log has loaded: the page sends a digest of the log rows it showed, and core refuses an approval
+  whose digest does not match (`log_not_seen`). The chat card links there.
+- **Hiding a log row.** Masking catches `password=`, `DB_PASS=`, `MYSQL_PWD=`, `*_KEY`, `*_AUTH`, URLs with a password and
+  known token shapes. When something slips through, a vault manager or admin presses **ซ่อนผลลัพธ์นี้** on the log row:
+  its output, diff and note are emptied for good, the row stays marked hidden, and `infra.ops.log.redacted` is audited.
+  The database allows that one change and nothing else on the log. Hiding a row of an open plan's dry run cancels the
+  plan (dry run again): nobody approves what they cannot read. The AI summary already posted in a conversation is not
+  changed; delete that message separately if it repeats the secret.
+- **Plans past their time.** A plan not approved and started within 24 hours of its dry run holds its servers no
+  longer: a new plan on them marks it expired.
+- **Who continues a run.** After the canary or a pause, only the requester, an approver or an admin presses **ไปต่อ**;
+  anyone who may see the run can pause or stop it.
+- **Backups.** A `file.backup` larger than 1 GB or than half the free space on the disk fails before copying. Backups
+  stay in `/var/backups/yoda` (the dry run counts those older than 30 days; remove them by hand).
+
+**Not in this phase:** production and shared servers (two approvers plus a change window), compose, database,
+snapshot and storage steps, the Ansible engine of the design (steps are rendered
+to fixed shell commands on the runner instead), a runner-side log, and an urgent path.
+
 ## 9. Email, LINE and Telegram
 
 The portal feed always works. Each outside channel is on only when its variables are set **and** an admin
