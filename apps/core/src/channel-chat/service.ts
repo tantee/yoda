@@ -9,7 +9,7 @@ import { HttpError } from '../auth/plugin.js'
 import { activeConversation, createOwnConversation, listConversations, postMessage, requireOwnConversation, setActiveConversation } from '../chat/service.js'
 import type { Config } from '../config.js'
 import type { Db } from '../db/client.js'
-import { attachments, channelChatBatches, channelChatPrefs, channelLinks, conversations, messages, proposals, settingsAudit } from '../db/schema.js'
+import { attachments, channelChatBatches, channelChatPrefs, channelLinks, conversations, messages, people, proposals, settingsAudit } from '../db/schema.js'
 import type { JobRun } from '../jobs/queue.js'
 import type { Download } from '../notifications/channels/http.js'
 import { ChannelError, configuredChannels } from '../notifications/channels/index.js'
@@ -233,7 +233,11 @@ async function routeOn(deps: ChannelChatDeps, channel: ChatChannel, route: ChatR
 
 /** The Yoda person behind the sender: the OA's own links first for a project's OA. */
 async function senderPerson(db: Db, channel: ChatChannel, externalId: string, route: ChatRoute | null | undefined): Promise<string | null> {
-  return route?.oaProjectId ? oaPerson(db, route.oaProjectId, externalId, channel) : linkedPerson(db, channel, externalId)
+  const id = route?.oaProjectId ? await oaPerson(db, route.oaProjectId, externalId, channel) : await linkedPerson(db, channel, externalId)
+  if (!id) return null
+  // An account turned off from Admin → People chats as nobody (answered as an unlinked sender).
+  const [p] = await db.select({ off: people.accountDisabledAt }).from(people).where(eq(people.id, id))
+  return p && !p.off ? id : null
 }
 
 /** The conversation a message goes to: the person's conversation with the project's bot on a route, else their active one. */

@@ -46,6 +46,9 @@ describe.skipIf(!on)('accounts against a real Keycloak', { timeout: 300_000 }, (
     expect(groups).not.toContain('/yoda-staff')
     const user = await accounts.user(id)
     expect(user).toMatchObject({ username: name, firstName: 'ทดสอบ', lastName: 'ระบบ', email: `${name}@example.org`, enabled: true })
+    // A typed password proves nothing about the address (security review L8); the temporary password's action is set.
+    expect(user.emailVerified).toBe(false)
+    expect(user.requiredActions).toContain('UPDATE_PASSWORD')
     const first = await signIn(name, pw)
     expect(first.ok).toBe(false)
     expect(first.error).toMatch(/not fully set up/i)
@@ -59,6 +62,8 @@ describe.skipIf(!on)('accounts against a real Keycloak', { timeout: 300_000 }, (
     expect((await signIn(name, pw)).ok).toBe(false)
     await accounts.setEnabled(id, true)
     expect((await accounts.user(id)).enabled).toBe(true)
+    // The write leaves the required actions alone (L2): the temporary password still has to be changed.
+    expect((await accounts.user(id)).requiredActions).toContain('UPDATE_PASSWORD')
 
     // A new temporary password (refused by the policy first), then the sessions end.
     await expect(accounts.setPassword(id, name)).rejects.toMatchObject({ code: 'password_policy' })

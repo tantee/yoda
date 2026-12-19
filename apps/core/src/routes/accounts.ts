@@ -4,14 +4,16 @@ import {
   AccountPasswordBody,
   failedPasswordRules,
   type AccountCreated,
+  type AccountGuard,
   type AccountsView,
+  type Me,
 } from '@yoda/shared'
-import { eq } from 'drizzle-orm'
+import { and, eq, inArray, isNull } from 'drizzle-orm'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { z } from 'zod'
 import { HttpError, notFound, requireAdmin } from '../auth/plugin.js'
-import { orgUnits, people, staffProfiles } from '../db/schema.js'
-import { AccountError, Accounts } from '../keycloak/accounts.js'
+import { calendarFeeds, extensionGrants, hrGrants, orgUnits, people, staffProfiles } from '../db/schema.js'
+import { AccountError, Accounts, withAccountLock } from '../keycloak/accounts.js'
 import { KeycloakError } from '../keycloak/admin.js'
 import { syncSharedSpace } from '../projects/shared-space.js'
 import { RateLimiter } from '../settings/rate-limit.js'
@@ -28,8 +30,14 @@ import { actorOf, recentlyAuthenticated } from './admin-settings.js'
  *   department's system, a Yoda administrator's decision (D4 keeps the two apart). An administrator who is also an
  *   HR admin may make the person's HR staff record (employee ID, position, unit) in the same step.
  * - Every change needs a recent sign-in (8.6) and is rate-limited per administrator, like the other sign-in settings.
- * - Every change is in the settings audit log (Sign-in): who, whom, what; never a password. An HR record made here
- *   is also in the HR access history.
+ * - Every change is in the settings audit log (Sign-in): who, whom, what; never a password. So is a refusal after
+ *   the administrator check (stale sign-in, rate limit, policy, permission). An HR record made here is also in the
+ *   HR access history.
+ * - Never against a privileged account (security review B1): an administrator may not turn off, or type a password
+ *   for, another Yoda administrator, nor a person with HR rights unless they are an HR admin themself (D4), nor
+ *   themself. The email to set a password goes to the person's own address, so it stays possible.
+ * - Turning an account off is Yoda's too (M2): `people.account_disabled_at` refuses the person's tokens, Yoda
+ *   Reporter, calendar feeds, runners and chat, and the grants and feed links are revoked.
  * - With an organisation's own Keycloak (not built in) there is nothing here: 409, and the page shows a note.
  */
 
@@ -73,6 +81,52 @@ export function accountRoutes(app: FastifyInstance): void {
   const audit = (request: FastifyRequest, action: string, value: object, result: string) =>
     app.deps.settings?.audit({ action, actor: actorOf(request), newValue: { category: 'signin', ...value }, result }) ?? Promise.resolve()
 
+  /** The audit result of a refusal or failure: the account code, Keycloak's, or the API's reason. */
+  function resultOf(err: unknown): string {
+    if (err instanceof AccountError) return err.code
+    if (err instanceof KeycloakError) return `keycloak_${err.code}`
+    if (err instanceof HttpError) return String((err.body as { reason?: unknown }).reason ?? err.body.error)
+    return 'failed'
+  }
+
+  /** Audits a refusal or failure (never throws itself: the refusal is the answer). */
+  async function auditRefusal(request: FastifyRequest, action: string, value: object, err: unknown): Promise<void> {
+    await audit(request, action, value, resultOf(err)).catch((e) => app.log.error({ err: e, action, ...value }, 'accounts: audit of a refusal failed'))
+  }
+
+  /** The success row after a change that has happened: if it cannot be written, the change is still in the log. */
+  async function auditDone(request: FastifyRequest, action: string, value: object): Promise<void> {
+    await audit(request, action, value, 'ok').catch((err) =>
+      app.log.error({ err, action, actor: request.me.id, ...value }, 'accounts: the change was made but its audit row was not written'),
+    )
+  }
+
+  /**
+   * Why `actor` may not turn off, or type a password for, these people (B1): another Yoda administrator, or a person
+   * with any active HR right while the actor is no HR admin (D4: a Yoda administrator is no HR admin by being one).
+   */
+  async function guardsFor(actor: Me, targets: readonly { id: string; isAdmin: boolean }[]): Promise<Record<string, AccountGuard>> {
+    const out: Record<string, AccountGuard> = {}
+    if (!targets.length) return out
+    const rows = await app.deps.db
+      .select({ personId: hrGrants.personId, grant: hrGrants.grant })
+      .from(hrGrants)
+      .where(and(isNull(hrGrants.revokedAt), inArray(hrGrants.personId, [...new Set([actor.id, ...targets.map((t) => t.id)])])))
+    const actorHrAdmin = rows.some((r) => r.personId === actor.id && r.grant === 'hr_admin')
+    const hrPeople = new Set(rows.map((r) => r.personId))
+    for (const t of targets) {
+      if (t.id === actor.id) continue
+      if (t.isAdmin) out[t.id] = 'admin'
+      else if (hrPeople.has(t.id) && !actorHrAdmin) out[t.id] = 'hr_rights'
+    }
+    return out
+  }
+
+  async function refuseGuarded(request: FastifyRequest, target: { id: string; isAdmin: boolean }): Promise<void> {
+    const guard = (await guardsFor(request.me, [target]))[target.id]
+    if (guard) throw new HttpError(403, { error: 'forbidden', reason: guard === 'admin' ? 'admin_account' : 'hr_rights' })
+  }
+
   /** The person and their Keycloak account (the token's `sub`, stored at the first sign-in or when added here). */
   async function personOf(request: FastifyRequest) {
     const { personId } = PersonParams.parse(request.params)
@@ -84,15 +138,18 @@ export function accountRoutes(app: FastifyInstance): void {
   app.get('/admin/accounts', async (request): Promise<AccountsView> => {
     requireAdmin(request)
     const kc = app.deps.keycloak
-    const empty = { canCreate: false, blocked: null, directory: { connected: false, names: [] }, smtp: false, passwordPolicy: [], username: { min: 3, max: 64 }, staffGroup: app.deps.config.staffGroup, accounts: {} }
+    const empty = { canCreate: false, blocked: null, directory: { connected: false, names: [] }, smtp: false, passwordPolicy: [], username: { min: 3, max: 64 }, staffGroup: app.deps.config.staffGroup, accounts: {}, guarded: {} }
     if (!kc?.status().active) return { mode: 'external', reachable: false, error: null, ...empty }
     const a = accounts()
     try {
       const realm = await a.realm()
-      const ids = (await app.deps.db.select({ sub: people.keycloakSub }).from(people)).map((r) => r.sub)
-      const states = await a.states(ids)
+      const rows = await app.deps.db.select({ id: people.id, sub: people.keycloakSub, isAdmin: people.isAdmin, off: people.accountDisabledAt }).from(people)
+      const states = await a.states(rows.map((r) => r.sub))
+      // Turned off in Yoda (M2) counts as off here even if Keycloak's console turned the account on again: turning it
+      // on from this page clears both.
+      for (const r of rows) if (r.off) states[r.sub] = { enabled: false, directory: states[r.sub]?.directory ?? false }
       const dirs = realm.directory.filter((d) => d.enabled)
-      const blocked = dirs.some((d) => d.writesNew) ? ('directory_writes' as const) : null
+      const blocked = dirs.some((d) => d.writesNew) ? ('directory_writes' as const) : realm.directory.some((d) => !d.enabled) ? ('directory_off' as const) : null
       return {
         mode: 'builtin',
         reachable: true,
@@ -105,6 +162,7 @@ export function accountRoutes(app: FastifyInstance): void {
         username: realm.username,
         staffGroup: app.deps.config.staffGroup,
         accounts: states,
+        guarded: await guardsFor(request.me, rows),
       }
     } catch (err) {
       if (!(err instanceof KeycloakError)) throw err
@@ -116,27 +174,7 @@ export function accountRoutes(app: FastifyInstance): void {
   app.post('/admin/accounts', async (request, reply) => {
     requireAdmin(request)
     const a = accounts()
-    limit(request, reply)
     const body = AccountCreateBody.parse(request.body)
-    if (!recentlyAuthenticated(request)) throw reauth()
-    const realm = await a.realm().catch(answer)
-    if (realm.directory.some((d) => d.enabled && d.writesNew)) throw new HttpError(409, { error: 'invalid_state', reason: 'directory_writes' })
-    if (body.username.length < realm.username.min || body.username.length > realm.username.max) throw failed('username_invalid')
-    if (body.method === 'password') {
-      const rules = failedPasswordRules(realm.passwordPolicy, body.password ?? '', { username: body.username, email: body.email })
-      if (rules.length) throw failed('password_policy', { rules })
-    }
-    // The HR record: an administrator who is also an HR admin, with the staff module on; its checks before Keycloak.
-    if (body.staffRecord) {
-      const hr = await hrAccess(app.deps.db, request.me)
-      if (!hr.module || !hr.hrAdmin) throw failed('staff_record_not_allowed')
-      const [dup] = await app.deps.db.select({ id: staffProfiles.id }).from(staffProfiles).where(eq(staffProfiles.employeeId, body.staffRecord.employeeId))
-      if (dup) throw failed('employee_id_taken')
-      if (body.staffRecord.unitId) {
-        const [u] = await app.deps.db.select({ id: orgUnits.id }).from(orgUnits).where(eq(orgUnits.id, body.staffRecord.unitId))
-        if (!u) throw failed('unit_unknown')
-      }
-    }
     const displayName = `${body.firstName} ${body.lastName}`.trim()
     const what = {
       username: body.username,
@@ -146,9 +184,41 @@ export function accountRoutes(app: FastifyInstance): void {
       method: body.method,
       personRecord: body.personRecord,
       staffRecord: !!body.staffRecord,
+      // Never an administrator from here (M1): a pre-granted username becomes one at its own first sign-in.
+      isAdmin: false,
     }
     let keycloakId: string
     try {
+      limit(request, reply)
+      if (!recentlyAuthenticated(request)) throw reauth()
+      const realm = await a.realm()
+      if (realm.directory.some((d) => d.enabled && d.writesNew)) throw new HttpError(409, { error: 'invalid_state', reason: 'directory_writes' })
+      // A directory that is set up but off: Keycloak cannot see its usernames, so a local account could take one (L1).
+      if (realm.directory.some((d) => !d.enabled)) throw new HttpError(409, { error: 'invalid_state', reason: 'directory_off' })
+      if (body.username.length < realm.username.min || body.username.length > realm.username.max) throw new AccountError('username_invalid')
+      if (body.method === 'password') {
+        const rules = failedPasswordRules(realm.passwordPolicy, body.password ?? '', { username: body.username, email: body.email })
+        if (rules.length) throw new AccountError('password_policy', { rules })
+      }
+      if (body.personRecord) {
+        // A pre-granted username (/recovery, or BOOTSTRAP_ADMINS): its Yoda record is made at the first sign-in, which
+        // uses the pre-grant up under its lock (T4). Made here, the pre-grant would stay for a later namesake (M1).
+        if (app.deps.config.bootstrapAdmins.includes(body.username)) throw new AccountError('pregrant_pending')
+        // A former person's row with this username: two rows would share /recovery's grant by username (L4).
+        const [same] = await app.deps.db.select({ id: people.id }).from(people).where(eq(people.username, body.username)).limit(1)
+        if (same) throw new AccountError('username_in_yoda')
+      }
+      // The HR record: an administrator who is also an HR admin, with the staff module on; its checks before Keycloak.
+      if (body.staffRecord) {
+        const hr = await hrAccess(app.deps.db, request.me)
+        if (!hr.module || !hr.hrAdmin) throw new AccountError('staff_record_not_allowed')
+        const [dup] = await app.deps.db.select({ id: staffProfiles.id }).from(staffProfiles).where(eq(staffProfiles.employeeId, body.staffRecord.employeeId))
+        if (dup) throw new AccountError('employee_id_taken')
+        if (body.staffRecord.unitId) {
+          const [u] = await app.deps.db.select({ id: orgUnits.id }).from(orgUnits).where(eq(orgUnits.id, body.staffRecord.unitId))
+          if (!u) throw new AccountError('unit_unknown')
+        }
+      }
       keycloakId = await a.create(
         {
           username: body.username,
@@ -163,7 +233,7 @@ export function accountRoutes(app: FastifyInstance): void {
         realm,
       )
     } catch (err) {
-      await audit(request, 'account.create', what, err instanceof AccountError ? err.code : err instanceof KeycloakError ? `keycloak_${err.code}` : 'failed')
+      await auditRefusal(request, 'account.create', what, err)
       answer(err)
     }
     // Yoda's own records, with the audit row, in one transaction; if it fails, the new account goes again.
@@ -179,7 +249,7 @@ export function accountRoutes(app: FastifyInstance): void {
               username: body.username,
               displayName,
               email: body.email,
-              isAdmin: app.deps.config.bootstrapAdmins.includes(body.username),
+              isAdmin: false,
               lastSeenStaff: body.access === 'staff',
               firstSignInAt: null,
               addedBy: request.me.id,
@@ -218,7 +288,7 @@ export function accountRoutes(app: FastifyInstance): void {
       })
     } catch (err) {
       await a.remove(keycloakId).catch(() => {})
-      await audit(request, 'account.create', what, 'yoda_record_failed')
+      await audit(request, 'account.create', what, 'yoda_record_failed').catch((e) => app.log.error({ err: e, ...what }, 'accounts: audit of a failed add'))
       // Another add of the same employee ID won the race since the check above.
       if ((err as { code?: string; cause?: { code?: string } })?.code === '23505' || (err as { cause?: { code?: string } })?.cause?.code === '23505') throw failed('employee_id_taken')
       throw err
@@ -231,58 +301,88 @@ export function accountRoutes(app: FastifyInstance): void {
   app.post('/admin/accounts/:personId/enabled', async (request, reply) => {
     requireAdmin(request)
     const a = accounts()
-    limit(request, reply)
     const { enabled } = AccountEnabledBody.parse(request.body)
-    if (!recentlyAuthenticated(request)) throw reauth()
     const p = await personOf(request)
-    // Never one's own: an administrator who turns themself off cannot turn themself on again.
-    if (p.id === request.me.id) throw new HttpError(403, { error: 'forbidden', reason: 'self' })
+    const action = enabled ? 'account.enable' : 'account.disable'
     const what = { username: p.username, personId: p.id, keycloakId: p.keycloakSub }
+    let done: { grants: number; feeds: number } = { grants: 0, feeds: 0 }
     try {
-      await a.setEnabled(p.keycloakSub, enabled)
+      limit(request, reply)
+      if (!recentlyAuthenticated(request)) throw reauth()
+      // Never one's own: an administrator who turns themself off cannot turn themself on again.
+      if (p.id === request.me.id) throw new HttpError(403, { error: 'forbidden', reason: 'self' })
+      // Turning on is no takeover; turning another administrator or an HR right holder off is not this page's (B1).
+      if (!enabled) await refuseGuarded(request, p)
+      done = await withAccountLock(p.keycloakSub, () =>
+        // Yoda's side and Keycloak's in one transaction: if Keycloak refuses, nothing of Yoda's changes either.
+        app.deps.db.transaction(async (tx) => {
+          let grants = 0
+          let feeds = 0
+          if (enabled) {
+            await tx.update(people).set({ accountDisabledAt: null }).where(eq(people.id, p.id))
+          } else {
+            await tx.update(people).set({ accountDisabledAt: new Date() }).where(and(eq(people.id, p.id), isNull(people.accountDisabledAt)))
+            // Yoda's own credentials of the person (M2): Yoda Reporter grants are revoked, calendar feed links removed.
+            grants = (
+              await tx
+                .update(extensionGrants)
+                .set({ revokedAt: new Date(), revokedBy: request.me.id, revokeReason: 'account_disabled' })
+                .where(and(eq(extensionGrants.personId, p.id), isNull(extensionGrants.revokedAt)))
+                .returning({ id: extensionGrants.id })
+            ).length
+            feeds = (await tx.delete(calendarFeeds).where(eq(calendarFeeds.personId, p.id)).returning({ id: calendarFeeds.id })).length
+          }
+          await a.setEnabled(p.keycloakSub, enabled)
+          return { grants, feeds }
+        }),
+      )
     } catch (err) {
-      await audit(request, enabled ? 'account.enable' : 'account.disable', what, err instanceof KeycloakError ? `keycloak_${err.code}` : 'failed')
+      await auditRefusal(request, action, what, err)
       answer(err)
     }
-    await audit(request, enabled ? 'account.enable' : 'account.disable', what, 'ok')
+    await auditDone(request, action, enabled ? what : { ...what, grantsRevoked: done.grants, feedsRemoved: done.feeds })
     return { enabled }
   })
 
   app.post('/admin/accounts/:personId/password', async (request, reply) => {
     requireAdmin(request)
     const a = accounts()
-    limit(request, reply)
     const body = AccountPasswordBody.parse(request.body)
-    if (!recentlyAuthenticated(request)) throw reauth()
     const p = await personOf(request)
-    // One's own password is changed in Keycloak's account page, with the current one.
-    if (p.id === request.me.id) throw new HttpError(403, { error: 'forbidden', reason: 'self' })
     const action = body.method === 'password' ? 'account.password_reset' : 'account.password_email'
     const what = { username: p.username, personId: p.id, keycloakId: p.keycloakSub }
     try {
-      const user = await a.user(p.keycloakSub)
-      // A directory account's password lives in AD/LDAP.
-      if (user.federationLink) throw new AccountError('directory_account')
-      if (body.method === 'password') {
-        const realm = await a.realm()
-        const rules = failedPasswordRules(realm.passwordPolicy, body.password ?? '', { username: user.username, email: user.email ?? null })
-        if (rules.length) throw new AccountError('password_policy', { rules })
-        await a.setPassword(p.keycloakSub, body.password ?? '')
-      } else {
-        const realm = await a.realm()
-        if (!realm.smtp) throw new AccountError('smtp_off')
-        if (!user.email) throw new AccountError('no_email')
-        // Keycloak sends no email to an account that is off (the link would not work): turn it on first.
-        if (user.enabled === false) throw new AccountError('account_off')
-        await a.sendPasswordEmail(p.keycloakSub)
-      }
-      // Whoever holds a session now (the reason for a reset, often) is signed out.
-      await a.logout(p.keycloakSub)
+      limit(request, reply)
+      if (!recentlyAuthenticated(request)) throw reauth()
+      // One's own password is changed in Keycloak's account page, with the current one.
+      if (p.id === request.me.id) throw new HttpError(403, { error: 'forbidden', reason: 'self' })
+      // A password the administrator typed would let them sign in as the person (B1); the email goes to the person.
+      if (body.method === 'password') await refuseGuarded(request, p)
+      await withAccountLock(p.keycloakSub, async () => {
+        const user = await a.user(p.keycloakSub)
+        // A directory account's password lives in AD/LDAP.
+        if (user.federationLink) throw new AccountError('directory_account')
+        if (body.method === 'password') {
+          const realm = await a.realm()
+          const rules = failedPasswordRules(realm.passwordPolicy, body.password ?? '', { username: user.username, email: user.email ?? null })
+          if (rules.length) throw new AccountError('password_policy', { rules })
+          await a.setPassword(p.keycloakSub, body.password ?? '')
+        } else {
+          const realm = await a.realm()
+          if (!realm.smtp) throw new AccountError('smtp_off')
+          if (!user.email) throw new AccountError('no_email')
+          // Keycloak sends no email to an account that is off (the link would not work): turn it on first.
+          if (user.enabled === false || p.accountDisabledAt) throw new AccountError('account_off')
+          await a.sendPasswordEmail(p.keycloakSub)
+        }
+        // Whoever holds a session now (the reason for a reset, often) is signed out.
+        await a.logout(p.keycloakSub)
+      })
     } catch (err) {
-      await audit(request, action, what, err instanceof AccountError ? err.code : err instanceof KeycloakError ? `keycloak_${err.code}` : 'failed')
+      await auditRefusal(request, action, what, err)
       answer(err)
     }
-    await audit(request, action, what, 'ok')
+    await auditDone(request, action, what)
     return { method: body.method }
   })
 }

@@ -107,6 +107,11 @@ const addUserUrl = computed(() => (accounts.value?.mode === 'external' ? console
 const accountOf = (p: Person) => (p.keycloakId ? accounts.value?.accounts[p.keycloakId] : undefined)
 const isOff = (p: Person) => accountOf(p)?.enabled === false
 const fromDirectory = (p: Person) => !!accountOf(p)?.directory
+/** Another administrator, or HR rights this administrator lacks: not turned off or given a typed password here (B1). */
+const guardOf = (p: Person) => accounts.value?.guarded?.[p.id]
+/** The password item: a typed one, or for a guarded person only the email (Keycloak's email set up). */
+const canReset = (p: Person) => !fromDirectory(p) && (!guardOf(p) || !!accounts.value?.smtp)
+const canToggle = (p: Person) => isOff(p) || !guardOf(p)
 
 // A change needs a recent sign-in (8.6): asked before a dialog opens, so nothing typed is lost on the way.
 const reauthOpen = ref(false)
@@ -348,6 +353,9 @@ onMounted(async () => {
       <v-alert v-else-if="!accounts.reachable" type="warning" variant="tonal" density="compact" class="mb-4" data-testid="people-kc-down">
         {{ t('people.account.keycloakDown') }}
       </v-alert>
+      <v-alert v-else-if="accounts.blocked === 'directory_off'" type="warning" variant="tonal" density="compact" class="mb-4" data-testid="people-directory-off">
+        {{ t('people.account.directoryOff') }}
+      </v-alert>
       <v-alert v-else-if="accounts.blocked === 'directory_writes'" type="warning" variant="tonal" density="compact" class="mb-4" data-testid="people-directory-writes">
         {{ t('people.account.directoryWrites', { names: accounts.directory.names.join(', ') }) }}
       </v-alert>
@@ -449,14 +457,16 @@ onMounted(async () => {
                   <v-btn v-bind="menu" size="small" variant="text" icon="mdi-dots-vertical" :aria-label="t('people.account.menuNamed', { name: p.displayName })" data-testid="person-account-menu" />
                 </template>
                 <v-list density="compact" min-width="220">
-                  <v-list-item v-if="!fromDirectory(p)" prepend-icon="mdi-form-textbox-password" :title="t('people.account.reset')" data-testid="person-reset" @click="openPassword(p)" />
+                  <v-list-item v-if="canReset(p)" prepend-icon="mdi-form-textbox-password" :title="t('people.account.reset')" data-testid="person-reset" @click="openPassword(p)" />
                   <v-list-item
+                    v-if="canToggle(p)"
                     :prepend-icon="isOff(p) ? 'mdi-account-check-outline' : 'mdi-account-cancel-outline'"
                     :title="isOff(p) ? t('people.account.enable') : t('people.account.disable')"
                     :base-color="isOff(p) ? undefined : 'error'"
                     data-testid="person-toggle"
                     @click="openToggle(p)"
                   />
+                  <v-list-item v-if="guardOf(p)" disabled prepend-icon="mdi-shield-lock-outline" class="people-guard" :subtitle="t(`people.account.guard.${guardOf(p)}`)" data-testid="person-guard" />
                 </v-list>
               </v-menu>
               <span v-else-if="manage" class="people-menu-spacer" aria-hidden="true" />
@@ -490,8 +500,9 @@ onMounted(async () => {
                 <v-btn v-bind="menu" size="small" variant="text" icon="mdi-dots-vertical" :aria-label="t('people.account.menuNamed', { name: p.displayName })" />
               </template>
               <v-list density="compact" min-width="220">
-                <v-list-item v-if="!fromDirectory(p)" prepend-icon="mdi-form-textbox-password" :title="t('people.account.reset')" @click="openPassword(p)" />
-                <v-list-item :prepend-icon="isOff(p) ? 'mdi-account-check-outline' : 'mdi-account-cancel-outline'" :title="isOff(p) ? t('people.account.enable') : t('people.account.disable')" :base-color="isOff(p) ? undefined : 'error'" @click="openToggle(p)" />
+                <v-list-item v-if="canReset(p)" prepend-icon="mdi-form-textbox-password" :title="t('people.account.reset')" @click="openPassword(p)" />
+                <v-list-item v-if="guardOf(p)" disabled prepend-icon="mdi-shield-lock-outline" class="people-guard" :subtitle="t(`people.account.guard.${guardOf(p)}`)" />
+                <v-list-item v-if="canToggle(p)" :prepend-icon="isOff(p) ? 'mdi-account-check-outline' : 'mdi-account-cancel-outline'" :title="isOff(p) ? t('people.account.enable') : t('people.account.disable')" :base-color="isOff(p) ? undefined : 'error'" @click="openToggle(p)" />
               </v-list>
             </v-menu>
           </div>

@@ -202,6 +202,9 @@ export function registerAuth(app: FastifyInstance): void {
     const claims = await verifyRequest(request, { jwks: deps.jwks }, config)
     if (!claims) throw unauthorized()
     const person = await personOf(deps, claims, config)
+    // Turned off from Admin → People (1.103.0): Keycloak refuses the sign-in, and a token issued before is refused
+    // here for the minutes it has left.
+    if (person.accountDisabledAt) throw unauthorized()
     request.tokenExp = claims.exp * 1000
     request.authTime = claims.auth_time ?? null
     request.employeeIdClaim = claims.employee_id ?? null

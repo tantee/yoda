@@ -943,29 +943,45 @@ uses the `yoda` realm's service account, never the master realm.
   department's system, an administrator's decision. An administrator who is also an HR admin can make the person's
   staff record (employee ID, position, unit) in the same step; it is linked to the new account at once, and the
   employee ID is also set as the account's `employee_id` attribute.
-- **The form:** username (lower-case letters, digits and `. _ - @`, 3 to 64 characters, inside the realm's own
-  limits: an employee ID such as `014281` is fine), first and last name, optional email; **IT staff** (the staff
+- **The form:** username (lower-case letters, digits and `. _ -`, 3 to 64 characters, inside the realm's own
+  limits: an employee ID such as `014281` is fine; no `@`, so a username never reads as someone's email), first and last name, optional email; **IT staff** (the staff
   group) or **Requester** (taken out of the staff group that Keycloak's default group puts everyone in); and the
   first password: a **temporary password** the admin types or generates, checked against the realm's password policy
   (each rule shown in Thai as it is met), or, when Keycloak's email (**Realm settings → Email**) is set, an **invite
   email** (Keycloak's *Update password* email; the link works for 3 days). **Add to Yoda's people list now** (on by
   default) makes the Yoda record at once, so the person shows (marked *not signed in yet*) and can be assigned work
-  before the first sign-in; the first sign-in is the same record.
+  before the first sign-in; the first sign-in is the same record. It is refused for a username that Yoda already has
+  a person with (a former account's row: resolve that first) and for a username pre-granted administrator at
+  `/recovery` or in `BOOTSTRAP_ADMINS`: add that account without the Yoda record, and the first sign-in makes it and
+  uses the pre-grant up. Nobody becomes a Yoda administrator from this form. The address of an account added with a
+  temporary password is not marked verified in Keycloak (only the invite email proves it).
 - **The temporary password** goes from the admin's browser to core once and straight on to Keycloak as temporary:
   the person sets their own at the first sign-in. Yoda never stores or logs it; the dialog shows it once, to copy
   and hand over by a safe channel. If Keycloak refuses it (a rule Yoda does not check itself, such as a blocklist),
   the new account is removed again and the page names the rule.
-- **Each account's menu** (⋮) turns it **off** (it cannot sign in, and its Keycloak sessions end; its Yoda data
-  stays) or **on** again, and sets a **temporary password** or sends the password email; the person's sessions end
-  either way. Not for one's own account, and no password for a directory account (its password is in AD/LDAP).
+- **Each account's menu** (⋮) turns it **off** or **on** again, and sets a **temporary password** or sends the
+  password email; the person's sessions end either way. No password for a directory account (its password is in
+  AD/LDAP). **Off** is Yoda's too, not only Keycloak's: the account cannot sign in, its Keycloak sessions end, a
+  token issued before is refused for the minutes it has left, its Yoda Reporter connections are revoked, its calendar
+  feed links are removed (made again after it is turned on), and its runners and LINE/Telegram chat stop working.
+  Its Yoda data stays. An account turned off here stays off in Yoda even if the console turns it on; turn it on
+  from this page.
+- **Privileged accounts:** an administrator cannot turn off, or type a password for, their own account, another Yoda
+  administrator's, or (unless they are an HR admin themself) a person with HR rights: a typed password would let
+  them sign in as that person. The password email still works for them (it goes to the person's own address); the
+  menu says why the rest is missing. Such changes are for the person themself, an HR admin, or the console.
 - **Safeguards:** every change needs a sign-in within the last 10 minutes (the page sends the admin to sign in
   again first, then back to the form) and is rate-limited per administrator (20 a minute, 200 an hour). Every
-  change is in the audit log (**System settings → Audit**, category Sign-in: `account.create`, `account.disable`,
+  change, and every refusal after the administrator check (stale sign-in, rate limit, password policy, permission),
+  is in the audit log (**System settings → Audit**, category Sign-in: `account.create`, `account.disable`,
   `account.enable`, `account.password_reset`, `account.password_email`) with who, whom and the result, never a
-  password; a staff record made here is also in the HR access history.
+  password; a staff record made here is also in the HR access history. The page reads each account's state from
+  Keycloak at most every 30 seconds.
 - **With AD/LDAP connected** the page says that directory people need no adding (they are imported at their first
   sign-in) and the form makes local accounts only. A directory provider made in the admin console that writes new
   users to the directory (edit mode *WRITABLE* with *Sync registrations*) hides the form: add those people in AD.
+  So does a directory that is set up but turned off: Keycloak cannot then see the directory's usernames, and a local
+  account could take a directory person's name. Turn it on, or remove it, first.
 - **With your organisation's Keycloak** (not built in) the page shows a short note and the console link instead:
   accounts are managed there.
 - **Edit in Keycloak** links (names, email, required actions, anything else) stay on the page when the console answers

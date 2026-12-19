@@ -1,5 +1,5 @@
 {
-  "id": "54799a9e-05bc-4730-bf65-bf3c60ac0209",
+  "id": "def1e6a5-b213-45eb-bf25-c615f96b8f4a",
   "prevId": "e6f64a95-fe80-4558-8f1b-21b2ec2d1225",
   "version": "7",
   "dialect": "postgresql",
@@ -11064,7 +11064,7 @@
       "checkConstraints": {
         "extension_grants_revoke_reason_check": {
           "name": "extension_grants_revoke_reason_check",
-          "value": "\"extension_grants\".\"revoke_reason\" in ('user', 'admin', 'admin_all', 'reuse_detected', 'extension_not_allowed', 'not_staff')"
+          "value": "\"extension_grants\".\"revoke_reason\" in ('user', 'admin', 'admin_all', 'reuse_detected', 'extension_not_allowed', 'not_staff', 'account_disabled')"
         }
       },
       "isRLSEnabled": false
@@ -18409,6 +18409,12 @@
         "added_by": {
           "name": "added_by",
           "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "account_disabled_at": {
+          "name": "account_disabled_at",
+          "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
         }

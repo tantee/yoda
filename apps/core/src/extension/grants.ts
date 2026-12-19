@@ -197,6 +197,7 @@ export async function refreshGrant(db: Db, refreshToken: string, ctx: GrantCtx):
     if (!ctx.allowedIds.includes(grant.extensionId)) return fail('revoked', 'extension_not_allowed')
     const [p] = await tx.select().from(people).where(eq(people.id, grant.personId))
     if (!p || !meFromPerson(p).isStaff) return fail('revoked', 'not_staff')
+    if (p.accountDisabledAt) return fail('revoked', 'account_disabled')
     if (p.lastSeenAt.getTime() < now - ctx.ttl.reauthDays * DAY_MS) return fail('reauth_required')
     await tx.update(extensionRefreshTokens).set({ usedAt: ctx.now }).where(eq(extensionRefreshTokens.hash, token.hash))
     return { ok: true, tokens: await issueTokens(tx, grant, p, ctx) }
@@ -243,6 +244,8 @@ export async function authenticateExtension(
   const { grant } = found
   if (grant.revokedAt || !grant.accessExpiresAt || grant.accessExpiresAt.getTime() <= ctx.now.getTime()) return null
   if (!ctx.allowedIds.includes(grant.extensionId)) return null
+  // An account turned off from Admin → People (its grants are revoked then too; this covers a race with that).
+  if (found.person.accountDisabledAt) return null
   const me = meFromPerson(found.person)
   if (!me.isStaff) return null
   if (!grant.lastUsedAt || ctx.now.getTime() - grant.lastUsedAt.getTime() >= LAST_USED_THROTTLE_MS) {

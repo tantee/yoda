@@ -64,6 +64,30 @@ export type NewAccount = {
   employeeId?: string | null
 }
 
+/** How long an account's state read for the People page is used again (per core). */
+export const STATE_TTL_MS = 30_000
+const STATE_CACHE_MAX = 20_000
+/** Keycloak id → its state (null: on and local) and when it was read. */
+const stateCache = new Map<string, { state: AccountState | null; at: number }>()
+/** For tests: forget every cached state. */
+export function clearAccountStates(): void {
+  stateCache.clear()
+}
+
+/** One change of an account at a time in this core (turn off or on, a password): no read-then-write race between two. */
+const locks = new Map<string, Promise<unknown>>()
+export async function withAccountLock<T>(id: string, fn: () => Promise<T>): Promise<T> {
+  const before = locks.get(id) ?? Promise.resolve()
+  const run = before.catch(() => {}).then(fn)
+  const tail = run.catch(() => {})
+  locks.set(id, tail)
+  try {
+    return await run
+  } finally {
+    if (locks.get(id) === tail) locks.delete(id)
+  }
+}
+
 export class Accounts {
   constructor(
     private readonly kc: KeycloakAdmin,
@@ -99,17 +123,27 @@ export class Accounts {
    * The accounts of these Keycloak ids that are off or come from the directory (others: on and local). One read per
    * id, eight at a time: listing the realm's users would make an LDAP provider search (and import) the directory.
    */
-  async states(ids: readonly string[]): Promise<Record<string, AccountState>> {
+  async states(ids: readonly string[], now = Date.now()): Promise<Record<string, AccountState>> {
     const out: Record<string, AccountState> = {}
-    const queue = [...new Set(ids)]
+    // Read again only what this core has not read in the last STATE_TTL_MS (security review L7: every page view read
+    // every person's account, and a directory account makes Keycloak ask AD/LDAP). A change made here clears its entry.
+    const queue = [...new Set(ids)].filter((id) => {
+      const hit = stateCache.get(id)
+      if (!hit || now - hit.at >= STATE_TTL_MS) return true
+      if (hit.state) out[id] = hit.state
+      return false
+    })
     const worker = async () => {
       for (let id = queue.shift(); id !== undefined; id = queue.shift()) {
         const r = await this.kc.request<UserRep>('GET', `/users/${encodeURIComponent(id)}`, undefined, { allow: [404] })
         const u = r.status === 404 ? null : r.data
-        if (u && (u.enabled === false || u.federationLink)) out[id] = { enabled: u.enabled !== false, directory: !!u.federationLink }
+        const state = u && (u.enabled === false || u.federationLink) ? { enabled: u.enabled !== false, directory: !!u.federationLink } : null
+        stateCache.set(id, { state, at: now })
+        if (state) out[id] = state
       }
     }
     await Promise.all(Array.from({ length: Math.min(8, queue.length) }, worker))
+    if (stateCache.size > STATE_CACHE_MAX) stateCache.clear()
     return out
   }
 
@@ -133,9 +167,9 @@ export class Accounts {
       enabled: true,
       firstName: a.firstName,
       ...(a.lastName ? { lastName: a.lastName } : {}),
-      // The admin vouches for the address they typed (as the setup wizard's first admin): no verify-email step, which
-      // would need Keycloak's email.
-      ...(a.email ? { email: a.email, emailVerified: true } : {}),
+      // Verified only when the invite goes there (using its link proves the address). A typed password proves nothing
+      // about the address, and a verified one could later link someone else's identity by email (security review L8).
+      ...(a.email ? { email: a.email, emailVerified: a.method === 'invite' } : {}),
       ...(a.employeeId ? { attributes: { employee_id: [a.employeeId] } } : {}),
       requiredActions: [],
     }
@@ -160,11 +194,13 @@ export class Accounts {
       await this.remove(id).catch(() => {})
       throw err
     }
+    stateCache.delete(id)
     return id
   }
 
   /** Removes an account this module just made (a failed add); a missing one is fine. */
   async remove(id: string): Promise<void> {
+    stateCache.delete(id)
     await this.kc.request('DELETE', `/users/${encodeURIComponent(id)}`, undefined, { allow: [404] })
   }
 
@@ -191,11 +227,20 @@ export class Accounts {
     }
   }
 
-  /** Turns the account off (and ends its Keycloak sessions) or on again. */
+  /**
+   * Turns the account off (and ends its Keycloak sessions) or on again. Callers hold `withAccountLock(id)`, so no
+   * other change of this account from this core runs between the read and the write.
+   */
   async setEnabled(id: string, enabled: boolean): Promise<UserRep> {
     const cur = await this.user(id)
-    // The whole representation back, changed in `enabled` only: a partial one may clear what the profile holds.
-    if (cur.enabled !== enabled) await this.kc.request('PUT', `/users/${encodeURIComponent(id)}`, { ...cur, enabled })
+    stateCache.delete(id)
+    if (cur.enabled !== enabled) {
+      // The whole representation back (a partial one may clear what the user profile holds), changed in `enabled`,
+      // without `requiredActions`: Keycloak keeps them when the field is absent, so an UPDATE_PASSWORD set meanwhile
+      // (another reset, or Keycloak's own flow) is never written back away (security review L2).
+      const { requiredActions: _kept, ...rest } = cur
+      await this.kc.request('PUT', `/users/${encodeURIComponent(id)}`, { ...rest, enabled })
+    }
     if (!enabled) await this.logout(id)
     return { ...cur, enabled }
   }

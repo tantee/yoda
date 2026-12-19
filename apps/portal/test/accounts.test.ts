@@ -15,6 +15,7 @@ describe('accounts helpers', () => {
   it('checks a username as Yoda and the realm do', () => {
     expect(usernameProblem('014281', { min: 3, max: 64 })).toBeNull()
     expect(usernameProblem('Somsri.J', { min: 3, max: 64 })).toBeNull()
+    expect(usernameProblem('alice@hospital.org', { min: 3, max: 64 })).toBe('people.account.error.username_invalid')
     expect(usernameProblem('', null)).toBe('people.account.error.username_required')
     expect(usernameProblem('a b', null)).toBe('people.account.error.username_invalid')
     expect(usernameProblem('.dot', null)).toBe('people.account.error.username_invalid')
@@ -39,6 +40,12 @@ describe('accounts helpers', () => {
     expect(accountFailure({ status: 429, data: { error: 'rate_limited', retryAfter: 120 } })).toMatchObject({ key: 'people.account.error.rateLimited', retryAfter: 120 })
     expect(accountFailure({ status: 400, data: { error: 'validation', issues: [{ path: ['email'], message: 'email_required' }] } }).key).toBe('people.account.error.email_required')
     expect(accountFailure({ status: 403, data: { error: 'forbidden', reason: 'self' } }).key).toBe('people.account.error.self')
+    // Security review of 1.103.0: guarded accounts, pre-grants, Yoda rows with the username, a directory turned off.
+    expect(accountFailure({ status: 403, data: { error: 'forbidden', reason: 'admin_account' } }).key).toBe('people.account.error.admin_account')
+    expect(accountFailure({ status: 403, data: { error: 'forbidden', reason: 'hr_rights' } }).key).toBe('people.account.error.hr_rights')
+    expect(accountFailure({ status: 422, data: { error: 'account_failed', reason: 'pregrant_pending' } }).key).toBe('people.account.error.pregrant_pending')
+    expect(accountFailure({ status: 422, data: { error: 'account_failed', reason: 'username_in_yoda' } }).key).toBe('people.account.error.username_in_yoda')
+    expect(accountFailure({ status: 409, data: { error: 'invalid_state', reason: 'directory_off' } }).key).toBe('people.account.error.directory_off')
   })
 
   it('tells whether the admin console answers from here (same origin only)', async () => {

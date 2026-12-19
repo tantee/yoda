@@ -9,8 +9,8 @@ as a GitHub Release, and the version without the `v` is the image tag a host run
 **Add people from Admin → People, without the Keycloak admin console.** With the built-in Keycloak, the console
 answers only from private addresses (`YODA_KEYCLOAK_ADMIN_ALLOW`), so from outside an administrator got "Keycloak's
 admin console is not reachable from this address". The People page now does the everyday account work itself,
-through core's service account in the `yoda` realm (never the master realm). Migration `0110_people_added_accounts`
-(two columns on `people`); no runner change. Runbook: [section 4c](docs/operations.md#4c-built-in-keycloak).
+through core's service account in the `yoda` realm (never the master realm). Migration `0111_people_added_accounts`
+(three columns on `people`, and a new Yoda Reporter revoke reason); no runner change. Runbook: [section 4c](docs/operations.md#4c-built-in-keycloak).
 
 - **Add person** (Yoda administrators): username (checked against Yoda's rule and the realm's limits; employee IDs
   such as `014281` are fine), first and last name, optional email; IT staff (the staff group) or requester only; and
@@ -20,13 +20,23 @@ through core's service account in the `yoda` realm (never the master realm). Mig
   the account is removed again.
 - **Shows before the first sign-in.** The Yoda record is made at once (on by default), marked *not signed in yet*,
   and the first sign-in is that same record. An administrator who is also an HR admin can make the person's staff
-  record (employee ID, position, unit) in the same step. HR admins alone do not add accounts.
+  record (employee ID, position, unit) in the same step. HR admins alone do not add accounts. Nobody becomes a Yoda
+  administrator from the form: a username pre-granted at `/recovery` (or in `BOOTSTRAP_ADMINS`) gets its Yoda record
+  at its own first sign-in, which uses the pre-grant up, and a username Yoda already has a person with is refused.
 - **Turn an account off or on, and set a temporary password** (or send the password email) from each person's menu;
-  the person's Keycloak sessions end. Not for one's own account; no password for a directory (AD/LDAP) account.
+  the person's Keycloak sessions end. No password for a directory (AD/LDAP) account. **Off** is Yoda's too: a token
+  issued before is refused, Yoda Reporter connections are revoked, calendar feed links removed, and the person's
+  runners and LINE/Telegram chat stop working.
+- **Privileged accounts are not this page's:** an administrator cannot turn off, or type a password for, their own
+  account, another Yoda administrator's, or (unless an HR admin themself) a person with HR rights, since a typed
+  password would let them sign in as that person. The password email (to the person's own address) still works.
 - **Safeguards:** a sign-in within the last 10 minutes for every change (the page asks first, then returns to the
-  form), 20 changes a minute per administrator, and every change in the audit log (Sign-in) without passwords.
+  form), 20 changes a minute per administrator, and every change and refusal in the audit log (Sign-in) without
+  passwords. Usernames take no `@` (never someone's email); an address is marked verified only when the invite
+  went there; the page reads account states from Keycloak at most every 30 seconds.
 - **Directory and external Keycloak.** With AD/LDAP connected the page says directory people need no adding (they
-  are imported at their first sign-in); a directory that writes new users to AD hides the form. With an
+  are imported at their first sign-in); a directory that writes new users to AD, or one set up but turned off,
+  hides the form. With an
   organisation's own Keycloak the page shows a short note and the console link as before.
 - **Edit in Keycloak** links show only when the console answers from the administrator's address; otherwise the page
   says why.

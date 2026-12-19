@@ -301,7 +301,7 @@
       "directoryNote": "People in the directory ({names}) need no adding here: they sign in with their organisation account and are imported at their first sign-in. This form is for local Keycloak accounts only.",
       "sectionAccount": "Account",
       "username": "Username",
-      "usernameHint": "Lower-case letters, digits and . _ - {'@'}, such as an employee ID like 014281",
+      "usernameHint": "Lower-case letters, digits and . _ -, such as an employee ID like 014281",
       "firstName": "First name",
       "lastName": "Last name",
       "email": "Email",
@@ -346,6 +346,7 @@
       "externalNote": "Yoda signs in with your organisation's Keycloak: add people and manage accounts there (or ask its administrators). People added there show here after their first sign-in to Yoda.",
       "keycloakDown": "The built-in Keycloak does not answer right now, so accounts cannot be added or changed. Refresh again later.",
       "directoryWrites": "The directory ({names}) is set to write new users to AD/LDAP, so Yoda does not add people. Add them in AD/LDAP; they can sign in right away.",
+      "directoryOff": "A directory (AD/LDAP) is set up but turned off. Meanwhile Keycloak cannot check the directory's usernames, so Yoda adds nobody, to keep a new account from taking a directory person's name. Turn the directory on, or remove it, in System settings → Sign-in first.",
       "directoryPage": "A directory ({names}) is connected: its people need no adding. They sign in with their organisation account and are imported at their first sign-in. Add person is for local accounts only.",
       "consoleBlocked": "Keycloak's admin console opens from the local network only (YODA_KEYCLOAK_ADMIN_ALLOW), so there are no edit-in-Keycloak links from this address. Adding people, turning accounts off and temporary passwords work from this page.",
       "dialogConsoleBlocked": "Names, email and other account settings are edited in Keycloak's admin console, which opens from the local network only.",
@@ -360,7 +361,7 @@
       "enableTitle": "Turn on {name}'s account",
       "disableTitle": "Turn off {name}'s account",
       "enableText": "They can sign in again with their current password.",
-      "disableText": "They cannot sign in, and are signed out everywhere within a few minutes. Their data and work in Yoda stay. You can turn the account on again at any time.",
+      "disableText": "They cannot sign in and are signed out everywhere at once. Their Yoda Reporter connections are revoked, their calendar links removed, and their runners and LINE/Telegram chat stop working. Their data and work in Yoda stay. You can turn the account on again at any time (Yoda Reporter and calendar links are then made again).",
       "enabledDone": "{name}'s account is on.",
       "disabledDone": "{name}'s account is off.",
       "reauthText": "Adding people, turning accounts off and setting passwords need a sign-in within the last 10 minutes. You go to the sign-in page and come back here.",
@@ -381,7 +382,7 @@
       "error": {
         "username_taken": "Keycloak has this username already (perhaps a directory account). Choose another.",
         "email_taken": "Another account uses this email.",
-        "username_invalid": "A username takes lower-case letters, digits and . _ - {'@'} only, starts with a letter or digit, and is 3 to 64 characters long.",
+        "username_invalid": "A username takes lower-case letters, digits and . _ - only, starts with a letter or digit, and is 3 to 64 characters long.",
         "username_required": "Enter a username.",
         "username_length": "The username must be {min} to {max} characters long.",
         "firstName_required": "Enter the first name.",
@@ -408,7 +409,16 @@
         "validation": "Something is missing or wrong. Check and try again.",
         "notFound": "Keycloak has no such account.",
         "email_failed": "Keycloak could not send the email. Check Keycloak's email settings, or use a temporary password.",
-        "account_off": "This account is off, so Keycloak sends no email. Turn the account on first, or use a temporary password."
+        "account_off": "This account is off, so Keycloak sends no email. Turn the account on first, or use a temporary password.",
+        "username_in_yoda": "Yoda already has a person with this username (perhaps a former account removed from Keycloak). Check the list first, or add the account without its Yoda record.",
+        "pregrant_pending": "This username is pre-granted administrator (/recovery or BOOTSTRAP_ADMINS); its Yoda record is made at the first sign-in. Add the account without \"Add to Yoda now\".",
+        "admin_account": "This account is a Yoda administrator: it is not turned off or given a password from this page. You can send the email to set their own.",
+        "hr_rights": "This person holds HR rights: only an HR admin turns the account off or sets its password. You can send the email to set their own.",
+        "directory_off": "A directory is set up but turned off, so Yoda adds nobody. Turn the directory on, or remove it, first."
+      },
+      "guard": {
+        "admin": "Another Yoda administrator: not turned off or given a password from this page. You can send them the email to set their own.",
+        "hr_rights": "Holds HR rights: only an HR admin turns the account off or sets its password. You can send them the email to set their own."
       }
     },
     "infraOperator": "Infra operator",
@@ -4518,7 +4528,8 @@
       "admin_all": "by an admin (all)",
       "reuse_detected": "token reuse detected",
       "extension_not_allowed": "extension no longer allowed",
-      "not_staff": "no longer staff"
+      "not_staff": "no longer staff",
+      "account_disabled": "account turned off"
     },
     "filterEmpty": "No browsers match the filters",
     "clearFilters": "Clear filters"

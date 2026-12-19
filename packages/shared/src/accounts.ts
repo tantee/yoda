@@ -12,10 +12,11 @@ import { z } from 'zod'
 
 /**
  * Yoda's rule for a new username, inside Keycloak's own (3 to 255 characters, no spaces or symbols beyond `. _ - @`;
- * Keycloak keeps usernames in lower case): lower-case letters, digits and `. _ - @`, starting with a letter or a
- * digit, 3 to 64 characters. An employee-ID style name such as `014281` is fine.
+ * Keycloak keeps usernames in lower case): lower-case letters, digits and `. _ -`, starting with a letter or a digit,
+ * 3 to 64 characters. An employee-ID style name such as `014281` is fine. No `@` (1.103.0 security review L3): a
+ * username that reads as somebody else's email would be a look-alike in Yoda's lists, mentions and search.
  */
-export const USERNAME_RE = /^[a-z0-9][a-z0-9._@-]{2,63}$/
+export const USERNAME_RE = /^[a-z0-9][a-z0-9._-]{2,63}$/
 export const AccountUsername = z
   .string()
   .trim()
@@ -223,6 +224,10 @@ export function passwordRuleOfKeycloak(text: string | null | undefined): Passwor
 
 // ---- the view ----
 
+/** Why an administrator may not turn an account off or set its password from Admin → People (see AccountsView.guarded). */
+export const AccountGuard = z.enum(['admin', 'hr_rights'])
+export type AccountGuard = z.infer<typeof AccountGuard>
+
 /** One account's state in Keycloak (for the people Yoda lists). */
 export const AccountState = z.object({ enabled: z.boolean(), directory: z.boolean() })
 export type AccountState = z.infer<typeof AccountState>
@@ -236,8 +241,11 @@ export const AccountsView = z.object({
   error: z.string().nullable(),
   /** Adding people is possible here (built-in, reachable, and no directory that would take new users itself). */
   canCreate: z.boolean(),
-  /** Why not, when built-in and reachable: a directory provider that writes new users to AD/LDAP. */
-  blocked: z.enum(['directory_writes']).nullable(),
+  /**
+   * Why not, when built-in and reachable: a directory provider that writes new users to AD/LDAP, or one that is set up
+   * but turned off (Keycloak cannot then see the directory's usernames, so a local account could take one).
+   */
+  blocked: z.enum(['directory_writes', 'directory_off']).nullable(),
   /** AD/LDAP connected to the realm: its people need no adding (imported at their first sign-in). */
   directory: z.object({ connected: z.boolean(), names: z.array(z.string()) }),
   /** Keycloak can send email (its SMTP is set): the invite and the password email. */
@@ -248,6 +256,12 @@ export const AccountsView = z.object({
   staffGroup: z.string(),
   /** Keycloak user id → its state, for the accounts that are off or come from the directory (others: on, local). */
   accounts: z.record(AccountState),
+  /**
+   * Yoda person id → why this administrator may not turn the account off or type a password for it (1.103.0 security
+   * review B1): `admin`, another Yoda administrator; `hr_rights`, a person with HR rights while this administrator is
+   * no HR admin. The email to set a password (to the person's own address) stays possible.
+   */
+  guarded: z.record(AccountGuard).default({}),
 })
 export type AccountsView = z.infer<typeof AccountsView>
 
@@ -282,6 +296,10 @@ export const AccountFailure = z.enum([
   'employee_id_taken',
   'unit_unknown',
   'staff_record_not_allowed',
+  /** A Yoda person with this username already exists (a former account's row): resolve it first. */
+  'username_in_yoda',
+  /** The username is pre-granted admin (/recovery or BOOTSTRAP_ADMINS): its Yoda record is made at the first sign-in. */
+  'pregrant_pending',
   'keycloak_unreachable',
   'keycloak_failed',
 ])

@@ -263,6 +263,12 @@ export const people = pgTable('people', {
   firstSignInAt: timestamp('first_sign_in_at', { withTimezone: true }),
   /** The admin who added the person's account from Yoda (null: the person signed in first, or was added elsewhere). */
   addedBy: uuid('added_by').references((): AnyPgColumn => people.id, { onDelete: 'set null' }),
+  /**
+   * Turned off from Admin → People (1.103.0): Yoda refuses the person everywhere it would accept them (a Keycloak
+   * token still within its minutes, Yoda Reporter, calendar feed links, runners, LINE and Telegram chat), not only at
+   * Keycloak's sign-in. Cleared when the account is turned on again.
+   */
+  accountDisabledAt: timestamp('account_disabled_at', { withTimezone: true }),
 })
 
 export const projects = pgTable(

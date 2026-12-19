@@ -1054,7 +1054,7 @@ admin right, and, with the built-in Keycloak, add people and manage their accoun
 - **Skills** help the AI propose the right assignee.
 - **Admin**: grant or remove the admin right. Keep at least two admins.
 - **Add a person (built-in Keycloak, 1.103).** **Add person** (เพิ่มบุคลากร, top right) opens a form: username
-  (lower-case letters, digits and `. _ - @`; an employee ID such as `014281` is fine), first and last name, optional
+  (lower-case letters, digits and `. _ -`; an employee ID such as `014281` is fine), first and last name, optional
   email, **IT staff** or **Requester**, and the first password: a **temporary password** you type or **Generate**
   (each rule of the realm's password policy turns green as it is met), or an **invite email** when Keycloak's email
   is set up. Yoda passes the password straight to Keycloak and never keeps it: copy it from the last screen and give
@@ -1063,11 +1063,13 @@ admin right, and, with the built-in Keycloak, add people and manage their accoun
   admin, **Also make the staff record** adds their employee ID, position and unit to the staff directory.
   It works from anywhere the portal opens, unlike the Keycloak admin console (local network only). Yoda asks you to
   sign in again first when your last sign-in is older than 10 minutes. HR admins who are not Yoda admins do not add
-  accounts.
+  accounts. A username pre-granted admin at `/recovery` is added without the Yoda record (its first sign-in makes it).
 - **Turn an account off or on, new password.** The ⋮ menu on a row: **Turn account off** (they cannot sign in and are
-  signed out within minutes; their work in Yoda stays), **Turn account on**, and **Set a temporary password** (or
-  email a password link). Not for your own account; a directory (AD/LDAP) account changes its password in AD. Each
-  change is in **System settings → Audit** (Sign-in), without passwords.
+  signed out at once; their Yoda Reporter connections and calendar links stop working; their work in Yoda stays),
+  **Turn account on**, and **Set a temporary password** (or email a password link). Not for your own account, nor for
+  another Yoda admin or (unless you are an HR admin) a person with HR rights: for them only the password email, which
+  goes to their own address. A directory (AD/LDAP) account changes its password in AD. Each change is in
+  **System settings → Audit** (Sign-in), without passwords.
 - **With AD/LDAP connected**, people in the directory need no adding: they sign in with their organisation account and
   are imported at their first sign-in. **Add person** is for local accounts (contractors, test accounts).
 - **Your organisation's Keycloak.** When Yoda signs in with your organisation's Keycloak, the page says so and keeps

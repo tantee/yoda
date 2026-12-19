@@ -22,8 +22,14 @@ const busy = ref(false)
 const error = ref<{ text: string; rules: string[]; detail: string } | null>(null)
 const done = ref<{ method: 'password' | 'invite'; password: string } | null>(null)
 
+/** Another administrator, or HR rights this administrator lacks: only the email to the person's own address. */
+const guard = computed(() => (props.person ? props.view.guarded?.[props.person.id] : undefined))
+
 watch(() => props.modelValue, (open) => {
-  if (open) return
+  if (open) {
+    if (guard.value) method.value = 'invite'
+    return
+  }
   password.value = ''
   method.value = 'password'
   show.value = false
@@ -95,9 +101,10 @@ async function copy() {
       </v-alert>
       <p class="text-body-2 text-medium-emphasis mb-3">{{ person?.username }}<template v-if="person?.email"> · {{ person.email }}</template></p>
       <v-btn-toggle v-model="method" mandatory divided density="compact" variant="outlined" color="primary" class="mb-3" data-testid="password-method">
-        <v-btn value="password">{{ t('people.account.methodPassword') }}</v-btn>
+        <v-btn value="password" :disabled="!!guard" data-testid="password-method-password">{{ t('people.account.methodPassword') }}</v-btn>
         <v-btn value="invite" :disabled="!canEmail" data-testid="password-method-invite">{{ t('people.account.methodEmail') }}</v-btn>
       </v-btn-toggle>
+      <p v-if="guard" class="text-caption text-medium-emphasis mt-n1 mb-3" data-testid="password-guard">{{ t(`people.account.guard.${guard}`) }}</p>
       <p v-if="!canEmail" class="text-caption text-medium-emphasis mt-n1 mb-3">{{ view.smtp ? t('people.account.noEmailOnFile') : t('people.account.noSmtp') }}</p>
       <template v-if="method === 'password'">
         <v-text-field
@@ -130,7 +137,7 @@ async function copy() {
       <v-btn v-if="done" color="primary" variant="flat" @click="emit('update:modelValue', false)">{{ t('common.close') }}</v-btn>
       <template v-else>
         <v-btn variant="text" :disabled="busy" @click="emit('update:modelValue', false)">{{ t('common.cancel') }}</v-btn>
-        <v-btn color="primary" variant="flat" :loading="busy" data-testid="password-submit" @click="submit">{{ method === 'password' ? t('people.account.resetSubmit') : t('people.account.resetEmailSubmit') }}</v-btn>
+        <v-btn color="primary" variant="flat" :loading="busy" :disabled="!!guard && !canEmail" data-testid="password-submit" @click="submit">{{ method === 'password' ? t('people.account.resetSubmit') : t('people.account.resetEmailSubmit') }}</v-btn>
       </template>
     </template>
   </AppDialog>
