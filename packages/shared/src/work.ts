@@ -873,6 +873,10 @@ export const TodoWorkItem = z.object({
   priority: Priority,
   targetDate: IsoDate.nullable(),
   steps: z.array(WorkItemStep),
+  /** 1.102.0: the item's stream (สายงาน, large projects D1); null: none. */
+  streamName: z.string().nullable().default(null),
+  /** 1.102.0: a phase item's place in the work it is a phase of (development phases, 1.53.0); null otherwise. */
+  phase: z.object({ parentId: uuid, parentTitle: z.string(), position: z.number().int(), total: z.number().int() }).nullable().default(null),
 })
 export type TodoWorkItem = z.infer<typeof TodoWorkItem>
 

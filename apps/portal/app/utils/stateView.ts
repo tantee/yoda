@@ -8,6 +8,12 @@ export function errorKind(e: unknown): { kind: 'network' | 'server' | 'other'; s
   return { kind: 'network', status: null }
 }
 
+/** 1.102.0: core refused (403) or no longer finds (404) what the page shows: the viewer lost access, so stale data goes. */
+export function lostAccess(e: unknown): boolean {
+  const { status } = errorKind(e)
+  return status === 403 || status === 404
+}
+
 /** The request id core gave a server error (`{ error: 'internal', requestId }`), for admins to find it in the error log. */
 export function errorRequestId(e: unknown): string | null {
   const id = (e as { data?: { requestId?: unknown } } | null)?.data?.requestId

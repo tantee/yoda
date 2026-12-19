@@ -139,3 +139,47 @@ export const DECISION_KINDS = {
   switch_workflow: { icon: 'mdi-swap-horizontal', label: 'todo.kind.switchWorkflow', confirm: 'todo.verb.switch', dismiss: 'todo.verb.reject' },
   adapt_steps: { icon: 'mdi-debug-step-over', label: 'todo.kind.adaptSteps', confirm: 'todo.verb.skipStep', dismiss: 'todo.verb.keepStep' },
 } as const satisfies Record<ProposalKind | 'advance', { icon: string; label: string; confirm: string; dismiss: string }>
+
+/** 1.102.0: how the To-do task tables group their rows: not at all, by project, or by work item. */
+export type TodoGroupBy = 'none' | 'project' | 'work'
+export const TODO_GROUPS: TodoGroupBy[] = ['none', 'project', 'work']
+
+export interface TodoGroup {
+  key: string
+  projectId: string
+  projectName: string
+  /** Set when grouped by work item. */
+  workItemId: string | null
+  workItemTitle: string | null
+  rows: TaskWithContext[]
+}
+
+/**
+ * Rows grouped by project or by work item (1.102.0), each group where its first row stood and the rows in their order;
+ * `none` is one group of every row.
+ */
+export function groupRows(rows: TaskWithContext[], by: TodoGroupBy): TodoGroup[] {
+  const groups = new Map<string, TodoGroup>()
+  for (const r of rows) {
+    const key = by === 'none' ? 'all' : by === 'project' ? r.projectId : r.workItemId
+    let g = groups.get(key)
+    if (!g) {
+      g = {
+        key,
+        projectId: r.projectId,
+        projectName: r.projectName,
+        workItemId: by === 'work' ? r.workItemId : null,
+        workItemTitle: by === 'work' ? r.workItemTitle : null,
+        rows: [],
+      }
+      groups.set(key, g)
+    }
+    g.rows.push(r)
+  }
+  return [...groups.values()]
+}
+
+/** A stored grouping choice, or `none` for anything else. */
+export function parseGroupBy(v: unknown): TodoGroupBy {
+  return TODO_GROUPS.includes(v as TodoGroupBy) ? (v as TodoGroupBy) : 'none'
+}

@@ -86,7 +86,10 @@ describe('MarkdownView with diagrams', () => {
   it('is asked on the task page only for a result handed in from a workspace', () => {
     const page = readFileSync(new NodeURL('../app/pages/todo/[id].vue', import.meta.url), 'utf8')
     expect(page.match(/:diagrams="!!input\.result\.workspace"/g)).toHaveLength(2)
-    expect(page.match(/:diagrams="!!task\.result\.workspace"/g)).toHaveLength(2)
+    // 1.102.0: the task's own result shows through TaskResultBody (shared with the step review).
+    expect(page).toContain('<TaskResultBody :result="task.result"')
+    const body = readFileSync(new NodeURL('../app/components/task/ResultBody.vue', import.meta.url), 'utf8')
+    expect(body.match(/:diagrams="!!result\.workspace"/g)).toHaveLength(2)
     expect(page).toContain(':design-diagrams="designDiagrams"')
   })
 })
