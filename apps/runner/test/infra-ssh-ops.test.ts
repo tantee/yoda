@@ -3,7 +3,7 @@ import { canonicalJson, type BundleHost, type OpsJob, type OpsProgressInput, typ
 import { describe, expect, it } from 'vitest'
 import type { RunResult } from '../src/infra/ssh/exec.js'
 import type { Connected } from '../src/infra/ssh/jobs.js'
-import { aptCounts, becomeCommand, blockEdit, maskOutput, opsJobProblem, parseAptPlan, planHash, runOpsJob, unifiedDiff, type OpsDeps } from '../src/infra/ssh/ops.js'
+import { aptCounts, becomeCommand, blockEdit, editMeta, maskOutput, opsJobProblem, parseAptPlan, planHash, runOpsJob, unifiedDiff, type OpsDeps } from '../src/infra/ssh/ops.js'
 
 /**
  * The phase 2 executor on the runner, with a fake SSH session (nothing connects anywhere): every command is rendered
@@ -338,6 +338,38 @@ describe('a batch (run mode)', () => {
     expect(e.expect).toBe(`sha256:${sha('a\n')} root root 644`)
     expect(e.diff).toContain('+# BEGIN YODA m')
     expect(e.diff).not.toContain('old')
+  })
+
+  it('re-review 2 of #210 R1: the runner checks the file as it ends up, not only the block', async () => {
+    const edit = (block: string) => plan([step('e', 'file.edit', { path: '/etc/nginx/conf.d/a.conf', marker: 'm', block, state: 'present', comment: '#' })], [ID(1)])
+    // The host's file holds the first half of a directive; the block on its own looks harmless.
+    const split = fake((c) => (c.includes('@@exists@@') ? { stdout: '@@exists@@ root root 644\naccess_log\n# BEGIN YODA m\n# END YODA m\n' } : undefined))
+    const r = await runOpsJob(split.deps, job('ops_check', edit('/etc/cron.d/x c;'), [host(1)]))
+    expect(r.hosts[0]).toMatchObject({ outcome: 'failed' })
+    expect(allSteps(split.progress, r.steps)[0]).toMatchObject({ status: 'failed', note: 'config line not allowed', output: expect.stringContaining('/etc/cron.d/x') })
+    // A packaged line the filter would refuse is not the step's: an edit around it goes through.
+    const pkg = fake((c) => (c.includes('@@exists@@') ? { stdout: '@@exists@@ root root 644\nproxy_store /data/www$uri;\n' } : undefined))
+    const ok = await runOpsJob(pkg.deps, job('ops_check', edit('server_tokens off;'), [host(1)]))
+    expect(allSteps(pkg.progress, ok.steps)[0]).toMatchObject({ status: 'changed' })
+    // Caddy JSON config is refused on the runner too (the plan check runs there).
+    const json = plan([step('w', 'file.write', { path: '/etc/caddy/caddy.json', content: '{}', owner: 'root', group: 'root', mode: '0644' })], [ID(1)])
+    expect(await runOpsJob(fake(() => undefined).deps, job('ops_check', json, [host(1)]))).toMatchObject({ ok: false, error: expect.stringContaining('config_directive_not_allowed') })
+  })
+
+  it("re-review 2 of #210 nit 2: an edit leaves the file root's, without group or other write", async () => {
+    expect(editMeta('www-data www-data 666')).toBe('root www-data 644')
+    expect(editMeta('root root 6775')).toBe('root root 755')
+    expect(editMeta('root root 644')).toBe('root root 644')
+    const p = plan([step('e', 'file.edit', { path: '/etc/nginx/conf.d/a.conf', marker: 'm', block: 'server_tokens off;', state: 'present', comment: '#' })], [ID(1)])
+    const loose = '@@exists@@ www-data www-data 666\nhttp {\n}\n'
+    const check = fake((c) => (c.includes('@@exists@@') ? { stdout: loose } : undefined))
+    const dry = await runOpsJob(check.deps, job('ops_check', p, [host(1)]))
+    expect(allSteps(check.progress, dry.steps)[0]).toMatchObject({ status: 'changed', expect: `sha256:${sha('http {\n}\n')} www-data www-data 666` })
+    const run = fake((c) => (c.includes('@@exists@@') ? { stdout: loose } : undefined))
+    await runOpsJob(run.deps, job('ops_run', p, [host(1)], { [ID(1)]: { e: `sha256:${sha('http {\n}\n')} www-data www-data 666` } }))
+    const write = run.calls.map((c) => c.command).find((c) => c.includes('mv -fT'))!
+    expect(write).toContain('chown root')
+    expect(write).toContain('u-s,g-s,go-w')
   })
 
   it('refuses a free command on the runner too, and protected paths', async () => {

@@ -2720,7 +2720,7 @@ Keep core's host, its deploy pipeline and the portal bundle under the same prote
 Phase 2 of the design: the assistant proposes a **plan** of typed steps, a runner of the site **dry-runs** it, people
 **approve** it, and the runner **runs** it in batches with a log per host. Non-production servers only (environments `dev`,
 `test` and `preview`): a plan with a `prod` or shared host is refused until phase 3 adds change windows. Infra runners need
-**1.103.0**; an older runner leaves ops jobs queued (its fact runs go on).
+**1.103.1** (it checks each file as the steps leave it); an older runner leaves ops jobs queued (its fact runs go on).
 
 **How a plan is made.** In the chat, after `find_servers` or `server_profile` and a fact run under an hour old, the
 assistant calls `propose_server_plan` with steps from the catalogue: `apt.update`, `apt.upgrade` (held packages stay
@@ -2773,11 +2773,22 @@ approval, start, stop, step and rollback is in `infra_ops_audit`.
 - **Where files may be written.** `file.write` and `file.edit` write only under `/etc/nginx`, `/etc/caddy`,
   `/etc/haproxy`, `/etc/apache2` and `/etc/httpd`, and every such write is high: the web server's root process opens
   the log, pid and temp paths a config names and can serve any folder, so one line can make root write or show any
-  file. Lines that would do that are refused outright: `access_log`, `error_log`, `pid`, `lock_file`, `*_temp_path`
-  and Caddy's `output file` outside `/var/log/<server>/` or `/run/`; `user root`; `root`, `alias` and `DocumentRoot`
-  outside `/var/www`, `/usr/share/nginx`, `/srv/<site>` or `/opt/<site>`; `include` outside the web server folders; key
-  and password files outside `/etc/<server>`, `/etc/ssl` or `/etc/letsencrypt`; and any of these with a variable. Files
-  are owned by root, group root or the web server's group, mode 0644, 0640, 0600 or read only. Everything else (cron,
+  file. A filter reads each config the way its server does (quoted words and directive names, `#` only where the
+  server takes it as a comment, Apache's case-insensitive names and line continuations) and refuses the known lines
+  that would do that: `access_log`, `error_log`, `pid`, `lock_file`, `*_temp_path`, `*_cache_path`, `proxy_store`,
+  Caddy's `output file`, Apache's `ErrorLog`/`CustomLog`/`PidFile` and HAProxy's `pidfile` and `stats socket` outside
+  `/var/log/<server>/`, `/var/cache/<server>/`, `/var/lib/<server>/` or `/run/<server>/` (and `/run/<server>.pid`);
+  Apache piped logs; `user`/`group` naming root or a group such as `shadow`, in any argument; `root`, `alias` and
+  `DocumentRoot` outside `/var/www`, `/usr/share/<server>`, `/srv/<site>` or `/opt/<site>` (Caddy's `root * /path`
+  matcher is understood); `include`/`import` outside the web server folders, after `..` and relative paths are
+  resolved; key and password files outside `/etc/<server>`, `/etc/ssl`, `/etc/letsencrypt` or `/etc/pki/tls`;
+  `ServerRoot` moved, `SSLPassPhraseDialog` other than `builtin`, HAProxy `lua-*`; any of these with a variable; and
+  Caddy JSON config (`/etc/caddy/*.json`). It checks each file as the plan's steps leave it, and the runner checks the
+  real file as each step leaves it, so a line split across a write and an edit, or around lines already in the file,
+  is caught; lines already in a packaged file are not the step's and stay. The filter is defence in depth, not a full
+  parser of every module: the approvers of these high plans still read the content. Files
+  are owned by root, group root or the web server's group, mode 0644, 0640, 0600 or read only; a `file.edit` keeps the
+  file's group but makes it root's and drops group and other write, setuid and setgid (the dry run shows the change). Everything else (cron,
   systemd units, apt hooks, `ld.so.preload`, `/usr/local/bin`, profile scripts, sudoers…) is refused: writing there as
   root is the same as running anything as root. Modes with execute or setuid bits are refused, and so is binary content.
   On the host every path is resolved with `realpath` first: a path that goes through a symbolic link is refused, so a
@@ -2794,8 +2805,9 @@ approval, start, stop, step and rollback is in `infra_ops_audit`.
   moved to production or shared, now holding patient data, retired, tagged `no-auto-reboot` for a reboot plan, or
   any change that would make the plan need more approvers stops it with `plan_context_changed`.
 - **Units and config tests.** Service steps take `.service` units only and refuse SSH, networking, the firewall, dbus,
-  logind, getty, journald, udev, cloud-init, time sync, directory logins (sssd, nslcd), and the power, reboot, suspend,
-  rescue and emergency services; `reboot` is its own step. `config.test` takes no file for
+  logind, getty, journald, udev, cloud-init, time sync, directory logins (sssd, nslcd), network templates (`ifup@`),
+  VPNs that may carry SSH (WireGuard, OpenVPN, Tailscale, ZeroTier, strongSwan), iSCSI and multipath, and the power,
+  reboot, suspend, rescue and emergency services; `reboot` is its own step. `config.test` takes no file for
   nginx, apache and sshd, a file under `/etc/caddy` or `/etc/haproxy` for those, and a compose file under `/srv` or
   `/opt`. The assistant never reads a config test's output (it quotes the files it read); people see it in the log.
 - **Free commands are not a boundary.** The list of refused commands (secrets, encodings such as base64 or `xxd`,
@@ -2811,7 +2823,8 @@ approval, start, stop, step and rollback is in `infra_ops_audit`.
   known token shapes. When something slips through, a vault manager or admin presses **ซ่อนผลลัพธ์นี้** on the log row:
   its output, diff and note are emptied for good, the row stays marked hidden, and `infra.ops.log.redacted` is audited.
   The database allows that one change and nothing else on the log. Hiding a row of an open plan's dry run cancels the
-  plan (dry run again): nobody approves what they cannot read. The AI summary already posted in a conversation is not
+  plan (dry run again): nobody approves what they cannot read. Hiding one while its plan runs stops the run with
+  `log_redacted` (the batch on the hosts finishes its current step first). The AI summary already posted in a conversation is not
   changed; delete that message separately if it repeats the secret.
 - **Plans past their time.** A plan not approved and started within 24 hours of its dry run holds its servers no
   longer: a new plan on them marks it expired.

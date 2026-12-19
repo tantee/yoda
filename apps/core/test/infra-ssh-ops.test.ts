@@ -60,7 +60,7 @@ async function person(username: string, opts: { admin?: boolean; operator?: bool
 
 const as = <T>(me: Me, fn: Parameters<typeof runWork<T>>[2]) => runWork(deps, { id: me.id, kind: 'person' }, fn)
 
-async function infraRunner(name: string, version = '1.103.0'): Promise<RunnerCtx & { fp: string }> {
+async function infraRunner(name: string, version = '1.103.1'): Promise<RunnerCtx & { fp: string }> {
   const { hash, prefix } = newRunnerToken()
   const [r] = await deps.db
     .insert(runners)
@@ -476,6 +476,29 @@ describe('runs by batch (§8.2, O8)', () => {
     expect(after).toMatchObject({ redacted: true, output: '', diff: null, note: null, stepId: row!.stepId })
     await expect(deps.db.update(serverRunSteps).set({ redactedAt: null }).where(eq(serverRunSteps.id, row!.seq))).rejects.toThrow()
     expect((await deps.db.select().from(infraOpsAudit)).map((a) => a.action)).toContain('infra.ops.log.redacted')
+  })
+
+  it('hiding a dry-run row while its plan runs stops the run with log_redacted (re-review 2, nit 1)', async () => {
+    // Paused after the canary: the run stops at once.
+    const paused = await approvedPlan(2)
+    const runId = await as(dev, (ctx) => startRun(ctx, dev, paused.planId))
+    await runBatch()
+    expect((await runView(deps.db, dev, runId)).status).toBe('paused')
+    const [row] = await runLog(deps.db, dev, { planId: paused.planId })
+    await as(admin, (ctx) => redactStep(ctx, admin, row!.seq))
+    expect(await runView(deps.db, dev, runId)).toMatchObject({ status: 'stopped', error: 'log_redacted' })
+    expect((await deps.db.select().from(infraOpsAudit)).filter((a) => a.action === 'infra.ops.run.stopped').map((a) => a.payload)).toEqual([{ runId, reason: 'log_redacted' }])
+  })
+
+  it('a batch on the hosts when a dry-run row is hidden finishes, then the run stops with log_redacted (nit 1)', async () => {
+    const { planId } = await approvedPlan(1)
+    const runId = await as(dev, (ctx) => startRun(ctx, dev, planId))
+    const [row] = await runLog(deps.db, dev, { planId })
+    const job = (await claimSshJob(deps, runner)) as Extract<OpsJob, { kind: 'ops_run' }>
+    await as(admin, (ctx) => redactStep(ctx, admin, row!.seq))
+    expect((await runView(deps.db, dev, runId)).status).toBe('stopping')
+    await reportSshJob(deps, runner, { jobId: job.id, kind: 'ops_run', ok: true, hosts: job.hosts.map((h) => ({ assetId: h.assetId, outcome: 'ok' })), steps: [] })
+    expect(await runView(deps.db, dev, runId)).toMatchObject({ status: 'stopped', error: 'log_redacted' })
   })
 })
 
