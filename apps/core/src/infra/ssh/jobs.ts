@@ -101,7 +101,7 @@ async function expireStale(ctx: WorkCtx): Promise<void> {
         eq(infraSshJobs.status, 'running'),
         or(
           and(notInArray(infraSshJobs.kind, ['ops_check', 'ops_run']), lt(infraSshJobs.claimedAt, cutoff)),
-          and(inArray(infraSshJobs.kind, ['ops_check', 'ops_run']), lt(sql`coalesce(${infraSshJobs.heartbeatAt}, ${infraSshJobs.claimedAt})`, opsCutoff)),
+          and(inArray(infraSshJobs.kind, ['ops_check', 'ops_run']), sql`coalesce(${infraSshJobs.heartbeatAt}, ${infraSshJobs.claimedAt}) < ${opsCutoff.toISOString()}::timestamptz`),
         ),
       ),
     )

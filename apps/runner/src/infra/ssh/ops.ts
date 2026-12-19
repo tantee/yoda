@@ -41,6 +41,8 @@ export type OpsDeps = SshJobDeps & {
   sleep?: (ms: number) => Promise<void>
   /** How long a reboot may take before the host counts as not back. */
   rebootWaitMs?: number
+  /** Tests: a fake connection instead of ssh (the real one is `connectHost`, with every phase 1 check). */
+  connect?: typeof connectHost
 }
 
 const sleepFor = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
@@ -50,7 +52,7 @@ const sleepFor = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
 // ---------------------------------------------------------------------------------------------------------------
 
 /** Lines that name a secret in a config file (§4.4, as the `web` facts): hidden from diffs whatever their value. */
-const SENSITIVE_LINE = /(password|passwd|secret|token|api[_-]?key|private[_-]?key|auth_basic_user_file|authorization|ssl_certificate_key|credential)/i
+const SENSITIVE_LINE = /(password|passwd|secret|(?<!server_)token|api[_-]?key|private[_-]?key|auth_basic_user_file|authorization|ssl_certificate_key|credential)/i
 
 /** The exact values opened for the job (and their encodings), then lines that still look like a secret; capped. */
 export function maskOutput(text: string, secrets: readonly string[], max = OPS_OUTPUT_MAX): string {
@@ -456,7 +458,7 @@ export async function runOpsJob(deps: OpsDeps, job: OpsJob): Promise<Extract<Rep
   const hostResults = await inBatches(job.hosts, Math.max(1, Math.min(deps.parallel, 5)), async (h): Promise<OpsHostResult> => {
     const result = (outcome: OpsHostResult['outcome'], error?: string): OpsHostResult => ({ assetId: h.assetId, outcome, ...(error ? { error: error.slice(0, 300) } : {}) })
     if (mode === 'run' && (remoteStopped || failedHost)) return result('stopped', 'not started')
-    const opened = await connectHost(deps, h, mode === 'run' ? 3 * 3600 : 1800)
+    const opened = await (deps.connect ?? connectHost)(deps, h, mode === 'run' ? 3 * 3600 : 1800)
     if (!opened.ok) {
       if (mode === 'run') failedHost = true
       const r = result(opened.outcome === 'partial' ? 'failed' : opened.outcome, opened.error)
