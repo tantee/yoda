@@ -138,8 +138,8 @@ function recheck() {
               <v-chip v-if="h.outcome" size="x-small" :color="outcomeColor(h.outcome)" variant="tonal" class="ml-1">{{ t(`infra.ops.outcome.${h.outcome}`) }}</v-chip>
               <span v-if="h.error" class="text-caption text-error ml-1">{{ h.error }}</span>
               <span v-for="st in h.steps.filter((x) => x.note || x.status !== 'ok')" :key="st.stepId" class="text-caption ml-2">
-                <v-chip size="x-small" :color="stepStatusColor(st.status)" variant="text" class="px-0">{{ t(`infra.ops.stepStatus.${st.status}`) }}</v-chip>
-                <template v-if="st.note">{{ st.note }}</template>
+                <v-chip size="x-small" :color="stepStatusColor(st.status)" variant="text" class="px-0 mr-1">{{ t(`infra.ops.stepStatus.${st.status}`) }}</v-chip>
+                <span v-if="st.note" class="ml-1">{{ st.note }}</span>
               </span>
             </li>
           </ul>
