@@ -1,0 +1,346 @@
+import { b64uEncode, ed25519PublicLine, openSeal, runnerKeyFingerprint, sealAad, sealTo, type Me, type SshJob, type WebKey } from '@yoda/shared'
+import { eq, sql } from 'drizzle-orm'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import type { AppDeps } from '../src/app.js'
+import { infraAssetProjects, infraAssets, infraCredentialSeals, infraCredentials, infraHostKeys, infraOpsAudit, notifications, people, projectMembers, projects, runners } from '../src/db/schema.js'
+import { serverProfile } from '../src/infra/ssh/facts.js'
+import { confirmHostKey, findServers, importKnownHosts, requestScan, setSshHost, sshHostView } from '../src/infra/ssh/hosts.js'
+import { claimSshJob, getJob, reportSshJob, requestFacts } from '../src/infra/ssh/jobs.js'
+import { credentialReminders } from '../src/infra/ssh/reminders.js'
+import {
+  confirmRunnerKey,
+  createSite,
+  generateCredential,
+  importCredential,
+  listCredentials,
+  patchCredential,
+  registerRunnerKey,
+  requestReseal,
+  revokeCredential,
+  sealKeys,
+} from '../src/infra/ssh/vault.js'
+import { InlineJobQueue } from '../src/jobs/queue.js'
+import type { RunnerCtx } from '../src/runners/claims.js'
+import { meFromPerson } from '../src/runners/records.js'
+import { newRunnerToken } from '../src/runners/tokens.js'
+import { runWork } from '../src/work/context.js'
+import { resetDb, testDb, testDeps } from './helpers.js'
+
+let deps: AppDeps
+let admin: Me
+let operator: Me
+let ops: Me
+let dev: Me
+let qc: Me
+let outsider: Me
+let projectId: string
+
+async function person(username: string, opts: { admin?: boolean; operator?: boolean; staff?: boolean } = {}): Promise<Me> {
+  const [p] = await (await testDb())
+    .insert(people)
+    .values({ keycloakSub: `sub-${username}`, username, displayName: username, lastSeenStaff: opts.staff ?? true, isAdmin: opts.admin ?? false, isInfraOperator: opts.operator ?? false })
+    .returning()
+  return meFromPerson(p!)
+}
+
+type TestRunner = RunnerCtx & { keys: { privateKey: WebKey; pub: string; fp: string } }
+
+async function infraRunner(name: string, owner: Me): Promise<TestRunner> {
+  const { hash, prefix } = newRunnerToken()
+  const [r] = await deps.db
+    .insert(runners)
+    .values({ name, kind: 'infra', ownerId: owner.id, accountType: 'api-key', capabilities: ['infra', 'infra-ssh'], mode: 'unattended', maxConcurrent: 1, tokenHash: hash, tokenPrefix: prefix, createdBy: owner.id, version: '1.101.0', lastSeenAt: new Date() })
+    .returning()
+  const pair = (await crypto.subtle.generateKey({ name: 'X25519' }, true, ['deriveBits'])) as unknown as { publicKey: WebKey; privateKey: WebKey }
+  const pub = b64uEncode(new Uint8Array(await crypto.subtle.exportKey('raw', pair.publicKey)))
+  return { runner: r!, owner, keys: { privateKey: pair.privateKey, pub, fp: await runnerKeyFingerprint(pub) } }
+}
+
+const as = <T>(me: Me, fn: Parameters<typeof runWork<T>>[2]) => runWork(deps, { id: me.id, kind: 'person' }, fn)
+
+async function host(name: string, extra: Partial<typeof infraAssets.$inferInsert> = {}): Promise<string> {
+  const [a] = await deps.db.insert(infraAssets).values({ kind: 'vm', name, environment: 'test', attributes: { tags: 'web, ubuntu' }, ...extra }).returning()
+  await deps.db.insert(infraAssetProjects).values({ assetId: a!.id, projectId, relation: 'owns' })
+  return a!.id
+}
+
+/** A browser seal for every confirmed key of the site (as the import dialog does). */
+async function sealsFor(siteId: string, id: string, value: Parameters<typeof sealTo>[1]) {
+  const keys = await sealKeys(deps.db, siteId)
+  return Promise.all(keys.map(async (k) => ({ fingerprint: k.fingerprint, blob: await sealTo(k.publicKey, value, sealAad(id, value.kind, k.fingerprint)) })))
+}
+
+async function pairedRunner(name: string, siteId: string): Promise<TestRunner> {
+  const r = await infraRunner(name, admin)
+  const reg = await registerRunnerKey(deps, r, r.keys.pub)
+  expect(reg).toMatchObject({ fingerprint: r.keys.fp, status: 'pending' })
+  await as(admin, (ctx) => confirmRunnerKey(ctx, r.runner.id, { siteId, fingerprint: r.keys.fp }))
+  return r
+}
+
+const ED_PUB = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMbBjUMjKOkNf4zz1FBr3vvGaOT82AMxoAFK1x/ML6gQ test@x'
+// Host keys are public; built at run time so the secret scanner does not read them as tokens.
+const HOST_KEY = ED_PUB.split(' ')[1]!
+const OTHER_HOST_KEY = ed25519PublicLine(new Uint8Array(32).fill(7), '').split(' ')[1]!
+const SITE = { name: 'DC-A', note: '', fromAddresses: ['10.20.0.15'] }
+
+beforeEach(async () => {
+  await resetDb(await testDb())
+  deps = await testDeps()
+  admin = await person('admin', { admin: true })
+  operator = await person('operator', { operator: true })
+  ops = await person('ops')
+  dev = await person('dev')
+  qc = await person('qc')
+  outsider = await person('outsider', { staff: false })
+  const [p] = await deps.db.insert(projects).values({ name: 'PACS' }).returning()
+  projectId = p!.id
+  await deps.db.insert(projectMembers).values([
+    { projectId, personId: ops.id, roles: ['OPS'] },
+    { projectId, personId: dev.id, roles: ['DEV'] },
+    { projectId, personId: qc.id, roles: ['QC'] },
+  ])
+})
+
+afterEach(async () => {
+  await (deps.jobs as InlineJobQueue).drain()
+})
+
+describe('runner keys and imported credentials (§4.2)', () => {
+  it('seals in the browser to confirmed runner keys only; core keeps ciphertext and nobody can read a value', async () => {
+    const siteId = await as(admin, (ctx) => createSite(ctx, SITE))
+    const r = await infraRunner('infra-a', admin)
+    await registerRunnerKey(deps, r, r.keys.pub)
+    // Not confirmed yet: no key to seal to.
+    expect(await sealKeys(deps.db, siteId)).toEqual([])
+    await expect(as(admin, (ctx) => confirmRunnerKey(ctx, r.runner.id, { siteId, fingerprint: 'SHA256:wrongwrongwrongwrong' }))).rejects.toMatchObject({ body: { reason: 'fingerprint_mismatch' } })
+    await as(admin, (ctx) => confirmRunnerKey(ctx, r.runner.id, { siteId, fingerprint: r.keys.fp }))
+
+    const id = crypto.randomUUID()
+    const seals = await sealsFor(siteId, id, { kind: 'password', password: 'Tr0ub4dor&3-pw' })
+    const base = { id, siteId, kind: 'password' as const, name: 'legacy root', loginUser: 'admin', sudoMode: 'none' as const, scope: { kind: 'site' as const }, rotateDays: 180 }
+    // Only admins and infra operators manage credentials (O13).
+    await expect(as(ops, (ctx) => importCredential(ctx, ops, { ...base, seals }))).rejects.toMatchObject({ statusCode: 403 })
+    // A seal for a key the site does not have, a missing seal, a value pasted in the name: refused.
+    await expect(as(admin, (ctx) => importCredential(ctx, admin, { ...base, seals: [{ fingerprint: 'SHA256:other', blob: seals[0]!.blob }] }))).rejects.toMatchObject({ body: { reason: 'seal_unknown_key' } })
+    await expect(as(admin, (ctx) => importCredential(ctx, admin, { ...base, seals: [{ fingerprint: r.keys.fp, blob: 'ys1.not-a-seal' }] }))).rejects.toMatchObject({ body: { reason: 'seal_shape' } })
+    await expect(as(admin, (ctx) => importCredential(ctx, admin, { ...base, name: 'password=Tr0ub4dor', seals }))).rejects.toMatchObject({ body: { error: 'secret_value' } })
+    await as(operator, (ctx) => importCredential(ctx, operator, { ...base, seals }))
+
+    const [row] = await deps.db.select().from(infraCredentialSeals).where(eq(infraCredentialSeals.credentialId, id))
+    expect(row!.blob).not.toContain('Tr0ub4dor')
+    // The runner (and only it) opens the seal.
+    expect(await openSeal(row!.blob, r.keys.privateKey, r.keys.pub, sealAad(id, 'password', r.keys.fp))).toEqual({ kind: 'password', password: 'Tr0ub4dor&3-pw' })
+    // No list or detail carries a seal or a value.
+    const listed = await listCredentials(deps.db, admin)
+    expect(JSON.stringify(listed)).not.toMatch(/ys1\.|Tr0ub4dor/)
+    expect(listed[0]).toMatchObject({ name: 'legacy root', kind: 'password', origin: 'imported', status: 'active', sealedTo: [{ fingerprint: r.keys.fp, runnerName: 'infra-a' }], missingSeals: [], rotateState: 'ok', canManage: true })
+    // QC and outsiders see nothing; an OPS member sees it once its scope covers a host their project owns.
+    expect(await listCredentials(deps.db, qc)).toEqual([])
+    expect(await listCredentials(deps.db, outsider)).toEqual([])
+    expect(await listCredentials(deps.db, ops)).toEqual([])
+    const h = await host('pacs-01')
+    await as(ops, (ctx) => setSshHost(ctx, ops, h, { siteId, address: '10.20.1.5', port: 22, credentialId: id }))
+    expect((await listCredentials(deps.db, ops)).map((c) => ({ name: c.name, canManage: c.canManage }))).toEqual([{ name: 'legacy root', canManage: false }])
+  })
+
+  it('imports an ssh key with its public half checked here, and refuses short RSA keys', async () => {
+    const siteId = await as(admin, (ctx) => createSite(ctx, SITE))
+    await pairedRunner('infra-a', siteId)
+    const id = crypto.randomUUID()
+    const seals = await sealsFor(siteId, id, { kind: 'ssh_key', privateKey: 'not really a key' })
+    const base = { id, siteId, kind: 'ssh_key' as const, name: 'ops key', loginUser: 'ops', sudoMode: 'nopasswd' as const, scope: { kind: 'tags' as const, tags: ['web'] }, rotateDays: 90, seals }
+    await expect(as(admin, (ctx) => importCredential(ctx, admin, { ...base, publicKey: 'ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQC7YszXKTZfdVFYJBWqAjk7+JNFs4IPy6lLgmM1lPSv9VL70DBrbf1iG3jj5AAc' }))).rejects.toMatchObject({ statusCode: 422 })
+    await as(admin, (ctx) => importCredential(ctx, admin, { ...base, publicKey: ED_PUB }))
+    const [c] = await listCredentials(deps.db, admin)
+    expect(c).toMatchObject({ fingerprint: 'SHA256:r7bHqjWpV4G/E7RkkRTaSX6STpO8gQVa4gR0wXhHJeA', authorizedKeysLine: null, rotateDays: 90 })
+  })
+})
+
+describe('generated keys (O3)', () => {
+  it('a runner makes the key and seals it to every runner of the site; the line to install carries from=', async () => {
+    const siteId = await as(admin, (ctx) => createSite(ctx, SITE))
+    const a = await pairedRunner('infra-a', siteId)
+    const b = await pairedRunner('infra-b', siteId)
+    const id = await as(operator, (ctx) => generateCredential(ctx, operator, { siteId, name: 'yoda-ops @ DC-A', loginUser: 'yoda-ops', sudoMode: 'nopasswd', scope: { kind: 'site' }, rotateDays: 180 }))
+    expect((await listCredentials(deps.db, admin))[0]).toMatchObject({ status: 'pending', publicKey: null })
+
+    const job = (await claimSshJob(deps, a)) as Extract<SshJob, { kind: 'generate_key' }>
+    expect(job).toMatchObject({ kind: 'generate_key', credentialId: id, comment: 'yoda-ops@dc-a' })
+    expect(job.recipients.map((x) => x.fingerprint).sort()).toEqual([a.keys.fp, b.keys.fp].sort())
+    // Nothing else to claim meanwhile.
+    expect(await claimSshJob(deps, b)).toBeNull()
+    const pub = crypto.getRandomValues(new Uint8Array(32))
+    const seals = await Promise.all(job.recipients.map(async (k) => ({ fingerprint: k.fingerprint, blob: await sealTo(k.publicKey, { kind: 'ssh_key', privateKey: 'pem' }, sealAad(id, 'ssh_key', k.fingerprint)) })))
+    // Another runner cannot report it.
+    await expect(reportSshJob(deps, b, { jobId: job.id, kind: 'generate_key', ok: true, publicKey: ed25519PublicLine(pub, 'yoda-ops@dc-a'), seals })).rejects.toMatchObject({ statusCode: 404 })
+    expect(await reportSshJob(deps, a, { jobId: job.id, kind: 'generate_key', ok: true, publicKey: ed25519PublicLine(pub, 'yoda-ops@dc-a'), seals })).toEqual({ status: 'done' })
+    const [c] = await listCredentials(deps.db, admin)
+    expect(c).toMatchObject({ status: 'active', origin: 'generated', missingSeals: [] })
+    expect(c!.authorizedKeysLine).toBe(`from="10.20.0.15",no-agent-forwarding,no-port-forwarding,no-X11-forwarding ${ed25519PublicLine(pub, 'yoda-ops@dc-a')}`)
+    expect(c!.sealedTo).toHaveLength(2)
+    const actions = (await deps.db.select().from(infraOpsAudit)).map((x) => x.action)
+    expect(actions).toEqual(expect.arrayContaining(['infra.credential.generate_requested', 'infra.credential.generated', 'infra.credential.sealed', 'infra.job.done']))
+  })
+
+  it('re-seals for a new runner key only through a runner that holds a seal', async () => {
+    const siteId = await as(admin, (ctx) => createSite(ctx, SITE))
+    const a = await pairedRunner('infra-a', siteId)
+    const id = crypto.randomUUID()
+    await as(admin, async (ctx) => importCredential(ctx, admin, { id, siteId, kind: 'password', name: 'pw', loginUser: 'root', sudoMode: 'root', scope: { kind: 'site' }, rotateDays: 180, seals: await sealsFor(siteId, id, { kind: 'password', password: 'x-Secret-1' }) }))
+    const b = await pairedRunner('infra-b', siteId)
+    expect((await listCredentials(deps.db, admin))[0]!.missingSeals.map((m) => m.runnerName)).toEqual(['infra-b'])
+    const jobId = await as(admin, (ctx) => requestReseal(ctx, admin, siteId))
+    expect(jobId).toBeTruthy()
+    // The new runner has no seal to open: it is not given the job.
+    expect(await claimSshJob(deps, b)).toBeNull()
+    const job = (await claimSshJob(deps, a)) as Extract<SshJob, { kind: 'reseal' }>
+    expect(job.kind).toBe('reseal')
+    expect(job.recipients.map((x) => x.fingerprint)).toEqual([b.keys.fp])
+    const value = await openSeal(job.credentials[0]!.blob, a.keys.privateKey, a.keys.pub, sealAad(id, 'password', a.keys.fp))
+    const blob = await sealTo(b.keys.pub, value, sealAad(id, 'password', b.keys.fp))
+    await reportSshJob(deps, a, { jobId: job.id, kind: 'reseal', ok: true, credentials: [{ id, seals: [{ fingerprint: b.keys.fp, blob }] }] })
+    expect((await listCredentials(deps.db, admin))[0]!.missingSeals).toEqual([])
+  })
+})
+
+describe('host keys and fact runs (§4.6, §6)', () => {
+  async function readyHost() {
+    const siteId = await as(admin, (ctx) => createSite(ctx, SITE))
+    const r = await pairedRunner('infra-a', siteId)
+    const credId = crypto.randomUUID()
+    await as(admin, async (ctx) =>
+      importCredential(ctx, admin, { id: credId, siteId, kind: 'password', name: 'pw', loginUser: 'yoda', sudoMode: 'nopasswd', scope: { kind: 'tags', tags: ['web'] }, rotateDays: 180, seals: await sealsFor(siteId, credId, { kind: 'password', password: 'Sup3r-Secret-pw' }) }),
+    )
+    const h = await host('web-01', { owners: [{ personId: ops.id, team: null }] })
+    await as(ops, (ctx) => setSshHost(ctx, ops, h, { siteId, address: '10.20.1.7', port: 22, credentialId: credId }))
+    return { siteId, r, credId, h }
+  }
+
+  it('takes no job until a person confirms the host key; a fact run then gets only its own seal and the pin', async () => {
+    const { r, h } = await readyHost()
+    expect((await sshHostView(deps.db, ops, h))!.blockers).toEqual(['host_key_unconfirmed'])
+    // QC may not operate the host; DEV may (no approval for read-only facts, O6).
+    await expect(as(qc, (ctx) => requestFacts(ctx, qc, { assetIds: [h], sets: ['system'] }))).rejects.toMatchObject({ statusCode: 403 })
+    const [early] = await as(dev, (ctx) => requestFacts(ctx, dev, { assetIds: [h], sets: ['system'] }))
+    expect(await claimSshJob(deps, r)).toBeNull()
+    expect((await getJob(deps.db, dev, early!)).hosts).toEqual([{ assetId: h, name: 'web-01', outcome: 'host_key_unconfirmed', error: null }])
+
+    await as(ops, (ctx) => requestScan(ctx, ops, [h]))
+    const scan = (await claimSshJob(deps, r)) as Extract<SshJob, { kind: 'scan_host_key' }>
+    expect(scan.hosts).toEqual([{ assetId: h, address: '10.20.1.7', port: 22 }])
+    await reportSshJob(deps, r, { jobId: scan.id, kind: 'scan_host_key', ok: true, hosts: [{ assetId: h, keys: [{ algorithm: 'ssh-ed25519', key: HOST_KEY, fingerprint: 'made-up' }] }] })
+    const view = (await sshHostView(deps.db, ops, h))!
+    // The fingerprint is computed by core, not taken from the runner.
+    expect(view.hostKey).toMatchObject({ status: 'scanned', scanned: [{ algorithm: 'ssh-ed25519', fingerprint: 'SHA256:r7bHqjWpV4G/E7RkkRTaSX6STpO8gQVa4gR0wXhHJeA' }] })
+    await expect(as(dev, (ctx) => confirmHostKey(ctx, dev, h, { fingerprint: 'SHA256:r7bHqjWpV4G/E7RkkRTaSX6STpO8gQVa4gR0wXhHJeA' }))).rejects.toMatchObject({ statusCode: 403 })
+    await as(ops, (ctx) => confirmHostKey(ctx, ops, h, { fingerprint: 'SHA256:r7bHqjWpV4G/E7RkkRTaSX6STpO8gQVa4gR0wXhHJeA' }))
+    expect((await sshHostView(deps.db, dev, h))!.ready).toBe(true)
+
+    const [jobId] = await as(dev, (ctx) => requestFacts(ctx, dev, { assetIds: [h], sets: ['system', 'packages'] }))
+    const job = (await claimSshJob(deps, r)) as Extract<SshJob, { kind: 'facts' }>
+    expect(job.id).toBe(jobId)
+    expect(job.hosts[0]).toMatchObject({ assetId: h, address: '10.20.1.7', hostKey: { algorithm: 'ssh-ed25519', key: HOST_KEY }, login: { kind: 'password', loginUser: 'yoda' }, sudoMode: 'nopasswd' })
+    expect(await openSeal(job.hosts[0]!.login.blob, r.keys.privateKey, r.keys.pub, sealAad(job.hosts[0]!.login.id, 'password', r.keys.fp))).toMatchObject({ password: 'Sup3r-Secret-pw' })
+
+    const system = { hostname: 'web-01', os: { id: 'ubuntu', versionId: '22.04', prettyName: 'Ubuntu 22.04.4 LTS' }, kernel: '5.15.0-105-generic', arch: 'x86_64', uptimeSeconds: 1000, cpus: 4, memoryMb: 8000, timeSynced: true, virtualization: 'kvm' }
+    // A field that still looks like a secret is hidden by core too.
+    const packages = { upgradable: 3, security: 1, list: [{ name: 'openssl', from: '3.0.2-0ubuntu1.14', to: '3.0.2-0ubuntu1.15', security: true }], held: ['password=hunter2hunter2'], rebootRequired: true, rebootPackages: ['linux-image'], lastAptAt: null, freeMb: { var: 4000, boot: 300 } }
+    expect(
+      await reportSshJob(deps, r, {
+        jobId: job.id,
+        kind: 'facts',
+        ok: true,
+        hosts: [{ assetId: h, outcome: 'ok', sets: [{ set: 'system', ok: true, facts: system }, { set: 'packages', ok: true, facts: packages }] }],
+      }),
+    ).toEqual({ status: 'done' })
+    const profile = await serverProfile(deps.db, dev, h)
+    expect(profile.summary).toMatchObject({ os: 'Ubuntu 22.04.4 LTS', updates: 3, securityUpdates: 1, rebootRequired: true })
+    expect(JSON.stringify(profile)).not.toContain('hunter2')
+    const done = await getJob(deps.db, dev, jobId!)
+    expect(done).toMatchObject({ status: 'done', hosts: [{ outcome: 'ok' }] })
+    expect(done.findings.map((f) => f.level)).toEqual(['warn', 'warn'])
+    const audit = (await deps.db.select().from(infraOpsAudit)).map((a) => a.action)
+    expect(audit).toEqual(expect.arrayContaining(['infra.hostkey.pinned', 'infra.credential.used', 'infra.facts.run', 'infra.secret_rejected']))
+    const [cred] = await deps.db.select().from(infraCredentials)
+    expect(cred!.lastUsedAsset).toBe(h)
+  })
+
+  it('stops a host whose key changed, alerts its owners and admins, and never re-pins on its own', async () => {
+    const { r, h } = await readyHost()
+    await as(ops, (ctx) => confirmHostKey(ctx, ops, h, { knownHostsLine: `10.20.1.7 ssh-ed25519 ${HOST_KEY}` }))
+    // A known_hosts line for another address is refused.
+    await expect(as(ops, (ctx) => confirmHostKey(ctx, ops, h, { knownHostsLine: `10.9.9.9 ssh-ed25519 ${HOST_KEY}` }))).rejects.toMatchObject({ body: { reason: 'known_hosts_host' } })
+    await as(dev, (ctx) => requestFacts(ctx, dev, { assetIds: [h], sets: ['system'] }))
+    const job = (await claimSshJob(deps, r))!
+    await reportSshJob(deps, r, { jobId: job.id, kind: 'facts', ok: true, hosts: [{ assetId: h, outcome: 'host_key_changed', sets: [], seenFingerprint: 'SHA256:somethingelse' }] })
+    expect((await sshHostView(deps.db, ops, h))!.hostKey).toMatchObject({ status: 'changed', changedFingerprint: 'SHA256:somethingelse' })
+    const alerts = await deps.db.select().from(notifications).where(eq(notifications.kind, 'security_alert'))
+    expect(new Set(alerts.map((n) => n.personId))).toEqual(new Set([ops.id, admin.id]))
+    // A scan that sees another key does not re-pin; the next fact run skips the host.
+    await as(ops, (ctx) => requestScan(ctx, ops, [h]))
+    const scan = (await claimSshJob(deps, r))!
+    await reportSshJob(deps, r, { jobId: scan.id, kind: 'scan_host_key', ok: true, hosts: [{ assetId: h, keys: [{ algorithm: 'ssh-ed25519', key: OTHER_HOST_KEY, fingerprint: '' }] }] })
+    expect((await sshHostView(deps.db, ops, h))!.hostKey.status).toBe('changed')
+    const [again] = await as(dev, (ctx) => requestFacts(ctx, dev, { assetIds: [h], sets: ['system'] }))
+    expect(await claimSshJob(deps, r)).toBeNull()
+    expect((await getJob(deps.db, dev, again!)).hosts[0]!.outcome).toBe('host_key_changed')
+    // After a person checks and confirms the new key, the host works again.
+    const [k] = await deps.db.select().from(infraHostKeys)
+    await as(ops, (ctx) => confirmHostKey(ctx, ops, h, { fingerprint: k!.scanned[0]!.fingerprint }))
+    expect((await sshHostView(deps.db, ops, h))!.ready).toBe(true)
+  })
+
+  it('a revoked credential is gone from every runner bundle at once', async () => {
+    const { r, h, credId } = await readyHost()
+    await as(ops, (ctx) => confirmHostKey(ctx, ops, h, { knownHostsLine: `10.20.1.7 ssh-ed25519 ${HOST_KEY}` }))
+    await expect(as(ops, (ctx) => revokeCredential(ctx, ops, credId))).rejects.toMatchObject({ statusCode: 403 })
+    await as(operator, (ctx) => revokeCredential(ctx, operator, credId))
+    expect(await deps.db.select().from(infraCredentialSeals)).toEqual([])
+    const [jobId] = await as(dev, (ctx) => requestFacts(ctx, dev, { assetIds: [h], sets: ['system'] }))
+    expect(await claimSshJob(deps, r)).toBeNull()
+    expect((await getJob(deps.db, dev, jobId!)).hosts[0]!.outcome).toBe('no_login')
+    // A host outside the credential's scope is not handed out either.
+    expect((await findServers(deps.db, dev, {}))[0]).toMatchObject({ name: 'web-01', ready: false, blockers: ['no_login'] })
+  })
+
+  it('bulk-pins from a known_hosts file (admins and operators only)', async () => {
+    const { h } = await readyHost()
+    await expect(as(dev, (ctx) => importKnownHosts(ctx, dev, ''))).rejects.toMatchObject({ statusCode: 403 })
+    const out = await as(operator, (ctx) => importKnownHosts(ctx, operator, [`10.20.1.7 ssh-rsa ${HOST_KEY}`, `10.20.1.7 ssh-ed25519 ${HOST_KEY}`, `other-host ssh-ed25519 ${HOST_KEY}`, '|1|aaa=|bbb= ssh-ed25519 AAAA'].join('\n')))
+    expect(out).toEqual({ pinned: ['web-01'], unmatched: ['other-host'], skipped: ['1 hashed'] })
+    expect((await sshHostView(deps.db, ops, h))!.hostKey).toMatchObject({ status: 'confirmed', algorithm: 'ssh-ed25519' })
+  })
+
+  it('scope changes are audited and a credential out of scope blocks the host', async () => {
+    const { h, credId } = await readyHost()
+    await as(admin, (ctx) => patchCredential(ctx, admin, credId, { scope: { kind: 'tags', tags: ['db'] } }))
+    expect((await sshHostView(deps.db, ops, h))!.blockers).toEqual(['out_of_scope', 'host_key_unconfirmed'])
+    expect((await deps.db.select().from(infraOpsAudit)).some((a) => a.action === 'infra.credential.scope_changed')).toBe(true)
+  })
+})
+
+describe('rotation and audit (§4.5, §12)', () => {
+  it('reminds admins and operators once before the due date and once when overdue', async () => {
+    const siteId = await as(admin, (ctx) => createSite(ctx, SITE))
+    await pairedRunner('infra-a', siteId)
+    const id = crypto.randomUUID()
+    await as(admin, async (ctx) => importCredential(ctx, admin, { id, siteId, kind: 'password', name: 'old pw', loginUser: 'root', sudoMode: 'root', scope: { kind: 'site' }, rotateDays: 30, seals: await sealsFor(siteId, id, { kind: 'password', password: 'Old-Secret-1' }) }))
+    expect(await credentialReminders(deps, new Date())).toBe(0)
+    const soon = new Date(Date.now() + 20 * 86_400_000)
+    expect(await credentialReminders(deps, soon)).toBe(1)
+    expect(await credentialReminders(deps, soon)).toBe(0)
+    expect(await credentialReminders(deps, new Date(Date.now() + 31 * 86_400_000))).toBe(1)
+    const sent = await deps.db.select().from(notifications).where(eq(notifications.kind, 'infra_alert'))
+    expect(new Set(sent.map((n) => n.personId))).toEqual(new Set([admin.id, operator.id]))
+    expect(sent.map((n) => n.title)).toEqual(expect.arrayContaining(['กุญแจหรือรหัสผ่านใกล้ถึงกำหนดเปลี่ยน', 'กุญแจหรือรหัสผ่านเลยกำหนดเปลี่ยนแล้ว']))
+  })
+
+  it('the audit is append-only', async () => {
+    await as(admin, (ctx) => createSite(ctx, SITE))
+    await expect(deps.db.execute(sql`update infra_ops_audit set summary = 'x'`)).rejects.toThrow()
+    await expect(deps.db.execute(sql`delete from infra_ops_audit`)).rejects.toThrow()
+    await expect(deps.db.execute(sql`truncate infra_ops_audit`)).rejects.toThrow()
+    expect((await deps.db.select().from(infraOpsAudit)).length).toBe(1)
+  })
+})

@@ -716,6 +716,11 @@ async function renderReply(deps: ChannelChatDeps, me: Me, channel: ChatChannel, 
       line = { th: `สร้างงานแล้ว: ${c.title}`, en: 'Work item created', url: `${portal}${me.isStaff ? `/work-items/${c.workItemId}` : `/requests/${c.workItemId}`}` }
     } else if (c.type === 'knowledge_saved') {
       line = { th: `บันทึกความรู้แล้ว: ${c.title}`, en: 'Knowledge saved' }
+    } else if (c.type === 'server_targets') {
+      // Server operations (1.101.0): the list lives on the web, where readiness and host keys are shown.
+      line = { th: `พบเครื่อง ${c.assetIds.length} เครื่อง ดูรายการได้ในแชตบนเว็บ`, en: `${c.assetIds.length} server(s) found`, url: `${portal}/chat` }
+    } else if (c.type === 'server_facts') {
+      line = { th: 'เริ่มสำรวจเครื่องแล้ว (อ่านอย่างเดียว) ดูผลได้ในแชตบนเว็บ', en: 'Read-only fact run started', url: `${portal}/chat` }
     } else if (c.type === 'timesheet_logged') {
       // บันทึกงาน (1.66.0): the rows saved, the total, the sheet link and an undo button (D3).
       const rows = c.rows.map((r) => `• ${r.date} ${minutesToHours(r.minutes)} ชม. ${r.label}`)

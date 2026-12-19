@@ -41,6 +41,7 @@ import { translateApprovalTexts } from '../runners/tool-approvals.js'
 import { runLightAgentTask } from '../agent-tasks/light.js'
 import { queueDueImports, runImport } from '../infra/collect.js'
 import { infraReminders } from '../infra/alerts.js'
+import { credentialReminders } from '../infra/ssh/reminders.js'
 import { maintainConversation } from '../secretary/memory.js'
 import { postAgentResult } from '../secretary/agent-result.js'
 import { suggestSteps } from '../workflow/adaptive.js'
@@ -194,7 +195,8 @@ export async function registerJobHandlers(deps: Pick<AppDeps, 'db' | 'ai' | 'bus
   await deps.jobs.work('infra-daily', async () => {
     const n = await queueDueImports(deps)
     const flagged = await infraReminders(deps)
-    if (n || flagged) console.info(`infra-daily: queued ${n} imports, ${flagged} reminders`)
+    const rotate = await credentialReminders(deps)
+    if (n || flagged || rotate) console.info(`infra-daily: queued ${n} imports, ${flagged} reminders, ${rotate} rotation reminders`)
   })
   await deps.jobs.work('defect-retention', async () => {
     const r = await purgeExpired(deps, new Date())

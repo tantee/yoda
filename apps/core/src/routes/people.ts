@@ -3,7 +3,7 @@ import { and, asc, eq, ne, sql } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { lastAdmin, notFound, requireAdmin, requireStaff } from '../auth/plugin.js'
-import { people } from '../db/schema.js'
+import { infraOpsAudit, people } from '../db/schema.js'
 import { syncSharedSpace } from '../projects/shared-space.js'
 
 type PersonRow = typeof people.$inferSelect
@@ -20,6 +20,7 @@ export function toPerson(row: PersonRow, opts: { admin?: boolean } = {}): Person
     isStaff: row.isAdmin || (row.staffOverride ?? row.lastSeenStaff),
     skills: row.skills,
     staffOverride: row.staffOverride,
+    isInfraOperator: row.isInfraOperator,
     ...(opts.admin ? { keycloakId: row.keycloakSub } : {}),
   })
 }
@@ -41,6 +42,7 @@ export function peopleRoutes(app: FastifyInstance): void {
     if (patch.skills !== undefined) set.skills = patch.skills
     if (patch.staffOverride !== undefined) set.staffOverride = patch.staffOverride
     if (patch.isAdmin !== undefined) set.isAdmin = patch.isAdmin
+    if (patch.isInfraOperator !== undefined) set.isInfraOperator = patch.isInfraOperator
     const row = await app.deps.db.transaction(async (tx) => {
       if (patch.isAdmin === false) {
         // Serialize admin demotions so concurrent requests can't both pass the check.
@@ -62,6 +64,15 @@ export function peopleRoutes(app: FastifyInstance): void {
       return r
     })
     if (!row) throw notFound()
+    if (patch.isInfraOperator !== undefined) {
+      await app.deps.db.insert(infraOpsAudit).values({
+        actorId: request.me.id,
+        actorKind: 'person',
+        action: patch.isInfraOperator ? 'infra.operator.granted' : 'infra.operator.removed',
+        summary: `${row.displayName}: ${patch.isInfraOperator ? 'เป็นผู้ดูแลโครงสร้างพื้นฐาน' : 'เลิกเป็นผู้ดูแลโครงสร้างพื้นฐาน'}`,
+        payload: { personId: row.id },
+      })
+    }
     // Staff or administrator status changed: the shared space follows (joins, leaves, coordinator steps down).
     if (patch.staffOverride !== undefined || patch.isAdmin !== undefined) await syncSharedSpace(app.deps, id)
     return toPerson(row, { admin: true })
