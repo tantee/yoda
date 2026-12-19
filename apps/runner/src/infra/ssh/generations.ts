@@ -2,49 +2,64 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSy
 import { dirname } from 'node:path'
 
 /**
- * The highest generation of each credential this runner has opened (security re-review 2 of #205, P2). Core names the
- * generation of a seal it hands out, so a core that kept an older seal (an earlier host list for a password, say)
- * could serve it again under its old number; the runner refuses anything older than what it has already used. The
+ * The highest generation of each credential this runner has opened, and a digest of the value it held then (security
+ * re-reviews of #205, P2 and Q1). Core names the generation of a seal it hands out, and also the generation the
+ * browser seals with, so a core that kept an older seal (an earlier, wider host list for a password, say) could serve
+ * it again under its old number, or arrange for a newer value to get the same number. The runner refuses a generation
+ * older than its mark, and a different value under the same generation. A re-seal keeps the value, so it passes. The
  * mark is per runner and starts with the first value it opens: a runner set up later knows nothing older.
  */
+export type GenerationMark = { generation: number; digest: string | null }
+
 export type GenerationStore = {
-  /** The highest generation opened so far for this credential (0 when none). */
-  seen: (credentialId: string) => number
-  /** Records a generation that opened; keeps the highest. */
-  record: (credentialId: string, generation: number) => void
+  /** The highest generation opened so far for this credential (generation 0 when none). */
+  seen: (credentialId: string) => GenerationMark
+  /** Records a generation that opened, with the digest of its value; keeps the highest. */
+  record: (credentialId: string, generation: number, digest: string) => void
 }
 
-export function memoryGenerations(initial: Record<string, number> = {}): GenerationStore {
-  const marks = new Map(Object.entries(initial))
+const NONE: GenerationMark = { generation: 0, digest: null }
+
+export function memoryGenerations(initial: Record<string, GenerationMark | number> = {}): GenerationStore {
+  const marks = new Map<string, GenerationMark>(Object.entries(initial).map(([id, m]) => [id, typeof m === 'number' ? { generation: m, digest: null } : m]))
   return {
-    seen: (id) => marks.get(id) ?? 0,
-    record: (id, g) => {
-      if (g > (marks.get(id) ?? 0)) marks.set(id, g)
+    seen: (id) => marks.get(id) ?? NONE,
+    record: (id, g, digest) => {
+      const cur = marks.get(id) ?? NONE
+      if (g > cur.generation || (g === cur.generation && cur.digest === null)) marks.set(id, { generation: g, digest })
     },
   }
 }
 
-type GenerationsFile = { version: 1; seen: Record<string, number> }
+type GenerationsFile = { version: 1; seen: Record<string, number> } | { version: 2; seen: Record<string, GenerationMark> }
 
-/** Kept in a 0600 file next to the sealing key (written whole, through a rename). */
+/** Kept in a 0600 file next to the sealing key (written whole, through a rename). A 1.101.0 file (numbers only) is read too. */
 export function fileGenerations(path: string): GenerationStore {
-  let initial: Record<string, number> = {}
+  let initial: Record<string, GenerationMark> = {}
   if (existsSync(path)) {
     const raw = JSON.parse(readFileSync(path, 'utf8')) as GenerationsFile
-    if (raw.version !== 1 || typeof raw.seen !== 'object' || !raw.seen) throw new Error(`${path} is not a Yoda runner generations file`)
-    initial = Object.fromEntries(Object.entries(raw.seen).filter(([, g]) => Number.isInteger(g) && g > 0))
+    if ((raw.version !== 1 && raw.version !== 2) || typeof raw.seen !== 'object' || !raw.seen) throw new Error(`${path} is not a Yoda runner generations file`)
+    for (const [id, m] of Object.entries(raw.seen as Record<string, unknown>)) {
+      if (typeof m === 'number' && Number.isInteger(m) && m > 0) initial[id] = { generation: m, digest: null }
+      else if (m && typeof m === 'object') {
+        const { generation, digest } = m as Partial<GenerationMark>
+        if (Number.isInteger(generation) && generation! > 0) initial[id] = { generation: generation!, digest: typeof digest === 'string' ? digest : null }
+      }
+    }
   }
   const mem = memoryGenerations(initial)
-  const marks = { ...initial }
+  const marks: Record<string, GenerationMark> = { ...initial }
   return {
     seen: mem.seen,
-    record: (id, g) => {
-      if (g <= mem.seen(id)) return
-      mem.record(id, g)
-      marks[id] = g
+    record: (id, g, digest) => {
+      const before = mem.seen(id)
+      mem.record(id, g, digest)
+      const after = mem.seen(id)
+      if (after.generation === before.generation && after.digest === before.digest) return
+      marks[id] = after
       mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
       const tmp = `${path}.tmp-${process.pid}`
-      writeFileSync(tmp, JSON.stringify({ version: 1, seen: marks } satisfies GenerationsFile), { mode: 0o600 })
+      writeFileSync(tmp, JSON.stringify({ version: 2, seen: marks } satisfies GenerationsFile), { mode: 0o600 })
       chmodSync(tmp, 0o600)
       renameSync(tmp, path)
     },

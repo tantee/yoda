@@ -45,20 +45,34 @@ export type SshJobDeps = {
   generations?: GenerationStore
 }
 
-/** A seal older than one this runner has already opened for the same credential. */
+/** A seal older than one this runner has already opened for the same credential, or another value under the same generation. */
 export class OlderGeneration extends Error {
   override name = 'OlderGeneration'
 }
 
+/** SHA-256 of the opened value (its parsed form, so a re-seal of the same value gives the same digest). */
+async function valueDigest(v: SealedValue): Promise<string> {
+  return sha256Fingerprint(new TextEncoder().encode(JSON.stringify(v)))
+}
+
 /** Opens a seal made for this runner's key, bound to the credential, its kind and its generation. */
 async function open(deps: SshJobDeps, c: { id: string; kind: SealedValue['kind']; generation: number; blob: string }): Promise<SealedValue> {
-  const seen = deps.generations?.seen(c.id) ?? 0
-  if (c.generation < seen) {
-    deps.log(`yoda-runner: ssh refused credential ${c.id} generation ${c.generation}: this runner already used generation ${seen}`)
+  const seen = deps.generations?.seen(c.id) ?? { generation: 0, digest: null }
+  if (c.generation < seen.generation) {
+    deps.log(`yoda-runner: ssh refused credential ${c.id} generation ${c.generation}: this runner already used generation ${seen.generation}`)
     throw new OlderGeneration('older generation')
   }
   const value = await openSeal(c.blob, deps.key.privateKey, deps.key.publicKey, sealAad(c.id, c.kind, deps.key.fingerprint, c.generation))
-  deps.generations?.record(c.id, c.generation)
+  if (deps.generations) {
+    const digest = await valueDigest(value)
+    // Re-review 3, Q1: core names the generation the browser seals with, so a kept older value could share a number
+    // with the newer one; under the same generation only the value already used here is accepted.
+    if (c.generation === seen.generation && seen.digest !== null && seen.digest !== digest) {
+      deps.log(`yoda-runner: ssh refused credential ${c.id} generation ${c.generation}: another value than the one this runner used under that generation`)
+      throw new OlderGeneration('another value under the same generation')
+    }
+    deps.generations.record(c.id, c.generation, digest)
+  }
   return value
 }
 
@@ -146,7 +160,7 @@ async function hostRun(deps: SshJobDeps, h: BundleHost, sets: FactSet[] | null):
       login = await open(deps, h.login)
       if (h.sudo) sudo = await open(deps, h.sudo)
     } catch (e) {
-      const error = e instanceof OlderGeneration ? 'an older copy of the credential than this runner has used' : 'cannot open the sealed credential on this runner'
+      const error = e instanceof OlderGeneration ? 'an older or different copy of the credential than this runner has used' : 'cannot open the sealed credential on this runner'
       return { assetId: h.assetId, outcome: 'no_login', sets: [], error }
     }
     // Re-review N1: a password goes only to a host it was sealed for. The list is inside the seal (core cannot change

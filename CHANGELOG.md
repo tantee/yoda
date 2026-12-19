@@ -4,6 +4,21 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.101.1 — 2026-12-19
+
+**Server operations over SSH: the two lows of the third security re-review of 1.101.0.** No migration. Update the
+infra runners to 1.101.1 too (the first change is on the runner).
+
+- **A different value under the same generation is refused.** Core names the generation the browser seals with, so a
+  core whose database was changed could make a narrowed host list share a number with a wider copy it kept, and then
+  serve the wider one. Each SSH runner now records a digest of the value it opened with each credential's highest
+  generation (in its `generations.json`, 0600, next to its key) and refuses another value under that generation; a
+  re-seal of the same value still opens. A 1.101.0 file is read and gets the digest of the next value opened.
+- **A host whose key a vault manager confirmed is moved by a vault manager only.** Changing a host's address, port or
+  site drops its pin, so the host's team could move it and back and then pin a key of their choosing. That is now
+  refused for them (the host page says only a vault manager can change its address, port or site), as removing its
+  access settings already was.
+
 ## 1.101.0 — 2026-12-19
 
 **Server operations over SSH, phase 1: a credential vault sealed to the infra runners, host key pinning, and
