@@ -19,7 +19,7 @@ export type AccountType = z.infer<typeof AccountType>
  * runner takes agent tasks (docs/design/agent-tasks-proposal.md) when it also asks for them; `agent-write` (§5.2,
  * phase 5): it may also take agent tasks that write to a repository (a `yoda/agent-*` branch and a merge request).
  */
-export const RunnerCapability = z.enum(['analyze-repo', 'code-change', 'run-tests', 'agent', 'agent-write', 'infra', 'infra-apply'])
+export const RunnerCapability = z.enum(['analyze-repo', 'code-change', 'run-tests', 'agent', 'agent-write', 'infra', 'infra-apply', 'infra-ssh'])
 export type RunnerCapability = z.infer<typeof RunnerCapability>
 
 const hhmm = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/)
@@ -93,16 +93,18 @@ export const RUNNER_CAPABILITY_NEEDS: Record<RunnerCapability, { requires?: Runn
   'agent-write': { requires: 'agent', minVersion: '1.27.0' },
   infra: { infraOnly: true },
   'infra-apply': { requires: 'infra', minVersion: '1.29.0', infraOnly: true },
+  // 1.101.0: server operations over SSH (key generation, host key scans, read-only fact runs).
+  'infra-ssh': { requires: 'infra', minVersion: '1.101.0', infraOnly: true },
 }
 
-/** The capabilities a runner of this kind may have: an infra runner only `infra` (+ `infra-apply`), others never those. */
+/** The capabilities a runner of this kind may have: an infra runner only `infra` (+ `infra-apply`, `infra-ssh`), others never those. */
 export function capabilitiesForKind(kind: RunnerKind): RunnerCapability[] {
   return RunnerCapability.options.filter((c) => (kind === 'infra') === !!RUNNER_CAPABILITY_NEEDS[c].infraOnly)
 }
 
 /** As core checks it on create and edit: an infra runner has `infra` and only infra capabilities; no other runner has either. */
 export function validInfraCapabilities(kind: RunnerKind | string, capabilities: readonly string[]): boolean {
-  const own = (c: string) => c === 'infra' || c === 'infra-apply'
+  const own = (c: string) => c === 'infra' || c === 'infra-apply' || c === 'infra-ssh'
   return kind === 'infra' ? capabilities.includes('infra') && capabilities.every(own) : !capabilities.some(own)
 }
 

@@ -31,6 +31,78 @@ through core's service account in the `yoda` realm (never the master realm). Mig
 - **Edit in Keycloak** links show only when the console answers from the administrator's address; otherwise the page
   says why.
 
+## 1.101.0 — 2026-12-19
+
+**Server operations over SSH, phase 1: a credential vault sealed to the infra runners, host key pinning, and
+read-only fact runs with a profile per server.** Design: [docs/design/2026-12-19-infra-ssh-operations.md](docs/design/2026-12-19-infra-ssh-operations.md)
+(decisions O1–O16 as recommended). Migration `0110_infra_ssh_vault` (new tables, an append-only audit log, the
+`infra-ssh` runner capability). Infra runners need **1.101.0** and `infra.ssh: true` to take SSH jobs; the runner
+image now carries `openssh-client`. Nothing here changes a server: plans, approvals and runs that change things come
+in later phases.
+
+- **The vault (โครงสร้างพื้นฐาน → คลังกุญแจเซิร์ฟเวอร์, `/infra/vault`).** SSH keys, passwords and sudo passwords
+  for the servers Yoda reaches, per **site** (a server room or network with its own infra runners). Every value is
+  sealed (X25519 + AES-256-GCM, bound to the credential, its kind and the runner key) to each confirmed runner key of
+  its site; core stores only the sealed copies and cannot open them, and nobody can view a value, admins included.
+- **Generated keys first.** **สร้างกุญแจใหม่** has a runner of the site make an ed25519 key and seal it; nobody ever
+  holds the private half. The vault shows the `authorized_keys` line to install: `restrict` and `from=` (the site's
+  runner addresses; a site without them needs an audited acknowledgement). A generated key's sudo mode is **none**
+  unless chosen. **นำเข้า** (import) seals a key or a password in the browser before it is sent; OpenSSH keys without
+  a passphrase only, RSA 3072 bits or more. The browser recomputes each runner key's fingerprint before sealing,
+  shows the fingerprints, and asks for a check when a site's keys changed or the browser has not sealed for the site
+  before. Each sealed copy is bound to the value's generation, so a replaced value's old copy does not open under the current
+  one, and each runner refuses a generation older than one it has already opened.
+- **Passwords are sealed for named hosts.** A password or sudo password is sealed together with the hosts it may go
+  to: address, port, login user and the fingerprint of the host key an admin or infra operator confirmed. An import
+  seals it for no host; **อนุญาตเครื่อง** on the credential lists the login's hosts with their fingerprints, and the
+  manager ticks each one (nothing is ticked in advance; hosts new to the browser or changed since it last sealed are
+  marked and need an explicit check against the server) and types the password again. Runners refuse to use a
+  password unless the host they connect to, and the key ssh insists on, is on the sealed list, so a core taken over
+  after authorization cannot send a password elsewhere by changing a host's address or pin. A login whose sudo
+  password is not authorized for a host is stopped there with a reason. Runners also check the pinned key, its
+  algorithm and the address core sends before using them. Still open, and stated in the runbook: the hosts and
+  fingerprints offered come from core, so a core whose database was changed can offer its own machine for a manager
+  to authorize if they do not compare it with the server; a modified portal can take a typed password; an older copy
+  can still reach a runner that never opened the newer one; and root on an authorized host sees the password. Prefer
+  generated keys.
+- **Runner keys.** An infra runner with `infra.ssh: true` makes its own sealing key (a 0600 file next to its config)
+  and logs the fingerprint; an admin confirms that fingerprint (typed from the runner; the page does not show it) and
+  the runner's site under **ไซต์และรันเนอร์** before anything is sealed to it. **ปิดผนึกให้รันเนอร์ใหม่** has an
+  existing runner of the site re-seal for a new one. Runners seal a generated key or a re-seal only to their own key and
+  the site's other runners listed in `infra.sshPeers` (fingerprints, checked against each key), so core cannot add a
+  recipient. Removing a runner key (or the runner coming back with a new one) deletes its sealed copies, takes it out
+  of its site and lists the credentials to rotate; delete its fingerprint from the other runners' `sshPeers` too
+  (each runner logs its list at start). An SSH runner runs as its own OS user (required): `infra.ssh` is refused in a
+  config with other instances, SSH jobs stay off while other runner config files sit in the runner's config folders,
+  and agents are denied reading the runner's config folder.
+- **Host keys are pinned.** A host's key is read from inside its site and a person confirms its fingerprint (or
+  pastes a `known_hosts` line; admins can import a whole file). Every connection uses only the pinned key
+  (`StrictHostKeyChecking=yes`, a per-job `known_hosts`, no other config). A key that no longer matches stops the
+  host, alerts the owners and admins, and is never re-pinned on its own; only an admin or infra operator confirms a
+  changed key, or replaces a confirmed one. Passwords and sudo passwords go only to hosts whose key an admin or infra
+  operator confirmed and that they authorized the password for.
+- **Credentials on hosts are a vault manager's.** A host's OPS members set its address, but attaching a credential
+  and setting scope tags (a host's own, not the asset's `tags`) is for admins and infra operators; when someone else
+  moves a host, its credential is taken off. Revoking a credential (a sudo password too) cancels the runs that use it
+  before their next host; a host key change a cancelled run saw is still recorded and alerted.
+- **Read-only fact runs, no approval.** **สำรวจใหม่** on a host, or the assistant's `gather_server_facts`, reads a
+  fixed catalogue: system, packages and pending (security) updates, services and listening ports, Docker and compose
+  (never `docker inspect` or env files), disks and mounts, and the web server (secret-looking lines only counted).
+  Values are masked on the runner and checked again in core; a run only goes to hosts that are ready. The assistant
+  gets facts marked as untrusted data and may only run facts on servers it found or read in the same reply; the
+  previous copy of each set is kept 90 days.
+- **A profile per server.** The host page's **การเข้าถึงเซิร์ฟเวอร์** tab: access settings, the host key, the facts
+  (ภาพรวม, ซอฟต์แวร์, บริการและคอนเทนเนอร์, ดิสก์, เว็บเซิร์ฟเวอร์), notes (the AI's drafts until a person keeps them)
+  and the run history. The assistant finds servers (`find_servers`), reads a profile (masked for patient-data hosts)
+  and proposes notes; chat shows a target card and a fact run card.
+- **Who.** A new **infra operator** flag (Admin → People) lets someone manage the vault without being an admin.
+  OPS members of a project see the credentials covering their hosts and confirm host keys; DEV, OPS and PM of the
+  owning project start fact runs and see a host's run history and audit; operators also on shared hosts. Only admins
+  see who is an operator.
+- **Rotation reminders and audit.** Credentials carry a rotation period (180 days by default); admins and operators
+  are reminded 14 days before and once when overdue. Every vault, host key, job and credential use is written to an
+  append-only log (**บันทึกการใช้งาน**, CSV export).
+
 ## 1.100.3 — 2026-12-19
 
 **Prototype page follow-ups from the second security re-review of 1.100.1.** No migration; no runner change.

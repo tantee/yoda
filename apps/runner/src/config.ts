@@ -1,4 +1,4 @@
-import { chmodSync, closeSync, copyFileSync, mkdirSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, closeSync, copyFileSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { z } from 'zod'
@@ -52,10 +52,31 @@ export const RUNNER_OWN_TOOLS = ['record_convention', 'request_tool_approval', '
  * Claude Code rules for core tools only the runner itself calls (its convention note, the infra collector): denied to
  * the agent of every run, whatever the operator's `disallowedTools` says (a custom list replaces the default).
  */
+/**
+ * Security review of #205 (M4): no agent on this machine reads or changes the runner's own folder (its config with
+ * tokens and the SSH sealing key) or a sealing key kept elsewhere, with Claude Code's file tools. A shell command is
+ * not stopped by these: an SSH runner runs as its own OS user or on its own machine (runbook §8l).
+ */
+export const RUNNER_SECRET_DENIALS = (cfg?: Pick<RunnerConfig, 'infra'>): string[] => {
+  const dirs = ['~/.config/yoda-runner/**', `/${join(homedir(), '.config', 'yoda-runner')}/**`]
+  const key = cfg?.infra?.sshKeyFile ? [`/${cfg.infra.sshKeyFile}`] : []
+  return [...dirs, ...key].flatMap((p) => ['Read', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit'].map((t) => `${t}(${p})`))
+}
+
 export const RUNNER_ONLY_TOOL_RULES = (): string[] => [...RUNNER_OWN_TOOLS, ...INFRA_RUNNER_TOOLS].map((t) => `mcp__yoda__${t}`)
 
 /** Core's collector tools (1.23+): an infra runner's own, called by `yoda-runner` itself and never by an agent. */
-export const INFRA_RUNNER_TOOLS = ['infra_list_sources', 'report_infra_snapshot', 'infra_claim_step', 'report_infra_step', 'record_infra_verification'] as const
+export const INFRA_RUNNER_TOOLS = [
+  'infra_list_sources',
+  'report_infra_snapshot',
+  'infra_claim_step',
+  'report_infra_step',
+  'record_infra_verification',
+  'infra_ssh_register_key',
+  'infra_ssh_claim',
+  'infra_ssh_job_active',
+  'report_infra_ssh_job',
+] as const
 
 /**
  * Core's plan tool for infra change tasks (core 1.29+): the agent records the plan it prepared. Allowed only in an
@@ -244,6 +265,24 @@ export const InfraConfig = z
     apply: z.boolean().default(false),
     /** How often to ask core for a change step when `apply` is on. */
     stepSeconds: z.number().int().min(5).max(600).default(30),
+    /**
+     * Server operations over SSH (core 1.101+): this runner opens the credentials sealed to its own key and runs
+     * read-only fact runs, host key scans and key generation for its site. Off by default; core also needs the
+     * runner's `infra-ssh` capability and an admin's confirmation of the key's fingerprint.
+     */
+    ssh: z.boolean().default(false),
+    /** How often to ask core for an SSH job when `ssh` is on. */
+    sshSeconds: z.number().int().min(5).max(600).default(15),
+    /** The runner's sealing key (X25519, a 0600 file made on first start). Default: next to the config, per instance. */
+    sshKeyFile: localPath.optional(),
+    /** Hosts at once in one fact run. */
+    sshParallel: z.number().int().min(1).max(8).default(4),
+    /**
+     * The trust anchor for sealing (security review of #205, B2): the fingerprints (`SHA256:…`) of the other runner
+     * keys of this site, read on those runners. A generated key and a re-seal go only to this runner's own key and these;
+     * core cannot add a recipient. Empty: this runner seals only to itself.
+     */
+    sshPeers: z.array(z.string().regex(/^SHA256:[A-Za-z0-9+/]{43}$/, 'a runner key fingerprint (SHA256:…)')).max(20).default([]),
   })
   .strict()
 export type InfraConfig = z.infer<typeof InfraConfig>
@@ -443,6 +482,8 @@ export const RunnerConfig = z.object({
 export type RunnerConfig = z.infer<typeof RunnerConfig>
 
 export const defaultConfigPath = () => join(homedir(), '.config', 'yoda-runner', 'config.json')
+/** Where an instance's SSH sealing key lives unless `infra.sshKeyFile` says otherwise. */
+export const defaultSshKeyPath = (instance: string) => join(homedir(), '.config', 'yoda-runner', `infra-ssh-${instance}.key.json`)
 export const DEFAULT_WORK_ROOT = '~/.local/share/yoda-runner'
 
 /** Config errors name the field and the problem only: never a value (the token could be one). */
@@ -484,6 +525,36 @@ export function migrateLegacy(raw: Record<string, unknown>): RawFile {
 export type LoadedFile = { path: string; exists: boolean; legacy: boolean; file: RawFile }
 
 export const configPath = (env: NodeJS.ProcessEnv) => env.YODA_RUNNER_CONFIG || defaultConfigPath()
+
+/**
+ * Other yoda-runner config files this OS user can read (in the default config folder and next to the active file):
+ * JSON files naming a core (`instances`, `coreUrl` or `token`). An SSH runner refuses to start SSH jobs while there
+ * are any (security re-review M4/N6): another runner of this user could read the sealing key file. The check is of
+ * files only; Codex or shell runs of this user are not seen, which is why the SSH runner gets its own OS user.
+ */
+export function otherRunnerConfigs(activePath: string, dirs: string[] = [dirname(defaultConfigPath()), dirname(activePath)]): string[] {
+  const active = resolve(activePath)
+  const found = new Set<string>()
+  for (const dir of new Set(dirs.map((d) => resolve(d)))) {
+    let names: string[]
+    try {
+      names = readdirSync(dir)
+    } catch {
+      continue
+    }
+    for (const name of names) {
+      const path = join(dir, name)
+      if (!name.endsWith('.json') || path === active) continue
+      try {
+        const raw = JSON.parse(readFileSync(path, 'utf8')) as unknown
+        if (raw && typeof raw === 'object' && !Array.isArray(raw) && ('instances' in raw || 'coreUrl' in raw || 'token' in raw)) found.add(path)
+      } catch {
+        // not a config file
+      }
+    }
+  }
+  return [...found].sort()
+}
 
 /** Reads the config file (`YODA_RUNNER_CONFIG` or `~/.config/yoda-runner/config.json`); a missing file is empty. */
 export function readConfigFile(env: NodeJS.ProcessEnv = process.env): LoadedFile {
@@ -628,6 +699,12 @@ export function resolveConfig(env: NodeJS.ProcessEnv = process.env, loaded: Load
     }
     return parsed.data
   })
+  // Security review of #205 (M4): the SSH sealing key opens a site's credentials. Agent runs of another instance in the
+  // same process would share this OS user and its files: an SSH runner's config holds only that instance.
+  const ssh = configs.find((c) => c.infra?.ssh)
+  if (ssh && configs.length > 1) {
+    throw new ConfigError(`invalid runner config (${path}): ${ssh.name}: infra.ssh needs a config file with this instance only (run other instances as another OS user)`)
+  }
   const sum = configs.reduce((n, c) => n + c.maxConcurrent, 0)
   const cap = file.maxConcurrent
   if (cap !== undefined && !(Number.isInteger(cap) && cap >= 1 && cap <= 16)) {

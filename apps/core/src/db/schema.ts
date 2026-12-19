@@ -228,6 +228,16 @@ import {
   type DirectorySyncResult,
   type WorkspaceModel,
   type WsOp,
+  CredentialKind,
+  CredentialOrigin,
+  CredentialStatus,
+  FactSet,
+  SshJobKind,
+  SshJobStatus,
+  SudoMode,
+  type CredentialScope,
+  type SealTarget,
+  type ScannedHostKey,
 } from '@yoda/shared'
 
 const list = (values: readonly string[]) => sql.raw(values.map((v) => `'${v}'`).join(', '))
@@ -239,6 +249,8 @@ export const people = pgTable('people', {
   displayName: text('display_name').notNull(),
   email: text('email'),
   isAdmin: boolean('is_admin').notNull().default(false),
+  /** A department infra operator (1.101.0, O13): manages server credentials and host keys; set by an admin. */
+  isInfraOperator: boolean('is_infra_operator').notNull().default(false),
   staffOverride: boolean('staff_override'),
   lastSeenStaff: boolean('last_seen_staff').notNull().default(false),
   skills: text('skills').array().notNull().default(sql`'{}'::text[]`),
@@ -6012,4 +6024,259 @@ export const setupScans = pgTable(
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [check('setup_scans_state_check', sql`${t.state} in (${list(SetupScanState.options)})`), index('setup_scans_runner_idx').on(t.runnerId, t.state)],
+)
+
+// ---------------------------------------------------------------------------------------------------------------
+// Server operations over SSH, phase 1 (docs/design/2026-12-19-infra-ssh-operations.md, 1.101.0)
+// ---------------------------------------------------------------------------------------------------------------
+
+/** A site (§5): a network area whose hosts its infra runners reach. `from_addresses` go into generated keys' `from=`. */
+export const infraSites = pgTable(
+  'infra_sites',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    name: text('name').notNull(),
+    note: text('note').notNull().default(''),
+    fromAddresses: text('from_addresses').array().notNull().default(sql`'{}'::text[]`),
+    createdBy: uuid('created_by').references(() => people.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex('infra_sites_name_idx').on(sql`lower(${t.name})`)],
+)
+
+/**
+ * An infra runner's own X25519 key (§4.2): made on the runner, the private half never leaves it. An admin confirms the
+ * fingerprint and the site; only confirmed keys get seals. A new key (the runner lost its file) is pending again.
+ */
+export const infraRunnerKeys = pgTable(
+  'infra_runner_keys',
+  {
+    runnerId: uuid('runner_id')
+      .primaryKey()
+      .references(() => runners.id, { onDelete: 'cascade' }),
+    siteId: uuid('site_id').references(() => infraSites.id, { onDelete: 'set null' }),
+    publicKey: text('public_key').notNull(),
+    fingerprint: text('fingerprint').notNull(),
+    status: text('status').notNull().default('pending'),
+    confirmedBy: uuid('confirmed_by').references(() => people.id, { onDelete: 'set null' }),
+    confirmedAt: timestamp('confirmed_at', { withTimezone: true }),
+    registeredAt: timestamp('registered_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('infra_runner_keys_status_check', sql`${t.status} in ('pending', 'confirmed')`),
+    check('infra_runner_keys_confirmed_check', sql`${t.status} = 'pending' or (${t.siteId} is not null and ${t.confirmedAt} is not null)`),
+    index('infra_runner_keys_site_idx').on(t.siteId),
+  ],
+)
+
+/**
+ * A server credential (§4.1): metadata in clear, the value only as seals core cannot open (`infra_credential_seals`).
+ * There is no column for a value and no way to read one back (O1, O13).
+ */
+export const infraCredentials = pgTable(
+  'infra_credentials',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    siteId: uuid('site_id')
+      .notNull()
+      .references(() => infraSites.id, { onDelete: 'restrict' }),
+    name: text('name').notNull(),
+    kind: text('kind').notNull(),
+    origin: text('origin').notNull(),
+    status: text('status').notNull().default('active'),
+    loginUser: text('login_user'),
+    sudoMode: text('sudo_mode').notNull().default('none'),
+    boundTo: uuid('bound_to').references((): AnyPgColumn => infraCredentials.id, { onDelete: 'restrict' }),
+    scope: jsonb('scope').$type<CredentialScope>().notNull(),
+    publicKey: text('public_key'),
+    fingerprint: text('fingerprint'),
+    /** The value's generation (bumped by a replace): part of every seal's AAD, so an older seal never opens as current. */
+    generation: integer('generation').notNull().default(1),
+    /** Passwords and sudo passwords: a public copy of the hosts sealed with the value (blockers only; runners enforce the sealed list). */
+    targets: jsonb('targets').$type<SealTarget[]>().notNull().default([]),
+    rotateDays: integer('rotate_days').notNull().default(180),
+    rotateDueAt: timestamp('rotate_due_at', { withTimezone: true }),
+    /** When the last rotation reminder went out (one before the due date, one when overdue). */
+    remindedAt: timestamp('reminded_at', { withTimezone: true }),
+    overdueRemindedAt: timestamp('overdue_reminded_at', { withTimezone: true }),
+    lastUsedAt: timestamp('last_used_at', { withTimezone: true }),
+    lastUsedAsset: uuid('last_used_asset').references(() => infraAssets.id, { onDelete: 'set null' }),
+    createdBy: uuid('created_by').references(() => people.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    revokedAt: timestamp('revoked_at', { withTimezone: true }),
+    revokedBy: uuid('revoked_by').references(() => people.id, { onDelete: 'set null' }),
+  },
+  (t) => [
+    check('infra_credentials_kind_check', sql`${t.kind} in (${list(CredentialKind.options)})`),
+    check('infra_credentials_origin_check', sql`${t.origin} in (${list(CredentialOrigin.options)})`),
+    check('infra_credentials_status_check', sql`${t.status} in (${list(CredentialStatus.options)})`),
+    check('infra_credentials_sudo_check', sql`${t.sudoMode} in (${list(SudoMode.options)})`),
+    check('infra_credentials_generated_check', sql`${t.origin} = 'imported' or ${t.kind} = 'ssh_key'`),
+    check('infra_credentials_login_check', sql`(${t.kind} = 'sudo') = (${t.boundTo} is not null) and (${t.kind} = 'sudo' or ${t.loginUser} is not null)`),
+    check('infra_credentials_rotate_days_check', sql`${t.rotateDays} between 7 and 3650`),
+    uniqueIndex('infra_credentials_name_idx').on(t.siteId, sql`lower(${t.name})`).where(sql`${t.status} <> 'revoked'`),
+    index('infra_credentials_bound_idx').on(t.boundTo),
+  ],
+)
+
+/** One sealed copy of a credential's value, for one runner key (by its fingerprint): ciphertext only. */
+export const infraCredentialSeals = pgTable(
+  'infra_credential_seals',
+  {
+    credentialId: uuid('credential_id')
+      .notNull()
+      .references(() => infraCredentials.id, { onDelete: 'cascade' }),
+    fingerprint: text('fingerprint').notNull(),
+    blob: text('blob').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.credentialId, t.fingerprint] }), check('infra_credential_seals_blob_check', sql`${t.blob} ~ '^ys1\\.' and length(${t.blob}) <= 16000`)],
+)
+
+/** How to reach a host over SSH (§5): its site, address, port and login credential. */
+export const infraSshHosts = pgTable(
+  'infra_ssh_hosts',
+  {
+    assetId: uuid('asset_id')
+      .primaryKey()
+      .references(() => infraAssets.id, { onDelete: 'cascade' }),
+    siteId: uuid('site_id')
+      .notNull()
+      .references(() => infraSites.id, { onDelete: 'restrict' }),
+    address: text('address').notNull(),
+    port: integer('port').notNull().default(22),
+    credentialId: uuid('credential_id').references(() => infraCredentials.id, { onDelete: 'set null' }),
+    /** Scope tags (credentials scoped by tag match these): set by vault managers only, never the asset's own tags. */
+    tags: text('tags').array().notNull().default(sql`'{}'::text[]`),
+    /** Yoda ran on this host before (a first run is always looked at, §9). */
+    firstRunAt: timestamp('first_run_at', { withTimezone: true }),
+    updatedBy: uuid('updated_by').references(() => people.id, { onDelete: 'set null' }),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [check('infra_ssh_hosts_port_check', sql`${t.port} between 1 and 65535`), index('infra_ssh_hosts_site_idx').on(t.siteId), index('infra_ssh_hosts_credential_idx').on(t.credentialId)],
+)
+
+/**
+ * A host's pinned key (§4.6, O12): `scanned` is what the last scan saw; a person confirms one (status `confirmed`).
+ * A mismatch sets `changed` and the host takes no jobs until a person confirms again; nothing re-pins on its own.
+ */
+export const infraHostKeys = pgTable(
+  'infra_host_keys',
+  {
+    assetId: uuid('asset_id')
+      .primaryKey()
+      .references(() => infraAssets.id, { onDelete: 'cascade' }),
+    status: text('status').notNull().default('scanned'),
+    algorithm: text('algorithm'),
+    key: text('key'),
+    fingerprint: text('fingerprint'),
+    scanned: jsonb('scanned').$type<ScannedHostKey[]>().notNull().default(sql`'[]'::jsonb`),
+    scannedAt: timestamp('scanned_at', { withTimezone: true }),
+    confirmedBy: uuid('confirmed_by').references(() => people.id, { onDelete: 'set null' }),
+    confirmedAt: timestamp('confirmed_at', { withTimezone: true }),
+    /** Pinned by an admin or infra operator: only then may a password (login or sudo) be sent to the host. */
+    confirmedByManager: boolean('confirmed_by_manager').notNull().default(false),
+    changedFingerprint: text('changed_fingerprint'),
+    changedAt: timestamp('changed_at', { withTimezone: true }),
+  },
+  (t) => [
+    check('infra_host_keys_status_check', sql`${t.status} in ('scanned', 'confirmed', 'changed')`),
+    check('infra_host_keys_pin_check', sql`${t.status} = 'scanned' or (${t.algorithm} is not null and ${t.key} is not null and ${t.fingerprint} is not null)`),
+  ],
+)
+
+/**
+ * Work an infra runner of a site does (no model on that machine): make a key, scan host keys, a read-only fact run,
+ * a test login, re-seal credentials for a new runner key. `payload` and `result` never hold a value in clear.
+ */
+export const infraSshJobs = pgTable(
+  'infra_ssh_jobs',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    kind: text('kind').notNull(),
+    siteId: uuid('site_id')
+      .notNull()
+      .references(() => infraSites.id, { onDelete: 'restrict' }),
+    status: text('status').notNull().default('queued'),
+    assetIds: uuid('asset_ids').array().notNull().default(sql`'{}'::uuid[]`),
+    sets: text('sets').array().notNull().default(sql`'{}'::text[]`),
+    payload: jsonb('payload').$type<Record<string, unknown>>().notNull().default(sql`'{}'::jsonb`),
+    result: jsonb('result').$type<Record<string, unknown>>(),
+    error: text('error'),
+    runnerId: uuid('runner_id').references(() => runners.id, { onDelete: 'set null' }),
+    requestedBy: uuid('requested_by').references(() => people.id, { onDelete: 'set null' }),
+    conversationId: uuid('conversation_id').references(() => conversations.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    claimedAt: timestamp('claimed_at', { withTimezone: true }),
+    finishedAt: timestamp('finished_at', { withTimezone: true }),
+  },
+  (t) => [
+    check('infra_ssh_jobs_kind_check', sql`${t.kind} in (${list(SshJobKind.options)})`),
+    check('infra_ssh_jobs_status_check', sql`${t.status} in (${list(SshJobStatus.options)})`),
+    index('infra_ssh_jobs_queue_idx').on(t.siteId, t.createdAt).where(sql`${t.status} = 'queued'`),
+    index('infra_ssh_jobs_assets_idx').using('gin', t.assetIds),
+  ],
+)
+
+/** The latest facts of one set for one host (§10), and the one before (for "what changed since"). Scrubbed twice. */
+export const infraHostFacts = pgTable(
+  'infra_host_facts',
+  {
+    assetId: uuid('asset_id')
+      .notNull()
+      .references(() => infraAssets.id, { onDelete: 'cascade' }),
+    set: text('set').notNull(),
+    facts: jsonb('facts').notNull(),
+    observedAt: timestamp('observed_at', { withTimezone: true }).notNull(),
+    jobId: uuid('job_id').references(() => infraSshJobs.id, { onDelete: 'set null' }),
+    previous: jsonb('previous'),
+    previousAt: timestamp('previous_at', { withTimezone: true }),
+  },
+  (t) => [primaryKey({ columns: [t.assetId, t.set] }), check('infra_host_facts_set_check', sql`${t.set} in (${list(FactSet.options)})`)],
+)
+
+/** What Yoda learned about a host (§10): short notes with a source; the AI's are drafts until a person keeps them. */
+export const infraHostNotes = pgTable(
+  'infra_host_notes',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    assetId: uuid('asset_id')
+      .notNull()
+      .references(() => infraAssets.id, { onDelete: 'cascade' }),
+    text: text('text').notNull(),
+    source: text('source').notNull().default(''),
+    status: text('status').notNull().default('kept'),
+    byAi: boolean('by_ai').notNull().default(false),
+    createdBy: uuid('created_by').references(() => people.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [check('infra_host_notes_status_check', sql`${t.status} in ('draft', 'kept')`), index('infra_host_notes_asset_idx').on(t.assetId, t.createdAt)],
+)
+
+/**
+ * The server operations audit (§12): append-only (triggers refuse UPDATE, DELETE and TRUNCATE). Never a value: names,
+ * fingerprints, hosts and outcomes only.
+ */
+export const infraOpsAudit = pgTable(
+  'infra_ops_audit',
+  {
+    id: bigserial('id', { mode: 'number' }).primaryKey(),
+    at: timestamp('at', { withTimezone: true }).notNull().defaultNow(),
+    actorId: uuid('actor_id'),
+    actorKind: text('actor_kind').notNull(),
+    action: text('action').notNull(),
+    siteId: uuid('site_id'),
+    credentialId: uuid('credential_id'),
+    assetId: uuid('asset_id'),
+    jobId: uuid('job_id'),
+    runnerId: uuid('runner_id'),
+    summary: text('summary').notNull().default(''),
+    payload: jsonb('payload').$type<Record<string, unknown>>().notNull().default(sql`'{}'::jsonb`),
+  },
+  (t) => [
+    check('infra_ops_audit_actor_kind_check', sql`${t.actorKind} in ('person', 'system', 'runner')`),
+    index('infra_ops_audit_at_idx').on(t.at),
+    index('infra_ops_audit_credential_idx').on(t.credentialId, t.at),
+    index('infra_ops_audit_asset_idx').on(t.assetId, t.at),
+  ],
 )

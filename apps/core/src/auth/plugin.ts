@@ -73,6 +73,11 @@ export class HttpError extends Error {
         | 'extraction_busy'
         | 'own_application'
         | 'directory_failed'
+        // 1.101.0: server operations over SSH (the vault, hosts, runner jobs)
+        | 'vault_refused'
+        | 'host_refused'
+        | 'credential_exists'
+        // 1.103.0: accounts from Admin → People
         | 'account_failed'
       /** The alias an `alias_taken` error is about. */
       alias?: string

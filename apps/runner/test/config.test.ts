@@ -1,7 +1,7 @@
 import { chmodSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it, vi } from 'vitest'
-import { configWarnings, loadConfig, maskedConfig, maskedFile, migrateConfigFile, readConfigFile, resolveConfig, RunnerConfig, warnConfigOnce } from '../src/config.js'
+import { configWarnings, loadConfig, otherRunnerConfigs, maskedConfig, maskedFile, migrateConfigFile, readConfigFile, resolveConfig, RunnerConfig, warnConfigOnce } from '../src/config.js'
 import { tempDir, TOKEN } from './helpers.js'
 
 const tmp = tempDir()
@@ -189,6 +189,33 @@ describe('multi-instance config', () => {
     // The global cap never exceeds what the instances can take together.
     const small = file({ version: 2, maxConcurrent: 9, instances: [{ name: 'x', coreUrl: 'https://a.invalid', token: TOKEN }] })
     expect(resolveConfig({ YODA_RUNNER_CONFIG: small }).maxConcurrent).toBe(1)
+  })
+
+  it('M4: infra.ssh needs a config with this instance only, and sshPeers must be fingerprints', () => {
+    const inst = (name: string) => ({ name, coreUrl: 'https://a.invalid', token: TOKEN })
+    const two = file({ version: 2, infra: { ssh: true }, instances: [inst('infra'), inst('lab')] })
+    expect(() => resolveConfig({ YODA_RUNNER_CONFIG: two })).toThrow(/infra\.ssh needs a config file with this instance only/)
+    const fp = `SHA256:${'A'.repeat(43)}`
+    const one = file({ version: 2, infra: { ssh: true, sshPeers: [fp] }, instances: [inst('infra')] })
+    expect(resolveConfig({ YODA_RUNNER_CONFIG: one }).instances[0]!.infra).toMatchObject({ ssh: true, sshPeers: [fp] })
+    const bad = file({ version: 2, infra: { ssh: true, sshPeers: ['not-a-fingerprint'] }, instances: [inst('infra')] })
+    expect(() => resolveConfig({ YODA_RUNNER_CONFIG: bad })).toThrow(/sshPeers/)
+  })
+
+  it('N6: finds other runner config files of this OS user next to the active one and in the default folder', () => {
+    const a = join(tmp.dir, 'n6-a')
+    const b = join(tmp.dir, 'n6-b')
+    mkdirSync(a)
+    mkdirSync(b)
+    const active = join(a, 'config.json')
+    writeFileSync(active, JSON.stringify({ version: 2, instances: [] }))
+    writeFileSync(join(a, 'infra-ssh-infra.key.json'), JSON.stringify({ publicKey: 'x', privateKey: 'y' }))
+    writeFileSync(join(a, 'notes.json'), '[1, 2]')
+    writeFileSync(join(a, 'broken.json'), '{')
+    expect(otherRunnerConfigs(active, [a, b])).toEqual([])
+    writeFileSync(join(a, 'dev.json'), JSON.stringify({ version: 2, instances: [{ name: 'dev' }] }))
+    writeFileSync(join(b, 'config.json'), JSON.stringify({ coreUrl: 'https://a.invalid' }))
+    expect(otherRunnerConfigs(active, [a, b, a])).toEqual([join(a, 'dev.json'), join(b, 'config.json')])
   })
 
   it('refuses bad instance names, duplicates, unknown keys and ambiguous env overrides, never echoing a token', () => {

@@ -1,5 +1,5 @@
 {
-  "id": "030b1c0a-6f77-4a6b-aaaa-9274e9c31dc2",
+  "id": "e6f64a95-fe80-4558-8f1b-21b2ec2d1225",
   "prevId": "85283782-ca3f-417c-8e1b-4ddc3edf47ea",
   "version": "7",
   "dialect": "postgresql",
@@ -13648,6 +13648,368 @@
       },
       "isRLSEnabled": false
     },
+    "public.infra_credential_seals": {
+      "name": "infra_credential_seals",
+      "schema": "",
+      "columns": {
+        "credential_id": {
+          "name": "credential_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "fingerprint": {
+          "name": "fingerprint",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "blob": {
+          "name": "blob",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "infra_credential_seals_credential_id_infra_credentials_id_fk": {
+          "name": "infra_credential_seals_credential_id_infra_credentials_id_fk",
+          "tableFrom": "infra_credential_seals",
+          "tableTo": "infra_credentials",
+          "columnsFrom": [
+            "credential_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "infra_credential_seals_credential_id_fingerprint_pk": {
+          "name": "infra_credential_seals_credential_id_fingerprint_pk",
+          "columns": [
+            "credential_id",
+            "fingerprint"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "infra_credential_seals_blob_check": {
+          "name": "infra_credential_seals_blob_check",
+          "value": "\"infra_credential_seals\".\"blob\" ~ '^ys1\\.' and length(\"infra_credential_seals\".\"blob\") <= 16000"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.infra_credentials": {
+      "name": "infra_credentials",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "site_id": {
+          "name": "site_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "kind": {
+          "name": "kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "origin": {
+          "name": "origin",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'active'"
+        },
+        "login_user": {
+          "name": "login_user",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "sudo_mode": {
+          "name": "sudo_mode",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'none'"
+        },
+        "bound_to": {
+          "name": "bound_to",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "scope": {
+          "name": "scope",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "public_key": {
+          "name": "public_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "fingerprint": {
+          "name": "fingerprint",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "generation": {
+          "name": "generation",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
+        },
+        "targets": {
+          "name": "targets",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'[]'::jsonb"
+        },
+        "rotate_days": {
+          "name": "rotate_days",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 180
+        },
+        "rotate_due_at": {
+          "name": "rotate_due_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "reminded_at": {
+          "name": "reminded_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "overdue_reminded_at": {
+          "name": "overdue_reminded_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "last_used_at": {
+          "name": "last_used_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "last_used_asset": {
+          "name": "last_used_asset",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_by": {
+          "name": "created_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "revoked_at": {
+          "name": "revoked_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "revoked_by": {
+          "name": "revoked_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "infra_credentials_name_idx": {
+          "name": "infra_credentials_name_idx",
+          "columns": [
+            {
+              "expression": "site_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "lower(\"name\")",
+              "asc": true,
+              "isExpression": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"infra_credentials\".\"status\" <> 'revoked'",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "infra_credentials_bound_idx": {
+          "name": "infra_credentials_bound_idx",
+          "columns": [
+            {
+              "expression": "bound_to",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "infra_credentials_site_id_infra_sites_id_fk": {
+          "name": "infra_credentials_site_id_infra_sites_id_fk",
+          "tableFrom": "infra_credentials",
+          "tableTo": "infra_sites",
+          "columnsFrom": [
+            "site_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "infra_credentials_bound_to_infra_credentials_id_fk": {
+          "name": "infra_credentials_bound_to_infra_credentials_id_fk",
+          "tableFrom": "infra_credentials",
+          "tableTo": "infra_credentials",
+          "columnsFrom": [
+            "bound_to"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "infra_credentials_last_used_asset_infra_assets_id_fk": {
+          "name": "infra_credentials_last_used_asset_infra_assets_id_fk",
+          "tableFrom": "infra_credentials",
+          "tableTo": "infra_assets",
+          "columnsFrom": [
+            "last_used_asset"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "infra_credentials_created_by_people_id_fk": {
+          "name": "infra_credentials_created_by_people_id_fk",
+          "tableFrom": "infra_credentials",
+          "tableTo": "people",
+          "columnsFrom": [
+            "created_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "infra_credentials_revoked_by_people_id_fk": {
+          "name": "infra_credentials_revoked_by_people_id_fk",
+          "tableFrom": "infra_credentials",
+          "tableTo": "people",
+          "columnsFrom": [
+            "revoked_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "infra_credentials_kind_check": {
+          "name": "infra_credentials_kind_check",
+          "value": "\"infra_credentials\".\"kind\" in ('ssh_key', 'password', 'sudo')"
+        },
+        "infra_credentials_origin_check": {
+          "name": "infra_credentials_origin_check",
+          "value": "\"infra_credentials\".\"origin\" in ('generated', 'imported')"
+        },
+        "infra_credentials_status_check": {
+          "name": "infra_credentials_status_check",
+          "value": "\"infra_credentials\".\"status\" in ('pending', 'active', 'revoked')"
+        },
+        "infra_credentials_sudo_check": {
+          "name": "infra_credentials_sudo_check",
+          "value": "\"infra_credentials\".\"sudo_mode\" in ('none', 'root', 'nopasswd', 'password')"
+        },
+        "infra_credentials_generated_check": {
+          "name": "infra_credentials_generated_check",
+          "value": "\"infra_credentials\".\"origin\" = 'imported' or \"infra_credentials\".\"kind\" = 'ssh_key'"
+        },
+        "infra_credentials_login_check": {
+          "name": "infra_credentials_login_check",
+          "value": "(\"infra_credentials\".\"kind\" = 'sudo') = (\"infra_credentials\".\"bound_to\" is not null) and (\"infra_credentials\".\"kind\" = 'sudo' or \"infra_credentials\".\"login_user\" is not null)"
+        },
+        "infra_credentials_rotate_days_check": {
+          "name": "infra_credentials_rotate_days_check",
+          "value": "\"infra_credentials\".\"rotate_days\" between 7 and 3650"
+        }
+      },
+      "isRLSEnabled": false
+    },
     "public.infra_gate_tokens": {
       "name": "infra_gate_tokens",
       "schema": "",
@@ -13731,6 +14093,345 @@
       },
       "policies": {},
       "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.infra_host_facts": {
+      "name": "infra_host_facts",
+      "schema": "",
+      "columns": {
+        "asset_id": {
+          "name": "asset_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "set": {
+          "name": "set",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "facts": {
+          "name": "facts",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "observed_at": {
+          "name": "observed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "job_id": {
+          "name": "job_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "previous": {
+          "name": "previous",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "previous_at": {
+          "name": "previous_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "infra_host_facts_asset_id_infra_assets_id_fk": {
+          "name": "infra_host_facts_asset_id_infra_assets_id_fk",
+          "tableFrom": "infra_host_facts",
+          "tableTo": "infra_assets",
+          "columnsFrom": [
+            "asset_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "infra_host_facts_job_id_infra_ssh_jobs_id_fk": {
+          "name": "infra_host_facts_job_id_infra_ssh_jobs_id_fk",
+          "tableFrom": "infra_host_facts",
+          "tableTo": "infra_ssh_jobs",
+          "columnsFrom": [
+            "job_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "infra_host_facts_asset_id_set_pk": {
+          "name": "infra_host_facts_asset_id_set_pk",
+          "columns": [
+            "asset_id",
+            "set"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "infra_host_facts_set_check": {
+          "name": "infra_host_facts_set_check",
+          "value": "\"infra_host_facts\".\"set\" in ('system', 'packages', 'services', 'containers', 'storage', 'web')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.infra_host_keys": {
+      "name": "infra_host_keys",
+      "schema": "",
+      "columns": {
+        "asset_id": {
+          "name": "asset_id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'scanned'"
+        },
+        "algorithm": {
+          "name": "algorithm",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "key": {
+          "name": "key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "fingerprint": {
+          "name": "fingerprint",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "scanned": {
+          "name": "scanned",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'[]'::jsonb"
+        },
+        "scanned_at": {
+          "name": "scanned_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "confirmed_by": {
+          "name": "confirmed_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "confirmed_at": {
+          "name": "confirmed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "confirmed_by_manager": {
+          "name": "confirmed_by_manager",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "changed_fingerprint": {
+          "name": "changed_fingerprint",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "changed_at": {
+          "name": "changed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "infra_host_keys_asset_id_infra_assets_id_fk": {
+          "name": "infra_host_keys_asset_id_infra_assets_id_fk",
+          "tableFrom": "infra_host_keys",
+          "tableTo": "infra_assets",
+          "columnsFrom": [
+            "asset_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "infra_host_keys_confirmed_by_people_id_fk": {
+          "name": "infra_host_keys_confirmed_by_people_id_fk",
+          "tableFrom": "infra_host_keys",
+          "tableTo": "people",
+          "columnsFrom": [
+            "confirmed_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "infra_host_keys_status_check": {
+          "name": "infra_host_keys_status_check",
+          "value": "\"infra_host_keys\".\"status\" in ('scanned', 'confirmed', 'changed')"
+        },
+        "infra_host_keys_pin_check": {
+          "name": "infra_host_keys_pin_check",
+          "value": "\"infra_host_keys\".\"status\" = 'scanned' or (\"infra_host_keys\".\"algorithm\" is not null and \"infra_host_keys\".\"key\" is not null and \"infra_host_keys\".\"fingerprint\" is not null)"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.infra_host_notes": {
+      "name": "infra_host_notes",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "asset_id": {
+          "name": "asset_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "text": {
+          "name": "text",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "source": {
+          "name": "source",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "''"
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'kept'"
+        },
+        "by_ai": {
+          "name": "by_ai",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "created_by": {
+          "name": "created_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "infra_host_notes_asset_idx": {
+          "name": "infra_host_notes_asset_idx",
+          "columns": [
+            {
+              "expression": "asset_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "infra_host_notes_asset_id_infra_assets_id_fk": {
+          "name": "infra_host_notes_asset_id_infra_assets_id_fk",
+          "tableFrom": "infra_host_notes",
+          "tableTo": "infra_assets",
+          "columnsFrom": [
+            "asset_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "infra_host_notes_created_by_people_id_fk": {
+          "name": "infra_host_notes_created_by_people_id_fk",
+          "tableFrom": "infra_host_notes",
+          "tableTo": "people",
+          "columnsFrom": [
+            "created_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "infra_host_notes_status_check": {
+          "name": "infra_host_notes_status_check",
+          "value": "\"infra_host_notes\".\"status\" in ('draft', 'kept')"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.infra_links": {
@@ -13866,6 +14567,157 @@
       },
       "isRLSEnabled": false
     },
+    "public.infra_ops_audit": {
+      "name": "infra_ops_audit",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "bigserial",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "at": {
+          "name": "at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "actor_id": {
+          "name": "actor_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "actor_kind": {
+          "name": "actor_kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "action": {
+          "name": "action",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "site_id": {
+          "name": "site_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "credential_id": {
+          "name": "credential_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "asset_id": {
+          "name": "asset_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "job_id": {
+          "name": "job_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "runner_id": {
+          "name": "runner_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "summary": {
+          "name": "summary",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "''"
+        },
+        "payload": {
+          "name": "payload",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::jsonb"
+        }
+      },
+      "indexes": {
+        "infra_ops_audit_at_idx": {
+          "name": "infra_ops_audit_at_idx",
+          "columns": [
+            {
+              "expression": "at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "infra_ops_audit_credential_idx": {
+          "name": "infra_ops_audit_credential_idx",
+          "columns": [
+            {
+              "expression": "credential_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "infra_ops_audit_asset_idx": {
+          "name": "infra_ops_audit_asset_idx",
+          "columns": [
+            {
+              "expression": "asset_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "infra_ops_audit_actor_kind_check": {
+          "name": "infra_ops_audit_actor_kind_check",
+          "value": "\"infra_ops_audit\".\"actor_kind\" in ('person', 'system', 'runner')"
+        }
+      },
+      "isRLSEnabled": false
+    },
     "public.infra_prod_readiness": {
       "name": "infra_prod_readiness",
       "schema": "",
@@ -13936,6 +14788,217 @@
           "tableTo": "people",
           "columnsFrom": [
             "checked_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.infra_runner_keys": {
+      "name": "infra_runner_keys",
+      "schema": "",
+      "columns": {
+        "runner_id": {
+          "name": "runner_id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "site_id": {
+          "name": "site_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "public_key": {
+          "name": "public_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "fingerprint": {
+          "name": "fingerprint",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'pending'"
+        },
+        "confirmed_by": {
+          "name": "confirmed_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "confirmed_at": {
+          "name": "confirmed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "registered_at": {
+          "name": "registered_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "infra_runner_keys_site_idx": {
+          "name": "infra_runner_keys_site_idx",
+          "columns": [
+            {
+              "expression": "site_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "infra_runner_keys_runner_id_runners_id_fk": {
+          "name": "infra_runner_keys_runner_id_runners_id_fk",
+          "tableFrom": "infra_runner_keys",
+          "tableTo": "runners",
+          "columnsFrom": [
+            "runner_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "infra_runner_keys_site_id_infra_sites_id_fk": {
+          "name": "infra_runner_keys_site_id_infra_sites_id_fk",
+          "tableFrom": "infra_runner_keys",
+          "tableTo": "infra_sites",
+          "columnsFrom": [
+            "site_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "infra_runner_keys_confirmed_by_people_id_fk": {
+          "name": "infra_runner_keys_confirmed_by_people_id_fk",
+          "tableFrom": "infra_runner_keys",
+          "tableTo": "people",
+          "columnsFrom": [
+            "confirmed_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "infra_runner_keys_status_check": {
+          "name": "infra_runner_keys_status_check",
+          "value": "\"infra_runner_keys\".\"status\" in ('pending', 'confirmed')"
+        },
+        "infra_runner_keys_confirmed_check": {
+          "name": "infra_runner_keys_confirmed_check",
+          "value": "\"infra_runner_keys\".\"status\" = 'pending' or (\"infra_runner_keys\".\"site_id\" is not null and \"infra_runner_keys\".\"confirmed_at\" is not null)"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.infra_sites": {
+      "name": "infra_sites",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "note": {
+          "name": "note",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "''"
+        },
+        "from_addresses": {
+          "name": "from_addresses",
+          "type": "text[]",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::text[]"
+        },
+        "created_by": {
+          "name": "created_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "infra_sites_name_idx": {
+          "name": "infra_sites_name_idx",
+          "columns": [
+            {
+              "expression": "lower(\"name\")",
+              "asc": true,
+              "isExpression": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "infra_sites_created_by_people_id_fk": {
+          "name": "infra_sites_created_by_people_id_fk",
+          "tableFrom": "infra_sites",
+          "tableTo": "people",
+          "columnsFrom": [
+            "created_by"
           ],
           "columnsTo": [
             "id"
@@ -14124,6 +15187,374 @@
         "infra_sources_interval_check": {
           "name": "infra_sources_interval_check",
           "value": "\"infra_sources\".\"interval_hours\" between 1 and 168"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.infra_ssh_hosts": {
+      "name": "infra_ssh_hosts",
+      "schema": "",
+      "columns": {
+        "asset_id": {
+          "name": "asset_id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "site_id": {
+          "name": "site_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "address": {
+          "name": "address",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "port": {
+          "name": "port",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 22
+        },
+        "credential_id": {
+          "name": "credential_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "tags": {
+          "name": "tags",
+          "type": "text[]",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::text[]"
+        },
+        "first_run_at": {
+          "name": "first_run_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "updated_by": {
+          "name": "updated_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "infra_ssh_hosts_site_idx": {
+          "name": "infra_ssh_hosts_site_idx",
+          "columns": [
+            {
+              "expression": "site_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "infra_ssh_hosts_credential_idx": {
+          "name": "infra_ssh_hosts_credential_idx",
+          "columns": [
+            {
+              "expression": "credential_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "infra_ssh_hosts_asset_id_infra_assets_id_fk": {
+          "name": "infra_ssh_hosts_asset_id_infra_assets_id_fk",
+          "tableFrom": "infra_ssh_hosts",
+          "tableTo": "infra_assets",
+          "columnsFrom": [
+            "asset_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "infra_ssh_hosts_site_id_infra_sites_id_fk": {
+          "name": "infra_ssh_hosts_site_id_infra_sites_id_fk",
+          "tableFrom": "infra_ssh_hosts",
+          "tableTo": "infra_sites",
+          "columnsFrom": [
+            "site_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "infra_ssh_hosts_credential_id_infra_credentials_id_fk": {
+          "name": "infra_ssh_hosts_credential_id_infra_credentials_id_fk",
+          "tableFrom": "infra_ssh_hosts",
+          "tableTo": "infra_credentials",
+          "columnsFrom": [
+            "credential_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "infra_ssh_hosts_updated_by_people_id_fk": {
+          "name": "infra_ssh_hosts_updated_by_people_id_fk",
+          "tableFrom": "infra_ssh_hosts",
+          "tableTo": "people",
+          "columnsFrom": [
+            "updated_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "infra_ssh_hosts_port_check": {
+          "name": "infra_ssh_hosts_port_check",
+          "value": "\"infra_ssh_hosts\".\"port\" between 1 and 65535"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.infra_ssh_jobs": {
+      "name": "infra_ssh_jobs",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "kind": {
+          "name": "kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "site_id": {
+          "name": "site_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'queued'"
+        },
+        "asset_ids": {
+          "name": "asset_ids",
+          "type": "uuid[]",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::uuid[]"
+        },
+        "sets": {
+          "name": "sets",
+          "type": "text[]",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::text[]"
+        },
+        "payload": {
+          "name": "payload",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::jsonb"
+        },
+        "result": {
+          "name": "result",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "error": {
+          "name": "error",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "runner_id": {
+          "name": "runner_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "requested_by": {
+          "name": "requested_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "conversation_id": {
+          "name": "conversation_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "claimed_at": {
+          "name": "claimed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "finished_at": {
+          "name": "finished_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "infra_ssh_jobs_queue_idx": {
+          "name": "infra_ssh_jobs_queue_idx",
+          "columns": [
+            {
+              "expression": "site_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"infra_ssh_jobs\".\"status\" = 'queued'",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "infra_ssh_jobs_assets_idx": {
+          "name": "infra_ssh_jobs_assets_idx",
+          "columns": [
+            {
+              "expression": "asset_ids",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "gin",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "infra_ssh_jobs_site_id_infra_sites_id_fk": {
+          "name": "infra_ssh_jobs_site_id_infra_sites_id_fk",
+          "tableFrom": "infra_ssh_jobs",
+          "tableTo": "infra_sites",
+          "columnsFrom": [
+            "site_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "infra_ssh_jobs_runner_id_runners_id_fk": {
+          "name": "infra_ssh_jobs_runner_id_runners_id_fk",
+          "tableFrom": "infra_ssh_jobs",
+          "tableTo": "runners",
+          "columnsFrom": [
+            "runner_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "infra_ssh_jobs_requested_by_people_id_fk": {
+          "name": "infra_ssh_jobs_requested_by_people_id_fk",
+          "tableFrom": "infra_ssh_jobs",
+          "tableTo": "people",
+          "columnsFrom": [
+            "requested_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "infra_ssh_jobs_conversation_id_conversations_id_fk": {
+          "name": "infra_ssh_jobs_conversation_id_conversations_id_fk",
+          "tableFrom": "infra_ssh_jobs",
+          "tableTo": "conversations",
+          "columnsFrom": [
+            "conversation_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "infra_ssh_jobs_kind_check": {
+          "name": "infra_ssh_jobs_kind_check",
+          "value": "\"infra_ssh_jobs\".\"kind\" in ('generate_key', 'scan_host_key', 'facts', 'reseal', 'test_login')"
+        },
+        "infra_ssh_jobs_status_check": {
+          "name": "infra_ssh_jobs_status_check",
+          "value": "\"infra_ssh_jobs\".\"status\" in ('queued', 'running', 'done', 'failed', 'cancelled')"
         }
       },
       "isRLSEnabled": false
@@ -16928,6 +18359,13 @@
           "notNull": true,
           "default": false
         },
+        "is_infra_operator": {
+          "name": "is_infra_operator",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
         "staff_override": {
           "name": "staff_override",
           "type": "boolean",
@@ -16961,36 +18399,10 @@
           "primaryKey": false,
           "notNull": true,
           "default": "now()"
-        },
-        "first_sign_in_at": {
-          "name": "first_sign_in_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "added_by": {
-          "name": "added_by",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
         }
       },
       "indexes": {},
-      "foreignKeys": {
-        "people_added_by_people_id_fk": {
-          "name": "people_added_by_people_id_fk",
-          "tableFrom": "people",
-          "tableTo": "people",
-          "columnsFrom": [
-            "added_by"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        }
-      },
+      "foreignKeys": {},
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "people_keycloak_sub_unique": {
@@ -22027,7 +23439,7 @@
         },
         "runners_capabilities_check": {
           "name": "runners_capabilities_check",
-          "value": "cardinality(\"runners\".\"capabilities\") > 0 and \"runners\".\"capabilities\" <@ array['analyze-repo', 'code-change', 'run-tests', 'agent', 'agent-write', 'infra', 'infra-apply']::text[]"
+          "value": "cardinality(\"runners\".\"capabilities\") > 0 and \"runners\".\"capabilities\" <@ array['analyze-repo', 'code-change', 'run-tests', 'agent', 'agent-write', 'infra', 'infra-apply', 'infra-ssh']::text[]"
         },
         "runners_max_concurrent_check": {
           "name": "runners_max_concurrent_check",

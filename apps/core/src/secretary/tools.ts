@@ -25,6 +25,7 @@ import { secretaryMayStart } from '../agent-tasks/secretary.js'
 import { insertAgentTask, taskRepos } from '../agent-tasks/service.js'
 import { aiScope, renderOutline } from '../infra/ai.js'
 import { repoTools, RepoRefusal, type RepoToolDeps } from './repo-tools.js'
+import { serverTools } from './server-tools.js'
 
 /**
  * A tool's write, applied only after the model's reply succeeded, in the same transaction that posts the reply
@@ -585,6 +586,10 @@ function staffTools(deps: ToolDeps, me: Me, pending: PendingAction[], scope: Too
       conversationId: scope.conversationId ?? null,
     })
     for (const [name, t] of Object.entries(repo)) tools[name] = { ...t, execute: guarded(t.execute as (input: unknown) => Promise<unknown>) } as typeof t
+  }
+  // Server operations (1.101.0, phase 1: read only): staff, never in a thread a requester or outsider reads.
+  if (!scope.requesterVisible && !scope.hideStaffNames) {
+    Object.assign(tools, serverTools(db, me, pending, { projectId: scope.projectId, conversationId: scope.conversationId }, guarded, (m) => new ToolRefusal(m)))
   }
   // The person's to-do spans all their projects: personal chat only.
   if (scope.projectId) delete tools.my_todo

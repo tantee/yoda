@@ -84,6 +84,10 @@ export const ActionCard = z.discriminatedUnion('type', [
   z.object({ type: z.literal('request_filed'), requestId: uuid, number: z.number().int(), title: z.string() }),
   z.object({ type: z.literal('knowledge_saved'), entryId: uuid, title: z.string() }),
   z.object({ type: z.literal('link'), label: z.string(), to: z.string() }),
+  /** 1.101.0: servers the chat found (target card, §13.4): each with whether Yoda can reach it. */
+  z.object({ type: z.literal('server_targets'), assetIds: z.array(uuid).min(1).max(50), label: z.string().max(120) }),
+  /** 1.101.0: a read-only fact run the chat started (fact card): progress per host, then the findings. */
+  z.object({ type: z.literal('server_facts'), jobIds: z.array(uuid).min(1).max(10) }),
   /** An agent task started or proposed from the chat (its live card: confirm, progress, result). */
   z.object({ type: z.literal('agent_task'), agentTaskId: uuid }),
   /**

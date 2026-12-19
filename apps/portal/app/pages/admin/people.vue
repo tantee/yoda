@@ -184,7 +184,7 @@ async function toggleAccount() {
 // Edit dialog: a draft of the editable fields, saved in one PATCH.
 const editing = ref<Person | null>(null)
 const editOpen = ref(false)
-const draft = reactive<{ skills: string[]; staffOverride: boolean | null; isAdmin: boolean }>({ skills: [], staffOverride: null, isAdmin: false })
+const draft = reactive<{ skills: string[]; staffOverride: boolean | null; isAdmin: boolean; isInfraOperator: boolean }>({ skills: [], staffOverride: null, isAdmin: false, isInfraOperator: false })
 const busy = ref(false)
 const editError = ref('')
 
@@ -209,7 +209,7 @@ const rows = computed(() => peopleRows(people.value, q.value, filter.value))
 const dirty = computed(() => {
   const p = editing.value
   if (!p) return false
-  return draft.isAdmin !== p.isAdmin || draft.staffOverride !== p.staffOverride || draft.skills.join('\n') !== p.skills.join('\n')
+  return draft.isAdmin !== p.isAdmin || draft.isInfraOperator !== !!p.isInfraOperator || draft.staffOverride !== p.staffOverride || draft.skills.join('\n') !== p.skills.join('\n')
 })
 
 async function load() {
@@ -228,6 +228,7 @@ function openEdit(p: Person) {
   draft.skills = [...p.skills]
   draft.staffOverride = p.staffOverride
   draft.isAdmin = p.isAdmin
+  draft.isInfraOperator = !!p.isInfraOperator
   editError.value = ''
   editOpen.value = true
 }
@@ -240,6 +241,7 @@ async function save() {
   if (skills.join('\n') !== p.skills.join('\n')) body.skills = skills
   if (draft.staffOverride !== p.staffOverride) body.staffOverride = draft.staffOverride
   if (draft.isAdmin !== p.isAdmin) body.isAdmin = draft.isAdmin
+  if (draft.isInfraOperator !== !!p.isInfraOperator) body.isInfraOperator = draft.isInfraOperator
   if (!Object.keys(body).length) {
     editOpen.value = false
     return
@@ -409,6 +411,7 @@ onMounted(async () => {
               <div class="d-flex flex-wrap align-center ga-1">
                 <v-chip size="x-small" :color="p.isStaff ? 'primary' : undefined" variant="tonal">{{ t(p.isStaff ? 'people.staff' : 'people.requester') }}</v-chip>
                 <v-chip v-if="p.isAdmin" size="x-small" color="secondary" variant="tonal" prepend-icon="mdi-shield-account-outline" data-testid="person-admin">{{ t('people.admin') }}</v-chip>
+                <v-chip v-if="p.isInfraOperator" size="x-small" color="secondary" variant="tonal" prepend-icon="mdi-server-security" data-testid="person-infra-operator">{{ t('people.infraOperator') }}</v-chip>
                 <v-chip v-if="isOff(p)" size="x-small" color="error" variant="tonal" prepend-icon="mdi-account-cancel-outline" data-testid="person-off">{{ t('people.account.off') }}</v-chip>
                 <v-chip v-if="!p.signedIn" size="x-small" variant="outlined" :title="t('people.account.notSignedInHint')" data-testid="person-not-signed-in">{{ t('people.account.notSignedIn') }}</v-chip>
                 <v-chip v-if="fromDirectory(p)" size="x-small" variant="outlined" prepend-icon="mdi-domain" :title="t('people.account.directoryHint')">{{ t('people.account.directory') }}</v-chip>
@@ -542,6 +545,8 @@ onMounted(async () => {
       />
       <v-switch v-model="draft.isAdmin" :label="t('people.admin')" color="primary" inset hide-details density="compact" data-testid="person-admin-switch" />
       <p class="text-caption text-medium-emphasis mb-0">{{ t('people.adminHint') }}</p>
+      <v-switch v-model="draft.isInfraOperator" :label="t('people.infraOperator')" color="primary" inset hide-details density="compact" class="mt-2" data-testid="person-infra-operator-switch" />
+      <p class="text-caption text-medium-emphasis mb-0">{{ t('people.infraOperatorHint') }}</p>
       <template #actions>
         <v-btn variant="text" :disabled="busy" @click="editOpen = false">{{ t('common.cancel') }}</v-btn>
         <v-btn color="primary" variant="flat" :loading="busy" data-testid="person-save" @click="save">{{ t('common.save') }}</v-btn>

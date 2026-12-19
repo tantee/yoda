@@ -1,0 +1,329 @@
+import { generateKeyPairSync } from 'node:crypto'
+import {
+  FACT_SETS_BECOME,
+  b64Decode,
+  ed25519OpenSshPrivateKey,
+  ed25519PublicLine,
+  openSeal,
+  runnerKeyFingerprint,
+  scrubFacts,
+  sealAad,
+  sealTo,
+  sha256Fingerprint,
+  targetAllowed,
+  type BundleHost,
+  type FactSet,
+  type FactSetResult,
+  type HostFactResult,
+  type ReportSshJobInput,
+  type SealRecipient,
+  type SealedValue,
+  type SshJob,
+} from '@yoda/shared'
+import { AgentError } from './agent.js'
+import { classifyFailure, openHost, scanHostKeys, shQuote, type HostSession, type SshTools } from './exec.js'
+import { PARSERS, SCRIPTS } from './facts.js'
+import type { GenerationStore } from './generations.js'
+import { loadOrCreateRunnerKey, type RunnerKey } from './keys.js'
+import type { CoreClient } from '../../core.js'
+
+/**
+ * Runs one SSH job on this infra runner (§5, §6): no model here. Values are opened from their seals in memory for the
+ * job only and dropped afterwards; every byte that leaves is masked (the exact values, then the secret patterns).
+ */
+
+export type SshJobDeps = {
+  key: RunnerKey
+  tools: SshTools
+  parallel: number
+  log: (l: string) => void
+  /** `infra.sshPeers`: the other runner keys of the site this runner may seal to (besides its own). */
+  peers?: readonly string[]
+  /** Asked before each host of a run: does the job still stand (a revoke or a cancel stops the rest). */
+  stillActive?: () => Promise<boolean>
+  /** The highest generation of each credential opened here; an older seal is refused (re-review 2, P2). */
+  generations?: GenerationStore
+}
+
+/** A seal older than one this runner has already opened for the same credential. */
+export class OlderGeneration extends Error {
+  override name = 'OlderGeneration'
+}
+
+/** Opens a seal made for this runner's key, bound to the credential, its kind and its generation. */
+async function open(deps: SshJobDeps, c: { id: string; kind: SealedValue['kind']; generation: number; blob: string }): Promise<SealedValue> {
+  const seen = deps.generations?.seen(c.id) ?? 0
+  if (c.generation < seen) {
+    deps.log(`yoda-runner: ssh refused credential ${c.id} generation ${c.generation}: this runner already used generation ${seen}`)
+    throw new OlderGeneration('older generation')
+  }
+  const value = await openSeal(c.blob, deps.key.privateKey, deps.key.publicKey, sealAad(c.id, c.kind, deps.key.fingerprint, c.generation))
+  deps.generations?.record(c.id, c.generation)
+  return value
+}
+
+/**
+ * The recipients core named, checked here (security review of #205, B2): each fingerprint must be the hash of its
+ * public key, and each key must be this runner's own or one listed in `infra.sshPeers`. Core (or whoever controls it)
+ * cannot slip in a key of its own and have a credential sealed to it. Returns the problem, or null.
+ */
+export async function untrustedRecipient(deps: Pick<SshJobDeps, 'key' | 'peers'>, recipients: readonly SealRecipient[]): Promise<string | null> {
+  for (const r of recipients) {
+    let fp: string
+    try {
+      fp = await runnerKeyFingerprint(r.publicKey)
+    } catch {
+      return 'recipient key unreadable'
+    }
+    if (fp !== r.fingerprint) return 'recipient fingerprint does not match its key'
+    if (fp !== deps.key.fingerprint && !(deps.peers ?? []).includes(fp)) return `recipient ${fp} is not in infra.sshPeers`
+  }
+  return null
+}
+
+/** A short cause for core: never the command, the address or the raw output. */
+const reason = (e: unknown) => (e instanceof AgentError ? e.message : e instanceof Error && /^[a-z ]{3,60}$/i.test(e.message) ? e.message : 'failed')
+
+async function inBatches<T, R>(items: T[], size: number, fn: (t: T) => Promise<R>): Promise<R[]> {
+  const out: R[] = []
+  for (let i = 0; i < items.length; i += size) out.push(...(await Promise.all(items.slice(i, i + size).map(fn))))
+  return out
+}
+
+/** The command for a fact set: as the login, or under sudo for the sets that read as root. */
+export function factCommand(set: FactSet, sudoMode: BundleHost['sudoMode'], hasSudoPassword: boolean): { command: string; withPassword: boolean } | null {
+  const script = `LC_ALL=C; export LC_ALL; ${SCRIPTS[set]}`
+  const plain = `/bin/sh -c ${shQuote(script)}`
+  if (!FACT_SETS_BECOME.includes(set) || sudoMode === 'root') return { command: plain, withPassword: false }
+  if (sudoMode === 'nopasswd') return { command: `sudo -n /bin/sh -c ${shQuote(script)}`, withPassword: false }
+  if (sudoMode === 'password' && hasSudoPassword) return { command: `sudo -S -p '' /bin/sh -c ${shQuote(script)}`, withPassword: true }
+  // No way to become root: the set still runs, and reads what the login may.
+  return { command: plain, withPassword: false }
+}
+
+/** One host of a fact run or a login check. */
+/** An address ssh and ssh-keyscan take as a host only: no whitespace or control characters, no option-like `-`. */
+export const addressOk = (address: string) => /^[A-Za-z0-9.:_[\]%-]{1,253}$/.test(address) && !address.startsWith('-')
+
+/**
+ * What core sent for a host, checked here before anything is opened (re-review 2, P3): the algorithm and key go into
+ * the per-run `known_hosts` and `HostKeyAlgorithms`, so they must be one plain token each, the key strict base64 whose
+ * blob names that same algorithm, and the address a plain host. Returns the problem, or null.
+ */
+export function bundleHostProblem(h: Pick<BundleHost, 'address' | 'port' | 'hostKey'>): string | null {
+  if (!addressOk(h.address)) return 'the address is not a plain host name or IP address'
+  if (!Number.isInteger(h.port) || h.port < 1 || h.port > 65535) return 'the port is out of range'
+  const { algorithm, key } = h.hostKey
+  if (!/^[a-z0-9@.-]{3,60}$/.test(algorithm)) return 'the pinned key algorithm is malformed'
+  if (key.length > 4000 || !/^[A-Za-z0-9+/]+={0,2}$/.test(key) || key.length % 4 !== 0) return 'the pinned key is not base64'
+  let blob: Uint8Array
+  try {
+    blob = b64Decode(key)
+  } catch {
+    return 'the pinned key is not base64'
+  }
+  // An SSH public key blob starts with its type as a length-prefixed string.
+  if (blob.length < 4) return 'the pinned key is malformed'
+  const n = ((blob[0]! << 24) | (blob[1]! << 16) | (blob[2]! << 8) | blob[3]!) >>> 0
+  if (n < 3 || n > 60 || blob.length < 4 + n) return 'the pinned key is malformed'
+  if (new TextDecoder().decode(blob.subarray(4, 4 + n)) !== algorithm) return 'the pinned key is not of its stated algorithm'
+  return null
+}
+
+async function hostRun(deps: SshJobDeps, h: BundleHost, sets: FactSet[] | null): Promise<HostFactResult> {
+  const started = Date.now()
+  const secrets: string[] = []
+  let session: HostSession | null = null
+  const problem = bundleHostProblem(h)
+  if (problem) {
+    deps.log(`yoda-runner: ssh refused host ${h.assetId}: ${problem}`)
+    return { assetId: h.assetId, outcome: 'host_key_unconfirmed', sets: [], error: problem }
+  }
+  try {
+    let login: SealedValue
+    let sudo: SealedValue | null = null
+    try {
+      login = await open(deps, h.login)
+      if (h.sudo) sudo = await open(deps, h.sudo)
+    } catch (e) {
+      const error = e instanceof OlderGeneration ? 'an older copy of the credential than this runner has used' : 'cannot open the sealed credential on this runner'
+      return { assetId: h.assetId, outcome: 'no_login', sets: [], error }
+    }
+    // Re-review N1: a password goes only to a host it was sealed for. The list is inside the seal (core cannot change
+    // it); the target is what this runner connects to: the address, port and user it logs in with, and the host key
+    // ssh will insist on (StrictHostKeyChecking with only this key in known_hosts).
+    const target = { address: h.address, port: h.port, user: h.login.loginUser ?? '', hostKey: await hostKeyFingerprint(h) }
+    if (login.kind === 'password' && !targetAllowed(login.targets, target)) {
+      deps.log(`yoda-runner: ssh refused the password for ${h.address}:${h.port}: not sealed for this host and key`)
+      return { assetId: h.assetId, outcome: 'host_not_authorized', sets: [], error: 'the password was not sealed for this host and key' }
+    }
+    if (sudo?.kind === 'sudo' && !targetAllowed(sudo.targets, target)) sudo = null
+    if (login.kind === 'sudo' || (sudo && sudo.kind !== 'sudo')) return { assetId: h.assetId, outcome: 'no_login', sets: [], error: 'the sealed credential is of another kind' }
+    const value = login.kind === 'ssh_key' ? login.privateKey : login.password
+    secrets.push(value)
+    if (sudo?.kind === 'sudo') secrets.push(sudo.password)
+    session = await openHost(h, login.kind === 'ssh_key' ? { privateKey: login.privateKey } : { password: value }, { tools: deps.tools, lifetimeSeconds: 600 })
+    // A first command proves the login and the pin before any fact is read.
+    const hello = await session.exec('/bin/sh -c true', { timeoutMs: 30_000 })
+    if (hello.code !== 0) {
+      const why = classifyFailure(hello)
+      return { assetId: h.assetId, outcome: why === 'failed' ? 'failed' : why, sets: [], error: why === 'failed' ? `exit ${hello.code}` : undefined, durationMs: Date.now() - started }
+    }
+    if (!sets) return { assetId: h.assetId, outcome: 'ok', sets: [], durationMs: Date.now() - started }
+    const results: FactSetResult[] = []
+    for (const set of sets) {
+      const cmd = factCommand(set, h.sudoMode, sudo?.kind === 'sudo')!
+      const r = await session.exec(cmd.command, { stdin: cmd.withPassword && sudo?.kind === 'sudo' ? `${sudo.password}\n` : undefined })
+      if (r.code === 255 && classifyFailure(r) !== 'failed') {
+        results.push({ set, ok: false, error: classifyFailure(r) })
+        continue
+      }
+      if (!r.stdout.includes('@@end@@')) {
+        results.push({ set, ok: false, error: r.timedOut ? 'timed out' : /sudo/.test(r.stderr) ? 'sudo refused' : `exit ${r.code}` })
+        continue
+      }
+      try {
+        const { clean } = scrubFacts(PARSERS[set](r.stdout), secrets)
+        results.push({ set, ok: true, facts: clean })
+      } catch {
+        results.push({ set, ok: false, error: 'could not read the output' })
+      }
+    }
+    const ok = results.filter((x) => x.ok).length
+    return { assetId: h.assetId, outcome: ok === results.length ? 'ok' : ok ? 'partial' : 'failed', sets: results, durationMs: Date.now() - started }
+  } catch (e) {
+    return { assetId: h.assetId, outcome: 'failed', sets: [], error: reason(e), durationMs: Date.now() - started }
+  } finally {
+    await session?.close().catch(() => undefined)
+    secrets.length = 0
+  }
+}
+
+/** The fingerprint of the pinned key this runner will accept, computed here (not taken from core). */
+async function hostKeyFingerprint(h: BundleHost): Promise<string> {
+  try {
+    return await sha256Fingerprint(b64Decode(h.hostKey.key))
+  } catch {
+    return ''
+  }
+}
+
+/** When the pin no longer matches: what the host presents now (its preferred key's fingerprint), for the alert. */
+async function seenFingerprint(h: BundleHost, tools: SshTools): Promise<string | undefined> {
+  const { keys } = await scanHostKeys(h.address, h.port, tools).catch(() => ({ keys: [] }))
+  return (keys.find((k) => k.algorithm === h.hostKey.algorithm) ?? keys[0])?.fingerprint
+}
+
+/** Runs a claimed job and returns what to report (the caller sends it once). */
+export async function runSshJob(deps: SshJobDeps, job: SshJob): Promise<ReportSshJobInput> {
+  switch (job.kind) {
+    case 'generate_key': {
+      const bad = await untrustedRecipient(deps, job.recipients)
+      if (bad) {
+        deps.log(`yoda-runner: ssh generate_key refused: ${bad}`)
+        return { jobId: job.id, kind: 'generate_key', ok: false, error: bad }
+      }
+      // ed25519, made here; the private half exists only in this function until it is sealed.
+      const { privateKey } = generateKeyPairSync('ed25519')
+      const jwk = privateKey.export({ format: 'jwk' }) as { d: string; x: string }
+      const seed = Buffer.from(jwk.d, 'base64url')
+      const pub = Buffer.from(jwk.x, 'base64url')
+      const pem = ed25519OpenSshPrivateKey(seed, pub, job.comment)
+      seed.fill(0)
+      try {
+        const seals = await Promise.all(
+          job.recipients.map(async (r) => ({ fingerprint: r.fingerprint, blob: await sealTo(r.publicKey, { kind: 'ssh_key', privateKey: pem }, sealAad(job.credentialId, 'ssh_key', r.fingerprint, job.generation)) })),
+        )
+        return { jobId: job.id, kind: 'generate_key', ok: true, publicKey: ed25519PublicLine(pub, job.comment), seals }
+      } catch (e) {
+        return { jobId: job.id, kind: 'generate_key', ok: false, error: reason(e) }
+      }
+    }
+    case 'scan_host_key': {
+      const hosts = await inBatches(job.hosts, deps.parallel, async (h) =>
+        addressOk(h.address) ? { assetId: h.assetId, ...(await scanHostKeys(h.address, h.port, deps.tools)) } : { assetId: h.assetId, keys: [], error: 'the address is not a plain host name or IP address' },
+      )
+      return { jobId: job.id, kind: 'scan_host_key', ok: true, hosts }
+    }
+    case 'facts':
+    case 'test_login': {
+      let stopped = false
+      const hosts = await inBatches(job.hosts, deps.parallel, async (h): Promise<HostFactResult> => {
+        // A revoked credential or a cancelled job stops the hosts not started yet (L7).
+        if (stopped || (deps.stillActive && !(await deps.stillActive().catch(() => false)))) {
+          stopped = true
+          return { assetId: h.assetId, outcome: 'skipped', sets: [], error: 'job cancelled' }
+        }
+        const r = await hostRun(deps, h, job.kind === 'facts' ? job.sets : null)
+        if (r.outcome === 'host_key_changed') r.seenFingerprint = await seenFingerprint(h, deps.tools)
+        return r
+      })
+      const skipped: HostFactResult[] = job.skipped.map((s) => ({ assetId: s.assetId, outcome: s.outcome, sets: [] }))
+      return { jobId: job.id, kind: job.kind, ok: true, hosts: [...hosts, ...skipped] } as ReportSshJobInput
+    }
+    case 'reseal': {
+      const bad = await untrustedRecipient(deps, job.recipients)
+      if (bad) {
+        deps.log(`yoda-runner: ssh reseal refused: ${bad}`)
+        return { jobId: job.id, kind: 'reseal', ok: false, error: bad, credentials: [] }
+      }
+      const credentials: { id: string; seals: { fingerprint: string; blob: string }[] }[] = []
+      for (const c of job.credentials) {
+        let value: SealedValue
+        try {
+          value = await open(deps, c)
+        } catch {
+          continue
+        }
+        const seals = await Promise.all(job.recipients.map(async (r) => ({ fingerprint: r.fingerprint, blob: await sealTo(r.publicKey, value, sealAad(c.id, c.kind, r.fingerprint, c.generation)) })))
+        credentials.push({ id: c.id, seals })
+      }
+      return { jobId: job.id, kind: 'reseal', ok: credentials.length > 0, credentials, ...(credentials.length ? {} : { error: 'could not open any credential' }) }
+    }
+  }
+}
+
+/**
+ * Asks core for this runner's next SSH job and runs it, until there is none (at most `max` per tick). Each job is
+ * reported once; a job that throws is reported as failed with a short cause, never the raw error.
+ */
+export async function sshOnce(core: Pick<CoreClient, 'infraSshClaim' | 'reportInfraSshJob' | 'infraSshJobActive'>, deps: SshJobDeps, max = 5): Promise<number> {
+  let done = 0
+  while (done < max) {
+    const { job } = await core.infraSshClaim()
+    if (!job) break
+    const hostCount = 'hosts' in job ? job.hosts.length : 'credentials' in job ? job.credentials.length : 1
+    deps.log(`yoda-runner: ssh job ${job.kind} (${hostCount}) started`)
+    let report: ReportSshJobInput
+    try {
+      report = await runSshJob({ ...deps, stillActive: async () => (await core.infraSshJobActive(job.id)).active }, job)
+    } catch (e) {
+      report = { jobId: job.id, kind: job.kind, ok: false, error: reason(e) } as ReportSshJobInput
+    }
+    done++
+    // A report core refuses (the job was cancelled and core is older, or core is away) is logged and the loop goes
+    // on: the job is not retried here (re-review N5).
+    try {
+      const { status } = await core.reportInfraSshJob(report)
+      deps.log(`yoda-runner: ssh job ${job.kind}: ${status}`)
+    } catch (e) {
+      deps.log(`yoda-runner: ssh job ${job.kind}: report not accepted (${reason(e)})`)
+    }
+  }
+  return done
+}
+
+/** Loads (or makes) this runner's sealing key and registers its public half with core; logs the fingerprint to confirm. */
+export async function sshSetup(
+  core: Pick<CoreClient, 'infraSshRegisterKey'>,
+  keyFile: string,
+  log: (l: string) => void,
+): Promise<RunnerKey> {
+  const { key, created } = await loadOrCreateRunnerKey(keyFile)
+  const r = await core.infraSshRegisterKey({ publicKey: key.publicKey })
+  log(
+    `yoda-runner: ssh sealing key ${created ? 'made' : 'loaded'} (${keyFile}); fingerprint ${key.fingerprint}` +
+      (r.status === 'confirmed' ? ' (confirmed)' : ' — an admin confirms this fingerprint and the site in Yoda (Infra → Vault) before any credential is sealed to it'),
+  )
+  return key
+}
