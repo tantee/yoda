@@ -73,7 +73,8 @@
       "exams": "Exams",
       "results": "Results",
       "reports": "Skill reports"
-    }
+    },
+    "projectDirectory": "Project directory"
   },
   "projects": {
     "language": {
@@ -116,7 +117,8 @@
       "calendar": "Calendar",
       "bot": "Project bot",
       "baseline": "Agent baseline",
-      "requests": "Requests"
+      "requests": "Requests",
+      "relations": "Relations"
     },
     "list": {
       "active": "Active",
@@ -1059,6 +1061,18 @@
       "asked": "The requester was asked",
       "answered": "The requester answered",
       "converted": "A request was added to this work item"
+    },
+    "relation": {
+      "suggested": "Yoda suggested a relation to another project",
+      "dismissed": "Relation suggestion dismissed",
+      "proposed": "Relation to another project requested",
+      "activated": "Linked with another project",
+      "declined": "Relation declined",
+      "ended": "Relation ended",
+      "contacts_changed": "Relation contacts changed"
+    },
+    "surface": {
+      "updated": "Published surface changed"
     }
   },
   "knowledge": {
@@ -1481,7 +1495,8 @@
       "hr_deadline": "Staff and competency deadlines",
       "hr_review": "Assessment reviews",
       "hr_result": "Assessment results",
-      "workspace_team": "Workspace teammates (added, mentioned)"
+      "workspace_team": "Workspace teammates (added, mentioned)",
+      "project_relation": "Project relations (suggested, asked to accept, ended)"
     },
     "channels": {
       "email": "Email",
@@ -12288,6 +12303,122 @@
     "errors": {
       "closed": "These questions are no longer open",
       "noAnswers": "Answer at least one question, or let the team decide"
+    }
+  },
+  "xp": {
+    "intro": "Projects this project uses (libraries, APIs), projects that use it, and what it publishes for others. A relation lets another project read what is published, nothing more: no membership, no repository rights.",
+    "scan": "Look at the repositories again",
+    "scanQueued": "Yoda is looking at this project's repositories. Suggestions show in a few minutes.",
+    "declare": "Add a relation",
+    "declareHint": "Pick a project and the kind of relation. Its PM is asked to confirm (a library open to consumers links at once).",
+    "declareSubmit": "Ask to confirm",
+    "otherProject": "Project",
+    "kindLabel": "Kind",
+    "packagesUsed": "Packages used (optional)",
+    "suggestions": "Yoda suggests ({n})",
+    "suggestionsHint": "Found in the repositories (package.json, pom.xml, codegen settings, API addresses), without AI. Link the ones that are right.",
+    "foundIn": "found in",
+    "more": "and {n} more",
+    "link": "Link",
+    "notThis": "Not this",
+    "none": "None",
+    "pair": "Frontend–backend pair",
+    "accept": "Accept",
+    "decline": "Decline",
+    "end": "End the relation",
+    "withdraw": "Withdraw the request",
+    "setContacts": "Contacts for this project",
+    "contacts": "Contacts",
+    "contactsHint": "Questions from this consumer go to these people (empty = the project's default contacts).",
+    "waitingOther": "Waiting for {name} to confirm",
+    "usesVersion": "uses {v}",
+    "latestVersion": "latest {v}",
+    "reason": "Reason",
+    "declineTitle": "Decline the relation",
+    "declineText": "{name} sees this reason.",
+    "endTitle": "End the relation",
+    "endText": "The relation with {name} ends; both sides are told, with the reason.",
+    "errors": {
+      "exists": "This relation exists already or is waiting for confirmation."
+    },
+    "kind": {
+      "uses_library": "Uses a library",
+      "calls_api": "Calls an API",
+      "related": "Related"
+    },
+    "kindHint": {
+      "uses_library": "this project builds with a package the other publishes",
+      "calls_api": "this project calls the other's API (frontend and backend)",
+      "related": "related, no dependency"
+    },
+    "state": {
+      "suggested": "Suggested",
+      "dismissed": "Dismissed",
+      "proposed": "Waiting",
+      "active": "Linked",
+      "declined": "Declined",
+      "ended": "Ended"
+    },
+    "section": {
+      "uses": "Uses",
+      "usesHint": "Other projects' libraries and APIs this project uses",
+      "usedBy": "Used by",
+      "usedByHint": "Other projects that use what this project publishes",
+      "related": "Related",
+      "relatedHint": "Projects related without a dependency (one repository linked by both, for example)"
+    },
+    "direction": {
+      "uses": "uses {name}",
+      "usedBy": "used by {name}",
+      "related": "related to {name}"
+    },
+    "problem": {
+      "no_default_branch": "no default branch yet",
+      "host_unavailable": "the code host could not be reached",
+      "not_connected": "no code host connection",
+      "partly_read": "large repository, partly read"
+    },
+    "surface": {
+      "title": "What this project publishes",
+      "hint": "Published packages, API kinds and contacts; every staff member sees them in the project directory.",
+      "edit": "Edit",
+      "editTitle": "What this project publishes",
+      "editHint": "Packages Yoda found in the repositories are listed already; add or hide packages here.",
+      "packages": "Published packages",
+      "apis": "APIs",
+      "names": "{n} names in the schema",
+      "contacts": "Default contacts",
+      "contactsDefault": "The PMs",
+      "contactsHint": "Who answers other projects' questions (empty = the PMs).",
+      "scanned": "Repositories last looked at",
+      "notScanned": "Not yet",
+      "open": "Open to consumers",
+      "unlisted": "Unlisted",
+      "manual": "Packages added by hand",
+      "manualHint": "An npm name ({'@'}scope/name) or Maven groupId:artifactId",
+      "hide": "Hide found packages",
+      "hideHint": "Internal packages not published for other projects",
+      "openLabel": "Open to consumers of this library",
+      "openHint": "Projects that use this project's packages link at once, without waiting for confirmation.",
+      "unlistedLabel": "Unlisted in the project directory",
+      "unlistedHint": "Only members and admins see it, and Yoda never suggests it to other projects."
+    },
+    "directory": {
+      "title": "Project directory",
+      "sub": "Every project in the department: who runs it, what packages and APIs it publishes",
+      "search": "Search by project name, package or GraphQL name",
+      "empty": "No project found",
+      "emptyHint": "Try another name, a package name or a type name.",
+      "mine": "My projects",
+      "others": "Other projects",
+      "member": "Member",
+      "relations": "{n} linked",
+      "pms": "PMs",
+      "aliases": "Also called",
+      "latest": "Latest release",
+      "linked": "Relations",
+      "openNote": "This library is open to consumers: your PM can link to it at once from the Relations tab.",
+      "openProject": "Open the Relations tab"
     }
   }
 }

@@ -4,6 +4,50 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.105.0 — 2026-12-20
+
+**Work across projects, phase A: relations between projects, what a project publishes, and the project directory**
+([design](docs/design/2026-12-19-cross-project.md), owner decisions D1–D14 as recommended). Migration
+`0111_cross_project_relations` (two new tables, one notification kind); no runner change. Requests to another
+project, waiting on it (phase B), cross talk (phase C) and plans across projects (phase D) come later.
+
+- **Relations (ความเชื่อมโยง).** A new tab on the project page lists the projects this one **uses** (ใช้ไลบรารี: it
+  builds with another project's package; เรียก API: it calls another project's API, shown as a frontend–backend pair),
+  the projects that **use** it, and loose **related** links. A project's PM declares one (*เพิ่มความเชื่อมโยง*); the
+  other project's PM accepts or declines with a reason (D2). A library marked **open to consumers** is linked at once.
+  Either side's PM ends a relation with a reason. Every step is on both projects' timelines, and the other side's PMs
+  are told (notification kind `project_relation`, in Yoda only by default). A relation grants nothing yet: no
+  membership, no repository rights; phase C uses it to let the consumer's AI read what the provider publishes.
+- **Yoda suggests relations from the repositories (D3), with plain code, no AI.** When a repository is linked or
+  unlinked, when a push to the default branch changes a manifest or contract file, every Sunday morning, and when a
+  PM presses *ตรวจ repository อีกครั้ง*, Yoda walks the repository (bounded: depth 5, 80 folders, 60 files; never
+  `node_modules`, build output, tests or docs) and reads `package.json` with its lock file (pnpm, npm, yarn),
+  `pom.xml`, `build.gradle(.kts)`, GraphQL codegen and OpenAPI/buf generator configs, `nuxt.config.*`,
+  `application*.yml|properties`, the committed `.env` example files and contract files (`*.graphql(s)`, OpenAPI,
+  `.proto`). It keeps only names, versions, addresses and GraphQL type and operation names; secret-looking files are
+  never read, and of the `.env` example files only the host of an address-like key is kept (no path, no query, no
+  value of any other key). It then suggests `uses_library` (a dependency another project publishes), `calls_api` (a
+  codegen schema or API address that names another project's repository, application URL, test environment or
+  deployment) and `related` (one repository linked by two projects), each with the file and line as evidence. Only the
+  consumer's PM sees a suggestion; *เชื่อมโยง* declares it, *ไม่ใช่* dismisses it until the evidence changes.
+- **Versions in use against the latest release.** A library relation shows the version each repository's lock file
+  resolves and the provider's latest Yoda release ("ใช้ 2.1.0 · ล่าสุด 2.4.0"), marked when behind.
+- **What a project publishes (ส่วนที่เปิดให้โครงการอื่น).** On the same tab: the packages found in its repositories
+  (its PM hides internal ones or adds others by hand), its API kinds and the number of GraphQL names, the default
+  contacts for other projects' questions, *เปิดให้โครงการอื่นใช้* (D2) and *ไม่แสดงในทำเนียบ* (D5: members and admins
+  only, never suggested). The provider's PM also names contacts per relation.
+- **ทำเนียบโครงการ (project directory, D5).** A new staff page (`/directory`, in the side rail under โครงการ) shows every
+  active project's card: description, PMs and contacts, published packages, API kinds, latest release and active
+  relations, my projects first. Search covers names, aliases, package names and GraphQL type and operation names
+  ("PatientAllergy"). It is the one place where staff see a project they are not in, and it shows only the card.
+  Requesters never see it.
+- **In chat: `find_projects`.** The assistant looks a project up in the directory by name, package or API name
+  ("โครงการไหนดูแล GraphQL type PatientAllergy"), with directory cards only; "do not send to AI" projects never, and
+  never in a thread a requester or an outsider reads.
+- API: `GET /directory[?q=]`, `GET /directory/:id`; `GET|POST /projects/:id/relations`, `POST
+  /projects/:id/relations/scan`; `GET|PATCH /projects/:id/surface`; `POST /relations/:id/confirm|dismiss|decide|end`,
+  `PUT /relations/:id/contacts`. Jobs `relations-scan` (per project) and `relations-weekly` (Sunday 05:30).
+
 ## 1.102.0 — 2026-12-19
 
 **Where a to-do task comes from, and earlier steps read beside the task.** No migration; no runner change.
