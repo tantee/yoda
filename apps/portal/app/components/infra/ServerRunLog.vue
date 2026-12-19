@@ -1,0 +1,93 @@
+<script setup lang="ts">
+import type { RunLogEntry } from '@yoda/shared'
+import { stepStatusColor } from '~/utils/infraOps'
+
+/**
+ * The per-host log of a run or a dry run (server operations phase 2, 1.104.0, O11): every step the runner ran, the
+ * command as it rendered it, its output and any file diff. The runner masked all of it before it left the site
+ * (credential values, lines that look like a secret), and core checked again; nothing here unmasks anything.
+ */
+const props = withDefaults(defineProps<{ url: string; assetId?: string | null; live?: boolean }>(), { assetId: null, live: false })
+const { t } = useI18n()
+const { dateTime } = useDateFormat()
+const api = useApi()
+const entries = ref<RunLogEntry[] | null>(null)
+const loadError = ref<unknown>(null)
+const open = ref<number[]>([])
+let timer: ReturnType<typeof setTimeout> | null = null
+let stopped = false
+
+async function load() {
+  if (timer) clearTimeout(timer)
+  try {
+    entries.value = await api<RunLogEntry[]>(props.url, { query: props.assetId ? { assetId: props.assetId } : {} })
+    loadError.value = null
+  } catch (e) {
+    loadError.value = e
+  }
+  if (!stopped && props.live) timer = setTimeout(load, 5000)
+}
+onMounted(load)
+watch(() => props.live, (v, was) => {
+  // One last read when the run ends, for its final steps.
+  if (was && !v) void load()
+  else if (v) void load()
+})
+onBeforeUnmount(() => {
+  stopped = true
+  if (timer) clearTimeout(timer)
+})
+
+const hosts = computed(() => {
+  const out = new Map<string, { name: string; entries: RunLogEntry[] }>()
+  for (const e of entries.value ?? []) {
+    if (!out.has(e.assetId)) out.set(e.assetId, { name: e.hostName, entries: [] })
+    out.get(e.assetId)!.entries.push(e)
+  }
+  return [...out.entries()].map(([assetId, v]) => ({ assetId, ...v }))
+})
+</script>
+
+<template>
+  <div data-testid="server-run-log">
+    <ErrorState v-if="loadError && !entries" :error="loadError" @retry="load" />
+    <SkeletonList v-else-if="!entries" :rows="2" quiet />
+    <p v-else-if="!entries.length" class="text-medium-emphasis">{{ t('infra.ops.log.none') }}</p>
+    <v-card v-for="h in hosts" :key="h.assetId" class="mb-3">
+      <v-card-title class="text-subtitle-1">
+        <NuxtLink :to="`/infra/assets/${h.assetId}?tab=server`">{{ h.name }}</NuxtLink>
+      </v-card-title>
+      <v-expansion-panels v-model="open" multiple variant="accordion">
+        <v-expansion-panel v-for="e in h.entries" :key="e.seq" :value="e.seq">
+          <v-expansion-panel-title>
+            <div class="d-flex align-center flex-wrap ga-2">
+              <v-chip size="x-small" variant="outlined">{{ t(`infra.ops.phase.${e.phase}`) }}</v-chip>
+              <code>{{ e.stepId }}</code>
+              <span class="text-caption text-medium-emphasis">{{ e.kind }}</span>
+              <v-chip size="x-small" :color="stepStatusColor(e.status)" variant="tonal">{{ t(`infra.ops.stepStatus.${e.status}`) }}</v-chip>
+              <span v-if="e.note" class="text-caption">{{ e.note }}</span>
+              <span class="text-caption text-medium-emphasis tabular-nums">{{ dateTime(e.startedAt) }}</span>
+            </div>
+          </v-expansion-panel-title>
+          <v-expansion-panel-text>
+            <div class="text-caption text-medium-emphasis">{{ t('infra.ops.log.command') }}<template v-if="e.exitCode !== null"> · {{ t('infra.ops.log.exit', { code: e.exitCode }) }}</template></div>
+            <pre class="log-block">{{ e.command }}</pre>
+            <template v-if="e.diff">
+              <div class="text-caption text-medium-emphasis mt-2">{{ t('infra.ops.log.diff') }}</div>
+              <pre class="log-block"><span v-for="(line, i) in e.diff.split('\n')" :key="i" :class="line.startsWith('+') && !line.startsWith('+++') ? 'add' : line.startsWith('-') && !line.startsWith('---') ? 'del' : ''">{{ line }}
+</span></pre>
+            </template>
+            <div class="text-caption text-medium-emphasis mt-2">{{ t('infra.ops.log.output') }}</div>
+            <pre class="log-block">{{ e.output || t('infra.ops.log.noOutput') }}</pre>
+          </v-expansion-panel-text>
+        </v-expansion-panel>
+      </v-expansion-panels>
+    </v-card>
+  </div>
+</template>
+
+<style scoped>
+.log-block { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.8rem; white-space: pre-wrap; word-break: break-all; background: rgba(var(--v-theme-on-surface), 0.04); padding: 8px; border-radius: 4px; max-height: 420px; overflow: auto; margin: 2px 0 0; }
+.add { color: rgb(var(--v-theme-success)); }
+.del { color: rgb(var(--v-theme-error)); }
+</style>

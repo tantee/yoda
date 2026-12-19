@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { InfraCredential, InfraSite, InfraSshMe, ServerProfile, SshJobView } from '@yoda/shared'
 import { jobDone, outcomeColor, shortFingerprint } from '~/utils/infraSsh'
+import { riskColor } from '~/utils/infraOps'
 
 /**
  * การเข้าถึงเซิร์ฟเวอร์ (server operations over SSH, 1.101.0) on an asset: how Yoda reaches the host (site, address,
@@ -120,6 +121,17 @@ async function confirmKey(body: { fingerprint: string } | { knownHostsLine: stri
 }
 
 // --- runs --------------------------------------------------------------------------------------------------------------
+// Plans that touched this host (server operations phase 2, 1.104.0), loaded when the run history opens.
+type HostPlan = { id: string; goalTh: string; status: string; risk: string; runId: string | null; runStatus: string | null; createdAt: string }
+const plans = ref<HostPlan[] | null>(null)
+watch([sub, () => props.assetId], async ([v]) => {
+  if (v !== 'runs') return
+  try {
+    plans.value = await api<HostPlan[]>(`/infra/assets/${props.assetId}/plans`)
+  } catch {
+    plans.value = []
+  }
+})
 async function factRun() {
   await run(async () => {
     const { jobIds } = await api<{ jobIds: string[] }>('/infra/fact-runs', { method: 'POST', body: { assetIds: [props.assetId], sets: ['system', 'packages', 'services', 'containers', 'storage', 'web'] } })
@@ -352,6 +364,17 @@ async function run(fn: () => Promise<unknown>) {
           </template>
 
           <template v-else-if="sub === 'runs'">
+            <div class="text-subtitle-2 mb-1">{{ t('infra.ops.host.plans') }}</div>
+            <p v-if="plans && !plans.length" class="text-medium-emphasis">{{ t('infra.ops.host.noPlans') }}</p>
+            <ul v-else-if="plans" class="plain-list mb-3" data-testid="infra-host-plans">
+              <li v-for="pl in plans" :key="pl.id">
+                <span class="text-caption text-medium-emphasis tabular-nums" :title="dateTime(pl.createdAt)">{{ relative(pl.createdAt) }}</span>
+                · <NuxtLink :to="pl.runId ? `/infra/ops/runs/${pl.runId}?host=${assetId}` : `/infra/ops/plans/${pl.id}`">{{ pl.goalTh }}</NuxtLink>
+                <v-chip size="x-small" :color="riskColor(pl.risk)" variant="tonal" class="ml-1">{{ t(`infra.ops.risk.${pl.risk}`) }}</v-chip>
+                <v-chip size="x-small" variant="outlined" class="ml-1">{{ pl.runStatus ? t(`infra.ops.runStatus.${pl.runStatus}`) : t(`infra.ops.planStatus.${pl.status}`) }}</v-chip>
+              </li>
+            </ul>
+            <div class="text-subtitle-2 mb-1">{{ t('infra.ops.host.readRuns') }}</div>
             <p v-if="!profile.runs.length" class="text-medium-emphasis mb-0">{{ t('infra.ssh.runs.none') }}</p>
             <ul v-else class="plain-list">
               <li v-for="r in profile.runs" :key="r.id">
