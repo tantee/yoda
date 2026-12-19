@@ -1,0 +1,191 @@
+import { execFileSync } from 'node:child_process'
+import { generateKeyPairSync } from 'node:crypto'
+import { writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { authorizedKeysLine, ed25519OpenSshPrivateKey, ed25519PublicLine, parseKnownHostsLine, sealAad, sealTo, type BundleHost, OpsStep, type OpsJob, type OpsProgressInput, type ResolvedPlan } from '@yoda/shared'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { DEFAULT_TOOLS } from '../src/infra/ssh/exec.js'
+import { loadOrCreateRunnerKey } from '../src/infra/ssh/keys.js'
+import { planHash, runOpsJob, type OpsDeps } from '../src/infra/ssh/ops.js'
+import { tempDir } from './helpers.js'
+
+/**
+ * Server operations phase 2 (1.104.0) against a real sshd in a throwaway local Debian container on 127.0.0.1 (never a
+ * real server): the dry run and the run of apt steps, a config file written and edited with its backup and diff, and
+ * the automatic rollback after a failed config test. Runs only with YODA_SSHD_TEST=1 and docker (CI's infra-sshd job).
+ */
+
+const enabled = process.env.YODA_SSHD_TEST === '1'
+const ID = (n: number) => `00000000-0000-4000-8000-0000000000${String(n).padStart(2, '0')}`
+const NAME = `yoda-sshd-ops-test-${process.pid}`
+const IMAGE = 'debian:12-slim'
+
+describe.skipIf(!enabled)('ops jobs against a local Debian sshd container', () => {
+  const tmp = tempDir()
+  const { privateKey } = generateKeyPairSync('ed25519')
+  const jwk = privateKey.export({ format: 'jwk' }) as { d: string; x: string }
+  const login = { pem: ed25519OpenSshPrivateKey(Buffer.from(jwk.d, 'base64url'), Buffer.from(jwk.x, 'base64url'), 'yoda-ops@test'), line: ed25519PublicLine(Buffer.from(jwk.x, 'base64url'), 'yoda-ops@test') }
+  let port = 0
+  let hostKey: { algorithm: string; key: string }
+  const sh = (cmd: string) => execFileSync('docker', ['exec', NAME, 'sh', '-c', cmd], { encoding: 'utf8', stdio: 'pipe' })
+
+  beforeAll(() => {
+    const ctx = join(tmp.dir, 'ctx')
+    execFileSync('mkdir', ['-p', ctx])
+    writeFileSync(join(ctx, 'authorized_keys'), `${authorizedKeysLine(login.line, ['0.0.0.0/0', '::/0'])}\n`)
+    writeFileSync(
+      join(ctx, 'setup.sh'),
+      `set -e
+export DEBIAN_FRONTEND=noninteractive
+apt-get -qq update >/dev/null
+apt-get -qq install -y --no-install-recommends openssh-server sudo >/dev/null
+useradd -m -s /bin/sh yoda-ops
+# A key-only account: unlocked without a password.
+usermod -p '*' yoda-ops
+echo "yoda-ops ALL=(root) NOPASSWD: /bin/sh" > /etc/sudoers.d/yoda-ops
+mkdir -p /home/yoda-ops/.ssh /run/sshd /etc/yoda-test
+cp /setup/authorized_keys /home/yoda-ops/.ssh/ && chown -R yoda-ops /home/yoda-ops/.ssh
+chmod 700 /home/yoda-ops/.ssh && chmod 600 /home/yoda-ops/.ssh/authorized_keys
+printf 'listen 80\\nworkers 2\\n' > /etc/yoda-test/app.conf
+exec /usr/sbin/sshd -D -e
+`,
+    )
+    execFileSync('docker', ['create', '--name', NAME, '-p', '127.0.0.1::22', IMAGE, 'sh', '/setup/setup.sh'], { stdio: 'pipe' })
+    execFileSync('docker', ['cp', ctx, `${NAME}:/setup`], { stdio: 'pipe' })
+    execFileSync('docker', ['start', NAME], { stdio: 'pipe' })
+    port = Number(execFileSync('docker', ['port', NAME, '22/tcp'], { encoding: 'utf8' }).trim().split('\n')[0]!.split(':').pop())
+    // apt installs openssh first: wait until sshd answers, then pin the key the container made.
+    for (let i = 0; i < 150; i++) {
+      try {
+        const line = sh('cat /etc/ssh/ssh_host_ed25519_key.pub')
+        const k = parseKnownHostsLine(`x ${line}`)!
+        execFileSync('ssh-keyscan', ['-p', String(port), '127.0.0.1'], { stdio: 'pipe' })
+        hostKey = { algorithm: k.algorithm, key: k.key }
+        break
+      } catch {
+        execFileSync('sleep', ['1'])
+      }
+    }
+    if (!hostKey!) throw new Error('sshd did not come up')
+  }, 300_000)
+
+  afterAll(() => {
+    try {
+      execFileSync('docker', ['rm', '-f', NAME], { stdio: 'pipe' })
+    } catch {
+      // already gone
+    }
+    tmp.remove()
+  })
+
+  async function deps(progress: OpsProgressInput[]): Promise<OpsDeps> {
+    const { key } = await loadOrCreateRunnerKey(join(tmp.dir, 'runner-key.json'))
+    return {
+      key,
+      tools: DEFAULT_TOOLS,
+      parallel: 2,
+      log: () => undefined,
+      progress: async (i) => {
+        progress.push(i)
+        return { active: true }
+      },
+    }
+  }
+  async function host(d: OpsDeps): Promise<BundleHost> {
+    const value = { kind: 'ssh_key', privateKey: login.pem } as const
+    return {
+      assetId: ID(1),
+      name: 'sshd-ops-test',
+      address: '127.0.0.1',
+      port,
+      hostKey: { ...hostKey, fingerprint: 'SHA256:pinned' },
+      login: { id: ID(10), kind: 'ssh_key', loginUser: 'yoda-ops', publicKey: login.line, generation: 1, blob: await sealTo(d.key.publicKey, value, sealAad(ID(10), 'ssh_key', d.key.fingerprint)) },
+      sudoMode: 'nopasswd',
+      sudo: null,
+    }
+  }
+  // Parsed as core parses the AI's plan, so the defaults (owner, mode, comment) are filled in as in a real job.
+  const step = (id: string, kind: string, params: Record<string, unknown> = {}, rollback = 'none-needed') => OpsStep.parse({ id, kind, params, title: id, titleTh: id, why: 'test', rollback })
+  function plan(steps: ResolvedPlan['steps'], n: number): ResolvedPlan {
+    return {
+      planId: ID(80 + n),
+      goal: 'test',
+      goalTh: 'test',
+      siteId: ID(79),
+      targets: [ID(1)],
+      batches: [[ID(1)]],
+      pauseBetween: 'none',
+      steps,
+      verify: [{ kind: 'no-new-failed-units' }],
+      expectedDowntime: { perHost: 'none', total: 'none' },
+      notes: '',
+      unsure: false,
+      risk: 'medium',
+      stepRisks: [],
+      rule: 'one',
+      requesterMayApprove: false,
+      ownerNeededFor: [],
+      blastRadiusAck: false,
+    }
+  }
+  async function job(kind: 'ops_check' | 'ops_run', p: ResolvedPlan, d: OpsDeps, runN = 1): Promise<OpsJob> {
+    const hosts = [await host(d)]
+    const hash = planHash(p)
+    return kind === 'ops_check' ? { id: ID(60 + runN), kind, plan: p, planHash: hash, hosts, skipped: [] } : { id: ID(60 + runN), kind, runId: ID(70 + runN), batch: 0, plan: p, planHash: hash, hosts, skipped: [] }
+  }
+
+  const NEW_CONF = 'listen 8080\nworkers 4\n'
+  const steps = () => [
+    step('update', 'apt.update'),
+    step('upgrade', 'apt.upgrade'),
+    step('write', 'file.write', { path: '/etc/yoda-test/app.conf', content: NEW_CONF }, 'restore-files'),
+    step('edit', 'file.edit', { path: '/etc/yoda-test/app.conf', marker: 'limits', block: 'max_body 10m', state: 'present', comment: '#' }, 'restore-files'),
+    step('hello', 'command', { command: 'cat /etc/yoda-test/app.conf', asRoot: false }),
+  ]
+
+  it('dry-runs without changing anything: the simulated upgrade, the diff of the file it would write', async () => {
+    const progress: OpsProgressInput[] = []
+    const d = await deps(progress)
+    const r = await runOpsJob(d, await job('ops_check', plan(steps(), 1), d))
+    const all = [...progress.flatMap((p) => p.steps), ...r.steps]
+    expect(r.hosts[0]).toMatchObject({ outcome: 'ok' })
+    expect(all.find((s) => s.stepId === 'upgrade')).toMatchObject({ phase: 'check', status: expect.stringMatching(/^(ok|changed)$/) })
+    expect(all.find((s) => s.stepId === 'upgrade')!.command).toContain('apt-get -s')
+    const write = all.find((s) => s.stepId === 'write')!
+    expect(write.diff).toContain('+listen 8080')
+    expect(write.diff).toContain('-listen 80')
+    // Nothing written in check mode.
+    expect(sh('cat /etc/yoda-test/app.conf')).toBe('listen 80\nworkers 2\n')
+    expect(JSON.stringify(r)).not.toContain('PRIVATE KEY')
+  }, 300_000)
+
+  it('runs: apt update and upgrade, the file written and edited after a backup, verified, nothing secret in the log', async () => {
+    const progress: OpsProgressInput[] = []
+    const d = await deps(progress)
+    const r = await runOpsJob(d, await job('ops_run', plan(steps(), 2), d, 2))
+    const all = [...progress.flatMap((p) => p.steps), ...r.steps]
+    expect(r.hosts[0], JSON.stringify(all.filter((s) => s.status === 'failed'))).toMatchObject({ outcome: 'ok' })
+    expect(all.find((s) => s.stepId === 'update')).toMatchObject({ phase: 'run', status: 'changed', exitCode: 0 })
+    expect(all.find((s) => s.stepId === 'upgrade')).toMatchObject({ phase: 'run', exitCode: 0 })
+    expect(sh('cat /etc/yoda-test/app.conf')).toBe(`${NEW_CONF}# BEGIN YODA limits\nmax_body 10m\n# END YODA limits\n`)
+    // The original was backed up under this run before the first change (O10).
+    expect(sh(`cat /var/backups/yoda/${ID(72)}/write/files/etc/yoda-test/app.conf`)).toBe('listen 80\nworkers 2\n')
+    expect(all.find((s) => s.stepId === 'hello')!.output).toContain('max_body 10m')
+    expect(all.find((s) => s.phase === 'verify')).toMatchObject({ status: 'ok' })
+    expect(JSON.stringify(all)).not.toContain('PRIVATE KEY')
+  }, 900_000)
+
+  it('puts the files back when the config test after them fails', async () => {
+    const before = sh('cat /etc/yoda-test/app.conf')
+    const progress: OpsProgressInput[] = []
+    const d = await deps(progress)
+    // haproxy is not installed: its config test fails, and the run restores the file it wrote.
+    const p = plan([step('write', 'file.write', { path: '/etc/yoda-test/app.conf', content: 'broken\n' }, 'restore-files'), step('test', 'config.test', { tool: 'haproxy', file: '/etc/yoda-test/app.conf' })], 3)
+    const r = await runOpsJob(d, await job('ops_run', p, d, 3))
+    const all = [...progress.flatMap((x) => x.steps), ...r.steps]
+    expect(r.hosts[0]).toMatchObject({ outcome: 'failed' })
+    expect(all.find((s) => s.stepId === 'test')).toMatchObject({ status: 'failed' })
+    expect(all.find((s) => s.phase === 'rollback')).toMatchObject({ status: 'changed' })
+    expect(sh('cat /etc/yoda-test/app.conf')).toBe(before)
+  }, 300_000)
+})
