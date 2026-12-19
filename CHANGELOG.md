@@ -4,6 +4,33 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.103.0 — 2026-12-19
+
+**Add people from Admin → People, without the Keycloak admin console.** With the built-in Keycloak, the console
+answers only from private addresses (`YODA_KEYCLOAK_ADMIN_ALLOW`), so from outside an administrator got "Keycloak's
+admin console is not reachable from this address". The People page now does the everyday account work itself,
+through core's service account in the `yoda` realm (never the master realm). Migration `0110_people_added_accounts`
+(two columns on `people`); no runner change. Runbook: [section 4c](docs/operations.md#4c-built-in-keycloak).
+
+- **Add person** (Yoda administrators): username (checked against Yoda's rule and the realm's limits; employee IDs
+  such as `014281` are fine), first and last name, optional email; IT staff (the staff group) or requester only; and
+  a temporary password, typed or generated and checked against the realm's password policy rule by rule in Thai, or,
+  when Keycloak's email is set, an invite email to set one. The temporary password goes once to core and straight on
+  to Keycloak as temporary; Yoda never stores or logs it. If Keycloak refuses anything after the account is made,
+  the account is removed again.
+- **Shows before the first sign-in.** The Yoda record is made at once (on by default), marked *not signed in yet*,
+  and the first sign-in is that same record. An administrator who is also an HR admin can make the person's staff
+  record (employee ID, position, unit) in the same step. HR admins alone do not add accounts.
+- **Turn an account off or on, and set a temporary password** (or send the password email) from each person's menu;
+  the person's Keycloak sessions end. Not for one's own account; no password for a directory (AD/LDAP) account.
+- **Safeguards:** a sign-in within the last 10 minutes for every change (the page asks first, then returns to the
+  form), 20 changes a minute per administrator, and every change in the audit log (Sign-in) without passwords.
+- **Directory and external Keycloak.** With AD/LDAP connected the page says directory people need no adding (they
+  are imported at their first sign-in); a directory that writes new users to AD hides the form. With an
+  organisation's own Keycloak the page shows a short note and the console link as before.
+- **Edit in Keycloak** links show only when the console answers from the administrator's address; otherwise the page
+  says why.
+
 ## 1.100.3 — 2026-12-19
 
 **Prototype page follow-ups from the second security re-review of 1.100.1.** No migration; no runner change.

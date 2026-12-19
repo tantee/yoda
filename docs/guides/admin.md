@@ -1013,19 +1013,39 @@ meetings appear only in the links of the people in them, even for an admin.
 
 ## People and admins
 
-**System → People** lists everyone who has signed in. Names and usernames come from Keycloak; here you edit only
-skills, staff status and the admin right.
+**System → People** lists everyone who has signed in, and the people an admin added here (marked *not signed in
+yet* until their first sign-in). Names and usernames come from Keycloak; here you edit skills, staff status and the
+admin right, and, with the built-in Keycloak, add people and manage their accounts (1.103, below).
 
 ![People: staff, requesters and admins](../images/admin-people.webp)
 
 - **Skills** help the AI propose the right assignee.
 - **Admin**: grant or remove the admin right. Keep at least two admins.
-- **Accounts live in Keycloak.** **Add user in Keycloak** (เพิ่มผู้ใช้ใน Keycloak, top right) opens the Keycloak admin
+- **Add a person (built-in Keycloak, 1.103).** **Add person** (เพิ่มบุคลากร, top right) opens a form: username
+  (lower-case letters, digits and `. _ - @`; an employee ID such as `014281` is fine), first and last name, optional
+  email, **IT staff** or **Requester**, and the first password: a **temporary password** you type or **Generate**
+  (each rule of the realm's password policy turns green as it is met), or an **invite email** when Keycloak's email
+  is set up. Yoda passes the password straight to Keycloak and never keeps it: copy it from the last screen and give
+  it to the person by a safe channel; they choose their own at the first sign-in. **Add to Yoda's people list now**
+  (on by default) shows them here at once, so you can assign them work before they sign in. If you are also an HR
+  admin, **Also make the staff record** adds their employee ID, position and unit to the staff directory.
+  It works from anywhere the portal opens, unlike the Keycloak admin console (local network only). Yoda asks you to
+  sign in again first when your last sign-in is older than 10 minutes. HR admins who are not Yoda admins do not add
+  accounts.
+- **Turn an account off or on, new password.** The ⋮ menu on a row: **Turn account off** (they cannot sign in and are
+  signed out within minutes; their work in Yoda stays), **Turn account on**, and **Set a temporary password** (or
+  email a password link). Not for your own account; a directory (AD/LDAP) account changes its password in AD. Each
+  change is in **System settings → Audit** (Sign-in), without passwords.
+- **With AD/LDAP connected**, people in the directory need no adding: they sign in with their organisation account and
+  are imported at their first sign-in. **Add person** is for local accounts (contractors, test accounts).
+- **Your organisation's Keycloak.** When Yoda signs in with your organisation's Keycloak, the page says so and keeps
+  the link to that Keycloak's console instead of the form.
+- **Accounts live in Keycloak.** **Add user in Keycloak** (เพิ่มผู้ใช้ใน Keycloak, top right, organisation Keycloak) opens the Keycloak admin
   console's **Add user** page for Yoda's realm in a new tab; **Edit in Keycloak** (แก้ไขใน Keycloak) on each row, and
   the link in the edit dialog, open that person's page there (name, email, password, enabled, groups). Keycloak asks
   you to sign in with a Keycloak admin account: with the built-in Keycloak, a master-realm admin (the first is
-  `yoda-admin`, see below), from the local network. Someone you add appears in this list after their first sign-in to
-  Yoda; **Refresh** reloads it.
+  `yoda-admin`, see below), from the local network: from elsewhere the page hides these links and says why. Someone
+  you add in Keycloak appears in this list after their first sign-in to Yoda; **Refresh** reloads it.
 
   ![People: Add user in Keycloak, Refresh, and Edit in Keycloak on a row](../images/admin-people-keycloak.webp)
 
@@ -1393,9 +1413,10 @@ short:
 - **Sign in to the admin console** with a master-realm administrator. The first one, `yoda-admin`, has a generated
   password the host administrator reads on the server; replace it with personal admin accounts (with an
   authenticator app) and delete it. Keep master-realm accounts for Keycloak administrators only.
-- **Add a user:** **People → Add user in Keycloak** (or realm **yoda** → **Users → Add user**), then
-  **Credentials → Set password** (temporary, so they choose their own). New users join the staff group by themselves; take someone out of it if they should only file
-  requests. Make people Yoda admins here in **People**, as usual.
+- **Add a user:** **People → Add person** (1.103; from anywhere, no admin console needed), or in the console realm
+  **yoda** → **Users → Add user**, then **Credentials → Set password** (temporary, so they choose their own). New
+  users join the staff group by themselves; choose **Requester** (or take someone out of the group in the console) if
+  they should only file requests. Make people Yoda admins here in **People**, as usual.
 - **Connect AD or LDAP:** **System settings → Sign-in → Directory (AD/LDAP)**: the connection, **Test
   connection** and **Test sign-in**, **Save**. People sign in with their sign-in name (`sAMAccountName`, such as
   `014281`), never the bind DN, and are imported at their first sign-in only (1.91.1, the default); **Sync all users**

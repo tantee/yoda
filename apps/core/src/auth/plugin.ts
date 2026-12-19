@@ -73,6 +73,7 @@ export class HttpError extends Error {
         | 'extraction_busy'
         | 'own_application'
         | 'directory_failed'
+        | 'account_failed'
       /** The alias an `alias_taken` error is about. */
       alias?: string
       /** Machine-readable detail for some errors (runner claims: why `invalid_state`; a setting's lock reason). */
@@ -96,6 +97,10 @@ export class HttpError extends Error {
       repos?: string[]
       /** 1.98.0: who holds a screen in the hand editor (`screen_locked`). */
       holder?: string
+      /** 1.103.0: the password-policy rules a temporary password broke (`account_failed` reason `password_policy`). */
+      rules?: string[]
+      /** Keycloak's own reason for a refusal (never a credential). */
+      detail?: string
     },
   ) {
     super(body.error)

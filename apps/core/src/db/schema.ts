@@ -244,6 +244,13 @@ export const people = pgTable('people', {
   skills: text('skills').array().notNull().default(sql`'{}'::text[]`),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   lastSeenAt: timestamp('last_seen_at', { withTimezone: true }).notNull().defaultNow(),
+  /**
+   * The first sign-in to Yoda; null for a person an admin added with a Yoda record (Admin → People → เพิ่มบุคลากร,
+   * 1.103.0) who has not signed in yet.
+   */
+  firstSignInAt: timestamp('first_sign_in_at', { withTimezone: true }),
+  /** The admin who added the person's account from Yoda (null: the person signed in first, or was added elsewhere). */
+  addedBy: uuid('added_by').references((): AnyPgColumn => people.id, { onDelete: 'set null' }),
 })
 
 export const projects = pgTable(

@@ -20,6 +20,7 @@ export function toPerson(row: PersonRow, opts: { admin?: boolean } = {}): Person
     isStaff: row.isAdmin || (row.staffOverride ?? row.lastSeenStaff),
     skills: row.skills,
     staffOverride: row.staffOverride,
+    signedIn: row.firstSignInAt !== null,
     ...(opts.admin ? { keycloakId: row.keycloakSub } : {}),
   })
 }
