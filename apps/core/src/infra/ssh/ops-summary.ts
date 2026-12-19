@@ -80,7 +80,7 @@ export async function summariseRun(deps: OpsSummaryDeps, runId: string): Promise
         steps: steps
           .filter((s) => s.assetId === assetId)
           .map((s) => {
-            const out = budget > 0 ? tail(aiStepOutput(s), Math.min(LOG_CHARS_PER_STEP, budget)) : ''
+            const out = budget > 0 ? tail(aiStepOutput(s, !!assets.find((x) => x.id === assetId)?.holdsPatientData), Math.min(LOG_CHARS_PER_STEP, budget)) : ''
             budget -= out.length
             return { step: s.stepId, kind: s.kind, phase: s.phase, status: s.status, exitCode: s.exitCode, changed: s.changed, note: s.note === null ? null : scrubLog(s.note).text, output: out }
           }),

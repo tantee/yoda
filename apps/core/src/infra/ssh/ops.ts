@@ -214,9 +214,11 @@ export function hostStepProblems(plan: ServerPlanInput, h: HostInfo): PlanProble
   if (h.holdsPatientData) {
     // O15: verify only with health, C-ECHO and the archive's version; no command that reads or moves imaging data.
     for (const c of plan.verify) if (!(PATIENT_DATA_CHECKS as readonly string[]).includes(c.kind)) out.push({ reason: 'check_not_allowed_on_patient_data', detail: `${h.name}: ${c.kind}` })
+    // No free command at all (security review of #214, M3): a denylist of commands that read imaging data or patient
+    // records is never complete (psql on the archive's tables, any folder of the archive), and the output would reach
+    // core, the assistant and the runner's log. The catalogue's steps cover the changes such a host gets.
     for (const s of mine) {
-      const why = s.kind === 'command' ? patientDataCommandProblem(s.params.command) : null
-      if (why) out.push({ reason: 'command_refused', stepId: s.id, detail: why })
+      if (s.kind === 'command') out.push({ reason: 'command_refused', stepId: s.id, detail: `${h.name}: no free command on a patient-data host (${patientDataCommandProblem(s.params.command) ?? 'only the catalogue steps'})` })
     }
   }
   for (const s of mine) {
@@ -881,6 +883,27 @@ export async function buildOpsJob(
       dropReasons.set(job.id, 'plan_context_changed')
       return 'nothing'
     }
+    // The window again when a runner takes the batch (security review of #214, M2): a batch queued in its window but
+    // claimed after it (the runner was offline or too old) waits for the next opening instead of running now.
+    const run = found.run!
+    if (!run.urgentReason) {
+      const now = new Date()
+      const when = await batchStart(tx, found.plan.plan, now)
+      if (when.wait) {
+        if (!when.until) {
+          dropReasons.set(job.id, 'no_window_ahead')
+          return 'nothing'
+        }
+        await tx.update(infraSshJobs).set({ status: 'cancelled', error: when.why, finishedAt: now }).where(eq(infraSshJobs.id, job.id))
+        await tx
+          .update(serverRuns)
+          // (A pausing run is queued too: its batch never ran, and "continue" after a pause starts the next one.)
+          .set({ status: 'queued', jobId: null, notBefore: when.until })
+          .where(and(eq(serverRuns.id, run.id), eq(serverRuns.jobId, job.id)))
+        await opsAudit(tx, { actorId: null, actorKind: 'system', siteId: found.plan.siteId, jobId: job.id, action: 'infra.ops.run.scheduled', summary: `ชุดที่ ${run.batchIndex + 1} เลยช่วงเวลาบำรุงรักษาก่อนเครื่องรันรับงาน รอช่วงถัดไป ${when.until.toISOString()}`, payload: { runId: run.id, batch: run.batchIndex, notBefore: when.until.toISOString(), why: when.why, late: true } })
+        return 'later'
+      }
+    }
   }
   const [who] = found.plan.requestedBy ? await tx.select().from(people).where(eq(people.id, found.plan.requestedBy)) : []
   const built = await bundle(job, who ? meFromPerson(who) : null)
@@ -956,7 +979,9 @@ export function scrubLog(text: string): { text: string; hidden: number } {
  * A step's output as the AI may read it (get_run_log, the run summary): scrubbed again, and never a config test's
  * output, which quotes the lines of the files it read (security review of #210, M4).
  */
-export function aiStepOutput(e: { kind: string; output: string; exitCode: number | null }): string {
+export function aiStepOutput(e: { kind: string; output: string; exitCode: number | null }, patientData = false): string {
+  // A patient-data host's output may name patients or studies (O15; security review of #214, M3): never to the AI.
+  if (patientData) return `(output of a patient-data server is not shown to the assistant; exit ${e.exitCode ?? '?'})`
   if (e.kind === 'config.test' || e.kind === 'ssh.config') return `(the config test's output is not shown to the assistant; exit ${e.exitCode ?? '?'})`
   return scrubLog(e.output).text
 }

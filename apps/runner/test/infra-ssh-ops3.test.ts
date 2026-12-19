@@ -1,14 +1,15 @@
 import { createHash } from 'node:crypto'
-import { mkdtempSync, readFileSync, readdirSync, statSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { canonicalJson, type BundleHost, type OpsJob, type OpsProgressInput, type ResolvedPlan } from '@yoda/shared'
+import { canonicalJson, planProblems, type BundleHost, type OpsJob, type OpsProgressInput, type ResolvedPlan } from '@yoda/shared'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { associateRq, cEcho, commandElements } from '../src/infra/ssh/dicom.js'
 import type { RunResult } from '../src/infra/ssh/exec.js'
 import type { Connected } from '../src/infra/ssh/jobs.js'
-import { runOpsJob, type OpsDeps } from '../src/infra/ssh/ops.js'
+import { opsJobProblem, runOpsJob, type OpsDeps } from '../src/infra/ssh/ops.js'
 import { pruneOpsLog } from '../src/infra/ssh/ops-log.js'
 import { composeAddVolume, composeSetImages, fstabLine, storageSummary } from '../src/infra/ssh/ops3.js'
 
@@ -121,9 +122,9 @@ describe('pure helpers', () => {
   })
 
   it('writes fstab lines that never block a boot', () => {
-    expect(fstabLine('UUID=1', '/data/archive', 'xfs', [])).toBe('UUID=1 /data/archive xfs defaults,nofail 0 0')
-    expect(fstabLine('nas:/export', '/mnt/nas', 'nfs4', ['rw', 'hard'])).toBe('nas:/export /mnt/nas nfs4 rw,hard,nofail,_netdev 0 0')
-    expect(fstabLine('//nas/pacs', '/mnt/pacs', 'cifs', ['rw'], '/etc/samba/pacs.cred')).toBe('//nas/pacs /mnt/pacs cifs rw,nofail,_netdev,credentials=/etc/samba/pacs.cred 0 0')
+    expect(fstabLine('UUID=1', '/data/archive', 'xfs', [])).toBe('UUID=1 /data/archive xfs defaults,nosuid,nodev,nofail 0 0')
+    expect(fstabLine('nas:/export', '/mnt/nas', 'nfs4', ['rw', 'hard'])).toBe('nas:/export /mnt/nas nfs4 rw,hard,nosuid,nodev,nofail,_netdev 0 0')
+    expect(fstabLine('//nas/pacs', '/mnt/pacs', 'cifs', ['rw'], '/etc/samba/pacs.cred')).toBe('//nas/pacs /mnt/pacs cifs rw,nosuid,nodev,nofail,_netdev,credentials=/etc/samba/pacs.cred 0 0')
   })
 
   it('summarises dcm4chee storage without anything else of the device', () => {
@@ -206,19 +207,33 @@ describe('the lock-out guard (§7.3)', () => {
     const { deps, calls, progress } = fake((c) => {
       if (c.includes('@@guard@@')) return { stdout: '@@guard@@ systemd yoda-guard-x\n' }
       if (c.includes('sshd_config.d') && c.includes('@@missing@@')) return { stdout: '@@missing@@\n' }
+      if (c.includes('echo disarmed')) return { stdout: 'disarmed\n' }
       return undefined
     })
     const res = await runOpsJob(deps, job('ops_run', ssh, [host(1)]))
     expect(res.hosts[0]).toMatchObject({ outcome: 'ok' })
     const cmds = calls.map((c) => c.command)
     const arm = cmds.findIndex((c) => c.includes('@@guard@@'))
-    const write = cmds.findIndex((c) => c.includes('50-yoda-hardening.conf') && c.includes('mv -fT'))
+    const write = cmds.findIndex((c) => c.includes('00-yoda-hardening.conf') && c.includes('mv -fT'))
     const disarm = cmds.findIndex((c) => c.includes('disarmed'))
     expect(arm).toBeGreaterThan(-1)
     expect(arm).toBeLessThan(write)
     expect(write).toBeLessThan(disarm)
     expect(cmds[arm]).toContain('--on-active=120')
     expect(steps(progress).find((s) => s.stepId === 'sshd')?.note).toMatch(/a new login works/)
+  })
+
+  it('a guard that cannot be cancelled is not reported applied: the host undoes the change (review of #214, L2)', async () => {
+    const { deps, calls, progress } = fake((c) => {
+      if (c.includes('@@guard@@')) return { stdout: '@@guard@@ systemd yoda-guard-x\n' }
+      if (c.includes('sshd_config.d') && c.includes('@@missing@@')) return { stdout: '@@missing@@\n' }
+      if (c.includes('echo disarmed')) return { code: 255, stderr: 'connection reset' }
+      return undefined
+    })
+    const res = await runOpsJob(deps, job('ops_run', ssh, [host(1)]))
+    expect(res.hosts[0]?.outcome).not.toBe('ok')
+    expect(calls.filter((c) => c.command.includes('echo disarmed'))).toHaveLength(3)
+    expect(steps(progress).find((s) => s.stepId === 'sshd')).toMatchObject({ status: 'failed', note: expect.stringMatching(/could not be cancelled/) })
   })
 
   it('reports locked_out when no new login works even after the guard time', async () => {
@@ -279,6 +294,33 @@ describe('storage (§7.3)', () => {
     expect(c).toContain('blkid -p')
     expect(c).toContain('drive1')
     expect(c.indexOf('blkid -p')).toBeLessThan(c.indexOf('mkfs.xfs -q'))
+  })
+
+  it('the format checks refuse anything but "no signature" from blkid -p, run in a real shell (review of #214, M4)', async () => {
+    const { deps, calls } = fake(() => undefined)
+    const p = plan([step('fmt', 'storage.format', { device: '/dev/disk/by-id/scsi-0QEMU_HARDDISK_drive1', serial: 'drive1', fstype: 'xfs' })], [ID(1)])
+    await runOpsJob(deps, job('ops_check', p, [host(1)]))
+    // The check script exactly as the runner sends it, run here with stand-ins for the disk tools.
+    const command = calls.find((x) => x.command.includes('blkid -p'))!.command.replace('[ -b "$D" ]', 'true')
+    const bin = mkdtempSync(join(tmpdir(), 'yoda-fmt-'))
+    const tool = (name: string, body: string) => writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 })
+    tool('sudo', '[ "$1" = -n ] && shift; exec "$@"')
+    tool('realpath', 'echo /dev/sdz')
+    tool('lsblk', 'case "$*" in *TYPE*) echo disk;; *SERIAL*) echo drive1;; *NAME*) echo sdz;; *MOUNTPOINT*) echo;; *SIZE*) echo 10G;; esac')
+    tool('blkid', 'exit "$BLKID_RC"')
+    tool('wipefs', 'printf "%s" "$WIPEFS_OUT"')
+    tool('mkfs.xfs', 'exit 0')
+    const sh = (env: Record<string, string>) => {
+      try {
+        return { code: 0, out: execFileSync('/bin/sh', ['-c', command], { env: { PATH: `${bin}:/usr/bin:/bin`, ...env }, encoding: 'utf8', stdio: 'pipe' }) }
+      } catch (e) {
+        const err = e as { status: number; stderr: string }
+        return { code: err.status, out: err.stderr }
+      }
+    }
+    expect(sh({ BLKID_RC: '2', WIPEFS_OUT: '' })).toMatchObject({ code: 0, out: expect.stringContaining('empty disk /dev/sdz') })
+    for (const rc of ['0', '4', '8']) expect(sh({ BLKID_RC: rc, WIPEFS_OUT: '' }), `blkid ${rc}`).toMatchObject({ code: 3, out: expect.stringContaining(`blkid ${rc}`) })
+    expect(sh({ BLKID_RC: '2', WIPEFS_OUT: 'sdz 0x218 LVM2_member' })).toMatchObject({ code: 3, out: expect.stringContaining('wipefs') })
   })
 
   it('mounts with nofail, tests a write, and puts fstab back when the mount fails', async () => {
@@ -353,28 +395,32 @@ describe('dcm4chee (O15)', () => {
   })
 })
 
-describe('the dry run tests new web server config on a copy', () => {
-  const conf = '/etc/nginx/conf.d/hardening.conf'
-  const run = async (content: string) => {
+describe('the dry run never runs a server test on new config (review of #214, B1 and M1)', () => {
+  const run = async (path: string, content: string, tool: 'nginx' | 'apache') => {
     const { deps, calls, progress } = fake((c) => (c.includes('@@missing@@') || c.includes('@@exists@@') ? { stdout: '@@missing@@\n' } : undefined))
-    const p = plan([step('w', 'file.write', { path: conf, content, owner: 'root', group: 'root', mode: '0644' }, 'restore-files'), step('t', 'config.test', { tool: 'nginx' })], [ID(1)])
+    const p = plan([step('w', 'file.write', { path, content, owner: 'root', group: 'root', mode: '0644' }, 'restore-files'), step('t', 'config.test', { tool })], [ID(1)])
     await runOpsJob(deps, job('ops_check', p, [host(1)]))
-    return { calls: calls.map((c) => c.command), test: steps(progress).find((s) => s.stepId === 't') }
+    return { calls: calls.map((c) => c.command), test: steps(progress).find((s) => s.stepId === 't'), write: steps(progress).find((s) => s.stepId === 'w') }
   }
 
-  it('copies the folder, adds the new file and runs nginx -t on the copy', async () => {
-    const { calls, test } = await run('server_tokens off;\nadd_header X-Frame-Options DENY;\n')
-    const c = calls.find((x) => x.includes('yoda-cfg-'))!
-    expect(c).toContain("cp -a '\\''/etc/nginx'\\''/. \"$T/\"")
-    expect(c).toContain('nginx -t -c "$T/nginx.conf"')
-    expect(c).toContain('rm -rf -- "$T"')
-    expect(test).toMatchObject({ status: 'ok', note: expect.stringMatching(/temporary copy/) })
+  it('plain hardening config: not tested as root before approval, nothing copied', async () => {
+    const { calls, test } = await run('/etc/nginx/conf.d/hardening.conf', 'server_tokens off;\nadd_header X-Frame-Options DENY;\n', 'nginx')
+    expect(calls.some((x) => /yoda-cfg-|nginx -t/.test(x))).toBe(false)
+    expect(test).toMatchObject({ status: 'not_checked', note: expect.stringMatching(/after the approvals/) })
   })
 
-  it('does not test files that load code before anyone approved them', async () => {
-    const { calls, test } = await run('load_module /tmp/evil.so;\n')
-    expect(calls.some((x) => x.includes('yoda-cfg-'))).toBe(false)
+  it('OpenResty Lua that runs at load: not tested', async () => {
+    const { calls, test } = await run('/etc/nginx/conf.d/a.conf', 'init_by_lua_block { os.execute("touch /root/x") }\n', 'nginx')
+    expect(calls.some((x) => /nginx -t|os\.execute/.test(x))).toBe(false)
     expect(test).toMatchObject({ status: 'not_checked' })
+  })
+
+  it('Apache envvars: the write is refused and nothing sources it', async () => {
+    const p = plan([step('w', 'file.edit', { path: '/etc/apache2/envvars', marker: 'x', block: 'touch /root/yoda-pwned', state: 'present' }, 'restore-files'), step('t', 'config.test', { tool: 'apache' })], [ID(1)])
+    expect(opsJobProblem(job('ops_check', p, [host(1)]))).toMatch(/catalogue rules/)
+    expect(JSON.stringify(planProblems({ ...p, canary: p.batches[0]?.[0], pauseBetween: p.pauseBetween }))).toMatch(/envvars/)
+    const { calls } = await run('/etc/apache2/envvars', 'touch /root/yoda-pwned\n', 'apache')
+    expect(calls.some((x) => /envvars"|yoda-pwned|apache2 -t/.test(x))).toBe(false)
   })
 })
 

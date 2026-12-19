@@ -5,6 +5,7 @@ import type { Executor } from './executors/index.js'
 import type { CollectorDeps } from './infra/collectors.js'
 import { collectorDeps, credentialReader, infraLoop, stepDeps } from './infra/loop.js'
 import { proxmoxClient } from './infra/ssh/proxmox.js'
+import { pruneOpsLog } from './infra/ssh/ops-log.js'
 import { fileGenerations, generationsPath } from './infra/ssh/generations.js'
 import { sshSetup, type SshJobDeps } from './infra/ssh/jobs.js'
 import { DEFAULT_TOOLS } from './infra/ssh/exec.js'
@@ -51,6 +52,9 @@ async function defaultSsh(cfg: RunnerConfig, core: CoreClient, log: (l: string) 
     const reader = credentialReader(infra, process.env)
     const proxmox = px ? proxmoxClient({ url: px.url, verifyTls: px.verifyTls, caFile: infra.caFile, token: () => reader(px.credential, `${px.url.replace(/\/+$/, '')}/api2/json`) }) : undefined
     const opsLogDir = infra.opsLogDir ?? join(dirname(keyFile), `infra-ops-logs-${cfg.name}`)
+    // Old days go at start-up and daily, also on a runner that gets no ops jobs (security review of #214, N7).
+    pruneOpsLog(opsLogDir)
+    setInterval(() => pruneOpsLog(opsLogDir), 86_400_000).unref()
     return { key, tools: DEFAULT_TOOLS, parallel: infra.sshParallel, peers, log, generations: fileGenerations(generationsPath(keyFile)), opsLogDir, proxmox }
   } catch (err) {
     log(`yoda-runner: ssh jobs are off: ${err instanceof McpToolError ? err.message : shortError(err)}`)

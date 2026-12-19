@@ -247,7 +247,7 @@ exec /usr/sbin/sshd -D -e
 
   // Phase 3 (1.107.0): sshd changes under the lock-out guard. No systemd here, so the guard is the detached sleeper and
   // sshd is reloaded by its pid file, as on a host without systemd.
-  const DROP_IN = '/etc/ssh/sshd_config.d/50-yoda-hardening.conf'
+  const DROP_IN = '/etc/ssh/sshd_config.d/00-yoda-hardening.conf'
 
   it('an sshd drop-in that keeps the login working: tested, written, reloaded, the guard cancelled', async () => {
     const p = plan([step('sshd', 'ssh.config', { marker: 'hardening', block: 'MaxAuthTries 4\nX11Forwarding no' })], 8)

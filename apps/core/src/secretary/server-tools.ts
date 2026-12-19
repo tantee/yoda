@@ -291,7 +291,7 @@ export function serverTools(db: Db, me: Me, pending: Pending[], scope: { project
           untrustedRunLog: entries
             .filter((e) => ai.has(e.assetId))
             .slice(-200)
-            .map((e) => ({ server: ai.get(e.assetId)!.label, step: e.stepId, kind: e.kind, phase: e.phase, status: e.status, exitCode: e.exitCode, changed: e.changed, note: e.note === null ? null : scrubLog(e.note).text, output: tail(aiStepOutput(e)) })),
+            .map((e) => ({ server: ai.get(e.assetId)!.label, step: e.stepId, kind: e.kind, phase: e.phase, status: e.status, exitCode: e.exitCode, changed: e.changed, note: e.note === null ? null : scrubLog(e.note).text, output: tail(aiStepOutput(e, ai.get(e.assetId)!.holdsPatientData)) })),
         }
       }),
     }),

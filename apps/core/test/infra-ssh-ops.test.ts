@@ -21,7 +21,7 @@ import {
 } from '../src/db/schema.js'
 import { confirmHostKey, setSshHost } from '../src/infra/ssh/hosts.js'
 import { cancelJobsUsing, claimSshJob, reportSshJob, sshJobActive } from '../src/infra/ssh/jobs.js'
-import { approvePlan, expireDuePlan, opsProgress, planHashOf, proposePlan, redactStep, rejectPlan, resumeRun, startDueRuns, startRun, stopRun } from '../src/infra/ssh/ops.js'
+import { aiStepOutput, approvePlan, expireDuePlan, opsProgress, planHashOf, proposePlan, redactStep, rejectPlan, resumeRun, startDueRuns, startRun, stopRun } from '../src/infra/ssh/ops.js'
 import { addWindow } from '../src/infra/ssh/ops-windows.js'
 import { planView, runLog, runView } from '../src/infra/ssh/ops-views.js'
 import { confirmRunnerKey, createSite, importCredential, registerRunnerKey, revokeCredential, sealKeys } from '../src/infra/ssh/vault.js'
@@ -637,10 +637,28 @@ describe('phase 3: production and shared hosts (§8.3, O4)', () => {
     expect(await startDueRuns(deps, w.opens)).toBe(1)
     r = await runView(deps.db, ops, runId)
     expect(r.status).toBe('running')
-    expect((await claimSshJob(deps, runner))?.kind).toBe('ops_run')
-    expect((await deps.db.select().from(infraOpsAudit)).map((x) => x.action)).toContain('infra.ops.run.scheduled')
     v = await planView(deps.db, ops, planId)
     expect(v.status).toBe('running')
+    // The runner claims the batch outside the window (here: the real clock, before the opening; in life, a runner that
+    // was offline until after the window): it is not handed out but waits for the next opening (review of #214, M2).
+    expect(await claimSshJob(deps, runner)).toBeNull()
+    r = await runView(deps.db, ops, runId)
+    expect(r.status).toBe('queued')
+    expect(new Date(r.notBefore!).getTime()).toBe(w.opens.getTime())
+    const late = (await deps.db.select().from(infraOpsAudit).where(eq(infraOpsAudit.action, 'infra.ops.run.scheduled'))).slice(-1)[0]!
+    expect(late.payload).toMatchObject({ late: true, why: 'window_closed' })
+    expect((await deps.db.select().from(infraSshJobs).where(eq(infraSshJobs.kind, 'ops_run')))[0]).toMatchObject({ status: 'cancelled', error: 'window_closed' })
+  })
+
+  it('a batch claimed inside the window goes to the runner', async () => {
+    const bkk = new Date(Date.now() + 7 * 3_600_000)
+    if (bkk.getUTCHours() === 23 && bkk.getUTCMinutes() > 20) return // the window would be closing
+    const { planId } = await approvedProd({ window: { start: '00:00', end: '23:59' } })
+    await approveAs(ops2, planId, true)
+    await approveAs(pm, planId, true)
+    const runId = await as(ops, (ctx) => startRun(ctx, ops, planId))
+    expect((await runView(deps.db, ops, runId)).status).toBe('running')
+    expect((await claimSshJob(deps, runner))?.kind).toBe('ops_run')
   })
 
   it('urgent: a PM of the hosts or an admin starts now, outside the window, with a reason that stays', async () => {
@@ -731,6 +749,11 @@ describe('phase 3: catalogue rules that need the host (O10, O15, maxFailPercent,
     expect(body?.problems?.map((p) => p.reason)).toContain('check_not_allowed_on_patient_data')
     const cmd = await refusedFor(ops, aptPlan([a], { steps: [step('x', 'command', { command: 'ls /srv/pacs/storage/fs1' })], verify: [] }))
     expect(cmd?.problems?.map((p) => p.reason)).toContain('command_refused')
+    // Every free command, not only those a denylist knows (review of #214, M3).
+    for (const command of ['docker exec db psql -U pacs -c "select family_name from person_name"', 'docker exec db psql -c "select * from study"', 'ls /mnt/pacs/2026', 'df -h'])
+      expect((await refusedFor(ops, aptPlan([a], { steps: [step('x', 'command', { command })], verify: [] })))?.problems?.map((p) => p.reason), command).toContain('command_refused')
+    expect(aiStepOutput({ kind: 'apt.upgrade', output: 'Smith^John 1.2.840.1', exitCode: 0 }, true)).not.toContain('Smith')
+    expect(aiStepOutput({ kind: 'apt.upgrade', output: 'tzdata upgraded', exitCode: 0 }, false)).toContain('tzdata')
     const planId = await as(ops, (ctx) => proposePlan(ctx, ops, aptPlan([a], { verify: [{ kind: 'dicom.echo', port: 11112, calledAe: 'DCM4CHEE', callingAe: 'YODA' }] as ServerPlanInput['verify'] })))
     await dryRun(planId)
     expect((await planView(deps.db, ops, planId)).plan).toMatchObject({ risk: 'high', ownerNeededFor: [a] })

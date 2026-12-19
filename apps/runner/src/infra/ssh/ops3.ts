@@ -3,7 +3,6 @@ import {
   OPS_BACKUP_DIR,
   OPS_GUARD_SECONDS,
   composeFileProblem,
-  configLoadsCode,
   credentialsFileProblem,
   dataImage,
   dcm4cheeAddStorage,
@@ -182,11 +181,25 @@ async function underGuard(x: HostCtx, ctx: Ctx, revert: string, apply: () => Pro
     return { ...o, rollback: done(back, 'lock-out guard: put back now', { changed: true, note: back.code === 0 ? 'undone at once (the change failed)' : 'the undo failed: the guard timer stays armed' }) }
   }
   const probe = async () => (await x.user('true', 30_000)).code === 0 && (await x.root('true', 30_000)).code === 0
-  if (await probe()) {
-    const d = await x.root(disarm, 60_000)
-    return { ...o, note: `${o.note ? `${o.note}; ` : ''}a new login works (lock-out guard cancelled${d.code === 0 ? '' : ', the cancel reported an error'})` }
-  }
   const sleep = ctx.deps.sleep ?? sleepFor
+  if (await probe()) {
+    for (let i = 0; i < 3; i++) {
+      const d = await x.root(disarm, 60_000)
+      if (d.code === 0 && d.stdout.includes('disarmed')) return { ...o, note: `${o.note ? `${o.note}; ` : ''}a new login works (lock-out guard cancelled)` }
+      await sleep(5000)
+    }
+    // The timer could not be cancelled (security review of #214, L2): the host will undo the good change, so the step
+    // is not reported applied. Wait for the timer and check a login still works.
+    await sleep((seconds + 20) * 1000)
+    const backIn = await probe()
+    return {
+      ...o,
+      status: 'failed',
+      note: `the lock-out guard could not be cancelled: the host put the change back after ${seconds} s (run the plan again)`,
+      rollback: { status: backIn ? 'changed' : 'failed', exitCode: null, changed: true, command: `guard timer ${unit}`, output: '', diff: null, note: backIn ? 'reverted by the host' : 'no login after the revert: use the console' },
+      lockedOut: !backIn,
+    }
+  }
   await sleep((seconds + 20) * 1000)
   const backIn = await probe()
   return {
@@ -198,13 +211,19 @@ async function underGuard(x: HostCtx, ctx: Ctx, revert: string, apply: () => Pro
   }
 }
 
-const sshDropIn = (marker: string) => `/etc/ssh/sshd_config.d/50-yoda-${marker}.conf`
+/**
+ * sshd keeps the first value it reads and reads the drop-ins in name order, so Yoda's comes first (`00-`) and beats
+ * cloud-init's `50-cloud-init.conf` (security review of #214, L4).
+ */
+const sshDropIn = (marker: string) => `/etc/ssh/sshd_config.d/00-yoda-${marker}.conf`
 
 async function sshConfig(x: HostCtx, s: Extract<OpsStep, { kind: 'ssh.config' }>, mode: Mode, ctx: Ctx): Promise<StepOutcome> {
   const path = sshDropIn(s.params.marker)
   const bad = sshdConfigProblems(s.params.block)
   if (bad.length) return fail(`write ${path}`, `refused on the runner: ${bad[0]}`)
-  const content = `# Written by Yoda (${s.id}); the lock-out guard tested a new login after it.\n${s.params.block.trim()}\n`
+  // A Match block would capture the lines sshd_config has after its Include: `Match all` ends it (L4).
+  const matchAll = /^\s*Match\b/im.test(s.params.block) ? 'Match all\n' : ''
+  const content = `# Written by Yoda (${s.id}); the lock-out guard tested a new login after it.\n${s.params.block.trim()}\n${matchAll}`
   const q = shQuote(path)
   const b64 = Buffer.from(content, 'utf8').toString('base64')
   // The drop-ins only count when sshd_config includes the folder (Debian and Ubuntu do, at the top).
@@ -274,7 +293,9 @@ async function firewallUfw(x: HostCtx, s: Extract<OpsStep, { kind: 'firewall.ufw
 
 /** The fstab line a mount step adds: `nofail` always, `_netdev` for network storage, the SMB credentials file. */
 export function fstabLine(spec: string, target: string, fstype: string, options: readonly string[], credentialsFile?: string): string {
-  const opts = [...new Set([...(options.length ? options : ['defaults']), 'nofail', ...(NETWORK_FS.includes(fstype as never) ? ['_netdev'] : []), ...(credentialsFile ? [`credentials=${credentialsFile}`] : [])])]
+  // nosuid,nodev on every mount (security review of #214, L3): a NAS or a disk never brings setuid programs or device
+  // nodes the host would trust.
+  const opts = [...new Set([...(options.length ? options : ['defaults']), 'nosuid', 'nodev', 'nofail', ...(NETWORK_FS.includes(fstype as never) ? ['_netdev'] : []), ...(credentialsFile ? [`credentials=${credentialsFile}`] : [])])]
   const pass = fstype === 'ext4' ? 2 : 0
   return `${spec} ${target} ${fstype} ${opts.join(',')} 0 ${pass}`
 }
@@ -349,7 +370,13 @@ async function storageFormat(x: HostCtx, s: Extract<OpsStep, { kind: 'storage.fo
     `[ -z "$(lsblk -no MOUNTPOINT "$D" | tr -d '[:space:]')" ] || { echo 'the disk is mounted' >&2; exit 3; }`,
     `if grep -q "^$D " /proc/swaps; then echo 'the disk is swap' >&2; exit 3; fi`,
     // Any filesystem, RAID, LVM or partition table signature: never formatted (§9 "never allowed at all").
-    `if blkid -p "$D" >/dev/null 2>&1; then echo 'the disk has a filesystem or partition table signature' >&2; exit 3; fi`,
+    // `blkid -p` exits 2 for "nothing found" only: 0 is a signature, 4 an error and 8 an ambivalent result (several
+    // conflicting signatures, a reused RAID or LVM member): all refused (security review of #214, M4). wipefs reads
+    // every signature it knows too, and a disk another device holds (RAID, LVM, dm) is refused.
+    `rc=0; blkid -p "$D" >/dev/null 2>&1 || rc=$?; [ "$rc" -eq 2 ] || { echo "the disk has a filesystem or partition table signature, or could not be probed (blkid $rc)" >&2; exit 3; }`,
+    `command -v wipefs >/dev/null || { echo 'wipefs is not installed' >&2; exit 3; }`,
+    `W=$(wipefs -n --noheadings "$D" 2>&1) || { echo 'wipefs could not read the disk' >&2; exit 3; }; [ -z "$W" ] || { echo 'the disk has a signature (wipefs)' >&2; exit 3; }`,
+    `[ -z "$(ls -A "/sys/class/block/$(basename "$D")/holders" 2>/dev/null)" ] || { echo 'another device holds the disk (RAID, LVM or device mapper)' >&2; exit 3; }`,
     `command -v mkfs.${p.fstype} >/dev/null || { echo 'mkfs.${p.fstype} is not installed' >&2; exit 3; }`,
     `echo "empty disk $D, $(lsblk -dno SIZE "$D" | tr -d ' ')"`,
   ]
@@ -603,39 +630,27 @@ async function dcm4cheeStorage(x: HostCtx, s: Extract<OpsStep, { kind: 'app.dcm4
 const TOOL_ROOT: Partial<Record<ConfigTestTool, string[]>> = { nginx: ['/etc/nginx'], caddy: ['/etc/caddy'], haproxy: ['/etc/haproxy'], apache: ['/etc/apache2', '/etc/httpd'] }
 
 /**
- * In a dry run, a config test after file steps of the plan runs on a temporary copy of the server's folder with the new
- * files in it, the folder's own path rewritten to the copy's (null: the plan writes no file there, test as it is).
+ * In a dry run, a config test after file steps of the plan that write in the server's folder is not run (security
+ * review of #214, B1 and M1): a server test runs as root and can load modules, run embedded code (Lua, njs, Perl) or
+ * source shell (Apache's envvars) from the files, and nobody has approved them yet. The run tests them after the
+ * approvals, before the reload, and puts the old files back when the test fails. Null: the plan writes no file there,
+ * so the files as they are now are tested.
  */
-export async function testConfigCopy(x: HostCtx, tool: ConfigTestTool, file: string | undefined): Promise<StepOutcome | null> {
+export async function testConfigCopy(x: HostCtx, tool: ConfigTestTool, _file: string | undefined): Promise<StepOutcome | null> {
   const roots = TOOL_ROOT[tool]
   if (!roots) return null
   const root = roots.find((r) => [...x.virtual.keys()].some((p) => p.startsWith(`${r}/`)))
   if (!root) return null
-  const files = [...x.virtual].filter(([p]) => p.startsWith(`${root}/`))
-  // Never run code from files nobody approved yet: a server test loads modules and runs embedded code as root.
-  if (files.some(([, v]) => configLoadsCode(v.content))) return { status: 'not_checked', exitCode: null, changed: false, command: `${tool} test on a copy of ${root}`, output: '', diff: null, note: 'not tested in the dry run: the new files load modules or code (tested in the run, after the approvals)' }
-  const writes = files.map(([p, v]) => `mkdir -p "$T${p.slice(root.length, p.lastIndexOf('/'))}"; printf '%s' ${shQuote(Buffer.from(v.content, 'utf8').toString('base64'))} | base64 -d > "$T${p.slice(root.length)}"`)
-  const rel = (p: string) => `"$T${p.slice(root.length)}"`
-  const test = {
-    nginx: `nginx -t -c "$T/nginx.conf" -g 'pid /tmp/yoda-nginx-test.pid;'`,
-    caddy: `caddy validate --config ${file ? rel(file) : '"$T/Caddyfile"'}`,
-    haproxy: `haproxy -c -f ${file ? rel(file) : '"$T/haproxy.cfg"'}`,
-    apache: root === '/etc/apache2' ? `( . "$T/envvars" 2>/dev/null; apache2 -t -d "$T" -f "$T/apache2.conf" )` : `httpd -t -d "$T" -f "$T/conf/httpd.conf"`,
-  }[tool as 'nginx' | 'caddy' | 'haproxy' | 'apache']
-  const script = [
-    'set -e',
-    'umask 077',
-    `T=$(mktemp -d /var/tmp/yoda-cfg-XXXXXX)`,
-    `cp -a ${shQuote(root)}/. "$T/"`,
-    ...writes,
-    // The copy reads itself: the folder's absolute path inside its files points at the copy.
-    `grep -rlF ${shQuote(root)} "$T" 2>/dev/null | while read -r f; do sed -i "s#${root}#$T#g" "$f"; done`,
-    `rc=0; ${test} 2>&1 || rc=$?`,
-    'rm -rf -- "$T"',
-    'exit $rc',
-  ].join('\n')
-  const r = await x.root(script, 120_000)
-  return done(r, `${tool} test on a copy of ${root} with the plan's ${files.length} file(s)`, { changed: false, note: r.code === 0 ? 'the new files are accepted (tested on a temporary copy)' : 'the new files fail the test' })
+  const n = [...x.virtual.keys()].filter((p) => p.startsWith(`${root}/`)).length
+  return {
+    status: 'not_checked',
+    exitCode: null,
+    changed: false,
+    command: `${tool} test of ${root} with the plan's ${n} file(s)`,
+    output: '',
+    diff: null,
+    note: 'not tested in the dry run: a server test runs the new files as root before anyone approved them (tested in the run, after the approvals, before the reload)',
+  }
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -672,6 +687,7 @@ export async function runStep3(x: HostCtx, s: OpsStep, mode: Mode, ctx: Ctx): Pr
 export async function runCheck3(x: HostCtx, c: OpsCheck, deps: OpsDeps): Promise<StepOutcome> {
   switch (c.kind) {
     case 'compose.healthy': {
+      if (composeFileProblem(c.file)) return { status: 'failed', exitCode: null, changed: false, command: 'compose.healthy', output: '', diff: null, note: 'refused on the runner: not a compose file under /srv or /opt' }
       const h = await waitHealthy(x, c.file, c.services, 60, deps)
       return { status: h.ok ? 'ok' : 'failed', exitCode: h.ok ? 0 : 1, changed: false, command: `${dc(c.file)} ps (health)`, output: h.detail, diff: null, note: h.ok ? 'running and healthy' : h.detail.split('\n')[0]! }
     }

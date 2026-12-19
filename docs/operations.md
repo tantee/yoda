@@ -2848,7 +2848,9 @@ windows per environment (`prod`, `shared`, …) or per group, a host scope tag s
 start and end in Bangkok time (no window across midnight: add two). A host's group windows replace its environment's.
 Production and shared hosts must have one: a plan on them is refused with `no_change_window` until it exists. A plan
 on such hosts may be started at any time: outside the window the run is **queued** until the window opens, and core
-starts it then (the `runner-lease-sweep` job, every minute). A batch that would end past the window's close (the
+starts it then (the `runner-lease-sweep` job, every minute). The window is checked again when a runner takes the
+batch: a batch the runner takes after the window closed (it was offline, or too old for the plan) is not run but waits
+for the next opening. A batch that would end past the window's close (the
 plan's `batchMinutes`, 30 by default) waits for the next opening (`window_closing`). A plan approved for a window
 expires at the end of its next window (within 7 days) instead of after 24 hours; a start whose window opens after that
 is refused (`window_after_expiry`: dry-run again nearer the window).
@@ -2893,29 +2895,34 @@ only creates snapshots (`yoda_<run>_<step>`) and reads their status, never rolls
 Proxmox collector (asset kind `vm` with `vmid` and `node`).
 
 **Storage (§7.3).** `storage.mount` adds an NFS, SMB or local disk mount under `/mnt`, `/srv` or `/data`: the folder
-must be empty or new, the fstab line always has `nofail` (and `_netdev` for network storage; a disk is written by its
+must be empty or new, the fstab line always has `nosuid,nodev,nofail` (and `_netdev` for network storage; a disk is written by its
 UUID), options come from an allowlist (`rw`, `ro`, `noexec`, `nosuid`, `nodev`, `vers=`, `uid=`, …), an SMB password
 lives in a root-only credentials file under `/etc/samba` or `/root` that the step names but never reads. After `mount`
 it writes, reads back and removes one test file; on any failure it unmounts, puts fstab back and removes the folder it
 made. Nothing is ever moved or deleted. `storage.format` formats only a whole disk named by `/dev/disk/by-id/…` whose
-serial matches, with no partition, filesystem, RAID or LVM signature (`blkid -p`), not mounted and not swap; the
+serial matches, with no partition, filesystem, RAID or LVM signature (`blkid -p` must say "nothing found": a probe
+error or an ambivalent result is refused too; and `wipefs -n` finds nothing), held by no other device, not mounted and
+not swap; the
 approvers type the disk's serial on the plan page (`serials_mismatch` otherwise).
 
-**The lock-out guard (§7.3).** `ssh.config` writes a drop-in `/etc/ssh/sshd_config.d/50-yoda-<marker>.conf` with
+**The lock-out guard (§7.3).** `ssh.config` writes a drop-in `/etc/ssh/sshd_config.d/00-yoda-<marker>.conf` (read first,
+so its settings beat other drop-ins such as `50-cloud-init.conf`; a block with `Match` ends with `Match all`) with
 hardening settings only (`PasswordAuthentication`, `PermitRootLogin`, `MaxAuthTries`, ciphers, `AllowUsers`, …; never
 `AuthorizedKeysCommand`, `ForceCommand`, `Include`, `HostKey`…), after `sshd -t` on the new file. `firewall.ufw`
 adds or deletes ufw rules (allow, deny, reject, limit; a port or range; from a network) and may enable ufw; a rule
 that would block the host's SSH port is refused, and enabling needs an allow for it. Both run under the guard: before
 the change the runner leaves a revert script on the host and arms it to run in 120 seconds (`systemd-run`, or a detached
 `sleep` without systemd); after the change it opens **new** SSH connections as the login and as root. Only when both
-work does it cancel the timer. Otherwise it waits for the timer and tries again: the step fails with "the lock-out guard
+work does it cancel the timer (three tries; when it cannot, the step fails, because the host will undo the change).
+Otherwise it waits for the timer and tries again: the step fails with "the lock-out guard
 put it back" when it can log in again, or the host ends **locked_out** (use the console) when it still cannot.
 
 **dcm4chee and patient-data hosts (O15).** On a host that holds patient data every step is high and an OWNER of its
 project approves; verify checks are limited to `service.active`, `no-new-failed-units`, `port.listening`,
-`compose.healthy`, `dicom.echo`, `dcm4chee.version` and `tls.minimum`, and a free command that names DICOM tools, the
-archive's REST resources (`/rs/`, studies, series, instances, patients) or an archive path (`/storage`, `/archive`,
-`fs1`…) is refused. Studies are never moved or deleted. Upgrading dcm4chee is a `compose.up` of its stack (its
+`compose.healthy`, `dicom.echo`, `dcm4chee.version` and `tls.minimum`, and **no free command** is allowed at all (the
+catalogue steps cover the changes such a host gets; a list of forbidden commands is never complete). The output of a
+patient-data host's steps is never shown to the assistant (`get_run_log`, the run summary). Studies are never moved or
+deleted. Upgrading dcm4chee is a `compose.up` of its stack (its
 database dumped first). `app.dcm4chee.storage` adds a file-system storage (copied from the existing one's settings)
 through the archive's configuration API on the host (`http://127.0.0.1:<port>/dcm4chee-arc`, unsecured local access
 only; a secured API is refused), optionally makes it the AE's write storage, reloads the archive and checks it took;
@@ -2926,14 +2933,17 @@ never changed or removed; when the archive does not take the new one the previou
 
 **Reverse proxy hardening.** TLS settings, security headers and rate limits are `file.edit` blocks under the web
 server folders (filtered as in phase 2), then `config.test` and `service.reload`. In the dry run, a `config.test` after
-file steps now tests a temporary copy of the server's folder with the plan's new files in it (nginx, Caddy, HAProxy,
-Apache), so the dry run shows whether the new config passes before anything is written. Checks: `http.check` (status
+file steps that write in the server's folder is **not run** (`not_checked`): a server test runs as root and can load
+modules, run embedded code (Lua, njs, Perl) or source shell from the files, and nobody approved them yet. The run tests
+them after the approvals, before the reload, and puts the old files back when the test fails. Apache's `envvars` (a
+shell script every `apachectl` sources) and `magic` are never written by plans. Checks: `http.check` (status
 and the names of required headers, never their values, on the host itself) and `tls.minimum` (an older TLS version is
 refused, the minimum accepted).
 
 **The runner-side log (§7.1).** Every step of every ops job is kept on the runner for 30 days, masked like what goes to
 core but not cut at 256 KB: `<dir>/<yyyy-mm-dd>/<job>.jsonl`, folder 0700, files 0600, next to the SSH key by default
-(`infra-ops-logs-<instance>`; `infra.opsLogDir` to move it). Older days are removed when a job starts.
+(`infra-ops-logs-<instance>`; `infra.opsLogDir` to move it). Older days are removed at start-up, daily and when a job
+starts.
 
 **Not done:** the Ansible engine of the design. Steps stay rendered to fixed shell commands on the runner, checked by
 the same rules on core and on the runner; adding Ansible would put a second, much larger executor (and its modules) in

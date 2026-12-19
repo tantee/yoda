@@ -268,7 +268,7 @@ export const OpsStep = z.discriminatedUnion('kind', [
   }),
   /** `mkfs` on an empty disk only (no filesystem, no partition table, not mounted); each approver types its serial. */
   z.object({ ...stepBase, kind: z.literal('storage.format'), params: z.object({ device: DiskById, serial: DiskSerial, fstype: z.enum(['ext4', 'xfs']), label: z.string().trim().regex(/^[A-Za-z0-9_-]{1,12}$/).optional() }).strict() }),
-  /** An sshd drop-in (`/etc/ssh/sshd_config.d/50-yoda-<marker>.conf`), `sshd -t`, reload, under the lock-out guard. */
+  /** An sshd drop-in (`/etc/ssh/sshd_config.d/00-yoda-<marker>.conf`), `sshd -t`, reload, under the lock-out guard. */
   z.object({ ...stepBase, kind: z.literal('ssh.config'), params: z.object({ marker: z.string().trim().regex(/^[a-z0-9][a-z0-9-]{0,39}$/), block: z.string().max(OPS_BLOCK_MAX) }).strict() }),
   /** ufw rules added or removed (and ufw enabled when asked), under the lock-out guard. */
   z.object({ ...stepBase, kind: z.literal('firewall.ufw'), params: z.object({ rules: z.array(UfwRule).min(1).max(30), enable: z.boolean().default(false) }).strict() }),
@@ -394,14 +394,13 @@ export const OPS_WRITE_ROOTS: readonly { root: string; risk: OpsRisk; why: strin
 ]
 export const writeRoot = (p: string): (typeof OPS_WRITE_ROOTS)[number] | null => OPS_WRITE_ROOTS.find((r) => p.startsWith(`${r.root}/`)) ?? null
 
-/** Config lines that make nginx or Caddy run code they load: such a write is high. */
-const CONFIG_RUNS_CODE = /^\s*(load_module|perl_modules|perl_require|perl_set|perl|lua_[a-z_]*by_lua[a-z_]*|js_import|exec)\b/m
 /**
- * Config that loads or runs code when a server merely tests it (`nginx -t`, `apachectl -t`): the dry run does not test
- * such new files on a copy before anyone approved them (phase 3); the run tests them after the approvals.
+ * Config lines that load or run code (modules, Perl, Lua including OpenResty's `*_by_lua*` directives, njs, crypto
+ * engines and providers, passphrase programs, HAProxy external checks): such a write is high with its own reason, so
+ * approvers see it (security review of #214, M1). The dry run never runs a server test on new files at all.
  */
-const CONFIG_LOADS_CODE = /^\s*(load_module|perl_\w+|perl|lua_\w+|js_\w+|ssl_engine|LoadModule|LoadFile|<Perl|Perl\w*|<Lua|Lua\w*|SSLCryptoDevice|SSLPassPhraseDialog|lua-\w+|external-check)\b/im
-export const configLoadsCode = (text: string): boolean => CONFIG_RUNS_CODE.test(text) || CONFIG_LOADS_CODE.test(text)
+const CONFIG_RUNS_CODE = /^\s*(load_module|perl\w*|\w*by_lua\w*|lua\w*|js_\w+|exec|ssl_engine|ssl[-_]provider|LoadModule|LoadFile|<?Perl\w*|<?Lua\w*|SSLCryptoDevice|SSLPassPhraseDialog|external-check)\b/im
+export const configLoadsCode = (text: string): boolean => CONFIG_RUNS_CODE.test(text)
 
 // The config line filter (re-review of #210, N1; tokenizer and the file as it ends up: re-review 2, R1 and R2) lives in
 // web-config.ts.
@@ -552,6 +551,8 @@ export function planProblems(plan: ServerPlanInput): PlanProblem[] {
   for (const t of [plan.goal, plan.goalTh, plan.notes, plan.expectedDowntime.perHost, plan.expectedDowntime.total]) {
     if (findSecret(t)) out.push({ reason: 'secret_in_plan' })
   }
+  // A compose health check reads only a compose file under /srv or /opt (security review of #214, N3).
+  for (const c of plan.verify) if (c.kind === 'compose.healthy' && composeFileProblem(c.file)) out.push({ reason: 'compose_file_not_allowed', detail: c.file.slice(0, 120) })
   // Each file as the plan's steps leave it, as far as the plan knows it (a write sets it; an edit applies its block):
   // a line split across steps is checked whole (re-review 2 of #210, R1). The runner checks every real file again.
   const known = new Map<string, string>()
@@ -1048,7 +1049,7 @@ export const OPS_STEP_HELP = [
   'firewall.ufw {rules: [{action: allow|deny|reject|limit, port, proto?, from?, delete?}], enable?} (high; lock-out guard; never closes the SSH port);',
   'app.dcm4chee.storage {file (the archive compose file), service? (default arc), storageId, path (in the archive container), aeTitle?, writeStorage?, device?, port?} (high; adds a storage descriptor through the archive\'s config API; never removes or moves studies).',
   'Plan: stopOn? ("first-failure" or {maxFailPercent ≤ 10}, never on high-risk plans), batchMinutes? (a batch that would end past the window does not start).',
-  'Production and shared hosts: two approvers and a maintenance window. Patient-data hosts: every change high, the host\'s owner approves, verify only with service and compose health, dicom.echo and dcm4chee.version.',
+  'Production and shared hosts: two approvers and a maintenance window. Patient-data hosts: every change high, the host\'s owner approves, no free command at all, verify only with service and compose health, dicom.echo and dcm4chee.version.',
   'verify (after all steps, per host): service.active {unit}, no-new-failed-units {}, port.listening {port}, compose.healthy {file, services?}, dicom.echo {port?, calledAe, callingAe?}, dcm4chee.version {port?, device?, expect?}, http.check {port, tls?, serverName?, path?, expectStatus, headers?}, tls.minimum {port?, serverName?, minimum?}.',
 ].join(' ')
 

@@ -32,14 +32,30 @@ dcm4chee.** Migration `0115_infra_ops_phase3`. Plans with a phase 3 step, check 
   putting the previous configuration back if it does not take; existing storage and studies are never touched.
   Patient-data servers verify only by health, DICOM C-ECHO (`dicom.echo`, a small client on the runner) and
   `dcm4chee.version`, and refuse free commands that name DICOM tools, the archive's REST resources or archive paths.
-- **Reverse proxy hardening.** The dry run's `config.test` after file steps tests a temporary copy of the server's
-  folder with the plan's new files; new checks `http.check` (status and required header names) and `tls.minimum`.
+- **Reverse proxy hardening.** TLS, header and rate-limit blocks with `config.test` before the reload; new checks
+  `http.check` (status and required header names) and `tls.minimum`.
 - **maxFailPercent (O8).** `stopOn: {maxFailPercent ≤ 10}` goes on past failed hosts within the limit and ends done
   with `some_hosts_failed`; never on high-risk plans.
 - **Runner-side log.** Every step of every ops job stays on the infra runner for 30 days, masked, uncut (0600 files).
 - **Fixes.** The secret-line masking is linear again on long lines (two regular expressions backtracked for minutes on
   a single 300 KB line); `X11Forwarding` and other sshd settings with digits are read as settings.
-- **Not done:** the Ansible engine of the design (steps stay fixed shell commands on the runner).
+- **Security review of #214.**
+  - The dry run no longer runs a server's config test on files the plan writes (`not_checked`; the run tests them after
+    the approvals, before the reload): a test runs as root and could source Apache's `envvars` or run Lua, njs or Perl
+    from unapproved files. Plans never write `/etc/apache2/envvars` or `magic`. OpenResty `*_by_lua*` directives and
+    other code-loading lines are flagged `config_loads_code`.
+  - The window is checked again when a runner takes a batch: a batch taken after its window closed waits for the next
+    opening instead of running.
+  - Patient-data hosts allow no free command at all, and their step output never reaches the assistant.
+  - `storage.format` needs `blkid -p` to say "nothing found" (errors and ambivalent results are refused), an empty
+    `wipefs -n` and no holder device.
+  - Lows: a guard that cannot be cancelled fails the step (the host undoes the change); mounts always get
+    `nosuid,nodev`; the sshd drop-in is `00-yoda-<marker>.conf` (read before cloud-init's) and a `Match` block ends with
+    `Match all`; compose files through `..` and `compose.healthy` checks outside `/srv` or `/opt` are refused; the
+    runner log is pruned at start-up and daily; `bitnami/postgresql` and other `postgres*` images count as data images.
+- **Not done:** the Ansible engine of the design (steps stay fixed shell commands on the runner). From the review:
+  O10 dumps only when `compose.up` pins images; no clean-up of dumps, guard scripts and snapshots yet; the effective
+  sshd values are not read back with `sshd -T`; facts are not refreshed when a windowed plan's dry run is days old.
 
 ## 1.103.2 — 2026-12-20
 

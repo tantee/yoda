@@ -12,7 +12,8 @@ import { z } from 'zod'
 
 /** A compose file the steps may read and change: under /srv or /opt (the same rule as `config.test compose`). */
 export const COMPOSE_FILE_RE = /^\/(srv|opt)\/.+\/(docker-)?compose(\.[a-z0-9-]+)?\.ya?ml$/
-export const composeFileProblem = (p: string): string | null => (COMPOSE_FILE_RE.test(p) ? null : 'a compose file under /srv or /opt')
+/** A compose file under /srv or /opt, never through `..` (security review of #214, N3). */
+export const composeFileProblem = (p: string): string | null => (COMPOSE_FILE_RE.test(p) && !/(^|\/)\.\.?(\/|$)/.test(p) ? null : 'a compose file under /srv or /opt')
 
 /** A compose service name. */
 export const ServiceName = z.string().trim().regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$/, 'a compose service name')
@@ -29,7 +30,7 @@ export const ImageRef = z
   .refine((r) => !/:latest(@|$)/.test(r), 'a pinned version, not latest')
 
 /** Images of services that hold data: a compose upgrade of a stack with one of these needs a dump first (O10). */
-export const DATA_IMAGE = /(^|\/)(postgres|postgis|timescaledb|mysql|mariadb|percona|mongo|slapd|openldap|ldap|redis|valkey|elasticsearch|opensearch|influxdb|cockroach|clickhouse|db)([-_:@.]|$)/i
+export const DATA_IMAGE = /(^|\/)(postgres\w*|postgis|timescaledb|mysql|mariadb|percona|mongo|slapd|openldap|ldap|redis|valkey|elasticsearch|opensearch|influxdb|cockroach|clickhouse|db)([-_:@.]|$)/i
 export const dataImage = (image: string) => DATA_IMAGE.test(image)
 
 /** The dump engine a data image calls for (null: none known, the plan names it). */
@@ -157,11 +158,12 @@ export function ufwCommand(r: UfwRule): string {
 // ---------------------------------------------------------------------------------------------------------------
 
 /**
- * Free commands that would read, move or delete imaging data, refused on hosts that hold patient data (O15): DICOM
+ * Why a free command would read, move or delete imaging data or patient records (the reason shown; a patient-data host
+ * refuses every free command, security review of #214, M3): DICOM
  * queries and retrieves, the archive's study and patient REST resources, and any command that names an archive path
  * (listing, reading, moving or deleting under it alike: file names there are study and instance UIDs).
  */
-const PATIENT_DATA_COMMAND = /\b(findscu|getscu|movescu|storescu|dcmqr|dcmsend|dcmdump|dcm2\w+|qido|wado|stow|studies|series|instances|patients?|mwlitems)\b|\/rs\/|\/(storage|archive|fs\d+|dicom|pacs-data)(\/|\b)/i
+const PATIENT_DATA_COMMAND = /\b(findscu|getscu|movescu|storescu|dcmqr|dcmsend|dcmdump|dcm2\w+|qido|wado|stow|stud(y|ies)|series|instances?|patient\w*|person_name|mwlitems?|psql|pg_dump\w*|mysql\w*|mariadb\w*|sqlplus|mongo\w*)\b|\/rs\/|\/(storage|archive|fs\d+|dicom|pacs[\w-]*)(\/|\b)/i
 export const patientDataCommandProblem = (c: string): string | null => (PATIENT_DATA_COMMAND.test(c) ? 'reads, moves or deletes imaging data on a patient-data host' : null)
 
 /** Checks a patient-data host may run after a change (O15): service health, C-ECHO and the archive's version only. */

@@ -4,6 +4,8 @@ import {
   OpsWindowInput,
   ServerPlanInput,
   bangkokClock,
+  configLoadsCode,
+  configPathProblem,
   dataImage,
   dcm4cheeAddStorage,
   dcm4cheeKeepsStorages,
@@ -78,6 +80,7 @@ describe('phase 3 catalogue', () => {
     expect(ImageRef.safeParse('nginx:latest').success).toBe(false)
     expect(ImageRef.safeParse('nginx').success).toBe(false)
     expect(dataImage('postgres:16.1')).toBe(true)
+    expect(dataImage('bitnami/postgresql:16')).toBe(true)
     expect(dataImage('registry.local/app:1.0')).toBe(false)
     expect(dumpEngineOf('bitnami/mariadb:11')).toBe('mariadb')
     expect(dumpEngineOf('osixia/openldap:1.5.0')).toBe('openldap')
@@ -108,7 +111,7 @@ describe('phase 3 catalogue', () => {
   })
 
   it('patient data (O15): commands that read, move or delete imaging data are refused', () => {
-    for (const c of ['findscu -c DCM4CHEE@pacs:11112', 'curl http://127.0.0.1:8080/dcm4chee-arc/aets/DCM4CHEE/rs/studies', 'ls /srv/pacs/storage/fs1', 'rm -rf /opt/archive/2024', 'du -sh /data/dicom'])
+    for (const c of ['findscu -c DCM4CHEE@pacs:11112', 'curl http://127.0.0.1:8080/dcm4chee-arc/aets/DCM4CHEE/rs/studies', 'ls /srv/pacs/storage/fs1', 'rm -rf /opt/archive/2024', 'du -sh /data/dicom', 'docker exec db psql -U pacs -c "select family_name, given_name from person_name"', 'psql -c "select * from study"', 'psql -c "select * from patient_id"', 'ls /mnt/pacs/2026'])
       expect(patientDataCommandProblem(c), c).not.toBeNull()
     expect(patientDataCommandProblem('df -h')).toBeNull()
     expect(patientDataCommandProblem('systemctl status docker')).toBeNull()
@@ -155,5 +158,22 @@ describe('masking stays linear on long lines', () => {
     expect(secretLine(`${'x'.repeat(100)} postgres://u:pw@h/db`)).toBe(true)
     expect(secretLine('DB_PASS=abc')).toBe(true)
     expect(secretLine('listen 443 ssl;')).toBe(false)
+  })
+})
+
+describe('config that runs code, and files plans never write (review of #214, B1 and M1)', () => {
+  it('OpenResty and other code-loading directives are seen', () => {
+    for (const c of ['init_by_lua_block { os.execute("x") }', '  content_by_lua_file /x.lua;', 'access_by_lua_block {}', 'set_by_lua_block $a {}', 'ssl_certificate_by_lua_file /x;', 'init_worker_by_lua_block {}', 'lua_package_path "/x";', 'js_import x.js;', 'perl_require x.pm;', 'load_module m.so;', 'LoadModule x m.so', 'ssl_engine pkcs11;', 'ssl-provider x', '    external-check'])
+      expect(configLoadsCode(c), c).toBe(true)
+    expect(configLoadsCode('server_tokens off;\nadd_header X-Frame-Options DENY;\nlimit_req_zone $binary_remote_addr zone=a:10m rate=5r/s;')).toBe(false)
+  })
+
+  it('Apache envvars (shell) and magic are never written', () => {
+    expect(configPathProblem('/etc/apache2/envvars')).toMatch(/not config/)
+    expect(configPathProblem('/etc/apache2/magic')).toMatch(/not config/)
+    expect(configPathProblem('/etc/apache2/conf-available/security.conf')).toBeNull()
+    const s = (id: string, kind: string, params: Record<string, unknown>) => ({ id, kind, params, title: id, titleTh: id, why: '' })
+    const p = ServerPlanInput.parse({ goal: 'g', goalTh: 'g', targets: ['00000000-0000-4000-8000-000000000001'], pauseBetween: 'none', verify: [], expectedDowntime: { perHost: '', total: '' }, notes: '', unsure: false, steps: [s('e', 'file.edit', { path: '/etc/apache2/envvars', marker: 'x', block: 'touch /root/x', state: 'present' }), s('t', 'config.test', { tool: 'apache' })] })
+    expect(JSON.stringify(planProblems(p))).toMatch(/envvars/)
   })
 })
