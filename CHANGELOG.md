@@ -4,6 +4,45 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.101.0 — 2026-12-19
+
+**Server operations over SSH, phase 1: a credential vault sealed to the infra runners, host key pinning, and
+read-only fact runs with a profile per server.** Design: [docs/design/2026-12-19-infra-ssh-operations.md](docs/design/2026-12-19-infra-ssh-operations.md)
+(decisions O1–O16 as recommended). Migration `0110_infra_ssh_vault` (new tables, an append-only audit log, the
+`infra-ssh` runner capability). Infra runners need **1.101.0** and `infra.ssh: true` to take SSH jobs; the runner
+image now carries `openssh-client`. Nothing here changes a server: plans, approvals and runs that change things come
+in later phases.
+
+- **The vault (โครงสร้างพื้นฐาน → คลังกุญแจเซิร์ฟเวอร์, `/infra/vault`).** SSH keys, passwords and sudo passwords
+  for the servers Yoda reaches, per **site** (a server room or network with its own infra runners). Every value is
+  sealed (X25519 + AES-256-GCM, bound to the credential, its kind and the runner key) to each confirmed runner key of
+  its site; core stores only the sealed copies and cannot open them, and nobody can view a value, admins included.
+- **Generated keys first.** **สร้างกุญแจใหม่** has a runner of the site make an ed25519 key and seal it; nobody ever
+  holds the private half. The vault shows the `authorized_keys` line to install, with `from=` (the site's runner
+  addresses) and `no-agent-forwarding,no-port-forwarding,no-X11-forwarding`. **นำเข้า** (import) seals a key or a
+  password in the browser before it is sent; OpenSSH keys without a passphrase only, RSA 3072 bits or more.
+- **Runner keys.** An infra runner with `infra.ssh: true` makes its own sealing key (a 0600 file next to its config)
+  and logs the fingerprint; an admin confirms that fingerprint and the runner's site under **ไซต์และรันเนอร์** before
+  anything is sealed to it. **ปิดผนึกให้รันเนอร์ใหม่** has an existing runner of the site re-seal for a new one.
+- **Host keys are pinned.** A host's key is read from inside its site and a person confirms its fingerprint (or
+  pastes a `known_hosts` line; admins can import a whole file). Every connection uses only the pinned key
+  (`StrictHostKeyChecking=yes`, a per-job `known_hosts`, no other config). A key that no longer matches stops the
+  host, alerts the owners and admins, and is never re-pinned on its own.
+- **Read-only fact runs, no approval.** **สำรวจใหม่** on a host, or the assistant's `gather_server_facts`, reads a
+  fixed catalogue: system, packages and pending (security) updates, services and listening ports, Docker and compose
+  (never `docker inspect` or env files), disks and mounts, and the web server (secret-looking lines only counted).
+  Values are masked on the runner and checked again in core; a run only goes to hosts that are ready.
+- **A profile per server.** The host page's **การเข้าถึงเซิร์ฟเวอร์** tab: access settings, the host key, the facts
+  (ภาพรวม, ซอฟต์แวร์, บริการและคอนเทนเนอร์, ดิสก์, เว็บเซิร์ฟเวอร์), notes (the AI's drafts until a person keeps them)
+  and the run history. The assistant finds servers (`find_servers`), reads a profile (masked for patient-data hosts)
+  and proposes notes; chat shows a target card and a fact run card.
+- **Who.** A new **infra operator** flag (Admin → People) lets someone manage the vault without being an admin.
+  OPS members of a project see the credentials covering their hosts and confirm host keys; DEV, OPS and PM of the
+  owning project start fact runs; operators also on shared hosts.
+- **Rotation reminders and audit.** Credentials carry a rotation period (180 days by default); admins and operators
+  are reminded 14 days before and once when overdue. Every vault, host key, job and credential use is written to an
+  append-only log (**บันทึกการใช้งาน**, CSV export).
+
 ## 1.100.3 — 2026-12-19
 
 **Prototype page follow-ups from the second security re-review of 1.100.1.** No migration; no runner change.

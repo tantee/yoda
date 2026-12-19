@@ -195,7 +195,7 @@ Bootstrap only: release and host (compose reads them before any container exists
 | Variable | Purpose | Required | Example |
 | --- | --- | --- | --- |
 | `YODA_IMAGE_PREFIX` | Registry path of the images; compose uses `<prefix>/<name>:<version>`. `install.sh` pins it in `release.env` (from the bundle); `deploy.sh` uses `ghcr.io/tantee/yoda` when it is set nowhere (never Docker Hub) | optional (`ghcr.io/tantee/yoda`) | `registry.example.org/group/yoda` |
-| `YODA_VERSION` | Release tag to run; `deploy.sh` pins it in `release.env`, never in `.env` (compose refuses to start without it) | yes, in `release.env` | `1.100.3` |
+| `YODA_VERSION` | Release tag to run; `deploy.sh` pins it in `release.env`, never in `.env` (compose refuses to start without it) | yes, in `release.env` | `1.101.0` |
 | `YODA_CORE_DIGEST` | Manifest digest of the core image; compose then runs `<prefix>/core:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
 | `YODA_PORTAL_DIGEST` | Manifest digest of the portal image; compose then runs `<prefix>/portal:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
 | `YODA_RUNNER_DIGEST` | Manifest digest of the runner image; compose then runs `<prefix>/runner:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
@@ -425,26 +425,26 @@ in your shell overrides `release.env`, so leave it unset.
 
    ```bash
    curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh
-   curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh -s -- --version 1.100.3 --dir /srv/yoda
+   curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh -s -- --version 1.101.0 --dir /srv/yoda
    ```
 
    Piping trusts GitHub's TLS for `install.sh` itself; everything it downloads is signature-checked. To verify
    `install.sh` itself first, download it and its checksums for a pinned release (the latest on
-   https://github.com/tantee/yoda/releases; `1.100.3` here is an example) from its GitHub Release, check them, then
+   https://github.com/tantee/yoda/releases; `1.101.0` here is an example) from its GitHub Release, check them, then
    run it:
 
    ```bash
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.100.3/install.sh
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.100.3/SHA256SUMS
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.100.3/SHA256SUMS.minisig
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.101.0/install.sh
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.101.0/SHA256SUMS
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.101.0/SHA256SUMS.minisig
    out=$(minisign -Vm SHA256SUMS -P RWSErktAr/A+x5Gvgr0x29wiu41FmYEVlJYoXyB6oJk4kvwQLOZs9O9j) &&
-     printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.100.3' &&
+     printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.101.0' &&
      sha256sum --check --ignore-missing SHA256SUMS &&
-     sh install.sh --version 1.100.3 --dir /srv/yoda
+     sh install.sh --version 1.101.0 --dir /srv/yoda
    ```
 
    Each command runs only when the one before it passed: the signature, then that the signed trusted comment
-   names this release (`Trusted comment: yoda release 1.100.3`), then the checksum of `install.sh`. Run that way,
+   names this release (`Trusted comment: yoda release 1.101.0`), then the checksum of `install.sh`. Run that way,
    `install.sh` uses the `SHA256SUMS` next to it and checks its own checksum against it. From an
    internal mirror add `--base-url 'https://files.example.org/yoda/releases/{version}/'` and
    `--image-prefix registry.example.org/group/yoda` (`{version}` becomes the version; the mirror's `install.sh`
@@ -489,7 +489,7 @@ in your shell overrides `release.env`, so leave it unset.
    `deploy.sh`. **Without the script:** copy `docker-compose.yml`,
    `docker-compose.prod.yml` and `ops/deploy/deploy.sh` (keep the paths) from the bundle or the release tag
    into the deploy directory, for a mirror put its path in `.env` as `YODA_IMAGE_PREFIX` (without one `deploy.sh` uses
-   `ghcr.io/tantee/yoda`), log in to a mirror's registry (section 1), and run `cd /srv/yoda && YODA_VERSION=1.100.3 sh ops/deploy/deploy.sh`.
+   `ghcr.io/tantee/yoda`), log in to a mirror's registry (section 1), and run `cd /srv/yoda && YODA_VERSION=1.101.0 sh ops/deploy/deploy.sh`.
 2. **Deploy** (what `install.sh` runs; later releases: section 5): it creates an empty
    `.env` when there is none, pulls the images, writes `release.env`, fills the bootstrap volume (`init`),
    runs the migrations, starts everything and waits until `/api/ready` answers. While setup is not finished it
@@ -1126,7 +1126,7 @@ assets, which `install.sh` downloads. How to cut a release, the signing key and 
 
 **Internal mirror (optional, GitLab CI).** For hosts that cannot reach GitHub, `.gitlab-ci.yml` keeps a mirror
 inside the network: it builds the four images for every pipeline on the default branch and on tags, and pushes
-them to `$CI_REGISTRY_IMAGE/<name>` tagged with the commit SHA, plus the version on tags (a mirrored tag `v1.100.3`
+them to `$CI_REGISTRY_IMAGE/<name>` tagged with the commit SHA, plus the version on tags (a mirrored tag `v1.101.0`
 is `1.4.0`) and `latest` on the default branch. On tags the `release-bundle` job also builds and signs the release
 bundle for the internal file server (below), and the manual `deploy` job deploys a tag over SSH. The rest of this
 part covers that pipeline; a host that installs from GitHub needs none of it.
@@ -1193,9 +1193,9 @@ Simpler, when the mirror only needs to copy what GitHub publishes: put the GitHu
    `deploy.sh` rewrites `release.env`, keeping a `YODA_IMAGE_PREFIX` pinned there.
 2. **Take a backup** on the host, every time: `cd /srv/yoda && dc run --rm backup --now`
    (wait for it to finish; it is the restore point if the upgrade or a later rollback goes wrong).
-3. The release is published (a maintainer pushed the tag `v1.100.3`, [releasing](releasing.md#cut-a-release)).
+3. The release is published (a maintainer pushed the tag `v1.101.0`, [releasing](releasing.md#cut-a-release)).
    **From GitHub:** on the host, as the deploy user, run the install one-liner with the install's directory
-   (`--version 1.100.3` pins the release; without it, the latest):
+   (`--version 1.101.0` pins the release; without it, the latest):
 
    ```bash
    curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh |
@@ -2571,6 +2571,58 @@ directory is on.
 - **Notifications.** `hr_review` (an application waiting for you, returned or decided) and `hr_result` (your result
   is published). They carry no scores.
 - **Backups.** The new tables hold HR records: handle the database dumps as such.
+
+## 8l. Server operations over SSH (1.101.0)
+
+Phase 1 of [server operations over SSH](design/2026-12-19-infra-ssh-operations.md): a credential vault sealed to the
+infra runners, host key pinning, and read-only fact runs with a profile per server. Nothing in this phase changes a
+server.
+
+**Turn it on for an infra runner** (kind `infra`, 1.101.0 or later, `openssh-client` installed; the runner image has
+it):
+
+1. In the runner's config, under `infra`, set `"ssh": true`. Optional: `sshSeconds` (how often it asks for SSH jobs,
+   default 15), `sshParallel` (hosts at once, default 4), `sshKeyFile` (default
+   `~/.config/yoda-runner/infra-ssh-<instance>.key.json`).
+2. Give the runner the `infra-ssh` capability (**Runners → edit**; it needs `infra` too).
+3. Restart it. At start it makes its sealing key (X25519, a 0600 file; back it up like the runner's token: without it
+   the runner cannot open what was sealed to it) and logs `ssh sealing key … fingerprint SHA256:…`.
+4. An admin opens **Infrastructure → คลังกุญแจเซิร์ฟเวอร์ → ไซต์และรันเนอร์**, creates the site (with the addresses the
+   runners connect from, used for `from=`), and confirms the runner's key: they type the fingerprint read **on the
+   runner machine itself**. A key whose fingerprint does not match is never confirmed.
+
+**Credentials.** Prefer **สร้างกุญแจใหม่**: a runner of the site makes an ed25519 key and seals it to every confirmed
+runner key of the site. Install the `authorized_keys` line the vault shows on each server, for a dedicated `yoda-ops`
+account. The root reads run a fixed script as `sudo -n /bin/sh -c '…'` (or `sudo -S` with a sealed sudo password), so
+that account's sudo rule must allow `/bin/sh`, which is root in practice: keep the account dedicated, its key limited
+by `from=` to the site's runners, and choose sudo mode **none** where root reads are not wanted (those sets then read
+what the account may). **นำเข้า** seals an existing key or password in the browser before it is sent: OpenSSH keys
+without a passphrase (convert with `ssh-keygen -p -f <file>`), RSA 3072 bits or more. A sudo password is its own
+credential bound to a login. Core stores only sealed copies (`infra_credential_seals`); it cannot open them, and no
+screen, API or log shows a value. A new runner of the site gets copies with **ปิดผนึกให้รันเนอร์ใหม่** (an existing
+runner of the site re-seals). Revoking deletes the sealed copies; remove the key from `authorized_keys` as well.
+
+**Hosts.** On a host or VM, **การเข้าถึงเซิร์ฟเวอร์ → ตั้งค่าการเข้าถึง** sets its site, address, port and credential.
+**อ่านกุญแจเครื่อง** reads its host keys from inside the site; a person compares the fingerprint with the server's own
+(`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`) and confirms it, or pastes a trusted `known_hosts` line. Admins
+and infra operators can import a whole `known_hosts` file (`POST /api/infra/host-keys/import`). Every connection uses
+only the pinned key with no other ssh config. When a host presents another key, the host is stopped, owners and admins
+get a security alert, and nothing is re-pinned until a person reads and confirms the key again.
+
+**Fact runs.** Read-only and without approval: **สำรวจใหม่** on the host, or the assistant (`gather_server_facts`).
+The sets are fixed: system, packages, services, containers, storage and web. Services, containers, storage and web read
+as root through the credential's sudo mode. Output is parsed on the runner, masked (the values themselves and secret
+patterns), and checked again by core; anything secret-looking is dropped and logged as `infra.secret_rejected`.
+
+**Who may do what.** Admins and **infra operators** (Admin → People) manage the vault. OPS members of a project see the
+credentials that cover their hosts and confirm host keys. DEV, OPS and PM of a host's owning project start fact runs;
+infra operators also on shared hosts. The assistant never sees a credential; on patient-data hosts it sees masked
+facts only, and hosts or projects marked "no AI" are left out.
+
+**Rotation and audit.** Each credential has a rotation period (180 days by default). The daily infra job reminds admins
+and infra operators 14 days before it is due and once when it is overdue. `infra_ops_audit` is append-only (no update,
+delete or truncate); **บันทึกการใช้งาน** exports it as CSV for change records. Treat database dumps as holding sealed
+credentials: they cannot be opened without a runner's key file, but keep both apart.
 
 ## 9. Email, LINE and Telegram
 

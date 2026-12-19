@@ -1,6 +1,9 @@
 # Server operations over SSH: keep the keys, plan with AI, run and log through Yoda (proposal)
 
-Status: **proposal, waiting for the owner's decisions (§15).** No code yet. Based on main at 1.100.3.
+Status: **approved 2026-12-19, all decisions O1–O16 as recommended (option a). Phase 1 (vault, host key pinning,
+read-only fact runs, server profiles) shipped in 1.101.0**; runbook: [operations.md §8l](../operations.md#8l-server-operations-over-ssh-11010).
+Phases 2–4 (plans, approvals and runs that change servers; short-lived certificates) are still to come. Based on main
+at 1.100.3.
 
 Owner request (2026-12-19): "Extend the infrastructure management to keep SSH keys and credentials. Use cases: help
 to apt update/upgrade on all servers; dcm4chee is installed on a server with docker compose, and we want to upgrade it
