@@ -4,6 +4,41 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.104.0 — 2026-12-19
+
+**Server operations over SSH, phase 2: AI plans of typed steps, dry runs, approvals bound to the plan, and runs in
+batches with a log per host.** Design: [docs/design/2026-12-19-infra-ssh-operations.md](docs/design/2026-12-19-infra-ssh-operations.md)
+§7–§9 (O4, O7–O11). Migration `0111_infra_ssh_ops` (plans, approvals, runs, run hosts and steps; approvals and steps
+append-only, plans and runs never deleted). Infra runners need **1.104.0** for plans (older ones keep doing fact
+runs). Non-production servers only (`dev`, `test`, `preview`); the first use case is apt update and upgrade.
+Runbook: [operations.md §8l](docs/operations.md#8l-server-operations-over-ssh-11010).
+
+- **Plans from the chat.** After finding servers and a fact run under an hour old, the assistant proposes a plan
+  (`propose_server_plan`) from a step catalogue: apt update, upgrade, full-upgrade, hold and unhold, file backup,
+  write and marked-block edit, config test, service reload and restart, reboot, and a free command. Code computes each
+  step's risk and the approval rule (a free command is always high; production, shared, patient-data hosts, a host's
+  first plan and a manual rollback raise it to high), and refuses what is never allowed (reading secrets, recursive
+  deletes, disks, SSH, the firewall and accounts, protected paths). The runner checks the same rules again.
+- **Dry run.** Every plan is first run in check mode on every target: `apt-get -s` with the packages it would
+  upgrade, the diff of each file it would write, unit and config checks. Nothing changes.
+- **Approvals bound to what was seen (O4, O7).** Low: the requester confirms. Medium: one DEV, OPS, PM or OWNER of
+  every target's project (or an admin); the requester may approve their own on dev servers only. High: two people,
+  not the requester, one of them OPS or PM, an OWNER for each patient-data host, each ticking the blast radius. An
+  approval records the plan and dry-run hashes; a changed plan is refused (409). Plans expire 24 hours after the dry
+  run.
+- **Runs (O8–O10).** The canary, then batches of 25% at most 5, stop on the first failure, a pause after the canary
+  unless the plan is all low risk, pause, resume and stop. Reboots one host at a time, waiting for SSH. Files are
+  backed up to `/var/backups/yoda/<run>/` before a change and put back at once when a config test, reload or check
+  after them fails. A fact refresh follows every run.
+- **Logs and summary (O11).** Each step's command, output and diff per host, masked on the runner and checked again by
+  core. The run page (**งานบนเครื่อง**, `/infra/ops`) shows hosts by batch, the log, and an AI summary of the masked log
+  (no-AI hosts left out); the chat gets plan and run cards; a server's **ประวัติการรัน** lists its plans.
+- **Kept from phase 1:** core never opens a credential, the runner has no AI, seals stay bound to hosts and
+  generations; ops jobs use the same connection checks (pin, scope, password targets, sudo).
+- **Differs from the design, for now:** steps are rendered to fixed shell commands on the runner (no Ansible engine
+  yet); the runner keeps no log of its own (core keeps it); production, shared servers, change windows and the other
+  step families come in phase 3.
+
 ## 1.102.0 — 2026-12-19
 
 **Where a to-do task comes from, and earlier steps read beside the task.** No migration; no runner change.

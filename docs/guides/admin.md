@@ -906,6 +906,21 @@ From 1.101.0 Yoda's infra runners can reach servers over SSH, read only for now
   address; doing so takes its credential off until you attach it again.
 - **บันทึกการใช้งาน**: every vault, host key and run action, with a CSV export for change records.
 
+### Server plans and runs
+
+From 1.104.0 the assistant can change non-production servers (dev, test, preview) through a plan people approve
+([runbook, section 8l](../operations.md#8l-server-operations-over-ssh-11010)). Update the infra runners to 1.104.0
+first. In the chat, ask for the change ("update the packages on the dev servers of project X"); the assistant finds
+the servers, reads fresh facts and proposes a plan card with the steps, their risk and a dry run of every server.
+
+- **Who approves:** low risk, the requester confirms; medium, one DEV, OPS, PM or OWNER of the servers' projects (or
+  an admin); high, two people other than the requester, one of them OPS or PM, and an OWNER for a server with patient
+  data. Read the dry run and the risk reasons before approving; a plan that changed after you opened it is refused.
+- **Running:** **เริ่มรัน** runs the canary first and pauses for **ทำต่อ** unless the whole plan is low risk; then
+  batches of up to 5. The first failure stops the run. **หยุด** stops at the next step.
+- **งานบนเครื่อง** (`/infra/ops`) lists plans; a run's page has the log of every step per server and the AI summary.
+  Config files are backed up on the server under `/var/backups/yoda/` before they change.
+
 ### Infrastructure changes
 
 From 1.29.0 the AI can plan changes to test, preview and dev environments that people approve before they apply

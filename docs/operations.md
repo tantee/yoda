@@ -195,7 +195,7 @@ Bootstrap only: release and host (compose reads them before any container exists
 | Variable | Purpose | Required | Example |
 | --- | --- | --- | --- |
 | `YODA_IMAGE_PREFIX` | Registry path of the images; compose uses `<prefix>/<name>:<version>`. `install.sh` pins it in `release.env` (from the bundle); `deploy.sh` uses `ghcr.io/tantee/yoda` when it is set nowhere (never Docker Hub) | optional (`ghcr.io/tantee/yoda`) | `registry.example.org/group/yoda` |
-| `YODA_VERSION` | Release tag to run; `deploy.sh` pins it in `release.env`, never in `.env` (compose refuses to start without it) | yes, in `release.env` | `1.102.0` |
+| `YODA_VERSION` | Release tag to run; `deploy.sh` pins it in `release.env`, never in `.env` (compose refuses to start without it) | yes, in `release.env` | `1.104.0` |
 | `YODA_CORE_DIGEST` | Manifest digest of the core image; compose then runs `<prefix>/core:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
 | `YODA_PORTAL_DIGEST` | Manifest digest of the portal image; compose then runs `<prefix>/portal:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
 | `YODA_RUNNER_DIGEST` | Manifest digest of the runner image; compose then runs `<prefix>/runner:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
@@ -425,26 +425,26 @@ in your shell overrides `release.env`, so leave it unset.
 
    ```bash
    curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh
-   curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh -s -- --version 1.102.0 --dir /srv/yoda
+   curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh -s -- --version 1.104.0 --dir /srv/yoda
    ```
 
    Piping trusts GitHub's TLS for `install.sh` itself; everything it downloads is signature-checked. To verify
    `install.sh` itself first, download it and its checksums for a pinned release (the latest on
-   https://github.com/tantee/yoda/releases; `1.102.0` here is an example) from its GitHub Release, check them, then
+   https://github.com/tantee/yoda/releases; `1.104.0` here is an example) from its GitHub Release, check them, then
    run it:
 
    ```bash
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.102.0/install.sh
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.102.0/SHA256SUMS
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.102.0/SHA256SUMS.minisig
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.104.0/install.sh
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.104.0/SHA256SUMS
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.104.0/SHA256SUMS.minisig
    out=$(minisign -Vm SHA256SUMS -P RWSErktAr/A+x5Gvgr0x29wiu41FmYEVlJYoXyB6oJk4kvwQLOZs9O9j) &&
-     printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.102.0' &&
+     printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.104.0' &&
      sha256sum --check --ignore-missing SHA256SUMS &&
-     sh install.sh --version 1.102.0 --dir /srv/yoda
+     sh install.sh --version 1.104.0 --dir /srv/yoda
    ```
 
    Each command runs only when the one before it passed: the signature, then that the signed trusted comment
-   names this release (`Trusted comment: yoda release 1.102.0`), then the checksum of `install.sh`. Run that way,
+   names this release (`Trusted comment: yoda release 1.104.0`), then the checksum of `install.sh`. Run that way,
    `install.sh` uses the `SHA256SUMS` next to it and checks its own checksum against it. From an
    internal mirror add `--base-url 'https://files.example.org/yoda/releases/{version}/'` and
    `--image-prefix registry.example.org/group/yoda` (`{version}` becomes the version; the mirror's `install.sh`
@@ -489,7 +489,7 @@ in your shell overrides `release.env`, so leave it unset.
    `deploy.sh`. **Without the script:** copy `docker-compose.yml`,
    `docker-compose.prod.yml` and `ops/deploy/deploy.sh` (keep the paths) from the bundle or the release tag
    into the deploy directory, for a mirror put its path in `.env` as `YODA_IMAGE_PREFIX` (without one `deploy.sh` uses
-   `ghcr.io/tantee/yoda`), log in to a mirror's registry (section 1), and run `cd /srv/yoda && YODA_VERSION=1.102.0 sh ops/deploy/deploy.sh`.
+   `ghcr.io/tantee/yoda`), log in to a mirror's registry (section 1), and run `cd /srv/yoda && YODA_VERSION=1.104.0 sh ops/deploy/deploy.sh`.
 2. **Deploy** (what `install.sh` runs; later releases: section 5): it creates an empty
    `.env` when there is none, pulls the images, writes `release.env`, fills the bootstrap volume (`init`),
    runs the migrations, starts everything and waits until `/api/ready` answers. While setup is not finished it
@@ -1126,7 +1126,7 @@ assets, which `install.sh` downloads. How to cut a release, the signing key and 
 
 **Internal mirror (optional, GitLab CI).** For hosts that cannot reach GitHub, `.gitlab-ci.yml` keeps a mirror
 inside the network: it builds the four images for every pipeline on the default branch and on tags, and pushes
-them to `$CI_REGISTRY_IMAGE/<name>` tagged with the commit SHA, plus the version on tags (a mirrored tag `v1.102.0`
+them to `$CI_REGISTRY_IMAGE/<name>` tagged with the commit SHA, plus the version on tags (a mirrored tag `v1.104.0`
 is `1.4.0`) and `latest` on the default branch. On tags the `release-bundle` job also builds and signs the release
 bundle for the internal file server (below), and the manual `deploy` job deploys a tag over SSH. The rest of this
 part covers that pipeline; a host that installs from GitHub needs none of it.
@@ -1193,9 +1193,9 @@ Simpler, when the mirror only needs to copy what GitHub publishes: put the GitHu
    `deploy.sh` rewrites `release.env`, keeping a `YODA_IMAGE_PREFIX` pinned there.
 2. **Take a backup** on the host, every time: `cd /srv/yoda && dc run --rm backup --now`
    (wait for it to finish; it is the restore point if the upgrade or a later rollback goes wrong).
-3. The release is published (a maintainer pushed the tag `v1.102.0`, [releasing](releasing.md#cut-a-release)).
+3. The release is published (a maintainer pushed the tag `v1.104.0`, [releasing](releasing.md#cut-a-release)).
    **From GitHub:** on the host, as the deploy user, run the install one-liner with the install's directory
-   (`--version 1.102.0` pins the release; without it, the latest):
+   (`--version 1.104.0` pins the release; without it, the latest):
 
    ```bash
    curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh |
@@ -2714,6 +2714,62 @@ attacker in control of core itself (its host, its database, its deploy pipeline 
   transitional: prefer keys Yoda generates, with sudo mode **none** or **nopasswd**.
 
 Keep core's host, its deploy pipeline and the portal bundle under the same protection as the credentials.
+
+### Plans, approvals and runs (1.104.0)
+
+Phase 2 of the design: the assistant proposes a **plan** of typed steps, a runner of the site **dry-runs** it, people
+**approve** it, and the runner **runs** it in batches with a log per host. Non-production servers only (environments `dev`,
+`test` and `preview`): a plan with a `prod` or shared host is refused until phase 3 adds change windows. Infra runners need
+**1.104.0**; an older runner leaves ops jobs queued (its fact runs go on).
+
+**How a plan is made.** In the chat, after `find_servers` or `server_profile` and a fact run under an hour old, the
+assistant calls `propose_server_plan` with steps from the catalogue: `apt.update`, `apt.upgrade` (held packages stay
+held, existing config files kept), `apt.full-upgrade`, `apt.hold`/`apt.unhold`, `file.backup`, `file.write`,
+`file.edit` (a block between `# BEGIN YODA <marker>` and `# END YODA <marker>`), `config.test`, `service.reload`,
+`service.restart`, `reboot` and a free `command`. Code, not the AI, computes each step's risk and the plan's
+approval rule, and refuses what is never allowed: commands that read secrets (shadow, sudoers, `.ssh`, key files,
+`.env`, the environment, database clients), that delete recursively, format disks, or touch SSH, the firewall or
+accounts; file writes to those places or to `/var/backups/yoda`; a reboot on a host tagged `no-auto-reboot`; a host whose facts are over an hour old; more
+than one site, 50 hosts or 20 steps. The runner checks the same rules again before it runs anything.
+
+**Risk and who approves (O4, O7).**
+
+| Plan risk | When | Who approves |
+| --- | --- | --- |
+| low | `apt.update`, `file.backup`, `config.test` only | the requester confirms (one click) |
+| medium | upgrades, holds, file writes and edits, reloads, a free command or reboot is at least medium, the AI unsure | one approver: DEV, OPS, PM or OWNER of every target's project, or an admin; on all-dev targets the requester may approve their own |
+| high | `apt.full-upgrade`, restarts, reboots, free commands, patient-data hosts, a host's first plan, a manual rollback, raised by the AI | two people, neither the requester; one of them OPS or PM (or an admin); for each patient-data host an OWNER of its project (an admin does not stand in); each ticks the blast radius |
+
+An approval records the plan hash and the dry-run hash the approver saw; if either changed, the approval is refused
+(409) and the person reads the plan again. A plan is valid for 24 hours after its dry run, then expires (**ลองรันใหม่**
+makes a fresh plan and dry run). Only one open plan per host.
+
+**Dry run.** Every target, read only: `apt-get -s`, the diff of every file a step would write, `systemctl cat` for
+units, `nginx -t` and the like (on the files as they are now: the plan has not written them yet). `apt.update` and a
+free `command` cannot be dry-run and say so. A host that fails the dry run fails the plan (**ลองรันใหม่** after fixing).
+
+**Runs (O8, O9, O10).** The canary first (the plan's first target unless named), then batches of 25% of the rest, at
+most 5 hosts at a time, hosts sharing a `cluster:` tag never in the same batch. After the canary the run pauses for a
+person unless the whole plan is low risk (or the plan asked to pause between every batch). The first failed host
+stops the run: later batches are not touched. Before a file is changed it is copied to
+`/var/backups/yoda/<run>/<step>/files/<path>`; a failed `config.test` or `service.reload` after it, or a failed check
+after a reload, puts the files back at once (the log shows a `rollback` entry). Reboots are a step of their own, one
+host at a time on the runner, waiting up to 10 minutes for SSH to answer again (`not_back` otherwise). **พัก** stops
+after the current batch; **หยุด** stops at the next step on every host (a step already running finishes). Revoking or
+replacing a credential the run uses stops it.
+
+**The log (O11).** Each step's rendered command (file contents shown as their size), its output and diffs, masked on
+the runner (the credential's value and its encodings, lines that look like secrets) and checked again by core before
+storing (a value that still looks like a secret is replaced, and `infra.secret_rejected` is audited). Output is cut
+at 256 KB per step. The run page (**งานบนเครื่อง**, `/infra/ops`) shows hosts by batch, the log per host, and the
+AI's summary, written from the masked log once the run ends (hosts marked no-AI are left out; patient-data hosts are
+named by alias); with no model configured it is a plain count. The log stays in core's database (the runner keeps
+none); `server_plan_approvals` and `server_run_steps` are append-only, plans and runs cannot be deleted. Every plan,
+approval, start, stop, step and rollback is in `infra_ops_audit`.
+
+**Not in this phase:** production and shared servers (two approvers plus a change window), compose, database,
+snapshot and storage steps, the SSH and firewall lock-out guard, the Ansible engine of the design (steps are rendered
+to fixed shell commands on the runner instead), a runner-side log, and an urgent path.
 
 ## 9. Email, LINE and Telegram
 
