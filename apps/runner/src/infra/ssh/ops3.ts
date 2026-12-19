@@ -160,7 +160,8 @@ async function underGuard(x: HostCtx, ctx: Ctx, revert: string, apply: () => Pro
   const seconds = ctx.deps.guardSeconds ?? OPS_GUARD_SECONDS
   const unit = `yoda-guard-${ctx.job.id.slice(0, 8)}-${Math.random().toString(16).slice(2, 8)}`
   const g = `${ctx.backupDir}/guard.sh`
-  const b64 = Buffer.from(`#!/bin/sh\n${revert}\n`, 'utf8').toString('base64')
+  // The script leaves a mark when it runs, so a cancel that comes too late is seen (the change is gone then).
+  const b64 = Buffer.from(`#!/bin/sh\ntouch ${shQuote(`${g}.fired`)}\n${revert}\n`, 'utf8').toString('base64')
   const arm = await x.root(
     [
       'set -e',
@@ -173,7 +174,7 @@ async function underGuard(x: HostCtx, ctx: Ctx, revert: string, apply: () => Pro
     60_000,
   )
   if (arm.code !== 0 || !arm.stdout.includes('@@guard@@')) return { ...done(arm, 'arm the lock-out guard'), status: 'failed', note: 'the lock-out guard could not be armed: nothing changed' }
-  const disarm = `systemctl stop ${unit}.timer ${unit}.service >/dev/null 2>&1 || true; if [ -f ${shQuote(`${g}.pid`)} ]; then kill "$(cat ${shQuote(`${g}.pid`)})" 2>/dev/null || true; rm -f -- ${shQuote(`${g}.pid`)}; fi; echo disarmed`
+  const disarm = `systemctl stop ${unit}.timer ${unit}.service >/dev/null 2>&1 || true; if [ -f ${shQuote(`${g}.pid`)} ]; then kill "$(cat ${shQuote(`${g}.pid`)})" 2>/dev/null || true; rm -f -- ${shQuote(`${g}.pid`)}; fi; if [ -e ${shQuote(`${g}.fired`)} ]; then echo fired; else echo disarmed; fi`
   const o = await apply()
   if (o.status === 'failed') {
     // The change failed while the session still works: undo it now and cancel the timer.
@@ -181,11 +182,15 @@ async function underGuard(x: HostCtx, ctx: Ctx, revert: string, apply: () => Pro
     return { ...o, rollback: done(back, 'lock-out guard: put back now', { changed: true, note: back.code === 0 ? 'undone at once (the change failed)' : 'the undo failed: the guard timer stays armed' }) }
   }
   const sleep = ctx.deps.sleep ?? sleepFor
-  // A reload restarts sshd's listener; a login refused in that moment is tried again (three tries, 3 s apart) before
-  // the change counts as a lock-out.
+  // A reload restarts sshd's listener; a login refused in that moment is tried again (up to three tries, 2 s apart,
+  // within the first half of the guard's time) before the change counts as a lock-out.
   const probe = async () => {
+    const until = Date.now() + (seconds * 1000) / 2
     for (let i = 0; i < 3; i++) {
-      if (i) await sleep(3000)
+      if (i) {
+        if (Date.now() + 2000 > until) break
+        await sleep(2000)
+      }
       if ((await x.user('true', 30_000)).code === 0 && (await x.root('true', 30_000)).code === 0) return true
     }
     return false
@@ -193,7 +198,11 @@ async function underGuard(x: HostCtx, ctx: Ctx, revert: string, apply: () => Pro
   if (await probe()) {
     for (let i = 0; i < 3; i++) {
       const d = await x.root(disarm, 60_000)
-      if (d.code === 0 && d.stdout.includes('disarmed')) return { ...o, note: `${o.note ? `${o.note}; ` : ''}a new login works (lock-out guard cancelled)` }
+      if (d.code === 0 && /^fired$/m.test(d.stdout)) {
+        // The timer ran before the cancel: the host put the change back.
+        return { ...o, status: 'failed', note: 'the lock-out guard put the change back before it could be cancelled (the new login came late): run the plan again', rollback: { status: 'changed', exitCode: null, changed: true, command: `guard timer ${unit}`, output: '', diff: null, note: 'reverted by the host' } }
+      }
+      if (d.code === 0 && /^disarmed$/m.test(d.stdout)) return { ...o, note: `${o.note ? `${o.note}; ` : ''}a new login works (lock-out guard cancelled)` }
       await sleep(5000)
     }
     // The timer could not be cancelled (security review of #214, L2): the host will undo the good change, so the step

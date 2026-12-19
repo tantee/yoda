@@ -236,6 +236,18 @@ describe('the lock-out guard (§7.3)', () => {
     expect(steps(progress).find((s) => s.stepId === 'sshd')).toMatchObject({ status: 'failed', note: expect.stringMatching(/could not be cancelled/) })
   })
 
+  it('a cancel that comes after the guard ran reports the change put back, not applied', async () => {
+    const { deps, progress } = fake((c) => {
+      if (c.includes('@@guard@@')) return { stdout: '@@guard@@ systemd yoda-guard-x\n' }
+      if (c.includes('sshd_config.d') && c.includes('@@missing@@')) return { stdout: '@@missing@@\n' }
+      if (c.includes('echo disarmed')) return { stdout: 'fired\n' }
+      return undefined
+    })
+    const res = await runOpsJob(deps, job('ops_run', ssh, [host(1)]))
+    expect(res.hosts[0]?.outcome).not.toBe('ok')
+    expect(steps(progress).find((s) => s.stepId === 'sshd')).toMatchObject({ status: 'failed', note: expect.stringMatching(/put the change back before it could be cancelled/) })
+  })
+
   it('reports locked_out when no new login works even after the guard time', async () => {
     let applied = false
     const { deps, progress } = fake((c) => {
