@@ -24,7 +24,7 @@ const statusError = ref('')
 const knowledgeTotal = ref<number | null>(null)
 /** Bumped by the overdue KPI: the work items tab turns its overdue filter on. */
 const overdueRequest = ref(0)
-const TABS = ['status', 'items', 'requests', 'calendar', 'streams', 'releases', 'overview', 'repos', 'appUrls', 'infra', 'knowledge', 'ai', 'bot', 'time', 'baseline'] as const
+const TABS = ['status', 'items', 'requests', 'calendar', 'streams', 'releases', 'overview', 'repos', 'relations', 'appUrls', 'infra', 'knowledge', 'ai', 'bot', 'time', 'baseline'] as const
 // Only staff reach project pages (a staff path), so the status tab is the default.
 const tab = ref<string>(TABS.includes(route.query.tab as never) ? (route.query.tab as string) : 'status')
 const statusTab = ref<{ onLive: (e: LiveEvent) => void } | null>(null)
@@ -244,6 +244,7 @@ useLiveEvents((e) => {
             <v-tab value="repos" data-testid="tab-repos">
               {{ t('projects.tabs.repos') }}<span v-if="status" class="count-pill ml-2">{{ status.repos.length }}</span>
             </v-tab>
+            <v-tab v-if="!shared" value="relations" data-testid="tab-relations">{{ t('projects.tabs.relations') }}</v-tab>
             <v-tab value="appUrls" data-testid="tab-app-urls">{{ t('projects.tabs.appUrls') }}</v-tab>
             <v-tab value="infra" data-testid="tab-infra">{{ t('projects.tabs.infra') }}</v-tab>
             <v-tab value="knowledge" data-testid="tab-knowledge">
@@ -307,6 +308,9 @@ useLiveEvents((e) => {
         </v-window-item>
         <v-window-item value="repos">
           <ProjectReposTab :project-id="id" :can-manage="canManage" :can-import="canCreate" @changed="loadStatusSoon" />
+        </v-window-item>
+        <v-window-item value="relations">
+          <XpRelationsTab v-if="tab === 'relations' && !shared" :project-id="id" :members="project.members" />
         </v-window-item>
         <v-window-item value="appUrls">
           <ProjectTestEnvironmentCard :project-id="id" :can-manage="canManage" />

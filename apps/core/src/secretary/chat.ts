@@ -289,6 +289,8 @@ export async function secretaryChat(deps: SecretaryDeps, run: JobRun, hooks: { o
       if (turn) Object.assign(tools, intakeTools(db, me!, pending, turn.turn))
       // Project resolution (find a project, propose a new one) is the main assistant's: a project bot has its project.
       if (turn && !bot) Object.assign(tools, projectTools(db, me!, pending, { conversationId: conversation!.id, thai: turn.turn.thai }))
+      // The project directory (work across projects, 1.104.0) is the main assistant's too: a project bot stays on its project.
+      if (bot) delete tools.find_projects
       // บันทึกงาน (1.66.0): staff log their own time in their own conversation only (a team thread is read by others).
       // A project bot's conversation: hard-scoped to its project in code (PR #152 review), not only by the prompt.
       if (turn && me!.isStaff) Object.assign(tools, await timesheetTools(db, me!, pending, { thai: turn.turn.thai, projectId: botProjectId }))

@@ -77,6 +77,7 @@ import { setupWizardRoutes } from './routes/setup-wizard.js'
 import { recoveryRoutes } from './routes/recovery.js'
 import { extensionRoutes } from './routes/extension.js'
 import { testEnvironmentRoutes } from './routes/test-environments.js'
+import { relationRoutes } from './routes/relations.js'
 import { infraRoutes } from './routes/infra.js'
 import { infraChangeRoutes } from './routes/infra-changes.js'
 import { infraSshRoutes } from './routes/infra-ssh.js'
@@ -321,6 +322,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   workspaceRoutes(app)
   extensionRoutes(app)
   testEnvironmentRoutes(app)
+  relationRoutes(app)
   infraRoutes(app)
   infraChangeRoutes(app)
   infraSshRoutes(app)
