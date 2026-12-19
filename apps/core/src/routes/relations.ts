@@ -64,8 +64,9 @@ export function relationRoutes(app: FastifyInstance): void {
     const { id } = IdParams.parse(request.params)
     if (!(await canSeeProject(db(), request.me, id))) throw notFound()
     if (!(await canManageProject(db(), request.me, id))) throw forbidden()
-    await app.deps.jobs.send('relations-scan', { id })
-    return reply.status(202).send({ queued: true })
+    // Its own singleton key: a push's delayed look for this project does not absorb it.
+    const queued = await app.deps.jobs.send('relations-scan', { id: `now:${id}` })
+    return reply.status(202).send({ queued: queued !== false })
   })
 
   app.get('/projects/:id/surface', async (request) => {

@@ -1,14 +1,15 @@
 import type { DirectoryCard, ProjectRelations, ProjectSurface, RelationView } from '@yoda/shared'
 import { and, eq } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { HostError } from '../src/code-hosts/host.js'
-import { events, notifications, projectAppUrls, projectRelations, projectRepos, projects, projectSurfaces, releases } from '../src/db/schema.js'
+import { events, notifications, projectAppUrls, projectMembers, projectRelations, projectRepos, projects, projectSurfaces, releases } from '../src/db/schema.js'
 const projectSurfacesTable = () => projectSurfaces
 import { apiRefs, fileRole, findFiles, graphqlNames, lockVersions, parseGradle, parsePackageJson, parsePom, SCAN_MAX_LOCKS, scanRepo, touchesRelationFiles, type ScanHost } from '../src/relations/detect.js'
 import { analyzeRepoIsolated, ParseRefused } from '../src/relations/parse-isolated.js'
-import { analyzeRepo, gradleRootName, MAX_DEPS_PER_MANIFEST, MAX_PUBLISHED_PER_REPO } from '../src/relations/parse.js'
+import { analyzeRepo, gradleRootName, MAX_DEPS_PER_MANIFEST, MAX_PUBLISHED_PER_REPO, pnpmLockHead, type AnalyzeInput } from '../src/relations/parse.js'
 import { evidenceHash, refreshSuggestions, scanProject } from '../src/relations/service.js'
+import { InlineJobQueue } from '../src/jobs/queue.js'
 import { relationTools } from '../src/secretary/relation-tools.js'
 import { makeProject } from './defect-fixtures.js'
 import { resetDb, testDb } from './helpers.js'
@@ -228,6 +229,47 @@ describe('detection under attack (security review of PR #211)', () => {
     const res = await scanRepo(fakeHost(tree, reads), ref, { analyze: () => Promise.reject(new ParseRefused('parse_timeout')) })
     expect(res.problem).toBe('parse_timeout')
     expect(reads.filter((p) => p.endsWith('yarn.lock'))).toHaveLength(SCAN_MAX_LOCKS)
+  })
+
+  it('a large pnpm lock is read without its package sections, once for all its importers (N3)', () => {
+    const head = pnpmLockHead("lockfileVersion: '9.0'\nimporters:\n  .:\n    dependencies: {}\npackages:\n  a@1.0.0:\n    resolution: {}\nsnapshots:\n  a@1.0.0: {}\nsettings:\n  x: 1\n")
+    expect(head).toBe("lockfileVersion: '9.0'\nimporters:\n  .:\n    dependencies: {}\nsettings:\n  x: 1\n")
+    // 40 importers and 30,000 packages (several MB): every importer's versions in well under a second.
+    const importers = Array.from({ length: 40 }, (_, i) => `  apps/a${i}:\n    dependencies:\n      vue:\n        specifier: ^3.5.0\n        version: 3.5.${i}\n`).join('')
+    const packages = Array.from({ length: 30_000 }, (_, i) => `  pkg-${i}@1.0.${i}:\n    resolution: {integrity: sha512-${'x'.repeat(80)}}\n    engines: {node: '>=18'}\n`).join('')
+    const lock = `lockfileVersion: '9.0'\nimporters:\n${importers}packages:\n${packages}snapshots:\n${packages.replace(/ {4}resolution[^\n]*\n {4}engines[^\n]*\n/g, '')}`
+    expect(lock.length).toBeGreaterThan(4_000_000)
+    const files = [{ path: 'pnpm-lock.yaml', text: lock }, ...Array.from({ length: 40 }, (_, i) => ({ path: `apps/a${i}/package.json`, text: JSON.stringify({ name: `a${i}`, private: true, dependencies: { vue: '^3.5.0' } }) }))]
+    const t = performance.now()
+    const out = analyzeRepo({ files, repoPath: 'g/big' })
+    expect(performance.now() - t).toBeLessThan(1000)
+    expect(out.uses.map((u) => u.resolved)).toEqual(Array.from({ length: 40 }, (_, i) => `3.5.${i}`))
+  })
+
+  it('a lock file that cannot be parsed costs only the versions in use, not the findings (N3)', async () => {
+    const tree = { 'package.json': JSON.stringify({ name: 'a-lib', version: '1.0.0', dependencies: { vue: '^3.5.0' } }), 'yarn.lock': 'vue@^3.5.0:\n  version "3.5.1"\n' }
+    const ref = { repoId: '00000000-0000-4000-8000-000000000001', repoPath: 'g/r', webUrl: 'https://git.hosp.test/g/r', hostKey: 'https://git.hosp.test/g/r', ref: 'main', repo: { kind: 'gitlab', projectId: 1 } as never }
+    // Out of memory (or time) only with the lock file in: published and used packages are kept, without versions.
+    const analyze = (i: AnalyzeInput) => (i.files.some((f) => f.path === 'yarn.lock') ? Promise.reject(new ParseRefused('parse_failed')) : Promise.resolve(analyzeRepo(i)))
+    const res = await scanRepo(fakeHost(tree), ref, { analyze })
+    expect(res).toMatchObject({ problem: 'lock_skipped', published: [{ name: 'a-lib' }], uses: [{ name: 'vue', resolved: null }] })
+    // With a lock that parses, the version is there and nothing is reported.
+    const ok = await scanRepo(fakeHost(tree), ref)
+    expect(ok.problem ?? null).toBeNull()
+    expect(ok.uses).toMatchObject([{ name: 'vue', resolved: '3.5.1' }])
+  })
+
+  it('a stopped job stops parsing: the worker is ended, the waiting look leaves the queue (N4)', async () => {
+    const input = { files: [{ path: 'package.json', text: '{"name":"a-lib","version":"1.0.0"}' }], repoPath: 'g/a' }
+    const gone = new AbortController()
+    gone.abort()
+    await expect(analyzeRepoIsolated(input, { signal: gone.signal })).rejects.toEqual(new ParseRefused('parse_stopped'))
+    const later = new AbortController()
+    const p = analyzeRepoIsolated(input, { signal: later.signal })
+    later.abort()
+    await expect(p).rejects.toEqual(new ParseRefused('parse_stopped'))
+    // The slots are free again.
+    expect(await analyzeRepoIsolated(input)).toMatchObject({ published: [{ name: 'a-lib' }] })
   })
 })
 
@@ -486,7 +528,8 @@ describe('relations between projects', () => {
     await app.deps.db.insert(projectSurfacesTable()).values({ projectId: lib, unlisted: true }).onConflictDoUpdate({ target: projectSurfacesTable().projectId, set: { unlisted: true } })
     expect((await post(portalPm, `/relations/${sug.id}/confirm`)).statusCode).toBe(404)
     expect(await app.deps.db.select().from(notifications).where(eq(notifications.personId, libPm.id))).toEqual([])
-    // Made unlisted by its PM: the dismissed row goes too.
+    // Made unlisted by its PM (listed again first): the dismissed row goes too.
+    await app.inject({ method: 'PATCH', url: `/projects/${lib}/surface`, headers: auth(libPm), payload: { unlisted: false } })
     await app.inject({ method: 'PATCH', url: `/projects/${lib}/surface`, headers: auth(libPm), payload: { unlisted: true } })
     expect(await app.deps.db.select().from(projectRelations).where(eq(projectRelations.id, sug.id))).toEqual([])
   })
@@ -506,9 +549,71 @@ describe('relations between projects', () => {
     expect(await app.deps.db.select().from(projectSurfacesTable()).where(eq(projectSurfacesTable().projectId, lib))).toEqual([])
   })
 
-  it('the scan route: PM only, queues a look', async () => {
+  it('the scan route: PM only, queues a look under its own key, apart from a push\'s delayed look (nit)', async () => {
+    const send = vi.spyOn(app.deps.jobs, 'send')
     expect((await post(dev, `/projects/${portal}/relations/scan`)).statusCode).toBe(403)
     expect((await post(outsider, `/projects/${portal}/relations/scan`)).statusCode).toBe(404)
-    expect((await post(portalPm, `/projects/${portal}/relations/scan`)).statusCode).toBe(202)
+    const res = await post(portalPm, `/projects/${portal}/relations/scan`)
+    expect(res.statusCode).toBe(202)
+    expect(res.json()).toEqual({ queued: true })
+    expect(send.mock.calls.filter(([name]) => name === 'relations-scan').map(([, data]) => data)).toEqual([{ id: `now:${portal}` }])
+  })
+
+  it('"also claimed by" never names an unlisted project to someone outside it (N1)', async () => {
+    const lookAlike = await makeProject(app, admin, 'look-alike-api', [[servicePm, ['PM']]])
+    await app.deps.db.insert(projectAppUrls).values({ projectId: lookAlike, pattern: 'https://his-service.hosp.test/*', production: false })
+    for (const p of [service, portal]) await scan(p)
+    const apiSugs = async (who: Who) => (await tab(who, portal)).suggestions.filter((s) => s.kind === 'calls_api').map((s) => [s.provider.name, s.alsoClaimedBy.map((p) => p.name)]).sort()
+    expect(await apiSugs(portalPm)).toEqual([
+      ['his-service', ['look-alike-api']],
+      ['look-alike-api', ['his-service']],
+    ])
+    // Unlisted behind the stored suggestions' back: the name is filtered as it is read, but its members still see it.
+    await app.deps.db.insert(projectSurfacesTable()).values({ projectId: lookAlike, unlisted: true }).onConflictDoUpdate({ target: projectSurfacesTable().projectId, set: { unlisted: true } })
+    const rows = await app.deps.db.select().from(projectRelations).where(and(eq(projectRelations.consumerProjectId, portal), eq(projectRelations.providerProjectId, service)))
+    expect(rows[0]!.what.alsoClaimedBy).toEqual([lookAlike])
+    expect((await tab(portalPm, portal)).suggestions.find((s) => s.provider.name === 'his-service')!.alsoClaimedBy).toEqual([])
+    await app.deps.db.insert(projectMembers).values({ projectId: lookAlike, personId: portalPm.id, roles: ['DEV'] })
+    expect((await tab(portalPm, portal)).suggestions.find((s) => s.provider.name === 'his-service')!.alsoClaimedBy.map((p) => p.name)).toEqual(['look-alike-api'])
+    await app.deps.db.delete(projectMembers).where(and(eq(projectMembers.projectId, lookAlike), eq(projectMembers.personId, portalPm.id)))
+    // Made unlisted by its PM: the next refresh stores neither its suggestion nor its name.
+    await app.inject({ method: 'PATCH', url: `/projects/${lookAlike}/surface`, headers: auth(servicePm), payload: { unlisted: false } })
+    expect((await app.inject({ method: 'PATCH', url: `/projects/${lookAlike}/surface`, headers: auth(servicePm), payload: { unlisted: true } })).statusCode).toBe(200)
+    await (app.deps.jobs as InlineJobQueue).drain()
+    expect(await apiSugs(portalPm)).toEqual([['his-service', []]])
+    const [row] = await app.deps.db.select().from(projectRelations).where(and(eq(projectRelations.consumerProjectId, portal), eq(projectRelations.providerProjectId, service)))
+    expect(row!.what.alsoClaimedBy).toEqual([])
+  })
+
+  it('saving an unlisted project\'s surface keeps its own dismissals and refreshes in a job, only on a change (N2)', async () => {
+    for (const p of [lib, portal]) await scan(p)
+    const sug = (await tab(portalPm, portal)).suggestions.find((s) => s.kind === 'uses_library')!
+    expect((await post(portalPm, `/relations/${sug.id}/dismiss`)).statusCode).toBe(204)
+    const send = vi.spyOn(app.deps.jobs, 'send')
+    const refreshes = () => send.mock.calls.filter(([name]) => name === 'relations-refresh').length
+    const save = (payload: object) => app.inject({ method: 'PATCH', url: `/projects/${portal}/surface`, headers: auth(portalPm), payload: payload as never })
+    expect((await save({ unlisted: true, openToConsumers: false })).statusCode).toBe(200)
+    expect(refreshes()).toBe(1)
+    // The dialog saves `unlisted` every time: saving again changes nothing, deletes nothing, refreshes nothing.
+    for (let i = 0; i < 3; i++) expect((await save({ unlisted: true, defaultContacts: [portalPm.id] })).statusCode).toBe(200)
+    expect(refreshes()).toBe(1)
+    await (app.deps.jobs as InlineJobQueue).drain()
+    const [row] = await app.deps.db.select().from(projectRelations).where(eq(projectRelations.id, sug.id))
+    expect(row).toMatchObject({ state: 'dismissed', consumerProjectId: portal })
+    // A change of what it publishes does refresh.
+    await save({ manualPackages: [{ ecosystem: 'npm', name: '@his/portal-kit' }] })
+    expect(refreshes()).toBe(2)
+  })
+
+  it('an expired look stops: nothing more is read and no surface is written (N4)', async () => {
+    const gone = new AbortController()
+    gone.abort()
+    await expect(scanProject(app.deps as never, lib, { hostFor: async (r) => fakeHost(trees.get(r.webUrl) ?? {}), signal: gone.signal })).rejects.toThrow('relations_scan_stopped')
+    expect(await app.deps.db.select().from(projectSurfacesTable()).where(eq(projectSurfacesTable().projectId, lib))).toEqual([])
+    // Stopped while parsing a repository: the parse is refused, the look stops before writing.
+    const mid = new AbortController()
+    const analyze = (i: AnalyzeInput) => (mid.abort(), analyzeRepoIsolated(i, { signal: mid.signal }))
+    await expect(scanProject(app.deps as never, lib, { hostFor: async (r) => fakeHost(trees.get(r.webUrl) ?? {}), signal: mid.signal, analyze })).rejects.toThrow('relations_scan_stopped')
+    expect(await app.deps.db.select().from(projectSurfacesTable()).where(eq(projectSurfacesTable().projectId, lib))).toEqual([])
   })
 })

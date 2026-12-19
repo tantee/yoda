@@ -118,12 +118,32 @@ export async function getSurface(db: Conn, projectId: string): Promise<ProjectSu
   }
 }
 
-async function toViews(db: Conn, rows: RelationRow[]): Promise<RelationView[]> {
+/**
+ * Of `ids`, the projects a reader may see named (re-review of PR #211, N1): active ordinary projects that are listed,
+ * or unlisted ones the reader is a member of (admins: all), the same rule as the directory.
+ */
+async function nameableProjects(db: Conn, me: Me, ids: string[]): Promise<Set<string>> {
+  const unique = [...new Set(ids)]
+  if (!unique.length) return new Set()
+  const live = (await db.select({ id: projects.id }).from(projects).where(and(inArray(projects.id, unique), eq(projects.status, 'active'), eq(projects.kind, 'project')))).map((p) => p.id)
+  if (!live.length || me.isAdmin) return new Set(live)
+  const unlisted = new Set(
+    (await db.select({ id: projectSurfaces.projectId }).from(projectSurfaces).where(and(inArray(projectSurfaces.projectId, live), eq(projectSurfaces.unlisted, true)))).map((r) => r.id),
+  )
+  if (!unlisted.size) return new Set(live)
+  const mine = new Set(
+    (await db.select({ id: projectMembers.projectId }).from(projectMembers).where(and(inArray(projectMembers.projectId, [...unlisted]), eq(projectMembers.personId, me.id)))).map((r) => r.id),
+  )
+  return new Set(live.filter((id) => !unlisted.has(id) || mine.has(id)))
+}
+
+async function toViews(db: Conn, me: Me, rows: RelationRow[]): Promise<RelationView[]> {
   if (!rows.length) return []
   const projectIds = [...new Set(rows.flatMap((r) => [r.consumerProjectId, r.providerProjectId, ...(r.what.alsoClaimedBy ?? [])]))]
   const names = new Map((await db.select({ id: projects.id, name: projects.name }).from(projects).where(inArray(projects.id, projectIds))).map((p) => [p.id, p.name]))
   const contacts = await namesOf(db, rows.flatMap((r) => r.contacts))
   const latest = await latestVersions(db, rows.map((r) => r.providerProjectId))
+  const claimers = await nameableProjects(db, me, rows.flatMap((r) => r.what.alsoClaimedBy ?? []))
   return rows.map((r) => ({
     id: r.id,
     kind: r.kind as RelationKind,
@@ -135,7 +155,7 @@ async function toViews(db: Conn, rows: RelationRow[]): Promise<RelationView[]> {
     evidence: r.evidence,
     contacts: r.contacts.filter((id) => contacts.has(id)).map((id) => ({ id, name: contacts.get(id)! })),
     latestVersion: latest.get(r.providerProjectId) ?? null,
-    alsoClaimedBy: (r.what.alsoClaimedBy ?? []).filter((id) => names.has(id)).map((id) => ({ id, name: names.get(id)! })),
+    alsoClaimedBy: (r.what.alsoClaimedBy ?? []).filter((id) => claimers.has(id) && names.has(id)).map((id) => ({ id, name: names.get(id)! })),
     reason: r.reason,
     createdAt: r.createdAt.toISOString(),
     updatedAt: r.updatedAt.toISOString(),
@@ -151,7 +171,7 @@ export async function projectRelationsTab(db: Db, me: Me, projectId: string): Pr
     .from(projectRelations)
     .where(or(eq(projectRelations.consumerProjectId, projectId), eq(projectRelations.providerProjectId, projectId)))
     .orderBy(asc(projectRelations.createdAt))
-  const views = await toViews(db, rows)
+  const views = await toViews(db, me, rows)
   const shown = (v: RelationView) => v.state === 'proposed' || v.state === 'active'
   const sortWaiting = (a: RelationView, b: RelationView) => Number(b.state === 'proposed') - Number(a.state === 'proposed') || a.provider.name.localeCompare(b.provider.name)
   return {
@@ -268,7 +288,7 @@ export async function declareRelation(deps: RelationDeps, me: Me, fromProjectId:
       .for('update')
     return activate(ctx, me, existing ?? null, { consumer, provider, kind: input.kind, from: fromProjectId, packages: namedPackages(input.packages) })
   })
-  return (await toViews(db, await db.select().from(projectRelations).where(eq(projectRelations.id, id))))[0]!
+  return (await toViews(db, me, await db.select().from(projectRelations).where(eq(projectRelations.id, id))))[0]!
 }
 
 async function activate(
@@ -329,7 +349,7 @@ export async function confirmSuggestion(deps: RelationDeps, me: Me, relationId: 
     if (locked.state !== 'suggested' && locked.state !== 'dismissed') throw invalidState('not_a_suggestion')
     await activate(ctx, me, locked, { consumer: locked.consumerProjectId, provider: locked.providerProjectId, kind: locked.kind as RelationKind, from: side, packages: [] })
   })
-  return (await toViews(deps.db, await deps.db.select().from(projectRelations).where(eq(projectRelations.id, relationId))))[0]!
+  return (await toViews(deps.db, me, await deps.db.select().from(projectRelations).where(eq(projectRelations.id, relationId))))[0]!
 }
 
 /** "Not this": the suggestion is remembered with its evidence and comes back only when the evidence changes. */
@@ -377,7 +397,7 @@ export async function decideRelation(deps: RelationDeps, me: Me, relationId: str
       await tellPms(ctx, other, `${sideName} ปฏิเสธความเชื่อมโยง`, input.reason, dailyKey(row!, 'declined'))
     }
   })
-  return (await toViews(deps.db, await deps.db.select().from(projectRelations).where(eq(projectRelations.id, relationId))))[0]!
+  return (await toViews(deps.db, me, await deps.db.select().from(projectRelations).where(eq(projectRelations.id, relationId))))[0]!
 }
 
 /** Either side's PM ends a relation (or withdraws a proposal). Nothing else changes in either project. */
@@ -399,7 +419,7 @@ export async function endRelation(deps: RelationDeps, me: Me, relationId: string
     const other = side === row!.consumerProjectId ? row!.providerProjectId : row!.consumerProjectId
     await tellPms(ctx, other, `${await projectName(ctx.tx, side)} สิ้นสุดความเชื่อมโยง`, reason, dailyKey(row!, 'ended'))
   })
-  return (await toViews(deps.db, await deps.db.select().from(projectRelations).where(eq(projectRelations.id, relationId))))[0]!
+  return (await toViews(deps.db, me, await deps.db.select().from(projectRelations).where(eq(projectRelations.id, relationId))))[0]!
 }
 
 /** The provider's PM names the contacts other projects' questions go to for this relation (members of the provider). */
@@ -416,7 +436,7 @@ export async function setRelationContacts(deps: RelationDeps, me: Me, relationId
     const [row] = await ctx.tx.update(projectRelations).set({ contacts: [...new Set(personIds)], updatedAt: new Date() }).where(eq(projectRelations.id, relationId)).returning()
     await relationEvent(ctx, 'relation.contacts_changed', row!, { only: side, payload: { contacts: row!.contacts } })
   })
-  return (await toViews(deps.db, await deps.db.select().from(projectRelations).where(eq(projectRelations.id, relationId))))[0]!
+  return (await toViews(deps.db, me, await deps.db.select().from(projectRelations).where(eq(projectRelations.id, relationId))))[0]!
 }
 
 async function requireMembers(tx: Conn, projectId: string, personIds: string[]): Promise<void> {
@@ -448,17 +468,30 @@ export async function patchSurface(deps: RelationDeps, me: Me, projectId: string
       ...(patch.defaultContacts ? { defaultContacts: [...new Set(patch.defaultContacts)] } : {}),
       updatedAt: new Date(),
     }
+    const before = await surfaceRow(ctx.tx, projectId)
     await ctx.tx.insert(projectSurfaces).values({ projectId, ...set }).onConflictDoUpdate({ target: projectSurfaces.projectId, set })
-    // An unlisted project is never suggested (L2): its suggestions, open or dismissed, go on either side.
-    if (patch.unlisted) {
+    // Only a change of the listing acts (re-review of PR #211, N2): the dialog sends `unlisted` on every save.
+    const wasUnlisted = before?.unlisted ?? false
+    const listingChanged = patch.unlisted !== undefined && patch.unlisted !== wasUnlisted
+    // Made unlisted (L2): the suggestions that name it go, open or dismissed: where it is the provider, and `related`
+    // ones on either side. Its own suggestions as a consumer (and its dismissals of them) stay.
+    if (listingChanged && patch.unlisted) {
       await ctx.tx
         .delete(projectRelations)
-        .where(and(or(eq(projectRelations.providerProjectId, projectId), eq(projectRelations.consumerProjectId, projectId)), inArray(projectRelations.state, ['suggested', 'dismissed'])))
+        .where(
+          and(
+            or(eq(projectRelations.providerProjectId, projectId), and(eq(projectRelations.kind, 'related'), eq(projectRelations.consumerProjectId, projectId))),
+            inArray(projectRelations.state, ['suggested', 'dismissed']),
+          ),
+        )
     }
+    // Suggestions are recomputed in a job, not in this request (N2), when what other projects are told changed.
+    const packagesChanged =
+      (patch.manualPackages !== undefined && !sameJson(before?.manualPackages ?? [], set.manualPackages)) ||
+      (patch.hiddenPackages !== undefined && !sameJson([...(before?.hiddenPackages ?? [])].sort(), [...(set.hiddenPackages ?? [])].sort()))
+    if (listingChanged || packagesChanged) ctx.jobs.push({ name: 'relations-refresh', id: 'all' })
     await recordEvent(ctx, { type: 'surface.updated', projectId, workItemId: null, taskId: null, payload: { fields } })
   })
-  // Its own suggestions to listed projects come back from the last look.
-  if (patch.unlisted !== undefined) await refreshSuggestions(deps)
   return getSurface(deps.db, projectId)
 }
 
@@ -486,7 +519,12 @@ export async function scanProject(
   if (!p || p.status !== 'active' || p.kind !== 'project') return
   const repos = await deps.db.select().from(projectRepos).where(eq(projectRepos.projectId, projectId)).orderBy(asc(projectRepos.pathWithNamespace))
   const detected: DetectedRepo[] = []
+  // An expired or stopped job stops here (re-review of PR #211, N4): nothing more is read, parsed or written.
+  const stopped = () => {
+    if (opts.signal?.aborted) throw new Error('relations_scan_stopped')
+  }
   for (const repo of repos) {
+    stopped()
     const host = opts.hostFor ? await opts.hostFor(repo) : await hostForRepo({ ...deps, gitlab: deps.gitlab ?? null }, repo).catch(() => null)
     if (!host) {
       detected.push({ repoId: repo.id, repoPath: repo.pathWithNamespace, hostKey: repoKey(repo.webUrl), webUrl: repo.webUrl, published: [], uses: [], apiRefs: [], apiKinds: [], apiNames: [], files: [], problem: 'not_connected' })
@@ -494,6 +532,7 @@ export async function scanProject(
     }
     detected.push(await scanRepo(host, { repoId: repo.id, repoPath: repo.pathWithNamespace, webUrl: repo.webUrl, hostKey: repoKey(repo.webUrl), ref: repo.defaultBranch, repo: repoRef(repo) }, { signal: opts.signal, analyze: opts.analyze }))
   }
+  stopped()
   await deps.db
     .insert(projectSurfaces)
     .values({ projectId, detected, scannedAt: new Date() })
@@ -588,7 +627,8 @@ export async function refreshSuggestions(deps: WorkDeps): Promise<{ suggested: n
             if (value === key || value.startsWith(`${key}/`)) add({ consumer: s.projectId, provider: repo.projectId, kind: 'calls_api' }, { repoId: r.repoId, repoPath: r.repoPath, path: ref.path, line: ref.line, text: ref.value }, undefined, ref.value, { how: 'repo_url', others: [] })
           }
           if (!ref.host || ownHosts.has(ref.host)) continue
-          const owners = [...hostsOf].filter(([projectId, hosts]) => projectId !== s.projectId && hosts.has(ref.host!)).map(([projectId]) => projectId)
+          // Unlisted projects are never named, not even as another owner of the address (N1).
+          const owners = [...hostsOf].filter(([projectId, hosts]) => projectId !== s.projectId && !unlisted.has(projectId) && hosts.has(ref.host!)).map(([projectId]) => projectId)
           for (const projectId of owners) add({ consumer: s.projectId, provider: projectId, kind: 'calls_api' }, { repoId: r.repoId, repoPath: r.repoPath, path: ref.path, line: ref.line, text: ref.value }, undefined, ref.value, { how: 'app_host', others: owners })
         }
       }
@@ -610,7 +650,7 @@ export async function refreshSuggestions(deps: WorkDeps): Promise<{ suggested: n
     for (const [k, c] of candidates) {
       if (!liveIds.has(c.consumer) || !liveIds.has(c.provider)) continue
       const row = byPair.get(k)
-      const claims = { claims: c.claims, alsoClaimedBy: c.alsoClaimedBy.filter((id) => liveIds.has(id)) }
+      const claims = { claims: c.claims, alsoClaimedBy: c.alsoClaimedBy.filter((id) => liveIds.has(id) && !unlisted.has(id)) }
       const what: RelationWhat = { packages: c.packages, endpoints: c.endpoints, ...claims }
       if (!row) {
         const [r] = await ctx.tx.insert(projectRelations).values({ consumerProjectId: c.consumer, providerProjectId: c.provider, kind: c.kind, state: 'suggested', what, evidence: c.evidence }).returning()

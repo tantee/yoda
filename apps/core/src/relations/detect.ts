@@ -135,10 +135,30 @@ export async function scanRepo(host: ScanHost, input: ScanRepoInput, opts: ScanO
     }
   }
   const out: DetectedRepo = { ...base, files: files.map((f) => f.path) }
-  try {
-    Object.assign(out, await (opts.analyze ?? analyzeRepoIsolated)({ files, repoPath: input.repoPath }))
-  } catch (err) {
-    return { ...out, problem: err instanceof ParseRefused ? err.message : 'parse_failed' }
+  const analyze = opts.analyze ?? ((i: AnalyzeInput) => analyzeRepoIsolated(i, { signal: opts.signal }))
+  const why = (err: unknown) => (err instanceof ParseRefused ? err.message : 'parse_failed')
+  const isLock = (f: { path: string }) => LOCK_ROLES.includes(fileRole(f.path)!)
+  if (!files.some(isLock)) {
+    try {
+      Object.assign(out, await analyze({ files, repoPath: input.repoPath }))
+    } catch (err) {
+      return { ...out, problem: why(err) }
+    }
+  } else {
+    // The manifests first, without the lock files (re-review of PR #211, N3): a lock file too large or too slow to
+    // parse then costs only the resolved versions, not what the repository publishes and uses.
+    let withoutLocks: RepoFindings
+    try {
+      withoutLocks = await analyze({ files: files.filter((f) => !isLock(f)), repoPath: input.repoPath })
+    } catch (err) {
+      return { ...out, problem: why(err) }
+    }
+    try {
+      Object.assign(out, await analyze({ files, repoPath: input.repoPath }))
+    } catch (err) {
+      if (why(err) === 'parse_stopped') return { ...out, problem: 'parse_stopped' }
+      Object.assign(out, withoutLocks, { problem: 'lock_skipped' })
+    }
   }
   if (cut && !out.published.length && !out.uses.length) out.problem = 'partly_read'
   return out

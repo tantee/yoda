@@ -59,14 +59,23 @@ project, waiting on it (phase B), cross talk (phase C) and plans across projects
   repository, its PM added it by hand, the address is its repository or one of its app URLs or environments) and
   warns when another project claims the same package or address; directory cards show the same for each package.
 - **Notifications between projects are limited** to one per pair, kind and event a day (declaring, ending and
-  declaring again does not flood the other side's PMs). A project made unlisted loses its suggestions on both sides,
-  dismissed ones too, and a dismissed suggestion cannot be confirmed towards a project that is now unlisted.
+  declaring again does not flood the other side's PMs). A project made unlisted is no longer suggested to others
+  (dismissed suggestions too), and a dismissed suggestion cannot be confirmed towards a project that is now unlisted;
+  its own suggestions as a user of others, and what it dismissed, stay.
+- **An unlisted project stays out of sight** (re-review of PR #211). It is never named as "also claimed by" a package
+  or address to anyone outside it, neither when suggestions are worked out nor when they are shown. Saving its
+  settings again changes nothing; suggestions are worked out again in a job (`relations-refresh`), and only when the
+  listing or the published packages changed.
+- **Large lock files cost only versions.** A `pnpm-lock.yaml` is read without its package sections and once for all
+  its apps; when a lock file still cannot be read in time or memory, the packages published and used are kept without
+  their versions (*lock file ใหญ่หรือช้าเกินไป*). A look that runs past its job's time stops reading, parsing and
+  writing; a look a PM asks for (or a newly linked repository) is not folded into a push's delayed look.
 - **Upgrade note: every active project appears in the directory once this release runs** (D5): its name,
   description, aliases, PMs and published packages, to all staff. Before or right after upgrading, PMs (or an admin)
   of sensitive projects mark them *ไม่แสดงในทำเนียบ* in the relations tab; see the staff guide.
 - API: `GET /directory[?q=]`, `GET /directory/:id`; `GET|POST /projects/:id/relations`, `POST
   /projects/:id/relations/scan`; `GET|PATCH /projects/:id/surface`; `POST /relations/:id/confirm|dismiss|decide|end`,
-  `PUT /relations/:id/contacts`. Jobs `relations-scan` (per project) and `relations-weekly` (Sunday 05:30).
+  `PUT /relations/:id/contacts`. Jobs `relations-scan` (per project), `relations-refresh` and `relations-weekly` (Sunday 05:30).
 
 ## 1.103.0 — 2026-12-19
 

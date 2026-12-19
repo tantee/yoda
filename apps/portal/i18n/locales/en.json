@@ -12599,7 +12599,9 @@
       "partly_read": "large repository, partly read",
       "parse_timeout": "parsing took too long, skipped",
       "too_large": "files too large to parse",
-      "parse_failed": "the files could not be parsed"
+      "parse_failed": "the files could not be parsed",
+      "lock_skipped": "lock file too large or slow; versions in use not shown",
+      "parse_stopped": "the look was stopped; it runs again next time"
     },
     "surface": {
       "title": "What this project publishes",

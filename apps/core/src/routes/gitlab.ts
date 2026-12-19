@@ -208,7 +208,7 @@ export function gitlabRoutes(app: FastifyInstance): void {
     }
     // Work across projects (1.105.0): what the new repository publishes and uses (relation suggestions).
     try {
-      await app.deps.jobs.send('relations-scan', { id })
+      await app.deps.jobs.send('relations-scan', { id: `now:${id}` })
     } catch (err) {
       console.error(`jobs: failed to send relations-scan ${id}`, err)
     }
@@ -307,7 +307,7 @@ export function gitlabRoutes(app: FastifyInstance): void {
         })
       }
       // Work across projects (1.105.0): what the project publishes and uses without that repository.
-      ctx.jobs.push({ name: 'relations-scan', id })
+      ctx.jobs.push({ name: 'relations-scan', id: `now:${id}` })
       return latestMergedMrs(tx, linked.map((l) => l.id))
     })
     await queueMrEffects(effects)

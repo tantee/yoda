@@ -32,9 +32,25 @@ function workerFile(): URL {
 let running = 0
 const waiting: (() => void)[] = []
 
-async function slot<T>(work: () => Promise<T>): Promise<T> {
+/** Waits for the worker's place; an aborted wait leaves the queue (re-review of PR #211, N4) and never runs. */
+async function slot<T>(work: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (signal?.aborted) throw new ParseRefused('parse_stopped')
   if (running < PARSE_WORKERS_MAX && !waiting.length) running++
-  else await new Promise<void>((go) => waiting.push(go))
+  else {
+    await new Promise<void>((go, stop) => {
+      const turn = () => {
+        signal?.removeEventListener('abort', leave)
+        go()
+      }
+      const leave = () => {
+        const i = waiting.indexOf(turn)
+        if (i !== -1) waiting.splice(i, 1)
+        stop(new ParseRefused('parse_stopped'))
+      }
+      waiting.push(turn)
+      signal?.addEventListener('abort', leave, { once: true })
+    })
+  }
   try {
     return await work()
   } finally {
@@ -47,7 +63,7 @@ async function slot<T>(work: () => Promise<T>): Promise<T> {
   }
 }
 
-function inWorker(input: AnalyzeInput, timeoutMs: number): Promise<RepoFindings> {
+function inWorker(input: AnalyzeInput, timeoutMs: number, signal?: AbortSignal): Promise<RepoFindings> {
   return new Promise((resolve, reject) => {
     const worker = new Worker(workerFile(), { resourceLimits: { maxOldGenerationSizeMb: 256, maxYoungGenerationSizeMb: 32 }, env: {} })
     let done = false
@@ -59,6 +75,7 @@ function inWorker(input: AnalyzeInput, timeoutMs: number): Promise<RepoFindings>
       fn()
     }
     const timer = setTimeout(() => finish(() => reject(new ParseRefused('parse_timeout'))), timeoutMs)
+    signal?.addEventListener('abort', () => finish(() => reject(new ParseRefused('parse_stopped'))), { once: true })
     worker.once('message', (m: { ok: true; findings: RepoFindings } | { ok: false }) => finish(() => (m.ok ? resolve(m.findings) : reject(new ParseRefused('parse_failed')))))
     worker.once('error', (err: Error & { code?: string }) => finish(() => reject(new ParseRefused(err.code === 'ERR_WORKER_OUT_OF_MEMORY' ? 'too_large' : 'parse_failed'))))
     worker.once('exit', () => finish(() => reject(new ParseRefused('parse_failed'))))
@@ -67,6 +84,6 @@ function inWorker(input: AnalyzeInput, timeoutMs: number): Promise<RepoFindings>
 }
 
 /** What one repository's files say, parsed in the worker; rejects with `ParseRefused` (`parse_timeout`, `too_large`, `parse_failed`). */
-export function analyzeRepoIsolated(input: AnalyzeInput, opts: { timeoutMs?: number } = {}): Promise<RepoFindings> {
-  return slot(() => inWorker(input, opts.timeoutMs ?? parseBudgetMs(input.files.length)))
+export function analyzeRepoIsolated(input: AnalyzeInput, opts: { timeoutMs?: number; signal?: AbortSignal } = {}): Promise<RepoFindings> {
+  return slot(() => inWorker(input, opts.timeoutMs ?? parseBudgetMs(input.files.length), opts.signal), opts.signal)
 }

@@ -60,7 +60,7 @@ import { topUpSeries } from '../meetings/series.js'
 import { timesheetReminders } from '../timesheet/reminders.js'
 import { importRunnerTask } from '../workspace/screens.js'
 import { hrDeadlineReminders } from '../staff/cycles.js'
-import { scanProject } from '../relations/service.js'
+import { refreshSuggestions, scanProject } from '../relations/service.js'
 import { projects } from '../db/schema.js'
 import { and, eq } from 'drizzle-orm'
 
@@ -144,7 +144,12 @@ export async function registerJobHandlers(deps: Pick<AppDeps, 'db' | 'ai' | 'bus
     if (n) console.info(`request-deferred-due: ${n} request(s) back in the inbox`)
   })
   // Work across projects (1.105.0): what a project's repositories publish and use; then every relation suggestion.
-  await deps.jobs.work('relations-scan', (run) => scanProject(deps, run.id, { signal: run.signal }))
+  // `now:<project>`: a look a person asked for (scan now, a repository linked) has its own singleton key, so a push's
+  // delayed look queued for the same project does not absorb it (re-review of PR #211, nit).
+  await deps.jobs.work('relations-scan', (run) => scanProject(deps, run.id.replace(/^now:/, ''), { signal: run.signal }))
+  await deps.jobs.work('relations-refresh', async () => {
+    await refreshSuggestions(deps)
+  })
   await deps.jobs.work('relations-weekly', async () => {
     const rows = await deps.db.select({ id: projects.id }).from(projects).where(and(eq(projects.status, 'active'), eq(projects.kind, 'project')))
     for (const p of rows) await deps.jobs.send('relations-scan', { id: p.id })

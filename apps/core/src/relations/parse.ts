@@ -150,77 +150,129 @@ export function parsePackageJson(text: string): NpmManifest | null {
   return { name, version: typeof j.version === 'string' ? version(j.version) : null, private: j.private === true, deps }
 }
 
-/** Resolved versions from a lock file, by package name; `importer` is the package.json folder relative to the lock's. */
-export function lockVersions(role: 'npm-lock' | 'pnpm-lock' | 'yarn-lock', text: string, importer: string): Map<string, string> {
+/**
+ * pnpm-lock.yaml without its `packages:` and `snapshots:` sections (re-review of PR #211, N3): the resolved versions
+ * per importer are in `importers:` (or, in a single-project lock of pnpm 5/6, the top-level dependency maps), and
+ * the package sections are most of a large lock's size. One pass over the line starts.
+ */
+export function pnpmLockHead(text: string): string {
+  let out = ''
+  let keep = true
+  let from = 0
+  for (let start = 0; start < text.length; ) {
+    const end = text.indexOf('\n', start)
+    const stop = end === -1 ? text.length : end + 1
+    const c = text[start]
+    if (c !== undefined && c !== ' ' && c !== '\t' && c !== '#' && c !== '\n' && c !== '\r') {
+      // A top-level key: the section it opens is kept unless it is a package section.
+      const key = text.slice(start, Math.min(stop, start + 20))
+      const next = !(key.startsWith('packages:') || key.startsWith('snapshots:'))
+      if (next !== keep) {
+        if (keep) out += text.slice(from, start)
+        else from = start
+        keep = next
+      }
+    }
+    start = stop
+  }
+  return keep ? out + text.slice(from) : out
+}
+
+/** A lock file parsed once (N3): every importer's versions are read from it, not from a new parse. */
+export type ParsedLock =
+  | { role: 'npm-lock'; packages: Record<string, { version?: string }>; dependencies: Record<string, { version?: string }> }
+  | { role: 'pnpm-lock'; doc: ({ importers?: Record<string, Record<string, unknown>> } & Record<string, unknown>) | null }
+  | { role: 'yarn-lock'; versions: Map<string, string> }
+
+export function parseLock(role: 'npm-lock' | 'pnpm-lock' | 'yarn-lock', text: string): ParsedLock {
+  try {
+    if (role === 'npm-lock') {
+      const j = JSON.parse(text) as { packages?: Record<string, { version?: string }>; dependencies?: Record<string, { version?: string }> }
+      return { role, packages: j?.packages ?? {}, dependencies: j?.dependencies ?? {} }
+    }
+    if (role === 'pnpm-lock') return { role, doc: (parseYaml(pnpmLockHead(text), { maxAliasCount: 100 }) as Extract<ParsedLock, { role: 'pnpm-lock' }>['doc']) ?? null }
+    // yarn.lock (classic and berry): a header of `name@range` specs, then a `version` line; no importers.
+    const versions = new Map<string, string>()
+    let names: string[] = []
+    for (const line of text.split('\n')) {
+      if (line.length > 4000) {
+        names = []
+        continue
+      }
+      if (/^\S/.test(line) && line.trimEnd().endsWith(':')) {
+        names = line
+          .trimEnd()
+          .slice(0, -1)
+          .split(',')
+          .slice(0, 50)
+          .map((s) => {
+            let t = s.trim()
+            if (t.startsWith('"')) t = t.slice(1)
+            if (t.endsWith('"')) t = t.slice(0, -1)
+            const at = t.lastIndexOf('@')
+            return at > 0 ? t.slice(0, at) : t
+          })
+          .filter(Boolean)
+      } else {
+        const m = line.match(/^[ \t]+version:?[ \t]+"?([^"\s]+)"?/)
+        if (m && names.length) {
+          for (const n of names) {
+            const ver = version(m[1])
+            if (ver && !versions.has(n) && isPackageName('npm', n)) versions.set(n, ver)
+          }
+          names = []
+        }
+      }
+    }
+    return { role, versions }
+  } catch {
+    // An unreadable lock file resolves nothing.
+    return role === 'npm-lock' ? { role, packages: {}, dependencies: {} } : role === 'pnpm-lock' ? { role, doc: null } : { role, versions: new Map() }
+  }
+}
+
+/** Resolved versions for one importer (the package.json folder relative to the lock's), by package name. */
+export function lockVersionsFor(lock: ParsedLock, importer: string): Map<string, string> {
+  if (lock.role === 'yarn-lock') return lock.versions
   const out = new Map<string, string>()
   const set = (name: string, v: string) => {
     const ver = version(v)
     if (ver && !out.has(name) && isPackageName('npm', name)) out.set(name, ver)
   }
-  try {
-    if (role === 'npm-lock') {
-      const j = JSON.parse(text) as { packages?: Record<string, { version?: string }>; dependencies?: Record<string, { version?: string }> }
-      const prefix = importer ? `${importer}/node_modules/` : 'node_modules/'
-      // The importer's own node_modules first, then the root's (hoisted).
-      for (const [k, v] of Object.entries(j.packages ?? {})) {
-        if (typeof v?.version !== 'string') continue
-        if (k.startsWith(prefix) && !k.slice(prefix.length).includes('/node_modules/')) set(k.slice(prefix.length), v.version)
-      }
-      for (const [k, v] of Object.entries(j.packages ?? {})) {
-        if (typeof v?.version !== 'string' || !k.startsWith('node_modules/')) continue
-        const name = k.slice('node_modules/'.length)
-        if (!name.includes('/node_modules/')) set(name, v.version)
-      }
-      for (const [k, v] of Object.entries(j.dependencies ?? {})) if (typeof v?.version === 'string') set(k, v.version)
-    } else if (role === 'pnpm-lock') {
-      const y = parseYaml(text, { maxAliasCount: 100 }) as { importers?: Record<string, Record<string, unknown>> } & Record<string, unknown>
-      const block = y?.importers ? y.importers[importer || '.'] : importer ? undefined : y
-      for (const field of ['dependencies', 'devDependencies', 'optionalDependencies']) {
-        const d = (block as Record<string, unknown> | undefined)?.[field]
-        if (!d || typeof d !== 'object') continue
-        for (const [name, v] of Object.entries(d as Record<string, unknown>)) {
-          const raw = typeof v === 'string' ? v : typeof v === 'object' && v && typeof (v as { version?: unknown }).version === 'string' ? (v as { version: string }).version : null
-          if (!raw) continue
-          // `2.4.0(vue@3.5.0)` → `2.4.0`; `link:../x` and workspace links have no version.
-          const paren = raw.indexOf('(')
-          set(name, paren === -1 ? raw : raw.slice(0, paren))
-        }
-      }
-    } else {
-      // yarn.lock (classic and berry): a header of `name@range` specs, then a `version` line.
-      let names: string[] = []
-      for (const line of text.split('\n')) {
-        if (line.length > 4000) {
-          names = []
-          continue
-        }
-        if (/^\S/.test(line) && line.trimEnd().endsWith(':')) {
-          names = line
-            .trimEnd()
-            .slice(0, -1)
-            .split(',')
-            .slice(0, 50)
-            .map((s) => {
-              let t = s.trim()
-              if (t.startsWith('"')) t = t.slice(1)
-              if (t.endsWith('"')) t = t.slice(0, -1)
-              const at = t.lastIndexOf('@')
-              return at > 0 ? t.slice(0, at) : t
-            })
-            .filter(Boolean)
-        } else {
-          const m = line.match(/^[ \t]+version:?[ \t]+"?([^"\s]+)"?/)
-          if (m && names.length) {
-            for (const n of names) set(n, m[1]!)
-            names = []
-          }
-        }
-      }
+  if (lock.role === 'npm-lock') {
+    const prefix = importer ? `${importer}/node_modules/` : 'node_modules/'
+    // The importer's own node_modules first, then the root's (hoisted).
+    for (const [k, v] of Object.entries(lock.packages)) {
+      if (typeof v?.version !== 'string') continue
+      if (k.startsWith(prefix) && !k.slice(prefix.length).includes('/node_modules/')) set(k.slice(prefix.length), v.version)
     }
-  } catch {
-    // An unreadable lock file resolves nothing.
+    for (const [k, v] of Object.entries(lock.packages)) {
+      if (typeof v?.version !== 'string' || !k.startsWith('node_modules/')) continue
+      const name = k.slice('node_modules/'.length)
+      if (!name.includes('/node_modules/')) set(name, v.version)
+    }
+    for (const [k, v] of Object.entries(lock.dependencies)) if (typeof v?.version === 'string') set(k, v.version)
+    return out
+  }
+  const y = lock.doc
+  const block = y?.importers ? y.importers[importer || '.'] : importer ? undefined : y
+  for (const field of ['dependencies', 'devDependencies', 'optionalDependencies']) {
+    const d = (block as Record<string, unknown> | undefined)?.[field]
+    if (!d || typeof d !== 'object') continue
+    for (const [name, v] of Object.entries(d as Record<string, unknown>)) {
+      const raw = typeof v === 'string' ? v : typeof v === 'object' && v && typeof (v as { version?: unknown }).version === 'string' ? (v as { version: string }).version : null
+      if (!raw) continue
+      // `2.4.0(vue@3.5.0)` → `2.4.0`; `link:../x` and workspace links have no version.
+      const paren = raw.indexOf('(')
+      set(name, paren === -1 ? raw : raw.slice(0, paren))
+    }
   }
   return out
+}
+
+/** Resolved versions from a lock file, by package name; `importer` is the package.json folder relative to the lock's. */
+export function lockVersions(role: 'npm-lock' | 'pnpm-lock' | 'yarn-lock', text: string, importer: string): Map<string, string> {
+  return lockVersionsFor(parseLock(role, text), importer)
 }
 
 /* ---------- XML (Maven) without regex backtracking ---------- */
@@ -516,15 +568,15 @@ export function analyzeRepo(input: AnalyzeInput): RepoFindings {
   const names = new Set<string>()
   // Lock files by folder, nearest first when a package.json resolves its versions (parsed once each).
   const locks = [...texts.keys()].filter((p) => LOCK_ROLES.includes(fileRole(p)!))
-  const lockCache = new Map<string, Map<string, string>>()
+  // Each lock file is parsed once, then read per importer (N3).
+  const parsed = new Map<string, ParsedLock>()
   const lockFor = (dir: string): Map<string, string> => {
     for (let d: string | null = dir; d !== null; d = d ? dirOf(d) : null) {
       const lock = locks.find((p) => dirOf(p) === d)
       if (lock) {
         const rel = d ? dir.slice(d.length).replace(/^\//, '') : dir
-        const key = `${lock}|${rel}`
-        if (!lockCache.has(key)) lockCache.set(key, lockVersions(fileRole(lock) as 'npm-lock' | 'pnpm-lock' | 'yarn-lock', texts.get(lock)!, rel))
-        return lockCache.get(key)!
+        if (!parsed.has(lock)) parsed.set(lock, parseLock(fileRole(lock) as 'npm-lock' | 'pnpm-lock' | 'yarn-lock', texts.get(lock)!))
+        return lockVersionsFor(parsed.get(lock)!, rel)
       }
       if (!d) break
     }
