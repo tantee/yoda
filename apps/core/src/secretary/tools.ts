@@ -592,7 +592,7 @@ function staffTools(deps: ToolDeps, me: Me, pending: PendingAction[], scope: Too
   if (!scope.requesterVisible && !scope.hideStaffNames) {
     Object.assign(tools, serverTools(db, me, pending, { projectId: scope.projectId, conversationId: scope.conversationId }, guarded, (m) => new ToolRefusal(m)))
   }
-  // Work across projects (1.105.0): the project directory, by name, package or API type (directory cards only).
+  // Work across projects (1.104.0): the project directory, by name, package or API type (directory cards only).
   if (!scope.requesterVisible && !scope.hideStaffNames) Object.assign(tools, relationTools(db, me, { threadProjectId: scope.projectId }))
   // The person's to-do spans all their projects: personal chat only.
   if (scope.projectId) delete tools.my_todo

@@ -67,15 +67,18 @@ function inWorker(input: AnalyzeInput, timeoutMs: number, signal?: AbortSignal):
   return new Promise((resolve, reject) => {
     const worker = new Worker(workerFile(), { resourceLimits: { maxOldGenerationSizeMb: 256, maxYoungGenerationSizeMb: 32 }, env: {} })
     let done = false
+    const onAbort = () => finish(() => reject(new ParseRefused('parse_stopped')))
     const finish = (fn: () => void) => {
       if (done) return
       done = true
       clearTimeout(timer)
+      // The job's signal outlives this parse: its listener goes with it (re-review 2 of PR #211, nit).
+      signal?.removeEventListener('abort', onAbort)
       void worker.terminate()
       fn()
     }
     const timer = setTimeout(() => finish(() => reject(new ParseRefused('parse_timeout'))), timeoutMs)
-    signal?.addEventListener('abort', () => finish(() => reject(new ParseRefused('parse_stopped'))), { once: true })
+    signal?.addEventListener('abort', onAbort, { once: true })
     worker.once('message', (m: { ok: true; findings: RepoFindings } | { ok: false }) => finish(() => (m.ok ? resolve(m.findings) : reject(new ParseRefused('parse_failed')))))
     worker.once('error', (err: Error & { code?: string }) => finish(() => reject(new ParseRefused(err.code === 'ERR_WORKER_OUT_OF_MEMORY' ? 'too_large' : 'parse_failed'))))
     worker.once('exit', () => finish(() => reject(new ParseRefused('parse_failed'))))

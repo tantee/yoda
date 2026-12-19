@@ -17,7 +17,7 @@ const TIMESHEET = item('timesheet', '/timesheet', 'mdi-clock-edit-outline')
 /** ปฏิทิน (1.68.0): my meetings and dates. */
 const CALENDAR = item('calendar', '/calendar', 'mdi-calendar-month-outline')
 const PROJECTS = item('projects', '/projects', 'mdi-folder-outline')
-/** ทำเนียบโครงการ (1.105.0): every project's card, search by name, package or API type. */
+/** ทำเนียบโครงการ (1.104.0): every project's card, search by name, package or API type. */
 const PROJECT_DIRECTORY = item('projectDirectory', '/directory', 'mdi-book-open-page-variant-outline')
 /** The department's shared space (งานส่วนกลาง, 1.43.0): `/shared` opens it. Its icon is SHARED_SPACE_ICON. */
 const SHARED = item('shared', '/shared', 'mdi-folder-account-outline')

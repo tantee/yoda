@@ -109,7 +109,7 @@ export const SCHEDULES: Partial<Record<JobName, string>> = {
   'hr-evidence-retention': '40 3 * * *',
   // After midnight Bangkok: what is still open the day after the last day to submit is submitted as it stands.
   'hr-assessment-autosubmit': '20 0 * * *',
-  // Work across projects (1.105.0): every project's repositories looked at again on Sunday morning (relation suggestions).
+  // Work across projects (1.104.0): every project's repositories looked at again on Sunday morning (relation suggestions).
   'relations-weekly': '30 5 * * 0',
 }
 
@@ -201,7 +201,7 @@ export const POLICY: Partial<Record<JobName, 'exclusive' | 'stately'>> = {
   'step-log-retention': 'exclusive',
   // One import of a runner task's pages at a time (= agent task id; security review of PR #181, M2).
   'workspace-runner-import': 'exclusive',
-  // Work across projects (1.105.0): one look per project (= project id) running, one queued behind it (a burst of pushes).
+  // Work across projects (1.104.0): one look per project (= project id) running, one queued behind it (a burst of pushes).
   'relations-scan': 'stately',
   'relations-weekly': 'exclusive',
   // Suggestions recomputed after a project's listing or packages changed (re-review of PR #211, N2): one at a time.

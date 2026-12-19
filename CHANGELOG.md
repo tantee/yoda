@@ -4,11 +4,11 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
-## 1.105.0 — 2026-12-20
+## 1.104.0 — 2026-12-20
 
 **Work across projects, phase A: relations between projects, what a project publishes, and the project directory**
 ([design](docs/design/2026-12-19-cross-project.md), owner decisions D1–D14 as recommended). Migration
-`0113_cross_project_relations` (two new tables, one notification kind); no runner change. Requests to another
+`0112_cross_project_relations` (two new tables, one notification kind); no runner change. Requests to another
 project, waiting on it (phase B), cross talk (phase C) and plans across projects (phase D) come later.
 
 - **Relations (ความเชื่อมโยง).** A new tab on the project page lists the projects this one **uses** (ใช้ไลบรารี: it
@@ -69,7 +69,8 @@ project, waiting on it (phase B), cross talk (phase C) and plans across projects
 - **Large lock files cost only versions.** A `pnpm-lock.yaml` is read without its package sections and once for all
   its apps; when a lock file still cannot be read in time or memory, the packages published and used are kept without
   their versions (*lock file ใหญ่หรือช้าเกินไป*). A look that runs past its job's time stops reading, parsing and
-  writing; a look a PM asks for (or a newly linked repository) is not folded into a push's delayed look.
+  writing; a look a PM asks for (or a newly linked repository) is not folded into a push's delayed look. One look per
+  project runs at a time across instances (a lock per project); a look that finds another one running waits for it.
 - **Upgrade note: every active project appears in the directory once this release runs** (D5): its name,
   description, aliases, PMs and published packages, to all staff. Before or right after upgrading, PMs (or an admin)
   of sensitive projects mark them *ไม่แสดงในทำเนียบ* in the relations tab; see the staff guide.

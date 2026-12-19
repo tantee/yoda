@@ -3,7 +3,7 @@ import type { DirectoryCard } from '@yoda/shared'
 import { CONTRACT_KIND_LABEL, directoryGroups, RELATION_KIND_ICON } from '~/utils/relations'
 
 /**
- * ทำเนียบโครงการ (work across projects phase A, 1.105.0, D5): every active project's card for staff: description, PMs,
+ * ทำเนียบโครงการ (work across projects phase A, 1.104.0, D5): every active project's card for staff: description, PMs,
  * contacts, the packages it publishes, its API kinds, its latest release and its relations. Search by name, alias,
  * package or GraphQL type. A project page stays with its members; the card is all others see.
  */

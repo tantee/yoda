@@ -1159,7 +1159,7 @@ export const EventType = z.enum([
    */
   'request.filed', 'request.edited', 'request.state_changed', 'request.asked', 'request.answered', 'request.converted', 'work_item.intake_by_triage',
   /**
-   * Work across projects phase A (1.105.0, docs/design/2026-12-19-cross-project.md §11): a relation's life, recorded on
+   * Work across projects phase A (1.104.0, docs/design/2026-12-19-cross-project.md §11): a relation's life, recorded on
    * both projects' timelines (payload `{ relationId, kind, consumerProjectId, providerProjectId, otherProjectId }`;
    * the reason as the event reason): Yoda suggested it from the repositories, the consumer's PM dismissed it or
    * declared it (`proposed`, or `activated` at once for a library open to consumers), the provider's PM accepted

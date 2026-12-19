@@ -1,5 +1,6 @@
 import type { DirectoryCard, ProjectRelations, ProjectSurface, RelationView } from '@yoda/shared'
 import { and, eq } from 'drizzle-orm'
+import { getEventListeners } from 'node:events'
 import type { FastifyInstance } from 'fastify'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { HostError } from '../src/code-hosts/host.js'
@@ -15,7 +16,7 @@ import { makeProject } from './defect-fixtures.js'
 import { resetDb, testDb } from './helpers.js'
 import { auth, login, makeApp, type Who } from './support.js'
 
-/** Work across projects phase A (1.105.0): detection, suggestions, relations, the surface and the directory. Local fixtures only. */
+/** Work across projects phase A (1.104.0): detection, suggestions, relations, the surface and the directory. Local fixtures only. */
 
 /** A fake code host over an in-memory file tree (no network). */
 function fakeHost(files: Record<string, string>, reads: string[] = []): ScanHost {
@@ -270,6 +271,10 @@ describe('detection under attack (security review of PR #211)', () => {
     await expect(p).rejects.toEqual(new ParseRefused('parse_stopped'))
     // The slots are free again.
     expect(await analyzeRepoIsolated(input)).toMatchObject({ published: [{ name: 'a-lib' }] })
+    // A parse that finishes leaves no listener on the job's signal (re-review 2, nit).
+    const job = new AbortController()
+    for (let i = 0; i < 3; i++) await analyzeRepoIsolated(input, { signal: job.signal })
+    expect(getEventListeners(job.signal, 'abort')).toHaveLength(0)
   })
 })
 
@@ -603,6 +608,35 @@ describe('relations between projects', () => {
     // A change of what it publishes does refresh.
     await save({ manualPackages: [{ ecosystem: 'npm', name: '@his/portal-kit' }] })
     expect(refreshes()).toBe(2)
+  })
+
+  it('one look per project at a time: a second look finds it busy, or as a job waits for it (R2)', async () => {
+    let release!: () => void
+    const gate = new Promise<void>((r) => (release = r))
+    let entered!: () => void
+    const inside = new Promise<void>((r) => (entered = r))
+    const first = scanProject(app.deps as never, lib, { hostFor: async (r) => (entered(), await gate, fakeHost(trees.get(r.webUrl) ?? {})) })
+    await inside
+    expect(await scanProject(app.deps as never, lib, { hostFor: async () => { throw new Error('must not read') } })).toBe('busy')
+    // Another project is not held up.
+    expect(await scan(portal)).toBeUndefined()
+    // The job waits instead: it reads only after the first look is done (and a stopped job stops waiting).
+    const order: string[] = []
+    const second = scanProject(app.deps as never, lib, { wait: true, hostFor: async (r) => (order.push('second'), fakeHost(trees.get(r.webUrl) ?? {})) })
+    const gone = new AbortController()
+    const third = scanProject(app.deps as never, lib, { wait: true, signal: gone.signal, hostFor: async () => { throw new Error('must not read') } })
+    gone.abort()
+    await expect(third).rejects.toThrow('relations_scan_stopped')
+    await new Promise((r) => setTimeout(r, 700))
+    expect(order).toEqual([])
+    order.push('first done')
+    release()
+    expect(await first).toBeUndefined()
+    expect(await second).toBeUndefined()
+    expect(order).toEqual(['first done', 'second'])
+    expect(await app.deps.db.select().from(projectSurfacesTable()).where(eq(projectSurfacesTable().projectId, lib))).toHaveLength(1)
+    // Free again once the first look is done.
+    expect(await scan(lib)).toBeUndefined()
   })
 
   it('an expired look stops: nothing more is read and no surface is written (N4)', async () => {

@@ -131,7 +131,7 @@ async function onPush(ctx: WorkCtx, e: z.infer<typeof PushEvent>, scope: RepoSco
     if (!branch || e.ref !== `refs/heads/${branch}`) continue
     await markSourcesChanged(ctx.tx, repo, files)
     await markInfraSourcesChanged(ctx, repo, files)
-    // Work across projects (1.105.0): a changed manifest or contract is looked at again (relation suggestions).
+    // Work across projects (1.104.0): a changed manifest or contract is looked at again (relation suggestions).
     if (touchesRelationFiles(files)) ctx.jobs.push({ name: 'relations-scan', id: repo.projectId, opts: { startAfterSeconds: RELATIONS_SCAN_DEBOUNCE_SECONDS } })
   }
   return OK

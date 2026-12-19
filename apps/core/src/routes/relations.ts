@@ -25,7 +25,7 @@ const DirectoryQuery = z.object({ q: z.string().trim().max(200).optional() })
 const SideBody = z.object({ asProjectId: z.string().uuid().optional() }).default({})
 
 /**
- * Work across projects phase A (1.105.0, docs/design/2026-12-19-cross-project.md §4, §8, §11): the project directory
+ * Work across projects phase A (1.104.0, docs/design/2026-12-19-cross-project.md §4, §8, §11): the project directory
  * for staff, a project's relations tab (members and admins), relations declared, confirmed, accepted, declined, ended,
  * and what a project publishes (its PM).
  */

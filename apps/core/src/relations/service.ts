@@ -23,7 +23,7 @@ import {
 import { and, asc, eq, inArray, or, sql } from 'drizzle-orm'
 import { forbidden, HttpError, invalidState, notFound } from '../auth/plugin.js'
 import { hostForRepo, repoRef, type CodeHostDeps } from '../code-hosts/connections.js'
-import type { Db, Tx } from '../db/client.js'
+import { pgClient, type Db, type Tx } from '../db/client.js'
 import { deployEnvironments, people, projectAppUrls, projectMembers, projectRelations, projectRepos, projects, projectSurfaces, projectTestEnvironments, releases } from '../db/schema.js'
 import { notify } from '../notifications/service.js'
 import { canManageProject } from '../projects/access.js'
@@ -502,17 +502,50 @@ const dedupeBy = <T>(list: T[], key: (t: T) => string): T[] => {
 
 /* ---------- looking at the repositories ---------- */
 
+/** How often a look waiting for another look of the same project checks the lock (R2). */
+const SCAN_LOCK_POLL_MS = 500
+
 /** A repository's identity across projects: its web address, without a trailing slash or `.git`, lower case. */
 export const repoKey = (webUrl: string) => webUrl.trim().replace(/\.git$/i, '').replace(/\/+$/, '').toLowerCase()
 
 /**
  * Looks at every linked repository of a project (the `relations-scan` job: when a repository is linked, when a push
  * touches a manifest, weekly, or when its PM asks), stores what it found, then refreshes every suggestion.
+ * One look per project at a time, across instances (re-review 2 of PR #211, R2): a look asked for (`now:<id>`) and a
+ * push's look (`<id>`) have their own job keys, so they hold a session advisory lock on a connection of its own (no
+ * transaction stays open over the host calls). With `wait` (the job), a look that finds another one running waits for
+ * it (checking every half second, until its job is stopped), then looks: what was asked for is looked at after the
+ * running look, never at the same time. Without `wait`, `busy`.
  */
 export async function scanProject(
   deps: RelationDeps,
   projectId: string,
-  opts: { hostFor?: (repo: typeof projectRepos.$inferSelect) => Promise<ScanHost | null> } & Pick<ScanOptions, 'signal' | 'analyze'> = {},
+  opts: { hostFor?: (repo: typeof projectRepos.$inferSelect) => Promise<ScanHost | null>; wait?: boolean } & Pick<ScanOptions, 'signal' | 'analyze'> = {},
+): Promise<'busy' | void> {
+  const key = `yoda.relations-scan:${projectId}`
+  const conn = await pgClient(deps.db).reserve()
+  try {
+    for (;;) {
+      const [row] = await conn`select pg_try_advisory_lock(hashtext(${key})::bigint) as ok`
+      if (row?.ok === true) break
+      if (!opts.wait) return 'busy'
+      if (opts.signal?.aborted) throw new Error('relations_scan_stopped')
+      await new Promise((r) => setTimeout(r, SCAN_LOCK_POLL_MS))
+    }
+    try {
+      await scanProjectLocked(deps, projectId, opts)
+    } finally {
+      await conn`select pg_advisory_unlock(hashtext(${key})::bigint)`.catch(() => undefined)
+    }
+  } finally {
+    conn.release()
+  }
+}
+
+async function scanProjectLocked(
+  deps: RelationDeps,
+  projectId: string,
+  opts: { hostFor?: (repo: typeof projectRepos.$inferSelect) => Promise<ScanHost | null> } & Pick<ScanOptions, 'signal' | 'analyze'>,
 ): Promise<void> {
   const [p] = await deps.db.select({ id: projects.id, status: projects.status, kind: projects.kind }).from(projects).where(eq(projects.id, projectId))
   // An archived project and the shared space are never suggested: no look (L3).

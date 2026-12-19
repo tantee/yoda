@@ -143,10 +143,13 @@ export async function registerJobHandlers(deps: Pick<AppDeps, 'db' | 'ai' | 'bus
     const n = await returnDueDeferred(deps)
     if (n) console.info(`request-deferred-due: ${n} request(s) back in the inbox`)
   })
-  // Work across projects (1.105.0): what a project's repositories publish and use; then every relation suggestion.
+  // Work across projects (1.104.0): what a project's repositories publish and use; then every relation suggestion.
   // `now:<project>`: a look a person asked for (scan now, a repository linked) has its own singleton key, so a push's
   // delayed look queued for the same project does not absorb it (re-review of PR #211, nit).
-  await deps.jobs.work('relations-scan', (run) => scanProject(deps, run.id.replace(/^now:/, ''), { signal: run.signal }))
+  // One look per project at a time (R2): a look that finds another one of the project running waits for it.
+  await deps.jobs.work('relations-scan', async (run) => {
+    await scanProject(deps, run.id.replace(/^now:/, ''), { signal: run.signal, wait: true })
+  })
   await deps.jobs.work('relations-refresh', async () => {
     await refreshSuggestions(deps)
   })

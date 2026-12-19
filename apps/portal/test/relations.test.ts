@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { answersProposal, directoryGroups, evidenceWhere, otherSide, usesLine, versionLine } from '../app/utils/relations'
 import { navGroupsFor, isStaffPath } from '../app/utils/nav'
 
-/** Work across projects phase A (1.105.0): the relations tab and the project directory. */
+/** Work across projects phase A (1.104.0): the relations tab and the project directory. */
 const A = '00000000-0000-4000-8000-00000000000a'
 const B = '00000000-0000-4000-8000-00000000000b'
 const view = (over: Partial<RelationView> = {}): RelationView => ({

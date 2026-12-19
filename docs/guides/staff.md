@@ -1355,7 +1355,7 @@ asks which project. Only admins and PMs see it, as with the proposals that match
 shared space's coordinators decide, and the PM of another active project triages and can make a request work in their
 own project.
 
-### Relations between projects and the project directory (1.105)
+### Relations between projects and the project directory (1.104)
 
 A library such as `@ramathibodi/nuxt-commons` or a backend registered on its own is a project of its own, with its own
 team and inbox. **Relations** (*ความเชื่อมโยง*) record how projects depend on each other, and the **project directory**
@@ -1393,7 +1393,7 @@ Search by project name, a package name or a GraphQL type or operation name (`Pat
 of a project you are not in; to ask it for something, file a request in it as before. In chat, ask "which project
 owns `@ramathibodi/nuxt-commons`?" and the assistant looks it up (`find_projects`).
 
-**Every active project is in the directory from 1.105 on.** If a project is sensitive (HR, clinical or security work),
+**Every active project is in the directory from 1.104 on.** If a project is sensitive (HR, clinical or security work),
 its PM (or an admin) marks it **Unlisted** in the Relations tab. Its card then disappears for everyone but its
 members and admins, and Yoda stops suggesting it to other projects.
 

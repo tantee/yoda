@@ -5,7 +5,7 @@ import type { Db } from '../db/client.js'
 import { listDirectory } from '../relations/service.js'
 
 /**
- * Work across projects phase A (1.105.0, docs/design/2026-12-19-cross-project.md §8.2): `find_projects` looks a project
+ * Work across projects phase A (1.104.0, docs/design/2026-12-19-cross-project.md §8.2): `find_projects` looks a project
  * up in the project directory by name, alias, a package it publishes or a GraphQL type or operation in its contract
  * files. Directory cards only (what every staff member may see); unlisted projects only for their members, and
  * "do not send to AI" projects never, not even by name in another card (security review of PR #211, M1). Staff, in

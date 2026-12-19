@@ -229,7 +229,7 @@ describe('the gimmick stays on its own surfaces', () => {
       'app/pages/admin/browsers.vue grants-filter-empty': 'none',
       'app/pages/admin/browsers.vue grants-empty': 'none',
       'app/components/project/ReleasesTab.vue releases-empty': 'none',
-      // 1.105.0: a directory search with no hit is a filtered result
+      // 1.104.0: a directory search with no hit is a filtered result
       'app/pages/directory/index.vue dir-empty': 'none',
       'app/components/project/StreamsTab.vue streams-empty': 'none',
       'app/pages/releases/[id].vue release-items-empty': 'none',
@@ -363,7 +363,7 @@ describe('the gimmick stays on its own surfaces', () => {
       'app/pages/requests/index.vue SkeletonList': 'caption',
       'app/pages/requests/[id].vue SkeletonDetail': 'caption',
       'app/pages/projects/index.vue SkeletonList': 'caption',
-      // 1.105.0: the project directory is a page of its own; the relations tab is in-page
+      // 1.104.0: the project directory is a page of its own; the relations tab is in-page
       'app/pages/directory/index.vue SkeletonList': 'caption',
       'app/components/xp/RelationsTab.vue SkeletonDetail': 'quiet',
       'app/pages/projects/[id]/index.vue SkeletonDetail': 'caption',

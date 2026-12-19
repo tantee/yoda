@@ -3,7 +3,7 @@ import { z } from 'zod'
 const uuid = z.string().uuid()
 
 /**
- * Work across projects, phase A (docs/design/2026-12-19-cross-project.md §4, §8; 1.105.0): relations between projects,
+ * Work across projects, phase A (docs/design/2026-12-19-cross-project.md §4, §8; 1.104.0): relations between projects,
  * what a project publishes for others (its surface), relations Yoda suggests from the linked repositories, and the
  * project directory (ทำเนียบโครงการ). Requests to another project, waiting on it and cross talk come in phases B and C.
  */

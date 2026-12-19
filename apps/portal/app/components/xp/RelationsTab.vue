@@ -3,7 +3,7 @@ import type { DirectoryCard, ProjectMember, ProjectRelations, RelationKind, Rela
 import { answersProposal, CONTRACT_KIND_LABEL, evidenceWhere, otherSide, RELATION_KIND_ICON, usesLine, versionLine } from '~/utils/relations'
 
 /**
- * ความเชื่อมโยง (work across projects phase A, 1.105.0): the projects this one uses, the projects that use it, loose
+ * ความเชื่อมโยง (work across projects phase A, 1.104.0): the projects this one uses, the projects that use it, loose
  * links, Yoda's suggestions from the repositories (its PM), and what this project publishes for other projects.
  */
 const props = defineProps<{ projectId: string; members: ProjectMember[] }>()

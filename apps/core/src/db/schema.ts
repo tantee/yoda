@@ -6444,7 +6444,7 @@ export const serverRunSteps = pgTable(
 )
 
 /**
- * Work across projects phase A (docs/design/2026-12-19-cross-project.md §4, §12; 1.105.0): how two projects depend on
+ * Work across projects phase A (docs/design/2026-12-19-cross-project.md §4, §12; 1.104.0): how two projects depend on
  * each other. One provider (B) and one consumer (A); a `related` link keeps the lower project id as the consumer. One
  * row per pair and kind: a suggestion, a dismissal, a proposal, an active relation and its end are states of that row.
  */

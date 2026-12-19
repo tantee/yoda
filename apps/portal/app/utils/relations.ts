@@ -1,6 +1,6 @@
 import { compareVersions, type ContractKind, type DirectoryCard, type RelationKind, type RelationView } from '@yoda/shared'
 
-/** Work across projects phase A (1.105.0): helpers of the relations tab and the project directory. */
+/** Work across projects phase A (1.104.0): helpers of the relations tab and the project directory. */
 
 export const RELATION_KIND_ICON: Record<RelationKind, string> = {
   uses_library: 'mdi-package-variant-closed',
