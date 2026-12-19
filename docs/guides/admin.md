@@ -874,6 +874,22 @@ New things a collector finds show as **ไม่มีที่มา** (unmanag
 adopt them (the asset's page, **รับเป็นของโครงการ**) or retire them. Setting up the infra runner, its credentials
 and the Proxmox token: [runbook, section 8b](../operations.md#8b-infrastructure-assets-1280).
 
+### Server credential vault
+
+From 1.101.0 Yoda's infra runners can reach servers over SSH, read only for now
+([runbook, section 8l](../operations.md#8l-server-operations-over-ssh-11010)). **Infrastructure → คลังกุญแจเซิร์ฟเวอร์**
+(`/infra/vault`):
+
+- **ไซต์และรันเนอร์**: create a site per server room or network and confirm each infra runner's sealing key there.
+  Type the fingerprint the runner logs at start, read on the runner machine itself; never confirm one you only saw
+  in Yoda. The runner also needs **Server operations over SSH** (`infra-ssh`) on the Runners page and `"ssh": true`
+  in its config.
+- **กุญแจและรหัสผ่าน**: **สร้างกุญแจใหม่** (recommended: the runner makes the key, nobody holds it; install the
+  `authorized_keys` line it shows) or **นำเข้า** (sealed in your browser before it is sent). Nobody can view a value
+  afterwards, admins included: replace, re-seal or revoke instead. Admins can let others manage the vault with
+  **Infra operator** on Admin → People.
+- **บันทึกการใช้งาน**: every vault, host key and run action, with a CSV export for change records.
+
 ### Infrastructure changes
 
 From 1.29.0 the AI can plan changes to test, preview and dev environments that people approve before they apply
