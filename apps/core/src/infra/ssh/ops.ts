@@ -619,7 +619,7 @@ async function finishRun(ctx: WorkCtx, run: RunRow, plan: PlanRow, status: 'done
 /** After a batch: stop on first failure, pause after the canary (unless all low) or when the plan asks, or go on. */
 async function advance(ctx: WorkCtx, run: RunRow, plan: PlanRow): Promise<void> {
   const batch = await ctx.tx.select().from(serverRunHosts).where(and(eq(serverRunHosts.runId, run.id), eq(serverRunHosts.batch, run.batchIndex)))
-  if (run.status === 'stopping') return finishRun(ctx, run, plan, 'stopped', 'stopped_by_person')
+  if (run.status === 'stopping') return finishRun(ctx, run, plan, 'stopped', run.error ?? 'stopped_by_person')
   if (batch.some((h) => h.status !== 'ok')) return finishRun(ctx, run, plan, 'failed', 'stopped_on_failure')
   if (run.batchIndex + 1 >= run.batchCount) return finishRun(ctx, run, plan, 'done', null)
   const pauseAfterCanary = run.batchIndex === 0 && plan.plan.risk !== 'low'
@@ -965,6 +965,19 @@ export async function redactStep(ctx: WorkCtx, me: Me, seq: number): Promise<voi
   if (open && open.dryRunJobId === row.jobId && ['checking', 'awaiting_approval', 'approved'].includes(open.status)) {
     await ctx.tx.update(serverPlans).set({ status: 'cancelled', error: 'log_redacted', updatedAt: new Date() }).where(eq(serverPlans.id, open.id))
     await opsAudit(ctx.tx, { actorId: me.id, actorKind: 'person', siteId: open.siteId, action: 'infra.ops.plan.cancelled', summary: 'ยกเลิกแผน: ซ่อนบันทึกการทดลองรันแล้ว ต้องทดลองรันใหม่', payload: { planId: open.id, reason: 'log_redacted' } })
+  } else if (open && open.dryRunJobId === row.jobId) {
+    // While its plan runs, the run stops on purpose with `log_redacted`, instead of failing at the next batch with
+    // `dry_run_changed` (re-review 2 of #210, nit 1). A batch already on the hosts finishes its current step first.
+    const [run] = await ctx.tx.select().from(serverRuns).where(eq(serverRuns.planId, open.id)).for('update')
+    if (run && ['queued', 'running', 'pausing', 'paused', 'stopping'].includes(run.status)) {
+      await opsAudit(ctx.tx, { actorId: me.id, actorKind: 'person', siteId: open.siteId, action: 'infra.ops.run.stopped', summary: 'หยุดการรัน: ซ่อนบันทึกการทดลองรันแล้ว', payload: { runId: run.id, reason: 'log_redacted' } })
+      const [job] = run.jobId ? await ctx.tx.select().from(infraSshJobs).where(eq(infraSshJobs.id, run.jobId)).for('update') : []
+      if (job?.status === 'running') await ctx.tx.update(serverRuns).set({ status: 'stopping', error: 'log_redacted' }).where(eq(serverRuns.id, run.id))
+      else {
+        if (job?.status === 'queued') await ctx.tx.update(infraSshJobs).set({ status: 'cancelled', error: 'log_redacted', finishedAt: new Date() }).where(eq(infraSshJobs.id, job.id))
+        await finishRun(ctx, run, open, 'stopped', 'log_redacted')
+      }
+    }
   }
   await opsAudit(ctx.tx, { actorId: me.id, actorKind: 'person', siteId: plan?.siteId ?? null, action: 'infra.ops.log.redacted', summary: 'ซ่อนผลลัพธ์ของขั้นตอนหนึ่งในบันทึกการรัน', payload: { seq, planId: row.planId, runId: row.runId } })
 }

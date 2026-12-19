@@ -6197,7 +6197,8 @@
         "credential_revoked": "Stopped: a credential it needs was revoked.",
         "credential_replaced": "Stopped: a credential it needs was replaced.",
         "plan_context_changed": "Stopped: a server no longer fits the approved plan.",
-        "dry_run_changed": "Stopped: the dry run’s log no longer matches what was approved."
+        "dry_run_changed": "Stopped: the dry run’s log no longer matches what was approved.",
+        "log_redacted": "Stopped: a row of the dry run’s log was hidden."
       },
       "hostStatus": {
         "waiting": "Waiting",

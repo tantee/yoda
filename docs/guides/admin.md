@@ -909,7 +909,7 @@ From 1.101.0 Yoda's infra runners can reach servers over SSH, read only for now
 ### Server plans and runs
 
 From 1.103.0 the assistant can change non-production servers (dev, test, preview) through a plan people approve
-([runbook, section 8l](../operations.md#8l-server-operations-over-ssh-11010)). Update the infra runners to 1.103.0
+([runbook, section 8l](../operations.md#8l-server-operations-over-ssh-11010)). Update the infra runners to 1.103.1
 first. In the chat, ask for the change ("update the packages on the dev servers of project X"); the assistant finds
 the servers, reads fresh facts and proposes a plan card with the steps, their risk and a dry run of every server.
 

@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { findSecret } from './infra.js'
+import { blockEdit, configDirectiveProblem, configPathProblem, newConfigDirectiveProblem } from './web-config.js'
 
 /**
  * Server operations over SSH, phase 2 (docs/design/2026-12-19-infra-ssh-operations.md §7–§9): plans of typed steps
@@ -16,7 +17,7 @@ const uuid = z.string().uuid()
 // ---------------------------------------------------------------------------------------------------------------
 
 /** The runner version that runs plans (dry runs and batches). Older infra runners keep doing phase 1 jobs only. */
-export const INFRA_SSH_OPS_RUNNER_VERSION = '1.103.0'
+export const INFRA_SSH_OPS_RUNNER_VERSION = '1.103.1'
 /** At most this many hosts in one plan. */
 export const OPS_MAX_HOSTS = 50
 /** At most this many steps in one plan. */
@@ -262,42 +263,8 @@ export const writeRoot = (p: string): (typeof OPS_WRITE_ROOTS)[number] | null =>
 /** Config lines that make nginx or Caddy run code they load: such a write is high. */
 const CONFIG_RUNS_CODE = /^\s*(load_module|perl_modules|perl_require|perl_set|perl|lua_[a-z_]*by_lua[a-z_]*|js_import|exec)\b/m
 
-/**
- * Config lines a plan may not write at all (re-review of #210, N1), whatever its approvals: the server's root process
- * opens these paths, so they must stay in the server's own folders; `user` would run the workers as root; `root` and
- * `alias` must not serve system folders; `include` stays in the web server folders. Arguments with variables or
- * anything but a plain path are refused too. Defence in depth: every web server config write is already high.
- */
-const LOG_DIRS = /^\/(var\/log\/(nginx|caddy|apache2|httpd|haproxy)|run|var\/run|var\/cache\/nginx|var\/lib\/nginx)\//
-/** Folders a site may be served from: the packaged web roots, or a site's own folder under /var/www, /srv or /opt. */
-const SERVE_DIRS = /^\/(var\/www|usr\/share\/nginx|usr\/share\/caddy|srv\/[A-Za-z0-9._-]+|opt\/[A-Za-z0-9._-]+)(\/|$)/
-const KEY_DIRS = /^\/etc\/(nginx|caddy|apache2|httpd|haproxy|ssl|letsencrypt)\//
-const INCLUDE_DIRS = /^\/etc\/(nginx|caddy|apache2|httpd|haproxy)\//
-export function configDirectiveProblem(text: string): string | null {
-  // Comments off; a directive may span lines, so the text is read as one stream of words.
-  const body = text.replace(/#[^\n]*/g, ' ')
-  const arg = (name: string) => [...body.matchAll(new RegExp(`(?:^|[;{}\\s])${name}\\s+("[^"]*"|'[^']*'|[^\\s;{}]+)`, 'g'))].map((m) => m[1]!.replace(/^["']|["']$/g, ''))
-  const plainPath = (v: string) => /^\/[A-Za-z0-9._@+/-]*$/.test(v) && !v.split('/').includes('..')
-  for (const name of ['user', 'User', 'uid', 'group', 'Group', 'gid']) if (arg(name).some((v) => v === 'root' || v === '0')) return `${name} root: the workers keep the packaged user`
-  for (const name of ['access_log', 'error_log', 'pid', 'lock_file', '[a-z_]*_temp_path', 'output\\s+file', 'ErrorLog', 'CustomLog', 'PidFile', 'TransferLog']) {
-    for (const v of arg(name)) {
-      if (v === 'off' || v === 'stderr' || v === 'stdout' || v === 'discard' || v.startsWith('syslog:') || v === '/dev/stderr' || v === '/dev/stdout') continue
-      if (!plainPath(v) || !LOG_DIRS.test(v)) return `${name.replace(/\\s\+/g, ' ')} ${v}: log, pid and temp paths stay under /var/log/<server>/ or /run/`
-    }
-  }
-  for (const name of ['root', 'alias', 'DocumentRoot']) {
-    for (const v of arg(name)) {
-      if (!plainPath(v) || !SERVE_DIRS.test(v)) return `${name} ${v}: serve a site's own folder (/var/www, /usr/share/nginx, /srv/<site>, /opt/<site>)`
-    }
-  }
-  for (const v of arg('include').concat(arg('Include'), arg('IncludeOptional'), arg('import'))) {
-    if (v.startsWith('/') && !INCLUDE_DIRS.test(v)) return `include ${v}: only files in the web server folders`
-  }
-  for (const v of arg('ssl_certificate_key').concat(arg('ssl_password_file'), arg('ssl_certificate'), arg('ssl_trusted_certificate'), arg('auth_basic_user_file'))) {
-    if (!plainPath(v) || !KEY_DIRS.test(v)) return `${v}: keys and password files stay under /etc/<server>, /etc/ssl or /etc/letsencrypt`
-  }
-  return null
-}
+// The config line filter (re-review of #210, N1; tokenizer and the file as it ends up: re-review 2, R1 and R2) lives in
+// web-config.ts.
 
 /** File content must be text: no NUL or other control characters (so no binary such as a shared library). */
 const BINARY_CONTENT = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/
@@ -318,6 +285,10 @@ const LOCKOUT_UNITS = new Set([
   'systemd-poweroff', 'systemd-reboot', 'systemd-halt', 'systemd-kexec', 'systemd-soft-reboot', 'systemd-suspend',
   'systemd-hibernate', 'systemd-hybrid-sleep', 'systemd-suspend-then-hibernate', 'emergency', 'rescue',
   'systemd-user-sessions', 'sssd', 'nslcd', 'polkit', 'systemd-machined',
+  // Network templates, VPNs that carry SSH, and the storage root may sit on (re-review 2 of #210, R3).
+  'ifup', 'ifupdown-pre', 'networkd-dispatcher', 'wg-quick', 'openvpn', 'openvpn-client', 'openvpn-server', 'tailscaled',
+  'zerotier-one', 'strongswan', 'strongswan-starter', 'strongswan-swanctl', 'ipsec', 'netbird', 'nebula', 'iscsid',
+  'iscsi', 'open-iscsi', 'multipathd',
 ])
 export function unitProblem(unit: string): string | null {
   const m = /^(.+?)(\.[a-z]+)?$/.exec(unit)!
@@ -438,6 +409,21 @@ export function planProblems(plan: ServerPlanInput): PlanProblem[] {
   for (const t of [plan.goal, plan.goalTh, plan.notes, plan.expectedDowntime.perHost, plan.expectedDowntime.total]) {
     if (findSecret(t)) out.push({ reason: 'secret_in_plan' })
   }
+  // Each file as the plan's steps leave it, as far as the plan knows it (a write sets it; an edit applies its block):
+  // a line split across steps is checked whole (re-review 2 of #210, R1). The runner checks every real file again.
+  const known = new Map<string, string>()
+  const composed = (s: (typeof plan.steps)[number]): string | null => {
+    if (s.kind === 'file.write') {
+      known.set(s.params.path, s.params.content)
+      return null
+    }
+    if (s.kind !== 'file.edit') return null
+    const before = known.get(s.params.path)
+    if (before === undefined) return null
+    const after = blockEdit(before, s.params.marker, s.params.block, s.params.state ?? 'present', s.params.comment ?? '#')
+    known.set(s.params.path, after)
+    return newConfigDirectiveProblem(before, after, s.params.path)
+  }
   let tested = false
   for (const s of plan.steps) {
     if (ids.has(s.id)) out.push({ reason: 'duplicate_step_id', stepId: s.id })
@@ -457,7 +443,8 @@ export function planProblems(plan: ServerPlanInput): PlanProblem[] {
       else if (!writeRoot(s.params.path)) out.push({ reason: 'path_not_allowed', stepId: s.id, detail: `file steps write only under ${OPS_WRITE_ROOTS.map((r) => r.root).join(', ')}` })
       const text = s.kind === 'file.write' ? s.params.content : s.params.block
       if (BINARY_CONTENT.test(text)) out.push({ reason: 'binary_content', stepId: s.id })
-      const bad = configDirectiveProblem(text)
+      const whole = composed(s)
+      const bad = configPathProblem(s.params.path) ?? configDirectiveProblem(text, s.params.path) ?? whole
       if (bad) out.push({ reason: 'config_directive_not_allowed', stepId: s.id, detail: bad })
     }
     if (s.kind === 'file.backup') for (const p of s.params.paths) if (NO_BACKUP.test(p)) out.push({ reason: 'backup_path_not_allowed', stepId: s.id, detail: p })
