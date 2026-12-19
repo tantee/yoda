@@ -4,7 +4,7 @@ import { and, eq, like } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { failedPasswordRules, parsePasswordPolicy, passwordRuleOfKeycloak, type AccountsView, type Person } from '@yoda/shared'
 import { buildApp } from '../src/app.js'
-import { calendarFeeds, departmentSettings, extensionGrants, hrAudit, hrGrants, orgUnits, people, settingsAudit, staffProfiles } from '../src/db/schema.js'
+import { accountCredentialSets, calendarFeeds, departmentSettings, extensionGrants, hrAudit, hrGrants, orgUnits, people, settingsAudit, staffProfiles } from '../src/db/schema.js'
 import { clearAccountStates } from '../src/keycloak/accounts.js'
 import { KeycloakAdmin, builtinJwksUrl } from '../src/keycloak/admin.js'
 import { KeycloakSync } from '../src/keycloak/sync.js'
@@ -223,8 +223,12 @@ describe('POST /admin/accounts', () => {
     // Yoda's own row first (security review L4: two rows would share /recovery's grant by username) …
     let res = await add(PERSON)
     expect(res.json()).toMatchObject({ reason: 'username_in_yoda' })
-    // … and Keycloak's, without the Yoda record.
+    // … with or without a record now (R9) …
     res = await add({ ...PERSON, personRecord: false })
+    expect(res.json()).toMatchObject({ reason: 'username_in_yoda' })
+    // … and Keycloak's, for an account with no Yoda record yet.
+    expect((await add({ ...PERSON, username: 'kc.only', email: null, personRecord: false })).statusCode).toBe(201)
+    res = await add({ ...PERSON, username: 'kc.only', email: null, personRecord: false })
     expect(res.json()).toMatchObject({ reason: 'username_taken' })
     res = await add({ ...PERSON, username: 'other.person' })
     expect(res.json()).toMatchObject({ reason: 'email_taken' })
@@ -339,6 +343,8 @@ describe('turning accounts off and on, and passwords', () => {
     res = await app.inject({ method: 'POST', url, headers: h(boss), payload: { method: 'invite' } })
     expect(res.statusCode).toBe(200)
     expect(kc.state.users.get(kcId)!.emails).toHaveLength(1)
+    // The email signs nobody out (R6): it changes nothing until the person uses it.
+    expect(kc.state.users.get(kcId)!.logouts).toBe(1)
     // An account that is off gets no email (Keycloak refuses it): said before asking.
     kc.state.users.get(kcId)!.enabled = false
     res = await app.inject({ method: 'POST', url, headers: h(boss), payload: { method: 'invite' } })
@@ -393,7 +399,8 @@ describe('security review of 1.103.0', () => {
     const { personId } = (await add(PERSON)).json() as { personId: string }
     const db = await testDb()
     await db.insert(hrGrants).values({ personId, grant: 'hr_viewer' })
-    expect((await view()).json<AccountsView>().guarded).toEqual({ [personId]: 'hr_rights' })
+    // Not listed (R5): who holds HR rights is not every administrator's to see; the action refuses it.
+    expect((await view()).json<AccountsView>().guarded).toEqual({})
     expect((await enable(personId, false)).json()).toMatchObject({ reason: 'hr_rights' })
     expect((await password(personId, { method: 'password', password: 'Another-Placeholder-2' })).json()).toMatchObject({ reason: 'hr_rights' })
     // An administrator who is an HR admin may.
@@ -406,13 +413,16 @@ describe('security review of 1.103.0', () => {
     expect((await enable(personId, true)).statusCode).toBe(200)
   })
 
-  it('M1: never makes an administrator; a pre-granted username gets its Yoda record at its own first sign-in', async () => {
+  it('M1, R3: never makes an administrator; a pre-granted username is never added here, with or without a record', async () => {
     await boot()
     let r = await add({ ...PERSON, username: 'future.admin', email: null })
     expect(r.json()).toMatchObject({ reason: 'pregrant_pending' })
     expect(userNamed('future.admin')).toBeUndefined()
+    // R3: without the Yoda record too, the typing administrator would know the first password of a future admin.
     r = await add({ ...PERSON, username: 'future.admin', email: null, personRecord: false })
-    expect(r.statusCode).toBe(201)
+    expect(r.statusCode).toBe(422)
+    expect(r.json()).toMatchObject({ reason: 'pregrant_pending' })
+    expect(userNamed('future.admin')).toBeUndefined()
     expect(await (await testDb()).select().from(people).where(eq(people.username, 'future.admin'))).toEqual([])
     const { personId } = (await add(PERSON)).json() as { personId: string }
     expect((await personNamed('014281')).isAdmin).toBe(false)
@@ -431,7 +441,10 @@ describe('security review of 1.103.0', () => {
     await db.insert(calendarFeeds).values({ personId, scope: 'me', tokenHash: 'placeholder-hash' })
     expect((await enable(personId, false)).statusCode).toBe(200)
     // A token issued before is refused for the minutes it has left.
-    expect((await app.inject({ url: '/me', headers: { authorization: `Bearer ${token}` } })).statusCode).toBe(401)
+    const refused = await app.inject({ url: '/me', headers: { authorization: `Bearer ${token}` } })
+    expect(refused.statusCode).toBe(401)
+    // R10: with its reason, so the portal says so instead of signing in again.
+    expect(refused.json()).toEqual({ error: 'unauthorized', reason: 'account_disabled' })
     const [g] = await db.select().from(extensionGrants).where(eq(extensionGrants.personId, personId))
     expect(g).toMatchObject({ revokeReason: 'account_disabled' })
     expect(g!.revokedAt).not.toBeNull()
@@ -439,16 +452,18 @@ describe('security review of 1.103.0', () => {
     expect((await personNamed('014281')).accountDisabledAt).not.toBeNull()
     const [row] = (await auditRows('account.disable')).filter((x) => x.result === 'ok')
     expect(row!.newValue).toMatchObject({ grantsRevoked: 1, feedsRemoved: 1 })
-    // Keycloak's console turning it on again is not enough: the page still shows it off, and turning it on clears both.
+    // Keycloak's console turning it on again is not enough: the page shows it off in Yoda only (R2), and turning it
+    // on clears both.
     kc.state.users.get(keycloakId)!.enabled = true
     clearAccountStates()
-    expect((await view()).json<AccountsView>().accounts[keycloakId]).toEqual({ enabled: false, directory: false })
+    expect((await view()).json<AccountsView>().accounts[keycloakId]).toEqual({ enabled: false, directory: false, partial: true })
     expect((await enable(personId, true)).statusCode).toBe(200)
     expect((await app.inject({ url: '/me', headers: { authorization: `Bearer ${token}` } })).statusCode).toBe(200)
-    // When Keycloak refuses the change, Yoda's side stays as it was.
+    // Turning on when Keycloak refuses: nothing changes, the account stays on (and Yoda's flag clear).
+    expect((await enable(personId, false)).statusCode).toBe(200)
     kc.setDown(true)
-    expect((await enable(personId, false)).statusCode).toBe(422)
-    expect((await personNamed('014281')).accountDisabledAt).toBeNull()
+    expect((await enable(personId, true)).statusCode).toBe(422)
+    expect((await personNamed('014281')).accountDisabledAt).not.toBeNull()
   })
 
   it('L1: adds nobody while a directory is set up but turned off', async () => {
@@ -494,5 +509,94 @@ describe('security review of 1.103.0', () => {
     kc.state.realm.smtpServer = { host: 'smtp.example.org' }
     await add({ ...PERSON, username: 'invited.one', email: 'invited@example.org', method: 'invite', password: undefined })
     expect(userNamed('invited.one')!.emailVerified).toBe(true)
+  })
+})
+
+describe('security re-review of 1.103.0', () => {
+  const enable = (personId: string, enabled: boolean, who: Who = boss) =>
+    app.inject({ method: 'POST', url: `/admin/accounts/${personId}/enabled`, headers: h(who), payload: { enabled } })
+  const password = (personId: string, payload: object, who: Who = boss) =>
+    app.inject({ method: 'POST', url: `/admin/accounts/${personId}/password`, headers: h(who), payload })
+  async function personNamed(username: string) {
+    const [p] = await (await testDb()).select().from(people).where(eq(people.username, username))
+    return p!
+  }
+
+  it('R2: turning off commits Yoda first; if Keycloak fails it is off in Yoda only, and turning off again finishes it', async () => {
+    await boot()
+    const { personId, keycloakId } = (await add(PERSON)).json() as { personId: string; keycloakId: string }
+    const db = await testDb()
+    const later = new Date(Date.now() + 86_400_000)
+    await db.insert(extensionGrants).values({ personId, extensionId: 'placeholder-extension', browserLabel: 'Chrome', idleExpiresAt: later, absoluteExpiresAt: later })
+    // Keycloak takes no change: Yoda refuses the person anyway, their grant is revoked; the answer says so.
+    kc.failOn((method, path) => method === 'PUT' && path.includes('/users/'))
+    let r = await enable(personId, false)
+    expect(r.statusCode).toBe(502)
+    expect(r.json()).toEqual({ error: 'account_failed', reason: 'keycloak_partial' })
+    const first = (await personNamed('014281')).accountDisabledAt
+    expect(first).not.toBeNull()
+    expect(kc.state.users.get(keycloakId)!.enabled).not.toBe(false)
+    const [g] = await db.select().from(extensionGrants).where(eq(extensionGrants.personId, personId))
+    expect(g!.revokeReason).toBe('account_disabled')
+    expect((await view()).json<AccountsView>().accounts[keycloakId]).toEqual({ enabled: false, directory: false, partial: true })
+    const [partial] = (await auditRows('account.disable')).filter((x) => x.result === 'keycloak_partial')
+    expect(partial!.newValue).toMatchObject({ grantsRevoked: 1 })
+    // Again with Keycloak back: finished there, the first time kept.
+    kc.failOn(null)
+    r = await enable(personId, false)
+    expect(r.statusCode).toBe(200)
+    expect(kc.state.users.get(keycloakId)!.enabled).toBe(false)
+    expect((await personNamed('014281')).accountDisabledAt).toEqual(first)
+    expect((await view()).json<AccountsView>().accounts[keycloakId]).toEqual({ enabled: false, directory: false })
+  })
+
+  it('R2: a sign-out that fails after the account is off is a warning, not a failure', async () => {
+    await boot()
+    const { personId, keycloakId } = (await add(PERSON)).json() as { personId: string; keycloakId: string }
+    kc.failOn((method, path) => method === 'POST' && path.endsWith('/logout'))
+    const r = await enable(personId, false)
+    expect(r.statusCode).toBe(200)
+    expect(kc.state.users.get(keycloakId)!.enabled).toBe(false)
+    expect((await personNamed('014281')).accountDisabledAt).not.toBeNull()
+    const [row] = (await auditRows('account.disable')).filter((x) => x.result === 'ok')
+    expect(row!.newValue).toMatchObject({ warning: 'logout_failed' })
+  })
+
+  it('R4: every account added here and every password typed here is recorded against the administrator', async () => {
+    await boot()
+    kc.state.realm.smtpServer = { host: 'smtp.example.org' }
+    const { personId, keycloakId } = (await add(PERSON)).json() as { personId: string; keycloakId: string }
+    const { keycloakId: noRecord } = (await add({ ...PERSON, username: 'no.record', email: null, personRecord: false })).json() as { keycloakId: string }
+    expect((await password(personId, { method: 'password', password: 'Another-Placeholder-2' })).statusCode).toBe(200)
+    expect((await password(personId, { method: 'invite' })).statusCode).toBe(200)
+    const me = await personNamed('boss')
+    const rows = await (await testDb()).select().from(accountCredentialSets)
+    expect(rows.map((x) => `${x.keycloakSub === keycloakId ? 'p' : x.keycloakSub === noRecord ? 'n' : '?'}:${x.kind}:${x.setBy === me.id}`).sort()).toEqual(['n:created:true', 'p:created:true', 'p:password:true'])
+  })
+
+  it('R7: an administrator or HR right holder turned off elsewhere is not turned on from here', async () => {
+    await boot()
+    const { personId, keycloakId } = (await add({ ...PERSON, username: 'other.admin', email: null })).json() as { personId: string; keycloakId: string }
+    await (await testDb()).update(people).set({ isAdmin: true }).where(eq(people.id, personId))
+    kc.state.users.get(keycloakId)!.enabled = false
+    const r = await enable(personId, true)
+    expect(r.statusCode).toBe(403)
+    expect(r.json()).toMatchObject({ reason: 'off_elsewhere' })
+    expect(kc.state.users.get(keycloakId)!.enabled).toBe(false)
+  })
+
+  it('R8: a rate-limit refusal is audited once per window, the rest only logged', async () => {
+    await boot()
+    for (let i = 0; i < 25; i++) await add({ ...PERSON, username: `bulk${i}x`, email: null, password: 'short' })
+    const results = (await auditRows('account.create')).map((x) => x.result)
+    expect(results.filter((x) => x === 'rate_limited')).toHaveLength(1)
+    expect(results.filter((x) => x === 'password_policy')).toHaveLength(20)
+  })
+
+  it('R9: a username a Yoda record already has is refused without a record too', async () => {
+    await boot()
+    await add(PERSON)
+    const r = await add({ ...PERSON, email: null, personRecord: false })
+    expect(r.json()).toMatchObject({ reason: 'username_in_yoda' })
   })
 })

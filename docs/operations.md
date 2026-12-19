@@ -950,32 +950,49 @@ uses the `yoda` realm's service account, never the master realm.
   (each rule shown in Thai as it is met), or, when Keycloak's email (**Realm settings → Email**) is set, an **invite
   email** (Keycloak's *Update password* email; the link works for 3 days). **Add to Yoda's people list now** (on by
   default) makes the Yoda record at once, so the person shows (marked *not signed in yet*) and can be assigned work
-  before the first sign-in; the first sign-in is the same record. It is refused for a username that Yoda already has
-  a person with (a former account's row: resolve that first) and for a username pre-granted administrator at
-  `/recovery` or in `BOOTSTRAP_ADMINS`: add that account without the Yoda record, and the first sign-in makes it and
-  uses the pre-grant up. Nobody becomes a Yoda administrator from this form. The address of an account added with a
+  before the first sign-in; the first sign-in is the same record. A username that Yoda already has a person with (a
+  former account's row: resolve that first) is refused, with or without the Yoda record. So is a username
+  pre-granted administrator at `/recovery` or in `BOOTSTRAP_ADMINS`, either way: whoever knew its first password
+  would take the pre-grant at the first sign-in. Add that account in the Keycloak console (with the invite email, so
+  the person sets their own password), or remove the pre-grant at `/recovery` first. Nobody becomes a Yoda
+  administrator from this form. The address of an account added with a
   temporary password is not marked verified in Keycloak (only the invite email proves it).
 - **The temporary password** goes from the admin's browser to core once and straight on to Keycloak as temporary:
   the person sets their own at the first sign-in. Yoda never stores or logs it; the dialog shows it once, to copy
   and hand over by a safe channel. If Keycloak refuses it (a rule Yoda does not check itself, such as a blocklist),
   the new account is removed again and the page names the rule.
-- **Each account's menu** (⋮) turns it **off** or **on** again, and sets a **temporary password** or sends the
-  password email; the person's sessions end either way. No password for a directory account (its password is in
-  AD/LDAP). **Off** is Yoda's too, not only Keycloak's: the account cannot sign in, its Keycloak sessions end, a
-  token issued before is refused for the minutes it has left, its Yoda Reporter connections are revoked, its calendar
-  feed links are removed (made again after it is turned on), and its runners and LINE/Telegram chat stop working.
-  Its Yoda data stays. An account turned off here stays off in Yoda even if the console turns it on; turn it on
-  from this page.
+- **Each account's menu** (⋮) turns it **off** or **on** again, and sets a **temporary password** (the person's
+  sessions end) or sends the password email (it signs nobody out: nothing changes until the person uses it). No
+  password for a directory account (its password is in AD/LDAP). **Off** is Yoda's too, not only Keycloak's: the
+  account cannot sign in, its Keycloak sessions end, a token issued before is refused for the minutes it has left
+  (401 `account_disabled`; the portal says the account is turned off rather than signing in again), its Yoda Reporter
+  connections are revoked, its calendar feed links are removed (made again after it is turned on), its live
+  code-agent handoffs (`yoda_ht_` tokens) end, and its runners, LINE/Telegram chat and group commands, and anything
+  acting as the person (proposals on their behalf, runs they started, the coordinator) stop. Its Yoda data stays.
+  Yoda's side is committed first, then Keycloak: if Keycloak does not answer, the person is still refused everywhere
+  in Yoda, the answer is `keycloak_partial`, the page shows **Off in Yoda only**, and **Turn off in Keycloak too** (or
+  turning it off again) finishes it; the audit row says `keycloak_partial`. A sign-out that fails after the account is
+  off is a warning in the audit row (`logout_failed`), not a failure. Turning on goes the other way round (Keycloak,
+  then Yoda), so a failure leaves the account off. An account turned off here stays off in Yoda even if the console
+  turns it on (the page shows it *off in Yoda only*); turn it on from this page.
 - **Privileged accounts:** an administrator cannot turn off, or type a password for, their own account, another Yoda
   administrator's, or (unless they are an HR admin themself) a person with HR rights: a typed password would let
   them sign in as that person. The password email still works for them (it goes to the person's own address); the
-  menu says why the rest is missing. Such changes are for the person themself, an HR admin, or the console.
+  menu says why the rest is missing for an administrator; for HR rights the action itself refuses (the page does not
+  list who holds them). Such changes are for the person themself, an HR admin, or the console. Such an account that
+  was turned off elsewhere (the console, a directory) is not turned on from here either (`off_elsewhere`).
+- **Two-person approvals:** every account added here, and every temporary password typed here, is recorded
+  (`account_credential_sets`: the account, who, when; never the password). For 7 days such an account is not
+  counted as a production infra approver (D7), whoever else approves: otherwise one administrator could reset a
+  second DEV/PM's password, or add a sock puppet, and be both approvers. The approval page says so (*You cannot
+  approve yet*), and the approve call answers 403 `credential_cooling`.
 - **Safeguards:** every change needs a sign-in within the last 10 minutes (the page sends the admin to sign in
   again first, then back to the form) and is rate-limited per administrator (20 a minute, 200 an hour). Every
   change, and every refusal after the administrator check (stale sign-in, rate limit, password policy, permission),
   is in the audit log (**System settings → Audit**, category Sign-in: `account.create`, `account.disable`,
   `account.enable`, `account.password_reset`, `account.password_email`) with who, whom and the result, never a
-  password; a staff record made here is also in the HR access history. The page reads each account's state from
+  password; a staff record made here is also in the HR access history. A rate-limit refusal is audited once per
+  window; the rest are only in the server log. The page reads each account's state from
   Keycloak at most every 30 seconds.
 - **With AD/LDAP connected** the page says that directory people need no adding (they are imported at their first
   sign-in) and the form makes local accounts only. A directory provider made in the admin console that writes new

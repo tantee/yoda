@@ -228,8 +228,9 @@ export class Accounts {
   }
 
   /**
-   * Turns the account off (and ends its Keycloak sessions) or on again. Callers hold `withAccountLock(id)`, so no
-   * other change of this account from this core runs between the read and the write.
+   * Turns the account off or on again. Callers hold `withAccountLock(id)`, so no other change of this account from
+   * this core runs between the read and the write. Turning off does not end the sessions: the caller calls `logout`
+   * after, so a failed logout is told apart from a failed PUT (re-review R2).
    */
   async setEnabled(id: string, enabled: boolean): Promise<UserRep> {
     const cur = await this.user(id)
@@ -241,7 +242,6 @@ export class Accounts {
       const { requiredActions: _kept, ...rest } = cur
       await this.kc.request('PUT', `/users/${encodeURIComponent(id)}`, { ...rest, enabled })
     }
-    if (!enabled) await this.logout(id)
     return { ...cur, enabled }
   }
 

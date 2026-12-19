@@ -26,7 +26,7 @@ export function accountFailure(e: unknown): AccountFailureInfo {
   if (d.error === 'rate_limited' || status === 429) return { ...base, key: 'people.account.error.rateLimited', retryAfter: d.retryAfter ?? 60 }
   if (d.error === 'account_failed' && d.reason) return { ...base, key: known(d.reason), rules: d.rules ?? [], detail: d.detail ?? '' }
   if (d.error === 'invalid_state' && d.reason) return { ...base, key: known(d.reason) }
-  if (d.error === 'forbidden' && (d.reason === 'self' || d.reason === 'admin_account' || d.reason === 'hr_rights')) return { ...base, key: `people.account.error.${d.reason}` }
+  if (d.error === 'forbidden' && (d.reason === 'self' || d.reason === 'admin_account' || d.reason === 'hr_rights' || d.reason === 'off_elsewhere')) return { ...base, key: `people.account.error.${d.reason}` }
   if (d.error === 'validation') {
     const msg = d.issues?.find((i) => i.message && /^[a-z_]+$/.test(i.message))?.message
     return { ...base, key: msg ? known(msg, 'validation') : 'people.account.error.validation' }
@@ -56,8 +56,10 @@ export const ACCOUNT_ERROR_KEYS = [
   'admin_account',
   'hr_rights',
   'directory_off',
+  'off_elsewhere',
   'keycloak_unreachable',
   'keycloak_failed',
+  'keycloak_partial',
   'builtin_keycloak_off',
   'directory_writes',
   'password_required',

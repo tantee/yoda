@@ -17,6 +17,13 @@ import { z } from 'zod'
  * username that reads as somebody else's email would be a look-alike in Yoda's lists, mentions and search.
  */
 export const USERNAME_RE = /^[a-z0-9][a-z0-9._-]{2,63}$/
+
+/**
+ * Days an account whose sign-in an administrator set from Admin → People (added, or its password reset or emailed) is
+ * not counted as a production approver (1.103.0 security re-review R4, infra D7): otherwise one administrator could
+ * reset a second DEV/PM's password, or add a sock puppet, and be both of the two people a production change needs.
+ */
+export const ACCOUNT_SET_COOLING_DAYS = 7
 export const AccountUsername = z
   .string()
   .trim()
@@ -229,7 +236,16 @@ export const AccountGuard = z.enum(['admin', 'hr_rights'])
 export type AccountGuard = z.infer<typeof AccountGuard>
 
 /** One account's state in Keycloak (for the people Yoda lists). */
-export const AccountState = z.object({ enabled: z.boolean(), directory: z.boolean() })
+export const AccountState = z.object({
+  enabled: z.boolean(),
+  directory: z.boolean(),
+  /**
+   * Turned off in Yoda, but Keycloak still has the account on (re-review R2): turning it off reached Yoda (tokens,
+   * grants, feeds, chat and handoffs refused) but not Keycloak, or Keycloak's console turned it on again. Yoda refuses
+   * the person; turning it off again finishes it in Keycloak.
+   */
+  partial: z.boolean().optional(),
+})
 export type AccountState = z.infer<typeof AccountState>
 
 /** GET /admin/accounts: what Admin → People may do with accounts here. */
@@ -258,8 +274,9 @@ export const AccountsView = z.object({
   accounts: z.record(AccountState),
   /**
    * Yoda person id → why this administrator may not turn the account off or type a password for it (1.103.0 security
-   * review B1): `admin`, another Yoda administrator; `hr_rights`, a person with HR rights while this administrator is
-   * no HR admin. The email to set a password (to the person's own address) stays possible.
+   * review B1): `admin`, another Yoda administrator. The email to set a password (to the person's own address) stays
+   * possible. A person with HR rights is refused by the action itself (403 `hr_rights`) and not listed here (re-review
+   * R5: the list would tell every administrator who holds HR rights).
    */
   guarded: z.record(AccountGuard).default({}),
 })
@@ -298,9 +315,18 @@ export const AccountFailure = z.enum([
   'staff_record_not_allowed',
   /** A Yoda person with this username already exists (a former account's row): resolve it first. */
   'username_in_yoda',
-  /** The username is pre-granted admin (/recovery or BOOTSTRAP_ADMINS): its Yoda record is made at the first sign-in. */
+  /**
+   * The username is pre-granted admin (/recovery or BOOTSTRAP_ADMINS): never added from here, with or without a Yoda
+   * record (re-review R3), since whoever knew the first password would take the pre-grant at the first sign-in. The
+   * person is added in the Keycloak admin console, or the pre-grant is removed at /recovery first.
+   */
   'pregrant_pending',
   'keycloak_unreachable',
   'keycloak_failed',
+  /**
+   * Turning off reached Yoda (the person is refused everywhere in Yoda, their grants, feeds and handoffs ended) but
+   * Keycloak did not answer (re-review R2): turn it off again to finish it in Keycloak.
+   */
+  'keycloak_partial',
 ])
 export type AccountFailure = z.infer<typeof AccountFailure>

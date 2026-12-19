@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { CHANNEL_AUDIO_TYPES, INTAKE_CONFIRM, INTAKE_EDIT, INTAKE_SKIP, MAX_UPLOAD_BYTES, minutesToHours, UPLOAD_ALLOWED_TYPES, type ActionCard, type ChatAudience, type ChatProgress, type Me, type MyChannelChat } from '@yoda/shared'
-import { and, asc, eq, inArray, sql } from 'drizzle-orm'
+import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
 import type { AppDeps } from '../app.js'
 import { extractText } from '../attachments/extract.js'
@@ -233,11 +233,8 @@ async function routeOn(deps: ChannelChatDeps, channel: ChatChannel, route: ChatR
 
 /** The Yoda person behind the sender: the OA's own links first for a project's OA. */
 async function senderPerson(db: Db, channel: ChatChannel, externalId: string, route: ChatRoute | null | undefined): Promise<string | null> {
-  const id = route?.oaProjectId ? await oaPerson(db, route.oaProjectId, externalId, channel) : await linkedPerson(db, channel, externalId)
-  if (!id) return null
-  // An account turned off from Admin → People chats as nobody (answered as an unlinked sender).
-  const [p] = await db.select({ off: people.accountDisabledAt }).from(people).where(eq(people.id, id))
-  return p && !p.off ? id : null
+  // An account turned off from Admin → People chats as nobody (answered as an unlinked sender): both lookups skip it.
+  return route?.oaProjectId ? oaPerson(db, route.oaProjectId, externalId, channel) : linkedPerson(db, channel, externalId)
 }
 
 /** The conversation a message goes to: the person's conversation with the project's bot on a route, else their active one. */
@@ -303,10 +300,12 @@ export async function channelChatIdle(): Promise<void> {
 }
 
 async function linkedPerson(db: Db, channel: ChatChannel, externalId: string): Promise<string | null> {
+  // Never a person whose account is turned off in Admin → People (1.103.0 re-review R1).
   const [row] = await db
     .select({ personId: channelLinks.personId })
     .from(channelLinks)
-    .where(and(eq(channelLinks.channel, channel), eq(channelLinks.externalId, externalId)))
+    .innerJoin(people, eq(people.id, channelLinks.personId))
+    .where(and(eq(channelLinks.channel, channel), eq(channelLinks.externalId, externalId), isNull(people.accountDisabledAt)))
   return row?.personId ?? null
 }
 

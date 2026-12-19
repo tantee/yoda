@@ -1,9 +1,95 @@
 {
-  "id": "def1e6a5-b213-45eb-bf25-c615f96b8f4a",
+  "id": "34f17299-4121-48ac-8118-aa4f142126dc",
   "prevId": "e6f64a95-fe80-4558-8f1b-21b2ec2d1225",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
+    "public.account_credential_sets": {
+      "name": "account_credential_sets",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "keycloak_sub": {
+          "name": "keycloak_sub",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "kind": {
+          "name": "kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "set_by": {
+          "name": "set_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "at": {
+          "name": "at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "account_credential_sets_sub_idx": {
+          "name": "account_credential_sets_sub_idx",
+          "columns": [
+            {
+              "expression": "keycloak_sub",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "account_credential_sets_set_by_people_id_fk": {
+          "name": "account_credential_sets_set_by_people_id_fk",
+          "tableFrom": "account_credential_sets",
+          "tableTo": "people",
+          "columnsFrom": [
+            "set_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "account_credential_sets_kind_check": {
+          "name": "account_credential_sets_kind_check",
+          "value": "\"account_credential_sets\".\"kind\" in ('created', 'password')"
+        }
+      },
+      "isRLSEnabled": false
+    },
     "public.agenda_deck_versions": {
       "name": "agenda_deck_versions",
       "schema": "",

@@ -167,6 +167,7 @@ export async function handleGroupEvent(deps: AppDeps, account: LineAccount, ev: 
   receive(deps, { channel: 'line', externalId: userId, messageId: id, text: addressed || body, files: [], replyToken, route: route(projectId) })
 }
 
+/** The linked person as `Me`; null for nobody linked, or an account turned off in Admin → People (`personAsMe`, R1). */
 export async function linkedMe(deps: AppDeps, userId: string, channel: 'line' | 'telegram' = 'line'): Promise<Me | null> {
   const [row] = await deps.db.select({ personId: channelLinks.personId }).from(channelLinks).where(and(eq(channelLinks.channel, channel), eq(channelLinks.externalId, userId)))
   const personId = row?.personId

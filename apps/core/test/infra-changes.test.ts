@@ -3,7 +3,7 @@ import { and, eq, inArray, sql } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { AppDeps } from '../src/app.js'
 import { agentSubmit, claimAgentTask } from '../src/agent-tasks/runs.js'
-import { agentTasks, events, infraAudit, infraAssetProjects, infraAssets, infraChanges, infraProdReadiness, infraSources, notifications, people, projectMembers, projectRepos, projects, runners } from '../src/db/schema.js'
+import { accountCredentialSets, agentTasks, events, infraAudit, infraAssetProjects, infraAssets, infraChanges, infraProdReadiness, infraSources, notifications, people, projectMembers, projectRepos, projects, runners } from '../src/db/schema.js'
 import {
   approveInfraChange,
   cancelInfraChange,
@@ -756,6 +756,24 @@ describe('production as code (phase D: D5, D7, D9, D12, D14)', () => {
     const other = await prodPlanned([b], { by: pm2 })
     await deps.db.update(runners).set({ ownerId: owner.id }).where(eq(runners.id, agentRc.runner.id))
     await expect(approve(owner, other)).rejects.toMatchObject({ body: { reason: 'self_approval' } })
+  })
+
+  it('1.103.0 R4: an account whose sign-in an administrator set within 7 days is not counted as an approver', async () => {
+    await prodPolicy()
+    const a = await prodAsset()
+    const id = await prodPlanned([a])
+    const [ownerRow] = await deps.db.select({ sub: people.keycloakSub }).from(people).where(eq(people.id, owner.id))
+    // The admin typed a password for the owner (Admin → People) yesterday: the admin plus "the owner" could be one person.
+    await deps.db.insert(accountCredentialSets).values({ keycloakSub: ownerRow!.sub, kind: 'password', setBy: admin.id, at: new Date(Date.now() - 86_400_000) })
+    expect((await getInfraChange(deps.db, owner, id))).toMatchObject({ can: { approve: false }, approveBlocked: 'credential_cooling' })
+    await expect(approve(owner, id)).rejects.toMatchObject({ statusCode: 403, body: { reason: 'credential_cooling' } })
+    await approve(pm, id)
+    expect((await row(id)).state).toBe('awaiting_approval')
+    // Eight days on, it counts again.
+    await deps.db.update(accountCredentialSets).set({ at: new Date(Date.now() - 8 * 86_400_000) })
+    expect((await getInfraChange(deps.db, owner, id)).approveBlocked).toBeNull()
+    await approve(owner, id)
+    expect((await row(id)).state).toBe('approved')
   })
 
   it('a PM who owns the asset still needs a second person; a patient-data asset needs its own owner, not an admin (D14)', async () => {

@@ -43,6 +43,9 @@ describe('accounts helpers', () => {
     // Security review of 1.103.0: guarded accounts, pre-grants, Yoda rows with the username, a directory turned off.
     expect(accountFailure({ status: 403, data: { error: 'forbidden', reason: 'admin_account' } }).key).toBe('people.account.error.admin_account')
     expect(accountFailure({ status: 403, data: { error: 'forbidden', reason: 'hr_rights' } }).key).toBe('people.account.error.hr_rights')
+    // 1.103.0 re-review R7, R2.
+    expect(accountFailure({ status: 403, data: { error: 'forbidden', reason: 'off_elsewhere' } }).key).toBe('people.account.error.off_elsewhere')
+    expect(accountFailure({ status: 502, data: { error: 'account_failed', reason: 'keycloak_partial' } }).key).toBe('people.account.error.keycloak_partial')
     expect(accountFailure({ status: 422, data: { error: 'account_failed', reason: 'pregrant_pending' } }).key).toBe('people.account.error.pregrant_pending')
     expect(accountFailure({ status: 422, data: { error: 'account_failed', reason: 'username_in_yoda' } }).key).toBe('people.account.error.username_in_yoda')
     expect(accountFailure({ status: 409, data: { error: 'invalid_state', reason: 'directory_off' } }).key).toBe('people.account.error.directory_off')

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import type { z } from 'zod'
 import {
+  ACCOUNT_SET_COOLING_DAYS,
   ACTIVE_TASK_STATES,
   changeWindowOpen,
   changeWindowsFor,
@@ -37,7 +38,7 @@ import {
 import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lt, or, sql } from 'drizzle-orm'
 import { forbidden, HttpError, invalidState, notFound } from '../auth/plugin.js'
 import type { Db, Tx } from '../db/client.js'
-import { agentRuns, agentTasks, infraAssetProjects, infraAssets, infraChanges, infraSources, people, projectMembers, projectRepos, projects, runners, tasks, workItems } from '../db/schema.js'
+import { accountCredentialSets, agentRuns, agentTasks, infraAssetProjects, infraAssets, infraChanges, infraSources, people, projectMembers, projectRepos, projects, runners, tasks, workItems } from '../db/schema.js'
 import { acceptTaskAsSystem } from '../work/engine.js'
 import { templateById } from '../workflow/seed.js'
 import { hostForRepo, repoRef } from '../code-hosts/connections.js'
@@ -694,7 +695,29 @@ export async function routineAllowed(db: Conn, c: Pick<InfraChangeRow, 'plan' | 
 // Approval
 // ---------------------------------------------------------------------------------------------------------------
 
-type Right = 'ok' | 'not_approver' | 'owner_approval_needed' | 'self_approval' | 'already_approved'
+type Right = 'ok' | 'not_approver' | 'owner_approval_needed' | 'self_approval' | 'already_approved' | 'credential_cooling'
+
+/**
+ * Was the person's sign-in set by somebody else from Admin → People (added, or a password typed for them) within
+ * `ACCOUNT_SET_COOLING_DAYS` (1.103.0 security re-review R4)? Then the administrator who set it could be signing in
+ * as them, and the two people a production change needs could be one. Not counted as an approver at all until then,
+ * whoever else approves. (#210 moves approver rules into the infra plans: carry this rule over.)
+ */
+async function credentialCooling(db: Conn, personId: string): Promise<boolean> {
+  const [hit] = await db
+    .select({ id: accountCredentialSets.id })
+    .from(accountCredentialSets)
+    .innerJoin(people, eq(people.keycloakSub, accountCredentialSets.keycloakSub))
+    .where(
+      and(
+        eq(people.id, personId),
+        sql`${accountCredentialSets.at} > now() - make_interval(days => ${ACCOUNT_SET_COOLING_DAYS})`,
+        or(isNull(accountCredentialSets.setBy), sql`${accountCredentialSets.setBy} <> ${personId}`),
+      ),
+    )
+    .limit(1)
+  return !!hit
+}
 type ApprovalAs = NonNullable<InfraChangeApproval['as']>
 
 /**
@@ -716,6 +739,7 @@ async function approvalRight(db: Conn, me: Me, c: InfraChangeRow, assets: AssetR
     // Never the requester, anyone who revised the plan, or the person whose runner ran it.
     if (me.id === c.requestedBy || c.revisedBy.includes(me.id) || me.id === (await planRunOwner(db, c.agentTaskId))) return { right: 'self_approval', as }
     if (c.approvals.some((x) => x.personId === me.id && x.planHash === c.planHash)) return { right: 'already_approved', as }
+    if (await credentialCooling(db, me.id)) return { right: 'credential_cooling', as }
     return { right: 'ok', as }
   }
   const devPm = roles.includes('DEV') || roles.includes('PM')
@@ -868,7 +892,7 @@ export async function approveInfraChange(deps: MrDeps, me: Me, id: string, planH
       commit = check.headSha
     }
     const { right, as } = await approvalRight(ctx.tx, me, c, assets)
-    if (right === 'owner_approval_needed' || right === 'self_approval') throw new HttpError(403, { error: 'forbidden', reason: right })
+    if (right === 'owner_approval_needed' || right === 'self_approval' || right === 'credential_cooling') throw new HttpError(403, { error: 'forbidden', reason: right })
     if (right === 'already_approved') throw invalidState('already_approved')
     if (right !== 'ok') throw forbidden()
     const [person] = await ctx.tx.select({ name: people.displayName }).from(people).where(eq(people.id, me.id))
@@ -1737,6 +1761,7 @@ async function toViews(db: Conn, me: Me, rows: InfraChangeRow[]): Promise<InfraC
         review: reviewable(r) && r.requestedBy !== me.id && !r.revisedBy.includes(me.id) && (me.isAdmin || myRoles.get(r.projectId)!.includes('PM')),
         urgent: me.isAdmin || myRoles.get(r.projectId)!.includes('PM'),
       },
+      approveBlocked: right === 'credential_cooling' ? 'credential_cooling' : null,
       needs,
     })
   }

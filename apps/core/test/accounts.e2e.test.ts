@@ -58,6 +58,7 @@ describe.skipIf(!on)('accounts against a real Keycloak', { timeout: 300_000 }, (
 
     // Off and on again: the names and email survive the round trip of the whole representation.
     await accounts.setEnabled(id, false)
+    await accounts.logout(id)
     expect(await accounts.user(id)).toMatchObject({ enabled: false, firstName: 'ทดสอบ', email: `${name}@example.org` })
     expect((await signIn(name, pw)).ok).toBe(false)
     await accounts.setEnabled(id, true)

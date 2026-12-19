@@ -147,7 +147,8 @@ export async function exchangeCode(
   if (req.extensionId !== code.extensionId || !ctx.allowedIds.includes(code.extensionId)) throw new GrantError('invalid_grant')
   return db.transaction(async (tx) => {
     const [p] = await tx.select().from(people).where(eq(people.id, code.personId))
-    if (!p || !meFromPerson(p).isStaff) throw new GrantError('invalid_grant')
+    // A code made just before the account was turned off in Admin → People never becomes a grant (re-review R1).
+    if (!p || !meFromPerson(p).isStaff || p.accountDisabledAt) throw new GrantError('invalid_grant')
     const now = ctx.now.getTime()
     const [grant] = await tx
       .insert(extensionGrants)

@@ -106,8 +106,13 @@ const canAdd = computed(() => manage.value && !!accounts.value?.canCreate)
 const addUserUrl = computed(() => (accounts.value?.mode === 'external' ? consoleLink.value : null))
 const accountOf = (p: Person) => (p.keycloakId ? accounts.value?.accounts[p.keycloakId] : undefined)
 const isOff = (p: Person) => accountOf(p)?.enabled === false
+/** Off in Yoda, but Keycloak still has it on (re-review R2): turning it off again finishes it. */
+const isPartial = (p: Person) => !!accountOf(p)?.partial
 const fromDirectory = (p: Person) => !!accountOf(p)?.directory
-/** Another administrator, or HR rights this administrator lacks: not turned off or given a typed password here (B1). */
+/**
+ * Another administrator: not turned off or given a typed password here (B1). HR rights are refused by the action
+ * itself (the list does not say who holds them, re-review R5).
+ */
 const guardOf = (p: Person) => accounts.value?.guarded?.[p.id]
 /** The password item: a typed one, or for a guarded person only the email (Keycloak's email set up). */
 const canReset = (p: Person) => !fromDirectory(p) && (!guardOf(p) || !!accounts.value?.smtp)
@@ -156,16 +161,19 @@ const toggleFor = ref<Person | null>(null)
 const toggleOpen = ref(false)
 const toggleBusy = ref(false)
 const toggleError = ref('')
-function openToggle(p: Person) {
+/** What the dialog does: turn on (`true`), or off (`false`; also finishing a partial turn-off in Keycloak). */
+const toggleTo = ref(false)
+function openToggle(p: Person, to = isOff(p)) {
   if (!freshEnough()) return askReauth(null)
   toggleFor.value = p
+  toggleTo.value = to
   toggleError.value = ''
   toggleOpen.value = true
 }
 async function toggleAccount() {
   const p = toggleFor.value
   if (!p) return
-  const enabled = isOff(p)
+  const enabled = toggleTo.value
   toggleBusy.value = true
   toggleError.value = ''
   try {
@@ -420,7 +428,7 @@ onMounted(async () => {
                 <v-chip size="x-small" :color="p.isStaff ? 'primary' : undefined" variant="tonal">{{ t(p.isStaff ? 'people.staff' : 'people.requester') }}</v-chip>
                 <v-chip v-if="p.isAdmin" size="x-small" color="secondary" variant="tonal" prepend-icon="mdi-shield-account-outline" data-testid="person-admin">{{ t('people.admin') }}</v-chip>
                 <v-chip v-if="p.isInfraOperator" size="x-small" color="secondary" variant="tonal" prepend-icon="mdi-server-security" data-testid="person-infra-operator">{{ t('people.infraOperator') }}</v-chip>
-                <v-chip v-if="isOff(p)" size="x-small" color="error" variant="tonal" prepend-icon="mdi-account-cancel-outline" data-testid="person-off">{{ t('people.account.off') }}</v-chip>
+                <v-chip v-if="isOff(p)" size="x-small" color="error" variant="tonal" prepend-icon="mdi-account-cancel-outline" :title="isPartial(p) ? t('people.account.partialHint') : undefined" data-testid="person-off">{{ t(isPartial(p) ? 'people.account.partial' : 'people.account.off') }}</v-chip>
                 <v-chip v-if="!p.signedIn" size="x-small" variant="outlined" :title="t('people.account.notSignedInHint')" data-testid="person-not-signed-in">{{ t('people.account.notSignedIn') }}</v-chip>
                 <v-chip v-if="fromDirectory(p)" size="x-small" variant="outlined" prepend-icon="mdi-domain" :title="t('people.account.directoryHint')">{{ t('people.account.directory') }}</v-chip>
                 <span v-if="p.staffOverride !== null" class="text-caption text-medium-emphasis" :title="t('people.overrideNote')">{{ t('people.overridden') }}</span>
@@ -466,6 +474,7 @@ onMounted(async () => {
                     data-testid="person-toggle"
                     @click="openToggle(p)"
                   />
+                  <v-list-item v-if="isPartial(p)" prepend-icon="mdi-account-cancel-outline" :title="t('people.account.finishOff')" base-color="error" data-testid="person-finish-off" @click="openToggle(p, false)" />
                   <v-list-item v-if="guardOf(p)" disabled prepend-icon="mdi-shield-lock-outline" class="people-guard" :subtitle="t(`people.account.guard.${guardOf(p)}`)" data-testid="person-guard" />
                 </v-list>
               </v-menu>
@@ -503,13 +512,14 @@ onMounted(async () => {
                 <v-list-item v-if="canReset(p)" prepend-icon="mdi-form-textbox-password" :title="t('people.account.reset')" @click="openPassword(p)" />
                 <v-list-item v-if="guardOf(p)" disabled prepend-icon="mdi-shield-lock-outline" class="people-guard" :subtitle="t(`people.account.guard.${guardOf(p)}`)" />
                 <v-list-item v-if="canToggle(p)" :prepend-icon="isOff(p) ? 'mdi-account-check-outline' : 'mdi-account-cancel-outline'" :title="isOff(p) ? t('people.account.enable') : t('people.account.disable')" :base-color="isOff(p) ? undefined : 'error'" @click="openToggle(p)" />
+                <v-list-item v-if="isPartial(p)" prepend-icon="mdi-account-cancel-outline" :title="t('people.account.finishOff')" base-color="error" @click="openToggle(p, false)" />
               </v-list>
             </v-menu>
           </div>
           <div class="people-stack__meta">
             <v-chip size="x-small" :color="p.isStaff ? 'primary' : undefined" variant="tonal">{{ t(p.isStaff ? 'people.staff' : 'people.requester') }}</v-chip>
             <v-chip v-if="p.isAdmin" size="x-small" color="secondary" variant="tonal">{{ t('people.admin') }}</v-chip>
-            <v-chip v-if="isOff(p)" size="x-small" color="error" variant="tonal">{{ t('people.account.off') }}</v-chip>
+            <v-chip v-if="isOff(p)" size="x-small" color="error" variant="tonal" :title="isPartial(p) ? t('people.account.partialHint') : undefined">{{ t(isPartial(p) ? 'people.account.partial' : 'people.account.off') }}</v-chip>
             <v-chip v-if="!p.signedIn" size="x-small" variant="outlined">{{ t('people.account.notSignedIn') }}</v-chip>
             <v-chip v-for="s in p.skills" :key="s" size="x-small" variant="outlined">{{ s }}</v-chip>
           </div>
@@ -568,10 +578,10 @@ onMounted(async () => {
     <PasswordDialog v-if="accounts && manage" v-model="passwordOpen" :person="passwordFor" :view="accounts" @reauth="passwordOpen = false; askReauth(null)" />
     <ConfirmDialog
       v-model="toggleOpen"
-      :title="toggleFor && isOff(toggleFor) ? t('people.account.enableTitle', { name: toggleFor.displayName }) : t('people.account.disableTitle', { name: toggleFor?.displayName ?? '' })"
-      :text="toggleFor && isOff(toggleFor) ? t('people.account.enableText') : t('people.account.disableText')"
-      :confirm-label="toggleFor && isOff(toggleFor) ? t('people.account.enable') : t('people.account.disable')"
-      :destructive="!(toggleFor && isOff(toggleFor))"
+      :title="toggleTo ? t('people.account.enableTitle', { name: toggleFor?.displayName ?? '' }) : t('people.account.disableTitle', { name: toggleFor?.displayName ?? '' })"
+      :text="toggleTo ? t('people.account.enableText') : t('people.account.disableText')"
+      :confirm-label="toggleTo ? t('people.account.enable') : t('people.account.disable')"
+      :destructive="!toggleTo"
       :busy="toggleBusy"
       :error="toggleError"
       confirm-testid="person-toggle-confirm"

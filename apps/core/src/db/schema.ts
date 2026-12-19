@@ -271,6 +271,28 @@ export const people = pgTable('people', {
   accountDisabledAt: timestamp('account_disabled_at', { withTimezone: true }),
 })
 
+/**
+ * An account whose sign-in an administrator set from Admin → People (1.103.0 security re-review R4): added (with a
+ * password, or the email to set one, to an address the administrator typed) or a password typed for it. Keyed by the
+ * Keycloak id, since an account added without a Yoda record has no person row yet. For `ACCOUNT_SET_COOLING_DAYS` such
+ * an account is not counted as a production approver (D7): one administrator could otherwise be both approvers.
+ */
+export const accountCredentialSets = pgTable(
+  'account_credential_sets',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    keycloakSub: text('keycloak_sub').notNull(),
+    /** `created` (added from Admin → People, either way) or `password` (a temporary password typed for it). */
+    kind: text('kind').notNull(),
+    setBy: uuid('set_by').references((): AnyPgColumn => people.id, { onDelete: 'set null' }),
+    at: timestamp('at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('account_credential_sets_kind_check', sql`${t.kind} in ('created', 'password')`),
+    index('account_credential_sets_sub_idx').on(t.keycloakSub, t.at),
+  ],
+)
+
 export const projects = pgTable(
   'projects',
   {

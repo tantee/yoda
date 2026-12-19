@@ -203,8 +203,8 @@ export function registerAuth(app: FastifyInstance): void {
     if (!claims) throw unauthorized()
     const person = await personOf(deps, claims, config)
     // Turned off from Admin → People (1.103.0): Keycloak refuses the sign-in, and a token issued before is refused
-    // here for the minutes it has left.
-    if (person.accountDisabledAt) throw unauthorized()
+    // here for the minutes it has left. With its reason (re-review R10): the portal says so instead of signing in again.
+    if (person.accountDisabledAt) throw new HttpError(401, { error: 'unauthorized', reason: 'account_disabled' })
     request.tokenExp = claims.exp * 1000
     request.authTime = claims.auth_time ?? null
     request.employeeIdClaim = claims.employee_id ?? null
