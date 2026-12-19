@@ -194,7 +194,11 @@ async function readFile(x: HostCtx, path: string): Promise<{ ok: true; exists: b
   return { ok: false, r: { ...r, code: 3, stderr: first.includes('toolarge') ? 'the file is larger than 1 MB' : 'the path is not a regular file' } }
 }
 
-/** Writes `content` to `path` as root: backup first, a temp file in the same folder, owner and mode, then a rename. */
+/**
+ * Writes `content` to `path` as root: backup first (to the mirrored path under the backup folder; not `cp --parents`,
+ * which GNU cp 9.1 on Debian 12 fails for an absolute source), a temp file in the same folder, owner and mode, then a
+ * rename.
+ */
 function writeScript(path: string, content: string, opts: { backupDir: string; expectSha: string | null; owner: string | null; group: string | null; mode: string | null }): string {
   const q = shQuote(path)
   const b64 = Buffer.from(content, 'utf8').toString('base64')
@@ -204,7 +208,7 @@ function writeScript(path: string, content: string, opts: { backupDir: string; e
     `P=${q}`,
     `B=${shQuote(opts.backupDir)}`,
     opts.expectSha ? `if [ -e "$P" ] && [ "$(sha256sum < "$P" | cut -d' ' -f1)" != ${shQuote(opts.expectSha)} ]; then echo 'the file changed since it was read' >&2; exit 3; fi` : `if [ -e "$P" ]; then echo 'the file appeared since it was read' >&2; exit 3; fi`,
-    'if [ -e "$P" ]; then mkdir -p -- "$B"; cp -a --parents -- "$P" "$B/"; echo "backup: $B$P"; fi',
+    'if [ -e "$P" ]; then mkdir -p -- "$B$(dirname -- "$P")"; cp -a -- "$P" "$B$P"; echo "backup: $B$P"; fi',
     'D=$(dirname -- "$P"); mkdir -p -- "$D"',
     'T=$(mktemp "$D/.yoda-XXXXXX")',
     `printf '%s' ${shQuote(b64)} | base64 -d > "$T"`,
@@ -265,8 +269,8 @@ async function runStep(x: HostCtx, s: OpsStep, mode: 'check' | 'run', ctx: { bac
         const r = await x.root(`for p in ${paths}; do if [ -e "$p" ]; then ls -ld -- "$p"; else echo "missing: $p"; fi; done`, 60_000)
         return done(r, cmd, { changed: false, note: /missing: /.test(r.stdout) ? 'some paths are missing (they are skipped)' : null })
       }
-      const cmd = `cp -a --parents -- ${paths} ${backupDir}/`
-      const r = await x.root(`set -e; umask 077; B=${shQuote(backupDir)}; mkdir -p -- "$B"; for p in ${paths}; do if [ -e "$p" ]; then cp -a --parents -- "$p" "$B/"; else echo "missing: $p"; fi; done; echo "backup: $B"; du -sk -- "$B" | cut -f1 | sed 's/$/ KB/'; cd "$B" && find . -type f | head -n 200 | while read -r f; do sha256sum -- "$f"; done`, 600_000)
+      const cmd = `cp -a -- <each path> ${backupDir}<path>`
+      const r = await x.root(`set -e; umask 077; B=${shQuote(backupDir)}; mkdir -p -- "$B"; for p in ${paths}; do if [ -e "$p" ]; then mkdir -p -- "$B$(dirname -- "$p")"; cp -a -- "$p" "$B$p"; else echo "missing: $p"; fi; done; echo "backup: $B"; du -sk -- "$B" | cut -f1 | sed 's/$/ KB/'; cd "$B" && find . -type f | head -n 200 | while read -r f; do sha256sum -- "$f"; done`, 600_000)
       return done(r, cmd, { changed: true, note: `backup ${backupDir}` })
     }
     case 'file.write':
