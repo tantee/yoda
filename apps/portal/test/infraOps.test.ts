@@ -5,7 +5,7 @@ import ServerStepDetail from '../app/components/infra/ServerStepDetail.vue'
 import { render } from './support/render'
 import { byBatch, planLive, riskColor, runLive, runProgress, waitingKey } from '../app/utils/infraOps'
 
-describe('server operations helpers (1.104.0)', () => {
+describe('server operations helpers (1.103.0)', () => {
   it('colours risk from core, never deciding it', () => {
     expect(riskColor('read')).toBe('success')
     expect(riskColor('low')).toBe('success')

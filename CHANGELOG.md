@@ -4,12 +4,12 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
-## 1.104.0 — 2026-12-19
+## 1.103.0 — 2026-12-19
 
 **Server operations over SSH, phase 2: AI plans of typed steps, dry runs, approvals bound to the plan, and runs in
 batches with a log per host.** Design: [docs/design/2026-12-19-infra-ssh-operations.md](docs/design/2026-12-19-infra-ssh-operations.md)
 §7–§9 (O4, O7–O11). Migration `0111_infra_ssh_ops` (plans, approvals, runs, run hosts and steps; approvals and steps
-append-only, plans and runs never deleted). Infra runners need **1.104.0** for plans (older ones keep doing fact
+append-only, plans and runs never deleted). Infra runners need **1.103.0** for plans (older ones keep doing fact
 runs). Non-production servers only (`dev`, `test`, `preview`); the first use case is apt update and upgrade.
 Runbook: [operations.md §8l](docs/operations.md#8l-server-operations-over-ssh-11010).
 

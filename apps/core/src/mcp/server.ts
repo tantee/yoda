@@ -493,7 +493,7 @@ function infraRunnerTools(deps: AppDeps, rc: RunnerCtx): Record<string, ToolDef<
     }),
     infra_ssh_ops_progress: tool({
       description:
-        'Runners with infra-ssh (1.104+): step results of a claimed dry run or batch as they finish ({ jobId, steps, current }), masked on the runner, and the step each host is on now. Also a sign of life. Returns { active } (false: stop before the next step).',
+        'Runners with infra-ssh (1.103+): step results of a claimed dry run or batch as they finish ({ jobId, steps, current }), masked on the runner, and the step each host is on now. Also a sign of life. Returns { active } (false: stop before the next step).',
       input: OpsProgressInput,
       run: (i) => opsProgress(deps, rc, i),
     }),
@@ -531,7 +531,7 @@ function zodReason(err: ZodError): string {
  */
 export function createMcpServer(deps: AppDeps, rc: RunnerCtx, log: FastifyBaseLogger): Server {
   const tools = rc.runner.kind === 'infra' ? infraRunnerTools(deps, rc) : runnerTools(deps, rc)
-  const server = new Server({ name: 'yoda-core', version: '1.104.0' }, { capabilities: { tools: {} } })
+  const server = new Server({ name: 'yoda-core', version: '1.103.0' }, { capabilities: { tools: {} } })
   const listed: Tool[] = Object.entries(tools).map(([name, t]) => ({
     name,
     description: t.description,

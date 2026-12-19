@@ -314,7 +314,7 @@ export class CoreClient {
   infraSshClaim = () => this.call('infra_ssh_claim', {})
   infraSshJobActive = (jobId: string) => this.call('infra_ssh_job_active', { jobId })
   reportInfraSshJob = (report: ReportSshJobInput) => this.call('report_infra_ssh_job', { report })
-  /** 1.104.0: step results of a dry run or a batch as they finish; `{ active: false }` stops before the next step. */
+  /** 1.103.0: step results of a dry run or a batch as they finish; `{ active: false }` stops before the next step. */
   infraSshOpsProgress = (input: OpsProgressInput) => this.call('infra_ssh_ops_progress', input)
 
   /** True when core gives this runner the collector tools (an infra runner, which works no tasks). */

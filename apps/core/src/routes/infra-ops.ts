@@ -12,7 +12,7 @@ const IdParams = z.object({ id: z.string().uuid() })
 const LogQuery = z.object({ assetId: z.string().uuid().optional() })
 
 /**
- * Server operations over SSH, phase 2 (docs/design/2026-12-19-infra-ssh-operations.md §7–§9, 1.104.0): plans of typed
+ * Server operations over SSH, phase 2 (docs/design/2026-12-19-infra-ssh-operations.md §7–§9, 1.103.0): plans of typed
  * steps (proposed by the chat's AI or a person), their dry run, approvals bound to the plan and dry-run hashes, runs
  * in batches, and the per-host log. Staff only; every route checks the person's rights on the plan's hosts.
  */

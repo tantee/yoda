@@ -4,7 +4,7 @@ import { byBatch, opsErrorText, runLive, runProgress, runStatusColor } from '~/u
 import { outcomeColor } from '~/utils/infraSsh'
 
 /**
- * A server run (server operations phase 2, 1.104.0): the canary, then batches, per-host status, and pause / resume /
+ * A server run (server operations phase 2, 1.103.0): the canary, then batches, per-host status, and pause / resume /
  * stop for the people core allows. When the run ends, the AI summary of the masked log (or a plain count when no
  * model is set). Polls while the run moves.
  */

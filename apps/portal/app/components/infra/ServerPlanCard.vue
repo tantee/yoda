@@ -4,7 +4,7 @@ import { opsErrorText, planLive, planStatusColor, riskColor, stepStatusColor, wa
 import { outcomeColor } from '~/utils/infraSsh'
 
 /**
- * A server plan (server operations phase 2, 1.104.0): the AI's typed steps with the risk core computed, the dry run per
+ * A server plan (server operations phase 2, 1.103.0): the AI's typed steps with the risk core computed, the dry run per
  * host, who approved and who is still needed, and the buttons core says this person may press (confirm, approve,
  * reject, start, check again). Approving sends the plan and dry-run hashes shown here, so a plan that changed in the
  * meantime is refused (409) instead of approved unseen. Once started, the run card takes over below.

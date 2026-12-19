@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * One server plan (server operations phase 2, 1.104.0): the plan card in full (steps, why, risk reasons, dry run,
+ * One server plan (server operations phase 2, 1.103.0): the plan card in full (steps, why, risk reasons, dry run,
  * approvals) and the dry run's per-host log, masked by the runner before it left the site.
  */
 definePageMeta({ crumbs: [{ key: 'nav.infra', to: '/infra' }, { key: 'infra.ops.list.title', to: '/infra/ops' }, { key: 'infra.ops.plan.kind' }] })

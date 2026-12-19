@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { planStatusColor, riskColor, runStatusColor } from '~/utils/infraOps'
 
-/** งานบนเครื่อง (server operations phase 2, 1.104.0): the recent plans the person may see, newest first. */
+/** งานบนเครื่อง (server operations phase 2, 1.103.0): the recent plans the person may see, newest first. */
 definePageMeta({ crumbs: [{ key: 'nav.infra', to: '/infra' }, { key: 'infra.ops.list.title' }] })
 type Row = { id: string; goalTh: string; status: string; risk: string; hosts: number; requestedByName: string | null; runId: string | null; runStatus: string | null; createdAt: string }
 const { t } = useI18n()

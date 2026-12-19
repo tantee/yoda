@@ -77,7 +77,7 @@ export class HttpError extends Error {
         | 'vault_refused'
         | 'host_refused'
         | 'credential_exists'
-        // 1.104.0: server operations phase 2 (plans and runs)
+        // 1.103.0: server operations phase 2 (plans and runs)
         | 'plan_refused'
         | 'conflict'
       /** The alias an `alias_taken` error is about. */
@@ -91,7 +91,7 @@ export class HttpError extends Error {
       version?: number
       /** Per-key validation messages (`invalid_settings`). */
       issues?: { key: string; message: string }[]
-      /** 1.104.0: why a server plan was refused (`plan_refused`), each with the step and host it is about. */
+      /** 1.103.0: why a server plan was refused (`plan_refused`), each with the step and host it is about. */
       problems?: { reason: string; stepId?: string; detail?: string }[]
       /** Seconds until a rate-limited call may be retried. */
       retryAfter?: number

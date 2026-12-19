@@ -31,7 +31,7 @@ import { runWork } from '../src/work/context.js'
 import { resetDb, testDb, testDeps } from './helpers.js'
 
 /**
- * Server operations phase 2 (1.104.0): plans of typed steps, the dry run, approvals bound to the plan and dry-run
+ * Server operations phase 2 (1.103.0): plans of typed steps, the dry run, approvals bound to the plan and dry-run
  * hashes (O7), runs by batch with stop on first failure (O8), the per-host log masked twice (O11). Runner reports are
  * simulated here; the runner's own executor is tested in apps/runner (and against a local sshd container).
  */
@@ -60,7 +60,7 @@ async function person(username: string, opts: { admin?: boolean; operator?: bool
 
 const as = <T>(me: Me, fn: Parameters<typeof runWork<T>>[2]) => runWork(deps, { id: me.id, kind: 'person' }, fn)
 
-async function infraRunner(name: string, version = '1.104.0'): Promise<RunnerCtx & { fp: string }> {
+async function infraRunner(name: string, version = '1.103.0'): Promise<RunnerCtx & { fp: string }> {
   const { hash, prefix } = newRunnerToken()
   const [r] = await deps.db
     .insert(runners)

@@ -10,7 +10,7 @@ import { planHash, runOpsJob, type OpsDeps } from '../src/infra/ssh/ops.js'
 import { tempDir } from './helpers.js'
 
 /**
- * Server operations phase 2 (1.104.0) against a real sshd in a throwaway local Debian container on 127.0.0.1 (never a
+ * Server operations phase 2 (1.103.0) against a real sshd in a throwaway local Debian container on 127.0.0.1 (never a
  * real server): the dry run and the run of apt steps, a config file written and edited with its backup and diff, and
  * the automatic rollback after a failed config test. Runs only with YODA_SSHD_TEST=1 and docker (CI's infra-sshd job).
  */

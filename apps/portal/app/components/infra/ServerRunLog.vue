@@ -3,7 +3,7 @@ import { dryRunLogDigest, type InfraSshMe, type RunLogEntry } from '@yoda/shared
 import { stepStatusColor } from '~/utils/infraOps'
 
 /**
- * The per-host log of a run or a dry run (server operations phase 2, 1.104.0, O11): every step the runner ran, the
+ * The per-host log of a run or a dry run (server operations phase 2, 1.103.0, O11): every step the runner ran, the
  * command as it rendered it, its output and any file diff. The runner masked all of it before it left the site
  * (credential values, lines that look like a secret), and core checked again; nothing here unmasks anything.
  */

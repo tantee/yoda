@@ -121,7 +121,7 @@ async function confirmKey(body: { fingerprint: string } | { knownHostsLine: stri
 }
 
 // --- runs --------------------------------------------------------------------------------------------------------------
-// Plans that touched this host (server operations phase 2, 1.104.0), loaded when the run history opens.
+// Plans that touched this host (server operations phase 2, 1.103.0), loaded when the run history opens.
 type HostPlan = { id: string; goalTh: string; status: string; risk: string; runId: string | null; runStatus: string | null; createdAt: string }
 const plans = ref<HostPlan[] | null>(null)
 watch([sub, () => props.assetId], async ([v]) => {

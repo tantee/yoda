@@ -2,7 +2,7 @@ import type { OpsRisk, ServerPlanStatus, ServerRunStatus, ServerRunView } from '
 import { errorKey } from './errors'
 
 /**
- * Server operations, phase 2 (1.104.0): small helpers for the plan and run cards and pages. Every decision (risk,
+ * Server operations, phase 2 (1.103.0): small helpers for the plan and run cards and pages. Every decision (risk,
  * approver rules, who may press what) is core's; these only choose colours and words for what core sent.
  */
 

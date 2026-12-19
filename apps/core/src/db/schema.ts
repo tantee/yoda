@@ -6284,7 +6284,7 @@ export const infraOpsAudit = pgTable(
 )
 
 // ---------------------------------------------------------------------------------------------------------------
-// Server operations phase 2 (1.104.0): plans of typed steps, approvals, runs and their per-host logs
+// Server operations phase 2 (1.103.0): plans of typed steps, approvals, runs and their per-host logs
 // ---------------------------------------------------------------------------------------------------------------
 
 /**

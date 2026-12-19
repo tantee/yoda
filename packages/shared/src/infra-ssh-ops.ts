@@ -16,7 +16,7 @@ const uuid = z.string().uuid()
 // ---------------------------------------------------------------------------------------------------------------
 
 /** The runner version that runs plans (dry runs and batches). Older infra runners keep doing phase 1 jobs only. */
-export const INFRA_SSH_OPS_RUNNER_VERSION = '1.104.0'
+export const INFRA_SSH_OPS_RUNNER_VERSION = '1.103.0'
 /** At most this many hosts in one plan. */
 export const OPS_MAX_HOSTS = 50
 /** At most this many steps in one plan. */

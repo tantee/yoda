@@ -2,7 +2,7 @@
 import type { ServerRunView } from '@yoda/shared'
 
 /**
- * One server run (server operations phase 2, 1.104.0): hosts by batch with pause / resume / stop, the AI summary, and
+ * One server run (server operations phase 2, 1.103.0): hosts by batch with pause / resume / stop, the AI summary, and
  * the per-host log (what each step ran, its masked output and file diffs). `?host=` narrows the log to one host.
  */
 definePageMeta({ crumbs: [{ key: 'nav.infra', to: '/infra' }, { key: 'infra.ops.list.title', to: '/infra/ops' }, { key: 'infra.ops.run.title' }] })
