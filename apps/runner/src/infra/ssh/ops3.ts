@@ -180,8 +180,16 @@ async function underGuard(x: HostCtx, ctx: Ctx, revert: string, apply: () => Pro
     const back = await x.root(`/bin/sh ${shQuote(g)}; ${disarm}`, 120_000)
     return { ...o, rollback: done(back, 'lock-out guard: put back now', { changed: true, note: back.code === 0 ? 'undone at once (the change failed)' : 'the undo failed: the guard timer stays armed' }) }
   }
-  const probe = async () => (await x.user('true', 30_000)).code === 0 && (await x.root('true', 30_000)).code === 0
   const sleep = ctx.deps.sleep ?? sleepFor
+  // A reload restarts sshd's listener; a login refused in that moment is tried again (three tries, 3 s apart) before
+  // the change counts as a lock-out.
+  const probe = async () => {
+    for (let i = 0; i < 3; i++) {
+      if (i) await sleep(3000)
+      if ((await x.user('true', 30_000)).code === 0 && (await x.root('true', 30_000)).code === 0) return true
+    }
+    return false
+  }
   if (await probe()) {
     for (let i = 0; i < 3; i++) {
       const d = await x.root(disarm, 60_000)

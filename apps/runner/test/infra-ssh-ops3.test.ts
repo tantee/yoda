@@ -264,7 +264,7 @@ describe('the lock-out guard (§7.3)', () => {
         applied = true
         return {}
       }
-      if (applied && /true'$/.test(c) && probes++ === 0) return { code: 255, stderr: 'Connection closed' }
+      if (applied && /true'$/.test(c) && probes++ < 3) return { code: 255, stderr: 'Connection closed' }
       return undefined
     })
     const res = await runOpsJob(deps, job('ops_run', ssh, [host(1)]))
