@@ -149,7 +149,9 @@ export async function canRemoveFromTaskTeam(db: Conn, me: Me, task: TaskRow): Pr
   if (await projectArchived(db, task.projectId)) return false
   if (!(await staffSeesProject(db, me, task.projectId))) return false
   if (me.isAdmin) return true
-  if (task.executor === 'human' && task.assigneeId === me.id) return true
+  // Re-review of #212, N1: the assignee only of the slot's current attempt; the owner of an older one (before a
+  // send-back gave it to someone else) no longer manages the team the attempts share.
+  if (task.executor === 'human' && task.assigneeId === me.id && !task.supersededAt) return true
   return (await memberRoles(db, task.projectId, me.id))?.includes('PM') ?? false
 }
 

@@ -281,6 +281,14 @@ describe('task teammates', { timeout: 60_000 }, () => {
     expect((await db.select().from(notifications).where(eq(notifications.personId, dev.id))).some((n) => n.link === `/todo/${next.id}` && n.title.startsWith('งานที่คุณช่วยอยู่กลับมา'))).toBe(true)
     // One row per person on the team, whichever attempt.
     expect(await db.select().from(taskTeammates).where(and(eq(taskTeammates.personId, dev.id), sql`${taskTeammates.removedAt} is null`))).toHaveLength(1)
+    // Re-review of #212, N1: the owner of the earlier attempt (here ba, not a PM) no longer manages the shared team.
+    await db.update(tasks).set({ assigneeId: ba.id }).where(eq(tasks.id, t.id))
+    expect((await call(ba, 'DELETE', `/tasks/${t.id}/team/${dev.id}`)).statusCode).toBe(403)
+    expect((await team(pm, next.id)).members.map((m) => m.personId)).toEqual([dev.id])
+    // The owner of the current attempt does.
+    await assign(next.id, ba)
+    expect((await team(ba, next.id)).canRemove).toBe(true)
+    expect((await call(ba, 'DELETE', `/tasks/${next.id}/team/${dev.id}`)).statusCode).toBe(204)
   })
 
   it('security review of #212, M2 and L1: a team left on a task the AI now does is dormant; leaving the project ends it', async () => {
