@@ -359,7 +359,10 @@ async function runStep(x: HostCtx, s: OpsStep, mode: 'check' | 'run', ctx: StepC
         const counts = aptCounts(r.stdout)
         const planned = aptPlan(r.stdout)
         const note = counts ? `${counts.upgraded} to upgrade${counts.installed ? `, ${counts.installed} new` : ''}${counts.removed ? `, ${counts.removed} to remove` : ''}${planned.install.length ? `: ${planned.install.slice(0, 12).join(' ')}${planned.install.length > 12 ? ' …' : ''}` : ''}` : null
-        return { ...done(r, cmd, { changed: counts ? counts.upgraded + counts.installed + counts.removed > 0 : null, note }), expect: r.code === 0 ? planned.text : null }
+        // The private copy's random name (mktemp) can look like a secret to the masking and hide the whole command:
+        // the command is shown with a fixed name for it.
+        const shown = x.aptLists ? cmd.split(x.aptLists).join('/var/tmp/yoda-apt-…') : cmd
+        return { ...done(r, shown, { changed: counts ? counts.upgraded + counts.installed + counts.removed > 0 : null, note }), expect: r.code === 0 ? planned.text : null }
       }
       // The run installs exactly what the dry run showed: the versions it simulated (upgrade), or a full-upgrade whose
       // own simulation must match (review of #210, M1). Anything else is "base changed".
