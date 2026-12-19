@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import {
   MASK,
   blockEdit,
@@ -198,6 +198,14 @@ const APT_ENV = 'DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l; export DEBIA
 const APT_OPTS = '-q -o DPkg::Lock::Timeout=120'
 const KEEP_CONFIG = '-o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold'
 
+/**
+ * A fresh name for the dry run's private copy of the apt lists. Lowercase hex, never `mktemp`'s mixed-case letters
+ * and digits: the path is in the step's command, and a mixed-case name looks like a key to `secretLine`, which then
+ * hid the whole command (about half of all `mktemp` names). `mkdir` without `-p` refuses a name that already exists,
+ * a symlink included, so the random name is as safe as `mktemp -d`'s.
+ */
+export const aptListsDir = () => `/var/tmp/yoda-apt-${randomBytes(8).toString('hex')}`
+
 /** `N upgraded, M newly installed, K to remove` from apt-get (simulated or real). */
 export function aptCounts(out: string): { upgraded: number; installed: number; removed: number } | null {
   const m = /(\d+) upgraded, (\d+) newly installed, (\d+) to remove/.exec(out)
@@ -339,10 +347,10 @@ async function runStep(x: HostCtx, s: OpsStep, mode: 'check' | 'run', ctx: StepC
         // (review of #210, M1). The system's own lists are untouched.
         const r = await x.root(
           // Private copies left by a runner that died before cleaning up are removed after a day.
-          `set -e; find /var/tmp -maxdepth 1 -name 'yoda-apt-*' -type d -mtime +0 -exec rm -rf -- {} + 2>/dev/null || true; L=$(mktemp -d /var/tmp/yoda-apt-XXXXXX); mkdir -p "$L/lists/partial"; cp -a /var/lib/apt/lists/. "$L/lists/" 2>/dev/null || true; rm -f "$L/lists/lock"; ${APT_CHECK_CONF}; ${APT_ENV} apt-get -q -c "$L/apt.conf" ${APT_CHECK_OPTS} -o Dir::State::Lists="$L/lists" update >&2; echo "@@lists@@ $L"`,
+          `set -e; find /var/tmp -maxdepth 1 -name 'yoda-apt-*' -type d -mtime +0 -exec rm -rf -- {} + 2>/dev/null || true; L=${aptListsDir()}; mkdir -m 700 -- "$L"; mkdir -p "$L/lists/partial"; cp -a /var/lib/apt/lists/. "$L/lists/" 2>/dev/null || true; rm -f "$L/lists/lock"; ${APT_CHECK_CONF}; ${APT_ENV} apt-get -q -c "$L/apt.conf" ${APT_CHECK_OPTS} -o Dir::State::Lists="$L/lists" update >&2; echo "@@lists@@ $L"`,
           600_000,
         )
-        const m = /@@lists@@ (\/var\/tmp\/yoda-apt-[A-Za-z0-9]+)/.exec(r.stdout)
+        const m = /@@lists@@ (\/var\/tmp\/yoda-apt-[0-9a-f]{16})$/m.exec(r.stdout)
         if (r.code === 0 && m) x.aptLists = m[1]!
         return done({ ...r, stdout: r.stdout.replace(/@@lists@@.*\n?/, '') }, `${cmd} (into a private copy of the lists)`, { changed: false, note: r.code === 0 ? 'package lists refreshed for the dry run only' : null })
       }
@@ -359,10 +367,7 @@ async function runStep(x: HostCtx, s: OpsStep, mode: 'check' | 'run', ctx: StepC
         const counts = aptCounts(r.stdout)
         const planned = aptPlan(r.stdout)
         const note = counts ? `${counts.upgraded} to upgrade${counts.installed ? `, ${counts.installed} new` : ''}${counts.removed ? `, ${counts.removed} to remove` : ''}${planned.install.length ? `: ${planned.install.slice(0, 12).join(' ')}${planned.install.length > 12 ? ' …' : ''}` : ''}` : null
-        // The private copy's random name (mktemp) can look like a secret to the masking and hide the whole command:
-        // the command is shown with a fixed name for it.
-        const shown = x.aptLists ? cmd.split(x.aptLists).join('/var/tmp/yoda-apt-…') : cmd
-        return { ...done(r, shown, { changed: counts ? counts.upgraded + counts.installed + counts.removed > 0 : null, note }), expect: r.code === 0 ? planned.text : null }
+        return { ...done(r, cmd, { changed: counts ? counts.upgraded + counts.installed + counts.removed > 0 : null, note }), expect: r.code === 0 ? planned.text : null }
       }
       // The run installs exactly what the dry run showed: the versions it simulated (upgrade), or a full-upgrade whose
       // own simulation must match (review of #210, M1). Anything else is "base changed".
