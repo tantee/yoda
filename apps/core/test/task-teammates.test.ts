@@ -166,8 +166,11 @@ describe('task teammates', { timeout: 60_000 }, () => {
     if (t.assigneeId !== pm.id) await assign(t.id, pm)
     expect((await add(pm, t.id, dev.id)).statusCode).toBe(200)
     expect((await todo(dev)).team[t.id]!.news.events).toBe(0)
-    // The owner does something on the item: it is new for the teammate, with who did it.
+    // Security review of #212, L4: a change elsewhere on the work item is not news about this task.
     expect((await call(pm, 'PATCH', `/work-items/${itemId}`, { targetDate: '2027-03-31' })).statusCode).toBeLessThan(300)
+    expect((await todo(dev)).team[t.id]!.news.events).toBe(0)
+    // The owner does something on the task: it is new for the teammate, with who did it.
+    expect((await call(pm, 'POST', `/tasks/${t.id}/raise-discussion`, { question: 'ถามทีมก่อนรับเรื่อง' })).statusCode).toBe(201)
     const news = (await todo(dev)).team[t.id]!.news
     expect(news.events).toBeGreaterThan(0)
     expect(news.names).toContain('pm')
@@ -201,6 +204,11 @@ describe('task teammates', { timeout: 60_000 }, () => {
     expect((await team(ba, draft.id)).blocked).toBe('closed')
     expect((await add(ba, draft.id, qa.id)).json()).toMatchObject({ reason: 'closed' })
     expect((await todo(dev)).withOthers.map((x) => x.id)).not.toContain(draft.id)
+    // Security review of #212, L1: the closed step's team takes nobody new, but its owner may still remove someone,
+    // who then does not come back with a send-back.
+    expect((await team(ba, draft.id)).canRemove).toBe(true)
+    expect((await call(ba, 'DELETE', `/tasks/${draft.id}/team/${dev.id}`)).statusCode).toBe(204)
+    expect((await call(dev, 'DELETE', `/tasks/${draft.id}/team/${dev.id}`)).statusCode).toBe(404)
     // The requester's own task.
     await acceptStepAdvance(app, pm, itemId)
     const ask = (await latest(itemId, 'answer-questions'))!
@@ -273,5 +281,46 @@ describe('task teammates', { timeout: 60_000 }, () => {
     expect((await db.select().from(notifications).where(eq(notifications.personId, dev.id))).some((n) => n.link === `/todo/${next.id}` && n.title.startsWith('งานที่คุณช่วยอยู่กลับมา'))).toBe(true)
     // One row per person on the team, whichever attempt.
     expect(await db.select().from(taskTeammates).where(and(eq(taskTeammates.personId, dev.id), sql`${taskTeammates.removedAt} is null`))).toHaveLength(1)
+  })
+
+  it('security review of #212, M2 and L1: a team left on a task the AI now does is dormant; leaving the project ends it', async () => {
+    const p = await project()
+    const { itemId, taskId } = await atClarify(p)
+    expect((await add(ba, taskId, dev.id)).statusCode).toBe(200)
+    expect((await add(ba, taskId, qa.id)).statusCode).toBe(200)
+    expect((await todo(dev)).withOthers.map((x) => x.id)).toContain(taskId)
+    const db = await testDb()
+    // The task handed to the AI (the team's rows stay): no teammate rights, not on the to-do list.
+    await db.update(tasks).set({ executor: 'ai' }).where(eq(tasks.id, taskId))
+    expect((await call(dev, 'POST', `/tasks/${taskId}/raise-discussion`, { question: 'ยังช่วยได้ไหม' })).statusCode).toBe(403)
+    expect((await todo(dev)).withOthers.map((x) => x.id)).not.toContain(taskId)
+    expect((await call(dev, 'GET', '/me/counts')).json()).toMatchObject({ todo: 0 })
+    // Its manager may still remove someone (L1); a person who takes the task over gets the rest of the team back.
+    expect((await team(pm, taskId)).canRemove).toBe(true)
+    expect((await call(pm, 'DELETE', `/tasks/${taskId}/team/${qa.id}`)).statusCode).toBe(204)
+    await db.update(tasks).set({ executor: 'human' }).where(eq(tasks.id, taskId))
+    expect((await todo(dev)).withOthers.map((x) => x.id)).toContain(taskId)
+    expect((await todo(qa)).withOthers.map((x) => x.id)).not.toContain(taskId)
+    // Out of the project: off every team in it, and a later re-add brings none of them back.
+    expect((await call(admin, 'DELETE', `/projects/${p}/members/${dev.id}`)).statusCode).toBe(204)
+    const rows = await db.select().from(taskTeammates).where(eq(taskTeammates.personId, dev.id))
+    expect(rows.map((r) => r.removedReason)).toEqual(['project'])
+    expect((await call(admin, 'PUT', `/projects/${p}/members/${dev.id}`, { roles: ['DEV'] })).statusCode).toBe(200)
+    expect((await todo(dev)).withOthers).toEqual([])
+    expect(itemId).toBeTruthy()
+  })
+
+  it('security review of #212, L2: a new owner is told only to teammates who still see the project', async () => {
+    const p = await project()
+    const { taskId } = await atClarify(p)
+    expect((await add(ba, taskId, dev.id)).statusCode).toBe(200)
+    expect((await add(ba, taskId, qa.id)).statusCode).toBe(200)
+    const db = await testDb()
+    // qa is no longer staff (still a member row): they hear nothing about the new owner.
+    await db.execute(sql`update people set staff_override = false where id = ${qa.id}`)
+    await assign(taskId, pm)
+    const owner = async (id: string) => (await db.select().from(notifications).where(and(eq(notifications.personId, id), sql`${notifications.dedupeKey} like 'task-team-owner:%'`))).length
+    expect(await owner(dev.id)).toBe(1)
+    expect(await owner(qa.id)).toBe(0)
   })
 })

@@ -89,13 +89,13 @@ function remove() {
             </div>
             <div v-else-if="!m.keptUntil" class="task-team__sub">{{ t('task.team.noPart') }}</div>
           </div>
-          <v-menu v-if="team.canManage" location="bottom end">
+          <v-menu v-if="team.canManage || (team.canRemove && m.personId !== meId)" location="bottom end">
             <template #activator="{ props: mp }">
               <v-btn v-bind="mp" icon="mdi-dots-vertical" size="small" variant="text" density="comfortable" :aria-label="t('task.team.actionsFor', { name: m.name })" :disabled="busy" :data-testid="`task-team-actions-${m.personId}`" />
             </template>
             <v-list density="compact">
-              <v-list-item prepend-icon="mdi-puzzle-edit-outline" :title="t('task.team.editPart')" data-testid="task-team-edit-part" @click="startNote(m)" />
-              <v-list-item v-if="m.keptUntil" prepend-icon="mdi-pin-outline" :title="t('task.team.keep')" data-testid="task-team-keep" @click="emit('keep', m.personId)" />
+              <v-list-item v-if="team.canManage" prepend-icon="mdi-puzzle-edit-outline" :title="t('task.team.editPart')" data-testid="task-team-edit-part" @click="startNote(m)" />
+              <v-list-item v-if="team.canManage && m.keptUntil" prepend-icon="mdi-pin-outline" :title="t('task.team.keep')" data-testid="task-team-keep" @click="emit('keep', m.personId)" />
               <v-list-item v-if="m.personId !== meId" prepend-icon="mdi-account-remove-outline" base-color="error" :title="t('workspace.team.remove')" data-testid="task-team-remove" @click="confirm = { personId: m.personId, name: m.name, self: false }" />
             </v-list>
           </v-menu>

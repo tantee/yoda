@@ -75,6 +75,7 @@ export const INFRA_RUNNER_TOOLS = [
   'infra_ssh_register_key',
   'infra_ssh_claim',
   'infra_ssh_job_active',
+  'infra_ssh_ops_progress',
   'report_infra_ssh_job',
 ] as const
 

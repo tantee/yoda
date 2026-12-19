@@ -140,12 +140,30 @@ export async function canManageTaskTeam(db: Conn, me: Me, task: TaskRow): Promis
 }
 
 /**
+ * Security review of #212, L1: may `me` remove someone from the task's team. The managers of `canManageTaskTeam`, also
+ * while the team takes nobody new (a closed step, a task an AI does, the requester's): a person no longer trusted can
+ * go before a send-back brings the team back. Not in an archived project (read-only).
+ */
+export async function canRemoveFromTaskTeam(db: Conn, me: Me, task: TaskRow): Promise<boolean> {
+  if (!me.isStaff) return false
+  if (await projectArchived(db, task.projectId)) return false
+  if (!(await staffSeesProject(db, me, task.projectId))) return false
+  if (me.isAdmin) return true
+  if (task.executor === 'human' && task.assigneeId === me.id) return true
+  return (await memberRoles(db, task.projectId, me.id))?.includes('PM') ?? false
+}
+
+/**
  * Is `me` a teammate who may work on the task now: an active row on its team, still staff and a member of the project
  * (an admin who is not a member is not a teammate), the project not archived, and the task live (open or in progress,
  * not an older attempt). A teammate's right to work ends when the item moves past the step; a send-back gives it back.
+ * Security review of #212, M2: never on a task an AI does or on the requester's own task, the tasks that take no team
+ * (`teamBlocked`): a team left there (the task handed to the AI, a 1.98 workspace team moved by the migration) stays
+ * dormant, and comes back when a person takes the task over.
  */
 export async function isTaskTeammate(db: Conn, me: Me, task: TaskRow): Promise<boolean> {
   if (!me.isStaff) return false
+  if (task.executor === 'ai' || task.role === 'REQUESTER') return false
   if (task.supersededAt || (task.state !== 'open' && task.state !== 'in_progress')) return false
   const team = await teamOf(db, task)
   if (!team) return false
@@ -194,6 +212,7 @@ export async function getTaskTeam(db: Db, me: Me, id: string): Promise<TaskTeam>
     owner: ownerId ? { personId: ownerId, name: who.get(ownerId) ?? '' } : null,
     members: members.map((m) => teammateView(m, who)),
     canManage: await canManageTaskTeam(db, me, task),
+    canRemove: await canRemoveFromTaskTeam(db, me, task),
     blocked: await teamBlocked(db, task),
     me: mine,
     max: WORKSPACE_TEAM_MAX,
@@ -339,7 +358,7 @@ export async function removeTaskTeammate(ctx: WorkCtx, me: Me, taskId: string, p
   const self = personId === me.id
   const task = await lockTaskRow(tx, taskId)
   if (!(await staffSeesProject(tx, me, task.projectId))) throw notFound()
-  if (!self && !(await canManageTaskTeam(tx, me, task))) throw forbidden()
+  if (!self && !(await canRemoveFromTaskTeam(tx, me, task))) throw forbidden()
   const m = (await slotTeammates(tx, task)).find((x) => x.personId === personId)
   if (!m) throw notFound()
   await tx
@@ -412,10 +431,10 @@ async function syncOwner(ctx: WorkCtx, task: TaskRow, team: TeamRow): Promise<vo
   if (!prev) return
   const who = await namesOf(tx, [next])
   const title = await itemTitle(tx, task.workItemId)
-  for (const m of members) {
-    if (m.personId === next) continue
+  // Security review of #212, L2: only teammates who still see the project hear about it (as a send-back's notice).
+  for (const personId of await staffWhoSee(ctx, members.map((m) => m.personId).filter((id) => id !== next), task.projectId)) {
     await notify(ctx, {
-      personId: m.personId,
+      personId,
       kind: 'workspace_team',
       title: `งานที่คุณช่วยอยู่มีเจ้าของใหม่: ${who.get(next) ?? ''}`.slice(0, 300),
       body: title,
@@ -435,27 +454,56 @@ async function syncTaskOwner(ctx: WorkCtx, taskId: string, opts: { create?: bool
 }
 
 /**
- * A workspace moved to a task of another slot (a design opened from a review moving to the step's design task): the
- * teammates of the slot it came from join the new one (within the limit, not its owner), so the list carries on.
+ * A workspace moved to a task of another slot within the same step (a design held by a review or an approval moving
+ * to the step's person's design task, §14): the teammates of the slot it came from join the new one, so the list
+ * carries on.
+ *
+ * Security review of #212, M1: only onto a person's working task of the same step (`type` human) that takes a team
+ * now (`teamBlocked`): never across steps (a closed step's workspace re-enabled from a later step's task), never onto a
+ * review, an approval, the requester's task or an AI's. Each person carried must still be staff and a member of the
+ * project; a kept previous owner is not carried (their days belong to the old slot). Each one is recorded as added
+ * (`carriedFrom`), and the new owner hears about it in Yoda.
  */
 async function carryTeam(ctx: WorkCtx, fromTaskId: string, to: TaskRow): Promise<void> {
   const { tx } = ctx
   const [from] = await tx.select().from(tasks).where(eq(tasks.id, fromTaskId))
-  if (!from || (from.workItemId === to.workItemId && from.templateTaskKey === to.templateTaskKey)) return
-  const old = await slotTeammates(tx, from)
+  if (!from || from.workItemId !== to.workItemId || from.stepKey !== to.stepKey || from.templateTaskKey === to.templateTaskKey) return
+  if (to.type !== 'human' || (await teamBlocked(tx, to))) return
+  const old = (await slotTeammates(tx, from)).filter((m) => !m.keptUntil)
   if (!old.length) return
   const team = await ensureTeam(tx, to)
   const have = await activeTeammates(tx, team.id)
   let room = WORKSPACE_TEAM_MAX - have.length
+  const carried: string[] = []
   for (const m of old) {
     if (room <= 0) break
     if (m.personId === to.assigneeId || have.some((h) => h.personId === m.personId)) continue
+    if (!(await staffMember(tx, to.projectId, m.personId))) continue
     const [row] = await tx
       .insert(taskTeammates)
-      .values({ teamId: team.id, personId: m.personId, addedBy: m.addedBy, note: m.note, keptUntil: m.keptUntil })
+      .values({ teamId: team.id, personId: m.personId, addedBy: m.addedBy, note: m.note })
       .onConflictDoNothing()
       .returning({ id: taskTeammates.id })
-    if (row) room--
+    if (!row) continue
+    room--
+    carried.push(m.personId)
+  }
+  if (!carried.length) return
+  const workspaceIds = await slotWorkspaceIds(tx, to)
+  for (const personId of carried) {
+    await recordEvent(ctx, { type: 'task.teammate_added', projectId: to.projectId, workItemId: to.workItemId, taskId: to.id, payload: { personId, workspaceIds, carriedFrom: from.id } })
+  }
+  if (to.executor === 'human' && to.assigneeId) {
+    const who = await namesOf(tx, carried)
+    await notify(ctx, {
+      personId: to.assigneeId,
+      kind: 'workspace_team',
+      title: `ทีมของพื้นที่ทำงานย้ายมาที่งานของคุณ: ${await itemTitle(tx, to.workItemId)}`.slice(0, 300),
+      body: carried.map((id) => who.get(id) ?? '').filter(Boolean).join(', ').slice(0, 300),
+      link: taskLink(to.id),
+      dedupeKey: `task-team-carried:${team.id}:${from.id}:${to.id}`,
+      inAppOnly: true,
+    })
   }
 }
 
@@ -514,11 +562,19 @@ onRecordedEvent(['task.created', 'task.assigned', 'task.unassigned', 'task.outsi
 // ---------------------------------------------------------------------------------------------------------------
 // The to-do list: "ทำร่วมกับคนอื่น"
 
+/** At most this many tasks under "ทำร่วมกับคนอื่น" (security review of #212, L4: the news is one query for all of them). */
+export const TEAMMATE_TODO_MAX = 50
+
 /**
- * The live tasks `me` is a teammate on (the newest live attempt of each slot, open or in progress, in a project they
- * still see as a member), with the owner, the part given to them and what changed since they last looked.
+ * The live tasks `me` is a teammate on (the newest live attempt of each slot, open or in progress, done by a person
+ * and not the requester's own, in a project they still see as a member), with the owner, the part given to them and
+ * what changed since they last looked. `news: false` (the rail's badge) skips what changed.
+ *
+ * Security review of #212, L4: what changed is about the slot only (the events of its attempts and the versions of
+ * its workspaces, not the whole work item), counted for every slot in one grouped query each.
  */
-export async function teammateTodo(db: Conn, me: Me): Promise<{ taskIds: string[]; info: Map<string, TodoTeamInfo> }> {
+export async function teammateTodo(db: Conn, me: Me, opts: { news?: boolean } = {}): Promise<{ taskIds: string[]; info: Map<string, TodoTeamInfo> }> {
+  if (!me.isStaff) return { taskIds: [], info: new Map() }
   const rows = await db
     .select({ m: taskTeammates, team: taskTeams, task: tasks })
     .from(taskTeammates)
@@ -540,6 +596,9 @@ export async function teammateTodo(db: Conn, me: Me): Promise<{ taskIds: string[
         isNull(taskTeammates.removedAt),
         stillKept,
         ne(projects.status, 'archived'),
+        // Security review of #212, M2: a team left on a task an AI does or on the requester's own is dormant.
+        ne(tasks.executor, 'ai'),
+        ne(tasks.role, 'REQUESTER'),
         // Never a task they own (an owner sees it under "my tasks").
         or(isNull(tasks.assigneeId), ne(tasks.assigneeId, me.id)),
       ),
@@ -547,34 +606,43 @@ export async function teammateTodo(db: Conn, me: Me): Promise<{ taskIds: string[
     .orderBy(desc(tasks.attempt))
   const bySlot = new Map<string, (typeof rows)[number]>()
   for (const r of rows) if (!bySlot.has(r.team.id)) bySlot.set(r.team.id, r)
-  const list = [...bySlot.values()]
-  if (!list.length || !me.isStaff) return { taskIds: [], info: new Map() }
-  const who = await namesOf(db, list.flatMap((r) => [r.task.assigneeId, r.m.addedBy]))
+  const list = [...bySlot.values()].sort((a, b) => b.task.updatedAt.getTime() - a.task.updatedAt.getTime()).slice(0, TEAMMATE_TODO_MAX)
+  if (!list.length) return { taskIds: [], info: new Map() }
+  const taskIds = list.map((r) => r.task.id)
+  if (opts.news === false) return { taskIds, info: new Map() }
+  type News = { team_id: string; n: number; last_at: string | null; actors: string[] }
+  const slots = sql.join(
+    list.map((r) => sql`(${r.team.id}::uuid, ${(r.m.seenAt ?? r.m.createdAt).toISOString()}::timestamptz)`),
+    sql`, `,
+  )
+  const evs = (await db.execute(sql`
+    select v.team_id, count(e.id)::int as n, max(e.created_at) as last_at,
+      coalesce(array_agg(distinct e.actor_id) filter (where e.actor_id is not null), '{}') as actors
+    from (values ${slots}) as v(team_id, since)
+    join ${taskTeams} tt on tt.id = v.team_id
+    join ${tasks} t on t.work_item_id = tt.work_item_id and t.template_task_key = tt.template_task_key
+    join ${events} e on e.task_id = t.id and e.created_at > v.since and (e.actor_id is null or e.actor_id <> ${me.id})
+      and e.type not like 'task.team%'
+    group by v.team_id`)) as unknown as News[]
+  const vs = (await db.execute(sql`
+    select v.team_id, count(wv.id)::int as n, max(wv.created_at) as last_at,
+      coalesce(array_agg(distinct wv.author_id) filter (where wv.author_id is not null), '{}') as actors
+    from (values ${slots}) as v(team_id, since)
+    join ${taskTeams} tt on tt.id = v.team_id
+    join ${tasks} t on t.work_item_id = tt.work_item_id and t.template_task_key = tt.template_task_key
+    join ${workspaces} w on w.task_id = t.id
+    join ${workspaceVersions} wv on wv.workspace_id = w.id and wv.created_at > v.since and (wv.author_id is null or wv.author_id <> ${me.id})
+    group by v.team_id`)) as unknown as News[]
+  const evBy = new Map(evs.map((x) => [x.team_id, x]))
+  const vBy = new Map(vs.map((x) => [x.team_id, x]))
+  const actorsOf = (teamId: string) => [...new Set([...(evBy.get(teamId)?.actors ?? []), ...(vBy.get(teamId)?.actors ?? [])])].filter((x) => x !== me.id).slice(0, 5)
+  const who = await namesOf(db, [...list.flatMap((r) => [r.task.assigneeId, r.m.addedBy]), ...list.flatMap((r) => actorsOf(r.team.id))])
   const info = new Map<string, TodoTeamInfo>()
   for (const r of list) {
-    const since = r.m.seenAt ?? r.m.createdAt
-    const evs = await db
-      .select({ n: sql<number>`count(*)::int`, lastAt: sql<string | null>`max(${events.createdAt})`, actors: sql<string[]>`coalesce(array_agg(distinct ${events.actorId}) filter (where ${events.actorId} is not null), '{}')` })
-      .from(events)
-      .where(
-        and(
-          eq(events.workItemId, r.task.workItemId),
-          gt(events.createdAt, since),
-          or(isNull(events.actorId), ne(events.actorId, me.id)),
-          // Who is on the team is not news about the work.
-          sql`${events.type} not like 'task.team%'`,
-        ),
-      )
-    const vs = await db
-      .select({ n: sql<number>`count(*)::int`, lastAt: sql<string | null>`max(${workspaceVersions.createdAt})`, actors: sql<string[]>`coalesce(array_agg(distinct ${workspaceVersions.authorId}) filter (where ${workspaceVersions.authorId} is not null), '{}')` })
-      .from(workspaceVersions)
-      .innerJoin(workspaces, eq(workspaces.id, workspaceVersions.workspaceId))
-      .where(and(eq(workspaces.workItemId, r.task.workItemId), gt(workspaceVersions.createdAt, since), or(isNull(workspaceVersions.authorId), ne(workspaceVersions.authorId, me.id))))
-    const e0 = evs[0]
-    const v0 = vs[0]
-    const actorIds = [...new Set([...(e0?.actors ?? []), ...(v0?.actors ?? [])])].filter((x) => x !== me.id).slice(0, 5)
-    const actorNames = await namesOf(db, actorIds)
-    const last = [e0?.lastAt, v0?.lastAt].filter((x): x is string => !!x).map((x) => new Date(x).toISOString()).sort().at(-1) ?? null
+    const e0 = evBy.get(r.team.id)
+    const v0 = vBy.get(r.team.id)
+    const actorIds = actorsOf(r.team.id)
+    const last = [e0?.last_at, v0?.last_at].filter((x): x is string => !!x).map((x) => new Date(x).toISOString()).sort().at(-1) ?? null
     info.set(r.task.id, {
       ownerId: r.task.executor === 'human' ? r.task.assigneeId : null,
       ownerName: r.task.executor === 'human' && r.task.assigneeId ? (who.get(r.task.assigneeId) ?? null) : null,
@@ -582,8 +650,8 @@ export async function teammateTodo(db: Conn, me: Me): Promise<{ taskIds: string[
       addedByName: r.m.addedBy ? (who.get(r.m.addedBy) ?? null) : null,
       keptUntil: r.m.keptUntil?.toISOString() ?? null,
       seenAt: r.m.seenAt?.toISOString() ?? null,
-      news: { events: e0?.n ?? 0, versions: v0?.n ?? 0, names: actorIds.map((id) => actorNames.get(id) ?? '').filter(Boolean), lastAt: last },
+      news: { events: e0?.n ?? 0, versions: v0?.n ?? 0, names: actorIds.map((id) => who.get(id) ?? '').filter(Boolean), lastAt: last },
     })
   }
-  return { taskIds: list.map((r) => r.task.id), info }
+  return { taskIds, info }
 }

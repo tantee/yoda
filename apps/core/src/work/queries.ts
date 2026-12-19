@@ -887,7 +887,7 @@ export async function getTask(db: Conn, me: Me, id: string): Promise<TaskWithCon
   return { ...t, run: runs.get(t.id) ?? null, parked: parked.has(t.id), parkedOn: parked.get(t.id) ?? null, stepFiles, ...(reasons.has(t.id) ? { waitReasons: reasons.get(t.id) } : {}) }
 }
 
-export async function getTodo(db: Conn, me: Me): Promise<Todo> {
+export async function getTodo(db: Conn, me: Me, opts: { teamNews?: boolean } = {}): Promise<Todo> {
   requireStaffMe(me)
   const order = [priorityRank, asc(tasks.createdAt), asc(tasks.id)]
 
@@ -934,7 +934,7 @@ export async function getTodo(db: Conn, me: Me): Promise<Todo> {
   const proposalList = await pendingForDecider(db, me)
   const awaitingAdvance = items.filter((r) => state.awaiting.has(r.w.id)).map((r) => toWorkItem(r, state))
   // 1.106.0: "ทำร่วมกับคนอื่น", the live tasks I am a teammate on (never one I own: that is under my tasks).
-  const team = await teammateTodo(db, me)
+  const team = await teammateTodo(db, me, { news: opts.teamNews })
   const withOthers = team.taskIds.length ? await tasksWithContext(db, inArray(tasks.id, team.taskIds), order, me) : []
   // Tasks shown in the requester view get no context: their project stays hidden.
   const staffTasks = [...mine.filter((t) => !t.viewerIsRequester), ...confirmations, ...withOthers]

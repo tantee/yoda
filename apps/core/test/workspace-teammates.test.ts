@@ -7,6 +7,7 @@ import { InlineJobQueue } from '../src/jobs/queue.js'
 import { LiveBus } from '../src/live/bus.js'
 import { notifyMentions, resetPresence, stopTurns, trackTurn } from '../src/workspace/team.js'
 import { closeExpired } from '../src/work/teammates.js'
+import { recordEvent, runWork } from '../src/work/context.js'
 import { resetDb, testConfig, testDb, seedWorkflow193 } from './helpers.js'
 import { acceptStepAdvance, auth, withRev, login, makeApp, type Who } from './support.js'
 
@@ -520,5 +521,46 @@ describe('workspace teammates', { timeout: 60_000 }, () => {
     expect(bad.statusCode).toBe(400)
     const db = await testDb()
     expect(await db.select().from(notifications).where(sql`${notifications.dedupeKey} like 'workspace-mention:%'`)).toHaveLength(0)
+  })
+
+  it('security review of #212, M1: a team carries only onto a person\'s working task of the same step, recorded and told', async () => {
+    const { ws, itemId, taskId } = await workspace()
+    expect((await add(ba, ws.id, dev.id, 'หน้าจอนัด')).statusCode).toBe(200)
+    const db = await testDb()
+    const all = (await detail(itemId)).tasks
+    const byKey = (key: string) => all.filter((t) => t.templateTaskKey === key).at(-1)!
+    // Moves the workspace's binding as enabling or taking it over does, with the event the team follows.
+    const move = async (toId: string, fromId: string) => {
+      await runWork(app.deps, { id: null, kind: 'system' }, async (ctx) => {
+        await ctx.tx.update(workspaces).set({ taskId: toId }).where(eq(workspaces.id, ws.id))
+        await recordEvent(ctx, { type: 'workspace.task_changed', projectId: ws.projectId, workItemId: itemId, taskId: toId, payload: { workspaceId: ws.id, from: fromId, to: toId } })
+      })
+    }
+    const live = { state: 'open', supersededAt: null, executor: 'human', assigneeId: pm.id } as const
+    // Another step (a closed step's workspace re-enabled from a later step's person task): nothing carried.
+    const intake = byKey('accept-intake')
+    await db.update(tasks).set({ ...live, type: 'human' }).where(eq(tasks.id, intake.id))
+    await move(intake.id, taskId)
+    expect(await teamRows(intake.id)).toEqual([])
+    // The same step, but the requester's own task, or a task an AI does: nothing carried.
+    const asked = byKey('answer-questions')
+    await move(asked.id, intake.id)
+    await move(asked.id, taskId)
+    expect(await teamRows(asked.id)).toEqual([])
+    const draft = byKey('draft-requirements')
+    await db.update(tasks).set({ state: 'open', supersededAt: null }).where(eq(tasks.id, draft.id))
+    await move(draft.id, taskId)
+    expect(await teamRows(draft.id)).toEqual([])
+    // The same step, a person's working task: carried, recorded as added from where it came, the new owner told.
+    await db.update(tasks).set({ ...live, type: 'human' }).where(eq(tasks.id, draft.id))
+    await move(draft.id, taskId)
+    // (The task's earlier owner stays 7 days as D12 says; the carried teammate has no end.)
+    expect((await teamRows(draft.id)).filter((r) => !r.removedAt && !r.keptUntil)).toEqual([expect.objectContaining({ personId: dev.id, note: 'หน้าจอนัด', keptUntil: null })])
+    const ev = await db.select().from(events).where(and(eq(events.type, 'task.teammate_added'), eq(events.taskId, draft.id)))
+    expect(ev).toHaveLength(1)
+    expect(ev[0]!.payload).toMatchObject({ personId: dev.id, carriedFrom: taskId })
+    const told = await db.select().from(notifications).where(and(eq(notifications.personId, pm.id), eq(notifications.link, `/todo/${draft.id}`)))
+    expect(told).toHaveLength(1)
+    expect(told[0]!.body).toContain('dev')
   })
 })

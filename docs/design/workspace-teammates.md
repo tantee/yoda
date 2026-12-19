@@ -379,16 +379,23 @@ teammate to the task and it auto adds to the workspace."
   every attempt shares it: a send-back or a PM's reopen keeps the teammates (§4.1), and a reassignment keeps the
   previous owner for 7 days (D12) on any task. 1.98.0's `workspace_members` rows moved onto their workspace's task.
 - **One list with the workspace.** A workspace's team is the team of the task it is bound to; adding in either place
-  adds to both. A design workspace moving from a review to the step's design task carries its teammates along.
+  adds to both. A design workspace moving from a review or an approval to the step's person's design task carries its
+  teammates along (each recorded as added, `carriedFrom`; the new owner told in Yoda). Only that: never across steps
+  (a closed step's workspace re-enabled from a later step), never onto a review, an approval, the requester's task or an
+  AI's, and only people still staff members of the project; a kept previous owner stays with the old slot (#212 M1).
 - **Which tasks.** Every person's task of every step type, while it is open, in progress or proposed. Chosen: **not the
   requester's own task** (the requester is outside the staff; their way in stays the plain view and asks, D2 d) and
   **not while an AI does the task** (an AI draft or a runner's task has no person to help; once a person takes it over,
-  teammates may be added). A closed or older attempt is history.
+  teammates may be added). A closed or older attempt is history. A team already on such a task (handed to the AI, or
+  moved there by the migration) is dormant: no teammate rights and not on the to-do list until a person takes the task
+  over (#212 M2). The owner, a PM or an admin may still remove someone from a team that takes nobody new; removal from
+  the project ends a person's rows on every team in it (`project`, #212 L1).
 - **What a teammate does** follows §3 and D5/D6 a: opens the task and its workspace, edits and chats there, comments,
   raises a discussion on the task; only the owner hands it in. Access follows `canSeeProject` and the §9.1 checks.
 - **The to-do list** gets *ทำร่วมกับคนอื่น*: the tasks I am a teammate on, with the owner, the part given to me (the
   note when I was added, which the owner may change) and what changed since I last opened the task or its workspace
-  (updates on the item and workspace versions by others). They count in the tab badges and the rail badge.
+  (that task's events and its workspace's versions by others, for at most 50 tasks; #212 L4). They count in the tab
+  badges and the rail badge.
 - **Notifications** as §7: added (Yoda and, by preference, LINE, Telegram or email: title, who and note only);
   removed, a changed part, a new owner and a send-back in Yoda only.
 - Not in this step: the per-element parts and the who-does-what checklist of §6 (phase 2); the note is the part.

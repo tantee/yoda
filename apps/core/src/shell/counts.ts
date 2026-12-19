@@ -16,7 +16,8 @@ type Conn = Db | Tx
  */
 export async function staffCounts(db: Conn, me: Me): Promise<StaffCounts> {
   const [todo, threads, [open]] = await Promise.all([
-    getTodo(db, me),
+    // Only the number of rows: not what changed on each task I help with (#212 L4).
+    getTodo(db, me, { teamNews: false }),
     listConversations(db, me),
     db
       .select({ n: count() })

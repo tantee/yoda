@@ -17,7 +17,8 @@ import { forbidden, HttpError, invalidState } from '../auth/plugin.js'
 import type { Db, Tx } from '../db/client.js'
 import { people, projectMembers, workItems, workspaceAlternatives, workspaceScreenLocks, workspaces, workspaceVersions } from '../db/schema.js'
 import { notify, staffWhoSee } from '../notifications/service.js'
-import { recordEvent, runWork, type WorkDeps } from '../work/context.js'
+import { recordEvent, runWork, type WorkCtx, type WorkDeps } from '../work/context.js'
+import { lockItem } from '../work/engine.js'
 import { addTaskTeammate, canManageTaskTeam, candidatesFor, changeTaskTeammate, onTeammateGone, removeTaskTeammate, slotTeammates, teammateGone, teammateView } from '../work/teammates.js'
 import { canAgreeWorkspace, isTeammate, liveTask, lockWorkspace, requireEdit, turnBusy, visibleWorkspace, type WorkspaceRow } from './service.js'
 
@@ -127,24 +128,30 @@ export async function teamCandidates(db: Db, me: Me, id: string): Promise<Worksp
 // ---------------------------------------------------------------------------------------------------------------
 // Adding, keeping and removing: the task's team (1.106.0), from the workspace page
 
-/** The live task a team change from the workspace goes to (403 when it is bound to none: nobody may manage it). */
-async function teamTask(deps: WorkDeps, me: Me, id: string) {
-  const ws = await visibleWorkspace(deps.db, me, id)
-  const task = await liveTask(deps.db, ws)
-  if (!task) throw forbidden()
-  return task
+/**
+ * Runs a team change from the workspace on its live task, resolved inside the change's transaction (security review
+ * of #212, L5): the work item is locked first (the engine's order: item, task, workspace), so a move of the workspace
+ * to another task cannot slip in between; 403 when it is bound to no live task (nobody may manage it).
+ */
+async function onTeamTask<T>(deps: WorkDeps, me: Me, id: string, fn: (ctx: WorkCtx, taskId: string) => Promise<T>): Promise<T> {
+  return runWork(deps, { id: me.id, kind: 'person' }, async (ctx) => {
+    const seen = await visibleWorkspace(ctx.tx, me, id)
+    await lockItem(ctx.tx, seen.workItemId)
+    const ws = await visibleWorkspace(ctx.tx, me, id)
+    const task = await liveTask(ctx.tx, ws)
+    if (!task) throw forbidden()
+    return fn(ctx, task.id)
+  })
 }
 
 /** `POST /workspaces/:id/members`: adds a project member to the team of the workspace's task (the task's rules). */
 export async function addMember(deps: WorkDeps, me: Me, id: string, input: { personId: string; note?: string }): Promise<void> {
-  const task = await teamTask(deps, me, id)
-  await runWork(deps, { id: me.id, kind: 'person' }, (ctx) => addTaskTeammate(ctx, me, task.id, input))
+  await onTeamTask(deps, me, id, (ctx, taskId) => addTaskTeammate(ctx, me, taskId, input))
 }
 
 /** `POST /workspaces/:id/members/:personId` `{ action: 'keep' }`: the owner keeps a previous owner with no end. */
 export async function keepMember(deps: WorkDeps, me: Me, id: string, personId: string): Promise<void> {
-  const task = await teamTask(deps, me, id)
-  await runWork(deps, { id: me.id, kind: 'person' }, (ctx) => changeTaskTeammate(ctx, me, task.id, personId, { action: 'keep' }))
+  await onTeamTask(deps, me, id, (ctx, taskId) => changeTaskTeammate(ctx, me, taskId, personId, { action: 'keep' }))
 }
 
 /**
@@ -153,8 +160,7 @@ export async function keepMember(deps: WorkDeps, me: Me, id: string, personId: s
  * and pins stay under their name.
  */
 export async function removeMember(deps: WorkDeps, me: Me, id: string, personId: string): Promise<void> {
-  const task = await teamTask(deps, me, id)
-  const workspaceIds = await runWork(deps, { id: me.id, kind: 'person' }, (ctx) => removeTaskTeammate(ctx, me, task.id, personId))
+  const workspaceIds = await onTeamTask(deps, me, id, (ctx, taskId) => removeTaskTeammate(ctx, me, taskId, personId))
   teammateGone(deps, workspaceIds, personId)
 }
 

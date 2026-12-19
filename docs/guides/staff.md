@@ -1054,7 +1054,8 @@ A requirements or design workspace can have co-editors besides its owner (the pe
   adding someone on the task adds them to the workspace and the other way round.
 - **Which tasks.** Any person's task while it is open (work, review, approval), not the requester's own task and not
   a task the AI is doing (take it over first). A send-back keeps the team on the new attempt; a reassignment keeps the
-  previous owner on the team for 7 days unless the new owner keeps them.
+  previous owner on the team for 7 days unless the new owner keeps them. A task handed to the AI keeps its team waiting
+  until a person takes it over; the owner or a PM can still remove someone from it, or after the step is handed in.
 - **For the teammate.** The task shows under **ทำร่วมกับคนอื่น** (*Working with others*) on the to-do list, with its
   owner, your part and what changed since you last opened it. You can edit its workspace, chat with the AI, comment
   and raise a discussion; the owner hands it in.

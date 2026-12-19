@@ -123,6 +123,8 @@ export const TaskTeam = z.object({
   members: z.array(WorkspaceTeammate),
   /** The viewer may add and remove teammates (the owner, a PM of the project, an admin). */
   canManage: z.boolean(),
+  /** The viewer may remove teammates even while the team takes nobody new (a closed step, an AI's task; #212 L1). */
+  canRemove: z.boolean().default(false),
   blocked: TaskTeamBlocked.nullable(),
   /** How the viewer stands: the owner (assignee), a teammate, or someone else. */
   me: z.enum(['owner', 'teammate', 'other']),

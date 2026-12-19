@@ -38,6 +38,16 @@ CREATE UNIQUE INDEX "task_teammates_one_active" ON "task_teammates" USING btree 
 CREATE INDEX "task_teammates_person_idx" ON "task_teammates" USING btree ("person_id") WHERE "task_teammates"."removed_at" is null;--> statement-breakpoint
 -- 1.106.0: the workspace teammates of 1.98.0 move onto the task the workspace is bound to (its template task, every
 -- attempt), with the owner last seen; removed rows too, as history. Two workspaces on one task merge their teams.
+DO $$
+DECLARE dropped integer;
+BEGIN
+  -- Security review of #212, L3: members of a workspace bound to no task (its task was deleted) have no slot to move
+  -- to; they are dropped with workspace_members (they lose access, nothing is gained). The count goes to the log.
+  SELECT count(*) INTO dropped FROM "workspace_members" m JOIN "workspaces" w ON w."id" = m."workspace_id" WHERE w."task_id" IS NULL;
+  IF dropped > 0 THEN
+    RAISE NOTICE '0114_task_teammates: % workspace teammate row(s) of workspaces bound to no task are not carried over', dropped;
+  END IF;
+END $$;--> statement-breakpoint
 INSERT INTO "task_teams" ("project_id", "work_item_id", "step_key", "template_task_key", "owner_id")
 SELECT DISTINCT ON (t."work_item_id", t."template_task_key") t."project_id", t."work_item_id", t."step_key", t."template_task_key", w."owner_id"
 FROM "workspaces" w JOIN "tasks" t ON t."id" = w."task_id"

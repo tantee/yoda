@@ -22,7 +22,7 @@ export async function canManageCredentials(db: Conn, me: Me): Promise<boolean> {
 }
 
 /** The roles `me` holds in the projects that own (or use) each asset. */
-async function rolesOn(db: Conn, me: Me, assetIds: string[]): Promise<Map<string, { owns: Set<string>; shared: boolean; owned: boolean }>> {
+export async function rolesOn(db: Conn, me: Me, assetIds: string[]): Promise<Map<string, { owns: Set<string>; shared: boolean; owned: boolean }>> {
   const out = new Map<string, { owns: Set<string>; shared: boolean; owned: boolean }>()
   if (!assetIds.length) return out
   const assets = await db.select({ id: infraAssets.id, environment: infraAssets.environment }).from(infraAssets).where(inArray(infraAssets.id, assetIds))
