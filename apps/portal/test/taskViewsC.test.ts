@@ -136,8 +136,12 @@ describe('phase C helpers', () => {
     it('the task page shows workspace documents with links off and notes kept', () => {
       const page = readFileSync(new URL('../app/pages/todo/[id].vue', import.meta.url), 'utf8')
       expect(page.match(/:diagrams="!!input\.result\.workspace" :links="!input\.result\.workspace"/g)).toHaveLength(2)
-      expect(page.match(/:diagrams="!!task\.result\.workspace" :links="!task\.result\.workspace"/g)).toHaveLength(2)
       expect(page).not.toMatch(/<MarkdownView(?![^>]*:links)[^>]*:diagrams/)
+      // 1.102.0: the task's own result (and the step review's) shows through TaskResultBody.
+      expect(page).toContain('<TaskResultBody :result="task.result"')
+      const body = readFileSync(new URL('../app/components/task/ResultBody.vue', import.meta.url), 'utf8')
+      expect(body.match(/:diagrams="!!result\.workspace" :links="!result\.workspace"/g)).toHaveLength(2)
+      expect(body).not.toMatch(/<MarkdownView(?![^>]*:links)[^>]*:diagrams/)
       const view = readFileSync(new URL('../app/components/MarkdownView.vue', import.meta.url), 'utf8')
       expect(view).toContain("markdownSegments(props.source ?? '', { links: props.links, notes: false })")
       // 1.100.2: a copy puts the marks back (withNoteMarks), so copied code is the code shown.

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { Project, ProjectDetail, TaskWithContext, Todo, WorkflowTemplateSummary } from '@yoda/shared'
 import { useDisplay } from 'vuetify'
-import { byPriority, filterTodo, TODO_TABS, todoCounts, todoProjects, visibleRows, type TodoTab } from '~/utils/todo'
+import { byPriority, filterTodo, parseGroupBy, TODO_GROUPS, TODO_TABS, todoCounts, todoProjects, visibleRows, type TodoGroupBy, type TodoTab } from '~/utils/todo'
 import { projectName, SHARED_SPACE_ICON } from '~/utils/projects'
 
 const { t, locale } = useI18n()
@@ -21,6 +21,20 @@ const loadedAt = ref<Date | null>(null)
 const tab = ref<TodoTab>('all')
 const projectId = ref<string | null>(null)
 const showAllConfirmations = ref(false)
+/** 1.102.0: group the task tables by project or work item; the choice stays on this browser. */
+const GROUP_KEY = 'yoda.todo.groupBy'
+const groupBy = ref<TodoGroupBy>('none')
+onMounted(() => {
+  try {
+    groupBy.value = parseGroupBy(localStorage.getItem(GROUP_KEY))
+  } catch { /* storage off: no grouping */ }
+})
+watch(groupBy, (v) => {
+  try {
+    localStorage.setItem(GROUP_KEY, v)
+  } catch { /* storage off */ }
+})
+const GROUP_ICONS: Record<TodoGroupBy, string> = { none: 'mdi-format-list-bulleted', project: 'mdi-folder-outline', work: 'mdi-clipboard-text-outline' }
 const CONFIRMATION_ROWS = 8
 
 let seq = 0
@@ -216,6 +230,12 @@ const createIsMember = computed(() => !!createProject.value?.members.some(m => m
               <span class="todo-count ml-2">{{ counts[k] }}</span>
             </v-btn>
           </v-btn-toggle>
+          <div class="todo-group" role="group" :aria-label="t('todo.groupBy.label')">
+            <span class="text-caption text-medium-emphasis">{{ t('todo.groupBy.label') }}</span>
+            <v-btn-toggle v-model="groupBy" mandatory divided variant="outlined" density="compact" color="primary" data-testid="todo-group-by">
+              <v-btn v-for="g in TODO_GROUPS" :key="g" :value="g" :prepend-icon="GROUP_ICONS[g]" :data-testid="`todo-group-by-${g}`">{{ t(`todo.groupBy.${g}`) }}</v-btn>
+            </v-btn-toggle>
+          </div>
         </div>
 
         <EmptyState
@@ -257,6 +277,7 @@ const createIsMember = computed(() => !!createProject.value?.members.some(m => m
             <TodoTaskRows
               :rows="shownConfirmations"
               mode="confirmations"
+              :group-by="groupBy"
               :items="todo.workItems"
               :stacked="stacked"
               :busy-id="confirming"
@@ -279,7 +300,7 @@ const createIsMember = computed(() => !!createProject.value?.members.some(m => m
             <span class="todo-count">{{ view.mine.length }}</span>
           </div>
           <v-card data-testid="my-tasks">
-            <TodoTaskRows :rows="view.mine" mode="mine" :items="todo.workItems" :stacked="stacked" />
+            <TodoTaskRows :rows="view.mine" mode="mine" :items="todo.workItems" :stacked="stacked" :group-by="groupBy" />
           </v-card>
         </section>
       </template>
@@ -301,7 +322,9 @@ const createIsMember = computed(() => !!createProject.value?.members.some(m => m
 
 <style scoped>
 .todo-project-filter { width: 220px; flex: 0 1 220px; }
-.todo-filters { overflow-x: auto; max-width: 100%; }
+.todo-filters { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 16px; max-width: 100%; }
+.todo-filters > * { max-width: 100%; overflow-x: auto; }
+.todo-group { display: flex; align-items: center; gap: 8px; }
 .todo-tabs { flex-wrap: nowrap; }
 .todo-count {
   display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 20px; padding: 0 6px;

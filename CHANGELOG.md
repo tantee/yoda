@@ -4,6 +4,28 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.102.0 — 2026-12-19
+
+**Where a to-do task comes from, and earlier steps read beside the task.** No migration; no runner change.
+
+- **To-do rows lead with their origin.** Each row of *รอการยืนยันจากคุณ* and *งานของฉัน* now reads
+  โครงการ › รายการงาน › ขั้นตอน: the project's mark (its initials on a colour of its own, linked to the project),
+  the item's stream and, for a phase item, which phase of which work (linked to that work), then the work item's title
+  as the main line (linked to the work item), then the step and the task to open. The separate project column is gone.
+  The same lines show on narrow screens.
+- **Grouping.** *จัดกลุ่ม: ไม่จัดกลุ่ม / ตามโครงการ / ตามรายการงาน* groups both tables under a header per project or per
+  work item (with its step track); the choice stays on the browser.
+- **The work item's steps on the task page.** A stepper under the title shows every step of the work item: done, the
+  current one, still to come, and *งานนี้* on this task's step. A step with something to read opens a panel beside the
+  task with each of its tasks read-only: who did it, its decision, its result (the same result view as the task page),
+  the workspace version it was made from, earlier rounds, and the item's merge requests on a step that changes code.
+  *ขั้นตอนก่อนหน้า / ถัดไป* move through the steps; *กลับไปงานนี้*, Esc or the browser's back closes it. The open step is
+  in the address (`?step=`), so a link opens it too. Nothing is fetched again: the panel reads the work item the page
+  already holds.
+- **The task page header** names the project (its mark), the parent work for a phase item, and the work item, all linked.
+- API: the To-do's work item context (`GET /me/todo`, `workItems`) adds `streamName` and `phase` (`parentId`,
+  `parentTitle`, `position`, `total`; null for an ordinary item).
+
 ## 1.100.3 — 2026-12-19
 
 **Prototype page follow-ups from the second security re-review of 1.100.1.** No migration; no runner change.

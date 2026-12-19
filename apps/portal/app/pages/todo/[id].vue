@@ -6,6 +6,7 @@ import { shownTaskState, waitingFor, workingRunner } from '~/utils/runners'
 import { waitSummary } from '~/utils/runnerQueue'
 import { errorKind } from '~/utils/stateView'
 import { taskCrumbs } from '~/utils/todo'
+import { pickedStep, reviewSteps } from '~/utils/stepReview'
 import { checklistCases } from '~/utils/testCases'
 import { checkItems, draftInForm, formViewOf, galleryImages, implementerIsPerson, initialViewData, inputAnchor, mergeDraft, nextAction, plainBriefing, type ViewStart } from '~/utils/taskView'
 import { kudosPayload as kudosToSend, mayPraise, type KudosDraft } from '~/utils/motivation'
@@ -122,6 +123,21 @@ const canEnableWorkspace = computed(() => {
 })
 /** The workspace the card is about: the task's own, the one its draft seeds, or the one it may turn on. */
 const workspaceKind = computed(() => task.value?.workspace ?? task.value?.draftWorkspace ?? (canEnableWorkspace.value ? task.value?.enableWorkspace : undefined) ?? null)
+/**
+ * 1.102.0: the work item's steps for the stepper, and the step whose output shows beside the task (`?step=`, so the
+ * browser's back closes it and a link opens it).
+ */
+const stepList = computed(() => (workItem.value ? reviewSteps(workItem.value.steps, workItem.value.tasks) : []))
+const reviewing = computed(() => {
+  const key = pickedStep(stepList.value, route.query.step)
+  return key && key !== task.value?.stepKey ? key : null
+})
+function reviewStep(key: string | null) {
+  const query = { ...route.query }
+  if (key) query.step = key
+  else delete query.step
+  void navigateTo({ query }, { replace: true })
+}
 const showConfirm = computed(() => canManage.value && task.value?.state === 'proposed' && !!task.value.proposedAssigneeId)
 
 let seq = 0
@@ -456,7 +472,6 @@ useLiveEvents((e) => {
           <StatusChip kind="task" :value="shownTaskState(task)" data-testid="state-chip" />
           <StatusChip kind="taskType" :value="task.type" />
           <PriorityMark :priority="task.workItemPriority" data-testid="priority-chip" />
-          <StepTrack v-if="workItem?.steps.length" :steps="workItem.steps" compact data-testid="task-step-track" />
         </template>
         <template v-if="canRaise" #actions>
           <v-btn variant="outlined" prepend-icon="mdi-forum-outline" data-testid="raise-btn" @click="raiseOpen = true">
@@ -471,6 +486,15 @@ useLiveEvents((e) => {
             </NuxtLink>
           </template>
           <template v-else>
+            <span class="task-origin" data-testid="task-origin">
+              <ProjectMark :id="task.projectId" :name="task.projectName" :to="`/projects/${task.projectId}`" />
+              <v-icon icon="mdi-chevron-right" size="14" aria-hidden="true" class="task-origin__sep" />
+              <template v-if="workItem?.phase">
+                <NuxtLink :to="`/work-items/${workItem.phase.parentId}`" class="task-origin__link" :title="workItem.phase.parentTitle">{{ workItem.phase.parentTitle }}</NuxtLink>
+                <v-icon icon="mdi-chevron-right" size="14" aria-hidden="true" class="task-origin__sep" />
+              </template>
+              <NuxtLink :to="`/work-items/${task.workItemId}`" class="task-origin__link task-origin__work" data-testid="task-origin-work">{{ task.workItemTitle }}</NuxtLink>
+            </span>
             <span class="d-inline-flex align-center ga-1">
               <v-icon :icon="workingRunner(task) ? 'mdi-server-network-outline' : 'mdi-account-outline'" size="16" aria-hidden="true" /><span data-testid="task-assignee">{{ task.assigneeName ?? (workingRunner(task) ? t('workItems.workingRunner', { name: workingRunner(task) }) : t('task.unassigned')) }}</span>
             </span>
@@ -494,6 +518,9 @@ useLiveEvents((e) => {
         :no-ai="project?.noAi"
         @raised="(did: string) => navigateTo(`/discussions/${did}`)"
       />
+
+      <TaskStepNav v-if="staff && stepList.length" :steps="stepList" :own="task.stepKey" :selected="reviewing" @select="reviewStep" />
+      <TaskStepReview v-if="staff && workItem" :step-key="reviewing" :steps="stepList" :own="task.stepKey" :item="workItem" @select="reviewStep" />
 
       <div class="task-layout" :class="{ 'task-layout--side': staff }">
         <div class="task-main">
@@ -644,10 +671,7 @@ useLiveEvents((e) => {
               </v-chip>
             </div>
             <div class="task-card-body">
-              <AiDraft v-if="staff && task.executor === 'ai' && task.result.text" :confidence="task.result.confidence" :missing="task.result.missing">
-                <MarkdownView :source="task.result.text" :diagrams="!!task.result.workspace" :links="!task.result.workspace" data-testid="result-text" />
-              </AiDraft>
-              <MarkdownView v-else :source="task.result.text" :diagrams="!!task.result.workspace" :links="!task.result.workspace" data-testid="result-text" />
+              <TaskResultBody :result="task.result" :executor="task.executor" :staff="staff" />
               <AttachmentList :attachments="task.attachments" class="mt-2" />
             </div>
           </v-card>
@@ -903,5 +927,10 @@ useLiveEvents((e) => {
 .task-facts dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 12px; margin: 0; font-size: .875rem; }
 .task-facts dt { color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity)); }
 .task-facts dd { margin: 0; overflow-wrap: anywhere; }
+.task-origin { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 2px 6px; min-width: 0; max-width: 100%; }
+.task-origin__sep { color: rgba(var(--v-theme-on-surface), .38); }
+.task-origin__link { color: inherit; text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 420px; }
+.task-origin__link:hover { text-decoration: underline; }
+.task-origin__work { font-weight: 600; color: rgb(var(--v-theme-on-surface)); }
 .task-side__actions { display: flex; flex-wrap: wrap; gap: 8px; }
 </style>

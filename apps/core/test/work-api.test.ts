@@ -168,7 +168,7 @@ describe('work API', () => {
     expect(before.confirmations[0]).toMatchObject({ workItemTitle: 'แก้รายงานแล็บ', projectName: 'ระบบรายงานแล็บ' })
     expect(before.tasks).toEqual([])
     // Context for the page: the item's step track and project name.
-    expect(before.workItems[wi.id]).toMatchObject({ title: 'แก้รายงานแล็บ', projectId: p, projectName: 'ระบบรายงานแล็บ', priority: 'normal', targetDate: null })
+    expect(before.workItems[wi.id]).toMatchObject({ title: 'แก้รายงานแล็บ', projectId: p, projectName: 'ระบบรายงานแล็บ', priority: 'normal', targetDate: null, streamName: null, phase: null })
     expect(before.workItems[wi.id]!.steps.map((s) => s.status)).toEqual(['current', 'pending', 'pending', 'pending'])
     expect(before.projectNames).toEqual({ [p]: 'ระบบรายงานแล็บ' })
     expect((await todo(dev)).confirmations).toEqual([])

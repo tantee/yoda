@@ -435,7 +435,9 @@
       "waiting": "Waiting for",
       "actions": "Actions",
       "state": "State",
-      "due": "Due"
+      "due": "Due",
+      "origin": "Project › work item › step",
+      "progress": "Progress"
     },
     "proposedTo": "Proposed: {name}",
     "waitingAi": "Waiting for AI",
@@ -445,7 +447,16 @@
     "noDue": "No due date",
     "showing": "Showing {n} of {total}",
     "showAll": "Show all",
-    "showLess": "Show less"
+    "showLess": "Show less",
+    "groupCount": "{n} items",
+    "phaseOf": "Phase {n}/{total} of {title}",
+    "phaseShort": "Phase {n}/{total}",
+    "groupBy": {
+      "label": "Group",
+      "none": "None",
+      "project": "By project",
+      "work": "By work item"
+    }
   },
   "task": {
     "type": {
@@ -558,6 +569,26 @@
       "questionTitle": "The agent stopped and is waiting for an answer:",
       "answer": "Answer the question",
       "approval": "The agent stopped and is waiting for an answer on a command: {command}. Answer it in Command approvals below."
+    },
+    "steps": {
+      "label": "Steps of the work item",
+      "title": "Steps of this work",
+      "hint": "Open an earlier step to read its output without leaving this task",
+      "thisTask": "This task",
+      "viewing": "Viewing",
+      "backToTask": "Back to this task",
+      "position": "Step {n} of {total}",
+      "prev": "Previous step",
+      "next": "Next step",
+      "noTasks": "This step has no tasks yet",
+      "noResult": "No result yet",
+      "byAi": "AI",
+      "attempt": "Round {n}",
+      "openTask": "Open the task",
+      "openWorkspace": "Open the document",
+      "openWorkspaceVersion": "Open the document, version {n}",
+      "attachments": "{n} attachments",
+      "earlier": "Earlier rounds ({n})"
     }
   },
   "priority": {

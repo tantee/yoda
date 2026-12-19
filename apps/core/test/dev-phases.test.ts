@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify'
-import type { PhasePlanView, Task, WorkItemDetail } from '@yoda/shared'
+import type { PhasePlanView, Task, Todo, WorkItemDetail } from '@yoda/shared'
 import { mentionsPhases, workflowProblems, type WorkflowTemplateDef } from '@yoda/shared'
 import { readFileSync } from 'node:fs'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -220,6 +220,10 @@ describe('development phases', { timeout: 60_000 }, () => {
     const child3 = await detail(p3!.child!.id)
     expect(child3.featureFlag).toBe('cashier.new')
     expect(child3.phase).toMatchObject({ shipsSeparately: true })
+    // 1.102.0: the To-do names the work a phase's task comes from (its parent, and which phase of how many).
+    const todos = await Promise.all([pm, dev, dev2, sa].map(async (w) => (await call(w, 'GET', '/me/todo')).json() as Todo))
+    const ctx = todos.map((x) => x.workItems[p1!.child!.id]).find(Boolean)
+    expect(ctx).toMatchObject({ streamName: null, phase: { parentId: id, parentTitle: d.title, position: 1, total: 3 } })
     // The parent itself has no dev tasks while its phases run.
     expect(await latest(id, 'implement')).toBeUndefined()
 

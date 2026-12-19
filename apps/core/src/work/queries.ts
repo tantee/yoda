@@ -37,7 +37,7 @@ import {
   taskOutput,
   inferTaskView,
 } from '@yoda/shared'
-import { and, asc, desc, eq, inArray, isNull, lt, or, sql, type SQL } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, isNull, lt, ne, or, sql, type SQL } from 'drizzle-orm'
 import { phaseRef } from './phases.js'
 import { giveBackView } from '../runners/give-back.js'
 import { alias } from 'drizzle-orm/pg-core'
@@ -49,7 +49,7 @@ import { pendingForDecider } from '../proposals/service.js'
 import { defectView } from '../defects/view.js'
 import { sendBackCount } from './send-back.js'
 import { filesState, stepFilesOfTask } from '../runners/step-files.js'
-import { agentRuns, agentTasks, discussions, events, people, projectMembers, projects, proposals, runners, streams, tasks, toolApprovals, workflowTemplates, workItems, workspaceAsks, workspaces } from '../db/schema.js'
+import { agentRuns, agentTasks, discussions, events, people, projectMembers, projects, proposals, runners, streams, tasks, toolApprovals, workflowTemplates, workItemPhases, workItems, workspaceAsks, workspaces } from '../db/schema.js'
 import { shaped } from '../response-shape.js'
 import { boundWorkspaces, designSupportOf, draftWorkspaceOf, enableKindOf, workspaceKindOf } from '../workspace/enabled.js'
 
@@ -682,14 +682,38 @@ async function todoContext(
   projectIds: string[],
 ): Promise<{ workItems: Record<string, TodoWorkItem>; projectNames: Record<string, string> }> {
   const ids = [...new Set(workItemIds)]
+  const parent = alias(workItems, 'todo_parent')
   const rows = ids.length
     ? await db
-        .select({ w: workItems, projectName: projects.name, definition: workflowTemplates.definition })
+        .select({
+          w: workItems,
+          projectName: projects.name,
+          definition: workflowTemplates.definition,
+          streamName: streams.nameTh,
+          parentTitle: parent.title,
+          phasePosition: workItemPhases.position,
+        })
         .from(workItems)
         .innerJoin(projects, eq(projects.id, workItems.projectId))
         .innerJoin(workflowTemplates, eq(workflowTemplates.id, workItems.templateId))
+        .leftJoin(streams, eq(streams.id, workItems.streamId))
+        .leftJoin(parent, eq(parent.id, workItems.parentId))
+        .leftJoin(workItemPhases, eq(workItemPhases.childItemId, workItems.id))
         .where(inArray(workItems.id, ids))
     : []
+  // How many (not cancelled) phases each parent has, for "เฟส 2/3".
+  const parentIds = [...new Set(rows.flatMap((r) => (r.w.parentId ? [r.w.parentId] : [])))]
+  const phaseTotals = new Map(
+    parentIds.length
+      ? (
+          await db
+            .select({ id: workItemPhases.workItemId, n: sql<number>`count(*)::int` })
+            .from(workItemPhases)
+            .where(and(inArray(workItemPhases.workItemId, parentIds), ne(workItemPhases.state, 'cancelled')))
+            .groupBy(workItemPhases.workItemId)
+        ).map((x) => [x.id, x.n])
+      : [],
+  )
   const allProjects = [...new Set([...projectIds, ...rows.map((r) => r.w.projectId)])]
   const hidden = await projectsHiddenFrom(db, me, allProjects)
   const items: Record<string, TodoWorkItem> = {}
@@ -703,6 +727,11 @@ async function todoContext(
       priority: r.w.priority,
       targetDate: r.w.targetDate,
       steps: stepsOf(adaptDefinition(r.definition as WorkflowTemplateDef, r.w.adaptations), r.w),
+      streamName: r.streamName ?? null,
+      phase:
+        r.w.parentId && r.parentTitle !== null && r.phasePosition !== null
+          ? { parentId: r.w.parentId, parentTitle: r.parentTitle, position: r.phasePosition + 1, total: phaseTotals.get(r.w.parentId) ?? 0 }
+          : null,
     })
   }
   const visible = allProjects.filter((id) => !hidden.has(id))
