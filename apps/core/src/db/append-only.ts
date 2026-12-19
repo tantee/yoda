@@ -38,4 +38,7 @@ export const NO_TRUNCATE = [
   'mandatory_sittings',
   // server operations audit (0110, 1.101.0)
   'infra_ops_audit',
+  // server operations phase 2 (0111, 1.103.0)
+  'server_plan_approvals',
+  'server_run_steps',
 ] as const

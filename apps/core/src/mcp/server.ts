@@ -30,6 +30,7 @@ import {
   ListSourcesInput,
   RegisterRunnerKeyInput,
   ReportSshJobInput,
+  OpsProgressInput,
   ProposeInfraChangeInput,
   RecordInfraVerificationInput,
   ReportInfraStepInput,
@@ -69,6 +70,7 @@ import { collectorSources, reportSnapshot } from '../infra/collect.js'
 import { infraAssetForRun, infraContextForRun, infraGraphForRun } from '../infra/runs.js'
 import { claimInfraStep, proposeInfraChange, recordInfraVerification, reportInfraStep } from '../infra/changes.js'
 import { claimSshJob, reportSshJob, sshJobActive } from '../infra/ssh/jobs.js'
+import { opsProgress } from '../infra/ssh/ops.js'
 import { registerRunnerKey } from '../infra/ssh/vault.js'
 import { attachTaskRunFile, readTaskRunFile } from '../runners/run-files.js'
 import { askHuman, awaitApproval, getContextPack, postProgress, projectContextForRunner, searchForRunner, recordConvention, submitResult, writeKnowledge } from '../runners/work.js'
@@ -489,6 +491,12 @@ function infraRunnerTools(deps: AppDeps, rc: RunnerCtx): Record<string, ToolDef<
       input: z.object({ jobId: z.string().uuid() }),
       run: async (i) => ({ active: await sshJobActive(deps.db, rc, i.jobId) }),
     }),
+    infra_ssh_ops_progress: tool({
+      description:
+        'Runners with infra-ssh (1.103+): step results of a claimed dry run or batch as they finish ({ jobId, steps, current }), masked on the runner, and the step each host is on now. Also a sign of life. Returns { active } (false: stop before the next step).',
+      input: OpsProgressInput,
+      run: (i) => opsProgress(deps, rc, i),
+    }),
     report_infra_ssh_job: tool({
       description:
         'Report a claimed SSH job once ({ report }): a generated key (its public line and the seals), scanned host keys, per-host facts (scrubbed, masked) or login checks, or re-seals. Never a value in clear, an environment variable or raw command output. Returns { status }.',
@@ -523,7 +531,7 @@ function zodReason(err: ZodError): string {
  */
 export function createMcpServer(deps: AppDeps, rc: RunnerCtx, log: FastifyBaseLogger): Server {
   const tools = rc.runner.kind === 'infra' ? infraRunnerTools(deps, rc) : runnerTools(deps, rc)
-  const server = new Server({ name: 'yoda-core', version: '1.102.0' }, { capabilities: { tools: {} } })
+  const server = new Server({ name: 'yoda-core', version: '1.103.0' }, { capabilities: { tools: {} } })
   const listed: Tool[] = Object.entries(tools).map(([name, t]) => ({
     name,
     description: t.description,
