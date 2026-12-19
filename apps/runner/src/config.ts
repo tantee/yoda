@@ -1,4 +1,4 @@
-import { chmodSync, closeSync, copyFileSync, mkdirSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, closeSync, copyFileSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { z } from 'zod'
@@ -525,6 +525,36 @@ export function migrateLegacy(raw: Record<string, unknown>): RawFile {
 export type LoadedFile = { path: string; exists: boolean; legacy: boolean; file: RawFile }
 
 export const configPath = (env: NodeJS.ProcessEnv) => env.YODA_RUNNER_CONFIG || defaultConfigPath()
+
+/**
+ * Other yoda-runner config files this OS user can read (in the default config folder and next to the active file):
+ * JSON files naming a core (`instances`, `coreUrl` or `token`). An SSH runner refuses to start SSH jobs while there
+ * are any (security re-review M4/N6): another runner of this user could read the sealing key file. The check is of
+ * files only; Codex or shell runs of this user are not seen, which is why the SSH runner gets its own OS user.
+ */
+export function otherRunnerConfigs(activePath: string, dirs: string[] = [dirname(defaultConfigPath()), dirname(activePath)]): string[] {
+  const active = resolve(activePath)
+  const found = new Set<string>()
+  for (const dir of new Set(dirs.map((d) => resolve(d)))) {
+    let names: string[]
+    try {
+      names = readdirSync(dir)
+    } catch {
+      continue
+    }
+    for (const name of names) {
+      const path = join(dir, name)
+      if (!name.endsWith('.json') || path === active) continue
+      try {
+        const raw = JSON.parse(readFileSync(path, 'utf8')) as unknown
+        if (raw && typeof raw === 'object' && !Array.isArray(raw) && ('instances' in raw || 'coreUrl' in raw || 'token' in raw)) found.add(path)
+      } catch {
+        // not a config file
+      }
+    }
+  }
+  return [...found].sort()
+}
 
 /** Reads the config file (`YODA_RUNNER_CONFIG` or `~/.config/yoda-runner/config.json`); a missing file is empty. */
 export function readConfigFile(env: NodeJS.ProcessEnv = process.env): LoadedFile {

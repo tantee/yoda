@@ -5723,7 +5723,8 @@
         "host_key_changed": "Host key changed",
         "not_allowed": "You may not run this",
         "no_access_settings": "No access settings",
-        "host_key_needs_manager": "a vault manager must confirm the host key (password login)"
+        "host_key_needs_manager": "a vault manager must confirm the host key (password login)",
+        "password_not_authorized": "Password not authorized for this host and key (a vault manager authorizes it)"
       },
       "outcome": {
         "ok": "OK",
@@ -5735,7 +5736,8 @@
         "host_key_unconfirmed": "Host key not confirmed",
         "no_login": "No usable credential",
         "out_of_scope": "Out of the credential's scope",
-        "skipped": "Skipped"
+        "skipped": "Skipped",
+        "host_not_authorized": "Password not authorized for this host"
       },
       "jobStatus": {
         "queued": "Waiting for a runner",
@@ -6004,7 +6006,8 @@
         "no_ready_hosts": "No host of this site is ready to test",
         "no_from_addresses": "The site lists no runner addresses: confirm making a key without an address limit",
         "key_in_other_site": "This runner key is in another site: remove it there first",
-        "generation": "The credential was changed meanwhile: reload and try again"
+        "generation": "The credential was changed meanwhile: reload and try again",
+        "targets_key": "Only a password or a sudo password is authorized for hosts"
       },
       "generate": {
         "title": "Generate a new key",
@@ -6042,7 +6045,14 @@
         "keyChanged": "changed",
         "keyNew": "first time here",
         "keysAck": "I checked these fingerprints on the runners themselves: {fps}",
-        "keyMismatch": "The key of runner {name} does not match its fingerprint. Nothing was sealed: tell an admin, the server may have been tampered with."
+        "keyMismatch": "The key of runner {name} does not match its fingerprint. Nothing was sealed: tell an admin, the server may have been tampered with.",
+        "authorizeTitle": "Authorize hosts for {name}",
+        "targetsIntro": "A password is sealed together with the hosts it may be sent to: address, port, user and the host key a vault manager confirmed. Runners refuse to send it anywhere else. Type the password again and tick the hosts.",
+        "targetsNone": "No host uses this login yet: attach it to hosts first",
+        "targetNotPinned": "host key not confirmed by a vault manager",
+        "targetsCount": "{n} hosts ticked",
+        "importTargetsNote": "A password is sealed for no host at first. Attach it to hosts, have a vault manager confirm their host keys, then use Authorize hosts here (you type it again).",
+        "firstSealAck": "This browser has not sealed for this site before. I compared each fingerprint with the runner's own log: {fps}"
       },
       "sites": {
         "title": "Sites",
@@ -6060,7 +6070,7 @@
         "confirm": "Confirm",
         "removeKey": "Remove key",
         "removeKeyTitle": "Remove the key of {name}?",
-        "removeKeyText": "This runner can no longer open sealed credentials and its sealed copies are deleted.",
+        "removeKeyText": "This runner can no longer open sealed credentials and its sealed copies are deleted. Also delete its fingerprint from infra.sshPeers on the site's other runners and restart them.",
         "name": "Site name",
         "fromAddresses": "Addresses the runners connect from",
         "fromHint": "IP or CIDR, for the from= of generated keys; one per line or comma separated",
@@ -6072,7 +6082,10 @@
         "pendingKeys": "A runner key is waiting to be confirmed: see Sites and runners",
         "rotateAfterRemove": "The key of {name} left its site and its sealed copies were deleted. That machine could open these {n} credentials: rotate them.",
         "readOnRunner": "fingerprint: read it on the runner machine"
-      }
+      },
+      "authorize": "Authorize hosts",
+      "authorizedHosts": "Authorized hosts",
+      "authorizedCount": "{n} hosts"
     }
   },
   "fileTemplates": {

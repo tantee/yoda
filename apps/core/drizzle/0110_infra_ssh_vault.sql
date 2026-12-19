@@ -21,6 +21,7 @@ CREATE TABLE "infra_credentials" (
 	"public_key" text,
 	"fingerprint" text,
 	"generation" integer DEFAULT 1 NOT NULL,
+	"targets" jsonb DEFAULT '[]'::jsonb NOT NULL,
 	"rotate_days" integer DEFAULT 180 NOT NULL,
 	"rotate_due_at" timestamp with time zone,
 	"reminded_at" timestamp with time zone,

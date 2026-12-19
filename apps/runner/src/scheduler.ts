@@ -1,4 +1,5 @@
-import { defaultSshKeyPath, type RunnerConfig } from './config.js'
+import { dirname } from 'node:path'
+import { configPath, defaultConfigPath, defaultSshKeyPath, otherRunnerConfigs, type RunnerConfig } from './config.js'
 import { McpToolError, type CoreClient } from './core.js'
 import type { Executor } from './executors/index.js'
 import type { CollectorDeps } from './infra/collectors.js'
@@ -30,9 +31,20 @@ export type InstanceDeps = {
 /** Sets up SSH jobs when `infra.ssh` is on: the sealing key, registered with core. A failure leaves SSH off and is logged. */
 async function defaultSsh(cfg: RunnerConfig, core: CoreClient, log: (l: string) => void): Promise<SshJobDeps | undefined> {
   if (!cfg.infra?.ssh) return undefined
+  // The SSH runner is the only runner of its OS user (M4/N6): another runner's work could read the sealing key file.
+  const keyFile = cfg.infra.sshKeyFile ?? defaultSshKeyPath(cfg.name)
+  const active = configPath(process.env)
+  const others = otherRunnerConfigs(active, [dirname(defaultConfigPath()), dirname(active), dirname(keyFile)])
+  if (others.length) {
+    log(`yoda-runner: ssh jobs are off: other runner config files for this OS user (${others.join(', ')}); run the SSH runner as its own OS user (runbook 8l)`)
+    return undefined
+  }
   try {
-    const key = await sshSetup(core, cfg.infra.sshKeyFile ?? defaultSshKeyPath(cfg.name), log)
-    return { key, tools: DEFAULT_TOOLS, parallel: cfg.infra.sshParallel, peers: cfg.infra.sshPeers, log }
+    const key = await sshSetup(core, keyFile, log)
+    // What this runner will seal to besides its own key (N3): after a runner is removed, take it out here too.
+    const peers = cfg.infra.sshPeers
+    log(`yoda-runner: ssh peers (infra.sshPeers): ${peers.length ? peers.join(', ') : 'none (seals only to its own key)'}`)
+    return { key, tools: DEFAULT_TOOLS, parallel: cfg.infra.sshParallel, peers, log }
   } catch (err) {
     log(`yoda-runner: ssh jobs are off: ${err instanceof McpToolError ? err.message : shortError(err)}`)
     return undefined

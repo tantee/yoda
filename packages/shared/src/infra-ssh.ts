@@ -25,8 +25,10 @@ export const INFRA_SSH_JOB_TIMEOUT_MINUTES = 30
 export const INFRA_SSH_MAX_HOSTS = 50
 /** The seal format's version tag (first part of a sealed blob). */
 export const SEAL_VERSION = 'ys1'
-/** The largest sealed blob core accepts (an RSA 4096 key sealed is well under this). */
-export const SEAL_MAX_LENGTH = 16_000
+/** The largest sealed blob core accepts (an RSA 4096 key, or a password with its full host list, is well under this). */
+export const SEAL_MAX_LENGTH = 80_000
+/** At most this many hosts a password or sudo password may be sent to (they are sealed with the value). */
+export const PASSWORD_TARGETS_MAX = 100
 
 // ---------------------------------------------------------------------------------------------------------------
 // Sites and runner keys
@@ -89,6 +91,27 @@ export type SealKey = z.infer<typeof SealKey>
 // Credentials
 // ---------------------------------------------------------------------------------------------------------------
 
+/**
+ * Security re-review of #205 (N1): one host a password or sudo password may be sent to, sealed together with the value
+ * by the vault manager's browser. Core cannot change the list (it is inside the authenticated ciphertext), so pointing
+ * a host's address or pin somewhere else does not get the password sent there: the runner checks the target, the
+ * login and the host key it pins against this list before it opens a connection with the password.
+ */
+export const SealTarget = z.object({
+  address: z.string().min(1).max(253),
+  port: z.number().int().min(1).max(65535),
+  user: z.string().min(1).max(32),
+  /** The SHA256 fingerprint of the pinned host key. */
+  hostKey: z.string().min(10).max(100),
+})
+export type SealTarget = z.infer<typeof SealTarget>
+
+const sameTarget = (a: SealTarget, b: SealTarget) =>
+  a.address.toLowerCase() === b.address.toLowerCase() && a.port === b.port && a.user === b.user && a.hostKey === b.hostKey
+
+/** Is `t` one of the hosts a password was sealed for? */
+export const targetAllowed = (targets: readonly SealTarget[], t: SealTarget): boolean => targets.some((x) => sameTarget(x, t))
+
 /** `ssh_key` (a private key), `password` (a password login), `sudo` (a sudo password bound to a login credential). */
 export const CredentialKind = z.enum(['ssh_key', 'password', 'sudo'])
 export type CredentialKind = z.infer<typeof CredentialKind>
@@ -137,6 +160,8 @@ export const InfraCredential = z.object({
   fingerprint: z.string().nullable(),
   /** Bumped by each replace; the browser seals a replacement with generation + 1 (bound into the seal). */
   generation: z.number().int(),
+  /** Passwords and sudo passwords: the hosts sealed with the value (a public copy; the runner enforces the sealed one). */
+  targets: z.array(SealTarget),
   /** Generated keys: the `authorized_keys` line to install, with `from=` and the restrictions (§4.2). */
   authorizedKeysLine: z.string().nullable(),
   /** The runner keys it is sealed to, and the site's confirmed runner keys it is not sealed to yet. */
@@ -199,11 +224,32 @@ export type ImportCredentialInput = z.infer<typeof ImportCredentialInput>
 /** Replace the value of an imported credential (rotation of a password or imported key): new seals, same id. */
 export const ReplaceCredentialInput = z.object({
   publicKey: z.string().trim().max(2000).optional(),
+  /**
+   * Passwords and sudo passwords: a public copy of the hosts sealed with the value (for the page's blockers only; the
+   * runner enforces the sealed list, never this one).
+   */
+  targets: z.array(SealTarget).max(PASSWORD_TARGETS_MAX).optional(),
   /** The generation the seals were made for: the credential's current one + 1. */
   generation: z.number().int().min(2),
   seals: z.array(SealInput).min(1).max(10),
 })
 export type ReplaceCredentialInput = z.infer<typeof ReplaceCredentialInput>
+
+/** A host a password or sudo password could be sealed for, as the manager checks it before sealing. */
+export const CredentialTarget = z.object({
+  assetId: uuid,
+  name: z.string(),
+  address: z.string(),
+  port: z.number().int(),
+  user: z.string().nullable(),
+  /** The pinned host key, when a vault manager pinned it (only then may a password be sealed for the host). */
+  hostKey: z.string().nullable(),
+  hostKeyAlgorithm: z.string().nullable(),
+  pinnedByManager: z.boolean(),
+  /** In the public copy of the current seal's list. */
+  authorized: z.boolean(),
+})
+export type CredentialTarget = z.infer<typeof CredentialTarget>
 
 export const CredentialPatch = z
   .object({ name: CredentialName, scope: CredentialScope, rotateDays: z.number().int().min(7).max(3650), sudoMode: SudoMode })
@@ -403,7 +449,7 @@ export const FactSetResult = z.object({
 export type FactSetResult = z.infer<typeof FactSetResult>
 
 /** Host-level outcomes a run reports instead of facts. */
-export const HostOutcome = z.enum(['ok', 'partial', 'failed', 'unreachable', 'auth_failed', 'host_key_changed', 'host_key_unconfirmed', 'no_login', 'out_of_scope', 'skipped'])
+export const HostOutcome = z.enum(['ok', 'partial', 'failed', 'unreachable', 'auth_failed', 'host_key_changed', 'host_key_unconfirmed', 'no_login', 'out_of_scope', 'host_not_authorized', 'skipped'])
 export type HostOutcome = z.infer<typeof HostOutcome>
 
 export const HostFactResult = z.object({
@@ -659,8 +705,8 @@ export const runnerKeyFingerprint = (publicKey: string) => sha256Fingerprint(b64
 /** The plain value inside a seal: never stored, logged or sent anywhere in clear. */
 export const SealedValue = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('ssh_key'), privateKey: z.string().min(1).max(12_000) }),
-  z.object({ kind: z.literal('password'), password: z.string().min(1).max(1000) }),
-  z.object({ kind: z.literal('sudo'), password: z.string().min(1).max(1000) }),
+  z.object({ kind: z.literal('password'), password: z.string().min(1).max(1000), targets: z.array(SealTarget).max(PASSWORD_TARGETS_MAX) }),
+  z.object({ kind: z.literal('sudo'), password: z.string().min(1).max(1000), targets: z.array(SealTarget).max(PASSWORD_TARGETS_MAX) }),
 ])
 export type SealedValue = z.infer<typeof SealedValue>
 

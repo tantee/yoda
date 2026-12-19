@@ -885,11 +885,17 @@ From 1.101.0 Yoda's infra runners can reach servers over SSH, read only for now
   key's fingerprint). The runner also needs **Server operations over SSH** (`infra-ssh`) on the Runners page,
   `"ssh": true` in its config, its own OS user or machine, and, with several runners in a site, the other runners'
   fingerprints in `infra.sshPeers`. **Remove key** deletes what was sealed to that runner and lists the credentials to
-  rotate.
+  rotate; also delete its fingerprint from `infra.sshPeers` on the site's other runners and restart them. The first
+  time your browser seals for a site, compare each runner fingerprint it shows with that runner's log.
 - **กุญแจและรหัสผ่าน**: **สร้างกุญแจใหม่** (recommended: the runner makes the key, nobody holds it; install the
   `authorized_keys` line it shows) or **นำเข้า** (sealed in your browser before it is sent). Nobody can view a value
   afterwards, admins included: replace, re-seal or revoke instead. Admins can let others manage the vault with
   **Infra operator** on Admin → People.
+- **Passwords go to named hosts only.** An imported password or sudo password is sealed for no host. After attaching
+  it to hosts and confirming their host keys, open the credential and use **อนุญาตเครื่อง**: tick the hosts (each shown
+  with its address, user and confirmed fingerprint; check them) and type the password again. A host whose address,
+  login or key changes needs this again. Runners refuse to send a password anywhere else. Prefer generated keys:
+  a password still reaches whoever is root on the hosts it is for.
 - **On a server's page**, only admins and infra operators attach a credential or set scope tags, confirm a host key
   that changed, and confirm the key of a host that logs in with a password. The host's OPS members may set its
   address; doing so takes its credential off until you attach it again.

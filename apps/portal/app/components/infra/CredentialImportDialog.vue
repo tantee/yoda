@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { CredentialScope, InfraCredential, InfraSite, SealedValue, SealKey, SudoMode } from '@yoda/shared'
+import type { CredentialScope, CredentialTarget, InfraCredential, SealTarget, InfraSite, SealedValue, SealKey, SudoMode } from '@yoda/shared'
 import { SealKeyMismatch, checkSealKeys, privateKeyProblem, rememberRunnerKeys, runnerKeyChanges, sealForSite, shortFingerprint } from '~/utils/infraSsh'
 
 /**
@@ -9,6 +9,11 @@ import { SealKeyMismatch, checkSealKeys, privateKeyProblem, rememberRunnerKeys, 
  *
  * Security review of #205 (M1): each runner key's fingerprint is recomputed here before sealing, the fingerprints are
  * shown, and a key that changed since this browser last sealed for the site must be acknowledged first.
+ *
+ * Re-review N1: a password or sudo password is sealed with the hosts it may go to (address, port, user and the host
+ * key a vault manager confirmed). An import seals it for no host; "อนุญาตเครื่อง" (replace) lists the login's hosts,
+ * and the ticked ones go inside the seal, where core cannot change them. Runners check the list before using it.
+ * Re-review N7: the first seal from this browser for a site needs the fingerprints checked too.
  */
 const open = defineModel<boolean>({ required: true })
 const props = defineProps<{ sites: InfraSite[]; credentials: InfraCredential[]; replacing?: InfraCredential | null }>()
@@ -33,6 +38,9 @@ const keys = ref<SealKey[]>([])
 const keyMismatch = ref<string | null>(null)
 const keyChanges = ref<{ known: boolean; changed: SealKey[] }>({ known: false, changed: [] })
 const keysAck = ref(false)
+/** Hosts the login is attached to (replacing a password or sudo password), and the ticked ones. */
+const candidates = ref<CredentialTarget[]>([])
+const chosen = ref<string[]>([])
 
 watch(open, async (v) => {
   secret.value = ''
@@ -49,6 +57,16 @@ watch(open, async (v) => {
   scopeKind.value = 'site'
   tags.value = ''
   rotateDays.value = 180
+  candidates.value = []
+  chosen.value = []
+  if (r && r.kind !== 'ssh_key') {
+    try {
+      candidates.value = await api<CredentialTarget[]>(`/infra/credentials/${r.id}/targets`)
+      chosen.value = candidates.value.filter((c) => c.authorized).map((c) => c.assetId)
+    } catch (e) {
+      error.value = t(errorKey(e))
+    }
+  }
 })
 watch(siteId, async (id) => {
   keys.value = id ? await api<SealKey[]>(`/infra/sites/${id}/seal-keys`).catch(() => []) : []
@@ -76,6 +94,13 @@ const scope = computed<CredentialScope | null>(() => {
   return list.length ? { kind: 'tags', tags: list } : null
 })
 const replacing = computed(() => !!props.replacing)
+const withTargets = computed(() => replacing.value && kind.value !== 'ssh_key')
+/** What goes inside the seal: only hosts whose key a vault manager confirmed. */
+const targets = computed<SealTarget[]>(() =>
+  candidates.value
+    .filter((c) => c.pinnedByManager && c.hostKey && c.user && chosen.value.includes(c.assetId))
+    .map((c) => ({ address: c.address, port: c.port, user: c.user!, hostKey: c.hostKey! })),
+)
 const canSubmit = computed(() => {
   if (!siteId.value || !keys.value.length || !secret.value || keyMismatch.value) return false
   if (keyChanges.value.changed.length && !keysAck.value) return false
@@ -92,7 +117,8 @@ async function submit() {
   error.value = ''
   try {
     const id = props.replacing?.id ?? crypto.randomUUID()
-    const value: SealedValue = kind.value === 'ssh_key' ? { kind: 'ssh_key', privateKey: `${secret.value.trim()}\n` } : { kind: kind.value, password: secret.value }
+    const sealedTargets = withTargets.value ? targets.value : []
+    const value: SealedValue = kind.value === 'ssh_key' ? { kind: 'ssh_key', privateKey: `${secret.value.trim()}\n` } : { kind: kind.value, password: secret.value, targets: sealedTargets }
     // A replaced value is sealed for the next generation (an older seal put back no longer opens).
     const generation = props.replacing ? props.replacing.generation + 1 : 1
     const seals = await sealForSite(keys.value, id, value, generation)
@@ -100,7 +126,7 @@ async function submit() {
     secret.value = ''
     const publicKey = kind.value === 'ssh_key' ? keyInfo.value!.publicKey! : undefined
     let c: InfraCredential
-    if (props.replacing) c = await api<InfraCredential>(`/infra/credentials/${id}/replace`, { method: 'POST', body: { publicKey, generation, seals } })
+    if (props.replacing) c = await api<InfraCredential>(`/infra/credentials/${id}/replace`, { method: 'POST', body: { publicKey, generation, seals, ...(kind.value === 'ssh_key' ? {} : { targets: sealedTargets }) } })
     else {
       const meta = { id, siteId: siteId.value, name: name.value.trim(), scope: scope.value, rotateDays: rotateDays.value, seals }
       const body = kind.value === 'sudo' ? { ...meta, kind: 'sudo', boundTo: boundTo.value } : { ...meta, kind: kind.value, loginUser: loginUser.value.trim(), sudoMode: sudoMode.value, ...(publicKey ? { publicKey } : {}) }
@@ -123,7 +149,7 @@ async function submit() {
 </script>
 
 <template>
-  <AppDialog v-model="open" :title="replacing ? t('infra.vault.import.replaceTitle', { name: replacing ? props.replacing!.name : '' }) : t('infra.vault.import.title')" size="form" :busy="busy" :dirty="!!secret" data-testid="infra-import-dialog">
+  <AppDialog v-model="open" :title="replacing ? t(withTargets ? 'infra.vault.import.authorizeTitle' : 'infra.vault.import.replaceTitle', { name: props.replacing!.name }) : t('infra.vault.import.title')" size="form" :busy="busy" :dirty="!!secret" data-testid="infra-import-dialog">
     <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mb-4">{{ error }}</v-alert>
     <v-alert type="info" variant="tonal" density="compact" class="mb-4">{{ t('infra.vault.import.sealNote') }}</v-alert>
     <template v-if="!replacing">
@@ -154,9 +180,27 @@ async function submit() {
         density="compact"
         hide-details
         class="mb-2"
-        :label="t('infra.vault.import.keysAck', { fps: keyChanges.changed.map((k) => shortFingerprint(k.fingerprint)).join(', ') })"
+        :label="t(keyChanges.known ? 'infra.vault.import.keysAck' : 'infra.vault.import.firstSealAck', { fps: keyChanges.changed.map((k) => shortFingerprint(k.fingerprint)).join(', ') })"
         data-testid="infra-import-keys-ack"
       />
+    </template>
+    <template v-if="withTargets">
+      <p class="text-caption mb-1">{{ t('infra.vault.import.targetsIntro') }}</p>
+      <p v-if="!candidates.length" class="text-caption text-warning" data-testid="infra-import-targets-none">{{ t('infra.vault.import.targetsNone') }}</p>
+      <ul v-else class="plain-targets mb-2" data-testid="infra-import-targets">
+        <li v-for="c in candidates" :key="c.assetId">
+          <v-checkbox v-model="chosen" :value="c.assetId" :disabled="!c.pinnedByManager || !c.user" density="compact" hide-details>
+            <template #label>
+              <span class="text-body-2">
+                <strong>{{ c.name }}</strong> · <code>{{ c.user ?? '?' }}@{{ c.address }}:{{ c.port }}</code>
+                <span v-if="c.hostKey" class="d-block text-caption"><code>{{ c.hostKeyAlgorithm }} {{ c.hostKey }}</code></span>
+                <span v-else class="d-block text-caption text-warning">{{ t('infra.vault.import.targetNotPinned') }}</span>
+              </span>
+            </template>
+          </v-checkbox>
+        </li>
+      </ul>
+      <p class="text-caption text-medium-emphasis">{{ t('infra.vault.import.targetsCount', { n: targets.length }) }}</p>
     </template>
     <v-textarea
       v-if="kind === 'ssh_key'"
@@ -172,6 +216,7 @@ async function submit() {
     <p v-if="keyInfo?.problem" class="text-caption text-error mt-n2" data-testid="infra-import-problem">{{ t(`infra.vault.import.problem.${keyInfo.problem}`) }}</p>
     <p v-else-if="keyInfo?.fingerprint" class="text-caption text-medium-emphasis mt-n2">{{ t('infra.vault.import.keyFingerprint', { fp: keyInfo.fingerprint }) }}</p>
     <p v-if="!replacing && kind === 'password'" class="text-caption text-warning">{{ t('infra.vault.import.passwordNote') }}</p>
+    <p v-if="!replacing && kind !== 'ssh_key'" class="text-caption text-medium-emphasis" data-testid="infra-import-targets-note">{{ t('infra.vault.import.importTargetsNote') }}</p>
     <template #actions>
       <v-btn variant="text" :disabled="busy" @click="open = false">{{ t('common.cancel') }}</v-btn>
       <v-btn color="primary" :disabled="!canSubmit" :loading="busy" data-testid="infra-import-submit" @click="submit">{{ t('infra.vault.import.submit') }}</v-btn>
@@ -183,4 +228,6 @@ async function submit() {
 .secret :deep(textarea) { font-family: ui-monospace, monospace; font-size: 12px; }
 .seal-keys { padding-left: 1.2em; }
 .seal-keys code { word-break: break-all; }
+.plain-targets { list-style: none; padding: 0; }
+.plain-targets code { word-break: break-all; }
 </style>

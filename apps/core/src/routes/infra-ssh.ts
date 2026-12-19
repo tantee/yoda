@@ -26,6 +26,7 @@ import { getJob, liveJobs, requestFacts } from '../infra/ssh/jobs.js'
 import {
   confirmRunnerKey,
   createSite,
+  credentialTargets,
   generateCredential,
   getCredential,
   importCredential,
@@ -163,6 +164,13 @@ export function infraSshRoutes(app: FastifyInstance): void {
     return getCredential(db(), request.me, id)
   })
 
+  /** The hosts a password or sudo password could be sealed for, with their pins (vault managers, before sealing). */
+  app.get('/infra/credentials/:id/targets', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    return credentialTargets(db(), request.me, id)
+  })
+
   app.post('/infra/credentials/generate', async (request, reply) => {
     requireStaff(request)
     const body = GenerateCredentialInput.parse(request.body)
@@ -171,7 +179,7 @@ export function infraSshRoutes(app: FastifyInstance): void {
     return reply.status(201).send(await getCredential(db(), me, id))
   })
 
-  app.post('/infra/credentials', { bodyLimit: 256 * 1024 }, async (request, reply) => {
+  app.post('/infra/credentials', { bodyLimit: 1024 * 1024 }, async (request, reply) => {
     requireStaff(request)
     const body = ImportCredentialInput.parse(request.body)
     const me = request.me
@@ -179,7 +187,7 @@ export function infraSshRoutes(app: FastifyInstance): void {
     return reply.status(201).send(await getCredential(db(), me, id))
   })
 
-  app.post('/infra/credentials/:id/replace', { bodyLimit: 256 * 1024 }, async (request) => {
+  app.post('/infra/credentials/:id/replace', { bodyLimit: 1024 * 1024 }, async (request) => {
     requireStaff(request)
     const { id } = IdParams.parse(request.params)
     const body = ReplaceCredentialInput.parse(request.body)

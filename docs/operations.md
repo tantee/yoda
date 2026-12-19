@@ -2581,11 +2581,14 @@ server.
 **Turn it on for an infra runner** (kind `infra`, 1.101.0 or later, `openssh-client` installed; the runner image has
 it):
 
-0. Run the SSH runner as **its own OS user, or on its own machine or container**. Its sealing key opens the site's
-   credentials; any program running as the same user can read that file. The runner refuses `"ssh": true` in a config
-   file that holds other instances, and Claude Code's file tools are denied `~/.config/yoda-runner/**` and the key file
-   in every agent run, but a shell command of an agent on the same account is not stopped by that: do not run code or
-   agent tasks under the SSH runner's account.
+0. **Required:** run the SSH runner as **its own OS user, or on its own machine or container**, with no other runner,
+   Codex, Claude Code or shell work under that account. Its sealing key opens the site's credentials, and any program
+   running as the same user can read that file. What the runner checks is narrower than this rule: it refuses
+   `"ssh": true` in a config file that holds other instances, and turns SSH jobs off (logged as `ssh jobs are off:
+   other runner config files for this OS user`) while another runner config file (a `.json` naming a core) sits in
+   `~/.config/yoda-runner`, next to its own config or next to its key file. Claude Code's file tools are denied
+   `~/.config/yoda-runner/**` and the key file in agent runs. None of this sees a Codex run, a shell command, or a
+   config kept elsewhere under the same account: the separate OS user is what protects the key.
 1. In the runner's config, under `infra`, set `"ssh": true`. Optional: `sshSeconds` (how often it asks for SSH jobs,
    default 15), `sshParallel` (hosts at once, default 4), `sshKeyFile` (default
    `~/.config/yoda-runner/infra-ssh-<instance>.key.json`), and `sshPeers` (below).
@@ -2600,7 +2603,10 @@ it):
    `infra.sshPeers` (`["SHA256:…"]`, read on those runners) and restart it. A runner seals a generated key or a re-seal
    only to its own key and to these; it also checks that each fingerprint is the hash of the key core sent. Core cannot
    add a recipient. With an empty list a runner seals only to itself: key generation then needs every runner of the
-   site listed, or it fails with `recipient … is not in infra.sshPeers`.
+   site listed, or it fails with `recipient … is not in infra.sshPeers`. Each runner logs its effective list at start
+   (`ssh peers (infra.sshPeers): …`). **When a runner is removed** (its key removed from the site, or the machine is
+   retired or lost), delete its fingerprint from `sshPeers` on every other runner of the site and restart them: core
+   cannot do that for you, and a removed key left on that list would still be sealed to if core were taken over.
 
 **Credentials.** Prefer **สร้างกุญแจใหม่**: a runner of the site makes an ed25519 key and seals it to every confirmed
 runner key of the site. Install the `authorized_keys` line the vault shows on each server, for a dedicated `yoda-ops`
@@ -2611,7 +2617,8 @@ sealed sudo password), so choosing sudo means that account's sudo rule must allo
 choose it only where the root-only readers are needed. **นำเข้า** seals an existing key or password in the browser
 before it is sent: OpenSSH keys without a passphrase (convert with `ssh-keygen -p -f <file>`), RSA 3072 bits or more.
 The browser recomputes each runner key's fingerprint and refuses a key that does not match it, shows the fingerprints
-it seals to, and asks for a check when a site's keys changed since that browser last sealed for it. A sudo password is
+it seals to, and asks for a check when a site's keys changed since that browser last sealed for it, or when the browser
+has not sealed for the site before (compare each fingerprint with the runner's own log). A sudo password is
 its own credential bound to a login. Core stores only sealed copies (`infra_credential_seals`); it cannot open them,
 and no screen, API or log shows a value. Each copy is bound to the credential, its kind, the runner key and the value's
 generation (bumped by **แทนที่**), so an older copy put back does not open. A new runner of the site gets copies with
@@ -2619,6 +2626,16 @@ generation (bumped by **แทนที่**), so an older copy put back does no
 copies and cancels the runs that would use them (a running job stops before its next host); remove the key from
 `authorized_keys` as well. **Removing a runner key** from its site (or the runner coming back with a new key) deletes
 every copy sealed to it and lists the credentials that machine could open: rotate them.
+
+**Passwords are bound to hosts.** A password or sudo password is sealed together with the hosts it may be sent to:
+address, port, login user and the fingerprint of the host key a vault manager confirmed. An import seals it for no
+host. After attaching it to hosts and confirming their keys, a vault manager uses **อนุญาตเครื่อง** on the
+credential: the page lists the login's hosts with their confirmed fingerprints, the manager ticks them and types the
+password again, and the browser seals the value with that list (a new generation). Runners open the seal and refuse to
+use the password unless the host they are about to connect to (address, port, user, and the pinned key ssh insists on)
+is on the list inside it; core keeps only a copy of the list for the page and cannot change the sealed one. A host
+whose address, port, login or key changes needs **อนุญาตเครื่อง** again (the host shows "รหัสผ่านยังไม่ได้รับอนุญาต").
+A sudo password not authorized for a host is not used there: the run reads without root.
 
 **Hosts.** On a host or VM, **การเข้าถึงเซิร์ฟเวอร์ → ตั้งค่าการเข้าถึง** sets its site, address and port (its OPS
 members may), and its login credential and **scope tags** (vault managers only: admins and infra operators; the asset's
@@ -2653,11 +2670,21 @@ delete or truncate); **บันทึกการใช้งาน** exports i
 credentials: they cannot be opened without a runner's key file, but keep both apart.
 
 **What the sealing protects, and what it does not (accepted risk, design O1).** It holds against a database dump, a
-backup, or someone reading core's storage: sealed copies cannot be opened without a runner's key file. It does **not**
-hold against an attacker in control of core itself: such a core can serve a modified portal that sends a typed value
-before sealing, or hand runners jobs for hosts it chose. `sshPeers` keeps such a core from getting existing credentials
-re-sealed or new keys sealed to a key of its own, and host key pinning keeps it from pointing a key login at another
-machine; keep core's host, its deploy pipeline and the portal bundle under the same protection as the credentials.
+backup, or someone reading core's storage: sealed copies cannot be opened without a runner's key file. Against an
+attacker in control of core itself (its host, its database, its deploy pipeline or the portal bundle it serves):
+
+- **Key credentials** stay protected: `sshPeers` keeps such a core from getting them re-sealed or new keys sealed to a
+  key of its own, and public-key login never discloses the private key, wherever core points the runner. Such a core
+  can still point a key login at a machine it controls and feed it false facts, since the host key pin is core's own
+  record.
+- **Passwords and sudo passwords** are bound to the hosts they were sealed for, so such a core cannot make a runner
+  send them to a machine it chose by changing an address or a pin. They are still exposed when: a vault manager
+  authorizes hosts (or imports) through a portal served by a compromised core, which can send the typed value before
+  sealing or show other hosts than it seals for; or someone is root on a host a password is authorized for, and so
+  sees what that login receives. Treat imported passwords as transitional: prefer keys Yoda generates, with sudo mode
+  **none** or **nopasswd**.
+
+Keep core's host, its deploy pipeline and the portal bundle under the same protection as the credentials.
 
 ## 9. Email, LINE and Telegram
 

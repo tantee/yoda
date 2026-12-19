@@ -22,24 +22,36 @@ in later phases.
   runner addresses; a site without them needs an audited acknowledgement). A generated key's sudo mode is **none**
   unless chosen. **นำเข้า** (import) seals a key or a password in the browser before it is sent; OpenSSH keys without
   a passphrase only, RSA 3072 bits or more. The browser recomputes each runner key's fingerprint before sealing,
-  shows the fingerprints, and asks for a check when a site's keys changed. Each sealed copy is bound to the value's
-  generation, so a replaced value's old copy does not open.
+  shows the fingerprints, and asks for a check when a site's keys changed or the browser has not sealed for the site
+  before. Each sealed copy is bound to the value's generation, so a replaced value's old copy does not open.
+- **Passwords are sealed for named hosts.** A password or sudo password is sealed together with the hosts it may go
+  to: address, port, login user and the fingerprint of the host key an admin or infra operator confirmed. An import
+  seals it for no host; **อนุญาตเครื่อง** on the credential lists the login's hosts with their fingerprints, and the
+  manager ticks them and types the password again. Runners refuse to use a password unless the host they connect to,
+  and the key ssh insists on, is on the sealed list, so core (or someone who takes it over) cannot send a password
+  elsewhere by changing a host's address or pin. A sudo password not authorized for a host is not used there. Still
+  open, and stated in the runbook: a portal served by a compromised core while a manager types a password, and root
+  on a host a password is authorized for. Prefer generated keys.
 - **Runner keys.** An infra runner with `infra.ssh: true` makes its own sealing key (a 0600 file next to its config)
   and logs the fingerprint; an admin confirms that fingerprint (typed from the runner; the page does not show it) and
   the runner's site under **ไซต์และรันเนอร์** before anything is sealed to it. **ปิดผนึกให้รันเนอร์ใหม่** has an
   existing runner of the site re-seal for a new one. Runners seal a generated key or a re-seal only to their own key and
   the site's other runners listed in `infra.sshPeers` (fingerprints, checked against each key), so core cannot add a
   recipient. Removing a runner key (or the runner coming back with a new one) deletes its sealed copies, takes it out
-  of its site and lists the credentials to rotate. An SSH runner runs alone: `infra.ssh` is refused in a config with
-  other instances, and agents are denied reading the runner's config folder.
+  of its site and lists the credentials to rotate; delete its fingerprint from the other runners' `sshPeers` too
+  (each runner logs its list at start). An SSH runner runs as its own OS user (required): `infra.ssh` is refused in a
+  config with other instances, SSH jobs stay off while other runner config files sit in the runner's config folders,
+  and agents are denied reading the runner's config folder.
 - **Host keys are pinned.** A host's key is read from inside its site and a person confirms its fingerprint (or
   pastes a `known_hosts` line; admins can import a whole file). Every connection uses only the pinned key
   (`StrictHostKeyChecking=yes`, a per-job `known_hosts`, no other config). A key that no longer matches stops the
   host, alerts the owners and admins, and is never re-pinned on its own; only an admin or infra operator confirms a
-  changed key. Passwords and sudo passwords go only to hosts whose key an admin or infra operator confirmed.
+  changed key, or replaces a confirmed one. Passwords and sudo passwords go only to hosts whose key an admin or infra
+  operator confirmed and that they authorized the password for.
 - **Credentials on hosts are a vault manager's.** A host's OPS members set its address, but attaching a credential
   and setting scope tags (a host's own, not the asset's `tags`) is for admins and infra operators; when someone else
-  moves a host, its credential is taken off. Revoking a credential cancels the runs that use it before their next host.
+  moves a host, its credential is taken off. Revoking a credential (a sudo password too) cancels the runs that use it
+  before their next host; a host key change a cancelled run saw is still recorded and alerted.
 - **Read-only fact runs, no approval.** **สำรวจใหม่** on a host, or the assistant's `gather_server_facts`, reads a
   fixed catalogue: system, packages and pending (security) updates, services and listening ports, Docker and compose
   (never `docker inspect` or env files), disks and mounts, and the web server (secret-looking lines only counted).

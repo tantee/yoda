@@ -636,6 +636,15 @@ or accepts a credential. Runner tools for agents on staff runners are unchanged:
   in control of core, who can serve a modified portal that sends a typed value before sealing. Runners seal only to
   their own key and the peers listed in their local `infra.sshPeers`, and check each fingerprint against its key, so
   such a core cannot have existing credentials re-sealed to a key of its own; the browser checks fingerprints too.
+  *Passwords (security re-review of #205, N1):* core chooses a host's address and its host key pin, so a password
+  alone would go wherever core points it. A password or sudo password is therefore sealed together with the hosts it
+  may go to (address, port, user and the fingerprint of the host key a vault manager confirmed), shown to the manager
+  when sealing; runners refuse to use it unless the host they connect to, and the key ssh insists on, is on that
+  sealed list. What stays open: a portal served by a compromised core while a manager imports or authorizes hosts
+  (it can send the typed value, or seal for other hosts than it shows), and root on a host a password is authorized
+  for. Key credentials are not exposed by where core points them (public-key login does not disclose the key), though
+  core can still point a key login at a machine of its choosing and get false facts back. Imported passwords are
+  transitional: generated keys with sudo `none` or `nopasswd` are preferred.
 - **O2. Who runs commands** (extends D4). (a) Infra runners per site, plain code with no AI model, outbound to core;
   core and staff runners never; (b) core over SSH directly. **Recommended: (a).**
 - **O3. Kind of credential.** (a) Yoda generates a dedicated key per site for a dedicated `yoda-ops` user, restricted

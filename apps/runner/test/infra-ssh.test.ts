@@ -11,6 +11,7 @@ import {
   publicKeyFingerprint,
   sealAad,
   sealTo,
+  sha256Fingerprint,
   type BundleHost,
   type ReportSshJobInput,
   type SshJob,
@@ -263,6 +264,8 @@ async function sealed(fp: { publicKey: string; fingerprint: string }, id: string
   return sealTo(fp.publicKey, value, sealAad(id, value.kind, fp.fingerprint, generation))
 }
 
+const TARGET_A = { address: '10.0.0.9', port: 22, user: 'ops', hostKey: 'SHA256:aaaaaaaaaaaaaaaaaaaa' }
+
 describe('ssh jobs', () => {
   async function setup(mode: 'ok' | 'changed' | 'denied') {
     const { key } = await loadOrCreateRunnerKey(join(tmp.dir, 'key.json'))
@@ -271,17 +274,20 @@ describe('ssh jobs', () => {
     const lines: string[] = []
     const deps: SshJobDeps = { key, tools, parallel: 2, log: (l) => lines.push(l) }
     const password = ['pw', 'only', 'in', 'memory'].join('-')
+    const hostKey = ed25519PublicLine(new Uint8Array(32).fill(3), '').split(' ')[1]!
+    // What a vault manager sealed the passwords for (re-review N1).
+    const target = { address: '10.0.0.5', port: 2222, user: 'yoda-ops', hostKey: await sha256Fingerprint(Buffer.from(hostKey, 'base64')) }
     const host: BundleHost = {
       assetId: ID(1),
       name: 'web-01',
       address: '10.0.0.5',
       port: 2222,
-      hostKey: { algorithm: 'ssh-ed25519', key: ed25519PublicLine(new Uint8Array(32).fill(3), '').split(' ')[1]!, fingerprint: 'SHA256:x' },
-      login: { id: ID(10), kind: 'password', loginUser: 'yoda-ops', publicKey: null, generation: 1, blob: await sealed(key, ID(10), { kind: 'password', password }) },
+      hostKey: { algorithm: 'ssh-ed25519', key: hostKey, fingerprint: 'SHA256:x' },
+      login: { id: ID(10), kind: 'password', loginUser: 'yoda-ops', publicKey: null, generation: 1, blob: await sealed(key, ID(10), { kind: 'password', password, targets: [target] }) },
       sudoMode: 'password',
-      sudo: { id: ID(11), kind: 'sudo', loginUser: null, publicKey: null, generation: 1, blob: await sealed(key, ID(11), { kind: 'sudo', password: sudoPw }) },
+      sudo: { id: ID(11), kind: 'sudo', loginUser: null, publicKey: null, generation: 1, blob: await sealed(key, ID(11), { kind: 'sudo', password: sudoPw, targets: [target] }) },
     }
-    return { key, deps, host, log, password, sudoPw }
+    return { key, deps, host, log, password, sudoPw, target, lines }
   }
 
   it('runs a fact run with a password login and sudo password over stdin; values never reach the arguments or the report', async () => {
@@ -334,9 +340,36 @@ describe('ssh jobs', () => {
   it('says no_login when a seal was not made for this runner', async () => {
     const { deps, host } = await setup('ok')
     const other = await loadOrCreateRunnerKey(join(tmp.dir, 'other.json'))
-    const bad = { ...host, login: { ...host.login, blob: await sealed(other.key, ID(10), { kind: 'password', password: 'x-y-z-w' }) } }
+    const bad = { ...host, login: { ...host.login, blob: await sealed(other.key, ID(10), { kind: 'password', password: 'x-y-z-w', targets: [] }) } }
     const r = (await runSshJob(deps, { id: ID(24), kind: 'test_login', hosts: [bad], skipped: [] })) as Extract<ReportSshJobInput, { kind: 'test_login' }>
     expect(r.hosts[0]).toMatchObject({ outcome: 'no_login' })
+  })
+
+  it('N1: uses a password only on the host, port, user and host key it was sealed for, and drops a sudo password sealed for another', async () => {
+    const { key, deps, host, log, password, sudoPw, target, lines } = await setup('ok')
+    const run = async (h: BundleHost, n: number) =>
+      ((await runSshJob(deps, { id: ID(n), kind: 'facts', sets: ['system', 'services'], hosts: [h], skipped: [] })) as Extract<ReportSshJobInput, { kind: 'facts' }>).hosts[0]!
+    const otherKey = ed25519PublicLine(new Uint8Array(32).fill(4), '').split(' ')[1]!
+    // Core points the host elsewhere, at another port, another user or another pinned key: nothing is sent anywhere.
+    for (const [i, h] of [
+      { ...host, address: '192.0.2.66' },
+      { ...host, port: 22 },
+      { ...host, login: { ...host.login, loginUser: 'root' } },
+      { ...host, hostKey: { ...host.hostKey, key: otherKey } },
+    ].entries()) {
+      expect(await run(h, 50 + i)).toMatchObject({ outcome: 'host_not_authorized', sets: [] })
+    }
+    expect(existsSync(log)).toBe(false)
+    expect(lines.filter((l) => l.includes('not sealed for this host')).length).toBe(4)
+    // A sudo password sealed for another host is not used: the run reads without it.
+    const elsewhere = { ...target, address: '10.0.0.6' }
+    const sudo = { ...host.sudo!, blob: await sealed(key, ID(11), { kind: 'sudo', password: sudoPw, targets: [elsewhere] }) }
+    const r = await run({ ...host, sudo }, 60)
+    expect(r.outcome).toBe('partial')
+    expect(r.sets[1]).toMatchObject({ set: 'services', ok: false })
+    const args = readFileSync(log, 'utf8')
+    expect(args).not.toContain('sudo -S')
+    expect(args).not.toContain(password)
   })
 
   it('generates an ed25519 key sealed to every recipient, and re-seals what it holds', async () => {
@@ -359,7 +392,7 @@ describe('ssh jobs', () => {
     expect(execFileSync('ssh-keygen', ['-y', '-f', f], { encoding: 'utf8' }).trim().split(' ').slice(0, 2)).toEqual(g.publicKey!.split(' ').slice(0, 2))
     expect(JSON.stringify(g)).not.toContain('PRIVATE KEY')
 
-    const blob = await sealed(key, ID(31), { kind: 'password', password: 'p-q-r-s' }, 3)
+    const blob = await sealed(key, ID(31), { kind: 'password', password: 'p-q-r-s', targets: [TARGET_A] }, 3)
     const rs = (await runSshJob(deps, {
       id: ID(26),
       kind: 'reseal',
@@ -369,7 +402,8 @@ describe('ssh jobs', () => {
     expect(rs.ok).toBe(true)
     // The new seal keeps the credential's generation (L1).
     const v = await openSeal(rs.credentials[0]!.seals[0]!.blob, third.privateKey, third.publicKey, sealAad(ID(31), 'password', third.fingerprint, 3))
-    expect(v).toEqual({ kind: 'password', password: 'p-q-r-s' })
+    // The hosts it was sealed for travel with it.
+    expect(v).toEqual({ kind: 'password', password: 'p-q-r-s', targets: [TARGET_A] })
   })
 
   it('B2: seals only to its own key and infra.sshPeers, and only when each fingerprint is the hash of its key', async () => {
@@ -390,7 +424,7 @@ describe('ssh jobs', () => {
     expect(await gen([self, { publicKey: peer.publicKey, fingerprint: peer.fingerprint }], deps)).toMatchObject({ ok: false })
     expect(await gen([self, { publicKey: peer.publicKey, fingerprint: peer.fingerprint }])).toMatchObject({ ok: true })
     // Re-seal to a key nobody listed: refused before anything is opened.
-    const blob = await sealed(key, ID(42), { kind: 'password', password: 'p-q-r-s' })
+    const blob = await sealed(key, ID(42), { kind: 'password', password: 'p-q-r-s', targets: [] })
     const rs = (await runSshJob(withPeer, { id: ID(43), kind: 'reseal', credentials: [{ id: ID(42), kind: 'password', loginUser: 'ops', publicKey: null, generation: 1, blob }], recipients: [{ publicKey: intruder.publicKey, fingerprint: intruder.fingerprint }] })) as Extract<ReportSshJobInput, { kind: 'reseal' }>
     expect(rs).toMatchObject({ ok: false, credentials: [] })
     expect(JSON.stringify(rs)).not.toContain('ys1.')
@@ -420,5 +454,28 @@ describe('ssh jobs', () => {
     const n = await sshOnce({ infraSshClaim: async () => ({ job: jobs.shift() ?? null }), infraSshJobActive: async () => ({ active: true }), reportInfraSshJob: async (r) => (reports.push(r), { status: 'done' }) }, deps)
     expect(n).toBe(1)
     expect(reports[0]).toMatchObject({ kind: 'scan_host_key', ok: true, hosts: [{ assetId: ID(1), keys: [{ algorithm: 'ssh-ed25519' }] }] })
+  })
+
+  it('N5: a report core refuses is logged and the next job still runs', async () => {
+    const { deps, lines } = await setup('ok')
+    const scan = (n: number): SshJob => ({ id: ID(n), kind: 'scan_host_key', hosts: [{ assetId: ID(1), address: '10.0.0.5', port: 22 }] })
+    const jobs = [scan(28), scan(29)]
+    let first = true
+    const n = await sshOnce(
+      {
+        infraSshClaim: async () => ({ job: jobs.shift() ?? null }),
+        infraSshJobActive: async () => ({ active: true }),
+        reportInfraSshJob: async () => {
+          if (first) {
+            first = false
+            throw new Error('job not running')
+          }
+          return { status: 'done' }
+        },
+      },
+      deps,
+    )
+    expect(n).toBe(2)
+    expect(lines).toEqual(expect.arrayContaining(['yoda-runner: ssh job scan_host_key: report not accepted (job not running)', 'yoda-runner: ssh job scan_host_key: done']))
   })
 })

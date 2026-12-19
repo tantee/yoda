@@ -1,6 +1,7 @@
 import { generateKeyPairSync } from 'node:crypto'
 import {
   FACT_SETS_BECOME,
+  b64Decode,
   ed25519OpenSshPrivateKey,
   ed25519PublicLine,
   openSeal,
@@ -8,6 +9,8 @@ import {
   scrubFacts,
   sealAad,
   sealTo,
+  sha256Fingerprint,
+  targetAllowed,
   type BundleHost,
   type FactSet,
   type FactSetResult,
@@ -97,7 +100,17 @@ async function hostRun(deps: SshJobDeps, h: BundleHost, sets: FactSet[] | null):
     } catch {
       return { assetId: h.assetId, outcome: 'no_login', sets: [], error: 'cannot open the sealed credential on this runner' }
     }
-    const value = login.kind === 'ssh_key' ? login.privateKey : login.kind === 'password' ? login.password : ''
+    // Re-review N1: a password goes only to a host it was sealed for. The list is inside the seal (core cannot change
+    // it); the target is what this runner connects to: the address, port and user it logs in with, and the host key
+    // ssh will insist on (StrictHostKeyChecking with only this key in known_hosts).
+    const target = { address: h.address, port: h.port, user: h.login.loginUser ?? '', hostKey: await hostKeyFingerprint(h) }
+    if (login.kind === 'password' && !targetAllowed(login.targets, target)) {
+      deps.log(`yoda-runner: ssh refused the password for ${h.address}:${h.port}: not sealed for this host and key`)
+      return { assetId: h.assetId, outcome: 'host_not_authorized', sets: [], error: 'the password was not sealed for this host and key' }
+    }
+    if (sudo?.kind === 'sudo' && !targetAllowed(sudo.targets, target)) sudo = null
+    if (login.kind === 'sudo' || (sudo && sudo.kind !== 'sudo')) return { assetId: h.assetId, outcome: 'no_login', sets: [], error: 'the sealed credential is of another kind' }
+    const value = login.kind === 'ssh_key' ? login.privateKey : login.password
     secrets.push(value)
     if (sudo?.kind === 'sudo') secrets.push(sudo.password)
     session = await openHost(h, login.kind === 'ssh_key' ? { privateKey: login.privateKey } : { password: value }, { tools: deps.tools, lifetimeSeconds: 600 })
@@ -134,6 +147,15 @@ async function hostRun(deps: SshJobDeps, h: BundleHost, sets: FactSet[] | null):
   } finally {
     await session?.close().catch(() => undefined)
     secrets.length = 0
+  }
+}
+
+/** The fingerprint of the pinned key this runner will accept, computed here (not taken from core). */
+async function hostKeyFingerprint(h: BundleHost): Promise<string> {
+  try {
+    return await sha256Fingerprint(b64Decode(h.hostKey.key))
+  } catch {
+    return ''
   }
 }
 
@@ -227,9 +249,15 @@ export async function sshOnce(core: Pick<CoreClient, 'infraSshClaim' | 'reportIn
     } catch (e) {
       report = { jobId: job.id, kind: job.kind, ok: false, error: reason(e) } as ReportSshJobInput
     }
-    const { status } = await core.reportInfraSshJob(report)
-    deps.log(`yoda-runner: ssh job ${job.kind}: ${status}`)
     done++
+    // A report core refuses (the job was cancelled and core is older, or core is away) is logged and the loop goes
+    // on: the job is not retried here (re-review N5).
+    try {
+      const { status } = await core.reportInfraSshJob(report)
+      deps.log(`yoda-runner: ssh job ${job.kind}: ${status}`)
+    } catch (e) {
+      deps.log(`yoda-runner: ssh job ${job.kind}: report not accepted (${reason(e)})`)
+    }
   }
   return done
 }

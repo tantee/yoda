@@ -1,5 +1,6 @@
 import {
   CREDENTIAL_REMIND_DAYS,
+  PASSWORD_TARGETS_MAX,
   authorizedKeysLine,
   findSecret,
   isSealBlob,
@@ -7,7 +8,10 @@ import {
   parsePublicKeyLine,
   publicKeyFingerprint,
   runnerKeyFingerprint,
+  targetAllowed,
   type CredentialPatch,
+  type CredentialTarget,
+  type SealTarget,
   type GenerateCredentialInput,
   type ImportCredentialInput,
   type InfraCredential,
@@ -23,7 +27,7 @@ import {
 import { and, asc, eq, inArray, ne, sql } from 'drizzle-orm'
 import { HttpError, forbidden, invalidState, notFound } from '../../auth/plugin.js'
 import type { Db, Tx } from '../../db/client.js'
-import { infraAssets, infraCredentialSeals, infraCredentials, infraRunnerKeys, infraSites, infraSshHosts, people, runners } from '../../db/schema.js'
+import { infraAssets, infraCredentialSeals, infraCredentials, infraHostKeys, infraRunnerKeys, infraSites, infraSshHosts, people, runners } from '../../db/schema.js'
 import type { RunnerCtx } from '../../runners/claims.js'
 import { ONLINE_MS } from '../../runners/queue.js'
 import { runWork, type WorkCtx, type WorkDeps } from '../../work/context.js'
@@ -283,6 +287,7 @@ export async function listCredentials(db: Conn, me: Me, opts: { includeRevoked?:
       publicKey: c.publicKey,
       fingerprint: c.fingerprint,
       generation: c.generation,
+      targets: c.targets,
       authorizedKeysLine: c.origin === 'generated' && c.publicKey ? authorizedKeysLine(c.publicKey, fromAddresses) : null,
       sealedTo: mine.map((s) => {
         const k = keys.find((x) => x.fingerprint === s.fingerprint)
@@ -485,14 +490,52 @@ export async function replaceCredential(ctx: WorkCtx, me: Me, id: string, input:
   }
   // The new seals are bound to the next generation (the browser sealed with it): an old seal put back does not open.
   if (input.generation !== c.generation + 1) throw vaultRefused('generation')
+  // Passwords: the public copy of the hosts the browser sealed the value for (blockers only; the runner enforces).
+  const targets: SealTarget[] = c.kind === 'ssh_key' ? [] : (input.targets ?? [])
+  if (c.kind === 'ssh_key' && input.targets?.length) throw vaultRefused('targets_key')
   await cancelJobsUsing(ctx, c.id, 'credential_replaced')
   await ctx.tx.delete(infraCredentialSeals).where(eq(infraCredentialSeals.credentialId, c.id))
   await ctx.tx.insert(infraCredentialSeals).values(input.seals.map((s) => ({ credentialId: c.id, fingerprint: s.fingerprint, blob: s.blob })))
   await ctx.tx
     .update(infraCredentials)
-    .set({ ...(pub ? pub : {}), generation: c.generation + 1, rotateDueAt: dueFrom(c.rotateDays), remindedAt: null, overdueRemindedAt: null })
+    .set({ ...(pub ? pub : {}), generation: c.generation + 1, targets, rotateDueAt: dueFrom(c.rotateDays), remindedAt: null, overdueRemindedAt: null })
     .where(eq(infraCredentials.id, c.id))
-  await opsAudit(ctx.tx, { ...actor(ctx), action: 'infra.credential.rotated', siteId: c.siteId, credentialId: c.id, summary: `เปลี่ยนค่า ${c.name}`, payload: { fingerprint: pub?.fingerprint ?? null, previous: c.fingerprint, generation: c.generation + 1 } })
+  await opsAudit(ctx.tx, { ...actor(ctx), action: 'infra.credential.rotated', siteId: c.siteId, credentialId: c.id, summary: `เปลี่ยนค่า ${c.name}${c.kind === 'ssh_key' ? '' : ` (ใช้ได้กับ ${targets.length} เครื่อง)`}`, payload: { fingerprint: pub?.fingerprint ?? null, previous: c.fingerprint, generation: c.generation + 1, targets } })
+}
+
+/**
+ * The hosts a password (or the sudo password of a login) is used on, with their pins: what the manager's browser seals
+ * the value for (security re-review of #205, N1). A host can only be included once a vault manager pinned its key.
+ */
+export async function credentialTargets(db: Conn, me: Me, id: string): Promise<CredentialTarget[]> {
+  if (!(await canManageCredentials(db, me))) throw forbidden()
+  const [c] = await db.select().from(infraCredentials).where(eq(infraCredentials.id, id))
+  if (!c) throw notFound()
+  const loginId = c.kind === 'sudo' ? c.boundTo : c.id
+  if (!loginId) return []
+  const [login] = await db.select().from(infraCredentials).where(eq(infraCredentials.id, loginId))
+  const rows = await db
+    .select({ h: infraSshHosts, name: infraAssets.name, k: infraHostKeys })
+    .from(infraSshHosts)
+    .innerJoin(infraAssets, eq(infraAssets.id, infraSshHosts.assetId))
+    .leftJoin(infraHostKeys, eq(infraHostKeys.assetId, infraSshHosts.assetId))
+    .where(and(eq(infraSshHosts.credentialId, loginId), eq(infraAssets.state, 'active')))
+    .orderBy(asc(infraAssets.name))
+  return rows.slice(0, PASSWORD_TARGETS_MAX).map(({ h, name, k }) => {
+    const pinned = k?.status === 'confirmed' && !!k.fingerprint && k.confirmedByManager
+    const user = login?.loginUser ?? null
+    return {
+      assetId: h.assetId,
+      name,
+      address: h.address,
+      port: h.port,
+      user,
+      hostKey: pinned ? k!.fingerprint : null,
+      hostKeyAlgorithm: pinned ? k!.algorithm : null,
+      pinnedByManager: pinned,
+      authorized: pinned && !!user && targetAllowed(c.targets, { address: h.address, port: h.port, user, hostKey: k!.fingerprint! }),
+    }
+  })
 }
 
 export async function patchCredential(ctx: WorkCtx, me: Me, id: string, patch: CredentialPatch): Promise<void> {

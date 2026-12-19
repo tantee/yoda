@@ -31,7 +31,7 @@ describe('vault import in the browser', () => {
     const a = await runnerKey('a')
     const b = await runnerKey('b')
     const id = crypto.randomUUID()
-    const value = { kind: 'password' as const, password: ['not', 'a', 'real', 'one'].join('-') }
+    const value = { kind: 'password' as const, password: ['not', 'a', 'real', 'one'].join('-'), targets: [] }
     const seals = await sealForSite([a.key, b.key], id, value)
     expect(seals.map((s) => s.fingerprint)).toEqual([a.key.fingerprint, b.key.fingerprint])
     expect(JSON.stringify(seals)).not.toContain(value.password)
@@ -44,7 +44,7 @@ describe('vault import in the browser', () => {
     const a = await runnerKey('a')
     const b = await runnerKey('b')
     const id = crypto.randomUUID()
-    const value = { kind: 'password' as const, password: ['x', 'y', 'z', 'w'].join('-') }
+    const value = { kind: 'password' as const, password: ['x', 'y', 'z', 'w'].join('-'), targets: [{ address: '10.0.0.1', port: 22, user: 'ops', hostKey: 'SHA256:aaaaaaaaaaaaaaaaaaaa' }] }
     // Core pairs runner a's confirmed fingerprint with b's public key: nothing is sealed.
     await expect(sealForSite([{ ...a.key, publicKey: b.key.publicKey }], id, value)).rejects.toBeInstanceOf(SealKeyMismatch)
     const [seal] = await sealForSite([a.key], id, value, 4)
@@ -57,7 +57,9 @@ describe('vault import in the browser', () => {
     const b = await runnerKey('b')
     const data = new Map<string, string>()
     const store = { getItem: (k: string) => data.get(k) ?? null, setItem: (k: string, v: string) => void data.set(k, v) }
-    expect(runnerKeyChanges('site', [a.key], store)).toEqual({ known: false, changed: [] })
+    // The first seal from this browser: every key is new and must be acknowledged (re-review N7).
+    expect(runnerKeyChanges('site', [a.key], store)).toEqual({ known: false, changed: [a.key] })
+    expect(runnerKeyChanges('site', [a.key], null)).toEqual({ known: false, changed: [a.key] })
     rememberRunnerKeys('site', [a.key], store)
     expect(runnerKeyChanges('site', [a.key], store)).toEqual({ known: true, changed: [] })
     expect(runnerKeyChanges('site', [{ ...a.key, fingerprint: b.key.fingerprint }, b.key], store).changed.map((k) => k.runnerName)).toEqual(['a', 'b'])

@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { generateKeyPairSync } from 'node:crypto'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { authorizedKeysLine, ed25519OpenSshPrivateKey, ed25519PublicLine, parseKnownHostsLine, sealAad, sealTo, type BundleHost, type ReportSshJobInput } from '@yoda/shared'
+import { b64Decode, sha256Fingerprint, authorizedKeysLine, ed25519OpenSshPrivateKey, ed25519PublicLine, parseKnownHostsLine, sealAad, sealTo, type BundleHost, type ReportSshJobInput } from '@yoda/shared'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { DEFAULT_TOOLS } from '../src/infra/ssh/exec.js'
 import { runSshJob, type SshJobDeps } from '../src/infra/ssh/jobs.js'
@@ -92,7 +92,9 @@ exec /usr/sbin/sshd -D -e
   }
   async function host(d: SshJobDeps, login: { user: string; key?: { pem: string; line: string }; password?: string }, extra: Partial<BundleHost> = {}): Promise<BundleHost> {
     const fp = d.key.fingerprint
-    const value = login.key ? ({ kind: 'ssh_key', privateKey: login.key.pem } as const) : ({ kind: 'password', password: login.password! } as const)
+    // A password is sealed for this container only: its address, port, user and pinned host key (re-review N1).
+    const targets = [{ address: '127.0.0.1', port, user: login.user, hostKey: await sha256Fingerprint(b64Decode(hostKey.key)) }]
+    const value = login.key ? ({ kind: 'ssh_key', privateKey: login.key.pem } as const) : ({ kind: 'password', password: login.password!, targets } as const)
     return {
       assetId: ID(1),
       name: 'sshd-test',
@@ -117,7 +119,8 @@ exec /usr/sbin/sshd -D -e
 
   it('logs in with a password through SSH_ASKPASS and passes the sudo password on stdin', async () => {
     const d = await deps()
-    const sudoBlob = await sealTo(d.key.publicKey, { kind: 'sudo', password }, sealAad(ID(11), 'sudo', d.key.fingerprint))
+    const targets = [{ address: '127.0.0.1', port, user: 'pwuser', hostKey: await sha256Fingerprint(b64Decode(hostKey.key)) }]
+    const sudoBlob = await sealTo(d.key.publicKey, { kind: 'sudo', password, targets }, sealAad(ID(11), 'sudo', d.key.fingerprint))
     const h = await host(d, { user: 'pwuser', password }, { sudoMode: 'password', sudo: { id: ID(11), kind: 'sudo', loginUser: null, publicKey: null, generation: 1, blob: sudoBlob } })
     const r = (await runSshJob(d, { id: ID(21), kind: 'facts', sets: ['system', 'storage'], hosts: [h], skipped: [] })) as Facts
     expect(r.hosts[0]).toMatchObject({ outcome: 'ok' })
@@ -139,6 +142,10 @@ exec /usr/sbin/sshd -D -e
     const r = (await runSshJob(d, { id: ID(24), kind: 'test_login', hosts: [h], skipped: [] })) as Facts
     expect(r.hosts[0]).toMatchObject({ outcome: 'host_key_changed' })
     expect(r.hosts[0]!.seenFingerprint).toMatch(/^SHA256:/)
+    // A password sealed for this host is not offered to a host pinned to another key: refused before connecting.
+    const p = await host(d, { user: 'pwuser', password }, { hostKey: { algorithm: 'ssh-ed25519', key: other, fingerprint: 'SHA256:other' } })
+    const q = (await runSshJob(d, { id: ID(26), kind: 'test_login', hosts: [p], skipped: [] })) as Facts
+    expect(q.hosts[0]).toMatchObject({ outcome: 'host_not_authorized' })
     const s = (await runSshJob(d, { id: ID(25), kind: 'scan_host_key', hosts: [{ assetId: ID(1), address: '127.0.0.1', port }] })) as Extract<ReportSshJobInput, { kind: 'scan_host_key' }>
     expect(s.hosts[0]!.keys.map((k) => k.key)).toContain(hostKey.key)
   }, 60_000)

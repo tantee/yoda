@@ -218,6 +218,10 @@ async function exportCsv() {
                   <template v-if="selected.loginUser"><dt>{{ t('infra.vault.loginUser') }}</dt><dd><code>{{ selected.loginUser }}</code></dd></template>
                   <template v-if="selected.kind !== 'sudo'"><dt>{{ t('infra.vault.sudoMode') }}</dt><dd>{{ t(`infra.vault.sudo.${selected.sudoMode}`) }}</dd></template>
                   <template v-if="selected.fingerprint"><dt>{{ t('infra.vault.fingerprint') }}</dt><dd><code>{{ selected.fingerprint }}</code></dd></template>
+                  <template v-if="selected.kind !== 'ssh_key'">
+                    <dt>{{ t('infra.vault.authorizedHosts') }}</dt>
+                    <dd :class="{ 'text-warning': !selected.targets.length }">{{ t('infra.vault.authorizedCount', { n: selected.targets.length }) }}</dd>
+                  </template>
                   <dt>{{ t('infra.vault.sealedTo') }}</dt>
                   <dd>
                     <span v-for="s in selected.sealedTo" :key="s.fingerprint" class="mr-2" :title="s.fingerprint">{{ s.runnerName ?? shortFingerprint(s.fingerprint) }}</span>
@@ -246,7 +250,7 @@ async function exportCsv() {
                   <div class="d-flex flex-wrap ga-2 mt-4">
                     <v-btn size="small" variant="tonal" prepend-icon="mdi-login-variant" :disabled="busy" @click="loginTest(selected)">{{ t('infra.vault.loginTest') }}</v-btn>
                     <v-btn v-if="selected.missingSeals.length" size="small" variant="tonal" prepend-icon="mdi-lock-reset" :disabled="busy" @click="reseal(selected.siteId)">{{ t('infra.vault.reseal') }}</v-btn>
-                    <v-btn v-if="selected.origin === 'imported'" size="small" variant="tonal" prepend-icon="mdi-swap-horizontal" :disabled="busy" @click="replacing = selected; importOpen = true">{{ t('infra.vault.replace') }}</v-btn>
+                    <v-btn v-if="selected.origin === 'imported'" size="small" variant="tonal" :prepend-icon="selected.kind === 'ssh_key' ? 'mdi-swap-horizontal' : 'mdi-server-security'" :disabled="busy" data-testid="infra-replace" @click="replacing = selected; importOpen = true">{{ selected.kind === 'ssh_key' ? t('infra.vault.replace') : t('infra.vault.authorize') }}</v-btn>
                     <v-btn size="small" variant="text" color="error" prepend-icon="mdi-key-remove" :disabled="busy" data-testid="infra-revoke" @click="revoking = selected">{{ t('infra.vault.revoke') }}</v-btn>
                   </div>
                   <p v-if="selected.origin === 'generated'" class="text-caption text-medium-emphasis mt-2 mb-0">{{ t('infra.vault.rotateGenerated') }}</p>

@@ -1,7 +1,7 @@
 import { chmodSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it, vi } from 'vitest'
-import { configWarnings, loadConfig, maskedConfig, maskedFile, migrateConfigFile, readConfigFile, resolveConfig, RunnerConfig, warnConfigOnce } from '../src/config.js'
+import { configWarnings, loadConfig, otherRunnerConfigs, maskedConfig, maskedFile, migrateConfigFile, readConfigFile, resolveConfig, RunnerConfig, warnConfigOnce } from '../src/config.js'
 import { tempDir, TOKEN } from './helpers.js'
 
 const tmp = tempDir()
@@ -200,6 +200,22 @@ describe('multi-instance config', () => {
     expect(resolveConfig({ YODA_RUNNER_CONFIG: one }).instances[0]!.infra).toMatchObject({ ssh: true, sshPeers: [fp] })
     const bad = file({ version: 2, infra: { ssh: true, sshPeers: ['not-a-fingerprint'] }, instances: [inst('infra')] })
     expect(() => resolveConfig({ YODA_RUNNER_CONFIG: bad })).toThrow(/sshPeers/)
+  })
+
+  it('N6: finds other runner config files of this OS user next to the active one and in the default folder', () => {
+    const a = join(tmp.dir, 'n6-a')
+    const b = join(tmp.dir, 'n6-b')
+    mkdirSync(a)
+    mkdirSync(b)
+    const active = join(a, 'config.json')
+    writeFileSync(active, JSON.stringify({ version: 2, instances: [] }))
+    writeFileSync(join(a, 'infra-ssh-infra.key.json'), JSON.stringify({ publicKey: 'x', privateKey: 'y' }))
+    writeFileSync(join(a, 'notes.json'), '[1, 2]')
+    writeFileSync(join(a, 'broken.json'), '{')
+    expect(otherRunnerConfigs(active, [a, b])).toEqual([])
+    writeFileSync(join(a, 'dev.json'), JSON.stringify({ version: 2, instances: [{ name: 'dev' }] }))
+    writeFileSync(join(b, 'config.json'), JSON.stringify({ coreUrl: 'https://a.invalid' }))
+    expect(otherRunnerConfigs(active, [a, b, a])).toEqual([join(a, 'dev.json'), join(b, 'config.json')])
   })
 
   it('refuses bad instance names, duplicates, unknown keys and ambiguous env overrides, never echoing a token', () => {

@@ -236,6 +236,7 @@ import {
   SshJobStatus,
   SudoMode,
   type CredentialScope,
+  type SealTarget,
   type ScannedHostKey,
 } from '@yoda/shared'
 
@@ -6084,6 +6085,8 @@ export const infraCredentials = pgTable(
     fingerprint: text('fingerprint'),
     /** The value's generation (bumped by a replace): part of every seal's AAD, so an older seal never opens as current. */
     generation: integer('generation').notNull().default(1),
+    /** Passwords and sudo passwords: a public copy of the hosts sealed with the value (blockers only; runners enforce the sealed list). */
+    targets: jsonb('targets').$type<SealTarget[]>().notNull().default([]),
     rotateDays: integer('rotate_days').notNull().default(180),
     rotateDueAt: timestamp('rotate_due_at', { withTimezone: true }),
     /** When the last rotation reminder went out (one before the due date, one when overdue). */

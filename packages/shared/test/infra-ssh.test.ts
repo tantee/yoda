@@ -10,6 +10,9 @@ import {
   loginKeyProblem,
   maskValues,
   openSeal,
+  PASSWORD_TARGETS_MAX,
+  SealedValue,
+  targetAllowed,
   parseKnownHostsLine,
   parsePublicKeyLine,
   publicKeyFingerprint,
@@ -29,15 +32,39 @@ async function runnerKeys() {
   return { pair, pub, fp: await runnerKeyFingerprint(pub) }
 }
 
+describe('password targets (re-review N1)', () => {
+  const t = { address: 'Web-01.example.test', port: 22, user: 'yoda', hostKey: 'SHA256:aaaaaaaaaaaaaaaaaaaa' }
+  it('matches address (any case), port, user and host key fingerprint exactly', () => {
+    expect(targetAllowed([t], { ...t, address: 'web-01.EXAMPLE.test' })).toBe(true)
+    expect(targetAllowed([t], { ...t, port: 2222 })).toBe(false)
+    expect(targetAllowed([t], { ...t, user: 'root' })).toBe(false)
+    expect(targetAllowed([t], { ...t, hostKey: 'SHA256:bbbbbbbbbbbbbbbbbbbb' })).toBe(false)
+    expect(targetAllowed([], t)).toBe(false)
+  })
+  it('a password or sudo value always carries its targets; a key does not', () => {
+    expect(SealedValue.safeParse({ kind: 'password', password: 'x' }).success).toBe(false)
+    expect(SealedValue.safeParse({ kind: 'sudo', password: 'x', targets: [t] }).success).toBe(true)
+    expect(SealedValue.parse({ kind: 'ssh_key', privateKey: 'k', targets: [t] })).toEqual({ kind: 'ssh_key', privateKey: 'k' })
+  })
+  it('the longest allowed host list still fits in a seal core accepts', async () => {
+    const a = await runnerKeys()
+    const big = { address: 'h'.repeat(253), port: 65535, user: 'u'.repeat(32), hostKey: `SHA256:${'k'.repeat(93)}` }
+    const targets = Array.from({ length: PASSWORD_TARGETS_MAX }, () => big)
+    const id = crypto.randomUUID()
+    const blob = await sealTo(a.pub, SealedValue.parse({ kind: 'password', password: 'p'.repeat(1000), targets }), sealAad(id, 'password', a.fp))
+    expect(isSealBlob(blob)).toBe(true)
+  })
+})
+
 describe('sealing to infra runner keys', () => {
   it('opens only with the right key, credential, kind and runner key', async () => {
     const a = await runnerKeys()
     const b = await runnerKeys()
     const id = crypto.randomUUID()
-    const blob = await sealTo(a.pub, { kind: 'password', password: 'correct horse' }, sealAad(id, 'password', a.fp))
+    const blob = await sealTo(a.pub, { kind: 'password', password: 'correct horse', targets: [] }, sealAad(id, 'password', a.fp))
     expect(isSealBlob(blob)).toBe(true)
     expect(blob).not.toContain('correct')
-    expect(await openSeal(blob, a.pair.privateKey, a.pub, sealAad(id, 'password', a.fp))).toEqual({ kind: 'password', password: 'correct horse' })
+    expect(await openSeal(blob, a.pair.privateKey, a.pub, sealAad(id, 'password', a.fp))).toEqual({ kind: 'password', password: 'correct horse', targets: [] })
     // Another runner's key, another credential id, another kind: refused.
     await expect(openSeal(blob, b.pair.privateKey, b.pub, sealAad(id, 'password', a.fp))).rejects.toThrow()
     await expect(openSeal(blob, a.pair.privateKey, a.pub, sealAad(crypto.randomUUID(), 'password', a.fp))).rejects.toThrow()

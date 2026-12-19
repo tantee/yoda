@@ -1,5 +1,5 @@
 {
-  "id": "5ce87af7-c198-46d6-a7ef-8b3867a1ec34",
+  "id": "e6f64a95-fe80-4558-8f1b-21b2ec2d1225",
   "prevId": "85283782-ca3f-417c-8e1b-4ddc3edf47ea",
   "version": "7",
   "dialect": "postgresql",
@@ -13798,6 +13798,13 @@
           "primaryKey": false,
           "notNull": true,
           "default": 1
+        },
+        "targets": {
+          "name": "targets",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'[]'::jsonb"
         },
         "rotate_days": {
           "name": "rotate_days",

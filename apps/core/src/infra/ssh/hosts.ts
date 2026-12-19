@@ -5,6 +5,7 @@ import {
   knownHostsName,
   parseKnownHostsLine,
   sha256Fingerprint,
+  targetAllowed,
   type ConfirmHostKeyInput,
   type ImportKnownHostsResult,
   type Me,
@@ -78,6 +79,11 @@ export async function sshHostViews(db: Conn, me: Me, assetIds: string[]): Promis
     if (keyStatus === 'changed') blockers.push('host_key_changed')
     else if (keyStatus !== 'confirmed') blockers.push('host_key_unconfirmed')
     else if (c && sendsPassword(c) && !r.k?.confirmedByManager) blockers.push('host_key_needs_manager')
+    else if (c && r.k?.fingerprint) {
+      // N1: a password goes only to the hosts its manager sealed it for (address, port, login and pinned key).
+      const target = { address: r.h.address, port: r.h.port, user: c.loginUser ?? '', hostKey: r.k.fingerprint }
+      if (c.kind === 'password' && !targetAllowed(c.targets, target)) blockers.push('password_not_authorized')
+    }
     const confirm = manager || (await canConfirmHostKey(db, me, r.h.assetId))
     out.set(r.h.assetId, {
       assetId: r.h.assetId,
@@ -105,7 +111,7 @@ export async function sshHostViews(db: Conn, me: Me, assetIds: string[]): Promis
       blockers,
       tags: normalizeTags(r.h.tags),
       canOperate: !blockedOps.has(r.h.assetId),
-      canConfirmKey: confirm && (keyStatus !== 'changed' || manager),
+      canConfirmKey: confirm && ((keyStatus !== 'changed' && keyStatus !== 'confirmed') || manager),
       canEdit: confirm,
       canManage: manager,
     })
@@ -275,7 +281,9 @@ export async function markHostKeyChanged(ctx: WorkCtx, assetId: string, seen: st
 async function pin(ctx: WorkCtx, me: Me, assetId: string, k: { algorithm: string; key: string; fingerprint: string }, via: string, manager: boolean): Promise<void> {
   const [row] = await ctx.tx.select().from(infraHostKeys).where(eq(infraHostKeys.assetId, assetId)).for('update')
   // A changed key is re-pinned by a vault manager only (§4.6): the owner of the host could be the one who changed it.
-  if (row?.status === 'changed' && !manager) throw forbidden()
+  // A confirmed pin is replaced by a vault manager only too (re-review N2): the host's team pins a host once; after
+  // that a different key must go through `changed` or a manager.
+  if ((row?.status === 'changed' || row?.status === 'confirmed') && !manager) throw forbidden()
   const set = {
     status: 'confirmed',
     algorithm: k.algorithm,

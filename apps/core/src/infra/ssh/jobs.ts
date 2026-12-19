@@ -13,6 +13,7 @@ import {
   type SshJobKind,
   type SshJobView,
   olderVersion,
+  targetAllowed,
 } from '@yoda/shared'
 import { and, asc, desc, eq, inArray, lt, sql } from 'drizzle-orm'
 import { HttpError, forbidden, invalidState, notFound } from '../../auth/plugin.js'
@@ -139,6 +140,12 @@ async function bundleHosts(tx: Conn, job: JobRow, fingerprint: string, requester
       skipped.push({ assetId: id, outcome: 'host_key_unconfirmed' })
       continue
     }
+    // N1: a password only for the hosts its manager sealed it for (the runner checks the sealed list itself too).
+    const target = { address: r.h.address, port: r.h.port, user: c.loginUser ?? '', hostKey: r.k.fingerprint }
+    if (c.kind === 'password' && !targetAllowed(c.targets, target)) {
+      skipped.push({ assetId: id, outcome: 'host_not_authorized' })
+      continue
+    }
     const [seal] = await tx.select().from(infraCredentialSeals).where(and(eq(infraCredentialSeals.credentialId, c.id), eq(infraCredentialSeals.fingerprint, fingerprint)))
     if (!seal) {
       skipped.push({ assetId: id, outcome: 'no_login' })
@@ -148,7 +155,7 @@ async function bundleHosts(tx: Conn, job: JobRow, fingerprint: string, requester
     if (c.sudoMode === 'password') {
       const [s] = await tx.select().from(infraCredentials).where(and(eq(infraCredentials.boundTo, c.id), eq(infraCredentials.status, 'active')))
       const [sSeal] = s ? await tx.select().from(infraCredentialSeals).where(and(eq(infraCredentialSeals.credentialId, s.id), eq(infraCredentialSeals.fingerprint, fingerprint))) : []
-      if (s && sSeal) sudo = { id: s.id, kind: 'sudo', loginUser: null, publicKey: null, generation: s.generation, blob: sSeal.blob }
+      if (s && sSeal && targetAllowed(s.targets, target)) sudo = { id: s.id, kind: 'sudo', loginUser: null, publicKey: null, generation: s.generation, blob: sSeal.blob }
     }
     hosts.push({
       assetId: id,
@@ -260,7 +267,10 @@ export async function sshJobActive(db: Conn, rc: RunnerCtx, jobId: string): Prom
  * ids cancelled.
  */
 export async function cancelJobsUsing(ctx: WorkCtx, credentialId: string, reason: string): Promise<string[]> {
-  const hostIds = (await ctx.tx.select({ id: infraSshHosts.assetId }).from(infraSshHosts).where(eq(infraSshHosts.credentialId, credentialId))).map((h) => h.id)
+  // A sudo password is used on the hosts of the login it is bound to (re-review N4).
+  const [cred] = await ctx.tx.select({ kind: infraCredentials.kind, boundTo: infraCredentials.boundTo }).from(infraCredentials).where(eq(infraCredentials.id, credentialId))
+  const loginId = cred?.kind === 'sudo' && cred.boundTo ? cred.boundTo : credentialId
+  const hostIds = (await ctx.tx.select({ id: infraSshHosts.assetId }).from(infraSshHosts).where(eq(infraSshHosts.credentialId, loginId))).map((h) => h.id)
   const live = await ctx.tx.select().from(infraSshJobs).where(inArray(infraSshJobs.status, ['queued', 'running'])).for('update')
   const hit = live.filter((j) => {
     if (j.kind === 'generate_key') return j.payload.credentialId === credentialId
@@ -280,8 +290,16 @@ export async function reportSshJob(deps: WorkDeps, rc: RunnerCtx, input: ReportS
   return runWork(deps, { id: null, kind: 'system' }, async (ctx) => {
     const [job] = await ctx.tx.select().from(infraSshJobs).where(eq(infraSshJobs.id, input.jobId)).for('update')
     if (!job || job.runnerId !== rc.runner.id) throw notFound()
-    if (job.status !== 'running') throw invalidState('job_not_running')
     if (job.kind !== input.kind) throw new HttpError(400, { error: 'bad_request', reason: 'kind' })
+    // Re-review N5: a job cancelled while it ran (a revoke) stays cancelled, but a host key change seen before the
+    // cancel still stops the host and alerts its owners. Nothing else from the report is kept.
+    if (job.status === 'cancelled' && (input.kind === 'facts' || input.kind === 'test_login')) {
+      for (const h of input.hosts) {
+        if (job.assetIds.includes(h.assetId) && h.outcome === 'host_key_changed') await markHostKeyChanged(ctx, h.assetId, h.seenFingerprint ?? null, job.id, rc.runner.id)
+      }
+      return { status: 'cancelled' }
+    }
+    if (job.status !== 'running') throw invalidState('job_not_running')
     const base = { actorId: null, actorKind: 'runner' as const, runnerId: rc.runner.id, siteId: job.siteId, jobId: job.id }
     let status: 'done' | 'failed' = input.ok ? 'done' : 'failed'
     let result: Record<string, unknown> = {}

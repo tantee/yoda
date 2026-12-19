@@ -64,7 +64,9 @@ const pinStore = (): PinStore | null => (typeof localStorage === 'undefined' ? n
  * new or changed since then, so the dialog can warn, and remembers the current set once the person goes ahead.
  */
 export function runnerKeyChanges(siteId: string, keys: readonly SealKey[], store: PinStore | null = pinStore()): { known: boolean; changed: SealKey[] } {
-  if (!store) return { known: false, changed: [] }
+  // A first seal from this browser (or one without storage) compares nothing: every key is new and must be checked
+  // against the runner's log before sealing (re-review N7).
+  if (!store) return { known: false, changed: [...keys] }
   let all: Record<string, Record<string, string>> = {}
   try {
     all = JSON.parse(store.getItem(PIN_KEY) ?? '{}') as Record<string, Record<string, string>>
@@ -72,7 +74,7 @@ export function runnerKeyChanges(siteId: string, keys: readonly SealKey[], store
     all = {}
   }
   const seen = all[siteId]
-  if (!seen) return { known: false, changed: [] }
+  if (!seen) return { known: false, changed: [...keys] }
   return { known: true, changed: keys.filter((k) => seen[k.runnerId] !== k.fingerprint) }
 }
 
