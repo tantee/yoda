@@ -29,6 +29,8 @@ import {
 } from '@yoda/shared'
 import { shQuote, type RunResult } from './exec.js'
 import { connectHost, inBatches, reason, seenFingerprint, type Connected, type SshJobDeps } from './jobs.js'
+import { runCheck3, runStep3, testConfigCopy } from './ops3.js'
+import { opsLogWriter } from './ops-log.js'
 
 /**
  * Plans on this infra runner (phase 2, §5, §7): a dry run (`ops_check`, every step in check mode) or one batch of an
@@ -47,9 +49,13 @@ export type OpsDeps = SshJobDeps & {
   rebootWaitMs?: number
   /** Tests: a fake connection instead of ssh (the real one is `connectHost`, with every phase 1 check). */
   connect?: typeof connectHost
+  /** Phase 3: the lock-out guard's wait before the host undoes an sshd or firewall change itself (tests shorten it). */
+  guardSeconds?: number
+  /** Phase 3: a DICOM C-ECHO (tests pass a fake; the real one speaks DICOM from this runner). */
+  dicomEcho?: (o: { host: string; port: number; calledAe: string; callingAe: string; timeoutMs: number }) => Promise<{ ok: boolean; detail: string }>
 }
 
-const sleepFor = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
+export const sleepFor = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
 
 // ---------------------------------------------------------------------------------------------------------------
 // Masking and diffs
@@ -98,13 +104,13 @@ export function unifiedDiff(path: string, before: string | null, after: string):
 /** `file.edit`'s block edit lives in shared (the plan checks compose it too); re-exported for the tests. */
 export { blockEdit }
 
-const sha256 = (t: string) => createHash('sha256').update(t, 'utf8').digest('hex')
+export const sha256 = (t: string) => createHash('sha256').update(t, 'utf8').digest('hex')
 
 // ---------------------------------------------------------------------------------------------------------------
 // One host's session: commands as the login or as root
 // ---------------------------------------------------------------------------------------------------------------
 
-type HostCtx = {
+export type HostCtx = {
   h: BundleHost
   c: Connected
   /** Runs a script as root (root login, sudo without a password, or sudo with the sealed password on stdin). */
@@ -123,6 +129,12 @@ type HostCtx = {
   aptLists: string | null
   /** The dry run's expectations for this host (`ops_run`), by step id. */
   expect: Record<string, string> | null
+  /** Phase 3: `file|service` of the dumps made (or, in check mode, that would be made) earlier for this host (O10). */
+  dumps: Set<string>
+  /** Phase 3: folders an earlier `storage.mount` of the plan mounts (check mode: not mounted yet). */
+  mounts: Set<string>
+  /** Phase 3: container folders an earlier `compose.mount` binds (check mode). */
+  binds: Set<string>
 }
 
 /** The prefix that makes a script run as root for this host's login (never a password on a command line). */
@@ -150,13 +162,29 @@ function hostCtx(h: BundleHost, c: Connected): HostCtx {
     virtual: new Map(),
     aptLists: null,
     expect: null,
+    dumps: new Set(),
+    mounts: new Set(),
+    binds: new Set(),
   }
 }
 
-type StepOutcome = { status: OpsStepStatus; exitCode: number | null; changed: boolean | null; command: string; output: string; diff: string | null; note: string | null; expect?: string | null }
+export type StepOutcome = {
+  status: OpsStepStatus
+  exitCode: number | null
+  changed: boolean | null
+  command: string
+  output: string
+  diff: string | null
+  note: string | null
+  expect?: string | null
+  /** Phase 3: an automatic rollback this step ran (compose images, a mount, a guarded change), logged as its own row. */
+  rollback?: StepOutcome
+  /** Phase 3: the lock-out guard could not get back in (the host outcome becomes `locked_out`). */
+  lockedOut?: boolean
+}
 
-const both = (r: RunResult) => [r.stdout, r.stderr].filter(Boolean).join(r.stdout && r.stderr ? '\n--- stderr ---\n' : '')
-const done = (r: RunResult, command: string, extra: Partial<StepOutcome> = {}): StepOutcome => ({
+export const both = (r: RunResult) => [r.stdout, r.stderr].filter(Boolean).join(r.stdout && r.stderr ? '\n--- stderr ---\n' : '')
+export const done = (r: RunResult, command: string, extra: Partial<StepOutcome> = {}): StepOutcome => ({
   status: r.code === 0 ? (extra.changed ? 'changed' : 'ok') : 'failed',
   exitCode: r.timedOut ? null : r.code,
   changed: extra.changed ?? null,
@@ -216,9 +244,9 @@ const APT_CHECK_OPTS = '-o Debug::NoLocking=1 -o Dir::Cache::pkgcache= -o Dir::C
  * A shell check that `$P` is exactly the path it names: no symlink anywhere on the way, the last part included
  * (review of #210, B2). Exit 4 otherwise. `realpath -m` resolves every symlink, so any difference is one.
  */
-const SAFE_PATH = `R=$(realpath -m -- "$P") || exit 4; if [ "$R" != "$P" ]; then echo 'the path goes through a symlink' >&2; exit 4; fi`
+export const SAFE_PATH = `R=$(realpath -m -- "$P") || exit 4; if [ "$R" != "$P" ]; then echo 'the path goes through a symlink' >&2; exit 4; fi`
 /** The path step note for exit 4. */
-const symlinkOutcome = (path: string, r: RunResult): StepOutcome => ({ status: 'failed', exitCode: r.code, changed: false, command: `check ${path}`, output: both(r), diff: null, note: 'refused: the path goes through a symlink' })
+export const symlinkOutcome = (path: string, r: RunResult): StepOutcome => ({ status: 'failed', exitCode: r.code, changed: false, command: `check ${path}`, output: both(r), diff: null, note: 'refused: the path goes through a symlink' })
 
 const pkgList = (p: string[] | undefined) => (p?.length ? ` ${p.map(shQuote).join(' ')}` : '')
 
@@ -227,8 +255,8 @@ const pkgList = (p: string[] | undefined) => (p?.length ? ` ${p.map(shQuote).joi
  * the write roots reach here (the plan rules, checked again on this runner), and never through a symlink. In check
  * mode a file an earlier step of the plan would write is read as that step left it.
  */
-async function readFile(x: HostCtx, path: string, mode: 'check' | 'run'): Promise<{ ok: true; exists: boolean; content: string; meta: string } | { ok: false; r: RunResult }> {
-  if (!writeRoot(path) || protectedWritePath(path)) return { ok: false, r: { code: 3, stdout: '', stderr: 'refused on the runner: not under a write root', timedOut: false } }
+export async function readFile(x: HostCtx, path: string, mode: 'check' | 'run', allowed: (p: string) => boolean = (p) => !!writeRoot(p) && !protectedWritePath(p)): Promise<{ ok: true; exists: boolean; content: string; meta: string } | { ok: false; r: RunResult }> {
+  if (!allowed(path)) return { ok: false, r: { code: 3, stdout: '', stderr: 'refused on the runner: not under a write root', timedOut: false } }
   const v = mode === 'check' ? x.virtual.get(path) : undefined
   if (v) return { ok: true, ...v }
   const q = shQuote(path)
@@ -246,9 +274,9 @@ async function readFile(x: HostCtx, path: string, mode: 'check' | 'run'): Promis
  * which GNU cp 9.1 on Debian 12 fails for an absolute source), a temp file in the same folder, owner and mode, then a
  * rename.
  */
-function writeScript(path: string, content: string, opts: { backupDir: string; expectSha: string | null; owner: string | null; group: string | null; mode: string | null }): string {
+export function writeScript(path: string, content: string, opts: { backupDir: string; expectSha: string | null; owner: string | null; group: string | null; mode: string | null; root?: string }): string {
   const q = shQuote(path)
-  const root = writeRoot(path)?.root ?? '/nonexistent'
+  const root = opts.root ?? writeRoot(path)?.root ?? '/nonexistent'
   const b64 = Buffer.from(content, 'utf8').toString('base64')
   return [
     'set -e',
@@ -282,15 +310,28 @@ export function editMeta(meta: string): string {
 }
 
 /** What a written file looks like in the log: the script without the content. */
-const writeDisplay = (path: string, bytes: number) => `write ${path} (${bytes} bytes from the plan; backed up first)`
+export const writeDisplay = (path: string, bytes: number) => `write ${path} (${bytes} bytes from the plan; backed up first)`
 
 // ---------------------------------------------------------------------------------------------------------------
 // The step catalogue, rendered (check mode and run mode)
 // ---------------------------------------------------------------------------------------------------------------
 
-async function runStep(x: HostCtx, s: OpsStep, mode: 'check' | 'run', ctx: { backupRoot: string; deps: OpsDeps; rebootLock: () => Promise<() => void> }): Promise<StepOutcome> {
+export type StepCtx = { backupRoot: string; deps: OpsDeps; rebootLock: () => Promise<() => void>; job: OpsJob; steps: readonly OpsStep[] }
+
+async function runStep(x: HostCtx, s: OpsStep, mode: 'check' | 'run', ctx: StepCtx): Promise<StepOutcome> {
   const backupDir = `${ctx.backupRoot}/${s.id}`
   switch (s.kind) {
+    case 'compose.pull':
+    case 'compose.up':
+    case 'compose.mount':
+    case 'db.dump':
+    case 'vm.snapshot':
+    case 'storage.mount':
+    case 'storage.format':
+    case 'ssh.config':
+    case 'firewall.ufw':
+    case 'app.dcm4chee.storage':
+      return runStep3(x, s, mode, { ...ctx, backupDir })
     case 'apt.update': {
       const cmd = `apt-get ${APT_OPTS} update`
       if (mode === 'check') {
@@ -423,9 +464,15 @@ async function runStep(x: HostCtx, s: OpsStep, mode: 'check' | 'run', ctx: { bac
         sshd: 'sshd -t',
         compose: `docker compose -f ${f} config -q`,
       }[s.params.tool]
+      // Check mode with files the plan writes earlier: the test runs on a temporary copy of the server's folder with
+      // those files in it (the design's "nginx -t against the new files in a temp copy"), and the copy is removed.
+      if (mode === 'check') {
+        const copy = await testConfigCopy(x, s.params.tool, s.params.file)
+        if (copy) return copy
+      }
       const r = await x.root(s.params.file ? `P=${f}; ${SAFE_PATH}; ${cmd} 2>&1` : `${cmd} 2>&1`, 120_000)
       if (r.code === 4 && /symlink/.test(r.stderr)) return symlinkOutcome(s.params.file!, r)
-      return done(r, cmd, { changed: false, note: mode === 'check' ? 'tests the files as they are now (the plan has not written them yet)' : null })
+      return done(r, cmd, { changed: false, note: mode === 'check' ? 'tests the files as they are now (the plan writes none of them)' : null })
     }
     case 'service.reload':
     case 'service.restart': {
@@ -482,8 +529,14 @@ async function failedUnits(x: HostCtx): Promise<string[] | null> {
   return r.code === 0 ? r.stdout.split('\n').map((l) => l.trim()).filter(Boolean) : null
 }
 
-async function runCheck(x: HostCtx, c: OpsCheck): Promise<StepOutcome> {
+async function runCheck(x: HostCtx, c: OpsCheck, deps: OpsDeps): Promise<StepOutcome> {
   switch (c.kind) {
+    case 'compose.healthy':
+    case 'dicom.echo':
+    case 'dcm4chee.version':
+    case 'http.check':
+    case 'tls.minimum':
+      return runCheck3(x, c, deps)
     case 'service.active': {
       const cmd = `systemctl is-active -- ${shQuote(c.unit)}`
       return done(await x.root(cmd, 60_000), cmd, { changed: false })
@@ -541,7 +594,12 @@ export async function runOpsJob(deps: OpsDeps, job: OpsJob): Promise<Extract<Rep
   }
   const unsent: OpsStepResult[] = []
   let remoteStopped = false
-  let failedHost = false
+  // Stop on first failure, or (phase 3, maxFailPercent) once more hosts failed than core's budget for this batch.
+  let failures = 0
+  const budget = job.kind === 'ops_run' ? (job.failBudget ?? 0) : 0
+  const tooMany = () => failures > budget
+  // §7.1 step 7: the whole masked log stays on this runner for 30 days (core keeps up to 1 MB per host and step).
+  const keep = deps.opsLogDir ? opsLogWriter(deps.opsLogDir, job, deps.log) : null
   const current = new Map<string, string>()
   // Sends what finished and where each host is; the answer says whether to go on.
   const report = async (results: OpsStepResult[]) => {
@@ -571,10 +629,10 @@ export async function runOpsJob(deps: OpsDeps, job: OpsJob): Promise<Extract<Rep
 
   const hostResults = await inBatches(job.hosts, Math.max(1, Math.min(deps.parallel, 5)), async (h): Promise<OpsHostResult> => {
     const result = (outcome: OpsHostResult['outcome'], error?: string): OpsHostResult => ({ assetId: h.assetId, outcome, ...(error ? { error: error.slice(0, 300) } : {}) })
-    if (mode === 'run' && (remoteStopped || failedHost)) return result('stopped', 'not started')
+    if (mode === 'run' && (remoteStopped || tooMany())) return result('stopped', 'not started')
     const opened = await (deps.connect ?? connectHost)(deps, h, mode === 'run' ? 3 * 3600 : 1800)
     if (!opened.ok) {
-      if (mode === 'run') failedHost = true
+      if (mode === 'run') failures++
       const r = result(opened.outcome === 'partial' ? 'failed' : opened.outcome, opened.error)
       if (opened.outcome === 'host_key_changed') r.seenFingerprint = await seenFingerprint(h, deps.tools)
       return r
@@ -582,7 +640,9 @@ export async function runOpsJob(deps: OpsDeps, job: OpsJob): Promise<Extract<Rep
     const x = hostCtx(h, opened.c)
     x.expect = job.kind === 'ops_run' ? (job.expect[h.assetId] ?? {}) : null
     const mask = (t: string) => maskOutput(t, x.c.secrets)
-    const record = (stepId: string, kind: string, phase: OpsPhase, started: Date, o: StepOutcome): OpsStepResult => ({
+    const record = (stepId: string, kind: string, phase: OpsPhase, started: Date, o: StepOutcome): OpsStepResult => {
+      keep?.({ assetId: h.assetId, stepId, kind, phase, status: o.status, exitCode: o.exitCode, command: maskOutput(o.command, x.c.secrets, 64 * 1024), output: maskOutput(o.output, x.c.secrets, 16 * 1024 * 1024), diff: o.diff === null ? null : maskOutput(o.diff, x.c.secrets, 16 * 1024 * 1024), note: o.note ? mask(o.note) : null, startedAt: started.toISOString(), endedAt: new Date().toISOString() })
+      return {
       assetId: h.assetId,
       stepId,
       kind,
@@ -597,31 +657,35 @@ export async function runOpsJob(deps: OpsDeps, job: OpsJob): Promise<Extract<Rep
       expect: o.expect ?? null,
       startedAt: started.toISOString(),
       endedAt: new Date().toISOString(),
-    })
+      }
+    }
     try {
       if (mode === 'run' && job.plan.verify.some((c) => c.kind === 'no-new-failed-units')) x.failedBefore = await failedUnits(x)
       const steps = job.plan.steps.filter((s) => stepHosts(s, job.plan.targets).includes(h.assetId))
       let failure: string | null = null
+      let lockedOut = false
       let pending: OpsStepResult[] = []
       for (const s of steps) {
         current.set(h.assetId, s.id)
         await report(pending)
         pending = []
         // Stop on first failure (another host failed) or a person's stop: this host starts nothing new.
-        if (mode === 'run' && (remoteStopped || failedHost)) return result('stopped', remoteStopped ? 'stopped by a person' : 'another host failed')
+        if (mode === 'run' && (remoteStopped || tooMany())) return result('stopped', remoteStopped ? 'stopped by a person' : 'another host failed')
         const started = new Date()
         let o: StepOutcome
         try {
-          o = await runStep(x, s, mode, { backupRoot: root, deps, rebootLock })
+          o = await runStep(x, s, mode, { backupRoot: root, deps, rebootLock, job, steps: job.plan.steps })
         } catch (e) {
           o = { status: 'failed', exitCode: null, changed: null, command: s.kind, output: reason(e), diff: null, note: null }
         }
         if (o.exitCode === 255 && /Permission denied|Connection|Host key/i.test(o.output)) o.note = o.note ?? 'the SSH connection failed'
         pending.push(record(s.id, s.kind, mode, started, o))
+        if (o.rollback) pending.push(record('rollback', 'rollback', 'rollback', new Date(), o.rollback))
+        if (o.lockedOut) lockedOut = true
         if (o.status === 'failed') {
           failure = `${s.id}: ${o.note ?? `exit ${o.exitCode ?? '?'}`}`
           if (mode === 'run') {
-            failedHost = true
+            failures++
             // §7.4: a failed config test or reload puts the files of this run back at once.
             if ((s.kind === 'config.test' || s.kind === 'service.reload') && x.written.length) {
               const rs = new Date()
@@ -634,25 +698,26 @@ export async function runOpsJob(deps: OpsDeps, job: OpsJob): Promise<Extract<Rep
       if (mode === 'run' && !failure) {
         for (const [i, c] of job.plan.verify.entries()) {
           const started = new Date()
-          const o = await runCheck(x, c)
+          const o = await runCheck(x, c, deps)
           pending.push(record(`verify-${i + 1}`, c.kind, 'verify', started, o))
           if (o.status === 'failed') failure = failure ?? `verify-${i + 1}: ${o.note ?? 'failed'}`
         }
         if (failure) {
-          failedHost = true
+          failures++
           if (x.reloaded.length && x.written.length) pending.push(record('rollback', 'rollback', 'rollback', new Date(), await rollbackFiles(x)))
         }
       }
       current.delete(h.assetId)
       await report(pending)
       if (failure) {
+        if (lockedOut) return result('locked_out', failure)
         const notBack = /not_back/.test(failure)
         const based = /base changed/.test(failure)
         return result(notBack ? 'not_back' : based ? 'base_changed' : 'failed', failure)
       }
       return result('ok')
     } catch (e) {
-      if (mode === 'run') failedHost = true
+      if (mode === 'run') failures++
       return result('failed', reason(e))
     } finally {
       current.delete(h.assetId)

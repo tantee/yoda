@@ -195,7 +195,7 @@ Bootstrap only: release and host (compose reads them before any container exists
 | Variable | Purpose | Required | Example |
 | --- | --- | --- | --- |
 | `YODA_IMAGE_PREFIX` | Registry path of the images; compose uses `<prefix>/<name>:<version>`. `install.sh` pins it in `release.env` (from the bundle); `deploy.sh` uses `ghcr.io/tantee/yoda` when it is set nowhere (never Docker Hub) | optional (`ghcr.io/tantee/yoda`) | `registry.example.org/group/yoda` |
-| `YODA_VERSION` | Release tag to run; `deploy.sh` pins it in `release.env`, never in `.env` (compose refuses to start without it) | yes, in `release.env` | `1.103.1` |
+| `YODA_VERSION` | Release tag to run; `deploy.sh` pins it in `release.env`, never in `.env` (compose refuses to start without it) | yes, in `release.env` | `1.107.0` |
 | `YODA_CORE_DIGEST` | Manifest digest of the core image; compose then runs `<prefix>/core:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
 | `YODA_PORTAL_DIGEST` | Manifest digest of the portal image; compose then runs `<prefix>/portal:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
 | `YODA_RUNNER_DIGEST` | Manifest digest of the runner image; compose then runs `<prefix>/runner:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
@@ -425,26 +425,26 @@ in your shell overrides `release.env`, so leave it unset.
 
    ```bash
    curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh
-   curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh -s -- --version 1.103.1 --dir /srv/yoda
+   curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh -s -- --version 1.107.0 --dir /srv/yoda
    ```
 
    Piping trusts GitHub's TLS for `install.sh` itself; everything it downloads is signature-checked. To verify
    `install.sh` itself first, download it and its checksums for a pinned release (the latest on
-   https://github.com/tantee/yoda/releases; `1.103.1` here is an example) from its GitHub Release, check them, then
+   https://github.com/tantee/yoda/releases; `1.107.0` here is an example) from its GitHub Release, check them, then
    run it:
 
    ```bash
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.103.1/install.sh
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.103.1/SHA256SUMS
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.103.1/SHA256SUMS.minisig
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.107.0/install.sh
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.107.0/SHA256SUMS
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.107.0/SHA256SUMS.minisig
    out=$(minisign -Vm SHA256SUMS -P RWSErktAr/A+x5Gvgr0x29wiu41FmYEVlJYoXyB6oJk4kvwQLOZs9O9j) &&
-     printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.103.1' &&
+     printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.107.0' &&
      sha256sum --check --ignore-missing SHA256SUMS &&
-     sh install.sh --version 1.103.1 --dir /srv/yoda
+     sh install.sh --version 1.107.0 --dir /srv/yoda
    ```
 
    Each command runs only when the one before it passed: the signature, then that the signed trusted comment
-   names this release (`Trusted comment: yoda release 1.103.1`), then the checksum of `install.sh`. Run that way,
+   names this release (`Trusted comment: yoda release 1.107.0`), then the checksum of `install.sh`. Run that way,
    `install.sh` uses the `SHA256SUMS` next to it and checks its own checksum against it. From an
    internal mirror add `--base-url 'https://files.example.org/yoda/releases/{version}/'` and
    `--image-prefix registry.example.org/group/yoda` (`{version}` becomes the version; the mirror's `install.sh`
@@ -489,7 +489,7 @@ in your shell overrides `release.env`, so leave it unset.
    `deploy.sh`. **Without the script:** copy `docker-compose.yml`,
    `docker-compose.prod.yml` and `ops/deploy/deploy.sh` (keep the paths) from the bundle or the release tag
    into the deploy directory, for a mirror put its path in `.env` as `YODA_IMAGE_PREFIX` (without one `deploy.sh` uses
-   `ghcr.io/tantee/yoda`), log in to a mirror's registry (section 1), and run `cd /srv/yoda && YODA_VERSION=1.103.1 sh ops/deploy/deploy.sh`.
+   `ghcr.io/tantee/yoda`), log in to a mirror's registry (section 1), and run `cd /srv/yoda && YODA_VERSION=1.107.0 sh ops/deploy/deploy.sh`.
 2. **Deploy** (what `install.sh` runs; later releases: section 5): it creates an empty
    `.env` when there is none, pulls the images, writes `release.env`, fills the bootstrap volume (`init`),
    runs the migrations, starts everything and waits until `/api/ready` answers. While setup is not finished it
@@ -1126,7 +1126,7 @@ assets, which `install.sh` downloads. How to cut a release, the signing key and 
 
 **Internal mirror (optional, GitLab CI).** For hosts that cannot reach GitHub, `.gitlab-ci.yml` keeps a mirror
 inside the network: it builds the four images for every pipeline on the default branch and on tags, and pushes
-them to `$CI_REGISTRY_IMAGE/<name>` tagged with the commit SHA, plus the version on tags (a mirrored tag `v1.103.1`
+them to `$CI_REGISTRY_IMAGE/<name>` tagged with the commit SHA, plus the version on tags (a mirrored tag `v1.107.0`
 is `1.4.0`) and `latest` on the default branch. On tags the `release-bundle` job also builds and signs the release
 bundle for the internal file server (below), and the manual `deploy` job deploys a tag over SSH. The rest of this
 part covers that pipeline; a host that installs from GitHub needs none of it.
@@ -1193,9 +1193,9 @@ Simpler, when the mirror only needs to copy what GitHub publishes: put the GitHu
    `deploy.sh` rewrites `release.env`, keeping a `YODA_IMAGE_PREFIX` pinned there.
 2. **Take a backup** on the host, every time: `cd /srv/yoda && dc run --rm backup --now`
    (wait for it to finish; it is the restore point if the upgrade or a later rollback goes wrong).
-3. The release is published (a maintainer pushed the tag `v1.103.1`, [releasing](releasing.md#cut-a-release)).
+3. The release is published (a maintainer pushed the tag `v1.107.0`, [releasing](releasing.md#cut-a-release)).
    **From GitHub:** on the host, as the deploy user, run the install one-liner with the install's directory
-   (`--version 1.103.1` pins the release; without it, the latest):
+   (`--version 1.107.0` pins the release; without it, the latest):
 
    ```bash
    curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh |
@@ -2718,8 +2718,8 @@ Keep core's host, its deploy pipeline and the portal bundle under the same prote
 ### Plans, approvals and runs (1.103.0)
 
 Phase 2 of the design: the assistant proposes a **plan** of typed steps, a runner of the site **dry-runs** it, people
-**approve** it, and the runner **runs** it in batches with a log per host. Non-production servers only (environments `dev`,
-`test` and `preview`): a plan with a `prod` or shared host is refused until phase 3 adds change windows. Infra runners need
+**approve** it, and the runner **runs** it in batches with a log per host. Production and shared servers came in
+1.107.0, with maintenance windows (next section). Infra runners need
 **1.103.1** (it checks each file as the steps leave it); an older runner leaves ops jobs queued (its fact runs go on).
 
 **How a plan is made.** In the chat, after `find_servers` or `server_profile` and a fact run under an hour old, the
@@ -2833,9 +2833,111 @@ approval, start, stop, step and rollback is in `infra_ops_audit`.
 - **Backups.** A `file.backup` larger than 1 GB or than half the free space on the disk fails before copying. Backups
   stay in `/var/backups/yoda` (the dry run counts those older than 30 days; remove them by hand).
 
-**Not in this phase:** production and shared servers (two approvers plus a change window), compose, database,
-snapshot and storage steps, the Ansible engine of the design (steps are rendered
-to fixed shell commands on the runner instead), a runner-side log, and an urgent path.
+**Phase 2 left to phase 3** (below): production and shared servers, compose, database, snapshot and storage steps,
+a runner-side log, and an urgent path. The Ansible engine of the design is not used: steps stay rendered to fixed shell
+commands on the runner (see "Not done" below).
+
+### Production, shared servers and the phase 3 steps (1.107.0)
+
+Phase 3 of the design. Plans with any of the steps or checks below, or with `stopOn`/`batchMinutes`, need an infra
+runner **1.107.0**; an older runner of the site leaves those jobs to it (its phase 2 plans and fact runs go on). There
+is a migration (`0115_infra_ops_phase3`: maintenance windows, a run's start time and its urgent start).
+
+**Maintenance windows (§8.3).** **งานบนเครื่อง → ช่วงเวลาบำรุงรักษา** (`/infra/ops`): admins and infra operators add
+windows per environment (`prod`, `shared`, …) or per group, a host scope tag such as `group:pacs`, with days and a
+start and end in Bangkok time (no window across midnight: add two). A host's group windows replace its environment's.
+Production and shared hosts must have one: a plan on them is refused with `no_change_window` until it exists. A plan
+on such hosts may be started at any time: outside the window the run is **queued** until the window opens, and core
+starts it then (the `runner-lease-sweep` job, every minute). A batch that would end past the window's close (the
+plan's `batchMinutes`, 30 by default) waits for the next opening (`window_closing`). A plan approved for a window
+expires at the end of its next window (within 7 days) instead of after 24 hours; a start whose window opens after that
+is refused (`window_after_expiry`: dry-run again nearer the window).
+
+**Urgent start (O4).** A PM of every target's project, or an admin, may press **เริ่มทันที (เร่งด่วน)** with a reason
+(at least 10 characters). The run starts now, outside the window, its later batches too. The reason and who gave it are
+stored with the run and fixed by the database, and `infra.ops.urgent` is audited. An urgent start does not skip the
+approvals.
+
+**Approvals on production and shared hosts.** Every plan on `prod` or a shared host is high: two people, neither the
+requester, one of them OPS or PM (or an admin), the blast radius ticked. On a shared host (several projects, or none)
+infra operators count as OPS. When a plan is proposed on a shared host, the PMs of every project with an asset on it
+are told (an `infra_alert` notification). The 7-day credential cooling for approvers (#208) applies as before.
+
+**maxFailPercent (O8).** A plan may say `stopOn: {maxFailPercent: n}` (at most 10): the run goes on past failed hosts
+while at most n% of all targets failed, and ends **done** with `some_hosts_failed` listing them; beyond it the run stops
+with `max_fail_exceeded`. A high-risk plan always stops at the first failure (`max_fail_not_for_high`). Each batch
+carries how many more hosts may fail; the runner stops starting hosts past that.
+
+**Compose (§7.3, O10).** `compose.pull` (pulls only), `compose.up` (sets the services' `image:` to pinned versions,
+never `latest`, checks the new file with `docker compose config`, pulls, `up -d --no-build`, then waits up to
+`waitSeconds` for every container to run and be healthy) and `compose.mount` (binds a mounted folder under `/mnt`,
+`/srv` or `/data` into a service). Compose files live under `/srv` or `/opt`; a write keeps the file root's and backs it
+up first. With rollback `previous-images`, a `compose.up` that does not come back healthy puts the old file back,
+re-tags the image ids the services ran before and runs `up -d` again. **Before a compose upgrade of a stack with data**
+(a service running postgres, mysql, mariadb, mongo, redis, openldap…, from the host's latest containers facts) the plan
+must `db.dump` each such service first, and on a Proxmox VM `vm.snapshot` too; core refuses the plan otherwise
+(`dump_before_upgrade`, `snapshot_before_upgrade`, `compose_stack_not_in_facts`: gather the containers facts first), and
+the runner checks the running services again. `db.dump` runs the engine's dump inside the container (its own
+environment holds the password; nothing passes through the runner) into `/var/backups/yoda/<run>/<step>/` on the host,
+after checking there is room. **Backups never go to core.** `vm.snapshot` uses the runner's own Proxmox API token:
+
+```json
+"infra": {
+  "credentials": { "pve-snap": { "env": "YODA_PVE_SNAPSHOT_TOKEN", "hosts": ["pve.example.org"] } },
+  "proxmoxSnapshot": { "url": "https://pve.example.org:8006", "credential": "pve-snap" }
+}
+```
+
+The token (`user@realm!name=secret`) needs `VM.Snapshot` on the VMs (and `Sys.Audit` for the task status); the runner
+only creates snapshots (`yoda_<run>_<step>`) and reads their status, never rolls back or deletes. A VM is known from the
+Proxmox collector (asset kind `vm` with `vmid` and `node`).
+
+**Storage (§7.3).** `storage.mount` adds an NFS, SMB or local disk mount under `/mnt`, `/srv` or `/data`: the folder
+must be empty or new, the fstab line always has `nofail` (and `_netdev` for network storage; a disk is written by its
+UUID), options come from an allowlist (`rw`, `ro`, `noexec`, `nosuid`, `nodev`, `vers=`, `uid=`, …), an SMB password
+lives in a root-only credentials file under `/etc/samba` or `/root` that the step names but never reads. After `mount`
+it writes, reads back and removes one test file; on any failure it unmounts, puts fstab back and removes the folder it
+made. Nothing is ever moved or deleted. `storage.format` formats only a whole disk named by `/dev/disk/by-id/…` whose
+serial matches, with no partition, filesystem, RAID or LVM signature (`blkid -p`), not mounted and not swap; the
+approvers type the disk's serial on the plan page (`serials_mismatch` otherwise).
+
+**The lock-out guard (§7.3).** `ssh.config` writes a drop-in `/etc/ssh/sshd_config.d/50-yoda-<marker>.conf` with
+hardening settings only (`PasswordAuthentication`, `PermitRootLogin`, `MaxAuthTries`, ciphers, `AllowUsers`, …; never
+`AuthorizedKeysCommand`, `ForceCommand`, `Include`, `HostKey`…), after `sshd -t` on the new file. `firewall.ufw`
+adds or deletes ufw rules (allow, deny, reject, limit; a port or range; from a network) and may enable ufw; a rule
+that would block the host's SSH port is refused, and enabling needs an allow for it. Both run under the guard: before
+the change the runner leaves a revert script on the host and arms it to run in 120 seconds (`systemd-run`, or a detached
+`sleep` without systemd); after the change it opens **new** SSH connections as the login and as root. Only when both
+work does it cancel the timer. Otherwise it waits for the timer and tries again: the step fails with "the lock-out guard
+put it back" when it can log in again, or the host ends **locked_out** (use the console) when it still cannot.
+
+**dcm4chee and patient-data hosts (O15).** On a host that holds patient data every step is high and an OWNER of its
+project approves; verify checks are limited to `service.active`, `no-new-failed-units`, `port.listening`,
+`compose.healthy`, `dicom.echo`, `dcm4chee.version` and `tls.minimum`, and a free command that names DICOM tools, the
+archive's REST resources (`/rs/`, studies, series, instances, patients) or an archive path (`/storage`, `/archive`,
+`fs1`…) is refused. Studies are never moved or deleted. Upgrading dcm4chee is a `compose.up` of its stack (its
+database dumped first). `app.dcm4chee.storage` adds a file-system storage (copied from the existing one's settings)
+through the archive's configuration API on the host (`http://127.0.0.1:<port>/dcm4chee-arc`, unsecured local access
+only; a secured API is refused), optionally makes it the AE's write storage, reloads the archive and checks it took;
+the folder must already be writable inside the archive's container (mount and bind it first). Existing storage is
+never changed or removed; when the archive does not take the new one the previous configuration is put back.
+`dicom.echo` is a DICOM C-ECHO (Verification only, nothing queried or retrieved) from the runner to the host;
+`dcm4chee.version` reads `dicomSoftwareVersion` from the device configuration.
+
+**Reverse proxy hardening.** TLS settings, security headers and rate limits are `file.edit` blocks under the web
+server folders (filtered as in phase 2), then `config.test` and `service.reload`. In the dry run, a `config.test` after
+file steps now tests a temporary copy of the server's folder with the plan's new files in it (nginx, Caddy, HAProxy,
+Apache), so the dry run shows whether the new config passes before anything is written. Checks: `http.check` (status
+and the names of required headers, never their values, on the host itself) and `tls.minimum` (an older TLS version is
+refused, the minimum accepted).
+
+**The runner-side log (§7.1).** Every step of every ops job is kept on the runner for 30 days, masked like what goes to
+core but not cut at 256 KB: `<dir>/<yyyy-mm-dd>/<job>.jsonl`, folder 0700, files 0600, next to the SSH key by default
+(`infra-ops-logs-<instance>`; `infra.opsLogDir` to move it). Older days are removed when a job starts.
+
+**Not done:** the Ansible engine of the design. Steps stay rendered to fixed shell commands on the runner, checked by
+the same rules on core and on the runner; adding Ansible would put a second, much larger executor (and its modules) in
+the path of every change without adding a safety property the fixed commands lack.
 
 ## 9. Email, LINE and Telegram
 

@@ -4,6 +4,43 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.107.0 — 2026-12-20
+
+**Server operations over SSH, phase 3: production and shared servers, compose, storage, the lock-out guard and
+dcm4chee.** Migration `0115_infra_ops_phase3`. Plans with a phase 3 step, check or setting need infra runners
+**1.107.0** (older runners leave those jobs to it; their phase 2 plans go on). Runbook:
+[operations.md §8l](docs/operations.md#8l-server-operations-over-ssh-11010).
+
+- **Production and shared servers, inside maintenance windows.** Windows per environment or per group tag
+  (`group:pacs`), Bangkok time, on **งานบนเครื่อง** (admins and infra operators). Production and shared plans are
+  refused until a window exists (`no_change_window`), always need two approvers, and a start outside the window queues
+  the run until it opens; a batch that would end past the window waits for the next one. On shared servers infra
+  operators count as OPS and the PMs of every project on the server are notified.
+- **Urgent path (O4).** A PM of the servers' projects or an admin starts a plan outside its window with a reason; the
+  reason is fixed by the database and audited (`infra.ops.urgent`).
+- **Compose.** `compose.pull`, `compose.up` with pinned images (never `latest`), a health wait and the previous images
+  back when the new ones are not healthy, and `compose.mount`. Before a compose upgrade of a stack with data a
+  `db.dump` (inside the container, to the host's backup folder: backups never go to core) and, on a Proxmox VM, a
+  `vm.snapshot` through the runner's own Proxmox token (`infra.proxmoxSnapshot`) are required (O10).
+- **Storage.** `storage.mount` (NFS, SMB or a disk under `/mnt`, `/srv` or `/data`; fstab with `nofail`, a write test,
+  fstab put back on failure; nothing moved or deleted) and `storage.format` (an empty whole disk by id only; approvers
+  type its serial).
+- **The lock-out guard.** `ssh.config` (hardening settings only, `sshd -t` first) and `firewall.ufw` (never closing the
+  SSH port) arm an on-host revert before the change and cancel it only when new logins as the login and as root work;
+  otherwise the host puts the change back by itself, or the host is reported `locked_out`.
+- **dcm4chee (O15).** `app.dcm4chee.storage` adds archive storage through the local configuration API and reloads,
+  putting the previous configuration back if it does not take; existing storage and studies are never touched.
+  Patient-data servers verify only by health, DICOM C-ECHO (`dicom.echo`, a small client on the runner) and
+  `dcm4chee.version`, and refuse free commands that name DICOM tools, the archive's REST resources or archive paths.
+- **Reverse proxy hardening.** The dry run's `config.test` after file steps tests a temporary copy of the server's
+  folder with the plan's new files; new checks `http.check` (status and required header names) and `tls.minimum`.
+- **maxFailPercent (O8).** `stopOn: {maxFailPercent ≤ 10}` goes on past failed hosts within the limit and ends done
+  with `some_hosts_failed`; never on high-risk plans.
+- **Runner-side log.** Every step of every ops job stays on the infra runner for 30 days, masked, uncut (0600 files).
+- **Fixes.** The secret-line masking is linear again on long lines (two regular expressions backtracked for minutes on
+  a single 300 KB line); `X11Forwarding` and other sshd settings with digits are read as settings.
+- **Not done:** the Ansible engine of the design (steps stay fixed shell commands on the runner).
+
 ## 1.103.1 — 2026-12-20
 
 **Server operations: security fixes from the second re-review of 1.103.0.** No migration. Infra runners need

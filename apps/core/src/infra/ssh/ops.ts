@@ -1,7 +1,15 @@
 import { createHash, randomUUID } from 'node:crypto'
 import {
   INFRA_SSH_OPS_RUNNER_VERSION,
+  opsRunnerVersionFor,
   OPS_FACTS_MAX_AGE_MINUTES,
+  PATIENT_DATA_CHECKS,
+  dataImage,
+  patientDataCommandProblem,
+  stepHosts,
+  ufwRuleProblems,
+  type ContainersFacts,
+  type StartPlanInput,
   OPS_OUTPUT_KEEP,
   OPS_PLAN_VALID_HOURS,
   OpsStepResult,
@@ -28,12 +36,14 @@ import { and, arrayOverlaps, eq, inArray, lte, sql } from 'drizzle-orm'
 import { HttpError, forbidden, invalidState, notFound } from '../../auth/plugin.js'
 import type { Db, Tx } from '../../db/client.js'
 import {
+  infraAssetProjects,
   infraAssets,
   infraCredentials,
   infraHostFacts,
   infraSshHosts,
   infraSshJobs,
   people,
+  projectMembers,
   serverPlanApprovals,
   serverPlans,
   serverRunHosts,
@@ -43,8 +53,10 @@ import {
 import type { RunnerCtx } from '../../runners/claims.js'
 import { meFromPerson } from '../../runners/records.js'
 import { runWork, type WorkCtx, type WorkDeps } from '../../work/context.js'
-import { canManageCredentials, cannotOperate, normalizeTags, opsAudit, rolesOn } from './access.js'
+import { notify } from '../../notifications/service.js'
+import { canManageCredentials, cannotOperate, isInfraOperator, normalizeTags, opsAudit, rolesOn } from './access.js'
 import { markHostKeyChanged, sshHostViews } from './hosts.js'
+import { batchStart, windowState } from './ops-windows.js'
 
 /**
  * Server operations phase 2 (docs/design/2026-12-19-infra-ssh-operations.md §7–§9, O4–O11): a plan of typed steps,
@@ -53,8 +65,10 @@ import { markHostKeyChanged, sshHostViews } from './hosts.js'
  * through the phase 1 bundles (seals for the runner's own key, pinned host keys, scope and password targets checked);
  * the runner renders every step from the catalogue and masks every byte before it leaves.
  *
- * Phase 2 runs on non-production hosts only (dev, test, preview); production and shared hosts come with phase 3
- * (two approvers and a change window, the lock-out guard).
+ * Phase 3 (1.107.0) adds production and shared hosts: two approvers (high risk), maintenance windows per environment
+ * or group (a run waits for its window, a batch that would end past it does not start), and the urgent path (a PM of
+ * the hosts' projects or an admin, with a reason, audited); compose, backup, storage, sshd and firewall steps; the
+ * dcm4chee rules for patient-data hosts (O15); and `maxFailPercent`.
  */
 
 type Conn = Db | Tx
@@ -66,7 +80,8 @@ export const sha256 = (text: string) => createHash('sha256').update(text).digest
 export const planHashOf = (plan: ResolvedPlan) => sha256(canonicalJson(plan))
 
 const refused = (reason: string, problems: PlanProblem[] = []) => new HttpError(422, { error: 'plan_refused', reason, problems })
-const PHASE_2_ENVIRONMENTS = ['dev', 'test', 'preview']
+/** Environments plans may change (phase 3 adds production and shared, under windows and two approvers). */
+const OPS_ENVIRONMENTS = ['dev', 'test', 'preview', 'prod', 'shared']
 
 // ---------------------------------------------------------------------------------------------------------------
 // Hosts: what the rules need to know
@@ -82,6 +97,12 @@ type HostInfo = OpsHostContext & {
   blockers: string[]
   canRoot: boolean
   factsAt: Date | null
+  /** The SSH port the runner logs in on (a firewall rule must never close it). */
+  port: number
+  /** The host's Proxmox VM, when the inventory knows it (`vm` asset with `vmid` and `node`). */
+  vm: { node: string; vmid: number; type: 'qemu' | 'lxc' } | null
+  /** The latest `containers` facts. */
+  containers: ContainersFacts | null
 }
 
 /** The targets as the risk rules and the host checks see them. */
@@ -104,6 +125,10 @@ export async function hostInfo(db: Conn, me: Me, assetIds: string[]): Promise<Ma
     .from(infraHostFacts)
     .where(inArray(infraHostFacts.assetId, assetIds))
     .groupBy(infraHostFacts.assetId)
+  const containers = await db
+    .select({ assetId: infraHostFacts.assetId, facts: infraHostFacts.facts })
+    .from(infraHostFacts)
+    .where(and(inArray(infraHostFacts.assetId, assetIds), eq(infraHostFacts.set, 'containers')))
   for (const a of assets) {
     const h = ssh.find((x) => x.assetId === a.id)
     const c = h?.credentialId ? creds.find((x) => x.id === h.credentialId) : undefined
@@ -124,9 +149,21 @@ export async function hostInfo(db: Conn, me: Me, assetIds: string[]): Promise<Ma
       blockers: v ? v.blockers : ['no_access_settings'],
       canRoot: !!c && (c.loginUser === 'root' || c.sudoMode === 'root' || c.sudoMode === 'nopasswd' || c.sudoMode === 'password'),
       factsAt: facts.find((f) => f.assetId === a.id)?.at ?? null,
+      port: h?.port ?? 22,
+      vm: vmOf(a),
+      containers: (containers.find((c) => c.assetId === a.id)?.facts as ContainersFacts | undefined) ?? null,
     })
   }
   return out
+}
+
+/** A host asset that is a Proxmox VM in the inventory (`vm` kind with `vmid` and `node`, from the collector). */
+function vmOf(a: typeof infraAssets.$inferSelect): HostInfo['vm'] {
+  const attrs = (a.attributes ?? {}) as Record<string, unknown>
+  const vmid = typeof attrs.vmid === 'number' ? attrs.vmid : Number(attrs.vmid)
+  const node = typeof attrs.node === 'string' ? attrs.node : null
+  if (a.kind !== 'vm' || !Number.isInteger(vmid) || vmid < 100 || !node || !/^[A-Za-z0-9._-]{1,64}$/.test(node)) return null
+  return { node, vmid, type: attrs.type === 'lxc' ? 'lxc' : 'qemu' }
 }
 
 const clusterTag = (tags: string[]) => tags.find((t) => t.startsWith('cluster:')) ?? null
@@ -151,17 +188,62 @@ export async function planRefusals(db: Conn, me: Me, plan: ServerPlanInput, now 
       continue
     }
     if (notAllowed.has(id)) problems.push({ reason: 'not_allowed', detail: h.name })
-    if (h.environment === 'prod' || h.environment === 'shared' || h.shared) problems.push({ reason: 'production_or_shared_phase_3', detail: h.name })
-    else if (!PHASE_2_ENVIRONMENTS.includes(h.environment)) problems.push({ reason: 'environment_not_allowed', detail: h.name })
+    if (!OPS_ENVIRONMENTS.includes(h.environment)) problems.push({ reason: 'environment_not_allowed', detail: h.name })
     if (!h.siteId) problems.push({ reason: 'no_access_settings', detail: h.name })
     else sites.add(h.siteId)
     if (!h.ready) problems.push({ reason: 'host_not_ready', detail: `${h.name}: ${h.blockers.join(', ')}` })
     else if (needsRoot(plan) && !h.canRoot) problems.push({ reason: 'no_root', detail: h.name })
     if (!h.factsAt || now.getTime() - h.factsAt.getTime() > OPS_FACTS_MAX_AGE_MINUTES * 60_000) problems.push({ reason: 'facts_stale', detail: h.name })
     for (const r of reboots) if ((!r.hosts || r.hosts.includes(id)) && h.tags.includes('no-auto-reboot')) problems.push({ reason: 'no_auto_reboot', stepId: r.id, detail: h.name })
+    problems.push(...hostStepProblems(plan, h))
   }
   if (sites.size > 1) problems.push({ reason: 'several_sites' })
+  // Production and shared hosts (and hosts a window names) run inside a maintenance window: one must exist (§8.3).
+  const ws = await windowState(db, plan.targets.filter((id) => hosts.has(id)), now)
+  for (const name of ws.missing) problems.push({ reason: 'no_change_window', detail: name })
   return { problems, hosts }
+}
+
+/**
+ * The phase 3 rules that need the host: patient-data hosts (O15), the SSH port a firewall rule must keep open, the VM a
+ * snapshot needs, and a dump before a compose upgrade of a stack with data (O10).
+ */
+export function hostStepProblems(plan: ServerPlanInput, h: HostInfo): PlanProblem[] {
+  const out: PlanProblem[] = []
+  const mine = plan.steps.filter((s) => stepHosts(s, plan.targets).includes(h.assetId))
+  if (h.holdsPatientData) {
+    // O15: verify only with health, C-ECHO and the archive's version; no command that reads or moves imaging data.
+    for (const c of plan.verify) if (!(PATIENT_DATA_CHECKS as readonly string[]).includes(c.kind)) out.push({ reason: 'check_not_allowed_on_patient_data', detail: `${h.name}: ${c.kind}` })
+    for (const s of mine) {
+      const why = s.kind === 'command' ? patientDataCommandProblem(s.params.command) : null
+      if (why) out.push({ reason: 'command_refused', stepId: s.id, detail: why })
+    }
+  }
+  for (const s of mine) {
+    if (s.kind === 'firewall.ufw') for (const why of ufwRuleProblems(s.params.rules, h.port).slice(0, 3)) out.push({ reason: 'firewall_rule_not_allowed', stepId: s.id, detail: `${h.name}: ${why}` })
+    if (s.kind === 'vm.snapshot' && !h.vm) out.push({ reason: 'no_vm_for_snapshot', stepId: s.id, detail: h.name })
+    if (s.kind === 'compose.up' && Object.keys(s.params.images ?? {}).length) out.push(...composeDataProblems(plan, s, h))
+  }
+  return out
+}
+
+/**
+ * O10: before a compose upgrade of a stack with data, a `db.dump` of every data service of the stack (from the host's
+ * containers facts) earlier in the plan, and a `vm.snapshot` when the host is a Proxmox VM.
+ */
+function composeDataProblems(plan: ServerPlanInput, s: Extract<ServerPlanInput['steps'][number], { kind: 'compose.up' }>, h: HostInfo): PlanProblem[] {
+  const out: PlanProblem[] = []
+  const earlier = plan.steps.slice(0, plan.steps.indexOf(s)).filter((e) => stepHosts(e, plan.targets).includes(h.assetId))
+  const project = h.containers?.compose.find((c) => c.configFiles.split(',').map((f) => f.trim()).includes(s.params.file))
+  if (!project) {
+    out.push({ reason: 'compose_stack_not_in_facts', stepId: s.id, detail: `${h.name}: gather the containers facts of ${s.params.file} first` })
+    return out
+  }
+  for (const svc of project.services.filter((x) => dataImage(x.image))) {
+    if (!earlier.some((e) => e.kind === 'db.dump' && e.params.file === s.params.file && e.params.service === svc.service)) out.push({ reason: 'dump_before_upgrade', stepId: s.id, detail: `${h.name}: db.dump of ${svc.service} first` })
+  }
+  if (h.vm && !earlier.some((e) => e.kind === 'vm.snapshot')) out.push({ reason: 'snapshot_before_upgrade', stepId: s.id, detail: h.name })
+  return out
 }
 
 /** The plan as it is hashed, approved and sent: the input plus the batches, the risks and the approval rule. */
@@ -188,6 +270,11 @@ export function resolvePlan(planId: string, siteId: string, plan: ServerPlanInpu
     ownerNeededFor: risk.ownerNeededFor,
     ownerOrAdminNeededFor: risk.ownerOrAdminNeededFor,
     blastRadiusAck: risk.blastRadiusAck,
+    ...(plan.stopOn ? { stopOn: plan.stopOn } : {}),
+    ...(plan.batchMinutes ? { batchMinutes: plan.batchMinutes } : {}),
+    ...(plan.steps.some((s) => s.kind === 'vm.snapshot')
+      ? { vms: Object.fromEntries(plan.targets.flatMap((id) => (hosts.get(id)?.vm ? [[id, hosts.get(id)!.vm!]] : []))) }
+      : {}),
   })
 }
 
@@ -205,6 +292,8 @@ const inputOf = (plan: ResolvedPlan): ServerPlanInput => ({
   expectedDowntime: plan.expectedDowntime,
   notes: plan.notes,
   unsure: plan.unsure,
+  ...(plan.stopOn ? { stopOn: plan.stopOn } : {}),
+  ...(plan.batchMinutes ? { batchMinutes: plan.batchMinutes } : {}),
 })
 
 /**
@@ -220,9 +309,10 @@ export async function planContextProblem(db: Conn, p: PlanRow): Promise<string |
   for (const id of p.plan.targets) {
     const h = hosts.get(id)
     if (!h || h.state !== 'active') return 'host_not_found'
-    if (h.environment === 'prod' || h.environment === 'shared' || h.shared || !PHASE_2_ENVIRONMENTS.includes(h.environment)) return 'environment_not_allowed'
+    if (!OPS_ENVIRONMENTS.includes(h.environment)) return 'environment_not_allowed'
     if (p.plan.steps.some((s) => s.kind === 'reboot' && (!s.hosts || s.hosts.includes(id))) && h.tags.includes('no-auto-reboot')) return 'no_auto_reboot'
   }
+  if ((await windowState(db, p.plan.targets, new Date())).missing.length) return 'no_change_window'
   // The first-run rule looks at runs before this plan only: this run's own canary must not raise the rest.
   const ctx = p.plan.targets.map((id) => ({ ...hosts.get(id)!, firstRun: p.plan.stepRisks.some((r) => r.reasons.includes('first_run')) ? true : hosts.get(id)!.firstRun }))
   const now = planRisk(inputOf(p.plan), ctx)
@@ -264,6 +354,8 @@ export async function proposePlan(ctx: WorkCtx, me: Me, raw: unknown, opts: { co
   const id = randomUUID()
   const siteId = hosts.get(plan.targets[0]!)!.siteId!
   const resolved = resolvePlan(id, siteId, plan, hosts)
+  // §8.2: a plan may let some hosts fail and go on, but never a high-risk one.
+  if (resolved.risk === 'high' && typeof resolved.stopOn === 'object') throw refused('max_fail_not_for_high', [{ reason: 'max_fail_not_for_high' }])
   const planHash = planHashOf(resolved)
   await ctx.tx.insert(serverPlans).values({ id, siteId, requestedBy: me.id, conversationId: opts.conversationId ?? null, status: 'checking', plan: resolved, planHash, risk: resolved.risk, assetIds: plan.targets })
   const [job] = await ctx.tx
@@ -280,7 +372,34 @@ export async function proposePlan(ctx: WorkCtx, me: Me, raw: unknown, opts: { co
     summary: `เสนอแผน "${resolved.goalTh.slice(0, 120)}" ${plan.targets.length} เครื่อง ${resolved.steps.length} ขั้นตอน ความเสี่ยง ${resolved.risk}`,
     payload: { planId: id, planHash, risk: resolved.risk, rule: resolved.rule, steps: resolved.steps.map((s) => s.kind), assetIds: plan.targets },
   })
+  await notifySharedHosts(ctx, me, id, resolved, hosts)
   return id
+}
+
+/**
+ * §8.1: a plan that touches a shared host is told to the PMs of every project with an asset on it (they may not
+ * approve because of it; they learn of it before it runs).
+ */
+async function notifySharedHosts(ctx: WorkCtx, me: Me, planId: string, plan: ResolvedPlan, hosts: Map<string, HostInfo>): Promise<void> {
+  const shared = plan.targets.filter((id) => hosts.get(id)?.shared)
+  if (!shared.length) return
+  const pms = await ctx.tx
+    .selectDistinct({ personId: projectMembers.personId })
+    .from(infraAssetProjects)
+    .innerJoin(projectMembers, eq(projectMembers.projectId, infraAssetProjects.projectId))
+    .where(and(inArray(infraAssetProjects.assetId, shared), sql`'PM' = any(${projectMembers.roles})`))
+  const names = shared.map((id) => hosts.get(id)!.name).join(', ')
+  for (const { personId } of pms) {
+    if (personId === me.id) continue
+    await notify(ctx, {
+      personId,
+      kind: 'infra_alert',
+      title: 'แผนงานบนเครื่องที่ใช้ร่วมกัน',
+      body: `มีแผน "${plan.goalTh.slice(0, 120)}" บนเครื่องที่ใช้ร่วมกัน (${names.slice(0, 200)}) ความเสี่ยง ${plan.risk} รอการอนุมัติและช่วงเวลาบำรุงรักษา`,
+      link: `/infra/ops/plans/${planId}`,
+      dedupeKey: `infra-ops-shared:${planId}`,
+    })
+  }
 }
 
 /**
@@ -324,14 +443,18 @@ export async function approverRoles(db: Conn, me: Me, plan: ResolvedPlan): Promi
   const per = await rolesOn(db, me, plan.targets)
   const roles = new Set<string>()
   if (me.isAdmin) roles.add('admin')
+  // Shared hosts (phase 3): the department's infra operators operate them, so they approve for them too.
+  const operator = await isInfraOperator(db, me.id)
   let medium = true
   let high = true
   for (const id of plan.targets) {
     const r = per.get(id)?.owns ?? new Set<string>()
+    const forShared = operator && !!per.get(id)?.shared
     for (const x of r) if (['DEV', 'OPS', 'PM'].includes(x)) roles.add(x)
     if (r.has('OWNER')) roles.add(`OWNER:${id}`)
-    if (!me.isAdmin && !['DEV', 'OPS', 'PM', 'OWNER'].some((x) => r.has(x))) medium = false
-    if (!me.isAdmin && !['OPS', 'PM', 'OWNER'].some((x) => r.has(x))) high = false
+    if (forShared) roles.add('infra_operator')
+    if (!me.isAdmin && !forShared && !['DEV', 'OPS', 'PM', 'OWNER'].some((x) => r.has(x))) medium = false
+    if (!me.isAdmin && !forShared && !['OPS', 'PM', 'OWNER'].some((x) => r.has(x))) high = false
   }
   return { roles: [...roles].sort(), medium, high }
 }
@@ -349,7 +472,7 @@ export function waitingFor(p: Pick<PlanRow, 'plan' | 'planHash' | 'dryRunHash' |
   if (people.length < need) out.push(`approvers:${need - people.length}`)
   if (plan.rule === 'two') {
     // An OPS or PM of the project (or an admin) among the two (§9).
-    if (!approvers.some((a) => a.roles.some((r) => r === 'OPS' || r === 'PM' || r === 'admin'))) out.push('ops_or_pm')
+    if (!approvers.some((a) => a.roles.some((r) => r === 'OPS' || r === 'PM' || r === 'admin' || r === 'infra_operator'))) out.push('ops_or_pm')
     // Patient-data hosts: their own owner, never an admin instead (O15).
     for (const id of plan.ownerNeededFor) if (!approvers.some((a) => a.roles.includes(`OWNER:${id}`))) out.push(`owner:${id}`)
     // High-criticality hosts: one of their owners, or an admin (§9; review of #210, M6).
@@ -408,7 +531,7 @@ export async function dryRunLogDigestOf(db: Conn, p: Pick<PlanRow, 'dryRunJobId'
  * Confirm (low: the requester's one click), approve (medium: one approver; high: two, neither the requester) or the
  * requester's own approval on dev (O7). The person must send the plan and dry-run hashes they saw (409 otherwise).
  */
-export async function approvePlan(ctx: WorkCtx, me: Me, planId: string, input: ApprovePlanInput, now = new Date()): Promise<{ status: string; waitingFor: string[] }> {
+export async function approvePlan(ctx: WorkCtx, me: Me, planId: string, input: Omit<ApprovePlanInput, 'serials'> & { serials?: string[] }, now = new Date()): Promise<{ status: string; waitingFor: string[] }> {
   const [row] = await ctx.tx.select().from(serverPlans).where(eq(serverPlans.id, planId)).for('update')
   if (!row || !me.isStaff) throw notFound()
   const p = await expireIfDue(ctx, row, now)
@@ -432,6 +555,9 @@ export async function approvePlan(ctx: WorkCtx, me: Me, planId: string, input: A
     if (plan.rule === 'one' ? !q.medium : !q.high) throw new HttpError(403, { error: 'forbidden', reason: 'not_an_approver' })
     if (approvals.some((a) => a.personId === me.id && a.decision === 'approve' && a.planHash === p.planHash && a.dryRunHash === p.dryRunHash)) throw invalidState('already_approved')
     if (plan.blastRadiusAck && !input.blastRadiusAck) throw new HttpError(422, { error: 'bad_request', reason: 'blast_radius_ack_required' })
+    // §7.3: formatting a disk needs each approver to type its serial (compared, never shown back).
+    const serials = plan.steps.flatMap((s) => (s.kind === 'storage.format' ? [s.params.serial] : []))
+    if (serials.length && [...new Set(input.serials ?? [])].sort().join('\n') !== [...new Set(serials)].sort().join('\n')) throw new HttpError(422, { error: 'bad_request', reason: 'serials_mismatch' })
     decision = 'approve'
     roles = requester ? [...q.roles, 'requester'] : q.roles
   }
@@ -473,8 +599,20 @@ export async function rejectPlan(ctx: WorkCtx, me: Me, planId: string, reason: s
 // Runs (§8.2): canary, then batches; stop on first failure; pause, continue, stop
 // ---------------------------------------------------------------------------------------------------------------
 
-/** Start an approved plan: the requester, an approver or an admin. Queues the canary batch. */
-export async function startRun(ctx: WorkCtx, me: Me, planId: string, now = new Date()): Promise<string> {
+/** May `me` start a plan outside its window (§8.3): an admin, or a PM of a project that owns every target. */
+export async function mayStartUrgent(db: Conn, me: Me, targets: string[]): Promise<boolean> {
+  if (!me.isStaff) return false
+  if (me.isAdmin) return true
+  const per = await rolesOn(db, me, targets)
+  return targets.every((id) => per.get(id)?.owns.has('PM'))
+}
+
+/**
+ * Start an approved plan: the requester, an approver or an admin. Queues the canary batch, or (phase 3) waits for the
+ * hosts' maintenance window: the run is queued with `not_before` and starts when the window opens. `urgent` starts it
+ * now, outside the window (a PM of the hosts' projects or an admin, with a reason; audited).
+ */
+export async function startRun(ctx: WorkCtx, me: Me, planId: string, input: StartPlanInput = {}, now = new Date()): Promise<string> {
   const [row] = await ctx.tx.select().from(serverPlans).where(eq(serverPlans.id, planId)).for('update')
   if (!row || !me.isStaff) throw notFound()
   const p = await expireIfDue(ctx, row, now)
@@ -489,10 +627,24 @@ export async function startRun(ctx: WorkCtx, me: Me, planId: string, now = new D
   if ((await busyHosts(ctx.tx, p.plan.targets, p.id)).length) throw invalidState('host_busy')
   const changed = await planContextProblem(ctx.tx, p)
   if (changed) throw new HttpError(409, { error: 'conflict', reason: 'plan_context_changed', problems: [{ reason: changed }] })
-  const [run] = await ctx.tx.insert(serverRuns).values({ planId, status: 'running', startedBy: me.id, batchIndex: 0, batchCount: p.plan.batches.length }).returning()
+  const urgent = input.urgent?.reason?.trim()
+  if (urgent && !(await mayStartUrgent(ctx.tx, me, p.plan.targets))) throw new HttpError(403, { error: 'forbidden', reason: 'urgent_pm_only' })
+  const when = urgent ? ({ wait: false } as const) : await batchStart(ctx.tx, p.plan, now)
+  if (when.wait && !when.until) throw invalidState('no_window_ahead')
+  // A run that waits for its window starts before the plan's validity ends (the dry run stays recent enough).
+  if (when.wait && p.expiresAt && when.until! >= p.expiresAt) throw invalidState('window_after_expiry')
+  const [run] = await ctx.tx
+    .insert(serverRuns)
+    .values({ planId, status: when.wait ? 'queued' : 'running', startedBy: me.id, batchIndex: 0, batchCount: p.plan.batches.length, notBefore: when.wait ? when.until : null, urgentBy: urgent ? me.id : null, urgentReason: urgent ?? null })
+    .returning()
   await ctx.tx.insert(serverRunHosts).values(p.plan.batches.flatMap((b, i) => b.map((assetId) => ({ runId: run!.id, assetId, batch: i, canary: i === 0 }))))
   await ctx.tx.update(serverPlans).set({ status: 'running', updatedAt: now }).where(eq(serverPlans.id, planId))
-  await queueBatch(ctx, p, run!, 0)
+  if (urgent) {
+    await opsAudit(ctx.tx, { actorId: me.id, actorKind: 'person', siteId: p.siteId, action: 'infra.ops.urgent', summary: `เริ่มนอกช่วงเวลาบำรุงรักษา (เร่งด่วน): ${urgent.slice(0, 200)}`, payload: { planId, runId: run!.id, reason: urgent } })
+  }
+  if (when.wait) {
+    await opsAudit(ctx.tx, { actorId: me.id, actorKind: 'person', siteId: p.siteId, action: 'infra.ops.run.scheduled', summary: `รอช่วงเวลาบำรุงรักษา เริ่ม ${when.until!.toISOString()}${when.why === 'window_closing' ? ' (ช่วงนี้เหลือเวลาไม่พอ)' : ''}`, payload: { planId, runId: run!.id, notBefore: when.until!.toISOString(), why: when.why } })
+  } else await queueBatch(ctx, p, run!, 0)
   await opsAudit(ctx.tx, {
     actorId: me.id,
     actorKind: 'person',
@@ -510,8 +662,42 @@ async function queueBatch(ctx: WorkCtx, p: PlanRow, run: RunRow, batch: number):
     .insert(infraSshJobs)
     .values({ kind: 'ops_run', siteId: p.siteId, requestedBy: p.requestedBy, assetIds, payload: { planId: p.id, runId: run.id, batch }, conversationId: p.conversationId })
     .returning({ id: infraSshJobs.id })
-  await ctx.tx.update(serverRuns).set({ batchIndex: batch, jobId: job!.id, status: 'running' }).where(eq(serverRuns.id, run.id))
+  await ctx.tx.update(serverRuns).set({ batchIndex: batch, jobId: job!.id, status: 'running', notBefore: null }).where(eq(serverRuns.id, run.id))
   await opsAudit(ctx.tx, { actorId: ctx.actorId, actorKind: ctx.actorKind === 'person' ? 'person' : 'system', siteId: p.siteId, jobId: job!.id, action: 'infra.ops.run.batch', summary: `ชุดที่ ${batch + 1}/${p.plan.batches.length}${batch === 0 ? ' (นำร่อง)' : ''}: ${assetIds.length} เครื่อง`, payload: { runId: run.id, batch, assetIds } })
+}
+
+/**
+ * The next batch, or a wait for the window (§8.3): outside the hosts' window, or with less than the plan's batch time
+ * left in it (`window_closing`), the run is queued until the window opens again (`startDueRuns`). Urgent runs go on.
+ */
+async function nextBatch(ctx: WorkCtx, p: PlanRow, run: RunRow, batch: number, now = new Date()): Promise<void> {
+  const when = run.urgentReason ? ({ wait: false } as const) : await batchStart(ctx.tx, p.plan, now)
+  if (!when.wait) return queueBatch(ctx, p, run, batch)
+  if (!when.until) return finishRun(ctx, run, p, 'stopped', 'no_window_ahead')
+  await ctx.tx.update(serverRuns).set({ status: 'queued', batchIndex: batch, jobId: null, notBefore: when.until }).where(eq(serverRuns.id, run.id))
+  await opsAudit(ctx.tx, { actorId: null, actorKind: 'system', siteId: p.siteId, action: 'infra.ops.run.scheduled', summary: `ชุดที่ ${batch + 1} รอช่วงเวลาบำรุงรักษาถัดไป ${when.until.toISOString()}${when.why === 'window_closing' ? ' (window_closing)' : ''}`, payload: { runId: run.id, batch, notBefore: when.until.toISOString(), why: when.why } })
+}
+
+/**
+ * Runs waiting for their window whose time has come (`runner-lease-sweep`, every minute): the window is checked again,
+ * the hosts' context too, then the batch is queued.
+ */
+export async function startDueRuns(deps: WorkDeps, now = new Date()): Promise<number> {
+  const due = await deps.db.select({ id: serverRuns.id }).from(serverRuns).where(and(eq(serverRuns.status, 'queued'), lte(serverRuns.notBefore, now)))
+  let n = 0
+  for (const { id } of due) {
+    await runWork(deps, { id: null, kind: 'system' }, async (ctx) => {
+      const [run] = await ctx.tx.select().from(serverRuns).where(eq(serverRuns.id, id)).for('update')
+      if (!run || run.status !== 'queued' || run.jobId || !run.notBefore || run.notBefore > now) return
+      const [plan] = await ctx.tx.select().from(serverPlans).where(eq(serverPlans.id, run.planId)).for('update')
+      if (!plan || plan.status !== 'running') return
+      const changed = await planContextProblem(ctx.tx, plan)
+      if (changed) return finishRun(ctx, run, plan, 'failed', 'plan_context_changed')
+      await nextBatch(ctx, plan, run, run.batchIndex, now)
+      n++
+    })
+  }
+  return n
 }
 
 /** Who may pause, continue or stop a run: whoever may operate its hosts, its requester, approvers and admins. */
@@ -561,7 +747,7 @@ export async function resumeRun(ctx: WorkCtx, me: Me, runId: string): Promise<vo
   if (run.status !== 'paused') throw invalidState('run_not_paused')
   const changed = await planContextProblem(ctx.tx, plan)
   if (changed) throw new HttpError(409, { error: 'conflict', reason: 'plan_context_changed', problems: [{ reason: changed }] })
-  await queueBatch(ctx, plan, run, run.batchIndex + 1)
+  await nextBatch(ctx, plan, run, run.batchIndex + 1)
   await opsAudit(ctx.tx, { actorId: me.id, actorKind: 'person', siteId: plan.siteId, action: 'infra.ops.run.resumed', summary: `ไปต่อชุดที่ ${run.batchIndex + 2}`, payload: { runId } })
 }
 
@@ -606,7 +792,9 @@ async function finishRun(ctx: WorkCtx, run: RunRow, plan: PlanRow, status: 'done
     const refusedIds = new Set(await cannotOperate(ctx.tx, me, touched))
     const ids = touched.filter((id) => !refusedIds.has(id))
     if (ids.length) {
-      await ctx.tx.insert(infraSshJobs).values({ kind: 'facts', siteId: plan.siteId, requestedBy: who.id, assetIds: ids, sets: ['system', 'packages', 'services'], conversationId: plan.conversationId })
+      const kinds = plan.plan.steps.map((s) => s.kind)
+      const sets = ['system', 'packages', 'services', ...(kinds.some((k) => k.startsWith('compose.') || k === 'db.dump' || k.startsWith('app.')) ? ['containers'] : []), ...(kinds.some((k) => k.startsWith('storage.')) ? ['storage'] : []), ...(kinds.some((k) => k.startsWith('file.')) ? ['web'] : [])]
+      await ctx.tx.insert(infraSshJobs).values({ kind: 'facts', siteId: plan.siteId, requestedBy: who.id, assetIds: ids, sets, conversationId: plan.conversationId })
       await opsAudit(ctx.tx, { actorId: null, actorKind: 'system', siteId: plan.siteId, action: 'infra.facts.requested', summary: `สำรวจใหม่หลังการรัน ${ids.length} เครื่อง`, payload: { runId: run.id, assetIds: ids } })
     }
   }
@@ -616,16 +804,30 @@ async function finishRun(ctx: WorkCtx, run: RunRow, plan: PlanRow, status: 'done
 async function advance(ctx: WorkCtx, run: RunRow, plan: PlanRow): Promise<void> {
   const batch = await ctx.tx.select().from(serverRunHosts).where(and(eq(serverRunHosts.runId, run.id), eq(serverRunHosts.batch, run.batchIndex)))
   if (run.status === 'stopping') return finishRun(ctx, run, plan, 'stopped', run.error ?? 'stopped_by_person')
-  if (batch.some((h) => h.status !== 'ok')) return finishRun(ctx, run, plan, 'failed', 'stopped_on_failure')
-  if (run.batchIndex + 1 >= run.batchCount) return finishRun(ctx, run, plan, 'done', null)
+  if (batch.some((h) => h.status !== 'ok')) {
+    // §8.2: a plan may let up to maxFailPercent of its hosts fail (never a high-risk plan, never a person's stop).
+    const all = await ctx.tx.select().from(serverRunHosts).where(eq(serverRunHosts.runId, run.id))
+    const failed = all.filter((h) => h.status === 'failed' || h.status === 'skipped').length
+    const pct = failPercent(plan.plan)
+    const stopped = batch.some((h) => h.status === 'stopped')
+    if (!pct || stopped || failed * 100 > pct * plan.plan.targets.length) return finishRun(ctx, run, plan, 'failed', pct && !stopped ? 'max_fail_exceeded' : 'stopped_on_failure')
+  }
+  if (run.batchIndex + 1 >= run.batchCount) {
+    // Within maxFailPercent the run is done; the hosts that failed are listed with their error.
+    const failed = (await ctx.tx.select().from(serverRunHosts).where(eq(serverRunHosts.runId, run.id))).some((h) => h.status === 'failed')
+    return finishRun(ctx, run, plan, 'done', failed ? 'some_hosts_failed' : null)
+  }
   const pauseAfterCanary = run.batchIndex === 0 && plan.plan.risk !== 'low'
   if (run.status === 'pausing' || pauseAfterCanary || plan.plan.pauseBetween === 'ask') {
     await ctx.tx.update(serverRuns).set({ status: 'paused', jobId: null }).where(eq(serverRuns.id, run.id))
     await opsAudit(ctx.tx, { actorId: null, actorKind: 'system', siteId: plan.siteId, action: 'infra.ops.run.paused', summary: `รอคนกด "ไปต่อ" หลังชุดที่ ${run.batchIndex + 1}${pauseAfterCanary ? ' (นำร่อง)' : ''}`, payload: { runId: run.id } })
     return
   }
-  await queueBatch(ctx, plan, run, run.batchIndex + 1)
+  await nextBatch(ctx, plan, run, run.batchIndex + 1)
 }
+
+/** The share of hosts a plan lets fail (0: stop on the first failure). High-risk plans never. */
+const failPercent = (plan: ResolvedPlan): number => (plan.risk !== 'high' && typeof plan.stopOn === 'object' ? plan.stopOn.maxFailPercent : 0)
 
 // ---------------------------------------------------------------------------------------------------------------
 // The runner side: building ops jobs, progress, reports
@@ -670,6 +872,8 @@ export async function buildOpsJob(
   if (!rc.runner.version || olderVersion(rc.runner.version, INFRA_SSH_OPS_RUNNER_VERSION)) return 'later'
   const found = await jobPlan(tx, job)
   if (!found) return 'nothing'
+  // Phase 3 steps, checks and settings need a phase 3 runner; an older one of the site leaves the job to it.
+  if (olderVersion(rc.runner.version, opsRunnerVersionFor(found.plan.plan))) return 'later'
   // The hosts as they are now still fit the approved plan (M2): checked again for every batch handed out.
   if (job.kind === 'ops_run') {
     const changed = await planContextProblem(tx, found.plan)
@@ -692,7 +896,26 @@ export async function buildOpsJob(
   const plan = ResolvedPlan.parse(found.plan.plan)
   return job.kind === 'ops_check'
     ? { id: job.id, kind: 'ops_check', plan, planHash: found.plan.planHash, hosts, skipped }
-    : { id: job.id, kind: 'ops_run', runId: found.run!.id, batch: Number(job.payload.batch ?? 0), plan, planHash: found.plan.planHash, hosts, skipped, expect: await dryRunExpect(tx, found.plan, hosts.map((h) => h.assetId)) }
+    : {
+        id: job.id,
+        kind: 'ops_run',
+        runId: found.run!.id,
+        batch: Number(job.payload.batch ?? 0),
+        plan,
+        planHash: found.plan.planHash,
+        hosts,
+        skipped,
+        expect: await dryRunExpect(tx, found.plan, hosts.map((h) => h.assetId)),
+        failBudget: await failBudget(tx, plan, found.run!.id),
+      }
+}
+
+/** How many more hosts may fail in this run before the others stop (`maxFailPercent`, §8.2). */
+async function failBudget(tx: Conn, plan: ResolvedPlan, runId: string): Promise<number> {
+  const pct = failPercent(plan)
+  if (!pct) return 0
+  const failed = (await tx.select({ status: serverRunHosts.status }).from(serverRunHosts).where(eq(serverRunHosts.runId, runId))).filter((h) => h.status === 'failed' || h.status === 'skipped').length
+  return Math.max(0, Math.floor((pct * plan.targets.length) / 100) - failed)
 }
 
 /** What the dry run saw, per host and step (`expect`), for the run to compare with (M1; covered by the dry-run hash). */
@@ -734,7 +957,7 @@ export function scrubLog(text: string): { text: string; hidden: number } {
  * output, which quotes the lines of the files it read (security review of #210, M4).
  */
 export function aiStepOutput(e: { kind: string; output: string; exitCode: number | null }): string {
-  if (e.kind === 'config.test') return `(the config test's output is not shown to the assistant; exit ${e.exitCode ?? '?'})`
+  if (e.kind === 'config.test' || e.kind === 'ssh.config') return `(the config test's output is not shown to the assistant; exit ${e.exitCode ?? '?'})`
   return scrubLog(e.output).text
 }
 
@@ -895,7 +1118,7 @@ export async function applyOpsReport(ctx: WorkCtx, rc: RunnerCtx | null, job: Jo
       const status = cancelled ? 'cancelled' : ok ? 'awaiting_approval' : 'check_failed'
       await ctx.tx
         .update(serverPlans)
-        .set({ status, dryRun: hosts, dryRunHash, dryRunAt: now, expiresAt: ok ? new Date(now.getTime() + OPS_PLAN_VALID_HOURS * 3_600_000) : null, error: ok ? null : (input.error ?? 'dry_run_failed').slice(0, 300), updatedAt: now })
+        .set({ status, dryRun: hosts, dryRunHash, dryRunAt: now, expiresAt: ok ? await planExpiry(ctx.tx, plan.plan, now) : null, error: ok ? null : (input.error ?? 'dry_run_failed').slice(0, 300), updatedAt: now })
         .where(eq(serverPlans.id, plan.id))
       await opsAudit(ctx.tx, {
         actorId: null,
@@ -927,6 +1150,20 @@ export async function applyOpsReport(ctx: WorkCtx, rc: RunnerCtx | null, job: Jo
     else await advance(ctx, run, plan)
   }
   return { status: cancelled ? 'cancelled' : ok ? 'done' : 'failed' }
+}
+
+/**
+ * How long a dry run stays good: 24 hours, or (phase 3) until the end of the hosts' next maintenance window when it
+ * opens within 7 days, so a plan approved on Friday can run in Sunday's window (the run still compares every file and
+ * package list with the dry run: base changed).
+ */
+async function planExpiry(db: Conn, plan: ResolvedPlan, now: Date): Promise<Date> {
+  const day = new Date(now.getTime() + OPS_PLAN_VALID_HOURS * 3_600_000)
+  const ws = await windowState(db, plan.targets, now)
+  if (!ws.needed || !ws.nextOpen || ws.nextOpen.getTime() - now.getTime() > 7 * 86_400_000) return day
+  const at = ws.open ? now : ws.nextOpen
+  const closes = (await windowState(db, plan.targets, at)).closes
+  return closes && closes > day ? closes : day
 }
 
 /** A job that timed out or was cancelled (a revoke): its plan or run ends with that reason. */

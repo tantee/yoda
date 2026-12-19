@@ -8,6 +8,7 @@ import {
   infraHostFacts,
   infraOpsAudit,
   infraSshJobs,
+  notifications,
   people,
   projectMembers,
   serverPlanApprovals,
@@ -20,7 +21,8 @@ import {
 } from '../src/db/schema.js'
 import { confirmHostKey, setSshHost } from '../src/infra/ssh/hosts.js'
 import { cancelJobsUsing, claimSshJob, reportSshJob, sshJobActive } from '../src/infra/ssh/jobs.js'
-import { approvePlan, expireDuePlan, opsProgress, planHashOf, proposePlan, redactStep, rejectPlan, resumeRun, startRun, stopRun } from '../src/infra/ssh/ops.js'
+import { approvePlan, expireDuePlan, opsProgress, planHashOf, proposePlan, redactStep, rejectPlan, resumeRun, startDueRuns, startRun, stopRun } from '../src/infra/ssh/ops.js'
+import { addWindow } from '../src/infra/ssh/ops-windows.js'
 import { planView, runLog, runView } from '../src/infra/ssh/ops-views.js'
 import { confirmRunnerKey, createSite, importCredential, registerRunnerKey, revokeCredential, sealKeys } from '../src/infra/ssh/vault.js'
 import { InlineJobQueue } from '../src/jobs/queue.js'
@@ -212,7 +214,8 @@ describe('proposing a plan (§7.1–§7.3, phase 2 limits)', () => {
       }
     }
     expect(await refused(qc, aptPlan([h]))).toBe('not_allowed')
-    expect(await refused(dev, aptPlan([prod]))).toBe('production_or_shared_phase_3')
+    // Phase 3: production runs in a maintenance window; none is set yet.
+    expect(await refused(dev, aptPlan([prod]))).toBe('no_change_window')
     expect(await refused(dev, aptPlan([stale]))).toBe('facts_stale')
     expect(await refused(dev, aptPlan([h], { steps: [step('x', 'command', { command: 'cat /etc/shadow' })] }))).toBe('command_refused')
     expect(await refused(dev, aptPlan([h], { steps: [step('x', 'command', { command: 'rm -rf /srv/data' })] }))).toBe('command_refused')
@@ -586,5 +589,184 @@ describe('re-review fixes of #210 (N1, N4, N5, N6)', () => {
     expect(await planView(deps.db, dev, planId)).toMatchObject({ status: 'cancelled' })
     await expect(approveAs(ops, planId)).rejects.toMatchObject({ body: { reason: 'plan_not_awaiting_approval' } })
     expect((await deps.db.select().from(infraOpsAudit)).map((x) => x.action)).toContain('infra.ops.plan.cancelled')
+  })
+})
+
+describe('phase 3: production and shared hosts (§8.3, O4)', () => {
+  beforeEach(async () => {
+    // A phase 3 runner (the credential is sealed to its key already).
+    await deps.db.update(runners).set({ version: '1.107.0' }).where(eq(runners.id, runner.runner.id))
+    runner = { ...runner, runner: { ...runner.runner, version: '1.107.0' } }
+  })
+  /** A window of two hours on every day, starting `inHours` from now (Bangkok clock), never across midnight. */
+  function windowAhead(inHours: number): { start: string; end: string; opens: Date } {
+    const bkk = new Date(Date.now() + 7 * 3_600_000)
+    let h = (bkk.getUTCHours() + inHours) % 24
+    if (h > 21) h = 1
+    const pad = (n: number) => String(n).padStart(2, '0')
+    const opens = new Date(Date.UTC(bkk.getUTCFullYear(), bkk.getUTCMonth(), bkk.getUTCDate(), h, 0) - 7 * 3_600_000)
+    while (opens.getTime() <= Date.now()) opens.setUTCDate(opens.getUTCDate() + 1)
+    return { start: `${pad(h)}:00`, end: `${pad(h + 2)}:00`, opens }
+  }
+  const allDays = [1, 2, 3, 4, 5, 6, 7]
+
+  async function approvedProd(opts: { window: { start: string; end: string } }) {
+    await as(admin, (ctx) => addWindow(ctx, admin, { environment: 'prod', days: allDays, ...opts.window }))
+    const a = await host('prod-web-01', { environment: 'prod' })
+    await ranBefore([a])
+    const planId = await as(ops, (ctx) => proposePlan(ctx, ops, aptPlan([a])))
+    await dryRun(planId)
+    return { a, planId }
+  }
+
+  it('a production plan needs a window, two approvers, and waits for the window to start', async () => {
+    const w = windowAhead(3)
+    const { planId } = await approvedProd({ window: w })
+    let v = await planView(deps.db, ops, planId)
+    expect(v.plan).toMatchObject({ risk: 'high', rule: 'two' })
+    expect(v.window).toMatchObject({ needed: true, open: false, missing: [] })
+    expect(await approveAs(ops2, planId, true)).toMatchObject({ status: 'awaiting_approval', waitingFor: ['approvers:1'] })
+    expect(await approveAs(pm, planId, true)).toMatchObject({ status: 'approved' })
+    // Outside the window: the run is queued until it opens; nothing is handed to the runner yet.
+    const runId = await as(ops, (ctx) => startRun(ctx, ops, planId))
+    let r = await runView(deps.db, ops, runId)
+    expect(r).toMatchObject({ status: 'queued', urgent: null })
+    expect(new Date(r.notBefore!).getTime()).toBe(w.opens.getTime())
+    expect(await claimSshJob(deps, runner)).toBeNull()
+    expect(await startDueRuns(deps, new Date(w.opens.getTime() - 60_000))).toBe(0)
+    expect(await startDueRuns(deps, w.opens)).toBe(1)
+    r = await runView(deps.db, ops, runId)
+    expect(r.status).toBe('running')
+    expect((await claimSshJob(deps, runner))?.kind).toBe('ops_run')
+    expect((await deps.db.select().from(infraOpsAudit)).map((x) => x.action)).toContain('infra.ops.run.scheduled')
+    v = await planView(deps.db, ops, planId)
+    expect(v.status).toBe('running')
+  })
+
+  it('urgent: a PM of the hosts or an admin starts now, outside the window, with a reason that stays', async () => {
+    const { planId } = await approvedProd({ window: windowAhead(3) })
+    await approveAs(ops2, planId, true)
+    await approveAs(pm, planId, true)
+    expect((await planView(deps.db, pm, planId)).can.startUrgent).toBe(true)
+    expect((await planView(deps.db, ops, planId)).can.startUrgent).toBe(false)
+    await expect(as(ops, (ctx) => startRun(ctx, ops, planId, { urgent: { reason: 'PACS down, security fix now' } }))).rejects.toMatchObject({ body: { reason: 'urgent_pm_only' } })
+    const runId = await as(pm, (ctx) => startRun(ctx, pm, planId, { urgent: { reason: 'PACS down, security fix now' } }))
+    const r = await runView(deps.db, pm, runId)
+    expect(r).toMatchObject({ status: 'running', urgent: { reason: 'PACS down, security fix now' } })
+    expect((await deps.db.select().from(infraOpsAudit)).map((x) => x.action)).toContain('infra.ops.urgent')
+    await expect(deps.db.update(serverRuns).set({ urgentReason: 'changed' }).where(eq(serverRuns.id, runId))).rejects.toThrow()
+  })
+
+  it('a run inside the window starts at once; a later batch waits when the window is closing', async () => {
+    const bkk = new Date(Date.now() + 7 * 3_600_000)
+    const h = bkk.getUTCHours()
+    // A window open now with under 30 minutes left is "closing": the first batch already waits.
+    const pad = (n: number) => String(n).padStart(2, '0')
+    const end = `${pad(h)}:${pad(Math.min(59, bkk.getUTCMinutes() + 10))}`
+    if (end <= `${pad(h)}:00` || bkk.getUTCMinutes() > 45) return // too close to the hour to build this window
+    const { planId } = await approvedProd({ window: { start: `${pad(h)}:00`, end } })
+    await approveAs(ops2, planId, true)
+    await approveAs(pm, planId, true)
+    const runId = await as(ops, (ctx) => startRun(ctx, ops, planId))
+    expect((await runView(deps.db, ops, runId)).status).toBe('queued')
+    const [audit] = (await deps.db.select().from(infraOpsAudit).where(eq(infraOpsAudit.action, 'infra.ops.run.scheduled'))).slice(-1)
+    expect(audit!.payload).toMatchObject({ why: 'window_closing' })
+  })
+
+  it('a shared host: infra operators count as approvers, and the PMs of the projects on it are told', async () => {
+    await as(admin, (ctx) => addWindow(ctx, admin, { environment: 'shared', days: allDays, start: '00:00', end: '23:59' }))
+    const a = await host('shared-proxy-01', { environment: 'shared' })
+    const [other] = await deps.db.insert(projects).values({ name: 'LIS' }).returning()
+    const otherPm = await person('lis-pm')
+    await deps.db.insert(projectMembers).values({ projectId: other!.id, personId: otherPm.id, roles: ['PM'] })
+    await deps.db.insert(infraAssetProjects).values({ assetId: a, projectId: other!.id, relation: 'uses' })
+    await ranBefore([a])
+    const planId = await as(ops, (ctx) => proposePlan(ctx, ops, aptPlan([a])))
+    const told = await deps.db.select().from(notifications).where(eq(notifications.personId, otherPm.id))
+    expect(told.map((n) => n.kind)).toContain('infra_alert')
+    await dryRun(planId)
+    expect(await approveAs(operator, planId, true)).toMatchObject({ status: 'awaiting_approval' })
+    expect(await approveAs(ops2, planId, true)).toMatchObject({ status: 'approved' })
+  })
+})
+
+describe('phase 3: catalogue rules that need the host (O10, O15, maxFailPercent, serials)', () => {
+  beforeEach(async () => {
+    // A phase 3 runner (the credential is sealed to its key already).
+    await deps.db.update(runners).set({ version: '1.107.0' }).where(eq(runners.id, runner.runner.id))
+    runner = { ...runner, runner: { ...runner.runner, version: '1.107.0' } }
+  })
+  const refusedFor = async (me: Me, plan: ServerPlanInput) => {
+    try {
+      await as(me, (ctx) => proposePlan(ctx, me, plan))
+      return null
+    } catch (e) {
+      return (e as { body: { reason: string; problems?: { reason: string }[] } }).body
+    }
+  }
+  const compose = (images?: Record<string, string>) => step('up', 'compose.up', { file: '/srv/app/compose.yml', ...(images ? { images } : {}) })
+
+  it('a compose upgrade of a stack with data needs a dump first, and a snapshot on a Proxmox VM (O10)', async () => {
+    const a = await host('test-app-01', { attributes: { vmid: 120, node: 'pve1', type: 'qemu' } })
+    await ranBefore([a])
+    const up = compose({ app: 'registry.local/app:1.1' })
+    expect((await refusedFor(ops, aptPlan([a], { steps: [up], verify: [] })))?.problems?.map((p) => p.reason)).toContain('compose_stack_not_in_facts')
+    await deps.db.insert(infraHostFacts).values({
+      assetId: a,
+      set: 'containers',
+      facts: { docker: '27.0', compose: [{ project: 'app', configFiles: '/srv/app/compose.yml', services: [{ service: 'db', image: 'postgres:16.1', state: 'running', health: 'healthy' }, { service: 'app', image: 'registry.local/app:1.0', state: 'running', health: null }] }], other: [] },
+      observedAt: new Date(),
+    })
+    const reasons = (await refusedFor(ops, aptPlan([a], { steps: [up], verify: [] })))?.problems?.map((p) => p.reason)
+    expect(reasons).toEqual(expect.arrayContaining(['dump_before_upgrade', 'snapshot_before_upgrade']))
+    const ok = await as(ops, (ctx) => proposePlan(ctx, ops, aptPlan([a], { steps: [step('snap', 'vm.snapshot'), step('dump', 'db.dump', { file: '/srv/app/compose.yml', service: 'db', engine: 'postgres' }), up], verify: [] })))
+    const [row] = await deps.db.select().from(serverPlans).where(eq(serverPlans.id, ok))
+    expect(row!.plan.vms).toEqual({ [a]: { node: 'pve1', vmid: 120, type: 'qemu' } })
+  })
+
+  it('a patient-data host: verify by health, C-ECHO and version only; no command touching studies; the owner approves (O15)', async () => {
+    const a = await host('test-pacs-01', { holdsPatientData: true })
+    await ranBefore([a])
+    const body = await refusedFor(ops, aptPlan([a], { verify: [{ kind: 'http.check', port: 8080, tls: false, path: '/dcm4chee-arc/ui2/', expectStatus: 200, headers: [] }] as ServerPlanInput['verify'] }))
+    expect(body?.problems?.map((p) => p.reason)).toContain('check_not_allowed_on_patient_data')
+    const cmd = await refusedFor(ops, aptPlan([a], { steps: [step('x', 'command', { command: 'ls /srv/pacs/storage/fs1' })], verify: [] }))
+    expect(cmd?.problems?.map((p) => p.reason)).toContain('command_refused')
+    const planId = await as(ops, (ctx) => proposePlan(ctx, ops, aptPlan([a], { verify: [{ kind: 'dicom.echo', port: 11112, calledAe: 'DCM4CHEE', callingAe: 'YODA' }] as ServerPlanInput['verify'] })))
+    await dryRun(planId)
+    expect((await planView(deps.db, ops, planId)).plan).toMatchObject({ risk: 'high', ownerNeededFor: [a] })
+  })
+
+  it('maxFailPercent: refused on a high plan; within it the run goes on and ends done with the failed hosts listed', async () => {
+    const ids: string[] = []
+    for (let i = 0; i < 10; i++) ids.push(await host(`test-${i}`))
+    await ranBefore(ids)
+    expect((await refusedFor(ops, aptPlan([ids[0]!], { stopOn: { maxFailPercent: 10 }, steps: [step('w', 'file.write', { path: '/etc/nginx/conf.d/x.conf', content: 'x' })] })))?.reason).toBe('max_fail_not_for_high')
+    const planId = await as(dev, (ctx) => proposePlan(ctx, dev, aptPlan(ids, { stopOn: { maxFailPercent: 10 }, pauseBetween: 'none' })))
+    await dryRun(planId)
+    await approveAs(ops, planId)
+    const runId = await as(dev, (ctx) => startRun(ctx, dev, planId))
+    const canary = await runBatch()
+    expect(canary.failBudget).toBe(1)
+    await as(ops, (ctx) => resumeRun(ctx, ops, runId))
+    let job = await runBatch({ [ids[1]!]: 'failed' })
+    expect(job.batch).toBe(1)
+    for (;;) {
+      const r = await runView(deps.db, dev, runId)
+      if (r.status !== 'running') break
+      job = await runBatch()
+      expect(job.failBudget).toBe(0)
+    }
+    expect(await runView(deps.db, dev, runId)).toMatchObject({ status: 'done', error: 'some_hosts_failed', counts: { ok: 9, failed: 1 } })
+  })
+
+  it('formatting a disk: approvers type its serial (storage.format)', async () => {
+    const a = await host('test-store-01')
+    await ranBefore([a])
+    const planId = await as(ops, (ctx) => proposePlan(ctx, ops, aptPlan([a], { steps: [step('fmt', 'storage.format', { device: '/dev/disk/by-id/scsi-0QEMU_HARDDISK_drive1', serial: 'drive1', fstype: 'xfs' })], verify: [] })))
+    await dryRun(planId)
+    expect((await planView(deps.db, ops2, planId)).serialsNeeded).toBe(1)
+    const { v, logDigest } = await seen(ops2, planId)
+    await expect(as(ops2, (ctx) => approvePlan(ctx, ops2, planId, { planHash: v.planHash, dryRunHash: v.dryRunHash!, blastRadiusAck: true, logDigest, serials: ['drive2'] }))).rejects.toMatchObject({ body: { reason: 'serials_mismatch' } })
+    expect(await as(ops2, (ctx) => approvePlan(ctx, ops2, planId, { planHash: v.planHash, dryRunHash: v.dryRunHash!, blastRadiusAck: true, logDigest, serials: ['drive1'] }))).toMatchObject({ status: 'awaiting_approval' })
   })
 })
