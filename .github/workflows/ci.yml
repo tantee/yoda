@@ -73,6 +73,21 @@ jobs:
       - run: pnpm --filter @yoda/core exec playwright-core install --with-deps chromium
       - run: MOCK_FRAME_BROWSER=1 pnpm exec vitest run --project core mock-frame-browser
 
+  # Server operations over SSH (1.101.0): the infra runner's SSH jobs against a throwaway sshd container on 127.0.0.1
+  # (key through a per-job agent, password through SSH_ASKPASS, sudo on stdin, from= refusal, host key mismatch).
+  # Never a real server.
+  infra-sshd:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with: { node-version-file: .nvmrc, cache: pnpm }
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: docker pull -q alpine:3.20
+      - run: YODA_SSHD_TEST=1 pnpm exec vitest run --project runner infra-ssh-sshd
+
   # The Reporter extension end to end (plan B12): the unpacked e2e build in Playwright's Chromium, against a stub Yoda
   # (apps/extension/e2e/stub-yoda.ts). Its unit tests run in the test job with the rest.
   extension:

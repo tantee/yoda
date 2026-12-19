@@ -1,8 +1,10 @@
-import type { RunnerConfig } from './config.js'
+import { defaultSshKeyPath, type RunnerConfig } from './config.js'
 import { McpToolError, type CoreClient } from './core.js'
 import type { Executor } from './executors/index.js'
 import type { CollectorDeps } from './infra/collectors.js'
 import { collectorDeps, infraLoop, stepDeps } from './infra/loop.js'
+import { sshSetup, type SshJobDeps } from './infra/ssh/jobs.js'
+import { DEFAULT_TOOLS } from './infra/ssh/exec.js'
 import type { StepDeps } from './infra/apply.js'
 import { EXIT_ENVIRONMENT, Slots, startLoop, type LoopDeps } from './loop.js'
 import { shortError } from './work.js'
@@ -21,6 +23,20 @@ export type InstanceDeps = {
   collectors?: (cfg: RunnerConfig) => CollectorDeps
   /** Infra change steps (tests pass fakes). */
   steps?: (cfg: RunnerConfig) => StepDeps
+  /** SSH jobs (tests pass fakes); by default the runner's own key file and the system's ssh tools. */
+  ssh?: (cfg: RunnerConfig, core: CoreClient, log: (l: string) => void) => Promise<SshJobDeps | undefined>
+}
+
+/** Sets up SSH jobs when `infra.ssh` is on: the sealing key, registered with core. A failure leaves SSH off and is logged. */
+async function defaultSsh(cfg: RunnerConfig, core: CoreClient, log: (l: string) => void): Promise<SshJobDeps | undefined> {
+  if (!cfg.infra?.ssh) return undefined
+  try {
+    const key = await sshSetup(core, cfg.infra.sshKeyFile ?? defaultSshKeyPath(cfg.name), log)
+    return { key, tools: DEFAULT_TOOLS, parallel: cfg.infra.sshParallel, log }
+  } catch (err) {
+    log(`yoda-runner: ssh jobs are off: ${err instanceof McpToolError ? err.message : shortError(err)}`)
+    return undefined
+  }
 }
 
 const defaultSleep = (ms: number, signal?: AbortSignal) =>
@@ -68,7 +84,8 @@ export async function runInstances(deps: InstanceDeps): Promise<number> {
     try {
       // An infra runner works no tasks: it collects its sources instead (core gives it only the collector tools).
       if (await core.isInfraRunner()) {
-        return await infraLoop({ cfg, core, collectors: deps.collectors?.(cfg) ?? collectorDeps(cfg, process.env), steps: deps.steps?.(cfg) ?? stepDeps(cfg, process.env), log, signal, sleep })
+        const ssh = await (deps.ssh ?? defaultSsh)(cfg, core, log)
+        return await infraLoop({ cfg, core, collectors: deps.collectors?.(cfg) ?? collectorDeps(cfg, process.env), steps: deps.steps?.(cfg) ?? stepDeps(cfg, process.env), ssh, log, signal, sleep })
       }
       log(`yoda-runner: polling ${cfg.coreUrl} every ${cfg.pollSeconds} s (up to ${cfg.maxConcurrent} at once)`)
       const code = await startLoop({ cfg, core, executor: deps.executor(cfg), log, signal, slots, sleep: deps.sleep, now: deps.now })

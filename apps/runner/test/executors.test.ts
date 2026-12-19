@@ -145,6 +145,9 @@ printf '%s\\n' '${JSON.stringify(claudeResult)}'`,
       'mcp__yoda__infra_claim_step',
       'mcp__yoda__report_infra_step',
       'mcp__yoda__record_infra_verification',
+      'mcp__yoda__infra_ssh_register_key',
+      'mcp__yoda__infra_ssh_claim',
+      'mcp__yoda__report_infra_ssh_job',
       '--permission-mode',
       'acceptEdits',
       '--model',
@@ -443,7 +446,7 @@ printf '%s\\n' '${JSON.stringify(claudeResult)}'`,
 
   it("denies the runner's own tools to the agent of every code run, whatever the operator's denylist says", async () => {
     stub('claude', `printf '%s\\n' "$@" > "$STUB_OUT/claude-args"\ncat > /dev/null\nprintf '%s\\n' '${JSON.stringify(claudeResult)}'`)
-    const own = ['mcp__yoda__record_convention', 'mcp__yoda__report_infra_snapshot', 'mcp__yoda__infra_claim_step', 'mcp__yoda__record_infra_verification']
+    const own = ['mcp__yoda__record_convention', 'mcp__yoda__report_infra_snapshot', 'mcp__yoda__infra_claim_step', 'mcp__yoda__record_infra_verification', 'mcp__yoda__infra_ssh_claim', 'mcp__yoda__report_infra_ssh_job']
     for (const c of [cfg(), cfg({ disallowedTools: ['Bash(git push:*)'] }), cfg({ allowedTools: ['mcp__yoda'], disallowedTools: [] })]) {
       await claudeExecutor(c, { env: env() }).run({ dir: clone, prompt: 'p', mcpConfigPath: '/x', timeoutMs: 10_000 })
       const args = readFileSync(join(out, 'claude-args'), 'utf8').trim().split('\n')

@@ -7,6 +7,10 @@ import {
   StoredDevProfile,
   InfraStepClaim,
   SnapshotResult,
+  RegisterRunnerKeyResult,
+  SshJob,
+  type RegisterRunnerKeyInput,
+  type ReportSshJobInput,
   type RecordInfraVerificationInput,
   type ReportInfraStepInput,
   type ListSourcesInput,
@@ -191,6 +195,9 @@ const Outputs = {
   infra_claim_step: z.object({ step: InfraStepClaim.nullable() }),
   report_infra_step: z.object({ state: z.string() }),
   record_infra_verification: z.object({ state: z.string() }),
+  infra_ssh_register_key: RegisterRunnerKeyResult,
+  infra_ssh_claim: z.object({ job: SshJob.nullable() }),
+  report_infra_ssh_job: z.object({ status: z.string() }),
 }
 type ToolName = keyof typeof Outputs
 type Output<N extends ToolName> = z.infer<(typeof Outputs)[N]>
@@ -299,6 +306,10 @@ export class CoreClient {
   infraClaimStep = () => this.call('infra_claim_step', {})
   reportInfraStep = (input: ReportInfraStepInput) => this.call('report_infra_step', input)
   recordInfraVerification = (input: RecordInfraVerificationInput) => this.call('record_infra_verification', input)
+  /** 1.101.0: server operations over SSH (core 1.101+). */
+  infraSshRegisterKey = (input: RegisterRunnerKeyInput) => this.call('infra_ssh_register_key', input)
+  infraSshClaim = () => this.call('infra_ssh_claim', {})
+  reportInfraSshJob = (report: ReportSshJobInput) => this.call('report_infra_ssh_job', { report })
 
   /** True when core gives this runner the collector tools (an infra runner, which works no tasks). */
   async isInfraRunner(): Promise<boolean> {

@@ -166,7 +166,16 @@ describe('MCP server', () => {
 
   it('gives an infra runner the collector and change-step tools only, and other runners none of them', async () => {
     const infra = await connect((await addRunner('collector', 'infra')).token)
-    expect((await infra.listTools()).tools.map((t) => t.name).sort()).toEqual(['infra_claim_step', 'infra_list_sources', 'record_infra_verification', 'report_infra_snapshot', 'report_infra_step'])
+    expect((await infra.listTools()).tools.map((t) => t.name).sort()).toEqual([
+      'infra_claim_step',
+      'infra_list_sources',
+      'infra_ssh_claim',
+      'infra_ssh_register_key',
+      'record_infra_verification',
+      'report_infra_snapshot',
+      'report_infra_ssh_job',
+      'report_infra_step',
+    ])
     expect(await ok(infra, 'infra_list_sources', {})).toEqual({ sources: [] })
     // Without infra-apply (and 1.29+), no change step is ever handed out.
     expect(await ok(infra, 'infra_claim_step', {})).toEqual({ step: null })

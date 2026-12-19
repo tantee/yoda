@@ -55,7 +55,16 @@ export const RUNNER_OWN_TOOLS = ['record_convention', 'request_tool_approval', '
 export const RUNNER_ONLY_TOOL_RULES = (): string[] => [...RUNNER_OWN_TOOLS, ...INFRA_RUNNER_TOOLS].map((t) => `mcp__yoda__${t}`)
 
 /** Core's collector tools (1.23+): an infra runner's own, called by `yoda-runner` itself and never by an agent. */
-export const INFRA_RUNNER_TOOLS = ['infra_list_sources', 'report_infra_snapshot', 'infra_claim_step', 'report_infra_step', 'record_infra_verification'] as const
+export const INFRA_RUNNER_TOOLS = [
+  'infra_list_sources',
+  'report_infra_snapshot',
+  'infra_claim_step',
+  'report_infra_step',
+  'record_infra_verification',
+  'infra_ssh_register_key',
+  'infra_ssh_claim',
+  'report_infra_ssh_job',
+] as const
 
 /**
  * Core's plan tool for infra change tasks (core 1.29+): the agent records the plan it prepared. Allowed only in an
@@ -244,6 +253,18 @@ export const InfraConfig = z
     apply: z.boolean().default(false),
     /** How often to ask core for a change step when `apply` is on. */
     stepSeconds: z.number().int().min(5).max(600).default(30),
+    /**
+     * Server operations over SSH (core 1.101+): this runner opens the credentials sealed to its own key and runs
+     * read-only fact runs, host key scans and key generation for its site. Off by default; core also needs the
+     * runner's `infra-ssh` capability and an admin's confirmation of the key's fingerprint.
+     */
+    ssh: z.boolean().default(false),
+    /** How often to ask core for an SSH job when `ssh` is on. */
+    sshSeconds: z.number().int().min(5).max(600).default(15),
+    /** The runner's sealing key (X25519, a 0600 file made on first start). Default: next to the config, per instance. */
+    sshKeyFile: localPath.optional(),
+    /** Hosts at once in one fact run. */
+    sshParallel: z.number().int().min(1).max(8).default(4),
   })
   .strict()
 export type InfraConfig = z.infer<typeof InfraConfig>
@@ -443,6 +464,8 @@ export const RunnerConfig = z.object({
 export type RunnerConfig = z.infer<typeof RunnerConfig>
 
 export const defaultConfigPath = () => join(homedir(), '.config', 'yoda-runner', 'config.json')
+/** Where an instance's SSH sealing key lives unless `infra.sshKeyFile` says otherwise. */
+export const defaultSshKeyPath = (instance: string) => join(homedir(), '.config', 'yoda-runner', `infra-ssh-${instance}.key.json`)
 export const DEFAULT_WORK_ROOT = '~/.local/share/yoda-runner'
 
 /** Config errors name the field and the problem only: never a value (the token could be one). */
