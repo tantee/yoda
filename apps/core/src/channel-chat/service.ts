@@ -721,6 +721,11 @@ async function renderReply(deps: ChannelChatDeps, me: Me, channel: ChatChannel, 
       line = { th: `พบเครื่อง ${c.assetIds.length} เครื่อง ดูรายการได้ในแชตบนเว็บ`, en: `${c.assetIds.length} server(s) found`, url: `${portal}/chat` }
     } else if (c.type === 'server_facts') {
       line = { th: 'เริ่มสำรวจเครื่องแล้ว (อ่านอย่างเดียว) ดูผลได้ในแชตบนเว็บ', en: 'Read-only fact run started', url: `${portal}/chat` }
+    } else if (c.type === 'server_plan') {
+      // Server operations phase 2 (1.103.0): plans are approved and started on the web only, never from LINE/Telegram.
+      line = { th: 'แผนงานบนเครื่องพร้อมให้ตรวจ อนุมัติได้บนเว็บเท่านั้น', en: 'Server plan ready for review (approve on the web)', url: `${portal}/infra/ops/plans/${c.planId}` }
+    } else if (c.type === 'server_run') {
+      line = { th: 'งานบนเครื่องจบแล้ว ดูสรุปและบันทึกได้บนเว็บ', en: 'Server run finished', url: `${portal}/infra/ops/runs/${c.runId}` }
     } else if (c.type === 'timesheet_logged') {
       // บันทึกงาน (1.66.0): the rows saved, the total, the sheet link and an undo button (D3).
       const rows = c.rows.map((r) => `• ${r.date} ${minutesToHours(r.minutes)} ชม. ${r.label}`)

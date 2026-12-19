@@ -43,7 +43,7 @@ export function isPackageName(ecosystem: 'npm' | 'maven', name: string): boolean
 }
 
 /** An npm name (`@scope/name`) or a Maven coordinate (`groupId:artifactId`). */
-export const PackageName = z
+export const ProjectPackageName = z
   .string()
   .trim()
   .min(1)
@@ -188,7 +188,7 @@ export type ProjectSurface = z.infer<typeof ProjectSurface>
 export const ProjectSurfacePatch = z
   .object({
     /** Packages added by hand (the detected ones stay). */
-    manualPackages: z.array(z.object({ ecosystem: PackageEcosystem, name: PackageName })).max(50),
+    manualPackages: z.array(z.object({ ecosystem: PackageEcosystem, name: ProjectPackageName })).max(50),
     hiddenPackages: z.array(z.string().max(214)).max(100),
     contractGlobs: z.array(ContractGlobs).max(20),
     openToConsumers: z.boolean(),
@@ -219,7 +219,7 @@ export const RelationDeclare = z.object({
   providerProjectId: uuid,
   kind: RelationKind,
   /** For `uses_library`: which of the provider's packages (optional; the detection fills the versions). */
-  packages: z.array(PackageName).max(20).optional(),
+  packages: z.array(ProjectPackageName).max(20).optional(),
 })
 export type RelationDeclare = z.infer<typeof RelationDeclare>
 

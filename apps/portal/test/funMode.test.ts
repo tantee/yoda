@@ -251,6 +251,8 @@ describe('the gimmick stays on its own surfaces', () => {
       'app/pages/infra/sources.vue infra-sources-admin-only': 'none',
       'app/pages/infra/sources.vue infra-sources-empty': 'none',
       // 1.101.0: the server credential vault (a whole-page lock, and the credential list's empty state)
+      // 1.103.0: the server operations list
+      'app/pages/infra/ops/index.vue infra-ops-empty': 'none',
       'app/pages/infra/vault.vue infra-vault-no-access': 'none',
       "app/pages/infra/vault.vue t('infra.vault.empty')": 'none',
       'app/components/infra/ChangeHistory.vue infra-changes-empty': 'none',
@@ -403,6 +405,9 @@ describe('the gimmick stays on its own surfaces', () => {
       'app/components/project/AiSettings.vue SkeletonList': 'quiet',
       'app/components/infra/Tab.vue SkeletonList': 'quiet',
       'app/components/infra/ChangeHistory.vue SkeletonList': 'quiet',
+      // 1.103.0: the server operations list is a page; the run log is a section of the plan and run pages
+      'app/pages/infra/ops/index.vue SkeletonList': 'caption',
+      'app/components/infra/ServerRunLog.vue SkeletonList': 'quiet',
       'app/components/infra/ServerTab.vue SkeletonDetail': 'quiet',
       'app/pages/infra/vault.vue SkeletonList #2': 'quiet',
       'app/pages/work-items/[id].vue SkeletonList #2': 'quiet',

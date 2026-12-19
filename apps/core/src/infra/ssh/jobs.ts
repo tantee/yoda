@@ -2,6 +2,7 @@ import {
   FACT_SCHEMAS,
   INFRA_SSH_JOB_TIMEOUT_MINUTES,
   INFRA_SSH_RUNNER_VERSION,
+  OPS_JOB_STALE_MINUTES,
   type BundleHost,
   type FactRunInput,
   type FactSet,
@@ -15,7 +16,7 @@ import {
   olderVersion,
   targetAllowed,
 } from '@yoda/shared'
-import { and, asc, desc, eq, inArray, lt, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, lt, notInArray, or, sql } from 'drizzle-orm'
 import { HttpError, forbidden, invalidState, notFound } from '../../auth/plugin.js'
 import type { Db, Tx } from '../../db/client.js'
 import { infraAssets, infraCredentialSeals, infraCredentials, infraHostKeys, infraRunnerKeys, infraSites, infraSshHosts, infraSshJobs, people, runners } from '../../db/schema.js'
@@ -26,6 +27,7 @@ import { canManageCredentials, cannotOperate, inScope, normalizeTags, opsAudit }
 import { findingsOf, storeFacts } from './facts.js'
 import { completeScan, markHostKeyChanged, sendsPassword, sshHostViews } from './hosts.js'
 import { completeGenerate, completeReseal, failGenerate, sealKeys } from './vault.js'
+import { applyOpsReport, buildOpsJob, isOpsKind, opsJobActive, opsJobDropped, takeDropReason, opsJobEnded } from './ops.js'
 
 /**
  * Jobs an infra runner of a site runs (§5, §6): plain code there, no model. Core hands a runner only seals made for
@@ -89,12 +91,23 @@ async function sshRunner(db: Conn, rc: RunnerCtx): Promise<{ siteId: string; fin
 /** Jobs a runner took and never reported on fail after the timeout (the runner went away). */
 async function expireStale(ctx: WorkCtx): Promise<void> {
   const cutoff = new Date(Date.now() - INFRA_SSH_JOB_TIMEOUT_MINUTES * 60_000)
+  // Phase 2 jobs run long (an upgrade, a reboot): they report before each step, and count from their last sign of life.
+  const opsCutoff = new Date(Date.now() - OPS_JOB_STALE_MINUTES * 60_000)
   const stale = await ctx.tx
     .update(infraSshJobs)
     .set({ status: 'failed', error: 'timed_out', finishedAt: new Date() })
-    .where(and(eq(infraSshJobs.status, 'running'), lt(infraSshJobs.claimedAt, cutoff)))
+    .where(
+      and(
+        eq(infraSshJobs.status, 'running'),
+        or(
+          and(notInArray(infraSshJobs.kind, ['ops_check', 'ops_run']), lt(infraSshJobs.claimedAt, cutoff)),
+          and(inArray(infraSshJobs.kind, ['ops_check', 'ops_run']), sql`coalesce(${infraSshJobs.heartbeatAt}, ${infraSshJobs.claimedAt}) < ${opsCutoff.toISOString()}::timestamptz`),
+        ),
+      ),
+    )
     .returning()
   for (const j of stale) {
+    if (isOpsKind(j.kind)) await opsJobEnded(ctx, j, 'timed_out')
     if (j.kind === 'generate_key') await failGenerate(ctx, String(j.payload.credentialId))
     await opsAudit(ctx.tx, { actorId: null, actorKind: 'system', siteId: j.siteId, jobId: j.id, runnerId: j.runnerId, action: 'infra.job.timed_out', summary: `งาน ${j.kind} ไม่มีผลภายใน ${INFRA_SSH_JOB_TIMEOUT_MINUTES} นาที` })
   }
@@ -201,6 +214,9 @@ export async function claimSshJob(deps: WorkDeps, rc: RunnerCtx): Promise<SshJob
       if (built === 'later') continue
       if (built === 'nothing') {
         await ctx.tx.update(infraSshJobs).set({ status: 'failed', error: 'nothing_to_do', finishedAt: new Date() }).where(eq(infraSshJobs.id, job.id))
+        // A dry run or batch with no host left to send: its plan or run hears why.
+        // (`plan_context_changed`: a host no longer fits the approved plan — M2.)
+        if (isOpsKind(job.kind)) await opsJobDropped(ctx, { ...job, status: 'failed' }, takeDropReason(job.id) ?? 'no_host_ready')
         continue
       }
       await ctx.tx.update(infraSshJobs).set({ status: 'running', runnerId: rc.runner.id, claimedAt: new Date() }).where(eq(infraSshJobs.id, job.id))
@@ -235,6 +251,12 @@ async function buildJob(ctx: WorkCtx, rc: RunnerCtx, job: JobRow, fingerprint: s
       }
       return job.kind === 'facts' ? { id: job.id, kind: 'facts', sets: job.sets as FactSet[], hosts, skipped } : { id: job.id, kind: 'test_login', hosts, skipped }
     }
+    case 'ops_check':
+    case 'ops_run':
+      return buildOpsJob(ctx.tx, rc, job, async (j, requester) => {
+        const b = await bundleHosts(ctx.tx, j, fingerprint, requester)
+        return { hosts: b.hosts, skipped: b.skipped }
+      })
     case 'reseal': {
       const wanted = (job.payload.credentialIds as string[] | undefined) ?? []
       const creds = wanted.length ? await ctx.tx.select().from(infraCredentials).where(and(inArray(infraCredentials.id, wanted), eq(infraCredentials.status, 'active'))) : []
@@ -264,8 +286,10 @@ async function buildJob(ctx: WorkCtx, rc: RunnerCtx, job: JobRow, fingerprint: s
  * timeout stops the rest of a run).
  */
 export async function sshJobActive(db: Conn, rc: RunnerCtx, jobId: string): Promise<boolean> {
-  const [job] = await db.select({ status: infraSshJobs.status, runnerId: infraSshJobs.runnerId }).from(infraSshJobs).where(eq(infraSshJobs.id, jobId))
-  return !!job && job.runnerId === rc.runner.id && job.status === 'running'
+  const [job] = await db.select().from(infraSshJobs).where(eq(infraSshJobs.id, jobId))
+  if (!job || job.runnerId !== rc.runner.id || job.status !== 'running') return false
+  // Phase 2: a run someone stopped says no before the next step (and the question is a sign of life).
+  return isOpsKind(job.kind) ? opsJobActive(db, job) : true
 }
 
 /**
@@ -281,11 +305,12 @@ export async function cancelJobsUsing(ctx: WorkCtx, credentialId: string, reason
   const hit = live.filter((j) => {
     if (j.kind === 'generate_key') return j.payload.credentialId === credentialId
     if (j.kind === 'reseal') return ((j.payload.credentialIds as string[] | undefined) ?? []).includes(credentialId)
-    if (j.kind === 'facts' || j.kind === 'test_login') return j.assetIds.some((id) => hostIds.includes(id))
+    if (j.kind === 'facts' || j.kind === 'test_login' || isOpsKind(j.kind)) return j.assetIds.some((id) => hostIds.includes(id))
     return false
   })
   for (const j of hit) {
     await ctx.tx.update(infraSshJobs).set({ status: 'cancelled', error: reason, finishedAt: new Date() }).where(eq(infraSshJobs.id, j.id))
+    if (isOpsKind(j.kind)) await opsJobEnded(ctx, { ...j, status: 'cancelled' }, reason)
     await opsAudit(ctx.tx, { actorId: ctx.actorId, actorKind: ctx.actorKind === 'person' ? 'person' : 'system', siteId: j.siteId, jobId: j.id, credentialId, action: 'infra.job.cancelled', summary: `ยกเลิกงาน ${j.kind} (${reason})` })
   }
   return hit.map((j) => j.id)
@@ -297,6 +322,16 @@ export async function reportSshJob(deps: WorkDeps, rc: RunnerCtx, input: ReportS
     const [job] = await ctx.tx.select().from(infraSshJobs).where(eq(infraSshJobs.id, input.jobId)).for('update')
     if (!job || job.runnerId !== rc.runner.id) throw notFound()
     if (job.kind !== input.kind) throw new HttpError(400, { error: 'bad_request', reason: 'kind' })
+    // Phase 2: a dry run or a batch. Its steps are kept even when the job was cancelled meanwhile (they happened).
+    if (input.kind === 'ops_check' || input.kind === 'ops_run') {
+      if (job.status !== 'running' && job.status !== 'cancelled') throw invalidState('job_not_running')
+      const { status } = await applyOpsReport(ctx, rc, job, input)
+      if (job.status === 'running') {
+        await ctx.tx.update(infraSshJobs).set({ status, result: { hosts: input.hosts }, error: input.ok ? null : (input.error ?? 'failed').slice(0, 300), finishedAt: new Date() }).where(eq(infraSshJobs.id, job.id))
+        await opsAudit(ctx.tx, { actorId: null, actorKind: 'runner', runnerId: rc.runner.id, siteId: job.siteId, jobId: job.id, action: `infra.job.${status}`, summary: `${job.kind}: ${status}` })
+      }
+      return { status: job.status === 'cancelled' ? 'cancelled' : status }
+    }
     // Re-review N5: a job cancelled while it ran (a revoke) stays cancelled, but a host key change seen before the
     // cancel still stops the host and alerts its owners. Nothing else from the report is kept.
     if (job.status === 'cancelled' && (input.kind === 'facts' || input.kind === 'test_login')) {
