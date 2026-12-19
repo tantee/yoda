@@ -179,6 +179,7 @@ const KINDS: Record<string, { kind: string; generic: string }> = {
   web_search: { kind: 'web', generic: 'ค้นเว็บ' },
   fetch_url: { kind: 'web', generic: 'อ่านหน้าเว็บ' },
   find_project: { kind: 'project', generic: 'ค้นหาโครงการ' },
+  find_projects: { kind: 'project', generic: 'ค้นทำเนียบโครงการ' },
   ask_project_choice: { kind: 'project', generic: 'ถามว่าเป็นโครงการไหน' },
   set_focus_project: { kind: 'project', generic: 'ตั้งโครงการของแชต' },
   propose_new_project: { kind: 'propose', generic: 'เตรียมโครงการใหม่' },
@@ -228,6 +229,8 @@ export function stepLabel(name: string, input: unknown, generic = false): { kind
         return `อ่านหน้าเว็บ ${hostOf(i.url)}`
       case 'find_project':
         return `ค้นหาโครงการ: ${str(i.query ?? i.name)}`
+      case 'find_projects':
+        return `ค้นทำเนียบโครงการ: ${str(i.query)}`
       case 'propose_agent_task':
         return `ส่งงานให้ runner: ${str(i.goal, 60)}`
       case 'past_decisions':

@@ -206,6 +206,12 @@ export function gitlabRoutes(app: FastifyInstance): void {
     } catch (err) {
       console.error(`jobs: failed to send gitlab-env-sync ${row.id}`, err)
     }
+    // Work across projects (1.104.0): what the new repository publishes and uses (relation suggestions).
+    try {
+      await app.deps.jobs.send('relations-scan', { id: `now:${id}` })
+    } catch (err) {
+      console.error(`jobs: failed to send relations-scan ${id}`, err)
+    }
     return reply.status(201).send(toRepo(row, { id: conn.row.id, slug: conn.row.slug, name: conn.row.name, type: conn.row.type }))
   })
 
@@ -300,6 +306,8 @@ export function gitlabRoutes(app: FastifyInstance): void {
           payload: { repoIds: [...after].sort(), added: [], removed: [repoId], unlinked: true },
         })
       }
+      // Work across projects (1.104.0): what the project publishes and uses without that repository.
+      ctx.jobs.push({ name: 'relations-scan', id: `now:${id}` })
       return latestMergedMrs(tx, linked.map((l) => l.id))
     })
     await queueMrEffects(effects)

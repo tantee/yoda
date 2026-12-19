@@ -61,6 +61,9 @@ import { topUpSeries } from '../meetings/series.js'
 import { timesheetReminders } from '../timesheet/reminders.js'
 import { importRunnerTask } from '../workspace/screens.js'
 import { hrDeadlineReminders } from '../staff/cycles.js'
+import { refreshSuggestions, scanProject } from '../relations/service.js'
+import { projects } from '../db/schema.js'
+import { and, eq } from 'drizzle-orm'
 
 /** Registers every job handler on `deps.jobs` (server.ts with pg-boss, tests with InlineJobQueue). */
 export async function registerJobHandlers(deps: Pick<AppDeps, 'db' | 'ai' | 'bus' | 'jobs' | 'config' | 'gitlab' | 'mailTransport' | 'storage' | 'settings'> & Partial<Pick<AppDeps, 'outbound'>>): Promise<void> {
@@ -140,6 +143,21 @@ export async function registerJobHandlers(deps: Pick<AppDeps, 'db' | 'ai' | 'bus
   await deps.jobs.work('request-deferred-due', async () => {
     const n = await returnDueDeferred(deps)
     if (n) console.info(`request-deferred-due: ${n} request(s) back in the inbox`)
+  })
+  // Work across projects (1.104.0): what a project's repositories publish and use; then every relation suggestion.
+  // `now:<project>`: a look a person asked for (scan now, a repository linked) has its own singleton key, so a push's
+  // delayed look queued for the same project does not absorb it (re-review of PR #211, nit).
+  // One look per project at a time (R2): a look that finds another one of the project running waits for it.
+  await deps.jobs.work('relations-scan', async (run) => {
+    await scanProject(deps, run.id.replace(/^now:/, ''), { signal: run.signal, wait: true })
+  })
+  await deps.jobs.work('relations-refresh', async () => {
+    await refreshSuggestions(deps)
+  })
+  await deps.jobs.work('relations-weekly', async () => {
+    const rows = await deps.db.select({ id: projects.id }).from(projects).where(and(eq(projects.status, 'active'), eq(projects.kind, 'project')))
+    for (const p of rows) await deps.jobs.send('relations-scan', { id: p.id })
+    if (rows.length) console.info(`relations-weekly: queued ${rows.length} project look(s)`)
   })
   await deps.jobs.work('gitlab-issue-sync', (run) => syncIssues(deps, run))
   await deps.jobs.work('gitlab-mr-effect', (run) => runMrEffect(deps, run))

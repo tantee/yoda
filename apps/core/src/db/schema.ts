@@ -26,6 +26,13 @@ import {
 /** Binary columns (sealed secrets, small images). */
 const bytea = customType<{ data: Buffer; driverData: Buffer }>({ dataType: () => 'bytea' })
 import {
+  type ContractGlobs,
+  type DetectedRepo,
+  type PackageEcosystem,
+  type RelationEvidence,
+  type RelationWhat,
+  RelationKind,
+  RelationState,
   type ProjectLanguage,
   type ProjectTriage,
   type RequestSourceRef,
@@ -6464,3 +6471,71 @@ export const serverRunSteps = pgTable(
     index('server_run_steps_run_idx').on(t.runId, t.assetId, t.id),
   ],
 )
+
+/**
+ * Work across projects phase A (docs/design/2026-12-19-cross-project.md §4, §12; 1.104.0): how two projects depend on
+ * each other. One provider (B) and one consumer (A); a `related` link keeps the lower project id as the consumer. One
+ * row per pair and kind: a suggestion, a dismissal, a proposal, an active relation and its end are states of that row.
+ */
+export const projectRelations = pgTable(
+  'project_relations',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    consumerProjectId: uuid('consumer_project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    providerProjectId: uuid('provider_project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    kind: text('kind').notNull(),
+    state: text('state').notNull(),
+    /** The project whose PM declared it (the other side accepts); null while it is only Yoda's suggestion. */
+    declaredBy: uuid('declared_by').references(() => projects.id, { onDelete: 'set null' }),
+    what: jsonb('what').$type<RelationWhat>().notNull().default(sql`'{"packages":[],"endpoints":[]}'::jsonb`),
+    evidence: jsonb('evidence').$type<RelationEvidence[]>().notNull().default(sql`'[]'::jsonb`),
+    /** A digest of the evidence when it was dismissed: the suggestion comes back only when the evidence changes. */
+    evidenceHash: text('evidence_hash'),
+    /** The provider's contacts for this relation; empty = the provider's default contacts. */
+    contacts: uuid('contacts').array().notNull().default(sql`'{}'::uuid[]`),
+    /** D7, D10 (phases C and D): set by the provider's PM; off by default. */
+    allowFullRead: boolean('allow_full_read').notNull().default(false),
+    allowContrib: boolean('allow_contrib').notNull().default(false),
+    /** Why it was declined, dismissed or ended. */
+    reason: text('reason'),
+    createdBy: uuid('created_by').references(() => people.id, { onDelete: 'set null' }),
+    confirmedBy: uuid('confirmed_by').references(() => people.id, { onDelete: 'set null' }),
+    endedBy: uuid('ended_by').references(() => people.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    unique('project_relations_pair_kind_unique').on(t.consumerProjectId, t.providerProjectId, t.kind),
+    check('project_relations_kind_check', sql`${t.kind} in (${list(RelationKind.options)})`),
+    check('project_relations_state_check', sql`${t.state} in (${list(RelationState.options)})`),
+    check('project_relations_two_projects_check', sql`${t.consumerProjectId} <> ${t.providerProjectId}`),
+    check('project_relations_related_order_check', sql`${t.kind} <> 'related' OR ${t.consumerProjectId} < ${t.providerProjectId}`),
+    index('project_relations_provider_idx').on(t.providerProjectId),
+  ],
+)
+
+/**
+ * What a project publishes for other projects and its directory settings (§4.5, §8.1), with what the last look at its
+ * repositories found (`detected`, plain code, no AI: manifests, codegen settings, API addresses, GraphQL type names).
+ */
+export const projectSurfaces = pgTable('project_surfaces', {
+  projectId: uuid('project_id')
+    .primaryKey()
+    .references(() => projects.id, { onDelete: 'cascade' }),
+  /** Packages its PM added by hand (`{ ecosystem, name }`), and detected ones the PM hid (names). */
+  manualPackages: jsonb('manual_packages').$type<{ ecosystem: PackageEcosystem; name: string }[]>().notNull().default(sql`'[]'::jsonb`),
+  hiddenPackages: text('hidden_packages').array().notNull().default(sql`'{}'::text[]`),
+  contractGlobs: jsonb('contract_globs').$type<ContractGlobs[]>().notNull().default(sql`'[]'::jsonb`),
+  /** D2: relations from library consumers are active without the PM's confirmation. */
+  openToConsumers: boolean('open_to_consumers').notNull().default(false),
+  /** D5: shown in the directory to members and admins only, never suggested. */
+  unlisted: boolean('unlisted').notNull().default(false),
+  defaultContacts: uuid('default_contacts').array().notNull().default(sql`'{}'::uuid[]`),
+  detected: jsonb('detected').$type<DetectedRepo[]>().notNull().default(sql`'[]'::jsonb`),
+  scannedAt: timestamp('scanned_at', { withTimezone: true }),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+})
