@@ -2,10 +2,11 @@ import type { FastifyInstance } from 'fastify'
 import { WORKSPACE_TEAM_MAX, type LiveEvent, type Task, type WorkItemDetail, type WorkspaceCandidate, type WorkspaceFullView, type WorkspacePresence } from '@yoda/shared'
 import { and, eq, isNull, sql } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { events, notifications, projects, tasks, workspaceMembers, workspaceScreenLocks, workspaces } from '../src/db/schema.js'
+import { events, notifications, projects, taskTeammates, taskTeams, tasks, workspaceScreenLocks, workspaces } from '../src/db/schema.js'
 import { InlineJobQueue } from '../src/jobs/queue.js'
 import { LiveBus } from '../src/live/bus.js'
-import { closeExpired, notifyMentions, resetPresence, stopTurns, trackTurn } from '../src/workspace/team.js'
+import { notifyMentions, resetPresence, stopTurns, trackTurn } from '../src/workspace/team.js'
+import { closeExpired } from '../src/work/teammates.js'
 import { resetDb, testConfig, testDb, seedWorkflow193 } from './helpers.js'
 import { acceptStepAdvance, auth, withRev, login, makeApp, type Who } from './support.js'
 
@@ -85,6 +86,18 @@ async function workspace(projectId?: string): Promise<{ projectId: string; itemI
   return { projectId: p, itemId, taskId: t.id, ws: (added.json() as { workspace: WorkspaceFullView }).workspace }
 }
 
+/** 1.105.0: the team of a task's slot, and its member rows (removed ones too). */
+async function teamOf(taskId: string) {
+  const db = await testDb()
+  const [t] = await db.select().from(tasks).where(eq(tasks.id, taskId))
+  const [team] = await db.select().from(taskTeams).where(and(eq(taskTeams.workItemId, t!.workItemId), eq(taskTeams.templateTaskKey, t!.templateTaskKey)))
+  return team ?? null
+}
+async function teamRows(taskId: string) {
+  const team = await teamOf(taskId)
+  return team ? (await testDb()).select().from(taskTeammates).where(eq(taskTeammates.teamId, team.id)) : []
+}
+
 const view = async (who: Who, id: string): Promise<WorkspaceFullView> => {
   const res = await call(who, 'GET', `/workspaces/${id}`)
   expect(res.statusCode, res.body).toBe(200)
@@ -152,10 +165,11 @@ describe('workspace teammates', { timeout: 60_000 }, () => {
     expect((await call(ba, 'POST', `/workspaces/${ws.id}/agree`, { n: v.headN })).statusCode).toBe(200)
 
     const db = await testDb()
-    const note = (await db.select().from(notifications).where(eq(notifications.personId, dev.id))).find((n) => n.link === `/workspaces/${ws.id}`)
+    // 1.105.0: the team is the task's; the notice links to the task page (its workspace opens there).
+    const note = (await db.select().from(notifications).where(eq(notifications.personId, dev.id))).find((n) => n.link === `/todo/${ws.taskId}`)
     expect(note).toMatchObject({ kind: 'workspace_team', body: 'ช่วยทำหน้าจอนัดหน่อย' })
     expect(note!.title).toContain('นัดตรวจติดตามออนไลน์')
-    const ev = await db.select().from(events).where(and(eq(events.type, 'workspace.member_added'), sql`${events.payload}->>'workspaceId' = ${ws.id}`))
+    const ev = await db.select().from(events).where(and(eq(events.type, 'task.teammate_added'), eq(events.taskId, ws.taskId!), sql`${events.payload}->'workspaceIds' ? ${ws.id}`))
     expect(ev).toHaveLength(1)
   })
 
@@ -220,7 +234,7 @@ describe('workspace teammates', { timeout: 60_000 }, () => {
     // A teammate leaves on their own; removing again is a 404.
     expect((await call(qa, 'DELETE', `/workspaces/${ws.id}/members/${qa.id}`)).statusCode).toBe(204)
     expect((await call(ba, 'DELETE', `/workspaces/${ws.id}/members/${qa.id}`)).statusCode).toBe(404)
-    const rows = await db.select().from(workspaceMembers).where(eq(workspaceMembers.workspaceId, ws.id))
+    const rows = await teamRows(ws.taskId!)
     expect(rows.map((r) => [r.personId, r.removedReason]).sort()).toEqual([[dev.id, 'removed'], [qa.id, 'left']].sort())
     // They can be added again (a new row).
     expect((await add(ba, ws.id, dev.id)).statusCode).toBe(200)
@@ -284,8 +298,8 @@ describe('workspace teammates', { timeout: 60_000 }, () => {
     expect(days).toBeLessThanOrEqual(7)
     expect(v.team.members.some((m) => m.personId === dev.id)).toBe(false)
     const db = await testDb()
-    const ev = await db.select().from(events).where(eq(events.type, 'workspace.owner_changed'))
-    expect(ev.at(-1)!.payload).toMatchObject({ workspaceId: ws.id, from: ba.id, to: dev.id, kept: true })
+    const ev = await db.select().from(events).where(eq(events.type, 'task.team_owner_changed'))
+    expect(ev.at(-1)!.payload).toMatchObject({ workspaceIds: [ws.id], from: ba.id, to: dev.id, kept: true })
 
     // The new owner keeps them with no end.
     const keep = await call(dev, 'POST', `/workspaces/${ws.id}/members/${ba.id}`, { action: 'keep' })
@@ -295,17 +309,16 @@ describe('workspace teammates', { timeout: 60_000 }, () => {
     // A previous owner whose days ran out is not a teammate any more (qa: not a role editor).
     expect((await call(pm, 'POST', `/tasks/${taskId}/assign`, { personId: qa.id })).statusCode).toBe(200)
     expect((await call(pm, 'POST', `/tasks/${taskId}/assign`, { personId: ba.id })).statusCode).toBe(200)
-    const rows = await db.select().from(workspaceMembers).where(and(eq(workspaceMembers.workspaceId, ws.id), eq(workspaceMembers.personId, qa.id)))
+    const rows = (await teamRows(taskId)).filter((r) => r.personId === qa.id)
     expect(rows.at(-1)!.keptUntil).not.toBeNull()
     expect((await view(qa, ws.id)).access).toBe('teammate')
-    await db.update(workspaceMembers).set({ keptUntil: sql`now() - interval '1 minute'` }).where(eq(workspaceMembers.personId, qa.id))
+    await db.update(taskTeammates).set({ keptUntil: sql`now() - interval '1 minute'` }).where(eq(taskTeammates.personId, qa.id))
     expect((await view(qa, ws.id)).access).toBe('viewer')
     expect((await edit(qa, ws.id, (await view(ba, ws.id)).headN)).statusCode).toBe(403)
     // ... and can be added again.
     expect((await add(ba, ws.id, qa.id)).statusCode).toBe(200)
-    // The workspace remembers its owner.
-    const [row] = await db.select({ ownerId: workspaces.ownerId }).from(workspaces).where(eq(workspaces.id, ws.id))
-    expect(row!.ownerId).toBe(ba.id)
+    // The task's team remembers its owner.
+    expect((await teamOf(taskId))!.ownerId).toBe(ba.id)
   })
 
   it('security review of #193, B1: reassigning again and again, after a kept row expired too, never fails; one open row each', async () => {
@@ -315,8 +328,9 @@ describe('workspace teammates', { timeout: 60_000 }, () => {
       const r = await call(pm, 'POST', `/tasks/${taskId}/assign`, { personId: who.id })
       expect(r.statusCode, r.body).toBe(200)
     }
-    const open = async (who: Who) => db.select().from(workspaceMembers).where(and(eq(workspaceMembers.workspaceId, ws.id), eq(workspaceMembers.personId, who.id), isNull(workspaceMembers.removedAt)))
-    const expire = (who: Who) => db.update(workspaceMembers).set({ keptUntil: sql`now() - interval '1 minute'` }).where(and(eq(workspaceMembers.personId, who.id), isNull(workspaceMembers.removedAt)))
+    const team = async () => (await teamOf(taskId))!.id
+    const open = async (who: Who) => db.select().from(taskTeammates).where(and(eq(taskTeammates.teamId, await team()), eq(taskTeammates.personId, who.id), isNull(taskTeammates.removedAt)))
+    const expire = (who: Who) => db.update(taskTeammates).set({ keptUntil: sql`now() - interval '1 minute'` }).where(and(eq(taskTeammates.personId, who.id), isNull(taskTeammates.removedAt)))
     // A (ba) -> B (dev): A kept. A's days run out. B -> A: A owns it again. A -> C (qa): A kept again.
     await assign(dev)
     await expire(ba)
@@ -332,13 +346,12 @@ describe('workspace teammates', { timeout: 60_000 }, () => {
     await assign(dev)
     for (const who of [ba, dev, qa]) expect((await open(who)).length).toBeLessThanOrEqual(1)
     expect((await open(ba))[0]!.keptUntil).not.toBeNull()
-    const [row] = await db.select({ ownerId: workspaces.ownerId }).from(workspaces).where(eq(workspaces.id, ws.id))
-    expect(row!.ownerId).toBe(dev.id)
+    expect((await teamOf(taskId))!.ownerId).toBe(dev.id)
     // The nightly sweep ends rows whose days ran out.
     await expire(ba)
     expect(await closeExpired(db)).toBeGreaterThanOrEqual(1)
     expect(await open(ba)).toHaveLength(0)
-    expect(await db.select().from(workspaceMembers).where(and(eq(workspaceMembers.personId, ba.id), eq(workspaceMembers.removedReason, 'expired')))).not.toHaveLength(0)
+    expect(await db.select().from(taskTeammates).where(and(eq(taskTeammates.personId, ba.id), eq(taskTeammates.removedReason, 'expired')))).not.toHaveLength(0)
   })
 
   it('security review of #193, M2: a person whose task was taken away (role removed) does not come back as a kept teammate', async () => {
@@ -347,7 +360,7 @@ describe('workspace teammates', { timeout: 60_000 }, () => {
     // The PM takes the BA role from ba: their task is unassigned, and the workspace has no owner.
     expect((await call(admin, 'PUT', `/projects/${projectId}/members/${ba.id}`, { roles: ['DEV'] })).statusCode).toBe(200)
     expect((await db.select({ assigneeId: tasks.assigneeId }).from(tasks).where(eq(tasks.id, taskId)))[0]!.assigneeId).toBeNull()
-    expect((await db.select({ ownerId: workspaces.ownerId }).from(workspaces).where(eq(workspaces.id, ws.id)))[0]!.ownerId).toBeNull()
+    expect((await teamOf(taskId))!.ownerId).toBeNull()
     // Later the task goes to someone else: ba is not brought back.
     expect((await call(admin, 'PUT', `/projects/${projectId}/members/${dev.id}`, { roles: ['DEV', 'BA'] })).statusCode).toBe(200)
     const r = await call(pm, 'POST', `/tasks/${taskId}/assign`, { personId: dev.id })
@@ -437,8 +450,8 @@ describe('workspace teammates', { timeout: 60_000 }, () => {
   it('1.99.2: a workspace opened before 1.98.0 (no owner recorded, no member rows) shows in full to its owner', async () => {
     const { ws } = await workspace()
     const db = await testDb()
-    await db.delete(workspaceMembers).where(eq(workspaceMembers.workspaceId, ws.id))
-    await db.update(workspaces).set({ ownerId: null, turnPersonId: null, turnStartedAt: null }).where(eq(workspaces.id, ws.id))
+    await db.delete(taskTeams)
+    await db.update(workspaces).set({ turnPersonId: null, turnStartedAt: null }).where(eq(workspaces.id, ws.id))
     const v = await view(ba, ws.id)
     expect(v).toMatchObject({ access: 'owner', canEdit: true, headN: ws.headN })
     expect(v.model).toBeTruthy()

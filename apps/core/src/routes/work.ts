@@ -19,17 +19,21 @@ import {
   WorkItemSendBack,
   TaskTestsOverride,
   WorkItemSwitchWorkflow,
+  TaskTeammateInput,
+  TaskTeammatePatch,
   type Me,
 } from '@yoda/shared'
 import type { FastifyInstance } from 'fastify'
 import { eq } from 'drizzle-orm'
 import { z } from 'zod'
 import { workItems } from '../db/schema.js'
-import { notFound, requireSignedIn, requireStaff } from '../auth/plugin.js'
+import { HttpError, notFound, requireSignedIn, requireStaff } from '../auth/plugin.js'
 import { requireDirectStart } from '../requests/service.js'
 import { getDiscussion } from '../discussions/queries.js'
 import { raiseFromTask } from '../discussions/service.js'
 import { runWork, type WorkCtx } from '../work/context.js'
+import { addTaskTeammate, changeTaskTeammate, getTaskTeam, markTeamSeen, removeTaskTeammate, taskTeamCandidates, teammateGone } from '../work/teammates.js'
+import { RateLimiter } from '../settings/rate-limit.js'
 import { setTaskTextOnly } from '../runners/text-only.js'
 import { sendReviewComments, sendState } from '../work/followups.js'
 import { reviewCommentsOf } from '../work/review-comments.js'
@@ -64,6 +68,11 @@ import {
 } from '../work/queries.js'
 
 const IdParams = z.object({ id: z.string().uuid() })
+const PersonParams = z.object({ id: z.string().uuid(), personId: z.string().uuid() })
+// 1.105.0, teammates on a task: adding, changing and removing (20 an hour, as in a workspace); reading the
+// candidates and "seen" (30 a minute).
+const teamLimit = new RateLimiter([{ max: 20, windowMs: 3_600_000 }])
+const teamReadLimit = new RateLimiter([{ max: 30, windowMs: 60_000 }])
 
 export function workRoutes(app: FastifyInstance): void {
   const db = () => app.deps.db
@@ -375,5 +384,70 @@ export function workRoutes(app: FastifyInstance): void {
       return raiseFromTask(ctx, me, id, body)
     })
     return reply.status(201).send(await getDiscussion(db(), me, discussionId))
+  })
+
+  // ---- 1.105.0: teammates on any task (the task's workspace shares the list) ----
+
+  function teamLimited(limiter: RateLimiter, me: Me, reply: { header(k: string, v: string): unknown }) {
+    const r = limiter.take(me.id)
+    if (!r.ok) {
+      reply.header('retry-after', String(r.retryAfter))
+      throw new HttpError(429, { error: 'rate_limited', retryAfter: r.retryAfter })
+    }
+  }
+
+  app.get('/tasks/:id/team', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    return getTaskTeam(db(), request.me, id)
+  })
+
+  app.get('/tasks/:id/team/candidates', async (request, reply) => {
+    requireStaff(request)
+    teamLimited(teamReadLimit, request.me, reply)
+    const { id } = IdParams.parse(request.params)
+    return taskTeamCandidates(db(), request.me, id)
+  })
+
+  app.post('/tasks/:id/team', async (request, reply) => {
+    requireStaff(request)
+    teamLimited(teamLimit, request.me, reply)
+    const { id } = IdParams.parse(request.params)
+    const input = TaskTeammateInput.parse(request.body)
+    const me = request.me
+    await runWork(app.deps, { id: me.id, kind: 'person' }, (ctx) => addTaskTeammate(ctx, me, id, input))
+    return getTaskTeam(db(), me, id)
+  })
+
+  /** `{ action: 'keep' }` keeps a previous owner; `{ note }` changes the part given to the teammate. */
+  app.patch('/tasks/:id/team/:personId', async (request, reply) => {
+    requireStaff(request)
+    teamLimited(teamLimit, request.me, reply)
+    const { id, personId } = PersonParams.parse(request.params)
+    const input = TaskTeammatePatch.parse(request.body)
+    const me = request.me
+    await runWork(app.deps, { id: me.id, kind: 'person' }, (ctx) => changeTaskTeammate(ctx, me, id, personId, input))
+    return getTaskTeam(db(), me, id)
+  })
+
+  /** Removes a teammate (the owner, a PM, an admin), or leaves (the teammate themself). */
+  app.delete('/tasks/:id/team/:personId', async (request, reply) => {
+    requireStaff(request)
+    teamLimited(teamLimit, request.me, reply)
+    const { id, personId } = PersonParams.parse(request.params)
+    const me = request.me
+    const workspaceIds = await runWork(app.deps, { id: me.id, kind: 'person' }, (ctx) => removeTaskTeammate(ctx, me, id, personId))
+    teammateGone(app.deps, workspaceIds, personId)
+    return reply.code(204).send()
+  })
+
+  /** A teammate looked at the task (or its workspace): the to-do's "new since" starts again from now. */
+  app.post('/tasks/:id/team/seen', async (request, reply) => {
+    requireStaff(request)
+    teamLimited(teamReadLimit, request.me, reply)
+    const { id } = IdParams.parse(request.params)
+    await requireTaskVisible(db(), request.me, id)
+    await markTeamSeen(db(), request.me, id)
+    return reply.code(204).send()
   })
 }

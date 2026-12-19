@@ -11,6 +11,7 @@ import { RunTests } from './run-tests.js'
 import { WaitReason } from './runner-queue.js'
 import { TaskViewData, TaskViewKey, TestCaseMark, viewMisfit } from './task-views.js'
 import { WorkspaceKind, WorkspaceRef } from './workspace.js'
+import { TodoTeamInfo } from './workspace-team.js'
 
 export { ActorKind }
 
@@ -893,6 +894,9 @@ export const Todo = z.object({
   workItems: z.record(z.string(), TodoWorkItem).default({}),
   /** Names of the projects the rows above belong to (projects the caller sees), by id. */
   projectNames: z.record(z.string(), z.string()).default({}),
+  /** 1.105.0: live tasks the caller is a teammate on ("ทำร่วมกับคนอื่น"), and what is new on each (by task id). */
+  withOthers: z.array(TaskWithContext).default([]),
+  team: z.record(z.string(), TodoTeamInfo).default({}),
 })
 export type Todo = z.infer<typeof Todo>
 
@@ -1046,6 +1050,13 @@ export const EventType = z.enum([
    * `{ workspaceId, screenKey, from }`); the running AI turn stopped (payload `{ workspaceId, personId }`).
    */
   'workspace.member_added', 'workspace.member_kept', 'workspace.member_removed', 'workspace.member_left', 'workspace.owner_changed', 'workspace.screen_taken_over', 'workspace.turn_stopped',
+  /**
+   * 1.105.0, teammates on any task (payload `{ personId, workspaceIds }`; the task is the event's): added, kept (a
+   * previous owner kept with no end), the part given to them changed, removed, left; the task's owner changed (payload
+   * `{ from, to, kept, workspaceIds }`). The `workspace.member_*` and `workspace.owner_changed` events of 1.98.0 stay
+   * as history.
+   */
+  'task.teammate_added', 'task.teammate_kept', 'task.teammate_noted', 'task.teammate_removed', 'task.teammate_left', 'task.team_owner_changed',
   /**
    * 1.98.0, live-only (never stored in `events`): who is in a workspace (payload `{ workspaceId, present }`); a screen lock
    * taken or let go (payload `{ workspaceId }`); an AI turn started or ended (payload `{ workspaceId, state, personId }`).

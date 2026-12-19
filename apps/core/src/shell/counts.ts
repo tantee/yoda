@@ -35,7 +35,8 @@ export async function staffCounts(db: Conn, me: Me): Promise<StaffCounts> {
       ),
   ])
   return StaffCounts.parse({
-    todo: todo.tasks.length + todo.confirmations.length + todo.proposals.length + todo.awaitingAdvance.length,
+    // 1.105.0: the tasks I am a teammate on count too ("ทำร่วมกับคนอื่น").
+    todo: todo.tasks.length + todo.confirmations.length + todo.proposals.length + todo.awaitingAdvance.length + todo.withOthers.length,
     chat: threads.filter((c) => c.unread > 0).length,
     discussions: open?.n ?? 0,
   })

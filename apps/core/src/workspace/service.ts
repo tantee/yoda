@@ -34,7 +34,8 @@ import { createHash } from 'node:crypto'
 import { and, asc, desc, eq, gt, gte, inArray, isNull, lt, lte, notInArray, or, sql } from 'drizzle-orm'
 import { forbidden, HttpError, invalidState, notFound } from '../auth/plugin.js'
 import type { Db, Tx } from '../db/client.js'
-import { aiStepRuns, people, projects, tasks, workItems, workspaceAlternatives, workspaceMembers, workspaceMessages, workspaces, workspaceVersions } from '../db/schema.js'
+import { aiStepRuns, people, projects, tasks, workItems, workspaceAlternatives, workspaceMessages, workspaces, workspaceVersions } from '../db/schema.js'
+import { isTaskTeammate } from '../work/teammates.js'
 import { sensitiveDefectIds } from '../defects/ai-view.js'
 import { restrictedRequest } from '../knowledge/capture.js'
 import { recordEvent, runWork, type WorkCtx, type WorkDeps } from '../work/context.js'
@@ -133,29 +134,14 @@ export async function canAgreeWorkspace(db: Conn, me: Me, ws: WorkspaceRow): Pro
 }
 
 /**
- * 1.98.0: is `me` an added teammate (co-editor) who may work on the workspace now: an active member row (not removed,
- * a previous owner within their 7 days), still staff and a member of the project, the project not archived, and the
- * workspace bound to a live task (a teammate's edit right ends when the item moves past the step).
+ * 1.98.0: is `me` an added teammate (co-editor) who may work on the workspace now. 1.105.0: a workspace's teammates are
+ * its task's (`isTaskTeammate`): an active row on the team of the live task's slot, still staff and a member of the
+ * project, the project not archived, and the workspace bound to a live task (the edit right ends when the item moves
+ * past the step).
  */
 export async function isTeammate(db: Conn, me: Me, ws: WorkspaceRow): Promise<boolean> {
-  if (!me.isStaff) return false
-  const [m] = await db
-    .select({ id: workspaceMembers.id })
-    .from(workspaceMembers)
-    .where(
-      and(
-        eq(workspaceMembers.workspaceId, ws.id),
-        eq(workspaceMembers.personId, me.id),
-        isNull(workspaceMembers.removedAt),
-        or(isNull(workspaceMembers.keptUntil), gt(workspaceMembers.keptUntil, sql`now()`)),
-      ),
-    )
-  if (!m) return false
-  if (await projectArchived(db, ws.projectId)) return false
-  if (!(await staffSeesProject(db, me, ws.projectId))) return false
-  // An admin sees every project; a teammate must still be a member of it.
-  if (!(await memberRoles(db, ws.projectId, me.id))) return false
-  return !!(await liveTask(db, ws))
+  const task = await liveTask(db, ws)
+  return !!task && (await isTaskTeammate(db, me, task))
 }
 
 /** May `me` change the workspace: who may agree (by role, the owner), or an added teammate (1.98.0). */

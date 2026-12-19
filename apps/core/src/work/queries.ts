@@ -38,6 +38,7 @@ import {
   inferTaskView,
 } from '@yoda/shared'
 import { and, asc, desc, eq, inArray, isNull, lt, ne, or, sql, type SQL } from 'drizzle-orm'
+import { teammateTodo } from './teammates.js'
 import { phaseRef } from './phases.js'
 import { giveBackView } from '../runners/give-back.js'
 import { alias } from 'drizzle-orm/pg-core'
@@ -932,8 +933,11 @@ export async function getTodo(db: Conn, me: Me): Promise<Todo> {
   const state = await advanceState(db, items)
   const proposalList = await pendingForDecider(db, me)
   const awaitingAdvance = items.filter((r) => state.awaiting.has(r.w.id)).map((r) => toWorkItem(r, state))
+  // 1.105.0: "ทำร่วมกับคนอื่น", the live tasks I am a teammate on (never one I own: that is under my tasks).
+  const team = await teammateTodo(db, me)
+  const withOthers = team.taskIds.length ? await tasksWithContext(db, inArray(tasks.id, team.taskIds), order, me) : []
   // Tasks shown in the requester view get no context: their project stays hidden.
-  const staffTasks = [...mine.filter((t) => !t.viewerIsRequester), ...confirmations]
+  const staffTasks = [...mine.filter((t) => !t.viewerIsRequester), ...confirmations, ...withOthers]
   const context = await todoContext(
     db,
     me,
@@ -954,6 +958,8 @@ export async function getTodo(db: Conn, me: Me): Promise<Todo> {
     proposals: proposalList,
     awaitingAdvance,
     ...context,
+    withOthers,
+    team: Object.fromEntries(team.info),
   }, 'Todo')
 }
 

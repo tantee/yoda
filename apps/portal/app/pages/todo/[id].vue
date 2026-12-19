@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { APPROVAL_REASONS, approvalReasonLabel, composeResultText, type ApprovalReason, type Attachment, type Conversation, type ProjectDetail, type RequirementsData, type TaskInput, type TaskViewData, type TaskWithContext, type VerifyData, type WorkItemDetail } from '@yoda/shared'
+import { APPROVAL_REASONS, approvalReasonLabel, composeResultText, type ApprovalReason, type Attachment, type Conversation, type ProjectDetail, type RequirementsData, type TaskInput, type TaskTeam, type TaskViewData, type TaskWithContext, type VerifyData, type WorkItemDetail, type WorkspaceCandidate } from '@yoda/shared'
+import { workspaceErrorKey } from '~/utils/workspace'
 import { localized } from '~/utils/localized'
 import { requesterTaskKind, taskViewFor } from '~/utils/requests'
 import { shownTaskState, waitingFor, workingRunner } from '~/utils/runners'
@@ -109,7 +110,52 @@ const canManage = computed(() => staff.value && (!!me.value?.isAdmin || isPm.val
 const active = computed(() => ['proposed', 'open', 'in_progress', 'submitted'].includes(task.value?.state ?? ''))
 const workable = computed(() => task.value?.state === 'open' || task.value?.state === 'in_progress')
 const isDecision = computed(() => task.value?.type === 'review' || task.value?.type === 'approval')
-const canRaise = computed(() => staff.value && active.value && (isAssignee.value || canManage.value))
+/**
+ * 1.105.0: the task's people (owner and teammates). A teammate contributes (the workspace, the chat, discussions,
+ * comments) but only the owner hands the task in.
+ */
+const team = ref<TaskTeam | null>(null)
+const teamBusy = ref(false)
+const teamError = ref('')
+const isTeammate = computed(() => team.value?.me === 'teammate')
+let seenSent = false
+async function loadTeam() {
+  try {
+    team.value = await api<TaskTeam>(`/tasks/${id}/team`)
+    // "What changed since I last looked" on the to-do list starts again from this visit.
+    if (team.value.me === 'teammate' && !seenSent) {
+      seenSent = true
+      void api(`/tasks/${id}/team/seen`, { method: 'POST' }).then(() => refreshCounts()).catch(() => {})
+    }
+  } catch {
+    team.value = null
+  }
+}
+async function teamAct(fn: () => Promise<TaskTeam | unknown>) {
+  teamBusy.value = true
+  teamError.value = ''
+  try {
+    const r = await fn()
+    if (r && typeof r === 'object' && 'members' in r) team.value = r as TaskTeam
+    else await loadTeam()
+  } catch (e) {
+    const x = e as { data?: { reason?: string }; statusCode?: number }
+    teamError.value = t(workspaceErrorKey(x.data?.reason, x.statusCode))
+  } finally {
+    teamBusy.value = false
+  }
+}
+const loadCandidates = () => api<WorkspaceCandidate[]>(`/tasks/${id}/team/candidates`)
+const addTeammate = (personId: string, note: string) => teamAct(() => api<TaskTeam>(`/tasks/${id}/team`, { method: 'POST', body: { personId, ...(note ? { note } : {}) } }))
+const keepTeammate = (personId: string) => teamAct(() => api<TaskTeam>(`/tasks/${id}/team/${personId}`, { method: 'PATCH', body: { action: 'keep' } }))
+const noteTeammate = (personId: string, note: string) => teamAct(() => api<TaskTeam>(`/tasks/${id}/team/${personId}`, { method: 'PATCH', body: { note } }))
+const removeTeammate = (personId: string) => teamAct(async () => {
+  await api(`/tasks/${id}/team/${personId}`, { method: 'DELETE' })
+  if (personId === me.value?.id) void refreshCounts()
+})
+const myPart = computed(() => team.value?.members.find(m => m.personId === me.value?.id)?.note ?? null)
+
+const canRaise = computed(() => staff.value && active.value && (isAssignee.value || canManage.value || isTeammate.value))
 const isSa = computed(() => !!project.value?.members.some(m => m.personId === me.value?.id && m.roles.includes('SA')))
 /**
  * 1.90.3 / 1.95.1: core says which workspace this task may turn on (`enableWorkspace`: the requirements workspace on an
@@ -175,6 +221,7 @@ async function load() {
       projectFailure.value = pFail
       workItemFailure.value = wFail
       void agentPanel.value?.reload()
+      void loadTeam()
     }
   } catch (e) {
     if (mine === seq) {
@@ -534,6 +581,20 @@ useLiveEvents((e) => {
             <span style="white-space: pre-wrap">{{ task.feedback }}</span>
           </v-alert>
 
+          <v-alert
+            v-if="staff && isTeammate && task.assigneeId !== me?.id"
+            type="info"
+            variant="tonal"
+            density="compact"
+            icon="mdi-account-multiple-outline"
+            class="mb-4"
+            data-testid="teammate-banner"
+          >
+            <div class="font-weight-medium">{{ t('task.team.bannerTitle', { owner: team?.owner?.name ?? t('task.unassigned') }) }}</div>
+            <div class="text-body-2">{{ t('task.team.bannerText') }}</div>
+            <div v-if="myPart" class="text-body-2 mt-1" data-testid="teammate-part"><strong>{{ t('task.team.yourPart') }}</strong> {{ myPart }}</div>
+          </v-alert>
+
           <v-alert v-if="!staff && !active" type="success" variant="tonal" class="mb-4" data-testid="requester-done">{{ t('task.requester.done') }}</v-alert>
 
           <v-alert v-if="error" type="error" class="mb-4" closable data-testid="action-error" @click:close="error = ''">{{ error }}</v-alert>
@@ -860,6 +921,19 @@ useLiveEvents((e) => {
               </div>
             </div>
           </v-card>
+
+          <TaskTeamCard
+            v-if="team"
+            :team="team"
+            :me-id="me?.id ?? null"
+            :busy="teamBusy"
+            :error="teamError"
+            :load-candidates="loadCandidates"
+            @add="addTeammate"
+            @remove="removeTeammate"
+            @keep="keepTeammate"
+            @note="noteTeammate"
+          />
 
           <v-card data-testid="side-dates">
             <div class="task-card-head"><h2 class="text-subtitle-2">{{ t('task.side.dates') }}</h2></div>

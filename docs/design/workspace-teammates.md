@@ -369,3 +369,26 @@ several processes, presence and the bus move to Postgres `LISTEN/NOTIFY` togethe
 - **More load on the stream.** Presence events go to the project's staff, the people who may see that workspace (as
   built in 1.98.0: the stream addresses projects, and each stream caches its project check for these frequent events);
   a heartbeat is a few bytes and rate limited per person per workspace.
+
+## 14. Follow-up: teammates on every task (built in 1.105.0)
+
+Owner (2026-12-19): "I want to be able to add teammates in every task, not only for a workspace. They should add a
+teammate to the task and it auto adds to the workspace."
+
+- **The team belongs to the task**, keyed by its template task in the work item (`task_teams`, `task_teammates`), so
+  every attempt shares it: a send-back or a PM's reopen keeps the teammates (§4.1), and a reassignment keeps the
+  previous owner for 7 days (D12) on any task. 1.98.0's `workspace_members` rows moved onto their workspace's task.
+- **One list with the workspace.** A workspace's team is the team of the task it is bound to; adding in either place
+  adds to both. A design workspace moving from a review to the step's design task carries its teammates along.
+- **Which tasks.** Every person's task of every step type, while it is open, in progress or proposed. Chosen: **not the
+  requester's own task** (the requester is outside the staff; their way in stays the plain view and asks, D2 d) and
+  **not while an AI does the task** (an AI draft or a runner's task has no person to help; once a person takes it over,
+  teammates may be added). A closed or older attempt is history.
+- **What a teammate does** follows §3 and D5/D6 a: opens the task and its workspace, edits and chats there, comments,
+  raises a discussion on the task; only the owner hands it in. Access follows `canSeeProject` and the §9.1 checks.
+- **The to-do list** gets *ทำร่วมกับคนอื่น*: the tasks I am a teammate on, with the owner, the part given to me (the
+  note when I was added, which the owner may change) and what changed since I last opened the task or its workspace
+  (updates on the item and workspace versions by others). They count in the tab badges and the rail badge.
+- **Notifications** as §7: added (Yoda and, by preference, LINE, Telegram or email: title, who and note only);
+  removed, a changed part, a new owner and a send-back in Yoda only.
+- Not in this step: the per-element parts and the who-does-what checklist of §6 (phase 2); the note is the part.

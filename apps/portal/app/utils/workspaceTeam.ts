@@ -54,7 +54,8 @@ export function liveAction(e: LiveEvent, ws: { id: string; workItemId: string })
   if (e.type === 'workspace.presence') return payloadWs === ws.id ? 'presence' : null
   if (e.type === 'workspace.turn') return payloadWs === ws.id ? 'turn' : null
   if (e.type === 'workspace.screen_lock') return payloadWs === ws.id ? 'read' : null
-  if (!e.type.startsWith('workspace.')) return null
+  // 1.105.0: the team is the task's; its changes (stored on the item) mean read again.
+  if (!e.type.startsWith('workspace.') && !e.type.startsWith('task.team')) return null
   return e.workItemId === ws.workItemId ? 'read' : null
 }
 
