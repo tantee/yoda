@@ -1,7 +1,7 @@
 import { USERNAME_RE, type AccountsView, type PasswordRule } from '@yoda/shared'
 
 /**
- * Admin → People: accounts in the built-in Keycloak (1.103.0). Helpers the page and its dialogs share: the API's
+ * Admin → People: accounts in the built-in Keycloak (1.104.0). Helpers the page and its dialogs share: the API's
  * refusal as a message key, the realm's password rules in words, the username check, re-authentication and whether
  * the Keycloak admin console answers from this address.
  */

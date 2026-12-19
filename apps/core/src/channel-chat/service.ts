@@ -300,7 +300,7 @@ export async function channelChatIdle(): Promise<void> {
 }
 
 async function linkedPerson(db: Db, channel: ChatChannel, externalId: string): Promise<string | null> {
-  // Never a person whose account is turned off in Admin → People (1.103.0 re-review R1).
+  // Never a person whose account is turned off in Admin → People (1.104.0 re-review R1).
   const [row] = await db
     .select({ personId: channelLinks.personId })
     .from(channelLinks)

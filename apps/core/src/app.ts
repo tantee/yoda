@@ -161,7 +161,7 @@ export const LOGGER_OPTIONS = {
       'body.codeVerifier',
       // The organisation's private key (Network/HTTPS).
       'body.keyPem',
-      // Admin → People: the temporary password (1.103.0), and any other password field a body may carry.
+      // Admin → People: the temporary password (1.104.0), and any other password field a body may carry.
       'body.password',
       '*.password',
       'req.headers["idempotency-key"]',

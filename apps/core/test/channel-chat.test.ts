@@ -179,7 +179,7 @@ describe('chat from LINE / Telegram: the link gate', () => {
     expect(await db().select().from(messages)).toHaveLength(0)
   })
 
-  it('1.103.0 R1: an account turned off in Admin → People chats as nobody, and binds or unbinds no group', async () => {
+  it('1.104.0 R1: an account turned off in Admin → People chats as nobody, and binds or unbinds no group', async () => {
     // Its own LINE id: the link reply is once per sender for a while (module-wide), and LINE_USER is the others'.
     const OFF_USER = 'U0000000000000000000000000000off1'
     await link(dev, 'line', OFF_USER)

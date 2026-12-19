@@ -5,7 +5,7 @@ import AppDialog from '../AppDialog.vue'
 import { accountFailure, generatePassword, accountRuleText } from '~/utils/accounts'
 
 /**
- * Admin → People → a person → ตั้งรหัสผ่านชั่วคราว (1.103.0): a temporary password (the person sets their own at the
+ * Admin → People → a person → ตั้งรหัสผ่านชั่วคราว (1.104.0): a temporary password (the person sets their own at the
  * next sign-in) or Keycloak's email to set one; either way their Keycloak sessions end. Never for a directory account
  * (its password is in AD/LDAP) or the admin's own.
  */

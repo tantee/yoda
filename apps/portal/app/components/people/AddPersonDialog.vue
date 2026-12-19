@@ -5,7 +5,7 @@ import AppDialog from '../AppDialog.vue'
 import { accountFailure, EMAIL_RE, generatePassword, accountRuleText, usernameProblem } from '~/utils/accounts'
 
 /**
- * Admin → People → เพิ่มบุคลากร (1.103.0): a local account in the built-in Keycloak, made by core through its service
+ * Admin → People → เพิ่มบุคลากร (1.104.0): a local account in the built-in Keycloak, made by core through its service
  * account. The temporary password is typed (or generated) here once and sent with the request; it is never kept
  * after the dialog closes. An administrator who is also an HR admin can make the HR staff record in the same step.
  * The page checks re-authentication before it opens this (`reauth` is emitted if core still asks for it).

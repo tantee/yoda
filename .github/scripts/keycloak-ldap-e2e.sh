@@ -107,7 +107,7 @@ KEYCLOAK_LDAP_E2E=1 \
   E2E_ROOT_PW="$root_pw" \
   E2E_USER_PW="$user_pw" \
   ../../node_modules/.bin/vitest run --project core test/keycloak-ldap.e2e.test.ts
-# Admin → People's accounts (1.103.0) against the same Keycloak, after the directory test (never at the same time).
+# Admin → People's accounts (1.104.0) against the same Keycloak, after the directory test (never at the same time).
 KEYCLOAK_LDAP_E2E=1 \
   E2E_KC_URL="http://127.0.0.1:$port/auth" \
   E2E_KC_SECRET="$secret" \

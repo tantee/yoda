@@ -471,7 +471,7 @@ export const InfraChangeView = z.object({
   /** What the viewer may do on the plan card. */
   can: z.object({ approve: z.boolean(), reject: z.boolean(), cancel: z.boolean(), review: z.boolean(), urgent: z.boolean() }),
   /**
-   * Why this person may not approve though they otherwise could (1.103.0 security re-review R4): `credential_cooling`,
+   * Why this person may not approve though they otherwise could (1.104.0 security re-review R4): `credential_cooling`,
    * their sign-in was set by an administrator from Admin → People (added, or the password reset) within
    * `ACCOUNT_SET_COOLING_DAYS`, so they are not counted as a production approver yet. Null otherwise.
    */

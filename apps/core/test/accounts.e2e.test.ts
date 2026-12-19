@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { Accounts, AccountError } from '../src/keycloak/accounts.js'
 import { KeycloakAdmin } from '../src/keycloak/admin.js'
 
-// Admin → People's account work (keycloak/accounts.ts, 1.103.0) against a real Keycloak: the pinned image started by
+// Admin → People's account work (keycloak/accounts.ts, 1.104.0) against a real Keycloak: the pinned image started by
 // ops/keycloak/start.sh in .github/scripts/keycloak-ldap-e2e.sh (local test containers only; generated secrets).
 // Skipped anywhere else. Placeholder names and passwords only.
 

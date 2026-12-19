@@ -699,7 +699,7 @@ type Right = 'ok' | 'not_approver' | 'owner_approval_needed' | 'self_approval' |
 
 /**
  * Was the person's sign-in set by somebody else from Admin → People (added, or a password typed for them) within
- * `ACCOUNT_SET_COOLING_DAYS` (1.103.0 security re-review R4)? Then the administrator who set it could be signing in
+ * `ACCOUNT_SET_COOLING_DAYS` (1.104.0 security re-review R4)? Then the administrator who set it could be signing in
  * as them, and the two people a production change needs could be one. Not counted as an approver at all until then,
  * whoever else approves. (#210 moves approver rules into the infra plans: carry this rule over.)
  */

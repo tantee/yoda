@@ -258,13 +258,13 @@ export const people = pgTable('people', {
   lastSeenAt: timestamp('last_seen_at', { withTimezone: true }).notNull().defaultNow(),
   /**
    * The first sign-in to Yoda; null for a person an admin added with a Yoda record (Admin → People → เพิ่มบุคลากร,
-   * 1.103.0) who has not signed in yet.
+   * 1.104.0) who has not signed in yet.
    */
   firstSignInAt: timestamp('first_sign_in_at', { withTimezone: true }),
   /** The admin who added the person's account from Yoda (null: the person signed in first, or was added elsewhere). */
   addedBy: uuid('added_by').references((): AnyPgColumn => people.id, { onDelete: 'set null' }),
   /**
-   * Turned off from Admin → People (1.103.0): Yoda refuses the person everywhere it would accept them (a Keycloak
+   * Turned off from Admin → People (1.104.0): Yoda refuses the person everywhere it would accept them (a Keycloak
    * token still within its minutes, Yoda Reporter, calendar feed links, runners, LINE and Telegram chat), not only at
    * Keycloak's sign-in. Cleared when the account is turned on again.
    */
@@ -272,7 +272,7 @@ export const people = pgTable('people', {
 })
 
 /**
- * An account whose sign-in an administrator set from Admin → People (1.103.0 security re-review R4): added (with a
+ * An account whose sign-in an administrator set from Admin → People (1.104.0 security re-review R4): added (with a
  * password, or the email to set one, to an address the administrator typed) or a password typed for it. Keyed by the
  * Keycloak id, since an account added without a Yoda record has no person row yet. For `ACCOUNT_SET_COOLING_DAYS` such
  * an account is not counted as a production approver (D7): one administrator could otherwise be both approvers.

@@ -24,7 +24,7 @@ import { actorOf, recentlyAuthenticated } from './admin-settings.js'
 
 /**
  * Admin → People: add people to the built-in Keycloak, turn accounts off and on, give a temporary password or the
- * email to set one (1.103.0; docs/operations.md, section 4c). The Keycloak admin console answers only from the
+ * email to set one (1.104.0; docs/operations.md, section 4c). The Keycloak admin console answers only from the
  * addresses in YODA_KEYCLOAK_ADMIN_ALLOW; this works wherever the portal does, through core's service account in the
  * `yoda` realm (never the master realm).
  *

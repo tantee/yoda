@@ -88,7 +88,7 @@ async function loadConsole() {
   }
 }
 
-// Accounts in the built-in Keycloak, from here (1.103.0): add a person, turn an account off or on, a temporary
+// Accounts in the built-in Keycloak, from here (1.104.0): add a person, turn an account off or on, a temporary
 // password. With an organisation's own Keycloak, a note and the console link instead.
 const accounts = ref<AccountsView | null>(null)
 async function loadAccounts() {

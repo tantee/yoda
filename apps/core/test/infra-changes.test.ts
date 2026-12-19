@@ -758,7 +758,7 @@ describe('production as code (phase D: D5, D7, D9, D12, D14)', () => {
     await expect(approve(owner, other)).rejects.toMatchObject({ body: { reason: 'self_approval' } })
   })
 
-  it('1.103.0 R4: an account whose sign-in an administrator set within 7 days is not counted as an approver', async () => {
+  it('1.104.0 R4: an account whose sign-in an administrator set within 7 days is not counted as an approver', async () => {
     await prodPolicy()
     const a = await prodAsset()
     const id = await prodPlanned([a])
