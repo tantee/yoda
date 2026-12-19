@@ -223,6 +223,16 @@ exec /usr/sbin/sshd -D -e
     sh('rm -rf /etc/nginx/loose')
   }, 300_000)
 
+  it("an edit leaves a loose file root's without group or other write (re-review 2 of #210, nit 2)", async () => {
+    sh("printf 'server_tokens on;\\n' > /etc/nginx/conf.d/loose.conf && chown nobody:nogroup /etc/nginx/conf.d/loose.conf && chmod 6666 /etc/nginx/conf.d/loose.conf")
+    const p = plan([step('edit', 'file.edit', { path: '/etc/nginx/conf.d/loose.conf', marker: 'm', block: 'server_tokens off;', state: 'present', comment: '#' }, 'restore-files')], 7)
+    const { r, all } = await dryThenRun(p, 7)
+    expect(r.hosts[0], JSON.stringify(all.filter((s) => s.status === 'failed'))).toMatchObject({ outcome: 'ok' })
+    expect(sh("stat -c '%U %G %a' /etc/nginx/conf.d/loose.conf").trim()).toBe('root nogroup 644')
+    expect(sh('cat /etc/nginx/conf.d/loose.conf')).toContain('server_tokens off;')
+    sh('rm -f /etc/nginx/conf.d/loose.conf')
+  }, 300_000)
+
   it('puts the files back when the config test after them fails', async () => {
     const before = sh(`cat ${CONF}`)
     // haproxy is not installed: its config test fails, and the run restores the file it wrote.
