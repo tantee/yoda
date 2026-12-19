@@ -5722,7 +5722,8 @@
         "host_key_unconfirmed": "Host key not confirmed",
         "host_key_changed": "Host key changed",
         "not_allowed": "You may not run this",
-        "no_access_settings": "No access settings"
+        "no_access_settings": "No access settings",
+        "host_key_needs_manager": "a vault manager must confirm the host key (password login)"
       },
       "outcome": {
         "ok": "OK",
@@ -5780,7 +5781,9 @@
         "pasteHint": "Paste a line from a known_hosts file you trust; its host name or address must match this host",
         "line": "known_hosts line",
         "changedTitle": "The host key does not match the confirmed one: this host is stopped",
-        "changedText": "Confirmed {pinned}, the host shows {seen}. It may be a reinstall, or someone in the middle. Check with the host's admin, then read and confirm the key again."
+        "changedText": "Confirmed {pinned}, the host shows {seen}. It may be a reinstall, or someone in the middle. Check with the host's admin, then read and confirm the key again.",
+        "notByManager": "Confirmed by the host team: password logins and sudo passwords are sent only after a vault manager confirms it too.",
+        "changedManagerOnly": "After a key change, only a vault manager (admin or infra operator) can confirm the new key."
       },
       "access": {
         "title": "Server access",
@@ -5799,7 +5802,11 @@
         "credentialHint": "Credentials of the chosen site only",
         "unpinWarning": "Changing the address, port or site needs the host key read and confirmed again",
         "removeTitle": "Remove access to {name}?",
-        "removeText": "Yoda cannot reach this host until it is set up again. Facts already read stay."
+        "removeText": "Yoda cannot reach this host until it is set up again. Facts already read stay.",
+        "tags": "Scope tags",
+        "tagsHint": "For credentials scoped by tag (vault managers only). Separate with commas.",
+        "credentialManagerOnly": "A vault manager (admin or infra operator) attaches the login credential.",
+        "dropsCredential": "Changing the address, port or site removes the login credential from this host; a vault manager attaches it again."
       },
       "actions": {
         "factRun": "Read again",
@@ -5974,7 +5981,8 @@
         "infra_site_created": "Site created",
         "infra_site_updated": "Site changed",
         "infra_operator_granted": "Infra operator granted",
-        "infra_operator_removed": "Infra operator removed"
+        "infra_operator_removed": "Infra operator removed",
+        "infra_job_cancelled": "Job cancelled"
       },
       "reason": {
         "fingerprint_mismatch": "The fingerprint you typed does not match the runner's key",
@@ -5993,7 +6001,10 @@
         "sudo_login": "Choose an active login credential of the same site",
         "sudo_mode": "That login is not set to sudo with a password",
         "sudo_scope": "A sudo password uses its login's scope",
-        "no_ready_hosts": "No host of this site is ready to test"
+        "no_ready_hosts": "No host of this site is ready to test",
+        "no_from_addresses": "The site lists no runner addresses: confirm making a key without an address limit",
+        "key_in_other_site": "This runner key is in another site: remove it there first",
+        "generation": "The credential was changed meanwhile: reload and try again"
       },
       "generate": {
         "title": "Generate a new key",
@@ -6004,14 +6015,16 @@
         "done": "Made. Fingerprint {fp}",
         "install": "Add this line to ~/.ssh/authorized_keys of {user} on every server it is for (it only works from the site's runners)",
         "next": "Then set up access on each host's page, read and confirm its host key, and test the login.",
-        "submit": "Generate"
+        "submit": "Generate",
+        "noFrom": "This site lists no runner addresses, so the key would be accepted from any address. Add the runner addresses to the site first, or confirm below.",
+        "noFromAck": "Make the key without an address limit (recorded in the audit)",
+        "sudoHint": "Reading facts needs no root for most sets; choose sudo only when you need the root-only readers"
       },
       "import": {
         "title": "Import",
         "replaceTitle": "Replace the value of {name}",
         "sealNote": "The value is sealed in this browser to the site's runners before it is sent. Core cannot open it and nobody can view it after saving.",
         "noKeys": "This site has no runner with a confirmed key, so nothing can be sealed yet",
-        "sealTo": "Sealed to: {names}",
         "privateKey": "Private key (OpenSSH, no passphrase)",
         "password": "Password",
         "sudoPassword": "sudo password",
@@ -6024,7 +6037,12 @@
         },
         "keyFingerprint": "Fingerprint {fp}",
         "passwordNote": "Passwords work but are not recommended: move to a key Yoda makes",
-        "submit": "Seal and save"
+        "submit": "Seal and save",
+        "sealToKeys": "Sealed to these runner keys (check each fingerprint against the runner if this is new to you):",
+        "keyChanged": "changed",
+        "keyNew": "first time here",
+        "keysAck": "I checked these fingerprints on the runners themselves: {fps}",
+        "keyMismatch": "The key of runner {name} does not match its fingerprint. Nothing was sealed: tell an admin, the server may have been tampered with."
       },
       "sites": {
         "title": "Sites",
@@ -6051,7 +6069,9 @@
         "confirmText": "Read the fingerprint the runner logs at start (yoda-runner) on that machine itself, and type it below. If it does not match, do not confirm.",
         "typeFingerprint": "Fingerprint shown on the runner machine",
         "typeFingerprintHint": "Must match exactly",
-        "pendingKeys": "A runner key is waiting to be confirmed: see Sites and runners"
+        "pendingKeys": "A runner key is waiting to be confirmed: see Sites and runners",
+        "rotateAfterRemove": "The key of {name} left its site and its sealed copies were deleted. That machine could open these {n} credentials: rotate them.",
+        "readOnRunner": "fingerprint: read it on the runner machine"
       }
     }
   },

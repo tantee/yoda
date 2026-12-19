@@ -9,12 +9,12 @@ import {
   type ServerProfile,
   type SshJobView,
 } from '@yoda/shared'
-import { and, asc, desc, eq, inArray } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, isNotNull, lt } from 'drizzle-orm'
 import { HttpError, forbidden, notFound } from '../../auth/plugin.js'
 import type { Db, Tx } from '../../db/client.js'
 import { infraAssets, infraHostFacts, infraHostNotes, people } from '../../db/schema.js'
 import type { WorkCtx } from '../../work/context.js'
-import { canOperate, opsAudit } from './access.js'
+import { canOperate, canSeeHostOps, opsAudit } from './access.js'
 import { hostVisibility, sshHostView } from './hosts.js'
 import { hostJobs } from './jobs.js'
 
@@ -37,6 +37,20 @@ export async function storeFacts(ctx: WorkCtx, assetId: string, set: FactSet, fa
     await ctx.tx.insert(infraHostFacts).values({ assetId, set, facts: clean, observedAt: now, jobId })
   }
   return hidden
+}
+
+/** How long the set before the latest is kept (for "what changed"); older copies are dropped by the daily job. */
+export const PREVIOUS_FACTS_DAYS = 90
+
+/** Retention (§10): drop `previous` copies older than `PREVIOUS_FACTS_DAYS`. Returns how many were cleared. */
+export async function prunePreviousFacts(db: Conn, now = new Date()): Promise<number> {
+  const cutoff = new Date(now.getTime() - PREVIOUS_FACTS_DAYS * 86_400_000)
+  const rows = await db
+    .update(infraHostFacts)
+    .set({ previous: null, previousAt: null })
+    .where(and(isNotNull(infraHostFacts.previousAt), lt(infraHostFacts.previousAt, cutoff)))
+    .returning({ assetId: infraHostFacts.assetId })
+  return rows.length
 }
 
 type FactRows = { assetId: string; set: string; facts: unknown; observedAt: Date; previousAt: Date | null }[]
@@ -133,7 +147,7 @@ export async function serverProfile(db: Conn, me: Me, assetId: string): Promise<
       .map((r) => ({ set: r.set as FactSet, observedAt: r.observedAt.toISOString(), facts: r.facts, previousAt: iso(r.previousAt) })),
     summary: summaryOf(rows, assetId),
     notes: await hostNotes(db, assetId),
-    runs: await hostJobs(db, assetId),
+    runs: (await canSeeHostOps(db, me, assetId)) ? await hostJobs(db, assetId) : [],
   }
 }
 

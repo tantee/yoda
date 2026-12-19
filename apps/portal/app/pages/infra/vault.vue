@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { CredentialScope, InfraCredential, InfraOpsAuditEntry, InfraRunnerKey, InfraSite, InfraSshMe, SshJobView } from '@yoda/shared'
+import type { CredentialScope, InfraCredential, InfraOpsAuditEntry, InfraRunnerKey, InfraSite, InfraSshMe, RemoveRunnerKeyResult, SshJobView } from '@yoda/shared'
 import { CREDENTIAL_ICONS, shortFingerprint } from '~/utils/infraSsh'
 
 /**
@@ -130,8 +130,12 @@ const confirmKey = () => act(async () => {
   confirming.value = null
 })
 const removingKey = ref<InfraRunnerKey | null>(null)
+/** After a runner key leaves its site: the credentials it could open, to rotate (security review of #205, M5). */
+const toRotate = ref<{ runnerName: string; rotate: RemoveRunnerKeyResult['rotate'] } | null>(null)
 const removeKey = () => act(async () => {
-  await api(`/infra/runner-keys/${removingKey.value!.runnerId}/remove`, { method: 'POST' })
+  const k = removingKey.value!
+  const r = await api<RemoveRunnerKeyResult>(`/infra/runner-keys/${k.runnerId}/remove`, { method: 'POST' })
+  toRotate.value = r.rotate.length ? { runnerName: k.runnerName, rotate: r.rotate } : null
   removingKey.value = null
 })
 const siteItems = computed(() => sites.value.map((s) => ({ value: s.id, title: s.name })))
@@ -168,6 +172,12 @@ async function exportCsv() {
       </PageHeader>
       <v-alert v-if="error && !siteOpen && !confirming" type="error" variant="tonal" class="mb-4" closable @click:close="error = ''">{{ error }}</v-alert>
       <v-alert v-if="runnerKeys.some((k) => k.status === 'pending')" type="warning" variant="tonal" class="mb-4" data-testid="infra-pending-keys">{{ t('infra.vault.sites.pendingKeys') }}</v-alert>
+      <v-alert v-if="toRotate" type="warning" variant="tonal" class="mb-4" closable data-testid="infra-rotate-after-remove" @click:close="toRotate = null">
+        {{ t('infra.vault.sites.rotateAfterRemove', { name: toRotate.runnerName, n: toRotate.rotate.length }) }}
+        <ul class="mt-1 rotate-list">
+          <li v-for="c in toRotate.rotate" :key="c.id"><NuxtLink :to="`/infra/vault?credential=${c.id}`" @click="selected = credentials?.find((x) => x.id === c.id) ?? null">{{ c.name }}</NuxtLink></li>
+        </ul>
+      </v-alert>
 
       <v-window v-model="tab" :touch="false">
         <v-window-item value="credentials">
@@ -285,7 +295,8 @@ async function exportCsv() {
                   <strong>{{ k.runnerName }}</strong>
                   <v-chip size="x-small" :color="k.status === 'confirmed' ? 'success' : 'warning'" variant="tonal" class="ml-1">{{ t(`infra.vault.sites.keyStatus.${k.status}`) }}</v-chip>
                   <v-chip v-if="!k.sshCapable" size="x-small" variant="tonal" class="ml-1">{{ t('infra.vault.sites.noCapability') }}</v-chip>
-                  <div class="text-caption text-medium-emphasis"><code>{{ k.fingerprint }}</code><template v-if="k.siteName"> · {{ k.siteName }}</template><template v-if="k.confirmedByName"> · {{ t('infra.vault.sites.confirmedBy', { name: k.confirmedByName }) }}</template></div>
+                  <!-- A pending key's fingerprint is not shown: the admin reads it on the runner (security review of #205, L3). -->
+                  <div class="text-caption text-medium-emphasis"><code v-if="k.status === 'confirmed'">{{ k.fingerprint }}</code><span v-else>{{ t('infra.vault.sites.readOnRunner') }}</span><template v-if="k.siteName"> · {{ k.siteName }}</template><template v-if="k.confirmedByName"> · {{ t('infra.vault.sites.confirmedBy', { name: k.confirmedByName }) }}</template></div>
                 </div>
                 <v-btn v-if="k.status === 'pending'" size="small" color="primary" variant="tonal" data-testid="infra-runner-key-confirm" @click="openConfirm(k)">{{ t('infra.vault.sites.confirm') }}</v-btn>
                 <v-btn size="small" variant="text" color="error" @click="removingKey = k">{{ t('infra.vault.sites.removeKey') }}</v-btn>
@@ -352,12 +363,11 @@ async function exportCsv() {
     <AppDialog :model-value="!!confirming" :title="t('infra.vault.sites.confirmTitle', { name: confirming?.runnerName ?? '' })" size="form" :busy="busy" @update:model-value="(v) => { if (!v) confirming = null }">
       <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mb-4">{{ error }}</v-alert>
       <p class="text-body-2">{{ t('infra.vault.sites.confirmText') }}</p>
-      <p class="text-body-2"><code>{{ confirming?.fingerprint }}</code></p>
       <v-select v-model="confirmForm.siteId" :items="siteItems" :label="t('infra.vault.site')" />
       <v-text-field v-model="confirmForm.fingerprint" :label="t('infra.vault.sites.typeFingerprint')" :hint="t('infra.vault.sites.typeFingerprintHint')" persistent-hint spellcheck="false" autocapitalize="off" data-testid="infra-runner-key-fingerprint" />
       <template #actions>
         <v-btn variant="text" :disabled="busy" @click="confirming = null">{{ t('common.cancel') }}</v-btn>
-        <v-btn color="primary" :disabled="!confirmForm.siteId || confirmForm.fingerprint.trim() !== confirming?.fingerprint" :loading="busy" @click="confirmKey">{{ t('infra.vault.sites.confirm') }}</v-btn>
+        <v-btn color="primary" :disabled="!confirmForm.siteId || confirmForm.fingerprint.trim().length < 10" :loading="busy" @click="confirmKey">{{ t('infra.vault.sites.confirm') }}</v-btn>
       </template>
     </AppDialog>
   </div>
@@ -379,4 +389,5 @@ async function exportCsv() {
 .ak-line { white-space: pre-wrap; word-break: break-all; font-size: 12px; padding: 8px; border-radius: 6px; background: rgba(var(--v-theme-on-surface), 0.05); margin: 0; }
 .audit-row { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; }
 .rotate { max-width: 220px; }
+.rotate-list { padding-left: 1.2em; margin: 0; }
 </style>

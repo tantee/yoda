@@ -68,6 +68,16 @@ export async function canOperate(db: Conn, me: Me, assetId: string): Promise<boo
   return !(await cannotOperate(db, me, [assetId])).length
 }
 
+/**
+ * May `me` see a host's run history and its audit rows (who ran what, when): admins, infra operators and the people
+ * who may operate it. Seeing the host in the inventory is not enough.
+ */
+export async function canSeeHostOps(db: Conn, me: Me, assetId: string): Promise<boolean> {
+  if (!me.isStaff) return false
+  if (me.isAdmin || (await canManageCredentials(db, me))) return true
+  return canOperate(db, me, assetId)
+}
+
 /** Confirm a host key: admins, infra operators, OPS members of a project that owns the host. */
 export async function canConfirmHostKey(db: Conn, me: Me, assetId: string): Promise<boolean> {
   if (!me.isStaff) return false
@@ -78,10 +88,12 @@ export async function canConfirmHostKey(db: Conn, me: Me, assetId: string): Prom
 /** Set a host's site, address and login: as confirming its key (admins, infra operators, its OPS members). */
 export const canEditSshHost = canConfirmHostKey
 
-/** The tags of an asset: its `tags` attribute (`a, b` or `a;b`). */
-export function tagsOf(attributes: Record<string, unknown>): string[] {
-  const t = attributes.tags
-  return typeof t === 'string' ? t.split(/[,;]+/).map((x) => x.trim().toLowerCase()).filter(Boolean) : []
+/**
+ * A host's scope tags: the `infra_ssh_hosts.tags` only vault managers set. Never the asset's `tags` attribute, which
+ * anyone who may edit the asset can change (that would let them pull a `tags`-scoped credential onto any host).
+ */
+export function normalizeTags(tags: readonly string[] | null | undefined): string[] {
+  return [...new Set((tags ?? []).map((x) => x.trim().toLowerCase()).filter(Boolean))].sort()
 }
 
 /** Is a host of `hostSiteId` with these tags inside a credential's scope? */

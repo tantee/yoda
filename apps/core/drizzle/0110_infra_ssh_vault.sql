@@ -20,6 +20,7 @@ CREATE TABLE "infra_credentials" (
 	"scope" jsonb NOT NULL,
 	"public_key" text,
 	"fingerprint" text,
+	"generation" integer DEFAULT 1 NOT NULL,
 	"rotate_days" integer DEFAULT 180 NOT NULL,
 	"rotate_due_at" timestamp with time zone,
 	"reminded_at" timestamp with time zone,
@@ -61,6 +62,7 @@ CREATE TABLE "infra_host_keys" (
 	"scanned_at" timestamp with time zone,
 	"confirmed_by" uuid,
 	"confirmed_at" timestamp with time zone,
+	"confirmed_by_manager" boolean DEFAULT false NOT NULL,
 	"changed_fingerprint" text,
 	"changed_at" timestamp with time zone,
 	CONSTRAINT "infra_host_keys_status_check" CHECK ("infra_host_keys"."status" in ('scanned', 'confirmed', 'changed')),
@@ -123,6 +125,7 @@ CREATE TABLE "infra_ssh_hosts" (
 	"address" text NOT NULL,
 	"port" integer DEFAULT 22 NOT NULL,
 	"credential_id" uuid,
+	"tags" text[] DEFAULT '{}'::text[] NOT NULL,
 	"first_run_at" timestamp with time zone,
 	"updated_by" uuid,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
@@ -187,7 +190,7 @@ CREATE INDEX "infra_ssh_hosts_site_idx" ON "infra_ssh_hosts" USING btree ("site_
 CREATE INDEX "infra_ssh_hosts_credential_idx" ON "infra_ssh_hosts" USING btree ("credential_id");--> statement-breakpoint
 CREATE INDEX "infra_ssh_jobs_queue_idx" ON "infra_ssh_jobs" USING btree ("site_id","created_at") WHERE "infra_ssh_jobs"."status" = 'queued';--> statement-breakpoint
 CREATE INDEX "infra_ssh_jobs_assets_idx" ON "infra_ssh_jobs" USING gin ("asset_ids");--> statement-breakpoint
-ALTER TABLE "runners" ADD CONSTRAINT "runners_capabilities_check" CHECK (cardinality("runners"."capabilities") > 0 and "runners"."capabilities" <@ array['analyze-repo', 'code-change', 'run-tests', 'agent', 'agent-write', 'infra', 'infra-apply', 'infra-ssh']::text[]);--> statement-breakpoint
+ALTER TABLE "runners" ADD CONSTRAINT "runners_capabilities_check" CHECK (cardinality("runners"."capabilities") > 0 and "runners"."capabilities" <@ array['analyze-repo', 'code-change', 'run-tests', 'agent', 'agent-write', 'infra', 'infra-apply', 'infra-ssh']::text[]);
 -- The server operations audit (§12) is append-only: no UPDATE, DELETE or TRUNCATE (the test helpers and
 -- `seed-demo --reset` disable the triggers as the owner, for one transaction: NO_TRUNCATE).
 CREATE FUNCTION infra_ops_audit_append_only() RETURNS trigger LANGUAGE plpgsql AS $$

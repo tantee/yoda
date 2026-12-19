@@ -22,7 +22,7 @@ import type { RunnerCtx } from '../../runners/claims.js'
 import type { WorkCtx } from '../../work/context.js'
 import { recipientsOf } from '../collect.js'
 import { visibleTo } from '../service.js'
-import { canConfirmHostKey, canEditSshHost, canManageCredentials, cannotOperate, inScope, isInfraOperator, opsAudit, tagsOf } from './access.js'
+import { canConfirmHostKey, canEditSshHost, canManageCredentials, cannotOperate, inScope, isInfraOperator, normalizeTags, opsAudit } from './access.js'
 import { queueJob } from './jobs.js'
 
 /** How to reach a host (§5) and its pinned host key (§4.6, O12). */
@@ -32,6 +32,15 @@ const iso = (d: Date | null | undefined) => (d ? d.toISOString() : null)
 const HOST_KINDS = ['host', 'vm'] as const
 
 export const hostRefused = (reason: string) => new HttpError(422, { error: 'host_refused', reason })
+
+/** Does using this credential send a password to the host (a password login, or a sealed sudo password)? */
+export const sendsPassword = (c: { kind: string; sudoMode: string }) => c.kind === 'password' || c.sudoMode === 'password'
+
+/** The asset's own `tags` attribute: only for searching (never for a credential's scope, see `normalizeTags`). */
+function assetTags(attributes: Record<string, unknown>): string[] {
+  const t = attributes.tags
+  return typeof t === 'string' ? t.split(/[,;]+/).map((x) => x.trim().toLowerCase()).filter(Boolean) : []
+}
 
 /** Hosts `me` sees: their projects' (as the inventory), and every host for admins and infra operators. */
 export async function hostVisibility(db: Conn, me: Me): Promise<SQL> {
@@ -44,7 +53,7 @@ export async function sshHostViews(db: Conn, me: Me, assetIds: string[]): Promis
   const out = new Map<string, SshHost>()
   if (!assetIds.length || !me.isStaff) return out
   const rows = await db
-    .select({ h: infraSshHosts, attributes: infraAssets.attributes, siteName: infraSites.name, k: infraHostKeys, confirmedByName: people.displayName })
+    .select({ h: infraSshHosts, siteName: infraSites.name, k: infraHostKeys, confirmedByName: people.displayName })
     .from(infraSshHosts)
     .innerJoin(infraAssets, eq(infraAssets.id, infraSshHosts.assetId))
     .innerJoin(infraSites, eq(infraSites.id, infraSshHosts.siteId))
@@ -61,13 +70,14 @@ export async function sshHostViews(db: Conn, me: Me, assetIds: string[]): Promis
   const manager = await canManageCredentials(db, me)
   for (const r of rows) {
     const c = creds.find((x) => x.id === r.h.credentialId) ?? null
-    const scoped = !!c && inScope({ siteId: c.siteId, scope: c.scope }, { assetId: r.h.assetId, siteId: r.h.siteId, tags: tagsOf(r.attributes) })
+    const scoped = !!c && inScope({ siteId: c.siteId, scope: c.scope }, { assetId: r.h.assetId, siteId: r.h.siteId, tags: normalizeTags(r.h.tags) })
     const blockers: string[] = []
     if (!c || c.status !== 'active' || !sealed.has(c.id)) blockers.push('no_login')
     else if (!scoped) blockers.push('out_of_scope')
     const keyStatus = r.k?.status ?? 'none'
     if (keyStatus === 'changed') blockers.push('host_key_changed')
     else if (keyStatus !== 'confirmed') blockers.push('host_key_unconfirmed')
+    else if (c && sendsPassword(c) && !r.k?.confirmedByManager) blockers.push('host_key_needs_manager')
     const confirm = manager || (await canConfirmHostKey(db, me, r.h.assetId))
     out.set(r.h.assetId, {
       assetId: r.h.assetId,
@@ -89,12 +99,15 @@ export async function sshHostViews(db: Conn, me: Me, assetIds: string[]): Promis
         scannedAt: iso(r.k?.scannedAt),
         changedFingerprint: r.k?.changedFingerprint ?? null,
         changedAt: iso(r.k?.changedAt),
+        confirmedByManager: !!r.k?.confirmedByManager,
       },
       ready: !blockers.length,
       blockers,
+      tags: normalizeTags(r.h.tags),
       canOperate: !blockedOps.has(r.h.assetId),
-      canConfirmKey: confirm,
+      canConfirmKey: confirm && (keyStatus !== 'changed' || manager),
       canEdit: confirm,
+      canManage: manager,
     })
   }
   return out
@@ -115,35 +128,57 @@ async function hostAsset(db: Conn, me: Me, assetId: string) {
 
 const actor = (ctx: WorkCtx) => ({ actorId: ctx.actorId, actorKind: (ctx.actorKind === 'person' ? 'person' : 'system') as 'person' | 'system' })
 
-/** Set how Yoda reaches a host. A new address or port un-pins its key (the pin belongs to the old address). */
+/**
+ * Set how Yoda reaches a host. A new address or port un-pins its key (the pin belongs to the old address).
+ *
+ * Attaching a credential and setting scope tags need vault rights (admins and infra operators): an OPS member may set
+ * the address of a host they own, but must not be able to point a site credential at a machine they control. When
+ * someone without vault rights moves a host (address, port or site), its credential is dropped too; a manager attaches
+ * it again after checking the new address.
+ */
 export async function setSshHost(ctx: WorkCtx, me: Me, assetId: string, input: SshHostInput): Promise<void> {
   const a = await hostAsset(ctx.tx, me, assetId)
   if (!(HOST_KINDS as readonly string[]).includes(a.kind)) throw hostRefused('not_a_host')
   if (a.state !== 'active') throw hostRefused('retired')
-  if (!(await canEditSshHost(ctx.tx, me, assetId))) throw forbidden()
+  const manager = await canManageCredentials(ctx.tx, me)
+  if (!manager && !(await canEditSshHost(ctx.tx, me, assetId))) throw forbidden()
   const [site] = await ctx.tx.select().from(infraSites).where(eq(infraSites.id, input.siteId))
   if (!site) throw notFound()
-  if (input.credentialId) {
-    const [c] = await ctx.tx.select().from(infraCredentials).where(eq(infraCredentials.id, input.credentialId))
-    if (!c || c.siteId !== site.id || c.kind === 'sudo' || c.status === 'revoked') throw hostRefused('credential')
-  }
   const [before] = await ctx.tx.select().from(infraSshHosts).where(eq(infraSshHosts.assetId, assetId)).for('update')
   const moved = !!before && (before.address !== input.address || before.port !== input.port || before.siteId !== input.siteId)
+  const credBefore = before?.credentialId ?? null
+  const tagsBefore = normalizeTags(before?.tags)
+  const tags = input.tags === undefined ? tagsBefore : normalizeTags(input.tags)
+  if (!manager) {
+    if (input.credentialId && input.credentialId !== credBefore) throw forbidden()
+    if (tags.join(',') !== tagsBefore.join(',')) throw forbidden()
+  }
+  // Someone without vault rights moved the host: the credential stays behind (it was attached for the old address).
+  const credentialId = !manager && moved ? null : input.credentialId
+  if (credentialId && credentialId !== credBefore) {
+    const [c] = await ctx.tx.select().from(infraCredentials).where(eq(infraCredentials.id, credentialId))
+    if (!c || c.siteId !== site.id || c.kind === 'sudo' || c.status === 'revoked') throw hostRefused('credential')
+  } else if (credentialId && moved && before?.siteId !== input.siteId) {
+    const [c] = await ctx.tx.select().from(infraCredentials).where(eq(infraCredentials.id, credentialId))
+    if (!c || c.siteId !== site.id) throw hostRefused('credential')
+  }
+  const values = { siteId: input.siteId, address: input.address, port: input.port, credentialId, tags }
   await ctx.tx
     .insert(infraSshHosts)
-    .values({ assetId, ...input, updatedBy: me.id })
-    .onConflictDoUpdate({ target: infraSshHosts.assetId, set: { ...input, updatedBy: me.id, updatedAt: new Date() } })
+    .values({ assetId, ...values, updatedBy: me.id })
+    .onConflictDoUpdate({ target: infraSshHosts.assetId, set: { ...values, updatedBy: me.id, updatedAt: new Date() } })
   if (moved) {
     await ctx.tx.delete(infraHostKeys).where(eq(infraHostKeys.assetId, assetId))
   }
+  const dropped = !!credBefore && !credentialId
   await opsAudit(ctx.tx, {
     ...actor(ctx),
     action: 'infra.host.access_set',
     siteId: site.id,
     assetId,
-    credentialId: input.credentialId,
-    summary: `${a.name}: ${input.address}:${input.port} ไซต์ ${site.name}${moved ? ' (ที่อยู่เปลี่ยน ต้องยืนยันกุญแจเครื่องใหม่)' : ''}`,
-    payload: { address: input.address, port: input.port, unpinned: moved },
+    credentialId: credentialId ?? credBefore,
+    summary: `${a.name}: ${input.address}:${input.port} ไซต์ ${site.name}${moved ? ' (ที่อยู่เปลี่ยน ต้องยืนยันกุญแจเครื่องใหม่)' : ''}${dropped ? ' (เอาบัญชีเข้าเครื่องออก)' : ''}`,
+    payload: { address: input.address, port: input.port, unpinned: moved, credentialBefore: credBefore, credential: credentialId, tags, credentialDropped: dropped },
   })
 }
 
@@ -237,9 +272,21 @@ export async function markHostKeyChanged(ctx: WorkCtx, assetId: string, seen: st
   }
 }
 
-async function pin(ctx: WorkCtx, me: Me, assetId: string, k: { algorithm: string; key: string; fingerprint: string }, via: string): Promise<void> {
+async function pin(ctx: WorkCtx, me: Me, assetId: string, k: { algorithm: string; key: string; fingerprint: string }, via: string, manager: boolean): Promise<void> {
   const [row] = await ctx.tx.select().from(infraHostKeys).where(eq(infraHostKeys.assetId, assetId)).for('update')
-  const set = { status: 'confirmed', algorithm: k.algorithm, key: k.key, fingerprint: k.fingerprint, confirmedBy: me.id, confirmedAt: new Date(), changedFingerprint: null, changedAt: null }
+  // A changed key is re-pinned by a vault manager only (§4.6): the owner of the host could be the one who changed it.
+  if (row?.status === 'changed' && !manager) throw forbidden()
+  const set = {
+    status: 'confirmed',
+    algorithm: k.algorithm,
+    key: k.key,
+    fingerprint: k.fingerprint,
+    confirmedBy: me.id,
+    confirmedAt: new Date(),
+    confirmedByManager: manager,
+    changedFingerprint: null,
+    changedAt: null,
+  }
   if (row) await ctx.tx.update(infraHostKeys).set(set).where(eq(infraHostKeys.assetId, assetId))
   else await ctx.tx.insert(infraHostKeys).values({ assetId, ...set })
   await opsAudit(ctx.tx, {
@@ -247,27 +294,28 @@ async function pin(ctx: WorkCtx, me: Me, assetId: string, k: { algorithm: string
     action: 'infra.hostkey.pinned',
     assetId,
     summary: `ยืนยันกุญแจเครื่อง ${k.algorithm} ${k.fingerprint}${row?.status === 'changed' ? ' (หลังกุญแจเปลี่ยน)' : ''}`,
-    payload: { fingerprint: k.fingerprint, algorithm: k.algorithm, via, after: row?.status ?? 'none' },
+    payload: { fingerprint: k.fingerprint, algorithm: k.algorithm, via, after: row?.status ?? 'none', byManager: manager },
   })
 }
 
 /** A person confirms a fingerprint the scan saw, or a `known_hosts` line for this host's address. */
 export async function confirmHostKey(ctx: WorkCtx, me: Me, assetId: string, input: ConfirmHostKeyInput): Promise<void> {
   await hostAsset(ctx.tx, me, assetId)
-  if (!(await canConfirmHostKey(ctx.tx, me, assetId))) throw forbidden()
+  const manager = await canManageCredentials(ctx.tx, me)
+  if (!manager && !(await canConfirmHostKey(ctx.tx, me, assetId))) throw forbidden()
   const [h] = await ctx.tx.select().from(infraSshHosts).where(eq(infraSshHosts.assetId, assetId))
   if (!h) throw hostRefused('no_access_settings')
   if ('fingerprint' in input) {
     const [row] = await ctx.tx.select().from(infraHostKeys).where(eq(infraHostKeys.assetId, assetId))
     const k = row?.scanned.find((s) => s.fingerprint === input.fingerprint.trim())
     if (!k) throw hostRefused('fingerprint_not_scanned')
-    return pin(ctx, me, assetId, k, 'scan')
+    return pin(ctx, me, assetId, k, 'scan', manager)
   }
   const line = parseKnownHostsLine(input.knownHostsLine)
   if (!line || line.hashed) throw hostRefused('known_hosts_line')
   const names = new Set([knownHostsName(h.address, h.port), ...(h.port === 22 ? [h.address.toLowerCase()] : [])])
   if (!line.hosts.some((x) => names.has(x))) throw hostRefused('known_hosts_host')
-  return pin(ctx, me, assetId, { algorithm: line.algorithm, key: line.key, fingerprint: await keyFingerprint(line.key) }, 'known_hosts')
+  return pin(ctx, me, assetId, { algorithm: line.algorithm, key: line.key, fingerprint: await keyFingerprint(line.key) }, 'known_hosts', manager)
 }
 
 /** Bulk (admins and infra operators): pin from a `known_hosts` file; the best algorithm per host. */
@@ -283,7 +331,7 @@ export async function importKnownHosts(ctx: WorkCtx, me: Me, text: string): Prom
     if (!matches.length) continue
     for (const m of matches) used.add(m.i)
     const best = matches.sort((x, y) => prefer(x.l.algorithm) - prefer(y.l.algorithm))[0]!.l
-    await pin(ctx, me, h.assetId, { algorithm: best.algorithm, key: best.key, fingerprint: await keyFingerprint(best.key) }, 'known_hosts_file')
+    await pin(ctx, me, h.assetId, { algorithm: best.algorithm, key: best.key, fingerprint: await keyFingerprint(best.key) }, 'known_hosts_file', true)
     pinned.push(name)
   }
   const unmatched = lines.filter((l, i) => !used.has(i) && !l.hashed).map((l) => l.hosts.join(','))
@@ -293,15 +341,19 @@ export async function importKnownHosts(ctx: WorkCtx, me: Me, text: string): Prom
 
 /**
  * Bulk confirm from a fresh scan (admins and infra operators; the page warns that this trusts the network at that
- * moment): the preferred scanned key of each host that has no pin yet.
+ * moment): the fingerprint the person saw for each host that has no pin yet, and only while the latest scan still
+ * shows it (a re-scan between seeing and confirming does not slip a different key in).
  */
-export async function confirmScanned(ctx: WorkCtx, me: Me, assetIds: string[]): Promise<string[]> {
+export async function confirmScanned(ctx: WorkCtx, me: Me, hosts: { assetId: string; fingerprint: string }[]): Promise<string[]> {
   if (!(await canManageCredentials(ctx.tx, me))) throw forbidden()
-  const rows = await ctx.tx.select().from(infraHostKeys).where(inArray(infraHostKeys.assetId, assetIds))
+  const want = new Map(hosts.map((h) => [h.assetId, h.fingerprint.trim()]))
+  const rows = await ctx.tx.select().from(infraHostKeys).where(inArray(infraHostKeys.assetId, [...want.keys()]))
   const done: string[] = []
   for (const r of rows) {
     if (r.status !== 'scanned' || !r.scanned.length) continue
-    await pin(ctx, me, r.assetId, r.scanned[0]!, 'bulk_scan')
+    const k = r.scanned.find((x) => x.fingerprint === want.get(r.assetId))
+    if (!k) continue
+    await pin(ctx, me, r.assetId, k, 'bulk_scan', true)
     done.push(r.assetId)
   }
   return done
@@ -323,7 +375,13 @@ export async function findServers(db: Conn, me: Me, f: ServerFilter): Promise<Se
     where.push(or(sql`${a.name} ilike ${like}`, sql`coalesce(${a.title}, '') ilike ${like}`)!)
   }
   let rows = await db.select().from(a).where(and(...where)).orderBy(asc(a.environment), asc(sql`lower(${a.name})`)).limit(500)
-  if (f.tag) rows = rows.filter((r) => tagsOf(r.attributes).includes(f.tag!.toLowerCase()))
+  if (f.tag) {
+    const tag = f.tag.toLowerCase()
+    const scopeTagged = new Set(
+      rows.length ? (await db.select({ id: infraSshHosts.assetId }).from(infraSshHosts).where(and(inArray(infraSshHosts.assetId, rows.map((r) => r.id)), sql`${tag} = any(${infraSshHosts.tags})`))).map((x) => x.id) : [],
+    )
+    rows = rows.filter((r) => scopeTagged.has(r.id) || assetTags(r.attributes).includes(tag))
+  }
   rows = rows.slice(0, INFRA_SSH_MAX_HOSTS * 2)
   const views = await sshHostViews(db, me, rows.map((r) => r.id))
   return rows.map((r) => {

@@ -78,6 +78,9 @@ export async function openHost(host: BundleHost, secret: { privateKey?: string; 
   chmodSync(dir, 0o700)
   let agent: Agent | null = null
   let pwServer: Server | null = null
+  // The password socket answers once per ssh call (security review of #205, L2): `exec` arms it for one connection,
+  // the first connection disarms it, and anything else that connects gets nothing.
+  let armed = false
   const cleanup = async () => {
     await agent?.stop().catch(() => undefined)
     await new Promise<void>((r) => (pwServer ? pwServer.close(() => r()) : r()))
@@ -118,7 +121,11 @@ export async function openHost(host: BundleHost, secret: { privateKey?: string; 
       if (!secret.password) throw new Error('no password')
       const sock = join(dir, 'pw.sock')
       const password = secret.password
-      pwServer = createServer((c) => c.end(`${password}\n`))
+      pwServer = createServer((c) => {
+        if (!armed) return c.destroy()
+        armed = false
+        c.end(`${password}\n`)
+      })
       await new Promise<void>((r, j) => pwServer!.listen(sock, () => r()).once('error', j))
       chmodSync(sock, 0o600)
       const askpass = join(dir, 'askpass')
@@ -133,7 +140,14 @@ export async function openHost(host: BundleHost, secret: { privateKey?: string; 
     }
     args.push('-p', String(host.port), '-l', host.login.loginUser ?? 'root')
     return {
-      exec: (command, o = {}) => run(opts.tools.ssh, [...args, '--', host.address, command], { env: toolEnv(dir, env), stdin: o.stdin, timeoutMs: o.timeoutMs ?? 90_000 }),
+      exec: async (command, o = {}) => {
+        armed = !!pwServer
+        try {
+          return await run(opts.tools.ssh, [...args, '--', host.address, command], { env: toolEnv(dir, env), stdin: o.stdin, timeoutMs: o.timeoutMs ?? 90_000 })
+        } finally {
+          armed = false
+        }
+      },
       close: cleanup,
     }
   } catch (err) {

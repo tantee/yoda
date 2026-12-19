@@ -1,7 +1,7 @@
 import { generateKeyPairSync } from 'node:crypto'
 import { ed25519OpenSshPrivateKey, openSeal, runnerKeyFingerprint, sealAad, type SealKey } from '@yoda/shared'
 import { describe, expect, it } from 'vitest'
-import { outcomeColor, privateKeyProblem, sealForSite, shortFingerprint } from '../app/utils/infraSsh'
+import { SealKeyMismatch, outcomeColor, privateKeyProblem, rememberRunnerKeys, runnerKeyChanges, sealForSite, shortFingerprint } from '../app/utils/infraSsh'
 
 /** The vault's import dialog (1.101.0): what it refuses before sealing, and that each runner can open its own copy. */
 
@@ -38,6 +38,29 @@ describe('vault import in the browser', () => {
     expect(await openSeal(seals[1]!.blob, b.privateKey, b.key.publicKey, sealAad(id, 'password', b.key.fingerprint))).toEqual(value)
     await expect(openSeal(seals[1]!.blob, a.privateKey, a.key.publicKey, sealAad(id, 'password', a.key.fingerprint))).rejects.toThrow()
     await expect(openSeal(seals[0]!.blob, a.privateKey, a.key.publicKey, sealAad(crypto.randomUUID(), 'password', a.key.fingerprint))).rejects.toThrow()
+  })
+
+  it('M1: refuses a key whose fingerprint is not its hash, and seals with the value generation', async () => {
+    const a = await runnerKey('a')
+    const b = await runnerKey('b')
+    const id = crypto.randomUUID()
+    const value = { kind: 'password' as const, password: ['x', 'y', 'z', 'w'].join('-') }
+    // Core pairs runner a's confirmed fingerprint with b's public key: nothing is sealed.
+    await expect(sealForSite([{ ...a.key, publicKey: b.key.publicKey }], id, value)).rejects.toBeInstanceOf(SealKeyMismatch)
+    const [seal] = await sealForSite([a.key], id, value, 4)
+    expect(await openSeal(seal!.blob, a.privateKey, a.key.publicKey, sealAad(id, 'password', a.key.fingerprint, 4))).toEqual(value)
+    await expect(openSeal(seal!.blob, a.privateKey, a.key.publicKey, sealAad(id, 'password', a.key.fingerprint, 1))).rejects.toThrow()
+  })
+
+  it('M1: remembers the runner keys sealed to per site and reports new or changed ones', async () => {
+    const a = await runnerKey('a')
+    const b = await runnerKey('b')
+    const data = new Map<string, string>()
+    const store = { getItem: (k: string) => data.get(k) ?? null, setItem: (k: string, v: string) => void data.set(k, v) }
+    expect(runnerKeyChanges('site', [a.key], store)).toEqual({ known: false, changed: [] })
+    rememberRunnerKeys('site', [a.key], store)
+    expect(runnerKeyChanges('site', [a.key], store)).toEqual({ known: true, changed: [] })
+    expect(runnerKeyChanges('site', [{ ...a.key, fingerprint: b.key.fingerprint }, b.key], store).changed.map((k) => k.runnerName)).toEqual(['a', 'b'])
   })
 
   it('labels outcomes and shortens fingerprints', () => {

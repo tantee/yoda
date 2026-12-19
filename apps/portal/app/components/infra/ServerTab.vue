@@ -1,11 +1,14 @@
 <script setup lang="ts">
-import type { InfraCredential, InfraSite, ServerProfile, SshJobView } from '@yoda/shared'
+import type { InfraCredential, InfraSite, InfraSshMe, ServerProfile, SshJobView } from '@yoda/shared'
 import { jobDone, outcomeColor, shortFingerprint } from '~/utils/infraSsh'
 
 /**
  * การเข้าถึงเซิร์ฟเวอร์ (server operations over SSH, 1.101.0) on an asset: how Yoda reaches the host (site, address,
  * port, credential), its pinned host key (scan, confirm, stop on change), the facts the last read-only runs found,
  * notes (the AI's drafts kept by a person) and the run history. Never a credential value: there is none to show.
+ *
+ * Security review of #205 (B1): the host's OPS members set its address; attaching a credential and its scope tags is
+ * for vault managers (admins and infra operators), and moving the host drops its credential until a manager re-attaches.
  */
 const props = defineProps<{ assetId: string; assetName: string; canEdit: boolean }>()
 const { t, te } = useI18n()
@@ -48,19 +51,30 @@ const days = (s: number | null) => (s == null ? '—' : t('infra.ssh.facts.days'
 const accessOpen = ref(false)
 const sites = ref<InfraSite[]>([])
 const credentials = ref<InfraCredential[]>([])
-const form = reactive({ siteId: null as string | null, address: '', port: 22, credentialId: null as string | null })
+const form = reactive({ siteId: null as string | null, address: '', port: 22, credentialId: null as string | null, tags: '' })
+const manager = ref(false)
 async function openAccess() {
   error.value = ''
   form.siteId = access.value?.siteId ?? null
   form.address = access.value?.address ?? ''
   form.port = access.value?.port ?? 22
   form.credentialId = access.value?.credentialId ?? null
+  form.tags = access.value?.tags.join(', ') ?? ''
   accessOpen.value = true
-  const [s, c] = await Promise.all([api<InfraSite[]>('/infra/sites').catch(() => []), api<InfraCredential[]>('/infra/credentials').catch(() => [])])
+  const [s, c, me] = await Promise.all([
+    api<InfraSite[]>('/infra/sites').catch(() => []),
+    api<InfraCredential[]>('/infra/credentials').catch(() => []),
+    api<InfraSshMe>('/infra/ssh/me').catch(() => null),
+  ])
   sites.value = s
   credentials.value = c
+  manager.value = !!me?.canManage
   if (!form.siteId && s.length === 1) form.siteId = s[0]!.id
 }
+/** Someone without vault rights changes where the host is: its credential stays behind. */
+const dropsCredential = computed(
+  () => !manager.value && !!access.value?.credentialId && (form.siteId !== access.value.siteId || form.address.trim() !== access.value.address || Number(form.port) !== access.value.port),
+)
 const siteItems = computed(() => sites.value.map((s) => ({ value: s.id, title: s.name })))
 const credentialItems = computed(() =>
   credentials.value.filter((c) => c.siteId === form.siteId && c.kind !== 'sudo' && c.status !== 'revoked').map((c) => ({ value: c.id, title: c.name, subtitle: `${c.loginUser ?? ''} · ${t(`infra.vault.kind.${c.kind}`)}` })),
@@ -68,7 +82,14 @@ const credentialItems = computed(() =>
 async function saveAccess() {
   if (!form.siteId || !form.address.trim()) return
   await run(async () => {
-    await api(`/infra/assets/${props.assetId}/ssh`, { method: 'PUT', body: { siteId: form.siteId, address: form.address.trim(), port: Number(form.port) || 22, credentialId: form.credentialId } })
+    const body = {
+      siteId: form.siteId,
+      address: form.address.trim(),
+      port: Number(form.port) || 22,
+      credentialId: manager.value ? form.credentialId : (access.value?.credentialId ?? null),
+      ...(manager.value ? { tags: form.tags.split(/[\s,]+/).filter(Boolean) } : {}),
+    }
+    await api(`/infra/assets/${props.assetId}/ssh`, { method: 'PUT', body })
     accessOpen.value = false
   })
 }
@@ -185,6 +206,7 @@ async function run(fn: () => Promise<unknown>) {
                 <span v-else class="text-medium-emphasis">{{ t('infra.ssh.access.noCredential') }}</span>
                 <span v-if="access.credentialName && !access.inScope" class="text-error"> · {{ t('infra.ssh.blocker.out_of_scope') }}</span>
               </dd>
+              <template v-if="access.tags.length"><dt>{{ t('infra.ssh.access.tags') }}</dt><dd>{{ access.tags.join(', ') }}</dd></template>
               <dt>{{ t('infra.ssh.access.state') }}</dt>
               <dd>
                 <v-chip v-if="access.ready" size="x-small" color="success" variant="tonal">{{ t('infra.ssh.ready') }}</v-chip>
@@ -210,9 +232,11 @@ async function run(fn: () => Promise<unknown>) {
               <template v-if="access.hostKey.status === 'confirmed'">
                 <code class="ml-1" :title="access.hostKey.fingerprint ?? ''">{{ access.hostKey.algorithm }} {{ shortFingerprint(access.hostKey.fingerprint) }}</code>
                 <div class="text-caption text-medium-emphasis">{{ t('infra.ssh.hostKey.confirmedBy', { name: access.hostKey.confirmedByName ?? '—', when: access.hostKey.confirmedAt ? relative(access.hostKey.confirmedAt) : '' }) }}</div>
+                <div v-if="!access.hostKey.confirmedByManager" class="text-caption text-warning" data-testid="infra-host-key-not-manager">{{ t('infra.ssh.hostKey.notByManager') }}</div>
               </template>
             </div>
-            <template v-if="access.hostKey.scanned.length && access.hostKey.status !== 'confirmed'">
+            <p v-if="access.hostKey.status === 'changed' && !access.canConfirmKey" class="text-caption text-medium-emphasis">{{ t('infra.ssh.hostKey.changedManagerOnly') }}</p>
+            <template v-if="access.canConfirmKey && access.hostKey.scanned.length && (access.hostKey.status !== 'confirmed' || (access.canManage && !access.hostKey.confirmedByManager))">
               <p class="text-caption text-medium-emphasis mb-1">{{ t('infra.ssh.hostKey.compare') }}</p>
               <ul class="plain-list">
                 <li v-for="k in access.hostKey.scanned" :key="k.key" class="d-flex align-center flex-wrap ga-2">
@@ -221,7 +245,7 @@ async function run(fn: () => Promise<unknown>) {
                 </li>
               </ul>
             </template>
-            <v-btn size="small" variant="text" prepend-icon="mdi-content-paste" class="mt-2 px-0" @click="pasteOpen = true">{{ t('infra.ssh.hostKey.paste') }}</v-btn>
+            <v-btn v-if="access.canConfirmKey" size="small" variant="text" prepend-icon="mdi-content-paste" class="mt-2 px-0" @click="pasteOpen = true">{{ t('infra.ssh.hostKey.paste') }}</v-btn>
           </div>
         </v-card>
       </div>
@@ -352,7 +376,12 @@ async function run(fn: () => Promise<unknown>) {
         <v-text-field v-model="form.address" :label="t('infra.ssh.access.address')" spellcheck="false" autocapitalize="off" class="flex-grow-1" />
         <v-text-field v-model.number="form.port" type="number" min="1" max="65535" :label="t('infra.ssh.access.port')" class="port" />
       </div>
-      <v-autocomplete v-model="form.credentialId" :items="credentialItems" :label="t('infra.ssh.access.credential')" :hint="t('infra.ssh.access.credentialHint')" persistent-hint clearable />
+      <template v-if="manager">
+        <v-autocomplete v-model="form.credentialId" :items="credentialItems" :label="t('infra.ssh.access.credential')" :hint="t('infra.ssh.access.credentialHint')" persistent-hint clearable class="mb-2" />
+        <v-text-field v-model="form.tags" :label="t('infra.ssh.access.tags')" :hint="t('infra.ssh.access.tagsHint')" persistent-hint spellcheck="false" autocapitalize="off" />
+      </template>
+      <p v-else class="text-caption text-medium-emphasis mb-0" data-testid="infra-ssh-credential-manager-only">{{ t('infra.ssh.access.credentialManagerOnly') }}</p>
+      <p v-if="dropsCredential" class="text-caption text-error mt-3 mb-0" data-testid="infra-ssh-drops-credential">{{ t('infra.ssh.access.dropsCredential') }}</p>
       <p v-if="access" class="text-caption text-warning mt-3 mb-0">{{ t('infra.ssh.access.unpinWarning') }}</p>
       <template #actions>
         <v-btn variant="text" :disabled="busy" @click="accessOpen = false">{{ t('common.cancel') }}</v-btn>

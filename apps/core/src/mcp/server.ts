@@ -68,7 +68,7 @@ import { pollScan, reportScan } from '../agent-baseline/scans.js'
 import { collectorSources, reportSnapshot } from '../infra/collect.js'
 import { infraAssetForRun, infraContextForRun, infraGraphForRun } from '../infra/runs.js'
 import { claimInfraStep, proposeInfraChange, recordInfraVerification, reportInfraStep } from '../infra/changes.js'
-import { claimSshJob, reportSshJob } from '../infra/ssh/jobs.js'
+import { claimSshJob, reportSshJob, sshJobActive } from '../infra/ssh/jobs.js'
 import { registerRunnerKey } from '../infra/ssh/vault.js'
 import { attachTaskRunFile, readTaskRunFile } from '../runners/run-files.js'
 import { askHuman, awaitApproval, getContextPack, postProgress, projectContextForRunner, searchForRunner, recordConvention, submitResult, writeKnowledge } from '../runners/work.js'
@@ -482,6 +482,12 @@ function infraRunnerTools(deps: AppDeps, rc: RunnerCtx): Record<string, ToolDef<
         'Runners with infra-ssh and a confirmed key (1.101+): the next SSH job of this runner\'s site (generate_key, scan_host_key, facts, test_login, reseal), with only the seals made for this runner\'s key and the pinned host keys. Returns { job } (null when there is nothing to do).',
       input: z.object({}),
       run: async () => ({ job: await claimSshJob(deps, rc) }),
+    }),
+    infra_ssh_job_active: tool({
+      description:
+        'Runners with infra-ssh (1.101+): is this claimed SSH job still standing ({ jobId })? Asked before each host; a revoked credential, a cancel or the timeout stops the rest of the run. Returns { active }.',
+      input: z.object({ jobId: z.string().uuid() }),
+      run: async (i) => ({ active: await sshJobActive(deps.db, rc, i.jobId) }),
     }),
     report_infra_ssh_job: tool({
       description:

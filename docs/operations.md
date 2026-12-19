@@ -2581,48 +2581,83 @@ server.
 **Turn it on for an infra runner** (kind `infra`, 1.101.0 or later, `openssh-client` installed; the runner image has
 it):
 
+0. Run the SSH runner as **its own OS user, or on its own machine or container**. Its sealing key opens the site's
+   credentials; any program running as the same user can read that file. The runner refuses `"ssh": true` in a config
+   file that holds other instances, and Claude Code's file tools are denied `~/.config/yoda-runner/**` and the key file
+   in every agent run, but a shell command of an agent on the same account is not stopped by that: do not run code or
+   agent tasks under the SSH runner's account.
 1. In the runner's config, under `infra`, set `"ssh": true`. Optional: `sshSeconds` (how often it asks for SSH jobs,
    default 15), `sshParallel` (hosts at once, default 4), `sshKeyFile` (default
-   `~/.config/yoda-runner/infra-ssh-<instance>.key.json`).
+   `~/.config/yoda-runner/infra-ssh-<instance>.key.json`), and `sshPeers` (below).
 2. Give the runner the `infra-ssh` capability (**Runners → edit**; it needs `infra` too).
 3. Restart it. At start it makes its sealing key (X25519, a 0600 file; back it up like the runner's token: without it
    the runner cannot open what was sealed to it) and logs `ssh sealing key … fingerprint SHA256:…`.
 4. An admin opens **Infrastructure → คลังกุญแจเซิร์ฟเวอร์ → ไซต์และรันเนอร์**, creates the site (with the addresses the
    runners connect from, used for `from=`), and confirms the runner's key: they type the fingerprint read **on the
-   runner machine itself**. A key whose fingerprint does not match is never confirmed.
+   runner machine itself** (the page does not show it for a pending key). A key whose fingerprint does not match is
+   never confirmed. A key already in one site must be removed there before it joins another.
+5. With two or more runners in a site, list on each runner the fingerprints of the **other** runners of the site in
+   `infra.sshPeers` (`["SHA256:…"]`, read on those runners) and restart it. A runner seals a generated key or a re-seal
+   only to its own key and to these; it also checks that each fingerprint is the hash of the key core sent. Core cannot
+   add a recipient. With an empty list a runner seals only to itself: key generation then needs every runner of the
+   site listed, or it fails with `recipient … is not in infra.sshPeers`.
 
 **Credentials.** Prefer **สร้างกุญแจใหม่**: a runner of the site makes an ed25519 key and seals it to every confirmed
 runner key of the site. Install the `authorized_keys` line the vault shows on each server, for a dedicated `yoda-ops`
-account. The root reads run a fixed script as `sudo -n /bin/sh -c '…'` (or `sudo -S` with a sealed sudo password), so
-that account's sudo rule must allow `/bin/sh`, which is root in practice: keep the account dedicated, its key limited
-by `from=` to the site's runners, and choose sudo mode **none** where root reads are not wanted (those sets then read
-what the account may). **นำเข้า** seals an existing key or password in the browser before it is sent: OpenSSH keys
-without a passphrase (convert with `ssh-keygen -p -f <file>`), RSA 3072 bits or more. A sudo password is its own
-credential bound to a login. Core stores only sealed copies (`infra_credential_seals`); it cannot open them, and no
-screen, API or log shows a value. A new runner of the site gets copies with **ปิดผนึกให้รันเนอร์ใหม่** (an existing
-runner of the site re-seals). Revoking deletes the sealed copies; remove the key from `authorized_keys` as well.
+account: it starts with `restrict` (no forwarding, no pty, no `~/.ssh/rc`) and `from=` the site's runner addresses. A
+site without runner addresses can only generate a key after an explicit, audited acknowledgement. A generated key's
+sudo mode is **none** by default; the root reads run a fixed script as `sudo -n /bin/sh -c '…'` (or `sudo -S` with a
+sealed sudo password), so choosing sudo means that account's sudo rule must allow `/bin/sh`, which is root in practice:
+choose it only where the root-only readers are needed. **นำเข้า** seals an existing key or password in the browser
+before it is sent: OpenSSH keys without a passphrase (convert with `ssh-keygen -p -f <file>`), RSA 3072 bits or more.
+The browser recomputes each runner key's fingerprint and refuses a key that does not match it, shows the fingerprints
+it seals to, and asks for a check when a site's keys changed since that browser last sealed for it. A sudo password is
+its own credential bound to a login. Core stores only sealed copies (`infra_credential_seals`); it cannot open them,
+and no screen, API or log shows a value. Each copy is bound to the credential, its kind, the runner key and the value's
+generation (bumped by **แทนที่**), so an older copy put back does not open. A new runner of the site gets copies with
+**ปิดผนึกให้รันเนอร์ใหม่** (an existing runner of the site re-seals, to `sshPeers` only). Revoking deletes the sealed
+copies and cancels the runs that would use them (a running job stops before its next host); remove the key from
+`authorized_keys` as well. **Removing a runner key** from its site (or the runner coming back with a new key) deletes
+every copy sealed to it and lists the credentials that machine could open: rotate them.
 
-**Hosts.** On a host or VM, **การเข้าถึงเซิร์ฟเวอร์ → ตั้งค่าการเข้าถึง** sets its site, address, port and credential.
-**อ่านกุญแจเครื่อง** reads its host keys from inside the site; a person compares the fingerprint with the server's own
-(`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`) and confirms it, or pastes a trusted `known_hosts` line. Admins
-and infra operators can import a whole `known_hosts` file (`POST /api/infra/host-keys/import`). Every connection uses
-only the pinned key with no other ssh config. When a host presents another key, the host is stopped, owners and admins
-get a security alert, and nothing is re-pinned until a person reads and confirms the key again.
+**Hosts.** On a host or VM, **การเข้าถึงเซิร์ฟเวอร์ → ตั้งค่าการเข้าถึง** sets its site, address and port (its OPS
+members may), and its login credential and **scope tags** (vault managers only: admins and infra operators; the asset's
+own `tags` attribute does not count for a credential's tag scope). When someone without vault rights changes the
+address, port or site, the credential is taken off the host until a manager attaches it again. **อ่านกุญแจเครื่อง**
+reads its host keys from inside the site; a person compares the fingerprint with the server's own
+(`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`) and confirms it, or pastes a trusted `known_hosts` line. A
+**password** login or a sealed **sudo password** is sent only to a host whose key a vault manager confirmed (an OPS
+member's confirmation is enough for key logins). Admins and infra operators can import a whole `known_hosts` file
+(`POST /api/infra/host-keys/import`) or confirm fresh scans in bulk (`POST /api/infra/host-keys/confirm-scanned` with
+the fingerprint seen per host; a host whose latest scan no longer shows it is skipped). Every connection uses only the
+pinned key with no other ssh config. When a host presents another key, the host is stopped, owners and admins get a
+security alert, and nothing is re-pinned until a vault manager reads and confirms the key again.
 
 **Fact runs.** Read-only and without approval: **สำรวจใหม่** on the host, or the assistant (`gather_server_facts`).
 The sets are fixed: system, packages, services, containers, storage and web. Services, containers, storage and web read
 as root through the credential's sudo mode. Output is parsed on the runner, masked (the values themselves and secret
-patterns), and checked again by core; anything secret-looking is dropped and logged as `infra.secret_rejected`.
+patterns), and checked again by core; anything secret-looking is dropped and logged as `infra.secret_rejected`. Mount
+options naming an account or a credentials file (`user=`, `username=`, `credentials=`) are hidden too. The previous
+copy of each set (for "what changed") is kept 90 days. The assistant gets facts marked as untrusted data from the
+server, and may start a fact run only for servers it found or read in the same reply.
 
 **Who may do what.** Admins and **infra operators** (Admin → People) manage the vault. OPS members of a project see the
-credentials that cover their hosts and confirm host keys. DEV, OPS and PM of a host's owning project start fact runs;
-infra operators also on shared hosts. The assistant never sees a credential; on patient-data hosts it sees masked
+credentials that cover their hosts and confirm host keys (not a changed one). DEV, OPS and PM of a host's owning project
+start fact runs and see its run history and audit; infra operators also on shared hosts. Who is an infra operator is
+shown to admins only. The assistant never sees a credential; on patient-data hosts it sees masked
 facts only, and hosts or projects marked "no AI" are left out.
 
 **Rotation and audit.** Each credential has a rotation period (180 days by default). The daily infra job reminds admins
 and infra operators 14 days before it is due and once when it is overdue. `infra_ops_audit` is append-only (no update,
 delete or truncate); **บันทึกการใช้งาน** exports it as CSV for change records. Treat database dumps as holding sealed
 credentials: they cannot be opened without a runner's key file, but keep both apart.
+
+**What the sealing protects, and what it does not (accepted risk, design O1).** It holds against a database dump, a
+backup, or someone reading core's storage: sealed copies cannot be opened without a runner's key file. It does **not**
+hold against an attacker in control of core itself: such a core can serve a modified portal that sends a typed value
+before sealing, or hand runners jobs for hosts it chose. `sshPeers` keeps such a core from getting existing credentials
+re-sealed or new keys sealed to a key of its own, and host key pinning keeps it from pointing a key login at another
+machine; keep core's host, its deploy pipeline and the portal bundle under the same protection as the credentials.
 
 ## 9. Email, LINE and Telegram
 

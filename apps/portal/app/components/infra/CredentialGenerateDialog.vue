@@ -16,7 +16,9 @@ const error = ref('')
 const siteId = ref<string | null>(null)
 const name = ref('')
 const loginUser = ref('yoda-ops')
-const sudoMode = ref<SudoMode>('nopasswd')
+const sudoMode = ref<SudoMode>('none')
+/** The site lists no runner addresses: the key would work from anywhere; only with this acknowledgement (audited). */
+const anyAddressAck = ref(false)
 const scopeKind = ref<CredentialScope['kind']>('site')
 const tags = ref('')
 const rotateDays = ref(180)
@@ -30,7 +32,8 @@ watch(open, (v) => {
   siteId.value = props.sites.length === 1 ? props.sites[0]!.id : null
   name.value = ''
   loginUser.value = 'yoda-ops'
-  sudoMode.value = 'nopasswd'
+  sudoMode.value = 'none'
+  anyAddressAck.value = false
   scopeKind.value = 'site'
   tags.value = ''
   rotateDays.value = 180
@@ -38,14 +41,17 @@ watch(open, (v) => {
 onBeforeUnmount(() => timer && clearTimeout(timer))
 const siteItems = computed(() => props.sites.map((s) => ({ value: s.id, title: s.name, subtitle: s.runners.length ? s.runners.map((r) => r.name).join(', ') : t('infra.vault.sites.noRunner') })))
 const site = computed(() => props.sites.find((s) => s.id === siteId.value) ?? null)
-const sudoItems = computed(() => (['nopasswd', 'root', 'none'] as const).map((v) => ({ value: v, title: t(`infra.vault.sudo.${v}`) })))
+const sudoItems = computed(() => (['none', 'nopasswd', 'root'] as const).map((v) => ({ value: v, title: t(`infra.vault.sudo.${v}`) })))
 const scopeItems = computed(() => (['site', 'tags'] as const).map((v) => ({ value: v, title: t(`infra.vault.scope.${v}`) })))
 const scope = computed<CredentialScope | null>(() => {
   if (scopeKind.value === 'site') return { kind: 'site' }
   const list = tags.value.split(/[\s,]+/).map((x) => x.trim()).filter(Boolean)
   return list.length ? { kind: 'tags', tags: list } : null
 })
-const canSubmit = computed(() => !!siteId.value && !!name.value.trim() && !!scope.value && /^[a-z_][a-z0-9_.-]{0,31}$/i.test(loginUser.value.trim()) && !!site.value?.runners.length)
+const noFrom = computed(() => !!site.value && !site.value.fromAddresses.length)
+const canSubmit = computed(
+  () => !!siteId.value && !!name.value.trim() && !!scope.value && /^[a-z_][a-z0-9_.-]{0,31}$/i.test(loginUser.value.trim()) && !!site.value?.runners.length && (!noFrom.value || anyAddressAck.value),
+)
 
 async function poll(id: string) {
   try {
@@ -65,7 +71,7 @@ async function submit() {
   try {
     const c = await api<InfraCredential>('/infra/credentials/generate', {
       method: 'POST',
-      body: { siteId: siteId.value, name: name.value.trim(), loginUser: loginUser.value.trim(), sudoMode: sudoMode.value, scope: scope.value, rotateDays: rotateDays.value },
+      body: { siteId: siteId.value, name: name.value.trim(), loginUser: loginUser.value.trim(), sudoMode: sudoMode.value, scope: scope.value, rotateDays: rotateDays.value, allowAnyAddress: noFrom.value && anyAddressAck.value },
     })
     made.value = c
     void poll(c.id)
@@ -92,9 +98,13 @@ async function copy() {
       <p class="text-body-2 text-medium-emphasis">{{ t('infra.vault.generate.intro') }}</p>
       <v-select v-model="siteId" :items="siteItems" :label="t('infra.vault.site')" />
       <v-alert v-if="site && !site.runners.length" type="warning" variant="tonal" density="compact" class="mb-4">{{ t('infra.vault.generate.noRunner') }}</v-alert>
+      <v-alert v-if="noFrom" type="warning" variant="tonal" density="compact" class="mb-2" data-testid="infra-generate-no-from">
+        {{ t('infra.vault.generate.noFrom') }}
+        <v-checkbox v-model="anyAddressAck" density="compact" hide-details :label="t('infra.vault.generate.noFromAck')" data-testid="infra-generate-no-from-ack" />
+      </v-alert>
       <v-text-field v-model="name" :label="t('infra.vault.name')" :hint="t('infra.vault.nameHint')" persistent-hint maxlength="120" class="mb-2" />
       <v-text-field v-model="loginUser" :label="t('infra.vault.loginUser')" :hint="t('infra.vault.generate.loginHint')" persistent-hint spellcheck="false" autocapitalize="off" class="mb-2" />
-      <v-select v-model="sudoMode" :items="sudoItems" :label="t('infra.vault.sudoMode')" />
+      <v-select v-model="sudoMode" :items="sudoItems" :label="t('infra.vault.sudoMode')" :hint="t('infra.vault.generate.sudoHint')" persistent-hint class="mb-2" />
       <v-select v-model="scopeKind" :items="scopeItems" :label="t('infra.vault.scopeLabel')" />
       <v-text-field v-if="scopeKind === 'tags'" v-model="tags" :label="t('infra.vault.tags')" :hint="t('infra.vault.tagsHint')" persistent-hint class="mb-2" />
       <v-text-field v-model.number="rotateDays" type="number" min="7" max="3650" :label="t('infra.vault.rotateDays')" :suffix="t('infra.vault.days')" class="rotate" />

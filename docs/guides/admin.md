@@ -881,13 +881,18 @@ From 1.101.0 Yoda's infra runners can reach servers over SSH, read only for now
 (`/infra/vault`):
 
 - **ไซต์และรันเนอร์**: create a site per server room or network and confirm each infra runner's sealing key there.
-  Type the fingerprint the runner logs at start, read on the runner machine itself; never confirm one you only saw
-  in Yoda. The runner also needs **Server operations over SSH** (`infra-ssh`) on the Runners page and `"ssh": true`
-  in its config.
+  Type the fingerprint the runner logs at start, read on the runner machine itself (Yoda does not show a pending
+  key's fingerprint). The runner also needs **Server operations over SSH** (`infra-ssh`) on the Runners page,
+  `"ssh": true` in its config, its own OS user or machine, and, with several runners in a site, the other runners'
+  fingerprints in `infra.sshPeers`. **Remove key** deletes what was sealed to that runner and lists the credentials to
+  rotate.
 - **กุญแจและรหัสผ่าน**: **สร้างกุญแจใหม่** (recommended: the runner makes the key, nobody holds it; install the
   `authorized_keys` line it shows) or **นำเข้า** (sealed in your browser before it is sent). Nobody can view a value
   afterwards, admins included: replace, re-seal or revoke instead. Admins can let others manage the vault with
   **Infra operator** on Admin → People.
+- **On a server's page**, only admins and infra operators attach a credential or set scope tags, confirm a host key
+  that changed, and confirm the key of a host that logs in with a password. The host's OPS members may set its
+  address; doing so takes its credential off until you attach it again.
 - **บันทึกการใช้งาน**: every vault, host key and run action, with a CSV export for change records.
 
 ### Infrastructure changes

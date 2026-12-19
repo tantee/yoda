@@ -27,8 +27,8 @@ import { infraAssets, infraCredentialSeals, infraCredentials, infraRunnerKeys, i
 import type { RunnerCtx } from '../../runners/claims.js'
 import { ONLINE_MS } from '../../runners/queue.js'
 import { runWork, type WorkCtx, type WorkDeps } from '../../work/context.js'
-import { canManageCredentials, hostsOfProjects, inScope, opsAudit, opsProjects, tagsOf } from './access.js'
-import { queueJob } from './jobs.js'
+import { canManageCredentials, hostsOfProjects, inScope, normalizeTags, opsAudit, opsProjects } from './access.js'
+import { cancelJobsUsing, queueJob } from './jobs.js'
 
 /**
  * The credential vault (§4): sites, the infra runners' own keys, and credentials sealed to those keys. Core keeps
@@ -99,10 +99,14 @@ export async function registerRunnerKey(deps: WorkDeps, rc: RunnerCtx, publicKey
   return runWork(deps, { id: null, kind: 'system' }, async (ctx) => {
     const [row] = await ctx.tx.select().from(infraRunnerKeys).where(eq(infraRunnerKeys.runnerId, rc.runner.id)).for('update')
     if (row && row.publicKey === publicKey) return { fingerprint, status: row.status as 'pending' | 'confirmed', siteId: row.siteId }
+    let rotate: { id: string; name: string }[] = []
     if (row) {
+      // A new key: the old one's seals go (whoever holds the old private key must not get anything new opened for it),
+      // and the key leaves its site until an admin confirms the new one into a site.
+      rotate = await dropSealsOf(ctx.tx, row.fingerprint)
       await ctx.tx
         .update(infraRunnerKeys)
-        .set({ publicKey, fingerprint, status: 'pending', confirmedBy: null, confirmedAt: null, registeredAt: new Date() })
+        .set({ publicKey, fingerprint, status: 'pending', siteId: null, confirmedBy: null, confirmedAt: null, registeredAt: new Date() })
         .where(eq(infraRunnerKeys.runnerId, rc.runner.id))
     } else {
       await ctx.tx.insert(infraRunnerKeys).values({ runnerId: rc.runner.id, publicKey, fingerprint })
@@ -114,9 +118,9 @@ export async function registerRunnerKey(deps: WorkDeps, rc: RunnerCtx, publicKey
       siteId: row?.siteId ?? null,
       action: row ? 'infra.runner_key.changed' : 'infra.runner_key.registered',
       summary: `${rc.runner.name}: ${row ? 'กุญแจเครื่องรันเปลี่ยน รอผู้ดูแลยืนยันใหม่' : 'ลงทะเบียนกุญแจเครื่องรัน รอผู้ดูแลยืนยัน'}`,
-      payload: { fingerprint, previous: row?.fingerprint ?? null },
+      payload: { fingerprint, previous: row?.fingerprint ?? null, previousSiteId: row?.siteId ?? null, rotate },
     })
-    return { fingerprint, status: 'pending' as const, siteId: row?.siteId ?? null }
+    return { fingerprint, status: 'pending' as const, siteId: null }
   })
 }
 
@@ -146,23 +150,54 @@ export async function listRunnerKeys(db: Conn): Promise<InfraRunnerKey[]> {
     }))
 }
 
-/** An admin confirms the fingerprint they read on the runner, and puts it in a site. */
+/**
+ * An admin confirms the fingerprint they read on the runner, and puts it in a site. A key confirmed in one site is
+ * removed from it first (which drops its seals) before it may join another.
+ */
 export async function confirmRunnerKey(ctx: WorkCtx, runnerId: string, input: { siteId: string; fingerprint: string }): Promise<void> {
   const [row] = await ctx.tx.select().from(infraRunnerKeys).where(eq(infraRunnerKeys.runnerId, runnerId)).for('update')
   if (!row) throw notFound()
   if (row.fingerprint !== input.fingerprint.trim()) throw vaultRefused('fingerprint_mismatch')
   const [site] = await ctx.tx.select().from(infraSites).where(eq(infraSites.id, input.siteId))
   if (!site) throw notFound()
+  if (row.siteId && row.siteId !== site.id) throw vaultRefused('key_in_other_site')
   await ctx.tx.update(infraRunnerKeys).set({ status: 'confirmed', siteId: site.id, confirmedBy: ctx.actorId, confirmedAt: new Date() }).where(eq(infraRunnerKeys.runnerId, runnerId))
   await opsAudit(ctx.tx, { ...actor(ctx), action: 'infra.runner_key.confirmed', siteId: site.id, runnerId, summary: `ยืนยันกุญแจเครื่องรันในไซต์ ${site.name}`, payload: { fingerprint: row.fingerprint } })
 }
 
-/** Take a runner key out of its site (its seals stay useless without it; existing seals are left for audit). */
-export async function removeRunnerKey(ctx: WorkCtx, runnerId: string): Promise<void> {
+/**
+ * Delete every seal made for a runner key; returns the credentials it could open (active ones), which should be
+ * rotated: the machine that held that key may still hold their values.
+ */
+async function dropSealsOf(tx: Conn, fingerprint: string): Promise<{ id: string; name: string }[]> {
+  const gone = await tx.delete(infraCredentialSeals).where(eq(infraCredentialSeals.fingerprint, fingerprint)).returning({ credentialId: infraCredentialSeals.credentialId })
+  const ids = [...new Set(gone.map((g) => g.credentialId))]
+  if (!ids.length) return []
+  return tx
+    .select({ id: infraCredentials.id, name: infraCredentials.name })
+    .from(infraCredentials)
+    .where(and(inArray(infraCredentials.id, ids), ne(infraCredentials.status, 'revoked')))
+    .orderBy(asc(infraCredentials.name))
+}
+
+/**
+ * Take a runner key out of its site: its seals are deleted (nothing can be handed to it again) and the key leaves the
+ * site. Returns the credentials it held, to rotate (§4.5: the machine may keep a copy of what it could open).
+ */
+export async function removeRunnerKey(ctx: WorkCtx, runnerId: string): Promise<{ rotate: { id: string; name: string }[] }> {
   const [row] = await ctx.tx.select().from(infraRunnerKeys).where(eq(infraRunnerKeys.runnerId, runnerId)).for('update')
   if (!row) throw notFound()
-  await ctx.tx.update(infraRunnerKeys).set({ status: 'pending', confirmedBy: null, confirmedAt: null }).where(eq(infraRunnerKeys.runnerId, runnerId))
-  await opsAudit(ctx.tx, { ...actor(ctx), action: 'infra.runner_key.removed', siteId: row.siteId, runnerId, summary: 'นำกุญแจเครื่องรันออกจากไซต์', payload: { fingerprint: row.fingerprint } })
+  const rotate = await dropSealsOf(ctx.tx, row.fingerprint)
+  await ctx.tx.update(infraRunnerKeys).set({ status: 'pending', siteId: null, confirmedBy: null, confirmedAt: null }).where(eq(infraRunnerKeys.runnerId, runnerId))
+  await opsAudit(ctx.tx, {
+    ...actor(ctx),
+    action: 'infra.runner_key.removed',
+    siteId: row.siteId,
+    runnerId,
+    summary: `นำกุญแจเครื่องรันออกจากไซต์${rotate.length ? ` ควรเปลี่ยนค่า ${rotate.length} รายการ` : ''}`,
+    payload: { fingerprint: row.fingerprint, rotate },
+  })
+  return { rotate }
 }
 
 /** The confirmed runner keys of a site (what the browser seals to, and what a generated key is sealed to). */
@@ -192,11 +227,11 @@ export function rotateState(dueAt: Date | null, now = new Date()): 'ok' | 'due' 
 async function siteHosts(db: Conn, siteIds: string[]) {
   if (!siteIds.length) return []
   const rows = await db
-    .select({ assetId: infraSshHosts.assetId, siteId: infraSshHosts.siteId, credentialId: infraSshHosts.credentialId, attributes: infraAssets.attributes })
+    .select({ assetId: infraSshHosts.assetId, siteId: infraSshHosts.siteId, credentialId: infraSshHosts.credentialId, tags: infraSshHosts.tags })
     .from(infraSshHosts)
     .innerJoin(infraAssets, eq(infraAssets.id, infraSshHosts.assetId))
     .where(and(inArray(infraSshHosts.siteId, siteIds), eq(infraAssets.state, 'active')))
-  return rows.map((r) => ({ assetId: r.assetId, siteId: r.siteId, credentialId: r.credentialId, tags: tagsOf(r.attributes) }))
+  return rows.map((r) => ({ assetId: r.assetId, siteId: r.siteId, credentialId: r.credentialId, tags: normalizeTags(r.tags) }))
 }
 
 /**
@@ -247,6 +282,7 @@ export async function listCredentials(db: Conn, me: Me, opts: { includeRevoked?:
       scope: c.scope,
       publicKey: c.publicKey,
       fingerprint: c.fingerprint,
+      generation: c.generation,
       authorizedKeysLine: c.origin === 'generated' && c.publicKey ? authorizedKeysLine(c.publicKey, fromAddresses) : null,
       sealedTo: mine.map((s) => {
         const k = keys.find((x) => x.fingerprint === s.fingerprint)
@@ -376,6 +412,9 @@ export async function generateCredential(ctx: WorkCtx, me: Me, input: GenerateCr
   const [site] = await ctx.tx.select().from(infraSites).where(eq(infraSites.id, input.siteId))
   if (!site) throw notFound()
   checkPlain({ name: input.name, loginUser: input.loginUser })
+  // Without the site's runner addresses the key's authorized_keys line has no `from=`: only with an acknowledgement.
+  const anyAddress = !site.fromAddresses.length
+  if (anyAddress && !input.allowAnyAddress) throw vaultRefused('no_from_addresses')
   await checkScope(ctx.tx, site.id, input.scope)
   const keys = await sealKeys(ctx.tx, site.id)
   if (!keys.length) throw vaultRefused('no_runner_key')
@@ -397,7 +436,15 @@ export async function generateCredential(ctx: WorkCtx, me: Me, input: GenerateCr
     requestedBy: me.id,
     payload: { credentialId: id, comment: `${input.loginUser}@${slug}`.slice(0, 80) },
   })
-  await opsAudit(ctx.tx, { ...actor(ctx), action: 'infra.credential.generate_requested', siteId: site.id, credentialId: id, jobId, summary: `ขอสร้างกุญแจ ${input.name}`, payload: { scope: input.scope, loginUser: input.loginUser } })
+  await opsAudit(ctx.tx, {
+    ...actor(ctx),
+    action: 'infra.credential.generate_requested',
+    siteId: site.id,
+    credentialId: id,
+    jobId,
+    summary: `ขอสร้างกุญแจ ${input.name}${anyAddress ? ' (ไซต์ไม่มีที่อยู่เครื่องรัน: กุญแจใช้ได้จากทุกที่อยู่ ผู้ขอรับทราบแล้ว)' : ''}`,
+    payload: { scope: input.scope, loginUser: input.loginUser, sudoMode: input.sudoMode, anyAddressAcknowledged: anyAddress },
+  })
   return id
 }
 
@@ -436,13 +483,16 @@ export async function replaceCredential(ctx: WorkCtx, me: Me, id: string, input:
     if (!input.publicKey) throw vaultRefused('public_key')
     pub = await checkedPublicKey(input.publicKey)
   }
+  // The new seals are bound to the next generation (the browser sealed with it): an old seal put back does not open.
+  if (input.generation !== c.generation + 1) throw vaultRefused('generation')
+  await cancelJobsUsing(ctx, c.id, 'credential_replaced')
   await ctx.tx.delete(infraCredentialSeals).where(eq(infraCredentialSeals.credentialId, c.id))
   await ctx.tx.insert(infraCredentialSeals).values(input.seals.map((s) => ({ credentialId: c.id, fingerprint: s.fingerprint, blob: s.blob })))
   await ctx.tx
     .update(infraCredentials)
-    .set({ ...(pub ? pub : {}), rotateDueAt: dueFrom(c.rotateDays), remindedAt: null, overdueRemindedAt: null })
+    .set({ ...(pub ? pub : {}), generation: c.generation + 1, rotateDueAt: dueFrom(c.rotateDays), remindedAt: null, overdueRemindedAt: null })
     .where(eq(infraCredentials.id, c.id))
-  await opsAudit(ctx.tx, { ...actor(ctx), action: 'infra.credential.rotated', siteId: c.siteId, credentialId: c.id, summary: `เปลี่ยนค่า ${c.name}`, payload: { fingerprint: pub?.fingerprint ?? null, previous: c.fingerprint } })
+  await opsAudit(ctx.tx, { ...actor(ctx), action: 'infra.credential.rotated', siteId: c.siteId, credentialId: c.id, summary: `เปลี่ยนค่า ${c.name}`, payload: { fingerprint: pub?.fingerprint ?? null, previous: c.fingerprint, generation: c.generation + 1 } })
 }
 
 export async function patchCredential(ctx: WorkCtx, me: Me, id: string, patch: CredentialPatch): Promise<void> {
@@ -479,6 +529,8 @@ export async function revokeCredential(ctx: WorkCtx, me: Me, id: string): Promis
   const ids = [c.id, ...bound.map((b) => b.id)]
   await ctx.tx.update(infraCredentials).set({ status: 'revoked', revokedAt: new Date(), revokedBy: me.id }).where(inArray(infraCredentials.id, ids))
   await ctx.tx.delete(infraCredentialSeals).where(inArray(infraCredentialSeals.credentialId, ids))
+  // A run already under way stops before its next host (the runner asks `infra_ssh_job_active`).
+  for (const x of ids) await cancelJobsUsing(ctx, x, 'credential_revoked')
   for (const x of ids) {
     await opsAudit(ctx.tx, { ...actor(ctx), action: 'infra.credential.revoked', siteId: c.siteId, credentialId: x, summary: x === c.id ? `ปิดใช้งาน ${c.name}` : `ปิดใช้งานรหัส sudo ของ ${c.name}`, payload: { fingerprint: x === c.id ? c.fingerprint : null } })
   }

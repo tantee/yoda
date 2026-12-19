@@ -1,6 +1,7 @@
 import {
   ConfirmHostKeyInput,
   ConfirmRunnerKeyInput,
+  ConfirmScannedInput,
   CredentialPatch,
   FactRunInput,
   GenerateCredentialInput,
@@ -18,7 +19,7 @@ import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { forbidden, notFound, requireAdmin, requireStaff } from '../auth/plugin.js'
 import { infraAssets, infraCredentials, infraOpsAudit, people } from '../db/schema.js'
-import { canManageCredentials, hostsOfProjects, isInfraOperator, opsProjects } from '../infra/ssh/access.js'
+import { canManageCredentials, canSeeHostOps, hostsOfProjects, isInfraOperator, opsProjects } from '../infra/ssh/access.js'
 import { addHostNote, dropHostNote, keepHostNote, serverProfile } from '../infra/ssh/facts.js'
 import { confirmHostKey, confirmScanned, findServers, importKnownHosts, removeSshHost, requestScan, setSshHost, sshHostView } from '../infra/ssh/hosts.js'
 import { getJob, liveJobs, requestFacts } from '../infra/ssh/jobs.js'
@@ -145,8 +146,7 @@ export function infraSshRoutes(app: FastifyInstance): void {
   app.post('/infra/runner-keys/:id/remove', async (request) => {
     requireAdmin(request)
     const { id } = IdParams.parse(request.params)
-    await asPerson(request.me.id, (ctx) => removeRunnerKey(ctx, id))
-    return (await listRunnerKeys(db())).find((k) => k.runnerId === id)
+    return asPerson(request.me.id, (ctx) => removeRunnerKey(ctx, id))
   })
 
   // --- credentials ------------------------------------------------------------------------------------------------
@@ -268,9 +268,9 @@ export function infraSshRoutes(app: FastifyInstance): void {
 
   app.post('/infra/host-keys/confirm-scanned', async (request) => {
     requireStaff(request)
-    const { assetIds } = z.object({ assetIds: z.array(z.string().uuid()).min(1).max(200) }).parse(request.body)
+    const { hosts } = ConfirmScannedInput.parse(request.body)
     const me = request.me
-    return { pinned: await asPerson(me.id, (ctx) => confirmScanned(ctx, me, assetIds)) }
+    return { pinned: await asPerson(me.id, (ctx) => confirmScanned(ctx, me, hosts)) }
   })
 
   app.post('/infra/fact-runs', async (request, reply) => {
@@ -379,6 +379,7 @@ export function infraSshRoutes(app: FastifyInstance): void {
     const me = request.me
     const profile = await serverProfile(db(), me, id).catch(() => null)
     if (!profile) throw notFound()
+    if (!(await canSeeHostOps(db(), me, id))) throw forbidden()
     const rows = await db()
       .select({ a: infraOpsAudit, actorName: people.displayName })
       .from(infraOpsAudit)

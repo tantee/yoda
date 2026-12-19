@@ -3,6 +3,7 @@ import {
   loginKeyProblem,
   parsePublicKeyLine,
   publicKeyFingerprint,
+  runnerKeyFingerprint,
   sealAad,
   sealTo,
   type CredentialKind,
@@ -30,9 +31,61 @@ export async function privateKeyProblem(text: string): Promise<{ problem: string
   return { problem: null, publicKey: info.publicKey, fingerprint: await publicKeyFingerprint(parsed) }
 }
 
-/** Seals one value to every key: one sealed copy per confirmed runner key, bound to the credential id and kind. */
-export async function sealForSite(keys: readonly SealKey[], credentialId: string, value: SealedValue): Promise<SealInput[]> {
-  return Promise.all(keys.map(async (k) => ({ fingerprint: k.fingerprint, blob: await sealTo(k.publicKey, value, sealAad(credentialId, value.kind, k.fingerprint)) })))
+/** A runner key whose fingerprint is not the hash of its public key: core (or its database) paired them wrongly. */
+export class SealKeyMismatch extends Error {
+  constructor(readonly runnerName: string) {
+    super('seal_key_mismatch')
+  }
+}
+
+/** The keys whose fingerprint really is the hash of their public key; throws `SealKeyMismatch` on the first that is not. */
+export async function checkSealKeys(keys: readonly SealKey[]): Promise<void> {
+  for (const k of keys) {
+    if ((await runnerKeyFingerprint(k.publicKey)) !== k.fingerprint) throw new SealKeyMismatch(k.runnerName)
+  }
+}
+
+/**
+ * Seals one value to every key: one sealed copy per confirmed runner key, bound to the credential id, kind and value
+ * generation. Each key's fingerprint is recomputed here first (security review of #205, M1): a key that does not hash
+ * to the fingerprint the admin confirmed is refused before anything is sealed.
+ */
+export async function sealForSite(keys: readonly SealKey[], credentialId: string, value: SealedValue, generation = 1): Promise<SealInput[]> {
+  await checkSealKeys(keys)
+  return Promise.all(keys.map(async (k) => ({ fingerprint: k.fingerprint, blob: await sealTo(k.publicKey, value, sealAad(credentialId, value.kind, k.fingerprint, generation)) })))
+}
+
+const PIN_KEY = 'yoda.infra.runnerKeys'
+type PinStore = Pick<Storage, 'getItem' | 'setItem'>
+const pinStore = (): PinStore | null => (typeof localStorage === 'undefined' ? null : localStorage)
+
+/**
+ * The runner fingerprints this browser has sealed to for a site before (public data only). Returns the keys that are
+ * new or changed since then, so the dialog can warn, and remembers the current set once the person goes ahead.
+ */
+export function runnerKeyChanges(siteId: string, keys: readonly SealKey[], store: PinStore | null = pinStore()): { known: boolean; changed: SealKey[] } {
+  if (!store) return { known: false, changed: [] }
+  let all: Record<string, Record<string, string>> = {}
+  try {
+    all = JSON.parse(store.getItem(PIN_KEY) ?? '{}') as Record<string, Record<string, string>>
+  } catch {
+    all = {}
+  }
+  const seen = all[siteId]
+  if (!seen) return { known: false, changed: [] }
+  return { known: true, changed: keys.filter((k) => seen[k.runnerId] !== k.fingerprint) }
+}
+
+export function rememberRunnerKeys(siteId: string, keys: readonly SealKey[], store: PinStore | null = pinStore()): void {
+  if (!store) return
+  let all: Record<string, Record<string, string>> = {}
+  try {
+    all = JSON.parse(store.getItem(PIN_KEY) ?? '{}') as Record<string, Record<string, string>>
+  } catch {
+    all = {}
+  }
+  all[siteId] = Object.fromEntries(keys.map((k) => [k.runnerId, k.fingerprint]))
+  store.setItem(PIN_KEY, JSON.stringify(all))
 }
 
 export const CREDENTIAL_ICONS: Record<CredentialKind, string> = { ssh_key: 'mdi-key-variant', password: 'mdi-form-textbox-password', sudo: 'mdi-shield-key-outline' }

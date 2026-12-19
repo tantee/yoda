@@ -47,6 +47,22 @@ describe('people API', () => {
     expect(res.json()).toMatchObject({ builtin: false })
   })
 
+  it('only admins see who is an infra operator; granting it is audited with the change (L5)', async () => {
+    const admin = await login(app, 'boss')
+    const staff = await login(app, 'somchai', { staff: true })
+    const list = (await app.inject({ url: '/people', headers: auth(admin) })).json() as { id: string; username: string; isInfraOperator?: boolean }[]
+    const id = list.find((p) => p.username === 'somchai')!.id
+    const res = await app.inject({ method: 'PATCH', url: `/people/${id}`, headers: auth(admin), payload: { isInfraOperator: true } })
+    expect(res.statusCode).toBe(200)
+    expect(res.json().isInfraOperator).toBe(true)
+    // Saving the same value again adds no second row.
+    await app.inject({ method: 'PATCH', url: `/people/${id}`, headers: auth(admin), payload: { isInfraOperator: true } })
+    const rows = await (await testDb()).execute(sql`select action from infra_ops_audit where payload->>'personId' = ${id}`)
+    expect([...rows].map((r) => (r as { action: string }).action)).toEqual(['infra.operator.granted'])
+    const asStaff = (await app.inject({ url: '/people', headers: auth(staff) })).json() as { isInfraOperator?: boolean }[]
+    expect(asStaff.every((p) => p.isInfraOperator === undefined)).toBe(true)
+  })
+
   it('non-admin staff gets 403 on PATCH /people/:id', async () => {
     const staff = await login(app, 'somchai', { staff: true })
     const res = await app.inject({

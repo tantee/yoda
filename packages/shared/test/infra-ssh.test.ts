@@ -42,6 +42,9 @@ describe('sealing to infra runner keys', () => {
     await expect(openSeal(blob, b.pair.privateKey, b.pub, sealAad(id, 'password', a.fp))).rejects.toThrow()
     await expect(openSeal(blob, a.pair.privateKey, a.pub, sealAad(crypto.randomUUID(), 'password', a.fp))).rejects.toThrow()
     await expect(openSeal(blob, a.pair.privateKey, a.pub, sealAad(id, 'sudo', a.fp))).rejects.toThrow()
+    // Another generation of the same credential (a replaced value put back): refused.
+    await expect(openSeal(blob, a.pair.privateKey, a.pub, sealAad(id, 'password', a.fp, 2))).rejects.toThrow()
+    expect(sealAad(id, 'password', a.fp)).toBe(sealAad(id, 'password', a.fp, 1))
     // Tampering with the ciphertext.
     const parts = blob.split('.')
     parts[3] = parts[3]!.slice(0, -2) + (parts[3]!.endsWith('AA') ? 'BB' : 'AA')
@@ -76,10 +79,8 @@ describe('OpenSSH keys', () => {
   })
 
   it('builds authorized_keys and known_hosts lines', () => {
-    expect(authorizedKeysLine(ED_PUB, ['10.20.0.15', '10.20.0.16'])).toBe(
-      `from="10.20.0.15,10.20.0.16",no-agent-forwarding,no-port-forwarding,no-X11-forwarding ${ED_PUB}`,
-    )
-    expect(authorizedKeysLine(ED_PUB, [])).toBe(`no-agent-forwarding,no-port-forwarding,no-X11-forwarding ${ED_PUB}`)
+    expect(authorizedKeysLine(ED_PUB, ['10.20.0.15', '10.20.0.16'])).toBe(`restrict,from="10.20.0.15,10.20.0.16" ${ED_PUB}`)
+    expect(authorizedKeysLine(ED_PUB, [])).toBe(`restrict ${ED_PUB}`)
     expect(knownHostsName('Web-01', 22)).toBe('web-01')
     expect(knownHostsName('10.0.0.5', 2222)).toBe('[10.0.0.5]:2222')
     const kh = parseKnownHostsLine('web-01,10.0.0.5 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMbBjUMjKOkNf4zz1FBr3vvGaOT82AMxoAFK1x/ML6gQ')

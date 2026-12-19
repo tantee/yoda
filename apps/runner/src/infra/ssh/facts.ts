@@ -210,8 +210,12 @@ export function parseStorage(out: string): StorageFacts {
   for (const l of lines(s.get('fstab'))) {
     const p = l.split(/\s+/)
     if (p.length < 3) continue
-    // Mount options can name a password (cifs `password=`): that option's value is dropped here, and core re-checks.
-    const options = (p[3] ?? '').split(',').map((o) => (/^(pass(word)?|pw|secret|token)=/i.test(o) ? `${o.split('=')[0]}=[hidden]` : o)).join(',')
+    // Mount options can name a password (cifs `password=`), an account (`user=`, `username=`) or a credentials file
+    // (`credentials=`): those values are dropped here (not all secrets, but they help an attacker), and core re-checks.
+    const options = (p[3] ?? '')
+      .split(',')
+      .map((o) => (/^(pass(word)?|pw|secret|token|user(name)?|credentials|cred)=/i.test(o) ? `${o.split('=')[0]}=[hidden]` : o))
+      .join(',')
     fstab.push({ spec: clip(p[0]!, 300), file: clip(p[1]!, 300), type: clip(p[2]!, 40), options: clip(options, 300) })
   }
   return {

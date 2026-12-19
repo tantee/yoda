@@ -52,6 +52,17 @@ export const RUNNER_OWN_TOOLS = ['record_convention', 'request_tool_approval', '
  * Claude Code rules for core tools only the runner itself calls (its convention note, the infra collector): denied to
  * the agent of every run, whatever the operator's `disallowedTools` says (a custom list replaces the default).
  */
+/**
+ * Security review of #205 (M4): no agent on this machine reads or changes the runner's own folder (its config with
+ * tokens and the SSH sealing key) or a sealing key kept elsewhere, with Claude Code's file tools. A shell command is
+ * not stopped by these: an SSH runner runs as its own OS user or on its own machine (runbook §8l).
+ */
+export const RUNNER_SECRET_DENIALS = (cfg?: Pick<RunnerConfig, 'infra'>): string[] => {
+  const dirs = ['~/.config/yoda-runner/**', `/${join(homedir(), '.config', 'yoda-runner')}/**`]
+  const key = cfg?.infra?.sshKeyFile ? [`/${cfg.infra.sshKeyFile}`] : []
+  return [...dirs, ...key].flatMap((p) => ['Read', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit'].map((t) => `${t}(${p})`))
+}
+
 export const RUNNER_ONLY_TOOL_RULES = (): string[] => [...RUNNER_OWN_TOOLS, ...INFRA_RUNNER_TOOLS].map((t) => `mcp__yoda__${t}`)
 
 /** Core's collector tools (1.23+): an infra runner's own, called by `yoda-runner` itself and never by an agent. */
@@ -63,6 +74,7 @@ export const INFRA_RUNNER_TOOLS = [
   'record_infra_verification',
   'infra_ssh_register_key',
   'infra_ssh_claim',
+  'infra_ssh_job_active',
   'report_infra_ssh_job',
 ] as const
 
@@ -265,6 +277,12 @@ export const InfraConfig = z
     sshKeyFile: localPath.optional(),
     /** Hosts at once in one fact run. */
     sshParallel: z.number().int().min(1).max(8).default(4),
+    /**
+     * The trust anchor for sealing (security review of #205, B2): the fingerprints (`SHA256:…`) of the other runner
+     * keys of this site, read on those runners. A generated key and a re-seal go only to this runner's own key and these;
+     * core cannot add a recipient. Empty: this runner seals only to itself.
+     */
+    sshPeers: z.array(z.string().regex(/^SHA256:[A-Za-z0-9+/]{43}$/, 'a runner key fingerprint (SHA256:…)')).max(20).default([]),
   })
   .strict()
 export type InfraConfig = z.infer<typeof InfraConfig>
@@ -651,6 +669,12 @@ export function resolveConfig(env: NodeJS.ProcessEnv = process.env, loaded: Load
     }
     return parsed.data
   })
+  // Security review of #205 (M4): the SSH sealing key opens a site's credentials. Agent runs of another instance in the
+  // same process would share this OS user and its files: an SSH runner's config holds only that instance.
+  const ssh = configs.find((c) => c.infra?.ssh)
+  if (ssh && configs.length > 1) {
+    throw new ConfigError(`invalid runner config (${path}): ${ssh.name}: infra.ssh needs a config file with this instance only (run other instances as another OS user)`)
+  }
   const sum = configs.reduce((n, c) => n + c.maxConcurrent, 0)
   const cap = file.maxConcurrent
   if (cap !== undefined && !(Number.isInteger(cap) && cap >= 1 && cap <= 16)) {

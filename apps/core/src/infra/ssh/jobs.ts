@@ -21,9 +21,9 @@ import { infraAssets, infraCredentialSeals, infraCredentials, infraHostKeys, inf
 import type { RunnerCtx } from '../../runners/claims.js'
 import { meFromPerson } from '../../runners/records.js'
 import { runWork, type WorkCtx, type WorkDeps } from '../../work/context.js'
-import { canManageCredentials, cannotOperate, inScope, opsAudit, tagsOf } from './access.js'
+import { canManageCredentials, cannotOperate, inScope, normalizeTags, opsAudit } from './access.js'
 import { findingsOf, storeFacts } from './facts.js'
-import { completeScan, markHostKeyChanged, sshHostViews } from './hosts.js'
+import { completeScan, markHostKeyChanged, sendsPassword, sshHostViews } from './hosts.js'
 import { completeGenerate, completeReseal, failGenerate, sealKeys } from './vault.js'
 
 /**
@@ -102,7 +102,7 @@ async function expireStale(ctx: WorkCtx): Promise<void> {
 /** The bundle for one host: its pin and the seals for this runner's key, or why it is skipped (§4.6, §4.3). */
 async function bundleHosts(tx: Conn, job: JobRow, fingerprint: string, requester: Me | null): Promise<{ hosts: BundleHost[]; skipped: { assetId: string; outcome: HostOutcome }[] }> {
   const rows = await tx
-    .select({ h: infraSshHosts, name: infraAssets.name, attributes: infraAssets.attributes, state: infraAssets.state, k: infraHostKeys })
+    .select({ h: infraSshHosts, name: infraAssets.name, state: infraAssets.state, k: infraHostKeys })
     .from(infraSshHosts)
     .innerJoin(infraAssets, eq(infraAssets.id, infraSshHosts.assetId))
     .leftJoin(infraHostKeys, eq(infraHostKeys.assetId, infraSshHosts.assetId))
@@ -129,8 +129,14 @@ async function bundleHosts(tx: Conn, job: JobRow, fingerprint: string, requester
       skipped.push({ assetId: id, outcome: 'no_login' })
       continue
     }
-    if (!inScope({ siteId: c.siteId, scope: c.scope }, { assetId: id, siteId: r.h.siteId, tags: tagsOf(r.attributes) })) {
+    if (!inScope({ siteId: c.siteId, scope: c.scope }, { assetId: id, siteId: r.h.siteId, tags: normalizeTags(r.h.tags) })) {
       skipped.push({ assetId: id, outcome: 'out_of_scope' })
+      continue
+    }
+    // A password (login or sudo) goes only to a host whose key a vault manager pinned: whoever owns the host could
+    // otherwise pin their own machine and read the password off the wire.
+    if (sendsPassword(c) && !r.k.confirmedByManager) {
+      skipped.push({ assetId: id, outcome: 'host_key_unconfirmed' })
       continue
     }
     const [seal] = await tx.select().from(infraCredentialSeals).where(and(eq(infraCredentialSeals.credentialId, c.id), eq(infraCredentialSeals.fingerprint, fingerprint)))
@@ -142,7 +148,7 @@ async function bundleHosts(tx: Conn, job: JobRow, fingerprint: string, requester
     if (c.sudoMode === 'password') {
       const [s] = await tx.select().from(infraCredentials).where(and(eq(infraCredentials.boundTo, c.id), eq(infraCredentials.status, 'active')))
       const [sSeal] = s ? await tx.select().from(infraCredentialSeals).where(and(eq(infraCredentialSeals.credentialId, s.id), eq(infraCredentialSeals.fingerprint, fingerprint))) : []
-      if (s && sSeal) sudo = { id: s.id, kind: 'sudo', loginUser: null, publicKey: null, blob: sSeal.blob }
+      if (s && sSeal) sudo = { id: s.id, kind: 'sudo', loginUser: null, publicKey: null, generation: s.generation, blob: sSeal.blob }
     }
     hosts.push({
       assetId: id,
@@ -150,7 +156,7 @@ async function bundleHosts(tx: Conn, job: JobRow, fingerprint: string, requester
       address: r.h.address,
       port: r.h.port,
       hostKey: { algorithm: r.k.algorithm, key: r.k.key, fingerprint: r.k.fingerprint },
-      login: { id: c.id, kind: c.kind as 'ssh_key' | 'password', loginUser: c.loginUser, publicKey: c.publicKey, blob: seal.blob },
+      login: { id: c.id, kind: c.kind as 'ssh_key' | 'password', loginUser: c.loginUser, publicKey: c.publicKey, generation: c.generation, blob: seal.blob },
       sudoMode: c.sudoMode as BundleHost['sudoMode'],
       sudo,
     })
@@ -195,10 +201,12 @@ export async function claimSshJob(deps: WorkDeps, rc: RunnerCtx): Promise<SshJob
 async function buildJob(ctx: WorkCtx, rc: RunnerCtx, job: JobRow, fingerprint: string): Promise<SshJob | 'later' | 'nothing'> {
   switch (job.kind) {
     case 'generate_key': {
+      const [c] = await ctx.tx.select().from(infraCredentials).where(eq(infraCredentials.id, String(job.payload.credentialId)))
+      if (!c || c.status !== 'pending') return 'nothing'
       const recipients = (await sealKeys(ctx.tx, job.siteId)).map((k) => ({ fingerprint: k.fingerprint, publicKey: k.publicKey }))
       if (!recipients.length) return 'nothing'
       await ctx.tx.update(infraSshJobs).set({ payload: { ...job.payload, recipients: recipients.map((r) => r.fingerprint) } }).where(eq(infraSshJobs.id, job.id))
-      return { id: job.id, kind: 'generate_key', credentialId: String(job.payload.credentialId), comment: String(job.payload.comment ?? 'yoda-ops'), recipients }
+      return { id: job.id, kind: 'generate_key', credentialId: c.id, generation: c.generation, comment: String(job.payload.comment ?? 'yoda-ops'), recipients }
     }
     case 'scan_host_key': {
       const hosts = (job.payload.hosts as { assetId: string; address: string; port: number }[] | undefined) ?? []
@@ -229,13 +237,42 @@ async function buildJob(ctx: WorkCtx, rc: RunnerCtx, job: JobRow, fingerprint: s
         kind: 'reseal',
         credentials: seals.map((s) => {
           const c = creds.find((x) => x.id === s.credentialId)!
-          return { id: c.id, kind: c.kind as 'ssh_key', loginUser: c.loginUser, publicKey: c.publicKey, blob: s.blob }
+          return { id: c.id, kind: c.kind as 'ssh_key', loginUser: c.loginUser, publicKey: c.publicKey, generation: c.generation, blob: s.blob }
         }),
         recipients,
       }
     }
   }
   return 'nothing'
+}
+
+/**
+ * `infra_ssh_job_active`: the runner asks before each host whether its job still stands (a revoke, a cancel or the
+ * timeout stops the rest of a run).
+ */
+export async function sshJobActive(db: Conn, rc: RunnerCtx, jobId: string): Promise<boolean> {
+  const [job] = await db.select({ status: infraSshJobs.status, runnerId: infraSshJobs.runnerId }).from(infraSshJobs).where(eq(infraSshJobs.id, jobId))
+  return !!job && job.runnerId === rc.runner.id && job.status === 'running'
+}
+
+/**
+ * Stop the queued and running jobs that would use a credential (it was revoked or its value replaced). Returns the
+ * ids cancelled.
+ */
+export async function cancelJobsUsing(ctx: WorkCtx, credentialId: string, reason: string): Promise<string[]> {
+  const hostIds = (await ctx.tx.select({ id: infraSshHosts.assetId }).from(infraSshHosts).where(eq(infraSshHosts.credentialId, credentialId))).map((h) => h.id)
+  const live = await ctx.tx.select().from(infraSshJobs).where(inArray(infraSshJobs.status, ['queued', 'running'])).for('update')
+  const hit = live.filter((j) => {
+    if (j.kind === 'generate_key') return j.payload.credentialId === credentialId
+    if (j.kind === 'reseal') return ((j.payload.credentialIds as string[] | undefined) ?? []).includes(credentialId)
+    if (j.kind === 'facts' || j.kind === 'test_login') return j.assetIds.some((id) => hostIds.includes(id))
+    return false
+  })
+  for (const j of hit) {
+    await ctx.tx.update(infraSshJobs).set({ status: 'cancelled', error: reason, finishedAt: new Date() }).where(eq(infraSshJobs.id, j.id))
+    await opsAudit(ctx.tx, { actorId: ctx.actorId, actorKind: ctx.actorKind === 'person' ? 'person' : 'system', siteId: j.siteId, jobId: j.id, credentialId, action: 'infra.job.cancelled', summary: `ยกเลิกงาน ${j.kind} (${reason})` })
+  }
+  return hit.map((j) => j.id)
 }
 
 /** `report_infra_ssh_job`: only the runner that claimed the job, only once. */

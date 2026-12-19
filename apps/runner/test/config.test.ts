@@ -191,6 +191,17 @@ describe('multi-instance config', () => {
     expect(resolveConfig({ YODA_RUNNER_CONFIG: small }).maxConcurrent).toBe(1)
   })
 
+  it('M4: infra.ssh needs a config with this instance only, and sshPeers must be fingerprints', () => {
+    const inst = (name: string) => ({ name, coreUrl: 'https://a.invalid', token: TOKEN })
+    const two = file({ version: 2, infra: { ssh: true }, instances: [inst('infra'), inst('lab')] })
+    expect(() => resolveConfig({ YODA_RUNNER_CONFIG: two })).toThrow(/infra\.ssh needs a config file with this instance only/)
+    const fp = `SHA256:${'A'.repeat(43)}`
+    const one = file({ version: 2, infra: { ssh: true, sshPeers: [fp] }, instances: [inst('infra')] })
+    expect(resolveConfig({ YODA_RUNNER_CONFIG: one }).instances[0]!.infra).toMatchObject({ ssh: true, sshPeers: [fp] })
+    const bad = file({ version: 2, infra: { ssh: true, sshPeers: ['not-a-fingerprint'] }, instances: [inst('infra')] })
+    expect(() => resolveConfig({ YODA_RUNNER_CONFIG: bad })).toThrow(/sshPeers/)
+  })
+
   it('refuses bad instance names, duplicates, unknown keys and ambiguous env overrides, never echoing a token', () => {
     const inst = { coreUrl: 'https://a.invalid', token: TOKEN }
     const bad = (instances: unknown[]) => () => resolveConfig({ YODA_RUNNER_CONFIG: file({ version: 2, instances }) })

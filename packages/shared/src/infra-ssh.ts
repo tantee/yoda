@@ -135,6 +135,8 @@ export const InfraCredential = z.object({
   /** Keys only: the public key line (`ssh-ed25519 AAAA… comment`) and its SHA256 fingerprint. */
   publicKey: z.string().nullable(),
   fingerprint: z.string().nullable(),
+  /** Bumped by each replace; the browser seals a replacement with generation + 1 (bound into the seal). */
+  generation: z.number().int(),
   /** Generated keys: the `authorized_keys` line to install, with `from=` and the restrictions (§4.2). */
   authorizedKeysLine: z.string().nullable(),
   /** The runner keys it is sealed to, and the site's confirmed runner keys it is not sealed to yet. */
@@ -173,7 +175,13 @@ const credentialMeta = {
 export const GenerateCredentialInput = z.object({
   ...credentialMeta,
   loginUser: LoginUser.default('yoda-ops'),
-  sudoMode: SudoMode.default('nopasswd'),
+  /** Least privilege by default: a key for reading needs no root until someone chooses sudo for it. */
+  sudoMode: SudoMode.default('none'),
+  /**
+   * The site lists no runner addresses, so the key's `authorized_keys` line cannot carry `from=`: generating it anyway
+   * needs this acknowledgement (audited).
+   */
+  allowAnyAddress: z.boolean().default(false),
 })
 export type GenerateCredentialInput = z.infer<typeof GenerateCredentialInput>
 
@@ -189,7 +197,12 @@ export const ImportCredentialInput = z.discriminatedUnion('kind', [
 export type ImportCredentialInput = z.infer<typeof ImportCredentialInput>
 
 /** Replace the value of an imported credential (rotation of a password or imported key): new seals, same id. */
-export const ReplaceCredentialInput = z.object({ publicKey: z.string().trim().max(2000).optional(), seals: z.array(SealInput).min(1).max(10) })
+export const ReplaceCredentialInput = z.object({
+  publicKey: z.string().trim().max(2000).optional(),
+  /** The generation the seals were made for: the credential's current one + 1. */
+  generation: z.number().int().min(2),
+  seals: z.array(SealInput).min(1).max(10),
+})
 export type ReplaceCredentialInput = z.infer<typeof ReplaceCredentialInput>
 
 export const CredentialPatch = z
@@ -212,7 +225,10 @@ export const SshHostInput = z.object({
   siteId: uuid,
   address: HostAddress,
   port: z.number().int().min(1).max(65535).default(22),
+  /** Changing the login credential needs vault rights (admins and infra operators). */
   credentialId: uuid.nullable().default(null),
+  /** Scope tags for `tags`-scoped credentials: vault managers only (asset tags anyone with asset rights can edit do not count). */
+  tags: z.array(z.string().trim().min(1).max(60)).max(20).optional(),
 })
 export type SshHostInput = z.infer<typeof SshHostInput>
 
@@ -250,14 +266,20 @@ export const SshHost = z.object({
     /** What the host presented when it no longer matched the pin. */
     changedFingerprint: z.string().nullable(),
     changedAt: z.string().nullable(),
+    /** Pinned by a vault manager: only then are password logins and sudo passwords sent to it. */
+    confirmedByManager: z.boolean(),
   }),
   /** Ready for a fact run: a usable credential and a confirmed host key. */
   ready: z.boolean(),
   /** Why not, in short words for code (`no_login`, `host_key_unconfirmed`, `host_key_changed`, `out_of_scope`). */
   blockers: z.array(z.string()),
+  /** Scope tags (set by vault managers). */
+  tags: z.array(z.string()),
   canOperate: z.boolean(),
   canConfirmKey: z.boolean(),
   canEdit: z.boolean(),
+  /** May change the credential and tags, and re-pin a changed host key (vault managers). */
+  canManage: z.boolean(),
 })
 export type SshHost = z.infer<typeof SshHost>
 
@@ -269,6 +291,12 @@ export const ConfirmHostKeyInput = z.union([
 export type ConfirmHostKeyInput = z.infer<typeof ConfirmHostKeyInput>
 
 /** Bulk: confirm from a `known_hosts` file (an admin); lines whose host matches no host's address are listed. */
+/** Bulk: pin the scanned keys the person saw (each host only when its scan still shows that fingerprint). */
+export const ConfirmScannedInput = z.object({
+  hosts: z.array(z.object({ assetId: uuid, fingerprint: z.string().trim().min(10).max(100) })).min(1).max(INFRA_SSH_MAX_HOSTS),
+})
+export type ConfirmScannedInput = z.infer<typeof ConfirmScannedInput>
+
 export const ImportKnownHostsInput = z.object({ text: z.string().max(200_000) })
 export const ImportKnownHostsResult = z.object({ pinned: z.array(z.string()), unmatched: z.array(z.string()), skipped: z.array(z.string()) })
 export type ImportKnownHostsResult = z.infer<typeof ImportKnownHostsResult>
@@ -405,6 +433,8 @@ export const BundleCredential = z.object({
   loginUser: z.string().nullable(),
   /** Keys: the public line (the runner hands ssh the public half so it picks the agent's key). */
   publicKey: z.string().nullable(),
+  /** Bumped when the value is replaced; bound into the seal so an older seal cannot be put back. */
+  generation: z.number().int().min(1),
   blob: z.string(),
 })
 export type BundleCredential = z.infer<typeof BundleCredential>
@@ -426,7 +456,7 @@ export const SealRecipient = z.object({ fingerprint: z.string(), publicKey: z.st
 export type SealRecipient = z.infer<typeof SealRecipient>
 
 export const SshJob = z.discriminatedUnion('kind', [
-  z.object({ id: uuid, kind: z.literal('generate_key'), credentialId: uuid, comment: z.string(), recipients: z.array(SealRecipient).min(1) }),
+  z.object({ id: uuid, kind: z.literal('generate_key'), credentialId: uuid, generation: z.number().int().min(1), comment: z.string(), recipients: z.array(SealRecipient).min(1) }),
   z.object({ id: uuid, kind: z.literal('scan_host_key'), hosts: z.array(z.object({ assetId: uuid, address: z.string(), port: z.number().int() })).min(1) }),
   z.object({ id: uuid, kind: z.literal('facts'), sets: z.array(FactSet).min(1), hosts: z.array(BundleHost), skipped: z.array(z.object({ assetId: uuid, outcome: HostOutcome })) }),
   z.object({ id: uuid, kind: z.literal('test_login'), hosts: z.array(BundleHost), skipped: z.array(z.object({ assetId: uuid, outcome: HostOutcome })) }),
@@ -436,6 +466,10 @@ export type SshJob = z.infer<typeof SshJob>
 
 export const RegisterRunnerKeyInput = z.object({ publicKey: z.string().regex(/^[A-Za-z0-9_-]{43}$/, 'a raw X25519 public key, base64url') })
 export type RegisterRunnerKeyInput = z.infer<typeof RegisterRunnerKeyInput>
+/** Taking a runner key out of its site: the credentials it could open, to rotate. */
+export const RemoveRunnerKeyResult = z.object({ rotate: z.array(z.object({ id: uuid, name: z.string() })) })
+export type RemoveRunnerKeyResult = z.infer<typeof RemoveRunnerKeyResult>
+
 export const RegisterRunnerKeyResult = z.object({ fingerprint: z.string(), status: RunnerKeyStatus, siteId: uuid.nullable() })
 export type RegisterRunnerKeyResult = z.infer<typeof RegisterRunnerKeyResult>
 
@@ -616,7 +650,8 @@ const SEAL_INFO = 'yoda-infra-seal-v1'
 export type WebKey = Awaited<ReturnType<typeof crypto.subtle.importKey>>
 
 /** What a seal is bound to: a blob sealed for another credential, kind or runner key does not open. */
-export const sealAad = (credentialId: string, kind: CredentialKind, recipientFingerprint: string) => `${SEAL_VERSION}|${credentialId}|${kind}|${recipientFingerprint}`
+export const sealAad = (credentialId: string, kind: CredentialKind, recipientFingerprint: string, generation = 1) =>
+  `${SEAL_VERSION}|${credentialId}|${kind}|${recipientFingerprint}|g${generation}`
 
 /** The fingerprint of a runner's X25519 public key (raw, base64url). */
 export const runnerKeyFingerprint = (publicKey: string) => sha256Fingerprint(b64uDecode(publicKey))
@@ -784,11 +819,12 @@ export function parseKnownHostsLine(line: string): { hosts: string[]; hashed: bo
 export const knownHostsName = (address: string, port: number) => (port === 22 ? address.toLowerCase() : `[${address.toLowerCase()}]:${port}`)
 
 /**
- * The `authorized_keys` line for a generated key (§4.2): only from the site's runner addresses, no agent, port or X11
- * forwarding. Without addresses the line has no `from=` (the page warns).
+ * The `authorized_keys` line for a generated key (§4.2): `restrict` (no agent, port or X11 forwarding, no pty, no
+ * `~/.ssh/rc`) and only from the site's runner addresses. Without addresses the line has no `from=`: generating such a
+ * key needs an explicit, audited acknowledgement, and the page warns.
  */
 export function authorizedKeysLine(publicKey: string, fromAddresses: readonly string[]): string {
-  const opts = [...(fromAddresses.length ? [`from="${fromAddresses.join(',')}"`] : []), 'no-agent-forwarding', 'no-port-forwarding', 'no-X11-forwarding']
+  const opts = ['restrict', ...(fromAddresses.length ? [`from="${fromAddresses.join(',')}"`] : [])]
   return `${opts.join(',')} ${publicKey.trim()}`
 }
 

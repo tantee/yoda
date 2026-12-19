@@ -155,7 +155,7 @@ UUID=abc / ext4 defaults 0 1
     expect(st.networkMounts).toBe(1)
     expect(st.blockDevices[1]).toEqual({ name: 'sda1', sizeMb: 50000, type: 'part', fstype: 'ext4', mountpoint: '/' })
     expect(JSON.stringify(st)).not.toContain('hunter2x')
-    expect(st.fstab[1]!.options).toBe('username=svc,password=[hidden],vers=3.0')
+    expect(st.fstab[1]!.options).toBe('username=[hidden],password=[hidden],vers=3.0')
     const web = parseWeb(`@@nginxv@@
 nginx version: nginx/1.24.0
 @@nginxt@@
@@ -259,8 +259,8 @@ esac
   return { tools: { ssh, keyscan, agent: 'ssh-agent' }, log }
 }
 
-async function sealed(fp: { publicKey: string; fingerprint: string }, id: string, value: Parameters<typeof sealTo>[1]) {
-  return sealTo(fp.publicKey, value, sealAad(id, value.kind, fp.fingerprint))
+async function sealed(fp: { publicKey: string; fingerprint: string }, id: string, value: Parameters<typeof sealTo>[1], generation = 1) {
+  return sealTo(fp.publicKey, value, sealAad(id, value.kind, fp.fingerprint, generation))
 }
 
 describe('ssh jobs', () => {
@@ -277,9 +277,9 @@ describe('ssh jobs', () => {
       address: '10.0.0.5',
       port: 2222,
       hostKey: { algorithm: 'ssh-ed25519', key: ed25519PublicLine(new Uint8Array(32).fill(3), '').split(' ')[1]!, fingerprint: 'SHA256:x' },
-      login: { id: ID(10), kind: 'password', loginUser: 'yoda-ops', publicKey: null, blob: await sealed(key, ID(10), { kind: 'password', password }) },
+      login: { id: ID(10), kind: 'password', loginUser: 'yoda-ops', publicKey: null, generation: 1, blob: await sealed(key, ID(10), { kind: 'password', password }) },
       sudoMode: 'password',
-      sudo: { id: ID(11), kind: 'sudo', loginUser: null, publicKey: null, blob: await sealed(key, ID(11), { kind: 'sudo', password: sudoPw }) },
+      sudo: { id: ID(11), kind: 'sudo', loginUser: null, publicKey: null, generation: 1, blob: await sealed(key, ID(11), { kind: 'sudo', password: sudoPw }) },
     }
     return { key, deps, host, log, password, sudoPw }
   }
@@ -340,10 +340,13 @@ describe('ssh jobs', () => {
   })
 
   it('generates an ed25519 key sealed to every recipient, and re-seals what it holds', async () => {
-    const { key, deps } = await setup('ok')
+    const { key, deps: base } = await setup('ok')
     const other = (await loadOrCreateRunnerKey(join(tmp.dir, 'other.json'))).key
+    const third = (await loadOrCreateRunnerKey(join(tmp.dir, 'third.json'))).key
+    // The site's other runners, as the operator listed them in infra.sshPeers (B2).
+    const deps = { ...base, peers: [other.fingerprint, third.fingerprint] }
     const recipients = [key, other].map((k) => ({ publicKey: k.publicKey, fingerprint: k.fingerprint }))
-    const g = (await runSshJob(deps, { id: ID(25), kind: 'generate_key', credentialId: ID(30), comment: 'yoda-ops@site-a', recipients })) as Extract<ReportSshJobInput, { kind: 'generate_key' }>
+    const g = (await runSshJob(deps, { id: ID(25), kind: 'generate_key', credentialId: ID(30), generation: 1, comment: 'yoda-ops@site-a', recipients })) as Extract<ReportSshJobInput, { kind: 'generate_key' }>
     expect(g.ok).toBe(true)
     expect(g.publicKey).toMatch(/^ssh-ed25519 \S+ yoda-ops@site-a$/)
     expect(g.seals!.map((s) => s.fingerprint)).toEqual([key.fingerprint, other.fingerprint])
@@ -356,24 +359,65 @@ describe('ssh jobs', () => {
     expect(execFileSync('ssh-keygen', ['-y', '-f', f], { encoding: 'utf8' }).trim().split(' ').slice(0, 2)).toEqual(g.publicKey!.split(' ').slice(0, 2))
     expect(JSON.stringify(g)).not.toContain('PRIVATE KEY')
 
-    const blob = await sealed(key, ID(31), { kind: 'password', password: 'p-q-r-s' })
-    const third = (await loadOrCreateRunnerKey(join(tmp.dir, 'third.json'))).key
+    const blob = await sealed(key, ID(31), { kind: 'password', password: 'p-q-r-s' }, 3)
     const rs = (await runSshJob(deps, {
       id: ID(26),
       kind: 'reseal',
-      credentials: [{ id: ID(31), kind: 'password', loginUser: 'ops', publicKey: null, blob }],
+      credentials: [{ id: ID(31), kind: 'password', loginUser: 'ops', publicKey: null, generation: 3, blob }],
       recipients: [{ publicKey: third.publicKey, fingerprint: third.fingerprint }],
     })) as Extract<ReportSshJobInput, { kind: 'reseal' }>
     expect(rs.ok).toBe(true)
-    const v = await openSeal(rs.credentials[0]!.seals[0]!.blob, third.privateKey, third.publicKey, sealAad(ID(31), 'password', third.fingerprint))
+    // The new seal keeps the credential's generation (L1).
+    const v = await openSeal(rs.credentials[0]!.seals[0]!.blob, third.privateKey, third.publicKey, sealAad(ID(31), 'password', third.fingerprint, 3))
     expect(v).toEqual({ kind: 'password', password: 'p-q-r-s' })
+  })
+
+  it('B2: seals only to its own key and infra.sshPeers, and only when each fingerprint is the hash of its key', async () => {
+    const { key, deps } = await setup('ok')
+    const peer = (await loadOrCreateRunnerKey(join(tmp.dir, 'peer.json'))).key
+    const intruder = (await loadOrCreateRunnerKey(join(tmp.dir, 'intruder.json'))).key
+    const withPeer = { ...deps, peers: [peer.fingerprint] }
+    const gen = (recipients: { publicKey: string; fingerprint: string }[], d: SshJobDeps = withPeer) =>
+      runSshJob(d, { id: ID(40), kind: 'generate_key', credentialId: ID(41), generation: 1, comment: 'c', recipients }) as Promise<Extract<ReportSshJobInput, { kind: 'generate_key' }>>
+    const self = { publicKey: key.publicKey, fingerprint: key.fingerprint }
+    // A key core added that no operator listed: refused, nothing sealed.
+    const r1 = await gen([self, { publicKey: intruder.publicKey, fingerprint: intruder.fingerprint }])
+    expect(r1).toMatchObject({ ok: false, error: `recipient ${intruder.fingerprint} is not in infra.sshPeers` })
+    expect(r1.seals).toBeUndefined()
+    // A listed fingerprint paired with another key: refused.
+    expect(await gen([self, { publicKey: intruder.publicKey, fingerprint: peer.fingerprint }])).toMatchObject({ ok: false, error: 'recipient fingerprint does not match its key' })
+    // Without peers configured, only its own key.
+    expect(await gen([self, { publicKey: peer.publicKey, fingerprint: peer.fingerprint }], deps)).toMatchObject({ ok: false })
+    expect(await gen([self, { publicKey: peer.publicKey, fingerprint: peer.fingerprint }])).toMatchObject({ ok: true })
+    // Re-seal to a key nobody listed: refused before anything is opened.
+    const blob = await sealed(key, ID(42), { kind: 'password', password: 'p-q-r-s' })
+    const rs = (await runSshJob(withPeer, { id: ID(43), kind: 'reseal', credentials: [{ id: ID(42), kind: 'password', loginUser: 'ops', publicKey: null, generation: 1, blob }], recipients: [{ publicKey: intruder.publicKey, fingerprint: intruder.fingerprint }] })) as Extract<ReportSshJobInput, { kind: 'reseal' }>
+    expect(rs).toMatchObject({ ok: false, credentials: [] })
+    expect(JSON.stringify(rs)).not.toContain('ys1.')
+  })
+
+  it('L1: a seal of another generation does not open', async () => {
+    const { deps, host } = await setup('ok')
+    const stale = { ...host, login: { ...host.login, generation: 2 } }
+    const r = (await runSshJob(deps, { id: ID(44), kind: 'test_login', hosts: [stale], skipped: [] })) as Extract<ReportSshJobInput, { kind: 'test_login' }>
+    expect(r.hosts[0]).toMatchObject({ outcome: 'no_login' })
+  })
+
+  it('L7: stops before the next host once core says the job no longer stands', async () => {
+    const { deps, host } = await setup('ok')
+    let calls = 0
+    const stillActive = async () => ++calls === 1
+    const hosts = [host, { ...host, assetId: ID(3) }, { ...host, assetId: ID(4) }]
+    const r = (await runSshJob({ ...deps, parallel: 1, stillActive }, { id: ID(45), kind: 'test_login', hosts, skipped: [] })) as Extract<ReportSshJobInput, { kind: 'test_login' }>
+    expect(r.hosts.map((h) => h.outcome)).toEqual(['ok', 'skipped', 'skipped'])
+    expect(calls).toBe(2)
   })
 
   it('scans host keys and claims, runs and reports jobs until there are none', async () => {
     const { deps } = await setup('ok')
     const jobs: SshJob[] = [{ id: ID(27), kind: 'scan_host_key', hosts: [{ assetId: ID(1), address: '10.0.0.5', port: 22 }] }]
     const reports: ReportSshJobInput[] = []
-    const n = await sshOnce({ infraSshClaim: async () => ({ job: jobs.shift() ?? null }), reportInfraSshJob: async (r) => (reports.push(r), { status: 'done' }) }, deps)
+    const n = await sshOnce({ infraSshClaim: async () => ({ job: jobs.shift() ?? null }), infraSshJobActive: async () => ({ active: true }), reportInfraSshJob: async (r) => (reports.push(r), { status: 'done' }) }, deps)
     expect(n).toBe(1)
     expect(reports[0]).toMatchObject({ kind: 'scan_host_key', ok: true, hosts: [{ assetId: ID(1), keys: [{ algorithm: 'ssh-ed25519' }] }] })
   })

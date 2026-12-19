@@ -32,7 +32,7 @@ async function defaultSsh(cfg: RunnerConfig, core: CoreClient, log: (l: string) 
   if (!cfg.infra?.ssh) return undefined
   try {
     const key = await sshSetup(core, cfg.infra.sshKeyFile ?? defaultSshKeyPath(cfg.name), log)
-    return { key, tools: DEFAULT_TOOLS, parallel: cfg.infra.sshParallel, log }
+    return { key, tools: DEFAULT_TOOLS, parallel: cfg.infra.sshParallel, peers: cfg.infra.sshPeers, log }
   } catch (err) {
     log(`yoda-runner: ssh jobs are off: ${err instanceof McpToolError ? err.message : shortError(err)}`)
     return undefined

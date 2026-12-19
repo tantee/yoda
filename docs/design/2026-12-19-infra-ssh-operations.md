@@ -210,7 +210,8 @@ its site that is online and advertises `infra:ssh`.
 **The step bundle.** When a step may run, core gives the runner: the approved plan, its hash and the approvals,
 the step(s) for its hosts, the host pins, and the sealed credentials those hosts need. The runner checks the plan
 hash against what it fetched before the dry run (`base_changed` if the facts moved), opens the credential, starts a
-per-step `ssh-agent` (`ssh-add -t <step timeout>`), runs, kills the agent and overwrites the buffers. Connection
+per-step `ssh-agent` (`ssh-add -t <step timeout>`), runs, kills the agent and drops its references to the value (a
+JavaScript string cannot be overwritten in place; the value lives only in the runner's memory for the job). Connection
 options are fixed by the runner: `IdentitiesOnly=yes`, `ForwardAgent=no`, `ForwardX11=no`, `ControlMaster` per
 step only, `BatchMode=yes`, `ConnectTimeout=10`.
 
@@ -630,7 +631,11 @@ or accepts a credential. Runner tools for agents on staff runners are unchanged:
 
 - **O1. Where credentials are kept** (changes approved D3). (a) Sealed in the browser to each infra runner of the site;
   core stores ciphertext it cannot open; (b) encrypted with core's master key like other secret settings (simpler,
-  but a core compromise opens them); (c) an external Vault required. **Recommended: (a).**
+  but a core compromise opens them); (c) an external Vault required. **Recommended: (a).** *Accepted risk (security
+  review of #205):* (a) protects against database dumps, backups and reads of core's storage, not against an attacker
+  in control of core, who can serve a modified portal that sends a typed value before sealing. Runners seal only to
+  their own key and the peers listed in their local `infra.sshPeers`, and check each fingerprint against its key, so
+  such a core cannot have existing credentials re-sealed to a key of its own; the browser checks fingerprints too.
 - **O2. Who runs commands** (extends D4). (a) Infra runners per site, plain code with no AI model, outbound to core;
   core and staff runners never; (b) core over SSH directly. **Recommended: (a).**
 - **O3. Kind of credential.** (a) Yoda generates a dedicated key per site for a dedicated `yoda-ops` user, restricted

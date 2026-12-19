@@ -4,6 +4,7 @@ import {
   ed25519OpenSshPrivateKey,
   ed25519PublicLine,
   openSeal,
+  runnerKeyFingerprint,
   scrubFacts,
   sealAad,
   sealTo,
@@ -12,6 +13,7 @@ import {
   type FactSetResult,
   type HostFactResult,
   type ReportSshJobInput,
+  type SealRecipient,
   type SealedValue,
   type SshJob,
 } from '@yoda/shared'
@@ -26,11 +28,39 @@ import type { CoreClient } from '../../core.js'
  * job only and dropped afterwards; every byte that leaves is masked (the exact values, then the secret patterns).
  */
 
-export type SshJobDeps = { key: RunnerKey; tools: SshTools; parallel: number; log: (l: string) => void }
+export type SshJobDeps = {
+  key: RunnerKey
+  tools: SshTools
+  parallel: number
+  log: (l: string) => void
+  /** `infra.sshPeers`: the other runner keys of the site this runner may seal to (besides its own). */
+  peers?: readonly string[]
+  /** Asked before each host of a run: does the job still stand (a revoke or a cancel stops the rest). */
+  stillActive?: () => Promise<boolean>
+}
 
-/** Opens a seal made for this runner's key, bound to the credential and its kind. */
-async function open(deps: SshJobDeps, c: { id: string; kind: SealedValue['kind']; blob: string }): Promise<SealedValue> {
-  return openSeal(c.blob, deps.key.privateKey, deps.key.publicKey, sealAad(c.id, c.kind, deps.key.fingerprint))
+/** Opens a seal made for this runner's key, bound to the credential, its kind and its generation. */
+async function open(deps: SshJobDeps, c: { id: string; kind: SealedValue['kind']; generation: number; blob: string }): Promise<SealedValue> {
+  return openSeal(c.blob, deps.key.privateKey, deps.key.publicKey, sealAad(c.id, c.kind, deps.key.fingerprint, c.generation))
+}
+
+/**
+ * The recipients core named, checked here (security review of #205, B2): each fingerprint must be the hash of its
+ * public key, and each key must be this runner's own or one listed in `infra.sshPeers`. Core (or whoever controls it)
+ * cannot slip in a key of its own and have a credential sealed to it. Returns the problem, or null.
+ */
+export async function untrustedRecipient(deps: Pick<SshJobDeps, 'key' | 'peers'>, recipients: readonly SealRecipient[]): Promise<string | null> {
+  for (const r of recipients) {
+    let fp: string
+    try {
+      fp = await runnerKeyFingerprint(r.publicKey)
+    } catch {
+      return 'recipient key unreadable'
+    }
+    if (fp !== r.fingerprint) return 'recipient fingerprint does not match its key'
+    if (fp !== deps.key.fingerprint && !(deps.peers ?? []).includes(fp)) return `recipient ${fp} is not in infra.sshPeers`
+  }
+  return null
 }
 
 /** A short cause for core: never the command, the address or the raw output. */
@@ -117,6 +147,11 @@ async function seenFingerprint(h: BundleHost, tools: SshTools): Promise<string |
 export async function runSshJob(deps: SshJobDeps, job: SshJob): Promise<ReportSshJobInput> {
   switch (job.kind) {
     case 'generate_key': {
+      const bad = await untrustedRecipient(deps, job.recipients)
+      if (bad) {
+        deps.log(`yoda-runner: ssh generate_key refused: ${bad}`)
+        return { jobId: job.id, kind: 'generate_key', ok: false, error: bad }
+      }
       // ed25519, made here; the private half exists only in this function until it is sealed.
       const { privateKey } = generateKeyPairSync('ed25519')
       const jwk = privateKey.export({ format: 'jwk' }) as { d: string; x: string }
@@ -126,7 +161,7 @@ export async function runSshJob(deps: SshJobDeps, job: SshJob): Promise<ReportSs
       seed.fill(0)
       try {
         const seals = await Promise.all(
-          job.recipients.map(async (r) => ({ fingerprint: r.fingerprint, blob: await sealTo(r.publicKey, { kind: 'ssh_key', privateKey: pem }, sealAad(job.credentialId, 'ssh_key', r.fingerprint)) })),
+          job.recipients.map(async (r) => ({ fingerprint: r.fingerprint, blob: await sealTo(r.publicKey, { kind: 'ssh_key', privateKey: pem }, sealAad(job.credentialId, 'ssh_key', r.fingerprint, job.generation)) })),
         )
         return { jobId: job.id, kind: 'generate_key', ok: true, publicKey: ed25519PublicLine(pub, job.comment), seals }
       } catch (e) {
@@ -139,7 +174,13 @@ export async function runSshJob(deps: SshJobDeps, job: SshJob): Promise<ReportSs
     }
     case 'facts':
     case 'test_login': {
-      const hosts = await inBatches(job.hosts, deps.parallel, async (h) => {
+      let stopped = false
+      const hosts = await inBatches(job.hosts, deps.parallel, async (h): Promise<HostFactResult> => {
+        // A revoked credential or a cancelled job stops the hosts not started yet (L7).
+        if (stopped || (deps.stillActive && !(await deps.stillActive().catch(() => false)))) {
+          stopped = true
+          return { assetId: h.assetId, outcome: 'skipped', sets: [], error: 'job cancelled' }
+        }
         const r = await hostRun(deps, h, job.kind === 'facts' ? job.sets : null)
         if (r.outcome === 'host_key_changed') r.seenFingerprint = await seenFingerprint(h, deps.tools)
         return r
@@ -148,6 +189,11 @@ export async function runSshJob(deps: SshJobDeps, job: SshJob): Promise<ReportSs
       return { jobId: job.id, kind: job.kind, ok: true, hosts: [...hosts, ...skipped] } as ReportSshJobInput
     }
     case 'reseal': {
+      const bad = await untrustedRecipient(deps, job.recipients)
+      if (bad) {
+        deps.log(`yoda-runner: ssh reseal refused: ${bad}`)
+        return { jobId: job.id, kind: 'reseal', ok: false, error: bad, credentials: [] }
+      }
       const credentials: { id: string; seals: { fingerprint: string; blob: string }[] }[] = []
       for (const c of job.credentials) {
         let value: SealedValue
@@ -156,7 +202,7 @@ export async function runSshJob(deps: SshJobDeps, job: SshJob): Promise<ReportSs
         } catch {
           continue
         }
-        const seals = await Promise.all(job.recipients.map(async (r) => ({ fingerprint: r.fingerprint, blob: await sealTo(r.publicKey, value, sealAad(c.id, c.kind, r.fingerprint)) })))
+        const seals = await Promise.all(job.recipients.map(async (r) => ({ fingerprint: r.fingerprint, blob: await sealTo(r.publicKey, value, sealAad(c.id, c.kind, r.fingerprint, c.generation)) })))
         credentials.push({ id: c.id, seals })
       }
       return { jobId: job.id, kind: 'reseal', ok: credentials.length > 0, credentials, ...(credentials.length ? {} : { error: 'could not open any credential' }) }
@@ -168,7 +214,7 @@ export async function runSshJob(deps: SshJobDeps, job: SshJob): Promise<ReportSs
  * Asks core for this runner's next SSH job and runs it, until there is none (at most `max` per tick). Each job is
  * reported once; a job that throws is reported as failed with a short cause, never the raw error.
  */
-export async function sshOnce(core: Pick<CoreClient, 'infraSshClaim' | 'reportInfraSshJob'>, deps: SshJobDeps, max = 5): Promise<number> {
+export async function sshOnce(core: Pick<CoreClient, 'infraSshClaim' | 'reportInfraSshJob' | 'infraSshJobActive'>, deps: SshJobDeps, max = 5): Promise<number> {
   let done = 0
   while (done < max) {
     const { job } = await core.infraSshClaim()
@@ -177,7 +223,7 @@ export async function sshOnce(core: Pick<CoreClient, 'infraSshClaim' | 'reportIn
     deps.log(`yoda-runner: ssh job ${job.kind} (${hostCount}) started`)
     let report: ReportSshJobInput
     try {
-      report = await runSshJob(deps, job)
+      report = await runSshJob({ ...deps, stillActive: async () => (await core.infraSshJobActive(job.id)).active }, job)
     } catch (e) {
       report = { jobId: job.id, kind: job.kind, ok: false, error: reason(e) } as ReportSshJobInput
     }

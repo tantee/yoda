@@ -99,7 +99,7 @@ exec /usr/sbin/sshd -D -e
       address: '127.0.0.1',
       port,
       hostKey: { ...hostKey, fingerprint: 'SHA256:pinned' },
-      login: { id: ID(10), kind: value.kind, loginUser: login.user, publicKey: login.key?.line ?? null, blob: await sealTo(d.key.publicKey, value, sealAad(ID(10), value.kind, fp)) },
+      login: { id: ID(10), kind: value.kind, loginUser: login.user, publicKey: login.key?.line ?? null, generation: 1, blob: await sealTo(d.key.publicKey, value, sealAad(ID(10), value.kind, fp)) },
       sudoMode: 'nopasswd',
       sudo: null,
       ...extra,
@@ -118,7 +118,7 @@ exec /usr/sbin/sshd -D -e
   it('logs in with a password through SSH_ASKPASS and passes the sudo password on stdin', async () => {
     const d = await deps()
     const sudoBlob = await sealTo(d.key.publicKey, { kind: 'sudo', password }, sealAad(ID(11), 'sudo', d.key.fingerprint))
-    const h = await host(d, { user: 'pwuser', password }, { sudoMode: 'password', sudo: { id: ID(11), kind: 'sudo', loginUser: null, publicKey: null, blob: sudoBlob } })
+    const h = await host(d, { user: 'pwuser', password }, { sudoMode: 'password', sudo: { id: ID(11), kind: 'sudo', loginUser: null, publicKey: null, generation: 1, blob: sudoBlob } })
     const r = (await runSshJob(d, { id: ID(21), kind: 'facts', sets: ['system', 'storage'], hosts: [h], skipped: [] })) as Facts
     expect(r.hosts[0]).toMatchObject({ outcome: 'ok' })
     expect(JSON.stringify(r)).not.toContain(password)

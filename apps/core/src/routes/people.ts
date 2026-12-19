@@ -8,7 +8,10 @@ import { syncSharedSpace } from '../projects/shared-space.js'
 
 type PersonRow = typeof people.$inferSelect
 
-/** `admin`: the reader is an admin, who also gets the Keycloak user id (Admin → People links to the console). */
+/**
+ * `admin`: the reader is an admin, who also gets the Keycloak user id (Admin → People links to the console) and who is
+ * an infra operator.
+ */
 export function toPerson(row: PersonRow, opts: { admin?: boolean } = {}): Person {
   return Person.parse({
     id: row.id,
@@ -20,8 +23,8 @@ export function toPerson(row: PersonRow, opts: { admin?: boolean } = {}): Person
     isStaff: row.isAdmin || (row.staffOverride ?? row.lastSeenStaff),
     skills: row.skills,
     staffOverride: row.staffOverride,
-    isInfraOperator: row.isInfraOperator,
-    ...(opts.admin ? { keycloakId: row.keycloakSub } : {}),
+    // Who holds vault rights is for admins only (it names the people worth phishing).
+    ...(opts.admin ? { keycloakId: row.keycloakSub, isInfraOperator: row.isInfraOperator } : {}),
   })
 }
 
@@ -57,22 +60,24 @@ export function peopleRoutes(app: FastifyInstance): void {
           if (target?.isAdmin) throw lastAdmin()
         }
       }
+      const [before] = patch.isInfraOperator !== undefined ? await tx.select({ on: people.isInfraOperator }).from(people).where(eq(people.id, id)).for('update') : []
       const [r] =
         Object.keys(set).length > 0
           ? await tx.update(people).set(set).where(eq(people.id, id)).returning()
           : await tx.select().from(people).where(eq(people.id, id))
+      // The audit row lands with the change itself (same transaction): no grant without its record.
+      if (r && patch.isInfraOperator !== undefined && before && before.on !== patch.isInfraOperator) {
+        await tx.insert(infraOpsAudit).values({
+          actorId: request.me.id,
+          actorKind: 'person',
+          action: patch.isInfraOperator ? 'infra.operator.granted' : 'infra.operator.removed',
+          summary: `${r.displayName}: ${patch.isInfraOperator ? 'เป็นผู้ดูแลโครงสร้างพื้นฐาน' : 'เลิกเป็นผู้ดูแลโครงสร้างพื้นฐาน'}`,
+          payload: { personId: r.id },
+        })
+      }
       return r
     })
     if (!row) throw notFound()
-    if (patch.isInfraOperator !== undefined) {
-      await app.deps.db.insert(infraOpsAudit).values({
-        actorId: request.me.id,
-        actorKind: 'person',
-        action: patch.isInfraOperator ? 'infra.operator.granted' : 'infra.operator.removed',
-        summary: `${row.displayName}: ${patch.isInfraOperator ? 'เป็นผู้ดูแลโครงสร้างพื้นฐาน' : 'เลิกเป็นผู้ดูแลโครงสร้างพื้นฐาน'}`,
-        payload: { personId: row.id },
-      })
-    }
     // Staff or administrator status changed: the shared space follows (joins, leaves, coordinator steps down).
     if (patch.staffOverride !== undefined || patch.isAdmin !== undefined) await syncSharedSpace(app.deps, id)
     return toPerson(row, { admin: true })

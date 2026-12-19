@@ -197,6 +197,7 @@ const Outputs = {
   record_infra_verification: z.object({ state: z.string() }),
   infra_ssh_register_key: RegisterRunnerKeyResult,
   infra_ssh_claim: z.object({ job: SshJob.nullable() }),
+  infra_ssh_job_active: z.object({ active: z.boolean() }),
   report_infra_ssh_job: z.object({ status: z.string() }),
 }
 type ToolName = keyof typeof Outputs
@@ -309,6 +310,7 @@ export class CoreClient {
   /** 1.101.0: server operations over SSH (core 1.101+). */
   infraSshRegisterKey = (input: RegisterRunnerKeyInput) => this.call('infra_ssh_register_key', input)
   infraSshClaim = () => this.call('infra_ssh_claim', {})
+  infraSshJobActive = (jobId: string) => this.call('infra_ssh_job_active', { jobId })
   reportInfraSshJob = (report: ReportSshJobInput) => this.call('report_infra_ssh_job', { report })
 
   /** True when core gives this runner the collector tools (an infra runner, which works no tasks). */

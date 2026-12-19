@@ -1,5 +1,5 @@
 {
-  "id": "95516e38-dc56-4761-9755-79cf7155f4b3",
+  "id": "5ce87af7-c198-46d6-a7ef-8b3867a1ec34",
   "prevId": "85283782-ca3f-417c-8e1b-4ddc3edf47ea",
   "version": "7",
   "dialect": "postgresql",
@@ -13792,6 +13792,13 @@
           "primaryKey": false,
           "notNull": false
         },
+        "generation": {
+          "name": "generation",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
+        },
         "rotate_days": {
           "name": "rotate_days",
           "type": "integer",
@@ -14235,6 +14242,13 @@
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
+        },
+        "confirmed_by_manager": {
+          "name": "confirmed_by_manager",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
         },
         "changed_fingerprint": {
           "name": "changed_fingerprint",
@@ -15204,6 +15218,13 @@
           "type": "uuid",
           "primaryKey": false,
           "notNull": false
+        },
+        "tags": {
+          "name": "tags",
+          "type": "text[]",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::text[]"
         },
         "first_run_at": {
           "name": "first_run_at",

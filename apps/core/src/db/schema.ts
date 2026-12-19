@@ -6082,6 +6082,8 @@ export const infraCredentials = pgTable(
     scope: jsonb('scope').$type<CredentialScope>().notNull(),
     publicKey: text('public_key'),
     fingerprint: text('fingerprint'),
+    /** The value's generation (bumped by a replace): part of every seal's AAD, so an older seal never opens as current. */
+    generation: integer('generation').notNull().default(1),
     rotateDays: integer('rotate_days').notNull().default(180),
     rotateDueAt: timestamp('rotate_due_at', { withTimezone: true }),
     /** When the last rotation reminder went out (one before the due date, one when overdue). */
@@ -6134,6 +6136,8 @@ export const infraSshHosts = pgTable(
     address: text('address').notNull(),
     port: integer('port').notNull().default(22),
     credentialId: uuid('credential_id').references(() => infraCredentials.id, { onDelete: 'set null' }),
+    /** Scope tags (credentials scoped by tag match these): set by vault managers only, never the asset's own tags. */
+    tags: text('tags').array().notNull().default(sql`'{}'::text[]`),
     /** Yoda ran on this host before (a first run is always looked at, §9). */
     firstRunAt: timestamp('first_run_at', { withTimezone: true }),
     updatedBy: uuid('updated_by').references(() => people.id, { onDelete: 'set null' }),
@@ -6160,6 +6164,8 @@ export const infraHostKeys = pgTable(
     scannedAt: timestamp('scanned_at', { withTimezone: true }),
     confirmedBy: uuid('confirmed_by').references(() => people.id, { onDelete: 'set null' }),
     confirmedAt: timestamp('confirmed_at', { withTimezone: true }),
+    /** Pinned by an admin or infra operator: only then may a password (login or sudo) be sent to the host. */
+    confirmedByManager: boolean('confirmed_by_manager').notNull().default(false),
     changedFingerprint: text('changed_fingerprint'),
     changedAt: timestamp('changed_at', { withTimezone: true }),
   },
