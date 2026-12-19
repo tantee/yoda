@@ -1,7 +1,7 @@
 import { generateKeyPairSync } from 'node:crypto'
 import { ed25519OpenSshPrivateKey, openSeal, runnerKeyFingerprint, sealAad, type SealKey } from '@yoda/shared'
 import { describe, expect, it } from 'vitest'
-import { SealKeyMismatch, outcomeColor, privateKeyProblem, rememberRunnerKeys, runnerKeyChanges, sealForSite, shortFingerprint } from '../app/utils/infraSsh'
+import { SealKeyMismatch, outcomeColor, privateKeyProblem, rememberRunnerKeys, rememberSealedTargets, runnerKeyChanges, sealForSite, shortFingerprint, targetChanges } from '../app/utils/infraSsh'
 
 /** The vault's import dialog (1.101.0): what it refuses before sealing, and that each runner can open its own copy. */
 
@@ -63,6 +63,20 @@ describe('vault import in the browser', () => {
     rememberRunnerKeys('site', [a.key], store)
     expect(runnerKeyChanges('site', [a.key], store)).toEqual({ known: true, changed: [] })
     expect(runnerKeyChanges('site', [{ ...a.key, fingerprint: b.key.fingerprint }, b.key], store).changed.map((k) => k.runnerName)).toEqual(['a', 'b'])
+  })
+
+  it('P1: marks hosts this browser has not sealed for, or that changed since, and ticks nothing from core', () => {
+    const data = new Map<string, string>()
+    const store = { getItem: (k: string) => data.get(k) ?? null, setItem: (k: string, v: string) => void data.set(k, v) }
+    const a = { assetId: 'a', address: '10.0.0.1', port: 22, user: 'ops', hostKey: 'SHA256:aaaaaaaaaaaaaaaaaaaa' }
+    const b = { ...a, assetId: 'b', address: '10.0.0.2' }
+    expect(targetChanges('cred', [a, b], store)).toEqual({ a: 'new', b: 'new' })
+    rememberSealedTargets('cred', [a], store)
+    expect(targetChanges('cred', [a, b], store)).toEqual({ a: 'same', b: 'new' })
+    // Core moves host a and pins another key: it is flagged, whatever core says about it being authorized.
+    expect(targetChanges('cred', [{ ...a, address: '192.0.2.66' }], store)).toEqual({ a: 'changed' })
+    expect(targetChanges('cred', [{ ...a, hostKey: 'SHA256:bbbbbbbbbbbbbbbbbbbb' }], store)).toEqual({ a: 'changed' })
+    expect(targetChanges('other', [a], store)).toEqual({ a: 'new' })
   })
 
   it('labels outcomes and shortens fingerprints', () => {

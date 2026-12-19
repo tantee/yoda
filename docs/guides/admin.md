@@ -892,10 +892,15 @@ From 1.101.0 Yoda's infra runners can reach servers over SSH, read only for now
   afterwards, admins included: replace, re-seal or revoke instead. Admins can let others manage the vault with
   **Infra operator** on Admin → People.
 - **Passwords go to named hosts only.** An imported password or sudo password is sealed for no host. After attaching
-  it to hosts and confirming their host keys, open the credential and use **อนุญาตเครื่อง**: tick the hosts (each shown
-  with its address, user and confirmed fingerprint; check them) and type the password again. A host whose address,
-  login or key changes needs this again. Runners refuse to send a password anywhere else. Prefer generated keys:
-  a password still reaches whoever is root on the hosts it is for.
+  it to hosts and confirming their host keys, open the credential and use **อนุญาตเครื่อง**: tick each host and type
+  the password again. Nothing is ticked for you, because the list (address, port, user, fingerprint) comes from Yoda's
+  server: check the address and compare the fingerprint with the server itself (`ssh-keygen -lf
+  /etc/ssh/ssh_host_ed25519_key.pub` on its console) before ticking, above all when a host asks to be authorized again
+  after a change. A host new to your browser, or changed since you last sealed, is marked and needs your explicit
+  check. Runners refuse to send a password anywhere else. Unticking a host does not withdraw it for certain: change
+  the password on the servers and replace it. Prefer generated keys: a password still reaches whoever is root on the
+  hosts it is for, and a server taken over at the time you authorize could get it as the runbook (section 8l)
+  describes.
 - **On a server's page**, only admins and infra operators attach a credential or set scope tags, confirm a host key
   that changed, and confirm the key of a host that logs in with a password. The host's OPS members may set its
   address; doing so takes its credential off until you attach it again.

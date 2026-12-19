@@ -1,10 +1,10 @@
 import { GenerateCredentialInput, b64uEncode, type SealTarget, ed25519PublicLine, openSeal, runnerKeyFingerprint, sealAad, sealTo, type Me, type SshJob, type WebKey } from '@yoda/shared'
-import { eq, sql } from 'drizzle-orm'
+import { eq, inArray, sql } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { AppDeps } from '../src/app.js'
 import { infraAssetProjects, infraAssets, infraCredentialSeals, infraCredentials, infraHostFacts, infraHostKeys, infraOpsAudit, infraSshHosts, infraSshJobs, notifications, people, projectMembers, projects, runners } from '../src/db/schema.js'
 import { prunePreviousFacts, serverProfile } from '../src/infra/ssh/facts.js'
-import { confirmHostKey, confirmScanned, findServers, importKnownHosts, requestScan, setSshHost, sshHostView } from '../src/infra/ssh/hosts.js'
+import { confirmHostKey, confirmScanned, findServers, importKnownHosts, removeSshHost, requestScan, setSshHost, sshHostView } from '../src/infra/ssh/hosts.js'
 import { claimSshJob, getJob, reportSshJob, requestFacts, sshJobActive } from '../src/infra/ssh/jobs.js'
 import { credentialReminders } from '../src/infra/ssh/reminders.js'
 import {
@@ -508,28 +508,30 @@ describe('security re-review of #205', () => {
     await authorize(siteId, credId, { kind: 'password', password: 'Sup3r-Secret-pw' }, [TARGET])
     expect((await credentialTargets(deps.db, admin, credId))[0]!.authorized).toBe(true)
 
-    // Sudo is not authorized yet: the run reads without it.
-    await as(dev, (ctx) => requestFacts(ctx, dev, { assetIds: [h], sets: ['system'] }))
-    let job = (await claimSshJob(deps, r)) as Extract<SshJob, { kind: 'facts' }>
-    expect(job.hosts[0]).toMatchObject({ assetId: h, sudoMode: 'password', sudo: null })
-    expect(await openSeal(job.hosts[0]!.login.blob, r.keys.privateKey, r.keys.pub, sealAad(credId, 'password', r.keys.fp, 2))).toMatchObject({ targets: [TARGET] })
-    await reportSshJob(deps, r, { jobId: job.id, kind: 'facts', ok: true, hosts: [{ assetId: h, outcome: 'ok', sets: [] }] })
+    // Its sudo password is not authorized yet: the host says so and is not run (re-review 2, P4).
+    expect((await sshHostView(deps.db, ops, h))!.blockers).toEqual(['sudo_not_authorized'])
+    const [noSudo] = await as(dev, (ctx) => requestFacts(ctx, dev, { assetIds: [h], sets: ['system'] }))
+    expect(await claimSshJob(deps, r)).toBeNull()
+    expect((await getJob(deps.db, dev, noSudo!)).hosts[0]!.outcome).toBe('sudo_not_authorized')
     await authorize(siteId, sudoId, { kind: 'sudo', password: 'Sud0-Secret-pw' }, [TARGET])
+    expect((await sshHostView(deps.db, ops, h))!.ready).toBe(true)
+    let job: Extract<SshJob, { kind: 'facts' }>
     await as(dev, (ctx) => requestFacts(ctx, dev, { assetIds: [h], sets: ['system'] }))
     job = (await claimSshJob(deps, r)) as Extract<SshJob, { kind: 'facts' }>
     expect(job.hosts[0]!.sudo).toMatchObject({ id: sudoId, generation: 2 })
+    expect(await openSeal(job.hosts[0]!.login.blob, r.keys.privateKey, r.keys.pub, sealAad(credId, 'password', r.keys.fp, 2))).toMatchObject({ targets: [TARGET] })
     await reportSshJob(deps, r, { jobId: job.id, kind: 'facts', ok: true, hosts: [{ assetId: h, outcome: 'ok', sets: [] }] })
 
     // Core (or anyone with database access) repoints the host and marks its new key manager-pinned: core refuses to
     // bundle the password, and the sealed list the runner checks still names the old target only.
     await deps.db.update(infraSshHosts).set({ address: '192.0.2.66' }).where(eq(infraSshHosts.assetId, h))
     await deps.db.update(infraHostKeys).set({ status: 'confirmed', confirmedByManager: true }).where(eq(infraHostKeys.assetId, h))
-    expect((await sshHostView(deps.db, ops, h))!.blockers).toEqual(['password_not_authorized'])
+    expect((await sshHostView(deps.db, ops, h))!.blockers).toEqual(['password_not_authorized', 'sudo_not_authorized'])
     const [moved] = await as(dev, (ctx) => requestFacts(ctx, dev, { assetIds: [h], sets: ['system'] }))
     expect(await claimSshJob(deps, r)).toBeNull()
     expect((await getJob(deps.db, dev, moved!)).hosts[0]!.outcome).toBe('host_not_authorized')
     // The public copy of the targets is only a copy: rewriting it does not change what the seal says.
-    await deps.db.update(infraCredentials).set({ targets: [{ ...TARGET, address: '192.0.2.66' }] }).where(eq(infraCredentials.id, credId))
+    await deps.db.update(infraCredentials).set({ targets: [{ ...TARGET, address: '192.0.2.66' }] }).where(inArray(infraCredentials.id, [credId, sudoId]))
     await as(dev, (ctx) => requestFacts(ctx, dev, { assetIds: [h], sets: ['system'] }))
     job = (await claimSshJob(deps, r)) as Extract<SshJob, { kind: 'facts' }>
     const sealed = await openSeal(job.hosts[0]!.login.blob, r.keys.privateKey, r.keys.pub, sealAad(credId, 'password', r.keys.fp, 2))
@@ -546,6 +548,19 @@ describe('security re-review of #205', () => {
     await as(operator, (ctx) => confirmHostKey(ctx, operator, h, { knownHostsLine: `${TARGET.address} ssh-ed25519 ${OTHER_HOST_KEY}` }))
   })
 
+  it('P5: the host team cannot reset a vault manager\'s pin by removing and re-adding access', async () => {
+    const { siteId, h } = await pinnedHost()
+    await expect(as(ops, (ctx) => removeSshHost(ctx, ops, h))).rejects.toMatchObject({ statusCode: 403 })
+    expect((await sshHostView(deps.db, ops, h))!.hostKey).toMatchObject({ status: 'confirmed', confirmedByManager: true })
+    // A pin the team set themselves they may still remove; a manager may remove any.
+    const other = await host('web-12', { owners: [{ personId: ops.id, team: null }] })
+    await as(ops, (ctx) => setSshHost(ctx, ops, other, { siteId, address: '10.30.1.8', port: 22, credentialId: null }))
+    await as(ops, (ctx) => confirmHostKey(ctx, ops, other, { knownHostsLine: `10.30.1.8 ssh-ed25519 ${HOST_KEY}` }))
+    await as(ops, (ctx) => removeSshHost(ctx, ops, other))
+    await as(operator, (ctx) => removeSshHost(ctx, operator, h))
+    expect(await deps.db.select().from(infraHostKeys).where(eq(infraHostKeys.assetId, h))).toEqual([])
+  })
+
   it('N4: revoking a sudo password stops a run under way on its login hosts', async () => {
     const { siteId, r, credId, sudoId, h } = await pinnedHost()
     await authorize(siteId, credId, { kind: 'password', password: 'Sup3r-Secret-pw' }, [TARGET])
@@ -558,8 +573,9 @@ describe('security re-review of #205', () => {
   })
 
   it('N5: a host key change reported for a run cancelled meanwhile still stops the host', async () => {
-    const { siteId, r, credId, h } = await pinnedHost()
+    const { siteId, r, credId, sudoId, h } = await pinnedHost()
     await authorize(siteId, credId, { kind: 'password', password: 'Sup3r-Secret-pw' }, [TARGET])
+    await authorize(siteId, sudoId, { kind: 'sudo', password: 'Sud0-Secret-pw' }, [TARGET])
     await as(dev, (ctx) => requestFacts(ctx, dev, { assetIds: [h], sets: ['system'] }))
     const running = (await claimSshJob(deps, r))!
     await as(operator, (ctx) => revokeCredential(ctx, operator, credId))

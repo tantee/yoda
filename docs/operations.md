@@ -2621,7 +2621,11 @@ it seals to, and asks for a check when a site's keys changed since that browser 
 has not sealed for the site before (compare each fingerprint with the runner's own log). A sudo password is
 its own credential bound to a login. Core stores only sealed copies (`infra_credential_seals`); it cannot open them,
 and no screen, API or log shows a value. Each copy is bound to the credential, its kind, the runner key and the value's
-generation (bumped by **แทนที่**), so an older copy put back does not open. A new runner of the site gets copies with
+generation (bumped by **แทนที่**), so an older copy put back does not open under the current generation. Core names
+the generation of what it hands out, so a core that kept an older copy could serve it under its old number; each runner
+therefore remembers the highest generation it has opened per credential (`infra-ssh-<instance>.generations.json`, next
+to its key file) and refuses anything older. A runner that never opened the newer one (one set up later) does not know
+it. A new runner of the site gets copies with
 **ปิดผนึกให้รันเนอร์ใหม่** (an existing runner of the site re-seals, to `sshPeers` only). Revoking deletes the sealed
 copies and cancels the runs that would use them (a running job stops before its next host); remove the key from
 `authorized_keys` as well. **Removing a runner key** from its site (or the runner coming back with a new key) deletes
@@ -2630,17 +2634,28 @@ every copy sealed to it and lists the credentials that machine could open: rotat
 **Passwords are bound to hosts.** A password or sudo password is sealed together with the hosts it may be sent to:
 address, port, login user and the fingerprint of the host key a vault manager confirmed. An import seals it for no
 host. After attaching it to hosts and confirming their keys, a vault manager uses **อนุญาตเครื่อง** on the
-credential: the page lists the login's hosts with their confirmed fingerprints, the manager ticks them and types the
-password again, and the browser seals the value with that list (a new generation). Runners open the seal and refuse to
+credential: the page lists the login's hosts with their address, port, user and confirmed fingerprint, nothing ticked
+in advance. **This list comes from core:** before ticking a host, check its address and compare its fingerprint with the
+server itself (on its console: `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`), above all when a host is being
+authorized again after a change. The browser remembers what it last sealed for each credential and marks a host that is
+new to it or whose address, port, user or fingerprint changed since; those need an explicit "I compared them"
+acknowledgement. The manager types the password again, and the browser seals the value with the ticked hosts (a new
+generation). Runners open the seal and refuse to
 use the password unless the host they are about to connect to (address, port, user, and the pinned key ssh insists on)
 is on the list inside it; core keeps only a copy of the list for the page and cannot change the sealed one. A host
 whose address, port, login or key changes needs **อนุญาตเครื่อง** again (the host shows "รหัสผ่านยังไม่ได้รับอนุญาต").
-A sudo password not authorized for a host is not used there: the run reads without root.
+A login whose sudo password is not authorized for a host is stopped there ("sudo password not authorized"), and a
+runner never uses a sudo password for a host it was not sealed for. **Withdrawing a host** (unticking it) does not hold
+against a compromised core that kept an older copy for a runner that never opened the newer one, nor against one that
+has the old host's key: to withdraw a host for certain, change the password on the servers and replace it. Cloned VMs
+that kept the image's `/etc/ssh/ssh_host_*` keys share a host key, so they are the same target to a runner: regenerate
+host keys on cloned VMs before authorizing a password for them.
 
 **Hosts.** On a host or VM, **การเข้าถึงเซิร์ฟเวอร์ → ตั้งค่าการเข้าถึง** sets its site, address and port (its OPS
 members may), and its login credential and **scope tags** (vault managers only: admins and infra operators; the asset's
 own `tags` attribute does not count for a credential's tag scope). When someone without vault rights changes the
-address, port or site, the credential is taken off the host until a manager attaches it again. **อ่านกุญแจเครื่อง**
+address, port or site, the credential is taken off the host until a manager attaches it again. Once a vault manager has
+confirmed a host's key, only a vault manager replaces that pin or removes the host's access settings (which drops it). **อ่านกุญแจเครื่อง**
 reads its host keys from inside the site; a person compares the fingerprint with the server's own
 (`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`) and confirms it, or pastes a trusted `known_hosts` line. A
 **password** login or a sealed **sudo password** is sent only to a host whose key a vault manager confirmed (an OPS
@@ -2677,12 +2692,23 @@ attacker in control of core itself (its host, its database, its deploy pipeline 
   key of its own, and public-key login never discloses the private key, wherever core points the runner. Such a core
   can still point a key login at a machine it controls and feed it false facts, since the host key pin is core's own
   record.
-- **Passwords and sudo passwords** are bound to the hosts they were sealed for, so such a core cannot make a runner
-  send them to a machine it chose by changing an address or a pin. They are still exposed when: a vault manager
-  authorizes hosts (or imports) through a portal served by a compromised core, which can send the typed value before
-  sealing or show other hosts than it seals for; or someone is root on a host a password is authorized for, and so
-  sees what that login receives. Treat imported passwords as transitional: prefer keys Yoda generates, with sudo mode
-  **none** or **nopasswd**.
+- **Passwords and sudo passwords** are bound to the hosts they were sealed for, so a core taken over *after* they
+  were authorized cannot make a runner send them to a machine it chose by changing an address or a pin. What such a
+  core can still do:
+  - **With its database only** (no change to the code or the portal it serves): change a host's address and pin to a
+    machine it controls, so the host asks to be authorized again, and offer that machine in **อนุญาตเครื่อง** with its
+    own fingerprint. If the manager ticks it without comparing the address and fingerprint with the real server, the
+    password is sealed for that machine and the next run sends it there. The browser's "new or changed" marks and
+    the acknowledgement exist to stop exactly this; they do not help on a browser that has not sealed for the
+    credential before. It can also serve an older copy (a wider host list) to a runner that never opened the newer
+    one.
+  - **With its code, host or portal bundle:** everything above, and a modified portal can send the typed value before
+    sealing, or seal for other hosts than it shows, whenever a manager imports or authorizes a password.
+  - **Anyone root on a host a password is authorized for** sees what that login receives, whatever core does.
+
+  The fingerprints shown come from core's records; a fingerprint scanned and signed by the runner itself would need a
+  runner signing key confirmed like the sealing key, which this phase does not have. Treat imported passwords as
+  transitional: prefer keys Yoda generates, with sudo mode **none** or **nopasswd**.
 
 Keep core's host, its deploy pipeline and the portal bundle under the same protection as the credentials.
 

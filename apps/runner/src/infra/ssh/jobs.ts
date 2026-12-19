@@ -23,6 +23,7 @@ import {
 import { AgentError } from './agent.js'
 import { classifyFailure, openHost, scanHostKeys, shQuote, type HostSession, type SshTools } from './exec.js'
 import { PARSERS, SCRIPTS } from './facts.js'
+import type { GenerationStore } from './generations.js'
 import { loadOrCreateRunnerKey, type RunnerKey } from './keys.js'
 import type { CoreClient } from '../../core.js'
 
@@ -40,11 +41,25 @@ export type SshJobDeps = {
   peers?: readonly string[]
   /** Asked before each host of a run: does the job still stand (a revoke or a cancel stops the rest). */
   stillActive?: () => Promise<boolean>
+  /** The highest generation of each credential opened here; an older seal is refused (re-review 2, P2). */
+  generations?: GenerationStore
+}
+
+/** A seal older than one this runner has already opened for the same credential. */
+export class OlderGeneration extends Error {
+  override name = 'OlderGeneration'
 }
 
 /** Opens a seal made for this runner's key, bound to the credential, its kind and its generation. */
 async function open(deps: SshJobDeps, c: { id: string; kind: SealedValue['kind']; generation: number; blob: string }): Promise<SealedValue> {
-  return openSeal(c.blob, deps.key.privateKey, deps.key.publicKey, sealAad(c.id, c.kind, deps.key.fingerprint, c.generation))
+  const seen = deps.generations?.seen(c.id) ?? 0
+  if (c.generation < seen) {
+    deps.log(`yoda-runner: ssh refused credential ${c.id} generation ${c.generation}: this runner already used generation ${seen}`)
+    throw new OlderGeneration('older generation')
+  }
+  const value = await openSeal(c.blob, deps.key.privateKey, deps.key.publicKey, sealAad(c.id, c.kind, deps.key.fingerprint, c.generation))
+  deps.generations?.record(c.id, c.generation)
+  return value
 }
 
 /**
@@ -87,18 +102,52 @@ export function factCommand(set: FactSet, sudoMode: BundleHost['sudoMode'], hasS
 }
 
 /** One host of a fact run or a login check. */
+/** An address ssh and ssh-keyscan take as a host only: no whitespace or control characters, no option-like `-`. */
+export const addressOk = (address: string) => /^[A-Za-z0-9.:_[\]%-]{1,253}$/.test(address) && !address.startsWith('-')
+
+/**
+ * What core sent for a host, checked here before anything is opened (re-review 2, P3): the algorithm and key go into
+ * the per-run `known_hosts` and `HostKeyAlgorithms`, so they must be one plain token each, the key strict base64 whose
+ * blob names that same algorithm, and the address a plain host. Returns the problem, or null.
+ */
+export function bundleHostProblem(h: Pick<BundleHost, 'address' | 'port' | 'hostKey'>): string | null {
+  if (!addressOk(h.address)) return 'the address is not a plain host name or IP address'
+  if (!Number.isInteger(h.port) || h.port < 1 || h.port > 65535) return 'the port is out of range'
+  const { algorithm, key } = h.hostKey
+  if (!/^[a-z0-9@.-]{3,60}$/.test(algorithm)) return 'the pinned key algorithm is malformed'
+  if (key.length > 4000 || !/^[A-Za-z0-9+/]+={0,2}$/.test(key) || key.length % 4 !== 0) return 'the pinned key is not base64'
+  let blob: Uint8Array
+  try {
+    blob = b64Decode(key)
+  } catch {
+    return 'the pinned key is not base64'
+  }
+  // An SSH public key blob starts with its type as a length-prefixed string.
+  if (blob.length < 4) return 'the pinned key is malformed'
+  const n = ((blob[0]! << 24) | (blob[1]! << 16) | (blob[2]! << 8) | blob[3]!) >>> 0
+  if (n < 3 || n > 60 || blob.length < 4 + n) return 'the pinned key is malformed'
+  if (new TextDecoder().decode(blob.subarray(4, 4 + n)) !== algorithm) return 'the pinned key is not of its stated algorithm'
+  return null
+}
+
 async function hostRun(deps: SshJobDeps, h: BundleHost, sets: FactSet[] | null): Promise<HostFactResult> {
   const started = Date.now()
   const secrets: string[] = []
   let session: HostSession | null = null
+  const problem = bundleHostProblem(h)
+  if (problem) {
+    deps.log(`yoda-runner: ssh refused host ${h.assetId}: ${problem}`)
+    return { assetId: h.assetId, outcome: 'host_key_unconfirmed', sets: [], error: problem }
+  }
   try {
     let login: SealedValue
     let sudo: SealedValue | null = null
     try {
       login = await open(deps, h.login)
       if (h.sudo) sudo = await open(deps, h.sudo)
-    } catch {
-      return { assetId: h.assetId, outcome: 'no_login', sets: [], error: 'cannot open the sealed credential on this runner' }
+    } catch (e) {
+      const error = e instanceof OlderGeneration ? 'an older copy of the credential than this runner has used' : 'cannot open the sealed credential on this runner'
+      return { assetId: h.assetId, outcome: 'no_login', sets: [], error }
     }
     // Re-review N1: a password goes only to a host it was sealed for. The list is inside the seal (core cannot change
     // it); the target is what this runner connects to: the address, port and user it logs in with, and the host key
@@ -191,7 +240,9 @@ export async function runSshJob(deps: SshJobDeps, job: SshJob): Promise<ReportSs
       }
     }
     case 'scan_host_key': {
-      const hosts = await inBatches(job.hosts, deps.parallel, async (h) => ({ assetId: h.assetId, ...(await scanHostKeys(h.address, h.port, deps.tools)) }))
+      const hosts = await inBatches(job.hosts, deps.parallel, async (h) =>
+        addressOk(h.address) ? { assetId: h.assetId, ...(await scanHostKeys(h.address, h.port, deps.tools)) } : { assetId: h.assetId, keys: [], error: 'the address is not a plain host name or IP address' },
+      )
       return { jobId: job.id, kind: 'scan_host_key', ok: true, hosts }
     }
     case 'facts':

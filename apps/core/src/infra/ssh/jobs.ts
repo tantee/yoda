@@ -155,7 +155,13 @@ async function bundleHosts(tx: Conn, job: JobRow, fingerprint: string, requester
     if (c.sudoMode === 'password') {
       const [s] = await tx.select().from(infraCredentials).where(and(eq(infraCredentials.boundTo, c.id), eq(infraCredentials.status, 'active')))
       const [sSeal] = s ? await tx.select().from(infraCredentialSeals).where(and(eq(infraCredentialSeals.credentialId, s.id), eq(infraCredentialSeals.fingerprint, fingerprint))) : []
-      if (s && sSeal && targetAllowed(s.targets, target)) sudo = { id: s.id, kind: 'sudo', loginUser: null, publicKey: null, generation: s.generation, blob: sSeal.blob }
+      // Re-review 2, P4: a sudo password not authorized for this host stops the host with a reason (instead of a
+      // silent run without root); the runner drops it too if core sends it anyway.
+      if (s && !targetAllowed(s.targets, target)) {
+        skipped.push({ assetId: id, outcome: 'sudo_not_authorized' })
+        continue
+      }
+      if (s && sSeal) sudo = { id: s.id, kind: 'sudo', loginUser: null, publicKey: null, generation: s.generation, blob: sSeal.blob }
     }
     hosts.push({
       assetId: id,

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { CredentialScope, CredentialTarget, InfraCredential, SealTarget, InfraSite, SealedValue, SealKey, SudoMode } from '@yoda/shared'
-import { SealKeyMismatch, checkSealKeys, privateKeyProblem, rememberRunnerKeys, runnerKeyChanges, sealForSite, shortFingerprint } from '~/utils/infraSsh'
+import { SealKeyMismatch, checkSealKeys, privateKeyProblem, rememberRunnerKeys, rememberSealedTargets, runnerKeyChanges, sealForSite, shortFingerprint, targetChanges } from '~/utils/infraSsh'
 
 /**
  * นำเข้า (import) or แทนที่ (replace) a credential (1.101.0): the value is sealed here, in the browser, to every
@@ -14,6 +14,9 @@ import { SealKeyMismatch, checkSealKeys, privateKeyProblem, rememberRunnerKeys, 
  * key a vault manager confirmed). An import seals it for no host; "อนุญาตเครื่อง" (replace) lists the login's hosts,
  * and the ticked ones go inside the seal, where core cannot change them. Runners check the list before using it.
  * Re-review N7: the first seal from this browser for a site needs the fingerprints checked too.
+ * Re-review 2, P1: the hosts and fingerprints offered come from core, so nothing is ticked in advance; a ticked host
+ * that this browser has not sealed for before, or whose address, port, user or fingerprint changed since, needs the
+ * person to confirm they compared it with the server itself.
  */
 const open = defineModel<boolean>({ required: true })
 const props = defineProps<{ sites: InfraSite[]; credentials: InfraCredential[]; replacing?: InfraCredential | null }>()
@@ -41,6 +44,9 @@ const keysAck = ref(false)
 /** Hosts the login is attached to (replacing a password or sudo password), and the ticked ones. */
 const candidates = ref<CredentialTarget[]>([])
 const chosen = ref<string[]>([])
+/** Per host: as this browser last sealed it, changed since, or new to this browser. */
+const changes = ref<Record<string, 'same' | 'changed' | 'new'>>({})
+const targetsAck = ref(false)
 
 watch(open, async (v) => {
   secret.value = ''
@@ -59,10 +65,12 @@ watch(open, async (v) => {
   rotateDays.value = 180
   candidates.value = []
   chosen.value = []
+  changes.value = {}
+  targetsAck.value = false
   if (r && r.kind !== 'ssh_key') {
     try {
       candidates.value = await api<CredentialTarget[]>(`/infra/credentials/${r.id}/targets`)
-      chosen.value = candidates.value.filter((c) => c.authorized).map((c) => c.assetId)
+      changes.value = targetChanges(r.id, candidates.value)
     } catch (e) {
       error.value = t(errorKey(e))
     }
@@ -101,9 +109,15 @@ const targets = computed<SealTarget[]>(() =>
     .filter((c) => c.pinnedByManager && c.hostKey && c.user && chosen.value.includes(c.assetId))
     .map((c) => ({ address: c.address, port: c.port, user: c.user!, hostKey: c.hostKey! })),
 )
+/** Ticked hosts this browser has not sealed exactly so before: they need the comparison acknowledged. */
+const toCheck = computed(() => candidates.value.filter((c) => chosen.value.includes(c.assetId) && changes.value[c.assetId] !== 'same'))
+watch(toCheck, () => {
+  targetsAck.value = false
+})
 const canSubmit = computed(() => {
   if (!siteId.value || !keys.value.length || !secret.value || keyMismatch.value) return false
   if (keyChanges.value.changed.length && !keysAck.value) return false
+  if (withTargets.value && toCheck.value.length && !targetsAck.value) return false
   if (kind.value === 'ssh_key' && (!keyInfo.value || keyInfo.value.problem)) return false
   if (replacing.value) return true
   if (!name.value.trim() || !scope.value) return false
@@ -133,6 +147,7 @@ async function submit() {
       c = await api<InfraCredential>('/infra/credentials', { method: 'POST', body })
     }
     rememberRunnerKeys(siteId.value!, keys.value)
+    if (withTargets.value) rememberSealedTargets(id, candidates.value.filter((x) => x.pinnedByManager && x.hostKey && x.user && chosen.value.includes(x.assetId)).map((x) => ({ assetId: x.assetId, address: x.address, port: x.port, user: x.user!, hostKey: x.hostKey! })))
     emit('saved', c)
     open.value = false
   } catch (e) {
@@ -193,6 +208,7 @@ async function submit() {
             <template #label>
               <span class="text-body-2">
                 <strong>{{ c.name }}</strong> · <code>{{ c.user ?? '?' }}@{{ c.address }}:{{ c.port }}</code>
+                <v-chip v-if="changes[c.assetId] && changes[c.assetId] !== 'same'" size="x-small" color="warning" variant="tonal" class="ml-1">{{ t(`infra.vault.import.target.${changes[c.assetId]}`) }}</v-chip>
                 <span v-if="c.hostKey" class="d-block text-caption"><code>{{ c.hostKeyAlgorithm }} {{ c.hostKey }}</code></span>
                 <span v-else class="d-block text-caption text-warning">{{ t('infra.vault.import.targetNotPinned') }}</span>
               </span>
@@ -201,6 +217,15 @@ async function submit() {
         </li>
       </ul>
       <p class="text-caption text-medium-emphasis">{{ t('infra.vault.import.targetsCount', { n: targets.length }) }}</p>
+      <v-checkbox
+        v-if="toCheck.length"
+        v-model="targetsAck"
+        density="compact"
+        hide-details
+        class="mb-2"
+        :label="t('infra.vault.import.targetsAck', { names: toCheck.map((c) => c.name).join(', ') })"
+        data-testid="infra-import-targets-ack"
+      />
     </template>
     <v-textarea
       v-if="kind === 'ssh_key'"

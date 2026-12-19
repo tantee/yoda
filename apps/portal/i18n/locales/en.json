@@ -5724,7 +5724,8 @@
         "not_allowed": "You may not run this",
         "no_access_settings": "No access settings",
         "host_key_needs_manager": "a vault manager must confirm the host key (password login)",
-        "password_not_authorized": "Password not authorized for this host and key (a vault manager authorizes it)"
+        "password_not_authorized": "Password not authorized for this host and key (a vault manager authorizes it)",
+        "sudo_not_authorized": "Sudo password not authorized for this host and key (a vault manager authorizes it)"
       },
       "outcome": {
         "ok": "OK",
@@ -5737,7 +5738,8 @@
         "no_login": "No usable credential",
         "out_of_scope": "Out of the credential's scope",
         "skipped": "Skipped",
-        "host_not_authorized": "Password not authorized for this host"
+        "host_not_authorized": "Password not authorized for this host",
+        "sudo_not_authorized": "Sudo password not authorized for this host"
       },
       "jobStatus": {
         "queued": "Waiting for a runner",
@@ -6047,12 +6049,17 @@
         "keysAck": "I checked these fingerprints on the runners themselves: {fps}",
         "keyMismatch": "The key of runner {name} does not match its fingerprint. Nothing was sealed: tell an admin, the server may have been tampered with.",
         "authorizeTitle": "Authorize hosts for {name}",
-        "targetsIntro": "A password is sealed together with the hosts it may be sent to: address, port, user and the host key a vault manager confirmed. Runners refuse to send it anywhere else. Type the password again and tick the hosts.",
+        "targetsIntro": "A password is sealed together with the hosts it may be sent to: address, port, user and host key fingerprint. Runners refuse to send it anywhere else. This list comes from Yoda's server, so nothing is ticked for you: check each host's address and compare its fingerprint with the server itself (on its console: ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub) before ticking it, above all after a change. Then type the password again.",
         "targetsNone": "No host uses this login yet: attach it to hosts first",
         "targetNotPinned": "host key not confirmed by a vault manager",
         "targetsCount": "{n} hosts ticked",
         "importTargetsNote": "A password is sealed for no host at first. Attach it to hosts, have a vault manager confirm their host keys, then use Authorize hosts here (you type it again).",
-        "firstSealAck": "This browser has not sealed for this site before. I compared each fingerprint with the runner's own log: {fps}"
+        "firstSealAck": "This browser has not sealed for this site before. I compared each fingerprint with the runner's own log: {fps}",
+        "target": {
+          "new": "new to this browser",
+          "changed": "changed since you last sealed"
+        },
+        "targetsAck": "I compared the address and fingerprint of these hosts with the servers themselves: {names}"
       },
       "sites": {
         "title": "Sites",

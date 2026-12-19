@@ -64,6 +64,10 @@ export async function sshHostViews(db: Conn, me: Me, assetIds: string[]): Promis
   if (!rows.length) return out
   const credIds = [...new Set(rows.map((r) => r.h.credentialId).filter((x): x is string => !!x))]
   const creds = credIds.length ? await db.select().from(infraCredentials).where(inArray(infraCredentials.id, credIds)) : []
+  // The sudo passwords bound to these logins (re-review 2, P4: one not authorized for a host blocks it, visibly).
+  const sudos = credIds.length
+    ? await db.select().from(infraCredentials).where(and(inArray(infraCredentials.boundTo, credIds), eq(infraCredentials.kind, 'sudo'), eq(infraCredentials.status, 'active')))
+    : []
   const sealed = credIds.length
     ? new Set((await db.select({ id: infraCredentialSeals.credentialId }).from(infraCredentialSeals).where(inArray(infraCredentialSeals.credentialId, credIds))).map((r) => r.id))
     : new Set<string>()
@@ -83,6 +87,8 @@ export async function sshHostViews(db: Conn, me: Me, assetIds: string[]): Promis
       // N1: a password goes only to the hosts its manager sealed it for (address, port, login and pinned key).
       const target = { address: r.h.address, port: r.h.port, user: c.loginUser ?? '', hostKey: r.k.fingerprint }
       if (c.kind === 'password' && !targetAllowed(c.targets, target)) blockers.push('password_not_authorized')
+      const sudo = c.sudoMode === 'password' ? sudos.find((x) => x.boundTo === c.id) : undefined
+      if (sudo && !targetAllowed(sudo.targets, target)) blockers.push('sudo_not_authorized')
     }
     const confirm = manager || (await canConfirmHostKey(db, me, r.h.assetId))
     out.set(r.h.assetId, {
@@ -191,6 +197,10 @@ export async function setSshHost(ctx: WorkCtx, me: Me, assetId: string, input: S
 export async function removeSshHost(ctx: WorkCtx, me: Me, assetId: string): Promise<void> {
   const a = await hostAsset(ctx.tx, me, assetId)
   if (!(await canEditSshHost(ctx.tx, me, assetId))) throw forbidden()
+  // Re-review 2, P5: removing access drops the pin, so a pin a vault manager confirmed is removed by a manager only
+  // (otherwise the host's team could remove, re-add and pin a key of their choosing).
+  const [pin] = await ctx.tx.select().from(infraHostKeys).where(eq(infraHostKeys.assetId, assetId))
+  if (pin?.confirmedByManager && !(await canManageCredentials(ctx.tx, me))) throw forbidden()
   await ctx.tx.delete(infraHostKeys).where(eq(infraHostKeys.assetId, assetId))
   const rows = await ctx.tx.delete(infraSshHosts).where(eq(infraSshHosts.assetId, assetId)).returning({ siteId: infraSshHosts.siteId })
   if (rows.length) await opsAudit(ctx.tx, { ...actor(ctx), action: 'infra.host.access_removed', siteId: rows[0]!.siteId, assetId, summary: `${a.name}: เลิกเข้าใช้ทาง SSH` })

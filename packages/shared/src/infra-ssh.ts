@@ -449,7 +449,7 @@ export const FactSetResult = z.object({
 export type FactSetResult = z.infer<typeof FactSetResult>
 
 /** Host-level outcomes a run reports instead of facts. */
-export const HostOutcome = z.enum(['ok', 'partial', 'failed', 'unreachable', 'auth_failed', 'host_key_changed', 'host_key_unconfirmed', 'no_login', 'out_of_scope', 'host_not_authorized', 'skipped'])
+export const HostOutcome = z.enum(['ok', 'partial', 'failed', 'unreachable', 'auth_failed', 'host_key_changed', 'host_key_unconfirmed', 'no_login', 'out_of_scope', 'host_not_authorized', 'sudo_not_authorized', 'skipped'])
 export type HostOutcome = z.infer<typeof HostOutcome>
 
 export const HostFactResult = z.object({

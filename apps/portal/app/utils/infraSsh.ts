@@ -7,6 +7,7 @@ import {
   sealAad,
   sealTo,
   type CredentialKind,
+  type CredentialTarget,
   type SealedValue,
   type SealInput,
   type SealKey,
@@ -88,6 +89,46 @@ export function rememberRunnerKeys(siteId: string, keys: readonly SealKey[], sto
   }
   all[siteId] = Object.fromEntries(keys.map((k) => [k.runnerId, k.fingerprint]))
   store.setItem(PIN_KEY, JSON.stringify(all))
+}
+
+const TARGETS_KEY = 'yoda.infra.sealedTargets'
+type SealedTargetRecord = { assetId: string; address: string; port: number; user: string; hostKey: string }
+
+/**
+ * Re-review 2 of #205, P1: the hosts offered for a password come from core, so this browser remembers what it last
+ * sealed for each credential. A ticked host that is new to this browser, or whose address, port, user or host key
+ * fingerprint differs from what it sealed before, needs the person to compare it with the server first.
+ */
+export function targetChanges(
+  credentialId: string,
+  candidates: readonly Pick<CredentialTarget, 'assetId' | 'address' | 'port' | 'user' | 'hostKey'>[],
+  store: PinStore | null = pinStore(),
+): Record<string, 'same' | 'changed' | 'new'> {
+  let before: SealedTargetRecord[] = []
+  try {
+    before = (JSON.parse(store?.getItem(TARGETS_KEY) ?? '{}') as Record<string, SealedTargetRecord[]>)[credentialId] ?? []
+  } catch {
+    before = []
+  }
+  const out: Record<string, 'same' | 'changed' | 'new'> = {}
+  for (const c of candidates) {
+    const prev = before.find((b) => b.assetId === c.assetId)
+    if (!prev) out[c.assetId] = 'new'
+    else out[c.assetId] = prev.address.toLowerCase() === c.address.toLowerCase() && prev.port === c.port && prev.user === c.user && prev.hostKey === c.hostKey ? 'same' : 'changed'
+  }
+  return out
+}
+
+export function rememberSealedTargets(credentialId: string, targets: readonly SealedTargetRecord[], store: PinStore | null = pinStore()): void {
+  if (!store) return
+  let all: Record<string, SealedTargetRecord[]> = {}
+  try {
+    all = JSON.parse(store.getItem(TARGETS_KEY) ?? '{}') as Record<string, SealedTargetRecord[]>
+  } catch {
+    all = {}
+  }
+  all[credentialId] = targets.map(({ assetId, address, port, user, hostKey }) => ({ assetId, address, port, user, hostKey }))
+  store.setItem(TARGETS_KEY, JSON.stringify(all))
 }
 
 export const CREDENTIAL_ICONS: Record<CredentialKind, string> = { ssh_key: 'mdi-key-variant', password: 'mdi-form-textbox-password', sudo: 'mdi-shield-key-outline' }

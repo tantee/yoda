@@ -20,7 +20,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { agentKeyFields, AgentError } from '../src/infra/ssh/agent.js'
 import { classifyFailure, hostKeyAlgorithms, type SshTools } from '../src/infra/ssh/exec.js'
 import { parseContainers, parsePackages, parseServices, parseStorage, parseSystem, parseWeb } from '../src/infra/ssh/facts.js'
-import { factCommand, runSshJob, sshOnce, sshSetup, type SshJobDeps } from '../src/infra/ssh/jobs.js'
+import { fileGenerations, generationsPath, memoryGenerations } from '../src/infra/ssh/generations.js'
+import { bundleHostProblem, factCommand, runSshJob, sshOnce, sshSetup, type SshJobDeps } from '../src/infra/ssh/jobs.js'
 import { loadOrCreateRunnerKey } from '../src/infra/ssh/keys.js'
 import { tempDir } from './helpers.js'
 
@@ -370,6 +371,52 @@ describe('ssh jobs', () => {
     const args = readFileSync(log, 'utf8')
     expect(args).not.toContain('sudo -S')
     expect(args).not.toContain(password)
+  })
+
+  it('P2: refuses a seal older than a generation it has already used, also after a restart', async () => {
+    const { key, deps, host, password, target, lines } = await setup('ok')
+    const file = generationsPath(join(tmp.dir, 'infra-ssh-x.key.json'))
+    expect(file).toBe(join(tmp.dir, 'infra-ssh-x.generations.json'))
+    const withMarks = { ...deps, generations: fileGenerations(file) }
+    const at = async (g: number, targets: (typeof target)[]) => ({ ...host, sudo: null, sudoMode: 'none' as const, login: { ...host.login, generation: g, blob: await sealed(key, ID(10), { kind: 'password', password, targets }, g) } })
+    const run = async (d: SshJobDeps, h: BundleHost, n: number) => ((await runSshJob(d, { id: ID(n), kind: 'test_login', hosts: [h], skipped: [] })) as Extract<ReportSshJobInput, { kind: 'test_login' }>).hosts[0]!
+    // Generation 2 (a wider list, say) is used; then the manager narrows it in generation 3.
+    expect((await run(withMarks, await at(2, [target]), 70)).outcome).toBe('ok')
+    expect((await run(withMarks, await at(3, [target]), 71)).outcome).toBe('ok')
+    // Core serves the generation 2 seal again: refused, here and after a restart (the mark is in a 0600 file).
+    expect(await run(withMarks, await at(2, [target]), 72)).toMatchObject({ outcome: 'no_login', error: 'an older copy of the credential than this runner has used' })
+    expect(statSync(file).mode & 0o777).toBe(0o600)
+    expect(await run({ ...deps, generations: fileGenerations(file) }, await at(2, [target]), 73)).toMatchObject({ outcome: 'no_login' })
+    expect(lines.some((l) => l.includes('generation 2: this runner already used generation 3'))).toBe(true)
+    // A re-seal of an older copy is refused as well.
+    const mem = memoryGenerations({ [ID(31)]: 4 })
+    const blob = await sealed(key, ID(31), { kind: 'password', password: 'p-q-r-s', targets: [] }, 3)
+    const rs = (await runSshJob({ ...deps, generations: mem }, { id: ID(74), kind: 'reseal', credentials: [{ id: ID(31), kind: 'password', loginUser: 'ops', publicKey: null, generation: 3, blob }], recipients: [{ publicKey: key.publicKey, fingerprint: key.fingerprint }] })) as Extract<ReportSshJobInput, { kind: 'reseal' }>
+    expect(rs).toMatchObject({ ok: false, credentials: [] })
+  })
+
+  it('P3: refuses a host whose pinned key, algorithm or address core sent malformed, before opening anything', async () => {
+    const { deps, host, log } = await setup('ok')
+    const rsaShaped = ed25519PublicLine(new Uint8Array(32).fill(3), '').split(' ')[1]!
+    const bad = [
+      { ...host, hostKey: { ...host.hostKey, algorithm: 'ssh-ed25519\n[evil]:22 ssh-ed25519' } },
+      { ...host, hostKey: { ...host.hostKey, algorithm: 'ssh-rsa', key: rsaShaped } },
+      { ...host, hostKey: { ...host.hostKey, key: `${host.hostKey.key}\nx` } },
+      { ...host, hostKey: { ...host.hostKey, key: 'AAAA!!!!' } },
+      { ...host, address: '-oProxyCommand=sh' },
+      { ...host, address: '10.0.0.5 evil' },
+      { ...host, port: 0 },
+    ]
+    for (const [i, h] of bad.entries()) {
+      expect(bundleHostProblem(h)).not.toBeNull()
+      const r = (await runSshJob(deps, { id: ID(80 + i), kind: 'test_login', hosts: [h], skipped: [] })) as Extract<ReportSshJobInput, { kind: 'test_login' }>
+      expect(r.hosts[0]).toMatchObject({ outcome: 'host_key_unconfirmed' })
+    }
+    expect(bundleHostProblem(host)).toBeNull()
+    expect(bundleHostProblem({ ...host, address: 'fe80::1' })).toBeNull()
+    expect(existsSync(log)).toBe(false)
+    const scan = (await runSshJob(deps, { id: ID(90), kind: 'scan_host_key', hosts: [{ assetId: ID(1), address: '-oX', port: 22 }] })) as Extract<ReportSshJobInput, { kind: 'scan_host_key' }>
+    expect(scan.hosts[0]).toMatchObject({ keys: [], error: 'the address is not a plain host name or IP address' })
   })
 
   it('generates an ed25519 key sealed to every recipient, and re-seals what it holds', async () => {

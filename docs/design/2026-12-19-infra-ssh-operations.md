@@ -640,9 +640,16 @@ or accepts a credential. Runner tools for agents on staff runners are unchanged:
   alone would go wherever core points it. A password or sudo password is therefore sealed together with the hosts it
   may go to (address, port, user and the fingerprint of the host key a vault manager confirmed), shown to the manager
   when sealing; runners refuse to use it unless the host they connect to, and the key ssh insists on, is on that
-  sealed list. What stays open: a portal served by a compromised core while a manager imports or authorizes hosts
-  (it can send the typed value, or seal for other hosts than it shows), and root on a host a password is authorized
-  for. Key credentials are not exposed by where core points them (public-key login does not disclose the key), though
+  sealed list, so a core taken over *after* authorization cannot redirect it. What stays open (security re-review 2,
+  P1/P2): the hosts, addresses and fingerprints offered when authorizing come from core, so a core that controls only
+  its database can repoint a host at its own machine with its own pin and offer it for authorization; the portal ticks
+  nothing in advance, marks hosts new to the browser or changed since it last sealed, and asks for an explicit
+  comparison with the server (`ssh-keygen -lf` on its console), but a manager who ticks without comparing seals the
+  password for that machine. A core that also controls its code or the portal bundle can take a typed value before
+  sealing, or seal for other hosts than it shows. Core can serve an older copy (a wider host list) to a runner that
+  never opened the newer one; runners refuse a generation older than one they have opened, so withdrawing a host for
+  certain means changing the password. Root on a host a password is authorized for sees it. A fingerprint scanned and
+  signed by the runner (not core's record) would need a runner signing key and is left for a later phase. Key credentials are not exposed by where core points them (public-key login does not disclose the key), though
   core can still point a key login at a machine of its choosing and get false facts back. Imported passwords are
   transitional: generated keys with sudo `none` or `nopasswd` are preferred.
 - **O2. Who runs commands** (extends D4). (a) Infra runners per site, plain code with no AI model, outbound to core;

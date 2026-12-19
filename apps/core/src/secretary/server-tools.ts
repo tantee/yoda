@@ -72,6 +72,7 @@ const BLOCKER_TEXT: Record<string, string> = {
   host_key_changed: 'its host key CHANGED since it was confirmed: everything is stopped on it until a person checks and confirms again',
   not_allowed: 'the person may not operate it (needs DEV, OPS or PM on a project that owns it)',
   host_key_needs_manager: 'its login is a password, so a vault manager (admin or infra operator) must confirm the host key',
+  sudo_not_authorized: 'its sudo password is not authorized for this host and key yet: a vault manager uses "Authorize hosts" on the sudo password in the vault',
   password_not_authorized: 'its password login is not authorized for this host and key yet: a vault manager uses "Authorize hosts" in the vault',
 }
 

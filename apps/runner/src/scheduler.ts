@@ -4,6 +4,7 @@ import { McpToolError, type CoreClient } from './core.js'
 import type { Executor } from './executors/index.js'
 import type { CollectorDeps } from './infra/collectors.js'
 import { collectorDeps, infraLoop, stepDeps } from './infra/loop.js'
+import { fileGenerations, generationsPath } from './infra/ssh/generations.js'
 import { sshSetup, type SshJobDeps } from './infra/ssh/jobs.js'
 import { DEFAULT_TOOLS } from './infra/ssh/exec.js'
 import type { StepDeps } from './infra/apply.js'
@@ -44,7 +45,7 @@ async function defaultSsh(cfg: RunnerConfig, core: CoreClient, log: (l: string) 
     // What this runner will seal to besides its own key (N3): after a runner is removed, take it out here too.
     const peers = cfg.infra.sshPeers
     log(`yoda-runner: ssh peers (infra.sshPeers): ${peers.length ? peers.join(', ') : 'none (seals only to its own key)'}`)
-    return { key, tools: DEFAULT_TOOLS, parallel: cfg.infra.sshParallel, peers, log }
+    return { key, tools: DEFAULT_TOOLS, parallel: cfg.infra.sshParallel, peers, log, generations: fileGenerations(generationsPath(keyFile)) }
   } catch (err) {
     log(`yoda-runner: ssh jobs are off: ${err instanceof McpToolError ? err.message : shortError(err)}`)
     return undefined

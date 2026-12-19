@@ -23,15 +23,21 @@ in later phases.
   unless chosen. **นำเข้า** (import) seals a key or a password in the browser before it is sent; OpenSSH keys without
   a passphrase only, RSA 3072 bits or more. The browser recomputes each runner key's fingerprint before sealing,
   shows the fingerprints, and asks for a check when a site's keys changed or the browser has not sealed for the site
-  before. Each sealed copy is bound to the value's generation, so a replaced value's old copy does not open.
+  before. Each sealed copy is bound to the value's generation, so a replaced value's old copy does not open under the current
+  one, and each runner refuses a generation older than one it has already opened.
 - **Passwords are sealed for named hosts.** A password or sudo password is sealed together with the hosts it may go
   to: address, port, login user and the fingerprint of the host key an admin or infra operator confirmed. An import
   seals it for no host; **อนุญาตเครื่อง** on the credential lists the login's hosts with their fingerprints, and the
-  manager ticks them and types the password again. Runners refuse to use a password unless the host they connect to,
-  and the key ssh insists on, is on the sealed list, so core (or someone who takes it over) cannot send a password
-  elsewhere by changing a host's address or pin. A sudo password not authorized for a host is not used there. Still
-  open, and stated in the runbook: a portal served by a compromised core while a manager types a password, and root
-  on a host a password is authorized for. Prefer generated keys.
+  manager ticks each one (nothing is ticked in advance; hosts new to the browser or changed since it last sealed are
+  marked and need an explicit check against the server) and types the password again. Runners refuse to use a
+  password unless the host they connect to, and the key ssh insists on, is on the sealed list, so a core taken over
+  after authorization cannot send a password elsewhere by changing a host's address or pin. A login whose sudo
+  password is not authorized for a host is stopped there with a reason. Runners also check the pinned key, its
+  algorithm and the address core sends before using them. Still open, and stated in the runbook: the hosts and
+  fingerprints offered come from core, so a core whose database was changed can offer its own machine for a manager
+  to authorize if they do not compare it with the server; a modified portal can take a typed password; an older copy
+  can still reach a runner that never opened the newer one; and root on an authorized host sees the password. Prefer
+  generated keys.
 - **Runner keys.** An infra runner with `infra.ssh: true` makes its own sealing key (a 0600 file next to its config)
   and logs the fingerprint; an admin confirms that fingerprint (typed from the runner; the page does not show it) and
   the runner's site under **ไซต์และรันเนอร์** before anything is sealed to it. **ปิดผนึกให้รันเนอร์ใหม่** has an
