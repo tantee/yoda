@@ -4,6 +4,8 @@ import {
   DECISION_KINDS,
   byPriority,
   filterTodo,
+  groupRows,
+  parseGroupBy,
   priorityChange,
   stepChange,
   taskCrumbs,
@@ -38,7 +40,7 @@ const proposal = (over: Partial<Proposal>): Proposal =>
 const item = (over: Partial<WorkItem>): WorkItem => ({ id: 'w3', projectId: 'p2', title: 'x', ...over }) as WorkItem
 
 const ctx = (over: Partial<TodoWorkItem>): TodoWorkItem =>
-  ({ id: 'w1', title: 'นัดผ่าน LINE', projectId: 'p1', projectName: 'ระบบนัด', priority: 'normal', targetDate: null, steps: [], ...over })
+  ({ id: 'w1', title: 'นัดผ่าน LINE', projectId: 'p1', projectName: 'ระบบนัด', priority: 'normal', targetDate: null, steps: [], streamName: null, phase: null, ...over })
 
 const todo = (over: Partial<Todo> = {}): Todo => ({
   tasks: [task({ id: 'm1', projectId: 'p1' })],
@@ -186,5 +188,32 @@ describe('DECISION_KINDS', () => {
       expect(d.icon).toMatch(/^mdi-/)
       expect(d.label && d.confirm && d.dismiss).toBeTruthy()
     }
+  })
+})
+
+describe('groupRows (1.102.0)', () => {
+  const rows = [
+    task({ id: 'a', projectId: 'p1', workItemId: 'w1', workItemTitle: 'นัดผ่าน LINE' }),
+    task({ id: 'b', projectId: 'p2', projectName: 'Data Warehouse', workItemId: 'w2', workItemTitle: 'ETL' }),
+    task({ id: 'c', projectId: 'p1', workItemId: 'w3', workItemTitle: 'ใบนัด' }),
+    task({ id: 'd', projectId: 'p1', workItemId: 'w1', workItemTitle: 'นัดผ่าน LINE' }),
+  ]
+  const shape = (by: Parameters<typeof groupRows>[1]) => groupRows(rows, by).map(g => [g.key, g.rows.map(r => r.id).join('')])
+  it('none keeps every row in one group, in order', () => {
+    expect(shape('none')).toEqual([['all', 'abcd']])
+  })
+  it('by project: groups where their first row stood, rows in their order', () => {
+    expect(shape('project')).toEqual([['p1', 'acd'], ['p2', 'b']])
+    expect(groupRows(rows, 'project')[1]).toMatchObject({ projectName: 'Data Warehouse', workItemId: null, workItemTitle: null })
+  })
+  it('by work item: the item and its project name the group', () => {
+    expect(shape('work')).toEqual([['w1', 'ad'], ['w2', 'b'], ['w3', 'c']])
+    expect(groupRows(rows, 'work')[0]).toMatchObject({ projectId: 'p1', workItemId: 'w1', workItemTitle: 'นัดผ่าน LINE' })
+  })
+  it('a stored choice is read back; anything else means no grouping', () => {
+    expect(parseGroupBy('project')).toBe('project')
+    expect(parseGroupBy('work')).toBe('work')
+    expect(parseGroupBy('stream')).toBe('none')
+    expect(parseGroupBy(null)).toBe('none')
   })
 })

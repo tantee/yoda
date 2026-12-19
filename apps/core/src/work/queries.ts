@@ -37,7 +37,7 @@ import {
   taskOutput,
   inferTaskView,
 } from '@yoda/shared'
-import { and, asc, desc, eq, inArray, isNull, lt, or, sql, type SQL } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, isNull, lt, ne, or, sql, type SQL } from 'drizzle-orm'
 import { phaseRef } from './phases.js'
 import { giveBackView } from '../runners/give-back.js'
 import { alias } from 'drizzle-orm/pg-core'
@@ -49,7 +49,7 @@ import { pendingForDecider } from '../proposals/service.js'
 import { defectView } from '../defects/view.js'
 import { sendBackCount } from './send-back.js'
 import { filesState, stepFilesOfTask } from '../runners/step-files.js'
-import { agentRuns, agentTasks, discussions, events, people, projectMembers, projects, proposals, runners, streams, tasks, toolApprovals, workflowTemplates, workItems, workspaceAsks, workspaces } from '../db/schema.js'
+import { agentRuns, agentTasks, discussions, events, people, projectMembers, projects, proposals, runners, streams, tasks, toolApprovals, workflowTemplates, workItemPhases, workItems, workspaceAsks, workspaces } from '../db/schema.js'
 import { shaped } from '../response-shape.js'
 import { boundWorkspaces, designSupportOf, draftWorkspaceOf, enableKindOf, workspaceKindOf } from '../workspace/enabled.js'
 
@@ -682,19 +682,44 @@ async function todoContext(
   projectIds: string[],
 ): Promise<{ workItems: Record<string, TodoWorkItem>; projectNames: Record<string, string> }> {
   const ids = [...new Set(workItemIds)]
+  const parent = alias(workItems, 'todo_parent')
   const rows = ids.length
     ? await db
-        .select({ w: workItems, projectName: projects.name, definition: workflowTemplates.definition })
+        .select({
+          w: workItems,
+          projectName: projects.name,
+          definition: workflowTemplates.definition,
+          streamName: streams.nameTh,
+          parentTitle: parent.title,
+        })
         .from(workItems)
         .innerJoin(projects, eq(projects.id, workItems.projectId))
         .innerJoin(workflowTemplates, eq(workflowTemplates.id, workItems.templateId))
+        .leftJoin(streams, eq(streams.id, workItems.streamId))
+        .leftJoin(parent, eq(parent.id, workItems.parentId))
         .where(inArray(workItems.id, ids))
     : []
+  // A phase item's place among its parent's live (not cancelled) phases, so "เฟส n/m" never reads 3/2 after a cancel;
+  // a cancelled phase row names no phase. One query per call, never a join (a join could repeat an item's row).
+  const parentIds = [...new Set(rows.flatMap((r) => (r.w.parentId ? [r.w.parentId] : [])))]
+  const livePhases = parentIds.length
+    ? await db
+        .select({ parentId: workItemPhases.workItemId, childItemId: workItemPhases.childItemId, position: workItemPhases.position })
+        .from(workItemPhases)
+        .where(and(inArray(workItemPhases.workItemId, parentIds), ne(workItemPhases.state, 'cancelled')))
+        .orderBy(asc(workItemPhases.workItemId), asc(workItemPhases.position))
+    : []
+  const phaseOf = (childId: string, parentId: string): { position: number; total: number } | null => {
+    const siblings = livePhases.filter((x) => x.parentId === parentId)
+    const at = siblings.findIndex((x) => x.childItemId === childId)
+    return at < 0 ? null : { position: at + 1, total: siblings.length }
+  }
   const allProjects = [...new Set([...projectIds, ...rows.map((r) => r.w.projectId)])]
   const hidden = await projectsHiddenFrom(db, me, allProjects)
   const items: Record<string, TodoWorkItem> = {}
   for (const r of rows) {
     if (hidden.has(r.w.projectId)) continue
+    const phase = r.w.parentId && r.parentTitle !== null ? phaseOf(r.w.id, r.w.parentId) : null
     items[r.w.id] = TodoWorkItem.parse({
       id: r.w.id,
       title: r.w.title,
@@ -703,6 +728,8 @@ async function todoContext(
       priority: r.w.priority,
       targetDate: r.w.targetDate,
       steps: stepsOf(adaptDefinition(r.definition as WorkflowTemplateDef, r.w.adaptations), r.w),
+      streamName: r.streamName ?? null,
+      phase: phase ? { parentId: r.w.parentId, parentTitle: r.parentTitle, ...phase } : null,
     })
   }
   const visible = allProjects.filter((id) => !hidden.has(id))

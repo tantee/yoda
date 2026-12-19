@@ -28,6 +28,7 @@ import {
   conversationReads,
   conversations,
   departmentSettings,
+  phasePlans,
   discussionResponses,
   discussions,
   events,
@@ -70,6 +71,7 @@ import { claimTask } from '../src/runners/claims.js'
 import { endRun, meFromPerson } from '../src/runners/records.js'
 import { newRunnerToken } from '../src/runners/tokens.js'
 import { branchFor } from '../src/runners/work.js'
+import { runPhasePlan, runRepoScope } from '../src/work/phases.js'
 import { seedTemplates } from '../src/workflow/seed.js'
 import { ensureSharedSpace } from '../src/projects/shared-space.js'
 import { isoWeek } from '../src/status/weekly.js'
@@ -310,6 +312,8 @@ async function drive(workItemId: string, toStep: string | 'done', opts: { lowCon
   for (let i = 0; i < 80; i++) {
     const [item] = await db.select().from(workItems).where(eq(workItems.id, workItemId))
     if (!item || item.state !== 'active') return
+    // A phased dev step (1.53.0) waits for the AI phase plan, a job this script drops: without AI it runs as one step.
+    if (!(await activeTasks(workItemId)).length && (await runPhasePlanAsOne(workItemId))) continue
     if (item.currentStepKey === toStep) return
     const p = await pendingAdvance(workItemId)
     const pm = PROJECT_PM[item.projectId]!
@@ -322,6 +326,21 @@ async function drive(workItemId: string, toStep: string | 'done', opts: { lowCon
     for (const t of active) await completeTask(t.id, item.title, opts)
   }
   throw new Error(`seed-demo: could not drive ${workItemId} to ${toStep}`)
+}
+
+/** Settles a phase plan that waits for the AI (`planning`) as "run as one", as core does with no AI model; true when it did. */
+async function runPhasePlanAsOne(workItemId: string): Promise<boolean> {
+  const [plan] = await db.select({ state: phasePlans.state }).from(phasePlans).where(eq(phasePlans.workItemId, workItemId))
+  if (plan?.state !== 'planning') return false
+  await runPhasePlan({ ...deps, ai: { available: () => false } } as unknown as Parameters<typeof runPhasePlan>[0], { id: workItemId })
+  return true
+}
+
+/** Ends a repository decision (1.67.0) that waits for the AI (job `repo-scope`, dropped here) as core does with no AI. */
+async function settleRepoScope(taskId: string): Promise<void> {
+  const [t] = await db.select({ itemId: tasks.workItemId }).from(tasks).where(eq(tasks.id, taskId))
+  const [w] = t ? await db.select({ deciding: workItems.reposDecidingAt }).from(workItems).where(eq(workItems.id, t.itemId)) : []
+  if (w?.deciding) await runRepoScope({ ...deps, ai: { available: () => false } } as unknown as Parameters<typeof runRepoScope>[0], { id: t!.itemId })
 }
 
 async function taskOf(workItemId: string, key: string) {
@@ -381,6 +400,7 @@ const rcOf = (key: string) => ({ runner: R[key]!, owner: me(usernameOf(R[key]!.o
 /** A runner claims the code-change task and submits a result (succeeded run with usage, branch set). */
 async function runnerSucceeds(taskId: string, title: string, runnerKey = 'server'): Promise<void> {
   const rc = rcOf(runnerKey)
+  await settleRepoScope(taskId)
   const { run } = await claimTask(runnerDeps, rc, taskId)
   const [t] = await db.select().from(tasks).where(eq(tasks.id, taskId))
   await db.update(agentRuns).set({ branch: branchFor(t!.workItemId, title) }).where(eq(agentRuns.id, run.id))
@@ -398,6 +418,7 @@ async function runnerSucceeds(taskId: string, title: string, runnerKey = 'server
 
 async function runnerFails(taskId: string, runnerKey: string, state: 'failed' | 'expired', error: string): Promise<void> {
   const rc = rcOf(runnerKey)
+  await settleRepoScope(taskId)
   const { run } = await claimTask(runnerDeps, rc, taskId)
   await runWork(deps, { id: rc.owner.id, kind: 'ai' }, (ctx) =>
     endRun(ctx, run.id, { state, event: state === 'failed' ? 'run.failed' : 'run.expired', reason: error, error }),
@@ -406,6 +427,7 @@ async function runnerFails(taskId: string, runnerKey: string, state: 'failed' | 
 
 async function runnerRunning(taskId: string, title: string, runnerKey: string): Promise<void> {
   const rc = rcOf(runnerKey)
+  await settleRepoScope(taskId)
   const { run } = await claimTask(runnerDeps, rc, taskId)
   const [t] = await db.select().from(tasks).where(eq(tasks.id, taskId))
   await db
