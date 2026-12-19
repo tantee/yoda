@@ -165,6 +165,12 @@ export async function setSshHost(ctx: WorkCtx, me: Me, assetId: string, input: S
     if (input.credentialId && input.credentialId !== credBefore) throw forbidden()
     if (tags.join(',') !== tagsBefore.join(',')) throw forbidden()
   }
+  // Re-review 3, Q2: a move drops the pin too, so once a vault manager confirmed it, only a manager moves the host
+  // (otherwise the host's team could move it and back, then pin a key of their choosing, as removing access would).
+  if (moved && !manager) {
+    const [pin] = await ctx.tx.select({ confirmedByManager: infraHostKeys.confirmedByManager }).from(infraHostKeys).where(eq(infraHostKeys.assetId, assetId))
+    if (pin?.confirmedByManager) throw new HttpError(403, { error: 'forbidden', reason: 'move_needs_manager' })
+  }
   // Someone without vault rights moved the host: the credential stays behind (it was attached for the old address).
   const credentialId = !manager && moved ? null : input.credentialId
   if (credentialId && credentialId !== credBefore) {

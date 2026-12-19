@@ -5798,7 +5798,8 @@
         "no_access_settings": "This host has no access settings yet",
         "not_a_host": "Only hosts and VMs have server access",
         "one_site": "The chosen hosts must be in one site",
-        "retired": "This host is retired"
+        "retired": "This host is retired",
+        "move_needs_manager": "A vault manager confirmed this host's key, so only a vault manager (admin or infra operator) can change its address, port or site"
       },
       "hostKey": {
         "title": "Host key",
