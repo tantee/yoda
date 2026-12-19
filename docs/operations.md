@@ -195,7 +195,7 @@ Bootstrap only: release and host (compose reads them before any container exists
 | Variable | Purpose | Required | Example |
 | --- | --- | --- | --- |
 | `YODA_IMAGE_PREFIX` | Registry path of the images; compose uses `<prefix>/<name>:<version>`. `install.sh` pins it in `release.env` (from the bundle); `deploy.sh` uses `ghcr.io/tantee/yoda` when it is set nowhere (never Docker Hub) | optional (`ghcr.io/tantee/yoda`) | `registry.example.org/group/yoda` |
-| `YODA_VERSION` | Release tag to run; `deploy.sh` pins it in `release.env`, never in `.env` (compose refuses to start without it) | yes, in `release.env` | `1.103.0` |
+| `YODA_VERSION` | Release tag to run; `deploy.sh` pins it in `release.env`, never in `.env` (compose refuses to start without it) | yes, in `release.env` | `1.103.1` |
 | `YODA_CORE_DIGEST` | Manifest digest of the core image; compose then runs `<prefix>/core:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
 | `YODA_PORTAL_DIGEST` | Manifest digest of the portal image; compose then runs `<prefix>/portal:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
 | `YODA_RUNNER_DIGEST` | Manifest digest of the runner image; compose then runs `<prefix>/runner:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
@@ -425,26 +425,26 @@ in your shell overrides `release.env`, so leave it unset.
 
    ```bash
    curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh
-   curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh -s -- --version 1.103.0 --dir /srv/yoda
+   curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh -s -- --version 1.103.1 --dir /srv/yoda
    ```
 
    Piping trusts GitHub's TLS for `install.sh` itself; everything it downloads is signature-checked. To verify
    `install.sh` itself first, download it and its checksums for a pinned release (the latest on
-   https://github.com/tantee/yoda/releases; `1.103.0` here is an example) from its GitHub Release, check them, then
+   https://github.com/tantee/yoda/releases; `1.103.1` here is an example) from its GitHub Release, check them, then
    run it:
 
    ```bash
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.103.0/install.sh
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.103.0/SHA256SUMS
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.103.0/SHA256SUMS.minisig
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.103.1/install.sh
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.103.1/SHA256SUMS
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.103.1/SHA256SUMS.minisig
    out=$(minisign -Vm SHA256SUMS -P RWSErktAr/A+x5Gvgr0x29wiu41FmYEVlJYoXyB6oJk4kvwQLOZs9O9j) &&
-     printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.103.0' &&
+     printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.103.1' &&
      sha256sum --check --ignore-missing SHA256SUMS &&
-     sh install.sh --version 1.103.0 --dir /srv/yoda
+     sh install.sh --version 1.103.1 --dir /srv/yoda
    ```
 
    Each command runs only when the one before it passed: the signature, then that the signed trusted comment
-   names this release (`Trusted comment: yoda release 1.103.0`), then the checksum of `install.sh`. Run that way,
+   names this release (`Trusted comment: yoda release 1.103.1`), then the checksum of `install.sh`. Run that way,
    `install.sh` uses the `SHA256SUMS` next to it and checks its own checksum against it. From an
    internal mirror add `--base-url 'https://files.example.org/yoda/releases/{version}/'` and
    `--image-prefix registry.example.org/group/yoda` (`{version}` becomes the version; the mirror's `install.sh`
@@ -489,7 +489,7 @@ in your shell overrides `release.env`, so leave it unset.
    `deploy.sh`. **Without the script:** copy `docker-compose.yml`,
    `docker-compose.prod.yml` and `ops/deploy/deploy.sh` (keep the paths) from the bundle or the release tag
    into the deploy directory, for a mirror put its path in `.env` as `YODA_IMAGE_PREFIX` (without one `deploy.sh` uses
-   `ghcr.io/tantee/yoda`), log in to a mirror's registry (section 1), and run `cd /srv/yoda && YODA_VERSION=1.103.0 sh ops/deploy/deploy.sh`.
+   `ghcr.io/tantee/yoda`), log in to a mirror's registry (section 1), and run `cd /srv/yoda && YODA_VERSION=1.103.1 sh ops/deploy/deploy.sh`.
 2. **Deploy** (what `install.sh` runs; later releases: section 5): it creates an empty
    `.env` when there is none, pulls the images, writes `release.env`, fills the bootstrap volume (`init`),
    runs the migrations, starts everything and waits until `/api/ready` answers. While setup is not finished it
@@ -1126,7 +1126,7 @@ assets, which `install.sh` downloads. How to cut a release, the signing key and 
 
 **Internal mirror (optional, GitLab CI).** For hosts that cannot reach GitHub, `.gitlab-ci.yml` keeps a mirror
 inside the network: it builds the four images for every pipeline on the default branch and on tags, and pushes
-them to `$CI_REGISTRY_IMAGE/<name>` tagged with the commit SHA, plus the version on tags (a mirrored tag `v1.103.0`
+them to `$CI_REGISTRY_IMAGE/<name>` tagged with the commit SHA, plus the version on tags (a mirrored tag `v1.103.1`
 is `1.4.0`) and `latest` on the default branch. On tags the `release-bundle` job also builds and signs the release
 bundle for the internal file server (below), and the manual `deploy` job deploys a tag over SSH. The rest of this
 part covers that pipeline; a host that installs from GitHub needs none of it.
@@ -1193,9 +1193,9 @@ Simpler, when the mirror only needs to copy what GitHub publishes: put the GitHu
    `deploy.sh` rewrites `release.env`, keeping a `YODA_IMAGE_PREFIX` pinned there.
 2. **Take a backup** on the host, every time: `cd /srv/yoda && dc run --rm backup --now`
    (wait for it to finish; it is the restore point if the upgrade or a later rollback goes wrong).
-3. The release is published (a maintainer pushed the tag `v1.103.0`, [releasing](releasing.md#cut-a-release)).
+3. The release is published (a maintainer pushed the tag `v1.103.1`, [releasing](releasing.md#cut-a-release)).
    **From GitHub:** on the host, as the deploy user, run the install one-liner with the install's directory
-   (`--version 1.103.0` pins the release; without it, the latest):
+   (`--version 1.103.1` pins the release; without it, the latest):
 
    ```bash
    curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh |
@@ -2720,7 +2720,7 @@ Keep core's host, its deploy pipeline and the portal bundle under the same prote
 Phase 2 of the design: the assistant proposes a **plan** of typed steps, a runner of the site **dry-runs** it, people
 **approve** it, and the runner **runs** it in batches with a log per host. Non-production servers only (environments `dev`,
 `test` and `preview`): a plan with a `prod` or shared host is refused until phase 3 adds change windows. Infra runners need
-**1.103.0**; an older runner leaves ops jobs queued (its fact runs go on).
+**1.103.1** (it checks each file as the steps leave it); an older runner leaves ops jobs queued (its fact runs go on).
 
 **How a plan is made.** In the chat, after `find_servers` or `server_profile` and a fact run under an hour old, the
 assistant calls `propose_server_plan` with steps from the catalogue: `apt.update`, `apt.upgrade` (held packages stay
@@ -2773,11 +2773,22 @@ approval, start, stop, step and rollback is in `infra_ops_audit`.
 - **Where files may be written.** `file.write` and `file.edit` write only under `/etc/nginx`, `/etc/caddy`,
   `/etc/haproxy`, `/etc/apache2` and `/etc/httpd`, and every such write is high: the web server's root process opens
   the log, pid and temp paths a config names and can serve any folder, so one line can make root write or show any
-  file. Lines that would do that are refused outright: `access_log`, `error_log`, `pid`, `lock_file`, `*_temp_path`
-  and Caddy's `output file` outside `/var/log/<server>/` or `/run/`; `user root`; `root`, `alias` and `DocumentRoot`
-  outside `/var/www`, `/usr/share/nginx`, `/srv/<site>` or `/opt/<site>`; `include` outside the web server folders; key
-  and password files outside `/etc/<server>`, `/etc/ssl` or `/etc/letsencrypt`; and any of these with a variable. Files
-  are owned by root, group root or the web server's group, mode 0644, 0640, 0600 or read only. Everything else (cron,
+  file. A filter reads each config the way its server does (quoted words and directive names, `#` only where the
+  server takes it as a comment, Apache's case-insensitive names and line continuations) and refuses the known lines
+  that would do that: `access_log`, `error_log`, `pid`, `lock_file`, `*_temp_path`, `*_cache_path`, `proxy_store`,
+  Caddy's `output file`, Apache's `ErrorLog`/`CustomLog`/`PidFile` and HAProxy's `pidfile` and `stats socket` outside
+  `/var/log/<server>/`, `/var/cache/<server>/`, `/var/lib/<server>/` or `/run/<server>/` (and `/run/<server>.pid`);
+  Apache piped logs; `user`/`group` naming root or a group such as `shadow`, in any argument; `root`, `alias` and
+  `DocumentRoot` outside `/var/www`, `/usr/share/<server>`, `/srv/<site>` or `/opt/<site>` (Caddy's `root * /path`
+  matcher is understood); `include`/`import` outside the web server folders, after `..` and relative paths are
+  resolved; key and password files outside `/etc/<server>`, `/etc/ssl`, `/etc/letsencrypt` or `/etc/pki/tls`;
+  `ServerRoot` moved, `SSLPassPhraseDialog` other than `builtin`, HAProxy `lua-*`; any of these with a variable; and
+  Caddy JSON config (`/etc/caddy/*.json`). It checks each file as the plan's steps leave it, and the runner checks the
+  real file as each step leaves it, so a line split across a write and an edit, or around lines already in the file,
+  is caught; lines already in a packaged file are not the step's and stay. The filter is defence in depth, not a full
+  parser of every module: the approvers of these high plans still read the content. Files
+  are owned by root, group root or the web server's group, mode 0644, 0640, 0600 or read only; a `file.edit` keeps the
+  file's group but makes it root's and drops group and other write, setuid and setgid (the dry run shows the change). Everything else (cron,
   systemd units, apt hooks, `ld.so.preload`, `/usr/local/bin`, profile scripts, sudoers…) is refused: writing there as
   root is the same as running anything as root. Modes with execute or setuid bits are refused, and so is binary content.
   On the host every path is resolved with `realpath` first: a path that goes through a symbolic link is refused, so a
@@ -2794,8 +2805,9 @@ approval, start, stop, step and rollback is in `infra_ops_audit`.
   moved to production or shared, now holding patient data, retired, tagged `no-auto-reboot` for a reboot plan, or
   any change that would make the plan need more approvers stops it with `plan_context_changed`.
 - **Units and config tests.** Service steps take `.service` units only and refuse SSH, networking, the firewall, dbus,
-  logind, getty, journald, udev, cloud-init, time sync, directory logins (sssd, nslcd), and the power, reboot, suspend,
-  rescue and emergency services; `reboot` is its own step. `config.test` takes no file for
+  logind, getty, journald, udev, cloud-init, time sync, directory logins (sssd, nslcd), network templates (`ifup@`),
+  VPNs that may carry SSH (WireGuard, OpenVPN, Tailscale, ZeroTier, strongSwan), iSCSI and multipath, and the power,
+  reboot, suspend, rescue and emergency services; `reboot` is its own step. `config.test` takes no file for
   nginx, apache and sshd, a file under `/etc/caddy` or `/etc/haproxy` for those, and a compose file under `/srv` or
   `/opt`. The assistant never reads a config test's output (it quotes the files it read); people see it in the log.
 - **Free commands are not a boundary.** The list of refused commands (secrets, encodings such as base64 or `xxd`,
@@ -2811,7 +2823,8 @@ approval, start, stop, step and rollback is in `infra_ops_audit`.
   known token shapes. When something slips through, a vault manager or admin presses **ซ่อนผลลัพธ์นี้** on the log row:
   its output, diff and note are emptied for good, the row stays marked hidden, and `infra.ops.log.redacted` is audited.
   The database allows that one change and nothing else on the log. Hiding a row of an open plan's dry run cancels the
-  plan (dry run again): nobody approves what they cannot read. The AI summary already posted in a conversation is not
+  plan (dry run again): nobody approves what they cannot read. Hiding one while its plan runs stops the run with
+  `log_redacted` (the batch on the hosts finishes its current step first). The AI summary already posted in a conversation is not
   changed; delete that message separately if it repeats the secret.
 - **Plans past their time.** A plan not approved and started within 24 hours of its dry run holds its servers no
   longer: a new plan on them marks it expired.
