@@ -54,7 +54,7 @@ import { canGrantWrite, writeAllowed } from '../agent-tasks/write.js'
 import { prodReady } from './prod-readiness.js'
 import { aiScope, masked } from './ai.js'
 import { scrubText } from './secrets.js'
-import { credentialCooling } from '../auth/credential-cooling.js'
+import { credentialCooling, credentialSetBy } from '../auth/credential-cooling.js'
 
 /**
  * Infra changes (docs/design/infra-assets-proposal.md §6, phase C). A DEV or PM asks for a change to a test, preview
@@ -435,6 +435,12 @@ const reviewable = (c: Pick<InfraChangeRow, 'origin' | 'state' | 'reviewedAt'>) 
  * asked for, or revised) it, reviews after the fact an emergency change, or a change merged in the code host without
  * Yoda's approval (`merged_unapproved`): what was done and why. Once.
  */
+/** Did `me` set the sign-in of who recorded or revised the change, within the cooling (re-review 3, F1)? */
+async function setRecorderSignIn(db: Conn, meId: string, c: Pick<InfraChangeRow, 'requestedBy' | 'revisedBy'>): Promise<boolean> {
+  for (const who of new Set([c.requestedBy, ...c.revisedBy].filter((x): x is string => !!x))) if (await credentialSetBy(db, who, meId)) return true
+  return false
+}
+
 export async function reviewInfraChange(deps: WorkDeps, me: Me, id: string, note: string): Promise<void> {
   if (findSecret(note)) throw unprocessable('secret_value')
   await runWork(deps, { id: me.id, kind: 'person' }, async (ctx) => {
@@ -445,6 +451,8 @@ export async function reviewInfraChange(deps: WorkDeps, me: Me, id: string, note
     // The only second look an emergency or unapproved change gets: not by someone whose sign-in an administrator set
     // within 7 days (1.104.0 re-review 2, N3).
     if (await credentialCooling(ctx.tx, me.id)) throw new HttpError(403, { error: 'forbidden', reason: 'credential_cooling' })
+    // Nor by whoever set the recorder's (or a reviser's) sign-in within 7 days (re-review 3, F1): the two could be one.
+    if (await setRecorderSignIn(ctx.tx, me.id, c)) throw new HttpError(403, { error: 'forbidden', reason: 'credential_set_by_you' })
     await ctx.tx.update(infraChanges).set({ reviewedBy: me.id, reviewedAt: sql`now()`, reviewNote: note.trim(), updatedAt: sql`now()` }).where(eq(infraChanges.id, c.id))
     if (c.origin === 'emergency') await changeEvent(ctx, c, 'infra.emergency.reviewed', { payload: { by: me.id, environment: c.environment } })
     else await changeEvent(ctx, c, 'infra.change.reviewed', { reason: c.reason, payload: { by: me.id, environment: c.environment } })
@@ -1741,7 +1749,7 @@ async function toViews(db: Conn, me: Me, rows: InfraChangeRow[]): Promise<InfraC
         approve: right === 'ok' && !planExpired(r, now) && (windowOpen || r.urgent),
         reject: r.state === 'awaiting_approval' && (right !== 'not_approver' || r.requestedBy === me.id),
         cancel: (['planning', 'dry_run', 'awaiting_approval'].includes(r.state) || (r.state === 'approved' && !r.stepClaimedAt)) && (r.requestedBy === me.id || grant.get(r.projectId)!),
-        review: reviewable(r) && !meCooling && r.requestedBy !== me.id && !r.revisedBy.includes(me.id) && (me.isAdmin || myRoles.get(r.projectId)!.includes('PM')),
+        review: reviewable(r) && !meCooling && !(await setRecorderSignIn(db, me.id, r)) && r.requestedBy !== me.id && !r.revisedBy.includes(me.id) && (me.isAdmin || myRoles.get(r.projectId)!.includes('PM')),
         urgent: me.isAdmin || myRoles.get(r.projectId)!.includes('PM'),
       },
       approveBlocked: right === 'credential_cooling' ? 'credential_cooling' : null,

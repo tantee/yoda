@@ -987,7 +987,8 @@ uses the `yoda` realm's service account, never the master realm.
   (D7) or server plans (section 8l, O4; the requester's own approval on dev stays), it does not review emergency or
   unapproved changes after the fact, it does not verify or re-verify HR certifications (1.75.0 four eyes), and it is
   not granted HR admin. On a one-approver server plan, whoever added the requester or typed their password does not
-  approve it either (`credential_set_by_you`). Otherwise one administrator could reset a second DEV/PM's (or HR
+  approve it either (`credential_set_by_you`), and whoever added the recorder or reviser of an emergency or
+  unapproved change, or typed their password, does not review it after the fact (`credential_set_by_you`). Otherwise one administrator could reset a second DEV/PM's (or HR
   admin's) password, or add a sock puppet, and be both people. Nobody types a password for an HR admin here at all
   (only the email). `/recovery` refuses to pre-grant admin to a username added or given a password here in those 7
   days (`account_set_recently`): the person signs in and sets their own password first. The pages say why (*You

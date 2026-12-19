@@ -849,6 +849,12 @@ describe('production as code (phase D: D5, D7, D9, D12, D14)', () => {
     expect((await getInfraChange(deps.db, pm, id)).can.review).toBe(false)
     await expect(reviewInfraChange(deps, pm, id, 'ตรวจแล้ว')).rejects.toMatchObject({ statusCode: 403, body: { reason: 'credential_cooling' } })
     await deps.db.delete(accountCredentialSets).where(eq(accountCredentialSets.id, cool!.id))
+    // 1.104.0 re-review 3, F1: not whoever set the recorder's sign-in within 7 days.
+    const [qcRow] = await deps.db.select({ sub: people.keycloakSub }).from(people).where(eq(people.id, qc.id))
+    const [setQc] = await deps.db.insert(accountCredentialSets).values({ keycloakSub: qcRow!.sub, username: 'qc', kind: 'password', setBy: pm.id }).returning()
+    expect((await getInfraChange(deps.db, pm, id)).can.review).toBe(false)
+    await expect(reviewInfraChange(deps, pm, id, 'ตรวจแล้ว')).rejects.toMatchObject({ statusCode: 403, body: { reason: 'credential_set_by_you' } })
+    await deps.db.delete(accountCredentialSets).where(eq(accountCredentialSets.id, setQc!.id))
     await reviewInfraChange(deps, pm, id, 'ตรวจแล้ว ตรงกับที่บันทึก')
     expect((await getInfraChange(deps.db, pm, id))).toMatchObject({ needs: [], can: { review: false }, review: { by: { id: pm.id }, note: 'ตรวจแล้ว ตรงกับที่บันทึก' } })
     await expect(reviewInfraChange(deps, admin, id, 'again')).rejects.toMatchObject({ body: { reason: 'not_reviewable' } })

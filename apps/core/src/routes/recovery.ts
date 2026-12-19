@@ -438,7 +438,8 @@ export function recoveryRoutes(app: FastifyInstance): void {
       const [recent] = await app.deps.db
         .select({ id: accountCredentialSets.id })
         .from(accountCredentialSets)
-        .where(and(eq(accountCredentialSets.username, username), sql`${accountCredentialSets.at} > now() - make_interval(days => ${ACCOUNT_SET_COOLING_DAYS})`))
+        // Stored lower-case (Admin → People's usernames are); a mixed-case input matches too (re-review 3).
+        .where(and(eq(accountCredentialSets.username, username.toLowerCase()), sql`${accountCredentialSets.at} > now() - make_interval(days => ${ACCOUNT_SET_COOLING_DAYS})`))
         .limit(1)
       if (recent) throw new HttpError(409, { error: 'invalid_state', reason: 'account_set_recently' })
     }

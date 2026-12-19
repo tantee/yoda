@@ -41,7 +41,8 @@ change. Runbook: [section 4c](docs/operations.md#4c-built-in-keycloak).
 - **Two-person rules stay two people.** An account added here, or one an administrator typed a password for, is
   nobody's second pair of eyes for 7 days: it does not approve production infra changes (D7) or server plans
   (1.103.0, O4), review emergency changes after the fact, verify HR certifications (1.75.0) or become HR admin; and
-  whoever added a plan's requester does not approve their one-approver plan. Nobody types a password for an HR admin
+  whoever added a plan's requester does not approve their one-approver plan, nor review after the fact an
+  emergency or unapproved change by someone they added or typed a password for. Nobody types a password for an HR admin
   here, and `/recovery` does not pre-grant admin to a username added here in those 7 days. Otherwise one
   administrator could reset a second DEV/PM's or HR admin's password, or add a sock puppet, and be both people. The
   approval pages and the password dialog say so; prefer the password email for people who approve.

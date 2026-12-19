@@ -416,6 +416,12 @@ describe('e2e: no pre-grant for a username Admin → People just added (1.104.0 
     expect(r.statusCode).toBe(409)
     expect(r.json()).toMatchObject({ error: 'invalid_state', reason: 'account_set_recently' })
     expect(store.get('oidc.bootstrapAdmins') ?? []).toEqual([])
+    // Re-review 3 nit: the same username typed in another case is refused too (Keycloak stores it lower-case).
+    clock = new Date(clock.getTime() + 30_000)
+    const upper = await inject({ method: 'POST', url: '/recovery/admins', headers: h, payload: { username: 'SomChai', totpCode: totpCodeAt(totpSeed, clock.getTime()) } })
+    expect(upper.statusCode).toBe(409)
+    expect(upper.json()).toMatchObject({ reason: 'account_set_recently' })
+    expect(store.get('oidc.bootstrapAdmins') ?? []).toEqual([])
     // After the 7 days it is an ordinary pre-grant again.
     await db.update(accountCredentialSets).set({ at: new Date(Date.now() - 8 * 86_400_000) }).where(eq(accountCredentialSets.id, row!.id))
     clock = new Date(clock.getTime() + 30_000)

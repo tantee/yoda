@@ -5717,6 +5717,7 @@
         "merged_outside_window": "The MR was merged outside the change window",
         "not_reviewable": "This was already reviewed, or needs no review",
         "self_review": "Someone other than the person who recorded, asked for or revised it reviews it",
+        "credential_set_by_you": "You added the person who recorded or revised this change, or typed a password for them, within the last 7 days: someone else reviews it",
         "paths_touch_prod": "The MR changes production files: a test-like change never touches them",
         "paths_overlap_prod": "A test-like environment's files overlap production's: make the paths distinct",
         "prod_not_ready": "This repository's production is not protected in GitLab/GitHub yet: an admin runs the readiness check",
