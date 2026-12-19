@@ -305,7 +305,7 @@ const createIsMember = computed(() => !!createProject.value?.members.some(m => m
           </v-card>
         </section>
 
-        <!-- 1.105.0: tasks I am a teammate on; their owner hands them in. -->
+        <!-- 1.106.0: tasks I am a teammate on; their owner hands them in. -->
         <section v-if="view.team.length" class="mb-7" aria-labelledby="todo-team-title">
           <div class="todo-section-title">
             <h2 id="todo-team-title" class="text-subtitle-1">{{ t('todo.team.title') }}</h2>

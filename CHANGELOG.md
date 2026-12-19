@@ -4,7 +4,7 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
-## 1.105.0 — 2026-12-20
+## 1.106.0 — 2026-12-20
 
 **Teammates on any task.** A task's owner (its assignee), a PM of the project or an admin can now add staff members of
 the project as teammates (เพื่อนร่วมทีม) to any task, with a note naming the part given to them. A task that has a
@@ -14,7 +14,7 @@ workspace, its AI chat, comments, discussions) and see what changed since they l
 task in (D6 a). Migration `0111_task_teammates` (the `task_teams` and `task_teammates` tables; the workspace teammates
 of 1.98.0 move onto their tasks, and `workspace_members` and the workspace's `owner_id` go). No runner change. Design:
 [workspace teammates](docs/design/workspace-teammates.md), §14 (follow-up). Screenshots:
-`docs/design/screenshots/task-teammates-1.105/`.
+`docs/design/screenshots/task-teammates-1.106/`.
 
 - **Which tasks.** Every person's task of every step type (work, review, approval) takes teammates while it is open,
   in progress or proposed. Not the requester's own task (`requester_task`: the requester is outside the staff) and not a

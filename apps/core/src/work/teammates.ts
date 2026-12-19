@@ -18,7 +18,7 @@ import { lockItem, memberRoles } from './engine.js'
 import { staffSeesProject } from './queries.js'
 
 /**
- * Teammates on any task (1.105.0; docs/design/workspace-teammates.md, follow-up "teammates in every task"). A task's
+ * Teammates on any task (1.106.0; docs/design/workspace-teammates.md, follow-up "teammates in every task"). A task's
  * owner (its assignee), a PM of the project or an admin adds staff members of the project as teammates, with a note
  * (the part given to them). Teammates open the task and its workspace and contribute (edit the workspace, chat with
  * its AI, comment, raise a discussion); only the owner hands the task in (D6 a).

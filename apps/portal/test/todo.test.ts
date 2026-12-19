@@ -56,7 +56,7 @@ const todo = (over: Partial<Todo> = {}): Todo => ({
 })
 
 describe('todoCounts', () => {
-  it('counts decisions (proposals + items to advance), confirmations, my tasks and tasks with others (1.105.0)', () => {
+  it('counts decisions (proposals + items to advance), confirmations, my tasks and tasks with others (1.106.0)', () => {
     expect(todoCounts(todo(), null)).toEqual({ all: 7, decisions: 3, confirmations: 2, mine: 1, team: 1 })
   })
   it('counts only rows of the chosen project; project-less proposals drop out', () => {
@@ -65,7 +65,7 @@ describe('todoCounts', () => {
   })
 })
 
-describe('working with others (1.105.0)', () => {
+describe('working with others (1.106.0)', () => {
   it('its tab keeps only the tasks I am a teammate on, and the project filter applies', () => {
     const v = filterTodo(todo(), { tab: 'team', projectId: null })
     expect(v.team.map(t => t.id)).toEqual(['o1'])

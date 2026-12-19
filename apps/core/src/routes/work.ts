@@ -69,7 +69,7 @@ import {
 
 const IdParams = z.object({ id: z.string().uuid() })
 const PersonParams = z.object({ id: z.string().uuid(), personId: z.string().uuid() })
-// 1.105.0, teammates on a task: adding, changing and removing (20 an hour, as in a workspace); reading the
+// 1.106.0, teammates on a task: adding, changing and removing (20 an hour, as in a workspace); reading the
 // candidates and "seen" (30 a minute).
 const teamLimit = new RateLimiter([{ max: 20, windowMs: 3_600_000 }])
 const teamReadLimit = new RateLimiter([{ max: 30, windowMs: 60_000 }])
@@ -386,7 +386,7 @@ export function workRoutes(app: FastifyInstance): void {
     return reply.status(201).send(await getDiscussion(db(), me, discussionId))
   })
 
-  // ---- 1.105.0: teammates on any task (the task's workspace shares the list) ----
+  // ---- 1.106.0: teammates on any task (the task's workspace shares the list) ----
 
   function teamLimited(limiter: RateLimiter, me: Me, reply: { header(k: string, v: string): unknown }) {
     const r = limiter.take(me.id)

@@ -107,7 +107,7 @@ export type WorkspaceCandidate = z.infer<typeof WorkspaceCandidate>
 export const WORKSPACE_MENTIONS_MAX = 8
 
 // ---------------------------------------------------------------------------------------------------------------
-// 1.105.0: teammates on any task. A workspace's team is its task's team (one list).
+// 1.106.0: teammates on any task. A workspace's team is its task's team (one list).
 
 /**
  * Why a task takes no teammates now (null: it does): `requester_task` (the requester's own task, outside the staff),

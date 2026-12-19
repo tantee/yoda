@@ -2817,7 +2817,7 @@ export const workspaceAsks = pgTable(
 )
 
 /**
- * 1.105.0, teammates on any task (docs/design/workspace-teammates.md, follow-up): the team of one task "slot", the
+ * 1.106.0, teammates on any task (docs/design/workspace-teammates.md, follow-up): the team of one task "slot", the
  * template task of a work item (`work_item_id`, `template_task_key`), so every attempt of it (a send-back, a PM's
  * reopen) keeps the same teammates. A workspace's team is the team of the task it is bound to (one list). `owner_id`:
  * the owner (assignee) last seen, so a reassignment keeps the previous one as a teammate for 7 days (D12).
@@ -2843,7 +2843,7 @@ export const taskTeams = pgTable(
 )
 
 /**
- * 1.105.0: a teammate (เพื่อนร่วมทีม) on a task's team: a staff member of the project who works on the task with its
+ * 1.106.0: a teammate (เพื่อนร่วมทีม) on a task's team: a staff member of the project who works on the task with its
  * owner (co-editor of its workspace, chat, comments) but does not hand it in. A removed row stays as history.
  * `kept_until`: the previous owner after a reassignment, kept for 7 days unless the new owner keeps them (D12).
  * `note`: the part given to them ("please do the payment screens"); `seen_at`: when they last looked at the task.

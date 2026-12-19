@@ -3,7 +3,7 @@ import type { TaskTeam, WorkspaceCandidate, WorkspaceTeammate } from '@yoda/shar
 import { initials, teamColour } from '~/utils/workspaceTeam'
 
 /**
- * The people on a task (1.105.0): its owner (the assignee, who hands it in) and its teammates (เพื่อนร่วมทีม) with the
+ * The people on a task (1.106.0): its owner (the assignee, who hands it in) and its teammates (เพื่อนร่วมทีม) with the
  * part given to each. The owner, a PM or an admin adds and removes teammates and changes their part; a teammate may
  * leave. The task's workspace shares this list.
  */

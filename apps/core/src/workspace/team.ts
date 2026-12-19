@@ -43,7 +43,7 @@ async function itemTitle(db: Conn, workItemId: string): Promise<string> {
   return row?.title ?? ''
 }
 
-/** 1.105.0: the workspace's team is the team of its live task (one list); none while it is bound to no live task. */
+/** 1.106.0: the workspace's team is the team of its live task (one list); none while it is bound to no live task. */
 async function activeMembers(db: Conn, ws: WorkspaceRow) {
   const task = await liveTask(db, ws)
   return task ? slotTeammates(db, task) : []
@@ -125,7 +125,7 @@ export async function teamCandidates(db: Db, me: Me, id: string): Promise<Worksp
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// Adding, keeping and removing: the task's team (1.105.0), from the workspace page
+// Adding, keeping and removing: the task's team (1.106.0), from the workspace page
 
 /** The live task a team change from the workspace goes to (403 when it is bound to none: nobody may manage it). */
 async function teamTask(deps: WorkDeps, me: Me, id: string) {

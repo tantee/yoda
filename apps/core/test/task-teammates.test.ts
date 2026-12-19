@@ -10,7 +10,7 @@ import { resetDb, testConfig, testDb, seedWorkflow193 } from './helpers.js'
 import { acceptStepAdvance, auth, withRev, login, makeApp, type Who } from './support.js'
 
 /**
- * Teammates on any task (1.105.0): the owner, a PM or an admin adds staff of the project to a task with a note; the
+ * Teammates on any task (1.106.0): the owner, a PM or an admin adds staff of the project to a task with a note; the
  * task's workspace shares the same list; the to-do list shows "working with others" with what is new; teammates
  * contribute but only the owner hands in; a send-back keeps them.
  */

@@ -1044,7 +1044,7 @@ A requirements or design workspace can have co-editors besides its owner (the pe
   owner stays a co-editor for 7 days unless the new owner keeps them or removes them.
 
 
-### Teammates on any task (1.105)
+### Teammates on any task (1.106)
 
 - **Add a teammate to a task.** On the task page, the **ทีมของงานนี้** (*People on this task*) card lists the owner
   (the assignee, who hands the task in) and the teammates. The owner, a PM or an admin presses **ชวนเพื่อนร่วมทีม**,

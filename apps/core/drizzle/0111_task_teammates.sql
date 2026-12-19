@@ -36,7 +36,7 @@ ALTER TABLE "task_teams" ADD CONSTRAINT "task_teams_work_item_id_work_items_id_f
 ALTER TABLE "task_teams" ADD CONSTRAINT "task_teams_owner_id_people_id_fk" FOREIGN KEY ("owner_id") REFERENCES "public"."people"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 CREATE UNIQUE INDEX "task_teammates_one_active" ON "task_teammates" USING btree ("team_id","person_id") WHERE "task_teammates"."removed_at" is null;--> statement-breakpoint
 CREATE INDEX "task_teammates_person_idx" ON "task_teammates" USING btree ("person_id") WHERE "task_teammates"."removed_at" is null;--> statement-breakpoint
--- 1.105.0: the workspace teammates of 1.98.0 move onto the task the workspace is bound to (its template task, every
+-- 1.106.0: the workspace teammates of 1.98.0 move onto the task the workspace is bound to (its template task, every
 -- attempt), with the owner last seen; removed rows too, as history. Two workspaces on one task merge their teams.
 INSERT INTO "task_teams" ("project_id", "work_item_id", "step_key", "template_task_key", "owner_id")
 SELECT DISTINCT ON (t."work_item_id", t."template_task_key") t."project_id", t."work_item_id", t."step_key", t."template_task_key", w."owner_id"

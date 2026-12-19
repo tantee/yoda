@@ -111,7 +111,7 @@ const active = computed(() => ['proposed', 'open', 'in_progress', 'submitted'].i
 const workable = computed(() => task.value?.state === 'open' || task.value?.state === 'in_progress')
 const isDecision = computed(() => task.value?.type === 'review' || task.value?.type === 'approval')
 /**
- * 1.105.0: the task's people (owner and teammates). A teammate contributes (the workspace, the chat, discussions,
+ * 1.106.0: the task's people (owner and teammates). A teammate contributes (the workspace, the chat, discussions,
  * comments) but only the owner hands the task in.
  */
 const team = ref<TaskTeam | null>(null)

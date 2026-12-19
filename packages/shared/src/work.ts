@@ -894,7 +894,7 @@ export const Todo = z.object({
   workItems: z.record(z.string(), TodoWorkItem).default({}),
   /** Names of the projects the rows above belong to (projects the caller sees), by id. */
   projectNames: z.record(z.string(), z.string()).default({}),
-  /** 1.105.0: live tasks the caller is a teammate on ("ทำร่วมกับคนอื่น"), and what is new on each (by task id). */
+  /** 1.106.0: live tasks the caller is a teammate on ("ทำร่วมกับคนอื่น"), and what is new on each (by task id). */
   withOthers: z.array(TaskWithContext).default([]),
   team: z.record(z.string(), TodoTeamInfo).default({}),
 })
@@ -1051,7 +1051,7 @@ export const EventType = z.enum([
    */
   'workspace.member_added', 'workspace.member_kept', 'workspace.member_removed', 'workspace.member_left', 'workspace.owner_changed', 'workspace.screen_taken_over', 'workspace.turn_stopped',
   /**
-   * 1.105.0, teammates on any task (payload `{ personId, workspaceIds }`; the task is the event's): added, kept (a
+   * 1.106.0, teammates on any task (payload `{ personId, workspaceIds }`; the task is the event's): added, kept (a
    * previous owner kept with no end), the part given to them changed, removed, left; the task's owner changed (payload
    * `{ from, to, kept, workspaceIds }`). The `workspace.member_*` and `workspace.owner_changed` events of 1.98.0 stay
    * as history.

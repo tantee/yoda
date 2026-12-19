@@ -933,7 +933,7 @@ export async function getTodo(db: Conn, me: Me): Promise<Todo> {
   const state = await advanceState(db, items)
   const proposalList = await pendingForDecider(db, me)
   const awaitingAdvance = items.filter((r) => state.awaiting.has(r.w.id)).map((r) => toWorkItem(r, state))
-  // 1.105.0: "ทำร่วมกับคนอื่น", the live tasks I am a teammate on (never one I own: that is under my tasks).
+  // 1.106.0: "ทำร่วมกับคนอื่น", the live tasks I am a teammate on (never one I own: that is under my tasks).
   const team = await teammateTodo(db, me)
   const withOthers = team.taskIds.length ? await tasksWithContext(db, inArray(tasks.id, team.taskIds), order, me) : []
   // Tasks shown in the requester view get no context: their project stays hidden.

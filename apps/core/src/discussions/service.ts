@@ -350,7 +350,7 @@ async function raiseOnTask(
     if (!task) throw notFound()
     if (o.anyStaffMember) {
       if (!(await canSeeProject(tx, me, task.projectId))) throw notFound()
-      // 1.105.0: a teammate on the task raises a discussion as its owner does.
+      // 1.106.0: a teammate on the task raises a discussion as its owner does.
     } else if (task.assigneeId !== me.id && !(await isPmOrAdmin(tx, me, task.projectId)) && !(await isTaskTeammate(tx, me, task))) throw forbidden()
     return task
   }

@@ -86,7 +86,7 @@ async function workspace(projectId?: string): Promise<{ projectId: string; itemI
   return { projectId: p, itemId, taskId: t.id, ws: (added.json() as { workspace: WorkspaceFullView }).workspace }
 }
 
-/** 1.105.0: the team of a task's slot, and its member rows (removed ones too). */
+/** 1.106.0: the team of a task's slot, and its member rows (removed ones too). */
 async function teamOf(taskId: string) {
   const db = await testDb()
   const [t] = await db.select().from(tasks).where(eq(tasks.id, taskId))
@@ -165,7 +165,7 @@ describe('workspace teammates', { timeout: 60_000 }, () => {
     expect((await call(ba, 'POST', `/workspaces/${ws.id}/agree`, { n: v.headN })).statusCode).toBe(200)
 
     const db = await testDb()
-    // 1.105.0: the team is the task's; the notice links to the task page (its workspace opens there).
+    // 1.106.0: the team is the task's; the notice links to the task page (its workspace opens there).
     const note = (await db.select().from(notifications).where(eq(notifications.personId, dev.id))).find((n) => n.link === `/todo/${ws.taskId}`)
     expect(note).toMatchObject({ kind: 'workspace_team', body: 'ช่วยทำหน้าจอนัดหน่อย' })
     expect(note!.title).toContain('นัดตรวจติดตามออนไลน์')

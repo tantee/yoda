@@ -2,7 +2,7 @@ import { Priority, type LocalizedText, type Proposal, type ProposalKind, type Ta
 import { waitingFor } from './runners'
 
 export type TodoTab = 'all' | 'decisions' | 'confirmations' | 'mine' | 'team'
-/** 1.105.0: `team`, the tasks I work on with others ("ทำร่วมกับคนอื่น"). */
+/** 1.106.0: `team`, the tasks I work on with others ("ทำร่วมกับคนอื่น"). */
 export const TODO_TABS: TodoTab[] = ['all', 'decisions', 'confirmations', 'mine', 'team']
 
 /** A card in "waiting for your decision": an item whose finished step waits to be advanced, or a proposal. */
@@ -189,7 +189,7 @@ export function parseGroupBy(v: unknown): TodoGroupBy {
 }
 
 /**
- * 1.105.0: what is new on a task I help with since I last looked, in one short line (null: nothing new). Events and
+ * 1.106.0: what is new on a task I help with since I last looked, in one short line (null: nothing new). Events and
  * workspace versions by other people; the names of who made them.
  */
 export function teamNews(info: TodoTeamInfo | undefined, t: (key: string, p?: Record<string, unknown>) => string): string | null {

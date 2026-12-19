@@ -88,7 +88,7 @@ function take(v: WorkspaceFullView, jump = false) {
   view.value = v
   present.value = v.present ?? []
   line.value = v.line ?? null
-  // 1.105.0: a teammate looked at the task's work: the to-do list's "new since" starts again from here (once a visit).
+  // 1.106.0: a teammate looked at the task's work: the to-do list's "new since" starts again from here (once a visit).
   if (v.access === 'teammate' && v.taskId && !seenSent) {
     seenSent = true
     void api(`/tasks/${v.taskId}/team/seen`, { method: 'POST' }).catch(() => {})

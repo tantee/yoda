@@ -8,7 +8,7 @@ import { initials, teamColour } from '~/utils/workspaceTeam'
  * The To-do task tables (proposal §8.2, §6.3): "waiting for your confirmation" (what it waits for + actions) or
  * "my tasks" (state + due date). 1.102.0: each row leads with where the task comes from (the project's mark, its stream
  * or phase, the work item) and then the step to do; rows group by project or work item on request. Stacked rows when
- * `stacked`. 1.105.0: "working with others" (`team`): the owner and the part given to me, and what is new since I
+ * `stacked`. 1.106.0: "working with others" (`team`): the owner and the part given to me, and what is new since I
  * last looked.
  */
 const props = defineProps<{

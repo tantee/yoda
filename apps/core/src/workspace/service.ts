@@ -134,7 +134,7 @@ export async function canAgreeWorkspace(db: Conn, me: Me, ws: WorkspaceRow): Pro
 }
 
 /**
- * 1.98.0: is `me` an added teammate (co-editor) who may work on the workspace now. 1.105.0: a workspace's teammates are
+ * 1.98.0: is `me` an added teammate (co-editor) who may work on the workspace now. 1.106.0: a workspace's teammates are
  * its task's (`isTaskTeammate`): an active row on the team of the live task's slot, still staff and a member of the
  * project, the project not archived, and the workspace bound to a live task (the edit right ends when the item moves
  * past the step).

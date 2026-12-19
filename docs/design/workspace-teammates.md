@@ -370,7 +370,7 @@ several processes, presence and the bus move to Postgres `LISTEN/NOTIFY` togethe
   built in 1.98.0: the stream addresses projects, and each stream caches its project check for these frequent events);
   a heartbeat is a few bytes and rate limited per person per workspace.
 
-## 14. Follow-up: teammates on every task (built in 1.105.0)
+## 14. Follow-up: teammates on every task (built in 1.106.0)
 
 Owner (2026-12-19): "I want to be able to add teammates in every task, not only for a workspace. They should add a
 teammate to the task and it auto adds to the workspace."
