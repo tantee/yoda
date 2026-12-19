@@ -24,7 +24,7 @@ import { randomUUID } from 'node:crypto'
 import { and, eq, sql } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { certificationReverifications, certifications, expectations, hrAudit, legacyResults, notifications } from '../src/db/schema.js'
+import { accountCredentialSets, certificationReverifications, certifications, expectations, hrAudit, legacyResults, notifications, people } from '../src/db/schema.js'
 import { certStatus, expiryFor, fiscalYearOf, needsReverification, summaryOf } from '../src/staff/certification.js'
 import { bangkokDate } from '../src/status/health.js'
 import { addDays } from '../src/timesheet/service.js'
@@ -432,9 +432,19 @@ describe('team plans, expectations, goals and IDPs (phase 3)', () => {
     await refused(db.update(certifications).set({ selfVerified: false }).where(eq(certifications.id, cert.id)), /append-only/)
     await refused(db.update(certifications).set({ createdBy: viewer.id }).where(eq(certifications.id, cert.id)), /append-only/)
     // With a second HR admin, four eyes: the one who recorded it never verifies it; the other does, unmarked.
+    // 1.104.0 re-review 2, N1: an account whose sign-in an administrator set within 7 days (Admin → People) is not
+    // made HR admin, nor the second pair of eyes; it could be the administrator's own puppet.
+    const [vp] = await db.select({ sub: people.keycloakSub }).from(people).where(eq(people.id, viewer.id))
+    const [cool] = await db.insert(accountCredentialSets).values({ keycloakSub: vp!.sub, username: 'viewer', kind: 'created', setBy: hr.id }).returning()
+    await fails(hr, 'POST', '/hr/grants', { personId: viewer.id, grant: 'hr_admin' }, 403, 'credential_cooling')
+    await db.update(accountCredentialSets).set({ at: new Date(Date.now() - 8 * 86_400_000) }).where(eq(accountCredentialSets.id, cool!.id))
     await ok(hr, 'POST', '/hr/grants', { personId: viewer.id, grant: 'hr_admin' }, 201)
     const second = await ok<Certification>(hr, 'POST', '/hr/certifications', { ...input, staffId: ids.dev2, commandId: randomUUID() }, 201)
     await fails(hr, 'POST', `/hr/certifications/${second.id}/verify`, { reason: 'ขอยืนยันเอง' }, 403, 'four_eyes')
+    // A password typed for the other HR admin yesterday: they are not the second pair of eyes yet.
+    const [typed] = await db.insert(accountCredentialSets).values({ keycloakSub: vp!.sub, username: 'viewer', kind: 'password', setBy: hr.id, at: new Date(Date.now() - 86_400_000) }).returning()
+    await fails(viewer, 'POST', `/hr/certifications/${second.id}/verify`, {}, 403, 'credential_cooling')
+    await db.update(accountCredentialSets).set({ at: new Date(Date.now() - 8 * 86_400_000) }).where(eq(accountCredentialSets.id, typed!.id))
     await ok(viewer, 'POST', `/hr/certifications/${second.id}/verify`, {}, 204)
     expect((await db.select().from(certifications).where(eq(certifications.id, second.id)))[0]).toMatchObject({ verifiedBy: viewer.id, selfVerified: false })
     // Nor does anyone verify a certification about themselves, even one someone else recorded.
@@ -509,6 +519,11 @@ describe('team plans, expectations, goals and IDPs (phase 3)', () => {
     // Nor by who verified it the first time (1.76.0): a third HR admin looks again.
     await fails(viewer, 'POST', `/hr/certifications/${c1.id}/reverify`, { reason: 'ตรวจเอกสารผลสอบอีกครั้ง' }, 403, 'four_eyes')
     await ok(hr, 'POST', '/hr/grants', { personId: sup2.id, grant: 'hr_admin' }, 201)
+    // 1.104.0 re-review 2, N1: not while an administrator typed sup2's password within 7 days.
+    const [s2] = await db.select({ sub: people.keycloakSub }).from(people).where(eq(people.id, sup2.id))
+    const [typed] = await db.insert(accountCredentialSets).values({ keycloakSub: s2!.sub, username: 'sup2', kind: 'password', setBy: hr.id }).returning()
+    await fails(sup2, 'POST', `/hr/certifications/${c1.id}/reverify`, { reason: 'ตรวจเอกสารผลสอบอีกครั้ง' }, 403, 'credential_cooling')
+    await db.delete(accountCredentialSets).where(eq(accountCredentialSets.id, typed!.id))
     await fails(sup2, 'POST', `/hr/certifications/${c1.id}/reverify`, {}, 409, 'reason_required')
     await ok(sup2, 'POST', `/hr/certifications/${c1.id}/reverify`, { reason: 'ตรวจเอกสารผลสอบอีกครั้ง' }, 204)
     expect((await certsOf(y.id)).find((c) => c.id === c1.id)!.status).toBe('renewal_due')

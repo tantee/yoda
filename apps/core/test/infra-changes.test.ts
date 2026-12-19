@@ -764,7 +764,7 @@ describe('production as code (phase D: D5, D7, D9, D12, D14)', () => {
     const id = await prodPlanned([a])
     const [ownerRow] = await deps.db.select({ sub: people.keycloakSub }).from(people).where(eq(people.id, owner.id))
     // The admin typed a password for the owner (Admin → People) yesterday: the admin plus "the owner" could be one person.
-    await deps.db.insert(accountCredentialSets).values({ keycloakSub: ownerRow!.sub, kind: 'password', setBy: admin.id, at: new Date(Date.now() - 86_400_000) })
+    await deps.db.insert(accountCredentialSets).values({ keycloakSub: ownerRow!.sub, username: 'owner', kind: 'password', setBy: admin.id, at: new Date(Date.now() - 86_400_000) })
     expect((await getInfraChange(deps.db, owner, id))).toMatchObject({ can: { approve: false }, approveBlocked: 'credential_cooling' })
     await expect(approve(owner, id)).rejects.toMatchObject({ statusCode: 403, body: { reason: 'credential_cooling' } })
     await approve(pm, id)
@@ -843,6 +843,12 @@ describe('production as code (phase D: D5, D7, D9, D12, D14)', () => {
     expect((await getInfraChange(deps.db, pm, id))).toMatchObject({ needs: ['emergency_review'], can: { review: true }, review: null })
     await expect(reviewInfraChange(deps, owner, id, 'looks fine')).rejects.toMatchObject({ statusCode: 403 })
     await expect(reviewInfraChange(deps, pm, id, `token ${FAKE_GITLAB_TOKEN}`)).rejects.toMatchObject({ body: { reason: 'secret_value' } })
+    // 1.104.0 re-review 2, N3: not a PM whose sign-in an administrator set within 7 days.
+    const [pmRow] = await deps.db.select({ sub: people.keycloakSub }).from(people).where(eq(people.id, pm.id))
+    const [cool] = await deps.db.insert(accountCredentialSets).values({ keycloakSub: pmRow!.sub, username: 'pm', kind: 'password', setBy: admin.id }).returning()
+    expect((await getInfraChange(deps.db, pm, id)).can.review).toBe(false)
+    await expect(reviewInfraChange(deps, pm, id, 'ตรวจแล้ว')).rejects.toMatchObject({ statusCode: 403, body: { reason: 'credential_cooling' } })
+    await deps.db.delete(accountCredentialSets).where(eq(accountCredentialSets.id, cool!.id))
     await reviewInfraChange(deps, pm, id, 'ตรวจแล้ว ตรงกับที่บันทึก')
     expect((await getInfraChange(deps.db, pm, id))).toMatchObject({ needs: [], can: { review: false }, review: { by: { id: pm.id }, note: 'ตรวจแล้ว ตรงกับที่บันทึก' } })
     await expect(reviewInfraChange(deps, admin, id, 'again')).rejects.toMatchObject({ body: { reason: 'not_reviewable' } })

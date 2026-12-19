@@ -1,6 +1,7 @@
 import type { CertBasis, CertPolicyRules, CertStatus, CertSummary, Certification, CertificationInput, LegacyResult, Me } from '@yoda/shared'
 import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, ne, or, sql } from 'drizzle-orm'
 import { HttpError, invalidState, notFound } from '../auth/plugin.js'
+import { credentialCooling } from '../auth/credential-cooling.js'
 import type { Db, Tx } from '../db/client.js'
 import { careerTracks, certPolicies, certificationReverifications, certificationRevocations, certifications, hrAudit, hrGrants, legacyResults, rubricVersions, staffProfiles } from '../db/schema.js'
 import { auditCommand, hashOf, priorReceipt } from './competency.js'
@@ -250,6 +251,9 @@ export async function verifyCertification(tx: Tx, me: Me, id: string, reason: st
   const [staff] = await tx.select().from(staffProfiles).where(eq(staffProfiles.id, row.staffId))
   if (!staff || (await aboutMe(tx, me, staff, row))) throw selfCertification()
   if (row.verified) throw invalidState('already_verified')
+  // Not the second pair of eyes while an administrator set this sign-in within 7 days (1.104.0 re-review 2, N1): the
+  // administrator who typed the password could be verifying their own entry.
+  if (await credentialCooling(tx, me.id)) throw new HttpError(403, { error: 'four_eyes', reason: 'credential_cooling' })
   const selfVerified = row.createdBy === me.id
   if (selfVerified) {
     const [other] = await tx
@@ -300,6 +304,7 @@ export async function reverifyCertification(tx: Tx, me: Me, id: string, reason: 
   if (!personId || !needsReverification(row, personId, new Set(done ? [personId] : []))) throw invalidState(done ? 'already_verified' : 'not_needed')
   // Nor by who recorded it or verified it the first time: a second look is someone else's (1.75.0 review).
   if (row.createdBy === me.id || row.verifiedBy === me.id) throw new HttpError(403, { error: 'four_eyes' })
+  if (await credentialCooling(tx, me.id)) throw new HttpError(403, { error: 'four_eyes', reason: 'credential_cooling' })
   if (!reason.trim()) throw invalidState('reason_required')
   await tx.insert(certificationReverifications).values({ certificationId: id, personId, verifiedBy: me.id, reason })
   await audit(tx, { actorId: me.id, action: 'cert_reverify', objectKind: 'certification', objectId: id, subjectStaffId: staff.id, subjectPersonId: personId, subjectName: staff.displayName, reason, after: { reverified: true } })

@@ -981,12 +981,21 @@ uses the `yoda` realm's service account, never the master realm.
   menu says why the rest is missing for an administrator; for HR rights the action itself refuses (the page does not
   list who holds them). Such changes are for the person themself, an HR admin, or the console. Such an account that
   was turned off elsewhere (the console, a directory) is not turned on from here either (`off_elsewhere`).
-- **Two-person approvals:** every account added here, and every temporary password typed here, is recorded
-  (`account_credential_sets`: the account, who, when; never the password). For 7 days such an account is not
-  counted as an approver, whoever else approves: not for production infra changes (D7) and not for server plans
-  (section 8l, O4; the requester's own approval on dev stays). Otherwise one administrator could reset a second
-  DEV/PM's password, or add a sock puppet, and be both approvers. The approval pages say so (*You cannot approve
-  yet*), and the approve call answers 403 `credential_cooling`.
+- **Two-person rules (7 days):** every account added here, and every temporary password typed here, is recorded
+  (`account_credential_sets`: the account, its username, who, when; never the password). For 7 days such an account
+  counts as nobody's second pair of eyes, whoever else is involved. It does not approve production infra changes
+  (D7) or server plans (section 8l, O4; the requester's own approval on dev stays), it does not review emergency or
+  unapproved changes after the fact, it does not verify or re-verify HR certifications (1.75.0 four eyes), and it is
+  not granted HR admin. On a one-approver server plan, whoever added the requester or typed their password does not
+  approve it either (`credential_set_by_you`). Otherwise one administrator could reset a second DEV/PM's (or HR
+  admin's) password, or add a sock puppet, and be both people. Nobody types a password for an HR admin here at all
+  (only the email). `/recovery` refuses to pre-grant admin to a username added or given a password here in those 7
+  days (`account_set_recently`): the person signs in and sets their own password first. The pages say why (*You
+  cannot approve yet*, the plan card, the HR error), and the calls answer 403 `credential_cooling`.
+  **The effect on approvers:** a helpdesk reset by typed password stops that person approving for 7 days, and the
+  password dialog says so. For PMs, asset owners, OPS and HR admins, prefer **Email a password link** (it records
+  nothing, since it goes to their own address). The 7 days run from the add or the typed password, in the
+  database's clock; the rows are never edited or deleted, so they cannot be shortened.
 - **Safeguards:** every change needs a sign-in within the last 10 minutes (the page sends the admin to sign in
   again first, then back to the form) and is rate-limited per administrator (20 a minute, 200 an hour). Every
   change, and every refusal after the administrator check (stale sign-in, rate limit, password policy, permission),

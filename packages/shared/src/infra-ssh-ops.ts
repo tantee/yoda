@@ -718,9 +718,11 @@ export const ServerPlanView = z.object({
   can: z.object({ confirm: z.boolean(), approve: z.boolean(), reject: z.boolean(), start: z.boolean(), recheck: z.boolean() }),
   /**
    * Why this person may not approve though they otherwise could (1.104.0 security re-review R4): `credential_cooling`,
-   * their sign-in was set by an administrator from Admin → People within `ACCOUNT_SET_COOLING_DAYS`. Null otherwise.
+   * their sign-in was set by an administrator from Admin → People within `ACCOUNT_SET_COOLING_DAYS`;
+   * `credential_set_by_you` (a one-approver plan, re-review 2 N2), this person set the requester's sign-in in that time.
+   * Null otherwise.
    */
-  approveBlocked: z.enum(['credential_cooling']).nullable().default(null),
+  approveBlocked: z.enum(['credential_cooling', 'credential_set_by_you']).nullable().default(null),
   runId: uuid.nullable(),
   expiresAt: z.string().nullable(),
   createdAt: z.string(),

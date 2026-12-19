@@ -54,7 +54,7 @@ import { canGrantWrite, writeAllowed } from '../agent-tasks/write.js'
 import { prodReady } from './prod-readiness.js'
 import { aiScope, masked } from './ai.js'
 import { scrubText } from './secrets.js'
-import { credentialCooling } from './credential-cooling.js'
+import { credentialCooling } from '../auth/credential-cooling.js'
 
 /**
  * Infra changes (docs/design/infra-assets-proposal.md §6, phase C). A DEV or PM asks for a change to a test, preview
@@ -442,6 +442,9 @@ export async function reviewInfraChange(deps: WorkDeps, me: Me, id: string, note
     if (!reviewable(c)) throw invalidState('not_reviewable')
     if (!me.isAdmin && !(await rolesOf(ctx.tx, me, c.projectId)).includes('PM')) throw forbidden()
     if (c.requestedBy === me.id || c.revisedBy.includes(me.id)) throw new HttpError(403, { error: 'forbidden', reason: 'self_review' })
+    // The only second look an emergency or unapproved change gets: not by someone whose sign-in an administrator set
+    // within 7 days (1.104.0 re-review 2, N3).
+    if (await credentialCooling(ctx.tx, me.id)) throw new HttpError(403, { error: 'forbidden', reason: 'credential_cooling' })
     await ctx.tx.update(infraChanges).set({ reviewedBy: me.id, reviewedAt: sql`now()`, reviewNote: note.trim(), updatedAt: sql`now()` }).where(eq(infraChanges.id, c.id))
     if (c.origin === 'emergency') await changeEvent(ctx, c, 'infra.emergency.reviewed', { payload: { by: me.id, environment: c.environment } })
     else await changeEvent(ctx, c, 'infra.change.reviewed', { reason: c.reason, payload: { by: me.id, environment: c.environment } })
@@ -1683,6 +1686,8 @@ async function toViews(db: Conn, me: Me, rows: InfraChangeRow[]): Promise<InfraC
   const policies = new Map<string, InfraPolicy>()
   const now = new Date()
   const myRoles = new Map<string, string[]>()
+  // Reviews after the fact are refused while an administrator set this person's sign-in within 7 days (N3).
+  const meCooling = await credentialCooling(db, me.id)
   const out: InfraChangeView[] = []
   for (const r of rows) {
     if (!grant.has(r.projectId)) grant.set(r.projectId, await canGrantWrite(db, me, r.projectId))
@@ -1736,7 +1741,7 @@ async function toViews(db: Conn, me: Me, rows: InfraChangeRow[]): Promise<InfraC
         approve: right === 'ok' && !planExpired(r, now) && (windowOpen || r.urgent),
         reject: r.state === 'awaiting_approval' && (right !== 'not_approver' || r.requestedBy === me.id),
         cancel: (['planning', 'dry_run', 'awaiting_approval'].includes(r.state) || (r.state === 'approved' && !r.stepClaimedAt)) && (r.requestedBy === me.id || grant.get(r.projectId)!),
-        review: reviewable(r) && r.requestedBy !== me.id && !r.revisedBy.includes(me.id) && (me.isAdmin || myRoles.get(r.projectId)!.includes('PM')),
+        review: reviewable(r) && !meCooling && r.requestedBy !== me.id && !r.revisedBy.includes(me.id) && (me.isAdmin || myRoles.get(r.projectId)!.includes('PM')),
         urgent: me.isAdmin || myRoles.get(r.projectId)!.includes('PM'),
       },
       approveBlocked: right === 'credential_cooling' ? 'credential_cooling' : null,

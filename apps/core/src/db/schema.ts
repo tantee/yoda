@@ -289,6 +289,8 @@ export const accountCredentialSets = pgTable(
   {
     id: uuid('id').primaryKey().defaultRandom(),
     keycloakSub: text('keycloak_sub').notNull(),
+    /** The username then: /recovery refuses to pre-grant it within the cooling (re-review 2, N5). */
+    username: text('username').notNull(),
     /** `created` (added from Admin → People, either way) or `password` (a temporary password typed for it). */
     kind: text('kind').notNull(),
     setBy: uuid('set_by').references((): AnyPgColumn => people.id, { onDelete: 'set null' }),
@@ -297,6 +299,7 @@ export const accountCredentialSets = pgTable(
   (t) => [
     check('account_credential_sets_kind_check', sql`${t.kind} in ('created', 'password')`),
     index('account_credential_sets_sub_idx').on(t.keycloakSub, t.at),
+    index('account_credential_sets_username_idx').on(t.username, t.at),
   ],
 )
 

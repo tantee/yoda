@@ -30,6 +30,7 @@ import { notify } from '../notifications/service.js'
 import { toCsv } from '../timesheet/export.js'
 import { exportCsv, importCsv } from '../staff/csv.js'
 import { runWork } from '../work/context.js'
+import { credentialCooling } from '../auth/credential-cooling.js'
 import {
   allProfiles,
   audit,
@@ -492,6 +493,9 @@ export function staffRoutes(app: FastifyInstance): void {
       const [p] = await tx.select().from(people).where(eq(people.id, input.personId))
       if (!p) throw notFound()
       if (!(p.isAdmin || (p.staffOverride ?? p.lastSeenStaff))) throw new HttpError(422, { error: 'not_staff' })
+      // Never HR admin to someone whose sign-in an administrator set within 7 days (1.104.0 re-review 2, N1): an admin
+      // who is an HR admin could otherwise add a puppet, make it HR admin and be the four eyes alone.
+      if (input.grant === 'hr_admin' && (await credentialCooling(tx, p.id))) throw new HttpError(403, { error: 'forbidden', reason: 'credential_cooling' })
       // A committee grant is scoped to a career-track group (phase 5): one that exists.
       if (input.scope) {
         const [g] = await tx.select({ id: careerTracks.id }).from(careerTracks).where(eq(careerTracks.groupCode, input.scope)).limit(1)

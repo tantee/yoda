@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { FastifyInstance } from 'fastify'
-import { and, eq, like } from 'drizzle-orm'
+import { and, eq, like, sql } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { failedPasswordRules, parsePasswordPolicy, passwordRuleOfKeycloak, type AccountsView, type Person } from '@yoda/shared'
 import { buildApp } from '../src/app.js'
@@ -598,5 +598,47 @@ describe('security re-review of 1.104.0', () => {
     await add(PERSON)
     const r = await add({ ...PERSON, email: null, personRecord: false })
     expect(r.json()).toMatchObject({ reason: 'username_in_yoda' })
+  })
+})
+
+describe('security re-review 2 of 1.104.0', () => {
+  const password = (personId: string, payload: object, who: Who = boss) =>
+    app.inject({ method: 'POST', url: `/admin/accounts/${personId}/password`, headers: h(who), payload })
+
+  it('N1: nobody types a password for an HR admin, not even another HR admin; the email stays', async () => {
+    await boot()
+    kc.state.realm.smtpServer = { host: 'smtp.example.org' }
+    const db = await testDb()
+    await db.insert(departmentSettings).values({ id: 1, staffModule: true }).onConflictDoUpdate({ target: departmentSettings.id, set: { staffModule: true } })
+    const [me] = await db.select().from(people).where(eq(people.username, 'boss'))
+    await db.insert(hrGrants).values({ personId: me!.id, grant: 'hr_admin', grantedBy: me!.id })
+    const { personId } = (await add(PERSON)).json() as { personId: string }
+    await db.insert(hrGrants).values({ personId, grant: 'hr_admin', grantedBy: me!.id })
+    const r = await password(personId, { method: 'password', password: 'Another-Placeholder-2' })
+    expect(r.statusCode).toBe(403)
+    expect(r.json()).toMatchObject({ reason: 'hr_rights' })
+    expect((await password(personId, { method: 'invite' })).statusCode).toBe(200)
+  })
+
+  it('N4: the cooling row is written before Yoda\'s records, so it stays when they fail and the removal fails too', async () => {
+    await boot()
+    const db = await testDb()
+    const [me] = await db.select().from(people).where(eq(people.username, 'boss'))
+    // Yoda's record fails (a trigger refuses this one person row), and Keycloak refuses to remove the new account.
+    await db.execute(sql`create or replace function test_refuse_person() returns trigger language plpgsql as $$ begin if new.username = '014281' then raise exception 'refused for the test'; end if; return new; end $$`)
+    await db.execute(sql`create trigger test_refuse_person before insert on people for each row execute function test_refuse_person()`)
+    try {
+      kc.failOn((method) => method === 'DELETE')
+      const res = await add(PERSON)
+      expect(res.statusCode).toBe(500)
+      const u = userNamed('014281')
+      expect(u).toBeDefined()
+      expect(await db.select().from(people).where(eq(people.username, '014281'))).toEqual([])
+      const rows = await db.select().from(accountCredentialSets).where(eq(accountCredentialSets.keycloakSub, u!.id))
+      expect(rows).toMatchObject([{ username: '014281', kind: 'created', setBy: me!.id }])
+    } finally {
+      await db.execute(sql`drop trigger if exists test_refuse_person on people`)
+      await db.execute(sql`drop function if exists test_refuse_person()`)
+    }
   })
 })

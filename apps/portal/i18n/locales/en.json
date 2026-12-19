@@ -319,6 +319,7 @@
       "noEmailOnFile": "This person has no email in Keycloak.",
       "tempPassword": "Temporary password",
       "tempPasswordHint": "Yoda passes this password straight to Keycloak and never keeps or logs it. The person must change it to their own at their first sign-in.",
+      "coolingHint": "A typed password stops this person approving production infra changes and server plans, reviewing emergency changes and being the HR second pair of eyes for {days} days. For someone who does, prefer the email.",
       "inviteHint": "Keycloak emails a link for the person to set their own password. The link works for 3 days.",
       "generate": "Generate",
       "showPassword": "Show password",
@@ -418,7 +419,7 @@
         "off_elsewhere": "This account was turned off outside this page (the Keycloak console or the directory): turn it on where it was turned off.",
         "keycloak_partial": "Turned off in Yoda (they are refused everywhere in Yoda, their connections and handoffs ended), but Keycloak did not answer. Turn it off again to finish it in Keycloak.",
         "admin_account": "This account is a Yoda administrator: it is not turned off or given a password from this page. You can send the email to set their own.",
-        "hr_rights": "This person holds HR rights: only an HR admin turns the account off or sets its password. You can send the email to set their own.",
+        "hr_rights": "This person holds HR rights: only an HR admin turns the account off, and nobody types a password for an HR admin here. You can send the email to set their own.",
         "directory_off": "A directory is set up but turned off, so Yoda adds nobody. Turn the directory on, or remove it, first."
       },
       "guard": {
@@ -4126,6 +4127,7 @@
     },
     "error": {
       "invalidCredentials": "Wrong username or password.",
+      "accountSetRecently": "Admin → People added this username, or typed a password for it, within the last 7 days: whoever knows that password would take the grant at the first sign-in. Have the person sign in and set their own password first, then grant it.",
       "secondFactorRequired": "Enter the authenticator code or a recovery code.",
       "invalidCode": "That code is not valid, or was already used.",
       "rateLimited": "Too many tries. Wait {minutes} min and try again.",
@@ -6236,6 +6238,7 @@
       },
       "reason": {
         "plan_changed": "The plan or its dry run changed after you opened it. Read it again before approving.",
+        "credential_set_by_you": "You added the requester, or typed a password for them, within the last 7 days: another approver approves this plan.",
         "requester_confirms": "Only the requester confirms a low-risk plan.",
         "requester_may_not_approve": "You asked for this plan: someone else must approve it.",
         "credential_cooling": "An administrator set your sign-in from Admin → People (added you, or typed a password for you) within the last 7 days: you do not approve plans until then, so one administrator can never be two approvers. Ask another approver.",
@@ -10206,6 +10209,7 @@
     },
     "err": {
       "employeeIdTaken": "This employee ID is already in use",
+      "credentialCooling": "An administrator set your sign-in from Admin → People (added you, or typed a password for you) within the last 7 days: you are not the second pair of eyes, nor made HR admin, until then. Ask another HR admin.",
       "personLinked": "This account is already linked to another record",
       "lineOverlap": "A supervisor line starting later exists; revoke it first",
       "lineCycle": "Not possible: the reporting line would loop back",

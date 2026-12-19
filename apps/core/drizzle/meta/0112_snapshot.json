@@ -1,5 +1,5 @@
 {
-  "id": "f3fe622f-1d1b-4a1f-877a-7dceb9f10183",
+  "id": "87b516fe-a6b0-45e2-af0a-9547a06bf638",
   "prevId": "8b20aca1-4fb7-4fc6-9de5-54426f5a2de5",
   "version": "7",
   "dialect": "postgresql",
@@ -17,6 +17,12 @@
         },
         "keycloak_sub": {
           "name": "keycloak_sub",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "username": {
+          "name": "username",
           "type": "text",
           "primaryKey": false,
           "notNull": true
@@ -47,6 +53,27 @@
           "columns": [
             {
               "expression": "keycloak_sub",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "account_credential_sets_username_idx": {
+          "name": "account_credential_sets_username_idx",
+          "columns": [
+            {
+              "expression": "username",
               "isExpression": false,
               "asc": true,
               "nulls": "last"

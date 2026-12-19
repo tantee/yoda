@@ -7,7 +7,7 @@ import type { FastifyInstance, InjectOptions, LightMyRequestResponse } from 'fas
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { buildApp } from '../src/app.js'
 import type { Config } from '../src/config.js'
-import { localSessions, notifications, people, settings, settingsAudit, setupState } from '../src/db/schema.js'
+import { accountCredentialSets, localSessions, notifications, people, settings, settingsAudit, setupState } from '../src/db/schema.js'
 import { totpCodeAt } from '../src/local/totp.js'
 import { encodeMasterKey, loadMasterKey, masterKey, type MasterKey, type MasterKeyLoad } from '../src/settings/crypto.js'
 import { LiveSettings } from '../src/settings/live.js'
@@ -402,6 +402,25 @@ describe('e2e: another identity provider with the same usernames', () => {
     expect((await inject({ url: '/recovery/admins', headers: h })).json().preGranted).toEqual([])
     // Once only: a third subject with the same username is not.
     expect((await inject({ url: '/me', headers: await token('other-idp-3') })).json().isAdmin).toBe(false)
+  })
+})
+
+describe('e2e: no pre-grant for a username Admin → People just added (1.104.0 re-review 2, N5)', () => {
+  it('refuses while the add or a typed password is within 7 days; the person signs in first', async () => {
+    await wizard()
+    const db = await testDb()
+    const [row] = await db.insert(accountCredentialSets).values({ keycloakSub: 'kc-somchai', username: 'somchai', kind: 'created', setBy: null }).returning()
+    const { h } = await recovery()
+    clock = new Date(clock.getTime() + 30_000)
+    const r = await inject({ method: 'POST', url: '/recovery/admins', headers: h, payload: { username: 'somchai', totpCode: totpCodeAt(totpSeed, clock.getTime()) } })
+    expect(r.statusCode).toBe(409)
+    expect(r.json()).toMatchObject({ error: 'invalid_state', reason: 'account_set_recently' })
+    expect(store.get('oidc.bootstrapAdmins') ?? []).toEqual([])
+    // After the 7 days it is an ordinary pre-grant again.
+    await db.update(accountCredentialSets).set({ at: new Date(Date.now() - 8 * 86_400_000) }).where(eq(accountCredentialSets.id, row!.id))
+    clock = new Date(clock.getTime() + 30_000)
+    const g = (await inject({ method: 'POST', url: '/recovery/admins', headers: h, payload: { username: 'somchai', totpCode: totpCodeAt(totpSeed, clock.getTime()) } })).json()
+    expect(g.preGranted).toEqual(['somchai'])
   })
 })
 

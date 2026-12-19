@@ -300,12 +300,26 @@ describe('dry run and approvals (§7.1 steps 4–5, O7)', () => {
     await dryRun(planId)
     const [o] = await deps.db.select({ sub: people.keycloakSub }).from(people).where(eq(people.id, ops.id))
     // The admin typed a temporary password for ops in Admin → People yesterday.
-    await deps.db.insert(accountCredentialSets).values({ keycloakSub: o!.sub, kind: 'password', setBy: admin.id, at: new Date(Date.now() - 86_400_000) })
+    await deps.db.insert(accountCredentialSets).values({ keycloakSub: o!.sub, username: 'ops', kind: 'password', setBy: admin.id, at: new Date(Date.now() - 86_400_000) })
     expect(await planView(deps.db, ops, planId)).toMatchObject({ can: { approve: false }, approveBlocked: 'credential_cooling' })
     await expect(approveAs(ops, planId)).rejects.toMatchObject({ statusCode: 403, body: { reason: 'credential_cooling' } })
     await deps.db.update(accountCredentialSets).set({ at: new Date(Date.now() - 8 * 86_400_000) })
     expect(await planView(deps.db, ops, planId)).toMatchObject({ can: { approve: true }, approveBlocked: null })
     expect(await approveAs(ops, planId)).toMatchObject({ status: 'approved' })
+  })
+
+  it('1.104.0 re-review 2, N2: a one-approver plan is not approved by whoever set the requester\'s sign-in within 7 days', async () => {
+    const a = await host('test-web-01')
+    await ranBefore([a])
+    const planId = await as(dev, (ctx) => proposePlan(ctx, dev, aptPlan([a])))
+    await dryRun(planId)
+    const [d] = await deps.db.select({ sub: people.keycloakSub }).from(people).where(eq(people.id, dev.id))
+    // ops typed the requester's password yesterday (ops would need to be an admin; the rule does not care who).
+    await deps.db.insert(accountCredentialSets).values({ keycloakSub: d!.sub, username: 'dev', kind: 'password', setBy: ops.id, at: new Date(Date.now() - 86_400_000) })
+    expect(await planView(deps.db, ops, planId)).toMatchObject({ can: { approve: false }, approveBlocked: 'credential_set_by_you' })
+    await expect(approveAs(ops, planId)).rejects.toMatchObject({ statusCode: 403, body: { reason: 'credential_set_by_you' } })
+    // Someone else approves it.
+    expect(await approveAs(ops2, planId)).toMatchObject({ status: 'approved' })
   })
 
   it('low risk: the requester confirms with one click, nobody else', async () => {

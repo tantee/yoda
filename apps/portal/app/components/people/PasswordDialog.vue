@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { failedPasswordRules, type AccountsView, type Person } from '@yoda/shared'
+import { ACCOUNT_SET_COOLING_DAYS, failedPasswordRules, type AccountsView, type Person } from '@yoda/shared'
 import { computed, ref, useI18n, watch } from '#imports'
 import AppDialog from '../AppDialog.vue'
 import { accountFailure, generatePassword, accountRuleText } from '~/utils/accounts'
@@ -130,6 +130,7 @@ async function copy() {
           <v-btn class="ml-auto flex-shrink-0" size="small" variant="tonal" color="primary" prepend-icon="mdi-dice-multiple-outline" @click="generate">{{ t('people.account.generate') }}</v-btn>
         </div>
         <p class="text-caption text-medium-emphasis mb-0">{{ t('people.account.tempPasswordHint') }}</p>
+        <p class="text-caption text-warning mb-0 mt-1" data-testid="password-cooling-hint">{{ t('people.account.coolingHint', { days: ACCOUNT_SET_COOLING_DAYS }) }}</p>
       </template>
       <p v-else class="text-caption text-medium-emphasis mb-0">{{ t('people.account.resetEmailHint') }}</p>
     </div>

@@ -154,6 +154,20 @@ export function accountRoutes(app: FastifyInstance): void {
     if (guard) throw new HttpError(403, { error: 'forbidden', reason: guard === 'admin' ? 'admin_account' : 'hr_rights' })
   }
 
+  /**
+   * A typed password is never for another HR admin, whatever the actor holds (1.104.0 re-review 2, N1): two HR admins
+   * are the HR four eyes (1.75.0), and an HR admin who typed the other's password could be both. The email stays.
+   */
+  async function refuseHrAdminPassword(request: FastifyRequest, target: { id: string }): Promise<void> {
+    if (target.id === request.me.id) return
+    const [g] = await app.deps.db
+      .select({ id: hrGrants.id })
+      .from(hrGrants)
+      .where(and(eq(hrGrants.personId, target.id), eq(hrGrants.grant, 'hr_admin'), isNull(hrGrants.revokedAt)))
+      .limit(1)
+    if (g) throw new HttpError(403, { error: 'forbidden', reason: 'hr_rights' })
+  }
+
   /** The person and their Keycloak account (the token's `sub`, stored at the first sign-in or when added here). */
   async function personOf(request: FastifyRequest) {
     const { personId } = PersonParams.parse(request.params)
@@ -274,6 +288,10 @@ export function accountRoutes(app: FastifyInstance): void {
     let personId: string | null = null
     let staffId: string | null = null
     try {
+      // Not an approver (nor the HR four eyes) for ACCOUNT_SET_COOLING_DAYS (R4): this administrator chose its first
+      // sign-in. Its own statement, before Yoda's records (re-review 2, N4): if those roll back and removing the
+      // account fails too, the account left in Keycloak is still cooling.
+      await app.deps.db.insert(accountCredentialSets).values({ keycloakSub: keycloakId, username: body.username, kind: 'created', setBy: request.me.id })
       await app.deps.db.transaction(async (tx) => {
         if (body.personRecord) {
           const [p] = await tx
@@ -318,12 +336,10 @@ export function accountRoutes(app: FastifyInstance): void {
             after: auditFields(r!),
           })
         }
-        // Not a production approver for ACCOUNT_SET_COOLING_DAYS (R4): this administrator chose its first sign-in.
-        await tx.insert(accountCredentialSets).values({ keycloakSub: keycloakId, kind: 'created', setBy: request.me.id })
         await app.deps.settings?.audit({ action: 'account.create', actor: actorOf(request), newValue: { category: 'signin', ...what, keycloakId, personId, staffId }, result: 'ok' }, tx)
       })
     } catch (err) {
-      await a.remove(keycloakId).catch(() => {})
+      await a.remove(keycloakId).catch((e) => app.log.error({ err: e, keycloakId, username: body.username }, 'accounts: Yoda records failed and the new account could not be removed: remove it in the Keycloak console'))
       await audit(request, 'account.create', what, 'yoda_record_failed').catch((e) => app.log.error({ err: e, ...what }, 'accounts: audit of a failed add'))
       // Another add of the same employee ID won the race since the check above.
       if ((err as { code?: string; cause?: { code?: string } })?.code === '23505' || (err as { cause?: { code?: string } })?.cause?.code === '23505') throw failed('employee_id_taken')
@@ -424,7 +440,10 @@ export function accountRoutes(app: FastifyInstance): void {
       // One's own password is changed in Keycloak's account page, with the current one.
       if (p.id === request.me.id) throw new HttpError(403, { error: 'forbidden', reason: 'self' })
       // A password the administrator typed would let them sign in as the person (B1); the email goes to the person.
-      if (body.method === 'password') await refuseGuarded(request, p)
+      if (body.method === 'password') {
+        await refuseGuarded(request, p)
+        await refuseHrAdminPassword(request, p)
+      }
       await withAccountLock(p.keycloakSub, async () => {
         const user = await a.user(p.keycloakSub)
         // A directory account's password lives in AD/LDAP.
@@ -435,7 +454,7 @@ export function accountRoutes(app: FastifyInstance): void {
           if (rules.length) throw new AccountError('password_policy', { rules })
           // Recorded before Keycloak (R4): not a production approver for ACCOUNT_SET_COOLING_DAYS. If Keycloak then
           // refuses, the extra row only makes the rule stricter.
-          await app.deps.db.insert(accountCredentialSets).values({ keycloakSub: p.keycloakSub, kind: 'password', setBy: request.me.id })
+          await app.deps.db.insert(accountCredentialSets).values({ keycloakSub: p.keycloakSub, username: p.username, kind: 'password', setBy: request.me.id })
           await a.setPassword(p.keycloakSub, body.password ?? '')
           // Whoever holds a session now (the reason for a reset, often) is signed out.
           await a.logout(p.keycloakSub)

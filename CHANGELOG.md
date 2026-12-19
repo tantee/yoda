@@ -38,10 +38,13 @@ change. Runbook: [section 4c](docs/operations.md#4c-built-in-keycloak).
   account, another Yoda administrator's, or (unless an HR admin themself) a person with HR rights, since a typed
   password would let them sign in as that person. The password email (to the person's own address) still works. Such
   an account turned off elsewhere (the Keycloak console, a directory) is not turned on from here either.
-- **Two-person approvals stay two people.** An account added here, or one an administrator typed a password for, is
-  not counted as an approver for 7 days, neither for production infra changes (D7) nor for server plans (1.103.0,
-  O4): otherwise one administrator could reset a second DEV/PM's password, or add a sock puppet, and be both
-  approvers (or the requester and the approver). The approval pages say so.
+- **Two-person rules stay two people.** An account added here, or one an administrator typed a password for, is
+  nobody's second pair of eyes for 7 days: it does not approve production infra changes (D7) or server plans
+  (1.103.0, O4), review emergency changes after the fact, verify HR certifications (1.75.0) or become HR admin; and
+  whoever added a plan's requester does not approve their one-approver plan. Nobody types a password for an HR admin
+  here, and `/recovery` does not pre-grant admin to a username added here in those 7 days. Otherwise one
+  administrator could reset a second DEV/PM's or HR admin's password, or add a sock puppet, and be both people. The
+  approval pages and the password dialog say so; prefer the password email for people who approve.
 - **Safeguards:** a sign-in within the last 10 minutes for every change (the page asks first, then returns to the
   form), 20 changes a minute per administrator, and every change and refusal in the audit log (Sign-in) without
   passwords (a rate-limit refusal once per window). Usernames take no `@` (never someone's email); an address is marked verified only when the invite

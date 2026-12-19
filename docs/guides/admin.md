@@ -1089,8 +1089,9 @@ admin right, and, with the built-in Keycloak, add people and manage their accoun
   sign in again first when your last sign-in is older than 10 minutes. HR admins who are not Yoda admins do not add
   accounts. A username pre-granted admin at `/recovery` (or in `BOOTSTRAP_ADMINS`) is not added here: add it in the
   Keycloak console with the invite email, so the person sets their own password.
-  Someone you add, or set a temporary password for, does not approve production infra changes or server plans for
-  7 days, so one admin can never be both of the people an approval needs.
+  Someone you add, or set a temporary password for, does not approve production infra changes or server plans,
+  review emergency changes, verify HR certifications or become HR admin for 7 days, so one admin can never be both
+  of the people a two-person rule needs. For people who approve, send the password email instead of typing one.
 - **Turn an account off or on, new password.** The ⋮ menu on a row: **Turn account off** (they cannot sign in and are
   signed out at once; their Yoda Reporter connections, calendar links, code-agent handoffs and LINE/Telegram chat
   stop working; their work in Yoda stays), **Turn account on**, and **Set a temporary password** (or email a password
