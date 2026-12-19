@@ -384,7 +384,7 @@ describe('ssh jobs', () => {
     expect((await run(withMarks, await at(2, [target]), 70)).outcome).toBe('ok')
     expect((await run(withMarks, await at(3, [target]), 71)).outcome).toBe('ok')
     // Core serves the generation 2 seal again: refused, here and after a restart (the mark is in a 0600 file).
-    expect(await run(withMarks, await at(2, [target]), 72)).toMatchObject({ outcome: 'no_login', error: 'an older copy of the credential than this runner has used' })
+    expect(await run(withMarks, await at(2, [target]), 72)).toMatchObject({ outcome: 'no_login', error: 'an older or different copy of the credential than this runner has used' })
     expect(statSync(file).mode & 0o777).toBe(0o600)
     expect(await run({ ...deps, generations: fileGenerations(file) }, await at(2, [target]), 73)).toMatchObject({ outcome: 'no_login' })
     expect(lines.some((l) => l.includes('generation 2: this runner already used generation 3'))).toBe(true)
@@ -393,6 +393,31 @@ describe('ssh jobs', () => {
     const blob = await sealed(key, ID(31), { kind: 'password', password: 'p-q-r-s', targets: [] }, 3)
     const rs = (await runSshJob({ ...deps, generations: mem }, { id: ID(74), kind: 'reseal', credentials: [{ id: ID(31), kind: 'password', loginUser: 'ops', publicKey: null, generation: 3, blob }], recipients: [{ publicKey: key.publicKey, fingerprint: key.fingerprint }] })) as Extract<ReportSshJobInput, { kind: 'reseal' }>
     expect(rs).toMatchObject({ ok: false, credentials: [] })
+  })
+
+  it('Q1: refuses another value under a generation it has already used; a re-seal of the same value passes', async () => {
+    const { key, deps, host, password, target, lines } = await setup('ok')
+    const file = join(tmp.dir, 'q1.generations.json')
+    const withMarks = { ...deps, generations: fileGenerations(file) }
+    const wide = [target, { ...target, address: '10.0.0.99' }]
+    const at = async (g: number, targets: (typeof target)[]) => ({ ...host, sudo: null, sudoMode: 'none' as const, login: { ...host.login, generation: g, blob: await sealed(key, ID(10), { kind: 'password', password, targets }, g) } })
+    const run = async (d: SshJobDeps, h: BundleHost, n: number) => ((await runSshJob(d, { id: ID(n), kind: 'test_login', hosts: [h], skipped: [] })) as Extract<ReportSshJobInput, { kind: 'test_login' }>).hosts[0]!
+    // The narrowed list is used at generation 5 (core had moved its number down so the browser sealed at 5)...
+    expect((await run(withMarks, await at(5, [target]), 75)).outcome).toBe('ok')
+    // ...and the wide list core kept, also at 5, is refused, here and after a restart.
+    expect(await run(withMarks, await at(5, wide), 76)).toMatchObject({ outcome: 'no_login', error: 'an older or different copy of the credential than this runner has used' })
+    expect(await run({ ...deps, generations: fileGenerations(file) }, await at(5, wide), 77)).toMatchObject({ outcome: 'no_login' })
+    expect(lines.some((l) => l.includes('another value than the one this runner used under that generation'))).toBe(true)
+    // The same value sealed again (a re-seal for another runner, or this one) still opens.
+    expect((await run(withMarks, await at(5, [target]), 78)).outcome).toBe('ok')
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toMatchObject({ version: 2, seen: { [ID(10)]: { generation: 5 } } })
+    // A 1.101.0 file (generation numbers only) is read, and the first value seen at that generation becomes the mark.
+    const old = join(tmp.dir, 'old.generations.json')
+    writeFileSync(old, JSON.stringify({ version: 1, seen: { [ID(10)]: 5 } }), { mode: 0o600 })
+    const upgraded = { ...deps, generations: fileGenerations(old) }
+    expect((await run(upgraded, await at(4, [target]), 79)).outcome).toBe('no_login')
+    expect((await run(upgraded, await at(5, [target]), 80)).outcome).toBe('ok')
+    expect((await run(upgraded, await at(5, wide), 81)).outcome).toBe('no_login')
   })
 
   it('P3: refuses a host whose pinned key, algorithm or address core sent malformed, before opening anything', async () => {

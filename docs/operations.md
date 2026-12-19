@@ -2658,9 +2658,11 @@ has not sealed for the site before (compare each fingerprint with the runner's o
 its own credential bound to a login. Core stores only sealed copies (`infra_credential_seals`); it cannot open them,
 and no screen, API or log shows a value. Each copy is bound to the credential, its kind, the runner key and the value's
 generation (bumped by **แทนที่**), so an older copy put back does not open under the current generation. Core names
-the generation of what it hands out, so a core that kept an older copy could serve it under its old number; each runner
-therefore remembers the highest generation it has opened per credential (`infra-ssh-<instance>.generations.json`, next
-to its key file) and refuses anything older. A runner that never opened the newer one (one set up later) does not know
+the generation of what it hands out, and the one the browser seals with, so a core that kept an older copy could serve
+it under its old number, or arrange for a newer value to get the same number; each runner therefore remembers the
+highest generation it has opened per credential, with a digest of the value it held then
+(`infra-ssh-<instance>.generations.json`, next to its key file), and refuses anything older or a different value under
+the same generation (since 1.101.1; a re-seal of the same value still opens). A runner that never opened the newer one (one set up later) does not know
 it. A new runner of the site gets copies with
 **ปิดผนึกให้รันเนอร์ใหม่** (an existing runner of the site re-seals, to `sshPeers` only). Revoking deletes the sealed
 copies and cancels the runs that would use them (a running job stops before its next host); remove the key from
@@ -2691,7 +2693,8 @@ host keys on cloned VMs before authorizing a password for them.
 members may), and its login credential and **scope tags** (vault managers only: admins and infra operators; the asset's
 own `tags` attribute does not count for a credential's tag scope). When someone without vault rights changes the
 address, port or site, the credential is taken off the host until a manager attaches it again. Once a vault manager has
-confirmed a host's key, only a vault manager replaces that pin or removes the host's access settings (which drops it). **อ่านกุญแจเครื่อง**
+confirmed a host's key, only a vault manager replaces that pin, moves the host (address, port or site, which drops it; since 1.101.1) or
+removes the host's access settings. **อ่านกุญแจเครื่อง**
 reads its host keys from inside the site; a person compares the fingerprint with the server's own
 (`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`) and confirms it, or pastes a trusted `known_hosts` line. A
 **password** login or a sealed **sudo password** is sent only to a host whose key a vault manager confirmed (an OPS
