@@ -50,6 +50,13 @@ const ServersQuery = z.object({
   tag: z.string().trim().max(60).optional(),
   siteId: z.string().uuid().optional(),
   projectId: z.string().uuid().optional(),
+  /** Comma-separated asset ids (the chat's target card). */
+  ids: z
+    .string()
+    .max(50 * 37)
+    .transform((v) => v.split(',').filter(Boolean))
+    .pipe(z.array(z.string().uuid()).max(50))
+    .optional(),
 })
 const AuditQuery = z.object({
   from: z.string().datetime({ offset: true }).optional(),
@@ -202,7 +209,8 @@ export function infraSshRoutes(app: FastifyInstance): void {
 
   app.get('/infra/servers', async (request) => {
     requireStaff(request)
-    return findServers(db(), request.me, ServersQuery.parse(request.query))
+    const { ids, ...q } = ServersQuery.parse(request.query)
+    return findServers(db(), request.me, { ...q, assetIds: ids })
   })
 
   app.get('/infra/assets/:id/ssh', async (request) => {

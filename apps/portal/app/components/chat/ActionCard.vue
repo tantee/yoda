@@ -204,6 +204,12 @@ const stateLabel = computed(() => {
     <template v-else-if="card.type === 'personal_entry'">
       <MeetingsPersonalCard :card="card" :message-id="messageId ?? ''" :n="personalIndex ?? 0" />
     </template>
+    <template v-else-if="card.type === 'server_targets'">
+      <InfraServerTargetsCard v-if="staff" :asset-ids="card.assetIds" :label="card.label" />
+    </template>
+    <template v-else-if="card.type === 'server_facts'">
+      <InfraServerFactsCard v-if="staff" :job-ids="card.jobIds" />
+    </template>
     <template v-else-if="card.type === 'link'">
       <div class="action-card__row">
         <span class="action-card__icon action-card__icon--info"><v-icon icon="mdi-link-variant" size="18" aria-hidden="true" /></span>

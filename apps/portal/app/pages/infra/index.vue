@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { AssetEnvironment, AssetKind, DriftState, type InfraAsset, type InfraChangeSummary } from '@yoda/shared'
+import { AssetEnvironment, AssetKind, DriftState, type InfraAsset, type InfraChangeSummary, type InfraSshMe } from '@yoda/shared'
 import { KIND_ICONS, headlineFacts } from '~/utils/infra'
 
 /**
@@ -53,7 +53,9 @@ watch(q, () => {
   timer = setTimeout(load, 300)
 })
 const summary = ref<InfraChangeSummary>([])
+const sshAccess = ref<InfraSshMe | null>(null)
 onMounted(() => {
+  void api<InfraSshMe>('/infra/ssh/me').then((a) => (sshAccess.value = a)).catch(() => {})
   void load()
   if (me.value?.isAdmin) void api<InfraChangeSummary>('/infra/changes/summary').then((s) => (summary.value = s)).catch(() => {})
 })
@@ -65,6 +67,7 @@ onBeforeUnmount(() => timer && clearTimeout(timer))
     <PageHeader :title="t('infra.title')">
       <template #actions>
         <v-btn v-if="me?.isAdmin" variant="tonal" prepend-icon="mdi-database-cog-outline" to="/infra/sources" data-testid="infra-sources-link">{{ t('infra.sources.title') }}</v-btn>
+        <v-btn v-if="sshAccess?.canSeeVault" variant="tonal" prepend-icon="mdi-key-chain" to="/infra/vault" data-testid="infra-vault-link">{{ t('infra.vault.title') }}</v-btn>
       </template>
       <template #meta>{{ t('infra.intro') }}</template>
     </PageHeader>
