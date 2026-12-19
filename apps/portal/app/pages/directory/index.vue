@@ -108,7 +108,13 @@ const cardOpen = computed({ get: () => !!openCard.value, set: (v) => { if (!v) o
           </template>
           <dt>{{ t('xp.surface.packages') }}</dt>
           <dd>
-            <code v-for="p in openCard.packages" :key="p.name" class="d-block">{{ p.name }}</code>
+            <div v-for="p in openCard.packages" :key="p.name">
+              <code>{{ p.name }}</code>
+              <span class="text-caption text-medium-emphasis"> · {{ t(`xp.directory.source.${p.source}`) }}</span>
+              <div v-if="p.alsoBy.length" class="text-caption text-warning" data-testid="dir-also-by">
+                <v-icon icon="mdi-alert-outline" size="14" /> {{ t('xp.directory.alsoBy', { names: p.alsoBy.map((o) => o.name).join(', ') }) }}
+              </div>
+            </div>
             <span v-if="!openCard.packages.length">–</span>
           </dd>
           <dt>{{ t('xp.surface.apis') }}</dt>

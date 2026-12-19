@@ -28,13 +28,27 @@ export type PackageEcosystem = z.infer<typeof PackageEcosystem>
 export const ContractKind = z.enum(['graphql', 'openapi', 'grpc'])
 export type ContractKind = z.infer<typeof ContractKind>
 
+/** npm's package name grammar (lower case, optional scope) and a Maven `groupId:artifactId`; both at most 214 characters. */
+export const NPM_PACKAGE_NAME = /^(@[a-z0-9][a-z0-9._~-]*\/)?[a-z0-9][a-z0-9._~-]*$/
+export const MAVEN_COORDINATE = /^[A-Za-z0-9_.-]+:[A-Za-z0-9_.-]+$/
+export const PACKAGE_NAME_MAX = 214
+
+/**
+ * Whether a name is a package name of its ecosystem. Names found in a repository are checked with it before they are
+ * kept (security review of PR #211, M2): anything else a manifest says is not a name and never reaches the directory.
+ */
+export function isPackageName(ecosystem: 'npm' | 'maven', name: string): boolean {
+  if (!name || name.length > PACKAGE_NAME_MAX) return false
+  return ecosystem === 'npm' ? NPM_PACKAGE_NAME.test(name) : MAVEN_COORDINATE.test(name)
+}
+
 /** An npm name (`@scope/name`) or a Maven coordinate (`groupId:artifactId`). */
 export const PackageName = z
   .string()
   .trim()
   .min(1)
-  .max(214)
-  .regex(/^(@[a-z0-9][a-z0-9._~-]*\/)?[a-z0-9][a-z0-9._~-]*$|^[A-Za-z0-9_.-]+:[A-Za-z0-9_.-]+$/, 'an npm package name or groupId:artifactId')
+  .max(PACKAGE_NAME_MAX)
+  .refine((n) => isPackageName('npm', n) || isPackageName('maven', n), 'an npm package name or groupId:artifactId')
 
 /** A package the project publishes: found in its repositories (`detected`) or added by its PM (`manual`). */
 export const PublishedPackage = z.object({
@@ -75,6 +89,13 @@ export const RelationWhat = z.object({
   packages: z.array(RelationPackageUse).default([]),
   /** For `calls_api`: the schema or address the consumer points at (a codegen schema, an API base URL host). */
   endpoints: z.array(z.string()).default([]),
+  /**
+   * Why the provider is named (security review of PR #211, L1): a package found in its repository or added by its PM
+   * by hand, its repository's address, or an address of its app URLs, test or deploy environments. A claim, not proof.
+   */
+  claims: z.array(z.enum(['package_detected', 'package_manual', 'repo_url', 'app_host'])).optional(),
+  /** Other projects that claim the same package or address (ids); the suggestion shows them. */
+  alsoClaimedBy: z.array(uuid).optional(),
 })
 export type RelationWhat = z.infer<typeof RelationWhat>
 
@@ -98,6 +119,8 @@ export const RelationView = z.object({
   contacts: z.array(PersonRef),
   /** The provider's latest released version (its Yoda releases), for "uses 2.1.0 · latest 2.4.0". */
   latestVersion: z.string().nullable(),
+  /** Other projects claiming the same package or address (`what.alsoClaimedBy`), by name. */
+  alsoClaimedBy: z.array(ProjectRef),
   reason: z.string().nullable(),
   createdAt: z.string(),
   updatedAt: z.string(),
@@ -221,7 +244,8 @@ export const DirectoryCard = z.object({
   aliases: z.array(z.string()),
   pms: z.array(PersonRef),
   contacts: z.array(PersonRef),
-  packages: z.array(z.object({ ecosystem: PackageEcosystem, name: z.string() })),
+  /** `source`: found in a repository or added by hand; `alsoBy`: other listed projects that publish the same name (L1). */
+  packages: z.array(z.object({ ecosystem: PackageEcosystem, name: z.string(), source: z.enum(['detected', 'manual']), alsoBy: z.array(ProjectRef) })),
   apiKinds: z.array(ContractKind),
   latestVersion: z.string().nullable(),
   /** Active relations, both directions. */

@@ -32,6 +32,9 @@ await build({ ...common, entryPoints: { 'mock-worker': 'src/workspace/mock-worke
 // The prototype zip reader's worker (workspace/prototype-isolated.ts loads ./prototype-worker.js next to the bundle).
 await build({ ...common, entryPoints: { 'prototype-worker': 'src/workspace/prototype-worker.ts' } })
 
+// The repository manifest parsers' worker (relations/parse-isolated.ts loads ./relations-parse-worker.js next to the bundle).
+await build({ ...common, entryPoints: { 'relations-parse-worker': 'src/relations/parse-worker.ts' } })
+
 // The extraction sandbox's self-check (no environment needed): CI runs it in the built image.
 await build({ ...common, entryPoints: { 'extract-check': 'src/extract/check.ts' } })
 

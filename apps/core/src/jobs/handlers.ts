@@ -139,7 +139,7 @@ export async function registerJobHandlers(deps: Pick<AppDeps, 'db' | 'ai' | 'bus
     if (n) console.info(`request-deferred-due: ${n} request(s) back in the inbox`)
   })
   // Work across projects (1.105.0): what a project's repositories publish and use; then every relation suggestion.
-  await deps.jobs.work('relations-scan', (run) => scanProject(deps, run.id))
+  await deps.jobs.work('relations-scan', (run) => scanProject(deps, run.id, { signal: run.signal }))
   await deps.jobs.work('relations-weekly', async () => {
     const rows = await deps.db.select({ id: projects.id }).from(projects).where(and(eq(projects.status, 'active'), eq(projects.kind, 'project')))
     for (const p of rows) await deps.jobs.send('relations-scan', { id: p.id })

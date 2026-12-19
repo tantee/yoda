@@ -1393,6 +1393,14 @@ Search by project name, a package name or a GraphQL type or operation name (`Pat
 of a project you are not in; to ask it for something, file a request in it as before. In chat, ask "which project
 owns `@ramathibodi/nuxt-commons`?" and the assistant looks it up (`find_projects`).
 
+**Every active project is in the directory from 1.105 on.** If a project is sensitive (HR, clinical or security work),
+its PM (or an admin) marks it **Unlisted** in the Relations tab. Its card then disappears for everyone but its
+members and admins, and Yoda stops suggesting it to other projects.
+
+**Who publishes a package is what a project says.** A suggestion shows why Yoda names that project (the package is
+in its repository, its PM added it by hand, or the address is one of its app URLs). When two projects claim the same
+package or address, the suggestion and the directory card say so. Check with both before linking.
+
 Coming in later releases: sending a requirement to another project and waiting on it, asking another project's
 team, and plans that span projects.
 

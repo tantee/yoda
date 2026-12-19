@@ -12376,7 +12376,10 @@
       "no_default_branch": "no default branch yet",
       "host_unavailable": "the code host could not be reached",
       "not_connected": "no code host connection",
-      "partly_read": "large repository, partly read"
+      "partly_read": "large repository, partly read",
+      "parse_timeout": "parsing took too long, skipped",
+      "too_large": "files too large to parse",
+      "parse_failed": "the files could not be parsed"
     },
     "surface": {
       "title": "What this project publishes",
@@ -12418,7 +12421,20 @@
       "latest": "Latest release",
       "linked": "Relations",
       "openNote": "This library is open to consumers: your PM can link to it at once from the Relations tab.",
-      "openProject": "Open the Relations tab"
-    }
+      "openProject": "Open the Relations tab",
+      "source": {
+        "detected": "found in a repository",
+        "manual": "added by hand"
+      },
+      "alsoBy": "Also published by {names}"
+    },
+    "claim": {
+      "package_detected": "the package is in its repository",
+      "package_manual": "its PM added the package by hand",
+      "repo_url": "it points at its repository",
+      "app_host": "the address is one of its app URLs or environments"
+    },
+    "claimedBecause": "Suggested because {how}",
+    "alsoClaimedBy": "Also claimed by {names}: check before linking"
   }
 }

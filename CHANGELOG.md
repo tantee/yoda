@@ -44,6 +44,26 @@ project, waiting on it (phase B), cross talk (phase C) and plans across projects
 - **In chat: `find_projects`.** The assistant looks a project up in the directory by name, package or API name
   ("โครงการไหนดูแล GraphQL type PatientAllergy"), with directory cards only; "do not send to AI" projects never, and
   never in a thread a requester or an outsider reads.
+- **Limits on what a repository can do to Yoda** (security review of PR #211). The manifest and contract parsers are
+  linear in their input (no backtracking patterns; element and block bodies found by position), and they run in a
+  worker thread with a 256 MB heap and a time limit (2 s a file, at most 20 s a repository; then the repository shows
+  *อ่านไฟล์ไม่ทันเวลา* and the look goes on), so a crafted `pom.xml`, `build.gradle` or `.graphql` pushed to a linked
+  repository never stalls core. A look reads at most 16 MB and 90 s per repository, 10 lock files and 15 GraphQL files,
+  and keeps 2,000 dependencies per manifest. A look after a push waits 10 minutes, so a burst of pushes (a dependency
+  bot) is one look; archived projects are not looked at, and unchanged suggestions are not rewritten.
+- **What a repository says is data.** Only names that are npm package names or Maven `groupId:artifactId`s are kept,
+  versions only when they are plain version strings, and ranges, paths and addresses are clipped. `find_projects`
+  hands the model its cards fenced as untrusted data, never names a "do not send to AI" project, not even as the other
+  side of another card's relation, and in a team thread leaves out unlisted projects other than the thread's own.
+- **Who publishes a package is a claim.** A suggestion says why it names the provider (the package is in its
+  repository, its PM added it by hand, the address is its repository or one of its app URLs or environments) and
+  warns when another project claims the same package or address; directory cards show the same for each package.
+- **Notifications between projects are limited** to one per pair, kind and event a day (declaring, ending and
+  declaring again does not flood the other side's PMs). A project made unlisted loses its suggestions on both sides,
+  dismissed ones too, and a dismissed suggestion cannot be confirmed towards a project that is now unlisted.
+- **Upgrade note: every active project appears in the directory once this release runs** (D5): its name,
+  description, aliases, PMs and published packages, to all staff. Before or right after upgrading, PMs (or an admin)
+  of sensitive projects mark them *ไม่แสดงในทำเนียบ* in the relations tab; see the staff guide.
 - API: `GET /directory[?q=]`, `GET /directory/:id`; `GET|POST /projects/:id/relations`, `POST
   /projects/:id/relations/scan`; `GET|PATCH /projects/:id/surface`; `POST /relations/:id/confirm|dismiss|decide|end`,
   `PUT /relations/:id/contacts`. Jobs `relations-scan` (per project) and `relations-weekly` (Sunday 05:30).

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import {
   compareVersions,
+  isPackageName,
   type ContractKind,
   type DetectedRepo,
   type DirectoryCard,
@@ -29,7 +30,7 @@ import { canManageProject } from '../projects/access.js'
 import { normalise } from '../secretary/project-tools.js'
 import { recordEvent, runWork, type WorkCtx, type WorkDeps } from '../work/context.js'
 import { canSeeProject } from '../work/queries.js'
-import { scanRepo, type ScanHost } from './detect.js'
+import { scanRepo, type ScanHost, type ScanOptions } from './detect.js'
 
 /**
  * Work across projects phase A (docs/design/2026-12-19-cross-project.md §4, §8, §11): relations between projects,
@@ -61,7 +62,8 @@ export function publishedPackages(s: Pick<SurfaceRow, 'detected' | 'manualPackag
   for (const r of s.detected) {
     for (const p of r.published) {
       const k = `${p.ecosystem}|${p.name}`
-      if (hidden.has(p.name) || seen.has(k)) continue
+      // Checked again here (M2): a name stored by an older look is shown only if it is a package name.
+      if (hidden.has(p.name) || seen.has(k) || !isPackageName(p.ecosystem, p.name)) continue
       seen.add(k)
       out.push({ ecosystem: p.ecosystem, name: p.name, repoId: r.repoId, repoPath: r.repoPath, version: p.version, source: 'detected' })
     }
@@ -118,7 +120,7 @@ export async function getSurface(db: Conn, projectId: string): Promise<ProjectSu
 
 async function toViews(db: Conn, rows: RelationRow[]): Promise<RelationView[]> {
   if (!rows.length) return []
-  const projectIds = [...new Set(rows.flatMap((r) => [r.consumerProjectId, r.providerProjectId]))]
+  const projectIds = [...new Set(rows.flatMap((r) => [r.consumerProjectId, r.providerProjectId, ...(r.what.alsoClaimedBy ?? [])]))]
   const names = new Map((await db.select({ id: projects.id, name: projects.name }).from(projects).where(inArray(projects.id, projectIds))).map((p) => [p.id, p.name]))
   const contacts = await namesOf(db, rows.flatMap((r) => r.contacts))
   const latest = await latestVersions(db, rows.map((r) => r.providerProjectId))
@@ -129,10 +131,11 @@ async function toViews(db: Conn, rows: RelationRow[]): Promise<RelationView[]> {
     consumer: { id: r.consumerProjectId, name: names.get(r.consumerProjectId) ?? '' },
     provider: { id: r.providerProjectId, name: names.get(r.providerProjectId) ?? '' },
     declaredBy: r.declaredBy,
-    what: { packages: r.what.packages ?? [], endpoints: r.what.endpoints ?? [] },
+    what: { packages: r.what.packages ?? [], endpoints: r.what.endpoints ?? [], claims: r.what.claims ?? [] },
     evidence: r.evidence,
     contacts: r.contacts.filter((id) => contacts.has(id)).map((id) => ({ id, name: contacts.get(id)! })),
     latestVersion: latest.get(r.providerProjectId) ?? null,
+    alsoClaimedBy: (r.what.alsoClaimedBy ?? []).filter((id) => names.has(id)).map((id) => ({ id, name: names.get(id)! })),
     reason: r.reason,
     createdAt: r.createdAt.toISOString(),
     updatedAt: r.updatedAt.toISOString(),
@@ -178,6 +181,12 @@ async function tellPms(ctx: WorkCtx, projectId: string, title: string, body: str
 }
 
 const KIND_TH: Record<RelationKind, string> = { uses_library: 'ใช้ไลบรารี', calls_api: 'เรียก API', related: 'เกี่ยวข้อง' }
+
+/**
+ * A notification's dedupe key per relation, what happened and day (security review of PR #211, L4): declaring,
+ * ending and declaring again tells the other side's PMs once a day, not once per round.
+ */
+const dailyKey = (r: RelationRow, what: string) => `relation:${r.consumerProjectId}:${r.providerProjectId}:${r.kind}:${what}:${new Date().toISOString().slice(0, 10)}`
 
 /** Records a relation event on both projects' timelines (once on each). */
 async function relationEvent(ctx: WorkCtx, type: 'relation.suggested' | 'relation.dismissed' | 'relation.proposed' | 'relation.activated' | 'relation.declined' | 'relation.ended' | 'relation.contacts_changed', r: RelationRow, opts: { reason?: string | null; only?: string; payload?: Record<string, unknown> } = {}): Promise<void> {
@@ -282,10 +291,10 @@ async function activate(
   const fromName = await projectName(ctx.tx, v.from)
   if (open) {
     await relationEvent(ctx, 'relation.activated', r, { payload: { openToConsumers: true } })
-    await tellPms(ctx, other, `${fromName} ใช้ไลบรารีของโครงการนี้แล้ว`, 'เชื่อมโยงทันทีเพราะโครงการนี้เปิดให้โครงการอื่นใช้ (ดูได้ในแท็บความเชื่อมโยง)', `relation:${r.id}:active:${iso(r.updatedAt)}`)
+    await tellPms(ctx, other, `${fromName} ใช้ไลบรารีของโครงการนี้แล้ว`, 'เชื่อมโยงทันทีเพราะโครงการนี้เปิดให้โครงการอื่นใช้ (ดูได้ในแท็บความเชื่อมโยง)', dailyKey(r, 'active'))
   } else {
     await relationEvent(ctx, 'relation.proposed', r)
-    await tellPms(ctx, other, `${fromName} ขอเชื่อมโยงกับโครงการนี้ (${KIND_TH[v.kind]})`, 'กรุณายืนยันหรือปฏิเสธในแท็บความเชื่อมโยง', `relation:${r.id}:proposed:${iso(r.updatedAt)}`)
+    await tellPms(ctx, other, `${fromName} ขอเชื่อมโยงกับโครงการนี้ (${KIND_TH[v.kind]})`, 'กรุณายืนยันหรือปฏิเสธในแท็บความเชื่อมโยง', dailyKey(r, 'proposed'))
   }
   return r.id
 }
@@ -313,6 +322,8 @@ export async function confirmSuggestion(deps: RelationDeps, me: Me, relationId: 
   if (r.state !== 'suggested' && r.state !== 'dismissed') throw invalidState('not_a_suggestion')
   const side = await suggestionSide(deps.db, me, r, asProjectId)
   if (!(await relatableProject(deps.db, r.consumerProjectId)) || !(await relatableProject(deps.db, r.providerProjectId))) throw invalidState('project_not_relatable')
+  // A project made unlisted since (L2) is not there to propose to, as when declaring.
+  await requireVisibleInDirectory(deps.db, me, side === r.consumerProjectId ? r.providerProjectId : r.consumerProjectId)
   await runWork(deps, { id: me.id, kind: 'person' }, async (ctx) => {
     const locked = await lockRelation(ctx.tx, relationId)
     if (locked.state !== 'suggested' && locked.state !== 'dismissed') throw invalidState('not_a_suggestion')
@@ -360,10 +371,10 @@ export async function decideRelation(deps: RelationDeps, me: Me, relationId: str
     const sideName = await projectName(ctx.tx, side)
     if (input.accept) {
       await relationEvent(ctx, 'relation.activated', row!)
-      await tellPms(ctx, other, `${sideName} ยืนยันความเชื่อมโยงแล้ว`, KIND_TH[row!.kind as RelationKind], `relation:${row!.id}:accepted:${iso(row!.updatedAt)}`)
+      await tellPms(ctx, other, `${sideName} ยืนยันความเชื่อมโยงแล้ว`, KIND_TH[row!.kind as RelationKind], dailyKey(row!, 'accepted'))
     } else {
       await relationEvent(ctx, 'relation.declined', row!, { reason: input.reason })
-      await tellPms(ctx, other, `${sideName} ปฏิเสธความเชื่อมโยง`, input.reason, `relation:${row!.id}:declined:${iso(row!.updatedAt)}`)
+      await tellPms(ctx, other, `${sideName} ปฏิเสธความเชื่อมโยง`, input.reason, dailyKey(row!, 'declined'))
     }
   })
   return (await toViews(deps.db, await deps.db.select().from(projectRelations).where(eq(projectRelations.id, relationId))))[0]!
@@ -386,7 +397,7 @@ export async function endRelation(deps: RelationDeps, me: Me, relationId: string
     const [row] = await ctx.tx.update(projectRelations).set({ state: 'ended', reason, endedBy: me.id, updatedAt: new Date() }).where(eq(projectRelations.id, relationId)).returning()
     await relationEvent(ctx, 'relation.ended', row!, { reason })
     const other = side === row!.consumerProjectId ? row!.providerProjectId : row!.consumerProjectId
-    await tellPms(ctx, other, `${await projectName(ctx.tx, side)} สิ้นสุดความเชื่อมโยง`, reason, `relation:${row!.id}:ended:${iso(row!.updatedAt)}`)
+    await tellPms(ctx, other, `${await projectName(ctx.tx, side)} สิ้นสุดความเชื่อมโยง`, reason, dailyKey(row!, 'ended'))
   })
   return (await toViews(deps.db, await deps.db.select().from(projectRelations).where(eq(projectRelations.id, relationId))))[0]!
 }
@@ -438,10 +449,16 @@ export async function patchSurface(deps: RelationDeps, me: Me, projectId: string
       updatedAt: new Date(),
     }
     await ctx.tx.insert(projectSurfaces).values({ projectId, ...set }).onConflictDoUpdate({ target: projectSurfaces.projectId, set })
-    // An unlisted project is never suggested: its open suggestions go.
-    if (patch.unlisted) await ctx.tx.delete(projectRelations).where(and(eq(projectRelations.providerProjectId, projectId), eq(projectRelations.state, 'suggested')))
+    // An unlisted project is never suggested (L2): its suggestions, open or dismissed, go on either side.
+    if (patch.unlisted) {
+      await ctx.tx
+        .delete(projectRelations)
+        .where(and(or(eq(projectRelations.providerProjectId, projectId), eq(projectRelations.consumerProjectId, projectId)), inArray(projectRelations.state, ['suggested', 'dismissed'])))
+    }
     await recordEvent(ctx, { type: 'surface.updated', projectId, workItemId: null, taskId: null, payload: { fields } })
   })
+  // Its own suggestions to listed projects come back from the last look.
+  if (patch.unlisted !== undefined) await refreshSuggestions(deps)
   return getSurface(deps.db, projectId)
 }
 
@@ -459,9 +476,14 @@ export const repoKey = (webUrl: string) => webUrl.trim().replace(/\.git$/i, '').
  * Looks at every linked repository of a project (the `relations-scan` job: when a repository is linked, when a push
  * touches a manifest, weekly, or when its PM asks), stores what it found, then refreshes every suggestion.
  */
-export async function scanProject(deps: RelationDeps, projectId: string, opts: { hostFor?: (repo: typeof projectRepos.$inferSelect) => Promise<ScanHost | null> } = {}): Promise<void> {
+export async function scanProject(
+  deps: RelationDeps,
+  projectId: string,
+  opts: { hostFor?: (repo: typeof projectRepos.$inferSelect) => Promise<ScanHost | null> } & Pick<ScanOptions, 'signal' | 'analyze'> = {},
+): Promise<void> {
   const [p] = await deps.db.select({ id: projects.id, status: projects.status, kind: projects.kind }).from(projects).where(eq(projects.id, projectId))
-  if (!p) return
+  // An archived project and the shared space are never suggested: no look (L3).
+  if (!p || p.status !== 'active' || p.kind !== 'project') return
   const repos = await deps.db.select().from(projectRepos).where(eq(projectRepos.projectId, projectId)).orderBy(asc(projectRepos.pathWithNamespace))
   const detected: DetectedRepo[] = []
   for (const repo of repos) {
@@ -470,7 +492,7 @@ export async function scanProject(deps: RelationDeps, projectId: string, opts: {
       detected.push({ repoId: repo.id, repoPath: repo.pathWithNamespace, hostKey: repoKey(repo.webUrl), webUrl: repo.webUrl, published: [], uses: [], apiRefs: [], apiKinds: [], apiNames: [], files: [], problem: 'not_connected' })
       continue
     }
-    detected.push(await scanRepo(host, { repoId: repo.id, repoPath: repo.pathWithNamespace, webUrl: repo.webUrl, hostKey: repoKey(repo.webUrl), ref: repo.defaultBranch, repo: repoRef(repo) }))
+    detected.push(await scanRepo(host, { repoId: repo.id, repoPath: repo.pathWithNamespace, webUrl: repo.webUrl, hostKey: repoKey(repo.webUrl), ref: repo.defaultBranch, repo: repoRef(repo) }, { signal: opts.signal, analyze: opts.analyze }))
   }
   await deps.db
     .insert(projectSurfaces)
@@ -485,7 +507,8 @@ export function evidenceHash(evidence: RelationEvidence[]): string {
   return createHash('sha256').update(lines.join('\n')).digest('hex').slice(0, 32)
 }
 
-type Candidate = { consumer: string; provider: string; kind: RelationKind; evidence: RelationEvidence[]; packages: RelationPackageUse[]; endpoints: string[] }
+type Claim = NonNullable<RelationWhat['claims']>[number]
+type Candidate = { consumer: string; provider: string; kind: RelationKind; evidence: RelationEvidence[]; packages: RelationPackageUse[]; endpoints: string[]; claims: Claim[]; alsoClaimedBy: string[] }
 
 /** Hosts an address pattern names (`https://*.x.org/*` names none: a wildcard is not one host). */
 const hostOfPattern = (pattern: string): string | null => {
@@ -507,12 +530,13 @@ export async function refreshSuggestions(deps: WorkDeps): Promise<{ suggested: n
     const surfaces = (await ctx.tx.select().from(projectSurfaces)).filter((s) => liveIds.has(s.projectId))
     const unlisted = new Set(surfaces.filter((s) => s.unlisted).map((s) => s.projectId))
     // What each project publishes, and the addresses it answers to.
-    const publishers = new Map<string, Set<string>>()
+    // Who publishes a package is a claim (L1): found in its repository or added by its PM. Every claimer is named.
+    const publishers = new Map<string, Map<string, Claim>>()
     for (const s of surfaces) {
       if (unlisted.has(s.projectId)) continue
       for (const pkg of publishedPackages(s)) {
         const k = `${pkg.ecosystem}|${pkg.name}`
-        publishers.set(k, (publishers.get(k) ?? new Set()).add(s.projectId))
+        publishers.set(k, (publishers.get(k) ?? new Map()).set(s.projectId, pkg.source === 'manual' ? 'package_manual' : 'package_detected'))
       }
     }
     const hostsOf = new Map<string, Set<string>>()
@@ -530,10 +554,12 @@ export async function refreshSuggestions(deps: WorkDeps): Promise<{ suggested: n
     const liveRepos = repos.filter((r) => liveIds.has(r.projectId))
 
     const candidates = new Map<string, Candidate>()
-    const add = (c: Omit<Candidate, 'evidence' | 'packages' | 'endpoints'>, ev: RelationEvidence, pkg?: RelationPackageUse, endpoint?: string) => {
+    const add = (c: Pick<Candidate, 'consumer' | 'provider' | 'kind'>, ev: RelationEvidence, pkg?: RelationPackageUse, endpoint?: string, claim?: { how: Claim; others: Iterable<string> }) => {
       if (c.consumer === c.provider || unlisted.has(c.provider) || (c.kind === 'related' && unlisted.has(c.consumer))) return
       const k = `${c.consumer}|${c.provider}|${c.kind}`
-      const cur = candidates.get(k) ?? { ...c, evidence: [], packages: [], endpoints: [] }
+      const cur = candidates.get(k) ?? { ...c, evidence: [], packages: [], endpoints: [], claims: [], alsoClaimedBy: [] }
+      if (claim && !cur.claims.includes(claim.how)) cur.claims.push(claim.how)
+      for (const o of claim?.others ?? []) if (o !== c.provider && o !== c.consumer && !cur.alsoClaimedBy.includes(o) && cur.alsoClaimedBy.length < 10) cur.alsoClaimedBy.push(o)
       if (cur.evidence.length < 20 && !cur.evidence.some((e) => e.repoId === ev.repoId && e.path === ev.path && e.text === ev.text)) cur.evidence.push(ev)
       if (pkg && !cur.packages.some((p) => p.name === pkg.name && p.repoId === pkg.repoId)) cur.packages.push(pkg)
       if (endpoint && !cur.endpoints.includes(endpoint) && cur.endpoints.length < 10) cur.endpoints.push(endpoint)
@@ -542,11 +568,14 @@ export async function refreshSuggestions(deps: WorkDeps): Promise<{ suggested: n
     for (const s of surfaces) {
       for (const r of s.detected) {
         for (const u of r.uses) {
-          for (const provider of publishers.get(`${u.ecosystem}|${u.name}`) ?? []) {
+          const claimers = publishers.get(`${u.ecosystem}|${u.name}`)
+          for (const [provider, how] of claimers ?? []) {
             add(
               { consumer: s.projectId, provider, kind: 'uses_library' },
-              { repoId: r.repoId, repoPath: r.repoPath, path: u.path, line: u.line, text: `${u.name}${u.range ? ` ${u.range}` : ''}` },
+              { repoId: r.repoId, repoPath: r.repoPath, path: u.path, line: u.line, text: `${u.name}${u.range ? ` ${u.range}` : ''}`.slice(0, 200) },
               { ecosystem: u.ecosystem, name: u.name, repoId: r.repoId, repoPath: r.repoPath, range: u.range, resolved: u.resolved },
+              undefined,
+              { how, others: claimers!.keys() },
             )
           }
         }
@@ -556,12 +585,11 @@ export async function refreshSuggestions(deps: WorkDeps): Promise<{ suggested: n
           for (const repo of liveRepos) {
             if (repo.projectId === s.projectId) continue
             const key = repoKey(repo.webUrl)
-            if (value === key || value.startsWith(`${key}/`)) add({ consumer: s.projectId, provider: repo.projectId, kind: 'calls_api' }, { repoId: r.repoId, repoPath: r.repoPath, path: ref.path, line: ref.line, text: ref.value }, undefined, ref.value)
+            if (value === key || value.startsWith(`${key}/`)) add({ consumer: s.projectId, provider: repo.projectId, kind: 'calls_api' }, { repoId: r.repoId, repoPath: r.repoPath, path: ref.path, line: ref.line, text: ref.value }, undefined, ref.value, { how: 'repo_url', others: [] })
           }
           if (!ref.host || ownHosts.has(ref.host)) continue
-          for (const [projectId, hosts] of hostsOf) {
-            if (projectId !== s.projectId && hosts.has(ref.host)) add({ consumer: s.projectId, provider: projectId, kind: 'calls_api' }, { repoId: r.repoId, repoPath: r.repoPath, path: ref.path, line: ref.line, text: ref.value }, undefined, ref.value)
-          }
+          const owners = [...hostsOf].filter(([projectId, hosts]) => projectId !== s.projectId && hosts.has(ref.host!)).map(([projectId]) => projectId)
+          for (const projectId of owners) add({ consumer: s.projectId, provider: projectId, kind: 'calls_api' }, { repoId: r.repoId, repoPath: r.repoPath, path: ref.path, line: ref.line, text: ref.value }, undefined, ref.value, { how: 'app_host', others: owners })
         }
       }
     }
@@ -582,7 +610,8 @@ export async function refreshSuggestions(deps: WorkDeps): Promise<{ suggested: n
     for (const [k, c] of candidates) {
       if (!liveIds.has(c.consumer) || !liveIds.has(c.provider)) continue
       const row = byPair.get(k)
-      const what: RelationWhat = { packages: c.packages, endpoints: c.endpoints }
+      const claims = { claims: c.claims, alsoClaimedBy: c.alsoClaimedBy.filter((id) => liveIds.has(id)) }
+      const what: RelationWhat = { packages: c.packages, endpoints: c.endpoints, ...claims }
       if (!row) {
         const [r] = await ctx.tx.insert(projectRelations).values({ consumerProjectId: c.consumer, providerProjectId: c.provider, kind: c.kind, state: 'suggested', what, evidence: c.evidence }).returning()
         await relationEvent(ctx, 'relation.suggested', r!, c.kind === 'related' ? {} : { only: c.consumer })
@@ -599,10 +628,20 @@ export async function refreshSuggestions(deps: WorkDeps): Promise<{ suggested: n
       }
       // Suggested, proposed, active, declined, ended: keep the state, bring the versions and evidence up to date.
       const packages = mergePackages(c.packages, (row.what.packages ?? []).filter((p) => p.repoId === null && !c.packages.some((x) => x.name === p.name)))
-      await ctx.tx.update(projectRelations).set({ what: { packages, endpoints: c.endpoints }, evidence: c.evidence }).where(eq(projectRelations.id, row.id))
+      const next: RelationWhat = { packages, endpoints: c.endpoints, ...claims }
+      // Unchanged rows are not written (L3): a look that found the same leaves the table alone.
+      if (sameJson(row.what, next) && sameJson(row.evidence, c.evidence)) continue
+      await ctx.tx.update(projectRelations).set({ what: next, evidence: c.evidence }).where(eq(projectRelations.id, row.id))
     }
-    // Suggestions whose evidence is gone (or whose provider became unlisted or inactive) go.
+    // Suggestions whose evidence is gone (or whose provider became unlisted or inactive) go; a dismissed one too once
+    // a side it names is unlisted (L2), so it cannot be confirmed later.
     for (const row of existing) {
+      const hidden = unlisted.has(row.providerProjectId) || (row.kind === 'related' && unlisted.has(row.consumerProjectId))
+      if (row.state === 'dismissed' && hidden) {
+        await ctx.tx.delete(projectRelations).where(and(eq(projectRelations.id, row.id), eq(projectRelations.state, 'dismissed')))
+        removed++
+        continue
+      }
       if (row.state !== 'suggested' || candidates.has(`${row.consumerProjectId}|${row.providerProjectId}|${row.kind}`)) continue
       await ctx.tx.delete(projectRelations).where(and(eq(projectRelations.id, row.id), eq(projectRelations.state, 'suggested')))
       removed++
@@ -611,19 +650,34 @@ export async function refreshSuggestions(deps: WorkDeps): Promise<{ suggested: n
   })
 }
 
+/** JSON with sorted keys and no undefined members (jsonb keeps its own key order). */
+const stable = (v: unknown): unknown =>
+  Array.isArray(v) ? v.map(stable) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().filter((k) => (v as Record<string, unknown>)[k] !== undefined).map((k) => [k, stable((v as Record<string, unknown>)[k])])) : v
+/** Two JSON values with the same content. */
+const sameJson = (a: unknown, b: unknown) => JSON.stringify(stable(a)) === JSON.stringify(stable(b))
+
 /* ---------- the directory ---------- */
 
 type DirectoryRow = { card: DirectoryCard; haystack: { text: string; label: string }[]; noAi: boolean }
+/** The rows a reader may see, and which active projects are "do not send to AI" or unlisted (seen or not). */
+type Directory = { rows: DirectoryRow[]; noAi: Set<string>; unlisted: Set<string> }
 
-async function directoryRows(db: Conn, me: Me): Promise<DirectoryRow[]> {
+async function directoryRows(db: Conn, me: Me): Promise<Directory> {
   const rows = await db
     .select({ id: projects.id, name: projects.name, description: projects.description, aliases: projects.aliases, noAi: projects.noAi })
     .from(projects)
     .where(and(eq(projects.status, 'active'), eq(projects.kind, 'project')))
     .orderBy(asc(projects.name))
-  if (!rows.length) return []
+  if (!rows.length) return { rows: [], noAi: new Set(), unlisted: new Set() }
   const ids = rows.map((r) => r.id)
   const surfaces = new Map((await db.select().from(projectSurfaces).where(inArray(projectSurfaces.projectId, ids))).map((s) => [s.projectId, s]))
+  const unlisted = new Set([...surfaces.values()].filter((s) => s.unlisted).map((s) => s.projectId))
+  // Every listed project publishing a name (L1: a second claimer is shown on the card).
+  const publishersOf = new Map<string, string[]>()
+  for (const s of surfaces.values()) {
+    if (s.unlisted) continue
+    for (const x of publishedPackages(s)) publishersOf.set(`${x.ecosystem}|${x.name}`, [...(publishersOf.get(`${x.ecosystem}|${x.name}`) ?? []), s.projectId])
+  }
   const members = await db
     .select({ projectId: projectMembers.projectId, personId: projectMembers.personId, roles: projectMembers.roles, name: people.displayName })
     .from(projectMembers)
@@ -660,7 +714,12 @@ async function directoryRows(db: Conn, me: Me): Promise<DirectoryRow[]> {
       aliases: p.aliases,
       pms,
       contacts: (s?.defaultContacts ?? []).filter((id) => contactNames.has(id)).map((id) => ({ id, name: contactNames.get(id)! })),
-      packages: pkgs.map((x) => ({ ecosystem: x.ecosystem, name: x.name })),
+      packages: pkgs.map((x) => ({
+        ecosystem: x.ecosystem,
+        name: x.name,
+        source: x.source,
+        alsoBy: (publishersOf.get(`${x.ecosystem}|${x.name}`) ?? []).filter((id) => id !== p.id && names.has(id)).map((id) => ({ id, name: names.get(id)! })),
+      })),
       apiKinds: apiKindsOf(s),
       latestVersion: latest.get(p.id) ?? null,
       relations,
@@ -678,7 +737,7 @@ async function directoryRows(db: Conn, me: Me): Promise<DirectoryRow[]> {
     ]
     out.push({ card, haystack, noAi: p.noAi })
   }
-  return out
+  return { rows: out, noAi: new Set(rows.filter((r) => r.noAi).map((r) => r.id)), unlisted }
 }
 
 /** How well `q` matches a project: a name or package equal to it, then one that contains it, then the description. */
@@ -694,11 +753,32 @@ function score(q: string, row: DirectoryRow): { score: number; label: string | n
   return best
 }
 
-/** The project directory (D5): every active project's card for staff; unlisted ones for their members and admins. */
-export async function listDirectory(db: Conn, me: Me, query?: string, opts: { forAi?: boolean; limit?: number } = {}): Promise<DirectoryCard[]> {
-  let rows = await directoryRows(db, me)
-  // The assistant never learns even the names of "do not send to AI" projects (as find_project).
-  if (opts.forAi) rows = rows.filter((r) => !r.noAi)
+/**
+ * The project directory (D5): every active project's card for staff; unlisted ones for their members and admins.
+ *
+ * `forAi`: the assistant never learns even the names of "do not send to AI" projects (as find_project): neither their
+ * cards nor their names in other cards' relations or as other publishers (security review of PR #211, M1).
+ * `sharedThread`: the answer is read by others in a team thread (L5): unlisted projects are left out, but the
+ * thread's own project.
+ */
+export async function listDirectory(db: Conn, me: Me, query?: string, opts: { forAi?: boolean; limit?: number; sharedThread?: string } = {}): Promise<DirectoryCard[]> {
+  const dir = await directoryRows(db, me)
+  let rows = dir.rows
+  const drop = new Set<string>()
+  if (opts.forAi) for (const id of dir.noAi) drop.add(id)
+  if (opts.sharedThread !== undefined) for (const id of dir.unlisted) if (id !== opts.sharedThread) drop.add(id)
+  if (drop.size) {
+    rows = rows
+      .filter((r) => !drop.has(r.card.id))
+      .map((r) => ({
+        ...r,
+        card: {
+          ...r.card,
+          relations: r.card.relations.filter((x) => !drop.has(x.project.id)),
+          packages: r.card.packages.map((x) => ({ ...x, alsoBy: x.alsoBy.filter((o) => !drop.has(o.id)) })),
+        },
+      }))
+  }
   const q = normalise(query ?? '')
   if (!q) return rows.map((r) => r.card).slice(0, opts.limit ?? 500)
   return rows
@@ -710,7 +790,7 @@ export async function listDirectory(db: Conn, me: Me, query?: string, opts: { fo
 }
 
 export async function directoryCard(db: Conn, me: Me, projectId: string): Promise<DirectoryCard> {
-  const card = (await directoryRows(db, me)).find((r) => r.card.id === projectId)?.card
+  const card = (await directoryRows(db, me)).rows.find((r) => r.card.id === projectId)?.card
   if (!card) throw notFound()
   return card
 }

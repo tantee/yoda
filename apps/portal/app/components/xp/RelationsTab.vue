@@ -142,6 +142,10 @@ defineExpose({ reload: load })
               <code v-for="(e, i) in s.evidence.slice(0, 3)" :key="i" class="xp-evidence">{{ evidenceWhere(e) }}</code>
               <span v-if="s.evidence.length > 3"> {{ t('xp.more', { n: s.evidence.length - 3 }) }}</span>
             </v-list-item-subtitle>
+            <div v-if="s.what.claims?.length" class="text-caption text-medium-emphasis" data-testid="xp-claims">{{ t('xp.claimedBecause', { how: s.what.claims.map((c) => t(`xp.claim.${c}`)).join(', ') }) }}</div>
+            <div v-if="s.alsoClaimedBy.length" class="text-caption text-warning" data-testid="xp-also-claimed">
+              <v-icon icon="mdi-alert-outline" size="14" /> {{ t('xp.alsoClaimedBy', { names: s.alsoClaimedBy.map((p) => p.name).join(', ') }) }}
+            </div>
             <template #append>
               <div class="d-flex ga-1">
                 <v-btn size="small" color="primary" variant="flat" :loading="busy === `confirm:${s.id}`" data-testid="xp-confirm" @click="confirmSuggestion(s)">{{ t('xp.link') }}</v-btn>

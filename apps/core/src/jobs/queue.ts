@@ -237,6 +237,9 @@ const QUEUE_OVERRIDES: Partial<Record<JobName, { retryLimit?: number; retryBacko
   'agenda-deck': { retryLimit: 0, expireInSeconds: STEP_EXPIRE_IN_SECONDS },
   'topic-actions': { retryLimit: 0 },
   'topic-knowledge': { retryLimit: 0 },
+  // A look reads for at most 90 s a repository and parses in a worker with a time limit (PR #211 review, B1): it is
+  // ended well before the default expiry, and tried once more at most (the weekly sweep comes anyway).
+  'relations-scan': { retryLimit: 1, expireInSeconds: 900 },
 }
 const queueOptions = (name: JobName) => ({ ...QUEUE_OPTIONS, ...QUEUE_OVERRIDES[name] })
 /** Retries after the first attempt for jobs of `name`. */

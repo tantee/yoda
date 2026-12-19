@@ -12376,7 +12376,10 @@
       "no_default_branch": "ยังไม่มี branch หลัก",
       "host_unavailable": "ติดต่อ code host ไม่ได้",
       "not_connected": "ยังไม่ได้เชื่อมต่อ code host",
-      "partly_read": "repository ใหญ่ ตรวจได้บางส่วน"
+      "partly_read": "repository ใหญ่ ตรวจได้บางส่วน",
+      "parse_timeout": "อ่านไฟล์ไม่ทันเวลา ข้ามไว้ก่อน",
+      "too_large": "ไฟล์ใหญ่เกินกว่าจะอ่าน",
+      "parse_failed": "อ่านไฟล์ไม่สำเร็จ"
     },
     "surface": {
       "title": "สิ่งที่โครงการนี้เปิดให้โครงการอื่น",
@@ -12418,7 +12421,20 @@
       "latest": "รุ่นล่าสุด",
       "linked": "ความเชื่อมโยง",
       "openNote": "โครงการนี้เปิดให้โครงการอื่นใช้ไลบรารี หัวหน้าโครงการของคุณเชื่อมโยงได้ทันทีจากแท็บความเชื่อมโยง",
-      "openProject": "เปิดแท็บความเชื่อมโยง"
-    }
+      "openProject": "เปิดแท็บความเชื่อมโยง",
+      "source": {
+        "detected": "พบใน repository",
+        "manual": "ระบุเอง"
+      },
+      "alsoBy": "โครงการอื่นที่เผยแพร่ชื่อเดียวกัน: {names}"
+    },
+    "claim": {
+      "package_detected": "พบแพ็กเกจใน repository ของโครงการนั้น",
+      "package_manual": "หัวหน้าโครงการนั้นระบุแพ็กเกจเอง",
+      "repo_url": "ชี้ไปที่ repository ของโครงการนั้น",
+      "app_host": "ที่อยู่ตรงกับ URL ของระบบหรือ environment ของโครงการนั้น"
+    },
+    "claimedBecause": "แนะนำเพราะ{how}",
+    "alsoClaimedBy": "โครงการอื่นก็อ้างว่าเป็นเจ้าของ: {names} ตรวจสอบก่อนเชื่อมโยง"
   }
 }
