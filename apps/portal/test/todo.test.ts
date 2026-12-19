@@ -10,6 +10,7 @@ import {
   stepChange,
   taskCrumbs,
   todoCounts,
+  teamNews,
   todoProjects,
   visibleRows,
   waitingOf,
@@ -49,15 +50,41 @@ const todo = (over: Partial<Todo> = {}): Todo => ({
   awaitingAdvance: [item({ id: 'w3', projectId: 'p2' })],
   workItems: {},
   projectNames: { p1: 'ระบบนัด', p2: 'Data Warehouse' },
+  withOthers: [task({ id: 'o1', projectId: 'p2', projectName: 'Data Warehouse' })],
+  team: {},
   ...over,
 })
 
 describe('todoCounts', () => {
-  it('counts decisions (proposals + items to advance), confirmations and my tasks', () => {
-    expect(todoCounts(todo(), null)).toEqual({ all: 6, decisions: 3, confirmations: 2, mine: 1 })
+  it('counts decisions (proposals + items to advance), confirmations, my tasks and tasks with others (1.106.0)', () => {
+    expect(todoCounts(todo(), null)).toEqual({ all: 7, decisions: 3, confirmations: 2, mine: 1, team: 1 })
   })
   it('counts only rows of the chosen project; project-less proposals drop out', () => {
-    expect(todoCounts(todo(), 'p2')).toEqual({ all: 2, decisions: 1, confirmations: 1, mine: 0 })
+    expect(todoCounts(todo(), 'p2')).toEqual({ all: 3, decisions: 1, confirmations: 1, mine: 0, team: 1 })
+    expect(todoCounts(todo(), 'p1')).toMatchObject({ team: 0 })
+  })
+})
+
+describe('working with others (1.106.0)', () => {
+  it('its tab keeps only the tasks I am a teammate on, and the project filter applies', () => {
+    const v = filterTodo(todo(), { tab: 'team', projectId: null })
+    expect(v.team.map(t => t.id)).toEqual(['o1'])
+    expect(v.mine).toEqual([])
+    expect(v.confirmations).toEqual([])
+    expect(v.decisions).toEqual([])
+    expect(filterTodo(todo(), { tab: 'mine', projectId: null }).team).toEqual([])
+    expect(filterTodo(todo(), { tab: 'all', projectId: 'p1' }).team).toEqual([])
+  })
+  it('its projects join the project filter', () => {
+    expect(todoProjects(todo({ projectNames: {} })).map(p => p.id)).toContain('p2')
+  })
+  it('says what is new since I last looked, or nothing', () => {
+    const t = (k: string, p?: Record<string, unknown>) => `${k}${p ? JSON.stringify(p) : ''}`
+    const info = (events: number, versions: number, names: string[]) => ({ ownerId: null, ownerName: 'ภัทรา', note: null, addedByName: null, keptUntil: null, seenAt: null, news: { events, versions, names, lastAt: null } })
+    expect(teamNews(undefined, t)).toBeNull()
+    expect(teamNews(info(0, 0, []), t)).toBeNull()
+    expect(teamNews(info(3, 0, []), t)).toBe('todo.team.newEvents{"n":3}')
+    expect(teamNews(info(2, 1, ['ภัทรา', 'สมชาย', 'a', 'b']), t)).toBe('todo.team.newEvents{"n":2} · todo.team.newVersions{"n":1} · todo.team.by{"names":"ภัทรา, สมชาย, a"}')
   })
 })
 

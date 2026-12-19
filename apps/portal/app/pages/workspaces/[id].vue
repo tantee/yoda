@@ -76,6 +76,7 @@ async function loadDiff(n: number) {
   }
 }
 /** A fresh view from core; the screen follows the newest version unless an older one is being looked at (or `jump`). */
+let seenSent = false
 function take(v: WorkspaceFullView, jump = false) {
   const follow = jump || !view.value || viewing.value === view.value.headN || v.line !== line.value
   // 1.98.0: a newer version made by someone else says so (the changes are marked as every new version's are).
@@ -87,6 +88,11 @@ function take(v: WorkspaceFullView, jump = false) {
   view.value = v
   present.value = v.present ?? []
   line.value = v.line ?? null
+  // 1.106.0: a teammate looked at the task's work: the to-do list's "new since" starts again from here (once a visit).
+  if (v.access === 'teammate' && v.taskId && !seenSent) {
+    seenSent = true
+    void api(`/tasks/${v.taskId}/team/seen`, { method: 'POST' }).catch(() => {})
+  }
   if (follow) {
     viewing.value = v.headN
     void loadDiff(v.headN)

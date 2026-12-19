@@ -1,17 +1,21 @@
 <script setup lang="ts">
-import type { TaskWithContext, TodoWorkItem } from '@yoda/shared'
+import type { TaskWithContext, TodoTeamInfo, TodoWorkItem } from '@yoda/shared'
 import { localized } from '~/utils/localized'
-import { groupRows, type TodoGroupBy } from '~/utils/todo'
+import { groupRows, teamNews, type TodoGroupBy } from '~/utils/todo'
+import { initials, teamColour } from '~/utils/workspaceTeam'
 
 /**
  * The To-do task tables (proposal §8.2, §6.3): "waiting for your confirmation" (what it waits for + actions) or
  * "my tasks" (state + due date). 1.102.0: each row leads with where the task comes from (the project's mark, its stream
  * or phase, the work item) and then the step to do; rows group by project or work item on request. Stacked rows when
- * `stacked`.
+ * `stacked`. 1.106.0: "working with others" (`team`): the owner and the part given to me, and what is new since I
+ * last looked.
  */
 const props = defineProps<{
   rows: TaskWithContext[]
-  mode: 'confirmations' | 'mine'
+  mode: 'confirmations' | 'mine' | 'team'
+  /** `team` mode: the owner, my part and what is new, by task id. */
+  team?: Record<string, TodoTeamInfo>
   items: Record<string, TodoWorkItem>
   stacked?: boolean
   busyId?: string | null
@@ -43,6 +47,8 @@ const stepName = (task: TaskWithContext) => {
   return name === localized(task.title, locale.value) ? '' : name
 }
 const groupItem = (key: string) => props.items[key]
+const infoOf = (task: TaskWithContext) => props.team?.[task.id]
+const newsOf = (task: TaskWithContext) => teamNews(infoOf(task), t)
 </script>
 
 <template>
@@ -54,8 +60,10 @@ const groupItem = (key: string) => props.items[key]
           <th>{{ t('todo.cols.origin') }}</th>
           <th class="task-rows__step">{{ t('todo.cols.progress') }}</th>
           <th v-if="mode === 'confirmations'">{{ t('todo.cols.waiting') }}</th>
+          <th v-else-if="mode === 'team'">{{ t('todo.team.cols.owner') }}</th>
           <th v-else>{{ t('todo.cols.state') }}</th>
-          <th class="text-right">{{ mode === 'confirmations' ? t('todo.cols.actions') : t('todo.cols.due') }}</th>
+          <th v-if="mode === 'team'">{{ t('todo.team.cols.news') }}</th>
+          <th v-else class="text-right">{{ mode === 'confirmations' ? t('todo.cols.actions') : t('todo.cols.due') }}</th>
         </tr>
       </thead>
       <tbody v-for="g in groups" :key="g.key" :data-testid="by === 'none' ? undefined : `todo-group-${g.key}`">
@@ -102,6 +110,15 @@ const groupItem = (key: string) => props.items[key]
             <StepTrack v-if="itemOf(task)?.steps.length" :steps="itemOf(task)!.steps" compact class="task-rows__track" />
           </td>
           <td v-if="mode === 'confirmations'"><TodoWaiting :task="task" @retried="emit('retried')" /></td>
+          <td v-else-if="mode === 'team'" class="task-rows__team" data-testid="todo-team-owner">
+            <div class="task-rows__owner">
+              <span class="task-rows__avatar" :style="{ background: teamColour(infoOf(task)?.ownerId) }" aria-hidden="true">{{ initials(infoOf(task)?.ownerName) }}</span>
+              <span>{{ infoOf(task)?.ownerName ?? t('task.unassigned') }}</span>
+            </div>
+            <div v-if="infoOf(task)?.note" class="task-rows__part" :title="infoOf(task)!.note!" data-testid="todo-team-part">
+              <v-icon icon="mdi-puzzle-outline" size="13" aria-hidden="true" /><span>{{ infoOf(task)!.note }}</span>
+            </div>
+          </td>
           <td v-else><StatusChip kind="task" :value="task.state" /></td>
           <td v-if="mode === 'confirmations'" class="text-right task-rows__actions">
             <template v-if="confirmable(task)">
@@ -109,6 +126,11 @@ const groupItem = (key: string) => props.items[key]
               <v-btn color="primary" size="small" :loading="busyId === task.id" data-testid="confirm-btn" @click="emit('confirm', task)">{{ t('todo.confirm') }}</v-btn>
             </template>
             <v-btn v-else variant="outlined" size="small" data-testid="assign-open-btn" @click="emit('assign', task)">{{ t('todo.assignPerson') }}</v-btn>
+          </td>
+          <td v-else-if="mode === 'team'" class="task-rows__news" data-testid="todo-team-news">
+            <span v-if="newsOf(task)" class="task-rows__new"><span class="task-rows__dot" aria-hidden="true" />{{ newsOf(task) }}</span>
+            <span v-else class="text-medium-emphasis">{{ t('todo.team.nothingNew') }}</span>
+            <div class="text-caption text-medium-emphasis tabular-nums">{{ due(task) }}</div>
           </td>
           <td v-else class="text-right text-body-2 text-medium-emphasis tabular-nums task-rows__due">{{ due(task) }}</td>
         </tr>
@@ -147,10 +169,20 @@ const groupItem = (key: string) => props.items[key]
               <PriorityMark :priority="task.workItemPriority" data-testid="priority-chip" />
               <StepTrack v-if="itemOf(task)?.steps.length" :steps="itemOf(task)!.steps" compact />
               <TodoWaiting v-if="mode === 'confirmations'" :task="task" @retried="emit('retried')" />
+              <template v-else-if="mode === 'team'">
+                <span class="task-rows__owner" data-testid="todo-team-owner">
+                  <span class="task-rows__avatar" :style="{ background: teamColour(infoOf(task)?.ownerId) }" aria-hidden="true">{{ initials(infoOf(task)?.ownerName) }}</span>{{ t('todo.team.ownerIs', { name: infoOf(task)?.ownerName ?? t('task.unassigned') }) }}
+                </span>
+                <span v-if="newsOf(task)" class="task-rows__new" data-testid="todo-team-news"><span class="task-rows__dot" aria-hidden="true" />{{ newsOf(task) }}</span>
+                <span v-if="due(task)" class="tabular-nums">{{ due(task) }}</span>
+              </template>
               <template v-else>
                 <StatusChip kind="task" :value="task.state" />
                 <span v-if="due(task)" class="tabular-nums">{{ due(task) }}</span>
               </template>
+            </div>
+            <div v-if="mode === 'team' && infoOf(task)?.note" class="task-rows__part mt-2" data-testid="todo-team-part">
+              <v-icon icon="mdi-puzzle-outline" size="13" aria-hidden="true" /><span>{{ infoOf(task)!.note }}</span>
             </div>
             <div v-if="mode === 'confirmations'" class="task-rows__stack-actions">
               <template v-if="confirmable(task)">
@@ -204,4 +236,19 @@ a.task-rows__group-title:hover { text-decoration: underline; }
 .task-rows__stack section:first-child .task-rows__group-head--stack + .task-rows__list .task-rows__item:first-child { border-top: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); }
 .task-rows__meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-top: 8px; color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity)); }
 .task-rows__stack-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
+.task-rows__team { min-width: 180px; max-width: 280px; padding-top: 10px !important; padding-bottom: 10px !important; }
+.task-rows__owner { display: inline-flex; align-items: center; gap: 6px; font-size: .875rem; }
+.task-rows__avatar {
+  flex: none; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 50%;
+  color: #fff; font-size: 10px; font-weight: 600; user-select: none;
+}
+.task-rows__part {
+  display: flex; align-items: flex-start; gap: 4px; margin-top: 4px; padding: 2px 8px; border-radius: 4px; max-width: 100%;
+  font-size: .75rem; line-height: 1.45; color: rgb(var(--v-theme-on-surface)); background: rgba(var(--v-theme-on-surface), .05);
+  overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+}
+.task-rows__part .v-icon { margin-top: 2px; margin-right: 2px; color: rgb(var(--v-theme-primary)); }
+.task-rows__news { min-width: 170px; font-size: .8125rem; }
+.task-rows__new { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; color: rgb(var(--v-theme-primary)); }
+.task-rows__dot { width: 8px; height: 8px; border-radius: 50%; background: rgb(var(--v-theme-primary)); flex: none; }
 </style>
