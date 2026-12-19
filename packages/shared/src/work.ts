@@ -1158,6 +1158,16 @@ export const EventType = z.enum([
    * triage (`work_item.intake_by_triage`, payload `{ requestId, triagedBy }`).
    */
   'request.filed', 'request.edited', 'request.state_changed', 'request.asked', 'request.answered', 'request.converted', 'work_item.intake_by_triage',
+  /**
+   * Work across projects phase A (1.105.0, docs/design/2026-12-19-cross-project.md §11): a relation's life, recorded on
+   * both projects' timelines (payload `{ relationId, kind, consumerProjectId, providerProjectId, otherProjectId }`;
+   * the reason as the event reason): Yoda suggested it from the repositories, the consumer's PM dismissed it or
+   * declared it (`proposed`, or `activated` at once for a library open to consumers), the provider's PM accepted
+   * (`activated`) or declined it, either side ended it, the provider's PM changed its contacts. `surface.updated`: a
+   * PM changed what the project publishes or its directory settings (payload `{ fields }`).
+   */
+  'relation.suggested', 'relation.dismissed', 'relation.proposed', 'relation.activated', 'relation.declined', 'relation.ended', 'relation.contacts_changed',
+  'surface.updated',
 ])
 export type EventType = z.infer<typeof EventType>
 

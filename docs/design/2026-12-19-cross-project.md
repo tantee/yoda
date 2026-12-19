@@ -1,6 +1,6 @@
 # Work across projects: relations, requirements to another project, waiting on it, and asking it (proposal)
 
-Status: **proposal, waiting for the owner's decisions (§16).** No code yet. Based on main at 1.100.3.
+Status: **approved 2026-12-19 (D1–D14 as recommended, option a). Phase A built in 1.105.0** (relations, the surface, suggestions from the repositories, the project directory, `find_projects`). Based on main at 1.100.3.
 
 Owner request (2026-12-19): "Now in one project we can have multiple repos, that makes sense for frontend and backend.
 But library/package projects we build to share among projects, like @ramathibodi/nuxt-commons and rama-spring-boot,
