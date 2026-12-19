@@ -43,6 +43,7 @@ import { queueDueImports, runImport } from '../infra/collect.js'
 import { infraReminders } from '../infra/alerts.js'
 import { prunePreviousFacts } from '../infra/ssh/facts.js'
 import { credentialReminders } from '../infra/ssh/reminders.js'
+import { summariseRun } from '../infra/ssh/ops-summary.js'
 import { maintainConversation } from '../secretary/memory.js'
 import { postAgentResult } from '../secretary/agent-result.js'
 import { suggestSteps } from '../workflow/adaptive.js'
@@ -86,6 +87,10 @@ export async function registerJobHandlers(deps: Pick<AppDeps, 'db' | 'ai' | 'bus
   await deps.jobs.work('secretary-chat', (run) => secretaryChat(deps, run))
   await deps.jobs.work('secretary-event', (run) => secretaryEvent(deps, run))
   await deps.jobs.work('chat-maintain', (run) => maintainConversation(deps, run))
+  // Server operations phase 2 (1.104.0): the AI's summary of a run that ended.
+  await deps.jobs.work('infra-ops-summary', async (run) => {
+    await summariseRun(deps, run.id)
+  })
   await deps.jobs.work('chat-agent-result', async (run) => {
     await postAgentResult(deps, run)
   })

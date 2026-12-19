@@ -1,0 +1,550 @@
+import { createHash } from 'node:crypto'
+import {
+  MASK,
+  OPS_BACKUP_DIR,
+  OPS_OUTPUT_MAX,
+  OPS_REBOOT_WAIT_MINUTES,
+  canonicalJson,
+  commandProblem,
+  findSecret,
+  maskValues,
+  planProblems,
+  protectedWritePath,
+  stepHosts,
+  type BundleHost,
+  type OpsCheck,
+  type OpsHostResult,
+  type OpsJob,
+  type OpsPhase,
+  type OpsProgressInput,
+  type OpsStep,
+  type OpsStepResult,
+  type OpsStepStatus,
+  type ReportSshJobInput,
+  type ResolvedPlan,
+} from '@yoda/shared'
+import { shQuote, type RunResult } from './exec.js'
+import { connectHost, inBatches, reason, seenFingerprint, type Connected, type SshJobDeps } from './jobs.js'
+
+/**
+ * Plans on this infra runner (phase 2, §5, §7): a dry run (`ops_check`, every step in check mode) or one batch of an
+ * approved plan (`ops_run`). No model here: every command is rendered by this file from the typed step catalogue in
+ * `@yoda/shared`; the only text taken as is, a free `command`, is checked against the refused lists again here. The
+ * plan hash is recomputed and must match. Every byte that leaves is masked: the exact values opened for the job (and
+ * their encodings), then lines that still look like a secret.
+ */
+
+export type OpsDeps = SshJobDeps & {
+  /** Sends finished steps and the step each host is on; answers whether the job still stands. */
+  progress?: (input: OpsProgressInput) => Promise<{ active: boolean }>
+  /** Waits (tests pass a fast clock). */
+  sleep?: (ms: number) => Promise<void>
+  /** How long a reboot may take before the host counts as not back. */
+  rebootWaitMs?: number
+}
+
+const sleepFor = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
+
+// ---------------------------------------------------------------------------------------------------------------
+// Masking and diffs
+// ---------------------------------------------------------------------------------------------------------------
+
+/** Lines that name a secret in a config file (§4.4, as the `web` facts): hidden from diffs whatever their value. */
+const SENSITIVE_LINE = /(password|passwd|secret|token|api[_-]?key|private[_-]?key|auth_basic_user_file|authorization|ssl_certificate_key|credential)/i
+
+/** The exact values opened for the job (and their encodings), then lines that still look like a secret; capped. */
+export function maskOutput(text: string, secrets: readonly string[], max = OPS_OUTPUT_MAX): string {
+  const masked = maskValues(text, secrets)
+    .split('\n')
+    .map((line) => (line.length > 2 && findSecret(line) ? '[hidden: looks like a secret]' : line))
+    .join('\n')
+  return masked.length > max ? `${masked.slice(0, max)}\n[… cut at ${Math.round(max / 1024)} KB]` : masked
+}
+
+const diffLine = (prefix: string, line: string) => `${prefix}${SENSITIVE_LINE.test(line) ? '[hidden line: names a secret]' : line}`
+
+/**
+ * A unified diff of two texts: the common head and tail trimmed, the middle shown as one hunk with 3 lines of
+ * context. Enough for config files; lines that name a secret are hidden on both sides.
+ */
+export function unifiedDiff(path: string, before: string | null, after: string): string {
+  const a = before === null ? [] : before.split('\n')
+  const b = after.split('\n')
+  let head = 0
+  while (head < a.length && head < b.length && a[head] === b[head]) head++
+  let tail = 0
+  while (tail < a.length - head && tail < b.length - head && a[a.length - 1 - tail] === b[b.length - 1 - tail]) tail++
+  if (head === a.length && head === b.length) return ''
+  const ctx = 3
+  const from = Math.max(0, head - ctx)
+  const aEnd = a.length - tail
+  const bEnd = b.length - tail
+  const aTo = Math.min(a.length, aEnd + ctx)
+  const bTo = Math.min(b.length, bEnd + ctx)
+  const out = [`--- ${before === null ? '/dev/null' : path}`, `+++ ${path}`, `@@ -${from + 1},${aTo - from} +${from + 1},${bTo - from} @@`]
+  for (let i = from; i < head; i++) out.push(diffLine(' ', a[i]!))
+  for (let i = head; i < aEnd; i++) out.push(diffLine('-', a[i]!))
+  for (let i = head; i < bEnd; i++) out.push(diffLine('+', b[i]!))
+  for (let i = aEnd; i < aTo; i++) out.push(diffLine(' ', a[i]!))
+  return out.join('\n')
+}
+
+/** `file.edit`: the text with the block between the YODA markers put in (at the end when new) or taken out. */
+export function blockEdit(text: string, marker: string, block: string, state: 'present' | 'absent', comment: string): string {
+  const begin = `${comment} BEGIN YODA ${marker}`
+  const end = `${comment} END YODA ${marker}`
+  const lines = text.split('\n')
+  const b = lines.indexOf(begin)
+  const e = b >= 0 ? lines.indexOf(end, b + 1) : -1
+  const body = block.replace(/\n+$/, '').split('\n')
+  if (b >= 0 && e >= 0) {
+    const replaced = state === 'present' ? [begin, ...body, end] : []
+    return [...lines.slice(0, b), ...replaced, ...lines.slice(e + 1)].join('\n')
+  }
+  if (state === 'absent') return text
+  const trailing = text.endsWith('\n') || text === ''
+  const base = trailing ? text : `${text}\n`
+  return `${base}${[begin, ...body, end].join('\n')}\n`
+}
+
+const sha256 = (t: string) => createHash('sha256').update(t, 'utf8').digest('hex')
+
+// ---------------------------------------------------------------------------------------------------------------
+// One host's session: commands as the login or as root
+// ---------------------------------------------------------------------------------------------------------------
+
+type HostCtx = {
+  h: BundleHost
+  c: Connected
+  /** Runs a script as root (root login, sudo without a password, or sudo with the sealed password on stdin). */
+  root: (script: string, timeoutMs?: number) => Promise<RunResult>
+  user: (script: string, timeoutMs?: number) => Promise<RunResult>
+  /** Files written in this run (newest last), for the automatic file rollback (§7.4). */
+  written: { path: string; backup: string | null }[]
+  reloaded: string[]
+  failedBefore: string[] | null
+}
+
+/** The prefix that makes a script run as root for this host's login (never a password on a command line). */
+export function becomeCommand(h: Pick<BundleHost, 'sudoMode' | 'login'>, script: string, hasSudoPassword: boolean): { command: string; stdinPassword: boolean } | null {
+  const sh = `/bin/sh -c ${shQuote(`LC_ALL=C; export LC_ALL; ${script}`)}`
+  if (h.login.loginUser === 'root' || h.sudoMode === 'root') return { command: sh, stdinPassword: false }
+  if (h.sudoMode === 'nopasswd') return { command: `sudo -n ${sh}`, stdinPassword: false }
+  if (h.sudoMode === 'password' && hasSudoPassword) return { command: `sudo -S -p '' ${sh}`, stdinPassword: true }
+  return null
+}
+
+function hostCtx(h: BundleHost, c: Connected): HostCtx {
+  return {
+    h,
+    c,
+    root: async (script, timeoutMs = 600_000) => {
+      const b = becomeCommand(h, script, !!c.sudoPassword)
+      if (!b) return { code: 126, stdout: '', stderr: 'this login cannot become root', timedOut: false }
+      return c.session.exec(b.command, { stdin: b.stdinPassword && c.sudoPassword ? `${c.sudoPassword}\n` : undefined, timeoutMs })
+    },
+    user: (script, timeoutMs = 600_000) => c.session.exec(`/bin/sh -c ${shQuote(`LC_ALL=C; export LC_ALL; ${script}`)}`, { timeoutMs }),
+    written: [],
+    reloaded: [],
+    failedBefore: null,
+  }
+}
+
+type StepOutcome = { status: OpsStepStatus; exitCode: number | null; changed: boolean | null; command: string; output: string; diff: string | null; note: string | null }
+
+const both = (r: RunResult) => [r.stdout, r.stderr].filter(Boolean).join(r.stdout && r.stderr ? '\n--- stderr ---\n' : '')
+const done = (r: RunResult, command: string, extra: Partial<StepOutcome> = {}): StepOutcome => ({
+  status: r.code === 0 ? (extra.changed ? 'changed' : 'ok') : 'failed',
+  exitCode: r.timedOut ? null : r.code,
+  changed: extra.changed ?? null,
+  command,
+  output: `${both(r)}${r.timedOut ? '\n[timed out]' : ''}`,
+  diff: extra.diff ?? null,
+  note: extra.note ?? (r.timedOut ? 'timed out' : null),
+})
+
+const APT_ENV = 'DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l; export DEBIAN_FRONTEND NEEDRESTART_MODE;'
+const APT_OPTS = '-q -o DPkg::Lock::Timeout=120'
+const KEEP_CONFIG = '-o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold'
+
+/** `N upgraded, M newly installed, K to remove` from apt-get (simulated or real). */
+export function aptCounts(out: string): { upgraded: number; installed: number; removed: number } | null {
+  const m = /(\d+) upgraded, (\d+) newly installed, (\d+) to remove/.exec(out)
+  return m ? { upgraded: Number(m[1]), installed: Number(m[2]), removed: Number(m[3]) } : null
+}
+
+/** The packages a simulated upgrade would change (`Inst name [old] (new …)`). */
+export function aptSimulated(out: string): string[] {
+  return [...out.matchAll(/^Inst (\S+)/gm)].map((m) => m[1]!)
+}
+
+const pkgList = (p: string[] | undefined) => (p?.length ? ` ${p.map(shQuote).join(' ')}` : '')
+
+/** Reads a file for a diff: its owner, group, mode and content (at most 1 MB), or that it is missing. */
+async function readFile(x: HostCtx, path: string): Promise<{ ok: true; exists: boolean; content: string; meta: string } | { ok: false; r: RunResult }> {
+  const q = shQuote(path)
+  const r = await x.root(`if [ -f ${q} ]; then s=$(wc -c < ${q}); if [ "$s" -gt 1048576 ]; then echo @@toolarge@@; exit 0; fi; echo "@@exists@@ $(stat -c '%U %G %a' -- ${q})"; cat -- ${q}; elif [ -e ${q} ]; then echo @@notafile@@; else echo @@missing@@; fi`, 60_000)
+  if (r.code !== 0) return { ok: false, r }
+  const nl = r.stdout.indexOf('\n')
+  const first = nl >= 0 ? r.stdout.slice(0, nl) : r.stdout
+  if (first.startsWith('@@missing@@')) return { ok: true, exists: false, content: '', meta: '' }
+  if (first.startsWith('@@exists@@')) return { ok: true, exists: true, content: r.stdout.slice(nl + 1), meta: first.slice(11).trim() }
+  return { ok: false, r: { ...r, code: 3, stderr: first.includes('toolarge') ? 'the file is larger than 1 MB' : 'the path is not a regular file' } }
+}
+
+/** Writes `content` to `path` as root: backup first, a temp file in the same folder, owner and mode, then a rename. */
+function writeScript(path: string, content: string, opts: { backupDir: string; expectSha: string | null; owner: string | null; group: string | null; mode: string | null }): string {
+  const q = shQuote(path)
+  const b64 = Buffer.from(content, 'utf8').toString('base64')
+  return [
+    'set -e',
+    'umask 077',
+    `P=${q}`,
+    `B=${shQuote(opts.backupDir)}`,
+    opts.expectSha ? `if [ -e "$P" ] && [ "$(sha256sum < "$P" | cut -d' ' -f1)" != ${shQuote(opts.expectSha)} ]; then echo 'the file changed since it was read' >&2; exit 3; fi` : `if [ -e "$P" ]; then echo 'the file appeared since it was read' >&2; exit 3; fi`,
+    'if [ -e "$P" ]; then mkdir -p -- "$B"; cp -a --parents -- "$P" "$B/"; echo "backup: $B$P"; fi',
+    'D=$(dirname -- "$P"); mkdir -p -- "$D"',
+    'T=$(mktemp "$D/.yoda-XXXXXX")',
+    `printf '%s' ${shQuote(b64)} | base64 -d > "$T"`,
+    opts.owner ? `chown ${shQuote(`${opts.owner}:${opts.group ?? opts.owner}`)} "$T"` : 'if [ -e "$P" ]; then chown --reference="$P" "$T"; fi',
+    opts.mode ? `chmod ${shQuote(opts.mode)} "$T"` : 'if [ -e "$P" ]; then chmod --reference="$P" "$T"; else chmod 0644 "$T"; fi',
+    'mv -f -- "$T" "$P"',
+    'echo "written: $P"',
+  ].join('\n')
+}
+
+/** What a written file looks like in the log: the script without the content. */
+const writeDisplay = (path: string, bytes: number) => `write ${path} (${bytes} bytes from the plan; backed up first)`
+
+// ---------------------------------------------------------------------------------------------------------------
+// The step catalogue, rendered (check mode and run mode)
+// ---------------------------------------------------------------------------------------------------------------
+
+async function runStep(x: HostCtx, s: OpsStep, mode: 'check' | 'run', ctx: { backupRoot: string; deps: OpsDeps; rebootLock: () => Promise<() => void> }): Promise<StepOutcome> {
+  const backupDir = `${ctx.backupRoot}/${s.id}`
+  switch (s.kind) {
+    case 'apt.update': {
+      const cmd = `apt-get ${APT_OPTS} update`
+      if (mode === 'check') return { status: 'ok', exitCode: null, changed: null, command: cmd, output: '', diff: null, note: 'runs in the real run only (refreshes the package lists)' }
+      return done(await x.root(`${APT_ENV} ${cmd}`, 600_000), cmd, { changed: true })
+    }
+    case 'apt.upgrade':
+    case 'apt.full-upgrade': {
+      const verb = s.kind === 'apt.full-upgrade' ? 'full-upgrade' : s.params.packages?.length ? 'install --only-upgrade' : 'upgrade'
+      const pkgs = s.kind === 'apt.upgrade' ? pkgList(s.params.packages) : ''
+      if (mode === 'check') {
+        const cmd = `apt-get -s -o Debug::NoLocking=1 ${verb}${pkgs}`
+        const r = await x.root(cmd, 300_000)
+        const counts = aptCounts(r.stdout)
+        const names = aptSimulated(r.stdout)
+        const note = counts ? `${counts.upgraded} to upgrade${counts.installed ? `, ${counts.installed} new` : ''}${counts.removed ? `, ${counts.removed} to remove` : ''}${names.length ? `: ${names.slice(0, 15).join(' ')}${names.length > 15 ? ' …' : ''}` : ''}` : null
+        return done(r, cmd, { changed: counts ? counts.upgraded + counts.installed + counts.removed > 0 : null, note })
+      }
+      const cmd = `apt-get ${APT_OPTS} -y ${KEEP_CONFIG} ${verb}${pkgs}`
+      const r = await x.root(`${APT_ENV} echo '## upgradable before'; apt list --upgradable 2>/dev/null; echo '## ${verb}'; ${cmd}; rc=$?; [ -f /var/run/reboot-required ] && echo '*** System restart required ***'; exit $rc`, 45 * 60_000)
+      const counts = aptCounts(r.stdout)
+      const reboot = r.stdout.includes('*** System restart required ***')
+      return done(r, cmd, { changed: counts ? counts.upgraded + counts.installed + counts.removed > 0 : true, note: `${counts ? `${counts.upgraded} upgraded` : ''}${reboot ? `${counts ? '; ' : ''}reboot required` : ''}` || null })
+    }
+    case 'apt.hold':
+    case 'apt.unhold': {
+      const held = await x.root('apt-mark showhold', 60_000)
+      if (held.code !== 0) return done(held, 'apt-mark showhold')
+      const now = new Set(held.stdout.split('\n').map((l) => l.trim()).filter(Boolean))
+      const change = s.params.packages.filter((p) => (s.kind === 'apt.hold' ? !now.has(p) : now.has(p)))
+      const cmd = `apt-mark ${s.kind === 'apt.hold' ? 'hold' : 'unhold'}${pkgList(s.params.packages)}`
+      if (mode === 'check' || !change.length) return { status: change.length ? 'changed' : 'ok', exitCode: 0, changed: change.length > 0, command: cmd, output: held.stdout, diff: null, note: change.length ? `would change: ${change.join(' ')}` : 'already as wanted' }
+      return done(await x.root(cmd, 120_000), cmd, { changed: true, note: change.join(' ') })
+    }
+    case 'file.backup': {
+      const paths = s.params.paths.map(shQuote).join(' ')
+      if (mode === 'check') {
+        const cmd = `ls -ld -- ${paths}`
+        const r = await x.root(`for p in ${paths}; do if [ -e "$p" ]; then ls -ld -- "$p"; else echo "missing: $p"; fi; done`, 60_000)
+        return done(r, cmd, { changed: false, note: /missing: /.test(r.stdout) ? 'some paths are missing (they are skipped)' : null })
+      }
+      const cmd = `cp -a --parents -- ${paths} ${backupDir}/`
+      const r = await x.root(`set -e; umask 077; B=${shQuote(backupDir)}; mkdir -p -- "$B"; for p in ${paths}; do if [ -e "$p" ]; then cp -a --parents -- "$p" "$B/"; else echo "missing: $p"; fi; done; echo "backup: $B"; du -sk -- "$B" | cut -f1 | sed 's/$/ KB/'; cd "$B" && find . -type f | head -n 200 | while read -r f; do sha256sum -- "$f"; done`, 600_000)
+      return done(r, cmd, { changed: true, note: `backup ${backupDir}` })
+    }
+    case 'file.write':
+    case 'file.edit': {
+      const path = s.params.path
+      if (protectedWritePath(path)) return { status: 'failed', exitCode: null, changed: false, command: `write ${path}`, output: 'refused on the runner: a protected path', diff: null, note: 'protected path' }
+      const cur = await readFile(x, path)
+      if (!cur.ok) return done(cur.r, `read ${path}`)
+      let next: string
+      if (s.kind === 'file.write') next = s.params.content
+      else {
+        if (!cur.exists) return { status: 'failed', exitCode: null, changed: false, command: `edit ${path}`, output: 'the file does not exist', diff: null, note: 'file not found' }
+        next = blockEdit(cur.content, s.params.marker, s.params.block, s.params.state, s.params.comment)
+      }
+      const [owner, group, fmode] = cur.meta.split(' ')
+      const wantMeta = s.kind === 'file.write' ? `${s.params.owner} ${s.params.group} ${s.params.mode.replace(/^0/, '')}` : cur.meta
+      const contentChanged = !cur.exists || cur.content !== next
+      const metaChanged = s.kind === 'file.write' && cur.exists && `${owner} ${group} ${fmode}` !== wantMeta
+      const diff = contentChanged ? unifiedDiff(path, cur.exists ? cur.content : null, next) : ''
+      const display = writeDisplay(path, Buffer.byteLength(next))
+      if (!contentChanged && !metaChanged) return { status: 'ok', exitCode: 0, changed: false, command: display, output: '', diff: null, note: 'already as wanted' }
+      if (mode === 'check') return { status: 'changed', exitCode: 0, changed: true, command: display, output: '', diff: diff || null, note: cur.exists ? (metaChanged && !contentChanged ? `owner or mode to ${wantMeta}` : 'would change the file') : 'would create the file' }
+      const script = writeScript(path, next, {
+        backupDir: `${backupDir}/files`,
+        expectSha: cur.exists ? sha256(cur.content) : null,
+        owner: s.kind === 'file.write' ? s.params.owner : null,
+        group: s.kind === 'file.write' ? s.params.group : null,
+        mode: s.kind === 'file.write' ? s.params.mode : null,
+      })
+      const r = await x.root(script, 120_000)
+      if (r.code === 0) x.written.push({ path, backup: cur.exists ? `${backupDir}/files${path}` : null })
+      return done(r, display, { changed: true, diff: diff || null, note: r.code === 3 ? 'the file changed since it was read (base changed)' : cur.exists ? `backup ${backupDir}/files${path}` : 'created' })
+    }
+    case 'config.test': {
+      const f = s.params.file ? shQuote(s.params.file) : ''
+      const cmd = {
+        nginx: 'nginx -t',
+        caddy: `caddy validate --config ${f}`,
+        haproxy: `haproxy -c -f ${f}`,
+        apache: 'apachectl configtest',
+        sshd: 'sshd -t',
+        compose: `docker compose -f ${f} config -q`,
+      }[s.params.tool]
+      const r = await x.root(`${cmd} 2>&1`, 120_000)
+      return done(r, cmd, { changed: false, note: mode === 'check' ? 'tests the files as they are now (the plan has not written them yet)' : null })
+    }
+    case 'service.reload':
+    case 'service.restart': {
+      const u = shQuote(s.params.unit)
+      const verb = s.kind === 'service.reload' ? 'reload' : 'restart'
+      if (mode === 'check') {
+        const cmd = `systemctl cat -- ${u}`
+        const r = await x.root(`systemctl cat -- ${u} >/dev/null && echo "unit found; now: $(systemctl is-active -- ${u})"`, 60_000)
+        return done(r, cmd, { changed: false, note: r.code === 0 ? `would ${verb}` : 'unit not found' })
+      }
+      const cmd = `systemctl ${verb} -- ${u}`
+      const r = await x.root(`${cmd} && systemctl is-active -- ${u}`, 300_000)
+      if (r.code === 0 && verb === 'reload') x.reloaded.push(s.params.unit)
+      return done(r, cmd, { changed: true })
+    }
+    case 'reboot': {
+      const cmd = 'systemctl reboot'
+      if (mode === 'check') return { status: 'not_checked', exitCode: null, changed: null, command: cmd, output: '', diff: null, note: 'a reboot is not dry-run; it runs one host at a time in the real run' }
+      // §8.4: one host at a time within the batch, then wait for SSH and a new boot id.
+      const release = await ctx.rebootLock()
+      try {
+        const before = await x.user('cat /proc/sys/kernel/random/boot_id', 30_000)
+        const bootId = before.stdout.trim()
+        const r = await x.root("nohup /bin/sh -c 'sleep 2; systemctl reboot || /sbin/reboot' >/dev/null 2>&1 &", 60_000)
+        if (r.code !== 0) return done(r, cmd)
+        const sleep = ctx.deps.sleep ?? sleepFor
+        const deadline = Date.now() + (ctx.deps.rebootWaitMs ?? OPS_REBOOT_WAIT_MINUTES * 60_000)
+        await sleep(15_000)
+        while (Date.now() < deadline) {
+          const now = await x.user('cat /proc/sys/kernel/random/boot_id', 20_000)
+          if (now.code === 0 && now.stdout.trim() && now.stdout.trim() !== bootId) {
+            return { status: 'changed', exitCode: 0, changed: true, command: cmd, output: 'rebooted; SSH is back', diff: null, note: 'back after reboot' }
+          }
+          await sleep(10_000)
+        }
+        return { status: 'failed', exitCode: null, changed: true, command: cmd, output: `not back within ${OPS_REBOOT_WAIT_MINUTES} minutes`, diff: null, note: 'not_back' }
+      } finally {
+        release()
+      }
+    }
+    case 'command': {
+      const why = commandProblem(s.params.command)
+      if (why) return { status: 'failed', exitCode: null, changed: false, command: s.params.command, output: `refused on the runner: ${why}`, diff: null, note: 'refused' }
+      if (mode === 'check') return { status: 'not_checked', exitCode: null, changed: null, command: s.params.command, output: '', diff: null, note: 'a free command cannot be dry-run' }
+      const r = s.params.asRoot ? await x.root(s.params.command, 30 * 60_000) : await x.user(s.params.command, 30 * 60_000)
+      return done(r, s.params.command, { changed: true })
+    }
+  }
+}
+
+/** Units that are failed now (the baseline for `no-new-failed-units`). */
+async function failedUnits(x: HostCtx): Promise<string[] | null> {
+  const r = await x.root("systemctl list-units --state=failed --no-legend --plain 2>/dev/null | awk '{print $1}'", 60_000)
+  return r.code === 0 ? r.stdout.split('\n').map((l) => l.trim()).filter(Boolean) : null
+}
+
+async function runCheck(x: HostCtx, c: OpsCheck): Promise<StepOutcome> {
+  switch (c.kind) {
+    case 'service.active': {
+      const cmd = `systemctl is-active -- ${shQuote(c.unit)}`
+      return done(await x.root(cmd, 60_000), cmd, { changed: false })
+    }
+    case 'port.listening': {
+      const cmd = `ss -H -lnt sport = :${c.port}`
+      const r = await x.root(`ss -H -lnt 'sport = :${c.port}' | grep -q . && echo listening`, 60_000)
+      return done(r, cmd, { changed: false })
+    }
+    case 'no-new-failed-units': {
+      const now = await failedUnits(x)
+      const cmd = 'systemctl list-units --state=failed'
+      if (!now) return { status: 'failed', exitCode: null, changed: false, command: cmd, output: 'could not list units', diff: null, note: null }
+      const fresh = now.filter((u) => !(x.failedBefore ?? []).includes(u))
+      return { status: fresh.length ? 'failed' : 'ok', exitCode: fresh.length ? 1 : 0, changed: false, command: cmd, output: now.join('\n'), diff: null, note: fresh.length ? `newly failed: ${fresh.join(' ')}` : 'no new failed units' }
+    }
+  }
+}
+
+/** §7.4: files written in this run are put back (newest first), then the units reloaded in this run are reloaded again. */
+async function rollbackFiles(x: HostCtx): Promise<StepOutcome> {
+  const lines: string[] = []
+  for (const w of [...x.written].reverse()) {
+    lines.push(w.backup ? `cp -a -- ${shQuote(w.backup)} ${shQuote(w.path)}` : `rm -f -- ${shQuote(w.path)}`)
+  }
+  for (const u of x.reloaded) lines.push(`systemctl reload -- ${shQuote(u)}`)
+  const cmd = lines.join('; ')
+  const r = await x.root(`set -e; ${cmd}`, 300_000)
+  return done(r, `restore ${x.written.length} file(s)${x.reloaded.length ? `, reload ${x.reloaded.join(' ')}` : ''}`, { changed: true, note: r.code === 0 ? 'files restored' : 'the automatic rollback failed: restore by hand from the backup' })
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// A job: every host of the dry run, or the hosts of one batch
+// ---------------------------------------------------------------------------------------------------------------
+
+/** The plan hash, as core computes it (sha256 of the canonical JSON). */
+export const planHash = (plan: ResolvedPlan) => sha256(canonicalJson(plan))
+
+/** Why this runner refuses the whole job, or null: the hash, the catalogue's own rules (checked again here). */
+export function opsJobProblem(job: OpsJob): string | null {
+  if (planHash(job.plan) !== job.planHash) return 'the plan does not match its hash'
+  const problems = planProblems({ ...job.plan, canary: job.plan.batches[0]?.[0], pauseBetween: job.plan.pauseBetween })
+  if (problems.length) return `the plan breaks the catalogue rules (${problems[0]!.reason})`
+  if (job.kind === 'ops_run' && !job.hosts.every((h) => job.plan.batches[job.batch]?.includes(h.assetId))) return 'a host is not in this batch'
+  if (!job.hosts.every((h) => job.plan.targets.includes(h.assetId))) return 'a host is not a target of the plan'
+  return null
+}
+
+export async function runOpsJob(deps: OpsDeps, job: OpsJob): Promise<Extract<ReportSshJobInput, { kind: 'ops_check' | 'ops_run' }>> {
+  const mode = job.kind === 'ops_check' ? 'check' : 'run'
+  const problem = opsJobProblem(job)
+  if (problem) {
+    deps.log(`yoda-runner: ssh ${job.kind} refused: ${problem}`)
+    return { jobId: job.id, kind: job.kind, ok: false, error: problem, hosts: [], steps: [] }
+  }
+  const unsent: OpsStepResult[] = []
+  let remoteStopped = false
+  let failedHost = false
+  const current = new Map<string, string>()
+  // Sends what finished and where each host is; the answer says whether to go on.
+  const report = async (results: OpsStepResult[]) => {
+    if (!deps.progress) {
+      unsent.push(...results)
+      if (deps.stillActive && !(await deps.stillActive().catch(() => false))) remoteStopped = true
+      return
+    }
+    try {
+      const { active } = await deps.progress({ jobId: job.id, steps: results, current: [...current].map(([assetId, stepId]) => ({ assetId, stepId })) })
+      if (!active) remoteStopped = true
+    } catch {
+      unsent.push(...results)
+    }
+  }
+  // One reboot at a time across the batch (§8.4).
+  let rebootChain = Promise.resolve()
+  const rebootLock = async () => {
+    let release!: () => void
+    const next = new Promise<void>((r) => (release = r))
+    const prev = rebootChain
+    rebootChain = prev.then(() => next)
+    await prev
+    return release
+  }
+  const root = `${OPS_BACKUP_DIR}/${job.kind === 'ops_run' ? job.runId : `check-${job.plan.planId}`}`
+
+  const hostResults = await inBatches(job.hosts, Math.max(1, Math.min(deps.parallel, 5)), async (h): Promise<OpsHostResult> => {
+    const result = (outcome: OpsHostResult['outcome'], error?: string): OpsHostResult => ({ assetId: h.assetId, outcome, ...(error ? { error: error.slice(0, 300) } : {}) })
+    if (mode === 'run' && (remoteStopped || failedHost)) return result('stopped', 'not started')
+    const opened = await connectHost(deps, h, mode === 'run' ? 3 * 3600 : 1800)
+    if (!opened.ok) {
+      if (mode === 'run') failedHost = true
+      const r = result(opened.outcome === 'partial' ? 'failed' : opened.outcome, opened.error)
+      if (opened.outcome === 'host_key_changed') r.seenFingerprint = await seenFingerprint(h, deps.tools)
+      return r
+    }
+    const x = hostCtx(h, opened.c)
+    const mask = (t: string) => maskOutput(t, x.c.secrets)
+    const record = (stepId: string, kind: string, phase: OpsPhase, started: Date, o: StepOutcome): OpsStepResult => ({
+      assetId: h.assetId,
+      stepId,
+      kind,
+      phase,
+      status: o.status,
+      exitCode: o.exitCode,
+      changed: o.changed,
+      command: mask(o.command).slice(0, 8000),
+      output: mask(o.output),
+      diff: o.diff === null ? null : mask(o.diff),
+      note: o.note ? mask(o.note).slice(0, 500) : null,
+      startedAt: started.toISOString(),
+      endedAt: new Date().toISOString(),
+    })
+    try {
+      if (mode === 'run' && job.plan.verify.some((c) => c.kind === 'no-new-failed-units')) x.failedBefore = await failedUnits(x)
+      const steps = job.plan.steps.filter((s) => stepHosts(s, job.plan.targets).includes(h.assetId))
+      let failure: string | null = null
+      let pending: OpsStepResult[] = []
+      for (const s of steps) {
+        current.set(h.assetId, s.id)
+        await report(pending)
+        pending = []
+        // Stop on first failure (another host failed) or a person's stop: this host starts nothing new.
+        if (mode === 'run' && (remoteStopped || failedHost)) return result('stopped', remoteStopped ? 'stopped by a person' : 'another host failed')
+        const started = new Date()
+        let o: StepOutcome
+        try {
+          o = await runStep(x, s, mode, { backupRoot: root, deps, rebootLock })
+        } catch (e) {
+          o = { status: 'failed', exitCode: null, changed: null, command: s.kind, output: reason(e), diff: null, note: null }
+        }
+        if (o.exitCode === 255 && /Permission denied|Connection|Host key/i.test(o.output)) o.note = o.note ?? 'the SSH connection failed'
+        pending.push(record(s.id, s.kind, mode, started, o))
+        if (o.status === 'failed') {
+          failure = `${s.id}: ${o.note ?? `exit ${o.exitCode ?? '?'}`}`
+          if (mode === 'run') {
+            failedHost = true
+            // §7.4: a failed config test or reload puts the files of this run back at once.
+            if ((s.kind === 'config.test' || s.kind === 'service.reload') && x.written.length) {
+              const rs = new Date()
+              pending.push(record('rollback', 'rollback', 'rollback', rs, await rollbackFiles(x)))
+            }
+            break
+          }
+        }
+      }
+      if (mode === 'run' && !failure) {
+        for (const [i, c] of job.plan.verify.entries()) {
+          const started = new Date()
+          const o = await runCheck(x, c)
+          pending.push(record(`verify-${i + 1}`, c.kind, 'verify', started, o))
+          if (o.status === 'failed') failure = failure ?? `verify-${i + 1}: ${o.note ?? 'failed'}`
+        }
+        if (failure) {
+          failedHost = true
+          if (x.reloaded.length && x.written.length) pending.push(record('rollback', 'rollback', 'rollback', new Date(), await rollbackFiles(x)))
+        }
+      }
+      current.delete(h.assetId)
+      await report(pending)
+      if (failure) {
+        const notBack = /not_back/.test(failure)
+        const based = /base changed/.test(failure)
+        return result(notBack ? 'not_back' : based ? 'base_changed' : 'failed', failure)
+      }
+      return result('ok')
+    } catch (e) {
+      if (mode === 'run') failedHost = true
+      return result('failed', reason(e))
+    } finally {
+      current.delete(h.assetId)
+      await x.c.session.close().catch(() => undefined)
+      x.c.secrets.length = 0
+    }
+  })
+  const skipped: OpsHostResult[] = job.skipped.map((s) => ({ assetId: s.assetId, outcome: s.outcome }))
+  return { jobId: job.id, kind: job.kind, ok: true, hosts: [...hostResults, ...skipped], steps: unsent.slice(0, 200) }
+}
+
+/** For tests: the mask placeholder. */
+export { MASK }

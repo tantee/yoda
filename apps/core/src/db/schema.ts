@@ -233,6 +233,13 @@ import {
   CredentialStatus,
   FactSet,
   SshJobKind,
+  ServerPlanStatus,
+  ServerRunStatus,
+  RunHostStatus,
+  OpsPhase,
+  OpsStepStatus,
+  OpsRisk,
+  type ResolvedPlan,
   SshJobStatus,
   SudoMode,
   type CredentialScope,
@@ -6201,6 +6208,8 @@ export const infraSshJobs = pgTable(
     conversationId: uuid('conversation_id').references(() => conversations.id, { onDelete: 'set null' }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     claimedAt: timestamp('claimed_at', { withTimezone: true }),
+    /** Phase 2: the last sign of life of a long job (a step reported, or the runner asked before a step). */
+    heartbeatAt: timestamp('heartbeat_at', { withTimezone: true }),
     finishedAt: timestamp('finished_at', { withTimezone: true }),
   },
   (t) => [
@@ -6271,5 +6280,152 @@ export const infraOpsAudit = pgTable(
     index('infra_ops_audit_at_idx').on(t.at),
     index('infra_ops_audit_credential_idx').on(t.credentialId, t.at),
     index('infra_ops_audit_asset_idx').on(t.assetId, t.at),
+  ],
+)
+
+// ---------------------------------------------------------------------------------------------------------------
+// Server operations phase 2 (1.104.0): plans of typed steps, approvals, runs and their per-host logs
+// ---------------------------------------------------------------------------------------------------------------
+
+/**
+ * A plan (§7.2): the resolved plan (targets, batches, steps, risks, approval rule) and its hash, the dry run's
+ * outcome and hash. Approvals sign both hashes. Rows are never deleted.
+ */
+export const serverPlans = pgTable(
+  'server_plans',
+  {
+    id: uuid('id').primaryKey(),
+    siteId: uuid('site_id')
+      .notNull()
+      .references(() => infraSites.id, { onDelete: 'restrict' }),
+    requestedBy: uuid('requested_by').references(() => people.id, { onDelete: 'set null' }),
+    conversationId: uuid('conversation_id').references(() => conversations.id, { onDelete: 'set null' }),
+    status: text('status').notNull().default('checking'),
+    plan: jsonb('plan').$type<ResolvedPlan>().notNull(),
+    planHash: text('plan_hash').notNull(),
+    risk: text('risk').notNull(),
+    assetIds: uuid('asset_ids').array().notNull(),
+    dryRunJobId: uuid('dry_run_job_id').references(() => infraSshJobs.id, { onDelete: 'set null' }),
+    /** Per host: the dry run's outcome (`{ assetId, outcome, error }`). */
+    dryRun: jsonb('dry_run').$type<{ assetId: string; outcome: string; error: string | null }[]>(),
+    dryRunHash: text('dry_run_hash'),
+    dryRunAt: timestamp('dry_run_at', { withTimezone: true }),
+    expiresAt: timestamp('expires_at', { withTimezone: true }),
+    error: text('error'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('server_plans_status_check', sql`${t.status} in (${list(ServerPlanStatus.options)})`),
+    check('server_plans_risk_check', sql`${t.risk} in (${list(OpsRisk.options)})`),
+    index('server_plans_assets_idx').using('gin', t.assetIds),
+    index('server_plans_requested_idx').on(t.requestedBy, t.createdAt),
+  ],
+)
+
+/** Who confirmed, approved or rejected a plan, and the plan and dry-run hashes they saw (append-only). */
+export const serverPlanApprovals = pgTable(
+  'server_plan_approvals',
+  {
+    id: bigserial('id', { mode: 'number' }).primaryKey(),
+    planId: uuid('plan_id')
+      .notNull()
+      .references(() => serverPlans.id, { onDelete: 'restrict' }),
+    personId: uuid('person_id').notNull(),
+    decision: text('decision').notNull(),
+    planHash: text('plan_hash').notNull(),
+    dryRunHash: text('dry_run_hash'),
+    /** What qualified them (`admin`, `OPS`, `PM`, `DEV`, `OWNER`, `requester`). */
+    roles: text('roles').array().notNull().default(sql`'{}'::text[]`),
+    blastRadiusAck: boolean('blast_radius_ack').notNull().default(false),
+    reason: text('reason'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('server_plan_approvals_decision_check', sql`${t.decision} in ('confirm', 'approve', 'reject')`),
+    index('server_plan_approvals_plan_idx').on(t.planId, t.createdAt),
+  ],
+)
+
+/** One run of an approved plan: batch by batch (§8.2), stop on first failure, the AI's summary at the end. */
+export const serverRuns = pgTable(
+  'server_runs',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    planId: uuid('plan_id')
+      .notNull()
+      .references(() => serverPlans.id, { onDelete: 'restrict' }),
+    status: text('status').notNull().default('queued'),
+    startedBy: uuid('started_by').references(() => people.id, { onDelete: 'set null' }),
+    batchIndex: integer('batch_index').notNull().default(0),
+    batchCount: integer('batch_count').notNull(),
+    jobId: uuid('job_id').references(() => infraSshJobs.id, { onDelete: 'set null' }),
+    summary: text('summary'),
+    summaryAt: timestamp('summary_at', { withTimezone: true }),
+    error: text('error'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    finishedAt: timestamp('finished_at', { withTimezone: true }),
+  },
+  (t) => [check('server_runs_status_check', sql`${t.status} in (${list(ServerRunStatus.options)})`), uniqueIndex('server_runs_plan_idx').on(t.planId)],
+)
+
+/** Each host of a run: its batch, status and outcome. */
+export const serverRunHosts = pgTable(
+  'server_run_hosts',
+  {
+    runId: uuid('run_id')
+      .notNull()
+      .references(() => serverRuns.id, { onDelete: 'restrict' }),
+    assetId: uuid('asset_id').notNull(),
+    batch: integer('batch').notNull(),
+    canary: boolean('canary').notNull().default(false),
+    status: text('status').notNull().default('waiting'),
+    outcome: text('outcome'),
+    error: text('error'),
+    currentStep: text('current_step'),
+    startedAt: timestamp('started_at', { withTimezone: true }),
+    finishedAt: timestamp('finished_at', { withTimezone: true }),
+  },
+  (t) => [
+    primaryKey({ columns: [t.runId, t.assetId] }),
+    check('server_run_hosts_status_check', sql`${t.status} in (${list(RunHostStatus.options)})`),
+    index('server_run_hosts_asset_idx').on(t.assetId),
+  ],
+)
+
+/**
+ * The per-host log (§7.1 step 7): every step of a dry run (`check`) or a run, masked on the runner and checked again
+ * here. Append-only: a step reported twice keeps its first row.
+ */
+export const serverRunSteps = pgTable(
+  'server_run_steps',
+  {
+    id: bigserial('id', { mode: 'number' }).primaryKey(),
+    planId: uuid('plan_id')
+      .notNull()
+      .references(() => serverPlans.id, { onDelete: 'restrict' }),
+    runId: uuid('run_id'),
+    jobId: uuid('job_id').notNull(),
+    assetId: uuid('asset_id').notNull(),
+    stepId: text('step_id').notNull(),
+    kind: text('kind').notNull(),
+    phase: text('phase').notNull(),
+    status: text('status').notNull(),
+    exitCode: integer('exit_code'),
+    changed: boolean('changed'),
+    command: text('command').notNull().default(''),
+    output: text('output').notNull().default(''),
+    diff: text('diff'),
+    note: text('note'),
+    startedAt: timestamp('started_at', { withTimezone: true }).notNull(),
+    endedAt: timestamp('ended_at', { withTimezone: true }).notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('server_run_steps_phase_check', sql`${t.phase} in (${list(OpsPhase.options)})`),
+    check('server_run_steps_status_check', sql`${t.status} in (${list(OpsStepStatus.options)})`),
+    uniqueIndex('server_run_steps_once_idx').on(t.jobId, t.assetId, t.stepId, t.phase),
+    index('server_run_steps_plan_idx').on(t.planId, t.assetId, t.id),
+    index('server_run_steps_run_idx').on(t.runId, t.assetId, t.id),
   ],
 )

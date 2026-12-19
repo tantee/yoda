@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { findSecret } from './infra.js'
+import { OPS_MAX_HOSTS, OpsHostResult, OpsStepResult, ResolvedPlan } from './infra-ssh-ops.js'
 
 /**
  * Server operations over SSH, phase 1 (docs/design/2026-12-19-infra-ssh-operations.md): sites, infra runner keys,
@@ -467,7 +468,8 @@ export type HostFactResult = z.infer<typeof HostFactResult>
 // Jobs the infra runner runs (no model on that machine)
 // ---------------------------------------------------------------------------------------------------------------
 
-export const SshJobKind = z.enum(['generate_key', 'scan_host_key', 'facts', 'reseal', 'test_login'])
+/** Phase 2 adds `ops_check` (a plan's dry run) and `ops_run` (one batch of an approved plan). */
+export const SshJobKind = z.enum(['generate_key', 'scan_host_key', 'facts', 'reseal', 'test_login', 'ops_check', 'ops_run'])
 export type SshJobKind = z.infer<typeof SshJobKind>
 export const SshJobStatus = z.enum(['queued', 'running', 'done', 'failed', 'cancelled'])
 export type SshJobStatus = z.infer<typeof SshJobStatus>
@@ -507,8 +509,24 @@ export const SshJob = z.discriminatedUnion('kind', [
   z.object({ id: uuid, kind: z.literal('facts'), sets: z.array(FactSet).min(1), hosts: z.array(BundleHost), skipped: z.array(z.object({ assetId: uuid, outcome: HostOutcome })) }),
   z.object({ id: uuid, kind: z.literal('test_login'), hosts: z.array(BundleHost), skipped: z.array(z.object({ assetId: uuid, outcome: HostOutcome })) }),
   z.object({ id: uuid, kind: z.literal('reseal'), credentials: z.array(BundleCredential).min(1), recipients: z.array(SealRecipient).min(1) }),
+  /**
+   * Phase 2: a plan's dry run (`ops_check`, every step in check mode) or one batch of an approved plan (`ops_run`).
+   * The runner recomputes `planHash` from `plan` and refuses a mismatch; it renders every step itself.
+   */
+  z.object({ id: uuid, kind: z.literal('ops_check'), plan: ResolvedPlan, planHash: z.string(), hosts: z.array(BundleHost), skipped: z.array(z.object({ assetId: uuid, outcome: OpsHostResult.shape.outcome })) }),
+  z.object({
+    id: uuid,
+    kind: z.literal('ops_run'),
+    runId: uuid,
+    batch: z.number().int().min(0),
+    plan: ResolvedPlan,
+    planHash: z.string(),
+    hosts: z.array(BundleHost),
+    skipped: z.array(z.object({ assetId: uuid, outcome: OpsHostResult.shape.outcome })),
+  }),
 ])
 export type SshJob = z.infer<typeof SshJob>
+export type OpsJob = Extract<SshJob, { kind: 'ops_check' | 'ops_run' }>
 
 export const RegisterRunnerKeyInput = z.object({ publicKey: z.string().regex(/^[A-Za-z0-9_-]{43}$/, 'a raw X25519 public key, base64url') })
 export type RegisterRunnerKeyInput = z.infer<typeof RegisterRunnerKeyInput>
@@ -539,6 +557,9 @@ export const ReportSshJobInput = z.discriminatedUnion('kind', [
     error: s(300).optional(),
     credentials: z.array(z.object({ id: uuid, seals: sealsOut })).max(200).default([]),
   }),
+  /** Phase 2: each host's outcome; the step results went with `infra_ssh_ops_progress` (any not sent yet come here). */
+  z.object({ jobId: uuid, kind: z.literal('ops_check'), ok: z.boolean(), error: s(300).optional(), hosts: z.array(OpsHostResult).max(OPS_MAX_HOSTS).default([]), steps: z.array(OpsStepResult).max(200).default([]) }),
+  z.object({ jobId: uuid, kind: z.literal('ops_run'), ok: z.boolean(), error: s(300).optional(), hosts: z.array(OpsHostResult).max(OPS_MAX_HOSTS).default([]), steps: z.array(OpsStepResult).max(200).default([]) }),
 ])
 export type ReportSshJobInput = z.infer<typeof ReportSshJobInput>
 
