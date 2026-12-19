@@ -65,6 +65,9 @@ CREATE TABLE "server_run_steps" (
 	"output" text DEFAULT '' NOT NULL,
 	"diff" text,
 	"note" text,
+	"expect" text,
+	"redacted_at" timestamp with time zone,
+	"redacted_by" uuid,
 	"started_at" timestamp with time zone NOT NULL,
 	"ended_at" timestamp with time zone NOT NULL,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
@@ -109,8 +112,8 @@ CREATE INDEX "server_run_steps_plan_idx" ON "server_run_steps" USING btree ("pla
 CREATE INDEX "server_run_steps_run_idx" ON "server_run_steps" USING btree ("run_id","asset_id","id");--> statement-breakpoint
 CREATE UNIQUE INDEX "server_runs_plan_idx" ON "server_runs" USING btree ("plan_id");--> statement-breakpoint
 ALTER TABLE "infra_ssh_jobs" ADD CONSTRAINT "infra_ssh_jobs_kind_check" CHECK ("infra_ssh_jobs"."kind" in ('generate_key', 'scan_host_key', 'facts', 'reseal', 'test_login', 'ops_check', 'ops_run'));--> statement-breakpoint
--- Approvals and the per-host log of server operations (phase 2) are append-only: no UPDATE, DELETE or TRUNCATE
--- (the test helpers and `seed-demo --reset` disable the triggers as the owner, for one transaction: NO_TRUNCATE).
+-- Approvals are append-only: no UPDATE, DELETE or TRUNCATE (the test helpers and `seed-demo --reset` disable the
+-- triggers as the owner, for one transaction: NO_TRUNCATE).
 CREATE FUNCTION server_ops_append_only() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   RAISE EXCEPTION '% is append-only', TG_TABLE_NAME;
@@ -120,8 +123,22 @@ CREATE TRIGGER server_plan_approvals_no_change BEFORE UPDATE OR DELETE ON "serve
   FOR EACH ROW EXECUTE FUNCTION server_ops_append_only();--> statement-breakpoint
 CREATE TRIGGER server_plan_approvals_no_truncate BEFORE TRUNCATE ON "server_plan_approvals"
   FOR EACH STATEMENT EXECUTE FUNCTION server_ops_append_only();--> statement-breakpoint
+-- The per-host log is append-only too, with one exception (security review of #210, B3): a vault manager or admin
+-- may redact a row once, clearing its output, diff and note and recording who and when; nothing else may change.
+CREATE FUNCTION server_run_steps_guard() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+  kept text[] := ARRAY['output', 'diff', 'note', 'redacted_at', 'redacted_by'];
+BEGIN
+  IF TG_OP = 'UPDATE' AND OLD.redacted_at IS NULL AND NEW.redacted_at IS NOT NULL AND NEW.redacted_by IS NOT NULL
+     AND NEW.output = '' AND NEW.diff IS NULL AND NEW.note IS NULL
+     AND (to_jsonb(NEW) - kept) = (to_jsonb(OLD) - kept) THEN
+    RETURN NEW;
+  END IF;
+  RAISE EXCEPTION '% is append-only', TG_TABLE_NAME;
+END;
+$$;--> statement-breakpoint
 CREATE TRIGGER server_run_steps_no_change BEFORE UPDATE OR DELETE ON "server_run_steps"
-  FOR EACH ROW EXECUTE FUNCTION server_ops_append_only();--> statement-breakpoint
+  FOR EACH ROW EXECUTE FUNCTION server_run_steps_guard();--> statement-breakpoint
 CREATE TRIGGER server_run_steps_no_truncate BEFORE TRUNCATE ON "server_run_steps"
   FOR EACH STATEMENT EXECUTE FUNCTION server_ops_append_only();--> statement-breakpoint
 -- Plans and runs are never deleted (their rows change state only).
@@ -133,4 +150,20 @@ $$;--> statement-breakpoint
 CREATE TRIGGER server_plans_no_delete BEFORE DELETE ON "server_plans"
   FOR EACH ROW EXECUTE FUNCTION server_ops_no_delete();--> statement-breakpoint
 CREATE TRIGGER server_runs_no_delete BEFORE DELETE ON "server_runs"
-  FOR EACH ROW EXECUTE FUNCTION server_ops_no_delete();
+  FOR EACH ROW EXECUTE FUNCTION server_ops_no_delete();--> statement-breakpoint
+-- What was approved never changes in place (security review of #210, L7): the plan, its hash, who asked, its site
+-- and hosts, and the dry-run hash once set. (A person or site removed later may still null their reference.)
+CREATE FUNCTION server_plans_fixed() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF NEW.plan IS DISTINCT FROM OLD.plan OR NEW.plan_hash IS DISTINCT FROM OLD.plan_hash
+     OR NEW.asset_ids IS DISTINCT FROM OLD.asset_ids
+     OR (NEW.requested_by IS DISTINCT FROM OLD.requested_by AND NEW.requested_by IS NOT NULL)
+     OR (NEW.site_id IS DISTINCT FROM OLD.site_id AND NEW.site_id IS NOT NULL)
+     OR (OLD.dry_run_hash IS NOT NULL AND NEW.dry_run_hash IS DISTINCT FROM OLD.dry_run_hash) THEN
+    RAISE EXCEPTION 'a server plan does not change once proposed';
+  END IF;
+  RETURN NEW;
+END;
+$$;--> statement-breakpoint
+CREATE TRIGGER server_plans_fixed BEFORE UPDATE ON "server_plans"
+  FOR EACH ROW EXECUTE FUNCTION server_plans_fixed();

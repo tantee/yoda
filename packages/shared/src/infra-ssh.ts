@@ -523,6 +523,11 @@ export const SshJob = z.discriminatedUnion('kind', [
     planHash: z.string(),
     hosts: z.array(BundleHost),
     skipped: z.array(z.object({ assetId: uuid, outcome: OpsHostResult.shape.outcome })),
+    /**
+     * What the dry run saw, per host and step (`OpsStepResult.expect`): a file's pre-image, the packages apt would
+     * change. The runner stops a host whose state moved (`base_changed`, security review of #210, M1).
+     */
+    expect: z.record(uuid, z.record(z.string(), z.string())).default({}),
   }),
 ])
 export type SshJob = z.infer<typeof SshJob>

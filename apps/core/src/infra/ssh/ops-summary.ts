@@ -5,7 +5,7 @@ import { postMessage, visibleConversation } from '../../chat/service.js'
 import { conversations, infraAssetProjects, infraAssets, messages, projects, serverPlans, serverRunHosts, serverRunSteps, serverRuns } from '../../db/schema.js'
 import { personAsMe } from '../../proposals/service.js'
 import { runWork } from '../../work/context.js'
-import { scrubLog } from './ops.js'
+import { aiStepOutput, scrubLog } from './ops.js'
 
 /**
  * §7.1 step 8, O11: when a run ends, the AI reads its masked log (checked again in core) and writes a summary in Thai:
@@ -80,9 +80,9 @@ export async function summariseRun(deps: OpsSummaryDeps, runId: string): Promise
         steps: steps
           .filter((s) => s.assetId === assetId)
           .map((s) => {
-            const out = budget > 0 ? tail(scrubLog(s.output).text, Math.min(LOG_CHARS_PER_STEP, budget)) : ''
+            const out = budget > 0 ? tail(aiStepOutput(s), Math.min(LOG_CHARS_PER_STEP, budget)) : ''
             budget -= out.length
-            return { step: s.stepId, kind: s.kind, phase: s.phase, status: s.status, exitCode: s.exitCode, changed: s.changed, note: s.note, output: out }
+            return { step: s.stepId, kind: s.kind, phase: s.phase, status: s.status, exitCode: s.exitCode, changed: s.changed, note: s.note === null ? null : scrubLog(s.note).text, output: out }
           }),
       }
     })

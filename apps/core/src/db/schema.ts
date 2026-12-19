@@ -6417,6 +6417,12 @@ export const serverRunSteps = pgTable(
     output: text('output').notNull().default(''),
     diff: text('diff'),
     note: text('note'),
+    /** Check mode: what the run must find (a file's pre-image, apt's exact plan); covered by the dry-run hash (M1). */
+    expect: text('expect'),
+    /** A vault manager or admin hid `output`, `diff` and `note` after the fact (the only update allowed, B3). */
+    redactedAt: timestamp('redacted_at', { withTimezone: true }),
+    /** No foreign key: a person removed later must not need an update of this append-only row. */
+    redactedBy: uuid('redacted_by'),
     startedAt: timestamp('started_at', { withTimezone: true }).notNull(),
     endedAt: timestamp('ended_at', { withTimezone: true }).notNull(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),

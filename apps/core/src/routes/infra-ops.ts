@@ -3,7 +3,7 @@ import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { forbidden, requireStaff } from '../auth/plugin.js'
 import { canSeeHostOps } from '../infra/ssh/access.js'
-import { approvePlan, pauseRun, proposePlan, recheckPlan, rejectPlan, resumeRun, startRun, stopRun } from '../infra/ssh/ops.js'
+import { approvePlan, expireDuePlan, pauseRun, proposePlan, recheckPlan, redactStep, rejectPlan, resumeRun, startRun, stopRun } from '../infra/ssh/ops.js'
 import { summariseRun } from '../infra/ssh/ops-summary.js'
 import { hostPlans, planView, recentPlans, runLog, runRow, runView } from '../infra/ssh/ops-views.js'
 import { runWork } from '../work/context.js'
@@ -50,6 +50,8 @@ export function infraOpsRoutes(app: FastifyInstance): void {
     const { id } = IdParams.parse(request.params)
     const body = ApprovePlanInput.parse(request.body)
     const me = request.me
+    // A plan past its time is marked expired in its own transaction, so that stays when the approval then fails (L6).
+    await asPerson(me.id, (ctx) => expireDuePlan(ctx, id))
     return asPerson(me.id, (ctx) => approvePlan(ctx, me, id, body))
   })
 
@@ -74,6 +76,7 @@ export function infraOpsRoutes(app: FastifyInstance): void {
     requireStaff(request)
     const { id } = IdParams.parse(request.params)
     const me = request.me
+    await asPerson(me.id, (ctx) => expireDuePlan(ctx, id))
     const runId = await asPerson(me.id, (ctx) => startRun(ctx, me, id))
     return reply.status(201).send({ runId })
   })
@@ -89,6 +92,15 @@ export function infraOpsRoutes(app: FastifyInstance): void {
     const { id } = IdParams.parse(request.params)
     const { assetId } = LogQuery.parse(request.query)
     return runLog(db(), request.me, { runId: id, assetId })
+  })
+
+  /** Hide one log row (a secret the masking missed): vault managers and admins (B3). */
+  app.post('/infra/ops/steps/:seq/redact', async (request) => {
+    requireStaff(request)
+    const { seq } = z.object({ seq: z.coerce.number().int().positive() }).parse(request.params)
+    const me = request.me
+    await asPerson(me.id, (ctx) => redactStep(ctx, me, seq))
+    return { ok: true }
   })
 
   for (const [action, fn] of [

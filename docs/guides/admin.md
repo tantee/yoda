@@ -914,10 +914,18 @@ first. In the chat, ask for the change ("update the packages on the dev servers 
 the servers, reads fresh facts and proposes a plan card with the steps, their risk and a dry run of every server.
 
 - **Who approves:** low risk, the requester confirms; medium, one DEV, OPS, PM or OWNER of the servers' projects (or
-  an admin); high, two people other than the requester, one of them OPS or PM, and an OWNER for a server with patient
-  data. Read the dry run and the risk reasons before approving; a plan that changed after you opened it is refused.
-- **Running:** **เริ่มรัน** runs the canary first and pauses for **ทำต่อ** unless the whole plan is low risk; then
-  batches of up to 5. The first failure stops the run. **หยุด** stops at the next step.
+  an admin); high, two people other than the requester, one of them OPS or PM, an OWNER for a server with patient
+  data, and an OWNER or an admin for a high-criticality server. Approve on the plan page (the chat card links there):
+  it shows each step's exact file path and content, command, packages and unit, and the dry-run log; the step titles
+  and reasons are the assistant's words. A plan that changed after you opened it is refused.
+- **What plans may touch:** files only under `/etc/nginx`, `/etc/caddy`, `/etc/haproxy`, `/etc/apache2` and
+  `/etc/httpd`, never through a symbolic link; no SSH, network or firewall services. The run fails with "base changed"
+  when a file or the package set is not as the dry run saw it: dry run again.
+- **Running:** **เริ่มรัน** runs the canary first and pauses for **ทำต่อ** (the requester, an approver or an admin)
+  unless the whole plan is low risk; then batches of up to 5. The first failure stops the run, and so does a server
+  that changed since approval (moved to production, now holding patient data…). **หยุด** stops at the next step.
+- **A secret in the log:** vault managers and admins can hide a log row's output for good (**ซ่อนผลลัพธ์นี้**); it is
+  audited.
 - **งานบนเครื่อง** (`/infra/ops`) lists plans; a run's page has the log of every step per server and the AI summary.
   Config files are backed up on the server under `/var/backups/yoda/` before they change.
 

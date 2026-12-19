@@ -9,7 +9,11 @@ import { outcomeColor } from '~/utils/infraSsh'
  * reject, start, check again). Approving sends the plan and dry-run hashes shown here, so a plan that changed in the
  * meantime is refused (409) instead of approved unseen. Once started, the run card takes over below.
  */
-const props = withDefaults(defineProps<{ planId: string; full?: boolean }>(), { full: false })
+/**
+ * Approving and confirming happen on the full page only, under every step's exact parameters and once the dry run's
+ * log has loaded there (`logReady`); the chat's compact card links to it (security review of #210, B1).
+ */
+const props = withDefaults(defineProps<{ planId: string; full?: boolean; logReady?: boolean }>(), { full: false, logReady: false })
 const emit = defineEmits<{ rechecked: [planId: string] }>()
 const { t, te, locale } = useI18n()
 const { dateTime, relative } = useDateFormat()
@@ -61,6 +65,9 @@ const raised = (id: string) => (stepRisk(id)?.reasons ?? []).filter((r) => !r.st
 const stepTitle = (s: { title: string; titleTh: string }) => (locale.value === 'th' ? s.titleTh : s.title)
 const hostName = (id: string) => p.value?.hosts.find((h) => h.assetId === id)?.name ?? id
 const dryRunDone = computed(() => !!p.value && p.value.status !== 'checking')
+/** May this person approve or confirm here: the full page, with the dry-run log in front of them. */
+const canDecide = computed(() => !!p.value && (p.value.can.approve || p.value.can.confirm))
+const decideReady = computed(() => props.full && props.logReady)
 
 function approve() {
   return act(() => api(`/infra/ops/plans/${props.planId}/approve`, { method: 'POST', body: { planHash: p.value!.planHash, dryRunHash: p.value!.dryRunHash, blastRadiusAck: blastAck.value } }))
@@ -107,10 +114,10 @@ function recheck() {
 
         <ol class="step-list">
           <li v-for="s in p.plan.steps" :key="s.id">
-            <span>{{ stepTitle(s) }}</span>
+            <code class="text-caption">{{ s.kind }}</code>
             <v-chip size="x-small" :color="riskColor(stepRisk(s.id)?.risk ?? 'high')" variant="tonal" class="ml-1">{{ t(`infra.ops.risk.${stepRisk(s.id)?.risk ?? 'high'}`) }}</v-chip>
-            <code class="ml-1 text-caption">{{ s.kind }}</code>
-            <div v-if="full && s.why" class="text-caption text-medium-emphasis">{{ s.why }}</div>
+            <InfraServerStepDetail :step="s" :host-name="hostName" />
+            <div class="text-caption text-medium-emphasis"><span class="ai-label">{{ t('infra.ops.detail.aiWords') }}</span> {{ stepTitle(s) }}<template v-if="full && s.why"> — {{ s.why }}</template></div>
             <div v-if="full && raised(s.id).length" class="text-caption text-medium-emphasis">
               {{ raised(s.id).map((r) => (te(`infra.ops.riskReason.${r}`) ? t(`infra.ops.riskReason.${r}`) : r)).join(' · ') }}
             </div>
@@ -118,7 +125,8 @@ function recheck() {
         </ol>
         <div v-if="full" class="text-caption text-medium-emphasis">
           {{ t('infra.ops.plan.downtime', { perHost: p.plan.expectedDowntime.perHost, total: p.plan.expectedDowntime.total }) }}
-          <template v-if="p.plan.notes"><br />{{ p.plan.notes }}</template>
+          <template v-if="p.plan.verify.length"><br />{{ t('infra.ops.detail.verify') }} {{ p.plan.verify.map((v) => v.kind).join(', ') }}</template>
+          <template v-if="p.plan.notes"><br /><span class="ai-label">{{ t('infra.ops.detail.aiWords') }}</span> {{ p.plan.notes }}</template>
         </div>
 
         <div class="mt-2">
@@ -153,9 +161,10 @@ function recheck() {
           {{ t('infra.ops.plan.expires', { when: dateTime(p.expiresAt) }) }}
         </div>
 
+        <div v-if="full && canDecide && !logReady" class="text-caption text-medium-emphasis mt-1">{{ t('infra.ops.plan.readLogFirst') }}</div>
         <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mt-2">{{ error }}</v-alert>
         <v-checkbox
-          v-if="p.can.approve && p.plan.blastRadiusAck"
+          v-if="full && p.can.approve && p.plan.blastRadiusAck"
           v-model="blastAck"
           density="compact"
           hide-details
@@ -163,12 +172,15 @@ function recheck() {
           data-testid="server-plan-blast-ack"
         />
         <div class="d-flex flex-wrap ga-2 mt-2">
-          <v-btn v-if="p.can.confirm" size="small" color="primary" :loading="busy" data-testid="server-plan-confirm" @click="approve">{{ t('infra.ops.action.confirm') }}</v-btn>
-          <v-btn v-if="p.can.approve" size="small" color="primary" :loading="busy" :disabled="p.plan.blastRadiusAck && !blastAck" data-testid="server-plan-approve" @click="approve">{{ t('infra.ops.action.approve') }}</v-btn>
+          <template v-if="full">
+            <v-btn v-if="p.can.confirm" size="small" color="primary" :loading="busy" :disabled="!decideReady" data-testid="server-plan-confirm" @click="approve">{{ t('infra.ops.action.confirm') }}</v-btn>
+            <v-btn v-if="p.can.approve" size="small" color="primary" :loading="busy" :disabled="!decideReady || (p.plan.blastRadiusAck && !blastAck)" data-testid="server-plan-approve" @click="approve">{{ t('infra.ops.action.approve') }}</v-btn>
+          </template>
+          <v-btn v-else-if="canDecide" size="small" color="primary" variant="tonal" :to="`/infra/ops/plans/${p.id}`" data-testid="server-plan-review">{{ t('infra.ops.action.review') }}</v-btn>
           <v-btn v-if="p.can.start" size="small" color="primary" :loading="busy" data-testid="server-plan-start" @click="start">{{ t('infra.ops.action.start') }}</v-btn>
           <v-btn v-if="p.can.recheck" size="small" variant="tonal" :loading="busy" data-testid="server-plan-recheck" @click="recheck">{{ t('infra.ops.action.recheck') }}</v-btn>
           <v-btn v-if="p.can.reject" size="small" variant="text" color="error" :disabled="busy" data-testid="server-plan-reject" @click="rejectOpen = true">{{ t('infra.ops.action.reject') }}</v-btn>
-          <v-btn v-if="!full" size="small" variant="text" :to="`/infra/ops/plans/${p.id}`">{{ t('infra.ops.action.openPlan') }}</v-btn>
+          <v-btn v-if="!full && !canDecide" size="small" variant="text" :to="`/infra/ops/plans/${p.id}`">{{ t('infra.ops.action.openPlan') }}</v-btn>
         </div>
         <InfraServerRunCard v-if="p.runId" :run-id="p.runId" class="mt-3" />
       </template>
@@ -187,6 +199,7 @@ function recheck() {
 <style scoped>
 .step-list { margin: 6px 0 0; padding-left: 20px; font-size: 0.875rem; }
 .step-list li + li { margin-top: 2px; }
+.ai-label { font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.04em; opacity: 0.7; }
 .host-list { list-style: none; margin: 4px 0 0; padding: 0; font-size: 0.875rem; }
 .host-list li + li { margin-top: 2px; }
 </style>

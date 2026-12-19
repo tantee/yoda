@@ -8,7 +8,7 @@ import { canSeeHostOps, cannotOperate } from '../infra/ssh/access.js'
 import { addHostNote, hostNotes, summaryOf } from '../infra/ssh/facts.js'
 import { findServers, sshHostViews } from '../infra/ssh/hosts.js'
 import { hostJobs, requestFacts } from '../infra/ssh/jobs.js'
-import { planRefusals, proposePlan, scrubLog } from '../infra/ssh/ops.js'
+import { aiStepOutput, planRefusals, proposePlan, scrubLog } from '../infra/ssh/ops.js'
 import { canSeePlan, hostPlans, runLog } from '../infra/ssh/ops-views.js'
 import { serverPlans, serverRuns } from '../db/schema.js'
 import type { WorkCtx } from '../work/context.js'
@@ -273,7 +273,7 @@ export function serverTools(db: Db, me: Me, pending: Pending[], scope: { project
           untrustedRunLog: entries
             .filter((e) => ai.has(e.assetId))
             .slice(-200)
-            .map((e) => ({ server: ai.get(e.assetId)!.label, step: e.stepId, kind: e.kind, phase: e.phase, status: e.status, exitCode: e.exitCode, changed: e.changed, note: e.note, output: tail(scrubLog(e.output).text) })),
+            .map((e) => ({ server: ai.get(e.assetId)!.label, step: e.stepId, kind: e.kind, phase: e.phase, status: e.status, exitCode: e.exitCode, changed: e.changed, note: e.note === null ? null : scrubLog(e.note).text, output: tail(aiStepOutput(e)) })),
         }
       }),
     }),

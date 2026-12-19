@@ -27,7 +27,7 @@ import { canManageCredentials, cannotOperate, inScope, normalizeTags, opsAudit }
 import { findingsOf, storeFacts } from './facts.js'
 import { completeScan, markHostKeyChanged, sendsPassword, sshHostViews } from './hosts.js'
 import { completeGenerate, completeReseal, failGenerate, sealKeys } from './vault.js'
-import { applyOpsReport, buildOpsJob, isOpsKind, opsJobActive, opsJobDropped, opsJobEnded } from './ops.js'
+import { applyOpsReport, buildOpsJob, isOpsKind, opsJobActive, opsJobDropped, takeDropReason, opsJobEnded } from './ops.js'
 
 /**
  * Jobs an infra runner of a site runs (§5, §6): plain code there, no model. Core hands a runner only seals made for
@@ -215,7 +215,8 @@ export async function claimSshJob(deps: WorkDeps, rc: RunnerCtx): Promise<SshJob
       if (built === 'nothing') {
         await ctx.tx.update(infraSshJobs).set({ status: 'failed', error: 'nothing_to_do', finishedAt: new Date() }).where(eq(infraSshJobs.id, job.id))
         // A dry run or batch with no host left to send: its plan or run hears why.
-        if (isOpsKind(job.kind)) await opsJobDropped(ctx, { ...job, status: 'failed' }, 'no_host_ready')
+        // (`plan_context_changed`: a host no longer fits the approved plan — M2.)
+        if (isOpsKind(job.kind)) await opsJobDropped(ctx, { ...job, status: 'failed' }, takeDropReason(job.id) ?? 'no_host_ready')
         continue
       }
       await ctx.tx.update(infraSshJobs).set({ status: 'running', runnerId: rc.runner.id, claimedAt: new Date() }).where(eq(infraSshJobs.id, job.id))

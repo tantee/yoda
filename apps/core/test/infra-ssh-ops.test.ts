@@ -10,6 +10,7 @@ import {
   infraSshJobs,
   people,
   projectMembers,
+  serverPlanApprovals,
   projects,
   runners,
   serverPlans,
@@ -19,7 +20,7 @@ import {
 } from '../src/db/schema.js'
 import { confirmHostKey, setSshHost } from '../src/infra/ssh/hosts.js'
 import { cancelJobsUsing, claimSshJob, reportSshJob, sshJobActive } from '../src/infra/ssh/jobs.js'
-import { approvePlan, opsProgress, planHashOf, proposePlan, rejectPlan, resumeRun, startRun, stopRun } from '../src/infra/ssh/ops.js'
+import { approvePlan, expireDuePlan, opsProgress, planHashOf, proposePlan, redactStep, rejectPlan, resumeRun, startRun, stopRun } from '../src/infra/ssh/ops.js'
 import { planView, runLog, runView } from '../src/infra/ssh/ops-views.js'
 import { confirmRunnerKey, createSite, importCredential, registerRunnerKey, revokeCredential, sealKeys } from '../src/infra/ssh/vault.js'
 import { InlineJobQueue } from '../src/jobs/queue.js'
@@ -113,7 +114,9 @@ function aptPlan(targets: string[], extra: Partial<ServerPlanInput> = {}): Serve
   }
 }
 
-const result = (assetId: string, stepId: string, kind: string, phase: OpsStepResult['phase'], extra: Partial<OpsStepResult> = {}): OpsStepResult => ({
+const result = (assetId: string, stepId: string, kind: string, phase: OpsStepResult['phase'], extra: Partial<OpsStepResult> = {}): OpsStepResult =>
+  Object.assign(
+    {
   assetId,
   stepId,
   kind,
@@ -127,15 +130,17 @@ const result = (assetId: string, stepId: string, kind: string, phase: OpsStepRes
   note: null,
   startedAt: new Date().toISOString(),
   endedAt: new Date().toISOString(),
-  ...extra,
-})
+  expect: null,
+    },
+    extra,
+  ) as OpsStepResult
 
 /** The runner's dry run: every host ok (or as given). */
 async function dryRun(planId: string, outcomes: Record<string, 'ok' | 'failed'> = {}) {
   const job = (await claimSshJob(deps, runner)) as OpsJob
   expect(job.kind).toBe('ops_check')
   expect((job as { plan: { planId: string } }).plan.planId).toBe(planId)
-  const steps = job.hosts.flatMap((h) => job.plan.steps.map((s) => result(h.assetId, s.id, s.kind, 'check', { status: (outcomes[h.assetId] ?? 'ok') === 'ok' ? 'ok' : 'failed' })))
+  const steps = job.hosts.flatMap((h) => job.plan.steps.map((s) => result(h.assetId, s.id, s.kind, 'check', { status: (outcomes[h.assetId] ?? 'ok') === 'ok' ? 'ok' : 'failed', expect: s.kind === 'apt.upgrade' ? 'install:openssl=3.0.3' : null })))
   await reportSshJob(deps, runner, { jobId: job.id, kind: 'ops_check', ok: true, hosts: job.hosts.map((h) => ({ assetId: h.assetId, outcome: outcomes[h.assetId] ?? 'ok' })), steps })
   return job
 }
@@ -207,6 +212,10 @@ describe('proposing a plan (§7.1–§7.3, phase 2 limits)', () => {
     expect(await refused(dev, aptPlan([h], { steps: [step('x', 'command', { command: 'rm -rf /srv/data' })] }))).toBe('command_refused')
     expect(await refused(dev, aptPlan([h], { steps: [step('r', 'service.reload', { unit: 'nginx' })] }))).toBe('reload_without_config_test')
     expect(await refused(dev, aptPlan([h], { steps: [step('w', 'file.write', { path: '/etc/ssh/sshd_config', content: 'x' })] }))).toBe('protected_path')
+    // Outside the folders Yoda may write (cron, systemd, ld.so.preload…: free root; review of #210, B2).
+    for (const path of ['/etc/cron.d/x', '/etc/systemd/system/x.service', '/etc/ld.so.preload', '/usr/local/bin/x', '/etc/apt/apt.conf.d/99x'])
+      expect(await refused(dev, aptPlan([h], { steps: [step('w', 'file.write', { path, content: 'x' })] }))).toBe('path_not_allowed')
+    expect(await refused(dev, aptPlan([h], { steps: [step('s', 'service.restart', { unit: 'ssh' })] }))).toBe('unit_not_allowed')
     expect(await refused(dev, aptPlan([h], { notes: 'token ghp_abcdefghijklmnopqrstuvwxyz0123456789AB' }))).toBe('secret_in_plan')
     const tagged = await host('test-db-01', {}, { tags: ['no-auto-reboot'] })
     expect(await refused(dev, aptPlan([tagged], { steps: [step('boot', 'reboot')] }))).toBe('no_auto_reboot')
@@ -406,12 +415,103 @@ describe('runs by batch (§8.2, O8)', () => {
     expect(cancelJobsUsing).toBeTypeOf('function')
   })
 
-  it('refuses a job whose plan no longer matches its hash', async () => {
+  it('the database keeps a plan, its hashes and its approvals as they were (L7)', async () => {
     const { planId } = await approvedPlan(1)
     await as(dev, (ctx) => startRun(ctx, dev, planId))
     const [row] = await deps.db.select().from(serverPlans).where(eq(serverPlans.id, planId))
-    await deps.db.update(serverPlans).set({ plan: { ...row!.plan, steps: [step('x', 'command', { command: 'echo hi' })] } }).where(eq(serverPlans.id, planId))
+    await expect(deps.db.update(serverPlans).set({ plan: { ...row!.plan, steps: [step('x', 'command', { command: 'echo hi' })] } }).where(eq(serverPlans.id, planId))).rejects.toThrow()
+    await expect(deps.db.update(serverPlans).set({ planHash: '0'.repeat(64) }).where(eq(serverPlans.id, planId))).rejects.toThrow()
+    await expect(deps.db.update(serverPlans).set({ dryRunHash: '0'.repeat(64) }).where(eq(serverPlans.id, planId))).rejects.toThrow()
+    await expect(deps.db.delete(serverPlans).where(eq(serverPlans.id, planId))).rejects.toThrow()
+    await expect(deps.db.delete(serverPlanApprovals)).rejects.toThrow()
+    await expect(deps.db.update(serverPlanApprovals).set({ decision: 'reject' })).rejects.toThrow()
+    // The run's batch carries what the dry run saw, for the runner to compare with (M1).
+    const job = (await claimSshJob(deps, runner)) as Extract<OpsJob, { kind: 'ops_run' }>
+    expect(job.expect[job.hosts[0]!.assetId]).toEqual({ upgrade: 'install:openssl=3.0.3' })
+  })
+
+  it('checks the hosts again when the run starts, continues and hands out a batch (M2)', async () => {
+    const { ids, planId } = await approvedPlan(3)
+    await deps.db.update(infraAssets).set({ holdsPatientData: true }).where(eq(infraAssets.id, ids[2]!))
+    await expect(as(dev, (ctx) => startRun(ctx, dev, planId))).rejects.toMatchObject({ body: { reason: 'plan_context_changed' } })
+    await deps.db.update(infraAssets).set({ holdsPatientData: false }).where(eq(infraAssets.id, ids[2]!))
+    const runId = await as(dev, (ctx) => startRun(ctx, dev, planId))
+    await runBatch()
+    // After the canary a host moves to production: going on is refused, and a batch already queued is dropped.
+    await deps.db.update(infraAssets).set({ environment: 'prod' }).where(eq(infraAssets.id, ids[1]!))
+    await expect(as(ops, (ctx) => resumeRun(ctx, ops, runId))).rejects.toMatchObject({ body: { reason: 'plan_context_changed' } })
+    await deps.db.update(infraAssets).set({ environment: 'test' }).where(eq(infraAssets.id, ids[1]!))
+    await as(ops, (ctx) => resumeRun(ctx, ops, runId))
+    await deps.db.update(infraAssets).set({ environment: 'prod' }).where(eq(infraAssets.id, ids[1]!))
     expect(await claimSshJob(deps, runner)).toBeNull()
-    expect((await deps.db.select().from(infraSshJobs).where(eq(infraSshJobs.kind, 'ops_run')))[0]!.status).toBe('failed')
+    expect(await runView(deps.db, dev, runId)).toMatchObject({ status: 'failed', error: 'plan_context_changed' })
+  })
+
+  it('lets only the requester, an approver or an admin go on after the canary (L3)', async () => {
+    const { planId } = await approvedPlan(2)
+    const runId = await as(dev, (ctx) => startRun(ctx, dev, planId))
+    await runBatch()
+    expect((await runView(deps.db, ops2, runId)).can.resume).toBe(false)
+    await expect(as(ops2, (ctx) => resumeRun(ctx, ops2, runId))).rejects.toMatchObject({ statusCode: 403 })
+    await as(dev, (ctx) => resumeRun(ctx, dev, runId))
+    expect((await runView(deps.db, dev, runId)).status).toBe('running')
+  })
+
+  it('hides a log row for good: vault managers and admins only, and only once (B3)', async () => {
+    const { planId } = await approvedPlan(1)
+    const runId = await as(dev, (ctx) => startRun(ctx, dev, planId))
+    await runBatch()
+    const [row] = await runLog(deps.db, dev, { runId })
+    await expect(as(dev, (ctx) => redactStep(ctx, dev, row!.seq))).rejects.toMatchObject({ statusCode: 403 })
+    await as(admin, (ctx) => redactStep(ctx, admin, row!.seq))
+    const after = (await runLog(deps.db, dev, { runId })).find((l) => l.seq === row!.seq)!
+    expect(after).toMatchObject({ redacted: true, output: '', diff: null, note: null, stepId: row!.stepId })
+    await expect(deps.db.update(serverRunSteps).set({ redactedAt: null }).where(eq(serverRunSteps.id, row!.seq))).rejects.toThrow()
+    expect((await deps.db.select().from(infraOpsAudit)).map((a) => a.action)).toContain('infra.ops.log.redacted')
+  })
+})
+
+describe('review fixes of #210 (M3, M6, L5, L6)', () => {
+  it('one open plan per host, waiting for approval included (M3)', async () => {
+    const a = await host('test-web-01')
+    await ranBefore([a])
+    const planId = await as(dev, (ctx) => proposePlan(ctx, dev, aptPlan([a])))
+    await dryRun(planId)
+    expect((await planView(deps.db, dev, planId)).status).toBe('awaiting_approval')
+    await expect(as(ops, (ctx) => proposePlan(ctx, ops, aptPlan([a])))).rejects.toMatchObject({ body: { reason: 'host_busy' } })
+  })
+
+  it('a high plan on a high-criticality host needs its owner or an admin (M6)', async () => {
+    const a = await host('test-core-01', { criticality: 'high' })
+    await ranBefore([a])
+    const planId = await as(dev, (ctx) => proposePlan(ctx, dev, aptPlan([a], { steps: [step('boot', 'reboot')] })))
+    await dryRun(planId)
+    const v = await planView(deps.db, dev, planId)
+    expect(v.plan).toMatchObject({ rule: 'two', ownerOrAdminNeededFor: [a] })
+    await approveAs(ops, planId, true)
+    expect(await approveAs(pm, planId, true)).toMatchObject({ status: 'awaiting_approval', waitingFor: ['owner_or_admin:' + a] })
+    expect((await planView(deps.db, dev, planId)).waitingFor).toEqual(['owner_or_admin:test-core-01'])
+    expect(await approveAs(admin, planId, true)).toMatchObject({ status: 'approved' })
+  })
+
+  it('ignores dry-run rows that come after the dry run ended (L5)', async () => {
+    const a = await host('test-web-01')
+    await ranBefore([a])
+    const planId = await as(dev, (ctx) => proposePlan(ctx, dev, aptPlan([a])))
+    const job = await dryRun(planId)
+    const before = await planView(deps.db, dev, planId)
+    await opsProgress(deps, runner, { jobId: job.id, steps: [result(a, 'update', 'apt.update', 'check', { output: 'late' })], current: [] })
+    expect((await runLog(deps.db, dev, { planId })).some((l) => l.output === 'late')).toBe(false)
+    expect((await planView(deps.db, dev, planId)).dryRunHash).toBe(before.dryRunHash)
+  })
+
+  it('an expired plan stays expired when the approval then fails (L6)', async () => {
+    const a = await host('test-web-01')
+    await ranBefore([a])
+    const planId = await as(dev, (ctx) => proposePlan(ctx, dev, aptPlan([a])))
+    await dryRun(planId)
+    await as(ops, (ctx) => expireDuePlan(ctx, planId, new Date(Date.now() + 25 * 3_600_000)))
+    expect((await planView(deps.db, dev, planId)).status).toBe('expired')
+    expect((await deps.db.select().from(infraOpsAudit)).map((x) => x.action)).toContain('infra.ops.plan.expired')
   })
 })

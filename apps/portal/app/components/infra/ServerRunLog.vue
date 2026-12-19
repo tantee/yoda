@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { RunLogEntry } from '@yoda/shared'
+import type { InfraSshMe, RunLogEntry } from '@yoda/shared'
 import { stepStatusColor } from '~/utils/infraOps'
 
 /**
@@ -8,6 +8,8 @@ import { stepStatusColor } from '~/utils/infraOps'
  * (credential values, lines that look like a secret), and core checked again; nothing here unmasks anything.
  */
 const props = withDefaults(defineProps<{ url: string; assetId?: string | null; live?: boolean }>(), { assetId: null, live: false })
+/** `loaded`: the log is in front of the person (the plan page enables approving only then). */
+const emit = defineEmits<{ loaded: [] }>()
 const { t } = useI18n()
 const { dateTime } = useDateFormat()
 const api = useApi()
@@ -22,6 +24,7 @@ async function load() {
   try {
     entries.value = await api<RunLogEntry[]>(props.url, { query: props.assetId ? { assetId: props.assetId } : {} })
     loadError.value = null
+    emit('loaded')
   } catch (e) {
     loadError.value = e
   }
@@ -37,6 +40,29 @@ onBeforeUnmount(() => {
   stopped = true
   if (timer) clearTimeout(timer)
 })
+
+/** Vault managers and admins may hide a row for good (a secret the masking missed; review of #210, B3). */
+const sshMe = ref<InfraSshMe | null>(null)
+onMounted(async () => {
+  sshMe.value = await api<InfraSshMe>('/infra/ssh/me').catch(() => null)
+})
+const redactSeq = ref<number | null>(null)
+const redactBusy = ref(false)
+const redactError = ref('')
+async function redact() {
+  if (redactSeq.value === null) return
+  redactBusy.value = true
+  redactError.value = ''
+  try {
+    await api(`/infra/ops/steps/${redactSeq.value}/redact`, { method: 'POST' })
+    redactSeq.value = null
+    await load()
+  } catch {
+    redactError.value = t('infra.ops.log.redactFailed')
+  } finally {
+    redactBusy.value = false
+  }
+}
 
 const hosts = computed(() => {
   const out = new Map<string, { name: string; entries: RunLogEntry[] }>()
@@ -66,6 +92,7 @@ const hosts = computed(() => {
               <span class="text-caption text-medium-emphasis">{{ e.kind }}</span>
               <v-chip size="x-small" :color="stepStatusColor(e.status)" variant="tonal">{{ t(`infra.ops.stepStatus.${e.status}`) }}</v-chip>
               <span v-if="e.note" class="text-caption">{{ e.note }}</span>
+              <v-chip v-if="e.redacted" size="x-small" variant="outlined" data-testid="server-run-log-redacted">{{ t('infra.ops.log.redacted') }}</v-chip>
               <span class="text-caption text-medium-emphasis tabular-nums">{{ dateTime(e.startedAt) }}</span>
             </div>
           </v-expansion-panel-title>
@@ -79,10 +106,19 @@ const hosts = computed(() => {
             </template>
             <div class="text-caption text-medium-emphasis mt-2">{{ t('infra.ops.log.output') }}</div>
             <pre class="log-block">{{ e.output || t('infra.ops.log.noOutput') }}</pre>
+            <v-btn v-if="sshMe?.canManage && !e.redacted" size="x-small" variant="text" color="error" class="mt-1" prepend-icon="mdi-eye-off-outline" data-testid="server-run-log-redact" @click="redactSeq = e.seq">{{ t('infra.ops.log.redact') }}</v-btn>
           </v-expansion-panel-text>
         </v-expansion-panel>
       </v-expansion-panels>
     </v-card>
+    <AppDialog :model-value="redactSeq !== null" :title="t('infra.ops.log.redact')" size="form" :busy="redactBusy" @update:model-value="(v: boolean) => !v && (redactSeq = null)">
+      <p>{{ t('infra.ops.log.redactConfirm') }}</p>
+      <v-alert v-if="redactError" type="error" variant="tonal" density="compact">{{ redactError }}</v-alert>
+      <template #actions>
+        <v-btn variant="text" @click="redactSeq = null">{{ t('common.cancel') }}</v-btn>
+        <v-btn color="error" :loading="redactBusy" data-testid="server-run-log-redact-confirm" @click="redact">{{ t('infra.ops.log.redact') }}</v-btn>
+      </template>
+    </AppDialog>
   </div>
 </template>
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { OpsStep, ServerPlanInput, commandProblem, planBatches, planProblems, planRisk, protectedWritePath, type OpsHostContext } from '../src/index.js'
+import { OpsStep, ServerPlanInput, commandProblem, planBatches, planProblems, planRisk, protectedWritePath, secretLine, unitProblem, type OpsHostContext } from '../src/index.js'
 
 const ID = (n: number) => `00000000-0000-4000-8000-0000000000${String(n).padStart(2, '0')}`
 const host = (n: number, extra: Partial<OpsHostContext> = {}): OpsHostContext => ({ assetId: ID(n), environment: 'test', shared: false, holdsPatientData: false, firstRun: false, ...extra })
@@ -46,9 +46,56 @@ describe('server operations phase 2: the catalogue rules', () => {
     expect(planProblems(plan([step('a', 'apt.update'), step('a', 'apt.upgrade')])).map((p) => p.reason)).toContain('duplicate_step_id')
     expect(planProblems(plan([step('r', 'service.reload', { unit: 'nginx' })])).map((p) => p.reason)).toEqual(['reload_without_config_test'])
     expect(planProblems(plan([step('t', 'config.test', { tool: 'nginx' }), step('r', 'service.reload', { unit: 'nginx' })]))).toEqual([])
-    expect(planProblems(plan([step('e', 'file.edit', { path: '/etc/x', marker: 'm', block: '# END YODA m' })])).map((p) => p.reason)).toEqual(['marker_in_block'])
-    expect(planProblems(plan([step('w', 'file.write', { path: '/etc/x.conf', content: 'key = ghp_abcdefghijklmnopqrstuvwxyz0123456789AB' })])).map((p) => p.reason)).toEqual(['secret_in_plan'])
+    expect(planProblems(plan([step('e', 'file.edit', { path: '/etc/nginx/x.conf', marker: 'm', block: '# END YODA m' })])).map((p) => p.reason)).toEqual(['marker_in_block'])
+    expect(planProblems(plan([step('w', 'file.write', { path: '/etc/nginx/x.conf', content: 'key = ghp_abcdefghijklmnopqrstuvwxyz0123456789AB' })])).map((p) => p.reason)).toEqual(['secret_in_plan'])
     expect(() => step('w', 'file.write', { path: '/etc/../x', content: '' })).toThrow()
     expect(() => step('s', 'service.reload', { unit: '-x' })).toThrow()
+  })
+
+  it('security review of #210: file steps only under web config folders, no exec bits or binaries (B2)', () => {
+    const reasons = (path: string, extra: Record<string, unknown> = {}) => planProblems(plan([step('w', 'file.write', { path, content: 'x\n', ...extra })])).map((p) => p.reason)
+    for (const bad of ['/etc/cron.d/x', '/etc/systemd/system/x.service', '/etc/apt/apt.conf.d/99x', '/etc/ld.so.preload', '/etc/profile.d/x.sh', '/root/.bashrc', '/usr/local/bin/x', '/etc/logrotate.d/x', '/var/spool/cron/crontabs/root', '/etc/nginx'])
+      expect(reasons(bad), bad).toContain('path_not_allowed')
+    expect(reasons('/etc/nginx/conf.d/yoda.conf')).toEqual([])
+    expect(reasons('/etc/nginx/x.so', { content: '\u007fELF\u0000' })).toContain('binary_content')
+    expect(() => step('w', 'file.write', { path: '/etc/nginx/x', content: '', mode: '0755' })).toThrow()
+    expect(() => step('w', 'file.write', { path: '/etc/nginx/x', content: '', mode: '4644' })).toThrow()
+    const risk = (path: string, content = 'x') => planRisk(plan([step('w', 'file.write', { path, content })]), [host(1)]).risk
+    expect(risk('/etc/nginx/conf.d/a.conf')).toBe('medium')
+    expect(risk('/etc/apache2/sites-enabled/a.conf')).toBe('high')
+    expect(risk('/etc/haproxy/haproxy.cfg')).toBe('high')
+    expect(risk('/etc/nginx/modules-enabled/x.conf', 'load_module /tmp/x.so;')).toBe('high')
+  })
+
+  it('security review of #210: units, config test files, backups (M4, M5, L2)', () => {
+    for (const bad of ['poweroff.target', 'reboot.target', 'rescue.target', 'ssh', 'sshd.service', 'networking', 'systemd-networkd', 'ufw', 'nftables', 'docker.socket', 'srv.mount'])
+      expect(unitProblem(bad), bad).not.toBeNull()
+    for (const ok of ['nginx', 'nginx.service', 'php8.2-fpm', 'app@1.service']) expect(unitProblem(ok), ok).toBeNull()
+    expect(planProblems(plan([step('r', 'service.restart', { unit: 'poweroff.target' })])).map((p) => p.reason)).toEqual(['unit_not_allowed'])
+    const ct = (tool: string, file?: string) => planProblems(plan([step('t', 'config.test', file ? { tool, file } : { tool })])).map((p) => p.reason)
+    expect(ct('haproxy', '/opt/app/.env')).toEqual(['config_test_file_not_allowed'])
+    expect(ct('caddy', '/etc/caddy/Caddyfile')).toEqual([])
+    expect(ct('compose', '/srv/app/compose.yml')).toEqual([])
+    expect(ct('compose', '/srv/app/.env')).toEqual(['config_test_file_not_allowed'])
+    expect(ct('nginx', '/etc/nginx/nginx.conf')).toEqual(['config_test_file_not_allowed'])
+    expect(planProblems(plan([step('b', 'file.backup', { paths: ['/var/backups/yoda', '/proc/1'] })])).map((p) => p.reason)).toEqual(['backup_path_not_allowed', 'backup_path_not_allowed'])
+  })
+
+  it('security review of #210: free commands talked around the lists are still refused (L1)', () => {
+    for (const bad of ['cat /etc/sha""dow', "cat /etc/sh'a'dow", 'base64 /root/.my.cnf', 'cat /etc/ssl/private/x.k*', 'find /srv -delete', 'truncate -s0 /srv/db', 'shred /srv/x', 'systemctl stop ssh', 'python3 -c "print(1)"', 'eval "$(echo x|base64 -d)"', 'echo x > /etc/cron.d/x', 'crontab -l'])
+      expect(commandProblem(bad), bad).not.toBeNull()
+  })
+
+  it('security review of #210: secret lines in the usual config forms are hidden (B3)', () => {
+    for (const line of ['DB_PASS=Hospital2026', 'MYSQL_PWD=abc', 'SMTP_PASS=abc', 'LDAP_BIND_PW=abc', 'REDIS_AUTH=abc', '"dbpass": "abc"', 'rootpw {SSHA}abcdef', 'DB_PASSWORD=x', 'export API_KEY=x', 'url = postgres://app:Hosp2026@db/app', 'secret_key_base: x'])
+      expect(secretLine(line), line).toBe(true)
+    for (const line of ['proxy_pass http://app:8080;', 'listen 443 ssl;', 'server_tokens off;', 'keepalive_timeout 65;', 'workers 4', 'limit_req_zone $binary_remote_addr zone=one:10m rate=1r/s;'])
+      expect(secretLine(line), line).toBe(false)
+  })
+
+  it('security review of #210: a high plan on a high-criticality host needs its owner or an admin (M6)', () => {
+    const p = plan([step('c', 'command', { command: 'echo hi' })])
+    expect(planRisk(p, [host(1, { highCriticality: true })]).ownerOrAdminNeededFor).toEqual([ID(1)])
+    expect(planRisk(p, [host(1, { highCriticality: true, holdsPatientData: true })]).ownerOrAdminNeededFor).toEqual([])
   })
 })

@@ -46,6 +46,7 @@ export function stepStatusColor(s: string): string {
 export function waitingKey(w: string): { key: string; values: Record<string, string | number> } {
   if (w.startsWith('approvers:')) return { key: 'infra.ops.waiting.approvers', values: { n: Number(w.slice('approvers:'.length)) } }
   if (w.startsWith('owner:')) return { key: 'infra.ops.waiting.owner', values: { host: w.slice('owner:'.length) } }
+  if (w.startsWith('owner_or_admin:')) return { key: 'infra.ops.waiting.owner_or_admin', values: { host: w.slice('owner_or_admin:'.length) } }
   return { key: `infra.ops.waiting.${w}`, values: {} }
 }
 

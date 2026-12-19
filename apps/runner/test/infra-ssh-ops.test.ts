@@ -48,6 +48,7 @@ function plan(steps: ResolvedPlan['steps'], targets: string[], extra: Partial<Re
     rule: 'one',
     requesterMayApprove: false,
     ownerNeededFor: [],
+    ownerOrAdminNeededFor: [],
     blastRadiusAck: false,
     ...extra,
   }
@@ -55,10 +56,11 @@ function plan(steps: ResolvedPlan['steps'], targets: string[], extra: Partial<Re
 
 const step = (id: string, kind: string, params: Record<string, unknown> = {}) => ({ id, kind, params, title: id, titleTh: id, why: '', rollback: 'none-needed' }) as ResolvedPlan['steps'][number]
 
-function job(kind: 'ops_check' | 'ops_run', p: ResolvedPlan, hosts: BundleHost[]): OpsJob {
+function job(kind: 'ops_check' | 'ops_run', p: ResolvedPlan, hosts: BundleHost[], expect: Record<string, Record<string, string>> = {}): OpsJob {
   const hash = createHash('sha256').update(canonicalJson(p)).digest('hex')
-  return kind === 'ops_check' ? { id: ID(70), kind, plan: p, planHash: hash, hosts, skipped: [] } : { id: ID(70), kind, runId: ID(71), batch: 0, plan: p, planHash: hash, hosts, skipped: [] }
+  return kind === 'ops_check' ? { id: ID(70), kind, plan: p, planHash: hash, hosts, skipped: [] } : { id: ID(70), kind, runId: ID(71), batch: 0, plan: p, planHash: hash, hosts, skipped: [], expect }
 }
+const sha = (t: string) => createHash('sha256').update(t).digest('hex')
 
 /** Deps whose connection is a fake session answering from `script`; records every command per host. */
 function fake(script: Script, opts: { sudoPassword?: string; progress?: (i: OpsProgressInput) => { active: boolean } } = {}) {
@@ -159,7 +161,10 @@ describe('dry run (check mode)', () => {
       ['conf', 'check', 'changed'],
       ['free', 'check', 'not_checked'],
     ])
-    expect(steps.find((s) => s.stepId === 'upgrade')!.note).toBe('2 to upgrade: openssl libc6')
+    expect(steps.find((s) => s.stepId === 'upgrade')!.note).toBe('2 to upgrade: libc6=2.36 openssl=3.0.3')
+    // What the run must find: the exact packages, the file's pre-image (review of #210, M1).
+    expect(steps.find((s) => s.stepId === 'upgrade')!.expect).toBe('install:libc6=2.36 openssl=3.0.3;remove:')
+    expect(steps.find((s) => s.stepId === 'conf')!.expect).toBe(`sha256:${sha('server_tokens on;\n')} root root 644`)
     expect(steps.find((s) => s.stepId === 'conf')!.diff).toContain('+server_tokens off;')
     // Nothing was changed: no real apt, no write, no free command.
     const all = calls.map((c) => c.command).join('\n')
@@ -198,7 +203,7 @@ describe('a batch (run mode)', () => {
       if (c.includes('nginx -t')) return { code: 1, stdout: 'nginx: [emerg] unknown directive' }
       return undefined
     })
-    const report = await runOpsJob(deps, job('ops_run', p, [host(1)]))
+    const report = await runOpsJob(deps, job('ops_run', p, [host(1)], { [ID(1)]: { conf: `sha256:${sha('http {\n}\n')} root root 644` } }))
     expect(report.hosts[0]).toMatchObject({ outcome: 'failed' })
     const steps = allSteps(progress, report.steps)
     expect(steps.map((s) => [s.stepId, s.phase, s.status])).toEqual([
@@ -260,6 +265,50 @@ describe('a batch (run mode)', () => {
     expect(out).not.toContain('PRIVATE-KEY-VALUE')
     expect(calls.every((c) => !c.command.includes(SUDO_PW))).toBe(true)
     expect(calls.find((c) => c.command.includes('echo done'))!.stdin).toBe(`${SUDO_PW}\n`)
+  })
+
+  it('review of #210 M1: a file or the packages that moved since the dry run stop the host (base_changed)', async () => {
+    const p = plan([step('conf', 'file.write', { path: '/etc/nginx/conf.d/a.conf', content: 'new\n', owner: 'root', group: 'root', mode: '0644' })], [ID(1)])
+    const { deps, calls } = fake((c) => (c.includes('@@exists@@') ? { stdout: '@@exists@@ root root 644\nchanged by someone\n' } : undefined))
+    const r = await runOpsJob(deps, job('ops_run', p, [host(1)], { [ID(1)]: { conf: `sha256:${sha('old\n')} root root 644` } }))
+    expect(r.hosts[0]).toMatchObject({ outcome: 'base_changed' })
+    expect(calls.some((c) => c.command.includes('base64 -d'))).toBe(false)
+
+    const up = plan([step('upgrade', 'apt.upgrade')], [ID(1)])
+    const sim = 'Inst openssl [3.0.2] (3.0.3 Debian)\nInst linux-image-amd64 [6.1.1] (6.1.2 Debian)\n'
+    const a = fake((c) => (c.includes('apt-get -s') ? { stdout: sim } : undefined))
+    const ra = await runOpsJob(a.deps, job('ops_run', up, [host(1)], { [ID(1)]: { upgrade: 'install:openssl=3.0.3;remove:' } }))
+    expect(ra.hosts[0]).toMatchObject({ outcome: 'base_changed' })
+    expect(a.calls.some((c) => c.command.includes('-y'))).toBe(false)
+    // As in the dry run: exactly those versions are installed.
+    const b = fake((c) => (c.includes('apt-get -s') ? { stdout: 'Inst openssl [3.0.2] (3.0.3 Debian)\n' } : undefined))
+    const rb = await runOpsJob(b.deps, job('ops_run', up, [host(1)], { [ID(1)]: { upgrade: 'install:openssl=3.0.3;remove:' } }))
+    expect(rb.hosts[0]).toMatchObject({ outcome: 'ok' })
+    expect(b.calls.map((c) => c.command).find((c) => c.includes(' -y '))).toMatch(/install --only-upgrade .*openssl=3\.0\.3/)
+  })
+
+  it('review of #210 B2: a path through a symlink is refused on the host', async () => {
+    const p = plan([step('conf', 'file.write', { path: '/etc/nginx/conf.d/a.conf', content: 'x\n', owner: 'root', group: 'root', mode: '0644' })], [ID(1)])
+    const { deps, progress } = fake((c) => (c.includes('realpath -m') ? { code: 4, stderr: 'the path goes through a symlink' } : undefined))
+    const r = await runOpsJob(deps, job('ops_check', p, [host(1)]))
+    expect(r.hosts[0]).toMatchObject({ outcome: 'failed' })
+    expect(allSteps(progress, r.steps)[0]).toMatchObject({ status: 'failed', note: 'refused: the path goes through a symlink' })
+  })
+
+  it('review of #210 M1: in a dry run, a later step on the same file sees what the earlier one would write', async () => {
+    const p = plan(
+      [
+        step('w', 'file.write', { path: '/etc/nginx/conf.d/a.conf', content: 'a\n', owner: 'root', group: 'root', mode: '0644' }),
+        step('e', 'file.edit', { path: '/etc/nginx/conf.d/a.conf', marker: 'm', block: 'b', state: 'present', comment: '#' }),
+      ],
+      [ID(1)],
+    )
+    const { deps, progress } = fake((c) => (c.includes('@@exists@@') ? { stdout: '@@exists@@ root root 644\nold\n' } : undefined))
+    const r = await runOpsJob(deps, job('ops_check', p, [host(1)]))
+    const e = allSteps(progress, r.steps).find((s) => s.stepId === 'e')!
+    expect(e.expect).toBe(`sha256:${sha('a\n')} root root 644`)
+    expect(e.diff).toContain('+# BEGIN YODA m')
+    expect(e.diff).not.toContain('old')
   })
 
   it('refuses a free command on the runner too, and protected paths', async () => {

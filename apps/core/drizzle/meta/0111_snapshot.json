@@ -1,5 +1,5 @@
 {
-  "id": "c505870b-1f7f-47bd-b93c-14440d752868",
+  "id": "8b20aca1-4fb7-4fc6-9de5-54426f5a2de5",
   "prevId": "e6f64a95-fe80-4558-8f1b-21b2ec2d1225",
   "version": "7",
   "dialect": "postgresql",
@@ -23999,6 +23999,24 @@
         "note": {
           "name": "note",
           "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "expect": {
+          "name": "expect",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "redacted_at": {
+          "name": "redacted_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "redacted_by": {
+          "name": "redacted_by",
+          "type": "uuid",
           "primaryKey": false,
           "notNull": false
         },

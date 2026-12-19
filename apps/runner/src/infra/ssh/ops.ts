@@ -6,11 +6,12 @@ import {
   OPS_REBOOT_WAIT_MINUTES,
   canonicalJson,
   commandProblem,
-  findSecret,
   maskValues,
   planProblems,
   protectedWritePath,
+  secretLine,
   stepHosts,
+  writeRoot,
   type BundleHost,
   type OpsCheck,
   type OpsHostResult,
@@ -51,19 +52,19 @@ const sleepFor = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
 // Masking and diffs
 // ---------------------------------------------------------------------------------------------------------------
 
-/** Lines that name a secret in a config file (§4.4, as the `web` facts): hidden from diffs whatever their value. */
-const SENSITIVE_LINE = /(password|passwd|secret|(?<!server_)token|api[_-]?key|private[_-]?key|auth_basic_user_file|authorization|ssl_certificate_key|credential)/i
-
-/** The exact values opened for the job (and their encodings), then lines that still look like a secret; capped. */
+/**
+ * The exact values opened for the job (and their encodings), then lines that name or look like a secret (`DB_PASS=`,
+ * `MYSQL_PWD=`, a URL with a password…, shared `secretLine`); capped.
+ */
 export function maskOutput(text: string, secrets: readonly string[], max = OPS_OUTPUT_MAX): string {
   const masked = maskValues(text, secrets)
     .split('\n')
-    .map((line) => (line.length > 2 && findSecret(line) ? '[hidden: looks like a secret]' : line))
+    .map((line) => (secretLine(line) ? '[hidden: looks like a secret]' : line))
     .join('\n')
   return masked.length > max ? `${masked.slice(0, max)}\n[… cut at ${Math.round(max / 1024)} KB]` : masked
 }
 
-const diffLine = (prefix: string, line: string) => `${prefix}${SENSITIVE_LINE.test(line) ? '[hidden line: names a secret]' : line}`
+const diffLine = (prefix: string, line: string) => `${prefix}${secretLine(line) ? '[hidden line: names a secret]' : line}`
 
 /**
  * A unified diff of two texts: the common head and tail trimmed, the middle shown as one hunk with 3 lines of
@@ -125,6 +126,15 @@ type HostCtx = {
   written: { path: string; backup: string | null }[]
   reloaded: string[]
   failedBefore: string[] | null
+  /**
+   * Check mode only: files as the earlier steps of the plan would leave them, so a later step's diff and pre-image
+   * are what the run will find (review of #210, M1).
+   */
+  virtual: Map<string, { exists: boolean; content: string; meta: string }>
+  /** Check mode only: a private copy of the package lists `apt.update` refreshed, for the later simulations. */
+  aptLists: string | null
+  /** The dry run's expectations for this host (`ops_run`), by step id. */
+  expect: Record<string, string> | null
 }
 
 /** The prefix that makes a script run as root for this host's login (never a password on a command line). */
@@ -149,10 +159,13 @@ function hostCtx(h: BundleHost, c: Connected): HostCtx {
     written: [],
     reloaded: [],
     failedBefore: null,
+    virtual: new Map(),
+    aptLists: null,
+    expect: null,
   }
 }
 
-type StepOutcome = { status: OpsStepStatus; exitCode: number | null; changed: boolean | null; command: string; output: string; diff: string | null; note: string | null }
+type StepOutcome = { status: OpsStepStatus; exitCode: number | null; changed: boolean | null; command: string; output: string; diff: string | null; note: string | null; expect?: string | null }
 
 const both = (r: RunResult) => [r.stdout, r.stderr].filter(Boolean).join(r.stdout && r.stderr ? '\n--- stderr ---\n' : '')
 const done = (r: RunResult, command: string, extra: Partial<StepOutcome> = {}): StepOutcome => ({
@@ -180,12 +193,41 @@ export function aptSimulated(out: string): string[] {
   return [...out.matchAll(/^Inst (\S+)/gm)].map((m) => m[1]!)
 }
 
+/**
+ * What a simulated apt run would do, exactly: `install:pkg=ver …;remove:pkg …`, sorted. The dry run records it, and
+ * the run refuses to go on when its own simulation differs (review of #210, M1: "14 packages" never become 40).
+ */
+export function aptPlan(out: string): { install: string[]; remove: string[]; text: string } {
+  const install = [...out.matchAll(/^Inst (\S+) (?:\[[^\]]*\] )?\((\S+)/gm)].map((m) => `${m[1]}=${m[2]}`).sort()
+  const remove = [...out.matchAll(/^Remv (\S+)/gm)].map((m) => m[1]!).sort()
+  return { install, remove, text: `install:${install.join(' ')};remove:${remove.join(' ')}` }
+}
+const parseAptPlan = (text: string) => {
+  const m = /^install:(.*);remove:(.*)$/.exec(text)
+  return m ? { install: m[1]!.split(' ').filter(Boolean), remove: m[2]!.split(' ').filter(Boolean) } : null
+}
+
+/**
+ * A shell check that `$P` is exactly the path it names: no symlink anywhere on the way, the last part included
+ * (review of #210, B2). Exit 4 otherwise. `realpath -m` resolves every symlink, so any difference is one.
+ */
+const SAFE_PATH = `R=$(realpath -m -- "$P") || exit 4; if [ "$R" != "$P" ]; then echo 'the path goes through a symlink' >&2; exit 4; fi`
+/** The path step note for exit 4. */
+const symlinkOutcome = (path: string, r: RunResult): StepOutcome => ({ status: 'failed', exitCode: r.code, changed: false, command: `check ${path}`, output: both(r), diff: null, note: 'refused: the path goes through a symlink' })
+
 const pkgList = (p: string[] | undefined) => (p?.length ? ` ${p.map(shQuote).join(' ')}` : '')
 
-/** Reads a file for a diff: its owner, group, mode and content (at most 1 MB), or that it is missing. */
-async function readFile(x: HostCtx, path: string): Promise<{ ok: true; exists: boolean; content: string; meta: string } | { ok: false; r: RunResult }> {
+/**
+ * Reads a file for a diff: its owner, group, mode and content (at most 1 MB), or that it is missing. Only paths under
+ * the write roots reach here (the plan rules, checked again on this runner), and never through a symlink. In check
+ * mode a file an earlier step of the plan would write is read as that step left it.
+ */
+async function readFile(x: HostCtx, path: string, mode: 'check' | 'run'): Promise<{ ok: true; exists: boolean; content: string; meta: string } | { ok: false; r: RunResult }> {
+  if (!writeRoot(path) || protectedWritePath(path)) return { ok: false, r: { code: 3, stdout: '', stderr: 'refused on the runner: not under a write root', timedOut: false } }
+  const v = mode === 'check' ? x.virtual.get(path) : undefined
+  if (v) return { ok: true, ...v }
   const q = shQuote(path)
-  const r = await x.root(`if [ -f ${q} ]; then s=$(wc -c < ${q}); if [ "$s" -gt 1048576 ]; then echo @@toolarge@@; exit 0; fi; echo "@@exists@@ $(stat -c '%U %G %a' -- ${q})"; cat -- ${q}; elif [ -e ${q} ]; then echo @@notafile@@; else echo @@missing@@; fi`, 60_000)
+  const r = await x.root(`P=${q}; ${SAFE_PATH}; if [ -f ${q} ]; then s=$(wc -c < ${q}); if [ "$s" -gt 1048576 ]; then echo @@toolarge@@; exit 0; fi; echo "@@exists@@ $(stat -c '%U %G %a' -- ${q})"; cat -- ${q}; elif [ -e ${q} ]; then echo @@notafile@@; else echo @@missing@@; fi`, 60_000)
   if (r.code !== 0) return { ok: false, r }
   const nl = r.stdout.indexOf('\n')
   const first = nl >= 0 ? r.stdout.slice(0, nl) : r.stdout
@@ -206,6 +248,7 @@ function writeScript(path: string, content: string, opts: { backupDir: string; e
     'set -e',
     'umask 077',
     `P=${q}`,
+    SAFE_PATH,
     `B=${shQuote(opts.backupDir)}`,
     opts.expectSha ? `if [ -e "$P" ] && [ "$(sha256sum < "$P" | cut -d' ' -f1)" != ${shQuote(opts.expectSha)} ]; then echo 'the file changed since it was read' >&2; exit 3; fi` : `if [ -e "$P" ]; then echo 'the file appeared since it was read' >&2; exit 3; fi`,
     'if [ -e "$P" ]; then mkdir -p -- "$B$(dirname -- "$P")"; cp -a -- "$P" "$B$P"; echo "backup: $B$P"; fi',
@@ -231,7 +274,17 @@ async function runStep(x: HostCtx, s: OpsStep, mode: 'check' | 'run', ctx: { bac
   switch (s.kind) {
     case 'apt.update': {
       const cmd = `apt-get ${APT_OPTS} update`
-      if (mode === 'check') return { status: 'ok', exitCode: null, changed: null, command: cmd, output: '', diff: null, note: 'runs in the real run only (refreshes the package lists)' }
+      if (mode === 'check') {
+        // A private copy of the lists, refreshed, so the simulated upgrade after it shows what the run will install
+        // (review of #210, M1). The system's own lists are untouched.
+        const r = await x.root(
+          `set -e; L=$(mktemp -d /var/tmp/yoda-apt-XXXXXX); mkdir -p "$L/partial"; cp -a /var/lib/apt/lists/. "$L/" 2>/dev/null || true; rm -f "$L/lock"; ${APT_ENV} apt-get -q -o Debug::NoLocking=1 -o Dir::State::Lists="$L" update >&2; echo "@@lists@@ $L"`,
+          600_000,
+        )
+        const m = /@@lists@@ (\/var\/tmp\/yoda-apt-[A-Za-z0-9]+)/.exec(r.stdout)
+        if (r.code === 0 && m) x.aptLists = m[1]!
+        return done({ ...r, stdout: r.stdout.replace(/@@lists@@.*\n?/, '') }, `${cmd} (into a private copy of the lists)`, { changed: false, note: r.code === 0 ? 'package lists refreshed for the dry run only' : null })
+      }
       return done(await x.root(`${APT_ENV} ${cmd}`, 600_000), cmd, { changed: true })
     }
     case 'apt.upgrade':
@@ -239,14 +292,26 @@ async function runStep(x: HostCtx, s: OpsStep, mode: 'check' | 'run', ctx: { bac
       const verb = s.kind === 'apt.full-upgrade' ? 'full-upgrade' : s.params.packages?.length ? 'install --only-upgrade' : 'upgrade'
       const pkgs = s.kind === 'apt.upgrade' ? pkgList(s.params.packages) : ''
       if (mode === 'check') {
-        const cmd = `apt-get -s -o Debug::NoLocking=1 ${verb}${pkgs}`
+        const lists = x.aptLists ? ` -o Dir::State::Lists=${shQuote(x.aptLists)}` : ''
+        const cmd = `apt-get -s -o Debug::NoLocking=1${lists} ${verb}${pkgs}`
         const r = await x.root(cmd, 300_000)
         const counts = aptCounts(r.stdout)
-        const names = aptSimulated(r.stdout)
-        const note = counts ? `${counts.upgraded} to upgrade${counts.installed ? `, ${counts.installed} new` : ''}${counts.removed ? `, ${counts.removed} to remove` : ''}${names.length ? `: ${names.slice(0, 15).join(' ')}${names.length > 15 ? ' …' : ''}` : ''}` : null
-        return done(r, cmd, { changed: counts ? counts.upgraded + counts.installed + counts.removed > 0 : null, note })
+        const planned = aptPlan(r.stdout)
+        const note = counts ? `${counts.upgraded} to upgrade${counts.installed ? `, ${counts.installed} new` : ''}${counts.removed ? `, ${counts.removed} to remove` : ''}${planned.install.length ? `: ${planned.install.slice(0, 12).join(' ')}${planned.install.length > 12 ? ' …' : ''}` : ''}` : null
+        return { ...done(r, cmd, { changed: counts ? counts.upgraded + counts.installed + counts.removed > 0 : null, note }), expect: r.code === 0 ? planned.text : null }
       }
-      const cmd = `apt-get ${APT_OPTS} -y ${KEEP_CONFIG} ${verb}${pkgs}`
+      // The run installs exactly what the dry run showed: the versions it simulated (upgrade), or a full-upgrade whose
+      // own simulation must match (review of #210, M1). Anything else is "base changed".
+      const want = x.expect?.[s.id] ? parseAptPlan(x.expect[s.id]!) : null
+      if (!want) return { status: 'failed', exitCode: null, changed: false, command: `apt-get ${verb}`, output: 'no dry-run result for this step', diff: null, note: 'base changed: no dry run to compare with' }
+      if (s.kind === 'apt.upgrade' && !want.install.length && !want.remove.length) return { status: 'ok', exitCode: 0, changed: false, command: `apt-get ${verb}${pkgs}`, output: '', diff: null, note: 'nothing to upgrade (as in the dry run)' }
+      const exact = s.kind === 'apt.upgrade' ? `install --only-upgrade ${want.install.map(shQuote).join(' ')}` : 'full-upgrade'
+      const sim = await x.root(`apt-get -s -o Debug::NoLocking=1 ${exact}`, 300_000)
+      const now = aptPlan(sim.stdout)
+      if (sim.code !== 0 || now.install.join(' ') !== [...want.install].sort().join(' ') || now.remove.join(' ') !== [...want.remove].sort().join(' ')) {
+        return { status: 'failed', exitCode: sim.code, changed: false, command: `apt-get -s ${exact}`, output: both(sim), diff: null, note: 'base changed: apt would now change other packages than the dry run showed' }
+      }
+      const cmd = `apt-get ${APT_OPTS} -y ${KEEP_CONFIG} ${exact}`
       const r = await x.root(`${APT_ENV} echo '## upgradable before'; apt list --upgradable 2>/dev/null; echo '## ${verb}'; ${cmd}; rc=$?; [ -f /var/run/reboot-required ] && echo '*** System restart required ***'; exit $rc`, 45 * 60_000)
       const counts = aptCounts(r.stdout)
       const reboot = r.stdout.includes('*** System restart required ***')
@@ -266,19 +331,32 @@ async function runStep(x: HostCtx, s: OpsStep, mode: 'check' | 'run', ctx: { bac
       const paths = s.params.paths.map(shQuote).join(' ')
       if (mode === 'check') {
         const cmd = `ls -ld -- ${paths}`
-        const r = await x.root(`for p in ${paths}; do if [ -e "$p" ]; then ls -ld -- "$p"; else echo "missing: $p"; fi; done`, 60_000)
-        return done(r, cmd, { changed: false, note: /missing: /.test(r.stdout) ? 'some paths are missing (they are skipped)' : null })
+        const r = await x.root(
+          `for P in ${paths}; do ${SAFE_PATH}; done; for p in ${paths}; do if [ -e "$p" ]; then ls -ld -- "$p"; else echo "missing: $p"; fi; done; echo "size: $(du -sk -- ${paths} 2>/dev/null | awk '{s+=$1} END {print s+0}') KB; free: $(df -Pk / | awk 'NR==2 {print $4}') KB"; echo "older backups (over 30 days): $(find /var/backups/yoda -mindepth 1 -maxdepth 1 -type d -mtime +30 2>/dev/null | wc -l)"`,
+          60_000,
+        )
+        if (r.code === 4) return symlinkOutcome(s.params.paths.join(' '), r)
+        const old = /older backups \(over 30 days\): (\d+)/.exec(r.stdout)?.[1]
+        return done(r, cmd, { changed: false, note: [/missing: /.test(r.stdout) ? 'some paths are missing (they are skipped)' : '', old && old !== '0' ? `${old} backups over 30 days old in /var/backups/yoda` : ''].filter(Boolean).join('; ') || null })
       }
       const cmd = `cp -a -- <each path> ${backupDir}<path>`
-      const r = await x.root(`set -e; umask 077; B=${shQuote(backupDir)}; mkdir -p -- "$B"; for p in ${paths}; do if [ -e "$p" ]; then mkdir -p -- "$B$(dirname -- "$p")"; cp -a -- "$p" "$B$p"; else echo "missing: $p"; fi; done; echo "backup: $B"; du -sk -- "$B" | cut -f1 | sed 's/$/ KB/'; cd "$B" && find . -type f | head -n 200 | while read -r f; do sha256sum -- "$f"; done`, 600_000)
-      return done(r, cmd, { changed: true, note: `backup ${backupDir}` })
+      // Never through a symlink, and only when it fits: at most 1 GB, and half the free space (review of #210, L2).
+      const r = await x.root(
+        `set -e; umask 077; B=${shQuote(backupDir)}; for P in ${paths}; do ${SAFE_PATH}; done; need=$(du -sk -- ${paths} 2>/dev/null | awk '{s+=$1} END {print s+0}'); mkdir -p -- /var/backups/yoda; free=$(df -Pk /var/backups/yoda | awk 'NR==2 {print $4}'); if [ "$need" -gt 1048576 ] || [ $((need * 2)) -gt "$free" ]; then echo "too large to back up here: $need KB, $free KB free" >&2; exit 5; fi; mkdir -p -- "$B"; for p in ${paths}; do if [ -e "$p" ]; then mkdir -p -- "$B$(dirname -- "$p")"; cp -a -- "$p" "$B$p"; else echo "missing: $p"; fi; done; echo "backup: $B"; du -sk -- "$B" | cut -f1 | sed 's/$/ KB/'; cd "$B" && find . -type f | head -n 200 | while read -r f; do sha256sum -- "$f"; done`,
+        600_000,
+      )
+      if (r.code === 4) return symlinkOutcome(s.params.paths.join(' '), r)
+      return done(r, cmd, { changed: true, note: r.code === 5 ? 'too large to back up on this host' : `backup ${backupDir}` })
     }
     case 'file.write':
     case 'file.edit': {
       const path = s.params.path
-      if (protectedWritePath(path)) return { status: 'failed', exitCode: null, changed: false, command: `write ${path}`, output: 'refused on the runner: a protected path', diff: null, note: 'protected path' }
-      const cur = await readFile(x, path)
-      if (!cur.ok) return done(cur.r, `read ${path}`)
+      if (protectedWritePath(path) || !writeRoot(path)) return { status: 'failed', exitCode: null, changed: false, command: `write ${path}`, output: 'refused on the runner: not under a write root', diff: null, note: 'path not allowed' }
+      const cur = await readFile(x, path, mode)
+      if (!cur.ok) return cur.r.code === 4 ? symlinkOutcome(path, cur.r) : done(cur.r, `read ${path}`)
+      // The pre-image the dry run saw; the run refuses a file that moved since (review of #210, M1).
+      const pre = cur.exists ? `sha256:${sha256(cur.content)} ${cur.meta}` : 'missing'
+      if (mode === 'run' && x.expect?.[s.id] !== pre) return { status: 'failed', exitCode: null, changed: false, command: `read ${path}`, output: '', diff: null, note: 'base changed: the file is not as in the dry run' }
       let next: string
       if (s.kind === 'file.write') next = s.params.content
       else {
@@ -291,8 +369,11 @@ async function runStep(x: HostCtx, s: OpsStep, mode: 'check' | 'run', ctx: { bac
       const metaChanged = s.kind === 'file.write' && cur.exists && `${owner} ${group} ${fmode}` !== wantMeta
       const diff = contentChanged ? unifiedDiff(path, cur.exists ? cur.content : null, next) : ''
       const display = writeDisplay(path, Buffer.byteLength(next))
-      if (!contentChanged && !metaChanged) return { status: 'ok', exitCode: 0, changed: false, command: display, output: '', diff: null, note: 'already as wanted' }
-      if (mode === 'check') return { status: 'changed', exitCode: 0, changed: true, command: display, output: '', diff: diff || null, note: cur.exists ? (metaChanged && !contentChanged ? `owner or mode to ${wantMeta}` : 'would change the file') : 'would create the file' }
+      if (!contentChanged && !metaChanged) return { status: 'ok', exitCode: 0, changed: false, command: display, output: '', diff: null, note: 'already as wanted', expect: pre }
+      if (mode === 'check') {
+        x.virtual.set(path, { exists: true, content: next, meta: wantMeta })
+        return { status: 'changed', exitCode: 0, changed: true, command: display, output: '', diff: diff || null, note: cur.exists ? (metaChanged && !contentChanged ? `owner or mode to ${wantMeta}` : 'would change the file') : 'would create the file', expect: pre }
+      }
       const script = writeScript(path, next, {
         backupDir: `${backupDir}/files`,
         expectSha: cur.exists ? sha256(cur.content) : null,
@@ -302,6 +383,7 @@ async function runStep(x: HostCtx, s: OpsStep, mode: 'check' | 'run', ctx: { bac
       })
       const r = await x.root(script, 120_000)
       if (r.code === 0) x.written.push({ path, backup: cur.exists ? `${backupDir}/files${path}` : null })
+      if (r.code === 4) return symlinkOutcome(path, r)
       return done(r, display, { changed: true, diff: diff || null, note: r.code === 3 ? 'the file changed since it was read (base changed)' : cur.exists ? `backup ${backupDir}/files${path}` : 'created' })
     }
     case 'config.test': {
@@ -314,7 +396,8 @@ async function runStep(x: HostCtx, s: OpsStep, mode: 'check' | 'run', ctx: { bac
         sshd: 'sshd -t',
         compose: `docker compose -f ${f} config -q`,
       }[s.params.tool]
-      const r = await x.root(`${cmd} 2>&1`, 120_000)
+      const r = await x.root(s.params.file ? `P=${f}; ${SAFE_PATH}; ${cmd} 2>&1` : `${cmd} 2>&1`, 120_000)
+      if (r.code === 4 && /symlink/.test(r.stderr)) return symlinkOutcome(s.params.file!, r)
       return done(r, cmd, { changed: false, note: mode === 'check' ? 'tests the files as they are now (the plan has not written them yet)' : null })
     }
     case 'service.reload':
@@ -470,6 +553,7 @@ export async function runOpsJob(deps: OpsDeps, job: OpsJob): Promise<Extract<Rep
       return r
     }
     const x = hostCtx(h, opened.c)
+    x.expect = job.kind === 'ops_run' ? (job.expect[h.assetId] ?? {}) : null
     const mask = (t: string) => maskOutput(t, x.c.secrets)
     const record = (stepId: string, kind: string, phase: OpsPhase, started: Date, o: StepOutcome): OpsStepResult => ({
       assetId: h.assetId,
@@ -483,6 +567,7 @@ export async function runOpsJob(deps: OpsDeps, job: OpsJob): Promise<Extract<Rep
       output: mask(o.output),
       diff: o.diff === null ? null : mask(o.diff),
       note: o.note ? mask(o.note).slice(0, 500) : null,
+      expect: o.expect ?? null,
       startedAt: started.toISOString(),
       endedAt: new Date().toISOString(),
     })
@@ -544,6 +629,7 @@ export async function runOpsJob(deps: OpsDeps, job: OpsJob): Promise<Extract<Rep
       return result('failed', reason(e))
     } finally {
       current.delete(h.assetId)
+      if (x.aptLists) await x.root(`rm -rf -- ${shQuote(x.aptLists)}`, 60_000).catch(() => undefined)
       await x.c.session.close().catch(() => undefined)
       x.c.secrets.length = 0
     }

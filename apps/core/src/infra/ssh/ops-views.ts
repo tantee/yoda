@@ -88,7 +88,10 @@ export async function planView(db: Conn, me: Me, id: string, now = new Date()): 
       }
     }),
     approvals: approvals.map((a) => ({ personName: persons.get(a.personId) ?? null, decision: a.decision as 'confirm' | 'approve' | 'reject', reason: a.reason, at: a.createdAt.toISOString() })),
-    waitingFor: waiting.map((w) => (w.startsWith('owner:') ? `owner:${hostNames.get(w.slice(6))?.name ?? w.slice(6)}` : w)),
+    waitingFor: waiting.map((w) => {
+      const m = /^(owner|owner_or_admin):(.+)$/.exec(w)
+      return m ? `${m[1]}:${hostNames.get(m[2]!)?.name ?? m[2]}` : w
+    }),
     can: {
       confirm: status === 'awaiting_approval' && p.plan.rule === 'confirm' && requester && waiting.length > 0,
       approve: status === 'awaiting_approval' && p.plan.rule !== 'confirm' && eligible && !mine && (!requester || (p.plan.rule === 'one' && p.plan.requesterMayApprove)),
@@ -120,6 +123,8 @@ export async function runView(db: Conn, me: Me, id: string): Promise<ServerRunVi
   // Hosts in the plan's batch order.
   const order = plan.plan.batches.flat()
   hosts.sort((a, b) => order.indexOf(a.assetId) - order.indexOf(b.assetId))
+  // Going on past the canary or a pause: the requester, the people who approved, admins (L3).
+  const mayResume = me.isAdmin || plan.requestedBy === me.id || (await approvalsOf(db, plan.id)).some((a) => a.personId === me.id && a.decision !== 'reject')
   return {
     id: run.id,
     planId: plan.id,
@@ -151,7 +156,7 @@ export async function runView(db: Conn, me: Me, id: string): Promise<ServerRunVi
     can: {
       pause: run.status === 'running',
       stop: live && run.status !== 'stopping',
-      resume: run.status === 'paused' || run.status === 'pausing',
+      resume: mayResume && (run.status === 'paused' || run.status === 'pausing'),
       summarise: !live,
     },
   }
@@ -189,6 +194,8 @@ export async function runLog(db: Conn, me: Me, opts: { runId?: string; planId?: 
     output: r.output,
     diff: r.diff,
     note: r.note,
+    expect: r.expect,
+    redacted: r.redactedAt !== null,
     startedAt: r.startedAt.toISOString(),
     endedAt: r.endedAt.toISOString(),
   }))

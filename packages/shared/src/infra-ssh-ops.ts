@@ -118,7 +118,8 @@ export const UnitName = z
   .refine((u) => !u.startsWith('-'), 'a systemd unit name')
 
 const OwnerName = z.string().trim().regex(/^[a-z_][a-z0-9_.-]{0,31}$/i, 'a user or group name')
-const FileMode = z.string().trim().regex(/^0?[0-7]{3}$/, 'an octal mode such as 0644')
+/** No execute bits and no setuid (security review of #210, B2): config files only. */
+const FileMode = z.string().trim().regex(/^0?[0246]{3}$/, 'an octal mode without execute bits, such as 0644')
 
 export const ConfigTestTool = z.enum(['nginx', 'caddy', 'haproxy', 'apache', 'sshd', 'compose'])
 export type ConfigTestTool = z.infer<typeof ConfigTestTool>
@@ -236,6 +237,76 @@ const PROTECTED_WRITE = [
 ]
 export const protectedWritePath = (p: string): boolean => PROTECTED_WRITE.some((re) => re.test(p))
 
+/**
+ * The only folders file steps may write in phase 2 (security review of #210, B2): web server and proxy configuration.
+ * Everything else is refused, because a file root runs later (cron, systemd units, apt hooks, ld.so.preload, profile
+ * scripts, /usr/local/bin) is a free command without the free command's rules. Apache and HAProxy configuration can
+ * run programs (piped logs, external checks), so a write there is high. The runner checks the path again, resolved on
+ * the host, and refuses symlinks on the way.
+ */
+export const OPS_WRITE_ROOTS: readonly { root: string; risk: OpsRisk }[] = [
+  { root: '/etc/nginx', risk: 'medium' },
+  { root: '/etc/caddy', risk: 'medium' },
+  { root: '/etc/haproxy', risk: 'high' },
+  { root: '/etc/apache2', risk: 'high' },
+  { root: '/etc/httpd', risk: 'high' },
+]
+export const writeRoot = (p: string): { root: string; risk: OpsRisk } | null => OPS_WRITE_ROOTS.find((r) => p.startsWith(`${r.root}/`)) ?? null
+
+/** Config lines that make nginx or Caddy run code they load: such a write is high. */
+const CONFIG_RUNS_CODE = /^\s*(load_module|perl_modules|perl_require|perl_set|perl|lua_[a-z_]*by_lua[a-z_]*|js_import|exec)\b/m
+
+/** File content must be text: no NUL or other control characters (so no binary such as a shared library). */
+const BINARY_CONTENT = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/
+
+/** Places a backup never reads (pseudo filesystems, the backups themselves). */
+const NO_BACKUP = /^\/(proc|sys|dev|run)(\/|$)|^\/var\/backups\/yoda(\/|$)|^\/$/
+
+/**
+ * Units the service steps may not touch in phase 2 (security review of #210, M5): systemd targets and other non-service
+ * units (`poweroff.target` powers the host off, `rescue.target` cuts SSH), and SSH, network and firewall services (the
+ * lock-out guard is phase 3).
+ */
+const LOCKOUT_UNITS = new Set([
+  'ssh', 'sshd', 'openssh-server', 'networking', 'network', 'systemd-networkd', 'networkmanager', 'systemd-resolved',
+  'wpa_supplicant', 'ufw', 'nftables', 'iptables', 'ip6tables', 'netfilter-persistent', 'firewalld', 'dbus',
+  'systemd-logind', 'getty', 'serial-getty', 'systemd-journald', 'systemd-udevd', 'cloud-init', 'systemd-timesyncd',
+])
+export function unitProblem(unit: string): string | null {
+  const m = /^(.+?)(\.[a-z]+)?$/.exec(unit)!
+  if (m[2] && m[2] !== '.service') return 'only services (not targets, sockets, mounts or other units)'
+  const base = m[1]!.replace(/@.*$/, '').toLowerCase()
+  if (LOCKOUT_UNITS.has(base)) return 'SSH, network, firewall and core system services are phase 3 (lock-out guard)'
+  return null
+}
+
+/**
+ * Where each config test may read a file (security review of #210, M4): its own folder, or a compose file under /srv
+ * or /opt. The tools without a file read their own configuration.
+ */
+export function configTestFileProblem(tool: ConfigTestTool, file: string | undefined): string | null {
+  if (tool === 'nginx' || tool === 'apache' || tool === 'sshd') return file ? 'this tool tests its own configuration: no file' : null
+  if (!file) return 'needs a file'
+  if (tool === 'caddy') return file.startsWith('/etc/caddy/') ? null : 'a file under /etc/caddy'
+  if (tool === 'haproxy') return file.startsWith('/etc/haproxy/') ? null : 'a file under /etc/haproxy'
+  return /^\/(srv|opt)\/.+\/(docker-)?compose(\.[a-z0-9-]+)?\.ya?ml$/.test(file) ? null : 'a compose file under /srv or /opt'
+}
+
+/**
+ * A line of output or of a file that names a secret, in the common forms (`DB_PASS=`, `MYSQL_PWD=`, `"dbpass": `,
+ * `rootpw {SSHA}…`, `LDAP_BIND_PW=`, `REDIS_AUTH=`, a URL with a password), or that looks like one: hidden from logs,
+ * diffs and the AI (security review of #210, B3). Nginx's `proxy_pass` and the like are not secrets.
+ */
+const SECRET_WORD = /(passw(or)?d|passphrase|pwd|secret|credential|private[_-]?key|api[_-]?key|access[_-]?key|ssl_certificate_key|auth_basic_user_file|authorization|bearer|(?<!server_)token)/i
+const SECRET_IDENT = /(^|[^A-Za-z0-9])[A-Za-z0-9_.-]*(pass|pw|auth|key)([^A-Za-z0-9_]|$)/i
+const NOT_SECRET = /\b(proxy|fastcgi|uwsgi|scgi|grpc|memcached)_pass(_[a-z_]+)?\b|\bkey_zone\b|\bkeepalive\w*/gi
+const URL_PASSWORD = /[a-z][a-z0-9+.-]*:\/\/[^/\s:@]*:[^@\s/]+@/i
+export function secretLine(line: string): boolean {
+  if (line.length <= 2) return false
+  const plain = line.replace(NOT_SECRET, '')
+  return SECRET_WORD.test(plain) || SECRET_IDENT.test(plain) || URL_PASSWORD.test(line) || !!findSecret(line)
+}
+
 /** Free commands that read secrets (§4.4) — refused at plan time, and again on the runner. */
 const SECRET_READING: { re: RegExp; why: string }[] = [
   { re: /\/etc\/(g?shadow|sudoers)/, why: 'reads account or sudo files' },
@@ -269,9 +340,29 @@ const DESTRUCTIVE: { re: RegExp; why: string }[] = [
   { re: /\b(bash|sh|zsh)\s+-i\b|\b(nc|ncat|socat)\b/, why: 'opens an interactive or network shell' },
 ]
 
-/** Why a free command is refused, or null (plan time and on the runner). */
+/** More that the review of #210 found getting past the lists (L1): encodings, inline code, quiet deletes. */
+const EVASIVE: { re: RegExp; why: string }[] = [
+  { re: /\/etc\/ssl\/private|\.my\.cnf\b|\.pgpass\b|\.netrc\b|\.git-credentials\b|\.docker\/config\.json/, why: 'reads a credential file' },
+  { re: /\b(base64|base32|xxd|od|hexdump|strings|uuencode)\b/, why: 'encodes or dumps file contents' },
+  { re: /\beval\b|\bsource\s|(^|[;&|]\s*)\.\s+\//, why: 'runs code built at run time' },
+  { re: /\b(python[0-9.]*|perl|ruby|node|php|lua|awk|gawk)\s+(-[A-Za-z]*[ceEr]\b|<<)/, why: 'runs inline code' },
+  { re: /\b(shred|wipe|truncate)\b|\bfind\b[^|;&]*\s-(delete|exec)\b/, why: 'deletes or overwrites data' },
+  { re: /\bsystemctl\s+(stop|disable|mask|kill|isolate|set-default|emergency|rescue)\b/, why: 'stops or isolates units (use the service steps)' },
+  { re: /\b(crontab|at|batch)\s/, why: 'schedules commands' },
+  { re: />\s*\/etc\/|\btee\s+(-a\s+)?\/etc\//, why: 'writes under /etc (use the file steps)' },
+]
+
+/** Quotes, backslashes and `${IFS}` removed, so `cat /etc/sha""dow` reads as what it runs. */
+const normalizeCommand = (c: string) => c.replace(/\$\{?IFS\}?/g, ' ').replace(/['"\\]/g, '')
+
+/**
+ * Why a free command is refused, or null (plan time and on the runner). Defence in depth only: a shell can always be
+ * talked around a list. What makes a free command safe is that it is always high risk and two people other than the
+ * requester read it verbatim on the plan page before approving (runbook §8l).
+ */
 export function commandProblem(command: string): string | null {
-  for (const p of [...SECRET_READING, ...DESTRUCTIVE]) if (p.re.test(command)) return p.why
+  const forms = [command, normalizeCommand(command)]
+  for (const p of [...SECRET_READING, ...DESTRUCTIVE, ...EVASIVE]) if (forms.some((f) => p.re.test(f))) return p.why
   return null
 }
 
@@ -314,7 +405,17 @@ export function planProblems(plan: ServerPlanInput): PlanProblem[] {
         break
       }
     }
-    if ((s.kind === 'file.write' || s.kind === 'file.edit') && protectedWritePath(s.params.path)) out.push({ reason: 'protected_path', stepId: s.id })
+    if (s.kind === 'file.write' || s.kind === 'file.edit') {
+      if (protectedWritePath(s.params.path)) out.push({ reason: 'protected_path', stepId: s.id })
+      else if (!writeRoot(s.params.path)) out.push({ reason: 'path_not_allowed', stepId: s.id, detail: `file steps write only under ${OPS_WRITE_ROOTS.map((r) => r.root).join(', ')}` })
+      const text = s.kind === 'file.write' ? s.params.content : s.params.block
+      if (BINARY_CONTENT.test(text)) out.push({ reason: 'binary_content', stepId: s.id })
+    }
+    if (s.kind === 'file.backup') for (const p of s.params.paths) if (NO_BACKUP.test(p)) out.push({ reason: 'backup_path_not_allowed', stepId: s.id, detail: p })
+    if (s.kind === 'service.reload' || s.kind === 'service.restart') {
+      const why = unitProblem(s.params.unit)
+      if (why) out.push({ reason: 'unit_not_allowed', stepId: s.id, detail: why })
+    }
     if (s.kind === 'file.edit' && s.params.state === 'present' && !s.params.block.trim()) out.push({ reason: 'empty_block', stepId: s.id })
     if (s.kind === 'file.edit' && /(^|\n)\s*(#|;|\/\/)\s*(BEGIN|END) YODA /.test(s.params.block)) out.push({ reason: 'marker_in_block', stepId: s.id })
     if (s.kind === 'command') {
@@ -325,7 +426,8 @@ export function planProblems(plan: ServerPlanInput): PlanProblem[] {
       if (s.params.tool === 'sshd') {
         // Reading sshd's config is fine; changing it is phase 3 (lock-out guard).
       }
-      if (['caddy', 'haproxy', 'compose'].includes(s.params.tool) && !s.params.file) out.push({ reason: 'config_test_needs_file', stepId: s.id })
+      const why = configTestFileProblem(s.params.tool, s.params.file)
+      if (why) out.push({ reason: why === 'needs a file' ? 'config_test_needs_file' : 'config_test_file_not_allowed', stepId: s.id, detail: why })
       tested = true
     }
     if (s.kind === 'service.reload' && !tested) out.push({ reason: 'reload_without_config_test', stepId: s.id })
@@ -347,6 +449,8 @@ export type OpsHostContext = {
   holdsPatientData: boolean
   /** Yoda never ran a plan on it (a first run is always looked at, §9). */
   firstRun: boolean
+  /** Criticality high: a high plan needs one of its owners, or an admin (§9; security review of #210, M6). */
+  highCriticality?: boolean
 }
 
 export type StepRisk = { stepId: string; risk: OpsRisk; reasons: string[] }
@@ -371,6 +475,11 @@ export function stepRisk(s: OpsStep, hosts: readonly OpsHostContext[], targets: 
   if (mine.some((h) => h.holdsPatientData)) raise('high', 'patient_data')
   if (mine.some((h) => h.firstRun)) raise('high', 'first_run')
   if (s.rollback === 'manual') raise('high', 'manual_rollback')
+  if (s.kind === 'file.write' || s.kind === 'file.edit') {
+    const root = writeRoot(s.params.path)
+    if (root && root.risk === 'high') raise('high', 'config_runs_programs')
+    if (CONFIG_RUNS_CODE.test(s.kind === 'file.write' ? s.params.content : s.params.block)) raise('high', 'config_loads_code')
+  }
   if (s.raiseRisk) raise(s.raiseRisk, 'raised_by_ai')
   return { stepId: s.id, risk, reasons }
 }
@@ -387,6 +496,8 @@ export type PlanRisk = {
   requesterMayApprove: boolean
   /** Patient-data hosts: one approver must hold OWNER on a project that owns each of them (§9, O15). */
   ownerNeededFor: string[]
+  /** High plans on high-criticality hosts: an OWNER of each, or an admin (§9; review of #210, M6). */
+  ownerOrAdminNeededFor: string[]
   /** Production (phase 3): inside a change window, unless urgent. */
   windowNeeded: boolean
   /** Every high plan, and every step that is not checked by a dry run, goes to a person who ticks the blast radius. */
@@ -407,6 +518,7 @@ export function planRisk(plan: Pick<ServerPlanInput, 'steps' | 'targets' | 'unsu
     rule,
     requesterMayApprove: rule === 'one' && dev,
     ownerNeededFor: hosts.filter((h) => h.holdsPatientData).map((h) => h.assetId),
+    ownerOrAdminNeededFor: risk === 'high' ? hosts.filter((h) => h.highCriticality && !h.holdsPatientData).map((h) => h.assetId) : [],
     windowNeeded: hosts.some((h) => h.environment === 'prod'),
     blastRadiusAck: risk === 'high',
   }
@@ -463,6 +575,7 @@ export const ResolvedPlan = z.object({
   rule: ApprovalRule,
   requesterMayApprove: z.boolean(),
   ownerNeededFor: z.array(uuid),
+  ownerOrAdminNeededFor: z.array(uuid).default([]),
   blastRadiusAck: z.boolean(),
 })
 export type ResolvedPlan = z.infer<typeof ResolvedPlan>
@@ -494,6 +607,11 @@ export const OpsStepResult = z.object({
   diff: z.string().max(OPS_OUTPUT_MAX + 200).nullable(),
   /** Short facts for the card (`14 packages`, `backup /var/backups/yoda/…`). */
   note: z.string().max(500).nullable(),
+  /**
+   * Check mode: what this step's run must find to go ahead (a file's `sha256:<hex>` or `missing` before it; apt's
+   * `install:pkg=ver …; remove:pkg …`). Covered by the dry-run hash and sent back with every batch (review of #210, M1).
+   */
+  expect: z.string().max(64 * 1024).nullable().default(null),
   startedAt: z.string(),
   endedAt: z.string(),
 })
@@ -604,7 +722,8 @@ export const ServerRunView = z.object({
 })
 export type ServerRunView = z.infer<typeof ServerRunView>
 
-export const RunLogEntry = OpsStepResult.omit({ assetId: true }).extend({ assetId: uuid, hostName: z.string(), seq: z.number().int() })
+/** `redacted`: a vault manager or admin hid its output and diff after the fact (security review of #210, B3). */
+export const RunLogEntry = OpsStepResult.omit({ assetId: true }).extend({ assetId: uuid, hostName: z.string(), seq: z.number().int(), redacted: z.boolean().default(false) })
 export type RunLogEntry = z.infer<typeof RunLogEntry>
 
 /** Inputs of the plan routes. */

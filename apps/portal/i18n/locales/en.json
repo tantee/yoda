@@ -5927,7 +5927,8 @@
         "dryRun": "Dry run (check mode, nothing changed)",
         "expires": "Approve and start before {when}",
         "blastAck": "I checked which {n} server(s) and services this touches",
-        "rejectReason": "Why not"
+        "rejectReason": "Why not",
+        "readLogFirst": "Approving is possible once the dry run log below has loaded."
       },
       "risk": {
         "read": "Read only",
@@ -5946,7 +5947,10 @@
         "patient_data": "holds patient data",
         "first_run": "first plan on this server",
         "manual_rollback": "rollback is manual",
-        "raised_by_ai": "raised by the AI"
+        "raised_by_ai": "raised by the AI",
+        "config_runs_programs": "the config can run programs",
+        "config_loads_code": "the config loads code",
+        "high_criticality": "high-criticality server"
       },
       "planStatus": {
         "checking": "Dry run…",
@@ -5963,7 +5967,8 @@
         "dry_run_failed": "The dry run failed on at least one server.",
         "timed_out": "The runner did not finish in time.",
         "credential_revoked": "A credential it needs was revoked.",
-        "credential_replaced": "A credential it needs was replaced: check again."
+        "credential_replaced": "A credential it needs was replaced: check again.",
+        "plan_context_changed": "A server no longer fits the plan."
       },
       "outcome": {
         "ok": "OK",
@@ -6000,7 +6005,8 @@
         "approvers": "{n} more approver(s)",
         "ops_or_pm": "an OPS or PM of the project among the approvers",
         "owner": "an owner of {host} (patient data)",
-        "rejected": "nothing: it was rejected"
+        "rejected": "nothing: it was rejected",
+        "owner_or_admin": "an owner of {host} or an admin (high criticality)"
       },
       "action": {
         "confirm": "Confirm",
@@ -6013,7 +6019,8 @@
         "pause": "Pause after this batch",
         "resume": "Continue",
         "stop": "Stop",
-        "summarise": "Summarise again"
+        "summarise": "Summarise again",
+        "review": "Review and approve"
       },
       "run": {
         "title": "Run",
@@ -6042,7 +6049,8 @@
         "stopped_on_failure": "Stopped at the first failure; later servers were not touched.",
         "timed_out": "The runner stopped reporting.",
         "credential_revoked": "Stopped: a credential it needs was revoked.",
-        "credential_replaced": "Stopped: a credential it needs was replaced."
+        "credential_replaced": "Stopped: a credential it needs was replaced.",
+        "plan_context_changed": "Stopped: a server no longer fits the approved plan."
       },
       "hostStatus": {
         "waiting": "Waiting",
@@ -6066,7 +6074,11 @@
         "exit": "exit {code}",
         "diff": "File changes",
         "output": "Output (masked)",
-        "noOutput": "(no output)"
+        "noOutput": "(no output)",
+        "redact": "Hide this output",
+        "redacted": "hidden",
+        "redactConfirm": "Hide the output, file changes and note of this step for good? The row stays in the log, marked hidden, and the hiding is audited. Use it for a secret the masking missed.",
+        "redactFailed": "Could not hide this output."
       },
       "host": {
         "plans": "Plans",
@@ -6087,7 +6099,29 @@
         "plan_not_recheckable": "This plan cannot be dry-run again.",
         "run_not_paused": "The run is not paused.",
         "run_not_running": "The run is not running.",
-        "host_busy": "Another plan is open on one of these servers."
+        "host_busy": "Another plan is open on one of these servers.",
+        "plan_context_changed": "A server changed since the plan was approved (environment, patient data, sharing or tags). Dry run again.",
+        "not_requester_or_approver": "Only the requester, an approver or an admin may continue this run."
+      },
+      "detail": {
+        "aiWords": "AI:",
+        "onlyHosts": "Only on: {hosts}",
+        "packages": "Packages: {list}",
+        "allPackages": "All upgradable packages (exact versions as in the dry run)",
+        "fullUpgrade": "Full upgrade: may install or remove packages (exactly as in the dry run)",
+        "paths": "Paths:",
+        "path": "File:",
+        "edit": {
+          "present": "put block “{marker}”",
+          "absent": "remove block “{marker}”"
+        },
+        "content": "Whole content ({n} lines)",
+        "block": "Block ({n} lines)",
+        "unit": "Unit:",
+        "commandRoot": "Command, as root:",
+        "commandUser": "Command, as the login user:",
+        "manualRollback": "Undone by hand if it goes wrong",
+        "verify": "Checks after:"
       }
     },
     "vault": {

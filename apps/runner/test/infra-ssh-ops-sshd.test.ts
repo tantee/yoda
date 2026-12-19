@@ -43,10 +43,10 @@ useradd -m -s /bin/sh yoda-ops
 # A key-only account: unlocked without a password.
 usermod -p '*' yoda-ops
 echo "yoda-ops ALL=(root) NOPASSWD: /bin/sh" > /etc/sudoers.d/yoda-ops
-mkdir -p /home/yoda-ops/.ssh /run/sshd /etc/yoda-test
+mkdir -p /home/yoda-ops/.ssh /run/sshd /etc/nginx/conf.d
 cp /setup/authorized_keys /home/yoda-ops/.ssh/ && chown -R yoda-ops /home/yoda-ops/.ssh
 chmod 700 /home/yoda-ops/.ssh && chmod 600 /home/yoda-ops/.ssh/authorized_keys
-printf 'listen 80\\nworkers 2\\n' > /etc/yoda-test/app.conf
+printf 'listen 80\\nworkers 2\\n' > /etc/nginx/conf.d/app.conf
 exec /usr/sbin/sshd -D -e
 `,
     )
@@ -125,67 +125,96 @@ exec /usr/sbin/sshd -D -e
       rule: 'one',
       requesterMayApprove: false,
       ownerNeededFor: [],
+      ownerOrAdminNeededFor: [],
       blastRadiusAck: false,
     }
   }
-  async function job(kind: 'ops_check' | 'ops_run', p: ResolvedPlan, d: OpsDeps, runN = 1): Promise<OpsJob> {
+  async function job(kind: 'ops_check' | 'ops_run', p: ResolvedPlan, d: OpsDeps, runN = 1, expect: Record<string, Record<string, string>> = {}): Promise<OpsJob> {
     const hosts = [await host(d)]
     const hash = planHash(p)
-    return kind === 'ops_check' ? { id: ID(60 + runN), kind, plan: p, planHash: hash, hosts, skipped: [] } : { id: ID(60 + runN), kind, runId: ID(70 + runN), batch: 0, plan: p, planHash: hash, hosts, skipped: [] }
+    return kind === 'ops_check' ? { id: ID(60 + runN), kind, plan: p, planHash: hash, hosts, skipped: [] } : { id: ID(60 + runN), kind, runId: ID(70 + runN), batch: 0, plan: p, planHash: hash, hosts, skipped: [], expect }
+  }
+  /** A dry run, then the run with what the dry run saw (as core sends it, review of #210 M1). */
+  async function dryThenRun(p: ResolvedPlan, runN: number, between?: () => void) {
+    const progress: OpsProgressInput[] = []
+    const d = await deps(progress)
+    const check = await runOpsJob(d, await job('ops_check', p, d, runN))
+    const seen: Record<string, string> = {}
+    for (const r of [...progress.flatMap((x) => x.steps), ...check.steps]) if (r.expect) seen[r.stepId] = r.expect
+    between?.()
+    progress.length = 0
+    const r = await runOpsJob(d, await job('ops_run', p, d, runN + 10, { [ID(1)]: seen }))
+    return { r, all: [...progress.flatMap((x) => x.steps), ...r.steps] }
   }
 
+  const CONF = '/etc/nginx/conf.d/app.conf'
   const NEW_CONF = 'listen 8080\nworkers 4\n'
   const steps = () => [
     step('update', 'apt.update'),
     step('upgrade', 'apt.upgrade'),
-    step('write', 'file.write', { path: '/etc/yoda-test/app.conf', content: NEW_CONF }, 'restore-files'),
-    step('edit', 'file.edit', { path: '/etc/yoda-test/app.conf', marker: 'limits', block: 'max_body 10m', state: 'present', comment: '#' }, 'restore-files'),
-    step('hello', 'command', { command: 'cat /etc/yoda-test/app.conf', asRoot: false }),
+    step('write', 'file.write', { path: CONF, content: NEW_CONF }, 'restore-files'),
+    step('edit', 'file.edit', { path: CONF, marker: 'limits', block: 'max_body 10m', state: 'present', comment: '#' }, 'restore-files'),
+    step('hello', 'command', { command: `cat ${CONF}`, asRoot: false }),
   ]
 
-  it('dry-runs without changing anything: the simulated upgrade, the diff of the file it would write', async () => {
+  it('dry-runs without changing anything: apt on a private copy of the lists, the diff of the file it would write', async () => {
     const progress: OpsProgressInput[] = []
     const d = await deps(progress)
     const r = await runOpsJob(d, await job('ops_check', plan(steps(), 1), d))
     const all = [...progress.flatMap((p) => p.steps), ...r.steps]
-    expect(r.hosts[0]).toMatchObject({ outcome: 'ok' })
-    expect(all.find((s) => s.stepId === 'upgrade')).toMatchObject({ phase: 'check', status: expect.stringMatching(/^(ok|changed)$/) })
-    expect(all.find((s) => s.stepId === 'upgrade')!.command).toContain('apt-get -s')
+    expect(r.hosts[0], JSON.stringify(all.filter((s) => s.status === 'failed'))).toMatchObject({ outcome: 'ok' })
+    expect(all.find((s) => s.stepId === 'upgrade')).toMatchObject({ phase: 'check', status: expect.stringMatching(/^(ok|changed)$/), expect: expect.stringMatching(/^install:/) })
+    expect(all.find((s) => s.stepId === 'upgrade')!.command).toContain('Dir::State::Lists=')
     const write = all.find((s) => s.stepId === 'write')!
     expect(write.diff).toContain('+listen 8080')
     expect(write.diff).toContain('-listen 80')
-    // Nothing written in check mode.
-    expect(sh('cat /etc/yoda-test/app.conf')).toBe('listen 80\nworkers 2\n')
+    // The edit after the write is diffed against what the write would leave.
+    expect(all.find((s) => s.stepId === 'edit')!.diff).toContain('+# BEGIN YODA limits')
+    // Nothing written in check mode; the private lists are gone.
+    expect(sh(`cat ${CONF}`)).toBe('listen 80\nworkers 2\n')
+    expect(sh('ls /var/tmp | grep -c yoda-apt || true').trim()).toBe('0')
     expect(JSON.stringify(r)).not.toContain('PRIVATE KEY')
-  }, 300_000)
+  }, 600_000)
 
-  it('runs: apt update and upgrade, the file written and edited after a backup, verified, nothing secret in the log', async () => {
-    const progress: OpsProgressInput[] = []
-    const d = await deps(progress)
-    const r = await runOpsJob(d, await job('ops_run', plan(steps(), 2), d, 2))
-    const all = [...progress.flatMap((p) => p.steps), ...r.steps]
+  it('runs: apt update and exactly the dry run upgrade, the file written and edited after a backup, verified', async () => {
+    const { r, all } = await dryThenRun(plan(steps(), 2), 2)
     expect(r.hosts[0], JSON.stringify(all.filter((s) => s.status === 'failed'))).toMatchObject({ outcome: 'ok' })
     expect(all.find((s) => s.stepId === 'update')).toMatchObject({ phase: 'run', status: 'changed', exitCode: 0 })
-    expect(all.find((s) => s.stepId === 'upgrade')).toMatchObject({ phase: 'run', exitCode: 0 })
-    expect(sh('cat /etc/yoda-test/app.conf')).toBe(`${NEW_CONF}# BEGIN YODA limits\nmax_body 10m\n# END YODA limits\n`)
+    expect(all.find((s) => s.stepId === 'upgrade')).toMatchObject({ phase: 'run', status: expect.stringMatching(/^(ok|changed)$/) })
+    expect(sh(`cat ${CONF}`)).toBe(`${NEW_CONF}# BEGIN YODA limits\nmax_body 10m\n# END YODA limits\n`)
     // The original was backed up under this run before the first change (O10).
-    expect(sh(`cat /var/backups/yoda/${ID(72)}/write/files/etc/yoda-test/app.conf`)).toBe('listen 80\nworkers 2\n')
+    expect(sh(`cat /var/backups/yoda/${ID(82)}/write/files${CONF}`)).toBe('listen 80\nworkers 2\n')
     expect(all.find((s) => s.stepId === 'hello')!.output).toContain('max_body 10m')
     expect(all.find((s) => s.phase === 'verify')).toMatchObject({ status: 'ok' })
     expect(JSON.stringify(all)).not.toContain('PRIVATE KEY')
   }, 900_000)
 
-  it('puts the files back when the config test after them fails', async () => {
-    const before = sh('cat /etc/yoda-test/app.conf')
+  it('stops a host whose file changed after the dry run (base_changed), writing nothing', async () => {
+    const p = plan([step('write', 'file.write', { path: CONF, content: 'other\n' }, 'restore-files')], 3)
+    const { r } = await dryThenRun(p, 3, () => sh(`echo '# edited by hand' >> ${CONF}`))
+    expect(r.hosts[0]).toMatchObject({ outcome: 'base_changed' })
+    expect(sh(`tail -n 1 ${CONF}`)).toBe('# edited by hand\n')
+  }, 300_000)
+
+  it('refuses a path through a symlinked folder', async () => {
+    sh('mkdir -p /etc/cron.d && ln -sfn /etc/cron.d /etc/nginx/sneaky')
+    const p = plan([step('write', 'file.write', { path: '/etc/nginx/sneaky/x', content: '* * * * * root true\n' })], 4)
     const progress: OpsProgressInput[] = []
     const d = await deps(progress)
-    // haproxy is not installed: its config test fails, and the run restores the file it wrote.
-    const p = plan([step('write', 'file.write', { path: '/etc/yoda-test/app.conf', content: 'broken\n' }, 'restore-files'), step('test', 'config.test', { tool: 'haproxy', file: '/etc/yoda-test/app.conf' })], 3)
-    const r = await runOpsJob(d, await job('ops_run', p, d, 3))
+    const r = await runOpsJob(d, await job('ops_check', p, d, 4))
     const all = [...progress.flatMap((x) => x.steps), ...r.steps]
+    expect(all[0]).toMatchObject({ status: 'failed', note: 'refused: the path goes through a symlink' })
+    expect(sh('ls /etc/cron.d/x 2>/dev/null || echo none').trim()).toBe('none')
+  }, 300_000)
+
+  it('puts the files back when the config test after them fails', async () => {
+    const before = sh(`cat ${CONF}`)
+    // haproxy is not installed: its config test fails, and the run restores the file it wrote.
+    const p = plan([step('write', 'file.write', { path: CONF, content: 'broken\n' }, 'restore-files'), step('test', 'config.test', { tool: 'haproxy', file: '/etc/haproxy/haproxy.cfg' })], 5)
+    const { r, all } = await dryThenRun(p, 5)
     expect(r.hosts[0]).toMatchObject({ outcome: 'failed' })
     expect(all.find((s) => s.stepId === 'test')).toMatchObject({ status: 'failed' })
     expect(all.find((s) => s.phase === 'rollback')).toMatchObject({ status: 'changed' })
-    expect(sh('cat /etc/yoda-test/app.conf')).toBe(before)
+    expect(sh(`cat ${CONF}`)).toBe(before)
   }, 300_000)
 })
