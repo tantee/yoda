@@ -136,7 +136,7 @@ function reviewStep(key: string | null) {
   const query = { ...route.query }
   if (key) query.step = key
   else delete query.step
-  void navigateTo({ query }, { replace: true })
+  void navigateTo({ path: route.path, query }, { replace: true })
 }
 const showConfirm = computed(() => canManage.value && task.value?.state === 'proposed' && !!task.value.proposedAssigneeId)
 

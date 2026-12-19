@@ -8,7 +8,8 @@ import { stepNeighbours, type ReviewStep } from '~/utils/stepReview'
  * 1.102.0: one step of the work item, read-only, in a panel beside the task on screen: each task of the step with who
  * did it, its decision and result (the same result view as the task page), a link to its own page and to the workspace
  * it was made in, and the item's merge requests on a step that changes code. Previous / next step, and back to the task.
- * Nothing here is fetched again: the step's tasks come from the work item the page already holds.
+ * Nothing here is fetched again: the step's tasks come from the work item the page already holds. The open step lives in
+ * the address (`?step=`), so the drawer must not close itself on that route change (`disable-route-watcher`).
  */
 const props = defineProps<{ stepKey: string | null; steps: ReviewStep[]; own: string; item: WorkItemDetail }>()
 const emit = defineEmits<{ select: [string | null] }>()
@@ -47,6 +48,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
     :model-value="!!step"
     location="right"
     temporary
+    disable-route-watcher
     :scrim="!lgAndUp"
     :width="smAndDown ? 360 : 640"
     color="surface"

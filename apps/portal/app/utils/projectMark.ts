@@ -14,10 +14,12 @@ export function projectColor(id: string): string {
 
 // Thai vowels written before their consonant: an initial is the consonant, never the vowel.
 const LEADING_VOWEL = /^[\u0E40-\u0E44]/
+// Words most Thai project names start with ("ระบบนัด", "โครงการ…"): the initial comes from what follows.
+const THAI_PREFIX = /^(ระบบ|โครงการ|งาน)(?=[\u0E00-\u0E7F])/
 
-/** Up to two initials: the first letters of the first two words (T-HIS → TH, Lab report → LR), one for Thai names. */
+/** Up to two initials: the first letters of the first two words (T-HIS → TH, Lab report → LR), one for Thai names (ระบบนัด → น). */
 export function projectInitials(name: string): string {
-  const words = name.trim().split(/[\s\-_/.·]+/).filter(Boolean)
+  const words = name.trim().replace(THAI_PREFIX, '').split(/[\s\-_/.·]+/).filter(Boolean)
   if (!words.length) return '?'
   const first = (w: string) => [...w.replace(LEADING_VOWEL, '')][0] ?? ''
   const a = first(words[0]!)
