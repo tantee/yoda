@@ -3,7 +3,7 @@ import { canonicalJson, type BundleHost, type OpsJob, type OpsProgressInput, typ
 import { describe, expect, it } from 'vitest'
 import type { RunResult } from '../src/infra/ssh/exec.js'
 import type { Connected } from '../src/infra/ssh/jobs.js'
-import { aptCounts, becomeCommand, blockEdit, editMeta, maskOutput, opsJobProblem, parseAptPlan, planHash, runOpsJob, unifiedDiff, type OpsDeps } from '../src/infra/ssh/ops.js'
+import { aptCounts, aptListsDir, becomeCommand, blockEdit, editMeta, maskOutput, opsJobProblem, parseAptPlan, planHash, runOpsJob, unifiedDiff, type OpsDeps } from '../src/infra/ssh/ops.js'
 
 /**
  * The phase 2 executor on the runner, with a fake SSH session (nothing connects anywhere): every command is rendered
@@ -297,14 +297,14 @@ describe('a batch (run mode)', () => {
     expect(a.calls.some((c) => c.command.includes('apt-get'))).toBe(false)
 
     const check = plan([step('update', 'apt.update'), step('upgrade', 'apt.upgrade')], [ID(1)])
-    const b = fake((c) => (c.includes('mktemp -d /var/tmp/yoda-apt') ? { stdout: '@@lists@@ /var/tmp/yoda-apt-abc123\n' } : undefined))
+    const b = fake((c) => (c.includes('mkdir -m 700 -- "$L"') ? { stdout: '@@lists@@ /var/tmp/yoda-apt-0123456789abcdef\n' } : undefined))
     await runOpsJob(b.deps, job('ops_check', check, [host(1)]))
-    const update = b.calls.map((c) => c.command).find((c) => c.includes('yoda-apt-XXXXXX'))!
+    const update = b.calls.map((c) => c.command).find((c) => /L=\/var\/tmp\/yoda-apt-[0-9a-f]{16}; mkdir -m 700 -- "\$L"/.test(c))!
     expect(update).toContain('#clear APT::Update::Post-Invoke;')
     expect(update).toContain('-o Dir::Cache::pkgcache= -o Dir::Cache::srcpkgcache=')
     expect(update).toMatch(/find \/var\/tmp -maxdepth 1 -name .*yoda-apt-\*.* -type d -mtime \+0/)
     const sim = b.calls.map((c) => c.command).find((c) => c.includes('apt-get -s'))!
-    expect(sim).toMatch(/-c .*\/var\/tmp\/yoda-apt-abc123\/apt\.conf/)
+    expect(sim).toMatch(/-c .*\/var\/tmp\/yoda-apt-0123456789abcdef\/apt\.conf/)
     expect(sim).toContain('-o Dir::Cache::pkgcache=')
 
     const w = plan([step('conf', 'file.write', { path: '/etc/nginx/conf.d/a.conf', content: 'x\n', owner: 'root', group: 'root', mode: '0644' })], [ID(1)])
@@ -314,6 +314,29 @@ describe('a batch (run mode)', () => {
     expect(script).toContain('mv -fT --')
     expect(script).toMatch(/W=.*\/etc\/nginx/)
     expect(script).toContain('-perm /022')
+  })
+
+  it('the dry run\'s private apt lists never make its commands look like a secret (flaky infra-sshd on main)', async () => {
+    // mktemp's mixed-case names looked like a key to secretLine about half the time, and the whole simulated
+    // upgrade command was then hidden. The runner's own names are lowercase hex: never masked, whatever they are.
+    const names = new Set(Array.from({ length: 20_000 }, aptListsDir))
+    expect(names.size).toBe(20_000)
+    for (const L of names) {
+      expect(L).toMatch(/^\/var\/tmp\/yoda-apt-[0-9a-f]{16}$/)
+      const line = `apt-get -s -q -c '${L}/apt.conf' -o Dir::State::Lists='${L}/lists' upgrade`
+      expect(maskOutput(line, []), line).toBe(line)
+    }
+    // And through a whole dry run: the update step's name comes back and the upgrade step's command shows it.
+    for (let i = 0; i < 200; i++) {
+      const check = plan([step('update', 'apt.update'), step('upgrade', 'apt.upgrade')], [ID(1)])
+      const f = fake((c) => {
+        const m = /L=(\/var\/tmp\/yoda-apt-[0-9a-f]{16}); mkdir -m 700/.exec(c)
+        return m ? { stdout: `@@lists@@ ${m[1]}\n` } : undefined
+      })
+      const r = await runOpsJob(f.deps, job('ops_check', check, [host(1)]))
+      const upgrade = [...f.progress.flatMap((p) => p.steps), ...r.steps].find((s) => s.stepId === 'upgrade')!
+      expect(upgrade.command).toMatch(/Dir::State::Lists='\/var\/tmp\/yoda-apt-[0-9a-f]{16}\/lists'/)
+    }
   })
 
   it('review of #210 B2: a path through a symlink is refused on the host', async () => {

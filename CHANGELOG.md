@@ -4,6 +4,19 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.103.2 — 2026-12-20
+
+**Server operations: a dry run no longer hides its simulated upgrade command as a secret.** No migration. Infra
+runners need no update for plans to run (1.103.1 is still the minimum); update them to see the command every time.
+
+- The dry run's private copy of the apt lists was made with `mktemp`, whose mixed-case letters and digits looked
+  like a key to the output masking about half the time, so the whole `apt-get -s` command (it names the folder) was
+  shown as `[hidden: looks like a secret]`. The runner now names the folder itself in lowercase hex
+  (`/var/tmp/yoda-apt-<16 hex>`, made with `mkdir -m 700`, which refuses a name that exists, a symlink included),
+  which the masking never takes for a key. The masking itself is unchanged.
+- Tests: 20,000 generated names pass the masking untouched, and 200 dry runs show the command with the folder. The
+  `infra-sshd` CI check, flaky on this, is deterministic again.
+
 ## 1.103.1 — 2026-12-20
 
 **Server operations: security fixes from the second re-review of 1.103.0.** No migration. Infra runners need
