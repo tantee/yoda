@@ -26,6 +26,7 @@ import { PARSERS, SCRIPTS } from './facts.js'
 import type { GenerationStore } from './generations.js'
 import { loadOrCreateRunnerKey, type RunnerKey } from './keys.js'
 import type { CoreClient } from '../../core.js'
+import { runOpsJob, type OpsDeps } from './ops.js'
 
 /**
  * Runs one SSH job on this infra runner (§5, §6): no model here. Values are opened from their seals in memory for the
@@ -96,9 +97,9 @@ export async function untrustedRecipient(deps: Pick<SshJobDeps, 'key' | 'peers'>
 }
 
 /** A short cause for core: never the command, the address or the raw output. */
-const reason = (e: unknown) => (e instanceof AgentError ? e.message : e instanceof Error && /^[a-z ]{3,60}$/i.test(e.message) ? e.message : 'failed')
+export const reason = (e: unknown) => (e instanceof AgentError ? e.message : e instanceof Error && /^[a-z ]{3,60}$/i.test(e.message) ? e.message : 'failed')
 
-async function inBatches<T, R>(items: T[], size: number, fn: (t: T) => Promise<R>): Promise<R[]> {
+export async function inBatches<T, R>(items: T[], size: number, fn: (t: T) => Promise<R>): Promise<R[]> {
   const out: R[] = []
   for (let i = 0; i < items.length; i += size) out.push(...(await Promise.all(items.slice(i, i + size).map(fn))))
   return out
@@ -115,7 +116,6 @@ export function factCommand(set: FactSet, sudoMode: BundleHost['sudoMode'], hasS
   return { command: plain, withPassword: false }
 }
 
-/** One host of a fact run or a login check. */
 /** An address ssh and ssh-keyscan take as a host only: no whitespace or control characters, no option-like `-`. */
 export const addressOk = (address: string) => /^[A-Za-z0-9.:_[\]%-]{1,253}$/.test(address) && !address.startsWith('-')
 
@@ -144,50 +144,74 @@ export function bundleHostProblem(h: Pick<BundleHost, 'address' | 'port' | 'host
   return null
 }
 
-async function hostRun(deps: SshJobDeps, h: BundleHost, sets: FactSet[] | null): Promise<HostFactResult> {
-  const started = Date.now()
-  const secrets: string[] = []
-  let session: HostSession | null = null
+/** A host this runner logged in to for a job: the session, the values opened (to mask), the sudo password if any. */
+export type Connected = { session: HostSession; secrets: string[]; sudoPassword: string | null }
+
+/**
+ * Opens what one host of a job needs, with every phase 1 check: the bundle's shape (P3), the seals opened for this
+ * runner's key and generation (P2), a password only for a host and key it was sealed for (N1), a sudo password only
+ * when authorized for the host (P4), the pinned host key, and a first command that proves the login and the pin.
+ * The caller closes the session (and drops `secrets`) when done.
+ */
+export async function connectHost(deps: SshJobDeps, h: BundleHost, lifetimeSeconds: number): Promise<{ ok: true; c: Connected } | { ok: false; outcome: HostFactResult['outcome']; error?: string }> {
   const problem = bundleHostProblem(h)
   if (problem) {
     deps.log(`yoda-runner: ssh refused host ${h.assetId}: ${problem}`)
-    return { assetId: h.assetId, outcome: 'host_key_unconfirmed', sets: [], error: problem }
+    return { ok: false, outcome: 'host_key_unconfirmed', error: problem }
   }
+  let login: SealedValue
+  let sudo: SealedValue | null = null
   try {
-    let login: SealedValue
-    let sudo: SealedValue | null = null
-    try {
-      login = await open(deps, h.login)
-      if (h.sudo) sudo = await open(deps, h.sudo)
-    } catch (e) {
-      const error = e instanceof OlderGeneration ? 'an older or different copy of the credential than this runner has used' : 'cannot open the sealed credential on this runner'
-      return { assetId: h.assetId, outcome: 'no_login', sets: [], error }
-    }
-    // Re-review N1: a password goes only to a host it was sealed for. The list is inside the seal (core cannot change
-    // it); the target is what this runner connects to: the address, port and user it logs in with, and the host key
-    // ssh will insist on (StrictHostKeyChecking with only this key in known_hosts).
-    const target = { address: h.address, port: h.port, user: h.login.loginUser ?? '', hostKey: await hostKeyFingerprint(h) }
-    if (login.kind === 'password' && !targetAllowed(login.targets, target)) {
-      deps.log(`yoda-runner: ssh refused the password for ${h.address}:${h.port}: not sealed for this host and key`)
-      return { assetId: h.assetId, outcome: 'host_not_authorized', sets: [], error: 'the password was not sealed for this host and key' }
-    }
-    if (sudo?.kind === 'sudo' && !targetAllowed(sudo.targets, target)) sudo = null
-    if (login.kind === 'sudo' || (sudo && sudo.kind !== 'sudo')) return { assetId: h.assetId, outcome: 'no_login', sets: [], error: 'the sealed credential is of another kind' }
-    const value = login.kind === 'ssh_key' ? login.privateKey : login.password
-    secrets.push(value)
-    if (sudo?.kind === 'sudo') secrets.push(sudo.password)
-    session = await openHost(h, login.kind === 'ssh_key' ? { privateKey: login.privateKey } : { password: value }, { tools: deps.tools, lifetimeSeconds: 600 })
-    // A first command proves the login and the pin before any fact is read.
+    login = await open(deps, h.login)
+    if (h.sudo) sudo = await open(deps, h.sudo)
+  } catch (e) {
+    const error = e instanceof OlderGeneration ? 'an older or different copy of the credential than this runner has used' : 'cannot open the sealed credential on this runner'
+    return { ok: false, outcome: 'no_login', error }
+  }
+  // Re-review N1: a password goes only to a host it was sealed for. The list is inside the seal (core cannot change
+  // it); the target is what this runner connects to: the address, port and user it logs in with, and the host key
+  // ssh will insist on (StrictHostKeyChecking with only this key in known_hosts).
+  const target = { address: h.address, port: h.port, user: h.login.loginUser ?? '', hostKey: await hostKeyFingerprint(h) }
+  if (login.kind === 'password' && !targetAllowed(login.targets, target)) {
+    deps.log(`yoda-runner: ssh refused the password for ${h.address}:${h.port}: not sealed for this host and key`)
+    return { ok: false, outcome: 'host_not_authorized', error: 'the password was not sealed for this host and key' }
+  }
+  if (sudo?.kind === 'sudo' && !targetAllowed(sudo.targets, target)) sudo = null
+  if (login.kind === 'sudo' || (sudo && sudo.kind !== 'sudo')) return { ok: false, outcome: 'no_login', error: 'the sealed credential is of another kind' }
+  const value = login.kind === 'ssh_key' ? login.privateKey : login.password
+  const secrets = [value]
+  const sudoPassword = sudo?.kind === 'sudo' ? sudo.password : null
+  if (sudoPassword) secrets.push(sudoPassword)
+  let session: HostSession | null = null
+  try {
+    session = await openHost(h, login.kind === 'ssh_key' ? { privateKey: login.privateKey } : { password: value }, { tools: deps.tools, lifetimeSeconds })
+    // A first command proves the login and the pin before anything else runs.
     const hello = await session.exec('/bin/sh -c true', { timeoutMs: 30_000 })
     if (hello.code !== 0) {
       const why = classifyFailure(hello)
-      return { assetId: h.assetId, outcome: why === 'failed' ? 'failed' : why, sets: [], error: why === 'failed' ? `exit ${hello.code}` : undefined, durationMs: Date.now() - started }
+      await session.close().catch(() => undefined)
+      return { ok: false, outcome: why === 'failed' ? 'failed' : why, error: why === 'failed' ? `exit ${hello.code}` : undefined }
     }
+    return { ok: true, c: { session, secrets, sudoPassword } }
+  } catch (e) {
+    await session?.close().catch(() => undefined)
+    return { ok: false, outcome: 'failed', error: reason(e) }
+  }
+}
+
+async function hostRun(deps: SshJobDeps, h: BundleHost, sets: FactSet[] | null): Promise<HostFactResult> {
+  const started = Date.now()
+  let conn: Connected | null = null
+  try {
+    const opened = await connectHost(deps, h, 600)
+    if (!opened.ok) return { assetId: h.assetId, outcome: opened.outcome, sets: [], error: opened.error, durationMs: Date.now() - started }
+    conn = opened.c
+    const { session, secrets, sudoPassword } = conn
     if (!sets) return { assetId: h.assetId, outcome: 'ok', sets: [], durationMs: Date.now() - started }
     const results: FactSetResult[] = []
     for (const set of sets) {
-      const cmd = factCommand(set, h.sudoMode, sudo?.kind === 'sudo')!
-      const r = await session.exec(cmd.command, { stdin: cmd.withPassword && sudo?.kind === 'sudo' ? `${sudo.password}\n` : undefined })
+      const cmd = factCommand(set, h.sudoMode, !!sudoPassword)!
+      const r = await session.exec(cmd.command, { stdin: cmd.withPassword && sudoPassword ? `${sudoPassword}\n` : undefined })
       if (r.code === 255 && classifyFailure(r) !== 'failed') {
         results.push({ set, ok: false, error: classifyFailure(r) })
         continue
@@ -208,8 +232,8 @@ async function hostRun(deps: SshJobDeps, h: BundleHost, sets: FactSet[] | null):
   } catch (e) {
     return { assetId: h.assetId, outcome: 'failed', sets: [], error: reason(e), durationMs: Date.now() - started }
   } finally {
-    await session?.close().catch(() => undefined)
-    secrets.length = 0
+    await conn?.session.close().catch(() => undefined)
+    if (conn) conn.secrets.length = 0
   }
 }
 
@@ -223,7 +247,7 @@ async function hostKeyFingerprint(h: BundleHost): Promise<string> {
 }
 
 /** When the pin no longer matches: what the host presents now (its preferred key's fingerprint), for the alert. */
-async function seenFingerprint(h: BundleHost, tools: SshTools): Promise<string | undefined> {
+export async function seenFingerprint(h: BundleHost, tools: SshTools): Promise<string | undefined> {
   const { keys } = await scanHostKeys(h.address, h.port, tools).catch(() => ({ keys: [] }))
   return (keys.find((k) => k.algorithm === h.hostKey.algorithm) ?? keys[0])?.fingerprint
 }
@@ -275,6 +299,10 @@ export async function runSshJob(deps: SshJobDeps, job: SshJob): Promise<ReportSs
       const skipped: HostFactResult[] = job.skipped.map((s) => ({ assetId: s.assetId, outcome: s.outcome, sets: [] }))
       return { jobId: job.id, kind: job.kind, ok: true, hosts: [...hosts, ...skipped] } as ReportSshJobInput
     }
+    case 'ops_check':
+    case 'ops_run':
+      // Phase 2: a plan's dry run or one batch (rendered from the step catalogue here).
+      return runOpsJob(deps as OpsDeps, job)
     case 'reseal': {
       const bad = await untrustedRecipient(deps, job.recipients)
       if (bad) {
@@ -301,7 +329,7 @@ export async function runSshJob(deps: SshJobDeps, job: SshJob): Promise<ReportSs
  * Asks core for this runner's next SSH job and runs it, until there is none (at most `max` per tick). Each job is
  * reported once; a job that throws is reported as failed with a short cause, never the raw error.
  */
-export async function sshOnce(core: Pick<CoreClient, 'infraSshClaim' | 'reportInfraSshJob' | 'infraSshJobActive'>, deps: SshJobDeps, max = 5): Promise<number> {
+export async function sshOnce(core: Pick<CoreClient, 'infraSshClaim' | 'reportInfraSshJob' | 'infraSshJobActive'> & Partial<Pick<CoreClient, 'infraSshOpsProgress'>>, deps: SshJobDeps, max = 5): Promise<number> {
   let done = 0
   while (done < max) {
     const { job } = await core.infraSshClaim()
@@ -310,7 +338,8 @@ export async function sshOnce(core: Pick<CoreClient, 'infraSshClaim' | 'reportIn
     deps.log(`yoda-runner: ssh job ${job.kind} (${hostCount}) started`)
     let report: ReportSshJobInput
     try {
-      report = await runSshJob({ ...deps, stillActive: async () => (await core.infraSshJobActive(job.id)).active }, job)
+      const progress = core.infraSshOpsProgress ? (i: Parameters<NonNullable<OpsDeps['progress']>>[0]) => core.infraSshOpsProgress!(i) : undefined
+      report = await runSshJob({ ...deps, stillActive: async () => (await core.infraSshJobActive(job.id)).active, progress } as OpsDeps, job)
     } catch (e) {
       report = { jobId: job.id, kind: job.kind, ok: false, error: reason(e) } as ReportSshJobInput
     }

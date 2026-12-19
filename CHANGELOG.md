@@ -9,7 +9,7 @@ as a GitHub Release, and the version without the `v` is the image tag a host run
 **Add people from Admin → People, without the Keycloak admin console.** With the built-in Keycloak, the console
 answers only from private addresses (`YODA_KEYCLOAK_ADMIN_ALLOW`), so from outside an administrator got "Keycloak's
 admin console is not reachable from this address". The People page now does the everyday account work itself,
-through core's service account in the `yoda` realm (never the master realm). Migration `0111_people_added_accounts`
+through core's service account in the `yoda` realm (never the master realm). Migration `0112_people_added_accounts`
 (three columns on `people`, a new table `account_credential_sets`, and a new Yoda Reporter revoke reason); no runner
 change. Runbook: [section 4c](docs/operations.md#4c-built-in-keycloak).
 
@@ -39,8 +39,9 @@ change. Runbook: [section 4c](docs/operations.md#4c-built-in-keycloak).
   password would let them sign in as that person. The password email (to the person's own address) still works. Such
   an account turned off elsewhere (the Keycloak console, a directory) is not turned on from here either.
 - **Two-person approvals stay two people.** An account added here, or one an administrator typed a password for, is
-  not counted as a production infra approver (D7) for 7 days: otherwise one administrator could reset a second
-  DEV/PM's password, or add a sock puppet, and be both approvers. The approval page says so.
+  not counted as an approver for 7 days, neither for production infra changes (D7) nor for server plans (1.103.0,
+  O4): otherwise one administrator could reset a second DEV/PM's password, or add a sock puppet, and be both
+  approvers (or the requester and the approver). The approval pages say so.
 - **Safeguards:** a sign-in within the last 10 minutes for every change (the page asks first, then returns to the
   form), 20 changes a minute per administrator, and every change and refusal in the audit log (Sign-in) without
   passwords (a rate-limit refusal once per window). Usernames take no `@` (never someone's email); an address is marked verified only when the invite
@@ -51,6 +52,59 @@ change. Runbook: [section 4c](docs/operations.md#4c-built-in-keycloak).
   organisation's own Keycloak the page shows a short note and the console link as before.
 - **Edit in Keycloak** links show only when the console answers from the administrator's address; otherwise the page
   says why.
+
+## 1.103.0 — 2026-12-19
+
+**Server operations over SSH, phase 2: AI plans of typed steps, dry runs, approvals bound to the plan, and runs in
+batches with a log per host.** Design: [docs/design/2026-12-19-infra-ssh-operations.md](docs/design/2026-12-19-infra-ssh-operations.md)
+§7–§9 (O4, O7–O11). Migration `0111_infra_ssh_ops` (plans, approvals, runs, run hosts and steps; approvals and steps
+append-only, plans and runs never deleted). Infra runners need **1.103.0** for plans (older ones keep doing fact
+runs). Non-production servers only (`dev`, `test`, `preview`); the first use case is apt update and upgrade.
+Runbook: [operations.md §8l](docs/operations.md#8l-server-operations-over-ssh-11010).
+
+- **Plans from the chat.** After finding servers and a fact run under an hour old, the assistant proposes a plan
+  (`propose_server_plan`) from a step catalogue: apt update, upgrade, full-upgrade, hold and unhold, file backup,
+  write and marked-block edit, config test, service reload and restart, reboot, and a free command. Code computes each
+  step's risk and the approval rule (a free command is always high; production, shared, patient-data hosts, a host's
+  first plan and a manual rollback raise it to high), and refuses what is never allowed (reading secrets, recursive
+  deletes, disks, SSH, the firewall and accounts, protected paths). The runner checks the same rules again.
+- **Dry run.** Every plan is first run in check mode on every target: `apt-get -s` with the packages it would
+  upgrade, the diff of each file it would write, unit and config checks. Nothing changes.
+- **Approvals bound to what was seen (O4, O7).** Low: the requester confirms. Medium: one DEV, OPS, PM or OWNER of
+  every target's project (or an admin); the requester may approve their own on dev servers only. High: two people,
+  not the requester, one of them OPS or PM, an OWNER for each patient-data host, each ticking the blast radius. An
+  approval records the plan and dry-run hashes; a changed plan is refused (409). Plans expire 24 hours after the dry
+  run.
+- **Runs (O8–O10).** The canary, then batches of 25% at most 5, stop on the first failure, a pause after the canary
+  unless the plan is all low risk, pause, resume and stop. Reboots one host at a time, waiting for SSH. Files are
+  backed up to `/var/backups/yoda/<run>/` before a change and put back at once when a config test, reload or check
+  after them fails. A fact refresh follows every run.
+- **Logs and summary (O11).** Each step's command, output and diff per host, masked on the runner and checked again by
+  core. The run page (**งานบนเครื่อง**, `/infra/ops`) shows hosts by batch, the log, and an AI summary of the masked log
+  (no-AI hosts left out); the chat gets plan and run cards; a server's **ประวัติการรัน** lists its plans.
+- **Kept from phase 1:** core never opens a credential, the runner has no AI, seals stay bound to hosts and
+  generations; ops jobs use the same connection checks (pin, scope, password targets, sudo).
+- **Hardened after the security review of the PR.** File steps write only under the web server folders (`/etc/nginx`,
+  `/etc/caddy` medium; `/etc/haproxy`, `/etc/apache2`, `/etc/httpd` high) with no execute bits or binary content, and
+  paths are resolved on the host so a symbolic link cannot lead elsewhere. The run compares each file and the apt
+  package set with what the dry run recorded (covered by the dry-run hash) and fails with "base changed"; upgrades
+  install the exact versions shown, and the dry run simulates against a private copy of the package lists. The hosts
+  are checked again at start, on continuing and for every batch (`plan_context_changed`). One open plan per host,
+  waiting for approval included. Service steps refuse SSH, network, firewall and similar units; config tests take
+  fixed files, and their output is never given to the assistant. A high plan on a high-criticality host needs its
+  owner or an admin. The plan page shows every step's exact parameters (paths, whole content, commands, packages,
+  units, host subsets), and approving happens there only, after the dry-run log has loaded. Masking catches
+  `DB_PASS=`, `MYSQL_PWD=` and similar; a vault manager can hide a log row for good (audited, the only change the
+  database allows on the log). Only the requester, an approver or an admin continues a run. Plan hashes, approvals
+  and the dry-run hash are fixed in the database; backups check size and free space. After the re-review: every web server config write
+  is high, and config lines that would make root write or serve files outside the server's own folders (logs, pid,
+  `user root`, `root`/`alias`, includes, key files) are refused; files stay root's with safe modes; power, reboot,
+  suspend and rescue services are refused; the dry run runs no apt hooks and leaves the package cache alone; plans past
+  their time hold no servers; hiding a dry-run row cancels the open plan; approvals carry a digest of the log the page
+  loaded; the runner re-checks folders before a write and checks apt expectations it receives.
+- **Differs from the design, for now:** steps are rendered to fixed shell commands on the runner (no Ansible engine
+  yet); the runner keeps no log of its own (core keeps it); production, shared servers, change windows and the other
+  step families come in phase 3.
 
 ## 1.102.0 — 2026-12-19
 

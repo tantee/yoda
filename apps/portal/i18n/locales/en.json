@@ -5710,7 +5710,7 @@
         "outside_change_window": "Outside the change window: approve during it, or ask again marked urgent",
         "blast_radius_ack_required": "Acknowledge what the production change affects before approving",
         "self_approval": "You asked for or revised this change (or your runner planned it): two other people approve production changes",
-        "credential_cooling": "An administrator set your sign-in from Admin → People (added you, or typed a password for you) within the last {days} days: you are not counted as a production approver until then. Ask another PM, asset owner or administrator",
+        "credential_cooling": "An administrator set your sign-in from Admin → People (added you, or typed a password for you) within the last 7 days: you are not counted as a production approver until then. Ask another PM, asset owner or administrator",
         "already_approved": "You already approved this plan; another person must approve too",
         "merged_outside_window": "The MR was merged outside the change window",
         "not_reviewable": "This was already reviewed, or needs no review",
@@ -6052,6 +6052,227 @@
       },
       "runs": {
         "none": "No runs yet"
+      }
+    },
+    "ops": {
+      "list": {
+        "title": "Server operations",
+        "intro": "Plans of typed steps the chat proposed, their dry runs, approvals and runs. Phase 2: non-production servers only.",
+        "empty": "No plans yet",
+        "emptyHint": "Ask in the chat, for example \"update packages on the dev servers of project X\"."
+      },
+      "plan": {
+        "kind": "Server plan",
+        "unsure": "AI unsure",
+        "hosts": "{n} server(s)",
+        "batches": "{n} batch(es)",
+        "by": "asked by {name}",
+        "downtime": "Expected downtime: {perHost} per server, {total} in total",
+        "dryRun": "Dry run (check mode, nothing changed)",
+        "expires": "Approve and start before {when}",
+        "blastAck": "I checked which {n} server(s) and services this touches",
+        "rejectReason": "Why not",
+        "readLogFirst": "Approving is possible once the dry run log below has loaded."
+      },
+      "risk": {
+        "read": "Read only",
+        "low": "Low risk",
+        "medium": "Medium risk",
+        "high": "High risk"
+      },
+      "rule": {
+        "confirm": "Requester confirms",
+        "one": "One approver",
+        "two": "Two approvers"
+      },
+      "riskReason": {
+        "production": "production server",
+        "shared_host": "shared server",
+        "patient_data": "holds patient data",
+        "first_run": "first plan on this server",
+        "manual_rollback": "rollback is manual",
+        "raised_by_ai": "raised by the AI",
+        "config_runs_programs": "the config can run programs",
+        "config_loads_code": "the config loads code",
+        "high_criticality": "high-criticality server",
+        "config_runs_as_root": "web server config is loaded by root"
+      },
+      "planStatus": {
+        "checking": "Dry run…",
+        "check_failed": "Dry run failed",
+        "awaiting_approval": "Waiting for approval",
+        "approved": "Approved",
+        "rejected": "Rejected",
+        "expired": "Expired",
+        "running": "Running",
+        "finished": "Finished",
+        "cancelled": "Cancelled"
+      },
+      "planError": {
+        "dry_run_failed": "The dry run failed on at least one server.",
+        "timed_out": "The runner did not finish in time.",
+        "credential_revoked": "A credential it needs was revoked.",
+        "credential_replaced": "A credential it needs was replaced: check again.",
+        "plan_context_changed": "A server no longer fits the plan.",
+        "log_redacted": "A dry run log row was hidden: dry run again."
+      },
+      "outcome": {
+        "ok": "OK",
+        "failed": "Failed",
+        "unreachable": "Unreachable",
+        "auth_failed": "Login refused",
+        "host_key_changed": "Host key changed (stopped)",
+        "host_key_unconfirmed": "Host key not confirmed",
+        "no_login": "No usable credential",
+        "out_of_scope": "Out of the credential's scope",
+        "host_not_authorized": "Password not authorized for this host",
+        "sudo_not_authorized": "Sudo password not authorized for this host",
+        "no_root": "No root or sudo",
+        "stopped": "Stopped",
+        "skipped": "Skipped",
+        "base_changed": "File changed since the dry run",
+        "not_back": "Did not come back after reboot"
+      },
+      "stepStatus": {
+        "ok": "OK",
+        "changed": "Changed",
+        "failed": "Failed",
+        "skipped": "Skipped",
+        "not_checked": "Not checked"
+      },
+      "decision": {
+        "confirm": "Confirmed by {name}",
+        "approve": "Approved by {name}",
+        "reject": "Rejected by {name}"
+      },
+      "waiting": {
+        "label": "Waiting for:",
+        "requester_confirm": "the requester to confirm",
+        "approvers": "{n} more approver(s)",
+        "ops_or_pm": "an OPS or PM of the project among the approvers",
+        "owner": "an owner of {host} (patient data)",
+        "rejected": "nothing: it was rejected",
+        "owner_or_admin": "an owner of {host} or an admin (high criticality)"
+      },
+      "action": {
+        "confirm": "Confirm",
+        "approve": "Approve",
+        "reject": "Reject",
+        "start": "Start",
+        "recheck": "Dry run again",
+        "openPlan": "Open plan",
+        "openRun": "Open run and log",
+        "pause": "Pause after this batch",
+        "resume": "Continue",
+        "stop": "Stop",
+        "summarise": "Summarise again",
+        "review": "Review and approve"
+      },
+      "run": {
+        "title": "Run",
+        "progress": "{done}/{total} servers",
+        "batch": "batch {n} of {of}",
+        "by": "started by {name}",
+        "ended": "ended {when}",
+        "pausedHint": "Paused: check the servers done so far, then continue or stop.",
+        "canary": "Canary (first server)",
+        "batchN": "Batch {n}",
+        "summary": "AI summary of the masked log",
+        "summaryPending": "Summary not written yet."
+      },
+      "runStatus": {
+        "queued": "Queued",
+        "running": "Running",
+        "pausing": "Pausing after this batch",
+        "paused": "Paused",
+        "stopping": "Stopping",
+        "stopped": "Stopped",
+        "done": "Done",
+        "failed": "Failed"
+      },
+      "runError": {
+        "stopped_by_person": "Stopped by a person.",
+        "stopped_on_failure": "Stopped at the first failure; later servers were not touched.",
+        "timed_out": "The runner stopped reporting.",
+        "credential_revoked": "Stopped: a credential it needs was revoked.",
+        "credential_replaced": "Stopped: a credential it needs was replaced.",
+        "plan_context_changed": "Stopped: a server no longer fits the approved plan.",
+        "dry_run_changed": "Stopped: the dry run’s log no longer matches what was approved."
+      },
+      "hostStatus": {
+        "waiting": "Waiting",
+        "running": "Running",
+        "ok": "OK",
+        "failed": "Failed",
+        "stopped": "Stopped",
+        "skipped": "Skipped"
+      },
+      "phase": {
+        "check": "Dry run",
+        "run": "Run",
+        "verify": "Verify",
+        "rollback": "Rollback"
+      },
+      "log": {
+        "title": "Log per server",
+        "dryRunTitle": "Dry run log",
+        "none": "Nothing logged yet.",
+        "command": "Command",
+        "exit": "exit {code}",
+        "diff": "File changes",
+        "output": "Output (masked)",
+        "noOutput": "(no output)",
+        "redact": "Hide this output",
+        "redacted": "hidden",
+        "redactConfirm": "Hide the output, file changes and note of this step for good? The row stays in the log, marked hidden, and the hiding is audited. Use it for a secret the masking missed.",
+        "redactFailed": "Could not hide this output.",
+        "hiddenLines": "{n} line(s) hidden as secrets: read the content above"
+      },
+      "host": {
+        "plans": "Plans",
+        "noPlans": "No plan has touched this server.",
+        "readRuns": "Read-only runs"
+      },
+      "reason": {
+        "plan_changed": "The plan or its dry run changed after you opened it. Read it again before approving.",
+        "requester_confirms": "Only the requester confirms a low-risk plan.",
+        "requester_may_not_approve": "You asked for this plan: someone else must approve it.",
+        "credential_cooling": "An administrator set your sign-in from Admin → People (added you, or typed a password for you) within the last 7 days: you do not approve plans until then, so one administrator can never be two approvers. Ask another approver.",
+        "not_an_approver": "You may not approve plans on these servers.",
+        "blast_radius_ack_required": "Tick that you checked which servers and services it touches.",
+        "already_approved": "You already approved this plan.",
+        "plan_expired": "The plan expired (24 hours after its dry run). Dry run again.",
+        "plan_not_awaiting_approval": "The plan is not waiting for approval.",
+        "plan_not_approved": "The plan is not approved yet.",
+        "plan_not_open": "The plan is closed.",
+        "plan_not_recheckable": "This plan cannot be dry-run again.",
+        "run_not_paused": "The run is not paused.",
+        "run_not_running": "The run is not running.",
+        "host_busy": "Another plan is open on one of these servers.",
+        "plan_context_changed": "A server changed since the plan was approved (environment, patient data, sharing or tags). Dry run again.",
+        "not_requester_or_approver": "Only the requester, an approver or an admin may continue this run.",
+        "log_not_seen": "Load the whole dry run log on this page before approving (it changed or did not load).",
+        "config_directive_not_allowed": "The config names a log, pid or served folder outside the web server’s own folders."
+      },
+      "detail": {
+        "aiWords": "AI:",
+        "onlyHosts": "Only on: {hosts}",
+        "packages": "Packages: {list}",
+        "allPackages": "All upgradable packages (exact versions as in the dry run)",
+        "fullUpgrade": "Full upgrade: may install or remove packages (exactly as in the dry run)",
+        "paths": "Paths:",
+        "path": "File:",
+        "edit": {
+          "present": "put block “{marker}”",
+          "absent": "remove block “{marker}”"
+        },
+        "content": "Whole content ({n} lines)",
+        "block": "Block ({n} lines)",
+        "unit": "Unit:",
+        "commandRoot": "Command, as root:",
+        "commandUser": "Command, as the login user:",
+        "manualRollback": "Undone by hand if it goes wrong",
+        "verify": "Checks after:"
       }
     },
     "vault": {

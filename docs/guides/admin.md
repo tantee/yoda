@@ -906,6 +906,30 @@ From 1.101.0 Yoda's infra runners can reach servers over SSH, read only for now
   address; doing so takes its credential off until you attach it again.
 - **บันทึกการใช้งาน**: every vault, host key and run action, with a CSV export for change records.
 
+### Server plans and runs
+
+From 1.103.0 the assistant can change non-production servers (dev, test, preview) through a plan people approve
+([runbook, section 8l](../operations.md#8l-server-operations-over-ssh-11010)). Update the infra runners to 1.103.0
+first. In the chat, ask for the change ("update the packages on the dev servers of project X"); the assistant finds
+the servers, reads fresh facts and proposes a plan card with the steps, their risk and a dry run of every server.
+
+- **Who approves:** low risk, the requester confirms; medium, one DEV, OPS, PM or OWNER of the servers' projects (or
+  an admin); high, two people other than the requester, one of them OPS or PM, an OWNER for a server with patient
+  data, and an OWNER or an admin for a high-criticality server. Approve on the plan page (the chat card links there):
+  it shows each step's exact file path and content, command, packages and unit, and the dry-run log; the step titles
+  and reasons are the assistant's words. A plan that changed after you opened it is refused.
+- **What plans may touch:** files only under `/etc/nginx`, `/etc/caddy`, `/etc/haproxy`, `/etc/apache2` and
+  `/etc/httpd` (always high risk, two approvers), never through a symbolic link, and without log, pid or served paths
+  outside the web server's own folders; no SSH, network, firewall or power services. The run fails with "base changed"
+  when a file or the package set is not as the dry run saw it: dry run again.
+- **Running:** **เริ่มรัน** runs the canary first and pauses for **ทำต่อ** (the requester, an approver or an admin)
+  unless the whole plan is low risk; then batches of up to 5. The first failure stops the run, and so does a server
+  that changed since approval (moved to production, now holding patient data…). **หยุด** stops at the next step.
+- **A secret in the log:** vault managers and admins can hide a log row's output for good (**ซ่อนผลลัพธ์นี้**); it is
+  audited.
+- **งานบนเครื่อง** (`/infra/ops`) lists plans; a run's page has the log of every step per server and the AI summary.
+  Config files are backed up on the server under `/var/backups/yoda/` before they change.
+
 ### Infrastructure changes
 
 From 1.29.0 the AI can plan changes to test, preview and dev environments that people approve before they apply
@@ -1065,8 +1089,8 @@ admin right, and, with the built-in Keycloak, add people and manage their accoun
   sign in again first when your last sign-in is older than 10 minutes. HR admins who are not Yoda admins do not add
   accounts. A username pre-granted admin at `/recovery` (or in `BOOTSTRAP_ADMINS`) is not added here: add it in the
   Keycloak console with the invite email, so the person sets their own password.
-  Someone you add, or set a temporary password for, does not count as a production infra approver for 7 days, so one
-  admin can never be both of the two people a production change needs.
+  Someone you add, or set a temporary password for, does not approve production infra changes or server plans for
+  7 days, so one admin can never be both of the people an approval needs.
 - **Turn an account off or on, new password.** The ⋮ menu on a row: **Turn account off** (they cannot sign in and are
   signed out at once; their Yoda Reporter connections, calendar links, code-agent handoffs and LINE/Telegram chat
   stop working; their work in Yoda stays), **Turn account on**, and **Set a temporary password** (or email a password

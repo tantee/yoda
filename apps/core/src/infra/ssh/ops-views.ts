@@ -1,0 +1,246 @@
+import type { Me, RunLogEntry, ServerPlanView, ServerRunView } from '@yoda/shared'
+import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm'
+import { notFound } from '../../auth/plugin.js'
+import type { Db, Tx } from '../../db/client.js'
+import { infraAssets, infraSites, people, serverPlanApprovals, serverPlans, serverRunHosts, serverRunSteps, serverRuns } from '../../db/schema.js'
+import { credentialCooling } from '../credential-cooling.js'
+import { canManageCredentials, cannotOperate } from './access.js'
+import { approvalsOf, approverRoles, waitingFor } from './ops.js'
+
+/**
+ * What people (and the chat's AI, through the same checks) see of plans and runs: the plan card, the run page and
+ * the per-host log. Readers (§12): the requester, admins, infra operators, whoever may operate every host of the
+ * plan, and its approvers.
+ */
+
+type Conn = Db | Tx
+type PlanRow = typeof serverPlans.$inferSelect
+type RunRow = typeof serverRuns.$inferSelect
+const iso = (d: Date | null | undefined) => (d ? d.toISOString() : null)
+
+async function names(db: Conn, ids: string[]): Promise<Map<string, { name: string; environment: string }>> {
+  const u = [...new Set(ids)]
+  if (!u.length) return new Map()
+  const rows = await db.select({ id: infraAssets.id, name: infraAssets.name, environment: infraAssets.environment }).from(infraAssets).where(inArray(infraAssets.id, u))
+  return new Map(rows.map((r) => [r.id, { name: r.name, environment: r.environment }]))
+}
+
+async function personNames(db: Conn, ids: (string | null)[]): Promise<Map<string, string>> {
+  const u = [...new Set(ids.filter((x): x is string => !!x))]
+  if (!u.length) return new Map()
+  const rows = await db.select({ id: people.id, name: people.displayName }).from(people).where(inArray(people.id, u))
+  return new Map(rows.map((r) => [r.id, r.name]))
+}
+
+/** May `me` read this plan, its dry run, run and log? */
+export async function canSeePlan(db: Conn, me: Me, p: PlanRow): Promise<boolean> {
+  if (!me.isStaff) return false
+  if (me.isAdmin || p.requestedBy === me.id || (await canManageCredentials(db, me))) return true
+  if (!(await cannotOperate(db, me, p.plan.targets)).length) return true
+  return (await approverRoles(db, me, p.plan)).medium
+}
+
+export async function planRow(db: Conn, me: Me, id: string): Promise<PlanRow> {
+  const [p] = await db.select().from(serverPlans).where(eq(serverPlans.id, id))
+  if (!p || !(await canSeePlan(db, me, p))) throw notFound()
+  return p
+}
+
+export async function planView(db: Conn, me: Me, id: string, now = new Date()): Promise<ServerPlanView> {
+  const p = await planRow(db, me, id)
+  const approvals = await approvalsOf(db, p.id)
+  const hostNames = await names(db, p.plan.targets)
+  const persons = await personNames(db, [p.requestedBy, ...approvals.map((a) => a.personId)])
+  const [site] = await db.select({ name: infraSites.name }).from(infraSites).where(eq(infraSites.id, p.siteId))
+  const [run] = await db.select({ id: serverRuns.id }).from(serverRuns).where(eq(serverRuns.planId, p.id))
+  const checks = p.dryRunJobId
+    ? await db
+        .select({ assetId: serverRunSteps.assetId, stepId: serverRunSteps.stepId, status: serverRunSteps.status, note: serverRunSteps.note, changed: serverRunSteps.changed })
+        .from(serverRunSteps)
+        .where(and(eq(serverRunSteps.jobId, p.dryRunJobId), eq(serverRunSteps.phase, 'check')))
+        .orderBy(asc(serverRunSteps.id))
+    : []
+  const expired = (p.status === 'awaiting_approval' || p.status === 'approved') && !!p.expiresAt && p.expiresAt <= now
+  const status = expired ? 'expired' : p.status
+  const waiting = status === 'awaiting_approval' ? waitingFor(p, approvals) : []
+  const requester = p.requestedBy === me.id
+  const q = await approverRoles(db, me, p.plan)
+  const mine = approvals.some((a) => a.personId === me.id && a.decision === 'approve' && a.planHash === p.planHash && a.dryRunHash === p.dryRunHash)
+  const approver = approvals.some((a) => a.personId === me.id && a.decision !== 'reject')
+  // 1.104.0 re-review R4: someone whose sign-in an administrator set within 7 days approves nothing yet.
+  const cooling = status === 'awaiting_approval' && p.plan.rule !== 'confirm' && !requester && (await credentialCooling(db, me.id))
+  const eligible = (p.plan.rule === 'one' ? q.medium : q.high) && !cooling
+  const open = ['checking', 'check_failed', 'awaiting_approval', 'approved'].includes(status)
+  return {
+    id: p.id,
+    status: status as ServerPlanView['status'],
+    requestedByName: p.requestedBy ? (persons.get(p.requestedBy) ?? null) : null,
+    requestedById: p.requestedBy,
+    siteName: site?.name ?? null,
+    plan: p.plan,
+    planHash: p.planHash,
+    dryRunHash: p.dryRunHash,
+    hosts: p.plan.batches.flatMap((b, i) => b.map((assetId) => ({ assetId, name: hostNames.get(assetId)?.name ?? assetId, environment: hostNames.get(assetId)?.environment ?? '', batch: i, canary: i === 0 }))),
+    dryRun: p.plan.targets.map((assetId) => {
+      const d = p.dryRun?.find((x) => x.assetId === assetId)
+      return {
+        assetId,
+        outcome: (d?.outcome as ServerPlanView['dryRun'][number]['outcome']) ?? null,
+        error: d?.error ?? null,
+        steps: checks.filter((c) => c.assetId === assetId).map((c) => ({ stepId: c.stepId, status: c.status as never, note: c.note, changed: c.changed })),
+      }
+    }),
+    approvals: approvals.map((a) => ({ personName: persons.get(a.personId) ?? null, decision: a.decision as 'confirm' | 'approve' | 'reject', reason: a.reason, at: a.createdAt.toISOString() })),
+    waitingFor: waiting.map((w) => {
+      const m = /^(owner|owner_or_admin):(.+)$/.exec(w)
+      return m ? `${m[1]}:${hostNames.get(m[2]!)?.name ?? m[2]}` : w
+    }),
+    can: {
+      confirm: status === 'awaiting_approval' && p.plan.rule === 'confirm' && requester && waiting.length > 0,
+      approve: status === 'awaiting_approval' && p.plan.rule !== 'confirm' && eligible && !mine && (!requester || (p.plan.rule === 'one' && p.plan.requesterMayApprove)),
+      reject: open && (requester || q.medium),
+      start: status === 'approved' && !run && (requester || approver || me.isAdmin),
+      recheck: (requester || me.isAdmin) && ['check_failed', 'expired'].includes(status),
+    },
+    approveBlocked: cooling && (p.plan.rule === 'one' ? q.medium : q.high) ? 'credential_cooling' : null,
+    runId: run?.id ?? null,
+    expiresAt: iso(p.expiresAt),
+    createdAt: p.createdAt.toISOString(),
+    error: p.error,
+  }
+}
+
+export async function runRow(db: Conn, me: Me, id: string): Promise<{ run: RunRow; plan: PlanRow }> {
+  const [run] = await db.select().from(serverRuns).where(eq(serverRuns.id, id))
+  if (!run) throw notFound()
+  const plan = await planRow(db, me, run.planId)
+  return { run, plan }
+}
+
+export async function runView(db: Conn, me: Me, id: string): Promise<ServerRunView> {
+  const { run, plan } = await runRow(db, me, id)
+  const hosts = await db.select().from(serverRunHosts).where(eq(serverRunHosts.runId, run.id)).orderBy(asc(serverRunHosts.batch))
+  const hostNames = await names(db, hosts.map((h) => h.assetId))
+  const persons = await personNames(db, [run.startedBy])
+  const count = (s: string) => hosts.filter((h) => h.status === s).length
+  const live = ['queued', 'running', 'pausing', 'paused', 'stopping'].includes(run.status)
+  // Hosts in the plan's batch order.
+  const order = plan.plan.batches.flat()
+  hosts.sort((a, b) => order.indexOf(a.assetId) - order.indexOf(b.assetId))
+  // Going on past the canary or a pause: the requester, the people who approved, admins (L3).
+  const mayResume = me.isAdmin || plan.requestedBy === me.id || (await approvalsOf(db, plan.id)).some((a) => a.personId === me.id && a.decision !== 'reject')
+  return {
+    id: run.id,
+    planId: plan.id,
+    status: run.status as ServerRunView['status'],
+    goalTh: plan.plan.goalTh,
+    goal: plan.plan.goal,
+    risk: plan.plan.risk,
+    batchIndex: run.batchIndex,
+    batchCount: run.batchCount,
+    hosts: hosts.map((h) => ({
+      assetId: h.assetId,
+      name: hostNames.get(h.assetId)?.name ?? h.assetId,
+      batch: h.batch,
+      canary: h.canary,
+      status: h.status as never,
+      outcome: (h.outcome as never) ?? null,
+      error: h.error,
+      currentStep: h.currentStep,
+      startedAt: iso(h.startedAt),
+      finishedAt: iso(h.finishedAt),
+    })),
+    counts: { ok: count('ok'), running: count('running'), waiting: count('waiting'), failed: count('failed') + count('skipped'), stopped: count('stopped') },
+    startedByName: run.startedBy ? (persons.get(run.startedBy) ?? null) : null,
+    summary: run.summary,
+    summaryAt: iso(run.summaryAt),
+    error: run.error,
+    createdAt: run.createdAt.toISOString(),
+    finishedAt: iso(run.finishedAt),
+    can: {
+      pause: run.status === 'running',
+      stop: live && run.status !== 'stopping',
+      resume: mayResume && (run.status === 'paused' || run.status === 'pausing'),
+      summarise: !live,
+    },
+  }
+}
+
+/** The per-host log of a run (or of a plan's dry run): every step, in order. */
+export async function runLog(db: Conn, me: Me, opts: { runId?: string; planId?: string; assetId?: string }): Promise<RunLogEntry[]> {
+  let where
+  if (opts.runId) {
+    const { run } = await runRow(db, me, opts.runId)
+    where = eq(serverRunSteps.runId, run.id)
+  } else if (opts.planId) {
+    const p = await planRow(db, me, opts.planId)
+    if (!p.dryRunJobId) return []
+    where = eq(serverRunSteps.jobId, p.dryRunJobId)
+  } else return []
+  const rows = await db
+    .select()
+    .from(serverRunSteps)
+    .where(opts.assetId ? and(where, eq(serverRunSteps.assetId, opts.assetId)) : where)
+    .orderBy(asc(serverRunSteps.id))
+    .limit(2000)
+  const hostNames = await names(db, rows.map((r) => r.assetId))
+  return rows.map((r) => ({
+    seq: r.id,
+    assetId: r.assetId,
+    hostName: hostNames.get(r.assetId)?.name ?? r.assetId,
+    stepId: r.stepId,
+    kind: r.kind,
+    phase: r.phase as RunLogEntry['phase'],
+    status: r.status as RunLogEntry['status'],
+    exitCode: r.exitCode,
+    changed: r.changed,
+    command: r.command,
+    output: r.output,
+    diff: r.diff,
+    note: r.note,
+    expect: r.expect,
+    redacted: r.redactedAt !== null,
+    startedAt: r.startedAt.toISOString(),
+    endedAt: r.endedAt.toISOString(),
+  }))
+}
+
+/** Plans that touched a host, newest first (the server page's history), for people who may see them. */
+export async function hostPlans(db: Conn, me: Me, assetId: string, limit = 20): Promise<{ id: string; goalTh: string; status: string; risk: string; runId: string | null; runStatus: string | null; createdAt: string }[]> {
+  const rows = await db
+    .select({ p: serverPlans, runId: serverRuns.id, runStatus: serverRuns.status })
+    .from(serverPlans)
+    .leftJoin(serverRuns, eq(serverRuns.planId, serverPlans.id))
+    .where(sql`${assetId}::uuid = any(${serverPlans.assetIds})`)
+    .orderBy(desc(serverPlans.createdAt))
+    .limit(limit)
+  const out = []
+  for (const r of rows) {
+    if (!(await canSeePlan(db, me, r.p))) continue
+    out.push({ id: r.p.id, goalTh: r.p.plan.goalTh, status: r.p.status, risk: r.p.risk, runId: r.runId, runStatus: r.runStatus, createdAt: r.p.createdAt.toISOString() })
+  }
+  return out
+}
+
+/** Recent plans `me` may see (the server operations list). */
+export async function recentPlans(db: Conn, me: Me, limit = 50): Promise<{ id: string; goalTh: string; status: string; risk: string; hosts: number; requestedByName: string | null; runId: string | null; runStatus: string | null; createdAt: string }[]> {
+  const rows = await db
+    .select({ p: serverPlans, runId: serverRuns.id, runStatus: serverRuns.status, name: people.displayName })
+    .from(serverPlans)
+    .leftJoin(serverRuns, eq(serverRuns.planId, serverPlans.id))
+    .leftJoin(people, eq(people.id, serverPlans.requestedBy))
+    .orderBy(desc(serverPlans.createdAt))
+    .limit(200)
+  const out = []
+  for (const r of rows) {
+    if (out.length >= limit) break
+    if (!(await canSeePlan(db, me, r.p))) continue
+    out.push({ id: r.p.id, goalTh: r.p.plan.goalTh, status: r.p.status, risk: r.p.risk, hosts: r.p.assetIds.length, requestedByName: r.name, runId: r.runId, runStatus: r.runStatus, createdAt: r.p.createdAt.toISOString() })
+  }
+  return out
+}
+
+/** Approvals of a plan as rows (tests and the audit export). */
+export async function planApprovalRows(db: Conn, planId: string) {
+  return db.select().from(serverPlanApprovals).where(eq(serverPlanApprovals.planId, planId)).orderBy(asc(serverPlanApprovals.id))
+}

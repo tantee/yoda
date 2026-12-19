@@ -1,0 +1,209 @@
+<script setup lang="ts">
+import { ACCOUNT_SET_COOLING_DAYS, type ServerPlanView } from '@yoda/shared'
+import { opsErrorText, planLive, planStatusColor, riskColor, stepStatusColor, waitingKey } from '~/utils/infraOps'
+import { outcomeColor } from '~/utils/infraSsh'
+
+/**
+ * A server plan (server operations phase 2, 1.103.0): the AI's typed steps with the risk core computed, the dry run per
+ * host, who approved and who is still needed, and the buttons core says this person may press (confirm, approve,
+ * reject, start, check again). Approving sends the plan and dry-run hashes shown here, so a plan that changed in the
+ * meantime is refused (409) instead of approved unseen. Once started, the run card takes over below.
+ */
+/**
+ * Approving and confirming happen on the full page only, under every step's exact parameters and once the dry run's
+ * log has loaded there (`logReady`); the chat's compact card links to it (security review of #210, B1).
+ */
+const props = withDefaults(defineProps<{ planId: string; full?: boolean; logDigest?: string | null }>(), { full: false, logDigest: null })
+const emit = defineEmits<{ rechecked: [planId: string]; status: [status: string] }>()
+const { t, te, locale } = useI18n()
+const { dateTime, relative } = useDateFormat()
+const api = useApi()
+const plan = ref<ServerPlanView | null>(null)
+const loadError = ref<unknown>(null)
+const busy = ref(false)
+const error = ref('')
+const blastAck = ref(false)
+const rejectOpen = ref(false)
+const rejectReason = ref('')
+let timer: ReturnType<typeof setTimeout> | null = null
+let stopped = false
+
+async function load() {
+  if (timer) clearTimeout(timer)
+  try {
+    plan.value = await api<ServerPlanView>(`/infra/ops/plans/${props.planId}`)
+    loadError.value = null
+    emit('status', plan.value.status)
+  } catch (e) {
+    loadError.value = e
+  }
+  if (!stopped && (loadError.value || (plan.value && planLive(plan.value.status) && !plan.value.runId))) timer = setTimeout(load, loadError.value ? 10_000 : 3000)
+}
+watch(() => props.planId, load, { immediate: true })
+onBeforeUnmount(() => {
+  stopped = true
+  if (timer) clearTimeout(timer)
+})
+
+async function act(fn: () => Promise<unknown>) {
+  busy.value = true
+  error.value = ''
+  try {
+    await fn()
+    await load()
+  } catch (e) {
+    error.value = opsErrorText(e, t, te)
+    await load()
+  } finally {
+    busy.value = false
+  }
+}
+const p = computed(() => plan.value)
+const goal = computed(() => (p.value ? (locale.value === 'th' ? p.value.plan.goalTh : p.value.plan.goal) : ''))
+const stepRisk = (id: string) => p.value?.plan.stepRisks.find((s) => s.stepId === id)
+/** Why core raised a step above its catalogue risk (the base risk itself is not news). */
+const raised = (id: string) => (stepRisk(id)?.reasons ?? []).filter((r) => !r.startsWith('base:'))
+const stepTitle = (s: { title: string; titleTh: string }) => (locale.value === 'th' ? s.titleTh : s.title)
+const hostName = (id: string) => p.value?.hosts.find((h) => h.assetId === id)?.name ?? id
+const dryRunDone = computed(() => !!p.value && p.value.status !== 'checking')
+/** May this person approve or confirm here: the full page, with the dry-run log in front of them. */
+const canDecide = computed(() => !!p.value && (p.value.can.approve || p.value.can.confirm))
+const decideReady = computed(() => props.full && !!props.logDigest)
+
+function approve() {
+  return act(() => api(`/infra/ops/plans/${props.planId}/approve`, { method: 'POST', body: { planHash: p.value!.planHash, dryRunHash: p.value!.dryRunHash, blastRadiusAck: blastAck.value, logDigest: props.logDigest } }))
+}
+function reject() {
+  return act(async () => {
+    await api(`/infra/ops/plans/${props.planId}/reject`, { method: 'POST', body: { reason: rejectReason.value.trim() } })
+    rejectOpen.value = false
+    rejectReason.value = ''
+  })
+}
+function start() {
+  return act(() => api(`/infra/ops/plans/${props.planId}/start`, { method: 'POST' }))
+}
+function recheck() {
+  return act(async () => {
+    const { id } = await api<{ id: string }>(`/infra/ops/plans/${props.planId}/recheck`, { method: 'POST' })
+    emit('rechecked', id)
+  })
+}
+</script>
+
+<template>
+  <div class="action-card__row align-start" data-testid="server-plan-card">
+    <span class="action-card__icon action-card__icon--warning"><v-icon icon="mdi-clipboard-list-outline" size="18" aria-hidden="true" /></span>
+    <div class="action-card__main">
+      <div v-if="loadError && !p" class="text-caption text-error">{{ t('infra.ssh.card.loadFailed') }}</div>
+      <v-progress-linear v-else-if="!p" indeterminate class="my-2" />
+      <template v-else>
+        <div class="action-card__kind">{{ t('infra.ops.plan.kind') }}</div>
+        <div class="action-card__title" data-testid="server-plan-goal">{{ goal }}</div>
+        <div class="d-flex flex-wrap ga-1 my-1">
+          <v-chip size="x-small" :color="riskColor(p.plan.risk)" variant="tonal" data-testid="server-plan-risk">{{ t(`infra.ops.risk.${p.plan.risk}`) }}</v-chip>
+          <v-chip size="x-small" :color="planStatusColor(p.status)" variant="tonal" data-testid="server-plan-status">{{ t(`infra.ops.planStatus.${p.status}`) }}</v-chip>
+          <v-chip size="x-small" variant="outlined">{{ t(`infra.ops.rule.${p.plan.rule}`) }}</v-chip>
+          <v-chip v-if="p.plan.unsure" size="x-small" color="warning" variant="outlined">{{ t('infra.ops.plan.unsure') }}</v-chip>
+        </div>
+        <div class="text-caption text-medium-emphasis">
+          {{ t('infra.ops.plan.hosts', { n: p.hosts.length }) }}<template v-if="p.siteName"> · {{ p.siteName }}</template>
+          · {{ t('infra.ops.plan.batches', { n: p.plan.batches.length }) }}
+          <template v-if="p.requestedByName"> · {{ t('infra.ops.plan.by', { name: p.requestedByName }) }}</template>
+          · <span :title="dateTime(p.createdAt)">{{ relative(p.createdAt) }}</span>
+        </div>
+
+        <ol class="step-list">
+          <li v-for="s in p.plan.steps" :key="s.id">
+            <code class="text-caption">{{ s.kind }}</code>
+            <v-chip size="x-small" :color="riskColor(stepRisk(s.id)?.risk ?? 'high')" variant="tonal" class="ml-1">{{ t(`infra.ops.risk.${stepRisk(s.id)?.risk ?? 'high'}`) }}</v-chip>
+            <InfraServerStepDetail :step="s" :host-name="hostName" />
+            <div class="text-caption text-medium-emphasis"><span class="ai-label">{{ t('infra.ops.detail.aiWords') }}</span> {{ stepTitle(s) }}<template v-if="full && s.why"> — {{ s.why }}</template></div>
+            <div v-if="full && raised(s.id).length" class="text-caption text-medium-emphasis">
+              {{ raised(s.id).map((r) => (te(`infra.ops.riskReason.${r}`) ? t(`infra.ops.riskReason.${r}`) : r)).join(' · ') }}
+            </div>
+          </li>
+        </ol>
+        <div v-if="full" class="text-caption text-medium-emphasis">
+          {{ t('infra.ops.plan.downtime', { perHost: p.plan.expectedDowntime.perHost, total: p.plan.expectedDowntime.total }) }}
+          <template v-if="p.plan.verify.length"><br />{{ t('infra.ops.detail.verify') }} {{ p.plan.verify.map((v) => v.kind).join(', ') }}</template>
+          <template v-if="p.plan.notes"><br /><span class="ai-label">{{ t('infra.ops.detail.aiWords') }}</span> {{ p.plan.notes }}</template>
+        </div>
+
+        <div class="mt-2">
+          <div class="text-caption font-weight-medium">{{ t('infra.ops.plan.dryRun') }}</div>
+          <v-progress-linear v-if="!dryRunDone" indeterminate class="my-1" />
+          <ul v-else class="host-list" data-testid="server-plan-dry-run">
+            <li v-for="h in p.dryRun" :key="h.assetId">
+              <NuxtLink :to="`/infra/assets/${h.assetId}?tab=server`">{{ hostName(h.assetId) }}</NuxtLink>
+              <v-chip v-if="h.outcome" size="x-small" :color="outcomeColor(h.outcome)" variant="tonal" class="ml-1">{{ t(`infra.ops.outcome.${h.outcome}`) }}</v-chip>
+              <span v-if="h.error" class="text-caption text-error ml-1">{{ h.error }}</span>
+              <span v-for="st in h.steps.filter((x) => x.note || x.status !== 'ok')" :key="st.stepId" class="text-caption ml-2">
+                <v-chip size="x-small" :color="stepStatusColor(st.status)" variant="text" class="px-0 mr-1">{{ t(`infra.ops.stepStatus.${st.status}`) }}</v-chip>
+                <span v-if="st.note" class="ml-1">{{ st.note }}</span>
+              </span>
+            </li>
+          </ul>
+          <div v-if="p.error" class="text-caption text-error">{{ te(`infra.ops.planError.${p.error}`) ? t(`infra.ops.planError.${p.error}`) : p.error }}</div>
+        </div>
+
+        <div v-if="p.approvals.length" class="mt-2 text-caption">
+          <div v-for="(a, i) in p.approvals" :key="i">
+            <v-icon :icon="a.decision === 'reject' ? 'mdi-close-circle-outline' : 'mdi-check-circle-outline'" size="14" :color="a.decision === 'reject' ? 'error' : 'success'" aria-hidden="true" />
+            {{ t(`infra.ops.decision.${a.decision}`, { name: a.personName ?? '—' }) }}
+            <span class="text-medium-emphasis" :title="dateTime(a.at)">· {{ relative(a.at) }}</span>
+            <template v-if="a.reason"> — {{ a.reason }}</template>
+          </div>
+        </div>
+        <div v-if="p.status === 'awaiting_approval' && p.waitingFor.length" class="mt-1 text-caption text-warning" data-testid="server-plan-waiting">
+          {{ t('infra.ops.waiting.label') }} {{ p.waitingFor.map((w) => t(waitingKey(w).key, waitingKey(w).values)).join(' · ') }}
+        </div>
+        <div v-if="p.approveBlocked && p.status === 'awaiting_approval'" class="mt-1 text-caption text-warning" data-testid="server-plan-approve-blocked">
+          {{ t(`infra.ops.reason.${p.approveBlocked}`, { days: ACCOUNT_SET_COOLING_DAYS }) }}
+        </div>
+        <div v-if="p.expiresAt && (p.status === 'awaiting_approval' || p.status === 'approved')" class="text-caption text-medium-emphasis">
+          {{ t('infra.ops.plan.expires', { when: dateTime(p.expiresAt) }) }}
+        </div>
+
+        <div v-if="full && canDecide && !logDigest" class="text-caption text-medium-emphasis mt-1">{{ t('infra.ops.plan.readLogFirst') }}</div>
+        <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mt-2">{{ error }}</v-alert>
+        <v-checkbox
+          v-if="full && p.can.approve && p.plan.blastRadiusAck"
+          v-model="blastAck"
+          density="compact"
+          hide-details
+          :label="t('infra.ops.plan.blastAck', { n: p.hosts.length })"
+          data-testid="server-plan-blast-ack"
+        />
+        <div class="d-flex flex-wrap ga-2 mt-2">
+          <template v-if="full">
+            <v-btn v-if="p.can.confirm" size="small" color="primary" :loading="busy" :disabled="!decideReady" data-testid="server-plan-confirm" @click="approve">{{ t('infra.ops.action.confirm') }}</v-btn>
+            <v-btn v-if="p.can.approve" size="small" color="primary" :loading="busy" :disabled="!decideReady || (p.plan.blastRadiusAck && !blastAck)" data-testid="server-plan-approve" @click="approve">{{ t('infra.ops.action.approve') }}</v-btn>
+          </template>
+          <v-btn v-else-if="canDecide" size="small" color="primary" variant="tonal" :to="`/infra/ops/plans/${p.id}`" data-testid="server-plan-review">{{ t('infra.ops.action.review') }}</v-btn>
+          <v-btn v-if="p.can.start" size="small" color="primary" :loading="busy" data-testid="server-plan-start" @click="start">{{ t('infra.ops.action.start') }}</v-btn>
+          <v-btn v-if="p.can.recheck" size="small" variant="tonal" :loading="busy" data-testid="server-plan-recheck" @click="recheck">{{ t('infra.ops.action.recheck') }}</v-btn>
+          <v-btn v-if="p.can.reject" size="small" variant="text" color="error" :disabled="busy" data-testid="server-plan-reject" @click="rejectOpen = true">{{ t('infra.ops.action.reject') }}</v-btn>
+          <v-btn v-if="!full && !canDecide" size="small" variant="text" :to="`/infra/ops/plans/${p.id}`">{{ t('infra.ops.action.openPlan') }}</v-btn>
+        </div>
+        <InfraServerRunCard v-if="p.runId" :run-id="p.runId" class="mt-3" />
+      </template>
+    </div>
+
+    <AppDialog v-model="rejectOpen" :title="t('infra.ops.action.reject')" size="form" :busy="busy">
+      <v-textarea v-model="rejectReason" :label="t('infra.ops.plan.rejectReason')" rows="2" auto-grow maxlength="1000" />
+      <template #actions>
+        <v-btn variant="text" @click="rejectOpen = false">{{ t('common.cancel') }}</v-btn>
+        <v-btn color="error" :disabled="!rejectReason.trim()" :loading="busy" @click="reject">{{ t('infra.ops.action.reject') }}</v-btn>
+      </template>
+    </AppDialog>
+  </div>
+</template>
+
+<style scoped>
+.step-list { margin: 6px 0 0; padding-left: 20px; font-size: 0.875rem; }
+.step-list li + li { margin-top: 2px; }
+.ai-label { font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.04em; opacity: 0.7; }
+.host-list { list-style: none; margin: 4px 0 0; padding: 0; font-size: 0.875rem; }
+.host-list li + li { margin-top: 2px; }
+</style>

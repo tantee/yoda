@@ -88,6 +88,10 @@ export const ActionCard = z.discriminatedUnion('type', [
   z.object({ type: z.literal('server_targets'), assetIds: z.array(uuid).min(1).max(50), label: z.string().max(120) }),
   /** 1.101.0: a read-only fact run the chat started (fact card): progress per host, then the findings. */
   z.object({ type: z.literal('server_facts'), jobIds: z.array(uuid).min(1).max(10) }),
+  /** Phase 2: a plan of typed steps the chat proposed (plan card: steps, risk, dry run, approvals, then its run). */
+  z.object({ type: z.literal('server_plan'), planId: uuid }),
+  /** Phase 2: a run that ended, with the AI's summary (summary card). */
+  z.object({ type: z.literal('server_run'), runId: uuid }),
   /** An agent task started or proposed from the chat (its live card: confirm, progress, result). */
   z.object({ type: z.literal('agent_task'), agentTaskId: uuid }),
   /**

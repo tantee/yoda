@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto'
 import type { z } from 'zod'
 import {
-  ACCOUNT_SET_COOLING_DAYS,
   ACTIVE_TASK_STATES,
   changeWindowOpen,
   changeWindowsFor,
@@ -38,7 +37,7 @@ import {
 import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lt, or, sql } from 'drizzle-orm'
 import { forbidden, HttpError, invalidState, notFound } from '../auth/plugin.js'
 import type { Db, Tx } from '../db/client.js'
-import { accountCredentialSets, agentRuns, agentTasks, infraAssetProjects, infraAssets, infraChanges, infraSources, people, projectMembers, projectRepos, projects, runners, tasks, workItems } from '../db/schema.js'
+import { agentRuns, agentTasks, infraAssetProjects, infraAssets, infraChanges, infraSources, people, projectMembers, projectRepos, projects, runners, tasks, workItems } from '../db/schema.js'
 import { acceptTaskAsSystem } from '../work/engine.js'
 import { templateById } from '../workflow/seed.js'
 import { hostForRepo, repoRef } from '../code-hosts/connections.js'
@@ -55,6 +54,7 @@ import { canGrantWrite, writeAllowed } from '../agent-tasks/write.js'
 import { prodReady } from './prod-readiness.js'
 import { aiScope, masked } from './ai.js'
 import { scrubText } from './secrets.js'
+import { credentialCooling } from './credential-cooling.js'
 
 /**
  * Infra changes (docs/design/infra-assets-proposal.md §6, phase C). A DEV or PM asks for a change to a test, preview
@@ -696,28 +696,6 @@ export async function routineAllowed(db: Conn, c: Pick<InfraChangeRow, 'plan' | 
 // ---------------------------------------------------------------------------------------------------------------
 
 type Right = 'ok' | 'not_approver' | 'owner_approval_needed' | 'self_approval' | 'already_approved' | 'credential_cooling'
-
-/**
- * Was the person's sign-in set by somebody else from Admin → People (added, or a password typed for them) within
- * `ACCOUNT_SET_COOLING_DAYS` (1.104.0 security re-review R4)? Then the administrator who set it could be signing in
- * as them, and the two people a production change needs could be one. Not counted as an approver at all until then,
- * whoever else approves. (#210 moves approver rules into the infra plans: carry this rule over.)
- */
-async function credentialCooling(db: Conn, personId: string): Promise<boolean> {
-  const [hit] = await db
-    .select({ id: accountCredentialSets.id })
-    .from(accountCredentialSets)
-    .innerJoin(people, eq(people.keycloakSub, accountCredentialSets.keycloakSub))
-    .where(
-      and(
-        eq(people.id, personId),
-        sql`${accountCredentialSets.at} > now() - make_interval(days => ${ACCOUNT_SET_COOLING_DAYS})`,
-        or(isNull(accountCredentialSets.setBy), sql`${accountCredentialSets.setBy} <> ${personId}`),
-      ),
-    )
-    .limit(1)
-  return !!hit
-}
 type ApprovalAs = NonNullable<InfraChangeApproval['as']>
 
 /**
