@@ -4,7 +4,7 @@ import { localized } from '~/utils/localized'
 import { requesterTaskKind, taskViewFor } from '~/utils/requests'
 import { shownTaskState, waitingFor, workingRunner } from '~/utils/runners'
 import { waitSummary } from '~/utils/runnerQueue'
-import { errorKind } from '~/utils/stateView'
+import { errorKind, lostAccess } from '~/utils/stateView'
 import { taskCrumbs } from '~/utils/todo'
 import { pickedStep, reviewSteps } from '~/utils/stepReview'
 import { checklistCases } from '~/utils/testCases'
@@ -169,14 +169,20 @@ async function load() {
       ])
       if (mine !== seq) return
       project.value = p
-      // A reload that fails keeps what the panel showed and says so.
-      if (w || !workItem.value) workItem.value = w
+      // A reload that fails keeps what the panel showed and says so, unless access is gone (403/404, security review L2):
+      // then the item, and the step review that reads it, go.
+      if (w || !workItem.value || lostAccess(wFail)) workItem.value = w
       projectFailure.value = pFail
       workItemFailure.value = wFail
       void agentPanel.value?.reload()
     }
   } catch (e) {
     if (mine === seq) {
+      // Access gone (403/404): nothing of the task stays on screen; the page shows the not-found / no-access state.
+      if (lostAccess(e)) {
+        task.value = null
+        workItem.value = null
+      }
       notFound.value = errorKind(e).status === 404
       loadError.value = t(errorKey(e))
       loadFailure.value = e
@@ -520,7 +526,7 @@ useLiveEvents((e) => {
       />
 
       <TaskStepNav v-if="staff && stepList.length" :steps="stepList" :own="task.stepKey" :selected="reviewing" @select="reviewStep" />
-      <TaskStepReview v-if="staff && workItem" :step-key="reviewing" :steps="stepList" :own="task.stepKey" :item="workItem" @select="reviewStep" />
+      <TaskStepReview v-if="staff && workItem" :step-key="reviewing" :steps="stepList" :own="task.stepKey" :item="workItem" :staff="staff" @select="reviewStep" />
 
       <div class="task-layout" :class="{ 'task-layout--side': staff }">
         <div class="task-main">

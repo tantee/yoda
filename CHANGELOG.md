@@ -24,7 +24,13 @@ as a GitHub Release, and the version without the `v` is the image tag a host run
   already holds.
 - **The task page header** names the project (its mark), the parent work for a phase item, and the work item, all linked.
 - API: the To-do's work item context (`GET /me/todo`, `workItems`) adds `streamName` and `phase` (`parentId`,
-  `parentTitle`, `position`, `total`; null for an ordinary item).
+  `parentTitle`, `position`, `total`; null for an ordinary item). A phase is counted among its parent's live phases
+  only, so a cancelled phase never makes it read "เฟส 3/2", and its row is never repeated.
+- **Losing access while the task page is open** (a 403 or 404 on reload) now clears the task and its work item, and with
+  them the step review, and shows the not-found / no-access state; network and server errors keep the last view, as
+  before. The step review shows AI confidence notes and runner checks only to staff, by the page's own check.
+- `seed-demo` works again: a phased dev step's AI phase plan and a repository decision, both jobs the script drops, end
+  as core ends them without an AI model.
 
 ## 1.100.3 — 2026-12-19
 

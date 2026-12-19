@@ -325,6 +325,14 @@ describe('development phases', { timeout: 60_000 }, () => {
       ['API อ่าน', 'running'],
       ['API เขียน', 'cancelled'],
     ])
+    // 1.102.0 (security review L3): the To-do counts a phase among the live ones only, never "เฟส 3/2", one row each.
+    const screen = v.phases[1]!.child!.id
+    const api = v.phases[2]!.child!.id
+    const todos = await Promise.all([pm, dev, dev2, sa].map(async (w) => (await call(w, 'GET', '/me/todo')).json() as Todo))
+    const ctxOf = (cid: string) => todos.map((x) => x.workItems[cid]).find(Boolean)
+    expect(ctxOf(screen)?.phase).toMatchObject({ parentId: id, position: 1, total: 2 })
+    expect(ctxOf(api)?.phase).toMatchObject({ parentId: id, position: 2, total: 2 })
+    for (const x of todos) expect(new Set(x.tasks.map((t) => t.id)).size).toBe(x.tasks.length)
     // Run as one is refused once a phase started.
     expect((await call(pm, 'POST', `/work-items/${id}/phases/single`, { reason: 'x' })).statusCode).toBe(409)
   })

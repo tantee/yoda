@@ -11,7 +11,8 @@ import { stepNeighbours, type ReviewStep } from '~/utils/stepReview'
  * Nothing here is fetched again: the step's tasks come from the work item the page already holds. The open step lives in
  * the address (`?step=`), so the drawer must not close itself on that route change (`disable-route-watcher`).
  */
-const props = defineProps<{ stepKey: string | null; steps: ReviewStep[]; own: string; item: WorkItemDetail }>()
+/** `staff`: the viewer sees the task as staff (AI confidence notes and runner checks show only then; security review L1). */
+const props = defineProps<{ stepKey: string | null; steps: ReviewStep[]; own: string; item: WorkItemDetail; staff: boolean }>()
 const emit = defineEmits<{ select: [string | null] }>()
 const { t, locale } = useI18n()
 const { dateTime } = useDateFormat()
@@ -109,7 +110,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
             <span class="tabular-nums">{{ dateTime(task.updatedAt) }}</span>
             <span v-if="task.attempt > 1">{{ t('task.steps.attempt', { n: task.attempt }) }}</span>
           </div>
-          <TaskResultBody v-if="task.result" :result="task.result" :executor="task.executor" staff class="mt-2" />
+          <TaskResultBody v-if="task.result" :result="task.result" :executor="task.executor" :staff="staff" class="mt-2" />
           <p v-else class="text-body-2 text-medium-emphasis mt-2 mb-0">{{ t('task.steps.noResult') }}</p>
           <div class="step-review__links">
             <v-btn
@@ -143,7 +144,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
                 <StatusChip kind="task" :value="task.state" size="x-small" />
               </div>
               <p v-if="task.feedback" class="text-body-2 mb-1"><b>{{ t('task.changesRequested') }}:</b> {{ task.feedback }}</p>
-              <TaskResultBody v-if="task.result" :result="task.result" :executor="task.executor" staff />
+              <TaskResultBody v-if="task.result" :result="task.result" :executor="task.executor" :staff="staff" />
               <v-btn :to="`/todo/${task.id}`" size="small" variant="text" color="primary" append-icon="mdi-arrow-right">{{ t('task.steps.openTask') }}</v-btn>
             </article>
           </template>

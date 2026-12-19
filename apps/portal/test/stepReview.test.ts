@@ -63,3 +63,29 @@ describe('project mark (1.102.0)', () => {
     expect(projectInitials('  ')).toBe('?')
   })
 })
+
+describe('security review fixes (1.102.0)', () => {
+  it('L2: a 403 or 404 means access is gone; network and server errors keep the last view', async () => {
+    const { lostAccess } = await import('../app/utils/stateView')
+    expect(lostAccess({ statusCode: 403 })).toBe(true)
+    expect(lostAccess({ response: { status: 404 } })).toBe(true)
+    expect(lostAccess({ statusCode: 500 })).toBe(false)
+    expect(lostAccess(new TypeError('fetch failed'))).toBe(false)
+    expect(lostAccess(null)).toBe(false)
+  })
+  it('L2: the task page drops the task and the work item (so the step review) when access is gone', async () => {
+    const { readFileSync } = await import('node:fs')
+    const page = readFileSync(new URL('../app/pages/todo/[id].vue', import.meta.url), 'utf8')
+    expect(page).toContain('if (w || !workItem.value || lostAccess(wFail)) workItem.value = w')
+    expect(page).toMatch(/if \(lostAccess\(e\)\) \{\s*task\.value = null\s*workItem\.value = null/)
+    expect(page).toContain('<TaskStepReview v-if="staff && workItem"')
+  })
+  it('L1: the step review passes who is viewing to every result, never a literal', async () => {
+    const { readFileSync } = await import('node:fs')
+    const review = readFileSync(new URL('../app/components/task/StepReview.vue', import.meta.url), 'utf8')
+    expect(review.match(/<TaskResultBody [^>]*:staff="staff"/g)).toHaveLength(2)
+    expect(review).not.toMatch(/<TaskResultBody [^>]*\sstaff[\s/>]/)
+    const page = readFileSync(new URL('../app/pages/todo/[id].vue', import.meta.url), 'utf8')
+    expect(page).toMatch(/<TaskStepReview [^>]*:staff="staff"/)
+  })
+})
