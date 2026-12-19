@@ -187,10 +187,12 @@ describe('runner capabilities (1.41.1)', () => {
     expect(DEFAULT_CAPABILITIES).toEqual(['code-change', 'agent'])
   })
   it('offers each kind only its own capabilities, and validates the infra rule as core does', () => {
-    expect(capabilitiesForKind('infra')).toEqual(['infra', 'infra-apply'])
+    expect(capabilitiesForKind('infra')).toEqual(['infra', 'infra-apply', 'infra-ssh'])
     expect(capabilitiesForKind('dev-machine')).toEqual(['analyze-repo', 'code-change', 'run-tests', 'agent', 'agent-write'])
     expect(validInfraCapabilities('infra', ['infra', 'infra-apply'])).toBe(true)
     expect(validInfraCapabilities('infra', ['infra-apply'])).toBe(false)
+    expect(validInfraCapabilities('infra', ['infra', 'infra-ssh'])).toBe(true)
+    expect(validInfraCapabilities('server', ['agent', 'infra-ssh'])).toBe(false)
     expect(validInfraCapabilities('server', ['agent', 'infra'])).toBe(false)
     expect(validInfraCapabilities('server', ['agent'])).toBe(true)
   })

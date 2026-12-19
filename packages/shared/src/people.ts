@@ -13,6 +13,8 @@ export type Me = z.infer<typeof Me>
 export const Person = Me.extend({
   skills: z.array(z.string()),
   staffOverride: z.boolean().nullable(),
+  /** A department infra operator (1.101.0): manages server credentials and host keys. Absent from older cores. */
+  isInfraOperator: z.boolean().optional(),
   /** The Keycloak user id (the token's `sub`, stored at sign-in); only admins get it (the console links). */
   keycloakId: z.string().optional(),
 })
@@ -22,6 +24,8 @@ export const PersonPatch = z.object({
   skills: z.array(z.string().min(1)).optional(),
   staffOverride: z.boolean().nullable().optional(),
   isAdmin: z.boolean().optional(),
+  /** 1.101.0: set or clear the infra operator flag (admins only). */
+  isInfraOperator: z.boolean().optional(),
 })
 export type PersonPatch = z.infer<typeof PersonPatch>
 

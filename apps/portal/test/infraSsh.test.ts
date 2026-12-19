@@ -1,0 +1,87 @@
+import { generateKeyPairSync } from 'node:crypto'
+import { ed25519OpenSshPrivateKey, openSeal, runnerKeyFingerprint, sealAad, type SealKey } from '@yoda/shared'
+import { describe, expect, it } from 'vitest'
+import { SealKeyMismatch, outcomeColor, privateKeyProblem, rememberRunnerKeys, rememberSealedTargets, runnerKeyChanges, sealForSite, shortFingerprint, targetChanges } from '../app/utils/infraSsh'
+
+/** The vault's import dialog (1.101.0): what it refuses before sealing, and that each runner can open its own copy. */
+
+async function runnerKey(name: string) {
+  const pair = (await crypto.subtle.generateKey({ name: 'X25519' }, true, ['deriveBits'])) as CryptoKeyPair
+  const raw = new Uint8Array(await crypto.subtle.exportKey('raw', pair.publicKey))
+  const publicKey = Buffer.from(raw).toString('base64url')
+  const key: SealKey = { runnerId: crypto.randomUUID(), runnerName: name, publicKey, fingerprint: await runnerKeyFingerprint(publicKey) }
+  return { key, privateKey: pair.privateKey }
+}
+
+describe('vault import in the browser', () => {
+  it('accepts an unencrypted OpenSSH ed25519 key and refuses PEM, encrypted and non-keys', async () => {
+    const { privateKey } = generateKeyPairSync('ed25519')
+    const jwk = privateKey.export({ format: 'jwk' }) as { d: string; x: string }
+    const pem = ed25519OpenSshPrivateKey(Buffer.from(jwk.d, 'base64url'), Buffer.from(jwk.x, 'base64url'), 'ops')
+    const ok = await privateKeyProblem(pem)
+    expect(ok.problem).toBeNull()
+    expect(ok.publicKey).toMatch(/^ssh-ed25519 /)
+    expect(ok.fingerprint).toMatch(/^SHA256:/)
+    const rsaPem = ['-----BEGIN', 'RSA PRIVATE KEY-----\nMIIB\n-----END', 'RSA PRIVATE KEY-----'].join(' ')
+    expect((await privateKeyProblem(rsaPem)).problem).toBe('pem')
+    expect((await privateKeyProblem('hello')).problem).toBe('notKey')
+  })
+
+  it('seals one copy per runner key, bound to the credential, that only that runner opens', async () => {
+    const a = await runnerKey('a')
+    const b = await runnerKey('b')
+    const id = crypto.randomUUID()
+    const value = { kind: 'password' as const, password: ['not', 'a', 'real', 'one'].join('-'), targets: [] }
+    const seals = await sealForSite([a.key, b.key], id, value)
+    expect(seals.map((s) => s.fingerprint)).toEqual([a.key.fingerprint, b.key.fingerprint])
+    expect(JSON.stringify(seals)).not.toContain(value.password)
+    expect(await openSeal(seals[1]!.blob, b.privateKey, b.key.publicKey, sealAad(id, 'password', b.key.fingerprint))).toEqual(value)
+    await expect(openSeal(seals[1]!.blob, a.privateKey, a.key.publicKey, sealAad(id, 'password', a.key.fingerprint))).rejects.toThrow()
+    await expect(openSeal(seals[0]!.blob, a.privateKey, a.key.publicKey, sealAad(crypto.randomUUID(), 'password', a.key.fingerprint))).rejects.toThrow()
+  })
+
+  it('M1: refuses a key whose fingerprint is not its hash, and seals with the value generation', async () => {
+    const a = await runnerKey('a')
+    const b = await runnerKey('b')
+    const id = crypto.randomUUID()
+    const value = { kind: 'password' as const, password: ['x', 'y', 'z', 'w'].join('-'), targets: [{ address: '10.0.0.1', port: 22, user: 'ops', hostKey: 'SHA256:aaaaaaaaaaaaaaaaaaaa' }] }
+    // Core pairs runner a's confirmed fingerprint with b's public key: nothing is sealed.
+    await expect(sealForSite([{ ...a.key, publicKey: b.key.publicKey }], id, value)).rejects.toBeInstanceOf(SealKeyMismatch)
+    const [seal] = await sealForSite([a.key], id, value, 4)
+    expect(await openSeal(seal!.blob, a.privateKey, a.key.publicKey, sealAad(id, 'password', a.key.fingerprint, 4))).toEqual(value)
+    await expect(openSeal(seal!.blob, a.privateKey, a.key.publicKey, sealAad(id, 'password', a.key.fingerprint, 1))).rejects.toThrow()
+  })
+
+  it('M1: remembers the runner keys sealed to per site and reports new or changed ones', async () => {
+    const a = await runnerKey('a')
+    const b = await runnerKey('b')
+    const data = new Map<string, string>()
+    const store = { getItem: (k: string) => data.get(k) ?? null, setItem: (k: string, v: string) => void data.set(k, v) }
+    // The first seal from this browser: every key is new and must be acknowledged (re-review N7).
+    expect(runnerKeyChanges('site', [a.key], store)).toEqual({ known: false, changed: [a.key] })
+    expect(runnerKeyChanges('site', [a.key], null)).toEqual({ known: false, changed: [a.key] })
+    rememberRunnerKeys('site', [a.key], store)
+    expect(runnerKeyChanges('site', [a.key], store)).toEqual({ known: true, changed: [] })
+    expect(runnerKeyChanges('site', [{ ...a.key, fingerprint: b.key.fingerprint }, b.key], store).changed.map((k) => k.runnerName)).toEqual(['a', 'b'])
+  })
+
+  it('P1: marks hosts this browser has not sealed for, or that changed since, and ticks nothing from core', () => {
+    const data = new Map<string, string>()
+    const store = { getItem: (k: string) => data.get(k) ?? null, setItem: (k: string, v: string) => void data.set(k, v) }
+    const a = { assetId: 'a', address: '10.0.0.1', port: 22, user: 'ops', hostKey: 'SHA256:aaaaaaaaaaaaaaaaaaaa' }
+    const b = { ...a, assetId: 'b', address: '10.0.0.2' }
+    expect(targetChanges('cred', [a, b], store)).toEqual({ a: 'new', b: 'new' })
+    rememberSealedTargets('cred', [a], store)
+    expect(targetChanges('cred', [a, b], store)).toEqual({ a: 'same', b: 'new' })
+    // Core moves host a and pins another key: it is flagged, whatever core says about it being authorized.
+    expect(targetChanges('cred', [{ ...a, address: '192.0.2.66' }], store)).toEqual({ a: 'changed' })
+    expect(targetChanges('cred', [{ ...a, hostKey: 'SHA256:bbbbbbbbbbbbbbbbbbbb' }], store)).toEqual({ a: 'changed' })
+    expect(targetChanges('other', [a], store)).toEqual({ a: 'new' })
+  })
+
+  it('labels outcomes and shortens fingerprints', () => {
+    expect(outcomeColor('ok')).toBe('success')
+    expect(outcomeColor('host_key_changed')).toBe('error')
+    expect(shortFingerprint('SHA256:abcdefghijklmnopqrstuvwxyz0123456789')).toBe('SHA256:abcdefgh…456789')
+  })
+})

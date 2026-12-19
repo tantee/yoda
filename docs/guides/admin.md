@@ -874,6 +874,38 @@ New things a collector finds show as **ไม่มีที่มา** (unmanag
 adopt them (the asset's page, **รับเป็นของโครงการ**) or retire them. Setting up the infra runner, its credentials
 and the Proxmox token: [runbook, section 8b](../operations.md#8b-infrastructure-assets-1280).
 
+### Server credential vault
+
+From 1.101.0 Yoda's infra runners can reach servers over SSH, read only for now
+([runbook, section 8l](../operations.md#8l-server-operations-over-ssh-11010)). **Infrastructure → คลังกุญแจเซิร์ฟเวอร์**
+(`/infra/vault`):
+
+- **ไซต์และรันเนอร์**: create a site per server room or network and confirm each infra runner's sealing key there.
+  Type the fingerprint the runner logs at start, read on the runner machine itself (Yoda does not show a pending
+  key's fingerprint). The runner also needs **Server operations over SSH** (`infra-ssh`) on the Runners page,
+  `"ssh": true` in its config, its own OS user or machine, and, with several runners in a site, the other runners'
+  fingerprints in `infra.sshPeers`. **Remove key** deletes what was sealed to that runner and lists the credentials to
+  rotate; also delete its fingerprint from `infra.sshPeers` on the site's other runners and restart them. The first
+  time your browser seals for a site, compare each runner fingerprint it shows with that runner's log.
+- **กุญแจและรหัสผ่าน**: **สร้างกุญแจใหม่** (recommended: the runner makes the key, nobody holds it; install the
+  `authorized_keys` line it shows) or **นำเข้า** (sealed in your browser before it is sent). Nobody can view a value
+  afterwards, admins included: replace, re-seal or revoke instead. Admins can let others manage the vault with
+  **Infra operator** on Admin → People.
+- **Passwords go to named hosts only.** An imported password or sudo password is sealed for no host. After attaching
+  it to hosts and confirming their host keys, open the credential and use **อนุญาตเครื่อง**: tick each host and type
+  the password again. Nothing is ticked for you, because the list (address, port, user, fingerprint) comes from Yoda's
+  server: check the address and compare the fingerprint with the server itself (`ssh-keygen -lf
+  /etc/ssh/ssh_host_ed25519_key.pub` on its console) before ticking, above all when a host asks to be authorized again
+  after a change. A host new to your browser, or changed since you last sealed, is marked and needs your explicit
+  check. Runners refuse to send a password anywhere else. Unticking a host does not withdraw it for certain: change
+  the password on the servers and replace it. Prefer generated keys: a password still reaches whoever is root on the
+  hosts it is for, and a server taken over at the time you authorize could get it as the runbook (section 8l)
+  describes.
+- **On a server's page**, only admins and infra operators attach a credential or set scope tags, confirm a host key
+  that changed, and confirm the key of a host that logs in with a password. The host's OPS members may set its
+  address; doing so takes its credential off until you attach it again.
+- **บันทึกการใช้งาน**: every vault, host key and run action, with a CSV export for change records.
+
 ### Infrastructure changes
 
 From 1.29.0 the AI can plan changes to test, preview and dev environments that people approve before they apply

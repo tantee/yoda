@@ -12,8 +12,9 @@ RUN pnpm --filter @yoda/runner --prod --ignore-scripts deploy --legacy /out \
 FROM node:22.23.5-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb
 # Pinned Claude Code (the version the runner's flags were checked against). Bump deliberately.
 ARG CLAUDE_CODE_VERSION=2.1.332
+# openssh-client: an infra runner's SSH jobs (ssh, ssh-agent, ssh-keyscan; 1.101.0).
 RUN apt-get update \
- && apt-get install -y --no-install-recommends git ca-certificates \
+ && apt-get install -y --no-install-recommends git ca-certificates openssh-client \
  && rm -rf /var/lib/apt/lists/* \
  && npm install -g "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
  && npm cache clean --force
