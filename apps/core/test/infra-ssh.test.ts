@@ -561,6 +561,22 @@ describe('security re-review of #205', () => {
     expect(await deps.db.select().from(infraHostKeys).where(eq(infraHostKeys.assetId, h))).toEqual([])
   })
 
+  it('Q2: the host team cannot drop a vault manager\'s pin by moving the host and back either', async () => {
+    const { siteId, h } = await pinnedHost()
+    await expect(as(ops, (ctx) => setSshHost(ctx, ops, h, { siteId, address: TARGET.address, port: 2222, credentialId: null }))).rejects.toMatchObject({ statusCode: 403, body: { reason: 'move_needs_manager' } })
+    await expect(as(ops, (ctx) => setSshHost(ctx, ops, h, { siteId, address: '10.30.1.99', port: 22, credentialId: null }))).rejects.toMatchObject({ statusCode: 403 })
+    expect((await sshHostView(deps.db, ops, h))!.hostKey).toMatchObject({ status: 'confirmed', confirmedByManager: true })
+    // Saving the same address and port is not a move; a pin the team set themselves they may still move away from.
+    await as(ops, (ctx) => setSshHost(ctx, ops, h, { siteId, address: TARGET.address, port: 22, credentialId: null }))
+    const other = await host('web-13', { owners: [{ personId: ops.id, team: null }] })
+    await as(ops, (ctx) => setSshHost(ctx, ops, other, { siteId, address: '10.30.1.9', port: 22, credentialId: null }))
+    await as(ops, (ctx) => confirmHostKey(ctx, ops, other, { knownHostsLine: `10.30.1.9 ssh-ed25519 ${HOST_KEY}` }))
+    await as(ops, (ctx) => setSshHost(ctx, ops, other, { siteId, address: '10.30.1.9', port: 2222, credentialId: null }))
+    // A vault manager may move the manager-pinned host (the pin goes with the old address).
+    await as(operator, (ctx) => setSshHost(ctx, operator, h, { siteId, address: TARGET.address, port: 2222, credentialId: null }))
+    expect(await deps.db.select().from(infraHostKeys).where(eq(infraHostKeys.assetId, h))).toEqual([])
+  })
+
   it('N4: revoking a sudo password stops a run under way on its login hosts', async () => {
     const { siteId, r, credId, sudoId, h } = await pinnedHost()
     await authorize(siteId, credId, { kind: 'password', password: 'Sup3r-Secret-pw' }, [TARGET])
