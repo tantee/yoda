@@ -4,6 +4,34 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.103.1 — 2026-12-20
+
+**Server operations: security fixes from the second re-review of 1.103.0.** No migration. Infra runners need
+**1.103.1** for plans (they check each file as the steps leave it); an older runner leaves ops jobs queued.
+Runbook: [operations.md §8l](docs/operations.md#8l-server-operations-over-ssh-11010).
+
+- **The web server config filter reads config as the server does.** A small tokenizer per server (nginx, Caddy,
+  Apache, HAProxy): quoted words and quoted directive names, `#` as a comment only where the server takes it as one,
+  Apache's case-insensitive names and backslash line continuations. Newly refused: `*_cache_path` and `proxy_store`
+  outside the server's own folders (nginx would chown the folder to the worker user), log and pid paths in `/run` or
+  `/var/run` outside `/run/<server>/` and `/run/<server>.pid`, `include`/`import` that leave the web server folders
+  after `..` or a relative path is resolved, `user`/`group` naming root or a group such as `shadow` in any argument,
+  Apache piped logs, a moved `ServerRoot` and `SSLPassPhraseDialog` other than `builtin`, HAProxy `pidfile`,
+  `stats socket` outside `/run/haproxy/` and `lua-*`.
+- **Files are checked as the steps leave them.** The plan check composes each file from its write and later edits;
+  the runner checks the real file after each step, in the dry run and the run, so a directive split across a write and
+  an edit, or around lines already on the host, is refused. Lines already in a packaged file are not the step's and stay.
+- **Caddy.** `root * /path` (and `@name` or path matchers) is understood instead of refused; JSON config under
+  `/etc/caddy` is refused.
+- **More lock-out units.** Service steps refuse `ifup@`, `ifupdown-pre`, `networkd-dispatcher`, WireGuard
+  (`wg-quick@`), OpenVPN, Tailscale, ZeroTier, strongSwan/IPsec, NetBird, Nebula, iSCSI and multipath.
+- **Hiding a dry-run row while its plan runs** stops the run with `log_redacted` (a batch on the hosts finishes its
+  current step first), instead of failing at the next batch with `dry_run_changed`.
+- **`file.edit` leaves the file root's.** It keeps the file's group but sets the owner to root and drops group and
+  other write, setuid and setgid; the dry run shows the change.
+- The runbook says what the filter does and that it is defence in depth: approvers of these high plans still read the
+  content.
+
 ## 1.103.0 — 2026-12-19
 
 **Server operations over SSH, phase 2: AI plans of typed steps, dry runs, approvals bound to the plan, and runs in

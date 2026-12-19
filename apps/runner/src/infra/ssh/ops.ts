@@ -1,6 +1,9 @@
 import { createHash } from 'node:crypto'
 import {
   MASK,
+  blockEdit,
+  configPathProblem,
+  newConfigDirectiveProblem,
   OPS_BACKUP_DIR,
   OPS_OUTPUT_MAX,
   OPS_REBOOT_WAIT_MINUTES,
@@ -92,23 +95,8 @@ export function unifiedDiff(path: string, before: string | null, after: string):
   return out.join('\n')
 }
 
-/** `file.edit`: the text with the block between the YODA markers put in (at the end when new) or taken out. */
-export function blockEdit(text: string, marker: string, block: string, state: 'present' | 'absent', comment: string): string {
-  const begin = `${comment} BEGIN YODA ${marker}`
-  const end = `${comment} END YODA ${marker}`
-  const lines = text.split('\n')
-  const b = lines.indexOf(begin)
-  const e = b >= 0 ? lines.indexOf(end, b + 1) : -1
-  const body = block.replace(/\n+$/, '').split('\n')
-  if (b >= 0 && e >= 0) {
-    const replaced = state === 'present' ? [begin, ...body, end] : []
-    return [...lines.slice(0, b), ...replaced, ...lines.slice(e + 1)].join('\n')
-  }
-  if (state === 'absent') return text
-  const trailing = text.endsWith('\n') || text === ''
-  const base = trailing ? text : `${text}\n`
-  return `${base}${[begin, ...body, end].join('\n')}\n`
-}
+/** `file.edit`'s block edit lives in shared (the plan checks compose it too); re-exported for the tests. */
+export { blockEdit }
 
 const sha256 = (t: string) => createHash('sha256').update(t, 'utf8').digest('hex')
 
@@ -279,11 +267,18 @@ function writeScript(path: string, content: string, opts: { backupDir: string; e
     'if [ -d "$P" ]; then echo "the path is a folder" >&2; exit 3; fi',
     'T=$(mktemp "$D/.yoda-XXXXXX")',
     `printf '%s' ${shQuote(b64)} | base64 -d > "$T"`,
-    opts.owner ? `chown ${shQuote(`${opts.owner}:${opts.group ?? opts.owner}`)} "$T"` : 'if [ -e "$P" ]; then chown --reference="$P" "$T"; fi',
-    opts.mode ? `chmod ${shQuote(opts.mode)} "$T"` : 'if [ -e "$P" ]; then chmod --reference="$P" "$T"; else chmod 0644 "$T"; fi',
+    opts.owner ? `chown ${shQuote(`${opts.owner}:${opts.group ?? opts.owner}`)} "$T"` : 'if [ -e "$P" ]; then chown --reference="$P" "$T"; chown root "$T"; fi',
+    opts.mode ? `chmod ${shQuote(opts.mode)} "$T"` : 'if [ -e "$P" ]; then chmod --reference="$P" "$T"; chmod u-s,g-s,go-w "$T"; else chmod 0644 "$T"; fi',
     'mv -fT -- "$T" "$P"',
     'echo "written: $P"',
   ].join('\n')
+}
+
+/** The owner and mode an edit leaves (`stat -c '%U %G %a'`): root's, no group or other write, no setuid or setgid. */
+export function editMeta(meta: string): string {
+  const [, group, mode] = meta.split(' ')
+  const m = Number.parseInt(mode ?? '644', 8) & ~0o6022
+  return `root ${group} ${m.toString(8)}`
 }
 
 /** What a written file looks like in the log: the script without the content. */
@@ -388,10 +383,17 @@ async function runStep(x: HostCtx, s: OpsStep, mode: 'check' | 'run', ctx: { bac
         if (!cur.exists) return { status: 'failed', exitCode: null, changed: false, command: `edit ${path}`, output: 'the file does not exist', diff: null, note: 'file not found' }
         next = blockEdit(cur.content, s.params.marker, s.params.block, s.params.state, s.params.comment)
       }
+      // The file as it ends up, against the file as it was: no step adds a config line the filter refuses, even split
+      // across steps or around lines already there (re-review 2 of #210, R1). In check mode `cur` is the plan's own
+      // earlier write, so every step's change is checked.
+      const bad = configPathProblem(path) ?? newConfigDirectiveProblem(cur.exists ? cur.content : '', next, path)
+      if (bad) return { status: 'failed', exitCode: null, changed: false, command: writeDisplay(path, Buffer.byteLength(next)), output: `refused on the runner: ${bad}`, diff: null, note: 'config line not allowed' }
       const [owner, group, fmode] = cur.meta.split(' ')
-      const wantMeta = s.kind === 'file.write' ? `${s.params.owner} ${s.params.group} ${s.params.mode.replace(/^0/, '')}` : cur.meta
+      // An edit keeps the file's group, but the owner becomes root and group or other write, setuid and setgid go
+      // (re-review 2 of #210, nit 2).
+      const wantMeta = s.kind === 'file.write' ? `${s.params.owner} ${s.params.group} ${s.params.mode.replace(/^0/, '')}` : editMeta(cur.meta)
       const contentChanged = !cur.exists || cur.content !== next
-      const metaChanged = s.kind === 'file.write' && cur.exists && `${owner} ${group} ${fmode}` !== wantMeta
+      const metaChanged = cur.exists && `${owner} ${group} ${fmode}` !== wantMeta
       const diff = contentChanged ? unifiedDiff(path, cur.exists ? cur.content : null, next) : ''
       const display = writeDisplay(path, Buffer.byteLength(next))
       if (!contentChanged && !metaChanged) return { status: 'ok', exitCode: 0, changed: false, command: display, output: '', diff: null, note: 'already as wanted', expect: pre }
