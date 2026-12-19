@@ -195,7 +195,7 @@ Bootstrap only: release and host (compose reads them before any container exists
 | Variable | Purpose | Required | Example |
 | --- | --- | --- | --- |
 | `YODA_IMAGE_PREFIX` | Registry path of the images; compose uses `<prefix>/<name>:<version>`. `install.sh` pins it in `release.env` (from the bundle); `deploy.sh` uses `ghcr.io/tantee/yoda` when it is set nowhere (never Docker Hub) | optional (`ghcr.io/tantee/yoda`) | `registry.example.org/group/yoda` |
-| `YODA_VERSION` | Release tag to run; `deploy.sh` pins it in `release.env`, never in `.env` (compose refuses to start without it) | yes, in `release.env` | `1.103.0` |
+| `YODA_VERSION` | Release tag to run; `deploy.sh` pins it in `release.env`, never in `.env` (compose refuses to start without it) | yes, in `release.env` | `1.104.0` |
 | `YODA_CORE_DIGEST` | Manifest digest of the core image; compose then runs `<prefix>/core:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
 | `YODA_PORTAL_DIGEST` | Manifest digest of the portal image; compose then runs `<prefix>/portal:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
 | `YODA_RUNNER_DIGEST` | Manifest digest of the runner image; compose then runs `<prefix>/runner:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
@@ -425,26 +425,26 @@ in your shell overrides `release.env`, so leave it unset.
 
    ```bash
    curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh
-   curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh -s -- --version 1.103.0 --dir /srv/yoda
+   curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh -s -- --version 1.104.0 --dir /srv/yoda
    ```
 
    Piping trusts GitHub's TLS for `install.sh` itself; everything it downloads is signature-checked. To verify
    `install.sh` itself first, download it and its checksums for a pinned release (the latest on
-   https://github.com/tantee/yoda/releases; `1.103.0` here is an example) from its GitHub Release, check them, then
+   https://github.com/tantee/yoda/releases; `1.104.0` here is an example) from its GitHub Release, check them, then
    run it:
 
    ```bash
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.103.0/install.sh
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.103.0/SHA256SUMS
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.103.0/SHA256SUMS.minisig
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.104.0/install.sh
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.104.0/SHA256SUMS
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.104.0/SHA256SUMS.minisig
    out=$(minisign -Vm SHA256SUMS -P RWSErktAr/A+x5Gvgr0x29wiu41FmYEVlJYoXyB6oJk4kvwQLOZs9O9j) &&
-     printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.103.0' &&
+     printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.104.0' &&
      sha256sum --check --ignore-missing SHA256SUMS &&
-     sh install.sh --version 1.103.0 --dir /srv/yoda
+     sh install.sh --version 1.104.0 --dir /srv/yoda
    ```
 
    Each command runs only when the one before it passed: the signature, then that the signed trusted comment
-   names this release (`Trusted comment: yoda release 1.103.0`), then the checksum of `install.sh`. Run that way,
+   names this release (`Trusted comment: yoda release 1.104.0`), then the checksum of `install.sh`. Run that way,
    `install.sh` uses the `SHA256SUMS` next to it and checks its own checksum against it. From an
    internal mirror add `--base-url 'https://files.example.org/yoda/releases/{version}/'` and
    `--image-prefix registry.example.org/group/yoda` (`{version}` becomes the version; the mirror's `install.sh`
@@ -489,7 +489,7 @@ in your shell overrides `release.env`, so leave it unset.
    `deploy.sh`. **Without the script:** copy `docker-compose.yml`,
    `docker-compose.prod.yml` and `ops/deploy/deploy.sh` (keep the paths) from the bundle or the release tag
    into the deploy directory, for a mirror put its path in `.env` as `YODA_IMAGE_PREFIX` (without one `deploy.sh` uses
-   `ghcr.io/tantee/yoda`), log in to a mirror's registry (section 1), and run `cd /srv/yoda && YODA_VERSION=1.103.0 sh ops/deploy/deploy.sh`.
+   `ghcr.io/tantee/yoda`), log in to a mirror's registry (section 1), and run `cd /srv/yoda && YODA_VERSION=1.104.0 sh ops/deploy/deploy.sh`.
 2. **Deploy** (what `install.sh` runs; later releases: section 5): it creates an empty
    `.env` when there is none, pulls the images, writes `release.env`, fills the bootstrap volume (`init`),
    runs the migrations, starts everything and waits until `/api/ready` answers. While setup is not finished it
@@ -935,11 +935,81 @@ Keycloak marks that account temporary. Do this once, right away:
 Keep the master realm for those administrators only: Yoda's people never get master-realm accounts, and Yoda itself
 uses the `yoda` realm's service account, never the master realm.
 
-**Add users.** Admin console → realm **yoda** → **Users → Add user**: username, optionally email and names, then
-**Credentials → Set password** (with **Temporary** on, the person chooses their own at the first sign-in). New
-users join the staff group by themselves (**Realm settings → User registration → Default groups**); take them out of
-it, or remove the default, for people who should only file requests. Yoda admins are made in Yoda (Admin → People)
-by someone who is one already. Or from the host, with Keycloak's own CLI:
+**Add people from Yoda (1.104).** Admin → **People** → **Accounts** → **Add person** adds a local account to the
+`yoda` realm without the admin console, so it works from wherever the portal opens (the console answers only from
+`YODA_KEYCLOAK_ADMIN_ALLOW`). Core does it through its own service account in the `yoda` realm, never the master realm.
+
+- **Who:** Yoda administrators only. HR admins (the HR rights) do not add accounts: an account is sign-in to the IT
+  department's system, an administrator's decision. An administrator who is also an HR admin can make the person's
+  staff record (employee ID, position, unit) in the same step; it is linked to the new account at once, and the
+  employee ID is also set as the account's `employee_id` attribute.
+- **The form:** username (lower-case letters, digits and `. _ -`, 3 to 64 characters, inside the realm's own
+  limits: an employee ID such as `014281` is fine; no `@`, so a username never reads as someone's email), first and last name, optional email; **IT staff** (the staff
+  group) or **Requester** (taken out of the staff group that Keycloak's default group puts everyone in); and the
+  first password: a **temporary password** the admin types or generates, checked against the realm's password policy
+  (each rule shown in Thai as it is met), or, when Keycloak's email (**Realm settings → Email**) is set, an **invite
+  email** (Keycloak's *Update password* email; the link works for 3 days). **Add to Yoda's people list now** (on by
+  default) makes the Yoda record at once, so the person shows (marked *not signed in yet*) and can be assigned work
+  before the first sign-in; the first sign-in is the same record. A username that Yoda already has a person with (a
+  former account's row: resolve that first) is refused, with or without the Yoda record. So is a username
+  pre-granted administrator at `/recovery` or in `BOOTSTRAP_ADMINS`, either way: whoever knew its first password
+  would take the pre-grant at the first sign-in. Add that account in the Keycloak console (with the invite email, so
+  the person sets their own password), or remove the pre-grant at `/recovery` first. Nobody becomes a Yoda
+  administrator from this form. The address of an account added with a
+  temporary password is not marked verified in Keycloak (only the invite email proves it).
+- **The temporary password** goes from the admin's browser to core once and straight on to Keycloak as temporary:
+  the person sets their own at the first sign-in. Yoda never stores or logs it; the dialog shows it once, to copy
+  and hand over by a safe channel. If Keycloak refuses it (a rule Yoda does not check itself, such as a blocklist),
+  the new account is removed again and the page names the rule.
+- **Each account's menu** (⋮) turns it **off** or **on** again, and sets a **temporary password** (the person's
+  sessions end) or sends the password email (it signs nobody out: nothing changes until the person uses it). No
+  password for a directory account (its password is in AD/LDAP). **Off** is Yoda's too, not only Keycloak's: the
+  account cannot sign in, its Keycloak sessions end, a token issued before is refused for the minutes it has left
+  (401 `account_disabled`; the portal says the account is turned off rather than signing in again), its Yoda Reporter
+  connections are revoked, its calendar feed links are removed (made again after it is turned on), its live
+  code-agent handoffs (`yoda_ht_` tokens) end, and its runners, LINE/Telegram chat and group commands, and anything
+  acting as the person (proposals on their behalf, runs they started, the coordinator) stop. Its Yoda data stays.
+  Yoda's side is committed first, then Keycloak: if Keycloak does not answer, the person is still refused everywhere
+  in Yoda, the answer is `keycloak_partial`, the page shows **Off in Yoda only**, and **Turn off in Keycloak too** (or
+  turning it off again) finishes it; the audit row says `keycloak_partial`. A sign-out that fails after the account is
+  off is a warning in the audit row (`logout_failed`), not a failure. Turning on goes the other way round (Keycloak,
+  then Yoda), so a failure leaves the account off. An account turned off here stays off in Yoda even if the console
+  turns it on (the page shows it *off in Yoda only*); turn it on from this page.
+- **Privileged accounts:** an administrator cannot turn off, or type a password for, their own account, another Yoda
+  administrator's, or (unless they are an HR admin themself) a person with HR rights: a typed password would let
+  them sign in as that person. The password email still works for them (it goes to the person's own address); the
+  menu says why the rest is missing for an administrator; for HR rights the action itself refuses (the page does not
+  list who holds them). Such changes are for the person themself, an HR admin, or the console. Such an account that
+  was turned off elsewhere (the console, a directory) is not turned on from here either (`off_elsewhere`).
+- **Two-person approvals:** every account added here, and every temporary password typed here, is recorded
+  (`account_credential_sets`: the account, who, when; never the password). For 7 days such an account is not
+  counted as an approver, whoever else approves: not for production infra changes (D7) and not for server plans
+  (section 8l, O4; the requester's own approval on dev stays). Otherwise one administrator could reset a second
+  DEV/PM's password, or add a sock puppet, and be both approvers. The approval pages say so (*You cannot approve
+  yet*), and the approve call answers 403 `credential_cooling`.
+- **Safeguards:** every change needs a sign-in within the last 10 minutes (the page sends the admin to sign in
+  again first, then back to the form) and is rate-limited per administrator (20 a minute, 200 an hour). Every
+  change, and every refusal after the administrator check (stale sign-in, rate limit, password policy, permission),
+  is in the audit log (**System settings → Audit**, category Sign-in: `account.create`, `account.disable`,
+  `account.enable`, `account.password_reset`, `account.password_email`) with who, whom and the result, never a
+  password; a staff record made here is also in the HR access history. A rate-limit refusal is audited once per
+  window; the rest are only in the server log. The page reads each account's state from
+  Keycloak at most every 30 seconds.
+- **With AD/LDAP connected** the page says that directory people need no adding (they are imported at their first
+  sign-in) and the form makes local accounts only. A directory provider made in the admin console that writes new
+  users to the directory (edit mode *WRITABLE* with *Sync registrations*) hides the form: add those people in AD.
+  So does a directory that is set up but turned off: Keycloak cannot then see the directory's usernames, and a local
+  account could take a directory person's name. Turn it on, or remove it, first.
+- **With your organisation's Keycloak** (not built in) the page shows a short note and the console link instead:
+  accounts are managed there.
+- **Edit in Keycloak** links (names, email, required actions, anything else) stay on the page when the console answers
+  from the admin's address; from outside `YODA_KEYCLOAK_ADMIN_ALLOW` they are hidden and the page says why.
+
+**Add users in the admin console.** Admin console → realm **yoda** → **Users → Add user**: username, optionally email
+and names, then **Credentials → Set password** (with **Temporary** on, the person chooses their own at the first
+sign-in). New users join the staff group by themselves (**Realm settings → User registration → Default groups**);
+take them out of it, or remove the default, for people who should only file requests. Yoda admins are made in Yoda
+(Admin → People) by someone who is one already. Or from the host, with Keycloak's own CLI:
 
 ```bash
 dc exec -T keycloak sh -c '/opt/keycloak/bin/kcadm.sh config credentials --server http://127.0.0.1:8080/auth --realm master --user yoda-admin --password "$(cat /var/lib/yoda-keycloak/admin-password)" &&
@@ -1069,7 +1139,7 @@ DN and password, users DN, username attribute, edit mode **READ_ONLY**, sync set
 users**. For staff by AD group, add a **group-ldap-mapper** for the AD group, make that group the staff group (System
 settings → Sign-in → Staff group, the full path), and remove the default group. The card takes over a provider made
 there when it is the realm's only LDAP provider. Email (password reset, verification) is in **Realm settings →
-Email**; until it is set, reset passwords in the admin console.
+Email**; until it is set, reset passwords in Admin → People (a temporary password) or the admin console.
 
 **Employee IDs from AD (staff directory, 1.73).** Yoda keeps the built-in realm's `employee_id` user-profile
 attribute and the `employee_id` token mapper in place by itself, and resets the attribute's permissions to
@@ -1126,7 +1196,7 @@ assets, which `install.sh` downloads. How to cut a release, the signing key and 
 
 **Internal mirror (optional, GitLab CI).** For hosts that cannot reach GitHub, `.gitlab-ci.yml` keeps a mirror
 inside the network: it builds the four images for every pipeline on the default branch and on tags, and pushes
-them to `$CI_REGISTRY_IMAGE/<name>` tagged with the commit SHA, plus the version on tags (a mirrored tag `v1.103.0`
+them to `$CI_REGISTRY_IMAGE/<name>` tagged with the commit SHA, plus the version on tags (a mirrored tag `v1.104.0`
 is `1.4.0`) and `latest` on the default branch. On tags the `release-bundle` job also builds and signs the release
 bundle for the internal file server (below), and the manual `deploy` job deploys a tag over SSH. The rest of this
 part covers that pipeline; a host that installs from GitHub needs none of it.
@@ -1193,9 +1263,9 @@ Simpler, when the mirror only needs to copy what GitHub publishes: put the GitHu
    `deploy.sh` rewrites `release.env`, keeping a `YODA_IMAGE_PREFIX` pinned there.
 2. **Take a backup** on the host, every time: `cd /srv/yoda && dc run --rm backup --now`
    (wait for it to finish; it is the restore point if the upgrade or a later rollback goes wrong).
-3. The release is published (a maintainer pushed the tag `v1.103.0`, [releasing](releasing.md#cut-a-release)).
+3. The release is published (a maintainer pushed the tag `v1.104.0`, [releasing](releasing.md#cut-a-release)).
    **From GitHub:** on the host, as the deploy user, run the install one-liner with the install's directory
-   (`--version 1.103.0` pins the release; without it, the latest):
+   (`--version 1.104.0` pins the release; without it, the latest):
 
    ```bash
    curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh |

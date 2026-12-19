@@ -729,6 +729,11 @@ export const ServerPlanView = z.object({
   waitingFor: z.array(z.string()),
   /** What the person looking may do now. */
   can: z.object({ confirm: z.boolean(), approve: z.boolean(), reject: z.boolean(), start: z.boolean(), recheck: z.boolean() }),
+  /**
+   * Why this person may not approve though they otherwise could (1.104.0 security re-review R4): `credential_cooling`,
+   * their sign-in was set by an administrator from Admin → People within `ACCOUNT_SET_COOLING_DAYS`. Null otherwise.
+   */
+  approveBlocked: z.enum(['credential_cooling']).nullable().default(null),
   runId: uuid.nullable(),
   expiresAt: z.string().nullable(),
   createdAt: z.string(),

@@ -54,6 +54,7 @@ import { canGrantWrite, writeAllowed } from '../agent-tasks/write.js'
 import { prodReady } from './prod-readiness.js'
 import { aiScope, masked } from './ai.js'
 import { scrubText } from './secrets.js'
+import { credentialCooling } from './credential-cooling.js'
 
 /**
  * Infra changes (docs/design/infra-assets-proposal.md §6, phase C). A DEV or PM asks for a change to a test, preview
@@ -694,7 +695,7 @@ export async function routineAllowed(db: Conn, c: Pick<InfraChangeRow, 'plan' | 
 // Approval
 // ---------------------------------------------------------------------------------------------------------------
 
-type Right = 'ok' | 'not_approver' | 'owner_approval_needed' | 'self_approval' | 'already_approved'
+type Right = 'ok' | 'not_approver' | 'owner_approval_needed' | 'self_approval' | 'already_approved' | 'credential_cooling'
 type ApprovalAs = NonNullable<InfraChangeApproval['as']>
 
 /**
@@ -716,6 +717,7 @@ async function approvalRight(db: Conn, me: Me, c: InfraChangeRow, assets: AssetR
     // Never the requester, anyone who revised the plan, or the person whose runner ran it.
     if (me.id === c.requestedBy || c.revisedBy.includes(me.id) || me.id === (await planRunOwner(db, c.agentTaskId))) return { right: 'self_approval', as }
     if (c.approvals.some((x) => x.personId === me.id && x.planHash === c.planHash)) return { right: 'already_approved', as }
+    if (await credentialCooling(db, me.id)) return { right: 'credential_cooling', as }
     return { right: 'ok', as }
   }
   const devPm = roles.includes('DEV') || roles.includes('PM')
@@ -868,7 +870,7 @@ export async function approveInfraChange(deps: MrDeps, me: Me, id: string, planH
       commit = check.headSha
     }
     const { right, as } = await approvalRight(ctx.tx, me, c, assets)
-    if (right === 'owner_approval_needed' || right === 'self_approval') throw new HttpError(403, { error: 'forbidden', reason: right })
+    if (right === 'owner_approval_needed' || right === 'self_approval' || right === 'credential_cooling') throw new HttpError(403, { error: 'forbidden', reason: right })
     if (right === 'already_approved') throw invalidState('already_approved')
     if (right !== 'ok') throw forbidden()
     const [person] = await ctx.tx.select({ name: people.displayName }).from(people).where(eq(people.id, me.id))
@@ -1737,6 +1739,7 @@ async function toViews(db: Conn, me: Me, rows: InfraChangeRow[]): Promise<InfraC
         review: reviewable(r) && r.requestedBy !== me.id && !r.revisedBy.includes(me.id) && (me.isAdmin || myRoles.get(r.projectId)!.includes('PM')),
         urgent: me.isAdmin || myRoles.get(r.projectId)!.includes('PM'),
       },
+      approveBlocked: right === 'credential_cooling' ? 'credential_cooling' : null,
       needs,
     })
   }

@@ -17,6 +17,11 @@ export const Person = Me.extend({
   isInfraOperator: z.boolean().optional(),
   /** The Keycloak user id (the token's `sub`, stored at sign-in); only admins get it (the console links). */
   keycloakId: z.string().optional(),
+  /**
+   * Signed in to Yoda at least once. False for a person an admin added with a Yoda record before their first sign-in
+   * (Admin → People → เพิ่มบุคลากร, 1.104.0).
+   */
+  signedIn: z.boolean().default(true),
 })
 export type Person = z.infer<typeof Person>
 

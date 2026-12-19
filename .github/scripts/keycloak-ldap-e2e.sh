@@ -4,7 +4,8 @@
 # docker-compose.prod.yml, and a throwaway OpenLDAP (.github/scripts/keycloak-ldap/) with TLS from a test CA made
 # here. Then apps/core/test/keycloak-ldap.e2e.test.ts drives core's own code (keycloak/directory.ts, truststore.ts)
 # against them: tests and their errors, save, the users DN check, staff by group, employee ID, syncs, the CA upload
-# and the restart Yoda asks for, a sign-in with a directory password, and turning it off.
+# and the restart Yoda asks for, a sign-in with a directory password, and turning it off. Then
+# apps/core/test/accounts.e2e.test.ts: Admin → People's accounts (keycloak/accounts.ts) against the same Keycloak.
 #
 # AD's other bind names (a UPN, DOMAIN\name) go through keycloak-ldap/bind-proxy.mjs, which binds them as AD does.
 #
@@ -106,3 +107,8 @@ KEYCLOAK_LDAP_E2E=1 \
   E2E_ROOT_PW="$root_pw" \
   E2E_USER_PW="$user_pw" \
   ../../node_modules/.bin/vitest run --project core test/keycloak-ldap.e2e.test.ts
+# Admin → People's accounts (1.104.0) against the same Keycloak, after the directory test (never at the same time).
+KEYCLOAK_LDAP_E2E=1 \
+  E2E_KC_URL="http://127.0.0.1:$port/auth" \
+  E2E_KC_SECRET="$secret" \
+  ../../node_modules/.bin/vitest run --project core test/accounts.e2e.test.ts

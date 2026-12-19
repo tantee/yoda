@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { CHANNEL_AUDIO_TYPES, INTAKE_CONFIRM, INTAKE_EDIT, INTAKE_SKIP, MAX_UPLOAD_BYTES, minutesToHours, UPLOAD_ALLOWED_TYPES, type ActionCard, type ChatAudience, type ChatProgress, type Me, type MyChannelChat } from '@yoda/shared'
-import { and, asc, eq, inArray, sql } from 'drizzle-orm'
+import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
 import type { AppDeps } from '../app.js'
 import { extractText } from '../attachments/extract.js'
@@ -9,7 +9,7 @@ import { HttpError } from '../auth/plugin.js'
 import { activeConversation, createOwnConversation, listConversations, postMessage, requireOwnConversation, setActiveConversation } from '../chat/service.js'
 import type { Config } from '../config.js'
 import type { Db } from '../db/client.js'
-import { attachments, channelChatBatches, channelChatPrefs, channelLinks, conversations, messages, proposals, settingsAudit } from '../db/schema.js'
+import { attachments, channelChatBatches, channelChatPrefs, channelLinks, conversations, messages, people, proposals, settingsAudit } from '../db/schema.js'
 import type { JobRun } from '../jobs/queue.js'
 import type { Download } from '../notifications/channels/http.js'
 import { ChannelError, configuredChannels } from '../notifications/channels/index.js'
@@ -233,6 +233,7 @@ async function routeOn(deps: ChannelChatDeps, channel: ChatChannel, route: ChatR
 
 /** The Yoda person behind the sender: the OA's own links first for a project's OA. */
 async function senderPerson(db: Db, channel: ChatChannel, externalId: string, route: ChatRoute | null | undefined): Promise<string | null> {
+  // An account turned off from Admin → People chats as nobody (answered as an unlinked sender): both lookups skip it.
   return route?.oaProjectId ? oaPerson(db, route.oaProjectId, externalId, channel) : linkedPerson(db, channel, externalId)
 }
 
@@ -299,10 +300,12 @@ export async function channelChatIdle(): Promise<void> {
 }
 
 async function linkedPerson(db: Db, channel: ChatChannel, externalId: string): Promise<string | null> {
+  // Never a person whose account is turned off in Admin → People (1.104.0 re-review R1).
   const [row] = await db
     .select({ personId: channelLinks.personId })
     .from(channelLinks)
-    .where(and(eq(channelLinks.channel, channel), eq(channelLinks.externalId, externalId)))
+    .innerJoin(people, eq(people.id, channelLinks.personId))
+    .where(and(eq(channelLinks.channel, channel), eq(channelLinks.externalId, externalId), isNull(people.accountDisabledAt)))
   return row?.personId ?? null
 }
 

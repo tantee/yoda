@@ -21,6 +21,10 @@ import { getWorkItemDetail } from '../src/work/queries.js'
 import { resetDb, testDb, testDeps } from './helpers.js'
 import { auth, login, makeApp, type Who } from './support.js'
 
+// The race tests loop several rounds of concurrent requests: about 2 s locally, up to 3.5 s on a CI runner on a good
+// day and past vitest's default 5 s on a slow one (PR #208, twice). A longer bound, not a weaker check.
+const RACE_TIMEOUT = 20_000
+
 async function person(db: Db, name: string, isAdmin = false): Promise<Me> {
   const [p] = await db
     .insert(people)
@@ -243,7 +247,7 @@ describe('discussions block and resume work items', () => {
       expect(await advancesFrom(wi, 'dev')).toHaveLength(1)
       expect(await db.select().from(tasks).where(and(eq(tasks.workItemId, wi), eq(tasks.templateTaskKey, 'verify')))).toHaveLength(1)
     }
-  })
+  }, RACE_TIMEOUT)
 
   it('the final step: an open discussion keeps the item from completing; the decision completes it once', async () => {
     const s = await setup(db, 'auto-assign')
@@ -353,7 +357,7 @@ describe('discussions block and resume work items', () => {
       }
     }
     expect(outcomes.size).toBeGreaterThan(0)
-  })
+  }, RACE_TIMEOUT)
 
   it('a task discussion needs an active task on the current step', async () => {
     const s = await setup(db, 'auto-assign')

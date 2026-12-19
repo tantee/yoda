@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { ServerPlanView } from '@yoda/shared'
+import { ACCOUNT_SET_COOLING_DAYS, type ServerPlanView } from '@yoda/shared'
 import { opsErrorText, planLive, planStatusColor, riskColor, stepStatusColor, waitingKey } from '~/utils/infraOps'
 import { outcomeColor } from '~/utils/infraSsh'
 
@@ -157,6 +157,9 @@ function recheck() {
         </div>
         <div v-if="p.status === 'awaiting_approval' && p.waitingFor.length" class="mt-1 text-caption text-warning" data-testid="server-plan-waiting">
           {{ t('infra.ops.waiting.label') }} {{ p.waitingFor.map((w) => t(waitingKey(w).key, waitingKey(w).values)).join(' · ') }}
+        </div>
+        <div v-if="p.approveBlocked && p.status === 'awaiting_approval'" class="mt-1 text-caption text-warning" data-testid="server-plan-approve-blocked">
+          {{ t(`infra.ops.reason.${p.approveBlocked}`, { days: ACCOUNT_SET_COOLING_DAYS }) }}
         </div>
         <div v-if="p.expiresAt && (p.status === 'awaiting_approval' || p.status === 'approved')" class="text-caption text-medium-emphasis">
           {{ t('infra.ops.plan.expires', { when: dateTime(p.expiresAt) }) }}

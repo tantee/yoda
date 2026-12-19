@@ -61,6 +61,7 @@ import { staffPortfolioRoutes } from './routes/staff-portfolio.js'
 import { staffAssessmentRoutes } from './routes/staff-assessment.js'
 import { adminSettingsRoutes } from './routes/admin-settings.js'
 import { keycloakDirectoryRoutes } from './routes/keycloak-directory.js'
+import { accountRoutes } from './routes/accounts.js'
 import { gitlabRoutes } from './routes/gitlab.js'
 import { runnerRoutes } from './routes/runners.js'
 import { runSessionRoutes } from './routes/run-sessions.js'
@@ -161,6 +162,9 @@ export const LOGGER_OPTIONS = {
       'body.codeVerifier',
       // The organisation's private key (Network/HTTPS).
       'body.keyPem',
+      // Admin → People: the temporary password (1.104.0), and any other password field a body may carry.
+      'body.password',
+      '*.password',
       'req.headers["idempotency-key"]',
       'headers["idempotency-key"]',
     ],
@@ -309,6 +313,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   personalCalendarRoutes(app)
   adminSettingsRoutes(app)
   keycloakDirectoryRoutes(app)
+  accountRoutes(app)
   gitlabRoutes(app)
   codeHostRoutes(app)
   await githubRoutes(app)
