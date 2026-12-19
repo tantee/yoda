@@ -117,9 +117,13 @@ export const UnitName = z
   .regex(/^[A-Za-z0-9@._:\\-]{1,120}$/, 'a systemd unit name')
   .refine((u) => !u.startsWith('-'), 'a systemd unit name')
 
-const OwnerName = z.string().trim().regex(/^[a-z_][a-z0-9_.-]{0,31}$/i, 'a user or group name')
-/** No execute bits and no setuid (security review of #210, B2): config files only. */
-const FileMode = z.string().trim().regex(/^0?[0246]{3}$/, 'an octal mode without execute bits, such as 0644')
+/**
+ * Config that root's web server loads stays root's (re-review of #210, N7): owned by root, group root or the web
+ * server's own group, and writable by root only (no execute, setuid, group or other write bits).
+ */
+const FileOwner = z.literal('root')
+const FileGroup = z.enum(['root', 'www-data', 'nginx', 'caddy', 'haproxy', 'apache'])
+const FileMode = z.string().trim().regex(/^0?(600|640|644|400|440|444)$/, 'a mode writable by root only: 0644, 0640, 0600 or read only')
 
 export const ConfigTestTool = z.enum(['nginx', 'caddy', 'haproxy', 'apache', 'sshd', 'compose'])
 export type ConfigTestTool = z.infer<typeof ConfigTestTool>
@@ -153,7 +157,7 @@ export const OpsStep = z.discriminatedUnion('kind', [
     ...stepBase,
     kind: z.literal('file.write'),
     params: z
-      .object({ path: HostPath, content: z.string().max(OPS_FILE_MAX), owner: OwnerName.default('root'), group: OwnerName.default('root'), mode: FileMode.default('0644') })
+      .object({ path: HostPath, content: z.string().max(OPS_FILE_MAX), owner: FileOwner.default('root'), group: FileGroup.default('root'), mode: FileMode.default('0644') })
       .strict(),
   }),
   /** Puts (or removes) a block between `# BEGIN YODA <marker>` and `# END YODA <marker>` lines (backed up first). */
@@ -244,17 +248,56 @@ export const protectedWritePath = (p: string): boolean => PROTECTED_WRITE.some((
  * run programs (piped logs, external checks), so a write there is high. The runner checks the path again, resolved on
  * the host, and refuses symlinks on the way.
  */
-export const OPS_WRITE_ROOTS: readonly { root: string; risk: OpsRisk }[] = [
-  { root: '/etc/nginx', risk: 'medium' },
-  { root: '/etc/caddy', risk: 'medium' },
-  { root: '/etc/haproxy', risk: 'high' },
-  { root: '/etc/apache2', risk: 'high' },
-  { root: '/etc/httpd', risk: 'high' },
+export const OPS_WRITE_ROOTS: readonly { root: string; risk: OpsRisk; why: string }[] = [
+  // Every web server config is high (re-review of #210, N1): the server's root process opens the log, pid and
+  // temp paths a config names, and can serve any file, so one config line can make root write or read anything.
+  { root: '/etc/nginx', risk: 'high', why: 'config_runs_as_root' },
+  { root: '/etc/caddy', risk: 'high', why: 'config_runs_as_root' },
+  { root: '/etc/haproxy', risk: 'high', why: 'config_runs_programs' },
+  { root: '/etc/apache2', risk: 'high', why: 'config_runs_programs' },
+  { root: '/etc/httpd', risk: 'high', why: 'config_runs_programs' },
 ]
-export const writeRoot = (p: string): { root: string; risk: OpsRisk } | null => OPS_WRITE_ROOTS.find((r) => p.startsWith(`${r.root}/`)) ?? null
+export const writeRoot = (p: string): (typeof OPS_WRITE_ROOTS)[number] | null => OPS_WRITE_ROOTS.find((r) => p.startsWith(`${r.root}/`)) ?? null
 
 /** Config lines that make nginx or Caddy run code they load: such a write is high. */
 const CONFIG_RUNS_CODE = /^\s*(load_module|perl_modules|perl_require|perl_set|perl|lua_[a-z_]*by_lua[a-z_]*|js_import|exec)\b/m
+
+/**
+ * Config lines a plan may not write at all (re-review of #210, N1), whatever its approvals: the server's root process
+ * opens these paths, so they must stay in the server's own folders; `user` would run the workers as root; `root` and
+ * `alias` must not serve system folders; `include` stays in the web server folders. Arguments with variables or
+ * anything but a plain path are refused too. Defence in depth: every web server config write is already high.
+ */
+const LOG_DIRS = /^\/(var\/log\/(nginx|caddy|apache2|httpd|haproxy)|run|var\/run|var\/cache\/nginx|var\/lib\/nginx)\//
+/** Folders a site may be served from: the packaged web roots, or a site's own folder under /var/www, /srv or /opt. */
+const SERVE_DIRS = /^\/(var\/www|usr\/share\/nginx|usr\/share\/caddy|srv\/[A-Za-z0-9._-]+|opt\/[A-Za-z0-9._-]+)(\/|$)/
+const KEY_DIRS = /^\/etc\/(nginx|caddy|apache2|httpd|haproxy|ssl|letsencrypt)\//
+const INCLUDE_DIRS = /^\/etc\/(nginx|caddy|apache2|httpd|haproxy)\//
+export function configDirectiveProblem(text: string): string | null {
+  // Comments off; a directive may span lines, so the text is read as one stream of words.
+  const body = text.replace(/#[^\n]*/g, ' ')
+  const arg = (name: string) => [...body.matchAll(new RegExp(`(?:^|[;{}\\s])${name}\\s+("[^"]*"|'[^']*'|[^\\s;{}]+)`, 'g'))].map((m) => m[1]!.replace(/^["']|["']$/g, ''))
+  const plainPath = (v: string) => /^\/[A-Za-z0-9._@+/-]*$/.test(v) && !v.split('/').includes('..')
+  for (const name of ['user', 'User', 'uid', 'group', 'Group', 'gid']) if (arg(name).some((v) => v === 'root' || v === '0')) return `${name} root: the workers keep the packaged user`
+  for (const name of ['access_log', 'error_log', 'pid', 'lock_file', '[a-z_]*_temp_path', 'output\\s+file', 'ErrorLog', 'CustomLog', 'PidFile', 'TransferLog']) {
+    for (const v of arg(name)) {
+      if (v === 'off' || v === 'stderr' || v === 'stdout' || v === 'discard' || v.startsWith('syslog:') || v === '/dev/stderr' || v === '/dev/stdout') continue
+      if (!plainPath(v) || !LOG_DIRS.test(v)) return `${name.replace(/\\s\+/g, ' ')} ${v}: log, pid and temp paths stay under /var/log/<server>/ or /run/`
+    }
+  }
+  for (const name of ['root', 'alias', 'DocumentRoot']) {
+    for (const v of arg(name)) {
+      if (!plainPath(v) || !SERVE_DIRS.test(v)) return `${name} ${v}: serve a site's own folder (/var/www, /usr/share/nginx, /srv/<site>, /opt/<site>)`
+    }
+  }
+  for (const v of arg('include').concat(arg('Include'), arg('IncludeOptional'), arg('import'))) {
+    if (v.startsWith('/') && !INCLUDE_DIRS.test(v)) return `include ${v}: only files in the web server folders`
+  }
+  for (const v of arg('ssl_certificate_key').concat(arg('ssl_password_file'), arg('ssl_certificate'), arg('ssl_trusted_certificate'), arg('auth_basic_user_file'))) {
+    if (!plainPath(v) || !KEY_DIRS.test(v)) return `${v}: keys and password files stay under /etc/<server>, /etc/ssl or /etc/letsencrypt`
+  }
+  return null
+}
 
 /** File content must be text: no NUL or other control characters (so no binary such as a shared library). */
 const BINARY_CONTENT = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/
@@ -271,6 +314,10 @@ const LOCKOUT_UNITS = new Set([
   'ssh', 'sshd', 'openssh-server', 'networking', 'network', 'systemd-networkd', 'networkmanager', 'systemd-resolved',
   'wpa_supplicant', 'ufw', 'nftables', 'iptables', 'ip6tables', 'netfilter-persistent', 'firewalld', 'dbus',
   'systemd-logind', 'getty', 'serial-getty', 'systemd-journald', 'systemd-udevd', 'cloud-init', 'systemd-timesyncd',
+  // Power and sleep services start a shutdown, reboot or suspend; rescue cuts SSH (re-review of #210, N2).
+  'systemd-poweroff', 'systemd-reboot', 'systemd-halt', 'systemd-kexec', 'systemd-soft-reboot', 'systemd-suspend',
+  'systemd-hibernate', 'systemd-hybrid-sleep', 'systemd-suspend-then-hibernate', 'emergency', 'rescue',
+  'systemd-user-sessions', 'sssd', 'nslcd', 'polkit', 'systemd-machined',
 ])
 export function unitProblem(unit: string): string | null {
   const m = /^(.+?)(\.[a-z]+)?$/.exec(unit)!
@@ -410,6 +457,8 @@ export function planProblems(plan: ServerPlanInput): PlanProblem[] {
       else if (!writeRoot(s.params.path)) out.push({ reason: 'path_not_allowed', stepId: s.id, detail: `file steps write only under ${OPS_WRITE_ROOTS.map((r) => r.root).join(', ')}` })
       const text = s.kind === 'file.write' ? s.params.content : s.params.block
       if (BINARY_CONTENT.test(text)) out.push({ reason: 'binary_content', stepId: s.id })
+      const bad = configDirectiveProblem(text)
+      if (bad) out.push({ reason: 'config_directive_not_allowed', stepId: s.id, detail: bad })
     }
     if (s.kind === 'file.backup') for (const p of s.params.paths) if (NO_BACKUP.test(p)) out.push({ reason: 'backup_path_not_allowed', stepId: s.id, detail: p })
     if (s.kind === 'service.reload' || s.kind === 'service.restart') {
@@ -477,7 +526,7 @@ export function stepRisk(s: OpsStep, hosts: readonly OpsHostContext[], targets: 
   if (s.rollback === 'manual') raise('high', 'manual_rollback')
   if (s.kind === 'file.write' || s.kind === 'file.edit') {
     const root = writeRoot(s.params.path)
-    if (root && root.risk === 'high') raise('high', 'config_runs_programs')
+    if (root && root.risk === 'high') raise('high', root.why)
     if (CONFIG_RUNS_CODE.test(s.kind === 'file.write' ? s.params.content : s.params.block)) raise('high', 'config_loads_code')
   }
   if (s.raiseRisk) raise(s.raiseRisk, 'raised_by_ai')
@@ -732,8 +781,23 @@ export const ApprovePlanInput = z.object({
   dryRunHash: z.string().regex(/^[0-9a-f]{64}$/),
   /** High-risk plans: "I checked which hosts and services this touches" (§9). */
   blastRadiusAck: z.boolean().default(false),
+  /**
+   * The digest of the dry-run log rows the approver's page showed (`dryRunLogDigest`): core compares it with the rows
+   * it holds, so an approval comes from a page that loaded the whole log (re-review of #210, N6).
+   */
+  logDigest: z.string().regex(/^[0-9a-f]{64}$/),
 })
 export type ApprovePlanInput = z.infer<typeof ApprovePlanInput>
+
+/** The digest of a dry run's log rows, as the plan page shows them and as core stores them (same rows, any order). */
+export async function dryRunLogDigest(rows: readonly { seq: number; assetId: string; stepId: string; phase: string }[]): Promise<string> {
+  const text = [...rows]
+    .sort((a, b) => a.seq - b.seq)
+    .map((r) => `${r.seq} ${r.assetId} ${r.stepId} ${r.phase}`)
+    .join('\n')
+  const d = new Uint8Array(await globalThis.crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)))
+  return [...d].map((b) => b.toString(16).padStart(2, '0')).join('')
+}
 export const RejectPlanInput = z.object({ reason: z.string().trim().min(1).max(1000) })
 export type RejectPlanInput = z.infer<typeof RejectPlanInput>
 

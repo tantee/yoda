@@ -2737,8 +2737,8 @@ than one site, 50 hosts or 20 steps. The runner checks the same rules again befo
 | Plan risk | When | Who approves |
 | --- | --- | --- |
 | low | `apt.update`, `file.backup`, `config.test` only | the requester confirms (one click) |
-| medium | upgrades, holds, file writes and edits, reloads, a free command or reboot is at least medium, the AI unsure | one approver: DEV, OPS, PM or OWNER of every target's project, or an admin; on all-dev targets the requester may approve their own |
-| high | `apt.full-upgrade`, restarts, reboots, free commands, patient-data hosts, a host's first plan, a manual rollback, files under `/etc/haproxy`, `/etc/apache2` or `/etc/httpd`, a config that loads code (`load_module`, perl, lua, `js_import`), raised by the AI | two people, neither the requester; one of them OPS or PM (or an admin); for each patient-data host an OWNER of its project (an admin does not stand in); for each high-criticality host an OWNER of its project or an admin; each ticks the blast radius |
+| medium | upgrades, holds, reloads, a free command or reboot is at least medium, the AI unsure | one approver: DEV, OPS, PM or OWNER of every target's project, or an admin; on all-dev targets the requester may approve their own |
+| high | `apt.full-upgrade`, restarts, reboots, free commands, patient-data hosts, a host's first plan, a manual rollback, every file write or edit (web server config is loaded by root), a config that loads code (`load_module`, perl, lua, `js_import`), raised by the AI | two people, neither the requester; one of them OPS or PM (or an admin); for each patient-data host an OWNER of its project (an admin does not stand in); for each high-criticality host an OWNER of its project or an admin; each ticks the blast radius |
 
 An approval records the plan hash and the dry-run hash the approver saw; if either changed, the approval is refused
 (409) and the person reads the plan again. A plan is valid for 24 hours after its dry run, then expires (**ลองรันใหม่**
@@ -2770,22 +2770,32 @@ approval, start, stop, step and rollback is in `infra_ops_audit`.
 
 **Limits from the security review of PR #210.**
 
-- **Where files may be written.** `file.write` and `file.edit` write only under `/etc/nginx` and `/etc/caddy` (medium)
-  and `/etc/haproxy`, `/etc/apache2` and `/etc/httpd` (high: their configs can run programs). Everything else (cron,
+- **Where files may be written.** `file.write` and `file.edit` write only under `/etc/nginx`, `/etc/caddy`,
+  `/etc/haproxy`, `/etc/apache2` and `/etc/httpd`, and every such write is high: the web server's root process opens
+  the log, pid and temp paths a config names and can serve any folder, so one line can make root write or show any
+  file. Lines that would do that are refused outright: `access_log`, `error_log`, `pid`, `lock_file`, `*_temp_path`
+  and Caddy's `output file` outside `/var/log/<server>/` or `/run/`; `user root`; `root`, `alias` and `DocumentRoot`
+  outside `/var/www`, `/usr/share/nginx`, `/srv/<site>` or `/opt/<site>`; `include` outside the web server folders; key
+  and password files outside `/etc/<server>`, `/etc/ssl` or `/etc/letsencrypt`; and any of these with a variable. Files
+  are owned by root, group root or the web server's group, mode 0644, 0640, 0600 or read only. Everything else (cron,
   systemd units, apt hooks, `ld.so.preload`, `/usr/local/bin`, profile scripts, sudoers…) is refused: writing there as
   root is the same as running anything as root. Modes with execute or setuid bits are refused, and so is binary content.
   On the host every path is resolved with `realpath` first: a path that goes through a symbolic link is refused, so a
-  link inside `/etc/nginx` cannot lead a write to `/etc/cron.d`. The dry run reads only files it is allowed to write.
+  link inside `/etc/nginx` cannot lead a write to `/etc/cron.d`. The write checks again after creating the folder, and
+  refuses a folder on the way that is not root's alone (writable by a group or others); it renames with `mv -T`, so a
+  folder in the file's place fails instead of receiving the file. The dry run reads only files it is allowed to write.
 - **The run does what the dry run showed.** The dry run records what it saw: each file's sha256 and owner/mode, and
   for `apt.upgrade`/`apt.full-upgrade` the exact package versions, simulated against a private copy of the package
-  lists (the host's own lists are not refreshed by a dry run). These are covered by the dry-run hash. A run compares
+  lists (the host's own lists and package cache are not touched, and apt's update hooks do not run in a dry run;
+  private copies a runner left behind are removed after a day). These are covered by the dry-run hash. A run compares
   first and fails with **base changed** when a file was edited by hand or the package set changed; `apt.upgrade` then
   installs exactly the versions shown (`install --only-upgrade pkg=version`).
 - **Checked again at start.** Starting, continuing after the canary, and every batch check the hosts again: a host
   moved to production or shared, now holding patient data, retired, tagged `no-auto-reboot` for a reboot plan, or
   any change that would make the plan need more approvers stops it with `plan_context_changed`.
 - **Units and config tests.** Service steps take `.service` units only and refuse SSH, networking, the firewall, dbus,
-  logind, getty, journald, udev, cloud-init and time sync; `reboot` is its own step. `config.test` takes no file for
+  logind, getty, journald, udev, cloud-init, time sync, directory logins (sssd, nslcd), and the power, reboot, suspend,
+  rescue and emergency services; `reboot` is its own step. `config.test` takes no file for
   nginx, apache and sshd, a file under `/etc/caddy` or `/etc/haproxy` for those, and a compose file under `/srv` or
   `/opt`. The assistant never reads a config test's output (it quotes the files it read); people see it in the log.
 - **Free commands are not a boundary.** The list of refused commands (secrets, encodings such as base64 or `xxd`,
@@ -2793,12 +2803,18 @@ approval, start, stop, step and rollback is in `infra_ops_audit`.
   free command is always high risk and two people read it before it runs.
 - **What approvers see.** The plan page shows each step's exact parameters: the file path and its whole content or
   block, the command as written, packages, unit, config-test file, backup paths, and the hosts a step is narrowed to.
-  Titles, reasons and notes are marked as the assistant's words. Confirming and approving happen on the plan page only,
-  once the dry run's log has loaded; the chat card links there.
+  Titles, reasons and notes are marked as the assistant's words; file content is shown open unless it is over 60
+  lines, and the diff says how many lines it hides as secrets. Confirming and approving happen on the plan page only,
+  once the dry run's log has loaded: the page sends a digest of the log rows it showed, and core refuses an approval
+  whose digest does not match (`log_not_seen`). The chat card links there.
 - **Hiding a log row.** Masking catches `password=`, `DB_PASS=`, `MYSQL_PWD=`, `*_KEY`, `*_AUTH`, URLs with a password and
   known token shapes. When something slips through, a vault manager or admin presses **ซ่อนผลลัพธ์นี้** on the log row:
   its output, diff and note are emptied for good, the row stays marked hidden, and `infra.ops.log.redacted` is audited.
-  The database allows that one change and nothing else on the log.
+  The database allows that one change and nothing else on the log. Hiding a row of an open plan's dry run cancels the
+  plan (dry run again): nobody approves what they cannot read. The AI summary already posted in a conversation is not
+  changed; delete that message separately if it repeats the secret.
+- **Plans past their time.** A plan not approved and started within 24 hours of its dry run holds its servers no
+  longer: a new plan on them marks it expired.
 - **Who continues a run.** After the canary or a pause, only the requester, an approver or an admin presses **ไปต่อ**;
   anyone who may see the run can pause or stop it.
 - **Backups.** A `file.backup` larger than 1 GB or than half the free space on the disk fails before copying. Backups

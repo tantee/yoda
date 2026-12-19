@@ -51,6 +51,10 @@ describe('the approval card shows exactly what is approved (review of #210, B1)'
     expect(write).toContain('0644')
     expect(write).toContain('infra.ops.detail.onlyHosts')
     expect(write).toContain('server-step-content-toggle')
+    // Short content is open from the start (re-review of #210, N6); long content folds.
+    expect(write).toContain('server-step-content"')
+    const long = await render(ServerStepDetail, { step: { ...base, id: 'l', kind: 'file.write', params: { path: '/etc/nginx/conf.d/big.conf', content: 'x;\n'.repeat(80), owner: 'root', group: 'root', mode: '0644' } }, hostName })
+    expect(long).not.toContain('server-step-content"')
     const cmd = await render(ServerStepDetail, { step: { ...base, id: 'c', kind: 'command', params: { command: 'systemctl daemon-reload', asRoot: true } }, hostName })
     expect(cmd).toContain('systemctl daemon-reload')
     const unit = await render(ServerStepDetail, { step: { ...base, id: 'r', kind: 'service.restart', params: { unit: 'nginx.service' } }, hostName })

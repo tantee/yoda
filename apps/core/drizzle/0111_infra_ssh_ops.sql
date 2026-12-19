@@ -152,14 +152,15 @@ CREATE TRIGGER server_plans_no_delete BEFORE DELETE ON "server_plans"
 CREATE TRIGGER server_runs_no_delete BEFORE DELETE ON "server_runs"
   FOR EACH ROW EXECUTE FUNCTION server_ops_no_delete();--> statement-breakpoint
 -- What was approved never changes in place (security review of #210, L7): the plan, its hash, who asked, its site
--- and hosts, and the dry-run hash once set. (A person or site removed later may still null their reference.)
+-- and hosts, and the dry-run hash and validity once set. (A person or site removed later may still null their reference.)
 CREATE FUNCTION server_plans_fixed() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   IF NEW.plan IS DISTINCT FROM OLD.plan OR NEW.plan_hash IS DISTINCT FROM OLD.plan_hash
      OR NEW.asset_ids IS DISTINCT FROM OLD.asset_ids
      OR (NEW.requested_by IS DISTINCT FROM OLD.requested_by AND NEW.requested_by IS NOT NULL)
      OR (NEW.site_id IS DISTINCT FROM OLD.site_id AND NEW.site_id IS NOT NULL)
-     OR (OLD.dry_run_hash IS NOT NULL AND NEW.dry_run_hash IS DISTINCT FROM OLD.dry_run_hash) THEN
+     OR (OLD.dry_run_hash IS NOT NULL AND NEW.dry_run_hash IS DISTINCT FROM OLD.dry_run_hash)
+     OR (OLD.expires_at IS NOT NULL AND NEW.expires_at IS DISTINCT FROM OLD.expires_at) THEN
     RAISE EXCEPTION 'a server plan does not change once proposed';
   END IF;
   RETURN NEW;

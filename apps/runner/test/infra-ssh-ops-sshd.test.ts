@@ -158,9 +158,15 @@ exec /usr/sbin/sshd -D -e
   ]
 
   it('dry-runs without changing anything: apt on a private copy of the lists, the diff of the file it would write', async () => {
+    // An update hook and the package cache must stay untouched by a dry run (re-review of #210, N3).
+    sh(`echo 'APT::Update::Post-Invoke { "touch /tmp/yoda-hook-ran"; };' > /etc/apt/apt.conf.d/99yoda-test-hook`)
+    const cacheBefore = sh('stat -c %Y /var/cache/apt/pkgcache.bin 2>/dev/null || echo none')
     const progress: OpsProgressInput[] = []
     const d = await deps(progress)
     const r = await runOpsJob(d, await job('ops_check', plan(steps(), 1), d))
+    expect(sh('ls /tmp/yoda-hook-ran 2>/dev/null || echo none').trim()).toBe('none')
+    expect(sh('stat -c %Y /var/cache/apt/pkgcache.bin 2>/dev/null || echo none')).toBe(cacheBefore)
+    sh('rm -f /etc/apt/apt.conf.d/99yoda-test-hook')
     const all = [...progress.flatMap((p) => p.steps), ...r.steps]
     expect(r.hosts[0], JSON.stringify(all.filter((s) => s.status === 'failed'))).toMatchObject({ outcome: 'ok' })
     expect(all.find((s) => s.stepId === 'upgrade')).toMatchObject({ phase: 'check', status: expect.stringMatching(/^(ok|changed)$/), expect: expect.stringMatching(/^install:/) })
@@ -198,13 +204,23 @@ exec /usr/sbin/sshd -D -e
 
   it('refuses a path through a symlinked folder', async () => {
     sh('mkdir -p /etc/cron.d && ln -sfn /etc/cron.d /etc/nginx/sneaky')
-    const p = plan([step('write', 'file.write', { path: '/etc/nginx/sneaky/x', content: '* * * * * root true\n' })], 4)
+    const p = plan([step('write', 'file.write', { path: '/etc/nginx/sneaky/x', content: 'x\n' })], 4)
     const progress: OpsProgressInput[] = []
     const d = await deps(progress)
     const r = await runOpsJob(d, await job('ops_check', p, d, 4))
     const all = [...progress.flatMap((x) => x.steps), ...r.steps]
     expect(all[0]).toMatchObject({ status: 'failed', note: 'refused: the path goes through a symlink' })
     expect(sh('ls /etc/cron.d/x 2>/dev/null || echo none').trim()).toBe('none')
+  }, 300_000)
+
+  it('refuses to write in a folder someone else may write to (re-review of #210, N8)', async () => {
+    sh('mkdir -p /etc/nginx/loose && chmod 0777 /etc/nginx/loose')
+    const p = plan([step('write', 'file.write', { path: '/etc/nginx/loose/x.conf', content: 'server_tokens off;\n' })], 6)
+    const { r, all } = await dryThenRun(p, 6)
+    expect(r.hosts[0]).toMatchObject({ outcome: 'failed' })
+    expect(all.find((s) => s.phase === 'run')!.output).toContain("not root's alone")
+    expect(sh('ls /etc/nginx/loose/x.conf 2>/dev/null || echo none').trim()).toBe('none')
+    sh('rm -rf /etc/nginx/loose')
   }, 300_000)
 
   it('puts the files back when the config test after them fails', async () => {

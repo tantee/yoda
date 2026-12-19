@@ -47,7 +47,12 @@ Runbook: [operations.md §8l](docs/operations.md#8l-server-operations-over-ssh-1
   units, host subsets), and approving happens there only, after the dry-run log has loaded. Masking catches
   `DB_PASS=`, `MYSQL_PWD=` and similar; a vault manager can hide a log row for good (audited, the only change the
   database allows on the log). Only the requester, an approver or an admin continues a run. Plan hashes, approvals
-  and the dry-run hash are fixed in the database; backups check size and free space.
+  and the dry-run hash are fixed in the database; backups check size and free space. After the re-review: every web server config write
+  is high, and config lines that would make root write or serve files outside the server's own folders (logs, pid,
+  `user root`, `root`/`alias`, includes, key files) are refused; files stay root's with safe modes; power, reboot,
+  suspend and rescue services are refused; the dry run runs no apt hooks and leaves the package cache alone; plans past
+  their time hold no servers; hiding a dry-run row cancels the open plan; approvals carry a digest of the log the page
+  loaded; the runner re-checks folders before a write and checks apt expectations it receives.
 - **Differs from the design, for now:** steps are rendered to fixed shell commands on the runner (no Ansible engine
   yet); the runner keeps no log of its own (core keeps it); production, shared servers, change windows and the other
   step families come in phase 3.

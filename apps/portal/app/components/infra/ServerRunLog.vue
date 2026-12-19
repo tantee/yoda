@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { InfraSshMe, RunLogEntry } from '@yoda/shared'
+import { dryRunLogDigest, type InfraSshMe, type RunLogEntry } from '@yoda/shared'
 import { stepStatusColor } from '~/utils/infraOps'
 
 /**
@@ -8,8 +8,8 @@ import { stepStatusColor } from '~/utils/infraOps'
  * (credential values, lines that look like a secret), and core checked again; nothing here unmasks anything.
  */
 const props = withDefaults(defineProps<{ url: string; assetId?: string | null; live?: boolean }>(), { assetId: null, live: false })
-/** `loaded`: the log is in front of the person (the plan page enables approving only then). */
-const emit = defineEmits<{ loaded: [] }>()
+/** `loaded`: the log is in front of the person, with the digest of its rows (the plan page sends it with an approval). */
+const emit = defineEmits<{ loaded: [digest: string] }>()
 const { t } = useI18n()
 const { dateTime } = useDateFormat()
 const api = useApi()
@@ -24,7 +24,7 @@ async function load() {
   try {
     entries.value = await api<RunLogEntry[]>(props.url, { query: props.assetId ? { assetId: props.assetId } : {} })
     loadError.value = null
-    emit('loaded')
+    emit('loaded', await dryRunLogDigest(entries.value))
   } catch (e) {
     loadError.value = e
   }
@@ -64,6 +64,9 @@ async function redact() {
   }
 }
 
+/** Lines of a diff hidden as secrets: the step's content above shows them in full. */
+const hiddenLines = (diff: string) => diff.split('\n').filter((l) => l.includes('[hidden')).length
+
 const hosts = computed(() => {
   const out = new Map<string, { name: string; entries: RunLogEntry[] }>()
   for (const e of entries.value ?? []) {
@@ -100,7 +103,10 @@ const hosts = computed(() => {
             <div class="text-caption text-medium-emphasis">{{ t('infra.ops.log.command') }}<template v-if="e.exitCode !== null"> · {{ t('infra.ops.log.exit', { code: e.exitCode }) }}</template></div>
             <pre class="log-block">{{ e.command }}</pre>
             <template v-if="e.diff">
-              <div class="text-caption text-medium-emphasis mt-2">{{ t('infra.ops.log.diff') }}</div>
+              <div class="text-caption text-medium-emphasis mt-2">
+                {{ t('infra.ops.log.diff') }}
+                <span v-if="hiddenLines(e.diff)" class="text-warning" data-testid="server-run-log-hidden">· {{ t('infra.ops.log.hiddenLines', { n: hiddenLines(e.diff) }) }}</span>
+              </div>
               <pre class="log-block"><span v-for="(line, i) in e.diff.split('\n')" :key="i" :class="line.startsWith('+') && !line.startsWith('+++') ? 'add' : line.startsWith('-') && !line.startsWith('---') ? 'del' : ''">{{ line }}
 </span></pre>
             </template>

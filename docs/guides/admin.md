@@ -919,7 +919,8 @@ the servers, reads fresh facts and proposes a plan card with the steps, their ri
   it shows each step's exact file path and content, command, packages and unit, and the dry-run log; the step titles
   and reasons are the assistant's words. A plan that changed after you opened it is refused.
 - **What plans may touch:** files only under `/etc/nginx`, `/etc/caddy`, `/etc/haproxy`, `/etc/apache2` and
-  `/etc/httpd`, never through a symbolic link; no SSH, network or firewall services. The run fails with "base changed"
+  `/etc/httpd` (always high risk, two approvers), never through a symbolic link, and without log, pid or served paths
+  outside the web server's own folders; no SSH, network, firewall or power services. The run fails with "base changed"
   when a file or the package set is not as the dry run saw it: dry run again.
 - **Running:** **เริ่มรัน** runs the canary first and pauses for **ทำต่อ** (the requester, an approver or an admin)
   unless the whole plan is low risk; then batches of up to 5. The first failure stops the run, and so does a server

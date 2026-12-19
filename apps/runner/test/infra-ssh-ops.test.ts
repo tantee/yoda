@@ -3,7 +3,7 @@ import { canonicalJson, type BundleHost, type OpsJob, type OpsProgressInput, typ
 import { describe, expect, it } from 'vitest'
 import type { RunResult } from '../src/infra/ssh/exec.js'
 import type { Connected } from '../src/infra/ssh/jobs.js'
-import { aptCounts, becomeCommand, blockEdit, maskOutput, opsJobProblem, planHash, runOpsJob, unifiedDiff, type OpsDeps } from '../src/infra/ssh/ops.js'
+import { aptCounts, becomeCommand, blockEdit, maskOutput, opsJobProblem, parseAptPlan, planHash, runOpsJob, unifiedDiff, type OpsDeps } from '../src/infra/ssh/ops.js'
 
 /**
  * The phase 2 executor on the runner, with a fake SSH session (nothing connects anywhere): every command is rendered
@@ -285,6 +285,35 @@ describe('a batch (run mode)', () => {
     const rb = await runOpsJob(b.deps, job('ops_run', up, [host(1)], { [ID(1)]: { upgrade: 'install:openssl=3.0.3;remove:' } }))
     expect(rb.hosts[0]).toMatchObject({ outcome: 'ok' })
     expect(b.calls.map((c) => c.command).find((c) => c.includes(' -y '))).toMatch(/install --only-upgrade .*openssl=3\.0\.3/)
+  })
+
+  it('re-review of #210: apt expectations are package lists only; the check changes no apt state; writes re-check the folder (N3, N8, nit)', async () => {
+    expect(parseAptPlan('install:openssl=3.0.3 libc6:amd64=2.36-9;remove:old')).toEqual({ install: ['openssl=3.0.3', 'libc6:amd64=2.36-9'], remove: ['old'] })
+    for (const bad of ['install:-oDpkg::Pre-Invoke::=id;remove:', 'install:openssl;remove:', 'install:;remove:-y', 'install:a=1 $(id)=2;remove:']) expect(parseAptPlan(bad), bad).toBeNull()
+    const up = plan([step('upgrade', 'apt.upgrade')], [ID(1)])
+    const a = fake(() => undefined)
+    const ra = await runOpsJob(a.deps, job('ops_run', up, [host(1)], { [ID(1)]: { upgrade: 'install:-oDpkg::Pre-Invoke::=id;remove:' } }))
+    expect(ra.hosts[0]).toMatchObject({ outcome: 'base_changed' })
+    expect(a.calls.some((c) => c.command.includes('apt-get'))).toBe(false)
+
+    const check = plan([step('update', 'apt.update'), step('upgrade', 'apt.upgrade')], [ID(1)])
+    const b = fake((c) => (c.includes('mktemp -d /var/tmp/yoda-apt') ? { stdout: '@@lists@@ /var/tmp/yoda-apt-abc123\n' } : undefined))
+    await runOpsJob(b.deps, job('ops_check', check, [host(1)]))
+    const update = b.calls.map((c) => c.command).find((c) => c.includes('yoda-apt-XXXXXX'))!
+    expect(update).toContain('#clear APT::Update::Post-Invoke;')
+    expect(update).toContain('-o Dir::Cache::pkgcache= -o Dir::Cache::srcpkgcache=')
+    expect(update).toMatch(/find \/var\/tmp -maxdepth 1 -name .*yoda-apt-\*.* -type d -mtime \+0/)
+    const sim = b.calls.map((c) => c.command).find((c) => c.includes('apt-get -s'))!
+    expect(sim).toMatch(/-c .*\/var\/tmp\/yoda-apt-abc123\/apt\.conf/)
+    expect(sim).toContain('-o Dir::Cache::pkgcache=')
+
+    const w = plan([step('conf', 'file.write', { path: '/etc/nginx/conf.d/a.conf', content: 'x\n', owner: 'root', group: 'root', mode: '0644' })], [ID(1)])
+    const c = fake((cmd) => (cmd.includes('@@exists@@') ? { stdout: '@@missing@@\n' } : undefined))
+    await runOpsJob(c.deps, job('ops_run', w, [host(1)], { [ID(1)]: { conf: 'missing' } }))
+    const script = c.calls.map((x) => x.command).find((x) => x.includes('base64 -d'))!
+    expect(script).toContain('mv -fT --')
+    expect(script).toMatch(/W=.*\/etc\/nginx/)
+    expect(script).toContain('-perm /022')
   })
 
   it('review of #210 B2: a path through a symlink is refused on the host', async () => {

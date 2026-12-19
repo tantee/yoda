@@ -13,8 +13,8 @@ import { outcomeColor } from '~/utils/infraSsh'
  * Approving and confirming happen on the full page only, under every step's exact parameters and once the dry run's
  * log has loaded there (`logReady`); the chat's compact card links to it (security review of #210, B1).
  */
-const props = withDefaults(defineProps<{ planId: string; full?: boolean; logReady?: boolean }>(), { full: false, logReady: false })
-const emit = defineEmits<{ rechecked: [planId: string] }>()
+const props = withDefaults(defineProps<{ planId: string; full?: boolean; logDigest?: string | null }>(), { full: false, logDigest: null })
+const emit = defineEmits<{ rechecked: [planId: string]; status: [status: string] }>()
 const { t, te, locale } = useI18n()
 const { dateTime, relative } = useDateFormat()
 const api = useApi()
@@ -33,6 +33,7 @@ async function load() {
   try {
     plan.value = await api<ServerPlanView>(`/infra/ops/plans/${props.planId}`)
     loadError.value = null
+    emit('status', plan.value.status)
   } catch (e) {
     loadError.value = e
   }
@@ -67,10 +68,10 @@ const hostName = (id: string) => p.value?.hosts.find((h) => h.assetId === id)?.n
 const dryRunDone = computed(() => !!p.value && p.value.status !== 'checking')
 /** May this person approve or confirm here: the full page, with the dry-run log in front of them. */
 const canDecide = computed(() => !!p.value && (p.value.can.approve || p.value.can.confirm))
-const decideReady = computed(() => props.full && props.logReady)
+const decideReady = computed(() => props.full && !!props.logDigest)
 
 function approve() {
-  return act(() => api(`/infra/ops/plans/${props.planId}/approve`, { method: 'POST', body: { planHash: p.value!.planHash, dryRunHash: p.value!.dryRunHash, blastRadiusAck: blastAck.value } }))
+  return act(() => api(`/infra/ops/plans/${props.planId}/approve`, { method: 'POST', body: { planHash: p.value!.planHash, dryRunHash: p.value!.dryRunHash, blastRadiusAck: blastAck.value, logDigest: props.logDigest } }))
 }
 function reject() {
   return act(async () => {
@@ -161,7 +162,7 @@ function recheck() {
           {{ t('infra.ops.plan.expires', { when: dateTime(p.expiresAt) }) }}
         </div>
 
-        <div v-if="full && canDecide && !logReady" class="text-caption text-medium-emphasis mt-1">{{ t('infra.ops.plan.readLogFirst') }}</div>
+        <div v-if="full && canDecide && !logDigest" class="text-caption text-medium-emphasis mt-1">{{ t('infra.ops.plan.readLogFirst') }}</div>
         <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mt-2">{{ error }}</v-alert>
         <v-checkbox
           v-if="full && p.can.approve && p.plan.blastRadiusAck"

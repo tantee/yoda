@@ -60,15 +60,49 @@ describe('server operations phase 2: the catalogue rules', () => {
     expect(reasons('/etc/nginx/x.so', { content: '\u007fELF\u0000' })).toContain('binary_content')
     expect(() => step('w', 'file.write', { path: '/etc/nginx/x', content: '', mode: '0755' })).toThrow()
     expect(() => step('w', 'file.write', { path: '/etc/nginx/x', content: '', mode: '4644' })).toThrow()
+    // Root's config stays root's (N7).
+    for (const bad of [{ mode: '0666' }, { mode: '0664' }, { owner: 'www-data' }, { group: 'users' }]) expect(() => step('w', 'file.write', { path: '/etc/nginx/x', content: '', ...bad }), JSON.stringify(bad)).toThrow()
+    expect(() => step('w', 'file.write', { path: '/etc/nginx/x', content: '', group: 'www-data', mode: '0640' })).not.toThrow()
     const risk = (path: string, content = 'x') => planRisk(plan([step('w', 'file.write', { path, content })]), [host(1)]).risk
-    expect(risk('/etc/nginx/conf.d/a.conf')).toBe('medium')
+    // Every web server config is high (re-review of #210, N1).
+    expect(planRisk(plan([step('w', 'file.write', { path: '/etc/nginx/conf.d/a.conf', content: 'x' })]), [host(1)]).steps[0]!.reasons).toContain('config_runs_as_root')
+    expect(risk('/etc/nginx/conf.d/a.conf')).toBe('high')
+    expect(risk('/etc/caddy/Caddyfile')).toBe('high')
     expect(risk('/etc/apache2/sites-enabled/a.conf')).toBe('high')
     expect(risk('/etc/haproxy/haproxy.cfg')).toBe('high')
     expect(risk('/etc/nginx/modules-enabled/x.conf', 'load_module /tmp/x.so;')).toBe('high')
   })
 
+  it('re-review of #210: config lines that make root write or serve anything are refused (N1)', () => {
+    const reasons = (content: string, path = '/etc/nginx/conf.d/x.conf') => planProblems(plan([step('w', 'file.write', { path, content })])).map((p) => p.reason)
+    for (const bad of [
+      "log_format c '* * * * * root id';\naccess_log /etc/cron.d/yoda c;",
+      'access_log\n  "/etc/cron.d/x";',
+      'error_log /etc/ld.so.preload;',
+      'pid /etc/profile.d/x.sh;',
+      'client_body_temp_path /etc/cron.d;',
+      'user root;',
+      'location / { alias /; autoindex on; }',
+      'root /etc;',
+      'root $var;',
+      'include /tmp/x.conf;',
+      'ssl_certificate_key /etc/shadow;',
+      'access_log /var/log/nginx/../../../etc/cron.d/x;',
+    ])
+      expect(reasons(bad), bad).toEqual(['config_directive_not_allowed'])
+    expect(reasons('log {\n  output file /etc/cron.d/x\n}', '/etc/caddy/Caddyfile')).toEqual(['config_directive_not_allowed'])
+    for (const ok of [
+      'user www-data;\npid /run/nginx.pid;\nerror_log /var/log/nginx/error.log;\ninclude /etc/nginx/conf.d/*.conf;',
+      'server { listen 80; root /var/www/html; location / { proxy_pass http://127.0.0.1:8080; } access_log off; }',
+      '# access_log /etc/cron.d/x;\nserver_tokens off;',
+      'ssl_certificate_key /etc/letsencrypt/live/a/privkey.pem;',
+    ])
+      expect(reasons(ok), ok).toEqual([])
+    expect(reasons('global\n  user haproxy\n  group haproxy\n  chroot /var/lib/haproxy\n', '/etc/haproxy/haproxy.cfg')).toEqual([])
+  })
+
   it('security review of #210: units, config test files, backups (M4, M5, L2)', () => {
-    for (const bad of ['poweroff.target', 'reboot.target', 'rescue.target', 'ssh', 'sshd.service', 'networking', 'systemd-networkd', 'ufw', 'nftables', 'docker.socket', 'srv.mount'])
+    for (const bad of ['poweroff.target', 'reboot.target', 'rescue.target', 'ssh', 'sshd.service', 'networking', 'systemd-networkd', 'ufw', 'nftables', 'docker.socket', 'srv.mount', 'systemd-poweroff', 'systemd-reboot.service', 'systemd-suspend', 'systemd-hibernate.service', 'rescue.service', 'emergency', 'sssd'])
       expect(unitProblem(bad), bad).not.toBeNull()
     for (const ok of ['nginx', 'nginx.service', 'php8.2-fpm', 'app@1.service']) expect(unitProblem(ok), ok).toBeNull()
     expect(planProblems(plan([step('r', 'service.restart', { unit: 'poweroff.target' })])).map((p) => p.reason)).toEqual(['unit_not_allowed'])

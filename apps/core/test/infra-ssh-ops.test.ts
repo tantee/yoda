@@ -1,5 +1,5 @@
-import { b64uEncode, ed25519PublicLine, runnerKeyFingerprint, sealAad, sealTo, type Me, type OpsJob, type OpsStepResult, type ServerPlanInput, type WebKey } from '@yoda/shared'
-import { eq } from 'drizzle-orm'
+import { dryRunLogDigest, b64uEncode, ed25519PublicLine, runnerKeyFingerprint, sealAad, sealTo, type Me, type OpsJob, type OpsStepResult, type ServerPlanInput, type WebKey } from '@yoda/shared'
+import { eq, sql } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { AppDeps } from '../src/app.js'
 import {
@@ -145,9 +145,15 @@ async function dryRun(planId: string, outcomes: Record<string, 'ok' | 'failed'> 
   return job
 }
 
-async function approveAs(me: Me, planId: string, blastRadiusAck = false) {
+/** What the plan page sends: the hashes it showed and the digest of the dry-run log it loaded. */
+async function seen(me: Me, planId: string) {
   const v = await planView(deps.db, me, planId)
-  return as(me, (ctx) => approvePlan(ctx, me, planId, { planHash: v.planHash, dryRunHash: v.dryRunHash!, blastRadiusAck }))
+  return { v, logDigest: await dryRunLogDigest(await runLog(deps.db, me, { planId })) }
+}
+
+async function approveAs(me: Me, planId: string, blastRadiusAck = false) {
+  const { v, logDigest } = await seen(me, planId)
+  return as(me, (ctx) => approvePlan(ctx, me, planId, { planHash: v.planHash, dryRunHash: v.dryRunHash!, blastRadiusAck, logDigest }))
 }
 
 /** Claims the next batch and reports each host's outcome. */
@@ -277,7 +283,8 @@ describe('dry run and approvals (§7.1 steps 4–5, O7)', () => {
     // The requester may not approve their own medium plan on test; QC is no approver; a stale hash is refused.
     await expect(approveAs(dev, planId)).rejects.toMatchObject({ body: { reason: 'requester_may_not_approve' } })
     await expect(approveAs(qc, planId)).rejects.toMatchObject({ statusCode: 404 })
-    await expect(as(ops, (ctx) => approvePlan(ctx, ops, planId, { planHash: '0'.repeat(64), dryRunHash: v.dryRunHash!, blastRadiusAck: false }))).rejects.toMatchObject({ statusCode: 409 })
+    const { logDigest } = await seen(ops, planId)
+    await expect(as(ops, (ctx) => approvePlan(ctx, ops, planId, { planHash: '0'.repeat(64), dryRunHash: v.dryRunHash!, blastRadiusAck: false, logDigest }))).rejects.toMatchObject({ statusCode: 409 })
     expect((await planView(deps.db, ops, planId)).can.approve).toBe(true)
     expect(await approveAs(ops, planId)).toEqual({ status: 'approved', waitingFor: [] })
     v = await planView(deps.db, dev, planId)
@@ -343,7 +350,8 @@ describe('dry run and approvals (§7.1 steps 4–5, O7)', () => {
     await dryRun(planId)
     const v = await planView(deps.db, ops, planId)
     const later = new Date(Date.now() + 25 * 3_600_000)
-    await expect(as(ops, (ctx) => approvePlan(ctx, ops, planId, { planHash: v.planHash, dryRunHash: v.dryRunHash!, blastRadiusAck: false }, later))).rejects.toMatchObject({ body: { reason: 'plan_expired' } })
+    const { logDigest } = await seen(ops, planId)
+    await expect(as(ops, (ctx) => approvePlan(ctx, ops, planId, { planHash: v.planHash, dryRunHash: v.dryRunHash!, blastRadiusAck: false, logDigest }, later))).rejects.toMatchObject({ body: { reason: 'plan_expired' } })
   })
 })
 
@@ -513,5 +521,47 @@ describe('review fixes of #210 (M3, M6, L5, L6)', () => {
     await as(ops, (ctx) => expireDuePlan(ctx, planId, new Date(Date.now() + 25 * 3_600_000)))
     expect((await planView(deps.db, dev, planId)).status).toBe('expired')
     expect((await deps.db.select().from(infraOpsAudit)).map((x) => x.action)).toContain('infra.ops.plan.expired')
+  })
+})
+
+describe('re-review fixes of #210 (N1, N4, N5, N6)', () => {
+  it('writes to web server config are high, and lines that make root write anywhere are refused (N1)', async () => {
+    const a = await host('dev-web-01', { environment: 'dev' })
+    await ranBefore([a])
+    const write = (content: string) => aptPlan([a], { steps: [step('w', 'file.write', { path: '/etc/nginx/conf.d/x.conf', content })] })
+    await expect(as(dev, (ctx) => proposePlan(ctx, dev, write("log_format c '* * * * * root id';\naccess_log /etc/cron.d/yoda c;\n")))).rejects.toMatchObject({ body: { reason: 'config_directive_not_allowed' } })
+    const planId = await as(dev, (ctx) => proposePlan(ctx, dev, write('server_tokens off;\n')))
+    await dryRun(planId)
+    // Not medium any more: the requester cannot approve their own nginx change on dev.
+    expect((await planView(deps.db, dev, planId)).plan).toMatchObject({ risk: 'high', rule: 'two', requesterMayApprove: false })
+  })
+
+  it('a plan past its validity holds its hosts no longer, and its validity is fixed (N4)', async () => {
+    const a = await host('test-web-01')
+    await ranBefore([a])
+    const planId = await as(dev, (ctx) => proposePlan(ctx, dev, aptPlan([a])))
+    await dryRun(planId)
+    await expect(deps.db.update(serverPlans).set({ expiresAt: new Date(Date.now() + 99 * 3_600_000) }).where(eq(serverPlans.id, planId))).rejects.toThrow()
+    // Make it due the way time would: a fresh plan with the same hosts is accepted and the old one is marked expired.
+    await deps.db.execute(sql`alter table server_plans disable trigger server_plans_fixed`)
+    await deps.db.update(serverPlans).set({ expiresAt: new Date(Date.now() - 1000) }).where(eq(serverPlans.id, planId))
+    await deps.db.execute(sql`alter table server_plans enable trigger server_plans_fixed`)
+    const next = await as(ops, (ctx) => proposePlan(ctx, ops, aptPlan([a])))
+    expect(next).not.toBe(planId)
+    expect((await planView(deps.db, dev, planId)).status).toBe('expired')
+  })
+
+  it('hiding a dry-run row cancels the open plan; approving needs the log the page loaded (N5, N6)', async () => {
+    const a = await host('test-web-01')
+    await ranBefore([a])
+    const planId = await as(dev, (ctx) => proposePlan(ctx, dev, aptPlan([a])))
+    await dryRun(planId)
+    const { v } = await seen(ops, planId)
+    await expect(as(ops, (ctx) => approvePlan(ctx, ops, planId, { planHash: v.planHash, dryRunHash: v.dryRunHash!, blastRadiusAck: false, logDigest: '0'.repeat(64) }))).rejects.toMatchObject({ body: { reason: 'log_not_seen' } })
+    const [row] = await runLog(deps.db, ops, { planId })
+    await as(admin, (ctx) => redactStep(ctx, admin, row!.seq))
+    expect(await planView(deps.db, dev, planId)).toMatchObject({ status: 'cancelled' })
+    await expect(approveAs(ops, planId)).rejects.toMatchObject({ body: { reason: 'plan_not_awaiting_approval' } })
+    expect((await deps.db.select().from(infraOpsAudit)).map((x) => x.action)).toContain('infra.ops.plan.cancelled')
   })
 })

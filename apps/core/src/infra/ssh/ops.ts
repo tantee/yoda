@@ -8,6 +8,7 @@ import {
   ResolvedPlan,
   ServerPlanInput,
   canonicalJson,
+  dryRunLogDigest,
   secretLine,
   olderVersion,
   planBatches,
@@ -23,7 +24,7 @@ import {
   type PlanProblem,
   type ReportSshJobInput,
 } from '@yoda/shared'
-import { and, eq, inArray, sql } from 'drizzle-orm'
+import { and, arrayOverlaps, eq, inArray, lte, sql } from 'drizzle-orm'
 import { HttpError, forbidden, invalidState, notFound } from '../../auth/plugin.js'
 import type { Db, Tx } from '../../db/client.js'
 import {
@@ -257,6 +258,7 @@ export async function proposePlan(ctx: WorkCtx, me: Me, raw: unknown, opts: { co
   const { problems, hosts } = await planRefusals(ctx.tx, me, plan, opts.now)
   if (problems.length) throw refused(problems[0]!.reason, problems)
   await lockHosts(ctx, plan.targets)
+  await expireDueOn(ctx, plan.targets)
   const busy = await busyHosts(ctx.tx, plan.targets)
   if (busy.length) throw refused('host_busy', busy.map((id) => ({ reason: 'host_busy', detail: hosts.get(id)?.name ?? id })))
   const id = randomUUID()
@@ -286,8 +288,14 @@ export async function proposePlan(ctx: WorkCtx, me: Me, raw: unknown, opts: { co
  * security review of #210 M3: two plans dry-run against the same state must not both run).
  */
 async function busyHosts(db: Conn, ids: string[], except?: string): Promise<string[]> {
-  const live = await db.select({ id: serverPlans.id, assetIds: serverPlans.assetIds }).from(serverPlans).where(inArray(serverPlans.status, ['checking', 'awaiting_approval', 'approved', 'running']))
-  const taken = new Set(live.filter((l) => l.id !== except).flatMap((l) => l.assetIds))
+  const live = await db
+    .select({ id: serverPlans.id, assetIds: serverPlans.assetIds, status: serverPlans.status, expiresAt: serverPlans.expiresAt })
+    .from(serverPlans)
+    .where(inArray(serverPlans.status, ['checking', 'awaiting_approval', 'approved', 'running']))
+  // A plan past its validity holds no host, even before someone opens it and it is marked expired (re-review, N4).
+  const now = Date.now()
+  const open = live.filter((l) => l.id !== except && !((l.status === 'awaiting_approval' || l.status === 'approved') && l.expiresAt && l.expiresAt.getTime() <= now))
+  const taken = new Set(open.flatMap((l) => l.assetIds))
   return ids.filter((i) => taken.has(i))
 }
 
@@ -363,6 +371,16 @@ export async function expireDuePlan(ctx: WorkCtx, planId: string, now = new Date
   if (p) await expireIfDue(ctx, p, now)
 }
 
+/** Marks the due plans on these hosts expired (audited), so the hosts are free for a new plan (re-review, N4). */
+async function expireDueOn(ctx: WorkCtx, assetIds: string[], now = new Date()): Promise<void> {
+  const due = await ctx.tx
+    .select()
+    .from(serverPlans)
+    .where(and(inArray(serverPlans.status, ['awaiting_approval', 'approved']), lte(serverPlans.expiresAt, now), arrayOverlaps(serverPlans.assetIds, assetIds)))
+    .for('update')
+  for (const p of due) await expireIfDue(ctx, p, now)
+}
+
 /** A plan past its validity is expired (approvals and the start must come within 24 hours of the dry run). */
 async function expireIfDue(ctx: WorkCtx, p: PlanRow, now: Date): Promise<PlanRow> {
   if ((p.status === 'awaiting_approval' || p.status === 'approved') && p.expiresAt && p.expiresAt <= now) {
@@ -371,6 +389,19 @@ async function expireIfDue(ctx: WorkCtx, p: PlanRow, now: Date): Promise<PlanRow
     return { ...p, status: 'expired' }
   }
   return p
+}
+
+/** The digest of the plan's dry-run log rows, as the plan page lists them (`runLog`, at most 2000 rows). */
+export async function dryRunLogDigestOf(db: Conn, p: Pick<PlanRow, 'dryRunJobId'>): Promise<string> {
+  const rows = p.dryRunJobId
+    ? await db
+        .select({ seq: serverRunSteps.id, assetId: serverRunSteps.assetId, stepId: serverRunSteps.stepId, phase: serverRunSteps.phase })
+        .from(serverRunSteps)
+        .where(eq(serverRunSteps.jobId, p.dryRunJobId))
+        .orderBy(serverRunSteps.id)
+        .limit(2000)
+    : []
+  return dryRunLogDigest(rows)
 }
 
 /**
@@ -383,6 +414,8 @@ export async function approvePlan(ctx: WorkCtx, me: Me, planId: string, input: A
   const p = await expireIfDue(ctx, row, now)
   if (p.status !== 'awaiting_approval') throw invalidState(p.status === 'expired' ? 'plan_expired' : 'plan_not_awaiting_approval')
   if (input.planHash !== p.planHash || input.dryRunHash !== p.dryRunHash) throw new HttpError(409, { error: 'conflict', reason: 'plan_changed' })
+  // The page the approval came from loaded the whole dry-run log (re-review of #210, N6).
+  if (input.logDigest !== (await dryRunLogDigestOf(ctx.tx, p))) throw new HttpError(409, { error: 'conflict', reason: 'log_not_seen' })
   const approvals = await approvalsOf(ctx.tx, planId)
   const { plan } = p
   const requester = p.requestedBy === me.id
@@ -608,6 +641,11 @@ async function jobPlan(tx: Conn, job: JobRow): Promise<{ plan: PlanRow; run: Run
   const [run] = await tx.select().from(serverRuns).where(eq(serverRuns.id, String(job.payload.runId)))
   if (!run || run.jobId !== job.id || !['running', 'pausing'].includes(run.status) || plan.status !== 'running') return null
   if (waitingFor(plan, await approvalsOf(tx, plan.id)).length) return null
+  // What the batch carries (`expect`) is what was approved: the dry run's rows still hash to the approved hash.
+  if (!plan.dryRunJobId || !plan.dryRunHash || (await dryRunHashOf(tx, plan, plan.dryRunJobId, plan.dryRun ?? [])) !== plan.dryRunHash) {
+    dropReasons.set(job.id, 'dry_run_changed')
+    return null
+  }
   return { plan, run }
 }
 
@@ -885,7 +923,7 @@ export async function applyOpsReport(ctx: WorkCtx, rc: RunnerCtx | null, job: Jo
   const [run] = await ctx.tx.select().from(serverRuns).where(eq(serverRuns.id, runId!)).for('update')
   if (run && run.jobId === job.id && ['running', 'pausing', 'stopping'].includes(run.status)) {
     if (cancelled) await finishRun(ctx, run, plan, 'stopped', job.error ?? 'cancelled')
-    else if (!input.ok && input.error && (input.error === 'plan_context_changed' || ![...results.values()].some((h) => h.outcome !== 'ok'))) await finishRun(ctx, run, plan, 'failed', input.error.slice(0, 300))
+    else if (!input.ok && input.error && (input.error === 'plan_context_changed' || input.error === 'dry_run_changed' || ![...results.values()].some((h) => h.outcome !== 'ok'))) await finishRun(ctx, run, plan, 'failed', input.error.slice(0, 300))
     else await advance(ctx, run, plan)
   }
   return { status: cancelled ? 'cancelled' : ok ? 'done' : 'failed' }
@@ -912,10 +950,17 @@ export async function opsJobEnded(ctx: WorkCtx, job: JobRow, reason: string): Pr
 export async function redactStep(ctx: WorkCtx, me: Me, seq: number): Promise<void> {
   if (!me.isStaff) throw notFound()
   if (!me.isAdmin && !(await canManageCredentials(ctx.tx, me))) throw forbidden()
-  const [row] = await ctx.tx.select({ id: serverRunSteps.id, planId: serverRunSteps.planId, runId: serverRunSteps.runId, redactedAt: serverRunSteps.redactedAt }).from(serverRunSteps).where(eq(serverRunSteps.id, seq))
+  const [row] = await ctx.tx.select({ id: serverRunSteps.id, planId: serverRunSteps.planId, runId: serverRunSteps.runId, jobId: serverRunSteps.jobId, redactedAt: serverRunSteps.redactedAt }).from(serverRunSteps).where(eq(serverRunSteps.id, seq))
   if (!row) throw notFound()
   if (row.redactedAt) return
   const [plan] = await ctx.tx.select({ siteId: serverPlans.siteId }).from(serverPlans).where(eq(serverPlans.id, row.planId))
   await ctx.tx.update(serverRunSteps).set({ output: '', diff: null, note: null, redactedAt: new Date(), redactedBy: me.id }).where(eq(serverRunSteps.id, seq))
+  // A hidden row of an open plan's dry run: nobody can approve what they cannot read, so the plan is cancelled and must
+  // be dry-run again (re-review of #210, N5).
+  const [open] = await ctx.tx.select().from(serverPlans).where(eq(serverPlans.id, row.planId)).for('update')
+  if (open && open.dryRunJobId === row.jobId && ['checking', 'awaiting_approval', 'approved'].includes(open.status)) {
+    await ctx.tx.update(serverPlans).set({ status: 'cancelled', error: 'log_redacted', updatedAt: new Date() }).where(eq(serverPlans.id, open.id))
+    await opsAudit(ctx.tx, { actorId: me.id, actorKind: 'person', siteId: open.siteId, action: 'infra.ops.plan.cancelled', summary: 'ยกเลิกแผน: ซ่อนบันทึกการทดลองรันแล้ว ต้องทดลองรันใหม่', payload: { planId: open.id, reason: 'log_redacted' } })
+  }
   await opsAudit(ctx.tx, { actorId: me.id, actorKind: 'person', siteId: plan?.siteId ?? null, action: 'infra.ops.log.redacted', summary: 'ซ่อนผลลัพธ์ของขั้นตอนหนึ่งในบันทึกการรัน', payload: { seq, planId: row.planId, runId: row.runId } })
 }

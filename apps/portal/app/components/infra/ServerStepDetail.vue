@@ -10,9 +10,12 @@ import type { OpsStep } from '@yoda/shared'
 const props = defineProps<{ step: OpsStep; hostName: (id: string) => string }>()
 const { t } = useI18n()
 const s = computed(() => props.step)
-/** Long text (a file's content, a block) folds by default; the approver opens it. */
-const open = ref(false)
 const body = computed(() => (s.value.kind === 'file.write' ? s.value.params.content : s.value.kind === 'file.edit' ? s.value.params.block : null))
+/**
+ * A file's content or block is open unless it is long (re-review of #210, N6): the dry-run diff hides lines that look
+ * like secrets, so the content itself is what the approver reads.
+ */
+const open = ref((body.value ?? '').split('\n').length <= 60)
 </script>
 
 <template>

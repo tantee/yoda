@@ -5950,7 +5950,8 @@
         "raised_by_ai": "raised by the AI",
         "config_runs_programs": "the config can run programs",
         "config_loads_code": "the config loads code",
-        "high_criticality": "high-criticality server"
+        "high_criticality": "high-criticality server",
+        "config_runs_as_root": "web server config is loaded by root"
       },
       "planStatus": {
         "checking": "Dry run…",
@@ -5968,7 +5969,8 @@
         "timed_out": "The runner did not finish in time.",
         "credential_revoked": "A credential it needs was revoked.",
         "credential_replaced": "A credential it needs was replaced: check again.",
-        "plan_context_changed": "A server no longer fits the plan."
+        "plan_context_changed": "A server no longer fits the plan.",
+        "log_redacted": "A dry run log row was hidden: dry run again."
       },
       "outcome": {
         "ok": "OK",
@@ -6050,7 +6052,8 @@
         "timed_out": "The runner stopped reporting.",
         "credential_revoked": "Stopped: a credential it needs was revoked.",
         "credential_replaced": "Stopped: a credential it needs was replaced.",
-        "plan_context_changed": "Stopped: a server no longer fits the approved plan."
+        "plan_context_changed": "Stopped: a server no longer fits the approved plan.",
+        "dry_run_changed": "Stopped: the dry run’s log no longer matches what was approved."
       },
       "hostStatus": {
         "waiting": "Waiting",
@@ -6078,7 +6081,8 @@
         "redact": "Hide this output",
         "redacted": "hidden",
         "redactConfirm": "Hide the output, file changes and note of this step for good? The row stays in the log, marked hidden, and the hiding is audited. Use it for a secret the masking missed.",
-        "redactFailed": "Could not hide this output."
+        "redactFailed": "Could not hide this output.",
+        "hiddenLines": "{n} line(s) hidden as secrets: read the content above"
       },
       "host": {
         "plans": "Plans",
@@ -6101,7 +6105,9 @@
         "run_not_running": "The run is not running.",
         "host_busy": "Another plan is open on one of these servers.",
         "plan_context_changed": "A server changed since the plan was approved (environment, patient data, sharing or tags). Dry run again.",
-        "not_requester_or_approver": "Only the requester, an approver or an admin may continue this run."
+        "not_requester_or_approver": "Only the requester, an approver or an admin may continue this run.",
+        "log_not_seen": "Load the whole dry run log on this page before approving (it changed or did not load).",
+        "config_directive_not_allowed": "The config names a log, pid or served folder outside the web server’s own folders."
       },
       "detail": {
         "aiWords": "AI:",

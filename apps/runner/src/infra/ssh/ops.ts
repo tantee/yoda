@@ -202,10 +202,27 @@ export function aptPlan(out: string): { install: string[]; remove: string[]; tex
   const remove = [...out.matchAll(/^Remv (\S+)/gm)].map((m) => m[1]!).sort()
   return { install, remove, text: `install:${install.join(' ')};remove:${remove.join(' ')}` }
 }
-const parseAptPlan = (text: string) => {
+/**
+ * Reads an expectation back, or null when it is not one this runner wrote: every entry a package (and a version for
+ * installs), so nothing core sends can become an apt option (re-review of #210, nit).
+ */
+const APT_INSTALL_ENTRY = /^[a-z0-9][a-z0-9+.-]*(:[a-z0-9-]+)?=[A-Za-z0-9.+~:-]+$/
+const APT_REMOVE_ENTRY = /^[a-z0-9][a-z0-9+.-]*(:[a-z0-9-]+)?$/
+export const parseAptPlan = (text: string): { install: string[]; remove: string[] } | null => {
   const m = /^install:(.*);remove:(.*)$/.exec(text)
-  return m ? { install: m[1]!.split(' ').filter(Boolean), remove: m[2]!.split(' ').filter(Boolean) } : null
+  if (!m) return null
+  const install = m[1]!.split(' ').filter(Boolean)
+  const remove = m[2]!.split(' ').filter(Boolean)
+  return install.every((e) => APT_INSTALL_ENTRY.test(e)) && remove.every((e) => APT_REMOVE_ENTRY.test(e)) ? { install, remove } : null
 }
+
+/**
+ * apt in check mode changes nothing on the host (re-review of #210, N3): no update hooks (they run as root), and no
+ * rewrite of the package cache files. `$L` is the private lists folder.
+ */
+// The config sits beside the lists folder: apt update removes files it does not know from the lists folder.
+const APT_CHECK_CONF = `printf '%s\\n' '#clear APT::Update::Pre-Invoke;' '#clear APT::Update::Post-Invoke;' '#clear APT::Update::Post-Invoke-Success;' '#clear APT::Update::Post-Invoke-Stats;' > "$L/apt.conf"`
+const APT_CHECK_OPTS = '-o Debug::NoLocking=1 -o Dir::Cache::pkgcache= -o Dir::Cache::srcpkgcache='
 
 /**
  * A shell check that `$P` is exactly the path it names: no symlink anywhere on the way, the last part included
@@ -243,6 +260,7 @@ async function readFile(x: HostCtx, path: string, mode: 'check' | 'run'): Promis
  */
 function writeScript(path: string, content: string, opts: { backupDir: string; expectSha: string | null; owner: string | null; group: string | null; mode: string | null }): string {
   const q = shQuote(path)
+  const root = writeRoot(path)?.root ?? '/nonexistent'
   const b64 = Buffer.from(content, 'utf8').toString('base64')
   return [
     'set -e',
@@ -253,11 +271,17 @@ function writeScript(path: string, content: string, opts: { backupDir: string; e
     opts.expectSha ? `if [ -e "$P" ] && [ "$(sha256sum < "$P" | cut -d' ' -f1)" != ${shQuote(opts.expectSha)} ]; then echo 'the file changed since it was read' >&2; exit 3; fi` : `if [ -e "$P" ]; then echo 'the file appeared since it was read' >&2; exit 3; fi`,
     'if [ -e "$P" ]; then mkdir -p -- "$B$(dirname -- "$P")"; cp -a -- "$P" "$B$P"; echo "backup: $B$P"; fi',
     'D=$(dirname -- "$P"); mkdir -p -- "$D"',
+    // Again after mkdir, for the folder too, and every folder from it up to the write root must be root's and not
+    // writable by anyone else, so nobody can swap one for a symlink in between (re-review of #210, N8).
+    SAFE_PATH,
+    `P0="$P"; P="$D"; ${SAFE_PATH}; P="$P0"`,
+    `W=${shQuote(root)}; X="$D"; while :; do if [ "$(stat -c '%u' -- "$X")" != 0 ] || [ -n "$(find "$X" -maxdepth 0 -perm /022)" ]; then echo "a folder on the way is not root's alone: $X" >&2; exit 4; fi; [ "$X" = "$W" ] && break; case "$X" in "$W"/*) X=$(dirname -- "$X");; *) echo 'outside the write root' >&2; exit 4;; esac; done`,
+    'if [ -d "$P" ]; then echo "the path is a folder" >&2; exit 3; fi',
     'T=$(mktemp "$D/.yoda-XXXXXX")',
     `printf '%s' ${shQuote(b64)} | base64 -d > "$T"`,
     opts.owner ? `chown ${shQuote(`${opts.owner}:${opts.group ?? opts.owner}`)} "$T"` : 'if [ -e "$P" ]; then chown --reference="$P" "$T"; fi',
     opts.mode ? `chmod ${shQuote(opts.mode)} "$T"` : 'if [ -e "$P" ]; then chmod --reference="$P" "$T"; else chmod 0644 "$T"; fi',
-    'mv -f -- "$T" "$P"',
+    'mv -fT -- "$T" "$P"',
     'echo "written: $P"',
   ].join('\n')
 }
@@ -278,7 +302,8 @@ async function runStep(x: HostCtx, s: OpsStep, mode: 'check' | 'run', ctx: { bac
         // A private copy of the lists, refreshed, so the simulated upgrade after it shows what the run will install
         // (review of #210, M1). The system's own lists are untouched.
         const r = await x.root(
-          `set -e; L=$(mktemp -d /var/tmp/yoda-apt-XXXXXX); mkdir -p "$L/partial"; cp -a /var/lib/apt/lists/. "$L/" 2>/dev/null || true; rm -f "$L/lock"; ${APT_ENV} apt-get -q -o Debug::NoLocking=1 -o Dir::State::Lists="$L" update >&2; echo "@@lists@@ $L"`,
+          // Private copies left by a runner that died before cleaning up are removed after a day.
+          `set -e; find /var/tmp -maxdepth 1 -name 'yoda-apt-*' -type d -mtime +0 -exec rm -rf -- {} + 2>/dev/null || true; L=$(mktemp -d /var/tmp/yoda-apt-XXXXXX); mkdir -p "$L/lists/partial"; cp -a /var/lib/apt/lists/. "$L/lists/" 2>/dev/null || true; rm -f "$L/lists/lock"; ${APT_CHECK_CONF}; ${APT_ENV} apt-get -q -c "$L/apt.conf" ${APT_CHECK_OPTS} -o Dir::State::Lists="$L/lists" update >&2; echo "@@lists@@ $L"`,
           600_000,
         )
         const m = /@@lists@@ (\/var\/tmp\/yoda-apt-[A-Za-z0-9]+)/.exec(r.stdout)
@@ -292,8 +317,8 @@ async function runStep(x: HostCtx, s: OpsStep, mode: 'check' | 'run', ctx: { bac
       const verb = s.kind === 'apt.full-upgrade' ? 'full-upgrade' : s.params.packages?.length ? 'install --only-upgrade' : 'upgrade'
       const pkgs = s.kind === 'apt.upgrade' ? pkgList(s.params.packages) : ''
       if (mode === 'check') {
-        const lists = x.aptLists ? ` -o Dir::State::Lists=${shQuote(x.aptLists)}` : ''
-        const cmd = `apt-get -s -o Debug::NoLocking=1${lists} ${verb}${pkgs}`
+        const lists = x.aptLists ? ` -c ${shQuote(`${x.aptLists}/apt.conf`)} -o Dir::State::Lists=${shQuote(`${x.aptLists}/lists`)}` : ''
+        const cmd = `apt-get -s ${APT_CHECK_OPTS}${lists} ${verb}${pkgs}`
         const r = await x.root(cmd, 300_000)
         const counts = aptCounts(r.stdout)
         const planned = aptPlan(r.stdout)
@@ -303,7 +328,7 @@ async function runStep(x: HostCtx, s: OpsStep, mode: 'check' | 'run', ctx: { bac
       // The run installs exactly what the dry run showed: the versions it simulated (upgrade), or a full-upgrade whose
       // own simulation must match (review of #210, M1). Anything else is "base changed".
       const want = x.expect?.[s.id] ? parseAptPlan(x.expect[s.id]!) : null
-      if (!want) return { status: 'failed', exitCode: null, changed: false, command: `apt-get ${verb}`, output: 'no dry-run result for this step', diff: null, note: 'base changed: no dry run to compare with' }
+      if (!want) return { status: 'failed', exitCode: null, changed: false, command: `apt-get ${verb}`, output: x.expect?.[s.id] ? 'the dry-run result is not a package list this runner wrote' : 'no dry-run result for this step', diff: null, note: 'base changed: no dry run to compare with' }
       if (s.kind === 'apt.upgrade' && !want.install.length && !want.remove.length) return { status: 'ok', exitCode: 0, changed: false, command: `apt-get ${verb}${pkgs}`, output: '', diff: null, note: 'nothing to upgrade (as in the dry run)' }
       const exact = s.kind === 'apt.upgrade' ? `install --only-upgrade ${want.install.map(shQuote).join(' ')}` : 'full-upgrade'
       const sim = await x.root(`apt-get -s -o Debug::NoLocking=1 ${exact}`, 300_000)
