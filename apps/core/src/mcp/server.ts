@@ -28,6 +28,8 @@ import {
   InfraContextInput,
   InfraGraphInput,
   ListSourcesInput,
+  RegisterRunnerKeyInput,
+  ReportSshJobInput,
   ProposeInfraChangeInput,
   RecordInfraVerificationInput,
   ReportInfraStepInput,
@@ -66,6 +68,8 @@ import { pollScan, reportScan } from '../agent-baseline/scans.js'
 import { collectorSources, reportSnapshot } from '../infra/collect.js'
 import { infraAssetForRun, infraContextForRun, infraGraphForRun } from '../infra/runs.js'
 import { claimInfraStep, proposeInfraChange, recordInfraVerification, reportInfraStep } from '../infra/changes.js'
+import { claimSshJob, reportSshJob, sshJobActive } from '../infra/ssh/jobs.js'
+import { registerRunnerKey } from '../infra/ssh/vault.js'
 import { attachTaskRunFile, readTaskRunFile } from '../runners/run-files.js'
 import { askHuman, awaitApproval, getContextPack, postProgress, projectContextForRunner, searchForRunner, recordConvention, submitResult, writeKnowledge } from '../runners/work.js'
 
@@ -466,6 +470,30 @@ function infraRunnerTools(deps: AppDeps, rc: RunnerCtx): Record<string, ToolDef<
         'Report the checks after an apply (the instance is running, its deployment job succeeded, the panel audit shows the call). ok false starts the rollback. Returns { state }.',
       input: RecordInfraVerificationInput,
       run: (i) => recordInfraVerification(deps, rc, i),
+    }),
+    infra_ssh_register_key: tool({
+      description:
+        'Runners with infra-ssh (1.101+): register this runner\'s own X25519 public key (raw, base64url). Credentials are sealed to it; an admin confirms its fingerprint and site before any seal is made. Returns { fingerprint, status, siteId }.',
+      input: RegisterRunnerKeyInput,
+      run: (i) => registerRunnerKey(deps, rc, i.publicKey),
+    }),
+    infra_ssh_claim: tool({
+      description:
+        'Runners with infra-ssh and a confirmed key (1.101+): the next SSH job of this runner\'s site (generate_key, scan_host_key, facts, test_login, reseal), with only the seals made for this runner\'s key and the pinned host keys. Returns { job } (null when there is nothing to do).',
+      input: z.object({}),
+      run: async () => ({ job: await claimSshJob(deps, rc) }),
+    }),
+    infra_ssh_job_active: tool({
+      description:
+        'Runners with infra-ssh (1.101+): is this claimed SSH job still standing ({ jobId })? Asked before each host; a revoked credential, a cancel or the timeout stops the rest of the run. Returns { active }.',
+      input: z.object({ jobId: z.string().uuid() }),
+      run: async (i) => ({ active: await sshJobActive(deps.db, rc, i.jobId) }),
+    }),
+    report_infra_ssh_job: tool({
+      description:
+        'Report a claimed SSH job once ({ report }): a generated key (its public line and the seals), scanned host keys, per-host facts (scrubbed, masked) or login checks, or re-seals. Never a value in clear, an environment variable or raw command output. Returns { status }.',
+      input: z.object({ report: ReportSshJobInput }),
+      run: (i) => reportSshJob(deps, rc, i.report),
     }),
     report_infra_snapshot: tool({
       description:

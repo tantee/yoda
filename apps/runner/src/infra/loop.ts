@@ -5,6 +5,7 @@ import { McpToolError, type CoreClient } from '../core.js'
 import { COLLECTORS, type CollectorDeps } from './collectors.js'
 import { panelHttp, stepOnce, type StepDeps } from './apply.js'
 import { CollectError, httpGetJson, short } from './http.js'
+import { sshOnce, type SshJobDeps } from './ssh/jobs.js'
 
 /**
  * The infra runner (infra assets §5.4): asks core which sources are due, reads each with its collector and reports a
@@ -116,6 +117,8 @@ export async function infraLoop(deps: {
   core: CoreClient
   collectors: CollectorDeps
   steps?: StepDeps
+  /** Server operations over SSH (`infra.ssh`): the runner's key and tools, set up by the caller. */
+  ssh?: SshJobDeps
   log: (l: string) => void
   signal?: AbortSignal
   sleep: (ms: number, signal?: AbortSignal) => Promise<void>
@@ -123,12 +126,14 @@ export async function infraLoop(deps: {
 }): Promise<number> {
   const every = (deps.cfg.infra?.pollMinutes ?? 15) * 60_000
   const apply = deps.cfg.infra?.apply === true && !!deps.steps
-  const tick = apply ? (deps.cfg.infra?.stepSeconds ?? 30) * 1000 : every
+  const ssh = deps.cfg.infra?.ssh === true && !!deps.ssh
+  const tick = Math.min(every, apply ? (deps.cfg.infra?.stepSeconds ?? 30) * 1000 : every, ssh ? (deps.cfg.infra?.sshSeconds ?? 15) * 1000 : every)
   const now = deps.now ?? Date.now
   let nextCollect = 0
   deps.log(
     `yoda-runner: infra runner: collecting due sources from ${deps.cfg.coreUrl} every ${every / 60_000} min` +
-      (apply ? `; running approved infra change steps (checked every ${tick / 1000} s)` : ''),
+      (apply ? `; running approved infra change steps (checked every ${tick / 1000} s)` : '') +
+      (ssh ? `; running SSH jobs for its site (checked every ${tick / 1000} s)` : ''),
   )
   const refused = (err: unknown) => err instanceof McpToolError && (err.code === 'unauthorized' || err.code === 'runner_revoked')
   while (!deps.signal?.aborted) {
@@ -153,6 +158,17 @@ export async function infraLoop(deps: {
           return 1
         }
         deps.log(`yoda-runner: infra change steps failed (${err instanceof McpToolError ? err.message : short(err)}); retrying`)
+      }
+    }
+    if (ssh && !deps.signal?.aborted) {
+      try {
+        await sshOnce(deps.core, deps.ssh!)
+      } catch (err) {
+        if (refused(err)) {
+          deps.log('yoda-runner: core rejected the runner token (revoked or wrong); the infra loop stops')
+          return 1
+        }
+        deps.log(`yoda-runner: ssh jobs failed (${err instanceof McpToolError ? err.message : short(err)}); retrying`)
       }
     }
     await deps.sleep(tick, deps.signal)

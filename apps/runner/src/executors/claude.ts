@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process'
 import { delimiter } from 'node:path'
 import { RunUsage, TOKEN_SAVERS, bashRuleMatches } from '@yoda/shared'
-import { AGENT_ALLOWED_TOOLS, AGENT_DISALLOWED_TOOLS, AGENT_MOCK_RULES, AGENT_OUT_RULES, RUNNER_ONLY_TOOL_RULES, agentFileTools, agentGitDenials, agentInfraChangeTools, agentKnowledgeTools, agentWebTools, agentWriteRules, type RunnerConfig } from '../config.js'
+import { AGENT_ALLOWED_TOOLS, AGENT_DISALLOWED_TOOLS, AGENT_MOCK_RULES, AGENT_OUT_RULES, RUNNER_ONLY_TOOL_RULES, RUNNER_SECRET_DENIALS, agentFileTools, agentGitDenials, agentInfraChangeTools, agentKnowledgeTools, agentWebTools, agentWriteRules, type RunnerConfig } from '../config.js'
 import { claudeStream, type ClaudeResultEvent } from '../session.js'
 import { CODE_GIT_DENIALS, codeDenials, deniedCalls } from '../build-tools.js'
 import { installGitGuard } from '../git-guard.js'
@@ -253,7 +253,7 @@ export function claudeExecutor(
         '--disallowedTools',
         // The supervisor's tool is Claude Code's to call, never the agent's (Claude Code still asks it about prompts).
         // The baseline's cache is read-only to the agent (the files are 0400 too).
-        ...new Set([...tools.disallowed, ...RUNNER_ONLY_TOOL_RULES(), ...readOnly, ...(isolated && baseline ? readOnlyRules(baseline.dir) : []), ...(supervisor ? [`mcp__${supervisor.server}`] : [])]),
+        ...new Set([...tools.disallowed, ...RUNNER_ONLY_TOOL_RULES(), ...RUNNER_SECRET_DENIALS(cfg as Pick<RunnerConfig, 'infra'>), ...readOnly, ...(isolated && baseline ? readOnlyRules(baseline.dir) : []), ...(supervisor ? [`mcp__${supervisor.server}`] : [])]),
         // A workflow step's in/ and out/ sit next to the worktree, never in it (nothing there is committed).
         ...(input.extraDirs ?? []).flatMap((d) => ['--add-dir', d.path]),
         '--permission-mode',

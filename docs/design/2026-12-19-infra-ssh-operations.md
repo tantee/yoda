@@ -1,6 +1,9 @@
 # Server operations over SSH: keep the keys, plan with AI, run and log through Yoda (proposal)
 
-Status: **proposal, waiting for the owner's decisions (§15).** No code yet. Based on main at 1.100.3.
+Status: **approved 2026-12-19, all decisions O1–O16 as recommended (option a). Phase 1 (vault, host key pinning,
+read-only fact runs, server profiles) shipped in 1.101.0**; runbook: [operations.md §8l](../operations.md#8l-server-operations-over-ssh-11010).
+Phases 2–4 (plans, approvals and runs that change servers; short-lived certificates) are still to come. Based on main
+at 1.100.3.
 
 Owner request (2026-12-19): "Extend the infrastructure management to keep SSH keys and credentials. Use cases: help
 to apt update/upgrade on all servers; dcm4chee is installed on a server with docker compose, and we want to upgrade it
@@ -207,7 +210,8 @@ its site that is online and advertises `infra:ssh`.
 **The step bundle.** When a step may run, core gives the runner: the approved plan, its hash and the approvals,
 the step(s) for its hosts, the host pins, and the sealed credentials those hosts need. The runner checks the plan
 hash against what it fetched before the dry run (`base_changed` if the facts moved), opens the credential, starts a
-per-step `ssh-agent` (`ssh-add -t <step timeout>`), runs, kills the agent and overwrites the buffers. Connection
+per-step `ssh-agent` (`ssh-add -t <step timeout>`), runs, kills the agent and drops its references to the value (a
+JavaScript string cannot be overwritten in place; the value lives only in the runner's memory for the job). Connection
 options are fixed by the runner: `IdentitiesOnly=yes`, `ForwardAgent=no`, `ForwardX11=no`, `ControlMaster` per
 step only, `BatchMode=yes`, `ConnectTimeout=10`.
 
@@ -627,7 +631,27 @@ or accepts a credential. Runner tools for agents on staff runners are unchanged:
 
 - **O1. Where credentials are kept** (changes approved D3). (a) Sealed in the browser to each infra runner of the site;
   core stores ciphertext it cannot open; (b) encrypted with core's master key like other secret settings (simpler,
-  but a core compromise opens them); (c) an external Vault required. **Recommended: (a).**
+  but a core compromise opens them); (c) an external Vault required. **Recommended: (a).** *Accepted risk (security
+  review of #205):* (a) protects against database dumps, backups and reads of core's storage, not against an attacker
+  in control of core, who can serve a modified portal that sends a typed value before sealing. Runners seal only to
+  their own key and the peers listed in their local `infra.sshPeers`, and check each fingerprint against its key, so
+  such a core cannot have existing credentials re-sealed to a key of its own; the browser checks fingerprints too.
+  *Passwords (security re-review of #205, N1):* core chooses a host's address and its host key pin, so a password
+  alone would go wherever core points it. A password or sudo password is therefore sealed together with the hosts it
+  may go to (address, port, user and the fingerprint of the host key a vault manager confirmed), shown to the manager
+  when sealing; runners refuse to use it unless the host they connect to, and the key ssh insists on, is on that
+  sealed list, so a core taken over *after* authorization cannot redirect it. What stays open (security re-review 2,
+  P1/P2): the hosts, addresses and fingerprints offered when authorizing come from core, so a core that controls only
+  its database can repoint a host at its own machine with its own pin and offer it for authorization; the portal ticks
+  nothing in advance, marks hosts new to the browser or changed since it last sealed, and asks for an explicit
+  comparison with the server (`ssh-keygen -lf` on its console), but a manager who ticks without comparing seals the
+  password for that machine. A core that also controls its code or the portal bundle can take a typed value before
+  sealing, or seal for other hosts than it shows. Core can serve an older copy (a wider host list) to a runner that
+  never opened the newer one; runners refuse a generation older than one they have opened, so withdrawing a host for
+  certain means changing the password. Root on a host a password is authorized for sees it. A fingerprint scanned and
+  signed by the runner (not core's record) would need a runner signing key and is left for a later phase. Key credentials are not exposed by where core points them (public-key login does not disclose the key), though
+  core can still point a key login at a machine of its choosing and get false facts back. Imported passwords are
+  transitional: generated keys with sudo `none` or `nopasswd` are preferred.
 - **O2. Who runs commands** (extends D4). (a) Infra runners per site, plain code with no AI model, outbound to core;
   core and staff runners never; (b) core over SSH directly. **Recommended: (a).**
 - **O3. Kind of credential.** (a) Yoda generates a dedicated key per site for a dedicated `yoda-ops` user, restricted

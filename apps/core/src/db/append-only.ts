@@ -36,4 +36,6 @@ export const NO_TRUNCATE = [
   'certification_revocations',
   'hr_rollovers',
   'mandatory_sittings',
+  // server operations audit (0110, 1.101.0)
+  'infra_ops_audit',
 ] as const

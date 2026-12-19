@@ -154,6 +154,11 @@ const KINDS: Record<string, { kind: string; generic: string }> = {
   search_knowledge: { kind: 'knowledge', generic: 'ค้นในคลังความรู้' },
   project_context: { kind: 'project', generic: 'ดูข้อมูลโครงการ' },
   infra_status: { kind: 'infra', generic: 'ดูโครงสร้างพื้นฐาน' },
+  // Server operations (1.101.0).
+  find_servers: { kind: 'infra', generic: 'ค้นหาเครื่องเซิร์ฟเวอร์' },
+  server_profile: { kind: 'infra', generic: 'อ่านข้อมูลเครื่อง' },
+  gather_server_facts: { kind: 'infra', generic: 'สำรวจเครื่อง (อ่านอย่างเดียว)' },
+  propose_server_note: { kind: 'note', generic: 'เตรียมบันทึกของเครื่อง' },
   my_todo: { kind: 'work', generic: 'ดูงานที่ต้องทำ' },
   project_status: { kind: 'project', generic: 'ดูสถานะโครงการ' },
   work_item: { kind: 'work', generic: 'อ่านรายละเอียดงาน' },

@@ -20,7 +20,9 @@ const retireOpen = ref(false)
 const linkOpen = ref(false)
 const busy = ref(false)
 const actionError = ref('')
-const tab = ref<'facts' | 'graph' | 'history' | 'changes'>('facts')
+const tab = ref<'facts' | 'graph' | 'history' | 'changes' | 'server'>(route.query.tab === 'server' ? 'server' : 'facts')
+// การเข้าถึงเซิร์ฟเวอร์ (1.101.0): hosts and VMs only.
+const isServer = computed(() => asset.value?.kind === 'host' || asset.value?.kind === 'vm')
 const router = useRouter()
 const changeOpen = ref(false)
 // ขอเปลี่ยนแปลง (phase C): an active asset of a test-like environment, in a project the person may ask changes for.
@@ -162,6 +164,7 @@ const candidateItems = computed(() => candidates.value.map((a) => ({ value: a.id
             <v-tab value="graph" data-testid="infra-tab-graph">{{ t('infra.tabs.graph') }}</v-tab>
             <v-tab value="history">{{ t('infra.tabs.history') }}</v-tab>
             <v-tab value="changes" data-testid="infra-tab-changes">{{ t('infra.changes.history.title') }}</v-tab>
+            <v-tab v-if="isServer" value="server" data-testid="infra-tab-server">{{ t('infra.ssh.tab') }}</v-tab>
           </v-tabs>
         </template>
       </PageHeader>
@@ -250,6 +253,10 @@ const candidateItems = computed(() => candidates.value.map((a) => ({ value: a.id
 
         <v-window-item value="changes">
           <InfraChangeHistory v-if="tab === 'changes'" :asset-id="asset.id" />
+        </v-window-item>
+
+        <v-window-item v-if="isServer" value="server">
+          <InfraServerTab v-if="tab === 'server'" :asset-id="asset.id" :asset-name="asset.name" :can-edit="asset.canEdit" />
         </v-window-item>
 
         <v-window-item value="history">

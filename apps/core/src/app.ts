@@ -79,6 +79,7 @@ import { extensionRoutes } from './routes/extension.js'
 import { testEnvironmentRoutes } from './routes/test-environments.js'
 import { infraRoutes } from './routes/infra.js'
 import { infraChangeRoutes } from './routes/infra-changes.js'
+import { infraSshRoutes } from './routes/infra-ssh.js'
 import type { ProxyProbe } from './proxy-status.js'
 import type { ProxyManager } from './proxy/manager.js'
 import type { KeycloakSync } from './keycloak/sync.js'
@@ -321,6 +322,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   testEnvironmentRoutes(app)
   infraRoutes(app)
   infraChangeRoutes(app)
+  infraSshRoutes(app)
   proxyRoutes(app)
   streamRoutes(app)
   // Text-bearing uploads become `document` entries. The attachment is already committed, so a failure here

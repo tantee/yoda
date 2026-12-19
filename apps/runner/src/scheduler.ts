@@ -1,8 +1,12 @@
-import type { RunnerConfig } from './config.js'
+import { dirname } from 'node:path'
+import { configPath, defaultConfigPath, defaultSshKeyPath, otherRunnerConfigs, type RunnerConfig } from './config.js'
 import { McpToolError, type CoreClient } from './core.js'
 import type { Executor } from './executors/index.js'
 import type { CollectorDeps } from './infra/collectors.js'
 import { collectorDeps, infraLoop, stepDeps } from './infra/loop.js'
+import { fileGenerations, generationsPath } from './infra/ssh/generations.js'
+import { sshSetup, type SshJobDeps } from './infra/ssh/jobs.js'
+import { DEFAULT_TOOLS } from './infra/ssh/exec.js'
 import type { StepDeps } from './infra/apply.js'
 import { EXIT_ENVIRONMENT, Slots, startLoop, type LoopDeps } from './loop.js'
 import { shortError } from './work.js'
@@ -21,6 +25,31 @@ export type InstanceDeps = {
   collectors?: (cfg: RunnerConfig) => CollectorDeps
   /** Infra change steps (tests pass fakes). */
   steps?: (cfg: RunnerConfig) => StepDeps
+  /** SSH jobs (tests pass fakes); by default the runner's own key file and the system's ssh tools. */
+  ssh?: (cfg: RunnerConfig, core: CoreClient, log: (l: string) => void) => Promise<SshJobDeps | undefined>
+}
+
+/** Sets up SSH jobs when `infra.ssh` is on: the sealing key, registered with core. A failure leaves SSH off and is logged. */
+async function defaultSsh(cfg: RunnerConfig, core: CoreClient, log: (l: string) => void): Promise<SshJobDeps | undefined> {
+  if (!cfg.infra?.ssh) return undefined
+  // The SSH runner is the only runner of its OS user (M4/N6): another runner's work could read the sealing key file.
+  const keyFile = cfg.infra.sshKeyFile ?? defaultSshKeyPath(cfg.name)
+  const active = configPath(process.env)
+  const others = otherRunnerConfigs(active, [dirname(defaultConfigPath()), dirname(active), dirname(keyFile)])
+  if (others.length) {
+    log(`yoda-runner: ssh jobs are off: other runner config files for this OS user (${others.join(', ')}); run the SSH runner as its own OS user (runbook 8l)`)
+    return undefined
+  }
+  try {
+    const key = await sshSetup(core, keyFile, log)
+    // What this runner will seal to besides its own key (N3): after a runner is removed, take it out here too.
+    const peers = cfg.infra.sshPeers
+    log(`yoda-runner: ssh peers (infra.sshPeers): ${peers.length ? peers.join(', ') : 'none (seals only to its own key)'}`)
+    return { key, tools: DEFAULT_TOOLS, parallel: cfg.infra.sshParallel, peers, log, generations: fileGenerations(generationsPath(keyFile)) }
+  } catch (err) {
+    log(`yoda-runner: ssh jobs are off: ${err instanceof McpToolError ? err.message : shortError(err)}`)
+    return undefined
+  }
 }
 
 const defaultSleep = (ms: number, signal?: AbortSignal) =>
@@ -68,7 +97,8 @@ export async function runInstances(deps: InstanceDeps): Promise<number> {
     try {
       // An infra runner works no tasks: it collects its sources instead (core gives it only the collector tools).
       if (await core.isInfraRunner()) {
-        return await infraLoop({ cfg, core, collectors: deps.collectors?.(cfg) ?? collectorDeps(cfg, process.env), steps: deps.steps?.(cfg) ?? stepDeps(cfg, process.env), log, signal, sleep })
+        const ssh = await (deps.ssh ?? defaultSsh)(cfg, core, log)
+        return await infraLoop({ cfg, core, collectors: deps.collectors?.(cfg) ?? collectorDeps(cfg, process.env), steps: deps.steps?.(cfg) ?? stepDeps(cfg, process.env), ssh, log, signal, sleep })
       }
       log(`yoda-runner: polling ${cfg.coreUrl} every ${cfg.pollSeconds} s (up to ${cfg.maxConcurrent} at once)`)
       const code = await startLoop({ cfg, core, executor: deps.executor(cfg), log, signal, slots, sleep: deps.sleep, now: deps.now })

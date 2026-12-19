@@ -45,7 +45,8 @@ const kindItems = computed(() => opts(RunnerKind.options, 'runners.kind'))
 const accountItems = computed(() => opts(AccountType.options, 'runners.accountType'))
 // An infra runner collects infrastructure facts only (infra assets §6.5); other runners never get that capability.
 // With `infra-apply` (phase C) it also runs approved infra changes on test-like environments.
-const infraCap = (c: string) => c === 'infra' || c === 'infra-apply'
+// With `infra-ssh` (1.101.0) it runs server operations over SSH for its site.
+const infraCap = (c: string) => c === 'infra' || c === 'infra-apply' || c === 'infra-ssh'
 watch(kind, (k) => {
   if (k === 'infra') {
     capabilities.value = ['infra']

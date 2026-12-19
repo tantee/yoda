@@ -286,6 +286,10 @@ describe('agent tool lists', () => {
       timeoutSeconds: 30,
       apply: false,
       stepSeconds: 30,
+      ssh: false,
+      sshSeconds: 15,
+      sshParallel: 4,
+      sshPeers: [],
     })
     // Every credential lists where it may be sent.
     expect(RunnerConfig.safeParse({ ...base, infra: { credentials: { 'pve-ro': { env: 'PVE_TOKEN' } } } }).success).toBe(false)
