@@ -1,4 +1,5 @@
 import {
+  UnitFilterQuery,
   ReviewCommentList,
   ReviewCommentQuery,
   SendReviewCommentsInput,
@@ -25,6 +26,7 @@ import type { FastifyInstance } from 'fastify'
 import { eq } from 'drizzle-orm'
 import { z } from 'zod'
 import { workItems } from '../db/schema.js'
+import { projectsOfUnit, todoOfProjects } from '../projects/owner-unit.js'
 import { notFound, requireSignedIn, requireStaff } from '../auth/plugin.js'
 import { requireDirectStart } from '../requests/service.js'
 import { getDiscussion } from '../discussions/queries.js'
@@ -258,7 +260,10 @@ export function workRoutes(app: FastifyInstance): void {
 
   app.get('/me/todo', async (request) => {
     requireStaff(request)
-    return getTodo(db(), request.me)
+    // 1.110.0: `?unit=` keeps the rows of projects owned by that unit or one of its sub-units.
+    const { unit } = UnitFilterQuery.parse(request.query ?? {})
+    const todo = await getTodo(db(), request.me)
+    return unit ? todoOfProjects(todo, await projectsOfUnit(db(), unit)) : todo
   })
 
   // Staff, or anyone for a REQUESTER task assigned to them (getTask applies the same rule, 404 otherwise).

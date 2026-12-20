@@ -2,6 +2,7 @@
 import type { DepartmentStatus, Project, ProjectListItem } from '@yoda/shared'
 import { useDisplay } from 'vuetify'
 import { projectName, projectRows, SHARED_SPACE_ICON } from '~/utils/projects'
+import { unitOptions } from '~/utils/ownerUnits'
 
 const { t, locale } = useI18n()
 const { me } = useMe()
@@ -17,21 +18,29 @@ const error = ref('')
 const loadFailure = ref<unknown>(null)
 const createError = ref('')
 const dialog = ref(false)
-const form = reactive({ name: '', description: '' })
+const form = reactive({ name: '', description: '', ownerUnitId: null as string | null })
 const tab = ref<'active' | 'archived'>('active')
+// 1.110.0: the unit filter (sub-units included), remembered per person on this browser.
+const { unit, ready: unitReady, units } = useUnitFilter('projects')
+const { mine: myUnit } = useOrgUnits()
+const createUnits = computed(() => unitOptions(units.value, locale.value, { openOnly: true }))
 
+let seq = 0
 async function load() {
+  const mine = ++seq
   try {
     // Health and counts come from the department status; the list still shows without it.
     const [list, s] = await Promise.all([
-      api<ProjectListItem[]>('/projects'),
+      api<ProjectListItem[]>('/projects', { query: unit.value ? { unit: unit.value } : {} }),
       api<DepartmentStatus>('/status').catch(() => null),
     ])
+    if (mine !== seq) return
     projects.value = list
     status.value = s
     loaded.value = true
     error.value = ''
   } catch (e) {
+    if (mine !== seq) return
     error.value = t(errorKey(e))
     loadFailure.value = e
   }
@@ -40,7 +49,7 @@ async function load() {
 async function create() {
   createError.value = ''
   try {
-    const p = await api<Project>('/projects', { method: 'POST', body: { name: form.name, description: form.description } })
+    const p = await api<Project>('/projects', { method: 'POST', body: { name: form.name, description: form.description, ownerUnitId: form.ownerUnitId } })
     dialog.value = false
     form.name = ''
     form.description = ''
@@ -54,14 +63,20 @@ const rows = computed(() => projectRows(projects.value, status.value?.projects ?
 const shown = computed(() => rows.value[tab.value])
 const pms = (p: ProjectListItem) => (p.pmNames.length ? p.pmNames.join(', ') : t(p.kind === 'shared' ? 'shared.noCoordinator' : 'projects.list.noPm'))
 
-onMounted(load)
+// The create dialog starts on the creator's own unit.
+watch(dialog, (open) => {
+  if (open && !form.name && !form.description) form.ownerUnitId = myUnit.value
+})
+watch(unitReady, (ok) => ok && load())
+watch(unit, () => unitReady.value && load())
 </script>
 
 <template>
   <div>
     <PageHeader :title="t('projects.title')">
-      <template v-if="me?.isAdmin" #actions>
-        <v-btn color="primary" prepend-icon="mdi-plus" data-testid="create-project" @click="dialog = true">{{ t('projects.create') }}</v-btn>
+      <template #actions>
+        <ProjectUnitFilter v-model="unit" :units="units" />
+        <v-btn v-if="me?.isAdmin" color="primary" prepend-icon="mdi-plus" data-testid="create-project" @click="dialog = true">{{ t('projects.create') }}</v-btn>
       </template>
       <template v-if="loaded && rows.archived.length" #tabs>
         <v-tabs v-model="tab" density="compact" color="primary" data-testid="projects-tabs">
@@ -76,11 +91,12 @@ onMounted(load)
     <EmptyState
       v-else-if="!shown.length"
       icon="mdi-folder-outline"
-      :title="tab === 'archived' ? t('projects.list.emptyArchived') : t('projects.empty')"
-      :text="tab === 'archived' ? undefined : t('projects.list.emptyText')"
+      :title="unit ? t('units.emptyFiltered') : tab === 'archived' ? t('projects.list.emptyArchived') : t('projects.empty')"
+      :text="unit ? t('units.emptyFilteredText') : tab === 'archived' ? undefined : t('projects.list.emptyText')"
       data-testid="projects-empty"
     >
-      <v-btn v-if="me?.isAdmin && tab === 'active'" color="primary" prepend-icon="mdi-plus" @click="dialog = true">{{ t('projects.create') }}</v-btn>
+      <v-btn v-if="unit" variant="tonal" prepend-icon="mdi-filter-remove-outline" data-testid="unit-filter-clear" @click="unit = null">{{ t('units.clear') }}</v-btn>
+      <v-btn v-else-if="me?.isAdmin && tab === 'active'" color="primary" prepend-icon="mdi-plus" @click="dialog = true">{{ t('projects.create') }}</v-btn>
     </EmptyState>
 
     <v-card v-else data-testid="projects-list">
@@ -101,6 +117,7 @@ onMounted(load)
               <v-icon v-if="r.project.kind === 'shared'" :icon="SHARED_SPACE_ICON" size="18" color="primary" class="mr-1" aria-hidden="true" />
               <NuxtLink :to="`/projects/${r.project.id}`" class="row-link">{{ projectName(r.project, locale) }}</NuxtLink>
               <v-chip v-if="r.project.kind === 'shared'" size="x-small" color="primary" variant="tonal" class="ml-2" data-testid="shared-chip">{{ t('shared.chip') }}</v-chip>
+              <ProjectUnitChip :unit="r.project.ownerUnit" class="ml-2" />
               <div v-if="r.project.description" class="projects-table__desc text-caption text-medium-emphasis">{{ r.project.description }}</div>
             </td>
             <td>
@@ -125,6 +142,7 @@ onMounted(load)
             <v-chip v-if="r.project.kind === 'shared'" size="x-small" color="primary" variant="tonal">{{ t('shared.chip') }}</v-chip>
             <StatusHealthChip v-if="r.status" :health="r.status.health" />
           </div>
+          <ProjectUnitChip v-if="r.project.ownerUnit" :unit="r.project.ownerUnit" class="mt-1" />
           <div v-if="r.project.description" class="projects-table__desc text-caption text-medium-emphasis">{{ r.project.description }}</div>
           <div class="projects-stack__meta text-caption text-medium-emphasis">
             <span><v-icon icon="mdi-account-tie-outline" size="14" aria-hidden="true" /> {{ pms(r.project) }}</span>
@@ -139,7 +157,27 @@ onMounted(load)
     <AppDialog v-model="dialog" :title="t('projects.list.createTitle')" :dirty="!!form.name.trim() || !!form.description.trim()" data-testid="create-project-dialog">
       <v-alert v-if="createError" type="error" variant="tonal" density="compact" class="mb-3">{{ createError }}</v-alert>
       <v-text-field v-model="form.name" :label="t('projects.name')" autofocus class="mb-3" />
-      <v-textarea v-model="form.description" :label="t('projects.description')" rows="3" />
+      <v-textarea v-model="form.description" :label="t('projects.description')" rows="3" class="mb-3" />
+      <v-select
+        v-if="createUnits.length"
+        v-model="form.ownerUnitId"
+        :items="createUnits"
+        item-title="title"
+        item-value="value"
+        :label="t('units.owner')"
+        :placeholder="t('units.none')"
+        :hint="t('units.createHint')"
+        persistent-hint
+        persistent-placeholder
+        clearable
+        data-testid="create-project-unit"
+      >
+        <template #item="{ props: itemProps, item }">
+          <v-list-item v-bind="itemProps" :title="undefined" :style="{ paddingInlineStart: `${16 + item.raw.depth * 16}px` }">
+            <span>{{ item.raw.title }}</span><span class="text-caption text-medium-emphasis"> · {{ item.raw.code }}</span>
+          </v-list-item>
+        </template>
+      </v-select>
       <template #actions>
         <v-btn variant="text" @click="dialog = false">{{ t('common.cancel') }}</v-btn>
         <v-btn color="primary" variant="flat" :disabled="!form.name.trim()" @click="create">{{ t('projects.create') }}</v-btn>

@@ -34,6 +34,11 @@ const isMember = computed(() => !!project.value?.members.some(m => m.personId ==
 const canCreate = computed(() => (isMember.value || !!me.value?.isAdmin) && project.value?.status !== 'archived')
 const isPm = computed(() => !!project.value?.members.some(m => m.personId === me.value?.id && m.roles.includes('PM')))
 const canManage = computed(() => !!me.value?.isAdmin || isPm.value)
+// 1.110.0, the owning unit: PMs and admins change it; while none is set (and HR keeps units) they see a hint.
+const unitOpen = ref(false)
+const { units: orgUnits, load: loadOrgUnits } = useOrgUnits()
+onMounted(() => loadOrgUnits())
+const unitHint = computed(() => canManage.value && !project.value?.ownerUnit && orgUnits.value.length > 0 && project.value?.status !== 'archived')
 /** Request triage (D2): with it on, only PMs and admins create work directly; other members file a request. */
 const triageOn = computed(() => project.value?.triage?.enabled !== false)
 // The shared space stays open: every staff member creates its items directly.
@@ -214,6 +219,7 @@ useLiveEvents((e) => {
           <v-chip v-if="shared" size="small" color="primary" variant="tonal" :prepend-icon="SHARED_SPACE_ICON" data-testid="shared-chip">{{ t('shared.chip') }}</v-chip>
           <StatusHealthChip v-if="status" :health="status.health" />
           <StatusChip v-if="project.status === 'archived'" kind="project" value="archived" />
+          <ProjectUnitChip :unit="project.ownerUnit" size="small" :editable="canManage && orgUnits.length > 0" @edit="unitOpen = true" />
           <span class="d-inline-flex align-center ga-1" data-testid="project-pm">
             <v-icon icon="mdi-account-tie-outline" size="16" aria-hidden="true" />
             <template v-if="shared">{{ pmNames.length ? t('shared.coordinators', { names: pmNames.join(', ') }) : t('shared.noCoordinator') }}</template>
@@ -259,6 +265,12 @@ useLiveEvents((e) => {
       </PageHeader>
       <v-alert v-if="project.status === 'archived'" type="info" variant="tonal" class="mb-4" data-testid="archived-banner">{{ t('projects.archivedBanner') }}</v-alert>
       <v-alert v-if="shared" type="info" variant="tonal" density="compact" :icon="SHARED_SPACE_ICON" class="mb-4" data-testid="shared-banner">{{ t('shared.about') }}</v-alert>
+      <v-alert v-if="unitHint" type="warning" variant="tonal" density="compact" icon="mdi-domain-plus" class="mb-4" data-testid="owner-unit-hint">
+        <div class="d-flex flex-wrap align-center ga-2">
+          <span class="flex-grow-1">{{ t('units.hint') }}</span>
+          <v-btn size="small" variant="flat" color="warning" data-testid="owner-unit-hint-set" @click="unitOpen = true">{{ t('units.set') }}</v-btn>
+        </div>
+      </v-alert>
       <v-alert v-if="moveResult" type="success" variant="tonal" density="compact" closable class="mb-4" data-testid="move-done" @click:close="moveResult = null">
         {{ t('move.done', { n: moveResult.moved.length }) }}
         <NuxtLink :to="`/projects/${moveResult.projectId}`" class="ml-1" data-testid="move-open">{{ t('move.open') }}</NuxtLink>
@@ -338,6 +350,7 @@ useLiveEvents((e) => {
         </v-window-item>
       </v-window>
 
+      <ProjectOwnerUnitDialog v-if="canManage" v-model="unitOpen" :project="project" @changed="load" />
       <ProjectMoveItemsDialog v-if="shared" v-model="moveOpen" :project-id="id" :items="movable" @moved="onMoved" />
       <WorkItemCreateDialog
         v-model="createOpen"

@@ -22,6 +22,9 @@ const CODES: Record<string, string> = {
 
 /** Some errors are told apart by their `reason` (a 409 `invalid_state`, a 400 `bad_request`). */
 const REASONS: Record<string, string> = {
+  // 1.110.0: the owning unit picked is closed, or no longer exists.
+  unit_closed: 'units.errors.closed',
+  unknown_unit: 'units.errors.unknown',
   // 1.105.0 re-review R10: the account is turned off in Yoda (Admin → People); signing in again would not help.
   account_disabled: 'errors.accountDisabled',
   // A project's own deep model (1.91.0): its provider is not listed, or is switched off or not set up.

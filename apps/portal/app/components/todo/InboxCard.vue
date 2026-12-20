@@ -6,15 +6,17 @@ import { inboxAge } from '~/utils/inbox'
  * คำขอรอคัดแยก (request triage phase A): for the people who triage, how many requests wait in each project's inbox
  * and how long the oldest has waited, each linked to the project's Requests tab. Nothing shows when none wait.
  */
+const props = defineProps<{ unit?: string | null }>()
 const { t } = useI18n()
 const api = useApi()
 const list = ref<InboxWaiting>([])
 
 async function load() {
-  // An older core without the route shows nothing.
-  list.value = await api<InboxWaiting>('/me/inbox-waiting').catch(() => list.value)
+  // An older core without the route shows nothing. 1.110.0: the to-do page's unit filter (sub-units included).
+  list.value = await api<InboxWaiting>('/me/inbox-waiting', { query: props.unit ? { unit: props.unit } : {} }).catch(() => list.value)
 }
 onMounted(load)
+watch(() => props.unit, load)
 useLiveEvents((e) => {
   if (e.type.startsWith('request.')) void load()
 }, load)

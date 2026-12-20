@@ -20,7 +20,8 @@ import {
 import { canSeeProject } from '../work/queries.js'
 
 const IdParams = z.object({ id: z.string().uuid() })
-const DirectoryQuery = z.object({ q: z.string().trim().max(200).optional() })
+/** `unit` (1.110.0): projects owned by that unit or one of its sub-units. */
+const DirectoryQuery = z.object({ q: z.string().trim().max(200).optional(), unit: z.string().uuid().optional() })
 /** For a `related` suggestion either side's PM acts; `asProjectId` says which side they act for. */
 const SideBody = z.object({ asProjectId: z.string().uuid().optional() }).default({})
 
@@ -35,8 +36,8 @@ export function relationRoutes(app: FastifyInstance): void {
 
   app.get('/directory', async (request) => {
     requireStaff(request)
-    const { q } = DirectoryQuery.parse(request.query ?? {})
-    return listDirectory(db(), request.me, q)
+    const { q, unit } = DirectoryQuery.parse(request.query ?? {})
+    return listDirectory(db(), request.me, q, { unit })
   })
 
   app.get('/directory/:id', async (request) => {
