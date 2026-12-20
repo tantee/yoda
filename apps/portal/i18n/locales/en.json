@@ -536,7 +536,8 @@
       "all": "All",
       "decisions": "Decisions",
       "confirmations": "To confirm",
-      "mine": "My tasks"
+      "mine": "My tasks",
+      "team": "Working with others"
     },
     "filterEmpty": "Nothing matches this filter",
     "filterEmptyText": "Try another tab or all projects",
@@ -602,6 +603,19 @@
       "none": "None",
       "project": "By project",
       "work": "By work item"
+    },
+    "team": {
+      "title": "Working with others",
+      "hint": "Tasks you are a teammate on; their owner hands them in",
+      "cols": {
+        "owner": "Owner · your part",
+        "news": "New since you looked"
+      },
+      "nothingNew": "Nothing new",
+      "newEvents": "{n} updates",
+      "newVersions": "{n} new versions",
+      "by": "by {names}",
+      "ownerIs": "Owner {name}"
     }
   },
   "task": {
@@ -735,6 +749,35 @@
       "openWorkspaceVersion": "Open the document, version {n}",
       "attachments": "{n} attachments",
       "earlier": "Earlier rounds ({n})"
+    },
+    "team": {
+      "title": "People on this task",
+      "count": "Teammates {n}/{max}",
+      "ownerRole": "Owner · hands it in",
+      "keptUntil": "Previous owner, on the team until {date}",
+      "noPart": "No part given yet",
+      "actionsFor": "Manage {name}",
+      "editPart": "Change their part",
+      "editPartTitle": "{name}'s part",
+      "keep": "Keep on the team",
+      "empty": "No teammates yet",
+      "emptyManage": "Add project members to help with this task. They see it under \"Working with others\".",
+      "blocked": {
+        "requester_task": "This is the requester's own task: it takes no teammates",
+        "ai_task": "The AI is doing this task. Once a person takes it over, they can add teammates",
+        "closed": "This task was handed in or closed: the team can no longer change",
+        "archived": "This project is archived"
+      },
+      "workspaceShared": "The same team as this task's workspace",
+      "addHint": "Pick a project member. They can open this task, edit its workspace, chat with the AI and comment. You stay the owner and hand it in.",
+      "part": "Their part (optional)",
+      "partPlaceholder": "e.g. please do the payment screens",
+      "leaveTitle": "Leave this task's team?",
+      "leaveHint": "It leaves your \"Working with others\" list; you can still read it as a project member.",
+      "removeHint": "What they did stays in the history. An AI turn they asked for in the workspace is stopped.",
+      "bannerTitle": "You help with this task as {owner}'s teammate",
+      "bannerText": "You can edit the workspace, chat with the AI and comment. The owner hands it in.",
+      "yourPart": "Your part:"
     }
   },
   "priority": {
@@ -919,7 +962,13 @@
       "rejected": "Task rejected",
       "text_only": "Changed whether the runner gets the files (text only / with files)",
       "sla_breached": "Past its service level",
-      "tests_overridden": "Accepted with failing tests"
+      "tests_overridden": "Accepted with failing tests",
+      "teammate_added": "Added a teammate",
+      "teammate_kept": "Kept the previous owner on the team",
+      "teammate_noted": "Changed a teammate's part",
+      "teammate_removed": "Removed a teammate",
+      "teammate_left": "A teammate left the team",
+      "team_owner_changed": "The task's owner changed (the team stays)"
     },
     "proposal": {
       "created": "Proposal awaiting confirmation",
@@ -1641,7 +1690,7 @@
       "hr_deadline": "Staff and competency deadlines",
       "hr_review": "Assessment reviews",
       "hr_result": "Assessment results",
-      "workspace_team": "Workspace teammates (added, mentioned)",
+      "workspace_team": "Teammates on tasks (added, mentioned)",
       "project_relation": "Project relations (suggested, asked to accept, ended)"
     },
     "channels": {

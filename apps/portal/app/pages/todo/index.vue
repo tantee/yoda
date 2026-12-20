@@ -110,7 +110,8 @@ const isEmpty = computed(
     !todo.value?.tasks.length &&
     !todo.value?.confirmations.length &&
     !todo.value?.proposals.length &&
-    !todo.value?.awaitingAdvance.length,
+    !todo.value?.awaitingAdvance.length &&
+    !todo.value?.withOthers?.length,
 )
 const projects = computed(() => (todo.value ? todoProjects(todo.value) : []))
 // A project that dropped out of the list (its rows are done) clears the filter.
@@ -122,7 +123,7 @@ const totalCount = computed(() => (todo.value ? todoCounts(todo.value, null).all
 const view = computed(() => (todo.value ? filterTodo(todo.value, { tab: tab.value, projectId: projectId.value }) : null))
 const confirmations = computed(() => (view.value ? byPriority(view.value.confirmations) : []))
 const shownConfirmations = computed(() => visibleRows(confirmations.value, showAllConfirmations.value, CONFIRMATION_ROWS))
-const viewEmpty = computed(() => !!view.value && !view.value.decisions.length && !view.value.confirmations.length && !view.value.mine.length)
+const viewEmpty = computed(() => !!view.value && !view.value.decisions.length && !view.value.confirmations.length && !view.value.mine.length && !view.value.team.length)
 
 // "New work item": pick a project, then the usual create dialog.
 const createProjects = ref<Project[] | null>(null)
@@ -301,6 +302,18 @@ const createIsMember = computed(() => !!createProject.value?.members.some(m => m
           </div>
           <v-card data-testid="my-tasks">
             <TodoTaskRows :rows="view.mine" mode="mine" :items="todo.workItems" :stacked="stacked" :group-by="groupBy" />
+          </v-card>
+        </section>
+
+        <!-- 1.106.0: tasks I am a teammate on; their owner hands them in. -->
+        <section v-if="view.team.length" class="mb-7" aria-labelledby="todo-team-title">
+          <div class="todo-section-title">
+            <h2 id="todo-team-title" class="text-subtitle-1">{{ t('todo.team.title') }}</h2>
+            <span class="todo-count">{{ view.team.length }}</span>
+            <span v-if="!stacked" class="text-caption text-medium-emphasis">{{ t('todo.team.hint') }}</span>
+          </div>
+          <v-card data-testid="team-tasks">
+            <TodoTaskRows :rows="view.team" mode="team" :team="todo.team" :items="todo.workItems" :stacked="stacked" :group-by="groupBy" />
           </v-card>
         </section>
       </template>

@@ -57,6 +57,8 @@ import {
   requests,
   runners,
   streams,
+  taskTeammates,
+  taskTeams,
   tasks,
   workItems,
 } from '../db/schema.js'
@@ -1694,6 +1696,14 @@ export async function unassignMemberTasks(
       reason: roles ? 'role_removed' : 'member_removed',
       payload: roles ? { personId, roles } : { personId },
     })
+  }
+  // Security review of #212, L1: no longer a member, no longer on any team of the project's tasks (a later re-add
+  // brings none of them back). Role removal keeps them: a teammate needs membership, not a role.
+  if (!roles) {
+    await tx
+      .update(taskTeammates)
+      .set({ removedAt: sql`now()`, removedReason: 'project', updatedAt: sql`now()` })
+      .where(and(eq(taskTeammates.personId, personId), isNull(taskTeammates.removedAt), inArray(taskTeammates.teamId, tx.select({ id: taskTeams.id }).from(taskTeams).where(eq(taskTeams.projectId, projectId)))))
   }
 }
 
