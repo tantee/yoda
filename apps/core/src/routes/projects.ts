@@ -178,7 +178,7 @@ async function isLastPm(tx: Tx, projectId: string, personId: string): Promise<bo
 export function projectRoutes(app: FastifyInstance): void {
   const db = () => app.deps.db
 
-  /** 1.110.0: the unit tree for the owning-unit picker and the unit filters, and the reader's own staff unit. */
+  /** 1.108.0: the unit tree for the owning-unit picker and the unit filters, and the reader's own staff unit. */
   app.get('/org-units', async (request) => {
     requireStaff(request)
     return listOrgUnits(db(), request.me)
@@ -187,7 +187,7 @@ export function projectRoutes(app: FastifyInstance): void {
   app.get('/projects', async (request) => {
     requireStaff(request)
     const me = request.me
-    // 1.110.0: `?unit=` keeps the projects owned by that unit or one of its sub-units.
+    // 1.108.0: `?unit=` keeps the projects owned by that unit or one of its sub-units.
     const { unit } = UnitFilterQuery.parse(request.query ?? {})
     const scope = unit ? await unitScope(db(), unit) : null
     // The shared space (งานส่วนกลาง) first, then by name.
@@ -207,13 +207,13 @@ export function projectRoutes(app: FastifyInstance): void {
   app.post('/projects', async (request, reply) => {
     requireAdmin(request)
     const body = ProjectCreate.parse(request.body)
-    // 1.110.0: the owning unit chosen, else the creator's own open staff unit (none without one).
-    if (body.ownerUnitId) await requireOpenUnit(db(), body.ownerUnitId)
-    const ownerUnitId = body.ownerUnitId !== undefined ? body.ownerUnitId : await openStaffUnitOf(db(), request.me.id)
-    const [row] = await db()
-      .insert(projects)
-      .values({ name: body.name, description: body.description, createdBy: request.me.id, ownerUnitId })
-      .returning()
+    // 1.108.0: the owning unit chosen, else the creator's own open staff unit (none without one).
+    const row = await db().transaction(async (tx) => {
+      if (body.ownerUnitId) await requireOpenUnit(tx, body.ownerUnitId)
+      const ownerUnitId = body.ownerUnitId !== undefined ? body.ownerUnitId : await openStaffUnitOf(tx, request.me.id)
+      const [r] = await tx.insert(projects).values({ name: body.name, description: body.description, createdBy: request.me.id, ownerUnitId }).returning()
+      return r
+    })
     if (!row) throw new Error('insert returned no row')
     return reply.status(201).send(toProject(row))
   })
@@ -445,7 +445,7 @@ export function projectRoutes(app: FastifyInstance): void {
           tx,
         )
       }
-      // 1.110.0, the owning unit: the PM or an admin; an open unit (a closed one stays only where it already was).
+      // 1.108.0, the owning unit: the PM or an admin; an open unit (a closed one stays only where it already was).
       if (patch.ownerUnitId !== undefined && patch.ownerUnitId !== (before?.ownerUnitId ?? null)) {
         if (patch.ownerUnitId) await requireOpenUnit(tx, patch.ownerUnitId)
         set.ownerUnitId = patch.ownerUnitId

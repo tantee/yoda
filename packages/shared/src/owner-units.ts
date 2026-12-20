@@ -3,7 +3,7 @@ import { z } from 'zod'
 const uuid = z.string().uuid()
 
 /**
- * 1.110.0, the project's owning unit: each project names the unit (`org_units`, the department/unit tree HR admins
+ * 1.108.0, the project's owning unit: each project names the unit (`org_units`, the department/unit tree HR admins
  * keep) that owns it. On creation it is the creator's staff unit; a PM of the project or an admin changes it. A
  * closed unit stays on the projects that name it (for history) but is not offered for new choices.
  */
@@ -34,40 +34,51 @@ export const UnitFilterQuery = z.object({ unit: uuid.optional() })
  */
 export function unitSubtree(units: readonly { id: string; parentId: string | null }[], rootId: string): Set<string> {
   if (!units.some((u) => u.id === rootId)) return new Set()
-  const children = new Map<string, string[]>()
-  for (const u of units) if (u.parentId) children.set(u.parentId, [...(children.get(u.parentId) ?? []), u.id])
+  const children = childrenOf(units)
   const out = new Set<string>([rootId])
   const queue = [rootId]
-  while (queue.length) {
-    for (const c of children.get(queue.shift()!) ?? []) {
-      if (out.has(c)) continue
-      out.add(c)
-      queue.push(c)
+  // An index instead of shift(): linear in the number of units.
+  for (let i = 0; i < queue.length; i++) {
+    for (const c of children.get(queue[i]!) ?? []) {
+      if (out.has(c.id)) continue
+      out.add(c.id)
+      queue.push(c.id)
     }
   }
   return out
 }
 
-/** Units in tree order (each parent before its children, siblings by code) with their depth, for an indented list. */
-export function unitTreeOrder<T extends { id: string; parentId: string | null; code: string }>(units: readonly T[]): { unit: T; depth: number }[] {
-  const ids = new Set(units.map((u) => u.id))
+/** Each parent's children (pushed in place: linear, not a copy per child). */
+function childrenOf<T extends { id: string; parentId: string | null }>(units: readonly T[], parentOf: (u: T) => string | null = (u) => u.parentId): Map<string | null, T[]> {
   const children = new Map<string | null, T[]>()
   for (const u of units) {
-    const parent = u.parentId && ids.has(u.parentId) && u.parentId !== u.id ? u.parentId : null
-    children.set(parent, [...(children.get(parent) ?? []), u])
+    const p = parentOf(u)
+    const list = children.get(p)
+    if (list) list.push(u)
+    else children.set(p, [u])
   }
+  return children
+}
+
+/**
+ * Units in tree order (each parent before its children, siblings by code) with their depth, for an indented list.
+ * Iterative (an explicit stack), so a deep chain of units cannot overflow the call stack.
+ */
+export function unitTreeOrder<T extends { id: string; parentId: string | null; code: string }>(units: readonly T[]): { unit: T; depth: number }[] {
+  const ids = new Set(units.map((u) => u.id))
+  const children = childrenOf(units, (u) => (u.parentId && ids.has(u.parentId) && u.parentId !== u.id ? u.parentId : null))
   for (const list of children.values()) list.sort((a, b) => a.code.localeCompare(b.code))
   const out: { unit: T; depth: number }[] = []
   const seen = new Set<string>()
-  const walk = (parent: string | null, depth: number) => {
-    for (const u of children.get(parent) ?? []) {
-      if (seen.has(u.id)) continue
-      seen.add(u.id)
-      out.push({ unit: u, depth })
-      walk(u.id, depth + 1)
-    }
+  // Pushed in reverse so the first sibling comes off the stack first.
+  const stack: { unit: T; depth: number }[] = [...(children.get(null) ?? [])].reverse().map((unit) => ({ unit, depth: 0 }))
+  while (stack.length) {
+    const next = stack.pop()!
+    if (seen.has(next.unit.id)) continue
+    seen.add(next.unit.id)
+    out.push(next)
+    for (const c of [...(children.get(next.unit.id) ?? [])].reverse()) stack.push({ unit: c, depth: next.depth + 1 })
   }
-  walk(null, 0)
   // Units only reachable through a cycle: listed last, at the top level.
   for (const u of units) if (!seen.has(u.id)) out.push({ unit: u, depth: 0 })
   return out

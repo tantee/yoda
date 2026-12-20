@@ -117,7 +117,7 @@ export const Project = z.object({
   chatAgent: ProjectChatAgent.default({ maxSteps: null, maxSeconds: null, maxTokens: null, reasoning: null }),
   /** Agentic steps for the project (1.63.0, its PM): each null = the department's; only off or lower. */
   stepAgent: ProjectStepAgent.default(PROJECT_STEP_AGENT_EMPTY),
-  /** 1.110.0: the unit that owns the project (`org_units`); null = not set yet (its PMs and admins see a hint). */
+  /** 1.108.0: the unit that owns the project (`org_units`); null = not set yet (its PMs and admins see a hint). */
   ownerUnitId: z.string().uuid().nullable().default(null),
   createdAt: z.string(),
 })
@@ -143,7 +143,7 @@ export const ProjectListItem = Project.extend({
   memberCount: z.number().int(),
   /** Time of the project's newest event; null when it has none. */
   lastActivityAt: z.string().nullable(),
-  /** 1.110.0: the owning unit, for the chip (a closed unit is still named). */
+  /** 1.108.0: the owning unit, for the chip (a closed unit is still named). */
   ownerUnit: UnitRef.nullable().default(null),
 })
 export type ProjectListItem = z.infer<typeof ProjectListItem>
@@ -151,7 +151,7 @@ export type ProjectListItem = z.infer<typeof ProjectListItem>
 export const ProjectCreate = z.object({
   name: z.string().trim().min(1).max(200),
   description: z.string().max(5000).default(''),
-  /** 1.110.0: the owning unit; left out = the creator's staff unit (none when they have none), null = none. */
+  /** 1.108.0: the owning unit; left out = the creator's staff unit (none when they have none), null = none. */
   ownerUnitId: z.string().uuid().nullable().optional(),
 })
 export type ProjectCreate = z.infer<typeof ProjectCreate>
@@ -211,7 +211,7 @@ export const ProjectPatch = z
     chatAgent: ProjectChatAgent,
     stepAgent: ProjectStepAgent,
     releaseBranches: z.boolean(),
-    /** 1.110.0: the owning unit (a PM or an admin); an open unit, or null to clear it. */
+    /** 1.108.0: the owning unit (a PM or an admin); an open unit, or null to clear it. */
     ownerUnitId: z.string().uuid().nullable(),
   })
   .partial()

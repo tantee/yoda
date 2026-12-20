@@ -809,7 +809,7 @@ async function directoryRows(db: Conn, me: Me): Promise<Directory> {
       ...p.aliases.map((a) => ({ text: a, label: a })),
       ...pkgs.map((x) => ({ text: x.name, label: `package ${x.name}` })),
       ...apiNamesOf(s).map((n) => ({ text: n, label: `GraphQL ${n}` })),
-      // 1.110.0: the owning unit's names and code find the projects it owns.
+      // 1.108.0: the owning unit's names and code find the projects it owns.
       ...(card.ownerUnit ? [card.ownerUnit.code, card.ownerUnit.nameTh, card.ownerUnit.nameEn].filter(Boolean).map((n) => ({ text: n, label: `unit ${card.ownerUnit!.code}` })) : []),
       { text: p.description, label: '' },
     ]
@@ -833,7 +833,7 @@ function score(q: string, row: DirectoryRow): { score: number; label: string | n
 
 /**
  * The project directory (D5): every active project's card for staff; unlisted ones for their members and admins.
- * `unit` (1.110.0): only projects owned by that unit or one of its sub-units.
+ * `unit` (1.108.0): only projects owned by that unit or one of its sub-units.
  *
  * `forAi`: the assistant never learns even the names of "do not send to AI" projects (as find_project): neither their
  * cards nor their names in other cards' relations or as other publishers (security review of PR #211, M1).
@@ -843,7 +843,7 @@ function score(q: string, row: DirectoryRow): { score: number; label: string | n
 export async function listDirectory(db: Conn, me: Me, query?: string, opts: { forAi?: boolean; limit?: number; sharedThread?: string; unit?: string } = {}): Promise<DirectoryCard[]> {
   const dir = await directoryRows(db, me)
   let rows = dir.rows
-  // 1.110.0: `unit` keeps the projects owned by the unit or one of its sub-units (after the visibility rules above).
+  // 1.108.0: `unit` keeps the projects owned by the unit or one of its sub-units (after the visibility rules above).
   if (opts.unit) {
     const scope = await unitScope(db, opts.unit)
     rows = rows.filter((r) => r.card.ownerUnit !== null && scope.has(r.card.ownerUnit.id))

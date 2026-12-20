@@ -20,7 +20,7 @@ const createError = ref('')
 const dialog = ref(false)
 const form = reactive({ name: '', description: '', ownerUnitId: null as string | null })
 const tab = ref<'active' | 'archived'>('active')
-// 1.110.0: the unit filter (sub-units included), remembered per person on this browser.
+// 1.108.0: the unit filter (sub-units included), remembered per person on this browser.
 const { unit, ready: unitReady, units } = useUnitFilter('projects')
 const { mine: myUnit } = useOrgUnits()
 const createUnits = computed(() => unitOptions(units.value, locale.value, { openOnly: true }))

@@ -365,7 +365,7 @@ export const projects = pgTable(
     language: jsonb('language').$type<ProjectLanguage>().notNull().default(sql`'{}'::jsonb`),
     coordinator: jsonb('coordinator').$type<ProjectCoordinator>().notNull().default(sql`'{"enabled":false,"capUsd":null,"capRunnerMinutes":null}'::jsonb`),
     /**
-     * 1.110.0: the unit (`org_units`) that owns the project: on creation the creator's staff unit, then set by a PM or
+     * 1.108.0: the unit (`org_units`) that owns the project: on creation the creator's staff unit, then set by a PM or
      * an admin (event `project.owner_unit_changed`). A closed unit stays for history; a deleted one leaves it empty.
      */
     ownerUnitId: uuid('owner_unit_id').references((): AnyPgColumn => orgUnits.id, { onDelete: 'set null' }),

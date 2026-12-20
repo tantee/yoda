@@ -269,7 +269,7 @@ export function workRoutes(app: FastifyInstance): void {
 
   app.get('/me/todo', async (request) => {
     requireStaff(request)
-    // 1.110.0: `?unit=` keeps the rows of projects owned by that unit or one of its sub-units.
+    // 1.108.0: `?unit=` keeps the rows of projects owned by that unit or one of its sub-units.
     const { unit } = UnitFilterQuery.parse(request.query ?? {})
     const todo = await getTodo(db(), request.me)
     return unit ? todoOfProjects(todo, await projectsOfUnit(db(), unit)) : todo

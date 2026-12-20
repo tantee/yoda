@@ -4,10 +4,10 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
-## 1.110.0 — 2026-12-20
+## 1.108.0 — 2026-12-20
 
 **Each project names the unit that owns it.** Projects now carry an owning unit from the department's unit tree
-(`org_units`, the units HR admins keep under Admin → People → หน่วยงาน). Migration `0118_project_owner_unit` (one column
+(`org_units`, the units HR admins keep under Admin → People → หน่วยงาน). Migration `0116_project_owner_unit` (one column
 on `projects`, `owner_unit_id`, set to null when a unit is deleted, and a backfill); no runner change.
 
 - **The default.** A new project gets its creator's unit (the unit on their staff record, while that unit is open):
@@ -25,12 +25,14 @@ on `projects`, `owner_unit_id`, set to null when a unit is deleted, and a backfi
   already sees: unlisted projects stay with their members and admins, and `find_projects` still never names a "do not
   send to AI" project. Directory search also matches a unit's name or code, and `find_projects` cards name the unit.
 - **`GET /org-units`** (staff): the unit tree for the picker and the filters, closed units flagged, and the reader's own
-  open unit.
-- **Upgrade note: the backfill.** The migration sets the unit of every project whose PMs all have a staff record in
-  the same open unit. A project with PMs in different units, a PM without a staff record, a closed unit or no PM stays
+  open unit. Units belong to the staff directory, so with the staff module off the list is empty, no new project gets
+  a default unit and the backfill fills in none; with it on, staff see unit codes and names, never who is in a unit.
+  The default unit and the backfill use only active staff records (not people who have left).
+- **Upgrade note: the backfill.** The migration sets the unit of every project whose PMs all have an active staff
+  record in the same open unit. A project with PMs in different units, a PM without a staff record, a closed unit or no PM stays
   empty; its PMs and admins see a note on the project page (*โครงการนี้ยังไม่มีหน่วยงานเจ้าของ*) until it is set.
-  Guides: [staff](docs/guides/staff.md#the-unit-that-owns-a-project-110),
-  [ภาษาไทย](docs/guides/staff.th.md), [admin](docs/guides/admin.md#the-unit-that-owns-each-project-110).
+  Guides: [staff](docs/guides/staff.md#the-unit-that-owns-a-project-108),
+  [ภาษาไทย](docs/guides/staff.th.md), [admin](docs/guides/admin.md#the-unit-that-owns-each-project-108).
 
 ## 1.107.0 — 2026-12-20
 

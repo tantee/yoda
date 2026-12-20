@@ -1421,7 +1421,7 @@ package or address, the suggestion and the directory card say so. Check with bot
 Coming in later releases: sending a requirement to another project and waiting on it, asking another project's
 team, and plans that span projects.
 
-### The unit that owns a project (1.110)
+### The unit that owns a project (1.108)
 
 Each project names the **unit that owns it** (*หน่วยงานเจ้าของ*), from the department's unit tree that HR admins keep
 (Admin → People → *หน่วยงาน*). It shows as a chip with a building icon on the project list, in the project page header

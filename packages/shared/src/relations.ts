@@ -255,7 +255,7 @@ export const DirectoryCard = z.object({
   /** Shown to members and admins only. */
   unlisted: z.boolean(),
   member: z.boolean(),
-  /** 1.110.0: the unit that owns the project (null = not set). */
+  /** 1.108.0: the unit that owns the project (null = not set). */
   ownerUnit: UnitRef.nullable().default(null),
   /** Why the search found it (`package @ramathibodi/nuxt-commons`, `GraphQL type PatientAllergy`); null without a query. */
   matched: z.string().nullable(),

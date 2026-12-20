@@ -16,7 +16,7 @@ const cards = ref<DirectoryCard[] | null>(null)
 const error = ref('')
 const failure = ref<unknown>(null)
 const q = ref(typeof route.query.q === 'string' ? route.query.q : '')
-// 1.110.0: the unit filter (sub-units included), remembered per person on this browser.
+// 1.108.0: the unit filter (sub-units included), remembered per person on this browser.
 const { unit, ready: unitReady, units } = useUnitFilter('directory')
 let seq = 0
 

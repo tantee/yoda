@@ -36,7 +36,7 @@ watch(groupBy, (v) => {
 })
 const GROUP_ICONS: Record<TodoGroupBy, string> = { none: 'mdi-format-list-bulleted', project: 'mdi-folder-outline', work: 'mdi-clipboard-text-outline' }
 const CONFIRMATION_ROWS = 8
-// 1.110.0: the unit filter (sub-units included) for the rows and the request inbox card, remembered per person.
+// 1.108.0: the unit filter (sub-units included) for the rows and the request inbox card, remembered per person.
 const { unit, ready: unitReady, units } = useUnitFilter('todo')
 
 let seq = 0

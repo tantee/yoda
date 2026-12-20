@@ -1,7 +1,7 @@
 import { unitName, unitTreeOrder, type OrgUnitOption, type UnitRef } from '@yoda/shared'
 
 /**
- * 1.110.0, the project's owning unit in the portal: the chip's text, the picker's and the filter's options (the unit
+ * 1.108.0, the project's owning unit in the portal: the chip's text, the picker's and the filter's options (the unit
  * tree, indented), and the filter each person last chose per page, kept on this browser.
  */
 

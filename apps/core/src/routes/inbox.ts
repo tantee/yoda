@@ -97,7 +97,7 @@ export function inboxRoutes(app: FastifyInstance, now: () => number = Date.now):
   /** Requests waiting to be triaged in the projects `me` triages (the to-do page's card). */
   app.get('/me/inbox-waiting', async (request) => {
     requireStaff(request)
-    // 1.110.0: `?unit=` keeps the inboxes of projects owned by that unit or one of its sub-units.
+    // 1.108.0: `?unit=` keeps the inboxes of projects owned by that unit or one of its sub-units.
     const { unit } = UnitFilterQuery.parse(request.query ?? {})
     const list = await waitingCounts(db(), request.me)
     const keep = unit ? await projectsOfUnit(db(), unit) : null

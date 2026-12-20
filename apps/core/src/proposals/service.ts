@@ -341,7 +341,7 @@ async function decideProposalInner(ctx: WorkCtx, me: Me, id: string, decision: P
       const description = typeof payload.description === 'string' ? payload.description : ''
       if (!name) throw invalidState()
       // The person who accepts becomes its first PM; the one who asked hears of it (decision notification).
-      // 1.110.0: owned by the accepting PM's open staff unit (none without one); they can change it later.
+      // 1.108.0: owned by the accepting PM's open staff unit (none without one); they can change it later.
       const ownerUnitId = await openStaffUnitOf(tx, me.id)
       const [row] = await tx.insert(projects).values({ name: name.slice(0, 200), description: description.slice(0, 5000), createdBy: me.id, ownerUnitId }).returning({ id: projects.id })
       await tx.insert(projectMembers).values({ projectId: row!.id, personId: me.id, roles: ['PM'] })

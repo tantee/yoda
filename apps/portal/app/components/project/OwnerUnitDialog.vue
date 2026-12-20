@@ -3,7 +3,7 @@ import type { ProjectDetail } from '@yoda/shared'
 import { unitOptions } from '~/utils/ownerUnits'
 
 /**
- * 1.110.0: a PM of the project or an admin picks the unit that owns it (open units; the current one stays listed
+ * 1.108.0: a PM of the project or an admin picks the unit that owns it (open units; the current one stays listed
  * even when it has been closed since). The change is recorded on the project's timeline.
  */
 const open = defineModel<boolean>({ default: false })

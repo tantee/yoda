@@ -3,7 +3,7 @@ import type { UnitRef } from '@yoda/shared'
 import { unitLabel } from '~/utils/ownerUnits'
 
 /**
- * 1.110.0: the unit that owns a project, as a chip (its code in the tooltip; a closed unit says so). `editable` (a PM
+ * 1.108.0: the unit that owns a project, as a chip (its code in the tooltip; a closed unit says so). `editable` (a PM
  * of the project or an admin) makes it a button that asks to change it, and shows "set the unit" while none is set.
  */
 const props = withDefaults(defineProps<{ unit: UnitRef | null, editable?: boolean, size?: 'x-small' | 'small' }>(), { editable: false, size: 'x-small' })

@@ -59,7 +59,7 @@ export async function moveWorkItems(
   let targetId = input.projectId ?? null
   if (input.newProject) {
     if (!me.isAdmin) throw forbidden()
-    // 1.110.0: the owning unit chosen, else the creator's open staff unit (they become its PM).
+    // 1.108.0: the owning unit chosen, else the creator's open staff unit (they become its PM).
     const chosen = input.newProject.ownerUnitId
     if (chosen) await requireOpenUnit(tx, chosen)
     const ownerUnitId = chosen !== undefined ? chosen : await openStaffUnitOf(tx, me.id)

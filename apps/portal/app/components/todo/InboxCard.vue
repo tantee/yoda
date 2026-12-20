@@ -12,7 +12,7 @@ const api = useApi()
 const list = ref<InboxWaiting>([])
 
 async function load() {
-  // An older core without the route shows nothing. 1.110.0: the to-do page's unit filter (sub-units included).
+  // An older core without the route shows nothing. 1.108.0: the to-do page's unit filter (sub-units included).
   list.value = await api<InboxWaiting>('/me/inbox-waiting', { query: props.unit ? { unit: props.unit } : {} }).catch(() => list.value)
 }
 onMounted(load)

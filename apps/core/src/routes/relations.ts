@@ -20,7 +20,7 @@ import {
 import { canSeeProject } from '../work/queries.js'
 
 const IdParams = z.object({ id: z.string().uuid() })
-/** `unit` (1.110.0): projects owned by that unit or one of its sub-units. */
+/** `unit` (1.108.0): projects owned by that unit or one of its sub-units. */
 const DirectoryQuery = z.object({ q: z.string().trim().max(200).optional(), unit: z.string().uuid().optional() })
 /** For a `related` suggestion either side's PM acts; `asProjectId` says which side they act for. */
 const SideBody = z.object({ asProjectId: z.string().uuid().optional() }).default({})

@@ -3,7 +3,7 @@ import { unitOptions } from '~/utils/ownerUnits'
 import type { OrgUnitOption } from '@yoda/shared'
 
 /**
- * 1.110.0: the unit filter of the project list, the directory and the to-do list: one unit, its sub-units included
+ * 1.108.0: the unit filter of the project list, the directory and the to-do list: one unit, its sub-units included
  * (the server walks the tree). Hidden while the department keeps no units.
  */
 const model = defineModel<string | null>({ default: null })

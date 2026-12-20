@@ -4,12 +4,12 @@ import { unitSubtree, unitTreeOrder } from '@yoda/shared'
 import { and, eq, sql } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { events, orgUnits, projectMembers, projects, projectSurfaces, staffProfiles } from '../src/db/schema.js'
+import { departmentSettings, events, orgUnits, projectMembers, projects, projectSurfaces, staffProfiles } from '../src/db/schema.js'
 import { todoOfProjects } from '../src/projects/owner-unit.js'
 import { resetDb, testDb } from './helpers.js'
 import { auth, login, makeApp, type Who } from './support.js'
 
-/** 1.110.0, the project's owning unit: the default on creation, who changes it, the sub-unit filter and the backfill. */
+/** 1.108.0, the project's owning unit: the default on creation, who changes it, the sub-unit filter and the backfill. */
 
 let app: FastifyInstance
 let admin: Who
@@ -35,8 +35,19 @@ async function tree() {
 }
 
 let staffSeq = 0
-async function staffIn(who: Who, unitId: string | null) {
-  await (await testDb()).insert(staffProfiles).values({ employeeId: `E${++staffSeq}`, displayName: `staff ${staffSeq}`, personId: who.id, orgUnitId: unitId })
+async function staffIn(who: Who, unitId: string | null, left = false) {
+  await (await testDb())
+    .insert(staffProfiles)
+    .values({ employeeId: `E${++staffSeq}`, displayName: `staff ${staffSeq}`, personId: who.id, orgUnitId: unitId, ...(left ? { employment: 'left', leftOn: '2026-11-30' } : {}) })
+}
+const staffModule = async (on: boolean) => (await testDb()).update(departmentSettings).set({ staffModule: on }).where(eq(departmentSettings.id, 1))
+const backfill = async () => {
+  const statements = readFileSync(new URL('../drizzle/0116_project_owner_unit.sql', import.meta.url), 'utf8')
+    .split('--> statement-breakpoint')
+    .map((s) => s.trim())
+    .filter((s) => s.includes('UPDATE "projects"'))
+  expect(statements).toHaveLength(1)
+  await (await testDb()).execute(sql.raw(statements[0]!))
 }
 
 async function create(who: Who, body: Record<string, unknown> = {}): Promise<ProjectDetail> {
@@ -56,6 +67,8 @@ const ownerOf = async (id: string) => (await (await testDb()).select({ u: projec
 describe('the project owning unit', () => {
   beforeEach(async () => {
     await resetDb(await testDb())
+    // The units are HR's: they show only with the staff module on (review of PR #218, L1).
+    await staffModule(true)
     app = await makeApp()
     admin = await login(app, 'boss')
     pm = await login(app, 'pm', { staff: true })
@@ -213,18 +226,20 @@ describe('the project owning unit', () => {
     expect(kept.team).toEqual({})
   })
 
-  it('the 0118 backfill sets a unit only when every PM has a staff record in the same open unit', async () => {
+  it('the 0116 backfill sets a unit only when every PM has an active staff record in the same open unit', async () => {
     const u = await tree()
     const db = await testDb()
     const pm2 = await login(app, 'pm2', { staff: true })
     const pm3 = await login(app, 'pm3', { staff: true })
     const pmNoRecord = await login(app, 'pm4', { staff: true })
     const pmOld = await login(app, 'pm5', { staff: true })
+    const pmLeft = await login(app, 'pm6', { staff: true })
     await staffIn(pm, u.itDev)
     await staffIn(pm2, u.itDev)
     await staffIn(pm3, u.lab)
     await staffIn(pmOld, u.old)
     await staffIn(dev, u.lab)
+    await staffIn(pmLeft, u.itDev, true)
     const make = async (name: string, members: [Who, string[]][]) => {
       const [p] = await db.insert(projects).values({ name }).returning()
       for (const [who, roles] of members) await db.insert(projectMembers).values({ projectId: p!.id, personId: who.id, roles })
@@ -236,14 +251,17 @@ describe('the project owning unit', () => {
     const closed = await make('a closed unit', [[pmOld, ['PM']]])
     const noPm = await make('no PM', [[dev, ['DEV']]])
     const kept = await make('already set', [[pm, ['PM']]])
+    // L2: a PM who has left counts as one without a record.
+    const withLeft = await make('a PM who has left', [[pm, ['PM']], [pmLeft, ['PM']]])
+    const onlyLeft = await make('only a PM who has left', [[pmLeft, ['PM']]])
     await db.update(projects).set({ ownerUnitId: u.lab }).where(eq(projects.id, kept))
 
-    const statements = readFileSync(new URL('../drizzle/0118_project_owner_unit.sql', import.meta.url), 'utf8')
-      .split('--> statement-breakpoint')
-      .map((s) => s.trim())
-      .filter((s) => s.includes('UPDATE "projects"'))
-    expect(statements).toHaveLength(1)
-    await db.execute(sql.raw(statements[0]!))
+    // Off: nothing is filled from HR's records (L1).
+    await staffModule(false)
+    await backfill()
+    expect(await ownerOf(sameUnit)).toBeNull()
+    await staffModule(true)
+    await backfill()
 
     expect(await ownerOf(sameUnit)).toBe(u.itDev)
     expect(await ownerOf(mixed)).toBeNull()
@@ -251,5 +269,32 @@ describe('the project owning unit', () => {
     expect(await ownerOf(closed)).toBeNull()
     expect(await ownerOf(noPm)).toBeNull()
     expect(await ownerOf(kept)).toBe(u.lab)
+    expect(await ownerOf(withLeft)).toBeNull()
+    expect(await ownerOf(onlyLeft)).toBeNull()
+  })
+
+  it('with the staff module off, no unit is listed and no staff record picks a default; a creator who has left gets none', async () => {
+    const u = await tree()
+    await staffIn(admin, u.itDev)
+    await staffModule(false)
+    expect((await call(pm, 'GET', '/org-units')).json()).toEqual({ units: [], mine: null })
+    expect((await create(admin)).ownerUnitId).toBeNull()
+    await staffModule(true)
+    expect(((await call(pm, 'GET', '/org-units')).json() as OrgUnitList).units).toHaveLength(6)
+    expect((await create(admin)).ownerUnitId).toBe(u.itDev)
+    // L2: the record of someone who has left gives no default.
+    await (await testDb()).update(staffProfiles).set({ employment: 'left', leftOn: '2026-11-30' }).where(eq(staffProfiles.personId, admin.id))
+    expect((await create(admin)).ownerUnitId).toBeNull()
+    expect(((await call(admin, 'GET', '/org-units')).json() as OrgUnitList).mine).toBeNull()
+  })
+
+  it('lists a deep or wide tree in order without recursion', () => {
+    const chain = Array.from({ length: 20_000 }, (_, i) => ({ id: `c${i}`, parentId: i ? `c${i - 1}` : null, code: `C${String(i).padStart(5, '0')}` }))
+    const order = unitTreeOrder(chain)
+    expect(order).toHaveLength(20_000)
+    expect(order[19_999]).toMatchObject({ depth: 19_999 })
+    expect(unitSubtree(chain, 'c0').size).toBe(20_000)
+    const wide = [{ id: 'r', parentId: null, code: 'R' }, ...Array.from({ length: 20_000 }, (_, i) => ({ id: `w${i}`, parentId: 'r', code: `W${i}` }))]
+    expect(unitSubtree(wide, 'r').size).toBe(20_001)
   })
 })

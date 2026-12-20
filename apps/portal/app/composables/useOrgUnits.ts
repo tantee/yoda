@@ -2,7 +2,7 @@ import type { OrgUnitList } from '@yoda/shared'
 import { storedUnitFilter, unitFilterKey, type UnitFilterPage } from '~/utils/ownerUnits'
 
 /**
- * 1.110.0: the department's unit tree (`GET /org-units`), loaded once per session for the owning-unit chips, picker
+ * 1.108.0: the department's unit tree (`GET /org-units`), loaded once per session for the owning-unit chips, picker
  * and filters. `units` is empty until loaded, and when HR keeps no units (the filters then hide).
  */
 export function useOrgUnits() {

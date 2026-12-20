@@ -34,7 +34,7 @@ const isMember = computed(() => !!project.value?.members.some(m => m.personId ==
 const canCreate = computed(() => (isMember.value || !!me.value?.isAdmin) && project.value?.status !== 'archived')
 const isPm = computed(() => !!project.value?.members.some(m => m.personId === me.value?.id && m.roles.includes('PM')))
 const canManage = computed(() => !!me.value?.isAdmin || isPm.value)
-// 1.110.0, the owning unit: PMs and admins change it; while none is set (and HR keeps units) they see a hint.
+// 1.108.0, the owning unit: PMs and admins change it; while none is set (and HR keeps units) they see a hint.
 const unitOpen = ref(false)
 const { units: orgUnits, load: loadOrgUnits } = useOrgUnits()
 onMounted(() => loadOrgUnits())

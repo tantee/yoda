@@ -1092,7 +1092,7 @@ export const EventType = z.enum([
    */
   'agent_task.write_requested', 'agent_task.write_approved', 'agent_task.write_declined', 'agent_task.merge_request',
   'agent_task.write_refused', 'agent_task.pushed', 'project.agent_write_changed', 'project.infra_policy_changed',
-  /** 1.110.0: a PM or an admin changed the unit that owns the project (payload `{ from, to }`, unit ids or null). */
+  /** 1.108.0: a PM or an admin changed the unit that owns the project (payload `{ from, to }`, unit ids or null). */
   'project.owner_unit_changed',
   /**
    * Project bots (1.72.0): a PM or admin changed the bot's settings (payload `{ before, after }`, never a credential),

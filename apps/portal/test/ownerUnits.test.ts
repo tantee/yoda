@@ -5,7 +5,7 @@ import { storedUnitFilter, unitFilterKey, unitLabel, unitOptions } from '../app/
 const u = (id: string, code: string, parentId: string | null = null, closed = false): OrgUnitOption => ({ id, code, parentId, closed, nameTh: `หน่วย ${code}`, nameEn: code === 'LAB' ? '' : `Unit ${code}` })
 const units = [u('lab', 'LAB'), u('it', 'IT'), u('dev', 'IT-DEV', 'it'), u('old', 'IT-OLD', 'it', true)]
 
-describe('owning unit helpers (1.110.0)', () => {
+describe('owning unit helpers (1.108.0)', () => {
   it('keys the remembered filter per page and person, and drops a unit that no longer exists', () => {
     expect(unitFilterKey('todo', 'p1')).toBe('yoda.unitFilter.todo.p1')
     expect(unitFilterKey('todo', 'p1')).not.toBe(unitFilterKey('todo', 'p2'))
