@@ -40,5 +40,5 @@ const items = computed(() => unitOptions(props.units, locale.value))
 </template>
 
 <style scoped>
-.unit-filter { width: 240px; flex: 0 1 240px; max-width: 100%; }
+.unit-filter { width: 280px; flex: 0 1 280px; max-width: 100%; }
 </style>
