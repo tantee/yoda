@@ -58,7 +58,7 @@ const step = (id: string, kind: string, params: Record<string, unknown> = {}) =>
 
 function job(kind: 'ops_check' | 'ops_run', p: ResolvedPlan, hosts: BundleHost[], expect: Record<string, Record<string, string>> = {}): OpsJob {
   const hash = createHash('sha256').update(canonicalJson(p)).digest('hex')
-  return kind === 'ops_check' ? { id: ID(70), kind, plan: p, planHash: hash, hosts, skipped: [] } : { id: ID(70), kind, runId: ID(71), batch: 0, plan: p, planHash: hash, hosts, skipped: [], expect }
+  return kind === 'ops_check' ? { id: ID(70), kind, plan: p, planHash: hash, hosts, skipped: [] } : { id: ID(70), kind, runId: ID(71), batch: 0, plan: p, planHash: hash, hosts, skipped: [], expect, failBudget: 0 }
 }
 const sha = (t: string) => createHash('sha256').update(t).digest('hex')
 

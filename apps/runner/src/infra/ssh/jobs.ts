@@ -44,7 +44,14 @@ export type SshJobDeps = {
   stillActive?: () => Promise<boolean>
   /** The highest generation of each credential opened here; an older seal is refused (re-review 2, P2). */
   generations?: GenerationStore
+  /** Phase 3: where each ops job's full masked log is kept for 30 days (0700 folder, 0600 files). */
+  opsLogDir?: string
+  /** Phase 3: Proxmox for `vm.snapshot` (`infra.proxmoxSnapshot`, the runner's own token; core never has it). */
+  proxmox?: ProxmoxClient
 }
+
+/** A Proxmox API call with the runner's own token (`vm.snapshot`). */
+export type ProxmoxClient = (method: 'GET' | 'POST', path: string, form?: Record<string, string>) => Promise<unknown>
 
 /** A seal older than one this runner has already opened for the same credential, or another value under the same generation. */
 export class OlderGeneration extends Error {

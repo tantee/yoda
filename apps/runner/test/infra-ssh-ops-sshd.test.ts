@@ -10,7 +10,7 @@ import { planHash, runOpsJob, type OpsDeps } from '../src/infra/ssh/ops.js'
 import { tempDir } from './helpers.js'
 
 /**
- * Server operations phase 2 (1.103.0) against a real sshd in a throwaway local Debian container on 127.0.0.1 (never a
+ * Server operations phase 2 (1.103.0) and the phase 3 lock-out guard (1.107.0) against a real sshd in a throwaway local Debian container on 127.0.0.1 (never a
  * real server): the dry run and the run of apt steps, a config file written and edited with its backup and diff, and
  * the automatic rollback after a failed config test. Runs only with YODA_SSHD_TEST=1 and docker (CI's infra-sshd job).
  */
@@ -78,9 +78,10 @@ exec /usr/sbin/sshd -D -e
     tmp.remove()
   })
 
-  async function deps(progress: OpsProgressInput[]): Promise<OpsDeps> {
+  async function deps(progress: OpsProgressInput[], extra: Partial<OpsDeps> = {}): Promise<OpsDeps> {
     const { key } = await loadOrCreateRunnerKey(join(tmp.dir, 'runner-key.json'))
     return {
+      ...extra,
       key,
       tools: DEFAULT_TOOLS,
       parallel: 2,
@@ -132,12 +133,12 @@ exec /usr/sbin/sshd -D -e
   async function job(kind: 'ops_check' | 'ops_run', p: ResolvedPlan, d: OpsDeps, runN = 1, expect: Record<string, Record<string, string>> = {}): Promise<OpsJob> {
     const hosts = [await host(d)]
     const hash = planHash(p)
-    return kind === 'ops_check' ? { id: ID(60 + runN), kind, plan: p, planHash: hash, hosts, skipped: [] } : { id: ID(60 + runN), kind, runId: ID(70 + runN), batch: 0, plan: p, planHash: hash, hosts, skipped: [], expect }
+    return kind === 'ops_check' ? { id: ID(60 + runN), kind, plan: p, planHash: hash, hosts, skipped: [] } : { id: ID(60 + runN), kind, runId: ID(70 + runN), batch: 0, plan: p, planHash: hash, hosts, skipped: [], expect, failBudget: 0 }
   }
   /** A dry run, then the run with what the dry run saw (as core sends it, review of #210 M1). */
-  async function dryThenRun(p: ResolvedPlan, runN: number, between?: () => void) {
+  async function dryThenRun(p: ResolvedPlan, runN: number, between?: () => void, extra: Partial<OpsDeps> = {}) {
     const progress: OpsProgressInput[] = []
-    const d = await deps(progress)
+    const d = await deps(progress, extra)
     const check = await runOpsJob(d, await job('ops_check', p, d, runN))
     const seen: Record<string, string> = {}
     for (const r of [...progress.flatMap((x) => x.steps), ...check.steps]) if (r.expect) seen[r.stepId] = r.expect
@@ -242,5 +243,44 @@ exec /usr/sbin/sshd -D -e
     expect(all.find((s) => s.stepId === 'test')).toMatchObject({ status: 'failed' })
     expect(all.find((s) => s.phase === 'rollback')).toMatchObject({ status: 'changed' })
     expect(sh(`cat ${CONF}`)).toBe(before)
+  }, 300_000)
+
+  // Phase 3 (1.107.0): sshd changes under the lock-out guard. No systemd here, so the guard is the detached sleeper and
+  // sshd is reloaded by its pid file, as on a host without systemd.
+  const DROP_IN = '/etc/ssh/sshd_config.d/00-yoda-hardening.conf'
+
+  it('an sshd drop-in that keeps the login working: tested, written, reloaded, the guard cancelled', async () => {
+    const p = plan([step('sshd', 'ssh.config', { marker: 'hardening', block: 'MaxAuthTries 4\nX11Forwarding no' })], 8)
+    const { r, all } = await dryThenRun(p, 8, undefined, { guardSeconds: 5 })
+    expect(r.hosts[0], JSON.stringify(all.filter((s) => s.status === 'failed'))).toMatchObject({ outcome: 'ok' })
+    expect(all.find((s) => s.phase === 'run')!.note).toMatch(/a new login works/)
+    expect(sh(`cat ${DROP_IN}`)).toContain('MaxAuthTries 4')
+    // The guard is gone: no timer left to undo a good change.
+    execFileSync('sleep', ['8'])
+    expect(sh(`cat ${DROP_IN}`)).toContain('MaxAuthTries 4')
+    expect(sh(`ls /var/backups/yoda/${ID(88)}/sshd/guard.sh.pid 2>/dev/null || echo none`).trim()).toBe('none')
+  }, 300_000)
+
+  it('an sshd drop-in that locks the login out is undone by the host itself', async () => {
+    sh(`rm -f ${DROP_IN}`)
+    const p = plan([step('sshd', 'ssh.config', { marker: 'hardening', block: 'AllowUsers nobody' })], 9)
+    const { r, all } = await dryThenRun(p, 9, undefined, { guardSeconds: 5 })
+    expect(r.hosts[0]).toMatchObject({ outcome: 'failed' })
+    expect(all.find((s) => s.phase === 'run')!.note).toMatch(/the lock-out guard put it back/)
+    expect(all.find((s) => s.phase === 'rollback')).toMatchObject({ status: 'changed' })
+    expect(sh(`ls ${DROP_IN} 2>/dev/null || echo none`).trim()).toBe('none')
+    // And the login works again: a fresh dry run of a harmless step reaches the host.
+    const progress: OpsProgressInput[] = []
+    const d = await deps(progress)
+    const again = await runOpsJob(d, await job('ops_check', plan([step('hello', 'command', { command: 'true', asRoot: false })], 10), d, 30))
+    expect(again.hosts[0]).toMatchObject({ outcome: 'ok' })
+  }, 300_000)
+
+  it('refuses an sshd setting that is not hardening, before anything runs', async () => {
+    const p = plan([OpsStep.parse({ id: 'sshd', kind: 'ssh.config', params: { marker: 'x', block: 'AuthorizedKeysCommand /tmp/x' }, title: 'x', titleTh: 'x', why: 'x', rollback: 'none-needed' })], 11)
+    const progress: OpsProgressInput[] = []
+    const d = await deps(progress)
+    const r = await runOpsJob(d, await job('ops_check', p, d, 31))
+    expect(r).toMatchObject({ ok: false, error: expect.stringMatching(/sshd_setting_not_allowed/) })
   }, 300_000)
 })

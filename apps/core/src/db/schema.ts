@@ -6435,8 +6435,37 @@ export const serverRuns = pgTable(
     error: text('error'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     finishedAt: timestamp('finished_at', { withTimezone: true }),
+    /** Phase 3 (§8.3): a run (or its next batch) waiting for its maintenance window starts at this time. */
+    notBefore: timestamp('not_before', { withTimezone: true }),
+    /** Started outside the window by a PM of the hosts' projects or an admin, with a reason (audited `infra.ops.urgent`). */
+    urgentBy: uuid('urgent_by').references(() => people.id, { onDelete: 'set null' }),
+    urgentReason: text('urgent_reason'),
   },
-  (t) => [check('server_runs_status_check', sql`${t.status} in (${list(ServerRunStatus.options)})`), uniqueIndex('server_runs_plan_idx').on(t.planId)],
+  (t) => [
+    check('server_runs_status_check', sql`${t.status} in (${list(ServerRunStatus.options)})`),
+    uniqueIndex('server_runs_plan_idx').on(t.planId),
+    index('server_runs_due_idx').on(t.status, t.notBefore),
+  ],
+)
+
+/**
+ * Maintenance windows of server operations (§8.3, phase 3): per environment, or per group (a host scope tag). Set by
+ * admins and infra operators; production and shared hosts take plans only inside one (or urgently).
+ */
+export const serverOpsWindows = pgTable(
+  'server_ops_windows',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    environment: text('environment'),
+    tag: text('tag'),
+    days: integer('days').array().notNull(),
+    start: text('start').notNull(),
+    end: text('end').notNull(),
+    note: text('note').notNull().default(''),
+    createdBy: uuid('created_by').references(() => people.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [check('server_ops_windows_scope_check', sql`(${t.environment} is null) <> (${t.tag} is null)`), check('server_ops_windows_time_check', sql`${t.end} > ${t.start}`)],
 )
 
 /** Each host of a run: its batch, status and outcome. */

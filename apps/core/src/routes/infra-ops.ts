@@ -1,11 +1,12 @@
-import { ApprovePlanInput, RejectPlanInput } from '@yoda/shared'
+import { ApprovePlanInput, RejectPlanInput, StartPlanInput } from '@yoda/shared'
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { forbidden, requireStaff } from '../auth/plugin.js'
-import { canSeeHostOps } from '../infra/ssh/access.js'
+import { canManageCredentials, canSeeHostOps } from '../infra/ssh/access.js'
 import { approvePlan, expireDuePlan, pauseRun, proposePlan, recheckPlan, redactStep, rejectPlan, resumeRun, startRun, stopRun } from '../infra/ssh/ops.js'
 import { summariseRun } from '../infra/ssh/ops-summary.js'
 import { hostPlans, planView, recentPlans, runLog, runRow, runView } from '../infra/ssh/ops-views.js'
+import { addWindow, listWindows, removeWindow } from '../infra/ssh/ops-windows.js'
 import { runWork } from '../work/context.js'
 
 const IdParams = z.object({ id: z.string().uuid() })
@@ -76,8 +77,9 @@ export function infraOpsRoutes(app: FastifyInstance): void {
     requireStaff(request)
     const { id } = IdParams.parse(request.params)
     const me = request.me
+    const input = StartPlanInput.parse(request.body ?? {})
     await asPerson(me.id, (ctx) => expireDuePlan(ctx, id))
-    const runId = await asPerson(me.id, (ctx) => startRun(ctx, me, id))
+    const runId = await asPerson(me.id, (ctx) => startRun(ctx, me, id, input))
     return reply.status(201).send({ runId })
   })
 
@@ -124,6 +126,25 @@ export function infraOpsRoutes(app: FastifyInstance): void {
     const { run } = await runRow(db(), request.me, id)
     await summariseRun(app.deps, run.id)
     return runView(db(), request.me, id)
+  })
+
+  /** Maintenance windows (phase 3, §8.3): every staff member may read them; admins and infra operators set them. */
+  app.get('/infra/ops/windows', async (request) => {
+    requireStaff(request)
+    return { windows: await listWindows(db()), canManage: await canManageCredentials(db(), request.me) }
+  })
+  app.post('/infra/ops/windows', async (request, reply) => {
+    requireStaff(request)
+    const me = request.me
+    const id = await asPerson(me.id, (ctx) => addWindow(ctx, me, request.body))
+    return reply.status(201).send({ id })
+  })
+  app.delete('/infra/ops/windows/:id', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    const me = request.me
+    await asPerson(me.id, (ctx) => removeWindow(ctx, me, id))
+    return { ok: true }
   })
 
   app.get('/infra/assets/:id/plans', async (request) => {
