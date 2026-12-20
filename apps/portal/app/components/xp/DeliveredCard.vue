@@ -67,6 +67,7 @@ async function resume() {
 </template>
 
 <style scoped>
+.xp-delivered { font-style: normal; text-align: start; }
 .xp-delivered__row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .xp-delivered__icon { flex: none; width: 32px; height: 32px; border-radius: 6px; display: inline-flex; align-items: center; justify-content: center; background: rgb(var(--v-theme-success-soft)); color: rgb(var(--v-theme-success)); }
 .xp-delivered__main { flex: 1 1 200px; min-width: 0; }
