@@ -216,6 +216,19 @@ export class GitHubHost implements CodeHost {
     return this.issueOf(i)
   }
 
+  /** Open issues (not pull requests), newest first; with `search`, GitHub's issue search in the repository. */
+  async listOpenIssues(repo: HostRepoRef, q: { search: string; page: number }) {
+    const per = 20
+    if (q.search.trim()) {
+      const query = `repo:${repo.path} is:issue is:open ${q.search.trim().replace(/\s+/g, ' ').slice(0, 200)}`
+      const found = (await this.client.request<{ items: GhIssue[]; total_count: number }>('GET', `/search/issues?q=${encodeURIComponent(query)}&sort=created&order=desc&per_page=${per}&page=${q.page}`, undefined, { as: this.as(repo) })).data
+      return { items: found.items.filter((i) => !i.pull_request).map((i) => this.issueOf(i)), more: found.total_count > q.page * per }
+    }
+    // The list counts pull requests too: one more than a page says whether another page follows.
+    const list = (await this.client.request<GhIssue[]>('GET', `/repos/${enc(repo.path)}/issues?state=open&sort=created&direction=desc&per_page=${per}&page=${q.page}`, undefined, { as: this.as(repo) })).data
+    return { items: list.filter((i) => !i.pull_request).map((i) => this.issueOf(i)), more: list.length === per }
+  }
+
   async updateIssueBody(repo: HostRepoRef, n: number, body: string) {
     await this.client.request('PATCH', `/repos/${enc(repo.path)}/issues/${n}`, { body }, { as: this.as(repo) })
   }

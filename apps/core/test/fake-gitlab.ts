@@ -312,7 +312,10 @@ export class FakeGitLab {
       const q = params.get('search')
       let hits = list.filter((i) => (q === null || searchHit(q, i)) && (params.get('scope') !== 'created_by_me' || i.byBot))
       if (params.get('sort') !== 'asc') hits = [...hits].reverse()
-      return send(200, hits.slice(0, Number(params.get('per_page') ?? 20)).map(pub))
+      if (params.get('state')) hits = hits.filter((i) => i.state === params.get('state'))
+      const per = Number(params.get('per_page') ?? 20)
+      const page = Number(params.get('page') ?? 1)
+      return send(200, hits.slice((page - 1) * per, page * per).map(pub))
     }
     if (parts.length === 3 && method === 'POST') {
       if (!b.title) return send(400, { message: 'title is missing' })

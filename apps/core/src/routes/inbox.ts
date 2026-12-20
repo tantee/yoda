@@ -15,13 +15,27 @@ import {
   RequestLabelPatch,
   RequestTriageSettings,
   UnitFilterQuery,
+  RequestMerge,
+  RequestMergeDraftInput,
+  RequestSplit,
+  RequestMove,
+  RequestAssign,
+  RequestBulk,
+  RequestBulkResult,
+  RequestConvertMany,
+  RequestConvertedMany,
+  SavedViewCreate,
+  SavedViewPatch,
   type Me,
 } from '@yoda/shared'
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
-import { eq, sql } from 'drizzle-orm'
+import { and, asc, eq, sql } from 'drizzle-orm'
 import { forbidden, HttpError, notFound, requireAdmin, requireStaff } from '../auth/plugin.js'
-import { departmentSettings, people, projects, requests } from '../db/schema.js'
+import { departmentSettings, people, projectMembers, projects, requests } from '../db/schema.js'
+import { assignTriager, bulkAction, convertMany, mergeRequests, moveRequest, splitRequest, startTriage, unmergeRequest, unsplitRequest } from '../requests/consolidate.js'
+import { draftMerge, draftSplit } from '../requests/drafts.js'
+import { createView, crossInbox, deleteView, listViews, patchView } from '../requests/views.js'
 import { projectsOfUnit } from '../projects/owner-unit.js'
 import { createLabel, departmentLabels, patchLabel, projectLabels } from '../requests/labels.js'
 import { dismissLink, similaritySettings } from '../requests/similar.js'
@@ -64,6 +78,8 @@ export function inboxRoutes(app: FastifyInstance, now: () => number = Date.now):
   const db = () => app.deps.db
   const filing = new RateLimiter(INBOX_LIMITS, now)
   const asking = new RateLimiter(INBOX_LIMITS, now)
+  // Phase C: the AI's merge and split drafts are paid draft-model calls a person asks for.
+  const drafting = new RateLimiter(INBOX_LIMITS, now)
   const limit = (limiter: RateLimiter, me: Me) => {
     const r = limiter.take(me.id)
     if (!r.ok) throw new HttpError(429, { error: 'rate_limited', retryAfter: r.retryAfter })
@@ -164,6 +180,103 @@ export function inboxRoutes(app: FastifyInstance, now: () => number = Date.now):
     const { id } = IdParams.parse(request.params)
     const body = RequestConvert.parse(request.body)
     return work(request, (ctx) => convertRequest(ctx, request.me, id, body))
+  })
+
+  // -------------------------------------------------------------------------------------------------------------
+  // Phase C (1.113.0): merge and undo, split and undo, move, assign, bulk actions, convert many, the cross-project
+  // inbox, saved views
+
+  /** §9.1: the others join the primary (a triager of each). → the primary as the inbox shows it. */
+  app.post('/requests/merge', async (request) => {
+    requireStaff(request)
+    const body = RequestMerge.parse(request.body)
+    await work(request, (ctx) => mergeRequests(ctx, request.me, body))
+    return getInboxRequest(db(), request.me, body.primaryId)
+  })
+
+  /** §9.1: the AI's consolidated title and summary (draft model; 422 `no_ai` / `ai_unavailable`: the person writes it). */
+  app.post('/requests/merge/draft', async (request) => {
+    requireStaff(request)
+    const body = RequestMergeDraftInput.parse(request.body)
+    limit(drafting, request.me)
+    return draftMerge(app.deps, request.me, body.primaryId, body.otherIds)
+  })
+
+  action('unmerge', (ctx, me, id) => unmergeRequest(ctx, me, id))
+  action('split', (ctx, me, id, body) => splitRequest(ctx, me, id, RequestSplit.parse(body).parts))
+  action('unsplit', (ctx, me, id) => unsplitRequest(ctx, me, id))
+  action('move', (ctx, me, id, body) => moveRequest(ctx, me, id, RequestMove.parse(body).projectId))
+  action('assign', (ctx, me, id, body) => assignTriager(ctx, me, id, RequestAssign.parse(body).triagerId))
+  /** The board's "กำลังพิจารณา": a new request is picked up, a ready one goes back to triage. */
+  action('triage', (ctx, me, id) => startTriage(ctx, me, id))
+
+  /** §9.3: the AI's proposed parts. */
+  app.post('/requests/:id/split/draft', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    limit(drafting, request.me)
+    return draftSplit(app.deps, request.me, id)
+  })
+
+  /** §11: one action on many requests, each on its own; the answer says which were changed and why not. */
+  app.post('/requests/bulk', async (request) => {
+    requireStaff(request)
+    const body = RequestBulk.parse(request.body)
+    // One question to each requester is one ask of the person, as in the panel.
+    if (body.action.kind === 'ask') limit(asking, request.me)
+    return RequestBulkResult.parse(await bulkAction(app.deps, request.me, body))
+  })
+
+  /** §10, §9.4: one work item per request, or one work item with a phase per request. */
+  app.post('/requests/convert-many', async (request) => {
+    requireStaff(request)
+    const body = RequestConvertMany.parse(request.body)
+    return RequestConvertedMany.parse(await convertMany(app.deps, request.me, body))
+  })
+
+  /** §4.2: every inbox the caller may read, together (กล่องคำขอ). */
+  app.get('/inbox', async (request) => {
+    requireStaff(request)
+    return crossInbox(db(), request.me, ListQuery.parse(request.query).state)
+  })
+
+  /** The people who may be assigned to triage the project's requests (its PMs, BAs and QCs). */
+  app.get('/projects/:id/triagers', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    if (!(await requestAccess(db(), request.me, id)).see) throw notFound()
+    return db()
+      .select({ id: people.id, name: people.displayName, roles: projectMembers.roles })
+      .from(projectMembers)
+      .innerJoin(people, eq(people.id, projectMembers.personId))
+      .where(and(eq(projectMembers.projectId, id), sql`${projectMembers.roles} && array['PM', 'BA', 'QC']::text[]`))
+      .orderBy(asc(people.displayName))
+  })
+
+  /** §11 saved views: a project's (mine and the shared ones), or with no `projectId` mine of the cross-project inbox. */
+  app.get('/request-views', async (request) => {
+    requireStaff(request)
+    const { projectId } = z.object({ projectId: z.string().uuid().optional() }).parse(request.query ?? {})
+    return listViews(db(), request.me, projectId ?? null)
+  })
+
+  app.post('/request-views', async (request, reply) => {
+    requireStaff(request)
+    const body = SavedViewCreate.parse(request.body)
+    return reply.status(201).send(await createView(db(), request.me, body))
+  })
+
+  app.patch('/request-views/:id', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    return patchView(db(), request.me, id, SavedViewPatch.parse(request.body ?? {}))
+  })
+
+  app.delete('/request-views/:id', async (request, reply) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    await deleteView(db(), request.me, id)
+    return reply.status(204).send()
   })
 
   // -------------------------------------------------------------------------------------------------------------

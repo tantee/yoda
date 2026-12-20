@@ -1,4 +1,4 @@
-import { GitLabStatus, IssueImport, RepoDevProfileInput, RepoRoleInput, RepoLink, WorkItemCreate, WorkItemReposPut } from '@yoda/shared'
+import { GitLabStatus, IssueImport, IssueInboxImport, RepoDevProfileInput, RepoRoleInput, RepoLink, WorkItemCreate, WorkItemReposPut } from '@yoda/shared'
 import { and, eq, inArray, isNotNull, notInArray, sql } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
@@ -34,6 +34,8 @@ import { recordEvent, runWork } from '../work/context.js'
 import { canSeeProject, getWorkItemDetail } from '../work/queries.js'
 import { createWorkItem, isPmOrAdmin, lockItem } from '../work/engine.js'
 import { requireDirectStart } from '../requests/service.js'
+import { importIssuesToInbox, issuePage } from '../requests/issues.js'
+import type { HostIssue } from '../code-hosts/host.js'
 import { canManageProject } from '../projects/access.js'
 import { checkEvidenceUrl } from '../test-env/service.js'
 import { checkEnvImport } from '../projects/check-env-import.js'
@@ -359,6 +361,55 @@ export function gitlabRoutes(app: FastifyInstance): void {
       return created
     })
     return reply.status(201).send(await getWorkItemDetail(db(), me, workItemId))
+  })
+
+  /**
+   * Request triage phase C (1.113.0, D12): open issues of one of the project's repositories, 20 a page, with what Yoda
+   * already has of each (the request it was imported as, the work item that links it). Members of the project.
+   */
+  app.get('/projects/:id/repos/:repoId/issues', async (request) => {
+    requireStaff(request)
+    const { id, repoId } = RepoParams.parse(request.params)
+    const q = z.object({ search: z.string().max(200).default(''), page: z.coerce.number().int().min(1).max(50).default(1) }).parse(request.query ?? {})
+    const me = request.me
+    if (!(await canSeeProject(db(), me, id))) throw notFound()
+    const [repo] = await db().select().from(projectRepos).where(and(eq(projectRepos.id, repoId), eq(projectRepos.projectId, id)))
+    if (!repo) throw (await anyConnected(app.deps)) ? repoNotFound() : gitlabNotConnected()
+    const host = await hostForRepo(app.deps, repo)
+    if (!host?.listOpenIssues) throw gitlabNotConnected()
+    try {
+      return await issuePage(db(), repo.id, await host.listOpenIssues(repoRef(repo), q))
+    } catch (err) {
+      if (err instanceof HostError && (err.code === 'not_found' || err.code === 'forbidden')) throw repoNotFound()
+      console.warn(`repos: listing issues of repo ${repo.id} failed: ${hostFailure(err)}`)
+      throw new HttpError(502, { error: 'gitlab_unavailable' })
+    }
+  })
+
+  /** D12 "นำเข้าเป็นคำขอ": one request per issue in the project's inbox (never twice, never one a work item has). */
+  app.post('/projects/:id/import-issues-to-inbox', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    const { repoId, numbers } = IssueInboxImport.parse(request.body)
+    const me = request.me
+    if (!(await canSeeProject(db(), me, id))) throw notFound()
+    const [repo] = await db().select().from(projectRepos).where(and(eq(projectRepos.id, repoId), eq(projectRepos.projectId, id)))
+    if (!repo) throw (await anyConnected(app.deps)) ? repoNotFound() : gitlabNotConnected()
+    const host = await hostForRepo(app.deps, repo)
+    if (!host) throw gitlabNotConnected()
+    const fetched: { number: number; issue: HostIssue | null }[] = []
+    for (const n of [...new Set(numbers)]) {
+      try {
+        fetched.push({ number: n, issue: await host.getIssue(repoRef(repo), n) })
+      } catch (err) {
+        if (err instanceof HostError && (err.code === 'not_found' || err.code === 'forbidden')) fetched.push({ number: n, issue: null })
+        else {
+          console.warn(`repos: importing issue ${n} of repo ${repo.id} to the inbox failed: ${hostFailure(err)}`)
+          throw new HttpError(502, { error: 'gitlab_unavailable' })
+        }
+      }
+    }
+    return runWork(app.deps, { id: me.id, kind: 'person' }, (ctx) => importIssuesToInbox(ctx, me, id, { id: repo.id, path: repo.pathWithNamespace }, fetched))
   })
 
   app.get('/work-items/:id/code', async (request) => {

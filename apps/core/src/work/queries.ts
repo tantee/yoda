@@ -50,7 +50,7 @@ import { pendingForDecider } from '../proposals/service.js'
 import { defectView } from '../defects/view.js'
 import { sendBackCount } from './send-back.js'
 import { filesState, stepFilesOfTask } from '../runners/step-files.js'
-import { agentRuns, agentTasks, discussions, events, people, projectMembers, projects, proposals, runners, streams, tasks, toolApprovals, workflowTemplates, workItemPhases, workItems, workspaceAsks, workspaces } from '../db/schema.js'
+import { agentRuns, agentTasks, discussions, events, people, projectMembers, projects, proposals, runners, streams, tasks, toolApprovals, workflowTemplates, workItemPhases, workItemRequesters, workItems, workspaceAsks, workspaces } from '../db/schema.js'
 import { shaped } from '../response-shape.js'
 import { boundWorkspaces, designSupportOf, draftWorkspaceOf, enableKindOf, workspaceKindOf } from '../workspace/enabled.js'
 
@@ -784,6 +784,12 @@ export async function getWorkItemDetail(db: Conn, me: Me, id: string): Promise<W
     repeatStepKey: r.w.parentId ? null : (def.steps.find((s) => s.repeatPerPhase)?.key ?? null),
     phase: await phaseRef(db, r.w, def),
     workspaces: await itemWorkspaces(db, r.w, def),
+    coRequesters: await db
+      .select({ id: people.id, name: people.displayName })
+      .from(workItemRequesters)
+      .innerJoin(people, eq(people.id, workItemRequesters.personId))
+      .where(eq(workItemRequesters.workItemId, id))
+      .orderBy(asc(workItemRequesters.addedAt), asc(people.displayName)),
   }, 'WorkItemDetail')
 }
 
@@ -1012,10 +1018,20 @@ export async function getMyPendingRequests(db: Conn, me: Me): Promise<MyPendingR
   })
 }
 
-/** Work items `me` asked for (requester_id = me), newest first, in plain-language status. */
+/**
+ * Work items `me` asked for (requester_id = me) or follows as a co-requester (request triage phase C, §12.3: a request of
+ * theirs was merged into it or added to it), newest first, in plain-language status.
+ */
 export async function getMyRequests(db: Conn, me: Me): Promise<MyRequest[]> {
-  return myRequestRows(db, me, eq(workItems.requesterId, me.id))
+  return myRequestRows(db, me, mineOrCo(me))
 }
+
+/** I am the work item's requester, or one of its co-requesters. */
+const mineOrCo = (me: Me): SQL =>
+  or(
+    eq(workItems.requesterId, me.id),
+    sql`exists (select 1 from ${workItemRequesters} wr where wr.work_item_id = ${workItems.id} and wr.person_id = ${me.id})`,
+  )!
 
 async function myRequestRows(db: Conn, me: Me, where: SQL): Promise<MyRequest[]> {
   const rows = await db
@@ -1059,6 +1075,11 @@ async function myRequestRows(db: Conn, me: Me, where: SQL): Promise<MyRequest[]>
     ))
     waiting.add(a.id)
   const contacts = await names(db, rows.map((r) => r.w.ownerId))
+  const cos = await db
+    .select({ id: workItemRequesters.workItemId, n: sql<number>`count(*)::int` })
+    .from(workItemRequesters)
+    .where(inArray(workItemRequesters.workItemId, rows.map((r) => r.w.id)))
+    .groupBy(workItemRequesters.workItemId)
   return rows.map(({ w, projectName, definition }) => {
     const def = adaptDefinition(definition as WorkflowTemplateDef, w.adaptations)
     const status: RequestStatus =
@@ -1081,6 +1102,9 @@ async function myRequestRows(db: Conn, me: Me, where: SQL): Promise<MyRequest[]>
       steps: stepsOf(def, w),
       targetDate: w.targetDate,
       contactName: contacts.get(w.ownerId) ?? null,
+      coRequester: w.requesterId !== me.id,
+      // The others who asked for it: the co-requesters, and the requester when I am one of the co-requesters.
+      coRequesters: Math.max(0, (cos.find((c) => c.id === w.id)?.n ?? 0) + (w.requesterId ? 1 : 0) - 1),
     })
   })
 }
@@ -1098,7 +1122,7 @@ const REQUEST_TASK_EVENTS = ['task.created', 'task.accepted', 'task.rejected'] a
  * staff name is the contact person (the owner), as in the list.
  */
 export async function getMyRequestDetail(db: Conn, me: Me, id: string): Promise<MyRequestDetail> {
-  const [request] = await myRequestRows(db, me, and(eq(workItems.id, id), eq(workItems.requesterId, me.id))!)
+  const [request] = await myRequestRows(db, me, and(eq(workItems.id, id), mineOrCo(me))!)
   if (!request) throw notFound()
   const [item] = await db
     .select({ definition: workflowTemplates.definition, adaptations: workItems.adaptations })
@@ -1135,7 +1159,8 @@ export async function getMyRequestDetail(db: Conn, me: Me, id: string): Promise<
     if (created) rows.splice(rows.length - 1, 1, created)
   }
   // D9: what staff shared, newest first; a share they withdrew leaves no trace in the timeline.
-  const shared = await requestSharesFor(db, id)
+  // What staff shared is for the requester (D9); a co-requester follows the steps only.
+  const shared = request.coRequester ? [] : await requestSharesFor(db, id)
   const liveShares = new Set(shared.map((x) => x.id))
   const timeline: RequestEvent[] = []
   for (const { e, taskType } of rows) {

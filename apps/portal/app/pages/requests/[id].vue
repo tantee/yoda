@@ -51,6 +51,31 @@ async function load() {
   }
 }
 
+// Request triage phase C (§12.3): a co-requester tells the team it is not yet what they need (a note to the PMs).
+const feedbackOpen = ref(false)
+const feedbackText = ref('')
+const feedbackBusy = ref(false)
+const feedbackError = ref('')
+const feedbackSent = ref(false)
+function startFeedback() {
+  feedbackText.value = ''
+  feedbackError.value = ''
+  feedbackOpen.value = true
+}
+async function sendFeedback() {
+  feedbackBusy.value = true
+  feedbackError.value = ''
+  try {
+    await api(`/me/requests/${id}/feedback`, { method: 'POST', body: { text: feedbackText.value.trim() } })
+    feedbackOpen.value = false
+    feedbackSent.value = true
+  } catch (e) {
+    feedbackError.value = t(errorKey(e))
+  } finally {
+    feedbackBusy.value = false
+  }
+}
+
 let timer: ReturnType<typeof setTimeout> | null = null
 function loadSoon() {
   if (timer) clearTimeout(timer)
@@ -119,9 +144,12 @@ const EVENT_ICONS: Record<string, string> = {
       <PageHeader :title="request.title" data-testid="request-title">
         <template #context>
           <StatusChip kind="request" :value="request.status" audience="requester" data-testid="request-status" />
+          <v-chip v-if="request.coRequester" size="x-small" variant="tonal" color="primary" data-testid="request-co-tag">{{ t('requests.co.tag') }}</v-chip>
+          <span v-if="request.coRequesters > 1" class="tabular-nums" data-testid="request-co-count"><v-icon icon="mdi-account-multiple-outline" size="14" aria-hidden="true" /> {{ t('requests.co.count', { n: request.coRequesters }) }}</span>
         </template>
         <template #actions>
           <v-btn variant="outlined" to="/chat" prepend-icon="mdi-message-text-outline">{{ t('requests.openChat') }}</v-btn>
+          <v-btn v-if="request.coRequester && request.status !== 'done' && request.status !== 'cancelled'" variant="text" prepend-icon="mdi-comment-alert-outline" data-testid="request-feedback-btn" @click="startFeedback">{{ t('requests.co.feedback') }}</v-btn>
           <v-btn v-if="canAskSwitch" variant="text" prepend-icon="mdi-swap-horizontal" data-testid="request-switch-btn" @click="switchOpen = true">{{ t('workflow.askSwitch') }}</v-btn>
         </template>
         <template #meta>
@@ -131,6 +159,18 @@ const EVENT_ICONS: Record<string, string> = {
       <v-alert v-if="switchSent" type="info" variant="tonal" density="compact" class="mb-4" closable data-testid="request-switch-sent" @click:close="switchSent = false">
         {{ t('workflow.proposed') }}
       </v-alert>
+      <v-alert v-if="feedbackSent" type="success" variant="tonal" density="compact" class="mb-4" closable data-testid="request-feedback-sent" @click:close="feedbackSent = false">{{ t('requests.co.feedbackSent') }}</v-alert>
+      <AppDialog v-model="feedbackOpen" :title="t('requests.co.feedbackTitle')" :busy="feedbackBusy" :dirty="!!feedbackText" data-testid="request-feedback-dialog">
+        <div class="d-flex flex-column ga-3">
+          <v-alert v-if="feedbackError" type="error" variant="tonal" density="compact">{{ feedbackError }}</v-alert>
+          <p class="text-body-2 text-medium-emphasis mb-0">{{ t('requests.co.feedbackHelp') }}</p>
+          <v-textarea v-model="feedbackText" :label="t('requests.co.feedbackLabel')" rows="3" auto-grow maxlength="4000" autofocus data-testid="request-feedback-text" />
+        </div>
+        <template #actions>
+          <v-btn variant="text" :disabled="feedbackBusy" @click="feedbackOpen = false">{{ t('common.cancel') }}</v-btn>
+          <v-btn color="primary" variant="flat" :loading="feedbackBusy" :disabled="!feedbackText.trim()" data-testid="request-feedback-submit" @click="sendFeedback">{{ t('requests.co.feedbackSubmit') }}</v-btn>
+        </template>
+      </AppDialog>
       <WorkflowSwitchDialog v-model="switchOpen" :work-item-id="request.workItemId" :direct="false" as-requester @done="switchSent = true" />
 
       <v-card v-if="steps.length" class="rq-track mb-4" data-testid="request-step">

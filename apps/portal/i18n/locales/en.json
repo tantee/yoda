@@ -75,7 +75,8 @@
       "results": "Results",
       "reports": "Skill reports"
     },
-    "projectDirectory": "Project directory"
+    "projectDirectory": "Project directory",
+    "inbox": "Request inbox"
   },
   "projects": {
     "language": {
@@ -878,7 +879,8 @@
       "designEnableLater": "This item started before the design workspace existed (1.92). It can be turned on once the item reaches {step}.",
       "designNone": "This item's workflow has no system design step, so it has no design workspace.",
       "goToStep": "Go to the {step} task"
-    }
+    },
+    "coRequesters": "Also asked by"
   },
   "steps": {
     "done": "Done",
@@ -953,7 +955,8 @@
       "repos_waiting": "The next repository waits for earlier ones to be ready",
       "repo_proceed": "A PM let the next repository go on although an earlier one is not ready",
       "repo_proceed_cleared": "Went back to waiting for the earlier repository",
-      "intake_by_triage": "Intake accepted in request triage"
+      "intake_by_triage": "Intake accepted in request triage",
+      "requester_feedback": "A requester says it is not yet what they need"
     },
     "status": {
       "weekly_summary": "Weekly AI summary written",
@@ -1289,7 +1292,13 @@
       "suggested": "The AI suggested how to sort the request",
       "joined": "Someone joined the request (me too)",
       "link_dismissed": "A possible duplicate was marked not the same",
-      "label_changed": "A request label changed"
+      "label_changed": "A request label changed",
+      "merged": "Requests merged",
+      "unmerged": "A merge was undone",
+      "split": "Request split",
+      "unsplit": "A split was undone",
+      "moved": "Request moved to another project",
+      "assigned": "Triager assigned"
     },
     "relation": {
       "suggested": "Yoda suggested a relation to another project",
@@ -1909,7 +1918,17 @@
     "contactLabel": "Contact",
     "lastUpdate": "Last update",
     "shared": "Shared with you",
-    "sharedAt": "Shared {time}"
+    "sharedAt": "Shared {time}",
+    "co": {
+      "tag": "Co-requester",
+      "count": "{n} people asked for this",
+      "feedback": "Not yet what I need",
+      "feedbackTitle": "Tell the team",
+      "feedbackHelp": "Say what is missing for you. The project's PMs get it as a note.",
+      "feedbackLabel": "What is still missing",
+      "feedbackSubmit": "Send",
+      "feedbackSent": "Sent to the team"
+    }
   },
   "guards": {
     "rework": "Changes were requested in this step",
@@ -12815,7 +12834,19 @@
       "triageRequired": "In this project, requests go to the inbox first. Send it as a request.",
       "noRequester": "This request has no requester to ask",
       "deferDate": "Pick a date from tomorrow to 6 months ahead",
-      "otherProject": "Choose an active work item in the same project"
+      "otherProject": "Choose an active work item in the same project",
+      "otherInbox": "Pick requests from the same inbox",
+      "duplicateIds": "The same request was picked twice",
+      "primaryDecided": "The merged request is already work or closed, so the merge can no longer be undone",
+      "partDecided": "One of the parts is already work or closed, so the split can no longer be undone",
+      "crossProject": "A request from another project cannot be merged, split or moved here",
+      "notTriager": "That person does not triage this project's requests",
+      "noRepeatStep": "This workflow has no step that repeats per phase. Pick another workflow, or make one work item per request",
+      "noAi": "The AI is not used for one of these requests (its project or a file says no AI). Write it yourself",
+      "aiUnavailable": "The AI could not draft it right now. Write it yourself or try again",
+      "triageOff": "This project's inbox is off. Turn request triage on first",
+      "tooManyViews": "You already have 30 saved views. Delete one first",
+      "alreadyThere": "The request is already in that project"
     },
     "setting": {
       "label": "Request triage",
@@ -13276,7 +13307,8 @@
     "meToo": "{name} has the same request",
     "view": {
       "list": "List",
-      "matrix": "Matrix"
+      "matrix": "Matrix",
+      "board": "Board"
     },
     "ai": {
       "title": "AI suggestion",
@@ -13355,6 +13387,144 @@
       "similar": "Similar from",
       "invalid": "Both between 0.5 and 1, and \"similar\" not above \"likely the same\".",
       "saved": "Saved"
+    },
+    "c": {
+      "mergeThis": "Merge",
+      "attachThis": "Add to this work",
+      "mergedInto": "Merged into",
+      "mergedFrom": "Merged from {n} requests",
+      "splitFrom": "Split from",
+      "splitInto": "Split into {n} requests",
+      "roleMerged": "merged in",
+      "roleMeToo": "me too",
+      "unmerge": "Undo merge",
+      "unsplit": "Undo split",
+      "more": "More",
+      "split": "Split",
+      "assign": "Assign triager",
+      "move": "Move to another project",
+      "requestersToldN": "{n} requesters will be told",
+      "splitTitle": "Split {number}",
+      "splitHelp": "Each part becomes its own request with the same requesters, files and labels. The original closes as split; you can undo it until a part becomes work.",
+      "splitDraft": "Let the AI propose the parts",
+      "splitOneAsk": "The AI thinks this is one request. You can still split it by hand.",
+      "draftReady": "The AI's draft is in. Check and edit it before you save.",
+      "part": "Part {n}",
+      "removePart": "Remove this part",
+      "addPart": "Add a part",
+      "splitTold": "The requesters are told it was split, with a link to each part.",
+      "splitSubmit": "Split",
+      "moveTitle": "Move {number}",
+      "moveHelp": "It goes to the other project's inbox. Labels, stream and the triager are cleared; the requesters keep following it.",
+      "moveTo": "Project",
+      "moveSubmit": "Move",
+      "moveUp": "Move up",
+      "assignTitle": "Who triages this request",
+      "triager": "Triager",
+      "mergeTitle": "Merge {n} requests",
+      "primary": "Keeps its number",
+      "primaryHelp": "The others join it. Their requesters follow it, their files and labels join it.",
+      "mergeDraft": "Let the AI write one summary",
+      "mergedSummary": "Summary (what each request adds)",
+      "toldTitle": "{n} people will be told",
+      "toldHelp": "Every requester follows the merged request from now on. You can undo the merge until it becomes work.",
+      "mergeSubmit": "Merge",
+      "convertManyTitle": "Make work from {n} requests",
+      "convertEach": "One work item each",
+      "convertPhases": "One work item, a phase each",
+      "convertEachHelp": "Each request becomes its own work item with the workflow you pick.",
+      "convertPhasesHelp": "One work item whose plan has a phase per request, in this order. A person confirms the plan on the work item.",
+      "convertEachSubmit": "Make {n} work items",
+      "convertPhasesSubmit": "Make the work item",
+      "convertSameProject": "Pick requests of one project to make work of them together.",
+      "convertSomeFailed": "Some requests did not become work:",
+      "phaseOrder": "Phase order",
+      "phasesFirst": "The first request's requester is the work item's requester; the others follow it as co-requesters.",
+      "crossSubtitle": "Requests of every project you triage, together",
+      "truncated": "Showing the newest 500. Narrow the filters to see the rest.",
+      "board": {
+        "new": "New",
+        "triaging": "Triaging",
+        "needs_info": "Waiting for requester",
+        "ready": "Ready for work",
+        "later": "Deferred & parked",
+        "moveTo": "Move to",
+        "empty": "Nothing here"
+      },
+      "filters": {
+        "title": "Filters",
+        "projects": "Projects",
+        "anyone": "Anyone",
+        "me": "Assigned to me",
+        "nobody": "Nobody assigned",
+        "olderThan": "Waiting more than (days)",
+        "duplicate": "Possible duplicates only",
+        "unconfirmed": "AI suggestion not confirmed",
+        "clear": "Clear filters"
+      },
+      "views": {
+        "title": "Saved views",
+        "none": "No saved views yet",
+        "save": "Save this view",
+        "update": "Update \"{name}\"",
+        "delete": "Delete view",
+        "name": "View name",
+        "share": "Share with the project's team",
+        "saveHelp": "A view keeps the filters and the layout. Only a PM can share a view.",
+        "sharedMine": "Shared by you",
+        "sharedBy": "Shared by {name}"
+      },
+      "bulk": {
+        "title": "Ticked requests",
+        "selected": "{n} ticked",
+        "all": "Tick all",
+        "tick": "Tick {number}",
+        "actions": "Actions",
+        "merge": "Merge",
+        "convert": "Make work",
+        "clear": "Clear",
+        "dialogTitle": "{action} · {n} requests",
+        "help": "Each request is changed on its own; one that cannot be is listed, the rest go ahead.",
+        "apply": "Apply to {n}",
+        "partly": "{done} done, {failed} not:",
+        "addLabels": "Add labels",
+        "removeLabels": "Remove labels",
+        "oneInbox": "Tick requests of one inbox to assign a triager.",
+        "nobodyHint": "Leave it empty to unassign",
+        "acceptHelp": "Each request takes the AI's suggestion as it stands (category, labels, impact and urgency).",
+        "readyHelp": "Each request is marked ready for work.",
+        "kind": {
+          "labels": "Labels",
+          "category": "Category",
+          "levels": "Impact & urgency",
+          "priority": "Priority",
+          "accept_suggestion": "Accept AI suggestion",
+          "assign": "Assign triager",
+          "ready": "Mark ready",
+          "ask": "Ask the requesters",
+          "defer": "Defer",
+          "park": "Park",
+          "reject": "Reject",
+          "move": "Move to project"
+        }
+      },
+      "import": {
+        "button": "Import issues",
+        "title": "Import issues as requests",
+        "help": "Open issues of a linked repository. The ones you tick become requests in this inbox for triage.",
+        "repo": "Repository",
+        "search": "Search issues",
+        "none": "No open issues",
+        "noRepo": "Link a repository on the Repositories tab first.",
+        "asRequest": "Already {number}",
+        "asWork": "Already in a work item",
+        "open": "Open",
+        "prev": "Previous",
+        "next": "Next",
+        "submit": "Import {n} as requests",
+        "done": "{n} imported",
+        "skipped": "{n} skipped (already in Yoda)"
+      }
     }
   }
 }

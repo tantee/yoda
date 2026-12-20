@@ -19,7 +19,9 @@ const props = defineProps<{
   /** The inbox's project (where a new label goes). */
   projectId: string
 }>()
-const emit = defineEmits<{ changed: []; open: [link: RequestLink] }>()
+const emit = defineEmits<{ changed: []; open: [link: RequestLink]; merge: [requestId: string]; attach: [workItemId: string] }>()
+/** Phase C (§9.1, §9.2): a possible duplicate may be merged here, or the request added to the work item. */
+const WAITING = ['new', 'triaging', 'needs_info', 'ready', 'deferred', 'parked']
 const { t, locale } = useI18n()
 const api = useApi()
 
@@ -188,7 +190,11 @@ const PRIORITIES = [...Priority.options].reverse()
           <span v-if="l.method === 'title'">{{ t('triage.similar.byTitle') }}</span>
           <span v-if="l.aiVerdict">{{ l.method === 'title' ? ' · ' : '' }}{{ t(`triage.similar.verdict.${l.aiVerdict}`) }}<template v-if="l.reason">: {{ l.reason }}</template></span>
         </div>
-        <v-btn v-if="canTriage" size="x-small" variant="text" :disabled="busy" data-testid="triage-dismiss" @click="dismiss(l)">{{ t('triage.similar.dismiss') }}</v-btn>
+        <div class="triage-link__actions">
+          <v-btn v-if="canTriage && l.target.kind === 'request' && WAITING.includes(l.target.state)" size="x-small" variant="tonal" color="primary" prepend-icon="mdi-call-merge" :disabled="busy" data-testid="triage-merge" @click="emit('merge', l.target.id)">{{ t('triage.c.mergeThis') }}</v-btn>
+          <v-btn v-if="canDecide && l.target.kind === 'work_item' && l.target.state === 'active'" size="x-small" variant="tonal" color="primary" prepend-icon="mdi-link-variant-plus" :disabled="busy" data-testid="triage-attach" @click="emit('attach', l.target.id)">{{ t('triage.c.attachThis') }}</v-btn>
+          <v-btn v-if="canTriage" size="x-small" variant="text" :disabled="busy" data-testid="triage-dismiss" @click="dismiss(l)">{{ t('triage.similar.dismiss') }}</v-btn>
+        </div>
       </div>
     </div>
 
@@ -228,4 +234,5 @@ const PRIORITIES = [...Priority.options].reverse()
 .triage-link--possible_duplicate { box-shadow: inset 3px 0 0 rgb(var(--v-theme-warning)); }
 .triage-link__main { display: flex; align-items: center; gap: 6px; }
 .triage-link__title { flex: 1 1 auto; min-width: 0; text-align: left; background: none; border: 0; padding: 0; color: rgb(var(--v-theme-primary)); cursor: pointer; font: inherit; overflow-wrap: anywhere; }
+.triage-link__actions { display: flex; flex-wrap: wrap; gap: 4px; }
 </style>

@@ -1183,9 +1183,15 @@ export const EventType = z.enum([
    * triage (`work_item.intake_by_triage`, payload `{ requestId, triagedBy }`). Phase B (1.111.0): the AI suggested its
    * category, labels, impact and urgency (`request.suggested`, `{ requestId, links }`), a person joined it from the chat
    * (`request.joined`, `{ requestId, personId }`), a possible duplicate was dismissed (`request.link_dismissed`), and a
-   * project label was added or changed (`request.label_changed`, `{ labelId }`).
+   * project label was added or changed (`request.label_changed`, `{ labelId }`). Phase C (1.113.0): requests merged into
+   * one (`request.merged`, on the primary, `{ requestId, merged }`) and a merge undone (`request.unmerged`, `{ requestId,
+   * from }`), a request split (`request.split`, `{ requestId, into }`) and the split undone (`request.unsplit`), moved
+   * to another project's inbox (`request.moved`, `{ requestId, from, to }`, on both), a triager assigned
+   * (`request.assigned`, `{ requestId, triagerId }`), and a co-requester's word on the work they follow
+   * (`work_item.requester_feedback`, the text as the reason).
    */
   'request.filed', 'request.edited', 'request.state_changed', 'request.asked', 'request.answered', 'request.converted', 'request.suggested', 'request.joined', 'request.link_dismissed', 'request.label_changed', 'work_item.intake_by_triage',
+  'request.merged', 'request.unmerged', 'request.split', 'request.unsplit', 'request.moved', 'request.assigned', 'work_item.requester_feedback',
   /**
    * Work across projects phase A (1.104.0, docs/design/2026-12-19-cross-project.md §11): a relation's life, recorded on
    * both projects' timelines (payload `{ relationId, kind, consumerProjectId, providerProjectId, otherProjectId }`;
@@ -1290,6 +1296,8 @@ export const WorkItemDetail = WorkItem.extend({
     })
     .nullable()
     .default(null),
+  /** Request triage phase C (1.113.0, §12.3): the people who follow the item besides its requester (merged requests, me too). */
+  coRequesters: z.array(z.object({ id: uuid, name: z.string() })).default([]),
 })
 export type WorkItemDetail = z.infer<typeof WorkItemDetail>
 
@@ -1324,6 +1332,13 @@ export const MyRequest = z.object({
   targetDate: z.string().nullable().default(null),
   /** The contact person (the item's owner, proposal §8.3 "ผู้ติดต่อ"): display name only, never an id. */
   contactName: z.string().nullable().default(null),
+  /**
+   * Request triage phase C (1.113.0, §12.3): I follow this work item as a co-requester (my request was merged into it
+   * or added to it); the primary requester accepts the delivery (D9), I may tell the team it is not yet what I need.
+   */
+  coRequester: z.boolean().default(false),
+  /** How many other people asked for it too (a count, never their names: D10). */
+  coRequesters: z.number().int().default(0),
 })
 export type MyRequest = z.infer<typeof MyRequest>
 

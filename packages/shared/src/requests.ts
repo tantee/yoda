@@ -10,7 +10,7 @@ const uuid = z.string().uuid()
  * item is what the team agreed to do. Every source files a request first; a person (or, in an auto-assign project,
  * the AI within the intake rules) triages it before any work item exists.
  *
- * `merged` and `split` belong to phase C (merge and split); they are in the enum now so the column never changes.
+ * `merged` and `split` (phase C, 1.113.0): merged into another request (`mergedInto`), or split into child requests.
  */
 export const RequestState = z.enum(['new', 'triaging', 'needs_info', 'ready', 'deferred', 'parked', 'merged', 'split', 'converted', 'rejected', 'withdrawn'])
 export type RequestState = z.infer<typeof RequestState>
@@ -45,6 +45,8 @@ export const RequestSourceRef = z.object({
   relationId: uuid.optional(),
   /** The workflow choice recorded at intake (workflow library §7.4), settled when the request is converted. */
   choiceId: uuid.optional(),
+  /** Phase C (1.113.0, D12): the code host issue a bulk "import to the inbox" made it from. */
+  issue: z.object({ repoId: uuid, number: z.number().int().positive(), url: z.string().max(2000) }).optional(),
 })
 export type RequestSourceRef = z.infer<typeof RequestSourceRef>
 
@@ -171,6 +173,10 @@ export const RequestSimilarity = z
   .refine((v) => v.similar <= v.likely, { message: 'similar must not be above likely' })
 export type RequestSimilarity = z.infer<typeof RequestSimilarity>
 
+/** Another request named on this one (merged into it, split from it), as the team reads it. */
+export const RequestRef = z.object({ id: uuid, number: z.number().int(), title: z.string(), state: RequestState })
+export type RequestRef = z.infer<typeof RequestRef>
+
 /** A request in the team's inbox (project members, triagers, PMs). */
 export const InboxRequest = z.object({
   id: uuid,
@@ -211,6 +217,18 @@ export const InboxRequest = z.object({
   links: z.array(RequestLink).default([]),
   /** Work across projects phase B (1.109.0): a request from another project (source `project`). */
   crossProject: XpInboxDetails.nullable().default(null),
+  /** Phase C (1.113.0, §9): the request this one was merged into, and the ones merged into it. */
+  mergedInto: RequestRef.nullable().default(null),
+  mergedFrom: z.array(RequestRef).default([]),
+  /** Phase C (§9.3): the request this one was split from, and the requests it was split into. */
+  splitFrom: RequestRef.nullable().default(null),
+  splitInto: z.array(RequestRef).default([]),
+  /** A merge (on a merged request) or a split (on a split one) a person may still undo: its result is not work yet. */
+  undoable: z.boolean().default(false),
+  /** Phase C (§11): the person assigned to triage it. */
+  triager: z.object({ id: uuid, name: z.string() }).nullable().default(null),
+  /** Phase C: what the reader may do with this request (D4); the cross-project inbox mixes projects. */
+  can: z.object({ triage: z.boolean(), decide: z.boolean() }).default({ triage: false, decide: false }),
   createdAt: z.string(),
   updatedAt: z.string(),
   stateChangedAt: z.string(),
@@ -415,3 +433,187 @@ export const IntakeTriage = z.object({
 export const ME_TOO_JOIN = { th: 'ใช่ ร่วมคำขอนี้', en: 'Yes, join this request' } as const
 export const ME_TOO_DECLINE = { th: 'ไม่ใช่ เรื่องของฉันต่างออกไป', en: 'No, mine is different' } as const
 export type IntakeTriage = z.infer<typeof IntakeTriage>
+
+// ---------------------------------------------------------------------------------------------------------------
+// Phase C (1.113.0, §9–§11): merge and undo, split, move, assign, bulk actions, convert many, saved views, the
+// cross-project inbox, the code host issues imported into the inbox
+
+/** At most this many requests in one merge, one bulk action, one "convert many". */
+export const MAX_MERGE = 20
+export const MAX_BULK = 100
+export const MAX_CONVERT_MANY = 50
+/** One split makes at most this many requests. */
+export const MAX_SPLIT = 10
+
+const partTitle = z.string().trim().min(1).max(200)
+const partSummary = z.string().max(10000)
+
+/**
+ * `POST /requests/merge` (§9.1): the others join the primary, which keeps its number. Their requesters become
+ * co-requesters, their files and labels join it, impact and urgency become the highest; `title` and `summary` (the
+ * AI's draft as edited) replace the primary's when given.
+ */
+export const RequestMerge = z.object({
+  primaryId: uuid,
+  otherIds: z.array(uuid).min(1).max(MAX_MERGE - 1),
+  title: partTitle.optional(),
+  summary: partSummary.optional(),
+})
+export type RequestMerge = z.infer<typeof RequestMerge>
+
+/** `POST /requests/merge/draft`: the AI's consolidated title and summary for a merge (draft model, on demand). */
+export const RequestMergeDraftInput = z.object({ primaryId: uuid, otherIds: z.array(uuid).min(1).max(MAX_MERGE - 1) })
+export type RequestMergeDraftInput = z.infer<typeof RequestMergeDraftInput>
+export const RequestMergeDraft = z.object({ title: z.string(), summary: z.string() })
+export type RequestMergeDraft = z.infer<typeof RequestMergeDraft>
+
+/** One request of a split, with its own title and summary. */
+export const RequestPart = z.object({ title: partTitle, summary: partSummary.default('') })
+export type RequestPart = z.infer<typeof RequestPart>
+
+/** `POST /requests/:id/split` (§9.3): child requests with the parent's requesters, files and labels. */
+export const RequestSplit = z.object({ parts: z.array(RequestPart).min(2).max(MAX_SPLIT) })
+export type RequestSplit = z.infer<typeof RequestSplit>
+/** `POST /requests/:id/split/draft`: the AI's proposed parts. */
+export const RequestSplitDraft = z.object({ parts: z.array(RequestPart) })
+export type RequestSplitDraft = z.infer<typeof RequestSplitDraft>
+
+/** `POST /requests/:id/move`: to another project's inbox (triage rights in both, or an admin; §14.3). */
+export const RequestMove = z.object({ projectId: uuid })
+export type RequestMove = z.infer<typeof RequestMove>
+
+/** `POST /requests/:id/assign`: the person who triages it (a triager of its inbox), or nobody. */
+export const RequestAssign = z.object({ triagerId: uuid.nullable() })
+export type RequestAssign = z.infer<typeof RequestAssign>
+
+/** §11 bulk actions: each request is changed on its own (one event each); one that may not be is reported, not fatal. */
+export const RequestBulkAction = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('labels'), add: z.array(uuid).max(MAX_REQUEST_LABELS).default([]), remove: z.array(uuid).max(MAX_REQUEST_LABELS).default([]) }),
+  z.object({ kind: z.literal('category'), requestType: z.string().regex(/^[a-z][a-z0-9-]{1,39}$/).nullable() }),
+  z.object({ kind: z.literal('levels'), impact: TriageLevel.optional(), urgency: TriageLevel.optional() }),
+  z.object({ kind: z.literal('priority'), priority: Priority }),
+  z.object({ kind: z.literal('accept_suggestion') }),
+  z.object({ kind: z.literal('assign'), triagerId: uuid.nullable() }),
+  z.object({ kind: z.literal('ready') }),
+  z.object({ kind: z.literal('ask'), question: z.string().trim().min(1).max(4000) }),
+  z.object({ kind: z.literal('defer'), until: isoDate, reason, note }),
+  z.object({ kind: z.literal('park'), reason, note }),
+  z.object({ kind: z.literal('reject'), reason, note }),
+  z.object({ kind: z.literal('move'), projectId: uuid }),
+])
+export type RequestBulkAction = z.infer<typeof RequestBulkAction>
+export const RequestBulk = z.object({ ids: z.array(uuid).min(1).max(MAX_BULK), action: RequestBulkAction })
+export type RequestBulk = z.infer<typeof RequestBulk>
+
+/** Per request: done, or why not (the error code: `forbidden`, `not_found`, `invalid_state`, a reason). */
+export const RequestBulkResult = z.object({ results: z.array(z.object({ id: uuid, ok: z.boolean(), error: z.string().nullable() })) })
+export type RequestBulkResult = z.infer<typeof RequestBulkResult>
+
+/**
+ * `POST /requests/convert-many` (§10, §9.4): `each`: one new work item per request, each with its own workflow;
+ * `phases`: one work item whose proposed phase plan has one phase per request (a person confirms it).
+ */
+export const RequestConvertMany = z.discriminatedUnion('mode', [
+  z.object({
+    mode: z.literal('each'),
+    /** For unassigned requests (no project matched): the project they go to. */
+    projectId: uuid.optional(),
+    items: z
+      .array(z.object({ requestId: uuid, templateKey: z.string().min(1), title: partTitle.optional(), priority: Priority.optional() }))
+      .min(1)
+      .max(MAX_CONVERT_MANY),
+  }),
+  z.object({
+    mode: z.literal('phases'),
+    projectId: uuid.optional(),
+    /** In phase order; the first is the work item's own request (its requester is the primary requester). */
+    requestIds: z.array(uuid).min(2).max(12),
+    title: partTitle,
+    templateKey: z.string().min(1),
+    priority: Priority.optional(),
+  }),
+])
+export type RequestConvertMany = z.infer<typeof RequestConvertMany>
+export const RequestConvertedMany = z.object({
+  results: z.array(z.object({ requestId: uuid, workItemId: uuid.nullable(), error: z.string().nullable() })),
+  /** `phases`: the one work item. */
+  workItemId: uuid.nullable(),
+})
+export type RequestConvertedMany = z.infer<typeof RequestConvertedMany>
+
+/** §11 filters (the portal applies them to the loaded inbox; a saved view stores them). */
+export const InboxLayout = z.enum(['list', 'board', 'matrix'])
+export type InboxLayout = z.infer<typeof InboxLayout>
+export const InboxFilters = z.object({
+  state: RequestStateFilter.default('open'),
+  layout: InboxLayout.default('list'),
+  q: z.string().max(200).default(''),
+  projectIds: z.array(uuid).max(50).default([]),
+  requestTypes: z.array(z.string().max(40)).max(30).default([]),
+  labelIds: z.array(uuid).max(20).default([]),
+  sources: z.array(RequestSource).max(20).default([]),
+  priorities: z.array(Priority).max(4).default([]),
+  impact: z.array(TriageLevel).max(3).default([]),
+  urgency: z.array(TriageLevel).max(3).default([]),
+  /** `me`: assigned to me; `none`: nobody assigned; a person's id. */
+  triager: z.union([z.enum(['any', 'me', 'none']), uuid]).default('any'),
+  duplicate: z.boolean().default(false),
+  unconfirmed: z.boolean().default(false),
+  /** Waiting longer than this many days. */
+  olderThanDays: z.number().int().min(1).max(365).nullable().default(null),
+})
+export type InboxFilters = z.infer<typeof InboxFilters>
+
+/**
+ * A saved view (§11): its owner's, or shared with a project by its PM. `projectId` null: a view of the cross-project
+ * inbox (`/inbox`), never shared.
+ */
+export const SavedView = z.object({
+  id: uuid,
+  name: z.string(),
+  projectId: uuid.nullable(),
+  shared: z.boolean(),
+  mine: z.boolean(),
+  ownerName: z.string().nullable(),
+  filters: InboxFilters,
+  createdAt: z.string(),
+})
+export type SavedView = z.infer<typeof SavedView>
+export const MAX_SAVED_VIEWS = 30
+export const SavedViewCreate = z.object({ name: z.string().trim().min(1).max(60), projectId: uuid.nullable().default(null), shared: z.boolean().default(false), filters: InboxFilters })
+export type SavedViewCreate = z.infer<typeof SavedViewCreate>
+export const SavedViewPatch = z.object({ name: z.string().trim().min(1).max(60), shared: z.boolean(), filters: InboxFilters }).partial()
+export type SavedViewPatch = z.infer<typeof SavedViewPatch>
+
+/** `GET /inbox` (§4.2): the requests of every inbox the caller may read, and what they may do in each. */
+export const CrossInbox = z.object({
+  requests: z.array(InboxRequest),
+  projects: z.array(z.object({ id: uuid, name: z.string(), shared: z.boolean(), canTriage: z.boolean(), canDecide: z.boolean() })),
+  counts: z.record(RequestState, z.number().int()),
+  labels: z.array(RequestLabel).default([]),
+  /** More requests matched than were returned (the newest are shown). */
+  truncated: z.boolean().default(false),
+})
+export type CrossInbox = z.infer<typeof CrossInbox>
+
+/** `GET /projects/:id/repos/:repoId/issues`: open issues of a linked repository, for the bulk import (D12). */
+export const RepoIssue = z.object({
+  number: z.number().int(),
+  title: z.string(),
+  url: z.string(),
+  /** Already in Yoda: the request it was imported as, or the work item that has it. */
+  imported: z.object({ requestNumber: z.number().int().nullable(), workItemId: uuid.nullable() }).nullable(),
+})
+export type RepoIssue = z.infer<typeof RepoIssue>
+export const RepoIssuePage = z.object({ items: z.array(RepoIssue), more: z.boolean() })
+export type RepoIssuePage = z.infer<typeof RepoIssuePage>
+export const IssueInboxImport = z.object({ repoId: uuid, numbers: z.array(z.number().int().positive()).min(1).max(50) })
+export type IssueInboxImport = z.infer<typeof IssueInboxImport>
+export const IssueInboxImported = z.object({
+  results: z.array(z.object({ number: z.number().int(), requestId: uuid.nullable(), requestNumber: z.number().int().nullable(), skipped: z.enum(['imported', 'not_found']).nullable() })),
+})
+export type IssueInboxImported = z.infer<typeof IssueInboxImported>
+
+/** `POST /me/requests/:id/feedback` (§12.3): a co-requester tells the team it is not yet what they need (a note to the PMs). */
+export const RequesterFeedback = z.object({ text: z.string().trim().min(1).max(4000) })
+export type RequesterFeedback = z.infer<typeof RequesterFeedback>

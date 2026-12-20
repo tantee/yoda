@@ -1,7 +1,7 @@
 import type { Notification, NotificationKind, ProposalKind } from '@yoda/shared'
 import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm'
 import type { Db } from '../db/client.js'
-import { notifications, people, projectMembers, streams, workItems } from '../db/schema.js'
+import { notifications, people, projectMembers, streams, workItemRequesters, workItems } from '../db/schema.js'
 import type { WorkCtx } from '../work/context.js'
 import { resolveChannels } from './prefs.js'
 
@@ -90,15 +90,19 @@ export async function notifyRequestEnded(
   item: { id: string; title: string; requesterId: string | null },
   event: 'done' | 'cancelled',
 ): Promise<void> {
-  if (!item.requesterId || item.requesterId === ctx.actorId) return
-  await notify(ctx, {
-    personId: item.requesterId,
-    kind: 'request_update',
-    title: event === 'done' ? 'คำขอของคุณเสร็จสมบูรณ์แล้ว' : 'คำขอของคุณถูกยกเลิก',
-    body: item.title,
-    link: `/requests/${item.id}`,
-    dedupeKey: `request:${item.id}:${event}`,
-  })
+  // Request triage phase C (§12.3): the co-requesters hear it too (D9: only the requester accepted the delivery).
+  const cos = await ctx.tx.select({ id: workItemRequesters.personId }).from(workItemRequesters).where(eq(workItemRequesters.workItemId, item.id))
+  const to = [...new Set([item.requesterId, ...cos.map((c) => c.id)])].filter((p): p is string => !!p && p !== ctx.actorId)
+  for (const personId of to) {
+    await notify(ctx, {
+      personId,
+      kind: 'request_update',
+      title: event === 'done' ? 'คำขอของคุณเสร็จสมบูรณ์แล้ว' : 'คำขอของคุณถูกยกเลิก',
+      body: item.title,
+      link: `/requests/${item.id}`,
+      dedupeKey: `request:${item.id}:${event}`,
+    })
+  }
 }
 
 /**

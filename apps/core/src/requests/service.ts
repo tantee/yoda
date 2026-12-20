@@ -31,7 +31,7 @@ import {
 import { and, asc, desc, eq, inArray, isNotNull, isNull, lte, or, sql, type SQL } from 'drizzle-orm'
 import { forbidden, HttpError, invalidState, notFound, projectRequired } from '../auth/plugin.js'
 import type { Db, Tx } from '../db/client.js'
-import { attachments, people, projectMembers, projects, requestMessages, requestRequesters, requests, streams, topicActions, workItems } from '../db/schema.js'
+import { attachments, people, projectMembers, projects, requestMessages, requestRequesters, requests, streams, topicActions, workItemRequesters, workItems } from '../db/schema.js'
 import { checkLabelIds, labelsFor, usableLabelIds } from './labels.js'
 import { linksOf } from './similar.js'
 import { notify } from '../notifications/service.js'
@@ -61,7 +61,7 @@ export type RequestRow = typeof requests.$inferSelect
 
 const OPEN = OPEN_REQUEST_STATES as readonly string[]
 /** States a request may be converted, rejected, deferred or parked from. */
-const UNDECIDED = [...OPEN_REQUEST_STATES, 'deferred', 'parked'] as readonly string[]
+export const UNDECIDED = [...OPEN_REQUEST_STATES, 'deferred', 'parked'] as readonly string[]
 
 export const requestLabel = (n: number) => `R-${n}`
 
@@ -79,7 +79,7 @@ export type Access = { see: boolean; triage: boolean; decide: boolean }
 const NONE: Access = { see: false, triage: false, decide: false }
 
 /** The project whose inbox holds a request of `projectId` (a request with none is the shared space's). */
-async function inboxProject(db: Conn, projectId: string | null): Promise<string | null> {
+export async function inboxProject(db: Conn, projectId: string | null): Promise<string | null> {
   return projectId ?? (await sharedSpaceId(db))
 }
 
@@ -205,10 +205,13 @@ async function insertRequest(
   return { id, number }
 }
 
-/** Files a request into its project's inbox (or the shared space's, with no project) and tells its triagers. */
-export async function fileRequest(ctx: WorkCtx, input: FileRequestInput): Promise<{ id: string; number: number }> {
+/**
+ * Files a request into its project's inbox (or the shared space's, with no project) and tells its triagers; `quiet`:
+ * the caller tells them once for many (a bulk import).
+ */
+export async function fileRequest(ctx: WorkCtx, input: FileRequestInput, opts: { quiet?: boolean } = {}): Promise<{ id: string; number: number }> {
   const r = await insertRequest(ctx, input, { state: 'new' })
-  await notifyTriagers(ctx, { id: r.id, number: r.number, projectId: input.projectId, title: input.title }, 'filed', [input.requesterId, input.filedBy])
+  if (!opts.quiet) await notifyTriagers(ctx, { id: r.id, number: r.number, projectId: input.projectId, title: input.title }, 'filed', [input.requesterId, input.filedBy])
   return r
 }
 
@@ -230,7 +233,7 @@ export async function recordConvertedRequest(
 // Notifications (Thai, like the rest of core)
 
 /** Who hears about new requests and answers (D4): the inbox project's PMs and BAs; admins when it has none. */
-async function triagers(ctx: WorkCtx, projectId: string | null): Promise<string[]> {
+export async function triagers(ctx: WorkCtx, projectId: string | null): Promise<string[]> {
   const pid = await inboxProject(ctx.tx, projectId)
   const ids: string[] = []
   if (pid) {
@@ -247,7 +250,7 @@ async function triagers(ctx: WorkCtx, projectId: string | null): Promise<string[
   return [...new Set(ids)].sort()
 }
 
-async function inboxLink(db: Conn, r: { id: string; projectId: string | null }): Promise<string> {
+export async function inboxLink(db: Conn, r: { id: string; projectId: string | null }): Promise<string> {
   const pid = await inboxProject(db, r.projectId)
   return pid ? `/projects/${pid}?tab=requests&request=${r.id}` : '/todo'
 }
@@ -269,12 +272,12 @@ async function notifyTriagers(
   }
 }
 
-async function requesterIds(db: Conn, requestId: string): Promise<string[]> {
+export async function requesterIds(db: Conn, requestId: string): Promise<string[]> {
   const rows = await db.select({ id: requestRequesters.personId }).from(requestRequesters).where(eq(requestRequesters.requestId, requestId))
   return rows.map((r) => r.id).sort()
 }
 
-async function notifyRequesters(ctx: WorkCtx, r: RequestRow, title: string, body: string, link = '/requests'): Promise<void> {
+export async function notifyRequesters(ctx: WorkCtx, r: RequestRow, title: string, body: string, link = '/requests'): Promise<void> {
   for (const personId of await requesterIds(ctx.tx, r.id)) {
     if (personId === ctx.actorId) continue
     await notify(ctx, { personId, kind: 'request_update', title, body: [r.title, body].filter(Boolean).join('\n'), link, dedupeKey: null })
@@ -284,10 +287,17 @@ async function notifyRequesters(ctx: WorkCtx, r: RequestRow, title: string, body
 // ---------------------------------------------------------------------------------------------------------------
 // Reading
 
-/** `notes`: whether a row's team note (stateNote) is shown: it is for the people who triage that request. */
-async function toInbox(db: Conn, me: Me, rows: RequestRow[], notes: (r: RequestRow) => boolean): Promise<InboxRequest[]> {
+/**
+ * `can`: what the reader may do with a row (D4); its team note (stateNote), the AI's view and the possible duplicates are
+ * for the people who triage that request.
+ */
+export async function toInbox(db: Conn, me: Me, rows: RequestRow[], can: (r: RequestRow) => { triage: boolean; decide: boolean }): Promise<InboxRequest[]> {
   if (!rows.length) return []
+  const notes = (r: RequestRow) => can(r).triage
   const ids = rows.map((r) => r.id)
+  const refs = await requestRefs(db, me, rows)
+  const triagerIds = [...new Set(rows.flatMap((r) => (r.triagerId ? [r.triagerId] : [])))]
+  const triagerNames = triagerIds.length ? await db.select({ id: people.id, name: people.displayName }).from(people).where(inArray(people.id, triagerIds)) : []
   const reqs = await db
     .select({ requestId: requestRequesters.requestId, id: people.id, name: people.displayName, role: requestRequesters.role })
     .from(requestRequesters)
@@ -355,8 +365,51 @@ async function toInbox(db: Conn, me: Me, rows: RequestRow[], notes: (r: RequestR
       updatedAt: r.updatedAt.toISOString(),
       stateChangedAt: r.stateChangedAt.toISOString(),
       crossProject: xp.get(r.id) ?? null,
+      ...refs.get(r.id),
+      triager: r.triagerId ? { id: r.triagerId, name: triagerNames.find((p) => p.id === r.triagerId)?.name ?? '' } : null,
+      can: UNDECIDED.includes(r.state) || ['merged', 'split', 'rejected'].includes(r.state) ? can(r) : { triage: false, decide: false },
     }),
   )
+}
+
+type Refs = Pick<InboxRequest, 'mergedInto' | 'mergedFrom' | 'splitFrom' | 'splitInto' | 'undoable'>
+
+/**
+ * Phase C (§9): the requests named on each row (merged into, merged from, split from and into), only those the reader
+ * may read themselves (a request moved to another inbox since), and whether the merge or split may still be undone:
+ * its result is not decided yet.
+ */
+async function requestRefs(db: Conn, me: Me, rows: RequestRow[]): Promise<Map<string, Refs>> {
+  const ids = rows.map((r) => r.id)
+  const up = [...new Set(rows.flatMap((r) => [r.mergedIntoId, r.splitFromId].filter((x): x is string => !!x)))]
+  const cols = { id: requests.id, number: requests.number, title: requests.title, state: requests.state, projectId: requests.projectId, requestType: requests.requestType, mergedIntoId: requests.mergedIntoId, splitFromId: requests.splitFromId, mergeUndo: requests.mergeUndo }
+  const parents = up.length ? await db.select(cols).from(requests).where(inArray(requests.id, up)) : []
+  const children = await db.select(cols).from(requests).where(or(inArray(requests.mergedIntoId, ids), inArray(requests.splitFromId, ids))).orderBy(asc(requests.number))
+  const seen = new Map<string, boolean>()
+  const visible = async (x: { projectId: string | null; requestType: string | null }) => {
+    const k = `${x.projectId}:${x.requestType}`
+    if (!seen.has(k)) seen.set(k, (await requestAccess(db, me, x.projectId, x.requestType)).see)
+    return seen.get(k)!
+  }
+  const ref = (x: (typeof parents)[number]) => ({ id: x.id, number: x.number, title: x.title, state: x.state as RequestState })
+  const out = new Map<string, Refs>()
+  for (const r of rows) {
+    const into = r.mergedIntoId ? parents.find((p) => p.id === r.mergedIntoId) : undefined
+    const from = r.splitFromId ? parents.find((p) => p.id === r.splitFromId) : undefined
+    const mergedFrom = children.filter((c) => c.mergedIntoId === r.id && c.splitFromId !== r.id)
+    const splitInto = children.filter((c) => c.splitFromId === r.id)
+    const undoable =
+      (r.state === 'merged' && !!r.mergeUndo && !!into && UNDECIDED.includes(into.state)) ||
+      (r.state === 'split' && splitInto.length > 0 && splitInto.every((c) => UNDECIDED.includes(c.state)))
+    out.set(r.id, {
+      mergedInto: into && (await visible(into)) ? ref(into) : null,
+      splitFrom: from && (await visible(from)) ? ref(from) : null,
+      mergedFrom: (await Promise.all(mergedFrom.map(async (c) => ((await visible(c)) ? ref(c) : null)))).filter((x) => !!x),
+      splitInto: (await Promise.all(splitInto.map(async (c) => ((await visible(c)) ? ref(c) : null)))).filter((x) => !!x),
+      undoable,
+    })
+  }
+  return out
 }
 
 function parseSuggestion(v: unknown): RequestAiSuggestion | null {
@@ -405,7 +458,7 @@ export async function listInbox(db: Db, me: Me, projectId: string, filter: Reque
   const canTriage = access.triage || qc
   const triagesRow = (r: RequestRow) => access.triage || (qc && (r.requestType === 'bug' || r.requestType === 'defect'))
   return {
-    requests: await toInbox(db, me, rows, triagesRow),
+    requests: await toInbox(db, me, rows, (r) => ({ triage: triagesRow(r), decide: access.decide })),
     canTriage,
     canDecide: access.decide,
     triage: ProjectTriage.parse(project.triage ?? {}),
@@ -442,25 +495,25 @@ export async function getInboxRequest(db: Conn, me: Me, id: string): Promise<Inb
   const [row] = await db.select().from(requests).where(eq(requests.id, id))
   const access = row ? await requestAccess(db, me, row.projectId, row.requestType) : NONE
   if (!row || !access.see) throw notFound()
-  return (await toInbox(db, me, [row], () => access.triage))[0]!
+  return (await toInbox(db, me, [row], () => ({ triage: access.triage, decide: access.decide })))[0]!
 }
 
 // ---------------------------------------------------------------------------------------------------------------
 // Triage
 
-async function lockRequest(tx: Tx, id: string): Promise<RequestRow> {
+export async function lockRequest(tx: Tx, id: string): Promise<RequestRow> {
   const [row] = await tx.select().from(requests).where(eq(requests.id, id)).for('update')
   if (!row) throw notFound()
   return row
 }
 
-async function requireAccess(tx: Tx, me: Me, r: RequestRow, need: 'triage' | 'decide'): Promise<void> {
+export async function requireAccess(tx: Tx, me: Me, r: RequestRow, need: 'triage' | 'decide'): Promise<void> {
   const a = await requestAccess(tx, me, r.projectId, r.requestType)
   if (!a.see) throw notFound()
   if (!a[need]) throw forbidden()
 }
 
-async function setState(
+export async function setState(
   ctx: WorkCtx,
   r: RequestRow,
   to: RequestState,
@@ -487,7 +540,7 @@ async function setState(
 }
 
 /** An event about the request, in its project's timeline (the shared space's for a request with no project). */
-async function recordRequestEvent(ctx: WorkCtx, r: RequestRow, type: 'request.edited' | 'request.asked' | 'request.answered', payload: Record<string, unknown> = {}): Promise<void> {
+export async function recordRequestEvent(ctx: WorkCtx, r: RequestRow, type: 'request.edited' | 'request.asked' | 'request.answered' | 'request.assigned', payload: Record<string, unknown> = {}): Promise<void> {
   const projectId = await inboxProject(ctx.tx, r.projectId)
   if (projectId) await recordEvent(ctx, { type, projectId, workItemId: null, taskId: null, requestId: r.id, payload: { requestId: r.id, ...payload } })
 }
@@ -536,7 +589,7 @@ async function checkStream(db: Conn, projectId: string | null, streamId: string)
  * §7: impact × urgency gives the priority unless a PM pinned it with a note. A pin needs the right to decide; with
  * both levels set and no pin, a priority alone is refused (the matrix decides it).
  */
-function priorityChange(r: RequestRow, patch: RequestPatch, by: string): Partial<typeof requests.$inferInsert> {
+export function priorityChange(r: RequestRow, patch: RequestPatch, by: string): Partial<typeof requests.$inferInsert> {
   const set: Partial<typeof requests.$inferInsert> = {}
   if (patch.impact !== undefined) set.impact = patch.impact
   if (patch.urgency !== undefined) set.urgency = patch.urgency
@@ -743,7 +796,7 @@ export async function reopenRequest(ctx: WorkCtx, me: Me, id: string): Promise<v
   await notifyRequesters(ctx, r, 'ทีมกลับมาพิจารณาคำขอของคุณอีกครั้ง', '')
 }
 
-async function firstPm(tx: Tx, projectId: string): Promise<string | null> {
+export async function firstPm(tx: Tx, projectId: string): Promise<string | null> {
   const [row] = await tx
     .select({ id: projectMembers.personId })
     .from(projectMembers)
@@ -793,6 +846,8 @@ export async function convertRequest(ctx: WorkCtx, me: Me, id: string, input: Re
       payload: { requestId: r.id, number: r.number, mode: 'attach', title: r.title, summary: clip(r.summary, 2000) },
     })
     if (sourceRef.topicActionId) await tx.update(topicActions).set({ workItemId: item.id, updatedAt: new Date() }).where(eq(topicActions.requestId, r.id))
+    // Phase C (§9.2, §12.3): its requesters follow the work item as co-requesters.
+    await addCoRequesters(tx, item.id, r.id)
     // Another person's work: its title is not told to this requester (it may name them or a system).
     const theirs = !!item.requesterId && reqs.length === 1 && item.requesterId === primary
     await notifyRequesters(ctx, r, 'คำขอของคุณถูกรวมเข้ากับงานที่ทีมกำลังทำอยู่', theirs ? `งาน: ${item.title}` : '', theirs ? `/requests/${item.id}` : '/requests')
@@ -832,6 +887,8 @@ export async function convertRequest(ctx: WorkCtx, me: Me, id: string, input: Re
   await tx.update(topicActions).set({ workItemId, templateKey: create.templateKey, updatedAt: new Date() }).where(eq(topicActions.requestId, r.id))
   const final = { ...r, templateKey: create.templateKey }
   await setState(ctx, r, 'converted', { workItemId, convertedBy: 'person', projectId, templateKey: create.templateKey, aiSuggestion: settleSuggestion(r, final, 'converted', me.id) ?? r.aiSuggestion })
+  // Phase C (§12.3): everyone else the request is for (merged in, me too) follows the work item.
+  await addCoRequesters(tx, workItemId, r.id)
   await recordEvent(ctx, {
     type: 'request.converted',
     projectId,
@@ -842,6 +899,24 @@ export async function convertRequest(ctx: WorkCtx, me: Me, id: string, input: Re
   })
   await notifyRequesters(ctx, r, 'ทีมเริ่มงานตามคำขอของคุณแล้ว', '', `/requests/${workItemId}`)
   return { requestId: r.id, workItemId }
+}
+
+/**
+ * Phase C (§12.3): the people of request `requestId` (and of the requests merged into it) follow work item `workItemId`
+ * as co-requesters, all but the item's own requester.
+ */
+export async function addCoRequesters(tx: Conn, workItemId: string, requestId: string): Promise<number> {
+  const [row] = await tx.execute<{ n: number }>(sql`
+    with ins as (
+      insert into ${workItemRequesters} (work_item_id, person_id, from_request_id)
+      select ${workItemId}::uuid, rr.person_id, ${requestId}::uuid
+      from ${requestRequesters} rr
+      join ${workItems} w on w.id = ${workItemId}::uuid
+      where rr.request_id = ${requestId}::uuid and rr.person_id is distinct from w.requester_id
+      on conflict do nothing
+      returning 1
+    ) select count(*)::int as n from ins`)
+  return row?.n ?? 0
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -887,11 +962,23 @@ export async function withdrawRequest(ctx: WorkCtx, me: Me, id: string): Promise
   const r = await lockRequest(ctx.tx, id)
   // The person who filed it for someone else (from My requests too, without inbox access to it).
   if (r.filedBy === me.id) return withdrawAsFiler(ctx, me, r)
-  const mine = (await requesterIds(ctx.tx, r.id)).includes(me.id)
+  const [mine] = await ctx.tx
+    .select({ role: requestRequesters.role })
+    .from(requestRequesters)
+    .where(and(eq(requestRequesters.requestId, r.id), eq(requestRequesters.personId, me.id)))
   if (!mine) throw notFound()
+  // Phase C: someone who joined the request (merged into it, me too) leaves it; the request stays for the others.
+  if (mine.role !== 'original') {
+    if (!UNDECIDED.includes(r.state)) throw invalidState()
+    await ctx.tx.delete(requestRequesters).where(and(eq(requestRequesters.requestId, r.id), eq(requestRequesters.personId, me.id)))
+    await ctx.tx.update(requests).set({ updatedAt: new Date() }).where(eq(requests.id, r.id))
+    return
+  }
   if (r.filedBy) throw forbidden()
   if (!UNDECIDED.includes(r.state)) throw invalidState()
   await setState(ctx, r, 'withdrawn', { stateReason: null })
+  // The others who asked for it (merged in, me too) learn it was taken back.
+  await notifyRequesters(ctx, r, 'ผู้ขอหลักถอนคำขอที่คุณร่วมอยู่แล้ว', requestLabel(r.number))
 }
 
 /**
@@ -929,7 +1016,7 @@ export async function withdrawFiledRequest(ctx: WorkCtx, me: Me, id: string): Pr
  */
 export async function myOpenRequests(db: Db, me: Me): Promise<MyOpenRequest[]> {
   const rows = await db
-    .select({ r: requests, mine: requestRequesters.personId, projectName: projects.name, itemRequester: workItems.requesterId, filedByName: people.displayName })
+    .select({ r: requests, mine: requestRequesters.personId, role: requestRequesters.role, projectName: projects.name, itemRequester: workItems.requesterId, filedByName: people.displayName })
     .from(requests)
     .leftJoin(requestRequesters, and(eq(requestRequesters.requestId, requests.id), eq(requestRequesters.personId, me.id)))
     .leftJoin(projects, eq(projects.id, requests.projectId))
@@ -972,10 +1059,11 @@ export async function myOpenRequests(db: Db, me: Me): Promise<MyOpenRequest[]> {
         .orderBy(asc(requestRequesters.addedAt))
     : []
   const out: MyOpenRequest[] = []
-  for (const { r, mine, projectName, itemRequester, filedByName } of rows) {
+  for (const { r, mine, role, projectName, itemRequester, filedByName } of rows) {
     const last = questions.find((q) => q.requestId === r.id)
     const asFiler = !mine
-    const canWithdraw = UNDECIDED.includes(r.state) && (asFiler ? await filerMayWithdraw(db, me, r) : !r.filedBy)
+    // One who joined (merged, me too) may leave it whoever filed it.
+    const canWithdraw = UNDECIDED.includes(r.state) && (asFiler ? await filerMayWithdraw(db, me, r) : !r.filedBy || (role !== null && role !== 'original'))
     out.push(MyOpenRequest.parse({
       id: r.id,
       number: r.number,
@@ -1010,6 +1098,8 @@ export async function joinRequest(ctx: WorkCtx, personId: string, requestId: str
   const open = UNDECIDED.includes(r.state) || (r.state === 'converted' && item?.state === 'active')
   if (!open) throw invalidState()
   await ctx.tx.insert(requestRequesters).values({ requestId: r.id, personId, role: 'me_too' }).onConflictDoNothing()
+  // Phase C (§12.3): joining a request that is work already follows the work item.
+  if (r.state === 'converted' && r.workItemId) await addCoRequesters(ctx.tx, r.workItemId, r.id)
   const text = clip(words.trim(), 2000)
   if (text) await ctx.tx.insert(requestMessages).values({ requestId: r.id, kind: 'me_too', text, authorId: personId })
   await ctx.tx.update(requests).set({ updatedAt: new Date() }).where(eq(requests.id, r.id))

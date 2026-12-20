@@ -21,6 +21,8 @@ const PROJECTS = item('projects', '/projects', 'mdi-folder-outline')
 const PROJECT_DIRECTORY = item('projectDirectory', '/directory', 'mdi-book-open-page-variant-outline')
 /** The department's shared space (งานส่วนกลาง, 1.43.0): `/shared` opens it. Its icon is SHARED_SPACE_ICON. */
 const SHARED = item('shared', '/shared', 'mdi-folder-account-outline')
+/** กล่องคำขอ (request triage phase C, 1.113.0): the requests of every inbox the person reads. */
+const INBOX = item('inbox', '/inbox', 'mdi-inbox-arrow-down-outline')
 const STATUS = item('status', '/status', 'mdi-chart-box-outline')
 const REQUESTS = item('requests', '/requests', 'mdi-clipboard-text-outline')
 const ANSWERS = item('answers', '/answers', 'mdi-comment-question-outline', 'answers')
@@ -72,7 +74,7 @@ export function navGroupsFor(me: Me, hr: HrNav = null): NavGroup[] {
     { key: 'nav.group.mine', items: [TODO, CHAT, CALENDAR, TIMESHEET] },
     {
       key: 'nav.group.projects',
-      items: [SHARED, PROJECTS, PROJECT_DIRECTORY, STATUS, item('workflows', '/workflows', 'mdi-sitemap-outline'), item('infra', '/infra', 'mdi-server-outline'), item('runners', '/runners', 'mdi-server-network-outline'), item('runnerQueue', '/runner-queue', 'mdi-tray-full'), TESTER],
+      items: [SHARED, INBOX, PROJECTS, PROJECT_DIRECTORY, STATUS, item('workflows', '/workflows', 'mdi-sitemap-outline'), item('infra', '/infra', 'mdi-server-outline'), item('runners', '/runners', 'mdi-server-network-outline'), item('runnerQueue', '/runner-queue', 'mdi-tray-full'), TESTER],
     },
     {
       key: 'nav.group.meetings',
@@ -149,7 +151,7 @@ export function navCount(i: NavItem, counts: MeCounts | null): string | null {
   return capCount((counts as Record<string, number>)[i.count] ?? 0)
 }
 
-const STAFF_PREFIXES = ['/todo', '/discussions', '/agendas', '/status', '/shared', '/projects', '/work-items', '/workflows', '/runners', '/runner-queue', '/directory', '/admin', '/tester', '/help', '/timesheet', '/calendar', '/staff']
+const STAFF_PREFIXES = ['/todo', '/inbox', '/discussions', '/agendas', '/status', '/shared', '/projects', '/work-items', '/workflows', '/runners', '/runner-queue', '/directory', '/admin', '/tester', '/help', '/timesheet', '/calendar', '/staff']
 
 export function isStaffPath(path: string): boolean {
   // A single task page (/todo/<id>) is also reached by requesters, from notifications and "answers".
