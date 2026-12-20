@@ -195,13 +195,13 @@ const revoke = (f: CalendarFeed) =>
 </template>
 
 <style scoped>
-.wc-times { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; max-width: 420px; }
+.wc-times { display: grid; grid-template-columns: 1fr 1fr; gap: var(--field-gap) 12px; max-width: 420px; }
 .wc-year { max-width: 140px; }
 .wc-list { list-style: none; margin: 0 0 12px; padding: 0; }
 .wc-row { display: flex; align-items: center; gap: 12px; padding: 4px 0; border-top: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); }
 .wc-row__date { flex: none; width: 120px; font-size: .875rem; }
 .wc-row__name { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
-.wc-add { display: grid; grid-template-columns: 1fr 1.5fr 1.5fr auto; gap: 0 12px; align-items: start; }
+.wc-add { display: grid; grid-template-columns: 1fr 1.5fr 1.5fr auto; gap: var(--field-gap) 12px; align-items: start; }
 @media (max-width: 599px) {
   .wc-add { grid-template-columns: 1fr; }
   .wc-row__date { width: 96px; }

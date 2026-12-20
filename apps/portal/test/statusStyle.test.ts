@@ -52,6 +52,7 @@ const DOMAINS: Record<StatusKind, readonly string[]> = {
   knowledge: KnowledgeStatus.options,
   project: ['active', 'archived'],
   yesNo: ['yes', 'no'],
+  xpDependency: ['waiting', 'met', 'blocked', 'dropped'],
   appUrl: ['production', 'test'],
   testEnv: TestState.options,
   grant: ['active', 'idle', 'revoked'],

@@ -218,6 +218,9 @@ const stateLabel = computed(() => {
         <InfraServerRunCard :run-id="card.runId" class="flex-grow-1" />
       </div>
     </template>
+    <template v-else-if="card.type === 'xp_delivered'">
+      <XpDeliveredCard v-if="staff" :dependency-id="card.dependencyId" />
+    </template>
     <template v-else-if="card.type === 'link'">
       <div class="action-card__row">
         <span class="action-card__icon action-card__icon--info"><v-icon icon="mdi-link-variant" size="18" aria-hidden="true" /></span>
@@ -262,6 +265,7 @@ const stateLabel = computed(() => {
       <div v-if="proposal" class="action-card__body">
         <div v-if="proposalSummary" class="text-body-2">{{ proposalSummary }}</div>
         <ProposalPreview :proposal="proposal" />
+        <XpSendCardPreview v-if="proposal.kind === 'xp_request'" :proposal="proposal" :can-edit="!!canDecide" @sent="emit('decided')" />
         <div v-if="proposal.requesterName && staff" class="text-body-2 text-medium-emphasis" data-testid="proposal-requester">
           {{ t('todo.requester', { name: proposal.requesterName }) }}
         </div>

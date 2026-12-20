@@ -1,5 +1,5 @@
 {
-  "id": "b65f86f7-d217-4096-9f71-09864a44e0a3",
+  "id": "2d45dd24-7b37-4129-a72c-cffa121074ce",
   "prevId": "8ad95b69-935c-4521-8567-50e3abc66cee",
   "version": "7",
   "dialect": "postgresql",
@@ -21018,6 +21018,12 @@
           "notNull": true,
           "default": "'{\"enabled\":false,\"capUsd\":null,\"capRunnerMinutes\":null}'::jsonb"
         },
+        "owner_unit_id": {
+          "name": "owner_unit_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
         "created_by": {
           "name": "created_by",
           "type": "uuid",
@@ -21048,9 +21054,37 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
+        },
+        "projects_owner_unit_idx": {
+          "name": "projects_owner_unit_idx",
+          "columns": [
+            {
+              "expression": "owner_unit_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
+        "projects_owner_unit_id_org_units_id_fk": {
+          "name": "projects_owner_unit_id_org_units_id_fk",
+          "tableFrom": "projects",
+          "tableTo": "org_units",
+          "columnsFrom": [
+            "owner_unit_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
         "projects_created_by_people_id_fk": {
           "name": "projects_created_by_people_id_fk",
           "tableFrom": "projects",
@@ -30366,166 +30400,6 @@
       },
       "isRLSEnabled": false
     },
-    "public.work_item_branches": {
-      "name": "work_item_branches",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true,
-          "default": "gen_random_uuid()"
-        },
-        "work_item_id": {
-          "name": "work_item_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "repo_id": {
-          "name": "repo_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "branch": {
-          "name": "branch",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "run_id": {
-          "name": "run_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "last_pushed_sha": {
-          "name": "last_pushed_sha",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "pushed_at": {
-          "name": "pushed_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "state": {
-          "name": "state",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'live'"
-        },
-        "kept_reason": {
-          "name": "kept_reason",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "cleaned_at": {
-          "name": "cleaned_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "work_item_branches_repo_branch_idx": {
-          "name": "work_item_branches_repo_branch_idx",
-          "columns": [
-            {
-              "expression": "repo_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "branch",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "work_item_branches_work_item_id_work_items_id_fk": {
-          "name": "work_item_branches_work_item_id_work_items_id_fk",
-          "tableFrom": "work_item_branches",
-          "tableTo": "work_items",
-          "columnsFrom": [
-            "work_item_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "work_item_branches_repo_id_project_repos_id_fk": {
-          "name": "work_item_branches_repo_id_project_repos_id_fk",
-          "tableFrom": "work_item_branches",
-          "tableTo": "project_repos",
-          "columnsFrom": [
-            "repo_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "work_item_branches_run_id_agent_runs_id_fk": {
-          "name": "work_item_branches_run_id_agent_runs_id_fk",
-          "tableFrom": "work_item_branches",
-          "tableTo": "agent_runs",
-          "columnsFrom": [
-            "run_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {
-        "work_item_branches_item_repo_branch_unique": {
-          "name": "work_item_branches_item_repo_branch_unique",
-          "nullsNotDistinct": false,
-          "columns": [
-            "work_item_id",
-            "repo_id",
-            "branch"
-          ]
-        }
-      },
-      "policies": {},
-      "checkConstraints": {
-        "work_item_branches_state_check": {
-          "name": "work_item_branches_state_check",
-          "value": "\"work_item_branches\".\"state\" in ('live', 'deleted', 'kept', 'gone')"
-        }
-      },
-      "isRLSEnabled": false
-    },
     "public.work_item_phases": {
       "name": "work_item_phases",
       "schema": "",
@@ -31364,18 +31238,6 @@
         "triaged_by": {
           "name": "triaged_by",
           "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "cleanup_pending_at": {
-          "name": "cleanup_pending_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "cleanup_tried_at": {
-          "name": "cleanup_tried_at",
-          "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
         },

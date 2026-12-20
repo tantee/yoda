@@ -163,6 +163,11 @@ export const ActionCard = z.discriminatedUnion('type', [
     removes: z.array(uuid).max(1000).optional(),
     done: z.boolean(),
   }),
+  /**
+   * Work across projects (1.109.0): another project delivered what this person's project waited on. The card reads
+   * the wait live (`GET /xp-dependencies/:id`): what was delivered, the release notes, and เริ่มเฟสต่อ when held.
+   */
+  z.object({ type: z.literal('xp_delivered'), dependencyId: uuid }),
 ])
 export type ActionCard = z.infer<typeof ActionCard>
 

@@ -8,7 +8,7 @@ const str = (v: unknown) => (typeof v === 'string' && v ? v : null)
 const short = (sha: unknown) => str(sha)?.slice(0, 12) ?? '?'
 
 /**
- * 1.108.0: what a cancelled work item's clean-up did on the code host, under its timeline entry: the repository and
+ * 1.110.0: what a cancelled work item's clean-up did on the code host, under its timeline entry: the repository and
  * merge request or branch, and for a kept branch (or a merge request the host would not close) why. Null otherwise.
  */
 export function cleanupLine(ev: Pick<EventEntry, 'type' | 'payload'>, t: T, te: Te): string | null {

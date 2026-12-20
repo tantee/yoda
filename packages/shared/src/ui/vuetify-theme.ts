@@ -2,7 +2,10 @@
  * The portal's design tokens and component defaults (portal design refresh, proposal §2.2), as plain objects so
  * the portal and the Yoda Reporter extension build the same Vuetify theme. Light theme only for now.
  */
-const field = { variant: 'outlined', density: 'compact', color: 'primary', hideDetails: 'auto' } as const
+// `autocomplete: 'off'` (1.108.1): Vuetify gives inputs generated ids and no name, so the browser's form history matched
+// unrelated fields and floated old entries (a stray "10") over dialogs. Fields that want autofill (sign-in, passwords,
+// one-time codes) name their own `autocomplete`, which wins over this default.
+const field = { variant: 'outlined', density: 'compact', color: 'primary', hideDetails: 'auto', autocomplete: 'off' } as const
 
 export const vuetifyTheme = {
   defaultTheme: 'light',

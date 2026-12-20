@@ -914,13 +914,13 @@ export const EventType = z.enum([
    * an auto-assign project) confirmed it, a person changed it (payload `{ ops }`, the reason as the event reason), ran
    * the step as one phase, a phase started (its own work item, payload `{ phaseId, childId, position }`), finished,
    * was put on hold (its parent went back to an earlier step), resumed, or was cancelled (the reason as event reason);
-   * a cancelled phase's open merge request was closed (payload `{ phaseId, childId, mrIid, repoPath }`; before 1.108.0).
+   * a cancelled phase's open merge request was closed (payload `{ phaseId, childId, mrIid, repoPath }`; before 1.110.0).
    */
   'work_item.phase_plan_proposed', 'work_item.phase_plan_confirmed', 'work_item.phases_changed', 'work_item.phase_plan_single',
   'work_item.phase_started', 'work_item.phase_done', 'work_item.phase_held', 'work_item.phase_resumed', 'work_item.phase_cancelled',
   'work_item.phase_mr_closed',
   /**
-   * 1.108.0, a cancelled work item or phase cleaned up on its code host (recorded on the work item, the reason
+   * 1.110.0, a cancelled work item or phase cleaned up on its code host (recorded on the work item, the reason
    * `work_item_cancelled` or `phase_cancelled`): an open merge request it opened was closed (payload `{ mergeRequestId,
    * repoId, repoPath, mrIid, url, childId? }`), or could not be (`mr_close_failed`, the host's refusal code in
    * `payload.error`); a branch Yoda created was deleted (payload `{ repoId, repoPath, branch, sha, childId? }`), or kept
@@ -1104,6 +1104,8 @@ export const EventType = z.enum([
    */
   'agent_task.write_requested', 'agent_task.write_approved', 'agent_task.write_declined', 'agent_task.merge_request',
   'agent_task.write_refused', 'agent_task.pushed', 'project.agent_write_changed', 'project.infra_policy_changed',
+  /** 1.108.0: a PM or an admin changed the unit that owns the project (payload `{ from, to }`, unit ids or null). */
+  'project.owner_unit_changed',
   /**
    * Project bots (1.72.0): a PM or admin changed the bot's settings (payload `{ before, after }`, never a credential),
    * its LINE OA credentials (payload `{ secret, token }`: set / cleared / kept), or a LINE group was bound or unbound
@@ -1189,7 +1191,7 @@ export const EventType = z.enum([
    * (`activated`) or declined it, either side ended it, the provider's PM changed its contacts. `surface.updated`: a
    * PM changed what the project publishes or its directory settings (payload `{ fields }`).
    */
-  'relation.suggested', 'relation.dismissed', 'relation.proposed', 'relation.activated', 'relation.declined', 'relation.ended', 'relation.contacts_changed',
+  'relation.suggested', 'relation.dismissed', 'relation.proposed', 'relation.activated', 'xp_request.sent', 'dependency.created', 'dependency.met', 'dependency.blocked', 'dependency.dropped', 'dependency.resumed', 'dependency.late', 'relation.declined', 'relation.ended', 'relation.contacts_changed',
   'surface.updated',
 ])
 export type EventType = z.infer<typeof EventType>

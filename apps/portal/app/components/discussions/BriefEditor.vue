@@ -84,7 +84,7 @@ async function save() {
 
 <style scoped>
 .brief-opt { border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); border-radius: 8px; padding: 12px; margin-bottom: 8px; }
-.brief-opt__pc { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 8px; }
+.brief-opt__pc { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--field-gap) 8px; margin-top: 8px; }
 @media (max-width: 599px) { .brief-opt__pc { grid-template-columns: minmax(0, 1fr); } }
 .brief-actions { padding: 12px 16px; border-top: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); }
 </style>

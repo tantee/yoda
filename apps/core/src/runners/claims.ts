@@ -12,7 +12,7 @@ import {
   type WorkflowTemplateDef,
   runnerReaches,
 } from '@yoda/shared'
-import { isHeldPhase, isManualPhase, notHeldPhase, notManualPhase } from '../coordinator/hold.js'
+import { isHeldPhase, isManualPhase, isWaitingOnProject, notHeldPhase, notManualPhase, notWaitingOnProject } from '../coordinator/hold.js'
 import { notDecidingRepos, reposDeciding } from '../work/repo-plan.js'
 import { upstreamWait } from '../work/repo-order.js'
 import { and, asc, eq, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm'
@@ -146,6 +146,8 @@ async function listAvailableWorkflowTasks(deps: RunnerDeps, rc: RunnerCtx, input
         sql`not ${aiGaveUp}`,
         // Coordinator phase B: a held phase waits for a person.
         notHeldPhase,
+        // 1.109.0: work waiting on another project as a whole.
+        notWaitingOnProject,
         // ... and a phase a person took over is theirs.
         notManualPhase,
         // 1.67.0: the AI is deciding which repositories the change needs: wait for it (not past the hold).
@@ -270,6 +272,7 @@ export async function claimTask(deps: RunnerDeps, rc: RunnerCtx, taskId: string,
     if (Object.hasOwn(item.outsideTasks ?? {}, task.templateTaskKey)) throw invalidState('done_outside')
     // Coordinator phase B: nobody takes work of a held phase (it waits for a person's answer or a resume).
     if (!own && (await isHeldPhase(tx, item.id))) throw invalidState('phase_on_hold')
+    if (!own && (await isWaitingOnProject(tx, item))) throw invalidState('waiting_on_project')
     if (!own && (await isManualPhase(tx, item.id))) throw invalidState('phase_taken_over')
     // 1.67.0: a runner never starts on the wrong repository while the AI decides which ones the change needs.
     if (!own && reposDeciding(item.reposDecidingAt, nowOf(deps))) throw invalidState('repos_deciding')

@@ -46,7 +46,7 @@ async function save(i: AgendaItem) {
     <div class="card-head"><h2><v-icon icon="mdi-calendar-account-outline" size="20" class="mr-1" aria-hidden="true" />{{ t('topicAgenda.meetings') }}</h2></div>
     <p v-if="!items.length" class="card-body text-body-2 text-medium-emphasis mb-0">{{ t('topicAgenda.noMeetings') }}</p>
     <ul v-else class="mtg-list">
-      <li v-for="i in items" :key="i.id" class="mtg" data-testid="topic-meeting">
+      <li v-for="i in items" :key="i.id" class="mtg field-stack" data-testid="topic-meeting">
         <div class="mtg__head">
           <div class="mtg__title">
             <NuxtLink :to="`/agendas/${i.agendaId}`" class="font-weight-medium">{{ i.agendaTitle }}</NuxtLink>

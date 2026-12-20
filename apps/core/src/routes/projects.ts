@@ -1,5 +1,5 @@
 import { LEGACY_KEYS, LEGACY_PROVIDER_IDS, providerSpec, type Me, type SettingKey, type SettingWarning } from '@yoda/shared'
-import { AppUrlsPut, MemberRolesPut, MoveWorkItems, REASONING_LEVELS, Project, ProjectCreate, ProjectDetail, ProjectListItem, ProjectPatch, ProjectStepAgent, projectStepAgentIssue } from '@yoda/shared'
+import { AppUrlsPut, MemberRolesPut, MoveWorkItems, REASONING_LEVELS, Project, ProjectCreate, ProjectDetail, ProjectListItem, ProjectPatch, ProjectStepAgent, projectStepAgentIssue, UnitFilterQuery } from '@yoda/shared'
 import { and, asc, eq, inArray, sql } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
@@ -8,6 +8,7 @@ import type { Db, Tx } from '../db/client.js'
 import { people, projectMembers, projectRepos, projects } from '../db/schema.js'
 import { canManageProject, lockProject } from '../projects/access.js'
 import { listAppUrls, replaceAppUrls } from '../projects/app-urls.js'
+import { listOrgUnits, openStaffUnitOf, requireOpenUnit, unitRefs, unitScope } from '../projects/owner-unit.js'
 import { moveWorkItems } from '../projects/move.js'
 import { normaliseMemberRoles } from '../projects/shared-space.js'
 import { nameTaken } from '../secretary/project-tools.js'
@@ -77,6 +78,7 @@ const toProject = (row: ProjectRow): Project =>
     workflowSettings: row.workflowSettings,
     chatAgent: row.chatAgent,
     stepAgent: ProjectStepAgent.parse(row.stepAgent ?? {}),
+    ownerUnitId: row.ownerUnitId,
     createdAt: row.createdAt.toISOString(),
   })
 
@@ -93,7 +95,8 @@ async function loadDetail(db: Db | Tx, id: string): Promise<ProjectDetail | null
     .innerJoin(people, eq(people.id, projectMembers.personId))
     .where(eq(projectMembers.projectId, id))
     .orderBy(asc(people.displayName), asc(people.id))
-  return ProjectDetail.parse({ ...toProject(row), members })
+  const ownerUnit = (await unitRefs(db, [row.ownerUnitId])).get(row.ownerUnitId ?? '') ?? null
+  return ProjectDetail.parse({ ...toProject(row), members, ownerUnit })
 }
 
 /**
@@ -125,7 +128,7 @@ async function listExtras(db: Db, me: Me, rows: ProjectRow[]): Promise<ProjectLi
   const ids = rows.map((r) => r.id)
   if (!ids.length) return []
   const inIds = sql.join(ids.map((id) => sql`${id}::uuid`), sql`, `)
-  const [members, last] = await Promise.all([
+  const [members, last, units] = await Promise.all([
     db
       .select({ projectId: projectMembers.projectId, personId: projectMembers.personId, name: people.displayName, roles: projectMembers.roles })
       .from(projectMembers)
@@ -136,6 +139,7 @@ async function listExtras(db: Db, me: Me, rows: ProjectRow[]): Promise<ProjectLi
       SELECT p.id AS project_id, (SELECT max(e.created_at) FROM events e WHERE e.project_id = p.id) AS at
       FROM unnest(ARRAY[${inIds}]) AS p(id)
     `),
+    unitRefs(db, rows.map((r) => r.ownerUnitId)),
   ])
   const byProject = new Map<string, { pms: string[]; count: number; myPm: boolean }>()
   for (const m of members) {
@@ -153,6 +157,7 @@ async function listExtras(db: Db, me: Me, rows: ProjectRow[]): Promise<ProjectLi
       pmNames: byProject.get(row.id)?.pms ?? [],
       memberCount: byProject.get(row.id)?.count ?? 0,
       lastActivityAt: lastAt.get(row.id) ?? null,
+      ownerUnit: units.get(row.ownerUnitId ?? '') ?? null,
     }),
   )
 }
@@ -173,9 +178,18 @@ async function isLastPm(tx: Tx, projectId: string, personId: string): Promise<bo
 export function projectRoutes(app: FastifyInstance): void {
   const db = () => app.deps.db
 
+  /** 1.108.0: the unit tree for the owning-unit picker and the unit filters, and the reader's own staff unit. */
+  app.get('/org-units', async (request) => {
+    requireStaff(request)
+    return listOrgUnits(db(), request.me)
+  })
+
   app.get('/projects', async (request) => {
     requireStaff(request)
     const me = request.me
+    // 1.108.0: `?unit=` keeps the projects owned by that unit or one of its sub-units.
+    const { unit } = UnitFilterQuery.parse(request.query ?? {})
+    const scope = unit ? await unitScope(db(), unit) : null
     // The shared space (งานส่วนกลาง) first, then by name.
     const sharedFirst = sql`${projects.kind} = 'shared' desc`
     const rows = me.isAdmin
@@ -187,16 +201,19 @@ export function projectRoutes(app: FastifyInstance): void {
           .where(eq(projectMembers.personId, me.id))
           .orderBy(sharedFirst, asc(projects.name))
           .then((r) => r.map((x) => x.p))
-    return listExtras(db(), me, rows)
+    return listExtras(db(), me, scope ? rows.filter((r) => r.ownerUnitId !== null && scope.has(r.ownerUnitId)) : rows)
   })
 
   app.post('/projects', async (request, reply) => {
     requireAdmin(request)
     const body = ProjectCreate.parse(request.body)
-    const [row] = await db()
-      .insert(projects)
-      .values({ name: body.name, description: body.description, createdBy: request.me.id })
-      .returning()
+    // 1.108.0: the owning unit chosen, else the creator's own open staff unit (none without one).
+    const row = await db().transaction(async (tx) => {
+      if (body.ownerUnitId) await requireOpenUnit(tx, body.ownerUnitId)
+      const ownerUnitId = body.ownerUnitId !== undefined ? body.ownerUnitId : await openStaffUnitOf(tx, request.me.id)
+      const [r] = await tx.insert(projects).values({ name: body.name, description: body.description, createdBy: request.me.id, ownerUnitId }).returning()
+      return r
+    })
     if (!row) throw new Error('insert returned no row')
     return reply.status(201).send(toProject(row))
   })
@@ -328,7 +345,7 @@ export function projectRoutes(app: FastifyInstance): void {
       const { tx } = ctx
       await lockProject(tx, id)
       if (!(await canManageProject(tx, request.me, id))) throw forbidden()
-      const [before] = await tx.select({ noAi: projects.noAi, aiModelDeep: projects.aiModelDeep }).from(projects).where(eq(projects.id, id))
+      const [before] = await tx.select({ noAi: projects.noAi, aiModelDeep: projects.aiModelDeep, ownerUnitId: projects.ownerUnitId }).from(projects).where(eq(projects.id, id))
       const set: Partial<typeof projects.$inferInsert> = {}
       if (patch.autonomy !== undefined) set.autonomy = patch.autonomy
       if (patch.aiIntake !== undefined) set.aiIntake = patch.aiIntake
@@ -427,6 +444,18 @@ export function projectRoutes(app: FastifyInstance): void {
           { action: 'project.ai_model_deep', actor: actorOf(request), key: `project:${id}`, newValue: { from: before?.aiModelDeep ?? null, to: patch.aiModelDeep }, result: 'ok' },
           tx,
         )
+      }
+      // 1.108.0, the owning unit: the PM or an admin; an open unit (a closed one stays only where it already was).
+      if (patch.ownerUnitId !== undefined && patch.ownerUnitId !== (before?.ownerUnitId ?? null)) {
+        if (patch.ownerUnitId) await requireOpenUnit(tx, patch.ownerUnitId)
+        set.ownerUnitId = patch.ownerUnitId
+        await recordEvent(ctx, {
+          type: 'project.owner_unit_changed',
+          projectId: id,
+          workItemId: null,
+          taskId: null,
+          payload: { from: before?.ownerUnitId ?? null, to: patch.ownerUnitId },
+        })
       }
       if (patch.aiBudgetUsd !== undefined) {
         set.aiBudgetUsd = patch.aiBudgetUsd === null ? null : patch.aiBudgetUsd.toFixed(2)

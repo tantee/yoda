@@ -243,6 +243,7 @@ const PROPOSAL_TITLE: Record<ProposalKind, string> = {
   create_project: 'รอยืนยันการสร้างโครงการใหม่',
   switch_workflow: 'รอยืนยันการเปลี่ยนขั้นตอนของงาน',
   adapt_steps: 'รอยืนยันการปรับขั้นของงาน',
+  xp_request: 'ร่างคำขอถึงโครงการอื่นรอส่ง',
 }
 
 /**

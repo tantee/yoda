@@ -28,7 +28,7 @@ function dayHeading(day: string): string {
 }
 /** 1.81.0: a runner's give-back, one entry per cause in a row, with its count. */
 const giveBackOf = (ev: EventEntry) => giveBackLine(ev.payload.giveBack, t, locale.value)
-/** 1.108.0: a cancelled item's clean-up on the code host (the merge request or branch, why a branch was kept). */
+/** 1.110.0: a cancelled item's clean-up on the code host (the merge request or branch, why a branch was kept). */
 const cleanupOf = (ev: EventEntry) => cleanupLine(ev, t, te)
 const taskTitle = (ev: EventEntry) => (ev.taskId ? props.taskTitles?.[ev.taskId] : undefined)
 </script>

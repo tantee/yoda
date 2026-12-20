@@ -25,7 +25,7 @@ export class FakeGitHub {
   readonly timeline = new Map<string, unknown[]>()
   readonly checkRuns = new Map<string, { status: string; conclusion: string | null; name?: string; html_url?: string; output?: { title?: string; summary?: string; text?: string } }[]>()
   readonly statuses = new Map<string, { state: string }[]>()
-  /** 1.108.0: pushed branches and their heads, by `<repoId>/<branch>`; and the ones deleted through the API, in order. */
+  /** 1.110.0: pushed branches and their heads, by `<repoId>/<branch>`; and the ones deleted through the API, in order. */
   readonly branchHeads = new Map<string, string>()
   readonly deletedBranches: string[] = []
   /** Branch protection (`GET …/branches/:b/protection`) and environment protection rules (`GET …/environments/:name`), by `<repoId>/<name>`. */
@@ -257,7 +257,7 @@ export class FakeGitHub {
         return send(200, pulls.filter((x) => (!head || x.head === head) && (!base || (x.base ?? repo!.default_branch) === base) && (q.get('state') !== 'open' || x.state === 'open')).map((x) => this.pullJson(repo!, x)))
       }
       const pull = pulls.find((x) => x.number === Number(rest[1]))
-      // 1.108.0: closing a pull request (`PATCH …/pulls/:n` with `state: closed`).
+      // 1.110.0: closing a pull request (`PATCH …/pulls/:n` with `state: closed`).
       if (pull && rest.length === 2 && method === 'PATCH' && (body as { state?: string } | undefined)?.state === 'closed') {
         if (!pull.merged) pull.state = 'closed'
         return send(200, this.pullJson(repo, pull))
@@ -296,7 +296,7 @@ export class FakeGitHub {
       const has = (h: string, c: string) => h === c || this.commits.get(h)!.has(c)
       return send(200, { status: base === head ? 'identical' : has(head, base) ? 'ahead' : has(base, head) ? 'behind' : 'diverged' })
     }
-    // 1.108.0: pushed branches (`branchHeads`): read one (a name with slashes too) and delete its ref.
+    // 1.110.0: pushed branches (`branchHeads`): read one (a name with slashes too) and delete its ref.
     if (rest[0] === 'branches' && method === 'GET' && this.branchHeads.has(`${repo.id}/${rest.slice(1).join('/')}`)) {
       const name = rest.slice(1).join('/')
       return send(200, { name, protected: name === repo.default_branch || this.branchProtection.has(`${repo.id}/${name}`), commit: { sha: this.branchHeads.get(`${repo.id}/${name}`), author: { login: 'yoda-bot-gh' } } })

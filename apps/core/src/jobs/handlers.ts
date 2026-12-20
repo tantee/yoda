@@ -1,4 +1,5 @@
 import { resumeStepRun } from '../ai/step-jobs.js'
+import { checkProviderDependencies, dailyDependencies } from '../relations/xp.js'
 import { draftWorkspace } from '../workspace/turn.js'
 import { autoSubmit } from '../staff/assessment.js'
 import { failStaleReadings, purgeLeaverEvidence } from '../staff/portfolio.js'
@@ -156,6 +157,15 @@ export async function registerJobHandlers(deps: Pick<AppDeps, 'db' | 'ai' | 'bus
   await deps.jobs.work('relations-refresh', async () => {
     await refreshSuggestions(deps)
   })
+  // Work across projects phase B (1.109.0): waits on a provider project looked at again after its events; daily sweep.
+  await deps.jobs.work('xp-deps-check', async (run) => {
+    const n = await checkProviderDependencies(deps, run.id)
+    if (n) console.info(`xp-deps-check: ${n} wait(s) met`)
+  })
+  await deps.jobs.work('xp-deps-daily', async () => {
+    const r = await dailyDependencies(deps)
+    if (r.late) console.info(`xp-deps-daily: ${r.late} wait(s) past their needed-by date`)
+  })
   await deps.jobs.work('relations-weekly', async () => {
     const rows = await deps.db.select({ id: projects.id }).from(projects).where(and(eq(projects.status, 'active'), eq(projects.kind, 'project')))
     for (const p of rows) await deps.jobs.send('relations-scan', { id: p.id })
@@ -199,7 +209,7 @@ export async function registerJobHandlers(deps: Pick<AppDeps, 'db' | 'ai' | 'bus
   await deps.jobs.work('phase-plan', (run) => runPhasePlan(deps, run))
   await deps.jobs.work('repo-scope', (run) => runRepoScope(deps, run))
   await deps.jobs.work('phase-sync', (run) => runPhaseSync(deps, run))
-  // 1.108.0: a cancelled work item's merge requests closed and Yoda's branches deleted on the code host.
+  // 1.110.0: a cancelled work item's merge requests closed and Yoda's branches deleted on the code host.
   await deps.jobs.work('work-cleanup', (run) => runWorkCleanup(deps, run))
   await deps.jobs.work('work-cleanup-sweep', async () => {
     await sweepWorkCleanup(deps)

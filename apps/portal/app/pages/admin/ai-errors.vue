@@ -66,7 +66,7 @@ onMounted(() => load())
 
     <v-card class="mb-4">
       <div class="card-body filters">
-        <v-text-field v-model="search" :label="t('aiErrors.search')" prepend-inner-icon="mdi-magnify" density="compact" hide-details clearable data-testid="ai-errors-search" />
+        <v-text-field v-model="search" :label="t('aiErrors.search')" :placeholder="t('aiErrors.searchPlaceholder')" prepend-inner-icon="mdi-magnify" density="compact" hide-details clearable data-testid="ai-errors-search" />
         <v-select v-model="feature" :items="featureItems" :label="t('aiErrors.col.feature')" density="compact" hide-details clearable data-testid="ai-errors-feature" />
         <v-select v-model="errorClass" :items="classItems" :label="t('aiErrors.col.class')" density="compact" hide-details clearable data-testid="ai-errors-class" />
       </div>

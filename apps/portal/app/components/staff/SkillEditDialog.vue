@@ -145,7 +145,7 @@ async function save() {
     </div>
 
     <h3 class="text-subtitle-2 mt-4 mb-2">{{ t('staff.skills.levels') }}</h3>
-    <div v-for="(l, i) in draft.levels" :key="l.level" class="skill-level mb-3" data-testid="skill-level">
+    <div v-for="(l, i) in draft.levels" :key="l.level" class="skill-level field-stack mb-3" data-testid="skill-level">
       <div class="text-body-2 font-weight-medium mb-1">{{ t(`staff.level.${l.level}`) }}</div>
       <v-text-field v-model="l.expectation" :label="t('staff.skills.field.expectation')" density="compact" hide-details class="mb-2" />
       <v-textarea v-model="evidence[i]!.value" :label="t('staff.skills.field.evidence')" density="compact" rows="1" auto-grow hide-details />

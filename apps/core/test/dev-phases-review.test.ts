@@ -411,7 +411,7 @@ describe('development phases: review fixes', { timeout: 90_000 }, () => {
     const c1 = v.phases[0]!.child!.id
     const [repo] = await db.insert(projectRepos).values({ projectId, externalId: 9, pathWithNamespace: 'fin/pay', webUrl: 'https://git.example.invalid/fin/pay', defaultBranch: 'main' }).returning()
     const [mr] = await db.insert(mergeRequests).values({ repoId: repo!.id, mrIid: 7, workItemId: c1, title: 'phase 1', url: 'https://git.example.invalid/fin/pay/-/merge_requests/7', state: 'opened', sourceBranch: 'yoda/abc-phase-1' }).returning()
-    // Yoda opened it (a runner's run asked core): only those are closed when the work is cancelled (1.108.0).
+    // Yoda opened it (a runner's run asked core): only those are closed when the work is cancelled (1.110.0).
     await db.insert(events).values({ projectId, workItemId: c1, type: 'code.mr_requested', actorKind: 'ai', payload: { mergeRequestId: mr!.id, mrIid: 7 } })
     await finishPhase(c1)
     expect((await detail(c1)).state).toBe('done')
@@ -422,7 +422,7 @@ describe('development phases: review fixes', { timeout: 90_000 }, () => {
     expect(res.statusCode, res.body).toBe(200)
     expect((await detail(c1)).state).toBe('cancelled')
     expect((await shipsWithParent(db, [c1])).get(c1)).toMatchObject({ parentApproved: false })
-    // Its open merge request is closed on the host (1.108.0: work-cleanup; this app has no code host, so it is run here).
+    // Its open merge request is closed on the host (1.110.0: work-cleanup; this app has no code host, so it is run here).
     await drain()
     // A branch a runner made for the phase (recorded as Yoda's, still at the commit it pushed) goes too.
     const own = `yoda/${c1.slice(0, 8)}-phase-1-api`

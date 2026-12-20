@@ -25,7 +25,9 @@ import { jsonValues } from '../ai/json-output.js'
 import { decideStep, recordFallback, runStep, type StepDeps, type StepEnd, type StepProfile } from '../ai/steps.js'
 import { forbidden, HttpError, invalidState, notFound } from '../auth/plugin.js'
 import type { Db, Tx } from '../db/client.js'
+import { WAITING_ON_PROJECT } from '../coordinator/hold.js'
 import {
+  crossDependencies,
   agentRuns,
   defectReports,
   events,
@@ -516,6 +518,10 @@ async function modeAfter(db: Conn, p: PhaseRow, dep: PhaseRow, plan: PlanRow, pa
 
 /** Why a planned phase may not start now (null: it may). */
 async function startWait(tx: Conn, p: PhaseRow, byId: Map<string, PhaseRow>, plan: PlanRow, parent: { id: string; projectId: string; streamId: string | null }): Promise<PhaseWait | null> {
+  // Work across projects (1.109.0): it waits on another project's delivery (held until met, dropped or resumed).
+  if (p.holdReason === WAITING_ON_PROJECT) return 'project'
+  const [xd] = await tx.select({ id: crossDependencies.id }).from(crossDependencies).where(and(eq(crossDependencies.waitingPhaseId, p.id), inArray(crossDependencies.state, ['waiting', 'blocked']))).limit(1)
+  if (xd) return 'project'
   for (const id of p.dependsOn) {
     const dep = byId.get(id)
     // A cancelled (or removed) phase no longer holds anything back.
@@ -792,7 +798,7 @@ export async function cancelPhases(ctx: WorkCtx, item: WorkItemRow): Promise<voi
 /**
  * Cancels a phase's work item (locked here, after its work item). A finished one too (a held phase whose item was
  * done): its code must not ship, so it leaves every release plan; after commit its open merge requests are closed and
- * Yoda's branches deleted by the work item's `work-cleanup` (1.108.0, work/cleanup.ts). A runner still working one of
+ * Yoda's branches deleted by the work item's `work-cleanup` (1.110.0, work/cleanup.ts). A runner still working one of
  * its tasks is stopped first.
  */
 async function cancelPhaseChild(ctx: WorkCtx, childId: string, reason: string): Promise<void> {

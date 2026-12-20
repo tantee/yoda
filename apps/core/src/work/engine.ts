@@ -1703,7 +1703,7 @@ export async function cancelWorkItem(ctx: WorkCtx, me: Me, workItemId: string): 
   if (!ownerStillMember && !(await isPmOrAdmin(tx, me, item.projectId))) throw forbidden()
   if (item.state !== 'active') throw invalidState()
   await withdrawItemDiscussions(ctx, workItemId, 'work_item_cancelled')
-  // 1.108.0: a runner still working one of its tasks stops first (nothing more is pushed to the branch it will delete).
+  // 1.110.0: a runner still working one of its tasks stops first (nothing more is pushed to the branch it will delete).
   await stopItemRuns(ctx, workItemId, 'work_item_cancelled')
 
   const rejected = await tx
@@ -1725,7 +1725,7 @@ export async function cancelWorkItem(ctx: WorkCtx, me: Me, workItemId: string): 
   await recordEvent(ctx, { type: 'work_item.cancelled', projectId: item.projectId, workItemId, taskId: null })
   // Development phases: an item's phases go with it.
   await cancelPhases(ctx, item)
-  // 1.108.0: after commit, its open merge requests (and its phases') are closed and Yoda's branches deleted (work-cleanup).
+  // 1.110.0: after commit, its open merge requests (and its phases') are closed and Yoda's branches deleted (work-cleanup).
   await queueCleanup(ctx, workItemId)
   await notifyRequestEnded(ctx, item, 'cancelled')
   // Nothing left to decide for a cancelled item (work item lock held, so proposals are locked after it).

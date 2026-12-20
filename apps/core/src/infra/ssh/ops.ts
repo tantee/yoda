@@ -225,7 +225,8 @@ export function hostStepProblems(plan: ServerPlanInput, h: HostInfo): PlanProble
   for (const s of mine) {
     if (s.kind === 'firewall.ufw') for (const why of ufwRuleProblems(s.params.rules, h.port).slice(0, 3)) out.push({ reason: 'firewall_rule_not_allowed', stepId: s.id, detail: `${h.name}: ${why}` })
     if (s.kind === 'vm.snapshot' && !h.vm) out.push({ reason: 'no_vm_for_snapshot', stepId: s.id, detail: h.name })
-    if (s.kind === 'compose.up' && Object.keys(s.params.images ?? {}).length) out.push(...composeDataProblems(plan, s, h))
+    // O10 for pinned images, and for images an earlier compose.pull of the same file brought (re-review N3).
+    if (s.kind === 'compose.up' && (Object.keys(s.params.images ?? {}).length || mine.slice(0, mine.indexOf(s)).some((e) => e.kind === 'compose.pull' && e.params.file === s.params.file))) out.push(...composeDataProblems(plan, s, h))
   }
   return out
 }
@@ -728,6 +729,12 @@ async function runAndPlan(ctx: WorkCtx, runId: string): Promise<{ run: RunRow; p
 export async function pauseRun(ctx: WorkCtx, me: Me, runId: string): Promise<void> {
   const { run, plan } = await runAndPlan(ctx, runId)
   if (!(await mayControl(ctx.tx, me, plan))) throw notFound()
+  // A run waiting for its window pauses at once, its batch still to run (`notBefore` kept: re-review of #214, R2).
+  if (run.status === 'queued' && !run.jobId) {
+    await ctx.tx.update(serverRuns).set({ status: 'paused' }).where(eq(serverRuns.id, runId))
+    await opsAudit(ctx.tx, { actorId: me.id, actorKind: 'person', siteId: plan.siteId, action: 'infra.ops.run.paused', summary: `หยุดชั่วคราวก่อนชุดที่ ${run.batchIndex + 1}`, payload: { runId } })
+    return
+  }
   if (run.status !== 'running') throw invalidState('run_not_running')
   await ctx.tx.update(serverRuns).set({ status: 'pausing' }).where(eq(serverRuns.id, runId))
   await opsAudit(ctx.tx, { actorId: me.id, actorKind: 'person', siteId: plan.siteId, action: 'infra.ops.run.paused', summary: 'หยุดชั่วคราวหลังจบชุดนี้', payload: { runId } })
@@ -756,8 +763,10 @@ export async function resumeRun(ctx: WorkCtx, me: Me, runId: string): Promise<vo
   if (run.status !== 'paused') throw invalidState('run_not_paused')
   const changed = await planContextProblem(ctx.tx, plan)
   if (changed) throw new HttpError(409, { error: 'conflict', reason: 'plan_context_changed', problems: [{ reason: changed }] })
-  await nextBatch(ctx, plan, run, run.batchIndex + 1)
-  await opsAudit(ctx.tx, { actorId: me.id, actorKind: 'person', siteId: plan.siteId, action: 'infra.ops.run.resumed', summary: `ไปต่อชุดที่ ${run.batchIndex + 2}`, payload: { runId } })
+  // A paused run with `notBefore` paused before its batch ran (waiting for the window): that batch, not the next.
+  const next = run.notBefore ? run.batchIndex : run.batchIndex + 1
+  await nextBatch(ctx, plan, run, next)
+  await opsAudit(ctx.tx, { actorId: me.id, actorKind: 'person', siteId: plan.siteId, action: 'infra.ops.run.resumed', summary: `ไปต่อชุดที่ ${next + 1}`, payload: { runId } })
 }
 
 /** "หยุด": each host finishes its current step, nothing new starts; a queued batch is cancelled at once. */
@@ -828,7 +837,7 @@ async function advance(ctx: WorkCtx, run: RunRow, plan: PlanRow): Promise<void> 
   }
   const pauseAfterCanary = run.batchIndex === 0 && plan.plan.risk !== 'low'
   if (run.status === 'pausing' || pauseAfterCanary || plan.plan.pauseBetween === 'ask') {
-    await ctx.tx.update(serverRuns).set({ status: 'paused', jobId: null }).where(eq(serverRuns.id, run.id))
+    await ctx.tx.update(serverRuns).set({ status: 'paused', jobId: null, notBefore: null }).where(eq(serverRuns.id, run.id))
     await opsAudit(ctx.tx, { actorId: null, actorKind: 'system', siteId: plan.siteId, action: 'infra.ops.run.paused', summary: `รอคนกด "ไปต่อ" หลังชุดที่ ${run.batchIndex + 1}${pauseAfterCanary ? ' (นำร่อง)' : ''}`, payload: { runId: run.id } })
     return
   }
@@ -873,11 +882,12 @@ export const takeDropReason = (jobId: string): string | null => {
  * `later` (an older runner of the site leaves it to a newer one) or `nothing`.
  */
 export async function buildOpsJob(
-  tx: Conn,
+  ctx: WorkCtx,
   rc: RunnerCtx,
   job: JobRow,
   bundle: (job: JobRow, requester: Me | null) => Promise<{ hosts: BundleHost[]; skipped: { assetId: string; outcome: string }[] }>,
 ): Promise<OpsJob | 'later' | 'nothing'> {
+  const tx = ctx.tx
   if (!rc.runner.version || olderVersion(rc.runner.version, INFRA_SSH_OPS_RUNNER_VERSION)) return 'later'
   const found = await jobPlan(tx, job)
   if (!found) return 'nothing'
@@ -898,14 +908,17 @@ export async function buildOpsJob(
       const when = await batchStart(tx, found.plan.plan, now)
       if (when.wait) {
         if (!when.until) {
-          dropReasons.set(job.id, 'no_window_ahead')
-          return 'nothing'
+          // No window ahead: the run stops with that reason; its hosts are not counted as failed (re-review N2).
+          await tx.update(infraSshJobs).set({ status: 'cancelled', error: 'no_window_ahead', finishedAt: now }).where(eq(infraSshJobs.id, job.id))
+          await finishRun(ctx, run, found.plan, 'stopped', 'no_window_ahead')
+          return 'later'
         }
         await tx.update(infraSshJobs).set({ status: 'cancelled', error: when.why, finishedAt: now }).where(eq(infraSshJobs.id, job.id))
         await tx
           .update(serverRuns)
-          // (A pausing run is queued too: its batch never ran, and "continue" after a pause starts the next one.)
-          .set({ status: 'queued', jobId: null, notBefore: when.until })
+          // A pausing run stays paused (re-review of #214, R2); its batch never ran, which `notBefore` on a paused run
+          // says, so "continue" runs this batch and not the next one.
+          .set({ status: run.status === 'pausing' ? 'paused' : 'queued', jobId: null, notBefore: when.until })
           .where(and(eq(serverRuns.id, run.id), eq(serverRuns.jobId, job.id)))
         await opsAudit(tx, { actorId: null, actorKind: 'system', siteId: found.plan.siteId, jobId: job.id, action: 'infra.ops.run.scheduled', summary: `ชุดที่ ${run.batchIndex + 1} เลยช่วงเวลาบำรุงรักษาก่อนเครื่องรันรับงาน รอช่วงถัดไป ${when.until.toISOString()}`, payload: { runId: run.id, batch: run.batchIndex, notBefore: when.until.toISOString(), why: when.why, late: true } })
         return 'later'

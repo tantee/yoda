@@ -44,7 +44,7 @@ describe('GitLabHost', () => {
       { method: 'PUT', path: '/api/v4/projects/42/merge_requests/90/merge', status: 200, body: { state: 'merged', merge_commit_sha: 'ABC123' } },
       { method: 'PUT', path: '/api/v4/projects/42/merge_requests/90', status: 200, body: {} },
     )
-    // 1.108.0: without the head it was made from, the merge commit is not reported as Yoda's.
+    // 1.110.0: without the head it was made from, the merge commit is not reported as Yoda's.
     expect(await host.updateChangeRequestBranch(repo, 5, { sourceBranch: 'yoda/x', targetBranch: 'main' })).toEqual({ updated: true, conflicts: false, sha: null })
     expect(calls('POST', '/api/v4/projects/42/merge_requests')[0]!.body).toMatchObject({ source_branch: 'main', target_branch: 'yoda/x', remove_source_branch: false })
     expect(calls('PUT', '/api/v4/projects/42/merge_requests/90/merge')[0]!.body).toMatchObject({ should_remove_source_branch: false, squash: false })
@@ -55,7 +55,7 @@ describe('GitLabHost', () => {
     expect(calls('PUT', '/api/v4/projects/42/merge_requests/90/merge')).toHaveLength(1)
   })
 
-  it('reports the merge commit only when its first parent is the head the update was made from (1.108.0)', async () => {
+  it('reports the merge commit only when its first parent is the head the update was made from (1.110.0)', async () => {
     let parents = ['abc', 'f00']
     fake.stubs.push(
       { method: 'GET', path: '/api/v4/projects/42/merge_requests/5', status: 200, body: mr({ sha: 'abc' }) },
