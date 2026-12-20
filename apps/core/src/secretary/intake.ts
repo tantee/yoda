@@ -456,6 +456,8 @@ export function intakeTools(db: Db, me: Me, pending: PendingAction[], turn: Inta
     turn.cards.push({ type: 'choice', purpose: 'me_too', choices: labels })
     return `An open ${sim.kind === 'request' ? 'request' : 'piece of work'} of the team looks the same: "${sim.title}" (its state for the person: ${sim.plainState}). Buttons ask the person whether to join it instead of filing a new request. Tell them in one or two short sentences, naming that title and state only; show no summary now. If they join, call join_request; if theirs is different, call intake_summary again.`
   }
+  /** The me-too buttons were shown (and maybe answered): the offered request is fixed from then on. */
+  const answeredMeToo = (t: IntakeTriage | null): boolean => !!t && t.meToo !== null && !!t.similar
   /** The person's own words in the intake (answers they gave or chose), kept with a request they join. */
   const personWords = (d: IntakeDraft): string =>
     [d.title ?? '', ...Object.values(d.fields).filter((v) => v.by === 'person' || v.by === 'choice').map((v) => v.value)].filter((x) => x.trim()).join('\n')
@@ -671,7 +673,9 @@ export function intakeTools(db: Db, me: Me, pending: PendingAction[], turn: Inta
           await choicesFor(project?.id ?? null),
           'secretary',
         )
-        const similar = await closest(d, input.title, workingText ?? `${input.title}\n${input.description}`)
+        // Once the buttons were shown, the offered request stays the one named (re-review of #219, NEW-L1): join_request
+        // joins what the person pressed, never a later search's result.
+        const similar = answeredMeToo(prev) ? prev!.similar : await closest(d, input.title, workingText ?? `${input.title}\n${input.description}`)
         d.triage = { suggestion, workingText, similar, meToo: prev?.meToo ?? null, offeredAfterSeq: prev?.offeredAfterSeq ?? null }
         d.title = input.title
         const offered = await offerMeToo(d)
@@ -701,6 +705,8 @@ export function intakeTools(db: Db, me: Me, pending: PendingAction[], turn: Inta
         if (turn.searched) return { found: null, note: 'Already searched in this turn.' }
         turn.searched = true
         const prev = triageOf(d)
+        // The offered request stays pinned once the buttons were shown (NEW-L1).
+        if (answeredMeToo(prev)) return { found: null, note: 'The person was already asked about a similar request.' }
         const similar = await closest(d, title, `${title}\n${description}`)
         d.triage = IntakeTriage.parse({ ...(prev ?? {}), similar })
         const offered = await offerMeToo(d)

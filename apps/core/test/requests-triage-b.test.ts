@@ -1,6 +1,6 @@
 import type { InboxRequest, RequestAgreement, RequestFiled, RequestInbox, RequestLabel, WorkItemDetail } from '@yoda/shared'
 import { MockEmbeddingModelV4, MockLanguageModelV4 } from 'ai/test'
-import { eq } from 'drizzle-orm'
+import { eq, sql } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { AiGateway } from '../src/ai/gateway.js'
@@ -371,7 +371,13 @@ describe('request triage phase B: duplicates', () => {
     // L4
     const [before] = await db.select().from(requests).where(eq(requests.id, r.requestId))
     expect(before!.embedding).not.toBeNull()
+    const other = await file(p, 'พิมพ์ไม่ได้อีกเรื่อง')
+    await db.insert(requestLinks).values({ requestId: other.requestId, targetRequestId: r.requestId, kind: 'possible_duplicate', score: 0.9, method: 'embedding', aiVerdict: 'same', reason: 'ทั้งสองเรื่องคือหน้าพิมพ์ขาว' }).onConflictDoUpdate({ target: [requestLinks.requestId, requestLinks.targetRequestId], targetWhere: sql`${requestLinks.targetRequestId} is not null`, set: { aiVerdict: 'same', reason: 'ทั้งสองเรื่องคือหน้าพิมพ์ขาว' } })
     expect((await call(admin, 'PATCH', `/projects/${p}`, { noAi: true })).statusCode).toBe(200)
+    // NEW-L2: the AI's written comparison goes too; its verdict stays (a "different" pair stays hidden).
+    const links = await db.select().from(requestLinks).where(eq(requestLinks.requestId, other.requestId))
+    expect(links.find((l) => l.targetRequestId === r.requestId)).toMatchObject({ reason: null, aiVerdict: 'same' })
+    expect(links.every((l) => l.reason === null)).toBe(true)
     const [after] = await db.select().from(requests).where(eq(requests.id, r.requestId))
     expect(after).toMatchObject({ embedding: null, embeddedAt: null, workingText: null, aiSuggestion: null })
     expect((await db.select().from(workItems).where(eq(workItems.id, wi.id)))[0]).toMatchObject({ embedding: null, embeddedAt: null })

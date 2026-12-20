@@ -230,6 +230,24 @@ describe('phase B: me-too in the chat (§8.2)', () => {
     expect((await intake(nurse, c.id))!.state).toBe('collecting')
   })
 
+  it('NEW-L1: the offered request stays the one joined, even when a later summary would find another', async () => {
+    const { p, requestId: offeredId } = await withOpenRequest()
+    const c = await personal(nurse)
+    play(update(p), summary(), { text: 'มีคำขอคล้ายกันอยู่แล้วครับ' })
+    await say(nurse, c.id, 'พิมพ์ใบสั่งยาไม่ได้')
+    // Meanwhile the offered one stops being a candidate and another, equally close, becomes one.
+    const db = await testDb()
+    await db.update(requests).set({ state: 'new' }).where(eq(requests.id, offeredId))
+    const other = await call(dev, 'POST', `/projects/${p}/requests`, { title: 'พิมพ์ใบสั่งยาไม่ได้', summary: 'อีกเรื่อง' })
+    await jobs.drain()
+    expect((await call(pm, 'PATCH', `/requests/${other.json().requestId}`, { impact: 2 })).statusCode).toBe(200)
+    // The model summarises again before joining: the join still goes to the request on the buttons.
+    play(summary(), { toolCalls: [{ name: 'join_request', input: {} }] }, { text: 'ร่วมคำขอให้แล้วครับ' })
+    await say(nurse, c.id, ME_TOO_JOIN.th)
+    const joined = await db.select().from(requestRequesters).where(and(eq(requestRequesters.personId, nurse.id), eq(requestRequesters.role, 'me_too')))
+    expect(joined.map((j) => j.requestId)).toEqual([offeredId])
+  })
+
   it('join_request refuses when nothing was offered (the model cannot join a request on its own)', async () => {
     const p = await autoProject()
     const c = await personal(nurse)

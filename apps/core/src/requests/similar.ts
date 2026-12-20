@@ -4,7 +4,7 @@ import { z } from 'zod'
 import { AiRefused, errorSummary, type AiGateway } from '../ai/gateway.js'
 import { forbidden, notFound } from '../auth/plugin.js'
 import type { Db, Tx } from '../db/client.js'
-import { defectReports, departmentSettings, projects, requestLinks, requests, workItems } from '../db/schema.js'
+import { defectReports, departmentSettings, intakeSessions, projects, requestLinks, requests, workItems } from '../db/schema.js'
 import { sharedSpaceId } from '../projects/shared-space.js'
 import { recordEvent, type WorkCtx } from '../work/context.js'
 
@@ -426,4 +426,14 @@ export async function forgetProjectAi(db: Conn, projectId: string): Promise<void
   const ofProject = projectId === shared ? sql`(${requests.projectId} = ${projectId}::uuid or ${requests.projectId} is null)` : sql`${requests.projectId} = ${projectId}::uuid`
   await db.update(requests).set({ embedding: null, embeddedAt: null, workingText: null, aiSuggestion: null }).where(ofProject)
   await db.update(workItems).set({ embedding: null, embeddedAt: null }).where(eq(workItems.projectId, projectId))
+  // The AI's written comparisons on the links of its requests (the verdict stays, so a pair it found different stays
+  // hidden), and the triage of its open chat intakes (re-review of #219, NEW-L2).
+  await db
+    .update(requestLinks)
+    .set({ reason: null })
+    .where(sql`${requestLinks.requestId} in (select ${requests.id} from ${requests} where ${ofProject})`)
+  await db
+    .update(intakeSessions)
+    .set({ triage: null })
+    .where(and(eq(intakeSessions.projectId, projectId), inArray(intakeSessions.state, ['collecting', 'summarised'])))
 }
