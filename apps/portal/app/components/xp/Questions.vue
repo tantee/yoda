@@ -142,8 +142,9 @@ const STATE_COLOR: Record<string, string> = { open: 'warning', answered: 'succes
         <v-alert v-if="error" type="error" variant="tonal" density="compact">{{ error }}</v-alert>
         <div v-if="answering" class="xq-quote text-body-2">{{ answering.question }}</div>
         <v-textarea v-model="answer.text" :label="t('xp.questions.answerLabel')" rows="4" auto-grow autofocus maxlength="8000" data-testid="xq-answer-text" />
-        <v-checkbox v-model="answer.save" :label="t('xp.questions.saveShared')" :hint="t('xp.questions.saveSharedHint')" persistent-hint density="compact" data-testid="xq-answer-save" />
-        <v-text-field v-if="answer.save" v-model="answer.title" :label="t('xp.questions.savedTitle')" maxlength="300" data-testid="xq-answer-title" />
+        <v-checkbox v-model="answer.save" :label="t('xp.questions.saveShared')" hide-details density="compact" data-testid="xq-answer-save" />
+        <p class="text-caption text-medium-emphasis ms-10 mb-2">{{ t('xp.questions.saveSharedHint') }}</p>
+        <v-text-field v-if="answer.save" class="mt-4" v-model="answer.title" :label="t('xp.questions.savedTitle')" maxlength="300" data-testid="xq-answer-title" />
       </div>
       <template #actions>
         <v-btn variant="text" :disabled="busy" @click="answering = null">{{ t('common.cancel') }}</v-btn>
