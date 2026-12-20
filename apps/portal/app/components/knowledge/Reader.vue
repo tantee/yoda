@@ -300,6 +300,18 @@ const versionPrev = (v: KnowledgeEntry) => versions.value.find(x => x.version ==
 const sourceKindText = (e: KnowledgeEntry) => t(`knowledge.sources.${e.sourceKind}`)
 
 defineExpose({ cancelEdit, editing, dirty, entry })
+/** 1.112.0 (D11): who outside the project reads the entry (a PM of the project or an admin; core checks). */
+async function setShare(share: 'none' | 'related' | 'department') {
+  if (!entry.value || entry.value.share === share) return
+  error.value = ''
+  try {
+    await api(`/knowledge/${entry.value.id}/share`, { method: 'PUT', body: { share } })
+    entry.value = { ...entry.value, share }
+    emit('changed')
+  } catch (e) {
+    error.value = t(errorKey(e))
+  }
+}
 </script>
 
 <template>
@@ -330,6 +342,20 @@ defineExpose({ cancelEdit, editing, dirty, entry })
           <v-chip v-if="proposal" size="small" color="ai" variant="tonal" prepend-icon="mdi-file-compare" data-testid="entry-proposal">{{ t('knowledge.review.proposalChip') }}</v-chip>
           <v-chip v-if="entry.due" size="small" color="warning" variant="tonal" prepend-icon="mdi-clock-alert-outline" data-testid="entry-due">{{ t('knowledge.review.due') }}</v-chip>
           <v-chip v-if="entry.noAi" size="small" color="warning" variant="tonal" prepend-icon="mdi-shield-lock-outline">{{ t('knowledge.noAi') }}</v-chip>
+          <!-- 1.112.0 (D11): shared beyond the project; a PM changes it. -->
+          <v-menu v-if="entry.scope === 'project' && !entry.supersededAt && canEdit" location="bottom start">
+            <template #activator="{ props: menu }">
+              <v-chip v-bind="menu" size="small" :variant="entry.share === 'none' ? 'outlined' : 'tonal'" :color="entry.share === 'none' ? undefined : 'primary'" prepend-icon="mdi-share-variant-outline" append-icon="mdi-menu-down" data-testid="entry-share">{{ t(`xp.share.${entry.share}`) }}</v-chip>
+            </template>
+            <v-list density="compact" :aria-label="t('xp.share.label')">
+              <v-list-subheader>{{ t('xp.share.label') }}</v-list-subheader>
+              <v-list-item v-for="s in (['none', 'related', 'department'] as const)" :key="s" :active="entry.share === s" :data-testid="`entry-share-${s}`" @click="setShare(s)">
+                <v-list-item-title>{{ t(`xp.share.${s}`) }}</v-list-item-title>
+                <v-list-item-subtitle class="kr-share-hint">{{ t(`xp.share.hint.${s}`) }}</v-list-item-subtitle>
+              </v-list-item>
+            </v-list>
+          </v-menu>
+          <v-chip v-else-if="entry.share && entry.share !== 'none'" size="small" variant="tonal" color="primary" prepend-icon="mdi-share-variant-outline">{{ t(`xp.share.${entry.share}`) }}</v-chip>
         </div>
         <component :is="mode === 'panel' ? 'h2' : 'h1'" class="kr__title" data-testid="entry-title-view">{{ entry.title }}</component>
         <p class="kr__byline">
@@ -542,4 +568,5 @@ a.kr__source-link:hover, .kr__related a:hover { text-decoration: underline; }
 @media (max-width: 599px) {
   .kr__title { font-size: 1.3125rem; }
 }
+.kr-share-hint { white-space: normal; max-width: 320px; }
 </style>

@@ -312,12 +312,12 @@ export function upstreamRules(r: { upstream: UpstreamCheckout[]; missing: { path
   const lines: string[] = ['', 'Work across repositories:']
   for (const u of r.upstream) {
     lines.push(
-      `- ${u.path} is checked out read-only at \`${u.dir}/\` (${u.fellBack ? `its default branch \`${u.at}\`, the change's branch is gone after its merge` : `\`${u.at}\``}; ${u.from}; ${u.mrUrl}). Read it; never change or commit there.`,
+      `- ${u.path} is checked out read-only at \`${u.dir}/\` (${u.fellBack ? `its default branch \`${u.at}\`, the change's branch is gone after its merge` : `\`${u.at}\``}; ${[u.from, u.mrUrl].filter(Boolean).join('; ')}). Read it; never change or commit there.`,
     )
     if (u.contracts.length) lines.push(`  Contract files there: ${u.contracts.map((c) => `\`${u.dir}/${c}\``).join(', ')}.`)
   }
   for (const m of r.missing) {
-    lines.push(`- ${m.path} at \`${m.ref}\` (${m.mrUrl}) could not be checked out on this runner (${m.why}).`)
+    lines.push(`- ${m.path} at \`${m.ref}\`${m.mrUrl ? ` (${m.mrUrl})` : ''} could not be checked out on this runner (${m.why}).`)
   }
   if (r.codegen) {
     lines.push(

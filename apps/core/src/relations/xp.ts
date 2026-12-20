@@ -91,20 +91,20 @@ export async function mayBlock(db: Conn, me: Me, projectId: string): Promise<boo
 }
 
 /** An active ordinary project (never the shared space or an archived one). */
-async function ordinaryProject(db: Conn, id: string): Promise<{ id: string; name: string; noAi: boolean } | null> {
+export async function ordinaryProject(db: Conn, id: string): Promise<{ id: string; name: string; noAi: boolean } | null> {
   const [p] = await db.select({ id: projects.id, name: projects.name, noAi: projects.noAi }).from(projects).where(and(eq(projects.id, id), eq(projects.status, 'active'), eq(projects.kind, 'project')))
   return p ?? null
 }
 
 /** An unlisted project is known to its members and admins only (D5): to anyone else a request to it is a 404. */
-async function requireListedOrMember(db: Conn, me: Me, projectId: string): Promise<void> {
+export async function requireListedOrMember(db: Conn, me: Me, projectId: string): Promise<void> {
   if (me.isAdmin) return
   const [s] = await db.select({ unlisted: projectSurfaces.unlisted }).from(projectSurfaces).where(eq(projectSurfaces.projectId, projectId))
   if (s?.unlisted && !(await memberRoles(db, projectId, me.id))) throw notFound()
 }
 
 /** The active relation from A to B (or a `related` one between them), for the default condition. */
-async function relationBetween(db: Conn, a: string, b: string): Promise<{ id: string; kind: RelationKind } | null> {
+export async function relationBetween(db: Conn, a: string, b: string): Promise<{ id: string; kind: RelationKind } | null> {
   const rows = await db
     .select({ id: projectRelations.id, kind: projectRelations.kind })
     .from(projectRelations)

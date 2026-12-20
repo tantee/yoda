@@ -106,6 +106,30 @@ export const RunCode = z.object({
   checks: z.object({ allowUnsandboxed: z.boolean(), previewHosts: z.array(z.string()) }).optional(),
   /** 1.82.0: the project lets its code tasks' agents run in Claude Code auto mode (absent from an older core: on). */
   autoMode: z.boolean().optional(),
+  /**
+   * Core 1.112+: the contract files of projects this project uses (an active relation), read by core through their
+   * code host connections; written read-only beside the worktree. Never another project's repository.
+   */
+  contracts: z
+    .array(
+      z.object({
+        projectId: z.string(),
+        projectName: z.string().max(200),
+        relation: z.string().max(40),
+        repos: z
+          .array(
+            z.object({
+              repoPath: z.string().max(400),
+              ref: z.string().max(200),
+              files: z.array(z.object({ path: z.string().max(400), content: z.string() })).max(100),
+              missing: z.array(z.string().max(400)).max(200),
+            }),
+          )
+          .max(20),
+      }),
+    )
+    .max(20)
+    .optional(),
 })
 export type RunCode = z.infer<typeof RunCode>
 

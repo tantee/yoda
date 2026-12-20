@@ -5,7 +5,7 @@ import type { Db } from '../db/client.js'
 import { knowledgeEntries, people } from '../db/schema.js'
 import { canSeeProject } from '../work/queries.js'
 import { pendingVersion } from './due.js'
-import { entryColumns, notGitLabDraft, toEntry, visibleTo, workItemProject } from './service.js'
+import { entryColumns, notGitLabDraft, sharedTo, toEntry, visibleTo, workItemProject } from './service.js'
 
 /** Reciprocal rank fusion constant. */
 const RRF_K = 60
@@ -44,8 +44,22 @@ export async function searchKnowledge(
   }
   if (projectId && !(await canSeeProject(db, me, projectId))) return []
 
-  const conds: (SQL | undefined)[] = [isNull(knowledgeEntries.supersededAt), visibleTo(me)]
-  if (projectId) conds.push(or(isNull(knowledgeEntries.projectId), sql`${knowledgeEntries.projectId} = ${projectId}`))
+  const visible = visibleTo(me)
+  // 1.112.0 (D11): plus project entries shared beyond their project that `me` may read.
+  const conds: (SQL | undefined)[] = [isNull(knowledgeEntries.supersededAt), visible ? or(visible, sharedTo(me)) : undefined]
+  if (projectId) {
+    conds.push(
+      or(
+        isNull(knowledgeEntries.projectId),
+        sql`${knowledgeEntries.projectId} = ${projectId}`,
+        // Shared by another project: department-wide, or with this project through an active relation.
+        sql`(${knowledgeEntries.share} = 'department' or (${knowledgeEntries.share} = 'related' and exists (
+          select 1 from project_relations r where r.state = 'active'
+            and ((r.consumer_project_id = ${projectId} and r.provider_project_id = ${knowledgeEntries.projectId})
+              or (r.provider_project_id = ${projectId} and r.consumer_project_id = ${knowledgeEntries.projectId})))))`,
+      ),
+    )
+  }
   if (q.forAi) {
     conds.push(
       sql`not ${knowledgeEntries.noAi}`,

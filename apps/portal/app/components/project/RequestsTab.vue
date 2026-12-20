@@ -32,10 +32,12 @@ const filter = ref<RequestStateFilter>('open')
 const q = ref('')
 const selectedId = ref<string | null>((route.query.request as string) || null)
 // Work across projects (1.109.0): the inbox, or the incoming / outgoing panels of requests between projects.
-const view = ref<'inbox' | 'incoming' | 'outgoing'>(route.query.xp === 'out' ? 'outgoing' : route.query.xp === 'in' ? 'incoming' : 'inbox')
+// 1.112.0: and the questions between projects (คำถาม).
+const view = ref<'inbox' | 'incoming' | 'outgoing' | 'questions'>(route.query.xp === 'out' ? 'outgoing' : route.query.xp === 'in' ? 'incoming' : route.query.xp === 'questions' ? 'questions' : 'inbox')
 const xpCounts = ref<{ incoming: number; outgoing: number } | null>(null)
+const questionsOpen = ref<number | null>(null)
 watch(view, (v) => {
-  router.replace({ query: { ...route.query, xp: v === 'inbox' ? undefined : v === 'incoming' ? 'in' : 'out' } })
+  router.replace({ query: { ...route.query, xp: v === 'inbox' ? undefined : v === 'incoming' ? 'in' : v === 'outgoing' ? 'out' : 'questions' } })
 })
 function openFromPanel(requestId: string) {
   if (!inbox.value?.requests.some((r) => r.id === requestId)) filter.value = 'all'
@@ -263,11 +265,13 @@ const minDefer = computed(() => new Date(Date.now() + 86_400_000).toISOString().
           <v-btn value="inbox" data-testid="inbox-view-inbox">{{ t('xp.panels.inbox') }}</v-btn>
           <v-btn value="incoming" data-testid="inbox-view-incoming">{{ t('xp.panels.incoming') }}<span v-if="xpCounts" class="ml-1 tabular-nums">({{ xpCounts.incoming }})</span></v-btn>
           <v-btn value="outgoing" data-testid="inbox-view-outgoing">{{ t('xp.panels.outgoing') }}<span v-if="xpCounts" class="ml-1 tabular-nums">({{ xpCounts.outgoing }})</span></v-btn>
+          <v-btn value="questions" data-testid="inbox-view-questions">{{ t('xp.questions.tab') }}<span v-if="questionsOpen" class="ml-1 tabular-nums">({{ questionsOpen }})</span></v-btn>
         </v-btn-toggle>
         <v-spacer />
         <v-btn variant="outlined" prepend-icon="mdi-send-outline" data-testid="xp-send-open" @click="sendOpen = true">{{ t('xp.send.open') }}</v-btn>
       </div>
-      <XpPanels v-if="view !== 'inbox'" ref="xpPanel" :key="view" :project-id="projectId" :side="view" @open="openFromPanel" @counts="c => (xpCounts = c)" />
+      <XpQuestions v-if="view === 'questions'" :project-id="projectId" @counts="c => (questionsOpen = c.open)" />
+      <XpPanels v-else-if="view !== 'inbox'" ref="xpPanel" :key="view" :project-id="projectId" :side="view" @open="openFromPanel" @counts="c => (xpCounts = c)" />
       <template v-else>
       <v-alert v-if="!inbox.triage.enabled" type="info" variant="tonal" density="compact" class="mb-3" data-testid="inbox-off">{{ t('inbox.off') }}</v-alert>
       <div class="inbox-kpis mb-3" data-testid="inbox-kpis">

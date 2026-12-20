@@ -1,6 +1,6 @@
 import { PgBoss } from 'pg-boss'
 
-export type JobName = 'embed-entry' | 'draft-task' | 'secretary-chat' | 'secretary-event' | 'secretary-sweep' | 'discussion-brief' | 'gitlab-issue-sync' | 'gitlab-mr-effect' | 'gitlab-mr-reconcile' | 'code-checks-refresh' | 'runner-lease-sweep' | 'weekly-summary' | 'weekly-summary-project' | 'notify-deliver' | 'gitlab-env-sync' | 'defect-retention' | 'defect-orphan-sweep' | 'channel-chat-flush' | 'test-env-check' | 'test-env-sweep' | 'knowledge-refresh' | 'agent-light-run' | 'infra-import' | 'infra-daily' | 'infra-ops-summary' | 'chat-maintain' | 'chat-agent-result' | 'step-suggest' | 'code-auto-fix' | 'code-mr-health' | 'code-mr-health-sweep' | 'code-mr-pipeline-sweep' | 'release-merge' | 'conflict-resolution-apply' | 'release-train-tick' | 'branch-import-summary' | 'knowledge-capture' | 'agent-apply-auto' | 'phase-plan' | 'phase-sync' | 'task-briefing' | 'coordinator-tick' | 'coordinator-sweep' | 'coordinator-digest' | 'agenda-deck' | 'topic-actions' | 'topic-actions-overdue' | 'topic-knowledge' | 'step-resume' | 'step-log-retention' | 'timesheet-reminders' | 'meeting-reminders' | 'meeting-series' | 'repo-scope' | 'hr-deadline-reminders' | 'hr-evidence-retention' | 'hr-assessment-autosubmit' | 'approval-translate' | 'request-deferred-due' | 'workspace-runner-import' | 'workspace-draft' | 'relations-scan' | 'relations-weekly' | 'relations-refresh' | 'xp-deps-check' | 'xp-deps-daily' | 'work-cleanup' | 'work-cleanup-sweep' | 'request-suggest' | 'work-item-embed'
+export type JobName = 'embed-entry' | 'draft-task' | 'secretary-chat' | 'secretary-event' | 'secretary-sweep' | 'discussion-brief' | 'gitlab-issue-sync' | 'gitlab-mr-effect' | 'gitlab-mr-reconcile' | 'code-checks-refresh' | 'runner-lease-sweep' | 'weekly-summary' | 'weekly-summary-project' | 'notify-deliver' | 'gitlab-env-sync' | 'defect-retention' | 'defect-orphan-sweep' | 'channel-chat-flush' | 'test-env-check' | 'test-env-sweep' | 'knowledge-refresh' | 'agent-light-run' | 'infra-import' | 'infra-daily' | 'infra-ops-summary' | 'chat-maintain' | 'chat-agent-result' | 'step-suggest' | 'code-auto-fix' | 'code-mr-health' | 'code-mr-health-sweep' | 'code-mr-pipeline-sweep' | 'release-merge' | 'conflict-resolution-apply' | 'release-train-tick' | 'branch-import-summary' | 'knowledge-capture' | 'agent-apply-auto' | 'phase-plan' | 'phase-sync' | 'task-briefing' | 'coordinator-tick' | 'coordinator-sweep' | 'coordinator-digest' | 'agenda-deck' | 'topic-actions' | 'topic-actions-overdue' | 'topic-knowledge' | 'step-resume' | 'step-log-retention' | 'timesheet-reminders' | 'meeting-reminders' | 'meeting-series' | 'repo-scope' | 'hr-deadline-reminders' | 'hr-evidence-retention' | 'hr-assessment-autosubmit' | 'approval-translate' | 'request-deferred-due' | 'workspace-runner-import' | 'workspace-draft' | 'relations-scan' | 'relations-weekly' | 'relations-refresh' | 'xp-deps-check' | 'xp-deps-daily' | 'work-cleanup' | 'work-cleanup-sweep' | 'request-suggest' | 'work-item-embed' | 'xp-question-answered' | 'xp-questions-daily'
 export const JOB_NAMES: readonly JobName[] = [
   'embed-entry',
   'draft-task',
@@ -72,6 +72,8 @@ export const JOB_NAMES: readonly JobName[] = [
   'xp-deps-daily',
   'work-cleanup',
   'work-cleanup-sweep',
+  'xp-question-answered',
+  'xp-questions-daily',
 ]
 
 /** Recurring jobs (cron, Asia/Bangkok): pg-boss sends them; tests run them with `InlineJobQueue.runScheduled`. */
@@ -117,6 +119,8 @@ export const SCHEDULES: Partial<Record<JobName, string>> = {
   'hr-evidence-retention': '40 3 * * *',
   // Work across projects (1.109.0): waits on other projects looked at again; needed-by dates passed told once.
   'xp-deps-daily': '0 8 * * *',
+  // Work across projects phase C (1.112.0, D13): open questions from other projects past 3 business days, to B's PMs once.
+  'xp-questions-daily': '0 9 * * *',
   // After midnight Bangkok: what is still open the day after the last day to submit is submitted as it stands.
   'hr-assessment-autosubmit': '20 0 * * *',
   // Work across projects (1.104.0): every project's repositories looked at again on Sunday morning (relation suggestions).
@@ -227,6 +231,7 @@ export const POLICY: Partial<Record<JobName, 'exclusive' | 'stately'>> = {
   // 1.110.0: one clean-up per cancelled work item running (= work item id), one queued behind it (a phase cancelled meanwhile).
   'work-cleanup': 'stately',
   'work-cleanup-sweep': 'exclusive',
+  'xp-questions-daily': 'exclusive',
 }
 export const SINGLETON: readonly JobName[] = ['draft-task', 'workspace-draft', 'agent-light-run', 'discussion-brief', 'gitlab-issue-sync', 'gitlab-mr-reconcile', 'code-checks-refresh', 'weekly-summary-project', 'notify-deliver', 'gitlab-env-sync', 'test-env-check', 'test-env-sweep', 'code-mr-health', 'release-merge', 'conflict-resolution-apply', 'knowledge-capture', 'task-briefing', 'coordinator-tick', 'agenda-deck', 'topic-actions', 'topic-knowledge', 'step-resume', 'workspace-runner-import', 'relations-scan', 'relations-refresh', 'xp-deps-check', 'work-cleanup']
 

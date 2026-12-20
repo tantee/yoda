@@ -169,6 +169,8 @@ export const ActionCard = z.discriminatedUnion('type', [
    * the wait live (`GET /xp-dependencies/:id`): what was delivered, the release notes, and เริ่มเฟสต่อ when held.
    */
   z.object({ type: z.literal('xp_delivered'), dependencyId: uuid }),
+  /** Work across projects phase C (1.112.0): another project answered this person's question; the card reads it live (`GET /xp-questions/:id`). */
+  z.object({ type: z.literal('xp_answer'), questionId: uuid }),
 ])
 export type ActionCard = z.infer<typeof ActionCard>
 

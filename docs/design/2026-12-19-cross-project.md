@@ -1,6 +1,6 @@
 # Work across projects: relations, requirements to another project, waiting on it, and asking it (proposal)
 
-Status: **approved 2026-12-19 (D1–D14 as recommended, option a). Phase A built in 1.104.0** (relations, the surface, suggestions from the repositories, the project directory, `find_projects`). **Phase B built in 1.109.0** (requests to another project, `cross_dependencies` with the four conditions, `waiting_on_project` holds and resume, the delivered card, reminders and the cycle check). Based on main at 1.100.3.
+Status: **approved 2026-12-19 (D1–D14 as recommended, option a). Phase A built in 1.104.0** (relations, the surface, suggestions from the repositories, the project directory, `find_projects`). **Phase B built in 1.109.0** (requests to another project, `cross_dependencies` with the four conditions, `waiting_on_project` holds and resume, the delivered card, reminders and the cycle check). **Phase C built in 1.112.0** (cross talk: the published surface for people and `project_surface`, `ask_project` and `xp_questions`, shared knowledge, the D9 thread rule and the runner's contract checkout; D7's full read for a runner is not built). Based on main at 1.100.3.
 
 Owner request (2026-12-19): "Now in one project we can have multiple repos, that makes sense for frontend and backend.
 But library/package projects we build to share among projects, like @ramathibodi/nuxt-commons and rama-spring-boot,

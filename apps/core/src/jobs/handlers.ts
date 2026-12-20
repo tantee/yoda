@@ -1,6 +1,7 @@
 import { runRequestSuggest } from '../requests/suggest.js'
 import { embedWorkItems } from '../requests/similar.js'
 import { resumeStepRun } from '../ai/step-jobs.js'
+import { postAnswer, remindOpenQuestions } from '../relations/questions.js'
 import { checkProviderDependencies, dailyDependencies } from '../relations/xp.js'
 import { draftWorkspace } from '../workspace/turn.js'
 import { autoSubmit } from '../staff/assessment.js'
@@ -174,6 +175,14 @@ export async function registerJobHandlers(deps: Pick<AppDeps, 'db' | 'ai' | 'bus
   await deps.jobs.work('xp-deps-daily', async () => {
     const r = await dailyDependencies(deps)
     if (r.late) console.info(`xp-deps-daily: ${r.late} wait(s) past their needed-by date`)
+  })
+  // Work across projects phase C (1.112.0): an answer from another project posted in the asker's chat; daily reminders.
+  await deps.jobs.work('xp-question-answered', async (run) => {
+    await postAnswer(deps, run.id)
+  })
+  await deps.jobs.work('xp-questions-daily', async () => {
+    const n = await remindOpenQuestions(deps)
+    if (n) console.info(`xp-questions-daily: ${n} open question(s) shown to the PMs`)
   })
   await deps.jobs.work('relations-weekly', async () => {
     const rows = await deps.db.select({ id: projects.id }).from(projects).where(and(eq(projects.status, 'active'), eq(projects.kind, 'project')))

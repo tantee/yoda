@@ -551,7 +551,8 @@
       "newProject": "New project request",
       "switchWorkflow": "Switch workflow",
       "adaptSteps": "Change steps",
-      "xpRequest": "Request to another project"
+      "xpRequest": "Request to another project",
+      "xpQuestion": "Question to another project"
     },
     "verb": {
       "advance": "Move to next step",
@@ -566,7 +567,8 @@
       "skipStep": "Skip the step",
       "keepStep": "Keep it",
       "send": "Send request",
-      "cancelDraft": "Cancel"
+      "cancelDraft": "Cancel",
+      "sendQuestion": "Send question"
     },
     "aiProposed": "AI proposal",
     "allTasksDone": "Every task of this step is done",
@@ -1068,7 +1070,8 @@
       "created": "Knowledge added",
       "updated": "Knowledge updated",
       "confirmed": "Knowledge confirmed",
-      "checked": "Knowledge checked: still correct"
+      "checked": "Knowledge checked: still correct",
+      "shared": "Knowledge sharing changed"
     },
     "run": {
       "claimed": "AI runner started the task",
@@ -1310,6 +1313,12 @@
       "dropped": "Stopped waiting on another project",
       "resumed": "Phase resumed after the delivery",
       "late": "A cross-project request passed its needed-by date"
+    },
+    "xp_question": {
+      "asked": "Question asked between projects",
+      "answered": "Question from another project answered",
+      "converted": "Question turned into a request",
+      "withdrawn": "Question withdrawn"
     }
   },
   "knowledge": {
@@ -12912,7 +12921,12 @@
       "waitingOnProject": "This phase waits on another project's delivery. It goes on once that arrives, or when the wait is stopped.",
       "closed": "This wait has already ended.",
       "nothingHeld": "No phase is held for this any more.",
-      "itemNotActive": "This work item is no longer active."
+      "itemNotActive": "This work item is no longer active.",
+      "restricted": "It holds patient data (a national ID number), which cannot go to another project. Remove that part first.",
+      "questionsPerDay": "You have asked other projects 20 questions in 24 hours. Try again later.",
+      "questionClosed": "This question is already answered or closed.",
+      "surfaceRefused": "This file cannot be read from here (not a contract file the project publishes, or the repository could not be read).",
+      "notProjectEntry": "Only project knowledge can be shared."
     },
     "kind": {
       "uses_library": "Uses a library",
@@ -13130,6 +13144,90 @@
       "waiting": "Waiting: {title}",
       "open": "Open the work item",
       "resumed": "The phase goes on"
+    },
+    "surfacePage": {
+      "title": "What the project publishes",
+      "sub": "What this project opens to other projects: packages, API contract files, release notes and shared knowledge. Never its work, discussions or other code.",
+      "open": "What it publishes",
+      "ask": "Ask this project",
+      "contracts": "API contract files",
+      "noContracts": "No contract files found yet (GraphQL, OpenAPI, proto, README)",
+      "partial": "The list may be incomplete (a large repository)",
+      "releases": "Release notes",
+      "noReleases": "No released version yet",
+      "noNotes": "No release notes",
+      "knowledge": "Shared knowledge",
+      "noKnowledge": "This project has not shared knowledge yet",
+      "linked": "Linked to your projects",
+      "noAi": "This project does not allow its content to be sent to AI. The assistant cannot read this; you can, and you can ask the team.",
+      "noRelation": "Your projects are not linked to this project yet, so the assistant and runners cannot read its contract files. A PM links them on the relations tab.",
+      "privacy": "Every file opened is recorded (who and which file, never the content). Secret-looking values are masked.",
+      "masked": "{n} secret-looking value(s) masked",
+      "truncated": "Only the start is shown (a large file)"
+    },
+    "ask": {
+      "title": "Ask {name}",
+      "hint": "The question goes to that project's contacts. It is not a request: no work and no deadline. If it needs work, that team can turn it into a request.",
+      "from": "Ask for project",
+      "noProjects": "You are not in any project yet",
+      "about": "About: {title}",
+      "aboutLabel": "About",
+      "question": "Question",
+      "questionHint": "Write it so people outside your project understand it. No patient data.",
+      "patient": "It holds a national ID number: remove it before sending",
+      "send": "Send question",
+      "sent": "Question sent to {name}. The answer comes back to your chat.",
+      "cardNote": "Not sent until you press Send question. The answer comes back to this chat."
+    },
+    "questions": {
+      "tab": "Questions",
+      "incoming": "Questions from other projects",
+      "incomingHint": "Questions to this project. Any member answers, may keep the answer as shared knowledge, or turns it into a request when it needs work. Still unanswered after 3 business days, the PMs are told.",
+      "incomingEmpty": "No questions from other projects yet",
+      "outgoing": "Questions this project asked",
+      "outgoingHint": "Questions this project's members asked other projects, and the answers",
+      "outgoingEmpty": "This project has not asked another project yet",
+      "from": "From {name}",
+      "to": "To {name}",
+      "about": "About {title}",
+      "answeredBy": "Answered by {name}",
+      "saved": "Kept as shared knowledge",
+      "convertedTo": "Turned into request {number}",
+      "answer": "Answer",
+      "answerTitle": "Answer the question from {name}",
+      "answerLabel": "Answer",
+      "saveShared": "Save as shared knowledge",
+      "saveSharedHint": "Keep the answer as this project's knowledge that linked projects can read (their assistants can then answer this kind of question themselves)",
+      "savedTitle": "Knowledge title",
+      "convert": "Turn into a request",
+      "convertTitle": "Turn into a request",
+      "convertText": "Files a request in this project's inbox with the person from {name} who asked as requester, triaged as usual.",
+      "convertName": "Request title",
+      "convertNote": "Note from the team (optional)",
+      "withdraw": "Withdraw question",
+      "withdrawTitle": "Withdraw the question",
+      "withdrawText": "{name} sees the question withdrawn.",
+      "state": {
+        "open": "Waiting for an answer",
+        "answered": "Answered",
+        "converted": "Became a request",
+        "withdrawn": "Withdrawn"
+      }
+    },
+    "share": {
+      "label": "Who outside the project reads it",
+      "none": "Not shared",
+      "related": "Shared with linked projects",
+      "department": "Shared department-wide",
+      "hint": {
+        "none": "This project's members only",
+        "related": "Members and assistants of linked projects (entries marked \"do not send to AI\" never reach an assistant)",
+        "department": "All staff, and every project's assistant (entries marked \"do not send to AI\" never reach an assistant)"
+      }
+    },
+    "answerCard": {
+      "title": "{name} answered your question",
+      "all": "All the project's questions"
     }
   },
   "units": {

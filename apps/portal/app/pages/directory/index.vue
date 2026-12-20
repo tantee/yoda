@@ -154,6 +154,7 @@ function askProject(c: DirectoryCard) {
       </template>
       <template #actions>
         <v-btn v-if="openCard?.member" variant="text" color="primary" :to="`/projects/${openCard.id}?tab=relations`">{{ t('xp.directory.openProject') }}</v-btn>
+        <v-btn v-if="openCard" variant="text" color="primary" prepend-icon="mdi-book-open-variant" :to="`/directory/${openCard.id}`" data-testid="dir-card-surface">{{ t('xp.surfacePage.open') }}</v-btn>
         <v-btn v-if="openCard" variant="text" color="primary" prepend-icon="mdi-send-outline" data-testid="dir-card-ask" @click="askProject(openCard)">{{ t('xp.send.open') }}</v-btn>
         <v-spacer />
         <v-btn variant="flat" color="primary" @click="openCard = null">{{ t('common.close') }}</v-btn>

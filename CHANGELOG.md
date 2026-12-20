@@ -4,6 +4,48 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.112.0 — 2026-12-21
+
+**Work across projects, phase C: cross talk** ([design](docs/design/2026-12-19-cross-project.md) §7, §8.2–8.3, §14).
+Migration `0120_cross_talk` (a new table `xp_questions`, `knowledge_entries.share`, `chat_repo_reads.reader_project_id`,
+proposal kind `xp_question`). Runners: update to 1.112.0 to receive related projects' contract files (an older runner
+ignores them). The rule stays: the AI reads only another project's published surface and never sends to another project
+by itself; a person sends.
+
+- **What a project publishes, for people.** *ดูสิ่งที่เปิดให้* on a directory card or next to a relation opens a page with
+  the project's packages, API kinds, API contract files (GraphQL, OpenAPI/Swagger, proto, type declarations, README by
+  the surface's globs) at its latest release tag (else the default branch), released versions' notes, shared knowledge
+  and contacts. Any staff member who may see the project in the directory reads it; an unlisted project only its
+  members and admins. A contract file opens in a viewer: secret-looking files never, secret-looking values masked,
+  every read recorded in `chat_repo_reads` (no content). `GET /projects/:id/published`, `GET /projects/:id/published/file`.
+- **Questions to another project (*ถามโครงการนี้*).** A member of project A asks project B from its page, the relations tab
+  or a question card in chat. The question goes to the relation's contacts, else B's default contacts, else B's PMs
+  (members only). No work and no deadline; 20 a day per person; a national ID number (13 digits with a valid check
+  digit) is refused. B's members answer in **Requests → Questions**, may keep the answer as knowledge shared with
+  linked projects, or turn it into a request in B's inbox with the asker as requester. The asker is told and gets an
+  answer card in the chat they asked from (else their own). Unanswered after 3 business days, B's PMs are told once
+  (job `xp-questions-daily`). The asker or A's PM withdraws. Events `xp_question.*` on both projects.
+- **The AI: `project_surface` and `ask_project`.** The assistant reads another project's published surface (fenced as
+  untrusted data, 12 reads per answer) and cites file @ version, release or knowledge title. Contract files and
+  linked-only knowledge need an active relation with the person's project (D7). If the surface does not answer, it
+  drafts a question card (`xp_question` proposal, personal like `xp_request`: only its drafter sends it; at most 10
+  unsent). It never sends by itself.
+- **The staff-thread exception for bots (D9).** In a project's team thread the bot keeps `project_surface` and
+  `ask_project`, scoped to projects with an active relation to that thread's project; everything else in another
+  project stays out of team threads.
+- **"Do not send to AI" and restricted (§7.3).** A "do not send to AI" B is shown to people but never to A's assistant
+  or runners; a "do not send to AI" A's questions carry no AI working text. Knowledge entries marked "do not send to
+  AI" never reach another project's assistant.
+- **Shared knowledge level (D11).** A knowledge entry of a project has *Not shared* (default), *Shared with linked
+  projects* or *Shared department-wide*, set by its project's PM or an admin from the reader (`PUT /knowledge/:id/share`,
+  event `knowledge.shared`). Readers, search and the assistant's knowledge search follow it; only confirmed, current
+  entries are shared.
+- **The runner's contract checkout (§7.1).** For a code run, core reads the contract files of every project A uses
+  (an active `uses_library` or `calls_api` relation, never a "do not send to AI" B) through B's code host connection,
+  bounded (40 files, 256 KB a file, 1 MB in all), and sends them in the pack; the runner writes them read-only under
+  `xp-contracts/` beside the worktree and names them in the prompt. A runner never gets B's repository (D7's full read
+  is not built).
+
 ## 1.111.0 — 2026-12-21
 
 **Request triage, phase B: the AI helps sort the inbox** ([design](docs/design/request-triage.md), section 15, as

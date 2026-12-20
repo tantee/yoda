@@ -34,6 +34,7 @@ import {
   RelationKind,
   XpCondition,
   XpDependencyState,
+  XpQuestionState,
   type XpRequestDetails,
   RelationState,
   type ProjectLanguage,
@@ -97,6 +98,7 @@ import {
   DiscussionState,
   IssueSyncStatus,
   KnowledgeScope,
+  KnowledgeShare,
   KnowledgeStatus,
   type KnowledgeSource,
   KnowledgeType,
@@ -1577,9 +1579,17 @@ export const knowledgeEntries = pgTable(
     /** The decision record that replaced this one (แทนที่ข้อตัดสินใจเดิม), and when. */
     replacedById: uuid('replaced_by_id').references((): AnyPgColumn => knowledgeEntries.id, { onDelete: 'set null' }),
     replacedAt: timestamp('replaced_at', { withTimezone: true }),
+    /**
+     * Work across projects phase C (1.112.0, D11): who reads a project entry beyond its project: `related` (projects
+     * with an active relation to it) or `department` (all staff). "Do not send to AI" entries never reach their AI.
+     */
+    share: text('share').notNull().default('none'),
   },
   (t) => [
     check('knowledge_entries_scope_check', sql`${t.scope} in (${list(KnowledgeScope.options)})`),
+    check('knowledge_entries_share_check', sql`${t.share} in (${list(KnowledgeShare.options)})`),
+    check('knowledge_entries_share_scope_check', sql`${t.share} = 'none' OR ${t.scope} = 'project'`),
+    index('knowledge_entries_shared_idx').on(t.projectId).where(sql`${t.share} <> 'none' AND ${t.supersededAt} IS NULL`),
     check('knowledge_entries_type_check', sql`${t.type} in (${list(KnowledgeType.options)})`),
     check('knowledge_entries_status_check', sql`${t.status} in (${list(KnowledgeStatus.options)})`),
     check('knowledge_entries_source_kind_check', sql`${t.sourceKind} in (${list(SourceKind.options)})`),
@@ -4525,6 +4535,8 @@ export const chatRepoReads = pgTable(
     /** `ok`, `refused` (secret-like file, too large, limits), `not_found` or `failed`. */
     outcome: text('outcome').notNull(),
     redactions: integer('redactions').notNull().default(0),
+    /** 1.112.0: a read of another project's published surface: the project it was read for (null: a person on the page). */
+    readerProjectId: uuid('reader_project_id').references(() => projects.id, { onDelete: 'set null' }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index('chat_repo_reads_project_idx').on(t.projectId, t.createdAt)],
@@ -6812,3 +6824,48 @@ export const crossDependencies = pgTable(
   ],
 )
 
+
+/**
+ * Work across projects phase C (docs/design/2026-12-19-cross-project.md §7.1, §12; 1.112.0, D13): a question from a
+ * person in project A to project B's contacts, when B's published surface does not answer it. It is not a request: it
+ * makes no work in B and has no SLA. B's contacts and members answer it (and may keep the answer as knowledge shared
+ * with related projects) or turn it into a request in B's inbox; B's PMs are told once after 3 business days.
+ */
+export const xpQuestions = pgTable(
+  'xp_questions',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    fromProjectId: uuid('from_project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    toProjectId: uuid('to_project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    fromWorkItemId: uuid('from_work_item_id').references(() => workItems.id, { onDelete: 'set null' }),
+    askedBy: uuid('asked_by').references(() => people.id, { onDelete: 'set null' }),
+    /** In the asker's words (the team language), and the AI's English working text (empty for a noAi project). */
+    question: text('question').notNull(),
+    workingText: text('working_text').notNull().default(''),
+    /** The asking project was "do not send to AI" when it was asked: B's AI never reads it. */
+    noAi: boolean('no_ai').notNull().default(false),
+    /** Where the answer goes back to: the chat it was asked from (null: the asker's own chat). */
+    conversationId: uuid('conversation_id').references(() => conversations.id, { onDelete: 'set null' }),
+    state: text('state').notNull().default('open'),
+    answer: text('answer'),
+    answeredBy: uuid('answered_by').references(() => people.id, { onDelete: 'set null' }),
+    answeredAt: timestamp('answered_at', { withTimezone: true }),
+    savedEntryId: uuid('saved_entry_id').references(() => knowledgeEntries.id, { onDelete: 'set null' }),
+    convertedRequestId: uuid('converted_request_id').references(() => requests.id, { onDelete: 'set null' }),
+    /** B's PMs were told it is still open (once, D13). */
+    remindedAt: timestamp('reminded_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('xp_questions_state_check', sql`${t.state} in (${list(XpQuestionState.options)})`),
+    check('xp_questions_two_projects_check', sql`${t.fromProjectId} <> ${t.toProjectId}`),
+    index('xp_questions_to_idx').on(t.toProjectId, t.state),
+    index('xp_questions_from_idx').on(t.fromProjectId, t.createdAt),
+    index('xp_questions_asked_by_idx').on(t.askedBy, t.createdAt),
+  ],
+)

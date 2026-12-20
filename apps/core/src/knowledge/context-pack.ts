@@ -317,6 +317,11 @@ export type RunCode = {
   checks?: { allowUnsandboxed: boolean; previewHosts: string[] }
   /** 1.82.0: the project's `runnerAutoMode`: the agent runs in Claude Code auto mode where the runner supports it. */
   autoMode?: boolean
+  /**
+   * 1.112.0 (work across projects phase C, §7.1, D7): the contract files of projects this project uses (an active
+   * relation), read through their code host connections; the runner writes them read-only beside the worktree.
+   */
+  contracts?: { projectId: string; projectName: string; relation: string; repos: { repoPath: string; ref: string; files: { path: string; content: string }[]; missing: string[] }[] }[]
 }
 
 /** The `# Code` section of a runner's pack: where to work and which issue the merge request closes. */

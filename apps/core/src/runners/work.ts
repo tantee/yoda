@@ -67,6 +67,7 @@ import { askPeople, recordDecided, redactCommand } from './tool-approvals.js'
 import { baseBranchFor } from '../streams/service.js'
 import { importedBranchOf } from '../imports/service.js'
 import { phaseBaseBranch } from '../work/phases.js'
+import { contractsForRunner, type SurfaceDeps } from '../relations/surface.js'
 import { acrossRepos, holdForRepos, itemRepoLinks, mrListText, nextRepos, pendingRepos, runnerUpgradeNeeded, upstreamFor } from '../work/repo-plan.js'
 import { fixFocusOf } from '../work/repo-order.js'
 export type { RunCode }
@@ -243,6 +244,14 @@ export async function getContextPack(
     const text = renderContextPack(pack, code)
     // The step's real files (runner-step-files §2): the runner copies them into in/ and lists them in the prompt.
     const { files, filesLeftOut } = await packFiles(deps, rc, runId)
+    // 1.112.0 (§7.1, D7): a code change gets the contract files of the projects this project uses (active relations).
+    if (capability === 'code-change' && 'gitlab' in deps) {
+      const contracts = await contractsForRunner({ ...(deps as RunnerWorkDeps & SurfaceDeps), gitlab: (deps as Partial<SurfaceDeps>).gitlab ?? null }, row.projectId).catch((err: unknown) => {
+        console.warn(`run ${runId}: other projects' contract files left out (${(err as Error).name})`)
+        return []
+      })
+      if (contracts.length) code.contracts = contracts
+    }
     return { text: handover ? `${text}\n${handover}` : text, pack, code, capability, files, filesLeftOut, ...(sess ? { session: sess.session } : {}) }
   } catch (err) {
     if (err instanceof AiRefused && err.reason === 'no_ai') throw invalidState('no_ai')
