@@ -89,6 +89,30 @@ export async function recordYodaPush(
     .onConflictDoNothing()
 }
 
+/**
+ * Yoda merged the target into the item's branch on the host (D4 "update from main", a person's or the coordinator's):
+ * the merge commit is Yoda's push too. A recorded branch that was at `before` (the head the update was made from) is
+ * read again and its last pushed commit moves to the new head; one someone else had moved is left alone (kept later).
+ */
+export async function recordYodaBranchUpdate(
+  deps: Pick<WorkDeps, 'db'>,
+  host: Pick<CodeHost, 'branchHead'> | null,
+  repo: Repo,
+  input: { workItemId: string; branch: string; before: string | null },
+): Promise<void> {
+  if (!input.before || !host?.branchHead) return
+  const before = input.before.toLowerCase()
+  const key = and(eq(workItemBranches.workItemId, input.workItemId), eq(workItemBranches.repoId, repo.id), eq(workItemBranches.branch, input.branch), eq(workItemBranches.state, 'live'))
+  const [row] = await deps.db.select({ sha: workItemBranches.lastPushedSha }).from(workItemBranches).where(key)
+  if (!row || row.sha !== before) return
+  const head = await host.branchHead(repoRef(repo), input.branch).catch(() => null)
+  if (!head) return
+  await deps.db
+    .update(workItemBranches)
+    .set({ lastPushedSha: head.toLowerCase(), pushedAt: sql`now()` })
+    .where(and(key, eq(workItemBranches.lastPushedSha, before)))
+}
+
 /** Job `work-cleanup` (id = work item id): throws while something waits for a host that could not be reached (retried). */
 export async function runWorkCleanup(deps: CleanupDeps, run: { id: string }): Promise<void> {
   const left = await cleanUpCancelledWork(deps, run.id)

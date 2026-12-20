@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AppDeps } from '../src/app.js'
 import { agentRuns, events, mergeRequests, people, projectMembers, projectRepos, projects, runners, tasks, workItemBranches, workItemRepos, workItems } from '../src/db/schema.js'
 import { GitLabClient } from '../src/gitlab/client.js'
+import { GitLabHost } from '../src/gitlab/host.js'
 import { InlineJobQueue } from '../src/jobs/queue.js'
 import { claimTask, type RunnerCtx } from '../src/runners/claims.js'
 import { checkPush, openMergeRequest, recordAgentPush } from '../src/runners/merge-requests.js'
@@ -12,6 +13,7 @@ import { meFromPerson } from '../src/runners/records.js'
 import { newRunnerToken } from '../src/runners/tokens.js'
 import { masterKey, type MasterKeyLoad } from '../src/settings/crypto.js'
 import { SettingsStore } from '../src/settings/store.js'
+import { recordYodaBranchUpdate } from '../src/work/cleanup.js'
 import { runWork } from '../src/work/context.js'
 import { cancelWorkItem } from '../src/work/engine.js'
 import { latestTemplate } from '../src/workflow/seed.js'
@@ -178,6 +180,21 @@ describe('cancelling a work item on GitLab', () => {
     const runId = await pushed(SHA_A)
     await recordAgentPush(deps, rc, { runId, repoId, branch, sha: SHA_B, before: SHA_A, forced: false })
     fake.branchShas.set(branch, SHA_B)
+    await cancel()
+    expect(fake.deletedBranches).toEqual([`${GL_PROJECT}/${branch}`])
+  })
+
+  it('Yoda\'s own "update from main" merge moves the recorded commit; a person\'s push before it does not', async () => {
+    await pushed(SHA_A)
+    const [repo] = await (await db()).select().from(projectRepos).where(eq(projectRepos.id, repoId))
+    const host = new GitLabHost(deps.gitlab!)
+    // A person pushed first: the update was made from their head, the record stays at Yoda's commit.
+    fake.branchShas.set(branch, SHA_B)
+    await recordYodaBranchUpdate(deps, host, repo!, { workItemId: itemId, branch, before: SHA_B })
+    expect((await marks())[0]!.lastPushedSha).toBe(SHA_A)
+    // From Yoda's own head: the merge commit is Yoda's.
+    await recordYodaBranchUpdate(deps, host, repo!, { workItemId: itemId, branch, before: SHA_A })
+    expect((await marks())[0]!.lastPushedSha).toBe(SHA_B)
     await cancel()
     expect(fake.deletedBranches).toEqual([`${GL_PROJECT}/${branch}`])
   })

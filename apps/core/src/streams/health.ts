@@ -1,3 +1,4 @@
+import { recordYodaBranchUpdate } from '../work/cleanup.js'
 import { ownsBranch, withBranchUpdateLock } from './branch-update.js'
 import { PIPELINE_GRACE_MS, type Me, type MrHealth, type PipelineStatus } from '@yoda/shared'
 import { and, eq, inArray, isNotNull, sql } from 'drizzle-orm'
@@ -251,6 +252,8 @@ export async function updateBranch(deps: CodeHostDeps & WorkDeps, me: Me, mergeR
     return true
   })
   if (held === 'busy') throw invalidState('update_running')
+  // 1.106.0: the merge commit is Yoda's: a recorded branch Yoda made follows it (work/cleanup.ts).
+  if (out.updated) await recordYodaBranchUpdate(deps, host, row.repo, { workItemId: row.item.id, branch: row.mr.sourceBranch, before: row.mr.headSha })
   await runWork(deps, { id: me.id, kind: 'person' }, async (ctx) => {
     if (out.conflicts) await ctx.tx.update(mergeRequests).set({ hasConflicts: true, healthCheckedAt: sql`now()` }).where(eq(mergeRequests.id, mergeRequestId))
     await recordEvent(ctx, {
