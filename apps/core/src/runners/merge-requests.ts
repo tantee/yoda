@@ -18,6 +18,7 @@ import { isAgentRun } from '../agent-tasks/runs.js'
 import { agentOpenMergeRequest } from '../agent-tasks/write.js'
 import { baseBranchFor } from '../streams/service.js'
 import { writableRepo } from '../imports/service.js'
+import { recordYodaPush, requeueIfCancelled } from '../work/cleanup.js'
 
 export type MrDeps = RunnerDeps & { gitlab: GitLabClient | null; settings?: SettingsStore; outbound?: OutboundPolicy }
 
@@ -90,7 +91,7 @@ export async function checkPush(deps: RunnerDeps, rc: RunnerCtx, input: CheckPus
  */
 export async function recordAgentPush(deps: RunnerDeps, rc: RunnerCtx, input: RecordAgentPushInput): Promise<{ ok: true }> {
   const now = nowOf(deps)
-  return runWork(deps, asOwner(rc), async (ctx) => {
+  const out = await runWork(deps, asOwner(rc), async (ctx) => {
     const { task, item } = await lockLiveRun(ctx.tx, rc, input.runId, now)
     const [link] = await ctx.tx
       .select({ importedBranch: workItemRepos.importedBranch })
@@ -98,6 +99,8 @@ export async function recordAgentPush(deps: RunnerDeps, rc: RunnerCtx, input: Re
       .where(and(eq(workItemRepos.workItemId, item.id), eq(workItemRepos.repoId, input.repoId)))
     if (!link) throw repoNotFound()
     if (link.importedBranch === null ? !runnerBranchPattern(item.id).test(input.branch) : link.importedBranch !== input.branch) throw invalidState('branch_unlinked')
+    // 1.110.0: Yoda's own branch (never an imported one): created by this push (nothing there before), or its last commit.
+    if (link.importedBranch === null) await recordYodaPush(ctx.tx, { workItemId: item.id, repoId: input.repoId, branch: input.branch, sha: input.sha, runId: input.runId, created: input.before === null })
     await recordEvent(ctx, {
       type: 'code.agent_pushed',
       projectId: task.projectId,
@@ -105,8 +108,11 @@ export async function recordAgentPush(deps: RunnerDeps, rc: RunnerCtx, input: Re
       taskId: task.id,
       payload: { runId: input.runId, runnerId: rc.runner.id, repoId: input.repoId, branch: input.branch, sha: input.sha, before: input.before, forced: input.forced },
     })
-    return { ok: true as const }
+    return { ok: true as const, workItemId: item.id }
   })
+  // 1.110.0: a cancel that committed right after (its cleanup ran before this push was recorded) cleans up again.
+  await requeueIfCancelled(deps, out.workItemId)
+  return { ok: true as const }
 }
 
 /**
@@ -196,7 +202,7 @@ export async function openMrFromRead(
   deps: MrDeps,
   actor: { id: string; kind: 'ai' | 'person' },
   read: MrTarget & { by: MrOpener },
-  input: { sourceBranch: string; title: string; description: string; draft?: boolean },
+  input: { sourceBranch: string; title: string; description: string; draft?: boolean; commit?: string; created?: boolean },
 ): Promise<{ mrIid: number; url: string }> {
   const { repo } = read
   // The repo's own connection (its GitLab and token).
@@ -261,6 +267,12 @@ export async function openMrFromRead(
     if (!mr.targetBranch && target) await tx.update(mergeRequests).set({ targetBranch: target }).where(eq(mergeRequests.id, mr.id))
     // The run's branch is a record; it is kept even when the run ended while GitLab answered.
     if (read.by.runId) await tx.update(agentRuns).set({ branch: input.sourceBranch }).where(eq(agentRuns.id, read.by.runId))
+    // 1.110.0: a runner's push to the item's own branch: recorded as Yoda's when the push created it, with the commit it
+    // pushed. Only the runner's word counts: the head the host answers with may be a person's commit pushed since (an
+    // older runner, a retry), so without `commit` nothing is recorded or moved, and the branch is kept as `moved`.
+    if (read.by.runId && !read.imported) {
+      await recordYodaPush(tx, { workItemId: read.workItemId, repoId: repo.id, branch: input.sourceBranch, sha: input.commit, runId: read.by.runId, created: input.created === true })
+    }
     const byKey = read.by.runId ? sql`${events.payload}->>'runId' = ${read.by.runId}` : sql`${events.payload}->>'handoffId' = ${read.by.handoffId!}`
     const [seen] = await tx
       .select({ id: events.id })
@@ -295,6 +307,8 @@ export async function openMrFromRead(
     if (!ctx.jobs.some((j) => j.name === 'gitlab-mr-effect' && j.id === mr.id)) ctx.jobs.push({ name: 'gitlab-mr-effect', id: mr.id })
     return { mrIid: mr.mrIid, url: mr.url }
   })
+  // 1.110.0: the item (or its parent) was cancelled while the host was asked: its cleanup may have run already.
+  await requeueIfCancelled(deps, read.workItemId)
   // 1.67.0: the earlier merge requests of the work item in its other repositories point to this one (once, best effort).
   if (first) {
     for (const r of read.related.filter((m) => m.state === 'opened')) {

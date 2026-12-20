@@ -6,6 +6,7 @@ import { failStaleReadings, purgeLeaverEvidence } from '../staff/portfolio.js'
 import { staleWaits, trimStepLogs } from '../ai/steps.js'
 import type { AppDeps } from '../app.js'
 import { runPhasePlan, runPhaseSync, runRepoScope, sweepUndecidedRepos } from '../work/phases.js'
+import { runWorkCleanup, sweepWorkCleanup } from '../work/cleanup.js'
 import { runDraft } from '../ai/drafter.js'
 import { runBriefing } from '../work/briefing.js'
 import { runBrief } from '../discussions/brief.js'
@@ -208,6 +209,11 @@ export async function registerJobHandlers(deps: Pick<AppDeps, 'db' | 'ai' | 'bus
   await deps.jobs.work('phase-plan', (run) => runPhasePlan(deps, run))
   await deps.jobs.work('repo-scope', (run) => runRepoScope(deps, run))
   await deps.jobs.work('phase-sync', (run) => runPhaseSync(deps, run))
+  // 1.110.0: a cancelled work item's merge requests closed and Yoda's branches deleted on the code host.
+  await deps.jobs.work('work-cleanup', (run) => runWorkCleanup(deps, run))
+  await deps.jobs.work('work-cleanup-sweep', async () => {
+    await sweepWorkCleanup(deps)
+  })
   // The phase coordinator, phase A (watch): a tick per item after a phase changes, a sweep every 10 minutes, the digest.
   await deps.jobs.work('coordinator-tick', async (run) => {
     // The job's signal ends a re-plan working step by step when the job expires or the worker stops (1.65.0).

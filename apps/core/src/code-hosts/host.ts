@@ -8,8 +8,11 @@ import type { MergeRequestState, PipelineStatus } from '@yoda/shared'
 
 export type HostErrorCode = 'not_found' | 'forbidden' | 'unavailable' | 'bad_request'
 
-/** The outcome of a branch update (D4). */
-export type BranchUpdate = { updated: boolean; conflicts: boolean; moved?: boolean }
+/**
+ * The outcome of a branch update (D4). `sha` (1.110.0): the merge commit the update made, when the host answers with
+ * it (GitLab); absent when the host merges in the background (GitHub's `update-branch`).
+ */
+export type BranchUpdate = { updated: boolean; conflicts: boolean; moved?: boolean; sha?: string | null }
 
 export class HostError extends Error {
   constructor(
@@ -175,8 +178,19 @@ export interface CodeHost {
    * side changed). `commits`: the commits of `from..to` with their author and committer emails (lowercase).
    */
   compareDiff?(repo: HostRepoRef, from: string, to: string, maxFiles: number, opts?: { mergeBase?: boolean }): Promise<HostCompare>
-  /** Closes a change request without merging (a rejected resolution). */
+  /** Closes a change request without merging (a rejected resolution; 1.110.0: a cancelled work item's). */
   closeChangeRequest?(repo: HostRepoRef, n: number): Promise<void>
+  /**
+   * 1.110.0: deletes a branch (a cancelled work item's, which Yoda created). `not_found` when there is no such branch;
+   * the host refuses a protected or default branch (a `HostError`). Callers read `branchInfo` first: neither host can
+   * delete only while the branch is still at a given commit.
+   */
+  deleteBranch?(repo: HostRepoRef, branch: string): Promise<void>
+  /**
+   * 1.110.0: the numbers of the open change requests from or into `branch` in this repo, as the host has them (one
+   * Yoda never heard of included: a missed webhook, a repo without one). A branch still in use is never deleted.
+   */
+  openChangeRequestsOn?(repo: HostRepoRef, branch: string): Promise<number[]>
   /* 1.47.0: importing a branch or merge request made outside Yoda. */
   /** A branch: its head, whether the host protects it (wildcard rules included), and the head commit's author. `not_found` when absent. */
   branchInfo?(repo: HostRepoRef, branch: string): Promise<HostBranch>

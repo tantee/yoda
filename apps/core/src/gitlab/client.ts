@@ -135,7 +135,8 @@ export class GitLabClient {
       const status = res ? res.status : null
       const code = status === null ? 'unavailable' : codeFor(status)
       // POST is not idempotent: a 5xx/timeout may have succeeded server-side, so only 429 (never processed) is retried.
-      const retryable = method === 'POST' ? status === 429 : code === 'unavailable'
+      // Nor is DELETE (1.110.0): a branch recreated after a delete that did go through must not be deleted blindly.
+      const retryable = method === 'POST' || method === 'DELETE' ? status === 429 : code === 'unavailable'
       if (retryable && attempt < MAX_RETRIES) {
         const wait = (res && retryAfterMs(res)) ?? this.retryBaseMs * 2 ** attempt
         await res?.body?.cancel().catch(() => {})
@@ -368,6 +369,11 @@ export class GitLabClient {
     }
   }
 
+  /** 1.110.0: deletes a branch (GitLab refuses a protected or the default branch). */
+  async deleteBranch(projectId: number, branch: string): Promise<void> {
+    await this.request('DELETE', `/projects/${this.proj(projectId)}/repository/branches/${encodeURIComponent(branch)}`)
+  }
+
   createTag(projectId: number, tag: string, ref: string, message: string): Promise<{ commit?: { id?: string } | null }> {
     return this.request('POST', `/projects/${this.proj(projectId)}/repository/tags`, { tag_name: tag, ref, message })
   }
@@ -454,6 +460,18 @@ export class GitLabClient {
   }
 
   /** A branch with its protection (wildcard rules included) and its head commit. */
+  /** 1.110.0: a commit's parents, first parent first. */
+  async commitParents(projectId: number, sha: string): Promise<string[]> {
+    const c = await this.request<{ parent_ids?: string[] | null }>('GET', `/projects/${this.proj(projectId)}/repository/commits/${encodeURIComponent(sha)}`)
+    return (c.parent_ids ?? []).map((p) => p.toLowerCase())
+  }
+
+  /** 1.110.0: the iids of the open merge requests from (`source`) or into (`target`) a branch, at most 100. */
+  async openMergeRequestsOn(projectId: number, branch: string, side: 'source' | 'target'): Promise<number[]> {
+    const rows = await this.request<{ iid: number }[]>('GET', `/projects/${this.proj(projectId)}/merge_requests?state=opened&${side}_branch=${encodeURIComponent(branch)}&per_page=100`)
+    return rows.map((r) => r.iid)
+  }
+
   branchDetail(projectId: number, branch: string): Promise<{ name: string; protected?: boolean; commit?: { id?: string; author_name?: string | null } | null }> {
     return this.request('GET', `/projects/${this.proj(projectId)}/repository/branches/${encodeURIComponent(branch)}`)
   }

@@ -139,8 +139,13 @@ export class GitLabHost implements CodeHost {
         await this.client.closeMergeRequest(repo.externalId, tmp.iid).catch(() => undefined)
         return { updated: false, conflicts: false, moved: true }
       }
-      await this.client.mergeMergeRequest(repo.externalId, tmp.iid, { removeSource: false })
-      return { updated: true, conflicts: false }
+      const merged = await this.client.mergeMergeRequest(repo.externalId, tmp.iid, { removeSource: false })
+      // The merge commit is the branch's new head (no fast-forward: a fast-forward made no commit of Yoda's). It is
+      // reported as Yoda's only when its first parent is the head the update was made from: a person's push in the round
+      // trip since the last check is under it otherwise (and the branch is then kept as moved, never deleted with it).
+      const sha = merged.merge_commit_sha?.toLowerCase() ?? null
+      const parent = sha && expected ? await this.client.commitParents(repo.externalId, sha).then((p) => p[0] ?? null, () => null) : null
+      return { updated: true, conflicts: false, sha: sha && expected && parent === expected ? sha : null }
     } catch (err) {
       await this.client.closeMergeRequest(repo.externalId, tmp.iid).catch(() => undefined)
       throw err
@@ -211,6 +216,11 @@ export class GitLabHost implements CodeHost {
     return pick ? this.readChangeRequest(repo, pick.iid) : null
   }
 
+  async openChangeRequestsOn(repo: HostRepoRef, branch: string): Promise<number[]> {
+    const [from, into] = await Promise.all([this.client.openMergeRequestsOn(repo.externalId, branch, 'source'), this.client.openMergeRequestsOn(repo.externalId, branch, 'target')])
+    return [...new Set([...from, ...into])]
+  }
+
   async branchInfo(repo: HostRepoRef, branch: string): Promise<HostBranch> {
     const b = await this.client.branchDetail(repo.externalId, branch)
     if (!b.commit?.id) throw new HostError('branch without a commit', 404, 'not_found')
@@ -246,6 +256,10 @@ export class GitLabHost implements CodeHost {
 
   createBranch(repo: HostRepoRef, name: string, ref: string): Promise<{ created: boolean }> {
     return this.client.createBranch(repo.externalId, name, ref)
+  }
+
+  deleteBranch(repo: HostRepoRef, branch: string): Promise<void> {
+    return this.client.deleteBranch(repo.externalId, branch)
   }
 
   async createTag(repo: HostRepoRef, tag: string, ref: string, message: string): Promise<{ sha: string | null }> {

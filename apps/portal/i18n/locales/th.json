@@ -925,6 +925,12 @@
       "phase_resumed": "ทำเฟสต่อ",
       "phase_cancelled": "ยกเลิกเฟส",
       "phase_mr_closed": "ปิด merge request ของเฟสที่ยกเลิกแล้ว",
+      "mr_closed": "ปิด merge request แล้ว เพราะยกเลิกงาน",
+      "mr_close_failed": "code host ไม่ยอมปิด merge request ของงานที่ยกเลิก",
+      "branch_deleted": "ลบ branch ที่ Yoda สร้างแล้ว เพราะยกเลิกงาน",
+      "branch_kept": "เก็บ branch ไว้หลังยกเลิกงาน",
+      "mr_left_open": "ไม่ได้ปิด merge request หลังยกเลิกงาน เพราะ Yoda ไม่ได้เปิดเอง",
+      "cleanup_abandoned": "หยุดเก็บกวาดใน code host แล้ว เพราะติดต่อไม่ได้หลายวัน กรุณาตรวจ merge request และ branch เอง",
       "coordinator_paused": "หยุดผู้ประสานงาน AI ชั่วคราว",
       "coordinator_resumed": "ผู้ประสานงาน AI ทำต่อ",
       "coordinator_acted": "ผู้ประสานงาน AI ลงมือ",
@@ -1027,6 +1033,27 @@
       "repo_untouched": "AI ไม่ได้แก้ repository ที่ต้องแก้ และไม่ได้บอกเหตุผล: ให้คนตัดสินว่าจะส่ง AI ทำใหม่ หรือระบุว่าไม่ต้องแก้",
       "runner_upgrade_needed": "runner รุ่นเก่าทำได้ทีละ repository แรกเท่านั้น: ต้องอัปเกรด runner เป็น 1.67.0 ขึ้นไป",
       "own_edits": "ผู้ยืนยันเป็นผู้ทำฉบับนี้เอง"
+    },
+    "cleanup": {
+      "why": {
+        "not_created_by_yoda": "Yoda ไม่ได้สร้าง branch นี้ (หรือสร้างก่อน 1.110.0) จึงปล่อยไว้ให้เจ้าของ",
+        "imported": "เป็น branch ที่นำเข้า คนสร้างเอง",
+        "moved": "มีคน push ต่อหลัง Yoda (Yoda push {expected} แต่ตอนนี้อยู่ที่ {found}) จึงเก็บ commit ของเขาไว้",
+        "protected": "code host ป้องกัน branch นี้ไว้",
+        "default_branch": "เป็น branch หลักของ repository",
+        "in_use": "ยังมี merge request อื่นที่เปิดอยู่ใช้ branch นี้",
+        "refused": "code host ไม่ยอมให้ลบ",
+        "not_opened_by_yoda": "คนเปิดเอง จึงปล่อยไว้ให้เจ้าของ"
+      },
+      "error": {
+        "forbidden": "บัญชี bot ไม่มีสิทธิ์ปิด",
+        "not_found": "ไม่พบใน code host แล้ว",
+        "bad_request": "code host ปฏิเสธ (อาจ merge ไปแล้ว)",
+        "not_connected": "ยังไม่ได้เชื่อม code host ของ repository นี้",
+        "unsupported": "code host นี้ทำไม่ได้",
+        "internal": "เกิดข้อผิดพลาดที่ไม่คาดคิดใน Yoda (ดู log ของเซิร์ฟเวอร์)",
+        "outbound": "กฎการเชื่อมต่อออกของ Yoda ไม่อนุญาตที่อยู่ของ code host"
+      }
     },
     "ai": {
       "drafted": "AI ร่างผลงานแล้ว",
