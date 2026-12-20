@@ -23,6 +23,7 @@ export function toPerson(row: PersonRow, opts: { admin?: boolean } = {}): Person
     isStaff: row.isAdmin || (row.staffOverride ?? row.lastSeenStaff),
     skills: row.skills,
     staffOverride: row.staffOverride,
+    signedIn: row.firstSignInAt !== null,
     // Who holds vault rights is for admins only (it names the people worth phishing).
     ...(opts.admin ? { keycloakId: row.keycloakSub, isInfraOperator: row.isInfraOperator } : {}),
   })

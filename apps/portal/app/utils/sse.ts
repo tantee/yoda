@@ -22,7 +22,7 @@ export function parseSse(buffer: string): { events: SseEvent[]; rest: string } {
   return { events, rest }
 }
 
-export type StreamStep = 'stream' | 'reconnect' | 'refresh-retry' | 'login'
+export type StreamStep = 'stream' | 'reconnect' | 'refresh-retry' | 'login' | 'stop'
 
 /**
  * What the live stream does next. A token refresh that fails means signing in again only when the session really
@@ -36,8 +36,11 @@ export function streamStep(o: {
   status?: number
   retriedAuth: boolean
   online?: boolean
+  /** The 401's `reason`: `account_disabled` (turned off in Admin → People) stops; signing in again would not help. */
+  reason?: string
 }): StreamStep {
   if (!o.tokenOk) return o.sessionEnded ? 'login' : 'reconnect'
+  if (o.status === 401 && o.reason === 'account_disabled') return 'stop'
   if (o.status === 401) {
     if (!o.retriedAuth) return 'refresh-retry'
     return o.online === false ? 'reconnect' : 'login'

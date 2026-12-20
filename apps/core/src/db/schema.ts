@@ -273,7 +273,45 @@ export const people = pgTable('people', {
   skills: text('skills').array().notNull().default(sql`'{}'::text[]`),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   lastSeenAt: timestamp('last_seen_at', { withTimezone: true }).notNull().defaultNow(),
+  /**
+   * The first sign-in to Yoda; null for a person an admin added with a Yoda record (Admin → People → เพิ่มบุคลากร,
+   * 1.105.0) who has not signed in yet.
+   */
+  firstSignInAt: timestamp('first_sign_in_at', { withTimezone: true }),
+  /** The admin who added the person's account from Yoda (null: the person signed in first, or was added elsewhere). */
+  addedBy: uuid('added_by').references((): AnyPgColumn => people.id, { onDelete: 'set null' }),
+  /**
+   * Turned off from Admin → People (1.105.0): Yoda refuses the person everywhere it would accept them (a Keycloak
+   * token still within its minutes, Yoda Reporter, calendar feed links, runners, LINE and Telegram chat), not only at
+   * Keycloak's sign-in. Cleared when the account is turned on again.
+   */
+  accountDisabledAt: timestamp('account_disabled_at', { withTimezone: true }),
 })
+
+/**
+ * An account whose sign-in an administrator set from Admin → People (1.105.0 security re-review R4): added (with a
+ * password, or the email to set one, to an address the administrator typed) or a password typed for it. Keyed by the
+ * Keycloak id, since an account added without a Yoda record has no person row yet. For `ACCOUNT_SET_COOLING_DAYS` such
+ * an account is not counted as a production approver (D7): one administrator could otherwise be both approvers.
+ */
+export const accountCredentialSets = pgTable(
+  'account_credential_sets',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    keycloakSub: text('keycloak_sub').notNull(),
+    /** The username then: /recovery refuses to pre-grant it within the cooling (re-review 2, N5). */
+    username: text('username').notNull(),
+    /** `created` (added from Admin → People, either way) or `password` (a temporary password typed for it). */
+    kind: text('kind').notNull(),
+    setBy: uuid('set_by').references((): AnyPgColumn => people.id, { onDelete: 'set null' }),
+    at: timestamp('at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('account_credential_sets_kind_check', sql`${t.kind} in ('created', 'password')`),
+    index('account_credential_sets_sub_idx').on(t.keycloakSub, t.at),
+    index('account_credential_sets_username_idx').on(t.username, t.at),
+  ],
+)
 
 export const projects = pgTable(
   'projects',

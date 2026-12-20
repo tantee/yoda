@@ -108,7 +108,7 @@ export function hrMeFor(view: View): HrMe {
   return { ...base, profile: PROFILES[3]!, grants: ['hr_admin'], hrAdmins: ['ปรียา บุคคล'] }
 }
 
-const PEOPLE: Person[] = PROFILES.filter(p => p.personId).map(p => ({ id: p.personId!, username: p.username!, displayName: p.name, email: null, isStaff: true, isAdmin: p.id === id(1), skills: p.id === id(2) ? ['Vue', 'HIS'] : [], staffOverride: null }))
+const PEOPLE: Person[] = PROFILES.filter(p => p.personId).map(p => ({ id: p.personId!, username: p.username!, displayName: p.name, email: null, isStaff: true, isAdmin: p.id === id(1), skills: p.id === id(2) ? ['Vue', 'HIS'] : [], staffOverride: null, signedIn: true }))
 
 export function mockApiFor(view: View) {
   return async (path: string, opts: { method?: string; body?: unknown } = {}): Promise<unknown> => {

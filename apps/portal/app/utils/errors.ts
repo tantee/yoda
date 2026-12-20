@@ -30,6 +30,8 @@ const REASONS: Record<string, string> = {
   dependency_closed: 'xp.errors.closed',
   nothing_held: 'xp.errors.nothingHeld',
   item_not_active: 'xp.errors.itemNotActive',
+  // 1.105.0 re-review R10: the account is turned off in Yoda (Admin → People); signing in again would not help.
+  account_disabled: 'errors.accountDisabled',
   // A project's own deep model (1.91.0): its provider is not listed, or is switched off or not set up.
   unknown_provider: 'ai.deepModel.unknownProvider',
   provider_unusable: 'ai.deepModel.providerUnusable',

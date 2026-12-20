@@ -13,10 +13,11 @@ import { postMessage } from '../src/chat/service.js'
 import { runWork } from '../src/work/context.js'
 import { splitText } from '../src/channel-chat/platform.js'
 import { markerText, plainText } from '../src/channel-chat/render.js'
-import { aiCalls, attachments, channelChatBatches, channelLinks, personalEntries, departmentSettings, intakeSessions, messages, notificationChannelSettings, projects as projectsTable, proposals, requestRequesters, requests, settingsAudit } from '../src/db/schema.js'
+import { aiCalls, attachments, channelChatBatches, channelLinks, people, personalEntries, departmentSettings, intakeSessions, messages, notificationChannelSettings, projects as projectsTable, proposals, requestRequesters, requests, settingsAudit } from '../src/db/schema.js'
 import { InlineJobQueue } from '../src/jobs/queue.js'
 import { ensureSharedSpace } from '../src/projects/shared-space.js'
 import { LiveBus } from '../src/live/bus.js'
+import { linkedMe } from '../src/project-bots/line-groups.js'
 import { turnStream } from './ai-mocks.js'
 import { FakeLine, lineSignature, startFakeLine } from './fake-line.js'
 import { FakeTelegram, startFakeTelegram } from './fake-telegram.js'
@@ -176,6 +177,24 @@ describe('chat from LINE / Telegram: the link gate', () => {
     await settle()
     expect(tg.messages.at(-1)!.text).toContain('not linked to Yoda')
     expect(await db().select().from(messages)).toHaveLength(0)
+  })
+
+  it('1.105.0 R1: an account turned off in Admin → People chats as nobody, and binds or unbinds no group', async () => {
+    // Its own LINE id: the link reply is once per sender for a while (module-wide), and LINE_USER is the others'.
+    const OFF_USER = 'U0000000000000000000000000000off1'
+    await link(dev, 'line', OFF_USER)
+    await link(dev, 'telegram', '777')
+    await db().update(people).set({ accountDisabledAt: new Date() }).where(eq(people.id, dev.id))
+    await lineWebhook([lineText('สวัสดีครับ', { userId: OFF_USER })])
+    await settle()
+    expect(line.replies.at(-1)!.text).toContain('ยังไม่ได้เชื่อมกับ Yoda')
+    expect(await db().select().from(messages)).toHaveLength(0)
+    expect(model.doStreamCalls).toHaveLength(0)
+    // The group commands' person (LINE and Telegram): nobody, so no bind or unbind as them.
+    expect(await linkedMe(deps, OFF_USER, 'line')).toBeNull()
+    expect(await linkedMe(deps, '777', 'telegram')).toBeNull()
+    await db().update(people).set({ accountDisabledAt: null }).where(eq(people.id, dev.id))
+    expect((await linkedMe(deps, OFF_USER, 'line'))?.id).toBe(dev.id)
   })
 
   it('with chat off, messages get no answer, as before chat existed', async () => {

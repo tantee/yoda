@@ -1,9 +1,122 @@
 {
-  "id": "8faae923-d544-48e3-bd34-0f8e35a0a44e",
-  "prevId": "6b03d7c8-0194-4368-a766-850ba15a400c",
+  "id": "3d4201c1-ed4a-4efb-9c05-8a399cf07d9c",
+  "prevId": "40134d77-1019-4c04-a2b5-9237f9eaedee",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
+    "public.account_credential_sets": {
+      "name": "account_credential_sets",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "keycloak_sub": {
+          "name": "keycloak_sub",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "username": {
+          "name": "username",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "kind": {
+          "name": "kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "set_by": {
+          "name": "set_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "at": {
+          "name": "at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "account_credential_sets_sub_idx": {
+          "name": "account_credential_sets_sub_idx",
+          "columns": [
+            {
+              "expression": "keycloak_sub",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "account_credential_sets_username_idx": {
+          "name": "account_credential_sets_username_idx",
+          "columns": [
+            {
+              "expression": "username",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "account_credential_sets_set_by_people_id_fk": {
+          "name": "account_credential_sets_set_by_people_id_fk",
+          "tableFrom": "account_credential_sets",
+          "tableTo": "people",
+          "columnsFrom": [
+            "set_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "account_credential_sets_kind_check": {
+          "name": "account_credential_sets_kind_check",
+          "value": "\"account_credential_sets\".\"kind\" in ('created', 'password')"
+        }
+      },
+      "isRLSEnabled": false
+    },
     "public.agenda_deck_versions": {
       "name": "agenda_deck_versions",
       "schema": "",
@@ -11372,7 +11485,7 @@
       "checkConstraints": {
         "extension_grants_revoke_reason_check": {
           "name": "extension_grants_revoke_reason_check",
-          "value": "\"extension_grants\".\"revoke_reason\" in ('user', 'admin', 'admin_all', 'reuse_detected', 'extension_not_allowed', 'not_staff')"
+          "value": "\"extension_grants\".\"revoke_reason\" in ('user', 'admin', 'admin_all', 'reuse_detected', 'extension_not_allowed', 'not_staff', 'account_disabled')"
         }
       },
       "isRLSEnabled": false
@@ -18713,10 +18826,42 @@
           "primaryKey": false,
           "notNull": true,
           "default": "now()"
+        },
+        "first_sign_in_at": {
+          "name": "first_sign_in_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "added_by": {
+          "name": "added_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "account_disabled_at": {
+          "name": "account_disabled_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {},
-      "foreignKeys": {},
+      "foreignKeys": {
+        "people_added_by_people_id_fk": {
+          "name": "people_added_by_people_id_fk",
+          "tableFrom": "people",
+          "tableTo": "people",
+          "columnsFrom": [
+            "added_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        }
+      },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "people_keycloak_sub_unique": {

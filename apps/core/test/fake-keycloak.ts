@@ -11,7 +11,24 @@ import type { FetchLike } from '../src/keycloak/admin.js'
 export type FakeKeycloak = ReturnType<typeof fakeKeycloak>
 
 type Group = { id: string; name: string; path: string; parent: string | null; attributes?: Record<string, string[]> }
-type User = { id: string; username: string; email?: string; firstName?: string; lastName?: string; password?: string; groups: Set<string>; federationLink?: string; attributes?: Record<string, string[]> }
+type User = {
+  id: string
+  username: string
+  email?: string
+  firstName?: string
+  lastName?: string
+  password?: string
+  /** The last password was set as temporary (the person sets their own at the next sign-in). */
+  temporary?: boolean
+  enabled?: boolean
+  emailVerified?: boolean
+  groups: Set<string>
+  federationLink?: string
+  attributes?: Record<string, string[]>
+  /** execute-actions-email calls: the actions and the query (client_id, redirect_uri, lifespan). */
+  emails?: { actions: string[]; query: Record<string, string> }[]
+  logouts?: number
+}
 type Component = { id: string; name: string; providerId: string; providerType: string; parentId: string; config: Record<string, string[]> }
 /** The simulated directory: hosts that answer, the bind account, the DNs that exist, its users and groups. */
 export type FakeLdap = {
@@ -209,8 +226,11 @@ export function fakeKeycloak(opts: { secret?: string; base?: string } = {}) {
     if (r === '/users' && method === 'POST') {
       const username = String(body.username).toLowerCase()
       if ([...users.values()].some((x) => x.username === username)) return json(409, { errorMessage: 'User exists with same username' })
+      const email = body.email ? String(body.email).toLowerCase() : undefined
+      if (email && realm.duplicateEmailsAllowed !== true && [...users.values()].some((x) => x.email === email)) return json(409, { errorMessage: 'User exists with same email' })
+      if (username.length < 3 || /[\s<>&"'$%!#?§,;:*~/\\|^=[\]{}()`]/.test(username)) return json(400, { field: 'username', errorMessage: 'error-username-invalid-character', params: ['username'] })
       const id = randomUUID()
-      users.set(id, { id, username, email: body.email, firstName: body.firstName, lastName: body.lastName, groups: new Set([...defaults]) })
+      users.set(id, { id, username, email, firstName: body.firstName, lastName: body.lastName, enabled: body.enabled !== false, emailVerified: !!body.emailVerified, attributes: body.attributes, groups: new Set([...defaults]) })
       return json(201, undefined, { location: `${base}/admin/realms/yoda/users/${id}` })
     }
     if (r === '/users' && method === 'GET') {
@@ -226,6 +246,7 @@ export function fakeKeycloak(opts: { secret?: string; base?: string } = {}) {
       if (min && String(body.value).length < Number(min)) return json(400, { error: 'invalidPasswordMinLengthMessage', error_description: `Invalid password: minimum length ${min}.` })
       if (policy.includes('notUsername') && body.value === user.username) return json(400, { error: 'invalidPasswordNotUsernameMessage', error_description: 'Invalid password: must not be equal to the username.' })
       user.password = body.value
+      user.temporary = body.temporary === true
       return json(204)
     }
     const ug = /^\/users\/([^/]+)\/groups\/([^/]+)$/.exec(r)
@@ -233,9 +254,48 @@ export function fakeKeycloak(opts: { secret?: string; base?: string } = {}) {
       users.get(ug[1]!)?.groups.add(ug[2]!)
       return json(204)
     }
+    if (ug && method === 'DELETE') {
+      const user = users.get(ug[1]!)
+      if (!user?.groups.has(ug[2]!)) return json(404, { error: 'Not found' })
+      user.groups.delete(ug[2]!)
+      return json(204)
+    }
+    const ea = /^\/users\/([^/]+)\/execute-actions-email$/.exec(r)
+    if (ea && method === 'PUT') {
+      const user = users.get(ea[1]!)
+      if (!user) return json(404, { error: 'User not found' })
+      if (!user.email) return json(400, { errorMessage: 'User email missing' })
+      if (!(realm.smtpServer as { host?: string } | undefined)?.host) return json(500, { errorMessage: 'Failed to send execute actions email' })
+      ;(user.emails ??= []).push({ actions: body, query: Object.fromEntries(u.searchParams) })
+      return json(204)
+    }
+    const lo = /^\/users\/([^/]+)\/logout$/.exec(r)
+    if (lo && method === 'POST') {
+      const user = users.get(lo[1]!)
+      if (!user) return json(404)
+      user.logouts = (user.logouts ?? 0) + 1
+      return json(204)
+    }
     const del = /^\/users\/([^/]+)$/.exec(r)
     if (del && method === 'DELETE') {
       users.delete(del[1]!)
+      return json(204)
+    }
+    if (del && method === 'GET') {
+      const user = users.get(del[1]!)
+      if (!user) return json(404, { error: 'User not found' })
+      const { groups: _g, password: _p, temporary: _t, emails: _e, logouts: _l, ...rep } = user
+      return json(200, { ...rep, enabled: user.enabled !== false })
+    }
+    if (del && method === 'PUT') {
+      const user = users.get(del[1]!)
+      if (!user) return json(404, { error: 'User not found' })
+      // As Keycloak 24+: a representation without the profile's attributes would clear them (a partial update).
+      user.firstName = body.firstName
+      user.lastName = body.lastName
+      user.email = body.email
+      user.attributes = body.attributes
+      if (typeof body.enabled === 'boolean') user.enabled = body.enabled
       return json(204)
     }
     if (r === '/default-groups' && method === 'GET') return json(200, [...defaults].map((id) => groups.get(id)).filter(Boolean))
