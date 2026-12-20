@@ -166,6 +166,10 @@ describe('config that runs code, and files plans never write (review of #214, B1
     for (const c of ['init_by_lua_block { os.execute("x") }', '  content_by_lua_file /x.lua;', 'access_by_lua_block {}', 'set_by_lua_block $a {}', 'ssl_certificate_by_lua_file /x;', 'init_worker_by_lua_block {}', 'lua_package_path "/x";', 'js_import x.js;', 'perl_require x.pm;', 'load_module m.so;', 'LoadModule x m.so', 'ssl_engine pkcs11;', 'ssl-provider x', '    external-check'])
       expect(configLoadsCode(c), c).toBe(true)
     expect(configLoadsCode('server_tokens off;\nadd_header X-Frame-Options DENY;\nlimit_req_zone $binary_remote_addr zone=a:10m rate=5r/s;')).toBe(false)
+    // Re-review N1: after another directive on the same line, or a quoted name, as nginx reads them.
+    expect(configLoadsCode('server_tokens off; init_by_lua_block { os.execute("x") }', '/etc/nginx/conf.d/a.conf')).toBe(true)
+    expect(configLoadsCode('"init_by_lua_block" { os.execute("x") }', '/etc/nginx/conf.d/a.conf')).toBe(true)
+    expect(configLoadsCode('add_header X-Lua "init_by_lua_block";', '/etc/nginx/conf.d/a.conf')).toBe(false)
   })
 
   it('Apache envvars (shell) and magic are never written', () => {
