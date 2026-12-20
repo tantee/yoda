@@ -131,8 +131,9 @@ export class FakeGitLab {
     if (method === 'GET') {
       const params = new URL(rawUrl, 'http://x').searchParams
       const branch = params.get('source_branch')
+      const target = params.get('target_branch')
       const state = params.get('state')
-      return send(200, list.filter((m) => (branch === null || m.source_branch === branch) && (state === null || state === 'all' || m.state === state)))
+      return send(200, list.filter((m) => (branch === null || m.source_branch === branch) && (target === null || m.target_branch === target) && (state === null || state === 'all' || m.state === state)))
     }
     if (method !== 'POST') return send(404, { message: '404 Not Found' })
     const b = (body ?? {}) as { source_branch?: string; target_branch?: string; title?: string; description?: string; remove_source_branch?: boolean }

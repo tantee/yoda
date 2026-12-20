@@ -926,6 +926,8 @@
       "mr_close_failed": "code host ไม่ยอมปิด merge request ของงานที่ยกเลิก",
       "branch_deleted": "ลบ branch ที่ Yoda สร้างแล้ว เพราะยกเลิกงาน",
       "branch_kept": "เก็บ branch ไว้หลังยกเลิกงาน",
+      "mr_left_open": "ไม่ได้ปิด merge request หลังยกเลิกงาน เพราะ Yoda ไม่ได้เปิดเอง",
+      "cleanup_abandoned": "หยุดเก็บกวาดใน code host แล้ว เพราะติดต่อไม่ได้หลายวัน กรุณาตรวจ merge request และ branch เอง",
       "coordinator_paused": "หยุดผู้ประสานงาน AI ชั่วคราว",
       "coordinator_resumed": "ผู้ประสานงาน AI ทำต่อ",
       "coordinator_acted": "ผู้ประสานงาน AI ลงมือ",
@@ -1037,14 +1039,16 @@
         "protected": "code host ป้องกัน branch นี้ไว้",
         "default_branch": "เป็น branch หลักของ repository",
         "in_use": "ยังมี merge request อื่นที่เปิดอยู่ใช้ branch นี้",
-        "refused": "code host ไม่ยอมให้ลบ"
+        "refused": "code host ไม่ยอมให้ลบ",
+        "not_opened_by_yoda": "คนเปิดเอง จึงปล่อยไว้ให้เจ้าของ"
       },
       "error": {
         "forbidden": "บัญชี bot ไม่มีสิทธิ์ปิด",
         "not_found": "ไม่พบใน code host แล้ว",
         "bad_request": "code host ปฏิเสธ (อาจ merge ไปแล้ว)",
         "not_connected": "ยังไม่ได้เชื่อม code host ของ repository นี้",
-        "unsupported": "code host นี้ทำไม่ได้"
+        "unsupported": "code host นี้ทำไม่ได้",
+        "internal": "เกิดข้อผิดพลาดที่ไม่คาดคิดใน Yoda (ดู log ของเซิร์ฟเวอร์)"
       }
     },
     "ai": {

@@ -8,8 +8,11 @@ import type { MergeRequestState, PipelineStatus } from '@yoda/shared'
 
 export type HostErrorCode = 'not_found' | 'forbidden' | 'unavailable' | 'bad_request'
 
-/** The outcome of a branch update (D4). */
-export type BranchUpdate = { updated: boolean; conflicts: boolean; moved?: boolean }
+/**
+ * The outcome of a branch update (D4). `sha` (1.107.0): the merge commit the update made, when the host answers with
+ * it (GitLab); absent when the host merges in the background (GitHub's `update-branch`).
+ */
+export type BranchUpdate = { updated: boolean; conflicts: boolean; moved?: boolean; sha?: string | null }
 
 export class HostError extends Error {
   constructor(
@@ -183,6 +186,11 @@ export interface CodeHost {
    * delete only while the branch is still at a given commit.
    */
   deleteBranch?(repo: HostRepoRef, branch: string): Promise<void>
+  /**
+   * 1.107.0: the numbers of the open change requests from or into `branch` in this repo, as the host has them (one
+   * Yoda never heard of included: a missed webhook, a repo without one). A branch still in use is never deleted.
+   */
+  openChangeRequestsOn?(repo: HostRepoRef, branch: string): Promise<number[]>
   /* 1.47.0: importing a branch or merge request made outside Yoda. */
   /** A branch: its head, whether the host protects it (wildcard rules included), and the head commit's author. `not_found` when absent. */
   branchInfo?(repo: HostRepoRef, branch: string): Promise<HostBranch>

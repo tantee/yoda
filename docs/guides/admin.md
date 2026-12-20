@@ -436,13 +436,18 @@ admin checks:
   `contents: write` only on these calls, for one repository at a time (the Yoda App manifest already grants it; an
   App made by hand needs **Contents: Read and write**). A GitHub token needs **Contents** and **Pull requests** write.
   Without it the action stops with *the code host refused* and nothing else changes.
-- **Cancelled work is cleaned up on the code host** (1.107). When a work item or a phase is cancelled, Yoda closes its
-  open merge requests (pull requests) and deletes the `yoda/…` branches it made for that work, with the same token or
+- **Cancelled work is cleaned up on the code host** (1.107). When a work item or a phase is cancelled, Yoda closes the
+  open merge requests (pull requests) it opened itself (a person's merge request linked to the item is left open) and
+  deletes the `yoda/…` branches it made for that work, with the same token or
   App permissions as above (GitLab `api` and Developer; GitHub **Contents** and **Pull requests** write). A branch is
   deleted only when Yoda recorded making it (a runner's push created it, since 1.107) and it is still at the commit
   Yoda last pushed; protected, default, imported and otherwise used branches are never deleted. The work item's timeline
-  records each close, deletion and kept branch with the reason. A host that cannot be reached is retried by the
-  `work-cleanup` job and the hourly `work-cleanup-sweep` for two weeks. Runners from 1.107 report the commit they push
+  records each close, deletion and kept branch with the reason. Before deleting, Yoda asks the host for open merge
+  requests from or into the branch (also ones Yoda never heard of) and keeps the branch if there are any. A host that
+  cannot be reached is retried by the `work-cleanup` job and the hourly `work-cleanup-sweep` (least recently tried
+  first) for two weeks; then the item's timeline records `work_item.cleanup_abandoned` and nothing more is tried. An
+  "update from main" on GitLab moves the recorded commit to the merge commit GitLab reports; on GitHub the update runs
+  in the background, so a branch updated from main there is kept as *moved* when its work is cancelled. Runners from 1.107 report the commit they push
   and ask core before every push (not only to imported branches), so a run stopped by the cancel pushes nothing more;
   an older runner's branches are never recorded and so are kept.
 - **Production gate for release merges.** Before Yoda merges into a production-bound branch (the branch a

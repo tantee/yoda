@@ -10,7 +10,7 @@ import type { AddressInfo } from 'node:net'
 
 export type FakeRepo = { id: number; full_name: string; default_branch: string; size: number; pushed_at: string; installation?: number }
 export type FakeIssue = { number: number; title: string; body: string; login: string; pull?: boolean }
-export type FakePull = { number: number; title: string; body: string; state: 'open' | 'closed'; merged: boolean; draft: boolean; head: string; sha: string; headRepo: number | null; files?: string[] }
+export type FakePull = { number: number; title: string; body: string; state: 'open' | 'closed'; merged: boolean; draft: boolean; head: string; sha: string; headRepo: number | null; files?: string[]; base?: string }
 
 export class FakeGitHub {
   url = ''
@@ -119,7 +119,7 @@ export class FakeGitHub {
       merged_at: p.merged ? '2026-12-01T00:00:00Z' : null,
       draft: p.draft,
       head: { ref: p.head, sha: p.sha, repo: p.headRepo === null ? null : { id: p.headRepo } },
-      base: { ref: repo.default_branch, repo: { id: repo.id } },
+      base: { ref: p.base ?? repo.default_branch, repo: { id: repo.id } },
     }
   }
 
@@ -248,12 +248,13 @@ export class FakeGitHub {
       if (rest.length === 1 && method === 'POST') {
         const b = body as { title: string; body: string; head: string; base: string }
         if (pulls.some((x) => x.head === b.head && x.state === 'open')) return send(422, { message: 'Validation Failed', errors: [{ message: `A pull request already exists for ${repo.full_name.split('/')[0]}:${b.head}.` }] })
-        const pull = this.addPull(repo.id, { title: b.title, body: b.body, state: 'open', merged: false, draft: false, head: b.head, sha: 'a'.repeat(40), headRepo: repo.id })
+        const pull = this.addPull(repo.id, { title: b.title, body: b.body, state: 'open', merged: false, draft: false, head: b.head, sha: 'a'.repeat(40), headRepo: repo.id, base: b.base })
         return send(201, this.pullJson(repo, pull))
       }
       if (rest.length === 1 && method === 'GET') {
         const head = q.get('head')?.split(':')[1]
-        return send(200, pulls.filter((x) => (!head || x.head === head) && (q.get('state') !== 'open' || x.state === 'open')).map((x) => this.pullJson(repo!, x)))
+        const base = q.get('base')
+        return send(200, pulls.filter((x) => (!head || x.head === head) && (!base || (x.base ?? repo!.default_branch) === base) && (q.get('state') !== 'open' || x.state === 'open')).map((x) => this.pullJson(repo!, x)))
       }
       const pull = pulls.find((x) => x.number === Number(rest[1]))
       // 1.107.0: closing a pull request (`PATCH …/pulls/:n` with `state: closed`).

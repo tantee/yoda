@@ -496,6 +496,14 @@ export class GitHubHost implements CodeHost {
     return pick ? changeRequestOf(pick) : null
   }
 
+  /** Open pull requests from the branch (this repo's, `head=owner:branch`) or into it (`base`); a fork's into it too. */
+  async openChangeRequestsOn(repo: HostRepoRef, branch: string): Promise<number[]> {
+    const owner = repo.path.split('/')[0]!
+    const list = async (q: string) => (await this.client.request<{ number: number }[]>('GET', `/repos/${enc(repo.path)}/pulls?state=open&${q}&per_page=100`, undefined, { as: this.as(repo) })).data
+    const [from, into] = await Promise.all([list(`head=${encodeURIComponent(`${owner}:${branch}`)}`), list(`base=${encodeURIComponent(branch)}`)])
+    return [...new Set([...from, ...into].map((p) => p.number))]
+  }
+
   async branchInfo(repo: HostRepoRef, branch: string): Promise<HostBranch> {
     type GhBranch = { name: string; protected?: boolean; commit: { sha: string; author?: { login?: string | null } | null; commit?: { author?: { name?: string | null } | null } | null } }
     const b = (await this.client.request<GhBranch>('GET', `/repos/${enc(repo.path)}/branches/${branch.split('/').map(encodeURIComponent).join('/')}`, undefined, { as: this.as(repo) })).data

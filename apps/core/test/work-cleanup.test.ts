@@ -5,15 +5,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AppDeps } from '../src/app.js'
 import { agentRuns, events, mergeRequests, people, projectMembers, projectRepos, projects, runners, tasks, workItemBranches, workItemRepos, workItems } from '../src/db/schema.js'
 import { GitLabClient } from '../src/gitlab/client.js'
-import { GitLabHost } from '../src/gitlab/host.js'
 import { InlineJobQueue } from '../src/jobs/queue.js'
 import { claimTask, type RunnerCtx } from '../src/runners/claims.js'
-import { checkPush, openMergeRequest, recordAgentPush } from '../src/runners/merge-requests.js'
+import { checkPush, openMergeRequest, openMrFromRead, readMrTarget, recordAgentPush } from '../src/runners/merge-requests.js'
 import { meFromPerson } from '../src/runners/records.js'
 import { newRunnerToken } from '../src/runners/tokens.js'
 import { masterKey, type MasterKeyLoad } from '../src/settings/crypto.js'
 import { SettingsStore } from '../src/settings/store.js'
-import { recordYodaBranchUpdate } from '../src/work/cleanup.js'
+import { CLEANUP_RETRY_DAYS, recordYodaBranchUpdate, sweepWorkCleanup } from '../src/work/cleanup.js'
 import { runWork } from '../src/work/context.js'
 import { cancelWorkItem } from '../src/work/engine.js'
 import { latestTemplate } from '../src/workflow/seed.js'
@@ -32,6 +31,7 @@ const GL_PROJECT = 42
 const WED_10 = new Date('2026-11-25T03:00:00Z')
 const SHA_A = 'a1'.repeat(20)
 const SHA_B = 'b2'.repeat(20)
+const SHA_C = 'c3'.repeat(20)
 
 let deps: AppDeps & { now: () => Date }
 let jobs: InlineJobQueue
@@ -101,7 +101,8 @@ const cancel = async () => {
 const timeline = async (types: string[]) =>
   (await (await db()).select().from(events).where(eq(events.workItemId, itemId)).orderBy(events.createdAt)).filter((e) => types.includes(e.type))
 type Payload = Record<string, unknown>
-const cleanupEvents = async () => (await timeline(['work_item.mr_closed', 'work_item.mr_close_failed', 'work_item.branch_deleted', 'work_item.branch_kept'])).map((e) => ({ ...e, payload: e.payload as Payload }))
+const cleanupEvents = async () =>
+  (await timeline(['work_item.mr_closed', 'work_item.mr_close_failed', 'work_item.mr_left_open', 'work_item.branch_deleted', 'work_item.branch_kept', 'work_item.cleanup_abandoned'])).map((e) => ({ ...e, payload: e.payload as Payload }))
 const pendingAt = async () => (await (await db()).select({ at: workItems.cleanupPendingAt }).from(workItems).where(eq(workItems.id, itemId)))[0]!.at
 const marks = async () => (await db()).select().from(workItemBranches)
 const mrState = async () => (await (await db()).select({ state: mergeRequests.state }).from(mergeRequests))[0]!.state
@@ -184,19 +185,118 @@ describe('cancelling a work item on GitLab', () => {
     expect(fake.deletedBranches).toEqual([`${GL_PROJECT}/${branch}`])
   })
 
-  it('Yoda\'s own "update from main" merge moves the recorded commit; a person\'s push before it does not', async () => {
+  it('Yoda\'s own "update from main" merge moves the recorded commit to the merge commit; a person\'s push before it does not', async () => {
     await pushed(SHA_A)
     const [repo] = await (await db()).select().from(projectRepos).where(eq(projectRepos.id, repoId))
-    const host = new GitLabHost(deps.gitlab!)
     // A person pushed first: the update was made from their head, the record stays at Yoda's commit.
-    fake.branchShas.set(branch, SHA_B)
-    await recordYodaBranchUpdate(deps, host, repo!, { workItemId: itemId, branch, before: SHA_B })
+    await recordYodaBranchUpdate(deps, repo!, { workItemId: itemId, branch, before: SHA_B, after: SHA_C })
     expect((await marks())[0]!.lastPushedSha).toBe(SHA_A)
-    // From Yoda's own head: the merge commit is Yoda's.
-    await recordYodaBranchUpdate(deps, host, repo!, { workItemId: itemId, branch, before: SHA_A })
+    // No merge commit reported (GitHub merges in the background, a fast-forward): the record stays.
+    await recordYodaBranchUpdate(deps, repo!, { workItemId: itemId, branch, before: SHA_A, after: null })
+    expect((await marks())[0]!.lastPushedSha).toBe(SHA_A)
+    // From Yoda's own head: the merge commit the host reported is Yoda's.
+    await recordYodaBranchUpdate(deps, repo!, { workItemId: itemId, branch, before: SHA_A, after: SHA_B })
     expect((await marks())[0]!.lastPushedSha).toBe(SHA_B)
+    fake.branchShas.set(branch, SHA_B)
     await cancel()
     expect(fake.deletedBranches).toEqual([`${GL_PROJECT}/${branch}`])
+  })
+
+  it('a person\'s push right after Yoda\'s update from main is never taken for Yoda\'s (review M3)', async () => {
+    await pushed(SHA_A)
+    const [repo] = await (await db()).select().from(projectRepos).where(eq(projectRepos.id, repoId))
+    // The update made merge commit B; a person pushed C on top before anything read the branch again.
+    fake.branchShas.set(branch, SHA_C)
+    await recordYodaBranchUpdate(deps, repo!, { workItemId: itemId, branch, before: SHA_A, after: SHA_B })
+    expect((await marks())[0]!.lastPushedSha).toBe(SHA_B)
+    await cancel()
+    expect(fake.deletedBranches).toEqual([])
+    expect((await cleanupEvents()).find((e) => e.type === 'work_item.branch_kept')?.payload).toMatchObject({ why: 'moved', expected: SHA_B, found: SHA_C })
+  })
+
+  it('opening the merge request again without the runner\'s commit never moves the record to the host\'s head (review B1)', async () => {
+    const runId = await pushed(SHA_A)
+    // A person pushed on top; an older runner (or a retry) opens the merge request again without `commit`.
+    fake.branchShas.set(branch, SHA_B)
+    await openMergeRequest(deps, rc, { runId, repoId, sourceBranch: branch, title: 'Fix lab report', description: 'Changes the parser.' })
+    expect((await marks())[0]!.lastPushedSha).toBe(SHA_A)
+    await cancel()
+    expect(fake.deletedBranches).toEqual([])
+    expect((await cleanupEvents()).find((e) => e.type === 'work_item.branch_kept')?.payload).toMatchObject({ why: 'moved', expected: SHA_A, found: SHA_B })
+  })
+
+  it('leaves open a merge request a person opened and linked to the item (review M1)', async () => {
+    await pushed(SHA_A)
+    // A person's merge request that closes the item's issue: linked to the item by the webhook, not opened by Yoda.
+    fake.pushBranch(GL_PROJECT, 'feature/person-fix')
+    const theirs = { project_id: GL_PROJECT, iid: 7, title: 'Person fix', web_url: `${fake.url}/lab/report/-/merge_requests/7`, state: 'opened', source_branch: 'feature/person-fix', target_branch: 'main', description: 'Closes #12', remove_source_branch: false }
+    fake.mergeRequests.set(GL_PROJECT, [...fake.mergeRequests.get(GL_PROJECT)!, theirs])
+    await (await db()).insert(mergeRequests).values({ repoId, workItemId: itemId, mrIid: 7, title: 'Person fix', url: theirs.web_url, state: 'opened', sourceBranch: 'feature/person-fix', targetBranch: 'main' })
+    await cancel()
+    await jobs.send('work-cleanup', { id: itemId })
+    await jobs.drain()
+    expect(failures).toEqual([])
+    expect(theirs.state).toBe('opened')
+    expect(fake.mergeRequests.get(GL_PROJECT)!.find((m) => m.iid === 1)!.state).toBe('closed')
+    expect(fake.deletedBranches).toEqual([`${GL_PROJECT}/${branch}`])
+    expect((await cleanupEvents()).map((e) => [e.type, e.payload.mrIid ?? null, e.payload.why ?? null])).toEqual([
+      ['work_item.mr_left_open', 7, 'not_opened_by_yoda'],
+      ['work_item.mr_closed', 1, null],
+      ['work_item.branch_deleted', null, null],
+    ])
+  })
+
+  it('a merge request opened while the item was cancelled is cleaned up too (review M2)', async () => {
+    const runId = await claim()
+    fake.pushBranch(GL_PROJECT, branch)
+    fake.branchShas.set(branch, SHA_A)
+    // Read before the cancel; the host is asked, and the result recorded, after the cancel and its cleanup ran.
+    const d = await db()
+    const [item] = await d.select().from(workItems).where(eq(workItems.id, itemId))
+    const read = { ...(await readMrTarget(d as never, item!, implementId, repoId)), by: { runId, runnerId: rc.runner.id } }
+    await cancel()
+    expect(await pendingAt()).toBeNull()
+    await openMrFromRead(deps, { id: owner.id, kind: 'ai' }, read, { sourceBranch: branch, title: 'Fix lab report', description: 'Late.', commit: SHA_A, created: true })
+    await jobs.drain()
+    expect(failures).toEqual([])
+    expect(fake.mergeRequests.get(GL_PROJECT)![0]!.state).toBe('closed')
+    expect(fake.deletedBranches).toEqual([`${GL_PROJECT}/${branch}`])
+    expect(await pendingAt()).toBeNull()
+  })
+
+  it('keeps a branch the host has another open merge request into, one Yoda never heard of (review L2)', async () => {
+    await pushed(SHA_A)
+    fake.pushBranch(GL_PROJECT, 'fork-fix')
+    fake.mergeRequests.set(GL_PROJECT, [
+      ...fake.mergeRequests.get(GL_PROJECT)!,
+      { project_id: GL_PROJECT, iid: 8, title: 'On top', web_url: `${fake.url}/lab/report/-/merge_requests/8`, state: 'opened', source_branch: 'fork-fix', target_branch: branch, description: '', remove_source_branch: false },
+    ])
+    await cancel()
+    expect(fake.deletedBranches).toEqual([])
+    expect((await cleanupEvents()).find((e) => e.type === 'work_item.branch_kept')?.payload).toMatchObject({ why: 'in_use', changeRequests: [8] })
+  })
+
+  it('gives up after two weeks: the mark is cleared and the timeline says so (review N2)', async () => {
+    await pushed(SHA_A)
+    fake.failNext(503, 10_000)
+    await cancel()
+    expect(await pendingAt()).not.toBeNull()
+    await (await db()).update(workItems).set({ cleanupPendingAt: new Date(Date.now() - (CLEANUP_RETRY_DAYS + 1) * 86_400_000) }).where(eq(workItems.id, itemId))
+    expect(await sweepWorkCleanup(deps)).toBe(0)
+    expect(await pendingAt()).toBeNull()
+    expect((await cleanupEvents()).map((e) => [e.type, e.payload])).toEqual([['work_item.cleanup_abandoned', { days: CLEANUP_RETRY_DAYS }]])
+    fake.failNext(503, 0)
+  })
+
+  it('the sweep takes the least recently tried first (review L4)', async () => {
+    const d = await db()
+    const [other] = await d.insert(workItems).values({ projectId, templateId: (await latestTemplate(d, 'bug-fix'))!.id, title: 'Other', ownerId: owner.id, requesterId: owner.id, currentStepKey: 'dev', cleanupPendingAt: new Date(Date.now() - 3_600_000), cleanupTriedAt: new Date() }).returning()
+    await d.update(workItems).set({ cleanupPendingAt: new Date(), cleanupTriedAt: null }).where(eq(workItems.id, itemId))
+    const sent: string[] = []
+    const spy = vi.spyOn(jobs, 'send').mockImplementation(async (_n, data) => void sent.push((data as { id: string }).id))
+    await sweepWorkCleanup(deps)
+    spy.mockRestore()
+    expect(sent).toEqual([itemId, other!.id])
   })
 
   it('never deletes a branch Yoda did not record making (an older runner, a branch that was already there)', async () => {

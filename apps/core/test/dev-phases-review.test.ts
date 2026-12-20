@@ -4,7 +4,7 @@ import { PIPELINE_GRACE_MS, workflowProblems, type WorkflowTemplateDef } from '@
 import { readFileSync } from 'node:fs'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { and, desc, eq, inArray, isNull } from 'drizzle-orm'
-import { defectReports, mergeRequests, phasePlans, projectRepos, projects, proposals, releaseTrains, tasks, workflowTemplates, workItemBranches, workItemPhases, workItems } from '../src/db/schema.js'
+import { defectReports, events, mergeRequests, phasePlans, projectRepos, projects, proposals, releaseTrains, tasks, workflowTemplates, workItemBranches, workItemPhases, workItems } from '../src/db/schema.js'
 import { InlineJobQueue } from '../src/jobs/queue.js'
 import { pastReleaseApprovals, phaseBaseBranch, runPhasePlan, shipsWithParent } from '../src/work/phases.js'
 import { progressWorkItem } from '../src/work/engine.js'
@@ -411,6 +411,8 @@ describe('development phases: review fixes', { timeout: 90_000 }, () => {
     const c1 = v.phases[0]!.child!.id
     const [repo] = await db.insert(projectRepos).values({ projectId, externalId: 9, pathWithNamespace: 'fin/pay', webUrl: 'https://git.example.invalid/fin/pay', defaultBranch: 'main' }).returning()
     const [mr] = await db.insert(mergeRequests).values({ repoId: repo!.id, mrIid: 7, workItemId: c1, title: 'phase 1', url: 'https://git.example.invalid/fin/pay/-/merge_requests/7', state: 'opened', sourceBranch: 'yoda/abc-phase-1' }).returning()
+    // Yoda opened it (a runner's run asked core): only those are closed when the work is cancelled (1.107.0).
+    await db.insert(events).values({ projectId, workItemId: c1, type: 'code.mr_requested', actorKind: 'ai', payload: { mergeRequestId: mr!.id, mrIid: 7 } })
     await finishPhase(c1)
     expect((await detail(c1)).state).toBe('done')
     // The item goes back to design: phase 1 (done) is held; the planner then cancels it.
@@ -431,6 +433,7 @@ describe('development phases: review fixes', { timeout: 90_000 }, () => {
       closeMergeRequest: async (_p: number, iid: number) => void closedOn.push(iid),
       branchDetail: async (_p: number, name: string) => ({ name, protected: false, commit: { id: 'c'.repeat(40) } }),
       deleteBranch: async (_p: number, name: string) => void deleted.push(name),
+      openMergeRequestsOn: async () => [],
     }
     expect(await cleanUpCancelledWork({ ...deps(), gitlab: gitlab as never }, id)).toBe(0)
     expect(closedOn).toEqual([7])

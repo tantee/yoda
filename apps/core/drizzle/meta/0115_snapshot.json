@@ -1,5 +1,5 @@
 {
-  "id": "45078cf6-46fd-41a1-8e76-0c88b893bfa2",
+  "id": "7332b7f6-e60c-4642-9976-2ee341cd3a3f",
   "prevId": "28e29682-81ef-4b92-873d-92b6d9d0c110",
   "version": "7",
   "dialect": "postgresql",
@@ -31224,6 +31224,12 @@
         },
         "cleanup_pending_at": {
           "name": "cleanup_pending_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "cleanup_tried_at": {
+          "name": "cleanup_tried_at",
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false

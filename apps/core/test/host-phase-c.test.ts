@@ -41,10 +41,11 @@ describe('GitLabHost', () => {
     fake.stubs.push(
       { method: 'POST', path: '/api/v4/projects/42/merge_requests', status: 201, body: { iid: 90 } },
       { method: 'GET', path: '/api/v4/projects/42/merge_requests/90', status: 200, body: mr({ iid: 90, diverged_commits_count: 0 }) },
-      { method: 'PUT', path: '/api/v4/projects/42/merge_requests/90/merge', status: 200, body: { state: 'merged' } },
+      { method: 'PUT', path: '/api/v4/projects/42/merge_requests/90/merge', status: 200, body: { state: 'merged', merge_commit_sha: 'ABC123' } },
       { method: 'PUT', path: '/api/v4/projects/42/merge_requests/90', status: 200, body: {} },
     )
-    expect(await host.updateChangeRequestBranch(repo, 5, { sourceBranch: 'yoda/x', targetBranch: 'main' })).toEqual({ updated: true, conflicts: false })
+    // 1.107.0: with the merge commit it made (the branch's new head, Yoda's own commit).
+    expect(await host.updateChangeRequestBranch(repo, 5, { sourceBranch: 'yoda/x', targetBranch: 'main' })).toEqual({ updated: true, conflicts: false, sha: 'abc123' })
     expect(calls('POST', '/api/v4/projects/42/merge_requests')[0]!.body).toMatchObject({ source_branch: 'main', target_branch: 'yoda/x', remove_source_branch: false })
     expect(calls('PUT', '/api/v4/projects/42/merge_requests/90/merge')[0]!.body).toMatchObject({ should_remove_source_branch: false, squash: false })
 
@@ -65,7 +66,7 @@ describe('GitLabHost', () => {
       { method: 'PUT', path: '/api/v4/projects/42/merge_requests/90', status: 200, body: {} },
     )
     const input = { sourceBranch: 'yoda/x', targetBranch: 'main', headSha: 'ABC' }
-    expect(await host.updateChangeRequestBranch(repo, 5, input)).toEqual({ updated: true, conflicts: false })
+    expect(await host.updateChangeRequestBranch(repo, 5, input)).toEqual({ updated: true, conflicts: false, sha: null })
     expect(calls('PUT', '/api/v4/projects/42/merge_requests/90/merge')).toHaveLength(1)
     // Someone pushed before it started: no temporary merge request at all.
     heads = ['def']

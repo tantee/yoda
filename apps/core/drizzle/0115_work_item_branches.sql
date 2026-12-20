@@ -15,6 +15,7 @@ CREATE TABLE "work_item_branches" (
 );
 --> statement-breakpoint
 ALTER TABLE "work_items" ADD COLUMN "cleanup_pending_at" timestamp with time zone;--> statement-breakpoint
+ALTER TABLE "work_items" ADD COLUMN "cleanup_tried_at" timestamp with time zone;--> statement-breakpoint
 ALTER TABLE "work_item_branches" ADD CONSTRAINT "work_item_branches_work_item_id_work_items_id_fk" FOREIGN KEY ("work_item_id") REFERENCES "public"."work_items"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "work_item_branches" ADD CONSTRAINT "work_item_branches_repo_id_project_repos_id_fk" FOREIGN KEY ("repo_id") REFERENCES "public"."project_repos"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "work_item_branches" ADD CONSTRAINT "work_item_branches_run_id_agent_runs_id_fk" FOREIGN KEY ("run_id") REFERENCES "public"."agent_runs"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint

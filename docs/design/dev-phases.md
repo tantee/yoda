@@ -61,7 +61,11 @@ evidence, release item) and the work item moves on when all phases are done.
   too: the item is cancelled, `shipsWithParent` reports every cancelled phase as never approved (release view and
   trains), and its open merge requests are closed on the host (since 1.107.0 by the `work-cleanup` job, which also deletes the
   branches Yoda made for it: `work/cleanup.ts`, `work_item.mr_closed`, `work_item.branch_deleted`; before, `phase-sync`
-  with `work_item.phase_mr_closed`). A held phase's item opens no attempts (its stopped tasks are superseded).
+  with `work_item.phase_mr_closed`). Only merge requests Yoda opened (`code.mr_requested`, or from a branch recorded in
+  `work_item_branches`) are closed; others linked to the item stay open (`work_item.mr_left_open`). A branch's recorded
+  commit comes only from the runner's own report or the merge commit of Yoda's update from main, never from the head
+  the host shows. Known window: neither host deletes a branch conditionally, so a push between the last `branchInfo`
+  and `deleteBranch` (one round trip) is lost. A split (coordinator) cancels the stuck phase, so its branch goes too. A held phase's item opens no attempts (its stopped tasks are superseded).
 - A phase that ships separately and went on past the repeat step (QC) sends back within its own steps; only a child at
   its repeat step, with the parent there too, sends the parent back.
 - Moving items to a newer workflow version refuses (`unsafe: phases`) an item in phases, or a phase item, when the new

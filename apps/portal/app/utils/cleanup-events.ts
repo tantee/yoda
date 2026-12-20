@@ -3,7 +3,7 @@ import type { EventEntry } from '@yoda/shared'
 type T = (key: string, args?: Record<string, unknown>) => string
 type Te = (key: string) => boolean
 
-const CLEANUP = new Set(['work_item.mr_closed', 'work_item.mr_close_failed', 'work_item.branch_deleted', 'work_item.branch_kept'])
+const CLEANUP = new Set(['work_item.mr_closed', 'work_item.mr_close_failed', 'work_item.mr_left_open', 'work_item.branch_deleted', 'work_item.branch_kept'])
 const str = (v: unknown) => (typeof v === 'string' && v ? v : null)
 const short = (sha: unknown) => str(sha)?.slice(0, 12) ?? '?'
 
@@ -15,9 +15,13 @@ export function cleanupLine(ev: Pick<EventEntry, 'type' | 'payload'>, t: T, te: 
   if (!CLEANUP.has(ev.type)) return null
   const p = ev.payload ?? {}
   const repo = str(p.repoPath) ?? ''
-  if (ev.type === 'work_item.mr_closed' || ev.type === 'work_item.mr_close_failed') {
+  if (ev.type === 'work_item.mr_closed' || ev.type === 'work_item.mr_close_failed' || ev.type === 'work_item.mr_left_open') {
     const what = typeof p.mrIid === 'number' ? `${repo} #${p.mrIid}` : repo
     if (ev.type === 'work_item.mr_closed') return what
+    if (ev.type === 'work_item.mr_left_open') {
+      const why = str(p.why) ?? 'unknown'
+      return `${what} · ${te(`events.cleanup.why.${why}`) ? t(`events.cleanup.why.${why}`) : why}`
+    }
     const code = str(p.error) ?? 'unknown'
     return `${what} · ${te(`events.cleanup.error.${code}`) ? t(`events.cleanup.error.${code}`) : code}`
   }

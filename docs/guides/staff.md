@@ -245,13 +245,17 @@ development, testing, close), and each step holds tasks for people and AI.
 - The **⋯** menu changes the due date, switches the workflow or cancels the work item; **Raise discussion** asks
   the team to decide something.
 - **Cancelling cleans up the code host** (since 1.107). A runner still working the item's tasks is stopped first. Then
-  Yoda closes every merge request (GitLab) or pull request (GitHub) the item and its phases still have open, and
-  deletes the branches Yoda made for the work (`yoda/…`), but only while the branch is still at the commit Yoda last
-  pushed. A branch someone pushed to afterwards, a branch you imported, a protected or default branch, one another open
-  merge request still uses, and a branch made before 1.107 are kept. The timeline says what was closed, deleted or
-  kept and why (*Branch kept after cancelling: someone pushed to it after Yoda …*). Delete a kept branch yourself on
-  the code host when you no longer need it. If the code host cannot be reached, Yoda tries again (every hour for two
-  weeks) and nothing is lost meanwhile.
+  Yoda closes the merge requests (GitLab) or pull requests (GitHub) that Yoda itself opened for the item and its phases
+  and that are still open, and deletes the branches Yoda made for the work (`yoda/…`), but only while the branch is
+  still at the commit Yoda last pushed. A merge request a person opened (one that mentions the item's issue, or one
+  from a branch you imported) is left open for its author (*Merge request left open after cancelling*). A branch
+  someone pushed to afterwards, a branch you imported, a protected or default branch, one another open merge request
+  still uses, and a branch made before 1.107 are kept. The timeline says what was closed, deleted or kept and why
+  (*Branch kept after cancelling: someone pushed to it after Yoda …*). Delete a kept branch yourself on the code host
+  when you no longer need it. If the code host cannot be reached, Yoda tries again (every hour for two weeks; then the
+  timeline says it gave up, and you clean up by hand). One limit: the code hosts cannot delete a branch only while it
+  is still at a given commit, so a push that lands in the split second between Yoda's last check and the deletion is
+  lost with the branch. Do not push to a work item's `yoda/…` branch while you cancel it.
 
 **Projects** lists the projects you can see. A project page has tabs for **Status**, **Work items**, **Members
 & settings**, **Repository**, **Knowledge** and **AI budget**.
@@ -1153,7 +1157,9 @@ then only watches and reports.
   - **Send back to the design:** the item goes back to its design step, with your note as the reason
   - **Split the phase in two:** the phase is replaced by two smaller phases drafted by the AI. This is a re-plan, so only
     a PM, SA or the stream lead can choose it, and at most 2 per item. Each half keeps how the phase ships (its flag and
-    branch) and takes its share of the acceptance and test cases from the AI's draft.
+    branch) and takes its share of the acceptance and test cases from the AI's draft. The stuck phase is cancelled:
+    since 1.107 its merge request is closed and the `yoda/…` branch its runs made is deleted (unless someone pushed to
+    it), so the halves start fresh. Keep anything you want from it before you choose this.
 
   The recommendation fits the situation: **wait** after runner moves, **try again** after re-queues, **send back** or
   **split** after rounds of changes, and **a person takes it over** only after 6 rounds or 4 failed checks. A late

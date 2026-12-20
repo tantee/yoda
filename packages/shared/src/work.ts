@@ -925,9 +925,12 @@ export const EventType = z.enum([
    * repoId, repoPath, mrIid, url, childId? }`), or could not be (`mr_close_failed`, the host's refusal code in
    * `payload.error`); a branch Yoda created was deleted (payload `{ repoId, repoPath, branch, sha, childId? }`), or kept
    * (`branch_kept`, why in `payload.why`: `not_created_by_yoda`, `imported`, `moved`, `protected`, `default_branch`,
-   * `in_use`, `refused`; `moved` with the commit Yoda pushed and the one found).
+   * `in_use`, `refused`; `moved` with the commit Yoda pushed and the one found). Only merge requests Yoda opened are
+   * closed: another one linked to the item is left open (`mr_left_open`, why in `payload.why`: `not_opened_by_yoda`,
+   * `imported`). `cleanup_abandoned`: a host could not be reached for `payload.days` days, nothing more is tried.
    */
   'work_item.mr_closed', 'work_item.mr_close_failed', 'work_item.branch_deleted', 'work_item.branch_kept',
+  'work_item.mr_left_open', 'work_item.cleanup_abandoned',
   /**
    * Work across repositories (1.67.0): a repository's scope was decided (payload `{ repoId, path, scope, via }`, the
    * reason as the event reason: why it needs no change); the phases finished without a merge request in a repository
@@ -1201,7 +1204,7 @@ export const KEY_EVENT_TYPES = [
   'work_item.workflow_switched', 'work_item.fast_tracked', 'work_item.step_skipped', 'work_item.step_added', 'work_item.version_moved', 'work_item.priority_changed', 'work_item.target_date_changed', 'work_item.intake_by_ai',
   'work_item.moved',
   'work_item.phase_plan_confirmed', 'work_item.phases_changed', 'work_item.phase_plan_single', 'work_item.phase_done', 'work_item.phase_held', 'work_item.phase_cancelled', 'work_item.phase_mr_closed',
-  'work_item.mr_closed', 'work_item.branch_deleted', 'work_item.branch_kept',
+  'work_item.mr_closed', 'work_item.branch_deleted', 'work_item.branch_kept', 'work_item.mr_left_open', 'work_item.cleanup_abandoned',
   'work_item.repo_scope', 'work_item.phase_added_for_repo', 'work_item.repos_planned', 'work_item.repos_plan_failed', 'work_item.repos_replan',
   'work_item.code_reopened_for_repos',
   'work_item.coordinator_paused', 'work_item.coordinator_resumed',

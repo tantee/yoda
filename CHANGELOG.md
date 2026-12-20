@@ -9,30 +9,43 @@ as a GitHub Release, and the version without the `v` is the image tag a host run
 **Cancelling a work item cleans up on the code host.** Before, cancelling rejected the item's tasks and cancelled its
 phases but left its merge request (and, for a phased item, its phases' merge requests until the next phase sync)
 open on GitLab or GitHub, and no branch was ever deleted. Migration `0115_work_item_branches` (a new table
-`work_item_branches`, a column `work_items.cleanup_pending_at`); runner change (upgrade runners to 1.107.0 so their
+`work_item_branches`, columns `work_items.cleanup_pending_at` and `cleanup_tried_at`); runner change (upgrade runners to 1.107.0 so their
 branches can be cleaned up).
 
 - **Stopped first.** Cancelling a work item, or a phase, releases every runner run still working its tasks
   (`run.released`, reason `work_item_cancelled` / `phase_cancelled`) in the same transaction. Runners from 1.107 ask
   core before every push, to the item's own branch too (before, only to an imported branch), so a stopped run
   pushes nothing more.
-- **Merge requests closed.** After the cancel commits, the `work-cleanup` job (one per work item) closes every merge
-  request (GitLab) or pull request (GitHub) the item and its phase items still have open, through the code host
-  interface (`closeChangeRequest`). It replaces the phase sync's closing of cancelled phases' merge requests.
+- **Merge requests closed.** After the cancel commits, the `work-cleanup` job (one per work item) closes the merge
+  requests (GitLab) or pull requests (GitHub) that Yoda opened for the item and its phase items (`code.mr_requested`,
+  or from a branch Yoda recorded making) and that are still open, through the code host interface
+  (`closeChangeRequest`). A merge request a person opened and linked to the item (one that mentions its issue, one from
+  an imported branch) is left open, with `work_item.mr_left_open` on the timeline. It replaces the phase sync's closing
+  of cancelled phases' merge requests. A merge request opened, or a branch recorded, while the item was being
+  cancelled queues the cleanup again.
 - **Yoda's branches deleted, nobody's commits lost.** A runner's push that creates the item's `yoda/…` branch is now
   recorded (the runner says so and sends the commit it pushed with `open_merge_request`; an agent's own push through
-  the runner with `record_agent_push`), and every later push by Yoda keeps the recorded commit current. The job deletes
-  a branch (new `deleteBranch` on GitLab and GitHub) only when Yoda recorded making it, its merge requests are
-  closed, and the host says it is still at the commit Yoda last pushed. It keeps, and records why: a branch someone
+  the runner with `record_agent_push`), and every later push by Yoda keeps the recorded commit current. Only the runner's
+  own report counts: without `commit` (an older runner, a retry) nothing is recorded or moved. Yoda's own "update from
+  main" moves it to the merge commit GitLab reports (GitHub updates in the background: the branch is then kept as
+  moved). The job deletes a branch (new `deleteBranch` on GitLab and GitHub) only when Yoda recorded making it, its
+  merge requests are closed, the host has no other open merge request from or into it, and the host says it is still
+  at the commit Yoda last pushed. Neither host deletes conditionally: a push in the one round trip between that check
+  and the deletion is lost. It keeps, and records why: a branch someone
   pushed to afterwards (with the commit Yoda pushed and the one found), an imported branch, a protected or default
   branch, a branch another open merge request comes from or merges into, a branch the host refused to delete, and
   any branch Yoda has no record of making (branches pushed before 1.107 or by older runners).
 - **On the timeline.** `work_item.mr_closed`, `work_item.mr_close_failed` (the host refused: once, with its reason),
-  `work_item.branch_deleted` and `work_item.branch_kept` (why), in Thai and English, with the repository and merge
+  `work_item.mr_left_open`, `work_item.branch_deleted`, `work_item.branch_kept` (why) and `work_item.cleanup_abandoned`,
+  in Thai and English, with the repository and merge
   request or branch under each entry; closes, deletions and kept branches are key events.
 - **A host that cannot be reached.** The job retries with backoff (about half an hour), the work item stays marked,
-  and the hourly `work-cleanup-sweep` queues it again for two weeks. Nothing is deleted on a guess meanwhile.
-- Core's outbound fetch now allows `DELETE` (the branch deletion); the GitHub client retries it like `PUT`.
+  and the hourly `work-cleanup-sweep` queues it again (least recently tried first) for two weeks, then records
+  `work_item.cleanup_abandoned` and clears the mark. Nothing is deleted on a guess meanwhile. Any other error is
+  recorded as refused, not retried.
+- **Splitting a stuck phase** (the coordinator) cancels it, so its merge request is closed and its Yoda branch deleted.
+- Core's outbound fetch now allows `DELETE` (the branch deletion). Neither client retries a `DELETE` after a 5xx or a
+  timeout (it may have been done); the job's own retry reads the branch again.
 
 ## 1.106.0 — 2026-12-20
 

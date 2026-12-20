@@ -516,6 +516,8 @@ export const workItems = pgTable(
      * Cleared once nothing is left that a host could not be reached for.
      */
     cleanupPendingAt: timestamp('cleanup_pending_at', { withTimezone: true }),
+    /** 1.107.0: when the `work-cleanup` job last tried (the sweep takes the least recently tried first). */
+    cleanupTriedAt: timestamp('cleanup_tried_at', { withTimezone: true }),
     createdBy: uuid('created_by').references(() => people.id),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),

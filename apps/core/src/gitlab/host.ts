@@ -139,8 +139,9 @@ export class GitLabHost implements CodeHost {
         await this.client.closeMergeRequest(repo.externalId, tmp.iid).catch(() => undefined)
         return { updated: false, conflicts: false, moved: true }
       }
-      await this.client.mergeMergeRequest(repo.externalId, tmp.iid, { removeSource: false })
-      return { updated: true, conflicts: false }
+      const merged = await this.client.mergeMergeRequest(repo.externalId, tmp.iid, { removeSource: false })
+      // The merge commit is the branch's new head (no fast-forward: a fast-forward made no commit of Yoda's).
+      return { updated: true, conflicts: false, sha: merged.merge_commit_sha?.toLowerCase() ?? null }
     } catch (err) {
       await this.client.closeMergeRequest(repo.externalId, tmp.iid).catch(() => undefined)
       throw err
@@ -209,6 +210,11 @@ export class GitLabHost implements CodeHost {
     const pick = list.find((m) => m.state === 'opened') ?? list[0]
     // The list leaves out the head pipeline: read the one picked.
     return pick ? this.readChangeRequest(repo, pick.iid) : null
+  }
+
+  async openChangeRequestsOn(repo: HostRepoRef, branch: string): Promise<number[]> {
+    const [from, into] = await Promise.all([this.client.openMergeRequestsOn(repo.externalId, branch, 'source'), this.client.openMergeRequestsOn(repo.externalId, branch, 'target')])
+    return [...new Set([...from, ...into])]
   }
 
   async branchInfo(repo: HostRepoRef, branch: string): Promise<HostBranch> {
