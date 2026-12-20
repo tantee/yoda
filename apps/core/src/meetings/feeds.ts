@@ -130,10 +130,11 @@ export async function feedCalendar(db: Db, token: string, portalUrl: string | nu
   const [feed] = await db.select().from(calendarFeeds).where(eq(calendarFeeds.tokenHash, feedTokenHash(token)))
   if (!feed) return null
   const [p] = await db
-    .select({ id: people.id, username: people.username, displayName: people.displayName, email: people.email, staff: sql<boolean>`(${people.isAdmin} or coalesce(${people.staffOverride}, ${people.lastSeenStaff}, false))` })
+    .select({ id: people.id, username: people.username, displayName: people.displayName, email: people.email, staff: sql<boolean>`(${people.isAdmin} or coalesce(${people.staffOverride}, ${people.lastSeenStaff}, false))`, off: people.accountDisabledAt })
     .from(people)
     .where(eq(people.id, feed.personId))
-  if (!p?.staff) return null
+  // An account turned off from Admin → People: its feeds are removed then; this covers a race with that.
+  if (!p?.staff || p.off) return null
   // Never with admin sight: a feed shows what the person is in or a member of, not everything an admin may open.
   const me: Me = { id: p.id, username: p.username, displayName: p.displayName, email: p.email, isAdmin: false, isStaff: true }
   if (feed.scope === 'project' && !(feed.projectId && (await canSeeProject(db, me, feed.projectId)))) return null

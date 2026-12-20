@@ -4,6 +4,59 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.105.0 — 2026-12-20
+
+**Add people from Admin → People, without the Keycloak admin console.** With the built-in Keycloak, the console
+answers only from private addresses (`YODA_KEYCLOAK_ADMIN_ALLOW`), so from outside an administrator got "Keycloak's
+admin console is not reachable from this address". The People page now does the everyday account work itself,
+through core's service account in the `yoda` realm (never the master realm). Migration `0113_people_added_accounts`
+(three columns on `people`, a new table `account_credential_sets`, and a new Yoda Reporter revoke reason); no runner
+change. Runbook: [section 4c](docs/operations.md#4c-built-in-keycloak).
+
+- **Add person** (Yoda administrators): username (checked against Yoda's rule and the realm's limits; employee IDs
+  such as `014281` are fine), first and last name, optional email; IT staff (the staff group) or requester only; and
+  a temporary password, typed or generated and checked against the realm's password policy rule by rule in Thai, or,
+  when Keycloak's email is set, an invite email to set one. The temporary password goes once to core and straight on
+  to Keycloak as temporary; Yoda never stores or logs it. If Keycloak refuses anything after the account is made,
+  the account is removed again.
+- **Shows before the first sign-in.** The Yoda record is made at once (on by default), marked *not signed in yet*,
+  and the first sign-in is that same record. An administrator who is also an HR admin can make the person's staff
+  record (employee ID, position, unit) in the same step. HR admins alone do not add accounts. Nobody becomes a Yoda
+  administrator from the form: a username pre-granted at `/recovery` (or in `BOOTSTRAP_ADMINS`) is not added here at
+  all (whoever knew its first password would take the pre-grant); add it in the Keycloak console for the person to
+  set their own password, or remove the pre-grant first. A username Yoda already has a person with is refused, with
+  or without the Yoda record.
+- **Turn an account off or on, and set a temporary password** (or send the password email) from each person's menu;
+  a typed password ends the person's Keycloak sessions (the email does not: it changes nothing until used). No
+  password for a directory (AD/LDAP) account. **Off** is Yoda's too: a token issued before is refused (401
+  `account_disabled`, and the portal says the account is turned off instead of signing in again), Yoda Reporter
+  connections are revoked, calendar feed links removed, live code-agent handoffs (`yoda_ht_`) ended, and the person's
+  runners, LINE/Telegram chat, group binding and anything acting as them stop working. Yoda's side is committed
+  first: if Keycloak then fails, the person is still refused everywhere in Yoda, the page shows *off in Yoda only*,
+  and turning off again finishes it in Keycloak. Turning on goes the other way round, so a failure leaves it off.
+- **Privileged accounts are not this page's:** an administrator cannot turn off, or type a password for, their own
+  account, another Yoda administrator's, or (unless an HR admin themself) a person with HR rights, since a typed
+  password would let them sign in as that person. The password email (to the person's own address) still works. Such
+  an account turned off elsewhere (the Keycloak console, a directory) is not turned on from here either.
+- **Two-person rules stay two people.** An account added here, or one an administrator typed a password for, is
+  nobody's second pair of eyes for 7 days: it does not approve production infra changes (D7) or server plans
+  (1.103.0, O4), review emergency changes after the fact, verify HR certifications (1.75.0) or become HR admin; and
+  whoever added a plan's requester does not approve their one-approver plan, nor review after the fact an
+  emergency or unapproved change by someone they added or typed a password for. Nobody types a password for an HR admin
+  here, and `/recovery` does not pre-grant admin to a username added here in those 7 days. Otherwise one
+  administrator could reset a second DEV/PM's or HR admin's password, or add a sock puppet, and be both people. The
+  approval pages and the password dialog say so; prefer the password email for people who approve.
+- **Safeguards:** a sign-in within the last 10 minutes for every change (the page asks first, then returns to the
+  form), 20 changes a minute per administrator, and every change and refusal in the audit log (Sign-in) without
+  passwords (a rate-limit refusal once per window). Usernames take no `@` (never someone's email); an address is marked verified only when the invite
+  went there; the page reads account states from Keycloak at most every 30 seconds.
+- **Directory and external Keycloak.** With AD/LDAP connected the page says directory people need no adding (they
+  are imported at their first sign-in); a directory that writes new users to AD, or one set up but turned off,
+  hides the form. With an
+  organisation's own Keycloak the page shows a short note and the console link as before.
+- **Edit in Keycloak** links show only when the console answers from the administrator's address; otherwise the page
+  says why.
+
 ## 1.104.0 — 2026-12-20
 
 **Work across projects, phase A: relations between projects, what a project publishes, and the project directory**

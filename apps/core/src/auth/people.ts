@@ -48,6 +48,7 @@ export async function upsertPersonFromClaims(
       email,
       isAdmin: config.bootstrapAdmins.includes(username),
       lastSeenStaff: groupStaff,
+      firstSignInAt: sql`now()`,
     })
     .onConflictDoUpdate({
       target: people.keycloakSub,
@@ -56,6 +57,8 @@ export async function upsertPersonFromClaims(
         displayName,
         email,
         lastSeenAt: sql`now()`,
+        // A person an admin added before their first sign-in: this is it.
+        firstSignInAt: sql`coalesce(${people.firstSignInAt}, now())`,
         // Informational only (shown to other staff); authorization recomputes per request.
         lastSeenStaff: sql`coalesce(${people.staffOverride}, ${groupStaff})`,
       },

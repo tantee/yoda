@@ -17,6 +17,7 @@ import {
   redeemHandoff,
   releaseHandoff,
   revokeHandoff,
+  revokePersonHandoffs,
   type HandoffCtx,
 } from '../src/handoffs/service.js'
 import { InlineJobQueue } from '../src/jobs/queue.js'
@@ -399,6 +400,22 @@ describe('security review (1.85.0)', () => {
     for (let i = 0; i < 2000; i++) limits.allFailures.take('all')
     expect(limits.allFailures.check('all').ok).toBe(false)
     expect(limits.allFailuresAlert.take('all').ok).toBe(true)
+  })
+
+  it('1.105.0 R1: an account turned off in Admin → People loses its token, and its live handoffs end at once', async () => {
+    const { token, handoffId } = await started()
+    const db = await testDb()
+    // Turned off behind the handoff's back (the flag only): the next use is refused and revokes it.
+    await db.update(people).set({ accountDisabledAt: new Date() }).where(eq(people.id, dev.id))
+    expect(await authenticateHandoff(deps, `Bearer ${token}`)).toBeNull()
+    expect(await handoffRow(handoffId)).toMatchObject({ state: 'revoked' })
+    // The disable itself ends every live handoff of the person, without waiting for a use.
+    await db.update(people).set({ accountDisabledAt: null }).where(eq(people.id, dev.id))
+    const again = await started()
+    const ended = await runWork(deps, { id: pm.id, kind: 'person' }, (ctx) => revokePersonHandoffs(ctx, dev.id, 'account_disabled', pm.id))
+    expect(ended).toBe(1)
+    expect(await handoffRow(again.handoffId)).toMatchObject({ state: 'revoked', revokeReason: 'account_disabled', revokedBy: pm.id })
+    expect(await authenticateHandoff(deps, `Bearer ${again.token}`)).toBeNull()
   })
 
   it('G1: a check the stored dev profile leaves out is named in the bundle and on the task', async () => {
