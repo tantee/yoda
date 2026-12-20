@@ -292,8 +292,16 @@ export async function publishedSurface(db: Conn, me: Me, projectId: string): Pro
 
 /* ---------- reading one contract file ---------- */
 
-async function audit(db: Conn, row: { personId: string | null; projectId: string; readerProjectId: string | null; repoId: string | null; tool: string; path: string; bytes?: number; outcome: string; redactions?: number; conversationId?: string | null }): Promise<void> {
+async function audit(db: Conn, row: { personId: string | null; projectId: string; readerProjectId: string | null; repoId: string | null; tool: string; path: string; bytes?: number; outcome: string; redactions?: number; conversationId?: string | null; reserved?: string }): Promise<void> {
   try {
+    // A read that reserved its row (a person's surface read, counted toward the limit before it ran) fills it in.
+    if (row.reserved) {
+      await db
+        .update(chatRepoReads)
+        .set({ repoId: row.repoId, path: row.path, bytes: row.bytes ?? 0, outcome: row.outcome, redactions: row.redactions ?? 0 })
+        .where(eq(chatRepoReads.id, row.reserved))
+      return
+    }
     await db.insert(chatRepoReads).values({
       personId: row.personId,
       projectId: row.projectId,
@@ -320,7 +328,7 @@ async function readContract(
   p: { id: string; contractGlobs: { repoId: string; globs: string[] }[] },
   repoId: string,
   path: string,
-  who: { personId: string | null; readerProjectId: string | null; tool: string; conversationId?: string | null },
+  who: { personId: string | null; readerProjectId: string | null; tool: string; conversationId?: string | null; reserved?: string },
   maxBytes = 256 * 1024,
 ): Promise<SurfaceFile> {
   const file = path.trim().replace(/^\/+/, '')
@@ -361,18 +369,27 @@ async function readContract(
 export async function surfaceFile(deps: SurfaceDeps, me: Me, projectId: string, repoId: string, path: string): Promise<SurfaceFile> {
   const p = await providerFor(deps.db, me, projectId)
   // Every read is a call on B's code host connection (review L1): a person reads at most so many a minute and a day.
-  const [counts] = await deps.db
-    .select({
-      minute: sql<number>`count(*) filter (where ${chatRepoReads.createdAt} > now() - interval '1 minute')::int`,
-      day: sql<number>`count(*)::int`,
-    })
-    .from(chatRepoReads)
-    .where(and(eq(chatRepoReads.personId, me.id), eq(chatRepoReads.tool, 'surface_file'), sql`${chatRepoReads.createdAt} > now() - interval '1 day'`))
-  if ((counts?.minute ?? 0) >= SURFACE_FILE_READS_PER_MINUTE || (counts?.day ?? 0) >= SURFACE_FILE_READS_PER_DAY) {
-    throw new HttpError(429, { error: 'rate_limited', reason: 'surface_reads' })
-  }
+  // The count and the read's own audit row are taken under one lock per person (re-review nit of PR #222), so parallel
+  // requests never pass the limit; the row is filled in when the read ends.
+  const reserved = await deps.db.transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`surface_file:${me.id}`}))`)
+    const [counts] = await tx
+      .select({
+        minute: sql<number>`count(*) filter (where ${chatRepoReads.createdAt} > now() - interval '1 minute')::int`,
+        day: sql<number>`count(*)::int`,
+      })
+      .from(chatRepoReads)
+      .where(and(eq(chatRepoReads.personId, me.id), eq(chatRepoReads.tool, 'surface_file'), sql`${chatRepoReads.createdAt} > now() - interval '1 day'`))
+    if ((counts?.minute ?? 0) >= SURFACE_FILE_READS_PER_MINUTE || (counts?.day ?? 0) >= SURFACE_FILE_READS_PER_DAY) return null
+    const [row] = await tx
+      .insert(chatRepoReads)
+      .values({ personId: me.id, projectId: p.id, readerProjectId: null, tool: 'surface_file', path: path.trim().slice(0, 400), outcome: 'reserved' })
+      .returning({ id: chatRepoReads.id })
+    return row!.id
+  })
+  if (!reserved) throw new HttpError(429, { error: 'rate_limited', reason: 'surface_reads' })
   try {
-    return await readContract(deps, p, repoId, path, { personId: me.id, readerProjectId: null, tool: 'surface_file' })
+    return await readContract(deps, p, repoId, path, { personId: me.id, readerProjectId: null, tool: 'surface_file', reserved })
   } catch (err) {
     if (err instanceof SurfaceRefusal) throw new HttpError(422, { error: 'invalid_state', reason: 'surface_refused', detail: err.message })
     throw err

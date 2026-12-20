@@ -1,4 +1,5 @@
 import { tool, type ToolSet } from 'ai'
+import type { KnowledgeSearchHit } from '@yoda/shared'
 import { and, desc, eq, ilike, inArray, isNull, ne, or, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import type { AppDeps } from '../app.js'
@@ -8,7 +9,7 @@ import { sensitiveDefectIds } from '../defects/ai-view.js'
 import { topicWithheld } from '../discussions/decks.js'
 import { restrictedRequest } from '../knowledge/capture.js'
 import { decisionTitle, SYSTEM_ME } from '../knowledge/context-pack.js'
-import { searchKnowledge } from '../knowledge/search.js'
+import { SHARED_FROM_NOTE, searchKnowledge } from '../knowledge/search.js'
 import { repoTools, RepoRefusal } from '../secretary/repo-tools.js'
 import { createWebLookup, type WebLookup } from '../web/lookup.js'
 import { webPolicy } from '../web/policy.js'
@@ -85,6 +86,16 @@ export async function readableItems(db: Db, rows: (typeof workItems.$inferSelect
 export async function stepTools(deps: StepToolDeps, scope: StepToolScope): Promise<{ tools: ToolSet; web: WebLookup | null }> {
   const { db } = deps
   const projectId = scope.projectId
+  // Another project's shared knowledge read by this step (re-review N1 of PR #222): from then on the web reads only
+  // what its searches returned.
+  let web: WebLookup | null = null
+  let foreign = false
+  const sawShared = (hits: KnowledgeSearchHit[]) => {
+    if (!hits.some((h) => h.sharedFrom)) return
+    foreign = true
+    web?.taint()
+  }
+  const sharedNote = (h: KnowledgeSearchHit) => (h.sharedFrom ? { sharedByAnotherProject: SHARED_FROM_NOTE } : {})
   const tools: ToolSet = {
     search_knowledge: tool({
       description: scope.projectId
@@ -93,13 +104,14 @@ export async function stepTools(deps: StepToolDeps, scope: StepToolScope): Promi
       inputSchema: z.object({ query: z.string().trim().min(1).max(500) }),
       execute: async ({ query }) => {
         if (projectId && !(await projectOk(db, projectId))) return { refused: 'This project does not send data to the AI.' }
-        const hits = await searchKnowledge(db, SYSTEM_ME, { query, projectId: projectId ?? undefined, forAi: true, limit: projectId ? HITS : 50 }, deps.ai)
-        return hits
+        const hits = (await searchKnowledge(db, SYSTEM_ME, { query, projectId: projectId ?? undefined, forAi: true, limit: projectId ? HITS : 50 }, deps.ai))
           .filter((h) => (projectId ? true : h.projectId === null))
           .slice(0, HITS)
+        sawShared(hits)
+        return hits
           .map((h) => {
             const title = h.type === 'decision' ? decisionTitle(h) : h.title
-            return { title, type: h.type, verified: h.status === 'confirmed', text: h.snippet, ...sourceOf(scope.cite?.({ kind: 'knowledge', title, entryId: h.id, department: h.projectId === null })) }
+            return { title, type: h.type, verified: h.status === 'confirmed', ...sharedNote(h), text: h.snippet, ...sourceOf(scope.cite?.({ kind: 'knowledge', title, entryId: h.id, department: h.projectId === null })) }
           })
       },
     }),
@@ -111,13 +123,15 @@ export async function stepTools(deps: StepToolDeps, scope: StepToolScope): Promi
     inputSchema: z.object({ query: z.string().trim().min(1).max(500) }),
     execute: async ({ query }) => {
       if (projectId && !(await projectOk(db, projectId))) return { refused: 'This project does not send data to the AI.' }
-      const hits = await searchKnowledge(db, SYSTEM_ME, { query, projectId: projectId ?? undefined, forAi: true, limit: 30 }, deps.ai)
-      return hits
+      const hits = (await searchKnowledge(db, SYSTEM_ME, { query, projectId: projectId ?? undefined, forAi: true, limit: 30 }, deps.ai))
         .filter((h) => h.type === 'decision' && (projectId ? true : h.projectId === null))
         .slice(0, HITS)
+      sawShared(hits)
+      return hits
         .map((h) => ({
           title: decisionTitle(h),
           verified: h.status === 'confirmed',
+          ...sharedNote(h),
           text: h.snippet,
           ...sourceOf(scope.cite?.({ kind: 'knowledge', title: decisionTitle(h), entryId: h.id, department: h.projectId === null })),
         }))
@@ -259,13 +273,14 @@ export async function stepTools(deps: StepToolDeps, scope: StepToolScope): Promi
   }
 
   const policy = await webPolicy(db, deps.config, { projectId })
-  const web = policy.enabled
+  web = policy.enabled
     ? createWebLookup(
         { db, ai: deps.ai, config: deps.config, outbound: deps.outbound },
         { policy, billing: scope.billing, projectId, personId: scope.actorId ?? null, via: 'agent', signal: scope.signal },
       )
     : null
   if (web) Object.assign(tools, webTools(web))
+  if (foreign) web?.taint()
   return { tools, web }
 }
 

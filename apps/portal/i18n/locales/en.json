@@ -13224,8 +13224,8 @@
       "department": "Shared department-wide",
       "hint": {
         "none": "This project's members only",
-        "related": "Members and assistants of linked projects (entries marked \"do not send to AI\" never reach an assistant). For a library open to consumers, any project that declares it uses the library counts as linked.",
-        "department": "All staff, and every project's assistant (entries marked \"do not send to AI\" never reach an assistant)"
+        "related": "Members and assistants of linked projects (entries marked \"do not send to AI\" never reach an assistant). For a library open to consumers, any project that declares it uses the library counts as linked. New text saved by anyone but a PM is not shared until a PM shares it again.",
+        "department": "All staff, and every project's assistant (entries marked \"do not send to AI\" never reach an assistant). New text saved by anyone but a PM is not shared until a PM shares it again."
       }
     },
     "answerCard": {
