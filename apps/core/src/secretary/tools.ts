@@ -593,7 +593,10 @@ function staffTools(deps: ToolDeps, me: Me, pending: PendingAction[], scope: Too
     Object.assign(tools, serverTools(db, me, pending, { projectId: scope.projectId, conversationId: scope.conversationId }, guarded, (m) => new ToolRefusal(m)))
   }
   // Work across projects (1.104.0): the project directory, by name, package or API type (directory cards only).
-  if (!scope.requesterVisible && !scope.hideStaffNames) Object.assign(tools, relationTools(db, me, { threadProjectId: scope.projectId }))
+  // 1.109.0: and the send card of a request to another project (the person sends it, D8).
+  if (!scope.requesterVisible && !scope.hideStaffNames) {
+    Object.assign(tools, relationTools(db, me, { threadProjectId: scope.projectId, pending, guarded, refuse: (m) => new ToolRefusal(m), requireInScope: (projectId) => requireInScope(scope, projectId) }))
+  }
   // The person's to-do spans all their projects: personal chat only.
   if (scope.projectId) delete tools.my_todo
   // In the person's own chat a new request goes through the intake (summary, then their confirm button).

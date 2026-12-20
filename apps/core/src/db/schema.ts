@@ -32,6 +32,9 @@ import {
   type RelationEvidence,
   type RelationWhat,
   RelationKind,
+  XpCondition,
+  XpDependencyState,
+  type XpRequestDetails,
   RelationState,
   type ProjectLanguage,
   type ProjectTriage,
@@ -1295,6 +1298,8 @@ export const requests = pgTable(
     attachmentIds: uuid('attachment_ids').array().notNull().default(sql`'{}'::uuid[]`),
     source: text('source').notNull(),
     sourceRef: jsonb('source_ref').$type<RequestSourceRef>().notNull().default(sql`'{}'::jsonb`),
+    /** Work across projects phase B (1.109.0): what a request from another project carries (source `project`). */
+    crossProject: jsonb('cross_project').$type<XpRequestDetails>(),
     state: text('state').notNull().default('new'),
     /** To the requester: required to reject, defer or park. */
     stateReason: text('state_reason'),
@@ -1323,6 +1328,8 @@ export const requests = pgTable(
     check('requests_converted_check', sql`${t.state} <> 'converted' or ${t.workItemId} is not null or ${t.convertedBy} is not null`),
     index('requests_project_state_idx').on(t.projectId, t.state),
     index('requests_work_item_idx').on(t.workItemId).where(sql`${t.workItemId} is not null`),
+    // Review N3: a project's requests to others (the daily limit and the outgoing panel).
+    index('requests_from_project_idx').on(sql`(${t.sourceRef}->>'fromProjectId')`).where(sql`${t.source} = 'project'`),
   ],
 )
 
@@ -6608,3 +6615,65 @@ export const projectSurfaces = pgTable('project_surfaces', {
   scannedAt: timestamp('scanned_at', { withTimezone: true }),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 })
+
+/**
+ * Work across projects phase B (docs/design/2026-12-19-cross-project.md §6, 1.109.0): A's work item (or one of its
+ * phases) waits on a request in another project (B). It follows the request to B's work item and B's release until
+ * its condition is met; a waiting phase is held (`waiting_on_project`), a waiting item without phases is not offered
+ * to runners.
+ */
+export const crossDependencies = pgTable(
+  'cross_dependencies',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    waitingProjectId: uuid('waiting_project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    waitingWorkItemId: uuid('waiting_work_item_id')
+      .notNull()
+      .references(() => workItems.id, { onDelete: 'cascade' }),
+    waitingPhaseId: uuid('waiting_phase_id').references(() => workItemPhases.id, { onDelete: 'set null' }),
+    /**
+     * The wait names a phase (review L5): once that phase is removed by a re-plan (`waiting_phase_id` set null) it is
+     * dropped as `phase_removed`, never widened to the whole item.
+     */
+    phaseScoped: boolean('phase_scoped').notNull().default(false),
+    providerProjectId: uuid('provider_project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    requestId: uuid('request_id')
+      .notNull()
+      .references(() => requests.id, { onDelete: 'cascade' }),
+    condition: text('condition').notNull(),
+    /** For `released`: at least this version (`>= 2.4.0`); null: any release with the work. */
+    versionRange: text('version_range'),
+    neededBy: date('needed_by', { mode: 'string' }),
+    state: text('state').notNull().default('waiting'),
+    /** Why it is blocked (B's reason), and the version B said already has it. */
+    blockedReason: text('blocked_reason'),
+    availableIn: text('available_in'),
+    /** What met it: the release, or null (a merge, done, by hand). */
+    metReleaseId: uuid('met_release_id').references(() => releases.id, { onDelete: 'set null' }),
+    metAt: timestamp('met_at', { withTimezone: true }),
+    /** Null: Yoda found it met. */
+    metBy: uuid('met_by').references(() => people.id, { onDelete: 'set null' }),
+    metReason: text('met_reason'),
+    /** Reminders sent once (§6.4): the needed-by date passed; B's plan is later than the needed-by date (that date). */
+    lateNotifiedAt: timestamp('late_notified_at', { withTimezone: true }),
+    planLateFor: text('plan_late_for'),
+    createdBy: uuid('created_by').references(() => people.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('cross_dependencies_condition_check', sql`${t.condition} in (${list(XpCondition.options)})`),
+    check('cross_dependencies_state_check', sql`${t.state} in (${list(XpDependencyState.options)})`),
+    check('cross_dependencies_two_projects_check', sql`${t.waitingProjectId} <> ${t.providerProjectId}`),
+    index('cross_dependencies_request_idx').on(t.requestId),
+    index('cross_dependencies_waiting_idx').on(t.waitingWorkItemId),
+    index('cross_dependencies_provider_open_idx').on(t.providerProjectId).where(sql`${t.state} in ('waiting', 'blocked')`),
+    // Review N3: phase holds and phase starts look waits up by phase.
+    index('cross_dependencies_phase_open_idx').on(t.waitingPhaseId).where(sql`${t.state} in ('waiting', 'blocked')`),
+  ],
+)
+

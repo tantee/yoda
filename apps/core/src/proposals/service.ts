@@ -8,6 +8,7 @@ import {
   Proposal,
   WorkItemCreate,
   WorkItemIntake,
+  XpSendCard,
   type Me,
   type ProposalDecision,
   type ProposalKind,
@@ -21,6 +22,7 @@ import { attachments, conversations, discussions, people, projectMembers, projec
 import { createDiscussion, decideDiscussion } from '../discussions/service.js'
 import { notifyProposalPending } from '../notifications/service.js'
 import { lockProject } from '../projects/access.js'
+import { sendXpRequest } from '../relations/xp.js'
 import { openStaffUnitOf } from '../projects/owner-unit.js'
 import { recordEvent, type WorkCtx } from '../work/context.js'
 import {
@@ -85,7 +87,9 @@ export async function createProposal(ctx: WorkCtx, input: ProposalCreate): Promi
       },
     })
   }
-  await notifyProposalPending(ctx, {
+  // A chat's send card (xp_request) is the drafting person's own (D8, review M1): it waits in their chat, and
+  // nobody else is told or may send it.
+  if (input.kind !== 'xp_request') await notifyProposalPending(ctx, {
     id,
     projectId,
     workItemId: input.workItemId,
@@ -147,7 +151,15 @@ async function isPmAnywhere(tx: Conn, personId: string): Promise<boolean> {
  * project); and for `create_work_item`, the person it was made on behalf of. Others get 403 when they could
  * see the proposal (project members; for project-less ones, PMs of any project), 404 otherwise.
  */
-async function requireCanDecide(tx: Tx, me: Me, p: ProposalRow, target: string | null): Promise<void> {
+async function requireCanDecide(tx: Tx, me: Me, p: ProposalRow, target: string | null, decision?: 'accept' | 'reject'): Promise<void> {
+  // A send card to another project (1.109.0) is personal: only the person whose chat drafted it sends it. An
+  // administrator may only reject one (a stale draft), and never sends a request as someone else.
+  if (p.kind === 'xp_request') {
+    if (p.onBehalfOf === me.id) return
+    if (me.isAdmin && decision === 'reject') return
+    if (me.isAdmin || (p.projectId && (await memberRoles(tx, p.projectId, me.id)) !== null)) throw forbidden()
+    throw notFound()
+  }
   // A new project asked for in the chat: only an administrator decides (creating a project is admin-only,
   // POST /projects), and never the person who asked, checked first so being an admin does not bypass it.
   if (p.kind === 'create_project') {
@@ -234,7 +246,7 @@ async function decideProposalInner(ctx: WorkCtx, me: Me, id: string, decision: P
   if (!ref) throw notFound()
   const target = ref.kind === 'create_work_item' ? (ref.projectId ?? decision.projectId ?? null) : ref.projectId
   // Cheap check before taking any lock (re-checked under the locks below): non-deciders never wait on rows.
-  await requireCanDecide(tx, me, ref, target)
+  await requireCanDecide(tx, me, ref, target, decision.decision)
   // A proposal's project is fixed; choosing another one is a client error, not silently ignored.
   if (ref.projectId && decision.projectId && decision.projectId !== ref.projectId) {
     throw new HttpError(422, { error: 'invalid_state' })
@@ -243,7 +255,7 @@ async function decideProposalInner(ctx: WorkCtx, me: Me, id: string, decision: P
   const item: WorkItemRow | null = ref.workItemId ? await lockItem(tx, ref.workItemId) : null
   const [p] = await tx.select().from(proposals).where(eq(proposals.id, id)).for('update')
   if (!p) throw notFound()
-  await requireCanDecide(tx, me, p, target)
+  await requireCanDecide(tx, me, p, target, decision.decision)
   if (p.state !== 'pending') throw invalidState()
   const note = decision.note?.trim() ? decision.note.trim() : null
 
@@ -371,6 +383,15 @@ async function decideProposalInner(ctx: WorkCtx, me: Me, id: string, decision: P
       await setState(ctx, p, 'accepted', me, note)
       return { superseded: false }
     }
+    case 'xp_request': {
+      // The chat's send card (1.109.0, D8): ส่งคำขอ sends it as the person pressing it (their own rights apply).
+      if (!p.projectId) throw invalidState()
+      const card = XpSendCard.parse(payload)
+      const { toProjectId, toProjectName: _n, blocksTitle: _b, phaseTitle: _p, ...send } = card
+      const sent = await sendXpRequest(ctx, me, toProjectId, { ...send, fromProjectId: p.projectId })
+      await setState(ctx, p, 'accepted', me, note, { payload: { ...payload, ...sent } })
+      return { superseded: false }
+    }
     case 'record_decision': {
       // A decision meeting minutes found (D14): recorded on its discussion by the deciding PM, as they would by hand.
       const discussionId = typeof payload.discussionId === 'string' ? payload.discussionId : null
@@ -477,7 +498,7 @@ export async function listProposals(
     const [project] = await db.select({ id: projects.id }).from(projects).where(eq(projects.id, filter.projectId))
     if (!project) throw notFound()
     if (!me.isAdmin && (await memberRoles(db, filter.projectId, me.id)) === null) throw notFound()
-    return select(db, and(eq(proposals.projectId, filter.projectId), state))
+    return select(db, and(eq(proposals.projectId, filter.projectId), state, personalOnly(me)))
   }
   const scope = me.isAdmin
     ? undefined
@@ -488,7 +509,12 @@ export async function listProposals(
           ? and(isNull(proposals.projectId), or(ne(proposals.kind, 'create_project'), eq(proposals.onBehalfOf, me.id)))
           : and(isNull(proposals.projectId), eq(proposals.onBehalfOf, me.id)),
       )
-  return select(db, and(scope, state))
+  return select(db, and(scope, state, personalOnly(me)))
+}
+
+/** Send cards (xp_request) are seen by the person whose chat drafted them, and by administrators. */
+function personalOnly(me: Me) {
+  return me.isAdmin ? undefined : or(ne(proposals.kind, 'xp_request'), eq(proposals.onBehalfOf, me.id))
 }
 
 /**
@@ -508,8 +534,9 @@ export async function pendingForDecider(db: Conn, me: Me): Promise<Proposal[]> {
     and(
       eq(proposals.state, 'pending'),
       or(
-        projectScope,
-        and(inArray(proposals.kind, ['create_work_item', 'raise_discussion']), eq(proposals.onBehalfOf, me.id)),
+        // A send card is never a PM's to decide (review M1): only its drafter's.
+        and(projectScope, ne(proposals.kind, 'xp_request')),
+        and(inArray(proposals.kind, ['create_work_item', 'raise_discussion', 'xp_request']), eq(proposals.onBehalfOf, me.id)),
         decideProjectless
           ? and(
               isNull(proposals.projectId),
@@ -530,4 +557,13 @@ export async function pendingForDecider(db: Conn, me: Me): Promise<Proposal[]> {
     ),
   )
   return rows.reverse()
+}
+
+/** The form sent what the chat's send card drafted (แก้ไข then ส่ง, 1.109.0): the card is settled as accepted. */
+export async function acceptXpSendCard(ctx: WorkCtx, me: Me, proposalId: string, fromProjectId: string, sent: Record<string, unknown>): Promise<void> {
+  const [p] = await ctx.tx.select().from(proposals).where(eq(proposals.id, proposalId)).for('update')
+  // Only the drafter's own card is settled by their form send (review M1).
+  if (!p || p.kind !== 'xp_request' || p.projectId !== fromProjectId || p.onBehalfOf !== me.id) throw notFound()
+  if (p.state !== 'pending') throw invalidState()
+  await setState(ctx, p, 'accepted', me, null, { payload: { ...((p.payload ?? {}) as Record<string, unknown>), ...sent } })
 }

@@ -4,6 +4,86 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.109.0 — 2026-12-20
+
+**Work across projects, phase B: requests to another project, and work that waits on it**
+([design](docs/design/2026-12-19-cross-project.md) §5, §6, §10.2–10.4). Migration `0117_cross_project_requests` (a new
+table `cross_dependencies`, `requests.cross_project`, request source `project`, proposal kind `xp_request`); no runner
+change. Cross talk (phase C) and plans across projects (phase D) come later.
+
+- **ขอจากโครงการอื่น: a request to another project.** From a work item (its menu), a phase (on the phase card), the
+  project directory card, the relations tab or the requests tab, a member of project A fills one form: the other
+  project (searched in the directory), what A needs, **why** (required, written for people outside A), when it counts as
+  done, a proposed interface (component props, GraphQL, REST, events), a needed-by date and when the wait counts as
+  delivered. It lands in B's request inbox like any request (`source: project`, B's triage, notifications and AI
+  suggestions apply), marked *จากโครงการ A* with A's reason, the work waiting on it and the needed-by date. B sees only
+  what the request says and the titles of A's waiting work, nothing else of A. At most 50 requests a day leave one
+  project (429 after that); an unlisted project is a 404 to anyone outside it.
+- **Work that waits (D4).** A PM, SA or DEV of A may make A's work wait on the request: the whole work item (no runner
+  takes its tasks) or one phase (the phase is **held** with reason `waiting_on_project`; a planned one does not start,
+  shown as *รอโครงการอื่นส่งมอบ*). The coordinator never clears this hold (stand down, tidy, take over), and a planner
+  cannot resume it by hand: it ends when the wait does. A chip on the work item (and on the phase card) reads *รอ
+  nuxt-commons · R-12 · กำลังพิจารณา*; it opens the wait's panel: B's answer and plan in plain words (step, target
+  release or date), the history, and the actions.
+- **When a wait counts as delivered (§6.2).** Four conditions, defaulting from the relation between the projects:
+  **released** (uses a library; B's work is in a released B release whose version meets A's range, e.g. `>= 2.4`; the
+  release notes come along), **merged** (calls an API; B's merge requests merged with none open, or the work done),
+  **done** (related or none) and **deployed** (marked by a person in A: there is no record of A's test environment
+  yet). B's events (request decided or converted, merge request merged, work done, cancelled or reopened, release
+  released) queue a check of the waits on B (`xp-deps-check`); every wait is looked at again each morning.
+- **What happens on B's answers.** Asked back (*ต้องการข้อมูลเพิ่ม*): A's PMs and the sender are told, and any PM, SA or
+  DEV of A answers from the outgoing panel. Deferred past the needed-by date: they are told once. Rejected (optionally
+  *มีอยู่แล้วในรุ่น 2.3.0*: a new field on reject for requests from another project): the wait is **blocked**, the hold
+  stays, and A marks it delivered after upgrading, sends a new request (it replaces the blocked wait) or stops
+  waiting. Reopened by B: waiting again. B's work cancelled: blocked. Withdrawn: dropped.
+- **Delivered.** The sender, A's PMs and the waiting phase's owner are told, and the sender's chat gets the **delivered
+  card** (what was delivered, the version and its release notes). With the coordinator on for A the phase goes on at
+  once; with it off the hold stays and *เริ่มเฟสต่อ* (on the card and in the panel) resumes it, after A checked it
+  uses the delivered version.
+- **A's actions on a wait** (PM, SA or DEV of A): *ถือว่าได้แล้ว* with a reason (delivered another way, upgraded,
+  deployed), *ยกเลิกการรอ* (optionally withdrawing the request while B has not decided), *ส่งคำขอใหม่*. A's waiting
+  work cancelled (the item or the phase): the wait is dropped and the sender asked whether to withdraw the request; B's
+  incoming panel shows *ผู้ขอไม่ต้องการแล้ว*.
+- **Incoming and outgoing panels.** The requests tab has *กล่องคำขอ · ขาเข้า · ขาออก*. Incoming: requests from other
+  projects, those with work waiting first, with the waiting work's titles and needed-by dates. Outgoing: what A asked
+  of others, B's answer, question and plan, the waiting work, answer and withdraw.
+- **Reminders and the cycle check (§6.4).** A needed-by date passed: both projects' PMs are told once (`xp-deps-daily`,
+  08:00). B's plan (target release or date) later than A's needed-by date: told once per planned date. A wait that
+  would close a circle (A's item waits on B's work that already waits, directly or not, on that item) is refused at the
+  send, and when B attaches a request to work that waits on A (409 `dependency_cycle`, naming both items).
+- **In chat: `propose_xp_request`.** The assistant drafts a request to a project it found with `find_projects` as a
+  **send card**: *ส่งคำขอ* sends it as the person pressing it (their rights apply), *แก้ไข* opens the form filled in,
+  *ยกเลิก* drops it. Nothing reaches the other project before that (D8). Staff threads only, never a project bot's.
+- API: `GET|POST /projects/:id/xp-requests` (panels; send to `:id`), `POST /xp-requests/:id/answer|withdraw`, `GET
+  /work-items/:id/dependencies`, `GET /xp-dependencies/:id`, `POST /xp-dependencies/:id/met|drop|resume`; `POST
+  /requests/:id/reject` takes `availableIn`. Jobs `xp-deps-check` (per provider project) and `xp-deps-daily` (08:00).
+  Events `xp_request.sent`, `dependency.created|met|blocked|dropped|resumed|late` (on both projects' timelines).
+- **Security review fixes.**
+  - **M1:** a send card from chat belongs to the person whose chat drafted it. A's PMs are not notified, do not see
+    it on their to-do or in the project's proposals, and cannot send it, not even through the form. An administrator
+    may only reject one. Each person has at most 10 unsent cards.
+  - **M2:** a wait never replaces a planner's or the coordinator's own hold, and B's delivery never lifts it. When a
+    person lifts their own hold while a wait is still open, the phase stays held for that wait.
+  - **L1:** people who have left A are no longer told about its waits and do not get the delivered card.
+  - **L2:** A's own words on *ถือว่าได้แล้ว* or *ยกเลิกการรอ* stay on A's timeline. B's timeline records only a
+    code.
+  - **L3:** a request from a "do not send to AI" project is marked (`fromNoAi`) and carries no AI working text. B's
+    description starts with a marker that the text comes from another project.
+  - **L4:** the cycle check now follows phase items and merged requests.
+  - **L5:** a wait on a phase that a re-plan removes is dropped (`phase_removed`), and its sender is asked about the
+    request. It never becomes a wait on the whole item.
+  - **L6:** *ยกเลิกการรอ* with withdraw, after B has decided, drops only the wait and says so.
+  - **N3:** new indexes on open waits by phase, and on requests by the project that sent them.
+  - **N4:** each part of B's description is clipped, so the part after the summary is never cut off.
+- **Security re-review fixes.**
+  - **R1:** a send card is no longer listed as a question in its work item's coordinator view, and is not counted in
+    the PM digest.
+  - **R2:** when a re-plan removes the phase that waited, A's PMs and the sender are told the wait ended, whatever
+    B's state. The withdraw hint is added only while B has not decided.
+  - **Draft cap:** the cap on unsent send cards is checked again, under a per-person lock, when the card is created.
+  - **Log:** a planner lifting their hold while the phase still waits on another project is logged as
+    `phase_resume_waiting` (*ยกเลิกการพักเฟส แต่เฟสยังรอโครงการอื่นส่งมอบ*). Migration 0117 widens
+    `coordinator_log_code_check` to allow it.
 ## 1.108.1 — 2026-12-20
 
 **Stacked form fields keep a gap.** In the add-teammate dialog (1.106.0) the "their part" label sat on the person

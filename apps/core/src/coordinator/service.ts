@@ -504,7 +504,8 @@ async function pendingQuestions(db: Conn, itemId: string, facts: Pick<Facts, 'ro
   const rows = await db
     .select({ id: proposals.id, kind: proposals.kind, summary: proposals.summary, workItemId: proposals.workItemId, createdAt: proposals.createdAt })
     .from(proposals)
-    .where(and(eq(proposals.state, 'pending'), inArray(proposals.workItemId, [itemId, ...childIds])))
+    // A chat's send card to another project is its drafter's own (re-review R1): not a question for the item.
+    .where(and(eq(proposals.state, 'pending'), inArray(proposals.workItemId, [itemId, ...childIds]), ne(proposals.kind, 'xp_request')))
     .orderBy(asc(proposals.createdAt))
   for (const r of rows) {
     out.push({ id: r.id, kind: 'proposal', proposalKind: r.kind, summary: r.summary, workItemId: r.workItemId!, phaseNumber: phaseOfChild.get(r.workItemId!) ?? null, createdAt: r.createdAt.toISOString() })

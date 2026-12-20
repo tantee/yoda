@@ -7,6 +7,8 @@ import { answersProposal, CONTRACT_KIND_LABEL, evidenceWhere, otherSide, RELATIO
  * links, Yoda's suggestions from the repositories (its PM), and what this project publishes for other projects.
  */
 const props = defineProps<{ projectId: string; members: ProjectMember[] }>()
+// Work across projects (1.109.0): ส่งคำขอ to a related project.
+const askTo = ref<{ id: string; name: string } | null>(null)
 
 const { t } = useI18n()
 const { relative } = useDateFormat()
@@ -183,14 +185,24 @@ defineExpose({ reload: load })
                 </v-list-item-subtitle>
                 <v-list-item-subtitle v-if="v.contacts.length" class="xp-wrap">{{ t('xp.contacts') }}: {{ v.contacts.map(c => c.name).join(', ') }}</v-list-item-subtitle>
                 <v-list-item-subtitle v-if="v.state === 'proposed' && !answersProposal(v, projectId)" class="xp-wrap">{{ t('xp.waitingOther', { name: otherSide(v, projectId).name }) }} · {{ relative(v.updatedAt) }}</v-list-item-subtitle>
-                <template v-if="canManage" #append>
+                <template #append>
                   <div class="d-flex ga-1 flex-wrap justify-end">
-                    <template v-if="answersProposal(v, projectId)">
+                    <v-btn
+                      v-if="v.state === 'active' && v.provider.id !== projectId || v.state === 'active' && v.kind === 'related'"
+                      size="small"
+                      variant="text"
+                      icon="mdi-send-outline"
+                      :title="t('xp.send.open')"
+                      :aria-label="t('xp.send.open')"
+                      data-testid="xp-ask"
+                      @click="askTo = otherSide(v, projectId)"
+                    />
+                    <template v-if="canManage && answersProposal(v, projectId)">
                       <v-btn size="small" color="primary" variant="flat" :loading="busy === `accept:${v.id}`" data-testid="xp-accept" @click="accept(v)">{{ t('xp.accept') }}</v-btn>
                       <v-btn size="small" variant="text" data-testid="xp-decline" @click="reasonFor = { mode: 'decline', v }">{{ t('xp.decline') }}</v-btn>
                     </template>
-                    <v-btn v-if="v.provider.id === projectId && v.kind !== 'related'" size="small" variant="text" icon="mdi-account-voice" :title="t('xp.setContacts')" :aria-label="t('xp.setContacts')" data-testid="xp-contacts" @click="contactsFor = v" />
-                    <v-btn size="small" variant="text" icon="mdi-link-variant-off" :title="v.state === 'proposed' ? t('xp.withdraw') : t('xp.end')" :aria-label="t('xp.end')" data-testid="xp-end" @click="reasonFor = { mode: 'end', v }" />
+                    <v-btn v-if="canManage && v.provider.id === projectId && v.kind !== 'related'" size="small" variant="text" icon="mdi-account-voice" :title="t('xp.setContacts')" :aria-label="t('xp.setContacts')" data-testid="xp-contacts" @click="contactsFor = v" />
+                    <v-btn v-if="canManage" size="small" variant="text" icon="mdi-link-variant-off" :title="v.state === 'proposed' ? t('xp.withdraw') : t('xp.end')" :aria-label="t('xp.end')" data-testid="xp-end" @click="reasonFor = { mode: 'end', v }" />
                   </div>
                 </template>
               </v-list-item>
@@ -271,6 +283,12 @@ defineExpose({ reload: load })
     </AppDialog>
 
     <XpSurfaceDialog v-if="data" v-model="surfaceOpen" :project-id="projectId" :surface="data.surface" :members="members" @saved="load" />
+    <XpRequestDialog
+      :model-value="!!askTo"
+      :from-project-id="projectId"
+      :draft="askTo ? { toProjectId: askTo.id, toProjectName: askTo.name } : null"
+      @update:model-value="v => { if (!v) askTo = null }"
+    />
   </div>
 </template>
 
