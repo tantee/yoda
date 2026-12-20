@@ -1,9 +1,122 @@
 {
-  "id": "a94ed588-393a-4d74-aa67-fa04ecc0f560",
-  "prevId": "8b20aca1-4fb7-4fc6-9de5-54426f5a2de5",
+  "id": "28e29682-81ef-4b92-873d-92b6d9d0c110",
+  "prevId": "40134d77-1019-4c04-a2b5-9237f9eaedee",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
+    "public.account_credential_sets": {
+      "name": "account_credential_sets",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "keycloak_sub": {
+          "name": "keycloak_sub",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "username": {
+          "name": "username",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "kind": {
+          "name": "kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "set_by": {
+          "name": "set_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "at": {
+          "name": "at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "account_credential_sets_sub_idx": {
+          "name": "account_credential_sets_sub_idx",
+          "columns": [
+            {
+              "expression": "keycloak_sub",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "account_credential_sets_username_idx": {
+          "name": "account_credential_sets_username_idx",
+          "columns": [
+            {
+              "expression": "username",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "account_credential_sets_set_by_people_id_fk": {
+          "name": "account_credential_sets_set_by_people_id_fk",
+          "tableFrom": "account_credential_sets",
+          "tableTo": "people",
+          "columnsFrom": [
+            "set_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "account_credential_sets_kind_check": {
+          "name": "account_credential_sets_kind_check",
+          "value": "\"account_credential_sets\".\"kind\" in ('created', 'password')"
+        }
+      },
+      "isRLSEnabled": false
+    },
     "public.agenda_deck_versions": {
       "name": "agenda_deck_versions",
       "schema": "",
@@ -11064,7 +11177,7 @@
       "checkConstraints": {
         "extension_grants_revoke_reason_check": {
           "name": "extension_grants_revoke_reason_check",
-          "value": "\"extension_grants\".\"revoke_reason\" in ('user', 'admin', 'admin_all', 'reuse_detected', 'extension_not_allowed', 'not_staff')"
+          "value": "\"extension_grants\".\"revoke_reason\" in ('user', 'admin', 'admin_all', 'reuse_detected', 'extension_not_allowed', 'not_staff', 'account_disabled')"
         }
       },
       "isRLSEnabled": false
@@ -18207,7 +18320,7 @@
       "checkConstraints": {
         "notifications_kind_check": {
           "name": "notifications_kind_check",
-          "value": "\"notifications\".\"kind\" in ('task_assigned', 'proposal_pending', 'request_update', 'work_item_stuck', 'secretary_message', 'budget_alert', 'discussion', 'security_alert', 'infra_alert', 'release_update', 'kudos', 'coordinator', 'action', 'timesheet', 'meeting', 'personal', 'hr_deadline', 'hr_review', 'hr_result', 'workspace_team')"
+          "value": "\"notifications\".\"kind\" in ('task_assigned', 'proposal_pending', 'request_update', 'work_item_stuck', 'secretary_message', 'budget_alert', 'discussion', 'security_alert', 'infra_alert', 'release_update', 'kudos', 'coordinator', 'action', 'timesheet', 'meeting', 'personal', 'hr_deadline', 'hr_review', 'hr_result', 'workspace_team', 'project_relation')"
         }
       },
       "isRLSEnabled": false
@@ -18405,10 +18518,42 @@
           "primaryKey": false,
           "notNull": true,
           "default": "now()"
+        },
+        "first_sign_in_at": {
+          "name": "first_sign_in_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "added_by": {
+          "name": "added_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "account_disabled_at": {
+          "name": "account_disabled_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {},
-      "foreignKeys": {},
+      "foreignKeys": {
+        "people_added_by_people_id_fk": {
+          "name": "people_added_by_people_id_fk",
+          "tableFrom": "people",
+          "tableTo": "people",
+          "columnsFrom": [
+            "added_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        }
+      },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "people_keycloak_sub_unique": {
@@ -20100,6 +20245,257 @@
       },
       "isRLSEnabled": false
     },
+    "public.project_relations": {
+      "name": "project_relations",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "consumer_project_id": {
+          "name": "consumer_project_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "provider_project_id": {
+          "name": "provider_project_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "kind": {
+          "name": "kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "state": {
+          "name": "state",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "declared_by": {
+          "name": "declared_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "what": {
+          "name": "what",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{\"packages\":[],\"endpoints\":[]}'::jsonb"
+        },
+        "evidence": {
+          "name": "evidence",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'[]'::jsonb"
+        },
+        "evidence_hash": {
+          "name": "evidence_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "contacts": {
+          "name": "contacts",
+          "type": "uuid[]",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::uuid[]"
+        },
+        "allow_full_read": {
+          "name": "allow_full_read",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "allow_contrib": {
+          "name": "allow_contrib",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "reason": {
+          "name": "reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_by": {
+          "name": "created_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "confirmed_by": {
+          "name": "confirmed_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "ended_by": {
+          "name": "ended_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "project_relations_provider_idx": {
+          "name": "project_relations_provider_idx",
+          "columns": [
+            {
+              "expression": "provider_project_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "project_relations_consumer_project_id_projects_id_fk": {
+          "name": "project_relations_consumer_project_id_projects_id_fk",
+          "tableFrom": "project_relations",
+          "tableTo": "projects",
+          "columnsFrom": [
+            "consumer_project_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "project_relations_provider_project_id_projects_id_fk": {
+          "name": "project_relations_provider_project_id_projects_id_fk",
+          "tableFrom": "project_relations",
+          "tableTo": "projects",
+          "columnsFrom": [
+            "provider_project_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "project_relations_declared_by_projects_id_fk": {
+          "name": "project_relations_declared_by_projects_id_fk",
+          "tableFrom": "project_relations",
+          "tableTo": "projects",
+          "columnsFrom": [
+            "declared_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "project_relations_created_by_people_id_fk": {
+          "name": "project_relations_created_by_people_id_fk",
+          "tableFrom": "project_relations",
+          "tableTo": "people",
+          "columnsFrom": [
+            "created_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "project_relations_confirmed_by_people_id_fk": {
+          "name": "project_relations_confirmed_by_people_id_fk",
+          "tableFrom": "project_relations",
+          "tableTo": "people",
+          "columnsFrom": [
+            "confirmed_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "project_relations_ended_by_people_id_fk": {
+          "name": "project_relations_ended_by_people_id_fk",
+          "tableFrom": "project_relations",
+          "tableTo": "people",
+          "columnsFrom": [
+            "ended_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "project_relations_pair_kind_unique": {
+          "name": "project_relations_pair_kind_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "consumer_project_id",
+            "provider_project_id",
+            "kind"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "project_relations_kind_check": {
+          "name": "project_relations_kind_check",
+          "value": "\"project_relations\".\"kind\" in ('uses_library', 'calls_api', 'related')"
+        },
+        "project_relations_state_check": {
+          "name": "project_relations_state_check",
+          "value": "\"project_relations\".\"state\" in ('suggested', 'dismissed', 'proposed', 'active', 'declined', 'ended')"
+        },
+        "project_relations_two_projects_check": {
+          "name": "project_relations_two_projects_check",
+          "value": "\"project_relations\".\"consumer_project_id\" <> \"project_relations\".\"provider_project_id\""
+        },
+        "project_relations_related_order_check": {
+          "name": "project_relations_related_order_check",
+          "value": "\"project_relations\".\"kind\" <> 'related' OR \"project_relations\".\"consumer_project_id\" < \"project_relations\".\"provider_project_id\""
+        }
+      },
+      "isRLSEnabled": false
+    },
     "public.project_repos": {
       "name": "project_repos",
       "schema": "",
@@ -20249,6 +20645,101 @@
           ]
         }
       },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.project_surfaces": {
+      "name": "project_surfaces",
+      "schema": "",
+      "columns": {
+        "project_id": {
+          "name": "project_id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "manual_packages": {
+          "name": "manual_packages",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'[]'::jsonb"
+        },
+        "hidden_packages": {
+          "name": "hidden_packages",
+          "type": "text[]",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::text[]"
+        },
+        "contract_globs": {
+          "name": "contract_globs",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'[]'::jsonb"
+        },
+        "open_to_consumers": {
+          "name": "open_to_consumers",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "unlisted": {
+          "name": "unlisted",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "default_contacts": {
+          "name": "default_contacts",
+          "type": "uuid[]",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::uuid[]"
+        },
+        "detected": {
+          "name": "detected",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'[]'::jsonb"
+        },
+        "scanned_at": {
+          "name": "scanned_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "project_surfaces_project_id_projects_id_fk": {
+          "name": "project_surfaces_project_id_projects_id_fk",
+          "tableFrom": "project_surfaces",
+          "tableTo": "projects",
+          "columnsFrom": [
+            "project_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},
       "isRLSEnabled": false

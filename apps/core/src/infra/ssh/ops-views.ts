@@ -3,6 +3,7 @@ import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm'
 import { notFound } from '../../auth/plugin.js'
 import type { Db, Tx } from '../../db/client.js'
 import { infraAssets, infraSites, people, serverPlanApprovals, serverPlans, serverRunHosts, serverRunSteps, serverRuns } from '../../db/schema.js'
+import { credentialCooling, credentialSetBy } from '../../auth/credential-cooling.js'
 import { canManageCredentials, cannotOperate } from './access.js'
 import { approvalsOf, approverRoles, waitingFor } from './ops.js'
 
@@ -66,7 +67,17 @@ export async function planView(db: Conn, me: Me, id: string, now = new Date()): 
   const q = await approverRoles(db, me, p.plan)
   const mine = approvals.some((a) => a.personId === me.id && a.decision === 'approve' && a.planHash === p.planHash && a.dryRunHash === p.dryRunHash)
   const approver = approvals.some((a) => a.personId === me.id && a.decision !== 'reject')
-  const eligible = p.plan.rule === 'one' ? q.medium : q.high
+  // 1.105.0 re-review R4: someone whose sign-in an administrator set within 7 days approves nothing yet.
+  const deciding = status === 'awaiting_approval' && p.plan.rule !== 'confirm' && !requester
+  const blocked = !deciding
+    ? null
+    : (await credentialCooling(db, me.id))
+      ? ('credential_cooling' as const)
+      : p.plan.rule === 'one' && p.requestedBy && (await credentialSetBy(db, p.requestedBy, me.id))
+        ? ('credential_set_by_you' as const)
+        : null
+  const cooling = !!blocked
+  const eligible = (p.plan.rule === 'one' ? q.medium : q.high) && !cooling
   const open = ['checking', 'check_failed', 'awaiting_approval', 'approved'].includes(status)
   return {
     id: p.id,
@@ -99,6 +110,7 @@ export async function planView(db: Conn, me: Me, id: string, now = new Date()): 
       start: status === 'approved' && !run && (requester || approver || me.isAdmin),
       recheck: (requester || me.isAdmin) && ['check_failed', 'expired'].includes(status),
     },
+    approveBlocked: cooling && (p.plan.rule === 'one' ? q.medium : q.high) ? blocked : null,
     runId: run?.id ?? null,
     expiresAt: iso(p.expiresAt),
     createdAt: p.createdAt.toISOString(),

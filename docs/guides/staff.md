@@ -1372,6 +1372,55 @@ asks which project. Only admins and PMs see it, as with the proposals that match
 shared space's coordinators decide, and the PM of another active project triages and can make a request work in their
 own project.
 
+### Relations between projects and the project directory (1.104)
+
+A library such as `@ramathibodi/nuxt-commons` or a backend registered on its own is a project of its own, with its own
+team and inbox. **Relations** (*ความเชื่อมโยง*) record how projects depend on each other, and the **project directory**
+(*ทำเนียบโครงการ*) lets anyone on staff find the project behind a package or an API.
+
+**The Relations tab** on the project page (members and admins) has three lists:
+
+- **Uses** (*ใช้*): projects this one depends on. *Uses a library* (*ใช้ไลบรารี*) shows the package and, per repository,
+  the version its lock file resolves against the library's latest release ("ใช้ 2.1.0 · ล่าสุด 2.4.0"; marked when
+  behind). *Calls an API* (*เรียก API*) is a frontend–backend pair (*คู่ระบบ*).
+- **Used by** (*ถูกใช้โดย*): projects that use this one. A new request to link waits at the top with **Accept** and
+  **Decline** for the PM.
+- **Related** (*เกี่ยวข้อง*): a loose link, for example two projects that link the same repository.
+
+**Yoda suggests** (*Yoda แนะนำ*, the PM only): Yoda reads the linked repositories (package.json and its lock file,
+pom.xml, build.gradle, GraphQL codegen and OpenAPI generator settings, API addresses in config and `.env` example files,
+contract files) with plain code, no AI, and suggests a relation when this project uses a package another project
+publishes, or points its codegen or an API address at another project. Each suggestion names the file and line it came
+from. **Link** sends it to the other project's PM to accept; **Not this** hides it until the evidence changes (for
+example a new app starts using the package). Yoda looks again when a repository is linked, when a push changes one of
+these files, every Sunday, and when the PM presses **Look at the repositories again**.
+
+**Add a relation** (the PM): pick the project and the kind. The other project's PM is told and accepts or declines
+with a reason; a library marked *open to consumers* links at once. Either PM can end a relation, with a reason. A
+relation never adds anyone to the other project and gives no repository rights.
+
+**What this project publishes** (*สิ่งที่โครงการนี้เปิดให้โครงการอื่น*): the packages found in the repositories (the PM
+hides internal ones or adds others by hand), the API kinds, the default contacts for other projects' questions,
+**Open to consumers** for a library, and **Unlisted** (only members and admins see the project in the directory, and it
+is never suggested). The provider's PM can also name contacts per relation.
+
+**The project directory** (*ทำเนียบโครงการ*, in the side rail under Projects) shows every active project's card: its
+description, PMs and contacts, published packages, API kinds, latest release and relations, your projects first.
+Search by project name, a package name or a GraphQL type or operation name (`PatientAllergy`). The card is all you see
+of a project you are not in; to ask it for something, file a request in it as before. In chat, ask "which project
+owns `@ramathibodi/nuxt-commons`?" and the assistant looks it up (`find_projects`).
+
+**Every active project is in the directory from 1.104 on.** If a project is sensitive (HR, clinical or security work),
+its PM (or an admin) marks it **Unlisted** in the Relations tab. Its card then disappears for everyone but its
+members and admins, and Yoda stops suggesting it to other projects.
+
+**Who publishes a package is what a project says.** A suggestion shows why Yoda names that project (the package is
+in its repository, its PM added it by hand, or the address is one of its app URLs). When two projects claim the same
+package or address, the suggestion and the directory card say so. Check with both before linking.
+
+Coming in later releases: sending a requirement to another project and waiting on it, asking another project's
+team, and plans that span projects.
+
 ## Chat and the AI secretary
 
 **Chat** is where you talk to the AI secretary. **My assistant** is your personal thread; projects and work items

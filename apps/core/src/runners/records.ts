@@ -57,6 +57,8 @@ export async function authenticateRunner(
     .innerJoin(people, eq(people.id, runners.ownerId))
     .where(eq(runners.tokenHash, hashToken(token)))
   if (!found || found.runner.revokedAt) return null
+  // The owner's account turned off from Admin → People: the runner acts for nobody.
+  if (found.owner.accountDisabledAt) return null
   const owner = meFromPerson(found.owner)
   if (!owner.isStaff) return null
   let runner = found.runner

@@ -52,7 +52,13 @@ export function sseConnection(path: string, onEvent: (e: SseEvent) => void, onRe
         headers: { Authorization: `Bearer ${$keycloak.token}`, Accept: 'text/event-stream' },
         signal: mine.signal,
       })
-      const step = streamStep({ tokenOk, status: res.status, retriedAuth, online: navigator.onLine })
+      const reason = res.status === 401 ? ((await res.json().catch(() => null)) as { reason?: string } | null)?.reason : undefined
+      const step = streamStep({ tokenOk, status: res.status, retriedAuth, online: navigator.onLine, reason })
+      if (step === 'stop') {
+        stopped = true
+        onState?.(false)
+        return
+      }
       if (step === 'refresh-retry') return connect(true)
       if (step === 'login') return signIn()
       if (step !== 'stream' || !res.body) throw new Error(`stream_${res.status}`)

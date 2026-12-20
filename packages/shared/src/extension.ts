@@ -265,7 +265,7 @@ export type ExtensionMappings = z.infer<typeof ExtensionMappings>
 
 // --- Connected browsers --------------------------------------------------------------------------------------
 
-export const GrantRevokeReason = z.enum(['user', 'admin', 'admin_all', 'reuse_detected', 'extension_not_allowed', 'not_staff'])
+export const GrantRevokeReason = z.enum(['user', 'admin', 'admin_all', 'reuse_detected', 'extension_not_allowed', 'not_staff', 'account_disabled'])
 export type GrantRevokeReason = z.infer<typeof GrantRevokeReason>
 
 export const ExtensionGrant = z.object({

@@ -49,6 +49,10 @@ describe('plan helpers', () => {
       }
     }
   })
+  it('names the 7-day cooling of an account an administrator set (1.105.0 re-review 2, N1)', () => {
+    expect(hrErrorKey({ data: { error: 'four_eyes', reason: 'credential_cooling' } })).toBe('staff.err.credentialCooling')
+    expect(hrErrorKey({ data: { error: 'forbidden', reason: 'credential_cooling' } })).toBe('staff.err.credentialCooling')
+  })
   it('maps the four-eyes refusals on certifications to their own messages (1.75.0 review, M1)', () => {
     for (const error of ['self_certification', 'four_eyes']) {
       const key = hrErrorKey({ data: { error } })
