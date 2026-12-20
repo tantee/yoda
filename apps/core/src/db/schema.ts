@@ -1382,7 +1382,8 @@ export const requests = pgTable(
     index('requests_merged_into_idx').on(t.mergedIntoId).where(sql`${t.mergedIntoId} is not null`),
     index('requests_split_from_idx').on(t.splitFromId).where(sql`${t.splitFromId} is not null`),
     // Phase C (D12): one request per code host issue imported into the inbox.
-    index('requests_issue_idx').on(sql`(${t.sourceRef}->'issue'->>'repoId')`, sql`(${t.sourceRef}->'issue'->>'number')`).where(sql`${t.sourceRef} ? 'issue'`),
+    // One request per code host issue (D12 "never twice"; split parts carry no source issue).
+    uniqueIndex('requests_issue_idx').on(sql`(${t.sourceRef}->'issue'->>'repoId')`, sql`(${t.sourceRef}->'issue'->>'number')`).where(sql`${t.sourceRef} ? 'issue'`),
   ],
 )
 
@@ -1394,6 +1395,15 @@ export type RequestMergeUndo = {
   requesters: string[]
   attachmentIds: string[]
   labelIds: string[]
+  /**
+   * The primary as it was before this merge (every request of one merge carries the same `mergeId`): restored when the
+   * last of them is undone, field by field, where the primary still has what the merge gave it.
+   */
+  primary?: {
+    mergeId: string
+    before: { title: string; summary: string; impact: number | null; urgency: number | null; priority: string }
+    after: { title: string; summary: string; impact: number | null; urgency: number | null; priority: string }
+  }
 }
 
 /**

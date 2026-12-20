@@ -31,7 +31,7 @@ import {
 import { and, asc, desc, eq, inArray, isNotNull, isNull, lte, or, sql, type SQL } from 'drizzle-orm'
 import { forbidden, HttpError, invalidState, notFound, projectRequired } from '../auth/plugin.js'
 import type { Db, Tx } from '../db/client.js'
-import { attachments, people, projectMembers, projects, requestMessages, requestRequesters, requests, streams, topicActions, workItemRequesters, workItems } from '../db/schema.js'
+import { attachments, events, people, projectMembers, projects, requestMessages, requestRequesters, requests, streams, topicActions, workItemRequesters, workItems } from '../db/schema.js'
 import { checkLabelIds, labelsFor, usableLabelIds } from './labels.js'
 import { linksOf } from './similar.js'
 import { notify } from '../notifications/service.js'
@@ -42,6 +42,7 @@ import { createWorkItem, isPmOrAdmin, lockItem, memberRoles } from '../work/engi
 import { canSeeProject } from '../work/queries.js'
 import { settleChoice } from '../workflow/select.js'
 import { inboxDetails, mayAnswerForProject, requireNoCycleOnConvert } from '../relations/xp.js'
+import { releaseMerged } from './consolidate.js'
 
 /**
  * Request triage, phase A (docs/design/request-triage.md, 1.90.0). A request (คำขอ) waits in its project's inbox until
@@ -400,7 +401,7 @@ async function requestRefs(db: Conn, me: Me, rows: RequestRow[]): Promise<Map<st
     const splitInto = children.filter((c) => c.splitFromId === r.id)
     const undoable =
       (r.state === 'merged' && !!r.mergeUndo && !!into && UNDECIDED.includes(into.state)) ||
-      (r.state === 'split' && splitInto.length > 0 && splitInto.every((c) => UNDECIDED.includes(c.state)))
+      (r.state === 'split' && splitInto.length > 0 && splitInto.every((c) => UNDECIDED.includes(c.state) && c.projectId === r.projectId))
     out.set(r.id, {
       mergedInto: into && (await visible(into)) ? ref(into) : null,
       splitFrom: from && (await visible(from)) ? ref(from) : null,
@@ -846,9 +847,10 @@ export async function convertRequest(ctx: WorkCtx, me: Me, id: string, input: Re
       payload: { requestId: r.id, number: r.number, mode: 'attach', title: r.title, summary: clip(r.summary, 2000) },
     })
     if (sourceRef.topicActionId) await tx.update(topicActions).set({ workItemId: item.id, updatedAt: new Date() }).where(eq(topicActions.requestId, r.id))
-    // Phase C (§9.2, §12.3): its requesters follow the work item as co-requesters.
-    await addCoRequesters(tx, item.id, r.id)
-    // Another person's work: its title is not told to this requester (it may name them or a system).
+    // Another person's work: its title is not told to this requester (it may name them or a system). So attaching does
+    // not make them co-requesters either (that would list the item, its steps and its title on their "My requests"):
+    // they keep seeing their own request and its plain state. Only a request's own work item (converted with
+    // mode `new`) takes its people as co-requesters.
     const theirs = !!item.requesterId && reqs.length === 1 && item.requesterId === primary
     await notifyRequesters(ctx, r, 'คำขอของคุณถูกรวมเข้ากับงานที่ทีมกำลังทำอยู่', theirs ? `งาน: ${item.title}` : '', theirs ? `/requests/${item.id}` : '/requests')
     return { requestId: r.id, workItemId: item.id }
@@ -881,8 +883,12 @@ export async function convertRequest(ctx: WorkCtx, me: Me, id: string, input: Re
   const stream = r.streamId && r.projectId === projectId ? r.streamId : null
   const carried = await usableLabelIds(tx, projectId, r.labelIds)
   if (carried.length || stream) await tx.update(workItems).set({ labels: carried, ...(stream ? { streamId: stream } : {}) }).where(eq(workItems.id, workItemId))
-  const uploader = r.filedBy ?? primary
-  if (uploader && r.attachmentIds.length) await linkIntakeUploads(tx, uploader, r.attachmentIds, projectId, workItemId)
+  // Each file by its own uploader, when that person is one the request is for (or filed it): a merged request's files
+  // came with its own requester (security review PR #223 L3).
+  if (r.attachmentIds.length) {
+    const uploaders = [...new Set([r.filedBy, ...reqs.map((p) => p.id)].filter((x): x is string => !!x))]
+    for (const uploader of uploaders) await linkIntakeUploads(tx, uploader, r.attachmentIds, projectId, workItemId)
+  }
   if (sourceRef.choiceId) await settleChoice(tx, sourceRef.choiceId, { projectId, workItemId, chosenKey: create.templateKey, by: me.id })
   await tx.update(topicActions).set({ workItemId, templateKey: create.templateKey, updatedAt: new Date() }).where(eq(topicActions.requestId, r.id))
   const final = { ...r, templateKey: create.templateKey }
@@ -905,6 +911,20 @@ export async function convertRequest(ctx: WorkCtx, me: Me, id: string, input: Re
  * Phase C (§12.3): the people of request `requestId` (and of the requests merged into it) follow work item `workItemId`
  * as co-requesters, all but the item's own requester.
  */
+/**
+ * Whether work item `workItemId` was made from request `requestId` (mode `new`), not a request attached to someone
+ * else's work: only then do the request's people follow the item as co-requesters (the attach path keeps hiding it).
+ */
+async function isOwnWorkItem(tx: Conn, requestId: string, workItemId: string): Promise<boolean> {
+  const [row] = await tx.execute<{ ok: boolean }>(sql`
+    select exists (
+      select 1 from ${events} e
+      where e.request_id = ${requestId}::uuid and e.work_item_id = ${workItemId}::uuid and e.type = 'request.converted'
+        and coalesce(e.payload->>'mode', 'new') <> 'attach'
+    ) as ok`)
+  return !!row?.ok
+}
+
 export async function addCoRequesters(tx: Conn, workItemId: string, requestId: string): Promise<number> {
   const [row] = await tx.execute<{ n: number }>(sql`
     with ins as (
@@ -976,8 +996,10 @@ export async function withdrawRequest(ctx: WorkCtx, me: Me, id: string): Promise
   }
   if (r.filedBy) throw forbidden()
   if (!UNDECIDED.includes(r.state)) throw invalidState()
+  // The requests merged into it come back on their own first, with their people (who then are not told twice).
+  await releaseMerged(ctx, r)
   await setState(ctx, r, 'withdrawn', { stateReason: null })
-  // The others who asked for it (merged in, me too) learn it was taken back.
+  // The others who asked for it (me too) learn it was taken back.
   await notifyRequesters(ctx, r, 'ผู้ขอหลักถอนคำขอที่คุณร่วมอยู่แล้ว', requestLabel(r.number))
 }
 
@@ -996,6 +1018,7 @@ async function filerMayWithdraw(db: Conn, me: Me, r: RequestRow): Promise<boolea
 async function withdrawAsFiler(ctx: WorkCtx, me: Me, r: RequestRow): Promise<void> {
   if (!(await filerMayWithdraw(ctx.tx, me, r))) throw notFound()
   if (!UNDECIDED.includes(r.state)) throw invalidState()
+  await releaseMerged(ctx, r)
   await setState(ctx, r, 'withdrawn', { stateReason: null })
   await notifyRequesters(ctx, r, 'คำขอที่ยื่นแทนคุณถูกถอนแล้ว', '')
 }
@@ -1099,7 +1122,7 @@ export async function joinRequest(ctx: WorkCtx, personId: string, requestId: str
   if (!open) throw invalidState()
   await ctx.tx.insert(requestRequesters).values({ requestId: r.id, personId, role: 'me_too' }).onConflictDoNothing()
   // Phase C (§12.3): joining a request that is work already follows the work item.
-  if (r.state === 'converted' && r.workItemId) await addCoRequesters(ctx.tx, r.workItemId, r.id)
+  if (r.state === 'converted' && r.workItemId && (await isOwnWorkItem(ctx.tx, r.id, r.workItemId))) await addCoRequesters(ctx.tx, r.workItemId, r.id)
   const text = clip(words.trim(), 2000)
   if (text) await ctx.tx.insert(requestMessages).values({ requestId: r.id, kind: 'me_too', text, authorId: personId })
   await ctx.tx.update(requests).set({ updatedAt: new Date() }).where(eq(requests.id, r.id))

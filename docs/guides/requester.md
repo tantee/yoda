@@ -105,7 +105,8 @@ building it*, *Testing*, and *Waiting for you to accept*. Not every request goes
 If the team finds that other people asked for the same thing, it may merge the requests into one. You then follow
 that request (or its work) on **My requests**, marked **Co-requester**, and you are told when it ends. If what is
 being built does not cover what you need, open it and press **Not yet what I need**: say what is missing, and the
-team gets it. **Withdraw** on a request you joined only takes you off it; the others still get theirs.
+team gets it. **Withdraw** on a request you joined only takes you off it; the others still get theirs. If the person
+whose request yours was merged into withdraws theirs, yours goes back to the team on its own, and you are told.
 
 ## Answer a question
 

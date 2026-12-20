@@ -4,7 +4,9 @@ import { and, eq } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { AiGateway } from '../src/ai/gateway.js'
-import { events, notifications, phasePlans, projects, requestRequesters, requests, workItemPhases, workItemRequesters } from '../src/db/schema.js'
+import { attachments, conversations, events, notifications, phasePlans, projects, requestRequesters, requests, workItemPhases, workItemRequesters } from '../src/db/schema.js'
+import { joinRequest } from '../src/requests/service.js'
+import { runWork } from '../src/work/context.js'
 import { LiveBus } from '../src/live/bus.js'
 import { ensureSharedSpace, syncSharedSpace } from '../src/projects/shared-space.js'
 import { textStream } from './ai-mocks.js'
@@ -188,16 +190,32 @@ describe('request triage phase C: co-requesters on work items (§12.3)', () => {
     // Cancelling the work tells the co-requester too.
     expect((await call(pm, 'POST', `/work-items/${conv.workItemId}/cancel`, { reason: 'ไม่ทำแล้ว' })).statusCode).toBe(200)
     expect(await told(nurse2.id)).toContain('คำขอของคุณถูกยกเลิก')
+    // Security review PR #223 L7: closed work takes no more notes.
+    expect((await call(nurse2, 'POST', `/me/requests/${conv.workItemId}/feedback`, { text: 'ยังไม่ตรง' })).json()).toMatchObject({ reason: 'item_closed' })
   })
 
-  it('a request added to existing work brings its requesters along', async () => {
+  // Security review PR #223 M1: another person's work stays hidden from a request attached to it.
+  it('a request added to someone else\'s work does not make its requesters co-requesters; they keep seeing their own request', async () => {
     const p = await project()
-    const a = await file(p, 'งานหลัก', nurse)
+    const a = await file(p, 'งานลับของพยาบาลหนึ่ง HN 123456', nurse)
     const { workItemId } = (await call(pm, 'POST', `/requests/${a.requestId}/convert`, { mode: 'new', templateKey: 'software-change' })).json() as { workItemId: string }
-    const b = await file(p, 'เรื่องเดียวกัน', nurse2)
+    const b = await file(p, 'เรื่องของพยาบาลสอง', nurse2)
     expect((await call(pm, 'POST', `/requests/${b.requestId}/convert`, { mode: 'attach', workItemId })).statusCode).toBe(200)
-    const rows = await app.deps.db.select({ personId: workItemRequesters.personId, from: workItemRequesters.fromRequestId }).from(workItemRequesters).where(eq(workItemRequesters.workItemId, workItemId))
-    expect(rows).toEqual([{ personId: nurse2.id, from: b.requestId }])
+    // A me-too joiner of the attached request does not follow the item either.
+    await runWork(app.deps, { id: nurse3.id, kind: 'person' }, (ctx) => joinRequest(ctx, nurse3.id, b.requestId, 'ฉันด้วย'))
+    const rows = await app.deps.db.select({ personId: workItemRequesters.personId }).from(workItemRequesters).where(eq(workItemRequesters.workItemId, workItemId))
+    expect(rows).toEqual([])
+    for (const who of [nurse2, nurse3]) {
+      const mine = await call(who, 'GET', '/me/requests')
+      expect(mine.statusCode, mine.body).toBe(200)
+      expect(mine.body).not.toContain('งานลับ')
+      expect((mine.json() as MyRequest[]).some((r) => r.workItemId === workItemId)).toBe(false)
+      expect((await call(who, 'GET', `/me/requests/${workItemId}`)).statusCode).toBe(404)
+    }
+    // A me-too joiner of the item's own request does follow it.
+    await runWork(app.deps, { id: nurse3.id, kind: 'person' }, (ctx) => joinRequest(ctx, nurse3.id, a.requestId, 'ฉันด้วย'))
+    const own = await app.deps.db.select({ personId: workItemRequesters.personId }).from(workItemRequesters).where(eq(workItemRequesters.workItemId, workItemId))
+    expect(own).toEqual([{ personId: nurse3.id }])
   })
 })
 
@@ -262,7 +280,7 @@ describe('request triage phase C: convert many (§10, §9.4)', () => {
     expect(ba1.results[0]?.error).toBe('not_found')
   })
 
-  it('one work item with a proposed phase per request, everyone a co-requester; a workflow with no phased step changes nothing', async () => {
+  it('one work item with a proposed phase per request (the other requesters keep their own requests); a workflow with no phased step changes nothing', async () => {
     const p = await project()
     const a = await file(p, 'ระยะ 1: หน้าจอ', nurse)
     const b = await file(p, 'ระยะ 2: รายงาน', nurse2)
@@ -281,7 +299,8 @@ describe('request triage phase C: convert many (§10, §9.4)', () => {
     const phases = await app.deps.db.select().from(workItemPhases).where(eq(workItemPhases.workItemId, workItemId!)).orderBy(workItemPhases.position)
     expect(phases.map((x) => x.title)).toEqual(['ระยะ 1: หน้าจอ', 'ระยะ 2: รายงาน', 'ระยะ 3: แจ้งเตือน'])
     const cos = await app.deps.db.select({ id: workItemRequesters.personId }).from(workItemRequesters).where(eq(workItemRequesters.workItemId, workItemId!))
-    expect(cos.map((x) => x.id).sort()).toEqual([nurse2.id, nurse3.id].sort())
+    // M1: the other requests were attached, so their people are not shown the work item.
+    expect(cos).toEqual([])
   })
 })
 
@@ -417,5 +436,109 @@ describe('request triage phase C: the AI\'s merge and split drafts', () => {
     await app.deps.db.update(projects).set({ noAi: true }).where(eq(projects.id, p))
     expect((await call(ba, 'POST', `/requests/${a.requestId}/split/draft`)).json()).toMatchObject({ reason: 'no_ai' })
     expect(draftCalls).toBe(calls)
+  })
+})
+
+describe('request triage phase C: security review PR #223', () => {
+  it('B1: a split is not undone once a part moved to another project; a triager of one project never merges the other\'s request', async () => {
+    const p = await project()
+    const q = await project('ห้องยา', [[pm, ['PM']], [outsider, ['PM']]])
+    const r = await file(p, 'สองเรื่อง', nurse)
+    const parent = (await call(ba, 'POST', `/requests/${r.requestId}/split`, { parts: [{ title: 'a' }, { title: 'b' }] })).json() as InboxRequest
+    const [part1, part2] = parent.splitInto.map((c) => c.id)
+    expect((await call(pm, 'POST', `/requests/${part1}/move`, { projectId: q })).statusCode).toBe(200)
+    await app.deps.db.insert(requestRequesters).values({ requestId: part1!, personId: nurse2.id, role: 'me_too' })
+    expect((await one(pm, r.requestId)).undoable).toBe(false)
+    for (const who of [ba, pm]) expect((await call(who, 'POST', `/requests/${r.requestId}/unsplit`)).json()).toMatchObject({ reason: 'part_moved' })
+    const moved = await one(outsider, part1!)
+    expect(moved).toMatchObject({ state: 'new', projectId: q })
+    expect(moved.requesters.map((x) => x.name)).toEqual(['พยาบาลหนึ่ง', 'พยาบาลสอง'])
+    // The BA of A cannot reach B's request through a merge either.
+    expect((await call(ba, 'POST', '/requests/merge', { primaryId: part2, otherIds: [part1] })).statusCode).toBe(404)
+    expect((await one(pm, part2!)).requesters.map((x) => x.name)).toEqual(['พยาบาลหนึ่ง'])
+  })
+
+  it('M2: the primary requester withdrawing brings the requests merged into it back to the inbox', async () => {
+    const p = await project()
+    const a = await file(p, 'ขอ eGFR', nurse)
+    const b = await file(p, 'อยากได้ eGFR', nurse2)
+    expect((await call(pm, 'POST', '/requests/merge', { primaryId: a.requestId, otherIds: [b.requestId] })).statusCode).toBe(200)
+    // The requester's own request (filed by them, not for them).
+    await app.deps.db.update(requests).set({ filedBy: null }).where(eq(requests.id, a.requestId))
+    const w = await call(nurse, 'POST', `/me/requests/open/${a.requestId}/withdraw`)
+    expect(w.statusCode, w.body).toBe(200)
+    expect((await one(pm, a.requestId)).state).toBe('withdrawn')
+    const back = await one(pm, b.requestId)
+    expect(back).toMatchObject({ mergedInto: null })
+    expect(['new', 'triaging']).toContain(back.state)
+    expect(back.requesters.map((x) => x.name)).toEqual(['พยาบาลสอง'])
+    const open = (await call(nurse2, 'GET', '/me/requests/open')).json() as { id: string }[]
+    expect(open.map((o) => o.id)).toEqual([b.requestId])
+    expect((await told(nurse2.id)).some((t) => t.includes('ผู้ขอหลักถอนคำขอแล้ว'))).toBe(true)
+    expect((await told(pm.id)).some((t) => t.startsWith('ผู้ขอถอน'))).toBe(true)
+    // The same when the person who filed it for someone withdraws it.
+    const c = await file(p, 'ขอ eGFR อีกที', nurse)
+    const d = await file(p, 'eGFR ด้วย', nurse3)
+    expect((await call(pm, 'POST', '/requests/merge', { primaryId: c.requestId, otherIds: [d.requestId] })).statusCode).toBe(200)
+    expect((await call(dev, 'POST', `/me/requests/open/${c.requestId}/withdraw`)).statusCode).toBe(200)
+    expect(await one(pm, d.requestId)).toMatchObject({ mergedInto: null })
+  })
+
+  it('L1: a request leaves a "do not send to AI" inbox for one that uses the AI only by an admin', async () => {
+    const p = await project()
+    const q = await project('ห้องยา', [[pm, ['PM']]])
+    await app.deps.db.update(projects).set({ noAi: true }).where(eq(projects.id, p))
+    const r = await file(p, 'ห้ามใช้ AI', nurse)
+    expect((await call(pm, 'POST', `/requests/${r.requestId}/move`, { projectId: q })).json()).toMatchObject({ reason: 'no_ai_source' })
+    expect((await one(pm, r.requestId)).projectId).toBe(p)
+    expect((await call(admin, 'POST', `/requests/${r.requestId}/move`, { projectId: q })).statusCode).toBe(200)
+  })
+
+  it('L2: undoing the last merge gives the primary back its own title, summary and levels', async () => {
+    const p = await project()
+    const a = await file(p, 'ขอ eGFR', nurse)
+    const b = await file(p, 'eGFR ของพยาบาลสอง HN 999', nurse2)
+    expect((await call(ba, 'PATCH', `/requests/${a.requestId}`, { impact: 1, urgency: 1 })).statusCode).toBe(200)
+    expect((await call(ba, 'PATCH', `/requests/${b.requestId}`, { impact: 3, urgency: 3 })).statusCode).toBe(200)
+    const before = await one(pm, a.requestId)
+    const merged = (await call(ba, 'POST', '/requests/merge', { primaryId: a.requestId, otherIds: [b.requestId], title: 'eGFR รวม', summary: 'รวม HN 999' })).json() as InboxRequest
+    expect([merged.title, merged.impact, merged.priority]).toEqual(['eGFR รวม', 3, 'urgent'])
+    expect((await call(ba, 'POST', `/requests/${b.requestId}/unmerge`)).statusCode).toBe(200)
+    const after = await one(pm, a.requestId)
+    expect([after.title, after.summary, after.impact, after.urgency, after.priority]).toEqual([before.title, before.summary, before.impact, before.urgency, before.priority])
+  })
+
+  it('L3: the files of a merged request reach the work item too', async () => {
+    const p = await project()
+    const a = await file(p, 'ขอ eGFR', nurse)
+    const b = await file(p, 'อยากได้ eGFR', nurse2)
+    const upload = async (who: Who, name: string) => {
+      const [c] = await app.deps.db.insert(conversations).values({ kind: 'intake', ownerId: who.id, title: 't' }).returning()
+      const [f] = await app.deps.db.insert(attachments).values({ storageKey: `k-${Math.random()}`, fileName: name, contentType: 'text/plain', sizeBytes: 1, uploadedBy: who.id, conversationId: c!.id }).returning()
+      return f!.id
+    }
+    const fa = await upload(nurse, 'a.txt')
+    const fb = await upload(nurse2, 'b.txt')
+    await app.deps.db.update(requests).set({ attachmentIds: [fa] }).where(eq(requests.id, a.requestId))
+    await app.deps.db.update(requests).set({ attachmentIds: [fb] }).where(eq(requests.id, b.requestId))
+    expect((await call(pm, 'POST', '/requests/merge', { primaryId: a.requestId, otherIds: [b.requestId] })).statusCode).toBe(200)
+    const { workItemId } = (await call(pm, 'POST', `/requests/${a.requestId}/convert`, { mode: 'new', templateKey: 'software-change' })).json() as { workItemId: string }
+    const linked = await app.deps.db.select({ name: attachments.fileName }).from(attachments).where(eq(attachments.workItemId, workItemId))
+    expect(linked.map((x) => x.name).sort()).toEqual(['a.txt', 'b.txt'])
+  })
+
+  it('L5: converting many in phases checks rights on every request before anything else', async () => {
+    const p = await project()
+    const other = await project('อีกโครงการ', [[dev, ['DEV']]])
+    const a = await file(p, 'หนึ่ง', nurse)
+    const x = await file(other, 'อื่น', nurse2)
+    const res = await call(pm, 'POST', '/requests/convert-many', { mode: 'phases', requestIds: [a.requestId, x.requestId], title: 'รวม', templateKey: 'software-change' })
+    expect(res.statusCode, res.body).toBe(404)
+  })
+
+  it('L6: a bulk ask costs one ask per ten requests', async () => {
+    const ids = Array.from({ length: 100 }, (_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`)
+    expect((await call(ba, 'POST', '/requests/bulk', { ids, action: { kind: 'ask', question: 'ขอรายละเอียดเพิ่ม' } })).statusCode).toBe(200)
+    expect((await call(ba, 'POST', '/requests/bulk', { ids: ids.slice(0, 1), action: { kind: 'ask', question: 'อีกครั้ง' } })).statusCode).toBe(429)
   })
 })

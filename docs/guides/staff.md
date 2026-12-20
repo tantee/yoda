@@ -1479,16 +1479,18 @@ join it. **Undo merge** on the merged request puts each one back as it was, unti
 
 **Split.** When one request holds several, **More** → **Split** makes two to ten requests of it, each with the
 requesters, files and labels; **Let the AI propose the parts** drafts them. **Undo split** works until a part becomes
-work.
+work or moves to another project.
 
 **Make work from many requests.** Tick requests of one project and press **Make work**: *One work item each* (each
 with its own workflow) or *One work item, a phase each* (one work item whose phase plan has a phase per request, in
 the order you set; a person confirms the plan on the work item, and the workflow needs a step that repeats per
 phase). **Add to this work** next to a possible-duplicate work item adds the request to it.
 
-**Co-requesters.** Everyone who asked for the same thing (merged in, *me too*, or requests made into the same work)
-follows the work item on **My requests** and is told when it ends. The work item page lists them under *Also asked
-by*. A co-requester can press **Not yet what I need**; the project's PMs get it as a note.
+**Co-requesters.** Everyone who asked for the request a work item was made from (merged in, *me too*) follows the
+work item on **My requests** and is told when it ends. The work item page lists them under *Also asked by*. A
+co-requester can press **Not yet what I need** while the work is open; the project's PMs get it as a note. A request
+added to someone else's work (**Add to this work**, or the other requests of a work item with a phase per request)
+does not show that work to its requester: they keep seeing their own request and its state.
 
 **Assign and move.** **More** → **Assign triager** names the person who triages the request (the project's PMs, BAs
 and QCs); they are told, and *Assigned to me* finds it. **More** → **Move to another project** sends it to that

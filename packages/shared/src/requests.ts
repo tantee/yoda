@@ -21,7 +21,7 @@ export const OPEN_REQUEST_STATES = ['new', 'triaging', 'needs_info', 'ready'] as
 export const CLOSED_REQUEST_STATES = ['merged', 'split', 'converted', 'rejected', 'withdrawn'] as const satisfies readonly RequestState[]
 
 /** Where a request came from (filters and reports). `migrated`: a pending create_work_item proposal moved in by 1.90.0. */
-export const RequestSource = z.enum(['chat', 'line', 'telegram', 'bot', 'tester', 'discussion', 'meeting', 'agent', 'gitlab', 'manual', 'migrated', 'project'])
+export const RequestSource = z.enum(['chat', 'line', 'telegram', 'bot', 'tester', 'discussion', 'meeting', 'agent', 'gitlab', 'manual', 'migrated', 'project', 'github'])
 export type RequestSource = z.infer<typeof RequestSource>
 
 /** D17: a rejected request may be reopened for 30 days; a deferral is at most 6 months ahead. */

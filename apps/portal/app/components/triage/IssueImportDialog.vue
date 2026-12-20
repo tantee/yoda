@@ -114,7 +114,7 @@ const skippedCount = computed(() => result.value?.results.filter(r => r.skipped)
               {{ i.imported.requestNumber ? t('triage.c.import.asRequest', { number: requestLabel(i.imported.requestNumber) }) : t('triage.c.import.asWork') }}
             </span>
           </span>
-          <a :href="i.url" target="_blank" rel="noopener" class="text-caption" @click.stop>{{ t('triage.c.import.open') }}</a>
+          <a v-if="i.url" :href="i.url" target="_blank" rel="noopener" class="text-caption" @click.stop>{{ t('triage.c.import.open') }}</a>
         </label>
       </div>
       <div v-if="page > 1 || more" class="d-flex align-center ga-2">

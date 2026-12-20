@@ -12,6 +12,7 @@ import {
   type RequestPart,
   type RequestState,
 } from '@yoda/shared'
+import { randomUUID } from 'node:crypto'
 import { and, asc, eq, inArray, sql } from 'drizzle-orm'
 import { HttpError, invalidState, notFound, projectRequired } from '../auth/plugin.js'
 import type { Tx } from '../db/client.js'
@@ -94,8 +95,22 @@ export async function mergeRequests(ctx: WorkCtx, me: Me, input: RequestMerge): 
   const had = new Set(await requesterIds(tx, primary.id))
   const labels = [...primary.labelIds]
   const files = [...primary.attachmentIds]
+  // §9.1: the highest priority of them all; impact and urgency the highest given, so the matrix agrees.
+  const all = [primary, ...others]
+  const levels = (k: 'impact' | 'urgency') => {
+    const v = all.map((r) => r[k]).filter((x): x is number => x !== null)
+    return v.length ? Math.max(...v) : null
+  }
+  const impact = levels('impact')
+  const urgency = levels('urgency')
+  const priority = primary.priorityOverride ? primary.priority : impact !== null && urgency !== null ? matrixPriority(impact, urgency) : highest(all.map((r) => r.priority))
+  const snapshot = {
+    mergeId: randomUUID(),
+    before: { title: primary.title, summary: primary.summary, impact: primary.impact, urgency: primary.urgency, priority: primary.priority },
+    after: { title: input.title ?? primary.title, summary: input.summary ?? primary.summary, impact, urgency, priority },
+  }
   for (const o of others) {
-    const undo: RequestMergeUndo = { fromState: o.state, deferUntil: o.deferUntil, stateReason: o.stateReason, requesters: [], attachmentIds: [], labelIds: [] }
+    const undo: RequestMergeUndo = { fromState: o.state, deferUntil: o.deferUntil, stateReason: o.stateReason, requesters: [], attachmentIds: [], labelIds: [], primary: snapshot }
     const theirs = await tx.select({ id: requestRequesters.personId }).from(requestRequesters).where(eq(requestRequesters.requestId, o.id)).orderBy(asc(requestRequesters.addedAt))
     for (const { id } of theirs) {
       if (had.has(id)) continue
@@ -115,15 +130,6 @@ export async function mergeRequests(ctx: WorkCtx, me: Me, input: RequestMerge): 
     }
     await setState(ctx, o, 'merged', { mergedIntoId: primary.id, mergeUndo: undo, deferUntil: null, stateReason: null }, null)
   }
-  // §9.1: the highest priority of them all; impact and urgency the highest given, so the matrix agrees.
-  const all = [primary, ...others]
-  const levels = (k: 'impact' | 'urgency') => {
-    const v = all.map((r) => r[k]).filter((x): x is number => x !== null)
-    return v.length ? Math.max(...v) : null
-  }
-  const impact = levels('impact')
-  const urgency = levels('urgency')
-  const priority = primary.priorityOverride ? primary.priority : impact !== null && urgency !== null ? matrixPriority(impact, urgency) : highest(all.map((r) => r.priority))
   const set: Partial<typeof requests.$inferInsert> = {
     labelIds: labels,
     attachmentIds: files,
@@ -173,9 +179,20 @@ export async function unmergeRequest(ctx: WorkCtx, me: Me, id: string): Promise<
   const primary = rows.get(peek.into)!
   await requireAccess(tx, me, r, 'triage')
   await requireAccess(tx, me, primary, 'triage')
-  const undo = r.mergeUndo
-  if (r.state !== 'merged' || !undo || r.mergedIntoId !== primary.id) throw invalidState()
+  if (r.state !== 'merged' || !r.mergeUndo || r.mergedIntoId !== primary.id) throw invalidState()
   if (!UNDECIDED.includes(primary.state)) throw invalidState('primary_decided')
+  await restoreMerged(ctx, r, primary)
+  await notifyRequesters(ctx, r, 'คำขอของคุณถูกแยกออกมาพิจารณาต่างหากอีกครั้ง', `${requestLabel(r.number)}`)
+}
+
+/**
+ * The undo itself (both rows locked; rights checked by the caller): `r` comes back as it was, the people, files and
+ * labels it brought leave the primary, and when it is the last request of its merge the primary's own title, summary,
+ * impact, urgency and priority come back where the merge's values are still there.
+ */
+async function restoreMerged(ctx: WorkCtx, r: RequestRow, primary: RequestRow): Promise<void> {
+  const { tx } = ctx
+  const undo = r.mergeUndo!
   // People who came with another request still merged into the primary stay on it.
   const siblings = await tx
     .select({ personId: requestRequesters.personId })
@@ -185,14 +202,32 @@ export async function unmergeRequest(ctx: WorkCtx, me: Me, id: string): Promise<
   const stay = new Set(siblings.map((s) => s.personId))
   const leave = undo.requesters.filter((p) => !stay.has(p))
   if (leave.length) await tx.delete(requestRequesters).where(and(eq(requestRequesters.requestId, primary.id), inArray(requestRequesters.personId, leave), eq(requestRequesters.role, 'merged')))
-  await tx
-    .update(requests)
-    .set({
-      attachmentIds: primary.attachmentIds.filter((f) => !undo.attachmentIds.includes(f)),
-      labelIds: primary.labelIds.filter((l) => !undo.labelIds.includes(l)),
-      updatedAt: new Date(),
-    })
-    .where(eq(requests.id, primary.id))
+  const [now] = await tx.select().from(requests).where(eq(requests.id, primary.id))
+  const set: Partial<typeof requests.$inferInsert> = {
+    attachmentIds: now!.attachmentIds.filter((f) => !undo.attachmentIds.includes(f)),
+    labelIds: now!.labelIds.filter((l) => !undo.labelIds.includes(l)),
+    updatedAt: new Date(),
+  }
+  const snap = undo.primary
+  if (snap) {
+    const rest = await tx
+      .select({ undo: requests.mergeUndo })
+      .from(requests)
+      .where(and(eq(requests.mergedIntoId, primary.id), eq(requests.state, 'merged'), sql`${requests.id} <> ${r.id}`))
+    if (!rest.some((x) => x.undo?.primary?.mergeId === snap.mergeId)) {
+      const { before, after } = snap
+      if (now!.title === after.title) set.title = before.title
+      if (now!.summary === after.summary) set.summary = before.summary
+      if (now!.impact === after.impact) set.impact = before.impact
+      if (now!.urgency === after.urgency) set.urgency = before.urgency
+      if (now!.priority === after.priority && !now!.priorityOverride) set.priority = before.priority as Priority
+      if (set.title !== undefined || set.summary !== undefined) {
+        set.workingText = null
+        ctx.jobs.push({ name: 'request-suggest', id: primary.id })
+      }
+    }
+  }
+  await tx.update(requests).set(set).where(eq(requests.id, primary.id))
   // Back where it was; a deferral whose date passed meanwhile is triaged again.
   const back = undo.fromState === 'deferred' && (!undo.deferUntil || undo.deferUntil <= today()) ? 'triaging' : undo.fromState
   await setState(ctx, r, back as RequestState, {
@@ -204,7 +239,32 @@ export async function unmergeRequest(ctx: WorkCtx, me: Me, id: string): Promise<
   const projectId = await inboxProject(tx, primary.projectId)
   if (projectId) await recordEvent(ctx, { type: 'request.unmerged', projectId, workItemId: null, taskId: null, requestId: primary.id, payload: { requestId: primary.id, from: r.id, number: r.number } })
   ctx.jobs.push({ name: 'request-suggest', id: r.id })
-  await notifyRequesters(ctx, r, 'คำขอของคุณถูกแยกออกมาพิจารณาต่างหากอีกครั้ง', `${requestLabel(r.number)}`)
+}
+
+/**
+ * The primary leaves the inbox without a decision of the team (its requester withdrew it): the requests merged into it
+ * come back on their own, so one requester never takes the others' asks along (M2 of the PR #223 review). Their
+ * requesters and the triagers are told.
+ */
+export async function releaseMerged(ctx: WorkCtx, primary: RequestRow): Promise<void> {
+  const { tx } = ctx
+  const kids = await tx.select({ id: requests.id }).from(requests).where(and(eq(requests.mergedIntoId, primary.id), eq(requests.state, 'merged')))
+  if (!kids.length) return
+  const back: number[] = []
+  for (const k of kids) {
+    const r = await lockRequest(tx, k.id)
+    if (r.state !== 'merged' || !r.mergeUndo || r.mergedIntoId !== primary.id) continue
+    await restoreMerged(ctx, r, primary)
+    back.push(r.number)
+    await notifyRequesters(ctx, r, 'ผู้ขอหลักถอนคำขอแล้ว คำขอของคุณกลับมารอทีมพิจารณาต่างหาก', requestLabel(r.number))
+  }
+  if (!back.length) return
+  const projectId = await inboxProject(tx, primary.projectId)
+  if (!projectId) return
+  const link = await inboxLink(tx, primary)
+  for (const personId of await triagers(ctx, projectId)) {
+    await notify(ctx, { personId, kind: 'proposal_pending', title: `ผู้ขอถอน ${requestLabel(primary.number)} คำขอที่รวมไว้กลับมารอคัดแยก`, body: back.map(requestLabel).join(', '), link, dedupeKey: `request:${primary.id}:released` })
+  }
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -275,6 +335,13 @@ export async function unsplitRequest(ctx: WorkCtx, me: Me, id: string): Promise<
   await requireAccess(tx, me, r, 'triage')
   if (r.state !== 'split' || !kids.length) throw invalidState()
   const children = kids.map((k) => rows.get(k.id)!)
+  // A part moved to another inbox since belongs to that inbox's team: undoing the split would take it (and the people
+  // who joined it there) back without them, so it is refused; every part must also be the caller's to triage.
+  if (children.some((c) => c.projectId !== r.projectId)) throw bad('part_moved')
+  for (const c of children) {
+    requireOwn(c)
+    await requireAccess(tx, me, c, 'triage')
+  }
   if (children.some((c) => !UNDECIDED.includes(c.state))) throw invalidState('part_decided')
   const had = new Set(await requesterIds(tx, r.id))
   for (const c of children) {
@@ -314,12 +381,23 @@ export async function moveRequest(ctx: WorkCtx, me: Me, id: string, toProjectId:
   if (target.status !== 'active') throw invalidState()
   const fromInbox = await inboxProject(tx, r.projectId)
   if (fromInbox === target.id) throw bad('already_there')
+  // The requester filed it into an inbox that keeps its text from the AI: it is not moved where the AI would read it
+  // (an admin may, deciding for the department).
+  const ai = await tx.select({ id: projects.id, noAi: projects.noAi }).from(projects).where(inArray(projects.id, [fromInbox, target.id].filter((x): x is string => !!x)))
+  const noAiOf = (pid: string | null) => !pid || ai.find((x) => x.id === pid)?.noAi !== false
+  if (noAiOf(fromInbox) && !noAiOf(target.id) && !me.isAdmin) throw bad('no_ai_source')
   const labels = await usableLabelIds(tx, target.id, r.labelIds)
   await tx
     .update(requests)
     .set({ projectId: target.id, labelIds: labels, streamId: null, triagerId: null, aiSuggestion: null, workingText: null, updatedAt: new Date() })
     .where(eq(requests.id, r.id))
-  await tx.update(requests).set({ projectId: target.id }).where(and(eq(requests.mergedIntoId, r.id), eq(requests.state, 'merged')))
+  // The requests merged into it go along; labels of the old project are dropped from them and from what their undo
+  // would give back.
+  const merged = await tx.select().from(requests).where(and(eq(requests.mergedIntoId, r.id), eq(requests.state, 'merged')))
+  for (const m of merged) {
+    const undo = m.mergeUndo ? { ...m.mergeUndo, labelIds: await usableLabelIds(tx, target.id, m.mergeUndo.labelIds) } : null
+    await tx.update(requests).set({ projectId: target.id, labelIds: await usableLabelIds(tx, target.id, m.labelIds), mergeUndo: undo }).where(eq(requests.id, m.id))
+  }
   await tx.delete(requestLinks).where(eq(requestLinks.requestId, r.id))
   ctx.jobs.push({ name: 'request-suggest', id: r.id })
   const payload = { requestId: r.id, number: r.number, from: fromInbox, to: target.id }
@@ -459,6 +537,8 @@ async function convertPhases(ctx: WorkCtx, me: Me, input: Extract<RequestConvert
   if (new Set(input.requestIds).size !== input.requestIds.length) throw bad('duplicate_ids')
   const rows = await lockAll(tx, input.requestIds)
   const first = rows.get(input.requestIds[0]!)!
+  // Rights on every request before anything about its shape is told (security review PR #223 L5).
+  for (const r of rows.values()) await requireAccess(tx, me, r, r.projectId ? 'decide' : 'triage')
   for (const r of rows.values()) {
     requireOwn(r)
     if (r.projectId !== first.projectId) throw bad('other_inbox')

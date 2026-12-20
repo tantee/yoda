@@ -1,6 +1,6 @@
 import type { Me } from '@yoda/shared'
 import { and, eq, gt, sql } from 'drizzle-orm'
-import { HttpError, notFound } from '../auth/plugin.js'
+import { HttpError, invalidState, notFound } from '../auth/plugin.js'
 import { events, workItemRequesters, workItems } from '../db/schema.js'
 import { notify, projectPms } from '../notifications/service.js'
 import { recordEvent, type WorkCtx } from '../work/context.js'
@@ -16,11 +16,13 @@ export const FEEDBACK_PER_DAY = 3
 export async function requesterFeedback(ctx: WorkCtx, me: Me, workItemId: string, text: string): Promise<void> {
   const { tx } = ctx
   const [row] = await tx
-    .select({ id: workItems.id, projectId: workItems.projectId, title: workItems.title })
+    .select({ id: workItems.id, projectId: workItems.projectId, title: workItems.title, state: workItems.state })
     .from(workItemRequesters)
     .innerJoin(workItems, eq(workItems.id, workItemRequesters.workItemId))
     .where(and(eq(workItemRequesters.workItemId, workItemId), eq(workItemRequesters.personId, me.id)))
   if (!row) throw notFound()
+  // Closed work takes no more notes (security review PR #223 L7): a new need is a new request.
+  if (row.state === 'done' || row.state === 'cancelled') throw invalidState('item_closed')
   const [{ n }] = (await tx
     .select({ n: sql<number>`count(*)::int` })
     .from(events)

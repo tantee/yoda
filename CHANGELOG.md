@@ -9,21 +9,26 @@ as a GitHub Release, and the version without the `v` is the image tag a host run
 **Request triage, phase C: one request from many, many from one, and the inbox across projects**
 ([design](docs/design/request-triage.md), sections 9–12 and 14, as approved in #174). Migration
 `0121_request_triage_c` (tables `work_item_requesters` and `request_views`, `requests.merge_undo` and
-`requests.triager_id`, with a backfill of the people of requests already made into work); no runner change.
+`requests.triager_id`, with a backfill of the *me too* people of requests already made into their own work item;
+`requests_issue_idx` is unique; request source `github`); no runner change.
 
 - **Merge and undo.** Tick two or more requests of one inbox (or *Merge* on a possible duplicate) and pick the one
   that keeps its number; the AI can draft one title and summary that keeps what each request adds (draft model, on
   demand). The others close as merged into it: their requesters follow it as co-requesters, their files and labels
   join it, impact and urgency become the highest. *Undo merge* puts each one back as it was until the merged request
-  becomes work (`422 primary_decided`). `POST /requests/merge`, `/requests/merge/draft`, `/requests/:id/unmerge`;
+  becomes work (`422 primary_decided`); undoing the last one also gives the request back its own title, summary,
+impact, urgency and priority. If the requester of the request it was merged into withdraws, each merged request
+comes back to the inbox with its own people, who are told. `POST /requests/merge`, `/requests/merge/draft`, `/requests/:id/unmerge`;
   events `request.merged`, `request.unmerged`.
 - **Split and undo.** One request becomes two to ten, each with the requesters, files and labels; the AI can propose
-  the parts. *Undo split* works until a part becomes work. `POST /requests/:id/split`, `/split/draft`, `/unsplit`;
+  the parts. *Undo split* works until a part becomes work or moves to another project (`422 part_moved`). `POST /requests/:id/split`, `/split/draft`, `/unsplit`;
   events `request.split`, `request.unsplit`.
-- **Co-requesters.** Everyone who asked (merged in, *me too*, the requesters of other requests made into the same
-  work) follows the work item on *My requests* with a co-requester tag, is told when it ends, and may say *not yet
+- **Co-requesters.** Everyone who asked for the request a work item was made from (merged in, *me too*) follows the
+  work item on *My requests* with a co-requester tag, is told when it ends, and may say *not yet
   what I need* (a note to the PMs, three a day; `POST /me/requests/:id/feedback`, event
-  `work_item.requester_feedback`). A co-requester who withdraws only leaves; the original requester's withdraw tells
+  `work_item.requester_feedback`; not on finished or cancelled work, `422 item_closed`). A request added to someone
+  else's work (*Add to this work*, or the other requests of a phased work item) still does not show that work to its
+  people: they see their own request and its state. A co-requester who withdraws only leaves; the original requester's withdraw tells
   the others. The work item page lists them.
 - **Many requests into work.** *Make work* on ticked requests of one project: one work item each, each with its own
   workflow, or one work item with a phase per request (a proposed phase plan a person confirms; the workflow needs a
@@ -34,10 +39,11 @@ as a GitHub Release, and the version without the `v` is the image tag a host run
   `POST /requests/:id/triage`.
 - **Bulk actions.** Tick up to 100 requests: labels, category, impact and urgency, priority, accept the AI's
   suggestion, assign a triager, ready, ask, defer, park, reject, move. Each request is changed on its own and the
-  answer lists the ones that were not (`POST /requests/bulk`).
+  answer lists the ones that were not (`POST /requests/bulk`). A bulk *ask* counts as one ask per ten requests.
 - **Assign and move.** A request can have the person who triages it (the project's PMs, BAs and QCs;
   `POST /requests/:id/assign`, event `request.assigned`, `GET /projects/:id/triagers`) and can move to another
-  project's inbox by someone who triages both (`POST /requests/:id/move`, event `request.moved`).
+  project's inbox by someone who triages both (`POST /requests/:id/move`, event `request.moved`); out of a
+  *do not send to AI* inbox into one that uses the AI only by an admin (`422 no_ai_source`).
 - **The inbox across projects** (*Request inbox*, `/inbox`, staff): the requests of every inbox you may read, at most
   500 newest, with the same list, board, matrix, filters and bulk actions; what you may do with each request is its
   own project's (`GET /inbox`).
@@ -45,8 +51,10 @@ as a GitHub Release, and the version without the `v` is the image tag a host run
   possible duplicates, unconfirmed AI suggestions and waiting time; a view keeps them with the layout, yours or shared
   with the project by its PM (`/request-views`, at most 30 each).
 - **GitLab and GitHub issues into the inbox.** *Import issues* on the project's Requests tab lists the open issues of
-  a linked repository; the ticked ones become requests (source `gitlab`, never twice, never one a work item already
-  links), and the triagers get one notification. `GET /projects/:id/repos/:repoId/issues`,
+  a linked repository (a GitHub search keeps to that repository: qualifiers such as `repo:` are dropped); the
+  ticked ones become requests (source `gitlab` or `github`, never twice, never one a work item already
+  links), and the triagers get one notification. Listing is limited to 30 a minute and importing to 5 a minute per
+  person. `GET /projects/:id/repos/:repoId/issues`,
   `POST /projects/:id/import-issues-to-inbox`.
 
 Not in this release: the Yoda Tester defect inbox with its extension update, and splitting a request straight into

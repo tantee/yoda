@@ -1,5 +1,5 @@
 {
-  "id": "2f595cdb-2499-4c99-97de-16e607886d97",
+  "id": "04443f4b-e378-4c10-9da2-5d337e69da94",
   "prevId": "54761b83-a48b-4557-99c5-e3b001cfd75d",
   "version": "7",
   "dialect": "postgresql",
@@ -23578,7 +23578,7 @@
               "nulls": "last"
             }
           ],
-          "isUnique": false,
+          "isUnique": true,
           "where": "\"requests\".\"source_ref\" ? 'issue'",
           "concurrently": false,
           "method": "btree",
@@ -23696,7 +23696,7 @@
         },
         "requests_source_check": {
           "name": "requests_source_check",
-          "value": "\"requests\".\"source\" in ('chat', 'line', 'telegram', 'bot', 'tester', 'discussion', 'meeting', 'agent', 'gitlab', 'manual', 'migrated', 'project')"
+          "value": "\"requests\".\"source\" in ('chat', 'line', 'telegram', 'bot', 'tester', 'discussion', 'meeting', 'agent', 'gitlab', 'manual', 'migrated', 'project', 'github')"
         },
         "requests_priority_check": {
           "name": "requests_priority_check",

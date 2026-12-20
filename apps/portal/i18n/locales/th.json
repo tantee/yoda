@@ -12814,7 +12814,8 @@
       "gitlab": "GitLab issue",
       "manual": "บันทึกเอง",
       "migrated": "ข้อเสนอเดิม",
-      "project": "โครงการอื่น"
+      "project": "โครงการอื่น",
+      "github": "GitHub issue"
     },
     "sourceIcon": {
       "chat": "message-text-outline",
@@ -12828,7 +12829,8 @@
       "gitlab": "gitlab",
       "manual": "pencil-outline",
       "migrated": "swap-horizontal",
-      "project": "transit-connection-variant"
+      "project": "transit-connection-variant",
+      "github": "github"
     },
     "errors": {
       "triageRequired": "โครงการนี้ส่งคำขอเข้ากล่องคำขอก่อน กรุณาส่งเป็นคำขอ",
@@ -12846,7 +12848,10 @@
       "aiUnavailable": "AI ร่างให้ไม่ได้ในตอนนี้ เขียนเองหรือลองใหม่",
       "triageOff": "กล่องคำขอของโครงการนี้ปิดอยู่ เปิดการคัดแยกคำขอก่อน",
       "tooManyViews": "คุณมีมุมมองที่บันทึกไว้ครบ 30 แล้ว ลบอันเก่าก่อน",
-      "alreadyThere": "คำขออยู่ในโครงการนั้นอยู่แล้ว"
+      "alreadyThere": "คำขออยู่ในโครงการนั้นอยู่แล้ว",
+      "partMoved": "มีส่วนที่แยกไปถูกย้ายไปโครงการอื่นแล้ว จึงยกเลิกการแยกจากที่นี่ไม่ได้",
+      "noAiSource": "กล่องคำขอนี้ห้ามใช้ AI เฉพาะผู้ดูแลระบบย้ายไปกล่องที่ใช้ AI ได้",
+      "itemClosed": "งานนี้ปิดแล้ว ถ้ามีเรื่องใหม่ กรุณาส่งคำขอใหม่"
     },
     "setting": {
       "label": "การคัดแยกคำขอ",

@@ -1,6 +1,6 @@
 import type { InboxRequest, IssueInboxImported, Repo, RepoIssuePage } from '@yoda/shared'
 import type { FastifyInstance } from 'fastify'
-import { eq } from 'drizzle-orm'
+import { eq, sql } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { notifications, projects } from '../src/db/schema.js'
 import { GitLabClient } from '../src/gitlab/client.js'
@@ -81,6 +81,18 @@ describe('request triage phase C: issues into the inbox (D12)', () => {
     const p1 = (await call(dev, 'GET', `/projects/${projectId}/repos/${repo.id}/issues`)).json() as RepoIssuePage
     expect(p1.items.find((i) => i.number === 5)?.imported).toMatchObject({ requestNumber: req.number })
     expect(p1.items.find((i) => i.number === 9)?.imported?.workItemId).toBeTruthy()
+  })
+
+  // Security review PR #223 L4.
+  it('is rate limited per person, and the "never twice" index is unique', async () => {
+    fake.seedIssue(11, { title: 'หนึ่ง', description: '' })
+    const codes: number[] = []
+    for (let i = 0; i < 6; i++) codes.push((await call(dev, 'POST', `/projects/${projectId}/import-issues-to-inbox`, { repoId: repo.id, numbers: [1] })).statusCode)
+    expect(codes).toEqual([200, 200, 200, 200, 200, 429])
+    // Someone else still may.
+    expect((await call(pm, 'POST', `/projects/${projectId}/import-issues-to-inbox`, { repoId: repo.id, numbers: [1] })).statusCode).toBe(200)
+    const [idx] = await app.deps.db.execute<{ def: string }>(sql`select indexdef as def from pg_indexes where indexname = 'requests_issue_idx'`)
+    expect(idx?.def).toMatch(/^CREATE UNIQUE INDEX/)
   })
 
   it('needs the project to triage requests', async () => {

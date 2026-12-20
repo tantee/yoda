@@ -222,8 +222,9 @@ export function inboxRoutes(app: FastifyInstance, now: () => number = Date.now):
   app.post('/requests/bulk', async (request) => {
     requireStaff(request)
     const body = RequestBulk.parse(request.body)
-    // One question to each requester is one ask of the person, as in the panel.
-    if (body.action.kind === 'ask') limit(asking, request.me)
+    // A question to many requesters costs one ask per ten requests (security review PR #223 L6): up to 100 at once
+    // is a whole minute's asks.
+    if (body.action.kind === 'ask') for (let i = 0; i < Math.ceil(body.ids.length / 10); i++) limit(asking, request.me)
     return RequestBulkResult.parse(await bulkAction(app.deps, request.me, body))
   })
 

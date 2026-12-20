@@ -1,11 +1,12 @@
 import { GitLabStatus, IssueImport, IssueInboxImport, RepoDevProfileInput, RepoRoleInput, RepoLink, WorkItemCreate, WorkItemReposPut } from '@yoda/shared'
 import { and, eq, inArray, isNotNull, notInArray, sql } from 'drizzle-orm'
-import type { FastifyInstance } from 'fastify'
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { z } from 'zod'
 import { forbidden, gitlabNotConnected, HttpError, invalidState, issueNotFound, notFound, repoNotFound, requireAdmin, requireStaff } from '../auth/plugin.js'
 import { codeHostConnections, gitlabSettings, projectRepos, projects, workItemRepos, workItems } from '../db/schema.js'
 import { HostError } from '../code-hosts/host.js'
 import { OutboundError } from '../settings/outbound.js'
+import { RateLimiter } from '../settings/rate-limit.js'
 import { latestMergedMrs } from '../gitlab/effects.js'
 import { importedText } from '../gitlab/import.js'
 import { devStarted, listProjectRepos, repoHasIssues, toRepo, workItemCode } from '../gitlab/repos.js'
@@ -60,6 +61,17 @@ export function hostFailure(err: unknown): string {
 
 export function gitlabRoutes(app: FastifyInstance): void {
   const db = () => app.deps.db
+  // Listing and importing issues call the code host (an import up to 50 times): per person, so no one uses up the
+  // connection's API quota for everyone (security review PR #223 L4).
+  const issueListLimit = new RateLimiter([{ max: 30, windowMs: 60_000 }])
+  const issueImportLimit = new RateLimiter([{ max: 5, windowMs: 60_000 }, { max: 30, windowMs: 3_600_000 }])
+  function limit(limiter: RateLimiter, request: FastifyRequest, reply: FastifyReply) {
+    const r = limiter.take(request.me.id)
+    if (!r.ok) {
+      reply.header('retry-after', String(r.retryAfter))
+      throw new HttpError(429, { error: 'rate_limited', retryAfter: r.retryAfter })
+    }
+  }
 
   app.post(
     '/gitlab/webhook',
@@ -367,8 +379,9 @@ export function gitlabRoutes(app: FastifyInstance): void {
    * Request triage phase C (1.113.0, D12): open issues of one of the project's repositories, 20 a page, with what Yoda
    * already has of each (the request it was imported as, the work item that links it). Members of the project.
    */
-  app.get('/projects/:id/repos/:repoId/issues', async (request) => {
+  app.get('/projects/:id/repos/:repoId/issues', async (request, reply) => {
     requireStaff(request)
+    limit(issueListLimit, request, reply)
     const { id, repoId } = RepoParams.parse(request.params)
     const q = z.object({ search: z.string().max(200).default(''), page: z.coerce.number().int().min(1).max(50).default(1) }).parse(request.query ?? {})
     const me = request.me
@@ -387,8 +400,9 @@ export function gitlabRoutes(app: FastifyInstance): void {
   })
 
   /** D12 "นำเข้าเป็นคำขอ": one request per issue in the project's inbox (never twice, never one a work item has). */
-  app.post('/projects/:id/import-issues-to-inbox', async (request) => {
+  app.post('/projects/:id/import-issues-to-inbox', async (request, reply) => {
     requireStaff(request)
+    limit(issueImportLimit, request, reply)
     const { id } = IdParams.parse(request.params)
     const { repoId, numbers } = IssueInboxImport.parse(request.body)
     const me = request.me
@@ -409,7 +423,7 @@ export function gitlabRoutes(app: FastifyInstance): void {
         }
       }
     }
-    return runWork(app.deps, { id: me.id, kind: 'person' }, (ctx) => importIssuesToInbox(ctx, me, id, { id: repo.id, path: repo.pathWithNamespace }, fetched))
+    return runWork(app.deps, { id: me.id, kind: 'person' }, (ctx) => importIssuesToInbox(ctx, me, id, { id: repo.id, path: repo.pathWithNamespace, host: host.type }, fetched))
   })
 
   app.get('/work-items/:id/code', async (request) => {

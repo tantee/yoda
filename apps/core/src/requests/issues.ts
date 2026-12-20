@@ -1,8 +1,8 @@
 import { IssueInboxImported, RepoIssuePage, type Me } from '@yoda/shared'
 import { and, eq, inArray, sql } from 'drizzle-orm'
-import { invalidState, notFound } from '../auth/plugin.js'
+import { invalidState, notFound, repoNotFound } from '../auth/plugin.js'
 import type { Db, Tx } from '../db/client.js'
-import { requests, workItemRepos } from '../db/schema.js'
+import { projectRepos, requests, workItemRepos } from '../db/schema.js'
 import type { HostIssue } from '../code-hosts/host.js'
 import { importedText } from '../gitlab/import.js'
 import { notify } from '../notifications/service.js'
@@ -33,9 +33,12 @@ export async function importedIssues(db: Db | Tx, repoId: string, numbers: numbe
   return out
 }
 
+/** Only a web link is shown as one (security review PR #223 L7): anything else from the host becomes no link. */
+export const webUrl = (url: string): string => (/^https?:\/\//i.test(url) ? url : '')
+
 export async function issuePage(db: Db, repoId: string, page: { items: HostIssue[]; more: boolean }): Promise<RepoIssuePage> {
   const have = await importedIssues(db, repoId, page.items.map((i) => i.number))
-  return RepoIssuePage.parse({ items: page.items.map((i) => ({ number: i.number, title: i.title, url: i.url, imported: have.get(i.number) ?? null })), more: page.more })
+  return RepoIssuePage.parse({ items: page.items.map((i) => ({ number: i.number, title: i.title, url: webUrl(i.url), imported: have.get(i.number) ?? null })), more: page.more })
 }
 
 /**
@@ -47,12 +50,15 @@ export async function importIssuesToInbox(
   ctx: WorkCtx,
   me: Me,
   projectId: string,
-  repo: { id: string; path: string },
+  repo: { id: string; path: string; host: 'gitlab' | 'github' },
   issues: { number: number; issue: HostIssue | null }[],
 ): Promise<IssueInboxImported> {
   const { tx } = ctx
   await lockProject(tx, projectId)
   if (!(await requestAccess(tx, me, projectId)).see) throw notFound()
+  // The repo may have been unlinked while its issues were fetched (security review PR #223 L4).
+  const [still] = await tx.select({ id: projectRepos.id }).from(projectRepos).where(and(eq(projectRepos.id, repo.id), eq(projectRepos.projectId, projectId)))
+  if (!still) throw repoNotFound()
   if (!(await triageOn(tx, projectId))) throw invalidState('triage_off')
   const have = await importedIssues(tx, repo.id, issues.map((i) => i.number))
   const results: IssueInboxImported['results'] = []
@@ -70,7 +76,7 @@ export async function importIssuesToInbox(
     const text = importedText({ title: issue.title, description: issue.body, web_url: issue.url, iid: issue.number }, repo.path)
     const r = await fileRequest(
       ctx,
-      { projectId, title: text.title, summary: text.description, source: 'gitlab', sourceRef: { issue: { repoId: repo.id, number, url: issue.url.slice(0, 2000) } }, requesterId: me.id, filedBy: me.id },
+      { projectId, title: text.title, summary: text.description, source: repo.host, sourceRef: { issue: { repoId: repo.id, number, url: webUrl(issue.url).slice(0, 2000) } }, requesterId: me.id, filedBy: me.id },
       { quiet: true },
     )
     have.set(number, { requestNumber: r.number, workItemId: null })

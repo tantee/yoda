@@ -12814,7 +12814,8 @@
       "gitlab": "GitLab issue",
       "manual": "Entered by hand",
       "migrated": "Earlier proposal",
-      "project": "Another project"
+      "project": "Another project",
+      "github": "GitHub issue"
     },
     "sourceIcon": {
       "chat": "message-text-outline",
@@ -12828,7 +12829,8 @@
       "gitlab": "gitlab",
       "manual": "pencil-outline",
       "migrated": "swap-horizontal",
-      "project": "transit-connection-variant"
+      "project": "transit-connection-variant",
+      "github": "github"
     },
     "errors": {
       "triageRequired": "In this project, requests go to the inbox first. Send it as a request.",
@@ -12846,7 +12848,10 @@
       "aiUnavailable": "The AI could not draft it right now. Write it yourself or try again",
       "triageOff": "This project's inbox is off. Turn request triage on first",
       "tooManyViews": "You already have 30 saved views. Delete one first",
-      "alreadyThere": "The request is already in that project"
+      "alreadyThere": "The request is already in that project",
+      "partMoved": "One of the parts was moved to another project, so the split can no longer be undone here",
+      "noAiSource": "This request's inbox says no AI. Only an admin can move it to an inbox that uses the AI",
+      "itemClosed": "This work is closed. For something new, send a new request"
     },
     "setting": {
       "label": "Request triage",
