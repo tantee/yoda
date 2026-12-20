@@ -270,7 +270,45 @@ export const people = pgTable('people', {
   skills: text('skills').array().notNull().default(sql`'{}'::text[]`),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   lastSeenAt: timestamp('last_seen_at', { withTimezone: true }).notNull().defaultNow(),
+  /**
+   * The first sign-in to Yoda; null for a person an admin added with a Yoda record (Admin → People → เพิ่มบุคลากร,
+   * 1.105.0) who has not signed in yet.
+   */
+  firstSignInAt: timestamp('first_sign_in_at', { withTimezone: true }),
+  /** The admin who added the person's account from Yoda (null: the person signed in first, or was added elsewhere). */
+  addedBy: uuid('added_by').references((): AnyPgColumn => people.id, { onDelete: 'set null' }),
+  /**
+   * Turned off from Admin → People (1.105.0): Yoda refuses the person everywhere it would accept them (a Keycloak
+   * token still within its minutes, Yoda Reporter, calendar feed links, runners, LINE and Telegram chat), not only at
+   * Keycloak's sign-in. Cleared when the account is turned on again.
+   */
+  accountDisabledAt: timestamp('account_disabled_at', { withTimezone: true }),
 })
+
+/**
+ * An account whose sign-in an administrator set from Admin → People (1.105.0 security re-review R4): added (with a
+ * password, or the email to set one, to an address the administrator typed) or a password typed for it. Keyed by the
+ * Keycloak id, since an account added without a Yoda record has no person row yet. For `ACCOUNT_SET_COOLING_DAYS` such
+ * an account is not counted as a production approver (D7): one administrator could otherwise be both approvers.
+ */
+export const accountCredentialSets = pgTable(
+  'account_credential_sets',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    keycloakSub: text('keycloak_sub').notNull(),
+    /** The username then: /recovery refuses to pre-grant it within the cooling (re-review 2, N5). */
+    username: text('username').notNull(),
+    /** `created` (added from Admin → People, either way) or `password` (a temporary password typed for it). */
+    kind: text('kind').notNull(),
+    setBy: uuid('set_by').references((): AnyPgColumn => people.id, { onDelete: 'set null' }),
+    at: timestamp('at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('account_credential_sets_kind_check', sql`${t.kind} in ('created', 'password')`),
+    index('account_credential_sets_sub_idx').on(t.keycloakSub, t.at),
+    index('account_credential_sets_username_idx').on(t.username, t.at),
+  ],
+)
 
 export const projects = pgTable(
   'projects',
@@ -2585,8 +2623,6 @@ export const workspaces = pgTable(
     turnStartedAt: timestamp('turn_started_at', { withTimezone: true }),
     /** 1.98.0: who asked for the running turn (null: the system's first draft, or none running). */
     turnPersonId: uuid('turn_person_id').references(() => people.id, { onDelete: 'set null' }),
-    /** 1.98.0: the owner last seen (the live task's assignee): a reassignment keeps the previous one as a teammate (D12). */
-    ownerId: uuid('owner_id').references(() => people.id, { onDelete: 'set null' }),
     createdBy: uuid('created_by').references(() => people.id, { onDelete: 'set null' }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
@@ -2833,36 +2869,63 @@ export const workspaceAsks = pgTable(
 )
 
 /**
- * 1.98.0, teammates (docs/design/workspace-teammates.md): a person added to a workspace to work on it with its task's
- * assignee (the owner). Phase 1 has one role, `editor` (co-editor). A removed row stays as history (`removed_at`).
- * `kept_until`: the previous owner after a reassignment, kept for 7 days unless the new owner keeps them (D12).
+ * 1.106.0, teammates on any task (docs/design/workspace-teammates.md, follow-up): the team of one task "slot", the
+ * template task of a work item (`work_item_id`, `template_task_key`), so every attempt of it (a send-back, a PM's
+ * reopen) keeps the same teammates. A workspace's team is the team of the task it is bound to (one list). `owner_id`:
+ * the owner (assignee) last seen, so a reassignment keeps the previous one as a teammate for 7 days (D12).
+ * Replaces 1.98.0's `workspace_members` (its rows moved here).
  */
-export const workspaceMembers = pgTable(
-  'workspace_members',
+export const taskTeams = pgTable(
+  'task_teams',
   {
     id: uuid('id').primaryKey().defaultRandom(),
-    workspaceId: uuid('workspace_id')
+    projectId: uuid('project_id')
       .notNull()
-      .references(() => workspaces.id, { onDelete: 'cascade' }),
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    workItemId: uuid('work_item_id')
+      .notNull()
+      .references(() => workItems.id, { onDelete: 'cascade' }),
+    stepKey: text('step_key').notNull(),
+    templateTaskKey: text('template_task_key').notNull(),
+    ownerId: uuid('owner_id').references(() => people.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [unique('task_teams_slot').on(t.workItemId, t.templateTaskKey)],
+)
+
+/**
+ * 1.106.0: a teammate (เพื่อนร่วมทีม) on a task's team: a staff member of the project who works on the task with its
+ * owner (co-editor of its workspace, chat, comments) but does not hand it in. A removed row stays as history.
+ * `kept_until`: the previous owner after a reassignment, kept for 7 days unless the new owner keeps them (D12).
+ * `note`: the part given to them ("please do the payment screens"); `seen_at`: when they last looked at the task.
+ */
+export const taskTeammates = pgTable(
+  'task_teammates',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    teamId: uuid('team_id')
+      .notNull()
+      .references(() => taskTeams.id, { onDelete: 'cascade' }),
     personId: uuid('person_id')
       .notNull()
       .references(() => people.id, { onDelete: 'cascade' }),
     role: text('role').notNull().default('editor'),
     addedBy: uuid('added_by').references(() => people.id, { onDelete: 'set null' }),
-    /** The owner's line to the teammate ("please do the payment screens"). */
     note: text('note'),
     keptUntil: timestamp('kept_until', { withTimezone: true }),
+    seenAt: timestamp('seen_at', { withTimezone: true }),
     removedAt: timestamp('removed_at', { withTimezone: true }),
     removedBy: uuid('removed_by').references(() => people.id, { onDelete: 'set null' }),
-    /** `removed`, `left`, `expired` (a previous owner not kept) or `project` (no longer in the project). */
+    /** `removed`, `left`, `expired` (a previous owner not kept), `owner` (they own the task now) or `project` (no longer a member). */
     removedReason: text('removed_reason'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
-    check('workspace_members_role_check', sql`${t.role} in ('editor')`),
-    uniqueIndex('workspace_members_one_active').on(t.workspaceId, t.personId).where(sql`${t.removedAt} is null`),
-    index('workspace_members_person_idx').on(t.personId).where(sql`${t.removedAt} is null`),
+    check('task_teammates_role_check', sql`${t.role} in ('editor')`),
+    uniqueIndex('task_teammates_one_active').on(t.teamId, t.personId).where(sql`${t.removedAt} is null`),
+    index('task_teammates_person_idx').on(t.personId).where(sql`${t.removedAt} is null`),
   ],
 )
 

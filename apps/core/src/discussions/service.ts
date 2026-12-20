@@ -21,6 +21,7 @@ import { queueIssueSync } from '../gitlab/sync.js'
 import { createEntry } from '../knowledge/service.js'
 import { notifyDiscussionEnded, notifyDiscussionRaised, notifyVotesReset } from '../notifications/service.js'
 import { recordEvent, type WorkCtx } from '../work/context.js'
+import { isTaskTeammate } from '../work/teammates.js'
 import { isPmOrAdmin, lockItem, progressWorkItem } from '../work/engine.js'
 import { canSeeProject } from '../work/queries.js'
 import { requireDiscussionVisible, toResponse, type DiscussionRow } from './queries.js'
@@ -345,20 +346,12 @@ async function raiseOnTask(
   const { tx } = ctx
   if (!me.isStaff) throw forbidden()
   const allowed = async () => {
-    const [task] = await tx
-      .select({
-        workItemId: tasks.workItemId,
-        projectId: tasks.projectId,
-        assigneeId: tasks.assigneeId,
-        state: tasks.state,
-        stepKey: tasks.stepKey,
-      })
-      .from(tasks)
-      .where(eq(tasks.id, taskId))
+    const [task] = await tx.select().from(tasks).where(eq(tasks.id, taskId))
     if (!task) throw notFound()
     if (o.anyStaffMember) {
       if (!(await canSeeProject(tx, me, task.projectId))) throw notFound()
-    } else if (task.assigneeId !== me.id && !(await isPmOrAdmin(tx, me, task.projectId))) throw forbidden()
+      // 1.106.0: a teammate on the task raises a discussion as its owner does.
+    } else if (task.assigneeId !== me.id && !(await isPmOrAdmin(tx, me, task.projectId)) && !(await isTaskTeammate(tx, me, task))) throw forbidden()
     return task
   }
   const ref = await allowed()

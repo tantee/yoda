@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { InfraChangeView } from '@yoda/shared'
+import { ACCOUNT_SET_COOLING_DAYS, type InfraChangeView } from '@yoda/shared'
 import { changeErrorText, changeLines, dryRunState, needTexts } from '~/utils/infraChanges'
 
 /**
@@ -157,6 +157,10 @@ const cancel = () => post('cancel')
           <dt>{{ t('infra.changes.card.stillNeeded') }}</dt>
           <dd data-testid="infra-change-needs"><ul class="plain"><li v-for="n in stillNeeded" :key="n">{{ n }}</li></ul></dd>
         </template>
+        <template v-if="change.approveBlocked && change.state === 'awaiting_approval'">
+          <dt>{{ t('infra.changes.card.approveBlocked') }}</dt>
+          <dd class="text-warning" data-testid="infra-change-approve-blocked">{{ t(`infra.changes.reason.${change.approveBlocked}`, { days: ACCOUNT_SET_COOLING_DAYS }) }}</dd>
+        </template>
         <template v-if="afterTheFact">
           <dt>{{ t('infra.changes.card.review') }}</dt>
           <dd v-if="change.review" class="pre" data-testid="infra-change-review">{{ change.review.by.name }} · <span :title="dateTime(change.review.at)">{{ relative(change.review.at) }}</span>: {{ change.review.note }}</dd>
@@ -209,6 +213,7 @@ const cancel = () => post('cancel')
 
     <AppDialog v-model="ackOpen" :title="t('infra.changes.card.ackTitle')" size="form" :busy="busy">
       <p class="text-body-2 mb-2">{{ t('infra.changes.card.ackIntro') }}</p>
+      <p class="text-caption text-medium-emphasis mb-2" data-testid="infra-change-cooling-rule">{{ t('infra.changes.card.coolingRule', { days: ACCOUNT_SET_COOLING_DAYS }) }}</p>
       <ul class="text-body-2 mb-3">
         <li>{{ t('infra.changes.card.affects') }}: {{ others }}</li>
         <li v-if="change.plan?.expectedDowntime">{{ t('infra.changes.card.downtime', { text: change.plan.expectedDowntime }) }}</li>

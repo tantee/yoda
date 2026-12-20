@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { ServerPlanView } from '@yoda/shared'
+import { ACCOUNT_SET_COOLING_DAYS, type ServerPlanView } from '@yoda/shared'
 import { opsErrorText, planLive, planStatusColor, riskColor, stepStatusColor, waitingKey } from '~/utils/infraOps'
 import { outcomeColor } from '~/utils/infraSsh'
 
@@ -181,6 +181,9 @@ function recheck() {
           <template v-else-if="p.window.nextOpen">{{ t('infra.ops.window.closedNow', { opens: dateTime(p.window.nextOpen) }) }}</template>
           <template v-else>{{ t('infra.ops.window.noneAhead') }}</template>
           <NuxtLink to="/infra/ops" class="ml-1">{{ t('infra.ops.window.see') }}</NuxtLink>
+        </div>
+        <div v-if="p.approveBlocked && p.status === 'awaiting_approval'" class="mt-1 text-caption text-warning" data-testid="server-plan-approve-blocked">
+          {{ t(`infra.ops.reason.${p.approveBlocked}`, { days: ACCOUNT_SET_COOLING_DAYS }) }}
         </div>
         <div v-if="p.expiresAt && (p.status === 'awaiting_approval' || p.status === 'approved')" class="text-caption text-medium-emphasis">
           {{ t('infra.ops.plan.expires', { when: dateTime(p.expiresAt) }) }}

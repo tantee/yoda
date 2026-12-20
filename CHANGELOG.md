@@ -57,6 +57,116 @@ dcm4chee.** Migration `0115_infra_ops_phase3`. Plans with a phase 3 step, check 
   O10 dumps only when `compose.up` pins images; no clean-up of dumps, guard scripts and snapshots yet; the effective
   sshd values are not read back with `sshd -T`; facts are not refreshed when a windowed plan's dry run is days old.
 
+## 1.106.0 — 2026-12-20
+
+**Teammates on any task.** A task's owner (its assignee), a PM of the project or an admin can now add staff members of
+the project as teammates (เพื่อนร่วมทีม) to any task, with a note naming the part given to them. A task that has a
+requirements or design workspace shares the same list with it: adding someone on the task adds them to the workspace,
+and the other way round. Teammates find the work on their to-do list under *ทำร่วมกับคนอื่น*, contribute (the
+workspace, its AI chat, comments, discussions) and see what changed since they last looked; only the owner hands the
+task in (D6 a). Migration `0114_task_teammates` (the `task_teams` and `task_teammates` tables; the workspace teammates
+of 1.98.0 move onto their tasks, and `workspace_members` and the workspace's `owner_id` go). No runner change. Design:
+[workspace teammates](docs/design/workspace-teammates.md), §14 (follow-up). Screenshots:
+`docs/design/screenshots/task-teammates-1.106/`.
+
+- **Which tasks.** Every person's task of every step type (work, review, approval) takes teammates while it is open,
+  in progress or proposed. Not the requester's own task (`requester_task`: the requester is outside the staff) and not a
+  task an AI does (`ai_task`: an AI draft or a runner's task; once a person takes it over, they may add teammates). A
+  handed-in, closed or older attempt is history (`closed`); an archived project is read-only. At most 8 teammates, staff
+  members of the project only, never the owner (`not_project_member`, `already_owner`, `already_member`, `team_full`).
+- **One list per task, kept across attempts.** The team belongs to the task's template task in its work item, so a
+  send-back or a PM's reopen keeps the teammates on the new attempt (they get an in-Yoda notice that the work came
+  back). A workspace's team is the team of the task it is bound to; a design workspace that moves from a review or an
+  approval to the step's person's design task brings its teammates along (recorded as added, the new owner told), and
+  only then: never to another step, nor onto a review, an approval, the requester's task or an AI's. A reassignment
+  keeps the previous owner as a teammate for 7 days unless the new owner keeps them (D12), now on every task.
+- **The task page.** A *ทีมของงานนี้* card beside the task lists the owner (who hands it in) and each teammate with
+  their part. The owner, a PM or an admin adds a teammate (with the part), changes a part, keeps a previous owner or
+  removes someone; a teammate may leave. A teammate sees a banner naming the owner and their own part. Teammates may
+  raise a discussion on the task (before, the owner and PMs only); submitting stays the owner's.
+- **The to-do list.** A *ทำร่วมกับคนอื่น* tab and section list the live tasks I am a teammate on, with the same origin
+  as other rows (โครงการ › รายการงาน › ขั้นตอน), the owner, the part given to me, and what is new since I last opened
+  the task or its workspace (updates on the work item and workspace versions by other people, with who made them). They
+  count in the tab badges and in the rail's to-do badge. A task I own never shows there twice. What is new is about
+  that task only (its attempts' events and its workspace's versions), for at most 50 tasks; the badge counts rows only.
+- **Notifications.** Added (with the note; in Yoda and, by preference, LINE, Telegram or email: the work's title, who
+  and the note, never its content); a changed part, removed, a new owner and a send-back in Yoda only. The preference
+  *เพื่อนร่วมทีมในงาน* (the notice kind `workspace_team`) covers them all.
+- **Access.** Every rule of 1.98.0 still holds, now read from the task's team: a teammate must still be staff and a
+  member of the project, the project not archived and the task live; removal ends their workspace access at once, lets
+  their screen locks go, drops their presence and stops their running AI turn (D15). Everyone else sees the people list
+  of a task they can see (staff of the project); outsiders get 404. A team left on a task an AI now does, or on the
+  requester's own task, is dormant (no rights, not on the to-do list) until a person takes the task over. The owner, a
+  PM or an admin may still remove someone while the team takes nobody new (a handed-in step, an AI's task), so a send-back
+  does not bring them back; someone removed from the project leaves every team in it (`removed_reason` `project`).
+- API: `GET /tasks/:id/team` (`TaskTeam`: owner, members, `canManage`, `canRemove`, `blocked`, `me`, `max`, `workspaceIds`),
+  `GET /tasks/:id/team/candidates`, `POST /tasks/:id/team` `{ personId, note? }`, `PATCH /tasks/:id/team/:personId`
+  `{ action: 'keep' }` or `{ note }`, `DELETE /tasks/:id/team/:personId`, `POST /tasks/:id/team/seen`; changes 20 an
+  hour, reads 30 a minute per person. `GET /me/todo` adds `withOthers` (tasks) and `team` (by task id: owner, note,
+  `seenAt`, `news`). The workspace routes `POST|DELETE /workspaces/:id/members…` act on the task's team. New events
+  `task.teammate_added`, `task.teammate_kept`, `task.teammate_noted`, `task.teammate_removed`, `task.teammate_left`,
+  `task.team_owner_changed` (payload `personId` or `from`/`to`, and `workspaceIds`); the 1.98.0 `workspace.member_*`
+  events stay as history.
+- **Upgrade: one way, back up first.** `0114_task_teammates` drops `workspace_members` and `workspaces.owner_id` after
+  copying them (removed rows and kept-until days too; two workspaces of one task share its team), so 1.105 cannot run
+  on the database afterwards: take the backup of [operations §5](docs/operations.md#5-upgrade-and-rollback) before
+  upgrading, and roll back by restoring it. Teammates of a workspace whose task was deleted have no task to move to and
+  are not carried (they lose access; the migration logs how many). To count them beforehand:
+  `select count(*) from workspace_members m join workspaces w on w.id = m.workspace_id where w.task_id is null;`
+
+## 1.105.0 — 2026-12-20
+
+**Add people from Admin → People, without the Keycloak admin console.** With the built-in Keycloak, the console
+answers only from private addresses (`YODA_KEYCLOAK_ADMIN_ALLOW`), so from outside an administrator got "Keycloak's
+admin console is not reachable from this address". The People page now does the everyday account work itself,
+through core's service account in the `yoda` realm (never the master realm). Migration `0113_people_added_accounts`
+(three columns on `people`, a new table `account_credential_sets`, and a new Yoda Reporter revoke reason); no runner
+change. Runbook: [section 4c](docs/operations.md#4c-built-in-keycloak).
+
+- **Add person** (Yoda administrators): username (checked against Yoda's rule and the realm's limits; employee IDs
+  such as `014281` are fine), first and last name, optional email; IT staff (the staff group) or requester only; and
+  a temporary password, typed or generated and checked against the realm's password policy rule by rule in Thai, or,
+  when Keycloak's email is set, an invite email to set one. The temporary password goes once to core and straight on
+  to Keycloak as temporary; Yoda never stores or logs it. If Keycloak refuses anything after the account is made,
+  the account is removed again.
+- **Shows before the first sign-in.** The Yoda record is made at once (on by default), marked *not signed in yet*,
+  and the first sign-in is that same record. An administrator who is also an HR admin can make the person's staff
+  record (employee ID, position, unit) in the same step. HR admins alone do not add accounts. Nobody becomes a Yoda
+  administrator from the form: a username pre-granted at `/recovery` (or in `BOOTSTRAP_ADMINS`) is not added here at
+  all (whoever knew its first password would take the pre-grant); add it in the Keycloak console for the person to
+  set their own password, or remove the pre-grant first. A username Yoda already has a person with is refused, with
+  or without the Yoda record.
+- **Turn an account off or on, and set a temporary password** (or send the password email) from each person's menu;
+  a typed password ends the person's Keycloak sessions (the email does not: it changes nothing until used). No
+  password for a directory (AD/LDAP) account. **Off** is Yoda's too: a token issued before is refused (401
+  `account_disabled`, and the portal says the account is turned off instead of signing in again), Yoda Reporter
+  connections are revoked, calendar feed links removed, live code-agent handoffs (`yoda_ht_`) ended, and the person's
+  runners, LINE/Telegram chat, group binding and anything acting as them stop working. Yoda's side is committed
+  first: if Keycloak then fails, the person is still refused everywhere in Yoda, the page shows *off in Yoda only*,
+  and turning off again finishes it in Keycloak. Turning on goes the other way round, so a failure leaves it off.
+- **Privileged accounts are not this page's:** an administrator cannot turn off, or type a password for, their own
+  account, another Yoda administrator's, or (unless an HR admin themself) a person with HR rights, since a typed
+  password would let them sign in as that person. The password email (to the person's own address) still works. Such
+  an account turned off elsewhere (the Keycloak console, a directory) is not turned on from here either.
+- **Two-person rules stay two people.** An account added here, or one an administrator typed a password for, is
+  nobody's second pair of eyes for 7 days: it does not approve production infra changes (D7) or server plans
+  (1.103.0, O4), review emergency changes after the fact, verify HR certifications (1.75.0) or become HR admin; and
+  whoever added a plan's requester does not approve their one-approver plan, nor review after the fact an
+  emergency or unapproved change by someone they added or typed a password for. Nobody types a password for an HR admin
+  here, and `/recovery` does not pre-grant admin to a username added here in those 7 days. Otherwise one
+  administrator could reset a second DEV/PM's or HR admin's password, or add a sock puppet, and be both people. The
+  approval pages and the password dialog say so; prefer the password email for people who approve.
+- **Safeguards:** a sign-in within the last 10 minutes for every change (the page asks first, then returns to the
+  form), 20 changes a minute per administrator, and every change and refusal in the audit log (Sign-in) without
+  passwords (a rate-limit refusal once per window). Usernames take no `@` (never someone's email); an address is marked verified only when the invite
+  went there; the page reads account states from Keycloak at most every 30 seconds.
+- **Directory and external Keycloak.** With AD/LDAP connected the page says directory people need no adding (they
+  are imported at their first sign-in); a directory that writes new users to AD, or one set up but turned off,
+  hides the form. With an
+  organisation's own Keycloak the page shows a short note and the console link as before.
+- **Edit in Keycloak** links show only when the console answers from the administrator's address; otherwise the page
+  says why.
+
 ## 1.104.0 — 2026-12-20
 
 **Work across projects, phase A: relations between projects, what a project publishes, and the project directory**

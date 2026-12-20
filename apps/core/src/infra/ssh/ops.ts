@@ -53,6 +53,7 @@ import {
 import type { RunnerCtx } from '../../runners/claims.js'
 import { meFromPerson } from '../../runners/records.js'
 import { runWork, type WorkCtx, type WorkDeps } from '../../work/context.js'
+import { credentialCooling, credentialSetBy } from '../../auth/credential-cooling.js'
 import { notify } from '../../notifications/service.js'
 import { canManageCredentials, cannotOperate, isInfraOperator, normalizeTags, opsAudit, rolesOn } from './access.js'
 import { markHostKeyChanged, sshHostViews } from './hosts.js'
@@ -556,6 +557,12 @@ export async function approvePlan(ctx: WorkCtx, me: Me, planId: string, input: O
     if (requester && !(plan.rule === 'one' && plan.requesterMayApprove)) throw new HttpError(403, { error: 'forbidden', reason: 'requester_may_not_approve' })
     if (plan.rule === 'one' ? !q.medium : !q.high) throw new HttpError(403, { error: 'forbidden', reason: 'not_an_approver' })
     if (approvals.some((a) => a.personId === me.id && a.decision === 'approve' && a.planHash === p.planHash && a.dryRunHash === p.dryRunHash)) throw invalidState('already_approved')
+    // Not someone whose sign-in an administrator set within 7 days (1.105.0 re-review R4): with the requester's or
+    // another approver's, it could be one person's. (The requester's own dev approval is one person's anyway.)
+    if (!requester && (await credentialCooling(ctx.tx, me.id))) throw new HttpError(403, { error: 'forbidden', reason: 'credential_cooling' })
+    // A one-approver plan is the requester and the approver: not when the approver set the requester's sign-in within
+    // 7 days (re-review 2, N2), or the two could be one person.
+    if (plan.rule === 'one' && !requester && p.requestedBy && (await credentialSetBy(ctx.tx, p.requestedBy, me.id))) throw new HttpError(403, { error: 'forbidden', reason: 'credential_set_by_you' })
     if (plan.blastRadiusAck && !input.blastRadiusAck) throw new HttpError(422, { error: 'bad_request', reason: 'blast_radius_ack_required' })
     // §7.3: formatting a disk needs each approver to type its serial (compared, never shown back).
     const serials = plan.steps.flatMap((s) => (s.kind === 'storage.format' ? [s.params.serial] : []))

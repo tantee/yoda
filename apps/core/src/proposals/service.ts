@@ -179,10 +179,14 @@ async function setState(
   await recordDecision(ctx, { ...p, ...extra }, type)
 }
 
-/** A person as `Me` (staff from the override or the last seen token), e.g. whom a proposal was made for. */
+/**
+ * A person as `Me` (staff from the override or the last seen token), e.g. whom a proposal was made for. Null for a
+ * person whose account is turned off in Admin → People (1.105.0 re-review R1): nothing acts as them, from chat, a
+ * proposal, a run they started or the coordinator.
+ */
 export async function personAsMe(tx: Conn, id: string): Promise<Me | null> {
   const [row] = await tx.select().from(people).where(eq(people.id, id))
-  if (!row) return null
+  if (!row || row.accountDisabledAt) return null
   return {
     id: row.id,
     username: row.username,

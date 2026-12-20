@@ -342,6 +342,8 @@ export function workspaceErrorKey(reason: string | undefined, status?: number): 
   if (reason === 'already_owner') return 'workspace.team.error.owner'
   if (reason === 'already_member') return 'workspace.team.error.already'
   if (reason === 'team_full') return 'workspace.team.error.full'
+  // 1.106.0: a task that takes no teammates.
+  if (reason === 'requester_task' || reason === 'ai_task' || reason === 'closed') return `task.team.blocked.${reason}`
   if (reason === 'screen_locked') return 'workspace.team.error.screenLocked'
   if (reason === 'no_turn') return 'workspace.team.error.noTurn'
   if (reason === 'turn_starting') return 'workspace.team.error.turnStarting'

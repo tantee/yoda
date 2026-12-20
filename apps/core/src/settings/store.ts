@@ -620,8 +620,9 @@ export class SettingsStore {
       where.push(
         or(
           inArray(settingsAudit.key, keys as SettingKey[]),
-          // Tests, and the built-in Keycloak's directory (routes/keycloak-directory.ts), say their category in the row.
-          and(or(eq(settingsAudit.action, 'test'), like(settingsAudit.action, 'directory.%'))!, sql`${settingsAudit.newValue}->>'category' = ${q.category}`),
+          // Tests, the built-in Keycloak's directory (routes/keycloak-directory.ts) and its accounts (routes/accounts.ts)
+          // say their category in the row.
+          and(or(eq(settingsAudit.action, 'test'), like(settingsAudit.action, 'directory.%'), like(settingsAudit.action, 'account.%'))!, sql`${settingsAudit.newValue}->>'category' = ${q.category}`),
         )!,
       )
     }

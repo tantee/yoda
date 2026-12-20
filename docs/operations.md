@@ -935,11 +935,91 @@ Keycloak marks that account temporary. Do this once, right away:
 Keep the master realm for those administrators only: Yoda's people never get master-realm accounts, and Yoda itself
 uses the `yoda` realm's service account, never the master realm.
 
-**Add users.** Admin console → realm **yoda** → **Users → Add user**: username, optionally email and names, then
-**Credentials → Set password** (with **Temporary** on, the person chooses their own at the first sign-in). New
-users join the staff group by themselves (**Realm settings → User registration → Default groups**); take them out of
-it, or remove the default, for people who should only file requests. Yoda admins are made in Yoda (Admin → People)
-by someone who is one already. Or from the host, with Keycloak's own CLI:
+**Add people from Yoda (1.105).** Admin → **People** → **Accounts** → **Add person** adds a local account to the
+`yoda` realm without the admin console, so it works from wherever the portal opens (the console answers only from
+`YODA_KEYCLOAK_ADMIN_ALLOW`). Core does it through its own service account in the `yoda` realm, never the master realm.
+
+- **Who:** Yoda administrators only. HR admins (the HR rights) do not add accounts: an account is sign-in to the IT
+  department's system, an administrator's decision. An administrator who is also an HR admin can make the person's
+  staff record (employee ID, position, unit) in the same step; it is linked to the new account at once, and the
+  employee ID is also set as the account's `employee_id` attribute.
+- **The form:** username (lower-case letters, digits and `. _ -`, 3 to 64 characters, inside the realm's own
+  limits: an employee ID such as `014281` is fine; no `@`, so a username never reads as someone's email), first and last name, optional email; **IT staff** (the staff
+  group) or **Requester** (taken out of the staff group that Keycloak's default group puts everyone in); and the
+  first password: a **temporary password** the admin types or generates, checked against the realm's password policy
+  (each rule shown in Thai as it is met), or, when Keycloak's email (**Realm settings → Email**) is set, an **invite
+  email** (Keycloak's *Update password* email; the link works for 3 days). **Add to Yoda's people list now** (on by
+  default) makes the Yoda record at once, so the person shows (marked *not signed in yet*) and can be assigned work
+  before the first sign-in; the first sign-in is the same record. A username that Yoda already has a person with (a
+  former account's row: resolve that first) is refused, with or without the Yoda record. So is a username
+  pre-granted administrator at `/recovery` or in `BOOTSTRAP_ADMINS`, either way: whoever knew its first password
+  would take the pre-grant at the first sign-in. Add that account in the Keycloak console (with the invite email, so
+  the person sets their own password), or remove the pre-grant at `/recovery` first. Nobody becomes a Yoda
+  administrator from this form. The address of an account added with a
+  temporary password is not marked verified in Keycloak (only the invite email proves it).
+- **The temporary password** goes from the admin's browser to core once and straight on to Keycloak as temporary:
+  the person sets their own at the first sign-in. Yoda never stores or logs it; the dialog shows it once, to copy
+  and hand over by a safe channel. If Keycloak refuses it (a rule Yoda does not check itself, such as a blocklist),
+  the new account is removed again and the page names the rule.
+- **Each account's menu** (⋮) turns it **off** or **on** again, and sets a **temporary password** (the person's
+  sessions end) or sends the password email (it signs nobody out: nothing changes until the person uses it). No
+  password for a directory account (its password is in AD/LDAP). **Off** is Yoda's too, not only Keycloak's: the
+  account cannot sign in, its Keycloak sessions end, a token issued before is refused for the minutes it has left
+  (401 `account_disabled`; the portal says the account is turned off rather than signing in again), its Yoda Reporter
+  connections are revoked, its calendar feed links are removed (made again after it is turned on), its live
+  code-agent handoffs (`yoda_ht_` tokens) end, and its runners, LINE/Telegram chat and group commands, and anything
+  acting as the person (proposals on their behalf, runs they started, the coordinator) stop. Its Yoda data stays.
+  Yoda's side is committed first, then Keycloak: if Keycloak does not answer, the person is still refused everywhere
+  in Yoda, the answer is `keycloak_partial`, the page shows **Off in Yoda only**, and **Turn off in Keycloak too** (or
+  turning it off again) finishes it; the audit row says `keycloak_partial`. A sign-out that fails after the account is
+  off is a warning in the audit row (`logout_failed`), not a failure. Turning on goes the other way round (Keycloak,
+  then Yoda), so a failure leaves the account off. An account turned off here stays off in Yoda even if the console
+  turns it on (the page shows it *off in Yoda only*); turn it on from this page.
+- **Privileged accounts:** an administrator cannot turn off, or type a password for, their own account, another Yoda
+  administrator's, or (unless they are an HR admin themself) a person with HR rights: a typed password would let
+  them sign in as that person. The password email still works for them (it goes to the person's own address); the
+  menu says why the rest is missing for an administrator; for HR rights the action itself refuses (the page does not
+  list who holds them). Such changes are for the person themself, an HR admin, or the console. Such an account that
+  was turned off elsewhere (the console, a directory) is not turned on from here either (`off_elsewhere`).
+- **Two-person rules (7 days):** every account added here, and every temporary password typed here, is recorded
+  (`account_credential_sets`: the account, its username, who, when; never the password). For 7 days such an account
+  counts as nobody's second pair of eyes, whoever else is involved. It does not approve production infra changes
+  (D7) or server plans (section 8l, O4; the requester's own approval on dev stays), it does not review emergency or
+  unapproved changes after the fact, it does not verify or re-verify HR certifications (1.75.0 four eyes), and it is
+  not granted HR admin. On a one-approver server plan, whoever added the requester or typed their password does not
+  approve it either (`credential_set_by_you`), and whoever added the recorder or reviser of an emergency or
+  unapproved change, or typed their password, does not review it after the fact (`credential_set_by_you`). Otherwise one administrator could reset a second DEV/PM's (or HR
+  admin's) password, or add a sock puppet, and be both people. Nobody types a password for an HR admin here at all
+  (only the email). `/recovery` refuses to pre-grant admin to a username added or given a password here in those 7
+  days (`account_set_recently`): the person signs in and sets their own password first. The pages say why (*You
+  cannot approve yet*, the plan card, the HR error), and the calls answer 403 `credential_cooling`.
+  **The effect on approvers:** a helpdesk reset by typed password stops that person approving for 7 days, and the
+  password dialog says so. For PMs, asset owners, OPS and HR admins, prefer **Email a password link** (it records
+  nothing, since it goes to their own address). The 7 days run from the add or the typed password, in the
+  database's clock; the rows are never edited or deleted, so they cannot be shortened.
+- **Safeguards:** every change needs a sign-in within the last 10 minutes (the page sends the admin to sign in
+  again first, then back to the form) and is rate-limited per administrator (20 a minute, 200 an hour). Every
+  change, and every refusal after the administrator check (stale sign-in, rate limit, password policy, permission),
+  is in the audit log (**System settings → Audit**, category Sign-in: `account.create`, `account.disable`,
+  `account.enable`, `account.password_reset`, `account.password_email`) with who, whom and the result, never a
+  password; a staff record made here is also in the HR access history. A rate-limit refusal is audited once per
+  window; the rest are only in the server log. The page reads each account's state from
+  Keycloak at most every 30 seconds.
+- **With AD/LDAP connected** the page says that directory people need no adding (they are imported at their first
+  sign-in) and the form makes local accounts only. A directory provider made in the admin console that writes new
+  users to the directory (edit mode *WRITABLE* with *Sync registrations*) hides the form: add those people in AD.
+  So does a directory that is set up but turned off: Keycloak cannot then see the directory's usernames, and a local
+  account could take a directory person's name. Turn it on, or remove it, first.
+- **With your organisation's Keycloak** (not built in) the page shows a short note and the console link instead:
+  accounts are managed there.
+- **Edit in Keycloak** links (names, email, required actions, anything else) stay on the page when the console answers
+  from the admin's address; from outside `YODA_KEYCLOAK_ADMIN_ALLOW` they are hidden and the page says why.
+
+**Add users in the admin console.** Admin console → realm **yoda** → **Users → Add user**: username, optionally email
+and names, then **Credentials → Set password** (with **Temporary** on, the person chooses their own at the first
+sign-in). New users join the staff group by themselves (**Realm settings → User registration → Default groups**);
+take them out of it, or remove the default, for people who should only file requests. Yoda admins are made in Yoda
+(Admin → People) by someone who is one already. Or from the host, with Keycloak's own CLI:
 
 ```bash
 dc exec -T keycloak sh -c '/opt/keycloak/bin/kcadm.sh config credentials --server http://127.0.0.1:8080/auth --realm master --user yoda-admin --password "$(cat /var/lib/yoda-keycloak/admin-password)" &&
@@ -1069,7 +1149,7 @@ DN and password, users DN, username attribute, edit mode **READ_ONLY**, sync set
 users**. For staff by AD group, add a **group-ldap-mapper** for the AD group, make that group the staff group (System
 settings → Sign-in → Staff group, the full path), and remove the default group. The card takes over a provider made
 there when it is the realm's only LDAP provider. Email (password reset, verification) is in **Realm settings →
-Email**; until it is set, reset passwords in the admin console.
+Email**; until it is set, reset passwords in Admin → People (a temporary password) or the admin console.
 
 **Employee IDs from AD (staff directory, 1.73).** Yoda keeps the built-in realm's `employee_id` user-profile
 attribute and the `employee_id` token mapper in place by itself, and resets the attribute's permissions to
@@ -1335,6 +1415,12 @@ and set `YODA_TRUSTED_PROXY_HOPS` for the external proxy. On a mirror, run the d
 Pipelines, filter by tag); it pins that version in `release.env` again. Migrations only move
 forward: an older release usually runs on a newer schema, but if the changelog says a release changed data in a
 way the older one cannot read, restore the backup taken in step 2 of the upgrade instead (section 6).
+
+**Rolling back below 1.106.0.** Migration 0114 moves the workspace teammates of 1.98.0 onto their tasks' teams and
+drops `workspace_members` and `workspaces.owner_id`, which 1.98.0 to 1.105.x read: an older release fails on the
+workspace pages afterwards. Roll back by restoring the backup taken in step 2 of the upgrade (section 6), not by
+redeploying the older release alone. Teammates of a workspace whose task was deleted are not carried over (the
+migration logs how many; the [changelog](../CHANGELOG.md#11060--2026-12-20) has the query to count them first).
 
 **Rolling back below 1.96.0 after pages were edited by hand.** 1.96.0 adds a kind of mock screen round, `hand`
 (migration 0108 admits it in `workspace_screens.source`). Releases before 1.96.0 know only `sketch` and `runner`,
