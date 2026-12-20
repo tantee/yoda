@@ -517,7 +517,7 @@ async function modeAfter(db: Conn, p: PhaseRow, dep: PhaseRow, plan: PlanRow, pa
 
 /** Why a planned phase may not start now (null: it may). */
 async function startWait(tx: Conn, p: PhaseRow, byId: Map<string, PhaseRow>, plan: PlanRow, parent: { id: string; projectId: string; streamId: string | null }): Promise<PhaseWait | null> {
-  // Work across projects (1.108.0): it waits on another project's delivery (held until met, dropped or resumed).
+  // Work across projects (1.109.0): it waits on another project's delivery (held until met, dropped or resumed).
   if (p.holdReason === WAITING_ON_PROJECT) return 'project'
   const [xd] = await tx.select({ id: crossDependencies.id }).from(crossDependencies).where(and(eq(crossDependencies.waitingPhaseId, p.id), inArray(crossDependencies.state, ['waiting', 'blocked']))).limit(1)
   if (xd) return 'project'

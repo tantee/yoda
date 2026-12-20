@@ -5,6 +5,7 @@ import { InfraAiDetail } from './infra.js'
 import { WebDomainList } from './web.js'
 import { ProjectLanguage } from './language.js'
 import { AI_MODEL_SPEC_RE } from './settings/registry.js'
+import { UnitRef } from './owner-units.js'
 
 /**
  * Project roles. `OPS` runs infrastructure (infra changes, incidents); `OWNER` is the owner of a system or its data,
@@ -116,6 +117,8 @@ export const Project = z.object({
   chatAgent: ProjectChatAgent.default({ maxSteps: null, maxSeconds: null, maxTokens: null, reasoning: null }),
   /** Agentic steps for the project (1.63.0, its PM): each null = the department's; only off or lower. */
   stepAgent: ProjectStepAgent.default(PROJECT_STEP_AGENT_EMPTY),
+  /** 1.108.0: the unit that owns the project (`org_units`); null = not set yet (its PMs and admins see a hint). */
+  ownerUnitId: z.string().uuid().nullable().default(null),
   createdAt: z.string(),
 })
 export type Project = z.infer<typeof Project>
@@ -140,12 +143,16 @@ export const ProjectListItem = Project.extend({
   memberCount: z.number().int(),
   /** Time of the project's newest event; null when it has none. */
   lastActivityAt: z.string().nullable(),
+  /** 1.108.0: the owning unit, for the chip (a closed unit is still named). */
+  ownerUnit: UnitRef.nullable().default(null),
 })
 export type ProjectListItem = z.infer<typeof ProjectListItem>
 
 export const ProjectCreate = z.object({
   name: z.string().trim().min(1).max(200),
   description: z.string().max(5000).default(''),
+  /** 1.108.0: the owning unit; left out = the creator's staff unit (none when they have none), null = none. */
+  ownerUnitId: z.string().uuid().nullable().optional(),
 })
 export type ProjectCreate = z.infer<typeof ProjectCreate>
 
@@ -161,7 +168,7 @@ export const ProjectMember = z.object({
 })
 export type ProjectMember = z.infer<typeof ProjectMember>
 
-export const ProjectDetail = Project.extend({ members: z.array(ProjectMember) })
+export const ProjectDetail = Project.extend({ members: z.array(ProjectMember), ownerUnit: UnitRef.nullable().default(null) })
 export type ProjectDetail = z.infer<typeof ProjectDetail>
 
 export const MemberRolesPut = z.object({ roles: z.array(MemberRole).min(1) })
@@ -204,6 +211,8 @@ export const ProjectPatch = z
     chatAgent: ProjectChatAgent,
     stepAgent: ProjectStepAgent,
     releaseBranches: z.boolean(),
+    /** 1.108.0: the owning unit (a PM or an admin); an open unit, or null to clear it. */
+    ownerUnitId: z.string().uuid().nullable(),
   })
   .partial()
   .refine((v) => Object.keys(v).length > 0, { message: 'at least one field is required' })

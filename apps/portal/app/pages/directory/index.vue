@@ -16,12 +16,17 @@ const cards = ref<DirectoryCard[] | null>(null)
 const error = ref('')
 const failure = ref<unknown>(null)
 const q = ref(typeof route.query.q === 'string' ? route.query.q : '')
+// 1.108.0: the unit filter (sub-units included), remembered per person on this browser.
+const { unit, ready: unitReady, units } = useUnitFilter('directory')
 let seq = 0
 
 async function load() {
   const mine = ++seq
   try {
-    const res = await api<DirectoryCard[]>('/directory', { query: q.value.trim() ? { q: q.value.trim() } : {} })
+    const query: Record<string, string> = {}
+    if (q.value.trim()) query.q = q.value.trim()
+    if (unit.value) query.unit = unit.value
+    const res = await api<DirectoryCard[]>('/directory', { query })
     if (mine !== seq) return
     cards.value = res
     error.value = ''
@@ -40,12 +45,13 @@ watch(q, (v) => {
   }, 250)
 })
 onBeforeUnmount(() => timer && clearTimeout(timer))
-onMounted(load)
+watch(unitReady, (ok) => ok && load())
+watch(unit, () => unitReady.value && load())
 
-const groups = computed(() => (q.value.trim() ? null : directoryGroups(cards.value ?? [])))
+const groups = computed(() => (q.value.trim() || unit.value ? null : directoryGroups(cards.value ?? [])))
 const openCard = ref<DirectoryCard | null>(null)
 const cardOpen = computed({ get: () => !!openCard.value, set: (v) => { if (!v) openCard.value = null } })
-// Work across projects (1.108.0): ส่งคำขอ from a directory card, from one of the person's projects.
+// Work across projects (1.109.0): ส่งคำขอ from a directory card, from one of the person's projects.
 const xpTo = ref<{ id: string; name: string } | null>(null)
 const xpSent = ref('')
 function askProject(c: DirectoryCard) {
@@ -59,20 +65,25 @@ function askProject(c: DirectoryCard) {
     <PageHeader :title="t('xp.directory.title')">
       <template #meta><span class="text-body-2 text-medium-emphasis">{{ t('xp.directory.sub') }}</span></template>
     </PageHeader>
-    <v-text-field
-      v-model="q"
-      :placeholder="t('xp.directory.search')"
-      prepend-inner-icon="mdi-magnify"
-      density="compact"
-      clearable
-      hide-details
-      class="mb-4 dir-search"
-      data-testid="dir-search"
-      @click:clear="q = ''"
-    />
+    <div class="dir-filters mb-4">
+      <v-text-field
+        v-model="q"
+        :placeholder="t('xp.directory.search')"
+        prepend-inner-icon="mdi-magnify"
+        density="compact"
+        clearable
+        hide-details
+        class="dir-search"
+        data-testid="dir-search"
+        @click:clear="q = ''"
+      />
+      <ProjectUnitFilter v-model="unit" :units="units" />
+    </div>
     <ErrorState v-if="error && !cards" :error="failure" @retry="load" />
     <v-card v-else-if="!cards"><SkeletonList :rows="4" /></v-card>
-    <EmptyState v-else-if="!cards.length" icon="mdi-book-search-outline" :title="t('xp.directory.empty')" :text="t('xp.directory.emptyHint')" data-testid="dir-empty" />
+    <EmptyState v-else-if="!cards.length" icon="mdi-book-search-outline" :title="t('xp.directory.empty')" :text="unit ? t('units.emptyFilteredText') : t('xp.directory.emptyHint')" data-testid="dir-empty">
+      <v-btn v-if="unit" variant="tonal" prepend-icon="mdi-filter-remove-outline" @click="unit = null">{{ t('units.clear') }}</v-btn>
+    </EmptyState>
     <template v-else>
       <template v-for="part in (groups ? [{ key: 'mine', list: groups.mine }, { key: 'others', list: groups.others }] : [{ key: 'found', list: cards }])" :key="part.key">
         <h2 v-if="part.list.length && groups" class="text-subtitle-2 text-medium-emphasis mb-2 mt-2">{{ t(`xp.directory.${part.key}`) }}</h2>
@@ -83,6 +94,7 @@ function askProject(c: DirectoryCard) {
               <v-chip v-if="c.member" size="x-small" color="primary" variant="tonal">{{ t('xp.directory.member') }}</v-chip>
               <v-chip v-if="c.unlisted" size="x-small" variant="outlined">{{ t('xp.surface.unlisted') }}</v-chip>
             </v-card-title>
+            <div v-if="c.ownerUnit" class="px-4"><ProjectUnitChip :unit="c.ownerUnit" /></div>
             <v-card-subtitle v-if="c.matched" class="dir-matched" data-testid="dir-matched"><v-icon icon="mdi-magnify" size="14" aria-hidden="true" /> {{ c.matched }}</v-card-subtitle>
             <v-card-text class="pt-2">
               <p v-if="c.description" class="dir-desc text-body-2 mb-2">{{ c.description }}</p>
@@ -105,6 +117,8 @@ function askProject(c: DirectoryCard) {
       <template v-if="openCard">
         <p v-if="openCard.description" class="text-body-2 mb-3">{{ openCard.description }}</p>
         <dl class="dir-facts">
+          <dt>{{ t('units.owner') }}</dt>
+          <dd><ProjectUnitChip v-if="openCard.ownerUnit" :unit="openCard.ownerUnit" size="small" /><span v-else>–</span></dd>
           <dt>{{ t('xp.directory.pms') }}</dt>
           <dd>{{ openCard.pms.map(p => p.name).join(', ') || '–' }}</dd>
           <dt>{{ t('xp.surface.contacts') }}</dt>
@@ -156,7 +170,8 @@ function askProject(c: DirectoryCard) {
 </template>
 
 <style scoped>
-.dir-search { max-width: 560px; }
+.dir-filters { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 12px; }
+.dir-search { max-width: 560px; flex: 1 1 320px; }
 .dir-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; }
 .dir-card { min-width: 0; }
 .dir-desc { display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }

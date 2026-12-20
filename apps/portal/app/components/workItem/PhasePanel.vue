@@ -39,7 +39,7 @@ const live = computed(() => (view.value?.phases ?? []).filter(p => p.state !== '
 const shown = computed(() => !!view.value?.stepKey && (!!plan.value || view.value.canPlan))
 const done = computed(() => live.value.filter(p => p.state === 'done').length)
 const canPlan = computed(() => !!view.value?.canPlan && props.active)
-// Work across projects (1.108.0): a phase that waits on another project, and asking one for this phase.
+// Work across projects (1.109.0): a phase that waits on another project, and asking one for this phase.
 const xpFor = ref<{ id: string; title: string } | null>(null)
 const xpKey = ref(0)
 const started = computed(() => (view.value?.phases ?? []).some(p => !!p.child))

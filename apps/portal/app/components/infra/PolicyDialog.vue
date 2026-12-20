@@ -187,7 +187,7 @@ async function save() {
 
 <style scoped>
 .token { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .8125rem; white-space: pre-wrap; overflow-wrap: anywhere; margin: 4px 0 0; }
-.window-row { display: grid; grid-template-columns: 1fr 2fr 1fr 1fr auto; gap: 8px; align-items: center; }
+.window-row { display: grid; grid-template-columns: 1fr 2fr 1fr 1fr auto; gap: var(--field-gap) 8px; align-items: center; }
 @media (max-width: 599px) {
   .window-row { grid-template-columns: 1fr 1fr; }
 }

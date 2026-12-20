@@ -8,7 +8,7 @@ export * from './xp-base.js'
 const uuid = z.string().uuid()
 
 /**
- * Work across projects, phase B (docs/design/2026-12-19-cross-project.md §5, §6, §10.2–10.4; 1.108.0): a request from
+ * Work across projects, phase B (docs/design/2026-12-19-cross-project.md §5, §6, §10.2–10.4; 1.109.0): a request from
  * one project (A) to another (B) is a request in B's inbox (`source: project`), and A's work may wait on it (a
  * cross-project dependency, การรอโครงการอื่น) until a condition is met. B decides B's work: A asks, B's triagers accept,
  * reject, ask back or defer as for any request; A follows B's plain state, never B's internal notes.

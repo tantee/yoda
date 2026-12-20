@@ -84,6 +84,6 @@ function toggle(v: boolean | null) {
 </template>
 
 <style scoped>
-.skip-rules__row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: 8px; align-items: center; margin-bottom: 8px; }
+.skip-rules__row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: var(--field-gap) 8px; align-items: center; margin-bottom: var(--field-gap); }
 @media (max-width: 599px) { .skip-rules__row { grid-template-columns: minmax(0, 1fr) auto; } .skip-rules__row > :nth-child(2) { grid-column: 1 / -1; grid-row: 2; } }
 </style>

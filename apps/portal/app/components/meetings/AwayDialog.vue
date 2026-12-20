@@ -118,7 +118,7 @@ const span = (a: AwayPeriod) => (a.startDate === a.endDate ? fmtDate(a.startDate
 </template>
 
 <style scoped>
-.away-form { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
+.away-form { display: grid; grid-template-columns: 1fr 1fr; gap: var(--field-gap) 12px; }
 .away-list { list-style: none; margin: 0; padding: 0; }
 .away-row { display: flex; align-items: center; gap: 10px; padding: 6px 0; border-top: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); }
 .away-row__main { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }

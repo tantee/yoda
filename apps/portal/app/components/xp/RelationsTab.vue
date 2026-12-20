@@ -7,7 +7,7 @@ import { answersProposal, CONTRACT_KIND_LABEL, evidenceWhere, otherSide, RELATIO
  * links, Yoda's suggestions from the repositories (its PM), and what this project publishes for other projects.
  */
 const props = defineProps<{ projectId: string; members: ProjectMember[] }>()
-// Work across projects (1.108.0): ส่งคำขอ to a related project.
+// Work across projects (1.109.0): ส่งคำขอ to a related project.
 const askTo = ref<{ id: string; name: string } | null>(null)
 
 const { t } = useI18n()

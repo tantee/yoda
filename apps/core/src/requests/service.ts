@@ -136,7 +136,7 @@ export type FileRequestInput = {
   filedBy?: string | null
   /** To the team (for example why the AI did not take it on itself). */
   stateNote?: string | null
-  /** Work across projects (1.108.0): what a request from another project carries (`source: project`). */
+  /** Work across projects (1.109.0): what a request from another project carries (`source: project`). */
   crossProject?: XpRequestDetails | null
 }
 
@@ -544,7 +544,7 @@ export async function rejectRequest(ctx: WorkCtx, me: Me, id: string, v: { reaso
   const r = await lockRequest(ctx.tx, id)
   await requireAccess(ctx.tx, me, r, 'decide')
   if (!UNDECIDED.includes(r.state)) throw invalidState()
-  // A request from another project (1.108.0) may be rejected as already there: the version that has it.
+  // A request from another project (1.109.0) may be rejected as already there: the version that has it.
   if (r.crossProject) await ctx.tx.update(requests).set({ crossProject: { ...r.crossProject, availableIn: v.availableIn ?? null } }).where(eq(requests.id, r.id))
   await setState(ctx, r, 'rejected', { deferUntil: null, stateReason: v.reason, stateNote: v.note ?? r.stateNote }, v.reason)
   await notifyRequesters(ctx, r, 'ทีมไม่ดำเนินการตามคำขอของคุณ', [r.crossProject && v.availableIn ? `มีอยู่แล้วในรุ่น ${v.availableIn}` : '', `เหตุผล: ${v.reason}`].filter(Boolean).join('\n'))
@@ -668,7 +668,7 @@ async function lockOwnRequest(tx: Tx, me: Me, id: string): Promise<RequestRow> {
 
 /** The requester answers the team's question; the request goes back to triage and the asker is told. */
 export async function answerRequest(ctx: WorkCtx, me: Me, id: string, text: string): Promise<void> {
-  // A request from another project (1.108.0): any PM, SA or DEV of that project answers for it (§5.3).
+  // A request from another project (1.109.0): any PM, SA or DEV of that project answers for it (§5.3).
   const r = await lockRequest(ctx.tx, id).then(async (row) => ((await mayAnswerForProject(ctx.tx, me, row)) ? row : lockOwnRequest(ctx.tx, me, id)))
   if (r.state !== 'needs_info') throw invalidState()
   await ctx.tx.insert(requestMessages).values({ requestId: r.id, kind: 'answer', text, authorId: me.id })

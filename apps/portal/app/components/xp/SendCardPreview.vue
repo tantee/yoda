@@ -3,7 +3,7 @@ import { XpSendCard, type Proposal } from '@yoda/shared'
 import type { XpDraft } from './RequestDialog.vue'
 
 /**
- * The chat's send card of a request to another project (an `xp_request` proposal, D8, 1.108.0): what would be sent,
+ * The chat's send card of a request to another project (an `xp_request` proposal, D8, 1.109.0): what would be sent,
  * to whom, and what would wait. ส่งคำขอ sends it as drafted (ProposalDecide); แก้ไข opens the form filled with it.
  */
 const props = defineProps<{ proposal: Proposal; canEdit?: boolean }>()

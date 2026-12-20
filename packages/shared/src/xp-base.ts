@@ -2,7 +2,7 @@ import { z } from 'zod'
 
 const uuid = z.string().uuid()
 
-/** Work across projects phase B (1.108.0): the types a request in B's inbox needs (xp.ts has the rest). */
+/** Work across projects phase B (1.109.0): the types a request in B's inbox needs (xp.ts has the rest). */
 
 /** §6.2: when A counts the request as delivered. */
 export const XpCondition = z.enum(['released', 'merged', 'deployed', 'done'])

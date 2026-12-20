@@ -347,7 +347,7 @@ async function remove() {
             <v-alert v-if="triageError" type="error" variant="tonal" density="compact" class="mt-2">{{ triageError }}</v-alert>
           </div>
           <div class="text-body-2 font-weight-medium">{{ t('projects.web.label') }}</div>
-          <div data-testid="web-setting">
+          <div class="field-stack" data-testid="web-setting">
             <template v-if="canManage">
               <v-switch
                 :model-value="project.webEnabled"

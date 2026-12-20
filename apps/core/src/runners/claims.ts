@@ -146,7 +146,7 @@ async function listAvailableWorkflowTasks(deps: RunnerDeps, rc: RunnerCtx, input
         sql`not ${aiGaveUp}`,
         // Coordinator phase B: a held phase waits for a person.
         notHeldPhase,
-        // 1.108.0: work waiting on another project as a whole.
+        // 1.109.0: work waiting on another project as a whole.
         notWaitingOnProject,
         // ... and a phase a person took over is theirs.
         notManualPhase,

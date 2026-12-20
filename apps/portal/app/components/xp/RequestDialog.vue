@@ -3,7 +3,7 @@ import { XP_VERSION_RANGE, XpCondition, XpInterfaceKind, type DirectoryCard, typ
 import { errorParams } from '~/utils/errors'
 
 /**
- * The send form of a request to another project (work across projects §10.2, 1.108.0): what A needs, why, when it
+ * The send form of a request to another project (work across projects §10.2, 1.109.0): what A needs, why, when it
  * counts as delivered, and (PM, SA or DEV of A) which of A's work waits on it. Opened from a work item or phase
  * (ขอจากโครงการอื่น), the directory card or the relations tab (ส่งคำขอ), and the chat's send card (แก้ไข).
  */
@@ -220,7 +220,7 @@ async function send() {
 .xp-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .xp-blocks { border: 1px solid rgb(var(--v-theme-primary)); background: rgb(var(--v-theme-primary-soft)); border-radius: 8px; padding: 4px 8px; }
 .xp-blocks :deep(.v-label) { opacity: 1; white-space: normal; }
-.xp-iface { display: grid; grid-template-columns: 150px minmax(0, 1fr) minmax(0, 1.4fr) auto; gap: 8px; align-items: center; margin-bottom: 8px; }
+.xp-iface { display: grid; grid-template-columns: 150px minmax(0, 1fr) minmax(0, 1.4fr) auto; gap: 12px 8px; align-items: center; margin-bottom: 8px; }
 @media (max-width: 599px) {
   .xp-pair { grid-template-columns: minmax(0, 1fr); }
   .xp-iface { grid-template-columns: minmax(0, 1fr) auto; }

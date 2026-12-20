@@ -6,7 +6,7 @@ import { requestLabel } from '~/utils/inbox'
 import type { XpDraft } from './RequestDialog.vue'
 
 /**
- * What a work item (or one of its phases) waits on in other projects (work across projects §10.3, 1.108.0): a chip per
+ * What a work item (or one of its phases) waits on in other projects (work across projects §10.3, 1.109.0): a chip per
  * wait (รอ nuxt-commons · R-12 · กำลังพิจารณา) and, on a click, the wait's panel: B's answer and plan in plain words,
  * the history, and A's actions (PM, SA or DEV): mark delivered, stop waiting (and withdraw), send a new request,
  * resume the phase (เริ่มเฟสต่อ) when the coordinator is off.

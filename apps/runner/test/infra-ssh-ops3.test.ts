@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -182,6 +182,17 @@ describe('compose upgrade (O10, §7.4)', () => {
     expect(steps(progress).find((s) => s.stepId === 'up')).toMatchObject({ status: 'failed', note: expect.stringMatching(/db\.dump of db must come first/) })
   })
 
+  it('a pull and then an up without pinned images is an upgrade too: no dump, refused (re-review of #214, N3)', async () => {
+    const { deps, progress } = fake((c) => {
+      if (c.includes('@@exists@@')) return { stdout: `@@exists@@ root root 644\n${COMPOSE}` }
+      if (c.includes('{{.Config.Image}}')) return { stdout: running }
+      return undefined
+    })
+    const pullUp = plan([step('pull', 'compose.pull', { file: '/srv/app/compose.yml' }), step('up', 'compose.up', { file: '/srv/app/compose.yml', waitSeconds: 30 }, 'previous-images')], [ID(1)])
+    await runOpsJob(deps, job('ops_check', pullUp, [host(1)]))
+    expect(steps(progress).find((s) => s.stepId === 'up')).toMatchObject({ status: 'failed', note: expect.stringMatching(/db\.dump of db must come first/) })
+  })
+
   it('snapshots the VM through the runner-local Proxmox client before the upgrade', async () => {
     const px: { m: string; path: string; form?: Record<string, string> }[] = []
     const { deps, progress } = fake(() => undefined, {
@@ -246,6 +257,52 @@ describe('the lock-out guard (§7.3)', () => {
     const res = await runOpsJob(deps, job('ops_run', ssh, [host(1)]))
     expect(res.hosts[0]?.outcome).not.toBe('ok')
     expect(steps(progress).find((s) => s.stepId === 'sshd')).toMatchObject({ status: 'failed', note: expect.stringMatching(/put the change back before it could be cancelled/) })
+  })
+
+  it('a cancel that meets a running revert waits for it instead of stopping it halfway (re-review of #214, R1)', async () => {
+    const { deps, calls } = fake((c) => {
+      if (c.includes('@@guard@@')) return { stdout: '@@guard@@ systemd yoda-guard-x\n' }
+      if (c.includes('sshd_config.d') && c.includes('@@missing@@')) return { stdout: '@@missing@@\n' }
+      if (c.includes('echo disarmed')) return { stdout: 'disarmed\n' }
+      return undefined
+    })
+    await runOpsJob(deps, job('ops_run', ssh, [host(1)]))
+    const arm = calls.find((c) => c.command.includes('@@guard@@'))!.command
+    const sent = calls.find((c) => c.command.includes('echo disarmed'))!.command
+    // The cancel never stops the revert's service, only the timer.
+    expect(sent).not.toMatch(/stop \S+\.service/)
+    // The script, as the runner writes it, marks its start and its end.
+    const script = Buffer.from(/printf '%s' '([A-Za-z0-9+/=]+)' \| base64 -d/.exec(arm.replace(/'\\''/g, "'"))![1]!, 'base64').toString('utf8')
+    expect(script).toMatch(/^#!\/bin\/sh\ntouch '[^']+\/guard\.sh\.fired'\n[\s\S]+\ntouch '[^']+\/guard\.sh\.done'\n$/)
+    // Run the cancel for real in a shell: a revert that takes 3 s is waited for, then "fired".
+    const dir = mkdtempSync(join(tmpdir(), 'yoda-guard-'))
+    const backup = /'(\/var\/backups\/yoda\/[^']+)\/guard\.sh'/.exec(arm.replace(/'\\''/g, "'"))![1]!
+    const cancel = sent.replace(/^sudo -n /, '').split(backup).join(dir)
+    const bin = mkdtempSync(join(tmpdir(), 'yoda-guard-bin-'))
+    writeFileSync(join(bin, 'systemctl'), '#!/bin/sh\nexit 3\n', { mode: 0o755 })
+    const env = { PATH: `${bin}:/usr/bin:/bin` }
+    writeFileSync(join(dir, 'slow.sh'), `touch '${dir}/guard.sh.fired'; sleep 3; touch '${dir}/guard.sh.done'\n`)
+    execFileSync('/bin/sh', ['-c', `/bin/sh '${dir}/slow.sh' >/dev/null 2>&1 &`])
+    execFileSync('sleep', ['0.5'])
+    const t0 = Date.now()
+    expect(execFileSync('/bin/sh', ['-c', cancel], { env, encoding: 'utf8' }).trim()).toBe('fired')
+    expect(Date.now() - t0).toBeGreaterThan(1500)
+    expect(existsSync(join(dir, 'guard.sh.done'))).toBe(true)
+    // Not fired: cancelled.
+    const quiet = mkdtempSync(join(tmpdir(), 'yoda-guard-'))
+    expect(execFileSync('/bin/sh', ['-c', sent.replace(/^sudo -n /, '').split(backup).join(quiet)], { env, encoding: 'utf8' }).trim()).toBe('disarmed')
+  }, 20_000)
+
+  it('a revert still running after the wait is reported as such, not as put back', async () => {
+    const { deps, progress } = fake((c) => {
+      if (c.includes('@@guard@@')) return { stdout: '@@guard@@ systemd yoda-guard-x\n' }
+      if (c.includes('sshd_config.d') && c.includes('@@missing@@')) return { stdout: '@@missing@@\n' }
+      if (c.includes('echo disarmed')) return { stdout: 'firing\n' }
+      return undefined
+    })
+    await runOpsJob(deps, job('ops_run', ssh, [host(1)]))
+    const s = steps(progress)
+    expect(s.find((x) => x.stepId === 'sshd' && x.phase === 'run')).toMatchObject({ status: 'failed', note: expect.stringMatching(/has not finished/) })
   })
 
   it('reports locked_out when no new login works even after the guard time', async () => {
@@ -433,6 +490,23 @@ describe('the dry run never runs a server test on new config (review of #214, B1
     expect(JSON.stringify(planProblems({ ...p, canary: p.batches[0]?.[0], pauseBetween: p.pauseBetween }))).toMatch(/envvars/)
     const { calls } = await run('/etc/apache2/envvars', 'touch /root/yoda-pwned\n', 'apache')
     expect(calls.some((x) => /envvars"|yoda-pwned|apache2 -t/.test(x))).toBe(false)
+  })
+})
+
+describe('old backups on the host (review of #214, L5)', () => {
+  it('a run removes run folders older than 14 days, run in a real shell; a dry run removes nothing', async () => {
+    const { deps, calls } = fake(() => undefined)
+    const p = plan([step('pull', 'compose.pull', { file: '/srv/app/compose.yml' })], [ID(1)])
+    await runOpsJob(deps, job('ops_check', p, [host(1)]))
+    expect(calls.some((c) => c.command.includes('-mtime +13'))).toBe(false)
+    await runOpsJob(deps, job('ops_run', p, [host(1)]))
+    const sent = calls.find((c) => c.command.includes('-mtime +13'))!.command.replace(/^sudo -n /, '')
+    const dir = mkdtempSync(join(tmpdir(), 'yoda-backups-'))
+    const old = ['3f2504e0-4f89-41d3-9a0c-0305e82c3301', 'check-3f2504e0-4f89-41d3-9a0c-0305e82c3302', 'not-a-run', '3f2504e0-4f89-41d3-9a0c-0305e82c3303']
+    for (const n of old) execFileSync('mkdir', ['-p', join(dir, n, 'step')])
+    for (const n of old.slice(0, 3)) execFileSync('touch', ['-t', '202001010000', join(dir, n)])
+    execFileSync('/bin/sh', ['-c', sent.split('/var/backups/yoda').join(dir)])
+    expect(readdirSync(dir).sort()).toEqual(['3f2504e0-4f89-41d3-9a0c-0305e82c3303', 'not-a-run'])
   })
 })
 

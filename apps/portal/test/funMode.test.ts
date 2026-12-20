@@ -260,7 +260,7 @@ describe('the gimmick stays on its own surfaces', () => {
       'app/pages/workflows/report.vue workflow-report-forbidden': 'none',
       'app/pages/workflows/report.vue workflow-report-empty': 'none',
       'app/components/workflow/MoveDialog.vue workflow-move-empty': 'none',
-      // 1.108.0: the requests tab's incoming and outgoing panels stay plain.
+      // 1.109.0: the requests tab's incoming and outgoing panels stay plain.
       "app/components/xp/Panels.vue t('xp.panels.incomingEmpty')": 'none',
       "app/components/xp/Panels.vue t('xp.panels.outgoingEmpty')": 'none',
       "app/pages/agenda-items/[id]/deck.vue t('deck.empty')": 'none',

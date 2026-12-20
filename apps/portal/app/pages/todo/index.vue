@@ -36,12 +36,14 @@ watch(groupBy, (v) => {
 })
 const GROUP_ICONS: Record<TodoGroupBy, string> = { none: 'mdi-format-list-bulleted', project: 'mdi-folder-outline', work: 'mdi-clipboard-text-outline' }
 const CONFIRMATION_ROWS = 8
+// 1.108.0: the unit filter (sub-units included) for the rows and the request inbox card, remembered per person.
+const { unit, ready: unitReady, units } = useUnitFilter('todo')
 
 let seq = 0
 async function load() {
   const mine = ++seq
   try {
-    const result = await api<Todo>('/me/todo')
+    const result = await api<Todo>('/me/todo', { query: unit.value ? { unit: unit.value } : {} })
     if (mine !== seq) return
     todo.value = result
     loadError.value = ''
@@ -102,7 +104,8 @@ function openAssign(task: TaskWithContext) {
   assignOpen.value = true
 }
 
-onMounted(load)
+watch(unitReady, (ok) => ok && load())
+watch(unit, () => unitReady.value && load())
 useLiveEvents(loadSoon, loadSoon)
 
 const isEmpty = computed(
@@ -160,6 +163,7 @@ const createIsMember = computed(() => !!createProject.value?.members.some(m => m
   <div>
     <PageHeader :title="t('nav.todo')">
       <template #actions>
+        <ProjectUnitFilter v-model="unit" :units="units" />
         <v-select
           v-if="projects.length > 1"
           v-model="projectId"
@@ -202,7 +206,7 @@ const createIsMember = computed(() => !!createProject.value?.members.some(m => m
     </PageHeader>
     <MeMonthCard />
     <MeActionsCard />
-    <TodoInboxCard />
+    <TodoInboxCard v-if="unitReady" :unit="unit" />
 
     <ErrorState v-if="loadError && !todo" :error="loadFailure" class="mb-4" data-testid="load-error" @retry="load" />
     <v-alert v-else-if="loadError" type="error" class="mb-4" data-testid="load-error">{{ loadError }}</v-alert>

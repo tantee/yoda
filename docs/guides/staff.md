@@ -1478,6 +1478,25 @@ filled in, and **Cancel** drops the draft.
 
 Coming in later releases: asking another project's team (cross talk), and plans that span projects.
 
+### The unit that owns a project (1.108)
+
+Each project names the **unit that owns it** (*หน่วยงานเจ้าของ*), from the department's unit tree that HR admins keep
+(Admin → People → *หน่วยงาน*). It shows as a chip with a building icon on the project list, in the project page header
+(the shared space too), and on project directory cards. A closed unit still shows, marked *ปิดแล้ว* (closed), so old
+projects keep their history.
+
+- **On a new project** it is the unit of whoever creates it (their staff record's unit), when they have one. An admin
+  creating a project can pick another unit in the create dialog.
+- **A PM of the project or an admin changes it**: click the chip in the project header (or **ระบุหน่วยงานเจ้าของ**,
+  set the owning unit, while none is set) and pick an open unit. The change is recorded in the project's history.
+  Other members only see it.
+- **No unit yet?** PMs and admins see a yellow note on the project page until one is set.
+
+**Filter by unit.** The project list, the project directory and the to-do list (with its *คำขอรอคัดแยก* card) have a
+**หน่วยงาน** (unit) filter. Picking a unit also shows its sub-units' projects, for example *IT* includes *IT-DEV* and
+*IT-OPS*. The filter never shows more than you could see before: unlisted projects stay with their members and admins.
+Yoda remembers your last choice per page on this browser. In the directory you can also search by a unit's name or code.
+
 ## Chat and the AI secretary
 
 **Chat** is where you talk to the AI secretary. **My assistant** is your personal thread; projects and work items

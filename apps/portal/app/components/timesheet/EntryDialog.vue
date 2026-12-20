@@ -228,6 +228,6 @@ async function save() {
 </template>
 
 <style scoped>
-.ts-form { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
+.ts-form { display: grid; grid-template-columns: 1fr 1fr; gap: var(--field-gap) 12px; }
 @media (max-width: 480px) { .ts-form { grid-template-columns: 1fr; } }
 </style>

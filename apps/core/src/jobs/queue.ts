@@ -109,7 +109,7 @@ export const SCHEDULES: Partial<Record<JobName, string>> = {
   'hr-deadline-reminders': '0 8 * * *',
   // บุคลากรและสมรรถนะ (1.76.0): evidence of people who left, past the retention (D17); readings stuck running.
   'hr-evidence-retention': '40 3 * * *',
-  // Work across projects (1.108.0): waits on other projects looked at again; needed-by dates passed told once.
+  // Work across projects (1.109.0): waits on other projects looked at again; needed-by dates passed told once.
   'xp-deps-daily': '0 8 * * *',
   // After midnight Bangkok: what is still open the day after the last day to submit is submitted as it stands.
   'hr-assessment-autosubmit': '20 0 * * *',

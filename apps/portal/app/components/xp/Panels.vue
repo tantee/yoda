@@ -5,7 +5,7 @@ import { localized } from '~/utils/localized'
 import { requestLabel } from '~/utils/inbox'
 
 /**
- * The incoming and outgoing panels of a project's requests tab (work across projects §10.2, 1.108.0). Incoming:
+ * The incoming and outgoing panels of a project's requests tab (work across projects §10.2, 1.109.0). Incoming:
  * requests from other projects, those with work waiting first (triaged in the inbox). Outgoing: what this project asked
  * of others, B's answer and plan, the work waiting; B's question is answered here by any PM, SA or DEV of this project.
  */

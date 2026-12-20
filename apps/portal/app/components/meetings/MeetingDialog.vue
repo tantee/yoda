@@ -249,7 +249,7 @@ const conflictLine = (c: MeetingConflict) => (c.away ? `${c.name}: ${t('calendar
       <v-text-field v-model="start" type="time" :label="t('meetings.start')" data-testid="meeting-start" />
       <v-text-field v-model="end" type="time" :label="t('meetings.end')" :error-messages="tried && !range ? [t('meetings.timeInvalid')] : []" data-testid="meeting-end" />
     </div>
-    <div class="d-flex flex-wrap align-center ga-2 mt-n2 mb-3">
+    <div class="d-flex flex-wrap align-center ga-2 mt-1 mb-3">
       <span class="text-caption text-medium-emphasis flex-grow-1">{{ t('meetings.timeHint') }}</span>
       <v-btn size="small" variant="tonal" prepend-icon="mdi-calendar-search" data-testid="meeting-find-time" @click="freeOpen = true">{{ t('meetings.freeTime.find') }}</v-btn>
     </div>
@@ -311,13 +311,13 @@ const conflictLine = (c: MeetingConflict) => (c.away ? `${c.name}: ${t('calendar
 </template>
 
 <style scoped>
-.mtg-when { display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 0 12px; }
-.mtg-place, .mtg-opts { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
+.mtg-when { display: grid; grid-template-columns: 2fr 1fr 1fr; gap: var(--field-gap) 12px; }
+.mtg-place, .mtg-opts { display: grid; grid-template-columns: 1fr 1fr; gap: var(--field-gap) 12px; }
 .mtg-people { display: flex; align-items: flex-start; gap: 8px; }
 .mtg-people > .v-input { flex: 1 1 auto; }
 .mtg-team { margin-top: 12px; }
 .mtg-conflicts { margin: 4px 0; padding-left: 18px; }
-.mtg-repeat { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 0 12px; }
+.mtg-repeat { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: var(--field-gap) 12px; }
 @media (max-width: 599px) {
   .mtg-when { grid-template-columns: 1fr 1fr; }
   .mtg-when > :first-child { grid-column: 1 / -1; }

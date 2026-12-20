@@ -22,7 +22,10 @@ const CODES: Record<string, string> = {
 
 /** Some errors are told apart by their `reason` (a 409 `invalid_state`, a 400 `bad_request`). */
 const REASONS: Record<string, string> = {
-  // Work across projects phase B (1.108.0).
+  // 1.108.0: the owning unit picked is closed, or no longer exists.
+  unit_closed: 'units.errors.closed',
+  unknown_unit: 'units.errors.unknown',
+  // Work across projects phase B (1.109.0).
   dependency_cycle: 'xp.errors.cycle',
   xp_requests_per_day: 'xp.errors.perDay',
   same_project: 'xp.errors.sameProject',
@@ -166,7 +169,7 @@ export function errorKey(e: unknown): string {
 export function errorParams(e: unknown, t: (key: string) => string): Record<string, string> {
   const data = (e as { data?: { missing?: unknown; repos?: unknown; items?: unknown } })?.data
   const missing = data?.missing
-  // 1.108.0: the two work items a dependency circle would join (dependency_cycle).
+  // 1.109.0: the two work items a dependency circle would join (dependency_cycle).
   const items = Array.isArray(data?.items) ? data.items.map(String) : null
   // 1.67.0: the repositories still waiting (repos_pending, repo_not_covered).
   const repos = data?.repos

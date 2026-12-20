@@ -312,7 +312,7 @@ function switchLocale() {
       <v-card v-else-if="!session" class="pa-6 recovery__card" data-testid="recovery-signin">
         <h1 class="text-h6 mb-1">{{ t('recovery.signin.title') }}</h1>
         <p class="text-body-2 text-medium-emphasis mb-4">{{ t('recovery.signin.help') }}</p>
-        <v-form @submit.prevent="signIn">
+        <v-form class="field-stack" @submit.prevent="signIn">
           <v-text-field v-model="form.username" :label="t('recovery.signin.username')" autocomplete="username" autocapitalize="none" spellcheck="false" data-testid="recovery-username" />
           <v-text-field v-model="form.password" :label="t('recovery.signin.password')" type="password" autocomplete="current-password" data-testid="recovery-password" />
           <v-text-field
@@ -374,7 +374,7 @@ function switchLocale() {
             <h2 class="text-subtitle-1 font-weight-medium mb-1">{{ t('recovery.reset.title') }}</h2>
             <p class="text-body-2 text-medium-emphasis mb-4">{{ t('recovery.reset.help') }}</p>
           </template>
-          <v-form v-if="session.admin.mustChangePassword" @submit.prevent="changePassword">
+          <v-form v-if="session.admin.mustChangePassword" class="field-stack" @submit.prevent="changePassword">
             <v-text-field v-model="pw.newPassword" :label="t('recovery.account.newPassword')" :hint="t('recovery.account.passwordRule')" persistent-hint type="password" autocomplete="new-password" data-testid="recovery-new-password" />
             <v-text-field v-model="pw.confirm" :label="t('recovery.account.confirmPassword')" type="password" autocomplete="new-password" :error-messages="pwMismatch ? t('recovery.account.mismatch') : ''" data-testid="recovery-confirm-password" />
             <v-btn type="submit" color="primary" :loading="busy === 'password'" :disabled="pw.newPassword.length < 14 || pw.newPassword !== pw.confirm" data-testid="recovery-save-password">{{ t('recovery.account.savePassword') }}</v-btn>
@@ -550,7 +550,7 @@ function switchLocale() {
 .recovery__facts dt { color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity)); }
 .recovery__facts dd { margin: 0; min-width: 0; }
 .recovery__value { overflow-wrap: anywhere; font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .8125rem; }
-.recovery__grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0 16px; align-items: start; }
+.recovery__grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: var(--field-gap) 16px; align-items: start; }
 .recovery__actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .recovery__inline { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .recovery__inline .v-text-field { max-width: 220px; }

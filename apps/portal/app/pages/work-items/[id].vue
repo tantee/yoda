@@ -83,7 +83,7 @@ function onMoved(_r: MoveWorkItemsResult) {
   switchNotice.value = t('move.done', { n: 1 })
   void load()
 }
-// Work across projects (1.108.0): any member asks another project; making the item wait needs PM, SA or DEV (server).
+// Work across projects (1.109.0): any member asks another project; making the item wait needs PM, SA or DEV (server).
 const canAskProject = computed(() => isActive.value && !isPhaseItem.value && !!me.value?.isStaff && project.value?.kind !== 'shared' && (isMember.value || canManage.value))
 const xpOpen = ref(false)
 const hasMenu = computed(() => reopenSteps.value.length > 0 || canCancel.value || canSwitch.value || canMove.value || canAskProject.value)

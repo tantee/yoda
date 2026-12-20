@@ -156,7 +156,7 @@ export async function registerJobHandlers(deps: Pick<AppDeps, 'db' | 'ai' | 'bus
   await deps.jobs.work('relations-refresh', async () => {
     await refreshSuggestions(deps)
   })
-  // Work across projects phase B (1.108.0): waits on a provider project looked at again after its events; daily sweep.
+  // Work across projects phase B (1.109.0): waits on a provider project looked at again after its events; daily sweep.
   await deps.jobs.work('xp-deps-check', async (run) => {
     const n = await checkProviderDependencies(deps, run.id)
     if (n) console.info(`xp-deps-check: ${n} wait(s) met`)

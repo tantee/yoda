@@ -7,7 +7,7 @@ import { crossDependencies, workItemPhases, workItems } from '../db/schema.js'
  * runners and cannot be claimed until it is resumed. Runs already on a runner finish their turn.
  */
 
-/** Work across projects (1.108.0): a phase held until another project delivers (`cross_dependencies`). */
+/** Work across projects (1.109.0): a phase held until another project delivers (`cross_dependencies`). */
 export const WAITING_ON_PROJECT = 'waiting_on_project'
 
 /** SQL condition on `work_item_phases`: an open wait on another project names this phase. */
@@ -51,7 +51,7 @@ export async function isManualPhase(db: Db | Tx, workItemId: string): Promise<bo
 }
 
 /**
- * Work across projects (1.108.0): an item that waits on another project as a whole (no phase named), or a phase of
+ * Work across projects (1.109.0): an item that waits on another project as a whole (no phase named), or a phase of
  * one, is not offered to runners until the wait is met or dropped. A waiting phase is held instead (`notHeldPhase`).
  */
 export const notWaitingOnProject = sql`not exists (select 1 from ${crossDependencies} xd where xd.waiting_phase_id is null and not xd.phase_scoped and xd.state in ('waiting', 'blocked') and (xd.waiting_work_item_id = ${workItems.id} or xd.waiting_work_item_id = ${workItems.parentId}))`

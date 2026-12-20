@@ -466,7 +466,7 @@ const snippetOf = (e: KnowledgeEntry | KnowledgeSearchHit) => ('snippet' in e ? 
 .kb__toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 10px; }
 .kb__search { flex: 1 1 280px; min-width: 200px; }
 .kb__actions { display: flex; flex-wrap: wrap; gap: 8px; }
-.kb__filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 16px; }
+.kb__filters { display: flex; flex-wrap: wrap; align-items: center; gap: var(--field-gap) 8px; margin-bottom: 16px; }
 .kb__filter { flex: 0 1 170px; min-width: 140px; }
 .kb__review { padding: 14px 16px 16px; margin-bottom: 20px; border: 1px solid rgba(var(--v-theme-warning), .35); border-radius: 10px; background: rgba(var(--v-theme-warning), .04); }
 .kb__section-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }

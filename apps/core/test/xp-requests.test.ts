@@ -32,7 +32,7 @@ import { resetDb, testDb } from './helpers.js'
 import { auth, login, makeApp, type Who } from './support.js'
 
 /**
- * Work across projects phase B (1.108.0, docs/design/2026-12-19-cross-project.md §5, §6, §10.2–10.4): requests to
+ * Work across projects phase B (1.109.0, docs/design/2026-12-19-cross-project.md §5, §6, §10.2–10.4): requests to
  * another project, waits on it (four conditions), holds and resume, the delivered card, reminders and the cycle check.
  */
 let app: FastifyInstance

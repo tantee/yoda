@@ -4,10 +4,10 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
-## 1.108.0 — 2026-12-20
+## 1.109.0 — 2026-12-20
 
 **Work across projects, phase B: requests to another project, and work that waits on it**
-([design](docs/design/2026-12-19-cross-project.md) §5, §6, §10.2–10.4). Migration `0116_cross_project_requests` (a new
+([design](docs/design/2026-12-19-cross-project.md) §5, §6, §10.2–10.4). Migration `0117_cross_project_requests` (a new
 table `cross_dependencies`, `requests.cross_project`, request source `project`, proposal kind `xp_request`); no runner
 change. Cross talk (phase C) and plans across projects (phase D) come later.
 
@@ -82,8 +82,84 @@ change. Cross talk (phase C) and plans across projects (phase D) come later.
     B's state. The withdraw hint is added only while B has not decided.
   - **Draft cap:** the cap on unsent send cards is checked again, under a per-person lock, when the card is created.
   - **Log:** a planner lifting their hold while the phase still waits on another project is logged as
-    `phase_resume_waiting` (*ยกเลิกการพักเฟส แต่เฟสยังรอโครงการอื่นส่งมอบ*). Migration 0116 widens
+    `phase_resume_waiting` (*ยกเลิกการพักเฟส แต่เฟสยังรอโครงการอื่นส่งมอบ*). Migration 0117 widens
     `coordinator_log_code_check` to allow it.
+## 1.108.1 — 2026-12-20
+
+**Stacked form fields keep a gap.** In the add-teammate dialog (1.106.0) the "their part" label sat on the person
+field above it, and the browser floated an old entry ("10") over the dialog. The same gap was missing across the
+portal wherever fields stand one under another. The fix is in shared styles and defaults, not one-off margins. No
+migration, no runner change. Notes, screens checked and before/after shots:
+[docs/design/field-spacing.md](docs/design/field-spacing.md).
+
+- **Why.** An outlined field's floating label rises about 10px above its box (more with Thai tone marks), and fields
+  hide their empty details row (`hideDetails: 'auto'`), so two fields with no gap put the lower label on the upper
+  field.
+- **One gap, `--field-gap` (16px, `main.css`).** A dialog body, card text or body, tab, panel or any block marked
+  `.field-stack` puts it between fields placed one after another (8px after a field that shows a hint, counter or
+  error, 12px between text and a labelled field). This also covers a row or grid of fields that follows a field. A
+  wrapping `d-flex flex-wrap` row of fields keeps it between its lines. About 30 component grids and repeated rows
+  whose row gap was 0 to 8px (meeting, free time, away, time entry, asset, change window, workflow and task editors,
+  requirements and test case forms, filters, recovery and setup forms) now use it.
+- **No stray browser suggestions.** Text fields, selects, autocompletes and comboboxes default to
+  `autocomplete="off"`. Vuetify names inputs by a generated id, so Chrome's form history matched unrelated fields.
+  Sign-in, password and one-time-code fields still name their own `autocomplete`.
+- **Smaller fixes.** The meeting dialog's "find a time" row no longer overlaps the end time. The infra source kind
+  hint is the select's own hint, and the key fingerprint line sits under its field instead of on it. The runner
+  queue and AI error searches have a short label with the detail as the placeholder, so the label is no longer cut
+  off.
+- **Test.** `apps/portal/test/fieldSpacing.test.ts` reads every template and fails when two neighbouring fields have
+  no gap from `main.css`, from their container's row gap (12px+ for a labelled field) or from their own margin. It
+  also checks the autocomplete default and that every password field names its `autocomplete`.
+
+## 1.108.0 — 2026-12-20
+
+**Each project names the unit that owns it.** Projects now carry an owning unit from the department's unit tree
+(`org_units`, the units HR admins keep under Admin → People → หน่วยงาน). Migration `0116_project_owner_unit` (one column
+on `projects`, `owner_unit_id`, set to null when a unit is deleted, and a backfill); no runner change.
+
+- **The default.** A new project gets its creator's unit (the unit on their staff record, while that unit is open):
+  from *สร้างโครงการ*, from a new project made of shared-space items, and from an accepted *create project* proposal. An
+  admin creating a project can pick another unit, or none, in the create dialog.
+- **Who changes it.** A PM of the project or an admin, from the chip in the project header (`PATCH /projects/:id`
+  `ownerUnitId`); only open units are offered or accepted (`unit_closed`, `unknown_unit`). Each change is an event on
+  the project's timeline, `project.owner_unit_changed` with `{ from, to }`. Other members see the chip only.
+- **Where it shows.** A chip on the project list rows, in the project page header (the shared space too) and on
+  ทำเนียบโครงการ cards and their detail. A unit closed later stays on its projects, marked *ปิดแล้ว*, for history.
+- **Filter by unit, sub-units included.** `?unit=<id>` on `GET /projects`, `GET /directory` (with or without `q`),
+  `GET /me/todo` and `GET /me/inbox-waiting` keeps the projects owned by that unit or any unit under it (the tree is
+  walked down). The project list, the directory and the to-do list (with its request-inbox card) have a *หน่วยงาน*
+  picker that remembers each person's last choice per page on that browser. The filter only narrows what a reader
+  already sees: unlisted projects stay with their members and admins, and `find_projects` still never names a "do not
+  send to AI" project. Directory search also matches a unit's name or code, and `find_projects` cards name the unit.
+- **`GET /org-units`** (staff): the unit tree for the picker and the filters, closed units flagged, and the reader's own
+  open unit. Units belong to the staff directory, so with the staff module off the list is empty, no new project gets
+  a default unit and the backfill fills in none; with it on, staff see unit codes and names, never who is in a unit.
+  The default unit and the backfill use only active staff records (not people who have left).
+- **Upgrade note: the backfill.** The migration sets the unit of every project whose PMs all have an active staff
+  record in the same open unit. A project with PMs in different units, a PM without a staff record, a closed unit or no PM stays
+  empty; its PMs and admins see a note on the project page (*โครงการนี้ยังไม่มีหน่วยงานเจ้าของ*) until it is set.
+  Guides: [staff](docs/guides/staff.md#the-unit-that-owns-a-project-108),
+  [ภาษาไทย](docs/guides/staff.th.md), [admin](docs/guides/admin.md#the-unit-that-owns-each-project-108).
+
+## 1.107.1 — 2026-12-20
+
+**Server operations: the phase 3 re-review lows.** No migration. Infra runners 1.107.0 still run every plan; update them
+for the guard and backup changes.
+
+- **The lock-out guard never stops a revert halfway (R1).** Cancelling the guard stops only its timer. The revert
+  script marks its start and its end; a cancel that meets a running revert waits for it (up to 90 s) and reports the
+  change put back, or that the revert has not finished (check the host), never "applied".
+- **A pause survives a late claim (R2).** A run paused while its batch waited for a runner, and then taken after the
+  window closed, stays paused; "ไปต่อ" runs that batch, not the next. A run waiting for its window may be paused too.
+- **Nits.** Config that loads code (`init_by_lua_block` after another directive on the line, or a quoted directive
+  name) is flagged as the server reads it, statement by statement; with no window ahead at the claim the run stops with
+  `no_window_ahead` and its hosts are not counted as failed; a `compose.pull` followed by a `compose.up` without pinned
+  images needs the dump of a stack with data too (O10), on core and on the runner.
+- **Old backups go (L5).** A run removes the host's run folders under `/var/backups/yoda` older than 14 days (file
+  backups, dumps, guard scripts); dump notes say how long they are kept.
+- **Left:** removing Yoda's Proxmox snapshots (the runner's client may only create them); a fresh look at the facts
+  when a windowed plan's dry run is days old, and a batch time derived from the steps (L6).
 
 ## 1.107.0 — 2026-12-20
 

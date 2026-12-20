@@ -23,6 +23,7 @@ import { createDiscussion, decideDiscussion } from '../discussions/service.js'
 import { notifyProposalPending } from '../notifications/service.js'
 import { lockProject } from '../projects/access.js'
 import { sendXpRequest } from '../relations/xp.js'
+import { openStaffUnitOf } from '../projects/owner-unit.js'
 import { recordEvent, type WorkCtx } from '../work/context.js'
 import {
   applyStepAdvance,
@@ -151,7 +152,7 @@ async function isPmAnywhere(tx: Conn, personId: string): Promise<boolean> {
  * see the proposal (project members; for project-less ones, PMs of any project), 404 otherwise.
  */
 async function requireCanDecide(tx: Tx, me: Me, p: ProposalRow, target: string | null, decision?: 'accept' | 'reject'): Promise<void> {
-  // A send card to another project (1.108.0) is personal: only the person whose chat drafted it sends it. An
+  // A send card to another project (1.109.0) is personal: only the person whose chat drafted it sends it. An
   // administrator may only reject one (a stale draft), and never sends a request as someone else.
   if (p.kind === 'xp_request') {
     if (p.onBehalfOf === me.id) return
@@ -352,7 +353,9 @@ async function decideProposalInner(ctx: WorkCtx, me: Me, id: string, decision: P
       const description = typeof payload.description === 'string' ? payload.description : ''
       if (!name) throw invalidState()
       // The person who accepts becomes its first PM; the one who asked hears of it (decision notification).
-      const [row] = await tx.insert(projects).values({ name: name.slice(0, 200), description: description.slice(0, 5000), createdBy: me.id }).returning({ id: projects.id })
+      // 1.108.0: owned by the accepting PM's open staff unit (none without one); they can change it later.
+      const ownerUnitId = await openStaffUnitOf(tx, me.id)
+      const [row] = await tx.insert(projects).values({ name: name.slice(0, 200), description: description.slice(0, 5000), createdBy: me.id, ownerUnitId }).returning({ id: projects.id })
       await tx.insert(projectMembers).values({ projectId: row!.id, personId: me.id, roles: ['PM'] })
       await setState(ctx, p, 'accepted', me, note, { projectId: row!.id, payload: { ...payload, projectId: row!.id } })
       return { superseded: false }
@@ -381,7 +384,7 @@ async function decideProposalInner(ctx: WorkCtx, me: Me, id: string, decision: P
       return { superseded: false }
     }
     case 'xp_request': {
-      // The chat's send card (1.108.0, D8): ส่งคำขอ sends it as the person pressing it (their own rights apply).
+      // The chat's send card (1.109.0, D8): ส่งคำขอ sends it as the person pressing it (their own rights apply).
       if (!p.projectId) throw invalidState()
       const card = XpSendCard.parse(payload)
       const { toProjectId, toProjectName: _n, blocksTitle: _b, phaseTitle: _p, ...send } = card
@@ -556,7 +559,7 @@ export async function pendingForDecider(db: Conn, me: Me): Promise<Proposal[]> {
   return rows.reverse()
 }
 
-/** The form sent what the chat's send card drafted (แก้ไข then ส่ง, 1.108.0): the card is settled as accepted. */
+/** The form sent what the chat's send card drafted (แก้ไข then ส่ง, 1.109.0): the card is settled as accepted. */
 export async function acceptXpSendCard(ctx: WorkCtx, me: Me, proposalId: string, fromProjectId: string, sent: Record<string, unknown>): Promise<void> {
   const [p] = await ctx.tx.select().from(proposals).where(eq(proposals.id, proposalId)).for('update')
   // Only the drafter's own card is settled by their form send (review M1).

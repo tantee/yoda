@@ -1142,7 +1142,8 @@
       "bot_changed": "Project bot settings changed",
       "bot_oa_changed": "Project bot LINE OA credentials changed",
       "bot_group_bound": "LINE group bound to the project bot",
-      "bot_group_unbound": "LINE group unbound from the project bot"
+      "bot_group_unbound": "LINE group unbound from the project bot",
+      "owner_unit_changed": "Owning unit changed"
     },
     "infra": {
       "change": {
@@ -7183,7 +7184,7 @@
       "waiting": "Waiting",
       "running": "Running"
     },
-    "search": "Search (project, task, repo, requester)",
+    "search": "Search",
     "empty": "Nothing in the queue",
     "emptyText": "Runner work that waits or runs shows here",
     "state": {
@@ -7246,12 +7247,13 @@
       "waiting_for_home_runner": "waiting for its runner ({minutes} min)",
       "runner_wrote_code": "This runner wrote the code under review; another runner reviews it"
     },
-    "fixCapability": "Turn it on for runner {runner}"
+    "fixCapability": "Turn it on for runner {runner}",
+    "searchPlaceholder": "Project, task, repo or requester"
   },
   "aiErrors": {
     "title": "AI error log",
     "meta": "Failed or refused AI calls and unexpected server (API) errors, kept {days} days. Messages have keys and secrets redacted; nothing sent to the AI is stored.",
-    "search": "Search (message, model, project or request id)",
+    "search": "Search",
     "empty": "No errors",
     "emptyText": "No failed AI calls match these filters",
     "col": {
@@ -7303,7 +7305,8 @@
       "web": "Web search",
       "api": "Server error (API)"
     },
-    "stepsValue": "{n} steps"
+    "stepsValue": "{n} steps",
+    "searchPlaceholder": "Message, model, project or request id"
   },
   "chatAgent": {
     "phase": {
@@ -13091,6 +13094,28 @@
       "waiting": "Waiting: {title}",
       "open": "Open the work item",
       "resumed": "The phase goes on"
+    }
+  },
+  "units": {
+    "owner": "Owning unit",
+    "closed": "closed",
+    "none": "No unit yet",
+    "set": "Set the owning unit",
+    "change": "change the owning unit",
+    "filter": "Unit",
+    "all": "All units",
+    "filterHint": "Sub-units included",
+    "clear": "Clear the unit filter",
+    "emptyFiltered": "No projects of this unit",
+    "emptyFilteredText": "Nothing here for the unit you chose (sub-units included). Pick another unit or clear the filter.",
+    "dialogTitle": "Unit that owns the project",
+    "dialogText": "Choose the unit that owns this project. It shows in the project list and the project directory, and the unit filters use it. The change is recorded in the project's history.",
+    "createHint": "Your own unit by default; the project's PM can change it later.",
+    "hint": "This project has no owning unit yet. Set one so people can find and filter it by unit.",
+    "noneKept": "No units yet. An HR admin adds them under People → Units.",
+    "errors": {
+      "closed": "That unit is closed. Choose an open unit.",
+      "unknown": "That unit was not found; it may have been deleted."
     }
   }
 }

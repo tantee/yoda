@@ -56,7 +56,7 @@ import { lockItem, memberRoles } from '../work/engine.js'
 import { canSeeProject } from '../work/queries.js'
 
 /**
- * Work across projects phase B (docs/design/2026-12-19-cross-project.md §5, §6, §10.2–10.4; 1.108.0): a request from
+ * Work across projects phase B (docs/design/2026-12-19-cross-project.md §5, §6, §10.2–10.4; 1.109.0): a request from
  * one project (A) to another (B), filed in B's inbox with `source: project`, and A's work waiting on it.
  *
  * - **Sending** (D4): any staff member of A files one; one that blocks A's work (a dependency) needs a PM, SA or DEV of A.

@@ -39,7 +39,7 @@ export const RequestSourceRef = z.object({
   discussionId: uuid.optional(),
   agentTaskId: uuid.optional(),
   fromWorkItemId: uuid.optional(),
-  /** Work across projects phase B (1.108.0): the project that asked (source `project`), its waiting phase, the relation. */
+  /** Work across projects phase B (1.109.0): the project that asked (source `project`), its waiting phase, the relation. */
   fromProjectId: uuid.optional(),
   fromPhaseId: uuid.optional(),
   relationId: uuid.optional(),
@@ -91,7 +91,7 @@ export const InboxRequest = z.object({
   /** Converted without a person (an incident, a Tester defect, the AI in an auto-assign project). */
   convertedBy: z.enum(['person', 'auto']).nullable(),
   messages: z.array(RequestMessage),
-  /** Work across projects phase B (1.108.0): a request from another project (source `project`). */
+  /** Work across projects phase B (1.109.0): a request from another project (source `project`). */
   crossProject: XpInboxDetails.nullable().default(null),
   createdAt: z.string(),
   updatedAt: z.string(),
@@ -143,7 +143,7 @@ export type RequestDefer = z.infer<typeof RequestDefer>
 export const RequestClose = z.object({
   reason,
   note,
-  /** A request from another project (1.108.0): it already exists in this version ("มีอยู่แล้วในรุ่น 2.3.0"). */
+  /** A request from another project (1.109.0): it already exists in this version ("มีอยู่แล้วในรุ่น 2.3.0"). */
   availableIn: z.string().trim().regex(/^\d{1,6}(\.\d{1,6}){0,2}(-[0-9A-Za-z.-]{1,40})?$/).optional(),
 })
 export type RequestClose = z.infer<typeof RequestClose>

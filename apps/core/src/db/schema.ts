@@ -367,6 +367,11 @@ export const projects = pgTable(
     /** 1.84.0 language settings: the project's working, team and commit language; each null or missing = the department's. */
     language: jsonb('language').$type<ProjectLanguage>().notNull().default(sql`'{}'::jsonb`),
     coordinator: jsonb('coordinator').$type<ProjectCoordinator>().notNull().default(sql`'{"enabled":false,"capUsd":null,"capRunnerMinutes":null}'::jsonb`),
+    /**
+     * 1.108.0: the unit (`org_units`) that owns the project: on creation the creator's staff unit, then set by a PM or
+     * an admin (event `project.owner_unit_changed`). A closed unit stays for history; a deleted one leaves it empty.
+     */
+    ownerUnitId: uuid('owner_unit_id').references((): AnyPgColumn => orgUnits.id, { onDelete: 'set null' }),
     createdBy: uuid('created_by').references(() => people.id),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
@@ -378,6 +383,7 @@ export const projects = pgTable(
     check('projects_autonomy_check', sql`${t.autonomy} in ('propose', 'auto-assign')`),
     check('projects_knowledge_review_days_check', sql`${t.knowledgeReviewDays} between 7 and 730`),
     check('projects_infra_ai_detail_check', sql`${t.infraAiDetail} in (${list(InfraAiDetail.options)})`),
+    index('projects_owner_unit_idx').on(t.ownerUnitId),
   ],
 )
 
@@ -1292,7 +1298,7 @@ export const requests = pgTable(
     attachmentIds: uuid('attachment_ids').array().notNull().default(sql`'{}'::uuid[]`),
     source: text('source').notNull(),
     sourceRef: jsonb('source_ref').$type<RequestSourceRef>().notNull().default(sql`'{}'::jsonb`),
-    /** Work across projects phase B (1.108.0): what a request from another project carries (source `project`). */
+    /** Work across projects phase B (1.109.0): what a request from another project carries (source `project`). */
     crossProject: jsonb('cross_project').$type<XpRequestDetails>(),
     state: text('state').notNull().default('new'),
     /** To the requester: required to reject, defer or park. */
@@ -6611,7 +6617,7 @@ export const projectSurfaces = pgTable('project_surfaces', {
 })
 
 /**
- * Work across projects phase B (docs/design/2026-12-19-cross-project.md §6, 1.108.0): A's work item (or one of its
+ * Work across projects phase B (docs/design/2026-12-19-cross-project.md §6, 1.109.0): A's work item (or one of its
  * phases) waits on a request in another project (B). It follows the request to B's work item and B's release until
  * its condition is met; a waiting phase is held (`waiting_on_project`), a waiting item without phases is not offered
  * to runners.

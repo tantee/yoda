@@ -668,7 +668,7 @@ async function holdPhase(ctx: WorkCtx, item: { id: string; projectId: string }, 
   return !!p
 }
 
-/** Clears a phase's hold unless it waits on another project (1.108.0): that one ends when the wait does. */
+/** Clears a phase's hold unless it waits on another project (1.109.0): that one ends when the wait does. */
 const keepProjectWait = liftHold
 
 async function releasePhase(ctx: WorkCtx, phaseId: string): Promise<boolean> {
@@ -703,7 +703,7 @@ export async function setPhaseHold(ctx: WorkCtx, me: Me, itemId: string, phaseId
   const [p] = await ctx.tx.select().from(workItemPhases).where(and(eq(workItemPhases.id, phaseId), eq(workItemPhases.workItemId, item.id)))
   if (!p) throw notFound()
   if (locked.state !== 'active' || (p.state !== 'running' && p.state !== 'planned')) throw invalidState('phase_not_open')
-  // Work across projects (1.108.0): a phase waiting on another project goes on when that is met or dropped, not by hand.
+  // Work across projects (1.109.0): a phase waiting on another project goes on when that is met or dropped, not by hand.
   if (!hold && p.holdReason === WAITING_ON_PROJECT) throw invalidState(WAITING_ON_PROJECT)
   const changed = hold ? await holdPhase(ctx, item, p.id, me.id, reason || null) : await releasePhase(ctx, p.id)
   if (!changed) throw invalidState(hold ? 'already_held' : 'not_held')
@@ -795,7 +795,7 @@ export async function standDown(deps: ActDeps, itemId: string, keep: (tx: Tx, it
       await ctx.tx.update(coordinatorQuestions).set({ state: 'withdrawn' }).where(eq(coordinatorQuestions.id, q.id))
       await log(ctx, item, { kind: 'system', code: 'withdrawn', phaseId: q.phaseId, params: { questionId: q.id, reason: q.reason, why: 'stopped', phase: numbers.get(q.phaseId ?? '') ?? null } })
     }
-    // A phase waiting on another project (1.108.0) stays held: that wait is not the coordinator's.
+    // A phase waiting on another project (1.109.0) stays held: that wait is not the coordinator's.
     const held = await ctx.tx
       .update(workItemPhases)
       .set({ ...keepProjectWait, manualAt: null, updatedAt: sql`now()` })

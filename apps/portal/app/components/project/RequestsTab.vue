@@ -29,7 +29,7 @@ const loadError = ref<unknown>(null)
 const filter = ref<RequestStateFilter>('open')
 const q = ref('')
 const selectedId = ref<string | null>((route.query.request as string) || null)
-// Work across projects (1.108.0): the inbox, or the incoming / outgoing panels of requests between projects.
+// Work across projects (1.109.0): the inbox, or the incoming / outgoing panels of requests between projects.
 const view = ref<'inbox' | 'incoming' | 'outgoing'>(route.query.xp === 'out' ? 'outgoing' : route.query.xp === 'in' ? 'incoming' : 'inbox')
 const xpCounts = ref<{ incoming: number; outgoing: number } | null>(null)
 watch(view, (v) => {

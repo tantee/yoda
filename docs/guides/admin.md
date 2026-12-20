@@ -1198,6 +1198,27 @@ Keycloak keeps that attribute admin-only. If it lets users edit attributes the u
 warning appears on this page and in sign-in settings. Filling the attribute from AD takes one LDAP mapper
 ([operations guide, section 4c](../operations.md#4c-built-in-keycloak)).
 
+### The unit that owns each project (1.108)
+
+Each project names the unit that owns it, from the units above (`projects.owner_unit_id`). A new project gets its
+creator's unit; when you create one, the dialog starts on your own unit and you can pick another. You and the project's
+PMs change it from the chip in the project header; the change is recorded in the project's history
+(`project.owner_unit_changed`). Closing a unit keeps it on the projects that name it (shown as closed) but it is no
+longer offered; deleting a unit in the database leaves those projects without one.
+
+Units come from the staff directory, so they are used only while the staff module (บุคลากร) is on: with it off, no
+unit is offered in the picker or the filters, a new project gets no unit by default, and the upgrade fills in none.
+With it on, every staff member sees unit codes and names (on the chips and in the filters), never who is in which
+unit. A PM may file their project under any open unit, not only their own; the change is on the project's history,
+and a unit's people see the project when they filter by their unit. That is accepted: the directory card was
+already visible to all staff.
+
+**After the upgrade to 1.108** the migration fills in the unit of every project whose PMs all have a staff record in
+the same open unit and still work here (a PM who has left counts as one without a record), and only when the staff
+module is on. Any other project (PMs in different units, a PM without a record, no PM) stays empty, and its PMs
+and you see a note on the project page asking to set it. To find them, open the project list with no unit filter and
+look for rows without a unit chip.
+
 ## Competencies, skills and cycles (1.74)
 
 Phase 2 of the [proposal](../design/staff-management-proposal.md) adds the competency catalogue, one skill registry

@@ -3,7 +3,7 @@ import type { XpDependencyView } from '@yoda/shared'
 import { errorParams } from '~/utils/errors'
 
 /**
- * The delivered card (work across projects §10.4, 1.108.0): in the chat of the person who made the work wait, once
+ * The delivered card (work across projects §10.4, 1.109.0): in the chat of the person who made the work wait, once
  * the other project delivered. Read live: what was delivered (version, release notes), the work waiting, and
  * เริ่มเฟสต่อ while the phase is still held (the coordinator is off).
  */

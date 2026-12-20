@@ -560,7 +560,7 @@ const scopeLine = computed(() => {
 </template>
 
 <style scoped>
-.grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 12px; }
+.grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--field-gap) 12px; }
 @media (max-width: 599px) { .grid-2 { grid-template-columns: minmax(0, 1fr); } }
 .editor-cols { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start; }
 @media (min-width: 960px) { .editor-cols { grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); } .editor-panel { position: sticky; top: 72px; max-height: calc(100vh - 88px); overflow-y: auto; } }
