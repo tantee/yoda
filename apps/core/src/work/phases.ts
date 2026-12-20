@@ -1,3 +1,4 @@
+import { queueCleanup, stopItemRuns } from './cleanup.js'
 import {
   ACTIVE_TASK_STATES,
   FEATURE_FLAG,
@@ -790,12 +791,15 @@ export async function cancelPhases(ctx: WorkCtx, item: WorkItemRow): Promise<voi
 
 /**
  * Cancels a phase's work item (locked here, after its work item). A finished one too (a held phase whose item was
- * done): its code must not ship, so it leaves every release plan and its open merge requests are closed by the work
- * item's `phase-sync` (closeCancelledPhaseMrs).
+ * done): its code must not ship, so it leaves every release plan; after commit its open merge requests are closed and
+ * Yoda's branches deleted by the work item's `work-cleanup` (1.106.0, work/cleanup.ts). A runner still working one of
+ * its tasks is stopped first.
  */
 async function cancelPhaseChild(ctx: WorkCtx, childId: string, reason: string): Promise<void> {
   const child = await lockItem(ctx.tx, childId)
   if (child.state === 'cancelled') return
+  await stopItemRuns(ctx, child.id, reason)
+  if (child.parentId) await queueCleanup(ctx, child.parentId)
   if (child.state === 'active') await stopPhaseTasks(ctx, child, reason)
   await ctx.tx.update(workItems).set({ state: 'cancelled', updatedAt: sql`now()` }).where(eq(workItems.id, child.id))
   await recordEvent(ctx, { type: 'work_item.cancelled', projectId: child.projectId, workItemId: child.id, taskId: null, reason })
@@ -1764,46 +1768,10 @@ export async function runPhaseSync(deps: WorkDeps & Partial<Pick<CodeHostDeps, '
     const item = await lockItem(ctx.tx, run.id)
     if (item.state === 'active') await progressWorkItem(ctx, item.id)
   })
-  await closeCancelledPhaseMrs(deps, run.id)
   // The phase coordinator (phase A) takes a look at once rather than at its next 10-minute sweep (a no-op unless on).
   try {
     await deps.jobs.send('coordinator-tick', { id: run.id })
   } catch (err) {
     console.error(`jobs: failed to send coordinator-tick ${run.id}`, err)
   }
-}
-
-/**
- * The open merge requests of the item's cancelled phases are closed on their code host (a cancelled phase's code never
- * merges; release planning leaves it out already: shipsWithParent). A host that cannot be reached leaves the merge
- * request open; the next phase-sync tries again. Returns how many were closed.
- */
-export async function closeCancelledPhaseMrs(deps: WorkDeps & Partial<Pick<CodeHostDeps, 'gitlab' | 'settings' | 'outbound'>>, itemId: string): Promise<number> {
-  const open = await deps.db
-    .select({ mr: mergeRequests, repo: projectRepos, phase: workItemPhases.id })
-    .from(workItemPhases)
-    .innerJoin(mergeRequests, eq(mergeRequests.workItemId, workItemPhases.childItemId))
-    .innerJoin(projectRepos, eq(projectRepos.id, mergeRequests.repoId))
-    .where(and(eq(workItemPhases.workItemId, itemId), eq(workItemPhases.state, 'cancelled'), eq(mergeRequests.state, 'opened')))
-  let closed = 0
-  for (const r of open) {
-    const host = await hostForRepo({ ...deps, gitlab: deps.gitlab ?? null } as CodeHostDeps, r.repo).catch(() => null)
-    const ok = host?.closeChangeRequest
-      ? await host.closeChangeRequest(repoRef(r.repo), r.mr.mrIid).then(
-          () => true,
-          () => false,
-        )
-      : false
-    if (!ok) continue
-    await runWork(deps, { id: null, kind: 'system' }, async (ctx) => {
-      const [row] = await ctx.tx
-        .update(mergeRequests)
-        .set({ state: 'closed', updatedAt: sql`now()` })
-        .where(and(eq(mergeRequests.id, r.mr.id), eq(mergeRequests.state, 'opened')))
-        .returning({ id: mergeRequests.id })
-      if (row) await recordEvent(ctx, { type: 'work_item.phase_mr_closed', projectId: r.repo.projectId, workItemId: itemId, taskId: null, reason: 'phase_cancelled', payload: { phaseId: r.phase, childId: r.mr.workItemId, mrIid: r.mr.mrIid, repoPath: r.repo.pathWithNamespace } })
-    })
-    closed++
-  }
-  return closed
 }

@@ -175,8 +175,14 @@ export interface CodeHost {
    * side changed). `commits`: the commits of `from..to` with their author and committer emails (lowercase).
    */
   compareDiff?(repo: HostRepoRef, from: string, to: string, maxFiles: number, opts?: { mergeBase?: boolean }): Promise<HostCompare>
-  /** Closes a change request without merging (a rejected resolution). */
+  /** Closes a change request without merging (a rejected resolution; 1.106.0: a cancelled work item's). */
   closeChangeRequest?(repo: HostRepoRef, n: number): Promise<void>
+  /**
+   * 1.106.0: deletes a branch (a cancelled work item's, which Yoda created). `not_found` when there is no such branch;
+   * the host refuses a protected or default branch (a `HostError`). Callers read `branchInfo` first: neither host can
+   * delete only while the branch is still at a given commit.
+   */
+  deleteBranch?(repo: HostRepoRef, branch: string): Promise<void>
   /* 1.47.0: importing a branch or merge request made outside Yoda. */
   /** A branch: its head, whether the host protects it (wildcard rules included), and the head commit's author. `not_found` when absent. */
   branchInfo?(repo: HostRepoRef, branch: string): Promise<HostBranch>

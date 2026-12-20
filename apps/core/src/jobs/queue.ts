@@ -1,6 +1,6 @@
 import { PgBoss } from 'pg-boss'
 
-export type JobName = 'embed-entry' | 'draft-task' | 'secretary-chat' | 'secretary-event' | 'secretary-sweep' | 'discussion-brief' | 'gitlab-issue-sync' | 'gitlab-mr-effect' | 'gitlab-mr-reconcile' | 'code-checks-refresh' | 'runner-lease-sweep' | 'weekly-summary' | 'weekly-summary-project' | 'notify-deliver' | 'gitlab-env-sync' | 'defect-retention' | 'defect-orphan-sweep' | 'channel-chat-flush' | 'test-env-check' | 'test-env-sweep' | 'knowledge-refresh' | 'agent-light-run' | 'infra-import' | 'infra-daily' | 'infra-ops-summary' | 'chat-maintain' | 'chat-agent-result' | 'step-suggest' | 'code-auto-fix' | 'code-mr-health' | 'code-mr-health-sweep' | 'code-mr-pipeline-sweep' | 'release-merge' | 'conflict-resolution-apply' | 'release-train-tick' | 'branch-import-summary' | 'knowledge-capture' | 'agent-apply-auto' | 'phase-plan' | 'phase-sync' | 'task-briefing' | 'coordinator-tick' | 'coordinator-sweep' | 'coordinator-digest' | 'agenda-deck' | 'topic-actions' | 'topic-actions-overdue' | 'topic-knowledge' | 'step-resume' | 'step-log-retention' | 'timesheet-reminders' | 'meeting-reminders' | 'meeting-series' | 'repo-scope' | 'hr-deadline-reminders' | 'hr-evidence-retention' | 'hr-assessment-autosubmit' | 'approval-translate' | 'request-deferred-due' | 'workspace-runner-import' | 'workspace-draft' | 'relations-scan' | 'relations-weekly' | 'relations-refresh'
+export type JobName = 'embed-entry' | 'draft-task' | 'secretary-chat' | 'secretary-event' | 'secretary-sweep' | 'discussion-brief' | 'gitlab-issue-sync' | 'gitlab-mr-effect' | 'gitlab-mr-reconcile' | 'code-checks-refresh' | 'runner-lease-sweep' | 'weekly-summary' | 'weekly-summary-project' | 'notify-deliver' | 'gitlab-env-sync' | 'defect-retention' | 'defect-orphan-sweep' | 'channel-chat-flush' | 'test-env-check' | 'test-env-sweep' | 'knowledge-refresh' | 'agent-light-run' | 'infra-import' | 'infra-daily' | 'infra-ops-summary' | 'chat-maintain' | 'chat-agent-result' | 'step-suggest' | 'code-auto-fix' | 'code-mr-health' | 'code-mr-health-sweep' | 'code-mr-pipeline-sweep' | 'release-merge' | 'conflict-resolution-apply' | 'release-train-tick' | 'branch-import-summary' | 'knowledge-capture' | 'agent-apply-auto' | 'phase-plan' | 'phase-sync' | 'task-briefing' | 'coordinator-tick' | 'coordinator-sweep' | 'coordinator-digest' | 'agenda-deck' | 'topic-actions' | 'topic-actions-overdue' | 'topic-knowledge' | 'step-resume' | 'step-log-retention' | 'timesheet-reminders' | 'meeting-reminders' | 'meeting-series' | 'repo-scope' | 'hr-deadline-reminders' | 'hr-evidence-retention' | 'hr-assessment-autosubmit' | 'approval-translate' | 'request-deferred-due' | 'workspace-runner-import' | 'workspace-draft' | 'relations-scan' | 'relations-weekly' | 'relations-refresh' | 'work-cleanup' | 'work-cleanup-sweep'
 export const JOB_NAMES: readonly JobName[] = [
   'embed-entry',
   'draft-task',
@@ -66,6 +66,8 @@ export const JOB_NAMES: readonly JobName[] = [
   'relations-scan',
   'relations-weekly',
   'relations-refresh',
+  'work-cleanup',
+  'work-cleanup-sweep',
 ]
 
 /** Recurring jobs (cron, Asia/Bangkok): pg-boss sends them; tests run them with `InlineJobQueue.runScheduled`. */
@@ -111,6 +113,8 @@ export const SCHEDULES: Partial<Record<JobName, string>> = {
   'hr-assessment-autosubmit': '20 0 * * *',
   // Work across projects (1.104.0): every project's repositories looked at again on Sunday morning (relation suggestions).
   'relations-weekly': '30 5 * * 0',
+  // 1.106.0: cancelled work whose code host could not be reached is cleaned up again (merge requests, Yoda's branches).
+  'work-cleanup-sweep': '40 * * * *',
 }
 
 /** `attempt` starts at 1; with RETRY_LIMIT 2 the 3rd attempt is final (`retryLimit(name)` per queue). */
@@ -206,8 +210,11 @@ export const POLICY: Partial<Record<JobName, 'exclusive' | 'stately'>> = {
   'relations-weekly': 'exclusive',
   // Suggestions recomputed after a project's listing or packages changed (re-review of PR #211, N2): one at a time.
   'relations-refresh': 'stately',
+  // 1.106.0: one clean-up per cancelled work item running (= work item id), one queued behind it (a phase cancelled meanwhile).
+  'work-cleanup': 'stately',
+  'work-cleanup-sweep': 'exclusive',
 }
-export const SINGLETON: readonly JobName[] = ['draft-task', 'workspace-draft', 'agent-light-run', 'discussion-brief', 'gitlab-issue-sync', 'gitlab-mr-reconcile', 'code-checks-refresh', 'weekly-summary-project', 'notify-deliver', 'gitlab-env-sync', 'test-env-check', 'test-env-sweep', 'code-mr-health', 'release-merge', 'conflict-resolution-apply', 'knowledge-capture', 'task-briefing', 'coordinator-tick', 'agenda-deck', 'topic-actions', 'topic-knowledge', 'step-resume', 'workspace-runner-import', 'relations-scan', 'relations-refresh']
+export const SINGLETON: readonly JobName[] = ['draft-task', 'workspace-draft', 'agent-light-run', 'discussion-brief', 'gitlab-issue-sync', 'gitlab-mr-reconcile', 'code-checks-refresh', 'weekly-summary-project', 'notify-deliver', 'gitlab-env-sync', 'test-env-check', 'test-env-sweep', 'code-mr-health', 'release-merge', 'conflict-resolution-apply', 'knowledge-capture', 'task-briefing', 'coordinator-tick', 'agenda-deck', 'topic-actions', 'topic-knowledge', 'step-resume', 'workspace-runner-import', 'relations-scan', 'relations-refresh', 'work-cleanup']
 
 /** Retries of an outside-channel delivery: about 30 s, doubling up to about 16 minutes (roughly 30 min in all). */
 export const NOTIFY_RETRY_LIMIT = 6
@@ -244,6 +251,8 @@ const QUEUE_OVERRIDES: Partial<Record<JobName, { retryLimit?: number; retryBacko
   // A look reads for at most 90 s a repository and parses in a worker with a time limit (PR #211 review, B1): it is
   // ended well before the default expiry, and tried once more at most (the weekly sweep comes anyway).
   'relations-scan': { retryLimit: 1, expireInSeconds: 900 },
+  // 1.106.0: a code host that cannot be reached is tried again over about half an hour; then the hourly sweep goes on.
+  'work-cleanup': { retryLimit: 5, retryBackoff: true, retryDelayMax: 10 * 60 },
 }
 const queueOptions = (name: JobName) => ({ ...QUEUE_OPTIONS, ...QUEUE_OVERRIDES[name] })
 /** Retries after the first attempt for jobs of `name`. */

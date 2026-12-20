@@ -18,6 +18,7 @@ import { isAgentRun } from '../agent-tasks/runs.js'
 import { agentOpenMergeRequest } from '../agent-tasks/write.js'
 import { baseBranchFor } from '../streams/service.js'
 import { writableRepo } from '../imports/service.js'
+import { recordYodaPush } from '../work/cleanup.js'
 
 export type MrDeps = RunnerDeps & { gitlab: GitLabClient | null; settings?: SettingsStore; outbound?: OutboundPolicy }
 
@@ -98,6 +99,8 @@ export async function recordAgentPush(deps: RunnerDeps, rc: RunnerCtx, input: Re
       .where(and(eq(workItemRepos.workItemId, item.id), eq(workItemRepos.repoId, input.repoId)))
     if (!link) throw repoNotFound()
     if (link.importedBranch === null ? !runnerBranchPattern(item.id).test(input.branch) : link.importedBranch !== input.branch) throw invalidState('branch_unlinked')
+    // 1.106.0: Yoda's own branch (never an imported one): created by this push (nothing there before), or its last commit.
+    if (link.importedBranch === null) await recordYodaPush(ctx.tx, { workItemId: item.id, repoId: input.repoId, branch: input.branch, sha: input.sha, runId: input.runId, created: input.before === null })
     await recordEvent(ctx, {
       type: 'code.agent_pushed',
       projectId: task.projectId,
@@ -196,7 +199,7 @@ export async function openMrFromRead(
   deps: MrDeps,
   actor: { id: string; kind: 'ai' | 'person' },
   read: MrTarget & { by: MrOpener },
-  input: { sourceBranch: string; title: string; description: string; draft?: boolean },
+  input: { sourceBranch: string; title: string; description: string; draft?: boolean; commit?: string; created?: boolean },
 ): Promise<{ mrIid: number; url: string }> {
   const { repo } = read
   // The repo's own connection (its GitLab and token).
@@ -261,6 +264,11 @@ export async function openMrFromRead(
     if (!mr.targetBranch && target) await tx.update(mergeRequests).set({ targetBranch: target }).where(eq(mergeRequests.id, mr.id))
     // The run's branch is a record; it is kept even when the run ended while GitLab answered.
     if (read.by.runId) await tx.update(agentRuns).set({ branch: input.sourceBranch }).where(eq(agentRuns.id, read.by.runId))
+    // 1.106.0: a runner's push to the item's own branch: recorded as Yoda's when the push created it, with the commit it
+    // pushed (the runner's word, else the head the host answered with), so cancelling the work may delete it.
+    if (read.by.runId && !read.imported) {
+      await recordYodaPush(tx, { workItemId: read.workItemId, repoId: repo.id, branch: input.sourceBranch, sha: input.commit ?? created.headSha, runId: read.by.runId, created: input.created === true })
+    }
     const byKey = read.by.runId ? sql`${events.payload}->>'runId' = ${read.by.runId}` : sql`${events.payload}->>'handoffId' = ${read.by.handoffId!}`
     const [seen] = await tx
       .select({ id: events.id })

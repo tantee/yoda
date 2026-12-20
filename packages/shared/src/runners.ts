@@ -553,6 +553,11 @@ export const OpenMrInput = RunRef.extend({
     .string()
     .regex(/^[0-9a-f]{40}([0-9a-f]{24})?$/)
     .optional(),
+  /**
+   * 1.106.0: the runner's push created the branch (it was not on the server when the run fetched). Core records the
+   * branch as Yoda's, with `commit` as the last commit Yoda pushed, so cancelling the work may delete it.
+   */
+  created: z.boolean().optional(),
 })
 export type OpenMrInput = z.infer<typeof OpenMrInput>
 

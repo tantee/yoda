@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { EventEntry } from '@yoda/shared'
+import { cleanupLine } from '~/utils/cleanup-events'
 import { giveBackLine } from '~/utils/give-back'
 import { guardOf } from '~/utils/guards'
 import { eventDot, relativeDay, timelineDays } from '~/utils/timeline'
@@ -27,6 +28,8 @@ function dayHeading(day: string): string {
 }
 /** 1.81.0: a runner's give-back, one entry per cause in a row, with its count. */
 const giveBackOf = (ev: EventEntry) => giveBackLine(ev.payload.giveBack, t, locale.value)
+/** 1.106.0: a cancelled item's clean-up on the code host (the merge request or branch, why a branch was kept). */
+const cleanupOf = (ev: EventEntry) => cleanupLine(ev, t, te)
 const taskTitle = (ev: EventEntry) => (ev.taskId ? props.taskTitles?.[ev.taskId] : undefined)
 </script>
 
@@ -55,6 +58,9 @@ const taskTitle = (ev: EventEntry) => (ev.taskId ? props.taskTitles?.[ev.taskId]
             </div>
             <div v-if="ev.type === 'work_item.approval_waived' && typeof ev.payload.taskKey === 'string'" class="text-medium-emphasis" data-testid="timeline-waived">
               {{ t('events.waivedTask', { task: ev.payload.taskKey }) }}
+            </div>
+            <div v-if="cleanupOf(ev)" class="text-medium-emphasis" data-testid="timeline-cleanup">
+              {{ cleanupOf(ev) }}
             </div>
             <div v-if="giveBackOf(ev)" class="text-medium-emphasis" data-testid="timeline-give-back">
               {{ giveBackOf(ev) }}

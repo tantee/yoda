@@ -248,6 +248,10 @@ export class GitLabHost implements CodeHost {
     return this.client.createBranch(repo.externalId, name, ref)
   }
 
+  deleteBranch(repo: HostRepoRef, branch: string): Promise<void> {
+    return this.client.deleteBranch(repo.externalId, branch)
+  }
+
   async createTag(repo: HostRepoRef, tag: string, ref: string, message: string): Promise<{ sha: string | null }> {
     const t = await this.client.createTag(repo.externalId, tag, ref, message)
     return { sha: t.commit?.id ?? null }

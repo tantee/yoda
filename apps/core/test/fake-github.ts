@@ -25,6 +25,9 @@ export class FakeGitHub {
   readonly timeline = new Map<string, unknown[]>()
   readonly checkRuns = new Map<string, { status: string; conclusion: string | null; name?: string; html_url?: string; output?: { title?: string; summary?: string; text?: string } }[]>()
   readonly statuses = new Map<string, { state: string }[]>()
+  /** 1.106.0: pushed branches and their heads, by `<repoId>/<branch>`; and the ones deleted through the API, in order. */
+  readonly branchHeads = new Map<string, string>()
+  readonly deletedBranches: string[] = []
   /** Branch protection (`GET …/branches/:b/protection`) and environment protection rules (`GET …/environments/:name`), by `<repoId>/<name>`. */
   readonly branchProtection = new Map<string, { allow_force_pushes: { enabled: boolean } }>()
   readonly environmentRules = new Map<string, { type: string; reviewers?: unknown[] }[]>()
@@ -253,6 +256,11 @@ export class FakeGitHub {
         return send(200, pulls.filter((x) => (!head || x.head === head) && (q.get('state') !== 'open' || x.state === 'open')).map((x) => this.pullJson(repo!, x)))
       }
       const pull = pulls.find((x) => x.number === Number(rest[1]))
+      // 1.106.0: closing a pull request (`PATCH …/pulls/:n` with `state: closed`).
+      if (pull && rest.length === 2 && method === 'PATCH' && (body as { state?: string } | undefined)?.state === 'closed') {
+        if (!pull.merged) pull.state = 'closed'
+        return send(200, this.pullJson(repo, pull))
+      }
       if (pull && rest[2] === 'files' && method === 'GET') {
         const page = Number(q.get('page') ?? 1)
         return send(200, (pull.files ?? []).slice((page - 1) * 100, page * 100).map((filename) => ({ filename })))
@@ -286,6 +294,18 @@ export class FakeGitHub {
       if (!base || !head || !this.commits.has(base) || !this.commits.has(head)) return send(404, { message: 'Not Found' })
       const has = (h: string, c: string) => h === c || this.commits.get(h)!.has(c)
       return send(200, { status: base === head ? 'identical' : has(head, base) ? 'ahead' : has(base, head) ? 'behind' : 'diverged' })
+    }
+    // 1.106.0: pushed branches (`branchHeads`): read one (a name with slashes too) and delete its ref.
+    if (rest[0] === 'branches' && method === 'GET' && this.branchHeads.has(`${repo.id}/${rest.slice(1).join('/')}`)) {
+      const name = rest.slice(1).join('/')
+      return send(200, { name, protected: name === repo.default_branch || this.branchProtection.has(`${repo.id}/${name}`), commit: { sha: this.branchHeads.get(`${repo.id}/${name}`), author: { login: 'yoda-bot-gh' } } })
+    }
+    if (rest[0] === 'git' && rest[1] === 'refs' && rest[2] === 'heads' && method === 'DELETE') {
+      const name = rest.slice(3).join('/')
+      if (name === repo.default_branch) return send(422, { message: 'Reference cannot be deleted' })
+      if (!this.branchHeads.delete(`${repo.id}/${name}`)) return send(422, { message: 'Reference does not exist' })
+      this.deletedBranches.push(`${repo.id}/${name}`)
+      return send(204)
     }
     if (rest[0] === 'branches') return send(200, { name: rest[1], protected: rest[1] === repo.default_branch })
     return send(404, { message: 'Not Found' })

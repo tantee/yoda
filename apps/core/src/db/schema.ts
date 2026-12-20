@@ -510,6 +510,12 @@ export const workItems = pgTable(
     /** Request triage (1.90.0): the request this item was made from, and who triaged it (D15: its intake step counts as done by them). */
     requestId: uuid('request_id').references((): AnyPgColumn => requests.id, { onDelete: 'set null' }),
     triagedBy: uuid('triaged_by').references(() => people.id, { onDelete: 'set null' }),
+    /**
+     * 1.106.0: the item (or one of its phases) was cancelled and its code host is not cleaned up yet: open merge
+     * requests to close, Yoda's branches to delete (job `work-cleanup`; the hourly `work-cleanup-sweep` tries again).
+     * Cleared once nothing is left that a host could not be reached for.
+     */
+    cleanupPendingAt: timestamp('cleanup_pending_at', { withTimezone: true }),
     createdBy: uuid('created_by').references(() => people.id),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
@@ -1912,6 +1918,40 @@ export const mergeRequests = pgTable(
     index('merge_requests_work_item_idx').on(t.workItemId),
     check('merge_requests_state_check', sql`${t.state} in (${list(MergeRequestState.options)})`),
     check('merge_requests_pipeline_check', sql`${t.pipeline} in (${list(PipelineStatus.options)})`),
+  ],
+)
+
+/**
+ * 1.106.0: a branch Yoda created on a code host for a work item (a runner's push made it), with the last commit Yoda
+ * pushed to it. Cancelling the work deletes it only while its head is still that commit (nobody's later commits are
+ * lost), never a protected or default branch; otherwise it is kept and why is recorded. A branch with no row here
+ * (an imported branch, one pushed before 1.106.0) is never deleted. `state`: `live`, `deleted`, `kept` (why in
+ * `keptReason`) or `gone` (already deleted on the host).
+ */
+export const workItemBranches = pgTable(
+  'work_item_branches',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    workItemId: uuid('work_item_id')
+      .notNull()
+      .references(() => workItems.id, { onDelete: 'cascade' }),
+    repoId: uuid('repo_id')
+      .notNull()
+      .references(() => projectRepos.id, { onDelete: 'cascade' }),
+    branch: text('branch').notNull(),
+    /** The run whose push created it (null once the run is gone). */
+    runId: uuid('run_id').references((): AnyPgColumn => agentRuns.id, { onDelete: 'set null' }),
+    lastPushedSha: text('last_pushed_sha').notNull(),
+    pushedAt: timestamp('pushed_at', { withTimezone: true }).notNull().defaultNow(),
+    state: text('state').notNull().default('live'),
+    keptReason: text('kept_reason'),
+    cleanedAt: timestamp('cleaned_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    unique('work_item_branches_item_repo_branch_unique').on(t.workItemId, t.repoId, t.branch),
+    index('work_item_branches_repo_branch_idx').on(t.repoId, t.branch),
+    check('work_item_branches_state_check', sql`${t.state} in ('live', 'deleted', 'kept', 'gone')`),
   ],
 )
 

@@ -156,9 +156,9 @@ export class GitHubClient {
 
   /**
    * One API call. `as`: `app` (the App's JWT) or an installation id (its token); ignored for token connections.
-   * GET/PATCH/PUT are retried on 429 and 5xx (with `Retry-After`), POST only on 429 (never processed).
+   * GET/PATCH/PUT/DELETE are retried on 429 and 5xx (with `Retry-After`), POST only on 429 (never processed).
    */
-  async request<T>(method: 'GET' | 'POST' | 'PATCH' | 'PUT', path: string, body?: unknown, opts: { as?: GitHubAs; accept?: string } = {}): Promise<GitHubResponse<T>> {
+  async request<T>(method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE', path: string, body?: unknown, opts: { as?: GitHubAs; accept?: string } = {}): Promise<GitHubResponse<T>> {
     const url = `${this.apiUrl}${path}`
     let token = await this.bearer(opts.as)
     let renewed = false

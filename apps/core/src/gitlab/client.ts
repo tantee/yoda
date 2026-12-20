@@ -368,6 +368,11 @@ export class GitLabClient {
     }
   }
 
+  /** 1.106.0: deletes a branch (GitLab refuses a protected or the default branch). */
+  async deleteBranch(projectId: number, branch: string): Promise<void> {
+    await this.request('DELETE', `/projects/${this.proj(projectId)}/repository/branches/${encodeURIComponent(branch)}`)
+  }
+
   createTag(projectId: number, tag: string, ref: string, message: string): Promise<{ commit?: { id?: string } | null }> {
     return this.request('POST', `/projects/${this.proj(projectId)}/repository/tags`, { tag_name: tag, ref, message })
   }
