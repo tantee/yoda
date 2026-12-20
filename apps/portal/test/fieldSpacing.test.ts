@@ -5,7 +5,7 @@ import { vuetifyDefaults } from '@yoda/shared/ui/vuetify-theme'
 import { describe, expect, it } from 'vitest'
 import { parse } from 'vue/compiler-sfc'
 
-// Stacked fields (1.106.1, owner report on the add-teammate dialog: the "their part" label sat on the person field and a
+// Stacked fields (1.108.1, owner report on the add-teammate dialog: the "their part" label sat on the person field and a
 // stray browser suggestion floated over the dialog). An outlined field's floating label rises about 10px above its box
 // and fields hide their empty details row (hideDetails 'auto'), so every two fields placed one under the other need a
 // real gap between them. The shared rules live in app/assets/main.css (--field-gap); this test reads every template

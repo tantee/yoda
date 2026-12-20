@@ -1,4 +1,4 @@
-# Stacked form fields keep a gap (1.107.1)
+# Stacked form fields keep a gap (1.108.1)
 
 Owner report: in the add-teammate dialog (1.106.0) the outlined label "ส่วนที่ให้เขารับผิดชอบ (ไม่ใส่ก็ได้)" sat on the person field above it, and a browser suggestion ("10") floated over the dialog. The owner asked for every screen to be reviewed.
 

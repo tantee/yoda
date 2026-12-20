@@ -21,6 +21,7 @@ import { attachments, conversations, discussions, people, projectMembers, projec
 import { createDiscussion, decideDiscussion } from '../discussions/service.js'
 import { notifyProposalPending } from '../notifications/service.js'
 import { lockProject } from '../projects/access.js'
+import { openStaffUnitOf } from '../projects/owner-unit.js'
 import { recordEvent, type WorkCtx } from '../work/context.js'
 import {
   applyStepAdvance,
@@ -340,7 +341,9 @@ async function decideProposalInner(ctx: WorkCtx, me: Me, id: string, decision: P
       const description = typeof payload.description === 'string' ? payload.description : ''
       if (!name) throw invalidState()
       // The person who accepts becomes its first PM; the one who asked hears of it (decision notification).
-      const [row] = await tx.insert(projects).values({ name: name.slice(0, 200), description: description.slice(0, 5000), createdBy: me.id }).returning({ id: projects.id })
+      // 1.108.0: owned by the accepting PM's open staff unit (none without one); they can change it later.
+      const ownerUnitId = await openStaffUnitOf(tx, me.id)
+      const [row] = await tx.insert(projects).values({ name: name.slice(0, 200), description: description.slice(0, 5000), createdBy: me.id, ownerUnitId }).returning({ id: projects.id })
       await tx.insert(projectMembers).values({ projectId: row!.id, personId: me.id, roles: ['PM'] })
       await setState(ctx, p, 'accepted', me, note, { projectId: row!.id, payload: { ...payload, projectId: row!.id } })
       return { superseded: false }

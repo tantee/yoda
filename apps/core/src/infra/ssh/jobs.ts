@@ -253,7 +253,7 @@ async function buildJob(ctx: WorkCtx, rc: RunnerCtx, job: JobRow, fingerprint: s
     }
     case 'ops_check':
     case 'ops_run':
-      return buildOpsJob(ctx.tx, rc, job, async (j, requester) => {
+      return buildOpsJob(ctx, rc, job, async (j, requester) => {
         const b = await bundleHosts(ctx.tx, j, fingerprint, requester)
         return { hosts: b.hosts, skipped: b.skipped }
       })

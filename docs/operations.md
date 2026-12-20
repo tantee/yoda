@@ -195,7 +195,7 @@ Bootstrap only: release and host (compose reads them before any container exists
 | Variable | Purpose | Required | Example |
 | --- | --- | --- | --- |
 | `YODA_IMAGE_PREFIX` | Registry path of the images; compose uses `<prefix>/<name>:<version>`. `install.sh` pins it in `release.env` (from the bundle); `deploy.sh` uses `ghcr.io/tantee/yoda` when it is set nowhere (never Docker Hub) | optional (`ghcr.io/tantee/yoda`) | `registry.example.org/group/yoda` |
-| `YODA_VERSION` | Release tag to run; `deploy.sh` pins it in `release.env`, never in `.env` (compose refuses to start without it) | yes, in `release.env` | `1.107.1` |
+| `YODA_VERSION` | Release tag to run; `deploy.sh` pins it in `release.env`, never in `.env` (compose refuses to start without it) | yes, in `release.env` | `1.108.1` |
 | `YODA_CORE_DIGEST` | Manifest digest of the core image; compose then runs `<prefix>/core:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
 | `YODA_PORTAL_DIGEST` | Manifest digest of the portal image; compose then runs `<prefix>/portal:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
 | `YODA_RUNNER_DIGEST` | Manifest digest of the runner image; compose then runs `<prefix>/runner:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
@@ -425,26 +425,26 @@ in your shell overrides `release.env`, so leave it unset.
 
    ```bash
    curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh
-   curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh -s -- --version 1.107.1 --dir /srv/yoda
+   curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh -s -- --version 1.108.1 --dir /srv/yoda
    ```
 
    Piping trusts GitHub's TLS for `install.sh` itself; everything it downloads is signature-checked. To verify
    `install.sh` itself first, download it and its checksums for a pinned release (the latest on
-   https://github.com/tantee/yoda/releases; `1.107.1` here is an example) from its GitHub Release, check them, then
+   https://github.com/tantee/yoda/releases; `1.108.1` here is an example) from its GitHub Release, check them, then
    run it:
 
    ```bash
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.107.1/install.sh
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.107.1/SHA256SUMS
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.107.1/SHA256SUMS.minisig
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.108.1/install.sh
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.108.1/SHA256SUMS
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.108.1/SHA256SUMS.minisig
    out=$(minisign -Vm SHA256SUMS -P RWSErktAr/A+x5Gvgr0x29wiu41FmYEVlJYoXyB6oJk4kvwQLOZs9O9j) &&
-     printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.107.1' &&
+     printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.108.1' &&
      sha256sum --check --ignore-missing SHA256SUMS &&
-     sh install.sh --version 1.107.1 --dir /srv/yoda
+     sh install.sh --version 1.108.1 --dir /srv/yoda
    ```
 
    Each command runs only when the one before it passed: the signature, then that the signed trusted comment
-   names this release (`Trusted comment: yoda release 1.107.1`), then the checksum of `install.sh`. Run that way,
+   names this release (`Trusted comment: yoda release 1.108.1`), then the checksum of `install.sh`. Run that way,
    `install.sh` uses the `SHA256SUMS` next to it and checks its own checksum against it. From an
    internal mirror add `--base-url 'https://files.example.org/yoda/releases/{version}/'` and
    `--image-prefix registry.example.org/group/yoda` (`{version}` becomes the version; the mirror's `install.sh`
@@ -489,7 +489,7 @@ in your shell overrides `release.env`, so leave it unset.
    `deploy.sh`. **Without the script:** copy `docker-compose.yml`,
    `docker-compose.prod.yml` and `ops/deploy/deploy.sh` (keep the paths) from the bundle or the release tag
    into the deploy directory, for a mirror put its path in `.env` as `YODA_IMAGE_PREFIX` (without one `deploy.sh` uses
-   `ghcr.io/tantee/yoda`), log in to a mirror's registry (section 1), and run `cd /srv/yoda && YODA_VERSION=1.107.1 sh ops/deploy/deploy.sh`.
+   `ghcr.io/tantee/yoda`), log in to a mirror's registry (section 1), and run `cd /srv/yoda && YODA_VERSION=1.108.1 sh ops/deploy/deploy.sh`.
 2. **Deploy** (what `install.sh` runs; later releases: section 5): it creates an empty
    `.env` when there is none, pulls the images, writes `release.env`, fills the bootstrap volume (`init`),
    runs the migrations, starts everything and waits until `/api/ready` answers. While setup is not finished it
@@ -1206,7 +1206,7 @@ assets, which `install.sh` downloads. How to cut a release, the signing key and 
 
 **Internal mirror (optional, GitLab CI).** For hosts that cannot reach GitHub, `.gitlab-ci.yml` keeps a mirror
 inside the network: it builds the four images for every pipeline on the default branch and on tags, and pushes
-them to `$CI_REGISTRY_IMAGE/<name>` tagged with the commit SHA, plus the version on tags (a mirrored tag `v1.107.1`
+them to `$CI_REGISTRY_IMAGE/<name>` tagged with the commit SHA, plus the version on tags (a mirrored tag `v1.108.1`
 is `1.4.0`) and `latest` on the default branch. On tags the `release-bundle` job also builds and signs the release
 bundle for the internal file server (below), and the manual `deploy` job deploys a tag over SSH. The rest of this
 part covers that pipeline; a host that installs from GitHub needs none of it.
@@ -1273,9 +1273,9 @@ Simpler, when the mirror only needs to copy what GitHub publishes: put the GitHu
    `deploy.sh` rewrites `release.env`, keeping a `YODA_IMAGE_PREFIX` pinned there.
 2. **Take a backup** on the host, every time: `cd /srv/yoda && dc run --rm backup --now`
    (wait for it to finish; it is the restore point if the upgrade or a later rollback goes wrong).
-3. The release is published (a maintainer pushed the tag `v1.107.1`, [releasing](releasing.md#cut-a-release)).
+3. The release is published (a maintainer pushed the tag `v1.108.1`, [releasing](releasing.md#cut-a-release)).
    **From GitHub:** on the host, as the deploy user, run the install one-liner with the install's directory
-   (`--version 1.107.1` pins the release; without it, the latest):
+   (`--version 1.108.1` pins the release; without it, the latest):
 
    ```bash
    curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh |
@@ -2936,7 +2936,9 @@ Production and shared hosts must have one: a plan on them is refused with `no_ch
 on such hosts may be started at any time: outside the window the run is **queued** until the window opens, and core
 starts it then (the `runner-lease-sweep` job, every minute). The window is checked again when a runner takes the
 batch: a batch the runner takes after the window closed (it was offline, or too old for the plan) is not run but waits
-for the next opening. A batch that would end past the window's close (the
+for the next opening (a run paused meanwhile stays paused, and "ไปต่อ" runs that batch), and when the hosts' windows
+no longer meet at all the run stops with `no_window_ahead`, its hosts not counted as failed. A run waiting for its
+window may be paused too. A batch that would end past the window's close (the
 plan's `batchMinutes`, 30 by default) waits for the next opening (`window_closing`). A plan approved for a window
 expires at the end of its next window (within 7 days) instead of after 24 hours; a start whose window opens after that
 is refused (`window_after_expiry`: dry-run again nearer the window).
@@ -2962,12 +2964,15 @@ never `latest`, checks the new file with `docker compose config`, pulls, `up -d 
 `/srv` or `/data` into a service). Compose files live under `/srv` or `/opt`; a write keeps the file root's and backs it
 up first. With rollback `previous-images`, a `compose.up` that does not come back healthy puts the old file back,
 re-tags the image ids the services ran before and runs `up -d` again. **Before a compose upgrade of a stack with data**
-(a service running postgres, mysql, mariadb, mongo, redis, openldap…, from the host's latest containers facts) the plan
+(a service running postgres, mysql, mariadb, mongo, redis, openldap…, from the host's latest containers facts; an
+upgrade is a `compose.up` with pinned images, or one after a `compose.pull` of the same file) the plan
 must `db.dump` each such service first, and on a Proxmox VM `vm.snapshot` too; core refuses the plan otherwise
 (`dump_before_upgrade`, `snapshot_before_upgrade`, `compose_stack_not_in_facts`: gather the containers facts first), and
 the runner checks the running services again. `db.dump` runs the engine's dump inside the container (its own
 environment holds the password; nothing passes through the runner) into `/var/backups/yoda/<run>/<step>/` on the host,
-after checking there is room. **Backups never go to core.** `vm.snapshot` uses the runner's own Proxmox API token:
+after checking there is room. **Backups never go to core.** A run's folder there (file backups, dumps, the guard's
+script) is removed by the first run on the host after **14 days** (`OPS_BACKUP_KEEP_DAYS`; copy a dump elsewhere to keep
+it longer: on a patient-data host it holds patient data). Proxmox snapshots (`yoda_*`) are not removed by Yoda. `vm.snapshot` uses the runner's own Proxmox API token:
 
 ```json
 "infra": {
@@ -2999,7 +3004,10 @@ adds or deletes ufw rules (allow, deny, reject, limit; a port or range; from a n
 that would block the host's SSH port is refused, and enabling needs an allow for it. Both run under the guard: before
 the change the runner leaves a revert script on the host and arms it to run in 120 seconds (`systemd-run`, or a detached
 `sleep` without systemd); after the change it opens **new** SSH connections as the login and as root. Only when both
-work does it cancel the timer (three tries; when it cannot, the step fails, because the host will undo the change).
+work does it cancel the timer (three tries; when it cannot, the step fails, because the host will undo the change). The
+cancel stops only the timer, never a revert that already started: the revert script marks its start and its end, and a
+cancel that meets a running revert waits up to 90 seconds for it and reports the change put back (or, still running,
+asks you to check the host).
 Otherwise it waits for the timer and tries again: the step fails with "the lock-out guard
 put it back" when it can log in again, or the host ends **locked_out** (use the console) when it still cannot.
 

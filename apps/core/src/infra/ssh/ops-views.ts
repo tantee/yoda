@@ -172,7 +172,7 @@ export async function runView(db: Conn, me: Me, id: string): Promise<ServerRunVi
     createdAt: run.createdAt.toISOString(),
     finishedAt: iso(run.finishedAt),
     can: {
-      pause: run.status === 'running',
+      pause: run.status === 'running' || (run.status === 'queued' && !run.jobId),
       stop: live && run.status !== 'stopping',
       resume: mayResume && (run.status === 'paused' || run.status === 'pausing'),
       summarise: !live,

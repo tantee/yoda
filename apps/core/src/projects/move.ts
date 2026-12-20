@@ -7,6 +7,7 @@ import { memberRoles } from '../work/engine.js'
 import { floorGaps, requiredTags } from '../workflow/policy.js'
 import { projectWorkflows } from '../workflow/select.js'
 import { lockProject } from './access.js'
+import { openStaffUnitOf, requireOpenUnit } from './owner-unit.js'
 import { dropTaskDrafts } from '../work/drafts.js'
 
 /**
@@ -58,9 +59,13 @@ export async function moveWorkItems(
   let targetId = input.projectId ?? null
   if (input.newProject) {
     if (!me.isAdmin) throw forbidden()
+    // 1.108.0: the owning unit chosen, else the creator's open staff unit (they become its PM).
+    const chosen = input.newProject.ownerUnitId
+    if (chosen) await requireOpenUnit(tx, chosen)
+    const ownerUnitId = chosen !== undefined ? chosen : await openStaffUnitOf(tx, me.id)
     const [created] = await tx
       .insert(projects)
-      .values({ name: input.newProject.name, description: input.newProject.description, createdBy: me.id })
+      .values({ name: input.newProject.name, description: input.newProject.description, createdBy: me.id, ownerUnitId })
       .returning({ id: projects.id })
     targetId = created!.id
     await tx.insert(projectMembers).values({ projectId: targetId, personId: me.id, roles: ['PM'] })

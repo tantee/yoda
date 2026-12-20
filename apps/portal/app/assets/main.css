@@ -65,7 +65,7 @@ b, strong, .font-weight-bold { font-weight: 600 !important; }
 .setting-meta { margin: 4px 0 0; font-size: .75rem; line-height: 1.5; color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity)); overflow-wrap: anywhere; }
 .setting-meta code, .setting-code { font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .75rem; padding: 0 4px; border-radius: 4px; background: rgb(var(--v-theme-neutral-soft)); }
 
-/* Stacked fields (1.106.1). An outlined field's floating label rises about 10px above its box (more with Thai tone marks),
+/* Stacked fields (1.108.1). An outlined field's floating label rises about 10px above its box (more with Thai tone marks),
    and a field shows no details row unless it has a message or counter (hideDetails 'auto'), so a field stacked right
    under another field (or under text) put its label on what is above it. --field-gap is the one vertical gap between
    stacked fields. A block body (dialog, card text or body, tab, panel, or any block marked .field-stack) adds it
