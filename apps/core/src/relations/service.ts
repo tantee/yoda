@@ -27,6 +27,7 @@ import { pgClient, type Db, type Tx } from '../db/client.js'
 import { deployEnvironments, people, projectAppUrls, projectMembers, projectRelations, projectRepos, projects, projectSurfaces, projectTestEnvironments, releases } from '../db/schema.js'
 import { notify } from '../notifications/service.js'
 import { canManageProject } from '../projects/access.js'
+import { unitRefs, unitScope } from '../projects/owner-unit.js'
 import { normalise } from '../secretary/project-tools.js'
 import { recordEvent, runWork, type WorkCtx, type WorkDeps } from '../work/context.js'
 import { canSeeProject } from '../work/queries.js'
@@ -737,7 +738,7 @@ type Directory = { rows: DirectoryRow[]; noAi: Set<string>; unlisted: Set<string
 
 async function directoryRows(db: Conn, me: Me): Promise<Directory> {
   const rows = await db
-    .select({ id: projects.id, name: projects.name, description: projects.description, aliases: projects.aliases, noAi: projects.noAi })
+    .select({ id: projects.id, name: projects.name, description: projects.description, aliases: projects.aliases, noAi: projects.noAi, ownerUnitId: projects.ownerUnitId })
     .from(projects)
     .where(and(eq(projects.status, 'active'), eq(projects.kind, 'project')))
     .orderBy(asc(projects.name))
@@ -764,6 +765,7 @@ async function directoryRows(db: Conn, me: Me): Promise<Directory> {
     .where(eq(projectRelations.state, 'active'))
   const names = new Map(rows.map((r) => [r.id, r.name]))
   const contactNames = await namesOf(db, [...surfaces.values()].flatMap((s) => s.defaultContacts))
+  const units = await unitRefs(db, rows.map((r) => r.ownerUnitId))
   const out: DirectoryRow[] = []
   for (const p of rows) {
     const s = surfaces.get(p.id) ?? null
@@ -799,6 +801,7 @@ async function directoryRows(db: Conn, me: Me): Promise<Directory> {
       openToConsumers: s?.openToConsumers ?? false,
       unlisted: s?.unlisted ?? false,
       member,
+      ownerUnit: units.get(p.ownerUnitId ?? '') ?? null,
       matched: null,
     }
     const haystack = [
@@ -806,6 +809,8 @@ async function directoryRows(db: Conn, me: Me): Promise<Directory> {
       ...p.aliases.map((a) => ({ text: a, label: a })),
       ...pkgs.map((x) => ({ text: x.name, label: `package ${x.name}` })),
       ...apiNamesOf(s).map((n) => ({ text: n, label: `GraphQL ${n}` })),
+      // 1.108.0: the owning unit's names and code find the projects it owns.
+      ...(card.ownerUnit ? [card.ownerUnit.code, card.ownerUnit.nameTh, card.ownerUnit.nameEn].filter(Boolean).map((n) => ({ text: n, label: `unit ${card.ownerUnit!.code}` })) : []),
       { text: p.description, label: '' },
     ]
     out.push({ card, haystack, noAi: p.noAi })
@@ -828,15 +833,21 @@ function score(q: string, row: DirectoryRow): { score: number; label: string | n
 
 /**
  * The project directory (D5): every active project's card for staff; unlisted ones for their members and admins.
+ * `unit` (1.108.0): only projects owned by that unit or one of its sub-units.
  *
  * `forAi`: the assistant never learns even the names of "do not send to AI" projects (as find_project): neither their
  * cards nor their names in other cards' relations or as other publishers (security review of PR #211, M1).
  * `sharedThread`: the answer is read by others in a team thread (L5): unlisted projects are left out, but the
  * thread's own project.
  */
-export async function listDirectory(db: Conn, me: Me, query?: string, opts: { forAi?: boolean; limit?: number; sharedThread?: string } = {}): Promise<DirectoryCard[]> {
+export async function listDirectory(db: Conn, me: Me, query?: string, opts: { forAi?: boolean; limit?: number; sharedThread?: string; unit?: string } = {}): Promise<DirectoryCard[]> {
   const dir = await directoryRows(db, me)
   let rows = dir.rows
+  // 1.108.0: `unit` keeps the projects owned by the unit or one of its sub-units (after the visibility rules above).
+  if (opts.unit) {
+    const scope = await unitScope(db, opts.unit)
+    rows = rows.filter((r) => r.card.ownerUnit !== null && scope.has(r.card.ownerUnit.id))
+  }
   const drop = new Set<string>()
   if (opts.forAi) for (const id of dir.noAi) drop.add(id)
   if (opts.sharedThread !== undefined) for (const id of dir.unlisted) if (id !== opts.sharedThread) drop.add(id)

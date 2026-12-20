@@ -1139,7 +1139,8 @@
       "bot_changed": "Project bot settings changed",
       "bot_oa_changed": "Project bot LINE OA credentials changed",
       "bot_group_bound": "LINE group bound to the project bot",
-      "bot_group_unbound": "LINE group unbound from the project bot"
+      "bot_group_unbound": "LINE group unbound from the project bot",
+      "owner_unit_changed": "Owning unit changed"
     },
     "infra": {
       "change": {
@@ -12930,5 +12931,27 @@
     },
     "claimedBecause": "Suggested because {how}",
     "alsoClaimedBy": "Also claimed by {names}: check before linking"
+  },
+  "units": {
+    "owner": "Owning unit",
+    "closed": "closed",
+    "none": "No unit yet",
+    "set": "Set the owning unit",
+    "change": "change the owning unit",
+    "filter": "Unit",
+    "all": "All units",
+    "filterHint": "Sub-units included",
+    "clear": "Clear the unit filter",
+    "emptyFiltered": "No projects of this unit",
+    "emptyFilteredText": "Nothing here for the unit you chose (sub-units included). Pick another unit or clear the filter.",
+    "dialogTitle": "Unit that owns the project",
+    "dialogText": "Choose the unit that owns this project. It shows in the project list and the project directory, and the unit filters use it. The change is recorded in the project's history.",
+    "createHint": "Your own unit by default; the project's PM can change it later.",
+    "hint": "This project has no owning unit yet. Set one so people can find and filter it by unit.",
+    "noneKept": "No units yet. An HR admin adds them under People → Units.",
+    "errors": {
+      "closed": "That unit is closed. Choose an open unit.",
+      "unknown": "That unit was not found; it may have been deleted."
+    }
   }
 }
