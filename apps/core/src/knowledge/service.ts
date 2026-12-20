@@ -6,14 +6,16 @@ import type {
   KnowledgeEntry,
   KnowledgeSource,
   KnowledgeScope,
+  KnowledgeShare,
   KnowledgeStatus,
   KnowledgeType,
   KnowledgeUpdate,
   Me,
   SourceKind,
 } from '@yoda/shared'
+import { restrictedReason } from '@yoda/shared'
 import { and, asc, desc, eq, inArray, isNull, or, sql, type SQL } from 'drizzle-orm'
-import { forbidden, invalidState, notFound } from '../auth/plugin.js'
+import { forbidden, HttpError, invalidState, notFound } from '../auth/plugin.js'
 import { AiRefused, errorSummary, type AiGateway } from '../ai/gateway.js'
 import type { AttachmentRow } from '../attachments/service.js'
 import type { Db, Tx } from '../db/client.js'
@@ -40,6 +42,8 @@ export type CreateInput = KnowledgeCreate & {
   /** Decision records (1.58): the topic recorded and the record's standing. */
   discussionId?: string | null
   decisionState?: DecisionState | null
+  /** 1.112.0: shared beyond the project (an answer to another project's question, kept as shared knowledge). */
+  share?: KnowledgeShare
 }
 
 /** Sources as stored: paths without a leading `./` or `/`, duplicates dropped. */
@@ -85,6 +89,7 @@ export const entryColumns = {
   decisionState: knowledgeEntries.decisionState,
   replacedById: knowledgeEntries.replacedById,
   replacedAt: knowledgeEntries.replacedAt,
+  share: knowledgeEntries.share,
 }
 
 type EntrySelect = Awaited<ReturnType<typeof selectEntries>>[number]
@@ -102,6 +107,7 @@ export function toEntry(r: EntrySelect): KnowledgeEntry {
     due: r.due ?? null,
     decisionState: (r.decisionState as DecisionState | null) ?? null,
     replacedAt: r.replacedAt?.toISOString() ?? null,
+    share: r.share as KnowledgeShare,
   }
 }
 
@@ -109,10 +115,63 @@ function selectEntries(db: Conn) {
   return db.select(entryColumns).from(knowledgeEntries).leftJoin(people, eq(people.id, knowledgeEntries.createdBy))
 }
 
-/** Department entries: every staff member. Project / work-item entries: project members and admins. */
-async function canRead(db: Conn, me: Me, row: { projectId: string | null }): Promise<boolean> {
+/**
+ * Department entries: every staff member. Project / work-item entries: project members and admins; a project entry
+ * shared (1.112.0, D11) with `department`: every staff member, with `related`: members of a project with an active
+ * relation to its project. Only confirmed, current shared entries are read beyond the project.
+ */
+async function canRead(db: Conn, me: Me, row: { projectId: string | null; share?: string; status?: string; supersededAt?: Date | string | null }): Promise<boolean> {
   if (!me.isStaff) return false
-  return row.projectId === null || canSeeProject(db, me, row.projectId)
+  if (row.projectId === null || (await canSeeProject(db, me, row.projectId))) return true
+  if (!row.share || row.share === 'none' || row.status !== 'confirmed' || row.supersededAt) return false
+  if (row.share === 'department') return true
+  return (await relatedReaders(db, me, row.projectId)).length > 0
+}
+
+/** `me`'s projects with an active relation to `projectId` (they read its `related` entries). */
+async function relatedReaders(db: Conn, me: Me, projectId: string): Promise<string[]> {
+  const rows = await db.execute<{ id: string }>(sql`
+    select pm.project_id as id from project_members pm
+    join project_relations r on r.state = 'active'
+      and ((r.consumer_project_id = pm.project_id and r.provider_project_id = ${projectId})
+        or (r.provider_project_id = pm.project_id and r.consumer_project_id = ${projectId}))
+    where pm.person_id = ${me.id}`)
+  return (Array.isArray(rows) ? rows : (rows as { rows: { id: string }[] }).rows).map((r) => r.id)
+}
+
+/** SQL: a project entry shared beyond its project that `me` may read (1.112.0): department-wide, or related to theirs. */
+export function sharedTo(me: Me): SQL {
+  return sql`(${knowledgeEntries.scope} = 'project' and ${knowledgeEntries.status} = 'confirmed' and ${knowledgeEntries.supersededAt} is null and (
+    ${knowledgeEntries.share} = 'department'
+    or (${knowledgeEntries.share} = 'related' and exists (
+      select 1 from project_members pm join project_relations r on r.state = 'active'
+        and ((r.consumer_project_id = pm.project_id and r.provider_project_id = ${knowledgeEntries.projectId})
+          or (r.provider_project_id = pm.project_id and r.consumer_project_id = ${knowledgeEntries.projectId}))
+      where pm.person_id = ${me.id}))))`
+}
+
+/**
+ * `PUT /knowledge/:id/share` (1.112.0, D11): a PM of the entry's project (or an admin) sets who outside the project
+ * reads it. Project entries only; the current version, and every later version, carry it.
+ */
+export async function setShare(ctx: WorkCtx, me: Me, id: string, share: KnowledgeShare): Promise<void> {
+  const { tx } = ctx
+  const [row] = await tx.select().from(knowledgeEntries).where(eq(knowledgeEntries.id, id)).for('update')
+  if (!row || !(await canRead(tx, me, row))) throw notFound()
+  if (!row.projectId || row.scope !== 'project') throw invalidState('not_project_entry')
+  if (row.supersededAt) throw invalidState('superseded')
+  if (!me.isAdmin) {
+    const [pm] = await tx
+      .select({ id: projectMembers.personId })
+      .from(projectMembers)
+      .where(and(eq(projectMembers.projectId, row.projectId), eq(projectMembers.personId, me.id), sql`'PM' = any(${projectMembers.roles})`))
+    if (!pm) throw forbidden()
+  }
+  if (row.share === share) return
+  // Nothing with patient data leaves the project (§7.3, review M2).
+  if (share !== 'none' && restrictedReason(`${row.title}\n${row.body}`)) throw new HttpError(422, { error: 'invalid_state', reason: 'xp_restricted' })
+  await tx.update(knowledgeEntries).set({ share }).where(eq(knowledgeEntries.id, row.id))
+  await recordEvent(ctx, { type: 'knowledge.shared', projectId: row.projectId, workItemId: null, taskId: null, payload: { entryId: row.id, share } })
 }
 
 /**
@@ -146,6 +205,8 @@ export async function getEntry(db: Conn, me: Me, id: string): Promise<KnowledgeE
 export async function listVersions(db: Conn, me: Me, id: string): Promise<KnowledgeEntry[] | null> {
   const entry = await getEntry(db, me, id)
   if (!entry) return null
+  // A shared entry read from another project (1.112.0): its current version only, never the earlier ones.
+  if (entry.projectId && !(await canSeeProject(db, me, entry.projectId))) return [entry]
   const rows = await selectEntries(db)
     .where(eq(knowledgeEntries.lineageId, entry.lineageId))
     .orderBy(asc(knowledgeEntries.version))
@@ -278,6 +339,7 @@ export async function createEntry(ctx: WorkCtx, me: Me | null, input: CreateInpu
       supersedesId: input.supersedesId ?? null,
       discussionId: input.discussionId ?? null,
       decisionState: input.decisionState ?? null,
+      share: input.scope === 'project' ? (input.share ?? 'none') : 'none',
       createdBy: ctx.actorId,
     })
     .returning()
@@ -393,7 +455,7 @@ export function mayReplace(me: Me | null, byProjectId: string | null, oldProject
   return oldProjectId === byProjectId
 }
 
-type VersionChanges = Partial<Pick<EntryRow, 'title' | 'body' | 'noAi' | 'status' | 'sources'>>
+type VersionChanges = Partial<Pick<EntryRow, 'title' | 'body' | 'noAi' | 'status' | 'sources' | 'share'>>
 
 /**
  * The next version of a lineage. A confirmed version written by a person counts as checked (the review period
@@ -406,6 +468,12 @@ async function insertNextVersion(
   event: 'knowledge.updated' | 'knowledge.confirmed',
 ): Promise<string> {
   if (isSharedMemory(old)) screenMemory(changes.title ?? old.title, changes.body ?? old.body)
+  // A shared lineage keeps its share level (review M2): a version that adds patient data is refused to a person, and
+  // stops being shared when the AI or the system writes it.
+  if (old.share !== 'none' && restrictedReason(`${changes.title ?? old.title}\n${changes.body ?? old.body}`)) {
+    if (ctx.actorKind === 'person') throw new HttpError(422, { error: 'invalid_state', reason: 'xp_restricted' })
+    changes = { ...changes, share: 'none' }
+  }
   await ctx.tx.update(knowledgeEntries).set({ supersededAt: new Date() }).where(eq(knowledgeEntries.id, old.id))
   const { id: _id, createdAt: _c, supersededAt: _s, createdBy: _b, checkedAt: _k, dueAt: _d, dueReason: _r, ...rest } = old
   const byPerson = ctx.actorKind === 'person' && (changes.status ?? old.status) === 'confirmed'

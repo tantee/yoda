@@ -1493,7 +1493,7 @@ members and admins, and Yoda stops suggesting it to other projects.
 in its repository, its PM added it by hand, or the address is one of its app URLs). When two projects claim the same
 package or address, the suggestion and the directory card say so. Check with both before linking.
 
-### Requests to another project and waiting on them (1.108)
+### Requests to another project and waiting on them (1.109)
 
 When your work needs something another project builds (a new prop in a shared component library, a field in another
 team's API), ask that project in Yoda instead of a chat message that gets lost.
@@ -1551,7 +1551,62 @@ shows *No longer needed by the requester*.
 finds the project and drafts a **send card**. Nothing is sent until you press **Send request**. **Edit** opens the form
 filled in, and **Cancel** drops the draft.
 
-Coming in later releases: asking another project's team (cross talk), and plans that span projects.
+### Asking another project, and what it publishes (1.112)
+
+Before you send a request, you can read what another project opens to others, and ask its team a question.
+
+**What a project publishes.** Open **What it publishes** on a project's card in the directory, or next to a relation
+in the Relations tab. Any staff member who can see the project in the directory sees the page:
+
+- its packages and versions, and its API kinds;
+- its **API contract files** (GraphQL schemas, OpenAPI and Swagger files, proto files, type declarations, the README),
+  at the tag of its latest release (or its default branch before its first release). Click one to read it. Secret-looking
+  files (`.env`, keys) are never listed, secret-looking values are masked, and every file opened is recorded (who and
+  which file, never the content);
+- the notes of its released versions (never planned ones);
+- the knowledge it shared, and its contacts.
+
+It never shows the project's work items, discussions or other code. The project's PM chooses the contract files (by
+pattern) in **What this project publishes** on the Relations tab.
+
+**Ask a question** (*ถามโครงการนี้*). From that page, or next to a relation, write the question for people outside
+your project and pick which of your projects you ask for (and, optionally, the work item it is about). The question
+goes to the relation's contacts, else the project's default contacts, else its PMs. It is not a request: it creates no
+work and has no deadline. You can ask up to 20 questions a day. A question that holds a national ID number is refused.
+
+**Answer a question.** Questions to your project are in **Requests → Questions** (*คำถาม*). Any member can:
+
+- **Answer**. Tick **Save as shared knowledge** to keep your answer (never the question) as your project's knowledge
+  that linked projects can read, so their assistants can answer that kind of question themselves next time. Only a PM
+  shares it; anyone else saves it for the project, and the PMs are asked whether to share it.
+- **Turn into a request**, when it needs work. The request lands in your inbox with the person who asked as requester,
+  and is triaged as usual.
+
+The person who asked is told, and an **answer card** appears in their chat (the chat they asked from, or their
+own). A question still unanswered after 3 business days is shown to your PMs once. The person who asked, or a PM of
+their project, can **Withdraw** it.
+
+**Shared knowledge.** A PM sets who outside the project reads a knowledge entry, from the chip in the knowledge reader:
+**Not shared** (members only, the default), **Shared with linked projects** (members and assistants of projects with an
+active relation), or **Shared department-wide** (all staff). An entry marked "do not send to AI" never reaches another
+project's assistant.
+
+**In chat.** Ask "nuxt-commons FormDate รองรับ disabledDates ไหม". The assistant reads that project's published surface
+(`project_surface`) and answers with its source (file and version, release, or knowledge title). It reads contract files
+and linked-only knowledge only when your projects have an **active relation** with that project. If the surface does
+not answer it, the assistant drafts a **question card** (`ask_project`). Nothing is sent until you press **Send
+question**. The assistant never sends anything to another project by itself. In a project's team thread, its bot reads
+and asks only projects linked to that project; ask in your personal chat for others.
+
+**Do not send to AI.** A project marked "do not send to AI" is shown to people but never to another project's assistant
+or runners. Its own questions carry no AI working notes.
+
+**Runners.** When a code run's project uses a library or calls an API of another project (an active relation), the
+runner gets that project's contract files read-only beside the worktree. It never gets that project's repository. A
+README (free text) reaches another team's assistant or runner only when the PM lists the contract files in **What this
+project publishes**; by default only schemas and API definitions do.
+
+Coming in a later release: plans that span projects.
 
 ### The unit that owns a project (1.108)
 

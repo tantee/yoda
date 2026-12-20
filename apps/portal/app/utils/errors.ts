@@ -33,6 +33,13 @@ const REASONS: Record<string, string> = {
   dependency_closed: 'xp.errors.closed',
   nothing_held: 'xp.errors.nothingHeld',
   item_not_active: 'xp.errors.itemNotActive',
+  // Phase C (1.112.0): questions to another project, and its published surface.
+  xp_restricted: 'xp.errors.restricted',
+  xp_questions_per_day: 'xp.errors.questionsPerDay',
+  xp_question_closed: 'xp.errors.questionClosed',
+  surface_reads: 'xp.errors.surfaceReads',
+  surface_refused: 'xp.errors.surfaceRefused',
+  not_project_entry: 'xp.errors.notProjectEntry',
   // 1.105.0 re-review R10: the account is turned off in Yoda (Admin → People); signing in again would not help.
   account_disabled: 'errors.accountDisabled',
   // A project's own deep model (1.91.0): its provider is not listed, or is switched off or not set up.

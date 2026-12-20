@@ -15,6 +15,7 @@ import { backoffMs, isTransient, retryTransient, sleepFor, type Sleep } from './
 import { loadRunState, removeRunState, saveRunState } from './runstate.js'
 import { buildAgentPrompt, buildPrompt, followUpPrompt, type UpstreamCheckout } from './prompt.js'
 import { contractFiles, detectCodegen, type Codegen } from './codegen.js'
+import { writeXpContracts } from './xp-contracts.js'
 import { SessionSink, type SinkOptions } from './session.js'
 import { loadDevProfile, settingsProfile, touchesUi, type LoadedProfile } from './devprofile.js'
 import { CHECK_ENV_NOTE, committedEnvNote, maskedEnvLikelyCause, swapInEnvFiles, vaultRoot, type EnvSwap } from './env-vault.js'
@@ -453,6 +454,8 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
   let scratch: string | undefined
   /** A workflow step's in/ (its files) and out/ (a filled template), beside the worktree. */
   let stepIn: string | undefined
+  /** 1.112.0: other projects' contract files for this run. */
+  let xpDir: string | undefined
   let stepOut: string | undefined
   /** A code run's evidence folder (D13), beside the worktree. */
   let evidenceDir: string | undefined
@@ -1083,6 +1086,22 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
           }
         }
       }
+      // 1.112.0: the contract files of projects this project uses (core read them; never their repositories).
+      if (pack.code.contracts?.length) {
+        xpDir = join(cfg.workRoot, runId, 'xp-contracts')
+        try {
+          for (const c of await writeXpContracts(xpDir, pack.code.contracts)) {
+            if (c.files.length) {
+              upstream.push({ path: c.label, dir: relative(dir, c.dir), at: c.ref, fellBack: false, from: c.from, mrUrl: '', contracts: c.files.slice(0, 12), foreign: true })
+              log(`run ${runId}: ${c.files.length} contract file(s) of ${c.label} at ${c.ref}`)
+            }
+            if (c.missing.length) upstreamMissing.push({ path: c.label, ref: c.ref, mrUrl: '', why: `${c.missing.length} contract file(s) not sent (limits or unreadable): ${c.missing.slice(0, 5).join(', ')}` })
+          }
+          extraDirs.push({ path: xpDir, writable: false })
+        } catch (err) {
+          log(`run ${runId}: cannot write other projects' contract files (${shortError(err)})`)
+        }
+      }
       // Before anything of the run's runs (codegen, the checks, the agent): its .env files masked, the project's
       // environment for checks (Yoda's settings only) written over the worktree's.
       envSwap = maskEnvFiles([{ dir, values: repo.devProfile?.checkEnv ?? [] }, ...agentSpaces.map(({ ws }) => ({ dir: ws.dir }))])
@@ -1545,7 +1564,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
     } else {
       await removeRunState(cfg, runId)
       // Before the worktree: its cleanup removes the run folder only when it is empty.
-      for (const d of [stepIn, stepOut, evidenceDir]) if (d) await rm(d, { recursive: true, force: true }).catch(() => undefined)
+      for (const d of [stepIn, stepOut, evidenceDir, xpDir]) if (d) await rm(d, { recursive: true, force: true }).catch(() => undefined)
       for (const d of [join(cfg.workRoot, runId, 'check-home'), join(cfg.workRoot, runId, 'check-fetch'), join(cfg.workRoot, runId, 'fetch-home'), join(cfg.workRoot, runId, 'agent-checks.log'), join(cfg.workRoot, runId, 'agent-checks.log.pids'), join(cfg.workRoot, runId, 'agent-tools.log'), join(cfg.workRoot, runId, 'agent-tools.log.pids')]) await rm(d, { recursive: true, force: true }).catch(() => undefined)
       if (workspace && keepForFollowUp) {
         // D9: left for a follow-up (the sweep removes it when core says the work is done, or for the disk cap).

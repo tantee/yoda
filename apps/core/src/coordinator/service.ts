@@ -16,7 +16,7 @@ import {
   type PipelineStatus,
   type ProjectCoordinator,
 } from '@yoda/shared'
-import { and, asc, desc, eq, gt, inArray, isNull, ne, or, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, gt, inArray, isNull, ne, notInArray, or, sql } from 'drizzle-orm'
 import { forbidden, HttpError, invalidState, notFound } from '../auth/plugin.js'
 import type { Db, Tx } from '../db/client.js'
 import {
@@ -48,7 +48,7 @@ import { itemRepoLinks, pendingRepos } from '../work/repo-plan.js'
 import { definitionOf, type WorkItemRow } from '../work/engine.js'
 import { mayPlan, phasesOf, planOf, repeatStepOf } from '../work/phases.js'
 import { canSeeProject, staffSeesProject } from '../work/queries.js'
-import { personAsMe } from '../proposals/service.js'
+import { PERSONAL_CARDS, personAsMe } from '../proposals/service.js'
 import { mergeOrderOf, releasePlanOf } from './merge.js'
 import { actOn, asksOf, assigneesOf, capped, itemsToTidy, phaseExtras, standDown, type ActDeps } from './act.js'
 import { gateView, itemsWithLiveRounds, latestReviews, limitOf, reviewOffOf } from './review.js'
@@ -505,7 +505,7 @@ async function pendingQuestions(db: Conn, itemId: string, facts: Pick<Facts, 'ro
     .select({ id: proposals.id, kind: proposals.kind, summary: proposals.summary, workItemId: proposals.workItemId, createdAt: proposals.createdAt })
     .from(proposals)
     // A chat's send card to another project is its drafter's own (re-review R1): not a question for the item.
-    .where(and(eq(proposals.state, 'pending'), inArray(proposals.workItemId, [itemId, ...childIds]), ne(proposals.kind, 'xp_request')))
+    .where(and(eq(proposals.state, 'pending'), inArray(proposals.workItemId, [itemId, ...childIds]), notInArray(proposals.kind, [...PERSONAL_CARDS])))
     .orderBy(asc(proposals.createdAt))
   for (const r of rows) {
     out.push({ id: r.id, kind: 'proposal', proposalKind: r.kind, summary: r.summary, workItemId: r.workItemId!, phaseNumber: phaseOfChild.get(r.workItemId!) ?? null, createdAt: r.createdAt.toISOString() })

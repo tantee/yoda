@@ -111,6 +111,9 @@ const stateColor = (v: RelationView) => (v.state === 'active' ? 'success' : 'war
 
 onMounted(load)
 defineExpose({ reload: load })
+// 1.112.0: ถามโครงการ from an active relation.
+const questionTo = ref<{ id: string; name: string } | null>(null)
+const questionSent = ref('')
 </script>
 
 <template>
@@ -187,6 +190,27 @@ defineExpose({ reload: load })
                 <v-list-item-subtitle v-if="v.state === 'proposed' && !answersProposal(v, projectId)" class="xp-wrap">{{ t('xp.waitingOther', { name: otherSide(v, projectId).name }) }} · {{ relative(v.updatedAt) }}</v-list-item-subtitle>
                 <template #append>
                   <div class="d-flex ga-1 flex-wrap justify-end">
+                    <!-- 1.112.0: what the other project publishes, and a question to its people. -->
+                    <v-btn
+                      v-if="v.state === 'active'"
+                      size="small"
+                      variant="text"
+                      icon="mdi-book-open-variant"
+                      :title="t('xp.surfacePage.open')"
+                      :aria-label="t('xp.surfacePage.open')"
+                      :to="`/directory/${otherSide(v, projectId).id}`"
+                      data-testid="xp-surface-open"
+                    />
+                    <v-btn
+                      v-if="v.state === 'active'"
+                      size="small"
+                      variant="text"
+                      icon="mdi-comment-question-outline"
+                      :title="t('xp.surfacePage.ask')"
+                      :aria-label="t('xp.surfacePage.ask')"
+                      data-testid="xp-question"
+                      @click="questionTo = otherSide(v, projectId)"
+                    />
                     <v-btn
                       v-if="v.state === 'active' && v.provider.id !== projectId || v.state === 'active' && v.kind === 'related'"
                       size="small"
@@ -289,6 +313,8 @@ defineExpose({ reload: load })
       :draft="askTo ? { toProjectId: askTo.id, toProjectName: askTo.name } : null"
       @update:model-value="v => { if (!v) askTo = null }"
     />
+    <XpAskDialog :model-value="!!questionTo" :to="questionTo" :from-project-id="projectId" @update:model-value="v => { if (!v) questionTo = null }" @sent="questionSent = t('xp.ask.sent', { name: questionTo?.name ?? '' })" />
+    <v-snackbar :model-value="!!questionSent" color="success" timeout="4000" @update:model-value="v => { if (!v) questionSent = '' }">{{ questionSent }}</v-snackbar>
   </div>
 </template>
 

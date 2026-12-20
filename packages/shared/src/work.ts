@@ -1196,6 +1196,13 @@ export const EventType = z.enum([
    */
   'relation.suggested', 'relation.dismissed', 'relation.proposed', 'relation.activated', 'xp_request.sent', 'dependency.created', 'dependency.met', 'dependency.blocked', 'dependency.dropped', 'dependency.resumed', 'dependency.late', 'relation.declined', 'relation.ended', 'relation.contacts_changed',
   'surface.updated',
+  /**
+   * Phase C (1.112.0, §7.1): a question from another project, on both projects' timelines (payload `{ questionId,
+   * fromProjectId, toProjectId }`): asked, answered (`savedEntryId` when kept as shared knowledge), converted to a
+   * request (`requestId`), withdrawn by the asking side. `knowledge.shared`: a PM changed who outside the project may
+   * read an entry (payload `{ entryId, share }`).
+   */
+  'xp_question.asked', 'xp_question.answered', 'xp_question.converted', 'xp_question.withdrawn', 'knowledge.shared',
 ])
 export type EventType = z.infer<typeof EventType>
 

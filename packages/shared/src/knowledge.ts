@@ -17,6 +17,12 @@ export const KnowledgeStatus = z.enum(['draft', 'confirmed'])
 export type KnowledgeStatus = z.infer<typeof KnowledgeStatus>
 export const KnowledgeScope = z.enum(['department', 'project', 'work_item'])
 export type KnowledgeScope = z.infer<typeof KnowledgeScope>
+/**
+ * Who may read a project entry beyond its project (work across projects phase C, 1.112.0, D11): nobody, the projects
+ * with an active relation to it, or all staff. "Do not send to AI" entries never reach another project's AI.
+ */
+export const KnowledgeShare = z.enum(['none', 'related', 'department'])
+export type KnowledgeShare = z.infer<typeof KnowledgeShare>
 export const SourceKind = z.enum(['person', 'ai', 'upload', 'task', 'gitlab', 'github'])
 export type SourceKind = z.infer<typeof SourceKind>
 
@@ -111,6 +117,8 @@ export const KnowledgeEntry = z.object({
   decisionState: DecisionState.nullable().default(null),
   replacedById: uuid.nullable().default(null),
   replacedAt: z.string().nullable().default(null),
+  /** 1.112.0: shared beyond its project (project entries only). */
+  share: KnowledgeShare.default('none'),
 })
 export type KnowledgeEntry = z.infer<typeof KnowledgeEntry>
 

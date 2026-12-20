@@ -221,6 +221,9 @@ const stateLabel = computed(() => {
     <template v-else-if="card.type === 'xp_delivered'">
       <XpDeliveredCard v-if="staff" :dependency-id="card.dependencyId" />
     </template>
+    <template v-else-if="card.type === 'xp_answer'">
+      <XpAnswerCard v-if="staff" :question-id="card.questionId" />
+    </template>
     <template v-else-if="card.type === 'link'">
       <div class="action-card__row">
         <span class="action-card__icon action-card__icon--info"><v-icon icon="mdi-link-variant" size="18" aria-hidden="true" /></span>
@@ -266,6 +269,7 @@ const stateLabel = computed(() => {
         <div v-if="proposalSummary" class="text-body-2">{{ proposalSummary }}</div>
         <ProposalPreview :proposal="proposal" />
         <XpSendCardPreview v-if="proposal.kind === 'xp_request'" :proposal="proposal" :can-edit="!!canDecide" @sent="emit('decided')" />
+        <XpQuestionCardPreview v-else-if="proposal.kind === 'xp_question'" :proposal="proposal" />
         <div v-if="proposal.requesterName && staff" class="text-body-2 text-medium-emphasis" data-testid="proposal-requester">
           {{ t('todo.requester', { name: proposal.requesterName }) }}
         </div>

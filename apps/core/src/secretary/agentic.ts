@@ -181,6 +181,8 @@ const KINDS: Record<string, { kind: string; generic: string }> = {
   find_project: { kind: 'project', generic: 'ค้นหาโครงการ' },
   find_projects: { kind: 'project', generic: 'ค้นทำเนียบโครงการ' },
   propose_xp_request: { kind: 'propose', generic: 'เตรียมคำขอถึงโครงการอื่น' },
+  project_surface: { kind: 'project', generic: 'อ่านสิ่งที่โครงการอื่นเปิดให้' },
+  ask_project: { kind: 'propose', generic: 'เตรียมคำถามถึงโครงการอื่น' },
   ask_project_choice: { kind: 'project', generic: 'ถามว่าเป็นโครงการไหน' },
   set_focus_project: { kind: 'project', generic: 'ตั้งโครงการของแชต' },
   propose_new_project: { kind: 'propose', generic: 'เตรียมโครงการใหม่' },
@@ -234,6 +236,10 @@ export function stepLabel(name: string, input: unknown, generic = false): { kind
         return `ค้นทำเนียบโครงการ: ${str(i.query)}`
       case 'propose_xp_request':
         return `เตรียมคำขอถึงโครงการอื่น: ${str(i.title, 60)}`
+      case 'project_surface':
+        return typeof i.path === 'string' && i.path ? `อ่านไฟล์สัญญาของโครงการอื่น: ${at(i.path)}` : 'อ่านสิ่งที่โครงการอื่นเปิดให้'
+      case 'ask_project':
+        return `เตรียมคำถามถึงโครงการอื่น: ${str(i.question, 60)}`
       case 'propose_agent_task':
         return `ส่งงานให้ runner: ${str(i.goal, 60)}`
       case 'past_decisions':

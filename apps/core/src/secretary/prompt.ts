@@ -2,6 +2,7 @@ import { LOOKUP_FIRST_RULES } from '../ai/project-context.js'
 import { INTAKE_RULES } from './intake.js'
 import { WEB_RULES } from '../web/tools.js'
 import { PROJECT_RULES } from './project-tools.js'
+import { XP_TALK_RULES } from './relation-tools.js'
 import { REPO_RULES } from './repo-tools.js'
 
 /** Who the secretary is talking to, and (for team threads) what the thread is about. All AI-safe content. */
@@ -59,6 +60,8 @@ export function botRules(bot: { name: string; projectName: string; others: strin
     `You are "${bot.name}", the project bot of the project "${bot.projectName}". Everything here is about this project: never ask which project, and do not look for, switch to, or propose another project (or a new one).`,
     `Use the project's id for every tool call. If the person clearly asks about another project, answer in one short sentence that this bot works only on "${bot.projectName}" and that they can ask ${elsewhere}; do nothing in the other project.`,
     'Requests, tasks, meetings, the work log and knowledge lookups work as usual, scoped to this project, with this person\'s own permissions.',
+    // D9 (1.112.0): the one exception, read only and a card the person sends.
+    `The one exception: for a project linked to "${bot.projectName}" (an active relation), you may read what it publishes (project_surface) and draft a question to its people (ask_project) that the person sends.`,
   ]
 }
 
@@ -146,8 +149,10 @@ export function secretarySystemPrompt(input: PromptInput): string {
       'Context:',
       input.thread,
     )
+    // D9 (1.112.0): staff-only threads may read linked projects' published surface and draft questions to them.
+    if (input.repos) lines.push("Except: projects linked to this thread's project (an active relation) may be read with project_surface and asked with ask_project (a card a person sends).")
   }
-  if (input.repos) lines.push('', ...REPO_RULES)
+  if (input.repos) lines.push('', ...REPO_RULES, ...XP_TALK_RULES)
   if (input.projectResolution) lines.push(...PROJECT_RULES)
   if (input.bot) lines.push('', ...botRules(input.bot))
   if (input.timesheet && input.person.isStaff) lines.push(...TIMESHEET_RULES, ...MEETING_RULES, ...(input.bot ? [] : PERSONAL_RULES))

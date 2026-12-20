@@ -79,6 +79,7 @@ import { recoveryRoutes } from './routes/recovery.js'
 import { extensionRoutes } from './routes/extension.js'
 import { testEnvironmentRoutes } from './routes/test-environments.js'
 import { relationRoutes } from './routes/relations.js'
+import { xpTalkRoutes } from './routes/xp-talk.js'
 import { xpRoutes } from './routes/xp.js'
 import { infraRoutes } from './routes/infra.js'
 import { infraChangeRoutes } from './routes/infra-changes.js'
@@ -330,6 +331,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   testEnvironmentRoutes(app)
   relationRoutes(app)
   xpRoutes(app)
+  xpTalkRoutes(app)
   infraRoutes(app)
   infraChangeRoutes(app)
   infraSshRoutes(app)
