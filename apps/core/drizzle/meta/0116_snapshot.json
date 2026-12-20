@@ -1,5 +1,5 @@
 {
-  "id": "a33996ce-830a-4234-b4e5-950b28f5a8b7",
+  "id": "bce4aa9f-6e1b-4035-a038-d7ab59a2b675",
   "prevId": "8ad95b69-935c-4521-8567-50e3abc66cee",
   "version": "7",
   "dialect": "postgresql",
@@ -7339,7 +7339,7 @@
         },
         "coordinator_log_code_check": {
           "name": "coordinator_log_code_check",
-          "value": "\"coordinator_log\".\"code\" in ('signal_raised', 'signal_cleared', 'phase_state', 'phase_progress', 'watch_started', 'notified', 'digest_sent', 'paused', 'resumed', 'acted', 'asked', 'answered', 'reminded', 'escalated', 'forwarded', 'withdrawn', 'phase_hold', 'phase_resume', 'skipped', 'review_started', 'review_done', 'review_skipped', 'review_limit', 'review_gate', 'replan', 'merge_order', 'release_plan')"
+          "value": "\"coordinator_log\".\"code\" in ('signal_raised', 'signal_cleared', 'phase_state', 'phase_progress', 'watch_started', 'notified', 'digest_sent', 'paused', 'resumed', 'acted', 'asked', 'answered', 'reminded', 'escalated', 'forwarded', 'withdrawn', 'phase_hold', 'phase_resume', 'phase_resume_waiting', 'skipped', 'review_started', 'review_done', 'review_skipped', 'review_limit', 'review_gate', 'replan', 'merge_order', 'release_plan')"
         },
         "coordinator_log_level_check": {
           "name": "coordinator_log_level_check",

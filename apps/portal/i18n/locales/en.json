@@ -8799,6 +8799,7 @@
       "withdrawn": "Phase {phase}: withdrew a question that no longer applies",
       "phase_hold": "Phase {phase}: {name} held the phase",
       "phase_resume": "Phase {phase}: {name} resumed the phase",
+      "phase_resume_waiting": "Phase {phase}: {name} lifted the hold, but the phase still waits on another project",
       "skipped": {
         "no_runner": "Phase {phase}: runner {runner} is gone but no other runner can take the work",
         "question_limit": "Phase {phase}: too many open questions on this item; not asking yet",

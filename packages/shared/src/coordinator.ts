@@ -121,6 +121,8 @@ export const CoordinatorLogCode = z.enum([
   'withdrawn',
   'phase_hold',
   'phase_resume',
+  // 1.108.0: a planner lifted their hold, but the phase still waits on another project (held for that wait).
+  'phase_resume_waiting',
   'skipped',
   // Phase C (independent review): a review round started, its verdict, a review not run (`params.why`: no_ai, budget,
   // no_diff, failed), the review rounds used up.

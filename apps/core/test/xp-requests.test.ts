@@ -89,6 +89,8 @@ const panels = async (who: Who, projectId: string): Promise<XpPanels> => {
 const inboxOf = async (who: Who, projectId: string): Promise<RequestInbox> => (await call(who, 'GET', `/projects/${projectId}/requests?state=all`)).json()
 const notesOf = async (who: Who) => (await db()).select().from(notifications).where(eq(notifications.personId, who.id))
 /** The check run directly, after any check a B event queued has finished (review N2: the two raced). */
+/** Raw query rows, whichever shape the driver returns. */
+const rowsOf = <T>(r: unknown): T[] => ((r as { rows?: T[] }).rows ?? (r as T[]))
 const check = async () => {
   await InlineJobQueue.drainAll()
   return checkProviderDependencies(app.deps, B)
@@ -515,7 +517,8 @@ describe('work across projects: requests and waits (phase B)', { timeout: 60_000
     expect(await isWaitingOnProject(await db(), { id: x, parentId: null })).toBe(false)
     await check()
     expect(await depRow(sent.dependencyId!)).toMatchObject({ state: 'dropped', metReason: 'phase_removed' })
-    expect((await notesOf(aDev)).some((n) => n.title.includes('ถอนคำขอ'))).toBe(true)
+    // B had not decided: the notice says the wait ended, and offers to withdraw.
+    expect((await notesOf(aDev)).some((n) => n.title.includes('เฟสที่รอถูกนำออกจากแผน') && n.body.includes('ถอนคำขอ'))).toBe(true)
   })
 
   it('L6: drop with withdraw after B decided drops the wait alone and says so', async () => {
@@ -527,5 +530,49 @@ describe('work across projects: requests and waits (phase B)', { timeout: 60_000
     expect(res.json()).toMatchObject({ state: 'dropped', withdrawn: false })
     const [r] = await (await db()).select({ state: requests.state }).from(requests).where(eq(requests.id, sent.requestId))
     expect(r?.state).toBe('converted')
+  })
+
+  it('re-review R1 and R3: a send card is not a coordinator question on its item; the draft cap holds in the pending action too', async () => {
+    const x = await item(A)
+    const id = await draftCard(aDev, { blocksWorkItemId: x })
+    const view = await call(aPm, 'GET', `/work-items/${x}/coordinator`)
+    expect(view.statusCode, view.body).toBe(200)
+    expect(JSON.stringify(view.json())).not.toContain(id)
+    expect(JSON.stringify(view.json())).not.toContain('xp_request')
+    // Two turns pass the tool's check together: the second pending action finds the cap reached and adds nothing.
+    for (let i = 1; i < XP_PENDING_DRAFTS_MAX - 1; i++) await draftCard(aDev)
+    const late: Parameters<typeof relationTools>[2] extends infer O ? NonNullable<O extends { pending?: infer P } ? P : never> : never = []
+    const me = { id: aDev.id, username: 'x', displayName: 'x', email: null, isStaff: true, isAdmin: false }
+    const other: typeof late = []
+    const t1 = relationTools(await db(), me as never, { pending: late, guarded: (fn) => fn, refuse: (m) => new Error(m) }).propose_xp_request!.execute as (i: unknown) => Promise<unknown>
+    const t2 = relationTools(await db(), me as never, { pending: other, guarded: (fn) => fn, refuse: (m) => new Error(m) }).propose_xp_request!.execute as (i: unknown) => Promise<unknown>
+    await t1({ fromProjectId: A, toProjectId: B, ...BASE, workingText: '' })
+    await t2({ fromProjectId: A, toProjectId: B, ...BASE, workingText: '' })
+    expect(await runWork(app.deps, { id: aDev.id, kind: 'person' }, (ctx) => late[0]!(ctx))).toMatchObject({ type: 'proposal' })
+    expect(await runWork(app.deps, { id: aDev.id, kind: 'person' }, (ctx) => other[0]!(ctx))).toBeNull()
+    const [{ n }] = rowsOf<{ n: number }>(await (await db()).execute(sql`select count(*)::int as n from proposals where kind = 'xp_request' and state = 'pending' and on_behalf_of = ${aDev.id}`))
+    expect(n).toBe(XP_PENDING_DRAFTS_MAX)
+  })
+
+  it('re-review R2: a phase removed after B accepted tells A\'s side the wait ended', async () => {
+    const x = await item(A)
+    const ph = await phase(x)
+    const sent = await send(aDev, B, { blocks: { workItemId: x, phaseId: ph } })
+    await convert(sent.requestId)
+    await (await db()).delete(workItemPhases).where(eq(workItemPhases.id, ph))
+    await check()
+    expect(await depRow(sent.dependencyId!)).toMatchObject({ state: 'dropped', metReason: 'phase_removed' })
+    for (const who of [aPm, aDev]) expect((await notesOf(who)).filter((n) => n.title.includes('เฟสที่รอถูกนำออกจากแผน'))).toHaveLength(1)
+  })
+
+  it('re-review nit: a planner lifting their hold on a phase that still waits is logged as such', async () => {
+    const x = await item(A)
+    const ph = await phase(x)
+    expect((await call(aPm, 'POST', `/work-items/${x}/coordinator/phases/${ph}/hold`, { reason: 'พักไว้' })).statusCode).toBe(200)
+    await send(aPm, B, { blocks: { workItemId: x, phaseId: ph } })
+    expect((await call(aPm, 'POST', `/work-items/${x}/coordinator/phases/${ph}/resume`, {})).statusCode).toBe(200)
+    const codes = rowsOf<{ code: string }>(await (await db()).execute(sql`select code from coordinator_log where work_item_id = ${x} order by created_at`)).map((r) => r.code)
+    expect(codes).toContain('phase_resume_waiting')
+    expect(codes).not.toContain('phase_resume')
   })
 })

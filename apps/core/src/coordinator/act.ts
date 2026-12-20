@@ -188,7 +188,7 @@ export async function log(
   item: { id: string; projectId: string },
   e: {
     kind: 'auto' | 'propose' | 'person' | 'system' | 'watch'
-    code: 'acted' | 'asked' | 'answered' | 'reminded' | 'escalated' | 'forwarded' | 'withdrawn' | 'phase_hold' | 'phase_resume' | 'skipped' | 'review_started' | 'review_done' | 'review_skipped' | 'review_limit' | 'review_gate' | 'replan' | 'merge_order' | 'release_plan'
+    code: 'acted' | 'asked' | 'answered' | 'reminded' | 'escalated' | 'forwarded' | 'withdrawn' | 'phase_hold' | 'phase_resume' | 'phase_resume_waiting' | 'skipped' | 'review_started' | 'review_done' | 'review_skipped' | 'review_limit' | 'review_gate' | 'replan' | 'merge_order' | 'release_plan'
     phaseId: string | null; params: CoordinatorParams; actorId?: string | null; reason?: string | null; level?: 'info' | 'warning' },
 ): Promise<void> {
   // No write to the coordinator's state row here: actions and answers hold item locks, and the state row is locked
@@ -707,8 +707,11 @@ export async function setPhaseHold(ctx: WorkCtx, me: Me, itemId: string, phaseId
   if (!hold && p.holdReason === WAITING_ON_PROJECT) throw invalidState(WAITING_ON_PROJECT)
   const changed = hold ? await holdPhase(ctx, item, p.id, me.id, reason || null) : await releasePhase(ctx, p.id)
   if (!changed) throw invalidState(hold ? 'already_held' : 'not_held')
-  const n = numbering(await phasesOf(ctx.tx, item.id)).get(p.id) ?? null
-  await log(ctx, item, { kind: 'person', code: hold ? 'phase_hold' : 'phase_resume', phaseId: p.id, params: { phase: n }, actorId: me.id, reason: hold ? reason || null : null })
+  const phases = await phasesOf(ctx.tx, item.id)
+  const n = numbering(phases).get(p.id) ?? null
+  // Lifted, but the phase still waits on another project: it is held for that wait (re-review nit), said so.
+  const stillWaiting = !hold && phases.find((x) => x.id === p.id)?.holdReason === WAITING_ON_PROJECT
+  await log(ctx, item, { kind: 'person', code: hold ? 'phase_hold' : stillWaiting ? 'phase_resume_waiting' : 'phase_resume', phaseId: p.id, params: { phase: n }, actorId: me.id, reason: hold ? reason || null : null })
   await recordEvent(ctx, { type: 'work_item.coordinator_acted', projectId: item.projectId, workItemId: item.id, taskId: null, reason: hold ? reason || null : null, payload: { action: hold ? 'hold' : 'resume', phase: n } })
 }
 

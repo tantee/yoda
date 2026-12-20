@@ -8799,6 +8799,7 @@
       "withdrawn": "เฟส {phase}: ถอนคำถามที่ไม่เกี่ยวแล้ว",
       "phase_hold": "เฟส {phase}: {name} พักเฟส",
       "phase_resume": "เฟส {phase}: {name} ให้เฟสทำต่อ",
+      "phase_resume_waiting": "เฟส {phase}: {name} ยกเลิกการพักเฟส แต่เฟสยังรอโครงการอื่นส่งมอบ",
       "skipped": {
         "no_runner": "เฟส {phase}: runner {runner} หายไป แต่ไม่มี runner อื่นรับงานได้",
         "question_limit": "เฟส {phase}: งานนี้มีคำถามค้างมากเกินไป ยังไม่ถามเพิ่ม",

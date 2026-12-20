@@ -736,9 +736,21 @@ async function dropForCancelled(ctx: WorkCtx, where: { itemId: string; phaseId?:
 async function dropWithNotice(ctx: WorkCtx, dep: DepRow, code: 'phase_cancelled' | 'item_cancelled' | 'phase_removed'): Promise<void> {
   await dropOne(ctx, dep, code)
   const [r] = await ctx.tx.select({ number: requests.number, state: requests.state }).from(requests).where(eq(requests.id, dep.requestId))
+  const undecided = !!r && UNDECIDED.includes(r.state as RequestState)
+  if (code === 'phase_removed') {
+    // A re-plan removed the phase that waited (re-review R2): A's side is told whatever B's state, so the new plan can
+    // wait again if it still needs B's work; the withdraw question goes with it while B has not decided.
+    const providerName = await nameOf(ctx.tx, dep.providerProjectId)
+    const label = r ? requestLabel(r.number) : ''
+    const body = ['ถ้างานตามแผนใหม่ยังต้องรอ ส่งคำขอใหม่โดยผูกกับเฟสใหม่', undecided ? 'ถ้าไม่ต้องการแล้ว ถอนคำขอได้ที่แท็บคำขอ (ขาออก)' : ''].filter(Boolean).join('\n')
+    for (const personId of await waitingSide(ctx.tx, dep)) {
+      await notify(ctx, { personId, kind: 'project_relation', title: clip(`เลิกรอ ${providerName} ตามคำขอ ${label} แล้ว: เฟสที่รอถูกนำออกจากแผน`, 200), body, link: itemLink(dep), dedupeKey: `xp-phase-removed:${dep.id}` })
+    }
+    return
+  }
   const sender = dep.createdBy ? await personAsMe(ctx.tx, dep.createdBy) : null
   // Only a sender still in A is asked (review L1).
-  if (sender && r && UNDECIDED.includes(r.state as RequestState) && (await canSeeProject(ctx.tx, sender, dep.waitingProjectId))) {
+  if (sender && r && undecided && (await canSeeProject(ctx.tx, sender, dep.waitingProjectId))) {
     const providerName = await nameOf(ctx.tx, dep.providerProjectId)
     await notify(ctx, {
       personId: sender.id,

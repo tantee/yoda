@@ -1,7 +1,7 @@
 import { XP_PENDING_DRAFTS_MAX, XP_VERSION_RANGE, XpCondition, XpInterfaceItem, XpSendCard, type Me } from '@yoda/shared'
 import { tool, type ToolSet } from 'ai'
 import { z } from 'zod'
-import { and, count, eq } from 'drizzle-orm'
+import { and, count, eq, sql } from 'drizzle-orm'
 import { HttpError } from '../auth/plugin.js'
 import type { Db } from '../db/client.js'
 import { proposals } from '../db/schema.js'
@@ -119,6 +119,13 @@ export function relationTools(
               const card = parsed.data
               draftsThisTurn++
               opts.pending!.push(async (ctx) => {
+                // The cap again, atomically per person (re-review R3): concurrent turns cannot pass it together.
+                await ctx.tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`xp-drafts:${me.id}`}))`)
+                const [now] = await ctx.tx
+                  .select({ n: count() })
+                  .from(proposals)
+                  .where(and(eq(proposals.kind, 'xp_request'), eq(proposals.state, 'pending'), eq(proposals.onBehalfOf, me.id)))
+                if ((now?.n ?? 0) >= XP_PENDING_DRAFTS_MAX) return null
                 const proposalId = await createProposal(ctx, {
                   projectId: input.fromProjectId,
                   workItemId: blocks?.workItemId ?? null,

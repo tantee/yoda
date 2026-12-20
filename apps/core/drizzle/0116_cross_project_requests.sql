@@ -26,6 +26,7 @@ CREATE TABLE "cross_dependencies" (
 	CONSTRAINT "cross_dependencies_two_projects_check" CHECK ("cross_dependencies"."waiting_project_id" <> "cross_dependencies"."provider_project_id")
 );
 --> statement-breakpoint
+ALTER TABLE "coordinator_log" DROP CONSTRAINT "coordinator_log_code_check";--> statement-breakpoint
 ALTER TABLE "proposals" DROP CONSTRAINT "proposals_kind_check";--> statement-breakpoint
 ALTER TABLE "requests" DROP CONSTRAINT "requests_source_check";--> statement-breakpoint
 ALTER TABLE "requests" ADD COLUMN "cross_project" jsonb;--> statement-breakpoint
@@ -42,5 +43,6 @@ CREATE INDEX "cross_dependencies_waiting_idx" ON "cross_dependencies" USING btre
 CREATE INDEX "cross_dependencies_provider_open_idx" ON "cross_dependencies" USING btree ("provider_project_id") WHERE "cross_dependencies"."state" in ('waiting', 'blocked');--> statement-breakpoint
 CREATE INDEX "cross_dependencies_phase_open_idx" ON "cross_dependencies" USING btree ("waiting_phase_id") WHERE "cross_dependencies"."state" in ('waiting', 'blocked');--> statement-breakpoint
 CREATE INDEX "requests_from_project_idx" ON "requests" USING btree (("source_ref"->>'fromProjectId')) WHERE "requests"."source" = 'project';--> statement-breakpoint
+ALTER TABLE "coordinator_log" ADD CONSTRAINT "coordinator_log_code_check" CHECK ("coordinator_log"."code" in ('signal_raised', 'signal_cleared', 'phase_state', 'phase_progress', 'watch_started', 'notified', 'digest_sent', 'paused', 'resumed', 'acted', 'asked', 'answered', 'reminded', 'escalated', 'forwarded', 'withdrawn', 'phase_hold', 'phase_resume', 'phase_resume_waiting', 'skipped', 'review_started', 'review_done', 'review_skipped', 'review_limit', 'review_gate', 'replan', 'merge_order', 'release_plan'));--> statement-breakpoint
 ALTER TABLE "proposals" ADD CONSTRAINT "proposals_kind_check" CHECK ("proposals"."kind" in ('step_advance', 'create_work_item', 'priority_change', 'raise_discussion', 'record_decision', 'create_project', 'switch_workflow', 'adapt_steps', 'xp_request'));--> statement-breakpoint
 ALTER TABLE "requests" ADD CONSTRAINT "requests_source_check" CHECK ("requests"."source" in ('chat', 'line', 'telegram', 'bot', 'tester', 'discussion', 'meeting', 'agent', 'gitlab', 'manual', 'migrated', 'project'));

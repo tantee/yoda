@@ -75,6 +75,15 @@ change. Cross talk (phase C) and plans across projects (phase D) come later.
   - **L6:** *ยกเลิกการรอ* with withdraw, after B has decided, drops only the wait and says so.
   - **N3:** new indexes on open waits by phase, and on requests by the project that sent them.
   - **N4:** each part of B's description is clipped, so the part after the summary is never cut off.
+- **Security re-review fixes.**
+  - **R1:** a send card is no longer listed as a question in its work item's coordinator view, and is not counted in
+    the PM digest.
+  - **R2:** when a re-plan removes the phase that waited, A's PMs and the sender are told the wait ended, whatever
+    B's state. The withdraw hint is added only while B has not decided.
+  - **Draft cap:** the cap on unsent send cards is checked again, under a per-person lock, when the card is created.
+  - **Log:** a planner lifting their hold while the phase still waits on another project is logged as
+    `phase_resume_waiting` (*ยกเลิกการพักเฟส แต่เฟสยังรอโครงการอื่นส่งมอบ*). Migration 0116 widens
+    `coordinator_log_code_check` to allow it.
 
 ## 1.107.0 — 2026-12-20
 
