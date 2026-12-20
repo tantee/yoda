@@ -4,6 +4,63 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.106.0 — 2026-12-20
+
+**Teammates on any task.** A task's owner (its assignee), a PM of the project or an admin can now add staff members of
+the project as teammates (เพื่อนร่วมทีม) to any task, with a note naming the part given to them. A task that has a
+requirements or design workspace shares the same list with it: adding someone on the task adds them to the workspace,
+and the other way round. Teammates find the work on their to-do list under *ทำร่วมกับคนอื่น*, contribute (the
+workspace, its AI chat, comments, discussions) and see what changed since they last looked; only the owner hands the
+task in (D6 a). Migration `0114_task_teammates` (the `task_teams` and `task_teammates` tables; the workspace teammates
+of 1.98.0 move onto their tasks, and `workspace_members` and the workspace's `owner_id` go). No runner change. Design:
+[workspace teammates](docs/design/workspace-teammates.md), §14 (follow-up). Screenshots:
+`docs/design/screenshots/task-teammates-1.106/`.
+
+- **Which tasks.** Every person's task of every step type (work, review, approval) takes teammates while it is open,
+  in progress or proposed. Not the requester's own task (`requester_task`: the requester is outside the staff) and not a
+  task an AI does (`ai_task`: an AI draft or a runner's task; once a person takes it over, they may add teammates). A
+  handed-in, closed or older attempt is history (`closed`); an archived project is read-only. At most 8 teammates, staff
+  members of the project only, never the owner (`not_project_member`, `already_owner`, `already_member`, `team_full`).
+- **One list per task, kept across attempts.** The team belongs to the task's template task in its work item, so a
+  send-back or a PM's reopen keeps the teammates on the new attempt (they get an in-Yoda notice that the work came
+  back). A workspace's team is the team of the task it is bound to; a design workspace that moves from a review or an
+  approval to the step's person's design task brings its teammates along (recorded as added, the new owner told), and
+  only then: never to another step, nor onto a review, an approval, the requester's task or an AI's. A reassignment
+  keeps the previous owner as a teammate for 7 days unless the new owner keeps them (D12), now on every task.
+- **The task page.** A *ทีมของงานนี้* card beside the task lists the owner (who hands it in) and each teammate with
+  their part. The owner, a PM or an admin adds a teammate (with the part), changes a part, keeps a previous owner or
+  removes someone; a teammate may leave. A teammate sees a banner naming the owner and their own part. Teammates may
+  raise a discussion on the task (before, the owner and PMs only); submitting stays the owner's.
+- **The to-do list.** A *ทำร่วมกับคนอื่น* tab and section list the live tasks I am a teammate on, with the same origin
+  as other rows (โครงการ › รายการงาน › ขั้นตอน), the owner, the part given to me, and what is new since I last opened
+  the task or its workspace (updates on the work item and workspace versions by other people, with who made them). They
+  count in the tab badges and in the rail's to-do badge. A task I own never shows there twice. What is new is about
+  that task only (its attempts' events and its workspace's versions), for at most 50 tasks; the badge counts rows only.
+- **Notifications.** Added (with the note; in Yoda and, by preference, LINE, Telegram or email: the work's title, who
+  and the note, never its content); a changed part, removed, a new owner and a send-back in Yoda only. The preference
+  *เพื่อนร่วมทีมในงาน* (the notice kind `workspace_team`) covers them all.
+- **Access.** Every rule of 1.98.0 still holds, now read from the task's team: a teammate must still be staff and a
+  member of the project, the project not archived and the task live; removal ends their workspace access at once, lets
+  their screen locks go, drops their presence and stops their running AI turn (D15). Everyone else sees the people list
+  of a task they can see (staff of the project); outsiders get 404. A team left on a task an AI now does, or on the
+  requester's own task, is dormant (no rights, not on the to-do list) until a person takes the task over. The owner, a
+  PM or an admin may still remove someone while the team takes nobody new (a handed-in step, an AI's task), so a send-back
+  does not bring them back; someone removed from the project leaves every team in it (`removed_reason` `project`).
+- API: `GET /tasks/:id/team` (`TaskTeam`: owner, members, `canManage`, `canRemove`, `blocked`, `me`, `max`, `workspaceIds`),
+  `GET /tasks/:id/team/candidates`, `POST /tasks/:id/team` `{ personId, note? }`, `PATCH /tasks/:id/team/:personId`
+  `{ action: 'keep' }` or `{ note }`, `DELETE /tasks/:id/team/:personId`, `POST /tasks/:id/team/seen`; changes 20 an
+  hour, reads 30 a minute per person. `GET /me/todo` adds `withOthers` (tasks) and `team` (by task id: owner, note,
+  `seenAt`, `news`). The workspace routes `POST|DELETE /workspaces/:id/members…` act on the task's team. New events
+  `task.teammate_added`, `task.teammate_kept`, `task.teammate_noted`, `task.teammate_removed`, `task.teammate_left`,
+  `task.team_owner_changed` (payload `personId` or `from`/`to`, and `workspaceIds`); the 1.98.0 `workspace.member_*`
+  events stay as history.
+- **Upgrade: one way, back up first.** `0114_task_teammates` drops `workspace_members` and `workspaces.owner_id` after
+  copying them (removed rows and kept-until days too; two workspaces of one task share its team), so 1.105 cannot run
+  on the database afterwards: take the backup of [operations §5](docs/operations.md#5-upgrade-and-rollback) before
+  upgrading, and roll back by restoring it. Teammates of a workspace whose task was deleted have no task to move to and
+  are not carried (they lose access; the migration logs how many). To count them beforehand:
+  `select count(*) from workspace_members m join workspaces w on w.id = m.workspace_id where w.task_id is null;`
+
 ## 1.105.0 — 2026-12-20
 
 **Add people from Admin → People, without the Keycloak admin console.** With the built-in Keycloak, the console
