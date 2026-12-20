@@ -44,7 +44,7 @@ describe('GitLabHost', () => {
       { method: 'PUT', path: '/api/v4/projects/42/merge_requests/90/merge', status: 200, body: { state: 'merged', merge_commit_sha: 'ABC123' } },
       { method: 'PUT', path: '/api/v4/projects/42/merge_requests/90', status: 200, body: {} },
     )
-    // 1.107.0: with the merge commit it made (the branch's new head, Yoda's own commit).
+    // 1.108.0: with the merge commit it made (the branch's new head, Yoda's own commit).
     expect(await host.updateChangeRequestBranch(repo, 5, { sourceBranch: 'yoda/x', targetBranch: 'main' })).toEqual({ updated: true, conflicts: false, sha: 'abc123' })
     expect(calls('POST', '/api/v4/projects/42/merge_requests')[0]!.body).toMatchObject({ source_branch: 'main', target_branch: 'yoda/x', remove_source_branch: false })
     expect(calls('PUT', '/api/v4/projects/42/merge_requests/90/merge')[0]!.body).toMatchObject({ should_remove_source_branch: false, squash: false })

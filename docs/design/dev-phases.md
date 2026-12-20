@@ -59,7 +59,7 @@ evidence, release item) and the work item moves on when all phases are done.
 - Cancelling the parent cancels its children; a child is cancelled only through `…/phases/:phaseId/cancel` (a planner,
   a reason, audited; the child item locked and the row read again). A held phase whose item had finished is cancelled
   too: the item is cancelled, `shipsWithParent` reports every cancelled phase as never approved (release view and
-  trains), and its open merge requests are closed on the host (since 1.107.0 by the `work-cleanup` job, which also deletes the
+  trains), and its open merge requests are closed on the host (since 1.108.0 by the `work-cleanup` job, which also deletes the
   branches Yoda made for it: `work/cleanup.ts`, `work_item.mr_closed`, `work_item.branch_deleted`; before, `phase-sync`
   with `work_item.phase_mr_closed`). Only merge requests Yoda opened (`code.mr_requested`, or from a branch recorded in
   `work_item_branches`) are closed; others linked to the item stay open (`work_item.mr_left_open`). A branch's recorded

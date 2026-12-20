@@ -436,20 +436,20 @@ admin checks:
   `contents: write` only on these calls, for one repository at a time (the Yoda App manifest already grants it; an
   App made by hand needs **Contents: Read and write**). A GitHub token needs **Contents** and **Pull requests** write.
   Without it the action stops with *the code host refused* and nothing else changes.
-- **Cancelled work is cleaned up on the code host** (1.107). When a work item or a phase is cancelled, Yoda closes the
+- **Cancelled work is cleaned up on the code host** (1.108). When a work item or a phase is cancelled, Yoda closes the
   open merge requests (pull requests) it opened itself (a person's merge request linked to the item is left open) and
-  deletes the `yoda/…` branches it made for that work, with the same token or
-  App permissions as above (GitLab `api` and Developer; GitHub **Contents** and **Pull requests** write). A branch is
-  deleted only when Yoda recorded making it (a runner's push created it, since 1.107) and it is still at the commit
+  deletes the `yoda/…` branches it made for that work, with the same token or App permissions as above (GitLab `api`
+  and Developer; GitHub **Contents** and **Pull requests** write). A branch is
+  deleted only when Yoda recorded making it (a runner's push created it, since 1.108) and it is still at the commit
   Yoda last pushed; protected, default, imported and otherwise used branches are never deleted. The work item's timeline
   records each close, deletion and kept branch with the reason. Before deleting, Yoda asks the host for open merge
   requests from or into the branch (also ones Yoda never heard of) and keeps the branch if there are any. A host that
   cannot be reached is retried by the `work-cleanup` job and the hourly `work-cleanup-sweep` (least recently tried
   first) for two weeks; then the item's timeline records `work_item.cleanup_abandoned` and nothing more is tried. An
   "update from main" on GitLab moves the recorded commit to the merge commit GitLab reports; on GitHub the update runs
-  in the background, so a branch updated from main there is kept as *moved* when its work is cancelled. Runners from 1.107 report the commit they push
-  and ask core before every push (not only to imported branches), so a run stopped by the cancel pushes nothing more;
-  an older runner's branches are never recorded and so are kept.
+  in the background, so a branch updated from main there is kept as *moved* when its work is cancelled. Runners from
+  1.108 report the commit they push and ask core before every push (not only to imported branches), so a run stopped
+  by the cancel pushes nothing more; an older runner's branches are never recorded and so are kept.
 - **Production gate for release merges.** Before Yoda merges into a production-bound branch (the branch a
   repository's production readiness check names, or the default branch of a production workflow such as bug-fix)
   the readiness check (**Infrastructure → production readiness**, phase D) must have passed for that branch, and two
@@ -922,9 +922,9 @@ From 1.101.0 Yoda's infra runners can reach servers over SSH, read only for now
 
 ### Server plans and runs
 
-From 1.103.0 the assistant can change non-production servers (dev, test, preview) through a plan people approve
-([runbook, section 8l](../operations.md#8l-server-operations-over-ssh-11010)). Update the infra runners to 1.103.1
-first. In the chat, ask for the change ("update the packages on the dev servers of project X"); the assistant finds
+From 1.103.0 the assistant can change servers through a plan people approve, production and shared servers too
+from 1.107.0 ([runbook, section 8l](../operations.md#8l-server-operations-over-ssh-11010)). Update the infra runners
+to 1.107.0 first (1.103.1 still runs plans without the phase 3 steps). In the chat, ask for the change ("update the packages on the dev servers of project X"); the assistant finds
 the servers, reads fresh facts and proposes a plan card with the steps, their risk and a dry run of every server.
 
 - **Who approves:** low risk, the requester confirms; medium, one DEV, OPS, PM or OWNER of the servers' projects (or
@@ -943,6 +943,17 @@ the servers, reads fresh facts and proposes a plan card with the steps, their ri
   audited.
 - **งานบนเครื่อง** (`/infra/ops`) lists plans; a run's page has the log of every step per server and the AI summary.
   Config files are backed up on the server under `/var/backups/yoda/` before they change.
+- **Production and shared servers (1.107.0):** set **ช่วงเวลาบำรุงรักษา** on `/infra/ops` first (per environment, or
+  per group tag such as `group:pacs`, Bangkok time); without one their plans are refused. A start outside the window
+  waits for it. A PM of the servers' projects or an admin can **เริ่มทันที (เร่งด่วน)** with a reason, which is kept
+  and audited. Plans on these servers always need two approvers; on a shared server infra operators count as OPS, and
+  the PMs of every project on it are told.
+- **New steps (1.107.0):** docker compose upgrades with pinned images (a database dump, and a VM snapshot on Proxmox,
+  first; the previous images back if the new ones are not healthy), mounting NFS/SMB/disk storage, formatting an empty
+  disk (approvers type its serial), sshd and firewall changes under a lock-out guard that puts them back by itself if
+  a new login fails, and adding dcm4chee archive storage. On patient-data servers only health, C-ECHO and version
+  checks run, and nothing reads or moves studies. For VM snapshots give the infra runner a Proxmox token with
+  `VM.Snapshot` (`infra.proxmoxSnapshot`, runbook 8l).
 
 ### Infrastructure changes
 

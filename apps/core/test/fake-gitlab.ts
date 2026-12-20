@@ -203,7 +203,7 @@ export class FakeGitLab {
     if (!project) return send(404, { message: '404 Project Not Found' })
     if (parts.length === 2 && method === 'GET') return send(200, project)
     if (parts[2] === 'merge_requests' && parts.length === 3) return this.handleMergeRequests(project, method, rawUrl, body, send)
-    // 1.107.0: closing an MR opened through the fake (`state_event: close`).
+    // 1.108.0: closing an MR opened through the fake (`state_event: close`).
     if (parts[2] === 'merge_requests' && parts.length === 4 && method === 'PUT' && (body as { state_event?: string } | undefined)?.state_event === 'close') {
       const mr = this.mergeRequests.get(project.id)?.find((m) => String(m.iid) === parts[3])
       if (!mr) return send(404, { message: '404 Not found' })
@@ -211,7 +211,7 @@ export class FakeGitLab {
       mr.state = 'closed'
       return send(200, mr)
     }
-    // 1.107.0: a pushed branch (`repository/branches/:name`): read (head, protected, default) and delete.
+    // 1.108.0: a pushed branch (`repository/branches/:name`): read (head, protected, default) and delete.
     if (parts[2] === 'repository' && parts[3] === 'branches' && parts.length === 5 && (method === 'GET' || method === 'DELETE')) {
       const name = decodeURIComponent(parts[4]!)
       if (!this.branches.get(project.id)?.has(name)) return send(404, { message: '404 Branch Not Found' })

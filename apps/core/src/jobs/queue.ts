@@ -113,7 +113,7 @@ export const SCHEDULES: Partial<Record<JobName, string>> = {
   'hr-assessment-autosubmit': '20 0 * * *',
   // Work across projects (1.104.0): every project's repositories looked at again on Sunday morning (relation suggestions).
   'relations-weekly': '30 5 * * 0',
-  // 1.107.0: cancelled work whose code host could not be reached is cleaned up again (merge requests, Yoda's branches).
+  // 1.108.0: cancelled work whose code host could not be reached is cleaned up again (merge requests, Yoda's branches).
   'work-cleanup-sweep': '40 * * * *',
 }
 
@@ -210,7 +210,7 @@ export const POLICY: Partial<Record<JobName, 'exclusive' | 'stately'>> = {
   'relations-weekly': 'exclusive',
   // Suggestions recomputed after a project's listing or packages changed (re-review of PR #211, N2): one at a time.
   'relations-refresh': 'stately',
-  // 1.107.0: one clean-up per cancelled work item running (= work item id), one queued behind it (a phase cancelled meanwhile).
+  // 1.108.0: one clean-up per cancelled work item running (= work item id), one queued behind it (a phase cancelled meanwhile).
   'work-cleanup': 'stately',
   'work-cleanup-sweep': 'exclusive',
 }
@@ -251,7 +251,7 @@ const QUEUE_OVERRIDES: Partial<Record<JobName, { retryLimit?: number; retryBacko
   // A look reads for at most 90 s a repository and parses in a worker with a time limit (PR #211 review, B1): it is
   // ended well before the default expiry, and tried once more at most (the weekly sweep comes anyway).
   'relations-scan': { retryLimit: 1, expireInSeconds: 900 },
-  // 1.107.0: a code host that cannot be reached is tried again over about half an hour; then the hourly sweep goes on.
+  // 1.108.0: a code host that cannot be reached is tried again over about half an hour; then the hourly sweep goes on.
   'work-cleanup': { retryLimit: 5, retryBackoff: true, retryDelayMax: 10 * 60 },
 }
 const queueOptions = (name: JobName) => ({ ...QUEUE_OPTIONS, ...QUEUE_OVERRIDES[name] })

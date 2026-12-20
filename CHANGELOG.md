@@ -4,16 +4,16 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
-## 1.107.0 — 2026-12-20
+## 1.108.0 — 2026-12-20
 
 **Cancelling a work item cleans up on the code host.** Before, cancelling rejected the item's tasks and cancelled its
 phases but left its merge request (and, for a phased item, its phases' merge requests until the next phase sync)
-open on GitLab or GitHub, and no branch was ever deleted. Migration `0115_work_item_branches` (a new table
-`work_item_branches`, columns `work_items.cleanup_pending_at` and `cleanup_tried_at`); runner change (upgrade runners to 1.107.0 so their
+open on GitLab or GitHub, and no branch was ever deleted. Migration `0116_work_item_branches` (a new table
+`work_item_branches`, columns `work_items.cleanup_pending_at` and `cleanup_tried_at`); runner change (upgrade runners to 1.108.0 so their
 branches can be cleaned up).
 
 - **Stopped first.** Cancelling a work item, or a phase, releases every runner run still working its tasks
-  (`run.released`, reason `work_item_cancelled` / `phase_cancelled`) in the same transaction. Runners from 1.107 ask
+  (`run.released`, reason `work_item_cancelled` / `phase_cancelled`) in the same transaction. Runners from 1.108 ask
   core before every push, to the item's own branch too (before, only to an imported branch), so a stopped run
   pushes nothing more.
 - **Merge requests closed.** After the cancel commits, the `work-cleanup` job (one per work item) closes the merge
@@ -34,7 +34,7 @@ branches can be cleaned up).
   and the deletion is lost. It keeps, and records why: a branch someone
   pushed to afterwards (with the commit Yoda pushed and the one found), an imported branch, a protected or default
   branch, a branch another open merge request comes from or merges into, a branch the host refused to delete, and
-  any branch Yoda has no record of making (branches pushed before 1.107 or by older runners).
+  any branch Yoda has no record of making (branches pushed before 1.108 or by older runners).
 - **On the timeline.** `work_item.mr_closed`, `work_item.mr_close_failed` (the host refused: once, with its reason),
   `work_item.mr_left_open`, `work_item.branch_deleted`, `work_item.branch_kept` (why) and `work_item.cleanup_abandoned`,
   in Thai and English, with the repository and merge
@@ -46,6 +46,59 @@ branches can be cleaned up).
 - **Splitting a stuck phase** (the coordinator) cancels it, so its merge request is closed and its Yoda branch deleted.
 - Core's outbound fetch now allows `DELETE` (the branch deletion). Neither client retries a `DELETE` after a 5xx or a
   timeout (it may have been done); the job's own retry reads the branch again.
+
+## 1.107.0 — 2026-12-20
+
+**Server operations over SSH, phase 3: production and shared servers, compose, storage, the lock-out guard and
+dcm4chee.** Migration `0115_infra_ops_phase3`. Plans with a phase 3 step, check or setting need infra runners
+**1.107.0** (older runners leave those jobs to it; their phase 2 plans go on). Runbook:
+[operations.md §8l](docs/operations.md#8l-server-operations-over-ssh-11010).
+
+- **Production and shared servers, inside maintenance windows.** Windows per environment or per group tag
+  (`group:pacs`), Bangkok time, on **งานบนเครื่อง** (admins and infra operators). Production and shared plans are
+  refused until a window exists (`no_change_window`), always need two approvers, and a start outside the window queues
+  the run until it opens; a batch that would end past the window waits for the next one. On shared servers infra
+  operators count as OPS and the PMs of every project on the server are notified.
+- **Urgent path (O4).** A PM of the servers' projects or an admin starts a plan outside its window with a reason; the
+  reason is fixed by the database and audited (`infra.ops.urgent`).
+- **Compose.** `compose.pull`, `compose.up` with pinned images (never `latest`), a health wait and the previous images
+  back when the new ones are not healthy, and `compose.mount`. Before a compose upgrade of a stack with data a
+  `db.dump` (inside the container, to the host's backup folder: backups never go to core) and, on a Proxmox VM, a
+  `vm.snapshot` through the runner's own Proxmox token (`infra.proxmoxSnapshot`) are required (O10).
+- **Storage.** `storage.mount` (NFS, SMB or a disk under `/mnt`, `/srv` or `/data`; fstab with `nofail`, a write test,
+  fstab put back on failure; nothing moved or deleted) and `storage.format` (an empty whole disk by id only; approvers
+  type its serial).
+- **The lock-out guard.** `ssh.config` (hardening settings only, `sshd -t` first) and `firewall.ufw` (never closing the
+  SSH port) arm an on-host revert before the change and cancel it only when new logins as the login and as root work;
+  otherwise the host puts the change back by itself, or the host is reported `locked_out`.
+- **dcm4chee (O15).** `app.dcm4chee.storage` adds archive storage through the local configuration API and reloads,
+  putting the previous configuration back if it does not take; existing storage and studies are never touched.
+  Patient-data servers verify only by health, DICOM C-ECHO (`dicom.echo`, a small client on the runner) and
+  `dcm4chee.version`, and refuse free commands that name DICOM tools, the archive's REST resources or archive paths.
+- **Reverse proxy hardening.** TLS, header and rate-limit blocks with `config.test` before the reload; new checks
+  `http.check` (status and required header names) and `tls.minimum`.
+- **maxFailPercent (O8).** `stopOn: {maxFailPercent ≤ 10}` goes on past failed hosts within the limit and ends done
+  with `some_hosts_failed`; never on high-risk plans.
+- **Runner-side log.** Every step of every ops job stays on the infra runner for 30 days, masked, uncut (0600 files).
+- **Fixes.** The secret-line masking is linear again on long lines (two regular expressions backtracked for minutes on
+  a single 300 KB line); `X11Forwarding` and other sshd settings with digits are read as settings.
+- **Security review of #214.**
+  - The dry run no longer runs a server's config test on files the plan writes (`not_checked`; the run tests them after
+    the approvals, before the reload): a test runs as root and could source Apache's `envvars` or run Lua, njs or Perl
+    from unapproved files. Plans never write `/etc/apache2/envvars` or `magic`. OpenResty `*_by_lua*` directives and
+    other code-loading lines are flagged `config_loads_code`.
+  - The window is checked again when a runner takes a batch: a batch taken after its window closed waits for the next
+    opening instead of running.
+  - Patient-data hosts allow no free command at all, and their step output never reaches the assistant.
+  - `storage.format` needs `blkid -p` to say "nothing found" (errors and ambivalent results are refused), an empty
+    `wipefs -n` and no holder device.
+  - Lows: a guard that cannot be cancelled fails the step (the host undoes the change); mounts always get
+    `nosuid,nodev`; the sshd drop-in is `00-yoda-<marker>.conf` (read before cloud-init's) and a `Match` block ends with
+    `Match all`; compose files through `..` and `compose.healthy` checks outside `/srv` or `/opt` are refused; the
+    runner log is pruned at start-up and daily; `bitnami/postgresql` and other `postgres*` images count as data images.
+- **Not done:** the Ansible engine of the design (steps stay fixed shell commands on the runner). From the review:
+  O10 dumps only when `compose.up` pins images; no clean-up of dumps, guard scripts and snapshots yet; the effective
+  sshd values are not read back with `sshd -T`; facts are not refreshed when a windowed plan's dry run is days old.
 
 ## 1.106.0 — 2026-12-20
 

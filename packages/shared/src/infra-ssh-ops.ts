@@ -1,6 +1,26 @@
 import { z } from 'zod'
 import { findSecret } from './infra.js'
 import { blockEdit, configDirectiveProblem, configPathProblem, newConfigDirectiveProblem } from './web-config.js'
+import {
+  ContainerPath,
+  DicomAeTitle,
+  DiskById,
+  DiskSerial,
+  Dcm4cheeDevice,
+  ImageRef,
+  MountFsType,
+  NETWORK_FS,
+  ServiceName,
+  StorageId,
+  UfwRule,
+  composeFileProblem,
+  credentialsFileProblem,
+  mountOptionProblem,
+  mountSourceProblem,
+  mountTargetProblem,
+  sshdConfigProblems,
+  ufwRuleProblems,
+} from './ops-catalogue.js'
 
 /**
  * Server operations over SSH, phase 2 (docs/design/2026-12-19-infra-ssh-operations.md §7–§9): plans of typed steps
@@ -18,6 +38,8 @@ const uuid = z.string().uuid()
 
 /** The runner version that runs plans (dry runs and batches). Older infra runners keep doing phase 1 jobs only. */
 export const INFRA_SSH_OPS_RUNNER_VERSION = '1.103.1'
+/** The runner version that runs plans with phase 3 steps, checks or settings (older runners leave those to it). */
+export const INFRA_SSH_OPS3_RUNNER_VERSION = '1.107.0'
 /** At most this many hosts in one plan. */
 export const OPS_MAX_HOSTS = 50
 /** At most this many steps in one plan. */
@@ -43,6 +65,12 @@ export const OPS_BACKUP_DIR = '/var/backups/yoda'
 /** The largest file a `file.write` may carry, and the largest block a `file.edit` may insert. */
 export const OPS_FILE_MAX = 64 * 1024
 export const OPS_BLOCK_MAX = 16 * 1024
+/** A plan may let up to this share of its hosts fail and go on (§8.2); high-risk plans never. */
+export const OPS_MAX_FAIL_PERCENT = 10
+/** How long the lock-out guard waits before the host puts an sshd or firewall change back on its own. */
+export const OPS_GUARD_SECONDS = 120
+/** The runner keeps each job's full masked log this long (§7.1 step 7). */
+export const OPS_RUNNER_LOG_DAYS = 30
 
 // ---------------------------------------------------------------------------------------------------------------
 // Risk
@@ -72,6 +100,17 @@ export const OpsStepKind = z.enum([
   'service.restart',
   'reboot',
   'command',
+  // Phase 3 (§7.3, §11): compose, backups, storage, the lock-out guarded sshd and firewall changes, dcm4chee.
+  'compose.pull',
+  'compose.up',
+  'compose.mount',
+  'db.dump',
+  'vm.snapshot',
+  'storage.mount',
+  'storage.format',
+  'ssh.config',
+  'firewall.ufw',
+  'app.dcm4chee.storage',
 ])
 export type OpsStepKind = z.infer<typeof OpsStepKind>
 
@@ -90,6 +129,16 @@ export const OPS_BASE_RISK: Record<OpsStepKind, OpsRisk> = {
   'service.restart': 'high',
   reboot: 'high',
   command: 'high',
+  'compose.pull': 'low',
+  'compose.up': 'high',
+  'compose.mount': 'high',
+  'db.dump': 'low',
+  'vm.snapshot': 'low',
+  'storage.mount': 'high',
+  'storage.format': 'high',
+  'ssh.config': 'high',
+  'firewall.ufw': 'high',
+  'app.dcm4chee.storage': 'high',
 }
 
 /** Steps a dry run cannot check (§9: "anything a dry run could not check" always goes to a person). */
@@ -137,8 +186,12 @@ const stepBase = {
   title: z.string().trim().min(1).max(200),
   titleTh: z.string().trim().min(1).max(200),
   why: z.string().trim().max(1000).default(''),
-  /** How this step is undone: nothing to undo, restore the files it changed (automatic for file steps), or by hand (raises the risk to high). */
-  rollback: z.enum(['none-needed', 'restore-files', 'manual']).default('none-needed'),
+  /**
+   * How this step is undone: nothing to undo, restore the files it changed (automatic for file steps), back to the
+   * images the stack ran before (`compose.up`, automatic when its health check fails), or by hand (raises the risk to
+   * high).
+   */
+  rollback: z.enum(['none-needed', 'restore-files', 'previous-images', 'manual']).default('none-needed'),
   /** The AI may make a step riskier, never safer (§9). */
   raiseRisk: z.enum(['medium', 'high']).optional(),
   raiseReason: z.string().trim().max(500).optional(),
@@ -183,6 +236,64 @@ export const OpsStep = z.discriminatedUnion('kind', [
   z.object({ ...stepBase, kind: z.literal('reboot'), params: z.object({}).strict().default({}) }),
   /** A free command, as written (always high risk; refused when it matches the lists in `commandProblem`). */
   z.object({ ...stepBase, kind: z.literal('command'), params: z.object({ command: z.string().trim().min(1).max(2000), asRoot: z.boolean().default(true) }).strict() }),
+  // ----- Phase 3 -----
+  /** Pulls images without restarting anything: the compose file's (`docker compose pull`), or the pinned ones named. */
+  z.object({ ...stepBase, kind: z.literal('compose.pull'), params: z.object({ file: HostPath, services: z.array(ServiceName).max(30).optional(), images: z.record(ServiceName, ImageRef).optional() }).strict() }),
+  /**
+   * `docker compose up -d` for the services (all by default), after setting the pinned images named in the compose file
+   * (backed up first), then waits until their containers are healthy (or running, without a health check). The images
+   * the stack ran before are recorded; with `rollback: previous-images` a failed health wait puts the file and those
+   * images back at once.
+   */
+  z.object({
+    ...stepBase,
+    kind: z.literal('compose.up'),
+    params: z.object({ file: HostPath, services: z.array(ServiceName).max(30).optional(), images: z.record(ServiceName, ImageRef).optional(), waitSeconds: z.number().int().min(30).max(1800).default(300) }).strict(),
+  }),
+  /** Binds a mounted folder into a service (`volumes:` entry in the compose file, backed up first); a `compose.up` applies it. */
+  z.object({
+    ...stepBase,
+    kind: z.literal('compose.mount'),
+    params: z.object({ file: HostPath, service: ServiceName, source: HostPath, target: ContainerPath, readOnly: z.boolean().default(false) }).strict(),
+  }),
+  /** A database dump inside a service's container, to the backup folder on the host (never to core); free space checked first. */
+  z.object({ ...stepBase, kind: z.literal('db.dump'), params: z.object({ file: HostPath, service: ServiceName, engine: z.enum(['postgres', 'mysql', 'mariadb', 'openldap']) }).strict() }),
+  /** A Proxmox snapshot of the host's VM (the VM comes from the inventory; the runner's own Proxmox token). */
+  z.object({ ...stepBase, kind: z.literal('vm.snapshot'), params: z.object({}).strict().default({}) }),
+  /** Adds a mount: a folder, an fstab line (`nofail`, `_netdev` for network storage), the mount, and a write and read test. Never moves or deletes data. */
+  z.object({
+    ...stepBase,
+    kind: z.literal('storage.mount'),
+    params: z.object({ source: z.string().trim().max(500), target: HostPath, fstype: MountFsType, options: z.array(z.string().trim().max(60)).max(20).default([]), credentialsFile: HostPath.optional() }).strict(),
+  }),
+  /** `mkfs` on an empty disk only (no filesystem, no partition table, not mounted); each approver types its serial. */
+  z.object({ ...stepBase, kind: z.literal('storage.format'), params: z.object({ device: DiskById, serial: DiskSerial, fstype: z.enum(['ext4', 'xfs']), label: z.string().trim().regex(/^[A-Za-z0-9_-]{1,12}$/).optional() }).strict() }),
+  /** An sshd drop-in (`/etc/ssh/sshd_config.d/00-yoda-<marker>.conf`), `sshd -t`, reload, under the lock-out guard. */
+  z.object({ ...stepBase, kind: z.literal('ssh.config'), params: z.object({ marker: z.string().trim().regex(/^[a-z0-9][a-z0-9-]{0,39}$/), block: z.string().max(OPS_BLOCK_MAX) }).strict() }),
+  /** ufw rules added or removed (and ufw enabled when asked), under the lock-out guard. */
+  z.object({ ...stepBase, kind: z.literal('firewall.ufw'), params: z.object({ rules: z.array(UfwRule).min(1).max(30), enable: z.boolean().default(false) }).strict() }),
+  /**
+   * dcm4chee: adds a storage descriptor for a folder the archive container sees, through the archive's configuration
+   * REST API on the host (unsecured, 127.0.0.1), and optionally makes it the AE's write storage. Existing storage is
+   * never removed or changed (O15).
+   */
+  z.object({
+    ...stepBase,
+    kind: z.literal('app.dcm4chee.storage'),
+    params: z
+      .object({
+        /** The archive's compose file and service: the folder is checked from inside its container before the archive is told to write there. */
+        file: HostPath,
+        service: ServiceName.default('arc'),
+        storageId: StorageId,
+        path: ContainerPath,
+        aeTitle: DicomAeTitle.default('DCM4CHEE'),
+        writeStorage: z.boolean().default(true),
+        device: Dcm4cheeDevice,
+        port: z.number().int().min(1).max(65535).default(8080),
+      })
+      .strict(),
+  }),
 ])
 export type OpsStep = z.infer<typeof OpsStep>
 export type OpsStepInput = z.input<typeof OpsStep>
@@ -193,6 +304,25 @@ export const OpsCheck = z.discriminatedUnion('kind', [
   /** No unit failed that had not failed before the run. */
   z.object({ kind: z.literal('no-new-failed-units') }),
   z.object({ kind: z.literal('port.listening'), port: z.number().int().min(1).max(65535) }),
+  // ----- Phase 3 -----
+  /** Every container of the compose file's services (all by default) running, and healthy where it has a health check. */
+  z.object({ kind: z.literal('compose.healthy'), file: HostPath, services: z.array(ServiceName).max(30).optional() }),
+  /** A DICOM C-ECHO from the runner to the host's AE title (O15: the only DICOM a check sends). */
+  z.object({ kind: z.literal('dicom.echo'), port: z.number().int().min(1).max(65535).default(11112), calledAe: DicomAeTitle, callingAe: DicomAeTitle.default('YODA') }),
+  /** The archive's version from its device configuration (`dicomSoftwareVersion`), optionally the one expected. */
+  z.object({ kind: z.literal('dcm4chee.version'), port: z.number().int().min(1).max(65535).default(8080), device: Dcm4cheeDevice, expect: z.string().trim().regex(/^[A-Za-z0-9._-]{1,40}$/).optional() }),
+  /** An HTTP(S) answer on the host (status, and headers present): the proxy use case. Never on a patient-data host. */
+  z.object({
+    kind: z.literal('http.check'),
+    port: z.number().int().min(1).max(65535),
+    tls: z.boolean().default(true),
+    serverName: z.string().trim().regex(/^[A-Za-z0-9.-]{1,253}$/).optional(),
+    path: z.string().trim().regex(/^\/[A-Za-z0-9._~\/-]{0,200}$/).default('/'),
+    expectStatus: z.number().int().min(100).max(599),
+    headers: z.array(z.string().trim().regex(/^[A-Za-z0-9-]{1,60}$/)).max(10).default([]),
+  }),
+  /** TLS below `minimum` refused and `minimum` accepted on the port (the proxy use case). */
+  z.object({ kind: z.literal('tls.minimum'), port: z.number().int().min(1).max(65535).default(443), serverName: z.string().trim().regex(/^[A-Za-z0-9.-]{1,253}$/).optional(), minimum: z.enum(['1.2', '1.3']).default('1.2') }),
 ])
 export type OpsCheck = z.infer<typeof OpsCheck>
 
@@ -214,6 +344,10 @@ export const ServerPlanInput = z.object({
   notes: z.string().trim().max(3000).default(''),
   /** The AI is unsure: never less than one approver (§9). */
   unsure: z.boolean().default(false),
+  /** Stop on the first failure (default), or let up to `maxFailPercent` of the hosts fail (at most 10%, never on high-risk plans, §8.2). */
+  stopOn: z.union([z.literal('first-failure'), z.object({ maxFailPercent: z.number().int().min(1).max(OPS_MAX_FAIL_PERCENT) }).strict()]).optional(),
+  /** How long one batch takes (minutes): a batch that would end past the window's end does not start (§8.3). */
+  batchMinutes: z.number().int().min(5).max(240).optional(),
 })
 export type ServerPlanInput = z.infer<typeof ServerPlanInput>
 
@@ -260,8 +394,13 @@ export const OPS_WRITE_ROOTS: readonly { root: string; risk: OpsRisk; why: strin
 ]
 export const writeRoot = (p: string): (typeof OPS_WRITE_ROOTS)[number] | null => OPS_WRITE_ROOTS.find((r) => p.startsWith(`${r.root}/`)) ?? null
 
-/** Config lines that make nginx or Caddy run code they load: such a write is high. */
-const CONFIG_RUNS_CODE = /^\s*(load_module|perl_modules|perl_require|perl_set|perl|lua_[a-z_]*by_lua[a-z_]*|js_import|exec)\b/m
+/**
+ * Config lines that load or run code (modules, Perl, Lua including OpenResty's `*_by_lua*` directives, njs, crypto
+ * engines and providers, passphrase programs, HAProxy external checks): such a write is high with its own reason, so
+ * approvers see it (security review of #214, M1). The dry run never runs a server test on new files at all.
+ */
+const CONFIG_RUNS_CODE = /^\s*(load_module|perl\w*|\w*by_lua\w*|lua\w*|js_\w+|exec|ssl_engine|ssl[-_]provider|LoadModule|LoadFile|<?Perl\w*|<?Lua\w*|SSLCryptoDevice|SSLPassPhraseDialog|external-check)\b/im
+export const configLoadsCode = (text: string): boolean => CONFIG_RUNS_CODE.test(text)
 
 // The config line filter (re-review of #210, N1; tokenizer and the file as it ends up: re-review 2, R1 and R2) lives in
 // web-config.ts.
@@ -294,7 +433,7 @@ export function unitProblem(unit: string): string | null {
   const m = /^(.+?)(\.[a-z]+)?$/.exec(unit)!
   if (m[2] && m[2] !== '.service') return 'only services (not targets, sockets, mounts or other units)'
   const base = m[1]!.replace(/@.*$/, '').toLowerCase()
-  if (LOCKOUT_UNITS.has(base)) return 'SSH, network, firewall and core system services are phase 3 (lock-out guard)'
+  if (LOCKOUT_UNITS.has(base)) return 'SSH, network, firewall and core system services: only through ssh.config and firewall.ufw (lock-out guard)'
   return null
 }
 
@@ -316,9 +455,11 @@ export function configTestFileProblem(tool: ConfigTestTool, file: string | undef
  * diffs and the AI (security review of #210, B3). Nginx's `proxy_pass` and the like are not secrets.
  */
 const SECRET_WORD = /(passw(or)?d|passphrase|pwd|secret|credential|private[_-]?key|api[_-]?key|access[_-]?key|ssl_certificate_key|auth_basic_user_file|authorization|bearer|(?<!server_)token)/i
-const SECRET_IDENT = /(^|[^A-Za-z0-9])[A-Za-z0-9_.-]*(pass|pw|auth|key)([^A-Za-z0-9_]|$)/i
+// An identifier ending in pass/pw/auth/key. (Was `(^|[^A-Za-z0-9])[A-Za-z0-9_.-]*(pass|…)…`: that prefix always
+// matches, and its backtracking made a long line take minutes; the masking also bounds URL schemes for the same reason.)
+const SECRET_IDENT = /(pass|pw|auth|key)([^A-Za-z0-9_]|$)/i
 const NOT_SECRET = /\b(proxy|fastcgi|uwsgi|scgi|grpc|memcached)_pass(_[a-z_]+)?\b|\bkey_zone\b|\bkeepalive\w*/gi
-const URL_PASSWORD = /[a-z][a-z0-9+.-]*:\/\/[^/\s:@]*:[^@\s/]+@/i
+const URL_PASSWORD = /[a-z][a-z0-9+.-]{0,30}:\/\/[^/\s:@]*:[^@\s/]+@/i
 export function secretLine(line: string): boolean {
   if (line.length <= 2) return false
   const plain = line.replace(NOT_SECRET, '')
@@ -390,6 +531,7 @@ function stepTexts(s: OpsStep): string[] {
   if (s.kind === 'file.write') out.push(s.params.content)
   if (s.kind === 'file.edit') out.push(s.params.block)
   if (s.kind === 'command') out.push(s.params.command)
+  if (s.kind === 'ssh.config') out.push(s.params.block)
   return out
 }
 
@@ -409,6 +551,8 @@ export function planProblems(plan: ServerPlanInput): PlanProblem[] {
   for (const t of [plan.goal, plan.goalTh, plan.notes, plan.expectedDowntime.perHost, plan.expectedDowntime.total]) {
     if (findSecret(t)) out.push({ reason: 'secret_in_plan' })
   }
+  // A compose health check reads only a compose file under /srv or /opt (security review of #214, N3).
+  for (const c of plan.verify) if (c.kind === 'compose.healthy' && composeFileProblem(c.file)) out.push({ reason: 'compose_file_not_allowed', detail: c.file.slice(0, 120) })
   // Each file as the plan's steps leave it, as far as the plan knows it (a write sets it; an edit applies its block):
   // a line split across steps is checked whole (re-review 2 of #210, R1). The runner checks every real file again.
   const known = new Map<string, string>()
@@ -467,8 +611,77 @@ export function planProblems(plan: ServerPlanInput): PlanProblem[] {
       tested = true
     }
     if (s.kind === 'service.reload' && !tested) out.push({ reason: 'reload_without_config_test', stepId: s.id })
+    out.push(...phase3StepProblems(s, plan.steps))
     if (s.kind === 'reboot' && s.hosts && s.hosts.length !== new Set(s.hosts).size) out.push({ reason: 'duplicate_target', stepId: s.id })
   }
+  return out
+}
+
+/** The phase 3 step rules (shapes beyond the schema; core adds the host rules, the runner checks again). */
+export function phase3StepProblems(s: OpsStep, steps: readonly OpsStep[]): PlanProblem[] {
+  const out: PlanProblem[] = []
+  const bad = (reason: string, detail?: string) => out.push({ reason, stepId: s.id, ...(detail ? { detail } : {}) })
+  switch (s.kind) {
+    case 'compose.pull':
+    case 'compose.up': {
+      const f = composeFileProblem(s.params.file)
+      if (f) bad('compose_file_not_allowed', f)
+      const named = s.params.services
+      for (const svc of Object.keys(s.params.images ?? {})) if (named && !named.includes(svc)) bad('image_for_other_service', svc)
+      break
+    }
+    case 'compose.mount': {
+      const f = composeFileProblem(s.params.file)
+      if (f) bad('compose_file_not_allowed', f)
+      const m = mountTargetProblem(s.params.source)
+      if (m) bad('mount_source_not_allowed', m)
+      break
+    }
+    case 'db.dump': {
+      const f = composeFileProblem(s.params.file)
+      if (f) bad('compose_file_not_allowed', f)
+      break
+    }
+    case 'storage.mount': {
+      const t = mountTargetProblem(s.params.target)
+      if (t) bad('mount_target_not_allowed', t)
+      const src = mountSourceProblem(s.params.source, s.params.fstype)
+      if (src) bad('mount_source_not_allowed', src)
+      for (const o of s.params.options) {
+        const why = mountOptionProblem(o)
+        if (why) bad('mount_option_not_allowed', why)
+      }
+      if (s.params.fstype === 'cifs' && !s.params.credentialsFile && !s.params.options.includes('guest')) bad('cifs_needs_credentials_file')
+      if (s.params.credentialsFile) {
+        const why = s.params.fstype === 'cifs' ? credentialsFileProblem(s.params.credentialsFile) : 'only SMB mounts take a credentials file'
+        if (why) bad('credentials_file_not_allowed', why)
+      }
+      if (!NETWORK_FS.includes(s.params.fstype) && s.params.source.startsWith('//')) bad('mount_source_not_allowed')
+      if (steps.some((o) => o !== s && o.kind === 'storage.mount' && o.params.target === s.params.target)) bad('duplicate_mount_target')
+      break
+    }
+    case 'storage.format':
+      if (steps.some((o) => o !== s && o.kind === 'storage.format' && o.params.device === s.params.device)) bad('duplicate_device')
+      break
+    case 'ssh.config': {
+      if (!s.params.block.trim()) bad('empty_block')
+      for (const why of sshdConfigProblems(s.params.block).slice(0, 5)) bad('sshd_setting_not_allowed', why)
+      if (steps.some((o) => o !== s && o.kind === 'ssh.config' && o.params.marker === s.params.marker)) bad('duplicate_marker')
+      break
+    }
+    case 'firewall.ufw':
+      for (const why of ufwRuleProblems(s.params.rules).slice(0, 5)) bad('firewall_rule_not_allowed', why)
+      break
+    case 'app.dcm4chee.storage': {
+      const f = composeFileProblem(s.params.file)
+      if (f) bad('compose_file_not_allowed', f)
+      break
+    }
+    default:
+      break
+  }
+  // The data rule (O10: a dump before a compose upgrade of a stack with data) needs the host's facts: core checks it,
+  // and the runner again from the containers it finds.
   return out
 }
 
@@ -555,7 +768,7 @@ export function planRisk(plan: Pick<ServerPlanInput, 'steps' | 'targets' | 'unsu
     requesterMayApprove: rule === 'one' && dev,
     ownerNeededFor: hosts.filter((h) => h.holdsPatientData).map((h) => h.assetId),
     ownerOrAdminNeededFor: risk === 'high' ? hosts.filter((h) => h.highCriticality && !h.holdsPatientData).map((h) => h.assetId) : [],
-    windowNeeded: hosts.some((h) => h.environment === 'prod'),
+    windowNeeded: hosts.some((h) => h.environment === 'prod' || h.environment === 'shared' || h.shared),
     blastRadiusAck: risk === 'high',
   }
 }
@@ -613,6 +826,11 @@ export const ResolvedPlan = z.object({
   ownerNeededFor: z.array(uuid),
   ownerOrAdminNeededFor: z.array(uuid).default([]),
   blastRadiusAck: z.boolean(),
+  // Phase 3 (optional, so a phase 2 plan's hash stays the same when read again):
+  stopOn: ServerPlanInput.shape.stopOn,
+  batchMinutes: z.number().int().optional(),
+  /** `vm.snapshot`: the Proxmox VM of each host, from the inventory when the plan was proposed. */
+  vms: z.record(uuid, z.object({ node: z.string().regex(/^[A-Za-z0-9._-]{1,64}$/), vmid: z.number().int().min(100).max(999_999_999), type: z.enum(['qemu', 'lxc']) })).optional(),
 })
 export type ResolvedPlan = z.infer<typeof ResolvedPlan>
 
@@ -654,7 +872,7 @@ export const OpsStepResult = z.object({
 export type OpsStepResult = z.infer<typeof OpsStepResult>
 
 /** A host's outcome for a dry run or a batch: the phase 1 outcomes, plus `stopped` (stop on failure, or a person). */
-export const OpsHostOutcome = z.enum(['ok', 'failed', 'unreachable', 'auth_failed', 'host_key_changed', 'host_key_unconfirmed', 'no_login', 'out_of_scope', 'host_not_authorized', 'sudo_not_authorized', 'no_root', 'stopped', 'skipped', 'base_changed', 'not_back'])
+export const OpsHostOutcome = z.enum(['ok', 'failed', 'unreachable', 'auth_failed', 'host_key_changed', 'host_key_unconfirmed', 'no_login', 'out_of_scope', 'host_not_authorized', 'sudo_not_authorized', 'no_root', 'stopped', 'skipped', 'base_changed', 'not_back', 'locked_out'])
 export type OpsHostOutcome = z.infer<typeof OpsHostOutcome>
 
 export const OpsHostResult = z.object({
@@ -714,8 +932,12 @@ export const ServerPlanView = z.object({
   approvals: z.array(ServerPlanApprovalView),
   /** Who still needs to act, in short words for code (`requester_confirm`, `approvers:1`, `owner:<host name>`). */
   waitingFor: z.array(z.string()),
-  /** What the person looking may do now. */
-  can: z.object({ confirm: z.boolean(), approve: z.boolean(), reject: z.boolean(), start: z.boolean(), recheck: z.boolean() }),
+  /** What the person looking may do now (`startUrgent`: start outside the window, a PM of the hosts' projects or an admin). */
+  can: z.object({ confirm: z.boolean(), approve: z.boolean(), reject: z.boolean(), start: z.boolean(), recheck: z.boolean(), startUrgent: z.boolean().default(false) }),
+  /** Phase 3: the plan runs only inside its hosts' maintenance windows (§8.3). */
+  window: z.object({ needed: z.boolean(), open: z.boolean(), nextOpen: z.string().nullable(), closes: z.string().nullable(), missing: z.array(z.string()) }).optional(),
+  /** `storage.format` steps: each approver types the disks' serials (§7.3). */
+  serialsNeeded: z.number().int().default(0),
   /**
    * Why this person may not approve though they otherwise could (1.105.0 security re-review R4): `credential_cooling`,
    * their sign-in was set by an administrator from Admin → People within `ACCOUNT_SET_COOLING_DAYS`;
@@ -762,6 +984,10 @@ export const ServerRunView = z.object({
   createdAt: z.string(),
   finishedAt: z.string().nullable(),
   can: z.object({ pause: z.boolean(), stop: z.boolean(), resume: z.boolean(), summarise: z.boolean() }),
+  /** A run waiting for its window: when it (or its next batch) starts. */
+  notBefore: z.string().nullable().default(null),
+  /** Started outside the window (§8.3): by whom and why. */
+  urgent: z.object({ byName: z.string().nullable(), reason: z.string() }).nullable().default(null),
 })
 export type ServerRunView = z.infer<typeof ServerRunView>
 
@@ -780,6 +1006,8 @@ export const ApprovePlanInput = z.object({
    * it holds, so an approval comes from a page that loaded the whole log (re-review of #210, N6).
    */
   logDigest: z.string().regex(/^[0-9a-f]{64}$/),
+  /** `storage.format`: the serials of the disks to format, typed by the approver (not copied from the page). */
+  serials: z.array(z.string().trim().max(80)).max(10).default([]),
 })
 export type ApprovePlanInput = z.infer<typeof ApprovePlanInput>
 
@@ -793,6 +1021,9 @@ export async function dryRunLogDigest(rows: readonly { seq: number; assetId: str
   return [...d].map((b) => b.toString(16).padStart(2, '0')).join('')
 }
 export const RejectPlanInput = z.object({ reason: z.string().trim().min(1).max(1000) })
+/** Starting a plan: inside its window, or now with `urgent` (a PM of the hosts' projects or an admin, with a reason). */
+export const StartPlanInput = z.object({ urgent: z.object({ reason: z.string().trim().min(10).max(1000) }).optional() }).default({})
+export type StartPlanInput = z.infer<typeof StartPlanInput>
 export type RejectPlanInput = z.infer<typeof RejectPlanInput>
 
 /** `infra_ssh_ops_progress`: step results as they finish (the live log), and the runner's sign of life. */
@@ -814,5 +1045,29 @@ export const OPS_STEP_HELP = [
   'reboot {} (high; one host at a time, waits up to 10 minutes for SSH);',
   'command {command, asRoot?} (always high; refused when it reads secrets, deletes recursively, formats disks, touches SSH, the firewall or accounts).',
   'Each step: id, kind, params, title, titleTh, why, rollback (none-needed | restore-files | manual), hosts? (a subset of targets), raiseRisk?, raiseReason?.',
-  'verify (after all steps, per host): service.active {unit}, no-new-failed-units {}, port.listening {port}.',
+  'compose.pull {file, services?, images?: {service: "name:tag"}} (low; no restart);',
+  'compose.up {file, services?, images?: {service: "name:tag"}, waitSeconds?} (high; sets the pinned images in the compose file, backed up, then up -d and waits for health; rollback: previous-images puts the old file and images back when health fails; a stack with a database needs db.dump of each data service first, and vm.snapshot when the host is a Proxmox VM);',
+  'compose.mount {file, service, source (a mounted folder under /mnt, /srv or /data), target (folder in the container), readOnly?} (high; adds a volumes entry, a later compose.up applies it);',
+  'db.dump {file, service, engine: postgres|mysql|mariadb|openldap} (low; dump to the backup folder on the host, never to Yoda);',
+  'vm.snapshot {} (low; a Proxmox snapshot of the host\'s VM);',
+  'storage.mount {source: UUID=…|/dev/disk/by-id/…|host:/export|//host/share, target (new folder under /mnt, /srv or /data), fstype: ext4|xfs|nfs|nfs4|cifs, options?, credentialsFile? (cifs)} (high; fstab with nofail, mount, write test; never moves or deletes data);',
+  'storage.format {device: /dev/disk/by-id/…, serial, fstype: ext4|xfs, label?} (high; an empty disk only; approvers type the serial);',
+  'ssh.config {marker, block} (high; an sshd drop-in, sshd -t, reload, lock-out guard; hardening settings only);',
+  'firewall.ufw {rules: [{action: allow|deny|reject|limit, port, proto?, from?, delete?}], enable?} (high; lock-out guard; never closes the SSH port);',
+  'app.dcm4chee.storage {file (the archive compose file), service? (default arc), storageId, path (in the archive container), aeTitle?, writeStorage?, device?, port?} (high; adds a storage descriptor through the archive\'s config API; never removes or moves studies).',
+  'Plan: stopOn? ("first-failure" or {maxFailPercent ≤ 10}, never on high-risk plans), batchMinutes? (a batch that would end past the window does not start).',
+  'Production and shared hosts: two approvers and a maintenance window. Patient-data hosts: every change high, the host\'s owner approves, no free command at all, verify only with service and compose health, dicom.echo and dcm4chee.version.',
+  'verify (after all steps, per host): service.active {unit}, no-new-failed-units {}, port.listening {port}, compose.healthy {file, services?}, dicom.echo {port?, calledAe, callingAe?}, dcm4chee.version {port?, device?, expect?}, http.check {port, tls?, serverName?, path?, expectStatus, headers?}, tls.minimum {port?, serverName?, minimum?}.',
 ].join(' ')
+
+const PHASE3_STEPS: readonly string[] = ['compose.pull', 'compose.up', 'compose.mount', 'db.dump', 'vm.snapshot', 'storage.mount', 'storage.format', 'ssh.config', 'firewall.ufw', 'app.dcm4chee.storage']
+const PHASE3_CHECKS: readonly string[] = ['compose.healthy', 'dicom.echo', 'dcm4chee.version', 'http.check', 'tls.minimum']
+
+/**
+ * The oldest runner that may run this plan: phase 3 steps, checks and settings (`stopOn`, `batchMinutes`, `vms`) need a
+ * phase 3 runner; an older one would not know them (and its hash of the plan would not match: it refuses the job).
+ */
+export function opsRunnerVersionFor(plan: Pick<ResolvedPlan, 'steps' | 'verify' | 'stopOn' | 'batchMinutes' | 'vms'>): string {
+  const phase3 = plan.steps.some((s) => PHASE3_STEPS.includes(s.kind)) || plan.verify.some((c) => PHASE3_CHECKS.includes(c.kind)) || plan.stopOn !== undefined || plan.batchMinutes !== undefined || plan.vms !== undefined
+  return phase3 ? INFRA_SSH_OPS3_RUNNER_VERSION : INFRA_SSH_OPS_RUNNER_VERSION
+}

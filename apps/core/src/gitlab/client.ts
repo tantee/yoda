@@ -135,7 +135,7 @@ export class GitLabClient {
       const status = res ? res.status : null
       const code = status === null ? 'unavailable' : codeFor(status)
       // POST is not idempotent: a 5xx/timeout may have succeeded server-side, so only 429 (never processed) is retried.
-      // Nor is DELETE (1.107.0): a branch recreated after a delete that did go through must not be deleted blindly.
+      // Nor is DELETE (1.108.0): a branch recreated after a delete that did go through must not be deleted blindly.
       const retryable = method === 'POST' || method === 'DELETE' ? status === 429 : code === 'unavailable'
       if (retryable && attempt < MAX_RETRIES) {
         const wait = (res && retryAfterMs(res)) ?? this.retryBaseMs * 2 ** attempt
@@ -369,7 +369,7 @@ export class GitLabClient {
     }
   }
 
-  /** 1.107.0: deletes a branch (GitLab refuses a protected or the default branch). */
+  /** 1.108.0: deletes a branch (GitLab refuses a protected or the default branch). */
   async deleteBranch(projectId: number, branch: string): Promise<void> {
     await this.request('DELETE', `/projects/${this.proj(projectId)}/repository/branches/${encodeURIComponent(branch)}`)
   }
@@ -460,7 +460,7 @@ export class GitLabClient {
   }
 
   /** A branch with its protection (wildcard rules included) and its head commit. */
-  /** 1.107.0: the iids of the open merge requests from (`source`) or into (`target`) a branch, at most 100. */
+  /** 1.108.0: the iids of the open merge requests from (`source`) or into (`target`) a branch, at most 100. */
   async openMergeRequestsOn(projectId: number, branch: string, side: 'source' | 'target'): Promise<number[]> {
     const rows = await this.request<{ iid: number }[]>('GET', `/projects/${this.proj(projectId)}/merge_requests?state=opened&${side}_branch=${encodeURIComponent(branch)}&per_page=100`)
     return rows.map((r) => r.iid)

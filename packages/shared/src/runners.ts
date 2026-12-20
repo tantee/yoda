@@ -554,7 +554,7 @@ export const OpenMrInput = RunRef.extend({
     .regex(/^[0-9a-f]{40}([0-9a-f]{24})?$/)
     .optional(),
   /**
-   * 1.107.0: the runner's push created the branch (it was not on the server when the run fetched). Core records the
+   * 1.108.0: the runner's push created the branch (it was not on the server when the run fetched). Core records the
    * branch as Yoda's, with `commit` as the last commit Yoda pushed, so cancelling the work may delete it.
    */
   created: z.boolean().optional(),

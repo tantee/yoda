@@ -23,7 +23,7 @@ import { resetDb, testDb, testDeps } from './helpers.js'
 import { signToken } from './jwt.js'
 import { makeApp } from './support.js'
 
-// 1.107.0: cancelling a work item cleans up on the code host: its open merge requests are closed, the branches Yoda
+// 1.108.0: cancelling a work item cleans up on the code host: its open merge requests are closed, the branches Yoda
 // created for it are deleted (only while their head is still the commit Yoda last pushed), everything else is kept
 // with the reason on the timeline, and a runner still working its tasks is stopped first. Fake hosts only.
 

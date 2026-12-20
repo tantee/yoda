@@ -404,7 +404,7 @@ export async function safeFetch(rawUrl: string | URL, opts: SafeFetchOptions = {
 /**
  * A `fetch` for API clients whose host an admin typed (the live GitLab client): every request goes through
  * `safeFetch` with `policy`, so it gets the same address rules, DNS pinning and no-redirect behaviour as the
- * settings test. GET, POST, PUT, PATCH, DELETE (1.107.0: a cancelled work item's branch) and HEAD with a string body only. Refusals and network failures reject with an
+ * settings test. GET, POST, PUT, PATCH, DELETE (1.108.0: a cancelled work item's branch) and HEAD with a string body only. Refusals and network failures reject with an
  * `OutboundError` (a short code, never the URL).
  */
 export function outboundFetch(policy: OutboundPolicy, opts: { timeoutMs?: number; maxBytes?: number; userAgent?: string } = {}): typeof fetch {

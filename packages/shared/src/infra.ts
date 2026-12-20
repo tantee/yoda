@@ -118,7 +118,7 @@ const SECRET_PATTERNS: { re: RegExp; why: string }[] = [
   { re: /\b(rcp_ci|rcp_inv|yoda_rt)_[A-Za-z0-9_-]{8,}/, why: 'a Yoda or infra-control-panel token' },
   { re: /PVEAPIToken=\S+/i, why: 'a Proxmox API token' },
   { re: /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/, why: 'a signed token (JWT)' },
-  { re: /[a-z][a-z0-9+.-]*:\/\/[^/\s:@]+:[^/\s@]+@/i, why: 'a password inside an address' },
+  { re: /[a-z][a-z0-9+.-]{0,30}:\/\/[^/\s:@]+:[^/\s@]+@/i, why: 'a password inside an address' },
   { re: /\b(pass(word|wd)?|pwd|secret|token|api[_-]?key)\s*[:=]\s*\S{3,}/i, why: 'a password or token setting' },
 ]
 

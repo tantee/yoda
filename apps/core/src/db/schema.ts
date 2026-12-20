@@ -511,12 +511,12 @@ export const workItems = pgTable(
     requestId: uuid('request_id').references((): AnyPgColumn => requests.id, { onDelete: 'set null' }),
     triagedBy: uuid('triaged_by').references(() => people.id, { onDelete: 'set null' }),
     /**
-     * 1.107.0: the item (or one of its phases) was cancelled and its code host is not cleaned up yet: open merge
+     * 1.108.0: the item (or one of its phases) was cancelled and its code host is not cleaned up yet: open merge
      * requests to close, Yoda's branches to delete (job `work-cleanup`; the hourly `work-cleanup-sweep` tries again).
      * Cleared once nothing is left that a host could not be reached for.
      */
     cleanupPendingAt: timestamp('cleanup_pending_at', { withTimezone: true }),
-    /** 1.107.0: when the `work-cleanup` job last tried (the sweep takes the least recently tried first). */
+    /** 1.108.0: when the `work-cleanup` job last tried (the sweep takes the least recently tried first). */
     cleanupTriedAt: timestamp('cleanup_tried_at', { withTimezone: true }),
     createdBy: uuid('created_by').references(() => people.id),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -1924,10 +1924,10 @@ export const mergeRequests = pgTable(
 )
 
 /**
- * 1.107.0: a branch Yoda created on a code host for a work item (a runner's push made it), with the last commit Yoda
+ * 1.108.0: a branch Yoda created on a code host for a work item (a runner's push made it), with the last commit Yoda
  * pushed to it. Cancelling the work deletes it only while its head is still that commit (nobody's later commits are
  * lost), never a protected or default branch; otherwise it is kept and why is recorded. A branch with no row here
- * (an imported branch, one pushed before 1.107.0) is never deleted. `state`: `live`, `deleted`, `kept` (why in
+ * (an imported branch, one pushed before 1.108.0) is never deleted. `state`: `live`, `deleted`, `kept` (why in
  * `keptReason`) or `gone` (already deleted on the host).
  */
 export const workItemBranches = pgTable(
@@ -6477,8 +6477,37 @@ export const serverRuns = pgTable(
     error: text('error'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     finishedAt: timestamp('finished_at', { withTimezone: true }),
+    /** Phase 3 (§8.3): a run (or its next batch) waiting for its maintenance window starts at this time. */
+    notBefore: timestamp('not_before', { withTimezone: true }),
+    /** Started outside the window by a PM of the hosts' projects or an admin, with a reason (audited `infra.ops.urgent`). */
+    urgentBy: uuid('urgent_by').references(() => people.id, { onDelete: 'set null' }),
+    urgentReason: text('urgent_reason'),
   },
-  (t) => [check('server_runs_status_check', sql`${t.status} in (${list(ServerRunStatus.options)})`), uniqueIndex('server_runs_plan_idx').on(t.planId)],
+  (t) => [
+    check('server_runs_status_check', sql`${t.status} in (${list(ServerRunStatus.options)})`),
+    uniqueIndex('server_runs_plan_idx').on(t.planId),
+    index('server_runs_due_idx').on(t.status, t.notBefore),
+  ],
+)
+
+/**
+ * Maintenance windows of server operations (§8.3, phase 3): per environment, or per group (a host scope tag). Set by
+ * admins and infra operators; production and shared hosts take plans only inside one (or urgently).
+ */
+export const serverOpsWindows = pgTable(
+  'server_ops_windows',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    environment: text('environment'),
+    tag: text('tag'),
+    days: integer('days').array().notNull(),
+    start: text('start').notNull(),
+    end: text('end').notNull(),
+    note: text('note').notNull().default(''),
+    createdBy: uuid('created_by').references(() => people.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [check('server_ops_windows_scope_check', sql`(${t.environment} is null) <> (${t.tag} is null)`), check('server_ops_windows_time_check', sql`${t.end} > ${t.start}`)],
 )
 
 /** Each host of a run: its batch, status and outcome. */
