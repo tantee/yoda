@@ -528,6 +528,8 @@ export const SshJob = z.discriminatedUnion('kind', [
      * change. The runner stops a host whose state moved (`base_changed`, security review of #210, M1).
      */
     expect: z.record(uuid, z.record(z.string(), z.string())).default({}),
+    /** Phase 3 (`maxFailPercent`): how many hosts may still fail before the others stop (0: stop on the first failure). */
+    failBudget: z.number().int().min(0).max(50).default(0),
   }),
 ])
 export type SshJob = z.infer<typeof SshJob>

@@ -15,8 +15,8 @@ import {
   type PhaseInput,
   type PhasePlanInput,
 } from '@yoda/shared'
-import { WAITING_ON_PROJECT } from './hold.js'
-import { and, asc, desc, eq, inArray, isNull, ne, sql } from 'drizzle-orm'
+import { liftHold, WAITING_ON_PROJECT } from './hold.js'
+import { and, asc, desc, eq, inArray, isNull, ne, or, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { forbidden, HttpError, invalidState, notFound } from '../auth/plugin.js'
 import type { AiGateway } from '../ai/gateway.js'
@@ -661,22 +661,20 @@ async function holdPhase(ctx: WorkCtx, item: { id: string; projectId: string }, 
   const [p] = await ctx.tx
     .update(workItemPhases)
     .set({ holdAt: new Date(), holdBy: by, holdReason: reason, updatedAt: sql`now()` })
-    .where(and(eq(workItemPhases.id, phaseId), isNull(workItemPhases.holdAt)))
+    // A person's or the coordinator's hold goes on top of a wait on another project (review M2); lifting it later
+    // falls back to that wait (liftHold) while it is open.
+    .where(and(eq(workItemPhases.id, phaseId), or(isNull(workItemPhases.holdAt), eq(workItemPhases.holdReason, WAITING_ON_PROJECT))))
     .returning({ id: workItemPhases.id })
   return !!p
 }
 
 /** Clears a phase's hold unless it waits on another project (1.108.0): that one ends when the wait does. */
-const keepProjectWait = {
-  holdAt: sql`case when ${workItemPhases.holdReason} = ${WAITING_ON_PROJECT} then ${workItemPhases.holdAt} end`,
-  holdBy: sql`case when ${workItemPhases.holdReason} = ${WAITING_ON_PROJECT} then ${workItemPhases.holdBy} end`,
-  holdReason: sql`case when ${workItemPhases.holdReason} = ${WAITING_ON_PROJECT} then ${workItemPhases.holdReason} end`,
-}
+const keepProjectWait = liftHold
 
 async function releasePhase(ctx: WorkCtx, phaseId: string): Promise<boolean> {
   const [p] = await ctx.tx
     .update(workItemPhases)
-    .set({ holdAt: null, holdBy: null, holdReason: null, updatedAt: sql`now()` })
+    .set({ ...liftHold, updatedAt: sql`now()` })
     .where(and(eq(workItemPhases.id, phaseId), sql`${workItemPhases.holdAt} is not null`))
     .returning({ id: workItemPhases.id })
   return !!p
@@ -692,7 +690,7 @@ async function releaseQuestionHold(ctx: WorkCtx, itemId: string, phaseId: string
   if (open) return
   await ctx.tx
     .update(workItemPhases)
-    .set({ holdAt: null, holdBy: null, holdReason: null, updatedAt: sql`now()` })
+    .set({ ...liftHold, updatedAt: sql`now()` })
     .where(and(eq(workItemPhases.id, phaseId), isNull(workItemPhases.holdBy), eq(workItemPhases.holdReason, 'question')))
 }
 

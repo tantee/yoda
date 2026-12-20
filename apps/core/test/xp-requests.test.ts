@@ -1,4 +1,5 @@
 import type { FastifyInstance } from 'fastify'
+import { XP_PENDING_DRAFTS_MAX } from '@yoda/shared'
 import type { InboxRequest, RequestInbox, WorkItemDetail, XpDependencyView, XpPanels, XpRequestSent } from '@yoda/shared'
 import { and, eq, sql } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -9,6 +10,7 @@ import {
   mergeRequests,
   messages,
   notifications,
+  projectMembers,
   projectRepos,
   projects,
   projectSurfaces,
@@ -21,7 +23,7 @@ import {
 import { standDown } from '../src/coordinator/act.js'
 import { isWaitingOnProject } from '../src/coordinator/hold.js'
 import { InlineJobQueue } from '../src/jobs/queue.js'
-import { createProposal } from '../src/proposals/service.js'
+import { createProposal, pendingForDecider } from '../src/proposals/service.js'
 import { checkProviderDependencies, dailyDependencies } from '../src/relations/xp.js'
 import { relationTools } from '../src/secretary/relation-tools.js'
 import { runWork } from '../src/work/context.js'
@@ -86,7 +88,11 @@ const panels = async (who: Who, projectId: string): Promise<XpPanels> => {
 }
 const inboxOf = async (who: Who, projectId: string): Promise<RequestInbox> => (await call(who, 'GET', `/projects/${projectId}/requests?state=all`)).json()
 const notesOf = async (who: Who) => (await db()).select().from(notifications).where(eq(notifications.personId, who.id))
-const check = () => checkProviderDependencies(app.deps, B)
+/** The check run directly, after any check a B event queued has finished (review N2: the two raced). */
+const check = async () => {
+  await InlineJobQueue.drainAll()
+  return checkProviderDependencies(app.deps, B)
+}
 
 /** B makes the request into a new work item (its PM), returns the item id. */
 async function convert(requestId: string): Promise<string> {
@@ -161,7 +167,10 @@ describe('work across projects: requests and waits (phase B)', { timeout: 60_000
     const sent = await send(aDev, B, { blocks: { workItemId: x, phaseId: ph } })
     expect(sent.dependencyId).toBeTruthy()
     expect(await phaseRow(ph)).toMatchObject({ holdReason: 'waiting_on_project' })
-    expect((await call(aPm, 'POST', `/work-items/${x}/phases/${ph}/hold`, { hold: false })).statusCode).not.toBe(200)
+    // A planner cannot resume it by hand (review N1: the real route).
+    const byHand = await call(aPm, 'POST', `/work-items/${x}/coordinator/phases/${ph}/resume`, {})
+    expect(byHand.statusCode, byHand.body).toBe(409)
+    expect(byHand.json()).toMatchObject({ error: 'invalid_state', reason: 'waiting_on_project' })
     const before = await view(aPm, sent.dependencyId!)
     expect(before).toMatchObject({ state: 'waiting', condition: 'done', waiting: { workItemId: x, phaseId: ph, phaseTitle: 'เฟส 2 หน้าจอ' }, provider: { projectId: B }, request: { state: 'received' }, canAct: true })
     // B's inbox shows what it blocks.
@@ -383,5 +392,140 @@ describe('work across projects: requests and waits (phase B)', { timeout: 60_000
     const [settled] = await (await db()).execute(sql`select state from proposals where id = ${p2}`).then((r) => (r as unknown as { rows: { state: string }[] }).rows ?? r)
     expect(settled).toMatchObject({ state: 'accepted' })
     void projects
+  })
+
+  /* ---------- security review of PR #216 ---------- */
+
+  const draftCard = async (who: Who, extra: Record<string, unknown> = {}) => {
+    const pending: Parameters<typeof relationTools>[2] extends infer O ? NonNullable<O extends { pending?: infer P } ? P : never> : never = []
+    const me = { id: who.id, username: 'x', displayName: 'x', email: null, isStaff: true, isAdmin: false }
+    const tools = relationTools(await db(), me as never, { pending, guarded: (fn) => fn, refuse: (m) => new Error(m) })
+    const out = await (tools.propose_xp_request!.execute as (i: unknown) => Promise<{ status: string }>)({ fromProjectId: A, toProjectId: B, ...BASE, workingText: '', ...extra })
+    expect(out.status).toBe('prepared')
+    const card = await runWork(app.deps, { id: who.id, kind: 'person' }, (ctx) => pending[0]!(ctx))
+    return (card as { proposalId: string }).proposalId
+  }
+
+  it('M1: a send card is its drafter\'s own: A\'s PMs are not told, do not see it, cannot send it; admins only reject; drafts are capped', async () => {
+    const id = await draftCard(aDev)
+    // No proposal notification for A's PMs, and not on their to-do.
+    expect((await notesOf(aPm)).filter((n) => n.kind === 'proposal_pending')).toHaveLength(0)
+    const pmMe = { id: aPm.id, username: 'a-pm', displayName: 'A PM', email: null, isStaff: true, isAdmin: false }
+    expect((await pendingForDecider(await db(), pmMe as never)).map((p) => p.id)).not.toContain(id)
+    const devMe = { ...pmMe, id: aDev.id }
+    expect((await pendingForDecider(await db(), devMe as never)).map((p) => p.id)).toContain(id)
+    // Not in the project's proposal list for a PM (B's name stays with the drafter).
+    const listed = await call(aPm, 'GET', `/proposals?projectId=${A}`)
+    expect(listed.statusCode, listed.body).toBe(200)
+    expect((listed.json() as { id: string }[]).map((p) => p.id)).not.toContain(id)
+    // A PM cannot send it, nor settle it through the form.
+    expect((await call(aPm, 'POST', `/proposals/${id}/decide`, { decision: 'accept' })).statusCode).toBe(403)
+    expect((await call(aPm, 'POST', `/projects/${B}/xp-requests`, { fromProjectId: A, ...BASE, proposalId: id })).statusCode).toBe(404)
+    expect(await (await db()).select().from(requests).where(eq(requests.projectId, B))).toHaveLength(0)
+    // An administrator never sends it as someone else, but may reject a stale one.
+    expect((await call(admin, 'POST', `/proposals/${id}/decide`, { decision: 'accept' })).statusCode).toBe(403)
+    expect((await call(admin, 'POST', `/proposals/${id}/decide`, { decision: 'reject' })).statusCode).toBe(200)
+    // At most XP_PENDING_DRAFTS_MAX unsent cards per person.
+    for (let i = 0; i < XP_PENDING_DRAFTS_MAX; i++) await draftCard(aDev)
+    await expect(draftCard(aDev)).rejects.toThrow(/unsent send cards/)
+  })
+
+  it('M2: a wait never replaces or lifts a planner\'s own hold; lifting that hold falls back to the wait while it is open', async () => {
+    await (await db()).update(projects).set({ coordinator: { enabled: true, capUsd: null, capRunnerMinutes: null } }).where(eq(projects.id, A))
+    const x = await item(A)
+    const ph = await phase(x)
+    const held = await call(aPm, 'POST', `/work-items/${x}/coordinator/phases/${ph}/hold`, { reason: 'รอลูกค้าอนุมัติ' })
+    expect(held.statusCode, held.body).toBe(200)
+    const sent = await send(aPm, B, { blocks: { workItemId: x, phaseId: ph } })
+    expect(await phaseRow(ph)).toMatchObject({ holdReason: 'รอลูกค้าอนุมัติ', holdBy: aPm.id })
+    // The planner lifts their hold: the phase is held for the wait instead (it still waits).
+    expect((await call(aPm, 'POST', `/work-items/${x}/coordinator/phases/${ph}/resume`, {})).statusCode).toBe(200)
+    expect(await phaseRow(ph)).toMatchObject({ holdReason: 'waiting_on_project' })
+    // A planner's hold goes on top of the wait again.
+    expect((await call(aPm, 'POST', `/work-items/${x}/coordinator/phases/${ph}/hold`, { reason: 'รอลูกค้าอนุมัติ' })).statusCode).toBe(200)
+    expect(await phaseRow(ph)).toMatchObject({ holdReason: 'รอลูกค้าอนุมัติ' })
+    // B delivers with A's coordinator on: the wait is met, the planner's hold stays.
+    const y = await convert(sent.requestId)
+    await (await db()).update(workItems).set({ state: 'done' }).where(eq(workItems.id, y))
+    await check()
+    expect((await depRow(sent.dependencyId!)).state).toBe('met')
+    expect(await phaseRow(ph)).toMatchObject({ holdReason: 'รอลูกค้าอนุมัติ', holdBy: aPm.id })
+    expect((await call(aPm, 'POST', `/xp-dependencies/${sent.dependencyId}/resume`)).statusCode).toBe(409)
+    // Only the planner lifts it, and nothing waits any more.
+    expect((await call(aPm, 'POST', `/work-items/${x}/coordinator/phases/${ph}/resume`, {})).statusCode).toBe(200)
+    expect((await phaseRow(ph)).holdAt).toBeNull()
+  })
+
+  it('L1: someone who left A is no longer told of the wait, nor gets the delivered card', async () => {
+    const x = await item(A)
+    const sent = await send(aDev, B, { blocks: { workItemId: x } })
+    await (await db()).delete(projectMembers).where(and(eq(projectMembers.projectId, A), eq(projectMembers.personId, aDev.id)))
+    const y = await convert(sent.requestId)
+    await (await db()).update(workItems).set({ state: 'done' }).where(eq(workItems.id, y))
+    await check()
+    expect((await depRow(sent.dependencyId!)).state).toBe('met')
+    // Nothing about A's wait (the request's own requester notices from B are the inbox's, as for any requester).
+    expect((await notesOf(aDev)).filter((n) => n.kind === 'project_relation')).toEqual([])
+    expect((await notesOf(aPm)).some((n) => n.title.includes('ส่งมอบตามคำขอ'))).toBe(true)
+    const cards = await (await db()).select({ actions: messages.actions }).from(messages).innerJoin(conversations, eq(conversations.id, messages.conversationId)).where(eq(conversations.ownerId, aDev.id))
+    expect(cards.flatMap((m) => m.actions ?? [])).toHaveLength(0)
+  })
+
+  it('L2: A\'s own words on marking met or dropping stay on A\'s timeline; B sees only a code', async () => {
+    const x = await item(A)
+    const one = await send(aPm, B, { blocks: { workItemId: x }, condition: 'deployed' })
+    expect((await call(aPm, 'POST', `/xp-dependencies/${one.dependencyId}/met`, { reason: 'ทำทางเลี่ยงเองเพราะทีม B ช้า' })).statusCode).toBe(200)
+    const two = await send(aPm, B, { blocks: { workItemId: x }, title: 'อีกเรื่อง' })
+    expect((await call(aPm, 'POST', `/xp-dependencies/${two.dependencyId}/drop`, { reason: 'ไม่รอแล้ว ทีม B ช้า', withdraw: false })).statusCode).toBe(200)
+    const rows = await (await db()).select({ projectId: events.projectId, type: events.type, reason: events.reason }).from(events).where(sql`${events.type} in ('dependency.met', 'dependency.dropped')`)
+    const onB = rows.filter((r) => r.projectId === B)
+    expect(onB.map((r) => r.reason).sort()).toEqual(['by_hand', 'dropped'])
+    expect(rows.filter((r) => r.projectId === A).map((r) => r.reason)).toEqual(expect.arrayContaining(['ทำทางเลี่ยงเองเพราะทีม B ช้า', 'ไม่รอแล้ว ทีม B ช้า']))
+  })
+
+  it('L3 and N4: a "do not send to AI" A is marked and carries no AI text; the description is marked as from another project and never cut after the summary', async () => {
+    await (await db()).update(projects).set({ noAi: true }).where(eq(projects.id, A))
+    const sent = await send(aPm, B, { workingText: 'secret working text', summary: 'ก'.repeat(10000), acceptance: 'เกณฑ์ท้ายสุด'.padEnd(3000, '.') })
+    const [r] = await (await db()).select().from(requests).where(eq(requests.id, sent.requestId))
+    expect(r?.crossProject).toMatchObject({ fromNoAi: true, workingText: '' })
+    expect(r!.summary.length).toBeLessThanOrEqual(10000)
+    expect(r!.summary.startsWith('คำขอจากโครงการ his-portal')).toBe(true)
+    expect(r!.summary).toContain('เกณฑ์ท้ายสุด')
+    expect(r!.summary).toContain('disabledDates')
+  })
+
+  it('L4: the cycle check follows phase items: B\'s phase item cannot wait on A while A waits on its parent', async () => {
+    const x = await item(A)
+    const first = await send(aPm, B, { blocks: { workItemId: x } })
+    const y = await convert(first.requestId)
+    // A phase item of B's work waits on A.
+    const yc = await item(B, 'เฟสของ B', bPm)
+    await (await db()).update(workItems).set({ parentId: y }).where(eq(workItems.id, yc))
+    const back = await call(bPm, 'POST', `/projects/${A}/xp-requests`, { fromProjectId: B, ...BASE, title: 'ขอจาก B', blocks: { workItemId: yc } })
+    // yc is part of y, which A's x waits on: B's phase item waiting on A closes a circle (review L4).
+    expect(back.statusCode, back.body).toBe(409)
+    expect(back.json()).toMatchObject({ reason: 'dependency_cycle' })
+  })
+
+  it('L5: a phase wait whose phase is removed is dropped (phase_removed), never widened to the whole item', async () => {
+    const x = await item(A)
+    const ph = await phase(x)
+    const sent = await send(aDev, B, { blocks: { workItemId: x, phaseId: ph } })
+    await (await db()).delete(workItemPhases).where(eq(workItemPhases.id, ph))
+    expect(await isWaitingOnProject(await db(), { id: x, parentId: null })).toBe(false)
+    await check()
+    expect(await depRow(sent.dependencyId!)).toMatchObject({ state: 'dropped', metReason: 'phase_removed' })
+    expect((await notesOf(aDev)).some((n) => n.title.includes('ถอนคำขอ'))).toBe(true)
+  })
+
+  it('L6: drop with withdraw after B decided drops the wait alone and says so', async () => {
+    const x = await item(A)
+    const sent = await send(aPm, B, { blocks: { workItemId: x } })
+    await convert(sent.requestId)
+    const res = await call(aPm, 'POST', `/xp-dependencies/${sent.dependencyId}/drop`, { reason: '', withdraw: true })
+    expect(res.statusCode, res.body).toBe(200)
+    expect(res.json()).toMatchObject({ state: 'dropped', withdrawn: false })
+    const [r] = await (await db()).select({ state: requests.state }).from(requests).where(eq(requests.id, sent.requestId))
+    expect(r?.state).toBe('converted')
   })
 })

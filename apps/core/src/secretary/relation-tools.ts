@@ -1,8 +1,10 @@
-import { XP_VERSION_RANGE, XpCondition, XpInterfaceItem, XpSendCard, type Me } from '@yoda/shared'
+import { XP_PENDING_DRAFTS_MAX, XP_VERSION_RANGE, XpCondition, XpInterfaceItem, XpSendCard, type Me } from '@yoda/shared'
 import { tool, type ToolSet } from 'ai'
 import { z } from 'zod'
+import { and, count, eq } from 'drizzle-orm'
 import { HttpError } from '../auth/plugin.js'
 import type { Db } from '../db/client.js'
+import { proposals } from '../db/schema.js'
 import { createProposal } from '../proposals/service.js'
 import { listDirectory } from '../relations/service.js'
 import { checkXpDraft } from '../relations/xp.js'
@@ -51,6 +53,7 @@ export function relationTools(
     requireInScope?: (projectId: string) => void
   } = {},
 ): ToolSet {
+  let draftsThisTurn = 0
   const draft: ToolSet =
     opts.pending && opts.guarded && opts.refuse
       ? {
@@ -88,6 +91,14 @@ export function relationTools(
               workingText: string
             }) => {
               opts.requireInScope?.(input.fromProjectId)
+              // A cap on unsent drafts (review M1): a steered chat cannot pile up send cards.
+              const [open] = await db
+                .select({ n: count() })
+                .from(proposals)
+                .where(and(eq(proposals.kind, 'xp_request'), eq(proposals.state, 'pending'), eq(proposals.onBehalfOf, me.id)))
+              if ((open?.n ?? 0) + draftsThisTurn >= XP_PENDING_DRAFTS_MAX) {
+                throw opts.refuse!(`There are already ${XP_PENDING_DRAFTS_MAX} unsent send cards: ask the person to send or cancel some first.`)
+              }
               const blocks = input.blocksWorkItemId ? { workItemId: input.blocksWorkItemId, ...(input.phaseId ? { phaseId: input.phaseId } : {}) } : undefined
               let names: Awaited<ReturnType<typeof checkXpDraft>>
               try {
@@ -106,6 +117,7 @@ export function relationTools(
               })
               if (!parsed.success) throw opts.refuse!('A version range goes only with the released condition.')
               const card = parsed.data
+              draftsThisTurn++
               opts.pending!.push(async (ctx) => {
                 const proposalId = await createProposal(ctx, {
                   projectId: input.fromProjectId,

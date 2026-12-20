@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { OpsStep } from '@yoda/shared'
+import { ufwCommand, type OpsStep } from '@yoda/shared'
 
 /**
  * Exactly what one plan step does, from its typed parameters (security review of #210, B1): the path and the whole
@@ -51,6 +51,40 @@ const open = ref((body.value ?? '').split('\n').length <= 60)
       <div>{{ s.params.asRoot ? t('infra.ops.detail.commandRoot') : t('infra.ops.detail.commandUser') }}</div>
       <pre class="detail-block" data-testid="server-step-command">{{ s.params.command }}</pre>
     </template>
+    <!-- Phase 3 (1.107.0) -->
+    <template v-else-if="s.kind === 'compose.pull' || s.kind === 'compose.up'">
+      <div>{{ t('infra.ops.detail.composeFile') }} <code>{{ s.params.file }}</code><template v-if="s.params.services?.length"> · {{ t('infra.ops.detail.services', { list: s.params.services.join(' ') }) }}</template></div>
+      <div v-for="(ref, svc) in s.params.images ?? {}" :key="svc">{{ t('infra.ops.detail.image', { service: svc }) }} <code>{{ ref }}</code></div>
+      <div v-if="s.kind === 'compose.up'">{{ t('infra.ops.detail.healthWait', { n: s.params.waitSeconds }) }}<template v-if="s.rollback === 'previous-images'"> · {{ t('infra.ops.detail.previousImages') }}</template></div>
+    </template>
+    <div v-else-if="s.kind === 'compose.mount'">
+      {{ t('infra.ops.detail.bind', { service: s.params.service }) }} <code>{{ s.params.source }}</code> → <code>{{ s.params.target }}</code>{{ s.params.readOnly ? ' (ro)' : '' }} · <code>{{ s.params.file }}</code>
+    </div>
+    <div v-else-if="s.kind === 'db.dump'">{{ t('infra.ops.detail.dump', { engine: s.params.engine, service: s.params.service }) }} · <code>{{ s.params.file }}</code></div>
+    <div v-else-if="s.kind === 'vm.snapshot'">{{ t('infra.ops.detail.snapshot') }}</div>
+    <div v-else-if="s.kind === 'storage.mount'">
+      {{ t('infra.ops.detail.mount') }} <code>{{ s.params.source }}</code> → <code>{{ s.params.target }}</code> · {{ s.params.fstype }}<template v-if="s.params.options.length"> · <code>{{ s.params.options.join(',') }}</code></template>
+      <template v-if="s.params.credentialsFile"> · {{ t('infra.ops.detail.credentialsFile') }} <code>{{ s.params.credentialsFile }}</code></template>
+      <div class="text-medium-emphasis">{{ t('infra.ops.detail.mountSafe') }}</div>
+    </div>
+    <div v-else-if="s.kind === 'storage.format'" class="text-error">
+      {{ t('infra.ops.detail.format', { fstype: s.params.fstype }) }} <code>{{ s.params.device }}</code> · {{ t('infra.ops.detail.serial') }} <code>{{ s.params.serial }}</code>
+      <div class="text-medium-emphasis">{{ t('infra.ops.detail.formatSafe') }}</div>
+    </div>
+    <template v-else-if="s.kind === 'ssh.config'">
+      <div>{{ t('infra.ops.detail.sshConfig', { marker: s.params.marker }) }}</div>
+      <pre class="detail-block" data-testid="server-step-content">{{ s.params.block }}</pre>
+      <div class="text-medium-emphasis">{{ t('infra.ops.detail.guard') }}</div>
+    </template>
+    <template v-else-if="s.kind === 'firewall.ufw'">
+      <pre class="detail-block" data-testid="server-step-command">{{ s.params.rules.map(ufwCommand).join('\n') }}{{ s.params.enable ? '\nufw --force enable' : '' }}</pre>
+      <div class="text-medium-emphasis">{{ t('infra.ops.detail.guard') }}</div>
+    </template>
+    <div v-else-if="s.kind === 'app.dcm4chee.storage'">
+      {{ t('infra.ops.detail.dcm4chee', { id: s.params.storageId, device: s.params.device }) }} <code>{{ s.params.path }}</code>
+      <template v-if="s.params.writeStorage"> · {{ t('infra.ops.detail.writeStorage', { ae: s.params.aeTitle }) }}</template>
+      <div class="text-medium-emphasis">{{ t('infra.ops.detail.dcm4cheeSafe') }}</div>
+    </div>
     <div v-if="s.rollback === 'manual'" class="text-warning">{{ t('infra.ops.detail.manualRollback') }}</div>
   </div>
 </template>

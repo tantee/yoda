@@ -69,12 +69,16 @@ const error = ref('')
 const action = ref<'met' | 'drop' | null>(null)
 const reason = ref('')
 const withdraw = ref(false)
+// B decided the request in the meantime: the wait was dropped, the request not withdrawn (review L6).
+const notWithdrawn = ref(false)
 async function post(path: string, body: Record<string, unknown> = {}) {
   if (!current.value) return
   busy.value = true
   error.value = ''
+  notWithdrawn.value = false
   try {
-    const v = await api<XpDependencyView>(`/xp-dependencies/${current.value.id}/${path}`, { method: 'POST', body })
+    const v = await api<XpDependencyView & { withdrawn?: boolean }>(`/xp-dependencies/${current.value.id}/${path}`, { method: 'POST', body })
+    notWithdrawn.value = body.withdraw === true && v.withdrawn === false
     if (own.value) own.value = own.value.map((d) => (d.id === v.id ? v : d))
     action.value = null
     emit('changed')
@@ -112,7 +116,7 @@ async function sentAgain() {
       class="xp-dep-chip"
       :class="`xp-dep-chip--${d.state}`"
       data-testid="xp-dep-chip"
-      @click="openId = d.id; error = ''"
+      @click="openId = d.id; error = ''; notWithdrawn = false"
     >
       <StatusChip kind="xpDependency" :value="d.state" :label="chipLabel(d)" size="x-small" />
       <span v-if="d.late" class="xp-dep-chip__late text-caption">{{ t('xp.dep.chipLate') }}</span>
@@ -157,6 +161,7 @@ async function sentAgain() {
             <li v-for="(h, i) in current.history" :key="i"><span class="text-medium-emphasis tabular-nums">{{ dateTime(h.at) }}</span> · {{ t(`chip.myRequest.${h.state}`) }}</li>
           </ol>
         </div>
+        <v-alert v-if="notWithdrawn" type="info" variant="tonal" density="compact" data-testid="xp-dep-not-withdrawn">{{ t('xp.dep.notWithdrawn', { project: current.provider.projectName }) }}</v-alert>
         <v-alert v-if="current.held" type="info" variant="tonal" density="compact" data-testid="xp-dep-held">{{ t('xp.dep.resumeHelp') }}</v-alert>
       </div>
       <template #actions>

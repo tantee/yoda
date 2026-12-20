@@ -4,7 +4,7 @@ import { opsErrorText, planLive, planStatusColor, riskColor, stepStatusColor, wa
 import { outcomeColor } from '~/utils/infraSsh'
 
 /**
- * A server plan (server operations phase 2, 1.103.0): the AI's typed steps with the risk core computed, the dry run per
+ * A server plan (server operations, 1.103.0; phase 3 1.107.0: windows, urgent start, serials, maxFailPercent): the AI's typed steps with the risk core computed, the dry run per
  * host, who approved and who is still needed, and the buttons core says this person may press (confirm, approve,
  * reject, start, check again). Approving sends the plan and dry-run hashes shown here, so a plan that changed in the
  * meantime is refused (409) instead of approved unseen. Once started, the run card takes over below.
@@ -25,6 +25,10 @@ const error = ref('')
 const blastAck = ref(false)
 const rejectOpen = ref(false)
 const rejectReason = ref('')
+/** storage.format: the approver types each disk's serial (from the plan's steps, never pre-filled). */
+const serialText = ref('')
+const urgentOpen = ref(false)
+const urgentReason = ref('')
 let timer: ReturnType<typeof setTimeout> | null = null
 let stopped = false
 
@@ -70,8 +74,19 @@ const dryRunDone = computed(() => !!p.value && p.value.status !== 'checking')
 const canDecide = computed(() => !!p.value && (p.value.can.approve || p.value.can.confirm))
 const decideReady = computed(() => props.full && !!props.logDigest)
 
+const serials = computed(() => serialText.value.split(/[\s,]+/).filter(Boolean))
+const serialsOk = computed(() => !p.value?.serialsNeeded || serials.value.length >= p.value.serialsNeeded)
 function approve() {
-  return act(() => api(`/infra/ops/plans/${props.planId}/approve`, { method: 'POST', body: { planHash: p.value!.planHash, dryRunHash: p.value!.dryRunHash, blastRadiusAck: blastAck.value, logDigest: props.logDigest } }))
+  return act(() => api(`/infra/ops/plans/${props.planId}/approve`, { method: 'POST', body: { planHash: p.value!.planHash, dryRunHash: p.value!.dryRunHash, blastRadiusAck: blastAck.value, logDigest: props.logDigest, serials: serials.value } }))
+}
+/** Outside the hosts' maintenance window, a start waits for it (the run is queued until the window opens). */
+const outsideWindow = computed(() => !!p.value?.window?.needed && !p.value.window.open)
+function startUrgent() {
+  return act(async () => {
+    await api(`/infra/ops/plans/${props.planId}/start`, { method: 'POST', body: { urgent: { reason: urgentReason.value.trim() } } })
+    urgentOpen.value = false
+    urgentReason.value = ''
+  })
 }
 function reject() {
   return act(async () => {
@@ -105,6 +120,7 @@ function recheck() {
           <v-chip size="x-small" :color="planStatusColor(p.status)" variant="tonal" data-testid="server-plan-status">{{ t(`infra.ops.planStatus.${p.status}`) }}</v-chip>
           <v-chip size="x-small" variant="outlined">{{ t(`infra.ops.rule.${p.plan.rule}`) }}</v-chip>
           <v-chip v-if="p.plan.unsure" size="x-small" color="warning" variant="outlined">{{ t('infra.ops.plan.unsure') }}</v-chip>
+          <v-chip v-if="p.plan.stopOn && typeof p.plan.stopOn === 'object'" size="x-small" variant="outlined" data-testid="server-plan-max-fail">{{ t('infra.ops.plan.maxFail', { n: p.plan.stopOn.maxFailPercent }) }}</v-chip>
         </div>
         <div class="text-caption text-medium-emphasis">
           {{ t('infra.ops.plan.hosts', { n: p.hosts.length }) }}<template v-if="p.siteName"> · {{ p.siteName }}</template>
@@ -158,6 +174,14 @@ function recheck() {
         <div v-if="p.status === 'awaiting_approval' && p.waitingFor.length" class="mt-1 text-caption text-warning" data-testid="server-plan-waiting">
           {{ t('infra.ops.waiting.label') }} {{ p.waitingFor.map((w) => t(waitingKey(w).key, waitingKey(w).values)).join(' · ') }}
         </div>
+        <div v-if="p.window?.needed && !p.runId" class="text-caption mt-1" :class="p.window.missing.length ? 'text-error' : p.window.open ? 'text-success' : 'text-warning'" data-testid="server-plan-window">
+          <v-icon icon="mdi-calendar-clock-outline" size="14" aria-hidden="true" />
+          <template v-if="p.window.missing.length">{{ t('infra.ops.window.missing', { hosts: p.window.missing.join(', ') }) }}</template>
+          <template v-else-if="p.window.open">{{ t('infra.ops.window.openNow', { closes: p.window.closes ? dateTime(p.window.closes) : '—' }) }}</template>
+          <template v-else-if="p.window.nextOpen">{{ t('infra.ops.window.closedNow', { opens: dateTime(p.window.nextOpen) }) }}</template>
+          <template v-else>{{ t('infra.ops.window.noneAhead') }}</template>
+          <NuxtLink to="/infra/ops" class="ml-1">{{ t('infra.ops.window.see') }}</NuxtLink>
+        </div>
         <div v-if="p.approveBlocked && p.status === 'awaiting_approval'" class="mt-1 text-caption text-warning" data-testid="server-plan-approve-blocked">
           {{ t(`infra.ops.reason.${p.approveBlocked}`, { days: ACCOUNT_SET_COOLING_DAYS }) }}
         </div>
@@ -175,13 +199,25 @@ function recheck() {
           :label="t('infra.ops.plan.blastAck', { n: p.hosts.length })"
           data-testid="server-plan-blast-ack"
         />
+        <v-text-field
+          v-if="full && p.can.approve && p.serialsNeeded"
+          v-model="serialText"
+          density="compact"
+          class="mt-2"
+          :label="t('infra.ops.plan.serials', { n: p.serialsNeeded })"
+          :hint="t('infra.ops.plan.serialsHint')"
+          persistent-hint
+          autocomplete="off"
+          data-testid="server-plan-serials"
+        />
         <div class="d-flex flex-wrap ga-2 mt-2">
           <template v-if="full">
             <v-btn v-if="p.can.confirm" size="small" color="primary" :loading="busy" :disabled="!decideReady" data-testid="server-plan-confirm" @click="approve">{{ t('infra.ops.action.confirm') }}</v-btn>
-            <v-btn v-if="p.can.approve" size="small" color="primary" :loading="busy" :disabled="!decideReady || (p.plan.blastRadiusAck && !blastAck)" data-testid="server-plan-approve" @click="approve">{{ t('infra.ops.action.approve') }}</v-btn>
+            <v-btn v-if="p.can.approve" size="small" color="primary" :loading="busy" :disabled="!decideReady || (p.plan.blastRadiusAck && !blastAck) || !serialsOk" data-testid="server-plan-approve" @click="approve">{{ t('infra.ops.action.approve') }}</v-btn>
           </template>
           <v-btn v-else-if="canDecide" size="small" color="primary" variant="tonal" :to="`/infra/ops/plans/${p.id}`" data-testid="server-plan-review">{{ t('infra.ops.action.review') }}</v-btn>
-          <v-btn v-if="p.can.start" size="small" color="primary" :loading="busy" data-testid="server-plan-start" @click="start">{{ t('infra.ops.action.start') }}</v-btn>
+          <v-btn v-if="p.can.start" size="small" color="primary" :loading="busy" data-testid="server-plan-start" @click="start">{{ outsideWindow ? t('infra.ops.action.startInWindow') : t('infra.ops.action.start') }}</v-btn>
+          <v-btn v-if="p.can.start && p.can.startUrgent && outsideWindow" size="small" color="error" variant="tonal" :disabled="busy" data-testid="server-plan-start-urgent" @click="urgentOpen = true">{{ t('infra.ops.action.startUrgent') }}</v-btn>
           <v-btn v-if="p.can.recheck" size="small" variant="tonal" :loading="busy" data-testid="server-plan-recheck" @click="recheck">{{ t('infra.ops.action.recheck') }}</v-btn>
           <v-btn v-if="p.can.reject" size="small" variant="text" color="error" :disabled="busy" data-testid="server-plan-reject" @click="rejectOpen = true">{{ t('infra.ops.action.reject') }}</v-btn>
           <v-btn v-if="!full && !canDecide" size="small" variant="text" :to="`/infra/ops/plans/${p.id}`">{{ t('infra.ops.action.openPlan') }}</v-btn>
@@ -189,6 +225,15 @@ function recheck() {
         <InfraServerRunCard v-if="p.runId" :run-id="p.runId" class="mt-3" />
       </template>
     </div>
+
+    <AppDialog v-model="urgentOpen" :title="t('infra.ops.action.startUrgent')" size="form" :busy="busy">
+      <div class="text-body-2 mb-2">{{ t('infra.ops.plan.urgentIntro') }}</div>
+      <v-textarea v-model="urgentReason" :label="t('infra.ops.plan.urgentReason')" rows="2" auto-grow maxlength="1000" counter data-testid="server-plan-urgent-reason" />
+      <template #actions>
+        <v-btn variant="text" @click="urgentOpen = false">{{ t('common.cancel') }}</v-btn>
+        <v-btn color="error" :disabled="urgentReason.trim().length < 10" :loading="busy" data-testid="server-plan-urgent-go" @click="startUrgent">{{ t('infra.ops.action.startUrgent') }}</v-btn>
+      </template>
+    </AppDialog>
 
     <AppDialog v-model="rejectOpen" :title="t('infra.ops.action.reject')" size="form" :busy="busy">
       <v-textarea v-model="rejectReason" :label="t('infra.ops.plan.rejectReason')" rows="2" auto-grow maxlength="1000" />

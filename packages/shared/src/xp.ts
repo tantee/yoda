@@ -23,6 +23,8 @@ export const XP_DEFAULT_CONDITION: Record<RelationKind | 'none', XpCondition> = 
 
 /** D14: requests one project may send to other projects a day. */
 export const XP_REQUESTS_PER_PROJECT_DAY = 50
+/** At most this many unsent send cards (drafts from chat) per person (review M1). */
+export const XP_PENDING_DRAFTS_MAX = 10
 
 /** A version range A accepts for `released`: at least this version (`>= 2.4.0`). */
 export const XP_VERSION_RANGE = /^>=\s?\d{1,6}(\.\d{1,6}){0,2}(-[0-9A-Za-z.-]{1,40})?$/
@@ -44,8 +46,10 @@ export const XpRequestDetails = z.object({
   neededBy: z.string().nullable().default(null),
   condition: XpCondition,
   versionRange: z.string().nullable().default(null),
-  /** The AI's English working text (for B's AI), when the request was drafted in the chat. */
+  /** The AI's English working text (for B's AI), when the request was drafted in the chat; never from a noAi A. */
   workingText: z.string().default(''),
+  /** A is "do not send to AI" (§7.3): B's AI leaves this request alone. */
+  fromNoAi: z.boolean().default(false),
   /** B rejected it as already there: the version that has it (A then marks its wait met after upgrading). */
   availableIn: z.string().nullable().default(null),
 })

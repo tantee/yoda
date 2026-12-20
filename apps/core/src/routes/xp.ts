@@ -86,8 +86,9 @@ export function xpRoutes(app: FastifyInstance): void {
     const { id } = IdParams.parse(request.params)
     const body = XpDependencyDrop.parse(request.body ?? {})
     const me = request.me
-    await work(me, (ctx) => dropDependency(ctx, me, id, body))
-    return getDependency(app.deps, me, id)
+    const { withdrawn } = await work(me, (ctx) => dropDependency(ctx, me, id, body))
+    // `withdrawn` false with `withdraw` asked: B had decided, so only the wait was dropped (review L6).
+    return { ...(await getDependency(app.deps, me, id)), withdrawn }
   })
 
   /** เริ่มเฟสต่อ: a met wait's phase still held (the coordinator is off) goes on. */

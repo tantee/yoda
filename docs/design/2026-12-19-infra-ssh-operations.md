@@ -6,8 +6,11 @@ Phase 2 (AI plans of typed steps, dry runs, approvals bound to the plan and dry-
 per-host logs and an AI summary; non-production servers, steps rendered to fixed shell commands on the runner instead
 of the Ansible engine for now) shipped in 1.103.0, hardened after its security review: file writes limited to web
 server folders and resolved on the host, runs checked against what the dry run recorded, hosts checked again at
-start, one open plan per host, the lock-out units refused, and the approval made on the full plan page. Phases 3–4 (production with change windows, more step families,
-short-lived certificates) are still to come. Based on main at 1.100.3.
+start, one open plan per host, the lock-out units refused, and the approval made on the full plan page. Phase 3
+(production and shared servers with maintenance windows, two approvers and the urgent path; compose, database dump, VM
+snapshot and storage steps; the sshd and firewall lock-out guard; dcm4chee with C-ECHO; the runner-side 30-day log;
+maxFailPercent) shipped in 1.107.0, still without the Ansible engine (fixed shell commands on the runner). Phase 4
+(short-lived certificates) is still to come. Based on main at 1.100.3.
 
 Owner request (2026-12-19): "Extend the infrastructure management to keep SSH keys and credentials. Use cases: help
 to apt update/upgrade on all servers; dcm4chee is installed on a server with docker compose, and we want to upgrade it

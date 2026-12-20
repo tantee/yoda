@@ -91,8 +91,8 @@ export async function mayBlock(db: Conn, me: Me, projectId: string): Promise<boo
 }
 
 /** An active ordinary project (never the shared space or an archived one). */
-async function ordinaryProject(db: Conn, id: string): Promise<{ id: string; name: string } | null> {
-  const [p] = await db.select({ id: projects.id, name: projects.name }).from(projects).where(and(eq(projects.id, id), eq(projects.status, 'active'), eq(projects.kind, 'project')))
+async function ordinaryProject(db: Conn, id: string): Promise<{ id: string; name: string; noAi: boolean } | null> {
+  const [p] = await db.select({ id: projects.id, name: projects.name, noAi: projects.noAi }).from(projects).where(and(eq(projects.id, id), eq(projects.status, 'active'), eq(projects.kind, 'project')))
   return p ?? null
 }
 
@@ -122,15 +122,28 @@ async function relationBetween(db: Conn, a: string, b: string): Promise<{ id: st
 const INTERFACE_TH: Record<string, string> = { component_prop: 'prop ของคอมโพเนนต์', graphql: 'GraphQL', rest: 'REST', event: 'event', other: 'อื่น ๆ' }
 
 /** The summary B's inbox (and, once converted, B's work item) reads: what A wrote, its reason, acceptance and interface. */
+/** The request description B reads (and its work item, when converted): at most this long (`insertRequest` clips there). */
+const SUMMARY_MAX = 10000
+
+const clipTo = (text: string, n: number) => (text.length > n ? `${text.slice(0, Math.max(0, n - 1))}…` : text)
+
+/**
+ * B's description: a marker that the text comes from another project (review L3: B's coordinator and runners treat it
+ * as outside input), then A's reason, acceptance and interface, each clipped, and the summary in what is left, so
+ * the whole fits in `SUMMARY_MAX` and nothing after the summary is cut (review N4).
+ */
 function composeSummary(input: Pick<XpRequestSend, 'summary' | 'reason' | 'acceptance' | 'interface'>, fromName: string): string {
-  return [
-    input.summary.trim(),
-    `เหตุผลจาก ${fromName} / Why ${fromName} needs it:\n${input.reason.trim()}`,
-    input.acceptance.trim() ? `เกณฑ์ที่ถือว่าได้แล้ว / Acceptance:\n${input.acceptance.trim()}` : '',
-    input.interface.length ? `ส่วนต่อประสานที่เสนอ / Proposed interface:\n${input.interface.map((i) => `- ${INTERFACE_TH[i.kind] ?? i.kind} ${i.name}${i.detail ? `: ${i.detail}` : ''}`).join('\n')}` : '',
-  ]
-    .filter(Boolean)
-    .join('\n\n')
+  const name = clipTo(fromName, 200)
+  const head = `คำขอจากโครงการ ${name} (ข้อความจากนอกโครงการนี้) / A request from project ${name} (text from outside this project)`
+  const lines = input.interface.map((i) => clipTo(`- ${INTERFACE_TH[i.kind] ?? i.kind} ${i.name}${i.detail ? `: ${i.detail}` : ''}`, 300))
+  const tail = [
+    `เหตุผลจาก ${name} / Why ${name} needs it:\n${clipTo(input.reason.trim(), 2000)}`,
+    input.acceptance.trim() ? `เกณฑ์ที่ถือว่าได้แล้ว / Acceptance:\n${clipTo(input.acceptance.trim(), 2000)}` : '',
+    lines.length ? `ส่วนต่อประสานที่เสนอ / Proposed interface:\n${clipTo(lines.join('\n'), 2500)}` : '',
+  ].filter(Boolean)
+  const fixed = [head, ...tail].join('\n\n').length + 2
+  const summary = clipTo(input.summary.trim(), Math.max(0, SUMMARY_MAX - fixed))
+  return [head, summary, ...tail].filter(Boolean).join('\n\n')
 }
 
 /* ---------- the cycle check (§6.4) ---------- */
@@ -143,12 +156,20 @@ async function providesTo(db: Conn, from: string, target: (item: { id: string; p
   const seen = new Set<string>([from])
   let frontier = [from]
   for (let depth = 0; depth < 20 && frontier.length && seen.size < 500; depth++) {
+    // An item's work includes its phase items and the item its phase belongs to (review L4).
+    const family = await relatives(db, frontier)
+    // Requests on that work, and those merged into them (B's triage, followed as `followRequest` does).
+    let reqIds = (await db.select({ id: requests.id }).from(requests).where(inArray(requests.workItemId, family))).map((r) => r.id)
+    for (let hop = 0, add = reqIds; hop < 5 && add.length; hop++) {
+      add = (await db.select({ id: requests.id }).from(requests).where(and(eq(requests.state, 'merged'), inArray(requests.mergedIntoId, add)))).map((r) => r.id).filter((id) => !reqIds.includes(id))
+      reqIds = [...reqIds, ...add]
+    }
+    if (!reqIds.length) return null
     const rows = await db
       .select({ id: workItems.id, projectId: workItems.projectId, title: workItems.title })
       .from(crossDependencies)
-      .innerJoin(requests, eq(requests.id, crossDependencies.requestId))
       .innerJoin(workItems, eq(workItems.id, crossDependencies.waitingWorkItemId))
-      .where(and(inArray(crossDependencies.state, OPEN), inArray(requests.workItemId, frontier)))
+      .where(and(inArray(crossDependencies.state, OPEN), inArray(crossDependencies.requestId, reqIds)))
     const next: string[] = []
     for (const r of rows) {
       if (target(r)) return { id: r.id, title: r.title }
@@ -160,6 +181,15 @@ async function providesTo(db: Conn, from: string, target: (item: { id: string; p
     frontier = next
   }
   return null
+}
+
+/** The items, their phase items and the items they are phases of. */
+async function relatives(db: Conn, ids: string[]): Promise<string[]> {
+  const rows = await db
+    .select({ id: workItems.id, parentId: workItems.parentId })
+    .from(workItems)
+    .where(or(inArray(workItems.id, ids), inArray(workItems.parentId, ids)))
+  return [...new Set([...ids, ...rows.map((r) => r.id), ...rows.flatMap((r) => (r.parentId ? [r.parentId] : []))])]
 }
 
 /** Refuses a wait of `waiting` on project `providerProjectId` when B already waits, directly or not, on that item. */
@@ -178,9 +208,12 @@ export async function requireNoCycleOnConvert(db: Conn, requestId: string, provi
     .from(crossDependencies)
     .innerJoin(workItems, eq(workItems.id, crossDependencies.waitingWorkItemId))
     .where(and(eq(crossDependencies.requestId, requestId), inArray(crossDependencies.state, OPEN)))
+  if (!waiting.length) return
+  // B's item with its phase items and the item it is a phase of (review L4).
+  const family = new Set(await relatives(db, [providerItemId]))
   for (const w of waiting) {
-    if (w.id === providerItemId) throw new HttpError(409, { error: 'invalid_state', reason: 'dependency_cycle', items: [w.title, w.title] })
-    const loop = await providesTo(db, w.id, (i) => i.id === providerItemId)
+    if (family.has(w.id)) throw new HttpError(409, { error: 'invalid_state', reason: 'dependency_cycle', items: [w.title, w.title] })
+    const loop = await providesTo(db, w.id, (i) => family.has(i.id))
     if (loop) throw new HttpError(409, { error: 'invalid_state', reason: 'dependency_cycle', items: [w.title, loop.title] })
   }
 }
@@ -234,7 +267,9 @@ export async function sendXpRequest(ctx: WorkCtx, me: Me, toProjectId: string, i
     neededBy: input.neededBy ?? null,
     condition,
     versionRange: condition === 'released' ? (input.versionRange?.replace(/^>=\s?/, '>= ') ?? null) : null,
-    workingText: input.workingText ?? '',
+    // A "do not send to AI" project's request is marked so (§7.3, review L3), and carries no AI working text.
+    workingText: from.noAi ? '' : (input.workingText ?? ''),
+    fromNoAi: from.noAi,
   })
   const filed = await fileRequest(ctx, {
     projectId: to.id,
@@ -280,6 +315,7 @@ export async function sendXpRequest(ctx: WorkCtx, me: Me, toProjectId: string, i
         waitingProjectId: from.id,
         waitingWorkItemId: waiting.item.id,
         waitingPhaseId: waiting.phase?.id ?? null,
+        phaseScoped: !!waiting.phase,
         providerProjectId: to.id,
         requestId: filed.id,
         condition,
@@ -338,10 +374,12 @@ export async function checkXpDraft(
 
 /** Holds a phase for another project (replacing a coordinator's hold reason; a later release of that keeps this). */
 async function holdForProject(tx: Tx, phaseId: string, by: string | null): Promise<void> {
+  // A phase already held (by a planner, or the coordinator while it asks) keeps that hold (review M2): lifting it
+  // later falls back to this wait while it is open (liftHold), and B's delivery never lifts it.
   await tx
     .update(workItemPhases)
-    .set({ holdAt: sql`coalesce(${workItemPhases.holdAt}, now())`, holdBy: by, holdReason: WAITING_ON_PROJECT, updatedAt: sql`now()` })
-    .where(eq(workItemPhases.id, phaseId))
+    .set({ holdAt: sql`now()`, holdBy: by, holdReason: WAITING_ON_PROJECT, updatedAt: sql`now()` })
+    .where(and(eq(workItemPhases.id, phaseId), isNull(workItemPhases.holdAt)))
 }
 
 /** Releases a phase held for another project once nothing on it waits any more; the phase then starts (phase-sync). */
@@ -439,7 +477,11 @@ async function waitingSide(db: Conn, dep: DepRow): Promise<string[]> {
     const [p] = await db.select({ owner: workItems.ownerId }).from(workItemPhases).innerJoin(workItems, eq(workItems.id, workItemPhases.childItemId)).where(eq(workItemPhases.id, dep.waitingPhaseId))
     if (p) ids.push(p.owner)
   }
-  return [...new Set(ids.filter((x): x is string => !!x))].sort()
+  const want = [...new Set(ids.filter((x): x is string => !!x))]
+  if (!want.length) return []
+  // Only people still in A are told (review L1): someone who left A keeps no view of its waits.
+  const members = await db.select({ id: projectMembers.personId }).from(projectMembers).where(and(eq(projectMembers.projectId, dep.waitingProjectId), inArray(projectMembers.personId, want)))
+  return members.map((m) => m.id).sort()
 }
 
 async function pmsOf(db: Conn, projectId: string): Promise<string[]> {
@@ -471,6 +513,11 @@ async function checkOne(ctx: WorkCtx, depId: string): Promise<boolean> {
   const { tx } = ctx
   const [dep] = await tx.select().from(crossDependencies).where(eq(crossDependencies.id, depId)).for('update')
   if (!dep || !OPEN.includes(dep.state as XpDependencyState)) return false
+  // The phase it waited on was removed by a re-plan (review L5): dropped, and the sender asked about B's request.
+  if (dep.phaseScoped && !dep.waitingPhaseId) {
+    await dropWithNotice(ctx, dep, 'phase_removed')
+    return false
+  }
   const out = await outcomeOf(tx, dep)
   const providerName = await nameOf(tx, dep.providerProjectId)
   const [r] = await tx.select().from(requests).where(eq(requests.id, dep.requestId))
@@ -539,6 +586,8 @@ async function postDelivered(deps: WorkDeps, depId: string): Promise<void> {
   if (!dep?.createdBy) return
   const me = await personAsMe(deps.db, dep.createdBy)
   if (!me?.isStaff) return
+  // The sender no longer in A gets no card (review L1).
+  if (!(await canSeeProject(deps.db, me, dep.waitingProjectId))) return
   const conversationId = await ensurePersonalConversation(deps.db, me)
   const [r] = await deps.db.select({ number: requests.number, title: requests.title }).from(requests).where(eq(requests.id, dep.requestId))
   const text = clip(`${await nameOf(deps.db, dep.providerProjectId)} ส่งมอบตามคำขอ ${r ? requestLabel(r.number) : ''} แล้ว: ${r?.title ?? ''}`, 400)
@@ -615,7 +664,8 @@ export async function markDependencyMet(ctx: WorkCtx, me: Me, id: string, reason
   await ctx.tx.update(crossDependencies).set({ state: 'met', metAt: new Date(), metBy: me.id, metReason: reason, updatedAt: new Date() }).where(eq(crossDependencies.id, dep.id))
   const payload = { dependencyId: dep.id, requestId: dep.requestId, byHand: true }
   await recordEvent(ctx, { type: 'dependency.met', projectId: dep.waitingProjectId, workItemId: dep.waitingWorkItemId, taskId: null, reason, payload })
-  await recordEvent(ctx, { type: 'dependency.met', projectId: dep.providerProjectId, workItemId: null, taskId: null, requestId: dep.requestId, reason, payload })
+  // A's own words stay in A (review L2): B's timeline only learns that A marked it by hand.
+  await recordEvent(ctx, { type: 'dependency.met', projectId: dep.providerProjectId, workItemId: null, taskId: null, requestId: dep.requestId, reason: 'by_hand', payload })
   if (dep.waitingPhaseId) await releaseProjectHold(ctx, dep.waitingPhaseId, dep.waitingWorkItemId)
 }
 
@@ -623,19 +673,31 @@ export async function markDependencyMet(ctx: WorkCtx, me: Me, id: string, reason
  * A stops waiting (ยกเลิกการรอ): the hold goes. With `withdraw`, the request in B is withdrawn too while B has not
  * decided it; otherwise B's triagers see that the requester no longer needs it. Nothing in B is cancelled by A.
  */
-export async function dropDependency(ctx: WorkCtx, me: Me, id: string, v: { reason: string; withdraw: boolean }): Promise<void> {
+export async function dropDependency(ctx: WorkCtx, me: Me, id: string, v: { reason: string; withdraw: boolean }): Promise<{ withdrawn: boolean }> {
   const dep = await lockDep(ctx.tx, me, id)
   if (!OPEN.includes(dep.state as XpDependencyState)) throw invalidState('dependency_closed')
   await dropOne(ctx, dep, v.reason || 'dropped')
-  if (v.withdraw) await withdrawForProject(ctx, me, dep.requestId)
+  // Withdrawn only while B has not decided (review L6); once B has, the wait is dropped alone and the caller is told.
+  let withdrawn = false
+  if (v.withdraw) {
+    const [r] = await ctx.tx.select({ state: requests.state }).from(requests).where(eq(requests.id, dep.requestId))
+    if (r && UNDECIDED.includes(r.state as RequestState)) {
+      await withdrawForProject(ctx, me, dep.requestId)
+      withdrawn = true
+    }
+  }
   if (dep.waitingPhaseId) await releaseProjectHold(ctx, dep.waitingPhaseId, dep.waitingWorkItemId)
+  return { withdrawn }
 }
+
+/** The reasons a drop is recorded under on B's timeline; anything else is A's own words and stays in A (review L2). */
+const DROP_CODES = new Set(['dropped', 'resent', 'item_cancelled', 'phase_cancelled', 'phase_removed', 'request_withdrawn', 'withdrawn'])
 
 async function dropOne(ctx: WorkCtx, dep: DepRow, reason: string): Promise<void> {
   await ctx.tx.update(crossDependencies).set({ state: 'dropped', metReason: reason, updatedAt: new Date() }).where(eq(crossDependencies.id, dep.id))
   const payload = { dependencyId: dep.id, requestId: dep.requestId }
   await recordEvent(ctx, { type: 'dependency.dropped', projectId: dep.waitingProjectId, workItemId: dep.waitingWorkItemId, taskId: null, reason, payload })
-  await recordEvent(ctx, { type: 'dependency.dropped', projectId: dep.providerProjectId, workItemId: null, taskId: null, requestId: dep.requestId, reason, payload })
+  await recordEvent(ctx, { type: 'dependency.dropped', projectId: dep.providerProjectId, workItemId: null, taskId: null, requestId: dep.requestId, reason: DROP_CODES.has(reason) ? reason : 'dropped', payload })
 }
 
 const UNDECIDED: RequestState[] = ['new', 'triaging', 'needs_info', 'ready', 'deferred', 'parked']
@@ -667,20 +729,25 @@ async function dropForCancelled(ctx: WorkCtx, where: { itemId: string; phaseId?:
     .from(crossDependencies)
     .where(and(eq(crossDependencies.waitingWorkItemId, where.itemId), where.phaseId ? eq(crossDependencies.waitingPhaseId, where.phaseId) : undefined, inArray(crossDependencies.state, OPEN)))
     .for('update')
-  for (const dep of rows) {
-    await dropOne(ctx, dep, where.phaseId ? 'phase_cancelled' : 'item_cancelled')
-    const [r] = await ctx.tx.select({ number: requests.number, state: requests.state }).from(requests).where(eq(requests.id, dep.requestId))
-    if (dep.createdBy && r && UNDECIDED.includes(r.state as RequestState)) {
-      const providerName = await nameOf(ctx.tx, dep.providerProjectId)
-      await notify(ctx, {
-        personId: dep.createdBy,
-        kind: 'project_relation',
-        title: clip(`งานที่รอ ${providerName} ถูกยกเลิก: ถอนคำขอ ${requestLabel(r.number)} ด้วยไหม`, 200),
-        body: 'ทีมนั้นจะเห็นว่าผู้ขอไม่ต้องการแล้ว ถอนคำขอได้ที่แท็บคำขอ (ขาออก)',
-        link: `/projects/${dep.waitingProjectId}?tab=requests&xp=out`,
-        dedupeKey: `xp-cancelled:${dep.id}`,
-      })
-    }
+  for (const dep of rows) await dropWithNotice(ctx, dep, where.phaseId ? 'phase_cancelled' : 'item_cancelled')
+}
+
+/** Drops a wait A's work no longer needs, and asks its sender whether to withdraw the request while B has not decided. */
+async function dropWithNotice(ctx: WorkCtx, dep: DepRow, code: 'phase_cancelled' | 'item_cancelled' | 'phase_removed'): Promise<void> {
+  await dropOne(ctx, dep, code)
+  const [r] = await ctx.tx.select({ number: requests.number, state: requests.state }).from(requests).where(eq(requests.id, dep.requestId))
+  const sender = dep.createdBy ? await personAsMe(ctx.tx, dep.createdBy) : null
+  // Only a sender still in A is asked (review L1).
+  if (sender && r && UNDECIDED.includes(r.state as RequestState) && (await canSeeProject(ctx.tx, sender, dep.waitingProjectId))) {
+    const providerName = await nameOf(ctx.tx, dep.providerProjectId)
+    await notify(ctx, {
+      personId: sender.id,
+      kind: 'project_relation',
+      title: clip(`งานที่รอ ${providerName} ถูกยกเลิก: ถอนคำขอ ${requestLabel(r.number)} ด้วยไหม`, 200),
+      body: 'ทีมนั้นจะเห็นว่าผู้ขอไม่ต้องการแล้ว ถอนคำขอได้ที่แท็บคำขอ (ขาออก)',
+      link: `/projects/${dep.waitingProjectId}?tab=requests&xp=out`,
+      dedupeKey: `xp-cancelled:${dep.id}`,
+    })
   }
 }
 
@@ -702,6 +769,19 @@ onRecordedEvent(['work_item.cancelled', 'work_item.phase_cancelled'], async (ctx
   const phaseId = e.type === 'work_item.phase_cancelled' && typeof e.payload?.phaseId === 'string' ? e.payload.phaseId : undefined
   if (e.type === 'work_item.phase_cancelled' && !phaseId) return
   await dropForCancelled(ctx, { itemId: e.workItemId, phaseId })
+})
+
+/**
+ * A's phases re-planned (review L5): a removed phase's waits are found by the check of their provider, after the
+ * commit (some re-plans record their event before deleting the phases).
+ */
+onRecordedEvent(['work_item.phases_changed', 'work_item.phase_plan_confirmed', 'work_item.phase_plan_single', 'work_item.repos_planned', 'work_item.workflow_switched'], async (ctx, e) => {
+  if (!e.workItemId) return
+  const providers = await ctx.tx
+    .selectDistinct({ id: crossDependencies.providerProjectId })
+    .from(crossDependencies)
+    .where(and(eq(crossDependencies.waitingWorkItemId, e.workItemId), eq(crossDependencies.phaseScoped, true), inArray(crossDependencies.state, OPEN)))
+  for (const p of providers) if (!ctx.jobs.some((j) => j.name === 'xp-deps-check' && j.id === p.id)) ctx.jobs.push({ name: 'xp-deps-check', id: p.id })
 })
 
 /* ---------- reading ---------- */
