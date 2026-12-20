@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import RequestsPage from '~/pages/requests/index.vue'
 import MockShell from '../task-views/MockShell.vue'
-import { IDS, items, me, mockApi, nurseMe, templates } from './data'
+import { IDS, inbox, items, me, mockApi, nurseMe, templates } from './data'
 
 /**
  * 1.90 screenshots (request triage phase A): the real Requests tab (`inbox`), the to-do card (`todo`) and a
- * requester's My requests (`mine`), with invented sample data. Registered by `nuxt dev` only (nuxt.config.ts):
+ * requester's My requests (`mine`), with invented sample data. 1.111.0 (phase B): the inbox with labels, the AI's
+ * suggestion and possible duplicates (`inbox`, request R-1047 selected), the matrix (`matrix`), and the triage
+ * settings (`settings`). Registered by `nuxt dev` only (nuxt.config.ts):
  * /_mockups/request-inbox/<view>. The page answers the API calls itself (utils/devMockApi).
  */
 ;(window as { __yodaMockApi?: unknown }).__yodaMockApi = mockApi
@@ -19,6 +21,10 @@ useHead({ title: `${view.value} · mockup` })
 <template>
   <MockShell :crumbs="crumbs" :requester="view === 'mine'" :person="view === 'mine' ? nurseMe : me" :active-path="view === 'mine' ? '/requests' : view === 'todo' ? '/todo' : '/projects'">
     <RequestsPage v-if="view === 'mine'" />
+    <template v-else-if="view === 'settings'">
+      <PageHeader title="ระบบรายงานผลแล็บ" />
+      <v-card class="pa-4 mt-4"><TriageSettings :project-id="IDS.project" :triage="inbox.triage" :can-manage="true" :auto-assign="true" /></v-card>
+    </template>
     <template v-else-if="view === 'todo'">
       <PageHeader :title="'งานที่ต้องทำ'" />
       <TodoInboxCard />
@@ -38,7 +44,7 @@ useHead({ title: `${view.value} · mockup` })
           </v-tabs>
         </template>
       </PageHeader>
-      <ProjectRequestsTab :project-id="IDS.project" :templates="templates" :items="items" class="mt-4" />
+      <ProjectRequestsTab :project-id="IDS.project" :templates="templates" :items="items" :initial-view="view === 'matrix' ? 'matrix' : 'list'" class="mt-4" />
     </template>
   </MockShell>
 </template>

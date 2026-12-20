@@ -1,11 +1,12 @@
 import { LEGACY_KEYS, LEGACY_PROVIDER_IDS, providerSpec, type Me, type SettingKey, type SettingWarning } from '@yoda/shared'
-import { AppUrlsPut, MemberRolesPut, MoveWorkItems, REASONING_LEVELS, Project, ProjectCreate, ProjectDetail, ProjectListItem, ProjectPatch, ProjectStepAgent, projectStepAgentIssue, UnitFilterQuery } from '@yoda/shared'
+import { AppUrlsPut, MemberRolesPut, MoveWorkItems, REASONING_LEVELS, Project, ProjectCreate, ProjectDetail, ProjectListItem, ProjectPatch, ProjectStepAgent, ProjectTriage, projectStepAgentIssue, UnitFilterQuery } from '@yoda/shared'
 import { and, asc, eq, inArray, sql } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { forbidden, HttpError, invalidState, lastPm, notStaff, notFound, requireAdmin, requireStaff } from '../auth/plugin.js'
 import type { Db, Tx } from '../db/client.js'
 import { people, projectMembers, projectRepos, projects } from '../db/schema.js'
+import { forgetProjectAi } from '../requests/similar.js'
 import { canManageProject, lockProject } from '../projects/access.js'
 import { listAppUrls, replaceAppUrls } from '../projects/app-urls.js'
 import { listOrgUnits, openStaffUnitOf, requireOpenUnit, unitRefs, unitScope } from '../projects/owner-unit.js'
@@ -60,7 +61,7 @@ const toProject = (row: ProjectRow): Project =>
     aiBudgetUsd: row.aiBudgetUsd === null ? null : Number(row.aiBudgetUsd),
     aiModelDeep: row.aiModelDeep,
     aiIntake: row.aiIntake,
-    triage: row.triage ?? { enabled: true },
+    triage: ProjectTriage.parse(row.triage ?? {}),
     webEnabled: row.webEnabled,
     language: row.language ?? {},
     webBlockedDomains: row.webBlockedDomains,
@@ -345,12 +346,13 @@ export function projectRoutes(app: FastifyInstance): void {
       const { tx } = ctx
       await lockProject(tx, id)
       if (!(await canManageProject(tx, request.me, id))) throw forbidden()
-      const [before] = await tx.select({ noAi: projects.noAi, aiModelDeep: projects.aiModelDeep, ownerUnitId: projects.ownerUnitId }).from(projects).where(eq(projects.id, id))
+      const [before] = await tx.select({ noAi: projects.noAi, aiModelDeep: projects.aiModelDeep, triage: projects.triage, ownerUnitId: projects.ownerUnitId }).from(projects).where(eq(projects.id, id))
       const set: Partial<typeof projects.$inferInsert> = {}
       if (patch.autonomy !== undefined) set.autonomy = patch.autonomy
       if (patch.aiIntake !== undefined) set.aiIntake = patch.aiIntake
       // Request triage (1.90.0, D1): the PM or an admin turns the request inbox off (or back on) for the project.
-      if (patch.triage !== undefined) set.triage = patch.triage
+      // Phase B (1.111.0): the fields sent change, the rest stay (the members tab sends `enabled` alone).
+      if (patch.triage !== undefined) set.triage = ProjectTriage.parse({ ...ProjectTriage.parse(before?.triage ?? {}), ...patch.triage })
       if (patch.noAi !== undefined) set.noAi = patch.noAi
       // Web lookup (D6): the PM or an admin.
       if (patch.webEnabled !== undefined) set.webEnabled = patch.webEnabled
@@ -462,6 +464,7 @@ export function projectRoutes(app: FastifyInstance): void {
       }
       if (Object.keys(set).length > 0) await tx.update(projects).set(set).where(eq(projects.id, id))
       if (before?.noAi && patch.noAi === false) await resumeProjectAi(ctx, id)
+      if (before && !before.noAi && patch.noAi === true) await forgetProjectAi(tx, id)
       const detail = await loadDetail(tx, id)
       if (!detail) throw notFound()
       // The caller manages the project (admin or PM), so the detail keeps the deep model; warnings only on a new one.

@@ -100,7 +100,8 @@ export const ActionCard = z.discriminatedUnion('type', [
    */
   z.object({
     type: z.literal('choice'),
-    purpose: z.enum(['project', 'timesheet', 'meeting']),
+    /** `me_too` (request triage phase B, §8.2): join an open request that looks the same, or go on. */
+    purpose: z.enum(['project', 'timesheet', 'meeting', 'me_too']),
     choices: z.array(z.string().min(1).max(80)).min(1).max(7),
   }),
   IntakeQuestionCard,

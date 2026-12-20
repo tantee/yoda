@@ -1,3 +1,5 @@
+import { runRequestSuggest } from '../requests/suggest.js'
+import { embedWorkItems } from '../requests/similar.js'
 import { resumeStepRun } from '../ai/step-jobs.js'
 import { checkProviderDependencies, dailyDependencies } from '../relations/xp.js'
 import { draftWorkspace } from '../workspace/turn.js'
@@ -142,6 +144,13 @@ export async function registerJobHandlers(deps: Pick<AppDeps, 'db' | 'ai' | 'bus
   await deps.jobs.work('topic-actions-overdue', async () => {
     const n = await notifyOverdueActions(deps)
     if (n) console.info(`topic-actions-overdue: ${n} overdue action(s)`)
+  })
+  // Request triage phase B (1.111.0): the AI's suggestion, embedding and duplicate search of a filed request; the
+  // embeddings of work items for that search.
+  await deps.jobs.work('request-suggest', (run) => runRequestSuggest(deps, run))
+  await deps.jobs.work('work-item-embed', async () => {
+    const n = await embedWorkItems(deps)
+    if (n) console.info(`work-item-embed: embedded ${n} work item(s)`)
   })
   await deps.jobs.work('request-deferred-due', async () => {
     const n = await returnDueDeferred(deps)

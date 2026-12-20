@@ -35,7 +35,8 @@
       "ai": "AI budget",
       "settings": "System settings",
       "browsers": "Connected browsers",
-      "agentBaseline": "Agent baseline"
+      "agentBaseline": "Agent baseline",
+      "requestTriage": "Request labels"
     },
     "runners": "Runners",
     "agendas": "Meetings",
@@ -1281,7 +1282,11 @@
       "state_changed": "Request state changed",
       "asked": "The requester was asked",
       "answered": "The requester answered",
-      "converted": "A request was added to this work item"
+      "converted": "A request was added to this work item",
+      "suggested": "The AI suggested how to sort the request",
+      "joined": "Someone joined the request (me too)",
+      "link_dismissed": "A possible duplicate was marked not the same",
+      "label_changed": "A request label changed"
     },
     "relation": {
       "suggested": "Yoda suggested a relation to another project",
@@ -1909,9 +1914,13 @@
     "detail": {
       "ai_low_confidence": "Missing: {detail}",
       "no_assignee": "Roles: {detail}",
-      "workflow_choice": "{detail}"
+      "workflow_choice": "{detail}",
+      "possible_duplicate": "Like: {detail}"
     },
-    "workflow_choice": "The workflow the AI chose needs a PM to confirm it"
+    "workflow_choice": "The workflow the AI chose needs a PM to confirm it",
+    "possible_duplicate": "It may be the same as an open request or active work",
+    "triage_category": "The PM reviews every request of this category",
+    "triage_capacity": "More work items wait to start in this project than the PM's limit"
   },
   "discussions": {
     "title": "Discussions",
@@ -13143,6 +13152,108 @@
     "errors": {
       "closed": "That unit is closed. Choose an open unit.",
       "unknown": "That unit was not found; it may have been deleted."
+    }
+  },
+  "triage": {
+    "impact": "Impact",
+    "urgency": "Urgency",
+    "labels": "Labels",
+    "level": {
+      "1": "Low",
+      "2": "Medium",
+      "3": "High"
+    },
+    "editLabels": "Edit labels",
+    "fromMatrix": "from impact × urgency",
+    "pin": "Pin priority",
+    "editPin": "Change pin",
+    "unpin": "Remove pin",
+    "pinnedBy": "Pinned by {name}",
+    "pinTitle": "Pin the priority",
+    "pinHelp": "A pinned priority stays when impact or urgency change. Say why, for the team.",
+    "pinNote": "Why (for the team)",
+    "meToo": "{name} has the same request",
+    "view": {
+      "list": "List",
+      "matrix": "Matrix"
+    },
+    "ai": {
+      "title": "AI suggestion",
+      "useAll": "Use all",
+      "newLabel": "New label: {name}",
+      "addLabel": "Add label",
+      "confidence": {
+        "high": "confident",
+        "medium": "fairly sure",
+        "low": "not sure"
+      },
+      "settled": {
+        "accepted": "Used",
+        "changed": "Changed by the team",
+        "converted": "Settled at conversion"
+      }
+    },
+    "similar": {
+      "title": "Possible duplicates and similar",
+      "possible_duplicate": "Possible duplicate",
+      "similar": "Similar",
+      "workItem": "Work item",
+      "byTitle": "Matched by title",
+      "dismiss": "Not the same",
+      "verdict": {
+        "same": "AI: the same",
+        "related": "AI: related",
+        "different": "AI: different"
+      }
+    },
+    "matrix": {
+      "tray": "Not placed yet",
+      "trayEmpty": "Every open request is placed.",
+      "help": "Drag a request into a cell to set its impact and urgency. Dashed: the AI's suggestion, not confirmed yet.",
+      "suggested": "AI suggestion"
+    },
+    "color": {
+      "slate": "Slate",
+      "sage": "Sage",
+      "teal": "Teal",
+      "sky": "Sky",
+      "indigo": "Indigo",
+      "plum": "Plum",
+      "rose": "Rose",
+      "sand": "Sand"
+    },
+    "settings": {
+      "label": "Triage rules and labels",
+      "rules": "When the AI may skip triage",
+      "rulesHelp": "In this auto-assign project a request the AI could take on itself still waits in the inbox when it may be a duplicate, its category is one you always review, too much work waits to start, or the AI budget is nearly used.",
+      "rulesProposeOnly": "These rules apply when the project is set to auto-assign.",
+      "alwaysReview": "Categories I always review",
+      "maxWaiting": "Most work waiting to start",
+      "maxWaitingHint": "Empty: no limit",
+      "maxWaitingInvalid": "A whole number, or empty",
+      "projectLabels": "Project labels",
+      "projectLabelsHelp": "Labels of this project, next to the department's. The AI suggests only existing labels.",
+      "departmentLabels": "Department labels",
+      "departmentLabelsHelp": "Every project's requests may carry these labels.",
+      "addLabel": "Add label",
+      "nameTh": "Name (Thai)",
+      "nameEn": "Name (English)",
+      "color": "Colour",
+      "archive": "Archive",
+      "restore": "Restore",
+      "archived": "archived",
+      "noLabels": "No labels yet.",
+      "edit": "Edit label"
+    },
+    "admin": {
+      "title": "Request labels and duplicates",
+      "intro": "The department's request labels, and how alike two requests must be for the inbox to show them as possible duplicates.",
+      "similarity": "Duplicate search",
+      "similarityHelp": "From \"likely the same\" a pair is shown as a possible duplicate; from \"similar\" as similar. Scores run from 0.5 to 1.",
+      "likely": "Likely the same from",
+      "similar": "Similar from",
+      "invalid": "Both between 0.5 and 1, and \"similar\" not above \"likely the same\".",
+      "saved": "Saved"
     }
   }
 }

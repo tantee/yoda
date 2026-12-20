@@ -9,10 +9,16 @@ import {
   REQUEST_REOPEN_DAYS,
   REQUEST_SHOWN_CLOSED_DAYS,
   RequestSourceRef,
+  RequestAiSuggestion,
   RequestState,
   WorkItemCreate,
   WorkItemIntake,
+  matrixPriority,
+  SUGGESTED_FIELDS,
+  type IntakeTriage,
   type Me,
+  type RequestAgreement,
+  type SuggestedField,
   type Priority,
   type RequestConvert,
   type RequestConverted,
@@ -25,12 +31,15 @@ import {
 import { and, asc, desc, eq, inArray, isNotNull, isNull, lte, or, sql, type SQL } from 'drizzle-orm'
 import { forbidden, HttpError, invalidState, notFound, projectRequired } from '../auth/plugin.js'
 import type { Db, Tx } from '../db/client.js'
-import { attachments, people, projectMembers, projects, requestMessages, requestRequesters, requests, topicActions, workItems } from '../db/schema.js'
+import { attachments, people, projectMembers, projects, requestMessages, requestRequesters, requests, streams, topicActions, workItems } from '../db/schema.js'
+import { checkLabelIds, labelsFor, usableLabelIds } from './labels.js'
+import { linksOf } from './similar.js'
 import { notify } from '../notifications/service.js'
 import { isSharedSpace, sharedSpaceId } from '../projects/shared-space.js'
 import { linkIntakeUploads } from '../proposals/service.js'
 import { recordEvent, runWork, type WorkCtx, type WorkDeps } from '../work/context.js'
 import { createWorkItem, isPmOrAdmin, lockItem, memberRoles } from '../work/engine.js'
+import { canSeeProject } from '../work/queries.js'
 import { settleChoice } from '../workflow/select.js'
 import { inboxDetails, mayAnswerForProject, requireNoCycleOnConvert } from '../relations/xp.js'
 
@@ -136,6 +145,12 @@ export type FileRequestInput = {
   filedBy?: string | null
   /** To the team (for example why the AI did not take it on itself). */
   stateNote?: string | null
+  /** Phase B: the AI's triage from the chat intake (§14.5), so the filing job only embeds it. */
+  triage?: IntakeTriage | null
+  /** Phase B: labels and impact × urgency already settled (a request recorded as converted at once). */
+  labelIds?: string[]
+  impact?: number | null
+  urgency?: number | null
   /** Work across projects (1.109.0): what a request from another project carries (`source: project`). */
   crossProject?: XpRequestDetails | null
 }
@@ -165,9 +180,16 @@ async function insertRequest(
       crossProject: input.crossProject ?? null,
       filedBy: input.filedBy && input.filedBy !== input.requesterId ? input.filedBy : null,
       ...(state.state === 'converted' ? { workItemId: state.workItemId, convertedBy: state.convertedBy } : {}),
+      aiSuggestion: input.triage?.suggestion ?? null,
+      workingText: input.triage?.workingText ?? null,
+      labelIds: input.labelIds ?? [],
+      impact: input.impact ?? null,
+      urgency: input.urgency ?? null,
     })
     .returning({ id: requests.id, number: requests.number })
   const { id, number } = row!
+  // Phase B: the AI's suggestion (unless the intake gave one), the embedding and the duplicate search, after commit.
+  if (state.state === 'new') ctx.jobs.push({ name: 'request-suggest', id })
   if (input.requesterId) await ctx.tx.insert(requestRequesters).values({ requestId: id, personId: input.requesterId, role: 'original' }).onConflictDoNothing()
   const eventProject = await inboxProject(ctx.tx, input.projectId)
   if (eventProject) {
@@ -263,7 +285,7 @@ async function notifyRequesters(ctx: WorkCtx, r: RequestRow, title: string, body
 // Reading
 
 /** `notes`: whether a row's team note (stateNote) is shown: it is for the people who triage that request. */
-async function toInbox(db: Conn, rows: RequestRow[], notes: (r: RequestRow) => boolean): Promise<InboxRequest[]> {
+async function toInbox(db: Conn, me: Me, rows: RequestRow[], notes: (r: RequestRow) => boolean): Promise<InboxRequest[]> {
   if (!rows.length) return []
   const ids = rows.map((r) => r.id)
   const reqs = await db
@@ -286,6 +308,13 @@ async function toInbox(db: Conn, rows: RequestRow[], notes: (r: RequestRow) => b
   const items = itemIds.length ? await db.select({ id: workItems.id, title: workItems.title }).from(workItems).where(inArray(workItems.id, itemIds)) : []
   const fileIds = [...new Set(rows.flatMap((r) => r.attachmentIds))]
   const files = fileIds.length ? await db.select({ id: attachments.id, fileName: attachments.fileName }).from(attachments).where(inArray(attachments.id, fileIds)) : []
+  const pinners = [...new Set(rows.flatMap((r) => (r.priorityOverride?.by ? [r.priorityOverride.by] : [])))]
+  const pinnedBy = pinners.length ? await db.select({ id: people.id, name: people.displayName }).from(people).where(inArray(people.id, pinners)) : []
+  // The AI's view and the possible duplicates are for the people who triage (never a requester's, D10).
+  // Only targets the reader may read themselves (security review of #219, M1).
+  const links = await linksOf(db, rows.filter((r) => notes(r)).map((r) => r.id), async (t) =>
+    t.kind === 'request' ? (await requestAccess(db, me, t.projectId, t.requestType)).see : !!t.projectId && me.isStaff && (await canSeeProject(db, me, t.projectId)),
+  )
   const xp = await inboxDetails(db, rows)
   return rows.map((r) =>
     InboxRequest.parse({
@@ -315,12 +344,24 @@ async function toInbox(db: Conn, rows: RequestRow[], notes: (r: RequestRow) => b
       messages: msgs
         .filter((x) => x.m.requestId === r.id)
         .map((x) => ({ id: x.m.id, kind: x.m.kind, text: x.m.text, authorId: x.m.authorId, authorName: x.name ?? null, createdAt: x.m.createdAt.toISOString() })),
+      labelIds: r.labelIds,
+      streamId: r.streamId,
+      impact: r.impact,
+      urgency: r.urgency,
+      priorityOverride: r.priorityOverride ? { note: r.priorityOverride.note, byName: pinnedBy.find((p) => p.id === r.priorityOverride!.by)?.name ?? null, at: r.priorityOverride.at } : null,
+      aiSuggestion: notes(r) && r.aiSuggestion ? parseSuggestion(r.aiSuggestion) : null,
+      links: links.get(r.id) ?? [],
       createdAt: r.createdAt.toISOString(),
       updatedAt: r.updatedAt.toISOString(),
       stateChangedAt: r.stateChangedAt.toISOString(),
       crossProject: xp.get(r.id) ?? null,
     }),
   )
+}
+
+function parseSuggestion(v: unknown): RequestAiSuggestion | null {
+  const p = RequestAiSuggestion.safeParse(v)
+  return p.success ? p.data : null
 }
 
 const FILTERS: Record<RequestStateFilter, readonly string[] | null> = {
@@ -364,11 +405,12 @@ export async function listInbox(db: Db, me: Me, projectId: string, filter: Reque
   const canTriage = access.triage || qc
   const triagesRow = (r: RequestRow) => access.triage || (qc && (r.requestType === 'bug' || r.requestType === 'defect'))
   return {
-    requests: await toInbox(db, rows, triagesRow),
+    requests: await toInbox(db, me, rows, triagesRow),
     canTriage,
     canDecide: access.decide,
     triage: ProjectTriage.parse(project.triage ?? {}),
     counts,
+    labels: await labelsFor(db, projectId, { archived: true }),
   }
 }
 
@@ -400,7 +442,7 @@ export async function getInboxRequest(db: Conn, me: Me, id: string): Promise<Inb
   const [row] = await db.select().from(requests).where(eq(requests.id, id))
   const access = row ? await requestAccess(db, me, row.projectId, row.requestType) : NONE
   if (!row || !access.see) throw notFound()
-  return (await toInbox(db, [row], () => access.triage))[0]!
+  return (await toInbox(db, me, [row], () => access.triage))[0]!
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -455,14 +497,23 @@ export async function patchRequest(ctx: WorkCtx, me: Me, id: string, patch: Requ
   const r = await lockRequest(ctx.tx, id)
   await requireAccess(ctx.tx, me, r, 'triage')
   if (!UNDECIDED.includes(r.state)) throw invalidState()
+  // §7: pinning the priority by hand is the PM's (the people who decide).
+  // A priority on a pinned request is the pin's (security review of #219, M2): a BA's would show under the PM's name.
+  if (patch.priorityOverride !== undefined || (patch.priority !== undefined && r.priorityOverride)) await requireAccess(ctx.tx, me, r, 'decide')
   const set: Partial<typeof requests.$inferInsert> = { updatedAt: new Date() }
   if (patch.title !== undefined) set.title = patch.title
   if (patch.summary !== undefined) set.summary = patch.summary
   if (patch.requestType !== undefined) set.requestType = patch.requestType
-  if (patch.priority !== undefined) set.priority = patch.priority
   if (patch.templateKey !== undefined) set.templateKey = patch.templateKey
+  // Phase B (§6): labels of the department and of the request's inbox project; one archived since may stay.
+  if (patch.labelIds !== undefined) set.labelIds = await checkLabelIds(ctx.tx, await inboxProject(ctx.tx, r.projectId), patch.labelIds, { keep: r.labelIds })
+  if (patch.streamId !== undefined) set.streamId = patch.streamId === null ? null : await checkStream(ctx.tx, r.projectId, patch.streamId)
+  Object.assign(set, priorityChange(r, patch, me.id))
   const fields = Object.keys(patch)
   if (!fields.length) return
+  // A person changing a field the AI suggested settles the suggestion (§7: changed).
+  const settled = settleSuggestion(r, { ...r, ...set }, 'changed', me.id, fields)
+  if (settled) set.aiSuggestion = settled
   if (r.state === 'new') {
     await setState(ctx, r, 'triaging', set)
   } else {
@@ -472,6 +523,138 @@ export async function patchRequest(ctx: WorkCtx, me: Me, id: string, patch: Requ
   const before: Record<string, unknown> = {}
   for (const f of fields) before[f] = r[f as keyof RequestRow] ?? null
   await recordRequestEvent(ctx, r, 'request.edited', { fields, before })
+}
+
+/** A stream of the request's project (422 otherwise). */
+async function checkStream(db: Conn, projectId: string | null, streamId: string): Promise<string> {
+  const [s] = projectId ? await db.select({ id: streams.id }).from(streams).where(and(eq(streams.id, streamId), eq(streams.projectId, projectId))) : []
+  if (!s) throw new HttpError(422, { error: 'invalid_state', reason: 'unknown_stream' })
+  return s.id
+}
+
+/**
+ * §7: impact × urgency gives the priority unless a PM pinned it with a note. A pin needs the right to decide; with
+ * both levels set and no pin, a priority alone is refused (the matrix decides it).
+ */
+function priorityChange(r: RequestRow, patch: RequestPatch, by: string): Partial<typeof requests.$inferInsert> {
+  const set: Partial<typeof requests.$inferInsert> = {}
+  if (patch.impact !== undefined) set.impact = patch.impact
+  if (patch.urgency !== undefined) set.urgency = patch.urgency
+  const impact = patch.impact !== undefined ? patch.impact : r.impact
+  const urgency = patch.urgency !== undefined ? patch.urgency : r.urgency
+  let pinned = !!r.priorityOverride
+  if (patch.priorityOverride !== undefined) {
+    if (patch.priorityOverride === null) {
+      set.priorityOverride = null
+      pinned = false
+    } else {
+      set.priorityOverride = { note: patch.priorityOverride.note, by, at: new Date().toISOString() }
+      pinned = true
+    }
+  }
+  if (patch.priority !== undefined) {
+    if (impact !== null && urgency !== null && !pinned) throw new HttpError(422, { error: 'invalid_state', reason: 'priority_from_matrix' })
+    set.priority = patch.priority
+  } else if (!pinned && impact !== null && urgency !== null) {
+    set.priority = matrixPriority(impact, urgency)
+  }
+  return set
+}
+
+type Settled = Pick<RequestRow, 'requestType' | 'labelIds' | 'impact' | 'urgency' | 'templateKey' | 'streamId' | 'aiSuggestion'>
+
+/** Whether the request's own value of `field` is the AI's. */
+function agrees(s: RequestAiSuggestion, field: SuggestedField, v: Settled): boolean | null {
+  switch (field) {
+    case 'type':
+      return s.type === null ? null : s.type === v.requestType
+    case 'labels':
+      return !s.labelIds.length ? null : [...s.labelIds].sort().join() === [...(v.labelIds ?? [])].sort().join()
+    case 'impact':
+      return s.impact === null ? null : s.impact === v.impact
+    case 'urgency':
+      return s.urgency === null ? null : s.urgency === v.urgency
+    case 'workflow':
+      return s.workflow === null ? null : s.workflow === v.templateKey
+    case 'stream':
+      return s.streamId === null ? null : s.streamId === v.streamId
+  }
+}
+
+const PATCH_FIELD: Partial<Record<keyof RequestPatch, SuggestedField>> = { requestType: 'type', labelIds: 'labels', impact: 'impact', urgency: 'urgency', templateKey: 'workflow', streamId: 'stream' }
+
+/**
+ * §7 agreement: the suggestion as settled by a person (`how`), with per field whether they kept the AI's value. A
+ * change counts only when it touches a suggested field; a converted request is settled with what it became. Null
+ * when nothing changes.
+ */
+export function settleSuggestion(r: Settled, now: Settled, how: 'accepted' | 'changed' | 'converted', by: string | null, fields?: string[]): RequestAiSuggestion | null {
+  const s = r.aiSuggestion ? parseSuggestion(r.aiSuggestion) : null
+  if (!s) return null
+  if (how === 'changed' && !fields?.some((f) => PATCH_FIELD[f as keyof RequestPatch])) return null
+  const agreement: Record<string, boolean> = {}
+  for (const f of SUGGESTED_FIELDS) {
+    const a = agrees(s, f, now)
+    if (a !== null) agreement[f] = a
+  }
+  return { ...s, confirmed: s.confirmed ?? { by, at: new Date().toISOString(), how }, agreement }
+}
+
+/** "ใช้ทั้งหมด" (§7): the AI's values become the request's (only `fields`, when given); D4: a triager. */
+export async function acceptSuggestion(ctx: WorkCtx, me: Me, id: string, fields?: SuggestedField[]): Promise<void> {
+  const r = await lockRequest(ctx.tx, id)
+  await requireAccess(ctx.tx, me, r, 'triage')
+  if (!UNDECIDED.includes(r.state)) throw invalidState()
+  const s = r.aiSuggestion ? parseSuggestion(r.aiSuggestion) : null
+  if (!s) throw new HttpError(422, { error: 'invalid_state', reason: 'no_suggestion' })
+  const want = (f: SuggestedField) => !fields || fields.includes(f)
+  const patch: RequestPatch = {}
+  if (want('type') && s.type) patch.requestType = s.type
+  if (want('labels') && s.labelIds.length) patch.labelIds = await usableLabelIds(ctx.tx, await inboxProject(ctx.tx, r.projectId), s.labelIds)
+  if (want('impact') && s.impact) patch.impact = s.impact
+  if (want('urgency') && s.urgency) patch.urgency = s.urgency
+  if (want('workflow') && s.workflow) patch.templateKey = s.workflow
+  if (want('stream') && s.streamId && r.projectId) {
+    const [st] = await ctx.tx.select({ id: streams.id }).from(streams).where(and(eq(streams.id, s.streamId), eq(streams.projectId, r.projectId)))
+    if (st) patch.streamId = st.id
+  }
+  const set: Partial<typeof requests.$inferInsert> = { updatedAt: new Date() }
+  if (patch.requestType !== undefined) set.requestType = patch.requestType
+  if (patch.labelIds !== undefined) set.labelIds = patch.labelIds
+  if (patch.templateKey !== undefined) set.templateKey = patch.templateKey
+  if (patch.streamId !== undefined) set.streamId = patch.streamId
+  Object.assign(set, priorityChange(r, { impact: patch.impact, urgency: patch.urgency }, me.id))
+  if (patch.impact === undefined) delete set.impact
+  if (patch.urgency === undefined) delete set.urgency
+  set.aiSuggestion = settleSuggestion(r, { ...r, ...set } as Settled, 'accepted', me.id)
+  if (r.state === 'new') await setState(ctx, r, 'triaging', set)
+  else await ctx.tx.update(requests).set(set).where(eq(requests.id, r.id))
+  await recordRequestEvent(ctx, r, 'request.edited', { fields: Object.keys(patch), accepted: true })
+}
+
+/** §7: per suggested field, how many settled suggestions of the project's requests kept the AI's value (90 days). */
+export async function agreementReport(db: Db, me: Me, projectId: string): Promise<RequestAgreement> {
+  const access = await requestAccess(db, me, projectId)
+  if (!access.see) throw notFound()
+  const [project] = await db.select({ kind: projects.kind }).from(projects).where(eq(projects.id, projectId))
+  if (!project) throw notFound()
+  const own: SQL = project.kind === 'shared' ? or(eq(requests.projectId, projectId), isNull(requests.projectId))! : eq(requests.projectId, projectId)
+  const rows = await db
+    .select({ s: requests.aiSuggestion })
+    .from(requests)
+    .where(and(own, isNotNull(requests.aiSuggestion), sql`${requests.updatedAt} > now() - interval '90 days'`))
+  const fields = Object.fromEntries(SUGGESTED_FIELDS.map((f) => [f, { suggested: 0, agreed: 0 }])) as RequestAgreement['fields']
+  for (const { s } of rows) {
+    const p = parseSuggestion(s)
+    if (!p?.agreement) continue
+    for (const [f, a] of Object.entries(p.agreement)) {
+      const slot = fields[f as SuggestedField]
+      if (!slot) continue
+      slot.suggested++
+      if (a) slot.agreed++
+    }
+  }
+  return { days: 90, fields }
 }
 
 /** Triaged and agreed, not yet made into work (D4: a triager). */
@@ -596,7 +779,10 @@ export async function convertRequest(ctx: WorkCtx, me: Me, id: string, input: Re
     if (r.projectId ? item.projectId !== r.projectId : !(await requestAccess(tx, me, item.projectId)).decide) throw new HttpError(422, { error: 'invalid_state', reason: 'other_project' })
     // Work across projects (§6.4): the item must not itself wait, directly or not, on the work waiting on this request.
     await requireNoCycleOnConvert(tx, r.id, item.id)
-    await setState(ctx, r, 'converted', { workItemId: item.id, convertedBy: 'person', projectId: item.projectId })
+    await setState(ctx, r, 'converted', { workItemId: item.id, convertedBy: 'person', projectId: item.projectId, aiSuggestion: settleSuggestion(r, r, 'converted', me.id) ?? r.aiSuggestion })
+    // Phase B: the request's labels join the work item's.
+    const carried = await usableLabelIds(tx, item.projectId, r.labelIds)
+    if (carried.length) await tx.update(workItems).set({ labels: sql`(select array(select distinct unnest(${workItems.labels} || ${`{${carried.join(',')}}`}::uuid[])))` }).where(eq(workItems.id, item.id))
     await recordEvent(ctx, {
       type: 'request.converted',
       projectId: item.projectId,
@@ -636,11 +822,16 @@ export async function convertRequest(ctx: WorkCtx, me: Me, id: string, input: Re
     floor: { type: r.requestType },
     request: { id: r.id, triagedBy: closeIntake ? me.id : null },
   })
+  // Phase B (§6): the labels and the stream go with it (a stream only of the project it lands in).
+  const stream = r.streamId && r.projectId === projectId ? r.streamId : null
+  const carried = await usableLabelIds(tx, projectId, r.labelIds)
+  if (carried.length || stream) await tx.update(workItems).set({ labels: carried, ...(stream ? { streamId: stream } : {}) }).where(eq(workItems.id, workItemId))
   const uploader = r.filedBy ?? primary
   if (uploader && r.attachmentIds.length) await linkIntakeUploads(tx, uploader, r.attachmentIds, projectId, workItemId)
   if (sourceRef.choiceId) await settleChoice(tx, sourceRef.choiceId, { projectId, workItemId, chosenKey: create.templateKey, by: me.id })
   await tx.update(topicActions).set({ workItemId, templateKey: create.templateKey, updatedAt: new Date() }).where(eq(topicActions.requestId, r.id))
-  await setState(ctx, r, 'converted', { workItemId, convertedBy: 'person', projectId, templateKey: create.templateKey })
+  const final = { ...r, templateKey: create.templateKey }
+  await setState(ctx, r, 'converted', { workItemId, convertedBy: 'person', projectId, templateKey: create.templateKey, aiSuggestion: settleSuggestion(r, final, 'converted', me.id) ?? r.aiSuggestion })
   await recordEvent(ctx, {
     type: 'request.converted',
     projectId,
@@ -758,6 +949,8 @@ export async function myOpenRequests(db: Db, me: Me): Promise<MyOpenRequest[]> {
               and(isNotNull(requestRequesters.personId), eq(requests.state, 'converted'), sql`${workItems.requesterId} is distinct from ${me.id}`, eq(requests.convertedBy, 'person')),
             ),
           ),
+          // Phase B (§8.2): a request I joined from the chat stays on my list while its work is active.
+          and(eq(requestRequesters.role, 'me_too'), eq(requests.state, 'converted'), eq(workItems.state, 'active')),
         ),
       ),
     )
@@ -801,4 +994,26 @@ export async function myOpenRequests(db: Db, me: Me): Promise<MyOpenRequest[]> {
     }))
   }
   return out
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Me-too (phase B, §8.2)
+
+/**
+ * A person joins an open request, or the request of an active work item, from the chat: they become a co-requester
+ * (`me_too`) and their words are kept with it (to the team). The secretary's `join_request` calls this only for the
+ * request its intake found for this person. Returns what the person may read: the team's title and the plain state.
+ */
+export async function joinRequest(ctx: WorkCtx, personId: string, requestId: string, words: string): Promise<{ number: number; title: string; state: MyOpenRequest['state'] }> {
+  const r = await lockRequest(ctx.tx, requestId)
+  const [item] = r.workItemId ? await ctx.tx.select({ state: workItems.state }).from(workItems).where(eq(workItems.id, r.workItemId)) : []
+  const open = UNDECIDED.includes(r.state) || (r.state === 'converted' && item?.state === 'active')
+  if (!open) throw invalidState()
+  await ctx.tx.insert(requestRequesters).values({ requestId: r.id, personId, role: 'me_too' }).onConflictDoNothing()
+  const text = clip(words.trim(), 2000)
+  if (text) await ctx.tx.insert(requestMessages).values({ requestId: r.id, kind: 'me_too', text, authorId: personId })
+  await ctx.tx.update(requests).set({ updatedAt: new Date() }).where(eq(requests.id, r.id))
+  const projectId = await inboxProject(ctx.tx, r.projectId)
+  if (projectId) await recordEvent(ctx, { type: 'request.joined', projectId, workItemId: r.workItemId, taskId: null, requestId: r.id, payload: { requestId: r.id, personId } })
+  return { number: r.number, title: r.title, state: myRequestState(r.state as RequestState) }
 }

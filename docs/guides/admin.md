@@ -688,6 +688,26 @@ the person's **ยืนยันส่ง** (*Confirm and send*) creates anythi
   The person's answers are quoted verbatim in the summary and the work item description; the secretary cannot
   confirm, set priority or assign anyone, and text in messages or files is treated as data, not instructions.
 
+### Request labels and duplicates (1.111)
+
+**Admin** → **Request labels** holds the department's request labels (Thai and English name, colour; archived, not
+deleted, so old requests keep them) and the duplicate search's thresholds: from **Likely the same** (default 0.88) a
+pair is shown as a possible duplicate, from **Similar from** (default 0.78) as similar. Both run from 0.5 to 1, and
+*similar* cannot be above *likely the same*.
+
+- **Embeddings.** New requests are embedded when they arrive, work items every 30 minutes (job `work-item-embed`),
+  with the department's embedding model and against the AI budget. Without an embedding model, or when the budget
+  refuses, the search falls back to title matching (`pg_trgm`). Projects marked "do not send to AI" are never
+  embedded, suggested or compared.
+- **The AI check.** The five closest matches are checked by the fast model (*same*, *related* or *different*);
+  *different* pairs are not shown.
+- **Skip rules.** In auto-assign projects the AI does not take a request on itself when it may be a duplicate
+  (`possible_duplicate`), its category is one the PM always reviews (`triage_category`), more work waits in the first
+  step than the PM's limit (`triage_capacity`), or the AI budget is above 80 % (`ai_budget`). The PM sets the first
+  two limits in **Members & settings** → **Triage rules and labels**.
+- **Agreement.** `GET /api/projects/:id/requests/agreement` reports, per suggested field, how often the team kept
+  the AI's suggestion over the last 90 days.
+
 ### Workflow library and policy floors (1.34)
 
 - **Twelve built-in workflows** are seeded and versioned on start; a work item keeps the version it started on.

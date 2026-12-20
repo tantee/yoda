@@ -39,6 +39,13 @@ import {
   type ProjectLanguage,
   type ProjectTriage,
   type RequestSourceRef,
+  type RequestAiSuggestion,
+  type RequestSimilarity,
+  type IntakeTriage,
+  type LocalizedText,
+  LabelColor,
+  RequestLinkKind,
+  RequestLinkMethod,
   RequestMessageKind,
   RequestRequesterRole,
   RequestSource,
@@ -330,7 +337,7 @@ export const projects = pgTable(
     /** May the AI complete intake from a confirmed chat summary; null = the default (on for auto-assign). */
     aiIntake: boolean('ai_intake'),
     /** Request triage (1.90.0, D1): requests wait in the project's inbox until triaged; `{"enabled":false}` = as before. */
-    triage: jsonb('triage').$type<ProjectTriage>().notNull().default(sql`'{"enabled":true}'::jsonb`),
+    triage: jsonb('triage').$type<{ enabled: boolean } & Partial<ProjectTriage>>().notNull().default(sql`'{"enabled":true}'::jsonb`),
     /** Web lookup for the project's AI (D6): on unless the PM turns it off; the domain lists add to the department's. */
     webEnabled: boolean('web_enabled').notNull().default(true),
     webBlockedDomains: text('web_blocked_domains').array().notNull().default(sql`'{}'::text[]`),
@@ -519,6 +526,11 @@ export const workItems = pgTable(
     /** Request triage (1.90.0): the request this item was made from, and who triaged it (D15: its intake step counts as done by them). */
     requestId: uuid('request_id').references((): AnyPgColumn => requests.id, { onDelete: 'set null' }),
     triagedBy: uuid('triaged_by').references(() => people.id, { onDelete: 'set null' }),
+    /** Request triage phase B (1.111.0, §6): the labels its request carried (request_labels ids). */
+    labels: uuid('labels').array().notNull().default(sql`'{}'::uuid[]`),
+    /** §8.1: title and description embedded for the duplicate search (refreshed by `work-item-embed` after an edit). */
+    embedding: vector('embedding', { dimensions: 1024 }),
+    embeddedAt: timestamp('embedded_at', { withTimezone: true }),
     /**
      * 1.110.0: the item (or one of its phases) was cancelled and its code host is not cleaned up yet: open merge
      * requests to close, Yoda's branches to delete (job `work-cleanup`; the hourly `work-cleanup-sweep` tries again).
@@ -536,6 +548,8 @@ export const workItems = pgTable(
     check('work_items_state_check', sql`${t.state} in (${list(WorkItemState.options)})`),
     index('work_items_stream_idx').on(t.streamId),
     index('work_items_parent_idx').on(t.parentId),
+    index('work_items_embedding_hnsw_idx').using('hnsw', t.embedding.op('vector_cosine_ops')),
+    index('work_items_title_trgm_idx').using('gin', t.title.op('gin_trgm_ops')),
   ],
 )
 
@@ -1322,6 +1336,19 @@ export const requests = pgTable(
     /** Phase C (merge and split); unused until then. */
     mergedIntoId: uuid('merged_into_id').references((): AnyPgColumn => requests.id, { onDelete: 'set null' }),
     splitFromId: uuid('split_from_id').references((): AnyPgColumn => requests.id, { onDelete: 'set null' }),
+    /** Phase B (1.111.0, §6): labels (request_labels ids, the department's and the project's) and the stream. */
+    labelIds: uuid('label_ids').array().notNull().default(sql`'{}'::uuid[]`),
+    streamId: uuid('stream_id').references((): AnyPgColumn => streams.id, { onDelete: 'set null' }),
+    /** §7: impact and urgency, 1..3; the priority follows the matrix unless a PM pinned it (`priority_override`). */
+    impact: integer('impact'),
+    urgency: integer('urgency'),
+    priorityOverride: jsonb('priority_override').$type<{ note: string; by: string | null; at: string }>(),
+    /** §7: the AI's suggestion, kept apart from the fields so agreement can be counted per field. */
+    aiSuggestion: jsonb('ai_suggestion').$type<RequestAiSuggestion>(),
+    /** §8.1: the English working summary that is embedded (the AI writes it; never shown to the requester). */
+    workingText: text('working_text'),
+    embedding: vector('embedding', { dimensions: 1024 }),
+    embeddedAt: timestamp('embedded_at', { withTimezone: true }),
     stateChangedAt: timestamp('state_changed_at', { withTimezone: true }).notNull().defaultNow(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
@@ -1336,6 +1363,10 @@ export const requests = pgTable(
     check('requests_converted_check', sql`${t.state} <> 'converted' or ${t.workItemId} is not null or ${t.convertedBy} is not null`),
     index('requests_project_state_idx').on(t.projectId, t.state),
     index('requests_work_item_idx').on(t.workItemId).where(sql`${t.workItemId} is not null`),
+    check('requests_impact_check', sql`${t.impact} is null or ${t.impact} between 1 and 3`),
+    check('requests_urgency_check', sql`${t.urgency} is null or ${t.urgency} between 1 and 3`),
+    index('requests_embedding_hnsw_idx').using('hnsw', t.embedding.op('vector_cosine_ops')),
+    index('requests_title_trgm_idx').using('gin', t.title.op('gin_trgm_ops')),
     // Review N3: a project's requests to others (the daily limit and the outgoing panel).
     index('requests_from_project_idx').on(sql`(${t.sourceRef}->>'fromProjectId')`).where(sql`${t.source} = 'project'`),
   ],
@@ -1377,6 +1408,61 @@ export const requestMessages = pgTable(
   (t) => [
     index('request_messages_request_idx').on(t.requestId, t.createdAt),
     check('request_messages_kind_check', sql`${t.kind} in (${list(RequestMessageKind.options)})`),
+  ],
+)
+
+/**
+ * Request labels (phase B, §6): a department label (`project_id` null, set by admins) or a project's own (set by its
+ * PM). A label is archived, never deleted, so the requests and work items that carry it keep their meaning.
+ */
+export const requestLabels = pgTable(
+  'request_labels',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    projectId: uuid('project_id').references(() => projects.id, { onDelete: 'cascade' }),
+    name: jsonb('name').$type<LocalizedText>().notNull(),
+    color: text('color').notNull().default('slate'),
+    archived: boolean('archived').notNull().default(false),
+    createdBy: uuid('created_by').references(() => people.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index('request_labels_project_idx').on(t.projectId),
+    check('request_labels_color_check', sql`${t.color} in (${list(LabelColor.options)})`),
+  ],
+)
+
+/**
+ * Possible duplicates and similar items of a request (phase B, §8.1): another request or a work item, with the cosine
+ * score (or the title's trigram similarity), the fast model's check and its reason. `different` pairs are kept (so the
+ * check is not paid again) but never shown; a person's "not the same" dismisses a pair.
+ */
+export const requestLinks = pgTable(
+  'request_links',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    requestId: uuid('request_id')
+      .notNull()
+      .references(() => requests.id, { onDelete: 'cascade' }),
+    targetRequestId: uuid('target_request_id').references(() => requests.id, { onDelete: 'cascade' }),
+    targetWorkItemId: uuid('target_work_item_id').references(() => workItems.id, { onDelete: 'cascade' }),
+    kind: text('kind').notNull(),
+    score: real('score').notNull(),
+    method: text('method').notNull().default('embedding'),
+    aiVerdict: text('ai_verdict'),
+    reason: text('reason'),
+    dismissedBy: uuid('dismissed_by').references(() => people.id, { onDelete: 'set null' }),
+    dismissedAt: timestamp('dismissed_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('request_links_request_unique').on(t.requestId, t.targetRequestId).where(sql`${t.targetRequestId} is not null`),
+    uniqueIndex('request_links_item_unique').on(t.requestId, t.targetWorkItemId).where(sql`${t.targetWorkItemId} is not null`),
+    index('request_links_target_request_idx').on(t.targetRequestId),
+    check('request_links_one_target', sql`(${t.targetRequestId} is null) <> (${t.targetWorkItemId} is null)`),
+    check('request_links_kind_check', sql`${t.kind} in (${list(RequestLinkKind.options)})`),
+    check('request_links_method_check', sql`${t.method} in (${list(RequestLinkMethod.options)})`),
+    check('request_links_verdict_check', sql`${t.aiVerdict} is null or ${t.aiVerdict} in ('same', 'related', 'different')`),
   ],
 )
 
@@ -1726,6 +1812,8 @@ export const departmentSettings = pgTable(
     officeHours: jsonb('office_hours').$type<OfficeHours>(),
     /** บุคลากรและสมรรถนะ (staff directory, admins): off by default (D2); every /hr route answers 404 while off. */
     staffModule: boolean('staff_module').notNull().default(false),
+    /** Request triage phase B (1.111.0, §8.1): the similarity thresholds; `{}` reads as the defaults. */
+    requestSimilarity: jsonb('request_similarity').$type<Partial<RequestSimilarity>>().notNull().default(sql`'{}'::jsonb`),
     /** HR AI (1.74.0, §7.3): off hides every HR AI feature; the module works fully by hand. */
     hrAi: boolean('hr_ai').notNull().default(false),
     /** Which models may read HR text (D7): `self_hosted` (the default) or the department's draft model. */
@@ -3647,6 +3735,11 @@ export const intakeSessions = pgTable(
     fromSeq: bigint('from_seq', { mode: 'number' }).notNull().default(0),
     workItemId: uuid('work_item_id').references(() => workItems.id, { onDelete: 'set null' }),
     proposalId: uuid('proposal_id').references(() => proposals.id, { onDelete: 'set null' }),
+    /**
+     * Request triage phase B (1.111.0): the AI's triage of the summary (folded into intake_summary, §14.5), the closest
+     * open request or work item found, and the person's me-too answer (§8.2). Never shown to the requester.
+     */
+    triage: jsonb('triage').$type<IntakeTriage>(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },

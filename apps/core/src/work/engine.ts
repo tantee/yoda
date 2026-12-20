@@ -1,6 +1,7 @@
 import {
   ACTIVE_TASK_STATES,
   DEFAULT_MAX_SEND_BACKS,
+  type IntakeTriage,
   type Me,
   type SkipRule,
   type TaskResult,
@@ -62,6 +63,7 @@ import {
   workItems,
 } from '../db/schema.js'
 import { recordConvertedRequest } from '../requests/service.js'
+import { usableLabelIds } from '../requests/labels.js'
 import { createProposal, supersedePending } from '../proposals/service.js'
 import { confirmEntry, createEntry } from '../knowledge/service.js'
 import { withdrawItemDiscussions } from '../discussions/service.js'
@@ -252,6 +254,11 @@ export async function createWorkItem(
      */
     request?: { id: string; triagedBy: string | null }
     requestSource?: RequestSource
+    /**
+     * Request triage phase B (1.111.0): the AI's triage from the chat intake. When the request skips triage its values
+     * apply (§7): the labels go on the item, impact and urgency on the request recorded as converted.
+     */
+    requestTriage?: IntakeTriage | null
   } = {},
 ): Promise<string> {
   const { tx } = ctx
@@ -307,7 +314,14 @@ export async function createWorkItem(
   }
   await recordEvent(ctx, { type: 'work_item.created', projectId, workItemId, taskId: null })
   if (!opts.request && opts.requestSource) {
+    const t = opts.requestTriage ?? null
+    const labelIds = t?.suggestion ? await usableLabelIds(tx, projectId, t.suggestion.labelIds) : []
+    if (labelIds.length) await tx.update(workItems).set({ labels: labelIds }).where(eq(workItems.id, workItemId))
     await recordConvertedRequest(ctx, {
+      triage: t,
+      labelIds,
+      impact: t?.suggestion?.impact ?? null,
+      urgency: t?.suggestion?.urgency ?? null,
       projectId,
       workItemId,
       title: input.title,

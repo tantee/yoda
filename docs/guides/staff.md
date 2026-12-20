@@ -1387,6 +1387,66 @@ asks which project. Only admins and PMs see it, as with the proposals that match
 shared space's coordinators decide, and the PM of another active project triages and can make a request work in their
 own project.
 
+### Request triage: labels, impact × urgency, AI suggestions and duplicates (1.111)
+
+With request triage on, the AI helps sort what lands in the inbox. Everything it proposes is a suggestion until
+someone on the team confirms it.
+
+![A request with the AI suggestion, labels, impact and urgency, and a possible duplicate](../images/triage-panel.webp)
+
+**Labels.** A request carries up to eight labels: the department's labels (for example *Patient safety* or *Access
+& accounts*) and the project's own. Labels go with the request when it becomes a work item. Admins manage the
+department's labels in **Admin** → **Request labels**; the PM manages the project's in **Members &
+settings** → **Triage rules and labels**. A label is archived, not deleted: old requests keep it, and it is no longer
+offered.
+
+**Impact × urgency.** Instead of choosing a priority, the team sets **Impact** (how many people or how much harm) and
+**Urgency** (how soon it hurts), each *Low*, *Medium* or *High*. The priority follows from the two:
+
+| Impact \ Urgency | Low | Medium | High |
+| --- | --- | --- | --- |
+| **High** | Normal | High | Urgent |
+| **Medium** | Normal | Normal | High |
+| **Low** | Low | Normal | Normal |
+
+When both are set, the priority shows *from impact × urgency* and cannot be edited by hand. The PM can **Pin
+priority** with a note for the team; a pinned priority stays when impact or urgency change, until **Remove pin**.
+
+**The AI suggestion.** When a request arrives, the AI suggests its type, labels, impact, urgency, workflow and stream,
+with how sure it is and its reasons. It suggests only labels that exist; a label it misses shows as *New label*, which
+the team can add. Requests from clinical projects, or with a patient-safety label, get one level more impact. **Use
+all** takes the whole suggestion; editing a field yourself counts as *Changed by the team*. Yoda keeps how often the
+team agreed with the AI, per field, for the last 90 days. A project with AI off gets no suggestion.
+
+**Possible duplicates.** Yoda compares each new request with the open requests of its own inbox (an unassigned
+request with the shared space's), and with that project's active work items and work done in the last 90 days. You
+see only matches you could open yourself. Close matches are checked by the AI and
+listed under **Possible duplicates and similar**, with the AI's verdict; a request with a likely duplicate is marked
+in the list. **Not the same** hides a pair for good. Without an embedding model Yoda matches by title only (*Matched by
+title*). Admins set how alike two requests must be in **Admin** → **Request labels**.
+
+**The matrix view.** **Matrix** next to **List** shows the open requests in a 3 × 3 grid of impact and urgency. Drag a
+request into a cell to set both; requests not yet placed wait in the tray, and a dashed tile is the AI's suggestion,
+not confirmed yet.
+
+![The matrix view: open requests by impact and urgency](../images/triage-matrix.webp)
+
+**Me too.** When someone asks the AI secretary for something that a request in the same project already covers (one
+the team has taken up, or a work item in progress made from a request), the secretary asks whether it is the same. It
+names only that request's title and plain state, never who asked; unassigned and shared-space requests are never
+offered, and someone filing for another person is not asked.
+The person joins only by pressing the button. **Yes, join this request** adds them as a requester of that
+request instead of filing a new one, and they follow it on **My requests**; the team sees *… has the same request* in
+the request's history. **No, mine is different** files theirs as usual.
+
+**When the AI may skip triage.** In a project set to auto-assign, the AI takes some requests on itself. A request still
+waits in the inbox when it may be a duplicate, when its category is one the PM chose under **Categories I always
+review**, when more work waits to start than **Most work waiting to start**, or when the AI budget is nearly used. The
+request shows why it waited. These rules decide what the team sees first; they are not an access control, since the
+category and the description come from the requester.
+
+![Triage rules and the project's labels](../images/triage-settings.webp)
+
 ### Relations between projects and the project directory (1.104)
 
 A library such as `@ramathibodi/nuxt-commons` or a backend registered on its own is a project of its own, with its own

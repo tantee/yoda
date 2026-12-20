@@ -16,6 +16,8 @@ import { runWork, type WorkCtx } from '../work/context.js'
 import { canSeeProject, getMyRequests, getWorkItemDetail, listTemplates, listWorkItems } from '../work/queries.js'
 import {
   applyButtonAnswer,
+  applyMeTooAnswer,
+  isMeTooJoin,
   draftOf,
   intakeCatalog,
   intakeWorkflows,
@@ -286,7 +288,11 @@ export async function secretaryChat(deps: SecretaryDeps, run: JobRun, hooks: { o
             touchProjects,
             conversationId: conversation!.id,
           })
-      if (turn) Object.assign(tools, intakeTools(db, me!, pending, turn.turn))
+      if (turn) {
+        // Phase B: the duplicate search embeds and checks through the gateway (budget, noAi).
+        turn.turn.ai = deps.ai
+        Object.assign(tools, intakeTools(db, me!, pending, turn.turn))
+      }
       // Project resolution (find a project, propose a new one) is the main assistant's: a project bot has its project.
       if (turn && !bot) Object.assign(tools, projectTools(db, me!, pending, { conversationId: conversation!.id, thai: turn.turn.thai }))
       // The project directory (work across projects, 1.104.0) is the main assistant's too: a project bot stays on its project.
@@ -436,7 +442,10 @@ async function intakeTurn(db: Db, me: Me, conversationId: string, triggerSeq: nu
   const catalog = await intakeCatalog(db)
   const open = await openSession(db, conversationId)
   const draft = open ? draftOf(open) : null
-  const dirty = draft ? await applyButtonAnswer(db, draft, catalog) : false
+  const button = draft ? await applyButtonAnswer(db, draft, catalog) : false
+  // Request triage phase B (§8.2): "not the same" on the me-too buttons is recorded without the AI.
+  const meToo = draft ? await applyMeTooAnswer(db, draft) : { dirty: false, join: false }
+  const dirty = button || meToo.dirty
   const seqs = await turnSeqs(db, conversationId, triggerSeq)
   // A project bot files requests into its own project only.
   const projectsList = botProjectId
@@ -461,6 +470,8 @@ async function intakeTurn(db: Db, me: Me, conversationId: string, triggerSeq: nu
     dirty,
     asked: false,
     cards: [],
+    // M3: this turn's own message is the join button's label (an earlier press does not carry over).
+    meTooJoin: meToo.join && isMeTooJoin(text),
   }
   return { turn, status: draft ? await intakeStatus(db, me, draft, catalog) : null }
 }

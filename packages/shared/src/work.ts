@@ -1180,9 +1180,12 @@ export const EventType = z.enum([
    * edited (`{ requestId, fields }`), changed state (`{ requestId, from, to }`, the reason to the requester as the event
    * reason), the team asked its requester (`request.asked`) or they answered (`request.answered`), it was converted to
    * work (`{ requestId, workItemId, mode }`, on the work item too), and the work item's intake step counted as done by the
-   * triage (`work_item.intake_by_triage`, payload `{ requestId, triagedBy }`).
+   * triage (`work_item.intake_by_triage`, payload `{ requestId, triagedBy }`). Phase B (1.111.0): the AI suggested its
+   * category, labels, impact and urgency (`request.suggested`, `{ requestId, links }`), a person joined it from the chat
+   * (`request.joined`, `{ requestId, personId }`), a possible duplicate was dismissed (`request.link_dismissed`), and a
+   * project label was added or changed (`request.label_changed`, `{ labelId }`).
    */
-  'request.filed', 'request.edited', 'request.state_changed', 'request.asked', 'request.answered', 'request.converted', 'work_item.intake_by_triage',
+  'request.filed', 'request.edited', 'request.state_changed', 'request.asked', 'request.answered', 'request.converted', 'request.suggested', 'request.joined', 'request.link_dismissed', 'request.label_changed', 'work_item.intake_by_triage',
   /**
    * Work across projects phase A (1.104.0, docs/design/2026-12-19-cross-project.md §11): a relation's life, recorded on
    * both projects' timelines (payload `{ relationId, kind, consumerProjectId, providerProjectId, otherProjectId }`;
