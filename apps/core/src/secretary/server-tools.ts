@@ -79,10 +79,10 @@ const BLOCKER_TEXT: Record<string, string> = {
   password_not_authorized: 'its password login is not authorized for this host and key yet: a vault manager uses "Authorize hosts" in the vault',
 }
 
-/** Why a plan was refused, in words the model can act on (phase 2). */
+/** Why a plan was refused, in words the model can act on (phases 2 and 3). */
 const PLAN_REFUSAL_TEXT: Record<string, string> = {
   secret_in_plan: 'a field looks like a secret (a password, key or token); plans never carry one',
-  command_refused: 'the free command is refused (reads secrets, destroys data, or needs the phase 3 guards)',
+  command_refused: 'the free command is refused (reads secrets, destroys data, changes SSH or the firewall outside ssh.config and firewall.ufw, or reads imaging data on a patient-data host)',
   protected_path: 'the file may not be written by a plan (accounts, sudoers, SSH, firewall, system folders, fstab)',
   reload_without_config_test: 'a service.reload needs a config.test earlier in the same plan',
   config_test_needs_file: 'this config.test needs the config file path',
@@ -94,8 +94,26 @@ const PLAN_REFUSAL_TEXT: Record<string, string> = {
   marker_in_block: 'the block may not contain YODA marker lines',
   host_not_found: 'a target is not an active server',
   not_allowed: 'the person may not operate this server (needs DEV, OPS or PM on a project that owns it)',
-  production_or_shared_phase_3: 'production and shared servers are not changed by plans yet (phase 3); plan for dev, test or preview servers only',
-  environment_not_allowed: 'only dev, test and preview servers take plans now',
+  environment_not_allowed: 'only dev, test, preview, prod and shared servers take plans',
+  no_change_window: 'a production or shared server (or one a window names) has no maintenance window yet; an admin or infra operator sets one under Infrastructure → Server operations',
+  max_fail_not_for_high: 'a high-risk plan always stops on the first failure: leave stopOn out',
+  check_not_allowed_on_patient_data: 'on a patient-data host, verify only with service.active, no-new-failed-units, port.listening, compose.healthy, dicom.echo, dcm4chee.version or tls.minimum (never read studies or patients)',
+  firewall_rule_not_allowed: 'a firewall rule would close the SSH port Yoda logs in on, or is malformed',
+  no_vm_for_snapshot: 'the inventory does not know this server as a Proxmox VM (a vm asset with vmid and node): leave vm.snapshot out and say there is none',
+  compose_stack_not_in_facts: 'the compose file is not among the stacks the containers facts list: gather_server_facts with containers first, and use the exact config file path',
+  dump_before_upgrade: 'a compose upgrade of a stack with a database needs a db.dump of each data service earlier in the plan',
+  snapshot_before_upgrade: 'the server is a Proxmox VM: a compose upgrade needs a vm.snapshot earlier in the plan',
+  compose_file_not_allowed: 'compose files must be under /srv or /opt and named compose.yml or docker-compose.yml (or a variant)',
+  image_for_other_service: 'images may only name services the step lists',
+  mount_source_not_allowed: 'the mount source has the wrong form for its type (UUID=…, /dev/disk/by-id/…, host:/export or //host/share), or a bind source is not under /mnt, /srv or /data',
+  mount_target_not_allowed: 'mount targets are new folders under /mnt, /srv or /data',
+  mount_option_not_allowed: 'a mount option is not allowed (credentials never go in options)',
+  cifs_needs_credentials_file: 'a SMB mount needs credentialsFile (a root-only file under /etc/samba or /root that an admin placed) or the guest option',
+  credentials_file_not_allowed: 'the credentials file must be under /etc/samba or /root, and only for SMB',
+  duplicate_mount_target: 'two mounts at the same folder',
+  duplicate_device: 'the same disk twice',
+  duplicate_marker: 'two ssh.config steps with the same marker',
+  sshd_setting_not_allowed: 'ssh.config takes hardening settings only (no commands, key files, includes or banners)',
   no_access_settings: 'Yoda has no SSH access settings for this server',
   host_not_ready: 'the server is not ready (login or host key)',
   no_root: "the server's login has no way to become root (sudo none); a vault manager sets sudo for the login",
@@ -214,7 +232,7 @@ export function serverTools(db: Db, me: Me, pending: Pending[], scope: { project
 
     propose_server_plan: tool({
       description: [
-        'Propose a plan that CHANGES servers, as typed steps from a fixed catalogue (phase 2: dev, test and preview servers only, never production or shared ones). Yoda computes each step\'s risk (you may only raise it with raiseRisk and a reason), the batches (a canary first, then 25% at most 5 at a time, stop on first failure) and who must approve. When your reply is sent, the infra runner dry-runs the plan on every target (check mode); people then approve on the plan card and start the run. You never run anything yourself.',
+        'Propose a plan that CHANGES servers, as typed steps from a fixed catalogue. Yoda computes each step\'s risk (you may only raise it with raiseRisk and a reason), the batches (a canary first, then 25% at most 5 at a time, stop on first failure unless stopOn allows a few) and who must approve. Production and shared servers: every step is high risk, two people approve, and the run waits for the servers\' maintenance window (suggest separate plans: non-production now, production in its window). Patient-data servers (dcm4chee): every change high, the owner approves, studies are never moved, deleted or queried. When your reply is sent, the infra runner dry-runs the plan on every target (check mode); people then approve on the plan page and start the run. You never run anything yourself.',
         'Rules: only servers found with find_servers or read with server_profile in this reply; their facts must be under an hour old (call gather_server_facts in an earlier turn); one site per plan; reboots are their own step (one host at a time) and only when the person asked; config files are backed up before change automatically; prefer catalogue steps over a free command (always high risk). Write goal and notes in English, goalTh and titleTh in Thai.',
         `Steps: ${OPS_STEP_HELP}`,
       ].join('\n'),
@@ -273,7 +291,7 @@ export function serverTools(db: Db, me: Me, pending: Pending[], scope: { project
           untrustedRunLog: entries
             .filter((e) => ai.has(e.assetId))
             .slice(-200)
-            .map((e) => ({ server: ai.get(e.assetId)!.label, step: e.stepId, kind: e.kind, phase: e.phase, status: e.status, exitCode: e.exitCode, changed: e.changed, note: e.note === null ? null : scrubLog(e.note).text, output: tail(aiStepOutput(e)) })),
+            .map((e) => ({ server: ai.get(e.assetId)!.label, step: e.stepId, kind: e.kind, phase: e.phase, status: e.status, exitCode: e.exitCode, changed: e.changed, note: e.note === null ? null : scrubLog(e.note).text, output: tail(aiStepOutput(e, ai.get(e.assetId)!.holdsPatientData)) })),
         }
       }),
     }),

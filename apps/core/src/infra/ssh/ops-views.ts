@@ -5,7 +5,8 @@ import type { Db, Tx } from '../../db/client.js'
 import { infraAssets, infraSites, people, serverPlanApprovals, serverPlans, serverRunHosts, serverRunSteps, serverRuns } from '../../db/schema.js'
 import { credentialCooling, credentialSetBy } from '../../auth/credential-cooling.js'
 import { canManageCredentials, cannotOperate } from './access.js'
-import { approvalsOf, approverRoles, waitingFor } from './ops.js'
+import { approvalsOf, approverRoles, mayStartUrgent, waitingFor } from './ops.js'
+import { windowState } from './ops-windows.js'
 
 /**
  * What people (and the chat's AI, through the same checks) see of plans and runs: the plan card, the run page and
@@ -79,6 +80,8 @@ export async function planView(db: Conn, me: Me, id: string, now = new Date()): 
   const cooling = !!blocked
   const eligible = (p.plan.rule === 'one' ? q.medium : q.high) && !cooling
   const open = ['checking', 'check_failed', 'awaiting_approval', 'approved'].includes(status)
+  const ws = await windowState(db, p.plan.targets, now)
+  const mayStart = status === 'approved' && !run && (requester || approver || me.isAdmin)
   return {
     id: p.id,
     status: status as ServerPlanView['status'],
@@ -107,9 +110,12 @@ export async function planView(db: Conn, me: Me, id: string, now = new Date()): 
       confirm: status === 'awaiting_approval' && p.plan.rule === 'confirm' && requester && waiting.length > 0,
       approve: status === 'awaiting_approval' && p.plan.rule !== 'confirm' && eligible && !mine && (!requester || (p.plan.rule === 'one' && p.plan.requesterMayApprove)),
       reject: open && (requester || q.medium),
-      start: status === 'approved' && !run && (requester || approver || me.isAdmin),
+      start: mayStart,
       recheck: (requester || me.isAdmin) && ['check_failed', 'expired'].includes(status),
+      startUrgent: mayStart && ws.needed && !ws.open && (await mayStartUrgent(db, me, p.plan.targets)),
     },
+    window: { needed: ws.needed, open: ws.open, nextOpen: iso(ws.nextOpen), closes: iso(ws.closes), missing: ws.missing },
+    serialsNeeded: p.plan.steps.filter((s) => s.kind === 'storage.format').length,
     approveBlocked: cooling && (p.plan.rule === 'one' ? q.medium : q.high) ? blocked : null,
     runId: run?.id ?? null,
     expiresAt: iso(p.expiresAt),
@@ -129,7 +135,7 @@ export async function runView(db: Conn, me: Me, id: string): Promise<ServerRunVi
   const { run, plan } = await runRow(db, me, id)
   const hosts = await db.select().from(serverRunHosts).where(eq(serverRunHosts.runId, run.id)).orderBy(asc(serverRunHosts.batch))
   const hostNames = await names(db, hosts.map((h) => h.assetId))
-  const persons = await personNames(db, [run.startedBy])
+  const persons = await personNames(db, [run.startedBy, run.urgentBy])
   const count = (s: string) => hosts.filter((h) => h.status === s).length
   const live = ['queued', 'running', 'pausing', 'paused', 'stopping'].includes(run.status)
   // Hosts in the plan's batch order.
@@ -171,6 +177,8 @@ export async function runView(db: Conn, me: Me, id: string): Promise<ServerRunVi
       resume: mayResume && (run.status === 'paused' || run.status === 'pausing'),
       summarise: !live,
     },
+    notBefore: run.status === 'queued' ? iso(run.notBefore) : null,
+    urgent: run.urgentReason ? { byName: run.urgentBy ? (persons.get(run.urgentBy) ?? null) : null, reason: run.urgentReason } : null,
   }
 }
 

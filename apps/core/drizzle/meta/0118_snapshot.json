@@ -1,6 +1,6 @@
 {
-  "id": "d88c8418-43ca-4f0a-8905-c3257466ac22",
-  "prevId": "28e29682-81ef-4b92-873d-92b6d9d0c110",
+  "id": "4cc48f9e-934d-4e26-bdb8-8c36adb2d3fd",
+  "prevId": "8ad95b69-935c-4521-8567-50e3abc66cee",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -23979,6 +23979,99 @@
       },
       "isRLSEnabled": false
     },
+    "public.server_ops_windows": {
+      "name": "server_ops_windows",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "environment": {
+          "name": "environment",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "tag": {
+          "name": "tag",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "days": {
+          "name": "days",
+          "type": "integer[]",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "start": {
+          "name": "start",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "end": {
+          "name": "end",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "note": {
+          "name": "note",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "''"
+        },
+        "created_by": {
+          "name": "created_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "server_ops_windows_created_by_people_id_fk": {
+          "name": "server_ops_windows_created_by_people_id_fk",
+          "tableFrom": "server_ops_windows",
+          "tableTo": "people",
+          "columnsFrom": [
+            "created_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "server_ops_windows_scope_check": {
+          "name": "server_ops_windows_scope_check",
+          "value": "(\"server_ops_windows\".\"environment\" is null) <> (\"server_ops_windows\".\"tag\" is null)"
+        },
+        "server_ops_windows_time_check": {
+          "name": "server_ops_windows_time_check",
+          "value": "\"server_ops_windows\".\"end\" > \"server_ops_windows\".\"start\""
+        }
+      },
+      "isRLSEnabled": false
+    },
     "public.server_plan_approvals": {
       "name": "server_plan_approvals",
       "schema": "",
@@ -24763,6 +24856,24 @@
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
+        },
+        "not_before": {
+          "name": "not_before",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "urgent_by": {
+          "name": "urgent_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "urgent_reason": {
+          "name": "urgent_reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {
@@ -24777,6 +24888,27 @@
             }
           ],
           "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "server_runs_due_idx": {
+          "name": "server_runs_due_idx",
+          "columns": [
+            {
+              "expression": "status",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "not_before",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -24815,6 +24947,19 @@
           "tableTo": "infra_ssh_jobs",
           "columnsFrom": [
             "job_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "server_runs_urgent_by_people_id_fk": {
+          "name": "server_runs_urgent_by_people_id_fk",
+          "tableFrom": "server_runs",
+          "tableTo": "people",
+          "columnsFrom": [
+            "urgent_by"
           ],
           "columnsTo": [
             "id"
