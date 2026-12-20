@@ -432,7 +432,7 @@ export class GitHubHost implements CodeHost {
     }
   }
 
-  /** 1.106.0: deletes `refs/heads/<branch>` (GitHub refuses the default branch and, with rules, a protected one). */
+  /** 1.107.0: deletes `refs/heads/<branch>` (GitHub refuses the default branch and, with rules, a protected one). */
   async deleteBranch(repo: HostRepoRef, branch: string): Promise<void> {
     await this.client.request('DELETE', `/repos/${enc(repo.path)}/git/refs/heads/${branch.split('/').map(encodeURIComponent).join('/')}`, undefined, { as: this.asWrite(repo) })
   }

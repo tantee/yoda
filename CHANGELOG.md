@@ -33,6 +33,7 @@ branches can be cleaned up).
 - **A host that cannot be reached.** The job retries with backoff (about half an hour), the work item stays marked,
   and the hourly `work-cleanup-sweep` queues it again for two weeks. Nothing is deleted on a guess meanwhile.
 - Core's outbound fetch now allows `DELETE` (the branch deletion); the GitHub client retries it like `PUT`.
+
 ## 1.106.0 — 2026-12-20
 
 **Teammates on any task.** A task's owner (its assignee), a PM of the project or an admin can now add staff members of

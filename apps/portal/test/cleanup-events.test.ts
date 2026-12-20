@@ -7,7 +7,7 @@ const t = (key: string, args?: Record<string, unknown>) => (args ? `${key}(${Obj
 const te = () => true
 const ev = (type: string, payload: Record<string, unknown>) => ({ type, payload }) as Parameters<typeof cleanupLine>[0]
 
-describe('the timeline line of a cancelled item\'s clean-up (1.106.0)', () => {
+describe('the timeline line of a cancelled item\'s clean-up (1.107.0)', () => {
   it('names the merge request or branch, and why a branch was kept', () => {
     expect(cleanupLine(ev('work_item.mr_closed', { repoPath: 'lab/report', mrIid: 3 }), t, te)).toBe('lab/report #3')
     expect(cleanupLine(ev('work_item.branch_deleted', { repoPath: 'lab/report', branch: 'yoda/1a2b3c4d-fix' }), t, te)).toBe('lab/report · yoda/1a2b3c4d-fix')

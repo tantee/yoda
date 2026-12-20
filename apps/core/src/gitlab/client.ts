@@ -368,7 +368,7 @@ export class GitLabClient {
     }
   }
 
-  /** 1.106.0: deletes a branch (GitLab refuses a protected or the default branch). */
+  /** 1.107.0: deletes a branch (GitLab refuses a protected or the default branch). */
   async deleteBranch(projectId: number, branch: string): Promise<void> {
     await this.request('DELETE', `/projects/${this.proj(projectId)}/repository/branches/${encodeURIComponent(branch)}`)
   }

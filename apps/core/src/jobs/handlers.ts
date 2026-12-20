@@ -195,7 +195,7 @@ export async function registerJobHandlers(deps: Pick<AppDeps, 'db' | 'ai' | 'bus
   await deps.jobs.work('phase-plan', (run) => runPhasePlan(deps, run))
   await deps.jobs.work('repo-scope', (run) => runRepoScope(deps, run))
   await deps.jobs.work('phase-sync', (run) => runPhaseSync(deps, run))
-  // 1.106.0: a cancelled work item's merge requests closed and Yoda's branches deleted on the code host.
+  // 1.107.0: a cancelled work item's merge requests closed and Yoda's branches deleted on the code host.
   await deps.jobs.work('work-cleanup', (run) => runWorkCleanup(deps, run))
   await deps.jobs.work('work-cleanup-sweep', async () => {
     await sweepWorkCleanup(deps)

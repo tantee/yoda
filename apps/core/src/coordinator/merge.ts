@@ -345,7 +345,7 @@ export async function mergeTick(deps: ActDeps, item: WorkItemRow, now: Date): Pr
       } catch (err) {
         error = err instanceof Error ? err.message.slice(0, 100) : 'unavailable'
       }
-      // 1.106.0: the merge commit is Yoda's: a recorded branch Yoda made follows it (work/cleanup.ts).
+      // 1.107.0: the merge commit is Yoda's: a recorded branch Yoda made follows it (work/cleanup.ts).
       if (out.updated) await recordYodaBranchUpdate(deps, host, repo, { workItemId: childId, branch: mr.sourceBranch, before: mr.headSha })
       // The host was called: always recorded, even when a pause or the kill switch came meanwhile.
       return runWork(deps, SYSTEM, async (ctx) => {

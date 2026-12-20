@@ -8,7 +8,7 @@ import { endRun } from '../runners/records.js'
 import { recordEvent, runWork, type WorkCtx, type WorkDeps } from './context.js'
 
 /**
- * 1.106.0: cancelling a work item (or one of its phases) cleans up on the code host. After the cancelling transaction
+ * 1.107.0: cancelling a work item (or one of its phases) cleans up on the code host. After the cancelling transaction
  * commits, the `work-cleanup` job (id = the work item) closes every merge request the item and its phase items still
  * have open, then deletes the branches Yoda created for that work: only a branch with a `work_item_branches` row (a
  * runner's push made it) whose head is still the commit Yoda last pushed, never a protected, default, imported or

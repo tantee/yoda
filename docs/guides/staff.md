@@ -244,11 +244,11 @@ development, testing, close), and each step holds tasks for people and AI.
 - **Timeline** shows the key events, or everything.
 - The **⋯** menu changes the due date, switches the workflow or cancels the work item; **Raise discussion** asks
   the team to decide something.
-- **Cancelling cleans up the code host** (since 1.106). A runner still working the item's tasks is stopped first. Then
+- **Cancelling cleans up the code host** (since 1.107). A runner still working the item's tasks is stopped first. Then
   Yoda closes every merge request (GitLab) or pull request (GitHub) the item and its phases still have open, and
   deletes the branches Yoda made for the work (`yoda/…`), but only while the branch is still at the commit Yoda last
   pushed. A branch someone pushed to afterwards, a branch you imported, a protected or default branch, one another open
-  merge request still uses, and a branch made before 1.106 are kept. The timeline says what was closed, deleted or
+  merge request still uses, and a branch made before 1.107 are kept. The timeline says what was closed, deleted or
   kept and why (*Branch kept after cancelling: someone pushed to it after Yoda …*). Delete a kept branch yourself on
   the code host when you no longer need it. If the code host cannot be reached, Yoda tries again (every hour for two
   weeks) and nothing is lost meanwhile.

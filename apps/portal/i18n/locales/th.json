@@ -1031,7 +1031,7 @@
     },
     "cleanup": {
       "why": {
-        "not_created_by_yoda": "Yoda ไม่ได้สร้าง branch นี้ (หรือสร้างก่อน 1.106.0) จึงปล่อยไว้ให้เจ้าของ",
+        "not_created_by_yoda": "Yoda ไม่ได้สร้าง branch นี้ (หรือสร้างก่อน 1.107.0) จึงปล่อยไว้ให้เจ้าของ",
         "imported": "เป็น branch ที่นำเข้า คนสร้างเอง",
         "moved": "มีคน push ต่อหลัง Yoda (Yoda push {expected} แต่ตอนนี้อยู่ที่ {found}) จึงเก็บ commit ของเขาไว้",
         "protected": "code host ป้องกัน branch นี้ไว้",

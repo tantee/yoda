@@ -420,7 +420,7 @@ describe('development phases: review fixes', { timeout: 90_000 }, () => {
     expect(res.statusCode, res.body).toBe(200)
     expect((await detail(c1)).state).toBe('cancelled')
     expect((await shipsWithParent(db, [c1])).get(c1)).toMatchObject({ parentApproved: false })
-    // Its open merge request is closed on the host (1.106.0: work-cleanup; this app has no code host, so it is run here).
+    // Its open merge request is closed on the host (1.107.0: work-cleanup; this app has no code host, so it is run here).
     await drain()
     // A branch a runner made for the phase (recorded as Yoda's, still at the commit it pushed) goes too.
     const own = `yoda/${c1.slice(0, 8)}-phase-1-api`

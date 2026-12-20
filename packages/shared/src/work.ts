@@ -914,13 +914,13 @@ export const EventType = z.enum([
    * an auto-assign project) confirmed it, a person changed it (payload `{ ops }`, the reason as the event reason), ran
    * the step as one phase, a phase started (its own work item, payload `{ phaseId, childId, position }`), finished,
    * was put on hold (its parent went back to an earlier step), resumed, or was cancelled (the reason as event reason);
-   * a cancelled phase's open merge request was closed (payload `{ phaseId, childId, mrIid, repoPath }`; before 1.106.0).
+   * a cancelled phase's open merge request was closed (payload `{ phaseId, childId, mrIid, repoPath }`; before 1.107.0).
    */
   'work_item.phase_plan_proposed', 'work_item.phase_plan_confirmed', 'work_item.phases_changed', 'work_item.phase_plan_single',
   'work_item.phase_started', 'work_item.phase_done', 'work_item.phase_held', 'work_item.phase_resumed', 'work_item.phase_cancelled',
   'work_item.phase_mr_closed',
   /**
-   * 1.106.0, a cancelled work item or phase cleaned up on its code host (recorded on the work item, the reason
+   * 1.107.0, a cancelled work item or phase cleaned up on its code host (recorded on the work item, the reason
    * `work_item_cancelled` or `phase_cancelled`): an open merge request it opened was closed (payload `{ mergeRequestId,
    * repoId, repoPath, mrIid, url, childId? }`), or could not be (`mr_close_failed`, the host's refusal code in
    * `payload.error`); a branch Yoda created was deleted (payload `{ repoId, repoPath, branch, sha, childId? }`), or kept

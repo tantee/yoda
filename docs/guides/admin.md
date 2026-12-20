@@ -436,13 +436,13 @@ admin checks:
   `contents: write` only on these calls, for one repository at a time (the Yoda App manifest already grants it; an
   App made by hand needs **Contents: Read and write**). A GitHub token needs **Contents** and **Pull requests** write.
   Without it the action stops with *the code host refused* and nothing else changes.
-- **Cancelled work is cleaned up on the code host** (1.106). When a work item or a phase is cancelled, Yoda closes its
+- **Cancelled work is cleaned up on the code host** (1.107). When a work item or a phase is cancelled, Yoda closes its
   open merge requests (pull requests) and deletes the `yoda/…` branches it made for that work, with the same token or
   App permissions as above (GitLab `api` and Developer; GitHub **Contents** and **Pull requests** write). A branch is
-  deleted only when Yoda recorded making it (a runner's push created it, since 1.106) and it is still at the commit
+  deleted only when Yoda recorded making it (a runner's push created it, since 1.107) and it is still at the commit
   Yoda last pushed; protected, default, imported and otherwise used branches are never deleted. The work item's timeline
   records each close, deletion and kept branch with the reason. A host that cannot be reached is retried by the
-  `work-cleanup` job and the hourly `work-cleanup-sweep` for two weeks. Runners from 1.106 report the commit they push
+  `work-cleanup` job and the hourly `work-cleanup-sweep` for two weeks. Runners from 1.107 report the commit they push
   and ask core before every push (not only to imported branches), so a run stopped by the cancel pushes nothing more;
   an older runner's branches are never recorded and so are kept.
 - **Production gate for release merges.** Before Yoda merges into a production-bound branch (the branch a

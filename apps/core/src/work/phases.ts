@@ -792,7 +792,7 @@ export async function cancelPhases(ctx: WorkCtx, item: WorkItemRow): Promise<voi
 /**
  * Cancels a phase's work item (locked here, after its work item). A finished one too (a held phase whose item was
  * done): its code must not ship, so it leaves every release plan; after commit its open merge requests are closed and
- * Yoda's branches deleted by the work item's `work-cleanup` (1.106.0, work/cleanup.ts). A runner still working one of
+ * Yoda's branches deleted by the work item's `work-cleanup` (1.107.0, work/cleanup.ts). A runner still working one of
  * its tasks is stopped first.
  */
 async function cancelPhaseChild(ctx: WorkCtx, childId: string, reason: string): Promise<void> {

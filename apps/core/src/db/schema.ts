@@ -511,7 +511,7 @@ export const workItems = pgTable(
     requestId: uuid('request_id').references((): AnyPgColumn => requests.id, { onDelete: 'set null' }),
     triagedBy: uuid('triaged_by').references(() => people.id, { onDelete: 'set null' }),
     /**
-     * 1.106.0: the item (or one of its phases) was cancelled and its code host is not cleaned up yet: open merge
+     * 1.107.0: the item (or one of its phases) was cancelled and its code host is not cleaned up yet: open merge
      * requests to close, Yoda's branches to delete (job `work-cleanup`; the hourly `work-cleanup-sweep` tries again).
      * Cleared once nothing is left that a host could not be reached for.
      */
@@ -1922,10 +1922,10 @@ export const mergeRequests = pgTable(
 )
 
 /**
- * 1.106.0: a branch Yoda created on a code host for a work item (a runner's push made it), with the last commit Yoda
+ * 1.107.0: a branch Yoda created on a code host for a work item (a runner's push made it), with the last commit Yoda
  * pushed to it. Cancelling the work deletes it only while its head is still that commit (nobody's later commits are
  * lost), never a protected or default branch; otherwise it is kept and why is recorded. A branch with no row here
- * (an imported branch, one pushed before 1.106.0) is never deleted. `state`: `live`, `deleted`, `kept` (why in
+ * (an imported branch, one pushed before 1.107.0) is never deleted. `state`: `live`, `deleted`, `kept` (why in
  * `keptReason`) or `gone` (already deleted on the host).
  */
 export const workItemBranches = pgTable(
